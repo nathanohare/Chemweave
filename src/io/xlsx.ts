@@ -1316,6 +1316,9 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     return ref;
   };
 
+  // (a function of the workbook's own is no newer one of Excel's, though a formula in the file calls Excel's of its spelling: ANCHORARRAY, that A1# is saved with)
+  const prefixes = new Map(book.excelPrefixes);
+  for (const n of book.names) prefixes.delete(n.name.toUpperCase());
   const chemFormula = chemistryTest(book);
   for (let si = 0; si < book.sheets.length; si++) {
     const own = book.sheets[si];
@@ -1323,7 +1326,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     const chemHere = (f: string) => chemFormula(f, own);
     // (a conditional-format or validation formula, without its =, as Excel saves it: LET's and
     // LAMBDA's names with _xlpm., newer functions with _xlfn.; @ is how Excel works these out anyway)
-    const ruleFormula = (f: string) => excelFunctionNames(fileFormula(f, false, EXCEL_FUNCTIONS), book.excelPrefixes);
+    const ruleFormula = (f: string) => excelFunctionNames(fileFormula(f, false, EXCEL_FUNCTIONS), prefixes);
     // a dashboard goes to Excel as a stand-in sheet of charts and cells
     const standIn = own.dashboard ? dashboardStandIn(book, own) : null;
     const s = standIn?.sheet ?? own;
@@ -1521,7 +1524,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
           // Excel saved there are kept: with none of its block said, the values it filled would be gone until Excel works it out)
           const unread = !cell?.array && !sp && keptBlockCells(s, k).some((x) => saved(s, x) !== undefined) ? freeBlock(s, k) : null;
           const dynamic = !legacy && (!!unread || spillsIn(s, k, input));
-          formula = excelFunctionNames(fileFormula(normalizeFormula(input, nameCase), dynamic, EXCEL_FUNCTIONS), book.excelPrefixes);
+          formula = excelFunctionNames(fileFormula(normalizeFormula(input, nameCase), dynamic, EXCEL_FUNCTIONS), prefixes);
           if (legacy) legacyRef = legacy;
           else if (dynamic) { arrayRef = sp ? rangeName(sp) : unread ? rangeName(unread) : ref; anyDynamic = true; }
         }
@@ -1792,7 +1795,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
           // (an array formula in the cell is one here too: totalsRowFormula's array, 18.5.1.6)
           const k = keyOf(R.r2, R.c1 + i), legacy = !!s.cells.get(k)?.array;
           const dynamic = !legacy && spillsIn(s, k, input);
-          return { formula: dynamic ? excelFunctionNames(fileFormula(normalizeFormula(input, nameCase), true, EXCEL_FUNCTIONS), book.excelPrefixes) : ruleFormula(normalizeFormula(input, nameCase)), ...(legacy || dynamic ? { array: true } : {}) };
+          return { formula: dynamic ? excelFunctionNames(fileFormula(normalizeFormula(input, nameCase), true, EXCEL_FUNCTIONS), prefixes) : ruleFormula(normalizeFormula(input, nameCase)), ...(legacy || dynamic ? { array: true } : {}) };
         })
         : null;
       const tpath = `xl/tables/table${tableNo}.xml`;
@@ -2065,7 +2068,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   const nameXml = book.liveNames().map((n) => {
     const local = n.sheet ? ` localSheetId="${book.sheets.indexOf(n.sheet)}"` : '';
     const f = n.formula.startsWith('=') ? n.formula : '=' + n.formula;
-    return `<definedName name="${xmlAttr(n.name)}"${local}${n.comment ? ` comment="${xmlAttr(n.comment)}"` : ''}${n.hidden ? ' hidden="1"' : ''}>${xml(excelFunctionNames(fileFormula(f, true, EXCEL_FUNCTIONS), book.excelPrefixes))}</definedName>`;
+    return `<definedName name="${xmlAttr(n.name)}"${local}${n.comment ? ` comment="${xmlAttr(n.comment)}"` : ''}${n.hidden ? ' hidden="1"' : ''}>${xml(excelFunctionNames(fileFormula(f, true, EXCEL_FUNCTIONS), prefixes))}</definedName>`;
   });
   const allNames = [...filterNames, ...printTitleNames, ...nameXml, ...gridNames];
   pkg.add('xl/workbook.xml',

@@ -12,6 +12,7 @@ import { keyOf, type Range } from '../src/sheet/refs';
 import { newCondFormat, seenCondFormatId } from '../src/sheet/conditional';
 import { newValidation, seenValidationId } from '../src/sheet/validation';
 import { newObjectId, seenObjectId } from '../src/sheet/sheet-objects';
+import { lambdaFinder, type DefinedName } from '../src/sheet/names';
 import { readFileFormula } from '../src/sheet/array-formulas';
 import { fillsOnSpill } from '../src/sheet/spill-guard';
 import { goToSpecial } from '../src/sheet/data-tools';
@@ -85,6 +86,15 @@ describe('Excel files', () => {
     expect(readFileFormula('SINGLE(A1)+ANCHORARRAY(A1)')).toBe('=SINGLE(A1)+ANCHORARRAY(A1)');
     expect(readFileFormula('SUM(_xlfn.ANCHORARRAY(Data!A1))+_xlfn.SINGLE(A1:A3)')).toBe('=SUM(Data!A1#)+@(A1:A3)');
   });
+  it('a sheet\'s own function named ANCHORARRAY stays one however often the file is saved, beside a formula with A1#', async () => {
+    let wb = new Workbook(['Data']);
+    const s = wb.sheet;
+    wb.build(() => { wb.setNames([{ name: 'ANCHORARRAY', formula: '=LAMBDA(x,x+1)', sheet: s }]); put(s, { A1: '4', B1: '=SEQUENCE(2)', D1: '=SUM(B1#)', E1: '=ANCHORARRAY(A1)', F1: '=SUM(ANCHORARRAY(INDEX(A1:A2,1)))' }); });
+    for (let i = 0; i < 3; i++) {
+      wb = (await readXlsx(changed(await writeXlsx(wb, PICTURES), (p, xml) => (/customXml|chemweave/i.test(p) ? '' : xml)))).book;
+      expect([3, 4, 5].map((c) => wb.sheet.cell(0, c)?.input), `save ${i + 1}`).toEqual(['=SUM(B1#)', '=ANCHORARRAY(A1)', '=SUM(ANCHORARRAY(INDEX(A1:A2,1)))']);
+    }
+  });
   it('sheets numbered again in a file whose properties are damaged are told by their names', async () => {
     const wb = new Workbook(['Data', 'More']);
     wb.build(() => { wb.sheets[0].setColDef(1, { formula: '=A1*2', firstRow: 0 }); wb.sheets.forEach((s, i) => s.setInput(0, 0, String(i + 1))); });
@@ -131,6 +141,22 @@ describe('names', () => {
     const was = wb.names[1], formulas = priv(priv(mode).formulas);
     formulas.saveNames(wb, 'Rename', [wb.names[0], { ...was, name: 'Other' }], [{ from: 'Alias', to: 'Other', was }]);
     expect([s.cell(0, 0)?.input, s.values.get(keyOf(0, 0))]).toEqual(['=Other(2)', 3]);
+  });
+  it('one spelled like a built-in function leaves the built-in one\'s calls alone', () => {
+    const { mode, wb } = rig(), s = wb.sheet;
+    wb.edit('t', () => { wb.setNames([{ name: 'Twice', formula: '=LAMBDA(x,x*2)' }, { name: 'SUM', formula: '=Twice', sheet: s }]); put(s, { A1: '=SUM(10)', A2: `=${s.name}!SUM(10)`, A3: '=SUM(SUM)' }); });
+    const was = wb.names[1], formulas = priv(priv(mode).formulas);
+    formulas.saveNames(wb, 'Rename', [wb.names[0], { ...was, name: 'MyTotal' }], [{ from: 'SUM', to: 'MyTotal', was }]);
+    expect([0, 1, 2].map((r) => s.cell(r, 0)?.input)).toEqual(['=SUM(10)', `=${s.name}!MyTotal(10)`, '=SUM(MyTotal)']);
+  });
+  it('named after one another in a long chain are told from functions quickly', () => {
+    const chain = (end: string): DefinedName[] => Array.from({ length: 3000 }, (_, i) => ({ name: `N_${i}`, formula: i < 2999 ? `=N_${i + 1}` : end }));
+    const from = performance.now();
+    for (const [end, all] of [['=LAMBDA(x,x+1)', true], ['=5', false], ['=N_0', false], ['=Gone', false]] as const) {
+      const list = chain(end), isLambda = lambdaFinder(list);
+      expect(list.map(isLambda).every((x) => x === all), end).toBe(true);
+    }
+    expect(performance.now() - from).toBeLessThan(4000);
   });
   it('many formulas moved to another sheet of a workbook of many names keep them, quickly', () => {
     const wb = new Workbook(['A', 'B']), [a, b] = wb.sheets, N = 7000;
