@@ -441,7 +441,15 @@ export function planCleanUp(doc: Doc, m: Measure, arrowIds?: Iterable<number>, o
  * `held` is set when a step was left as it is because of a locked figure (so "already tidy" would be wrong). `fixStructures`:
  * the structures that don't move (Lock Structures): those of these atoms, or all (true). The arrows, text and + signs between them are laid out again.
  */
-export interface PlanExtra { held?: boolean; fixStructures?: true | ((atom: number) => boolean) }
+export interface PlanExtra { held?: boolean; fixStructures?: true | ((atom: number) => boolean); only?: SchemeParts }
+
+/** What of a drawing is read as its scheme's parts (a reaction just pasted): what else lies near its arrows is not in it. */
+export interface SchemeParts { atoms: ReadonlySet<number>; captions: ReadonlySet<number>; shapes: ReadonlySet<number> }
+
+const itemsOf = (doc: Doc, m: Measure, only?: SchemeParts): Item[] => {
+  const all = schemeItems(doc, m);
+  return only ? all.filter((it) => (it.atoms.length ? it.atoms.some((id) => only.atoms.has(id)) : it.caption !== undefined ? only.captions.has(it.caption) : it.shape !== undefined && only.shapes.has(it.shape))) : all;
+};
 
 const PARTS = ['reactants', 'products', 'above', 'below', 'plusses'] as const;
 
@@ -468,14 +476,14 @@ function stepsRead(doc: Doc, items: Item[]): Step[] {
 const isLaid = ({ roles }: Step): boolean => isStep(roles) || roles.above.length > 0 || roles.below.length > 0;
 
 /** Does a step Clean Up Reaction would lay out (of `arrowIds`, else any) have a structure in it, one with an atom `held` says yes to? */
-export function cleanUpMovesStructures(doc: Doc, m: Measure, arrowIds?: Iterable<number>, held: (atom: number) => boolean = () => true): boolean {
-  const items = schemeItems(doc, m), find = itemFinder(items), ids = arrowIds ? new Set(arrowIds) : null;
+export function cleanUpMovesStructures(doc: Doc, m: Measure, arrowIds?: Iterable<number>, held: (atom: number) => boolean = () => true, only?: SchemeParts): boolean {
+  const items = itemsOf(doc, m, only), find = itemFinder(items), ids = arrowIds ? new Set(arrowIds) : null;
   return stepsRead(doc, items).some((s) => isLaid(s) && (!ids || ids.has(s.arrow.id)) && PARTS.some((k) => (s.roles[k] ?? []).some((ref) => find(ref)?.atoms.some(held))));
 }
 
 function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanExtra): SchemePlan | null {
   const bond = doc.style.bondLength;
-  const items = schemeItems(doc, m);
+  const items = itemsOf(doc, m, extra?.only);
   const find = itemFinder(items);
   const ids = arrowIds ? new Set(arrowIds) : null;
   const all = stepsRead(doc, items);

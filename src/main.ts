@@ -5593,8 +5593,10 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
       for (const id of caps) { const k = doc.captions.get(id)!; doc.updateCaption(id, { x: k.x + dx, y: k.y + dy }); }
       editor.sel = { atoms: new Set(made), bonds: new Set(), captions: new Set(caps), arrows: new Set(arrows), shapes: new Set(brackets) };
       // tidied and moved clear of what is there, in the same undo step
-      kept = editor.structuresLocked && editor.reactionHoldsStructures();
-      editor.cleanUpReaction();
+      // (its own parts only: a structure already there is not a reagent of it, however near the arrow it was put)
+      const own = { atoms: new Set(made), captions: new Set(caps), shapes: new Set(brackets) };
+      kept = editor.structuresLocked && editor.reactionHoldsStructures(own);
+      editor.cleanUpReaction(own);
       held = editor.schemeHeld;
       editor.placeClear(placingPage(), onto);
     });
@@ -22276,7 +22278,8 @@ const NO_RESONANCE: Record<NoResonance, string> = {
 function pickedResonance(): Resonance | null {
   const atoms = new Set(editor.sel.atoms);
   for (const id of editor.sel.bonds) { const b = doc.bonds.get(id); if (b) atoms.add(b.a1).add(b.a2); }
-  if (!atoms.size) { const all = editor.wholeDrawingFragments(); if (all.length === 1) for (const id of all[0]) atoms.add(id); }
+  // (one drawn since Lock Structures was turned on, else the only one there: showing them moves nothing)
+  if (!atoms.size) { const free = editor.wholeDrawingFragments(), all = free.length ? free : shownFragments(doc); if (all.length === 1) for (const id of all[0]) atoms.add(id); }
   if (!atoms.size) { flash(WHY.structure); return null; }
   // (a counterion picked with it, Na⁺ say, has nothing to show)
   const more = [...atoms].filter((id) => doc.neighbors(id).length);

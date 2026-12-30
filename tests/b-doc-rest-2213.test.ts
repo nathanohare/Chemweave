@@ -4,6 +4,8 @@
 // The control words are those of the Rich Text Format Specification 1.9.1 (Microsoft, 2008).
 // (no source needed for chemistry: the drawings are plain chains)
 import { describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import { docMode } from './doc-mode-harness';
 import { Doc } from '../src/model';
 import type { ParaStyle } from '../src/model';
@@ -18,23 +20,24 @@ import { Workbook } from '../src/sheet/workbook';
 const OBJ = '￼';
 const read = async (s: string) => (await readRtf(Uint8Array.from(`{\\rtf1\\ansi ${s}}`, (c) => c.charCodeAt(0)))).doc;
 
+const chain = (doc: Doc, x: number, y: number) => { const a = doc.addAtom(x, y), b = doc.addAtom(x + 0.866 * doc.style.bondLength, y - 0.5 * doc.style.bondLength); doc.addBond(a.id, b.id); return a.id; };
+const step = (doc: Doc, y: number) => doc.edit('Draw', () => {
+  const L = doc.style.bondLength;
+  chain(doc, 100, y);
+  const r = doc.addArrow({ tail: { x: 100 + 2 * L, y }, head: { x: 100 + 5 * L, y }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 });
+  chain(doc, 100 + 6 * L, y + 0.9 * L);
+  return r.id;
+});
+const editor = (doc: Doc) => {
+  const scene = document.createElement('canvas'), overlay = document.createElement('canvas'), host = document.createElement('div');
+  host.append(scene, overlay);
+  document.body.append(host);
+  const ed = new Editor(doc, new Renderer(scene, overlay), host);
+  ed.paused = true;
+  return ed;
+};
+
 describe('Lock Structures', () => {
-  const chain = (doc: Doc, x: number, y: number) => { const a = doc.addAtom(x, y), b = doc.addAtom(x + 0.866 * doc.style.bondLength, y - 0.5 * doc.style.bondLength); doc.addBond(a.id, b.id); return a.id; };
-  const step = (doc: Doc, y: number) => doc.edit('Draw', () => {
-    const L = doc.style.bondLength;
-    chain(doc, 100, y);
-    const r = doc.addArrow({ tail: { x: 100 + 2 * L, y }, head: { x: 100 + 5 * L, y }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 });
-    chain(doc, 100 + 6 * L, y + 0.9 * L);
-    return r.id;
-  });
-  const editor = (doc: Doc) => {
-    const scene = document.createElement('canvas'), overlay = document.createElement('canvas'), host = document.createElement('div');
-    host.append(scene, overlay);
-    document.body.append(host);
-    const ed = new Editor(doc, new Renderer(scene, overlay), host);
-    ed.paused = true;
-    return ed;
-  };
   it('lets a scheme drawn since be tidied, and holds one that was there', () => {
     const doc = new Doc(), ed = editor(doc);
     ed.structuresLocked = true;
@@ -64,6 +67,30 @@ describe('Lock Structures', () => {
     ed.sel.arrows.add(drawn);
     expect(ed.reactionHoldsStructures()).toBe(true);
     expect(ed.cleanUpReaction()).toBe(false);
+  });
+});
+
+describe('A reaction pasted over a structure', () => {
+  it('is tidied by itself: the structure near its arrow is no reagent of it', () => {
+    const doc = new Doc(), ed = editor(doc), L = doc.style.bondLength;
+    ed.structuresLocked = true;
+    const arrow = step(doc, 100);
+    const made = [...doc.atoms.keys()], near = doc.edit('Draw', () => chain(doc, 100 + 3 * L, 100 - L)), own = { atoms: new Set(made), captions: new Set<number>(), shapes: new Set<number>() };
+    const at = (id: number) => { const a = doc.atoms.get(id)!; return [a.x, a.y]; }, was = at(near), first = made.map(at);
+    ed.sel.arrows.add(arrow);
+    withMeasure((t, z) => arialWidth(t, z), () => { expect(ed.reactionHoldsStructures(own)).toBe(false); ed.cleanUpReaction(own); });
+    expect(at(near)).toEqual(was);
+    expect(made.map(at)).not.toEqual(first);
+    // (without its own parts named, the structure is read as a reagent and moved)
+    const other = new Doc(), ed2 = editor(other);
+    ed2.sel.arrows.add(step(other, 100));
+    const reagent = other.edit('Draw', () => chain(other, 100 + 3 * L, 100 - L)), y = other.atoms.get(reagent)!.y;
+    withMeasure((t, z) => arialWidth(t, z), () => ed2.cleanUpReaction());
+    expect(other.atoms.get(reagent)!.y).not.toBe(y);
+  });
+  it('is tidied with only its own parts where it is pasted', () => {
+    const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8');
+    expect(main).toMatch(/const own = \{ atoms: new Set\(made\), captions: new Set\(caps\), shapes: new Set\(brackets\) \};\r?\n[^\n]*\r?\n\s*editor\.cleanUpReaction\(own\);/);
   });
 });
 

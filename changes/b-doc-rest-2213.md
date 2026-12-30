@@ -5,3 +5,4 @@ Fixed: Document: In a Rich Text file (.rtf), a bookmark in the last cell of a ta
 Fixed: Document: A copied table, text box or note no longer brings along the marks of comments on the text in it.
 Fixed: Document: A cross-reference to a caption whose label is longer than 5,000 letters is never cut inside the number.
 Fixed: Document: The picture of an embedded workbook shows #NUM!, not ###, for a number too large for its percent format in a narrow column.
+Fixed: Canvas: a structure that is already where a reaction is pasted stays in its place, and is no longer read as a reagent of the pasted reaction.

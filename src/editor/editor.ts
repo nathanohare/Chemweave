@@ -101,7 +101,7 @@ import { sproutGroup, roomForRing, fuseChair, SPROUT_KINDS, SproutKind, nextNumb
 import { joinAtoms, joinBonds, mergeAtom } from '../chem/join';
 import { NO_TEXT_IN_DRAWING, copiedDrawing, copyWasRefused, insertDrawing, nativeText, pasteLacksText } from '../io/clipboard';
 import { arrowKind, chartArrow, drawnKind, interpretArrow, isReactionArrow, isSequenceArrow, isStepArrow, itemFinder, neighborsOf, reactionSteps, ROLE_LIMITS, rolesOf, ROLES, schemeItems, type Item, type Role, isShownStep } from '../chem/reaction';
-import { applySchemePlan, cleanUpMovesStructures, planCleanUp, type PlanExtra } from '../chem/scheme-layout';
+import { applySchemePlan, cleanUpMovesStructures, planCleanUp, type PlanExtra, type SchemeParts } from '../chem/scheme-layout';
 import { clearFocal, focalAtoms, focalPoint, focalTarget, setFocal, tidyFocal, type AlignBy } from '../chem/focal';
 import { tidyTurnMorph } from '../morph/turn-pairing';
 import { drawFocalMark, drawLayoutPreview, type FocalLook, type LayoutPreview } from './focal-marks';
@@ -8796,10 +8796,10 @@ export class Editor {
    * Clean Up Reaction: space the selected steps (or every step) evenly, add missing + signs,
    * centre the conditions and fit the arrows to them. False when there is no step to tidy.
    */
-  cleanUpReaction(): false | 'matched' | 'fitted' {
+  cleanUpReaction(only?: SchemeParts): false | 'matched' | 'fitted' {
     // (the scheme's layout moves structures: none moves through Lock Structures; a reaction of text alone has none to move)
     this.reactionHeld = this.schemeHeld = false;
-    if (this.structuresLocked && this.reactionHoldsStructures()) return false;
+    if (this.structuresLocked && this.reactionHoldsStructures(only)) return false;
     const m = this.fullMeasure();
     const steps = this.selectedSteps();
     const key = this.stepsKey(steps);
@@ -8809,7 +8809,7 @@ export class Editor {
     const again = !!c && c.version === this.doc.version && c.key === key;
     const fitted = again ? !c!.fitted : false;
     const same = prefsOf(this.doc).sameLength;
-    const left: PlanExtra = { held: false };
+    const left: PlanExtra = { held: false, only };
     const plan = planCleanUp(this.doc, m, steps, fitted ? { sameLength: !same, fit: true } : undefined, left);
     this.reactionHeld = !!left.held;
     // (never a structure moved inside another one's repeat brackets, or an empty pair: it would be another compound)
@@ -8824,8 +8824,8 @@ export class Editor {
   }
 
   /** Does a step Clean Up Reaction would lay out (the selected ones, else all) have a structure in it (what Lock Structures holds)? */
-  reactionHoldsStructures(): boolean {
-    return cleanUpMovesStructures(this.doc, this.fullMeasure(), this.selectedSteps(), this.heldOrAny);
+  reactionHoldsStructures(only?: SchemeParts): boolean {
+    return cleanUpMovesStructures(this.doc, this.fullMeasure(), this.selectedSteps(), this.heldOrAny, only);
   }
 
   /** The last Clean Up Reaction left a step as it is because of a locked figure (what it says when nothing else changed). */
