@@ -129,6 +129,11 @@ function commaValue(s: string): boolean {
   return unit || text.includes('.') || /\d[ \u00a0\u202f]\d{3},/.test(text);
 }
 
+/** The most lines of the table a paste makes: a longer list is no reaction profile, and takes seconds to lay out. */
+const MOST_ROWS = 500;
+/** The largest calculation output read, in bytes. */
+const MOST_OUTPUT = 300 * 2 ** 20;
+
 /** Private-use marks that stand in for a quoted cell while the rest of its line is split (never in a pasted line, which is then left alone). */
 const OPEN = '\uE000', CLOSE = '\uE001', NUMBER = '\uE002';
 /** Whether a cell is a number: as written, or the mark of a quoted cell that holds one. */
@@ -2255,7 +2260,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       while (cut > 0 && norm[cut - 1] === '\n') cut--;
       norm = norm.slice(0, cut);
       if (!norm.includes('\n') && !norm.includes('\t')) return false;
-      const lines = norm.split('\n');
+      const all = norm.split('\n'), lines = all.slice(0, Math.max(1, MOST_ROWS - startRow));
       if (!lines.length || lines.every((l) => !l.trim() && !l.includes('\t'))) return false;
       // one value with stray line breaks around it (copied from a document) is a plain paste
       if (!norm.includes('\t') && lines.filter((l) => l.trim()).length <= 1) return false;
@@ -2306,7 +2311,12 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       } else if (words > wanted || spared.size) {
         note.hidden = false;
         note.textContent = 'Text with no energies beside it was left out of what you pasted: a pathway needs an energy.';
-      } else if (/^(?:A diagram has up to|Text with no energies beside it)/.test(note.textContent ?? '')) note.hidden = true;
+      } else if (all.length <= lines.length && /^(?:A diagram has up to|Text with no energies beside it|Only the first \d+ of the)/.test(note.textContent ?? '')) note.hidden = true;
+      if (all.length > lines.length) {
+        const cut = `Only the first ${lines.length} of the ${all.length} lines you pasted were put in: the table has up to ${MOST_ROWS} species.`;
+        note.textContent = wanted > paths.length || words > wanted || spared.size ? `${cut} ${note.textContent}` : cut;
+        note.hidden = false;
+      }
       grid.forEach((cols, rOff) => {
         const rIdx = startRow + rOff;
         if (cols.length === 1) {
@@ -2621,11 +2631,13 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       // while they are read leaves one, but the table, its x positions and brackets, stays as it is)
       const oneAtPick = !editing && paths.length === 1;
       importsFor.add(asked);
-      const parsed: QmResult[] = [], skipped: string[] = [];
+      const parsed: QmResult[] = [], skipped: string[] = [], huge: string[] = [];
       const inOrder: (QmResult | null)[] = [];
       try {
         for (const f of list) {
-          const r = readQmOutput(await f.text(), f.name);
+          // (an output of hundreds of megabytes is more than a page holds as text)
+          const r = f.size > MOST_OUTPUT ? null : readQmOutput(await f.text(), f.name);
+          if (!r && f.size > MOST_OUTPUT) { huge.push(f.name); inOrder.push(null); continue; }
           const e = r && (r.free ?? r.scf);
           if (r && e !== null) parsed.push(r); else skipped.push(f.name);
           inOrder.push(r && e !== null ? r : null);
@@ -2638,7 +2650,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       unitNote(false);
       const pathAsked = asked.j;
       if (pathAsked === null) { note.textContent = 'Not added: the pathway these files were read for was taken out of the table while they were read.'; return; }
-      if (!parsed.length) { note.textContent = `Nothing read: ${skipped.join(', ')} ${skipped.length > 1 ? 'are not' : 'is not'} Gaussian or ORCA output with an energy.`; return; }
+      const over = huge.length ? `${huge.join(', ')} ${huge.length > 1 ? 'are' : 'is'} over ${MOST_OUTPUT / 2 ** 20} MB, too large to read here.` : '';
+      if (!parsed.length) { note.textContent = ['Nothing read:', skipped.length ? `${skipped.join(', ')} ${skipped.length > 1 ? 'are not' : 'is not'} Gaussian or ORCA output with an energy.` : '', over].filter(Boolean).join(' '); return; }
       read();
       const pick = pickEnergy(parsed);
       const got = parsed.filter((r) => r[pick.kind] !== null);
@@ -2719,7 +2732,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         missing.length ? `Could not read ${[...new Set(missing.map((r) => r.missing))].join(' or ')} energies for ${missing.map((r) => r.name).join(', ')}.${kind === 'E' ? ' The diagram uses the SCF energies for those files.' : ''}` : '',
         ...got.filter((r) => r.note).map((r) => `${r.name}: ${r.note}`),
         missingEnergy.length ? `No electronic energy in ${missingEnergy.join(', ')}.` : '',
-        skipped.length ? `Not read: ${skipped.join(', ')}.` : '',
+        skipped.length ? `Not read: ${skipped.join(', ')}.` : '', over,
       ].filter(Boolean).join(' ');
       // (File geometries at 2-D: the new geometries are laid out before the preview shows them)
       void ensureFlat().then(redraw);

@@ -1003,7 +1003,7 @@ const LAZY: Record<string, (argNodes: Node[], host: EvalHost) => Arg> = {
 };
 
 /** The functions of LAZY that hand back what one of their arguments, or the cells they point at, is a reference to: they leave it in `given`. */
-const HAND_BACK = new Set(['IF', 'IFS', 'IFERROR', 'IFNA', 'SWITCH', 'CHOOSE', 'LET', 'OFFSET', 'INDIRECT']);
+export const HAND_BACK = new Set(['IF', 'IFS', 'IFERROR', 'IFNA', 'SWITCH', 'CHOOSE', 'LET', 'OFFSET', 'INDIRECT']);
 
 /**
  * FIELDVALUE(A2,"Molecular weight"): a field of the compound card in A2, or of each cell of a
@@ -1395,10 +1395,11 @@ function hammett(argNodes: Node[], host: EvalHost): Arg {
 }
 
 /**
- * ISOMZ(B2,"[M+H]+",2) and ISOABUND(B2,"[M+H]+",2): a peak of the isotope pattern of an ion. B2
+ * ISOMZ(B2,"[M+H]+",2) and ISOABUND(B2,"[M+H]+",2): a peak of the isotope pattern of an ion, and ISOION(B2,"[M+H]+"), that ion. B2
  * can hold a structure, SMILES or a formula (C10H12N2O); text can be given in place of B2.
  */
 function isotope(name: string, argNodes: Node[], host: EvalHost): Arg {
+  if (name === 'ISOION' && (argNodes.length < 1 || argNodes.length > 2)) return ERR.value('ISOION needs a structure, then the ion: ISOION(B2,"[M+H]+")');
   if (argNodes.length < 1 || argNodes.length > 3) return ERR.value(`${name} needs a structure, then the ion and the peak: ${name}(B2,"[M+H]+",2)`);
   return eachCompound(argNodes, host, (from, extra) => isotopeOf(name, from, extra, host));
 }

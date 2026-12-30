@@ -4,6 +4,7 @@
 // when it changed and each structure's SMILES and place; a file that hasn't changed since is not
 // read again. It is kept on this computer only (in the app's data folder), never in a shared one.
 
+import { pageTurn } from '../page-turn';
 import { PASSWORD_NOTE } from '../io/ooxml';
 import type { PolymerForm, PolymerSmiles } from '../chem/polymer-smiles';
 import type { Found, Spot } from './structures';
@@ -79,6 +80,10 @@ const CONTAINS_BATCH = 500;
 /** Atoms remembered for each structure (enough to select it; a polymer drawn huge is cut). */
 const MAX_ATOMS = 400;
 
+/** Is this a structure as the index keeps them, not one of a damaged index? */
+const soundStructure = (s: IndexedStructure | null | undefined): boolean => !!s && !!s.spot && Array.isArray(s.atoms) && (s.smiles === null || typeof s.smiles === 'string')
+  && [s.label, s.isomer, s.unit, s.parts].every((t) => t === undefined || typeof t === 'string');
+
 export function parseIndex(text: string | null): FileIndex {
   if (!text) return emptyIndex();
   try {
@@ -86,7 +91,7 @@ export function parseIndex(text: string | null): FileIndex {
     if (!raw || typeof raw !== 'object' || !raw.files || typeof raw.files !== 'object' || raw.version !== INDEX_VERSION) return emptyIndex();
     const files: Record<string, IndexedFile> = {};
     for (const [p, f] of Object.entries(raw.files)) {
-      if (f && typeof f.size === 'number' && typeof f.modified === 'number' && Array.isArray(f.structures)) files[p] = f;
+      if (f && typeof f.size === 'number' && typeof f.modified === 'number' && Array.isArray(f.structures) && f.structures.every(soundStructure)) files[p] = f;
     }
     return { version: INDEX_VERSION, files };
   } catch {
@@ -118,7 +123,7 @@ const isomerOf = (s: Found): { isomer?: string } => { const isomer = leftOutSter
 export function indexEntry(f: { size: number; modified: number }, found: Found[], smiles: EngineSmiles[], now = Date.now(), polymers: readonly (PolymerSmiles | null | undefined)[] = []): IndexedFile {
   return {
     size: f.size, modified: f.modified, read: now,
-    structures: found.map((s, i) => ({ spot: s.spot, atoms: s.atoms.slice(0, MAX_ATOMS), ...(s.label ? { label: s.label } : {}), ...(s.polymer ? { smiles: polymers[i]?.smiles ?? null, ...(polymers[i] ? { unit: polymers[i]!.unit, parts: polymers[i]!.parts } : {}) } : { smiles: smiles[i] || null, ...isomerOf(s) }) })),
+    structures: found.map((s, i) => ({ spot: s.spot, atoms: s.atoms.slice(0, MAX_ATOMS), ...(s.label ? { label: s.label } : {}), ...(s.polymer ? { smiles: polymers[i]?.smiles ?? null, ...(polymers[i] ? { unit: polymers[i]!.unit, parts: polymers[i]!.parts } : {}) } : { smiles: smiles[i] || null, ...(smiles[i] ? isomerOf(s) : {}) }) })),
   };
 }
 
@@ -214,7 +219,10 @@ export async function searchFiles(files: { path: string; size: number; modified:
       deps.hit?.(h);
     });
   };
+  let rested = performance.now();
   for (const f of files) {
+    // (files that were read before take no time each, but there may be thousands: the window goes on, and Stop is heard)
+    if (performance.now() - rested > 50) { await pageTurn(); rested = performance.now(); }
     if (deps.stopped?.()) { out.stopped = true; break; }
     let entry = freshEntry(ix, f);
     // (used now: kept in the index ahead of files not searched lately)

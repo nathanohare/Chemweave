@@ -637,7 +637,7 @@ function readV3000(lines: string[]): RawMol {
  */
 function labelChargeSite(raw: RawMol, head: number, q: number, dummy: number, outside = 0, /** The metal of a CpSn on its own. */ ring?: number): { at: number; dropH: number } {
   if (q >= 0) return { at: q && ring !== undefined ? ring : head, dropH: -1 };
-  const zs = raw.atoms.map((p) => ({ z: elementNumber(p.sym) ?? 0, charge: p.chg }));
+  const zs: { z: number; charge: number; hCount?: number }[] = raw.atoms.map((p) => ({ z: elementNumber(p.sym) ?? 0, charge: p.chg }));
   const used = raw.atoms.map(() => 0);
   const hOn = raw.atoms.map(() => -1);
   for (const [i, j, o] of raw.bonds) {
@@ -646,6 +646,8 @@ function labelChargeSite(raw: RawMol, head: number, q: number, dummy: number, ou
     if (zs[j].z === 1 && i !== dummy) hOn[i] = j;
     if (zs[i].z === 1 && j !== dummy) hOn[j] = i;
   }
+  // (a carbon the engine left an electron on, the CH of MeO2CCHCO2Me, has the hydrogens its text writes and no more: the charge is its)
+  raw.atoms.forEach((p, i) => { if (p.rad && (i !== head || !outside) && zs[i].z === 6) zs[i].hCount = Math.max(0, 3 - Math.ceil(used[i] - 1e-6)); });
   used[head] += outside;
   // (the * stands for the atom the label hangs from: not an atom of the group)
   const atoms = dummy >= 0 ? zs.map((x, i) => (i === dummy ? { z: 0 } : x)) : zs;
@@ -1015,6 +1017,41 @@ export function inPlaceSmiles(doc: Doc, drawn: Atom): string | null {
 }
 
 /**
+ * How crowded the atoms of two groups are, those nearer than `room` counted by how much, in bond lengths of `L`. Each two sets of places are
+ * compared once, and for large groups each atom only with those near it.
+ */
+function crowding(room: number, L: number): (p: Vec[], q: Vec[]) => number {
+  const known = new Map<Vec[], Map<Vec[], number>>(), grids = new Map<Vec[], Map<string, number[]>>();
+  const cell = (v: number) => Math.floor(v / room);
+  const gridOf = (q: Vec[]): Map<string, number[]> => {
+    let g = grids.get(q);
+    if (g) return g;
+    grids.set(q, g = new Map());
+    q.forEach((v, i) => { const k = `${cell(v.x)},${cell(v.y)}`, at = g.get(k); if (at) at.push(i); else g.set(k, [i]); });
+    return g;
+  };
+  const work = (p: Vec[], q: Vec[]): number => {
+    let c = 0;
+    const count = (u: Vec, v: Vec) => { const r = dist(u, v); if (r < room) c += ((room - r) / L) ** 2; };
+    if (p.length * q.length < 400 || !(room > 0)) { for (const u of p) for (const v of q) count(u, v); return c; }
+    const grid = gridOf(q);
+    for (const u of p) {
+      const x = cell(u.x), y = cell(u.y), near: number[] = [];
+      for (let i = x - 1; i <= x + 1; i++) for (let j = y - 1; j <= y + 1; j++) for (const k of grid.get(`${i},${j}`) ?? []) near.push(k);
+      for (const k of near.sort((a, b) => a - b)) count(u, q[k]);
+    }
+    return c;
+  };
+  return (p, q) => {
+    let of = known.get(p);
+    if (!of) known.set(p, of = new Map());
+    let c = of.get(q);
+    if (c === undefined) of.set(q, c = work(p, q));
+    return c;
+  };
+}
+
+/**
  * Draw out a label with several bonds (PPh2 in BINAP) where it is: the label's atom becomes its
  * head atom (P), keeping all its bonds, and the groups on it go into the room round it. The
  * molfile is laid out from the label's SMILES, its first atom the head. Call inside an edit.
@@ -1095,7 +1132,7 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
       }
       return { at: best, crowd, flipped };
     }));
-    const between = (p: Vec[], q: Vec[]) => { let c = 0; for (const u of p) for (const v of q) { const r = dist(u, v); if (r < crowdR) c += ((crowdR - r) / L) ** 2; } return c; };
+    const between = crowding(crowdR, L);
     let pick: number[] = groups.map(() => 0), pickScore = Infinity;
     const choose = (g: number, chosen: number[], sc: number) => {
       if (sc >= pickScore) return;

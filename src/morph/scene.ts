@@ -617,6 +617,8 @@ export function ringThrough(sc: MScene, bid: string): string[] | null {
   return found;
 }
 
+const MOST_RING_STEPS = 20_000;
+
 /** Every ring of at most `limit` atoms through a bond. */
 export function ringsThrough(sc: MScene, bid: string, limit = 7): string[][] {
   const b = sc.bonds.get(bid)!;
@@ -624,15 +626,17 @@ export function ringsThrough(sc: MScene, bid: string, limit = 7): string[][] {
   const u = b.b, v = b.e;
   const out: string[][] = [];
   const path = [u];
+  // (atoms all bonded to one another have millions of rings: past this many steps, only the smaller ones are looked for)
+  let steps = 0;
   const walk = (x: string) => {
-    if (path.length > limit) return;
+    if (path.length > limit || ++steps > MOST_RING_STEPS) return;
     for (const y of nbr.get(x) ?? []) {
       if (y === v && x !== u) out.push([...path, v]);
       else if (!path.includes(y) && y !== v) { path.push(y); walk(y); path.pop(); }
     }
   };
   walk(u);
-  return out;
+  return steps > MOST_RING_STEPS && limit > 3 ? ringsThrough(sc, bid, limit - 1) : out;
 }
 
 /** Do the bond orders alternate single/double all round this ring? */

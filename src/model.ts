@@ -2556,6 +2556,55 @@ export class Doc {
     }
     return out;
   }
+  /**
+   * The atoms the last step took away while some of their structure stayed, each with the atom to know that
+   * structure by from now on (a slide's animations name a structure by one of its atoms): of what the atom held
+   * together, the largest part left, by its lowest id. `lit`: the same for a highlight, which is known by one of its
+   * highlighted atoms, by the lowest id of those left beside it in its color.
+   */
+  lastAtomsGone(): { atoms: Map<number, number>; lit: Map<number, number> } {
+    const out = new Map<number, number>(), lit = new Map<number, number>();
+    const step = this.undoStack[this.undoStack.length - 1];
+    const gone = new Map<number, number[]>();
+    for (const [key, was] of step?.before ?? []) if (key[0] === 'a' && was && !this.atoms.has(Number(key.slice(1)))) gone.set(Number(key.slice(1)), []);
+    if (!gone.size) return { atoms: out, lit };
+    for (const [key, was] of step.before) {
+      if (key[0] !== 'b' || !was) continue;
+      const { a1, a2 } = was as Bond;
+      gone.get(a1)?.push(a2);
+      gone.get(a2)?.push(a1);
+    }
+    // (each part left with its size and lowest id, looked through once however many hydrogens it lost)
+    const parts = new Map<number, { low: number; size: number }>();
+    const partAt = (id: number): { low: number; size: number } => {
+      const had = parts.get(id);
+      if (had) return had;
+      const f = this.fragmentOf(id), part = { low: id, size: f.size };
+      for (const x of f) { parts.set(x, part); if (x < part.low) part.low = x; }
+      return part;
+    };
+    const seen = new Set<number>();
+    for (const start of gone.keys()) {
+      if (seen.has(start)) continue;
+      seen.add(start);
+      const lost = [start], left = new Set<number>();
+      // bounded: each atom taken away is put in the list once
+      for (let k = 0; k < lost.length; k++) for (const n of gone.get(lost[k])!) {
+        if (!gone.has(n)) { if (this.atoms.has(n)) left.add(n); } else if (!seen.has(n)) { seen.add(n); lost.push(n); }
+      }
+      let best: { low: number; size: number } | null = null;
+      for (const id of left) { const p = partAt(id); if (!best || p.size > best.size || (p.size === best.size && p.low < best.low)) best = p; }
+      if (!best) continue;
+      const colors = new Map<string, number>();
+      for (const id of left) { const c = this.atoms.get(id)!.highlight; if (c && id < (colors.get(c) ?? Infinity)) colors.set(c, id); }
+      for (const id of lost) {
+        out.set(id, best.low);
+        const c = (step.before.get(`a${id}`) as Atom).highlight, to = c ? colors.get(c) : undefined;
+        if (to !== undefined) lit.set(id, to);
+      }
+    }
+    return { atoms: out, lit };
+  }
   /** The last step on the undo list (to amend later only that step: Doc.amend's onto). */
   lastStep(): object | undefined { return this.undoStack[this.undoStack.length - 1]; }
   private redoStack: UndoEntry[] = [];
@@ -3946,26 +3995,31 @@ export class Doc {
   }
 }
 
-/** Whether a finished step leaves everything it touched as it was. */
 /**
  * The same data, whatever order their fields were set in (a run's { text, bold } and { bold, text }),
  * a field set to undefined counting as left out.
  */
 export function sameData(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
+  if (a === b || (a !== a && b !== b)) return true;
   if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
   if (Array.isArray(a) !== Array.isArray(b)) return false;
-  if (Array.isArray(a)) return a.length === (b as unknown[]).length && a.every((x, i) => sameData(x, (b as unknown[])[i]));
+  if (Array.isArray(a)) {
+    // (by its indexes: every() passes over an array's holes)
+    if (a.length !== (b as unknown[]).length) return false;
+    for (let i = 0; i < a.length; i++) if (!sameData(a[i], (b as unknown[])[i])) return false;
+    return true;
+  }
   const ka = Object.keys(a).filter((k) => (a as Record<string, unknown>)[k] !== undefined);
   const kb = Object.keys(b).filter((k) => (b as Record<string, unknown>)[k] !== undefined);
   return ka.length === kb.length && ka.every((k) => sameData((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
 }
 
+/** Whether a finished step leaves everything it touched as it was. (Compared field by field: written out as text, a video on a slide would be copied twice at every move.) */
 function unchanged(tx: UndoEntry): boolean {
   for (const [key, was] of tx.before) {
     const now = tx.after.get(key) ?? null;
     if (was === now) continue;
-    if (!was || !now || JSON.stringify(was) !== JSON.stringify(now)) return false;
+    if (!was || !now || !sameData(was, now)) return false;
   }
   return true;
 }
