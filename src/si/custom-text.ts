@@ -128,6 +128,9 @@ export function customShown(item: Pick<CustomText, 'text' | 'math'>): string {
   return [...item.text].map((ch) => (ch === OBJECT_CHAR ? (item.math?.[k++] ? `[${item.math[k - 1]}]` : '') : ch)).join('');
 }
 
+/** A piece of custom text as stored, to tell whether it was changed; '' for none. */
+export const customKey = (x: Pick<CustomText, 'text' | 'math'> | undefined): string => (x ? JSON.stringify([x.text, x.math ?? []]) : '');
+
 export const newCustomId = (): string => `k-${Date.now().toString(16).slice(-6)}${Math.random().toString(16).slice(2, 6)}`;
 
 /**
