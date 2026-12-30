@@ -31,8 +31,8 @@ import type { CompiledSi, SiStructureRef, SiTableRef } from '../si/compile-doc';
 import { borderDragRange, borderInsideSpan, borderWidthChange } from '../si/table-format';
 import { paraStyleAt } from '../document/doc-layout';
 import { blockAt, editableSrc, markedPara, fieldOfSrc, pageToFollow, parseSrc, readingLine, spanAt, type SourceBlock, type SourceSpan } from '../si/source-map';
-import { EditLog, applyEdits, applyToRaw, customIdOf, customSrc, editKind, keptCaptionsOf, locateEdit, isCustomSrc, markupOf, printedFrom, printedOf, shiftSpans, type TakenOut } from '../si/preview-edit';
-import { customAnchor, customPiece, customShown, newCustomId, followGone, type CustomText, type PlacedCustom } from '../si/custom-text';
+import { EditLog, applyEdits, applyToRaw, customIdOf, customSrc, editKind, keptCaptionsOf, locateEdit, isCustomSrc, markupOf, printedOf, shiftSpans, type TakenOut } from '../si/preview-edit';
+import { customAnchor, customKey, customPiece, customShown, newCustomId, followGone, type CustomText, type PlacedCustom } from '../si/custom-text';
 import { siPreviewPrefs } from './mode-prefs';
 import { pastedLooks } from './si-paste-html';
 import { wordAt, type Place } from '../text/layout';
@@ -111,7 +111,7 @@ export interface SiPreviewHost {
 
 /** What is being shown: the whole SI (which can be typed into), or the Spectra section's pages. */
 export interface ShownSi {
-  compiled: Pick<CompiledSi, 'doc' | 'sources' | 'blocks' | 'custom'> & { structures?: SiStructureRef[]; tables?: SiTableRef[]; ownCaptions?: CompiledSi['ownCaptions'] };
+  compiled: Pick<CompiledSi, 'doc' | 'sources' | 'blocks' | 'custom'> & { structures?: SiStructureRef[]; tables?: SiTableRef[]; ownCaptions?: CompiledSi['ownCaptions']; stored?: CompiledSi['stored'] };
   key: string;
   editable: boolean;
   /** Why it can't be typed into (said when someone tries). */
@@ -140,9 +140,6 @@ const READ_BAND = 0.12;
 
 /** How many characters from a paragraph's start keep its own look (Home ▸ Paragraph with the caret in it). */
 const PARA_ANCHOR = 24;
-
-/** A piece of custom text as stored, to tell whether it was changed; '' for none. */
-const customKey = (x: Pick<CustomText, 'text' | 'math'> | undefined): string => (x ? JSON.stringify([x.text, x.math ?? []]) : '');
 
 export class SiPreview {
   readonly view: DocView;
@@ -377,6 +374,7 @@ export class SiPreview {
     if (this.owner === owner && !this.busy) this.giveUp();
   }
   private closedOnes = new WeakSet<object>();
+  private isClosed(owner: unknown): boolean { return typeof owner === 'object' && !!owner && this.closedOnes.has(owner); }
 
   /** What was typed and couldn't be written is given up; what is shown next is as new as the last edit. */
   private giveUp(): void {
@@ -452,6 +450,7 @@ export class SiPreview {
     this.spans = s.compiled.sources.map((x) => ({ ...x }));
     this.blocks = s.compiled.blocks;
     this.ownCaptions = s.compiled.ownCaptions;
+    this.asStored = s.compiled.stored;
     this.custom = s.compiled.custom;
     this.structures = s.compiled.structures ?? [];
     this.tableRefs = new Map((s.compiled.tables ?? []).map((x) => [x.obj, x]));
@@ -926,7 +925,7 @@ export class SiPreview {
     this.stuck = false;
     try { wrote = await this.writeEach(text, spans, srcs, owner, doc, edits); } finally { this.busy = false; }
     // (its project was closed while this was written)
-    if (this.stuck && typeof owner === 'object' && owner && this.closedOnes.has(owner)) { this.giveUp(); this.showWaiting(); return; }
+    if (this.isClosed(owner)) { this.giveUp(); this.showWaiting(); return; }
     // (what couldn't be written waits, with the text shown as it was typed: tried again with the next letter, or by itself, less and less often)
     if (this.stuck) {
       // (said once, not at each try)
@@ -997,6 +996,10 @@ export class SiPreview {
   /** The custom text whose write failed so, and the one written since the last compile shown, as stored then (customKey). */
   private triedCustom = new Map<string, string>();
   private writtenCustom = new Map<string, string>();
+  /** What the text shown was compiled from, as stored then (CompiledSi.stored). */
+  private asStored: CompiledSi['stored'];
+  /** Whether what is stored now (`raw`) is no longer what the text shown was compiled from. */
+  private changedSinceShown(src: string, raw: string): boolean { const was = this.asStored?.get(src); return was !== undefined && was !== raw; }
   private forgetTried(): void { this.tried.clear(); this.unread.clear(); this.triedCustom.clear(); }
 
   /** The words typed in a field since it was last shown as stored, for a message about ones that can't be kept. */
@@ -1025,6 +1028,8 @@ export class SiPreview {
         customs.push({ id: customIdOf(src), ...customPiece(doc, spans.filter((s) => s.src === src).map((s): [number, number] => [s.start, s.end])) });
         continue;
       }
+      // (its project was closed while the one before was written)
+      if (this.isClosed(owner)) break;
       const tried = this.tried.get(src);
       let before = tried ?? this.written.get(src);
       if (!before || tried) {
@@ -1037,7 +1042,7 @@ export class SiPreview {
           continue;
         }
         const shown = tried ?? { printed: printedOf(this.base.text, this.base.spans, src).marked, raw: raw ?? '' };
-        if (tried ? shown.raw !== (raw ?? '') : this.unread.has(src) && !printedFrom(shown.raw, shown.printed, markupOf(src), keptCaptionsOf(src, ownCaptions))) {
+        if (tried ? shown.raw !== (raw ?? '') : this.unread.has(src) && this.changedSinceShown(src, shown.raw)) {
           failed = true;
           this.tried.delete(src);
           this.unread.delete(src);
@@ -1056,6 +1061,7 @@ export class SiPreview {
         continue;
       }
       if (next === before.raw) continue;
+      if (this.isClosed(owner)) break;
       try {
         wrote = true;
         await this.api.write(src, next, owner, before.raw);
@@ -1068,7 +1074,7 @@ export class SiPreview {
         if (!(e instanceof Error && e.name === 'SaidAlready')) this.api.flash(`Could not save the change: ${e instanceof Error ? e.message : String(e)}`, 8000);
       }
     }
-    if (customs.length) {
+    if (customs.length && !this.isClosed(owner)) {
       wrote = true;
       // (the places of the new pieces written now; one typed since waits for its own write)
       const fresh = new Map([...this.fresh].filter(([id]) => customs.some((c) => c.id === id)));
@@ -1079,7 +1085,7 @@ export class SiPreview {
         const was = this.triedCustom.get(id);
         if (was !== undefined) return was !== customKey(old);
         if (!this.unread.has(customSrc(id)) || fresh.has(id) || this.gone.has(id)) return false;
-        return this.writtenCustom.has(id) ? this.writtenCustom.get(id) !== customKey(old) : (old?.text ?? '') !== this.base.spans.filter((x) => x.src === customSrc(id)).map((x) => this.base.text.slice(x.start, x.end)).join('');
+        return this.writtenCustom.has(id) ? this.writtenCustom.get(id) !== customKey(old) : this.changedSinceShown(customSrc(id), customKey(old));
       };
       const label = this.writeLabel ?? undefined, gone = new Map(this.gone);
       this.writeLabel = null;

@@ -182,19 +182,21 @@ const REFERENCES_HEAD = /^\s*(?:\d+\.?\s*)?(?:references(?:\s+and\s+notes)?|note
 const HEADING_STYLE = /^(?:heading\s*\d|title|subtitle|toc\s*\d|tocheading|caption)/i;
 
 /** Where typed compound numbers are not looked for: paragraphs in heading styles, and the text from the references on. */
-export interface TypedScope { paras?: readonly ({ style?: string } | undefined)[]; /** The references start at this object (a bibliography). */ stopAt?: (obj: number) => boolean; /** Runs the markup view leaves out: read as if not there (`paras` are those without them). */ gone?: Gone; /** The text of a note or a text box: a bold number that stands as a journal's volume does is no compound. */ aside?: boolean; /** One among the references: no typed number in it is a compound's. */ inRefs?: boolean }
+export interface TypedScope { paras?: readonly ({ style?: string } | undefined)[]; /** The references start at this object (a bibliography). */ stopAt?: (obj: number) => boolean; /** Runs the markup view leaves out: read as if not there (`paras` are those without them). */ gone?: Gone; /** One among the references: no typed number in it is a compound's. */ inRefs?: boolean }
 
 /** A word before a bold number that says it is a compound's: "Compd. |55|, 78% yield", "Compound No. |55|". */
 const COMPOUND_WORD = /(?:^|[^A-Za-z])(?:compounds?|compds?|cmpds?|cpds?|nos?|products?|prods?|substrates?|ligands?|ligs?|catalysts?|cats?|reagents?|intermediates?|isomers?|adducts?|salts?|complex(?:es)?|derivatives?|precursors?)\.?,?\s?$/i;
-/** The end of a journal's title: written out ("Tetrahedron", "Nature Chemistry"), or in short with its full stops, two words or more ("Org. Lett.", "Angew. Chem., Int. Ed."; not the "MeOH." a sentence ends with). */
-const JOURNAL_WHOLE = /(?:^|[^A-Za-z])(?:Tetrahedron|Nature|Science|Synthesis|Synlett|Cell|Chem|Molecules|Macromolecules|Biochemistry|Organometallics|Heterocycles|Chirality|Chimia|Langmuir|Talanta|Chemistry|Letters|Communications|Reviews|Reports|Research|Society|Edition|Catalysis|Biology|Materials|Advances|Acta|JACS|PNAS),?\s?$/, JOURNAL_SHORT = /(?:^|[\s(;,])(?:[A-Z][A-Za-z]{0,14}\.?,?\s){1,8}[A-Z][A-Za-z]{1,14}\.(?:\s[A-Z])?,?\s?$/;
+/** The end of a journal's title: a word that is nothing else ("Tetrahedron"), or in short with its full stops, two words or more ("Org. Lett.", "Angew. Chem., Int. Ed.", "Chem.-Eur. J.", "Proc. Natl. Acad. Sci. U.S.A."; not the "MeOH." a sentence ends with). */
+const JOURNAL_WHOLE = /(?:^|[^A-Za-z])(?:Tetrahedron|Asymmetry|Synlett|Macromolecules|Organometallics|Polyhedron|ChemBioChem|ChemMedChem|ChemCatChem|Chimia|Langmuir|Talanta|JACS|JOC|PNAS|[Ii]bid\.?),?\s?$/, JOURNAL_SHORT = /(?:^|[\s(;,])(?:[A-Z][A-Za-z]{0,14}(?:\.,?\s?|,?\s|\.?-)){1,10}[A-Z][A-Za-z]{0,14}\.(?:\s[A-Z])?,?\s?$/;
+/** One that is a heading's word too ("Synthesis |55|, 57"): a title only with a year or a page of three digits. */
+const JOURNAL_WORD = /(?:^|[^A-Za-z])(?:Nature|Science|Synthesis|Cell|Chem|Molecules|Biochemistry|Heterocycles|Chirality|Chemistry|Letters|Communications|Reviews|Reports|Research|Society|Edition|Catalysis|Biology|Materials|Advances|Acta),?\s?$/;
 /** A year before the number, "2019, |55|", "(2019), |55|"; not "In 2019, |55| was isolated". */
 const YEAR_BEFORE = /(?:^|\D)(?:1[89]|20)\d\d\)?\s?[,;:]?\s?$/, YEAR_IN_PROSE = /(?:^|[^A-Za-z])(?:in|since|by|until|from|before|after)\s(?:1[89]|20)\d\d\)?\s?[,;:]?\s?$/i;
-/** After the number its issue, if any, and a page that ends there: ", 1234.", "(3), 1234-1240.", ": e2019 (1999)", " (2014) 1234"; not ", 78% yield" or ", 2 mg". */
-const PAGE_AFTER = /^\s?(?:\(\d{1,5}(?:[-–]\d{1,5})?\)\s?[,:]?|[,:])\s?(?:pp?\.\s?)?[A-Za-z]{0,2}\d{1,9}(?:\s?[-–]\s?[A-Za-z]{0,2}\d{1,9})?\s?(?=$|[.,;](?!\d)|[)\]]|\(\s?(?:1[89]|20)\d\d\s?\))/;
-const YEAR_AFTER = /^\s?\(\s?(?:1[89]|20)\d\d\s?\)/, PAGE_AND_YEAR = /^[^()\n]{0,3}(?:\(\d{1,5}\))?[^()\n]{1,24}\(\s?(?:1[89]|20)\d\d\s?\)/;
+/** After the number its issue, if any, and a page that ends there: ", 1234.", "(3), 1234-1240.", ": e2019 (1999)", " (2014) 1234", ", 1234 ff.", ", 123a.", ", 1234 and 1240."; not ", 78% yield" or ", 2 mg". */
+const PAGE_AFTER = /^\s?(?:\(\d{1,5}(?:[-–]\d{1,5})?\)\s?[,:]?|[,:])\s?(?:pp?\.\s?)?[A-Za-z]{0,2}(?:\d{3,9}(?:[a-z]|\s?ff?(?![A-Za-z]))|\d{1,9}(?:\s?(?:[-–]|(?:and|&)\s)\s?[A-Za-z]{0,2}\d{1,9})?)\s?(?=$|[.,;](?!\d)|[)\][]|\(\s?(?:1[89]|20)\d\d\s?\))/;
+const YEAR_AFTER = /^\s?\(\s?(?:1[89]|20)\d\d\s?\)/, PAGE_ALONE = /^\s\d{2,9}(?:\s?[-–]\s?\d{1,9})?(?=$|[.,;)\]])/, LONG_PAGE = /^\D*(?:\(\d+\)\D*)?\d{3}/, PAGE_AND_YEAR = /^[^()\n]{0,3}(?:\(\d{1,5}\))?[^()\n]{1,24}\(\s?(?:1[89]|20)\d\d\s?\)/;
 /**
- * Whether a bold number in a note is a journal's volume and not a compound's: only where a citation says so on both sides, by a
+ * Whether a bold number is a journal's volume and not a compound's: only where a citation says so on both sides, by a
  * journal's title or a year before it, and a page or a year after it. `italicAt`: whether the text is in italics so many
  * characters into `before` (a title no list has).
  */
@@ -203,8 +205,8 @@ function isVolume(before: string, after: string, italicAt: (k: number) => boolea
   const word = /(?:^|[^A-Za-z])([A-Z][A-Za-z]{2,})[^A-Za-z]{0,3}$/.exec(title);
   const slanted = !!word && italicAt(word.index + word[0].indexOf(word[1])), dated = page && PAGE_AND_YEAR.test(after);
   // ("Catalysts", in italics or with a page of three digits and a year, is a journal too)
-  if (COMPOUND_WORD.test(before) && !slanted) return dated && /^\D*(?:\(\d+\)\D*)?\d{3}/.test(after);
-  if (slanted || JOURNAL_WHOLE.test(title) || JOURNAL_SHORT.test(title)) return page || YEAR_AFTER.test(after) || (year && /^\s?(?:\(\d{1,5}\))?\s?(?:$|[.,;)\]])/.test(after));
+  if (COMPOUND_WORD.test(before) && !slanted) return dated && LONG_PAGE.test(after);
+  if (slanted || JOURNAL_WHOLE.test(title) || JOURNAL_SHORT.test(title) || (JOURNAL_WORD.test(title) && (year || LONG_PAGE.test(after)))) return page || (year && PAGE_ALONE.test(after)) || YEAR_AFTER.test(after) || (year && /^\s?(?:\(\d{1,5}\))?\s?(?:$|[.,;)\]])/.test(after));
   if (year) return page && !YEAR_IN_PROSE.test(before);
   return dated && !/(?:^|[^A-Za-z])[a-z]{2,}\s?$/.test(before);
 }
@@ -301,7 +303,7 @@ function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): TypedId[] {
       // a heading's number: "2. Results", "3) Scope" at the start of a paragraph
       const lineStart = full.lastIndexOf('\n', a - 1) + 1;
       // (a volume, "Chem. Commun. 2019, 55, 1234": all of a note can be references; a journal's line is short)
-      if (scope.aside && !m[2] && isVolume(full.slice(Math.max(lineStart, a - 60), a), full.slice(b, b + 40).split('\n')[0], (k) => italicAt(Math.max(lineStart, a - 60) + k))) continue;
+      if (!m[2] && isVolume(full.slice(Math.max(lineStart, a - 60), a), full.slice(b, b + 40).split('\n')[0], (k) => italicAt(Math.max(lineStart, a - 60) + k))) continue;
       if (!full.slice(lineStart, a).trim() && /^[.)]\s+\p{Lu}/u.test(after)) continue;
       if (scope.paras && HEADING_STYLE.test(scope.paras[paraAt(a)]?.style ?? '')) continue;
       const digits = places[m.index! + m[1].length - 1] + 1;
@@ -365,7 +367,7 @@ function allMentions(c: Ctx): Mention[] {
   const t = c.t, scope = textScope(t), scopes = new Map<TextRun[], TypedScope>([[t.runs, scope]]);
   const { starts, full } = textRead(t.runs), stop = referencesAt(t.runs, full, starts, scope), inRefs = new Set<number>();
   t.runs.forEach((r, i) => { if (r.obj !== undefined && starts[i] >= stop) inRefs.add(r.obj); });
-  for (const [k, o] of liveObjects(t)) if (o.kind === 'note' || o.kind === 'textbox') scopes.set(o.runs, { aside: true, inRefs: inRefs.has(Number(k)) });
+  for (const [k, o] of liveObjects(t)) if (o.kind === 'note' || o.kind === 'textbox') scopes.set(o.runs, { inRefs: inRefs.has(Number(k)) });
   return allRuns(t).flatMap((runs) => mentionsIn(runs, c, scopes.get(runs) ?? {}));
 }
 
@@ -438,9 +440,9 @@ export function linkTypedIds(t: DocText, view: SiView, gone?: Gone): { t: DocTex
     if (target) objects[seq] = { ...o, si: { ...(o.si ?? {}), [letters]: target.key } };
   };
   const scope: TypedScope = { gone, paras: (gone ? withoutGone(t, gone) : t).paras, stopAt: (obj) => objects[obj]?.kind === 'bib' };
-  const convert = (runs: TextRun[], top = false, aside = false): TextRun[] => {
+  const convert = (runs: TextRun[], top = false): TextRun[] => {
     // (a number of which some digits are a tracked change stays as typed: a field in its place could not be accepted or rejected in part)
-    const found = typedIds(runs, top ? scope : { gone, aside }).filter((x) => !x.split), { starts, full } = textRead(runs, gone), stop = top ? referencesAt(runs, full, starts, scope) : Infinity, original = isOriginal(gone);
+    const found = typedIds(runs, top ? scope : { gone }).filter((x) => !x.split), { starts, full } = textRead(runs, gone), stop = top ? referencesAt(runs, full, starts, scope) : Infinity, original = isOriginal(gone);
     let next = 0;
     const out: TextRun[] = [];
     runs.forEach((r, i) => {
@@ -460,7 +462,7 @@ export function linkTypedIds(t: DocText, view: SiView, gone?: Gone): { t: DocTex
       const box = r.obj !== undefined && !gone?.(r) ? objects[r.obj] : undefined;
       if (box?.kind === 'textbox' || box?.kind === 'note') {
         // a text box's or a note's text, in its place too (not one among the references)
-        const runs2 = starts[i] < stop ? convert(box.runs, false, true) : box.runs;
+        const runs2 = starts[i] < stop ? convert(box.runs) : box.runs;
         if (runs2 !== box.runs) objects[r.obj!] = { ...box, runs: runs2 };
         out.push(r);
         return;
@@ -733,7 +735,7 @@ export function checkAgainstSi(whole: DocText, view: SiView, gone?: Gone): SiFin
   // (bold numbers from the references on are volumes and years, as linkTypedIds reads them)
   const refsAt = referencesStart(t, lines, c);
   const read = (runs: TextRun[], para: DocText['paras'][number] | undefined, where: string, aside = false): void => {
-    const scope: TypedScope = { ...(para ? { paras: [para] } : {}), aside };
+    const scope: TypedScope = para ? { paras: [para] } : {};
     const ms = mentionsIn(runs, c, scope);
     for (const m of ms) {
       if (m.inSi || (m.key && m.seq === undefined) || seenMissing.has(normId(m.id))) continue;

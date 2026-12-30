@@ -45,8 +45,9 @@ import { headerFooter, pageLookOn, pageOf } from './page-setup';
 import { siDrawingStyle } from './drawing-style';
 import { countText, headingFormat, headingNumber, type CountStyle } from './heading-format';
 import { coverGaps, textBlockName, tocListed, tocLists, type TocLists } from './front-layout';
+import { customSrc } from './preview-edit';
 import { TITLE_SRC, captionSrc, frontSrc, gpSrc, sectionSrc, tag, type SourceBlock, type SourceSpan } from './source-map';
-import { CUSTOM_TEXT_FILE, placeCustomText, readCustomTextForCompile, type PlacedCustom } from './custom-text';
+import { CUSTOM_TEXT_FILE, customKey, placeCustomText, readCustomTextForCompile, type PlacedCustom } from './custom-text';
 import { addFlagComments } from './flag-comments';
 import { applyPreviewFormats, PREVIEW_FORMAT_FILE, readPreviewFormatsForCompile, rekeyPreviewFormats, type PreviewFormat } from './preview-format';
 import { MAX_PRINTED_CELLS, ownValue, tableFile, tableFileName } from './tables';
@@ -112,6 +113,8 @@ export interface CompiledSi {
   tables: SiTableRef[];
   /** The figures and tables that printed the caption kept with them (each as its captionSrc), so the words on their line in the text printed nowhere. */
   ownCaptions?: ReadonlySet<string>;
+  /** What was read for each text the Live Preview can write back to the project's files (by its source), exactly as stored; a piece of custom text as its customKey. */
+  stored?: ReadonlyMap<string, string>;
 }
 
 /** A table of a section's (tables/<id>.json in its folder) as an object of the compiled document. */
@@ -284,6 +287,7 @@ class Compiler {
   private tallest(h: number): number { return Math.max(PT, Math.min(h, this.textH - 0.6 * PT)); }
   readonly sources: SourceSpan[] = [];
   readonly ownCaptions = new Set<string>();
+  readonly stored = new Map<string, string>();
   readonly blocks: SourceBlock[] = [];
   readonly notes: string[] = [];
   /** The cells its tables may still have. */
@@ -656,6 +660,7 @@ class Compiler {
   /** A stored text: headings `offset` levels down (in the contents up to `listedLevels`), with its figures and tables. */
   private async richText(text: string, where: string, owner: Owner | null, offset: number, listedLevels: number, keepAlign = true, numberHeadings = false, src = ''): Promise<void> {
     let index = 0;
+    if (src) this.stored.set(src, text);
     for (const p0 of parseMarkup(text)) {
       const p = src ? { ...p0, runs: tag(p0.runs, src) } : p0;
       if (p.table || p.figure || p.image) {
@@ -694,7 +699,8 @@ class Compiler {
   /** A figure's or table's caption: its own (marked as its own for the Live Preview), else its line's in the text (`line`). */
   private ownCaption(owner: Owner, kind: 'figure' | 'table', id: string, block: unknown, line: Run[]): Run[] {
     const src = captionSrc(owner.key, kind, id);
-    if (storedCaption(block) !== null) this.ownCaptions.add(src);
+    const own = storedCaption(block);
+    if (own !== null) { this.ownCaptions.add(src); this.stored.set(src, own); }
     if (owner.key === 'general') return captionRuns(block, line);
     // When migrating formats, mark the old line's printed ranges with their new source.
     if (this.lifting?.has(src)) return line.map((r) => r.src ? { ...r, src } : r);
@@ -2089,6 +2095,7 @@ export async function compileSi(p: SiProject, host: CompileHost, only?: SiPrevie
   // (a file a newer Chemweave wrote isn't used, and is never written over: said, so the text isn't thought lost)
   if (own.newer) c.notes.push(`The custom text typed in the Live Preview (${CUSTOM_TEXT_FILE}) was saved by a newer Chemweave and isn’t shown. Update Chemweave to see it.`);
   const items = own.items.filter((x) => whole || c.blocks.some((b) => b.node === x.node));
+  for (const x of items) c.stored.set(customSrc(x.id), customKey(x));
   const put = items.length ? placeCustomText(doc, c.sources, c.blocks, items) : { doc, sources: c.sources, blocks: c.blocks, placed: [] };
   // the formatting done in the Live Preview that the fields can't hold, put back (preview-format.ts)
   const fmt = only?.kind === 'spectra' ? { items: [], newer: false } : await readPreviewFormatsForCompile(p.folder);
@@ -2111,7 +2118,7 @@ export async function compileSi(p: SiProject, host: CompileHost, only?: SiPrevie
     else if (f.shrink && sum > f.textW) cols = cols.map((w) => Math.floor(((w * f.textW) / sum) * 100) / 100);
     done.objects[f.obj] = { ...o, table: { ...o.table, cols } };
   });
-  return { doc: done, notes: [...new Set(c.notes)], ...(c.spectraShown !== undefined ? { spectraShown: c.spectraShown } : {}), targets: c.targets, sources: put.sources, blocks: put.blocks, custom: put.placed, structures: c.structures, tables: c.tables, ownCaptions: c.ownCaptions };
+  return { doc: done, notes: [...new Set(c.notes)], ...(c.spectraShown !== undefined ? { spectraShown: c.spectraShown } : {}), targets: c.targets, sources: put.sources, blocks: put.blocks, custom: put.placed, structures: c.structures, tables: c.tables, ownCaptions: c.ownCaptions, stored: c.stored };
 }
 
 

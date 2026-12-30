@@ -176,6 +176,9 @@ function gapRegion(spans: Span[], headingBottom: number, textTop: number, page: 
   return [left - 2, headingBottom + 1, right + 2, textTop - 1];
 }
 
+/** What stands at an atom in a drawing, and no word of a text: "MeO", "CO2Me", "t-Bu", "NBoc", "O−", "R1". */
+const ATOM_LETTERS = /^(?:Boc|Cbz|Fmoc|Troc|Alloc|Tol|Mes|SEM|[A-Z][a-z]?|[inst](?![a-z])|\d|[()[\]+\-−–⊕⊖•·*'′₀-₉⁺⁻\s])*$/;
+
 /** The drawing above the compound's label in a scheme (see the top). */
 function labelRegion(spans: Span[], cid: string, series: ReadonlySet<string>, page: readonly [number, number]): Box | null {
   const text = margins(spans), width = text[1] - text[0], [left, right] = pageWide(text, page);
@@ -192,8 +195,8 @@ function labelRegion(spans: Span[], cid: string, series: ReadonlySet<string>, pa
     // up to the nearest line of body text above (a line across most of the width)
     const lines = new Map<number, Span[]>();
     for (const s of spans) if (s.y1 < lab.y0 - 1) { const k = Math.round(s.y1); if (!lines.has(k)) lines.set(k, []); lines.get(k)!.push(s); }
-    // (or of the scheme's labels and yields: the atoms' letters of a drawing, "MeO" and "CO2Me", are as wide on a page with little text)
-    const says = (ss: Span[]): boolean => ss.reduce((n, s) => n + s.text.trim().length, 0) >= 30 || ss.some((s) => labels.includes(s) || /\d\s?%/.test(s.text));
+    // (or of the scheme's labels, conditions and yields: the atoms' letters of a drawing, "MeO" and "CO2Me", are as wide on a page with little text)
+    const says = (ss: Span[]): boolean => ss.some((s) => (labels.includes(s) && !/^(?:C[HDF]3|[HF]3C|N3|H[23]N?)$/.test(plainOf(s))) || !ATOM_LETTERS.test(s.text.trim()));
     const body = [...lines].filter(([, ss]) => Math.max(...ss.map((s) => s.x1)) - Math.min(...ss.map((s) => s.x0)) > 0.6 * width && says(ss)).map(([y]) => y);
     // (none: from the top margin, as a drawing's bonds can stand above the highest text, its atoms' letters)
     const top = body.length ? Math.max(...body) + 2 : Math.min(36, ...spans.map((s) => s.y0)) - 2;

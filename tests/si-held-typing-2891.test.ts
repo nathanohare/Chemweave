@@ -29,7 +29,8 @@ function made(text: string, src = SRC) {
     write: async (_s: string, t: string) => { if (at.fails) refused(); at.stored = t; at.wrote++; },
     writeCustom: async (f: (x: CustomText[]) => CustomText[]) => { if (at.fails === 'read') refused(); const to = f(at.custom); if (at.fails) refused(); at.custom = to; at.wrote++; },
   } as never);
-  const show = (t: string, own: object = owner, gen?: number) => pv.show({ compiled: { doc: { ...newDocument(), runs: [{ text: t }], paras: [{}] } as DocText, sources: [{ start: 0, end: t.length, src }], blocks: [], notes: [], custom: [] }, key: 'whole', owner: own, editable: true, gen } as never);
+  // (`raw`: the text stored, where it isn't what is printed)
+  const show = (t: string, own: object = owner, gen?: number, raw = t) => pv.show({ compiled: { doc: { ...newDocument(), runs: [{ text: t }], paras: [{}] } as DocText, sources: [{ start: 0, end: t.length, src }], blocks: [], notes: [], custom: [], stored: new Map([[src, src === NOTE ? JSON.stringify([raw, []]) : raw]]) }, key: 'whole', owner: own, editable: true, gen } as never);
   show(text);
   const live = pv as never as Live;
   const type = (a: number, s: string, b = a) => { live.file.ed.select(a, b); for (const ch of s) live.ta.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: ch, cancelable: true, bubbles: true })); };
@@ -72,14 +73,26 @@ describe('typing the Live Preview could not save', () => {
     expect(at.stored).toBe('Stir 15 min.');
     expect(at.said.at(-1)).toContain('changed meanwhile, so what you typed could not be saved there: “2”');
     // (the text as it was, with markers that don't print: saved)
-    const same = made('Stir 1 min.');
-    same.at.stored = 'Stir **1** min.';
-    same.type(11, ' Cool.');
-    same.at.fails = 'read';
-    await same.live.writeNow();
-    same.at.fails = '';
-    await same.live.writeNow();
-    expect(same.at.stored).toBe('Stir **1** min. Cool.');
+    // (and with words and numbers that Chemweave prints and does not store)
+    for (const [raw, shown] of [['Stir **1** min.', 'Stir 1 min.'], ['Compound @{c-1} was stirred.', 'Compound 12a was stirred.']]) {
+      const same = made(shown);
+      same.at.stored = raw;
+      same.show(shown, same.owner, undefined, raw);
+      same.type(shown.length, ' Cool.');
+      same.at.fails = 'read';
+      await same.live.writeNow();
+      same.at.fails = '';
+      await same.live.writeNow();
+      expect(same.at.stored).toBe(`${raw} Cool.`);
+    }
+    // (a change of a point or a sign alone is a change)
+    const sign = made('Use 1.5 mL.');
+    sign.type(11, ' Cool.');
+    sign.at.fails = 'read';
+    await sign.live.writeNow();
+    Object.assign(sign.at, { fails: '', stored: 'Use 15 mL.' });
+    await sign.live.writeNow();
+    expect(sign.at.stored).toBe('Use 15 mL.');
   });
   it('is not put over a note another program changed meanwhile', async () => {
     for (const fails of ['write', 'read'] as const) {

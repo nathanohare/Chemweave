@@ -1029,15 +1029,6 @@ export class EditLog {
   of(src: string): FieldEdits | undefined { return this.edits.get(src); }
 }
 
-/** Whether the stored value `raw` is the one a field's text `marked` was printed from, as far as its letters and digits say: read later than it was shown, it may be another program's by now. */
-export function printedFrom(raw: string, marked: string, markup: Markup, kept?: KeptCaptions): boolean {
-  const printed = unmarked(marked);
-  if (!markup) return lettersOf(raw) === lettersOf(printed);
-  const all = markup === 'name' ? namePlainWithPlaces(raw) : withoutLinks(raw, plainWithPlaces(raw));
-  const hidden = markup === 'name' ? [] : hiddenObjects(raw, printed, kept);
-  return lettersOf((hidden.length ? withoutLines(all, hidden, raw.length) : all).plain) === lettersOf(printed);
-}
-
 /** The stored value after `edits` took its printed text from `before` to `now`: each edit put in in turn (else, as when they aren't known from `before` on, the change they make together). */
 export function applyEdits(raw: string, before: string, now: string, markup: Markup, edits: FieldEdits | undefined, kept?: KeptCaptions): string | null {
   if (before === now) return raw;

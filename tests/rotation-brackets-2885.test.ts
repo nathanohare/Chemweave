@@ -53,4 +53,11 @@ describe('a rotation’s brackets in Import SI, read to their end', () => {
     expect(read('c 1.0, CHCl3 25 °C').r).toEqual({ c: '1.0', solvent: 'CHCl3', temperature: '25' });
     expect(read('c 1.0, CHCl3 (filtered through SiO2)').r).toEqual({ c: '1.0', solvent: 'CHCl3' });
   });
+  it('give a solvent with what is said beside it, and no remark’s temperature or name', () => {
+    for (const [inside, solvent] of [['c 1.0, CF3CH2OH', 'CF3CH2OH'], ['c 1.0, (CF3)2CHOH', '(CF3)2CHOH'], ['c 1.0, 95 % EtOH', '95 % EtOH'], ['c 1.0, CHCl3:MeOH = 9:1', 'CHCl3:MeOH = 9:1'], ['c 1.0 in 2,2,2-trifluoroethanol', '2,2,2-trifluoroethanol'], ['c 1.0 in CHCl3 (99% ee)', 'CHCl3'], ['c 1.0 CHCl3 >99% ee', 'CHCl3'], ['c 1.0, CHCl3, dried at 40 °C', 'CHCl3'], ['CHCl3, c 1.0; MeOH, 25 °C, c 0.5', 'CHCl3'], ['c 1.0, CHCl3; natural product: MeOH, 25 °C', 'CHCl3'], ['c 1.0, after recrystallization from EtOAc/hexane', ''], ['c 1.0, epoxide', '']]) expect(read(inside).r, inside).toEqual({ c: '1.0', ...(solvent ? { solvent } : {}) });
+    expect(read('c 1.0, CF3COOH, 25 °C').r).toEqual({ c: '1.0', solvent: 'CF3COOH', temperature: '25' });
+    expect(read('c 1.0, MeOH, entries 3,4').left).toContain('entries 3,4');
+    // (a name's numbers are no concentration, nor is a number that could be read two ways)
+    for (const inside of ['c 1,4-dioxane', 'c 2,2,2-trifluoroethanol', 'c 1,5,20 °C,MeOH']) expect(read(inside).r, inside).not.toHaveProperty('c');
+  });
 });
