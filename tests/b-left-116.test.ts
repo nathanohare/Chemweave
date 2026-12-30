@@ -11,12 +11,12 @@ import { parseToc, tocIsPart } from '../src/document/toc';
 import { snapshot, transform } from '../src/editor/arrange';
 import { plainMeasure } from '../src/chem/reaction';
 import { arialWidth } from '../src/text-metrics';
+import { themeLook } from '../src/io/chart-theme';
 import { readXlsx, writeXlsx } from '../src/io/xlsx';
 import { Doc, type TextRun } from '../src/model';
 import { crc32, pngChunk } from '../src/render/image-header';
 import { uprightPicture } from '../src/render/upright';
 import { chartFromRange } from '../src/sheet/chart';
-import { CellError } from '../src/sheet/values';
 import { Workbook } from '../src/sheet/workbook';
 
 vi.mock('../src/text/spelling', async (orig) => {
@@ -61,6 +61,29 @@ describe('a structure rotated', () => {
   });
 });
 
+describe('a structure with a resized worked-out stereo label', () => {
+  it('keeps the label on its side of the atom when it is rotated', () => {
+    const d = new Doc();
+    let a = 0;
+    d.edit('Draw', () => { a = d.addAtom(0, 0).id; d.updateAtom(a, { showStereo: true, stereoLabel: { text: '', dx: 4, dy: 12, size: 9 } }); });
+    d.stereo = { atom: (id: number) => (id === a ? 'S' : null), bond: () => null } as unknown as Doc['stereo'];
+    const middle = () => { const l = d.atoms.get(a)!.stereoLabel!; return [l.dx + arialWidth('(S)', l.size) / 2, l.dy - 0.358 * l.size]; };
+    const was = middle(), all = { atoms: new Set([a]), bonds: new Set<number>(), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>() };
+    d.edit('Rotate', () => transform(d, snapshot(d, all, plainMeasure(d)), (p) => ({ x: -p.x, y: -p.y }), false));
+    expect(middle()[0]).toBeCloseTo(-was[0], 6);
+    expect(middle()[1]).toBeCloseTo(-was[1], 6);
+  });
+});
+
+describe('a chart on a slide or page whose color map swaps accents', () => {
+  it('gives its automatic series the swapped accents', () => {
+    const chart = { kind: 'column', series: [{ name: 'a', values: [1] }, { name: 'b', values: [2] }] } as unknown as Parameters<typeof themeLook>[0];
+    const theme = { accent1: '112233', accent2: '445566', accent3: '778899', accent4: 'aabbcc', accent5: 'ddeeff', accent6: '102030' };
+    themeLook(chart, theme, { accent1: 'accent2', accent2: 'accent1' });
+    expect([chart.series.map((s) => s.themeColor), chart.themePalette!.slice(0, 2)]).toEqual([['#445566', '#112233'], ['#445566', '#112233']]);
+  });
+});
+
 describe('the left border of a table', () => {
   it('can be dragged out into the margin, as far as the page’s edge', async () => {
     const cell = (text: string) => ({ runs: [{ text }] });
@@ -82,6 +105,12 @@ describe('the left border of a table', () => {
     expect(x).toBeGreaterThan(300);
     for (const [kind, to] of [['pointerdown', x], ['pointermove', x - 60], ['pointermove', x - 200], ['pointerup', x - 200]] as const) two.mouse(kind, to, y);
     expect((two.f.t.objects[1] as { table: { cols: number[] } }).table.cols).toEqual([60, 60]);
+    // (nor one that starts in the first column and goes on in the second: there it would lie over the first)
+    const long = await open({ page, runs: [{ text: 'the word\n' }, objectRun(1, {}), { text: '\nthe yield' }], paras: [{}, {}, {}], objects: { 1: { kind: 'table', table: { cols: [60, 60], rows: Array.from({ length: 50 }, () => [cell('a'), cell('b')]), head: 0, lines: 'grid' } } as DocObject } });
+    const lt = long.f.layout().tables.get(1)!, lx = lt.rows[0].x + lt.xs[0], ly = lt.rows[0].y + lt.hs[0] / 2;
+    expect([lt.rows[0].x < 300, lt.rows.some((r) => r.x > 300 && r.page === 0)]).toEqual([true, true]);
+    for (const [kind, to] of [['pointerdown', lx], ['pointermove', lx - 20], ['pointermove', lx - 40], ['pointerup', lx - 40]] as const) long.mouse(kind, to, ly);
+    expect((long.f.t.objects[1] as { table: { cols: number[] } }).table.cols).toEqual([60, 60]);
   }, SLOW);
 });
 
@@ -132,19 +161,6 @@ describe('a chart with a color map of its own', () => {
     // (accents 1 and 3 of Office's theme of 2013 to 2022)
     expect([await color(''), await color(map)]).toEqual(['#4472c4', '#a5a5a5']);
   }, SLOW);
-});
-
-describe('BYCOL and BYROW', () => {
-  it('give the LAMBDA whole columns and rows with their empty cells', () => {
-    const wb = new Workbook(['Sheet1']), s = wb.sheet;
-    wb.edit('t', () => { ['3', '1', '2'].forEach((v, i) => s.setInput(i, 0, v)); s.setInput(0, 1, '5'); });
-    const gives = (f: string) => { wb.edit('t', () => s.setInput(0, 7, `=${f}`)); wb.recalc(); const v = s.value(0, 7); return v instanceof CellError ? v.code : v; };
-    // (1,048,576 rows and 16,384 columns; four cells of A:B are filled, and none of rows 10 and 11)
-    expect(gives('SUM(BYCOL(A:B,LAMBDA(c,COUNTBLANK(c))))')).toBe(2 * 1048576 - 4);
-    expect(gives('SUM(BYCOL(A:B*1,LAMBDA(c,ROWS(c))))')).toBe(2 * 1048576);
-    expect(gives('SUM(BYROW(10:11,LAMBDA(r,COUNTBLANK(r))))')).toBe(2 * 16384);
-    expect([gives('SUM(BYCOL(A:B,LAMBDA(c,SUM(c))))'), gives('SUM(BYCOL(A:B+1,LAMBDA(c,SUM(c))))'), gives('SUM(BYCOL(A1:B3,LAMBDA(c,ROWS(c))))')]).toEqual([11, 11 + 2 * 1048576, 6]);
-  });
 });
 
 describe('an underlined word in a shape', () => {

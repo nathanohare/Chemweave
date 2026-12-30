@@ -55,7 +55,7 @@ export function themeLook(chart: Chart, theme: Record<string, string>, clrMap?: 
   const accents = [1, 2, 3, 4, 5, 6].map((i) => theme[mapped(`accent${i}`)]).filter((c): c is string => !!c && /^[0-9a-f]{6}$/i.test(c));
   if (accents.length === 6) chart.themePalette = COLOR_TURNS.flatMap(([mod, off]) => accents.map((c) => applyColorMods(c, [...(mod ? [change('lumMod', mod)] : []), ...(off ? [change('lumOff', off)] : [])])));
   // (an automatic series of the first six: the accent Office gives it, saved as that accent; not a pie's, whose slices take them)
-  if (chart.themePalette && chart.kind !== 'pie') chart.series.forEach((s, i) => { if (!s.color && !s.scheme && i < 6) s.scheme = `<a:schemeClr val="${mapped(`accent${i + 1}`, own)}"/>`; });
+  if (chart.themePalette && chart.kind !== 'pie') chart.series.forEach((s, i) => { if (!s.color && !s.scheme && i < 6) s.scheme = `<a:schemeClr val="${mapped(`accent${i + 1}`, own ?? {})}"/>`; });
   shownColors(chart, theme, clrMap, keep);
 }
 

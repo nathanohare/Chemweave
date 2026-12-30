@@ -4762,9 +4762,9 @@ export class DocumentMode {
     const edged = edge ? f.t.objects[edge.id] : undefined;
     if (edge && edged?.kind === 'table') {
       const last = edge.c + 1 >= edged.table.cols.length, by = last && this.tableAlign(f, edge.id) === 'center' ? 2 : 1;
-      const pages = f.layout().pages, page = pages.find((g) => p.y < g.top + g.h) ?? pages[pages.length - 1], indent = f.layout().tables.get(edge.id)?.indent ?? 0;
-      // (a table of the text can go out into the margin, as far as the page's edge, as in Word; one in a cell, a text box or a column with another before it keeps to that)
-      const out = edge.c < 0 && page && objectOffsets(f.t.runs).has(edge.id) && Math.abs(edge.x - indent - page.x - page.setup.left) < 1 ? Math.max(0, edge.x - page.x - indent) : 0;
+      const pages = f.layout().pages, page = pages.find((g) => p.y < g.top + g.h) ?? pages[pages.length - 1], placed = f.layout().tables.get(edge.id), indent = placed?.indent ?? 0;
+      // (a table of the text can go out into the margin, as far as the page's edge, as in Word; one in a cell, a text box or a column with another before it, or that goes on in one, keeps to that)
+      const out = edge.c < 0 && page && objectOffsets(f.t.runs).has(edge.id) && placed?.rows.every((r) => { const g = pages[r.page]; return !!g && Math.abs(r.x - indent - g.x - g.setup.left) < 1; }) ? Math.max(0, edge.x - page.x - indent) : 0;
       const [a, b] = columnReach(edged.table, edge.c, this.tableRoom(f, edge.id), indent, out);
       this.dragging = { kind: 'column', edge, press: e, from: p.x, dx: 0, reach: [a / by, b / by], by, moved: false };
       s.setPointerCapture(e.pointerId);
