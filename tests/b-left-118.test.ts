@@ -2,6 +2,7 @@
 //
 // Small faults left over in SI Projects, references, PubMed IDs, Mass Fragmentation, printing and
 // ribbon menus. Everything read is made here; no chemistry values are checked.
+import { guessSpectrum } from '../src/ui/si-mode';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import ts from 'typescript';
@@ -135,13 +136,14 @@ describe('a table with no headings that another program gave another column', ()
 
 describe('Import SI', () => {
   it('takes a 1-D NOESY with its decoupled nucleus in other brackets, or first, for a 1-D spectrum', () => {
-    for (const s of ['1D 19F[1H] NOESY', '1D 19F(1H) NOESY', '1D {1H}19F NOESY', '1D {1H} 19F NOESY']) expect([s, twoD(s), typeFromText(s)]).toEqual([s, false, '19F']);
+    for (const s of ['1D 19F[1H] NOESY', '1D 19F(1H) NOESY', '1D {1H}19F NOESY', '1D {1H} 19F NOESY']) expect([s, twoD(s), typeFromText(s), guessSpectrum(`${s}.pdf`)]).toEqual([s, false, '19F', '19F']);
     for (const s of ['2D 19F NOESY', '11D {1H}19F NOESY', '{1H}19F NOESY']) expect([s, twoD(s)]).toEqual([s, true]);
   });
   it('finds a compound’s number before “K salt”, and still no temperature', () => {
     expect(findId('1H NMR of 18 K salt', ['2', '18'])).toBe('18');
     for (const s of ['18 K Salt, 1H NMR', '1H NMR of 18 K⁺ salt']) expect(findId(s, ['2', '18'])).toBe('18');
-    for (const s of ['1H NMR, 298 K, 2', '1H NMR at 298 K salt 2', '400 MHz, 298 K complex 2']) expect(findId(s, ['2', '298'])).toBe('2');
+    for (const s of ['1H NMR, 298 K, 2', '1H NMR at 298 K salt 2', '400 MHz, 298 K complex 2', '1H NMR at 298.15 K complex 2', '1H NMR, 298.15 K salt 2']) expect(findId(s, ['2', '15', '298'])).toBe('2');
+    expect(findId('Figure 2. 18 K salt, 1H NMR', ['18'])).toBe('18');
   });
 });
 

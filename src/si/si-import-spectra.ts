@@ -477,8 +477,8 @@ function idPlaces(text: string, cid: string): number[] {
 
 /** What follows a number that is a spectrometer's frequency, or one of several for its nuclei; and one that is a temperature. */
 const FREQUENCY_REST = /^(?:\.\d{1,4})?(?:\s?\/\s?\d{1,4}(?:\.\d{1,4})?){0,4}\s{0,3}M\s?Hz\b/i, TEMPERATURE_REST = /^(?:\.\d{1,3})?\s{0,2}(?:K\b(?!-)|[°º]\s?C\b|℃)/;
-/** A potassium salt's name after a number ("18 K salt", "18 K⁺ salt"), and what comes before a temperature all the same ("at 298 K salt 2", "400 MHz, 298 K complex 2"). */
-const K_SALT = /^\s{0,2}K[+⁺]?\s{1,2}(?:salts?|complex(?:es)?|adducts?|enolates?|alkoxides?|phenoxides?|carboxylates?)\b/i, BEFORE_TEMPERATURE = /(?:\bat|=|M\s?Hz\W{0,3})\s*$/i;
+/** A potassium salt's name after a number ("18 K salt", "18 K⁺ salt"), and what comes before a temperature all the same ("at 298 K salt 2", "400 MHz, 298 K complex 2"; the 15 of "298.15 K salt 2"). */
+const K_SALT = /^\s{0,2}K[+⁺]?\s{1,2}(?:salts?|complex(?:es)?|adducts?|enolates?|alkoxides?|phenoxides?|carboxylates?)\b/i, BEFORE_TEMPERATURE = /(?:\bat|=|M\s?Hz\W{0,3})\s*$|\d[.,]$/i;
 
 /** The first compound ID in a header ("2a — 1H NMR…", "1H NMR of 2", "9a13C NMR"). */
 export function findId(text: string, ids: string[]): string {

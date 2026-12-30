@@ -481,6 +481,23 @@ export function cleanUpMovesStructures(doc: Doc, m: Measure, arrowIds?: Iterable
   return stepsRead(doc, items).some((s) => isLaid(s) && (!ids || ids.has(s.arrow.id)) && PARTS.some((k) => (s.roles[k] ?? []).some((ref) => find(ref)?.atoms.some(held))));
 }
 
+/** The steps Clean Up Reaction would lay out with no atom that `held` says yes to, nor ending at a structure of a step that has one, as that one stays where it is: their arrows. */
+export function stepsNotHeld(doc: Doc, m: Measure, held: (atom: number) => boolean): number[] {
+  const items = itemsOf(doc, m), find = itemFinder(items);
+  const parts = (s: Step, ks: readonly (typeof PARTS)[number][]): Item[] => ks.flatMap((k) => (s.roles[k] ?? []).map((ref) => find(ref)).filter((it): it is Item => !!it));
+  let free = stepsRead(doc, items).filter(isLaid);
+  const stays = new Set<Item>();
+  for (let n = -1; n !== free.length;) { // bounded: free gets shorter each time
+    n = free.length;
+    free = free.filter((s) => {
+      if (!parts(s, PARTS).some((it) => it.atoms.some(held)) && !parts(s, ['products', 'above', 'below', 'plusses']).some((it) => stays.has(it))) return true;
+      for (const it of parts(s, PARTS)) stays.add(it);
+      return false;
+    });
+  }
+  return free.map((s) => s.arrow.id);
+}
+
 function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanExtra): SchemePlan | null {
   const bond = doc.style.bondLength;
   const items = itemsOf(doc, m, extra?.only);
