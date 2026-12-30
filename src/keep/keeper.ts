@@ -536,7 +536,7 @@ export class Keeper {
         this.host.flash(`The browser didn’t allow saving to ${name}. File ▸ Save As saves it elsewhere.`, 8000);
         return 'stop';
       }
-      const web = ref.kind === 'handle' ? await readWebStamp(ref.handle) : null;
+      const web = ref.kind === 'handle' ? await answers(readWebStamp(ref.handle)) : null;
       const disk = web ? web.now : await answers(stampOf(ref));
       // (a path the browser can't look at is taken as gone, as before: AutoSave waits rather than writing a new file; a browser that has to ask for permission first says nothing of the file)
       const missing = disk ? undefined : ref.kind === 'path' ? (desktop ? await answers(fileMissing(ref.path)) : true) : web && ref.kind === 'handle' && !(await waitsForPermission(ref.handle)) ? web.missing : undefined;

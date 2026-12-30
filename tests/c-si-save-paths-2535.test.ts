@@ -181,7 +181,7 @@ describe('File ▸ Save As of an SI project', () => {
       load: async (m: string) => (m.endsWith('merge/history') ? { isHistory: () => true } : { SI_FILE_EXT: 'chemsi', asSiFile: (x: string) => x, isPackTaken: (e: Error) => e.message === 'taken', packSkips: () => [], DiskFolder: class { entries = async (): Promise<unknown[]> => []; }, SiProject: { open: async () => ({ currentLock: async () => ({ user: 'jdoe', computer: 'LAPTOP' }) }) }, setSnapshotFolder: () => {}, hasChangesBeside: async () => false, savePlainTo: async (...a: unknown[]) => { saved.push(['plain', a[2]]); return true; } }),
     };
     const run = <T>(name: string): T => {
-      const js = ts.transpileModule((main.match(/^const si(?:StampOf|Gone) = .*$/gm) ?? []).join('\n') + '\n' + (cut('isLinkTo') + cut(name)).replaceAll('import(', 'load('), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+      const js = ts.transpileModule((main.match(/^const (?:siStampOf|siGone|noAnswerFrom) = .*$/gm) ?? []).join('\n') + '\n' + (cut('siThere') + cut('isLinkTo') + cut(name)).replaceAll('import(', 'load('), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
       return new Function(...Object.keys(deps), `${js}; return ${name};`)(...Object.values(deps)) as T;
     };
     return { said, saved, packed, convert: () => run<(dir: string) => Promise<unknown>>('convertSiFolder')('/d/Old'), saveAs: () => run<(t: unknown) => Promise<boolean>>('saveSiFileAs')(tab), plain: () => run<(x: unknown) => Promise<void>>('saveSiWithoutHistory')(p) };

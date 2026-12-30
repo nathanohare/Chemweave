@@ -129,7 +129,7 @@ describe('a change that reaches the project file while a save packs it', () => {
     // (the browser looks at the file again itself, between packing it and writing it)
     const web = fn('async function saveSiWeb(');
     expect(web).toContain('let checked: FileStamp | null | undefined;');
-    expect(web).toContain("const since = (checked || wasMissing) && ref.kind === 'handle' ? (await readWebStamp(ref.handle)).now : null;");
+    expect(web).toContain("const since = (checked || wasMissing) && ref.kind === 'handle' ? (await webStampSoon(ref.handle)).now : null;");
     expect(web).toContain("if ((checked || wasMissing) && ref.kind === 'handle' && !same) {");
     expect(web).toContain('was changed somewhere else while it was being saved, so nothing was saved over it.');
     // (and what was changed here is kept: the save stops before it writes)

@@ -557,7 +557,7 @@ export const drawingCounts = (s: { atoms: number; bonds: number; captions: numbe
   [counted(s.atoms, 'atom'), counted(s.bonds, 'bond'), counted(s.captions, 'caption'), counted(s.arrows, 'arrow')].join(', ');
 
 /** A save under way: whether it has begun to write (`to`: where), and what to call once the file is taking too long. */
-interface Going { on: boolean; slow: (to: FileRef) => void; to?: FileRef; /** It took too long, and the person was told. */ late?: boolean }
+interface Going { on: boolean; /** Which save it is, in the order they were asked for. */ turn: number; slow: (to: FileRef) => void; to?: FileRef; /** It took too long, and the person was told. */ late?: boolean }
 
 /** Said of a save that has not ended: a drive that stopped answering may keep it for ever. */
 const stillSavingNote = (name: string): string => `${name} is still being saved. If the drive it is on has stopped answering, File ▸ Save As keeps your work somewhere else.`;
@@ -2399,7 +2399,7 @@ export class Workspace {
     const slow = new Promise<'slow'>((r) => { slowNow = () => r('slow'); });
     this.turnsSlow.set(mine, slow);
     // (listed before anyone waiting for it is told, so that none of them writes beside it)
-    const going: Going = { on: false, slow: (to) => { going.late = true; this.slowSaves.push({ tab, ref: to, done: mine }); slowNow(); } };
+    const going: Going = { on: false, turn: ++this.turns, slow: (to) => { going.late = true; this.slowSaves.push({ tab, ref: to, done: mine }); slowNow(); } };
     /** Whether an earlier save to the same file has still not ended. */
     const stuck = async () => {
       const at = ref ?? tab.ref;
@@ -2444,6 +2444,8 @@ export class Workspace {
     // a Save As that went first moved the tab to another file: Save follows it there, and AutoSave
     // only when it keeps that file saved (else it is dropped, and the changes stay unsaved)
     if (how === 'autosaved' && !this.canAutoSave(tab)) return false;
+    // (a Save As to another file still going on, on a slow drive: the changes are to go there, and the file before it stays as it was. AutoSave tries again later)
+    if (how === 'autosaved' && this.slowSaves.some((s) => (s.tab === tab || this.heirOf(s.tab) === tab) && s.ref !== tab.ref && !sameRef(s.ref, tab.ref))) return false;
     // (Work on a Copy chosen while it waited: the copy has no file, so it is asked where to put it)
     // (nor is anyone asked about a tab closed meanwhile)
     if (!this.savesInPlace(tab)) return this.tabs.includes(tab) ? 'save-as' : false;
@@ -2454,6 +2456,10 @@ export class Workspace {
   slowAfter = 30_000;
   /** Resolves once a save being waited for (`writing`) is taking too long. */
   private turnsSlow = new WeakMap<Promise<unknown>, Promise<'slow'>>();
+  /** How many saves have been asked for (Going's `turn`). */
+  private turns = 0;
+  /** The last save each tab took its file from, and that file. */
+  private lastSaved = new WeakMap<Tab, { turn: number; ref: FileRef }>();
   /** The saves that took too long and have not ended, with the file each is writing. */
   private slowSaves: { tab: Tab; ref: FileRef; done: Promise<unknown> }[] = [];
 
@@ -2480,7 +2486,7 @@ export class Workspace {
     // when the drawing was encoded tells whether it changed since
     const drawing = !tab.deck && !tab.book && !tab.document;
     let changes = 0;
-    const was = tab.ref, savedBefore = tab.savedAt;
+    let was = tab.ref;
     // (Work on a Copy chosen while a save to the tab's own file was under way: that file is someone else's to save now)
     // (also where another window of the document took over from the tab, closed meanwhile: heirOf)
     const moved = (from: FileRef) => {
@@ -2488,7 +2494,13 @@ export class Workspace {
       // (that window has the file as it was until this save hands it on: savedFor)
       return !at(tab.ref) || (heir !== tab && !at(heir.ref) && heir.ref !== was && !sameRef(heir.ref, was));
     };
-    const movedOff = () => (ref === was || sameRef(ref, was)) && moved(was);
+    // (a slow Save As asked for before this save, which ended while this one waited or wrote: this one is the later, and the tab
+    // goes with it, from the file that one gave it)
+    const followEarlier = () => {
+      const last = this.lastSaved.get(tab);
+      if (last && last.turn < going.turn && moved(was) && (last.ref === tab.ref || sameRef(last.ref, tab.ref))) was = tab.ref;
+    };
+    const movedOff = () => { followEarlier(); return (ref === was || sameRef(ref, was)) && moved(was); };
     const saidMoved = () => { this.hooks.flash(`${name} was already being saved when the copy was made, so your last changes are in it too. ${this.heirOf(tab).name} is still to be saved.`, 9000); return false; };
     let enc;
     try {
@@ -2566,8 +2578,8 @@ export class Workspace {
     // (the write had begun by then: the copy stays a copy, unsaved, and what went to the file is said)
     // (nor is anything said when it took so long that the tab was saved as another file meanwhile)
     if (movedOff()) return going.late && this.heirOf(tab).ref.kind !== 'none' ? false : saidMoved();
-    // (a Save As that took so long that the tab was saved elsewhere meanwhile: it stays the file it was last saved as)
-    if (going.late && !(ref === was || sameRef(ref, was)) && (moved(was) || tab.savedAt !== savedBefore)) return false;
+    // (a Save As that took so long that a save asked for after it is over, or that a copy was made: the tab stays with that file)
+    if (going.late && !(ref === was || sameRef(ref, was)) && (moved(was) || (this.lastSaved.get(tab)?.turn ?? 0) > going.turn)) return false;
     if (!drawing) {
       tab.savedEdits = edits;
       tab.dirty = (tab.deck?.edits ?? tab.book?.edits ?? tab.document?.edits) !== edits;
@@ -2576,6 +2588,7 @@ export class Workspace {
     }
     tab.ref = ref;
     tab.name = name;
+    this.lastSaved.set(tab, { turn: going.turn, ref });
     const { savedAt, savedHow, ketJson, wordInside, macrosLeftOut } = tab;
     // (saved by hand without its macros: AutoSave may save it from here on)
     if (tab.book?.macros && !auto) tab.macrosLeftOut = extensionOf(name) !== XLSM.extension;
