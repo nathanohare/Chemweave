@@ -83,7 +83,7 @@ import { applyColorMods, customDash, dmlFraction, partsColorHex, systemColorHex,
 import { freshBox, sizedBox } from '../sheet/chart-box';
 import { chartBoxPng } from '../render/chart-box-paint';
 import { contentsAlt } from '../accessibility';
-import { DAMAGED_KEPT, DEEP_KEPT, elementXml, readKeptParts, readTree, type ContentControl, type KeptParts } from './kept-parts';
+import { DAMAGED_KEPT, NO_TYPES_NOTE, DEEP_KEPT, elementXml, readKeptParts, readTree, type ContentControl, type KeptParts } from './kept-parts';
 import { cmlGuid } from './cml';
 import { shownSig } from '../document/shown-figure';
 import { GEOS, GEO_BY_ID, compoundPathId, freeformId } from '../design/geo';
@@ -91,13 +91,14 @@ import { pagePenField } from '../design/ink';
 import { wordOutlines, wordShapePaths } from './word-shape-path';
 import { chordLocal } from '../objects';
 import { maxOf, minOf, pushAll } from './min-max';
-import { GUIDES_NOTE, overlaidText, withoutGuides } from './phonetic';
+import { equationText, eqWithin, GUIDES_NOTE, isEq, overlaidText, plainOfEq, shownOfEq, withoutGuides } from './phonetic';
 import { presetColorHex } from '../css-colors';
 import { cropFraction, cropKeeps } from '../render/crop';
 import { trimEndWhere } from '../text/space-runs';
 import { hashOf } from '../text/hash';
 import { linePoints } from '../text/line-spacing';
-import { fromCp1252, LONG_MARK_NOTE, MAX_NOTE_MARK, SIGN_FONT, shortMark, symbolSign } from './doc-build';
+import { eqLook, eqPos, withLooks, type EqLook } from './eq-field';
+import { fromCp1252, LONG_MARK_NOTE, MAX_NOTE_MARK, SIGN_FONT, wordsLevel, shortMark, symbolSign } from './doc-build';
 import { chunkCopy, chunkPieces, chunkSays, chunkText, type ChunkText } from './alt-chunk';
 
 export interface DocxReadDeps {
@@ -192,6 +193,7 @@ const WARN = {
   damagedHeaders: 'A header or footer of this file was damaged and was left out; the text was read.',
   missingHeaders: 'A header or footer is missing from this file and was left out; the text was read.',
   damagedKept: DAMAGED_KEPT,
+  damagedTypes: NO_TYPES_NOTE,
   deepKept: DEEP_KEPT,
   damagedFonts: 'The font list of this file was damaged or missing and was left out (the fonts it names are used as the system has them); the text was read.',
   notes: 'Footnotes and endnotes inside table cells were left out.',
@@ -431,7 +433,7 @@ interface Ctx { base: RProps; pieces: Piece[]; cell: boolean; /** Comments on a 
  * text only, whether it asks for other styles or marked entries, whether its lines have Word's styles (toc 1 to toc 9) and one is past the third level, and its lines as Word last wrote them.
  */
 interface ContentsLines { at: number; levels: number; part: boolean; others: boolean; styled: boolean; deep: boolean; lines: string[]; /** The label of a table of figures ('' for every caption); left out for a table of contents. */ figures?: string }
-interface Field { /** What it is inside of (openField): text not shown, the innermost table of contents (`toc`: with its object), and the innermost whose lines are gathered. */ around?: { swallowed: boolean; toc?: Field; contents?: Field; list?: Field }; /** The part of its instruction deleted with Track Changes. */ lost?: string; /** A caption number kept as Word had it whose result is hidden text (w:vanish): its text is the cached number, shown as nothing. */ hid?: boolean; /** Its result held hidden text (and the text of it that was not deleted), and shown text that is more than spaces. */ hidSeen?: boolean; hidText?: string; visSeen?: boolean; instr: string; phase: 'instr' | 'result'; swallow: boolean; /** The field's own data (w:fldData, base64): EndNote's citations. */ data?: string; text: string; props: RProps; /** How its result's first text looks, which is what Word shows (EndNote sets superscript only there). */ shown?: RProps; done: boolean; ref?: { id: number; mark: string; text: string; above?: boolean; page?: boolean; number?: string }; toc?: boolean; /** A table of contents (TOC \\o): its object, which takes the look of its lines as Word last wrote them. */ tocId?: number; /** The lines a table of contents shows, where they may be more than the headings (contentsKept). */ list?: ContentsLines; /** A form field's settings (w:ffData), and the form field made of it. */ ff?: Element; form?: number; /** A HYPERLINK field: the link open before it, put back at its end. */ before?: { link: string | undefined }; /** A manager's citation (its object) whose shown text is kept; a manager's bibliography (its object) whose entries are kept. */ cite?: number; bib?: number; /** Its separator (where its result starts). */ sep?: Element; /** Another field inside its instruction. */ inner?: boolean; /** A field kept as Word had it: the object made of it (its result is gathered into it). */ kept?: number; /** The field itself was deleted while Word tracked changes (its result is kept as it was, deleted text and all). */ gone?: boolean }
+interface Field { /** How its instruction's text looks (eqLook). */ looks?: EqLook[]; /** The first field in the instruction of the one round it. */ firstInner?: boolean; /** What it is inside of (openField): text not shown, the innermost table of contents (`toc`: with its object), and the innermost whose lines are gathered. */ around?: { swallowed: boolean; toc?: Field; contents?: Field; list?: Field }; /** The part of its instruction deleted with Track Changes. */ lost?: string; /** A caption number kept as Word had it whose result is hidden text (w:vanish): its text is the cached number, shown as nothing. */ hid?: boolean; /** Its result held hidden text (and the text of it that was not deleted), and shown text that is more than spaces. */ hidSeen?: boolean; hidText?: string; visSeen?: boolean; instr: string; phase: 'instr' | 'result'; swallow: boolean; /** The field's own data (w:fldData, base64): EndNote's citations. */ data?: string; text: string; props: RProps; /** How its result's first text looks, which is what Word shows (EndNote sets superscript only there). */ shown?: RProps; done: boolean; ref?: { id: number; mark: string; text: string; above?: boolean; page?: boolean; number?: string }; toc?: boolean; /** A table of contents (TOC \\o): its object, which takes the look of its lines as Word last wrote them. */ tocId?: number; /** The lines a table of contents shows, where they may be more than the headings (contentsKept). */ list?: ContentsLines; /** A form field's settings (w:ffData), and the form field made of it. */ ff?: Element; form?: number; /** A HYPERLINK field: the link open before it, put back at its end. */ before?: { link: string | undefined }; /** A manager's citation (its object) whose shown text is kept; a manager's bibliography (its object) whose entries are kept. */ cite?: number; bib?: number; /** Its separator (where its result starts). */ sep?: Element; /** Another field inside its instruction. */ inner?: boolean; /** A field kept as Word had it: the object made of it (its result is gathered into it). */ kept?: number; /** The field itself was deleted while Word tracked changes (its result is kept as it was, deleted text and all). */ gone?: boolean }
 /** Word's lists as counted so far in one text: the number each level has reached, start overrides still to come, and the lists met. */
 interface WordCount { counters: Map<string, (number | undefined)[]>; pending: Map<string, (number | undefined)[]>; used: Set<string> }
 const wordCount = (): WordCount => ({ counters: new Map(), pending: new Map(), used: new Set() });
@@ -827,7 +829,7 @@ class DocxReader {
         this.warn(restricted ? 'damagedSettings' : e instanceof PartTooDeep ? 'deepPart' : 'damagedPart');
       }
     }
-    if (!pkg.typesSound()) this.warn(pkg.typesDeep ? 'deepKept' : 'damagedKept');
+    if (!pkg.typesSound()) this.warn(pkg.typesDeep ? 'deepKept' : 'damagedTypes');
     this.readTheme();
     this.readStyles();
     this.readNumbering();
@@ -1519,9 +1521,12 @@ class DocxReader {
     const restart = kid(l, 'lvlRestart') ? Number(this.a(kid(l, 'lvlRestart'))) : NaN;
     const rp = this.readRPr(kid(l, 'rPr'));
     const r = { ...(rp.bold !== undefined ? { bold: rp.bold } : {}), ...(rp.italic !== undefined ? { italic: rp.italic } : {}) };
+    const fmt = this.a(kid(l, 'numFmt')) ?? 'decimal', text = this.a(kid(l, 'lvlText')) ?? '';
+    // (one with no number but words, "Part": a numbered level that shows them)
+    const words = fmt === 'none' ? wordsLevel(255, text, Number(this.a(l, 'ilvl')) || 0) : null;
     return {
       ...(Object.keys(r).length ? { r } : {}), ...(rp.font ? { font: rp.font } : {}),
-      fmt: this.a(kid(l, 'numFmt')) ?? 'decimal', text: this.a(kid(l, 'lvlText')) ?? '', p: this.readPPr(kid(l, 'pPr')),
+      ...(words?.nfc === 0 ? { fmt: 'decimal', text: words.text } : { fmt, text }), p: this.readPPr(kid(l, 'pPr')),
       start: Number.isFinite(start) ? Math.round(start) : 0, ...(Number.isFinite(restart) ? { restart: Math.round(restart) } : {}),
     };
   }
@@ -3410,7 +3415,7 @@ class DocxReader {
         case 'br': case 'cr': if (r && !this.swallowing()) this.lineBreak(ctx); break;
         case 'fldChar': if (r) this.fieldChar(e, r, ctx); break;
         case 'commentRangeStart': case 'commentRangeEnd': this.cmtRange(e); break;
-        case 'instrText': case 'delInstrText': if (r) { const top = this.fields[this.fields.length - 1]; if (top?.phase === 'instr') top.instr += e.textContent ?? ''; } break;
+        case 'instrText': case 'delInstrText': if (r) { const top = this.fields[this.fields.length - 1]; if (top?.phase === 'instr') this.toCode(top, e.textContent ?? '', r); } break;
         // (inside a run only its text is read; outside one, whatever holds runs is gone into)
         default: if (!r) push(kids(e), r);
       }
@@ -3599,13 +3604,15 @@ class DocxReader {
         }
         case 'cr': if (!this.swallowing()) this.lineBreak(ctx); break;
         case 'sym': {
-          const s = this.symbol(c);
+          const s = this.symbol(c), top = this.fields[this.fields.length - 1];
+          // (a sign put in an equation field's instruction)
+          if (s && top?.phase === 'instr' && isEq(top.instr) && !this.revDeleted()) { this.toCode(top, s.text.replace(/[\\(),;]/g, '\\$&'), { ...r, font: s.font }); break; }
           if (s) this.emitText(ctx, s.text, { ...r, font: s.font ?? ctx.base.font });
           break;
         }
         case 'fldChar': this.fieldChar(c, r, ctx); break;
         // (a part of the instruction deleted with Track Changes is no part of it now, but in a field deleted whole)
-        case 'instrText': case 'delInstrText': { const top = this.fields[this.fields.length - 1]; if (top?.phase === 'instr') { if (top.gone || !this.revDeleted()) top.instr += c.textContent ?? ''; else top.lost = (top.lost ?? '') + (c.textContent ?? ''); } break; }
+        case 'instrText': case 'delInstrText': { const top = this.fields[this.fields.length - 1]; if (top?.phase === 'instr') { if (top.gone || !this.revDeleted()) this.toCode(top, c.textContent ?? '', r); else top.lost = (top.lost ?? '') + (c.textContent ?? ''); } break; }
         case 'drawing': if (!this.swallowing() && !this.c4wInstead(c, r, ctx)) this.drawing(c, r, ctx); break;
         case 'pict': if (!this.swallowing() && !this.c4wInstead(c, r, ctx)) this.vml(c, r, ctx, null); break;
         case 'object': if (!this.swallowing() && !this.c4wInstead(c, r, ctx)) this.vml(c, r, ctx, c); break;
@@ -3658,8 +3665,9 @@ class DocxReader {
       const data = kid(c, 'fldData')?.textContent?.trim();
       const ff = kid(c, 'ffData');
       const outer = this.fields[this.fields.length - 1];
+      const first = outer?.phase === 'instr' && !outer.inner;
       if (outer?.phase === 'instr') outer.inner = true;
-      this.openField({ instr: '', phase: 'instr', swallow: false, text: '', props: r, done: false, ...(this.revDeleted() ? { gone: true } : {}), ...(data ? { data } : {}), ...(ff ? { ff } : {}) });
+      this.openField({ instr: '', phase: 'instr', swallow: false, text: '', props: r, done: false, ...(first ? { firstInner: true } : {}), ...(this.revDeleted() ? { gone: true } : {}), ...(data ? { data } : {}), ...(ff ? { ff } : {}) });
     }
     else if (type === 'separate') {
       const f = this.fields[this.fields.length - 1];
@@ -3667,16 +3675,40 @@ class DocxReader {
       f.phase = 'result';
       f.shown = this.resultLook(c, ctx);
       f.sep = c;
-      this.startField(f, ctx);
+      if (!this.eqInField(f, this.fields[this.fields.length - 2])) this.startField(f, ctx);
     } else if (type === 'end') {
       const f = this.fields.pop();
       if (!f) return;
-      if (f.phase === 'instr') { f.phase = 'result'; this.startField(f, ctx); }
+      if (f.phase === 'instr') { f.phase = 'result'; if (!this.eqInField(f, this.fields[this.fields.length - 1])) this.startField(f, ctx); }
       // a field inside another's instruction (EndNote's EN.CITE.DATA): its data is the outer field's
       const outer = this.fields[this.fields.length - 1];
       if (f.data && outer?.phase === 'instr' && !outer.data) outer.data = f.data;
       this.fieldEnded(f);
     }
+  }
+
+  /** More of a field's instruction, in a run with look `r`. */
+  private toCode(f: Field, text: string, r: RProps): void {
+    eqLook((f.looks ??= []), f.instr.length, eqPos(r.pos === 'sup', r.pos === 'sub', r.raise), rt.isSymbolFont(r.font ?? ''));
+    f.instr += text;
+  }
+
+  /** An EQ field with no result in the instruction of another field: a part of that equation, or of an index entry's text. Whether it was put there. */
+  private eqInField(f: Field, outer: Field | undefined): boolean {
+    if (outer?.phase !== 'instr' || f.gone || f.props.hidden || (f.sep && (this.hasResultText(f) || !this.plainResult(f)))) return false;
+    const eq = isEq(outer.instr), sign = eq ? symbolSign(f.instr, f.props.font ?? '') : null;
+    const got = isEq(f.instr) && (eq || /^\s*(?:XE|TA)\b/i.test(outer.instr)) ? equationText(f.instr, f.looks) : null;
+    if (sign ? sign.sign : !got || (!got.text && got.tex === undefined)) return false;
+    if (eq) {
+      const code = { inst: outer.instr, looks: (outer.looks ??= []) };
+      eqWithin(code, { inst: f.instr, looks: f.looks ?? [] }, got, sign ? (rt.isSymbolFont(sign.font ?? f.props.font ?? '') ? rt.fromSymbolFont(sign.ch) : sign.ch) : undefined);
+      outer.instr = code.inst;
+    } else outer.instr += plainOfEq(got!).replace(/["\\:]/g, '\\$&');
+    if (got?.note) this.warnings.add(got.note);
+    // (it is no longer a field in that one's instruction)
+    if (eq && f.firstInner) outer.inner = false;
+    f.swallow = true;
+    return true;
   }
 
   /**
@@ -4005,17 +4037,21 @@ class DocxReader {
     if (!ins || /^ADDIN\b/i.test(ins)) return;
     // a SYMBOL field with no result, or a blank one: the character its instruction gives, in its font, as Word shows it
     // (and an EQ field that lays characters over one another, a phonetic guide of an older file: the text it is on)
-    const over = !f.inner && !f.props.hidden && !f.shown?.hidden ? overlaidText(ins) : null;
+    // (any other EQ field shows its equation in one line, (a)/(b): it is kept as the field it is, which Word draws)
+    const shown = !f.inner && !f.props.hidden && !f.shown?.hidden ? shownOfEq(f.instr, f.looks) : null;
+    // (in the instruction of a field that isn't read here, a contents entry's TC, it shows nothing)
+    const over = shown && (!isEq(ins) || overlaidText(ins) || !this.fields.some((x) => x !== f && x.phase === 'instr')) ? shown : null;
     const signed = over ? { ch: over.text, font: undefined, size: undefined } : !f.inner && !f.props.hidden && !f.shown?.hidden ? symbolSign(ins, (f.shown ?? f.props).font ?? '') : null;
     if (signed && !this.hasResultText(f, simple) && !this.hasResultText(f, simple, true) && this.plainResult(f, simple)) {
-      const at = f.shown ?? f.props, font = signed.font ?? at.font, greek = rt.isSymbolFont(font);
+      const at = f.shown ?? f.props, font = signed.font ?? at.font, greek = rt.isSymbolFont(font), letters = greek && !over;
       const look: RProps = { ...at, ...(greek ? { font: ctx.base.font } : signed.font ? { font: signed.font } : {}), ...(signed.size ? { size: signed.size } : {}) };
-      const text = greek ? rt.fromSymbolFont(signed.ch) : signed.ch;
+      const text = letters ? rt.fromSymbolFont(signed.ch) : signed.ch;
       f.swallow = true;
       // (kept as its field, but for one in a cell, which holds text only)
-      if (over && ctx.cell) this.warnings.add(over.note);
-      if (ctx.cell) this.piece(ctx).runs.push({ ...this.runStyle(look), text });
-      else this.emitObject(ctx, { kind: 'field', code: 'word', instr: f.instr, text }, look, true);
+      if (over?.note && ctx.cell) this.warnings.add(over.note);
+      if (ctx.cell && over?.parts) pushAll(this.piece(ctx).runs, over.parts.map((p) => ({ ...this.runStyle({ ...look, pos: p.at === 'up' ? 'sup' as const : 'sub' as const }), text: p.text })));
+      else if (ctx.cell) this.piece(ctx).runs.push({ ...this.runStyle(look), text });
+      else this.emitObject(ctx, { kind: 'field', code: 'word', instr: over ? withLooks(f.instr, f.looks ?? []) : f.instr, text }, look, true);
       return;
     }
     // any other field (a note's number, a heading's text, a calculation): kept as Word had it,

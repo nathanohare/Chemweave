@@ -326,8 +326,8 @@ function wordsOf(text: string): Words | null {
 function sumsOf(tree: Node, named: (name: string) => RefToken | undefined): RefToken[] | null {
   const from: RefToken[] = [];
   let unsized = false;
-  const sized = sumRangesIn(tree, named, (criteria, sum) => {
-    const some = sumRangesFrom(criteria, sum);
+  const sized = sumRangesIn(tree, named, (criteria, sum, there) => {
+    const some = sumRangesFrom(criteria, sum, there);
     if (some) pushAll(from, some); else unsized = true;
   });
   return unsized ? null : [...from, ...sized];
