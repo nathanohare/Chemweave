@@ -65,8 +65,8 @@ export function typeFromText(text: string): string {
   if (TWO_D.test(text)) {
     if (twoD(text)) return '2D NMR';
     // (a 1-D experiment of another nucleus named with no "NMR", "19F 1D NOESY": its nucleus; else a proton's)
-    // (the first of the nuclei it names that has a type of its own: "400 MHz 19F 1D NOESY" is 19F, not "400M")
-    for (const m of text.matchAll(/(?:^|[^\w{])([\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\s*([A-CE-Z][a-z]?)(?![a-z])/g)) {
+    // (the first of the nuclei it names that has a type of its own: "400 MHz 19F 1D NOESY" is 19F, not "400M"; one decoupled in square brackets before it, "[1H]19F", is not the one seen)
+    for (const m of text.matchAll(/(?:^|[^\w{])([\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\s*([A-CE-Z][a-z]?)(?![a-z]|(?:,\s?[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}[A-Z][a-z]?)?\][\s-]{0,2}(?:1H|13C|19F|31P|11B|¹H|¹³C|¹⁹F|³¹P|¹¹B)(?![A-Za-z]))/g)) {
       const nucleus = `${plainDigits(m[1])}${m[2]}`;
       if (OWN_TYPES.includes(nucleus)) return nucleus;
     }
