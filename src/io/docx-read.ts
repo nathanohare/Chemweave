@@ -181,17 +181,18 @@ const MAX_READ_NESTING = 200;
 const WARN = {
   links: 'Links were kept as plain text.',
   deepPart: 'A part of this file (such as its styles, settings or notes) is nested too deeply to be read and was left out; the text was read.',
-  missingSettings: 'The settings of this file are missing and were left out; the text was read.',
-  damagedSettings: 'The settings of this file were damaged, or nested too deeply to be read, and were left out, with any editing restriction (Restrict Editing) the document had; the text was read.',
+  missingSettings: 'The settings of this file are missing from it; the text was read.',
+  damagedSettings: 'The settings of this file were damaged, or nested too deeply to be read, and were left out; the text was read. If the document had an editing restriction (Restrict Editing), it has none now.',
   damagedPart: 'A part of this file that holds its properties or settings was damaged and was left out; the text was read.',
   damagedStyles: 'The styles of this file were damaged or missing and were left out; the text was read.',
+  damagedLinks: 'The list of links and pictures of a part of this file (notes, a header or a footer) was damaged, so those in it were left out; the text was read.',
   damagedNumbering: 'The list numbering of this file was damaged or missing and was left out; the text was read.',
   damagedTheme: 'The theme of this file (its theme fonts and colors) was damaged or missing and was left out; the text was read.',
   damagedNotes: 'The footnotes or endnotes of this file were damaged or missing and were left out; the text was read.',
   damagedComments: 'The comments of this file (or their replies and Resolved marks) were damaged or missing and were left out; the text was read.',
   damagedCommentTimes: 'The exact (UTC) times and lasting IDs of this file\'s comments were damaged or missing and were left out; the comments, their replies and Resolved marks were read.',
   damagedHeaders: 'A header or footer of this file was damaged and was left out; the text was read.',
-  missingHeaders: 'A header or footer is missing from this file and was left out; the text was read.',
+  missingHeaders: 'A header or footer is missing from this file; the rest was read.',
   damagedKept: DAMAGED_KEPT,
   damagedTypes: NO_TYPES_NOTE,
   deepKept: DEEP_KEPT,
@@ -237,7 +238,7 @@ const WARN = {
   drawingCrop: 'Cropping and color changes made in Word to some structures aren\'t shown here (the structures stay editable). They are saved back to Word while those structures are unchanged.',
   macros: 'This document has macros (VBA). They are never run here, and they are left out when it is saved.',
   fields: 'Some fields were kept as the text they showed.',
-  contentsLines: 'A table of contents or figures with other lines than one made here has (its levels, styles, captions, marked entries or page numbers) was kept as the lines it showed. It no longer updates.',
+  contentsLines: 'A table of contents or figures that is made up differently from one inserted here (its levels, styles, captions, marked entries or page numbers) was kept as the lines it showed. It no longer updates.',
   hidden: 'Hidden text is kept and saved back to Word, but isn\'t shown here.',
   hiddenCells: 'Hidden text in table cells and notes was left out.',
   drawingsAgain: 'Some large structures are shown many times in this file. Past a limit, they came in as pictures, or were left out where they had none.',
@@ -546,6 +547,7 @@ function inCharset(code: number, charset: number): string {
 const round = (v: number, k = 100) => Math.round(v * k) / k;
 /** The widest a table or a column of one is in Word, in points: 22 inches. */
 const WORD_WIDEST = 1584;
+const NO_RELS: ReturnType<PackageReader['rels']> = new Map();
 /** A table's gridSpan or gridBefore: Word allows 63 columns (`most`: a table made here, as wide as it was made), so a damaged count is held to that. */
 const gridCount = (v: string | null, least: number, most = WORD_MAX_COLS): number => Math.min(most, Math.max(least, Math.trunc(Number(v ?? least)) || least));
 
@@ -1037,6 +1039,17 @@ class DocxReader {
   /** The width of the table cell being read (a table inside it is measured by it), or null outside a table. */
   private cellRoom: number | null = null;
 
+  /** The parts and links a part names (its .rels); none when that list is damaged: its text is read, without them. */
+  private partRels(part = this.part): ReturnType<PackageReader['rels']> {
+    try { return this.pkg.rels(part); } catch { this.warn('damagedLinks'); return NO_RELS; }
+  }
+
+  /** A space, an indent or a tab's place in points: no more than Word's own most, 22 inches, either way (a damaged file can say anything). */
+  private space(el: Element | null | undefined, name: string): number | undefined {
+    const v = this.tw(el, name);
+    return v === undefined ? undefined : Math.max(-WORD_WIDEST, Math.min(WORD_WIDEST, v));
+  }
+
   /** A measure in twentieths of a point, in points. */
   private tw(el: Element | null | undefined, name: string): number | undefined {
     const v = this.a(el, name);
@@ -1235,21 +1248,21 @@ class DocxReader {
           break;
         }
         case 'spacing': {
-          const b = this.tw(c, 'before'), af = this.tw(c, 'after'), line = this.a(c, 'line');
+          const b = this.space(c, 'before'), af = this.space(c, 'after'), line = this.a(c, 'line');
           // "automatic" spacing (from web pages) is 14 pt
           if (yes(this.a(c, 'beforeAutospacing'))) out.before = 14;
           else if (b !== undefined) out.before = b;
           if (yes(this.a(c, 'afterAutospacing'))) out.after = 14;
           else if (af !== undefined) out.after = af;
-          if (line !== null && Number.isFinite(parseFloat(line))) out.line = { v: parseFloat(line), rule: this.a(c, 'lineRule') ?? 'auto' };
+          if (line !== null && Number.isFinite(parseFloat(line))) out.line = { v: Math.min(20 * WORD_WIDEST, parseFloat(line)), rule: this.a(c, 'lineRule') ?? 'auto' };
           break;
         }
         case 'ind': {
-          const left = this.tw(c, 'left') ?? this.tw(c, 'start');
+          const left = this.space(c, 'left') ?? this.space(c, 'start');
           if (left !== undefined) out.left = left;
-          const right = this.tw(c, 'right') ?? this.tw(c, 'end');
+          const right = this.space(c, 'right') ?? this.space(c, 'end');
           if (right !== undefined) out.right = right;
-          const hang = this.tw(c, 'hanging'), first = this.tw(c, 'firstLine');
+          const hang = this.space(c, 'hanging'), first = this.space(c, 'firstLine');
           if (hang !== undefined) out.first = -hang;
           else if (first !== undefined) out.first = first;
           break;
@@ -1285,7 +1298,7 @@ class DocxReader {
         case 'tabs': {
           const tabs: NonNullable<PProps['tabs']> = [];
           for (const t of kids(c, 'tab')) {
-            const pos = this.tw(t, 'pos');
+            const pos = this.space(t, 'pos');
             const v = this.a(t) ?? 'left';
             if (pos === undefined) continue;
             if (v === 'clear') { tabs.push({ pos, kind: null }); continue; }
@@ -2328,7 +2341,7 @@ class DocxReader {
   private wordInk(part: Element): OfficeInk | null {
     const box = part.closest('anchor'), xfrm = kid(part, 'xfrm'), ext = kid(xfrm, 'ext') ?? kid(box, 'extent'), pr = kid(box, 'docPr');
     const said = { ...(pr?.getAttribute('descr') ? { descr: pr.getAttribute('descr')! } : {}), ...(pr?.getAttribute('title') ? { title: pr.getAttribute('title')! } : {}) };
-    return box ? contentPartInk(this.pkg, this.part, part, { w: fromEmuOr(ext?.getAttribute('cx')), h: fromEmuOr(ext?.getAttribute('cy')), ...xfrmTurn(xfrm), ...said }) : null;
+    return box && this.partRels().size ? contentPartInk(this.pkg, this.part, part, { w: fromEmuOr(ext?.getAttribute('cx')), h: fromEmuOr(ext?.getAttribute('cy')), ...xfrmTurn(xfrm), ...said }) : null;
   }
 
   /**
@@ -3018,7 +3031,7 @@ class DocxReader {
   private hyperlinkOf(el: Element): string | undefined {
     const anchor = this.a(el, 'anchor');
     const id = rAttr(el, 'id');
-    const rel = id ? this.pkg.rels(this.part).get(id) : undefined;
+    const rel = id ? this.partRels().get(id) : undefined;
     if (rel) return linkFromTarget(rel.target, anchor ?? '');
     return anchor ? `#${anchor}` : undefined;
   }
@@ -3341,7 +3354,7 @@ class DocxReader {
     const looks = c.getElementsByTagNameNS(W_NS, 'sym').length > 0 || Array.from(c.getElementsByTagNameNS(W_NS, 'r')).some((r) => kid(r, 't') && kids(kid(r, 'rPr')).some((k) => k.localName !== 'rStyle'));
     if (!looks && !c.getElementsByTagNameNS(W_NS, 'hyperlink').length) return null;
     const out: string[] = [], links: string[] = [];
-    const rels = this.pkg.rels(part);
+    const rels = this.partRels(part);
     for (const b of blocks) {
       const q = b.cloneNode(true) as Element;
       q.removeAttributeNS(W14_NS, 'paraId');
@@ -3941,7 +3954,7 @@ class DocxReader {
     // result in that paragraph: kept in its place as Word had it, showing that result, not made a list
     // of paragraphs of its own (office sampler F-W-016)
     if (/^(TOC|INDEX|TOA)\b/i.test(ins) && !ctx.cell && !f.inner && this.plainResult(f, simple) && this.hasResultText(f, simple) && this.amidText(f, ctx, simple)) {
-      const id = this.emitObject(ctx, { kind: 'field', code: 'word', instr: f.instr, text: '' }, f.shown ?? f.props);
+      const id = this.emitObject(ctx, { kind: 'field', code: 'word', instr: f.instr, text: '' }, f.shown ?? f.props, true);
       if (id !== null) { f.kept = id; f.swallow = true; }
       return;
     }
@@ -3992,7 +4005,7 @@ class DocxReader {
     // the date, a document property, the file's name, a page number, a bookmark's page: fields of ours
     const fo = /^(PAGE)?REF\b/i.test(ins) ? null : parseFieldInstr(ins);
     if (fo && !ctx.cell) {
-      if (this.emitObject(ctx, fo, f.props) !== null) f.swallow = true;
+      if (this.emitObject(ctx, fo, f.shown ?? f.props, true) !== null) f.swallow = true;
       return;
     }
     // (in a part embedded in another file: a citation and a bibliography stay the text they show there, as their references stay behind)
@@ -5089,7 +5102,7 @@ class DocxReader {
   private relTarget(id: string | null): string | null {
     if (!id) return null;
     // (relative to the part being read: the document, a header or footer, the notes)
-    const rel = this.pkg.rels(this.part).get(id);
+    const rel = this.partRels().get(id);
     return rel && !rel.external ? rel.target : null;
   }
 
@@ -5191,7 +5204,7 @@ class DocxReader {
   private embedded(ole: Element, prog: string): Embedded | null {
     if ((ole.getAttribute('Type') ?? 'Embed') !== 'Embed') return null;
     const id = rAttr(ole, 'id');
-    const rel = id ? this.pkg.rels(this.part).get(id) : undefined;
+    const rel = id ? this.partRels().get(id) : undefined;
     if (!rel || rel.external) return null;
     const bytes = this.pkg.bytes(rel.target);
     if (!bytes?.length) return null;
@@ -5499,7 +5512,7 @@ class DocxReader {
       // print only): Word's text and lines in our table
       // (and content controls put round its text in Word, which the table as made here hasn't, #758)
       const controlled = table.rows.some((row) => row.some((c) => c.runs.some((r) => r.cc) || c.paras?.some((p) => p.cc)));
-      const linkOf = (rid: string) => this.pkg.rels(this.part).get(rid)?.target;
+      const linkOf = (rid: string) => this.partRels().get(rid)?.target;
       const printed = typeof mine.pr === 'string' && !wordTablePrintMatches(mine.pr, tbl, linkOf);
       // (with a print for each cell: only the cells Word changed are Word's, the others stay as made here, with what Word's text lacks)
       // (content controls Word put round text are in the cells they are in: the other cells are Word's only where its print of them changed)
@@ -5839,7 +5852,7 @@ class DocxReader {
     const wide = readTableWidth(tblPr, this.a.bind(this));
     if (wide) table.width = wide;
     const ind = kid(tblPr, 'tblInd');
-    const indent = (this.a(ind, 'type') ?? 'dxa') === 'dxa' ? this.tw(ind, 'w') : undefined;
+    const indent = (this.a(ind, 'type') ?? 'dxa') === 'dxa' ? this.space(ind, 'w') : undefined;
     if (indent && Math.abs(indent) >= 0.05) table.indent = round(indent);
     if (this.autofitOf(tblPr, style)) table.autofit = true;
     // the cell margins, when not the standard ones: the table's own, else its style's (or Word's default table style's, Normal Table: none above and below)
@@ -6413,7 +6426,7 @@ class DocxReader {
     const p = mergeP(this.docDefaults.p, ch.p);
     const r = mergeR(this.docDefaults.r, ch.r);
     const size = r.size ?? WORD_SIZE;
-    const dflt = defaultStyles()[ours];
+    const all = defaultStyles(), dflt = Object.hasOwn(all, ours) ? all[ours] : undefined;
     const next = ws?.next ? this.idMap.get(ws.next) : undefined;
     // the style it is based on (read as a style too: see where the styles are made)
     const parent = ws?.basedOn && this.wstyles.has(`paragraph:${ws.basedOn}`) ? this.idMap.get(ws.basedOn) : undefined;

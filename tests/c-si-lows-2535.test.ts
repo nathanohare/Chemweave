@@ -5,6 +5,8 @@
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { beforeAll, beforeEach, expect, it, describe } from 'vitest';
+import { ANSWER_MS, inTime } from '../src/keep/store';
+import * as closing from '../src/si/closing';
 import { nmrSentence } from '../src/si/blocks';
 import { planNmr } from '../src/si/live-si';
 import { valuesOf, type Json } from '../src/si/project';
@@ -19,8 +21,10 @@ beforeEach(() => { document.body.replaceChildren(); });
 const main = readFileSync('src/main.ts', 'utf8');
 /** A command of main.ts as it is there, with what it uses made here. */
 const command = <T>(name: string, deps: Record<string, unknown>): T => {
-  const at = main.indexOf(`async function ${name}(`), js = ts.transpileModule(main.slice(at, main.indexOf('\n}\n', at) + 3).replaceAll('import(', 'load('), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-  return new Function(...Object.keys(deps), `${js}; return ${name};`)(...Object.values(deps)) as T;
+  const cut = (of: string): string => { const at = main.indexOf(`async function ${of}(`); return main.slice(at, main.indexOf('\n}\n', at) + 3); };
+  const js = ts.transpileModule(((main.match(/^const (?:noAnswerFrom|notRead|webStampSoon|webSlowNote) = .*$/gm) ?? []).join('\n') + '\n' + cut('siThere') + cut(name)).replaceAll('import(', 'load('), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const all: Record<string, unknown> = { inTime, ANSWER_MS, ...closing, ...deps };
+  return new Function(...Object.keys(all), `${js}; return ${name};`)(...Object.values(all)) as T;
 };
 const nothing = (): void => {};
 
@@ -77,6 +81,22 @@ describe('File ▸ New SI Project', () => {
     expect((await make('its own', true)).st).toMatchObject({ stamp: 'theirs', stampUnknown: false });
     // (what is there can't be read: nothing is made)
     expect((await make(null, true, true)).over).toBe('not given');
+  });
+});
+
+describe('File ▸ Open SI Project', () => {
+  it('goes to the tab that has the project open through another path', async () => {
+    const si = {}, tab = { si: Object.assign(si, { file: '/d/a.chemsi' }) }, shown: unknown[] = [], real = (p: string): string => p.replace('/links/', '/d/');
+    let unpacked = 0;
+    const open = command<(create: boolean, at: string) => Promise<unknown>>('openSiProject', {
+      isTauri: () => true, finishTab: nothing, siFiles: async () => ({ unpack: async () => { unpacked++; return {}; } }), siOpening: new Set(), folderKey: (x: string) => x, samePath: (a: string, b: string) => a === b, realPath: async (p: string) => real(p),
+      load: async () => ({ isSiFile: () => true }), sharesSi: () => false, keeper: { heldBy: async () => null }, stampOf: async () => null, openSiWorking: async () => 'opened',
+      ws: { tabs: [tab], activate: (t: unknown) => { shown.push(t); }, openedAs: async (p: string) => (real(p) === '/d/a.chemsi' ? '/d/a.chemsi' : null) },
+    });
+    expect([await open(false, '/links/a.chemsi'), shown, unpacked]).toEqual([si, [tab], 0]);
+    expect([await open(false, '/links/b.chemsi'), unpacked]).toEqual(['opened', 1]);
+    // (and a link and its file opened together open once)
+    expect(await Promise.all(['/links/c.chemsi', '/d/c.chemsi'].map((p) => open(false, p)))).toEqual(['opened', null]);
   });
 });
 

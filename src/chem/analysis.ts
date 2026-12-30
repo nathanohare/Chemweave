@@ -80,11 +80,22 @@ export function isotopesOf(el: string): [number, number][] | undefined {
 /** The element a counts key stands for when it is a labeled atom ([18O] for O, D for H), else null. */
 const labelElement = (k: string): string | null => (k === 'D' ? 'H' : /^\[\d+([A-Z][a-z]?)\]$/.exec(k)?.[1] ?? null);
 
+/** Whether what an adduct takes away is what it brings without a proton, the NH3 of [M+NH4−NH3]+ or the water of [M+H3O−H2O]+: that is its own, so no labeled atom of the compound goes with it. */
+function passesProton(adduct: Adduct, lost: string): boolean {
+  const bare = formulaCounts(lost);
+  if (!bare) return false;
+  const count = (formula: string, sign: number): number => adduct.parts.reduce((n, p) => n + (p.sign === sign && p.formula === formula ? p.count : 0), 0);
+  return adduct.parts.some((p) => {
+    const whole = p.sign > 0 ? formulaCounts(p.formula) : null;
+    return !!whole && whole.size === bare.size && [...whole].every(([el, n]) => n === (bare.get(el) ?? 0) + (el === 'H' ? 1 : 0)) && count(p.formula, 1) >= count(lost, -1);
+  });
+}
+
 /** What an adduct adds (+) or takes away (−), per element, over all its parts (`lost`: only what its parts take away). Null when a part is no formula. */
 function adductChange(adduct: Adduct, lost = false): Map<string, number> | null {
   const net = new Map<string, number>();
   for (const p of adduct.parts) {
-    if (lost && p.sign > 0) continue;
+    if (lost && (p.sign > 0 || passesProton(adduct, p.formula))) continue;
     const c = formulaCounts(p.formula);
     if (!c) return null;
     for (const [el, n] of c) net.set(el, (net.get(el) ?? 0) + p.sign * p.count * n);

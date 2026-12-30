@@ -4,7 +4,7 @@
 // (src/kb/compounds.ts) uses the same estimate. No data files here, so the app loads it cheaply.
 
 import { trimEndWhere } from '../text/space-runs';
-import { DISTILLS_WITH, HEATING_RATE, WITH_STEAM, WITH_DENIED, changeAt, deniedAt, joinedMinus, plainDegrees, pressureUnits, qualifier, saysItBreaksDown, type Change } from './source-values';
+import { distillsWith, HEATING_RATE, WITH_STEAM, WITH_DENIED, changeAt, deniedAt, joinedMinus, plainDegrees, pressureUnits, qualifier, saysItBreaksDown, type Change } from './source-values';
 
 /**
  * How a boiling point measured at reduced pressure is carried to 1 atm. Trouton's rule gives the
@@ -314,7 +314,7 @@ function readings(text: string): Reading[] {
       if (/(?:^|[^a-z])(?:at|@) ?$/i.test(before) && !/(?:boils|distill?s|subl[a-z]{0,6}|decomp(?:oses)?|(?:boils|distill?s|sublimes) with(?:out)? (?:[a-z]{1,12} )?decomposition|explodes|\bb\.?p\.?|boiling point) (?:at|@) ?$/i.test(before)) continue;
       // (nor "triple point (graphite-liquid-gas), 4492 °C")
       if (/triple point/i.test(before) || denied) continue;
-      if (DISTILLS_WITH.test(before) || (/\bdistill?s (?:at|@) ?$/i.test(before) && WITH_STEAM.test(clause.slice(m.index + m[0].length)))) {
+      if (distillsWith(before) || (/\bdistill?s (?:at|@) ?$/i.test(before) && WITH_STEAM.test(clause.slice(m.index + m[0].length)))) {
         // (nor the same in its other unit, "steam distills at 99 °C (210 °F)")
         while (k + 1 < all.length && all[k + 1][3].toUpperCase() !== unit && Math.abs(toC(toNum(all[k + 1][1]), all[k + 1][3].toUpperCase()) - c) <= 1.5) k++;
         continue;

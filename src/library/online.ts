@@ -38,8 +38,16 @@ function unnumbered(text: string, goesOn = false): string {
   return words.length > next - start && Number(words[words.length - 1]) === next ? words.slice(0, -1).join(' ') : ids;
 }
 
+/** How many marks before and after one are read with it (parsePmids). */
+const NEAR_MARKS = 8;
+
 /** A list's number alone before a mark: only spaces, marks or "and" before it. */
 const LONE_NUMBER = /^(?:\s|[,;]|\band\b|&)(?:[\s,;&]|\band\b)*\d+$/i;
+
+/** Whether a number is an id with a note after it ("300: a review"): not a year, nor a record's number before its authors ("300: Doe J", "300: Doe, Jane", "300: Doe et al.", "300: Doe and Roe"). */
+const hasNote = (id: string, after: string): boolean => !/^(?:19|20)\d\d$/.test(id) && /^:\s*\p{L}/u.test(after)
+  // redos-ok: 80 characters at most (cut by the caller)
+  && !/^:\s*(?:\p{Ll}{2,4}\s+)?\p{Lu}[\p{L}'’-]*(?:\s+\p{L}[\p{L}'’-]*)?(?:,?\s+\p{Lu}{1,3}(?![\p{L}])|,\s+\p{Lu}|\s+et\s+al\b|\s+(?:and|&)\s+\p{Lu})/u.test(after);
 
 /** Where the list numbers a text starts with end: "1) 1) 31234567" is 6. */
 function leadingNumbers(text: string): number {
@@ -75,10 +83,10 @@ function idsFrom(line: string, at: number, goesOn = false, many = false): { ids:
     // (a number followed by a colon is one only after ids too long to be a list's: "PMIDs: 123 456: notes")
     // (and one with a colon and more text after it: "31234567 2: Doe J")
     const inList = many && m[1].length > 2;
-    // (in a list marked so, one after a comma is an id with a note, but not a year, nor before an author: "2019: a review", "300: Doe J", "300: Doe, Jane")
+    // (in a list marked so, one of three digits or more is an id with a note, but not a year, nor before an author: "2019: a review", "300: Doe J", "300: Doe, Jane")
     const after = line.slice(next.lastIndex, next.lastIndex + 80);
     // redos-ok: 80 characters at most (cut above)
-    if (long && !(inList && /[,;]/.test(m[0]) && !/^(?:19|20)\d\d$/.test(m[1]) && !/^:\s*(?:\p{Ll}{2,4}\s+)?\p{Lu}[\p{L}'’-]*(?:\s+\p{L}[\p{L}'’-]*)?(?:,?\s+\p{Lu}{1,3}(?![\p{L}])|,\s+\p{Lu})/u.test(after)) && m[1].length <= 4 && LONE_NUMBER.test(m[0]) && (m[1].length < 4 || !/and|&/i.test(m[0])) && /^:\s*[\p{L}\p{N}]/u.test(after)) break;
+    if (long && !(inList && hasNote(m[1], after)) && m[1].length <= 4 && LONE_NUMBER.test(m[0]) && (m[1].length < 4 || !/and|&/i.test(m[0])) && /^:\s*[\p{L}\p{N}]/u.test(after)) break;
     // (and one with a full stop or colon that ends the line, only a space before it: "PMID: 31234567 2.")
     if (ids.length && !(inList && !long) && m[1].length <= 4 && /^\s+\d+$/.test(m[0]) && (long ? /^[.:]\s*$/ : /^\.\s*$/).test(after)) break;
     long = m[1].length > 4 && (long || !ids.length);
@@ -111,19 +119,26 @@ export function parsePmids(textIn: string): string[] {
   const out = new Set<string>();
   const add = (id: string) => out.add(id);
   /** Whether the ids after a mark can go on in the next line. */
-  let open = false, many = false;
+  let open = false, many = false, hasComma = false;
   for (const line of text.split(/\r\n?|\n/)) {
     if (open) {
       const { ids, whole } = idsFrom(line, 0, true, many);
       // (a list number alone on its line, its record on the next, ends them)
       open = whole && !/^\s*\d{1,4}[.:)]\s*$/.test(line);
-      if (open) { ids.forEach(add); continue; }
+      if (open) { hasComma = /[,;]\s*$/.test(line); ids.forEach(add); continue; }
+      // (a line that goes on with a list marked so, after a comma, with a note after its first ID)
+      const noted = many && hasComma ? /^\s*(\d{3,9})(?=:)/.exec(line) : null;
+      if (noted && hasNote(noted[1], line.slice(noted[0].length, noted[0].length + 80))) { add(noted[1]); hasComma = open = /[,;]\s*$/.test(line); continue; }
     }
-    for (const m of line.matchAll(PMID_MARK)) {
-      const { ids, whole } = idsFrom(line, m.index + m[0].length, false, many = /^(?:PMIDs|PubMed\s+IDs)/i.test(m[0]));
+    const marks = [...line.matchAll(PMID_MARK)], endOf = (m: RegExpExecArray) => m.index + m[0].length;
+    for (const [i, m] of marks.entries()) {
+      // (with a few marks before and after it, whose list numbers say which numbers count up: what is farther says nothing of this one's ids, and a line of very many marks is read a few times and no more)
+      const from = i > NEAR_MARKS ? endOf(marks[i - NEAR_MARKS - 1]) : 0, last = marks[i + NEAR_MARKS + 1], part = line.slice(from, last ? endOf(last) : undefined);
+      const { ids, whole } = idsFrom(part, endOf(m) - from, false, many = /^(?:PMIDs|PubMed\s+IDs)/i.test(m[0]));
       ids.forEach(add);
       open = whole;
     }
+    if (marks.length) hasComma = /[,;]\s*$/.test(line);
   }
   if (out.size) return [...out];
   // no marks: ids alone, separated by commas, semicolons, "and", spaces or new lines

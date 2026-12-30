@@ -81,8 +81,8 @@ export function inRaisedLetters(cell: Cell): string {
   let out = '', left = false;
   for (const r of cell.runs ?? []) {
     const letters = r.pos === 'sub' ? '₀₁₂₃₄₅₆₇₈₉₊₋₋₋ \u00a0' : '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻⁻ \u00a0';
-    const can = !!r.pos && [...r.text].every((ch) => plain.includes(ch));
-    if (r.pos && !can) left = true;
+    const moved = r.pos === 'sub' || r.pos === 'sup', can = moved && [...r.text].every((ch) => plain.includes(ch));
+    if (moved && !can) left = true;
     out += can ? [...r.text].map((ch) => letters[plain.indexOf(ch)]).join('') : r.text;
   }
   return cell.input?.startsWith("'") && (left || /^\s*[='+-]/.test(out)) ? `'${out}` : out;

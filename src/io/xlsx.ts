@@ -285,8 +285,8 @@ const DAMAGED_LINK = 'A link to another workbook was damaged in this file or mis
 
 /** And of one whose workbook isn't known either. */
 const LOST_WORKBOOK = 'Missing workbook.xlsx';
-const LOST_LINK = `A link to another workbook was damaged in this file or missing from it, with the name of that workbook. It was kept as a link to "${LOST_WORKBOOK}", so that the formulas after it still read the right ones.`;
-const LINKS_CUT = 'This workbook lists more links to other workbooks that are not in the file than can be kept. The links after those were left out.';
+const LOST_LINK = `A link to another workbook was damaged in this file or missing from it, so that workbook\u2019s name is not known. The link was kept as one to "${LOST_WORKBOOK}", so that formulas that use the file\u2019s other links still read the right workbooks.`;
+const LINKS_CUT = 'This workbook lists more links to other workbooks than can be kept. The last ones were left out.';
 
 const LINK_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.externalLink+xml';
 /** Links whose part the file doesn't name, kept in their place, at most: a file of nothing but those would take minutes to save. */
@@ -1020,7 +1020,7 @@ class Styles {
     const va = vertOf(s);
     const font = keptFont ? this.index(this.fonts, keptFont) : fontLook(s) !== fontLook(this.normal)
       ? this.index(this.fonts, `<font>${s.bold ? '<b/>' : ''}${s.italic ? '<i/>' : ''}${strikeOf(s) ? '<strike/>' : ''}${s.underline ? uXml(s.excel?.u) : ''}` +
-        `${va ? `<vertAlign val="${xmlAttr(va)}"/>` : ''}<sz val="${s.size ?? 11}"/>` +
+        `${va ? `<vertAlign val="${xmlAttr(va)}"/>` : ''}<sz val="${cellSize(s.size)}"/>` +
         `${s.color ? `<color rgb="FF${hex6(s.color)}"/>` : '<color theme="1"/>'}<name val="${xml(s.font ?? this.minor)}"/><family val="2"/>${s.font ? '' : '<scheme val="minor"/>'}</font>`)
       : 0;
     // a patterned fill as it was, while it still shows its color
@@ -1160,7 +1160,7 @@ class Strings {
 
   private runLook(l: ReturnType<typeof lookOver<CellStyle>>): string {
     return `<rPr>${l.bold ? '<b/>' : ''}${l.italic ? '<i/>' : ''}${l.strike ? '<strike/>' : ''}${l.underline ? uXml(l.ukind ?? l.excel?.u) : ''}` +
-      `${l.pos ? `<vertAlign val="${l.pos === 'sub' ? 'subscript' : 'superscript'}"/>` : ''}<sz val="${l.size ?? 11}"/>` +
+      `${l.pos ? `<vertAlign val="${l.pos === 'sub' ? 'subscript' : 'superscript'}"/>` : ''}<sz val="${cellSize(l.size)}"/>` +
       `${l.color ? `<color rgb="FF${hex6(l.color)}"/>` : '<color theme="1"/>'}<rFont val="${xmlAttr(l.font ?? this.minor)}"/><family val="2"/>${l.font ? '' : '<scheme val="minor"/>'}</rPr>`;
   }
 
@@ -2277,6 +2277,9 @@ function unthemed(x: string, color: string | undefined, font: string | undefined
  * Swiss, or a theme colour other than the text's.
  */
 const fontHasMore = (x: string) => /<(outline|shadow|condense|extend|charset)\b|<family val="(?!2")|<color theme="(?!1"\/>)/.test(x);
+
+/** A cell's text size as Excel takes one: 1 to 409 points (Excel specifications and limits), 11 where none is set. */
+const cellSize = (pt: number | undefined): number => (Number.isFinite(pt) ? Math.max(1, Math.min(409, pt!)) : 11);
 
 /** A font's or run's underline (18.4.13): single unless another of Excel's kinds is given. */
 const EXCEL_U = new Set(['double', 'singleAccounting', 'doubleAccounting']);

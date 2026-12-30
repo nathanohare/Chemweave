@@ -81,6 +81,21 @@ const CASES: Case[] = [
     },
   })),
   {
+    fn: 'docxHeader', sample: wTbl(P),
+    deep: {
+      'tables in table cells in a header, 300 deep': nest(300, wTbl, P),
+      'content controls in a header, 495 deep': nest(495, wSdt, P),
+    },
+  },
+  {
+    fn: 'odtHeader', sample: oCell('<text:p>x</text:p>'),
+    deep: {
+      'tables in table cells in a header, 330 deep': nest(330, oCell, '<text:p>x</text:p>'),
+      'lists in lists in a header, 495 deep': nest(495, oList, '<text:p>x</text:p>'),
+      'frames in frames in a header, 330 deep': `<text:p>${nest(330, (i) => `<draw:frame text:anchor-type="as-char"><draw:text-box><text:p>${i}</text:p></draw:text-box></draw:frame>`, 'x')}</text:p>`,
+    },
+  },
+  {
     fn: 'odtBody', sample: oCell('<text:p>x</text:p>'), part: 'content.xml',
     deep: {
       'sections in table cells, 245 deep': nest(245, (i) => oCell(oSection(i)), '<text:p>x</text:p>'),

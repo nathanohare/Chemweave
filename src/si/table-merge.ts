@@ -122,6 +122,8 @@ function changedRows(base: Json, theirs: Json, most: number): { rows: number[]; 
     for (const x of joined) { const l = Array.from({ length: x.rows }, (_, k) => x.r + k); if (l.some((k) => take.has(k))) for (const k of l) take.add(k); }
     // (with no room for all of a group its name alone, so that no value is under another's)
     const names = new Set([...take].map((i) => startOf[i]).filter((i) => !take.has(i)));
+    // (with the rows merged with each, which come with it)
+    for (const x of joined) { const l = Array.from({ length: x.rows }, (_, k) => x.r + k); if (l.some((k) => names.has(k))) for (const k of l) if (!take.has(k)) names.add(k); }
     if (take.size + names.size <= most + heads(theirs)) for (const i of names) take.add(i);
   }
   return { rows: [...take].sort((a, b) => a - b), other };
@@ -151,6 +153,8 @@ function bothOf(base: Json, mine: Json, theirs: Json, room: number): Merged {
     if (isTurned(base, theirs) || kept.some((c, i) => i > 0 && c < kept[i - 1])) below.push('columns');
     // (where the file had the same done to its columns, they are under each other)
     else if (own && (isPlaced || n !== colCount(mine)) && own.cols.some((c, i) => c !== i && i < colCount(base))) below.push('shifted');
+    // (only the file got or lost a column, and no heading says which)
+    if (!heads(theirs) && !below.length && n !== colCount(base) && n !== colCount(mine)) below.push('count');
     for (const r of more) while (r.length < colCount(t)) r.push({ text: '' });
     const at = rowsOf(t).length;
     insertRows(t, more.map(() => at));

@@ -745,6 +745,7 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
     if (c.smallCaps) r.smallCaps = true;
     if (c.italic) r.italic = true;
     if (c.underline) r.underline = true;
+    if (c.strike) r.strike = true;
     // (pale text on a dark fill, a table's heading or a dark box: the fill is not pasted, and the text would not show without it)
     if (c.color && !(c.behind === 'dark' && paleColor(c.color))) r.color = c.color;
     if (c.pos === 'sub') r.sub = true;
@@ -782,6 +783,7 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
     if (tag === 'B' || tag === 'STRONG') n.bold = true;
     if (tag === 'I' || tag === 'EM') n.italic = true;
     if (tag === 'U' || tag === 'INS') n.underline = true;
+    if (tag === 'S' || tag === 'STRIKE' || tag === 'DEL') n.strike = true;
     if (tag === 'SUB') n.pos = 'sub';
     if (tag === 'SUP') n.pos = 'sup';
     // links to web pages, e-mail and files (never scripts)
@@ -804,7 +806,8 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
     if (tt) n.allCaps = /\buppercase\b/.test(tt) || undefined;
     if (fv) n.smallCaps = /\bsmall-caps\b/.test(fv) || undefined;
     const td = styleDecl(el, 'text-decoration') ?? styleDecl(el, 'text-decoration-line') ?? styleDecl(el, 'text-underline');
-    if (td) n.underline = /underline|single/i.test(td);
+    // (a line drawn by what the text is in goes through it whatever it says itself, CSS Text Decoration 3 §2; an underline ends at "none", as programs write it)
+    if (td) { n.underline = /underline|single/i.test(td) || (c.underline && !/none/i.test(td)); n.strike = /line-through/i.test(td) || c.strike; }
     const va = styleDecl(el, 'vertical-align')?.toLowerCase();
     if (va) n.pos = va === 'sub' ? 'sub' : va === 'super' ? 'sup' : va === 'baseline' && !movedByTop(el, tag) ? undefined : n.pos;
     const col = styleDecl(el, 'color') ?? (tag === 'FONT' ? el.getAttribute('color') : null);

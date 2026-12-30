@@ -1207,19 +1207,35 @@ const signed = (s: string): string => s.replace(/\s+/g, ' ').trim().replace(/^([
 /** The text of a part of an equation, as mathText has it. */
 function flatMath(root: MathNode): string {
   // (a script or limit of more than one term in brackets: x^(n + 1) is not x^n + 1; a sign before or after one, a charge's or a power's, is part of it: Ca^2+, 10^−3)
+  // (and one with scripts of its own: x^(2^3) is not x^2^3)
   const term = (n: MathNode): string => {
     const s = signed(flat(n));
+    if (n.t === 'scr' || (n.t === 'row' && n.kids.some((k) => k.t === 'scr' && (k.sub || k.sup)))) return `(${s})`;
     // (x^(n+1) and e^(−Ea/RT), written with no spaces; not words with a hyphen, in-plane)
     return s.includes(' ') || /[^\s+\-−±/=(][+−=/]\S|[\dA-Z)]-\S|\S-[\dA-Z(]/.test(s) ? `(${s})` : s;
   };
   const limits = (sub?: MathNode, sup?: MathNode): string => `${sub ? `_${term(sub)}` : ''}${sup ? `^${term(sup)}` : ''}`;
+  // (what ends in scripts of its own, a spaced sign or a fraction in it: a power of it is of the whole)
+  const many = (n: MathNode): boolean => {
+    if (n.t !== 'row') return n.t === 'frac' || (n.t === 'scr' && !!(n.sub || n.sup));
+    const said = n.kids.filter((k) => flat(k).trim());
+    return said.length > 0 && (said.some((k, i) => k.t === 'sym' && k.style === 'op' && i > 0) || many(said[said.length - 1]));
+  };
+  // (each part once: brackets and scripts ask for a part's text again, which would double at every level of nested ones)
+  const known = new Map<MathNode, string>();
   const flat = (n: MathNode): string => {
+    let s = known.get(n);
+    if (s === undefined) known.set(n, s = write(n));
+    return s;
+  };
+  const write = (n: MathNode): string => {
     switch (n.t) {
       case 'row': return n.kids.map(flat).join('');
       case 'sym': return n.style === 'op' ? ` ${n.s} ` : n.s;
       case 'space': return n.em >= 0.2 ? ' ' : '';
       case 'frac': return `(${flat(n.num)})/(${flat(n.den)})`;
-      case 'scr': return `${flat(n.base)}${limits(n.sub, n.sup)}`;
+      // (a power of more than one thing in brackets: (x^2)^3, (x + y)^2)
+      case 'scr': return `${many(n.base) ? `(${flat(n.base).trim()})` : flat(n.base)}${limits(n.sub, n.sup)}`;
       case 'sqrt': return `√${n.index ? `[${flat(n.index).trim()}]` : ''}(${flat(n.body)})`;
       case 'delim': return n.body.t === 'matrix' ? `${n.open}${flat(n.body).slice(1, -1)}${n.close}` : `${n.open}${flat(n.body)}${n.close}`;
       // (a space after limits: what is summed is not part of the upper one)
