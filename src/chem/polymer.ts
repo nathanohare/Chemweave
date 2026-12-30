@@ -7,6 +7,7 @@ import { Doc, isMetalAtom, isWedge, outsideValence, type Shape, type Bond, type 
 import type { Vec } from '../geom';
 import { perp, norm, sub, add, mul, crosses, distToSegment, inPolygon } from '../geom';
 import { labelGraph } from './labels';
+import { det3, type V3 } from './perspective';
 import type { Held } from './held-ligand';
 import { ENGINE_SKIPPED } from './client';
 import { isHidden } from '../live/visible';
@@ -567,9 +568,6 @@ export function leftNumbered(x: RepeatExpansion | null, groups: readonly RepeatG
 /** Whether a bond's look says how its narrow end is arranged: a wedge or hash, or a wavy one (not known). */
 const marked = (d: BondDisplay): boolean => isWedge(d) || d === 'wavy';
 const isWavy = (d: BondDisplay): boolean => d === 'wavy' || d === 'wavyWedge';
-
-type V3 = [number, number, number];
-const det3 = (p: V3, q: V3, r: V3): number => p[0] * (q[1] * r[2] - q[2] * r[1]) - p[1] * (q[0] * r[2] - q[2] * r[0]) + p[2] * (q[0] * r[1] - q[1] * r[0]);
 
 /** An atom's neighbors, and what its own marks (its narrow ends) say: its hand, by the neighbors in this order (0: nothing, or it can't be read), and a wavy bond of its own. */
 interface Marks { hand: number; wavy?: BondDisplay; metal?: Vec }
