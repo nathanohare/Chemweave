@@ -25,6 +25,7 @@ import { atKey, dec, define, enc, fileKeyOf, jsonText, jsonValue, ownerOf, pathO
 import { Tree, type Side } from './order';
 import { BLANK, commentedOn, flagOf, threadOn, HOLDERS, hashText, inTrash, isByRow, isObj, kindAt, listFrom, listKey, listsIn, LISTS, NONE, oneText, placeOf, regOf, TREE, type Reg } from './registers';
 import { splitText } from './values';
+import { ALL_FIELDS, emptyValue } from '../fields';
 import { isOtherHeading, namesIn, saySame, saySameAll } from './tables';
 import { IDS_KEY, idsIn, isByPlace, type FiledIds, type TableIds } from '../ids';
 import { markOf } from '../table-ids';
@@ -1219,6 +1220,8 @@ function checksOf(s: State, all: View, push: (c: Omit<Conflict, 'state' | 'decis
     for (const key of toldBy(s, id)) {
       const d = all.shown(key);
       if (!d?.value?.startsWith('{')) continue;
+      // (a field just added, with nothing in it yet, is no data)
+      if (neverSaid(key, d.origin)) continue;
       if (matches(s, m.origin, d.origin) || done.has(`${idOf(m.origin)}|${key} ${idOf(d.origin)}`)) continue;
       pairs.push([idOf(m.origin), `${key} ${idOf(d.origin)}`]); vers.push(d.origin);
     }
@@ -1285,6 +1288,23 @@ function renamedIn(s: State, all: View, item: string, cells: readonly string[]):
     if (got.length) out.push(got);
   }
   return out;
+}
+/** Whether the text of a field of a compound, or of an entry of its list, is what an added one starts with: nothing, or its ready-made choices (an adduct, a unit). */
+function saysNothing(key: string, text: string): boolean {
+  const { v } = jsonValue(text), [, name, entry] = pathOf(key);
+  const none = (x: unknown): boolean => x === null || (typeof x === 'string' && !x.trim());
+  if (none(v) || (Array.isArray(v) && !v.length)) return true;
+  if (!isObj(v)) return false;
+  if (entry !== undefined) return name === 'nmr' && Object.keys(v).every((k) => none(v[k]) || k === 'id' || k === 'nucleus');
+  const def = ALL_FIELDS.get(name), first = def && emptyValue(def);
+  return Object.keys(v).every((k) => none(v[k]) || (isObj(first) && k in first && v[k] === first[k]));
+}
+/** Whether a field says nothing in this version nor in any before it (one that was a list or object of parts, "@list" or "@obj", said something: its parts are elsewhere). */
+function neverSaid(key: string, last: Ver): boolean {
+  const seen = new Set([last]);
+  // bounded: each version is looked at once
+  for (const v of seen) { if (v.value !== null && (!v.value.startsWith('{') || !saysNothing(key, v.value))) return false; for (const x of v.over) seen.add(x); }
+  return true;
 }
 /** The registers of a compound's data that goes with its structure. */
 export function toldBy(s: State, id: string): string[] {

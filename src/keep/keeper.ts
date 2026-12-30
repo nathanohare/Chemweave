@@ -11,7 +11,7 @@ import { mayWrite, waitsForPermission } from '../recent-handles';
 import { isModal } from '../ui/popup-host';
 import { browserVersionKey } from './version-handles';
 import { samePath, sameRef, PathMap } from '../io/same-path';
-import { keepStore, within, type KeepStore } from './store';
+import { ANSWER_MS, inTime, keepStore, within, type KeepStore } from './store';
 import { Recovery, BEAT_MS, toOffer, type Copyable, type Session } from './recovery';
 import { Versions, contentHash, type Version } from './versions';
 import { AutoSaveClock } from './autosave';
@@ -43,6 +43,13 @@ const TICK_MS = 2000;
 const MISSING = 'missing';
 /** The notice about tabs with no recovery copy. */
 const UNCOPIED = 'recovery-uncopied';
+
+/**
+ * What a file's drive is asked before a save, for no longer than ANSWER_MS (`times` it, for reading the
+ * whole file): a share that has stopped answering never ends it, and the save, with every later one of the
+ * tab, would wait for ever unsaid. Nothing has been written yet, so the save fails and says why.
+ */
+const answers = <T>(p: Promise<T>, times = 1): Promise<T> => inTime(p, ANSWER_MS * times, 'the drive it is on isn’t answering. File ▸ Save As keeps your work somewhere else');
 /** How often files are checked for changes made elsewhere, and for lock files. */
 const DISK_MS = 5000;
 const LOCK_MS = 15000;
@@ -112,7 +119,7 @@ export class Keeper {
    * Writes of each tab's file under way now (an AutoSave and a Save can overlap): the file changes
    * under the disk checks, so they leave it alone. Counted up in beforeWrite, down in written().
    */
-  private writing = new Map<number, number>();
+  private writing = new Map<number, FileRef[]>();
   /** Writes started, by tab: a disk check that began before a write isn't trusted after it. */
   private writes = new Map<number, number>();
   private saving = false;
@@ -328,6 +335,9 @@ export class Keeper {
       // (the list of lock files stays: the files are still open)
       // (but for those of tabs reopened from one and not saved since)
       this.lastCopy = 0;
+      // (nor is anything said any more of one that couldn't be made)
+      this.uncopied.clear();
+      closeNotice(UNCOPIED);
       await this.recovery.dropCopies((id) => this.recovery.reopened.has(id) && this.ws.fileTabs.some((t) => t.id === id && t.dirty)).catch(() => {});
     } else if (this.recovery.count) {
       // (a tab reopened from a copy keeps it with copies switched off too, until it is saved or closed: edited after a save, the copy is an old one)
@@ -398,7 +408,7 @@ export class Keeper {
     // a Save As meanwhile changes them all, never the format alone beside the old name)
     const tabs: Copyable[] = ws.fileTabs.map((t) => ({
       id: t.id, get name() { return t.name; }, mode: t.mode, get path() { return t.ref.kind === 'path' ? t.ref.path : null; }, get stamp() { return t.stamp; },
-      get dirty() { return t.dirty; }, get token() { return ws.token(t); }, copy: () => ws.copyOf(t), get held() { return !!host.lent?.(t); },
+      get dirty() { return t.dirty; }, get token() { return ws.token(t); }, copy: () => ws.copyOf(t, true, true), get held() { return !!host.lent?.(t) && !ws.setAside(t); },
       get v3000() { return !!t.v3000; }, get ketJson() { return !!t.ketJson; }, get wordInside() { return !!t.wordInside; }, get autoSave() { return flags(t).autoSave; }, get paused() { return flags(t).paused; },
     }));
     return this.recovery.copy(tabs).finally(() => this.tellUncopied());
@@ -527,9 +537,9 @@ export class Keeper {
         return 'stop';
       }
       const web = ref.kind === 'handle' ? await readWebStamp(ref.handle) : null;
-      const disk = web ? web.now : await stampOf(ref);
+      const disk = web ? web.now : await answers(stampOf(ref));
       // (a path the browser can't look at is taken as gone, as before: AutoSave waits rather than writing a new file; a browser that has to ask for permission first says nothing of the file)
-      const missing = disk ? undefined : ref.kind === 'path' ? (desktop ? await fileMissing(ref.path) : true) : web && ref.kind === 'handle' && !(await waitsForPermission(ref.handle)) ? web.missing : undefined;
+      const missing = disk ? undefined : ref.kind === 'path' ? (desktop ? await answers(fileMissing(ref.path)) : true) : web && ref.kind === 'handle' && !(await waitsForPermission(ref.handle)) ? web.missing : undefined;
       // (another save of this tab started meanwhile: the stamp may be its half-written file)
       const ours = this.isWriting(tab) || (this.writes.get(tab.id) ?? 0) !== writes;
       const seen = ours ? null : savedOverCheck(tab.stamp, !!tab.stampUnknown, disk, missing);
@@ -576,9 +586,11 @@ export class Keeper {
       }
     }
     // the file as it was, before this session first writes over it
-    const key = await versionKey(ref, name);
+    const key = await answers(versionKey(ref, name));
     if (key && this.versions.firstSave(key)) {
-      const was = p.versionsKeep > 0 ? await readRef(ref) : null;
+      const slow = setTimeout(() => this.host.flash(`${name} is still being read, to keep it as an earlier version before it is saved.`, 9000), ANSWER_MS);
+      const was = p.versionsKeep > 0 ? await answers(readRef(ref), 10).finally(() => clearTimeout(slow)) : null;
+      clearTimeout(slow);
       // the file is there with something in it, but couldn't be read: no copy of it can be kept
       let failed: string | null = null;
       if (was && was.length) {
@@ -587,8 +599,8 @@ export class Keeper {
       } else if (p.versionsKeep > 0 && !was) {
         // (and when even its size can't be looked at, it may be there with something in it: asked too,
         // unless it is plainly not there)
-        const st = await stampOf(ref);
-        if (st ? st.size > 0 : await this.mayBeThere(ref)) failed = 'the file couldn’t be read';
+        const st = await answers(stampOf(ref));
+        if (st ? st.size > 0 : await answers(this.mayBeThere(ref))) failed = 'the file couldn’t be read';
       }
       if (failed !== null && !(await this.overwriteUnkept(tab, name, how, failed))) return 'stop';
       // (Save Anyway is the answer for this session: later saves, AutoSave's too, don't ask again,
@@ -596,7 +608,7 @@ export class Keeper {
       if (failed !== null || !(was && was.length)) this.versions.saw(key);
     }
     // the file is being written from here until written(): not "changed on disk"
-    this.writing.set(tab.id, (this.writing.get(tab.id) ?? 0) + 1);
+    this.writing.set(tab.id, [...(this.writing.get(tab.id) ?? []), ref]);
     this.writes.set(tab.id, (this.writes.get(tab.id) ?? 0) + 1);
     return 'go';
   }
@@ -629,14 +641,18 @@ export class Keeper {
   }
 
   /** The write beforeWrite let go has ended, saved or not. */
-  written(tab: Tab): void {
-    const n = (this.writing.get(tab.id) ?? 0) - 1;
-    if (n > 0) this.writing.set(tab.id, n);
+  written(tab: Tab, ref?: FileRef): void {
+    const left = [...(this.writing.get(tab.id) ?? [])];
+    const i = ref ? left.indexOf(ref) : 0;
+    left.splice(i < 0 ? 0 : i, 1);
+    if (left.length) this.writing.set(tab.id, left);
     else this.writing.delete(tab.id);
   }
 
   private isWriting(t: Tab): boolean {
-    return (this.writing.get(t.id) ?? 0) > 0;
+    // (a save to a drive that stopped answering is still being written while the tab, saved as another file
+    // since, is that file's: it is looked at as any)
+    return (this.writing.get(t.id) ?? []).some((r) => t.ref.kind === 'none' || r === t.ref || sameRef(r, t.ref) || !this.ws.isSlowSave?.(r));
   }
 
   /** Whether a save of the tab is under way: being written, waiting on a question, or its Save As window open. */

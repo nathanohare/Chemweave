@@ -39,7 +39,7 @@ import { UNITS, unitFormat } from '../sheet/units';
 import { isEngineMessage } from '../chem/client';
 import { isError, CellError, ChemistryEngineError, Value, readTyped } from '../sheet/values';
 import { readDateTime } from '../sheet/dates';
-import { anyElement, holdsCompound, isotopeCell, listedPeaks, noAtoms, patternIon, readsAsFormula, type IsotopeSource } from '../sheet/isotopes';
+import { anyElement, holdsCompound, isotopeCell, listedPeaks, noAtoms, readsAsFormula, type IsotopeSource } from '../sheet/isotopes';
 import { isotopeTable, ISOTOPE_CHARTS, type IsotopeChartKind } from '../sheet/isotope-table';
 import { COMMON_ADDUCTS } from '../chem/hrms';
 import { hasWildcard } from '../chem/formula';
@@ -2748,7 +2748,7 @@ export class SheetMode {
     };
     while (fits(col) && !free(col)) col++;
     if (!fits(col)) { this.host.flash('The isotope pattern does not fit to the right of these cells: move the structure further up or to the left.', 8000); return; }
-    const t = isotopeTable({ sheet: s.name, at: { row: top, col }, source, compound, compoundStyle: source ? undefined : { chem: readsAsFormula(text) }, ion: patternIon(iso, ion), peaks, found, chart: got.chart as IsotopeChartKind });
+    const t = isotopeTable({ sheet: s.name, at: { row: top, col }, source, compound, compoundStyle: source ? undefined : { chem: readsAsFormula(text) }, ion, peaks, found, chart: got.chart as IsotopeChartKind });
     // the sheet it was asked on, even if another is showing now (the chemistry engine may have
     // taken a while): the free cells were found there
     const shown = v.sheet === s;

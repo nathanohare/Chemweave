@@ -136,6 +136,8 @@ describe('an ammonium with an azide, a nitrile or a nitro group first', () => {
     expect(warned(label)).toContain('4 bonds');
     expect(warned(label, 1, 1)).toContain('5 bonds');
   });
+  // no source needed: a guanidine or urea written from its N, which is on the bond, has no ammonium
+  it.each([['NC(=NH)NH2', 'CNC(=N)N'], ['NC(=N)N', 'CNC(=N)N'], ['NC(=N)NH', 'CNC(=N)N'], ['NC(=NCN)NH2', 'CNC(N)=NC#N'], ['NC(=NNO2)NH2', 'CNC(N)=N[N+](=O)[O-]'], ['NC(NH)NH2', 'CNCNN'], ['NC(=O)NH2', 'CNC(N)=O']])('%s on a bond stays joined by its N', (label, smiles) => { expect(saved(label, 0, 1)).toBe(canonical(smiles)); });
 });
 
 describe('clusters', () => {

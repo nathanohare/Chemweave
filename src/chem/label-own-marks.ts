@@ -86,7 +86,9 @@ export function placeLabelCharge(label: string, atoms: { z: number; charge: numb
   // (a borate keeps its hydrogens, the BH3 of CH2BH3 −)
   // (on the first atom, an N or O joined to the rest with no room for them all, the NHMe of N-methylacetamide's anion)
   const full = at === 0 && charge === -1 && (m.z === 7 || m.z === 8) && used[0] + (m.hCount ?? 0) > (m.z === 7 ? 2 : 1);
-  if (charge < 0 && (at !== 0 || full) && m.hCount && m.z !== 5 && m.z !== 13) m.hCount -= 1;
+  // (nor does a carbon a bond short lose one, the CH of MeO2CCHCO2Me −: the charge is in the place of its fourth bond)
+  const short = m.z === 6 && Math.ceil(used[at] - 1e-6) + (m.hCount ?? 0) === 3;
+  if (charge < 0 && (at !== 0 || full) && m.hCount && m.z !== 5 && m.z !== 13 && !short) m.hCount -= 1;
   m.charge += charge;
   return at;
 }
