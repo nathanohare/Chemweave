@@ -6,3 +6,5 @@ Fixed: SI Project: an HRMS line with "calc." is read as one with "calcd".
 Fixed: SI Project: an HRMS formula written before "calcd" without a charge is now read, or the import says why it was not taken.
 Fixed: SI Project: previews of pictures whose resolution across and down differ now have the proportions they are printed with.
 Fixed: SI Project: Undo takes back all of Fix All in one step.
+Fixed: Canvas: Check NMR Data reads a list of shifts in square brackets with whole numbers or decimal commas, "δ [170, 128, 21]".
+Fixed: Knowledge Base: a flash point with a dash for its minus after "=", "Flash point = –18 °C", is read as below zero.
