@@ -162,7 +162,7 @@ function tidy(text: string): string {
     .replace(/[₀-₉]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0x2050))
     .replace(/(^|[^\d\p{L}])\.(?=\d)/gu, '$10.')
     .replace(/ ?(?:±|\+ ?\/? ?[-−]|\+ ?or ?[-−]|plus or minus) ?[\d,]{1,9}(?:\.\d{1,8})?/gi, '')
-    .replace(/(\d) ?[x×] ?10 ?\^? ?([-−+]?)(?!0)(\d{1,3})(?=[ \]]|[a-z])/gi, (_m, a: string, sign: string, e: string) => `${a}e${sign && sign !== '+' ? '-' : ''}${e}`);
+    .replace(/(\d) ?[x×] ?10 ?\^? ?([-−+]?)(?!0)(\d{1,3})(?=[ )\];]|$|[a-z])/gi, (_m, a: string, sign: string, e: string) => `${a}e${sign && sign !== '+' ? '-' : ''}${e}`);
 }
 
 /** What stands between a temperature and the same one in another unit: "100 °C (212 °F", "100 °C or 212 °F", "(212 °F); 373 K". */
@@ -262,8 +262,8 @@ function withoutVaporAt(text: string): string {
 }
 /** The pressures found by BESIDE, from the number on, each with where it starts. */
 const besideIts = (text: string): { 0: string; index: number }[] => [...text.matchAll(BESIDE)].map((m) => ({ 0: m[1], index: m.index + m[0].length - m[1].length }));
-/** The "bp" that gives a value's pressure after it, "65 °C (bp10)", "65 °C (212 °F), bp10", "65 °C (bp 10-3)" or "(bp 10^-3)" for 10⁻³ mmHg. */
-const BP_AFTER = /([CFK]\)? ?)[([,/] ?[bB]\.?[pP]\.?(?:(\d{1,3}(?:\.\d{1,3})?(?: ?[-–−] ?\d{1,3}(?:\.\d{1,3})?)?)| ?(?:\d{1,3}(?:\.\d{1,3})? ?[x×*·] ?)?10 ?\^? ?[-−–—] ?0?[1-9]) ?(?:[)\]]|(?=;|$))/g;
+/** The "bp" that gives a value's pressure after it, "65 °C (bp10)", "65 °C (212 °F), bp10", "65 °C (bp 10-3)" or "(bp 10^-3)" for 10⁻³ mmHg, "[bp 1e-3]" as `tidy` writes 1x10-3. */
+const BP_AFTER = /([CFK]\)? ?)[([,/] ?[bB]\.?[pP]\.?:?(?:(\d{1,3}(?:\.\d{1,3})?(?: ?[-–−] ?\d{1,3}(?:\.\d{1,3})?)?)| ?(?:\d{1,3}(?:\.\d{1,3})? ?[x×*·] ?)?10 ?\^? ?[-−–—] ?0?[1-9]\d?| ?\d{1,3}(?:\.\d{1,3})?[eE][-−–]\d{1,3}| ?(0?\.\d{1,4}|\d{1,2}(?:\.\d{1,3})?)) ?(?:[)\]]|(?=;|$))/g;
 /** "VP" or "v.p." before a number, which is a vapor pressure; in a clause of its own, so that a pressure before it, "118 °C, 10 mm Hg, VP 0.1 mm Hg", stays the boiling point's. */
 const VP = /\bv\.? ?p\.?(?= ?(?:is |of |[:=<>~≈])? ?\d)/gi;
 /** What stands between a pressure and the temperature that a colon gives it to: the ": " of ", 10 mm Hg: 120 °C" and " pressure: ". */
@@ -275,7 +275,7 @@ const FOR_NEXT = /^\)?(?: ?pressure\)?)? ?: ?$/i;
  */
 export function onePressureEach(text: string): string {
   let out = withoutLengths(text).replace(VP, '; vapor pressure').replace(/ ?(?:\( ?\)|\[ ?\])/g, '')
-    .replace(BP_AFTER, (_m, unit: string, bp?: string) => `${unit}${bp ? `(${bp} mm Hg)` : '(in vacuo)'}`);
+    .replace(BP_AFTER, (_m, unit: string, bp?: string, apart?: string) => `${unit}${bp ?? apart ? `(${bp ?? apart} mm Hg)` : '(in vacuo)'}`);
   // "100 °C, 10 mm Hg: 50 °C" as "100 °C; 10 mm Hg: 50 °C" (from the last back, so that the places before stay)
   const all = [...out.matchAll(TEMPERATURE)];
   // bounded: once for each temperature

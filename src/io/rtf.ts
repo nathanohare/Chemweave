@@ -1914,6 +1914,8 @@ class RtfReader {
           this.flushTable();
           // (first on a new page, it leaves the page's first column empty: a paragraph there with nothing of the text's own, as Word's files are read)
           if (this.b.pendingBreak || (!begun && (top || this.sectOnNewPage()))) this.b.endPara(top ? { pageBreak: true } : {});
+          // (one right after another passes over a column: an empty paragraph has the first of them)
+          else if (!begun && this.b.pendingColumn) this.b.endPara({});
           this.pageTaken = true;
           this.b.pendingColumn = true;
         }
@@ -2319,13 +2321,14 @@ class RtfReader {
       // every such picture of the file takes is kept to one budget: 6 bytes a pixel read, about
       // what it takes while it is worked out, so a file of many large ones can't hold the window
       // for a minute. Past it, those pictures are left out and said once.)
+      let large = false;
       const dib = type === 'wmf' && !emf
-        ? dibInWmf(bytes, Math.min(50e6, Math.max(0, this.wmfBudget.left) / 6), (pixels) => { this.wmfBudget.left -= pixels * 6; }, () => { this.warnings.add(WMF_LARGE_NOTE); })
+        ? dibInWmf(bytes, Math.min(50e6, Math.max(0, this.wmfBudget.left) / 6), (pixels) => { this.wmfBudget.left -= pixels * 6; }, () => { large = true; this.warnings.add(WMF_LARGE_NOTE); })
         : null;
       const got = emf && pictureMime('', emf) === 'image/x-emf' ? { bytes: emf, type: 'image/x-emf' } : dib && bmpOfDib(dib);
       const file = got || type !== 'wmf' ? null : wmfFile(bytes, p.goalW ?? (p.w ?? 100) * unit, p.goalH ?? (p.h ?? 100) * unit);
       if (got) { ({ bytes, type } = got); px = imageSize(bytes, type) ?? undefined; }
-      else if (file) { this.warnings.add(WMF_NOTE); bytes = file; type = 'image/x-wmf'; px = undefined; }
+      else if (file) { if (!large) this.warnings.add(WMF_NOTE); bytes = file; type = 'image/x-wmf'; px = undefined; }
       else { this.warnings.add(older); return; }
     } else if (type === 'dib' || type === 'ddb') {
       const dib = type === 'ddb' ? dibOfDdb(bytes, p) : bytes;
@@ -2681,7 +2684,7 @@ class RtfReader {
 
   private endRow(rev?: string): void {
     // (a last cell with no \\cell: one with only a bookmark or index entry too, or that would go on to the paragraph after the table)
-    if (this.cell.runs.length || (!this.note && (this.marks.length || this.xe.length || this.ta.length) && this.row.length < (this.def?.cells?.length ?? 0))) this.endCell();
+    if (this.cell.runs.length || ((this.marks.length || this.xe.length || this.ta.length) && this.row.length < (this.def?.cells?.length ?? 0))) this.endCell();
     this.rows.push({ cells: this.row, def: this.def, rev });
     this.row = [];
     // (the row is over in the groups round this one too: a \\row in a group of its own, {\\row}, ends it there)
