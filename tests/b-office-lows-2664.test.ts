@@ -303,8 +303,8 @@ describe('a Word file', () => {
     for (const name of ['MT ExtraBold', 'Marlettia', 'Webdingsworth']) expect(SIGN_FONT.test(name), name).toBe(false);
   });
   it('has a list’s bullet in such a font as its own character', () => {
-    // (U+00B7 in Symbol is the bullet; o in Symbola is a plain o)
-    expect([bulletIn('o', 'Symbola'), bulletIn('\u00b7', 'SymbolMT'), bulletIn('\u00b7', 'Symbol')]).toEqual([bulletIn('o', 'Arial'), '•', '•']);
+    // (U+00B7 in Symbol is the bullet, and U+00A7 a square in Wingdings; in Symbola it is the section sign)
+    expect([bulletIn('\u00a7', 'Symbola'), bulletIn('\u00b7', 'SymbolMT'), bulletIn('\u00b7', 'Symbol')]).toEqual(['\u00a7', '•', '•']);
   });
 });
 
