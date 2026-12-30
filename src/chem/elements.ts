@@ -970,9 +970,35 @@ const CARBOXYLATE_LAST = /^((?:Cl|Br|I|\([^()]{2,20}\)[23]?)?[A-Z][a-z]?)(.*)((?
 /** A phosphine ([2]), with or without brackets, and a sulfinate or sulfonate ([3]) written after it on a metal. */
 const SULFINATE_LAST = /^([A-Z][a-z]?(?:(?:Cl|Br|I|H|Me|Ph)(?![a-z])\d?)?)(\(P[A-Za-z]{2,5}\d?(?:Me|Ph)?\)\d?|P(?:Ph|Me|Et|Cy|tBu)3|P(?:Ph2Me|MePh2|Me2Ph|PhMe2))(SO2(?:Me|CH3|Et|Ph|Bn|iPr|[nt]Bu|(?:p-?)?Tol|Mes|CF3|C6H4Me|NMe2|NH2)|SO3(?:H|Na|K|Li|Me|Ph|CF3))$/;
 
+/** A group on an acid's, an alkoxide's or an amine's own atom. */
+const END_GROUP = '(?:CH3|CF3|CCl3|C2H5|C2F5|C6H5|C6F5|C6H4(?:Me|CH3|OMe|NO2|Br|Cl|F|CF3)|CH2CF3|CH2Ph|Me|Et|Ph|Bn|Cy|Ad|Ar|(?:p-?)?Tol|Mes|[int]-?(?:Pr|Bu)|Pr|Bu)';
+/** A metal ([1]), its halides, alkyls and rings ([2]), a carbene or phosphine with no brackets ([3], or none) and the one ligand left ([4], an acid's anion or an alkoxide; [5], an amine). */
+const BARE_LAST = new RegExp(`^((?:Cp\\*?)?[A-Z][a-z]?)((?:(?:Cl|Br|I(?!Pr|Mes|Cy|Ad|tBu)|F|Me|Et|Ph|Cp\\*?)(?![a-z])[2-4]?)*)(S?I(?:Pr|Mes)|I(?:Cy|Ad|tBu)|P(?:Ph|Me|Et|Cy|[int]?Bu|iPr)3|P(?:Ph2Me|MePh2|Me2Ph|PhMe2))?(?:(O(?:Ms|SO[23](?:H|${END_GROUP})|SO2NMe2|CO2?(?:H|${END_GROUP})|CHO|P\\(O\\)(?:Ph|Me|Et|OPh|OMe|OEt)2|NO2|ClO3|CF3|CH2(?:CF3|Ph|tBu))|O2C(?:H|${END_GROUP})|SO[23](?:H|${END_GROUP}))|(H2N${END_GROUP}|HN${END_GROUP}2|(?:Me|Et)2NH|NH(?:Me|Et|Ph|iPr|Cy)2|NH2${END_GROUP}|${END_GROUP}NH2|N(?:Me|Et)3|py))$`); // redos-ok: at most 80 characters, and each part starts with its own letters
+/** The halides and alkyls that a late metal has in its usual states: an NH2 written after a group beside so many is that group's amine, PdCl2PhNH2, and otherwise an amide, PtClMeNH2. */
+const USUAL_X: Record<string, readonly number[]> = { Ni: [2], Pd: [2], Pt: [2, 4], Cu: [1, 2], Ag: [1], Au: [1, 3], Rh: [1, 3], Ir: [1, 3], Ru: [2], Os: [2], Co: [2], Fe: [2] };
+/** An alkyl chain with what ends it ([1]), and after it a neutral ligand in brackets. */
+const ALKYL_CHAIN = /((?:\(CH2\)[2-9]\d?|(?:CH2){1,20})(?:CH3|CF3|C6H5|Me|Et|Ph|[in]?Pr|[int]?Bu|OMe|OEt|OPh|SiMe3|NMe2))(?=\(([A-Za-z\d]{2,12})\)\d?)/;
+
+/**
+ * A transition metal's label whose last ligand has no brackets, nor the carbene or phosphine before it, with each in its own: AuIPrOMs as Au(IPr)(OMs),
+ * not a sulfonyl beside an oxo, and PdCl2IMesH2NPh as PdCl2(IMes)(H2NPh), not two hydrides and an amide. So is a chain before a ligand in brackets, whose
+ * end it isn't on: PtCl(CH2)3Ph(PPh3) as PtCl((CH2)3Ph)(PPh3).
+ */
+function lastApart(label: string): string {
+  if (label.length >= 80 || !namesTransition(label)) return label;
+  const own = /^(.*?)([+\-−⁺⁻]?)$/.exec(label)!, m = BARE_LAST.exec(own[1]), metal = m && /[A-Z][a-z]?$/.exec(m[1])![0];
+  if (m && metal && namesTransition(metal) && !(GROUP_LIKE.has(metal)) && (m[5] ? m[2] || m[3] : m[3])) {
+    const x = [...m[2].matchAll(/(?:Cl|Br|I|F|Me|Et|Ph)(\d?)/g)].reduce((t, one) => t + Number(one[1] || 1), 0), amine = m[5];
+    if (!amine || !amine.endsWith('NH2') || USUAL_X[metal]?.includes(x)) return `${m[1]}${m[2]}${m[3] ? `(${m[3]})` : ''}(${m[4] ?? amine})${own[2]}`;
+  }
+  const chain = ALKYL_CHAIN.exec(label);
+  if (chain && neutralLigand(chain[2]) && onMetal(label.slice(0, chain.index))) return `${label.slice(0, chain.index)}(${chain[1]})${label.slice(chain.index + chain[0].length)}`;
+  return label;
+}
+
 function spellMetal(typed: string): string {
   // (a nitrosyl with no brackets before a carbonyl, a phosphine or a halide, CoNO(CO)3)
-  let label = anionsFirst(typed).replace(/^((?:Cp[*′]?)?)([A-Z][a-z]?)NO(?=\((?:CO|P[A-Z(]|NH3|dpp[mepbf]|dcpe|dmpe|cod|COD|CN|NO3|py|bpy|en|phen)|(?:Cl|Br|I|Cp)(?![a-z])|H\()/, (t, ring: string, metal: string) => (namesTransition(metal) ? `${ring}${metal}(NO)` : t));
+  let label = lastApart(anionsFirst(typed)).replace(/^((?:Cp[*′]?)?)([A-Z][a-z]?)NO(?=\((?:CO|P[A-Z(]|NH3|dpp[mepbf]|dcpe|dmpe|cod|COD|CN|NO3|py|bpy|en|phen)|(?:Cl|Br|I|Cp)(?![a-z])|H\()/, (t, ring: string, metal: string) => (namesTransition(metal) ? `${ring}${metal}(NO)` : t));
   // (methyltrioxorhenium with a donor on it, ReO3Me(py): the methyl on the metal, not a methoxide)
   label = label.replace(/^(Re|Tc)O3(Me|CH3|Et|Ph)(?=\()/, '$1(O)3($2)').replace(/^(OsO4|RuO4|CrO3|MoO3)(py|bpy|NEt3|NMe3)([2-9]?)$/, '$1($2)$3');
   // (a carboxylate with no brackets last on a metal, PdO2CCH=CH2 or PdO2CCH2Cl: joined by its O, not an oxo beside an acyl)

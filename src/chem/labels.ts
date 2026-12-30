@@ -6360,6 +6360,25 @@ function scorpionateSalt(g: MiniGraph): MiniGraph {
   return metals.length === 1 ? { ...g, atoms: g.atoms.map((a, i) => (i === metals[0] ? { ...a, charge: ALKALI.has(SYMBOLS[a.z]) ? borates.length : a.charge + borates.length } : ALKALI.has(SYMBOLS[g.atoms[metals[0]].z]) && freed(a, i) ? { ...a, charge: 0 } : a)) } : g;
 }
 
+/** The bonds an atom at the end of an alkyl has when it is full, so that a − typed after it isn't its own: the O of CH2OMe−, the F of CF3−. */
+const FULL: Record<number, number> = { 7: 3, 8: 2, 9: 1, 14: 4, 15: 3, 16: 2, 17: 1, 35: 1, 53: 1 };
+/** A label that ends in a carbon with a bond still to make and a charge, PtCl2CH2CH2− or CpFe(CO)2CH2+, which may be that carbon's. */
+const OPEN_CARBON = /[^=]CH2?[¹²³]?[+\-−⁺⁻]{1,3}\]?$/;
+/**
+ * A charge typed at the end of a complex whose last ligand is an alkyl, PtCl3CH3−, PtCl3CF3− or PtCl(CH2)3Ph−: on the metal, as in PtCl3Me− and
+ * PtCl3(CH3)−, not on the alkyl's last atom, which has every bond it takes. An open end, PtCl2CH2−, keeps it.
+ */
+function complexCharge(label: string, r: LabelRead): LabelRead {
+  const g = r.g!, k = g.atoms.findIndex((a) => a.charge), at = g.atoms[k];
+  if (k < 0 || at.dummy || at.aromatic || !/[+\-−⁺⁻]\]?$/.test(label) || OPEN_CARBON.test(label) || g.atoms.some((a, i) => i !== k && a.charge)) return r;
+  const own = g.bonds.filter((b) => b.a === k || b.b === k);
+  if (at.z !== 6 && !(at.charge < 0 && valenceOfBonds(own.map((b) => b.order), at.z) + (at.hCount ?? 0) >= (FULL[at.z] ?? 99))) return r;
+  const metals = g.atoms.flatMap((a, i) => (!a.dummy && isMetal(a.z) ? [i] : [])), column = metals.length === 1 ? groupNumber(g.atoms[metals[0]].z) ?? 0 : 0;
+  // (a metal of groups 13 to 15 may be on a carbanion, Me3SnCHPh−, and one of group 1 is a salt's; and a halide of the metal itself is read above)
+  if (column < 2 || column > 12 || (at.z !== 6 && at.z !== 14 && own.some((b) => b.a === metals[0] || b.b === metals[0]))) return r;
+  return { ...r, g: { ...g, atoms: g.atoms.map((a, i) => (i === k ? { ...a, charge: 0 } : i === metals[0] ? { ...a, charge: at.charge } : a)) }, over: r.over.filter((o) => o.atom !== k) };
+}
+
 function buildLabel(label: string, ext: number, charge = 0, mass = 0, link = false): LabelRead {
   // (its charge typed first, ⁻O2C or ⁺H3N, as with it last: each character one place further on)
   const lead = NICKNAMES[label] ? null : signLast(label);
@@ -6386,6 +6405,7 @@ function buildLabel(label: string, ext: number, charge = 0, mass = 0, link = fal
   }
   if (r.g && brokenEthyleneSalt(label, r.g)) r = { g: null, over: [] };
   if (r.g) r = { ...r, g: scorpionateSalt(r.g) };
+  if (r.g) r = complexCharge(label, r);
   if (graphCache.size > 2000) graphCache.clear();
   graphCache.set(key, r);
   return r;
