@@ -7338,6 +7338,31 @@ const ON_YLIDENE = /^(?:Ph|Me|Et|Ar|Cy|Mes|Tol|TMS|Bn|R[1-9]?|CH3|C6H5|C2H5|C6H4
 /** A bracket with what is in it, the = before that and the count after it. */
 // redos-ok: at most 120 characters (alkylidenes)
 const IN_BRACKET = /\((=?)((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)(\d*)/g;
+/** What ends a chain of counted brackets, the Ph of (CHMe)2Ph or the CH2OMe of (CHMe)2CH2OMe, at the label's end, with its charge; or with a ligand in brackets after it. */
+const CHAIN_CAP = /^(?:CH2){0,20}(?:CH3|CF3|CN|CO2(?:H|Me|Et|Bn|[it]-?(?:Pr|Bu))|CO(?:Me|Ph|NH2)|CHO|C2H5|C6H5|C6H11|C6F5|C6H4(?:Me|OMe|F|Cl|Br|CF3|NO2)|Me(?!s)|Et|Ph|Cy|Tol|Mes|Np|[in]?-?Pr|[inst]?-?Bu|Bn|Ar|O(?:H|Me|Et|Ph|Ac|Bn|TMS|TBS)|N(?:H|Me|Et|Ph)2|NH(?:Me|Et|Ph|Ac|Boc|Ts|[inst]?-?(?:Pr|Bu))|P(?:Me|Et|Ph|Cy)2|S(?:H|Me|Et|Ph)|SiMe3|SnMe3)(?=(?:\](?:[2-4²³⁴]?[+\-−⁺⁻])?|[+\-−⁺⁻])?$|\()/;
+/** The same before it, the Ph of Ph(CHMe)2PtCl. */
+const CHAIN_HEAD = /^(?:CH3|CF3|NC|C2H5|C6H5|Me|Et|Ph|[in]?-?Pr|[inst]?-?Bu|Bn|Ar|HO|MeO|EtO|PhO|(?:H|Me)2N|(?:H|Me|Ph)S)$/;
+/** Alkylidenes with no hydrogen beside their carbon to lose, which metals of groups 5 to 9 keep: CHtBu, CHPh, CHCMe2Ph, CHSiMe3, CPh2. */
+const STABLE_YLIDENE = /^C(?:H\(?(?:t-?Bu|CMe3|C\(CH3\)3|CMe2Ph|Ph|Ar|Mes|Tol|TMS|SiMe3|C6[HF]\w{1,8})\)?|D\(?(?:t-?Bu|Ph)\)?|Ph2|Ar2)$/;
+/**
+ * Whether two or more bracketed groups counted together, the (CHMe)2 of PtCl(CHMe)2Ph, are how a chain is written: `text` the group's, `metal` what it
+ * is on. Not the CHtBu or CHPh of a metal of groups 5 to 9, W(CHtBu)2Ph, nor one written from its other end, MeCH.
+ */
+const counted2 = (text: string, count: string, metal: number): boolean => Number(count) > 1 && /^C[HD\dA-Z(]/.test(text) && !!ylideneIn(text) && !/^C[DH]?$/.test(text)
+  && !/2C$|C[HD]$/.test(text) && !(STABLE_YLIDENE.test(text) && (groupNumber(metal) ?? 0) >= 5 && (groupNumber(metal) ?? 0) <= 9);
+/** The chain a label's text starts with on a metal, counted groups and what ends it, the (CHMe)2Ph of PtCl(CHMe)2Ph; or ''. Null where a ligand in brackets after it, PtCl(CHMe)2Ph(PMe3), leaves the Ph either's, or where the label has a charge, whose place a chain leaves open. */
+export function countedChainAt(text: string, metal: number): string | null {
+  const head = /^\(([^()]{3,12}|[^()]{1,6}\([^()]{1,10}\))\)(\d{1,2})/.exec(text);
+  if (!head || !counted2(head[1], head[2], metal)) return '';
+  const cap = CHAIN_CAP.exec(text.slice(head[0].length));
+  if (!cap) return '';
+  return /^(?:\(|\]?[\d²³⁴]?[+\-−⁺⁻])/.test(text.slice(head[0].length + cap[0].length)) ? null : head[0] + cap[0];
+}
+/** Whether a label is a chain of counted groups from its far end to its metal, Ph(CHMe)2PtCl. */
+export function startsWithChain(label: string): boolean {
+  const head = /^\[?([^()[\]]{1,8})\(([^()]{3,12})\)(\d{1,2})([A-Z][a-z]?)/.exec(label);
+  return !!head && CHAIN_HEAD.test(head[1]) && counted2(head[2], head[3], elementNumber(head[4]) ?? 0);
+}
 /** What an alkylidene's bracket writes on its carbon beside the hydrogen or deuterium, `h` (`one`, the Ph of CHPh, CH(Ph) and PhCH), or twice (`two`, that of CPh2 and Ph2C); null for any other. */
 function ylideneIn(text: string): { one?: string; two?: string; h?: string } | null {
   const two = /^(?:C(Ph|Me|Et|Ar|R)2|(Ph|Me|Et|Ar|R)2C)$/.exec(text);
@@ -7347,6 +7372,13 @@ function ylideneIn(text: string): { one?: string; two?: string; h?: string } | n
     if (one) return { one, h };
   }
   return null;
+}
+/** Whether a ligand's text is that of an alkylidene, CHPh, CH(Ph) or CPh2. */
+export const isYlidene = (text: string): boolean => !!ylideneIn(text);
+/** How many carbons a label's metal has on it by a double bond. */
+export function metalYlidenes(label: string, ext: number, charge: number): number {
+  const g = readLabel(label, ext, charge).g, m = g ? g.atoms.findIndex((a) => !a.dummy && isMetal(a.z)) : -1;
+  return m < 0 ? 0 : g!.bonds.filter((b) => b.order === 2 && (b.a === m || b.b === m) && g!.atoms[b.a === m ? b.b : b.a].z === 6).length;
 }
 /** The bonds a label's metal makes with electrons of its own: a ligand that gives a pair, PMe3, CO, an isocyanide, a carbene with two N or an alkene, is not counted. */
 function boundState(g: MiniGraph, m: number): number {
@@ -7363,18 +7395,16 @@ function boundState(g: MiniGraph, m: number): number {
 
 /**
  * A metal's label with alkylidenes in brackets, Pd(CHPh)2, Cp2Ti(=CHPh)(PMe3) or W(CO)5(CPh2): each on the metal by a double bond, never a
- * chain of them, nor with the next ligand on their carbon. Read with a deuterium in the place of the double bond's second line, as the alkyl ligands
+ * chain of them, nor with the next ligand on their carbon. Read with an astatine in the place of the double bond's second line, as the alkyl ligands
  * they are then. Null where the metal can't have them (Zn(CHPh)2, Cp2Zr(CHPh)2: a CHPh2 or CH2Ph mistyped), undefined for any other label, one
  * with such a bracket in a ligand or a chain of its own too (NaO2C(CHPh)CH3, BrZn(CHMe)CO2Et, Pd(O(CMe2)2O)(PPh3)2).
  */
 function alkylidenes(label: string, ext: number, charge: number, link: boolean): LabelRead | null | undefined {
-  // (a deuterium written, but not the D of an abbreviation, DMSO or DPPE)
-  const bases = label.replace(/[A-Z]{3,20}/g, (run) => (/C[DT]|H[DT]|[DT]H/.test(run) ? run : ''));
-  // (beside a deuterium of the label's own, NCCD3, a tritium takes that place)
-  const mark = /D(?![a-z])/.test(bases) ? 'T' : 'D';
-  if (label.length > 120 || !label.includes('C') || (mark === 'T' && /T(?![a-z])/.test(bases))) return undefined;
+  if (label.length > 120 || !label.includes('C') || /At(?![a-z])/.test(label)) return undefined;
   let bare = false, depth = 0, upTo = 0, joined = false, counted = false, heads = 0;
   const first = leadingMetal(label), lead = first === null ? -1 : (SYMBOLS[first] ?? '').length;
+  const held = first ?? elementNumber([...label.matchAll(/[A-Z][a-z]?/g)].map((x) => x[0]).find((x) => isMetal(elementNumber(x) ?? 0)) ?? '') ?? 0;
+  let chain: string | null | undefined = startsWithChain(label) ? label : undefined;
   const asAlkyl = label.replace(IN_BRACKET, (all: string, line: string, text: string, count: string, at: number) => {
     const on = ylideneIn(text);
     if (!on) return all;
@@ -7386,14 +7416,17 @@ function alkylidenes(label: string, ext: number, charge: number, link: boolean):
     heads++;
     // (with a carbon group after it and no bracket between, PdCl(CHMe)Ph, it may be a chain)
     if (!line && !count && /^(?:C(?![a-z])|Me|Et|Ph|[in]?-?Pr|[inst]?-?Bu|Bn|Ar)/.test(after)) joined = true;
+    const tail = line ? '' : countedChainAt(label.slice(at), held);
+    if (tail !== '') chain = chain === null ? null : tail;
     if (at === lead && Number(count) > 1 && !after) counted = true;
-    return `${on.one ? `(C${on.h}${mark}${on.one})` : `(C${mark}${on.two}2)`}${count}`;
+    return `${on.one ? `(C${on.h}At(${on.one}))` : `(CAt(${on.two})2)`}${count}`;
   });
   if (!heads || !holdsMetal(label)) return undefined;
+  if (chain !== undefined) return chain === null || charge ? null : undefined;
   const own = readLabel(asAlkyl, ext, charge, 0, link), g = own.g, metals = g ? g.atoms.flatMap((a, i) => (!a.dummy && isMetal(a.z) ? [i] : [])) : [];
   if (!g || metals.length !== 1) return counted && !g ? null : undefined;
   const [m] = metals, column = groupNumber(g.atoms[m].z) ?? 0;
-  const spare = new Set(g.atoms.flatMap((a, i) => (a.z === 1 && a.iso === (mark === 'T' ? 3 : 2) ? [i] : [])));
+  const spare = new Set(g.atoms.flatMap((a, i) => (a.z === 85 ? [i] : [])));
   const end = (b: { a: number; b: number }, i: number): number | undefined => (b.a === i ? b.b : b.b === i ? b.a : undefined);
   const carbons = new Set([...spare].flatMap((d) => g.bonds.flatMap((b) => end(b, d) ?? [])));
   const doubled = g.bonds.map((b) => (carbons.has(end(b, m) ?? -1) && b.order === 1 ? { ...b, order: 2 } : b));
@@ -7407,7 +7440,7 @@ function alkylidenes(label: string, ext: number, charge: number, link: boolean):
   // (and no more bonds than the metal has electrons for)
   if (boundState({ atoms: g.atoms, bonds: doubled.filter((b) => !spare.has(b.a) && !spare.has(b.b)) }, m) + ext + g.atoms[m].charge + charge > (HIGHEST_STATE[SYMBOLS[g.atoms[m].z]] ?? column)) return none;
   const kept = g.atoms.flatMap((_a, i) => (spare.has(i) ? [] : [i])), place = new Map(kept.map((i, k) => [i, k]));
-  // (all that names atoms by their numbers, numbered as they are without the deuteriums)
+  // (all that names atoms by their numbers, numbered as they are without those)
   const moved = (set?: Set<number>) => set && new Set([...set].flatMap((i) => place.get(i) ?? []));
   return {
     ...own, pos: undefined, written: moved(own.written), salt: moved(own.salt), over: own.over.flatMap((o) => (place.has(o.atom) ? [{ ...o, atom: place.get(o.atom)! }] : [])),
@@ -7431,14 +7464,16 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
   if (!ext && !charge && !mass && label.length < 80 && !NICKNAMES[label] && label.includes('CH') && !/C(?:H\d?)?Br/.test(label)) {
     const typed = ylideneBehind(label);
     const ylidene = YLIDENE.exec(typed), rest = ylidene ? typed.slice(ylidene.index + ylidene[0].length) : '';
-    const carbene = ylidene && (ylidene[1] || (ylidene[2] === 'CH2'
+    // (nor counted ones with a group after them, WCl(CHMe)2Ph: a chain, as alkylidenes has it)
+    const chained = !!ylidene && !ylidene[1] && countedChainAt(typed.slice(ylidene.index), leadingMetal(metalFormula(typed)) ?? 0) !== '';
+    const carbene = ylidene && !chained && (ylidene[1] || (ylidene[2] === 'CH2'
       // (a methylidene with no = only beside one group on a tantalocene, Cp2Ta(CH2)Me; elsewhere a benzyl's or a neopentyl's CH2)
       ? /Cp/.test(typed) && /^(?:Cp\*?2)?(?:Ta|Nb)(?:\(?Cp\*?\)?2)?\(CH2\)\(?(?:Me|CH3|Cl|I)\)?$|^Cp\*?2(?:Ta|Nb)(?:\((?:Me|CH3|Cl)\)|Me|Cl)\(CH2\)$/.test(typed)
       // (not an alkyl with one more group on a Cp(CO)2 iron or ruthenium, CpFe(CO)2(CHPh)OMe, 18 electrons as that; a cation's has one more here, cationYlidene)
       : carbenesOn(leadingMetal(metalFormula(typed)) ?? 0) && !(/Cp/.test(typed) && /\(CO\)2/.test(typed) && /^(?:O(?:Me|Et)|Cl|I|F|SMe|SPh|NMe2)$/.test(rest)) && electronsWith(typed, ylidene) <= 18));
     // (an alkoxycarbene that would give its metal more than 18 electrons, a cation's written with no charge, is not read, never as an acyl)
-    if (ylidene && !carbene && /^CHO(?:Me|Et)$/.test(ylidene[2]) && electronsWith(typed, ylidene) === 19) return r;
-    alkyl = !!ylidene && !carbene && ylidene[2] !== 'CH2' && carbenesOn(leadingMetal(metalFormula(typed)) ?? 0);
+    if (ylidene && !chained && !carbene && /^CHO(?:Me|Et)$/.test(ylidene[2]) && electronsWith(typed, ylidene) === 19) return r;
+    alkyl = !!ylidene && !chained && !carbene && ylidene[2] !== 'CH2' && carbenesOn(leadingMetal(metalFormula(typed)) ?? 0);
     if (ylidene && carbene) {
       const marked = `(${ylidene[2] === 'CH2' ? 'CH2Br' : `CHBr${ylidene[2].slice(2).replace(/^t-?Bu$/, 'CMe3')}`})`, count = Number(ylidene[3] || 1);
       const own = readLabel(typed.slice(0, ylidene.index) + marked.repeat(count) + rest, 0, 0, 0, link), g = own.over.length ? null : withYlidenes(own.g, count);
