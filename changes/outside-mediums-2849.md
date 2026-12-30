@@ -1,0 +1,6 @@
+Fixed: Canvas: A wedge drawn on a ring bond of a chair or boat at a P=O or S=O keeps its configuration when the ring is drawn flat, flipped or turned. It could come out as the opposite one, with no warning, where the other group's bond was plain or the depths were forgotten.
+Fixed: Canvas: A wedge drawn on a ring bond of a chair, where the chair had drawn a wavy bond for an unknown configuration, now sets the configuration: the wavy bond becomes plain.
+Fixed: Canvas: Labels with alkylidenes in brackets, such as Pd(CHPh)2 and W(CHtBu)2Cl2, have each one on the metal by a double bond. They were saved as one carbon chain, with no warning. On a metal that can't have them, such as zinc, the label is marked as one that can't be read.
+Fixed: Canvas: An isotope's ion with more than one charge typed on its own, such as ¹¹⁹Sn²⁺ or ¹⁸O²⁺, has no hydrogens. It was given some, so ¹¹⁹Sn²⁺ was SnH₂²⁺.
+Fixed: Canvas: An ion typed over another ion has only the charge typed, for one of the same charge (S⁻ over O⁻), Pr3+ and Ac3+, and ions with a space before the charge (SO4 2-).
+Fixed: Analysis: The formula attached to a polymer in a drawing saved before is calculated again when the drawing is opened. It kept the formula and masses of one unit.
