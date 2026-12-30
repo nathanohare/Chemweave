@@ -29,7 +29,7 @@ import { remapFrames, remapField, REF_FIELDS, type IdOf, type RefKind } from '..
 import type { Rect } from '../geom';
 import { ASCENT } from '../text/layout';
 import { slideIdLinks, slideOfLink, mapLinks } from '../links';
-import { followParas, stretchPath, type Transition, type Anim } from './animation';
+import { followAtoms, followParas, stretchPath, type Transition, type Anim } from './animation';
 import { normalizeRuns, plainText } from '../richtext';
 import { clampZoom, copyCanvas, keyRect, newCanvas, syncCamera, type CanvasData, type Keyframe } from './canvas';
 import { backgroundColour, copyBackground, isPlain, sameBackground, solid, type Background } from './background';
@@ -1967,15 +1967,19 @@ export class Deck {
 
   /**
    * After an edit of the current slide's text (its newest step, amended perhaps): the slide's animations of single
-   * paragraphs stay on their paragraphs, as part of that step.
+   * paragraphs stay on their paragraphs, as part of that step, and those of a structure on the structure when the atom
+   * it was known by was erased.
    */
   private followText(): void {
     const e = this.undoList[this.undoList.length - 1];
     if (e?.kind !== 'slide' || e.slide !== this.current) return;
     const was = e.anims?.was ?? e.slide.anims;
-    if (!was?.some((a) => a.target.para !== undefined)) return;
-    const texts = this.host.lastTexts();
-    const now = followParas(was, (id) => textChange(texts.get(id)?.was, texts.get(id)?.now));
+    if (!was?.length) return;
+    let now = followAtoms(was, this.host.lastAtomsGone());
+    if (was.some((a) => a.target.para !== undefined)) {
+      const texts = this.host.lastTexts();
+      now = followParas(now, (id) => textChange(texts.get(id)?.was, texts.get(id)?.now));
+    }
     if (now === was && !e.anims) return;
     e.anims = { was: copyAnims(was), now: copyAnims(now) };
     this.putAnims(e.slide, now);
