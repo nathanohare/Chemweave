@@ -1581,7 +1581,8 @@ function knownClass(a: Atom): { l: number; x: number; hapto?: number } | undefin
 
 /** Whether a label on one line to a metal has a − typed at its end that is another atom's than the one on the metal: the carboxylate's of OCH2CO2−, the sulfonate's of PPh2C6H4SO3−. */
 function typedAway(doc: Doc, a: Atom): boolean {
-  if (a.charge || a.group || !a.label || a.label.length > 40 || !/[^\d⁰¹²³⁴⁵⁶⁷⁸⁹+\-−⁺⁻][₀-₉\d]*[-−⁻]$/.test(a.label.trim())) return false;
+  // (an element and a number too large to be its count or its charge, O100−, is neither)
+  if (a.charge || a.group || !a.label || a.label.length > 40 || !/[^\d⁰¹²³⁴⁵⁶⁷⁸⁹+\-−⁺⁻][₀-₉\d]*[-−⁻]$/.test(a.label.trim()) || /^[A-Z][a-z]?\d{2,}[-−⁻]$/.test(a.label.trim())) return false;
   const own = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!).filter((b) => !outsideValence(b) || b.display === 'dative');
   if (own.length !== 1 || own[0].beginAttach || own[0].endAttach || !isMetalAtom(doc.atoms.get(own[0].a1 === a.id ? own[0].a2 : own[0].a1)!)) return false;
   const g = atomLabelGraph(a, 1), bare = a.label.trim().replace(/[-−⁻]$/, '');

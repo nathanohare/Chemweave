@@ -4,7 +4,7 @@
 // made here is the same as one saved from the app.
 
 import { setStereoShown } from '../chem/stereo';
-import { fullTitle, fullTitleTag, sdItems, sdTitle, sdValue, titleCut, unguarded } from '../io/sd-text';
+import { fullTitle, fullTitleItem, fullTitleTags, sdItems, sdTitle, unguarded } from '../io/sd-text';
 import { Doc, shiftDrawing, type Atom, type Contents, type Shape } from '../model';
 import { addChiralFlag, flagOwners, isChiralFlag, removeStructureFlags, type ChiralFlag } from '../chem/chiral-flag';
 import { minOf, pushAll } from '../io/min-max';
@@ -262,9 +262,9 @@ export async function readStructureText(text: string, kind?: 'smiles' | 'name'):
 /** SD records whose names were cut to fit the title line, with the whole names from the data item that holds them (sdfText), which is no field of theirs. */
 function withFullNames<T extends { name: string; fields: string }>(records: T[]): T[] {
   const read = records.map((r) => { const lines = r.fields.split('\n'), items = sdItems(lines); return { r, lines, items, title: r.name, data: items.map((x): [string, string] => [x.name, x.value]) }; });
-  const tag = fullTitleTag(read);
-  return tag === undefined ? records : read.map(({ r, lines, items }) => {
-    const it = items.find((x) => x.name === tag);
+  const tags = fullTitleTags(read);
+  return read.map(({ r, lines, items }, k) => {
+    const it = items.find((x) => x.name === tags[k]);
     return it ? { ...r, name: unguarded(it.value), fields: [...lines.slice(0, it.at), ...lines.slice(it.to + 1)].join('\n').trimEnd() } : r;
   });
 }
@@ -706,7 +706,7 @@ export async function sdFile(all: Drawing[], v3000 = false): Promise<Written> {
       // (a function, so a $ in the name is not a pattern for replace)
       const named = r.replace(/^[^\n]*/, () => name);
       // (it holds 80 characters: a longer name is whole in an item of its own, as the spreadsheet writes it)
-      text += named + (titleCut(whole) ? `> <${tag}>\n${sdValue(whole)}\n\n` : '') + (d.fields ? d.fields + '\n\n' : '') + '$$$$\n';
+      text += named + fullTitleItem(whole, tag) + (d.fields ? d.fields + '\n\n' : '') + '$$$$\n';
     });
   }
   return { data: text, notes };
