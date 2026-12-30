@@ -19,9 +19,14 @@ import { writeCdxml } from '../src/io/cdxml-write';
 import { inTime } from '../src/keep/store';
 import { Doc } from '../src/model';
 import { Renderer } from '../src/render/renderer';
-import { recoveryAction, SiFiles, type SiSource } from '../src/si/packed';
+import { ChangeCounter, recoveryAction, SiFiles, type SiSource } from '../src/si/packed';
+import { MemoryFolder } from '../src/si/folder';
+import { SiProject } from '../src/si/project';
 import { CanvasKeys } from '../src/ui/canvas-keys';
+import { SiTableEditor, type SiTableHost } from '../src/ui/si-table';
+import { questionOpen } from '../src/ui/window-drop';
 import { Workspace, type WorkspaceHooks } from '../src/workspace';
+import { fixture } from './si-merge-fixture';
 
 const measure = (t: string, s: number) => t.length * s * 0.5;
 const bytes = (s: string) => new TextEncoder().encode(s);
@@ -170,6 +175,27 @@ describe('leaving a drawing in the middle of a drag', () => {
     doc.undo();
     expect(doc.atoms.get(id)!.x).toBe(0);
   });
+  it('another pointer’s place says nothing about where the drag ends', () => {
+    const stroke = (isOther: boolean) => {
+      const doc = new Doc(), { editor, press } = editorOn(doc);
+      editor.setTool('ink-pen');
+      press('pointerdown', 10, 10);
+      for (const x of [20, 30, 40]) press('pointermove', x, 10);
+      if (isOther) editor.r.overlay.dispatchEvent(pointer('pointermove', 400, 300, { pointerId: 2, pointerType: 'touch' }));
+      editor.finishUnfinished();
+      const { id: _, ...drawnAs } = [...doc.shapes.values()][0];
+      return drawnAs;
+    };
+    expect(stroke(true)).toEqual(stroke(false));
+  });
+  it('a text box being drawn isn’t typed in once another drawing is here', () => {
+    const doc = new Doc(), { editor, press } = editorOn(doc);
+    editor.setTool('text');
+    press('pointerdown', 10, 10);
+    press('pointermove', 200, 90);
+    editor.finishUnfinished();
+    expect((editor as unknown as { captionEd: unknown }).captionEd).toBeFalsy();
+  });
   it('a press is forgotten, with no step, when Undo goes to another slide', () => {
     const doc = new Doc(), { editor, press } = editorOn(doc), id = drawn(doc);
     editor.setTool('select');
@@ -224,7 +250,7 @@ describe('restarting for an update', () => {
     const i = main.indexOf('  closing: async () => {\n    restartMade = null;'), body = main.slice(i, main.indexOf('  // (only what this attempt kept goes', i));
     const kept = vi.fn(async () => [] as string[]);
     const all: Record<string, unknown> = {
-      ws: { tabs: [], typingWaits: false, finishWrites: async () => {}, bringInSaves: async () => {}, ...ws }, siSavedAll: async () => [], finishForUpdate: async () => {}, saveQuestionOpen: () => false,
+      ws: { tabs: [], typingWaits: false, finishWrites: async () => {}, bringInSaves: async () => {}, ...ws }, siSavedAll: async () => [], finishForUpdate: async () => {}, saveQuestionOpen: () => false, questionOpen,
       inTime, ANSWER_MS: 1000, KEEP_TABS_MS: 1000, KEPT_CLOSE_MS: 1000, updates: { unkeptAgreed: [] }, load: async () => ({ keepForRestart: kept, forgetRestart: async () => {} }), keptWritten: async () => {}, within: async () => {}, releaseSiProjects: async () => {}, unblockUpdate: null, ...deps,
     };
     const { closing: go } = fromMain<{ closing: () => Promise<void> }>(`const o = {\n${body.replace(/import\('\.\/keep\/restart'\)/g, 'load()')}\n};`, 'o', all);
@@ -240,13 +266,24 @@ describe('restarting for an update', () => {
     await expect(go()).rejects.toThrow('needs an answer first');
     expect(kept).not.toHaveBeenCalled();
   });
-  it('is called off while an SI project’s save asks what to keep, before or during it', async () => {
+  it('goes ahead beside a tool’s window that stays open, such as Find and Replace', async () => {
     document.body.innerHTML = '<dialog class="ask" open></dialog>';
+    const { go, kept } = closing({});
+    await go();
+    expect(kept).toHaveBeenCalledOnce();
+  });
+  it('is called off when an SI project’s latest change could not be written', async () => {
+    const { go, kept } = closing({}, { siSavedAll: async (lost: string[] = []) => { lost.push('Example.chemsi'); return []; } });
+    await expect(go()).rejects.toThrow('the latest change to Example.chemsi could not be written');
+    expect(kept).not.toHaveBeenCalled();
+  });
+  it('is called off while an SI project’s save asks what to keep, before or during it', async () => {
+    document.body.innerHTML = '<dialog class="ask is-modal" open></dialog>';
     const one = closing({});
     await expect(one.go()).rejects.toThrow('needs an answer first');
     document.body.innerHTML = '';
     // (the question comes up while the save is waited for)
-    const si = {}, two = closing({ tabs: [{ si }] }, { ANSWER_MS: 30, siFileStates: new Map([[si, { saving: new Promise(() => { setTimeout(() => { document.body.innerHTML = '<dialog class="ask" open></dialog>'; }, 5); }) }]]) });
+    const si = {}, two = closing({ tabs: [{ si }] }, { ANSWER_MS: 30, siFileStates: new Map([[si, { saving: new Promise(() => { setTimeout(() => { document.body.innerHTML = '<dialog class="ask is-modal" open></dialog>'; }, 5); }) }]]) });
     await expect(two.go()).rejects.toThrow('needs an answer first');
     expect(two.kept).not.toHaveBeenCalled();
   });
@@ -287,10 +324,61 @@ describe('an SI project whose changes could not be written', () => {
     await si.note(w, note(false));
     expect(await what()).toBe('discard');
   });
+  it('is offered back also when the computer’s clock was set back since', async () => {
+    const files = new Map<string, string>();
+    let held = false;
+    const run = () => new SiFiles((async (cmd: string, a: { path: string; contents: string }) => {
+      if (cmd === 'write_text_file') { if (held && a.path.endsWith('/source.json')) throw new Error('in use'); files.set(a.path, a.contents); return; }
+      const got = files.get(a.path);
+      if (got === undefined) throw new Error('not found');
+      return got;
+    }) as never);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(9_000_000);
+    await run().note(w, note(false));
+    clock.mockReturnValue(1_000_000);
+    held = true;
+    const next = run();
+    await next.note(w, note(true));
+    expect((await next.source(w.working))?.unsaved).toBe(true);
+  });
+  /** An SI project open over a folder that can be made to fail, with `siTyped` asking `saved` to write what is typed. */
+  async function project() {
+    const disk = new MemoryFolder();
+    disk.files = new Map(fixture());
+    const counter = new ChangeCounter(disk), p = await SiProject.open(counter);
+    const typed = (saved: () => Promise<unknown>) => fromMain<(p: unknown, wait: (x: Promise<void>) => Promise<void>) => Promise<boolean>>(part('async function siTyped('), 'siTyped', {
+      siMode: { saved, failures: () => 0 }, siFileStates: new Map([[p, { counter }]]), siWebStates: new Map(),
+    })(p, (x) => x);
+    const full = () => { disk.writeText = async () => { throw new Error('disk full'); }; disk.writeBytes = async () => { throw new Error('disk full'); }; };
+    return { p, disk, typed, full };
+  }
+  it('counts a table’s cell that could not be written, which its own page says', async () => {
+    const { p, typed, full } = await project(), section = p.sections.find((x) => x.id === 's-c1aa3466')!, flashes: string[] = [];
+    const e = new SiTableEditor({ project: p, section, flash: (m: string) => { flashes.push(m); }, label: () => '', mentionable: () => [], selectionChanged: () => {}, remove: async () => {}, cellsBeside: () => 0, textWidth: () => 468, painter: () => null, stopPainting: () => {}, step: (_: string, f: () => Promise<void>) => f() } as unknown as SiTableHost, 't-1ece4eb2', 'Table S1');
+    document.body.replaceChildren(e.el);
+    await e.load();
+    const type = async (text: string) => {
+      const box = e.el.querySelector('td[data-r="1"][data-c="1"] .si-rich')!;
+      box.dispatchEvent(new Event('focus')); box.textContent = text; box.dispatchEvent(new Event('input', { bubbles: true }));
+      await e.commit(); await e.settled();
+    };
+    expect(await typed(() => type('98'))).toBe(true);
+    full();
+    expect(await typed(() => type('99'))).toBe(false);
+    expect(flashes.at(-1)).toContain('disk full');
+  });
+  it('counts a text that another program’s save stands in the way of', async () => {
+    const { p, disk, typed } = await project();
+    p.readFrontText('general');
+    const path = [...disk.files.keys()].find((k) => k.endsWith('general.md') || k.includes('general'));
+    expect(path).toBeTruthy();
+    disk.files.set(path!, bytes('Theirs'));
+    expect(await typed(() => p.writeFrontText('general', 'Mine', ['What was read']).catch(() => {}))).toBe(false);
+  });
   /** saveSiFile with a project whose typing fails to be written `fails` times. */
   function saving(fails: number) {
-    const flashes: string[] = [], errors: string[] = [], si = {}, tab = { id: 1, name: 'Example.chemsi', mode: 'si', si: { file: '/x/Example.chemsi' } };
-    const counter = { changes: 4, saved: 1, get dirty() { return this.changes !== this.saved; }, touch() { this.changes++; }, entries: async () => [] };
+    const flashes: string[] = [], errors: string[] = [], si = {}, tab = { id: 1, name: 'Example.chemsi', mode: 'si', si: { file: '/x/Example.chemsi', refusals: 0 } };
+    const counter = { changes: 4, saved: 1, failed: 0, get dirty() { return this.changes !== this.saved; }, touch() { this.changes++; }, entries: async () => [] };
     const st = { counter, working: w, saving: null, stamp: null, autoPaused: false, untilSaved: false, notedDirty: false };
     let failed = 0;
     const deps = {
@@ -322,7 +410,7 @@ describe('an SI project whose changes could not be written', () => {
   it('every way of saving one looks for changes that couldn’t be written', () => {
     for (const name of ['saveSiFile', 'saveSiShared', 'saveSiSharedAs', 'saveSiWithoutHistory', 'saveSiWeb']) {
       const b = part(`async function ${name}(`);
-      expect(b, name).toMatch(/all = await siTyped\(/);
+      expect(b, name).toMatch(/all = \(?await siTyped\(/);
       expect(b, name).toMatch(/if \(!all\) siNotAll\(|siNotAllNote\(/);
     }
   });

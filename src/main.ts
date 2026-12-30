@@ -87,7 +87,7 @@ import { BoxOwners } from './ui/box-owners';
 import { paintCanRun, clearCanRun, cantRun, fullCheckButton, menuAsksLazily } from './ui/can-run';
 import { whyNot, WHY, LOCKED_WHY, LOCKED_FIG_WHY, SCHEME_BRACKETS_WHY, NOTHING_TO_COPY, NO_STRUCTURE_TO_COPY, SELECT_STRUCTURE_TO_COPY, pastedReactionNote, NEEDS, type Picked } from './editor/can-run';
 import { scaleFactor } from './editor/scale-factor';
-import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, DROP_SLIDE_LEFT, DROP_TAB_LEFT, dropFailureMessage, dropFailureReason, dropOpensByPath, fieldPasteNeedsText, fileDropAction, filesTaken, floatingWindowInUse, holdPageKeys, keyNotForPage, mayBePicture, modalWindowOpen, PASTE_IN_WINDOW, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, stopRefusedPaste, topModalWindow, type DropPlace, watchFloatingWindows, whileNoModalWindow } from './ui/window-drop';
+import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, DROP_SLIDE_LEFT, DROP_TAB_LEFT, dropFailureMessage, dropFailureReason, dropOpensByPath, fieldPasteNeedsText, fileDropAction, filesTaken, floatingWindowInUse, holdPageKeys, keyNotForPage, mayBePicture, modalWindowOpen, PASTE_IN_WINDOW, pasteTarget, pointIn, questionOpen, refuseDropBehindWindow, sayInTopWindow, sayInWindow, stopRefusedPaste, topModalWindow, type DropPlace, watchFloatingWindows, whileNoModalWindow } from './ui/window-drop';
 import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native-drop';
 import { StepCache } from './chem/step-cache';
 import { toolboxPreview, type ToolCells } from './ui/toolbox-preview';
@@ -7458,7 +7458,12 @@ const ws: Workspace = new Workspace(doc, {
       if (t.si!.readOnly) t.si!.stoppedSaving = true;
     },
     stopAutoSave: (t) => { const st = t.si ? siFileStates.get(t.si) : undefined; if (st) stopSiAutoSave(st); },
-    flush: async (t) => (t.si && siMode ? (await stillSaving([{ name: t.name, done: siMode.saved(t.si) }])).length > 0 : false),
+    // (what couldn't be written is no more in it than what is still being written)
+    flush: async (t) => {
+      if (!t.si || !siMode) return false;
+      let all = true;
+      return (await stillSaving([{ name: t.name, done: siTyped(t.si, (typed) => typed).then((got) => { all = got; }) }])).length > 0 || !all;
+    },
     stuck: (t) => !!t.si && isStuck(siFileStates.get(t.si)),
   },
   rememberHandle: (handle) => { if (canKeepHandles()) void keepHandle(handle, recentFiles).then(rememberFile, () => {}); },
@@ -14195,7 +14200,7 @@ async function saveSiShared(tab: Tab, p: SiProjectT, st: SiFileState, live: Live
     const once = async (): Promise<SiSavedT | null> => {
       // what is being typed is written to the working copy first
       const slow = how === 'saved' ? () => flash(siSlowNote(tab.name), 12000) : undefined;
-      all = await siTyped(p, (typed) => onDrive(st, typed, slow));
+      all = (await siTyped(p, (typed) => onDrive(st, typed, slow))) && all;
       if (isOver()) return null;
       changes = st.counter.changes;
       return onDrive(st, how === 'autosaved' ? live.sync(isOver) : live.save(), slow);
@@ -14543,11 +14548,13 @@ const siNoSaveWhy = (): string => SI_NO_SAVE_WHY;
 async function siTyped(p: SiProjectT, wait: (typed: Promise<void>) => Promise<void>): Promise<boolean> {
   const mode = siMode;
   if (!mode) return true;
-  const before = mode.failures(p);
+  // (the page's own changes that failed, files that couldn't be written, and changes another program's save stands in the way of)
+  const lost = (): number => mode.failures(p) + p.refusals + ((siFileStates.get(p) ?? siWebStates.get(p))?.counter.failed ?? 0);
+  const before = lost();
   await wait(mode.saved(p)).catch(() => {});
-  return mode.failures(p) === before;
+  return lost() === before;
 }
-const siNotAllNote = (name: string): string => `${name} was saved without your latest change, which could not be written to Chemweave’s own copy of the project (its drive may be full). Look at what you changed last, and save again.`;
+const siNotAllNote = (name: string): string => `${name} was saved without your latest change, which could not be written (another program may have changed the same thing, or the drive may be full). Look at what you changed last, and save again.`;
 /** A project was saved without a change (siTyped): its tab stays unsaved, so that closing it asks, and AutoSave stops for it. */
 function siNotAll(st: { counter: { touch(): void }; autoPaused: boolean }, name: string, how: SaveHow): void {
   st.counter.touch();
@@ -14839,8 +14846,9 @@ async function saveSiFileAs(tab: Tab, another = false): Promise<boolean> {
   if (p.readOnly) {
     // (a project open read-only stays as it is: the copy is the person's own, to open and edit)
     // (what was changed before it was made read-only is in the copy: closing the tab no longer asks to save it)
+    // (one written without the latest change has said so, and leaves the tab unsaved: siNotAll)
     const ok = await saveSiFile(tab, 'saved', true, file, over);
-    if (ok) { rememberFile(file); flash(`Saved a copy as ${baseName(file)}. Open it to edit it (this tab stays read-only).`, 8000); }
+    if (ok) { rememberFile(file); if (!st.counter.dirty) flash(`Saved a copy as ${baseName(file)}. Open it to edit it (this tab stays read-only).`, 8000); }
     return ok;
   }
   let as: SiSavedAsT | null = null;
@@ -15310,7 +15318,8 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
       ws.noteChange(tab);
       renderTabs();
       updateTitle();
-      flash(`Saved a copy as ${name}. Open it to edit it (this tab stays read-only).`, 8000);
+      if (!all) siNotAll(st, name, how);
+      else flash(`Saved a copy as ${name}. Open it to edit it (this tab stays read-only).`, 8000);
       // (the copy is a project file like any other: said when this web version could not open it again)
       if (how === 'saved') { const tooBig = await webTooBig(st, data); if (tooBig) flash(tooBig.warning, 15000); }
       return true;
@@ -15954,11 +15963,9 @@ function siClosed(si: SiProjectT, st: { discarded: boolean; counter: { dirty: bo
   siBump(si.key);
 }
 
-/** Every open SI project's changes are in its folder (what is being typed in the one showing too): the names of those still not written after a while. */
-async function siSavedAll(): Promise<string[]> {
-  if (!siMode) return [];
-  const mode = siMode;
-  return stillSaving(ws.tabs.flatMap((t) => (t.si ? [{ name: t.name, done: mode.saved(t.si) }] : [])));
+/** Every open SI project's changes are in its folder (what is being typed in the one showing too): the names of those still not written after a while. Those with a change that couldn't be written go in `lost`. */
+async function siSavedAll(lost: string[] = []): Promise<string[]> {
+  return stillSaving(ws.tabs.flatMap((t) => (t.si ? [{ name: t.name, done: siTyped(t.si, (typed) => typed).then((all) => { if (!all) lost.push(t.name); }) }] : [])));
 }
 
 /** The window is closing: Chem SI Assistant can open the projects for editing again. */
@@ -19128,12 +19135,14 @@ const updates = new UpdateUI({
       finishTab();
       // (nothing can be answered while the window takes no input, and what waits on the answer is in no copy yet)
       const asked = () => new Error('a question in Chemweave needs an answer first. Answer it, then install again');
-      const isAsking = () => ws.typingWaits || saveQuestionOpen() || !!document.querySelector('dialog.ask[open]');
+      const isAsking = () => ws.typingWaits || saveQuestionOpen() || questionOpen();
       if (isAsking()) throw asked();
       // (each step has a limit: nothing can be done in the window meanwhile, and one held up by a drive
       // that doesn't answer calls the update off, which says so)
-      const late = await siSavedAll();
+      const unwritten: string[] = [], late = await siSavedAll(unwritten);
       if (late.length) throw new Error(`${late.join(', ')} ${late.length === 1 ? 'is' : 'are'} still being saved, and the place ${late.length === 1 ? 'it is' : 'they are'} kept in does not answer`);
+      if (isAsking()) throw asked();
+      if (unwritten.length) throw new Error(`the latest change to ${unwritten.join(', ')} could not be written, and would be lost`);
       // (saved a moment ago in the program an embedded object is open in: into its document, as closing does)
       await inTime(ws.bringInSaves(), ANSWER_MS, 'a file open in another program can’t be read just now');
       await ws.finishWrites();

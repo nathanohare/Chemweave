@@ -962,7 +962,11 @@ export class Editor {
     // tablets: fingers pan and pinch, a long press opens the menu (before the editor's own listeners)
     // (the renderer's view is read each time: zooming, fitting and the Settings shortcut sandbox put a new view object in its place)
     installPenAndTouch({ overlay: el, get view() { return r.view; }, requestScene: (ts) => this.requestScene(ts), abandonPress: () => this.abandonPress() });
-    el.addEventListener('pointerdown', (e) => this.onDown(e));
+    el.addEventListener('pointerdown', (e) => {
+      const was = this.drag;
+      this.onDown(e);
+      if (this.drag !== was) this.lastPointer = e;
+    });
     // pressing on the text being typed keeps the keys going to it
     el.addEventListener('mousedown', (e) => { if (this.captionEd?.hit(this.docPoint(e))) e.preventDefault(); });
     el.addEventListener('pointermove', (e) => {
@@ -1989,11 +1993,10 @@ export class Editor {
     return this.r.toDoc(e.clientX - rect.left, e.clientY - rect.top);
   }
 
-  /** Where the pointer was last seen, for a press that ends without being let go (endPress). */
+  /** Where the press's pointer was last seen (another one's, such as a second finger's, says nothing about it), for a press that ends without being let go (endPress). */
   private lastPointer: PointerEvent | null = null;
 
   private onDown(e: PointerEvent): void {
-    this.lastPointer = e;
     // a mouse's Back and Forward buttons are no clicks on the drawing
     if (e.pointerType === 'mouse' && (e.button === 3 || e.button === 4)) return;
     // (a right-button drag before this press says nothing about the menu this press may open)
@@ -2221,7 +2224,7 @@ export class Editor {
   }
 
   private onMove(e: PointerEvent): void {
-    if (this.drag) this.lastPointer = e;
+    if (this.drag && this.lastPointer?.pointerId === e.pointerId) this.lastPointer = e;
     // (a mouse or another touch moving while a pen draws ink is no part of the line)
     if (this.drag?.pointerId !== undefined && e.pointerId !== this.drag.pointerId) return;
     const p = this.wallPoint(this.docPoint(e));
@@ -2676,6 +2679,8 @@ export class Editor {
     if (e) this.takePress(new (e.constructor as typeof PointerEvent)('pointercancel', e));
     else this.abandonPress();
     this.relock();
+    // (a text box drawn with the press isn't typed in once another drawing is here)
+    this.closeCaption();
   }
 
   /**

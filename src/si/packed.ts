@@ -57,6 +57,8 @@ export function packSkips(names: readonly string[]): string[] {
 export class ChangeCounter implements SiFolder {
   changes = 0;
   saved = 0;
+  /** How many of its files could not be written (each said by the page it was typed in). */
+  failed = 0;
   onChange: (() => void) | null = null;
 
   constructor(readonly inner: SiFolder) {}
@@ -77,6 +79,8 @@ export class ChangeCounter implements SiFolder {
     this.onChange?.();
   }
 
+  private lost(rel: string): void { if (unsavedChange(rel)) this.failed++; }
+
   readText(rel: string): Promise<string | null> { return this.inner.readText(rel); }
   readBytes(rel: string): Promise<Uint8Array | null> { return this.inner.readBytes(rel); }
   readOrLink(rel: string): Promise<Uint8Array | null | 'link'> { return this.inner.readOrLink?.(rel) ?? this.inner.readBytes(rel); }
@@ -87,10 +91,10 @@ export class ChangeCounter implements SiFolder {
   keepHiddenCopy(from: string, to: string): Promise<void> { return this.inner.keepHiddenCopy?.(from, to) ?? Promise.resolve(); }
 
   async writeText(rel: string, text: string): Promise<void> {
-    try { await this.inner.writeText(rel, text); } finally { this.changed(rel); }
+    try { await this.inner.writeText(rel, text); } catch (e) { this.lost(rel); throw e; } finally { this.changed(rel); }
   }
   async writeBytes(rel: string, bytes: Uint8Array): Promise<void> {
-    try { await this.inner.writeBytes(rel, bytes); } finally { this.changed(rel); }
+    try { await this.inner.writeBytes(rel, bytes); } catch (e) { this.lost(rel); throw e; } finally { this.changed(rel); }
   }
   async move(from: string, to: string): Promise<void> {
     try { await this.inner.move(from, to); } finally { this.changed(unsavedChange(from) ? from : to); }
@@ -242,10 +246,13 @@ export class SiFiles {
    * beside it: the older one says nothing is unsaved, and recovery would delete the copy for it.
    */
   async note(w: SiWorking, src: SiSource): Promise<void> {
-    const at = this.notedAt = Math.max(Date.now(), this.notedAt + 1), contents = JSON.stringify({ ...src, at }, null, 1);
-    const put = (name: string) => this.invoke('write_text_file', { path: joinPath(w.working, name), contents });
+    const at = this.notedAt = Math.max(Date.now(), this.notedAt + 1);
+    const put = (name: string) => this.invoke('write_text_file', { path: joinPath(w.working, name), contents: JSON.stringify({ ...src, at: this.notedAt }, null, 1) });
     try { await put('source.json'); } catch (e) {
       if (!src.unsaved) throw e;
+      // (the computer's clock may be behind what it was when that one was written)
+      const had = (await this.noteIn(w.working, 'source.json'))?.at ?? 0;
+      if (had >= at) this.notedAt = had + 1;
       await put('source-unsaved.json');
     }
   }

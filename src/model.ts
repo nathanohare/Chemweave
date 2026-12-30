@@ -3623,8 +3623,8 @@ export class Doc {
    * would leave the caller partway, with a tab or slide that no longer has its drawing.
    */
   swap(other: Doc): void {
-    this.commit();
     if (other.tx) throw new Error('Cannot swap documents in the middle of an edit');
+    this.commit();
     // (the labels as first read go with their drawing: a slide swapped out would otherwise trust a file's
     // (S) again after its wedge was changed)
     // (those of things deleted or labelled by hand since stay: undo brings them back)
