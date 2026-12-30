@@ -493,6 +493,9 @@ function pendingBytes(bytes: number[], cp: number): number {
   return need;
 }
 
+/** A space or an indent in points, from twips: no more than Word's own most, 22 inches (a damaged file can say anything). */
+const spaceOf = (twips: number): number => Math.max(-31680, Math.min(31680, twips)) / TWIP;
+
 class RtfReader {
   private i = 0;
   private b = new DocBuilder();
@@ -1095,8 +1098,8 @@ class RtfReader {
     let k = j;
     // (a minus sign with no digits after it is no number: it ends the word and is text, as in {\super-})
     if (/\d/.test(s[s[k] === '-' ? k + 1 : k] ?? '')) { k++; while (k < s.length && /\d/.test(s[k])) k++; }
-    // (no more than a 32-bit number, as RTF's are: a damaged one of hundreds of digits would be Infinity)
-    const num = k > j ? Math.max(-0x80000000, Math.min(0x7fffffff, Number(s.slice(j, k)))) : null;
+    // (no more than a 32-bit number, which some programs write unsigned: a damaged one of hundreds of digits would be Infinity)
+    const num = k > j ? Math.max(-0x80000000, Math.min(0xffffffff, Number(s.slice(j, k)))) : null;
     if (s[k] === ' ') k++;
     this.i = k;
     this.word(word, num);
@@ -1942,11 +1945,11 @@ class RtfReader {
       case 'qc': this.ps.align = 'center'; return;
       case 'qr': this.ps.align = 'right'; return;
       case 'qj': this.ps.align = 'justify'; return;
-      case 'sb': this.ps.spaceBefore = (n ?? 0) / TWIP; return;
-      case 'sa': this.ps.spaceAfter = (n ?? 0) / TWIP; return;
-      case 'li': this.ps.indent = (n ?? 0) / TWIP; return;
-      case 'ri': this.ps.indentRight = (n ?? 0) / TWIP; return;
-      case 'fi': this.ps.firstLine = (n ?? 0) / TWIP; return;
+      case 'sb': this.ps.spaceBefore = spaceOf(n ?? 0); return;
+      case 'sa': this.ps.spaceAfter = spaceOf(n ?? 0); return;
+      case 'li': this.ps.indent = spaceOf(n ?? 0); return;
+      case 'ri': this.ps.indentRight = spaceOf(n ?? 0); return;
+      case 'fi': this.ps.firstLine = spaceOf(n ?? 0); return;
       case 'keepn': this.ps.keepNext = true; return;
       // the paragraph's lines (their kind, width and color follow: borderWord) and its shading
       case 'brdrt': case 'brdrb': case 'brdrl': case 'brdrr': case 'brdrbtw':
@@ -2263,6 +2266,8 @@ class RtfReader {
         // (the box's own paragraphs: nothing carried in from the one the shape is in)
         this.ps = {};
         this.soft = false;
+        // (nor a tracked change round the shape, which is the box's own)
+        this.st.deleted = undefined; this.st.revised = undefined;
         this.st.dest = 'text';
         return;
       case 'bin': this.skipBin(n); return;

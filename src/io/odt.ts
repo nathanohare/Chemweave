@@ -689,7 +689,7 @@ class OdtReader {
 
   /**
    * A header or footer as plain text, when that is all it is: one paragraph of unformatted text in
-   * Normal's font at Normal's size or 10 pt, the same as those read before it (`size1`), its parts after each tab (or at its alignment, with none), and at most one
+   * the text's font at Normal's size or 10 pt, the same as those read before it (`size1`), its parts after each tab (or at its alignment, with none), and at most one
    * page number, at the end of its part after its prefix ("S" for S1). Null when it is more.
    */
   private plainHf(b: HfBody, size1: OneSize): { zones: [string, string, string]; page: { zone: number; prefix: string } | null } | null {
@@ -702,12 +702,12 @@ class OdtReader {
     let zone = ps.align === 'center' ? 1 : ps.align === 'right' ? 2 : 0;
     const texts: [string, string, string] = ['', '', ''];
     let page: { zone: number; prefix: string } | null = null;
-    const { size: normal, font } = styleOf(this.b.doc, undefined), mine = new OneSize();
+    const { size: normal, font: ours } = styleOf(this.b.doc, undefined), font = this.resolved('Standard', 'paragraph').text.font ?? ours, mine = new OneSize();
     for (const r of b.runs) {
       const full = r.size && (r.obj !== undefined || r.text.trim()) ? sizeKind(r.size, normal) : undefined;
       if (full === null || !mine.takes(full)) return null;
-      // (the three places are in Normal's font: text in another keeps its paragraph)
-      if (r.font && r.obj === undefined && r.text.trim() && r.font !== font) return null;
+      // (the three places are in the font of the text, the file's own: words or a page number in another keep their paragraph)
+      if (r.font && (r.obj !== undefined || r.text.trim()) && r.font !== font) return null;
       if (r.bold || r.italic || r.underline || r.strike || r.sub || r.sup || r.smallCaps || r.allCaps || r.highlight || r.link || (r.color && r.color.toLowerCase() !== '#000000')) return null;
       if (r.obj !== undefined) {
         const o = this.b.objects[r.obj];
@@ -1682,7 +1682,7 @@ class OdtReader {
   private frame(c: Element, look: rt.RunStyle, out: TextRun[], cell: boolean, link?: string, onPage = false, group?: Element): void {
     // (the same picture can be there in more than one format, the preferred one first: the first of them that can be shown here)
     let img: Element | null = null, path: string | undefined, bytes: Uint8Array | undefined, mime: string | null = null;
-    for (const one of kids(c, 'image')) {
+    for (const one of kids(c, 'image').slice(0, MAX_FORMATS)) {
       const raw = attr(one, 'xlink', 'href')?.replace(/^\.\//, '');
       let at = raw, got = raw ? this.part(raw) : undefined;
       if (raw && !got) {
@@ -1692,7 +1692,7 @@ class OdtReader {
           if (got) at = decoded;
         } catch { /* malformed percent-encoding */ }
       }
-      const kind = at ? pictureMime(at, got) : null, shown = !!(got && kind);
+      const kind = at ? pictureMime(at, got) : null, shown = !!(got && kind) && (kind === 'image/svg+xml' || !!imageSize(got, kind));
       if (!img || shown) { img = one; path = at; bytes = got; mime = kind; }
       if (shown) break;
     }
@@ -2195,6 +2195,9 @@ function pictureMime(name: string, b?: Uint8Array): string | null {
   if (got === 'image/bmp' && !(b && looksBmp(b))) return null;
   return got && PICTURE_TYPES.has(got) ? got : null;
 }
+
+/** The formats of one picture that are tried: LibreOffice writes two. */
+const MAX_FORMATS = 4;
 
 /** A picture's own size in points: its pixels at the resolution its file gives, else at 96 an inch; an SVG's own size (CSS pixels, 96 an inch). */
 function pictureSizePt(b: Uint8Array, mime: string): { w: number; h: number } | null {

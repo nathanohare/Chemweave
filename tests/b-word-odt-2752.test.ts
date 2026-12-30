@@ -42,6 +42,12 @@ describe('a Word file', () => {
     expect(plain(again)).toBe('One');
     expect(again.styles[again.paras[0].style ?? '']).toMatchObject({ name: 'My Note', bold: true });
   });
+  it('with a character style called __proto__ keeps its look, and can be saved', async () => {
+    const styles = `<?xml version="1.0"?><w:styles ${NSS}><w:style w:type="character" w:customStyle="1" w:styleId="__proto__"><w:name w:val="My Mark"/><w:rPr><w:b/></w:rPr></w:style></w:styles>`;
+    const { doc } = await readDocx(wordFile(P('<w:r><w:rPr><w:rStyle w:val="__proto__"/></w:rPr><w:t>One</w:t></w:r>'), [{ id: 'rIdS', name: 'styles.xml', type: 'styles', xml: styles }]), deps);
+    const again = (await readDocx(new Uint8Array(await writeDocx(doc, deps)), deps)).doc;
+    expect(again.runs.map((r) => [r.text, r.bold])).toEqual([['One', true]]);
+  });
   it('gives the text of a text box no link or tracked change of the box’s own', async () => {
     const box = `<w:r><w:drawing><wp:inline><wp:extent cx="1270000" cy="635000"/><wp:docPr id="1" name="Box"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="635000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:txbx><w:txbxContent>${P(T('Inside'))}</w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
     const { doc } = await readDocx(wordFile(P(`<w:hyperlink r:id="rIdL">${box}${T('after')}</w:hyperlink><w:ins w:id="7" w:author="Researcher">${box}</w:ins>`)), deps);
@@ -50,6 +56,17 @@ describe('a Word file', () => {
     // (the box, and the words after it, still have it)
     expect(doc.runs.filter((r) => r.link).length).toBe(2);
     expect(doc.runs.some((r) => r.obj !== undefined && r.rev)).toBe(true);
+  });
+  it('has no link after a text box that the link’s field ends in', async () => {
+    const fld = (t: string) => `<w:r><w:fldChar w:fldCharType="${t}"/></w:r>`;
+    const box = `<w:r><w:drawing><wp:inline><wp:extent cx="1270000" cy="635000"/><wp:docPr id="1" name="Box"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:txbx><w:txbxContent>${P(T('In') + fld('end'))}</w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
+    const { doc } = await readDocx(wordFile(P(`${fld('begin')}<w:r><w:instrText xml:space="preserve"> HYPERLINK "https://example.org/" </w:instrText></w:r>${fld('separate')}${T('link')}${box}${T('after')}`) + P(T('next'))), deps);
+    expect(doc.runs.filter((r) => /after|next/.test(r.text)).some((r) => r.link)).toBe(false);
+  });
+  it('keeps the tracked change of a note put in with its reference', async () => {
+    const notes = `<?xml version="1.0"?><w:footnotes ${NSS}><w:footnote w:id="2">${P(T('Note'))}</w:footnote></w:footnotes>`;
+    const { doc } = await readDocx(wordFile(P(`${T('One')}<w:ins w:id="7" w:author="Researcher"><w:r><w:footnoteReference w:id="2"/></w:r></w:ins>`), [{ id: 'rIdN', name: 'footnotes.xml', type: 'footnotes', xml: notes }]), deps);
+    expect(objs(doc, 'note')[0].runs[0].rev).toContain('Researcher');
   });
   it('opens when the list of parts of its font table is damaged', async () => {
     const fonts = `<?xml version="1.0"?><w:fonts ${NSS}><w:font w:name="Example Sans"><w:family w:val="swiss"/><w:embedRegular r:id="rId1" w:fontKey="{00000000-0000-0000-0000-000000000000}"/></w:font></w:fonts>`;
@@ -92,6 +109,20 @@ describe('an OpenDocument text file', () => {
     // (one in the text's own font is still the three places of Header & Footer)
     const same = readOdt(odt('<text:p>Body</text:p>', '<style:header><text:p>Notes</text:p></style:header>')).doc;
     expect(same.hf?.bodies?.header).toBeUndefined();
+    // (and in a document whose own text is in another)
+    const d = newDocument(), hf = { ...d.hf!, header: ['Left', 'Mid', 'Right'] as [string, string, string], numbers: 'footer-right' as const };
+    const own = readOdt(await writeOdt({ ...d, styles: { ...d.styles, Normal: { ...d.styles.Normal, font: 'Georgia' } }, runs: [{ text: 'Body', font: 'Georgia' }], paras: [{}], hf })).doc;
+    expect(own.hf).toMatchObject({ header: ['Left', 'Mid', 'Right'], numbers: 'footer-right' });
+    expect(own.hf?.bodies).toBeUndefined();
+  });
+  it('keeps the font of a header that is only a page number', () => {
+    const got = readOdt(odt('<text:p>Body</text:p>', '<style:header><text:p text:style-name="HF"><text:page-number>1</text:page-number></text:p></style:header>')).doc;
+    expect(got.hf?.bodies?.header?.runs.some((r) => r.font === 'Courier New')).toBe(true);
+  });
+  it('shows the first of a picture’s formats that is a picture', () => {
+    const frame = '<draw:frame text:anchor-type="as-char" svg:width="2cm" svg:height="2cm"><draw:image xlink:href="Pictures/b.png"/><draw:image xlink:href="Pictures/a.png"/></draw:frame>';
+    const got = readOdt(odt(`<text:p>${frame}</text:p>`, '', [['Pictures/b.png', strToU8('not a picture'), false], ['Pictures/a.png', png(), false]]));
+    expect(objs(got.doc, 'picture').map((p) => p.src.slice(0, 30))).toEqual(['data:image/png;base64,iVBORw0K']);
   });
 });
 
@@ -99,6 +130,16 @@ describe('a Rich Text file', () => {
   it('with a number of hundreds of digits opens with spacing that is a number', async () => {
     const { doc } = await readRtf(Uint8Array.from(`{\\rtf1\\ansi\\pard\\sb${'9'.repeat(400)}\\li-${'9'.repeat(400)} One\\par}`, (c) => c.charCodeAt(0)));
     expect(plain(doc)).toBe('One');
-    for (const v of Object.values(doc.paras[0])) if (typeof v === 'number') expect(Number.isFinite(v)).toBe(true);
+    // (22 inches, the most Word takes)
+    expect(doc.paras[0]).toMatchObject({ spaceBefore: 1584, indent: -1584 });
+  });
+  it('gives the text of a shape no tracked change of the shape’s own, and reads a date written unsigned', async () => {
+    // (DTTM, RTF 1.9.1, Track Changes: minutes, hours << 6, day << 11, month << 16, years since 1900 << 20, weekday << 29; Thursday is 4)
+    const at = (30 | (10 << 6) | (15 << 11) | (1 << 16) | (126 << 20)) + 4 * 2 ** 29;
+    const { doc } = await readRtf(Uint8Array.from(`{\\rtf1\\ansi{\\*\\revtbl{Unknown;}{Researcher;}}\\pard One {\\revised\\revauth1\\revdttm${at} {\\shp{\\*\\shpinst\\shpleft0\\shptop0\\shpright2000\\shpbottom1000{\\sp{\\sn shapeType}{\\sv 202}}{\\shptxt\\pard Inside\\par}}}two}\\par}`, (c) => c.charCodeAt(0)));
+    const box = objs(doc, 'textbox')[0];
+    expect(plain(box)).toContain('Inside');
+    expect(box.runs.some((r) => r.rev)).toBe(false);
+    expect(doc.runs.find((r) => r.text.includes('two'))?.rev).toContain('2026-01-15T10:30');
   });
 });

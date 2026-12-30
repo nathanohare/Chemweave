@@ -1409,7 +1409,8 @@ class DocxReader {
   /** A character style to keep as one (not Word's working ones, nor those linked to a paragraph style). */
   private keptCharStyle(id: string): boolean {
     const ws = this.wstyles.get(`character:${id}`);
-    return !!ws && !WORD_INNER_CHAR.has(id) && id !== FORMULA_STYLE && ws.name !== 'Chemical Formula' && !kid(ws.el, 'link');
+    // ("__proto__" can't be a key of the document's styles: its look goes on the text)
+    return !!ws && id !== '__proto__' && !WORD_INNER_CHAR.has(id) && id !== FORMULA_STYLE && ws.name !== 'Chemical Formula' && !kid(ws.el, 'link');
   }
 
   /** The character styles met, as styles here: what each sets. */
@@ -2415,9 +2416,9 @@ class DocxReader {
     // cell's own: its own controls are read in it, as a cell's are)
     const out = this.out, brk = this.breakNext, was = this.cellLook, page = this.page, textW = this.textW, next = this.cmtNext, room = this.cellRoom;
     const cc = { block: this.ccBlock, run: this.ccRun, c4w: this.c4w };
-    // (nor is a link or a tracked change round the box its text's: those are the box's own)
-    const round = { link: this.link, rev: this.rev };
-    if (!cell) { this.link = undefined; this.rev = undefined; }
+    // (nor is a link or a tracked change round a text box its text's: those are the box's own; a note's text is as its reference is)
+    const round = { link: this.link, rev: this.rev, fields: this.fields.length };
+    if (styled && !cell) { this.link = undefined; this.rev = undefined; }
     // (bookmarks and a clearing paragraph waiting for the next paragraph are the text's, not the box's or cell's)
     const wait = { marks: this.pendingMarks, clear: this.clearNext };
     // (and so are a drawn table's notes waiting to be told from the paragraphs after it: a text box's own lines are not them)
@@ -2436,7 +2437,7 @@ class DocxReader {
     let cmtLeft: number[] = [];
     // (bookmarks still waiting for a paragraph at the end of the box: put on its last one, not dropped)
     let unplaced = new Set<string>();
-    try { this.blocks(kids(content)); this.settleNotes(); } finally { this.pendingNotes = notesWait; this.notesLinks = linksWait; this.cellLook = was; cmtLeft = this.cmtNext; this.cmtNext = next; this.cellRoom = room; this.link = round.link; this.rev = round.rev; this.ccBlock = cc.block; this.ccRun = cc.run; this.c4w = cc.c4w; unplaced = this.pendingMarks; this.pendingMarks = wait.marks; this.clearNext = wait.clear; }
+    try { this.blocks(kids(content)); this.settleNotes(); } finally { this.pendingNotes = notesWait; this.notesLinks = linksWait; this.cellLook = was; cmtLeft = this.cmtNext; this.cmtNext = next; this.cellRoom = room; if (styled && !cell) { if (this.fields.length >= round.fields) this.link = round.link; this.rev = round.rev; } this.ccBlock = cc.block; this.ccRun = cc.run; this.c4w = cc.c4w; unplaced = this.pendingMarks; this.pendingMarks = wait.marks; this.clearNext = wait.clear; }
     const got = this.out;
     if (unplaced.size) {
       const last = got[got.length - 1];
