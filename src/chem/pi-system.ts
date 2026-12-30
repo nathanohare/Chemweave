@@ -7,7 +7,7 @@
 // The molecule is taken as flat across the whole system, as the method does.
 
 import { isMetalAtom, type Doc } from '../model';
-import { resonanceFrame, elementWord, foldsPi, type Frame, type NoResonance } from './resonance';
+import { bondedTo, resonanceFrame, elementWord, foldsPi, type Frame, type NoResonance } from './resonance';
 import { hOf, huckel, kOf, piType, MAX_PI_ATOMS, type HuckelResult, type ParameterSet, type PiType } from './huckel';
 import { SYMBOLS } from './elements';
 
@@ -103,7 +103,7 @@ export function piSystems(doc: Doc, ids: Iterable<number>, only = false): PiSyst
   if (typeof got === 'string') return got;
   const f = got.frame, n = f.sites.length;
   // (an atom bonded to a metal is left out, and with it the other end of its π bond: what is left beside it is no whole system)
-  const cut = f.sites.map((s) => s.limit < 8 && doc.neighbors(s.id).some((x) => !f.at.has(x.id) && doc.neighbors(x.id).some(isMetalAtom)));
+  const cut = f.sites.map((s) => s.limit < 8 && bondedTo(doc, s.id).some((x) => !f.at.has(x.id) && doc.neighbors(x.id).some(isMetalAtom)));
   const e = f.sites.map((_, i) => electronsAt(f, i));
   // a lone pair joins in only beside an atom that has room for it (not a second N of a hydrazine, nor the carbon of an ylide beside an O, drawn P=C or P⁺–C⁻)
   const gives = e.map((v) => v === 2);
@@ -123,13 +123,13 @@ export function piSystems(doc: Doc, ids: Iterable<number>, only = false): PiSyst
     if (comp.some((i) => f.sites[i].nbrs.some((x) => cut[x.to] && (!only || want.has(f.sites[x.to].id))))) { why = 'metal'; continue; }
     if (comp.length > MAX_PI_ATOMS) { why = 'large'; continue; }
     const on = new Set(comp);
-    if (comp.some((i) => doc.neighbors(f.sites[i].id).some((x) => triplet(x.id) && (!only || want.has(x.id))))) { why = 'triplet'; continue; }
+    if (comp.some((i) => bondedTo(doc, f.sites[i].id).some((x) => triplet(x.id) && (!only || want.has(x.id))))) { why = 'triplet'; continue; }
     // (two double bonds on one atom, both in the system)
     if (comp.some((i) => f.sites[i].nbrs.filter((x) => on.has(x.to) && f.drawn.pi[x.b] > 0).length > 1)) { why = 'cumulated'; continue; }
     if (comp.some((i) => !piType(f.sites[i].z, e[i]!))) { why = 'element'; continue; }
     // (also for the atoms asked about on their own, which is what the Style panel reads: the warning
     // that a group written as a label leaves its π bonds out was never shown without this)
-    const beside = comp.flatMap((i) => doc.neighbors(f.sites[i].id)).find((x) => !f.at.has(x.id) && foldsPi(x));
+    const beside = comp.flatMap((i) => bondedTo(doc, f.sites[i].id)).find((x) => !f.at.has(x.id) && foldsPi(x));
     out.push({ ...systemOf(f, order(f, comp, on), e), ...(beside ? { folded: beside.label! } : {}) });
   }
   return out.length ? out : why;
