@@ -383,7 +383,7 @@ describe('a structure the chemistry engine can’t read, in a Knowledge Base sea
       Object.assign(w as unknown as object, { current: own });
       (w as unknown as { showTable(): void }).showTable();
       const text = d.querySelector('.kb-table-wrap')!.textContent!;
-      expect([q, text.includes('This compound (1)'), text.match(/The structure of 1 compound could not be searched/g)?.length]).toEqual([q, !!found, 1]);
+      expect([q, text.includes('This compound (1)'), text.match(/The structure of 1 compound could not be read, so it was not searched/g)?.length]).toEqual([q, !!found, 1]);
     }
     closeWindow(w);
   }, 60000);

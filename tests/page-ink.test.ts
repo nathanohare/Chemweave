@@ -452,7 +452,12 @@ describe('the pen, eraser and lasso on a page', () => {
     const cut = clipboard('cut');
     el.dispatchEvent(cut);
     expect([host.remove.mock.calls.length, cut.defaultPrevented, cut.clipboardData!.getData('text/html')]).toEqual([0, true, '']);
-    expect(say).toHaveBeenCalledWith(expect.stringMatching(/^Nothing was copied/));
+    expect(say).toHaveBeenLastCalledWith('The ink was not copied or cut: it has more than 200,000 points. Select less of it.');
+    // (nor ink a paste can't read, from a damaged file)
+    host.lines = () => [{ id: 1, pts: [{ x: 10, y: 10 }, { x: NaN, y: 10 }], width: 2 }];
+    el.dispatchEvent(clipboard('cut'));
+    expect(host.remove).not.toHaveBeenCalled();
+    expect(say).toHaveBeenLastCalledWith(expect.stringMatching(/can’t be read/));
   });
 
   it('copies and pastes from a menu, and cuts only what the clipboard took', async () => {

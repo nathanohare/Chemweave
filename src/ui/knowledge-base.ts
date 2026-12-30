@@ -1036,9 +1036,10 @@ export class KnowledgeBaseWindow {
     const body = el('tbody');
     let next = 0;
     let looking = false;
-    // (one the chemistry engine could not read is in neither list)
-    const missed = this.queryCanon ? t.rows.filter((r) => typeof r.smiles === 'string' && this.canon.get(r.smiles) === null).length : 0;
-    const unread = missed ? `${missed === 1 ? 'The structure of 1 compound' : `The structures of ${missed} compounds`} could not be searched: the chemistry engine can’t read ${missed === 1 ? 'it' : 'them'}.` : '';
+    // (one the chemistry engine could not read is in neither list; of the rows its filters leave, as the matches are)
+    const hits = new Set(rows.map((m) => m.row));
+    const missed = structure ? this.findIn(t, '', this.filtersFor(t)).filter(({ row: r }) => typeof r.smiles === 'string' && r.smiles.trim() && this.canon.get(r.smiles) === null && !hits.has(r)).length : 0;
+    const unread = missed ? `${missed === 1 ? 'The structure of 1 compound' : `The structures of ${missed} compounds`} could not be read, so ${missed === 1 ? 'it was' : 'they were'} not searched.` : '';
     this.moreRows = (n = MORE_ROWS) => {
       const end = Math.min(items.length, next + n);
       for (; next < end; next++) {
@@ -1051,7 +1052,7 @@ export class KnowledgeBaseWindow {
       }
       // (once: scrolling asks for more rows again and again)
       if (structure && next === rows.length && this.lookingInside && !looking) { looking = true; body.append(this.groupRow(span, 'Looking for compounds containing it…')); }
-      if (structure && next === rows.length && this.insideFailed && !looking) { looking = true; body.append(this.groupRow(span, 'Compounds containing it could not be looked for.')); }
+      if (structure && next === rows.length && this.insideFailed && !looking) { looking = true; body.append(this.groupRow(span, ['Compounds containing it could not be looked for.', unread].filter(Boolean).join(' '))); }
       else if (structure && next === rows.length && unread && !this.lookingInside && !looking) { looking = true; body.append(this.groupRow(span, unread)); }
     };
     this.moreRows(FIRST_ROWS);

@@ -132,6 +132,16 @@ describe('a copy saved over a file of the desktop app', () => {
     const tab = ws.tabs.find((t) => t.name === 'a.cdxml')!, n = ws.tabs.length;
     ws.newDrawing();
     expect([await ws.openPath('/links/a.cdxml'), ws.tabs.length, ws.active === tab]).toEqual([true, n + 1, true]);
+    // (from Recent Files and the system too, which read it first)
+    ws.newDrawing();
+    expect([await ws.openBytes(sys.disk.get('/w/a.cdxml')!, 'a.cdxml', path('/links/a.cdxml'), 'a.cdxml'), ws.tabs.length, ws.active === tab]).toEqual([true, n + 2, true]);
+  });
+  it('is one tab when it and a link to it are opened together', async () => {
+    const { ws } = setUp();
+    sys.disk.set('/w/a.cdxml', enc(cdxml(2)));
+    sys.links.set('/links/a.cdxml', '/w/a.cdxml');
+    await Promise.all(['/w/a.cdxml', '/links/a.cdxml'].map((p) => ws.openBytes(sys.disk.get('/w/a.cdxml')!, 'a.cdxml', path(p), 'a.cdxml')));
+    expect(ws.tabs.filter((t) => t.ref.kind === 'path').length).toBe(1);
   });
   it('leaves the tab unsaved where it is another name of the tab’s own file', async () => {
     const { ws } = setUp();

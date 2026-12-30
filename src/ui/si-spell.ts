@@ -300,7 +300,9 @@ export function putCaret(box: HTMLElement, { block, from, to }: Place): void {
   const b = blocksOf(box)[block], sel = getSelection();
   if (!b || !sel) return;
   const { at } = textOf(b);
-  const place = (k: number): [Text, number] | null => { const p = at[k - 1], q = at[k]; return p?.[0] ? [p[0], p[1] + 1] : q?.[0] ? [q[0], q[1]] : null; };
+  // (beside a mention or a structure with no text next to it: before or after it in what holds it)
+  const byNode = (n: Node | undefined, after: number): [Node, number] | null => (n?.parentNode ? [n.parentNode, [...n.parentNode.childNodes].indexOf(n as ChildNode) + after] : null);
+  const place = (k: number): [Node, number] | null => { const p = at[k - 1], q = at[k]; return p?.[0] ? [p[0], p[1] + 1] : q?.[0] ? [q[0], q[1]] : byNode(p?.[2], 1) ?? byNode(q?.[2], 0); };
   const a = place(from), z = place(to);
   if (a && z) sel.setBaseAndExtent(...a, ...z);
 }

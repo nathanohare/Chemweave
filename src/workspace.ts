@@ -58,6 +58,12 @@ export type Mode = 'drawing' | 'slides' | 'sheet' | 'document' | 'design' | 'si'
 
 /** How long opening a file waits for the same file's earlier open to finish before opening it anyway. */
 const OPEN_WAIT_MS = 30_000;
+/** Whether an opening of a file ended, waited for at most OPEN_WAIT_MS. */
+async function openEnded(run: Promise<boolean>): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<boolean>((r) => { timer = setTimeout(() => r(false), OPEN_WAIT_MS); });
+  try { return await Promise.race([run.then(() => true, () => true), late]); } finally { clearTimeout(timer); }
+}
 /** Why a file isn't saved over: another save to it doesn't end, and would put its own contents there once it did. */
 const STILL_SAVED = 'Another save to this file has not finished. Try again in a moment, or choose another name.';
 /** Whether `done` came within `ms`. */
@@ -1125,12 +1131,8 @@ export class Workspace {
   async openPath(path: string): Promise<boolean> {
     const name = baseName(path);
     if (this.tabs.some((t) => t.ref.kind === 'path' && samePath(t.ref.path, path))) return this.openBytes(new Uint8Array(0), name, { kind: 'path', path });
-    // (the same file through a link to it or to its folder: its own tab)
-    const open = this.tabs.flatMap((t) => (t.ref.kind === 'path' ? [t.ref.path] : [])), to = open.length ? await realPath(path) : null;
-    if (to !== null) {
-      const real = await Promise.all(open.map((p) => realPath(p))), at = real.findIndex((p) => p !== null && samePath(p, to));
-      if (at >= 0 && this.tabs.some((t) => t.ref.kind === 'path' && samePath(t.ref.path, open[at]))) return this.openBytes(new Uint8Array(0), baseName(open[at]), { kind: 'path', path: open[at] });
-    }
+    const own = await this.openedAs(path, []);
+    if (own !== null) return this.openBytes(new Uint8Array(0), baseName(own), { kind: 'path', path: own });
     const f = await readOpenedPath(path, this.pathOnly());
     return this.openBytes(f.bytes, f.name, f.ref, f.name, f.stamp);
   }
@@ -1174,14 +1176,24 @@ export class Workspace {
     for (const [path, run] of this.opening) {
       if (!samePath(path, ref.path)) continue;
       // (waited for at most OPEN_WAIT_MS: an open that never ends doesn't hold every later one)
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const settled = await Promise.race([run.then(() => true, () => true), new Promise<boolean>((r) => { timer = setTimeout(() => r(false), OPEN_WAIT_MS); })]);
-      clearTimeout(timer);
-      return settled ? this.openBytes(bytes, name, ref, file, stamp, o) : this.openBytesNow(bytes, name, ref, file, stamp, at());
+      return await openEnded(run) ? this.openBytes(bytes, name, ref, file, stamp, o) : this.openBytesNow(bytes, name, ref, file, stamp, at());
     }
-    const run = this.openBytesNow(bytes, name, ref, file, stamp, at());
+    const earlier = [...this.opening];
+    const run = this.openedAs(ref.path, earlier).then((path) => this.openBytesNow(bytes, name, path === null ? ref : { kind: 'path', path }, file, stamp, at()));
     this.opening.set(ref.path, run);
     try { return await run; } finally { if (this.opening.get(ref.path) === run) this.opening.delete(ref.path); }
+  }
+
+  /** Where the tab says it is that has a file open through another path, a link to it or to its folder (or the reverse); null when none has. Waits for the `earlier` openings of it. */
+  private async openedAs(path: string, earlier: readonly (readonly [string, Promise<boolean>])[]): Promise<string | null> {
+    const tabs = () => this.tabs.flatMap((t) => (t.ref.kind === 'path' ? [t.ref.path] : [])), had = tabs();
+    if (had.some((p) => samePath(p, path)) || (!had.length && !earlier.length)) return null;
+    const others = [...had, ...earlier.map(([p]) => p)];
+    const [to, ...real] = await Promise.all([path, ...others].map((p) => realPath(p)));
+    if (to === null) return null;
+    const same = others.filter((_, i) => real[i] !== null && samePath(real[i]!, to));
+    for (const [p, run] of earlier) if (same.includes(p)) await openEnded(run);
+    return tabs().find((t) => same.some((p) => samePath(p, t))) ?? null;
   }
 
   /** The browser's files being opened now (Chrome and Edge), in the order asked, each with when it is done and all the handles found to be its file (one set for all its openings). */

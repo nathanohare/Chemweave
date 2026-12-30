@@ -6,7 +6,7 @@ import { pageNudge } from '../editor/input-prefs';
 import { inPolygon, type Rect, type Vec } from '../geom';
 import { lineNear, thinLine, type InkLook, type InkPen, type Stroke } from '../design/ink';
 import { alongStroke } from '../design/ink-snap';
-import { inkClipHtml, inkFromClip, TOO_MUCH_INK, tooMuchInk } from '../design/ink-clip';
+import { inkClipHtml, inkFromClip, inkRefused } from '../design/ink-clip';
 import { countCopy } from '../io/clipboard';
 import { inkCursor } from '../editor/cursors';
 
@@ -396,8 +396,8 @@ export class PageInk {
     const ids = [...this.selected];
     const strokes = this.host.lines().flatMap((l): Stroke[] => { const k = this.selected.has(l.id) ? this.host.lookOf(l.id) : null; return k ? [{ tool: k.pen, ...k.look, pts: l.pts }] : []; });
     // (more than a paste takes: left where it is, not taken off the page for good)
-    if (tooMuchInk(strokes)) { e?.preventDefault(); this.pens.say?.(TOO_MUCH_INK); return true; }
-    const html = inkClipHtml(strokes);
+    const html = inkClipHtml(strokes), refused = inkRefused(strokes, html);
+    if (refused) { e?.preventDefault(); this.pens.say?.(refused); return true; }
     // (cut lines go back where they were; copied ones beside themselves)
     this.pens.clip = { html, times: cut ? 0 : 1 };
     const gone = () => { if (cut) { this.clear(); this.host.remove(ids); } };

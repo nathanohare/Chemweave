@@ -10,9 +10,12 @@ const MOST_LINES = 5000, MOST_POINTS = 200_000, MOST_TEXT = 20_000_000;
 /** How far down ink can be, in points: past the last row of a sheet whose rows are all as tall as rows go (1,048,576 of 409.5 pt, Excel's tallest). */
 const FAR = 5e8;
 
-/** Whether lines of ink are more than a paste takes (inkFromClip). */
-export const tooMuchInk = (strokes: readonly Stroke[]): boolean => strokes.length > MOST_LINES || strokes.reduce((n, s) => n + s.pts.length, 0) > MOST_POINTS;
-export const TOO_MUCH_INK = `Nothing was copied: ink can be copied or cut up to ${MOST_LINES.toLocaleString('en-US')} lines at a time. Select less of it.`;
+/** Why lines of ink can't be copied or cut, which a paste would not take (inkFromClip); null when they can. `html`: what inkClipHtml made of them. */
+export function inkRefused(strokes: readonly Stroke[], html: string): string | null {
+  const much = strokes.length > MOST_LINES ? [MOST_LINES, 'lines'] as const : strokes.reduce((n, s) => n + s.pts.length, 0) > MOST_POINTS || html.length > MOST_TEXT ? [MOST_POINTS, 'points'] as const : null;
+  if (much) return `The ink was not copied or cut: it has more than ${much[0].toLocaleString('en-US')} ${much[1]}. Select less of it.`;
+  return inkFromClip(html) ? null : 'The ink was not copied or cut: some of it has a color, width or place that can’t be read.';
+}
 
 /** Lines of ink as clipboard HTML. */
 export function inkClipHtml(strokes: Stroke[]): string {

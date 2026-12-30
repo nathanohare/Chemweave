@@ -505,7 +505,7 @@ export class AnimateDialog {
     let hover: { side: 'A' | 'B'; key: string } | null = null;
     const pane = this.pairPane;
     pane.replaceChildren();
-    const introText = 'Click an atom on the left, then its match on the right; click a paired atom again to unpair it. Unpaired atoms are matched automatically unless you check the box. Red bonds break, green bonds form. Blue: your pairs; gray: automatic; orange: unmatched; light gray: a by-product that fades out.';
+    const introText = `Click an atom on the left, then its match on the right; click a paired atom again to unpair it.${base.large ? '' : ' Unpaired atoms are matched automatically unless you check the box.'} Red bonds break, green bonds form. Blue: your pairs; gray: automatic; orange: unmatched; light gray: a by-product that fades out.`;
     const row = el('div', 'animate-pair-canvases');
     const cA = el('canvas', 'animate-pair-canvas');
     const cB = el('canvas', 'animate-pair-canvas');

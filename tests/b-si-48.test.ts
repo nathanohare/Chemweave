@@ -166,6 +166,19 @@ describe('typing on SI Project’s pages', () => {
   });
 });
 
+it('the insertion point goes back beside a compound’s number at the end of the text', () => {
+  const box = document.body.appendChild(document.createElement('div'));
+  box.innerHTML = 'Cu <span class="si-ref" contenteditable="false" data-ref="c-1">1a</span>';
+  const r = document.createRange();
+  r.selectNodeContents(box); r.collapse(false);
+  const s = getSelection()!; s.removeAllRanges(); s.addRange(r);
+  const place = spell.caretIn(box)!;
+  expect(place).not.toBeNull();
+  s.removeAllRanges();
+  spell.putCaret(box, place);
+  expect([s.anchorNode === box, s.anchorOffset]).toEqual([true, 2]);
+});
+
 it('Align leaves the box that was clicked while it was being saved selected', async () => {
   const { p, j } = await openProject(), scheme = p.schemes.find((k) => schemeEdit.editorData(k).steps.length)!;
   const x = new SiSchemePage({
