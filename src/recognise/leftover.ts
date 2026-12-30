@@ -9,6 +9,7 @@ import { cardPixels, whitePaper, type Pixels } from './picture';
 import { findDrawings, type Box } from './find';
 import { rgbaToPng } from '../render/emf-read';
 import { paperRound } from './scheme-extras';
+import type { WorkBudget } from '../work-budget';
 
 /** How dark pixel `i` is, 0 (paper, or see-through) to 1 (ink). */
 function dark(p: Pixels, i: number): number {
@@ -94,19 +95,21 @@ export interface StructureInk {
 
 interface Mark { pixels: number[]; x1: number; y1: number; x2: number; y2: number; on: number; byLabel: boolean }
 
-/** How far a point is from the segment a–b. */
-function segDist(x: number, y: number, ax: number, ay: number, bx: number, by: number): number {
+/** How far a point is from the segment a–b, squared. */
+function segDist2(x: number, y: number, ax: number, ay: number, bx: number, by: number): number {
   const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
   const t = l2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2)) : 0;
-  return Math.hypot(x - ax - t * dx, y - ay - t * dy);
+  const ex = x - ax - t * dx, ey = y - ay - t * dy;
+  return ex * ex + ey * ey;
 }
 
 /**
  * The picture with the structures read rubbed out: `read` the structures with their atoms'
  * places, `whole` boxes whose ink all goes (a structure an AI model read, with no places). Null
- * when nothing worth keeping is left (stray specks aren't).
+ * when nothing worth keeping is left (stray specks aren't). `budget` pays for each bond and label
+ * a pixel is compared with.
  */
-export function leftover(p: Pixels, read: StructureInk[], whole: Box[] = []): Pixels | null {
+export function leftover(p: Pixels, read: StructureInk[], whole: Box[] = [], budget?: WorkBudget): Pixels | null {
   const W = p.width, H = p.height, n = W * H;
   const seen = new Int32Array(n).fill(-1);
   let marks: Mark[] = [];
@@ -166,8 +169,10 @@ export function leftover(p: Pixels, read: StructureInk[], whole: Box[] = []): Pi
     const xs = r.atoms.map((a) => a[0]), ys = r.atoms.map((a) => a[1]), m = 0.4 * r.bondPx;
     return { x1: Math.min(...xs) - m, y1: Math.min(...ys) - m, x2: Math.max(...xs) + m, y2: Math.max(...ys) + m };
   });
+  const labels = read.map((r) => r.atoms.filter((_, i) => r.labelled[i])), about = read.map((r, i) => r.bonds.length + labels[i].length);
   for (let mi = 0; mi < marks.length; mi++) {
     const m = marks[mi];
+    budget?.spend(m.pixels.length * (read.length + whole.length));
     let on = 0, byLabel = 0;
     for (const k of m.pixels) {
       const x = k % W, y = (k - x) / W;
@@ -176,15 +181,15 @@ export function leftover(p: Pixels, read: StructureInk[], whole: Box[] = []): Pi
       for (let ri = 0; !hit && ri < read.length; ri++) {
         const r = read[ri], L = r.bondPx, nb = near[ri];
         if (x < nb.x1 || x > nb.x2 || y < nb.y1 || y > nb.y2) continue;
+        budget?.spend(about[ri]);
         for (const bd of r.bonds) {
           const a = r.atoms[bd.a], b = r.atoms[bd.b];
           const d = bd.order >= 2 ? 0.26 * L : bd.display === 'solid' ? Math.max(2, (r.lineWidthPx ?? 1) * 1.5 + 1.5, 0.08 * L) : 0.13 * L;
-          if (segDist(x, y, a[0], a[1], b[0], b[1]) <= d) { hit = true; break; }
+          if (segDist2(x, y, a[0], a[1], b[0], b[1]) <= d * d) { hit = true; break; }
         }
         if (hit) break;
-        for (let i = 0; i < r.atoms.length; i++) {
-          if (!r.labelled[i]) continue;
-          if (Math.hypot(x - r.atoms[i][0], y - r.atoms[i][1]) <= 0.34 * L) { hit = true; byLabel++; break; }
+        for (const [ax, ay] of labels[ri]) {
+          if ((x - ax) ** 2 + (y - ay) ** 2 <= (0.34 * L) ** 2) { hit = true; byLabel++; break; }
         }
       }
       if (hit) on++;
