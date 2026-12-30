@@ -8,7 +8,8 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { Doc, type Arrow } from '../src/model';
 import { plainMeasure } from '../src/chem/reaction';
 import { applySchemePlan, planCleanUp } from '../src/chem/scheme-layout';
-import { arrangeSmart, makeSmart, refitSmart } from '../src/chem/smart-scheme';
+import { applyArrange, planArrange } from '../src/chem/scheme-arrange';
+import { arrangeSmart, formatSmart, makeSmart, refitSmart } from '../src/chem/smart-scheme';
 import { ENERGY_DEFAULTS, putEnergy, type EnergyData } from '../src/design/energy';
 import { groupSelection } from '../src/editor/groups';
 import { Renderer, withMeasure } from '../src/render/renderer';
@@ -110,6 +111,115 @@ describe('a box round what a step of a Smart Scheme has over its arrow', () => {
     const off = () => s.doc.shapes.get(line)!.x1 - s.doc.shapes.get(b)!.x1, was = off();
     expect(goes(s, b)).toBe(true);
     expect(off()).toBeCloseTo(was);
+  });
+  /** Two typed reagents over an arrow between ethanes, side by side, with a + between them if asked, and a box round both or round each. */
+  const pair = ({ plus = true, each = false, smart = false } = {}) => {
+    const doc = new Doc(), m = plainMeasure(doc), text = (x: number, t: string) => doc.addCaption({ x, y: -8, runs: [{ text: t, size: 8 }], justify: 'left' }).id;
+    let ids: number[] = [], boxes: number[] = [], to = 0, id = 0;
+    const bounds = (of = ids) => { const b = of.map((i) => m.captionBox(doc.captions.get(i)!)); return { x1: Math.min(...b.map((r) => r.x1)), y1: Math.min(...b.map((r) => r.y1)), x2: Math.max(...b.map((r) => r.x2)), y2: Math.max(...b.map((r) => r.y2)) }; };
+    doc.edit('make', () => {
+      const from = ethane(doc, 0);
+      to = ethane(doc, 230, 5);
+      const a = text(70, 'Zn'), b = text(103, 'HCl'), p = plus ? text(90, '+') : 0;
+      ids = plus ? [a, p, b] : [a, b];
+      const arrow = doc.addArrow({ ...LINE, tail: { x: 25, y: 0 }, head: { x: 205, y: 0 }, step: { reactants: ['a' + from], products: ['a' + to], above: ['c' + a, 'c' + b], below: [], manual: true } } as Omit<Arrow, 'id'>).id;
+      if (smart) id = makeSmart(doc, m, { ...none(), atoms: new Set(doc.atoms.keys()), captions: new Set([a, b]), arrows: new Set([arrow]) }, { layout: 'line' })!;
+      boxes = (each ? [[a], [b]] : [ids]).map((of) => { const r = bounds(of); return doc.addShape({ kind: 'rect', x1: r.x1 - 4, y1: r.y1 - 3, x2: r.x2 + 4, y2: r.y2 + 3 }).id; });
+    });
+    if (smart) doc.beforeCommit = (before) => refitSmart(doc, before, m);
+    /** How far each box's sides are from the bounds of these texts. */
+    const off = (k: number, of = ids) => { const s = doc.shapes.get(boxes[k])!, r = bounds(of); return [s.x1 - r.x1, s.y1 - r.y1, s.x2 - r.x2, s.y2 - r.y2].map((v) => Math.round(v * 10) / 10 + 0); };
+    return { doc, m, ids, boxes, bounds, off, to, id };
+  };
+  const PAD = [-4, -3, 4, 3];
+  it('goes with two reagents joined by a +, and the + with it', () => {
+    const s = pair({ smart: true }), x = s.bounds().y1;
+    s.doc.edit('drag', () => { for (const i of s.doc.fragmentOf(s.to)) { const p = s.doc.atoms.get(i)!; s.doc.updateAtom(i, { x: p.x + 40, y: p.y + 60 }); } });
+    expect(Math.abs(s.bounds().y1 - x)).toBeGreaterThan(5);
+    expect(s.off(0)).toEqual(PAD);
+  });
+  it('is laid out with two reagents joined by a +, which stay on one line', () => {
+    const s = pair({ smart: true }), x = s.bounds();
+    s.doc.edit('lay out', () => arrangeSmart(s.doc, s.m, s.id, { layout: 'cycle' }));
+    s.doc.edit('lay out', () => arrangeSmart(s.doc, s.m, s.id, { layout: 'line' }));
+    expect(s.bounds().y2 - s.bounds().y1).toBeCloseTo(x.y2 - x.y1);
+    expect(s.off(0)).toEqual(PAD);
+    const t = pair(), was = t.bounds();
+    applySchemePlan(t.doc, t.m, planCleanUp(t.doc, t.m)!);
+    expect(t.bounds().y2 - t.bounds().y1).toBeCloseTo(was.y2 - was.y1);
+    expect(t.off(0)).toEqual(PAD);
+  });
+  it('stays round two reagents that Clean Up Reaction puts one over the other, or is one each, clear of the other and the arrow', () => {
+    const one = pair({ plus: false });
+    applySchemePlan(one.doc, one.m, planCleanUp(one.doc, one.m)!);
+    expect(one.off(0)).toEqual(PAD);
+    const each = pair({ plus: false, each: true });
+    applySchemePlan(each.doc, each.m, planCleanUp(each.doc, each.m)!);
+    const [a, b] = each.boxes.map((i) => each.doc.shapes.get(i)!).sort((p, q) => p.y1 - q.y1);
+    expect(each.off(0, [each.ids[0]])).toEqual(PAD);
+    expect(each.off(1, [each.ids[1]])).toEqual(PAD);
+    expect(a.y2).toBeLessThanOrEqual(b.y1);
+    for (const [s, k] of [[one, one.boxes[0]], [each, b.id]] as const) expect(s.doc.shapes.get(k)!.y2).toBeLessThan([...s.doc.arrows.values()][0].tail.y);
+    // (tidy already: nothing more to do)
+    for (const s of [one, each]) { const p = planCleanUp(s.doc, s.m); expect([...p?.shifts.values() ?? []].every((d) => Math.hypot(d.x, d.y) < 0.02)).toBe(true); }
+  });
+  it.each(['Clean Up Reaction', 'Arrange Scheme'])('goes once with a compound number grouped with it (%s)', (how) => {
+    const doc = new Doc(), m = plainMeasure(doc);
+    let first = 0, typed = 0, number = 0, box = 0;
+    doc.edit('make', () => {
+      const from = ethane(doc, 0), to = ethane(doc, 230, 5);
+      first = ethane(doc, 100, -34);
+      number = doc.addCaption({ x: 100, y: -22, runs: [{ text: '2', size: 8 }], justify: 'center' }).id;
+      typed = doc.addCaption({ x: 130, y: -28, runs: [{ text: 'HCl', size: 8 }], justify: 'left' }).id;
+      doc.addArrow({ ...LINE, tail: { x: 25, y: 0 }, head: { x: 205, y: 0 }, step: { reactants: ['a' + from], products: ['a' + to], above: ['a' + first, 'c' + typed], below: [], manual: true } } as Omit<Arrow, 'id'>);
+      box = doc.addShape({ kind: 'rect', x1: 86, y1: -44, x2: 152, y2: -17 }).id;
+      groupSelection(doc, { ...none(), atoms: new Set(doc.fragmentOf(first)), captions: new Set([number, typed]), shapes: new Set([box]) });
+    });
+    const off = () => { const a = doc.atoms.get(first)!, c = doc.captions.get(number)!; return [c.x - a.x, c.y - a.y].map((v) => Math.round(v * 10) / 10); }, was = off(), y = doc.atoms.get(first)!.y;
+    if (how === 'Clean Up Reaction') applySchemePlan(doc, m, planCleanUp(doc, m)!);
+    else applyArrange(doc, m, planArrange(doc, m, { ...none(), atoms: new Set(), captions: new Set(), shapes: new Set(), arrows: new Set() }, { kind: 'cycle', perRow: 3 })!);
+    expect(Math.abs(doc.atoms.get(first)!.y - y)).toBeGreaterThan(1);
+    expect(off()).toEqual(was);
+    const c = m.captionBox(doc.captions.get(number)!), s = doc.shapes.get(box)!;
+    expect(s.x1 < c.x1 && s.y1 < c.y1 && s.x2 > c.x2 && s.y2 > c.y2).toBe(true);
+  });
+  it('goes with its reagent when a species is dragged to where the reagent was', () => {
+    for (const over of ['typed', 'both', 'drawn'] as const) {
+      const s = scheme(over), b = s.box(), was = s.place(b), h = s.held();
+      s.drag(1, (h.x1 + h.x2) / 2 - 140, (h.y1 + h.y2) / 2);
+      expect(s.held()).not.toEqual(h);
+      s.place(b).forEach((v, i) => expect(Math.abs(v - was[i])).toBeLessThan(0.15));
+    }
+    // (round a cycle too, where the steps after it move)
+    const s = scheme('typed', { n: 4, cycle: true }), b = s.box(), was = s.place(b), h = s.held(), at = s.doc.atoms.get(s.first[1])!;
+    s.drag(1, (h.x1 + h.x2) / 2 - at.x - 7.2, (h.y1 + h.y2) / 2 - at.y);
+    s.place(b).forEach((v, i) => expect(Math.abs(v - was[i])).toBeLessThan(0.15));
+  });
+  it('goes with its reagent when a cycle is laid out again round the middle it had', () => {
+    const s = scheme('typed', { n: 4, cycle: true }), b = s.box(), was = s.place(b);
+    for (const gap of [30, 5]) {
+      s.doc.edit('spacing', () => formatSmart(s.doc, s.m, s.id, { structGap: gap }));
+      s.place(b).forEach((v, i) => expect(Math.abs(v - was[i])).toBeLessThan(0.15));
+    }
+  });
+  it('goes with the name of a cycle\'s step, and once with a reagent two arrows share', () => {
+    const s = scheme('typed', { n: 4, cycle: true }), r = s.doc.arrows.get(s.arrows[0])!;
+    s.doc.edit('name', () => s.doc.updateArrow(r.id, { step: { ...r.step!, above: [], inside: r.step!.above } }));
+    const b = s.box(), was = s.place(b), x = s.held();
+    s.doc.edit('spacing', () => formatSmart(s.doc, s.m, s.id, { structGap: 30 }));
+    expect(s.held()).not.toEqual(x);
+    s.place(b).forEach((v, i) => expect(Math.abs(v - was[i])).toBeLessThan(0.15));
+    const t = pair({ plus: false }), first = [...t.doc.arrows.values()][0];
+    t.doc.edit('second', () => { const { id: _, ...rest } = first; t.doc.addArrow({ ...rest, tail: { x: 25, y: 4 }, head: { x: 205, y: 4 } }); });
+    applySchemePlan(t.doc, t.m, planCleanUp(t.doc, t.m, [first.id])!);
+    expect(t.off(0)).toEqual(PAD);
+  });
+  it('leaves a divider that runs on past it, or a hidden line, where it is', () => {
+    for (const far of [true, false]) {
+      const s = scheme('typed'), b = s.box(4, 6), h = s.held(), line = s.doc.edit('line', () => s.doc.addShape({ kind: 'line', x1: h.x1 - (far ? 60 : 0), y1: h.y2 + 2, x2: h.x2 + (far ? 60 : 0), y2: h.y2 + 2, ...(far ? {} : { hidden: true }) }).id), x = s.doc.shapes.get(line)!.x1;
+      expect(goes(s, b)).toBe(true);
+      expect(s.doc.shapes.get(line)!.x1).toBe(x);
+    }
   });
   it('stays where it is round something else too, is locked, or is a panel behind the scheme', () => {
     const stays = (make: (s: ReturnType<typeof scheme>) => number) => { const s = scheme('typed'), b = make(s), was = { ...s.doc.shapes.get(b)! }; s.drag(); const now = s.doc.shapes.get(b)!; return now.x1 === was.x1 && now.y1 === was.y1; };
