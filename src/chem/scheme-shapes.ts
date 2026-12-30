@@ -225,9 +225,9 @@ export function moveTextBeside(doc: Doc, beside: ReadonlyMap<string, readonly nu
 export function moveShapesRoundAll(doc: Doc, m: Measure, atoms: ReadonlySet<number>, d: Vec, captions: ReadonlySet<number>, skip?: ReadonlySet<number>): void {
   const items = schemeItems(doc, m), round = shapesRound(doc, items), beside = textBeside(doc, items, round);
   for (const it of items) {
-    const ids = it.atoms.length && it.atoms.every((id) => atoms.has(id)) ? round.get(it.ref)?.filter((id) => !skip?.has(id)) : undefined;
+    const ids = it.atoms.length && it.atoms.every((id) => atoms.has(id)) ? round.get(it.ref) : undefined;
     if (!ids?.length) continue;
-    moveShapesRound(doc, new Map([[it.ref, ids]]), it, d);
+    moveShapesRound(doc, new Map([[it.ref, ids.filter((id) => !skip?.has(id))]]), it, d);
     moveTextBeside(doc, beside, it, d, (ref) => captions.has(Number(ref.slice(1))));
   }
 }

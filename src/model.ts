@@ -2399,6 +2399,9 @@ export interface Frame {
   empty?: boolean;
 }
 
+/** What a step took away of structures and highlights (Doc.lastAtomsGone). */
+export interface AtomsGone { atoms: Map<number, number>; lit: Map<string, { id: number; bond?: true }>; alone: Map<number, Rect> }
+
 interface UndoEntry {
   label: string;
   before: Map<string, Entity | null>;
@@ -2560,27 +2563,27 @@ export class Doc {
    * The atoms the last step took away while some of their structure stayed, each with the atom to know that
    * structure by from now on (a slide's animations name a structure by one of its atoms): of what the atom held
    * together, the largest part left, by its lowest id. `lit`: the same for a highlight, which is known by one of its
-   * highlighted atoms, by the lowest id of those left beside it in its color; `litBonds`: for one known by a bond, by the
-   * lowest id of the bonds in its color left beside it. An atom taken away with all it was bonded to is followed by what is left of its group.
+   * highlighted atoms (`a` and the id) or, without any, bonds (`b` and the id), by the lowest of those left of it.
+   * `alone`: the box round the atoms of each structure taken away whole, by each of its atoms (but one that is an object or a piece of its own).
    */
-  lastAtomsGone(): { atoms: Map<number, number>; lit: Map<number, number>; litBonds: Map<number, number> } {
-    const out = new Map<number, number>(), lit = new Map<number, number>(), litBonds = new Map<number, number>();
+  lastAtomsGone(): AtomsGone {
+    const out = new Map<number, number>(), lit = new Map<string, { id: number; bond?: true }>(), alone = new Map<number, Rect>();
     const step = this.undoStack[this.undoStack.length - 1];
-    const gone = new Map<number, number[]>();
-    for (const [key, was] of step?.before ?? []) if (key[0] === 'a' && was && !this.atoms.has(Number(key.slice(1)))) gone.set(Number(key.slice(1)), []);
-    if (!gone.size) return { atoms: out, lit, litBonds };
+    const gone = new Map<number, number[]>(), bonds = new Map<number, Bond>();
+    for (const [key, was] of step?.before ?? []) {
+      const id = Number(key.slice(1));
+      if (key[0] === 'a' && was && !this.atoms.has(id)) gone.set(id, []);
+      if (key[0] === 'b' && was && !this.bonds.has(id)) bonds.set(id, was as Bond);
+    }
+    this.litGone(step, gone, bonds, lit);
+    if (!gone.size) return { atoms: out, lit, alone };
     for (const id of gone.keys()) {
       // (a point in the middle of a ring holds the ring's atoms as a bond would)
       for (const n of (step.before.get(`a${id}`) as Atom).multi ?? []) { gone.get(id)!.push(n); gone.get(n)?.push(id); }
     }
     for (const [key, was] of step.before) {
       if (key[0] !== 'b' || !was) continue;
-      const { a1, a2, highlight } = was as Bond;
-      if (highlight && !this.bonds.has(Number(key.slice(1)))) {
-        let next = Infinity;
-        for (const end of [a1, a2]) for (const b of this.adj.get(end) ?? []) if (b < next && this.bonds.get(b)!.highlight === highlight) next = b;
-        if (next < Infinity) litBonds.set(Number(key.slice(1)), next);
-      }
+      const { a1, a2 } = was as Bond;
       gone.get(a1)?.push(a2);
       gone.get(a2)?.push(a1);
     }
@@ -2593,15 +2596,6 @@ export class Doc {
       for (const x of f) { parts.set(x, part); if (x < part.low) part.low = x; }
       return part;
     };
-    // (the lowest atom left of each group, those the step took out of it among them: a group of one thing is none any more)
-    let lows: Map<number, number> | undefined;
-    const lowOf = (grp: number): number | undefined => {
-      if (!lows) {
-        lows = new Map();
-        for (const a of this.atoms.values()) { const g = a.grp ?? (step.before.get(`a${a.id}`) as Atom | null | undefined)?.grp; if (g !== undefined && a.id < (lows.get(g) ?? Infinity)) lows.set(g, a.id); }
-      }
-      return lows.get(grp);
-    };
     const seen = new Set<number>();
     for (const start of gone.keys()) {
       if (seen.has(start)) continue;
@@ -2613,22 +2607,61 @@ export class Doc {
       }
       let best: { low: number; size: number } | null = null;
       for (const id of left) { const p = partAt(id); if (!best || p.size > best.size || (p.size === best.size && p.low < best.low)) best = p; }
-      if (!best) {
-        // (nothing left of what it was bonded to: a lone ion of a salt drawn as one group)
-        const grp = (step.before.get(`a${start}`) as Atom).grp;
-        const low = grp === undefined ? undefined : lowOf(grp);
-        if (low !== undefined) for (const id of lost) out.set(id, low);
-        continue;
-      }
-      const colors = new Map<string, number>();
-      for (const id of left) { const c = this.atoms.get(id)!.highlight; if (c && id < (colors.get(c) ?? Infinity)) colors.set(c, id); }
+      if (best) { for (const id of lost) out.set(id, best.low); continue; }
+      if (lost.some((id) => { const a = step.before.get(`a${id}`) as Atom; return a.piece !== undefined || (a.ole && !a.ole.plain); })) continue;
+      const box = { x1: Infinity, y1: Infinity, x2: -Infinity, y2: -Infinity };
       for (const id of lost) {
-        out.set(id, best.low);
-        const c = (step.before.get(`a${id}`) as Atom).highlight, to = c ? colors.get(c) : undefined;
-        if (to !== undefined) lit.set(id, to);
+        const { x, y } = step.before.get(`a${id}`) as Atom;
+        box.x1 = Math.min(box.x1, x); box.y1 = Math.min(box.y1, y); box.x2 = Math.max(box.x2, x); box.y2 = Math.max(box.y2, y);
+        alone.set(id, box);
       }
     }
-    return { atoms: out, lit, litBonds };
+    return { atoms: out, lit, alone };
+  }
+  /** What is left of each highlight the step took atoms or bonds from (lastAtomsGone): highlighted atoms and bonds of one color and look that meet are one. */
+  private litGone(step: UndoEntry | undefined, gone: ReadonlyMap<number, unknown>, bonds: ReadonlyMap<number, Bond>, lit: Map<string, { id: number; bond?: true }>): void {
+    const look = (x: { highlight?: string; hl?: object } | undefined) => (x?.highlight ? x.highlight + JSON.stringify(x.hl ?? {}) : null);
+    // (each atom's highlighted bonds by their look: those taken away, and the lowest id of those left)
+    const at = new Map<number, Map<string, number[]>>(), left = new Map<number, Map<string, number>>();
+    for (const [id, b] of bonds) {
+      const mark = look(b);
+      if (mark) for (const end of [b.a1, b.a2]) { let l = at.get(end); if (!l) at.set(end, (l = new Map())); const same = l.get(mark); if (same) same.push(id); else l.set(mark, [id]); }
+    }
+    const leftAt = (end: number): Map<string, number> => {
+      let l = left.get(end);
+      if (!l) {
+        left.set(end, (l = new Map()));
+        for (const n of this.adj.get(end) ?? []) { const mark = look(this.bonds.get(n)); if (mark && n < (l.get(mark) ?? Infinity)) l.set(mark, n); }
+      }
+      return l;
+    };
+    const atomWas = (id: number) => (gone.has(id) ? (step!.before.get(`a${id}`) as Atom) : this.atoms.get(id));
+    const seen = new Set<string>();
+    for (const start of [...[...gone.keys()].map((id) => `a${id}`), ...[...bonds.keys()].map((id) => `b${id}`)]) {
+      const id = Number(start.slice(1)), mark = look(start[0] === 'a' ? atomWas(id) : bonds.get(id));
+      if (!mark || seen.has(start)) continue;
+      seen.add(start);
+      const lost = [start], ends = new Set<number>();
+      let atom = Infinity, bond = Infinity;
+      // bounded: each atom and bond taken away is put in the list once
+      for (let k = 0; k < lost.length; k++) {
+        const of = Number(lost[k].slice(1)), b = lost[k][0] === 'b' ? bonds.get(of)! : null;
+        for (const end of b ? [b.a1, b.a2] : [of]) {
+          if (ends.has(end)) continue;
+          ends.add(end);
+          if (look(atomWas(end)) === mark) {
+            if (!gone.has(end)) atom = Math.min(atom, end); else if (!seen.has(`a${end}`)) { seen.add(`a${end}`); lost.push(`a${end}`); }
+          }
+          for (const n of at.get(end)?.get(mark) ?? []) if (!seen.has(`b${n}`)) { seen.add(`b${n}`); lost.push(`b${n}`); }
+          bond = Math.min(bond, leftAt(end).get(mark) ?? Infinity);
+        }
+      }
+      // (of the same kind if there is one, or the other)
+      for (const key of lost) {
+        const asBond = key[0] === 'b' ? bond < Infinity : atom === Infinity;
+        if (asBond ? bond < Infinity : atom < Infinity) lit.set(key, asBond ? { id: bond, bond: true } : { id: atom });
+      }
+    }
   }
   /** The last step on the undo list (to amend later only that step: Doc.amend's onto). */
   lastStep(): object | undefined { return this.undoStack[this.undoStack.length - 1]; }

@@ -120,7 +120,7 @@ import { groupStereoLoss, selectedGroup } from '../chem/group-smiles';
 import { addInk, restack as restackObjects, stackItems, usesStacking, type StackMove } from './stacking';
 import { groupHandles, groupPull, groupSizing, placeGroupText, stretchGroup, type GroupSizing, type GroupText } from './group-scale';
 import { bracketPartner, groupMembers, groupSelection, keepGroupsWhole, newBracketPair, selectedGroups, ungroupSelection, withBracketPartners, withGroups } from './groups';
-import { aromaticBondInRing, circleRing, circleRings, kekulize } from '../chem/aromatic';
+import { aromaticBondInRing, circleIn, circleRing, circleRings, ellipseAxes, kekulize } from '../chem/aromatic';
 import { bondLayer, crossingBonds, layerByDepth } from '../chem/crossing';
 import { hydrogensHeldBy } from '../chem/held-ligand';
 import { RING_VIEW_NAMES, depthCentres, depthShowsStereo, hydrogensReadBy, looseH, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
@@ -13021,8 +13021,8 @@ export class Editor {
         const out = templateBondEndsLeftOut(doc, tp, place.pl, how), { orders, drawn } = templateOrders(doc, tp, place.pl, how);
         // (one line on a bond that is drawn already with the order it will have: its own second line shows under the preview)
         // (nor on the bonds of a ring drawn with a circle, which has none)
-        const circled = (tp.circle ?? []).map((ring) => new Set(ring));
-        const shown = tp.bonds.flatMap(([a, b, , display], k): [number, number, number, typeof display][] => (out.has(a) || out.has(b) ? [] : [[a, b, drawn[k] === orders[k] || circled.some((r) => r.has(a) && r.has(b)) ? 1 : orders[k], display]]));
+        const sideKey = (a: number, b: number) => (a < b ? `${a} ${b}` : `${b} ${a}`), circled = new Set((tp.circle ?? []).flatMap((ring) => ring.map((a, i) => sideKey(a, ring[(i + 1) % ring.length]))));
+        const shown = tp.bonds.flatMap(([a, b, , display], k): [number, number, number, typeof display][] => (out.has(a) || out.has(b) ? [] : [[a, b, drawn[k] === orders[k] || circled.has(sideKey(a, b)) ? 1 : orders[k], display]]));
         ctx.beginPath();
         // (its double and triple bonds too, each second line on the side of the bond's neighbors)
         const nbrs = (i: number, skip: number) => shown.flatMap(([p, q]) => (p === i && q !== skip ? [pts[q]] : q === i && p !== skip ? [pts[p]] : []));
@@ -13033,11 +13033,11 @@ export class Editor {
         }));
         ctx.beginPath();
         for (const ring of tp.circle ?? []) {
-          // the circle, or the oval of a ring seen at an angle: round through the middles of its sides, drawn in toward its own middle
-          const mid = mul(ring.reduce((s, i) => add(s, pts[i]), { x: 0, y: 0 }), 1 / ring.length), at = (p: Vec) => add(mid, mul(sub(p, mid), 0.72));
-          const sides = ring.map((i, k) => at(mul(add(pts[i], pts[ring[(k + 1) % ring.length]]), 0.5)));
-          ctx.moveTo(sides[sides.length - 1].x, sides[sides.length - 1].y);
-          ring.forEach((i, k) => { const c = at(pts[i]); ctx.quadraticCurveTo(c.x, c.y, sides[k].x, sides[k].y); });
+          // the circle, or the ellipse of a ring seen at an angle, as it will be drawn
+          const c = circleIn(ring.map((i) => pts[i])), ax = c.ellipse && ellipseAxes(c.ellipse);
+          const rx = ax ? Math.hypot(ax.major.x, ax.major.y) : c.radius, ry = ax ? Math.hypot(ax.minor.x, ax.minor.y) : c.radius, turn = ax ? Math.atan2(ax.major.y, ax.major.x) : 0;
+          ctx.moveTo(c.center.x + rx * Math.cos(turn), c.center.y + rx * Math.sin(turn));
+          ctx.ellipse(c.center.x, c.center.y, rx, ry, turn, 0, Math.PI * 2);
         }
         if (place.bondFrom !== undefined) { const f = doc.atoms.get(place.bondFrom)!; ctx.moveTo(f.x, f.y); ctx.lineTo(pts[tp.attach].x, pts[tp.attach].y); }
         for (const [kind, x1, y1, x2, y2] of tp.shapes ?? []) {

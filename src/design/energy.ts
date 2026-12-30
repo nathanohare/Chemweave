@@ -452,20 +452,17 @@ interface OwnGroups { labels: Map<string, (InGroup | null)[]>; lines: (InGroup |
 
 /** Which species a diagram's lines are of, in the order they are drawn: a line is known by its place only while this is the same. */
 type SpeciesOrder = { label: string; drawn: boolean }[][];
-const speciesOrder = (d: EnergyData | undefined): SpeciesOrder => (d?.paths ?? []).map((p) => p.points.map((q) => ({ label: q.label, drawn: q.g !== null && isFinite(q.g) })));
+const speciesOrder = (d: EnergyData | undefined): SpeciesOrder => (d?.paths ?? []).map((p) => p.points.map((q) => ({ label: plainText(labelParts(q.label, q.rich)), drawn: q.g !== null && isFinite(q.g) })));
 
-/** The name each species had, by its name now, where the species are the same in the same order and some have only been given another name, one no species had; null where they aren't. */
+/** The words each species' name had, by its words now, where the species are the same in the same order and some have only been given another name; null where they aren't, or may have changed places. */
 function renamedSpecies(was: SpeciesOrder, now: SpeciesOrder): Map<string, string> | null {
   if (was.length !== now.length || was.some((p, i) => p.length !== now[i].length || p.some((q, k) => q.drawn !== now[i][k].drawn))) return null;
-  const had = new Set(was.flat().map((q) => q.label)), have = new Set(now.flat().map((q) => q.label)), out = new Map<string, string>();
-  const later = now.flat();
-  for (const [k, { label }] of was.flat().entries()) {
-    const to = later[k].label;
-    if (to === label) continue;
-    // (a name another species had, or has now: they may have changed places)
-    if (had.has(to) || have.has(label) || (out.get(to) ?? label) !== label) return null;
-    out.set(to, label);
-  }
+  const later = now.flat(), changed = was.flat().flatMap(({ label }, k) => (later[k].label === label ? [] : [{ from: label, to: later[k].label }]));
+  // (a name that another of those had: they may have changed places)
+  const from = new Set(changed.map((c) => c.from)), out = new Map<string, string>(), two = new Set<string>();
+  if (changed.some((c) => from.has(c.to))) return null;
+  for (const c of changed) { if ((out.get(c.to) ?? c.from) !== c.from) two.add(c.to); out.set(c.to, c.from); }
+  for (const to of two) out.delete(to);
   return out;
 }
 

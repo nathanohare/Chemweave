@@ -2,11 +2,12 @@
 //
 // Boxes and names in schemes and cycles, the groups of an energy diagram, animations of salts, complexes and highlights, and the
 // preview of templates with a circle.
-// no source needed: no chemistry values, the structures (ethane, benzene, a chain) are drawn for their shape alone
+// no source needed: no chemistry values, the structures (ethane, a chain, a ring) are drawn for their shape alone
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Contents } from '../src/model';
 import { Doc, type Arrow } from '../src/model';
+import { ringCircle } from '../src/chem/aromatic';
 import { buildCycle, blankCycle } from '../src/chem/cycles';
 import { plainMeasure, reactionSteps, schemeItems } from '../src/chem/reaction';
 import { applyArrange, planArrange } from '../src/chem/scheme-arrange';
@@ -26,7 +27,7 @@ const words = (c: { runs: { text: string }[] }) => c.runs.map((r) => r.text).joi
 const ethane = (doc: Doc, x: number, y = 0): number => { const a = doc.addAtom(x - 7.2, y).id; doc.addBond(a, doc.addAtom(x + 7.2, y).id); return a; };
 
 describe('a box round a structure with a name in it', () => {
-  it('keeps the name when a cycle is drawn with the structure in it, and when a species is added to a Smart Scheme cycle', () => {
+  it.each([false, true])('keeps the name when a cycle is drawn with the structure in it, and when a species is added to a Smart Scheme cycle (the box in its frame: %s)', (inFrame) => {
     const doc = new Doc(), m = plainMeasure(doc);
     let a = 0, box = 0, name = 0;
     doc.edit('make', () => {
@@ -52,6 +53,7 @@ describe('a box round a structure with a name in it', () => {
     other.edit('box', () => {
       round = other.addShape({ kind: 'rect', x1: at.x - 12, y1: at.y - 20, x2: at.x + 32, y2: at.y + 24 }).id;
       text = other.addCaption({ x: at.x - 5, y: at.y + 18, runs: [{ text: 'here' }], justify: 'left' }).id;
+      if (inFrame) { const s = other.shapes.get(id)!; other.updateShape(id, { frame: { ...s.frame!, shapes: [...s.frame!.shapes, round] } }); }
     });
     const gap = () => other.captions.get(text)!.x - other.shapes.get(round)!.x1, before = gap(), x = other.shapes.get(round)!.x1;
     other.edit('add', () => insertSlot(other, mo, id, 2, 'Int'));
@@ -81,9 +83,10 @@ describe('a box round a structure with a name in it', () => {
 describe('the groups of an energy diagram', () => {
   const data = (labels: string[]): EnergyData => ({ ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', axis: false, w: 1000, h: 180, paths: [{ name: '', color: '#000000', points: labels.map((label, k) => ({ label, g: -5 * k })) }] } as EnergyData);
   /** A, B and C, B's name and line in a group, then the names changed to these: how many texts and lines are in a group, and which texts. */
-  const named = (...labels: string[]) => {
-    const doc = new Doc(), m = plainMeasure(doc), id = doc.edit('Draw', () => putEnergy(doc, m, data(['A', 'B', 'C']), { x: 0, y: 0 }));
-    const text = [...doc.captions.values()].find((c) => words(c) === 'B')!, line = [...doc.shapes.values()].filter((s) => s.kind === 'line')[1];
+  const named = (...labels: string[]) => renamed(['A', 'B', 'C'], labels);
+  const renamed = (first: string[], labels: string[], word = 'B') => {
+    const doc = new Doc(), m = plainMeasure(doc), id = doc.edit('Draw', () => putEnergy(doc, m, data(first), { x: 0, y: 0 }));
+    const text = [...doc.captions.values()].find((c) => words(c) === word)!, line = [...doc.shapes.values()].filter((s) => s.kind === 'line')[1];
     doc.edit('Group', () => groupSelection(doc, { atoms: new Set(), bonds: new Set(), captions: new Set([text.id]), arrows: new Set(), shapes: new Set([line.id]) }));
     doc.edit('Rename', () => { const s = doc.shapes.get(id)!, e = structuredClone(s.energy!), mg = e.margins!; e.paths[0].points.forEach((p, k) => { p.label = labels[k]; }); putEnergy(doc, m, e, { x: s.x1 + mg.l, y: s.y1 + mg.t }, id); });
     return [[...doc.captions.values()].filter((c) => c.grp !== undefined).map(words), [...doc.shapes.values()].filter((s) => s.kind === 'line' && s.grp !== undefined).length];
@@ -91,6 +94,10 @@ describe('the groups of an energy diagram', () => {
   it('stay when a species in one is renamed, or another one is', () => {
     expect(named('A', 'B2', 'C')).toEqual([['B2'], 1]);
     expect(named('Start', 'B', 'C')).toEqual([['B'], 1]);
+    // (a name with a subscript, one of two alike, and one that another species has too)
+    expect(renamed(['A', 'TS_{1}', 'C'], ['A', 'TS_{2}', 'C'], 'TS1')).toEqual([['TS2'], 1]);
+    expect(renamed(['TS', 'I', 'TS'], ['TS1', 'I', 'TS'], 'I')).toEqual([['I'], 1]);
+    expect(named('C', 'B', 'C')).toEqual([['B'], 1]);
   });
   it('are not another species\' when two change places', () => {
     expect(named('B', 'A', 'C')).toEqual([[], 0]);
@@ -128,6 +135,45 @@ describe('an animation whose first atom is erased', () => {
     complex.erase(complex.target.id);
     expect(ring).toContain(complex.on());
   });
+  it('stays on what else was in the object of an ion beside it, and goes to no other object of its group', () => {
+    for (const [away, together] of [[20, false], [200, true]] as const) {
+      let other = 0;
+      const { on, erase, target } = deck((doc) => {
+        const ion = doc.addAtom(0, 0, 11, { charge: 1 }).id;
+        other = doc.addAtom(away, 0, 17, { charge: -1 }).id;
+        if (together) groupSelection(doc, { atoms: new Set([ion, other]), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
+        return { kind: 'atom', id: ion };
+      });
+      erase(target.id);
+      expect(on()).toBe(together ? target.id : other);
+    }
+  });
+  /** A chain with bonds 1 to 4 highlighted, an animation on the highlight, known by bond `k` or by its first atom (highlighted too). */
+  const chain = (k: number | 'atom', other = false) => {
+    let bonds: number[] = [], atoms: number[] = [];
+    const lit = deck((doc) => {
+      atoms = [0, 1, 2, 3, 4, 5].map((i) => doc.addAtom(i * 12.5, i % 2 ? 7.2 : 0).id);
+      bonds = atoms.slice(1).map((a, i) => doc.addBond(atoms[i], a).id);
+      bonds.slice(0, 4).forEach((b, i) => doc.updateBond(b, { highlight: '#ffe680', ...(other && i ? { hl: { width: 2 } } : {}) } as object));
+      if (k === 'atom') doc.updateAtom(atoms[0], { highlight: '#ffe680' });
+      return k === 'atom' ? { kind: 'highlight', id: atoms[0] } : { kind: 'highlight', id: bonds[k], bond: true };
+    });
+    return { ...lit, atoms, bonds, now: () => { const t = lit.d.slides[0].anims![0].target; return [t.bond ?? false, t.id]; } };
+  };
+  it('stays on the highlight when only a bond is erased, more than one is, or it was known by an atom, but goes to no other highlight', () => {
+    const bond = chain(1);
+    bond.d.host.edit('Delete', () => bond.d.host.removeBond(bond.bonds[1]));
+    expect(bond.now()).toEqual([true, bond.bonds[0]]);
+    const two = chain(0);
+    two.erase(two.atoms[0], two.atoms[1]);
+    expect(two.now()).toEqual([true, two.bonds[2]]);
+    const atom = chain('atom');
+    atom.erase(atom.atoms[0]);
+    expect(atom.now()).toEqual([true, atom.bonds[1]]);
+    const other = chain(0, true);
+    other.erase(other.atoms[0]);
+    expect(other.now()).toEqual([true, other.bonds[0]]);
+  });
   it('stays on the highlighted bonds that are left', () => {
     let bonds: number[] = [], atoms: number[] = [];
     const lit = deck((doc) => {
@@ -143,22 +189,29 @@ describe('an animation whose first atom is erased', () => {
   });
 });
 
-it('the preview of a template with a circle in its ring shows the circle, and no double bonds', () => {
+it('the preview of a template with a circle in its ring shows the circle as it is drawn, and no double bonds', () => {
   vi.stubGlobal('requestAnimationFrame', () => 0);
-  let lines = 0, curves = 0;
-  const context = new Proxy({ lineTo: () => { lines++; }, quadraticCurveTo: () => { curves++; }, measureText: (t: string) => ({ width: t.length * 6 }) } as Record<string, unknown>, { get: (o, k) => o[k as string] ?? (() => undefined), set: () => true });
+  let lines = 0;
+  const rounds: number[][] = [];
+  const context = new Proxy({ lineTo: () => { lines++; }, ellipse: (...at: number[]) => { rounds.push(at); }, measureText: (t: string) => ({ width: t.length * 6 }) } as Record<string, unknown>, { get: (o, k) => o[k as string] ?? (() => undefined), set: () => true });
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as unknown as CanvasRenderingContext2D);
   const scene = document.createElement('canvas'), overlay = document.createElement('canvas'), holder = document.createElement('div');
   holder.append(scene, overlay);
   document.body.append(holder);
   overlay.setPointerCapture = () => undefined;
-  const renderer = new Renderer(scene, overlay), editor = new Editor(new Doc(), renderer, holder), pos = renderer.toScreen({ x: 200, y: 200 });
+  const doc = new Doc(), renderer = new Renderer(scene, overlay), editor = new Editor(doc, renderer, holder), pos = renderer.toScreen({ x: 200, y: 200 });
   const circled = TEMPLATES.find((t) => t.circle?.length)!;
+  const mouse = (type: string, buttons: number) => overlay.dispatchEvent(new PointerEvent(type, { clientX: pos.x, clientY: pos.y, pointerType: 'mouse', bubbles: true, buttons }));
   editor.setTool(`tpl-${circled.id}`);
-  overlay.dispatchEvent(new PointerEvent('pointerdown', { clientX: pos.x, clientY: pos.y, pointerType: 'mouse', bubbles: true, buttons: 1 }));
+  mouse('pointerdown', 1);
   const inner = editor as unknown as { drag: object | null; drawPreview(ctx: unknown, d: object): void };
-  lines = curves = 0;
+  lines = rounds.length = 0;
   inner.drawPreview(context, inner.drag!);
   editor.paused = true;
-  expect([lines, curves]).toEqual([circled.bonds.length, circled.circle![0].length]);
+  expect([lines, rounds.length]).toEqual([circled.bonds.length, 1]);
+  const [x, y, radius] = rounds[0];
+  mouse('pointerup', 0);
+  const placed = ringCircle(doc, [...doc.atoms.keys()].slice(0, circled.circle![0].length));
+  expect(radius).toBeCloseTo(placed.radius, 3);
+  expect([x, y]).toEqual([expect.closeTo(placed.center.x, 3), expect.closeTo(placed.center.y, 3)]);
 });

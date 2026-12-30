@@ -74,14 +74,30 @@ const hiddenArrow = (r: Arrow, hide = !!r.hidden): OleMark | undefined => (hide 
 
 const emptySel = (): Selection => ({ atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
 
+/** How far a structure's box reaches past its atoms, and how near two boxes are to be one object. */
+const reachOf = (doc: Doc) => ({ pad: doc.style.labelSize * 0.6, gap: 0.75 * doc.style.bondLength });
+
+/** The lowest atom of the structures so near the atoms in box `b` that they are one object with them (splitSlide), if any. */
+export function structureBeside(doc: Doc, b: Rect): number | undefined {
+  const { pad, gap } = reachOf(doc), far = 2 * pad + gap;
+  let low: number | undefined;
+  for (const frag of doc.fragments()) {
+    const pts = [...frag].map((id) => doc.atoms.get(id)!), o = boxOf(pts);
+    if (o.x1 - far > b.x2 || o.x2 + far < b.x1 || o.y1 - far > b.y2 || o.y2 + far < b.y1) continue;
+    // (a piece or a ChemDraw object is an object of its own)
+    if (pts.some((a) => a.piece !== undefined || isObject(a.ole))) continue;
+    for (const a of pts) if (low === undefined || a.id < low) low = a.id;
+  }
+  return low;
+}
+
 /**
  * Sort a slide's drawing: structures, arrows, brackets and anything close to them group into
  * schemes (each saved as one picture); titles, text boxes, pictures and lone shapes stay
  * separate so PowerPoint can edit them.
  */
 export function splitSlide(doc: Doc, measure: Measure = arialMeasure): SlideParts {
-  const L = doc.style.bondLength;
-  const gap = 0.75 * L;
+  const { gap, pad } = reachOf(doc);
   type Item = { box: Rect; chem: boolean; add: (s: Selection) => void; text?: Caption; shape?: Shape; piece?: number; ole?: OleMark };
   // (what a hidden figure holds is hidden with it, though it has no Hide of its own; the reader gives it back to the figure:
   // pptx-read's figureParts)
@@ -94,7 +110,6 @@ export function splitSlide(doc: Doc, measure: Measure = arialMeasure): SlidePart
   for (const frag of doc.fragments()) {
     const pts = [...frag].map((id) => doc.atoms.get(id)!);
     const b = boxOf(pts);
-    const pad = doc.style.labelSize * 0.6;
     const piece = pts.find((a) => a.piece !== undefined)?.piece;
     // a structure drawn onto one from a ChemDraw object (a bond added to it) is part of that object
     const ole = pts.find((a) => isObject(a.ole))?.ole ?? pts.find((a) => a.ole)?.ole ?? (held.atoms.has(pts[0].id) ? { id: -pts[0].id, prog: '', plain: true, hidden: true } : undefined);
