@@ -553,8 +553,9 @@ const NUMBER = '[−-]?\\d+(?:\\.\\d+)?';
 const PEAK_NUMBER = notAfter(new RegExp(`(${NUMBER})(?:\\s*[‒–—−-]\\s*(${NUMBER}))?(?!(?![sdtqm]\\s{0,3}(?:[,;]|$)|ppm(?![A-Za-z])|C(?:q|H[23]?)?(?![\\w{=≡-]))\\w|\\.\\d)\\s*`, 'g'), /[\w.]/);
 
 /** The headings of a text, [1] the nucleus or "carbon": "13C{1H} NMR", "13C-APT NMR", "Carbon NMR". */
-const HEADING = /\b(\d{1,3}\s?[A-Z][a-z]?|[Cc]arbon|[Pp]roton)(?:\s?\{[^{}]{0,40}\})?[\s\-‐-―−]{0,3}(?:APT[\s-]{0,3})?NMR/g;
+const HEADING = /\b(\d{1,3}\s?[A-Z][a-z]?|[Cc]arbon|[Pp]roton)(?:[\s\-‐-―−]{0,2}\{[^{}]{0,40}\})?[\s\-‐-―−]{0,3}(?:APT[\s-]{0,3})?NMR/g;
 const plainNucleus = (nucleus: string): string => nucleus.replace(/\s/, '').toLowerCase();
+const isProton = (nucleus: string): boolean => /^\s{0,3}(?:1\s?H(?![a-z])|proton)/i.test(nucleus);
 const isCarbon = (nucleus: string): boolean => /^\s{0,3}(?:13\s?C(?![a-z])|carbon)/i.test(nucleus);
 
 /** Every peak in a report, with the bracketed details after it (which may hold brackets of their own). */
@@ -588,7 +589,7 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
   const first = headings[0]?.index < 400 ? headings[0] : undefined;
   // (a list with no heading of its own is of the nucleus the report is kept under)
   const carbon = carbonHeading || (!headings.length && isCarbon(plainDigits(nucleus)));
-  let next = 0, ofCarbon = isCarbon(first ? first[1] : plainDigits(nucleus));
+  let next = 0, ofCarbon = isCarbon(first ? first[1] : plainDigits(nucleus)), ofProton = !!first && isProton(first[1]);
   // (a list with a δ, or that stands right after its heading, has started: each nucleus's own, never by the δ of another's)
   const begun = (part: string): boolean => /[δ𝛿]/u.test(part) || listAfterHeading(part);
   const begunFor = new Map<string, boolean[]>();
@@ -608,7 +609,7 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
     if (counted < base) { counted = base; depth = 0; }
     for (; counted < m.index; counted++) { if (data[counted] === '(') depth++; else if (data[counted] === ')' && depth) depth--; }
     if (depth > 0) continue;
-    for (; next < later.length && later[next].index < m.index; next++) { ofCarbon = isCarbon(later[next][1]); started = nextBegun(later[next][1]); before = out.length; }
+    for (; next < later.length && later[next].index < m.index; next++) { ofCarbon = isCarbon(later[next][1]); ofProton = isProton(later[next][1]); started = nextBegun(later[next][1]); before = out.length; }
     // (a C glued to a number is a carbon's label only on a shift, "25.0C", "171C": not "2C", "13C" or "at 25.0C")
     const glued = /\s$/.test(m[0]) ? '' : data[mEnd];
     if (glued === 'C' && (!ofCarbon || !gluedCarbon(data, m.index, mEnd, m[1]))) continue;
@@ -653,11 +654,13 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
       else { details = data.slice(mEnd + 1).trim(); pos = data.length; base = pos; }
     }
     lastEnd = Math.max(numberEnd, pos === mEnd ? 0 : pos);
-    if (!overlong && carbon && Math.abs(num(m[1])) > MAX_CARBON) { if (standsAsShift(data, m.index, m.index + m[1].length)) range.push(m[1]); }
+    const a = num(m[1]), b = m[2] ? num(m[2]) : a;
+    // (the limits of Check NMR Data, for both ends of a range)
+    if (!overlong && (carbon || ofCarbon ? Math.min(a, b) < -50 || Math.max(a, b) > MAX_CARBON : ofProton && Math.max(a, b) > 20 && standsAsShift(data, m.index, m.index + m[1].length))) { if (standsAsShift(data, m.index, m.index + m[1].length)) range.push(m[2] ? `${m[1]}–${m[2]}` : m[1]); }
     else if (!overlong) { readAt.push([m.index, mEnd]); out.push({ shift: num(m[1]), end: m[2] ? num(m[2]) : null, details }); }
   }
   const shifts = out.flatMap((p) => (p.end === null ? [p.shift] : [p.shift, p.end]));
-  return { peaks: out, note: longNumberNote(long, shifts, leftOut, { range, groups: unreadGroups(data, readAt), squares: carbon ? squaresOf(out, text) : [] }) };
+  return { peaks: out, note: longNumberNote(long, shifts, leftOut, { range, groups: unreadGroups(data, readAt, text), squares: carbon ? squaresOf(out, text) : [], carbon: headings.length ? headings.every((h) => isCarbon(h[1])) : carbon }) };
 }
 
 // A coupling constant: "J = 8.3 Hz", "J = 8.3, 2.0 Hz", "2J = 14.0 Hz", "JH–F = 47.6 Hz",

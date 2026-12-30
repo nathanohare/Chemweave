@@ -132,6 +132,10 @@ describe('labels that must not be read as something else', () => {
   // 18 electrons, the most a carbonyl complex of these metals has: M. L. H. Green, J. Organomet. Chem. 1995, 500, 127
   it.each(['CpMo(CO)3(CHPh)OMe', 'Mn(CO)5(CHPh)OMe', 'CpFe(CO)2(CHMe)Br', 'CpFe(CO)2(CHPh)Ph'])('%s is an alkyl, not a 20-electron alkylidene', (label) => { expect(saved(label)).not.toMatch(/=\[(?:Mo|Mn|Fe)|\[(?:Mo|Mn|Fe)\]\(?=/); });
   it.each(['CpMn(CO)2(CHPh)', 'W(CO)5(CHPh)', 'RuCl2(PCy3)2(CHPh)', 'Cp2Ta(CHPh)Me'])('%s is an alkylidene', (label) => { expect(saved(label)).toMatch(/=\[(?:Mn|W|Ru|Ta)|\[(?:Mn|W|Ru|Ta)\](?:\([^=]*\))*\(?=/); });
+  // no source needed: a cation of 18 electrons, its counterion outside the brackets
+  it.each([['[CpFe(CO)2(CHPh)]BF4', 'Fe'], ['[CpRu(PPh3)2(CHPh)]PF6', 'Ru'], ['[Cp*Fe(dppe)(CHMe)]PF6', 'Fe'], ['[CpFe(CO)2(CHMe)][BF4]', 'Fe']])('%s is an alkylidene cation and its anion', (label, metal) => {
+    expect(saved(label)).toContain(`[${metal}+]`); expect(saved(label)).toMatch(/=\[(?:Fe|Ru)\+\]|\[(?:Fe|Ru)\+\]\(?=/); expect(warned(label)).toBe('');
+  });
   // no source needed: one phosphine and one chloride on gold
   it.each(['P(tBu)2Me', 'P(Ph)2Me', 'P(Cy)2Ph', 'P(Ph)Me2'])('ClAu%s has one phosphine', (ligand) => { expect(count(`ClAu${ligand}`)).toBe(`Au(1) 14 1xCl:X 1x${ligand}:L`); });
   // no source needed: azide is N=N=N with a − at its end, and the salt is neutral

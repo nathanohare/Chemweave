@@ -139,5 +139,5 @@ describe('an adduct with its charge written as signs', () => {
   // no source needed: which charge the text writes
   it.each([['[M+2H]++', 2], ['[M+2H]⁺⁺', 2], ['[M-2H]--', -2], ['[M+2H]²+', 2], ['[M+H]+', 1], ['[M-H]-', -1]])('%s', (text, z) => { expect(parseAdduct(text).z).toBe(z); expect(siAdduct(text).charge).toBe(z); });
   // no source needed: what the sentence says
-  it('is read from an HRMS sentence', () => { expect(parseHrms('HRMS (ESI) m/z: [M+2H]++ Calcd for C10H16N2 83.0730; Found 83.0732')[0].adduct).toBe('[M+2H]2+'); });
+  it('is read from an HRMS sentence, as it is printed', () => { expect(parseHrms('HRMS (ESI) m/z: [M+2H]++ Calcd for C10H16N2 83.0730; Found 83.0732')[0].adduct).toBe('[M+2H]++'); });
 });
