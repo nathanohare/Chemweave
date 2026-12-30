@@ -825,7 +825,7 @@ class DocxReader {
     let damaged = false;
     try { pkg.rels(this.main); } catch {
       damaged = true;
-      const dir = this.main.replace(/[^/]*$/, '');
+      const dir = this.main.slice(0, this.main.lastIndexOf('/') + 1);
       pkg.relsAre(this.main, USUAL_PARTS.map(([type, name]) => [type, dir + name]));
       this.warn('damagedLinks');
     }
