@@ -6,6 +6,7 @@ import { CellError, Value, isError } from './values';
 import { roundTo } from './evaluate';
 import { unitOfFormat } from './units';
 import { readDateTime, serialParts } from './dates';
+import { midCharacter } from '../text/graphemes';
 import { widePieces } from '../text/layout';
 
 export interface Shown {
@@ -144,9 +145,12 @@ function lettersFit(word: string, width: number, widthOf: (t: string) => number)
   if (fits >= word.length) return word.length;
   while (over - fits > 1) { const k = (fits + over) >> 1; if (widthOf(word.slice(0, k)) <= width) fits = k; else over = k; }
   fits = Math.max(1, fits);
-  // (never between the two halves of one character)
-  if (/[\uD800-\uDBFF]/.test(word[fits - 1])) fits += fits > 1 ? -1 : 1;
-  return fits;
+  // (never inside one character: between its two halves, before its accent or in a Hangul syllable, as in layoutText)
+  const inside = (k: number) => /[\uD800-\uDBFF]/.test(word[k - 1]) || midCharacter(word, k);
+  let k = fits;
+  while (k > 0 && inside(k)) k--; // bounded: down to the word's start
+  if (!k) for (k = fits; k < word.length && inside(k);) k++; // bounded: up to its end
+  return k;
 }
 
 /** Text broken between its words (Chinese and Japanese between their characters), and at its own line breaks, into lines that fit a width; `inWords`: inside a word longer than a line too, as Excel breaks text. */

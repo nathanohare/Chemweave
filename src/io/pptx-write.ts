@@ -19,7 +19,7 @@ import { bakedPart, isAdjustGd, tidyFx } from '../render/picture-fx';
 import { blipEffectsXml, pictureGeomXml } from './picture-xml';
 import { turnAbout, turnedCorners, type Rect, type Vec } from '../geom';
 import { layoutText, ASCENT, FONT_STACK, PPT_ASCENT, PPT_SINGLE, type Measure } from '../text/layout';
-import { fitParas, lineGroups, listInfo, autoNumLabel, splitParagraphs } from '../text/paragraphs';
+import { fitParas, lineGroups, listInfo, autoNumLabel, paragraphMarks, splitParagraphs } from '../text/paragraphs';
 import { formulaParts, formulaPartsOf, plainText } from '../richtext';
 import { officeTarget, slideOfLink } from '../links';
 import { arrowPoints, arrowBox, shapeBox, paintedBox, boxOf, shapeOrder, elbowRoute, isElbow, padRect, unionRect, turnsIn, type TurnOf } from '../objects';
@@ -804,8 +804,7 @@ export function paraLines(doc: Doc, id: number): ReturnType<LinesOf> {
 export function paragraphsXml(c: Caption, explicit: ExplicitLook | null, defaultSize: number, measure: Measure, hlink?: LinkXml, clr: ColourXml = srgbXml): string {
   const paras = splitParagraphs(c.runs);
   // a blank line's size: that of the '\n' that starts it (the first line's: of the text's first character), as it is laid out
-  const starts: (number | undefined)[] = [c.runs[0]?.size];
-  for (const r of c.runs) for (const ch of r.text) if (ch === '\n') starts.push(r.size);
+  const starts = [c.runs[0]?.size, ...paragraphMarks(c.runs).map((r) => r?.size)];
   const blankSize = (j: number) => (paras[j].some((r) => r.text) ? undefined : starts[j]);
   const styles = fitParas(c.paras, paras.length);
   const lists = listInfo(styles);
