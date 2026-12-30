@@ -4646,16 +4646,16 @@ export class DocumentMode {
         const obj = this.formAt(f, ed, p, o);
         if (obj !== undefined) { void this.indexes.fill(obj); return; }
       }
-      // (a text box is in the text, or in the cell under the point)
-      const box = over !== null && (!c || f.t.objects[over]?.kind === 'textbox') ? f.t.objects[over] : undefined;
-      const mark = box?.kind === 'textbox' ? (runs ?? f.t.runs).find((r) => r.obj === over) : undefined, hidden = !!this.coveredBy(e.clientX, e.clientY);
+      // (a text box is in the text, or in the cell under the point; a footnote's or endnote's text is one too)
+      const box = over !== null && (!c || f.t.objects[over]?.kind === 'textbox') ? f.t.objects[over] : undefined, boxed = box?.kind === 'textbox' || box?.kind === 'note';
+      const mark = boxed ? (runs ?? f.t.runs).find((r) => r.obj === over) : undefined, hidden = !!this.coveredBy(e.clientX, e.clientY);
       // (not in one that is deleted, or in a table that is)
       const deleted = !!c && f.t.runs.some((r) => r.obj === c.id && parseRev(r.rev)?.kind === 'del');
-      if (box?.kind === 'textbox' && !deleted && !(mark && (parseRev(mark.rev)?.kind === 'del' || f.gone?.(mark))) && box.runs.some((r) => r.obj !== undefined && f.t.objects[r.obj]?.kind === 'form') && this.startBox(over!) && f.box) {
+      if (boxed && !deleted && !(mark && (parseRev(mark.rev)?.kind === 'del' || f.gone?.(mark))) && box.runs.some((r) => r.obj !== undefined && f.t.objects[r.obj]?.kind === 'form') && this.startBox(over!) && f.box) {
         const ed = f.box.ed, obj = this.formAt(f, ed, p, offsetAt(ed.layout(), p.x, p.y));
         if (obj !== undefined) { void this.indexes.fill(obj); return; }
         // (elsewhere in a shape, a click picks it)
-        if (box.geo) this.stopBox();
+        if (box.kind === 'textbox' && box.geo) this.stopBox();
       }
       if (f.box?.cell && !c) this.stopBox();
       else if (f.box && !c && !hidden && over !== f.box.id && this.formAt(f, f.ed, p, offsetAt(f.layout().text, p.x, p.y)) !== undefined) this.stopBox();
