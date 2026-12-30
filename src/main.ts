@@ -85,7 +85,7 @@ import { hasChangesAnywhere, reviewAuthor, setReviewAuthor, type ReviewView } fr
 import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
 import { BoxOwners } from './ui/box-owners';
 import { paintCanRun, clearCanRun, cantRun, fullCheckButton, menuAsksLazily } from './ui/can-run';
-import { whyNot, WHY, LOCKED_WHY, LOCKED_FIG_WHY, SCHEME_BRACKETS_WHY, NOTHING_TO_COPY, NO_STRUCTURE_TO_COPY, SELECT_STRUCTURE_TO_COPY, pastedReactionNote, NEEDS, type Picked } from './editor/can-run';
+import { whyNot, WHY, LOCKED_WHY, LOCKED_FIG_WHY, SCHEME_BRACKETS_WHY, TURN_BRACKETS_WHY, NOTHING_TO_COPY, NO_STRUCTURE_TO_COPY, SELECT_STRUCTURE_TO_COPY, pastedReactionNote, NEEDS, type Picked } from './editor/can-run';
 import { scaleFactor } from './editor/scale-factor';
 import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, DROP_SLIDE_LEFT, DROP_TAB_LEFT, dropFailureMessage, dropFailureReason, dropOpensByPath, fieldPasteNeedsText, fileDropAction, filesTaken, fileViewOpen, floatingWindowInUse, holdPageKeys, keyNotForPage, mayBePicture, modalWindowOpen, PASTE_IN_WINDOW, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, stopRefusedPaste, topModalWindow, type DropPlace, watchFloatingWindows, whileNoModalWindow } from './ui/window-drop';
 import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native-drop';
@@ -504,7 +504,7 @@ import { measuredReports } from './library/saved-reports';
 import { type LeftOut } from './library/left-out';
 import { differentIsomers, leftOutStereo } from './chem/left-out-stereo';
 import { newId, noteMentions, sameIsomer, unreadNote, type LibCompound, type LibSpectrum } from './library/library';
-import { leftOfSearch, leftOutNotes, noneToSearch, TOO_LONG_LEFT, TOO_LONG_SEARCH } from './library/left-out';
+import { leftOfSearch, stoppedBy, leftOutNotes, noneToSearch, TOO_LONG_LEFT, TOO_LONG_SEARCH } from './library/left-out';
 import { fetchPubmed, parseZoteroLink } from './library/online';
 import { atomBudget, type AtomBudget, libraryForms, libraryPart, repeatsDrawnOut, saltMolfile, slideDrawings, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, isomerMolfile, SEARCHED_EXTENSIONS, type Found, type LibraryForms, type Spot, type FileReaders } from './library/structures';
 import { shownFigure } from './document/shown-figure';
@@ -1289,6 +1289,7 @@ const pagePens: InkPens = {
     const item = (await navigator.clipboard.read()).find((it) => it.types.includes('text/html'));
     return item ? (await item.getType('text/html')).text() : '';
   },
+  reads: () => nativeClipboard,
 };
 /** Whether an AI model is linked (its settings are read after the Draw tab is first shown). */
 let aiLinked = (): boolean => false;
@@ -5924,9 +5925,10 @@ async function smartClean(): Promise<void> {
   const s = editor.sel;
   const arrows = [...s.arrows].map((id) => doc.arrows.get(id)).filter((r): r is Arrow => !!r);
   if (arrows.length && !s.atoms.size && !s.captions.size && !s.shapes.size && arrows.every((r) => isCurved(r) && !r.step)) { COMMANDS['clean-up-arrow'](); return; }
-  // (a scheme, or a structure with an arrow beside it, is structures: Lock Structures leaves them as they are, and says so)
-  if (editor.structuresLocked && !s.atoms.size) { flash(LOCKED_WHY, 6000); return; }
-  if (!editor.schemeInContext()) { await cleanUpStructures(); return; }
+  // (a scheme, or a structure with an arrow beside it, is structures: Lock Structures leaves them as they are, and says so; those drawn since are tidied)
+  const hold = editor.structuresLocked ? editor.smartCleanHeld() : null;
+  if (hold === 'all') { flash(LOCKED_WHY, 6000); return; }
+  if (hold === 'scheme' || !editor.schemeInContext()) { await cleanUpStructures(); return; }
   const here = sameDrawing('The clean-up', 'done'), picked = sameSelection();
   const seeds = await engineLayouts();
   if (here.left() || picked.changed()) return;
@@ -10070,7 +10072,7 @@ type EngineSaid = LeftOut;
 
 async function weighMolfiles(mbs: string[], said?: EngineSaid): Promise<(FragmentResult | null)[]> {
   if (!mbs.length) return [];
-  const stopped = (why: string, n: number) => { if (said && isEngineMessage(why)) { said.stopped ||= why; said.missed = (said.missed ?? 0) + n; } };
+  const stopped = (why: string, n: number) => { if (said && isEngineMessage(why)) { said.stopped = stoppedBy(said.stopped, why); said.missed = (said.missed ?? 0) + n; } };
   const res = await chem.analyze(mbs.map((molblock) => ({ molblock, map: [] }))).catch((e: unknown) => { stopped(e instanceof Error ? e.message : String(e), mbs.length); return null; });
   for (const x of res?.results ?? []) if (x?.engineFailed) stopped(x.error ?? '', 1); else if (said && x?.tooDeep && !x.error && !x.smiles) said.long = (said.long ?? 0) + 1;
   return mbs.map((_, i) => { const r = res?.results[i]; return r && !r.error && r.smiles ? withoutMasses(r) : null; });
@@ -10118,7 +10120,7 @@ async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[
   const polymers = await Promise.all(forms.map((f, i) => polymerFrom(f, w[i] ? own : undefined)));
   if (said) {
     const none = parts.filter((_, i) => !w[i] || (forms[i] && !polymers[i])).length, missed = own.missed ?? 0, long = own.long ?? 0;
-    said.stopped ||= own.stopped;
+    said.stopped = stoppedBy(said.stopped, own.stopped);
     if (missed) said.missed = (said.missed ?? 0) + missed;
     if (long) said.long = (said.long ?? 0) + long;
     if (none > missed + long) said.unread = (said.unread ?? 0) + none - missed - long;
@@ -10388,7 +10390,7 @@ const compoundHost = {
   insert: (c) => insertCompound(c),
   insertsInto: () => compoundInsertsInto(),
   picture: (c) => compoundPicture(c),
-  contains: async (q, smiles) => (await chem.substructure(q, smiles)).results,
+  contains: async (q, smiles) => { const got = await chem.substructure(q, smiles); if (got.error) throw new Error(got.error); return got.results; },
   openFile: async (path, c) => {
     if (!isTauri()) { flash('Files can be opened from here in the desktop app (File ▸ Open finds it in a browser).'); return; }
     await openRecent(path);
@@ -10587,7 +10589,7 @@ const knowledgeBaseHost = {
       const smiles = got.map((g) => g.smiles).join('.');
       // a group: its attachment point joined to the structure it sits on (a benzene ring)
       const joined = joinAttachment(smiles, on);
-      const failed = (e: unknown) => { if (e instanceof Error && isEngineMessage(e.message)) said.stopped ||= e.message; return null; };
+      const failed = (e: unknown) => { if (e instanceof Error && isEngineMessage(e.message)) said.stopped = stoppedBy(said.stopped, e.message); return null; };
       const mb = joined ? await chem.smilesToMol(joined).catch(failed) : null;
       const canon = mb ? await chem.molToSmiles(mb).catch(failed) : null;
       return canon ? { smiles: canon, ...(left ? { left } : {}) } : said.stopped || 'The group couldn\'t be read (check its valences).';
@@ -15189,7 +15191,9 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
     if (!target) return false;
     // (a file open in another tab: that one keeps its contents, and is asked about after this save. A read-only project saved as a copy over its own file too: the tab doesn't become the copy, so its file is gone)
     if (target.ref.kind === 'handle') {
-      ({ replaced, end } = await ws.takeHandle(target.ref.handle, p.readOnly ? undefined : tab));
+      const taken = await ws.takeHandle(target.ref.handle, p.readOnly ? undefined : tab).catch(async (e) => { await showError(`Could not save ${target.name}: ${e instanceof Error ? e.message : String(e)}`); return null; });
+      if (!taken) return false;
+      ({ replaced, end } = taken);
       chosen = await readWebStamp(target.ref.handle);
       // (its own file, emptied by now: the project is unsaved if this save fails)
       if (st.ref.kind === 'handle' && await sameFile(st.ref.handle, target.ref.handle)) {
@@ -16570,12 +16574,13 @@ function lockedCommand(name: string): boolean {
   if (!doc.atoms.size) return false;
   // (a cycle drawn as text alone has no structure to hold; with no Smart Scheme selected the command says what it needs itself)
   if (name === 'clean-up-cycle') { const id = editor.selectedSmart(); return id !== null && editor.smartHoldsStructures(id); }
-  // (a reaction of text alone has none either; Clean Up and Orient turns every structure on the page, so it is always held)
+  // (a reaction of text alone has none either)
   if (name === 'clean-up-reaction') return editor.reactionHoldsStructures();
   if (name === 'arrange-scheme') return editor.arrangeHoldsStructures();
-  if (name === 'clean-up-reaction-orient') return true;
+  // (Clean Up and Orient turns the structures of the whole page, those drawn since the lock)
+  if (name === 'clean-up-reaction-orient') return !editor.wholeDrawingFragments().length && (editor.reactionHoldsStructures() || !editor.schemeInContext());
   if (editor.sel.atoms.size) return false;
-  if (name === 'smart-clean') return !editor.hasSelection();
+  if (name === 'smart-clean') return !editor.hasSelection() && editor.smartCleanHeld() === 'all';
   // (with one structure drawn, these take it without its being selected: held, unless it was drawn since the lock)
   if (name === 'draw-resonance' || name === 'practice-resonance') return !editor.sel.bonds.size && !editor.wholeDrawingFragments().length;
   // (with nothing selected, those drawn since the lock are cleaned up, or gone through)
@@ -17398,7 +17403,7 @@ const COMMANDS: Record<string, () => unknown> = {
     if (m === 'failed' || m === 'left') return;
     if (m === null) flash(WHY.orient, 6000);
     else if (!m.length) flash('Nothing to rotate: the structures already match the first one, or share too little with it.');
-    else editor.reorient(m);
+    else { editor.reorient(m); if (editor.turnHeld) flash(TURN_BRACKETS_WHY, 6000); }
   },
   'clean-up-reaction-orient': async () => {
     const m = await orientLikeFirst(true);
@@ -17407,8 +17412,10 @@ const COMMANDS: Record<string, () => unknown> = {
     const turned = moves.length > 0;
     // turned and tidied in one undo step (review F321)
     const tidied = editor.cleanUpAndOrient(moves);
-    if (!tidied && editor.schemeHeld) flash(SCHEME_BRACKETS_WHY, 6000);
+    if (editor.turnHeld) flash(TURN_BRACKETS_WHY, 6000);
+    else if (!tidied && editor.schemeHeld) flash(SCHEME_BRACKETS_WHY, 6000);
     else if (!tidied && !turned && m !== 'failed' && editor.reactionHeld) flash(LOCKED_FIG_WHY, 6000);
+    else if (!tidied && !turned && m !== 'failed' && editor.structuresLocked && editor.reactionHoldsStructures()) flash(LOCKED_WHY, 6000);
     else if (!tidied && !turned && m !== 'failed') flash('Nothing to clean up: draw starting materials, an arrow and products, or the scheme is already tidy.', 6000);
     else if (tidied === 'fitted') flash('Each arrow fitted to its own text. Clean Up Reaction again to make them all the same length.', 4000);
   },
@@ -21828,7 +21835,8 @@ async function setRepeatGroup(): Promise<void> {
   doc.edit('Repeat Brackets', () => { on = labelBrackets(doc, br.map((s) => s.id), text); });
   editor.changed();
   if (!text) return;
-  const groups = everyRepeatGroup(doc).filter((x, i, all) => on.includes(x.label.id) && all.findIndex((y) => y.label === x.label) === i);
+  // (no hydrogen that is bonded to nothing, and no hydrogen bond, is part of what is repeated)
+  const groups = withoutStrays(doc, everyRepeatGroup(doc)).filter((x, i, all) => on.includes(x.label.id) && all.findIndex((y) => y.label === x.label) === i);
   if (groups.length < on.length) flash('Couldn\'t find the bracket facing this one. Draw both brackets, facing each other, around the repeat unit.');
   else if (groups.some((g) => !g.inner.length)) flash('There are no atoms between these brackets.');
   else if (groups.length > 1) flash(`Labeled ${groups.length} repeat units.`);

@@ -10,13 +10,13 @@ import { PICTURE_STANDIN_FLAT_NOTE } from './picture-note';
 import { pictureScale, placeholderPicture } from './picture-placeholder';
 import type { PictureWant } from './docx-write';
 import * as rt from '../richtext';
-import { acceptUnkept, decide, markedWith, hasChanges, movedBetween, paraHeads, parasAfterCuts, parseRev, revText } from '../document/revisions';
+import { acceptUnkept, markedWith, hasChanges, movedBetween, paraHeads, parasAfterCuts, parseRev, decideAt, revText } from '../document/revisions';
 import type { AuthorityMark, BorderLine, BorderSide, CellBorders, IndexMark, Justify, ParaBorders, ParaStyle, TabStop, TableCell, TableData, TextRun } from '../model';
 import type { BreakKind, PageNumFormat, PageSetup, SectionBreak } from '../document/document';
 import { asLinked, atFirstColumn, hasFirst, hasTitlePg, linkedHf, linkedInFile, ownFirstPage, samePaper, sectionsOf, withKeptFirst, type Section } from '../document/sections';
 import { COMPOUND, FORM_ITEMS_NOTE, formItems, emptyContents, fieldTexts, ownParagraph, savedFieldTexts, pruneObjects, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
 import { isInkObject } from '../document/ink-objects';
-import { fitParas, laidParas, lineGroups, paraCount, splitParagraphs } from '../text/paragraphs';
+import { fitParas, laidParas, lineGroups, paraCount, paragraphMarks, splitParagraphs } from '../text/paragraphs';
 import { CaptionRefs, DocBuilder, wordsLevel, LONG_MARK_NOTE, MAX_NOTE_MARK, SIGN_FONT, cutRunsEnd, fromCp1252, headingId, shortMark, styleIdOf, symbolSign, toCp1252 } from './doc-build';
 import type { Contents } from '../model';
 import type { DocStyle } from '../style';
@@ -3254,9 +3254,7 @@ function markedTables(t: DocText): ReadonlySet<number> {
 
 /** The tracked change of each paragraph's end in a text. */
 function endRevs(runs: TextRun[]): (string | undefined)[] {
-  const out: (string | undefined)[] = [];
-  for (const r of runs) for (const ch of r.text) if (ch === '\n') out.push(r.rev);
-  return out;
+  return paragraphMarks(runs).slice(0, -1).map((r) => r?.rev);
 }
 
 /** The paragraph marks of a text that RTF has no \par for: beside a table, whose rows end it, and before a section's start (\sect). */
@@ -3287,7 +3285,7 @@ function keepSections(t: DocText): DocText {
     if (rev?.kind === 'del' && !rev.over) at.push({ n, move: rev.move });
   }
   // (nor one that was moved: it is where it went)
-  return at.filter((x) => !x.move || !moved.has(x.move)).reduce((d, x) => decide(d, false, x.n, x.n + 1), t);
+  return decideAt(t, false, at.filter((x) => !x.move || !moved.has(x.move)).map((x) => [x.n, x.n + 1] as const));
 }
 
 /** The document as RTF. */

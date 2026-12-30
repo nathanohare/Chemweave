@@ -826,7 +826,7 @@ class DocxReader {
         this.warn(restricted ? 'damagedSettings' : e instanceof PartTooDeep ? 'deepPart' : 'damagedPart');
       }
     }
-    if (!pkg.typesSound()) this.warn('damagedTypes');
+    if (!pkg.typesSound()) this.warn(pkg.typesDeep ? 'deepKept' : 'damagedTypes');
     this.readTheme();
     this.readStyles();
     this.readNumbering();
@@ -3367,7 +3367,7 @@ class DocxReader {
       if (chiralShown(d)) this.warn('mirrored');
     }
     const { formula: _f, sub, sup, ...style } = this.runStyle(r);
-    // a citation keeps its superscript; caption numbers and references take the text's position
+    // a citation, and a field kept as Word had it, keeps its sub- or superscript; caption numbers and references take the text's position
     this.piece(ctx).runs.push({ ...style, ...(keepPos ? rt.cleanStyle({ sub, sup }) : {}), ...(this.rev ? { rev: this.rev } : {}), ...this.cmtMark(ctx), ...(this.link ? { link: this.link } : {}), ...this.ccMark(ctx), obj: id, text: OBJECT_CHAR });
     return id;
   }
@@ -4061,14 +4061,14 @@ class DocxReader {
       if (over?.note && ctx.cell) this.warnings.add(over.note);
       if (ctx.cell && over?.parts) pushAll(this.piece(ctx).runs, over.parts.map((p) => ({ ...this.runStyle({ ...look, pos: p.at === 'up' ? 'sup' as const : 'sub' as const }), text: p.text })));
       else if (ctx.cell) this.piece(ctx).runs.push({ ...this.runStyle(look), text });
-      else this.emitObject(ctx, { kind: 'field', code: 'word', instr: over ? withLooks(f.instr, f.looks ?? []) : f.instr, text }, look);
+      else this.emitObject(ctx, { kind: 'field', code: 'word', instr: over ? withLooks(f.instr, f.looks ?? []) : f.instr, text }, look, true);
       return;
     }
     // any other field (a note's number, a heading's text, a calculation): kept as Word had it,
     // showing its last result, when that result is plain text; else its text is kept
     if (!ctx.cell && !f.inner && this.plainResult(f, simple)) {
       const note = /^NOTEREF\s+"?([^\s"]+)/i.exec(ins)?.[1];
-      const id = this.emitObject(ctx, { kind: 'field', code: 'word', instr: f.instr, text: '', ...(note ? { target: note } : {}) }, f.shown ?? f.props);
+      const id = this.emitObject(ctx, { kind: 'field', code: 'word', instr: f.instr, text: '', ...(note ? { target: note } : {}) }, f.shown ?? f.props, true);
       if (id !== null) { f.kept = id; f.swallow = true; return; }
     }
     this.warn('fields');

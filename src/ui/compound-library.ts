@@ -16,9 +16,9 @@ import {
   compoundText, compoundTitle, keptIsomers, sameIsomer, newId, formatTags, parseTags, tagsOf,
   type LibCompound, type LibraryData, type LibSpectrum,
 } from '../library/library';
-import { leftOutNotes, type LeftOut } from '../library/left-out';
+import { leftOutNotes, missedThem, type LeftOut } from '../library/left-out';
 import type { Library } from '../library/library-store';
-import { problemText, repairCompounds, undoRepair, type LibraryCheck, type Repaired } from '../library/repair';
+import { problemText, repairCompounds, undoRepair, withRepairs, type LibraryCheck, type Repaired } from '../library/repair';
 import type { ImportProgress } from './si-import-dialog';
 import { sayInWindow } from './window-drop';
 import type { Contents } from '../model';
@@ -79,7 +79,7 @@ export interface CompoundLibraryHost {
   insertsInto(): string | null;
   /** A picture of a compound (a data: URL), or null. */
   picture(c: LibCompound): string | null;
-  /** Which of these SMILES contain the query. */
+  /** Which of these SMILES contain the query (null for one that can't be read). Rejects, with the reason, when the query can't be searched for. */
   contains(query: string, smiles: string[]): Promise<(boolean | null)[]>;
   /** Open a file it appears in, at it when it can. */
   openFile(path: string, c: LibCompound): Promise<void>;
@@ -258,7 +258,7 @@ export class CompoundLibraryWindow {
   private selected = new Set<string>();
   private anchor: string | null = null;
   /** A drawn structure the list is cut down to (compounds containing it): its SMILES, and the ids that match. */
-  private query: { smiles: string; ids: Set<string> } | null = null;
+  private query: { smiles: string; ids: Set<string>; /** How many hold a structure the engine can't read. */ unread: number } | null = null;
   private tag = '';
   private pictures = new Map<string, string | null>();
   private off: (() => void) | null = null;
@@ -365,8 +365,11 @@ export class CompoundLibraryWindow {
     // finds C6H16N2 2+)
     const find = (t: string) => t.normalize('NFKC').toLowerCase().replaceAll('−', '-');
     const q = find(this.search.value.trim());
+    // (with raised or lowered digits typed, O₂⁻ is not O²⁻: a charge's size is kept apart from the count before it, as the formula has it, also with its sign typed on the line: O²-)
+    const typed = this.search.value.trim(), exact = /[₀-₉⁰-⁹²³¹⁺⁻]/.test(typed), apart = (t: string) => find(t.replace(/\s*([⁰¹²³⁴-⁹]+(?:[⁺⁻+−-]|$))/g, ' $1'));
+    const formula = (c: LibCompound) => (exact ? apart(formulaCharacters(c.formula)).includes(apart(typed)) : find(formulaCharacters(c.formula)).includes(q));
     return this.lib.now.compounds
-      .filter((c) => (!q || find(`${compoundText(c)} ${formulaCharacters(c.formula)}`).includes(q)) && (!this.tag || c.tags.includes(this.tag)) && (!this.query || this.query.ids.has(c.id)))
+      .filter((c) => (!q || formula(c) || find(compoundText(exact ? { ...c, formula: '' } : c)).includes(q)) && (!this.tag || c.tags.includes(this.tag)) && (!this.query || this.query.ids.has(c.id)))
       .sort((a, b) => compareLabels(a.label, b.label) || a.name.localeCompare(b.name));
   }
 
@@ -476,7 +479,7 @@ export class CompoundLibraryWindow {
     this.body.replaceChildren(...rows);
     this.body.querySelector('tr.picked')?.scrollIntoView({ block: 'nearest' });
     this.count.textContent = `${data.compounds.length} compound${data.compounds.length === 1 ? '' : 's'}`;
-    this.queryNote.textContent = this.query ? `Containing ${this.query.smiles}: ${this.query.ids.size} found.` : '';
+    this.queryNote.textContent = this.query ? `Containing ${this.query.smiles}: ${this.query.ids.size} found.${this.query.unread ? ` ${this.query.unread === 1 ? '1 compound' : `${this.query.unread} compounds`} could not be searched: the chemistry engine can\'t read ${this.query.unread === 1 ? 'its structure' : 'their structures'}.` : ''}` : '';
     this.setInsert();
     this.problem.textContent = this.lib.problem;
     this.problem.hidden = !this.lib.problem;
@@ -571,8 +574,14 @@ export class CompoundLibraryWindow {
     // (a polymer is searched by its repeat unit and its end groups, each on its own, never by one unit with its ends: butane isn't in
     // CH3–[CH2CH2]n–CH3; and a polymer searched for finds those with the same unit)
     const unit = got[0].unit;
-    const res = unit ? all.map((c) => c.unit === unit) : await this.host.contains(q, all.map((c) => c.parts ?? c.smiles));
-    this.query = { smiles: q, ids: new Set(all.filter((_, i) => res[i]).map((c) => c.id)) };
+    let res: (boolean | null)[];
+    try {
+      res = unit ? all.map((c) => c.unit === unit) : await this.host.contains(q, all.map((c) => c.parts ?? c.smiles));
+    } catch (e) {
+      this.host.flash(`Could not search the library: ${e instanceof Error ? e.message : String(e)}`, 8000);
+      return;
+    }
+    this.query = { smiles: q, ids: new Set(all.filter((_, i) => res[i]).map((c) => c.id)), unread: all.filter((_, i) => (res[i] ?? null) === null).length };
     this.fill();
   }
 
@@ -610,7 +619,7 @@ export class CompoundLibraryWindow {
     // (one left out because only one unit of it is drawn is said by its own reason, as Add Selected says it)
     const missed = said.missed ?? 0, bad = made.filter((m) => !m).length - missed - (said.repeats ?? 0) - (said.long ?? 0);
     const notes = [
-      ...(missed ? [missed === 1 ? `1 record of ${f.name} was skipped: ${said.stopped}` : `${missed} records of ${f.name} were skipped: the chemistry engine stopped or took too long on them. It was restarted and works for everything else.`] : []),
+      ...(missed ? [missed === 1 ? `1 record of ${f.name} was skipped: ${said.stopped}` : `${missed} records of ${f.name} were skipped: ${missedThem(said.stopped)}`] : []),
       ...(said.repeats || said.long ? leftOutNotes({ stopped: '', long: said.long, repeats: said.repeats }) : []),
       ...(bad > 0 ? [`${bad} record${bad === 1 ? '' : 's'} of ${f.name} couldn't be read as structures and ${bad === 1 ? 'was' : 'were'} skipped.`] : []),
       ...flatNotes,
@@ -726,9 +735,14 @@ export class CompoundLibraryWindow {
       ];
       if (!got.problems.length) { await ask('Check Library', [], { ok: 'Close', noCancel: true, note: ['No compounds to repair were found.', ...left].join(' ') }); return; }
       const listed = new Set(got.problems.map((p) => p.id));
+      // (the ids of each structure once repaired, those not listed first)
+      const alike = new Map<string, string[]>();
+      const same = (smiles: string, id: string) => { const had = alike.get(smiles); if (had) had.push(id); else alike.set(smiles, [id]); };
+      for (const x of before.values()) if (!listed.has(x.id)) same(x.smiles, x.id);
+      for (const x of got.problems) same(x.now.smiles, x.id);
       const v = await ask('Check Library', got.problems.map((p) => {
         const c = before.get(p.id)!;
-        const twins = [...[...before.values()].filter((x) => !listed.has(x.id) && x.smiles === p.now.smiles).map((x) => x.id), ...got.problems.filter((x) => x.id !== p.id && x.now.smiles === p.now.smiles).map((x) => x.id)];
+        const twins = alike.get(p.now.smiles)!.filter((id) => id !== p.id);
         return {
           name: p.id, type: 'checkbox' as const, value: String(!p.doubt), label: `${compoundTitle(c)}: ${problemText(c, p)}${p.doubt ? ' (may be right)' : ''}`,
           help: [p.doubt ? `Not checked: ${p.doubt}.` : '', p.file ? `Drawn in ${fileOf(p.file)}.` : '', `Now: ${c.smiles}. Repaired: ${p.now.smiles}.`, twins.length ? `Then the same compound as ${some(twins.map(named))}: both stay, to edit or delete as you like.` : ''].filter(Boolean).join(' '),
@@ -743,10 +757,7 @@ export class CompoundLibraryWindow {
       let done: Repaired[] = [];
       this.lib.change((l) => { const r = repairCompounds(l, got.problems, chosen, before); done = r.done; return r.lib; });
       if (!done.length) { this.say('Nothing was repaired: the library changed meanwhile.'); return; }
-      // (with those before it: one repaired twice goes back to what it was first)
-      const all = new Map((this.repaired ?? []).map((x) => [x.was.id, x]));
-      for (const x of done) all.set(x.was.id, { was: all.get(x.was.id)?.was ?? x.was, now: x.now });
-      this.repaired = [...all.values()];
+      this.repaired = withRepairs(this.repaired ?? [], done);
       const ids = done.map((x) => x.now.id);
       this.selected = new Set(ids);
       this.anchor = ids[0];
