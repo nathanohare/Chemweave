@@ -33,7 +33,7 @@ import { isCondition, isStepResult, reagentPieces, type ReagentPiece } from './s
 import { isShownStep, itemFinder, plainMeasure, ROLE_LIMITS, schemeItems, type Item } from './reaction';
 import type { Measure } from '../editor/arrange';
 import { visibleRepeatGroups, withoutIons, type RepeatGroup } from './polymer';
-import { besideSpelled, wholeByText } from './label-respell';
+import { arylPlaces, besideSpelled, wholeByText } from './label-respell';
 import { trimEndChars } from '../text/space-runs';
 
 export interface Species {
@@ -781,6 +781,9 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
     const text = now + (written ? chargeText(written) : '');
     return text === raw || text === body ? null : readSpecies(text, as);
   };
+  // (an aryl group with its position after it, P(C6H4Me-4)3, and a porphyrin in brackets, H2(TPP), as the label reader has them)
+  const placed = NICKNAMES[body] ? body : body === 'H2(TPP)' ? 'H2TPP' : arylPlaces(body, holdsMetal(body));
+  if (placed !== body) { const own = reread(placed); if (own) return { ...own, body }; }
   // (a metal with one water, CrOH23+: Cr(OH2)³⁺, not two hydroxides)
   // (CuNH32⁺ and CuOH2²⁺, by their charge as it is raised; and not one that could be two ions, CuNH32+)
   const counted = NICKNAMES[body] ? raw : raisedCount(raw);
