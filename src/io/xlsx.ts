@@ -17,7 +17,7 @@
 
 import { MAX_CELL_TEXT } from './sheet-sniff';
 import { Package, PackageReader, xml, xmlAttr, hex6, REL, kids, kid, rAttr, PackageError, bytesHash, partKey, bareFormula, onOff, emuPx } from './ooxml';
-import { DAMAGED_KEPT, DEEP_KEPT, appPropsXml, corePropsXml, readKeptParts, writeKeptParts, readTree, treeFits, writeTree, relativeTarget, type KeptTree } from './kept-parts';
+import { DAMAGED_KEPT, NO_TYPES_NOTE, DEEP_KEPT, appPropsXml, corePropsXml, readKeptParts, writeKeptParts, readTree, treeFits, writeTree, relativeTarget, type KeptTree } from './kept-parts';
 import { printOf } from './native-print';
 import { dataUrl, fromDataUrl } from '../render/images';
 import { placedSrc, srcTurn, turnedBy, turnsBy, uprightPicture } from '../render/upright';
@@ -2950,7 +2950,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
     usedLinks.add(partKey(path));
     book.externalLinks.push({ from: 'main', type: r?.type ?? `${RNS}/externalLink`, path, parts: tree.parts, rels: tree.rels });
   }
-  if (!pkg.typesSound()) say(DAMAGED_KEPT);
+  if (!pkg.typesSound()) say(NO_TYPES_NOTE);
   // another program's text is shown as it wrote it (Q1 stays Q1); ours as it was made here
   book.autoChem = !!model && model.autoChem !== false;
 

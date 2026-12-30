@@ -77,8 +77,8 @@ export function flagEachPart(doc: Doc, cut: Doc): void {
       for (const x of part) seen.add(x);
       if (part.size > 1) parts.push(part);
     }
-    // (in one piece still: as it was)
-    if (parts[0]?.size === doc.fragmentOf(first).size) continue;
+    // (in one piece still: as it was, but one stuck to nothing is stuck to it, or it would go to the original the copy is put over)
+    if (parts[0]?.size === doc.fragmentOf(first).size) { if (!flag.pin) stickFlag(cut, cut.shapes.get(flag.id)!, parts[0]); continue; }
     // (the one it is beside keeps it where it is; each other has its own beside it)
     const near = nearestOf(doc, flag, doc.fragmentOf(first))!, beside = parts.find((part) => part.has(near));
     parts.forEach((part, i) => {
