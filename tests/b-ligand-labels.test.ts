@@ -42,6 +42,7 @@ describe('an acid or a phenol on a metal with its group in brackets', () => {
   it.each([
     ['CuSO3(4-MeC6H4)', 'Cc1ccc(S(=O)(=O)O[Cu])cc1'], ['AgSO3(C6H4Me)', 'Cc1ccc(S(=O)(=O)O[Ag])cc1'], ['CuOSO2(4-MeC6H4)', 'Cc1ccc(S(=O)(=O)O[Cu])cc1'], ['CuOSO2(CF3)', 'FC(F)(F)S(=O)(=O)O[Cu]'],
     ['CuO2C(4-MeC6H4)', 'Cc1ccc(C(=O)O[Cu])cc1'], ['CuOCO(4-ClC6H4)', 'Clc1ccc(C(=O)O[Cu])cc1'], ['CuOCO(Ph)', 'O=C(O[Cu])c1ccccc1'], ['CuO(4-MeC6H4)', 'Cc1ccc(O[Cu])cc1'], ['CuS(4-MeC6H4)', 'Cc1ccc(S[Cu])cc1'],
+    ['ZnS(n-Bu)', 'CCCCS[Zn]'], ['CuS(i-Pr)', 'CC(C)S[Cu]'], ['CuO(SiMe3)', 'C[Si](C)(C)O[Cu]'], ['CuO2CC6H4Me', 'Cc1ccc(C(=O)O[Cu])cc1'],
     ['PdClO2C(4-MeC6H4)', 'Cc1ccc(C(=O)O[Pd]Cl)cc1'], ['NaSO3(4-MeC6H4)', '[Na+].Cc1ccc(S(=O)(=O)[O-])cc1'],
   ])('%s', (label, smiles) => {
     expect(saved(label)).toBe(canonical(smiles));
@@ -59,18 +60,27 @@ describe('an acid or a phenol on a metal with its group in brackets', () => {
 });
 
 describe('a ligand or an oxo written before the metal', () => {
-  // (IPr)CuOtBu: Mankad, Laitar and Sadighi, Organometallics 2004, 23, 3369. The others: no source needed, the bonds the label writes
+  // no source needed: the bonds the label writes ((IPr)CuOtBu is made in Mankad, Laitar and Sadighi, Organometallics 2004, 23, 3369)
   it.each([
     ['IPrCuOtBu', 'Cu', 'CC(C)(C)O[Cu]'], ['(IPr)CuOtBu', 'Cu', 'CC(C)(C)O[Cu]'], ['(IMes)AgOAc', 'Ag', 'CC(=O)O[Ag]'], ['XPhosPdOAc', 'Pd', 'CC(=O)O[Pd]'], ['(JohnPhos)AuOTf', 'Au', 'O=S(=O)(O[Au])C(F)(F)F'],
     ['Ph3PAuOAc', 'Au', 'CC(=O)O[Au]'], ['PPh3AuOAc', 'Au', 'CC(=O)O[Au]'], ['(binap)CuOtBu', 'Cu', 'CC(C)(C)O[Cu]'], ['(tBuXPhos)AuOMe', 'Au', 'CO[Au]'], ['(DTBM-SEGPHOS)CuOAc', 'Cu', 'CC(=O)O[Cu]'],
+    ['PPh2MeAuOAc', 'Au', 'CC(=O)O[Au]'], ['P(tBu)3AuOAc', 'Au', 'CC(=O)O[Au]'], ['P(OMe)3CuOtBu', 'Cu', 'CC(C)(C)O[Cu]'], ['ItBuCuOtBu', 'Cu', 'CC(C)(C)O[Cu]'], ['ClPdOAc', 'Pd', 'CC(=O)O[Pd]Cl'], ['PhPdOAc', 'Pd', 'CC(=O)O[Pd]c1ccccc1'], ['(dppf)AuOTf', 'Au', 'O=S(=O)(O[Au])C(F)(F)F'],
     ['O=TiSMe2', 'Ti', 'CS[Ti](=O)SC'], ['O=MoOCl2', 'Mo', 'O=[Mo](=O)(Cl)Cl'],
   ])('%s has its alkoxide or acid on the metal by its oxygen', (label, metal, smiles) => {
     expect(onMetal(label, metal)).toBe(canonical(smiles));
     expect(warned(label)).toBe('');
   });
+  // no source needed: 1,3-dicyclohexylimidazol-2-ylidene as its name says, beside gold chloride
+  it.each(['ICyAuCl', '(ICy)AuCl'])('%s holds the carbene, not an iodide of its group', (label) => { expect(saved(label)).toBe(canonical('[C]1N(C2CCCCC2)C=CN1C1CCCCC1.Cl[Au]')); });
+  // no source needed: the bonds the label writes, a benzylidene double bonded to its ruthenium
+  it.each(['Ru(PCy3)2Cl2(=CHPh)', 'RuCl2(PCy3)2(=CHPh)', 'RuCl2(=CHPh)(PCy3)2', '(IMes)Cl2Ru(=CHPh)'])('%s has its double bond', (label) => {
+    expect(onMetal(label, 'Ru')).toBe(canonical('Cl[Ru](Cl)=Cc1ccccc1'));
+    expect(warned(label)).toBe('');
+  });
   // The counts by the covalent model: L gives two electrons and X one (M. L. H. Green, J. Organomet. Chem. 1995, 500, 127); gold(I) and copper(I) with two ligands have 14 (Hartwig, Organotransition Metal Chemistry, 2010, chapter 1)
   it.each([
     ['ClAuPPh3', 'Au(1) 14 1xCl:X 1xPPh3:L'], ['IPrAuCl', 'Au(1) 14 1xCl:X 1xIPr:L'], ['(IPr)CuCl', 'Cu(1) 14 1xCl:X 1xIPr:L'], ['IMesCuCl', 'Cu(1) 14 1xCl:X 1xIMes:L'], ['HPtMe(PCy3)2', 'Pt(2) 16 1xH:X 1xMe:X 2xPCy3:L'],
+    ['ClAuIPr', 'Au(1) 14 1xCl:X 1xIPr:L'], ['ClAuP(tBu)3', 'Au(1) 14 1xCl:X 1xP(tBu)3:L'], ['(IPr)IPdMe', 'Pd(2) 14 1xI:X 1xIPr:L 1xMe:X'],
     ['dppfPdCl2', 'Pd(2) 16 1xdppf:L2 2xCl:X'], ['O=Pd(PPh3)2', 'Pd(2) 16 1xO:X2 2xPPh3:L'], ['O=TiCl2', 'Ti(4) 8 1xO:X2 2xCl:X'],
   ])('Electron Count reads %s', (label, says) => { expect(count(label)).toBe(says); });
   // no source needed: which labels are no metal's, not what is worked out of them
@@ -95,8 +105,8 @@ describe('an acid of a complex anion', () => {
   });
   // no source needed: gold(III) is d8 and platinum(IV) d6, with two electrons from each chloride
   it.each([['HAuCl4', 'Au(3) 16 4xCl:X'], ['H2PtCl6', 'Pt(4) 18 6xCl:X']])('Electron Count of %s has the H beside the complex', (label, says) => { expect(count(label)).toBe(says); });
-  // no source needed: texts that are no such acid
-  it.each(['H[AuCl4]Cl', 'H2[SO4]', 'H[Cl]'])('%s is not read', (label) => { expect(warned(label)).toMatch(/can't be read/); });
+  // no source needed: texts that are no such acid, or have the wrong number of H for their anion
+  it.each(['H[AuCl4]Cl', 'H2[SO4]', 'H[Cl]', 'H[PtCl6]', 'H2[AuCl4]'])('%s is not read', (label) => { expect(warned(label)).toMatch(/can't be read/); });
 });
 
 describe('the dioxygen of an iron porphyrin', () => {
@@ -105,7 +115,7 @@ describe('the dioxygen of an iron porphyrin', () => {
     expect(count(label)).toBe(`Fe(2) 18 ${other} 1xO2:L 1xTPP:L2X2`);
     expect(saved(label).split('.')).toContain('O=O');
   });
-  it.each(['FeTPPO2H', 'Fe(TPP)O2H'])('%s, a hydroperoxide, has no warning of oxygens joined', (label) => { expect(warned(label)).toBe(''); });
+  it.each(['FeTPPO2H', 'Fe(TPP)O2H', 'Fe(TPP)(H2O)O2H'])('%s, a hydroperoxide, has no warning of oxygens joined', (label) => { expect(warned(label)).toBe(''); });
 });
 
 describe('a bipyridine with two groups', () => {
@@ -115,6 +125,7 @@ describe('a bipyridine with two groups', () => {
   it.each([["Pd(4,4'-tBu2bpy)Cl2", 'CC(C)(C)c1ccnc(-c2cc(C(C)(C)C)ccn2)c1'], ["Pd(4,4'-(tBu)2bpy)Cl2", 'CC(C)(C)c1ccnc(-c2cc(C(C)(C)C)ccn2)c1'], ["Pd(4,4'-Me2bpy)Cl2", 'Cc1ccnc(-c2cc(C)ccn2)c1']])('%s has its structure', (label, ligand) => {
     expect(saved(label)).toBe(canonical(`${ligand}.Cl[Pd]Cl`));
   });
+  it('PtBu2bpy is platinum with two butyls', () => { expect(onMetal('PtBu2bpy', 'Pt')).toBe(canonical('CCCC[Pt]CCCC')); });
   it.each(['Pd(Me2bpy)Cl2', 'Me2bpyPdCl2'])('%s, with no positions, is said not to be read', (label) => { expect(warned(label)).toMatch(/can't be read/); });
 });
 

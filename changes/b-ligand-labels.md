@@ -1,5 +1,7 @@
 Fixed: Canvas: a sulfonate, carboxylate or phenoxide written on a metal with its ring in brackets, CuSO3(4-MeC6H4) or CuO2C(4-MeC6H4), is joined by its oxygen, not saved as an oxo with the ring or its acyl on the metal.
-Fixed: Canvas: a label with a carbene or phosphine before its metal and an alkoxide or acetate after it, IPrCuOtBu, (IPr)CuOtBu or Ph3PAuOAc, is saved with that oxygen on the metal, not as an oxo with a butyl or acetyl.
+Fixed: Canvas: a label with a carbene, a phosphine or a halide before its metal and an alkoxide or acetate after it, IPrCuOtBu, Ph3PAuOAc or ClPdOAc, is saved with that oxygen on the metal, not as an oxo with a butyl or acetyl.
+Fixed: Canvas: the carbenes ICy, IAd and ItBu written before their metal, (ICy)AuCl, are read as carbenes, not as iodides of their groups.
+Fixed: Canvas: a carbene double bonded to its metal in brackets, RuCl2(PCy3)2(=CHPh), has a structure.
 Fixed: Canvas: an oxo written first, O=TiSMe2 or O=MoOCl2, keeps the other ligands of its metal as they are after it.
 Fixed: Canvas: a tert-butylphosphine with a butyl, a propyl or two other groups written after a halide, AuClPtBu2Bu, is read as the phosphine, not as platinum with butyls.
 Fixed: Canvas: an acid written as its H and a complex anion, H[AuCl4], H2[PtCl6] or H[BF4], and H2SiF6 and HSbF6 have a structure.
