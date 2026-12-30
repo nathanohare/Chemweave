@@ -181,10 +181,11 @@ const REFERENCES_HEAD = /^\s*(?:\d+\.?\s*)?(?:references(?:\s+and\s+notes)?|note
 const HEADING_STYLE = /^(?:heading\s*\d|title|subtitle|toc\s*\d|tocheading|caption)/i;
 
 /** Where typed compound numbers are not looked for: paragraphs in heading styles, and the text from the references on. */
-export interface TypedScope { paras?: readonly ({ style?: string } | undefined)[]; /** The references start at this object (a bibliography). */ stopAt?: (obj: number) => boolean; /** Runs the markup view leaves out: read as if not there (`paras` are those without them). */ gone?: Gone; /** The text of a note or a text box: a bold number in a line with a year is a reference's volume. */ aside?: boolean; /** One among the references: no typed number in it is a compound's. */ inRefs?: boolean }
+export interface TypedScope { paras?: readonly ({ style?: string } | undefined)[]; /** The references start at this object (a bibliography). */ stopAt?: (obj: number) => boolean; /** Runs the markup view leaves out: read as if not there (`paras` are those without them). */ gone?: Gone; /** The text of a note or a text box: a bold number that stands as a journal's volume does is no compound. */ aside?: boolean; /** One among the references: no typed number in it is a compound's. */ inRefs?: boolean }
 
-/** A year, as a reference in a note gives it. */
-const YEAR = /(?:^|\D)(?:1[89]|20)\d\d(?!\d)/;
+/** What stands before and after a journal's volume in a reference: "2019, |55|, 1234", "Org. Lett. |55|, 1234", "Tetrahedron |55|, 1234 (1999)", "2019, |55| (3), 1234"; not "compound |55| was made in 2019". */
+const YEAR_BEFORE = /(?:^|\D)(?:1[89]|20)\d\d\s?[),;:]{0,2}\s?$/, JOURNAL_BEFORE = /(?:^|[^A-Za-z])[A-Z][A-Za-z]{0,20}\.,?\s?$/, PAGE_AFTER = /^\s?(?:\(\d{1,3}\))?\s?[,:]\s?[A-Za-z]?\d/, PAGE_YEAR_AFTER = /^\s?(?:\(\d{1,3}\))?\s?[,:]?\s?(?:[A-Za-z]?\d[^()\n]{0,20})?\(\s?(?:1[89]|20)\d\d/;
+const isVolume = (before: string, after: string): boolean => YEAR_BEFORE.test(before) || (JOURNAL_BEFORE.test(before) && PAGE_AFTER.test(after)) || PAGE_YEAR_AFTER.test(after);
 
 /** A typed compound number: where it starts, its digits end and its letters end in the text its runs give (textRead), its number and the letters after it, and whether it is deleted (one that isn't can have deleted text in it, which is no part of it). `split`: its digits are not one stretch of text decided at once (some typed with Track Changes on, or with deleted text between them), so one field can't stand for them. */
 interface TypedId { at: number; digits: number; end: number; num: string; letters: string; del: boolean; split: boolean }
@@ -277,7 +278,7 @@ function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): TypedId[] {
       // a heading's number: "2. Results", "3) Scope" at the start of a paragraph
       const lineStart = full.lastIndexOf('\n', a - 1) + 1;
       // (a volume, "Chem. Commun. 2019, 55, 1234": all of a note can be references; a journal's line is short)
-      if (scope.aside && !m[2]) { const lineEnd = full.indexOf('\n', b); if (YEAR.test(full.slice(Math.max(lineStart, a - 300), lineEnd < 0 ? b + 60 : Math.min(lineEnd, b + 60)))) continue; }
+      if (scope.aside && !m[2] && isVolume(full.slice(Math.max(lineStart, a - 40), a), full.slice(b, b + 40).split('\n')[0])) continue;
       if (!full.slice(lineStart, a).trim() && /^[.)]\s+\p{Lu}/u.test(after)) continue;
       if (scope.paras && HEADING_STYLE.test(scope.paras[paraAt(a)]?.style ?? '')) continue;
       const digits = places[m.index! + m[1].length - 1] + 1;
@@ -341,7 +342,7 @@ function allMentions(c: Ctx): Mention[] {
   const t = c.t, scope = textScope(t), scopes = new Map<TextRun[], TypedScope>([[t.runs, scope]]);
   const { starts, full } = textRead(t.runs), stop = referencesAt(t.runs, full, starts, scope), inRefs = new Set<number>();
   t.runs.forEach((r, i) => { if (r.obj !== undefined && starts[i] >= stop) inRefs.add(r.obj); });
-  for (const [k, o] of liveObjects(t)) if (o.kind === 'note' || o.kind === 'textbox') scopes.set(o.runs, { paras: o.paras, aside: true, inRefs: inRefs.has(Number(k)) });
+  for (const [k, o] of liveObjects(t)) if (o.kind === 'note' || o.kind === 'textbox') scopes.set(o.runs, { aside: true, inRefs: inRefs.has(Number(k)) });
   return allRuns(t).flatMap((runs) => mentionsIn(runs, c, scopes.get(runs) ?? {}));
 }
 
