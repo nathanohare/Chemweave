@@ -372,7 +372,9 @@ describe('F327: Print splits each canvas slide once', () => {
 describe('F328: Export Picture with a keyframe picked that is gone', () => {
   it('takes the last keyframe there is, and says so when there is none', () => {
     const b = body('exportPicture', 'async function exportPicture(');
-    expect(b).toContain('const at = split[pickedPage(deck)];');
+    // (the one picked when the command was chosen, before the pictures are waited for)
+    expect(b).toContain('page: pickedPage(deck) }');
+    expect(b).toContain('const at = split[Math.min(picked!.page, split.length - 1)];');
     // (canvasKeys.picked keeps within the keyframes there are, and a page is a stop at one: tests/c-main-2591.test.ts)
     expect(main).toContain('stopAtKey(s.anims ?? [], s.canvas, deck.size, canvasKeys.picked(deck))');
     expect(b).toContain("if (!at) { flash('There is nothing to export yet.'); return; }");

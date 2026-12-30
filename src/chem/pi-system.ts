@@ -58,6 +58,17 @@ export const NO_PI: Record<NoPi, string> = {
 
 const bondKey = (a: number, b: number): string => `${Math.min(a, b)}-${Math.max(a, b)}`;
 
+/**
+ * Whether a site's π bond is to an atom drawn past its octet, an ylide's P or S (Ph3P=CH2, Me2S=CH2, Me2S(=O)=CH2), which takes no part in the π system.
+ * (not a sulfine's or a sulfinylamine's S, C=S=O or N=S=O, which has no two groups of its own for the plus of an ylide)
+ */
+const ylidic = (f: Frame, i: number): boolean => f.sites[i].nbrs.some((n) => {
+  const o = f.sites[n.to];
+  return f.drawn.pi[n.b] === 1 && o.z > 10 && o.sigma / 2 - o.nbrs.filter((x) => f.drawn.pi[x.b] > 0).length >= 2 && o.sigma + f.drawn.nb[n.to] + 2 * o.nbrs.reduce((t, x) => t + f.drawn.pi[x.b], 0) > 8;
+});
+
+const OF_SULFUR: ReadonlySet<number> = new Set([16, 34, 52]);
+
 /** The electrons a site brings to the π system, or null when it takes no part. */
 function electronsAt(f: Frame, i: number): number | null {
   const s = f.sites[i], nb = f.drawn.nb[i];
@@ -67,8 +78,12 @@ function electronsAt(f: Frame, i: number): number | null {
   const shell = s.sigma + nb + 2 * pi;
   // (sulfones, phosphates and sulfoxides drawn S=O: the bond to oxygen isn't a π bond of this kind)
   if (shell > 8) return null;
-  if (pi) return 1;
-  // (nor is it where the same group is drawn S⁺–O⁻)
+  // (an ylide drawn P=C or S=C, or an N on P=N: the P or S keeps to its octet, so the pair is the carbon's or nitrogen's, as in the drawing P⁺–C⁻)
+  if (pi) return pi === 1 && ylidic(f, i) ? 2 : 1;
+  // (nor is it where the same group is drawn S⁺–O⁻, S⁺–C⁻ or S⁺–C=C–O⁻: a sulfur with three single bonds and a pair is a pyramid, with no p orbital
+  // for the system, in every way of drawing it)
+  if (OF_SULFUR.has(s.z) && s.sigma === 6 && nb === 2) return null;
+  // (nor the iodine of an iodosyl group, PhI=O, drawn I⁺–O⁻, or a chlorine or bromine so)
   const charge = (k: number) => f.sites[k].room - f.drawn.nb[k] - f.sites[k].nbrs.reduce((t, n) => t + f.drawn.pi[n.b], 0);
   if (s.z > 10 && charge(i) > 0 && s.nbrs.some((n) => f.sites[n.to].z === 8 && charge(n.to) < 0)) return null;
   // (an odd electron is the one in the p orbital, the pairs beside it in the plane: a phenoxyl's O, an aminyl's N)
@@ -90,9 +105,8 @@ export function piSystems(doc: Doc, ids: Iterable<number>, only = false): PiSyst
   // (an atom bonded to a metal is left out, and with it the other end of its π bond: what is left beside it is no whole system)
   const cut = f.sites.map((s) => s.limit < 8 && doc.neighbors(s.id).some((x) => !f.at.has(x.id) && doc.neighbors(x.id).some(isMetalAtom)));
   const e = f.sites.map((_, i) => electronsAt(f, i));
-  const has = (i: number) => f.sites[i].nbrs.some((x) => f.drawn.pi[x.b] > 0);
-  // a lone pair joins in only beside an atom that has room for it (not a second N of a hydrazine)
-  const gives = e.map((v, i) => v === 2 && !has(i));
+  // a lone pair joins in only beside an atom that has room for it (not a second N of a hydrazine, nor the carbon of an ylide beside an O, drawn P=C or P⁺–C⁻)
+  const gives = e.map((v) => v === 2);
   const inPi = e.map((v, i) => v !== null && (!gives[i] || f.sites[i].nbrs.some((x) => e[x.to] !== null && !gives[x.to])));
   const seen = new Set<number>(), out: PiSystem[] = [];
   const triplet = (id: number) => { const a = doc.atoms.get(id); return !!a && !a.label && a.radical === 'triplet'; };
@@ -147,7 +161,7 @@ function systemOf(f: Frame, comp: number[], e: (number | null)[]): PiSystem {
   if (f.links.some((l, b) => at.has(l.i) && at.has(l.j) && f.drawn.pi[b] > 1)) notes.push('A triple bond counts with one of its two π bonds; the other is at right angles to this system.');
   const atoms = comp.map((i) => {
     const s = f.sites[i], pi = s.nbrs.reduce((t, n) => t + f.drawn.pi[n.b], 0);
-    return { id: s.id, z: s.z, electrons: e[i]!, charge: s.room - f.drawn.nb[i] - pi };
+    return { id: s.id, z: s.z, electrons: e[i]!, charge: s.room - f.drawn.nb[i] - pi - (pi === 1 && ylidic(f, i) ? 1 : 0) };
   });
   if (atoms.some((a) => a.charge && a.z !== 6 && a.z !== 5)) notes.push('The published values are for neutral atoms. A charged atom takes those of the neutral one with the same core charge (an O⁻ those of a carbonyl’s O, an iminium’s N⁺ those of an amine’s N), so every resonance form gives the same values.');
   return { atoms, bonds, notes };

@@ -41,7 +41,7 @@ export function assistantIonsEach(doc: Doc, frags: readonly Iterable<number>[], 
   // (one typed inside a numbered repeat group of its structure is sent once for each unit)
   const units = (c: Caption, frag: ReadonlySet<number>): number => {
     const b = m.captionBox(c);
-    return groupsRound(repeats, { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 }).reduce((n, g) => (g.count !== null && frag.has(g.inner[0]) ? n * g.count : n), 1);
+    return groupsRound(repeats, { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 }).reduce((n, g) => (g.count !== null && g.inner.some((id) => frag.has(id)) ? n * g.count : n), 1);
   };
   for (const c of doc.captions.values()) {
     const at = c.grp === undefined || isHidden(c) ? undefined : inGroup.get(c.grp);

@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { newDocument, paraFromStyle, OBJECT_CHAR, type DocObject, type DocText } from '../src/document/document';
 import { DocLayouter } from '../src/document/doc-layout';
-import { parseRev } from '../src/document/revisions';
+import { parseRev, revText } from '../src/document/revisions';
 import { Deck } from '../src/deck/deck';
 import { readDocx } from '../src/io/docx-read';
 import { writeDocx } from '../src/io/docx-write';
@@ -136,6 +136,27 @@ describe('RTF', () => {
     expect(mark(table(`{\\plain{\\pict\\pngblip\\picw40\\pich30\\picwgoal600\\pichgoal450 ${HEX}}}`))).toBeUndefined();
     expect(mark(table('{\\plain\\chftn{\\footnote\\pard\\plain\\chftn  A note}}'))).toBeUndefined();
     expect(mark(table('{\\deleted\\revauthdel1 text}'))).toBe('del');
+  });
+  it('keeps a whole table deleted or put in when it holds a picture or a footnote', async () => {
+    const d = newDocument();
+    for (const kind of ['del', 'ins'] as const) {
+      const rev = revText({ kind, author: 'Researcher', date: '2026-01-05T10:00:00Z' });
+      const src = `data:image/png;base64,${btoa(String.fromCharCode(...PNG))}`;
+      const objects: Record<number, DocObject> = {
+        2: { kind: 'picture', src, w: 30, h: 22 },
+        3: { kind: 'note', runs: [{ text: 'A note' }] },
+        4: { kind: 'table', table: { cols: [90, 90], rows: [[{ runs: [{ text: 'Yield ' }, { text: OBJECT_CHAR, obj: 2 }] }, { runs: [{ text: 'Note' }, { text: OBJECT_CHAR, obj: 3 }] }]], head: 0, lines: 'grid' } },
+        5: { kind: 'table', table: { cols: [90], rows: [[{ runs: [{ text: OBJECT_CHAR, obj: 2 }] }]], head: 0, lines: 'grid' } },
+      };
+      for (const id of [4, 5]) {
+        const file = await writeRtf({ ...d, runs: [{ text: 'Before\n' }, { text: OBJECT_CHAR, obj: id, rev }, { text: '\nAfter' }], objects });
+        const back = readRtf(file).doc;
+        const at = back.runs.find((r) => r.obj !== undefined && back.objects[r.obj]?.kind === 'table');
+        expect(parseRev(at?.rev)?.kind, `${kind} ${id}`).toBe(kind);
+        const note = Object.values(back.objects).find((o) => o.kind === 'note');
+        if (id === 4) expect(note?.kind === 'note' && note.runs.map((r) => [r.text, r.rev])).toEqual([['A note', undefined]]);
+      }
+    }
   });
   it('holds a picture shown at many sizes once while it makes its smaller copies', async () => {
     const big = new Uint8Array(60_000);

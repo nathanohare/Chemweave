@@ -13,7 +13,7 @@
 
 import { formulaMatches } from './chemtext';
 import { pyFloat } from './pyjson';
-import { after, guarded, guardedAt, notAfter } from '../regex-behind';
+import { guarded, guardedAt, notAfter } from '../regex-behind';
 import { oneSpace, trimChars, trimEndChars } from '../text/space-runs';
 import { pushAll } from '../io/min-max';
 import { goesOnAsSentence } from './caption-sentence';
@@ -304,7 +304,10 @@ function valuesWithPlaces(text: string): { found: Values; t: string; spans: [num
   const t = ratioPoints(slashErs(valuesFirst(decimalCommas(oneSpace(normalizeValues(text))), true)));
   const found: Values = {};
   const spans: [number, number][] = [];
-  const taken = (a: number, b: number): boolean => spans.some(([x, y]) => a < y && b > x);
+  // (each character that a value has, so that a text with thousands of values isn't read again for each)
+  const used = new Uint8Array(t.length);
+  const take = (a: number, b: number): void => { spans.push([a, b]); used.fill(1, a, b); };
+  const taken = (a: number, b: number): boolean => { for (let k = a; k < b; k++) if (used[k]) return true; return false; };
   /** The isolated yields in brackets by where they start, as they are kept among the other results; and the one right after an NMR yield. */
   const isolated = new Map<number, { v: string; inner: string }>();
   let own: { v: string; inner: string } | undefined;
@@ -316,7 +319,7 @@ function valuesWithPlaces(text: string): { found: Values; t: string; spans: [num
     if (onlySelectivity(inner)) continue; // "92% (95% ee)": the ee of this same result
     if (PCT().test(before)) {
       ((found.alternative_results ??= []) as string[]).push(inner.trim());
-      spans.push([m.index, m.index + m[0].length]);
+      take(m.index, m.index + m[0].length);
       const is = ISOLATED_ONLY.exec(inner);
       if (is) isolated.set(m.index, { v: is[1] ?? is[2], inner: inner.trim() });
     }
@@ -334,7 +337,7 @@ function valuesWithPlaces(text: string): { found: Values; t: string; spans: [num
       if (key === 'yield_nmr') {
         const is = methodYield(t, m, labelish);
         if (is === 'isolated') continue;
-        if (is === 'other') { ((found.other_percent ??= []) as string[]).push(v); spans.push([m.index, m.index + m[0].length]); continue; }
+        if (is === 'other') { ((found.other_percent ??= []) as string[]).push(v); take(m.index, m.index + m[0].length); continue; }
       }
       if (m.groups!.u) v = `${v} ${m.groups!.u}`;
       else if (key === 'temperature' && /\d$/.test(v)) v = `${v} °C`;
@@ -343,7 +346,7 @@ function valuesWithPlaces(text: string): { found: Values; t: string; spans: [num
       // (only after the first NMR yield, the one kept: a later one, and its bracket, is another product's)
       if (key === 'yield_nmr' && !('yield_nmr' in found)) own = isolated.get(/\s/.test(t[end] ?? '') ? end + 1 : end);
       if (!(key in found)) found[key] = v;
-      spans.push([m.index, m.index + m[0].length]);
+      take(m.index, m.index + m[0].length);
     }
   }
   // ("95% NMR yield (85% isolated)": the bracket is the yield, where no other is given)
@@ -362,7 +365,7 @@ function valuesWithPlaces(text: string): { found: Values; t: string; spans: [num
     const named = /(?:^|[^A-Za-z])(?:(?:im)?purity|conversion)(?:\s?\([^()]{1,30}\)|\s(?:determined\s|measured\s)?by\s(?:(?:chiral|quantitative|analytical|reversed?[- ]phase)\s)?(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}(?:[HBCFNP]|S[ein]|Pt)(?:\s?\{[1¹]H\})?\s)?[\w/-]{1,10}(?:\s?\([^()]{1,30}\))?|\sof\s\d{1,3}[a-z]?(?=\s?[=:]))?\s?(?:(?:of|was|is|[=:])\s?)?(?:[<>≥≤~≈]\s?)?$/i.test(t.slice(Math.max(0, m.index - 100), m.index));
     if (!('yield' in found) && labelish && !purity && !named) { found.yield = v; found.yield_assumed = true; }
     else ((found.other_percent ??= []) as string[]).push(v);
-    spans.push([m.index, m.index + m[0].length]);
+    take(m.index, m.index + m[0].length);
   }
   if ('er' in found && !('ee' in found)) {
     const ee = erToEe(String(found.er));
@@ -790,6 +793,40 @@ function unlabelledEr(cell: string): string {
   return '';
 }
 
+// (a number with an amount's unit after it, as the scale in "quant. (1 mmol)" or a mass "85 mg",
+// is no yield; "92% yield" is one, and so is "85a" or "85 b" with a footnote letter)
+const AMOUNT_UNIT = /^\s*(?:[kmµμun]?mol|[kmµμu]?g|[mµμu]?l|equiv|eq)\.?(?![\p{L}\p{N}])/iu;
+
+/** A cell's numbers, with their sign, a decimal comma or point and the % sign. */
+export const CELL_NUMBER = /(?:[<>≥≤]\s*)?\d+(?:[.,]\d+)?(?:\s*%)?/g;
+/** What a number is when it is another value than the yield: an ee, a ratio, a conversion, a temperature or a time, said after it ("95% ee", "24 h", "95 (ee)") or before it ("ee 95%"). */
+const OTHER_AFTER = /^\s*(?:[([]\s*)?(?:e\.?\s?e|[ed]\.?\s?r|r\.?\s?r|d\.?\s?e|(?:enantio|diastereo|regio)\w*|ratio|selectivity|conv\w*|recover\w*|b?rsm|purity|pure|h(?:rs?|ours?)|min(?:utes?)?|sec(?:onds?)?|days?|weeks?|steps?|runs?|cycles?|[°º]\s?[CFK]|℃|[mμµ]M|nm|wt|k?bar|atm|psi|:)\.?(?![\p{L}\p{N}])/iu;
+/** What may stand beside a number in brackets that is a yield: "quant. (95)", "n.d. (95% isolated yield)", "trace (95% by NMR)". Beside any other word it is another value: "(95% HPLC purity)", "(300 W)", "(pH 7)". */
+const YIELD_NOTE = new Set('ca approx isolated isol yield yields of by from crude nmr gc hplc lc assay overall combined average avg total chemical determined'.split(' '));
+const isYieldNote = (words: string): boolean => words.toLowerCase().split(/[\s,.:=%~-]/).every((w) => !w || YIELD_NOTE.has(w));
+const OTHER_BEFORE = /(?:^|[^\p{L}])(?:e\.?\s?e|[ed]\.?\s?r|r\.?\s?r|d\.?\s?e|(?:enantio|diastereo|regio)\w*|ratio|conv\w*|brsm|purity|pH|entry|run|step)\.?\s?(?:of\s|[:=])?\s*$/iu;
+
+const NAMES_BRACKET = /(?:^|[^\p{L}])(?:e\.?\s?e|[ed]\.?\s?r|r\.?\s?r|d\.?\s?e|(?:enantiomeric|diastereomeric|regioisomeric)\s(?:excess|ratio)|conv\w*|brsm|purity|pH)\.?\s?[:=]?\s?[([]\s?$/iu;
+/** Where a bracket has another thing to say, "(24 h, 95%)", "(95%; 2 steps)", not a decimal comma. */
+const BRACKET_PARTS = /[;,](?!\d)/;
+/** What stands beside a number in its bracket: the rest of its own part, and the next ones up to one with a number of its own. */
+function partBeside(parts: string[]): string {
+  const end = parts.findIndex((x, k) => k > 0 && /\d/.test(x));
+  return (end < 0 ? parts : parts.slice(0, end)).join(' ');
+}
+/** What a yield's cell says for no number: "n.d.", "trace", "quant.", "–". */
+const NO_NUMBER = /^(?:n\.?\s?[adr]\.?(?![\p{L}\p{N}])|traces?(?!\p{L})|quant\w*\.?|not? \p{L}+|[-–—<]+(?=$|\s?[([]))/iu;
+
+/** Whether the number at a place of a cell's text is no yield: an amount with its unit, or another value of the reaction. */
+export function noYield(text: string, start: number, end: number): boolean {
+  // ("n.d.; ee (95%)": the value named right before a bracket is what is in it)
+  if (NAMES_BRACKET.test(text.slice(0, start))) return true;
+  const before = text.slice(0, start), after = text.slice(end), pct = text.slice(start, end).endsWith('%');
+  const open = Math.max(before.lastIndexOf('('), before.lastIndexOf('['), before.lastIndexOf(')'), before.lastIndexOf(']'));
+  if (open >= 0 && /[([]/.test(before[open])) return !isYieldNote(partBeside(before.slice(open + 1).split(BRACKET_PARTS).reverse())) || !isYieldNote(partBeside(after.split(/[)\]]/, 1)[0].split(BRACKET_PARTS))) || OTHER_AFTER.test(after.replace(/^[^)\]]*[)\]]?/, ''));
+  return OTHER_AFTER.test(after) || OTHER_BEFORE.test(before) || (!pct && (AMOUNT_UNIT.test(after) || /^\s+h(?![\p{L}\p{N}])/u.test(after)));
+}
+
 /** A table row's cells by meaning: {entry, product_id, yield, ee, …, footnotes}. */
 export function rowFields(cells: Record<string, string>): Values {
   const parsed: Values = {};
@@ -829,6 +866,12 @@ export function rowFields(cells: Record<string, string>): Values {
       const other = /[<>≥≤]?\s*\d+(?:\.\d+)?/.exec(b)?.[0].replace(/\s+/g, '') ?? (isQuant(b) ? b : '');
       if (other && !parsed[second]) parsed[second] = other;
       vv = a;
+    }
+    const none = NO_NUMBER.exec(vv)?.[0].trim();
+    if ((f === 'yield' || f === 'yield_nmr') && none && /[([]/.test(vv)) {
+      // (the first number that is a yield: of "n.d. (24 h) (95%)" the 95; "n.d. (24 h)" and "quant. (95% ee)" have none, and say what stands before the brackets)
+      const own = [...vv.matchAll(CELL_NUMBER)].find((m) => !noYield(vv, m.index, m.index + m[0].length));
+      vv = own ? own[0] : none;
     }
     if (['yield', 'yield_nmr', 'ee', 'conversion'].includes(f)) {
       // (with a decimal comma, "95,6", and an ee's minus, "−95", for the other enantiomer: a dash inside the cell is no sign)
@@ -1174,11 +1217,33 @@ export function namesWithIds(text: string): [string, string][] {
 
 const NOT_SCOPE_SENTENCE = /\b(?:without|controls?|scale[ds]?|scale-up|mmol|grams?|gram-scale|entry|entries)\b|\d\s*g\s+scale/i;
 
+/** Brackets left open at the end of a piece, and their end soon after it with no value before it: "(Dr. | J. Example)", "(Example et al. | Tetrahedron)". */
+const LEFT_OPEN = /\([^()%]*$/, SOON_CLOSED = /^[^()%]*\)/;
+/** A title, an initial or another short word that a point shortens, before that point: "(Prof. Dr", "(J", "J. Am", "et al"; not the end of a sentence in brackets, "(3a was obtained in 90% yield", "(See SI". */
+const SHORTENED = /(?:^|[^A-Za-z\d])(?:[A-Z][a-z]{0,5}|al|cf|refs?|no|vs|figs?|eqs?|vol|pp?|eds?)$/;
+
+/** A text's sentences, and the parts of one after a semicolon. A point inside short brackets ("(Dr. Example)") ends none. */
+function sentencesOf(t: string): string[] {
+  const out: string[] = [];
+  let from = 0, inBrackets = false;
+  for (const m of t.matchAll(/([.;])\s+(?=[A-Z(]|\d{1,3}[a-z]\s)/g)) {
+    const next = m.index + m[0].length;
+    // (a compound's number starts a sentence after one with such brackets; elsewhere it isn't known to, "cf. 3b")
+    if (/\d/.test(t[next]) && !inBrackets) continue;
+    if (m[1] === '.' && SHORTENED.test(t.slice(Math.max(from, m.index - 8), m.index)) && LEFT_OPEN.test(t.slice(Math.max(from, m.index - 60), m.index)) && SOON_CLOSED.test(t.slice(next, next + 60))) { inBrackets = true; continue; }
+    out.push(t.slice(from, m.index + 1));
+    from = next;
+    inBrackets = false;
+  }
+  out.push(t.slice(from));
+  return out;
+}
+
 /** Yields, ee and dr stated in running text: a sentence with exactly one letter-suffixed ID and an explicit "92% yield", "95% ee"… */
 export function sentenceRecords(text: string): Rec[] {
   const out: Rec[] = [];
   const t = normalizeValues(text);
-  for (const sentence of t.split(after(/\s+(?=[A-Z(])/, /[.;]/))) {
+  for (const sentence of sentencesOf(t)) {
     if (NOT_SCOPE_SENTENCE.test(sentence)) continue;
     const [clean, notes] = splitFootnotes(sentence);
     // (not one with a capital letter: whose the value is can't be told from the other compounds of the sentence yet, "3A was converted in 90% yield into compound 4")

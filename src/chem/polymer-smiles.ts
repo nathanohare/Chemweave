@@ -10,7 +10,7 @@ import { flagOwners as flagOwnersOf } from './chiral-flag';
 import { withoutAcceptors, type Held } from './held-ligand';
 import { toMolfile } from './molfile';
 import { v30Lines } from './molfile-header';
-import { expandNumbered, groupsRound, ionLabel, visibleRepeatGroups, speciesDrawnOut, type MadeFor, type RepeatExpansion, type RepeatGroup, unitOf } from './polymer';
+import { expandNumbered, withoutStrays, groupsRound, ionLabel, visibleRepeatGroups, speciesDrawnOut, type MadeFor, type RepeatExpansion, type RepeatGroup, unitOf } from './polymer';
 import type { PlacedSpecies } from './species';
 
 /** What the chemistry engine is asked for a polymer: its molfile, and each repeat unit's and the end groups'. */
@@ -97,7 +97,8 @@ export function polymerForm(doc: Doc, atoms: readonly number[], species: readonl
   const alone = o.held ? null : withoutAcceptors(doc, new Set(atoms), owners);
   // (its brackets looked for again: a metal between them was one of a group's atoms)
   if (alone) return polymerForm(alone.doc, alone.ids, species, undefined, alone.owners, { ...o, held: alone.held });
-  groups = groups.filter((g) => !ionLabel(g.text));
+  // (a hydrogen bonded to nothing is in none of them: with it, a group inside another would not be found inside the one drawn out)
+  groups = withoutStrays(doc, groups.filter((g) => !ionLabel(g.text)));
   const x = expandNumbered(doc, atoms, groups, undefined, species, o.held), held = x ? x.held : o.held;
   const mine = new Set(atoms);
   // (the groups this structure is a unit of: a chain's brackets with a counterion of another
@@ -330,8 +331,8 @@ export async function polymerSmiles(form: PolymerForm, toSmiles: (mol: string) =
  * written as any structure is, and null for a polymer that can't be written. For Copy as SMILES, the clipboard, a picture's
  * alt text and a SMILES list, where one unit with its ends would be another compound. `mapped`: with the atoms' map numbers.
  */
-export async function smilesOfPolymer(doc: Doc, atoms: Iterable<number>, species: readonly PlacedSpecies[] | undefined, toSmiles: (mol: string) => Promise<string | null>, mapped = false, held?: Held): Promise<string | null | undefined> {
-  const form = polymerForm(doc, [...atoms], species ?? [], undefined, undefined, { mapped, ...(held ? { held } : {}) });
+export async function smilesOfPolymer(doc: Doc, atoms: Iterable<number>, species: readonly PlacedSpecies[] | undefined, toSmiles: (mol: string) => Promise<string | null>, mapped = false, held?: Held, flags?: Map<number, Shape>): Promise<string | null | undefined> {
+  const form = polymerForm(doc, [...atoms], species ?? [], undefined, flags, { mapped, ...(held ? { held } : {}) });
   return form ? (await polymerSmiles(form, toSmiles))?.smiles ?? null : undefined;
 }
 

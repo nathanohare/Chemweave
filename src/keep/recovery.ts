@@ -5,7 +5,7 @@
 // for updates), the copies stay and the next start offers to reopen them.
 
 import type { KeepStore } from './store';
-import { getText, getChecked, putText, keyPart } from './store';
+import { ANSWER_MS, getText, getChecked, inTime, putText, keyPart } from './store';
 
 /** A recovery copy begun: what it is a copy of, whether it is done, and whether its tab needs none any more. */
 interface Making { of: string; /** The tab's token as it began, and its name and file, with when that was saved. */ token: number; place: string; copy: ReturnType<Copyable['copy']>; done: boolean; dropped?: boolean }
@@ -174,6 +174,11 @@ const setFlags = (had: CopiedTab, t: Flags): void => {
 /** A session as its list is written (a made-up one's list then holds the names it was given). */
 const withoutRebuilt = (s: Session): Session => { const { rebuilt: _, asked: _asked, ...rest } = s; return rest; };
 
+/** A write that took too long, and may end yet (`end`). */
+class StillWriting extends Error {
+  constructor(why: string, readonly end: Promise<void>) { super(why); }
+}
+
 export class Recovery {
   private tabs = new Map<number, CopiedTab>();
   /** Each copied tab's token when it was copied. */
@@ -210,6 +215,36 @@ export class Recovery {
 
   private key(file: string): string {
     return `${FOLDER}/${keyPart(this.session)}/${file}`;
+  }
+
+  /** The writes and deletes that took too long and are still under way, by key. */
+  private stuck = new Set<string>();
+
+  /**
+   * One change to the store, waited for no longer than ANSWER_MS: one that never ends must not hold up
+   * every later copy. Until it ends, nothing more is asked for under its key (each would only wait
+   * behind it, a copy of a whole tab with it).
+   */
+  private async change(key: string, f: () => Promise<void>): Promise<void> {
+    const why = 'the place recovery copies are kept in does not answer';
+    if (this.stuck.has(key)) throw new Error(why);
+    const p = f();
+    let over = false;
+    const done = () => { over = true; this.stuck.delete(key); };
+    p.then(done, done);
+    try { await inTime(p, ANSWER_MS, why); } catch (e) {
+      if (over) throw e;
+      this.stuck.add(key);
+      throw new StillWriting(why, p);
+    }
+  }
+
+  private put(key: string, data: Uint8Array): Promise<void> {
+    return this.change(key, () => this.store.put(key, data));
+  }
+
+  private remove(key: string): Promise<void> {
+    return this.change(key, () => this.store.remove(key));
   }
 
   /** One thing at a time, so a slow copy and a beat never write the manifest out of order. */
@@ -252,14 +287,29 @@ export class Recovery {
           if (!t.dirty) { live.delete(t.id); continue; }
           const ext = /\.([A-Za-z0-9]+)$/.exec(c.name)?.[1] ?? 'bin';
           const file = `tab-${t.id}.${ext.toLowerCase()}`;
-          await this.putCopy(file, c.data);
-          if (had && had.file !== file) await this.store.remove(this.key(had.file)).catch(() => {});
-          this.tabs.set(t.id, { id: t.id, ...meta, file, copied: this.now() });
-          // (one made before its last changes: the next round copies it again)
-          this.tokens.set(t.id, of);
+          const kept = async () => {
+            if (had && had.file !== file) await this.remove(this.key(had.file)).catch(() => {});
+            this.tabs.set(t.id, { id: t.id, ...meta, file, copied: this.now() });
+            // (one made before its last changes: the next round copies it again)
+            this.tokens.set(t.id, of);
+          };
+          try { await this.putCopy(file, c.data); } catch (e) {
+            // (a slow disk rather than a dead one: once it is written after all, it is the tab's copy, unless
+            // the tab was saved (even if changed again), closed or given another file meanwhile)
+            if (e instanceof StillWriting) void e.end.then(() => this.serial(async () => {
+              if (!t.dirty || !this.awaited.has(t.id) || t.name !== meta.name || t.path !== meta.path || t.stamp !== meta.stamp) return;
+              this.awaited.delete(t.id);
+              await kept();
+              await this.writeManifest();
+            })).catch(() => {});
+            if (e instanceof StillWriting) this.awaited.add(t.id);
+            throw e;
+          }
+          await kept();
           n++;
         } catch (e) {
-          failed.set(t.id, e);
+          // (a structure drawn in its place since: it is copied once that is done, as one held from the start)
+          if (t.held) { if (this.failed.has(t.id)) held.set(t.id, this.failed.get(t.id)); } else failed.set(t.id, e);
         }
       }
       this.failed = new Map([...held, ...failed]);
@@ -317,7 +367,7 @@ export class Recovery {
       const name = `tab-${t.id}.${ext.toLowerCase()}`;
       const had = this.tabs.get(t.id);
       await this.putCopy(name, data);
-      if (had && had.file !== name) await this.store.remove(this.key(had.file)).catch(() => {});
+      if (had && had.file !== name) await this.remove(this.key(had.file)).catch(() => {});
       this.tabs.set(t.id, { id: t.id, name: t.name, mode: t.mode, path: t.path, stamp: t.stamp, file: name, copied: this.now(), ...flagsOf(t) });
       this.tokens.set(t.id, t.token);
       this.reopened.add(t.id);
@@ -360,7 +410,7 @@ export class Recovery {
     for (const id of ids) { const had = this.tabs.get(id); if (had) this.gone.add(had.file); this.forgetTab(id); }
     const listed = await this.writeManifest().then(() => true, () => false);
     let failed: unknown;
-    for (const file of [...this.gone]) try { await this.store.remove(this.key(file)); this.gone.delete(file); } catch (e) { failed ??= e; }
+    for (const file of [...this.gone]) try { await this.remove(this.key(file)); this.gone.delete(file); } catch (e) { failed ??= e; }
     if (!listed) await this.writeManifest();
     if (failed) throw failed;
   }
@@ -371,14 +421,18 @@ export class Recovery {
    * that still can't be deleted is called so until it is written over.
    */
   private async putCopy(file: string, data: Uint8Array): Promise<void> {
-    if (this.gone.has(file)) await this.store.remove(this.key(file)).then(() => this.gone.delete(file), () => {});
+    if (this.gone.has(file)) await this.remove(this.key(file)).then(() => this.gone.delete(file), () => {});
     if (this.goneListed.has(file) && !this.gone.has(file)) await this.writeManifest();
-    await this.store.put(this.key(file), data);
+    await this.put(this.key(file), data);
     // (a list that can't be written still calls it so)
     if (this.gone.delete(file)) try { await this.writeManifest(); } catch (e) { this.gone.add(file); throw e; }
   }
 
+  /** The tabs whose copy is still being written, after it was given up waiting for. */
+  private awaited = new Set<number>();
+
   private forgetTab(id: number): void {
+    this.awaited.delete(id);
     this.tabs.delete(id);
     this.tokens.delete(id);
     this.reopened.delete(id);
@@ -396,6 +450,7 @@ export class Recovery {
   closed(id: number): Promise<void> {
     return this.serial(async () => {
       this.making.delete(id);
+      this.awaited.delete(id);
       if (this.tabs.has(id)) await this.dropTabs([id]);
     });
   }
@@ -431,9 +486,10 @@ export class Recovery {
       if (this.tabs.size === gone.length && !this.locks.length) {
         this.tabs.clear();
         this.tokens.clear();
+        this.awaited.clear();
         this.reopened.clear();
         this.gone.clear();
-        await this.store.remove(`${FOLDER}/${keyPart(this.session)}`);
+        await this.remove(`${FOLDER}/${keyPart(this.session)}`);
         return;
       }
       if (!gone.length) return;
@@ -463,7 +519,7 @@ export class Recovery {
     this.stopping = false;
     const s: Session = { session: this.session, started: this.started, beat: this.now(), tabs: [...this.tabs.values()], ...(this.locks.length ? { locks: this.locks } : {}), ...(this.gone.size ? { gone: [...this.gone] } : {}),
       ...(this.holdsLock ? { held: true } : {}), ...(stopped ? { stopped: true } : {}) };
-    await putText(this.store, this.key(MANIFEST), JSON.stringify(s));
+    await this.put(this.key(MANIFEST), new TextEncoder().encode(JSON.stringify(s)));
     this.goneListed = new Set(s.gone);
   }
 
@@ -475,10 +531,11 @@ export class Recovery {
     return this.serial(async () => {
       this.tabs.clear();
       this.tokens.clear();
+      this.awaited.clear();
       this.making.clear();
       this.gone.clear();
       this.locks = [...new Set(locks)].sort();
-      await this.store.remove(`${FOLDER}/${keyPart(this.session)}`);
+      await this.remove(`${FOLDER}/${keyPart(this.session)}`);
       if (this.locks.length) await this.writeManifest();
     });
   }
@@ -585,7 +642,8 @@ export class Recovery {
       }
       if (s && !s.tabs.length && s.locks?.length && now - last <= days * 86_400_000) continue;
       if (!s || !s.tabs.length || now - last > days * 86_400_000) {
-        await this.store.remove(`${FOLDER}/${e.name}`);
+        // (one that can't be taken away just now is no reason to say there are no copies)
+        await this.store.remove(`${FOLDER}/${e.name}`).catch(() => {});
         continue;
       }
       out.push(s);

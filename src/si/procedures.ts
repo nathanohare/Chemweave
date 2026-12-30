@@ -90,7 +90,7 @@ export function fillSentence(sentence: string, typed: Json, auto: Record<string,
           value = [R(`[${m[1].trim()}]`)];
           problems?.push(`no value for {${m[1].trim()}}`);
         }
-        for (const v of value) out.push(R(v.text, { bold: v.bold || r.bold, italic: v.italic || r.italic, valign: v.valign && v.valign !== 'normal' ? v.valign : r.valign, ref: v.ref, underline: v.underline || r.underline, src: v.src }));
+        for (const v of value) out.push(R(v.text, { bold: v.bold || r.bold, italic: v.italic || r.italic, valign: v.valign && v.valign !== 'normal' ? v.valign : r.valign, ref: v.ref, underline: v.underline || r.underline, ...(v.ref ? {} : { src: v.src }) }));
         pos = m.index! + m[0].length;
       }
       if (pos < r.text.length) out.push({ ...r, text: r.text.slice(pos) });

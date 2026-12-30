@@ -395,10 +395,14 @@ export interface EmbeddedRoom { unpacked: number; xml: number }
 
 /** Whether a part starts as XML does, whatever its name: with "<", after a byte order mark or blanks. */
 function startsAsXml(b: Uint8Array): boolean {
+  // (looked up, as a small zip can hold hundreds of megabytes of blanks)
   let i = 0;
-  while (i < b.length && [0xef, 0xbb, 0xbf, 0xff, 0xfe, 0, 9, 10, 13, 32].includes(b[i])) i++;
+  while (i < b.length && BEFORE_XML[b[i]]) i++;
   return b[i] === 0x3c;
 }
+/** The bytes that may stand before the "<" of XML. */
+const BEFORE_XML = new Uint8Array(256);
+for (const c of [0xef, 0xbb, 0xbf, 0xff, 0xfe, 0, 9, 10, 13, 32]) BEFORE_XML[c] = 1;
 
 /**
  * Unpack an Office or OpenDocument file (a zip). A small hostile or damaged zip can hold parts that
@@ -626,7 +630,9 @@ export class PackageReader {
       throw e;
     }
     if (doc) {
-      for (const r of Array.from(doc.getElementsByTagNameNS(NS.rels, 'Relationship'))) {
+      // (the elements gone through one after another: the command line's page takes a time for a list of n of them that grows with n × n)
+      for (const r of kids(doc.documentElement, 'Relationship')) {
+        if (r.namespaceURI !== NS.rels) continue;
         const external = r.getAttribute('TargetMode') === 'External';
         const target = r.getAttribute('Target') ?? '';
         m.set(r.getAttribute('Id') ?? '', { type: r.getAttribute('Type') ?? '', target: external ? target : this.named(resolvePath(from || 'x', target)), external });
