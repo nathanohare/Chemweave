@@ -320,8 +320,13 @@ const kept = new WeakMap<HTMLElement, Kept>();
 /** How many of a box's last changes are kept. */
 const KEPT = 20;
 
-/** A box was drawn again with other text: what is typed next is compared with that. */
-export function boxRedrawn(box: HTMLElement): void { const k = kept.get(box); if (k) k.now = box.innerHTML; }
+/** A box was drawn again: what is typed next is compared with what it shows now. `isOther`: with a text that was not typed here, so none of its spaces were. */
+export function boxRedrawn(box: HTMLElement, isOther = false): void {
+  const k = kept.get(box);
+  if (!k) return;
+  k.now = box.innerHTML;
+  if (isOther) { k.changes = []; k.typed.clear(); }
+}
 
 /** What is kept of a box for its Undo, and the one listener that uses it. */
 function keptOf(box: HTMLElement): Kept {
@@ -373,7 +378,7 @@ function settleSpaces(box: HTMLElement, k: Kept, how: string, /** The paragraph 
   if (!k.typed.size) return;
   // (only the paragraphs that were changed: the same words in another one can have a non-breaking space someone wants there)
   // (texts beside each other as one: they are, once the HTML is read again)
-  const htmlOf = (b: Block): string => b.nodes().map((n) => (n instanceof Element ? `\n${n.outerHTML}\n` : (n.textContent ?? ''))).join('');
+  const htmlOf = (b: Block): string => b.nodes().map((n) => (n instanceof Element ? `\n${n.outerHTML}\n` : (n.textContent ?? ''))).join('').replace(/\r\n?/g, '\n');
   let changed: Block[];
   if (typeof since === 'string') {
     const old = document.createElement('template');

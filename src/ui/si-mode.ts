@@ -9,6 +9,7 @@
 
 import { commandRun } from '../last-commands';
 import { savingField } from '../editor/field-keys';
+import { pairInOrder } from '../si/outside-change';
 import { twoD } from '../si/spectrum-2d';
 import { textBlockName } from '../si/front-layout';
 import { lastPageBeforeSpectra, pagesTo, siPageCount, withPageCount, writesPageCount, type Laid, type LaidDoc } from '../si/spectra-pages';
@@ -6942,9 +6943,12 @@ export class SiMode {
       const isMoved = list.length !== lines.filter((x) => !x.isGone).length, isOthers = (k: number): boolean => hasTwin && !!partText(list[k].label);
       const only = named.includes(at) && !(isMoved && isOthers(at)) ? at : named.length === 1 && !isOthers(named[0]) ? named[0] : -1;
       // (one that got an ID in its place is this line's, whatever other report says the same)
-      // (nor when one just like it is where another line's was, which shows something else: this one's has moved there)
-      const moved = list.findIndex((x, k) => isIt(x) && !lines.some((o, n) => !o.isGone && placeOf(n) === k && o.now === was.now));
-      const same = (list[at] && isIt(list[at])) || (only === at && !isMoved && moved < 0) ? at : moved >= 0 ? moved : list.findIndex(isIt), i = same >= 0 ? same : only;
+      // (each line's report by the order they are in, those that read the same first, then those that only got an ID or a label:
+      // so of two that read the same each line has its own, whatever was put in or taken out before them)
+      const live = lines.filter((x) => !x.isGone), texts = list.map((x) => JSON.stringify(x)), its = live.map((x) => { const o = JSON.parse(x.now) as Json; return { x, o, bare: bare(o, true) }; });
+      const bares = list.map((x) => bare(x, true)), plain = list.map((x) => bare(x, false)), pairs = pairInOrder(its, list.map((_, k) => k), ({ x, o, bare: b }, k) => (x.now === texts[k] || (!!partText(o.id) && partText(o.id) === partText(list[k].id)) ? live.length + 1 : !partText(o.id) && b === (partText(o.label) ? bares : plain)[k] ? 1 : 0));
+      const own = pairs[live.findIndex((x) => x === was)] ?? -1, taken = new Set(pairs.filter((k) => k !== own));
+      const same = own >= 0 && isIt(list[own]) ? own : only === at && !isMoved ? at : list.findIndex((x, k) => isIt(x) && !taken.has(k)), i = same >= 0 ? same : only;
       f(list, i);
       return p.setValue(c, 'nmr', list);
     };
@@ -6962,7 +6966,7 @@ export class SiMode {
         // none there, one another line shows, or as many as were taken out or put in that its place is not known, it is a new one)
         const byId = id ? list.findIndex((x) => partText(x.id) === id) : -1;
         const own = list[placeOf(at)];
-        const there = list.length === lines.filter((x) => !x.isGone).length && !id && !partText(own?.id) && partText(own?.nucleus) === nucleus(shown.now) && !lines.some((x) => x !== shown && x.now === JSON.stringify(own));
+        const there = list.length === lines.filter((x) => !x.isGone).length && !id && !partText(own?.id) && partText(own?.nucleus) === nucleus(shown.now) && !lines.some((x) => x !== shown && !x.isGone && x.now === JSON.stringify(own));
         const to = i >= 0 ? list[i] : byId >= 0 ? list[byId] : there ? own : null;
         const { id: _id, label, ...rest } = JSON.parse(shown.now) as Json;
         // (its label too, unless a report of the nucleus it has now has it: a label names one)

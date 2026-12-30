@@ -37,6 +37,25 @@ describe('a shared SI project', () => {
     expect(old).toContain('3 | NaBH4 (1.5) | EtOH | 0 °C | 30 min | 90');
   });
 
+  it('does not tell a value of a column that was put back and deleted before the row was', async () => {
+    const t = await two(), at = `${t.b.project.section('s-c1aa3466').folder}/tables/t-1ece4eb2.json`, first = (await t.b.folder.readText(at))!;
+    const save = async (): Promise<void> => { for (const p of [t.b, t.a]) { await p.live.save(); settle(t.cloud); } };
+    const change = async (f: (o: never) => void): Promise<void> => {
+      const o = JSON.parse((await t.b.folder.readText(at))!) as never;
+      tableIds(o); f(o); markIds(o);
+      await t.b.folder.writeText(at, JSON.stringify(o, null, 2) + '\n');
+      await save();
+    };
+    await change((o) => { deleteRow(o, 3); deleteColumn(o, 5); });
+    await t.b.folder.writeText(at, first); await save();
+    await change((o) => { deleteColumn(o, 5); });
+    await change((o) => { deleteRow(o, 3); });
+    await save();
+    const s = t.a.live.session, cards = new Reviewer(s.state, s.who, { compound: () => null, isMine: (e) => e.who === s.who }).open({ base: {}, cards: {} });
+    const old = cards.flatMap((c) => (c.type === 'update' ? c.parts.map((x) => x.old?.text ?? '') : []));
+    expect(old.filter((x) => x.startsWith('3 | NaBH4'))).toEqual(['3 | NaBH4 (1.5) | EtOH | 0 °C | 30 min']);
+  });
+
   it('no longer says that a change file can’t be read once only a picture of it has not arrived', () => {
     const where = 'B 1 (LAPTOP).chemchanges', look = (problem: Partial<Problem> | null, was: Said[]) => sharedWords({ isChanged: false, brought: [], missing: [], problems: problem ? [{ ...problem, where }] : [] } as never, 'My SI.chemsi', was, false);
     const first = look({ what: 'damaged' }, []);
@@ -72,6 +91,15 @@ describe('typing on SI Project’s pages', () => {
   it('in the first of two equal NMR reports changes that one right after one before it was removed', async () => {
     expect(await typed([other, same, same], [same, same], 1, 0)).toEqual(['typed', 'one']);
     expect(await typed([other, same, same], [same, same], 2, 0)).toEqual(['one', 'typed']);
+  });
+
+  it('in one of two equal NMR reports changes that one after another program put one in or took one out before them', async () => {
+    for (const [before, now, at, then] of [
+      [[same, same], [other, same, same], 0, ['zero', 'typed', 'one']], [[same, same], [other, same, same], 1, ['zero', 'one', 'typed']],
+      [[other, same, same], [same, same], 1, ['typed', 'one']], [[other, same, same], [same, same], 2, ['one', 'typed']],
+    ] as const) expect(await typed([...before], [...now], at)).toEqual(then);
+    // (its own text was changed there: the other one, which was not, is left)
+    expect((await typed([same, same], [{ ...same, text: 'theirs' }, same], 0)).at(1)).toBe('one');
   });
 
   /** A box in which the formula at the end of the paragraph `at` was just formatted, as Chromium does it. */
@@ -121,6 +149,20 @@ describe('typing on SI Project’s pages', () => {
     box.lastChild!.firstChild!.textContent += 's';
     box.dispatchEvent(new Event('input'));
     expect(lines()).toEqual(['H2SO4\u00a0solution', 'Ends']);
+    // (nor when typed in the same line)
+    box.firstChild!.lastChild!.textContent += 's';
+    box.dispatchEvent(new Event('input'));
+    expect(lines()).toEqual(['H2SO4\u00a0solutions', 'Ends']);
+  });
+  it('leaves the non-breaking space after a formula when a compound’s ID changes elsewhere', () => {
+    let id = '1a';
+    const rich = new SiRichBox('H2SO4 \nH_{2}SO_{4}\u00a0solution @{c-1}\nEnd', { label: () => id, changed: () => {} } as never, true), box = rich.el;
+    formatted(box, 0);
+    expect(box.childNodes[1].textContent).toBe('H2SO4\u00a0solution 1a');
+    id = '2b'; rich.relabel();
+    box.lastChild!.firstChild!.textContent += 's';
+    box.dispatchEvent(new Event('input'));
+    expect(box.childNodes[1].textContent).toBe('H2SO4\u00a0solution 2b');
   });
 });
 

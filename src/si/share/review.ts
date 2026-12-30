@@ -396,7 +396,11 @@ export class Reviewer {
     const open = new Set(this.s.conflicts.flatMap((c) => (c.state === 'open' && c.id.endsWith('|deleted') ? [...c.accept, ...c.reject].map((p) => p[0]) : [])));
     // (a column taken out in the same save as the row: the cell where they met is told with both)
     // (or in one of the saves that took them out: someone else can have taken one of them out as well)
-    const goneBy = (k: string): Entry[] => { const l = this.s.versions(k), back = takenBack(l); return l.flatMap((v) => (!v.undo && !back.has(v) && v.value === null && v.entry ? [v.entry] : [])); }, by = new Set(goneBy(key));
+    const goneBy = (k: string): Entry[] => {
+      const l = this.s.versions(k), back = takenBack(l), its = l.filter((v) => !v.undo && !back.has(v));
+      // (not one from before it was put in again)
+      return its.slice(its.map((v) => v.value !== null).lastIndexOf(true) + 1).flatMap((v) => (v.entry ? [v.entry] : []));
+    }, by = new Set(goneBy(key));
     const shown = there.size ? l.filter((k) => { const i = at.get(of(k)); return i !== undefined && (there.has(across[i]) || open.has(across[i]) || goneBy(across[i]).some((e) => by.has(e))); }).sort((a, b) => at.get(of(a))! - at.get(of(b))!) : l;
     const own = whose === null ? null : this.s.view(whose), is = (v: string | null | undefined): v is string => typeof v === 'string' && v !== '-';
     return shown.flatMap((k) => { const v = own?.val(k); return is(v) ? v : this.stood(k, undefined, is) ?? []; });
