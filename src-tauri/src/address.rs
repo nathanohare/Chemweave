@@ -112,6 +112,16 @@ pub(crate) fn may_follow_keyed(from: &str, to: &str) -> bool {
         && matches!((leads_to(from), leads_to(to)), (Some(a), Some(b)) if a == b)
 }
 
+/// Whether two addresses lead to the same site as a question names it: the same host, and the same port
+/// where one is named that isn't the scheme's own (so from http to https of one host is the same).
+pub(crate) fn same_site(a: &str, b: &str) -> bool {
+    let site = |u: &str| {
+        let own = if u.get(..6).is_some_and(|s| s.eq_ignore_ascii_case("https:")) { 443 } else { 80 };
+        leads_to(u).map(|(name, port)| (name, Some(port).filter(|p| *p != own)))
+    };
+    matches!((site(a), site(b)), (Some(x), Some(y)) if x == y)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,6 +148,21 @@ mod tests {
         assert!(!may_follow_keyed("https://api.zotero.org/a", "https://example.org/b"));
         assert!(!may_follow_keyed("https://api.zotero.org/a", "https://api.zotero.org@example.org/b"));
         assert!(!may_follow_keyed("https://api.zotero.org/a", "https://api.zotero.org.example.org/b"));
+    }
+
+    #[test]
+    fn a_site_is_the_same_as_a_question_names_it() {
+        for (a, b, same) in [
+            ("http://example.org/a", "https://EXAMPLE.org/b", true),
+            ("https://example.org:443/a", "https://example.org/b", true),
+            ("https://example.org:8443/a", "http://example.org:8443/b", true),
+            ("https://example.org/a", "https://example.org:8443/b", false),
+            ("https://example.org/a", "https://www.example.org/b", false),
+            ("https://example.org/a", "https://example.org@example.net/b", false),
+            ("https://example.org/a", "not an address", false),
+        ] {
+            assert_eq!(same_site(a, b), same, "{a} {b}");
+        }
     }
 
     #[test]

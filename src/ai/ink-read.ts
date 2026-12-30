@@ -2,6 +2,7 @@
 // pictures for the linked AI model, and its answer read back as structures, arrows and text, each
 // with the marks it was read from. Where a thing goes comes from its marks, not from the model.
 
+import { cutAt } from '../feedback';
 import { dist, norm, perp, sub, type Rect, type Vec } from '../geom';
 import { alongStroke } from '../design/ink-snap';
 import { jsonObjects } from '../recognise/ai-json';
@@ -206,7 +207,7 @@ export function inkQuestion(plain: string, numbered: string): AiQuestion {
 
 /** The longest text taken from an answer, and the most items. */
 const LONGEST = 2000, MOST_ITEMS = 200;
-const text = (v: unknown): string => (typeof v === 'string' ? v.trim().slice(0, LONGEST) : typeof v === 'number' ? String(v) : '');
+const text = (v: unknown): string => (typeof v === 'string' ? cutAt(v.trim(), LONGEST) : typeof v === 'number' ? String(v) : '');
 
 /** Whether what the model gave was longer than `text` keeps, so what is kept is cut short. */
 const cutShort = (v: unknown): boolean => typeof v === 'string' && v.trim().length > LONGEST;

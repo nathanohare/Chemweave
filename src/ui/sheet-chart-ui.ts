@@ -727,7 +727,9 @@ export class SheetCharts {
           if (fit.kind === 'linear' && f.intercept === undefined && s.x && c.kind === 'scatter' && !this.target) btns.append(button('Insert into Cells…', () => void this.fitToCells(i)));
           box.append(btns);
           out.push(box);
-        } else out.push(note(fromAbove(f.kind) && f.intercept !== undefined && !(f.intercept > 0)
+        } else out.push(note(data[i]?.words
+          ? 'No line: the x values are text, not numbers.'
+          : fromAbove(f.kind) && f.intercept !== undefined && !(f.intercept > 0)
           ? 'No line: this fit never reaches 0, so its value at x = 0 must be more than 0.'
           : isChemFit(f.kind)
           ? 'Not enough valid points to fit (rate fits need y > 0; Arrhenius and Eyring need k > 0 and T above absolute zero).'
