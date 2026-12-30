@@ -133,6 +133,11 @@ export function obfuscate(ttf: Uint8Array, guid: string): Uint8Array {
   return out;
 }
 
+/** Whether a font file obfuscated with this GUID starts as a font does (OpenType 1.9, Organization of an OpenType Font: 00010000, OTTO, true, ttcf). */
+export function isObfuscatedWith(bytes: Uint8Array, guid: string): boolean {
+  return /^(?:\x00\x01\x00\x00|OTTO|true|ttcf)$/.test(String.fromCharCode(...obfuscate(bytes.subarray(0, 4), guid)));
+}
+
 /** PowerPoint's embedded font: the TrueType in an Embedded OpenType (version 2.0) wrapper, uncompressed. */
 export function toEot(ttf: Uint8Array): Uint8Array {
   const f = fontInfo(ttf);

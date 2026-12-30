@@ -852,7 +852,8 @@ function innerCharges(frag: Element): [number, number, boolean][] {
       }
     }
     for (const m of pendingMulti.splice(0)) {
-      const atoms = m.ids.map((x) => nodeIds.get(x)).filter((x): x is number => x !== undefined);
+      // (each once, and never another such point, which only a damaged file names: see Doc.updateAtom)
+      const atoms = [...new Set(m.ids.map((x) => nodeIds.get(x)).filter((x): x is number => x !== undefined && !doc.atoms.get(x)?.multi))];
       // (one that can't be shown is no atom of the drawing: it stays in the file as it is)
       if (atoms.length >= 2) { from('a', m.id, m.el); doc.updateAtom(m.id, { multi: atoms }); if (doc.atoms.get(m.id)!.variable) variables.push({ ...m, ring: ringFromTag(m.el, nodeIds) }); }
       else { doc.removeAtom(m.id); nodeIds.delete(m.key); skip('multicenter attachment without its atoms'); }
@@ -1957,19 +1958,24 @@ function innerCharges(frag: Element): [number, number, boolean][] {
           // pictures: ChemDraw keeps a PNG copy of each (with Windows metafiles beside it)
           const bb = pts(ch.getAttribute('BoundingBox'));
           if (bb.length === 4) {
-            const pic = opts.pictures === false ? null : pictureOf(ch, pictureBudget);
             // the picture's other settings, and whether ChemDraw still holds the picture written
             // for its chart, equation or crystal structure (else the picture ChemDraw has wins)
             let extra: Partial<Shape> = {};
-            let trusted = true;
+            let trusted = true, px: Shape['px'];
             try {
               const tag = kids(ch).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === PICTURE_TAG)?.getAttribute('Value');
               const got = tag ? JSON.parse(tag) as Record<string, unknown> : null;
               if (got) {
                 trusted = sameSeen(got.seen, pictureSeen(ch));
                 extra = pictureSettings(got);
+                const size = got.px as { w?: unknown; h?: unknown } | undefined, long = (v: unknown): v is number => typeof v === 'number' && v > 0 && v < 1e6;
+                if (long(size?.w) && long(size?.h)) px = { w: size.w, h: size.h };
               }
             } catch { extra = {}; }
+            // (its own data where the file could only hold a gray box for it, unless another picture has taken the box's place since)
+            const data = trusted ? kids(ch).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === KEPT_PICTURE_TAG)?.getAttribute('Value') : null;
+            const pic = opts.pictures === false ? null : pictureOf(ch, pictureBudget, data);
+            if (px && data && pic?.src === data) pic.px = px;
             // (the data of a chart or equation saved here, each part of it sound; else it is the picture alone, and that is said)
             const kept = <T>(name: string, sound: (got: T) => boolean): T | undefined => {
               const tag = kids(ch).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === name)?.getAttribute('Value') ?? null;
@@ -2513,52 +2519,59 @@ function readSteps(all: Element[], refs: () => Map<Element, string>, doc: Doc): 
   const byId = new Map<string, Element>();
   // (fonts are numbered on their own: a font's id can be the same as a drawn object's)
   for (const el of all) { const id = el.getAttribute('id'); if (id && el.nodeName !== 'font' && !byId.has(id)) byId.set(id, el); }
-  const refsOf = (el: Element | undefined, out: string[]) => {
-    if (!el) return;
-    const own = refOf.get(el);
-    if (own) { if (!out.includes(own)) out.push(own); return; }
-    // (a lone label read as text, readFragment's asText: the step may name its node)
-    if (el.nodeName === 'n') { for (const t of kids(el)) if (t.nodeName === 't' && refOf.has(t)) refsOf(t, out); return; }
-    if (el.nodeName === 'fragment') {
-      const n = kids(el).find((k) => k.nodeName === 'n' && refOf.has(k));
-      if (n) refsOf(n, out);
-      for (const k of kids(el)) if (k.nodeName === 'n' && !refOf.has(k)) refsOf(k, out);
-      return;
-    }
-    if (el.nodeName === 'group') for (const k of kids(el)) refsOf(k, out);
+  /** What the elements with these ids are, or hold where they are groups, each once: an id given again, or an element inside two of them, is not walked again (a file of 65 KB took 19 s). */
+  const refsOf = (els: Iterable<Element | undefined>): string[] => {
+    const out = new Set<string>(), seen = new Set<Element>();
+    const add = (el: Element | undefined): void => {
+      if (!el || seen.has(el)) return;
+      seen.add(el);
+      const own = refOf.get(el);
+      if (own) { out.add(own); return; }
+      // (a lone label read as text, readFragment's asText: the step may name its node)
+      if (el.nodeName === 'n') { for (const t of kids(el)) if (t.nodeName === 't' && refOf.has(t)) add(t); return; }
+      if (el.nodeName === 'fragment') {
+        const n = kids(el).find((k) => k.nodeName === 'n' && refOf.has(k));
+        if (n) add(n);
+        for (const k of kids(el)) if (k.nodeName === 'n' && !refOf.has(k)) add(k);
+        return;
+      }
+      if (el.nodeName === 'group') for (const k of kids(el)) add(k);
+    };
+    for (const el of els) add(el);
+    return [...out];
   };
+  const idsIn = (text: string | null | undefined): string[] => [...new Set((text ?? '').split(/\s+/).filter(Boolean))];
   /** The roles of steps that name more than one arrow, for the arrows after the first (below). */
   const shared: { arrows: Arrow[]; roles: StepRoles }[] = [];
   for (const st of all) {
     if (st.nodeName !== 'step') continue;
-    const arrows: string[] = [];
-    for (const id of (st.getAttribute('ReactionStepArrows') ?? '').split(/\s+/).filter(Boolean)) {
-      let el = byId.get(id);
-      const newer = el?.getAttribute('SupersededBy');
-      if (el && !refOf.has(el) && newer) el = byId.get(newer);
-      refsOf(el, arrows);
-    }
+    const named = idsIn(st.getAttribute('ReactionStepArrows'));
+    const arrows = refsOf(named.map((id) => {
+      const el = byId.get(id), newer = el?.getAttribute('SupersededBy');
+      return el && !refOf.has(el) && newer ? byId.get(newer) : el;
+    }));
     // (a step can name more than one arrow: each has its roles, up to the most writeSteps looks at)
     const own = arrows.map((a) => (a[0] === 'r' ? doc.arrows.get(Number(a.slice(1))) : undefined)).filter((r): r is Arrow => !!r && !r.step).slice(0, MAX_STEP_ARROWS);
     if (!own.length) continue;
     const roles: StepRoles = { reactants: [], products: [], above: [], below: [] };
     // (a group that holds the step's own arrow is the scheme round it, not one of its roles: ChemDraw
     // keeps steps that later grouping and edits have left behind; and an arrow is never a role)
-    const arrowEls = new Set((st.getAttribute('ReactionStepArrows') ?? '').split(/\s+/).flatMap((id) => { const e = byId.get(id), n = e?.getAttribute('SupersededBy'); return [e, n ? byId.get(n) : undefined].filter((x): x is Element => !!x); }));
-    const holdsArrow = (el: Element | undefined): boolean => !!el && el.nodeName === 'group' && kids(el).some((k) => arrowEls.has(k) || holdsArrow(k));
+    const round = new Set<Element>();
+    for (const id of named) {
+      const e = byId.get(id), n = e?.getAttribute('SupersededBy');
+      for (const x of [e, n ? byId.get(n) : undefined]) for (let up = x?.parentElement; up && up.nodeName === 'group' && !round.has(up); up = up.parentElement) round.add(up);
+    }
     for (const [attr, key] of STEP_ROLES) {
-      const list: string[] = [];
-      for (const id of (st.getAttribute(attr) ?? '').split(/\s+/).filter(Boolean)) { const el = byId.get(id); if (!holdsArrow(el)) refsOf(el, list); }
-      for (let i = list.length - 1; i >= 0; i--) if (list[i][0] === 'r') list.splice(i, 1);
+      const list = refsOf(idsIn(st.getAttribute(attr)).map((id) => byId.get(id)).filter((el) => !el || !round.has(el))).filter((x) => x[0] !== 'r');
       if (list.length || key !== 'plusses') (roles[key] as string[]) = list;
     }
     // a cycle's step names, written inside it (ChemDraw counts them as below the arrow)
-    const inside: string[] = [];
     const tag = kids(st).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === INSIDE_TAG)?.getAttribute('Value');
-    for (const id of (tag ?? '').split(/\s+/).filter(Boolean)) refsOf(byId.get(id), inside);
+    const inside = refsOf(idsIn(tag).map((id) => byId.get(id)));
     if (inside.length) {
+      const held = new Set(inside);
       roles.inside = inside;
-      roles.below = roles.below.filter((x) => !inside.includes(x));
+      roles.below = roles.below.filter((x) => !held.has(x));
     }
     // roles chosen by hand (G1-15) and per-step cycle reagent-arrow override
     const chosen = kids(st).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === STEP_TAG)?.getAttribute('Value');
@@ -3103,16 +3116,17 @@ const ownTagOf = (e: Element, name: string) => kids(e).find((k) => k.nodeName ==
 
 /** A step's arrow elements: the ones it names, and the arrows that took their place. */
 function stepArrows(st: Element, byId: Map<string, Element>): Element[] {
-  const out: Element[] = [];
+  // (each once, however often the step names it)
+  const out = new Set<Element>();
   for (const id of (st.getAttribute('ReactionStepArrows') ?? '').split(/\s+/).filter(Boolean)) {
     const el = byId.get(id);
     if (!el) continue;
-    out.push(el);
+    out.add(el);
     const newer = el.getAttribute('SupersededBy');
     const n = newer ? byId.get(newer) : undefined;
-    if (n) out.push(n);
+    if (n) out.add(n);
   }
-  return out;
+  return [...out];
 }
 
 const idMap = (root: Element): Map<string, Element> => {
@@ -3278,6 +3292,10 @@ export function sameSeen(was: unknown, now: ReturnType<typeof pictureSeen>): boo
 export const ALT_TAG = 'Chem Illustrator alt text';
 /** A picture that is a lab figure (a crystal structure): its data, so it opens in its window again. */
 export const PLATE_TAG = 'Chem Illustrator lab figure';
+/** A picture's own data (a data URL), kept where no picture ChemDraw shows could be made of it (a TIFF): a gray box is beside it. */
+export const KEPT_PICTURE_TAG = 'Chem Illustrator picture data';
+/** A picture's data URL, as that tag keeps it: an image, or bytes of a kind that isn't known. */
+export const PICTURE_DATA = /^data:(?:image\/|application\/octet-stream[;,])/i;
 export const OWN_PICTURE = 'ChemIllustratorPicture';
 export const OWN_CROP = 'ChemIllustratorCrop';
 
@@ -3288,16 +3306,18 @@ const HEX = (() => {
   return t;
 })();
 
-/** The picture in a ChemDraw embedded object, when there is one this program can show. */
-function pictureOf(el: Element, budget: UnpackBudget): { src: string; px: { w: number; h: number }; crop: Shape['crop'] | null } | null {
-  const own = el.getAttribute(OWN_PICTURE);
+/** The picture in a ChemDraw embedded object, when there is one this program can show or keeps there itself (`kept`, KEPT_PICTURE_TAG). */
+function pictureOf(el: Element, budget: UnpackBudget, kept?: string | null): { src: string; px: { w: number; h: number }; crop: Shape['crop'] | null } | null {
+  const own = el.getAttribute(OWN_PICTURE) ?? kept;
   const c = pts(el.getAttribute(OWN_CROP));
   const crop = c.length === 4 && c.every(Number.isFinite) ? { l: c[0], t: c[1], r: c[2], b: c[3] } : null;
-  if (own?.startsWith('data:image/')) {
+  if (own && PICTURE_DATA.test(own)) {
     try {
       const { mime, bytes } = fromDataUrl(own);
       return { src: own, px: imageSize(bytes, mime) ?? { w: 100, h: 100 }, crop };
     } catch {
+      // (text a browser shows though it isn't written quite right, an SVG with width="100%": the box beside it is no picture of it)
+      if (own === kept && !/^[^,]*;\s*base64\s*,/i.test(own)) return { src: own, px: { w: 100, h: 100 }, crop };
       // fall back to the PNG
     }
   }

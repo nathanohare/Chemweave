@@ -25,7 +25,7 @@
 // ACD/ChemSketch's .sk2 has no published description, so it isn't read (ChemSketch saves MOL).
 
 import { sdTitle } from './sd-text';
-import { C4W_NS, c4wBondLook, cmlBondOrder, cmlLabel, MAX_CML_LABEL, saidLabel } from './cml';
+import { C4W_NS, c4wBondLook, cmlBondOrder, cmlLabel, MAX_CML_LABEL, saidLabel, stereoMark } from './cml';
 import { Doc, PARTIAL, pairsToGive, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, keepOnPage, shiftDrawing, type Arrow, type BondDisplay, type Caption, type EnhancedStereo, type StepRoles, type UsedStereoGroups } from '../model';
 import type { DocStyle } from '../style';
 import { graphSmilesOf } from '../chem/group-smiles';
@@ -1879,19 +1879,11 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
         if (mrv && queryType) { f.order = 1; f.query = true; }
         if (convention === 'cxn:coord') f.dative = true;
         const st = b ? kids(b, 'bondStereo')[0] : undefined;
-        // (the mark as text, W or H, or as a dictRef, cml:W or cml:H, as the CML schema has it; or as
-        // MDL convention values, BIOVIA CTfile Formats' bond stereo: 1 wedge, 6 hash, 4 either, as
-        // RDKit's Marvin reader reads them)
-        const sv = (st?.textContent ?? '').trim() || (st?.getAttribute('dictRef') ?? '').replace(/^cml:/, '') || st?.getAttribute('convention') || '';
-        const mdl = st?.getAttribute('convention') === 'MDL' ? st.getAttribute('conventionValue')?.trim() : undefined;
-        const single = f.order === 1 || f.order === 1.5;
-        if (single && (sv === 'W' || mdl === '1')) f.stereo = 'wedge';
-        else if (single && (sv === 'H' || mdl === '6')) f.stereo = 'hash';
-        else if (single && (sv === 'S' || mdl === '4')) f.stereo = 'wavy';
-        // (a crossed (either) double bond: MDL conventionValue 3, as Marvin writes it; coordinators #1078;
-        // or S, as Chem4Word writes and reads its indeterminate bond of any order: Chem4Word Version3-2
-        // source, Chem4Word.Model2 Bond.StereoFromString)
-        else if (f.order === 2 && (mdl === '3' || sv === 'S')) f.stereo = 'wavy';
+        // (as readCml reads it: text, W, H or S, or a dictRef, before a MDL convention value, 1 wedge, 6 hash, 4 either, and
+        // 3 a crossed, either, double bond as Marvin writes it, coordinators #1078)
+        const mark = stereoMark(st, f.order);
+        if (f.order === 1 || f.order === 1.5) { if (mark === 'W') f.stereo = 'wedge'; else if (mark === 'H') f.stereo = 'hash'; else if (mark === 'S') f.stereo = 'wavy'; }
+        else if (f.order === 2 && mark === 'S') f.stereo = 'wavy';
         // (this program's own looks, and Chem4Word's thick bond, as a Word file's structure is read)
         const said = b && !mrv ? c4wBondLook(b, f.order) : {};
         if (said.display === 'dative') f.dative = true;
@@ -3910,9 +3902,9 @@ export interface WrittenChem { text: string; unknown: string[]; notes?: string[]
  * bonds, hapto and variable attachment bonds, enhanced stereo and the chiral flag. `species`
  * defaults to every text box read as chemistry when all the drawing's atoms are written.
  */
-export function molfileToSave(doc: Doc, ids: number[], name = '', o: CtabOptions & Pick<MolfileOptions, 'species' | 'held'> = {}): MolExport {
+export function molfileToSave(doc: Doc, ids: number[], name = '', o: CtabOptions & Pick<MolfileOptions, 'species' | 'held' | 'flagOwners'> = {}): MolExport {
   const species = o.species ?? (ids.length === doc.atoms.size ? drawingSpecies(doc) : []);
-  const ex = savedMolfile(doc, ids, name, { species, maps: true, ...(o.held ? { held: o.held } : {}), ...(o.v3000 ? { v3000: true } : {}), ...(o.keepOrder ? { keepOrder: true } : {}) });
+  const ex = savedMolfile(doc, ids, name, { species, maps: true, ...(o.held ? { held: o.held } : {}), ...(o.flagOwners ? { flagOwners: o.flagOwners } : {}), ...(o.v3000 ? { v3000: true } : {}), ...(o.keepOrder ? { keepOrder: true } : {}) });
   const chargeLeft = ids.length && species.some(isIon) ? molCharge(ex.molblock) : 0;
   return chargeLeft ? { ...ex, chargeLeft } : ex;
 }

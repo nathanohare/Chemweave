@@ -1694,6 +1694,12 @@ fn working_id() -> String {
     id
 }
 
+/// The page that opened this run's working folders has gone: they are left over now, and offered back.
+#[cfg(desktop)]
+pub(crate) fn page_gone() {
+    MADE_HERE.lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
 /// Whether this run of the app made a working folder, by its name. The process id at the end of the
 /// name is not enough: a copy left by a crash whose process id the system has given to this run since
 /// would be taken for this run's own, and never offered back.
@@ -3041,12 +3047,16 @@ mod tests {
 
     #[test]
     fn knows_its_own_working_folders() {
-        assert!(made_by_me(&working_id()));
+        let made = working_id();
+        assert!(made_by_me(&made));
         assert!(!made_by_me("1795557452-12-1"));
         assert!(!made_by_me("x"));
         // (a copy left by an earlier run whose process id this run was given: not this run's own)
         assert!(!made_by_me(&format!("1795557452-12-{}", std::process::id())));
         assert!(!made_by_me(&fresh_id()));
+        // the page crashed and was loaded again: its projects are left over, as after a crash of the app
+        page_gone();
+        assert!(!made_by_me(&made));
     }
 
     #[test]

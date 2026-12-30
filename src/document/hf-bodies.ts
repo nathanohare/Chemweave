@@ -51,6 +51,18 @@ export function onlyWithoutNumber(first: HfBody, body: HfBody, objects: Record<n
   return text(first) === text(body) && contentKey(x, objects, true) === contentKey(y, objects, true);
 }
 
+/** onlyWithoutNumber for one file being read, whose bodies stay as they were read: each two are compared once, though thousands of its sections go on with the same ones. */
+export function withoutNumberOnce(): typeof onlyWithoutNumber {
+  const known = new WeakMap<HfBody, WeakMap<HfBody, boolean>>();
+  return (first, body, objects) => {
+    let of = known.get(first);
+    if (!of) known.set(first, (of = new WeakMap()));
+    let same = of.get(body);
+    if (same === undefined) of.set(body, (same = onlyWithoutNumber(first, body, objects)));
+    return same;
+  };
+}
+
 /**
  * Text (a header, a table, anything with runs) as one string to compare it by, with what its objects are in
  * place of their numbers: each part of a file is read by itself, so the same picture or field in two of them

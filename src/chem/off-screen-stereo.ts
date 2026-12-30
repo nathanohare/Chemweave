@@ -9,7 +9,7 @@ import { Doc, type Atom, type Bond, type Contents, type StereoInfo, firstKey } f
 import type { DocStyle } from '../style';
 import { structureDoc } from '../sheet/structure-doc';
 import { LiveStereo, STEREO_BATCH, stereoJobOf, stereoKey, type StereoJob, type StereoRunner } from './live-stereo';
-import type { StereoTags } from './stereo';
+import { donorStereo, type StereoTags } from './stereo';
 
 const KNOWN_MAX = 20000;
 /** How long a file being written waits for the engine's next answer: a stalled engine must not hold up a save. */
@@ -140,12 +140,15 @@ function ask(key: string, job: StereoJob): Promise<void> {
 
 class OffScreenStereo implements StereoInfo {
   private seen = -1;
+  private free = donorStereo.free;
   private at: object | null = null;
   private atoms = new Map<number, string | null>();
   private bonds = new Map<number, string | null>();
   /** Questions with no answer yet. */
   private open: { key: string; map: number[]; frag: Set<number>; job: StereoJob }[] = [];
   private got = 0;
+  /** What `version` counts from: another number after each change of the setting, as the same number of answers can then give other letters. */
+  private from = 0;
   /** Atoms of structures the engine can't read (a carbon with five bonds). */
   private unread = new Set<number>();
   /** `answers` when the open questions were last looked at. */
@@ -196,7 +199,7 @@ class OffScreenStereo implements StereoInfo {
     return new Set(this.open.flatMap((o) => [...o.frag]));
   }
 
-  get version(): number { this.look(); return this.got; }
+  get version(): number { this.look(); return this.from + this.got; }
   get settled(): boolean { this.look(); return !this.open.length; }
   /** Not merely still being worked out: the engine failed on some, or has kept a file waiting its whole time (stereoReady) and said nothing since. */
   get gaveUp(): boolean { this.look(); return this.open.length > 0 && (stalled || this.open.some((o) => failed.has(o.key))); }
@@ -212,8 +215,10 @@ class OffScreenStereo implements StereoInfo {
 
   private look(): void {
     const doc = this.doc;
-    if (this.seen !== doc.version || this.at !== doc.contentsKey) {
+    if (this.seen !== doc.version || this.at !== doc.contentsKey || this.free !== donorStereo.free) {
       this.seen = doc.version;
+      if (this.free !== donorStereo.free) this.from += 1e6;
+      this.free = donorStereo.free;
       this.at = doc.contentsKey;
       this.atoms.clear(); this.bonds.clear();
       this.open = [];

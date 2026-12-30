@@ -16,6 +16,7 @@ mod ole;
 mod ole_pres;
 mod on_path;
 mod open_dialog;
+mod payload;
 mod portable;
 mod print;
 mod recognise;
@@ -169,9 +170,10 @@ pub(crate) fn user_file_size(path: &std::path::Path, max: u64) -> Result<u64, St
     Ok(meta.len())
 }
 
-/// The most a file the user chose is read whole to hand to the page: 2 GB, about the most the
-/// page can hold in one piece (WebKit's and WebView2's largest array).
-pub(crate) const MAX_READ: u64 = 2 << 30;
+/// The most a file the user chose is read whole to hand to the page: 1 GB. (An answer of nearly 2 GB,
+/// the most WebView2 can hold in one piece, fails on its way, and Tauri then sends every later message
+/// the slow way: payload.rs.)
+pub(crate) const MAX_READ: u64 = 1 << 30;
 
 /// Read a whole file the user chose, dropped, or that a workspace or project lists, refusing (with
 /// a plain message, and before reading any of it) anything that is not an ordinary file once links
@@ -282,9 +284,7 @@ pub(crate) fn open_without_waiting(path: &std::path::Path) -> std::io::Result<st
 /// says the person chose the file, as in write_text_file.
 #[tauri::command(async)]
 fn write_binary_file(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) -> Result<(), String> {
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return Err("expected the file's bytes".into());
-    };
+    let bytes = crate::payload::bytes(request.body(), "expected the file's bytes")?;
     let raw = request
         .headers()
         .get("path")
@@ -296,7 +296,7 @@ fn write_binary_file(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) ->
     // (an SI project's folder, when the file is one of its own)
     let root = request.headers().get("root").map(|v| v.to_str().map_err(|_| "the project folder's name can't be read".to_string()).and_then(percent_decode)).transpose()?;
     let create_new = request.headers().get("create-new").is_some_and(|v| v.as_bytes() == b"1");
-    save_file(&path, bytes, request.headers().contains_key("chosen"), create_new, root.as_deref())
+    save_file(&path, &bytes, request.headers().contains_key("chosen"), create_new, root.as_deref())
 }
 
 fn percent_decode(s: &str) -> Result<String, String> {
@@ -371,23 +371,30 @@ fn put_in_place_new(
     rename: impl Fn(&std::path::Path, &std::path::Path) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     let put = match link(tmp, target) {
-        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
-            std::fs::OpenOptions::new().write(true).create_new(true).open(target).map(drop).and_then(|_| {
-                rename(tmp, target).map_err(|e| {
-                    // (the empty file that held the name goes again, tried again while another program holds it, so a
-                    // failed save leaves nothing behind; where it won't go, that is said)
-                    if std::fs::metadata(target).is_ok_and(|m| m.len() == 0) && folders::remove_retrying(target).is_err() {
-                        return std::io::Error::new(e.kind(), format!("{e} (an empty file of that name was left there)"));
-                    }
-                    e
-                })
-            })
-        }
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => rename_onto_held_name(tmp, target, rename),
         linked => linked,
     };
     // (after the rename it is gone already; the save is made, or has failed, whatever comes of this)
     let _ = folders::remove_retrying(tmp);
     put
+}
+
+/// The last way of `put_in_place_new`: the name is taken with a create-new open, and `from` renamed over it. Where the
+/// rename fails, `from` is still there.
+fn rename_onto_held_name(
+    from: &std::path::Path,
+    target: &std::path::Path,
+    rename: impl Fn(&std::path::Path, &std::path::Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    std::fs::OpenOptions::new().write(true).create_new(true).open(target).map(drop)?;
+    rename(from, target).map_err(|e| {
+        // (the empty file that held the name goes again, tried again while another program holds it, so a
+        // failed save leaves nothing behind; where it won't go, that is said)
+        if std::fs::metadata(target).is_ok_and(|m| m.len() == 0) && folders::remove_retrying(target).is_err() {
+            return std::io::Error::new(e.kind(), format!("{e} (an empty file of that name was left there)"));
+        }
+        e
+    })
 }
 
 /// The first two ways of `put_in_place_new`, each in one step that never replaces a file: a hard
@@ -1280,9 +1287,13 @@ pub fn run() {
     };
     #[cfg(target_os = "macos")]
     let builder = builder.on_web_content_process_terminate(|w| {
+        // (a slide show's audience window is only loaded again: the main one is well)
+        if w.label() != "main" {
+            let _ = w.reload();
+            return;
+        }
         stopped::note("page ended");
-        // (as Tauri does when nothing is set here: the window would stay blank)
-        let _ = w.reload();
+        stopped::page_ended(tauri::Manager::app_handle(w));
     });
     builder
         .manage(file_types::Waiting::default())
