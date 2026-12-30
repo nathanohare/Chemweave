@@ -320,9 +320,11 @@ function cellParas(t: DocText, cell: TableCell, sep: Separator, N: ParaStyle, co
       // (one deleted in a table only put in is in neither the text before nor the one after: trackedAs)
       if (put && parseRev(rev)?.kind === 'del' && !own.xe && !own.ta) continue;
       if (put && parseRev(rev)?.kind === 'del') { out.push({ runs: [], paras: [N], marks: own }); continue; }
-      const lines = tableParas(t, inner.table, sep, N, put || parseRev(rev)?.kind === 'ins');
+      const lines = tableParas(t, inner.table, sep, N, put || parseRev(rev)?.kind === 'ins'), names = own0?.marks ?? [];
+      // (the bookmarks of its paragraph go on its first line)
+      if (names.length && lines.length) lines[0] = { ...lines[0], paras: lines[0].paras.map((p, i) => (i ? p : { ...p, marks: [...new Set([...names, ...(p.marks ?? [])])] })) };
       lines.forEach((l, i) => out.push({ runs: rev ? l.runs.map((r) => trackedAs(r, rev)) : l.runs, paras: l.paras, marks: i === 0 ? withMarks(own, l.marks) : l.marks ?? {}, ...(rev && i ? { rev } : l.rev ? { rev: l.rev } : {}) }));
-      if (!lines.length && (own.xe || own.ta)) out.push({ runs: [], paras: [N], marks: own });
+      if (!lines.length && (own.xe || own.ta || names.length)) out.push({ runs: [], paras: [names.length ? { ...N, marks: names } : N], marks: own });
     } else {
       // (a cell's alignment, or its column's, is its paragraphs', where they have none of their own)
       const ps = textSettings(own0, N), align = cell.align ?? column;

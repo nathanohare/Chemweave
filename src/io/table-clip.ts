@@ -112,9 +112,10 @@ const COPIED = '-webkit-text-stroke-width';
 /** What the tags round a table say as a style would: <b>, <i> and <font color>, where the tag's own style says nothing. */
 const TAG_SAYS: Record<string, [prop: string, value: string]> = { B: ['font-weight', 'bold'], STRONG: ['font-weight', 'bold'], I: ['font-style', 'italic'], EM: ['font-style', 'italic'] };
 const tagSays = (e: Element): (string | null)[] => FROM_ROW.map(([prop]) => (styleDecl(e, prop) ? null : TAG_SAYS[e.tagName]?.[0] === prop ? TAG_SAYS[e.tagName][1] : prop === 'color' && e.tagName === 'FONT' ? e.getAttribute('color') : null));
+const tagLine = (e: Element): string[] => (TAG_LINES[e.tagName] && !styleDecl(e, 'text-decoration', 'text-decoration-line') ? [TAG_LINES[e.tagName]] : []);
 const TAG_LINES: Record<string, string> = { U: 'underline', INS: 'underline', S: 'line-through', STRIKE: 'line-through', DEL: 'line-through' };
 /** Whether an element's strikethrough is a double one, in its style or in Word's own words. */
-const doubleThrough = (e: Element): boolean => wordStrike(e) === 'double' || (linesOf(e).includes('line-through') && styleDecl(e, 'text-decoration-style')?.toLowerCase() === 'double');
+const doubleThrough = (e: Element): boolean => wordStrike(e) === 'double' || (linesOf(e).includes('line-through') && /\bdouble\b/i.test(styleDecl(e, 'text-decoration-style') ?? styleDecl(e, 'text-decoration') ?? ''));
 /** The lines a style draws through or under text. */
 const linesOf = (e: Element): string[] => (styleDecl(e, 'text-decoration', 'text-decoration-line') ?? '').toLowerCase().match(/\b(?:underline|line-through)\b/g) ?? [];
 /** The kind of strikethrough a cell says in Word's own words (text-line-through), which a browser drops from a style; null for none. */
@@ -150,7 +151,7 @@ function cellHtml(td: Element, over: Map<Element, { says: (string | null)[]; lin
         if (pale) more[color] = null;
         says.says = says.says.map((v, k) => v ?? more[k]);
         if (!says.lines.includes('line-through')) says.twice = doubleThrough(up);
-        for (const l of [...linesOf(up), ...(TAG_LINES[up.tagName] ? [TAG_LINES[up.tagName]] : []), ...(wordStrike(up) ? ['line-through'] : [])]) if (!says.lines.includes(l)) says.lines.push(l);
+        for (const l of [...linesOf(up), ...tagLine(up), ...(wordStrike(up) ? ['line-through'] : [])]) if (!says.lines.includes(l)) says.lines.push(l);
       }
       over.set(e, says);
     }

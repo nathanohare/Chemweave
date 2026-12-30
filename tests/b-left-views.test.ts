@@ -24,6 +24,7 @@ import { parseHtmlTable } from '../src/io/table-clip';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { Doc, type TableData, type TextRun } from '../src/model';
 import { bracketsAround } from '../src/objects';
+import { isSpectrumPage } from '../src/si/si-import-read';
 import { HEADER, typeFromText } from '../src/si/si-import-spectra';
 import { drawLayout } from '../src/text/draw';
 import { layoutText } from '../src/text/layout';
@@ -41,7 +42,11 @@ it('a form field in a footnote is filled in with a click, and reached with Tab',
   Object.defineProperty(v.scroller, 'clientHeight', { value: 1200, configurable: true });
   v.scroller.setPointerCapture = v.scroller.releasePointerCapture = () => {};
   v.setZoom(1);
-  const ed = f.box!.ed, lay = ed.layout(), line = lay.lines[0], g = line.pieces[line.pieces.length - 1], s = v.toScreen(g.x + g.w / 2, line.y - 3);
+  const ed = f.box!.ed, lay = ed.layout(), line = lay.lines[0], g = line.pieces[line.pieces.length - 1];
+  // (the note closed again: the click opens it)
+  (dm as never as { stopBox(): void }).stopBox();
+  f.layout();
+  const s = v.toScreen(g.x + g.w / 2, line.y - 3);
   v.scroller.dispatchEvent(new MouseEvent('pointerdown', { clientX: s.x, clientY: s.y, button: 0, bubbles: true, cancelable: true }));
   await new Promise((r) => setTimeout(r, 5));
   expect((f.t.objects[2] as { value?: string }).value).toBe('Researcher');
@@ -52,7 +57,8 @@ it('a Word file opens when the list of the file\'s own parts is damaged', async 
   files['_rels/.rels'] = strToU8('<Relationships><broken');
   const got = await readDocx(new Uint8Array(zipSync(files)));
   expect(words(got.doc)).toContain('Text');
-  expect(got.warnings.join()).toMatch(/links and pictures of this file/);
+  expect(got.warnings.join()).toMatch(/list of the parts of this file/);
+  expect(got.warnings.join()).not.toMatch(/left out/);
 });
 
 it('line numbers of a damaged Word file start at no more than Word\'s own largest', async () => {
@@ -69,6 +75,8 @@ it('Convert to Text leaves no empty line for a deleted paragraph right before a 
   const t = { ...newDocument(), runs: [{ text: 'Before\n' }, { ...objectRun(1), rev: put }, { text: '\nAfter' }], paras: [{}, {}, {}], objects: { 1: o, 2: inner } } as never as DocText;
   const got = tableToText(t, 1, 'tab')!.t;
   expect(words(got).split('\n').slice(1, -1)).toEqual(['In']);
+  // (its bookmark goes to the table's first line)
+  expect(got.paras[1].marks).toEqual(['a']);
 });
 
 it('the tags round a pasted table are its text\'s look, and a double strikethrough round it stays double', () => {
@@ -77,6 +85,8 @@ it('the tags round a pasted table are its text\'s look, and a double strikethrou
   expect(look(`<b><i><u>${cell}</u></i></b>`)).toEqual({ bold: true, italic: true, underline: true });
   expect(look(`<font color="#c00000"><s>${cell}</s></font>`)).toEqual({ strike: true, color: '#c00000' });
   expect(look(`<div style="text-decoration:line-through;text-decoration-style:double">${cell}</div>`)).toEqual({ strike: true, dstrike: true });
+  expect(look(`<div style="text-decoration:line-through double">${cell}</div>`)).toEqual({ strike: true, dstrike: true });
+  expect(look(`<ins style="text-decoration:none">${cell}</ins>`)).toEqual({});
   // (Google Docs puts all it copies in a <b> that is not bold)
   expect(look(`<b style="font-weight:normal">${cell}</b>`)).toEqual({});
 });
@@ -122,4 +132,7 @@ it('a title with gHSQC, DOSY, HETCOR or INADEQUATE names a 2-D spectrum, and the
   expect(['gHSQC', '1H-13C gHMBC', 'edHSQC', 'DOSY', '1H DOSY NMR', 'HETCOR', 'EXSY', '13C-13C INADEQUATE'].map(typeFromText)).toEqual(Array(8).fill('2D NMR'));
   expect(['1D 13C INADEQUATE', 'The yield was inadequate'].map(typeFromText)).toEqual(['13C', '']);
   expect(HEADER.test('The yield was inadequate')).toBe(false);
+  // (and a page with such a title and a picture is a spectrum's)
+  const page = (text: string) => isSpectrumPage([{ spans: [{ text, x0: 0, x1: 100, y0: 0, y1: 10, base: 10, size: 10, font: 'Arial', flags: 0 }], base: 10, size: 10 }] as never);
+  expect(['gHSQC of 3', 'DOSY of 3', 'The yield was inadequate'].map(page)).toEqual([true, true, false]);
 });

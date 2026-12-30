@@ -186,7 +186,7 @@ const USUAL_PARTS: readonly (readonly [type: string, name: string])[] = [
 ];
 /** The parts the package's own list names, by the names Word gives them. */
 const PACKAGE_PARTS: readonly (readonly [type: string, name: string])[] = [[REL.officeDocument, 'word/document.xml'], [REL.coreProps, 'docProps/core.xml'], [REL.extendedProps, 'docProps/app.xml'], [REL.customProps, 'docProps/custom.xml']];
-/** The largest number Word starts line numbers at. */
+/** The largest number line numbers start at or count by: a signed 16-bit whole number, as Word keeps short counts. */
 const MOST_NUMBER = 32767;
 
 const WARN = {
@@ -196,6 +196,7 @@ const WARN = {
   damagedSettings: 'The settings of this file were damaged, or nested too deeply to be read, and were left out; the text was read. If the document had an editing restriction (Restrict Editing), it has none now.',
   damagedPart: 'A part of this file that holds its properties or settings was damaged and was left out; the text was read.',
   damagedStyles: 'The styles of this file were damaged or missing and were left out; the text was read.',
+  damagedParts: 'The list of the parts of this file was damaged, so its text and properties were found by their usual names.',
   damagedLinks: 'The list of links and pictures of this file, or of a part of it (notes, a header or a footer), was damaged, so those in it were left out; the text was read.',
   damagedNumbering: 'The list numbering of this file was damaged or missing and was left out; the text was read.',
   damagedTheme: 'The theme of this file (its theme fonts and colors) was damaged or missing and was left out; the text was read.',
@@ -832,7 +833,7 @@ class DocxReader {
 
   /** The document's own part. Where the package's list is damaged, it and the file's properties are found by the names Word gives them. */
   private mainPart(): string {
-    try { this.pkg.rels(''); } catch { this.pkg.relsAre('', PACKAGE_PARTS); this.warn('damagedLinks'); }
+    try { this.pkg.rels(''); } catch { this.pkg.relsAre('', PACKAGE_PARTS); this.warn('damagedParts'); }
     return this.pkg.relOfType('', REL.officeDocument) ?? 'word/document.xml';
   }
 

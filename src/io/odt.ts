@@ -957,11 +957,13 @@ class OdtReader {
         let col = 0;
         const cells = kids(k).filter((c) => /^(?:covered-)?table-cell$/.test(c.localName)).slice(0, 100).map((c) => {
           const at = col;
-          col += Math.max(1, Math.min(1000, Number(attr(c, 'table', 'number-columns-repeated')) || 1));
+          col += Math.max(1, Math.min(1000, Math.floor(Number(attr(c, 'table', 'number-columns-repeated'))) || 1));
           if (c.localName !== 'table-cell') return 0;
           // (a cell with no style of its own has the one its row gives its cells, or its column)
-          const pad = this.lookOf('table-cell', attr(c, 'table', 'style-name') ?? attr(k, 'table', 'default-cell-style-name') ?? this.columnStyles(k)[at]).pad;
-          const its = (pad?.top ?? 0) + (pad?.bottom ?? 0) + this.linesTall(c, depth + 1, true), rows = Number(attr(c, 'table', 'number-rows-spanned')) || 1;
+          const mine = attr(c, 'table', 'style-name') ?? attr(k, 'table', 'default-cell-style-name');
+          // (one repeated over several columns: the most any of theirs gives)
+          const room = maxOf((mine ? [mine] : [...new Set(this.columnStyles(k).slice(at, col)), null]).map((s) => { const pad = this.lookOf('table-cell', s).pad; return (pad?.top ?? 0) + (pad?.bottom ?? 0); }));
+          const its = room + this.linesTall(c, depth + 1, true), rows = Number(attr(c, 'table', 'number-rows-spanned')) || 1;
           if (rows <= 1) return its;
           over.push({ left: rows, to: tall + its });
           return 0;
@@ -985,7 +987,7 @@ class OdtReader {
       this.columnCells.set(t, (out = []));
       const list = out, walk = (e: Element, depth: number): void => {
         for (const c of kids(e)) {
-          if (c.localName === 'table-column') for (let n = Math.min(1000, Math.max(1, Number(attr(c, 'table', 'number-columns-repeated')) || 1)); n > 0 && list.length < 1000; n--) list.push(attr(c, 'table', 'default-cell-style-name'));
+          if (c.localName === 'table-column') for (let n = Math.min(1000, Math.max(1, Math.floor(Number(attr(c, 'table', 'number-columns-repeated'))) || 1)); n > 0 && list.length < 1000; n--) list.push(attr(c, 'table', 'default-cell-style-name'));
           else if (/^table-(?:header-columns|columns|column-group)$/.test(c.localName) && depth < 8) walk(c, depth + 1);
         }
       };

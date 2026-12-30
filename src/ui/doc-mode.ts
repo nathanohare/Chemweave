@@ -4651,8 +4651,8 @@ export class DocumentMode {
       // (a text box is in the text, or in the cell under the point; a footnote's or endnote's text is one too)
       const box = over !== null && (!c || f.t.objects[over]?.kind === 'textbox') ? f.t.objects[over] : undefined, boxed = box?.kind === 'textbox' || box?.kind === 'note';
       const mark = boxed ? (runs ?? f.t.runs).find((r) => r.obj === over) : undefined, hidden = !!this.coveredBy(e.clientX, e.clientY);
-      // (nor in a box that is)
-      if (boxed && !deleted && !(mark && (parseRev(mark.rev)?.kind === 'del' || f.gone?.(mark))) && box.runs.some((r) => r.obj !== undefined && f.t.objects[r.obj]?.kind === 'form') && this.startBox(over!) && f.box) {
+      // (nor in a box or a note that is, or whose mark is in what is)
+      if (boxed && !deleted && !(box.kind === 'note' && this.indexes.deletedObjects(f).has(over!)) && !(mark && (parseRev(mark.rev)?.kind === 'del' || f.gone?.(mark))) && box.runs.some((r) => r.obj !== undefined && f.t.objects[r.obj]?.kind === 'form') && this.startBox(over!) && f.box) {
         const ed = f.box.ed, obj = this.formAt(f, ed, p, offsetAt(ed.layout(), p.x, p.y));
         if (obj !== undefined) { void this.indexes.fill(obj); return; }
         // (elsewhere in a shape, a click picks it)
