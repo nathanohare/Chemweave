@@ -566,6 +566,8 @@ export class SheetQueries {
     if (got) allowSource(this.wb, query.source);
     /** How many files Change Source was given: only the last one is shown, however long an earlier one takes to read. */
     let given = 0;
+    /** How many times Change Source was used: a file chosen earlier but read later is not shown. */
+    let picks = 0;
     // browser session bytes are staged and committed only when Close & Load succeeds, so Cancel leaves the previous source untouched
     let stagedFile: { name: string; bytes: Uint8Array } | null = fresh && 'file' in q.source && q.source.file && got?.bytes && !isUrl(q.source.file)
       ? { name: baseName(q.source.file), bytes: got.bytes } : null;
@@ -777,10 +779,11 @@ export class SheetQueries {
         b.title = 'Read another file with the same steps (a file that has moved, or the next batch of results)';
         b.addEventListener('click', async () => {
           const types = src.kind === 'text' ? TEXT_TYPES : src.kind === 'json' ? JSON_TYPES : BOOK_TYPES;
+          const turn = ++picks;
           const g = await openBytesDialog('Data files', types);
-          if (!g) return;
+          if (!g || turn < given) return;
+          given = turn;
           const file = g.ref.kind === 'path' ? g.ref.path : g.name;
-          const turn = ++given;
           // a workbook is read before anything is changed: one that can't be read leaves the editor as it was
           let book: Workbook | undefined;
           if (src.kind === 'workbook') {
