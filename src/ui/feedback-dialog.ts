@@ -239,7 +239,9 @@ export class FeedbackDialog {
     // the error details, shown so the person can read what would be sent before leaving them in
     const extraWrap = document.createElement('div');
     extraWrap.className = 'feedback-extra';
-    extraWrap.hidden = !this.extra;
+    // (emptied by hand, it stays: more can be typed there)
+    const hasExtra = !!this.extra;
+    extraWrap.hidden = !hasExtra;
     const extraBox = document.createElement('input');
     extraBox.type = 'checkbox';
     extraBox.checked = this.withExtra;
@@ -303,7 +305,7 @@ export class FeedbackDialog {
         k === 'idea' ? 'What would you like it to do? How would it help?' :
         k === 'problem' ? 'What went wrong? What did you expect to happen?' : 'Your comment or question';
       stepsRow.hidden = k !== 'problem';
-      extraWrap.hidden = !this.extra || k !== 'problem';
+      extraWrap.hidden = !hasExtra || k !== 'problem';
       aboutText.textContent = ` Include Chemweave's version and computer (${Object.values(about).filter(Boolean).join(', ')})`;
       for (const b of visButtons) b.setAttribute('aria-checked', String(b.dataset.vis === this.visibility));
       for (const b of visButtons) b.tabIndex = b.dataset.vis === this.visibility ? 0 : -1;
@@ -364,15 +366,15 @@ export class FeedbackDialog {
     const done = (r: Sent, f: Feedback): void => {
       // (changed while it was being sent: that isn't in the report, so it is kept as a draft)
       const parts = ['title', 'details', 'steps'] as const;
-      const now = !gone && !swapped && !late() ? read() : null, changed = !!now && parts.some((k) => (now[k] ?? '').trim() !== (f[k] ?? '').trim());
+      const now = !gone && !swapped && !late() ? read() : null, moreExtra = !!now?.extra && now.extra !== f.extra ? now.extra : '', changed = !!now && (!!moreExtra || parts.some((k) => (now[k] ?? '').trim() !== (f[k] ?? '').trim()));
       // (an earlier draft waits behind this report: what was typed is put after what it says)
       const kept = held && this.held === held ? held.draft : null;
-      if (now && changed && kept) held!.draft = { ...kept, details: [kept.details.trim(), ...parts.map((k) => (now[k] ?? '').trim())].filter(Boolean).join('\n\n') };
+      if (now && changed && kept) held!.draft = { ...kept, details: [kept.details.trim(), ...parts.map((k) => (now[k] ?? '').trim()), moreExtra.trim()].filter(Boolean).join('\n\n') };
       // (nor does an earlier draft for everyone take the text of a private one with it: it is private from now on)
       const nowPrivate = changed && !!kept && held!.visibility === 'public' && (r.visibility === 'private' || this.visibility === 'private');
       if (nowPrivate) held!.visibility = 'private';
       sent();
-      if (now && changed) this.draft = { kind: now.kind, title: now.title, details: now.details, steps: now.steps };
+      if (now && changed) this.draft = { kind: now.kind, title: now.title, details: now.details, steps: now.steps }, this.extra = moreExtra;
       for (const el of [...form.children]) if (el !== h) el.remove();
       const ok = document.createElement('p');
       ok.className = 'feedback-sent';
@@ -448,7 +450,7 @@ export class FeedbackDialog {
         if (d.open) d.close();
       });
     });
-    for (const el of [title, details, steps, email]) el.addEventListener('input', () => { say(''); gone = false; });     // (typed in again: a draft again)
+    for (const el of [title, details, steps, extraText, email]) el.addEventListener('input', () => { say(''); gone = false; });     // (typed in again: a draft again)
     cancel.addEventListener('click', close);
     d.addEventListener('cancel', keepDraft);
     // (closing keeps the draft: a click outside closes it without asking)

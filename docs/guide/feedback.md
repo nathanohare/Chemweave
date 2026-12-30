@@ -31,11 +31,11 @@ If Chemweave hits an error it didn't expect, a notice at the bottom of the windo
 If the desktop app closed unexpectedly last time, the next start says so in a notice at the bottom left, with the same **Report It…** button. The notice stays until you click **Report It…** or **Dismiss**. (Windows shutting down or restarting with Chemweave open doesn't count.) The report then holds:
 
 - when it was last running, and whether the window had frozen, crashed or run out of memory, when Chemweave could tell;
-- the mode, how many tabs, atoms and bonds were open, and how much memory was used;
+- the mode, how many tabs were open, and, when Chemweave could tell, how many atoms and bonds and how much memory was used;
 - the names of the last commands you ran, such as *clean-up* or *paste*, and how long before the end each one was;
 - the errors Chemweave noted in that session.
 
-An error message can repeat what you typed or opened. So a report keeps only words Chemweave knows from its own error messages, the kind of error and the place in the program, and puts "…" for everything else: file and folder names, structures, names you gave things and text from your files. **Help ▸ Copy Diagnostics** does the same. Your drawings and documents are never included. Click **Show them** to read the details, and change or delete anything there, before you send them.
+An error message can repeat what you typed or opened. So a report keeps only words Chemweave knows from its own error messages, the kind of error and the place in the program, and puts "…" for everything else: anything in quotes, file and folder names, structures, names you gave things and text from your files. **Help ▸ Copy Diagnostics** does the same. Your drawings and documents are never included. Click **Show them** to read the details, and change or delete anything there, before you send them.
 
 Chemweave keeps a small error log **on your computer only**, and never sends it anywhere automatically. File paths in it have your user name replaced with `~`.
 

@@ -169,7 +169,13 @@ function readCommands(v: unknown): Marker['commands'] {
 
 /** A session's part of a log, without its heading: from "=== Started <time>" to the next heading. */
 function sessionPart(log: string, started: number): string {
-  const at = log.lastIndexOf(`=== Started ${stamp(started)}`);
+  let at = log.lastIndexOf(`=== Started ${stamp(started)}`);
+  // (the computer's time zone has changed since: the same time, some quarter hours off)
+  if (at < 0) for (const m of log.matchAll(/^=== Started (\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)/gm)) {
+    const [y, mo, d, h, mi, s] = m.slice(1).map(Number);
+    const off = Math.abs(new Date(y, mo - 1, d, h, mi, s).getTime() - Math.floor(started / 1000) * 1000);
+    if (off <= 26 * 3_600_000 && off % 900_000 === 0) at = m.index;
+  }
   // (a long log keeps only its end: with its heading gone, the newest session's is what comes before any other)
   if (at < 0) return /^=== /m.test(log) ? '' : log.trim();
   const from = log.indexOf('\n', at);
@@ -211,6 +217,9 @@ export interface DiagnosticsOptions {
 export function logOptions(where: { app: boolean; iPad: boolean }): Pick<DiagnosticsOptions, 'markers' | 'oneCopy'> {
   return { markers: where.app && !where.iPad, oneCopy: where.app };
 }
+
+/** What the desktop app notes when it or its page failed. */
+const FAILED = /^(?:page ended|browser ended|app fault)/;
 
 export class Diagnostics {
   /** This session's entries, oldest first. */
@@ -358,22 +367,22 @@ export class Diagnostics {
   /** What the desktop app noted of how it or its page stopped (src-tauri/src/stopped.rs), read once; `shell`: when it last ran. */
   private async stopNotes(): Promise<{ notes: { time: number; text: string }[]; shell: { on: number; from: number } | null }> {
     const store = this.opts.store;
-    const notes: { time: number; text: string }[] = [];
+    const notes: { time: number; n: number; text: string }[] = [];
     let shell: { on: number; from: number } | null = null;
     if (!this.opts.markers) return { notes, shell };
     try {
       for (const e of await store.list(FOLDER)) {
-        const stop = /^stop-(\d+)-\d+\.txt$/.exec(e.name);
+        const stop = /^stop-(\d+)-(\d+)\.txt$/.exec(e.name);
         if (e.folder || !(stop || e.name === 'shell-last.txt')) continue;
         let b: Uint8Array | null;
         try { b = await getChecked(store, `${FOLDER}/${e.name}`); } catch { continue; } // (kept until it can be read)
         const text = b ? new TextDecoder().decode(b).trim() : '';
-        if (stop) { if (text) notes.push({ time: Number(stop[1]), text: text.slice(0, 300) }); }
+        if (stop) { if (text) notes.push({ time: Number(stop[1]), n: Number(stop[2]), text: text.slice(0, 300) }); }
         else if (/^\d+ \d+$/.test(text)) { const [on, from] = text.split(' ').map(Number); shell = { on, from }; }
         await store.remove(`${FOLDER}/${e.name}`);
       }
     } catch { /* none */ }
-    return { notes: notes.sort((a, b) => a.time - b.time), shell };
+    return { notes: notes.sort((a, b) => a.time - b.time || a.n - b.n), shell };
   }
 
   /**
@@ -409,7 +418,8 @@ export class Diagnostics {
       try {
         const now = this.now();
         for (const e of await store.list(SESSIONS)) {
-          if (e.folder) continue;
+          // (a command run while the page starts has written this session's own already)
+          if (e.folder || e.name === `${this.session}.json`) continue;
           const key = `${SESSIONS}/${keyPart(e.name)}`;
           let text: string | null;
           // (a marker that can't be read now is left for the next start, not taken for a close)
@@ -431,6 +441,12 @@ export class Diagnostics {
       found.panics = panics.map((p) => p.text);
       last += `\n${panics.map((p) => `${stamp(p.time)} ERROR (desktop app) ${p.text}`).join('\n')}`;
     }
+    // (the app or its page failed before the page had written its first marker)
+    // (not one that failed as it was closing: the log then has a session of that run)
+    const run = stops.shell?.from, headings = [...this.earlier.matchAll(/^=== Started ([\d-]{10} [\d:]{8})/gm)];
+    if (run && stops.notes.some((n) => FAILED.test(n.text)) && !headings.some((h) => h[1] >= stamp(run))) {
+      found ??= { started: Math.min(run, stops.notes[0].time), beat: stops.notes[stops.notes.length - 1].time, version: '', panics: [] };
+    }
     let byWindows = false;
     if (stops.notes.length) last += `\n${stops.notes.map((n) => `${stamp(n.time)} NOTE (desktop app) ${n.text}`).join('\n')}`;
     if (found) {
@@ -441,11 +457,11 @@ export class Diagnostics {
       // the page went quiet long before the app did. (Not one that ended, nor a hidden window's, whose timers the
       // system may stop; and only if that was the app's last run, not one whose page never started)
       const on = stops.shell && stops.shell.from <= from ? stops.shell.on - found.beat : 0;
-      if (on >= FROZEN_MS && found.state?.window !== 'hidden' && !said.some((t) => t.startsWith('page ended'))) found.frozen = on;
+      if (on >= FROZEN_MS && found.state?.window !== 'hidden' && !said.some((t) => /^(?:page|browser) ended/.test(t))) found.frozen = on;
       // (a page that only stopped answering for a while, or a graphics process started again, went on; and what
       // Windows ends as it closes is not a fault)
       const closing = said.indexOf('windows closing');
-      byWindows = closing >= 0 && !said.slice(0, closing).some((t) => /^(?:page ended|browser ended|app fault)/.test(t)) && !found.frozen && !found.panics.length;
+      byWindows = closing >= 0 && !said.slice(0, closing).some((t) => FAILED.test(t)) && !found.frozen && !found.panics.length;
     }
     if (found && byWindows) last += `\n=== ${stamp(found.beat)}: ended by Windows closing ===`;
     else if (found) last += `\n=== ${stamp(found.beat)}: last heard from before it stopped without closing ===`;
@@ -455,6 +471,8 @@ export class Diagnostics {
     if (this.opts.markers) {
       await this.writeMarker();
       this.beatTimer = setInterval(() => void this.writeMarker(), BEAT_MS);
+      // (a hidden window's timers may stop: whether it is hidden is written as it changes)
+      if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => void this.writeMarker());
     }
     // (the logs kept beside this one go once their text is saved in it, never before)
     if (await this.put()) for (const key of beside) { try { await store.remove(key); } catch { /* next time */ } }
@@ -512,7 +530,8 @@ export function errorReport(d: Diagnostics, about: { entry?: LogEntry; closed?: 
   if (about.closed) {
     const c = about.closed;
     const lines = [`Stopped without closing; last heard from at ${stamp(c.beat)} (started ${stamp(c.started)}${c.version ? `, ${c.version}` : ''}).`];
-    for (const t of c.stops ?? []) lines.push(`Noted by the desktop app: ${t}.`);
+    // (a library's name says whose fault it was; a program's is the app's own, which may have been renamed)
+    for (const t of c.stops ?? []) lines.push(`Noted by the desktop app: ${t.replace(/ in [^\\/]*\.exe\+/i, ' in the app+')}.`);
     if (c.frozen) lines.push(`The window had stopped answering: the app went on for ${shortTime(c.frozen / 1000)} after it.`);
     const state = Object.entries(c.state ?? {});
     if (state.length) lines.push(`At that time: ${state.map(([k, v]) => `${k} ${v}`).join(', ')}.`);
