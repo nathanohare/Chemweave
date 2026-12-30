@@ -60,8 +60,7 @@ jobs:
       - run: cargo check --locked --target x86_64-pc-windows-gnu
         working-directory: src-tauri
 
-  # The iPad's code is otherwise first compiled on main, and the Mac's by the installer builds on a
-  # pull request into main. Why (2026-12-30): a merged change called desktop-only functions from
+  # The iPad's and the Mac's code is otherwise first compiled by the builds after a merge into main. Why (2026-12-30): a merged change called desktop-only functions from
   # code the iPad app has too, and nothing on staging said so. Only a type check, on Linux.
   apple-check:
     if: ${{ !github.event.pull_request.draft }}
