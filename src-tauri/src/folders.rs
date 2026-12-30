@@ -700,7 +700,9 @@ pub fn si_list_dir(path: String) -> Result<serde_json::Value, String> {
 fn si_list_dir_entries(dir: &Path, skip_devices: bool) -> Result<serde_json::Value, String> {
     let entries = std::fs::read_dir(dir).map_err(|e| format!("Could not read the folder {}: {e}", dir.display()))?;
     let mut out = Vec::new();
-    for e in entries.flatten() {
+    for e in entries {
+        // (a folder read in part is not taken for all of it: what isn't in the list may be tidied away)
+        let e = e.map_err(|e| format!("Could not read the folder {}: {e}", dir.display()))?;
         let name = e.file_name().to_string_lossy().into_owned();
         if skip_devices && crate::windows_device_path(&name) {
             continue;

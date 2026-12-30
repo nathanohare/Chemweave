@@ -141,8 +141,8 @@ const kindOf = (p: Problem): Said['kind'] =>
  */
 export function sharedWords(got: Got, name: string, was: readonly Said[], sawCopies: boolean): { came: string; shown: Said[]; news: string[]; gone: string[]; lasting: string[] } {
   const { came, lasting } = wordsOf(got, name), now = new Set(lasting.map((x) => x.text));
-  // (a file that could not be read this time says nothing: what was wrong with it stays)
-  const unread = new Set(got.problems.flatMap((p) => (p.what === 'later' ? [p.where] : [])));
+  // (a file that could not be read this time says nothing: what was wrong with it stays. One that was read, and waits for a picture to arrive, is in order)
+  const unread = new Set(got.problems.flatMap((p) => (p.what === 'later' && !p.isWaiting ? [p.where] : [])));
   const mayGo = (x: Said): boolean => !(x.where !== undefined && unread.has(x.where)) && (x.kind === 'copy' ? sawCopies : x.kind === 'round');
   const kept = was.filter((x) => !now.has(x.text) && !mayGo(x));
   const gone = was.filter((x) => !now.has(x.text) && mayGo(x)).map((x) => x.text);
