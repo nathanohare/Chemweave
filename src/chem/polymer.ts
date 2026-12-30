@@ -682,6 +682,29 @@ export function withoutStrays(doc: Doc, groups: readonly RepeatGroup[]): readonl
   });
 }
 
+/** An atom and the bonds round it, by their places: each neighbor's own, its bond's order and look, and whether the narrow end is the atom's. */
+export interface Round { x: number; y: number; to: { x: number; y: number; order: number; display: BondDisplay; own: boolean }[] }
+/**
+ * How each bond round an atom looks for its marks to say what they said when its neighbors stood elsewhere (`was`, in the same order):
+ * the units of a group drawn out put back into the one drawn. Null where they say it already.
+ */
+export function marksKept(was: Round, now: Round): { display: BondDisplay; own: boolean }[] | null {
+  const drawn = (r: Round) => {
+    const doc = new Doc();
+    let c = 0, to: number[] = [];
+    doc.bulk(() => {
+      c = doc.addAtom(r.x, r.y).id; to = r.to.map((t) => doc.addAtom(t.x, t.y).id);
+      r.to.forEach((t, i) => (t.own ? doc.addBond(c, to[i], t.order, t.display) : doc.addBond(to[i], c, t.order, t.display)));
+    });
+    return { doc, c, to };
+  };
+  const p = drawn(was), q = drawn(now), looks = () => q.to.map((id) => { const b = bondTo(q.doc, q.c, id); return { display: b.display, own: b.a1 === q.c }; });
+  const before = JSON.stringify(looks());
+  q.doc.bulk(() => keepMarks(q.doc, q.c, marksOf(p.doc, p.c, p.to), q.to));
+  const after = looks();
+  return JSON.stringify(after) === before ? null : after;
+}
+
 /**
  * A structure with each numbered repeat group (a Multiple Group, labeled 3) drawn out in full, so
  * that the molecule is the one the label says and every property of it (formula, mass, SMILES,
@@ -857,7 +880,9 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
         if (toUnit) {
           const t = bondOf(toUnit);
           // (a wedge is read at its narrow end: one on the bond into the next unit is that unit's, where this bond has none of its own unit's; one from an atom outside is of neither)
-          const own = marked(display) && a1 === c.inner, theirs = marked(t.display) && t.a1 === toUnit.inner;
+          // (a wavy double bond, neither cis nor trans, is so from either end)
+          const either = o === 2 && isWavy(display);
+          const own = marked(display) && (either || a1 === c.inner), theirs = marked(t.display) && (t.a1 === toUnit.inner || (t.order === 2 && isWavy(t.display)));
           if (theirs && !own) return join(toUnit, to, from, c);
           if (!own && marked(display)) display = 'solid';
           const meets = t.a1 === toUnit.inner ? t.beginAttach : t.endAttach, key = a1 === c.inner ? 'endAttach' : 'beginAttach';
