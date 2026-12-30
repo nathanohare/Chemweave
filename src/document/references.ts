@@ -815,6 +815,8 @@ export function delatex(text: string): string {
     .replace(/\\([A-Za-z]+)\ue012?\s*/g, (cmd, k: string) => latexChar(k) ?? cmd);
   const math = (all: string, m: string, at: number, whole: string) => (isTwoPrices(all, whole[at + all.length]) ? all : plain(m));
   t = t.replace(/\ue010([^\ue010\ue011]*)\ue011/g, (_m, m: string) => plain(m)).replace(/\$\$?([^$]*)\$\$?/g, math).replace(/\\textsuperscript\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g, raised);
+  // (a sign raised with no math signs around it, R^\bullet, R^{\bullet})
+  t = t.replace(/\^(?:\\(?:bullet|cdot|ast|circ|prime|d?dagger)(?![A-Za-z])|\{\\(?:bullet|cdot|ast|circ|prime|d?dagger)\})/g, plain);
   t = t.replace(/\\([A-Za-z]+)\ue012?(\s*)/g, (_m, k: string, space: string) => { const c = latexChar(k); return c === undefined ? '' : c + space; });
   // small spaces, and marks that only say where a word may break
   t = t.replace(/\\[,;: ]/g, ' ').replace(/\\[-/!]/g, '');
