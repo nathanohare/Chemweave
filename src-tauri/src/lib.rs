@@ -391,23 +391,30 @@ fn put_in_place_new(
     rename: impl Fn(&std::path::Path, &std::path::Path) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     let put = match link(tmp, target) {
-        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
-            std::fs::OpenOptions::new().write(true).create_new(true).open(target).map(drop).and_then(|_| {
-                rename(tmp, target).map_err(|e| {
-                    // (the empty file that held the name goes again, tried again while another program holds it, so a
-                    // failed save leaves nothing behind; where it won't go, that is said)
-                    if std::fs::metadata(target).is_ok_and(|m| m.len() == 0) && folders::remove_retrying(target).is_err() {
-                        return std::io::Error::new(e.kind(), format!("{e} (an empty file of that name was left there)"));
-                    }
-                    e
-                })
-            })
-        }
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => rename_onto_held_name(tmp, target, rename),
         linked => linked,
     };
     // (after the rename it is gone already; the save is made, or has failed, whatever comes of this)
     let _ = folders::remove_retrying(tmp);
     put
+}
+
+/// The last way of `put_in_place_new`: the name is taken with a create-new open, and `from` renamed over it. Where the
+/// rename fails, `from` is still there.
+fn rename_onto_held_name(
+    from: &std::path::Path,
+    target: &std::path::Path,
+    rename: impl Fn(&std::path::Path, &std::path::Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    std::fs::OpenOptions::new().write(true).create_new(true).open(target).map(drop)?;
+    rename(from, target).map_err(|e| {
+        // (the empty file that held the name goes again, tried again while another program holds it, so a
+        // failed save leaves nothing behind; where it won't go, that is said)
+        if std::fs::metadata(target).is_ok_and(|m| m.len() == 0) && folders::remove_retrying(target).is_err() {
+            return std::io::Error::new(e.kind(), format!("{e} (an empty file of that name was left there)"));
+        }
+        e
+    })
 }
 
 /// The first two ways of `put_in_place_new`, each in one step that never replaces a file: a hard
