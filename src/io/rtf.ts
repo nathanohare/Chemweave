@@ -1095,7 +1095,8 @@ class RtfReader {
     let k = j;
     // (a minus sign with no digits after it is no number: it ends the word and is text, as in {\super-})
     if (/\d/.test(s[s[k] === '-' ? k + 1 : k] ?? '')) { k++; while (k < s.length && /\d/.test(s[k])) k++; }
-    const num = k > j ? Number(s.slice(j, k)) : null;
+    // (no more than a 32-bit number, as RTF's are: a damaged one of hundreds of digits would be Infinity)
+    const num = k > j ? Math.max(-0x80000000, Math.min(0x7fffffff, Number(s.slice(j, k)))) : null;
     if (s[k] === ' ') k++;
     this.i = k;
     this.word(word, num);

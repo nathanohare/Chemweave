@@ -688,8 +688,8 @@ class OdtReader {
   }
 
   /**
-   * A header or footer as plain text, when that is all it is: one paragraph of unformatted text (its
-   * font aside) at Normal's size or 10 pt, the same as those read before it (`size1`), its parts after each tab (or at its alignment, with none), and at most one
+   * A header or footer as plain text, when that is all it is: one paragraph of unformatted text in
+   * Normal's font at Normal's size or 10 pt, the same as those read before it (`size1`), its parts after each tab (or at its alignment, with none), and at most one
    * page number, at the end of its part after its prefix ("S" for S1). Null when it is more.
    */
   private plainHf(b: HfBody, size1: OneSize): { zones: [string, string, string]; page: { zone: number; prefix: string } | null } | null {
@@ -702,10 +702,12 @@ class OdtReader {
     let zone = ps.align === 'center' ? 1 : ps.align === 'right' ? 2 : 0;
     const texts: [string, string, string] = ['', '', ''];
     let page: { zone: number; prefix: string } | null = null;
-    const normal = styleOf(this.b.doc, undefined).size, mine = new OneSize();
+    const { size: normal, font } = styleOf(this.b.doc, undefined), mine = new OneSize();
     for (const r of b.runs) {
       const full = r.size && (r.obj !== undefined || r.text.trim()) ? sizeKind(r.size, normal) : undefined;
       if (full === null || !mine.takes(full)) return null;
+      // (the three places are in Normal's font: text in another keeps its paragraph)
+      if (r.font && r.obj === undefined && r.text.trim() && r.font !== font) return null;
       if (r.bold || r.italic || r.underline || r.strike || r.sub || r.sup || r.smallCaps || r.allCaps || r.highlight || r.link || (r.color && r.color.toLowerCase() !== '#000000')) return null;
       if (r.obj !== undefined) {
         const o = this.b.objects[r.obj];
@@ -1678,22 +1680,25 @@ class OdtReader {
 
   /** A frame (draw:frame, ODF 1.3 Part 3, 10.4.2): a picture (draw:image) or a text box (draw:text-box). */
   private frame(c: Element, look: rt.RunStyle, out: TextRun[], cell: boolean, link?: string, onPage = false, group?: Element): void {
-    const img = kid(c, 'image');
-    const href = attr(img, 'xlink', 'href');
-    const raw = href?.replace(/^\.\//, '');
-    let path = raw;
-    let bytes = raw ? this.part(raw) : undefined;
-    if (raw && !bytes) {
-      try {
-        const decoded = decodeURIComponent(raw);
-        const got = this.part(decoded);
-        if (got) { path = decoded; bytes = got; }
-      } catch { /* malformed percent-encoding */ }
+    // (the same picture can be there in more than one format, the preferred one first: the first of them that can be shown here)
+    let img: Element | null = null, path: string | undefined, bytes: Uint8Array | undefined, mime: string | null = null;
+    for (const one of kids(c, 'image')) {
+      const raw = attr(one, 'xlink', 'href')?.replace(/^\.\//, '');
+      let at = raw, got = raw ? this.part(raw) : undefined;
+      if (raw && !got) {
+        try {
+          const decoded = decodeURIComponent(raw);
+          got = this.part(decoded);
+          if (got) at = decoded;
+        } catch { /* malformed percent-encoding */ }
+      }
+      const kind = at ? pictureMime(at, got) : null, shown = !!(got && kind);
+      if (!img || shown) { img = one; path = at; bytes = got; mime = kind; }
+      if (shown) break;
     }
     // (a picture's size kept within a page's, as a text box's is: a damaged file can give any)
     const size = (v: number | null) => (v && v > 0 ? boxLen(v, 1, 0) : null);
     const w = size(points(attr(c, 'svg', 'width'))), h = size(points(attr(c, 'svg', 'height')));
-    const mime = path ? pictureMime(path, bytes) : null;
     if (!img && kid(c, 'text-box')) { this.textBox(c, kid(c, 'text-box')!, look, out, cell, link, onPage, group); return; }
     if (!img || !bytes || !w || !h || !mime) { if (img) this.warnings.add('Some pictures could not be read and were left out.'); return; }
     const alt = kid(c, 'desc')?.textContent?.trim() || kid(c, 'title')?.textContent?.trim();
