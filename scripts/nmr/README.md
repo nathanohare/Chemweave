@@ -20,11 +20,11 @@ Run every script with `python3 -I` from the repository root.
 
 `classes.py` holds the 16 class rules; `opsin_names.mjs` runs the app's own OPSIN.
 
-## Licences and where data lives
+## Licenses and where data lives
 
 - NMRShiftDB2 derivatives carry the nmrshiftdb2 Database License (ODbL plus clause 4.5).
-- Only CC BY papers are used here; the licence is checked twice (Europe PMC and the PMC
-  store's own licence code). Raw SI files are never committed.
+- Only CC BY papers are used here; the license is checked twice (Europe PMC and the PMC
+  store's own license code). Raw SI files are never committed.
 - Test-set records stay out of the public repository until after phase 2, when the CC BY
   set is published as an open benchmark. Private copies: the project's shared files
   (`nmr-prediction/testset-v1/`) and, for raw SI, `a local folder of SI PDFs`.
@@ -46,7 +46,7 @@ Run every script with `python3 -I` from the repository root.
 
 | Step | Script | Output |
 |---|---|---|
-| 1. NMRBank | `nmrbank.py NMRBank_….json test_pmcids.txt nmrbank.jsonl` | peak lists as numbers, with article licence; test-set papers removed |
+| 1. NMRBank | `nmrbank.py NMRBank_….json test_pmcids.txt nmrbank.jsonl` | peak lists as numbers, with article license; test-set papers removed |
 | 2. Codes | `env_codes.ts` (esbuild bundle, Node) | environment codes per atom from the app's own `src/chem/nmr/env.ts` |
 | 3. Train | `train_lookup.py WORK --rounds 2 --nb nmrbank06.jsonl --w-nb 1.0 --export nmr-hose.dat` | NMRBank lists assigned to atoms by matching (two rounds), tuned on held-out NMRBank papers, pruned, written for the app |
 | 4. Parity | `parity.ts` (esbuild bundle, Node) | checks the app's reader (`src/chem/nmr/lookup.ts`) gives the script's numbers |
@@ -154,4 +154,4 @@ unusual environments (metal complexes, hypervalent P and F) with few or no close
 | nmrdb.org | `node scripts/nmr/nmrdb_predict.mjs sample.smi nmrdb.jsonl` | the prediction service behind nmrdb.org; it is rate limited, so the script keeps to one request every 8 s, waits out 429 answers and resumes where it stopped |
 | Score | `head_to_head.py score OUT ours=... nmrdb=... --bootstrap 2000` | the same Hungarian matching for every program, only compounds all of them predicted, and a paper-level bootstrap interval for each program minus the first |
 
-Results stay with the private test set (`nmr-prediction/head-to-head/` in the project's shared files). Check a program's licence before running it here: some (Mnova's, ChemDraw's) do not allow competitive comparisons.
+Results stay with the private test set (`nmr-prediction/head-to-head/` in the project's shared files). Check a program's license before running it here: some (Mnova's, ChemDraw's) do not allow competitive comparisons.
