@@ -251,6 +251,8 @@ export class SiFrontPage {
     // (nothing was written: what it would have written again isn't said)
     this.p.leftUndone.length = 0;
     if (e instanceof ChangedOutsideError && this.host.whose) { this.host.whose(e, box); return; }
+    // (what a save of the project made now lacks)
+    this.p.refusals++;
     this.host.flash(`Not saved: ${e instanceof Error ? e.message : String(e)}`);
   }
 

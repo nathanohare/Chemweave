@@ -27,6 +27,8 @@ export interface Block {
   counts?: true;
   /** Worked out from whole columns or rows: the value of a cell past the ones `block` holds (unset: empty). */
   beyond?: (i: number, j: number) => Value;
+  /** With `beyond`: whole columns or rows only turned about (TRANSPOSE(1:1)), so all cells past the ones held are empty. Shown and joined as far as the ones held, as the columns themselves are. */
+  empties?: true;
 }
 export type Arg = Value | Block;
 
@@ -54,8 +56,12 @@ export class LambdaValue extends CellError {
 /** More than one value: a block of cells, or an array. */
 export const isMulti = (a: Arg): a is Block => isBlock(a) && (a.h > 1 || a.w > 1);
 
+/** The size of the cells a block holds. */
+const heldOf = (b: Block): { h: number; w: number } => ({ h: Math.max(1, b.block.length), w: maxOf(b.block.map((r) => r.length), 1) });
+
 /** The size a block is worked over at: a whole column (or row) stops at the cells in use. */
 export function extent(b: Block): { h: number; w: number } {
+  if (b.empties) return heldOf(b);
   return {
     h: b.h >= MAX_ROWS ? Math.max(1, b.block.length) : b.h,
     w: b.w >= MAX_COLS ? maxOf(b.block.map((r) => r.length), 1) : b.w,
@@ -75,11 +81,18 @@ export function rowSize(a: Arg): { h: number; w: number } {
 export function rowsOf(a: Arg): Value[][] {
   if (!isBlock(a)) return [[a]];
   const { h, w } = rowSize(a);
-  const out: Value[][] = [];
+  const out: Value[][] = [], held = a.block.length, wide = a.beyond ? maxOf(a.block.map((r) => r.length), 0) : 0;
+  // (past the cells an array of whole columns or rows holds, one value stands for the rest of its column or row: pastHeld)
+  const below: Value[] = [];
+  if (a.beyond && h > held) for (let j = 0; j < w; j++) below.push(j > wide ? below[j - 1] : at(a, held, j));
   for (let i = 0; i < h; i++) {
     const src = a.block[i];
     const row: Value[] = new Array<Value>(w);
-    for (let j = 0; j < w; j++) row[j] = src?.[j] ?? null;
+    if (!src && a.beyond) for (let j = 0; j < w; j++) row[j] = below[j];
+    else {
+      const rest = a.beyond && src && src.length < w ? at(a, i, src.length) : null;
+      for (let j = 0; j < w; j++) row[j] = src && j < src.length ? src[j] ?? null : rest;
+    }
     out.push(row);
   }
   return out;
@@ -107,7 +120,7 @@ export class TooManyCells extends Error {}
  * worked out only when it is asked for (beside a longer column of another sheet, say).
  */
 export function lift(args: Arg[], f: (vals: Value[], i: number, j: number) => Value): Arg {
-  const ext = args.map((a) => (isBlock(a) ? extent(a) : null));
+  const ext = args.map((a) => (isBlock(a) ? (a.beyond ? heldOf(a) : extent(a)) : null));
   let H = 1, W = 1;
   ext.forEach((e) => { if (e) { H = Math.max(H, e.h); W = Math.max(W, e.w); } });
   if (H * W > MAX_ARRAY) return ERR.num('The array would be too large');
@@ -131,10 +144,12 @@ export function lift(args: Arg[], f: (vals: Value[], i: number, j: number) => Va
     for (let j = 0; j < W; j++) row[j] = one(i, j);
     rows.push(row);
   }
-  const tall = full.some((e, k) => e && whole[k] && e.h >= MAX_ROWS), wide = full.some((e, k) => e && whole[k] && e.w >= MAX_COLS);
-  if (!tall && !wide) return array(rows);
+  // (its full size: that of the whole columns or rows, or of what they were turned into, 16,384 rows for TRANSPOSE(1:1*2))
+  let h = H, w = W;
+  full.forEach((e, k) => { if (e && whole[k] && e.h > ext[k]!.h) h = Math.max(h, e.h); if (e && whole[k] && e.w > ext[k]!.w) w = Math.max(w, e.w); });
+  if (h === H && w === W) return array(rows);
   // (each kept once worked out: one array built on another twice over, again and again, would ask twice as often at every step)
-  const known = new Map<number, Value>(), across = full.reduce((w, e) => Math.max(w, e?.w ?? 0), Math.max(MAX_COLS, W));
+  const known = new Map<number, Value>(), across = full.reduce((n, e) => Math.max(n, e?.w ?? 0), Math.max(MAX_COLS, W));
   const beyond = (i: number, j: number): Value => {
     const k = i * across + j;
     let v = known.get(k);
@@ -145,7 +160,7 @@ export function lift(args: Arg[], f: (vals: Value[], i: number, j: number) => Va
     }
     return v;
   };
-  return { block: rows, h: tall ? Math.max(MAX_ROWS, H) : H, w: wide ? Math.max(MAX_COLS, W) : W, array: true, beyond };
+  return { block: rows, h, w, array: true, beyond };
 }
 
 /** An array worked out by a function, from its rows. */
