@@ -92,8 +92,10 @@ export function respelled(label: string): string | null {
   // (two groups in square brackets on an N, [Me3Si]2NLi)
   const boxed = /^\[(Ph3P|Me3Si|Et3Si)\]2N([+⁺]|Li|Na|K)?$/.exec(label);
   if (boxed) return `(${boxed[1]})2N${boxed[2] ?? ''}`;
-  const porphyrin = /^H2\((TPP)\)$/.exec(label);
-  if (porphyrin) return 'H2TPP';
+  if (label === 'H2(TPP)') return 'H2TPP';
+  // (two metals with a bond between them and four carboxylates, [Rh(OAc)2]2: as (Rh(OAc)2)2 and Rh2(OAc)4 are read)
+  const paddle = /^\[((?:Rh|Ru|Mo|Cr|W)\((?:OAc|OPiv|TFA|O2C(?:Me|CH3|CF3|tBu))\)2)\]2$/.exec(label);
+  if (paddle) return `(${paddle[1]})2`;
   const hyphened = HYPHENED.exec(label);
   if (hyphened) return hyphened[1] ? hyphened[1] + hyphened[2] : hyphened[3] + hyphened[4];
   // (a glyme after a dot, on its metal; another compound after a dot is beside this one, readSpecies)
