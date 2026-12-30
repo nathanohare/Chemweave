@@ -147,7 +147,7 @@ import { putTorsion, refitTorsion, torsionFrameOf, type TorsionData } from '../d
 import {
   applyDiagramStructures, diagramContents, diagramFrameOf, overItems, heldLane, heldLines, putDiagram, refitDiagramStructures, refitDiagrams, ungroupDiagram, type DiagramData,
 } from '../design/diagrams';
-import { attachWhereItIs, placeAttached, refitAttached, withTiedText } from './attached';
+import { attachWhereItIs, looseFlags, placeAttached, refitAttached, withTiedText } from './attached';
 import { fullLook, lookCaption, USUAL } from './tied-look';
 import { shownFragments, isHidden } from '../live/visible';
 import { atomDrawn, atomPickable, figureHeld, frameAround, frameBox, frameMembers, refitFrames, refitChangedFrames, defaultPad, holdsNothing, thingsInside } from './frames';
@@ -2376,7 +2376,8 @@ export class Editor {
             const at = doc.bonds.get(b)?.a1;
             if (at !== undefined && !open.has(at)) for (const x of doc.fragmentOf(at)) open.add(x);
           }
-          const shapes = new Set([...tied.shapes].filter((id) => { const s = doc.shapes.get(id); return !s || !isChiralFlag(s) || !s.pin?.ref.some((x) => open.has(x)); }));
+          const loose = new Set(open.size ? looseFlags(doc, (first) => open.has(first)) : []);
+          const shapes = new Set([...tied.shapes].filter((id) => { const s = doc.shapes.get(id); return !s || !isChiralFlag(s) || !(loose.has(id) || s.pin?.ref.some((x) => open.has(x))); }));
           const part = copiedDrawing(this.doc, { ...tied, shapes, leftOut: ids.leftOut });
           const pb = part.bounds();
           if (pb) this.sel = insertDrawing(this.doc, part, { x: (pb.x1 + pb.x2) / 2, y: (pb.y1 + pb.y2) / 2 }, 'Copy');
@@ -7576,6 +7577,8 @@ export class Editor {
     const kept = this.keptByNotes(picked, s);
     // (the repeat brackets of groups that go whole go with them, worked out while all is still there)
     const brackets = this.bracketsGoing(s, kept);
+    // (and the chiral flag of a structure that goes whole, stuck to it or not)
+    const flags = looseFlags(doc, (first) => [...doc.fragmentOf(first)].every((id) => s.atoms.has(id) && !kept.has(id)));
     doc.edit('Delete', () => {
       // (shapes first: a charge sign or radical dot finds the atom it is stuck to while it is still
       // there, rather than taking one from an atom nearby that stays)
@@ -7584,7 +7587,7 @@ export class Editor {
       for (const id of s.atoms) if (!kept.has(id)) doc.removeAtom(id);
       for (const id of s.captions) doc.removeCaption(id);
       for (const id of s.arrows) doc.removeArrow(id);
-      for (const id of brackets) doc.removeShape(id);
+      for (const id of [...brackets, ...flags]) doc.removeShape(id);
     });
     this.sel = emptySel();
     this.changed();

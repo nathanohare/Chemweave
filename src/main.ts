@@ -2473,7 +2473,13 @@ const structureHooksIn = (style: () => DocStyle): EnergyStructureHooks => ({
     const win = topModalWindow();
     let p: Pasted;
     try { p = nativeClipboard ? await readNativeClipboard() : await readWebMenu(); } catch (e) { return { error: 'Could not read the clipboard: ' + String(e) }; }
-    if (p.kind === 'drawing' && !isEmpty(p.doc)) { fitPasted(p.doc, style()); return p.doc.contents(); }
+    if (p.kind === 'drawing' && !isEmpty(p.doc)) {
+      // (a ChemDraw copy's element lists are said, as a Canvas paste says them)
+      const note = pastedElementListNote(p.doc);
+      if (note) noteOnTop(note, win);
+      fitPasted(p.doc, style());
+      return p.doc.contents();
+    }
     if (p.kind === 'text') {
       let mb = await molfileOrSmiles(p.text, (s) => chem.smilesToMol(s));
       // (the pasted text's own molfile, also once laid out flat from 3-D, as a Canvas paste reads it)
@@ -9909,7 +9915,9 @@ const desktopFolders = isTauri() && !iPadApp;
 const library = new Library(storePlace(keepStore()));
 let libraryReady: Promise<Library> | null = null;
 function useLibrary(): Promise<Library> {
-  return (libraryReady ??= (async () => {
+  // (one that couldn't be read then, as on a drive that was away, is read again)
+  if (libraryReady) return libraryReady.then(async (l) => { await l.load(); return l; });
+  return (libraryReady = (async () => {
     // this computer may keep it in a folder of its own choosing (OneDrive, a lab drive)
     // (a choice that can't be read: read again at each read and save, nothing written to the app's
     // own folder meanwhile, as if the library were kept there)
@@ -10702,6 +10710,10 @@ const referencesWindow = new ReferencesDialog({
 
 function openReferences(): Promise<void> {
   finishTyping();
+  return openReferencesWindow();
+}
+/** The References window, with your library read for it: wherever it is opened from, what it adds goes in the library this computer chose. */
+function openReferencesWindow(): Promise<void> {
   void useLibrary();
   return referencesWindow.open();
 }
@@ -10721,7 +10733,7 @@ async function slideReferences(): Promise<void> {
     look: refLook(d.settings.refs, cur.refLook),
     footerColor: d.master.footerColor,
     picked: ix.length,
-    manage: () => referencesWindow.open(),
+    manage: () => openReferencesWindow(),
     labels: (ids, l) => {
       const slides = d.slides.map((s, k) => (ix.includes(k) ? { ...s, refs: ids, refLook: l, refList: undefined } : s));
       return slideRefBlock(d.settings.refs, slides, d.index)?.entries.map((e) => e.label) ?? [];
@@ -10750,7 +10762,7 @@ const refsBox = new RefsBox({
   tick: (ref, on) => { const d = deckNow(); if (d?.current) d.tickRef(d.index, ref, on); },
   cite: (ref) => citeHere(ref),
   setStyle: (style) => { const d = deckNow(); d?.setCiteStyle(style); },
-  addFromLibrary: () => void referencesWindow.open(),
+  addFromLibrary: () => void openReferencesWindow(),
   addWithZotero: () => void zoteroSlides('addEditCitation'),
   look: () => void slideReferences(),
 });
@@ -10914,7 +10926,7 @@ async function insertReference(): Promise<void> {
     let found: Reference;
     try { found = await fetchDoi(asked.doi); } catch (e) { flash(e instanceof Error ? e.message : String(e), 8000); return null; }
     return editReference(found, 'Check the Reference', citeFormatOf(preferredCiteStyle().style, preferredCiteStyle().options), (x) => fetchDoi(x));
-  }, async () => { await referencesWindow.open(); return groups(); });
+  }, async () => { await openReferencesWindow(); return groups(); });
   if (!got || here.left()) return;
   const f = citeFormatOf(got.style, got.style === preferredCiteStyle().style ? preferredCiteStyle().options : undefined);
   const runs = referenceRuns(got.refs, got.form, f, got.numbered);
@@ -13429,6 +13441,7 @@ function loadDocMode(): Promise<DocumentMode> {
       key: (e) => docKey(e),
       command: (name) => command(name),
       changed: () => ws.noteChange(),
+      changedBehind: (t) => { if (ws.tabs.includes(t)) ws.noteChange(t); },
       offerFigures: () => offerFigures,
       editDrawing: (contents, title, done) => editCellStructure(contents, title, done, docStyle()),
       editInPlace: (contents, p, done) => editCellStructure(contents, p.title, done, p.style ?? docStyle(), p),
@@ -13463,7 +13476,7 @@ function loadDocMode(): Promise<DocumentMode> {
       },
       clipboardObject: nativeClipboard ? () => clipboardObject() : undefined,
       pickReferenceFile: () => pickReferenceFile(),
-      openReferences: () => referencesWindow.open(),
+      openReferences: () => openReferencesWindow(),
       // Zotero on this computer (the desktop app: Zotero turns away requests from a web page)
       zoteroPost: isTauri() && !iPadApp ? async (endpoint, body) => {
         const got = await invoke<{ status: number; body: string }>('zotero_post', { endpoint, body });

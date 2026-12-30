@@ -1329,10 +1329,14 @@ export class KnowledgeBaseWindow {
     this.sort = null;
     this.showList();
     this.showTable();
-    // (a structure searched for is looked for in the new rows too, with the new table still showing)
+    this.structureAgain();
+    this.host.flash(`Imported ${t.rows.length} rows into ${prettyChem(t.title)}.`);
+  }
+
+  /** A structure searched for is looked for again in the rows that came in (a table imported, here or in another window), with the table showing still showing. */
+  private structureAgain(): void {
     const q = this.search.value.trim();
     if (this.isStructure(q)) void this.smilesSearch(q, ++this.searchToken, true);
-    this.host.flash(`Imported ${t.rows.length} rows into ${prettyChem(t.title)}.`);
   }
 
   private async removeImported(): Promise<void> {
@@ -1348,5 +1352,7 @@ export class KnowledgeBaseWindow {
     this.sort = null;
     this.showList();
     this.showTable();
+    // (saving read the tables again: one imported in another window may have come in)
+    this.structureAgain();
   }
 }
