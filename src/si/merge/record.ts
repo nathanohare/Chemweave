@@ -3,7 +3,7 @@
 
 import { pushAll } from '../../io/min-max';
 import { atKey, dec, enc, fileKeyOf, jsonText, jsonValue, ownerOf, pathOf, type Blobs, type BlobValue, type Items } from './items';
-import { differences, filesOfForm, FIRST, flagIn, goesWith, gridOf, hasSeen, idOf, isEmptyList, isWhole, names, newState, NO_ID, replaces, replyIds, seqOf, splitAt, State, stoodFor, threadOf, type Change, type Conflict, type Decision, type Deletion, type Entry, type Put, type Ver, type View } from './engine';
+import { allowTables, differences, filesOfForm, FIRST, flagIn, goesWith, gridOf, hasSeen, idOf, isEmptyList, isWhole, names, newState, NO_ID, replaces, replyIds, seqOf, splitAt, State, stoodFor, threadOf, type Change, type Conflict, type Decision, type Deletion, type Entry, type Put, type Ver, type View } from './engine';
 import { compoundAnchor, parseAnchor } from '../flag-threads';
 import { isByPlace } from '../ids';
 import { parsePyJson } from '../pyjson';
@@ -97,6 +97,7 @@ class Writer {
 
 /** What someone changed: `now` is the project as they have it. */
 export function changesOf(s: State, who: string, now: Items): Draft {
+  allowTables(s, now);
   const view = s.view(who), w = new Writer(s, view), ord = s.entries.length;
   // (a new row or an empty line says nothing by which two could be one: two people's are two)
   const own = `${who} ${ord}`;

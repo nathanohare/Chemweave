@@ -439,9 +439,17 @@ export function planCleanUp(doc: Doc, m: Measure, arrowIds?: Iterable<number>, o
 
 /**
  * `held` is set when a step was left as it is because of a locked figure (so "already tidy" would be wrong). `fixStructures`:
- * no structure moves (Lock Structures), so only the arrows, text and + signs between them are laid out again.
+ * the structures that don't move (Lock Structures): those of these atoms, or all (true). The arrows, text and + signs between them are laid out again.
  */
-export interface PlanExtra { held?: boolean; fixStructures?: boolean }
+export interface PlanExtra { held?: boolean; fixStructures?: true | ((atom: number) => boolean); only?: SchemeParts }
+
+/** What of a drawing is read as its scheme's parts (a reaction just pasted): what else lies near its arrows is not in it. */
+export interface SchemeParts { atoms: ReadonlySet<number>; captions: ReadonlySet<number>; shapes: ReadonlySet<number> }
+
+const itemsOf = (doc: Doc, m: Measure, only?: SchemeParts): Item[] => {
+  const all = schemeItems(doc, m);
+  return only ? all.filter((it) => (it.atoms.length ? it.atoms.some((id) => only.atoms.has(id)) : it.caption !== undefined ? only.captions.has(it.caption) : it.shape !== undefined && only.shapes.has(it.shape))) : all;
+};
 
 const PARTS = ['reactants', 'products', 'above', 'below', 'plusses'] as const;
 
@@ -467,15 +475,15 @@ function stepsRead(doc: Doc, items: Item[]): Step[] {
 /** Whether a step is one Clean Up Reaction lays out: with something on both sides, or conditions. */
 const isLaid = ({ roles }: Step): boolean => isStep(roles) || roles.above.length > 0 || roles.below.length > 0;
 
-/** Does a step Clean Up Reaction would lay out (of `arrowIds`, else any) have a structure in it? */
-export function cleanUpMovesStructures(doc: Doc, m: Measure, arrowIds?: Iterable<number>): boolean {
-  const items = schemeItems(doc, m), find = itemFinder(items), ids = arrowIds ? new Set(arrowIds) : null;
-  return stepsRead(doc, items).some((s) => isLaid(s) && (!ids || ids.has(s.arrow.id)) && PARTS.some((k) => (s.roles[k] ?? []).some((ref) => (find(ref)?.atoms.length ?? 0) > 0)));
+/** Does a step Clean Up Reaction would lay out (of `arrowIds`, else any) have a structure in it, one with an atom `held` says yes to? */
+export function cleanUpMovesStructures(doc: Doc, m: Measure, arrowIds?: Iterable<number>, held: (atom: number) => boolean = () => true, only?: SchemeParts): boolean {
+  const items = itemsOf(doc, m, only), find = itemFinder(items), ids = arrowIds ? new Set(arrowIds) : null;
+  return stepsRead(doc, items).some((s) => isLaid(s) && (!ids || ids.has(s.arrow.id)) && PARTS.some((k) => (s.roles[k] ?? []).some((ref) => find(ref)?.atoms.some(held))));
 }
 
 function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanExtra): SchemePlan | null {
   const bond = doc.style.bondLength;
-  const items = schemeItems(doc, m);
+  const items = itemsOf(doc, m, extra?.only);
   const find = itemFinder(items);
   const ids = arrowIds ? new Set(arrowIds) : null;
   const all = stepsRead(doc, items);
@@ -494,7 +502,8 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
   // ends at one, or has one as its conditions, could only be laid out by moving it, so it is left as it is too, and what it
   // has stays: the steps before a locked structure, and no others)
   const fixed = new Set<Item>();
-  if (extra?.fixStructures) for (const it of items) if (it.atoms.length) fixed.add(it);
+  const fix = extra?.fixStructures, stays = fix === true ? () => true : fix;
+  if (stays) for (const it of items) if (it.atoms.some(stays)) fixed.add(it);
   // (a step that ends at what stays is still laid out when everything it starts from stays too: its arrow is fitted between them)
   const between = (s: Step) => partsOf(s.roles, ['reactants']).length > 0 && partsOf(s.roles, ['reactants']).every((it) => fixed.has(it)) && partsOf(s.roles, ['products']).length > 0 && partsOf(s.roles, ['products']).every((it) => fixed.has(it)) && !partsOf(s.roles, ['above', 'below', 'plusses']).some((it) => fixed.has(it));
   for (let grew = true, k = 0; grew && k <= laid.length; k++) {
