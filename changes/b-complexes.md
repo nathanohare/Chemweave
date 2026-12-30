@@ -1,5 +1,5 @@
 Fixed: Canvas: an alkyl, amide, imide or nitride in brackets before its metal, (Me3SiCH2)MgCl, ((Me3Si)2N)Li(THF) or (tBuN)2WCl2, is on the metal in the saved structure, not a neutral molecule beside a metal hydride or a structure with too many bonds.
-Fixed: Canvas: an alkylidene in brackets on a metal, Mo(NPh)(CHtBu)(OtBu)2, Ta(CH2tBu)3(CHPh) or (PhCH)RuCl2(PCy3)2, has its double bond, and doesn't take the metal's other ligands.
+Fixed: Canvas: an alkylidene in brackets on a metal, Cp2Ta(CH2)Me, Cr(CO)5(CHOMe) or (PhCH)RuCl2(PCy3)2, has its double bond, and doesn't take the metal's other ligands.
 Fixed: Canvas: a complex of Tp or Tp*, TpRuCl(PPh3)2, KTp or KTpMo(CO)3, is neutral, with no charge in its formula.
 Fixed: Canvas: a nitrosyl with no brackets before other ligands, CoNO(CO)3 or RuNOCl3(PPh3)2, is a nitrosyl on the metal.
 Fixed: Canvas: a sulfinate or sulfonate written after a phosphine, PdPPh3SO2Me, is on the metal, not on the phosphorus.
