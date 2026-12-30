@@ -433,7 +433,7 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
     return parts && { ...parts, counter: [...parts.counter, ...spheres.ions.map((name) => ({ name, minus: SALT_ANIONS.get(name) ?? 1 }))], sealed: true, charge: spheres.charge };
   }
   // (a charge typed raised, or a geometry before the complex, as the label reader reads them)
-  const named = joinedAlkyl(bareGroups(oniumOxide(solvateDot(labelAsRead(/^\(CHCH=C/.test(label) ? ylideneBehind(label) : label, false)))));
+  const named = joinedAlkyl(bareGroups(oniumOxide(solvateDot(labelAsRead(/^\((?:CHCH=C|(?:(?:Ph|C6H5|Cy|Mes)CH|CH(?:Ph|C6H5|Cy|Mes))\)Cp)/.test(label) ? ylideneBehind(label) : label, false)))));
   if (named === null) return null;
   if (!charged && !q && /^\[[^[\]]{0,76}\((?:CH[A-Z]|[A-Z][A-Za-z\d]*CH\))[^[\]]*\]$/.test(named)) return metalLabelParts(named.slice(1, -1), charged, ext, q);
   label = oneGroupFirst(ext ? named : acidInBrackets(named));
