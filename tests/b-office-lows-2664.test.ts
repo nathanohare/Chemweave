@@ -301,7 +301,9 @@ describe('a Word file', () => {
   it('has the letters of an ordinary font whose name starts as a sign font’s does', () => {
     for (const name of ['MT Extra', 'MT Extra Tiger', 'Wingdings', 'Wingdings 2', 'Wingdings2', 'ZapfDingbats', 'ZapfDingbatsITC', 'ITC Zapf Dingbats', 'ZapfDingbatsBT', 'ZapfDingbatsStd', 'Marlett', 'MarlettMT', 'WingdingsRegular', 'MS Reference 1']) expect(SIGN_FONT.test(name), name).toBe(true);
     for (const name of ['MT ExtraBold', 'Marlettia', 'Webdingsworth']) expect(SIGN_FONT.test(name), name).toBe(false);
-    // (a list's bullet too)
+  });
+  it('has a list’s bullet in such a font as its own character', () => {
+    // (U+00B7 in Symbol is the bullet; o in Symbola is a plain o)
     expect([bulletIn('o', 'Symbola'), bulletIn('\u00b7', 'SymbolMT'), bulletIn('\u00b7', 'Symbol')]).toEqual([bulletIn('o', 'Arial'), '•', '•']);
   });
 });
