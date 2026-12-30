@@ -227,8 +227,10 @@ function serXml(c: Chart, s: Series, i: number, d: SeriesData | undefined, kind:
   // (labels give a number to 10 figures, cellLabel)
   const isNumber = (t: string, x: number) => Number.isFinite(x) && t.trim() !== '' && Math.abs(Number(t) - x) <= 1e-9 * Math.max(1, Math.abs(x));
   const catNumbers = s.x && d ? d.cats.every((t, j) => t === '' || isNumber(t, xs[j])) : false;
+  // (x values that are all text are written as text, as Excel does; ECMA-376 Part 1, 21.2.2.234, xVal takes a strRef)
+  const xText = (scatter || bubble) && !!d?.words;
   // (labels in several levels go back as such, while the categories are still the block's innermost level: chartData)
-  const cat = s.x ? (!scatter && !bubble && s.xLevels && d?.levels?.length ? multiLvlStrRef(s.xLevels, catTexts(d), d.levels) : scatter || bubble || catNumbers ? numRef(s.x, xs, scatter && s.labelX ? d?.fmts : d?.catFmt) : strRef(s.x, d ? catTexts(d) : [])) : '';
+  const cat = s.x ? (!scatter && !bubble && s.xLevels && d?.levels?.length ? multiLvlStrRef(s.xLevels, catTexts(d), d.levels) : (scatter || bubble) && !xText || catNumbers ? numRef(s.x, xs, scatter && s.labelX ? d?.fmts : d?.catFmt) : strRef(s.x, d ? catTexts(d) : [])) : '';
   const head = `${v('idx', i)}${v('order', i)}${name}${sp}`;
   if (bubble) {
     const sizes = `<c:bubbleSize>${numRef(s.size, d?.sizes ?? ys.map(() => 1))}</c:bubbleSize>`;
