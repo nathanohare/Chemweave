@@ -6,7 +6,7 @@
 // fields show the text Word last showed. Saving writes .docx.
 
 import * as rt from '../richtext';
-import type { Justify, ParaStyle, TableCell, TableData, TextRun } from '../model';
+import type { AuthorityMark, IndexMark, Justify, ParaStyle, TableCell, TableData, TextRun } from '../model';
 import { COL_GAP, type DocObject, type DocText, type SectionBreak } from '../document/document';
 import { cfbStreams, isCfb } from './cfb';
 import { DocBuilder, symbolSign, wordsLevel, LONG_MARK_NOTE, MAX_NOTE_MARK, SIGN_FONT, shortMark, fromCp1252, headingId } from './doc-build';
@@ -14,6 +14,7 @@ import { maxOf, pushAll } from './min-max';
 import { eqLook, eqPos, type EqLook } from './eq-field';
 import { equationText, eqWithin, isEq, plainOfEq, type Overlaid } from './phonetic';
 import { hyperlinkParts } from './field-link';
+import { parseTa, parseXe } from '../document/index-toa';
 import { linkFromTarget } from '../links';
 import { tableColumnLimit, wideTableNote, CellRoom, TableFit } from '../table';
 import { bulletIn, defaultBullet, LIST_SCHEMES, ListCounter, ownSchemeId, paraCount, type NumFormat } from '../text/paragraphs';
@@ -272,6 +273,20 @@ function schemeOfLevels(levels: ListLevel[], at: number): { scheme?: string } {
 /** The most fields kept open at once; when one more begins, the outermost is let go (what it shows is kept, not its link). */
 const MAX_FIELD_DEPTH = 64;
 
+/** An index entry or a citation marked for a table of authorities. */
+interface Listed { xe?: IndexMark; ta?: AuthorityMark }
+
+/** The start of the instruction of one, as far as it is read. */
+const ENTRY_START = /^\s{0,8}(?:$|[XT]$|(?:XE|TA)(?![A-Za-z\d]))/i;
+
+/** `ps` with those met in it, added to the ones it has. */
+function withListed(ps: ParaStyle, got: readonly Listed[]): ParaStyle {
+  const xe = got.flatMap((g) => g.xe ?? []), ta = got.flatMap((g) => g.ta ?? []);
+  if (xe.length) ps.xe = [...(ps.xe ?? []), ...xe];
+  if (ta.length) ps.ta = [...(ps.ta ?? []), ...ta];
+  return ps;
+}
+
 /** Where the reading of a field's instruction is: after a backslash, in a switch (\up 5), in quotes in one (\* "Font:Arial (a)"), after a backslash there, or in what a switch's brackets hold; none before its first switch. */
 type CodeAt = 'slash' | 'switch' | 'quotes' | 'escaped' | 'text';
 
@@ -282,7 +297,7 @@ type CodeAt = 'slash' | 'switch' | 'quotes' | 'escaped' | 'text';
  * What a field met in an outer field's instruction shows is part of that instruction, not text.
  */
 class FieldStack {
-  private all: { inCode: boolean; code: string; seen: string; /** How its text looks (eqLook). */ looks?: EqLook[]; link?: string; /** Where its result starts. */ from?: number; /** How what is read of its instruction stands to a switch: see codeChar. */ sw?: CodeAt; /** The brackets open in what its switches hold: whether each was put in with Insert > Symbol. */ open?: boolean[] }[] = [];
+  private all: { inCode: boolean; code: string; seen: string; /** The instruction of an index entry or a marked citation, as it shows (entryChar). */ entry?: string; /** How its text looks (eqLook). */ looks?: EqLook[]; link?: string; /** Where its result starts. */ from?: number; /** How what is read of its instruction stands to a switch: see codeChar. */ sw?: CodeAt; /** The brackets open in what its switches hold: whether each was put in with Insert > Symbol. */ open?: boolean[] }[] = [];
   /** The fields still in their instruction, and those that are links, in the order of the nesting. */
   private codes: FieldStack['all'] = [];
   private links: { inCode: boolean; code: string; seen: string; link?: string }[] = [];
@@ -329,6 +344,15 @@ class FieldStack {
     // (one a bookmark starts at is read)
     while (/^[ \t\u00a0\u3000]$/.test(chars[k]?.ch ?? '') && !marked.has(k)) k++;
     return k > at + 1 && chars[k]?.ch === '\x15' && equationText(f.seen) ? (f.from = k - 1) : at;
+  }
+
+  /** The index entry or the marked citation the innermost field is (Word's XE and TA fields, which show nothing), as it ends. */
+  listed(): Listed | null {
+    const f = this.all[this.all.length - 1];
+    // (one in another field's instruction is part of that)
+    if (!f || this.goneInCode || this.codes.length > (f.inCode ? 1 : 0) || !f.entry) return null;
+    const xe = parseXe(f.entry.trim()), ta = xe ? null : parseTa(f.entry.trim());
+    return xe ? { xe } : ta && { ta };
   }
 
   /** The end of the innermost field, at character `at`; what is read of the instruction (what of it is neither deleted nor hidden) of one with no result, or an empty one. */
@@ -1026,7 +1050,8 @@ class DocReader {
     const storyEnd = Math.min(chars.length, ccpText + ccpFtn);
     const t = this.tbl;
     // (no more notes than both tables hold, whatever a damaged header says)
-    const n = Math.min(Math.floor((Math.min(ref.lcb, Math.max(0, t.length - ref.fc)) - 4) / 6), Math.floor((Math.min(txt.lcb, Math.max(0, t.length - txt.fc)) - 4) / 4));
+    // (the marks' own number says where what follows their places starts)
+    const marked = Math.floor((Math.min(ref.lcb, Math.max(0, t.length - ref.fc)) - 4) / 6), n = Math.min(marked, Math.floor((Math.min(txt.lcb, Math.max(0, t.length - txt.fc)) - 4) / 4));
     // (each note its own part of the footnotes' text: a damaged file can give many the same part. What was read before is
     // read again for as many characters as there are in all, so that one wrong note takes nothing from those after it)
     const read = new Uint8Array(Math.max(0, storyEnd - ccpText));
@@ -1034,13 +1059,15 @@ class DocReader {
     for (let i = 0; i < n; i++) {
       const at = this.u32(t, ref.fc + 4 * i);
       // (its FRD, after the places, [MS-DOC] 2.9.72: 0 for a mark typed by hand, which stands in the text itself)
-      const typed = this.u16(t, ref.fc + 4 * (n + 1) + 2 * i) === 0 && at < ccpText && (chars[at]?.ch ?? '') > ' ';
+      const typed = this.u16(t, ref.fc + 4 * (marked + 1) + 2 * i) === 0 && at < ccpText && (chars[at]?.ch ?? '') > ' ';
       const a = ccpText + this.u32(t, txt.fc + 4 * i), b = ccpText + this.u32(t, txt.fc + 4 * (i + 1));
       const runs: TextRun[] = [];
       /** Each paragraph's end and line break in the note, in order: whether it is a line break. */
       const breaks: boolean[] = [];
       /** The bookmarks that start in the note, each with its paragraph's first line (how many breaks are before it). */
       const marks: { name: string; line: number }[] = [];
+      /** The index entries and marked citations in it, the same way. */
+      const entries: (Listed & { line: number })[] = [];
       let line = 0;
       // fields as in the text: their codes left out, what they show kept (a link's text links)
       const fields = new FieldStack();
@@ -1056,13 +1083,15 @@ class DocReader {
         if (code === 0x14 && fields.length) { cp = fields.separate(cp, chars, bookmarks); continue; }
         const c = this.chpAt(lookup(chp, fc) ?? NO_CHP, lookup(pap, fc));
         if (code === 0x15 && fields.length) {
+          const entry = c.deleted ? null : fields.listed();
+          if (entry) entries.push({ ...entry, line });
           const got = this.overlaid(fields, c, cp), link = fields.link();
           pushAll(runs, this.overlaidRuns(got, { ...this.shownChar(c, ' ').look, ...(link ? { link } : {}) }));
           continue;
         }
         // (what a field in an outer field's instruction shows is part of that instruction, not text)
         const field = fields.code();
-        if (field) { field.code += ch; if (!c.deleted && !c.hidden) this.readCode(c, ch, field); continue; }
+        if (field) { field.code += ch; if (!c.deleted) this.entryChar(c, ch, field); if (!c.deleted && !c.hidden) this.readCode(c, ch, field); continue; }
         if (c.deleted || c.hidden) continue;
         if (code === 0x01 || code === 0x08) { this.pictures++; continue; }
         // (a line break, 0x0B, ends a line of the paragraph: the next is a soft line of it, as in the text)
@@ -1089,6 +1118,8 @@ class DocReader {
         }
         let same = 0;
         while (same < there.length && there[same] === said[same]) same++;
+        // (not half of a character past U+FFFF)
+        if (/[\ud800-\udbff]/.test(there[same - 1] ?? '')) same--;
         // (as long as the text goes on in that look, it is no mark of its own: its first character)
         const long = same || (alike <= MAX_NOTE_MARK ? alike : /[\ud800-\udbff]/.test(there[0] ?? '') ? 2 : 1);
         // (a picture of a font such as Wingdings is no character to number the note by: it stays, and the note has its number before it)
@@ -1110,8 +1141,10 @@ class DocReader {
       const after = breaks.slice(skipped, skipped + paraCount(trimmed) - 1);
       const paras: ParaStyle[] = [{}, ...after.map((soft): ParaStyle => (soft ? { soft: true } : {}))];
       // (one on a line cut from the note's start or end is on the first or last line kept)
-      for (const m of marks) (paras[Math.max(0, Math.min(paras.length - 1, m.line - skipped))].marks ??= []).push(m.name);
-      out.set(at, { kind: 'note', runs: r.length ? r : [{ text: '' }], ...(marks.length || after.some(Boolean) ? { paras } : {}), ...(mark ? { mark } : {}) });
+      const paraOf = (l: number) => paras[Math.max(0, Math.min(paras.length - 1, l - skipped))];
+      for (const m of marks) (paraOf(m.line).marks ??= []).push(m.name);
+      for (const { line: l, ...e } of entries) withListed(paraOf(l), [e]);
+      out.set(at, { kind: 'note', runs: r.length ? r : [{ text: '' }], ...(marks.length || entries.length || after.some(Boolean) ? { paras } : {}), ...(mark ? { mark } : {}) });
     }
     return out;
   }
@@ -1138,6 +1171,7 @@ class DocReader {
     if (outer) {
       const text = plainOfEq(got);
       outer.code += text;
+      if (outer.entry !== undefined && ENTRY_START.test(outer.entry)) outer.entry += text;
       outer.seen += text;
       return null;
     }
@@ -1151,6 +1185,17 @@ class DocReader {
     if (got.tex !== undefined) return [{ ...look, obj: this.b.reserve({ kind: 'math', tex: got.tex }), text: '\ufffc' }];
     if (got.parts) return got.parts.filter((p) => p.text).map((p) => ({ ...look, sup: p.at === 'up' || undefined, sub: p.at === 'do' || undefined, text: p.text }));
     return got.text ? [{ ...look, text: got.text }] : [];
+  }
+
+  /**
+   * The next character of a field's instruction, onto what an index entry or a marked citation says (Word's XE and TA fields, which it hides): a sign
+   * put in with Insert > Symbol, a Symbol letter and a non-breaking hyphen as they show. Of any other field, only its first letter is.
+   */
+  private entryChar(c: Chp, ch: string, field: { entry?: string }): void {
+    const was = field.entry ?? '';
+    if (!ENTRY_START.test(was)) return;
+    // (the instruction's own signs are themselves, whatever font they are in)
+    field.entry = was + (ch === '\x1e' ? '\u2011' : ch === '\x1f' ? '' : /["\\:]/.test(ch) ? ch : this.shownChar(c, ch).text.replace(/[\ue000-\uf8ff]/g, ''));
   }
 
   /** The next character of a field's instruction, onto what is read of it (codeChar). */
@@ -1319,20 +1364,23 @@ class DocReader {
       this.counter.step({});
       rows = [];
     };
+    // the index entries and marked citations met in the paragraph (or line, or cell's paragraph) being read: on the style that ends it, as docx-read has them
+    let listed: Listed[] = [];
+    const listedOn = (ps: ParaStyle): ParaStyle => { const got = listed; listed = []; return withListed(ps, got); };
     /** The paragraph whose lines are being read, after a line break (0x0B): the lines after it are soft lines of it. */
     let lineOf: ParaStyle | null = null;
     const softLine = (ps: ParaStyle): ParaStyle => {
-      const { pageBreak: _pb, startAt: _sa, restart: _rs, marks: _mk, ...rest } = ps;
+      const { pageBreak: _pb, startAt: _sa, restart: _rs, marks: _mk, xe: _xe, ta: _ta, ...rest } = ps;
       const out: ParaStyle = { ...rest, soft: true, ...(ps.list ? { cont: true } : {}) };
       this.counter.step(out);
-      return out;
+      return listedOn(out);
     };
     /** The style of the paragraph (or line) ending here, its properties `p`. */
     // the bookmarks that started in the paragraph (or line) being read: put on the paragraph style that ends it
     let pendingMarks: string[] = [];
     const marked = (ps: ParaStyle): ParaStyle => {
       if (pendingMarks.length) { ps.marks = pendingMarks; pendingMarks = []; }
-      return ps;
+      return listedOn(ps);
     };
     /** The place of the first line of the paragraph whose lines are being read: bookmarks that start in a later line go on it, as the first line carries the paragraph's. */
     let lineAt = -1;
@@ -1388,6 +1436,8 @@ class DocReader {
       if (code === 0x13) { fields.begin(); continue; }
       if (code === 0x14 && fields.length) { cp = fields.separate(cp, chars, bookmarks); continue; }
       if (code === 0x15 && fields.length) {
+        const entry = c.deleted ? null : fields.listed();
+        if (entry) listed.push(entry);
         const got = this.overlaid(fields, c, cp), link = fields.link();
         for (const { text, obj, ...look } of this.overlaidRuns(got, this.shownChar(c, ' ').look)) {
           if (obj === undefined) putText(text, look, link, fc);
@@ -1402,7 +1452,7 @@ class DocReader {
       }
       // (what a field in an outer field's instruction shows is part of that instruction, not text)
       const field = fields.code();
-      if (field) { field.code += ch; if (!c.deleted && !c.hidden) this.readCode(c, ch, field); continue; }
+      if (field) { field.code += ch; if (!c.deleted) this.entryChar(c, ch, field); if (!c.deleted && !c.hidden) this.readCode(c, ch, field); continue; }
       if (c.deleted) { this.warnings.add('Tracked deletions were left out (the text is as it will read).'); continue; }
       if (c.hidden && code !== 0x0d && code !== 0x07) continue;
       const link = fields.link();
@@ -1468,7 +1518,7 @@ class DocReader {
         }
         // (a page break, or a section's end, [MS-DOC] 2.8.26 PlcfSed: where the next section goes on without a new page,
         // continuous, only the paragraph ends; and a section's end is its last paragraph's, never the middle of one)
-        else if (code === 0x0c) { const ends = sections.get(cp + 1); if (cell.length || row.length || lookup(pap, fc)?.inTable) flushText(); else flushTable(); if (this.b.hasText) { const at = lookup(pap, fc) ?? {}; const done = ending(at); this.b.endPara(done); this.cutList = ends === undefined && this.withStyleList(at).list && done.list ? done : null; } lineOf = null; if (ends) startSection(ends); else this.b.pendingBreak = true; continue; }
+        else if (code === 0x0c) { const ends = sections.get(cp + 1); if (cell.length || row.length || lookup(pap, fc)?.inTable) flushText(); else flushTable(); if (this.b.hasText || listed.length) { const at = lookup(pap, fc) ?? {}; const done = ending(at); this.b.endPara(done); this.cutList = ends === undefined && this.withStyleList(at).list && done.list ? done : null; } lineOf = null; if (ends) startSection(ends); else this.b.pendingBreak = true; continue; }
         else if (code === 0x1e) text = '‑';
         else if (code === 0x1f) continue;
         else if (code < 0x20) continue;
@@ -1486,6 +1536,10 @@ class DocReader {
       else if (this.b.hasText || !this.b.paraCount) this.b.endPara({ marks: pendingMarks });
       else this.b.addMarks(this.b.paraCount - 1, pendingMarks);
       pendingMarks = [];
+    }
+    if (listed.length) {
+      if (this.b.hasText || !this.b.paraCount) this.b.endPara(listedOn(lineOf ? { soft: true } : {}));
+      else this.b.addListed(this.b.paraCount - 1, listedOn({}));
     }
     const pictures = this.pictures;
     if (pictures) this.warnings.add(`${pictures} picture${pictures === 1 ? ' or shape was' : 's or shapes were'} left out: open the file in Word and save it as .docx to keep ${pictures === 1 ? 'it' : 'them'}.`);

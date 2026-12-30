@@ -1025,7 +1025,10 @@ function tokenPieces(t: Token, supDigits?: boolean, marks?: LabelMarks): Piece[]
   const at = t.at;
   // (an R group's own number goes up by the setting, wherever it is in the label: OR¹, CO₂R¹)
   const rUp = up || (!!t.rNum && supDigits !== false && rNumberPrefs.superscriptR);
-  const p: Piece[] = m ? [{ text: m[1], at }, { text: m[2], sub: !rUp, sup: rUp, at: at === undefined ? undefined : at + m[1].length }] : [{ text: t.text, at }];
+  // (the hydrogens a ligand's name starts with, H2IMes or H2salen, counted as in any formula)
+  const h = t.kind === 'nick' ? /^H(\d)(?=[A-Za-z])/.exec(t.text) : null;
+  const p: Piece[] = m ? [{ text: m[1], at }, { text: m[2], sub: !rUp, sup: rUp, at: at === undefined ? undefined : at + m[1].length }]
+    : h ? [{ text: 'H', at }, { text: h[1], sub: true, at: at === undefined ? undefined : at + 1 }, { text: t.text.slice(2), at: at === undefined ? undefined : at + 2 }] : [{ text: t.text, at }];
   if (t.count > 1 || t.explicit) p.push({ text: String(t.count), sub: !up, sup: up, at: t.countAt });
   if (t.charge) p.push({ text: t.charge.replace(/-/g, '−'), sup: true, at: t.chargeAt });
   return marks ? markPieces(p, marks) : p;

@@ -1184,7 +1184,7 @@ export const STANDARD_STYLES = new Set(Object.keys(defaultStyles()));
 /** A document with a standard style it may lack (one read from a file, or made before Heading 4 to 9 were added). */
 export function withStyle(t: DocText, id: string): DocText {
   if (t.styles[id]) return t;
-  const d = defaultStyles()[id];
+  const all = defaultStyles(), d = Object.hasOwn(all, id) ? all[id] : undefined;
   return d ? { ...t, styles: { ...t.styles, [id]: d } } : t;
 }
 

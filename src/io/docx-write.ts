@@ -27,7 +27,7 @@ import { blipEffectsXml, imgPropsXml, pictureGeomXml } from './picture-xml';
 import { DEFAULT_MARGINS, builtInStyle } from '../document/table-styles';
 import { PLAIN_LOOK, borderXml, bordersXml, lookXml as tableLookXml, marginsXml, rowHeightXml, tableFloatXml, tableStyleXml, tableWidthXml } from './docx-table-styles';
 import { BORDER_SPACE, cleanBorders } from '../document/para-borders';
-import { fieldInstr } from '../document/fields';
+import { fieldInstr, type FieldObj } from '../document/fields';
 import { hiddenObjects, pageOfPlace, withParas, type InnerPages, type InnerPlace } from '../document/inner-objects';
 import type { DocStyle } from '../style';
 import * as rt from '../richtext';
@@ -56,7 +56,7 @@ import { atFirstColumn, hasTitlePg, ownFirstPage, sectionsOf, type Section } fro
 import { bibliography, piecesText, type Reference } from '../document/references';
 import { preferredStyle } from '../document/cite-styles';
 import { bibInstr, newZoteroPrefs, splitPrefs, writeCite } from '../document/live-cites';
-import { TOC_INDENT, captionSwitch, entryRuns, headingLinkPara, tocEntries, tocMark, tocMarkPara, tofEntries, type TocEntry } from '../document/toc';
+import { TOC_INDENT, captionSwitch, entryMark, entryRuns, headingLinkPara, tocEntries, tocMark, tocMarkPara, tofEntries, withEntryMarks, type TocEntry } from '../document/toc';
 import { INDEX_INDENT, authorities, indexInstr, indexItems, indexSep, pageSep, noteTableEntries, taInstr, toaInstr, toaItems, withTableMarks, xeInstr, type ListItem } from '../document/index-toa';
 import { ALG_SIDS, type Protection } from '../document/protect';
 import { allTexts, markedWith, innerMapped, parseFmt, parseRev, revText } from '../document/revisions';
@@ -390,7 +390,9 @@ class DocxWriter {
   /** The parts whose picture shape type is written in an mc:Fallback. */
   private fallbackTypes = new Set<string>();
   /** Form fields' names, in small letters (each is a bookmark in Word, so each must differ). */
-  private formNames = new Map<string, number>();
+  private formNames = new Set<string>();
+  /** The last number given to an unnamed form field of each kind (Text3). */
+  private formLast = new Map<string, number>();
   /** Those names (lower case) that are on the field's own paragraph as a bookmark too, as they come back from Word: written once, round the field. */
   private fieldNames = new Set<string>();
   /** The names (lower case) of the text's bookmarks, form fields and captions, which a field with no name of its own isn't given. */
@@ -405,6 +407,14 @@ class DocxWriter {
   /** The new names of contents bookmarks kept from a file whose name another paragraph's gets here (in lower case): links to them go on to them. */
   private oldToc = new Map<string, string>();
   private placeMark(name: string): string { return this.wordMark(this.oldToc.get(name.toLowerCase()) ?? name); }
+  /** A field that names a bookmark, by the name the bookmark gets here; one kept as Word had it has the name in its instruction. */
+  private withPlace(o: FieldObj, target: string): FieldObj {
+    const now = this.placeMark(target);
+    // (after the field's own name: a bookmark can be named Ref)
+    const from = /^\s*\S+/.exec(o.instr ?? '')?.[0].length ?? 0, rest = (o.instr ?? '').slice(from), low = rest.toLowerCase();
+    const i = now === target ? -1 : low.length === rest.length ? low.indexOf(target.toLowerCase()) : rest.indexOf(target), at = i < 0 ? -1 : from + i;
+    return { ...o, target: now, ...(at >= 0 ? { instr: `${o.instr!.slice(0, at)}${now}${o.instr!.slice(at + target.length)}` } : {}) };
+  }
   private wordMark(name: string): string { return this.wordNames.get(name.toLowerCase()) ?? name; }
   private model: DocxModel;
   private textW: number;
@@ -684,10 +694,12 @@ class DocxWriter {
     this.shown = savedFieldTexts(t, pages ? pageOfPlace(pages, innerPages) : undefined, counted === undefined ? undefined : Math.max(1, counted), gone, this.seqCounts);
     for (const [id, s] of refs ?? []) this.shown.set(id, s);
     this.charStyles = charStylesOf(t);
+    const inCells: TocEntry[] = [];
     for (const o of Object.values(t.objects)) {
       if (o.kind === 'toc' && !o.noLinks) for (const e of tocEntries(t, o.levels, this.shown)) this.tocTargets.add(e.para);
-      if (o.kind === 'tof') for (const e of tofEntries(t, o.name, this.shown)) this.tocTargets.add(e.para);
+      if (o.kind === 'tof') for (const e of tofEntries(t, o.name, this.shown)) { if (e.line === undefined) this.tocTargets.add(e.para); else inCells.push(e); }
     }
+    this.t = t = withEntryMarks(t, inCells);
     // (a link to a heading by its paragraph, as the link window gives one, to the same bookmark)
     for (const { runs } of allTexts(t)) for (const r of runs) { const p = headingLinkPara(r.link); if (p >= 0) this.tocTargets.add(p); }
     this.t = t = this.withoutOldToc(t);
@@ -1782,7 +1794,7 @@ class DocxWriter {
     const line = ps.line && ps.line !== 1 ? ` w:line="${Math.round(240 * ps.line)}" w:lineRule="auto"` : '';
     const paras = entries.map((e, i) => {
       const pPr = `<w:pPr><w:pStyle w:val="TableofFigures"/><w:tabs><w:tab w:val="right" w:leader="dot" w:pos="${twips(textW)}"/></w:tabs><w:spacing w:before="0" w:after="0"${line}/></w:pPr>`;
-      return `<w:p>${pPr}${i === 0 ? begin : ''}<w:hyperlink w:anchor="${tocMark(e.para)}" w:history="1">${entryXml(e, '')}${run('', `\t${pages ? pageOfPlace(pages, this.innerPages)(e.para, e.at) : ''}`)}</w:hyperlink>${i === entries.length - 1 ? end : ''}</w:p>`;
+      return `<w:p>${pPr}${i === 0 ? begin : ''}<w:hyperlink w:anchor="${entryMark(e)}" w:history="1">${entryXml(e, '')}${run('', `\t${pages ? pageOfPlace(pages, this.innerPages)(e.para, e.at) : ''}`)}</w:hyperlink>${i === entries.length - 1 ? end : ''}</w:p>`;
     });
     if (!paras.length) paras.push(`<w:p>${begin}${end}</w:p>`);
     return paras.join('');
@@ -1956,7 +1968,7 @@ class DocxWriter {
     if (o.kind === 'field' && sign && (!shown || sign.ch !== shown)) return markField(fieldInstr(o), rPr, this.runProps(r, st, { cs: this.charStyleOf(r), vanish: true }));
     // (an EQ field: what is shown of it here is worked out from its instruction, which Word draws)
     if (o.kind === 'field' && o.code === 'word' && (!shown || (/^\s*EQ\s/i.test(o.instr ?? '') && shownOfEq(o.instr!)?.text === shown))) return markField(fieldInstr(o), rPr);
-    if (o.kind === 'field') return field(rPr, xml(fieldInstr(o.target ? { ...o, target: this.placeMark(o.target) } : o)), shown);
+    if (o.kind === 'field') return field(rPr, xml(fieldInstr(o.target ? this.withPlace(o, o.target) : o)), shown);
     if (o.kind === 'ref') {
       const bm = this.bookmarks.get(o.target);
       return bm ? field(rPr, ` REF ${bm} \\h \\* CHARFORMAT `, shown) : run(rPr, shown);
@@ -1970,7 +1982,7 @@ class DocxWriter {
       const tag = o.end ? 'endnote' : 'footnote';
       return n === undefined ? '' : `<w:r><w:rPr><w:rStyle w:val="${o.end ? 'EndnoteReference' : 'FootnoteReference'}"/>${this.runProps({ ...r, sup: undefined }, st, {})}</w:rPr><w:${tag}Reference${o.mark ? ' w:customMarkFollows="1"' : ''} w:id="${n}"/>${o.mark ? `<w:t xml:space="preserve">${xml(o.mark)}</w:t>` : ''}</w:r>`;
     }
-    if (o.kind === 'form') return formField(o, rPr, this.formNames, this.markNames, this.bookmarkId++, this.deps.warn);
+    if (o.kind === 'form') return formField(o, rPr, this.formNames, this.formLast, this.markNames, this.bookmarkId++, this.deps.warn);
     if (o.kind === 'bib' || o.kind === 'toc' || o.kind === 'tof' || o.kind === 'index' || o.kind === 'toa' || o.kind === 'math') return '';
     if (o.kind === 'textbox') return this.textBox(main, id, o, rPr);
     // a group of pictures: written once, as Word's group, by its first picture
@@ -3347,7 +3359,7 @@ class DocxWriter {
       const text = bullet ? key.slice(1) || BULLETS[i % BULLETS.length] : sc.levels[i].text;
       // bullets that ordinary fonts may lack come from a symbol font; bullets are plain, numbers
       // take the paragraph's bold and italic (its style's, or its mark's: ParaStyle.numLook)
-      const font = bullet && /[✓➢★◆]/.test(text) ? 'Segoe UI Symbol' : normal.font;
+      const font = bullet && /[✓➢★◆❑❒❖☑➔]/.test(text) ? 'Segoe UI Symbol' : normal.font;
       return `<w:lvl w:ilvl="${i}"><w:start w:val="1"/><w:numFmt w:val="${fmt}"/><w:lvlText w:val="${xml(text)}"/><w:lvlJc w:val="left"/>` +
         `<w:pPr><w:ind w:left="${twips(left)}" w:hanging="${twips(hang)}"/></w:pPr><w:rPr>${fontsXml(font)}${bullet ? '<w:b w:val="0"/><w:i w:val="0"/>' : ''}</w:rPr></w:lvl>`;
     }).join('');
@@ -3864,12 +3876,18 @@ function formName(o: Extract<DocObject, { kind: 'form' }>): string {
  * A form field as Word's legacy form field: its settings (w:ffData) on the field's start, its
  * name, and a text field's entry or a drop-down's choice as the result.
  */
-function formField(o: Extract<DocObject, { kind: 'form' }>, rPr: string, names: Map<string, number>, taken: ReadonlySet<string>, mark: number, warn?: (note: string) => void): string {
+function formField(o: Extract<DocObject, { kind: 'form' }>, rPr: string, names: Set<string>, last: Map<string, number>, taken: ReadonlySet<string>, mark: number, warn?: (note: string) => void): string {
   const base = o.type === 'check' ? 'Check' : o.type === 'drop' ? 'Dropdown' : 'Text';
   let name = formName(o);
   // (capitals and small letters are one in a bookmark's name)
-  if (!name || names.has(name.toLowerCase())) { let n = names.size + 1; while (names.has(`${base}${n}`.toLowerCase()) || taken.has(`${base}${n}`.toLowerCase())) n++; name = `${base}${n}`; }
-  names.set(name.toLowerCase(), 1);
+  if (!name || names.has(name.toLowerCase())) {
+    // (on from the last number given to its kind: those before are taken)
+    let n = Math.max(names.size + 1, (last.get(base) ?? 0) + 1);
+    while (names.has(`${base}${n}`.toLowerCase()) || taken.has(`${base}${n}`.toLowerCase())) n++; // bounded: one more name than there are taken
+    last.set(base, n);
+    name = `${base}${n}`;
+  }
+  names.add(name.toLowerCase());
   const help = o.help ? `<w:helpText w:type="text" w:val="${xml(o.help.slice(0, 255))}"/><w:statusText w:type="text" w:val="${xml(o.help.slice(0, 138))}"/>` : '';
   let kindXml: string, instr: string, result = '';
   if (o.type === 'check') {
