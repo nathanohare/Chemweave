@@ -6,7 +6,7 @@
 import { canvasPngUrl } from './canvas-url';
 import { emfToSvg, emfSize } from './emf-read';
 import { startsAsSvg } from '../io/cdxml-sniff';
-import { dibAsBmp, pictureInBitmap, pictureTurn, pngChunk, pngTurns, shownPictureSize } from './image-header';
+import { crc32, dibAsBmp, pictureInBitmap, pictureTurn, pngChunk, pngTurns, shownPictureSize } from './image-header';
 
 interface Entry { img: HTMLImageElement; ready: boolean; failed: boolean; /** The turn it was last asked for in (see `paintTurn`), and when. */ used?: number; at?: number }
 
@@ -451,7 +451,8 @@ function readDpi(b: Uint8Array, mime: string): { x: number; y: number } | null {
   let got: [number, number] | null = null;
   if (mime === 'image/png') {
     const c = pngChunk(b, 'pHYs');
-    if (c && c.end - c.at === 17 && b[c.at + 16] === 1) got = [dv.getUint32(c.at + 8) * 0.0254, dv.getUint32(c.at + 12) * 0.0254];
+    // (with a wrong checksum it is damaged, and left out as other programs leave it)
+    if (c && c.end - c.at === 17 && b[c.at + 16] === 1 && c.end + 4 <= b.length && dv.getUint32(c.end) === crc32(b.subarray(c.at + 4, c.end))) got = [dv.getUint32(c.at + 8) * 0.0254, dv.getUint32(c.at + 12) * 0.0254];
   } else if (mime === 'image/jpeg' && b.length > 18 && b[2] === 0xff && b[3] === 0xe0 && String.fromCharCode(b[6], b[7], b[8], b[9]) === 'JFIF') {
     const k = b[13] === 1 ? 1 : b[13] === 2 ? 2.54 : 0;
     if (k) got = [dv.getUint16(14) * k, dv.getUint16(16) * k];

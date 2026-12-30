@@ -1010,26 +1010,30 @@ export function setParaStyles(t: DocText, pick: (para: number, ps: ParaStyle) =>
 }
 
 /** Change a named style: every paragraph in it changes too (except what was formatted by hand), in table cells, text boxes, notes, headers and footers as in the text. */
-export function modifyStyle(t: DocText, s: NamedStyle): DocText {
-  const old = t.styles[s.id];
-  const styles = { ...t.styles, [s.id]: s };
-  if (!old) return { ...t, styles };
+export function modifyStyle(t: DocText, s: NamedStyle): DocText { return modifyStyles(t, [s]); }
+
+/** The same for several styles, each once, all in one pass over the text (hundreds can be based on one). */
+export function modifyStyles(t: DocText, all: NamedStyle[]): DocText {
+  const styles = { ...t.styles, ...Object.fromEntries(all.map((s) => [s.id, s])) };
+  /** Each style that changes, as it was and as it is. */
+  const changed = new Map(all.flatMap((s) => (t.styles[s.id] ? [[s.id, { from: t.styles[s.id], to: s }] as const] : [])));
+  if (!changed.size) return { ...t, styles };
+  const of = (p: ParaStyle | undefined) => changed.get(p?.style ?? 'Normal');
   const paras = fitParas(t.paras, paraCount(rt.plainText(t.runs)));
-  const mine = paras.map((p) => (p.style ?? 'Normal') === s.id);
-  const runs = mapParagraphRuns(t.runs, (r, p) => (mine[p] ? restyleRun(r, old, s) : r));
-  const out: DocText = { ...t, styles, runs, paras: paras.map((p, i) => (mine[i] ? restylePara(p, old, s) : p)) };
+  const mine = paras.map(of);
+  const runs = mapParagraphRuns(t.runs, (r, p) => { const c = mine[p]; return c ? restyleRun(r, c.from, c.to) : r; });
+  const out: DocText = { ...t, styles, runs, paras: paras.map((p, i) => { const c = mine[i]; return c ? restylePara(p, c.from, c.to) : p; }) };
   // the text in table cells, text boxes, notes, headers and footers too
-  const wasNote = noteStyle(t), nowNote = noteStyle(out);
+  const note = { from: noteStyle(t), to: noteStyle(out) };
   // (the notes' text follows Normal where the document has no style of its own for it)
-  const notes = t.styles.FootnoteText ? s.id === 'FootnoteText' : s.id === 'Normal';
+  const notes = changed.has(t.styles.FootnoteText ? 'FootnoteText' : 'Normal');
   return mapInnerTexts(out, (x, where) => {
     const n = paraCount(rt.plainText(x.runs));
     const ps = fitParas(x.paras, n);
-    const from = ps.map((p) => (where === 'note' && !p.style ? (notes ? wasNote : null) : (p.style ?? 'Normal') === s.id ? old : null));
-    if (!from.some(Boolean)) return x;
-    const to = (i: number) => (from[i] === wasNote ? nowNote : s);
-    const next = mapInnerRuns(x.runs, (r, i) => (from[i] ? restyleInnerRun(r, from[i]!, to(i), where === 'header' && !ps[i]?.style) : r));
-    const restyled = ps.map((p, i) => (from[i] ? restyleInnerPara(p, from[i]!, to(i), where) : p));
+    const by = ps.map((p) => (where === 'note' && !p.style ? (notes ? note : undefined) : of(p)));
+    if (!by.some(Boolean)) return x;
+    const next = mapInnerRuns(x.runs, (r, i) => { const c = by[i]; return c ? restyleInnerRun(r, c.from, c.to, where === 'header' && !ps[i]?.style) : r; });
+    const restyled = ps.map((p, i) => { const c = by[i]; return c ? restyleInnerPara(p, c.from, c.to, where) : p; });
     return { ...x, runs: next, ...(x.paras || restyled.some((p) => Object.keys(p).length) ? { paras: restyled } : {}) };
   });
 }
@@ -1058,7 +1062,7 @@ function settled<S extends { own?: string[] }>(s: S, old: S | undefined): S {
 /** The styles to change with `first` (changed from `old`), each after the one it is based on, as [the style, what it was]. */
 function passedOn<S extends { id: string }>(all: Record<string, S>, first: S, old: S, baseOf: (s: S) => string | undefined, follow: (s: S, from: S, to: S) => S): S[] {
   const on = new Map<string, S[]>();
-  for (const s of Object.values(all)) { const b = baseOf(s); if (b !== undefined) on.set(b, [...(on.get(b) ?? []), s]); }
+  for (const s of Object.values(all)) { const b = baseOf(s); if (b !== undefined) { const list = on.get(b); if (list) list.push(s); else on.set(b, [s]); } }
   const out: S[] = [], met = new Set([first.id]);
   // bounded: each style is taken once (`met`), however they are based on one another
   const todo: [S, S][] = [[old, first]];
@@ -1083,29 +1087,14 @@ const PASSED_KEYS = ['font', 'size', 'bold', 'italic', 'color', ...PARA_KEYS, 'b
 export function changeStyle(t: DocText, s: NamedStyle): DocText {
   const old = t.styles[s.id];
   s = settled(s, old);
-  let out = modifyStyle(t, s);
-  if (!old) return out;
+  if (!old) return modifyStyle(t, s);
   const value = (x: NamedStyle, k: keyof NamedStyle): unknown => {
     if (k === 'border') return JSON.stringify(cleanBorders(x.border) ?? null);
     if (k === 'shade' || k === 'color') return x[k]?.toLowerCase();
     return k === 'keepLines' || k === 'noWidow' || k === 'rtl' ? !!x[k] : x[k];
   };
   const baseOf = (x: NamedStyle) => (x.id === 'Normal' ? undefined : x.basedOn && t.styles[x.basedOn] ? x.basedOn : STANDARD_STYLES.has(x.id) ? undefined : 'Normal');
-  let has: Set<string> | undefined;
-  const used = (): Set<string> => {
-    if (has) return has;
-    // (notes with no style of their own have the footnotes' style)
-    const all = has = new Set(['FootnoteText']);
-    const add = (ps: ParaStyle[] | undefined) => { for (const p of ps ?? []) if (p?.style) all.add(p.style); };
-    add(t.paras);
-    mapInnerTexts(t, (x) => { add(x.paras); return x; });
-    return all;
-  };
-  for (const x of passedOn(t.styles, s, old, baseOf, (y, from, to) => inherited(y, from, to, PASSED_KEYS, value))) {
-    // (one no text has: only the style itself)
-    out = used().has(x.id) ? modifyStyle(out, x) : { ...out, styles: { ...out.styles, [x.id]: x } };
-  }
-  return out;
+  return modifyStyles(t, [s, ...passedOn(t.styles, s, old, baseOf, (y, from, to) => inherited(y, from, to, PASSED_KEYS, value))]);
 }
 
 /** Where text inside a document's objects is: a table cell, a text box, a footnote or endnote, a header or footer. */
@@ -1318,16 +1307,25 @@ function withoutCharStyle(t: DocText, runs: TextRun[], ps: ParaStyle[] | undefin
 }
 
 /** Change a character style: text in it changes too, where it still looked the way the style did. */
-export function modifyCharStyle(t: DocText, s: CharStyle): DocText {
-  const old = charStylesOf(t)[s.id];
-  const charStyles = { ...(t.charStyles ?? {}), [s.id]: s };
-  if (!old) return { ...t, charStyles };
+export function modifyCharStyle(t: DocText, s: CharStyle): DocText { return modifyCharStyles(t, [s]); }
+
+/** The same for several styles, each once, all in one pass over the text. */
+function modifyCharStyles(t: DocText, all: CharStyle[]): DocText {
+  const had = charStylesOf(t), charStyles = { ...(t.charStyles ?? {}), ...Object.fromEntries(all.map((s) => [s.id, s])) };
+  const changed = new Map(all.flatMap((s) => (had[s.id] ? [[s.id, { old: had[s.id], s }] as const] : [])));
+  if (!changed.size) return { ...t, charStyles };
   const styled = (runs: TextRun[], paras: ParaStyle[] | undefined, where?: InnerPlace): TextRun[] => {
-    const plainText = where === 'cell' ? runs.filter((x) => x.text.trim() && x.cstyle !== s.id) : null;
-    /** The sizes and fonts of a cell's text that isn't in this style. */
-    const cell = plainText && { size: new Set(plainText.slice(0, 200).map((x) => x.size)), font: new Set(plainText.slice(0, 200).map((x) => x.font)) };
+    /** The sizes and fonts of a cell's text that isn't in a style. */
+    const cells = new Map<string, { size: Set<unknown>; font: Set<unknown> }>();
+    const cellOf = (id: string) => {
+      let got = cells.get(id);
+      if (!got) { const text = runs.filter((x) => x.text.trim() && x.cstyle !== id).slice(0, 200); cells.set(id, (got = { size: new Set(text.map((x) => x.size)), font: new Set(text.map((x) => x.font)) })); }
+      return got;
+    };
     return mapInnerRuns(runs, (r, p) => {
-      if (r.cstyle !== s.id) return r;
+      const change = r.cstyle ? changed.get(r.cstyle) : undefined;
+      if (!change) return r;
+      const { old, s } = change, cell = where === 'cell' ? cellOf(s.id) : null;
       // (a note's or header's text with no style named is drawn smaller than Normal's)
       const plain = paras?.[p]?.style ? undefined : where, N = plain === 'note' ? noteStyle(t) : styleOf(t, paras?.[p]);
       const para = runStyleOf(plain === 'header' ? { ...N, size: Math.min(10, N.size) } : N);
@@ -1343,7 +1341,7 @@ export function modifyCharStyle(t: DocText, s: CharStyle): DocText {
       return out as unknown as TextRun;
     });
   };
-  return mapInnerTexts({ ...t, charStyles, runs: styled(t.runs, t.paras) }, (x, where) => (x.runs.some((r) => r.cstyle === s.id) ? { ...x, runs: styled(x.runs, x.paras, where) } : x));
+  return mapInnerTexts({ ...t, charStyles, runs: styled(t.runs, t.paras) }, (x, where) => (x.runs.some((r) => r.cstyle && changed.has(r.cstyle)) ? { ...x, runs: styled(x.runs, x.paras, where) } : x));
 }
 
 /** Change a character style by hand, and with it the ones based on it (changeStyle). */
@@ -1352,11 +1350,9 @@ export function changeCharStyle(t: DocText, s: CharStyle): DocText {
   if (!s.underline && s.ukind) { const { ukind: _u, ...rest } = s; s = rest; }
   const all = charStylesOf(t), old = all[s.id];
   s = settled(s, old);
-  let out = modifyCharStyle(t, s);
-  if (!old) return out;
+  if (!old) return modifyCharStyle(t, s);
   // (a color is the same in either case)
-  for (const x of passedOn(all, s, old, (y) => y.basedOn, (y, from, to) => inherited(y, from, to, CHAR_KEYS, (z, k) => (k === 'color' ? z.color?.toLowerCase() : z[k])))) out = modifyCharStyle(out, x);
-  return out;
+  return modifyCharStyles(t, [s, ...passedOn(all, s, old, (y) => y.basedOn, (y, from, to) => inherited(y, from, to, CHAR_KEYS, (z, k) => (k === 'color' ? z.color?.toLowerCase() : z[k])))]);
 }
 
 /** Styles pane > New Style (character): a character style with the look of the selected text, given to it. */

@@ -717,7 +717,7 @@ export class SheetData {
       const plan = () => {
         const lines = splitLines(s, R, o), out = textToColumnsRange(s, R, o, at, lines), under = textToColumnsMerge(s, R, o, at, lines);
         const why = out && !fitsOnSheet(out) ? 'The split columns do not fit on the sheet: choose a destination further up or to the left.'
-          : under ? `${rangeName(under)} is merged, so a piece put there would be hidden. Unmerge it first (Home, Merge) or choose another destination.` : undefined;
+          : under ? `${rangeName(under)} is merged, so a piece put there would be hidden. Unmerge it first (Home ▸ Merge) or choose another destination.` : undefined;
         return { why, over: textToColumnsOverwrites(s, R, o, at, lines), split: `${lines.map((x) => shortText(JSON.stringify(x))).join()} ${contentsIn(s, R)}`, out, isCut: lines.some((x) => x.parts.length > 1) };
       };
       const first = plan();
@@ -1031,7 +1031,7 @@ export class SheetData {
             return 'The copied rows do not fit on the sheet: choose a cell further up or to the left.';
           }
           const under = copyUnderMerge(s, { list: L, criteria: C, copyTo: dest }, pass);
-          if (under) return `${rangeName(under)} is merged, so a value copied there would be hidden. Unmerge it first (Home, Merge) or choose another cell to copy to.`;
+          if (under) return `${rangeName(under)} is merged, so a value copied there would be hidden. Unmerge it first (Home ▸ Merge) or choose another cell to copy to.`;
           const block = rangeName({ r1: dest.row, c1: dest.col, r2: dest.row + pass.length, c2: dest.col + L.c2 - L.c1 });
           // (what is there is read only where the copy would cover something: the block can be a whole sheet)
           const covers = extractCovers(s, { list: L, criteria: C, copyTo: dest }, pass.length);

@@ -166,6 +166,19 @@ describe('typing on SI Project’s pages', () => {
   });
 });
 
+it('the insertion point goes back beside a compound’s number at the end of the text', () => {
+  const box = document.body.appendChild(document.createElement('div'));
+  box.innerHTML = 'Cu <span class="si-ref" contenteditable="false" data-ref="c-1">1a</span>';
+  const r = document.createRange();
+  r.selectNodeContents(box); r.collapse(false);
+  const s = getSelection()!; s.removeAllRanges(); s.addRange(r);
+  const place = spell.caretIn(box)!;
+  expect(place).not.toBeNull();
+  s.removeAllRanges();
+  spell.putCaret(box, place);
+  expect([s.anchorNode === box, s.anchorOffset]).toEqual([true, 2]);
+});
+
 it('Align leaves the box that was clicked while it was being saved selected', async () => {
   const { p, j } = await openProject(), scheme = p.schemes.find((k) => schemeEdit.editorData(k).steps.length)!;
   const x = new SiSchemePage({
@@ -185,6 +198,15 @@ it('Align leaves the box that was clicked while it was being saved selected', as
     await done; await tick(40);
     expect(x.picked).toMatchObject(isClicked ? box : { kind: 'step', id: step.id, which: 'top' });
   }
+  // (the insertion point too, where the page is drawn again meanwhile)
+  const conds = () => (x as never as { conds: Map<string, { el: HTMLElement }> }).conds.get(`${step.id}:top`)!.el;
+  const text = document.createTreeWalker(conds(), NodeFilter.SHOW_TEXT).nextNode() as Text;
+  getSelection()!.collapse(text, 1);
+  x.picked = { kind: 'step', id: step.id, which: 'top' };
+  await x.command('align', 'center'); await tick(40);
+  expect(getSelection()!.anchorNode).not.toBe(text);
+  expect([conds().contains(getSelection()!.anchorNode), getSelection()!.anchorOffset]).toEqual([true, 1]);
+  await x.command('align', 'right');
   focus.mockRestore();
   expect(step.top_align ?? schemeEdit.editorData(scheme).steps[0].top_align).toBe('right');
 });

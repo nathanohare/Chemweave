@@ -49,7 +49,7 @@ import type { DocStyle } from '../style';
 import { drawingInEmf } from '../render/emf';
 import { imageSize, pictureMime, pictureDataUrl } from '../render/images';
 import { placedSrc } from '../render/upright';
-import { PICTURE_EXT, EXT_PICTURE, canonicalPicture, cleanExt, sniffPicture } from './picture-parts';
+import { PICTURE_EXT, EXT_PICTURE, canonicalPicture, cleanExt, sniffPicture, brokenBitmap } from './picture-parts';
 import { cropKeeps, wholeSize } from '../render/crop';
 import { tidyFx } from '../render/picture-fx';
 import { applyColorMods, customDash, dmlDegrees, dmlFraction, opacityOf, partsColorHex, systemColorHex, themeColorHex, themeSlotHex } from './dml-color';
@@ -178,6 +178,9 @@ export { imageSize };
 /** Picture types a web page can show. */
 export const SHOWABLE = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/svg+xml', 'image/bmp', 'image/webp', 'image/x-emf']);
 
+/** Whether a picture's original kept in the file is damaged: a bitmap no program could show, or one of the usual kinds with no size to be read from its start. */
+const unreadable = (mime: string, b: Uint8Array): boolean => brokenBitmap(mime, b) || (SHOWABLE.has(mime) && !/svg|emf/.test(mime) && !imageSize(b, mime));
+
 // ---------------------------------------------------------------- positions
 
 /** A picture's image (as a data URL), its size in pixels, its cropping, and how far in from each side of its box it sits (fractions of the box). */
@@ -264,7 +267,7 @@ const refusal = (e: unknown): boolean => !(e instanceof Error) || e instanceof P
 const sideRefusal = (e: unknown): boolean => refusal(e) && !(e instanceof PartRefused && e.message.endsWith(' is not readable XML'));
 /** What is said of parts beside the slides that are damaged, or not in the file at all. */
 const TAGS_WARNING = 'Some of the data Chemweave and other programs keep beside the slides was damaged or missing and was left out; what it belongs to came in as PowerPoint shows it.';
-const NOTES_WARNING = 'The speaker notes of some slides were damaged or missing from this file, and were left out.';
+const NOTES_WARNING = 'The speaker notes of some slides were damaged in this file or missing from it. The slides were read without them.';
 const NOTES_ART_WARNING = 'Some notes pages were damaged in this file: their text was read, but the pictures and links on them were left out.';
 const SHOW_WARNING = 'The Set Up Show and print settings of this file were damaged or missing, so the usual ones are used.';
 const VIEW_WARNING = 'The view settings of this file (its guides and grid) were damaged or missing, so the usual ones are used.';
@@ -2844,7 +2847,7 @@ class Reader {
       // (an equation has its box's, equation())
       const sh = shapes.some((x) => x.math) ? undefined : shapes.find((x) => x.kind !== 'picture' && x.kind !== 'table');
       // (files of before the tags gave an element's number had an alt text in the tag alone for some shapes: not one taken off in PowerPoint)
-      const inTag = () => { const tags = this.tagsOf(this.curPath, kid(el, 'nvSpPr', 'nvPr')), tag = tags[TAG.geo] ?? tags[TAG.shape]; return !!tag && !/"el":\d/.test(tag); };
+      const inTag = () => { const tags = this.tagsOf(this.curPath, kid(el, el.localName === 'cxnSp' ? 'nvCxnSpPr' : 'nvSpPr', 'nvPr')), tag = tags[TAG.geo] ?? tags[TAG.shape]; return !!tag && !/"el":\d/.test(tag); };
       if (sh && sh.alt !== alt && (alt || !inTag())) doc.updateShape(sh.id, { alt });
     } else if ((el.localName === 'pic' || chemdraw || others) && !atoms.length && shapes.length === 1 && shapes[0].kind !== 'picture') {
       // (a bracket, symbol or orbital, saved as a picture or a ChemDraw object)
@@ -3589,12 +3592,13 @@ class Reader {
     let bytes: Uint8Array | null = null, mime: string | undefined, original: string | undefined;
     if (layer === 'tag') {
       // (not one PowerPoint cut short: the picture then stays as PowerPoint shows it)
-      try { if (origTag && !tagLooksCut(origTag)) { ({ bytes, mime } = fromDataUrl(origTag)); mime = canonicalPicture(mime); } } catch { /* lost */ }
+      try { if (origTag && !tagLooksCut(origTag)) { ({ bytes, mime } = fromDataUrl(origTag)); mime = canonicalPicture(mime); if (unreadable(mime, bytes)) bytes = null; } } catch { /* lost */ }
     } else if (layer) {
       const rel = this.r.rels(from).get(layer);
       const target = rel && /\/image$/.test(rel.type ?? '') ? rel.target : undefined;
       bytes = target ? this.r.bytes(target) : null;
       mime = target && bytes ? this.mediaMime(target, bytes) : undefined;
+      if (bytes && mime && unreadable(mime, bytes)) bytes = null;
       original = target;
     }
     if (whole && bytes && mime && SHOWABLE.has(mime) && !img.mime.includes('svg')) {
