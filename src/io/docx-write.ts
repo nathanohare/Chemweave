@@ -48,7 +48,7 @@ import { asPictureFile, brokenBitmap, picturePart, sniffPicture } from './pictur
 import { uprightPicture } from '../render/upright';
 import { pngLookHash } from './png-hash';
 import { chemdrawProg, chemdrawObject, OLE_REL, OLE_TYPE, WrittenObjects } from './ole-object';
-import { BULLETS, continuesLine, fitParas, listInfo, paraCount, schemeOf, splitParagraphs, type ListInfo } from '../text/paragraphs';
+import { BULLETS, continuesLine, fitParas, listInfo, paraCount, paragraphMarks, schemeOf, splitParagraphs, type ListInfo } from '../text/paragraphs';
 import { BOX_PAD, FORM_ITEMS_NOTE, formItems, COL_GAP, emptyContents, COMPOUND, compoundSeqs, END_FORMAT, FOOT_FORMAT, columnsOf, contentsPrint, OBJECT_CHAR, SHADOWS, charStylesOf, watermarkPlace, fieldTexts, savedFieldTexts, hfFieldsLeftOut, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, innerObjects, pruneObjects, EMPTY_FORM, styleOf, runStyleOf, type CharStyle, type DocObject, type DocText, type Embedded, type FigureFrame, type FigureLook, type HeaderFooter, type HfBody, type HfKey, type NamedStyle, type PageBorder, type PageSetup, type TocLook, type Watermark, type WordPane } from '../document/document';
 import { ACS_LINE, GRID_LINE, bibHang, docCellAlign, shownSize } from '../document/doc-layout';
 import { symbolSign } from './doc-build';
@@ -905,9 +905,7 @@ class DocxWriter {
     // tracked changes on the paragraph marks (a line break typed or deleted while tracking)
     const markRev = this.lineRevs(t.runs);
     // (and each paragraph mark's look: the run its line break is in)
-    const markRuns: TextRun[] = [];
-    for (const r of t.runs) for (const ch of r.text) if (ch === '\n') markRuns.push(r);
-    this.markRuns = markRuns;
+    this.markRuns = paragraphMarks(t.runs);
     const out: string[] = [];
     let lastWasTable = false, lastFloats = false;
     let listNum = 0;
@@ -931,7 +929,7 @@ class DocxWriter {
     const starts = (p: number): boolean => !!paras[p]?.clear || emptyBreak(paras[p] ?? {}, runsOf[p] ?? []) || parted(p);
     this.markRev = this.endRevs(markRev, runsOf, paras, alone, starts);
     // (the lines after line breaks go into one Word paragraph: its mark is the one its last line ends with, or, at the end of the text, as its last words are)
-    for (let i = Math.min(markRuns.length, n - 1) - 1; i >= 0; i--) if (joins(paras[i], paras[i + 1]) && !alone(i) && !starts(i + 1)) markRuns[i] = markRuns[i + 1] ?? runsOf[i + 1]?.filter((r) => r.text && r.obj === undefined).pop() ?? markRuns[i];
+    for (let i = Math.min(this.markRuns.length, n - 1) - 1; i >= 0; i--) if (joins(paras[i], paras[i + 1]) && !alone(i) && !starts(i + 1)) this.markRuns[i] = this.markRuns[i + 1] ?? runsOf[i + 1]?.filter((r) => r.text && r.obj === undefined).pop() ?? this.markRuns[i];
     for (let p = 0; p < n; p++) {
       const runs = runsOf[p] ?? [];
       const ps = paras[p];
@@ -1068,7 +1066,7 @@ class DocxWriter {
   /** Each paragraph mark's tracked change, if any. */
   private markRev: (string | undefined)[] = [];
   /** Each paragraph mark's run (how the mark looks: Word's w:pPr/w:rPr). */
-  private markRuns: TextRun[] = [];
+  private markRuns: (TextRun | undefined)[] = [];
   /** A paragraph mark's look as Word's w:pPr/w:rPr has it: direct formatting only, kerning left to the text. */
   private markProps(r: TextRun, st: NamedStyle): string {
     return this.runProps({ ...r, text: '', rev: undefined, fmt: undefined, cmt: undefined, link: undefined, obj: undefined, cstyle: undefined, noKern: undefined }, st, {});
@@ -1083,9 +1081,7 @@ class DocxWriter {
 
   /** The tracked change of the end of each paragraph and line of a text (Enter or Shift+Enter typed or deleted while tracking), by paragraph. */
   private lineRevs(runs: TextRun[]): (string | undefined)[] {
-    const out: (string | undefined)[] = [];
-    for (const r of runs) if (r.obj === undefined) for (const ch of r.text) if (ch === '\n') out.push(r.rev);
-    return out;
+    return paragraphMarks(runs).slice(0, -1).map((r) => r?.rev);
   }
 
   /**
@@ -2234,7 +2230,7 @@ class DocxWriter {
     if (!found.length) return;
     // the paragraph each is in, and where each is in the stack (a header's or footer's aren't in the text's)
     let para = 0, k = 0;
-    for (const r of runs) { if (k < at.length && r.obj === at[k].id) at[k++].para = para; for (const ch of r.text) if (ch === '\n') para++; }
+    for (const r of runs) { if (k < at.length && r.obj === at[k].id) at[k++].para = para; para += paraCount(r.text) - 1; }
     const order = new Map(stackOrder(this.t).map((id, i) => [id, i]));
     for (const got of found) {
       const lines = got.lines.map((i) => at[i]), f = lines[0].o.float, para = lines[0].para;
