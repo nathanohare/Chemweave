@@ -819,8 +819,8 @@ function alkaliSaltParts(label: string): LabelParts | null {
   const last = /^([A-Z(].*[\dA-Za-z)])((?:Li|Na|K|Rb|Cs)[2-4]?|Mg|Ca|Sr|Ba|\(NH4\)[2-4]?|NH4)$/.exec(label);
   // (magnesium's and calcium's only after an oxoanion, CrO4Mg)
   if (last && leadingMetal(last[1]) !== null && (!/^(?:Mg|Ca|Sr|Ba)$/.test(last[2]) || /O4$/.test(last[1]))) return alkaliSaltParts(`${last[2] === '(NH4)' ? 'NH4' : last[2]}${last[1]}`);
-  const ammonium = /^(?:NH4|\(NH4\)([2-4]?))(?=[A-Z])/.exec(label);
-  const { counter, end } = ammonium ? { counter: Array.from({ length: Number(ammonium[1] || 1) }, () => ({ name: 'NH4', minus: -1 })), end: ammonium[0].length } : leadingCations(label);
+  const ammonium = /^(?:(NH4)|\((NH4)\)([2-4]?))(?=[A-Z])/.exec(label), cation = ammonium?.[1] ?? ammonium?.[2] ?? '';
+  const { counter, end } = ammonium ? { counter: Array.from({ length: Number(ammonium[3] || 1) }, () => ({ name: cation, minus: -1 })), end: ammonium[0].length } : leadingCations(label);
   const rest = label.slice(end), z = counter.length && !/^\[|[+\-−]$/.test(rest) ? leadingMetal(rest) : null, g = z === null ? null : groupNumber(z);
   if (g === null || g < 3 || g > 12) return null;
   const parts = metalLabelParts(rest);
