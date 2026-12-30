@@ -56,10 +56,28 @@ export function fillsOnSpill(s: Sheet, fills: readonly { src: Range; dst: Range 
   // (a row a filter hides is passed over, as Sheet.fill does)
   const hidden = s.filteredOut();
   const filled = (i: number, r: number, c: number): boolean => inRange(fills[i].dst, r, c) && !inRange(fills[i].src, r, c) && !hidden(r);
+  // the fills by the lines (columns filled down, rows filled across) they are on: a fill stays on its own. Those of many lines are asked about anywhere
+  const onLine = new Map<number, number[]>(), wide: number[] = [];
+  fills.forEach(({ dst }, j) => {
+    const a = down ? dst.c1 : dst.r1, b = down ? dst.c2 : dst.r2;
+    if (b - a >= 100) { wide.push(j); return; }
+    for (let n = a; n <= b; n++) { const l = onLine.get(n); if (l) l.push(j); else onLine.set(n, [j]); }
+  });
+  const lines = new Map<number, readonly number[]>();
+  /** The fills that can reach a cell, in order. */
+  const reach = (r: number, c: number): readonly number[] => {
+    const n = down ? c : r, l = onLine.get(n) ?? [];
+    if (!wide.length) return l;
+    let all = l.length ? lines.get(n) : wide;
+    if (!all) lines.set(n, (all = [...l, ...wide].sort((a, b) => a - b)));
+    return all;
+  };
   /** The cell whose content a cell has once the fills before the `i`th are done: a cell as it was, copied there by the last of them that reached it from what that one found. */
   const held = (i: number, r: number, c: number) => {
-    for (let j = i - 1; j >= 0; j--) { // bounded: once for each fill before it
-      if (!filled(j, r, c)) continue;
+    const l = reach(r, c);
+    for (let k = l.length - 1; k >= 0; k--) { // bounded: once for each fill on its line
+      const j = l[k];
+      if (j >= i || !filled(j, r, c)) continue;
       const { src } = fills[j], high = src.r2 - src.r1 + 1, wide = src.c2 - src.c1 + 1;
       if (down) r = src.r1 + (((r - src.r1) % high) + high) % high; else c = src.c1 + (((c - src.c1) % wide) + wide) % wide;
     }
@@ -71,7 +89,7 @@ export function fillsOnSpill(s: Sheet, fills: readonly { src: Range; dst: Range 
     const key = keyOf(r, c);
     let at = goneFrom.get(key);
     if (at === undefined) {
-      const by = fills.flatMap((_, j) => (filled(j, r, c) ? [j] : []));
+      const by = reach(r, c).filter((j) => filled(j, r, c));
       at = by.some((j) => { const at = held(j + 1, r, c); return s.effectiveInput(at.r, at.c)?.startsWith('='); }) ? fills.length : by[0] ?? fills.length;
       goneFrom.set(key, at);
     }
