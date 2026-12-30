@@ -74,6 +74,19 @@ async function dropRestoredTrash(p: SiProject, folder: string, restored: Iterabl
   for (const name of done) await p.setAside(join(folder, name)).catch(() => {});
 }
 
+/** Put files of a Trash entry (`items`) back into the folder `dir` they are missing from, under their own names (or `as`), for what is still listed there. Whether any was put back; when the first one's place is taken by another file, none is. */
+async function inPlace(p: SiProject, folder: string, items: readonly string[], dir: string, as: readonly string[] = items): Promise<boolean> {
+  const moves: [string, string][] = [];
+  for (const [i, x] of items.entries()) {
+    const from = join(folder, x), to = join(dir, as[i]);
+    if (!safeName(x) || !(await p.folder.exists(from))) continue;
+    if (!(await p.folder.exists(to))) moves.push([from, to]); else if (!i) return false;
+  }
+  const done: [string, string][] = [];
+  await orBack(p, done, async () => { for (const m of moves) { await p.folder.move(...m); done.push(m); } });
+  return moves.length > 0;
+}
+
 /** What each kind is called in the Trash window. */
 export const KIND_NAMES: Record<string, string> = {
   section: 'Section', compound: 'Compound', scheme: 'Scheme page', gp: 'General procedure', figure: 'Figure', table: 'Table',
@@ -311,6 +324,8 @@ const RESTORE: Record<string, Restore> = {
     if (!s) throw new SiProjectError(`The section this general procedure belonged to no longer exists. Its text is still in the Trash folder (${folder}).`);
     if (!(await p.folder.exists(join(folder, item)))) throw new SiProjectError('This Trash item is empty: there is nothing to restore.');
     const gp: Json = isObj(e.info.gp) ? { ...e.info.gp } : {};
+    // (still listed, as its deletion could not finish: only its text is missing)
+    if (str(gp.id) && p.generalProcedures(s).some((x) => x.id === gp.id) && (await inPlace(p, folder, [item], join(s.folder, GP_DIR), [`${safeFilename(str(gp.id))}.txt`]))) return `Restored “${str(gp.name) || e.name}” to “${s.name}”.`;
     if (!str(gp.id) || p.generalProcedure(str(gp.id))) gp.id = newId('gp');
     if (!str(gp.name)) gp.name = e.name;
     const text = join(s.folder, GP_DIR, `${safeFilename(str(gp.id))}.txt`);
@@ -349,6 +364,14 @@ const RESTORE: Record<string, Restore> = {
       await p.setStructure(c, mol);
       await dropRestoredTrash(p, folder, [item]);
       return `Restored the structure of “${e.name}”.`;
+    }
+    // (still listed, as its deletion could not finish: only the file is missing, or an original beside it)
+    const isListed = (l: unknown): boolean => Array.isArray(l) && (l as unknown[]).some((x) => isObj(x) && x.file === item);
+    const [on, sub] = key === 'hrms_reports' ? ['hrms', 'hrms'] : [key, key === 'private_files' ? PRIVATE_DIR : fieldDef(fieldsOf(c).find((x) => x.key === key) ?? removedFieldsOf(c).find((x) => x.key === key) ?? { key })?.subdir];
+    if (sub && isListed(key === 'hrms_reports' ? p.hrmsValue(c).reports : valuesOf(c)[key]) && (await inPlace(p, folder, [item, ...names(e.info, 'companions')], join(c.folder, sub)))) {
+      const back = !fieldKeys(c).includes(on);
+      if (back) await p.addField(c, removedFieldsOf(c).find((x) => x.key === on) ?? { key: on });
+      return `Restored ${item} to “${str(e.info.compound_name) || 'the compound'}”${back ? ', and restored its field to the page' : ''}.`;
     }
     if (key === 'hrms_reports') {
       // an HRMS report file (§13n.3): back into hrms/ and onto the HRMS field's list (Found is filled again when the page opens)
