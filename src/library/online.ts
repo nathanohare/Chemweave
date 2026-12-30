@@ -38,6 +38,9 @@ function unnumbered(text: string, goesOn = false): string {
   return words.length > next - start && Number(words[words.length - 1]) === next ? words.slice(0, -1).join(' ') : ids;
 }
 
+/** How many marks before and after one are read with it (parsePmids). */
+const NEAR_MARKS = 8;
+
 /** A list's number alone before a mark: only spaces, marks or "and" before it. */
 const LONE_NUMBER = /^(?:\s|[,;]|\band\b|&)(?:[\s,;&]|\band\b)*\d+$/i;
 
@@ -127,12 +130,15 @@ export function parsePmids(textIn: string): string[] {
       const noted = many && hasComma ? /^\s*(\d{3,9})(?=:)/.exec(line) : null;
       if (noted && hasNote(noted[1], line.slice(noted[0].length, noted[0].length + 80))) { add(noted[1]); hasComma = open = /[,;]\s*$/.test(line); continue; }
     }
-    for (const m of line.matchAll(PMID_MARK)) {
-      const { ids, whole } = idsFrom(line, m.index + m[0].length, false, many = /^(?:PMIDs|PubMed\s+IDs)/i.test(m[0]));
+    const marks = [...line.matchAll(PMID_MARK)], endOf = (m: RegExpExecArray) => m.index + m[0].length;
+    for (const [i, m] of marks.entries()) {
+      // (with a few marks before and after it, whose list numbers say which numbers count up: what is farther says nothing of this one's ids, and a line of very many marks is read a few times and no more)
+      const from = i > NEAR_MARKS ? endOf(marks[i - NEAR_MARKS - 1]) : 0, last = marks[i + NEAR_MARKS + 1], part = line.slice(from, last ? endOf(last) : undefined);
+      const { ids, whole } = idsFrom(part, endOf(m) - from, false, many = /^(?:PMIDs|PubMed\s+IDs)/i.test(m[0]));
       ids.forEach(add);
       open = whole;
-      hasComma = /[,;]\s*$/.test(line);
     }
+    if (marks.length) hasComma = /[,;]\s*$/.test(line);
   }
   if (out.size) return [...out];
   // no marks: ids alone, separated by commas, semicolons, "and", spaces or new lines

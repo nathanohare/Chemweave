@@ -1137,7 +1137,7 @@ class Compiler {
     const cif = await this.p.folder.readText(joinPath(s.folder, file));
     if (cif === null) { this.notes.push(`${where}: ${file} is no longer in the project; omitted.`); return; }
     const { block, error } = xrayBlock(cif, str(s.data.block));
-    if (!block) { this.notes.push(`${where}: ${error}; omitted.`); return; }
+    if (!block) { this.notes.push(`${where}: ${error}. It was omitted.`); return; }
     const got = xrayDrawing(block, dict(s.data.view), this.textW);
     if ('error' in got) { this.notes.push(`${where}: ${got.error}; omitted.`); return; }
     const doc = new Doc();
