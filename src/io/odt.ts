@@ -14,7 +14,7 @@ import { xmlPart } from './xml';
 import * as rt from '../richtext';
 import { countChanges, decideEverywhere, parasAfterCuts } from '../document/revisions';
 import { BOX_MAX, CROP_PICTURE_NOTE, NO_CROP, boxLen, TURN_PICTURE_NOTE, croppedPart, cuts, shownSrc } from './rtf';
-import { fromDataUrl, imageSize, pictureMime as sniffPicture, shownDpi, turnedSize } from '../render/images';
+import { dataUrl, fromDataUrl, imageSize, pictureMime as sniffPicture, shownDpi, turnedSize } from '../render/images';
 import { uprightPicture } from '../render/upright';
 import { cropKeeps } from '../render/crop';
 import { chartPictureAs } from '../render/chart-box-paint';
@@ -31,7 +31,7 @@ import { allowedLink } from '../text/own-copy';
 import { pagesLeft } from '../document/pages-left';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { pageOfPlace, type InnerPages, type PageOf } from '../document/inner-objects';
-import { sameHf, sectionsOf } from '../document/sections';
+import { pagedSections, sameHf, sectionsOf } from '../document/sections';
 import { asPictureFile, brokenBitmap, canonicalPicture } from './picture-parts';
 import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, sizeKind, boxesWithoutPageFields, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { BORDER_SPACE, cleanBorders, joinsBox } from '../document/para-borders';
@@ -1688,7 +1688,7 @@ class OdtReader {
   private srcs = new Map<string, string>();
   private pictureSrc(path: string, bytes: Uint8Array, mime: string): string {
     let src = this.srcs.get(path);
-    if (src === undefined) this.srcs.set(path, (src = `data:${mime};base64,${base64(bytes)}`));
+    if (src === undefined) this.srcs.set(path, (src = mime === 'image/bmp' ? dataUrl(bytes, mime) : `data:${mime};base64,${base64(bytes)}`));
     return src;
   }
 
@@ -3198,7 +3198,7 @@ export async function writeOdt(t: DocText, deps: OdtDeps = {}): Promise<Uint8Arr
   t = { ...t, objects: { ...t.objects } };
   // (a table sharing its paragraph with text is split from it: a text:p can't hold a table)
   const before = t, apart = tablesApart(t, false, () => fieldTexts(before, pages ? pageOfPlace(pages, deps.innerPages) : undefined, pageTotalOf(pages, deps.pageCount) ?? 1));
-  t = marksOnce(apart.t);
+  t = marksOnce(pagedSections(apart.t));
   const w = new OdtWriter(t, { ...deps, pages: pagesApart(pages, apart.from) }, apart.refs);
   const body = await w.body();
   // the headers and footers, on the master page (a later section's own are not written here: said so)

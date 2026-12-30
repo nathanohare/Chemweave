@@ -138,6 +138,16 @@ export async function within(p: Promise<unknown>, ms: number): Promise<void> {
   clearTimeout(timer);
 }
 
+/** The longest a file, a drive or the kept store may take to answer before the person is told, or the step is passed over. */
+export const ANSWER_MS = 30_000;
+
+/** `p`, or a failure saying `why` when it has not ended within `ms` (a drive that stopped answering never does). What it was goes on beside it. */
+export async function inTime<T>(p: Promise<T>, ms: number, why: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error(why)), ms); });
+  try { return await Promise.race([p, late]); } finally { clearTimeout(timer); }
+}
+
 /** The longest closing the window waits for its last steps and kept copies still being written. */
 export const KEPT_CLOSE_MS = 10_000;
 
