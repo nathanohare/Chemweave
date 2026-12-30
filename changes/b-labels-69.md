@@ -20,7 +20,7 @@ Fixed: Canvas: germanium(II) amides, alkoxides and alkyls such as ((Me3Si)2N)2Ge
 Fixed: Electron Count: Cl2TiCp2, Cl2ZrCp2, Cl2Pddppf and ((Me3Si)2N)2Sn are counted, and MnO4(NBu4) as manganese(VII), not manganese(IV).
 Fixed: Canvas: a diphosphine written with its groups first or last, Pd(tBu2PCH2PtBu2)Cl2, Pd(PtBu2(CH2)3PtBu2)Cl2 Pd(Ph2PCH2PPh2)Cl2 or (PtBu2CH2PtBu2)PdCl2, is read as that ligand, never as a platinum with butyl groups.
 Fixed: Canvas: scorpionate salts in square brackets, K[TpMo(CO)3] and [TpRu(MeCN)3]PF6, are read.
-Fixed: Canvas: a carbene with two groups written after the other ligands, RuCl2(PCy3)2(=CPh2) or Cr(CO)5(=C(OMe)Ph), is read.
+Fixed: Canvas: a carbene with two groups written after the other ligands, Cr(CO)5(=C(OMe)Ph), is read.
 Fixed: Canvas: a negative charge set beside PPh2C6H4SO3 is on its sulfonate, not on the phosphorus.
 Fixed: Export: CH3CO2−Na+ and CH3CO2−NH4+ count as neutral salts.
 Fixed: Canvas: Expand Label puts the charge of N3CH2CH2NH3, O2NCH2CH2NH3 and the like on the ammonium's nitrogen.
