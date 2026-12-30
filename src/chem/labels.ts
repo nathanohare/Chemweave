@@ -3411,7 +3411,8 @@ class LabelBuilder {
       if (!i && !q && groupNumber(a.z) === 12) used -= this.g.bonds.filter((b) => b.order === 1 && (b.a === i || b.b === i) && this.neutralDonor(b.a === i ? b.b : b.a)).length;
       // (a chlorine or bromine has an odd number of bonds, not the four of ClOCl's first Cl on a carbon; nor does an S or Se
       // with two bonds take a 2− no atom of the label can hold, SCH2CH2NH2 2−)
-      const past = i === 0 && this.ext === 1 && ((!q && (a.z === 17 || a.z === 35) && used % 2 === 0) || (used === 2 && q === -2 && charge0 === -2 && (a.z === 16 || a.z === 34)));
+      // (nor a sulfoxide's S, joined to the structure, with a − beside it)
+      const past = i === 0 && this.ext === 1 && ((charge0 === -1 && q === -1 && (a.z === 16 || a.z === 34) && used === 4) || (!q && (a.z === 17 || a.z === 35) && used % 2 === 0) || (used === 2 && q === -2 && charge0 === -2 && (a.z === 16 || a.z === 34)));
       if (past) out.push({ atom: i, z: a.z, used, max: 1, h: a.hCount ?? 0 });
       else if (max !== undefined && used > max) out.push({ atom: i, z: a.z, used, max, h: a.hCount ?? 0 });
     });
@@ -3421,7 +3422,7 @@ class LabelBuilder {
   /** Is this atom of a ligand a neutral donor: its lowest valence filled without its bond to the metal, the P of PPh3 or the O of THF? */
   private neutralDonor(i: number): boolean {
     const a = this.g.atoms[i], low = lowestValence(a.z);
-    return this.ligands.has(i) && !a.charge && low !== null && low !== undefined && (a.hCount !== undefined ? this.used(i) - 1 === low : this.used(i) - 1 >= low);
+    return this.ligands.has(i) && !a.charge && low !== null && low !== undefined && Math.ceil(this.used(i) - 1e-6) - 1 === low;
   }
 
   /**
@@ -4436,6 +4437,30 @@ const itemText = (it: Item): string => isBond(it) ? (it.bond === 2 ? '=' : '#') 
   : '(' + (it.order ? (it.order === 2 ? '=' : '#') : '') + it.group.map(itemText).join('') + ')' + (it.count > 1 ? it.count : '') + it.charge;
 
 /**
+ * A label with its groups typed round an N, S or metal in an order the reader has no rule for, typed so that it has one: a carbamoyl Me2NCO as
+ * CONMe2 (not an isocyanate with two groups on its N); a sulfite or sulfinate on its own, MeOS(O)OMe or PhS(O)OEt, as O=S(OMe)2 (not a sulfone);
+ * and MeOPdOMe or EtOVOCl2 as Pd(OMe)OMe or V(OEt)OCl2. Null for any other label.
+ */
+function respelledChalcogen(label: string, ext: number, charge: number): string | null {
+  const carbamoyl = /^(?:(Me|Et|Pr|nPr|iPr|i-Pr|Bu|nBu|iBu|Bn|Ph|Cy|Ar|Allyl|R)2|\((Me|Et|iPr|i-Pr|Bn|Ph|Cy)\)2|(Me|Et|iPr|Bn|Ph)(Me|Et|iPr|Bn|Ph))NC([OS])$/.exec(label);
+  if (carbamoyl) { const [, two, both, one, other, x] = carbamoyl; return `C${x}N${two ? `${two}2` : both ? `${both}2` : `(${one})${other}`}`; }
+  if (ext || charge) return null;
+  const sulfinyl = /^(Me|Et|iPr|i-Pr|tBu|t-Bu|Bn|Ph|Ar|CF3|p-Tol|Tol)(O?)S\(O\)O(Me|Et|iPr|i-Pr|tBu|t-Bu|Bn|Ph|Ar|H)$/.exec(label);
+  if (sulfinyl) return `O=S(${sulfinyl[2]}${sulfinyl[1]})(O${sulfinyl[3]})`;
+  const metal = /^(Me|Et|iPr|tBu|Ph|Ac|Piv|Bz|Tf|Ms|Ts|Bn)([OS])([A-Z][a-z]?)([OS](?:Me|Et|iPr|tBu|Ph|Ac|Piv|Bz|Tf|Ms|Ts|Bn)|OCl\d?)$/.exec(label), column = metal && (groupNumber(elementNumber(metal[3]) ?? 0) ?? 0);
+  return metal && column && column > 2 && column < 13 ? `${metal[3]}(${metal[2]}${metal[1]})${metal[4]}` : null;
+}
+
+/** Does a carbon with its hydrogens or groups written, an N or a phenylene follow a sulfoxide's O here: the CH2 of MeSOCH2, the CHMe of MeSOCHMe? */
+function chainAfter(items: Item[], at: number): boolean {
+  const it = items[at], h = items[at + 1], group = (x: Item | undefined) => !!x && !isBond(x) && ('group' in x ? !isOxoItem(x) : carbonNick(x));
+  if (!it) return false;
+  if (plainItem(it, 'N', 1) || isPhenylene(it)) return true;
+  if (!plainItem(it, 'C', 1) || !h || isBond(h)) return false;
+  return isH(h) ? plainItem(h, 'H', 2) || group(items[at + 2]) : 'tok' in h && h.tok.count === 2 && terminal(h);
+}
+
+/**
  * A label written backwards, as on the left of a structure (MeO, BocHN, F3C, O2N, HO2C, H3CO,
  * HOCH2, (CH3)2CH): the items in bonding order, or null if it reads forwards. Hydrogens are put
  * with their atom as ChemDraw writes a label on the left, before it (BocHN, H3CO); or, when that
@@ -4459,9 +4484,10 @@ function reversedItems(items: Item[], ext: number): Item[] | 'unread' | null {
   }
   const sulfate = ext === 1 ? hydrogenSulfate(items) : null;
   if (sulfate) return sulfate;
-  // (a sulfoxide's O with no brackets before the rest of the chain, MeSOCH2 or PhSONH: as MeS(O)CH2, not a sulfenate S–O–C)
+  // (a sulfoxide's O with no brackets before the rest of the chain, MeSOCH2 or PhSONH: as MeS(O)CH2, not a sulfenate S–O–C; nor a thioester
+  // written from its other end, MeSOC or PhSOCNH, whose C has no hydrogens)
   const s = ext === 1 ? items.findIndex((it, i) => i > 0 && plainItem(it, 'S', 1) && plainItem(items[i + 1], 'O', 1)) : 0;
-  if (s > 0 && (terminal(items[0]) || organyl(items, 0)) && (plainItem(items[s + 2], 'C', 1) || plainItem(items[s + 2], 'N', 1) || (!!items[s + 2] && isPhenylene(items[s + 2]))) && (carbonNick(items[s - 1]) || nickOn(items[s - 1], 0) || isH(items[s - 1]) || organyl(items, 0) === s)) {
+  if (s > 0 && (terminal(items[0]) || organyl(items, 0)) && chainAfter(items, s + 2) && (carbonNick(items[s - 1]) || nickOn(items[s - 1], 0) || isH(items[s - 1]) || organyl(items, 0) === s)) {
     const oxo = [...items.slice(0, s + 1), { group: [items[s + 1]], count: 1, charge: '' }, ...items.slice(s + 2)];
     return reversedItems(oxo, ext) ?? oxo;
   }
@@ -4611,7 +4637,7 @@ function sulfinateFirst(items: Item[]): Item[] | null {
   if (!acyl || acyl === 'unread') return null;
   const out: Item[] = [s, oxo, { group: acyl, count: 1, charge: '', hang: true }], b = new LabelBuilder(1);
   b.seq(out);
-  return b.finish() && b.whole() && !b.overValent().length && !b.shortOfHydrogens() && (!b.joinsLike() || (plainItem(items[n - 4], 'O', 1) && n < 6)) ? out : null;
+  return b.finish() && b.whole() && !b.overValent().length && !b.shortOfHydrogens() && !b.joinsLike() ? out : null;
 }
 
 /** HSO4 joined to a structure, the hydrogen sulfate O–S(=O)2–OH as OSO3H is, not a chain O–O–O–O–S; null for any other label. */
@@ -7237,9 +7263,11 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
     }
   }
   // (TBACl or TBAPF6, tetrabutylammonium's, where it isn't read as that salt: no tritium on a boron)
-  if (/^TBA/.test(label) && !NICKNAMES[label]) return r;
-  // (a dialkylcarbamoyl, Me2NCO, as CONMe2: not an isocyanate with two groups on its N)
-  if (!mass && !NICKNAMES[label] && /^(?:Me|Et|Pr|nPr|iPr|i-Pr|Bu|nBu|iBu|Bn|Ph|Cy|Ar|Allyl)2NCO$/.test(label)) return { ...readLabel(`CON${label.slice(0, -3)}`, ext, charge, 0, link), pos: undefined };
+  if (/^\(?TBA/.test(label) && !NICKNAMES[label]) return r;
+  const spelled = mass || NICKNAMES[label] ? null : respelledChalcogen(label, ext, charge);
+  if (spelled) return { ...readLabel(spelled, ext, charge, 0, link), pos: undefined };
+  // (a ring closed on (CH2O)2, (CH2O)2PPh or (CH2O)2CMe2, is not a chain of two links)
+  if (!ext && /^\(CH2(?:O|S|Se)\)[2-9](?:P(?![a-z]|MB)|B(?![a-z])|C(?=[MEP][a-z]\d|=|\(|H(?![23]))|S(?![a-z]|EM)|Si)/.test(label)) return r;
   // (a sulfone or sulfuryl halide on its own with its oxygens first, O2SMe2 or O2SCl2: as SO2Me2)
   if (!ext && !charge && !mass && !NICKNAMES[label] && /^O2S(?:(?:Me|Et|Ph|Bn|Cl|F|Br|CF3|OMe|OEt|OPh|NMe2)2|\((?:Me|Et|Ph|Bn|CF3|CH3|C6H5|OMe|OEt|OPh|OH|NH2|NMe2|NEt2)\)2)$/.test(label)) return { ...readLabel(`SO2${label.slice(3)}`, 0, 0, 0, link), pos: undefined };
   const byIon = porphyrinSalt(label);
@@ -8676,8 +8704,8 @@ export function labelDoubt(label: string, ext = 1, charge = 0, alone = false): L
 export function labelOverValent(label: string, ext = 1, charge = 0): OverValent[] {
   const over = buildLabel(label, ext, charge).over;
   // (a phosphine or amine with three groups in brackets and a hydrogen, P(tBu)3H or HP(Cy)3 with no +: as HPtBu3)
-  const onium = ext || charge || over.length ? null : /^(?:H([NP])\([^()]{1,8}\)3|([NP])\([^()]{1,8}\)3H)$/.exec(label.trim());
-  return onium ? [{ atom: 0, z: (onium[1] ?? onium[2]) === 'N' ? 7 : 15, used: 4, max: 3, h: 1 }] : over;
+  const onium = charge || over.length ? null : /^(?:H([NP])\((?![OS]\)|Se\))[^()]{1,8}\)3|([NP])\((?![OS]\)|Se\))[^()]{1,8}\)3H)$/.exec(label.trim());
+  return onium ? [{ atom: 0, z: (onium[1] ?? onium[2]) === 'N' ? 7 : 15, used: 4 + ext, max: 3, h: 1 }] : over;
 }
 
 /**
