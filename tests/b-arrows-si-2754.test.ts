@@ -119,6 +119,9 @@ describe('curved arrows', () => {
     const said = readPushes(doc, m, [r]).issues.map((i) => i.text);
     expect(said.length).toBeGreaterThan(0);
     expect(said.filter((t) => !t.startsWith('Arrows can\'t be read around an aromatic ring'))).toEqual([]);
+    // (nor do two arrows, one after the other round the ring)
+    const q = pushArrow(doc, m, bond(1), bond(2))!, next = doc.edit('Arrow', () => doc.addArrow({ ...r, tail: q.tail, head: q.head, sweep: q.sweep, bez: q.bez } as never));
+    expect(readPushes(doc, m, [r, next]).issues.map((i) => i.text).filter((t) => !t.startsWith('Arrows can\'t be read around an aromatic ring'))).toEqual([]);
   });
 
   it('a bond that can’t be read gives one message, not a second one about its atoms', () => {
@@ -180,7 +183,7 @@ describe('SI Project', () => {
     };
     // no source needed: methyl benzoate has six kinds of carbon and eight hydrogens; two signals and 2 H are too few of either
     const c13 = '(101 MHz, CDCl3) δ 133.0, 52.1.', h1 = '(400 MHz, CDCl3) δ 7.55 (d, J = 90.0 Hz, 1H), 3.90 (s, 1H).';
-    for (const n of ['13C', '13C{1H}', '13C NMR', '13C-NMR', '¹³C{¹H}{¹⁹F}', '13C (101 MHz)', '13C APT']) expect(said(n, `13C NMR ${c13}`), n).not.toEqual([]);
+    for (const n of ['13C', '13C{1H}', '13C NMR', '13C-NMR', '¹³C{¹H}{¹⁹F}', '13C (101 MHz)', '13C APT', '13C (D2O)', '13C (CDCl3, 298K)']) expect(said(n, `13C NMR ${c13}`), n).not.toEqual([]);
     expect(said('1H', `1H NMR ${h1}`).length).toBeGreaterThan(1);
     expect(said('13C DEPT-135', `13C DEPT-135 ${c13}`)).toEqual([]);
     for (const n of ['1H-13C HSQC', '1H-1H COSY', '1H,13C 2D']) expect(said(n, `${n} ${h1}`), n).toEqual([]);

@@ -311,10 +311,11 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
   // (the bonds that can't be read first, and what an arrow out of one brings elsewhere is not counted; what one into it takes from an atom is, which may have none to give)
   const unread = new Set<string>();
   for (const [kk, d] of de) {
-    if (!d) continue;
+    // (one that an arrow comes to and another leaves too: 0 in all)
     const [a1, a2] = unkey(kk), b = doc.bondBetween(a1, a2);
     if (!b || (b.order !== 1.5 && !outsideValence(b) && b.display !== 'dative')) continue;
     unread.add(kk);
+    if (!d) continue;
     say('error', b.order === 1.5 ? 'Arrows can\'t be read around an aromatic ring drawn with a circle or dashed bonds. Draw it with alternating single and double bonds.'
       : 'Arrows into or out of a partial, dative, hydrogen or ionic bond can\'t be read.', { arrows: arrowsAt([a1, a2]), atoms: [a1, a2], bonds: [b.id] });
   }
