@@ -1221,7 +1221,14 @@ function flatMath(root: MathNode): string {
     const said = n.kids.filter((k) => flat(k).trim());
     return said.length > 0 && (said.some((k, i) => k.t === 'sym' && k.style === 'op' && i > 0) || many(said[said.length - 1]));
   };
+  // (each part once: brackets and scripts ask for a part's text again, which would double at every level of nested ones)
+  const known = new Map<MathNode, string>();
   const flat = (n: MathNode): string => {
+    let s = known.get(n);
+    if (s === undefined) known.set(n, s = write(n));
+    return s;
+  };
+  const write = (n: MathNode): string => {
     switch (n.t) {
       case 'row': return n.kids.map(flat).join('');
       case 'sym': return n.style === 'op' ? ` ${n.s} ` : n.s;

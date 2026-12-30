@@ -80,7 +80,9 @@ describe('a group of figures dragged past the edge of its page', () => {
 describe('Raise Charge Digits', () => {
   const raised = (t: string) => chargeDigitEdits(t, () => false).map((e) => t[e.start]).join('');
   it('leaves the count and bond of a metal before a ligand or a bridge', () => {
-    for (const t of ['Rh2-(cod)2', '[Rh2-{P(OMe)3}4]', '[Rh2-μ-Cl2]', 'Fe2-μ-OH', 'Co2-(CO)8']) expect(raised(t), t).toBe('');
+    for (const t of ['Rh2-(cod)2', '[Rh2-{P(OMe)3}4]', '[Rh2-μ-Cl2]', 'Fe2-μ-OH', 'Co2-(CO)8', '[Rh(cod)Cl]2-(BINAP)', 'Au25-(SR)18']) expect(raised(t), t).toBe('');
+    // (a complex ion with its state is one)
+    expect(raised('[PtCl4]2-(aq)')).toBe('2-');
     // (an ion with its state is one)
     expect([raised('Ca2+(aq)'), raised('SO42-(aq)'), raised('[Rh(cod)2]2+ and SO42-')]).toEqual(['2+', '2-', '2+2-']);
     // (a ligand named as a state is, with its number after it, is a ligand)
@@ -96,6 +98,12 @@ describe('an equation as plain text', () => {
   it('tells a power of a power from one with a power in it', () => {
     expect([mathText('{x^2}^3'), mathText('x^{2^3}'), mathText('x^2'), mathText('K_{a}')]).toEqual(['(x^2)^3', 'x^(2^3)', 'x^2', 'K_a']);
     expect([mathText('{ab^2}^3'), mathText('{x+y}^2'), mathText('\\mathrm{Ca}^{2+}'), mathText('10^{-3}')]).toEqual(['(ab^2)^3', '(x + y)^2', 'Ca^2+', '10^−3']);
+  });
+  it('takes no longer for each level of powers in powers', () => {
+    const d = 60, from = performance.now();
+    for (const x of ['x', 'x+1']) expect(mathText('{a'.repeat(d) + x + '}^2'.repeat(d)).match(/\^2/g)).toHaveLength(d);
+    // (doubling at each level, 30 of them would take minutes)
+    expect(performance.now() - from).toBeLessThan(2000);
   });
 });
 

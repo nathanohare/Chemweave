@@ -320,8 +320,10 @@ function readCharges(text: string, isUp: (i: number) => boolean, from = 0, to = 
       else if (NON_METALS.has(formula) || elementNumber(formula) === undefined) { leave(); continue; }
       else n = 1;
     } else continue;
-    // (with a ligand or a bridge right after it, a count and a bond: [Rh2-(cod)2], Rh2-(cod)2, [Rh2-μ-Cl2])
-    if (n && m[2] !== '+' && digits.length === 1 && loneMetal(text.slice(formulaStart(text, at), at)) && /^[([{\u0370-\u03ff\u00b5]/.test(text.slice(sign + 1, sign + 2)) && !STATE.test(text.slice(sign + 1, sign + 40))) continue;
+    // (with a ligand or a bridge right after it, a count and a bond: [Rh2-(cod)2], Rh2-(cod)2, [Rh2-μ-Cl2], a cluster's
+    // Au25-(SR)18, and the 2 of a dimer in brackets, [Rh(cod)Cl]2-(BINAP))
+    if (n && m[2] !== '+' && /^[([{\u0370-\u03ff\u00b5]/.test(text.slice(sign + 1, sign + 2)) && !STATE.test(text.slice(sign + 1, sign + 40))
+      && (loneMetal(text.slice(formulaStart(text, at), at)) || (/^[24]$/.test(digits) && text[at - 1] === ']' && dimerUnit(bracketBefore(text, at))))) continue;
     if (n === 0 || /^0+$/.test(digits.slice(digits.length - n)) || digits[digits.length - n] === '0') continue;
     for (let i = sign - n; i < sign; i++) if (i >= from) raise(i);
     raise(sign);
