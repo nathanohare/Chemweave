@@ -10,8 +10,9 @@ const extOf = (name: string) => /\.([^.\\/]+)$/.exec(name)?.[1]?.toLowerCase() ?
 /** Extensions of documents that open but save as .docx (old Word documents, Word templates and macro-enabled files). */
 export const DOC_OPEN_ONLY = ['doc', 'docm', 'dotx', 'dotm'];
 
-/** Is this an RTF file? */
-export const isRtf = (b: Uint8Array): boolean => b.length > 5 && String.fromCharCode(...b.slice(0, 5)) === '{\\rtf';
+/** Is this an RTF file? (Line breaks mean nothing in one, so there can be some before and after its first brace, as after a UTF-8 mark: RTF 1.9.1, Conventions of an RTF Reader.) */
+export const isRtf = (b: Uint8Array): boolean => b.length > 5 && RTF_START.test(String.fromCharCode(...b.slice(0, 32)));
+export const RTF_START = /^(?:\u00ef\u00bb\u00bf)?\s{0,12}\{\s{0,12}\\rtf/;
 
 /** Is this an OpenDocument text? (Its first file, `mimetype`, says so, uncompressed.) */
 export function isOdt(bytes: Uint8Array): boolean {

@@ -1002,6 +1002,8 @@ export function parseIr(textIn: string): Values {
 }
 
 const STAINS = rx('^(?:UV.*|KMnO.*|CAM|PMA|p-?anisaldehyde|anisaldehyde|vanillin|ninhydrin|I2|iodine|phosphomolybdic.*|ceric.*|Dragendorff.*|.*\\bstain)$', 'i');
+/** What a list of stains can begin with ("visualized with UV"). */
+const SEEN_WITH = rx('^(?:visuali[sz](?:ed|ation)|stained|detected|detection)\\s*:?\\s*(?:(?:with|by|under|using|in)\\s+)?', 'i');
 
 export function parseRf(textIn: string): Values {
   // (runs of spaces read as one, as in parseEe: the patterns below would try every split of a run)
@@ -1012,16 +1014,18 @@ export function parseRf(textIn: string): Values {
   const after = lstrip(text.slice(m.end));
   const [inside, end] = paren(after, 0);
   let vis: string[] = [];
+  const stainOf = (part: string): string => { const p = strip(part), bare = sub(SEEN_WITH, '', p); return match(STAINS, bare) ? bare : p; };
   if (inside) {
-    const parts = split(rx('[,;]\\s*'), inside).map((p) => strip(p));
+    const parts = split(rx('[,;]\\s*'), inside).map(stainOf);
     vis = parts.filter((p) => match(STAINS, p));
     const eluent = parts.filter((p) => !vis.includes(p));
     if (eluent.length) value.eluent = eluent.join(', ');
   }
   // the stains may follow the parentheses: "(100% Et2O), UV – 254 nm, KMnO4 stain"
-  const tail = inside ? strip(after.slice(end), ' ,;.') : '';
+  // (or the value itself: "Rf = 0.35; UV")
+  const tail = strip(inside ? after.slice(end) : after, ' ,;.');
   if (tail) {
-    const more = split(rx('[,;]\\s*'), tail).map((p) => strip(p));
+    const more = split(rx('[,;]\\s*'), tail).map(stainOf);
     if (more.every((p) => match(STAINS, p))) vis = [...vis, ...more];
   }
   if (vis.length) value.visualization = vis.join(', ');

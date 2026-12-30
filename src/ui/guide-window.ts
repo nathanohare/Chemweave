@@ -6,7 +6,7 @@
 import { Marked, type Token, type Tokens } from 'marked';
 import { REPO_URL } from '../feedback';
 import { scrollToItem } from './motion';
-import { dragByHead, keepOnScreen } from './window-drag';
+import { dragByHead, keepOnScreen, listByRoom } from './window-drag';
 import { onFootChange } from './float-box';
 import { windowOpened } from './window-open';
 export { guideSpot } from './guide-spot';
@@ -240,6 +240,7 @@ export class GuideWindow {
       else if (to.page.endsWith('.md')) this.openLink(`${REPO_URL}/blob/main/docs/${to.page}${to.anchor ? '#' + to.anchor : ''}`);
     });
     dragByHead(el.querySelector('.gw-head')!, el, LEAST_H);
+    listByRoom(el);
     document.body.append(el);
     this.el = el;
     onFootChange(() => this.keepAboveBar());

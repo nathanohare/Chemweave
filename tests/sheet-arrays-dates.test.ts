@@ -475,6 +475,9 @@ describe('implicit intersection: the review\'s cases', () => {
     expect(fileFormula('=LET(x,A1:A3,@(x))', true)).toBe('LET(_xlpm.x,A1:A3,_xlfn.SINGLE(_xlpm.x))');
   });
   it('writes @ as SINGLE in a formula this program can\'t take apart (a union in brackets)', () => {
+    // (a function's too, and nothing where the formula is old-style: a bare @ is no formula of a file)
+    expect(fileFormula('=@SUM((A1,B1))', true)).toBe('_xlfn.SINGLE(SUM((A1,B1)))');
+    expect(fileFormula('=@SUM((A1,B1))', false)).toBe('SUM((A1,B1))');
     expect(thrice('_xlfn.SINGLE((A1:A3,B1:B3))')).toBe('_xlfn.SINGLE((A1:A3,B1:B3))');
     // (text in quotes left alone)
     expect(fileFormula('=@((A1,B1))&"@("', true)).toBe('_xlfn.SINGLE((A1,B1))&"@("');

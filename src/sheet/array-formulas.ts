@@ -234,14 +234,14 @@ export function boundNameTokens(all: Token[]): Set<number> {
  */
 export function fileFormula(text: string, dynamic: boolean, /** Excel's own functions this program doesn't have (capitals). */ excelOnly?: ReadonlySet<string>): string {
   const toks = tokens(text);
-  const t = tree(text);
-  if (!toks || !t) {
-    // a formula this program can't take apart (a union in brackets, say): written as it is, with
+  if (!toks) {
+    // a formula that can't even be split into its parts: written as it is, with
     // @( … ) as Excel spells it (SINGLE in a dynamic array formula, left out in an old-style one),
     // outside text in quotes and quoted sheet names (a table's [@Column] has no bracket after its @)
-    const raw = toks ? toks.all.map((x) => (x.t === ',' ? ',' : x.s)).join('') : text.startsWith('=') ? text.slice(1) : text;
+    const raw = text.startsWith('=') ? text.slice(1) : text;
     return raw.split(/("(?:[^"]|"")*"|'(?:[^']|'')*')/).map((p, i) => (i % 2 ? p : p.replace(/@\s*\(/g, dynamic ? '_xlfn.SINGLE(' : '('))).join('');
   }
+  // (one this program can split but not take apart, a union in brackets say, is written from its parts all the same)
   const all = toks.all;
   // (the names LET and LAMBDA give, where they hold; none for a formula nested too deep to follow, which Excel's limit of 64 levels never reaches)
   let bound: Set<number>;

@@ -446,6 +446,9 @@ function pageStart(s: Element): { restart?: number } {
   return attr(s, 'style', 'master-page-name') && /^\d+$/.test(given) && Number(given) <= MAX_START ? { restart: Number(given) } : {};
 }
 
+/** What holds paragraphs in a header or footer: lists, sections and tables (ODF 1.3 Part 3, 5.3, 5.4 and 9.1). */
+const LINES_IN = new Set(['list', 'list-header', 'list-item', 'section', 'table', 'table-header-rows', 'table-row-group', 'table-rows']);
+
 class OdtReader {
   private b = new DocBuilder();
   private styles = new Map<string, OdStyle>();
@@ -909,9 +912,22 @@ class OdtReader {
     const len = (n: string, ns: 'fo' | 'svg' = 'fo') => Math.max(0, points(attr(pp, ns, n)) ?? 0);
     const space = len(kind === 'header' ? 'margin-bottom' : 'margin-top') || len('margin');
     // (a file saved here says how much it takes)
-    const lines = this.own ? 0 : maxOf(shown.map((e) => kids(e).filter(isPara).slice(0, 20).reduce((sum, p) => sum + 1.15 * (this.resolved(attr(p, 'text', 'style-name'), 'paragraph').text.size ?? 12), 0)));
+    const lines = this.own ? 0 : maxOf(shown.map((e) => this.linesTall(e)));
     // (no more than half the page: a damaged file can give any)
     return Math.min((this.page.h ?? this.b.doc.page.h) / 2, Math.max(len('min-height'), len('height', 'svg'), lines + space));
+  }
+
+  /** How tall the lines under an element are, one for each paragraph: with those of its lists and sections, and of a table the tallest cell of each row. */
+  private linesTall(e: Element, depth = 0): number {
+    // (a header has a few lines: no more are counted, nor any nested deeper than a table in a list in a section)
+    if (depth > 8) return 0;
+    let tall = 0;
+    for (const k of kids(e).slice(0, 20)) {
+      if (isPara(k)) tall += 1.15 * (this.resolved(attr(k, 'text', 'style-name'), 'paragraph').text.size ?? 12);
+      else if (k.localName === 'table-row') tall += maxOf(kids(k).slice(0, 20).map((c) => this.linesTall(c, depth + 1)));
+      else if (LINES_IN.has(k.localName)) tall += this.linesTall(k, depth + 1);
+    }
+    return tall;
   }
 
   /** A style's look with what it inherits (its parents', nearest last). */
