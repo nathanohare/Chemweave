@@ -37,7 +37,7 @@ function takesArray(name: string, k: number): boolean {
  * Where blocks of cells stand in for one value (as token numbers, spaces not counted). In an
  * old-style formula (`old`) not those inside an argument Excel works out as an array.
  */
-function valueBlocks(n: Node, value: boolean, out: number[], old = false, inArray = false, /** Is it a place in a table or sheet that is asked for, one number? */ place = false, /** Is it in an argument that takes a block, as SUM's do? */ among = false, /** The names that stand for blocks, in capitals. */ names?: ReadonlySet<string>): void {
+function valueBlocks(n: Node, value: boolean, out: number[], old = false, inArray = false, /** Is it a place in a table or sheet that is asked for, one number? */ place = false, /** Is it in an argument that takes a block, as SUM's do? */ among = false, /** The names that stand for blocks, in capitals. */ names?: ReadonlySet<string>, /** In a formula as it is here: is it in an argument the old way works out as an array, where it would put no @ of its own? */ asArray = false): void {
   const isBlockName = (x: Node): boolean => x.t === 'name' && !!names?.has(nameParts(x.v).name.toUpperCase());
   switch (n.t) {
     case 'name': if (value && !inArray && isBlockName(n)) out.push(n.i ?? 0); return;
@@ -48,11 +48,11 @@ function valueBlocks(n: Node, value: boolean, out: number[], old = false, inArra
     // (in an argument that takes a block, the old way would take all of it: =SUM(@A1:A3))
     // (nor would it take one of the answers of a function that can give a block: =@IFERROR(A1:A3,0) is the first of them, where the old way gave the function one cell)
     case 'at':
-      if (!old && (!value || (n.x.t !== 'ref' && n.x.t !== 'name')) && canGiveBlock(n.x, names)) out.push(0);
-      if (!old) valueBlocks(n.x, false, out, old, inArray, place, among, names);
+      if (!old && (!value || asArray || (n.x.t !== 'ref' && !isBlockName(n.x))) && canGiveBlock(n.x, names)) out.push(0);
+      if (!old) valueBlocks(n.x, false, out, old, inArray, place, among, names, asArray);
       return;
-    case 'neg': case 'pct': valueBlocks(n.x, true, out, old, inArray, place, among, names); return;
-    case 'bin': valueBlocks(n.l, true, out, old, inArray, place, among, names); valueBlocks(n.r, true, out, old, inArray, place, among, names); return;
+    case 'neg': case 'pct': valueBlocks(n.x, true, out, old, inArray, place, among, names, asArray); return;
+    case 'bin': valueBlocks(n.l, true, out, old, inArray, place, among, names, asArray); valueBlocks(n.r, true, out, old, inArray, place, among, names, asArray); return;
     case 'call': valueBlocks(n.f, false, out, old, false, false, false, names); n.args.forEach((a) => valueBlocks(a, false, out, old, false, false, false, names)); return;
     case 'fn': {
       const name = n.name;
@@ -71,7 +71,7 @@ function valueBlocks(n: Node, value: boolean, out: number[], old = false, inArra
         // the cells that a sum of them goes over: =SUM(INDEX(A1:A10,ROW(INDIRECT("1:5")))); a TRANSPOSE gave an error there)
         if (!old && (!place || name === 'TRANSPOSE') && k === 0 && a.t === 'fn' && (a.name === 'INDIRECT' || a.name === 'OFFSET') && ['ROW', 'COLUMN', 'TRANSPOSE'].includes(name)) out.push(0);
         // (IF took one value for its test even there: =SUMPRODUCT(IF(…)) did need Ctrl+Shift+Enter)
-        valueBlocks(a, v, out, old, old && name !== 'IF' && (inArray || takesArray(name, k)), v && (place || (PLACES.has(name) && !(among && name === 'INDEX'))), among || (!v && !passes), names);
+        valueBlocks(a, v, out, old, old && name !== 'IF' && (inArray || takesArray(name, k)), v && (place || (PLACES.has(name) && !(among && name === 'INDEX'))), among || (!v && !passes), names, !old && name !== 'IF' && (asArray || takesArray(name, k)));
       });
       return;
     }
@@ -88,10 +88,12 @@ function canGiveBlock(n: Node, names?: ReadonlySet<string>): boolean {
   switch (n.t) {
     case 'arr': case 'call': return true;
     case 'ref': return n.v.kind !== 'cell' || !!n.v.spill;
-    case 'name': return !!names?.has(nameParts(n.v).name.toUpperCase());
+    case 'name': { const name = nameParts(n.v).name.toUpperCase(); return !!names?.has(name) || (names instanceof BlockNames && names.arrays.has(name)); }
     case 'neg': case 'pct': return canGiveBlock(n.x, names);
     case 'bin': return canGiveBlock(n.l, names) || canGiveBlock(n.r, names);
     case 'fn':
+      // (those that hand back one of what they are given)
+      if (['IF', 'IFS', 'IFERROR', 'IFNA', 'SWITCH', 'CHOOSE'].includes(n.name)) return n.args.some((a) => canGiveBlock(a, names));
       if (GIVES_BLOCK.has(n.name) || DYNAMIC_FUNCTIONS.has(n.name)) return true;
       return n.args.some((a, k) => (['TRANSPOSE', 'ROW', 'COLUMN'].includes(n.name) || takesOneValue(n.name, k)) && canGiveBlock(a, names));
     default: return false;
@@ -139,7 +141,8 @@ export function needsDynamic(text: string): boolean { return isDynamicWith(text,
 /** needsDynamic, in a workbook with these names that stand for blocks, in capitals (=SUM(ROW(data))). */
 export function isDynamicWith(text: string, names: ReadonlySet<string> | undefined): boolean {
   const toks = tokens(text);
-  if (!toks) return hasSingleInCall(text);
+  // (one that can't be split: also one before a function of its own, =@TRANSPOSE(Table1[Qty]))
+  if (!toks) return hasSingleInCall(text) || /^=?\s*@\s*[A-Z][A-Z.]*\(/i.test(text);
   if (toks.all.some((t) => (t.t === 'fn' && DYNAMIC_FUNCTIONS.has(t.v)) || (t.t === 'ref' && t.v.spill))) return true;
   const t = tree(text);
   // (one this program can't take apart, a union in brackets say, may have its @ on a block)
@@ -162,9 +165,12 @@ function writesBlock(text: Node): boolean {
   return false;
 }
 
+/** Names in capitals: the ones that stand for blocks of cells, and beside them those that give an array worked out. */
+export class BlockNames extends Set<string> { readonly arrays = new Set<string>(); }
+
 /** The names that stand for more than one cell, in capitals: a block, OFFSET with a height or width or from a block, INDIRECT with a : in its text ("A1:A"&B1), or another such name. */
-export function namesOfBlocks(names: readonly { name: string; formula: string }[]): Set<string> {
-  const out = new Set<string>(), users = new Map<string, string[]>(), todo: string[] = [];
+export function namesOfBlocks(names: readonly { name: string; formula: string }[]): BlockNames {
+  const out = new BlockNames(), users = new Map<string, string[]>(), todo: string[] = [];
   for (const { name, formula } of names) {
     const low = name.toUpperCase();
     let n = tree(formula);
@@ -176,6 +182,13 @@ export function namesOfBlocks(names: readonly { name: string; formula: string }[
     else if (n?.t === 'name') { const of = nameParts(n.v).name.toUpperCase(), list = users.get(of); if (list) list.push(low); else users.set(of, [low]); }
   }
   for (let k = 0; k < todo.length; k++) if (!out.has(todo[k])) { out.add(todo[k]); for (const user of users.get(todo[k]) ?? []) if (!out.has(user)) todo.push(user); } // bounded: each name is added once by the name it stands for
+  // (then those that give arrays: {1,2}, A1:A3*2, SEQUENCE(3), or what such a name gives)
+  let left = names.flatMap(({ name, formula }) => { const n = out.has(name.toUpperCase()) ? null : tree(formula); return n ? [{ low: name.toUpperCase(), n }] : []; });
+  for (let more = true, k = 0; more && k < 20; k++) { // bounded: names of names of names, twenty deep
+    const was = left.length;
+    left = left.filter((x) => { const is = canGiveBlock(x.n, out); if (is) out.arrays.add(x.low); return !is; });
+    more = left.length < was;
+  }
   return out;
 }
 

@@ -3,6 +3,7 @@
 // #2887), and TAKE of an array worked out for whole columns (#2883). Made-up numbers; the workbooks are made here.
 import { describe, expect, it } from 'vitest';
 import { FUNCTION_NAMES, takesOneValue } from '../src/sheet/evaluate';
+import { needsDynamic } from '../src/sheet/array-formulas';
 import { Workbook } from '../src/sheet/workbook';
 import { readXlsx, writeXlsx, type XlsxPictures } from '../src/io/xlsx';
 
@@ -24,6 +25,20 @@ describe('@ before a function, saved in an Excel file and opened again', () => {
     const [was, is] = await savedAndNot(all.map(([f]) => f));
     expect(was).toEqual(all.map(([f, v]) => `${f}: ${v}||`));
     expect(is).toEqual(was);
+  });
+  it('stays before a name that gives an array, and where the formula takes an array', async () => {
+    const wb = new Workbook(['S']), s = wb.sheet;
+    wb.setNames([['arr', '={5,6}'], ['ranks', '={1,2}'], ['twice', '=S!$A$1:$A$3*2'], ['seq', '=SEQUENCE(3)'], ['again', '=seq'], ['data', '=S!$A$1:$A$3'], ['one', '=S!$A$2']].map(([name, formula]) => ({ name, formula })));
+    [1, 2, 4].forEach((v, i) => s.typeInput(i, 0, String(v)));
+    const all: [string, string][] = [['SUM(@arr)', '5'], ['@arr', '5'], ['SUM(@ROUND(arr,0))', '5'], ['SUM(@LARGE(A1:A3,ranks))', '4'], ['SUM(@twice)', '2'], ['SUM(@TRANSPOSE(twice))', '2'], ['@again', '1'], ['SUM(@one*2)', '4'], ['SUMPRODUCT(@A1:A3*1)', '2'], ['SUMPRODUCT(@data*1)', '2'], ['LOOKUP(9,@A1:A3*1)', '2']];
+    // (in row 2: @ on cells takes the 2 there)
+    all.forEach(([f], i) => s.typeInput(1, 2 * i + 2, `=${f}`));
+    const shown = (b: Workbook): string[] => { b.recalc(); return all.map(([f], i) => `${f}: ${String(b.sheets[0].value(1, 2 * i + 2))} ${String(b.sheets[0].value(2, 2 * i + 2) ?? '')}`); };
+    expect(shown(wb)).toEqual(all.map(([f, v]) => `${f}: ${v} `));
+    expect(shown((await readXlsx(await writeXlsx(wb, pictures))).book)).toEqual(shown(wb));
+  });
+  it('is written only where an array can be: not before one that picks single cells', () => {
+    expect(['=@ABS(IF(A1>1,A2,A3))', '=@IFERROR(A1,0)', '=@ROUND(A1,1)', '=@TRANSPOSE(Table1[Qty])'].map(needsDynamic)).toEqual([false, false, false, true]);
   });
   it('stays before any function given an array where it takes one value', async () => {
     const all = FUNCTION_NAMES.filter((n) => [0, 1, 2].some((k) => takesOneValue(n, k))).flatMap((n) => [`SUM(@${n}({1,2}))`, `SUM(@${n}(A1:A3,{1,2}))`, `SUM(@${n}({2,3},{1,2},1))`]);

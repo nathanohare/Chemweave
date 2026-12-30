@@ -1,1 +1,1 @@
-Fixed: Spreadsheet: An @ before TRANSPOSE, ROW, COLUMN, LARGE, SMALL or another function that is given an array is kept in the Excel file. It was lost, so the formula could give another answer once the file was opened again.
+Fixed: Spreadsheet: An @ before a function that is given an array, such as LARGE or TRANSPOSE, or before a name that holds an array, is kept in the Excel file. It was lost, so the formula could give another answer once the file was opened again.
