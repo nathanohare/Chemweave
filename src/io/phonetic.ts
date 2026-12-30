@@ -3,7 +3,8 @@
 // the characters under them are text like any other.
 
 import { mathText } from '../document/math';
-import { eqFieldTex } from './eq-field';
+import { isSymbolFont } from '../richtext';
+import { eqFieldTex, eqLook, ownLooks, type EqLook } from './eq-field';
 import { pushAll } from './min-max';
 
 /** Said when phonetic guides are left out of a file opened. */
@@ -182,26 +183,56 @@ export function overlaidText(inst: string): Overlaid | null {
   const inOrder = ['', 'do', 'up'].flatMap((at) => all.filter((x) => x.at === at)), text = inOrder.map((x) => x.text).join('');
   // (a raised and a lowered part and nothing else: a subscript and a superscript)
   const scripts = all.every((x) => x.at) && inOrder[0].at !== inOrder[inOrder.length - 1].at;
-  return { text, note: LAID_OVER_NOTE, ...(scripts ? { parts: inOrder.map((x) => ({ text: x.text, at: x.at as 'do' | 'up' })) } : {}) };
+  return { text, note: scripts ? '' : LAID_OVER_NOTE, ...(scripts ? { parts: inOrder.map((x) => ({ text: x.text, at: x.at as 'do' | 'up' })) } : {}) };
 }
 
-/** What a field with this instruction and no result shows instead: text (overlaidText), or for any other EQ field its equation, or nothing but a note that it was left out where it can't be read; null for other fields. */
-export function equationText(inst: string): Overlaid | null {
+/** Is this an EQ field? */
+export const isEq = (inst: string): boolean => /^\s*EQ\s/i.test(inst);
+/** LaTeX of nothing but raised and lowered text. */
+const ONLY_SCRIPTS = /^\{\}(?:[\^_]\{\\text\{[^\\{}]*\}\}){1,2}$/;
+
+/** What a field with this instruction (`looks`: how its text looks) and no result shows instead: text (overlaidText), or for any other EQ field its equation, or nothing but a note that it was left out where it can't be read; null for other fields. */
+export function equationText(inst: string, looks: readonly EqLook[] = []): Overlaid | null {
   const over = overlaidText(inst);
-  if (over || !/^\s*EQ\s/i.test(inst)) return over;
-  const tex = eqFieldTex(inst);
+  if (over || !isEq(inst)) return over;
+  const tex = eqFieldTex(inst, looks);
+  // (one that only raises and lowers text, EQ \s\do2(2) in H2O: subscripts and superscripts)
+  if (ONLY_SCRIPTS.test(tex)) {
+    const parts = Array.from(tex.matchAll(/([\^_])\{\\text\{([^\\{}]*)\}\}/g), (m) => ({ text: m[2], at: m[1] === '^' ? 'up' as const : 'do' as const })).sort((a, b) => Number(a.at === 'up') - Number(b.at === 'up'));
+    return { text: parts.map((p) => p.text).join(''), note: '', parts };
+  }
   return { text: '', note: tex ? '' : EQUATION_NOTE, ...(tex ? { tex } : {}) };
 }
 
 /** The text an EQ field shows where it can be shown as text only: overlaidText's, or its equation in one line. */
-export function shownOfEq(inst: string): Overlaid | null {
-  const got = equationText(inst);
+export function shownOfEq(inst: string, looks: readonly EqLook[] = []): Overlaid | null {
+  const got = equationText(inst, looks);
   return got?.tex !== undefined ? { text: mathText(got.tex), note: '' } : got?.text ? got : null;
 }
 
-/** What an EQ field in another EQ field's instruction is there: its own switches, or the text of one that lays characters over one another, whose brackets, commas and backslashes are text. */
-export function eqWithin(inst: string, got: Overlaid): string {
-  return got.tex !== undefined ? inst.replace(/^\s*EQ\s+/i, '').trimEnd() : got.text.replace(/[\\(),;]/g, '\\$&');
+/** An instruction read so far, with the looks of its text. */
+export interface EqCode { inst: string; looks: EqLook[] }
+
+/**
+ * A field in an EQ field's instruction, onto that one's: another EQ field is a part of the equation (its own switches), one that lays characters over
+ * one another or gives a sign (`sign`: a SYMBOL field's) is text, whose brackets, commas and backslashes are ordinary characters. Any other field without
+ * a result (no `got`) or that can't be read makes the whole equation one that can't, rather than one with a part missing.
+ */
+export function eqWithin(outer: EqCode, inner: EqCode, got: Overlaid | null, sign?: string): void {
+  const start = outer.inst.length;
+  const was = outer.looks[outer.looks.length - 1];
+  if (sign !== undefined || (got && got.tex === undefined && got.note !== EQUATION_NOTE && !got.parts)) {
+    eqLook(outer.looks, start, was?.pos);
+    outer.inst += (sign ?? got!.text).replace(/[\\(),;]/g, '\\$&');
+  } else if (!got || got.note === EQUATION_NOTE) outer.inst += '\\q()';
+  else {
+    const from = /^\s*EQ\s+/i.exec(inner.inst)?.[0].length ?? 0;
+    eqLook(outer.looks, start, undefined);
+    // (in order: each one's place in the outer instruction)
+    for (const l of ownLooks(inner.looks)) eqLook(outer.looks, start + Math.max(0, l.at - from), l.pos, l.symbol);
+    outer.inst += inner.inst.slice(from).trimEnd();
+  }
+  // (what comes next says its own look)
 }
 
 /** Where a field's instruction goes on after white space and the switches any field can have (\* MERGEFORMAT, \* "Font:MS Mincho"). */
@@ -250,6 +281,18 @@ export function withOverlaidText(doc: Document): void {
     el.appendChild(r);
   }
   if (!elementsNamed(doc, 'instrText').length) return;
+  /** The instruction these elements hold, with the looks of its text. */
+  const codeOf = (els: Element[]): EqCode => {
+    const code: EqCode = { inst: '', looks: [] };
+    for (const el of els) {
+      const look = Array.from(el.parentElement?.children ?? []).find((c) => c.localName === 'rPr');
+      const val = (name: string, at: string): string => { const k = Array.from(look?.children ?? []).find((c) => c.localName === name); return k?.getAttributeNS(k.namespaceURI, at) ?? ''; };
+      const pos = val('vertAlign', 'val');
+      eqLook(code.looks, code.inst.length, pos === 'superscript' ? 'up' : pos === 'subscript' ? 'do' : undefined, isSymbolFont(val('rFonts', 'ascii')));
+      code.inst += el.textContent ?? '';
+    }
+    return code;
+  };
   const open: { code: Element[]; blank: Element[]; inCode: boolean; shown: boolean }[] = [];
   for (const el of elementsNamed(doc, '*')) {
     const top = open[open.length - 1];
@@ -262,7 +305,16 @@ export function withOverlaidText(doc: Document): void {
     else if (type === 'separate') { if (top) top.inCode = false; } else if (type === 'end' && top) {
       open.pop();
       const outer = open[open.length - 1];
-      const got = !top.shown && !outer?.inCode && top.code.length ? shownOfEq(top.code.map((c) => c.textContent ?? '').join('')) : null;
+      const code = !top.shown && top.code.length ? codeOf(top.code) : null;
+      // (in another equation it is a part of that one: its switches, in its place in that one's instruction)
+      if (outer?.inCode && code && outer.code.length && isEq(codeOf(outer.code.slice(0, 1)).inst)) {
+        if (isEq(code.inst)) {
+          top.code[0].textContent = (top.code[0].textContent ?? '').replace(/^\s*EQ\s+/i, '');
+          pushAll(outer.code, top.code);
+        }
+        continue;
+      }
+      const got = !outer?.inCode && code ? shownOfEq(code.inst, code.looks) : null;
       if (got) {
         const t = doc.createElementNS(top.code[0].namespaceURI, 'w:t');
         t.textContent = got.text;

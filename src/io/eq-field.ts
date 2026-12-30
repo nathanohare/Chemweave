@@ -1,6 +1,9 @@
 // Word's EQ fields (Insert > Field > Eq), which older documents and many reaction conditions are written with, as the LaTeX of an
 // equation here: ECMA-376 Part 1, 17.16.5 (EQ), and Microsoft's "Field codes: Eq (Equation) field".
 
+import { mathText } from '../document/math';
+import { fromSymbolFont } from '../richtext';
+
 /** The most levels of switches in one another that are read, and the longest instruction: a real one has a few and a line or two. */
 const MAX_LEVELS = 40, MAX_LENGTH = 20_000;
 
@@ -13,8 +16,39 @@ const BRACKET: Record<string, string> = { '(': '(', ')': ')', '[': '[', ']': ']'
 // eslint-disable-next-line no-control-regex
 const words = (s: string): string => { const t = s.replace(/[\u0000-\u001f\u007f]/g, ''); return !t.trim() ? '' : `\\text{${t.replace(/[\\{}]/g, '\\$&')}}`; };
 
+/** How the text of an instruction looks from a place on, to the next one: raised or lowered, or in the Symbol font, whose letters are Greek ones and signs. */
+export interface EqLook { at: number; pos?: 'up' | 'do'; symbol?: boolean }
+
+/** More of an instruction read, from place `at`: its look, where it is another than what is before it has. */
+export function eqLook(looks: EqLook[], at: number, pos: EqLook['pos'], symbol = false): void {
+  const last = looks[looks.length - 1];
+  if (last?.at === at) looks.pop();
+  const was = looks[looks.length - 1];
+  if (was?.pos !== pos || !!was?.symbol !== symbol) looks.push({ at, ...(pos ? { pos } : {}), ...(symbol ? { symbol } : {}) });
+}
+
 /** A switch with its options: \a \al \co2, \b \bc\{ , \s \up 8. */
 interface Option { name: string; n: number; ch: string }
+
+/** The looks of a field whose text is raised, lowered as a whole, against that: only what stands out from it. */
+export function ownLooks(looks: readonly EqLook[]): readonly EqLook[] {
+  const base = looks[0]?.at === 0 ? looks[0].pos : undefined;
+  return base ? looks.map(({ pos, ...l }) => (pos && pos !== base ? { ...l, pos } : l)) : looks;
+}
+
+/** An EQ field's instruction with the looks of its text in it, for a file that is saved with the instruction in one look: raised and lowered text with \s, a Symbol letter as the character it shows. */
+export function withLooks(inst: string, looks: readonly EqLook[]): string {
+  if (!looks.length) return inst;
+  const own = ownLooks(looks);
+  let out = inst.slice(0, own[0].at);
+  own.forEach((l, k) => {
+    const part = inst.slice(l.at, own[k + 1]?.at);
+    // (a switch's own letters are not text)
+    const text = l.symbol ? part.replace(/\\(?:[a-z]+|[\s\S])|[^\\]/gi, (c) => (c.length > 1 ? c : fromSymbolFont(c))) : part;
+    out += l.pos && text.trim() && !/[\\(),;]/.test(text) ? `\\s\\${l.pos}${l.pos === 'up' ? 5 : 3}(${text})` : text;
+  });
+  return out;
+}
 
 /** What an EQ field is not when it can't be read as one. */
 class NoEquation extends Error {}
@@ -22,7 +56,15 @@ class NoEquation extends Error {}
 class EqReader {
   private i = 0;
 
-  constructor(private readonly src: string) {}
+  constructor(private readonly src: string, private readonly looks: readonly EqLook[]) {}
+
+  /** The look of the place read, the last of `looks` that starts at or before it (the reading only goes on). */
+  private near = -1;
+  private look(): EqLook | undefined {
+    // bounded: each pass goes on past one look
+    while (this.near + 1 < this.looks.length && this.looks[this.near + 1].at <= this.i) this.near++;
+    return this.looks[this.near];
+  }
 
   /** The LaTeX of all of it. */
   all(from: number): string {
@@ -37,21 +79,28 @@ class EqReader {
     if (level > MAX_LEVELS) throw new NoEquation();
     const out: string[] = [];
     let text = '', depth = 0;
-    const flush = (): void => { const t = words(text); if (t) out.push(t); text = ''; };
+    let pos: EqLook['pos'];
+    const flush = (): void => { const t = words(text); if (t) out.push(pos ? `${pos === 'up' ? '^' : '_'}{${t}}` : t); text = ''; };
+    /** A character of the text, `n` characters of the instruction long. */
+    const put = (c: string, n: number): void => {
+      const look = this.look();
+      if (look?.pos !== pos) { flush(); pos = look?.pos; }
+      text += look?.symbol ? fromSymbolFont(c) : c;
+      this.i += n;
+    };
     // bounded: each pass goes on past one character or one switch, or ends
     while (this.i < this.src.length) {
       const c = this.src[this.i];
       if (c === '\\') {
         const next = this.src[this.i + 1] ?? '';
-        if (!/[a-z*]/i.test(next)) { text += next; this.i += 2; continue; }
+        if (!/[a-z*]/i.test(next)) { put(next, 2); continue; }
         flush();
         out.push(this.command(level));
         continue;
       }
       if (depth === 0 && sep && (c === sep || c === ')')) break;
       if (c === '(') depth++; else if (c === ')') depth--;
-      text += c;
-      this.i++;
+      put(c, 1);
     }
     flush();
     return out.join('');
@@ -135,7 +184,7 @@ class EqReader {
         return `\\left${sign(open)}${odd(open)}${all}${odd(close)}\\right${sign(close)}`;
       }
       // (a gap to the next character: one that goes forward is a space)
-      case 'd': return (has('fo')?.n ?? 0) > 0 ? '\\ ' : '';
+      case 'd': return (has('fo')?.n ?? 0) > 0 ? '\\quad ' : '';
       case 'f': if (args.length !== 2) throw new NoEquation(); return `\\frac{${args[0]}}{${args[1]}}`;
       case 'i': {
         if (args.length !== 3) throw new NoEquation();
@@ -161,12 +210,13 @@ class EqReader {
   }
 }
 
-/** An EQ field's instruction (EQ \f(1,2)) as the LaTeX of the equation it shows; '' for any other field, or one that can't be read. */
-export function eqFieldTex(inst: string): string {
+/** An EQ field's instruction (EQ \f(1,2)), with the looks its text has, as the LaTeX of the equation it shows; '' for any other field, or one that can't be read. */
+export function eqFieldTex(inst: string, looks: readonly EqLook[] = []): string {
   const eq = /^\s*EQ\s/i.exec(inst);
   if (!eq || inst.length > MAX_LENGTH) return '';
   try {
-    const tex = new EqReader(inst.trimEnd()).all(eq[0].length).trim();
+    const tex = new EqReader(inst.trimEnd(), ownLooks(looks)).all(eq[0].length).trim();
+    if (!mathText(tex)) return '';
     // (a script with nothing before it in the field is that of the text before the field)
     return tex.replace(/^(?=[\^_])/, '{}');
   } catch (e) {

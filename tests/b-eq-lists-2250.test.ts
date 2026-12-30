@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { eqFieldTex } from '../src/io/eq-field';
+import { eqFieldTex, withLooks } from '../src/io/eq-field';
 import { readDoc } from '../src/io/doc-binary';
 import { readRtf } from '../src/io/rtf';
 import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
@@ -13,6 +13,7 @@ import { readSiDocx } from '../src/si/si-import-read';
 import { mathProblems, mathText } from '../src/document/math';
 import type { DocObject, DocText } from '../src/document/document';
 import { fitDocColumns } from '../src/ui/doc-mode';
+import { fitColumns } from '../src/table';
 import { listMarkers } from '../src/text/paragraphs';
 import * as rt from '../src/richtext';
 import { makeDoc } from './doc-binary-maker';
@@ -75,7 +76,45 @@ describe('An equation made with Word\'s EQ field', () => {
     expect(xml).not.toContain(half);
   });
 
+  // a power of ten, and Delta G over RT: raised text in the instruction, a letter of the Symbol font (D is its Delta), a sign put in with a SYMBOL field (0x44)
+  const POWER = '(1)/(10^-3)', DELTA = '(ΔG)/(RT)';
+  it('keeps its superscripts and its Greek letters', async () => {
+    const raised = 'x {\\field{\\*\\fldinst EQ \\\\f(1,10{\\super -3})}{\\fldrslt }}\\par', fonts = '{\\fonttbl{\\f0 Times New Roman;}{\\f1\\fcharset2 Symbol;}}\\f0 ';
+    expect(equations(rtf(raised).doc)).toEqual([POWER]);
+    expect(equations(rtf(`${fonts}{\\field{\\*\\fldinst EQ \\\\f({\\f1 D}G,RT)}{\\fldrslt }}\\par`).doc)).toEqual([DELTA]);
+    expect(equations(rtf(`${fonts}{\\field{\\*\\fldinst EQ \\\\f({\\field{\\*\\fldinst SYMBOL 68 \\\\f Symbol}{\\fldrslt }}G,RT)}{\\fldrslt }}\\par`).doc)).toEqual([DELTA]);
+    const power = 'EQ \\f(1,10-3)', at = 2 + power.indexOf('-3');
+    // sprmCIss ([MS-DOC] 2.6.1), 0x2A48: 1 is a superscript
+    expect(equations(readDoc(makeDoc([{ text: `\x13 ${power}\x15\r`, runs: [[at, at + 2, [0x48, 0x2a, 1]]] }])).doc)).toEqual([POWER]);
+    expect(equations(readDoc(makeDoc([{ text: '\x13 EQ \\f(\x13 SYMBOL 68 \\f Symbol \x15G,RT)\x15\r' }])).doc)).toEqual([DELTA]);
+    // (a field raised as a whole is not raised in itself)
+    expect(equations(rtf(`{\\super ${field(HALF)}}\\par`).doc)).toEqual([half]);
+    const inst = (t: string, look = '') => `<w:r><w:rPr>${look}</w:rPr><w:instrText xml:space="preserve">${t}</w:instrText></w:r>`, symbol = '<w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/>';
+    const file = wordFile(`<w:p>${code(inst(' EQ \\f(1,10'), inst('-3', '<w:vertAlign w:val="superscript"/>'), inst(') '))}${code(inst('EQ \\f('), inst('D', symbol), inst('G,RT)'))}${code('EQ \\f(', '<w:r><w:sym w:font="Symbol" w:char="F044"/></w:r>', 'G,RT)')}</w:p>`);
+    const { doc } = await readDocx(file), shown = (d: DocText) => Object.values(d.objects).map((o) => o.kind === 'field' && o.text);
+    expect(shown(doc)).toEqual([POWER, DELTA, DELTA]);
+    expect(shown((await readDocx(await writeDocx(doc, deps))).doc)).toEqual([POWER, DELTA, DELTA]);
+    expect(withLooks('EQ \\f(1,10-3)', [{ at: 10, pos: 'up' }, { at: 12 }])).toBe('EQ \\f(1,10\\s\\up5(-3))');
+    expect(readSiDocx('a.docx', file).paras[0].runs.map((r) => r.text).join('')).toContain(POWER);
+  });
+
+  it('is left out where a part of it can not be read', () => {
+    const note = [expect.stringContaining('were left out')];
+    for (const inner of ['EQ \\q(2)', 'PAGE']) {
+      const doc = readDoc(makeDoc([{ text: `x \x13 EQ \\f(1,\x13 ${inner}\x15)\x15\r` }]));
+      expect([equations(doc.doc), doc.warnings], inner).toEqual([[], note]);
+      const text = rtf(`x {\\field{\\*\\fldinst EQ \\\\f(1,${field(inner)})}{\\fldrslt }}\\par`);
+      expect([equations(text.doc), text.warnings], inner).toEqual([[], note]);
+    }
+  });
+
+  it('shows nothing in a contents entry of a .docx file', async () => {
+    const { doc } = await readDocx(wordFile(`<w:p>${run('a')}${code(' TC "b ', code(HALF), '" ')}</w:p>`));
+    expect(Object.values(doc.objects).some((o) => o.kind === 'field' && !!o.text)).toBe(false);
+  });
+
   it('is read by Import SI', () => {
+    expect(readSiDocx('a.docx', wordFile(`<w:p>${code('EQ \\f(1,', code('EQ \\r(2)'), ')')}</w:p>`)).paras[0].runs.map((r) => r.text).join('')).toBe('(1)/(√(2))');
     expect(readSiDocx('a.docx', wordFile(`<w:p>${run('Ratio ')}${code(HALF)}${run(' end')}</w:p>`)).paras.map((p) => p.runs.map((r) => r.text).join(''))).toEqual([`Ratio ${half} end`]);
   });
 });
@@ -84,6 +123,8 @@ describe('An index under a charge made with Word\'s EQ field', () => {
   it('is a subscript and a superscript', () => {
     expect(scripts(rtf(`SO${field(SULFATE)} z\\par`).doc)).toEqual([['SO', ''], ['4', 'sub'], ['2-', 'sup'], [' z', '']]);
     expect(scripts(readDoc(makeDoc([{ text: `SO\x13 ${SULFATE}\x15 z\r` }])).doc)).toEqual([['SO', ''], ['4', 'sub'], ['2-', 'sup'], [' z', '']]);
+    // (one alone, the 2 of water)
+    expect(scripts(rtf(`H${field('EQ \\s\\do2(2)')}O\\par`).doc)).toEqual([['H', ''], ['2', 'sub'], ['O', '']]);
   });
 });
 
@@ -95,6 +136,9 @@ describe('An index entry with a phonetic guide or an equation in it', () => {
     expect(xe(rtf(`a {\\xe {b {\\field{\\*\\fldinst EQ \\\\f(1,2)}{\\fldrslt half}}}}c\\par`).doc)).toEqual(['a c', [{ main: 'b half' }]]);
     expect(xe(rtf(`a {\\field{\\*\\fldinst XE "b ${field(HALF)}"}}c\\par`).doc)).toEqual(['a c', [{ main: `b ${half}` }]]);
     expect(xe((await readDocx(wordFile(`<w:p>${run('a ')}${code(' XE "b ', code(GUIDE), '" ')}${run('c')}</w:p>`))).doc)).toEqual(['a c', [{ main: 'b BASE' }]]);
+    // (a colon in it starts no entry under it)
+    expect(xe(rtf(`a {\\xe {b ${field('EQ \\f(1:2,3)')}}}c\\par`).doc)[1]).toEqual([{ main: 'b (1:2)/(3)' }]);
+    expect(xe((await readDocx(wordFile(`<w:p>${code(' XE "b ', code('EQ \\f(1:2,3)'), '" ')}</w:p>`))).doc)[1]).toEqual([{ main: 'b (1:2)/(3)' }]);
   });
 });
 
@@ -108,6 +152,7 @@ describe('A list level with words and no number', () => {
     expect(await docx('Part')).toEqual(words);
     // (a number of its own there shows nothing in Word)
     expect(await docx('Part%1')).toEqual(words);
+    expect(await docx('\u2014')).toEqual(['\u2014', '\u2014']);
     expect(await docx('')).toEqual([null, null]);
     const list = (text: string) => `{\\*\\listtable{\\list{\\listlevel\\levelnfc255\\levelstartat1{\\leveltext\\'0${text.length}${text};}{\\levelnumbers;}}\\listid1}}{\\*\\listoverridetable{\\listoverride\\listid1\\listoverridecount0\\ls1}}\\pard\\ls1\\ilvl0 one\\par two\\par`;
     expect(listMarkers(rtf(list('Part')).doc.paras)).toEqual(words);
@@ -140,8 +185,16 @@ describe('Fit Columns on a table with a merged cell', () => {
     const table = { cols: [50, 50], rows: [[cell(0, { span: 2 }), cell(1)], [cell(1), cell(2)]], head: 0, lines: 'grid' } as never;
     const cols = fitDocColumns(table, f, 400).cols;
     expect(cols).toEqual([45, 55]);
+    // (a long one takes the room left on the page and no more: the other cells keep theirs)
+    wide[0] = 1000;
+    expect(fitDocColumns(table, f, 70).cols).toEqual([30, 40]);
     // (one with room enough changes nothing)
     wide[0] = 40;
     expect(fitDocColumns(table, f, 400).cols).toEqual([20, 30]);
+    // (a table in a drawing or on a slide)
+    const measure = ((t: string) => t.length * 5) as never, words = (text: string, more = {}) => ({ runs: [{ text }], ...more });
+    const one = fitColumns({ cols: [9, 9], rows: [[words('a merged cell with a good many words', { span: 2 }), words('')], [words('b'), words('c')]], head: 0, lines: 'grid' } as never, measure, 10);
+    const none = fitColumns({ cols: [9, 9], rows: [[words('b'), words('c')]], head: 0, lines: 'grid' } as never, measure, 10);
+    expect(one.cols[0]).toBeGreaterThan(none.cols[0] * 1.5);
   });
 });

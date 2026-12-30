@@ -9,10 +9,11 @@ import * as rt from '../richtext';
 import type { Justify, ParaStyle, TableCell, TableData, TextRun } from '../model';
 import { COL_GAP, type DocObject, type DocText, type SectionBreak } from '../document/document';
 import { cfbStreams, isCfb } from './cfb';
-import { DocBuilder, wordsLevel, LONG_MARK_NOTE, MAX_NOTE_MARK, SIGN_FONT, shortMark, fromCp1252, headingId } from './doc-build';
+import { DocBuilder, symbolSign, wordsLevel, LONG_MARK_NOTE, MAX_NOTE_MARK, SIGN_FONT, shortMark, fromCp1252, headingId } from './doc-build';
 import { maxOf, pushAll } from './min-max';
 import { mathText } from '../document/math';
-import { equationText, eqWithin, type Overlaid } from './phonetic';
+import { eqLook, type EqLook } from './eq-field';
+import { equationText, eqWithin, isEq, type Overlaid } from './phonetic';
 import { hyperlinkParts } from './field-link';
 import { linkFromTarget } from '../links';
 import { tableColumnLimit, wideTableNote, CellRoom, TableFit } from '../table';
@@ -280,7 +281,7 @@ type CodeAt = 'slash' | 'switch' | 'quotes' | 'escaped' | 'text';
  * What a field met in an outer field's instruction shows is part of that instruction, not text.
  */
 class FieldStack {
-  private all: { inCode: boolean; code: string; seen: string; link?: string; /** Where its result starts. */ from?: number; /** How what is read of its instruction stands to a switch: see codeChar. */ sw?: CodeAt; /** The brackets open in what its switches hold: whether each was put in with Insert > Symbol. */ open?: boolean[] }[] = [];
+  private all: { inCode: boolean; code: string; seen: string; /** How its text looks (eqLook). */ looks?: EqLook[]; link?: string; /** Where its result starts. */ from?: number; /** How what is read of its instruction stands to a switch: see codeChar. */ sw?: CodeAt; /** The brackets open in what its switches hold: whether each was put in with Insert > Symbol. */ open?: boolean[] }[] = [];
   /** The fields still in their instruction, and those that are links, in the order of the nesting. */
   private codes: FieldStack['all'] = [];
   private links: { inCode: boolean; code: string; seen: string; link?: string }[] = [];
@@ -329,13 +330,13 @@ class FieldStack {
     return k > at + 1 && chars[k]?.ch === '\x15' && equationText(f.seen) ? (f.from = k - 1) : at;
   }
 
-  /** The end of the innermost field, at character `at`; the instruction (what of it is neither deleted nor hidden) of one with no result, or an empty one. */
-  end(at: number): string | undefined {
+  /** The end of the innermost field, at character `at`; what is read of the instruction (what of it is neither deleted nor hidden) of one with no result, or an empty one. */
+  end(at: number): { seen: string; looks?: EqLook[] } | undefined {
     const f = this.all.pop();
     if (!f) { if (this.goneCode.pop()) this.goneInCode--; return undefined; }
     if (f.inCode) this.codes.pop();
     if (this.links[this.links.length - 1] === f) this.links.pop();
-    return f.inCode || f.from === at - 1 ? f.seen : undefined;
+    return f.inCode || f.from === at - 1 ? f : undefined;
   }
 
   /** Text read now is part of this field's instruction (the innermost field still in its code), or none. */
@@ -711,7 +712,7 @@ class DocReader {
   }
 
   /** A level (LVL: its LVLF, the paragraph and character properties, and its number text) at `at`, with how many bytes it takes; null past the stream. */
-  private level(at: number): { lvl: ListLevel; size: number } | null {
+  private level(at: number, level: number): { lvl: ListLevel; size: number } | null {
     const t = this.tbl;
     if (at + 28 > t.length) return null;
     // LVLF ([MS-DOC] 2.9.151): iStartAt (4 bytes), nfc (1) ... cbGrpprlChpx at 24, cbGrpprlPapx at 25
@@ -728,7 +729,7 @@ class DocReader {
       text += c < 9 ? `%${c + 1}` : c === 0x1e ? '\u2011' : c === 0x1f ? '' : String.fromCharCode(c);
     }
     const from = at + 28 + t[at + 25], font = nfc === NFC_BULLET && from + t[at + 24] <= t.length ? readChp(t, from, from + t[at + 24]).font : undefined;
-    return { lvl: { start, ...wordsLevel(nfc, text), ...(font !== undefined ? { font } : {}) }, size: body + 2 + 2 * cch };
+    return { lvl: { start, ...wordsLevel(nfc, text, level), ...(font !== undefined ? { font } : {}) }, size: body + 2 + 2 * cch };
   }
 
   /**
@@ -748,7 +749,7 @@ class DocReader {
         const n = t[lst.fc + 2 + 28 * i + 26] & 1 ? 1 : 9;
         const levels: ListLevel[] = [];
         for (let k = 0; k < n; k++) {
-          const got = this.level(at);
+          const got = this.level(at, k);
           if (!got) break;
           levels.push(got.lvl);
           at += got.size;
@@ -773,7 +774,7 @@ class DocReader {
           const entry: { start?: number; lvl?: ListLevel } = {};
           if (flags & 0x10) entry.start = start;
           if (flags & 0x20) {
-            const got = this.level(at);
+            const got = this.level(at, flags & 0x0f);
             if (!got) break;
             entry.lvl = got.lvl;
             at += got.size;
@@ -1055,7 +1056,7 @@ class DocReader {
         const c = this.chpAt(lookup(chp, fc) ?? NO_CHP, lookup(pap, fc));
         if (code === 0x15 && fields.length) {
           const got = this.overlaid(fields, c, cp), link = fields.link();
-          runs.push(...this.overlaidRuns(got, { ...this.shownChar(c, ' ').look, ...(link ? { link } : {}) }));
+          pushAll(runs, this.overlaidRuns(got, { ...this.shownChar(c, ' ').look, ...(link ? { link } : {}) }));
           continue;
         }
         // (what a field in an outer field's instruction shows is part of that instruction, not text)
@@ -1122,14 +1123,21 @@ class DocReader {
    * (Word's phonetic guides and enclosed characters: overlaidText), or its equation; else null. In another field's instruction it is part of that.
    */
   private overlaid(fields: FieldStack, c: Chp, at: number): Overlaid | null {
-    const code = fields.end(at), got = code !== undefined ? equationText(code) : null;
-    if (code === undefined || !got || c.deleted || c.hidden) return null;
-    const outer = fields.code();
+    const code = fields.end(at), got = code !== undefined ? equationText(code.seen, code.looks) : null, outer = fields.code();
+    if (code === undefined || c.deleted || c.hidden) return null;
+    if (outer && isEq(outer.seen)) {
+      const sign = symbolSign(code.seen, this.shownChar(c, ' ').look.font ?? '');
+      const text = sign && !sign.sign ? (rt.isSymbolFont(sign.font ?? '') ? rt.fromSymbolFont(sign.ch) : sign.ch) : undefined;
+      const as = { inst: outer.seen, looks: (outer.looks ??= []) };
+      eqWithin(as, { inst: code.seen, looks: code.looks ?? [] }, got, text);
+      outer.seen = as.inst;
+      return null;
+    }
+    if (!got) return null;
     if (outer) {
       const text = got.tex !== undefined ? mathText(got.tex) : got.text;
       outer.code += text;
-      // (in another equation, it is a part of that one)
-      outer.seen += /^\s*EQ\s/i.test(outer.seen) ? eqWithin(code, got) : text;
+      outer.seen += text;
       return null;
     }
     if (got.note) this.warnings.add(got.note);
@@ -1145,7 +1153,9 @@ class DocReader {
   }
 
   /** The next character of a field's instruction, onto what is read of it (codeChar). */
-  private readCode(c: Chp, ch: string, field: { seen: string; sw?: CodeAt; open?: boolean[] }): void {
+  private readCode(c: Chp, ch: string, field: { seen: string; looks?: EqLook[]; sw?: CodeAt; open?: boolean[] }): void {
+    // (raised and lowered text of an equation; a Symbol letter is read as the character it shows)
+    if (c.sup || c.sub || field.looks) eqLook((field.looks ??= []), field.seen.length, c.sup ? 'up' : c.sub ? 'do' : undefined);
     // (a character put in with Insert > Symbol, which the text has as a "(": the sign it shows, but for one of a font such as Wingdings)
     const sign = c.special && ch === '(' && c.symbol ? this.shownChar(c, ch).text : null;
     if (sign === null) {
@@ -1379,11 +1389,11 @@ class DocReader {
         const got = this.overlaid(fields, c, cp), link = fields.link();
         for (const { text, obj, ...look } of this.overlaidRuns(got, this.shownChar(c, ' ').look)) {
           if (obj === undefined) putText(text, look, link, fc);
-          else if (cell.length || row.length || lookup(pap, fc)?.inTable) { flushText(); cell.push({ ...look, obj, text }); } else {
+          else if (cell.length || row.length || lookup(pap, fc)?.inTable) { flushText(); cell.push({ ...look, ...(link ? { link } : {}), obj, text }); } else {
             flushTable();
             const o = this.b.objects[obj];
             delete this.b.objects[obj];
-            this.b.object(o, look);
+            this.b.object(o, { ...look, ...(link ? { link } : {}) });
           }
         }
         continue;
