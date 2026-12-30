@@ -1,5 +1,6 @@
 // Pasting an SD file's text: every record, not only the first (as File ▸ Open reads them all).
 
+import { bracketReach } from '../objects';
 import { usedStereoGroups, type Doc } from '../model';
 import { addMolfile, readMolfile } from './chem-formats';
 import { maxOf, minOf, pushAll } from './min-max';
@@ -56,7 +57,9 @@ export function addMolfileRow(doc: Doc, molblocks: string[], cx: number, cy: num
   for (const mb of molblocks) {
     const brackets: number[] = [];
     const ids = addMolfile(doc, mb, cx, cy, { ...each, shapes: brackets });
+    // (its repeat brackets too, which stand out past its atoms)
     const xs = ids.map((id) => doc.atoms.get(id)!.x);
+    for (const id of brackets) { const s = doc.shapes.get(id)!; const out = bracketReach(s); xs.push(Math.min(s.x1, s.x2) - out, Math.max(s.x1, s.x2) + out); }
     parts.push({ ids, brackets, x1: xs.length ? minOf(xs) : cx, x2: xs.length ? maxOf(xs) : cx });
   }
   const width = parts.reduce((w, p) => w + (p.x2 - p.x1), 0) + gap * Math.max(0, parts.length - 1);

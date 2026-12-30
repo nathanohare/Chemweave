@@ -144,7 +144,8 @@ export function pasteExtras(s: Sheet, x: BlockExtras, block: Pick<CellBlock, 'ro
     return !(kinds.merges && (x.merges.length || any([{ ranges: s.merges }])) || kinds.conditional && (x.conditional.length || any(s.condFormats)) || kinds.validation && (x.validation.length || any(s.validations)));
   }
 
-  if (kinds.merges && block.rows * block.cols > 1) {
+  // (whole columns are read as far as the cells in use, which can be one cell of a merged block)
+  if (kinds.merges && (block.rows * block.cols > 1 || x.merges.length)) {
     let merges: Range[] | null = [];
     for (const m of x.merges) {
       const at = place(m, true);

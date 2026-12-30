@@ -9,7 +9,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { Deck } from '../src/deck/deck';
 import { writePptx } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
-import { DEEP_KEPT } from '../src/io/kept-parts';
+import { DAMAGED_KEPT, DEEP_KEPT } from '../src/io/kept-parts';
 import { readXlsx, writeXlsx, type XlsxPictures } from '../src/io/xlsx';
 import { readDocx } from '../src/io/docx';
 import { Workbook } from '../src/sheet/workbook';
