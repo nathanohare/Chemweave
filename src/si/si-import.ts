@@ -745,6 +745,8 @@ const CALCD_PRINTED = rx(String.raw`${CALCD_FOR}[^\s;,]*`, 'i');
 const plainGroups = (t: string): string => t.replace(/\((?:[ημκ][\d⁰¹²³⁴⁵⁶⁷⁸⁹]{0,2}|tert|sec|[ntisopm])-(?=[A-Z](?:[A-Za-z0-9]|\((?:[A-Za-z0-9]|\((?:[A-Za-z0-9]|\([A-Za-z0-9]{0,20}\)){0,20}\)){0,30}\)){0,30}\))/g, '(');
 /** A counted or charged group whose atoms aren't known, (Unknown)+ or (13CH3)2, or with a mass number, (79Br): not an adduct's, (M+H)+ or (Na)+, an oxidation state or a method. */
 const UNKNOWN_GROUP = /\((?!M(?![a-z])|(?:H|Na|K|Li|NH4|[IVX]{1,5}|ESI|EI|CI|FAB|APCI|APPI|MALDI|DART|TOF)\))(?:\d{1,3}[A-Z][^()]*\)|[A-Za-z[][^()]*\)(?:\d|(?:[A-Z][a-z]?){0,4}(?:\d|(?:\s?\d)?\s?[•·]?\s?[+⁺−⁻-](?![A-Za-z]))))/;
+/** An iodine or fluorine in brackets on a carbon: the "CH(I)" of CH3CH(I)CH2NH3+, [ClCH(I)CH2NH3]+ and (CH3CH(I))2. */
+const HALOGEN_ON_CARBON = /((?:^|[^A-Za-z]|[A-Z)\]\d]|Cl|Br|Me|Et|Ph|Bn)C(?:H[2₂]?)?)\(([FI])\)(?=[A-Z(\])+⁺])/g;
 /** The same with a hyphen in its name, C10H12(t-bu)+, which no group of a formula has once its prefix is off (plainGroups). */
 const HYPHEN_GROUP = rx(String.raw`(${CALCD_FOR})(?:[A-Z][a-z]?\d{0,3}){1,20}\((?!\d?M(?![a-z]))[A-Za-z0-9]{1,20}-[A-Za-z0-9-]{1,20}\)[A-Za-z0-9]{0,40}(?:\s?\d)?\s?[•·]?\s?[+⁺−⁻-](?![A-Za-z0-9])`, 'i');
 
@@ -758,7 +760,8 @@ function ionCharges(textIn: string, adduct: string): string {
   const text = !n ? textIn : textIn.replace(/(\b(?=[A-Za-z]{1,8}\d)[A-Z][A-Za-z0-9]{0,60}[A-Za-z]\d{1,3})([2-9])([+⁺\-−⁻–])(?![A-Za-z0-9+\-−⁺⁻])/g, (all, ion: string, q: string, sign: string, at: number) => (q !== n || !chargeNotCount((/(?:(?:[A-Z][a-z]?\d{0,3}){0,8}\[\d{1,3}[A-Z][a-z]?\]\d{0,3}){1,4}$/.exec(textIn.slice(Math.max(0, at - 40), at))?.[0] ?? '') + ion, q, textIn.slice(at + all.length, at + all.length + 60)) ? all : `${ion}${plainToSuper(q)}${/[+⁺]/.test(sign) ? '+' : '−'}`));
   return plainGroups(text)
     // (an iodine or fluorine on a carbon, CH3CH(I)CH2NH3+: neither a note nor an oxidation state)
-    .replace(/((?:^|[^A-Za-z]|[A-Z)\]\d])C(?:H[2₂]?)?)\(([FI])\)(?=[A-Z(\]])/g, '$1$2')
+    // (twice, as two may stand side by side, CH3CH(I)CH(I)CH3)
+    .replace(HALOGEN_ON_CARBON, '$1$2').replace(HALOGEN_ON_CARBON, '$1$2')
     .replace(HYPHEN_GROUP, '$1')
     // (braces round an ion are its brackets, {Ru(bpy)3}2+ and [{Ru(bpy)3}]2+)
     .replace(/(?:\[\{|\{)(?!\d?M(?![a-z]))([A-Z(][A-Za-z0-9*()-]{1,120})(?:\}\]|\})(?=\s?(?:[•·⁰¹²³⁴⁵⁶⁷⁸⁹]|\d{0,2}[+\-−–⁺⁻](?![A-Za-z0-9({[])|\d[•·]))/g, '[$1]')
@@ -1500,7 +1503,7 @@ function unreadSelectivity(textIn: string, values: Values, inYield: boolean): st
 function drBeside(textIn: string): Values | null {
   const text = selectivityText(oneSpace(textIn)), read = blanked(text, eeSpans(text));
   // (brackets with a comma are kept whole when they only say how it was measured, "(NMR, crude sample)": no other ratio, ee taken out or dr in them)
-  for (const m of read.matchAll(/(?:\((?![^();]{0,120}(?:\d\s?:\s?\d|\s{3}|[\s(,]d\.?\s?r))[^();]{0,120}\)|\([^(),;]{0,60}\)|\d,(?=\d)|[^,;])+/g)) {
+  for (const m of read.matchAll(/(?:\((?![^();]{0,120}(?:\d\s?:\s?\d|\s{3}|[\s(,]d\.?\s?r(?![A-Za-z])))[^();]{0,120}\)|\([^(),;]{0,60}\)|\d,(?=\d)|[^,;])+/g)) {
     if (!/d\.?\s?r/.test(m[0])) continue;
     const { value, left } = readDr(m[0].trim());
     if (value.value && !left) return value;

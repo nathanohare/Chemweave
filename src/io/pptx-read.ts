@@ -25,7 +25,7 @@ import { PPT_STYLE_IDS, slideCellLook, themeStyleColor, unstyledRuns } from '../
 import { linesFromBorders, commonBorderWidth, tableBorders, tableShapeKey, sharedBorders, type Borders } from './cdxml-table';
 import { turnAbout, normDegrees, DEG, type Vec, type Rect } from '../geom';
 import { POINTS, rotation, selectionBox, snapshot, transform, mirrorX, mirrorY } from '../editor/arrange';
-import { BULLETS, autoNumLabel, ListCounter } from '../text/paragraphs';
+import { BULLETS, autoNumLabel, ListCounter, WINGDINGS_SIGNS } from '../text/paragraphs';
 import { partKey, PackageError, PackageReader, NS, REL, kids, kid, rAttr, fromEmu, fromEmuOr, emuOf, bytesHash, sameBytes, runTextOf, isMadeAlt } from './ooxml';
 import { contentsAlt } from '../accessibility';
 import { PartRefused } from './xml';
@@ -958,7 +958,12 @@ class Reader {
       } catch { /* use PowerPoint's master */ }
     }
     const rels = this.r.rels(main);
-    const slidePaths = kids(kid(root, 'sldIdLst'), 'sldId').map((s) => rels.get(rAttr(s, 'id') ?? '')).map((r) => (r?.external ? undefined : r?.target)).filter((p): p is string => !!p && this.r.has(p) && this.mayReadAgain(p));
+    // (each slide read, with its entry in the list: one left out, as a slide listed too many times is, has no place in a section either)
+    const listed = kids(kid(root, 'sldIdLst'), 'sldId').flatMap((s) => {
+      const r = rels.get(rAttr(s, 'id') ?? '');
+      return r?.target && !r.external && this.r.has(r.target) && this.mayReadAgain(r.target) ? [{ path: r.target, id: s.getAttribute('id') ?? '' }] : [];
+    });
+    const slidePaths = listed.map((x) => x.path);
     const missing = kids(kid(root, 'sldIdLst'), 'sldId').map((s) => rels.get(rAttr(s, 'id') ?? '')).filter((r) => !r?.external && (!r?.target || !this.r.has(r.target))).length;
     // (one whose entry leads out of the file is not missing from it)
     const away = kids(kid(root, 'sldIdLst'), 'sldId').filter((s) => rels.get(rAttr(s, 'id') ?? '')?.external).length;
@@ -1012,9 +1017,8 @@ class Reader {
     slides = joined.slides;
     const place = (k: number) => (k < 0 ? k : joined.place[k] ?? k);
     placeSlideLinks(slides, new Map([...this.slideIds].map(([id, k]) => [id, place(k)])), place);
-    // the slides' ids in the file (as PowerPoint's sections name them)
-    const sldIds = kids(kid(root, 'sldIdLst'), 'sldId').filter((x) => { const r = rels.get(rAttr(x, 'id') ?? ''); return !!r?.target && !r.external && this.r.has(r.target); }).map((x) => x.getAttribute('id') ?? '');
-    let sections = readSections(root, sldIds);
+    // (PowerPoint's sections name the slides by their ids in the file)
+    let sections = readSections(root, listed.map((x) => x.id));
     if (sections && joined.edited + joined.joined > 0) {
       // the sections count the canvases' slides as one each
       let at = 0;
@@ -6217,12 +6221,12 @@ function poseNew(doc: Doc, mark: number, box: Rect & { rot: number; flipH: boole
  * A bullet as text: the character, or for a symbol font's (Wingdings, Symbol) the character it
  * shows there; empty for one with no such character.
  */
-const signOf = (signs: Record<string, string>, ch: string): string => (Object.hasOwn(signs, ch) ? signs[ch] : '');
+const signOf = (signs: Readonly<Record<string, string>>, ch: string): string => (Object.hasOwn(signs, ch) ? signs[ch] : '');
 function bulletChar(ch: string, font: string): string {
   if (!ch) return '';
   // (symbol fonts' characters may be written in the private use area, at F000 on)
   const c = ch.codePointAt(0)! >= 0xf000 && ch.codePointAt(0)! <= 0xf0ff ? String.fromCodePoint(ch.codePointAt(0)! - 0xf000) : ch;
-  if (/^wingdings$/i.test(font)) return signOf({ '§': '■', n: '■', l: '●', q: '❑', v: '❖', Ø: '➢', ü: '✓', þ: '☑', è: '➔', w: '◆', u: '◆', o: '□' }, c);
+  if (/^wingdings$/i.test(font)) return signOf(WINGDINGS_SIGNS, c);
   if (/^symbol$/i.test(font)) return signOf({ '·': '•', '-': '–', '®': '→', '¨': '♦', 'Þ': '⇒' }, c);
   if (/^(wingdings 2|wingdings 3|webdings|marlett)$/i.test(font)) return '';
   if (/^courier new$/i.test(font) && c === 'o') return '○';

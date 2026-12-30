@@ -434,12 +434,16 @@ function reduced(px: EmfPixels, across: Cells, down: Cells): EmfPixels {
   const w = across.n, h = down.n, from = px.rgba, rgba = new Uint8Array(w * h * 4), row = new Float64Array(w * 4);
   const xs = sharesOf(across), ys = sharesOf(down);
   // (only the rows being added up are kept, at most the few one of the picture's own counts in; each is written once its last one is in)
+  // (the columns that count at all: a crop leaves the others out)
+  let left = 0, right = xs.length;
+  while (left < right && !xs[left].length) left++; // bounded: each pass counts one column
+  while (right > left && !xs[right - 1].length) right--; // bounded: each pass counts one column
   const last = new Int32Array(h).fill(-1), adding = new Map<number, Float64Array>(), spare: Float64Array[] = [];
   ys.forEach((parts, sy) => { for (const { cell } of parts) last[cell] = sy; });
   for (let sy = 0; sy < ys.length; sy++) {
     if (!ys[sy].length) continue;
     row.fill(0);
-    for (let sx = 0, i = sy * px.w * 4; sx < xs.length; sx++, i += 4) {
+    for (let sx = left, i = (sy * px.w + left) * 4; sx < right; sx++, i += 4) {
       const al = from[i + 3];
       if (al) for (const { cell, part } of xs[sx]) {
         const o = cell * 4, v = al * part;

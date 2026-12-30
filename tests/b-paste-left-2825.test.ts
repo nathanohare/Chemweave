@@ -82,6 +82,12 @@ describe('Pasted cells', () => {
     expect(looks('<table><tr><td style="font: bold 12pt Arial">a</td><td style="font-variant-caps: small-caps; font-variant: normal">b</td><td style="font-variant: normal; font-variant-caps: small-caps">c</td></tr></table>'))
       .toEqual([[{ bold: true }, {}, { smallCaps: true }]]);
   });
+  it('have the color, underline and strikethrough of their row, section or table', () => {
+    expect(looks('<table style="color: #ff0000"><tbody style="text-decoration: underline"><tr style="text-decoration: line-through"><td>a</td><td style="color: #0000ff; text-decoration: none">b</td></tr></tbody></table>'))
+      .toEqual([[{ color: '#ff0000', underline: true, strike: true }, { color: '#0000ff', underline: true, strike: true }]]);
+    // (not the page's own color, which a browser writes on all it copies)
+    expect(looks('<table><tr style="color: rgb(33, 37, 41); -webkit-text-stroke-width: 0px"><td>a</td></tr></table>')).toEqual([[{}]]);
+  });
   it('have the capitals, bold and italic set on their row or table, unless they say otherwise', () => {
     expect(looks('<table><tr style="font-weight: bold"><td style="font: inherit"><span style="font: inherit">a</span></td></tr></table>')).toEqual([[{ bold: true }]]);
     expect(looks('<table style="text-transform: uppercase"><tr style="font-weight: bold"><td>a</td><td style="font-weight: normal; text-transform: none">b</td></tr><tr><td style="font-style: italic">c</td></tr></table>'))

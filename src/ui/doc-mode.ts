@@ -3217,7 +3217,7 @@ export class DocumentMode {
       const before = box.ed.t;
       // (HTML with no text in it, as a shape cut here has: nothing goes in, and the selected text stays)
       const some = r ? r.runs.some((x) => x.text) : !!t;
-      const paras = r ? parasToPaste(own && !plain ? marksBrought(r.paras, own.paras, kind) : r.paras) : undefined;
+      const paras = r ? parasToPaste(own && !plain ? marksBrought(r.paras, (seen ?? own).paras, kind) : r.paras) : undefined;
       if (r && some) box.ed.replaceSelection(rt.normalizeRuns(r.runs.map((x) => ({ ...x, obj: undefined }))), paras && pastedMarks(paras, f.t, box.ed.t, box.ed.start, box.ed.end));
       else if (t) box.ed.pastePlain(t);
       else this.host.flash(NOTHING_TO_PASTE);
@@ -5791,6 +5791,12 @@ export class DocumentMode {
       // (each as it was when the drag began and as far on as the pointer went, not from where its own page's edge stopped it: the group keeps its spacing)
       this.floatOnPage(pageOfBox(lay, own), dragged ?? boxes);
       return;
+    }
+    // (a group let go past the page's edge: moved back onto it as one, where the edge would stop each figure by itself and close the space between them)
+    // (not where no pages show: that would change their places on the printed page, unseen; nor ink, which may hang off the page)
+    if (own && others.length && dragged && !continuous(f.view.kind) && ![id, ...others].some((x) => isInkObject(f.t.objects[x]))) {
+      const back = this.onPageAt(lay, pageOfBox(lay, own), dragged);
+      if ((Math.abs(back.dx) > 0.01 || Math.abs(back.dy) > 0.01) && this.floatOnPage(pageOfBox(lay, own), dragged, true)) return;
     }
     const members = [...others, id].flatMap((x) => {
       const fl = floatOf(f.t.objects[x]);

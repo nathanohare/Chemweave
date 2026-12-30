@@ -374,6 +374,15 @@ export function defaultBullet(level: number): string { return BULLETS[Math.max(0
 
 /** Bullets of symbol fonts (Symbol and Wingdings, at U+F020 to U+F0FF; LibreOffice's OpenSymbol; Courier New's o), as the characters they show. */
 const SYMBOL_BULLETS = new Map([['\uf0b7', '•'], ['\uf0a7', '■'], ['\uf0d8', '➢'], ['\uf0fc', '✓'], ['\uf076', '◆'], ['\uf0a8', '◆'], ['\uf06f', '○'], ['o', '○'], ['\uf0ab', '★'], ['\uf02d', '–'], ['\ue00a', '•'], ['\ue00c', '■']]);
+/**
+ * More bullets of Wingdings alone, by the font's letters, as characters most fonts for signs have: the boxes of a checklist, squares, diamonds, circles and arrows
+ * (Unicode's own mapping of the font, L2/11-344; a check in a box, U+1F5F9 there, as the ☑ older fonts have). The PowerPoint reader has them too.
+ */
+export const WINGDINGS_SIGNS: Readonly<Record<string, string>> = { '§': '■', n: '■', l: '●', q: '❑', r: '❒', v: '❖', Ø: '➢', ü: '✓', þ: '☑', è: '➔', w: '◆', u: '◆', o: '□', '¨': '□' };
+/**
+ * The bullet of a file's Wingdings letter that SYMBOL_BULLETS doesn't have, or has as another font's sign (Symbol's ◆ is Wingdings' □, and its ο Wingdings' □).
+ */
+const OF_WINGDINGS: ReadonlyMap<string, string> = new Map(['n', 'l', 'q', 'r', 'v', 'þ', 'è', 'w', 'u', 'o', '¨'].map((c) => [String.fromCharCode(0xf000 + c.charCodeAt(0)), WINGDINGS_SIGNS[c]]));
 /** Fonts whose letters are signs: a character's code in one is its place in the font (OpenSymbol and StarSymbol are not: they have Unicode's own characters). */
 const SIGN_FONTS = /^["']?(symbol|wingdings|webdings|marlett|zapf ?dingbats|monotype sorts)/i;
 /** Wingdings 2, Wingdings 3 and the like, whose signs are at other places than the ones known here. */
@@ -387,7 +396,7 @@ export function bulletIn(text: string | null | undefined, font?: string): string
   if (!ch) return undefined;
   if (font && OTHER_SIGNS.test(font.trim())) return undefined;
   const sign = font && SIGN_FONTS.test(font.trim()) && ch.charCodeAt(0) < 0x100 ? String.fromCharCode(0xf000 + ch.charCodeAt(0)) : ch;
-  const got = SYMBOL_BULLETS.get(sign) ?? sign;
+  const got = (font && /^["']?wingdings["']?\s*(?:,|$)/i.test(font.trim()) ? OF_WINGDINGS.get(sign) : undefined) ?? SYMBOL_BULLETS.get(sign) ?? sign;
   // (nor a character that shows nothing: a zero-width space, a soft hyphen)
   return got.trim() && !/[\p{Cc}\p{Cf}\ue000-\uf8ff]/u.test(got) ? got : undefined;
 }
@@ -514,7 +523,7 @@ export function numberLabel(n: number, level: number): string {
 }
 
 /** Each paragraph's bullet or number (null for none), and whether a numbered list starts again there (at its top level); a numbered one's number at its level (n). */
-export interface ListInfo { marker: string | null; start: boolean; n?: number }
+export interface ListInfo { marker: string | null; start: boolean; n?: number; /** How many items its level has come to: a number's own, and a bullet's, which the number of an item below it counts (2.1). */ count?: number }
 
 /**
  * A number as one of PowerPoint's numbering types (a:buAutoNum's type: arabicPeriod, alphaUcParenR,
@@ -577,9 +586,9 @@ export class ListCounter {
     counts.length = level + 1;
     kinds.length = level + 1;
     ats.length = level + 1;
-    if (p.list === 'bullet') return { marker: p.bullet || BULLETS[level % BULLETS.length], start: false };
+    if (p.list === 'bullet') return { marker: p.bullet || BULLETS[level % BULLETS.length], start: false, count: counts[level] };
     const own = p.numType ? autoNumLabel(p.numType, counts[level]) : null;
-    return { marker: own ?? schemeLabel(schemeOf(p.scheme), level, counts), start: level === 0 && counts[0] === (at !== undefined && at !== 1 ? at : 1), n: counts[level] };
+    return { marker: own ?? schemeLabel(schemeOf(p.scheme), level, counts), start: level === 0 && counts[0] === (at !== undefined && at !== 1 ? at : 1), n: counts[level], count: counts[level] };
   }
 }
 
