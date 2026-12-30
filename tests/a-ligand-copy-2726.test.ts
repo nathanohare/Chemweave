@@ -504,11 +504,39 @@ describe('the SMILES of an ordinary Copy', () => {
     }
   });
 
+  it('has every unit with a chloride on the metal, both in the brackets, and no brackets where the chain ends at the metal', async () => {
+    // (no source needed: the three units written out by hand)
+    for (const [label, written] of [['PMe2', 'P(C)C'], ['NMe2', 'N(C)C']]) {
+      const { doc, own } = drawn([[-20, 0, 'C'], [0, 0, 'C'], [20, 0, 'C'], [40, 0, 'C'], [15, 15, label]], [[0, 1], [1, 2], [2, 3], [2, 4]], [12, 30], 'dative', [-10, 30, '3']);
+      doc.edit('Chloride', () => { doc.addBond([...doc.atoms.values()].find((a) => a.z === 46)!.id, doc.addAtom(12, 42, 17).id); });
+      const want = RDKit.get_mol(`CCC(${written})CC(${written})CC(${written})C`).get_smiles();
+      expect(await both(doc, picked(own)), label).toEqual([want, want]);
+    }
+    for (const el of ['C', 'O', 'N']) {
+      const { doc, own } = drawn([[20, 0, 'O'], [40, 0, 'C'], [60, 0, 'C']], [[0, 1], [1, 2]], [0, 0], 'solid', [10, 30, '3']);
+      doc.edit('Element', () => { doc.updateAtom(own[0], { z: { C: 6, O: 8, N: 7 }[el] }); });
+      expect(copiedDrawing(doc, picked(own)).shapes.size, el).toBe(0);
+      // (never three of them on the one carbon)
+      for (const text of await both(doc, picked(own))) expect(text, el).not.toMatch(/\)\(/);
+    }
+  });
+
   it('is what Cut takes too: brackets with the metal in them go with the ligand', () => {
     const { doc, own } = drawn([[-20, 0, 'C'], [0, 0, 'C'], [20, 0, 'C'], [40, 0, 'C'], [20, 20, 'PMe2']], [[0, 1], [1, 2], [2, 3], [2, 4]], [22, 38], 'dative', [-10, 30, '3']);
     const ed = editor(doc, picked(own)), brackets = [...doc.shapes.keys()];
     expect([...ed.copyTargets(ed.copySelection()).shapes].sort()).toEqual(brackets);
     expect([...ed.cutTargets().took.shapes].sort()).toEqual(brackets);
+  });
+
+  it('takes no flag for a ligand whose only wedge is its bond to the metal', () => {
+    const { doc, own, metal } = ligand(15, [90, 210, 330, 270], 'wedge'), more: number[] = [];
+    doc.edit('Chloride', () => {
+      const m = doc.atoms.get(metal)!, p = doc.addAtom(m.x + 20, m.y, 15).id;
+      more.push(p, doc.addAtom(m.x + 40, m.y, 6).id);
+      doc.addBond(p, metal, 1, 'wedge'); doc.addBond(p, more[1]);
+      addChiralFlag(doc, doc.atoms.keys(), 'Racemic');
+    });
+    for (const [ids, n] of [[more, 0], [own, 1]] as const) { const ed = editor(doc, picked(ids)); expect(ed.copyTargets(ed.copySelection()).shapes.size).toBe(n); }
   });
 
   it('keeps a Racemic or Relative flag for each of two ligands on one metal', async () => {
@@ -539,7 +567,10 @@ describe('the SMILES of an ordinary Copy', () => {
       // one of them alone has it too, and part of one does not
       for (const [ids, n] of [[own.slice(0, 5), 1], [own.slice(5), 1], [own.slice(0, 3), 0]] as const) {
         ed.sel = picked(ids);
-        expect(ed.copyTargets(ed.copySelection()).shapes.size, String(ids)).toBe(n);
+        const part = copiedDrawing(doc, ed.copyTargets(ed.copySelection())), own = [...part.atoms.values()].map((a) => a.x);
+        expect(part.shapes.size, String(ids)).toBe(n);
+        // (beside the ligand, not where the other one is)
+        for (const f of part.shapes.values()) expect((f.x1 + f.x2) / 2 > 0, String(ids)).toBe(own[0] > 0);
       }
     }
   });

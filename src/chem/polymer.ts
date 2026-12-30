@@ -586,7 +586,7 @@ function handOf(doc: Doc, c: number, to: readonly number[], up: (id: number) => 
   const hand = (i: number, z: number): number => {
     const v = (bend: number) => flat.map(([x, y], k): V3 => (k === i ? [x, y, z] : [x + bend * flat[i][0], y + bend * flat[i][1], 0]));
     const three = (w: V3[]) => sign(det3(w[0], w[1], w[2]), 0.035), v0 = v(0);
-    return flat.length === 4 ? sign(det3(minus(v0[1], v0[0]), minus(v0[2], v0[0]), minus(v0[3], v0[0])), 0.05) : three(v0) || three(v(0.2));
+    return flat.length === 4 ? sign(det3(minus(v0[1], v0[0]), minus(v0[2], v0[0]), minus(v0[3], v0[0])), 0.01) : three(v0) || three(v(0.2));
   };
   const marks = to.map((id, i) => ({ i, z: up(id), bond: doc.bondBetween(c, id)!.id })).filter((m) => m.z).sort((p, q) => p.bond - q.bond).map((m) => ({ ...m, hand: hand(m.i, m.z) }));
   if (!marks.length || marks.every((m) => m.hand === marks[0].hand)) return marks[0]?.hand ?? 0;

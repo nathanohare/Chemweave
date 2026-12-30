@@ -80,8 +80,16 @@ export function flagEachPart(doc: Doc, cut: Doc): void {
     // (in one piece still: as it was)
     if (parts[0]?.size === doc.fragmentOf(first).size) continue;
     // (the one it is beside keeps it where it is; each other has its own beside it)
-    const near = nearestOf(cut, flag, parts.flatMap((part) => [...part]))!, beside = parts.find((part) => part.has(near));
-    for (const part of parts) stickFlag(cut, part === beside ? cut.shapes.get(flag.id)! : cut.addShape({ ...structuredClone(flag), id: undefined, ...flagBox(cut, part, Math.abs(flag.x2 - flag.x1), Math.abs(flag.y2 - flag.y1)) }), part);
+    const near = nearestOf(doc, flag, doc.fragmentOf(first))!, beside = parts.find((part) => part.has(near));
+    parts.forEach((part, i) => {
+      if (part !== beside) {
+        const box = flagBox(cut, part, Math.abs(flag.x2 - flag.x1), Math.abs(flag.y2 - flag.y1));
+        // (the drawing's own flag goes to the first of them where the atom it is beside isn't there)
+        if (beside || i) { stickFlag(cut, cut.addShape({ ...structuredClone(flag), id: undefined, ...box }), part); return; }
+        cut.updateShape(flag.id, box);
+      }
+      stickFlag(cut, cut.shapes.get(flag.id)!, part);
+    });
   }
 }
 

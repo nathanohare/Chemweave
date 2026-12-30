@@ -86,17 +86,26 @@ export function turnedAsDrawn(doc: Doc, out: Doc, ids: Iterable<number>, leftOut
 
 /**
  * The metals not among `ids`, bonded to one of them (an amine's N, an ether's O or a carbon too), that a repeat group of theirs has for an atom, in the brackets
- * or across them: without the metal the group is one of a chain. Not where only bonds to metals cross the brackets, round all of the ligand.
+ * or across them, with what else is on such a metal in the brackets: without them the group is one of a chain. Not where the chain ends at the metal, one of its
+ * two bonds across the brackets going there: with that one gone the group would be read as branches of one atom.
  */
 function metalsAtGroups(doc: Doc, ids: ReadonlySet<number>): number[] {
-  const beside = new Set<number>();
-  for (const id of ids) for (const bid of doc.adj.get(id) ?? []) { const b = doc.bonds.get(bid)!, far = b.a1 === id ? b.a2 : b.a1; if (!ids.has(far) && isMetalAtom(doc.atoms.get(far))) beside.add(far); }
+  const beside = new Set<number>(), far = (b: Bond, id: number) => (b.a1 === id ? b.a2 : b.a1);
+  for (const id of ids) for (const bid of doc.adj.get(id) ?? []) { const m = far(doc.bonds.get(bid)!, id); if (!ids.has(m) && isMetalAtom(doc.atoms.get(m))) beside.add(m); }
   // (the groups looked for only then: every structure of a drawing is asked this)
   if (!beside.size || ![...doc.shapes.values()].some((s) => s.kind === 'bracket' && s.repeat)) return [];
   const out = new Set<number>();
   for (const g of keptRepeatGroups(doc)) {
-    const across = g.crossing.map((c) => { const b = doc.bonds.get(c.bond)!; return b.a1 === c.inner ? b.a2 : b.a1; });
-    if (across.some((id) => ids.has(id))) for (const id of [...g.inner, ...across]) if (beside.has(id)) out.add(id);
+    const across = g.crossing.map((c) => far(doc.bonds.get(c.bond)!, c.inner)), taken = across.filter((id) => ids.has(id)).length;
+    if (!taken || (taken === 1 && across.length > 1)) continue;
+    const inner = new Set(g.inner), next = [...g.inner, ...across].filter((id) => beside.has(id));
+    for (const id of next) out.add(id);
+    // (the Cl of an AuCl in the brackets, but nothing that is bonded to the ligand itself)
+    for (let id = next.pop(); id !== undefined; id = next.pop()) for (const o of doc.neighbors(id).map((n) => n.id)) {
+      if (ids.has(o) || out.has(o) || !inner.has(o) || doc.neighbors(o).some((n) => ids.has(n.id))) continue;
+      out.add(o);
+      next.push(o);
+    }
   }
   return [...out];
 }

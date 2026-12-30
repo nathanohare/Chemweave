@@ -263,13 +263,14 @@ export function holdsRef(d: Doc, ref: string): boolean {
 
 /**
  * The repeat brackets of a ligand taken (copied, cut) without its metal, those it would have alone: the metal was one of the group's atoms, or inside them.
- * Not those round all of it, where only the bond to the metal crossed them.
+ * Not those round all of it, where only the bond to the metal crossed them, nor those of a chain that ends at the metal (one bond across them is then left, as a branch has).
  */
 export function ligandBrackets(doc: Doc, atoms: ReadonlySet<number>): number[] {
   if (!keptRepeatGroups(doc).length) return [];
   const alone = withoutAcceptors(doc, atoms)?.doc;
   if (!alone) return [];
-  const chain = new Set(keptRepeatGroups(alone).filter((g) => g.crossing.length).flatMap((g) => [g.label.id, g.other.id]));
+  const across = new Map(keptRepeatGroups(doc).map((g) => [g.label.id, g.crossing.length]));
+  const chain = new Set(keptRepeatGroups(alone).filter((g) => g.crossing.length > 1 || g.crossing.length === across.get(g.label.id)).flatMap((g) => [g.label.id, g.other.id]));
   return chain.size ? repeatBracketsOf(alone)(atoms).filter((id) => chain.has(id)) : [];
 }
 
@@ -286,7 +287,7 @@ function ligandFlags(doc: Doc, atoms: ReadonlySet<number>): number[] {
       const next = [at];
       for (let id = next.pop(); id !== undefined; id = next.pop()) for (const bid of doc.adj.get(id) ?? []) {
         const b = doc.bonds.get(bid)!, far = b.a1 === id ? b.a2 : b.a1;
-        marked ||= isWedge(b.display);
+        marked ||= isWedge(b.display) && atoms.has(far);
         if (!atoms.has(far)) whole &&= isMetalAtom(doc.atoms.get(far));
         else if (!seen.has(far)) { seen.add(far); next.push(far); }
       }
