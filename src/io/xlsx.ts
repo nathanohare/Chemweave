@@ -518,6 +518,10 @@ function withExcelEdits(was: Chart, excel: Chart): Chart {
     if (excel.kind === 'pie' && given.hole !== excel.hole) {
       if (excel.hole !== undefined) out.hole = excel.hole; else delete out.hole;
     }
+    // (and where its first slice starts)
+    if (excel.kind === 'pie' && given.firstSlice !== excel.firstSlice) {
+      if (excel.firstSlice !== undefined) out.firstSlice = excel.firstSlice; else delete out.firstSlice;
+    }
     // (the data labels: shown or not, what a pie's hold and their number format)
     if (given.kind === excel.kind) {
       out.series = out.series.map((sr, i) => {
@@ -4220,13 +4224,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   if (filters.length) book.build(() => { for (const { s, f } of filters) {
     s.restoreFilter(f);
     // (the rows hidden under its conditions are the filter's, as before saving: they go with a table cut and pasted, and show again with them)
-    // (not where the list has a folded group: its rows would be taken to pass)
-    if (Object.keys(f.conditions).length && !foldedSpans(s, 'row').some((g) => g.from <= f.range.r2 && g.to >= f.range.r1)) markFiltered(s, f.range);
-    // (where a condition that can't be asked marked the rows outside the groups, those in them that fail another are the filter's too)
-    else if ([...s.hiddenRows].some(([r, by]) => by === 'filter' && r > f.range.r1 && r <= f.range.r2)) {
-      const conds = Object.entries(f.conditions);
-      for (const [r, by] of [...s.hiddenRows]) if (by !== 'filter' && r > f.range.r1 && r <= f.range.r2 && conds.some(([c, cond]) => s.passes(r, Number(c), cond) === false)) s.setRowHidden(r, true, 'filter');
-    }
+    if (Object.keys(f.conditions).length) filterMarks(s, f);
   } });
   for (const t of foreignTables) t.id = newTableId();
   // conditional formatting and validation rules from Excel's copy were given ids as read, which
@@ -4911,6 +4909,14 @@ function markFiltered(s: Sheet, R: Range): void {
     while (k < folds.length && folds[k].to < r) k++; // bounded: by the folded groups
     if (r > R.r1 && r <= R.r2 && !(k < folds.length && folds[k].from <= r)) s.setRowHidden(r, true, 'filter');
   }
+}
+
+/** Mark a filter's hidden rows as its own: those outside the folded groups, and in the groups those that fail a condition (the others are the group's, and so are those whose value waits for the chemistry engine). */
+function filterMarks(s: Sheet, f: Filter): void {
+  markFiltered(s, f.range);
+  if (!foldedSpans(s, 'row').some((g) => g.from <= f.range.r2 && g.to >= f.range.r1)) return;
+  const conds = Object.entries(f.conditions), waits = (r: number, c: number) => { const v = s.value(r, c); return isError(v) && v.code === '#BUSY!'; };
+  for (const [r, by] of [...s.hiddenRows]) if (by !== 'filter' && r > f.range.r1 && r <= f.range.r2 && conds.some(([c, cond]) => !waits(r, Number(c)) && s.passes(r, Number(c), cond) === false)) s.setRowHidden(r, true, 'filter');
 }
 
 /** Our filter over the rows Excel's has now, where they aren't those it was given (ModelSheet.filterTo): some were added at its end there, or taken off. */

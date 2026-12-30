@@ -180,7 +180,9 @@ describe('a guide drag the system takes away is cleaned up', () => {
   it('startGuideDrag listens for pointercancel and removes its listeners', () => {
     const b = body('startGuideDrag', 'function startGuideDrag(');
     expect(b).toContain("addEventListener('pointercancel', cancel, true)");
-    expect(b.split("removeEventListener('pointercancel', cancel, true)").length - 1).toBe(2);
+    // (in the one function that ends it, however it ends)
+    expect(b.split("removeEventListener('pointercancel', cancel, true)").length - 1).toBe(1);
+    expect(b.slice(b.indexOf('const end ='))).toContain("removeEventListener('pointercancel', cancel, true)");
     expect(b).toContain('guideDrag = null');
   });
 });
