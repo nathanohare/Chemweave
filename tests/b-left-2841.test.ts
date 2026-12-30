@@ -174,7 +174,7 @@ describe('the report of a 2D spectrum', () => {
     };
     // (δ 7.26 is where CHCl3 is in CDCl3: Fulmer et al., Organometallics 2010, 29, 2176; and 13C at 101 MHz is not with 1H at 600 MHz)
     expect(said('1H', '1H NMR (600 MHz, CDCl3) δ 7.26 (s, 1H).').sort()).toEqual(['frequency', 'impurity']);
-    for (const kind of ['1H-13C HSQC-DEPT', '1H-13C edited HSQC (DEPT)']) expect(said(kind, `${kind} (600 MHz, CDCl3) δ 7.26 (s, 1H).`), kind).toEqual([]);
+    for (const kind of ['1H EXSY', '1H-13C HSQC-DEPT', '1H-13C edited HSQC (DEPT)']) expect(said(kind, `${kind} (600 MHz, CDCl3) δ 7.26 (s, 1H).`), kind).toEqual([]);
     expect(said('1H-13C HSQC', '1H-13C HSQC (600 MHz, CDCl3) δ 7.26 (s, 1H).')).toEqual([]);
   });
 });
