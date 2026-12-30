@@ -605,6 +605,8 @@ export class SiTableEditor {
       } catch (e) {
         ok = false;
         this.failed = true;
+        // (what a save of the project made now lacks: it may have failed before anything was written)
+        this.host.project.refusals++;
         this.host.flash(`The table could not be saved: ${e instanceof Error ? e.message : String(e)}`);
       }
     }).then(() => {}, () => {});

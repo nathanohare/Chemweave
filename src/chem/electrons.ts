@@ -1596,7 +1596,8 @@ function typedAway(doc: Doc, a: Atom): boolean {
   // (its − typed first, ⁻O2C)
   const last = a.label && !a.charge ? signLast(a.label.trim()) : null;
   if (last) a = { ...a, label: last };
-  if (a.charge || a.group || !a.label || a.label.length > 40 || !/[^\d⁰¹²³⁴⁵⁶⁷⁸⁹+\-−⁺⁻][₀-₉\d]*[-−⁻]$/.test(a.label.trim())) return false;
+  // (an element and a number too large to be its count or its charge, O100−, is neither)
+  if (a.charge || a.group || !a.label || a.label.length > 40 || !/[^\d⁰¹²³⁴⁵⁶⁷⁸⁹+\-−⁺⁻][₀-₉\d]*[-−⁻]$/.test(a.label.trim()) || /^[A-Z][a-z]?\d{2,}[-−⁻]$/.test(a.label.trim())) return false;
   const own = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!).filter((b) => !outsideValence(b) || b.display === 'dative');
   if (own.length !== 1 || own[0].beginAttach || own[0].endAttach || !isMetalAtom(doc.atoms.get(own[0].a1 === a.id ? own[0].a2 : own[0].a1)!)) return false;
   const g = atomLabelGraph(a, 1), bare = a.label.trim().replace(/[-−⁻]$/, '');
