@@ -55,6 +55,9 @@ export const EMPTY_LOOKS = 3;
 export const WATCH_EVERY_MS = 1500;
 export const WATCH_FOR_MS = 10 * 3600e3;
 
+/** How many looks for a file that isn't there, or can't be looked at, once its document is gone. */
+const LAST_LOOKS = 3;
+
 /** How long one look may take before it is given up and the next begins (a share that went away and came back may never answer the first). */
 export const LOOK_LIMIT_MS = 30_000;
 
@@ -231,6 +234,14 @@ export function watchObjectFile(o: {
   const watch = { owner: o.owner, bringIn };
   watches.add(watch);
   const stop = () => { clearInterval(timer); watches.delete(watch); };
+  /** The file's stamp once its document is gone, looked for a few times ('': not there; null: it can't be told). */
+  const lastLook = async (): Promise<string | null> => {
+    for (let n = 1; ; n++) { // bounded: LAST_LOOKS
+      const now = await o.stamp().catch(() => null);
+      if (now || n >= LAST_LOOKS) return now;
+      await new Promise((r) => { setTimeout(r, WATCH_EVERY_MS); });
+    }
+  };
   let ended = false;
   const end = () => {
     stop();
@@ -238,7 +249,8 @@ export function watchObjectFile(o: {
     ended = true;
     if (!o.gone) return;
     // (saved in the moment the document closed: that save is nowhere else, so its file is kept, and said)
-    void o.stamp().then((now) => (!told && seen && now && now !== seen && now !== failed ? o.missed?.(true) : undefined), () => {}).then(() => o.gone?.());
+    // (one that can't be looked at may hold such a save too; one not there for a moment may be a save taking its name)
+    void lastLook().then((now) => (!told && (now === null || (seen && now && now !== seen && now !== failed)) ? o.missed?.(true) : undefined)).catch(() => {}).then(() => o.gone?.());
   };
   const timer = setInterval(() => {
     if (!o.alive()) { end(); return; }

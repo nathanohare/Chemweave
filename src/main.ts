@@ -7483,6 +7483,7 @@ const ws: Workspace = new Workspace(doc, {
       let all = true;
       return (await stillSaving([{ name: t.name, done: siTyped(t.si, (typed) => typed).then((got) => { all = got; }) }])).length > 0 || !all;
     },
+    asking: (t) => !!t.si && !!siMode?.isAskingOf(t.si),
     stuck: (t) => !!t.si && isStuck(siFileStates.get(t.si) ?? siWebStates.get(t.si)),
   },
   rememberHandle: (handle) => { if (canKeepHandles()) void keepHandle(handle, recentFiles).then(rememberFile, () => {}); },
@@ -14301,7 +14302,7 @@ async function saveSiShared(tab: Tab, p: SiProjectT, st: SiFileState, live: Live
     if (!isApart) st.counter.saved = changes;
     st.notedDirty = st.counter.dirty;
     if (!isApart) { tab.savedAt = Date.now(); tab.savedHow = how; }
-    if (!all) siNotAll(st, baseName(file), how);
+    if (!all) siNotAll(p, st, baseName(file), how);
     ws.noteChange(tab);
     renderTabs();
     updateTitle();
@@ -14349,7 +14350,7 @@ async function saveSiSharedAs(tab: Tab, p: SiProjectT, st: SiFileState, live: Li
     st.autoPaused = st.untilSaved = false;
     tab.savedAt = Date.now();
     tab.savedHow = 'saved';
-    if (!all) siNotAll(st, baseName(file), 'saved');
+    if (!all) siNotAll(p, st, baseName(file), 'saved');
     ws.noteChange(tab);
     if (all) flash(`Saved ${baseName(file)}`, 3500);
     return true;
@@ -14627,9 +14628,9 @@ async function siTyped(p: SiProjectT, wait: (typed: Promise<void>) => Promise<vo
 }
 const siNotAllNote = (name: string): string => `${name} was saved without your latest change, which could not be written (another program may have changed the same thing, or the drive may be full). Look at what you changed last, and save again.`;
 /** A project was saved without a change (siTyped): its tab stays unsaved, so that closing it asks, and AutoSave stops for it. */
-function siNotAll(st: { counter: { touch(): void }; autoPaused: boolean }, name: string, how: SaveHow): void {
+function siNotAll(p: SiProjectT, st: { counter: { touch(): void }; autoPaused: boolean }, name: string, how: SaveHow): void {
   // (another program's change stands in its way: whose stays is being asked, and the answer is saved as a change of its own)
-  if (questionOpen()) return;
+  if (siMode?.isAskingOf(p)) return;
   st.counter.touch();
   if (how === 'saved') { void showError(siNotAllNote(name)); return; }
   flash(`${siNotAllNote(name)} AutoSave stopped for it until then.`, 12000);
@@ -14745,7 +14746,7 @@ async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string, ov
     st.notedDirty = st.counter.dirty;
     tab.savedAt = Date.now();
     tab.savedHow = how;
-    if (!all) siNotAll(st, baseName(file), how);
+    if (!all) siNotAll(p, st, baseName(file), how);
     ws.noteChange(tab);
     renderTabs();
     updateTitle();
@@ -15403,7 +15404,7 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
       ws.noteChange(tab);
       renderTabs();
       updateTitle();
-      if (!all) siNotAll(st, name, how);
+      if (!all) siNotAll(p, st, name, how);
       else flash(`Saved a copy as ${name}. Open it to edit it (this tab stays read-only).`, 8000);
       // (the copy is a project file like any other: said when this web version could not open it again)
       if (how === 'saved') { const tooBig = await webTooBig(st, data); if (tooBig) flash(tooBig.warning, 15000); }
@@ -15424,7 +15425,7 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
     st.stamp = await inTime(stampOf(ref), ANSWER_MS, '').catch(() => null);
     tab.savedAt = Date.now();
     tab.savedHow = how;
-    if (!all) siNotAll(st, name, how);
+    if (!all) siNotAll(p, st, name, how);
     ws.noteChange(tab);
     renderTabs();
     updateTitle();

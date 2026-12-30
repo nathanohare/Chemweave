@@ -7106,7 +7106,7 @@ export class SiMode {
         // typed in a box of it that can't be saved now either)
         if (this.triedAgain.has(f)) {
           const later = stillToSave(e);
-          if (later instanceof NotSavedYet) { this.triedAgain.set(f, later); k.stale = true; return; }
+          if (later instanceof NotSavedYet) { this.triedAgain.set(f, later); k.stale = true; k.failed++; return; }
         }
         // (typed in a box, and changed by another program too: the person says whose stays, the page showing what is saved)
         if (e instanceof ChangedOutsideError && this.project === p && p.revision === rev && !p.readOnly && (typed || from || isStructureFile(e.path))) {
@@ -7184,11 +7184,13 @@ export class SiMode {
   }
 
   /** Whether the person is being asked whose version stays (asked once at a time). */
-  private isAsking = false;
+  private asked: SiProject | null = null;
+  /** Whether the person is being asked whose version of something in the project stays. */
+  isAskingOf(p: SiProject): boolean { return this.asked === p; }
   /** Something typed here was changed by another program too, and not saved: whose version stays is the person's to say. Cancel: what was typed in a text stays in its box, unsaved (`isText`); a field shows what is saved. */
   private whose(p: SiProject, e: ChangedOutsideError, mine: () => void, theirs: () => void, isText = true): void {
-    if (this.isAsking) { this.host.flash(e.message, 8000); return; }
-    this.isAsking = true;
+    if (this.asked) { this.host.flash(e.message, 8000); return; }
+    this.asked = p;
     p.asking(e);
     const cancel = isText ? 'Cancel saves nothing for now; you are asked again at the next save.' : 'Cancel leaves the other version.';
     void (e.unreadable
@@ -7198,7 +7200,7 @@ export class SiMode {
       : askChoice<'cancel' | 'theirs' | 'mine'>('Changed by Another Program', 'What you changed here was also changed in the project’s folder by another program since it was read. Whose version do you want to keep?', [
         { value: 'cancel', label: 'Cancel' }, { value: 'theirs', label: 'Use the Other Version' }, { value: 'mine', label: 'Keep Mine', primary: true, careful: true },
       ], 'cancel', `File: ${e.path}. Keep Mine replaces the other version (Undo brings it back). Use the Other Version drops ${isText ? 'what you typed' : 'your change'}. ${cancel}`)).then((pick) => {
-      this.isAsking = false;
+      this.asked = null;
       // (Cancel in a field leaves the other version too)
       if (pick === 'theirs' || (pick === 'cancel' && !isText)) p.takeTheirs(e);
       if (this.project !== p || pick === 'cancel') return;
