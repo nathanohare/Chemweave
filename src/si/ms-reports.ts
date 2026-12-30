@@ -76,8 +76,8 @@ export interface ReportData {
   calculated: number[];
   /** Values (rounded as `measured`) from a sheet that may not be of the sample, a calibration say: the found m/z only when no other is close enough. */
   aside?: Set<number>;
-  /** Values (rounded as `measured`) with neither a word nor an intensity that says they were measured, and with how many decimals they are written: the calculated one, when they are equal to it. */
-  unnamed?: Map<number, number>;
+  /** Values (rounded as `measured`) with neither a word nor an intensity that says they were measured: the calculated one, when they are equal to it. */
+  unnamed?: Map<number, Unnamed>;
   /** Values (rounded as `measured`) beside a nearly equal one, with nothing that says which of the two is calculated. */
   unsure?: Set<number>;
   /** What happened, in plain words. */
@@ -109,6 +109,9 @@ function append(to: number[], from: ArrayLike<number>): void {
 function data(kind: string, over: Partial<ReportData> = {}): ReportData {
   return { name: '', kind, mz: [], intensity: [], measured: new Set(), calculated: [], message: '', readable: true, profile: false, scans: 0, ...over };
 }
+
+/** With how many decimals a value is written, and whether its column's name has a word of its own that isn't known ("Library m/z", "Exact m/z"). */
+interface Unnamed { places: number; other?: boolean }
 
 export const isMeasured = (d: ReportData, mz: number): boolean => d.measured.has(r6(mz));
 
@@ -1000,7 +1003,7 @@ const mzIn = (text: string): RegExpExecArray[] => (/\d\d\.\d{3}/.test(text) ? [.
 /** The first plausible m/z of a cell, which is most often nothing but the number. */
 const mzOfCell = (cell: string): number | undefined => (/^\d{2,4}\.\d{3,7}$/.test(cell) ? [Number(cell)] : mzIn(cell).map((m) => Number(m[1]))).find(inRange);
 const CALC_WORDS = String.raw`(?:calc(?:ulated|d)?\.?|theor(?:etical|y|\.)?|theo\.?|expected|predicted(?!\s+(?:formula|composition))|pred\.?|exact\s+mass|computed|required|requires|target|tgt\.?|simulated|sim\.|reference|ref\.?)(?![A-Za-z])(?:\s+accurate\s+(?:mass|m/z)(?![A-Za-z]))?`;
-const FOUND_WORDS = String.raw`(?:found|meas(?:ured|\.)?|observed|obsd\.?|obs\.?|experimental|exptl?\.?|exp\.?|detected|accurate\s+(?:mass|m/z))(?![A-Za-z])(?:\s+(?:exact|accurate)\s+(?:mass|m/z)(?![A-Za-z]))?`;
+const FOUND_WORDS = String.raw`(?:found|meas(?:ured|\.)?|observed|obsd\.?|obs\.?|experimental|exptl?\.?|exp\.?|detected|act(?:ual|\.)|accurate\s+(?:mass|m/z))(?![A-Za-z])(?:\s+(?:exact|accurate)\s+(?:mass|m/z)(?![A-Za-z]))?`;
 /** A pattern made of the words above. */
 const ofWords = (pattern: string, ok: Parameters<typeof guarded>[1]): ReturnType<typeof guarded> => guarded(new RegExp(pattern, 'gi'), ok);
 /**
@@ -1008,7 +1011,7 @@ const ofWords = (pattern: string, ok: Parameters<typeof guarded>[1]): ReturnType
  * "Spectrum computed from scans 10-20"), and say so only right beside "m/z" or "mass".
  */
 function speaksOfMass(m: RegExpExecArray, s: string): boolean {
-  const word = /^(?:pred(?!i)|tgt|computed|expt(?!l)|sim(?:ulated)?|ref(?:erence)?)\.?/i.exec(m[0])?.[0];
+  const word = /^(?:pred(?!i)|tgt|computed|expt(?!l)|sim(?:ulated)?|ref(?:erence)?|act(?:ual)?)\.?/i.exec(m[0])?.[0];
   if (word === undefined) return true;
   const after = s.slice(m.index + word.length, m.index + word.length + 30);
   return /^\s*(?:[([]\s*)?(?:ion\s+)?(?:m\/z|mass|m\.z\.|\[M)/i.test(after)
@@ -1021,7 +1024,7 @@ const NOT_NUMBERED = String.raw`(?!\.?\s*(?:#|(?:nos?|nr|num|number|id|date|run|
 // ("Exp" alone, or a column's space before "m/z", may be the experiment's number as well as the experimental mass: see expColumns)
 // ("Exact m/z" is the calculated one beside another mass, and alone the masses of a peak list: see expColumns)
 const HEADER_MASS = ofWords(
-  `(?<exact>exact\\s+(?:m/z|m\\.z\\.)(?![\\w/]))|(?<exp>expt?\\.?(?![A-Za-z])${NOT_NUMBERED}(?!\\.?[^\\S\\t]?(?:ion\\s+|exact\\s+|accurate\\s+)?(?:m/z|mass)))|(?<calc>${CALC_WORDS}${NOT_NUMBERED}\\s*(?:ion\\s+)?(?:m/z|mass|m\\.z\\.)?)|(?<meas>${FOUND_WORDS}${NOT_NUMBERED}\\s*(?:ion\\s+)?(?:m/z|mass)?)|` +
+  `(?<exact>(?:exact\\s+(?:m/z|m\\.z\\.)|monoisotopic\\s+(?:m/z|m\\.z\\.|mass))(?![\\w/]))|(?<exp>expt?\\.?(?![A-Za-z])${NOT_NUMBERED}(?!\\.?[^\\S\\t]?(?:ion\\s+|exact\\s+|accurate\\s+)?(?:m/z|mass)))|(?<calc>${CALC_WORDS}${NOT_NUMBERED}\\s*(?:ion\\s+)?(?:m/z|mass|m\\.z\\.)?)|(?<meas>${FOUND_WORDS}${NOT_NUMBERED}\\s*(?:ion\\s+)?(?:m/z|mass)?)|` +
   String.raw`(?<plain>(?:m/z|mass|m\.z\.)(?![\w/])(?!\s*(?:error|accuracy|diff|defect|range|spectr|tolerance|window|resolution|shift|delta)))`, (m, s) => (m.index === 0 || !(m.groups!.plain === undefined ? /[A-Za-z]/ : /[\w/]/).test(s[m.index - 1])) && (m.groups!.exp !== undefined || speaksOfMass(m, s))
   // (a "Nominal mass" or an "Average mass" is no m/z that was measured, nor the other of an "Exact m/z")
   && !(m.groups!.plain !== undefined && /\b(?:nominal|integer|average|avg\.?|molar)[ \t]{0,3}$/i.test(s.slice(Math.max(0, m.index - 12), m.index))));
@@ -1120,11 +1123,11 @@ function rawNames(text: string): [number, number, string][] {
 /**
  * A header's mass columns with "Exp" settled: the measured mass beside a calculated one ("Theory, Exp."), and an
  * experiment's number (null) with no other mass column to go with it, or with one that is measured already ("Exp., m/z, Intensity").
- * An "Exp. m/z" ('expm') is the measured one, or the expected one beside another that is measured.
+ * An "Exp. m/z" ('expm') is the measured one, or the expected one beside a "m/z" or another that is measured.
  * And with "Exact m/z" settled: calculated beside a measured, an "Exp." or a plain m/z, plain with none.
  */
 function expColumns(names: (string | null)[]): (string | null)[] {
-  const named = names.map((k) => (k === 'expm' ? (names.includes('meas') ? 'calc' : 'meas') : k));
+  const named = names.map((k) => (k === 'expm' ? (names.includes('meas') || names.includes('plain') ? 'calc' : 'meas') : k));
   const exact = ['meas', 'plain', 'exp'].some((k) => named.includes(k)) ? 'calc' : 'plain', kinds = named.map((k) => (k === 'exact' ? exact : k));
   const mass = kinds.includes('calc') && !kinds.includes('meas') && !kinds.includes('plain');
   return kinds.map((k) => (k === 'exp' ? (mass ? 'meas' : null) : k));
@@ -1185,14 +1188,14 @@ function rowCells(line: string, n: number): string[] | null {
 }
 
 /** For each number of a line of running text: "calc" or "found" after the nearest such word before it, else "". */
-function labeled(line: string, numbers: [number, number][]): string[] {
+function labeled(line: string, numbers: [number, number][], hasFound = false): string[] {
   if (!/[A-Za-z]/.test(line)) return numbers.map(() => '');
   let words = [...line.matchAll(KEYWORD)];
   // ("Calcd for [M+H]+ accurate mass 166.0863", "Found (exact mass)": "accurate" and "exact" say nothing against the word before them, but for a number between)
   words = words.filter((w, k) => !(k && ACCURATE.test(w[0]) && groupOf(words[k - 1]) !== groupOf(w) && !numbers.some(([at]) => at > words[k - 1].index && at < w.index)));
   /** "Exp." beside another word for the measured one is the expected one. */
   const isExpected = (w: RegExpExecArray): boolean => /^exp\.?(?![a-z])/i.test(w[0]) && words.some((x) => groupOf(x) === 'found' && !/^exp/i.test(x[0]));
-  return numbers.map(([pos]) => { const before = words.filter((w) => (w.index ?? 0) + w[0].length <= pos); const last = before[before.length - 1]; return last ? (isExpected(last) ? 'calc' : groupOf(last)) : ''; });
+  return numbers.map(([pos]) => { const before = words.filter((w) => (w.index ?? 0) + w[0].length <= pos); const last = before[before.length - 1]; return !last ? '' : isExpected(last) ? 'calc' : hasFound && /^exp\.?(?![a-z])/i.test(last[0]) ? '' : groupOf(last); });
 }
 
 function textResult(kind: string, measured: number[], calculated: number[], plain: number[], intensity?: Map<number, number>, doubts: Doubts = {}): ReportData {
@@ -1203,11 +1206,16 @@ function textResult(kind: string, measured: number[], calculated: number[], plai
 
 /** What nothing says was measured (ReportData). */
 type Doubts = Pick<ReportData, 'unnamed' | 'unsure'>;
-const doubtsOf = (unnamed: Map<number, number>, unsure: Set<number>): Doubts => ({ ...(unnamed.size ? { unnamed } : {}), ...(unsure.size ? { unsure } : {}) });
+const doubtsOf = (unnamed: Map<number, Unnamed>, unsure: Set<number>): Doubts => ({ ...(unnamed.size ? { unnamed } : {}), ...(unsure.size ? { unsure } : {}) });
 /** A report that shows an ion's isotope pattern as it is simulated: its intensities are no sign of a measured peak. */
 const SIMULATED = /\bisotop\w*\s+(?:pattern|distribution|model|cluster)|\bsimulat/i;
 /** A mass column's name with nothing that says which mass it is. */
 const PLAIN_NAME = /^\s*(?:m\/z|m\.z\.|mass)\s*(?:[([]\s*(?:Da|amu|u|Th|m\/z)\s*[)\]])?\s*$/i;
+/** A name whose other words are those of a measured peak. */
+const PEAK_NAME = /^\s*(?:(?:peak|centroid|precursor|base|observed|ion|sample|calibrated|recalibrated|corrected)\s+)+(?:peak\s+|ion\s+)?(?:m\/z|m\.z\.|mass)\s*(?:[([][^()[\]]{0,10}[)\]])?\s*$/i;
+const isOther = (name: string): boolean => /m\/z|m\.z\.|mass/i.test(name) && !PLAIN_NAME.test(name) && !PEAK_NAME.test(name);
+/** Of two columns of nearly equal masses, the one meant: a calibrated mass before a "m/z", and that before one with more to its name ("Centroid", "Lock Mass"). */
+const nameRank = (name: string): number => (/calibrat|correct/i.test(name) ? 2 : PLAIN_NAME.test(name) ? 1 : 0);
 /** Two different masses so near each other that one may be calculated for the other: further apart than any instrument's error, nearer than two ions of one compound. */
 const nearlyEqual = (a: number, b: number): boolean => a !== b && Math.abs(a - b) <= 1e-4 * a;
 
@@ -1241,6 +1249,8 @@ function onlyNumbers(line: string): boolean {
 
 /** What a header names beside the masses of a list of peaks. */
 const PEAK_WORDS = /intens|abund|counts|height|area|\brel\b|%|\bRA\b|\bI\b/i;
+/** A mass with its intensity in brackets, "166.0871 (100%)". */
+const PEAK_ONE = /\d\.\d{3,7}\s?\(\s?\d{1,3}(?:\.\d+)?\s?%?\s?\)/;
 /** A line of a mass and an intensity (not a small number, which may be an error in ppm). */
 const PEAK_ROW = /^\s*(\d{2,4}\.\d{3,7})[\s,;]+(\d{2,}(?:\.\d+)?|\d+(?:\.\d+)?E\+?\d+)\s*$/i;
 const isPeakRow = (line: string): boolean => { const m = PEAK_ROW.exec(line); return !!m && Number(m[1]) !== Number(m[2]) && !nearlyEqual(Number(m[1]), Number(m[2])); };
@@ -1253,15 +1263,18 @@ export function parseReportText(text: string, kind = 'text report'): ReportData 
   let header = null as { line: string; columns: string[]; kinds: (string | null)[] | null; /** Its words say which column is measured. */ told: boolean } | null;
   let idle = 0;
   let under: { kind: 'calc' | 'meas'; got: boolean } | null = null;
-  const unnamed = new Map<number, number>(), unsure = new Set<number>(), named = new Set<number>(), simulated = SIMULATED.test(text), lines = text.split(/\r\n?|\n/);
+  /** Whether a word other than "Exp." says of a mass that it was found: "Exp." may be the expected one then. */
+  const hasFound = [...text.matchAll(KEYWORD)].some((w) => groupOf(w) === 'found' && !/^(?:exp|accurate)/i.test(w[0]) && /^[^\n]{0,40}\d\.\d{3}/.test(text.slice(w.index, w.index + 60)));
+  const unnamed = new Map<number, Unnamed>(), unsure = new Set<number>(), named = new Set<number>(), simulated = SIMULATED.test(text), lines = text.split(/\r\n?|\n/);
   /** Keep note of a line's values: those that a word calls calculated or measured (`told`), and of the others which may be calculated. `peaks`: their header names intensities, so they are peaks. */
   const heed = (line: string, numbers: [number, number][], told: (k: number) => boolean, heading = ''): void => {
-    const peaks = !simulated && (PEAK_WORDS.test(heading) || isPeakRow(line));
+    const other = heading.split(/\t|\s{2,}/).some(isOther);
+    const peaks = !simulated && !other && (PEAK_ONE.test(line) || PEAK_WORDS.test(heading) || isPeakRow(line));
     // (peaks written one after the other, "166.0871 (100), 166.0990 (12)", or many on a line are no pair of a calculated and a measured one; nor is an "Exact m/z" with no intensity any but the calculated one)
-    const pairs = numbers.length <= 12 && !/\d\s?\(\s?\d/.test(line), exact = !peaks && /\bexact\s+m\/z/i.test(heading || line);
+    const pairs = numbers.length <= 12 && !/\d\s?\(\s?\d/.test(line), exact = !(PEAK_WORDS.test(heading) && !simulated) && /\bexact\s+m\/z/i.test(heading || line);
     numbers.forEach(([at, v], k) => {
       if (told(k)) { named.add(r6(v)); return; }
-      if (!peaks) unnamed.set(r6(v), /^\d*\.(\d+)/.exec(line.slice(at, at + 20))?.[1].length ?? 0);
+      if (!peaks) unnamed.set(r6(v), { places: /^\d*\.(\d+)/.exec(line.slice(at, at + 20))?.[1].length ?? 0, other });
       if (exact || (pairs && numbers.some(([, w], j) => !told(j) && nearlyEqual(v, w)))) unsure.add(r6(v));
     });
   };
@@ -1296,7 +1309,7 @@ export function parseReportText(text: string, kind = 'text report'): ReportData 
     }
     if (!numbers.length) { if (line.trim() && ++idle > 3) { columns = null; kinds = null; } continue; }
     idle = 0;
-    const labels = labeled(line, numbers);
+    const labels = labeled(line, numbers, hasFound);
     // a row with a cell for each of the header's columns: each m/z by its column, the other columns' numbers (intensities, areas…) left out
     // (a row that fits, with its m/z cells empty, gives nothing: never its intensity)
     const cells = kinds && !labels.some(Boolean) ? rowCells(line, kinds.length) : null;
@@ -1512,10 +1525,10 @@ export function tableValues(rows: string[][], comma = false, kind = 'peak list')
   for (let r = 0; r < Math.min(50, rows.length); r++) if (readHeader(r)) break;
   const measured: number[] = [], calculated: number[] = [], plain: number[] = [];
   const intensity = new Map<number, number>();
-  const unnamed = new Map<number, number>(), unsure = new Set<number>(), named = new Set<number>(), simulated = rows.slice(0, 50).some((r) => r.some((c) => SIMULATED.test(c)));
+  const unnamed = new Map<number, Unnamed>(), unsure = new Set<number>(), named = new Set<number>(), simulated = rows.slice(0, 50).some((r) => r.some((c) => SIMULATED.test(c)));
   /** Whether a row's cell `c` has a nearly equal mass beside it, in a column that no word calls calculated or measured. */
-  const besideOne = (row: string[], c: number, v: number): boolean => row.some((cell, k) => {
-    if (k === c || (massCols.some(([m, kind]) => m === k && kind === 'calc')) || namedMeasured.has(k) || (headerAt !== null && EDGE_HEADER.test((headRow[k] ?? '').replace(/_/g, ' '))) || decimals(cell) < 3) return false;
+  const besideOne = (row: string[], c: number, v: number, by = -1): boolean => row.some((cell, k) => {
+    if (k === c || nameRank(headRow[k] ?? '') < by || (massCols.some(([m, kind]) => m === k && kind === 'calc')) || namedMeasured.has(k) || (headerAt !== null && EDGE_HEADER.test((headRow[k] ?? '').replace(/_/g, ' '))) || decimals(cell) < 3) return false;
     const w = cellNumber(cell, comma);
     return w !== null && nearlyEqual(v, w);
   });
@@ -1541,9 +1554,9 @@ export function tableValues(rows: string[][], comma = false, kind = 'peak list')
           if (told) named.add(r6(v));
           else {
             // (a "m/z" beside a column with more to its name, "Calibrated m/z" or "Centroid", is the one meant; and an error in ppm is that of a measured one)
-            const beside = besideOne(row, c, v), isPlain = PLAIN_NAME.test(headRow[c] ?? ''), isPeak = !simulated && ((inten !== null && inten > 0) || (isPlain && headRow.some((h, k) => k !== c && ERROR_HEADER.test(h))));
-            if (!isPeak || beside) unnamed.set(r6(v), decimals(row[c]));
-            if ((beside && !(isPlain && row.every((cell, k) => k === c || !PLAIN_NAME.test(headRow[k] ?? '') || decimals(cell) < 3))) || (!isPeak && /\bexact\b/i.test(headRow[c] ?? ''))) unsure.add(r6(v));
+            const name = headRow[c] ?? '', beside = besideOne(row, c, v), isPlain = PLAIN_NAME.test(name), other = isOther(name), isPeak = !simulated && !other && ((inten !== null && inten > 0) || (isPlain && headRow.some((h, k) => k !== c && ERROR_HEADER.test(h))));
+            if (!isPeak || beside) unnamed.set(r6(v), { places: decimals(row[c]), other });
+            if ((beside && besideOne(row, c, v, nameRank(name))) || (!(inten !== null && inten > 0) && /\bexact\b/i.test(name))) unsure.add(r6(v));
           }
           (told ? measured : plain).push(v); if (inten !== null) intensity.set(v, Math.max(inten, intensity.get(v) ?? inten)); else if (intenCol === null) bare.add(v); }
       }
@@ -1568,10 +1581,10 @@ export function tableValues(rows: string[][], comma = false, kind = 'peak list')
   const ic = mzCol + 1 < width ? mzCol + 1 : null;
   for (const r of same) { const v = r[mzCol][0]; plain.push(v); if (ic !== null) intensity.set(v, Math.max(r[ic][0], intensity.get(v) ?? r[ic][0])); }
   // (a second column with no name and small numbers, or some below 0, may be errors in ppm: a 0 there says nothing of the peak)
-  const errors = ic !== null && !(maxOf(same.map((r) => r[ic][0])) >= 50 && same.every((r) => r[ic][0] >= 0));
+  const errors = ic !== null && !(maxOf(same.map((r) => r[ic][0])) >= 50 && same.every((r) => r[ic][0] >= 0)) && !(maxOf(same.map((r) => r[ic][0])) === 1 && same.every((r) => r[ic][0] > 0));
   for (const r of same) {
     const v = r[mzCol][0];
-    if (ic === null || errors || simulated) unnamed.set(r6(v), r[mzCol][1]);
+    if (ic === null || errors || simulated) unnamed.set(r6(v), { places: r[mzCol][1] });
     if (r.some(([w, places], c) => c !== mzCol && places >= 3 && nearlyEqual(v, w))) unsure.add(r6(v));
   }
   return { ...tableResult(kind, [], [], plain, intensity, errors), ...doubtsOf(unnamed, unsure) };
@@ -1895,7 +1908,11 @@ export function readXlsx(content: Uint8Array): ReportData {
 const ofCharge = (d: ReportData, i: number, charge: number): boolean => !charge || !d.polarity?.[i] || d.polarity[i] === Math.sign(charge);
 
 /** Whether a value is the calculated m/z as a program writes it: to its last decimal, but for one in the fourth (programs' atomic masses differ a little). */
-const isCalculated = (value: number, calc: number, places: number): boolean => Math.abs(value - calc) <= Math.max(1.1e-4, 0.51 * 10 ** -places);
+const isCalculated = (value: number, calc: number, { places, other }: Unnamed): boolean => {
+  const within = Math.max(1.1e-4, 0.51 * 10 ** -places), off = Math.abs(value - calc);
+  // (under a name that is none of a measured one, also as a program gives it that leaves the electron's mass out: CODATA 2018)
+  return off <= within || (!!other && Math.abs(off - 0.00054858) <= within);
+};
 
 /** The report value used as the found m/z of an ion with `charge` (see the top of this file); null when none is close enough. */
 export function chooseMatch(reports: ReportData[], peaks: Peak[], tolerance: number, charge = 0): Match | null {

@@ -72,13 +72,21 @@ describe('HRMS reports: the calculated m/z is never the Found value', () => {
     expect(await filled(`Isotope pattern for C9H12NO2+\nm/z    Abundance\n${c}    100.0\n167.0896    10.2\n`)).toBe('');
     for (const head of ['Simulated m/z', 'Ref. m/z']) expect(await filled(`${head},Rel. Intensity\n${c},100\n167.0896,10.2\n`, 'a.csv'), head).toBe('');
   });
+  it('names that no word list has, "Exp." for the expected one, and a mass without the electron', async () => {
+    for (const [a, b] of [['Exp. m/z', 'Act. m/z'], ['Exp. m/z', 'm/z']]) for (const [text, name] of layouts([a, b, 'Abund'], [c, f, '900'])) expect(await filled(text, name), JSON.stringify(text)).toBe(f);
+    expect(await filled(`Exp. m/z: ${c}\nObs. m/z: ${f}\n`)).toBe(f);
+    expect(await filled(`Exp. m/z: ${f}\n`)).toBe(f);
+    for (const head of ['Monoisotopic m/z', 'Formula m/z', 'Library m/z', 'Exact m/z']) for (const v of [c, '166.0868']) for (const [text, name] of layouts([head, 'Abund'], [v, '900'])) expect(await filled(text, name), JSON.stringify(text)).toBe('');
+    for (const head of ['Exact m/z', 'Peak m/z', 'Precursor m/z']) for (const [text, name] of layouts([head, 'Abund'], [f, '900'])) expect(await filled(text, name), JSON.stringify(text)).toBe(f);
+  });
   it('ordinary peak lists fill in a value equal to the calculated one', async () => {
-    for (const [text, name] of [[`${c}    900\n167.0896    90\n`, 'a.txt'], [`${c},1.2E6\n167.0896,1.2E5\n`, 'a.csv'], [`m/z;I\n${c};900\n`, 'a.csv'], [`Mass    RA\n${c}    100\n`, 'a.txt'], [`m/z    Rel. Int.\n${c}    100\n`, 'a.txt'], [`m/z    %\n${c}    100\n`, 'a.txt'], [`m/z,Formula,ppm\n${c},C9H12NO2,0.2\n`, 'a.csv']]) expect(await filled(text, name), JSON.stringify(text)).toBe(c);
+    for (const [text, name] of [[`${c}    900\n167.0896    90\n`, 'a.txt'], [`${c},1.2E6\n167.0896,1.2E5\n`, 'a.csv'], [`m/z;I\n${c};900\n`, 'a.csv'], [`Mass    RA\n${c}    100\n`, 'a.txt'], [`m/z    Rel. Int.\n${c}    100\n`, 'a.txt'], [`m/z    %\n${c}    100\n`, 'a.txt'], [`m/z,Formula,ppm\n${c},C9H12NO2,0.2\n`, 'a.csv'], [`${c},1.00\n167.0896,0.10\n168.0921,0.01\n`, 'a.csv'], [`m/z ${c} (100%)\n`, 'a.txt']]) expect(await filled(text, name), JSON.stringify(text)).toBe(c);
     // (a value written with a 0 at its end is not one with fewer decimals)
     expect(await filled('[M+H]+ 166.0860\n')).toBe('166.0860');
   });
   it('a second column of nearly equal masses with more to its name does not hide the "m/z"', async () => {
-    for (const other of ['Centroid', 'Lock Mass', 'Calibrated m/z', 'Average m/z', 'm/z_min']) expect(await filled(`m/z,${other},Intensity\n${f},166.0899,900\n`, 'a.csv'), other).toBe(f);
+    for (const other of ['Centroid', 'Lock Mass', 'Average m/z', 'm/z_min']) expect(await filled(`m/z,${other},Intensity\n${f},166.0899,900\n`, 'a.csv'), other).toBe(f);
+    expect(await filled(`m/z,Calibrated m/z,Intensity\n166.0879,${f},900\n`, 'a.csv')).toBe(f);
     expect(await filled(`Precursor m/z,m/z,Intensity\n166.0899,${f},900\n`, 'a.csv')).toBe(f);
     expect(await filled(`Peaks: ${f} (100), 166.0990 (12)\n`)).toBe(f);
     expect(await filled(`Exp    Exact m/z    Intensity\n1    ${f}    900\n`)).toBe(f);
