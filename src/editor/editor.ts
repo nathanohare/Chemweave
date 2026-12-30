@@ -8336,8 +8336,21 @@ export class Editor {
    * Move whole structures by point maps (Orient Like): each is turned, and turned over when
    * `mirror` is set, with its wedges and hashes swapped so its configuration is kept. One undo.
    */
-  reorient(moves: { atoms: Iterable<number>; f: (p: Vec) => Vec; mirror: boolean }[], name = 'Orient Like'): void {
-    const doc = this.doc;
+  reorient(movesIn: { atoms: Iterable<number>; f: (p: Vec) => Vec; mirror: boolean }[], name = 'Orient Like'): void {
+    // (never one whose repeat brackets would then go round other atoms: with an ion in them too, say, they don't turn with it)
+    let moves = movesIn.map((m) => ({ ...m, atoms: [...m.atoms] }));
+    const fits = (some: typeof moves): boolean => this.keepsRepeats((trial) => trial.bulk(() => this.turnEach(trial, some)));
+    if (moves.length && !fits(moves)) { moves = moves.filter((m) => fits([m])); if (!fits(moves)) moves = []; }
+    this.turnHeld = moves.length < movesIn.length;
+    if (!moves.length) return;
+    this.doc.edit(name, () => this.turnEach(this.doc, moves));
+    this.changed();
+  }
+
+  /** The last Orient Like (or Clean Up and Orient Reaction) left a structure as it was drawn, as its repeat brackets would have gone round other atoms. */
+  turnHeld = false;
+
+  private turnEach(doc: Doc, moves: { atoms: Iterable<number>; f: (p: Vec) => Vec; mirror: boolean }[]): void {
     // how each stereo bond is drawn turned over, worked out first (the drawing as it is, once)
     const rule = mirrorRule(doc);
     const plans = moves.map((m) => {
@@ -8350,18 +8363,15 @@ export class Editor {
     // (each as it is before any is turned, with its own repeat brackets round it, those read once for all of them)
     const bracketsOf = repeatBracketsOf(doc);
     const snaps = plans.map(({ atoms, bonds }) => snapshot(doc, { atoms, bonds, captions: new Set(), arrows: new Set(), shapes: new Set() }, this.measure(), bracketsOf));
-    doc.edit(name, () => {
-      for (const [k, { m, atoms, turned }] of plans.entries()) {
-        const snap = snaps[k];
-        transform(doc, snap, m.f, m.mirror);
-        if (m.mirror) {
-          for (const [id, display] of turned) doc.updateBond(id, { display });
-          // (depths turned over too, as Flip, Keeping Configuration turns them)
-          turnDepthsOver(doc, atoms);
-        }
+    for (const [k, { m, atoms, turned }] of plans.entries()) {
+      const snap = snaps[k];
+      transform(doc, snap, m.f, m.mirror);
+      if (m.mirror) {
+        for (const [id, display] of turned) doc.updateBond(id, { display });
+        // (depths turned over too, as Flip, Keeping Configuration turns them)
+        turnDepthsOver(doc, atoms);
       }
-    });
-    this.changed();
+    }
   }
 
   /**
@@ -8370,7 +8380,7 @@ export class Editor {
    * returned (false: nothing to tidy).
    */
   cleanUpAndOrient(moves: { atoms: Iterable<number>; f: (p: Vec) => Vec; mirror: boolean }[]): false | 'matched' | 'fitted' {
-    this.schemeHeld = false;
+    this.schemeHeld = this.turnHeld = false;
     // (no structure moves through Lock Structures: `moves` are of those drawn since, and Clean Up Reaction lays out their steps only)
     let tidied = false as false | 'matched' | 'fitted';
     this.doc.edit('Clean Up and Orient Reaction', () => {
@@ -8817,7 +8827,8 @@ export class Editor {
     const again = !!c && c.version === this.doc.version && c.key === key;
     const fitted = again ? !c!.fitted : false;
     const same = prefsOf(this.doc).sameLength;
-    const left: PlanExtra = { held: false, only };
+    // (under Lock Structures what was there stays, and what shares a step with it: the rest is laid out round them, as Smart Clean does)
+    const left: PlanExtra = { held: false, only, ...(this.structuresLocked ? { fixStructures: this.heldOrAny } : {}) };
     const plan = planCleanUp(this.doc, m, steps, fitted ? { sameLength: !same, fit: true } : undefined, left);
     this.reactionHeld = !!left.held;
     // (never a structure moved inside another one's repeat brackets, or an empty pair: it would be another compound)

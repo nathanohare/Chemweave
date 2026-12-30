@@ -8,6 +8,7 @@ import { readFileSync } from 'fs';
 import ts from 'typescript';
 import { Editor } from '../src/editor/editor';
 import { keptRepeatGroups, labelBrackets, pairsOf, withoutStrays } from '../src/chem/polymer';
+import { repeatReadings } from '../src/chem/bracket-refit';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { parseHtmlTable } from '../src/io/table-clip';
@@ -67,6 +68,11 @@ describe('Pasted text', () => {
     expect(htmlToRich('<p style="font: bold 12px var(--f, Arial)">a</p>', { keepFonts: true })!.runs[0].font).toBeUndefined();
     // (what CSS can't read says nothing)
     expect(run('<b style="font: 700 Arial">a</b>')).toEqual({ bold: true });
+    expect([run('<b style="font: var(--w) 14px Arial">a</b>'), run('<b style="font: -12px Arial">a</b>')]).toEqual([{ bold: true }, { bold: true }]);
+  });
+  it('is as the text around it is where a bold or italic tag says so itself', () => {
+    expect([run('<b style="font-weight: inherit">a</b>'), run('<i style="font-style: unset">a</i>'), run('<em style="font: inherit">a</em>')]).toEqual([{}, {}, {}]);
+    expect([run('<b><b style="font-weight: inherit">a</b></b>'), run('<b style="font-weight: revert">a</b>')]).toEqual([{ bold: true }, { bold: true }]);
   });
 });
 
@@ -129,6 +135,36 @@ describe('Lock Structures', () => {
     expect(tidy(() => ed.smartCleanScheme([]))).toBe('tidied');
     expect([arrows()[0], at(doc).slice(0, was.length)]).toEqual([stood[0], was]);
     expect(arrows()[1]).not.toEqual(stood[1]);
+  });
+  it('leaves a step alone that ends at a structure of one held, which would move onto its arrow', () => {
+    const doc = new Doc(), L = doc.style.bondLength, ed = editor(doc);
+    const pair = (x: number, y: number) => doc.edit('Draw', () => { doc.addBond(doc.addAtom(x, y).id, doc.addAtom(x + 0.8 * L, y - 0.7 * L).id); });
+    const arrow = (x: number) => doc.edit('Draw', () => { doc.addArrow({ tail: { x, y: 100 }, head: { x: x + 3 * L, y: 100 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 }); });
+    // (the last of three structures was there, the first two and both arrows are drawn since)
+    pair(100 + 13 * L, 100);
+    ed.structuresLocked = true;
+    pair(100, 100); arrow(100 + 2 * L); pair(100 + 6.6 * L, 100 + 0.9 * L); arrow(100 + 9 * L);
+    const was = at(doc);
+    tidy(() => ed.cleanUpReaction());
+    expect(at(doc)).toEqual(was);
+    tidy(() => ed.cleanUpAndOrient([]));
+    expect(at(doc)).toEqual(was);
+  });
+  it('turns no structure whose repeat brackets would then hold other atoms', () => {
+    const doc = new Doc(), ed = editor(doc);
+    // (a chain in brackets with a counterion below it, in the same pair)
+    doc.edit('Draw', () => {
+      const ids = [0, 1, 2, 3].map((k) => doc.addAtom(k * 12.5, k % 2 ? 7.2 : 0).id);
+      for (const k of [1, 2, 3]) doc.addBond(ids[k - 1], ids[k]);
+      doc.addAtom(18, 24, 17);
+      for (const s of bracketsAround({ x1: 6, y1: -8, x2: 31, y2: 32 }, 'square', { pad: 0 } as never)) doc.addShape(s);
+      doc.updateShape([...doc.shapes.keys()][1], { repeat: '3' });
+    });
+    const chain = [...doc.atoms.keys()].slice(0, 4), was = at(doc), read = JSON.stringify([...repeatReadings(doc)]);
+    // (a quarter turn about the middle of the chain)
+    ed.reorient([{ atoms: chain, f: (p) => ({ x: 18.75 - (p.y - 3.6), y: 3.6 + (p.x - 18.75) }), mirror: false }]);
+    expect(JSON.stringify([...repeatReadings(doc)])).toBe(read);
+    expect([at(doc), ed.turnHeld]).toEqual([was, true]);
   });
 });
 

@@ -85,7 +85,7 @@ import { hasChangesAnywhere, reviewAuthor, setReviewAuthor, type ReviewView } fr
 import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
 import { BoxOwners } from './ui/box-owners';
 import { paintCanRun, clearCanRun, cantRun, fullCheckButton, menuAsksLazily } from './ui/can-run';
-import { whyNot, WHY, LOCKED_WHY, LOCKED_FIG_WHY, SCHEME_BRACKETS_WHY, NOTHING_TO_COPY, NO_STRUCTURE_TO_COPY, SELECT_STRUCTURE_TO_COPY, pastedReactionNote, NEEDS, type Picked } from './editor/can-run';
+import { whyNot, WHY, LOCKED_WHY, LOCKED_FIG_WHY, SCHEME_BRACKETS_WHY, TURN_BRACKETS_WHY, NOTHING_TO_COPY, NO_STRUCTURE_TO_COPY, SELECT_STRUCTURE_TO_COPY, pastedReactionNote, NEEDS, type Picked } from './editor/can-run';
 import { scaleFactor } from './editor/scale-factor';
 import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, DROP_SLIDE_LEFT, DROP_TAB_LEFT, dropFailureMessage, dropFailureReason, dropOpensByPath, fieldPasteNeedsText, fileDropAction, filesTaken, floatingWindowInUse, holdPageKeys, keyNotForPage, mayBePicture, modalWindowOpen, PASTE_IN_WINDOW, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, stopRefusedPaste, topModalWindow, type DropPlace, watchFloatingWindows, whileNoModalWindow } from './ui/window-drop';
 import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native-drop';
@@ -17353,7 +17353,7 @@ const COMMANDS: Record<string, () => unknown> = {
     if (m === 'failed' || m === 'left') return;
     if (m === null) flash(WHY.orient, 6000);
     else if (!m.length) flash('Nothing to rotate: the structures already match the first one, or share too little with it.');
-    else editor.reorient(m);
+    else { editor.reorient(m); if (editor.turnHeld) flash(TURN_BRACKETS_WHY, 6000); }
   },
   'clean-up-reaction-orient': async () => {
     const m = await orientLikeFirst(true);
@@ -17362,7 +17362,8 @@ const COMMANDS: Record<string, () => unknown> = {
     const turned = moves.length > 0;
     // turned and tidied in one undo step (review F321)
     const tidied = editor.cleanUpAndOrient(moves);
-    if (!tidied && editor.schemeHeld) flash(SCHEME_BRACKETS_WHY, 6000);
+    if (editor.turnHeld) flash(TURN_BRACKETS_WHY, 6000);
+    else if (!tidied && editor.schemeHeld) flash(SCHEME_BRACKETS_WHY, 6000);
     else if (!tidied && !turned && m !== 'failed' && editor.reactionHeld) flash(LOCKED_FIG_WHY, 6000);
     else if (!tidied && !turned && m !== 'failed' && editor.structuresLocked && editor.reactionHoldsStructures()) flash(LOCKED_WHY, 6000);
     else if (!tidied && !turned && m !== 'failed') flash('Nothing to clean up: draw starting materials, an arrow and products, or the scheme is already tidy.', 6000);

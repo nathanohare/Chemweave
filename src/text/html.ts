@@ -373,8 +373,10 @@ function cssWords(v: string): string[] {
 /** What `font: <v>` says of one of its parts ("italic small-caps bold 12pt/1.2 'Times New Roman', serif"); null where it can't be read, or is a system font's name. */
 function fontPart(v: string, prop: string): string | null {
   if (CSS_WIDE.test(v)) return v;
-  const words = cssWords(v.slice(0, 1000)), at = words.findIndex((w) => SIZE_WORD.test(w.split('/')[0]) || (LENGTH.test(w.split('/')[0]) && /[^\d.+]/.test(w.split('/')[0])));
-  if (at < 0) return null;
+  const isSize = (w: string): boolean => { const s = w.split('/')[0]; return SIZE_WORD.test(s) || (LENGTH.test(s) && /[^\d.+]/.test(s)); };
+  const words = cssWords(v.slice(0, 1000)), at = words.findIndex(isSize);
+  // (a size below nothing can't be one; nor is a variable with a size after it: what it stands for isn't known)
+  if (at < 0 || words[at].startsWith('-') || (/^var\(/i.test(words[at]) && words.slice(at + 1).some(isSize))) return null;
   const [size, ...high] = words[at].split('/');
   // (the line height, with spaces about its slash or none: "12pt / 1.2 Arial")
   let from = at + 1;
@@ -782,6 +784,10 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
     // (CSS's words are the same in capitals)
     // (inherit and the like: as the text around it is)
     const said = (...props: string[]): string | null => { const v = styleDecl(el, ...props); return v && AS_AROUND.test(v) ? null : v; };
+    // (inherit and unset take a tag's own bold or italic away again; revert leaves it)
+    const asAround = (prop: string): boolean => /^(?:inherit|unset)$/i.test(styleDecl(el, prop) ?? '');
+    if (asAround('font-weight')) n.bold = c.bold;
+    if (asAround('font-style')) n.italic = c.italic;
     const fw = said('font-weight')?.toLowerCase();
     if (fw) n.bold = fw === 'bold' || fw === 'bolder' || Number(fw) >= 600;
     const fs = said('font-style')?.toLowerCase();
