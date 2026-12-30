@@ -10,4 +10,3 @@ Fixed: Canvas: PhSeO on a structure is a selenoxide joined by its selenium, and 
 Fixed: Canvas: HCCOMe, HCCSPh and HCCNMe2 have their triple bond, O2SPhNMe2 is a sulfonamide, and GLYME is dimethoxyethane, not a compound of yttrium.
 Fixed: Analysis: Electron Count takes an iodate, bromate or chlorate as an X ligand, so Cu(IO3)2 is copper(II).
 Fixed: Analysis: Electron Count takes the potassium, ammonium or magnesium of a salt typed with its metal complex first, MnO4K, PdCl4K2 or CrO4(NH4)2, as the cation it is, so MnO4K is manganese(VII) as KMnO4 is.
-Fixed: Files: a transition metal's hydride, ReH9 with 2− or FeH6 with 4−, keeps its hydrogens when its molfile is opened again.
