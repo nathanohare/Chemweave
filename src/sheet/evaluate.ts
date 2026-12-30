@@ -167,6 +167,8 @@ export const blockOnSheet = (a: Arg, sheet: string): Arg => (isBlock(a) && a.at 
 const known = (g: Given): Cells | undefined => (typeof g === 'function' ? g() : g === 'array' ? undefined : g);
 /** A reference to one cell, or undefined. */
 const oneCell = (g: Given): Cells | undefined => { const r = known(g); return r?.kind === 'cell' && !r.broken && !r.spill ? r : undefined; };
+/** The cell a range of only one, B1:B1, is of. */
+const cellOfRange = (r: Cells | undefined): Cells | undefined => (r?.kind === 'range' && !r.broken && r.a.row === r.b?.row && r.a.col === r.b.col ? { ...r, kind: 'cell', b: undefined } : undefined);
 /** Was the part just worked out (`a`) an array of one value? */
 export const oneOfArray = (a: Arg): boolean => given === 'array' || (isBlock(a) && (!!a.array || !!a.spilled) && !isMulti(a));
 /** A plain value worked out from others, one of an array when any of them was. */
@@ -176,8 +178,8 @@ function valueFrom<T extends Arg>(a: T, ofArray: boolean): T { given = ofArray &
 function picked(a: Arg, ofArray: boolean): Arg {
   if (!ofArray || isMulti(a)) return a;
   // (a cell stays one, written B1 or B1:B1, for ROW and SUMIF)
-  const r = known(given), one = r?.kind === 'range' && !r.broken && r.a.row === r.b?.row && r.a.col === r.b.col;
-  if (one) given = { ...r, kind: 'cell', b: undefined };
+  const one = cellOfRange(known(given));
+  if (one) given = one;
   if (oneCell(given)) return { block: [[scalar(a)]], h: 1, w: 1, spilled: true } as Block;
   return valueFrom(scalar(a), true);
 }
@@ -252,6 +254,8 @@ function unary(a: Arg, f: (x: number) => number): Arg {
  * formula's own row (a column) or column (a row), as Excel did before arrays spilled.
  */
 function intersect(a: Arg, host: EvalHost): Arg {
+  // (one value, no longer an array of one)
+  if (given === 'array') given = undefined;
   if (!isBlock(a)) return a;
   if (a.h === 1 && a.w === 1) { const g = given; given = cellIn(a, 0, 0) ?? g; return at(a, 0, 0); }
   if (a.array || !a.at) return plain(at(a, 0, 0));
@@ -1195,7 +1199,9 @@ function partRef(take: boolean, args: Arg[], r: RefToken): RefToken | undefined 
 function lookedUpRef(args: Arg[], refs: Given[]): RefToken | undefined {
   // (looking for several values gives an array)
   if (args.some((a, i) => (i === 0 || i > 3) && isMulti(a))) return undefined;
-  const place = xlookupPlace(args);
+  let place: ReturnType<typeof xlookupPlace>;
+  // (a pattern with too many * to match picks nothing: the function's own answer says so)
+  try { place = xlookupPlace(args); } catch (e) { if (e instanceof WildcardTooLong) return undefined; throw e; }
   if (isError(place)) return undefined;
   if (place.i < 0) return omitted(args, 3) ? undefined : known(refs[3]);
   const r = known(refs[2]);
@@ -1217,10 +1223,12 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
   const lazy = LAZY[name];
   if (lazy) { const v = lazy(argNodes, host); return HAND_BACK.has(name) ? v : plain(v); }
   if (name === 'DUPLICATE') return plain(duplicate(argNodes, host));
-  if (name === 'HAMMETT') return plain(hammett(argNodes, host));
-  if (ISOTOPE_FUNCTIONS[name]) return plain(isotope(name, argNodes, host));
-  const prop = PROPERTIES[name];
-  if (prop) return plain(chemistry(name, argNodes, host));
+  if (name === 'HAMMETT' || ISOTOPE_FUNCTIONS[name] || PROPERTIES[name]) {
+    // (of an array of one compound, an array of one answer)
+    const single = { of: false }, v = plain(name === 'HAMMETT' ? hammett(argNodes, host, single) : ISOTOPE_FUNCTIONS[name] ? isotope(name, argNodes, host, single) : chemistry(name, argNodes, host, single));
+    if (single.of && !isMulti(v)) given = 'array';
+    return v;
+  }
   const def = FUNCTIONS[name];
   if (!def) {
     // a LAMBDA given a name in the Name Manager
@@ -1309,12 +1317,12 @@ function callEager(name: string, def: FnDef, argNodes: Node[], host: EvalHost, s
 }
 
 /** MW(B2), FORMULA("CCO"), HRMS(B2,"[M+Na]+")…: the first argument is a structure cell or SMILES. */
-function chemistry(name: string, argNodes: Node[], host: EvalHost): Arg {
+function chemistry(name: string, argNodes: Node[], host: EvalHost, single: { of: boolean }): Arg {
   const def = PROPERTIES[name];
   if (argNodes.length < 1 || argNodes.length > 1 + def.extra) {
     return ERR.value(def.extra ? `${name} needs a structure and up to ${def.extra} more argument${def.extra === 1 ? '' : 's'}` : `${name} needs one structure: ${name}(B2)`);
   }
-  return eachCompound(argNodes, host, (from, extra) => {
+  return eachCompound(argNodes, host, single, (from, extra) => {
     const src = moleculeOf(name, from);
     if (typeof src === 'string' || isError(src)) return src;
     const mol = host.molecule(src);
@@ -1330,21 +1338,24 @@ type CompoundSource = { sheet: string | undefined; row: number; col: number } | 
 
 /**
  * A chemistry function worked out for its compound, or, given several (A2:A9, a spilled range A2#, an array), for each
- * of them, one answer per cell; so with several values for its other arguments (HRMS(A2:A9,C2:C9)).
+ * of them, one answer per cell; so with several values for its other arguments (HRMS(A2:A9,C2:C9)). `single` is told of an
+ * array of one value.
  */
-function eachCompound(argNodes: Node[], host: EvalHost, one: (from: CompoundSource, extra: Value[]) => Value): Arg {
+function eachCompound(argNodes: Node[], host: EvalHost, single: { of: boolean }, one: (from: CompoundSource, extra: Value[]) => Value): Arg {
   const first = argNodes[0];
   let from: CompoundSource | Block;
   if (first.t === 'ref' && first.v.kind === 'cell' && !first.v.broken && !first.v.spill) {
     if (first.v.sheet !== undefined && !host.hasSheet(first.v.sheet)) return noSheet(first.v.sheet, host);
     from = { sheet: first.v.sheet, row: first.v.a.row, col: first.v.a.col };
   } else {
-    const v = evalNode(first, host), cells = known(given), cell = isMulti(v) ? undefined : oneCell(given);
+    const v = evalNode(first, host);
+    if (oneOfArray(v)) single.of = true;
+    const cells = known(given), cell = isMulti(v) ? undefined : oneCell(cells) ?? cellOfRange(cells);
     if (isError(v)) return v;
     // (a cell INDEX, IF or a name of MAP's hands on is read as the cell it is: it may hold a drawn structure)
     from = isMulti(v) ? placed(v, cells) : cell ? { sheet: cell.sheet, row: cell.a.row, col: cell.a.col } : { value: scalar(v) };
   }
-  const extra = argNodes.slice(1).map((a) => { const v = evalNode(a, host); return isMulti(v) ? v : scalar(v); });
+  const extra = argNodes.slice(1).map((a) => { const v = evalNode(a, host); if (oneOfArray(v)) single.of = true; return isMulti(v) ? v : scalar(v); });
   if (!('block' in from) && !extra.some(isMulti)) return one(from, extra as Value[]);
   // (cells are given by their places, as a drawn structure is read from its cell)
   const block = 'block' in from ? from : null, at = block && !block.array ? block.at : undefined;
@@ -1374,10 +1385,10 @@ function moleculeOf(name: string, from: CompoundSource): { sheet: string | undef
  * HAMMETT(B2,"sigma","wavy",["ortho=sp"]): a Hammett constant of the groups on a structure's
  * benzene ring, counted from its reference position (see src/sheet/hammett-fn.ts).
  */
-function hammett(argNodes: Node[], host: EvalHost): Arg {
+function hammett(argNodes: Node[], host: EvalHost, single: { of: boolean }): Arg {
   const usage = 'HAMMETT needs a structure, what to give ("sigma", "sm", "sp", "sp+", "sp-", "F", "R" or "group") and the reference position, an attachment point ("wavy", "star", "bead" or a diamond\'s number): HAMMETT(B2,"sigma","wavy")';
   if (argNodes.length < 3 || argNodes.length > 4) return ERR.value(usage);
-  return eachCompound(argNodes, host, (from, [w, r, o]) => {
+  return eachCompound(argNodes, host, single, (from, [w, r, o]) => {
     const src = moleculeOf('HAMMETT', from);
     if (typeof src === 'string' || isError(src)) return src;
     for (const x of [w, r, o]) if (isError(x)) return x;
@@ -1398,9 +1409,9 @@ function hammett(argNodes: Node[], host: EvalHost): Arg {
  * ISOMZ(B2,"[M+H]+",2) and ISOABUND(B2,"[M+H]+",2): a peak of the isotope pattern of an ion. B2
  * can hold a structure, SMILES or a formula (C10H12N2O); text can be given in place of B2.
  */
-function isotope(name: string, argNodes: Node[], host: EvalHost): Arg {
+function isotope(name: string, argNodes: Node[], host: EvalHost, single: { of: boolean }): Arg {
   if (argNodes.length < 1 || argNodes.length > 3) return ERR.value(`${name} needs a structure, then the ion and the peak: ${name}(B2,"[M+H]+",2)`);
-  return eachCompound(argNodes, host, (from, extra) => isotopeOf(name, from, extra, host));
+  return eachCompound(argNodes, host, single, (from, extra) => isotopeOf(name, from, extra, host));
 }
 
 /** A peak of one compound's ion. */

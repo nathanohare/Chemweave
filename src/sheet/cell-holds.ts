@@ -1,6 +1,7 @@
 // Does a cell hold something of its own that a block of results, a template or a Total Row would write over?
 
 import type { Cell, Sheet } from './workbook';
+import { hashOf } from '../text/hash';
 import { type Range, colOf, inRange, rangesOverlap, rowOf } from './refs';
 
 /** Text or a formula, a drawn structure, a link, a Compound card, a picture placed in the cell or an array formula (formatting and notes alone are not content). */
@@ -10,12 +11,12 @@ export const cellHoldsContent = (c: Cell | undefined): boolean =>
 /** What of its own a cell holds, as text, to tell whether it was changed meanwhile ('' for nothing: formatting alone is none). */
 export const contentOf = (c: Cell | undefined): string => (c && cellHoldsContent(c) ? JSON.stringify([c.input, c.runs, c.structure?.id, c.link, c.compound, c.array, c.rich]) : '');
 
-/** What the cells of `area` hold of their own (contentOf), but for those in `but`: agreed to be written over for these, not for what comes in while the question is open. */
+/** What the cells of `area` hold of their own, to tell whether any of it was changed meanwhile (a long text by its hash: all of a large sheet's would be more than a string can hold), but for those in `but`: agreed to be written over for these, not for what comes in while the question is open. */
 export function contentsIn(s: Sheet, area: Range, but?: Range | null): string {
   const out: string[] = [];
   for (const k of s.keysIn(area).sort((a, b) => a - b)) {
     const text = but && inRange(but, rowOf(k), colOf(k)) ? '' : contentOf(s.cells.get(k));
-    if (text) out.push(`${k} ${text}`);
+    if (text) out.push(`${k} ${text.length > 100 ? hashOf(text) : text}`);
   }
   return out.join(' ');
 }

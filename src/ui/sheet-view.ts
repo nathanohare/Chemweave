@@ -10,7 +10,7 @@
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { Workbook, Sheet, Structure, CellStyle, Side, growToMerges, shownBorders, countOn } from '../sheet/workbook';
 import { fillOnSpill, spillText } from '../sheet/spill-guard';
-import { Range, MAX_ROWS, MAX_COLS, colName, rangeName, parseRange, normRange, inRange, rangeMinus, keyOf, rowOf, colOf, cellName, sheetNameProblem } from '../sheet/refs';
+import { Range, MAX_ROWS, MAX_COLS, colName, rangeName, parseRange, normRange, inRange, rangeMinus, rangeSize, rangesOverlap, within, keyOf, rowOf, colOf, cellName, sheetNameProblem } from '../sheet/refs';
 import { dateKind, formatValue, TOO_LARGE, numberFitting, numberWrapping, turnedNumber, turnedPlace, wrapWords, type TurnedCell } from '../sheet/numfmt';
 import { readTyped, isError, CellError, percentEntry, isPercent, type Value } from '../sheet/values';
 import { cutPieces, chemPieces, oneBreaks, showsChem, turnedLine } from '../sheet/cell-text';
@@ -803,6 +803,15 @@ export class SheetView {
       const last = runs[runs.length - 1];
       if (last && last[1] === row - 1) last[1] = row; else runs.push([row, row]);
     }
+    // (in order, so those beside a spilled array are found without going through all of them)
+    for (const runs of own.values()) runs.sort((a, b) => a[0] - b[0]);
+    const runsIn = (c: number, r1: number, r2: number): [number, number][] => {
+      const runs = own.get(c) ?? [], out: [number, number][] = [];
+      let lo = 0, hi = runs.length;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (runs[mid][1] < r1) lo = mid + 1; else hi = mid; }
+      for (; lo < runs.length && runs[lo][0] <= r2; lo++) out.push([Math.max(runs[lo][0], r1), Math.min(runs[lo][1], r2)]);
+      return out;
+    };
     if (!everywhere && !own.size && !tallRows.length && !tallBlocks && ![...s.colStyles.values()].some(isTall) && ![...s.colDefs.values()].some((d) => isTall(d.style))) { this.spillFits.delete(s); return; }
     const was = this.spillFits.get(s), kept = new Map<string, ColumnFit>();
     for (const [anchor, sp] of s.spills) {
@@ -816,7 +825,7 @@ export class SheetView {
         const all = everywhere || isTall(s.colStyles.get(c)) || isTall(s.colDefs.get(c)?.style);
         const spans: [number, number][] = all ? [[sp.r1, sp.r2]] : [
           ...rows.map((r): [number, number] => [r, r]),
-          ...(own.get(c) ?? []).filter(([a, b]) => b >= sp.r1 && a <= sp.r2).map(([a, b]): [number, number] => [Math.max(a, sp.r1), Math.min(b, sp.r2)]),
+          ...runsIn(c, sp.r1, sp.r2),
           ...blocks.filter((b) => c >= b.c1 && c <= b.c2).map((b): [number, number] => [Math.max(b.r1, sp.r1), Math.min(b.r2, sp.r2)]),
         ].sort((a, b) => a[0] - b[0]);
         if (!spans.length) continue;
@@ -3838,7 +3847,7 @@ export class SheetView {
   private moveWithin(dr: number, dc: number, byEnter = false): void {
     const sel = this.sel;
     const R = sel.range;
-    if (sel.more?.length) { this.moveAcrossAreas(dr || dc); return; }
+    if (sel.more?.length) { this.moveAcrossAreas(dr || dc, !!dr); return; }
     if (R.r1 === R.r2 && R.c1 === R.c2 || this.sheet!.mergeAt(sel.active.r, sel.active.c) && sameRange(this.sheet!.mergeAt(sel.active.r, sel.active.c)!, R)) {
       // as in Excel, Enter after typing across a row with Tab goes to the next row's first cell
       const a = sel.active, t = this.tabStart;
@@ -3880,33 +3889,40 @@ export class SheetView {
     this.host.changed();
   }
 
-  /** Enter and Tab with several blocks selected: on through each block, then into the next (as in Excel). */
-  private moveAcrossAreas(dir: number): void {
+  /** Enter and Tab with several blocks selected: on through each block, then into the next (as in Excel); `down`: a column at a time (Enter that goes down or up), otherwise a row at a time. */
+  private moveAcrossAreas(dir: number, down: boolean): void {
     const sel = this.sel;
     const R = sel.range, { r, c } = sel.active;
-    const width = R.c2 - R.c1 + 1, size = width * (R.r2 - R.r1 + 1);
-    let i = (r - R.r1) * width + (c - R.c1) + dir;
+    // the cells of a block numbered in the order they are gone through, and how many are in each of its lines
+    const lineOf = (box: Range) => (down ? box.r2 - box.r1 : box.c2 - box.c1) + 1;
+    const cellAt = (box: Range, k: number): [number, number] => {
+      const n = lineOf(box), line = Math.floor(k / n), along = k % n;
+      return down ? [box.r1 + along, box.c1 + line] : [box.r1 + line, box.c1 + along];
+    };
+    const size = rangeSize(R);
+    let i = (down ? (c - R.c1) * lineOf(R) + (r - R.r1) : (r - R.r1) * lineOf(R) + (c - R.c1)) + dir;
     // (past the hidden rows and columns and merge interiors)
     const s = this.sheet!;
-    const skipAt = (box: Range, w: number, k: number): boolean => {
-      const rr = box.r1 + Math.floor(k / w), cc = box.c1 + (k % w);
+    const skipAt = (box: Range, k: number): boolean => {
+      const [rr, cc] = cellAt(box, k);
       if (rowShut(s, rr) || colShut(s, cc)) return true;
       const m = s.mergeAt(rr, cc);
       return !!m && (m.r1 !== rr || m.c1 !== cc);
     };
-    while (i >= 0 && i < size && skipAt(R, width, i)) i += dir;
+    while (i >= 0 && i < size && skipAt(R, i)) i += dir;
     if (i >= 0 && i < size) {
-      this.sels.set(this.sheet!, { ...sel, active: { r: R.r1 + Math.floor(i / width), c: R.c1 + (i % width) } });
+      const [rr, cc] = cellAt(R, i);
+      this.sels.set(this.sheet!, { ...sel, active: { r: rr, c: cc } });
     } else {
       // the next block becomes the one worked in, starting at its first cell (or its last, going back)
       const all = [R, ...sel.more!];
       const next = all[(dir > 0 ? 1 : all.length - 1) % all.length];
       const rest = dir > 0 ? [...all.slice(2), R] : [R, ...all.slice(1, -1)];
-      const width2 = next.c2 - next.c1 + 1, size2 = width2 * (next.r2 - next.r1 + 1);
+      const size2 = rangeSize(next);
       let j = dir > 0 ? 0 : size2 - 1;
-      while (j >= 0 && j < size2 && skipAt(next, width2, j)) j += dir;
+      while (j >= 0 && j < size2 && skipAt(next, j)) j += dir;
       if (j < 0 || j >= size2) j = dir > 0 ? 0 : size2 - 1;   // (a block with nothing shown: its corner)
-      const rr = next.r1 + Math.floor(j / width2), cc = next.c1 + (j % width2);
+      const [rr, cc] = cellAt(next, j);
       const m = s.mergeAt(rr, cc);
       const at = m ? { r: m.r1, c: m.c1 } : { r: rr, c: cc };
       this.sels.set(this.sheet!, { active: at, anchor: at, range: next, more: rest });
@@ -3938,7 +3954,8 @@ export class SheetView {
     if (!typed || (before.split('"').length - 1) % 2 || (before.replace(/"[^"]*"/g, '').split("'").length - 1) % 2 || /^[\w.($!:']/.test(inp.value.slice(at))) return;
     const cell = parseRange(typed[2].replace(/\$/g, '').toUpperCase());
     if (!cell) return;
-    this.pointRef = { start: at - typed[1].length, end: at };
+    // (the # of a spilled range, =SUM(B2|#), goes with its cell: left after a range, the formula couldn't be read)
+    this.pointRef = { start: at - typed[1].length, end: inp.value[at] === '#' ? at + 1 : at };
     this.pointFrom = { r: cell.r1, c: cell.c1 };
     this.pointTyped = typed[2].includes('$') ? typed[2].toUpperCase() : null;
   }
@@ -4301,8 +4318,14 @@ export class SheetView {
       : s.mergeAt(h.r, h.c) ?? { r1: h.r, c1: h.c, r2: h.r, c2: h.c };
     const areas = this.areasKept();
     if (!areas.some((a) => inRange(a, R.r1, R.c1) && inRange(a, R.r2, R.c2))) return false;
-    const rest = areas.flatMap((a) => rangeMinus(a, R));
+    let rest = areas.flatMap((a) => rangeMinus(a, R));
     if (!rest.length) return false;
+    // (merged cells beside it that the blocks left would cut through stay whole, as a block of their own: a command
+    // on a block takes in all of the merged cells it reaches, and with them the one taken out)
+    for (const m of s.merges) {
+      if (m.r1 > R.r2 || m.r2 < R.r1 || rangesOverlap(m, R) || !areas.some((a) => within(m, a)) || rest.every((p) => !rangesOverlap(p, m) || within(m, p))) continue;
+      rest = [m, ...rest.flatMap((p) => rangeMinus(p, m))];
+    }
     // (worked in from then on: the block last selected, or what is left of it)
     const on = rest[rest.length - 1], { active } = this.sel;
     const at = inRange(on, active.r, active.c) ? active : this.cellOf(Math.max(on.r1, on.r2 >= MAX_ROWS - 1 ? this.firstVisibleRow() : 0), Math.max(on.c1, on.c2 >= MAX_COLS - 1 ? this.firstVisibleCol() : 0));
