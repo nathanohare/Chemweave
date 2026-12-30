@@ -295,11 +295,11 @@ export function nucleiInFileName(name: string, opts: { lenient?: boolean } = {})
         if (start && (!opts.lenient || afterPrefix) && ((len === 1 && isLower(el)) || n === '2H')) weak = true;
       }
       if (!opts.lenient && n === '2H' && isLower(el) && !/^\s*(?:nmr|\{)/i.test(rest)) break;
-      hits.push({ at: i, n, named, braced: before === '{', weak });
+      hits.push({ at: i, n, named, braced: before === '{' || (before === '[' && /^\][\s_-]*\d{1,3}[A-Za-z]/.test(rest)), weak });
       break;
     }
   }
-  // (a braced nucleus, decoupled, is the spectrum's own only with no plain one before it or after it: "29Si{1H}", "{1H}19F")
+  // (a braced nucleus, decoupled, is the spectrum's own only with no plain one before it or after it: "29Si{1H}", "{1H}19F", "[1H]19F")
   const plain = hits.some((o) => !o.weak && !o.braced), strong = hits.filter((h) => !h.weak && !(h.braced && plain));
   const order = (list: typeof hits) => list.sort((p, q) => Number(q.named) - Number(p.named) || p.at - q.at).map((h) => h.n);
   return strong.length ? order(strong) : order(hits.filter((h) => h.weak));
