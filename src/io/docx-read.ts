@@ -4041,7 +4041,7 @@ class DocxReader {
       f.swallow = true;
       // (kept as its field, but for one in a cell, which holds text only)
       if (over?.note && ctx.cell) this.warnings.add(over.note);
-      if (ctx.cell && over?.parts) this.piece(ctx).runs.push(...over.parts.map((p) => ({ ...this.runStyle({ ...look, pos: p.at === 'up' ? 'sup' as const : 'sub' as const }), text: p.text })));
+      if (ctx.cell && over?.parts) pushAll(this.piece(ctx).runs, over.parts.map((p) => ({ ...this.runStyle({ ...look, pos: p.at === 'up' ? 'sup' as const : 'sub' as const }), text: p.text })));
       else if (ctx.cell) this.piece(ctx).runs.push({ ...this.runStyle(look), text });
       else this.emitObject(ctx, { kind: 'field', code: 'word', instr: over ? withLooks(f.instr, f.looks ?? []) : f.instr, text }, look);
       return;
