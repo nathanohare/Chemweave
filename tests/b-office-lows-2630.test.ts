@@ -37,18 +37,16 @@ describe('a script on a script in a heading', () => {
 });
 
 describe('accepting changes in a text with many bookmarks moved', () => {
-  it('takes time in step with their number', () => {
-    const time = (n: number) => {
-      const marks = Array.from({ length: n }, (_, i) => `Mark${i}`);
-      const t = { runs: [{ text: 'one\ntwo ' }, { text: 'gone', rev: 'del|Researcher|2026-01-01T00:00:00Z' }], paras: [{ marks }, { marks }] };
-      let best = Infinity;
-      for (let k = 0; k < 3; k++) { const t0 = performance.now(); decide(t as never, true); best = Math.min(best, performance.now() - t0); }
-      return best;
+  it('looks at each mark a few times, however many there are', () => {
+    const looks = (n: number) => {
+      let k = 0;
+      const marks = new Proxy(Array.from({ length: n }, (_, i) => `Mark${i}`), { get: (a, x, self) => { if (typeof x === 'string' && /^\d/.test(x)) k++; return Reflect.get(a, x, self) as unknown; } });
+      decide({ runs: [{ text: 'one\ntwo ' }, { text: 'gone', rev: 'del|Researcher|2026-01-01T00:00:00Z' }], paras: [{ marks }, { marks }] } as never, true);
+      return k / n;
     };
-    time(500);
-    // (eight times as many: over fifty times as long before)
-    expect(time(16000) / time(2000)).toBeLessThan(30);
-  }, 60_000);
+    // (ten times as often before, for ten times as many)
+    expect(looks(1000)).toBeLessThan(2 * looks(100));
+  });
 });
 
 describe('a link in a text box behind the text', () => {

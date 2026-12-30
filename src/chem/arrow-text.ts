@@ -24,7 +24,7 @@ import { isNumberedList, STEP_MARK } from './step-list';
 import { moveItem, structureMover } from './move-structure';
 
 export { isNumberedList };
-import { alignFor, alignOn, fittedLength, justifyFor, labelsOf, lineStart, prefsOf, schemePrefs, resultsFloor, spacing, textGapOn } from './scheme-layout';
+import { alignFor, alignOn, fittedLength, justifyFor, lineStart, numbersOf, prefsOf, schemePrefs, resultsFloor, spacing, textGapOn } from './scheme-layout';
 
 export type ArrowSide = ArrowTextSide;
 export const ARROW_SIDES: ArrowSide[] = ['above', 'below', 'results'];
@@ -222,6 +222,8 @@ function scriptsOf(text: string): { sub: Set<number>; sup: Set<number> } {
     const [, n, el, digit, sign] = m, plus = sign === '+', at = m.index! + n.length + el.length, z = elementNumber(el) ?? 0;
     // (a place on a ring in a list, S2- and S4-linked, is no charge)
     if (!plus && leadsList(text.slice(at + 2, at + 200))) continue;
+    // (H2- in arrow text is H2 and a hyphen or a dash)
+    if (/^[HDT]$/.test(el)) continue;
     if (digitsCountAtoms(el, digit + (plus ? '+' : '-'))) { if (!plus) { sub.add(at); sup.add(at + 1); } }
     else if (plus ? (isMetal(z) && !/^(?:Li|Na|K|Rb|Cs|Ag)$/.test(el)) || /^(?:Si4|Ge4|Sb[35])$/.test(el + digit) : /^(?:S|Se|Te)$/.test(el) && digit === '2') { sub.delete(at); sup.add(at).add(at + 1); }
   }
@@ -423,7 +425,7 @@ export function fitArrowToText(doc: Doc, m: Measure, r0: Arrow): void {
     }
     const used = new Set<Item>();
     for (const k of ['reactants', 'products', 'above', 'below'] as const) for (const ref of roles[k]) { const it = find(ref); if (it) used.add(it); }
-    const labels = labelsOf(items, used, doc, bond);
+    const labels = numbersOf(items, used, doc, bond);
     // (and so are the boxes and brackets round them: the longer arrow could reach into one)
     const round = shapesRound(doc, items), beside = textBeside(doc, items, round);
     doc.updateArrow(r.id, fwd ? { head: add(r.head, d) } : { tail: add(r.tail, d) });

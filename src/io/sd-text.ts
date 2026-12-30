@@ -31,3 +31,10 @@ export function sdTitle(t: string): string {
   // (not half of a character that takes two places, which a file can't hold)
   return guarded(t).slice(0, 80).replace(/[\ud800-\udbff]$/, '');
 }
+
+/** The data item a name too long for a record's title line is written to whole: Full Name, or Full Name (2) beside items (`headers`) of that name. */
+export function fullTitle(headers: ReadonlySet<string>): string {
+  let tag = 'Full Name';
+  for (let n = 2; headers.has(tag); n++) tag = `Full Name (${n})`;
+  return tag;
+}

@@ -28,6 +28,7 @@ import { atomWarnings, isTooMany } from './warnings';
 import { aromaticBondInRing } from './aromatic';
 import { atomLabelGraph, labelGraph, labelOverValent } from './labels';
 import { oneBondSmiles } from './expand';
+import { labelElectrons } from './resonance';
 import { labelCharge } from '../label-charge';
 import { chargeAsUsual } from './typed-charge';
 import { typedPlusOnly } from './arrow-ends';
@@ -209,6 +210,8 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
   const say = (level: PushIssue['level'], text: string, about: { arrows?: number[]; atoms?: number[]; bonds?: number[] }) =>
     issues.push({ level, text, arrows: about.arrows ?? [], atoms: about.atoms ?? [], bonds: about.bonds ?? [] });
   const steps: PushStep[] = [];
+  /** Where each step's electrons go. */
+  const goals = new Map<PushStep, { atom: number } | { bond: [number, number] }>();
   const dn = new Map<number, number>(), de = new Map<string, number>(), slipped = new Map<string, number>();
   // where each atom's electrons went, to tell a backwards arrow
   const gaveTo = new Map<number, number[]>();
@@ -278,6 +281,10 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
           slipped.set(key(end.id, t.id), 1);
           slipped.set(key(end === x ? y.id : x.id, t.id), 0);
         }
+        // (or on it by one bond to the middle of the two)
+        const middle = k === 2 && isMetalAtom(t) && dest.bond[0] === end.id && (doc.bondBetween(x.id, y.id)?.order ?? 0) >= 2
+          ? doc.neighbors(t.id).find((c) => c.multi?.length === 2 && !c.variable && c.multi.includes(x.id) && c.multi.includes(y.id)) : undefined;
+        if (middle) slipped.set(key(middle.id, t.id), 0);
       }
     } else {
       const pq = pairOf(doc, to);
@@ -292,7 +299,9 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
       const h = to.kind === 'gap' ? goes(r, k, src) : null, far = pq.find((id) => !src.includes(id));
       dest = { bond: h !== null && far !== undefined ? [h, far] : pq };
     }
-    steps.push({ arrow: r.id, k, from, to });
+    const step: PushStep = { arrow: r.id, k, from, to };
+    steps.push(step);
+    goals.set(step, dest);
     if (from.kind === 'atom') bump(dn, from.id, -k); else bump(de, key(src[0], src[1]), -k);
     if ('atom' in dest) bump(dn, dest.atom, k);
     else {
@@ -303,14 +312,31 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
 
   // bonds: whole numbers of pairs, none below nothing, none past a triple bond
   const arrowsAt = (ids: number[]) => steps.filter((s) => [s.from, s.to].some((e) => endAtoms(doc, e).some((id) => ids.includes(id)))).map((s) => s.arrow);
+  // (the bonds that can't be read first, and what an arrow out of one brings elsewhere is not counted; what one into it takes from an atom is, which may have none to give)
+  const unread = new Set<string>();
+  for (const [kk, d] of de) {
+    // (one that an arrow comes to and another leaves too: 0 in all)
+    const [a1, a2] = unkey(kk), b = doc.bondBetween(a1, a2);
+    if (!b || (b.order !== 1.5 && !outsideValence(b) && b.display !== 'dative')) continue;
+    unread.add(kk);
+    if (!d) continue;
+    say('error', b.order === 1.5 ? 'Arrows can\'t be read around an aromatic ring drawn with a circle or dashed bonds. Draw it with alternating single and double bonds.'
+      : 'Arrows into or out of a partial, dative, hydrogen or ionic bond can\'t be read.', { arrows: arrowsAt([a1, a2]), atoms: [a1, a2], bonds: [b.id] });
+  }
+  if (unread.size) {
+    for (const s of steps) {
+      const goal = goals.get(s)!;
+      if (s.from.kind === 'atom' || !unread.has(key(...pairOf(doc, s.from)))) continue;
+      if ('atom' in goal) bump(dn, goal.atom, -s.k); else bump(de, key(goal.bond[0], goal.bond[1]), -s.k);
+    }
+    for (const [id, n] of dn) if (!n) dn.delete(id);
+    for (const kk of unread) de.delete(kk);
+  }
   for (const [kk, d] of de) {
     if (!d) continue;
     const [a1, a2] = unkey(kk);
     const b = doc.bondBetween(a1, a2);
     const about = { arrows: arrowsAt([a1, a2]), atoms: [a1, a2], bonds: b ? [b.id] : [] };
-    // (a bond that can't be read is left out of the atoms' counts below, so it adds no octet error of its own)
-    if (b && b.order === 1.5) { say('error', 'Arrows can\'t be read around an aromatic ring drawn with a circle or dashed bonds. Draw it with alternating single and double bonds.', about); de.delete(kk); continue; }
-    if (b && (outsideValence(b) || b.display === 'dative')) { say('error', 'Arrows into or out of a partial, dative, hydrogen or ionic bond can\'t be read.', about); de.delete(kk); continue; }
     const after = (b?.order ?? 0) + d / 2;
     if (!Number.isInteger(after)) say('error', 'A bond would be left with one electron. Each fishhook arrow moves one electron, so a bond formed or broken this way needs two fishhooks, one from each side.', about);
     else if (after < 0) say('error', `This bond doesn't have enough electrons: ${(b?.order ?? 0) === 1 ? 'a single bond holds one pair' : `it has ${b?.order ?? 0} pairs`}, and the arrows take ${-d / 2}.`, about);
@@ -340,7 +366,13 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
     // (a carbon on a metal, whose electrons aren't counted: its drawn bonds still are)
     const [five, itsH] = !e && share > 0 && Number.isInteger(share) ? bondsOnMetalCarbon(doc, id, de, slipped) : [0, 0];
     if (five > 4) crowded.push({ level: 'error', arrows: about.arrows, atoms: about.atoms, bonds: [], text: `${Who} would end up with ${five} bonds${itsH ? ` (counting its ${itsH} H)` : ''}: more than an octet. Another arrow should take a pair away from it, such as from its bond to the metal.` });
-    if (!e || !Number.isInteger(charge)) continue;
+    if (!e) {
+      // (a label's own atom, the N of NMe3: more arrows than it has pairs. One whose pairs can't be counted is let be)
+      const own = a.label ? labelElectrons(doc, a) : null;
+      if (own && own.nb > 0 && own.nb + dnA < 0) say('error', own.nb === 1 ? `${Who} has one unpaired electron, not a pair: a fishhook arrow moves one electron.` : `More arrows start at ${who} than its ${SYMBOLS[own.z]} has lone pairs for.`, about);
+      continue;
+    }
+    if (!Number.isInteger(charge)) continue;
     const nb = e.nb + dnA, bonds = e.bonds + share;
     if (nb < 0) {
       let text: string;
@@ -364,7 +396,7 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
     }
     if (OCTET.has(a.z) && Math.abs(charge) >= 2) say('warning', `${Who} ends up with a ${Math.abs(charge)}${charge > 0 ? '+' : '−'} charge. Check that is meant.`, about);
   }
-  const empty = new Set(issues.filter((i) => /no lone pair to give|than it has lone pairs|not a pair/.test(i.text)).flatMap((i) => i.arrows));
+  const empty = new Set(issues.filter((i) => /no lone pair to give|has lone pairs for|not a pair/.test(i.text)).flatMap((i) => i.arrows));
   issues.push(...crowded.filter((i) => !i.arrows.some((r) => empty.has(r))));
   return { steps, dn, de, after, slipped, issues };
 }
@@ -549,13 +581,15 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       if (copy.hybrid) { delete copy.hybrid; copy.dpos = 'auto'; }
       out.addBond(b.a1, b.a2, b.order, b.display, copy);
     }
+    const rebonded = new Set([...reading.de].flatMap(([kk, d]) => (d ? unkey(kk) : [])));
     for (const [id, x] of reading.after) {
       const a = out.atoms.get(id)!;
       const patch: Partial<Atom> = { charge: x.charge, radical: x.radical };
       // a circled charge stays circled only while there is still a charge of one to circle; one shown by
       // a plain sign or a radical ion's goes back into the label
       if (a.hideCharge && (Math.abs(x.charge) !== 1 || !symbols.get(id)?.some((s) => CIRCLED.has(s.symbol ?? '')))) patch.hideCharge = undefined;
-      if (x.charge !== a.charge) delete a.stereoLabel;
+      // (an R or S typed or read from a file says nothing of an atom whose bonds or charge have changed)
+      if (x.charge !== a.charge || rebonded.has(id)) delete a.stereoLabel;
       // (a charge typed in the label, OH2+, is the atom's once an arrow changes it: OH2 has none)
       const ion = x.charge === a.charge ? null : typedIon(doc, id);
       // (acetylide keeps its triple bond and the minus of its other carbon)
@@ -573,7 +607,8 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       else if (b) out.updateBond(b.id, { order, ...(order !== b.order && b.display !== 'solid' && b.display !== 'bold' ? { display: 'solid' } : {}), dpos: 'auto', ...(order === 1 ? { circle: undefined } : {}), showStereo: undefined, stereoLabel: undefined });
       else if (order > 0) formed.push([a1, a2]);
     }
-    for (const [kk, n] of reading.slipped) if (!n) { const b = out.bondBetween(...unkey(kk)); if (b) out.removeBond(b.id); }
+    const letGo = [...reading.slipped].flatMap(([kk, n]) => { const b = n ? undefined : out.bondBetween(...unkey(kk)); return b ? [b] : []; });
+    for (const b of letGo) if (!out.atoms.get(b.a1)!.multi && !out.atoms.get(b.a2)!.multi) out.removeBond(b.id);
     // a new bond to another structure brings it alongside
     for (const [p, q] of formed) {
       if (out.bondBetween(p, q)) continue;
@@ -607,6 +642,8 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       }
       out.addBond(p, q, order);
     }
+    // (the bond to an alkene's middle once the one in its place is there: until then it is all that holds the two together)
+    for (const b of letGo) if (out.bonds.has(b.id)) { out.removeBond(b.id); for (const id of [b.a1, b.a2]) if (out.atoms.get(id)?.multi && !out.degree(id)) out.removeAtom(id); }
     // a structure that came away moves off a little, so it looks apart
     const away: { moving: Set<number>; d: Vec }[] = [];
     const shift = ({ moving, d }: (typeof away)[number]) => { for (const id of moving) { const a = out.atoms.get(id)!; out.updateAtom(id, { x: a.x + d.x, y: a.y + d.y }); } };
@@ -786,7 +823,9 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
   // what the usual chemistry warnings say about the changed atoms that have labels
   for (const id of touched) {
     const a = out.atoms.get(id);
-    if (!a || !a.label || doc.atoms.get(id)!.label !== a.label) continue;
+    // (its own plus taken off it by the arrow, NH4+ now NH4, it is the same group. BH4− that an arrow starts at gives a hydride, which no bond of its shows)
+    const was = doc.atoms.get(id)!;
+    if (!a || !a.label || (was.label !== a.label && !(typedIon(doc, id)?.bare === a.label && labelCharge(was.label ?? '') > 0))) continue;
     const w = atomWarnings(out, a).find(isTooMany);
     if (w && !reading.issues.some((i) => i.atoms.includes(id))) reading.issues.push({ level: 'error', text: w, arrows: reading.steps.filter((s) => endAtoms(doc, s.from).includes(id) || endAtoms(doc, s.to).includes(id)).map((s) => s.arrow), atoms: [id], bonds: [] });
   }

@@ -6,7 +6,7 @@
 
 import { Workbook, type Sheet } from './workbook';
 import { Chart, ChartKind, SeriesData, NameCount, chartData, seriesNames, nameIsRef, chartFromRange, newChartId, mapChartRefs, isXY, hasLevels, catTexts } from './chart';
-import { MAX_COLS, MAX_ROWS, keyOf, colName, colIndex, quoteSheet, rangesOverlap, type Range, type CellRef } from './refs';
+import { MAX_COLS, MAX_ROWS, keyOf, colName, colIndex, quoteSheet, rangeName, rangesOverlap, type Range, type CellRef } from './refs';
 import { DEFAULT_COL_W, DEFAULT_ROW_H } from './layout';
 import { refRange } from './evaluate';
 import { formulaRefs, mapRefs } from './formula';
@@ -162,7 +162,10 @@ export const boxData = (b: ChartBox): SeriesData[] => seriesMade.get(b);
  */
 export function boxSeriesNames(b: ChartBox, seen?: NameCount): string[] {
   // (only the cells the names are in are put in a sheet: the data can be far more, and none of it is asked for)
-  const refs = b.chart.series.flatMap((s) => (nameIsRef(s) ? formulaRefs(s.name!) : [])).filter((r) => !r.broken).map(refRange);
+  // (a block that many series are named by is gone through once)
+  const blocks = new Map<string, Range>();
+  for (const s of b.chart.series) if (nameIsRef(s)) for (const x of formulaRefs(s.name!)) if (!x.broken) { const r = refRange(x); blocks.set(rangeName(r), r); }
+  const refs = [...blocks.values()];
   const typed: string[][] = [];
   for (const { r1, r2, c1, c2 } of refs) for (let r = r1; r <= r2 && r < b.cells.length; r++) {
     const from = b.cells[r], row = (typed[r] ??= []);
@@ -333,8 +336,8 @@ function cacheBlock(ref: string): { sheet: string; r1: number; c1: number; r2: n
 }
 /** How many cells a cache's reference has for its values: those placed past them are left out. */
 export function cacheCells(ref: string): number { const b = cacheBlock(ref); return b ? (b.r2 - b.r1 + 1) * (b.c2 - b.c1 + 1) : 0; }
-/** The most sheets a chart's data is taken from (as many as Excel lets a chart have series). */
-const MAX_BOX_SHEETS = 255;
+/** The most sheets a chart's data is taken from: the name, x, y and size of each of the 255 series Excel lets a chart have. */
+const MAX_BOX_SHEETS = 4 * 255;
 
 /**
  * A box from a chart and the numbers and labels Word, PowerPoint or Excel cached beside its
@@ -410,9 +413,15 @@ export function boxFromCaches(chart: Chart, caches: ChartCache[], cut?: { values
       if (out.size >= MAX_BOX_SHEETS) { out.set(key, null); continue; }
       const [left, right] = reach(key, bs);
       const w = right - left;
-      const at = !taken.length || clear(left, right) ? left : [0, ...taken.map(([, r]) => r + 2)].sort((x, y) => x - y).find((a) => clear(a, a + w));
-      if (at === undefined) { out.set(key, null); continue; }
-      taken.push([at, at + w]);
+      let at = left;
+      if (taken.length && !clear(left, right)) {
+        // (the first gap wide enough, a column clear on each side: `taken` is in order)
+        at = 0;
+        for (const [l, r] of taken) { if (at + w < l - 1) break; at = Math.max(at, r + 2); }
+        if (at + w >= MAX_COLS) { out.set(key, null); continue; }
+      }
+      const after = taken.findIndex(([l]) => l > at);
+      taken.splice(after < 0 ? taken.length : after, 0, [at, at + w]);
       const by = at - left;
       // (a reference farther out than the room kept stops in the empty column on its side, never reaching another sheet's columns)
       out.set(key, { col: (c) => (bySheet.size > 1 ? Math.min(Math.max(c, left - 1), right + 1) : c) + by, row: (r) => r });
@@ -527,6 +536,9 @@ export function boxFromCaches(chart: Chart, caches: ChartCache[], cut?: { values
 function sameAsTyped(a: ChartBox, b: ChartBox): boolean {
   const refs = chartRefs(a.chart);
   if (a.chart.kind !== b.chart.kind || boxSheetName(a) !== boxSheetName(b) || JSON.stringify(refs) !== JSON.stringify(chartRefs(b.chart))) return false;
+  // (a name typed in is in no cell: one renamed in Word or PowerPoint is a name of its own)
+  const typed = (c: Chart) => JSON.stringify(c.series.map((s) => (s.nameText || !s.name?.startsWith('=') ? s.name ?? '' : null)));
+  if (typed(a.chart) !== typed(b.chart)) return false;
   if (!refs.every((f) => /^=?[^!]+!\$?[A-Z]+\$?\d+(:\$?[A-Z]+\$?\d+)?$/i.test(f))) return false;
   const charted = refs.flatMap((f) => formulaRefs(f)).map(refRange);
   // (few cells differ but aren't charted: with more, the series tell)
@@ -571,7 +583,7 @@ export function sameBoxData(a: ChartBox, b: ChartBox, olderBox = false, da = box
   // (labels are saved as they are drawn, a date or 50%: read back they are that text)
   // (an x-y chart saves only the numbers of its x values, compared as such: a text among them is a gap in the file)
   const xy = isXY(a.chart.kind);
-  const labels = (p: (typeof da)[number], f: (typeof da)[number], q: (typeof da)[number]) => (xy && p.cats.length === q.cats.length && q.cats.every((t, j) => t === '' || t === p.cats[j] || Number.isFinite(p.xs[j]))) || texts(p.cats, f.cats, q.cats) || texts(catTexts(p), catTexts(f), catTexts(q));
+  const labels = (p: (typeof da)[number], f: (typeof da)[number], q: (typeof da)[number]) => (xy && p.cats.length === q.cats.length && q.cats.every((t, j) => t === '' || t === p.cats[j] || (!p.words && Number.isFinite(p.xs[j])))) || texts(p.cats, f.cats, q.cats) || texts(catTexts(p), catTexts(f), catTexts(q));
   // (a series renamed in Word or PowerPoint; a name not saved, past the most letters, says nothing)
   const name = (t: string) => t.replace(/\s+/g, ' ').trim();
   // (error amounts from cells; a file saved without their numbers says nothing)

@@ -25,7 +25,8 @@ export function heldGroups(doc: Doc): HeldGroup[] {
   return keptRepeatGroups(doc).filter((g) => g.inner.length).map((g) => ({
     shapes: [...new Set([g.label.id, g.other.id])],
     inner: g.inner,
-    atoms: [...new Set([...g.inner, ...g.crossing.map((c) => { const b = doc.bonds.get(c.bond)!; return b.a1 === c.inner ? b.a2 : b.a1; })])],
+    // (a hydrogen bond only touches another structure, which stays where it is without the brackets staying too)
+    atoms: [...new Set([...g.inner, ...g.crossing.flatMap((c) => { const b = doc.bonds.get(c.bond)!; return b.display === 'hydrogen' ? [] : [b.a1 === c.inner ? b.a2 : b.a1]; })])],
   }));
 }
 

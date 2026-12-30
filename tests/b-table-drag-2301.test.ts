@@ -538,6 +538,20 @@ describe('a structure a table lies over, moved by something else than a drag of 
     expect(rooms(doc, tid)).toBe(1);
   });
 
+  it('is still not the table\'s after a frame round a part of it is moved', () => {
+    const page = setup(), { doc, ed } = page, ids = addEthane(doc, { x: 500, y: 500 }), tid = under(page, ids);
+    pick(page, [ids[0]], []);
+    expect(ed.addFrame()).toBe(true);
+    const frame = [...doc.shapes.values()].find((s) => s.frame)!;
+    expect(frame.frame!.atoms).toEqual([ids[0]]);
+    const was = places(doc, ids);
+    pick(page, [], [frame.id]);
+    nudge(page, 3, 0);
+    expect(places(doc, ids).map((p, i) => p[0] - was[i][0])).toEqual([expect.closeTo(3, 6), expect.closeTo(3, 6)]);
+    expect(doc.atoms.get(ids[0])!.loose).toBe('table');
+    expect(rooms(doc, tid)).toBe(0);
+  });
+
   it('goes into the table when it is dragged with the frame round it selected too', () => {
     const page = setup(), { doc, ed } = page, ids = addEthane(doc, { x: 500, y: 500 }), tid = under(page, ids);
     pick(page, ids, []);

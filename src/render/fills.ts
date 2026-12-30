@@ -274,6 +274,8 @@ export function dotCentres(polys: Vec[][], gap: number): Vec[] {
   // at most about 200,000 dots: on a very big shape they spread out to that, rather than none being drawn
   // (the dots counted by rows and columns, a box of no width or height, a line, included: a damaged
   // gap of 1e-13 would otherwise walk 1e13 dots along it)
+  // (and never nearer than any eye or printer can tell: a damaged gap of 5e-324 stays that when made wider by a twentieth)
+  gap = Math.max(gap, 1e-3);
   const count = (g: number) => ((b.x2 - b.x1) / g + 1) * ((b.y2 - b.y1) / (g * 0.866) + 1);
   if (count(gap) > 200000) gap *= Math.sqrt(count(gap) / 200000);
   while (count(gap) > 200000) gap *= 1.05;

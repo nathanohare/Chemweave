@@ -184,7 +184,9 @@ const MULTIPLES: Record<string, string> = { micro: 'µ', milli: 'm', hecto: 'h',
 export const pressureUnits = (text: string): string => text
   // (megabars, "5 Mbars", are left as they are written: no millibars)
   .replace(/(\d ?\[?)(mbars|bars|(micro|milli)bars?)\b/gi, (all, n: string, unit: string, of: string | undefined) => unit === 'Mbars' ? all : `${n}${of ? MULTIPLES[of.toLowerCase()] : /^m/i.test(unit) ? 'm' : ''}bar`)
-  .replace(/(\d ?\[?)(milli|hecto|kilo|mega)?pascals?\b/gi, (_m, n: string, of: string | undefined) => `${n}${of ? MULTIPLES[of.toLowerCase()] : ''}Pa`);
+  .replace(/(\d ?\[?)(milli|hecto|kilo|mega)?pascals?\b/gi, (_m, n: string, of: string | undefined) => `${n}${of ? MULTIPLES[of.toLowerCase()] : ''}Pa`)
+  // (a space between thousands, "100 °C at 1 333 Pa", ", 1 013 mbar" or "101 325 Pa", as a comma; "vapor pressure at 25 100 Pa" is 25 °C and 100 Pa, and "at 5 123 Pa" 5 °C and 123 Pa)
+  .replace(/(^|[,;:([/@~<>≈=] ?|[CFK]\)? at |\bpressure |\bVP |\bunder |\bca\.? |\babout )(\d|10[01]) (\d{3}(?:\.\d{1,4})? ?(?:[hk]?Pa|mbar|torr|mm ?Hg))\b/gi, '$1$2,$3');
 
 // (an exponent's minus may be the true minus, "1.2e−3 mm Hg"; a number's digits at most 40, as a run of
 // "1,1,1…" with no unit after it was read again from each digit: seconds at 20,000. Never read from
@@ -201,6 +203,14 @@ const BRACKETED_UNIT = /\[ ?(mm ?Hg|torr|kPa|hPa|MPa|Pa|atm|mbar|[µμu]bar|bar|
 const BEFORE_DASH = /(\d+(?:\.\d+)?)( ?)(\^? ?[-−–]|\^)( ?)$/;
 /** A range's first number written with "to" ("10 to 12 mm Hg"). */
 const BEFORE_TO = /(?:^|[^\d.,])(\d+(?:\.\d+)?) ?to ?$/i;
+/** A range's first number with a power of ten of its own ("1.0e+2 - 2.0e+3 Pa", "1 x 10^2 to 3 x 10^2 Pa"): the number, then its power. */
+const BEFORE_POWER = /(?:^|[^\d.,]|(?:^|[^\d.,]),)(\d{1,20}(?:\.\d{1,20})?)(?: ?[xX×] ?10 ?\^? ?|e)([-+−]?\d{1,3}) ?(?:[-−–]|to) ?$/i;
+/** The same before a second that is a bare power of ten, "10^-7–10^-6", "10-7 to 10-6" or "5 x 10^-7 - 10^-6": the first's number, if any, and its power. */
+const BEFORE_BARE_POWER = /(?:^|[^\d.,]|(?:^|[^\d.,]),)((?:(\d{1,20}(?:\.\d{1,20})?) ?[xX×] ?)?10 ?(?:\^ ?([-+−–]?)|([-−–]))(\d{1,3})) ?(?:[-−–]|to) ?$/i;
+/** BEFORE_BARE_POWER in `text`, but not the power of a number that can't be read, "1,5 x 10^2 - ". */
+const bareBefore = (text: string): RegExpExecArray | null => { const m = BEFORE_BARE_POWER.exec(text); return m && /[xX×] ?$/.test(text.slice(0, m.index + m[0].indexOf(m[1]))) ? null : m; };
+/** The value of a BEFORE_BARE_POWER. */
+const bareValue = (m: RegExpExecArray): number => Number(`${m[2] ?? 1}e${/[-−–]/.test(m[3] || m[4] || '') ? '-' : ''}${m[5]}`);
 /** What a unit conversion or a saturated-air figure says before its own pressure ("1 mg/L = 137.2 ppm at 25 °C 760 mm Hg"). */
 const CONVERSION = /\bppm\b|\bmg\/(?:l|cu ?m)\b|saturated air/i;
 /** "VP:" or "Vapor pressure" with no other number between it and the reading. */
@@ -208,9 +218,11 @@ const VP_LABEL = /\b(?:VP|vapou?r pressures?)\b[^\d;]*$/i;
 /** The same pressure again in another unit, straight after the first: "(24 mm Hg)", "/SRC: 4.89X10-14 mm Hg/", "(1 hectoPa)". */
 const SECOND_PRESSURE = /^ ?(?:\((?:SRC:)? ?(?:[<>~]|(?:ca|approx)\.? |about )? ?\d[^();°]{0,30}(?:Hg|torr|Pa|Pascals?|atm|bar|psi) ?\)+|\/(?:SRC:)? ?[<>~]? ?\d[^/;°]{0,30}(?:Hg|torr|Pa|Pascals?|atm|bar|psi) ?\)?\/)/i;
 /** A temperature right after a pressure ("at 25 °C", "(20 °C)", "@ 20 °C"). */
-const AT_AFTER = /^\s*(?:\(\s*)?(?:(?:at|@)\s*)?([−-]?\d+(?:\.\d+)?)\s*(?:°\s*|deg(?:rees?)?\.?\s*)?([CFK])\b/i;
+const AT_AFTER = /^\s*(?:\(\s*)?(?:(?:at|@)\s*)?((?:minus |[-–−])?\d+(?:\.\d+|,\d{1,2}(?=\s*(?:°|deg)))?)\s*(?:°\s*|deg(?:rees?)?\.?\s*)?([CFK])\b/i;
+/** One after a comma, ", at 20 °C", with nothing after it that it could be of. */
+const AFTER_ITS_COMMA = /^ ?, ?(?:at|@) ?(?:minus |[-–−])?\d{1,3}(?:[.,]\d{1,2})? ?(?:°|deg[a-z.]{0,5})? ?[CFK]\b(?=[^\d:<>~≈≤≥]{0,60}(?:$|[;,.](?! ?(?:[<>~≈≤≥] ?)?\d)))/i;
 /** A temperature right before a pressure, with a colon ("At 20 °C: 2.3 kPa", "(77 °F): 0.6 mmHg", or one that starts its clause). */
-const AT_BEFORE = /(?:\bat|@|\(|^|;) ?([−-]?\d+(?:\.\d+)?) ?(?:°|deg[a-z]*\.?)? ?([CFK]) ?\)? ?: ?$/i;
+const AT_BEFORE = /(?:\bat|@|\(|^|;) ?((?:minus |[-–−])?\d+(?:\.\d+|,\d{1,2}(?= ?(?:°|deg)))?) ?(?:°|deg[a-z]*\.?)? ?([CFK]) ?\)? ?: ?$/i;
 /** The same in brackets with no colon, "(20 °C) 12 hPa": only where it starts its clause or follows "vapor pressure", as after a pressure it is that one's. */
 const AT_IN_BRACKETS = /(?:^|;|\b(?:VP|vapou?r pressures?)[,:]?) ?[([] ?(?:at |@ ?)?([−-]?\d+(?:\.\d+)?) ?(?:°|deg[a-z]*\.?)? ?([CFK]) ?[)\]] ?$/i;
 /** Another temperature in brackets and its own pressure after a reading: "(20 °C) 12 hPa (50 °C) 40 hPa". */
@@ -221,7 +233,8 @@ const LIMIT_WORDS = /(?:[<>~≈≤≥]|less than|greater than|about|around|appro
 /** A temperature in °C from °C, °F or K, when it is one a vapor pressure is measured at (−150 to 500 °C); else null. */
 function saneCelsius(m: RegExpExecArray | null): number | null {
   if (!m) return null;
-  const v = num(m[1]), u = m[2].toUpperCase();
+  // ("minus 20", "–20" and the decimal comma of "25,0")
+  const v = num(m[1].replace(/^(?:minus |–)/i, '-').replace(/,(?=\d{1,2}$)/, '.')), u = m[2].toUpperCase();
   const c = u === 'C' ? v : u === 'F' ? ((v - 32) * 5) / 9 : v - 273.15;
   return isFinite(c) && c >= -150 && c <= 500 ? Math.round(c * 100) / 100 : null;
 }
@@ -245,8 +258,9 @@ export function readVaporPressure(text: string, ranges = false): VaporPressure |
   // so it is taken out first, as is the bracket that closes when the reading is itself the second one.
   const atC = (h: Hit): number | null => {
     const after = t.slice(h.end, h.end + 400).split(';')[0];
-    const rest = after.replace(SECOND_PRESSURE, '').replace(/^ ?[)/]+ ?(?=at\b|@)/i, ' ').split(/,|\. /)[0];
-    const before = (h.at > 80 ? '…' : '') + t.slice(Math.max(0, h.at - 80), h.at).replace(LIMIT_WORDS, '');
+    // (", at 20 °C" is this one's, but not where another pressure or a colon follows it, or where it has one before it)
+    const ahead = t.slice(Math.max(0, h.at - 80), h.at).replace(LIMIT_WORDS, ''), comma = !AT_BEFORE.test(ahead) && !AT_IN_BRACKETS.test((h.at > 80 ? '…' : '') + ahead) && AFTER_ITS_COMMA.test(after), rest = (comma ? after.replace(',', ' ') : after).replace(SECOND_PRESSURE, '').replace(/^ ?[)/]+ ?(?=at\b|@)/i, ' ').split(/,(?!\d{1,2} ?(?:°|deg))|\. /)[0];
+    const before = (h.at > 80 ? '…' : '') + ahead;
     const bracketed = AT_IN_BRACKETS.exec(before);
     if (bracketed && NEXT_IN_BRACKETS.test(after)) return saneCelsius(bracketed);
     return saneCelsius(AT_AFTER.exec(rest) ?? AT_BEFORE.exec(before) ?? bracketed);
@@ -260,16 +274,30 @@ export function readVaporPressure(text: string, ranges = false): VaporPressure |
     // (as one number, 5e-324: calculated as 5 * 10 ** -324 the power of ten is too small to hold and gives 0)
     let v = sci ? Number(`${sci[1]}e${sci[2].replace('−', '-')}`) : Number(s);
     let at = m.index, low = v;
-    const dash = BEFORE_DASH.exec(before), to = BEFORE_TO.exec(before);
-    if (dash) {
+    // (a first number that is a bare power of ten, before a second with a number of its own: "10^2 - 3x10^2 Pa")
+    const bare = sci && bareBefore(before), least = bare ? bareValue(bare) : NaN;
+    const power = BEFORE_POWER.exec(before), dash = BEFORE_DASH.exec(before), to = BEFORE_TO.exec(before);
+    if (bare && least < v) {
+      low = least;
+      at -= bare[0].length - bare[0].indexOf(bare[1]);
+    } else if (power) {
+      const from = Number(`${power[1]}e${power[2].replace('−', '-')}`);
+      if (from >= v) continue;
+      low = from;
+      at -= power[0].length - power[0].indexOf(power[1]);
+    } else if (dash) {
       const [all, lowText, gap, sign, gap2] = dash;
       const alone = !/[\d.,xX×] ?$/.test(before.slice(0, dash.index));
       if (lowText === '10' && alone && /^\d{1,2}$/.test(s) && sign !== '^' && (sign.startsWith('^') || (!gap && !gap2 && Number(s) < 10))) {
         // "10-7 mm Hg" is 10⁻⁷ whose raised digits were lost, not 7
         v = low = Number(`1e-${s}`);
         at -= all.length;
+        const ahead = before.slice(0, dash.index), from = bareBefore(ahead), e = from ? null : BEFORE_POWER.exec(ahead);
+        const first = from ? bareValue(from) : e ? Number(`${e[1]}e${e[2].replace('−', '-')}`) : NaN, m0 = from ?? e;
+        if (m0 && first < v) { low = first; at -= m0[0].length - m0[0].indexOf(m0[1]); }
       } else if (!alone || sign.startsWith('^') || Number(lowText) >= v || (!ranges && lowText === '10' && !gap && v <= 15)) continue; // an exponent, or one that can't be told from a range ("3.0X01-2", "10-12")
-      else {
+      // (the number before the dash is a power of ten's own digits, of a first number that can't be read, "1,5x10^2 - 3x10^2 Pa")
+      else if (!/(?:\^ ?[-+−]?|\d ?e[-+−]?)$/i.test(before.slice(0, dash.index))) {
         // (a range starts at its first number: the temperature or the < before it is the reading's, "at 20 °C: 5-6 mm Hg")
         low = Number(lowText);
         at -= all.length;
@@ -358,12 +386,19 @@ export function pastConditions(text: string): string {
 /** The word gas or vapor as the state a density is of, not the start of another word ("gas-free", "vapor-tight"). */
 const STATE = /^(?:(?:as|in|for|of|the|an?|cold|dry|relative|saturated) ){0,3}(?:gas(?:eous|es)?|vapou?rs?)(?:[ -]phase| state)?( density| specific gravity)?(?![-\w])/i;
 /** What a gas's density is compared with, at the start of a text. */
-const AGAINST_AIR = /^(?:(?:vs\.?|versus|against|(?:relative|rel\.?|compared|referred|with respect) (?:to|with)) ?(?:(?:dry|atmospheric) )?(?:air|nitrogen|hydrogen|oxygen|helium|argon|methane|carbon dioxide|[NHO][2₂]|CO[2₂])(?![A-Za-z\d]|-free)|(?:taking )?air ?(?:[=:]|equals|as|is)? ?1(?:\.0{1,6})?(?!\d|\.\d)|air ?[)\]]|(?:times )?that of air\b(?!-free)|times (?:(?:lighter|heavier|denser) than|as (?:heavy|dense|light) as) (?:dry )?air\b(?!-free)|(?:H2|hydrogen) ?= ?1(?:\.0{1,6})?(?!\d|\.\d))/i;
+const AGAINST_AIR = /^(?:(?:vs\.?|versus|against|(?:relative|rel\.?|compared|referred|with respect) (?:to|with)) ?(?:(?:dry|atmospheric) )?(?:air|nitrogen|hydrogen|oxygen|helium|neon|argon|krypton|xenon|methane|carbon dioxide|[NHO][2₂]|CO[2₂])(?: gas)?(?![A-Za-z\d]|-free)|(?:taking )?air ?(?:[=:]|equals|as|is)? ?1(?:\.0{1,6})?(?!\d|\.\d)|air ?[)\]]|(?:times )?that of air\b(?!-free)|times (?:(?:lighter|heavier|denser) than|as (?:heavy|dense|light) as) (?:dry )?air\b(?!-free)|(?:H2|hydrogen) ?= ?1(?:\.0{1,6})?(?!\d|\.\d))/i;
+/** The same with a gas's symbol, in its own capitals: "relative to Ar", not "compared with AR grade" or "Ar-saturated water". */
+const AGAINST_SYMBOL = /^(?:[Vv]s\.?|[Vv]ersus|[Aa]gainst|(?:[Rr]elative|[Rr]el\.?|[Cc]ompared|[Rr]eferred|[Ww]ith respect) (?:to|with)) ?(?:He|Ne|Ar|Kr|Xe|CH[4₄])(?: gas)?(?![A-Za-z\d-])/;
+const againstGas = (s: string): boolean => AGAINST_AIR.test(s) || AGAINST_SYMBOL.test(s);
 /** Whether the text after "vapor density" gives something of its own, a number or words ("(air = 1): 3.2", ": approx. 1.6", ": no data"): not only what it was measured at or against. */
 function saysItsOwn(rest: string): boolean {
   // (up to the next part, or the bracket that closes round it; "vapor density, air = 1: 1.6" goes on)
-  const own = rest.slice(0, 80).replace(/[([][^()[\]]{0,40}[)\]]/, ' ').split(/;|,(?! ?air\b)|[)\]]|\.(?: |$)/)[0];
-  return /[a-z\d]/i.test(pastConditions(pastConditions(own).replace(AGAINST_AIR, '')));
+  const near = rest.slice(0, 80).replace(/[([][^()[\]]{0,40}[)\]]/, ' '), own = near.split(/;|,(?! ?air\b)|[)\]]|\.(?: |$)/)[0];
+  const said = pastConditions(own), left = said.replace(AGAINST_AIR.test(said) ? AGAINST_AIR : AGAINST_SYMBOL, '');
+  if (/[a-z\d]/i.test(pastConditions(left))) return true;
+  // ("vapor density relative to nitrogen, 1.53": its number after a comma)
+  // (a decimal: "relative to air, 20" and "relative to air, 1990" give none)
+  return left !== said && /^, ?(?:(?:[<>~≈=]|about|approx(?:imately|\.)?|ca\.?|circa|est\.?) ?)?\d{1,2}\.\d/.test(near.slice(own.length)) && /\d\.\d/.test(pastConditions(near.slice(own.length + 1).split(/[;)\]]/)[0]));
 }
 /**
  * Where a gas's or vapor's density of its own starts in the text after another density (", vapor
@@ -398,14 +433,14 @@ const besideValue = (after: string): string => pastConditions(after.replace(/^ ?
 /** Whether what follows a density says straight away that it is a gas's or vapor's: "0.637, 20 C, GAS", "1.25 (20 °C) (gas)", "1.59, 20 °C, vs. air". */
 function gasFollows(after: string): boolean {
   const s = besideValue(after);
-  if (AGAINST_AIR.test(s)) return true;
+  if (againstGas(s)) return true;
   const m = STATE.exec(s);
   if (!m) return false;
   const rest = s.slice(m[0].length);
   if (/^ ?[:=]? ?$|^ ?[,.;()[\]{}'"*†‡²³]|^ ?\/(?: |$|[,.;)])/.test(rest)) return true;
   // ("vapor 25 °C", "GAS 760 mm Hg": its own conditions)
   const own = pastConditions(rest);
-  return AGAINST_AIR.test(own) || own !== rest.replace(/^ /, '');
+  return againstGas(own) || own !== rest.replace(/^ /, '');
 }
 /** A remark with a colon after it, which is no label of its own: the "est.:" of "Gas density, est.: 1.2". */
 const REMARK_LABEL = /^ ?(?:est|estimated|approx|approximate|lit|literature|calc|calculated|dry)\.? ?[:=]/i;
@@ -438,7 +473,7 @@ export function isGasDensity(before: string, after: string, unit = false): boole
   const label = labelBefore(oneSpace(before.slice(-200)));
   // (a label that says liquid or solid settles it: "Density of liquid at -34 °C: 1.56 g/mL, of gas at 0 °C: 3.2 g/L")
   // (one that names both, "Liquid/gas density", leaves it to what the value is compared with, unless it has a unit of its own)
-  if (/\bliq(?:uid|uefied)?\b|\bsolid\b/i.test(label)) return !unit && BOTH_STATES.test(label) && (AIR_LABEL.test(label) || AGAINST_AIR.test(besideValue(oneSpace(after.slice(0, 200)))));
+  if (/\bliq(?:uid|uefied)?\b|\bsolid\b/i.test(label)) return !unit && BOTH_STATES.test(label) && (AIR_LABEL.test(label) || againstGas(besideValue(oneSpace(after.slice(0, 200)))));
   if (GAS_LABEL.test(label) || AIR_LABEL.test(label)) return true;
   // (against another gas, before it or in the bracket after it: "(NO2 = 1): 1.5", "1.5 (NO2 = 1)")
   if (AGAINST_GAS.test(oneSpace(before.slice(-100))) || AGAINST_GAS.test(/^\s?\((?:[^()]|\([a-z]{1,8}\)){1,60}\)/.exec(oneSpace(after.slice(0, 80)))?.[0] ?? '')) return true;
@@ -494,12 +529,12 @@ export const densityText = (text: string): string => plainDegrees(text)
 const STRENGTHS = /\/ ?\d+(?:\.\d+)? ?% [^°]{0,200}\//g;
 /** The same in brackets with no word for a solution: "1.07 (10% aq.)", "(10 wt% in water)", "(5% w/v)"; "(98% w/w)" and "(99%)" are how pure it is. */
 const PART_OF_IT = /\(\s?(?!100(?:\.0+)? ?(?:wt\.? ?)?%)\d{1,3}(?:\.\d{1,3})?(?: ?[-–] ?\d{1,3}(?:\.\d{1,3})?)? ?(?:wt\.? ?)?%,? ?(?:w\/w ?|by (?:weight|volume) ?)?(?:aq(?:ueous)?(?![a-z])|w\/v|wt\/vol|v\/v|in [a-z])/i;
-/** The same after a value with no brackets: "1.07 for a 10% solution", "1.07 g/mL, 10% aq."; not the next value's label, "10% solution: 1.03". */
-const LOOSE_SOLUTION = /^(?:[^;:]{0,40}?[^;:\d.])?(?!100(?:\.0+)? ?%)\d{1,3}(?:\.\d{1,3})? ?% ?(?:w\/[wv] ?|by weight ?)?(?:aq(?:ueous)?|solutions?|solns?)\b(?! ?[:=]| \w{1,12}:)/i;
+/** The same after a value with no brackets: "1.07 for a 10% solution", "1.07 g/mL, 10% aq."; not the next value's label, "10% solution: 1.03", nor the next value's own, "0.98 g/mL (pure) and 1.23 g/mL, 70 wt% solution". */
+const LOOSE_SOLUTION = /^(?:(?:(?!\band (?:[<>~≈] ?)?\d{1,2}\.\d{1,4} ?k?g ?\/)[^;:]){0,40}?[^;:\d.])?(?!100(?:\.0+)? ?(?:(?:wt|vol)\.? ?)?(?:%|per ?cent))\d{1,3}(?:\.\d{1,3})? ?(?:(?:wt|vol)\.? ?)?(?:%|per ?cent\b) ?(?:w\/[wv] ?|by weight ?)?(?:aq(?:ueous)?|solutions?|solns?)\b(?! ?[:=]| \w{1,12}:)/i;
 /** What a density is said to be for, with a word for a solution or what is dissolved after its strength: "1.23 for 70 wt% solution", "1.18 for 37% HCl", "1 at 68 °F for 60% slurry"; not "1.84 for 98% H2SO4", nor a grade or an isomer, "for 90% technical grade", "for 80% cis". It reaches back over "at 20 °C and 1 atm", not over another density, "0.98 g/mL (pure) and 1.23 g/mL for 70%" (but see ofTwo). */
 const FOR_STRENGTH = /^(?:(?!\band (?:[<>~≈] ?)?\d{1,2}\.\d{1,4} ?k?g ?\/)[^;:,]){0,60}?\bfor (?:an? )?(?!(?:9[5-9]|100)(?:\.\d{1,3})? ?(?:(?:wt|vol)\.? ?)?(?:%|per ?cent))\d{1,3}(?:\.\d{1,3})? ?(?:(?:wt|vol)\.? ?)?(?:%|per ?cent) ?(?:aq(?:ueous)?|solutions?|solns?|slurry|suspension|emulsion|dispersion|in (?:water|H2O|H₂O)|HCl|HBr|HI|HF|HNO3|HNO₃|H2SO4|H₂SO₄|H3PO4|H₃PO₄|HClO4|HClO₄|H2O2|H₂O₂|NaOH|KOH|NH3|NH₃)(?![A-Za-z\d])/;
-/** The same with "solution of" before the strength, "1.23 for solution of 70%", or with nothing after a strength under 90%, "1.23 for 70%"; "0.95 for 92%" is how pure it is. */
-const FOR_SOLUTION_OF = /^(?:(?!\band (?:[<>~≈] ?)?\d{1,2}\.\d{1,4} ?k?g ?\/)[^;:,]){0,60}?\bfor (?:an? )?(?:(?:aq(?:ueous)?\.? )?(?:solutions?|solns?\.?) of (?!(?:9[5-9]|100)(?:\.\d{1,3})? ?(?:(?:wt|vol)\.? ?)?(?:%|per ?cent))\d|[1-8]?\d(?:\.\d{1,3})? ?(?:(?:wt|vol)\.? ?)?(?:%|per ?cent) ?\.?$)/;
+/** The same with "solution of" before the strength, "1.23 for solution of 70%", or with nothing but w/w or a temperature after a strength under 90%, "1.23 for 70%", "for 70-72% w/w at 20 °C"; "0.95 for 92%" is how pure it is. */
+const FOR_SOLUTION_OF = /^(?:(?!\band (?:[<>~≈] ?)?\d{1,2}\.\d{1,4} ?k?g ?\/)[^;:,]){0,60}?\bfor (?:an? )?(?:(?:aq(?:ueous)?\.? )?(?:solutions?|solns?\.?) of (?!(?:9[5-9]|100)(?:\.\d{1,3})? ?(?:(?:wt|vol)\.? ?)?(?:%|per ?cent))\d|[1-8]?\d(?:\.\d{1,3})?(?: ?(?:to|[-–−]) ?[1-8]?\d(?:\.\d{1,3})?)? ?(?:(?:wt|vol)\.? ?)?(?:%|per ?cent)(?: ?\(?(?:w\/[wv]|v\/v|wt\/vol|by (?:weight|volume))\)?)?(?: (?:at|@) ?\d{1,3}(?:\.\d{1,2})? ?(?:°|deg\.?)? ?[CFK])? ?\.?$)/;
 const IN_BRACKETS = /\([^()]{0,100}\)|\[[^[\]]{0,100}\]/g;
 /** Words with a salt's ending that name none: "/estimate/", "/approximate value/". */
 const NO_SALT = /^(?:(?:under|over)?estimate|(?:in)?adequate|approximate|intermediate|immediate|moderate|(?:in)?accurate|separate|appropriate|alternate|ultimate|calculate|evaluate|extrapolate|interpolate|saturate|evaporate|indicate|(?:du|tri)plicate|replicate|certificate|composite|opposite|(?:in)?definite|(?:in)?finite|website|despite|inside|outside|beside|provide|guide)$/;
@@ -517,27 +552,36 @@ export function anotherSubstance(after: string, name = ''): boolean {
   return false;
 }
 
-/** A temperature of a value, "at 20 °C", and a density's unit: all that may stand after the first of a solution's two densities. */
-const AT_TEMPERATURE = /(?:\bat |@ ?)?-?\d{1,3}(?:\.\d)? ?(?:° ?[CF]|K\b)/, DENSITY_UNIT = /k?g ?\/ ?(?:mL|ml|L|cm³|cm3|cc|m³|m3)/;
+/** A density of a solution given at one temperature before the next, " g/mL at 20 °C and ", " at 20 °C/4 °C, " or " (20 deg C), and ": its temperature; nothing else may stand there. */
+const STEP_TO_NEXT = /^ ?(?:k?g ?\/ ?(?:mL|ml|L|cm³|cm3|cc|m³|m3))? ?\(?(?:at |@ ?)?(-?\d{1,3}(?:\.\d)?) ?((?:°|deg(?:rees?)?\.?)? ?[CFK])(?: ?\/ ?\d{1,2} ?(?:°|deg(?:rees?)?\.?)? ?[CF])?\)?(?:, ?(?:and )?| and )(?=(?:[<>~≈] ?)?\d{1,2}\.\d{1,4}(?!\d| ?%))/i;
 /**
- * Two densities of one solution, "1.18 g/mL at 20 °C and 1.16 g/mL at 40 °C for 37% HCl", with the strength after the second as the first's too: only where
- * each has its temperature and the first nothing else, as one said to be the pure compound's or another strength's has.
+ * The densities of one solution at several temperatures, "1.18 g/mL at 20 °C and 1.16 g/mL at 40 °C for 37% HCl", with the strength after the last as
+ * the first's too: only where each has a temperature of its own, all different, and nothing else, as one said to be the pure compound's or another
+ * strength's has ("0.98 g/mL at 20 °C and 1.18 g/mL at 20 °C for 37%" is the pure compound's and a solution's).
  */
 function ofTwo(after: string): string {
-  const m = /\band (?=(?:[<>~≈] ?)?\d{1,2}\.\d{1,4} ?k?g ?\/)/.exec(after);
-  if (!m) return after;
-  const first = after.slice(0, m.index), rest = after.slice(m.index + 4);
-  return AT_TEMPERATURE.test(first) && !/[a-z%]/i.test(first.replace(AT_TEMPERATURE, '').replace(DENSITY_UNIT, '')) && AT_TEMPERATURE.test(rest) ? `${first}& ${rest}` : after;
+  // (in °C, as 20 °C and 68 °F are one temperature)
+  const seen: number[] = [], fresh = (t: string, unit: string) => { const u = unit.slice(-1).toUpperCase(), c = u === 'F' ? ((Number(t) - 32) * 5) / 9 : u === 'K' ? Number(t) - 273.15 : Number(t); return !seen.some((x) => Math.abs(x - c) < 0.3) && !!seen.push(c); };
+  let rest = after;
+  for (let m = STEP_TO_NEXT.exec(rest); m; m = STEP_TO_NEXT.exec(rest)) { // bounded: each step takes some of the text
+    if (!fresh(m[1], m[2])) return after;
+    rest = rest.slice(m[0].length).replace(/^(?:[<>~≈] ?)?\d{1,2}\.\d{1,4}/, '');
+  }
+  const last = /^ ?(?:k?g ?\/ ?(?:mL|ml|L|cm³|cm3|cc|m³|m3))? ?\(?(?:at |@ ?)?(-?\d{1,3}(?:\.\d)?) ?((?:°|deg(?:rees?)?\.?)? ?[CFK])\b/i.exec(rest);
+  return seen.length && last && fresh(last[1], last[2]) ? rest : after;
 }
 
 /** The same for a density, which may only name a solution's strength: "1.07 (10% aq.)", "1.07 (1 M)". After a melting point such a remark is what it was recrystallized from, "120 °C (from 50% aq. EtOH)". */
 export function anotherDensity(text: string, name = ''): boolean {
   const pure = OWN_PURE.exec(text), after = pure ? pure[0] : text;
   const both = ofTwo(after);
-  return anotherSubstance(after, name) || PART_OF_IT.test(after) || LOOSE_SOLUTION.test(after) || FOR_STRENGTH.test(both) || FOR_SOLUTION_OF.test(both.trimEnd()) || (after.split(';')[0].match(IN_BRACKETS) ?? []).some(ofSolution);
+  return NOT_PURE.test(text) || anotherSubstance(after, name) || PART_OF_IT.test(after) || LOOSE_SOLUTION.test(after) || FOR_STRENGTH.test(both) || FOR_SOLUTION_OF.test(both.trimEnd()) || (after.split(';')[0].match(IN_BRACKETS) ?? []).some(ofSolution);
 }
 /** A value said to be the pure compound's, up to the next value with a unit, whose remarks are its own: the " (pure)" of "0.98 g/mL (pure), 1.07 g/mL (1 M)". */
-const OWN_PURE = /^[^;,%/]{0,40}\b(?:pure|neat|undiluted|anhydrous)\b[^;,%/]{0,40}(?:, ?[^;,()%]{1,20}\))?(?=, ?(?:[<>~≈] ?)?\d{1,4}(?:\.\d{1,6})? ?k?g ?\/)/i;
+const OWN_PURE = /^(?![^;,%/]{0,40}\b(?:not|non)[- ](?:[a-z]{1,12} )?(?:pure|neat|undiluted|anhydrous)\b)[^;,%/]{0,40}\b(?:pure|neat|undiluted|anhydrous)\b[^;,%/]{0,40}(?:(?:, ?[^;,()%]{1,20}){1,3}\))?(?=, ?(?:[<>~≈] ?)?\d{1,4}(?:\.\d{1,6})? ?(?:k?g ?\/|\())/i;
+
+/** A value said not to be the pure compound's: "1.07 g/mL (not pure)". */
+const NOT_PURE = /^ ?\((?:(?:not|non)[- ](?:[a-z]{1,12} )?|im)pure\b/i;
 
 /** What makes a percentage in the brackets of a density's label a solution's: "(10% solution, 20 °C)", "(30% aq.)", "(10% w/v)", "(50% in ethanol)"; "(100% solution)" and "(99% purity)" are the compound itself. */
 const SOLUTION_WORDS = /\b(?:solutions?|solns?|aq|aqueous|w\/v|wt\/vol|v\/v|in water)\b|% ?(?:w\/w |by (?:weight|volume) )?in [a-z]/i;
@@ -557,7 +601,7 @@ export function solutionDensity(before: string): boolean {
     // (only the value's own label: another number after the bracket is another value, "(10% solution) 1.07, pure 0.98")
     const rest = label.slice(m.index + m[0].length);
     // (nor the temperature with no unit of "(10% solution) at 25: 1.08")
-    if (!rest.includes(';') && !hasNumber(rest.replace(/(?:\bat|@) ?\d{1,3}(?:\.\d{1,2})?(?= ?[:=,)] ?$)/, '').replace(/\b\d{1,2}(?:\.\d)? ?\/ ?\d{1,2}(?:\.\d)?(?![\d.])/g, ''))) return true;
+    if (!rest.includes(';') && !hasNumber(rest.replace(/(?:\bat|@) ?\d{1,3}(?:\.\d{1,2})?(?= ?[:=,)] ?(?:[<>~≈≤≥]|(?:about|approx(?:imately|\.)?|ca\.?|circa))? ?$)/i, '').replace(/\b\d{1,2}(?:\.\d)? ?\/ ?\d{1,2}(?:\.\d)?(?![\d.])/g, ''))) return true;
   }
   return false;
 }

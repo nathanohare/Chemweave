@@ -3,7 +3,7 @@
 //! part of a problem report. Nothing is sent anywhere, and no note holds a file's name, a path or
 //! anything from a document: only what kind of stop it was, and numbers.
 //!
-//! - "stop-<time>.txt": the page's process ended or stopped answering, Windows was closing, or
+//! - "stop-<time>-<n>.txt": the page's process ended or stopped answering, Windows was closing, or
 //!   the app's own code hit a fault (the exception's number, and where in which module).
 //! - "shell.txt": when the app itself (not the page) was last running, every half minute, and when it
 //!   started. The page keeps a time of its own, so the two together tell a frozen page from an app that ended.
@@ -12,13 +12,39 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(desktop)]
+use std::sync::atomic::AtomicUsize;
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+#[cfg(desktop)]
+use std::time::Instant;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The diagnostics folder, set once at the start.
 static DIR: OnceLock<PathBuf> = OnceLock::new();
-/// Whether the page loaded last has started (page_back).
-static BACK: AtomicBool = AtomicBool::new(true);
+/// How often the page was loaded again, and the last of those that started (page_back): a wait for
+/// one load must not take a later one, still loading, for its own that failed.
+#[cfg(desktop)]
+static LOADS: Loads = Loads { asked: AtomicUsize::new(0), back: AtomicUsize::new(0) };
+
+#[cfg(desktop)]
+struct Loads {
+    asked: AtomicUsize,
+    back: AtomicUsize,
+}
+
+#[cfg(desktop)]
+impl Loads {
+    fn begin(&self) -> usize {
+        self.asked.fetch_add(1, Ordering::SeqCst) + 1
+    }
+    fn started(&self) {
+        self.back.store(self.asked.load(Ordering::SeqCst), Ordering::SeqCst);
+    }
+    /// Whether load `n` is still the last one asked for, and has not started.
+    fn stuck(&self, n: usize) -> bool {
+        self.asked.load(Ordering::SeqCst) == n && self.back.load(Ordering::SeqCst) < n
+    }
+}
 /// How often the app says it is running (BEAT_MS in src/diagnostics.ts).
 const BEAT: Duration = Duration::from_secs(30);
 /// At most this many notes in a run: a page that keeps failing must not fill the folder.
@@ -38,9 +64,13 @@ fn write_note(dir: &Path, ms: u128, n: usize, text: &str) -> std::io::Result<()>
 /// again and again), and past the most, only the two that say how the app itself ended.
 fn wanted(said: &mut Vec<String>, text: &str) -> bool {
     let last = text == CLOSING || text.starts_with("app fault");
-    // (each page that ended counts: the notes are read, and gone, once the page is loaded again)
+    // (each page that ended counts: the notes are read, and gone, once the page is loaded again. So
+    // they have a limit of their own, which other notes don't use up)
+    let of_page = |t: &str| t.starts_with("page ended") || t.starts_with("browser ended");
+    let page = of_page(text);
     let again = !text.starts_with("page ended") && said.iter().any(|t| t == text);
-    if again || (said.len() >= MOST && !last) {
+    let most = if page { 5 * MOST } else { MOST };
+    if again || (said.iter().filter(|t| of_page(t) == page).count() >= most && !last) {
         return false;
     }
     said.push(text.to_owned());
@@ -86,10 +116,13 @@ fn keep_last(dir: &Path) {
 
 /// How often the page may be loaded again before the person is asked: a page that ends each time it
 /// is loaded must not go round for ever.
+#[cfg(desktop)]
 const TRIES: usize = 2;
+#[cfg(desktop)]
 const TRIES_IN: Duration = Duration::from_secs(5 * 60);
 
 /// Whether to try once more, given when it was tried before (`now` joins them).
+#[cfg(desktop)]
 fn again(tried: &mut Vec<Instant>, now: Instant) -> bool {
     tried.retain(|t| now.duration_since(*t) < TRIES_IN);
     tried.push(now);
@@ -98,23 +131,25 @@ fn again(tried: &mut Vec<Instant>, now: Instant) -> bool {
 
 /// The page's process ended: the window shows nothing that works, and its closing question can't be
 /// asked, so not even the X closes it. The page is loaded again, and offers the recovery copies as it
-/// does after any stop. (From a thread of its own: this is called from inside the page's own event.)
+/// does after any stop. (From a thread of its own: this is called from inside the page's own event.
+/// Not on an iPad, where nothing says that the page ended.)
+#[cfg(desktop)]
 pub(crate) fn page_ended(app: &tauri::AppHandle) {
     static TRIED: Mutex<Vec<Instant>> = Mutex::new(Vec::new());
     let more = again(&mut TRIED.lock().unwrap_or_else(|e| e.into_inner()), Instant::now());
     let app = app.clone();
     std::thread::spawn(move || {
+        // what the page that ended had open, or had asked to be told of, is the new page's to ask for
+        // (at once: a file opened from here on waits for that page)
+        crate::file_types::page_gone(&app);
+        crate::ole::page_gone();
+        crate::si_file::page_gone();
         std::thread::sleep(Duration::from_millis(300));
-        // (no window: the app is closing)
-        let Some(page) = tauri::Manager::get_webview_window(&app, "main") else { return };
+        let Some(page) = still_open(&app) else { return };
         if !more {
             ask(&app);
             return;
         }
-        // what the page that ended had open, or had asked to be told of, is the new page's to ask for
-        crate::file_types::page_gone(&app);
-        crate::ole::page_gone();
-        crate::si_file::page_gone();
         #[cfg(target_os = "macos")]
         let _ = app.run_on_main_thread(crate::mac_quit::cancelled);
         // (a slide show's audience window has lost the show it follows)
@@ -123,34 +158,43 @@ pub(crate) fn page_ended(app: &tauri::AppHandle) {
                 let _ = other.destroy();
             }
         }
-        BACK.store(false, Ordering::SeqCst);
+        let load = LOADS.begin();
         // (a reload that fails says so only in the log, so the new page's first question is waited for)
         let failed = page.reload().is_err();
         if !failed {
             std::thread::sleep(BACK_IN);
         }
-        if (failed || !BACK.load(Ordering::SeqCst)) && tauri::Manager::get_webview_window(&app, "main").is_some() {
+        if (failed || LOADS.stuck(load)) && tauri::Manager::get_webview_window(&app, "main").is_some() {
             ask(&app);
         }
     });
 }
 
 /// How long a page loaded again may take to start.
+#[cfg(desktop)]
 const BACK_IN: Duration = Duration::from_secs(90);
 
 /// The page has started (keep_list).
 pub(crate) fn page_back() {
-    BACK.store(true, Ordering::SeqCst);
+    #[cfg(desktop)]
+    LOADS.started();
+}
+
+/// The app's window, unless the app or Windows is closing: then its page ends too, which is no reason to do anything.
+fn still_open(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
+    if SAID.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|t| t == CLOSING) {
+        return None;
+    }
+    tauri::Manager::get_webview_window(app, "main")
 }
 
 /// WebView2's browser process ended, and the page's view with it: only a new start brings it back.
-/// (Windows ends it too as it closes, which is no reason to ask.)
 #[cfg_attr(not(windows), allow(dead_code))]
 fn browser_ended(app: &tauri::AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(1));
-        if !SAID.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|t| t == CLOSING) {
+        if still_open(&app).is_some() {
             ask(&app);
         }
     });
@@ -255,7 +299,7 @@ fn failed_reason(reason: i32) -> &'static str {
 
 #[cfg(windows)]
 mod imp {
-    use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::SeqCst};
+    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::SeqCst};
     use std::sync::OnceLock;
     use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2ProcessFailedEventArgs2, COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_REASON};
     use webview2_com::ProcessFailedEventHandler;
@@ -323,6 +367,7 @@ mod imp {
 
     /// The fault: its number and address, for the thread that writes it down.
     static CODE: AtomicU32 = AtomicU32::new(0);
+    static FAULTED: AtomicBool = AtomicBool::new(false);
     static AT: AtomicUsize = AtomicUsize::new(0);
     /// 0: none yet; 1: to be written; 2: written.
     static STAGE: AtomicU32 = AtomicU32::new(0);
@@ -354,7 +399,8 @@ mod imp {
         let record = unsafe { info.as_ref().and_then(|i| i.ExceptionRecord.as_ref()) };
         if let (Some(r), Some(writer)) = (record, WRITER.get()) {
             // (only the first fault: one while it is being written goes straight on)
-            if AT.compare_exchange(0, r.ExceptionAddress as usize, SeqCst, SeqCst).is_ok() {
+            if !FAULTED.swap(true, SeqCst) {
+                AT.store(r.ExceptionAddress as usize, SeqCst);
                 CODE.store(r.ExceptionCode.0 as u32, SeqCst);
                 STAGE.store(1, SeqCst);
                 writer.unpark();
@@ -375,6 +421,10 @@ mod imp {
 
     /// The file name (never the folder) of the module holding an address, and where it starts.
     fn module_at(at: usize) -> (String, usize) {
+        // (a call through nothing: Windows would take address 0 for the app itself)
+        if at == 0 {
+            return ("unknown".into(), 0);
+        }
         let mut m = HMODULE::default();
         let flags = GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
         if unsafe { GetModuleHandleExW(flags, windows::core::PCWSTR(at as *const u16), &mut m) }.is_err() {
@@ -383,7 +433,8 @@ mod imp {
         let mut buf = [0u16; 520];
         let n = unsafe { GetModuleFileNameW(Some(m), &mut buf) } as usize;
         let path = String::from_utf16_lossy(&buf[..n.min(buf.len())]);
-        (path.rsplit(['\\', '/']).next().unwrap_or("unknown").to_owned(), m.0 as usize)
+        let name = path.rsplit(['\\', '/']).next().filter(|n| !n.is_empty()).unwrap_or("unknown");
+        (name.to_owned(), m.0 as usize)
     }
 }
 
@@ -421,6 +472,9 @@ mod tests {
         assert!(!wanted(&mut said, "page not answering"));
         // a second crash alike is a crash of its own (its note is read when the page is loaded again)
         assert!(wanted(&mut vec!["page ended: crashed".to_string()], "page ended: crashed"));
+        // a crash is noted however many other notes there are
+        let mut many: Vec<String> = (0..MOST).map(|i| format!("graphics process ended (0x{i:08X})")).collect();
+        assert!(wanted(&mut many, "page ended: out of memory"));
         for i in 0..20 {
             wanted(&mut said, &format!("graphics process ended (0x{i:08X})"));
         }
@@ -450,6 +504,19 @@ mod tests {
         assert!(!again(&mut tried, t + Duration::from_secs(20)));
         // much later is a new trouble
         assert!(again(&mut tried, t + TRIES_IN * 3));
+    }
+
+    #[test]
+    fn a_wait_for_one_load_does_not_take_a_later_one_for_its_own() {
+        let loads = Loads { asked: AtomicUsize::new(0), back: AtomicUsize::new(0) };
+        let first = loads.begin();
+        assert!(loads.stuck(first));
+        loads.started();
+        assert!(!loads.stuck(first));
+        // the page ends again before the first wait is over: that wait says nothing of the second load
+        let second = loads.begin();
+        assert!(!loads.stuck(first));
+        assert!(loads.stuck(second));
     }
 
     #[test]

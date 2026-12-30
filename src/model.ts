@@ -9,7 +9,7 @@ import { arrowPoints, boxOf, gluePoint, paintedBox, ELBOW_STUB, turnsIn } from '
 import { followPins, shiftArrowPins, shiftPin } from './chem/pins';
 import { forgetGoneAtoms } from './chem/gone-atoms';
 import { sigmaBonds } from './chem/orbital-follow';
-import { SYMBOLS } from './chem/elements';
+import { SYMBOLS, nickelBeside } from './chem/elements';
 import { hybridsOnPage, hybridsPlain } from './chem/hybrid';
 import { inkPatch } from './design/ink';
 import type { EnergyData } from './design/energy';
@@ -380,7 +380,7 @@ export function isMetalAtom(a: Atom | undefined): boolean {
   // (a contracted group or an abbreviation is a metal when the atom it is bonded by is one, whatever its name: an AlCl3
   // contracted on an ether; those that only start like a metal are groups: MOM, Allyl, Ind)
   if (a.group || NICKNAMES[a.label]) { const head = atomLabelGraph(a, 1)?.atoms[0]; if (head && !head.dummy && isMetal(head.z)) return true; }
-  return !NICKNAMES[a.label] && metalLabel(a.label);
+  return !NICKNAMES[a.label] && (!!nickelBeside(a) || metalLabel(a.label));
 }
 
 /**
@@ -608,6 +608,8 @@ export interface StereoInfo {
    * drawing leaves such a label out rather than write one that says the wrong thing.
    */
   stale?(kind: 'a' | 'b', id: number): boolean;
+  /** For an R or S at an atom that gives its lone pair to a metal or boron: that atom, whether it is one of the groups the label is read by, and the free ligand's label (null: none; undefined: not known). */
+  countsMetal?(id: number): { metal: number; counted: boolean; free: string | null | undefined } | undefined;
   /** All the atoms `stale` is true of, asked once for a file rather than atom by atom. */
   staleAtoms?(): ReadonlySet<number>;
   /** The drawing is going to be swapped for another: gives back what was first read of it, which is of the other no longer. */
@@ -3249,7 +3251,9 @@ export class Doc {
     }
     if (n.x !== a.x || n.y !== a.y || patch.multi) {
       for (const bid of this.adj.get(id) ?? []) this.noteBondLength(this.bonds.get(bid)!);
-      for (const c of [...(this.centresOf.get(id) ?? [])]) this.updateAtom(c, {});
+      // (a point stands for atoms, never for other points: in a damaged file whose points name each other, following
+      // each one from the next doubled the work with every point, and a small file never finished opening)
+      if (!n.multi) for (const c of [...(this.centresOf.get(id) ?? [])]) this.updateAtom(c, {});
     }
   }
 
