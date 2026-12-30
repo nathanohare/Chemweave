@@ -10,6 +10,7 @@ import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
 import { readOds } from '../src/io/ods';
 import { readXls } from '../src/io/xls';
 import { writeCfb } from '../src/io/cfb';
+import { group, outlineGroups, setCollapsed } from '../src/sheet/outline';
 import { Workbook, makeStructure, type Condition } from '../src/sheet/workbook';
 import { writeXlsx, readXlsx, type XlsxPictures } from '../src/io/xlsx';
 import { newCondFormat, workOutLooks } from '../src/sheet/conditional';
@@ -76,6 +77,12 @@ describe('OpenDocument spreadsheets (.ods)', () => {
       expect(got.warnings.join(' ')).not.toMatch(/filter/i);
       got.book.edit('Clear', () => s.setCondition(1, null));
       expect(s.hiddenRows.size).toBe(0);
+    });
+    it('keeps its rows out when a group over them is closed and opened', () => {
+      const got = open('<table:filter-condition table:field-number="1" table:value="15" table:operator="&lt;" table:data-type="number"/>'), s = got.book.sheets[0];
+      got.book.edit('Group', () => group(s, 'row', 1, 3));
+      for (const shut of [true, false]) got.book.edit('Fold', () => setCollapsed(s, 'row', outlineGroups(s, 'row')[0], shut));
+      expect([...s.hiddenRows.keys()]).toEqual([2, 3]);
     });
     it('keeps a filter on text as the values that show', () => {
       const got = open('<table:filter-condition table:field-number="0" table:value="a" table:operator="="><table:filter-set-item table:value="a"/></table:filter-condition>');

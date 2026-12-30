@@ -538,6 +538,8 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
   const SRCCOPY = 0xcc0020;
   // a bitmap is read only from its own record, and a picture decodes at most 50 million pixels in all
   let pixels = 0;
+  /** Whether there is room for `n` more pixels, which are counted then (one refused takes no room from the bitmaps after it). */
+  const room = (n: number): boolean => { if (!(pixels + n <= 50e6)) return false; pixels += n; return true; };
   // `fromTop`: the source rectangle is measured from the bitmap's upper left corner, as BitBlt, StretchBlt and AlphaBlend
   // measure it (their source is a device context); StretchDIBits and SetDIBitsToDevice count a bottom-up bitmap's rows from its bottom
   /** What bitmap records have made of one place, the last thing drawn: another there works on it (raster-op.ts). `at`: how long the picture was then. */
@@ -566,7 +568,7 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
     if (bmi.length < 16) return null;
     const head = u32(off + m.bmiOff), bpp = dv.getUint16(off + m.bmiOff + (head === 12 ? 10 : 14), true);
     const n = bpp === 1 ? dibPixels(bmi, bits) : null;
-    if (n === null || (pixels += n) > 50e6) return null;
+    if (n === null || !room(n)) return null;
     // (without its color table: the bits count, not the colors they stand for)
     const dib = decodeDib(bmi.subarray(0, Math.max(12, head)), bits);
     return dib?.kind === 'file' ? null : dib;
@@ -580,10 +582,10 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
     // (black, white or the brush, in all of it: no pixel of a bitmap the record has all the same is drawn)
     if (noBitmap(op) && (!mask || noBitmap(mask.back))) bmiSize = 0;
     if (!bmiSize && mask) {
-      // (the brush, black or white through a mask: a picture of it, a pixel for each unit; an operation that needs a bitmap does nothing)
-      const own = (o: number) => ([0x00, 0xff, 0xf0].includes(o) ? o : 0xaa);
+      // (the brush, its opposite, black or white through a mask: a picture of it, a pixel for each unit; an operation that needs a bitmap does nothing)
+      const own = (o: number) => ([0x00, 0xff, 0xf0, 0x0f].includes(o) ? o : 0xaa);
       const w = Math.max(1, Math.abs(dw)), h = Math.max(1, Math.abs(dh));
-      if ((own(op) === 0xaa && own(mask.back) === 0xaa) || (pixels += w * h) > 50e6) return;
+      if ((own(op) === 0xaa && own(mask.back) === 0xaa) || !room(w * h)) return;
       const rgba = new Uint8Array(w * h * 4);
       if (!masked({ rgba, blank: false }, rgba, w, h, own(op), { ...mask, back: own(mask.back) }, off, size)) return;
       put(`<image width="1" height="1" preserveAspectRatio="none" transform="matrix(${mul(place, T).map(num).join(' ')})" href="data:image/png;base64,${base64(rgbaToPng(rgba, w, h))}"/>`);
@@ -591,18 +593,19 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
       return;
     }
     if (!bmiSize) {
-      // no bitmap: fill the area with the brush, black or white
+      // no bitmap: fill the area with the brush, its opposite (NOTPATCOPY), black or white
       const [a, b, c, d, e, f] = place;
       const area = more.to ? `M${P(e, f)}L${P(e + a, f + b)}L${P(e + a + c, f + b + d)}L${P(e + c, f + d)}Z` : rectPath(dx, dy, dx + dw, dy + dh);
       if (op === 0x00) fill(area, { color: '#000000', opacity: 1 });
       else if (op === 0xff) fill(area, { color: '#ffffff', opacity: 1 });
       else if (op === 0xf0) fill(area);
+      else if (op === 0x0f) { const c = brushColor(); if (c) fill(area, { color: `#${c.map((v) => (255 - v).toString(16).padStart(2, '0')).join('')}`, opacity: 1 }); }
       return;
     }
     if (bmiOff + bmiSize > size || bitsOff + bitsSize > size) return;
     const bmi = bytes.subarray(off + bmiOff, off + bmiOff + bmiSize), bits = bytes.subarray(off + bitsOff, off + bitsOff + bitsSize);
     const n = dibPixels(bmi, bits);
-    if (n === null || (pixels += n) > 50e6) return;
+    if (n === null || !room(n)) return;
     const dib = decodeDib(bmi, bits, !!blend?.perPixel);
     if (!dib) return;
     // (a part of the bitmap counted left or up from its corner is mirrored; with the destination counted that way too, it isn't.
@@ -1076,7 +1079,7 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
         const bmi = inside ? bytes.subarray(o + u32(o + 16), o + u32(o + 16) + u32(o + 20)) : null, bits = inside ? bytes.subarray(o + u32(o + 24), o + u32(o + 24) + u32(o + 28)) : null;
         // (a pattern's pixels count toward the most a picture decodes, as its bitmaps' do)
         const n = bmi && bits ? dibPixels(bmi, bits) : null;
-        const dib = bmi && bits && n !== null && (pixels += n) <= 50e6 ? decodeDib(bmi, bits) : null;
+        const dib = bmi && bits && n !== null && room(n) ? decodeDib(bmi, bits) : null;
         let color = '#808080';
         if (dib?.kind === 'rgba') {
           const sum = [0, 0, 0];
