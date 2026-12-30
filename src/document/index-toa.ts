@@ -481,9 +481,10 @@ export function fieldWords(instr: string): { text: string; quoted: boolean }[] {
 /** A field code without what is in its quotes: where its switches are, and not such letters in an argument. */
 export function outsideQuotes(instr: string): string {
   // (an argument can stand right after its switch, \e" ", and the next switch right after that, so the quotes are followed one by one)
-  let outside = '', quotes = false;
+  let outside = '', quotes = false, ended = -1;
   for (let i = 0; i < instr.length; i++) { // bounded: one step for each character of the field code
-    if (instr[i] === '"') { quotes = !quotes; outside += ' '; } else if (!quotes) outside += instr[i]; else if (instr[i] === '\\') i++;
+    // (one right after a letter, \c Figure", only ends a word, as tocSwitches has it, but for a switch's own)
+    if (instr[i] === '"') { if (quotes || i === 0 || ended === i - 1 || /\s/.test(instr[i - 1]) || (instr[i - 2] === '\\' && instr[i - 3] !== '\\')) { quotes = !quotes; if (!quotes) ended = i; } outside += ' '; } else if (!quotes) outside += instr[i]; else if (instr[i] === '\\') i++;
   }
   return outside;
 }

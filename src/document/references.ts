@@ -137,6 +137,8 @@ export function groupName(author: string): string | null {
  */
 export function groupAuthor(name: string): string {
   const n = name.replace(/[{}]/g, '').trim();
+  // (what stands for the authors left out is no group)
+  if (REST.test(n)) return ET_AL;
   return n && surname(n) !== n ? `{${n}}` : n;
 }
 
@@ -146,6 +148,7 @@ export function groupAuthor(name: string): string {
  * family name). One with initials ("Doe J", "J. Doe") is a person's whole name, and is read as one.
  */
 export function familyAlone(family: string): string {
+  if (REST.test(family.trim())) return ET_AL;
   if (family.includes(',')) return family;
   const n = family.replace(/[{}]/g, '').replace(/\s+/g, ' ').trim(), last = surname(n);
   const withInitials = /^\p{Lu}\./u.test(n) || (n.startsWith(`${last} `) && !n.endsWith(` ${last}`));
@@ -183,6 +186,8 @@ export function splitAuthors(text: string): string[] {
 
 /** What stands for the authors a list leaves out, as its last author. */
 const ET_AL = 'et al.';
+/** ... as other programs write it. */
+const REST = /^et\.? al\.?$/i;
 /** The authors named, and whether the list ends with "et al." for the rest. */
 export function namedAuthors(authors: string[]): { named: string[]; more: boolean } {
   const more = authors.length > 1 && /^et al\.?$/i.test(authors[authors.length - 1].trim());
@@ -221,6 +226,7 @@ export const groupLike = (name: string): boolean => isInstitution(name.trim()) |
 export function surname(author: string): string {
   const a = author.trim(), group = groupName(a);
   if (group !== null) return group;
+  if (REST.test(a)) return a;
   // (a suffix after initials that follow the family name, "Smith JA, Jr.": as without its comma)
   const early = a.replace(SUFFIX_AFTER, '');
   if (early !== a && !early.includes(',') && /\s/.test(early) && areInitials(early.split(/\s+/).pop()!)) return surname(early);
@@ -906,7 +912,7 @@ function bibtexNames(field: string): string[] {
     const whole = n[0] === '{' && shut === from + all.trimEnd().length - 1;
     // (a family name of several words is in braces: Johannes {van der Waals})
     const family = /\s(\{[^\\{}][^{}]*\})$/.exec(n);
-    if (last && names.length && n === 'others') names.push(ET_AL);
+    if (last && names.length && (n === 'others' || REST.test(n))) names.push(ET_AL);
     else if (whole) names.push(groupAuthor(plain(n)));
     else if (family && !n.includes(',')) names.push(`${plain(family[1])}, ${plain(n.slice(0, family.index))}`);
     else names.push(flipName(plain(n)));
@@ -974,7 +980,7 @@ export function parseBibtex(text: string): Reference[] {
 interface RisEntry { tags: Record<string, string>; AU: string[] }
 
 /** An AU line as an author: "Last, First" as it is; with no comma, a group's name ("Example and Sample") and a family name that starts with a small letter ("van der Example") are cited whole. */
-const risAuthor = (name: string): string => (name.includes(',') ? name : /\s(?:and|&|of|for)\s/i.test(name) ? groupAuthor(name) : /^\p{Ll}/u.test(name) ? familyAlone(name) : name);
+const risAuthor = (name: string): string => (REST.test(name.trim()) ? ET_AL : name.includes(',') ? name : /\s(?:and|&|of|for)\s/i.test(name) ? groupAuthor(name) : /^\p{Ll}/u.test(name) ? familyAlone(name) : name);
 
 function risRef({ tags: e, AU }: RisEntry): Reference {
   const type = ({ JOUR: 'article', JFULL: 'article', EJOUR: 'article', BOOK: 'book', CHAP: 'chapter', THES: 'thesis', ELEC: 'web' } as Record<string, RefType>)[e.TY] ?? 'misc';
