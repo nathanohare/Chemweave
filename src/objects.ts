@@ -306,6 +306,8 @@ export function bezPathAt(pts: Vec[], t: number): Vec {
 /** A run of cubic curves (as bezPoints gives it) as a line of short straight pieces, `per` to a curve. */
 export function sampleBez(pts: Vec[], per = 48): Vec[] {
   const n = (pts.length - 1) / 3;
+  // (one of thousands of curves, each short, in fewer pieces: at most about 20,000, or 4 to a curve)
+  if (n * per > 20_000) per = Math.max(Math.min(4, per), Math.floor(20_000 / n));
   const out: Vec[] = [];
   for (let i = 0; i <= n * per; i++) out.push(bezPathAt(pts, i / per));
   return out;
@@ -363,7 +365,8 @@ export function portNear(shapes: Iterable<Shape>, p: Vec, tol: number, skip?: nu
     if (!ps) continue;
     ps.forEach((q, i) => {
       const d = dist(q, p);
-      if (d <= tol && d < bd) { bd = d; best = { shape: s.id, port: i, at: q }; }
+      // (as near but for rounding is as near: the top shape's point)
+      if (d <= tol && d < bd - 1e-6) { bd = d; best = { shape: s.id, port: i, at: q }; }
     });
   }
   return best;
@@ -422,8 +425,9 @@ export function elbowRoute(r: Curve, turnOf?: TurnOf): Vec[] {
   return out;
 }
 
-/** Point halfway along an arrow (on the arc, for curved arrows). */
-export function arrowMid(r: Curve): Vec {
+/** Point halfway along an arrow (on the arc, for curved arrows; on its route, for an elbow connector: elbowRoute, which `turnOf` is for). */
+export function arrowMid(r: Curve, turnOf?: TurnOf): Vec {
+  if (isElbow(r)) return polylineAt(elbowRoute(r, turnOf), 0.5).at;
   const bz = bezPoints(r);
   if (bz) return bezPathAt(bz, (bz.length - 1) / 6);
   if (!r.sweep) return mul(add(r.tail, r.head), 0.5);

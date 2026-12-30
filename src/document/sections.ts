@@ -9,8 +9,8 @@
 import type { ParaStyle } from '../model';
 import * as rt from '../richtext';
 import { continuesLine, fitParas, paraCount, reorderedParas } from '../text/paragraphs';
-import { contentKey } from './hf-bodies';
-import { noteLabel, type BreakKind, type DocObject, type DocText, type HeaderFooter, type HfZones, type LineNumbers, type PageBorder, type PageNumFormat, type PageSetup, type SectionBreak } from './document';
+import { HF_KEYS, contentKey } from './hf-bodies';
+import { noteLabel, type BreakKind, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfZones, type LineNumbers, type PageBorder, type PageNumFormat, type PageSetup, type SectionBreak } from './document';
 
 /** A section as laid out: its paragraphs and its settings, with those it takes from the section before filled in. */
 export interface Section {
@@ -135,9 +135,27 @@ function linkedFirstPage(owner: HeaderFooter, titlePg?: boolean): HeaderFooter {
 export function sameHf(a: HeaderFooter, b: HeaderFooter, objects?: Record<number, DocObject | undefined>): boolean {
   if (a === b) return true;
   const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof HeaderFooter>;
-  return [...keys].every((k) => a[k] === b[k] || (!a[k] && !b[k]) || JSON.stringify(a[k]) === JSON.stringify(b[k])
-    || (!!objects && k === 'bodies' && contentKey(a[k], objects) === contentKey(b[k], objects)));
+  return [...keys].every((k) => a[k] === b[k] || (!a[k] && !b[k]) || (k === 'bodies' ? sameBodies(a.bodies, b.bodies, objects) : JSON.stringify(a[k]) === JSON.stringify(b[k])));
 }
+
+/** The bodies compared one by one: thousands of sections of a file go on with the same long header, which is not gone through for each. */
+function sameBodies(a: HeaderFooter['bodies'], b: HeaderFooter['bodies'], objects?: Record<number, DocObject | undefined>): boolean {
+  if (!a || !b) return false;
+  return HF_KEYS.every((k) => {
+    const x = a[k], y = b[k];
+    if (x === y) return true;
+    if (!x || !y || textLength(x) !== textLength(y)) return false;
+    // (the two of a file are asked about many times over, for each way that one section may go on with the other)
+    const met = lastSame.get(x);
+    if (objects && met?.to === y && met.objects === objects) return met.same;
+    const same = JSON.stringify(x) === JSON.stringify(y) || (!!objects && contentKey(x, objects) === contentKey(y, objects));
+    if (objects) lastSame.set(x, { to: y, objects, same });
+    return same;
+  });
+}
+/** What each body read from a file was last compared with. */
+const lastSame = new WeakMap<HfBody, { to: HfBody; objects: Record<number, DocObject | undefined>; same: boolean }>();
+const textLength = (b: HfBody): number => b.runs.reduce((n, r) => n + r.text.length, 0);
 
 /** Whether a header and footer have text or anything else of their own for a first page (Word keeps it with Different First Page off too). */
 export const hasFirst = (hf: HeaderFooter): boolean =>

@@ -295,12 +295,19 @@ const MOST_LOST_LINKS = 1000;
 /** Is a relationship of this type the one from a link to its workbook (Excel has a few kinds: a path, a missing one, one in its start folder)? */
 const toWorkbook = (type: string): boolean => type.endsWith('/externalLinkPath') || type.includes('/xlExternalLinkPath/');
 
+/** And of this one: the workbook's path in full, which Excel writes beside the other when it is long. */
+const isLongPath = (type: string): boolean => type.endsWith('/externalLinkLongPath');
+
+/** XML text without its comments (one not closed goes on to the end). */
+const uncommented = (t: string): string => t.split('<!--').map((part, i) => { const end = i ? part.indexOf('-->') : -3; return i && end < 0 ? '' : part.slice(end + 3); }).join('');
+
 /** A link to another workbook with nothing but the workbook it is to, as its relationships say (ECMA-376 part 1, 18.14.7), or a name for one they don't. */
 function bareLink(pkg: PackageReader, path: string): Pick<KeptTree, 'parts' | 'rels'> & { known: boolean } {
   let to: { type: string; target: string } | undefined;
   try {
-    const out = !path ? [] : [...pkg.rels(path).values()].filter((r) => r.external);
-    to = out.find((r) => toWorkbook(r.type)) ?? out[0];
+    // (one of another kind, a web link say, isn't to a workbook)
+    const out = path ? [...pkg.rels(path).values()].filter((r) => r.external) : [];
+    to = out.find((r) => toWorkbook(r.type)) ?? out.find((r) => isLongPath(r.type));
   } catch { /* damaged too */ }
   return {
     known: !!to,
@@ -311,7 +318,8 @@ function bareLink(pkg: PackageReader, path: string): Pick<KeptTree, 'parts' | 'r
 
 /** The file an external link points at, by its name ("Inventory.xlsx"; '' when the link doesn't say). */
 function linkedFile(t: KeptTree): string {
-  const target = t.rels.find((r) => r.from === t.path && r.external)?.target ?? '';
+  const out = t.rels.filter((r) => r.from === t.path && r.external);
+  const target = (out.find((r) => toWorkbook(r.type)) ?? out.find((r) => !r.type.endsWith('/hyperlink')))?.target ?? '';
   return linkedName(target);
 }
 
@@ -2921,7 +2929,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       // (its XML names the workbook by a relationship, which may be what is missing; read from the text, as the part can be tens of megabytes)
       const text = tree.parts.find((p) => p.path === path)?.xml;
       if (text !== undefined && !/[<:]externalLink[\s>]/.test(text)) return null; // (another kind of part)
-      const book = /[<:]externalBook\s([^<>]*)/.exec((text ?? '').slice(0, 10_000))?.[1] ?? '', id = /:id\s*=\s*["']([^"']*)["']/.exec(book)?.[1];
+      const book = /[<:]externalBook\s([^<>]*)/.exec(uncommented((text ?? '').slice(0, 10_000)))?.[1] ?? '', id = /:id\s*=\s*["']([^"']*)["']/.exec(book)?.[1];
       if (id && !pkg.rels(path).has(id)) return null;
       return { ...tree, parts: tree.parts.map((p) => (p.type || p.path !== path ? p : { ...p, type: LINK_TYPE })) };
     } catch (e) {

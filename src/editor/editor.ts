@@ -147,7 +147,7 @@ import { putTorsion, refitTorsion, torsionFrameOf, type TorsionData } from '../d
 import {
   applyDiagramStructures, diagramContents, diagramFrameOf, overItems, heldLane, heldLines, putDiagram, refitDiagramStructures, refitDiagrams, ungroupDiagram, type DiagramData,
 } from '../design/diagrams';
-import { attachWhereItIs, placeAttached, refitAttached, withTiedText } from './attached';
+import { attachWhereItIs, looseFlags, placeAttached, refitAttached, withTiedText } from './attached';
 import { fullLook, lookCaption, USUAL } from './tied-look';
 import { shownFragments, isHidden } from '../live/visible';
 import { atomDrawn, atomPickable, figureHeld, frameAround, frameBox, frameMembers, refitFrames, refitChangedFrames, defaultPad, holdsNothing, thingsInside } from './frames';
@@ -578,7 +578,7 @@ interface Drag {
   fromAny?: Vec[];
   /** The lone pair to draw, once let go, for the arrow whose tail is being dragged onto an atom with none drawn. */
   pairFor?: PushArrow;
-  /** The pointer that draws or erases ink: no other one's moves or release count. */
+  /** The pointer that drags: no other one's moves or release count. */
   pointerId?: number;
   /** Something was selected when the button went down (a marquee rewrites the selection as it goes). */
   hadSel?: boolean;
@@ -1994,6 +1994,9 @@ export class Editor {
   private onDown(e: PointerEvent): void {
     // a mouse's Back and Forward buttons are no clicks on the drawing
     if (e.pointerType === 'mouse' && (e.button === 3 || e.button === 4)) return;
+    // (a second pointer, a finger on the screen while the mouse drags, does nothing at all)
+    const busy = this.drag;
+    if (busy && busy.mode !== 'ink' && busy.mode !== 'ink-erase' && busy.pointerId !== undefined && busy.pointerId !== e.pointerId && this.r.overlay.hasPointerCapture?.(busy.pointerId)) return;
     // (a right-button drag before this press says nothing about the menu this press may open)
     this.rightDragged = false;
     // (a touch comes with no move before it)
@@ -2015,6 +2018,8 @@ export class Editor {
       this.drag = null;
       this.inkUp(inking);
     }
+    // (a drag whose own pointer is gone was never told its end, and ends here, or its step would stay open and Undo do nothing)
+    if (this.drag) this.endPress(this.drag);
     if (this.inkDown(e)) return;
     // picking a focal point: this click names the atom, bond or ring
     if (this.focalPicking && e.button === 0) { this.pickFocalAt(this.docPoint(e)); return; }
@@ -2060,7 +2065,7 @@ export class Editor {
       if (cap.pointerDown(p, e.shiftKey, e.ctrlKey || e.metaKey)) return;
       const rect = this.r.overlay.getBoundingClientRect();
       this.r.overlay.setPointerCapture(e.pointerId);
-      this.drag = { start: p, startScreen: { x: e.clientX - rect.left, y: e.clientY - rect.top }, hit: null, button: 0, moved: false, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey || e.metaKey, mode: 'text', last: p };
+      this.drag = { pointerId: e.pointerId, start: p, startScreen: { x: e.clientX - rect.left, y: e.clientY - rect.top }, hit: null, button: 0, moved: false, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey || e.metaKey, mode: 'text', last: p };
       return;
     }
     // a link in a caption: Ctrl+click follows it (or a plain click with the Select tool, when
@@ -2111,7 +2116,7 @@ export class Editor {
     if (e.button === 0 && !this.painter && this.tool.kind === 'pen') {
       this.r.overlay.setPointerCapture(e.pointerId);
       const p = this.wallPoint(this.docPoint(e)), rect = this.r.overlay.getBoundingClientRect();
-      this.drag = { start: p, startScreen: { x: e.clientX - rect.left, y: e.clientY - rect.top }, hit: null, button: 0, moved: false, shift: e.shiftKey, alt: e.altKey, ctrl: false, mode: 'pen', last: p };
+      this.drag = { pointerId: e.pointerId, start: p, startScreen: { x: e.clientX - rect.left, y: e.clientY - rect.top }, hit: null, button: 0, moved: false, shift: e.shiftKey, alt: e.altKey, ctrl: false, mode: 'pen', last: p };
       return;
     }
     this.keyHot = null;
@@ -2122,7 +2127,7 @@ export class Editor {
     if (this.liveRoute() && e.button === 0) {
       if (!this.curvedTool()) this.dropRoute();
       else {
-        this.drag = { start: p, startScreen: { x: e.clientX - rect.left, y: e.clientY - rect.top }, hit: null, button: 0, moved: false, shift: e.shiftKey, alt: e.altKey, ctrl: false, mode: 'route', last: p };
+        this.drag = { pointerId: e.pointerId, start: p, startScreen: { x: e.clientX - rect.left, y: e.clientY - rect.top }, hit: null, button: 0, moved: false, shift: e.shiftKey, alt: e.altKey, ctrl: false, mode: 'route', last: p };
         return;
       }
     }
@@ -2141,7 +2146,7 @@ export class Editor {
     if (handle?.kind === 'arrow' && (handle.which === 'ea' || handle.which === 'eb')) handle = { ...handle, off: sub(p, handle.off ? sub(handle.at, handle.off) : handle.at) };
     const hit = handle || rotating || tilt ? null : this.hitTest(p);
     this.drag = {
-      start: p, startScreen: { x: e.clientX - rect.left, y: e.clientY - rect.top }, hit, button: e.button, moved: false,
+      pointerId: e.pointerId, start: p, startScreen: { x: e.clientX - rect.left, y: e.clientY - rect.top }, hit, button: e.button, moved: false,
       shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey || e.metaKey, mode: handle ? 'handle' : rotating ? 'rotate' : 'none', last: p, path: [p],
       ...(e.shiftKey ? { pressShift: true } : {}),
       ...(painting ? { paint: true } : {}),
@@ -2376,7 +2381,8 @@ export class Editor {
             const at = doc.bonds.get(b)?.a1;
             if (at !== undefined && !open.has(at)) for (const x of doc.fragmentOf(at)) open.add(x);
           }
-          const shapes = new Set([...tied.shapes].filter((id) => { const s = doc.shapes.get(id); return !s || !isChiralFlag(s) || !s.pin?.ref.some((x) => open.has(x)); }));
+          const loose = new Set(open.size ? looseFlags(doc, (first) => open.has(first)) : []);
+          const shapes = new Set([...tied.shapes].filter((id) => { const s = doc.shapes.get(id); return !s || !isChiralFlag(s) || !(loose.has(id) || s.pin?.ref.some((x) => open.has(x))); }));
           const part = copiedDrawing(this.doc, { ...tied, shapes, leftOut: ids.leftOut });
           const pb = part.bounds();
           if (pb) this.sel = insertDrawing(this.doc, part, { x: (pb.x1 + pb.x2) / 2, y: (pb.y1 + pb.y2) / 2 }, 'Copy');
@@ -2631,6 +2637,14 @@ export class Editor {
         // dragging across empty space makes a text box that wide
         return d.hit && d.hit.kind === 'caption' ? 'move' : d.hit ? 'none' : 'draw';
     }
+  }
+
+  /** End a press whose own end was never told where it got to, as if let go there; one that hadn't moved is forgotten. */
+  private endPress(d: Drag): void {
+    if (!d.moved) { this.drag = null; this.relock(); return; }
+    const at = this.lastClient ?? { x: 0, y: 0 };
+    this.relock();
+    this.onUp({ type: 'pointercancel', pointerId: d.pointerId, button: d.button, clientX: at.x, clientY: at.y, shiftKey: d.shift, altKey: d.alt, ctrlKey: d.ctrl, metaKey: false, timeStamp: performance.now(), preventDefault: () => {} } as unknown as PointerEvent);
   }
 
   /**
@@ -7252,7 +7266,7 @@ export class Editor {
     for (const ar of doc.arrows.values()) {
       if (oleHidden(ar) || held.arrows.has(ar.id)) continue;
       const pts = arrowPoints(ar, 24, turnsIn(doc.shapes));
-      const b = { x1: Math.min(...pts.map((q) => q.x)), y1: Math.min(...pts.map((q) => q.y)), x2: Math.max(...pts.map((q) => q.x)), y2: Math.max(...pts.map((q) => q.y)) };
+      const b = { x1: minOf(pts.map((q) => q.x)), y1: minOf(pts.map((q) => q.y)), x2: maxOf(pts.map((q) => q.x)), y2: maxOf(pts.map((q) => q.y)) };
       if (overlaps({ x1: b.x1 - 2, y1: b.y1 - 2, x2: b.x2 + 2, y2: b.y2 + 2 })) sel.arrows.add(ar.id);
     }
     for (const s of doc.shapes.values()) {
@@ -7576,6 +7590,8 @@ export class Editor {
     const kept = this.keptByNotes(picked, s);
     // (the repeat brackets of groups that go whole go with them, worked out while all is still there)
     const brackets = this.bracketsGoing(s, kept);
+    // (and the chiral flag of a structure that goes whole, stuck to it or not)
+    const flags = looseFlags(doc, (first) => [...doc.fragmentOf(first)].every((id) => s.atoms.has(id) && !kept.has(id)));
     doc.edit('Delete', () => {
       // (shapes first: a charge sign or radical dot finds the atom it is stuck to while it is still
       // there, rather than taking one from an atom nearby that stays)
@@ -7584,7 +7600,7 @@ export class Editor {
       for (const id of s.atoms) if (!kept.has(id)) doc.removeAtom(id);
       for (const id of s.captions) doc.removeCaption(id);
       for (const id of s.arrows) doc.removeArrow(id);
-      for (const id of brackets) doc.removeShape(id);
+      for (const id of [...brackets, ...flags]) doc.removeShape(id);
     });
     this.sel = emptySel();
     this.changed();
@@ -8436,7 +8452,7 @@ export class Editor {
   cleanUp(seeds: Map<number, Vec>[] = []): false | 'kept' | 'brackets' | { k: number; of: number; label: string; only?: true } {
     const doc = this.doc;
     const frags = this.cleanUpTargets();
-    const key = frags.map((f) => Math.min(...f)).sort((a, b) => a - b).join(',');
+    const key = frags.map((f) => minOf(f)).sort((a, b) => a - b).join(',');
     // stepping through other ways is for picked structures, not a whole drawing's worth
     const picked = this.sel.atoms.size > 0;
     const c = this.cleanCycle;
@@ -8520,7 +8536,7 @@ export class Editor {
   cleanUpChoices(seeds: Map<number, Vec>[] = []): { frags: Set<number>[]; options: CleanUpOption[][] } {
     const c = this.cleanCycle;
     const frags = this.cleanUpTargets();
-    const key = frags.map((f) => Math.min(...f)).sort((a, b) => a - b).join(',');
+    const key = frags.map((f) => minOf(f)).sort((a, b) => a - b).join(',');
     // straight after a Clean Up, offer the ways worked out from the drawing as it was before it
     if (c && c.version === this.doc.version && c.key === key) return { frags, options: c.options };
     return { frags, options: groupCleanUpOptions(frags.map((f) => cleanUpOptions(this.doc, f, seeds))) };
@@ -10923,6 +10939,20 @@ export class Editor {
   private captionEd: CaptionEditor | null = null;
   /** The caption being typed in (null for a new one). */
   private captionEdId: number | null = null;
+  /** The number of the text box being typed in. */
+  get typedCaptionId(): number | null { return this.typingCaption ? this.captionEdId : null; }
+  /** Finish typing in a text box, which is then the thing selected. */
+  pickTypedCaption(): void {
+    const id = this.typedCaptionId;
+    if (id === null) return;
+    // (selected before the typing ends: what shows the selection is told of the text changed first)
+    this.sel = emptySel();
+    if (this.doc.captions.has(id)) this.sel.captions.add(id);
+    this.closeCaption();
+    // (an emptied text box is gone)
+    if (!this.doc.captions.has(id)) this.sel.captions.delete(id);
+  }
+
   /** The text being typed, if any. */
   get typingCaption(): CaptionEditor | null { return this.captionEd?.isOpen ? this.captionEd : null; }
 

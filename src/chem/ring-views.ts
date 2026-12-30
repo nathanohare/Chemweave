@@ -1578,9 +1578,11 @@ function inBetween(v: number[][], k: number): boolean {
 /**
  * One pass of `flatStandIn`. `asDrawn` holds, by ring (its atoms sorted), the faces of a ring that an
  * earlier pass's redrawing moves, read where it is drawn and kept by the page's faces; null where
- * it wasn't read as a chair or boat there. `read`: rings read already (Haworth projections).
+ * it wasn't read as a chair or boat there. `read`: rings read already (Haworth projections). `own`: set for a pass on a copy made for
+ * it, with the rings round each bond, which stay as they are; the later passes redraw the same copy.
  */
-function standInPass(doc: Doc, atoms: Set<number>, asDrawn: Map<string, Map<number, Face> | null>, read: readonly number[][] = []): RingLayout | null {
+function standInPass(doc: Doc, atoms: Set<number>, asDrawn: Map<string, Map<number, Face> | null>, read: readonly number[][] = [], own?: Map<number, number[][]>): RingLayout | null {
+  const round = own ?? new Map<number, number[][]>();
   // (which way round the ring's atoms go on the page: a face read for one order of the ring is
   // the other face for the other order)
   const pageTurn = (vr: ViewRing) => Math.sign(normalOf(vr.ring.map((id): V3 => { const a = doc.atoms.get(id)!; return [a.x, a.y, 0]; }))[2]) || 1;
@@ -1644,8 +1646,9 @@ function standInPass(doc: Doc, atoms: Set<number>, asDrawn: Map<string, Map<numb
       if (looked.has(bid) || doc.bonds.get(bid)!.order !== 1 || outsideValence(doc.bonds.get(bid)!)) continue;
       looked.add(bid);
       // (not a ring closed by a hydrogen, dative or ionic bond)
-      for (const r of ringsThroughBond(doc, bid, 6, (e) => !outsideValence(e))) {
-        if (r.length !== 6) continue;
+      let rings = round.get(bid);
+      if (!rings) round.set(bid, rings = ringsThroughBond(doc, bid, 6, (e) => !outsideValence(e)).filter((r) => r.length === 6));
+      for (const r of rings) {
         const key = [...r].sort((x, y) => x - y).join(',');
         if (done.has(key)) continue;
         done.add(key);
@@ -1696,7 +1699,9 @@ function standInPass(doc: Doc, atoms: Set<number>, asDrawn: Map<string, Map<numb
   if (out && later) {
     // the rings left: read from a copy with the first rings flat already (each pass flattens at
     // least one ring, so this ends)
-    out = joined(out, standInPass(laidOut(doc, atoms, out), atoms, asDrawn, read));
+    const first = out;
+    if (own) doc.bulk(() => applyLayout(doc, first));
+    out = joined(first, standInPass(own ? doc : laidOut(doc, atoms, first), atoms, asDrawn, read, round));
   }
   return out;
 }

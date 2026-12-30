@@ -1727,7 +1727,7 @@ export class SheetMode {
     // (above or left of each block selected, as many as it has)
     const lines = selectedLines(lineAreas(v.areas(), kind), kind, (a) => (kind === 'row' ? a.r2 - a.r1 : a.c2 - a.c1) + 1);
     // as Excel does, nothing is inserted (and nothing is undone) when it would push something off the sheet
-    if (v.sheet?.insertLosesData(kind, lines[lines.length - 1].at, lines.reduce((a, x) => a + x.n, 0))) {
+    if (v.sheet?.insertsLoseData(kind, [...lines].reverse())) {
       this.host.flash(SHIFT_OFF_SHEET, 8000);
       return;
     }
