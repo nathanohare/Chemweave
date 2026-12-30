@@ -57,6 +57,11 @@ describe('resonance structures', () => {
     const r = res(build([[0, 0], [1, 0.5], [2, 0], ...nitro(-1, -1), ...nitro(3, 1)], [[0, 1], [1, 2], [0, 3], [3, 4, 2], [3, 5], [2, 6], [6, 7, 2], [6, 8]]));
     expect(r.list).toHaveLength(3);
     expect(r.notes.join()).toContain('1 more equivalent structure comes from changing more than one part at once');
+    // (beside a sulfonate, 2 × 3 = 6, of which the drawing with S⁺–O⁻ is none: with its S=O bonds drawn, four of them are listed, and without, three)
+    const beside = (z: number, doubles: number, charge = 2 - doubles) => res(build([[0, 0], [1, 0.5], ...nitro(-1, -1), [2, 0, z, { charge }], ...([[3, 0], [2, 1], [2, -1]] as const).map(([x, y], k): At => [x, y, 8, k < doubles ? {} : minus])],
+      [[0, 1], [0, 2], [2, 3, 2], [2, 4], [1, 5], ...[0, 1, 2].map((k): [number, number, number] => [5, 6 + k, k < doubles ? 2 : 1])]));
+    expect(beside(16, 2).notes.join()).toContain('2 more equivalent structures come');
+    for (const z of [16, 34]) expect(beside(z, 0).notes.join(), `${z}`).toContain('3 more equivalent structures come');
     // (one nitro group has both of its own in the list)
     expect(res(build([[0, 0], ...nitro(1, 1)], [[0, 1], [1, 2, 2], [1, 3]])).notes).toEqual([]);
   });
@@ -73,6 +78,13 @@ describe('resonance structures', () => {
     }
     // (with a chlorine beside it on a plain bond the CH is a stereocenter)
     expect(check(ring(true, 'wedge', 'ortho', 'solid'), ring(false, 'hashWedge', 'ortho', 'solid')).text).toContain('points the other way');
+  });
+  it('a wedge on a bridged ring is kept', () => {
+    // tropane-3-carboxylate has an endo (3α) and an exo (3β) form, two molecules, as tropine and pseudotropine are: NIST WebBook C120296 (endo) and ChEBI:15742 (exo)
+    const tropane = (first: boolean, way: 'wedge' | 'hashWedge') => build([[-1, 0], [-0.9, 1], [0, 1.6], [0.9, 1], [1, 0], [0.5, -0.9], [-0.5, -0.9], [0, 0.4, 7], [0, 2.6], [-0.87, 3.1, 8, first ? {} : minus], [0.87, 3.1, 8, first ? minus : {}]],
+      [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 0], [0, 7], [7, 4], [2, 8, 1, way], [8, 9, first ? 2 : 1], [8, 10, first ? 1 : 2]]);
+    expect(check(tropane(true, 'wedge'), tropane(false, 'hashWedge')).text).toContain('points the other way');
+    expect(check(tropane(true, 'wedge'), tropane(false, 'wedge'))).toMatchObject({ ok: true });
   });
   it('a wedge on a ring across from a double bond or an H-dot is kept', () => {
     // 4-methylcyclohexylideneacetate has an axis of chirality (IUPAC Recommendations 2013, P-92.1.2.1.2.1)

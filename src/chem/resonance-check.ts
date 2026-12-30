@@ -172,7 +172,9 @@ function twoAlike(r: Resonance, id: number): boolean {
     // (round a ring, a double bond or a spiro atom across it holds the mirror image: 4-methylcyclohexylideneacetate, whose ring carbons there are alike)
     const spiro = (x: number) => { const n = base.neighbors(x).map((m) => m.id); return n.length === 4 && n.every((p) => n.some((q) => q !== p && linked(base, x, p, q))); };
     const sided = (x: number) => (base.adj.get(x) ?? []).some((bid) => { const b = base.bonds.get(bid)!; return holdsSides(base, b) && !!sideOf(base, b.a1, b.a2, (n) => n, (p, q) => alikeFlat(r, p, q) && !(ring && linked(base, base.bondBetween(b.a1, p) ? b.a1 : b.a2, p, q))); });
-    if (!arms.some((x) => base.atoms.get(x)!.hDot || handOf(base, x, (n) => n) || sided(x) || ring && spiro(x))) return true;
+    // (and the bridge of a tropane or a bicyclo[3.1.1]heptane is on one side of the ring: an sp3 carbon in the ring by three of its bonds, whose other hydrogen or group has a side)
+    const bridged = (x: number) => { const n = base.neighbors(x).map((m) => m.id); return n.length > 2 && base.bondOrderSum(x) === n.length && n.filter((p) => n.some((q) => q !== p && linked(base, x, p, q))).length > 2; };
+    if (!arms.some((x) => base.atoms.get(x)!.hDot || handOf(base, x, (n) => n) || sided(x) || ring && (spiro(x) || bridged(x)))) return true;
   }
   return false;
 }

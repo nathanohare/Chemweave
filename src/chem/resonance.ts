@@ -691,9 +691,8 @@ export function resonanceOf(doc: Doc, atoms: Iterable<number>, /** Nothing for a
   if (free.length > MAX_PARTS) notes.push(`This structure has ${free.length} separate conjugated parts, and ${MAX_PARTS} were looked at. Select a part to see its own.`);
   const folded = [...base.atoms.values()].filter((a) => a.label && !f.at.has(a.id) && foldsPi(a) && bondedTo(base, a.id).some((n) => { const i = f.at.get(n.id); return i !== undefined && live(f, i); }));
   if (!parts.length) return folded.length ? 'folded' : free.length < (on.length ? on : all).length || [...base.atoms.values()].some((a) => isMetalAtom(a)) ? 'metal' : 'none';
-  const { drawn, rest } = together(f, parts);
+  const { drawn, rest, equal, shown } = together(f, parts);
   // (the parts change one at a time, so a structure with two of them changed is counted in "one of 4" and isn't there)
-  const equal = Number(/^It is one of (\d+) equivalent/.exec(drawn.why)?.[1] ?? 0), shown = 1 + rest.filter((c) => c.grade !== 'minor').length;
   if (parts.length > 1 && equal > shown) notes.push(`Each separate part changes on its own here: ${equal - shown} more equivalent structure${equal - shown > 1 ? 's come' : ' comes'} from changing more than one part at once.`);
   if (rest.length >= MAX_SHOWN) {
     // (the drawn one's other ring alternations, but for one, are the first to go)
@@ -719,11 +718,11 @@ function byMetal(base: Doc, f: Frame, sys: ReadonlySet<number>): boolean {
 /**
  * The conjugated parts of a structure put together. Each structure of a part is drawn with the other parts at their best
  * (as drawn, where that is as good as any), and the drawn one is as good as its worst part. The best come first, in
- * turn from each part.
+ * turn from each part. `equal`: how many equivalent ones there are with the parts changed together, and `shown`: how many of those are here.
  */
-function together(f: Frame, parts: Contributor[][]): { drawn: Contributor; rest: Contributor[] } {
+function together(f: Frame, parts: Contributor[][]): { drawn: Contributor; rest: Contributor[]; equal: number; shown: number } {
   const own = keyOf(f.drawn), here = parts.map((p) => p.find((c) => keyOf(c) === own)!);
-  if (parts.length === 1) return { drawn: { ...here[0], drawn: true }, rest: parts[0].filter((c) => c !== here[0]) };
+  if (parts.length === 1) return { drawn: { ...here[0], drawn: true }, rest: parts[0].filter((c) => c !== here[0]), equal: 0, shown: 0 };
   const best = parts.map((p, k) => here[k].grade === 'minor' ? p[0] : here[k]);
   const plus = (a: Lewis, b: Lewis): Lewis => ({ nb: a.nb.map((n, i) => n + b.nb[i] - f.drawn.nb[i]), pi: a.pi.map((n, i) => n + b.pi[i] - f.drawn.pi[i]) });
   const only = (c: Contributor, s: Lewis): Contributor => ({ ...c, nb: s.nb, pi: s.pi });
@@ -744,8 +743,11 @@ function together(f: Frame, parts: Contributor[][]): { drawn: Contributor; rest:
     return Number(COUNT.exec(best[0]?.why ?? '')?.[1] ?? (best.length === 1 && best[0].grade === 'major' ? 1 : 0));
   }), all = counts.reduce((t, n) => t * n, 1);
   const counted = (c: Contributor): Contributor => (all ? { ...c, why: c.why.replace(COUNT, `It is one of ${all} equivalent`) } : c);
+  // (how many of them are listed: each part at one of its equivalent ones, so not one with a sulfonate at S⁺–O⁻)
+  const top = (c: Contributor) => c.grade === 'major' || c.grade === 'equivalent', fit = (but: number) => best.every((c, j) => j === but || top(c));
+  const listed = new Set(parts.flatMap((_p, k) => (fit(k) ? rows[k].filter(top).map(keyOf) : [])).concat(here.every(top) ? [own] : [])), shown = [own, ...rest.map(keyOf)].filter((k) => listed.has(k)).length;
   const say = (c: Contributor): Contributor => c.grade === 'equivalent' && mixed ? { ...c, grade: 'major', why: c.why.replace('equivalent structures', 'equivalent major structures') } : c;
-  return { drawn: { ...counted(say(poor ?? (all ? here.find((c) => COUNT.test(c.why)) : undefined) ?? here.find((c) => c.grade === 'major' || c.grade === 'equivalent') ?? here[0])), nb: f.drawn.nb, pi: f.drawn.pi, drawn: true }, rest: rest.map((c) => counted(say(c))) };
+  return { drawn: { ...counted(say(poor ?? (all ? here.find((c) => COUNT.test(c.why)) : undefined) ?? here.find((c) => c.grade === 'major' || c.grade === 'equivalent') ?? here[0])), nb: f.drawn.nb, pi: f.drawn.pi, drawn: true }, rest: rest.map((c) => counted(say(c))), equal: all, shown };
 }
 
 /** One structure for each place the electrons can be, and a few of the drawn one's other ring alternations. */
