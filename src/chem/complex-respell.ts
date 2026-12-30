@@ -19,7 +19,7 @@ const diphosphine = (group: string, link: string): string => {
   return name || `P${own}2${n === 1 ? 'CH2' : `(CH2)${n}`}P${own}2`;
 };
 /** A diphosphine ([2], its count [3]) before a metal ([4]), alone or in square brackets or after a cyclopentadienyl ([1]), and what is after the metal ([5]). */
-const CHELATE_FIRST = /^(\[?(?:Cp\*?)?)(\((?:dpp[mepb]|dcpe|dmpe|depe|dippe|dtbpe|P(?:Ph|Cy|Me|Et|iPr|\(tBu\))2(?:CH2|\(CH2\)\d)P(?:Ph|Cy|Me|Et|iPr|\(tBu\))2)\))([23]?)([A-Z][a-z]?)(?![a-z])(.*)$/;
+const CHELATE_FIRST = /^(\[?(?:Cp\*?)?)(\((?:dpp[mepb]|dcpe|dmpe|depe|dippe|dtbpe|[PN](?:Ph|Cy|Me|Et|Bn|\(?[int](?:Pr|Bu)\)?)2(?:(?:CH2){1,4}|\(CH2\)\d|C6H4|\(C6H4\))(?:[PN](?:Ph|Cy|Me|Et|Bn|\(?[int](?:Pr|Bu)\)?)2|NH2|S(?:Me|Et|Ph)))\))([23]?)([A-Z][a-z]?)(?![a-z])(.*)$/;
 /** Each spelling, and what it stands for; the first group is all before the metal and the second the metal, a transition metal. */
 const TRANSITION: readonly [RegExp, string | ((...m: string[]) => string)][] = [
   // (a nitride with a halide after it and no brackets, MoNCl3 or ReNCl2(PPh3)2: no nitrogen chloride beside the metal)
@@ -116,13 +116,15 @@ export function clearerComplex(label: string, transition: (symbol: string) => bo
   const typed = label, beside = label.replace(CHELATE, '');
   if (beside !== label && (beside.match(/[A-Z][a-z]?/g) ?? []).some(transition)) label = label.replace(CHELATE, (all, a: string | undefined, b: string | undefined, link: string, c: string) => ((a ?? b) === c && (a || c === 'tBu' || /^\[?\(P/.test(typed)) ? `(${diphosphine(c, link)})` : all));
   // (any other in brackets beside something, (PtBu2CH2CH2PPh2)PdCl2 or SnCl2(PtBu2CH2CH2PtBu2), or an amine, (NiPr2CH2CH2NiPr2)PdCl2: no platinum or nickel on a CH2)
-  label = label.replace(/([^([]\(|^\[?\((?=[^()]*(?:\([^()]*\)[^()]*)?\)[^)]))(P(?=t)|N(?=i))(tBu|iPr)2(?=C(?:H2|6H4)|\(CH2\))/g, '$1$2($3)2');
+  label = label.replace(/([^([]\(|^\[?\((?=[^()]*(?:\([^()]*\)[^()]*)?\)[^)]))(P(?=t)|N(?=i))(tBu|iPr)2(?:(?=C(?:H2|6H4)|\((?:CH2|C6H4)\))|\(?C([2-4])H([468])\)?(?=[NPAS]))/g, (all, open: string, atom: string, group: string, carbons: string | undefined, hydrogens: string | undefined) => (carbons && Number(hydrogens) !== 2 * Number(carbons) ? all : `${open}${atom}(${group})2${carbons ? `(CH2)${carbons}` : ''}`));
+  // (and one whose first donor has its groups before it, Pd(Cy2PCH2CH2PPh2)Cl2 or Pd(Me2NCH2CH2PPh2)Cl2: two groups on that donor, not a chain on it. Not one that ends in a charged donor, Al(Me2NCH2CH2O)3)
+  label = label.replace(/([^([]\(|^\[?\((?=[^()]*(?:\([^()]*\)[^()]*)?\)[^)]))(tBu|iPr|nPr|nBu|Cy|Ph|Me|Et|Bn)2([PN])(?=(?:(?:CH2){1,4}|C[2-4]H[468]|C6H4|\((?:CH2\)\d?|C[2-4]H[468]\)|C6H4\)))(?:[PN]\(?(?:[int]?Pr|[int]?Bu|Cy|Ph|Me|Et|Bn|H)\)?2|S(?:Me|Et|Ph|tBu|iPr))\))/g, (_all, open: string, group: string, atom: string) => `${open}${atom}${/^[int]/.test(group) ? `(${group})` : group}2`);
   // (and one before its metal, (dtbpe)PdCl2 or (PtBu2CH2PtBu2)Pd(OAc)2, after it, where its ligands are counted)
   const first = CHELATE_FIRST.exec(label);
   if (first && transition(first[4]) && (label !== typed || /^\((?:depe|dippe|dtbpe)\)$/.test(first[2]))) label = `${first[1]}${first[4]}${first[2]}${first[3]}${first[5]}`;
-  // (a carbene with two groups after the metal's other ligands, RuCl2(PCy3)2(=CPh2), read beside its metal)
-  const carbene = /^(Cp\*?|(?:\([A-Za-z\d]{1,8}\)\d?){1,3}|)([A-Z][a-z]?)([A-Z(].{1,40}?|)\(=(C(?:(?:Ph|Me|Et)2|\(O(?:Me|Et)\)(?:Me|Ph|Et|nBu)|\((?:Me|Ph)\)O(?:Me|Et)))\)(.{0,30})$/.exec(label);
-  if (carbene && (carbene[1] || carbene[3]) && transition(carbene[2]) && !carbene[3].includes('=')) return `${carbene[2]}(=${carbene[4]})${carbene[1].startsWith('Cp') ? `(${carbene[1]})` : carbene[1]}${carbene[3]}${carbene[5]}`;
+  // (a carbene with two groups after the metal's other ligands, RuCl2(PCy3)2(=CPh2), read beside its metal, and so are two, W(CO)4(=C(OMe)Ph)2)
+  const carbene = /^(Cp\*?|(?:\([A-Za-z\d]{1,8}\)\d?){1,3}|)([A-Z][a-z]?)([A-Z(].{1,40}?|)\(=(C(?:(?:Ph|Me|Et)2|\(O(?:Me|Et)\)(?:Me|Ph|Et|nBu)|\((?:Me|Ph)\)O(?:Me|Et)))\)([2-4]?)(.{0,30})$/.exec(label);
+  if (carbene && (carbene[1] || carbene[3]) && transition(carbene[2]) && !carbene[3].includes('=')) return `${carbene[2]}(=${carbene[4]})${carbene[5]}${carbene[1].startsWith('Cp') ? `(${carbene[1]})` : carbene[1]}${carbene[3]}${carbene[6]}`;
   for (const [form, to] of TRANSITION) {
     const m = form.exec(label);
     if (m && transition(m[2])) return typeof to === 'string' ? label.replace(form, to) : label.replace(form, to as (...a: string[]) => string);
