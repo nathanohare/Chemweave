@@ -40,7 +40,7 @@ describe('help behind an "i"', () => {
     expect(s).toContain("if (h === 'δ (ppm)') addInfo(th, 'Rows without a number in δ are skipped.')");
     expect(s).not.toContain("note.textContent = 'Rows without a number");
   });
-  it('Settings ▸ Apps and System: the File Types heading carries the platform note', () => {
+  it('File Types and Explorer Integration: the File Types heading carries the platform note', () => {
     const s = src('src/ui/file-types-page.ts');
     expect(s).toContain("subhead('File Types', host.platform === 'web'");
     expect(s).not.toMatch(/\bnote\(/);

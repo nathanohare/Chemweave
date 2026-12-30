@@ -4214,6 +4214,11 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
     // (the rows hidden under its conditions are the filter's, as before saving: they go with a table cut and pasted, and show again with them)
     // (not where the list has a folded group: its rows would be taken to pass)
     if (Object.keys(f.conditions).length && !foldedSpans(s, 'row').some((g) => g.from <= f.range.r2 && g.to >= f.range.r1)) markFiltered(s, f.range);
+    // (where a condition that can't be asked marked the rows outside the groups, those in them that fail another are the filter's too)
+    else if ([...s.hiddenRows].some(([r, by]) => by === 'filter' && r > f.range.r1 && r <= f.range.r2)) {
+      const conds = Object.entries(f.conditions);
+      for (const [r, by] of [...s.hiddenRows]) if (by !== 'filter' && r > f.range.r1 && r <= f.range.r2 && conds.some(([c, cond]) => s.passes(r, Number(c), cond) === false)) s.setRowHidden(r, true, 'filter');
+    }
   } });
   for (const t of foreignTables) t.id = newTableId();
   // conditional formatting and validation rules from Excel's copy were given ids as read, which
@@ -4890,8 +4895,14 @@ function unescapeWildcards(t: string): string | null {
 
 /** Mark the hidden rows of a filter's list as the filter's (setRowHidden), but for a folded group's: for one with a condition that can't be asked about a row. */
 function markFiltered(s: Sheet, R: Range): void {
-  const folds = foldedSpans(s, 'row');
-  for (const r of [...s.hiddenRows.keys()]) if (r > R.r1 && r <= R.r2 && !folds.some((g) => r >= g.from && r <= g.to)) s.setRowHidden(r, true, 'filter');
+  // (the folded groups' rows, one stretch after another: a sheet can have thousands of both)
+  const folds: { from: number; to: number }[] = [];
+  for (const g of foldedSpans(s, 'row').sort((a, b) => a.from - b.from)) { const l = folds[folds.length - 1]; if (l && g.from <= l.to + 1) l.to = Math.max(l.to, g.to); else folds.push({ from: g.from, to: g.to }); }
+  let k = 0;
+  for (const r of [...s.hiddenRows.keys()].sort((a, b) => a - b)) {
+    while (k < folds.length && folds[k].to < r) k++; // bounded: by the folded groups
+    if (r > R.r1 && r <= R.r2 && !(k < folds.length && folds[k].from <= r)) s.setRowHidden(r, true, 'filter');
+  }
 }
 
 /** Our filter over the rows Excel's has now, where they aren't those it was given (ModelSheet.filterTo): some were added at its end there, or taken off. */

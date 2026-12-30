@@ -73,7 +73,7 @@ These came first and every later rule builds on them.
 | S17 | The same command has the same icon in every mode (only the accent color differs); Document's Insert tab icons are the reference style; text-only ribbon commands get icons. | People find commands by icon. |
 | S18 | Settings that change a look show a live preview, drawn by Chemweave, that updates with the control; shorten long dropdowns, show one sample beside it, and put examples in the tooltip. | A setting's name rarely says what it looks like. |
 | S19 | Distance settings show the distance on the preview like a technical (CAD) drawing, have sensible ranges, and keep everything visible at the extremes. | A number means nothing without seeing what it measures. |
-| S20 | Group related settings under subheadings; app and device integration settings have their own page ("Apps and System"). | Long settings pages are scanned, not read. |
+| S20 | Group related settings under subheadings; app and device integration settings have their own window ("File Types and Explorer Integration"). | Long settings pages are scanned, not read. |
 | S21 | Controls that do not help on a given table or panel are not shown there (for example no search box on Solvents or Miscibility). | Less to look at. |
 | S22 | Previews show the whole result (double bonds, live Shift and Ctrl changes). | A partial preview misleads. |
 | S23 | Status bar hints show only when their key does something right now. | Hints that are always there are ignored. |
