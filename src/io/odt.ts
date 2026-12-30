@@ -985,7 +985,7 @@ class OdtReader {
       this.columnCells.set(t, (out = []));
       const list = out, walk = (e: Element, depth: number): void => {
         for (const c of kids(e)) {
-          if (c.localName === 'table-column') for (let n = Math.max(1, Number(attr(c, 'table', 'number-columns-repeated')) || 1); n > 0 && list.length < 1000; n--) list.push(attr(c, 'table', 'default-cell-style-name'));
+          if (c.localName === 'table-column') for (let n = Math.min(1000, Math.max(1, Number(attr(c, 'table', 'number-columns-repeated')) || 1)); n > 0 && list.length < 1000; n--) list.push(attr(c, 'table', 'default-cell-style-name'));
           else if (/^table-(?:header-columns|columns|column-group)$/.test(c.localName) && depth < 8) walk(c, depth + 1);
         }
       };

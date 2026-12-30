@@ -24,6 +24,7 @@ import { parseHtmlTable } from '../src/io/table-clip';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { Doc, type TableData, type TextRun } from '../src/model';
 import { bracketsAround } from '../src/objects';
+import { HEADER, typeFromText } from '../src/si/si-import-spectra';
 import { drawLayout } from '../src/text/draw';
 import { layoutText } from '../src/text/layout';
 
@@ -115,4 +116,10 @@ it('a repeat group that only a hydrogen bond crosses names no bond across its br
   const x = writeCdxml(doc);
   expect(x).toContain('<bracketedgroup');
   expect(x).not.toContain('<crossingbond');
+});
+
+it('a title with gHSQC, DOSY, HETCOR or INADEQUATE names a 2-D spectrum, and the word inadequate none', () => {
+  expect(['gHSQC', '1H-13C gHMBC', 'edHSQC', 'DOSY', '1H DOSY NMR', 'HETCOR', 'EXSY', '13C-13C INADEQUATE'].map(typeFromText)).toEqual(Array(8).fill('2D NMR'));
+  expect(['1D 13C INADEQUATE', 'The yield was inadequate'].map(typeFromText)).toEqual(['13C', '']);
+  expect(HEADER.test('The yield was inadequate')).toBe(false);
 });
