@@ -12,7 +12,7 @@ import { savedMolfile, smilesMolfile, toMolfile } from '../src/chem/molfile';
 import { stepRing, viewRingOf, type RingStep } from '../src/chem/ring-views';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
-import { addMolfile, molfileToSave } from '../src/io/chem-formats';
+import { addMolfile, molfileToSave, readScene, sceneToDoc, writeMrvFile } from '../src/io/chem-formats';
 import { readCml, writeCml } from '../src/io/cml';
 import { Doc, type BondDisplay } from '../src/model';
 
@@ -48,6 +48,16 @@ describe('a dative bond to a metal written last in its label', () => {
       if (at) expect(xml).toContain(`EndAttach="${at}"`);
       const back = readCdxml(xml).doc;
       expect(coordination(molfileToSave(back, [...back.atoms.keys()]).molblock), `${label} ${at}`).toEqual([`P>${metal}`]);
+    }
+  });
+  it('is still the label, joined at its metal, when the file is opened again', () => {
+    for (const label of ['COMn(CO)5', 'COPd', 'ClPd', 'CH3Pd', 'OTfAg']) {
+      const doc = new Doc();
+      doc.edit('Draw', () => { doc.addBond(doc.addAtom(0, 0, 7).id, doc.addAtom(30, 0, 6, { label }).id, 1, 'dative'); });
+      for (const [kind, back] of [['mol', again(doc)], ['mrv', sceneToDoc(readScene('mrv', writeMrvFile(doc).text)!, doc.style, null, { fromFile: true }).doc]] as const) {
+        expect([kind, label, [...back.atoms.values()].map((a) => a.label ?? a.z)]).toEqual([kind, label, [7, label]]);
+        expect([kind, label, coordination(molfileToSave(back, [...back.atoms.keys()]).molblock)]).toEqual([kind, label, coordination(molfileToSave(doc, [...doc.atoms.keys()]).molblock)]);
+      }
     }
   });
 });
@@ -235,8 +245,14 @@ describe('labels of carbenes and alkylidenes', () => {
     for (const [label, plain] of [['PtIPrH2Cl2', 'Pt(SIPr)Cl2'], ['RuIMesH2Cl2', 'Ru(SIMes)Cl2'], ['RhIPrH2Cl(COD)', 'Rh(SIPr)Cl(COD)'], ['AuMeIPrH2', 'AuMe(SIPr)'], ['AuMeH2IPr', 'AuMe(SIPr)'], ['RuIMesH2Cl2(CHPh)(PCy3)', 'Ru(SIMes)Cl2(CHPh)(PCy3)']]) same(label, plain);
     for (const x of ['OSiMe3', 'OTMS', 'OCy', 'OTFA', 'NMe2', 'N(SiMe3)2', 'NH2', 'NHPh']) same(`AuIPrH2${x}`, `Au(SIPr)(${x})`);
     same('AuIPrH2OH2+', 'Au(SIPr)(OH2)+');
-    // (and SIPr by that name)
-    same('PtSIPrCl2', 'Pt(SIPr)Cl2'); same('PtIPrCl2', 'Pt(IPr)Cl2'); same('AuIPrOSiMe3', 'Au(IPr)(OSiMe3)'); same('AuIPrOCH3', 'Au(IPr)(OCH3)');
+  });
+  it('counts the chlorides after IPr or SIPr', () => {
+    // (no source needed, here and below: the same label with its brackets written)
+    same('PtSIPrCl2', 'Pt(SIPr)Cl2'); same('PtIPrCl2', 'Pt(IPr)Cl2');
+    expect(of('PtIPrCl2').count).toContain('Pt(II)');
+  });
+  it('has the O of a silyloxide or OCH3 after IPr on the metal', () => {
+    same('AuIPrOSiMe3', 'Au(IPr)(OSiMe3)'); same('AuIPrOCH3', 'Au(IPr)(OCH3)');
   });
   it('takes the anion of an unbracketed salt with H2IMes off the metal, as with SIMes', () => {
     same('Rh(H2IMes)(MeCN)3OTf', 'Rh(SIMes)(MeCN)3OTf');

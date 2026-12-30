@@ -613,8 +613,8 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
   }
   // (alkylidenes, W(CHtBu)2Cl2 or W(CHtBu)(CHPh)Cl2: joined by the double bonds the structure of the label has, X2 each)
   const single = ligands.flatMap((l, k) => (orders[k] === 1 && isYlidene(l) ? [k] : []));
-  // (one CHR that its structure has in a chain instead, PdCl(CHMe)Ph or BrZn(CHMe)CO2Et: one alkyl with the group after it, never an alkylidene)
-  const bridge = !charged && !label.includes('(=') ? ligands.findIndex((l, k) => orders[k] === 2 && isYlidene(l)) : -1;
+  // (one CHR in brackets that its structure has in a chain instead, PdCl(CHMe)Ph or BrZn(CHMe)CO2Et: one alkyl with the group after it, never an alkylidene)
+  const bridge = !charged && !label.includes('(=') ? ligands.findIndex((l, k) => orders[k] === 2 && isYlidene(l) && label.includes(`(${l})`)) : -1;
   if (bridge >= 0 && !metalYlidenes(m[1] + m[2], ext, q)) {
     if (orders[bridge + 1] !== 1 || !/^(?:C(?![a-z])|Me|Et|Ph|Bn|Ar|[inst]?-?(?:Pr|Bu))/.test(ligands[bridge + 1])) return null;
     ligands.splice(bridge, 2, `(${ligands[bridge]})${ligands[bridge + 1]}`); orders.splice(bridge, 2, 1);
