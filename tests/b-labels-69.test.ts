@@ -118,7 +118,7 @@ describe('two halves, germylenes and counts', () => {
     }
   });
   it.each([['[RuCl2(p-cymene)]2', 'RuCl2(p-cymene)'], ['[Pd(OAc)2]2', 'Pd(OAc)2'], ['[Pd(O2CCF3)2]2', 'Pd(O2CCF3)2'], ['[Cu(OAc)2]2', 'Cu(OAc)2']])('%s is two halves', (label, half) => { expect(warned(label)).toBe(''); expect(saved(label)).toBe(canonical(`${saved(half)}.${saved(half)}`)); });
-  // germanium(II) and tin(II) amides and alkyls have two groups and no hydrogen: Davidson, Harris and Lappert, J. Chem. Soc., Dalton Trans. 1976, 2268
+  // germanium(II) and tin(II) amides and alkyls have two groups and no hydrogen: J. Chem. Soc., Dalton Trans. 1976, 2268
   it.each([['((Me3Si)2N)2Ge', 'C[Si](C)(C)N([Ge]N([Si](C)(C)C)[Si](C)(C)C)[Si](C)(C)C'], ['((Me3Si)2CH)2Ge', 'C[Si](C)(C)C([Ge]C([Si](C)(C)C)[Si](C)(C)C)[Si](C)(C)C'], ['Ge(NMe2)2', 'CN(C)[Ge]N(C)C'], ['Ge(OtBu)2', 'CC(C)(C)O[Ge]OC(C)(C)C']])('%s has no hydrogens on its germanium', (label, smiles) => { reads(label, smiles); });
   // Cp2TiCl2 has 16 electrons and Ti(IV); (dppf)PdCl2 16 and Pd(II): Elschenbroich, Organometallics, 3rd ed., the 18-electron rule and its exceptions
   it.each([['Cl2TiCp2', 'Ti(4) 16'], ['Cl2ZrCp2', 'Zr(4) 16'], ['Cl2Pddppf', 'Pd(2) 16'], ['Cl2Nidppp', 'Ni(2) 16'], ['((Me3Si)2N)2Sn', 'Sn(2) 6']])('%s is counted', (label, start) => { expect(count(label).startsWith(start)).toBe(true); });
