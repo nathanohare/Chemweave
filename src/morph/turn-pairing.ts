@@ -40,17 +40,28 @@ function namedBy(m: MorphStep): number[] {
   return [...(m.pairs ?? []).flat(), ...(m.shifts ?? []).flat(), ...(m.slides ?? []).flat(2)];
 }
 
+/** Whether a turn step's pairing starts from a structure with these atoms: one of its starting atoms is among them (or it names none). */
+export function startsIn(m: MorphStep, from: ReadonlySet<number>): boolean {
+  const starts = [...(m.pairs ?? []).map((p) => p[0]), ...(m.shifts ?? []).flat(), ...(m.slides ?? []).flatMap((s) => s[0])];
+  return !starts.length || starts.some((id) => from.has(id));
+}
+
 /**
- * Keep a turn step's pairing on its second structure (`atoms`), in place of one kept there before;
+ * Keep a turn step's pairing on its second structure (`atoms`), in place of one kept there before for the
+ * same step (`from`: the atoms it starts from; another step's, from another drawing of it, stays on an atom of its own);
  * one left on the step's other structures (`others`: the first structure, once the two swapped
  * sides) for this same step is taken off. A pairing there that names none of `atoms` is the step
  * before's (that structure is the second of an earlier turn step), and stays, whichever steps
  * the animation shows now. Call inside an edit.
  */
-export function setTurnMorph(doc: Doc, atoms: number[], m: MorphStep | undefined, others: number[] = []): void {
-  const holder = m ? turnHolder(doc, atoms) : undefined;
+export function setTurnMorph(doc: Doc, atoms: number[], m: MorphStep | undefined, others: number[] = [], from?: number[]): void {
+  const first = from && new Set(from);
+  // (a pairing whose starting atoms are all gone is no step's)
+  const elses = new Set(first ? atoms.filter((id) => { const t = doc.atoms.get(id)?.turnMorph; return !!t && !startsIn(t, first) && startsIn(t, new Set(doc.atoms.keys())); }) : []);
+  const free = atoms.filter((id) => !elses.has(id));
+  const holder = m ? turnHolder(doc, free) : undefined;
   const mine = new Set(atoms);
-  for (const id of atoms) if (id !== holder && doc.atoms.get(id)?.turnMorph) doc.updateAtom(id, { turnMorph: undefined });
+  for (const id of free) if (id !== holder && doc.atoms.get(id)?.turnMorph) doc.updateAtom(id, { turnMorph: undefined });
   for (const id of others) {
     const t = doc.atoms.get(id)?.turnMorph;
     if (t && namedBy(t).some((x) => mine.has(x))) doc.updateAtom(id, { turnMorph: undefined });
@@ -97,7 +108,8 @@ export function tidyTurnMorph(doc: Doc, before: ReadonlyMap<string, unknown>): n
     if (start === undefined) { tidy(); continue; }
     const frag = doc.fragmentOf(start);
     if (j.from !== undefined && frag.has(j.from)) { tidy(); continue; }
-    const holder = turnHolder(doc, frag);
+    // (an atom with no pairing of its own, where there is one: a structure can keep those of two steps)
+    const holder = turnHolder(doc, [...frag].filter((id) => !doc.atoms.get(id)?.turnMorph)) ?? turnHolder(doc, frag);
     if (holder === undefined || holder === j.from) { tidy(); continue; }
     if (j.from !== undefined) doc.updateAtom(j.from, { turnMorph: undefined });
     // (nothing left to keep: the holder, which may have a pairing of its own, is not written to)
