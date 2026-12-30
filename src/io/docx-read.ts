@@ -26,7 +26,7 @@ import { ALG_SIDS, type ProtectKind, type Protection } from '../document/protect
 import { tidyFx } from '../render/picture-fx';
 import { readPictureFx, withLayerFx } from './picture-xml';
 import { DEFAULT_MARGINS, builtInStyle, resolveTable, type TableStyleDef } from '../document/table-styles';
-import { keepDirectBorders, readBorder, readBorders, readLook as readTableLook, readMargins, readRowHeight, readTableFloat, readTableStyle, readTableWidth, sameStyle, styleIsRich } from './docx-table-styles';
+import { atMost, keepDirectBorders, readBorder, readBorders, readLook as readTableLook, readMargins, readRowHeight, readTableFloat, readTableStyle, readTableWidth, sameStyle, styleIsRich, WIDEST_LINE, WORD_WIDEST } from './docx-table-styles';
 import { cleanBorders } from '../document/para-borders';
 import { gradFirst, gradientOk } from './docx-write';
 import { ACS_1996, type DocStyle } from '../style';
@@ -185,7 +185,7 @@ const WARN = {
   damagedSettings: 'The settings of this file were damaged, or nested too deeply to be read, and were left out, with any editing restriction (Restrict Editing) the document had; the text was read.',
   damagedPart: 'A part of this file that holds its properties or settings was damaged and was left out; the text was read.',
   damagedStyles: 'The styles of this file were damaged or missing and were left out; the text was read.',
-  damagedLinks: 'The list of links and pictures of a part of this file (notes, a header or a footer) was damaged, so those in it were left out; the text was read.',
+  damagedLinks: 'The list of links and pictures of this file, or of a part of it (notes, a header or a footer), was damaged, so those in it were left out; the text was read.',
   damagedNumbering: 'The list numbering of this file was damaged or missing and was left out; the text was read.',
   damagedTheme: 'The theme of this file (its theme fonts and colors) was damaged or missing and was left out; the text was read.',
   damagedNotes: 'The footnotes or endnotes of this file were damaged or missing and were left out; the text was read.',
@@ -532,8 +532,6 @@ function inCharset(code: number, charset: number): string {
   return ch === '\ufffd' ? fromCp1252(code) : ch;
 }
 const round = (v: number, k = 100) => Math.round(v * k) / k;
-/** The widest a table or a column of one is in Word, in points: 22 inches. */
-const WORD_WIDEST = 1584;
 const NO_RELS: ReturnType<PackageReader['rels']> = new Map();
 /** A table's gridSpan or gridBefore: Word allows 63 columns (`most`: a table made here, as wide as it was made), so a damaged count is held to that. */
 const gridCount = (v: string | null, least: number, most = WORD_MAX_COLS): number => Math.min(most, Math.max(least, Math.trunc(Number(v ?? least)) || least));
@@ -811,6 +809,8 @@ class DocxReader {
     const pkg = this.pkg;
     this.main = pkg.relOfType('', REL.officeDocument) ?? 'word/document.xml';
     this.part = this.main;
+    // (its list of parts and links is damaged: the text is read without them)
+    try { pkg.rels(this.main); } catch { pkg.drop(this.main.replace(/[^/]*$/, (name) => `_rels/${name}.rels`)); this.warn('damagedLinks'); }
     const doc = this.textPart(pkg.xml(this.main));
     const root = doc?.documentElement;
     const body = root && kid(root, 'body');
@@ -921,7 +921,7 @@ class DocxReader {
     const zone = val('hyphenationZone');
     const caps = el('doNotHyphenateCaps') ? !this.on(el('doNotHyphenateCaps')) : undefined;
     if (!auto && !limit && zone === undefined && caps === undefined) return null;
-    return { auto, ...(limit ? { limit } : {}), ...(zone !== undefined ? { zone: zone / 20 } : {}), ...(caps === false ? { caps } : {}) };
+    return { auto, ...(limit ? { limit } : {}), ...(zone !== undefined ? { zone: atMost(zone / 20) } : {}), ...(caps === false ? { caps } : {}) };
   }
 
   /** Restrict Editing (settings.xml's w:documentProtection, when enforced), with the password's hash as Word keeps it. */
@@ -1033,7 +1033,7 @@ class DocxReader {
   /** A space, an indent or a tab's place in points: no more than Word's own most, 22 inches, either way (a damaged file can say anything). */
   private space(el: Element | null | undefined, name: string): number | undefined {
     const v = this.tw(el, name);
-    return v === undefined ? undefined : Math.max(-WORD_WIDEST, Math.min(WORD_WIDEST, v));
+    return v === undefined ? undefined : atMost(v);
   }
 
   /** A measure in twentieths of a point, in points. */
@@ -1131,7 +1131,7 @@ class DocxReader {
         case 'lang': { const v = this.a(c); if (v) out.lang = v; break; }
         case 'noProof': out.noProof = this.on(c); break;
         // raised or lowered from the line (half-points)
-        case 'position': { const v = parseFloat(this.a(c) ?? ''); if (Number.isFinite(v)) out.raise = v / 2; break; }
+        case 'position': { const v = parseFloat(this.a(c) ?? ''); if (Number.isFinite(v)) out.raise = atMost(v / 2); break; }
         case 'rStyle': {
           const id = this.a(c) ?? '';
           const st = this.charStyle(id);
@@ -1177,7 +1177,7 @@ class DocxReader {
         case 'smallCaps': out.smallCaps = this.on(c); break;
         case 'caps': out.allCaps = this.on(c); break;
         // character spacing (twentieths of a point) and kerning taken off
-        case 'spacing': { const v = parseFloat(this.a(c) ?? ''); out.spacing = Number.isFinite(v) && v ? Math.round((v / 20) * 100) / 100 : undefined; break; }
+        case 'spacing': { const v = parseFloat(this.a(c) ?? ''); out.spacing = Number.isFinite(v) && v ? Math.round(atMost(v / 20) * 100) / 100 : undefined; break; }
         case 'kern': { const v = Number(this.a(c) ?? 0); out.kern = Number.isFinite(v) && v > 0 ? v / 2 : 0; break; }
         // Word 2010's text effects (w14)
         case 'shadow': out.shadow = c.namespaceURI?.includes('2010') ? true : this.on(c) || undefined; break;
@@ -1815,7 +1815,7 @@ class DocxReader {
     const n = Number(this.a(cols, 'num') ?? 1);
     if (n > 1 && n <= 4) {
       page.cols = Math.round(n);
-      const gap = this.tw(cols, 'space');
+      const gap = this.space(cols, 'space');
       if (gap !== undefined && Math.abs(gap - COL_GAP) > 0.5) page.colGap = gap;
     } else if (n > 4) this.warn('manyColumns');
     return page;
@@ -6449,10 +6449,10 @@ class DocxReader {
     const style: PageBorder['style'] = /^thi(ck|n)Thi/.test(val) || val === 'thick' ? 'thick' : val === 'double' || val === 'triple' ? 'double' : /dot/i.test(val) && !/dash/i.test(val) ? 'dotted' : /dash/i.test(val) ? 'dashed' : 'single';
     return {
       style,
-      width: Math.max(0.25, Number(this.a(side, 'sz') ?? 4) / 8),
+      width: Math.min(WIDEST_LINE, Math.max(0.25, Number(this.a(side, 'sz') ?? 4) / 8)),
       color: colourOf(this.a(side, 'color')) ?? '#000000',
       from: this.a(pb, 'offsetFrom') === 'page' ? 'page' : 'text',
-      space: Math.max(0, Number(this.a(side, 'space') ?? 0) || 0),
+      space: Math.min(31, Math.max(0, Number(this.a(side, 'space') ?? 0) || 0)),
     };
   }
 
@@ -7107,7 +7107,7 @@ export function frameOf(fr: Element | null | undefined, a: (name: string) => str
   if (wrap !== 'around' && wrap !== 'notBeside') return undefined;
   if (align !== 'left' && align !== 'center' && align !== 'right') return undefined;
   const gap = parseFloat(a('hSpace') ?? '0');
-  return { w: w / 20, align, wrap: wrap === 'around' ? 'square' : 'topBottom', gap: Number.isFinite(gap) ? gap / 20 : 0 };
+  return { w: atMost(w / 20), align, wrap: wrap === 'around' ? 'square' : 'topBottom', gap: Number.isFinite(gap) ? atMost(gap / 20) : 0 };
 }
 
 /** A shape's gradient fill as written (kept to write back) and its first colour (shown here), where it is one a shape here can keep. */

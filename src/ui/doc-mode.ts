@@ -4630,7 +4630,9 @@ export class DocumentMode {
     if (f.t.protect?.edit === 'forms' && !e.shiftKey) {
       // (one in a table's cell or a text box too, also with another text box or a note open)
       const over = this.objectAt(e.clientX, e.clientY), c = over !== null && this.floatsOver(over) ? null : this.cellAt(p), table = c ? f.t.objects[c.id] : undefined, runs = c && table?.kind === 'table' ? table.table.rows[c.r]?.[c.c]?.runs : undefined;
-      if (c && runs?.some((r) => r.obj !== undefined && f.t.objects[r.obj]?.kind === 'form') && this.startCell(c.id, c.r, c.c) && f.box) {
+      // (not in a table that is deleted)
+      const deleted = !!c && f.t.runs.some((r) => r.obj === c.id && (parseRev(r.rev)?.kind === 'del' || f.gone?.(r)));
+      if (c && !deleted && runs?.some((r) => r.obj !== undefined && f.t.objects[r.obj]?.kind === 'form') && this.startCell(c.id, c.r, c.c) && f.box) {
         const ed = f.box.ed, o = offsetAt(ed.layout(), p.x, p.y);
         const obj = this.formAt(f, ed, p, o);
         if (obj !== undefined) { void this.indexes.fill(obj); return; }
@@ -4638,8 +4640,7 @@ export class DocumentMode {
       // (a text box is in the text, or in the cell under the point)
       const box = over !== null && (!c || f.t.objects[over]?.kind === 'textbox') ? f.t.objects[over] : undefined;
       const mark = box?.kind === 'textbox' ? (runs ?? f.t.runs).find((r) => r.obj === over) : undefined, hidden = !!this.coveredBy(e.clientX, e.clientY);
-      // (not in one that is deleted, or in a table that is)
-      const deleted = !!c && f.t.runs.some((r) => r.obj === c.id && parseRev(r.rev)?.kind === 'del');
+      // (nor in a box that is)
       if (box?.kind === 'textbox' && !deleted && !(mark && (parseRev(mark.rev)?.kind === 'del' || f.gone?.(mark))) && box.runs.some((r) => r.obj !== undefined && f.t.objects[r.obj]?.kind === 'form') && this.startBox(over!) && f.box) {
         const ed = f.box.ed, obj = this.formAt(f, ed, p, offsetAt(ed.layout(), p.x, p.y));
         if (obj !== undefined) { void this.indexes.fill(obj); return; }

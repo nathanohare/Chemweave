@@ -263,26 +263,46 @@ function trackedAs(r: TextRun, rev: string): TextRun {
   return { ...r, rev: change.over ? rev : revText({ kind: 'del', author: change.author, date: change.date, over }) };
 }
 
+/**
+ * A cell's paragraphs, with their settings. In a table put in with changes tracked (`put`), those whose mark was deleted are
+ * one with the next, as they are once the deletion is accepted: what was deleted in it is in neither the text before nor the one after (trackedAs).
+ */
+function paragraphsLeft(cell: TableCell, put: boolean, isTable: (para: TextRun[]) => boolean): { runs: TextRun[]; ps: ParaStyle | undefined; marks: Marks }[] {
+  const out: { runs: TextRun[]; ps: ParaStyle | undefined; marks: Marks }[] = [], breaks = put ? paragraphMarks(cell.runs) : [];
+  const gone = (r: TextRun | undefined): boolean => parseRev(r?.rev)?.kind === 'del';
+  let joins = false;
+  splitParagraphs(cell.runs).forEach((runs, k) => {
+    const ps = cell.paras?.[k], marks = withMarks({}, ps), last = out[out.length - 1];
+    if (joins && last && !isTable(runs) && !isTable(last.runs)) {
+      // (what is left of one of them alone keeps its settings)
+      const left = last.runs.some((r) => !gone(r)) && runs.every(gone);
+      out[out.length - 1] = { runs: [...last.runs, ...runs], ps: left ? last.ps : ps, marks: withMarks(last.marks, marks) };
+    } else out.push({ runs, ps, marks });
+    joins = gone(breaks[k]);
+  });
+  return out;
+}
+
 /** A cell's text as paragraphs of runs (a table in it as its own text, each row a paragraph), each with the settings and marks its paragraph had. */
 function cellParas(t: DocText, cell: TableCell, sep: Separator, N: ParaStyle, column?: Justify, put = false): (TextPiece & { marks: Marks })[] {
   const out: (TextPiece & { marks: Marks })[] = [];
-  splitParagraphs(cell.runs).forEach((para, k) => {
-    const inner = para.length === 1 && para[0].obj !== undefined ? t.objects[para[0].obj] : undefined;
-    const own = withMarks({}, cell.paras?.[k]);
-    if (inner?.kind === 'table') {
+  const tableIn = (para: TextRun[]) => { const o = para.length === 1 && para[0].obj !== undefined ? t.objects[para[0].obj] : undefined; return o?.kind === 'table' ? o : undefined; };
+  for (const { runs: para, ps: own0, marks: own } of paragraphsLeft(cell, put, (para) => !!tableIn(para))) {
+    const inner = tableIn(para);
+    if (inner) {
       const rev = para[0].rev;
       // (one deleted in a table only put in is in neither the text before nor the one after: trackedAs)
-      if (put && parseRev(rev)?.kind === 'del' && !own.xe && !own.ta) return;
-      if (put && parseRev(rev)?.kind === 'del') { out.push({ runs: [], paras: [N], marks: own }); return; }
+      if (put && parseRev(rev)?.kind === 'del' && !own.xe && !own.ta) continue;
+      if (put && parseRev(rev)?.kind === 'del') { out.push({ runs: [], paras: [N], marks: own }); continue; }
       const lines = tableParas(t, inner.table, sep, N, put || parseRev(rev)?.kind === 'ins');
       lines.forEach((l, i) => out.push({ runs: rev ? l.runs.map((r) => trackedAs(r, rev)) : l.runs, paras: l.paras, marks: i === 0 ? withMarks(own, l.marks) : l.marks ?? {}, ...(rev && i ? { rev } : l.rev ? { rev: l.rev } : {}) }));
       if (!lines.length && (own.xe || own.ta)) out.push({ runs: [], paras: [N], marks: own });
     } else {
       // (a cell's alignment, or its column's, is its paragraphs', where they have none of their own)
-      const ps = textSettings(cell.paras?.[k], N), align = cell.align ?? column;
-      out.push({ runs: para, paras: [align && !cell.paras?.[k]?.align ? cleanPara({ ...ps, align: align === 'left' ? undefined : align }) : ps], marks: own });
+      const ps = textSettings(own0, N), align = cell.align ?? column;
+      out.push({ runs: para, paras: [align && !own0?.align ? cleanPara({ ...ps, align: align === 'left' ? undefined : align }) : ps], marks: own });
     }
-  });
+  }
   return out.length ? out : [{ runs: [], paras: [N], marks: {} }];
 }
 

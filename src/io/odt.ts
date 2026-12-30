@@ -949,15 +949,20 @@ class OdtReader {
         const inLine = this.inLine(k).map((f) => points(attr(f, 'svg', 'height')) ?? points(attr(kid(f, 'text-box'), 'fo', 'min-height')) ?? 0);
         tall += maxOf([1.15 * sizeOf(this.resolved(attr(k, 'text', 'style-name'), 'paragraph').text), ...inLine]);
       } else if (k.localName === 'table-row') {
-        const style = (family: string, of: Element) => this.styles.get(styleKey(family, attr(of, 'table', 'style-name') ?? ''));
+        // (what a style gives, or the nearest it inherits from; styles that go round in a circle, in a damaged file, end the search)
+        const given = <T>(family: string, name: string | null, get: (s: OdStyle) => T | undefined): T | undefined => {
+          for (let n = 0, s = this.styles.get(styleKey(family, name ?? '')); s && n < 20; n++) { const v = get(s); if (v !== undefined) return v; s = s.parent ? this.styles.get(styleKey(family, s.parent)) : undefined; }
+          return undefined;
+        };
         const cells = kids(k).filter((c) => c.localName === 'table-cell').slice(0, 20).map((c) => {
-          const pad = style('table-cell', c)?.cell?.pad;
+          // (a cell with no style of its own has the one its row gives its cells)
+          const pad = given('table-cell', attr(c, 'table', 'style-name') ?? attr(k, 'table', 'default-cell-style-name'), (s) => s.cell?.pad);
           const its = (pad?.top ?? 0) + (pad?.bottom ?? 0) + this.linesTall(c, depth + 1, true), rows = Number(attr(c, 'table', 'number-rows-spanned')) || 1;
           if (rows <= 1) return its;
           over.push({ left: rows, to: tall + its });
           return 0;
         });
-        tall += maxOf([style('table-row', k)?.tall ?? 0, ...cells]) * Math.max(1, Math.min(100, Number(attr(k, 'table', 'number-rows-repeated')) || 1));
+        tall += maxOf([given('table-row', attr(k, 'table', 'style-name'), (s) => s.tall || undefined) ?? 0, ...cells]) * Math.max(1, Math.min(100, Number(attr(k, 'table', 'number-rows-repeated')) || 1));
         for (const o of over) if (--o.left <= 0) tall = Math.max(tall, o.to);
         over = over.filter((o) => o.left > 0);
       }
