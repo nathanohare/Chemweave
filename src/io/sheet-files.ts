@@ -21,7 +21,7 @@ import { readOds, isOds } from './ods';
 import { ODF_PASSWORD_NOTE } from './sheet-sniff';
 import { baseName } from './path-name';
 import { PASSWORD_NOTE, passwordKind, odfWithPassword } from './ooxml';
-import { fullTitle, sdHeader, sdTitle, sdValue, titleCut } from './sd-text';
+import { fullTitle, fullTitleTag, sdHeader, sdItems, sdTitle, sdValue, titleCut, unguarded } from './sd-text';
 import { TITLE, TITLE_HEAD, cellText, sdfPlan, structureColumn } from './sdf-plan';
 import { withoutBom } from '../text/bom';
 import { guessCodePage } from '../text/code-page';
@@ -333,28 +333,14 @@ export function readSdRecords(text: string): { records: SdRecord[]; truncated: n
     const end = lines.findIndex((l, i) => i >= 4 && l.startsWith('M  END'));
     if (end < 0) { truncated++; continue; }
     const molblock = lines.slice(0, end + 1).join('\n');
-    const data: [string, string][] = [];
-    for (let i = end + 1; i < lines.length; i++) {
-      const m = /^>.*?<([^>]+)>/.exec(lines[i]);
-      if (!m) continue;
-      const value: string[] = [];
-      for (i++; i < lines.length && lines[i].trim() !== ''; i++) value.push(lines[i]);
-      data.push([m[1].trim(), value.join('\n')]);
-    }
+    const data = sdItems(lines, end + 1).map(({ name, value }): [string, string] => [name, value]);
     out.push({ molblock, title: lines[0].trim(), data });
   }
   // (a name cut to fit the title line is whole in an item of its own: sdfText. Another program's item of that name stays one)
-  const isWhole = (v: string, r: SdRecord) => r.title !== '' && titleCut(v) && sdTitle(v).trim() === r.title;
-  const tags = new Set(out.flatMap((r) => r.data.map(([k]) => k).filter((k) => FULL_TITLE.test(k))));
-  // (of several, the last by number: fullTitle passes the names that columns have)
-  const number = (t: string) => Number(/\((\d+)\)$/.exec(t)?.[1] ?? 1);
-  const tag = [...tags].sort((a, b) => number(b) - number(a)).find((t) => out.every((r) => r.data.every(([k, v]) => k !== t || isWhole(v, r))));
-  if (tag !== undefined) for (const r of out) { const i = r.data.findIndex(([k]) => k === tag); if (i >= 0) r.title = r.data.splice(i, 1)[0][1].replace(/^ (?=\$\$\$\$)/, ''); }
+  const tag = fullTitleTag(out);
+  if (tag !== undefined) for (const r of out) { const i = r.data.findIndex(([k]) => k === tag); if (i >= 0) r.title = unguarded(r.data.splice(i, 1)[0][1]); }
   return { records: out, truncated };
 }
-
-/** The names fullTitle gives. */
-const FULL_TITLE = /^Full Name(?: \(\d{1,4}\))?$/;
 
 /** The note for SD records left out because they were cut short. */
 export function truncatedNote(n: number): string {

@@ -7,7 +7,7 @@
 // fit its width; a word longer than the width sticks out, as in ChemDraw. Coordinates are in points with
 // the origin at the left end of the first line's baseline, as captions are placed.
 
-import { UNSEEN } from './graphemes';
+import { UNSEEN, midCharacter } from './graphemes';
 import type { Justify, ParaStyle, TabStop, TextFx, TextRun } from '../model';
 import { textFx } from './fx';
 import type { Rect } from '../geom';
@@ -950,7 +950,7 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
         let lo = from, hi = end;
         while (hi - lo > 1) { const m = (lo + hi) >> 1; if (wide + widthOf(from, m) <= room + 1e-6) lo = m; else hi = m; }
         // (never within a letter and its accents, or a pair)
-        const inOne = (k: number) => k < be && /^(?:[\uDC00-\uDFFF\u200D\uFE0F]|[\u{1F3FB}-\u{1F3FF}\u{E0020}-\u{E007F}]|\p{M})/u.test(pText.slice(k, k + 2)) || pText[k - 1] === '\u200D' || (k < be && midFlag(k));
+        const inOne = (k: number) => k < be && /^(?:[\uDC00-\uDFFF\u200D\uFE0F]|[\u{1F3FB}-\u{1F3FF}\u{E0020}-\u{E007F}]|\p{M})/u.test(pText.slice(k, k + 2)) || pText[k - 1] === '\u200D' || (k < be && (midFlag(k) || (!flag(k) && midCharacter(pText, k))));
         // (a flag is two regional indicators, counted from the start of their run: UAX #29, GB12)
         const flag = (k: number) => k >= w.start && /^\uD83C[\uDDE6-\uDDFF]/.test(pText.slice(k, k + 2));
         const midFlag = (k: number) => { if (!flag(k)) return false; let n = 0; while (flag(k - 2 * (n + 1))) n++; return n % 2 === 1; };
