@@ -25,8 +25,8 @@ const RULES: RegExp[] = [
   // tert-, sec-, cis-, trans-, rac-, rel- (IUPAC 2013, P-93.1.3), o-, m-, p- (in lower case)
   guardedAt(/(?:tert|sec|cis|trans|rac|rel|o|m|p)(?=-)/g, startsPrefix),
 ];
-/** Brackets of stereodescriptors only: (E), (2E,4Z), (1R,2S), (R*,S*), (S,E), (1r,4r), and locants with a letter or primes: (3aR,7aS), (1′R,2S). */
-const STEREO = /\(((?:\d+[a-z]?[′″']*)?[RSEZrs]\*?(?:,(?:\d+[a-z]?[′″']*)?[RSEZrs]\*?)*)\)/g;
+/** Brackets of stereodescriptors only: (E), (2E,4Z), (1R,2S), (R*,S*), (S,E), (1r,4r), a racemate's (1RS,2SR), and locants with a letter or primes: (3aR,7aS), (1′R,2S). */
+const STEREO = /\(((?:\d+[a-z]?[′″']*)?(?:RS|SR|[RSEZrs]\*?)(?:,(?:\d+[a-z]?[′″']*)?(?:RS|SR|[RSEZrs]\*?))*)\)/g;
 
 /** The parts of a name to print in italics, as [start, end) character ranges. */
 export function italicSpans(name: string): [number, number][] {

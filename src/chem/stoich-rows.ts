@@ -38,7 +38,7 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
   const left = new Set<StoichRow>(), noCount = new Set<StoichRow>();
   // (a repeat group with no count, [CH2]n, is as many units as the person wrote: one unit's formula and weight
   // would be another compound's, so such a structure is weighed no more than a numbered group too large to draw out)
-  const groups = visibleRepeatGroups(doc), counted = withoutIons(groups);
+  const groups = visibleRepeatGroups(doc), counted = withoutIons(groups), numbered = counted.filter((g) => g.count !== null);
   const read = (row: StoichRow, ex: { molblock: string; map: number[]; generic?: unknown[]; repeatLeft?: boolean }, atoms: Iterable<number> = []) => {
     if (ex.generic?.length || genericNamesOf(doc, atoms).length) row.generic = true;
     if (ex.repeatLeft) { row.generic = true; left.add(row); }
@@ -84,7 +84,9 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
     // (a fragment with a net charge, its atoms' or a label's own, NMe3+, is an ion; a nitro group's or an azide's N⁺ and O⁻ or N⁻ add up
     // to none, so a neutral molecule drawn that way is still a molecule of its own)
     // (with each unit of a numbered repeat group counted: a CO₂⁻ and a [CH2CH2NH2⁺]3 are an ion, though they cancel as drawn)
-    const charged = frags.some((f) => chargedWithRepeats(doc, f, counted) || f.reduce((q, id) => { const a = doc.atoms.get(id); return q + (a ? ionCharge(a, doc) || typedIonCharge(a) || raisedCharge(a) : 0); }, 0) !== 0);
+    // (a group with no such number is an ion only beside another: [CH2CH(NH3⁺)]n with its Cl⁻, not a polymer's betaine beside a solvent)
+    const open = frags.filter((f) => chargedWithRepeats(doc, f, counted));
+    const charged = open.length > 1 || open.some((f) => chargedWithRepeats(doc, f, numbered)) || frags.some((f) => f.reduce((q, id) => { const a = doc.atoms.get(id); return q + (a ? ionCharge(a, doc) || typedIonCharge(a) || raisedCharge(a) : 0); }, 0) !== 0);
     if (frags.length > 1 && !charged) {
       // (each numbered repeat group drawn out: CH3-[CH2]4-CH3 is hexane, not the propane drawn)
       for (const f of frags) read({ role: w.role, name: '' }, drawnOutMolfile(doc, f), f);

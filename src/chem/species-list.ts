@@ -167,6 +167,7 @@ const REAGENTS: SpeciesEntry[] = [
   { names: ['2-MeTHF', 'MeTHF'], smiles: 'CC1CCCO1', name: '2-methyltetrahydrofuran', kind: 'reagent' },
   // (small molecules typed by their formulas: named here, a hydrogen bond to one meets the atom that takes it: contactAtom)
   { names: ['CH3NO2', 'MeNO2'], smiles: 'C[N+](=O)[O-]', name: 'nitromethane', kind: 'reagent' },
+  { names: ['CD3NO2'], smiles: '[2H]C([2H])([2H])[N+](=O)[O-]', name: 'nitromethane-d3', kind: 'reagent' },
   { names: ['PhNO2', 'C6H5NO2'], smiles: 'c1ccccc1[N+](=O)[O-]', name: 'nitrobenzene', kind: 'reagent' },
   { names: ['HCHO', 'CH2O'], smiles: 'C=O', name: 'formaldehyde', kind: 'reagent' },
   { names: ['EtCHO', 'CH3CH2CHO'], smiles: 'CCC=O', name: 'propanal', kind: 'reagent' },
@@ -181,7 +182,7 @@ const REAGENTS: SpeciesEntry[] = [
   { names: ['DMF'], smiles: 'CN(C)C=O', name: 'N,N-dimethylformamide', kind: 'reagent' },
   { names: ['DMA', 'DMAc'], smiles: 'CN(C)C(C)=O', name: 'N,N-dimethylacetamide', kind: 'reagent' },
   { names: ['DMSO'], smiles: 'CS(C)=O', name: 'dimethyl sulfoxide', kind: 'reagent' },
-  { names: ['DMSO-d6', 'd6-DMSO'], smiles: '[2H]C([2H])([2H])S(=O)C([2H])([2H])[2H]', name: 'dimethyl sulfoxide-d6', kind: 'reagent' },
+  { names: ['DMSO-d6', 'd6-DMSO', '(CD3)2SO'], smiles: '[2H]C([2H])([2H])S(=O)C([2H])([2H])[2H]', name: 'dimethyl sulfoxide-d6', kind: 'reagent' },
   { names: ['DCM', 'CH2Cl2'], smiles: 'ClCCl', name: 'dichloromethane', kind: 'reagent' },
   { names: ['DCE'], smiles: 'ClCCCl', name: '1,2-dichloroethane', kind: 'reagent' },
   { names: ['MeCN', 'CH3CN', 'ACN'], smiles: 'CC#N', name: 'acetonitrile', kind: 'reagent' },
