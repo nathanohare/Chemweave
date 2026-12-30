@@ -23,6 +23,8 @@ export interface Block {
   at?: { r: number; c: number };
   /** Read from cells on another sheet: its name (unset: the formula's own sheet). */
   sheet?: string;
+  /** ROW's numbers: every value is a number (never an error, which would show through a 0 it is multiplied by). */
+  counts?: true;
   /** Worked out from whole columns or rows: the value of a cell past the ones `block` holds (unset: empty). */
   beyond?: (i: number, j: number) => Value;
 }

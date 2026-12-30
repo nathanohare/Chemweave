@@ -221,7 +221,7 @@ function evalNode(n: Node, host: EvalHost): Arg {
     case 'arr': return plain(array(n.rows.map((r) => r.map((x) => scalar(evalNode(x, host))))));
     case 'bin': {
       const l = evalNode(n.l, host), one = oneOfArray(l), r = evalNode(n.r, host), either = oneOfArray(r) || one;
-      if (isMulti(l) || isMulti(r)) return plain(lift([l, r], ([a, b]) => binary(n.op, a, b)));
+      if (isMulti(l) || isMulti(r)) return plain(lift(n.op === '*' ? timesZeroCut(l, r) : [l, r], ([a, b]) => binary(n.op, a, b)));
       return valueFrom(binary(n.op, scalar(l), scalar(r)), either);
     }
     case 'fn': return call(n.name, n.args, host);
@@ -297,6 +297,14 @@ const cellIn = (b: Arg, i: number, j: number): RefToken | undefined =>
 
 let lambdaDepth = 0;
 
+/** The most times the LAMBDAs of one formula may call themselves, and those of all formulas worked out together, past which each stops at RECURSIONS_LATE. */
+const RECURSIONS = 500_000, RECURSIONS_ALL = 1_000_000, RECURSIONS_LATE = 10_000;
+/** How often each LAMBDA is being called now (by its calculation), and the calls inside themselves counted so far. */
+const lambdasIn = new Map<Node, number>();
+let recursions = 0, recursionsAll = 0;
+/** The sheets are worked out again: their formulas may call as often as before. */
+export function resetLambdaCalls(): void { recursionsAll = 0; }
+
 /** Call a LAMBDA with the arguments written in a formula. */
 function callLambda(f: LambdaValue, argNodes: Node[], host: EvalHost): Arg {
   const refs: Given[] = [];
@@ -311,6 +319,14 @@ function callLambda(f: LambdaValue, argNodes: Node[], host: EvalHost): Arg {
 function applyLambda(f: LambdaValue, args: Arg[], refs: Given[] | undefined, caller: EvalHost): Arg {
   if (args.length !== f.params.length) return plain(ERR.value(`This LAMBDA takes ${f.params.length} value${f.params.length === 1 ? '' : 's'}, not ${args.length}`));
   if (lambdaDepth > 300) return plain(ERR.num('Too many LAMBDA calls inside each other (one that calls itself without stopping?)'));
+  // (one that calls itself twice at each step would go on for years within the 300 above)
+  const inside1 = lambdasIn.get(f.body) ?? 0;
+  if (!lambdaDepth) recursions = 0;
+  if (inside1) {
+    if (recursions >= RECURSIONS || (recursionsAll >= RECURSIONS_ALL && recursions >= RECURSIONS_LATE)) return plain(ERR.num('Too many LAMBDA calls (one that calls itself more than once at each step?)'));
+    recursions++;
+    recursionsAll++;
+  }
   const here = caller.sheetName, there = f.host.sheetName, across = here !== undefined && there !== undefined && here !== there;
   if (across) { args = args.map((a) => blockOnSheet(a, here)); refs = refs?.map((r) => refOnSheet(r, here)); }
   const inside = withVars(f.host, new Map(f.params.map((p, i) => [p, args[i]])), refs);
@@ -318,6 +334,7 @@ function applyLambda(f: LambdaValue, args: Arg[], refs: Given[] | undefined, cal
   const base = f.host.base ?? f.host, was = base.home;
   if (across) base.home = caller.home;
   lambdaDepth++;
+  lambdasIn.set(f.body, inside1 + 1);
   try {
     const v = evalNode(f.body, inside);
     if (!across) return v;
@@ -326,6 +343,7 @@ function applyLambda(f: LambdaValue, args: Arg[], refs: Given[] | undefined, cal
   } finally {
     base.home = was;
     lambdaDepth--;
+    if (inside1) lambdasIn.set(f.body, inside1); else lambdasIn.delete(f.body);
   }
 }
 
@@ -864,7 +882,7 @@ const LAZY: Record<string, (argNodes: Node[], host: EvalHost) => Arg> = {
     if (isMulti(test)) {
       // a test for each value of an array: both answers are needed
       const t = answer(1), f = argNodes.length > 2 ? answer(2) : false;
-      return plain(lift([test, t, f], ([c, x, y]) => { const b = toBool(c); return isError(b) ? b : b ? x : y; }));
+      return plain(lift([test, ...unusedCut(test, [t, f])], ([c, x, y]) => { const b = toBool(c); return isError(b) ? b : b ? x : y; }));
     }
     const c = toBool(scalar(test));
     if (isError(c)) return plain(c);
@@ -1030,6 +1048,44 @@ function fieldValue(argNodes: Node[], host: EvalHost): Arg {
   return array(Array.from({ length: R.r2 - R.r1 + 1 }, (_, i) => Array.from({ length: R.c2 - R.c1 + 1 }, (_, j) => one(R.r1 + i, R.c1 + j))));
 }
 
+/** The numbers of a run of rows as ROW gives them: a million for a whole column, made once for all the formulas worked out together. */
+let rowsMade: { r1: number; r2: number; of: WeakRef<Block> } | null = null;
+function rowNumbers(r1: number, r2: number): Block {
+  const had = rowsMade?.r1 === r1 && rowsMade.r2 === r2 ? rowsMade.of.deref() : undefined;
+  if (had) return had;
+  const made: Block = { ...array(Array.from({ length: r2 - r1 + 1 }, (_, i) => [r1 + i + 1])), counts: true };
+  if (r2 - r1 >= 10_000) rowsMade = { r1, r2, of: new WeakRef(made) };
+  return made;
+}
+
+/** An array as tall as the sheet cut to its first `n` rows, where what it holds past them isn't used. */
+const cutTo = (a: Arg, n: number): Arg => (isBlock(a) && a.h >= MAX_ROWS && a.block.length > n ? { block: a.block.slice(0, n), h: a.h, w: a.w, array: true, beyond: () => null } : a);
+
+/** What a test (or a factor) down whole columns gives past the rows in use, one value for each column, and how many rows those are; null when it isn't one. */
+function pastUsed(b: Arg): { n: number; rest: Value[] } | null {
+  if (!isBlock(b) || b.h < MAX_ROWS || b.w > 100 || (b.array && !b.beyond)) return null;
+  const n = Math.max(1, b.block.length);
+  return n < b.h ? { n, rest: Array.from({ length: b.w }, (_, j) => at(b, n, j)) } : null;
+}
+
+/** IF's two answers for a test down whole columns, without the rows of one that no row past those in use takes: IF(A:A<>"",ROW(A:A)) is worked out for the rows in use. */
+function unusedCut(test: Arg, [yes, no]: [Arg, Arg]): [Arg, Arg] {
+  const past = pastUsed(test);
+  if (!past) return [yes, no];
+  const said = past.rest.map((v) => toBool(v));
+  return [said.some((b) => b === true) ? yes : cutTo(yes, past.n), said.some((b) => b === false) ? no : cutTo(no, past.n)];
+}
+
+/** Two factors, the same way: (A:A<>"")*ROW(A:A) is 0 past the rows in use whatever the row's number. */
+function timesZeroCut(l: Arg, r: Arg): [Arg, Arg] {
+  const cut = (by: Arg, a: Arg): Arg => {
+    if (!isBlock(a) || !a.counts) return a;
+    const past = pastUsed(by);
+    return past && past.rest.every((v) => v === false || v === 0 || v === null) ? cutTo(a, past.n) : a;
+  };
+  return [cut(r, l), cut(l, r)];
+}
+
 /** ROW and COLUMN. */
 function rowCol(argNodes: Node[], host: EvalHost, row: boolean): Arg {
   if (argNodes.length > 1) return ERR.value(`${row ? 'ROW' : 'COLUMN'} takes one reference, or none for its own cell`);
@@ -1043,7 +1099,7 @@ function rowCol(argNodes: Node[], host: EvalHost, row: boolean): Arg {
   if (isError(R)) return R;
   if (row) {
     if (R.r1 === R.r2) return R.r1 + 1;
-    return array(Array.from({ length: R.r2 - R.r1 + 1 }, (_, i) => [R.r1 + i + 1]));
+    return rowNumbers(R.r1, R.r2);
   }
   if (R.c1 === R.c2) return R.c1 + 1;
   return array([Array.from({ length: R.c2 - R.c1 + 1 }, (_, j) => R.c1 + j + 1)]);
