@@ -11,6 +11,7 @@
 // detached) falls back to the nearest structure, one flag to a structure.
 
 import { CHIRAL_FLAGS, type Doc, type Pin, type Shape } from '../model';
+import type { Vec } from '../geom';
 import { arialWidth } from '../text-metrics';
 import { atomDrawn } from '../editor/frames';
 import { maxOf, minOf } from '../io/min-max';
@@ -61,6 +62,29 @@ export function stickFlag(doc: Doc, s: Shape, atomIds: Iterable<number>): void {
   const id = nearestOf(doc, s, atomIds);
   const pin = id === undefined ? undefined : flagPin(doc, s, id);
   if (pin) doc.updateShape(s.id, { pin });
+}
+
+/** The atom of the structure of atom `first` that a loose flag is nearest to, and is stuck to when it goes with the structure. */
+export const flagAtom = (doc: Doc, s: Shape, first: number): number | undefined => nearestOf(doc, s, [...doc.fragmentOf(first)].filter((id) => !doc.atoms.get(id)!.multi));
+
+/**
+ * Stick a loose flag to the atom `atomId` of the structure it is read as belonging to, as it goes with it by `by`: at a place nearer another
+ * molecule it would be read as that one's. Call inside an edit, before the flag or the atom is moved.
+ */
+export function carryFlag(doc: Doc, id: number, atomId: number, by: Vec): void {
+  const s = doc.shapes.get(id), pin = s && flagPin(doc, s, atomId);
+  if (pin) doc.updateShape(id, { x1: s.x1 + by.x, y1: s.y1 + by.y, x2: s.x2 + by.x, y2: s.y2 + by.y, pin: { ...pin, was: { x: pin.was.x + by.x, y: pin.was.y + by.y } } });
+}
+
+/** How far each shown flag stuck to no atom goes with its structure when atoms are given new places: as the atom nearest it does, which is given too. */
+export function looseFlagMoves(doc: Doc, to: ReadonlyMap<number, { x?: number; y?: number }>): { flag: number; atom: number; by: Vec }[] {
+  if (!to.size || ![...doc.shapes.values()].some((s) => isChiralFlag(s) && !s.pin && !s.locked)) return [];
+  const out: { flag: number; atom: number; by: Vec }[] = [];
+  for (const [first, s] of flagOwners(doc)) {
+    const near = s.pin || s.locked ? undefined : flagAtom(doc, s, first), a = near === undefined ? undefined : doc.atoms.get(near), p = near === undefined ? undefined : to.get(near);
+    if (a && p) out.push({ flag: s.id, atom: a.id, by: { x: (p.x ?? a.x) - a.x, y: (p.y ?? a.y) - a.y } });
+  }
+  return out;
 }
 
 /**
