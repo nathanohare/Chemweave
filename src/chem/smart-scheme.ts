@@ -611,7 +611,7 @@ function circleMiddle(doc: Doc, arrows: number[]): Vec | null {
 function moveFrameBy(doc: Doc, m: Measure, f: Frame, dx: number, dy: number): void {
   const mem = frameMembers(doc, f);
   // (and the boxes and brackets drawn round its structures that aren't in the frame's own list)
-  moveShapesRoundAll(doc, m, mem.atoms, { x: dx, y: dy }, mem.shapes);
+  moveShapesRoundAll(doc, m, mem.atoms, { x: dx, y: dy }, mem.captions, mem.shapes);
   structureMover(doc)(mem.atoms, { x: dx, y: dy }, undefined, mem.shapes);
   for (const id of mem.captions) { const c = doc.captions.get(id); if (c) doc.updateCaption(id, { x: c.x + dx, y: c.y + dy }); }
   for (const id of mem.arrows) { const a = doc.arrows.get(id); if (a) doc.updateArrow(id, { tail: { x: a.tail.x + dx, y: a.tail.y + dy }, head: { x: a.head.x + dx, y: a.head.y + dy } }); }

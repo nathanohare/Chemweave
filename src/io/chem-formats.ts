@@ -42,7 +42,7 @@ import { allSpecies, captionReading, captionSpecies, contactAtom, isListedCation
 import { newBracketPair } from '../editor/groups';
 import type { Measure } from '../editor/arrange';
 import { givenPairs } from '../chem/given-pairs';
-import { repeatGroups, expandNumbered, numberedLeft, repeatCount, visibleRepeatGroups, REPEAT_FILE_CAP, speciesDrawnOut, type RepeatExpansion, type RepeatGroup, withoutIons, withoutStrays } from '../chem/polymer';
+import { repeatGroups, expandNumbered, numberedLeft, repeatCount, visibleRepeatGroups, REPEAT_FILE_CAP, speciesDrawnOut, marksKept, type RepeatExpansion, type RepeatGroup, type Round, withoutIons, withoutStrays } from '../chem/polymer';
 import { isPolymer } from '../chem/polymer-smiles';
 import { v2000Counts, v2000Lines } from '../chem/engine-guard';
 import { FLAT_Z, is3D, type Flattened } from './molfile-3d';
@@ -969,12 +969,41 @@ function shownUnits(mol: FMol, sup: SupGroup[], mul: MulGroup[], allUnits = fals
     if (touches) continue;
     for (const k of seen) atoms[k] = { ...atoms[k], x: atoms[k].x - f.by.x, y: atoms[k].y - f.by.y };
   }
+  if (farEnds.length) keepFoldedMarks(mol, atoms, bonds, (k) => renum.get(parentOf.get(k) ?? k)!, renum, farEnds.map((f) => f.bond));
   if (farEnds.length) repeats.forEach((r, i) => { 
     const own = new Set(repeatAtoms[i]), shown = new Set([...own].map((k) => renum.get(parentOf.get(k) ?? k)!));
     r.brackets = bracketsBack(r.brackets, [...own].map((k) => [mol.atoms[k], atoms[renum.get(parentOf.get(k) ?? k)!]]), { file: mol.atoms.filter((_, k) => !own.has(k)), now: atoms.filter((_, k) => !shown.has(k)) });
   });
   const kept = sup.filter((g) => !g.atoms.some((k) => parentOf.has(k))).map((g) => ({ ...g, atoms: g.atoms.map((k) => renum.get(k) ?? -1) }));
   return { mol: { ...mol, atoms, bonds, repeats }, sup: kept };
+}
+
+/**
+ * The wedges at both ends of each bond that a group's last unit had (`far`), now the shown unit's: they say what the file's do, where
+ * the atom at the other end stands (the file's were drawn for the last unit's place: a wedge there can read the other way round here).
+ */
+function keepFoldedMarks(mol: FMol, atoms: FAtom[], bonds: FBond[], shown: (k: number) => number, renum: ReadonlyMap<number, number>, far: number[]): void {
+  const file = bondsByAtom(mol.bonds), here = bondsByAtom(bonds), old = new Map([...renum].map(([was, now]) => [now, was]));
+  const look = (b: FBond): BondDisplay => (b.stereo === 'wedge' ? 'wedge' : b.stereo === 'hash' ? 'hashWedge' : b.stereo === 'wavy' ? 'wavy' : 'solid');
+  const round = (all: FMol['atoms'], c: number, on: { b: FBond; o: number }[]): Round => ({ x: all[c].x, y: all[c].y, to: on.map(({ b, o }) => ({ x: all[o].x, y: all[o].y, order: b.order, display: look(b), own: b.a === c })) });
+  for (const c of new Set(far.flatMap((i) => [bonds[i].a, bonds[i].b]))) {
+    const own = (list: FBond[], by: ReadonlyMap<number, number[]>, k: number) => (by.get(k) ?? []).map((i) => ({ i, b: list[i], o: list[i].a === k ? list[i].b : list[i].a })).filter(({ b }) => !b.hbond && !b.dative && !b.endpts);
+    const now = own(bonds, here, c), k = old.get(c)!, was = own(mol.bonds, file, k);
+    // (each bond in the file by the atom shown for its other end; one into the next unit is the far bond here)
+    // (the atom itself first, wherever its bond stands in the file: the one in the next unit is shown by the same atom)
+    const left = [...was], take = (at: number) => (at < 0 ? null : left.splice(at, 1)[0]);
+    const same = now.map(({ o }) => take(left.findIndex((w) => w.o === old.get(o)))), match = now.map(({ o }, j) => same[j] ?? take(left.findIndex((w) => shown(w.o) === o)));
+    if (match.filter((m) => !m).length !== left.length || left.length > 1) continue;
+    const kept = marksKept(round(mol.atoms, k, match.map((m) => m ?? left[0])), round(atoms, c, now));
+    kept?.forEach(({ display, own: mine }, j) => {
+      const { i, b } = now[j];
+      if (display === look(b) && mine === (b.a === c)) return;
+      const { stereo: _was, ...rest } = b;
+      const turned = mine === (b.a === c) ? rest : { ...rest, a: b.b, b: b.a, ...(b.atB !== undefined ? { atA: b.atB } : {}), ...(b.atA !== undefined ? { atB: b.atA } : {}) };
+      if (turned !== rest) { if (b.atB === undefined) delete turned.atA; if (b.atA === undefined) delete turned.atB; }
+      bonds[i] = { ...turned, ...(display === 'solid' ? {} : { stereo: display === 'wedge' ? 'wedge' : display === 'hashWedge' ? 'hash' : 'wavy' }) };
+    });
+  }
 }
 
 /** A molecule with its superatom groups kept as they are (atoms written out), the atom bonded to the rest first in each. */
