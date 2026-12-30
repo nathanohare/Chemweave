@@ -28,7 +28,7 @@ import { finditer, fullmatch, isAlnum, isLower, isUpper, lstrip, match, matching
 import { charBefore } from '../regex-behind';
 import { oneSpace, trimEndChars, trimEndWhere } from '../text/space-runs';
 import { pushAll } from '../io/min-max';
-import { drBeforeLabel, drPattern, plainRatios, ratioAfterIsOwn, ratioNext, ratioPoints, unclearRatios, valuesFirst, ofMaterial, METHOD_NOTE } from './dr';
+import { drBeforeLabel, drPattern, methodAside, plainRatios, ratioAfterIsOwn, ratioNext, ratioPoints, unclearRatios, valuesFirst, ofMaterial, METHOD_NOTE } from './dr';
 import { goesOnAsSentence } from './caption-sentence';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -257,7 +257,9 @@ const WORD = /[\p{L}\p{N}_]/u, WORD_POINT = /[\p{L}\p{N}_.]/u;
 // (the mass number in plain or superscript digits: "1H NMR" or "¹H NMR"; the decoupled nuclei and the dash before NMR as
 // printing reads a heading, blocks.ts NMR_HEADING: "13C{1H, 19F} NMR", "13C{H} NMR", "1H–NMR"; a long dash
 // between spaces only before the heading's brackets, as "compound 3B – NMR data match" names a compound)
-export const NMR_HEAD = rx('(?:(?P<mass>[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\\s*(?P<el>[A-Z][a-z]?)|(?P<el2>[A-Z][a-z]?)-(?P<mass2>\\d{1,3}))(?:\\s*\\{\\s*(?:[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\\s*)?[A-Z][a-z]?(?:\\s*,\\s*(?:[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\\s*)?[A-Z][a-z]?)*\\s*\\})?(?:\\s*(?:[-‐‑−]\\s*)?|[–—]\\s?|\\s[–—]\\s?(?=NMR\\s?[(:]))NMR\\b', '', notFollowing(/[\p{L}\p{N}_{]/u));
+/** Whether what starts at `at` is in the brackets of a label's method, "dr [1H NMR] 10:1", "dr [HPLC analysis] 10:1". */
+const ofLabel = (t: string, at: number): boolean => /(?:^|[^A-Za-z])(?:ee|[edr]r|[edr]\.\s?r\.?|e\.\s?e\.?)\s?\[[^()[\]]{0,20}$/.test(t.slice(Math.max(0, at - 32), at)) && /^[^()[\]]{0,40}\]/.test(t.slice(at, at + 41));
+export const NMR_HEAD = rx('(?:(?P<mass>[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\\s*(?P<el>[A-Z][a-z]?)|(?P<el2>[A-Z][a-z]?)-(?P<mass2>\\d{1,3}))(?:\\s*\\{\\s*(?:[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\\s*)?[A-Z][a-z]?(?:\\s*,\\s*(?:[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\\s*)?[A-Z][a-z]?)*\\s*\\})?(?:\\s*(?:[-‐‑−]\\s*)?|[–—]\\s?|\\s[–—]\\s?(?=NMR\\s?[(:]))NMR\\b', '', (m, t) => notFollowing(/[\p{L}\p{N}_{]/u)(m, t) && !ofLabel(t, m.index));
 /** A text with each spectrum's heading written the Romance way, "RMN 13C (101 MHz", "NMR ¹³C{¹H}:" or "13C RMN (", as "13C NMR": as long as before, so places stay the same. */
 const plainNmrHeadings = (text: string): string => (!/RMN|NMR[\s\-‐-―]{1,3}[\d⁰¹²³⁴⁵⁶⁷⁸⁹]/.test(text) ? text : text
   .replace(/([\d⁰¹²³⁴⁵⁶⁷⁸⁹][A-Z][a-z]?(?:\s?\{[^{}]{0,30}\})?[\s\-‐-―]{0,3})RMN(?=\s{0,3}(?:\(|:|δ))/g, '$1NMR')
@@ -270,7 +272,7 @@ const ownAfter = (m: RegExpExecArray, t: string): boolean => {
   return !ratioNext(t, end) || ratioAfterIsOwn(t, end);
 };
 /** The same of an er or ee: a ratio before its label is its own unless the label has one after it ("d.r. 10:1 e.r. 97:3"). */
-const ownEr = (m: RegExpExecArray, t: string): boolean => (/^\s?[\d<≤>≥]/.test(m[0]) ? notFollowing(WORD_POINT)(m, t) && (m[0].includes('%') || !ratioAfterIsOwn(t, m.index + m[0].length)) : ownAfter(m, t));
+const ownEr = (m: RegExpExecArray, t: string): boolean => !ofLabel(t, m.index) && (/^\s?[\d<≤>≥]/.test(m[0]) ? notFollowing(WORD_POINT)(m, t) && (m[0].includes('%') || !ratioAfterIsOwn(t, m.index + m[0].length)) : ownAfter(m, t));
 /** Whether a "dr" at a match's start begins the value: not when the ratio before it is the dr ("10:1 dr (NMR)", "10:1 dr 97:3 er"). */
 const drStarts = (m: RegExpExecArray, t: string): boolean => {
   if (!notFollowing(WORD)(m, t) || !ownAfter(m, t)) return false;
@@ -281,6 +283,8 @@ const drStarts = (m: RegExpExecArray, t: string): boolean => {
 const METHOD = '\\([^()]{0,60}\\)\\s?';
 /** An er or ee that goes on from a dr: ", 97:3 er", " (NMR), 97:3 e.r.", ", er 97:3", ", 94% ee". */
 const ER_NEXT = `(?:${METHOD})?(?:,|(?:and|&)\\s)?\\s?(?:(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?\\s?(?::\\s?\\d{1,3}(?:\\.\\d{1,3})?\\s?(?:[er]r\\b|[er]\\.\\s?r\\.)|%\\s?(?:ee\\b|e\\.\\s?e\\.))|(?:er|e\\.\\s?[re]\\.|ee)\\s?[=:]?\\s?[<≤>≥]?\\s?[-−–]?\\d)`;
+/** A method in brackets between a label and its value, "(HPLC), " (methodAside). */
+const METHOD_FIRST = '\\s?(?:\\([^()[\\]%:\\/]{0,40}(?:HPLC|UPLC|SFC|GC|NMR)[^()[\\]%:\\/]{0,20}\\)\\s?[,;–—-]|\\[[^()[\\]%:\\/]{0,40}(?:HPLC|UPLC|SFC|GC|NMR)[^()[\\]%:\\/]{0,20}\\]\\s?[,;:–—-]?)\\s?[<≤>≥]?\\s?\\d';
 export const KEYS: [string, RegExp][] = [
   ['nmr', NMR_HEAD],
   ['hrms', rx('\\b(?:HRMS|HR-?MS|HR\\s?-?(?:ESI|EI|APCI|CI|FAB|MALDI)\\s?-?(?:TOF\\s?-?)?MS|(?:ESI|EI|APCI)-?HRMS)\\b')],
@@ -289,13 +293,13 @@ export const KEYS: [string, RegExp][] = [
   ['mp', rx('(?:m\\.\\s?p\\.|mp|Mp|M\\.p\\.|[Mm]elting\\s+point)(?=\\s*[=:(<>≤≥]|\\s+\\d|\\s*[–−-])', '', notFollowing(WORD_POINT))],
   ['rotation', rx('\\[\\s*[αa]\\s*\\]')],
   ['ea', rx('\\b(?:Anal\\.|Elemental\\s+analysis|Anal\\s+[Cc]alcd)')],
-  ['ee', rx('\\b[Ee]nantiomeric\\s+(?:[Ee]xcess|[Rr]atio)\\b|\\b(?:HPLC|SFC|chiral\\s+GC|GC)\\b(?=\\s*[(:]|\\s+analysis)|(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,20})?\\s?(?:%\\s?(?:ee\\b|e\\.\\s?e\\.)|:\\s?\\d{1,3}(?:\\.\\d{1,3})?\\s?(?:er\\b|e\\.\\s?r\\.))|\\b(?:ee|er|e\\.\\s?[re]\\.)(?=\\s*[=:]|\\s(?:[<≤>≥]\\s?)?[-−–]?\\d{1,3}(?:\\.\\d{1,3})?\\s?[:%])', '',
+  ['ee', rx(`\\b[Ee]nantiomeric\\s+(?:[Ee]xcess|[Rr]atio)\\b|\\b(?:HPLC|SFC|chiral\\s+GC|GC)\\b(?=\\s*[(:]|\\s+analysis)|(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,20})?\\s?(?:%\\s?(?:ee\\b|e\\.\\s?e\\.)|:\\s?\\d{1,3}(?:\\.\\d{1,3})?\\s?(?:er\\b|e\\.\\s?r\\.))|\\b(?:ee|er|e\\.\\s?[re]\\.)(?=${METHOD_FIRST}|\\s*[=:]|\\s(?:[<≤>≥]\\s?)?[-−–]?\\d{1,3}(?:\\.\\d{1,3})?\\s?[:%])`, '',
     // (a percentage ee, or a ratio before er, does not go on from a word or a point)
     // (nor is one another label's: "10:1 dr" beside "97:3 er")
     ownEr, false)],
   ['yield', rx('\\b(?:[Ii]solated\\s+)?[Yy]ield\\s*:')],
   // (the ratio first only as a sentence of its own, "10:1 dr.", or after an er, "97:3 er, 10:1 dr": in running text, "the 10:1 dr mixture", it would cut that text in two)
-  ['dr', rx(`(?:d\\.\\s?r\\.|dr)(?=\\s*[=:>]|\\s+\\d|\\s*\\()|dr\\.(?=\\s?[=:]\\s?\\d|\\s+\\d{1,3}(?:\\.\\d{1,3})?\\s?:\\s?\\d)|(?P<v>(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?(?:\\s?:\\s?\\d{1,3}(?:\\.\\d{1,3})?){1,6})\\s?(?:dr\\b\\s{0,8}(?=[.;]|$|${METHOD}(?:[.;]|$)|${ER_NEXT})|d\\.\\s?r\\.\\s{0,8}(?=[.;]|$|[A-Z\\d<>≥≤]|${METHOD}(?:[.;]|$)|${ER_NEXT}))`, '',
+  ['dr', rx(`(?:d\\.\\s?r\\.|dr)(?=${METHOD_FIRST}|\\s*[=:>]|\\s+\\d|\\s*\\()|dr\\.(?=\\s?[=:]\\s?\\d|\\s+\\d{1,3}(?:\\.\\d{1,3})?\\s?:\\s?\\d)|(?P<v>(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?(?:\\s?:\\s?\\d{1,3}(?:\\.\\d{1,3})?){1,6})\\s?(?:dr\\b\\s{0,8}(?=[.;]|$|${METHOD}(?:[.;]|$)|${ER_NEXT})|d\\.\\s?r\\.\\s{0,8}(?=[.;]|$|[A-Z\\d<>≥≤]|${METHOD}(?:[.;]|$)|${ER_NEXT}))`, '',
     (m, t) => (/^\D*r/.test(m[0]) ? drStarts(m, t) : /(?:^|[.;]\s?|\d\s?e\.?\s?r\.?,?\s?(?:(?:and|&)\s)?)$/.test(t.slice(Math.max(0, m.index - 13), m.index)) && ownDr(m, t)), false)],
   ['xray', rx('\\bCCDC\\b')],
   ['references', rx('(?:[Ss]pectr(?:al|oscopic)\\s+data|[Tt]he\\s+(?:NMR\\s+)?data|[Aa]nalytical\\s+data|[Dd]ata)\\s+(?:\\w+\\s+){0,4}?(?:matched|match|were\\s+(?:consistent|in\\s+(?:good\\s+)?agreement)|(?:are|is)\\s+(?:consistent|in\\s+agreement)|agree|corresponded|correspond)')],
@@ -328,7 +332,9 @@ function cleanState(textIn: string): string {
 }
 
 /** Mass and yield from what a state's parentheses hold: "57.4 mg, 94%", "94% yield", "57 mg, 0.47 mmol, 94%". */
-function insideValues(inside: string): Values {
+function insideValues(insideIn: string): Values {
+  // ("45 mg, ee (HPLC), 94%": an ee's percentage, not the yield)
+  const inside = oneSpace(methodAside(insideIn));
   const out: Values = {};
   const m = search(MASS, inside);
   if (m) { out.mass = m.group('v'); out.mass_unit = unitOf(m.group('u')!); }
@@ -1272,13 +1278,16 @@ export const parseDr = (text: string): Values => readDr(text).value;
 function readDr(textIn: string): { value: Values; left: string } {
   // (runs of spaces read as one, as in parseEe: the patterns below would try every split of a run)
   const text = selectivityText(oneSpace(textIn));
-  const m = drIn(text);
+  const m = drIn(methodAside(text));
   if (!m) return { value: {}, left: '' };
   const value: Values = { value: m.group('v')!.replace(/\s+/g, '') };
+  // ("dr (NMR), 10:1": the method stands before the ratio)
+  const how = /[([]([^()[\]]{1,60})[)\]]/.exec(text.slice(m.index, m.end));
+  if (how) value.method = strip(how[1], ' ,;');
   let after = lstrip(text.slice(m.end), ' ,');
   const [inside, end] = paren(after, 0);
   // (a person, "(Dr. Lee)", is no way of measuring it)
-  if (inside && !/\d+\s*:\s*\d+/.test(inside) && !/^\s?(?:Dr|Prof|Mr|Mrs|Ms)\b\.?\s?\p{Lu}/u.test(inside)) { value.method = strip(inside, ' ,;'); after = after.slice(end); }
+  if (inside && !/\d+\s*:\s*\d+/.test(inside) && !/^\s?(?:Dr|Prof|Mr|Mrs|Ms)\b\.?\s?\p{Lu}/u.test(inside)) { value.method = [how && strip(how[1], ' ,;'), strip(inside, ' ,;')].filter((t, i, all) => t && all.indexOf(t) === i).join(', '); after = after.slice(end); }
   const left = [text.slice(0, m.index), after].map((t) => strip(t, ' ,;')).map((t) => t.replace(/^(?:and|&)(?:\s|$)|(?:^|\s)(?:and|&)$/g, '')).filter((t) => /[\p{L}\p{N}]/u.test(t)).map((t) => lstrip(t, ' .,;')).join(' ');
   return { value, left };
 }
@@ -1312,7 +1321,7 @@ const RATIO_ER = rx('(?P<v>(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?\\s?:\\s?\
 
 /** Whether a text gives more than one ee or er that differ, "97:3 er (major), 80:20 er (minor)": there is one box. (An ee beside the er it comes from is one.) */
 export function eeDiffer(textIn: string): boolean {
-  const text = selectivityText(oneSpace(textIn)), ers: number[] = [], ees: number[] = [];
+  const text = methodAside(selectivityText(oneSpace(textIn))), ers: number[] = [], ees: number[] = [];
   const ratio = (v: string): void => { const [a, b] = v.replace(/[<≤>≥\s]/g, '').split(':').map(Number); if (a + b > 0) ers.push((Math.abs(a - b) / (a + b)) * 100); };
   for (const m of finditer(RATIO_ER, text)) ratio(m.group('v')!);
   for (const m of finditer(rx('\\b(?:er|e\\.\\s?r\\.)\\s*[=:]?\\s*[<≤>≥]?\\s*(?P<v>\\d+(?:\\.\\d+)?\\s*:\\s*\\d+(?:\\.\\d+)?)', '', ownAfter, false), text)) ratio(m.group('v')!);
@@ -1362,25 +1371,25 @@ function eeOfAnother(text: string, at: number): boolean {
 /** ee or er with how it was measured. */
 export function parseEe(textIn: string): Values {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
-  const text = selectivityText(oneSpace(textIn));
+  const text = selectivityText(oneSpace(textIn)), said = methodAside(text);
   const value: Values = {};
-  let m = search(rx('(?P<v>[<≤>≥]?\\s*\\d+(?:\\.\\d+)?)\\s*%\\s*(?:ee\\b|e\\.\\s?e\\.)'), text);
+  let m = search(rx('(?P<v>[<≤>≥]?\\s*\\d+(?:\\.\\d+)?)\\s*%\\s*(?:ee\\b|e\\.\\s?e\\.)'), said);
   // (a label with its value before that one has it: "ee = 99% (starting material 95% ee)")
-  if (m && eeOfAnother(text, m.index)) m = null;
-  if (m) value.value = minusBefore(text, m.index, m.group('v')!) + '% ee';
+  if (m && eeOfAnother(said, m.index)) m = null;
+  if (m) value.value = minusBefore(said, m.index, m.group('v')!) + '% ee';
   else {
     // (an ee's minus, for the other enantiomer: "ee = −94%"; a hyphen or a dash is one only after "=" or ":", "ee – 94%" has a dash)
-    const signed = search(rx('\\b(?:ee|e\\.\\s?e\\.|enantiomeric\\s+excess)\\s*(?:(?:[=:]|of)\\s*(?P<w>[<≤>≥]?)\\s*[-−–]|−)\\s?(?P<v>\\d+(?:\\.\\d+)?)\\s*%'), text);
-    const plain = search(rx('\\b(?:ee|er|e\\.\\s?[re]\\.)\\s*[=:]?\\s*(?P<v>[<≤>≥]?\\s*\\d+(?:\\.\\d+)?\\s*(?:%|:\\s*\\d+(?:\\.\\d+)?))', '', ownAfter, false), text);
+    const signed = search(rx('\\b(?:ee|e\\.\\s?e\\.|enantiomeric\\s+excess)\\s*(?:(?:[=:]|of)\\s*(?P<w>[<≤>≥]?)\\s*[-−–]|−)\\s?(?P<v>\\d+(?:\\.\\d+)?)\\s*%'), said);
+    const plain = search(rx('\\b(?:ee|er|e\\.\\s?[re]\\.)\\s*[=:]?\\s*(?P<v>[<≤>≥]?\\s*\\d+(?:\\.\\d+)?\\s*(?:%|:\\s*\\d+(?:\\.\\d+)?))', '', ownAfter, false), said);
     // (the first of the two, "ee = 94% (major), ee = −80% (minor)")
     const minus = signed && plain && plain.index < signed.index ? null : signed;
     if (minus) value.value = `${minus.group('w') ?? ''}−${minus.group('v')}% ee`;
     m = minus ? null : plain
-      ?? search(RATIO_ER, text)
-      ?? search(rx('enantiomeric\\s+(?:excess|ratio)\\b[^.;]*?(?:to\\s+be|=|:|of|was)\\s*(?P<v>[<≤>≥]?\\s*\\d+(?:\\.\\d+)?\\s*(?:%|:\\s*\\d+(?:\\.\\d+)?))', 'i'), text);
+      ?? search(RATIO_ER, said)
+      ?? search(rx('enantiomeric\\s+(?:excess|ratio)\\b[^.;]*?(?:to\\s+be|=|:|of|was)\\s*(?P<v>[<≤>≥]?\\s*\\d+(?:\\.\\d+)?\\s*(?:%|:\\s*\\d+(?:\\.\\d+)?))', 'i'), said);
     if (m) {
       const v = m.group('v')!.replace(/\s+/g, '');
-      value.value = v.endsWith('%') ? `${v} ee` : `${v} er${erOrder(text, m.index, m.end)}`;
+      value.value = v.endsWith('%') ? `${v} ee` : `${v} er${erOrder(said, m.index, m.end)}`;
     }
   }
   const method = search(rx('\\b(HPLC|SFC|GC)\\b'), text);
@@ -1420,10 +1429,10 @@ function blanked(text: string, spans: [number, number][]): string {
   return out + text.slice(at);
 }
 /** Where a text's ee and er are. */
-const eeSpans = (text: string): [number, number][] => [RATIO_ER, ER_LABELLED, EE_VALUE].flatMap((p) => [...finditer(p, text)].map((m): [number, number] => [m.index, m.end]));
+const eeSpans = (text: string): [number, number][] => [RATIO_ER, ER_LABELLED, EE_VALUE].flatMap((p) => [...finditer(p, methodAside(text))].map((m): [number, number] => [m.index, m.end]));
 /** Where the dr that was read from a text is, and the brackets after it that say how it was measured. */
 function drSpans(text: string, dr: string): { value: [number, number][]; method: [number, number][] } {
-  const m = drIn(text);
+  const m = drIn(methodAside(text));
   if (!m || m.group('v')!.replace(/\s+/g, '') !== dr) return { value: [], method: [] };
   const from = m.end + /^\s*/.exec(text.slice(m.end))![0].length, [inside, end] = paren(text, from);
   return { value: [[m.index, m.end]], method: inside && !/\d\s*:\s*\d/.test(inside) ? [[from, end]] : [] };
@@ -1537,6 +1546,8 @@ const anionLater = (name: string): boolean => {
 };
 /** Whether a compound's name is a salt's: "salt", a cation's name ("triethylammonium"), or a complex's metal with an anion. */
 const namesSalt = (name: string): boolean => (OTHER_METAL.test(name) && !NO_METAL_SALT.test(name) && ENDS_COUNTERION.test(name.trim())) || search(rx('ium\\b|\\bsalt\\b', 'i'), NAMED_ANION.test(name) || anionLater(name) ? name : name.replace(ELEMENT_IUM, '')) !== null;
+/** A person's title before its point, "(Dr. Example)"; "10:1 dr." ends a sentence. */
+const PERSON = /(?:^|[\s(])(?:Dr|Prof|Mrs?|Ms)$/;
 /** An abbreviation at a sentence's end, whose point ends no sentence. */
 const ABBREVIATED = /(?:^|[\s(])(?:[ed]\.(?:\s?[er])?|ca|approx|temp|conc|no|vs|i\.\s?d|i)$|\((?:[^()]{0,8}\s)?(?:det|ref|lit|e\.\s?g)$/i;
 /** The sentences of an ee's text. */
@@ -1544,7 +1555,7 @@ function sentencesOf(piece: string): string[] {
   const out: string[] = [];
   for (const part of piece.split('. ')) {
     const last = out[out.length - 1];
-    if (last !== undefined && (!/^(?:[A-Z\d<>(]|t\s?_?\{?R)/.test(part) || ABBREVIATED.test(last.slice(-12)))) out[out.length - 1] = `${last}. ${part}`;
+    if (last !== undefined && (!/^(?:[A-Z\d<>(]|t\s?_?\{?R)/.test(part) || ABBREVIATED.test(last.slice(-12)) || PERSON.test(last.slice(-12)))) out[out.length - 1] = `${last}. ${part}`;
     else out.push(part);
   }
   return out;
