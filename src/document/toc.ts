@@ -13,7 +13,7 @@ import { COMPOUND, fieldTexts, ownParagraph, styleOf, type DocObject, type DocTe
 import { SEQ_HIDDEN_TEXT } from './seq-hidden';
 import { outsideQuotes } from './index-toa';
 import { mathParts } from './math';
-import { parseRev } from './revisions';
+import { allTexts, parseRev } from './revisions';
 import { pushAll } from '../io/min-max';
 
 export interface TocEntry {
@@ -162,6 +162,20 @@ export function entryMark(e: TocEntry): string {
 export function entryMarkPlace(name: string): { para: number; inner: InnerPlace } | null {
   const m = /^_Toc2(\d{8})(\d{7})(\d{5})(\d{5})(\d{5})$/i.exec(name);
   return m ? { para: Number(m[1]), inner: { id: Number(m[2]), cell: { r: Number(m[3]), c: Number(m[4]) }, para: Number(m[5]) } } : null;
+}
+/** A document just read without those bookmarks that nothing but a table of figures links to: it makes them again from where the captions are when it is saved. */
+export function withoutEntryMarks(t: DocText): void {
+  const ours = (p: ParaStyle | undefined) => !!p?.marks?.some((m) => entryMarkPlace(m));
+  if (!Object.values(t.objects).some((o) => o?.kind === 'table' && o.table.rows.some((row) => row.some((c) => c.paras?.some(ours))))) return;
+  const used = new Set<string>();
+  for (const { runs } of allTexts(t)) for (const r of runs) if (r.link?.startsWith('#')) used.add(r.link.slice(1).toLowerCase());
+  for (const o of Object.values(t.objects)) if (o?.kind === 'field' && o.target) used.add(o.target.toLowerCase());
+  const bare = (p: ParaStyle): ParaStyle => {
+    if (!ours(p)) return p;
+    const { marks, ...rest } = p, left = marks!.filter((m) => !entryMarkPlace(m) || used.has(m.toLowerCase()));
+    return left.length ? { ...rest, marks: left } : rest;
+  };
+  for (const [id, o] of Object.entries(t.objects)) if (o?.kind === 'table') t.objects[Number(id)] = { ...o, table: { ...o.table, rows: o.table.rows.map((row) => row.map((c) => (c.paras?.some(ours) ? { ...c, paras: c.paras.map(bare) } : c))) } };
 }
 /** The document with those bookmarks in the cells of the tables whose captions `entries` lists, for a file. */
 export function withEntryMarks(t: DocText, entries: TocEntry[]): DocText {

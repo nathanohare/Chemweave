@@ -205,7 +205,7 @@ function overlaidPart(part: string): { text: string; at: string } | null {
 }
 
 /** What a field's result can show without text. */
-const SHOWS = ['sym', 'drawing', 'pict', 'object', 'noBreakHyphen'];
+const SHOWS = ['sym', 'drawing', 'pict', 'object', 'noBreakHyphen', 'softHyphen'];
 
 /**
  * A Word part whose EQ fields that lay characters over one another, with no result of their own, have as text what overlaidText gives: for the readers

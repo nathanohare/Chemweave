@@ -94,8 +94,10 @@ describe('a metafile', () => {
   it('turns over what a bitmap record left where the next one says so, whatever bitmap that one has', () => {
     // (0x00550009: DSTINVERT, wingdi.h)
     expect(pixels(emfToSvg(emf(blt(76, 0x00cc0020, dib(0xff0000)), blt(76, 0x00550009, dib(0x00ffff))))!.svg)).toEqual([[0, 255, 255, 255]]);
-    // (alone, over the white page)
-    expect(pixels(emfToSvg(emf(blt(76, 0x00550009, dib(0x00ffff))))!.svg)).toEqual([[0, 0, 0, 255]]);
+    // (a shape through its mask, turned over before and after: only the shape is drawn, clear round it, though nothing shows of the first alone)
+    expect(emfToSvg(emf(blt(76, 0x00550009, dib(0x00ffff))))).toBeNull();
+    expect(pixels(emfToSvg(emf(blt(76, 0x00550009, dib(0x00ffff)), blt(76, 0x008800c6, dib(0x000000)), blt(76, 0x00550009, dib(0x00ffff))))!.svg)).toEqual([[255, 255, 255, 255]]);
+    expect(pixels(emfToSvg(emf(blt(76, 0x00550009, dib(0x00ffff)), blt(76, 0x008800c6, dib(0xffffff)), blt(76, 0x00550009, dib(0x00ffff))))!.svg)).toEqual([[0, 0, 0, 0]]);
   });
   it('draws nothing of a bitmap for a mirrored part that lies left of it', () => {
     const blend = 0x01ff0000, some = blt(76, 0x00cc0020, dib(0xff0000));
@@ -138,18 +140,22 @@ const seq = (): DocObject => ({ kind: 'seq', name: 'Figure' });
 
 describe('a Word reference to part of a header', () => {
   it('keeps the words it showed where a page field follows them', async () => {
-    const header = `<?xml version="1.0"?><w:hdr xmlns:w="${W}"><w:p><w:bookmarkStart w:id="1" w:name="Head"/><w:r><w:t xml:space="preserve">Report </w:t></w:r><w:bookmarkEnd w:id="1"/>${field('PAGE', '<w:r><w:t>1</w:t></w:r>')}</w:p></w:hdr>`;
-    const file = (shown: string) => zipSync({
+    const header = (own: string, after: string) => `<?xml version="1.0"?><w:hdr xmlns:w="${W}"><w:p><w:bookmarkStart w:id="1" w:name="Head"/>${own}<w:bookmarkEnd w:id="1"/>${after}</w:p></w:hdr>`;
+    const file = (shown: string, own: string, after: string) => zipSync({
       '[Content_Types].xml': strToU8('<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'),
       '_rels/.rels': strToU8(`<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="word/document.xml"/></Relationships>`),
       'word/document.xml': strToU8(`<?xml version="1.0"?><w:document xmlns:w="${W}" xmlns:r="${REL}"><w:body><w:p><w:r><w:t xml:space="preserve">See </w:t></w:r>${field('REF Head', `<w:r><w:t>${shown}</w:t></w:r>`)}</w:p><w:sectPr><w:headerReference w:type="default" r:id="rId8"/></w:sectPr></w:body></w:document>`),
       'word/_rels/document.xml.rels': strToU8(`<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId8" Type="${REL}/header" Target="header1.xml"/></Relationships>`),
-      'word/header1.xml': strToU8(header),
+      'word/header1.xml': strToU8(header(own, after)),
     });
-    const words = async (shown: string) => { const { doc } = await readDocx(file(shown)); return doc.runs.map((r) => (r.obj === undefined ? r.text : JSON.stringify(doc.objects[r.obj].kind))).join('').trim(); };
+    const words = async (shown: string, own = '<w:r><w:t xml:space="preserve">Report </w:t></w:r>', after = field('PAGE', '<w:r><w:t>1</w:t></w:r>')) => { const { doc } = await readDocx(file(shown, own, after)); return doc.runs.map((r) => (r.obj === undefined ? r.text : JSON.stringify(doc.objects[r.obj].kind))).join('').trim(); };
     expect(await words('Report')).toBe('See Report');
-    // (one that showed all of it stays a field)
+    // (one that showed all of it stays a field, and so does one whose words have a field after them that shows nothing)
     expect(await words('Report 1')).toBe('See "field"');
+    expect(await words('Report', `<w:r><w:t xml:space="preserve">Report </w:t></w:r>`, field('SET Lot 7', ''))).toBe('See "field"');
+    // (with no space between them)
+    expect(await words('p.', '<w:r><w:t>p.</w:t></w:r>')).toBe('See p.');
+    expect(await words('p.1', '<w:r><w:t>p.</w:t></w:r>')).toBe('See "field"');
   });
 });
 
@@ -173,6 +179,30 @@ describe('a table of figures with two captions in one table', () => {
   });
 });
 
+describe('a table of figures with captions in a table, opened again', () => {
+  const cell = (words: string, obj: number) => ({ runs: [{ text: 'Figure ' }, objectRun(obj, {}), { text: `. ${words}` }], paras: [{}] });
+  const doc = (): DocText => ({ ...newDocument(), runs: [objectRun(1, {}), { text: '\n' }, objectRun(4, {})], paras: [{}, {}],
+    objects: { 1: { kind: 'table', table: { cols: [100], head: 0, lines: 'grid', rows: [[cell('One', 2)], [cell('Two', 3)]] } } as DocObject, 2: seq(), 3: seq(), 4: { kind: 'tof', name: 'Figure' } as DocObject } });
+  const again: Record<string, (t: DocText) => Promise<DocText>> = {
+    Word: async (t) => (await readDocx(await writeDocx(t, deps))).doc,
+    RTF: async (t) => readRtf(await writeRtf(t)).doc,
+  };
+  for (const [name, turn] of Object.entries(again)) it(`has no bookmark left on them from the last save, so each line goes to its own when the rows are turned round (${name})`, async () => {
+    let t = doc();
+    for (let k = 0; k < 3; k++) {
+      t = await turn(t);
+      const [id, o] = Object.entries(t.objects).find(([, x]) => x.kind === 'table')! as [string, Extract<DocObject, { kind: 'table' }>];
+      expect(o.table.rows.flat().flatMap((c) => (c.paras ?? []).flatMap((p) => p.marks ?? []))).toEqual([]);
+      t = { ...t, objects: { ...t.objects, [Number(id)]: { ...o, table: { ...o.table, rows: [...o.table.rows].reverse() } } } };
+      const marks = tofEntries(t, 'Figure').map(entryMark);
+      expect(marks.map((m) => bookmarkInner(t, m)?.cell?.r)).toEqual([0, 1]);
+    }
+    const names = [...(await documentXml(t)).matchAll(/w:name="(_Toc2\d+)"/g)].map((m) => m[1]);
+    expect(names).toHaveLength(2);
+    expect(new Set(names).size).toBe(2);
+  });
+});
+
 describe('a field kept from Word that names a contents bookmark', () => {
   it('names it as the file has it when another heading takes the name', async () => {
     const t: DocText = { ...newDocument(), runs: [{ text: 'Old\nText\nNew\nSee ' }, objectRun(1, {}), { text: ' and ' }, { text: 'here', link: '#heading:2' }], paras: [{ style: 'Heading1', marks: ['_Toc100000002'] }, {}, { style: 'Heading1' }, {}],
@@ -180,6 +210,10 @@ describe('a field kept from Word that names a contents bookmark', () => {
     const xml = await documentXml(t), kept = /w:name="(_Toc100000002_kept)"/.exec(xml)?.[1];
     expect(kept).toBeTruthy();
     expect(xml).toContain(` REF ${kept} \\n \\h `);
+    // (a bookmark named as the field is, beside a form field with that name)
+    const u: DocText = { ...newDocument(), runs: [{ text: 'Old\nSee ' }, objectRun(1, {}), { text: '\n' }, objectRun(2, {})], paras: [{ marks: ['Ref'] }, {}, {}],
+      objects: { 1: { kind: 'field', code: 'word', instr: ' REF Ref \\n \\h ', text: '1', target: 'Ref' } as DocObject, 2: { kind: 'form', type: 'text', name: 'Ref' } as DocObject } };
+    expect(/ REF Ref_\w+ \\n \\h /.test(await documentXml(u))).toBe(true);
   });
 });
 
@@ -202,6 +236,7 @@ describe('an EQ field whose result is a hyphen that does not break', () => {
   it('has no other text put in by the readers of SI and manuscripts', () => {
     const xml = (inner: string) => { const d = new DOMParser().parseFromString(`<w:p xmlns:w="${W}">${inner}</w:p>`, 'application/xml'); withOverlaidText(d); return d.documentElement.textContent; };
     expect(xml('<w:fldSimple w:instr=" EQ \\o(a,b) "><w:r><w:noBreakHyphen/></w:r></w:fldSimple>')).toBe('');
+    expect(xml('<w:fldSimple w:instr=" EQ \\o(a,b) "><w:r><w:softHyphen/></w:r></w:fldSimple>')).toBe('');
     expect(xml('<w:fldSimple w:instr=" EQ \\o(a,b) "><w:r><w:t> </w:t></w:r></w:fldSimple>')).toBe('ab');
     expect(xml(field('EQ \\o(a,b)', '<w:r><w:noBreakHyphen/></w:r>'))).toBe(' EQ \\o(a,b) ');
   });
@@ -264,6 +299,9 @@ describe('a file opened with tracked changes', () => {
     const out = decideEverywhere(t, true);
     expect(out.paras.map((p) => p?.marks)).toEqual([undefined, undefined]);
     expect(out.hf!.bodies!.header!.paras![0].marks).toEqual(['Here']);
+    // (where only some of a paragraph's words are cut, it keeps its own)
+    const some = decideEverywhere({ ...t, runs: [{ text: 'The ' }, { text: 'quick ', rev: del }, { text: 'fox\nBeta' }] }, true);
+    expect(some.paras.map((p) => p?.marks)).toEqual([['Here'], undefined]);
   });
   it('has the bookmarks of many moved paragraphs taken off in one go', () => {
     const n = 300, names = Array.from({ length: n }, (_, i) => `m${i}`), lines = names.map((x) => `word ${x}`).join('\n');

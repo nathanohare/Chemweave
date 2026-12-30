@@ -40,7 +40,7 @@ import { linkFromTarget, officeLink } from '../links';
 import { hyperlinkParts } from './field-link';
 import { bibliography } from '../document/references';
 import { bulletIn, defaultBullet, LIST_SCHEMES, ListCounter, formatNumber, listInfo, ownSchemeId, schemeOf, type NumFormat } from '../text/paragraphs';
-import { TOC_INDENT, captionSwitch, entryMark, entryRuns, isPageLabel, listItems, listsAll, parseToc, tocEntries, tocIsPart, tocMark, tofEntries, headingLinkPara, withAndWithoutEquations, withEntryMarks, type TocEntry } from '../document/toc';
+import { TOC_INDENT, captionSwitch, entryMark, entryRuns, isPageLabel, listItems, listsAll, parseToc, tocEntries, tocIsPart, tocMark, tofEntries, headingLinkPara, withAndWithoutEquations, withEntryMarks, withoutEntryMarks, type TocEntry } from '../document/toc';
 import { INDEX_INDENT, authorities, indexInstr, indexItems, indexMark, indexSep, listsPart, outsideQuotes, pageSep, parseIndex, parseTa, parseToa, parseXe, noteTableEntries, taInstr, toaInstr, toaItems, withTableMarks, xeInstr, type ListItem } from '../document/index-toa';
 import { pagesLeft } from '../document/pages-left';
 import { pagesApart, tablesApart } from '../document/split-tables';
@@ -719,6 +719,7 @@ class RtfReader {
       for (const id of used) if (this.b.objects[id] && !doc.objects[id]) doc.objects[id] = this.b.objects[id];
     }
     this.captionRefs.settle(doc);
+    withoutEntryMarks(doc);
     return { doc, warnings: [...this.warnings] };
   }
 

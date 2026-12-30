@@ -453,7 +453,9 @@ export function relinkMoved<T extends WithObjects>(t: T, ends = true): T {
   // the same words first
   const byWords = new Map<string, Place[]>();
   // (and by a bookmark of theirs, for those that only one can tell: not every place with the words is compared then)
-  const byMark = new Map<string, Place[]>(), marksOn = (p: ParaStyle) => new Set((p.marks ?? []).map((m) => m.toLowerCase()));
+  const byMark = new Map<string, Place[]>(), bookmarksOf = new Map<ParaStyle, Set<string>>();
+  // (a paragraph has few: a hostile file's thousands, with as many entries, aren't all paired)
+  const marksOn = (p: ParaStyle) => { let got = bookmarksOf.get(p); if (!got) bookmarksOf.set(p, (got = new Set((p.marks ?? []).slice(0, 50).map((m) => m.toLowerCase())))); return got; };
   for (const [says, places] of from) for (const p of places) {
     if (!p.del.trim() || !p.whole) continue;
     if (!p.replaced) mapPush(byWords, `${says}\n${p.del}`, p);
@@ -712,12 +714,14 @@ function movedApart<T extends WithObjects>(t: T, out: T, accept: boolean): T {
   if (texts.filter((x) => x.paras?.some((p) => p?.marks || p?.xe || p?.ta)).length < 2) return out;
   // each mark's texts: 1 where it is on words put in, 2 where it is on words deleted, 3 where it is on both or neither
   const on = new Map<string | object, Map<number, number>>();
+  // (and those on a paragraph some of whose words are neither: it stays, whatever was cut from it)
+  const kept = new Map<string | object, Set<number>>();
   texts.forEach(({ runs, paras }, k) => {
     if (!paras?.some((p) => p?.marks || p?.xe || p?.ta)) return;
     const lines = changedLines(runs);
     paras.forEach((p, i) => {
-      const { ins, del } = lines[i] ?? { ins: '', del: '' }, kind = !!ins === !!del ? 3 : ins ? 1 : 2;
-      for (const x of marksIn(p)) { let at = on.get(x); if (!at) on.set(x, (at = new Map())); at.set(k, (at.get(k) ?? 0) | kind); }
+      const { ins, del, stays: left } = lines[i] ?? { ins: '', del: '', stays: '' }, kind = !!ins === !!del ? 3 : ins ? 1 : 2;
+      for (const x of marksIn(p)) { let at = on.get(x); if (!at) on.set(x, (at = new Map())); at.set(k, (at.get(k) ?? 0) | kind); if (left.trim()) { let there = kept.get(x); if (!there) kept.set(x, (there = new Set())); there.add(k); } }
     });
   });
   const stays = accept ? 1 : 2, goes = accept ? 2 : 1;
@@ -730,8 +734,9 @@ function movedApart<T extends WithObjects>(t: T, out: T, accept: boolean): T {
     if ([...at.keys()].some((k) => k >= known)) continue;
     // (text pasted in a header or footer is not marked as put in: it stays there when its cut is rejected, without the bookmark, and has it when the cut is accepted)
     const inHf = (k: number) => k >= texts.length - headers;
-    if (at.size < 2 || ![...at].some(([k, kind]) => (kind === stays || (accept && kind === 3 && typeof x === 'string' && inHf(k))) && has(k, x))) continue;
-    for (const [k, kind] of at) if ((kind === goes || (!accept && kind === 3 && typeof x === 'string' && inHf(k))) && has(k, x)) mapPush(drop, now[k], x);
+    const marked = [...at].some(([k, kind]) => kind === stays && has(k, x));
+    if (at.size < 2 || (!marked && !(accept && typeof x === 'string' && [...at].some(([k, kind]) => kind === 3 && inHf(k) && has(k, x))))) continue;
+    for (const [k, kind] of at) if ((marked || !kept.get(x)?.has(k)) && ((kind === goes || (!accept && kind === 3 && typeof x === 'string' && inHf(k))) && has(k, x))) mapPush(drop, now[k], x);
   }
   if (!drop.size) return out;
   const bared = <X extends InnerText>(x: X): X => { const marks = drop.get(x), held = marks && heldOf(marks); return held ? { ...x, paras: x.paras!.map((p) => withoutMarks(p, held)) } : x; };

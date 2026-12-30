@@ -161,9 +161,11 @@ export function bookmarkPara(t: Marked, name: string): number {
   const at = firstMarks(t.paras).get(low);
   if (at !== undefined) return at;
   // a contents line's link to its heading (made from the heading's paragraph, see tocMark); looked for before the cells, which cost a walk of the text
-  const head = entryMarkPlace(name)?.para ?? tocMarkPara(name);
+  const head = tocMarkPara(name);
   if (head >= 0 && head < t.paras.length) return head;
-  return cellFirst(cellBookmarks(t)).get(low) ?? cellFirst(hfBookmarks(t)).get(low) ?? -1;
+  // (a line's of a table of figures to a caption in a table, made from its place: after the bookmarks that are there)
+  const listed = entryMarkPlace(name);
+  return cellFirst(cellBookmarks(t)).get(low) ?? cellFirst(hfBookmarks(t)).get(low) ?? (listed && listed.para < t.paras.length ? listed.para : -1);
 }
 
 /** Where inside a table's cell, a text box or a note a bookmark is; null for one on a paragraph of the text itself, in a header or footer, or none. */

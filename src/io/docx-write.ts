@@ -408,7 +408,10 @@ class DocxWriter {
   private placeMark(name: string): string { return this.wordMark(this.oldToc.get(name.toLowerCase()) ?? name); }
   /** A field that names a bookmark, by the name the bookmark gets here; one kept as Word had it has the name in its instruction. */
   private withPlace(o: FieldObj, target: string): FieldObj {
-    const now = this.placeMark(target), at = o.instr && now !== target ? o.instr.toLowerCase().indexOf(target.toLowerCase()) : -1;
+    const now = this.placeMark(target);
+    // (after the field's own name: a bookmark can be named Ref)
+    const from = /^\s*\S+/.exec(o.instr ?? '')?.[0].length ?? 0, rest = (o.instr ?? '').slice(from), low = rest.toLowerCase();
+    const i = now === target ? -1 : low.length === rest.length ? low.indexOf(target.toLowerCase()) : rest.indexOf(target), at = i < 0 ? -1 : from + i;
     return { ...o, target: now, ...(at >= 0 ? { instr: `${o.instr!.slice(0, at)}${now}${o.instr!.slice(at + target.length)}` } : {}) };
   }
   private wordMark(name: string): string { return this.wordNames.get(name.toLowerCase()) ?? name; }
@@ -3809,7 +3812,7 @@ function formField(o: Extract<DocObject, { kind: 'form' }>, rPr: string, names: 
   const base = o.type === 'check' ? 'Check' : o.type === 'drop' ? 'Dropdown' : 'Text';
   let name = formName(o);
   // (capitals and small letters are one in a bookmark's name)
-  if (!name || names.has(name.toLowerCase())) { 
+  if (!name || names.has(name.toLowerCase())) {
     // (on from the last number given to its kind: those before are taken)
     let n = Math.max(names.size + 1, (last.get(base) ?? 0) + 1);
     while (names.has(`${base}${n}`.toLowerCase()) || taken.has(`${base}${n}`.toLowerCase())) n++; // bounded: one more name than there are taken
