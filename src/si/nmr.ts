@@ -22,7 +22,7 @@ import { bracketCloses, bracketStop, peakCount, peakMultiplicity, plainDelta, pl
 import { J_LABEL, J_SPACE, J_VALUE, withoutUncertainties } from '../chem/nmr/j-label';
 import { gluedCarbon, labeledCarbon, listAfterHeading, LABEL_JUST_BEFORE, LITERATURE_SQUARE, MAX_CARBON, plainHeading, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, conditionsToColon, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, isCarbonCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, carbonCountAt, labelNumberAt, isCitedPeak, shiftsAfter, temperatureTwice, withoutDecimalRatios, withoutRatios, withoutDelays, isAcidity } from '../chem/nmr/frequency';
 import { leftOutAt, longNumberNote, standsAsShift, shortenLongNumbers, tooManyDigits, type LongNumber } from '../chem/nmr/long-numbers';
-import { bareNumbers, withoutRangeLabels, holdsAnotherShift, isShiftList, unreadGroups, outsideBrackets, withJoinedLabels, withoutGroupLabels, withoutShiftLabels, plainReport, withRoundBrackets } from '../chem/nmr/shift-labels';
+import { bareNumbers, withoutRangeLabels, withoutRangeNotes, holdsAnotherShift, isShiftList, unreadGroups, outsideBrackets, withJoinedLabels, withoutGroupLabels, withoutShiftLabels, plainReport, withRoundBrackets } from '../chem/nmr/shift-labels';
 import { namesProtiated, nmrSolventOf, reportSolvent, samplesOf, withoutEarlyReference, withoutExchange, withoutLock, withoutLockParts, withoutLocks } from '../chem/nmr/known-peaks';
 import { ALIASES, SOLVENT_NAMES, plainChars, findSolvent, plainSolvent, preferredSolvent } from '../chem/nmr/solvents';
 
@@ -559,7 +559,7 @@ function unlabelled(data: string, afterDelta: boolean, element = ''): string {
   // (another nucleus glued to its shift, "δF-62.1", "δ31P5.3", or "ppm", "δ ppm-62.1", so the shift is read with its sign)
   if (afterDelta) data = data.replace(/^\s*ppm(?=[−-]?\d)/, '').replace(OTHER_NUCLEUS, '');
   data = data.replace(LATER_NUCLEUS, ' ');
-  if (element === 'C') data = withoutRangeLabels(data);
+  if (element === 'C') data = withoutRangeNotes(withoutRangeLabels(data));
   if (element === 'H' || element === 'C') data = withoutGroupLabels(data, element);
   // (δF and δP too, whose shifts are often negative: "δF-63 (s, 3F)", "δP–12"; not a label's number, "δF-1 -63.2", "δF-1 (-63.2)")
   if (afterDelta) data = data.replace(/^\s*[FP][−–-](?=\d+(?:\.\d+)?\s{0,3}(?:$|[,;]|ppm|\((?!\s{0,3}[−-]?\d+\.\d)))/, '-');

@@ -5,7 +5,7 @@
 import data from './compounds-data.json';
 import type { Cell, KbSource, KbTable } from './tables';
 import { unitAfterNumber, otherQuantity } from '../chem/bench';
-import { ESTIMATE_NOTE, GAUGE_AFTER, boilingAtOneAtm, carriedToOneAtm, onePressureEach, nearNormal, pressureAtStart, pressureBefore, withoutLengths } from '../chem/boiling-point';
+import { ESTIMATE_NOTE, GAUGE_AFTER, boilingAtOneAtm, carriedToOneAtm, onePressureEach, nearestNormal, nearNormal, pressureAtStart, pressureBefore, withoutLengths } from '../chem/boiling-point';
 import { AGAINST_GAS, distillsWith, HEATING_RATE, WITH_STEAM, SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherDensity, changeAt, closedCup, WITH_DENIED, deniedAt, losesWaterAt, startsValue, densityText, PER_AMOUNT, hasPowerOfTen, inPowerOfTen, isBulk, isGasDensity, num, ownFlash, ownPart, ownPressure, saysItBreaksDown, saysItSublimes, qualifier, readVaporPressure, toCelsius, waterBoils, solutionDensity, waterVapor, withoutSolutions, gasAlone, gasInUnit, meltsNot, plainDegrees, joinedMinus, pressureUnits } from '../chem/source-values';
 import { oneSpace } from '../text/space-runs';
 
@@ -184,7 +184,7 @@ function saysMore(t: string, start: number, end: number, o: { density?: boolean;
 const isCondition = (t: string, at: number, end: number, unit: string, boiling = false): boolean =>
   // (what it melts at is no boiling point: "100 °C at 10 mm Hg [melts at 20 °C]")
   boiling && /melts(?: with(?:out)? (?:[a-z]{1,12} )?decomposition)?\s(?:at|@)\s?$/i.test(t.slice(Math.max(0, at - 50), at))
-  || /(?:^|[^a-z])(?:at|@)\s*$/i.test(t.slice(Math.max(0, at - 6), at)) && !(boiling && /\bdistill?s\s(?:at|@)\s?$/i.test(t.slice(Math.max(0, at - 50), at)) && !distillsWith(t.slice(Math.max(0, at - 120), at)) && !WITH_STEAM.test(t.slice(end))) && !/(?:decomp(?:oses)?|sublimes|melts|boils|explodes|ignites|volatilizes|(?:melts|boils|distill?s|sublimes) with(?:out)? (?:[a-z]{1,12} )?decomposition)\s+(?:at|@)\s*$/i.test(t.slice(Math.max(0, at - 50), at))
+  || /(?:^|[^a-z])(?:at|@)\s*$/i.test(t.slice(Math.max(0, at - 6), at)) && !(boiling && /\bdistill?s\s(?:at|@)\s?$/i.test(t.slice(Math.max(0, at - 50), at)) && !distillsWith(t.slice(Math.max(0, at - 120), at)) && !WITH_STEAM.test(t.slice(end))) && !/(?:decomp(?:oses)?|sublimes|melts|boils|explodes|ignites|volatilizes|(?:melts|boils|distill?s|sublimes) with(?:out)? (?:[a-z]{1,12} )?decomposition)(?:\s(?:afterwards?|then|again|finally|later|only|sharply|completely))?\s+(?:at|@)\s*$/i.test(t.slice(Math.max(0, at - 50), at))
   || unit === 'C' && /^\s*\/\s*-?\d+(?:\.\d+)?\s*°\s*C/.test(t.slice(end));
 
 /**
@@ -196,7 +196,8 @@ const isCondition = (t: string, at: number, end: number, unit: string, boiling =
 export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' = 'mp'): ValueNote | null {
   const boiling = kind === 'bp';
   if (!text) return null;
-  const t = text.replace(/\s+/g, ' ').trim();
+  // (a source's text is a line or two: what stands after 20,000 characters is not gone through)
+  const t = text.slice(0, 20000).replace(/\s+/g, ' ').trim();
   if (!t) return null;
   // the text as read: tolerances out ("326 +/- 4 °C" is 326), "ca.78" as "ca 78"
   const plain = plainDegrees(t), own = kind === 'flash' ? ownFlash(plain) : withoutSolutions(plain);
@@ -261,7 +262,7 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
   const boils = hits.some((x) => !x.breaks) ? hits.filter((x) => !x.breaks) : hits;
   const off = (x: Hit) => (x.mmHg && carriedToOneAtm(x.mmHg) ? Math.abs(Math.log(x.mmHg / 760)) : Infinity);
   let h = boiling
-    ? boils.find((x) => x.mmHg !== null && nearNormal(x.mmHg)) ?? boils.find((x) => x.mmHg === null && !x.unread)
+    ? nearestNormal(boils) ?? boils.find((x) => x.mmHg === null && !x.unread)
       ?? boils.reduce((x, y) => (off(y) < off(x) ? y : x))
     : kind === 'flash' ? hits.find((x) => x.closed) ?? hits[0]
       // (one it melts at before one it only decomposes or sublimes at, as readMeltingPoint takes it)
