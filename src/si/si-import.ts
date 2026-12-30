@@ -1005,31 +1005,48 @@ export function parseIr(textIn: string): Values {
   return value;
 }
 
-const STAINS = rx('^(?:UV.*|KMnO.*|CAM|PMA|p-?anisaldehyde|anisaldehyde|vanillin|ninhydrin|I2|iodine|phosphomolybdic.*|ceric.*|Dragendorff.*|.*\\bstain)$', 'i');
+const STAINS = rx('^(?:UV.*|KMnO.*|(?:CAM|PMA|p-?anisaldehyde|anisaldehyde|vanillin|ninhydrin|I[2₂]|iodine)(?: (?:spray|dip|chamber|vapou?rs?|reagent|solution))?|phosphomolybdic.*|ceric.*|Dragendorff.*|.*\\bstain)$', 'i');
+/** UV as a way to see a spot, after the brackets of an Rf value or with none: not a UV–vis spectrum ("UV (MeOH) λmax 254 nm") or a word. */
+const UV_LIGHT = rx('^UV(?:[ -]?(?:light|lamp|active))?[ –—-]{0,3}(?:at )?(?:\\(?\\d{3}(?:(?:/| and )\\d{3})?(?: ?nm)?\\)?)?$', 'i');
+/** What a list of stains can begin with ("visualized with UV"). */
+const SEEN_WITH = rx('^(?:and )?(?:then )?(?:(?:visuali[sz](?:ed|ation)|stained|stain(?=:)|detected|detection)\\s*:?\\s*(?:(?:with|by|under|using|in)\\s+)?(?:an? |the )?)?', 'i');
+/** What joins two stains named together ("UV and KMnO4", "UV + CAM", "UV/KMnO4"; not the wavelengths of "254/366 nm"). */
+const TWO_STAINS = rx(' (?:and|then|&|\\+) | ?/ ?(?=[A-Za-z])');
 
-export function parseRf(textIn: string): Values {
+export const parseRf = (text: string): Values => readRf(text).value;
+
+/** An Rf value with its eluent and stains, and what stands after them, which no box holds. */
+function readRf(textIn: string): { value: Values; left: string } {
   // (runs of spaces read as one, as in parseEe: the patterns below would try every split of a run)
   const text = oneSpace(textIn);
   const m = search(rx('R\\s?f\\s*(?:value)?\\s*[=:]?\\s*(?P<v>\\d?\\.\\d+|\\d(?:\\.\\d+)?)'), text);
-  if (!m) return {};
+  if (!m) return { value: {}, left: '' };
   const value: Values = { value: m.group('v') };
   const after = lstrip(text.slice(m.end));
   const [inside, end] = paren(after, 0);
-  let vis: string[] = [];
+  const vis: string[] = [];
+  // (a stain without the words it is given with, or null; `loose`: outside brackets, where anything can follow)
+  const stainOf = (part: string, loose = false): string | null => {
+    const bare = sub(SEEN_WITH, '', strip(part)), one = (s: string) => !!match(STAINS, s) && (!loose || !/^UV/i.test(s) || !!match(UV_LIGHT, s));
+    return one(bare) || split(TWO_STAINS, bare).every(one) ? bare : null;
+  };
   if (inside) {
-    const parts = split(rx('[,;]\\s*'), inside).map((p) => strip(p));
-    vis = parts.filter((p) => match(STAINS, p));
-    const eluent = parts.filter((p) => !vis.includes(p));
+    const eluent: string[] = [];
+    for (const part of split(rx('[,;]\\s*'), inside)) { const stain = stainOf(part); if (stain === null) eluent.push(strip(part)); else vis.push(stain); }
     if (eluent.length) value.eluent = eluent.join(', ');
   }
   // the stains may follow the parentheses: "(100% Et2O), UV – 254 nm, KMnO4 stain"
-  const tail = inside ? strip(after.slice(end), ' ,;.') : '';
-  if (tail) {
-    const more = split(rx('[,;]\\s*'), tail).map((p) => strip(p));
-    if (more.every((p) => match(STAINS, p))) vis = [...vis, ...more];
+  // (or the value itself: "Rf = 0.35; UV"), up to the end of the sentence or the first thing that is no stain
+  const rest = strip(inside ? after.slice(end) : after, ' ,;.'), tail = split(rx('\\. '), rest)[0];
+  let read = 0;
+  for (const part of tail ? split(rx('[,;]\\s*'), tail) : []) {
+    const stain = stainOf(strip(part, ' .'), true);
+    if (stain === null) break;
+    vis.push(stain);
+    read = rest.indexOf(part, read) + part.length;
   }
-  if (vis.length) value.visualization = vis.join(', ');
-  return value;
+  if (vis.length) value.visualization = [...new Set(vis)].join(', ');
+  return { value, left: strip(rest.slice(read), ' ,;.') };
 }
 
 const STEPS = rx('^\\s*(?:over|in|for)\\s+(?:\\w+|\\d+)\\s+steps?\\b', 'i');
@@ -2040,6 +2057,7 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     values[kind] = value;
     // (what was read of it is kept; what no box holds is shown with the unrecognized text)
     if (own && dr) pushAll(into.unrecognised, dr.left ? [...own.parts, dr.left] : own.parts);
+    if (kind === 'rf') { const { left } = readRf(piece); if (left) into.unrecognised.push(left); }
     if (kind === 'mp') { const { left } = readMp(piece); if (left) into.unrecognised.push(left); }
     if (kind === 'rotation') {
       rotationText.set(value, piece);

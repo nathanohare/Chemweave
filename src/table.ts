@@ -307,6 +307,8 @@ export function layoutTable(t: TableData, defaultSize: number, measure: Measure)
   const figs: TableLayout['figs'] = [];
   // cells merged down over several rows: the height they need, by their last row (rows grow to fit them below)
   const tall = new Map<number, { r: number; need: number }[]>();
+  // (an empty cell is laid out once for each width: a table of hundreds of thousands of them would take seconds)
+  const blank = new Map<string, TextLayout>();
   t.rows.forEach((row, r) => {
     const out: (PlacedText | null)[] = [];
     const above: number[] = [];
@@ -318,7 +320,12 @@ export function layoutTable(t: TableData, defaultSize: number, measure: Measure)
       const wrap = Math.max(1, xs[c + span] - xs[c] - 2 * padX);
       // a table style colours (and bolds) the text of its header, total row and marked columns
       const runs = styledRuns(cell.runs, slideCellLook(t, r, c));
-      const lay = layoutText({ runs, paras: cell.paras, justify: cellAlign(t, r, c), wrap }, size, measure);
+      const key = runs.length || cell.paras?.length ? null : `${wrap}/${cellAlign(t, r, c)}`;
+      let lay = key === null ? undefined : blank.get(key);
+      if (!lay) {
+        lay = layoutText({ runs, paras: cell.paras, justify: cellAlign(t, r, c), wrap }, size, measure);
+        if (key !== null) blank.set(key, lay);
+      }
       out.push({ lay, x: xs[c] + padX, y: 0 });
       // a structure in the cell sits at its top, with any text under it
       const fig = cell.fig;
