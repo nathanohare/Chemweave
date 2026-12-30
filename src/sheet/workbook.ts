@@ -1192,17 +1192,18 @@ export class Sheet {
     let side = col, top = -1;
     // (a letter typed in a well, an X or an OK, is no row's: looked past)
     while (--side >= 0 && col - side <= 48) {
-      const letter = text(row, side);
-      if (!/^A?[A-Z]$/.test(letter)) continue;
+      const typed = text(row, side), letter = typed.toUpperCase();
+      if (!/^(?:A?[A-Z]|a?[a-z])$/.test(typed)) continue;
       const nth = letter.length === 2 ? 26 + letter.charCodeAt(1) - 64 : letter.charCodeAt(0) - 64, t = row - nth;
-      if (nth <= 32 && t >= 0 && text(t + 1, side) === 'A' && text(t, side + 1) === '1' && text(t, col) === String(col - side)) { top = t; break; }
+      if (nth <= 32 && t >= 0 && text(t + 1, side).toUpperCase() === 'A' && text(t, side + 1) === '1' && text(t, col) === String(col - side)) { top = t; break; }
     }
     if (top < 0) return null;
     for (const r of [top, top - 1]) {
       const title = r < 0 ? '' : text(r, side);
       if (!title || title.length > 255 || title.startsWith('=')) continue;
       const units = [...title.matchAll(/\(([^()]+)\)/g)].map((m) => headingUnit(`x (${m[1]})`)?.unit).filter((u) => u !== undefined);
-      return units.length === 1 ? units[0] : null;
+      // (a corner that names no unit, Plate 1 or Row, leaves it to the title above)
+      if (units.length) return units.length === 1 ? units[0] : null;
     }
     return null;
   }

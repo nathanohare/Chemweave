@@ -54,15 +54,21 @@ export function repeatCount(text: string): number | null {
   return /^\d+$/.test(t) ? Number(t) : null;
 }
 
-/** Whether a bracket's label is an ion's charge, a radical's dot or a transition state's double dagger ([M]2+, [M]•+, [TS]‡), which repeats nothing. */
+/** A bracket's label with its charge on the line: raised (²⁺) and circled (⊕) ones as 2+ and +. */
+const onLine = (text: string): string => text.trim().normalize('NFKC').replace(/[⊕⨁]/g, '+').replace(/[⊖⊝]/g, '−');
+
+/**
+ * Whether a bracket's label is an ion's charge, a radical's dot or a transition state's double dagger ([M]2+, [M]•+, [TS]‡), which
+ * repeats nothing. A charge may be raised, circled or written sign first (+2), too.
+ */
 export const ionLabel = (text: string): boolean => {
-  const t = text.trim();
+  const t = onLine(text);
   // (the double dagger may stand before the dot or the charge, too)
-  return /[+\-−–•·‡]/.test(t) && /^\d{0,2}[•·]?\d{0,2}[+\-−–]?[•·]?$/.test(t.replace('‡', ''));
+  return /[+\-−–•·‡]/.test(t) && /^\d{0,2}[•·]?\d{0,2}[+\-−–]?[•·]?$|^[•·]?[+\-−–]\d{1,2}[•·]?$/.test(t.replace('‡', ''));
 };
 
 /** One of those with no charge to count: a transition state's ‡ or a radical's dot alone. */
-export const isStateLabel = (text: string): boolean => ionLabel(text) && /[•·‡]/.test(text) && !/[+\-−–]/.test(text);
+export const isStateLabel = (text: string): boolean => ionLabel(text) && /[•·‡]/.test(text) && !/[+\-−–]/.test(onLine(text));
 
 /** The repeat groups without every bracket that repeats nothing: an ion's charge, a radical's dot or a transition state's double dagger (ionLabel). */
 export const withoutIons = (groups: readonly RepeatGroup[]): RepeatGroup[] => groups.filter((g) => !ionLabel(g.text));
