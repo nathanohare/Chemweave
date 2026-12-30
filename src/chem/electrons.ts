@@ -369,8 +369,8 @@ function groupsFirst(label: string): [string, string] | null {
   const m = /^((?:(?:Cl|Br|I|F|H|Me|Et|Ph|Bn|Mes)\d?|\((?:Cl|Br|I|F|H|Me|Et|Ph|Bn|Mes)\)\d?){1,6})([A-Z][a-z]?\(.+)$/.exec(label)
     // (one halide or hydride, whatever comes after the metal, ClAuPPh3 or HPtMe(PCy3)2)
     ?? /^(Cl|Br|I|F|H)([A-Z][a-z]?(?![a-z]).+)$/.exec(label);
-  // (an acid's hydrogen is no hydride: HMnO4, HFeCl4)
-  if (/^H[A-Z][a-z]?(?:(?:O|F|Cl|Br|I)[2-6])+(?:\d?[+\-−⁻])?$/.test(label)) return null;
+  // (an acid's hydrogen is no hydride: HMnO4, HFeCl4; dichloroalane HAlCl2 and trichlorostannane HSnCl3 have one)
+  if (!/^H(?:(?:Al|Ga|In)(?=[A-Z][a-z]?2)|(?:Ge|Sn|Ti|Zr|Hf)(?=[A-Z][a-z]?3))(?:F|Cl|Br|I)[23]$/.test(label) && /^H[A-Z][a-z]?(?:(?:O|F|Cl|Br|I)[2-6])+(?:\d?[+\-−⁻])?$/.test(label)) return null;
   // (a phosphine at the end with its groups in brackets, ClAuP(tBu)3 or ClAuP(tBu)2Me, is one ligand)
   const phosphine = m && /^([A-Z][a-z]?)(P((?:\((?:Me|Et|Ph|Cy|[int]-?(?:Pr|Bu))\)[23]?|(?:Me|Et|Ph|Cy|[int]-?(?:Pr|Bu))[23]?){1,3}))$/.exec(m[2]);
   const whole = !!phosphine && phosphine[3].includes('(') && (phosphine[3].match(/[A-Z][a-z]?\)?[23]?/g) ?? []).reduce((t, x) => t + (Number(/[23]$/.exec(x)?.[0]) || 1), 0) === 3;
