@@ -12,6 +12,7 @@
 // Footnotes and endnotes are Word's own (footnotes.xml and endnotes.xml), and a table of figures
 // is Word's TOC field for a caption label (\c "Figure").
 
+import { shownOfEq } from './phonetic';
 import { inkObjectLine, isInkObject, type InkObject } from '../document/ink-objects';
 import { inkGeomXml, inkLnXml } from './ink-xml';
 import { addInkPart, inkAlt, inkXfrmXml, keptInks, type KeptInk } from './inkml';
@@ -1917,7 +1918,8 @@ class DocxWriter {
     // (but for one whose sign is a blank itself, a full-width space)
     const sign = o.kind === 'field' && o.code === 'word' && !shown.trim() ? symbolSign(o.instr ?? '', '') : null;
     if (o.kind === 'field' && sign && (!shown || sign.ch !== shown)) return markField(fieldInstr(o), rPr, this.runProps(r, st, { cs: this.charStyleOf(r), vanish: true }));
-    if (o.kind === 'field' && o.code === 'word' && !shown) return markField(fieldInstr(o), rPr);
+    // (an EQ field: what is shown of it here is worked out from its instruction, which Word draws)
+    if (o.kind === 'field' && o.code === 'word' && (!shown || (/^\s*EQ\s/i.test(o.instr ?? '') && shownOfEq(o.instr!)?.text === shown))) return markField(fieldInstr(o), rPr);
     if (o.kind === 'field') return field(rPr, xml(fieldInstr(o.target ? { ...o, target: this.placeMark(o.target) } : o)), shown);
     if (o.kind === 'ref') {
       const bm = this.bookmarks.get(o.target);

@@ -966,14 +966,18 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   // fitted lines reach beyond the data when asked
   // (where no number has a place on a log axis, the curves are all there is)
   const none = { l: lim.l[0] === Infinity, r: lim.r[0] === Infinity };
-  chart.series.forEach((s, i) => {
-    const f = fits[i];
-    if (!f || !s.fit) return;
+  const spans = chart.series.map((s, i): [number, number] | null => {
+    if (!fits[i] || !s.fit) return null;
     const xs = xy ? pairedXs(data[i]) : data[i].ys.map((_, j) => j + 1);
-    const a = least(xs) - (s.fit.backward ?? 0), b = most(xs) + (s.fit.forward ?? 0);
-    if (xy) { growX(a); growX(b); }
-    // (a log x axis has no place for the line at 0 or less: from the power of ten under the points on it, or its minimum set by hand)
-    const from = xy && chart.x.log && !(a > 0) ? Math.min(...(chart.x.min! > 0 ? [chart.x.min!] : []), Math.pow(10, Math.floor(Math.log10(least(xs.filter((x) => x > 0)))))) : a;
+    return [least(xs) - (s.fit.backward ?? 0), most(xs) + (s.fit.forward ?? 0)];
+  });
+  if (xy) for (const e of spans) e?.forEach(growX);
+  // (a log x axis has no place for a line at 0 or less: from its left end, the power of ten under all that is on it, or its minimum set by hand)
+  const logLeft = Math.min(...(chart.x.min! > 0 ? [chart.x.min!] : []), Math.pow(10, Math.floor(Math.log10(xlo))));
+  chart.series.forEach((s, i) => {
+    const f = fits[i], e = spans[i];
+    if (!f || !e) return;
+    const [a, b] = e, from = xy && chart.x.log && !(a > 0) ? logLeft : a;
     if (!(from <= b)) return;
     const side = onRight(i) ? 'r' : 'l';
     // (a curve that only touches 0 is no more than rounding above it: no power of ten for a log axis to reach; an exponential or a power only comes near 0)

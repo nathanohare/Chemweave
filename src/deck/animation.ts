@@ -684,6 +684,23 @@ export function hostOf(parts: Part[], h: Part): Part | undefined {
   return parts.find((p) => p.kind === 'drawing' && ([...h.sel.bonds].some((id) => p.sel.bonds.has(id)) || [...h.sel.atoms].some((id) => p.sel.atoms.has(id))));
 }
 
+/**
+ * The animations of structures after an edit that took away the atom one was known by (targetOf), each still on what
+ * is left of its structure, and those of highlights; `now` gives the atom to know it by instead (Doc.lastAtomsGone). The same list when nothing changed.
+ */
+export function followAtoms(anims: Anim[], now: { atoms: ReadonlyMap<number, number>; lit: ReadonlyMap<number, number> }): Anim[] {
+  if (!now.atoms.size) return anims;
+  const moved = (t: AnimTarget): AnimTarget => { const id = t.kind === 'atom' ? now.atoms.get(t.id) : t.kind === 'highlight' && !t.bond ? now.lit.get(t.id) : undefined; return id === undefined ? t : { ...t, id }; };
+  let changed = false;
+  const out = anims.map((a) => {
+    const target = moved(a.target), trigger = a.trigger && moved(a.trigger);
+    if (target === a.target && trigger === a.trigger) return a;
+    changed = true;
+    return { ...a, target, ...(trigger ? { trigger } : {}) };
+  });
+  return changed ? out : anims;
+}
+
 /** The target that names a part: a structure by its first atom, else its text, shape or arrow. */
 export function targetOf(part: Part): AnimTarget {
   const first = (s: Set<number>) => Math.min(...s);

@@ -14,7 +14,7 @@ import type { Rect, Vec } from '../geom';
 import { add, angleOf, DEG, dist, distToSegment, fromAngle, mul, norm, normAngle, perp, sub } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { arrowPoints, isCurved, turnsIn } from '../objects';
-import { isMetal, hasImplicitH, implicitHydrogens, SYMBOLS } from './elements';
+import { isMetal, hasImplicitH, implicitHydrogens, SYMBOLS, valenceOfBonds } from './elements';
 import { electronsOf, OCTET } from './atom-electrons';
 import { chargesByAtoms, chargeSpot } from './charge-signs';
 import { ARROW_GAP_MAX, arrowRules, drawnEnd, isAtomSymbol, isLonePair, pairOwner, placedSign, symbolAt, symbolAtom, symbolPin, symbolSpot, unpairedOn, withoutCharge, type PushEnd } from './mechanism';
@@ -166,8 +166,14 @@ function hydrideInLabel(doc: Doc, id: number): { bond: string; expands: boolean 
   const t = a.label.trim(), alone = !doc.degree(id);
   const bond = (at: string, h: string) => `${at === 'B' ? 'a B' : 'an Al'}–${h}`;
   // (a contracted group is what it keeps, whatever its name: LAH may be a trimethylamine's, and DIBAL-H the reagent)
-  const byName = !a.group || !!atomLabelGraph(a, 0)?.atoms.some((x) => x.z === 5 || x.z === 13);
-  const named = alone && byName ? NAMED_HYDRIDE.find(([x]) => x.test(t)) : undefined;
+  const graph = a.group ? atomLabelGraph(a, 0) : null, kept = a.group ? graph?.atoms ?? [] : null, byName = !kept || kept.some((x) => x.z === 5 || x.z === 13);
+  // (a boronic acid named LAH or 9-BBN has no aluminum, nor a hydrogen on its boron)
+  const holds = (z: number): boolean => !kept || kept.some((x, i) => {
+    if (x.z !== z) return false;
+    const on = graph!.bonds.filter((b) => b.a === i || b.b === i);
+    return (x.hCount ?? implicitHydrogens(z, valenceOfBonds(on.map((b) => b.order)), x.charge)) > 0 || on.some((b) => kept[b.a === i ? b.b : b.a].z === 1);
+  });
+  const named = alone && byName ? NAMED_HYDRIDE.find(([x, at]) => x.test(t) && holds(at === 'B' ? 5 : 13)) : undefined;
   if (named) return { bond: bond(named[1], /D$/i.test(t) ? 'D' : 'H'), expands: /\[(?:B|Al)H/.test(oneBondSmiles(doc, a) ?? '') };
   // (a salt, a tetraalkylammonium's Me4NBH(OAc)3 too, is the whole reagent even with a bond drawn on its label; 9-BBN on a carbon has no B–H left)
   if (byName && /^(?:(?:Li|Na|K|Cs|Mg|Ca|Zn)(?![a-z])|n?-?(?:Me|Et|Bu)4N\+?(?=B)|TBA(?=B))/.test(t)) {
@@ -364,7 +370,10 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
     const about = { arrows: arrowsAt([id]), atoms: [id] };
     const who = atomWord(a), Who = who[0].toUpperCase() + who.slice(1);
     // (a carbon on a metal, whose electrons aren't counted: its drawn bonds still are)
-    const [five, itsH] = !e && share > 0 && Number.isInteger(share) ? bondsOnMetalCarbon(doc, id, de, slipped) : [0, 0];
+    const [five, itsH] = !e && (share > 0 || dnA > 0) && Number.isInteger(share) ? bondsOnMetalCarbon(doc, id, de, slipped) : [0, 0];
+    // (a carbanion's lone pairs too, with those that arrows bring or take, where they bring more than they take; not the pair of an ylide that its bond to the metal is drawn with: four bonds and a −)
+    const pairs = five && !a.radical ? Math.max(0, Math.min(-a.charge, 4 - (five - share))) + Math.trunc(dnA / 2) : 0;
+    if (five <= 4 && pairs > 0 && five + pairs > 4 && share + dnA / 2 > 0) crowded.push({ level: 'error', arrows: about.arrows, atoms: about.atoms, bonds: [], text: `${Who} would end up with ${five} bonds${itsH ? ` (counting its ${itsH} H)` : ''} and ${pairs === 1 ? 'a lone pair' : `${pairs} lone pairs`}: more than an octet. An arrow should take a pair, or one of its bonds, away.` });
     if (five > 4) crowded.push({ level: 'error', arrows: about.arrows, atoms: about.atoms, bonds: [], text: `${Who} would end up with ${five} bonds${itsH ? ` (counting its ${itsH} H)` : ''}: more than an octet. Another arrow should take a pair away from it, such as from its bond to the metal.` });
     if (!e) {
       // (a label's own atom, the N of NMe3: more arrows than it has pairs. One whose pairs can't be counted is let be)

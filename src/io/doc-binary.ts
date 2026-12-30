@@ -9,13 +9,14 @@ import * as rt from '../richtext';
 import type { Justify, ParaStyle, TableCell, TableData, TextRun } from '../model';
 import { COL_GAP, type DocObject, type DocText, type SectionBreak } from '../document/document';
 import { cfbStreams, isCfb } from './cfb';
-import { DocBuilder, LONG_MARK_NOTE, MAX_NOTE_MARK, SIGN_FONT, shortMark, fromCp1252, headingId } from './doc-build';
+import { DocBuilder, symbolSign, wordsLevel, LONG_MARK_NOTE, MAX_NOTE_MARK, SIGN_FONT, shortMark, fromCp1252, headingId } from './doc-build';
 import { maxOf, pushAll } from './min-max';
-import { equationText } from './phonetic';
+import { eqLook, eqPos, type EqLook } from './eq-field';
+import { equationText, eqWithin, isEq, plainOfEq, type Overlaid } from './phonetic';
 import { hyperlinkParts } from './field-link';
 import { linkFromTarget } from '../links';
 import { tableColumnLimit, wideTableNote, CellRoom, TableFit } from '../table';
-import { LIST_SCHEMES, ListCounter, ownSchemeId, paraCount, type NumFormat } from '../text/paragraphs';
+import { bulletIn, defaultBullet, LIST_SCHEMES, ListCounter, ownSchemeId, paraCount, type NumFormat } from '../text/paragraphs';
 import { trimEndNewlines } from '../text/space-runs';
 
 export { isDoc } from './doc-sniff';
@@ -35,7 +36,7 @@ const KUL: Record<number, string> = {
 
 /** The toggles a run or style can set to the opposite of its style's ([MS-DOC] ToggleOperand 0x81). */
 type Toggle = 'bold' | 'italic' | 'strike' | 'dstrike' | 'smallCaps' | 'allCaps' | 'hidden';
-interface Chp { flip?: Toggle[]; bold?: boolean; italic?: boolean; strike?: boolean; dstrike?: boolean; underline?: boolean; /** The underline's kind by Word's name, '' for a single line. */ ukind?: string; smallCaps?: boolean; allCaps?: boolean; hidden?: boolean; size?: number; sub?: boolean; sup?: boolean; color?: string; font?: number; highlight?: string; deleted?: boolean; special?: boolean; istd?: number; /** A symbol put in with Insert > Symbol: its font and its character there. */ symbol?: { font: number; ch: number }; /** The paragraph style's font (chpAt sets it): what a Symbol character is shown in. */ plain?: number }
+interface Chp { flip?: Toggle[]; bold?: boolean; italic?: boolean; strike?: boolean; dstrike?: boolean; underline?: boolean; /** The underline's kind by Word's name, '' for a single line. */ ukind?: string; smallCaps?: boolean; allCaps?: boolean; hidden?: boolean; size?: number; sub?: boolean; sup?: boolean; /** Raised (or lowered, below 0) from the line, in points. */ raise?: number; color?: string; font?: number; highlight?: string; deleted?: boolean; special?: boolean; istd?: number; /** A symbol put in with Insert > Symbol: its font and its character there. */ symbol?: { font: number; ch: number }; /** The paragraph style's font (chpAt sets it): what a Symbol character is shown in. */ plain?: number }
 interface Pap { istd?: number; align?: Justify; spaceBefore?: number; spaceAfter?: number; indent?: number; firstLine?: number; indentRight?: number; line?: number; linePt?: number; lineRule?: 'exact' | 'atLeast'; inTable?: boolean; rowEnd?: boolean; pageBreak?: boolean; outline?: number; list?: boolean; ilfo?: number; level?: number; row?: RowDef }
 /** A table row's cells ([MS-DOC] 2.9.321 TDefTableOperand): their edges in twips (one more than there are cells) and how each is merged across and down (2.9.317 TCGRF). */
 interface RowDef { edges: number[]; across: number[]; down: number[] }
@@ -110,6 +111,8 @@ function readChp(b: Uint8Array, from: number, to: number): Chp {
       // (sprmCKul, [MS-DOC] 2.9.127 Kul: a style's kind goes with a line given again)
       case 0x2a3e: c.underline = b[at] !== 0; c.ukind = KUL[b[at]] ?? ''; break;
       case 0x4a43: c.size = (b[at] | (b[at + 1] << 8)) / 2; break;
+      // (sprmCHpsPos: half-points)
+      case 0x4845: c.raise = i16(at) / 2; break;
       case 0x2a48: c.sup = b[at] === 1; c.sub = b[at] === 2; break;
       // (Automatic is a color of its own, black here, so it takes the place of a style's; lookOf leaves it out)
       case 0x2a42: c.color = b[at] ? ICO[b[at]] : AUTO_COLOR; break;
@@ -236,7 +239,7 @@ const STYLED = ['align', 'spaceBefore', 'spaceAfter', 'indent', 'firstLine', 'in
 const styledPap = (p: Pap): Pap => Object.fromEntries(STYLED.filter((k) => k in p).map((k) => [k, p[k]])) as Pap;
 
 /** One level of a list ([MS-DOC] 2.9.150 LVL): the number it starts at, and its number format (nfc). */
-interface ListLevel { start: number; nfc: number; /** The number text with its level placeholders as %1 to %9 (from the level's xst). */ text: string }
+interface ListLevel { start: number; nfc: number; /** The number text with its level placeholders as %1 to %9 (from the level's xst). */ text: string; /** The font of its bullet, by its place in the font table. */ font?: number }
 /** A list's override ([MS-DOC] 2.9.131 LFO): the list it is of, and the levels it starts again or reformats. */
 interface ListOverride { lsid: number; levels: Map<number, { start?: number; lvl?: ListLevel }> }
 
@@ -279,7 +282,7 @@ type CodeAt = 'slash' | 'switch' | 'quotes' | 'escaped' | 'text';
  * What a field met in an outer field's instruction shows is part of that instruction, not text.
  */
 class FieldStack {
-  private all: { inCode: boolean; code: string; seen: string; link?: string; /** Where its result starts. */ from?: number; /** How what is read of its instruction stands to a switch: see codeChar. */ sw?: CodeAt; /** The brackets open in what its switches hold: whether each was put in with Insert > Symbol. */ open?: boolean[] }[] = [];
+  private all: { inCode: boolean; code: string; seen: string; /** How its text looks (eqLook). */ looks?: EqLook[]; link?: string; /** Where its result starts. */ from?: number; /** How what is read of its instruction stands to a switch: see codeChar. */ sw?: CodeAt; /** The brackets open in what its switches hold: whether each was put in with Insert > Symbol. */ open?: boolean[] }[] = [];
   /** The fields still in their instruction, and those that are links, in the order of the nesting. */
   private codes: FieldStack['all'] = [];
   private links: { inCode: boolean; code: string; seen: string; link?: string }[] = [];
@@ -328,13 +331,13 @@ class FieldStack {
     return k > at + 1 && chars[k]?.ch === '\x15' && equationText(f.seen) ? (f.from = k - 1) : at;
   }
 
-  /** The end of the innermost field, at character `at`; the instruction (what of it is neither deleted nor hidden) of one with no result, or an empty one. */
-  end(at: number): string | undefined {
+  /** The end of the innermost field, at character `at`; what is read of the instruction (what of it is neither deleted nor hidden) of one with no result, or an empty one. */
+  end(at: number): { seen: string; looks?: EqLook[] } | undefined {
     const f = this.all.pop();
     if (!f) { if (this.goneCode.pop()) this.goneInCode--; return undefined; }
     if (f.inCode) this.codes.pop();
     if (this.links[this.links.length - 1] === f) this.links.pop();
-    return f.inCode || f.from === at - 1 ? f.seen : undefined;
+    return f.inCode || f.from === at - 1 ? f : undefined;
   }
 
   /** Text read now is part of this field's instruction (the innermost field still in its code), or none. */
@@ -710,7 +713,7 @@ class DocReader {
   }
 
   /** A level (LVL: its LVLF, the paragraph and character properties, and its number text) at `at`, with how many bytes it takes; null past the stream. */
-  private level(at: number): { lvl: ListLevel; size: number } | null {
+  private level(at: number, level: number): { lvl: ListLevel; size: number } | null {
     const t = this.tbl;
     if (at + 28 > t.length) return null;
     // LVLF ([MS-DOC] 2.9.151): iStartAt (4 bytes), nfc (1) ... cbGrpprlChpx at 24, cbGrpprlPapx at 25
@@ -726,7 +729,8 @@ class DocReader {
       // (a non-breaking hyphen and an optional one, as the body text reads them: a label is one line of text)
       text += c < 9 ? `%${c + 1}` : c === 0x1e ? '\u2011' : c === 0x1f ? '' : String.fromCharCode(c);
     }
-    return { lvl: { start, nfc, text }, size: body + 2 + 2 * cch };
+    const from = at + 28 + t[at + 25], font = nfc === NFC_BULLET && from + t[at + 24] <= t.length ? readChp(t, from, from + t[at + 24]).font : undefined;
+    return { lvl: { start, ...wordsLevel(nfc, text, level), ...(font !== undefined ? { font } : {}) }, size: body + 2 + 2 * cch };
   }
 
   /**
@@ -746,7 +750,7 @@ class DocReader {
         const n = t[lst.fc + 2 + 28 * i + 26] & 1 ? 1 : 9;
         const levels: ListLevel[] = [];
         for (let k = 0; k < n; k++) {
-          const got = this.level(at);
+          const got = this.level(at, k);
           if (!got) break;
           levels.push(got.lvl);
           at += got.size;
@@ -771,7 +775,7 @@ class DocReader {
           const entry: { start?: number; lvl?: ListLevel } = {};
           if (flags & 0x10) entry.start = start;
           if (flags & 0x20) {
-            const got = this.level(at);
+            const got = this.level(at, flags & 0x0f);
             if (!got) break;
             entry.lvl = got.lvl;
             at += got.size;
@@ -788,14 +792,16 @@ class DocReader {
    * that level, the levels below starting again. A list override that starts a level again counts apart
    * from the list's other paragraphs. Null for a list the file doesn't describe (shown as bullets).
    */
-  private listItem(p: Pap): { kind: 'bullet' | 'number' | 'none'; level: number; want: number; scheme?: string } | null {
+  private listItem(p: Pap): { kind: 'bullet' | 'number' | 'none'; level: number; want: number; scheme?: string; bullet?: string } | null {
     const o = p.ilfo !== undefined ? this.overrides[p.ilfo - 1] : undefined;
     const levels = o ? this.lists.get(o.lsid) : undefined;
     if (!o || !levels) return null;
     const level = Math.max(0, Math.min(8, p.level ?? 0));
     const over = o.levels.get(level);
     const lvl = over?.lvl ?? levels[Math.min(level, levels.length - 1)];
-    if (lvl.nfc === NFC_BULLET) return { kind: 'bullet', level, want: 0 };
+    // (its sign where it isn't the one the level has by default, as docx-read and rtf keep it; a level's number in its place is none)
+    const bullet = lvl.nfc === NFC_BULLET && !/^%\d/.test(lvl.text) ? bulletIn(lvl.text, lvl.font !== undefined ? this.fonts[lvl.font] : undefined) : undefined;
+    if (lvl.nfc === NFC_BULLET) return { kind: 'bullet', level, want: 0, ...(bullet && bullet !== defaultBullet(level) ? { bullet } : {}) };
     // (no number at all: a paragraph that is indented as a list item is, with nothing in front of it)
     if (lvl.nfc === NFC_NONE) return { kind: 'none', level, want: 0 };
     // (the list's paragraphs count on together, whichever override they name; an override starts again
@@ -1051,8 +1057,8 @@ class DocReader {
         if (code === 0x14 && fields.length) { cp = fields.separate(cp, chars, bookmarks); continue; }
         const c = this.chpAt(lookup(chp, fc) ?? NO_CHP, lookup(pap, fc));
         if (code === 0x15 && fields.length) {
-          const text = this.overlaid(fields, c, cp), link = fields.link();
-          if (text) runs.push({ ...this.shownChar(c, ' ').look, ...(link ? { link } : {}), text });
+          const got = this.overlaid(fields, c, cp), link = fields.link();
+          pushAll(runs, this.overlaidRuns(got, { ...this.shownChar(c, ' ').look, ...(link ? { link } : {}) }));
           continue;
         }
         // (what a field in an outer field's instruction shows is part of that instruction, not text)
@@ -1118,24 +1124,43 @@ class DocReader {
 
   /**
    * The innermost field ended at a character that looks as `c`: the text it is on where it lays characters over one another and has no result
-   * (Word's phonetic guides and enclosed characters: overlaidText), else ''. In another field's instruction it is part of that.
+   * (Word's phonetic guides and enclosed characters: overlaidText), or its equation; else null. In another field's instruction it is part of that.
    */
-  private overlaid(fields: FieldStack, c: Chp, at: number): string {
-    const code = fields.end(at), got = code !== undefined ? equationText(code) : null;
-    if (!got || c.deleted || c.hidden) return '';
-    const outer = fields.code();
-    if (outer) {
-      outer.code += got.text;
-      // (in another equation, its brackets, commas and backslashes are text)
-      outer.seen += /^\s*EQ\s/i.test(outer.seen) ? got.text.replace(/[\\(),;]/g, '\\$&') : got.text;
-      return '';
+  private overlaid(fields: FieldStack, c: Chp, at: number): Overlaid | null {
+    const code = fields.end(at), got = code !== undefined ? equationText(code.seen, code.looks) : null, outer = fields.code();
+    if (code === undefined || c.deleted || c.hidden) return null;
+    if (outer && isEq(outer.seen)) {
+      const sign = symbolSign(code.seen, this.shownChar(c, ' ').look.font ?? '');
+      const text = sign && !sign.sign ? (rt.isSymbolFont(sign.font ?? '') ? rt.fromSymbolFont(sign.ch) : sign.ch) : undefined;
+      const as = { inst: outer.seen, looks: (outer.looks ??= []) };
+      eqWithin(as, { inst: code.seen, looks: code.looks ?? [] }, got, text);
+      outer.seen = as.inst;
+      return null;
     }
-    this.warnings.add(got.note);
-    return got.text;
+    if (!got) return null;
+    if (outer) {
+      const text = plainOfEq(got);
+      outer.code += text;
+      outer.seen += text;
+      return null;
+    }
+    if (got.note) this.warnings.add(got.note);
+    return got;
+  }
+
+  /** What overlaid gives as runs of text in the look round it: its text, its raised and lowered parts, or its equation. */
+  private overlaidRuns(got: Overlaid | null, look: rt.RunStyle): TextRun[] {
+    if (!got) return [];
+    if (got.tex !== undefined) return [{ ...look, obj: this.b.reserve({ kind: 'math', tex: got.tex }), text: '\ufffc' }];
+    if (got.parts) return got.parts.filter((p) => p.text).map((p) => ({ ...look, sup: p.at === 'up' || undefined, sub: p.at === 'do' || undefined, text: p.text }));
+    return got.text ? [{ ...look, text: got.text }] : [];
   }
 
   /** The next character of a field's instruction, onto what is read of it (codeChar). */
-  private readCode(c: Chp, ch: string, field: { seen: string; sw?: CodeAt; open?: boolean[] }): void {
+  private readCode(c: Chp, ch: string, field: { seen: string; looks?: EqLook[]; sw?: CodeAt; open?: boolean[] }): void {
+    // (raised and lowered text of an equation; a Symbol letter is read as the character it shows)
+    const pos = eqPos(c.sup, c.sub, c.raise);
+    if (pos || field.looks) eqLook((field.looks ??= []), field.seen.length, pos);
     // (a character put in with Insert > Symbol, which the text has as a "(": the sign it shows, but for one of a font such as Wingdings)
     const sign = c.special && ch === '(' && c.symbol ? this.shownChar(c, ch).text : null;
     if (sign === null) {
@@ -1249,7 +1274,7 @@ class DocReader {
     const item = this.listItem(p);
     // (a level with no number is a paragraph of the text, as the standard's lists leave a level without one)
     if (item?.kind === 'none') { this.counter.step(ps); return { ...ps, indent: p.indent || undefined, firstLine: p.firstLine || undefined }; }
-    const out: ParaStyle = { ...ps, list: item?.kind ?? 'bullet', ...(item ? (item.level ? { level: item.level } : {}) : p.level ? { level: p.level } : {}), ...(item?.scheme ? { scheme: item.scheme } : {}) };
+    const out: ParaStyle = { ...ps, list: item?.kind ?? 'bullet', ...(item ? (item.level ? { level: item.level } : {}) : p.level ? { level: p.level } : {}), ...(item?.scheme ? { scheme: item.scheme } : {}), ...(item?.bullet ? { bullet: item.bullet } : {}) };
     // a number Word gives that counting here wouldn't (a list starting at another number, or again after other text,
     // or again right after a list with the same start: the counting is checked again after it is set)
     if (item?.kind === 'number' && this.counter.clone().step(out).n !== item.want) {
@@ -1366,8 +1391,16 @@ class DocReader {
       if (code === 0x13) { fields.begin(); continue; }
       if (code === 0x14 && fields.length) { cp = fields.separate(cp, chars, bookmarks); continue; }
       if (code === 0x15 && fields.length) {
-        const text = this.overlaid(fields, c, cp);
-        if (text) putText(text, this.shownChar(c, ' ').look, fields.link(), fc);
+        const got = this.overlaid(fields, c, cp), link = fields.link();
+        for (const { text, obj, ...look } of this.overlaidRuns(got, this.shownChar(c, ' ').look)) {
+          if (obj === undefined) putText(text, look, link, fc);
+          else if (cell.length || row.length || lookup(pap, fc)?.inTable) { flushText(); cell.push({ ...look, ...(link ? { link } : {}), obj, text }); } else {
+            flushTable();
+            const o = this.b.objects[obj];
+            delete this.b.objects[obj];
+            this.b.object(o, { ...look, ...(link ? { link } : {}) });
+          }
+        }
         continue;
       }
       // (what a field in an outer field's instruction shows is part of that instruction, not text)

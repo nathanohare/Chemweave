@@ -9,6 +9,7 @@ import { rig, stubBrowser } from './review-batch12-harness';
 import { setReviewAuthor } from '../src/document/revisions';
 import { writeCfb } from '../src/io/cfb';
 import { readXls } from '../src/io/xls';
+import { readXlsx, writeXlsx } from '../src/io/xlsx';
 import { chartItems } from '../src/render/chart-draw';
 import type { Chart, SeriesData } from '../src/sheet/chart';
 import { newCondFormat } from '../src/sheet/conditional';
@@ -133,6 +134,13 @@ describe('the axis of a fitted line', () => {
     const d = [one({ xs: [1, 2, 3], cats: ['1', '2', '3'], ys: [8, 17, 28] })];
     expect(Math.min(...nums(c({ kind: 'poly2', backward: 10 }, { x: { log: true } }), d))).toBe(0);
   });
+  it('reaches the line where it starts, left of its points where another series does', () => {
+    // no source needed: y = 20 − x, which is 19 at x = 1, the left end of the axis; the points on the axis are at 10 and 0
+    const d = [one({ xs: [0, 10, 20], cats: ['0', '10', '20'], ys: [20, 10, 0] }), one({ xs: [1, 2], cats: ['1', '2'], ys: [3, 4] })];
+    const chart = c({ kind: 'linear' }, { x: { log: true } });
+    chart.series.push({ ...chart.series[0], fit: undefined });
+    expect(Math.max(...nums(chart, d))).toBe(20);
+  });
   it('reaches a small value of it on a log axis', () => {
     // no source needed: a line through (0, 1) and (1, 1E10)
     const d = [one({ xs: [1, 2], cats: ['1', '2'], ys: [1e10, 2e10] })];
@@ -216,6 +224,12 @@ describe('a text box with a space before a measurement', () => {
     const run = (text: string, pos?: 'sup') => ({ text, ...(pos ? { pos } : {}) });
     expect(lineCell([run(' 1.05 g/cm'), run('3', 'sup')] as never)?.input).toBe('1.05 g/cm3');
   });
+  it('keeps what is raised', () => {
+    for (const [a, b] of [[' ', ''], ['', ' '], [' ', ' ']]) {
+      const { input, runs } = lineCell([{ text: `${a}10` }, { text: '5', sup: true }, { text: ` mg${b}` }] as never)!;
+      expect([input, runs]).toEqual(["'105 mg", [{ text: '10' }, { text: '5', pos: 'sup' }, { text: ' mg' }]]);
+    }
+  });
 });
 
 describe('Ctrl+Enter from a time left as it was', () => {
@@ -285,6 +299,23 @@ describe('a group beside a filter', () => {
     expect(s.hiddenRows.size).toBe(3);
     wb.edit('Show', () => setCollapsed(s, 'row', outlineGroups(s, 'row')[0], false));
     expect([...s.hiddenRows.keys()]).toEqual([]);
+  });
+});
+
+describe('a folded group beside a filter of values from the chemistry engine', () => {
+  it('shows the rows that pass when the file is opened and the group too', async () => {
+    const wb = new Workbook(), s = wb.sheet;
+    // (water: the molar mass from the IUPAC standard atomic weights 2021, H 1.008 and O 15.999; the workbook that is opened has no engine yet)
+    wb.chem = { structure: () => null, smiles: () => ({ mw: 18.015 }) as never };
+    fill(s, [['x'], ['=MW("O")'], ['=MW("O")'], [1]]);
+    wb.edit('Filter', () => s.setFilter({ range: R(0, 0, 3, 0), conditions: { 0: { kind: 'compare', op: '>=', value: 3 } } }));
+    wb.edit('Filter', () => s.applyFilter());
+    expect([s.value(1, 0), [...s.hiddenRows.keys()]]).toEqual([18.015, [3]]);
+    wb.edit('Group', () => group(s, 'row', 1, 3));
+    wb.edit('Hide', () => setCollapsed(s, 'row', outlineGroups(s, 'row')[0], true));
+    const back = (await readXlsx(await writeXlsx(wb, {} as never))).book, t = back.sheet;
+    back.edit('Show', () => setCollapsed(t, 'row', outlineGroups(t, 'row')[0], false));
+    expect([...t.hiddenRows.keys()]).toEqual([3]);
   });
 });
 
