@@ -100,7 +100,7 @@ import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type A
 import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, withNotes, countedRow, descriptorRuns, tiedDescriptorRuns, newDescriptors, nameHtml, type NameState } from './ui/analysis-panel';
 import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, placeUnderText, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
-import { keptRepeatGroups as everyRepeatGroup, visibleRepeatGroups as repeatGroups, expandNumbered, leftNumbered, withoutIons as withoutIonBrackets, REPEAT_FILE_CAP, speciesDrawnOut, hasNumbered, unitMissText, movedCuts, labelBrackets, pairsOf, unpairedRepeats, unpairedRepeatAtoms, unpairedRepeatText, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, POLYMER_NAME, REPEAT_LEFT_SMILES, unitOf, type RepeatGroup, repeatLoss } from './chem/polymer';
+import { keptRepeatGroups as everyRepeatGroup, visibleRepeatGroups as repeatGroups, expandNumbered, leftNumbered, withoutStrays, withoutIons as withoutIonBrackets, REPEAT_FILE_CAP, speciesDrawnOut, hasNumbered, unitMissText, movedCuts, labelBrackets, pairsOf, unpairedRepeats, unpairedRepeatAtoms, unpairedRepeatText, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, POLYMER_NAME, REPEAT_LEFT_SMILES, unitOf, type RepeatGroup, repeatLoss } from './chem/polymer';
 import { rGroupsOf, rowMolfiles, rowNumbers, seriesNumbers, rGroupCells, rowsForLabels, rowMasses, rowStructure, withGroups, parseRGroupColumns, type RGroupRow, type RowMass } from './chem/rgroup';
 import { attachmentStart, canDrawGroup, drawnGroupProblem, groupGiven, groupOnly, restartGroup, type GroupValue } from './chem/rgroup-draw';
 import { genericSites, genericNamesOf, combinations, buildVariant, variantMolfile, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
@@ -10315,7 +10315,7 @@ const compoundHost = {
     // (drawn out once for the whole file, with one budget over all its records, and the same drawing
     // then weighed: a file of many large repeat groups draws out no more than one structure's worth)
     const budget = { left: REPEAT_FILE_CAP };
-    const groupsOf = docs.map((d) => (d ? withoutIonBrackets(repeatGroups(d)) : []));
+    const groupsOf = docs.map((d) => (d ? withoutStrays(d, withoutIonBrackets(repeatGroups(d))) : []));
     // (one left out below whatever it draws out to takes none of that budget from the others)
     const refused = docs.map((d, i) => !!d && (!!counts[i].queryRepeats || ((!!counts[i].queryJoins || flat[i].failed) && hasNumbered(d, [...d.atoms.keys()], groupsOf[i]))));
     const madeOut = docs.map((d, i) => (d && !refused[i] && groupsOf[i].length ? expandNumbered(d, [...d.atoms.keys()], groupsOf[i], budget) : null));
@@ -12183,9 +12183,12 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
   // (the name now: the Save As window below can be open while another tab comes to the front)
   const name = tab.name;
   // (a picture with effects still loading would go in plain; only the slides put in the PDF are waited for)
-  const zooms = await zoomPicturesReady(tab, deck && currentSlide ? [deck.index] : undefined);
-  await fxPicturesReady(tabPictures(tab, deck && currentSlide ? [deck.index] : deck && tab.mode !== 'design' ? shownSlides(deck.slides) : undefined));
-  const drawn = await drawnLabelsReady(tab, deck && currentSlide ? [deck.index] : deck && tab.mode !== 'design' ? shownSlides(deck.slides) : undefined), labels = zooms && drawn;
+  // (the slide and keyframe now: another can be picked while the pictures are waited for)
+  const picked = deck && currentSlide ? { slide: deck.slides[deck.index], page: pickedPage(deck) } : null;
+  const chosen = () => [Math.max(0, deck!.slides.indexOf(picked!.slide))];
+  const zooms = await zoomPicturesReady(tab, picked ? chosen() : undefined);
+  await fxPicturesReady(tabPictures(tab, picked ? chosen() : deck && tab.mode !== 'design' ? shownSlides(deck.slides) : undefined));
+  const drawn = await drawnLabelsReady(tab, picked ? chosen() : deck && tab.mode !== 'design' ? shownSlides(deck.slides) : undefined), labels = zooms && drawn;
   // (another tab chosen meanwhile: what is exported would no longer be this tab's)
   if (focusTab() !== tab) return;
   let pages: PdfPage[];
@@ -12203,10 +12206,13 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
     pages = recordPages(docFile.t, docFile.printLayout(), (c, style) => figures.record(c, style).pic, (n) => { unmade += n; });
   } else if (deck) {
     // (not the hidden slides, as PowerPoint's Save as PDF; a design's one page whatever; the current slide when asked)
-    const only = currentSlide ? pickedPage(deck) : null;
-    const which = currentSlide ? [deck.index] : tab.mode === 'design' ? deck.slides.map((_s, i) => i) : shownSlides(deck.slides);
+    const at = picked ? deck.slides.indexOf(picked.slide) : -1;
+    if (picked && at < 0) { flash('The slide was deleted while its pictures were loading, so nothing was exported.'); return; }
+    // (a keyframe picked that is gone: the last one there is)
+    const only = picked ? Math.min(picked.page, slidePages(deck, at).length - 1) : null;
+    const which = picked ? [at] : tab.mode === 'design' ? deck.slides.map((_s, i) => i) : shownSlides(deck.slides);
     left = deck.slides.length - which.length;
-    refreshZooms(deck, currentSlide ? deck.index : undefined);
+    refreshZooms(deck, picked ? at : undefined);
     // (a layout's picture is counted once, not for every slide it is on)
     const lost = new LeftOutPictures();
     pages = which.flatMap((i) => slidePages(deck, i).filter((_p, k) => only === null || k === only).map((p) => ({
@@ -12544,9 +12550,12 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     ...(deck ? [] : [{ name: 'keep', label: 'Keep the drawing inside (PNG, SVG, EMF)', type: 'checkbox' as const, value: String(keepDrawingInPictures), help: PICTURE_DRAWING_HELP }]),
   ], { ok: 'Export…', note: preset.note ?? (checked ? `Saves ${what}. The ${checked.journal.name.replace(/ \(.*/, '')} guidelines ask for ${checked.dpi} dpi for this figure (File ▸ Check Figure for Journal).` : `Saves ${what}. Journals usually ask for 300 dpi for color pictures and 600 to 1200 dpi for line drawings.`) });
   if (!v) return;
-  const zooms = await zoomPicturesReady(tab, deck ? [deck.index] : undefined);
-  await fxPicturesReady(tabPictures(tab, deck ? [deck.index] : undefined));
-  const drawn = await drawnLabelsReady(tab, deck ? [deck.index] : undefined), labels = zooms && drawn;
+  // (the slide and keyframe now: another can be picked while the pictures are waited for)
+  const picked = deck ? { slide: deck.slides[deck.index], page: pickedPage(deck) } : null;
+  const chosen = () => (picked ? [Math.max(0, deck!.slides.indexOf(picked.slide))] : undefined);
+  const zooms = await zoomPicturesReady(tab, chosen());
+  await fxPicturesReady(tabPictures(tab, chosen()));
+  const drawn = await drawnLabelsReady(tab, chosen()), labels = zooms && drawn;
   if (focusTab() !== tab) return;
   // (what the Save As window below may let change: another tab can come to the front while it is open, and the
   // window's drawing is one object that tabs swap their contents into. So the name, the drawing and the
@@ -12572,12 +12581,13 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
   let unmade = 0;
   const vector = type === SVG || type === EMF || type === EPS;
   if (deck) {
-    const i = deck.index;
+    const i = deck.slides.indexOf(picked!.slide);
+    if (i < 0) { flash('The slide was deleted while its pictures were loading, so nothing was exported.'); return; }
     refreshZooms(deck, i);
     // a canvas slide: the keyframe picked, as a slide of its own
     // (a keyframe picked that is gone: the last one there is, review F328)
     const split = slidePages(deck, i);
-    const at = split[pickedPage(deck)];
+    const at = split[Math.min(picked!.page, split.length - 1)];
     if (!at) { flash('There is nothing to export yet.'); return; }
     const page = clear ? { ...at.page, own: solid(CLEAR) } : at.page;
     ({ w, h } = deck.size);

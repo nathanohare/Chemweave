@@ -2321,13 +2321,14 @@ class RtfReader {
       // every such picture of the file takes is kept to one budget: 6 bytes a pixel read, about
       // what it takes while it is worked out, so a file of many large ones can't hold the window
       // for a minute. Past it, those pictures are left out and said once.)
+      let large = false;
       const dib = type === 'wmf' && !emf
-        ? dibInWmf(bytes, Math.min(50e6, Math.max(0, this.wmfBudget.left) / 6), (pixels) => { this.wmfBudget.left -= pixels * 6; }, () => { this.warnings.add(WMF_LARGE_NOTE); })
+        ? dibInWmf(bytes, Math.min(50e6, Math.max(0, this.wmfBudget.left) / 6), (pixels) => { this.wmfBudget.left -= pixels * 6; }, () => { large = true; this.warnings.add(WMF_LARGE_NOTE); })
         : null;
       const got = emf && pictureMime('', emf) === 'image/x-emf' ? { bytes: emf, type: 'image/x-emf' } : dib && bmpOfDib(dib);
       const file = got || type !== 'wmf' ? null : wmfFile(bytes, p.goalW ?? (p.w ?? 100) * unit, p.goalH ?? (p.h ?? 100) * unit);
       if (got) { ({ bytes, type } = got); px = imageSize(bytes, type) ?? undefined; }
-      else if (file) { this.warnings.add(WMF_NOTE); bytes = file; type = 'image/x-wmf'; px = undefined; }
+      else if (file) { if (!large) this.warnings.add(WMF_NOTE); bytes = file; type = 'image/x-wmf'; px = undefined; }
       else { this.warnings.add(older); return; }
     } else if (type === 'dib' || type === 'ddb') {
       const dib = type === 'ddb' ? dibOfDdb(bytes, p) : bytes;
