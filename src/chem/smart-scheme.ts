@@ -212,15 +212,15 @@ export function readSmart(doc: Doc, m: Measure, frameId: number): SmartRead | nu
 
 /**
  * Whether laying out a Smart Scheme could move a structure: one it lists, or one its steps take part with that it
- * doesn't (a scheme made from an arrow alone, the structures round it not picked).
+ * doesn't (a scheme made from an arrow alone, the structures round it not picked). `held`: only a structure with an atom it says yes to.
  */
-export function smartHoldsStructures(doc: Doc, m: Measure, frameId: number): boolean {
+export function smartHoldsStructures(doc: Doc, m: Measure, frameId: number, held: (atom: number) => boolean = () => true): boolean {
   const f = doc.shapes.get(frameId)?.frame;
   if (!f) return false;
-  if (frameMembers(doc, f).atoms.size) return true;
+  if ([...frameMembers(doc, f).atoms].some(held)) return true;
   if (!doc.atoms.size) return false;
   const read = readSmart(doc, m, frameId);
-  return !!read && [...read.slots.flatMap((s) => s.items), ...read.links.flatMap((l) => [...l.above, ...l.below, ...l.inside])].some((it) => it.atoms.length > 0);
+  return !!read && [...read.slots.flatMap((s) => s.items), ...read.links.flatMap((l) => [...l.above, ...l.below, ...l.inside])].some((it) => it.atoms.some(held));
 }
 
 /** The way a Smart Scheme that branches runs, by its layout: across the page or down it (not known for one laid out by hand, or in rows or round a cycle). */
@@ -1880,9 +1880,9 @@ const mid = (r: Rect): Vec => ({ x: (r.x1 + r.x2) / 2, y: (r.y1 + r.y2) / 2 });
 /**
  * At the end of a change: in a Smart Scheme where a species was moved by hand (and its arrows
  * weren't), the arrows to and from it run between the species' new places, and the conditions
- * go with them. `keepStructures`: Lock Structures is on, so a scheme with a structure is not laid out again for retyping.
+ * go with them. `lock`: Lock Structures is on, with the atoms it holds, so a scheme with such a structure is not laid out again for retyping, and none of its structures moves.
  */
-export function refitSmart(doc: Doc, before: ReadonlyMap<string, Entity | null>, m: Measure, keepStructures = false): void {
+export function refitSmart(doc: Doc, before: ReadonlyMap<string, Entity | null>, m: Measure, lock: ((atom: number) => boolean) | null = null): void {
   for (const s of [...doc.shapes.values()]) {
     if (!s.smart || !s.frame) continue;
     const f = s.frame;
@@ -1893,10 +1893,11 @@ export function refitSmart(doc: Doc, before: ReadonlyMap<string, Entity | null>,
     if (!moved) for (const id of mem.captions) if (before.has('c' + id)) { moved = true; break; }
     if (!moved) for (const id of mem.shapes) if (before.has('s' + id)) { moved = true; break; }
     if (!moved) continue;
+    const keepStructures = !!lock && smartHoldsStructures(doc, m, s.id, lock);
     // only retyped (a species or a step's conditions, in the list or on the page), in a scheme
     // laid out tidily until then: laid out again, so its spacing stays even
     // (not laid out again under Lock Structures when it has a structure: laying out would move it)
-    if (retypedTidy(doc, m, s.id, mem, before)) { if (!(keepStructures && smartHoldsStructures(doc, m, s.id))) arrangeSmart(doc, m, s.id); continue; }
+    if (retypedTidy(doc, m, s.id, mem, before)) { if (!keepStructures) arrangeSmart(doc, m, s.id); continue; }
     const read = readSmart(doc, m, s.id);
     if (!read) continue;
     const gap = s.smart.fmt?.structGap ?? spacing(doc.style.bondLength, prefsOf(doc)).gap;
