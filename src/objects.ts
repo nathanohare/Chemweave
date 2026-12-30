@@ -484,7 +484,8 @@ const waveReach = (r: Pick<Arrow, 'line' | 'lineWidth' | 'equilibrium' | 'shaftS
 export function arrowBox(r: Arrow, turnOf?: TurnOf, lineWidth = 2): Rect {
   // (a bent double arrow's outer shaft and its head stick out past the curve by both; a wavy line's waves by 2.5 line widths)
   const pad = (isCurved(r) ? r.headWidth + shaftOffset(r) : Math.max(r.headWidth, shaftOffset(r))) + 1 + 1.25 * waveReach(r, lineWidth);
-  return padRect(boxOf(arrowPoints(r, 24, turnOf)), pad);
+  // (a retrosynthetic arrow's arms reach past its shafts by the head's width)
+  return padRect(boxOf(arrowPoints(r, 24, turnOf)), r.shaftSpacing && !r.equilibrium && !isCurved(r) ? pad + Math.min(r.headWidth, shaftOffset(r)) : pad);
 }
 
 /** Whether `p` is on one of the two barbs of an equilibrium arrow, which stand out past its shafts: one at its head, one at its tail on the other side. */
