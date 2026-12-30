@@ -10138,8 +10138,8 @@ export class Editor {
 
   /** Do what a key is bound to. False when it doesn't apply here (the key then does nothing). */
   runAction(action: string, hs: Hit = this.hotspot()): boolean {
-    commandRun(action);
     const { verb, arg } = parseAction(action);
+    commandRun(verb === 'command' ? arg : action);
     switch (verb) {
       case 'label':
       case 'atom':
