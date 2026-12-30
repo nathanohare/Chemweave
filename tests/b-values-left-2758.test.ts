@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { readMeltingPoint } from '../src/chem/bench';
 import { readBoilingPoint } from '../src/chem/boiling-point';
 import { ownFlash } from '../src/chem/source-values';
+import { crc32 } from '../src/render/image-header';
 import { parsePeakReport } from '../src/chem/nmr/check';
 import { readPeaks } from '../src/si/nmr';
 import { parseCompound, parseData } from '../src/si/si-import';
@@ -83,7 +84,8 @@ describe('previews of SI pictures', () => {
     b.set([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]);
     v.setUint32(8, 13); name(12, 'IHDR'); v.setUint32(16, w); v.setUint32(20, h); b.set([8, 6], 24);
     v.setUint32(33, 9); name(37, 'pHYs'); v.setUint32(41, x); v.setUint32(45, y); b[49] = 1;
-    name(58, 'IEND');
+    v.setUint32(29, crc32(b.subarray(12, 29))); v.setUint32(50, crc32(b.subarray(37, 50)));
+    name(58, 'IEND'); v.setUint32(62, crc32(b.subarray(58, 62)));
     return b;
   };
   it('have the proportions they are printed with', async () => {
