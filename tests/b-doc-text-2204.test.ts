@@ -144,9 +144,12 @@ describe('the left border of a table', () => {
     const s = await open(around({ kind: 'table', table: grid([['a', 'b']]) }));
     drag(s, 30);
     expect([tableOf(s.f).cols, tableOf(s.f).indent]).toEqual([[70, 100], 30]);
-    // (back, and no farther than the margin)
+    // (back, and out into the margin, as in Word, but no farther than the page's edge)
     drag(s, -50);
-    expect([tableOf(s.f).cols, tableOf(s.f).indent]).toEqual([[100, 100], undefined]);
+    expect([tableOf(s.f).cols, tableOf(s.f).indent]).toEqual([[120, 100], -20]);
+    drag(s, -500);
+    expect(tableOf(s.f).indent).toBe(-s.f.layout().pages[0].setup.left);
+    s.dm.run('undo');
     s.dm.run('undo');
     expect([tableOf(s.f).cols, tableOf(s.f).indent]).toEqual([[70, 100], 30]);
   }, 60_000);

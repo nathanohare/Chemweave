@@ -3979,8 +3979,9 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
           const was = ms?.charts?.find((c) => name === `Chart ${c.id}`);
           const got = readChartXml(cdoc, at, w, h, was?.id ?? newChartId());
           if (!got) { foreignPictures++; continue; }
-          withMappedColors(got.chart, chartColorMap(cdoc));
-          themeLook(got.chart, chartTheme, undefined, true);
+          const ownMap = chartColorMap(cdoc);
+          withMappedColors(got.chart, ownMap);
+          themeLook(got.chart, chartTheme, undefined, true, ownMap);
           // our copy, reading the cells where Excel moved them (or as it was, where that is what Excel's reads)
           const now = was && movedRef ? mapChartRefs(was, movedRef) : was;
           const mine = now && sameChartData(now, got.chart, excelFitKind, !ms?.boxLevels?.includes(now.id)) ? now : was;

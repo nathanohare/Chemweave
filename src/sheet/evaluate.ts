@@ -868,10 +868,13 @@ function byLine(args: Arg[], byRow: boolean, host: EvalHost): Arg {
   if (!(f instanceof LambdaValue)) return needLambda(byRow ? 'BYROW' : 'BYCOL', f);
   const rows = rowsOf(args[0]);
   const from = args[0];
+  // (a column of whole columns is a whole one, its empty cells too, though only those in use are held: COUNTBLANK, ROWS; and so is a row of whole rows)
+  const long = isBlock(from) && (!from.array || !!from.beyond) ? (byRow ? (from.w >= MAX_COLS ? from.w : 0) : from.h >= MAX_ROWS ? from.h : 0) : 0;
   /** One row or column: still cells where it came from cells, so SUBTOTAL and ROW can tell which. */
   const part = (cells: Value[][], i: number, j: number): Value => {
-    if (!isBlock(from) || !from.at || from.array) return lambdaValue(f, [array(cells)], undefined, host);
-    const h = cells.length, wide = cells[0]?.length ?? 0, r = from.at.r + i, c = from.at.c + j;
+    const h = byRow ? cells.length : Math.max(cells.length, long), wide = byRow ? Math.max(cells[0]?.length ?? 0, long) : cells[0]?.length ?? 0;
+    if (!isBlock(from) || !from.at || from.array) return lambdaValue(f, [long && isBlock(from) ? { block: cells, h, w: wide, array: true, beyond: (y, x) => at(from, i + y, j + x) } : array(cells)], undefined, host);
+    const r = from.at.r + i, c = from.at.c + j;
     const b: Block = { block: cells, h, w: wide, at: { r, c }, ...(from.sheet !== undefined ? { sheet: from.sheet } : {}) };
     return lambdaValue(f, [b], [rangeRef(from.sheet, { r1: r, c1: c, r2: r + h - 1, c2: c + wide - 1 })], host);
   };

@@ -371,7 +371,10 @@ export class DocPanel {
       const f = this.host.file();
       if (!f) return;
       const cur = styleOf(f.t, f.ed.currentPara());
-      if (indentsFit(this.columnRoom(this.section(f.t).page), cur, { ...cur, ...patch })) set(patch);
+      // (in the narrowest of the sections the style is used in, and the one the caret is in)
+      const secs = sectionsOf(f.t), id = cur.id, paras = f.t.paras ?? [], rooms = [this.columnRoom(this.section(f.t, secs).page)];
+      if (secs.length > 1) for (const sec of new Set(paras.flatMap((p, i) => (styleOf(f.t, p).id === id ? [sectionAt(secs, i)] : [])))) rooms.push(this.columnRoom(sec.page));
+      if (rooms.every((room) => indentsFit(room, cur, { ...cur, ...patch }))) set(patch);
     };
     this.row(s, 'Font', this.input('s-font', (v) => { if (v.trim()) set({ font: v.trim() }); }, { list: 'ci-fonts' }));
     this.row(s, 'Size (pt)', this.input('s-size', (v) => {

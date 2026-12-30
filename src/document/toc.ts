@@ -298,7 +298,7 @@ export const captionSwitch = (name: string): string => name.replace(/["\\\u201c\
  * when it names none.
  */
 export function captionLabelOf(switches: string): string | null {
-  for (const m of switches.matchAll(/\\c\s([^"\\]*)(?:"([^"\\]*)("\s*)?)?(?=\\|$)/gi)) {
+  for (const m of switches.matchAll(/\\c(?:\s|(?="))([^"\\]*)(?:"([^"\\]*)("[\s"]*)?)?(?=\\|$)/gi)) {
     const [, bare, quoted, closed] = m;
     // "Figure" (the closing quote may be missing)
     if (quoted !== undefined && !bare.trim() && (quoted || closed !== undefined)) return quoted.trim();
