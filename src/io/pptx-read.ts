@@ -593,8 +593,10 @@ function inheritEl(own: Element | null, chain: Chain, lvl: number, names: string
 
 /** The slides and notes pages kept as they are in the file while it is read (each is asked for a few times): 2,000 at once took over 700 MB. */
 const SLIDES_KEPT = 100;
+/** What a slide itself, as the holder of its tags, is named by before its path (no part's path begins so). */
+const SLIDE_HOLDER = '\u0000slide ';
 /** What the part of a slide with a footer, a number or a date has in it. */
-const FOOTER_TEXT = /type\s*=\s*["'](?:sldNum|ftr|dt)/;
+const FOOTER_TEXT = /type\s*=\s*["'](?:sldNum|ftr|dt|[A-Za-z]{0,9}&)/;
 /** The most characters of the tags parts given to more than one shape, all those after the first together (each tag counts as TAG_COST more). */
 const SHARED_TAG_CHARS = 20_000_000, TAG_COST = 100;
 /** The most things (atoms, bonds, shapes...) made from parts used in more than one place, all those after each part's first together. */
@@ -749,7 +751,8 @@ class Reader {
   /** The slides and notes pages among them, the one asked for last at the end. */
   private slideParts = new Set<string>();
 
-  private part(path: string | null): Part | null {
+  /** `passing`: the slide is asked for in going through them all, so none is let go for it. */
+  private part(path: string | null, passing = false): Part | null {
     if (!path) return null;
     const had = this.parts.get(path);
     if (had !== undefined) {
@@ -760,8 +763,10 @@ class Reader {
     const cSld = doc ? kids(doc.documentElement).find((k) => k.localName === 'cSld') ?? null : null;
     const got = doc ? { path, doc, tree: kid(cSld, 'spTree') } : null;
     if (got && /\/slide(Master|Layout)s\//.test(path)) choosePlaceholders(got.tree);
+    const slide = !!got && /\/(?:slides|notesSlides)\//i.test(path);
+    if (slide && passing && this.slideParts.size >= SLIDES_KEPT) return got;
     this.parts.set(path, got);
-    if (got && /\/(?:slides|notesSlides)\//.test(path)) {
+    if (slide) {
       this.slideParts.add(path);
       if (this.slideParts.size > SLIDES_KEPT) {
         const [first] = this.slideParts;
@@ -797,7 +802,7 @@ class Reader {
    * path), not for each shape.
    */
   private mayHaveTags(part: string, holder: Element | string | null, tags: Record<string, string>): boolean {
-    const ofChart = typeof holder === 'string' && !holder.startsWith('slide '), key = ofChart ? `chart ${part}` : part;
+    const ofChart = typeof holder === 'string' && !holder.startsWith(SLIDE_HOLDER), key = ofChart ? `chart ${part}` : part;
     let has = this.tagHolders.get(key);
     const known = !!has;
     if (!has) this.tagHolders.set(key, (has = { named: new Set(), shapes: new WeakSet() }));
@@ -817,7 +822,7 @@ class Reader {
   private tagsMissing = false;
   /** The tags of `holder`; `user`: what makes things of them, where several places share those (a chart part). */
   // (a slide's own by its path: the slide may be read again, SLIDES_KEPT)
-  private tagsOf(from: string, holder: Element | null, user: Element | string | null = holder?.localName === 'cSld' ? `slide ${from}` : holder): Record<string, string> {
+  private tagsOf(from: string, holder: Element | null, user: Element | string | null = holder?.localName === 'cSld' ? `${SLIDE_HOLDER}${from}` : holder): Record<string, string> {
     const out: Record<string, string> = {}, met = new Set<string>();
     for (const t of kids(kid(holder, 'custDataLst'), 'tags')) {
       const rel = this.r.rels(from).get(rAttr(t, 'id') ?? '');
@@ -1200,7 +1205,7 @@ class Reader {
     for (const p of slidePaths) {
       // (a slide without any isn't gone through here: in a long deck each would be read twice)
       if (!FOOTER_TEXT.test(this.r.text(p) ?? '')) continue;
-      const s = this.part(p);
+      const s = this.part(p, true);
       for (const sp of kids(s?.tree, 'sp')) {
         const ph = phOf(sp);
         if (ph?.type === 'sldNum') numbers = true;
@@ -2305,8 +2310,8 @@ class Reader {
     const np = this.r.relOfType(path, REL.notesSlide);
     if (np && !this.r.has(np)) this.warnings.add(NOTES_WARNING);
     // (a damaged one that many slides name is read once)
-    const n = np && this.badNotes.has(np) ? null : this.orElse(NOTES_WARNING, () => this.part(np), () => { this.badNotes.add(np!); return null; }, sideRefusal);
-    if (!n || !np || !this.mayReadAgain(np)) return { notes: '' };
+    const n = np && this.badNotes.has(np) ? null : this.orElse(NOTES_WARNING, () => (np && this.r.has(np) && !this.mayReadAgain(np) ? null : this.part(np)), () => { this.badNotes.add(np!); return null; }, sideRefusal);
+    if (!n || !np) return { notes: '' };
     const body = kids(n.tree, 'sp').find((sp) => phOf(sp)?.type === 'body');
     const tx = kid(body, 'txBody');
     const { text, looks } = this.notesText(tx);
@@ -3209,7 +3214,7 @@ class Reader {
       for (const p of this.slidesWith.get(key) ?? []) {
         if (found !== undefined) break;
         const rels = this.r.rels(p);
-        for (const el of Array.from(this.part(p)?.doc.getElementsByTagNameNS(NS.p, 'graphicFrame') ?? [])) {
+        for (const el of Array.from(this.part(p, true)?.doc.getElementsByTagNameNS(NS.p, 'graphicFrame') ?? [])) {
           const ref = kid(el, 'graphic', 'graphicData', 'chart'), at = ref && rels.get(rAttr(ref, 'id') ?? '')?.target;
           if (at && partKey(at) === key) found ??= this.tagsOf(p, kid(el, 'nvGraphicFramePr', 'nvPr'), key)[TAG.chart];
         }
@@ -4979,7 +4984,7 @@ class Reader {
     if (!this.placeOfId) {
       this.placeOfId = new Map();
       this.slidePaths.forEach((p, i) => {
-        const v = this.tagsOf(p, kid(this.part(p)?.doc.documentElement ?? null, 'cSld'))[TAG.slideId];
+        const v = this.tagsOf(p, kid(this.part(p, true)?.doc.documentElement ?? null, 'cSld'))[TAG.slideId];
         if (v) this.placeOfId!.set(Number(v), i);
       });
     }
