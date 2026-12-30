@@ -1952,7 +1952,8 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
       }
       const seq = t.objects[o.target];
       if (seq?.kind === 'seq' && seq.name === COMPOUND) { shown.set(id, shown.get(o.target)!.split(SEQ_HIDDEN_TEXT).join('')); continue; }
-      const start = lineAt.get(target) ?? text.lastIndexOf('\n', target - 1) + 1;
+      let start = lineAt.get(target);
+      if (start === undefined) lineAt.set(target, (start = text.lastIndexOf('\n', target - 1) + 1));
       // (a short one is whole, however many there are)
       const short = target - start > Math.max(toShow, LEAST_IN_LABEL), known = short ? shorts : labels;
       let label = known.get(target);

@@ -34,7 +34,7 @@ import * as rt from '../richtext';
 import { NS, PackageReader, REL, type EmbeddedRoom, bytesHash, isMadeAlt, kid, kids, rAttr, fromEmu, fromEmuOr, emuOf, EMU } from './ooxml';
 import { descendants, PartTooDeep } from './xml';
 import { hashDistance, pngAverageHash, pngLookHash } from './png-hash';
-import { embeddable, obfuscate } from './font-embed';
+import { embeddable, isObfuscatedWith, obfuscate } from './font-embed';
 import { dataUrl, fromDataUrl, imageSize, pictureDataUrl, pictureMime } from '../render/images';
 import { placedSrc } from '../render/upright';
 import { rasterSize } from '../render/image-header';
@@ -574,6 +574,8 @@ const RESULT_BESIDE = new Set(['bookmarkStart', 'bookmarkEnd', 'proofErr', 'perm
  */
 interface ResultAfter { plain: boolean; text: boolean; hidden: boolean; look?: Element }
 
+/** The most bytes of a web page, Rich Text or plain text embedded in a file that are read (some with pictures in them are large; no text is). */
+const MOST_CHUNK_TEXT = 50_000_000;
 /** An embedded font's key (w:fontKey), a GUID. */
 const FONT_KEY = /^\{?[0-9A-F]{8}(-?[0-9A-F]{4}){3}-?[0-9A-F]{12}\}?$/i;
 
@@ -1642,8 +1644,9 @@ class DocxReader {
         const id = el ? rAttr(el, 'id') : null;
         const key = el?.getAttributeNS(W_NS, 'fontKey');
         const part = id ? this.pkg.rels(path).get(id) : undefined;
-        const size = (part && !part.external && this.pkg.bytes(part.target)?.length) || 0;
-        if (!part || !key || !FONT_KEY.test(key) || !size || this.fontsIn.get(`${part.target} ${key}`) === null) continue;
+        const file = part && !part.external ? this.pkg.bytes(part.target) : undefined, size = file?.length ?? 0;
+        // (one whose key is damaged, or another font's, takes no room from the others)
+        if (!part || !key || !FONT_KEY.test(key) || !file || !size || !isObfuscatedWith(file, key) || this.fontsIn.get(`${part.target} ${key}`) === null) continue;
         // (any number of names may use one font file, each with a key of its own, and each is unpacked and loaded for itself: counted before it is)
         if (size > this.fontRoom.left || !this.fontsAgain.may(part.target, () => size)) { this.warn('fontsMany'); continue; }
         this.fontRoom.left -= size;
@@ -2113,6 +2116,8 @@ class DocxReader {
     let t = this.chunks.get(path);
     if (t === undefined) {
       const bytes = this.pkg.bytes(path);
+      // (a small file can hold hundreds of megabytes of blanks as a web page or plain text, which take minutes to read: kept as it is)
+      if (bytes && bytes.length > MOST_CHUNK_TEXT && !(bytes[0] === 0x50 && bytes[1] === 0x4b)) { this.keepChunk(el, path); return; }
       try {
         t = bytes && chunkText(bytes, (b) => {
           let last = this as DocxReader;

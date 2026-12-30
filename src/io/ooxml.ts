@@ -395,14 +395,13 @@ export interface EmbeddedRoom { unpacked: number; xml: number }
 
 /** Whether a part starts as XML does, whatever its name: with "<", after a byte order mark or blanks. */
 function startsAsXml(b: Uint8Array): boolean {
-  // (one of nothing but blanks counts as XML too, with no more of it gone through: a small zip can hold hundreds of megabytes of them)
-  const most = Math.min(b.length, MOST_BLANKS);
+  // (looked up, as a small zip can hold hundreds of megabytes of blanks)
   let i = 0;
-  while (i < most && BEFORE_XML[b[i]]) i++;
-  return i === MOST_BLANKS || b[i] === 0x3c;
+  while (i < b.length && BEFORE_XML[b[i]]) i++;
+  return b[i] === 0x3c;
 }
-/** The bytes that may stand before the "<" of XML, and how many are gone through for it. */
-const BEFORE_XML = new Uint8Array(256), MOST_BLANKS = 1_000_000;
+/** The bytes that may stand before the "<" of XML. */
+const BEFORE_XML = new Uint8Array(256);
 for (const c of [0xef, 0xbb, 0xbf, 0xff, 0xfe, 0, 9, 10, 13, 32]) BEFORE_XML[c] = 1;
 
 /**

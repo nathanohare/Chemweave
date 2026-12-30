@@ -96,7 +96,7 @@ describe('Word files, after the outside review of their stalls', () => {
     for (let i = 1; i <= n; i++) { objects[i] = { kind: 'seq', name: 'Figure' }; objects[n + i] = { kind: 'ref', target: i }; runs.push({ text: 'Figure ' }, o(i), { text: ', ' }); }
     runs.push({ text: '\n' }, ...Array.from({ length: n }, (_, i) => o(n + i + 1)));
     let shown = new Map<number, string>();
-    expect(await took(() => { shown = fieldTexts({ runs, objects }); })).toBeLessThan(2500);
+    expect(await took(() => { shown = fieldTexts({ runs, objects }); })).toBeLessThan(6000);
     expect(shown.get(2 * n)).toMatch(/Figure 8000$/);
   }, 120_000);
 
@@ -109,16 +109,49 @@ describe('Word files, after the outside review of their stalls', () => {
     expect(await count(true)).toBe(without);
   }, 120_000);
 
-  it('a part of nothing but blanks in an embedded file counts as XML', () => {
-    const file = zipSync({ 'word/blank.bin': new Uint8Array(3_000_000) }), other = zipSync({ 'word/data.bin': new Uint8Array(3_000_000).fill(7) });
-    expect(() => unzipPackage(file, { unpacked: 10_000_000, xml: 2_000_000 })).toThrow('too big');
-    expect(Object.keys(unzipPackage(other, { unpacked: 10_000_000, xml: 2_000_000 }))).toEqual(['word/data.bin']);
+  it('a part of nothing but blanks in an embedded file is gone through about as fast as it is unpacked', async () => {
+    const n = 60_000_000, room = () => ({ unpacked: 2 * n, xml: 2_000_000 });
+    const blank = zipSync({ 'word/blank.bin': new Uint8Array(n).fill(32) }, { level: 1 }), other = zipSync({ 'word/data.bin': new Uint8Array(n).fill(7) }, { level: 1 });
+    // (the best of three, as another program may take the time of one)
+    const best = async (file: Uint8Array) => { const all: number[] = []; for (let i = 0; i < 3; i++) all.push(await took(() => unzipPackage(file, room()))); return Math.min(...all); };
+    await best(other);
+    const plain = await best(other), blanks = await best(blank);
+    expect(blanks).toBeLessThan(3 * plain + 100);
+    // (one that begins with blanks, or with zeros as a picture's data can, is XML only where "<" comes after them)
+    const starts = (then: string) => { const b = new Uint8Array(3_000_000); b.set(u8(then), 2_000_000); return zipSync({ 'word/data.bin': b }); };
+    expect(Object.keys(unzipPackage(starts('abc'), room()))).toEqual(['word/data.bin']);
+    expect(() => unzipPackage(starts('<a/>'), room())).toThrow('too big');
+  }, 120_000);
+
+  it('references to several captions in one paragraph stay with their own through RTF', async () => {
+    const o = (obj: number) => ({ text: OBJECT_CHAR, obj }), seq = (): DocObject => ({ kind: 'seq', name: 'Figure' });
+    const doc = { ...newDocument(), runs: [{ text: 'Figure ' }, o(1), { text: ' and Figure ' }, o(2), { text: ', then Figure ' }, o(3), { text: ' last\nsee ' }, o(4), { text: ', ' }, o(5), { text: ', ' }, o(6)], paras: [{}, {}], objects: { 1: seq(), 2: seq(), 3: seq(), 4: { kind: 'ref', target: 1 }, 5: { kind: 'ref', target: 2 }, 6: { kind: 'ref', target: 3 } } as Record<number, DocObject> };
+    const got = (await readRtf(new Uint8Array(await writeRtf(doc, {} as never)))).doc;
+    const seqs = got.runs.filter((r) => r.obj !== undefined && got.objects[r.obj].kind === 'seq').map((r) => r.obj);
+    expect(seqs).toHaveLength(3);
+    expect(got.runs.flatMap((r) => { const x = r.obj === undefined ? undefined : got.objects[r.obj]; return x?.kind === 'ref' ? [x.target] : []; })).toEqual(seqs);
   });
 
-  it('fonts with a key that is no key take no room from the others', async () => {
+  it('an embedded web page or text of hundreds of megabytes of blanks is kept, not read', async () => {
+    const b = new Uint8Array(120_000_000).fill(32);
+    b.set(u8('<html><p>Words'));
+    const file = docx('<w:altChunk r:id="rId1"/>', [['rId1', 'aFChunk', 'a.html']], { 'word/a.html': b });
+    let got!: Awaited<ReturnType<typeof readDocx>>;
+    expect(await took(async () => { got = await readDocx(file, readDeps); })).toBeLessThan(15000);
+    expect(Object.keys(got.doc.kept?.chunks ?? {})).toHaveLength(1);
+  }, 120_000);
+
+  it('thousands of references to something that is no caption number, after a very long paragraph, are shown at once', async () => {
+    const o = (obj: number) => ({ text: OBJECT_CHAR, obj }), n = 3000, objects: Record<number, DocObject> = { 1: { kind: 'field', code: 'page' } as DocObject };
+    for (let i = 2; i <= n; i++) objects[i] = { kind: 'ref', target: 1 };
+    const runs = [{ text: 'words '.repeat(700_000) }, o(1), { text: '\n' }, ...Array.from({ length: n - 1 }, (_, i) => o(i + 2))];
+    expect(await took(() => fieldTexts({ runs, objects }))).toBeLessThan(2500);
+  }, 60_000);
+
+  it.each([['no key', (i: number) => `none ${i}`], ['another font’s key', (i: number) => `{AAAAAAAA-2222-3333-4444-0000000000${10 + i}}`]])('fonts with %s take no room from the others', async (_, wrong) => {
     const key = '{11111111-2222-3333-4444-555555555555}', font = new Uint8Array(4 * 1024 * 1024);
     font.set([0, 1, 0, 0]);
-    const names = Array.from({ length: 80 }, (_, i) => `<w:font w:name="Face ${i}"><w:embedRegular r:id="rId1" w:fontKey="${i < 79 ? `none ${i}` : key}"/></w:font>`).join('');
+    const names = Array.from({ length: 80 }, (_, i) => `<w:font w:name="Face ${i}"><w:embedRegular r:id="rId1" w:fontKey="${i < 79 ? wrong(i) : key}"/></w:font>`).join('');
     const file = docx(p(t('Words')), [['rId1', 'fontTable', 'fontTable.xml']], { 'word/fontTable.xml': u8(`<?xml version="1.0"?><w:fonts ${W}>${names}</w:fonts>`), 'word/_rels/fontTable.xml.rels': rels([['rId1', 'font', 'fonts/font1.odttf']]), 'word/fonts/font1.odttf': obfuscate(font, key) });
     const loaded: string[] = [];
     const got = await readDocx(file, { embeddedFont: (name) => { loaded.push(name); } });

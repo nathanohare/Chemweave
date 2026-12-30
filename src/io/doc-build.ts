@@ -96,9 +96,9 @@ export class CaptionRefs {
   private numbers = new Map<string, DocObject>();
   private refs = new Map<DocObject, RefText>();
 
-  /** A caption number with a name references give (the first of a name counts). */
-  number(name: string, seq: DocObject): void {
-    if (!this.numbers.has(name)) this.numbers.set(name, seq);
+  /** A caption number with a name references give (the first of a name counts, but for one the name ends right after: `last`). */
+  number(name: string, seq: DocObject, last = false): void {
+    if (last || !this.numbers.has(name)) this.numbers.set(name, seq);
   }
 
   /** A reference to a name: the object to put in the text for it, and where the text it shows is gathered, each piece in its own look. */
