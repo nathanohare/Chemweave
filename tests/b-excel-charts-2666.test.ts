@@ -88,14 +88,15 @@ describe('Fit Width on a very long column', () => {
       vi.spyOn(view, 'textWidth').mockImplementation((t) => (String(t).length > 3 ? 90 : 10));
       o.wb.edit('Fill', () => {
         s.setInput(0, 0, 'C24H48O24');
-        s.patchStyle(R(0, 0), { chem: true });
         s.setInput(1, 0, '24');
-        s.patchStyle(R(1, 0), { chem: true, numFmt: '"C24H48O"0' });
+        s.patchStyle(R(1, 0), { numFmt: '"C24H48O"0' });
         for (let r = 0; r < more; r++) s.setInput(r + 2, 0, '1');
       });
       view.autoFit('col', 0);
       return s.colWidths.get(0);
     };
+    // (both drawn as they are: the number's plain digits are the wider ones, 90 and not 60)
+    expect(width(100)).toBeGreaterThan(90);
     expect(width(20_100)).toBe(width(100));
   });
 });
