@@ -1015,15 +1015,17 @@ class OdtReader {
           // paragraphs in this program's table title style just above a table are that table's title
           if (!into && i >= plainTo && this.inStyle(el, TITLE_STYLE)) {
             const got = this.captionParas(els, i, TITLE_STYLE);
-            if (els[got.to]?.localName === 'table') {
+            if (els[got.next]?.localName === 'table') {
               const first = this.resolved(attr(got.paras[0], 'text', 'style-name'), 'paragraph');
               titleBreak = !!first.para.pageBreak || (!!first.master && (!!this.b.paraCount || this.b.hasText));
               titlePage = first.para;
               title = this.captionRuns(got.paras);
-              i = got.to - 1;
+              // (the pages that end among its lines, or between it and the table)
+              if (got.breaks + got.before) this.newPage(got.breaks + got.before);
+              i = got.next - 1;
               break;
             }
-            plainTo = got.to;
+            plainTo = got.next;
           }
           this.paragraph(el, !into?.holder && !ctx.list && el.localName === 'h' ? { list: this.outlineOf(el) } : ctx, into);
           break;
@@ -1063,8 +1065,8 @@ class OdtReader {
               let to = j + 1;
               if (!into && j >= plainTo && isPara(ks[j]) && this.inStyle(ks[j], TITLE_STYLE)) {
                 const got = this.captionParas(ks, j, TITLE_STYLE);
-                if (ks[got.to]?.localName === 'table') to = got.to + 1;
-                else plainTo = got.to;
+                if (ks[got.next]?.localName === 'table') to = got.next + 1;
+                else plainTo = got.next;
               }
               if (ks[to - 1].localName === 'table') to = this.captionParas(ks, to, NOTES_STYLE).to;
               const k = ks[j];
@@ -1097,6 +1099,7 @@ class OdtReader {
             this.table(el, title, notes, into, ps);
             if (t.para.breakAfter) this.b.pendingBreak = true;
             if (t.para.columnAfter) this.b.pendingColumn = true;
+            if (got.breaks) this.newPage(got.breaks);
           } else this.table(el, title, notes, into);
           titlePage = null;
           title = undefined;
@@ -1232,15 +1235,18 @@ class OdtReader {
    * The paragraphs in a style from `from` on, and where they end: a page break LibreOffice marks
    * between them (text:soft-page-break) is passed over. Scanning goes forward only once over each paragraph.
    */
-  private captionParas(els: Element[], from: number, style: string): { to: number; paras: Element[] } {
+  private captionParas(els: Element[], from: number, style: string): { to: number; next: number; paras: Element[]; breaks: number; before: number } {
     const paras: Element[] = [];
-    let j = from;
+    let j = from, to = from, breaks = 0, before = 0;
     for (; j < els.length; j++) {
-      if (els[j].localName === 'soft-page-break') continue;
-      if (isPara(els[j]) && this.inStyle(els[j], style)) paras.push(els[j]);
-      else break;
+      if (els[j].localName === 'soft-page-break') { before++; continue; }
+      if (!isPara(els[j]) || !this.inStyle(els[j], style)) break;
+      paras.push(els[j]);
+      breaks += before;
+      before = 0;
+      to = j + 1;
     }
-    return { to: j, paras };
+    return { to, next: j, paras, breaks, before };
   }
 
   /**
@@ -1480,7 +1486,7 @@ class OdtReader {
   private startsPage(els: Element[], i: number): boolean {
     let el: Element | undefined = els[i];
     // (paragraphs that are a table's title are part of it)
-    if (el && isPara(el) && this.inStyle(el, TITLE_STYLE)) { const { to } = this.captionParas(els, i, TITLE_STYLE); if (els[to]?.localName === 'table' && this.startsPage(els, to)) return true; }
+    if (el && isPara(el) && this.inStyle(el, TITLE_STYLE)) { const { next } = this.captionParas(els, i, TITLE_STYLE); if (els[next]?.localName === 'table' && this.startsPage(els, next)) return true; }
     while (el && !isPara(el) && el.localName !== 'table') { // bounded: one level further in each time
       if (el.localName === 'soft-page-break') return true;
       el = kids(el).find((k) => PAGE_PARTS.has(k.localName));

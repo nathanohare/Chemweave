@@ -85,6 +85,17 @@ describe('a text box on a page of an .odt file', () => {
     expect(doc.paras[1]).toMatchObject({ linePt: 1, lineRule: 'exact' });
     expect(boxesIn(readOdt(odt(box('second', 2) + P('one') + table('TNew') + P('two'), { auto })).doc)).toEqual([['second', 'two']]);
   });
+  it('is on that page where a page ends right after a table, or between it and its title or notes', () => {
+    const SB = '<text:soft-page-break/>', T = P('Yields', 'Table_20_Title'), N = P('a. Isolated.', 'Table_20_Notes');
+    const on = (n: number, x: string) => boxesIn(readOdt(odt(box('b', n) + x, { auto, styles: titled })).doc);
+    expect(on(2, P('one') + table() + SB + P('two') + P('three', 'New'))).toEqual([['b', 'two']]);
+    expect(on(3, P('one') + table() + SB + P('two') + P('three', 'New'))).toEqual([['b', 'three']]);
+    expect(on(3, P('one') + table() + table() + SB + P('end') + P('three', 'New'))).toEqual([['b', 'three']]);
+    for (const x of [T + SB + table() + P('two'), table() + SB + N + P('two'), T + table() + N + SB + P('two')]) {
+      expect(on(2, P('one') + x + P('three', 'New')), x).toEqual([['b', 'two']]);
+      expect(on(3, P('one') + x + P('three', 'New')), x).toEqual([['b', 'three']]);
+    }
+  });
   it('is over and under the others as the file says, also where it does not say it of one', () => {
     const { doc } = readOdt(odt(box('low', 1, 'draw:z-index="1"') + box('none', 1) + box('top', 1, 'draw:z-index="5"') + box('middle', 1, 'draw:z-index="3"') + P('one')));
     const z = Object.values(doc.objects).flatMap((o) => (o.kind === 'textbox' ? [[rt.plainText(o.runs), o.float?.z] as [string, number]] : [])).sort((a, b) => a[1] - b[1]);
