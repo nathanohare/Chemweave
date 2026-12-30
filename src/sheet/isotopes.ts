@@ -192,8 +192,11 @@ export function patternIon(src: IsotopeSource, adductText: string): string {
 
 /** ISOMZ, ISOABUND or ISOION of a molecule: "" past the end of the pattern. */
 export function isotopeValue(name: string, src: IsotopeSource, adductText: string, k: number): Value | CellError {
+  if (name === 'ISOION') {
+    const got = ionPeaks(src, adductText);
+    return 'code' in got ? got : patternIon(src, adductText.trim() || '[M+H]+');
+  }
   if (!Number.isInteger(k) || k < 0) return ERR.value(`The peak is a whole number: 0 for M, 1 for M+1, 2 for M+2…`);
-  if (name === 'ISOION') return patternIon(src, adductText.trim() || '[M+H]+');
   const got = ionPeaks(src, adductText);
   if ('code' in got) return got;
   const p = got.peaks[k];

@@ -110,7 +110,7 @@ The first argument is a cell holding a structure, or SMILES in quotes.
 | `=HAMMETT(B2,"sigma","wavy")` | Hammett constants of the groups on a drawn aryl ring, added up (Σσ) |
 | `=FIELDVALUE(A2,"Density")` | A field of a compound cell's card (see [The Compound data type](#the-compound-data-type)) |
 
-For `ISOMZ` and `ISOABUND`, the compound can also be a formula in quotes (`"C9H8O4"`). The last number is the peak: 0 for M, 1 for M+1 and so on. Past the last peak they give a blank. A charged structure is its own ion, whatever adduct you give.
+For `ISOMZ`, `ISOABUND` and `ISOION`, the compound can also be a formula in quotes (`"C9H8O4"`). The last number of the first two is the peak: 0 for M, 1 for M+1 and so on. Past the last peak they give a blank. A charged structure is its own ion, whatever adduct you give.
 
 You can combine them as usual: `=1000*D2/MW(B2)` turns mg into mmol.
 

@@ -45,6 +45,10 @@ describe('the π system of an ylide', () => {
     expect(plus).toBe('none');
     expect(systems([{ z: 15 }, {}, { z: 8 }, {}, {}, {}, {}], [[0, 1, 2], [1, 2, 1], [2, 3, 1], [0, 4, 1], [0, 5, 1], [0, 6, 1]])).toEqual(plus);
   });
+  it('leaves out the I of an iodosyl group drawn I⁺–O⁻', () => {
+    // (iodosylbenzene: the ring's six)
+    expect(systems([{}, {}, {}, {}, {}, {}, { z: 53, charge: 1 }, { z: 8, charge: -1 }], [[0, 1, 2], [1, 2, 1], [2, 3, 2], [3, 4, 1], [4, 5, 2], [5, 0, 1], [0, 6, 1], [6, 7, 1]])).toEqual([[1, 1, 1, 1, 1, 1]]);
+  });
   it('of sulfur leaves the S out drawn S=C, S⁺–C⁻ or S⁺–C=C–O⁻', () => {
     const rest: Parameters<typeof build>[1] = [[0, 4, 1], [0, 5, 1]], total = (got: ReturnType<typeof systems>) => (typeof got === 'string' ? got : got.map((x) => [x.length, x.reduce((t, n) => t + n, 0)]));
     // (Me(vinyl)S=CH–CH=O: three atoms with four electrons, and the vinyl's two)
@@ -85,13 +89,13 @@ describe('Draw Next Intermediate', () => {
 describe('a vapor pressure’s range', () => {
   it.each([
     ['10^-7–10^-6 mm Hg at 25 °C', 1e-7, 1e-6], ['10-7 to 10-6 mm Hg', 1e-7, 1e-6], ['5 x 10^-7 - 10^-6 mm Hg', 5e-7, 1e-6], ['10^-6 mm Hg', 1e-6, 1e-6],
-    ['at 25 °C,1.0x10^2–3.0x10^2 Pa', 100, 300], ['VP,1e2-3e2 Pa', 100, 300], ['VP: 1,5x10^2 - 3x10^2 Pa', 300, 300],
+    ['at 25 °C,1.0x10^2–3.0x10^2 Pa', 100, 300], ['VP,1e2-3e2 Pa', 100, 300], ['VP: 1,5x10^2 - 3x10^2 Pa', 300, 300], ['10^2 - 3x10^2 Pa', 100, 300], ['1e-7 to 10^-6 mm Hg', 1e-7, 1e-6],
   ])('%s', (text, low, v) => { const r = readVaporPressure(text)!; expect([r.low, r.v]).toEqual([low, v]); });
 });
 
 describe('a diol or oxalate on boron, silicon or phosphorus', () => {
   it('closes its rings where the charge is set beside the label', () => {
-    for (const [label, charge, text] of [['B(cat)2', -1, 'B(cat)2-'], ['PF2(ox)2', -1, 'PF2(ox)2-'], ['P(cat)3', -1, 'P(cat)3-'], ['B(C2O4)2', -1, 'B(C2O4)2-'], ['BF2(ox)', -1, 'BF2(ox)-']] as const) expect([label, typed(label, charge)]).toEqual([label, typed(text)]);
+    for (const [label, charge, text] of [['B(cat)2', -1, 'B(cat)2-'], ['PF2(ox)2', -1, 'PF2(ox)2-'], ['P(cat)3', -1, 'P(cat)3-'], ['B(C2O4)2', -1, 'B(C2O4)2-'], ['BF2(ox)', -1, 'BF2(ox)-'], ['PhSi(cat)2', -1, 'PhSi(cat)2-'], ['Si(cat)2Ph', -1, 'PhSi(cat)2-'], ['MeSi(cat)2', -1, 'MeSi(cat)2-']] as const) expect([label, typed(label, charge)]).toEqual([label, typed(text)]);
     expect(typed('Si(cat)3', -2)).toBe(canon('[Si-2]123(Oc4ccccc4O1)(Oc1ccccc1O2)Oc1ccccc1O3'));
   });
 });
@@ -107,8 +111,10 @@ describe('a ring written with (CH2CH2)2', () => {
     ]) expect([label, typed(label, 0, true)]).toEqual([label, canon(smiles)]);
   });
   it('is none on a chain or a dialkylamine', () => {
-    for (const [label, smiles] of [['H2N(CH2CH2)2N', 'NCCCCNCCl'], ['CH3(CH2CH2)2N', 'CCCCCNCCl']]) expect([label, typed(label, 0, true)]).toEqual([label, label.startsWith('CH3') ? typed(label, 0, true) : canon(smiles)]);
+    expect(typed('H2N(CH2CH2)2N', 0, true)).toBe(canon('NCCCCNCCl'));
     for (const label of ['H2N(CH2CH2)2N', 'CH3(CH2CH2)2N', 'HO(CH2CH2)2N']) expect([label, /\d/.test(typed(label, 0, true))]).toEqual([label, false]);
+    // (an isocyanate at the end of a chain stays one: only a ring's NCO is its N and a carbonyl)
+    for (const [label, smiles] of [['CH3O(CH2CH2)2NCO', 'O=C=NCCCCOCCCl'], ['NH(CH2CH2)2NCO', 'O=C=NCCCCNCCl']]) expect([label, typed(label, 0, true)]).toEqual([label, canon(smiles)]);
   });
 });
 
@@ -118,6 +124,8 @@ describe('the electron count of a Fischer carbene', () => {
   const label = (text: string) => { const d = new Doc(); d.edit('x', () => { d.addAtom(0, 0, 6, { label: text }); }); const c = countElectrons(d, [...d.atoms.keys()][0])[0]; return [c.oxidation, c.electrons]; };
   it('written as a label', () => {
     for (const l of ['W(=C(NMe2)Ph)(CO)5', 'W(=C(Ph)NMe2)(CO)5', 'W(=C(OMe)(Ph))(CO)5', 'W(=CPh(OMe))(CO)5', 'Cr(=C(OMe)nBu)(CO)5', 'Cr(=C(OMe)tBu)(CO)5', 'Cr(=C(NMe2)2)(CO)5', 'Cr(=C(SMe)Ph)(CO)5']) expect([l, label(l)]).toEqual([l, [0, 18]]);
+    // (nor one whose N or S has no pair to give: a nitro's, a sulfonyl's)
+    for (const l of ['W(=C(NO2)Ph)(CO)5', 'W(=CHNO2)(CO)5', 'W(=C(SO2Ph)H)(CO)5']) expect([l, label(l)]).toEqual([l, [2, 18]]);
     expect([label('Ru(=CHPh)Cl2(PCy3)2'), label('Ta(=CHtBu)Cl3')]).toEqual([[4, 16], [5, 10]]);
   });
   it('drawn out', () => {
@@ -143,13 +151,13 @@ describe('two densities of a source', () => {
     for (const t of [' at 20 °C, and 1.16 g/mL at 40 °C for 37% HCl', ' at 20 deg C and 1.16 g/mL at 40 deg C for 37% HCl', ' at 20 °C/4 °C and 1.16 g/mL at 40 °C/4 °C for 37% HCl', ' at 20 °C, 1.17 at 30 °C and 1.16 g/mL at 40 °C for 37% HCl', ' g/mL at 20 °C, 1.16 g/mL at 40 °C for 37% HCl']) expect([t, anotherDensity(t)]).toEqual([t, true]);
   });
   it('are the pure compound’s and a solution’s at one temperature', () => {
-    for (const t of [' at 20 °C and 1.18 g/mL at 20 °C for 37% HCl', ' g/mL at 20 °C and 1.18 g/mL at 20.0 °C for 70%', ' at 20 °C (pure) and 1.16 g/mL at 40 °C for 37% HCl']) expect([t, anotherDensity(t)]).toEqual([t, false]);
+    for (const t of [' at 20 °C and 1.18 g/mL at 20 °C for 37% HCl', ' g/mL at 20 °C and 1.18 g/mL at 20.0 °C for 70%', ' at 20 °C and 1.18 g/mL at 68 °F for 37% HCl', ' at 20 °C (pure) and 1.16 g/mL at 40 °C for 37% HCl']) expect([t, anotherDensity(t)]).toEqual([t, false]);
   });
 });
 
 describe('Manuscript Check', () => {
   it('takes the product’s ee, whatever the yield after it is called', () => {
-    for (const y of ['90% (NMR yield)', '90% 1H NMR yield', '90% ¹H NMR yield', '90% Yield', '90% (isolated yield)', '90% isolated']) { const t = `3a, ee (starting material 95% ee) = 99% ee, ${y}`; expect([t, annotateText(t).ee]).toEqual([t, '99']); }
+    for (const y of ['90% (NMR yield)', '90% 1H NMR yield', '90% ¹H NMR yield', '90% Yield', '90% (isolated yield)', '90% isolated', '90% crude yield', '90% combined yield', '90% GC-yield', '90% yield over two steps', '90% two-step yield', '90% (1H NMR) yield', '90% ³¹P{¹H} NMR yield', '90% (brsm)', '90% (by NMR)']) { const t = `3a, ee (starting material 95% ee) = 99% ee, ${y}`; expect([t, annotateText(t).ee]).toEqual([t, '99']); }
   });
 });
 
@@ -162,6 +170,8 @@ describe('the ion of an Isotope Pattern table', () => {
     wb.edit('neutral', () => s.setInput(0, 0, 'C4H9NO'));
     // (m/z 88: 87 and a proton)
     expect([s.value(1, 4), Math.round(s.value(4, 4) as number)]).toEqual(['[M+H]+', 88]);
+    wb.edit('direct', () => { s.setInput(10, 0, '=ISOION("C4H9NO","[M+Na]+")'); s.setInput(11, 0, '=ISOION("C4H9NO","nonsense")'); });
+    expect([s.value(10, 0), typeof s.value(11, 0)]).toEqual(['[M+Na]+', 'object']);
     wb.edit('ion', () => s.setInput(1, 4, '[M+Na]+'));
     expect([s.value(1, 4), Math.round(s.value(4, 4) as number)]).toEqual(['[M+Na]+', 110]);
   });

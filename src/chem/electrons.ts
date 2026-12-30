@@ -242,8 +242,11 @@ function fischerCarbon(doc: Doc, a: Atom, metalBonds: Bond[]): boolean {
   if (a.z !== 6 || a.charge || a.radical || metalBonds.length !== 1 || metalBonds[0].order !== 2) return false;
   if (a.label) return heteroCarbene(a.label);
   const rest = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b !== metalBonds[0]);
-  const z = (x: Atom): number | undefined => (x.label ? atomLabelGraph(x)?.atoms[0]?.z : x.z);
-  return rest.length > 0 && rest.length <= 2 && rest.every((b) => b.order === 1 && !outsideValence(b)) && rest.some((b) => CARBENE_HETERO.has(z(doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!) ?? 0));
+  const gives = (x: Atom): boolean => {
+    if (x.label) { const g = atomLabelGraph(x); return !!g?.atoms.length && (x.charge ?? 0) <= 0 && givesPair(g, 0, 1); }
+    return (x.charge ?? 0) <= 0 && (doc.adj.get(x.id) ?? []).reduce((t, bid) => t + doc.bonds.get(bid)!.order, 0) <= (CARBENE_HETERO[x.z] ?? -1);
+  };
+  return rest.length > 0 && rest.length <= 2 && rest.every((b) => b.order === 1 && !outsideValence(b)) && rest.some((b) => gives(doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!));
 }
 
 /** Subscript digits (and n) for the classification and the names. */
@@ -1077,8 +1080,10 @@ function variableRingKind(doc: Doc, ring: number[]): 'aryl' | 'alkenyl' | 'alkyl
   return 'alkenyl';
 }
 
-/** The elements that make a carbene they are on a Fischer one (below). */
-const CARBENE_HETERO: ReadonlySet<number> = new Set([7, 8, 16]);
+/** How many bonds an O, S or N has at most with a pair left to give the carbon it is on, which makes that a Fischer carbene's (below): not a nitro's N or a sulfonyl's S. */
+const CARBENE_HETERO: Record<number, number | undefined> = { 7: 3, 8: 2, 16: 2 };
+/** Whether atom `i` of a label has such a pair, with `more` bonds to what the label is on. */
+const givesPair = (g: MiniGraph, i: number, more = 0): boolean => g.atoms[i].charge <= 0 && g.bonds.reduce((t, b) => t + (b.a === i || b.b === i ? b.order : 0), more) <= (CARBENE_HETERO[g.atoms[i].z] ?? -1);
 /**
  * Whether a label joined by a double bond is a Fischer carbene, whose carbon has an O, N or S on it, C(OMe)Ph, C(NMe2)H or C(OMe)2: it gives the metal
  * a pair and leaves its oxidation state, Cr(0) with 18 electrons in Cr(CO)5[C(OCH3)C6H5] (Miessler, Fischer and Tarr, 5th ed., ch. 13.6.2, table 13.7).
@@ -1086,7 +1091,7 @@ const CARBENE_HETERO: ReadonlySet<number> = new Set([7, 8, 16]);
 const heteroCarbene = (label: string): boolean => {
   if (!/^C(?!l|H\d|=|≡)/.test(label) || !/[NOS]/.test(label)) return false;
   const g = labelGraph(label, 2), on = g?.bonds.filter((b) => b.a === 0 || b.b === 0) ?? [];
-  return g?.atoms[0]?.z === 6 && !g.atoms[0].charge && on.length + (g.atoms[0].hCount ?? 0) === 2 && on.every((b) => b.order === 1) && on.some((b) => CARBENE_HETERO.has(g.atoms[b.a || b.b].z));
+  return g?.atoms[0]?.z === 6 && !g.atoms[0].charge && on.length + (g.atoms[0].hCount ?? 0) === 2 && on.every((b) => b.order === 1) && on.some((b) => givesPair(g, b.a || b.b));
 };
 
 /** The class of a ligand written as a label, bonded to the metal by one bond of `order`. */

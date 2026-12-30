@@ -1530,12 +1530,14 @@ export function negativeChargeSites(atoms: readonly { z: number; charge?: number
   return out;
 }
 
+/** How many bonds an atom has when it takes a − for one more than it has uncharged. */
+const ATE_BONDS: Record<number, number | undefined> = { 5: 4, 13: 4, 14: 5, 15: 6, 33: 6 };
 /**
- * The boron or aluminum of a group that has four bonds with no charge (BF3 or CH2BH3 on a carbon), so
- * takes the group's −, or -1. `used` is each atom's bond total without its written hydrogens (`hCount`).
+ * The boron or aluminum of a group that has four bonds with no charge (BF3 or CH2BH3 on a carbon), the silicon that has five or
+ * the phosphorus or arsenic that has six (PhSi(cat)2), so takes the group's −, or -1. `used` is each atom's bond total without its written hydrogens (`hCount`).
  */
 export function ateAtom(atoms: readonly { z: number; charge?: number; hCount?: number }[], used: readonly number[]): number {
-  return atoms.findIndex((x, i) => (x.z === 5 || x.z === 13) && !x.charge && Math.ceil(used[i] - 1e-6) + (x.hCount ?? 0) === 4);
+  return atoms.findIndex((x, i) => !x.charge && Math.ceil(used[i] - 1e-6) + (x.hCount ?? 0) === ATE_BONDS[x.z]);
 }
 
 /** The group number of a d-block (or s- or p-block) metal; f-block metals aren't counted. */
