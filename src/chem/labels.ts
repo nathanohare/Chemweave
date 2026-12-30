@@ -7158,8 +7158,8 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
     const carbene = ylidene && (ylidene[1] || (ylidene[2] === 'CH2'
       // (a methylidene with no = only beside one group on a tantalocene, Cp2Ta(CH2)Me; elsewhere a benzyl's or a neopentyl's CH2)
       ? /Cp/.test(typed) && /^(?:Cp\*?2)?(?:Ta|Nb)(?:\(?Cp\*?\)?2)?\(CH2\)\(?(?:Me|CH3|Cl|I)\)?$|^Cp\*?2(?:Ta|Nb)(?:\((?:Me|CH3|Cl)\)|Me|Cl)\(CH2\)$/.test(typed)
-      // (not an alkyl with one more group on a Cp(CO)2 iron or ruthenium, CpFe(CO)2(CHPh)OMe, 18 electrons as that)
-      : carbenesOn(leadingMetal(metalFormula(typed)) ?? 0) && !(/Cp/.test(typed) && /\(CO\)2/.test(typed) && /^(?:O(?:Me|Et)|Cl|I|F|SMe|SPh|NMe2)$/.test(rest)) && electronsWith(typed, ylidene) <= 18));
+      // (not an alkyl with one more group on a Cp(CO)2 iron or ruthenium, CpFe(CO)2(CHPh)OMe, 18 electrons as that; 19 is a cation whose charge is outside, [CpFe(CO)2(CHPh)]BF4)
+      : carbenesOn(leadingMetal(metalFormula(typed)) ?? 0) && !(/Cp/.test(typed) && /\(CO\)2/.test(typed) && /^(?:O(?:Me|Et)|Cl|I|F|SMe|SPh|NMe2)$/.test(rest)) && electronsWith(typed, ylidene) <= 19));
     if (ylidene && carbene) {
       const marked = `(${ylidene[2] === 'CH2' ? 'CH2Br' : `CHBr${ylidene[2].slice(2).replace(/^t-?Bu$/, 'CMe3')}`})`, count = Number(ylidene[3] || 1);
       const own = readLabel(typed.slice(0, ylidene.index) + marked.repeat(count) + rest, 0, 0, 0, link), g = own.over.length ? null : withYlidenes(own.g, count);
