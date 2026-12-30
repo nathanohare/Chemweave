@@ -205,8 +205,14 @@ const OF_COUNTRY = /^(?:U\. ?S\.|U\. ?K\.|E\. ?U\.|U\. ?N\.|US|UK|EU|UN) (?:.* )
 const INSTITUTION = /^(?:[Ll]['’])?(?:Institut|Instituto|Istituto|Instytut|Universit[éàe]|Universität|Universidade?|Uniwersytet|Laboratoire|Laboratorio|Laboratório|Ospedale|Observatoire|Osservatorio|Observatorio|Société|Sociedade?|Società|Fondation|Fundación|Fundação|Fondazione|Ministère|Ministerio|Ministério|Ministero|Comité|Conseil|Consiglio|Consejo|Académie|Academia|Accademia|Akademie|Gesellschaft|Compagnie|Fédération|Politecnico) \S|^(?:[Ll]['’])?(?:[EÉ]cole|Escuela|Escola|Scuola|Grupp?o|Groupe|Banco|Banque|[EÉ]quipe|Equipo|Museo|Musée|Verein|Verband|Hospital|Hôpital) (?!\p{Lu}\.[ -]?(?:\p{Lu}\.?[ -]?){0,3}(?:(?:Jr|Sr|II|III|IV|MD|M\.D|Ph\.?D|PHD)\.?)?$)\S/u;
 /** The same words that are also family names, before initials with no points: Banco MJ, Escola J A Jr., L'Hospital G (Banco BCP is a bank). */
 const PERSON_LIKE = /^(?:Banco|Escuela|Escola|Scuola|(?:[Ll]['’])?H(?:os|ô)pital) \p{Lu}(?:[ -]?\p{Lu}| \p{Lu} \p{Lu})?(?: (?:Jr|Sr|II|III|IV|MD|M\.D|Ph\.?D|PHD)\.?)?$/u;
+/** A suffix after a comma at the end of a name. */
+const SUFFIX_AFTER = /, ?(?:Jr|Sr|II|III|IV)\.?$/;
 /** Whether a name is an institution's by its first word. */
-const isInstitution = (name: string): boolean => INSTITUTION.test(name) && !PERSON_LIKE.test(name);
+function isInstitution(nameIn: string): boolean {
+  // (a no-break space between initials, and a suffix after a comma: Hospital F. G., Hospital F, Jr.)
+  const name = nameIn.replace(/\u00a0/g, ' ').replace(SUFFIX_AFTER, '');
+  return INSTITUTION.test(name) && !PERSON_LIKE.test(name);
+}
 
 /** Whether a name reads as a group's: with a word only a group's name has, or an acronym (IUPAC, NIOSH-CDC, U.S. EPA). */
 export const groupLike = (name: string): boolean => isInstitution(name.trim()) || GROUP_WORD.test(name) || ACRONYM.test(name.trim()) || OF_COUNTRY.test(name.trim());
@@ -215,6 +221,9 @@ export const groupLike = (name: string): boolean => isInstitution(name.trim()) |
 export function surname(author: string): string {
   const a = author.trim(), group = groupName(a);
   if (group !== null) return group;
+  // (a suffix after initials that follow the family name, "Smith JA, Jr.": as without its comma)
+  const early = a.replace(SUFFIX_AFTER, '');
+  if (early !== a && !early.includes(',') && /\s/.test(early) && areInitials(early.split(/\s+/).pop()!)) return surname(early);
   if (a.includes(',')) return a.split(',')[0].trim();
   // (U. S. LEE, with a space between, is a person's)
   if (groupLike(a) && (GROUP_WORD.test(a) || isInstitution(a) || OF_COUNTRY.test(a) || !/^[A-Z]\. [A-Z]\. /.test(a))) return a;

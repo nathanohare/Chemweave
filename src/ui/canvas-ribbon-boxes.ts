@@ -111,8 +111,10 @@ class DropBox {
     const r = this.anchor().getBoundingClientRect();
     const w = this.pop.offsetWidth;
     this.pop.style.left = `${Math.max(4, Math.min(r.right - w, window.innerWidth - w - 4))}px`;
-    this.pop.style.top = `${r.bottom + 3}px`;
-    this.pop.style.maxHeight = `${Math.max(160, window.innerHeight - r.bottom - 12)}px`;
+    const most = Math.max(160, window.innerHeight - r.bottom - 12);
+    this.pop.style.maxHeight = `${most}px`;
+    // (and above the window's bottom edge in a short window)
+    this.pop.style.top = `${Math.max(4, Math.min(r.bottom + 3, window.innerHeight - Math.min(most, this.pop.offsetHeight) - 4))}px`;
   }
 }
 

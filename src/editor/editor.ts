@@ -4060,7 +4060,8 @@ export class Editor {
       doc.edit('Template', () => this.placeTemplateAt(t.id, h, d.start, p, d.alt, d));
     } else if (t.kind === 'fragment') {
       const line = brokenLine(doc, d.start, p);
-      this.onFragment(line.p, line.q, crossedBonds(doc, line.p, line.q));
+      // (the bonds of the line as it was drawn, as the preview has them: cut short it can pass an atom it goes right through on the other side)
+      this.onFragment(line.p, line.q, crossedBonds(doc, d.start, p));
       this.requestScene();
       return;
     }
