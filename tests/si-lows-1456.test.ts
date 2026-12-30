@@ -7,6 +7,7 @@
 //
 // The projects are made here, with textbook compounds; every value typed into them is made up for the
 // test, and nothing here checks a chemistry value the program works out.
+import { crc32 } from '../src/render/image-header';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { strToU8 } from 'fflate';
 
@@ -61,8 +62,8 @@ describe('a mass spectrum with no peaks', () => {
 
 describe('a picture whose file gives a resolution no picture has', () => {
   const be = (v: number): number[] => [(v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255];
-  const chunk = (type: string, data: number[]): number[] => [...be(data.length), ...[...type].map((c) => c.charCodeAt(0)), ...data, 0, 0, 0, 0];
-  /** A 200 × 100 PNG with its resolution in pixels a meter (pHYs: PNG 1.2, 4.2.4.2); CRCs left 0, which the readers don't check. */
+  const chunk = (type: string, data: number[]): number[] => [...be(data.length), ...[...type].map((c) => c.charCodeAt(0)), ...data, ...be(crc32(Uint8Array.from([...[...type].map((c) => c.charCodeAt(0)), ...data])))];
+  /** A 200 × 100 PNG with its resolution in pixels a meter (pHYs: PNG 1.2, 4.2.4.2). */
   const png = (perMeter: number): Uint8Array => Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, ...chunk('IHDR', [...be(200), ...be(100), 8, 6, 0, 0, 0]), ...chunk('pHYs', [...be(perMeter), ...be(perMeter), 1]), ...chunk('IEND', [])]);
   /** A 200 × 100 JPEG's start: its JFIF header (JFIF 1.02: unit 1 an inch, 2 a centimeter) and frame header. */
   const jpeg = (unit: number, density: number): Uint8Array => Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 2, unit, density >> 8, density & 255, density >> 8, density & 255, 0, 0,

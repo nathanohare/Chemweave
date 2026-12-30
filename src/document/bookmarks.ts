@@ -107,8 +107,14 @@ export function marksOnce(t: DocText): DocText {
     const o = t.objects[at.id];
     return o ? { of: at.cell && o.kind === 'table' ? o.table.rows[at.cell.r][at.cell.c] : o as unknown, para: at.para } : undefined;
   };
+  // (those in tables, text boxes and notes found once, and only when one is on no paragraph of the text)
+  let inner: Map<string, InnerPlace> | undefined;
+  const innerAt = (k: string): InnerPlace | undefined => {
+    if (!inner) { inner = new Map(); for (const m of innerMarks(t)) { const name = m.name.toLowerCase(); if (!inner.has(name)) inner.set(name, m.at); } }
+    return inner.get(k);
+  };
   for (const k of twice) {
-    const para = firstMarks(t.paras).get(k), at = para === undefined ? innerMarks(t).find((m) => m.name.toLowerCase() === k)?.at : undefined;
+    const para = firstMarks(t.paras).get(k), at = para === undefined ? innerAt(k) : undefined;
     const own = at && placeOf(at);
     if (para !== undefined) stays.set(k, { of: t, para });
     else if (own) stays.set(k, own);

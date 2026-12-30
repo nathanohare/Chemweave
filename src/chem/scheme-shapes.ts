@@ -40,6 +40,8 @@ const marked = (pts: readonly Vec[], half: number, p: Vec): boolean => pts.some(
 
 /** How far past a structure, in bond lengths and in parts of its longer side, a shape drawn round it reaches at most: a larger one is a panel behind the scheme. */
 const REACH_BONDS = 3, REACH_PART = 0.25;
+/** How far past an arrow, in bond lengths, the padding of a box round a structure over or under it can reach. */
+const GRAZE_BONDS = 0.75;
 
 /**
  * The shapes drawn round each structure of `items`, by the structure's ref: those with atoms of that
@@ -65,9 +67,9 @@ export function shapesRound(doc: Doc, items: readonly Item[]): Map<string, numbe
   if (!regions.length) return out;
   const ownerOf = new Map<number, Item>();
   for (const it of items) for (const id of it.atoms) ownerOf.set(id, it);
-  const others: Vec[] = [];
+  const others: Vec[] = [], arrows: { mid: Vec; ends: Vec[] }[] = [];
   // (an arrow by its middle: one whose end only reaches into the box, set close to the structure, is not what the box is round)
-  for (const r of doc.arrows.values()) if (!r.pin?.tail && !r.pin?.head) others.push(arrowMid(r, turnsIn(doc.shapes)));
+  for (const r of doc.arrows.values()) if (!r.pin?.tail && !r.pin?.head) arrows.push({ mid: arrowMid(r, turnsIn(doc.shapes)), ends: [r.tail, r.head] });
   const middle = (it: Item): Vec => ({ x: (it.box.x1 + it.box.x2) / 2, y: (it.box.y1 + it.box.y2) / 2 });
   for (const it of items) if (it.plus || it.shape !== undefined) others.push(middle(it));
   const texts = items.filter((it) => !it.plus && it.caption !== undefined);
@@ -89,7 +91,10 @@ export function shapesRound(doc: Doc, items: readonly Item[]): Map<string, numbe
     if (!labeled) {
       const b = owner.box, reach = REACH_BONDS * doc.style.bondLength + REACH_PART * Math.max(b.x2 - b.x1, b.y2 - b.y1);
       if (box.x1 < b.x1 - reach || box.y1 < b.y1 - reach || box.x2 > b.x2 + reach || box.y2 > b.y2 + reach) continue;
-      if (others.some(has) || texts.some((it) => has(middle(it)) && chemical(it))) continue;
+      // (an arrow the structure lies over or under, which only the padding of its box reaches over: the box is still the structure's)
+      const grazes = ({ mid, ends }: { mid: Vec; ends: Vec[] }): boolean => !ends.every(has) && !rectContains(b, mid)
+        && [[mid.y >= b.y2, box.y2 - mid.y], [mid.y <= b.y1, mid.y - box.y1], [mid.x >= b.x2, box.x2 - mid.x], [mid.x <= b.x1, mid.x - box.x1]].some(([past, deep]) => past && Number(deep) < GRAZE_BONDS * doc.style.bondLength);
+      if (arrows.some((r) => has(r.mid) && !grazes(r)) || others.some(has) || texts.some((it) => has(middle(it)) && chemical(it))) continue;
     }
     if (labeled) for (const s of g.shapes) counted.add(s.id);
     // (a pair of brackets with one that is locked stays whole)
@@ -166,7 +171,7 @@ const BESIDE_BONDS = 0.75;
 
 /**
  * The text written beside the brackets or box round each structure (`round`, from shapesRound), by the structure's
- * ref: a ‡ or a charge at a corner, or a short name, which goes where its bracket goes, and a name written inside the box. Not text a step reads as its
+ * ref: a ‡ or a charge at a corner, or a short name at a side, over or under it, which goes where its bracket goes, and a name written inside the box. Not text a step reads as its
  * own (a reagent, a species, a + sign between two) or an arrow with a structure at one end only has over or under
  * it, a number under another structure (labelsOf), text tied to a structure, grouped text, text of a diagram, a
  * locked figure or a frame the structure isn't in, text nearer another structure, or text taller than the box.
@@ -204,8 +209,8 @@ export function textBeside(doc: Doc, items: readonly Item[], round: ReadonlyMap<
       const mx = (t.x1 + t.x2) / 2, my = (t.y1 + t.y2) / 2;
       if (mx > b.x1 && mx < b.x2 && my > b.y1 && my < b.y2 && t.x1 > b.x1 - near && t.x2 < b.x2 + near && t.y1 > b.y1 - near && t.y2 < b.y2 + near && !elsewhere(it, ref, 0)) { least = 0; best = ref; continue; }
       if (t.y2 < b.y1 - near || t.y1 > b.y2 + near || t.y2 - t.y1 > b.y2 - b.y1) continue;
-      // (from its side, right or left; text that starts well inside isn't beside it)
-      const gap = Math.min(...[t.x1 - b.x2, b.x1 - t.x2].filter((g) => g > -near / 2).map(Math.abs));
+      // (from its side, right or left, or over or under the middle of it and not much wider, as a heading or a figure's caption is; text that starts well inside isn't beside it)
+      const gap = Math.min(...[t.x1 - b.x2, b.x1 - t.x2, ...(mx > b.x1 && mx < b.x2 && !it.plus && t.x1 > b.x1 - near && t.x2 < b.x2 + near ? [t.y1 - b.y2, b.y1 - t.y2] : [])].filter((g) => g > -near / 2).map(Math.abs));
       if (gap <= least && !elsewhere(it, ref, gap)) { least = gap; best = ref; }
     }
     if (best !== undefined) { const list = out.get(best); if (list) list.push(it.caption!); else out.set(best, [it.caption!]); }
