@@ -195,6 +195,11 @@ fn put_away(project: &Path, rest: &str) -> Result<(), String> {
     put_away_by(project, rest, crate::folders::rename_new_retrying)
 }
 
+/// Whether a rename that replaces nothing failed because this disk has none: EINVAL, ENOSYS or ENOTSUP (45 on macOS, 95 on Linux).
+fn cannot_refuse(e: &std::io::Error) -> bool {
+    matches!(e.kind(), std::io::ErrorKind::InvalidInput | std::io::ErrorKind::Unsupported) || (cfg!(unix) && matches!(e.raw_os_error(), Some(22 | 38 | 45 | 95)))
+}
+
 /// `put_away` with the rename that replaces nothing given, so the tests can make it fail.
 fn put_away_by(project: &Path, rest: &str, rename_new: impl Fn(&Path, &Path) -> std::io::Result<()>) -> Result<(), String> {
     let (from, dir) = (copy_at(project, rest)?, changes_of(project)?);
@@ -207,7 +212,7 @@ fn put_away_by(project: &Path, rest: &str, rename_new: impl Fn(&Path, &Path) -> 
         }
         // (a disk without such a rename, as some network folders are: the name is taken first, then renamed over)
         let moved = rename_new(&from, &to).or_else(|e| {
-            if e.kind() == std::io::ErrorKind::AlreadyExists || !from.exists() { Err(e) } else { crate::rename_onto_held_name(&from, &to, crate::folders::rename_retrying) }
+            if cannot_refuse(&e) { crate::rename_onto_held_name(&from, &to, crate::folders::rename_retrying) } else { Err(e) }
         });
         match moved {
             Ok(()) => return Ok(()),

@@ -18,6 +18,7 @@ const typed = (label: string): [string, string[]] => {
 };
 
 describe('an oxoacid’s salt with its metal written last', () => {
+  // (no source needed: the ions the formulas name, each side read by the same engine)
   it('is its ions, as with the metal first', () => {
     const cases: [string, string][] = [
       ['HPO4Na2', '[Na+].[Na+].OP(=O)([O-])[O-]'], ['HPO4K2', '[K+].[K+].OP(=O)([O-])[O-]'], ['HPO3Na2', '[Na+].[Na+].O=[PH]([O-])[O-]'], ['PO4Na3', '[Na+].[Na+].[Na+].O=P([O-])([O-])[O-]'],
@@ -25,9 +26,10 @@ describe('an oxoacid’s salt with its metal written last', () => {
     ];
     for (const [label, smiles] of cases) expect([label, ...typed(label)]).toEqual([label, canon(smiles), []]);
   });
+  // (no source needed: as above)
   it('gets no false warning of too many bonds on its phosphorus or arsenic', () => {
     for (const [label, smiles] of [['H2PO3Na', '[Na+].O=[PH](O)[O-]'], ['H2PO3K', '[K+].O=[PH](O)[O-]'], ['H2PO4Na', '[Na+].OP(=O)(O)[O-]'], ['H2AsO4Na', '[Na+].O[As](=O)(O)[O-]']]) expect([label, ...typed(label)]).toEqual([label, canon(smiles), []]);
     // (what can't be such a salt is still said)
-    expect(typed('H3PO4Na')[1].length + typed('CO4Na3')[1].length).toBeGreaterThan(0);
+    for (const label of ['H3PO4Na', 'CO4Na3', 'NO3Na2', 'NO3Na3', 'ClO3Na2', 'ClO3Na3', 'HSO2Na2', 'HSeO2Na3', 'NO2Na2']) expect([label, typed(label)[1].length]).toEqual([label, 1]);
   });
 });

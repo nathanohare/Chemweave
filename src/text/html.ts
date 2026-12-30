@@ -699,7 +699,7 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
     const fs = styleDecl(el, 'font-style')?.toLowerCase();
     if (fs) n.italic = fs === 'italic' || fs === 'oblique';
     // (letters shown as capitals: their own case stays in the text)
-    const tt = styleDecl(el, 'text-transform')?.toLowerCase(), fv = (styleDecl(el, 'font-variant-caps') ?? styleDecl(el, 'font-variant'))?.toLowerCase();
+    const tt = styleDecl(el, 'text-transform')?.toLowerCase(), fv = styleDecl(el, 'font-variant', 'font-variant-caps', 'font')?.toLowerCase();
     if (tt && tt !== 'inherit') n.allCaps = tt === 'uppercase' || undefined;
     if (fv && fv !== 'inherit') n.smallCaps = /\bsmall-caps\b/.test(fv) || undefined;
     const td = styleDecl(el, 'text-decoration') ?? styleDecl(el, 'text-decoration-line') ?? styleDecl(el, 'text-underline');

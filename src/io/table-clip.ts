@@ -106,12 +106,12 @@ export function rowsLeftOutNote(rows: PastedRows): string {
 }
 
 /**
- * What a cell holds, in the bold, italic, underline and color set on the cell itself (Google Sheets
+ * What a cell holds, in the bold, italic, underline, capitals and color set on the cell itself (Google Sheets
  * puts them there).
  */
 function cellHtml(td: Element): string {
   const box = td.ownerDocument.createElement('span');
-  for (const prop of ['font-weight', 'font-style', 'text-decoration', 'text-decoration-line', 'color']) {
+  for (const prop of ['font-weight', 'font-style', 'text-decoration', 'text-decoration-line', 'color', 'text-transform', 'font-variant', 'font-variant-caps']) {
     const v = styleDecl(td, prop);
     if (!v) continue;
     box.style.setProperty(prop, v);
