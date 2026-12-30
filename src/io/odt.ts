@@ -953,10 +953,17 @@ class OdtReader {
         const row = attr(k, 'table', 'style-name');
         let s = row ? this.styles.get(styleKey('table-row', row)) : undefined;
         for (let n = 0; s && s.tall === undefined && n < 20; n++) s = s.parent ? this.styles.get(styleKey('table-row', s.parent)) : undefined;
-        const cells = kids(k).filter((c) => c.localName === 'table-cell').slice(0, 20).map((c) => {
-          // (a cell with no style of its own has the one its row gives its cells)
-          const pad = this.lookOf('table-cell', attr(c, 'table', 'style-name') ?? attr(k, 'table', 'default-cell-style-name')).pad;
-          const its = (pad?.top ?? 0) + (pad?.bottom ?? 0) + this.linesTall(c, depth + 1, true), rows = Number(attr(c, 'table', 'number-rows-spanned')) || 1;
+        // (each cell's column, those covered and repeated counted)
+        let col = 0;
+        const cells = kids(k).filter((c) => /^(?:covered-)?table-cell$/.test(c.localName)).slice(0, 100).map((c) => {
+          const at = col;
+          col += Math.max(1, Math.min(1000, Math.floor(Number(attr(c, 'table', 'number-columns-repeated'))) || 1));
+          if (c.localName !== 'table-cell') return 0;
+          // (a cell with no style of its own has the one its row gives its cells, or its column)
+          const mine = attr(c, 'table', 'style-name') ?? attr(k, 'table', 'default-cell-style-name');
+          // (one repeated over several columns: the most any of theirs gives)
+          const room = maxOf((mine ? [mine] : [...new Set(this.columnStyles(k).slice(at, col)), null]).map((s) => { const pad = this.lookOf('table-cell', s).pad; return (pad?.top ?? 0) + (pad?.bottom ?? 0); }));
+          const its = room + this.linesTall(c, depth + 1, true), rows = Number(attr(c, 'table', 'number-rows-spanned')) || 1;
           if (rows <= 1) return its;
           over.push({ left: rows, to: tall + its });
           return 0;
@@ -969,6 +976,26 @@ class OdtReader {
     }
     return Math.max(tall, maxOf(over.map((o) => o.to)));
   }
+
+  /** The style each column of a row's table gives its cells (table:default-cell-style-name), the first 1,000 columns. */
+  private columnStyles(row: Element): (string | null)[] {
+    let t: Element | null = row.parentElement;
+    while (t && t.localName !== 'table') t = t.parentElement;
+    if (!t) return [];
+    let out = this.columnCells.get(t);
+    if (!out) {
+      this.columnCells.set(t, (out = []));
+      const list = out, walk = (e: Element, depth: number): void => {
+        for (const c of kids(e)) {
+          if (c.localName === 'table-column') for (let n = Math.min(1000, Math.max(1, Math.floor(Number(attr(c, 'table', 'number-columns-repeated'))) || 1)); n > 0 && list.length < 1000; n--) list.push(attr(c, 'table', 'default-cell-style-name'));
+          else if (/^table-(?:header-columns|columns|column-group)$/.test(c.localName) && depth < 8) walk(c, depth + 1);
+        }
+      };
+      walk(t, 0);
+    }
+    return out;
+  }
+  private readonly columnCells = new WeakMap<Element, (string | null)[]>();
 
   /** The pictures, text boxes and shapes in the line of a paragraph: not what is inside one of them, nor one that floats. */
   private inLine(p: Element): Element[] {
