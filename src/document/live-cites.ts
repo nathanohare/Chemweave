@@ -180,6 +180,12 @@ function cslName(a: string): Json {
   return n.literal ? { literal: n.family } : { family: n.family, given: n.given, ...(n.suffix ? { suffix: n.suffix } : {}) };
 }
 
+/** The "et al." (or "others") its manager has as a last author, where the names here end with one too: not a name, and still part of the list. (One typed here is not sent.) */
+function restOf(authors: string[], had: unknown): Json[] {
+  const last = Array.isArray(had) ? (had[had.length - 1] as Json | null | undefined) : null;
+  return namedAuthors(authors).more && last && /^(?:et al\.?|others)$/i.test([str(last.given), str(last.family), str(last.literal)].filter(Boolean).join(' ').trim()) ? [last] : [];
+}
+
 /**
  * A reference as edited here from `was`. A group whose braces were taken off is a person now: the authors go into
  * its manager's item, or the name would be taken for one a file saved before braces were read holds without them
@@ -206,7 +212,7 @@ export function withPeople(was: Reference, now: Reference): Reference {
   };
   const found = new Map<number, Json>();
   for (const take of [from((h, i) => (aligned ? before[i] : h.name)), from((h) => h.name), from((h) => h.shown)]) named.forEach((a, i) => { if (found.has(i)) return; const h = take(a); if (h) found.set(i, h.item); });
-  const author = named.map((a, i) => found.get(i) ?? cslName(a));
+  const author = [...named.map((a, i) => found.get(i) ?? cslName(a)), ...restOf(now.authors, had.map((h) => h.item))];
   return { ...now, live: { ...now.live, item: { ...now.live.item, author } } };
 }
 
@@ -226,7 +232,7 @@ export function cslFromRef(r: Reference): Json {
   if (changed('type')) out.type = TO_CSL[r.type];
   // (names kept without their suffixes, or any of them without its braces or the comma after it, by a file saved when those were not read, are the manager's own too)
   const asKept = (names: string[]) => names.length === r.authors.length && names.every((a, i) => r.authors[i] === a || r.authors[i] === authorShown(a));
-  if (changed('authors') && !(stored && [true, false].some((suffixes) => asKept(cslAuthors(stored, suffixes))))) out.author = namedAuthors(r.authors).named.map(cslName);
+  if (changed('authors') && !(stored && [true, false].some((suffixes) => asKept(cslAuthors(stored, suffixes))))) out.author = namedAuthors(r.authors).named.map(cslName).concat(restOf(r.authors, stored?.author));
   if (changed('title')) set('title', r.title);
   if (changed('journal')) {
     set('container-title', r.journal);

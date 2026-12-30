@@ -275,7 +275,7 @@ describe('Save As of a web SI project that became read-only while open', () => {
     const removed: string[] = [];
     const said: string[] = [], wrote = vi.fn(async () => {});
     const save = run<(tab: unknown, how: string, as: boolean) => Promise<boolean>>(body('async function saveSiWeb('), {
-      siWebStates: new Map([[p, st]]), flash: (m: string) => said.push(m), siWebSaveName: () => st.name, canSaveBack: () => true, CHEMSI: { extension: 'chemsi' },
+      ...closing, siWebStates: new Map([[p, st]]), flash: (m: string) => said.push(m), siWebSaveName: () => st.name, canSaveBack: () => true, CHEMSI: { extension: 'chemsi' },
       saveFileDialog: async () => ({ name: 'Copy.chemsi', ref: { kind: 'none' } }), siTyped: async () => true, siMode: { saved: async () => {} }, packWeb: async () => new Uint8Array(1), webTooBig: async () => null, writeFile: wrote,
       ws: { noteChange: () => {} }, renderTabs: () => {}, updateTitle: () => {}, siWebKept: async () => ({ remove: async (k: string) => { removed.push(k); } }),
     });
@@ -293,7 +293,7 @@ describe('Save As of a web SI project that became read-only while open', () => {
     const p = { readOnly: true, stoppedSaving: true, file: '/w/Example.chemsi' }, tab = { si: p, name: 'Example.chemsi' };
     const st = { counter: { saved: 0, changes: 3 } };
     const as = run<(tab: unknown) => Promise<boolean>>(body('async function saveSiFileAs(').replaceAll(/import\('[^']*'\)/g, 'Promise.resolve({ SI_FILE_EXT: "chemsi", asSiFile: (f) => f })'), {
-      siFileStates: new Map([[p, st]]), siWebStates: new Map(), CHEMSI: {}, saveFileDialog: async () => ({ name: 'Copy.chemsi', ref: { kind: 'path', path: '/w/Copy.chemsi' } }), siTarget: async (f: string) => f, siSettled: async () => {}, ...closing, inTime, ANSWER_MS,
+      siFileStates: new Map([[p, st]]), siWebStates: new Map(), CHEMSI: {}, saveFileDialog: async () => ({ name: 'Copy.chemsi', ref: { kind: 'path', path: '/w/Copy.chemsi' } }), siThere: async () => null, siTarget: async (f: string) => f, siSettled: async () => {}, ...closing, inTime, ANSWER_MS,
       saveSiFile: async () => { st.counter.saved = st.counter.changes; return true; }, rememberFile: () => {}, flash: () => {}, baseName: (f: string) => f,
       samePath: (a: string, b: string) => a === b, siCall: async () => null, siGone: () => false,
     });
