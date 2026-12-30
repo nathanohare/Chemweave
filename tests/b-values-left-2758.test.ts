@@ -5,6 +5,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readMeltingPoint } from '../src/chem/bench';
 import { readBoilingPoint } from '../src/chem/boiling-point';
+import { ownFlash } from '../src/chem/source-values';
 import { parsePeakReport } from '../src/chem/nmr/check';
 import { readPeaks } from '../src/si/nmr';
 import { parseCompound, parseData } from '../src/si/si-import';
@@ -35,6 +36,19 @@ describe('physical data', () => {
 });
 
 describe('spectra', () => {
+  it('a list in square brackets with whole numbers or decimal commas is read by Check NMR Data', () => {
+    const shifts = (t: string) => parsePeakReport(t).lists.flatMap((l) => l.peaks).map((p) => p.lo ?? p);
+    const C = '13C NMR (101 MHz, CDCl3) ', H = '1H NMR (400 MHz, CDCl3) ';
+    for (const [a, b] of [[`${C}δ [170, 128, 21]`, `${C}δ 170, 128, 21`], [`${C}δ [170,5, 128,4, 21,0].`, `${C}δ 170,5, 128,4, 21,0.`], [`${H}δ [7,26 (m, 5H), 0,12 (s, 9H)]`, `${H}δ 7,26 (m, 5H), 0,12 (s, 9H)`], [`${H}δ [7,40–7,28 (m, 5H), 3,10 (s, 3H)]`, `${H}δ 7,40–7,28 (m, 5H), 3,10 (s, 3H)`], [`${C}: [170, 128, 21]`, `${C}: 170, 128, 21`]]) {
+      expect(shifts(a), a).toEqual(shifts(b));
+      expect(shifts(a).length, a).toBeGreaterThan(1);
+    }
+    // (a reference's shift before the list is none of it)
+    expect(shifts(`${C}δ [77, 78] 170.5, 21.0`)).toEqual(shifts(`${C}δ 170.5, 21.0`));
+  });
+  it('a flash point below zero after “=” with an en dash is below zero', () => {
+    expect(['Flash point = –18 °C', 'Flash point (closed cup)=–18 °C', '20 °C –30 °C'].map((x) => ownFlash(x).includes('-'))).toEqual([true, true, false]);
+  });
   it('a range with the carbon after each end is one signal after “ppm” or with the carbon in brackets', () => {
     const count = (t: string): number[] => [parsePeakReport(t).lists.flatMap((l) => l.peaks).length, readPeaks(t).peaks.length];
     for (const t of ['(ppm) 14.1 C to 14.3 C, 21.0.', 'ppm 14.1 C–14.3 C, 21.0.', '14.1 (C) to 14.3 (C), 21.0.', '29.3 (CH2)–29.7 (CH2), 21.0.', '29.3 (CH₂)–29.7 (CH₂), 21.0.', '14.1 ( C ) to 14.3 ( C ), 21.0.']) expect(count(`13C NMR (101 MHz, CDCl3) δ ${t}`), t).toEqual([2, 2]);
