@@ -171,6 +171,51 @@ export function keyNotForPage(e: Event, parts = ''): boolean {
 }
 
 /**
+ * What floats over the page and has the keys while it is worked in: windows (each has the dialog role), the two panes that
+ * keep their keys to themselves, note cards, notices and a slide show. Toolboxes and menus are not among them: they work on the page.
+ * tests/window-paste-2767.test.ts asks this of everything the style sheet floats.
+ */
+export const FLOATING_WINDOW = 'dialog, [role="dialog"], [role="alertdialog"], .smart-pane:not(.docked), .diagram-pane, .sh-note-card, .op-note, .rb-live-palette, .keep-notices, .update-box, .present';
+
+/** Where the person last pressed or put the focus: in which floating window, or null for the page. `press` gave it, `was` is what it replaced. */
+interface WorkedIn { win: Element | null; press?: Event; was?: Element | null }
+let workedIn: WorkedIn = { win: null };
+const floatingOf = (t: EventTarget | null): Element | null => (t instanceof Element ? t.closest(FLOATING_WINDOW) : null);
+/** (a press the window canceled, as on a button that leaves the text's selection alone or a title bar dragged, moved nothing) */
+const lastWorkedIn = (): Element | null => (workedIn.press?.defaultPrevented ? workedIn.was ?? null : workedIn.win);
+
+/** Keep note of the window last worked in, for `floatingWindowInUse`. */
+export function watchFloatingWindows(win: Window = window): () => void {
+  const page = (e: Event): void => { if (!floatingOf(e.target)) workedIn = { win: null }; };
+  const pressed = (e: Event): void => { workedIn = { win: floatingOf(e.target), press: e, was: lastWorkedIn() }; };
+  const focused = (e: Event): void => { workedIn = { win: floatingOf(e.target) }; };
+  // (the page takes some presses for itself, and no mousedown follows those)
+  win.addEventListener('pointerdown', page, true);
+  win.addEventListener('mousedown', pressed, true);
+  win.addEventListener('focusin', focused, true);
+  return () => {
+    win.removeEventListener('pointerdown', page, true);
+    win.removeEventListener('mousedown', pressed, true);
+    win.removeEventListener('focusin', focused, true);
+    workedIn = { win: null };
+  };
+}
+
+/**
+ * The floating window a paste at `at` was made in, if any: the one that holds the focus, or, when nothing has it, the one
+ * last pressed or worked in (a blank part of it was clicked, or the button that had the focus is gone), while it still
+ * shows. A paste there must not go into the page behind it. Not a window with a drawing of its own to paste in (Draw…).
+ */
+export function floatingWindowInUse(at: EventTarget | null = document.activeElement): Element | null {
+  const nowhere = !(at instanceof Element) || at === document.body || at === document.documentElement;
+  const w = nowhere ? lastWorkedIn() : floatingOf(at);
+  if (!w || (nowhere && (!w.isConnected || w.closest('[hidden]') || (w instanceof HTMLDialogElement && !w.open) || w.checkVisibility?.() === false || w.querySelector('.kb-draw')))) return null;
+  return w;
+}
+/** What is said when a paste was made in a floating window that has nothing to paste into. */
+export const PASTE_IN_WINDOW = 'Nothing was pasted, because a window has the focus: click where you want to paste, then paste again.';
+
+/**
  * Whether a key belongs to a modal window over `part` (a menu, a pane's list), not to
  * `part`: one is open that doesn't hold it, or the key was pressed in another one than holds it, or in
  * none (the focus has fallen to the page) while the one on top is another.

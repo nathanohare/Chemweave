@@ -1,0 +1,1 @@
+Fixed: App and Settings: pasting while a floating window or pane such as Lab Calculator, NMR Spectrum, Styles or the Assistant has the focus no longer puts the clipboard into the drawing, slide, sheet or document behind it; the status bar says so.
