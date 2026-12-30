@@ -13,11 +13,14 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+#[cfg(desktop)]
+use std::time::Instant;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The diagnostics folder, set once at the start.
 static DIR: OnceLock<PathBuf> = OnceLock::new();
 /// Whether the page loaded last has started (page_back).
+#[cfg(desktop)]
 static BACK: AtomicBool = AtomicBool::new(true);
 /// How often the app says it is running (BEAT_MS in src/diagnostics.ts).
 const BEAT: Duration = Duration::from_secs(30);
@@ -86,10 +89,13 @@ fn keep_last(dir: &Path) {
 
 /// How often the page may be loaded again before the person is asked: a page that ends each time it
 /// is loaded must not go round for ever.
+#[cfg(desktop)]
 const TRIES: usize = 2;
+#[cfg(desktop)]
 const TRIES_IN: Duration = Duration::from_secs(5 * 60);
 
 /// Whether to try once more, given when it was tried before (`now` joins them).
+#[cfg(desktop)]
 fn again(tried: &mut Vec<Instant>, now: Instant) -> bool {
     tried.retain(|t| now.duration_since(*t) < TRIES_IN);
     tried.push(now);
@@ -98,7 +104,9 @@ fn again(tried: &mut Vec<Instant>, now: Instant) -> bool {
 
 /// The page's process ended: the window shows nothing that works, and its closing question can't be
 /// asked, so not even the X closes it. The page is loaded again, and offers the recovery copies as it
-/// does after any stop. (From a thread of its own: this is called from inside the page's own event.)
+/// does after any stop. (From a thread of its own: this is called from inside the page's own event.
+/// Not on an iPad, where nothing says that the page ended.)
+#[cfg(desktop)]
 pub(crate) fn page_ended(app: &tauri::AppHandle) {
     static TRIED: Mutex<Vec<Instant>> = Mutex::new(Vec::new());
     let more = again(&mut TRIED.lock().unwrap_or_else(|e| e.into_inner()), Instant::now());
@@ -136,10 +144,12 @@ pub(crate) fn page_ended(app: &tauri::AppHandle) {
 }
 
 /// How long a page loaded again may take to start.
+#[cfg(desktop)]
 const BACK_IN: Duration = Duration::from_secs(90);
 
 /// The page has started (keep_list).
 pub(crate) fn page_back() {
+    #[cfg(desktop)]
     BACK.store(true, Ordering::SeqCst);
 }
 
