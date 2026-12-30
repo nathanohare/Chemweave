@@ -66,7 +66,7 @@ describe('Import SI', () => {
     expect(rotation('[α]D20 +12.5 (c 1.0, 1,2-dichloroethane).')).toMatchObject({ solvent: '1,2-dichloroethane' });
   });
   it('takes nothing else in a rotation\'s brackets for its solvent, and keeps it as unread text', () => {
-    for (const inside of ['c 1.0, CHCl3; 25 °C', 'c 1.0, CHCl3; 589 nm', 'c 1.0; CHCl3; 20 °C', 'c 1.0, in CHCl3', 'c 1.0 mg/mL in CHCl3', 'c 1.0 in CHCl3, 20 °C']) expect(rotation(`[α]D +12.5 (${inside}).`), inside).toMatchObject({ value: '+12.5', c: '1.0', solvent: 'CHCl3' });
+    for (const inside of ['c 1.0, CHCl3; 25 °C', 'c 1.0, CHCl3; 589 nm', 'c 1.0; CHCl3; 20 °C', 'c 1.0, in CHCl3', 'c 1.0 g/100 mL in CHCl3', 'c 1.0 in CHCl3, 20 °C']) expect(rotation(`[α]D +12.5 (${inside}).`), inside).toMatchObject({ value: '+12.5', c: '1.0', solvent: 'CHCl3' });
     for (const said of ['99% ee', 'lit. +13.0', '98:2 er', 'for the (S)-enantiomer']) {
       const c = newCompound('1', 'x');
       parseData(`[α]D20 +12.5 (c 1.0, CHCl3; ${said}).`, c);

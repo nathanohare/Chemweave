@@ -181,7 +181,7 @@ const REFERENCES_HEAD = /^\s*(?:\d+\.?\s*)?(?:references(?:\s+and\s+notes)?|note
 const HEADING_STYLE = /^(?:heading\s*\d|title|subtitle|toc\s*\d|tocheading|caption)/i;
 
 /** Where typed compound numbers are not looked for: paragraphs in heading styles, and the text from the references on. */
-export interface TypedScope { paras?: readonly ({ style?: string } | undefined)[]; /** The references start at this object (a bibliography). */ stopAt?: (obj: number) => boolean; /** Runs the markup view leaves out: read as if not there (`paras` are those without them). */ gone?: Gone; /** The text of a note or a text box: a bold number in a line with a year is a reference's volume. */ aside?: boolean }
+export interface TypedScope { paras?: readonly ({ style?: string } | undefined)[]; /** The references start at this object (a bibliography). */ stopAt?: (obj: number) => boolean; /** Runs the markup view leaves out: read as if not there (`paras` are those without them). */ gone?: Gone; /** The text of a note or a text box: a bold number in a line with a year is a reference's volume. */ aside?: boolean; /** One among the references: no typed number in it is a compound's. */ inRefs?: boolean }
 
 /** A year, as a reference in a note gives it. */
 const YEAR = /(?:^|\D)(?:1[89]|20)\d\d(?!\d)/;
@@ -313,7 +313,7 @@ function mentionsIn(runs: readonly TextRun[], c: Ctx, scope: TypedScope = {}): M
     const o = r.obj !== undefined ? c.objects[r.obj] : undefined;
     if (o?.kind === 'si' && o.what === 'id') out.push({ key: o.key, id: o.text, inSi: c.keys.has(o.key) });
   });
-  for (const x of typedIds(runs, scope)) {
+  for (const x of scope.inRefs ? [] : typedIds(runs, scope)) {
     // the letters after a compound number field are part of it
     if (!x.num) continue;
     const id = x.num + x.letters;
@@ -336,10 +336,13 @@ function allRuns(t: DocText): TextRun[][] {
 /** Where typed numbers in the document's text are not compounds (as linkTypedIds reads them): heading-style paragraphs, and the references on. */
 const textScope = (t: DocText): TypedScope => ({ paras: t.paras, stopAt: (obj) => t.objects[obj]?.kind === 'bib' });
 
-/** The compound mentions of every run list of the document (allRuns), the text's read in its scope. */
+/** The compound mentions of every run list of the document (allRuns), the text's read in its scope, and a note's or a text box's as linkTypedIds reads them. */
 function allMentions(c: Ctx): Mention[] {
-  const t = c.t;
-  return allRuns(t).flatMap((runs, i) => mentionsIn(runs, c, i === 0 ? textScope(t) : {}));
+  const t = c.t, scope = textScope(t), scopes = new Map<TextRun[], TypedScope>([[t.runs, scope]]);
+  const { starts, full } = textRead(t.runs), stop = referencesAt(t.runs, full, starts, scope), inRefs = new Set<number>();
+  t.runs.forEach((r, i) => { if (r.obj !== undefined && starts[i] >= stop) inRefs.add(r.obj); });
+  for (const [k, o] of liveObjects(t)) if (o.kind === 'note' || o.kind === 'textbox') scopes.set(o.runs, { paras: o.paras, aside: true, inRefs: inRefs.has(Number(k)) });
+  return allRuns(t).flatMap((runs) => mentionsIn(runs, c, scopes.get(runs) ?? {}));
 }
 
 /** Each SI compound's IDs in the manuscript (more than one is a problem). */

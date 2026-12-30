@@ -1173,10 +1173,30 @@ function readMp(textIn: string): { value: Values; left: string } {
 
 export const parseRotation = (text: string): Values => readRotation(text).value;
 
-/** A rotation, and what stands after it that no box holds (", lit. +12.0 (c 1.0, CHCl3)"). */
 /** A text cut in two at the first `re` in it, which goes with the second. */
 const cutAt = (text: string, re: RegExp): [string, string] => { const m = re.exec(text); return m ? [text.slice(0, m.index).trim(), text.slice(m.index).trim()] : [text, '']; };
 
+/** An ee, er, de or dr said beside a rotation: ">99% ee", "99% e.e.", "98:2 e.r.", "enantiomeric ratio 98:2". */
+const EE_OR_DR = /(?:%|\d\s?:\s?\d{1,3}(?:\.\d{1,3})?|\d)\s?[ed]\.?\s?[er](?![A-Za-z])|^[ed]\.?\s?[er]\.?[\s=:<>≥≤]{0,4}\d|\b(?:enantiomeric|diastereomeric|optical)(?:ly)?\s(?:excess|ratio|purity|pure)\b/i;
+/** Solvents a rotation is measured in, by name, abbreviation or formula. */
+const KNOWN_SOLVENT = /^(?:C\d*[HDlF(]|H2O|D2O|THF|DCM|DCE|DM[FSA]O?|MTBE|EA\b|EtOAc|(?:Me|Et|[in]-?Pr|t-?Bu|Ac)(?:OH|CN|2O|2CO)|(?:abs|absolute|dry|anhydrous|aq)\.?\s|(?:\d+(?:\.\d+)?\s?[MN]\s|\d+\s?%\s?)[A-Z]|.{0,40}(?:chloroform|methane|ethane|hexanes?|heptane|pentane|ethanol|methanol|propanol|butanol|acetone|benzene|toluene|water|ether|dioxane|pyridine|acetate|acetonitrile|formamide|sulfoxide|furan|alcohol|acid)\b)/;
+/** A concentration (`c`, with what stands after it) in g/100 mL, as [α] has it: 1.0 mg/mL is 0.1; null for one that is no mass in a volume. */
+function perHundredMl(c: string, after: string): string | null {
+  const unit = /^\s?(µg|μg|mg|kg|g)?\s?(?:\/|·|\*|\bper\b)?\s?(\d+)?\s?(mL|ml|dL|dl|L|l|cm3|cm³|dm3|dm³)(?:\s?(?:[-−–]1|⁻¹))?(?![A-Za-z])/.exec(after);
+  if (!unit?.[1]) return /^\s?(?:[mµμ]?M|mm?ol|N)\b/.test(after) ? null : c;
+  const mass = { 'µg': -6, 'μg': -6, mg: -3, g: 0, kg: 3 }[unit[1]]!, ml = /^(?:mL|ml|cm)/.test(unit[3]) ? 0 : /^d[Ll]/.test(unit[3]) ? 2 : 3;
+  const n = unit[2] ?? '1';
+  // (a power of ten moves the decimal point, so the digits given stay as they are)
+  return /^10*$/.test(n) ? movePoint(c, mass + 2 - ml - (n.length - 1)) : String(Number((Number(c) * 10 ** (mass + 2 - ml) / Number(n)).toPrecision(4)));
+}
+/** A number written with its point `by` places to the right (to the left when negative): "1.0" by −1 is "0.10". */
+function movePoint(n: string, by: number): string {
+  const [whole, part = ''] = n.split('.'), at = whole.length + by, digits = whole + part;
+  const all = at <= 0 ? '0'.repeat(1 - at) + digits : digits.padEnd(at, '0'), cut = Math.max(at, 1);
+  return all.slice(0, cut).replace(/^0+(?=\d)/, '') + (all.length > cut ? `.${all.slice(cut)}` : '');
+}
+
+/** A rotation, and what stands after it that no box holds (", lit. +12.0 (c 1.0, CHCl3)"). */
 function readRotation(textIn: string): { value: Values; left: string } {
   const none = { value: {}, left: '' };
   // (runs of spaces read as one, as in parseEe: the patterns below would try every split of a run)
@@ -1216,20 +1236,37 @@ function readRotation(textIn: string): { value: Values; left: string } {
   const aside: string[] = [];
   const inside = within.replace(/(\bc\s?[=:]?\s?\d{1,3}),(\d{1,3})(?=\s?(?:,|;|$|g|mg|in\b))/, '$1.$2');
   if (inside) {
-    const cm = search(rx('\\bc\\s*[=:]?\\s*(?P<c>\\d+(?:\\.\\d+)?)'), inside);
-    if (cm) value.c = cm.group('c');
+    const cm = search(rx('\\b[cC]\\s*[=:]?\\s*(?P<c>\\d+(?:\\.\\d+)?)(?![\\d.]*[A-Z(])'), inside);
+    // (the box is in g/100 mL: another unit is converted, and one of moles kept as text)
+    const inBox = cm ? perHundredMl(cm.group('c')!, inside.slice(cm.end)) : null;
+    if (inBox) value.c = inBox;
+    else if (cm) aside.push(strip(/^[^;,]*?(?=\s?(?:[;,]|\sin\s|$))/.exec(inside.slice(cm.start()))?.[0] ?? cm[0]));
     // ("1,2-dichloroethane" is one)
     const parts = inside.split(/[;,](?!\d+[-,])/).map((p) => strip(p));
     // (after its concentration, "c 1.0 g/100 mL in CHCl3", or a piece of its own; not a temperature, a lamp's line or a cell, and what else is said there, "99% ee", "lit. +13", is no solvent)
-    const solvent: string[] = [];
+    const solvents: string[] = [];
     for (const p of parts) {
-      const amount = /^c\s?[=:]?\s?\d/i.test(p), named = /(?:^|\s)in\s(\S.*)$/i.exec(amount ? p : /^in\s/i.test(p) ? p : '')?.[1];
+      // (not C6H6 or C2H5OH, a solvent written as its formula)
+      const amount = /^c\s?[=:]?\s?\d/i.test(p) && !/^C\d+[A-Z(]/.test(p), named = /(?:^|\s)in\s(\S.*)$/i.exec(amount ? p : /^in\s/i.test(p) ? p : '')?.[1];
       if (!p || (amount && !named) || (!named && search(rx('g/(?:100\\s*)?mL'), p))) continue;
       const [what, aim] = cutAt(named ?? p, /\sfor\s/i);
-      if (/^(?:for|lit|ref|see|cf|at|ee|er|dr|de)\b|^\d{1,4}(?:\.\d{1,4})?\s?%\s?[ed][er]\b|\d\s?:\s?\d.{0,3}[ed]r\b/i.test(what)) aside.push(p);
-      else if (!/^[+-]?\d{1,4}(?:\.\d{1,4})?\s?(?:°.{0,2}|º.{0,2}|K|nm|dm|cm|mm)?$/.test(what) && !/^(?:l\s?=|λ|Na\b|Hg\b|D[-\s]line)/.test(what)) { solvent.push(what); if (aim) aside.push(aim); }
+      const how = /^(?:(?:λ|Hg)\s?=?\s?)?([+\-−–]?\d{1,4}(?:\.\d{1,4})?)\s?(nm|°\s?C?|º\s?C?|℃)$/.exec(what);
+      if (how?.[2] === 'nm') {
+        // (the line it was measured at, where the brackets of [α] name none; 589 is the D line, the empty box)
+        if (/^589(?:\.[0-6]\d*)?$/.test(how[1]) ? !value.wavelength : how[1] === value.wavelength) continue;
+        if (!isD && !value.wavelength && rotationWavelength(how[1])) value.wavelength = how[1];
+        else aside.push(p);
+      } else if (how) {
+        const t = how[1].replace(/[−–]/, '-').replace(/^\+/, '');
+        if (value.temperature === undefined) value.temperature = t;
+        else if (Number(t) !== Number(value.temperature)) aside.push(p);
+      } else if (/^(?:for|lit|ref|see|cf|at|ee|er|dr|de)\b/i.test(what) || EE_OR_DR.test(what) || /^[<>≥≤~≈+\-−–]?\s?\d+(?:\.\d+)?\s?(?:K|%|mg|g|mL|µL|μL)$/.test(what)) aside.push(p);
+      else if (!/^[+\-−–]?\d{1,4}(?:\.\d{1,4})?\s?(?:dm|cm|mm)?$/.test(what) && !/^(?:l\s?=|λ|Na\b|Hg\b|D[-\s]line)/.test(what)) { solvents.push(what); if (aim) aside.push(aim); }
     }
-    if (solvent.length) value.solvent = solvent[solvent.length - 1];
+    // (one that is known as a solvent before a remark; what else could be one is kept as text)
+    const solvent = solvents.find((s) => KNOWN_SOLVENT.test(s)) ?? solvents[0];
+    if (solvent) value.solvent = solvent;
+    aside.push(...solvents.filter((s) => s !== solvent));
   }
   return { value, left: [...aside, strip(after.slice(end), ' ,;.')].filter(Boolean).join('; ') };
 }

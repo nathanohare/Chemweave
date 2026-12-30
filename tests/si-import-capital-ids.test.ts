@@ -99,7 +99,7 @@ describe('a PDF’s picture above a label with a capital letter', () => {
     for (const c of plan.compounds) c.geometry = [1, 700, 0, 0];
     const span = (text: string, x: number, y = 300): object => ({ text, x0: x, x1: x + 14, y0: y, y1: y + 10 });
     const cuts: Box[] = [];
-    const pdf = { count: 1, spans: async () => [span('S5', 280, 50), span('S6', 520, 50), span('S7', 540, 50), span('3A', 150), span('3C', 400)], cut: async (_: number, box: Box) => { cuts.push(box); return { data: new Uint8Array(1), ext: '.png', w: 1, h: 1 }; } };
+    const pdf = { count: 1, size: async () => [612, 792], spans: async () => [span('S5', 280, 50), span('S6', 520, 50), span('S7', 540, 50), span('3A', 150), span('3C', 400)], cut: async (_: number, box: Box) => { cuts.push(box); return { data: new Uint8Array(1), ext: '.png', w: 1, h: 1 }; } };
     expect(await addPictures(pdf as unknown as PdfPages, plan)).toBe(2);
     expect(cuts[0][2]).toBe(cuts[1][0]);      // (each its own half: both are labels)
   });
