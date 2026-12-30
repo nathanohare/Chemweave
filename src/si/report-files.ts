@@ -86,7 +86,7 @@ const UNKNOWN_SIZE = 16 * 1024 * 1024;
 /** How long a file keeps others waiting, in ms: one on a drive that stopped answering doesn't hold up the rest for good. */
 const MOST_WAIT = 20_000;
 /** How long a folder or a file may take to answer, in ms, before what waits for it goes on without it (a drive that stopped answering never does), and how many bytes in each ms a slow drive gives at the least. */
-const MOST_READ = 60_000, SLOWEST = 500;
+const MOST_READ = 60_000, SLOWEST = 500, MOST_FOR_SIZE = 600_000;
 /** The same while the folder's drive still owes an answer that was given up on: each of a hundred reports doesn't wait a minute. */
 const MOST_AFTER = 5_000;
 const owed = new WeakMap<SiFolder, number>();
@@ -97,7 +97,8 @@ export class NoAnswer extends Error {}
 async function answered<T>(folder: SiFolder, ask: () => Promise<T>, size = 0, late?: (got: T) => void): Promise<T> {
   const p = ask(), left = (): number => owed.get(folder) ?? 0;
   let isLate = false;
-  const limit = (left() ? MOST_AFTER : MOST_READ) + size / SLOWEST;
+  // (a damaged folder can give any size: a timer takes no number past 2^31, nor NaN)
+  const limit = (left() ? MOST_AFTER : MOST_READ) + Math.min(MOST_FOR_SIZE, (size >= 0 ? size : UNKNOWN_SIZE) / SLOWEST);
   try { return await inTime(p, limit, 'late').catch((e: unknown) => { if (e instanceof Error && e.message === 'late') { isLate = true; throw new NoAnswer('no answer'); } throw e; }); } finally {
     if (isLate) {
       owed.set(folder, left() + 1);

@@ -36,6 +36,13 @@ describe('a report file that is never read', () => {
       const t0 = Date.now(), all = (async () => { for (const n of ['a.csv', 'b.csv', 'c.csv']) await readReportFile(dead, 'hrms', n); return Date.now() - t0; })();
       await vi.advanceTimersByTimeAsync(400_000);
       expect(await all).toBeLessThan(80_000);
+      // (whatever size it gives)
+      for (const size of [NaN, Infinity, 1e15, -5]) {
+        const odd = { where: `odd ${size}`, entries: async () => [{ name: 'a.csv', folder: false, size, modified: '1' }], readBytes: () => new Promise((done) => { setTimeout(() => done(new TextEncoder().encode('m/z,intensity\n100.1,5\n')), 10_000); }) } as unknown as SiFolder;
+        const one = readReportFile(odd, 'hrms', 'a.csv');
+        await vi.advanceTimersByTimeAsync(11_000);
+        expect((await one).readable, String(size)).toBe(true);
+      }
       const slow = { where: 'slow', entries: async () => [{ name: 'a.csv', folder: false, size: 60_000_000, modified: '1' }], readBytes: () => new Promise((done) => { setTimeout(() => done(new TextEncoder().encode('m/z,intensity\n100.1,5\n')), 100_000); }) } as unknown as SiFolder;
       const got = readReportFile(slow, 'hrms', 'a.csv');
       await vi.advanceTimersByTimeAsync(110_000);
