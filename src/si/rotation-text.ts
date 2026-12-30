@@ -2,6 +2,8 @@
 // concentration, solvent, temperature and wavelength. A box is only filled from a piece read to its end: a number with anything
 // after it that isn't known (a unit, an exponent, a range) is no concentration. What is read as none of these is given back as text, so nothing is lost.
 
+import { pushAll } from '../io/min-max';
+import { trimEndChars } from '../text/space-runs';
 import { rotationWavelength } from './fields';
 
 /** What the brackets say; `left` is what no box holds. */
@@ -135,7 +137,7 @@ export function readRotationBrackets(text: string, known: { isD: boolean; temper
   const rest = [text.slice(2000)];
   // (a literature value has a concentration, a solvent and a temperature of its own)
   const lit = LITERATURE.exec(plain);
-  if (lit) { const from = lit.index + (/^[A-Za-z]/.test(lit[0]) ? 0 : 1); rest.unshift(plain.slice(from)); plain = plain.slice(0, from).replace(/[\s;,([]+$/, ''); }
+  if (lit) { const from = lit.index + (/^[A-Za-z]/.test(lit[0]) ? 0 : 1); rest.unshift(plain.slice(from)); plain = trimEndChars(plain.slice(0, from), ' ;,(['); }
   const list = pieces(plain);
   // (a unit after a comma, "c 1.0, mg/mL, CHCl3", is still the number's)
   for (let i = list.length - 1; i > 0; i--) if (UNIT_ALONE.test(list[i]) && CONC.exec(list[i - 1])?.[0].length === list[i - 1].length) list.splice(i - 1, 2, `${list[i - 1]} ${list[i]}`);
@@ -205,7 +207,7 @@ export function readRotationBrackets(text: string, known: { isD: boolean; temper
   const best = before ?? nearest(solvents.filter((s) => s.known)) ?? nearest(solvents.filter((s) => s.beside)) ?? nearest(names);
   if (best) out.solvent = best.text.replace(/\.$/, '');
   for (const s of solvents) if (s !== best) out.left.push(s.text);
-  out.left.push(...rest.map((x) => x.trim()).filter(Boolean));
+  pushAll(out.left, rest.map((x) => x.trim()).filter(Boolean));
   if (out.temperature === undefined) delete out.temperature;
   if (out.wavelength === undefined) delete out.wavelength;
   return out;
