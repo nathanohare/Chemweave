@@ -599,12 +599,21 @@ async function setStructure(project: SiProject, comp: SiCompound, c: ImportedCom
 async function setStructureImage(project: SiProject, comp: SiCompound, bytes: Uint8Array, ext: string, vector: Uint8Array | null, vectorExt: string, source: string): Promise<void> {
   const e = ext.startsWith('.') ? ext : `.${ext}`;
   const name = `structure_image${e}`;
-  await project.folder.writeBytes(`${comp.folder}/${name}`, bytes);
   const ve = vectorExt ? (vectorExt.startsWith('.') ? vectorExt : `.${vectorExt}`).toLowerCase() : '';
-  if (vector && ve && ve !== e) await project.folder.writeBytes(`${comp.folder}/structure_image${ve}`, vector);
   const values = valuesOf(comp);
   const old = isObj(values.structure) ? values.structure : {};
-  await project.changeCompound(comp, ['structure'], () => { values.structure = { ...old, image_override: name, image_source: source }; });
+  const files: [string, Uint8Array][] = [[`${comp.folder}/${name}`, bytes]];
+  if (vector && ve && ve !== e) files.push([`${comp.folder}/structure_image${ve}`, vector]);
+  const had: [string, Uint8Array | null][] = [];
+  try {
+    for (const [path, b] of files) { had.push([path, await project.folder.readBytes(path)]); await project.folder.writeBytes(path, b); }
+    await project.changeCompound(comp, ['structure'], () => { values.structure = { ...old, image_override: name, image_source: source }; });
+  } catch (err) {
+    // (not saved: no picture is left that the compound doesn't name, and one it had is there again)
+    await project.removeMade(files.filter((_, i) => i < had.length && !had[i][1]));
+    for (const [path, b] of had) if (b) await project.folder.writeBytes(path, b).catch(() => {});
+    throw err;
+  }
 }
 
 async function fillCompound(project: SiProject, comp: SiCompound, c: ImportedCompound, gpIds: Map<string, string>, mode: PrintMode, sourceName: string, opts: ApplyOptions, citer: Citer, result: ApplyResult): Promise<void> {
