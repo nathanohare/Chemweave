@@ -153,6 +153,11 @@ describe('A pasted compound label', () => {
     await run(others(labeled('1')), labeled('1'), found, () => false);
     expect([...found]).toEqual(['3']);
   });
+  it('is compared with the slides, not the layouts, in Slide Master view', () => {
+    const slides = [labeled('1'), labeled('2')], layouts = [new Doc(), labeled('9')], deck = { index: 0, slides: layouts, docOf: (i: number) => deck.slides[i], outOfView: <T>(f: () => T): T => { deck.slides = slides; try { return f(); } finally { deck.slides = layouts; } } };
+    const others = fromMain<(src: Doc) => Doc[]>('otherSlides', { ws: { active: { deck } }, plainText });
+    expect(others(labeled('1'))).toEqual(slides);
+  });
   it('asks nothing over another file that came to the front meanwhile', async () => {
     const first = { deck: null }, ws = { active: first as unknown }, asked: string[][] = [];
     const allow = fromMain<(src: Doc) => Promise<boolean>>('labelsAllowPaste', { chem: { ready: true }, labelsWarned: () => true, doc: labeled('1'), ws, focusTab: () => first, pastedElsewhere: () => {}, cellEdit: null, checkedDocs: new Map(), pasteQuestions, otherSlides: () => [], readOnce: () => null, clashesOnSlides: () => Promise.resolve(), clashesInFile: () => Promise.resolve(), editor: { measure: () => null }, plainMeasure, pastedLabelClashes: clashes, withinSeconds: async (_s: number, work: (o: () => boolean) => Promise<void>) => { await work(() => false); ws.active = {}; }, askLabelClash: (l: string[]) => { asked.push(l); return Promise.resolve(false); } });
