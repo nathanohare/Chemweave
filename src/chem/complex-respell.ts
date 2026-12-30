@@ -99,6 +99,8 @@ export function clearerComplex(label: string, transition: (symbol: string) => bo
   label = label.replace(/([^([]\(|^\[?\((?=[^()]*(?:\([^()]*\)[^()]*)?\)[^)]))(P(?=t)|N(?=i))(tBu|iPr)2(?:(?=C(?:H2|6H4)|\((?:CH2|C6H4)\))|\(?C([2-4])H([468])\)?(?=[NPAS]))/g, (all, open: string, atom: string, group: string, carbons: string | undefined, hydrogens: string | undefined) => (carbons && Number(hydrogens) !== 2 * Number(carbons) ? all : `${open}${atom}(${group})2${carbons ? `(CH2)${carbons}` : ''}`));
   // (and one whose first donor has its groups before it, Pd(Cy2PCH2CH2PPh2)Cl2 or Pd(Me2NCH2CH2PPh2)Cl2: two groups on that donor, not a chain on it. Not one that ends in a charged donor, Al(Me2NCH2CH2O)3)
   label = label.replace(/([^([]\(|^\[?\((?=[^()]*(?:\([^()]*\)[^()]*)?\)[^)]))(tBu|iPr|nPr|nBu|Cy|Ph|Me|Et|Bn)2([PN])(?=(?:(?:CH2){1,4}|C[2-4]H[468]|C6H4|\((?:CH2\)\d?|C[2-4]H[468]\)|C6H4\)))(?:[PN]\(?(?:[int]?Pr|[int]?Bu|Cy|Ph|Me|Et|Bn|H)\)?2|S(?:Me|Et|Ph|tBu|iPr))\))/g, (_all, open: string, group: string, atom: string) => `${open}${atom}${/^[int]/.test(group) ? `(${group})` : group}2`);
+  // (its ethylene with no brackets of its own, which would be a ligand's: Pd(PPh2(C2H4)NMe2)Cl2)
+  label = label.replace(/(\([PN](?:Ph|Cy|Me|Et|Bn|\([int](?:Pr|Bu)\))2)\((C2H4|C3H6)\)(?=(?:[PN]\(?(?:[int]?Pr|[int]?Bu|Cy|Ph|Me|Et|Bn|H)\)?2|S(?:Me|Et|Ph|tBu|iPr))\))/g, '$1$2');
   // (and one before its metal, (dtbpe)PdCl2 or (PtBu2CH2PtBu2)Pd(OAc)2, after it, where its ligands are counted)
   const first = CHELATE_FIRST.exec(label);
   if (first && transition(first[4]) && (label !== typed || /^\((?:depe|dippe|dtbpe)\)$/.test(first[2]))) label = `${first[1]}${first[4]}${first[2]}${first[3]}${first[5]}`;
