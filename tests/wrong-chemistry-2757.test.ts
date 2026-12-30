@@ -223,6 +223,36 @@ describe('a chair or boat with a C=C on it', () => {
   });
 });
 
+describe('a chair or boat with a C=C on it, read as it is drawn on the page', () => {
+  /** The structure by its page positions and its stereo bonds alone, as a reader of the drawing takes it (no depths). */
+  const onPage = (doc: Doc): string => {
+    const ids = [...doc.atoms.keys()], bonds = [...doc.bonds.values()], pad = (v: string | number, n: number) => String(v).padStart(n);
+    const mark = (b: (typeof bonds)[number]) => (b.display === 'wedge' || b.display === 'bold' ? 1 : b.display === 'solid' ? 0 : 6);
+    const block = ['', '', '', `${pad(ids.length, 3)}${pad(bonds.length, 3)}  0  0  1  0            999 V2000`,
+      ...ids.map((id) => { const a = doc.atoms.get(id)!; return `${pad((a.x / 10).toFixed(4), 10)}${pad((-a.y / 10).toFixed(4), 10)}    0.0000 ${({ 6: 'C', 7: 'N', 8: 'O', 17: 'Cl' } as Record<number, string>)[a.z].padEnd(3)} 0  0  0  0  0  0  0  0  0  0  0  0`; }),
+      ...bonds.map((b) => `${pad(ids.indexOf(b.a1) + 1, 3)}${pad(ids.indexOf(b.a2) + 1, 3)}  ${b.order}  ${mark(b)}`), 'M  END', ''].join('\n');
+    const m = RDKit.get_mol(block);
+    try { return m.get_smiles(); } finally { m.delete(); }
+  };
+  // (no source needed: made-up structures, each turned and read back as the SMILES it was drawn from)
+  it.each(['C[C@H](O)C=C1CCCCC1', 'C[C@H](O)N=C1CCCCC1', 'C[C@H](Cl)[C@@H](O)C=C1CCCCC1', 'C1CCCCC1=C[C@@H]1CCCO1'].flatMap((smi) => [[smi, 'wedges'], [smi, 'plain bold and hashed bonds']]))('shows the configuration of its branch at every place on the ring: %s, by %s', (smi, by) => {
+    const mol = RDKit.get_mol(smi), canonical = mol.get_smiles();
+    mol.set_new_coords(true);
+    const molblock = mol.get_molblock();
+    mol.delete();
+    for (const first of ['chair', 'chair-flip', 'boat'] as RingStep[]) for (const turn of ['cw', 'ccw'] as RingStep[]) {
+      const doc = new Doc();
+      doc.bulk(() => addMolfile(doc, molblock, 200, 200));
+      if (by !== 'wedges') doc.edit('Plain', () => { for (const b of [...doc.bonds.values()]) if (b.display !== 'solid') doc.updateBond(b.id, { display: b.display === 'wedge' ? 'bold' : 'hash' }); });
+      const drawn = [...doc.bonds.values()].map((b) => b.display);
+      const go = (s: RingStep) => { const r = viewRingOf(doc, doc.atoms.keys()); if ('why' in r) throw new Error(r.why); doc.edit('Turn', () => stepRing(doc, r.ring, s)); return [onPage(doc), smilesOf(doc)]; };
+      const read = [go(first), ...Array.from({ length: 6 }, () => go(turn)), go('flat')].flat();
+      expect(new Set(read), `${first} ${turn}`).toEqual(new Set([canonical]));
+      expect([...doc.bonds.values()].map((b) => b.display).filter((d) => d !== 'solid')).toHaveLength(drawn.filter((d) => d !== 'solid').length);
+    }
+  });
+});
+
 describe('a table cell in a CDXML file', () => {
   /** A one-cell table with a label of one node, its charge on the node, on an atom of its inner fragment, or nowhere. */
   const cell = (node: string, inner: string) => readCdxml(`<?xml version="1.0"?><CDXML BondLength="14.4" LabelSize="10" CaptionSize="10"><page id="1"><table id="2" BoundingBox="0 0 80 40"><page id="3" BoundingBox="0 0 80 40" BoundsInParent="0 0 80 40"><fragment id="4"><n id="5" p="40 20" NodeType="Fragment"${node}>`

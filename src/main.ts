@@ -505,7 +505,7 @@ import { differentIsomers, leftOutStereo } from './chem/left-out-stereo';
 import { newId, noteMentions, sameIsomer, unreadNote, type LibCompound, type LibSpectrum } from './library/library';
 import { leftOfSearch, leftOutNotes, noneToSearch, TOO_LONG_LEFT, TOO_LONG_SEARCH } from './library/left-out';
 import { fetchPubmed, parseZoteroLink } from './library/online';
-import { libraryForms, libraryPart, numberedLeft, saltMolfile, slideDrawings, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, isomerMolfile, SEARCHED_EXTENSIONS, type Found, type LibraryForms, type Spot, type FileReaders } from './library/structures';
+import { libraryForms, libraryPart, repeatsDrawnOut, saltMolfile, slideDrawings, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, isomerMolfile, SEARCHED_EXTENSIONS, type Found, type LibraryForms, type Spot, type FileReaders } from './library/structures';
 import { shownFigure } from './document/shown-figure';
 import { turnOf } from './document/arrange';
 import { FileScans } from './library/file-scan';
@@ -6865,6 +6865,12 @@ async function copyText(text: string, done: string): Promise<void> {
   await copiedText(text, done);
 }
 
+/** Copy a drawing as CDXML text, and say what the text can't hold as it is. */
+function copyAsCdxmlText(d: Doc): Promise<void> {
+  const notes: string[] = [], text = writeCdxml(d, { name: 'Clipboard.cdxml', textMeasure: measureText, notes });
+  return copyText(text, `Copied as CDXML text${notes.length ? ` (${notes.join('; ')})` : ''}.`);
+}
+
 /** Copy text, then say `done`, or that the clipboard couldn't be used; true when it was copied. */
 function copiedText(text: string, done: string): Promise<boolean> {
   return copyTextSaying(text, done, (m) => flash(m));
@@ -6895,7 +6901,7 @@ function copyCdxmlText(): Promise<void> | void {
   const sel = editor.copyTargets(chemistrySelection(doc, editor.copySelection(), true)!);
   const part = embedDrawingOf(doc, sel);
   if (isEmpty(part)) { flash(NOTHING_TO_COPY); return; }
-  return copyText(writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText }), 'Copied as CDXML text.');
+  return copyAsCdxmlText(part);
 }
 
 /** Copy the selection as an SVG picture: structures, shapes, diagrams and pictures alike (nothing when nothing is selected). */
@@ -7326,7 +7332,7 @@ const sheetFiles: SheetFileDeps = {
     const d = structureDoc(s.contents, style);
     const pic = recordPicture(d, FIGURE_MARGIN);
     if (!pic) return null;
-    const cdx = cdxmlToCdx(writeCdxml(d, { name: 'Sheet structure.cdxml', textMeasure: measureText }), notes);
+    const cdx = cdxmlToCdx(writeCdxml(d, { name: 'Sheet structure.cdxml', textMeasure: measureText, notes }), notes);
     return { cdx, emf: await pictureEmfWithPictures(pic).catch(() => pictureEmf(pic)), w: pic.box.x2 - pic.box.x1, h: pic.box.y2 - pic.box.y1 };
   },
   readChemdraw: (cdx, style, say) => {
@@ -10051,18 +10057,20 @@ async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[
   // (the repeat groups looked up once for the drawing, not for each structure)
   // (`held`: with those of hidden brackets, which the drawing kept has as they are)
   const groups = repeatGroups(d), held = everyRepeatGroup(d);
-  const mbs = parts.map((p) => saltMolfile(d, p, false, undefined, undefined, groups));
+  // (each drawn out once for everything below)
+  const madeOut = repeatsDrawnOut(d, parts, groups);
+  const mbs = parts.map((p, i) => saltMolfile(d, p, false, undefined, undefined, groups, madeOut[i].x));
   // (the library keeps the molfile written for files, labels and stereo flags and all; the engine's is
   // only weighed. Which chiral flag goes with which structure is worked out once for the drawing.)
   const owners = flagOwners(d);
-  const kept = parts.map((p) => { const ms: MolNoteSource[] = []; const mb = saltMolfile(d, p, true, owners, ms, groups); return { mb, src: ms[0] }; });
+  const kept = parts.map((p, i) => { const ms: MolNoteSource[] = []; const mb = saltMolfile(d, p, true, owners, ms, groups, madeOut[i].x); return { mb, src: ms[0] }; });
   // each drawing is taken now, with its molfile: `d` may show another drawing by the time the weights come back
   // (with its chiral flag and its repeat groups' brackets: put back from the library as drawn)
   const drawn = parts.map((p) => copiedDrawing(d, libraryPart(d, p, owners, held)).contents());
   // (a generic structure, R groups or an element list, stands for several compounds: no formula or
   // weight, coordinators #656; read now, as the drawings are, not from whatever `d` shows after the wait)
   // (nor for one with a numbered repeat group that can't be drawn out: its molfile has one unit of it)
-  const left = parts.map((p) => numberedLeft(d, p.atoms, groups, p.ions));
+  const left = madeOut.map((m) => m.left);
   const named = parts.map((p, i) => genericNamesOf(d, p.atoms).length > 0 || left[i]);
   // (a polymer, brackets labeled n, is kept as one: its SMILES says which atoms repeat, and it has no formula or weight)
   const forms = parts.map((p, i) => (left[i] ? null : polymerForm(d, p.atoms, placeSpecies(d, p.ions), groups, owners)));
@@ -13338,7 +13346,7 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
     // when nothing is shown)
     const shown = withoutHidden(d);
     if (isEmpty(shown)) { flash(NOTHING_TO_COPY); return; }
-    return copyText(writeCdxml(shown, { name: 'Clipboard.cdxml', textMeasure: measureText }), 'Copied as CDXML text.');
+    return copyAsCdxmlText(shown);
   },
   'copy-svg': async () => {
     const d = activeStructureDoc();
@@ -16055,7 +16063,7 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     // when nothing is shown)
     const shown = withoutHidden(d);
     if (isEmpty(shown)) { flash(NOTHING_TO_COPY); return; }
-    return copyText(writeCdxml(shown, { name: 'Clipboard.cdxml', textMeasure: measureText }), 'Copied as CDXML text.');
+    return copyAsCdxmlText(shown);
   },
   'copy-svg': async () => {
     const o = pickedFigure();

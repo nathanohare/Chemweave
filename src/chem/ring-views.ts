@@ -23,7 +23,7 @@ import { ringBonds, ringsThroughBond } from './aromatic';
 import { haworthDepths, haworthEdges, haworthFaces, type HaworthFaces } from './haworth';
 import { hasImplicitH, implicitHydrogens } from './elements';
 import { atomLabelGraph } from './labels';
-import { centreRank, mayHaveStereo, stereoAnchor, stereoSense, MOST_GROUP_ATOMS, possibleStereocentres } from './stereo';
+import { centreRank, mayHaveStereo, mirrorRule, stereoAnchor, stereoSense, MOST_GROUP_ATOMS, possibleStereocentres, turnedHDot } from './stereo';
 import { apply, centroid, cross3 as cross, faceTold, facingNormal, fitTurn, mostlyPlane, offPlane, sheetWidth, type M3 } from './perspective';
 
 export type RingView = 'flat' | 'chair' | 'chair-flip' | 'boat';
@@ -781,6 +781,8 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
     });
   }
   if (view === 'flat') vr.ring.forEach((id, i) => moves.set(id, { ...ringAt[i], depth: undefined, ring: true }));
+  const dots: NonNullable<RingLayout['dots']> = new Map();
+  let turned: ReturnType<typeof mirrorRule> | null = null;
   // each substituent moves as a piece: its first atom onto the new bond, the rest turned with it
   for (const x of vr.subs) {
     const ring = doc.atoms.get(x.at)!, first = doc.atoms.get(x.first)!;
@@ -806,7 +808,9 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
       const to = frame(unit([-a[0] - b[0], -a[1] - b[1], -a[2] - b[2]]), a);
       // (seen edge-on, a stereocenter in the branch would have its bonds in one line on the page, and its wedge would say nothing: such a branch is
       // turned about the double bond until it is seen, on the side it was, and back again where it can be seen as it lies)
-      if (from && to && x.branch.some((id) => doc.adj.get(id)!.some((bid) => { const b = doc.bonds.get(bid)!; return isWedge(b.display) && b.a1 === id; }))) {
+      // (by a wedge, a plain bold, hashed or dashed bond, or an H-Dot)
+      const own = new Set(x.branch), said = [...new Set(x.branch.flatMap((id) => doc.adj.get(id)!))].map((bid) => doc.bonds.get(bid)!).filter((b) => own.has(b.a1) && own.has(b.a2) && stereoSense(b)), marks = x.branch.filter((id) => doc.atoms.get(id)!.hDot);
+      if (from && to && (said.length || marks.length)) {
         const about = ([u, v, w]: V3[], t: number): V3[] => [u, v.map((c, j) => c * Math.cos(t) - w[j] * Math.sin(t)) as V3, w.map((c, j) => c * Math.cos(t) + v[j] * Math.sin(t)) as V3];
         const beside = doc.neighbors(x.first).find((n) => n.id !== x.at);
         if (beside) {
@@ -824,6 +828,12 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
         if (side * to[2][2] < want) {
           const at = Math.atan2(side * to[1][2], side * to[2][2]), off = Math.acos(want / (most || 1));
           [to[0], to[1], to[2]] = about(to, at > 0 ? at - off : at + off);
+        }
+        // (seen from its other face, the branch is its own mirror image on the page: what is toward the reader is now away; outside review of #2107)
+        if ((from[2][2] < 0 ? -1 : 1) !== side) {
+          turned ??= mirrorRule(doc);
+          for (const b of said) { const display = turned(b); if (display !== b.display) bonds.set(b.id, { display, a1: b.a1, a2: b.a2 }); }
+          for (const id of marks) dots.set(id, turnedHDot(doc.atoms.get(id)!.hDot!));
         }
       }
       if (from && to) {
@@ -878,7 +888,6 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
     }
     (guessed ??= new Set()).add(x.bond);
   }
-  const dots: NonNullable<RingLayout['dots']> = new Map();
   for (const w of ownWedges) {
     if (moveOwnWedge(doc, w.x.first, w.x.bond, w.ring, w.display, moves, bonds)) continue;
     // (the group stays where it is, and the ring atom's hydrogen says its face: toward the reader for a group away)
