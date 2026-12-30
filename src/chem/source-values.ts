@@ -286,12 +286,14 @@ export function readVaporPressure(text: string, ranges = false): VaporPressure |
     let v = sci ? Number(`${sci[1]}e${sci[2].replace('−', '-')}`) : Number(s);
     let at = m.index, low = v;
     // (a first number that is a bare power of ten, before a second with a number of its own: "10^2 - 3x10^2 Pa")
-    const bare = sci && bareBefore(before), least = bare ? bareValue(bare) : NaN;
+    // (or before a second written 3e2, or a plain one, "10^2 to 500 Pa"; with its raised digits lost, "10-7 - 5", only where the second is a plain number below 1 and the power one digit)
+    const power10 = bareBefore(before), bare = power10 && (sci || /e/i.test(s) || power10[1].includes('^') || v < 1 && power10[5].length === 1) ? power10 : null, least = bare ? bareValue(bare) : NaN;
     const power = BEFORE_POWER.exec(before), dash = BEFORE_DASH.exec(before), to = BEFORE_TO.exec(before);
     if (bare && least < v) {
       low = least;
       at -= bare[0].length - bare[0].indexOf(bare[1]);
-    } else if (power) {
+    } else if (bare && !sci && bare[1].includes('^')) continue;
+    else if (power) {
       const from = Number(`${power[1]}e${power[2].replace('−', '-')}`);
       if (from >= v) continue;
       low = from;
@@ -570,7 +572,7 @@ export function anotherSubstance(after: string, name = ''): boolean {
 }
 
 /** A density of a solution given at one temperature before the next, " g/mL at 20 °C and ", " at 20 °C/4 °C, " or " (20 deg C), and ": its temperature; nothing else may stand there. */
-const STEP_TO_NEXT = /^ ?(?:k?g ?\/ ?(?:mL|ml|L|cm³|cm3|cc|m³|m3))? ?\(?(?:at |@ ?)?(-?\d{1,3}(?:\.\d)?) ?((?:°|deg(?:rees?)?\.?)? ?[CFK])(?: ?\/ ?\d{1,2} ?(?:°|deg(?:rees?)?\.?)? ?[CF])?\)?(?:, ?(?:and )?| and )(?=(?:[<>~≈] ?)?\d{1,2}\.\d{1,4}(?!\d| ?%))/i;
+const STEP_TO_NEXT = /^ ?(?:k?g ?\/ ?(?:mL|ml|L|cm³|cm3|cc|cu\.? ?c?m|m³|m3))? ?\(?(?:at |@ ?)?(-?\d{1,3}(?:\.\d)?) ?((?:°|deg(?:rees?)?\.?)? ?[CFK])(?: ?\/ ?\d{1,2} ?(?:°|deg(?:rees?)?\.?)? ?[CF])?\)?(?:, ?(?:and )?| and )(?=(?:[<>~≈] ?)?\d{1,2}\.\d{1,4}(?!\d| ?%))/i;
 /**
  * The densities of one solution at several temperatures, "1.18 g/mL at 20 °C and 1.16 g/mL at 40 °C for 37% HCl", with the strength after the last as
  * the first's too: only where each has a temperature of its own, all different, and nothing else, as one said to be the pure compound's or another
@@ -584,7 +586,7 @@ function ofTwo(after: string): string {
     if (!fresh(m[1], m[2])) return after;
     rest = rest.slice(m[0].length).replace(/^(?:[<>~≈] ?)?\d{1,2}\.\d{1,4}/, '');
   }
-  const last = /^ ?(?:k?g ?\/ ?(?:mL|ml|L|cm³|cm3|cc|m³|m3))? ?\(?(?:at |@ ?)?(-?\d{1,3}(?:\.\d)?) ?((?:°|deg(?:rees?)?\.?)? ?[CFK])\b/i.exec(rest);
+  const last = /^ ?(?:k?g ?\/ ?(?:mL|ml|L|cm³|cm3|cc|cu\.? ?c?m|m³|m3))? ?\(?(?:at |@ ?)?(-?\d{1,3}(?:\.\d)?) ?((?:°|deg(?:rees?)?\.?)? ?[CFK])\b/i.exec(rest);
   return seen.length && last && fresh(last[1], last[2]) ? rest : after;
 }
 
