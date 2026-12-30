@@ -6,6 +6,7 @@
 import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { SYMBOLS } from '../src/chem/elements';
+import { graphSmiles } from '../src/chem/group-smiles';
 import { labelGraph } from '../src/chem/labels';
 import { toMolfile } from '../src/chem/molfile';
 import { stepRing, viewRingOf, type RingStep } from '../src/chem/ring-views';
@@ -169,6 +170,19 @@ describe('alkylidenes on a metal, in brackets with a count', () => {
       const lines = toMolfile(doc, doc.atoms.keys()).molblock.split('\n').filter((l) => /^(?: +-?\d+\.\d{4}){3} [A-Z]/.test(l));
       expect(lines.filter((l) => !/ H /.test(l)).length, label).toBe(atoms);
     }
+  });
+  it('are read with a deuterium in the label as they are without it', () => {
+    // (no source needed: each label is compared with the same one written with H)
+    const plain = (label: string) => { const g = labelGraph(label, 0); return g && graphSmiles(g).replace(/\(\[2H\]\)|\[2H\]/g, '').replace(/\[(?:CH\d?|C)\]/g, 'C'); };
+    for (const [deuterated, label] of [['RuCl2(CHPh)(PCy3)2(NCCD3)', 'RuCl2(CHPh)(PCy3)2(NCMe)'], ['Pd(CHPh)2(NCCD3)', 'Pd(CHPh)2(NCMe)'], ['Pd(CHC6D5)2', 'Pd(CHPh)2'], ['Ru(CHCD3)Cl2(PCy3)2', 'Ru(CHMe)Cl2(PCy3)2'],
+      ['W(CHPh)(CO)4(CD3CN)', 'W(CHPh)(CO)4(MeCN)'], ['RuCl2(CDPh)(PCy3)2', 'RuCl2(CHPh)(PCy3)2']]) {
+      expect(labelGraph(deuterated, 0)!.atoms.some((a) => a.iso === 2), deuterated).toBe(true);
+      expect(labelGraph(deuterated, 0)!.atoms.some((a) => a.iso === 3), deuterated).toBe(false);
+      expect(plain(deuterated), deuterated).toBe(plain(label));
+    }
+    expect(read('Cp2Ta(CHPh)D')).toEqual(read('Cp2Ta(CHPh)H'));
+    // (six bonds on a palladium with four to give, as with OMe and Ph)
+    expect([labelGraph('Pd(CHPh)2(OCD3)2', 0), labelGraph('Pd(CHPh)2(OMe)2', 0)]).toEqual([null, null]);
   });
 });
 
