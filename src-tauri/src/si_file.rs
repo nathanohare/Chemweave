@@ -124,7 +124,7 @@ fn name_key(name: &str) -> String {
 /// The most folders and file a zipped name may have: an SI project nests only a few deep.
 const MAX_NAME_PARTS: usize = 64;
 /// The folder paths planning an unpack may hold, all files together, in bytes (as unpack-memory.ts).
-const MAX_PLAN_CHARS: usize = 64_000_000;
+const MAX_PLAN_CHARS: usize = 24_000_000;
 
 /// Whether `dir` treats upper- and lower-case names as the same file (Windows, and most macOS volumes).
 /// Read from the nearest folder name with letters in `dir`'s path, its case turned round, so
@@ -1578,8 +1578,8 @@ pub fn si_new_working(app: tauri::AppHandle, name: String) -> Result<serde_json:
 /// files listed in its `.~hidden-kept`, rather than dropping every hidden file as for a folder
 /// of the person's own).
 fn in_working_roots(root: &Path, roots: &[PathBuf]) -> bool {
-    let working: Vec<PathBuf> = roots.iter().filter_map(|w| w.canonicalize().ok()).collect();
-    root.canonicalize().is_ok_and(|r| working.iter().any(|w| r.starts_with(w)))
+    let working: Vec<PathBuf> = roots.iter().filter_map(|w| crate::folders::real_path(w).ok()).collect();
+    crate::folders::real_path(root).is_ok_and(|r| working.iter().any(|w| r.starts_with(w)))
 }
 
 /// Pack `root` into `file`, using `pack_working` when `root` sits inside one of `roots`, else `pack`.
