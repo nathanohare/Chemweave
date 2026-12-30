@@ -3,6 +3,5 @@ Fixed: SI Project: a dr with a sentence after it, "10:1 dr. The minor isomer dec
 Fixed: SI Project: a picture pasted while another file is opened is no longer dropped without a word.
 Fixed: Batch Convert: names in Chinese, Japanese and other scripts are cut to a length that Linux accepts.
 Fixed: Files: outlines and fills of a wholly see-through gradient, in shapes of Word and Excel files, are not drawn.
-Fixed: Spreadsheet: Save Chart as Picture saves a very large chart at the most dots per inch that can be drawn, and says so. It gave no picture.
-Fixed: Spreadsheet: a chart saved as a PNG file says its dots per inch, so other programs show it at its size.
+Fixed: Spreadsheet: Save Chart as Picture saves a very large chart at the most dots per inch that can be drawn, and says so, where it gave no picture. Every PNG file of a chart says its dots per inch now, so that other programs show it at its size.
 Fixed: Spreadsheet: a LET name given a LAMBDA by another LET or by IFNA is accepted in conditional formatting and data validation.
