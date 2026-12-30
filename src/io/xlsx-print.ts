@@ -5,7 +5,7 @@
 // (SpreadsheetML drawing, 20.5).
 
 import { xml, xmlAttr, hex6, szOf, kids, kid, rAttr, bareFormula, emuOf } from './ooxml';
-import { applyColorMods, dmlFraction, partsColorHex, systemColorHex } from './dml-color';
+import { applyColorMods, dmlFraction, opacityOf, partsColorHex, systemColorHex } from './dml-color';
 import { adjustGdFor, avLst, readAdjustGd } from './picture-xml';
 import { colName, quoteSheet, MAX_COLS, MAX_ROWS, Range, colIndex } from '../sheet/refs';
 import { PageSetup, SHEET_PAPERS, paperFromCode, headerFooterText, readHeaderFooter, isDefaultSetup, DEFAULT_MARGINS, HeaderFooter } from '../sheet/page-setup';
@@ -390,6 +390,12 @@ function fillOf(el: Element | null, theme: string[]): string | undefined {
   return sf ? drawingColour(sf.firstElementChild, theme) : undefined;
 }
 
+/** As fillOf, for a shape's fill or outline: a wholly see-through color is none. */
+function shownFill(el: Element | null, theme: string[]): string | undefined {
+  const c = kid(el, 'solidFill')?.firstElementChild;
+  return c && opacityOf(c) === 0 ? 'none' : fillOf(el, theme);
+}
+
 export interface ReadAnchor {
   /** The top-left corner in cells, offsets in pixels. */
   from: Corner;
@@ -466,7 +472,7 @@ export function readObjects(dr: Document, image: (rid: string) => string | null,
       const ref = styleEl && kid(styleEl, tag), idx = ref?.getAttribute('idx')?.trim();
       return !ref ? undefined : idx && (Number(idx) === 0 || (tag === 'fillRef' && Number(idx) === 1000)) && !['gradFill', 'pattFill', 'blipFill'].some((own) => kid(tag === 'lnRef' ? ln : spPr, own)) ? 'none' : drawingColour(ref.firstElementChild, theme);
     };
-    const lineCol = fillOf(ln, theme) ?? styled('lnRef');
+    const lineCol = shownFill(ln, theme) ?? styled('lnRef');
     const wide = ln?.getAttribute('w')?.trim() ? emuOf(ln.getAttribute('w')) / 12700 : NaN, lineW = Number.isFinite(wide) ? wide : undefined;
     if (el.localName === 'pic') {
       const blip = el.getElementsByTagNameNS('http://schemas.openxmlformats.org/drawingml/2006/main', 'blip')[0];
@@ -519,7 +525,7 @@ export function readObjects(dr: Document, image: (rid: string) => string | null,
     o.shape = kind;
     const txBox = isOn(kid(el, 'nvSpPr', 'cNvSpPr')?.getAttribute('txBox'));
     if (txBox) o.kind = 'text';
-    const fill = fillOf(spPr, theme) ?? styled('fillRef');
+    const fill = shownFill(spPr, theme) ?? styled('fillRef');
     const dflt = objectLook({ ...o, fill: undefined, line: undefined, lineW: undefined, color: undefined });
     if (!isLine(o)) {
       // a text box drawn by Excel has no fill or line given: none

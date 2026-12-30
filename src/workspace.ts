@@ -282,6 +282,8 @@ export interface WorkspaceHooks {
     flush(tab: Tab): Promise<boolean | void>;
     /** Whether a save of the project waits for a drive that has not answered for a long time. */
     stuck?(tab: Tab): boolean;
+    /** What to say of a save of it that hasn't ended: where its changes are meanwhile. */
+    slowNote?(tab: Tab): string;
     /** Whether the person is being asked whose version of something in the project stays (another program changed it too). */
     asking?(tab: Tab): boolean;
     /** The person chose not to save a project's changes as it closes (so they aren't offered for recovery). */
@@ -2043,6 +2045,9 @@ export class Workspace {
         let asked = false;
         for (const t of [...this.tabs]) {
           if (!t.dirty || t.windowOf || discard.includes(t)) continue;
+          // (a project's own question that is open already is answered first, with its tab in front, where its answer is saved)
+          const held = this.tabs.find((x) => x !== t && !discard.includes(x) && this.hooks.si?.asking?.(x));
+          if (held) { if (held !== this.active) this.activate(held); return false; }
           this.activate(t);
           const answer = await askSaveChanges(t.name);
           asked = true;
@@ -2068,7 +2073,9 @@ export class Workspace {
           // (what couldn't be written is asked about, as closing the tab does)
           const lacking = projects.filter((t, i) => late[i] && this.tabs.includes(t) && !discard.includes(t));
           // (a question about one, which came up in its save too, is answered first)
-          if (projects.some((t) => !discard.includes(t) && si.asking?.(t)) || (lacking.length && questionOpen())) return false;
+          const held = projects.find((t) => this.tabs.includes(t) && !discard.includes(t) && si.asking?.(t));
+          if (held && held !== this.active) this.activate(held);
+          if (held || (lacking.length && questionOpen())) return false;
           for (const t of lacking) t.dirty = true;
         }
         if (this.active.mode !== 'si') this.noteChange(this.active);
@@ -2167,7 +2174,7 @@ export class Workspace {
   private async saveToClose(tab: Tab): Promise<boolean> {
     if (tab.mode !== 'si') return this.save(tab);
     const saved = await unlessStuck(this.save(tab), () => !!this.hooks.si?.stuck?.(tab));
-    if (saved === null) this.hooks.flash(siSlowNote(tab.name), 12000);
+    if (saved === null) this.hooks.flash(this.hooks.si?.slowNote?.(tab) ?? siSlowNote(tab.name), 12000);
     return !!saved;
   }
 

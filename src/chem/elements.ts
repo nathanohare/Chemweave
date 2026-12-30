@@ -301,9 +301,9 @@ const HALIDE_AT = /^(?:Cl|Br|F|I)(?![a-z])/;
 const ON_PHOSPHORUS = /(3,5-Xyl|[omp]-Tol|Ph|Mes|Ar|HetAr|Het|Me|Et|n-?Pr|i-?Pr|n-?Bu|i-?Bu|s-?Bu|t-?Bu|Pr|Bu|Cy|Bn|Tol|Ad|H)([23]?)/y;
 
 /** A label with a ring ligand ([1]) or a chelate or ring in brackets ([2]), its count ([3]), a transition metal ([4]; not the P of a PtBu2 or N of an NiPr2) and the metal's other ligands ([5]). */
-const RING_FIRST = /^(?:(Cp\*?|C5H5|C5Me5|Ind)|\((Cp\*?|C5H5|C5Me5|Ind|cod|COD|nbd|NBD|bpy|bipy|dmbpy|dtbbpy|dtbpy|phen|tpy|terpy|en|dppm|dppe|DPPE|dppp|dppb|dppf|dcpe|dmpe|dme|BINAP|Xantphos|TMEDA|tmeda|acac|NO)\))(\d?)(?!Pt-?Bu|Ni-?(?:Pr|Bu))([A-Z][a-z]?)(?=[A-Z([])(.{1,80})$/;
+const RING_FIRST = /^(?:(Cp[*′]?|C5H5|C5Me5|Ind|Tp\*?)|\((Cp[*′]?|Tp\*?|C5H5|C5Me5|Ind|cod|COD|nbd|NBD|bpy|bipy|dmbpy|dtbbpy|dtbpy|phen|tpy|terpy|en|dppm|dppe|DPPE|dppp|dppb|dppf|dcpe|dmpe|dme|BINAP|Xantphos|TMEDA|tmeda|acac|NO)\))(\d?)(?!Pt-?Bu|Ni-?(?:Pr|Bu))([A-Z][a-z]?)(?=[A-Z([])(.{1,80})$/;
 /** One with neutral ligands in brackets ([3]) between its cyclopentadienyls ([1], their count [2]) and the metal ([4]). */
-const RING_THEN = /^(Cp\*?|C5H5|C5Me5|Ind)([23]?)((?:\((?:CO|C2H4|NO|PPh3|PMe3|PEt3|PCy3|MeCN|NCMe|cod|COD|nbd|NBD|bpy|bipy|phen|dppe|dppm|dppp|dmpe)\)[1-4]?){1,3})(?!Pt-?Bu|Ni-?(?:Pr|Bu))([A-Z][a-z]?)(?![a-z\d])(.{0,80})$/;
+const RING_THEN = /^(Cp[*′']?|C5H5|C5Me5|Ind)([23]?)((?:\((?:CO|C2H4|NO|PPh3|PMe3|PEt3|PCy3|MeCN|NCMe|cod|COD|nbd|NBD|bpy|bipy|phen|dppe|dppm|dppp|dmpe)\)[1-4]?){1,3})(?!Pt-?Bu|Ni-?(?:Pr|Bu))([A-Z][a-z]?)(?![a-z\d])(.{0,80})$/;
 /**
  * Other ligands that say such a label is left as written: a counterion with no brackets, a chain of sulfur, selenium or tellurium atoms (the
  * titanocene pentasulfide Cp2TiS5, whose label the reader keeps as one chain), a ferrocenyl's C5H4, an acyl's C(O).
@@ -563,6 +563,10 @@ function chainGoesOn(text: string): boolean {
 export const namedBipyridine = (label: string): string => (!label.includes('bpy') || label.length > 200 ? label
   : label.replace(/4,4['′’]-?(?:(Me2|\(Me\)2|\(CH3\)2)|t-?Bu2|\(t-?Bu\)2)-?bpy(?![a-z])/g, (_all, methyl: string | undefined) => (methyl ? 'dmbpy' : 'dtbbpy')).replace(/(^|\()t-?Bu2-?bpy(?![a-z])/g, '$1dtbbpy'));
 
+/** Two to five ligands in brackets, a carbonyl among them, then their one metal and at most one ligand or charge: (CO)2(acac)Rh, (Cp)(CO)2FeI. */
+const CARBONYLS_THEN = /^((?:\((?:CO|OC|PPh3|PMe3|PEt3|PCy3|Ph3P|Me3P|NO|py|THF|MeCN|Cp\*?|Cp′|C5H5|C5Me5|C6H6|p-cymene|Ind|Tp\*?|acac|hfac|Cl|Br|I|H|Me|Et|Ph|OAc|O2CMe)\)[2-6]?){2,5})([A-Z][a-z]?)(?![a-z\d])((?:Cl|Br|I|H|Me|Et|Ph|\((?![IV]+\))[A-Z][A-Za-z\d]{0,5}\))?(?:[+\-−]|[23]\+)?)$/;
+/** Whether those ligands are surely the metal's: carbonyls with a count, or one with no alkyl or aryl beside it, as an acyl has; and a ligand beside them that is no neutral phosphine or solvent. */
+const onOneMetal = (ligands: string, after: string): boolean => /\((?:Cp|C5|C6|p-c|Ind|Tp|acac|hfac|Cl|Br|I\)|H\)|Me\)|Et\)|Ph\)|OAc|O2C|NO)/.test(ligands) && (/\((?:CO|OC)\)[2-6]/.test(ligands) || (/\((?:CO|OC)\)/.test(ligands) && !/\((?:Me|Et|Ph)\)|\)[2-6]/.test(ligands.replace(/\((?:PPh3|PMe3|PEt3|PCy3|Ph3P|Me3P)\)[2-6]/g, '')) && !/^(?:Me|Et|Ph)|^\((?:Me|Et|Ph)\)/.test(after)));
 /** What may stand right before a carbene's name with no bracket between: a halide, or a metal that seldom has two hydrides, whose H2 is the carbene's: AuClH2IMes and PdH2IMes, but not CH2IMes or RuH2IPr. */
 const BEFORE_CARBENE: ReadonlySet<string> = new Set(['F', 'Cl', 'Br', 'I', 'Ni', 'Pd', 'Cu', 'Ag', 'Au']);
 /** The hydrogens of a water, an amine or hydrogen sulfide after IMes or IPr, IMesH2O or IMesH2NPh, not those of its ring; IPrH2OTf, IPrH2NMe2, IMesH2OH2 and IMesH2NiCl2 have the ligand or the metal after it. */
@@ -589,7 +593,8 @@ export function metalFormula(label: string): string {
   // (asked several times for every label each time a drawing is read: kept, of the very long ones only the last)
   let t = spelled.get(label);
   if (t === undefined) {
-    t = spellMetal(looseLigands(saturatedCarbene(namedBipyridine(label))));
+    // (a substituted Cp with a typewriter's apostrophe, Cp'Mn(CO)3, is Cp′)
+    t = spellMetal(looseLigands(saturatedCarbene(namedBipyridine(label.length < 200 ? label.replace(/Cp['’](?![a-z])/g, 'Cp′') : label))));
     if (spelled.size >= 5000) spelled.clear();
     if (label.length > 200) { for (const long of spelled.keys()) if (long.length > 200) { spelled.delete(long); break; } }
     spelled.set(label, t);
@@ -722,7 +727,7 @@ function butylphosphineBracketed(label: string): string {
   const first = /^((?:(?:[omp]-)?Tol|\([omp]-?Tol\)|Mes|Ad|Me|Et|iPr|Ph|Cy|Bn)PtBu2|PtBu(?:3|2(?:Me|Et|Ph|Cy|Bn|Ad|Tol|Mes|[ins]?-?Bu|[in]?-?Pr)|(?:Me|Et|Ph|Cy|Bn|n?-?Bu|[in]?-?Pr)2))([A-Z][a-z]?)(?![a-z])(?=$|[A-Z([+\-−\d])/.exec(label);
   if (first && namesTransition(first[2]) && !startsAsGroup(label.slice(first[1].length))) return `(${first[1]})${label.slice(first[1].length)}`;
   // (its third group before the P only where none is after it: PdClPhPtBu2Me has a phenyl of its own)
-  const m = /[^(]PtBu(?:3|(?:Me|Et|Ph|Cy|Bn|n?-?Bu|[in]?-?Pr)2|2(?:Me|Et|Ph|Cy|Bn|Ad|Tol|Mes|[ins]?-?Bu|[in]?-?Pr|\(o-?Tol\)|\((?:[mp]?-?Tol|Me|Et|i-?Pr|[inst]-?Bu|OMe|OEt|OPh|Ph|Cy|Bn|Ad|Mes)\)(?!\d)))(?=[2-4]?(?:$|[A-Z([+\-−]))/.exec(label) ?? /[^(](?:Tol|Mes|Ad|Me|Et|Ph|Cy|Bn)PtBu2(?=[2-4]?(?:$|[A-Z([+\-−]))/.exec(label), at = m ? m.index + 1 : 0;
+  const m = /[^(]PtBu(?:3|(?:Me|Et|Ph|Cy|Bn|Ad){2}(?!\d)|(?:Me|Et|Ph|Cy|Bn|n?-?Bu|[in]?-?Pr)2|2(?:Me|Et|Ph|Cy|Bn|Ad|Tol|Mes|[ins]?-?Bu|[in]?-?Pr|\(o-?Tol\)|\((?:[mp]?-?Tol|Me|Et|i-?Pr|[inst]-?Bu|OMe|OEt|OPh|Ph|Cy|Bn|Ad|Mes)\)(?!\d)))(?=[2-4]?(?:$|[A-Z([+\-−]))/.exec(label) ?? /[^(](?:Tol|Mes|Ad|Me|Et|Ph|Cy|Bn)PtBu2(?=[2-4]?(?:$|[A-Z([+\-−]))/.exec(label), at = m ? m.index + 1 : 0;
   const metal = m && [...label.slice(0, at).matchAll(/[A-Z][a-z]?(?![a-z])/g)].find((x) => !GROUP_LIKE.has(x[0]) && !ALKALI_METAL.test(x[0]) && isMetal(elementNumber(x[0]) ?? 0) && !startsAsGroup(label.slice(x.index)));
   if (!m || !metal || !ligandsOnly(label.slice(metal.index + metal[0].length, at))) return label;
   // (its third group out of brackets of its own, AuPtBu2(Ad)Cl)
@@ -930,7 +935,51 @@ const oxidesOn = (metal: string, rest: string): string => (OXO_METALS.has(metal)
 /** A neutral ligand known by name with no brackets straight before a metal ([2]) that has more on it. */
 const BARE_FIRST = /^(S?I(?:Pr|Mes)|I(?:Cy|Ad|tBu)|CAAC|[XS]Phos|RuPhos|JohnPhos|DavePhos|BrettPhos|t-?BuXPhos|BINAP|binap|SEGPHOS|Xantphos|dpp[mepbf]|bpy|phen|dmbpy|dtbbpy|COD|cod|tmeda|TMEDA|MeCN|P(?:Ph|Me|Et|Cy)3|P(?:Ph2Me|Me2Ph)|P\((?:OMe|OEt|OPh|Ph|Me|Et|Cy|i-?Pr|t-?Bu)\)3|(?:Ph|Me|Et|Cy)3P)([A-Z][a-z]?)(?![a-z])(?=[A-Z([])(?!G\d|\((?:I{1,3}|IV|VI?)\)$)/;
 
-function spellMetal(label: string): string {
+/** A small organic group or a silyl, as it stands in an alkyl's or amide's brackets. */
+const GROUP_BEFORE = /^(?:Ph|Me|Et|Bn|Cy|Ad|Ar|Mes|Dipp|(?:[inst]-?)?(?:Pr|Bu)|(?:Me|Et|Ph|iPr)3Si|PhMe2Si|Me2PhSi|tBuMe2Si)$/;
+/** One to six alkyls, amides or imides in brackets, their groups written first ([1] or [3], with a count [2] or [4]) or after their N or CH ([6] and [7]), before a metal ([9]) with more on it. */
+const ANIONS_FIRST = /^(?:\((?:\(([A-Z][A-Za-z\d]{1,8})\)([23])|([A-Za-z][A-Za-z-]{1,4}?(?:[23]Si)?|[A-Z][A-Za-z]{1,3}2(?:Me|Ph)?Si|tBuMe2Si)([23]?))(CH2|CH|N|C)\)|\((N|CH)([A-Za-z-]{2,5})?\))([2-6]?)([A-Z][a-z]?)(?![a-z])(?=[A-Z([]|$)/;
+const silylLast = (group: string): string => group.replace(/^(Me|Et|Ph)3Si$/, 'Si$13').replace(/^iPr3Si$/, 'Si(iPr)3').replace(/^(?:PhMe2Si|Me2PhSi)$/, 'SiMe2Ph').replace(/^tBuMe2Si$/, 'Si(tBu)Me2');
+
+/**
+ * A complex with such an alkyl, amide, imide or nitride before its metal, the metal first: (Me3SiCH2)MgCl as Mg(CH2SiMe3)Cl, ((Me3Si)2N)Li(THF) as
+ * Li(N(SiMe3)2)(THF), (tBuN)2WCl2 and (NtBu)2WCl2 as W(NtBu)2Cl2, never the metal's hydride beside the neutral molecule. Any other label as it is.
+ */
+function anionsFirst(typed: string): string {
+  if (typed.length > 80 || typed[0] !== '(') return typed;
+  // (an alkali metal's amide or alkyl with no brackets of its own, (Me3Si)2NLi(THF))
+  const label = typed.replace(/^(\((?:Me|Et|Ph|iPr)3Si\)2(?:N|CH))(?=(?:Li|Na|K)\()/, '($1)'), m = ANIONS_FIRST.exec(label);
+  if (!m || GROUP_LIKE.has(m[9]) || !isMetal(elementNumber(m[9]) ?? 0) || startsAsGroup(label.slice(m[0].length - m[9].length))) return typed;
+  const group = m[1] ?? m[3] ?? m[7], count = Number(m[2] ?? m[4] ?? 1) || 1, on = m[5] ?? m[6], column = groupNumber(elementNumber(m[9])!) ?? 0;
+  if (group ? !GROUP_BEFORE.test(group) : on !== 'N') return typed;
+  // (an amide, a benzyl or a neopentyl on a bare metal, (iPr2N)Li or (PhCH2)Li, is read as it is typed)
+  if (m[0].length === label.length && (on === 'N' || (on === 'CH2' && !/Si/.test(group ?? '')))) return typed;
+  // (an imide, a nitride or an alkylidene only on a metal of groups 4 to 9, which has them)
+  const bonds = on === 'CH2' ? 1 : on === 'C' ? 3 : 2;
+  if (group && count === bonds ? false : !(count === 1 && (on === 'N' || on === 'CH') && column >= 4 && column <= (on === 'N' ? 8 : 9))) return typed;
+  // (two alkylidenes are read by readLabel; two nitrides aren't)
+  if (m[8] && (on === 'CH' && bonds === 2 && count === 1 || !group)) return typed;
+  const last = group ? silylLast(group.replace('-', '')) : '', anion = count > 1 ? (last.startsWith('Si') ? `${on}(${last})${count}` : `${on}${last}${count}`) : on + last;
+  // (a donor with no brackets on an alkali metal, (iPr2N)LiTHF)
+  return `${m[9]}(${anion})${m[8]}${label.slice(m[0].length).replace(/^(THF|TMEDA|tmeda|DME|OEt2|Et2O)$/, '($1)')}`;
+}
+
+/** A metal ([1]), its other ligands ([2]) and last a carboxylate ([3]) of an unsaturated acid or of one with a halogen or another group on its chain. */
+const CARBOXYLATE_LAST = /^((?:Cl|Br|I|\([^()]{2,20}\)[23]?)?[A-Z][a-z]?)(.*)((?:O2C|OCO)(?:CH=CH(?:2|Me|Ph)|C(?:Me|\((?:Me|CH3)\))=CH2|C[≡#]C(?:H|Me|Ph)|CH2(?:Cl|Br|I|F|CF3|CN|O(?:Me|Et|Ph|H)|N(?:Me2|H2|HBoc|HAc)|S(?:Me|Ph)|Me|Et|iPr|tBu|CH2(?:Cl|Br|I|OMe|Ph)|CH=CH2)|CH(?:Cl2|Br2|F2|Ph2)|C(?:Cl3|Br3|F2H|F2CF3)|Cy))$/;
+
+/** A phosphine ([2]), with or without brackets, and a sulfinate or sulfonate ([3]) written after it on a metal. */
+const SULFINATE_LAST = /^([A-Z][a-z]?(?:(?:Cl|Br|I|H|Me|Ph)(?![a-z])\d?)?)(\(P[A-Za-z]{2,5}\d?(?:Me|Ph)?\)\d?|P(?:Ph|Me|Et|Cy|tBu)3|P(?:Ph2Me|MePh2|Me2Ph|PhMe2))(SO2(?:Me|CH3|Et|Ph|Bn|iPr|[nt]Bu|(?:p-?)?Tol|Mes|CF3|C6H4Me|NMe2|NH2)|SO3(?:H|Na|K|Li|Me|Ph|CF3))$/;
+
+function spellMetal(typed: string): string {
+  // (a nitrosyl with no brackets before a carbonyl, a phosphine or a halide, CoNO(CO)3)
+  let label = anionsFirst(typed).replace(/^((?:Cp[*′]?)?)([A-Z][a-z]?)NO(?=\((?:CO|P[A-Z(]|NH3|dpp[mepbf]|dcpe|dmpe|cod|COD|CN|NO3|py|bpy|en|phen)|(?:Cl|Br|I|Cp)(?![a-z])|H\()/, (t, ring: string, metal: string) => (namesTransition(metal) ? `${ring}${metal}(NO)` : t));
+  // (methyltrioxorhenium with a donor on it, ReO3Me(py): the methyl on the metal, not a methoxide)
+  label = label.replace(/^(Re|Tc)O3(Me|CH3|Et|Ph)(?=\()/, '$1(O)3($2)').replace(/^(OsO4|RuO4|CrO3|MoO3)(py|bpy|NEt3|NMe3)([2-9]?)$/, '$1($2)$3');
+  // (a carboxylate with no brackets last on a metal, PdO2CCH=CH2 or PdO2CCH2Cl: joined by its O, not an oxo beside an acyl)
+  const carboxylate = label.length < 80 ? CARBOXYLATE_LAST.exec(label) : null;
+  if (carboxylate && namesTransition(carboxylate[1].replace(/^(?:Cl|Br|I|\(.*\)[23]?)(?=[A-Z])/, '')) && /^$|[)\d*]$|(?:Cl|Br|I|Cp)$/.test(carboxylate[2])) label = `${carboxylate[1]}${carboxylate[2]}(${carboxylate[3].replace(/C(?:Me|\((?:Me|CH3)\))=CH2$/, 'C(=CH2)Me')})`;
+  const sulfinate = label.length < 80 ? SULFINATE_LAST.exec(label) : null;
+  if (sulfinate && namesTransition(/^[A-Z][a-z]?/.exec(sulfinate[1])![0])) label = `${sulfinate[1]}${sulfinate[2].startsWith('(') ? sulfinate[2] : `(${sulfinate[2]})`}(${sulfinate[3]})`;
   // (small molecules in brackets are a metal's ligands: ((CH3)2CO) alone is left as it is typed)
   if (/P|SH/.test(label) && metalAt(label) >= 0) {
     // (a phosphinite with its last group in brackets, Ph2PO(tBu); a phosphine oxide, Ph2P(O)Me, joined by its O; and a hydrosulfide, PPh3AuSH)
@@ -972,9 +1021,9 @@ function spellMetal(label: string): string {
   label = label.replace(/^(Cl|Br|I|F|H|Me|Ph)(Ru|Rh|Pd|Os|Ir|Pt|Cu|Ag|Au|Ni|Co|Fe)(O(?:Ac|Tf|Ts|Ms|Piv|Bz|Me|Et|Ph|i-?Pr|t-?Bu))$/, '$2($1)($3)');
   // (one with no brackets of its own before the metal, IPrCuOtBu, Ph3PAuOAc or XPhosPdOAc: as (IPr)CuOtBu, not an oxo with a butyl)
   const unboxed = BARE_FIRST.exec(label);
-  if (unboxed && label.length < 80 && namesTransition(unboxed[2]) && !startsAsGroup(label.slice(unboxed[1].length))) label = `(${unboxed[1].replace(/^P\((Ph|Me|Et|Cy|i-?Pr|t-?Bu)\)3$/, 'P$13')})${label.slice(unboxed[1].length)}`;
+  if (unboxed && label.length < 80 && namesTransition(unboxed[2]) && !startsAsGroup(label.slice(unboxed[1].length))) return spellMetal(`(${unboxed[1].replace(/^P\((Ph|Me|Et|Cy|i-?Pr|t-?Bu)\)3$/, 'P$13')})${label.slice(unboxed[1].length)}`);
   // (a trioxide's methyl on vanadium with more ligands, VO3Me(py): a methoxide, as VO3Me is)
-  label = acidBracketed(sulfonateBracketed(label)).replace(/^(V)O3(Me|Et|iPr|tBu|nBu|Ph)(?=\()/, '$1O2(O$2)');
+  label = acidBracketed(sulfonateBracketed(label)).replace(/^(V|Nb|Ta)O3(Me|Et|iPr|tBu|nBu|Ph)(?=\()/, '$1O2(O$2)');
   let t = apartLigands(oxyanionsBracketed(phosphineBracketed(pseudohalidesBracketed(spelledOutBracketed(butylphosphineBracketed(peroxideAfter(metalAt(label) < 0 ? label : bracketsInside(label)).replace(/^RHCL(?=\(COD\))/, 'RhCl')))))));
   // (only its sign raised, (PPh3)2ClRh2⁺, (PPh3)2Pd22⁺ or Cl2Pd(O2CCF3)2⁻: as with the sign on the line)
   if (/[\d)][⁺⁻]$/.test(t)) {
@@ -1058,6 +1107,9 @@ function spellMetal(label: string): string {
   const ethylene = /^(\(C2H4\)[2-4]?)([A-Z][a-z]?)(?=[A-Z(])(?![A-Z(].*C2H4)(.{1,40})$/.exec(t), ethyleneOn = ethylene && !GROUP_LIKE.has(ethylene[2]) ? groupNumber(elementNumber(ethylene[2]) ?? 0) ?? 0 : 0;
   // (not an aminoethyl's or a phosphinoethyl's N or P before its propyls or tert-butyls: (C2H4)NiPr2, (C2H4)PtBu2)
   if (ethylene && !/^(?:Ni(?:Pr|Bu)|PtBu|OsBu)/.test(ethylene[2] + ethylene[3]) && ethyleneOn > 4 && ethyleneOn < 12) return spellMetal(`${ethylene[2]}${ethylene[3]}${ethylene[1]}`);
+  // (a cyclopentadienyl, acetylacetonate, halide or acetate in brackets beside the carbonyls, (CO)2(acac)Rh or (Cp)(CO)3MoH: all of them on the metal, not a chain of acyls)
+  const mixed = CARBONYLS_THEN.exec(t);
+  if (mixed && namesTransition(mixed[2]) && onOneMetal(mixed[1], mixed[3]) && !startsAsGroup(t.slice(mixed[1].length))) return metalFormula(`${mixed[2]}${mixed[1]}${mixed[3]}`);
   const lead = LIGANDS_FIRST.exec(t);
   // (one CO with no count is an acyl group's as often, the (CO)ZrCp2Cl of an acylzirconocene, and a carbonyl's metal is one of groups 3 to 12: never (CO)2Na)
   const metal = elementNumber(lead?.[2] ?? '') ?? 0, column = groupNumber(metal) ?? 0;
