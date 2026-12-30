@@ -7507,7 +7507,8 @@ const ws: Workspace = new Workspace(doc, {
   // every way of closing a tab (×, middle-click, Delete, Ctrl+W) finishes a figure or cell structure first
   // (a box that takes its text only when left, such as a sheet's text box, is left first, so the tab reads unsaved)
   closing: () => { leaveTypedBox(); finishTab(); },
-  typingHeld: (t) => t.mode === 'sheet' && t === ws.active && !!(sheetMode as SheetMode | undefined)?.typingHeld(),
+  // (whichever tab shows: an alert can still ask about a workbook that no longer does)
+  typingHeld: (t) => t === ws.active && !!(sheetMode as SheetMode | undefined)?.typingHeld(),
   typingCell: (t) => t.mode === 'sheet' && t === ws.active && !!(sheetMode as SheetMode | undefined)?.typingCell(),
   // (the drawing beside a document or sheet goes out of the editor: a freeform still being drawn ends in it)
   paneLeave: () => { editor.finishUnfinished(); editor.closeCaption(); },
@@ -12798,6 +12799,12 @@ function loadSheetMode(): Promise<SheetMode> {
       command: (name) => command(name),
       changed: (book) => ws.noteChange(book && ws.tabs.find((t) => t.book === book)),
       isOpen: (book) => ws.tabs.some((t) => t.book === book),
+      showTab: (t) => {
+        if (!ws.tabs.includes(t)) return null;
+        const was = ws.active;
+        ws.activate(t);
+        return () => ws.activate(was);
+      },
       toStructure: (text, style, smilesOnly) => textToStructure(text, style, smilesOnly),
       polymerSmiles: async (c, style) => { const d = structureDoc(c, style); return smilesOfPolymer(d, d.atoms.keys(), drawingSpecies(d), (mb) => chem.molToSmiles(mb), true); },
       writeCells: (own, text, html) => writeCells(own, text, html),
@@ -18430,6 +18437,11 @@ function docFiguresCatchUp(): void {
 function showTab(t: Tab): void {
   const st = splitState();
   if (st?.live && t === st.main) { setSplitSide(false); return; }
+  // (typing that broke its cell's rule stays until its alert is answered, as when another sheet is clicked)
+  if (t !== ws.active && t !== ws.pane && ws.active.mode === 'sheet') {
+    (sheetMode as SheetMode | undefined)?.commitTyping();
+    if (ws.typingWaits) return;
+  }
   ws.activate(t);
 }
 

@@ -66,8 +66,10 @@ export function stickFlag(doc: Doc, s: Shape, atomIds: Iterable<number>): void {
 /**
  * In `cut`, a copy of `doc` with some of its bonds taken out (ids kept), each part of a structure that had a chiral flag
  * has that flag: it said what the stereocenters of all of them mean, and is stuck to one atom only. An atom on its own gets none.
+ * Gives the structures that are in parts now, with their flags.
  */
-export function flagEachPart(doc: Doc, cut: Doc): void {
+export function flagEachPart(doc: Doc, cut: Doc): { flag: Shape; parts: Set<number>[] }[] {
+  const out: { flag: Shape; parts: Set<number>[] }[] = [];
   for (const [first, flag] of flagOwners(doc)) {
     if (!cut.shapes.has(flag.id)) continue;
     const seen = new Set<number>(), parts: Set<number>[] = [];
@@ -79,6 +81,7 @@ export function flagEachPart(doc: Doc, cut: Doc): void {
     }
     // (in one piece still: as it was, but one stuck to nothing is stuck to it, or it would go to the original the copy is put over)
     if (parts[0]?.size === doc.fragmentOf(first).size) { if (!flag.pin) stickFlag(cut, cut.shapes.get(flag.id)!, parts[0]); continue; }
+    out.push({ flag, parts });
     // (the one it is beside keeps it where it is; each other has its own beside it)
     const near = nearestOf(doc, flag, doc.fragmentOf(first))!, beside = parts.find((part) => part.has(near));
     parts.forEach((part, i) => {
@@ -91,6 +94,7 @@ export function flagEachPart(doc: Doc, cut: Doc): void {
       stickFlag(cut, cut.shapes.get(flag.id)!, part);
     });
   }
+  return out;
 }
 
 // (minOf and maxOf, not a spread into Math.min or Math.max: a structure of a few hundred thousand

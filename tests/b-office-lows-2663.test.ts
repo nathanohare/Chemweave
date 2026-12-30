@@ -294,6 +294,18 @@ describe('a file opened with tracked changes', () => {
     // (at most 200 places with the entry are compared for each, not all 1,000)
     expect(looked / n).toBeLessThan(700);
   });
+  it('compares two paragraphs once, however many entries and bookmarks they have', () => {
+    const marks = (x: string) => Array.from({ length: 50 }, (_, i) => `${x}${i}`), some = () => Array.from({ length: 30 }, solvent);
+    let read = 0;
+    const lower = String.prototype.toLowerCase;
+    String.prototype.toLowerCase = function (this: string) { read++; return lower.call(this); };
+    try { relinkMoved(doc([{ text: 'Benzene\n', rev: del }, { text: 'Toluene', rev: ins }, { text: '\nEnd' }], [{ xe: some(), marks: marks('a') }, { xe: some(), marks: marks('b') }, {}] as ParaStyle[])); } finally { String.prototype.toLowerCase = lower; }
+    // (each of the 100 bookmarks a few times, not 50 × 50 × 30)
+    expect(read).toBeLessThan(2000);
+    // (the last of many bookmarks still says that it is the same text)
+    const t = relinkMoved(doc([{ text: 'Benzene\n', rev: del }, { text: 'Mid\n' }, { text: 'Toluene', rev: ins }, { text: '\nEnd' }], [{ xe: [solvent()], marks: [...marks('a'), 'Same'] }, {}, { xe: [solvent()], marks: [...marks('b'), 'same'] }, {}] as ParaStyle[]));
+    expect(entries(decideEverywhere(t, true)).map(([, n]) => n)).toEqual([0, 1, 0]);
+  });
   it('has the bookmark of text cut and pasted into a header there only, once the cut is accepted', () => {
     const base = newDocument(), t: DocText = { ...base, runs: [{ text: 'Alpha', rev: del }, { text: '\nBeta' }], paras: [{ marks: ['Here'] }, {}], hf: { ...base.hf!, bodies: { header: { runs: [{ text: 'Alpha' }], paras: [{ marks: ['Here'] }] } } } };
     const out = decideEverywhere(t, true);
