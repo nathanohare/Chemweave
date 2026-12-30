@@ -948,7 +948,8 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
   // (and so does the SMILES text: a hidden reaction is not read out)
   const shownPart = hiddenOut ?? part;
   const shownOwn = holdsCroppedPicture(shownPart) ? null : shownPart === part ? own : writeCdxml(shownPart, { name: 'Clipboard.cdxml', textMeasure: measureText, own: true });
-  const cdxml = hasPictures(part) ? writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText, cdx: true }) : own;
+  const cdxNotes: string[] = [];
+  const cdxml = hasPictures(part) ? writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText, cdx: true, notes: cdxNotes }) : own;
   lastCopy = own;
   copiedSince = false;
   lastPart = part;
@@ -993,7 +994,6 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
       ...(smiles ? [['SMILES', enc.encode(smiles + '\0')], ['CF_UNICODETEXT', enc.encode(smiles)]] as [string, Uint8Array][] : []),
     ];
     // (ChemDraw's binary copy is one format of several: one that can't be written is left out, with why, and the others still go on the clipboard)
-    const cdxNotes: string[] = [];
     let cdx: Uint8Array | null = null;
     try { cdx = cdxmlToCdx(cdxml, cdxNotes); } catch (e) { cdxNotes.push(`the ChemDraw (CDX) copy was left out: ${e instanceof Error ? e.message.replace(/\.$/, '') : String(e)}`); }
     const block = packFormats([

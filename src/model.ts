@@ -3251,7 +3251,9 @@ export class Doc {
     }
     if (n.x !== a.x || n.y !== a.y || patch.multi) {
       for (const bid of this.adj.get(id) ?? []) this.noteBondLength(this.bonds.get(bid)!);
-      for (const c of [...(this.centresOf.get(id) ?? [])]) this.updateAtom(c, {});
+      // (a point stands for atoms, never for other points: in a damaged file whose points name each other, following
+      // each one from the next doubled the work with every point, and a small file never finished opening)
+      if (!n.multi) for (const c of [...(this.centresOf.get(id) ?? [])]) this.updateAtom(c, {});
     }
   }
 

@@ -3365,6 +3365,18 @@ function oneWordList(paras: ParaStyle[], lists: ListInfo[]): ParaStyle[] {
   return out;
 }
 
+/** Every text of a document: its own, and those of its tables' cells (drawn tables' too), text boxes, notes, and headers and footers. */
+function eachText(runs: TextRun[], paras: (ParaStyle | undefined)[], objects: Record<number, DocObject | undefined>, hfs: (HeaderFooter | undefined)[], add: (runs: TextRun[], paras: (ParaStyle | undefined)[]) => void): void {
+  const cells = (tab: TableData) => { for (const row of tab.rows) for (const c of row) if (c) add(c.runs ?? [], c.paras ?? []); };
+  add(runs, paras);
+  for (const o of Object.values(objects)) {
+    if (o?.kind === 'table') cells(o.table);
+    else if (o?.kind === 'textbox' || o?.kind === 'note') add(o.runs ?? [], o.paras ?? []);
+    else if (o?.kind === 'drawing') for (const sh of o.contents.shapes) if (sh.kind === 'table' && sh.table) cells(sh.table);
+  }
+  for (const hf of hfs) for (const b of Object.values(hf?.bodies ?? {})) if (b) add(b.runs ?? [], b.paras ?? []);
+}
+
 /**
  * The content controls (by id, DocText.controls) that text still sits in, round runs or
  * paragraphs: in the text, and in its tables' cells (drawn tables' too), text boxes, notes and
@@ -3372,18 +3384,10 @@ function oneWordList(paras: ParaStyle[], lists: ListInfo[]): ParaStyle[] {
  */
 export function usedControlIds(runs: TextRun[], paras: (ParaStyle | undefined)[], objects: Record<number, DocObject | undefined>, hfs: (HeaderFooter | undefined)[]): Set<string> {
   const used = new Set<string>();
-  const add = (rs: TextRun[] = [], ps: (ParaStyle | undefined)[] = []) => {
+  eachText(runs, paras, objects, hfs, (rs, ps) => {
     for (const r of rs) if (r.cc) used.add(r.cc);
     for (const p of ps) if (p?.cc) used.add(p.cc);
-  };
-  const cells = (tab: TableData) => { for (const row of tab.rows) for (const c of row) if (c) add(c.runs, c.paras); };
-  add(runs, paras);
-  for (const o of Object.values(objects)) {
-    if (o?.kind === 'table') cells(o.table);
-    else if (o?.kind === 'textbox' || o?.kind === 'note') add(o.runs, o.paras);
-    else if (o?.kind === 'drawing') for (const sh of o.contents.shapes) if (sh.kind === 'table' && sh.table) cells(sh.table);
-  }
-  for (const hf of hfs) for (const b of Object.values(hf?.bodies ?? {})) if (b) add(b.runs, b.paras);
+  });
   return used;
 }
 
@@ -4236,8 +4240,27 @@ export function c4wKeepers(t: DocText): Map<string, string> {
   for (const o of objs) if (shownSig(o) === o.c4w!.sig) asRead.set(o.c4w!.guid, (asRead.get(o.c4w!.guid) ?? new Set()).add(o.c4w!.sig));
   const unclear = new Set([...asRead].filter(([, sigs]) => sigs.size > 1).map(([g]) => g));
   for (const [g, sigs] of asRead) keep.set(g, unclear.has(g) ? AS_READ : [...sigs][0]);
+  // (a copy still shown as a picture, as one in a table cell is, is as read too, and can't be changed here)
+  if (objs.some((o) => shownSig(o) !== o.c4w!.sig)) for (const g of picturedStructures(t)) if (!keep.has(g)) keep.set(g, AS_READ);
   for (const o of objs) if (!keep.has(o.c4w!.guid)) keep.set(o.c4w!.guid, shownSig(o));
   return keep;
+}
+
+/** The structures (the tags of the content controls) that something other than a drawing linked to them stands for, anywhere in the document. */
+function picturedStructures(t: DocText): Set<string> {
+  const out = new Set<string>(), tags = new Map<string, string | null>();
+  const tagOf = (cc: string): string | null => { let tag = tags.get(cc); if (tag === undefined) tags.set(cc, (tag = controlTag(t.controls?.[cc]))); return tag; };
+  eachText(t.runs, t.paras, t.objects, [t.hf, ...t.paras.map((p) => p?.section?.hf)], (runs, paras) => {
+    if (!runs.some((r) => r.obj !== undefined)) return;
+    splitParagraphs(runs).forEach((rs, i) => {
+      for (const r of rs) {
+        const o = r.obj === undefined ? undefined : t.objects[r.obj];
+        if (o?.kind !== 'picture' && (o?.kind !== 'drawing' || o.c4w)) continue;
+        for (const cc of [r.cc, paras[i]?.cc]) { const tag = cc && tagOf(cc); if (tag) out.add(tag); }
+      }
+    });
+  });
+  return out;
 }
 
 /** For a structure whose copies differ as read (c4wKeepers): each that is still as read keeps the link. */
