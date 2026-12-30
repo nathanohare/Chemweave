@@ -161,13 +161,13 @@ import { sameStamp, holderText, savedOverCheck } from './keep/shared';
 import { PerDrawing, replaceTargetKey, newmanMethodOf, webSavedOverCheck, readWebStamp, newmanBasis, newmanAfterWait, continueAfter, takenBefore, analysisCurrent, analysisRunKey, oneBySalt, OpenedWindows, PerBookWalk } from './ui/shell-guards';
 import type { FileStamp } from './keep/recovery';
 import { NEW_ITEMS } from './ui/new-items';
-import { Deck, shownSlides, LayoutId, WIDE, STANDARD, Image as SlideImage, sizeName, SlideSize, slideBackground, slideColours, type SlideSource, contentArea, deckLayouts, type SizeFit, isBuiltinLayout, hasItems, refsBoxRect, placeholderRect, textStyles, frameFields, isEmptyText, firstSlideNumber } from './deck/deck';
+import { pageFills, Deck, shownSlides, LayoutId, WIDE, STANDARD, Image as SlideImage, sizeName, SlideSize, slideBackground, slideColours, type SlideSource, contentArea, deckLayouts, type SizeFit, isBuiltinLayout, hasItems, refsBoxRect, placeholderRect, textStyles, frameFields, isEmptyText, firstSlideNumber } from './deck/deck';
 import { bulletEdits, enterOnBullet, notesCharLooks, notesLookOf, type NotesLook } from './deck/notes-look';
 import { otherVersionOfDeck, otherVersionOfFile } from './deck/other-version';
 import { RichInput } from './ui/rich-input';
 import type { TextFormat } from './text/format';
 import { shapeMathPicture, changedMathBox, shapeMathSize } from './deck/equation';
-import { solid } from './deck/background';
+import { backgroundColour, solid } from './deck/background';
 import { applyPictureFormat, pictureFormat } from './ui/picture-dialog';
 import { fxPng, fxPicturesReady, type FxPicture } from './render/picture-fx';
 import { deckDrawings, deckIssues } from './deck/deck-checks';
@@ -7815,6 +7815,11 @@ function enterTab(tab: Tab, opened: boolean): void {
 
 /** The slide's background, logo, number and footer, drawn under its drawing. */
 const slidePage = {
+  fills: () => { const d = deckNow(); return d?.current ? pageFills(d.page(d.index)) : []; },
+  ground: () => {
+    const d = deckNow(), p = d?.current && d.page(d.index), bg = p && slideBackground(p.master, p.layout, p.own);
+    return bg?.kind === 'gradient' && bg.stops.length ? bg.stops.map((s) => backgroundColour({ ...bg, stops: [s] })) : undefined;
+  },
   draw(ctx: CanvasRenderingContext2D): void {
     const d = deckNow();
     if (!d?.current) return;

@@ -254,6 +254,15 @@ export function describe(r: Reference): string {
 
 const titleKey = (r: Pick<Reference, 'title'>) => r.title.trim().toLowerCase();
 const doiKey = (r: Pick<Reference, 'doi'>) => normaliseDoi(r.doi).toLowerCase();
+/**
+ * What tells a reference with no title and no DOI from others: all it says ('' for one that says too little
+ * to know it by: at least a journal or publisher with a volume or pages, an address, or its text as typed).
+ */
+const untitledKey = (r: Reference): string => {
+  const k = (t: string | undefined) => (t ?? '').trim().toLowerCase();
+  if (!k(r.url) && !k(r.typed) && !((k(r.journal) || k(r.publisher)) && (k(r.volume) || k(r.pages)))) return '';
+  return JSON.stringify([r.type, r.authors.map(k), ...[r.journal, r.year, r.volume, r.issue, r.pages, r.url, r.publisher, r.note, r.typed].map(k)]);
+};
 
 /** One way to read an author's name: the last word of the family name, and the given names' initials. */
 interface NameRead { last: string; initials: string }
@@ -329,19 +338,23 @@ class RefIndex {
 /**
  * A reference already in the list that is the same one: the same DOI, or without a DOI the same title and
  * year, unless their first authors, volumes or first pages differ (two people's "Introduction" of one
- * year are two works, and so are one person's in two places). To ask about many, see `duplicateFinder`.
+ * year are two works, and so are one person's in two places). One with neither is the same as one that says
+ * all the same. To ask about many, see `duplicateFinder`.
  */
 export function findDuplicate(refs: Reference[], r: Reference): Reference | null {
   const doi = doiKey(r);
   if (doi) return refs.find((x) => doiKey(x) === doi) ?? null;
   const title = titleKey(r);
-  return title ? new RefIndex(refs.filter((x) => x.year === r.year && titleKey(x) === title)).find(r) : null;
+  if (title) return new RefIndex(refs.filter((x) => titleKey(x) === title && x.year === r.year)).find(r);
+  const all = untitledKey(r);
+  return (all && refs.find((x) => x.year === r.year && !titleKey(x) && !doiKey(x) && untitledKey(x) === all)) || null;
 }
 
 /** `findDuplicate` against one list, made quicker for asking about many references: true when a reference is already in `refs`. */
 export function duplicateFinder(refs: Reference[]): (r: Reference) => boolean {
   const index = new RefIndex(refs);
-  return (r) => !!index.find(r);
+  const untitled = new Set(refs.flatMap((r) => (titleKey(r) || doiKey(r) ? [] : [untitledKey(r)])).filter((k) => k));
+  return (r) => (titleKey(r) || doiKey(r) ? !!index.find(r) : untitled.has(untitledKey(r)));
 }
 
 /** Each reference's id mapped to that of the first in the list that is the same work (its own when none is). */
