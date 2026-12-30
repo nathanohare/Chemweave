@@ -410,11 +410,17 @@ export class SheetCharts {
     const svg = got.format === 'svg';
     const type = svg ? SVG : PICTURE;
     const name = `${(plainTitle(c.title) || 'Chart').replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Chart'}.${type.extension}`;
+    // (made before the file is asked for: a browser empties the file as it is chosen, and a picture that can't be made would leave it so)
+    const asked = Math.max(72, Math.min(1200, Number(got.dpi) || 300));
+    let data: string | Uint8Array, dpi = asked;
+    try {
+      const p = svg ? null : this.pictureOf(c, asked, numbers);
+      if (p) dpi = p.dpi;
+      data = !p ? itemsToSvg(chartItems(c, numbers), { x1: 0, y1: 0, x2: c.w * 0.75, y2: c.h * 0.75 }) : pngWithDpi(new Uint8Array(await (await canvasPng(p.canvas)).arrayBuffer()), p.dpi);
+    } catch (e) { this.host.flash(`The picture could not be made: ${e instanceof Error ? e.message : String(e)}`); return; }
     await saveCopy(name, type, async (where) => {
-      const asked = Math.max(72, Math.min(1200, Number(got.dpi) || 300)), p = svg ? null : this.pictureOf(c, asked, numbers);
-      const data = !p ? itemsToSvg(chartItems(c, numbers), { x1: 0, y1: 0, x2: c.w * 0.75, y2: c.h * 0.75 }) : pngWithDpi(new Uint8Array(await (await canvasPng(p.canvas)).arrayBuffer()), p.dpi);
       await writeFile(where.ref, where.name, data, type);
-      this.host.flash(`Saved ${where.name}${p && p.dpi < asked - 1 ? ` at ${Math.round(p.dpi)} dpi (the most for a chart this big)` : ''}.`);
+      this.host.flash(`Saved ${where.name}${dpi < asked - 1 ? ` at ${Math.round(dpi)} dpi (the most for a chart this big)` : ''}.`);
     }, (e) => { throw e; });
   }
 
