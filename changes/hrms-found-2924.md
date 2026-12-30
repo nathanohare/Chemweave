@@ -1,0 +1,1 @@
+Fixed: SI Project: The found m/z of an HRMS report is no longer filled in from its calculated column when the headings use words Chemweave did not know, stand in another order, or belong to a second table. Where a report does not say which of two masses was measured (such as "Exp. m/z" beside "m/z"), both are listed and none is filled in.

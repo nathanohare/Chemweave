@@ -73,7 +73,7 @@ describe('HRMS reports: the calculated m/z is never the Found value', () => {
     for (const head of ['Simulated m/z', 'Ref. m/z']) expect(await filled(`${head},Rel. Intensity\n${c},100\n167.0896,10.2\n`, 'a.csv'), head).toBe('');
   });
   it('names that no word list has, "Exp." for the expected one, and a mass without the electron', async () => {
-    for (const [a, b] of [['Exp. m/z', 'Act. m/z'], ['Exp. m/z', 'm/z']]) for (const [text, name] of layouts([a, b, 'Abund'], [c, f, '900'])) expect(await filled(text, name), JSON.stringify(text)).toBe(f);
+    for (const [a, b, want] of [['Exp. m/z', 'Act. m/z', f], ['Exp. m/z', 'm/z', '']]) for (const [text, name] of layouts([a, b, 'Abund'], [c, f, '900'])) expect(await filled(text, name), JSON.stringify(text)).toBe(want);
     expect(await filled(`Exp. m/z: ${c}\nObs. m/z: ${f}\n`)).toBe(f);
     expect(await filled(`Exp. m/z: ${f}\n`)).toBe(f);
     for (const head of ['Monoisotopic m/z', 'Formula m/z', 'Library m/z', 'Exact m/z']) for (const v of [c, '166.0868']) for (const [text, name] of layouts([head, 'Abund'], [v, '900'])) expect(await filled(text, name), JSON.stringify(text)).toBe('');
