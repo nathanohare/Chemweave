@@ -353,7 +353,8 @@ export function shapePorts(s: Shape): Vec[] | null {
 export function gluePoint(s: Shape, port: number): Vec {
   const p = shapePorts(s);
   if (!p) return { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
-  return p[Math.max(0, Math.min(p.length - 1, port))];
+  // (a damaged file's port may be no whole number)
+  return p[Math.max(0, Math.min(p.length - 1, Math.floor(port) || 0))];
 }
 
 /** The connection point nearest `p` within `tol`, on any shape that has them (the top one first). */

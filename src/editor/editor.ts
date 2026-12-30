@@ -120,7 +120,7 @@ import { groupStereoLoss, selectedGroup } from '../chem/group-smiles';
 import { addInk, restack as restackObjects, stackItems, usesStacking, type StackMove } from './stacking';
 import { groupHandles, groupPull, groupSizing, placeGroupText, stretchGroup, type GroupSizing, type GroupText } from './group-scale';
 import { bracketPartner, groupMembers, groupSelection, keepGroupsWhole, newBracketPair, selectedGroups, ungroupSelection, withBracketPartners, withGroups } from './groups';
-import { aromaticBondInRing, circleRing, circleRings, kekulize } from '../chem/aromatic';
+import { aromaticBondInRing, circleIn, circleRing, circleRings, ellipseAxes, kekulize } from '../chem/aromatic';
 import { bondLayer, crossingBonds, layerByDepth } from '../chem/crossing';
 import { hydrogensHeldBy } from '../chem/held-ligand';
 import { RING_VIEW_NAMES, depthCentres, depthShowsStereo, hydrogensReadBy, looseH, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
@@ -156,7 +156,7 @@ import { groupsAmong, heldGroups, hydrogensOfHeld, repeatBracketsOf, structureRe
 import { refitHybridBrackets } from './hybrid-brackets';
 import { keptRepeatGroups, repeatLoss } from '../chem/polymer';
 import { BRACKETS_UNSETTLED, bracketedCopy, bracketsUnsettled, heldWith, keepRepeats, othersBrackets, readRepeats, relaidWithBrackets, repeatReadings, sameRepeats, type Relaid } from '../chem/bracket-refit';
-import { copiedIds, ligandBrackets, withFrameMembers } from '../io/extract-drawing';
+import { copiedIds, hydrogensOfLigand, ligandBrackets, withFrameMembers } from '../io/extract-drawing';
 export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, joinTied, focusOf as focusOfUnit, type Room, clearOffset, roomBox, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, clearOfCopies, rotation, mirrorX, mirrorY, carriesContents } from './arrange';
 import { FIXED_CATIONS } from '../chem/metal-charges';
@@ -747,6 +747,11 @@ export function setMarkTint(hex: string | null): void {
 
 /** A highlight setting the Chemistry menu and Highlight toolbox turn on and off. */
 export type HighlightToggle = 'smooth' | 'centre' | 'soft' | 'shadow' | 'glow' | 'outline';
+
+/** The figures drawn from data that a frame holds together, by what their frame has. */
+type FigureSort = 'smart' | 'energy' | 'plate' | 'newman' | 'torsion' | 'diagram';
+/** Each thing in a figure of one sort, to the figure's frame. */
+type FigureOwners = Record<'caption' | 'arrow' | 'shape' | 'atom', Map<number, number>>;
 
 export class Editor {
   tool: Tool = TOOLS['bond-single'];
@@ -5555,19 +5560,13 @@ export class Editor {
   /** The energy diagram the selection is in (its frame), if any. */
   selectedEnergy(): number | null {
     for (const id of this.sel.shapes) if (this.doc.shapes.get(id)?.energy) return id;
-    for (const [k, set] of [['caption', this.sel.captions], ['arrow', this.sel.arrows], ['shape', this.sel.shapes], ['atom', this.sel.atoms]] as const) {
-      for (const id of set) { const g = energyFrameOf(this.doc, k, id); if (g !== null) return g; }
-    }
-    return null;
+    return this.ownerPicked('energy', ['caption', 'arrow', 'shape', 'atom']);
   }
 
   /** The Newman projection the selection is in (its frame), if any. */
   selectedNewman(): number | null {
     for (const id of this.sel.shapes) if (this.doc.shapes.get(id)?.newman) return id;
-    for (const [k, set] of [['caption', this.sel.captions], ['arrow', this.sel.arrows], ['shape', this.sel.shapes]] as const) {
-      for (const id of set) { const g = newmanFrameOf(this.doc, k, id); if (g !== null) return g; }
-    }
-    return null;
+    return this.ownerPicked('newman', ['caption', 'arrow', 'shape']);
   }
 
   /** A Newman projection drawn on a page of its own, in this drawing's style (the Newman window's preview). */
@@ -5645,10 +5644,7 @@ export class Editor {
   /** The torsional energy chart the selection is in (its frame), if any. */
   selectedTorsion(): number | null {
     for (const id of this.sel.shapes) if (this.doc.shapes.get(id)?.torsion) return id;
-    for (const [k, set] of [['caption', this.sel.captions], ['arrow', this.sel.arrows], ['shape', this.sel.shapes]] as const) {
-      for (const id of set) { const g = torsionFrameOf(this.doc, k, id); if (g !== null) return g; }
-    }
-    return null;
+    return this.ownerPicked('torsion', ['caption', 'arrow', 'shape']);
   }
 
   /** A torsional energy chart drawn on a page of its own, in this drawing's style (the Energy Chart tab's preview). */
@@ -5732,23 +5728,29 @@ export class Editor {
     for (const id of this.sel.shapes) if (this.doc.shapes.get(id)?.smart) return id;
     // which Smart Scheme each thing is in, worked out once per change of the drawing (as
     // smartFrameOf has it: the first scheme that holds it), not by every scheme for every thing picked
-    const own = this.smartOwners();
-    if (!own) return null;
-    for (const [k, set] of [['caption', this.sel.captions], ['arrow', this.sel.arrows], ['shape', this.sel.shapes], ['atom', this.sel.atoms]] as const) {
+    return this.ownerPicked('smart', ['caption', 'arrow', 'shape', 'atom']);
+  }
+
+  /** The first of the figures of one sort (their frames) that a selected thing is in, the selection's `kinds` in turn. */
+  private ownerPicked(sort: FigureSort, kinds: readonly ('caption' | 'arrow' | 'shape' | 'atom')[]): number | null {
+    const own = this.figureOwners(sort);
+    if (own) for (const k of kinds) {
       const m = own[k];
-      for (const id of set) { const g = m.get(id); if (g !== undefined) return g; }
+      for (const id of this.sel[`${k}s`]) { const g = m.get(id); if (g !== undefined) return g; }
     }
     return null;
   }
 
-  private smartOwnersCache: { version: string; doc: Doc; own: Record<'caption' | 'arrow' | 'shape' | 'atom', Map<number, number>> | null } | null = null;
-  private smartOwners(): Record<'caption' | 'arrow' | 'shape' | 'atom', Map<number, number>> | null {
+  private readonly ownersCache = new Map<FigureSort, { version: string; doc: Doc; own: FigureOwners | null }>();
+  /** Which figure of one sort each thing is in (the first that holds it), kept while the drawing is as it is: every repaint of the selection asks. Null for a drawing with none. */
+  private figureOwners(sort: FigureSort): FigureOwners | null {
     const doc = this.doc;
-    if (this.smartOwnersCache?.doc === doc && this.smartOwnersCache.version === doc.stamp) return this.smartOwnersCache.own;
-    let own: Record<'caption' | 'arrow' | 'shape' | 'atom', Map<number, number>> | null = null;
+    const kept = this.ownersCache.get(sort);
+    if (kept?.doc === doc && kept.version === doc.stamp) return kept.own;
+    let own: FigureOwners | null = null;
     const put = (m: Map<number, number>, id: number, frame: number) => { if (!m.has(id)) m.set(id, frame); };
     for (const s of doc.shapes.values()) {
-      if (!s.smart) continue;
+      if (!s[sort]) continue;
       own ??= { caption: new Map(), arrow: new Map(), shape: new Map(), atom: new Map() };
       own.shape.set(s.id, s.id);
       const f = s.frame;
@@ -5757,11 +5759,13 @@ export class Editor {
       for (const id of f.arrows) put(own.arrow, id, s.id);
       for (const id of f.shapes) put(own.shape, id, s.id);
       for (const a of f.atoms) {
+        // (its structure is in one already, with it)
+        if (own.atom.has(a)) continue;
         put(own.atom, a, s.id);
         if (doc.atoms.has(a)) for (const x of doc.fragmentOf(a)) put(own.atom, x, s.id);
       }
     }
-    this.smartOwnersCache = { version: doc.stamp, doc, own };
+    this.ownersCache.set(sort, { version: doc.stamp, doc, own });
     return own;
   }
 
@@ -6232,10 +6236,7 @@ export class Editor {
   /** The TLC plate or gel the selection is in (its frame), if any. */
   selectedPlate(): number | null {
     for (const id of this.sel.shapes) if (this.doc.shapes.get(id)?.plate) return id;
-    for (const [k, set] of [['caption', this.sel.captions], ['arrow', this.sel.arrows], ['shape', this.sel.shapes], ['atom', this.sel.atoms]] as const) {
-      for (const id of set) { const g = plateFrameOf(this.doc, k, id); if (g !== null) return g; }
-    }
-    return null;
+    return this.ownerPicked('plate', ['caption', 'arrow', 'shape', 'atom']);
   }
 
   /** A TLC plate or gel drawn on a page of its own, in this drawing's style (the window's preview). */
@@ -6616,9 +6617,7 @@ export class Editor {
 
   /** The SmartArt-style diagram the selection is in (its frame), if any. */
   selectedDiagram(): number | null {
-    for (const id of this.sel.shapes) { const g = diagramFrameOf(this.doc, 'shape', id); if (g !== null) return g; }
-    for (const id of this.sel.arrows) { const g = diagramFrameOf(this.doc, 'arrow', id); if (g !== null) return g; }
-    return null;
+    return this.ownerPicked('diagram', ['shape', 'arrow']);
   }
 
   /** Insert ▸ Diagram: draw one with its middle at `at` (or draw diagram `id` again with new text or look), and select it. `onto`: see editOnto. */
@@ -7799,7 +7798,7 @@ export class Editor {
     // (one that is also on an atom that stays, a hydride between two metals, is copied but stays on that one)
     // (a hydrogen bond holds it to nothing)
     const holding = (h: number) => (doc.adj.get(h) ?? []).map((b) => doc.bonds.get(b)!).filter((b) => b.display !== 'hydrogen').map((b) => (b.a1 === h ? b.a2 : b.a1));
-    const hs = [...read, ...hydrogensOfHeld(doc, new Set([...all.atoms, ...read]))].filter((h) => { const on = holding(h); return on.length > 0 && on.every((n) => all.atoms.has(n) && !kept.has(n)); });
+    const going = new Set([...all.atoms, ...read]), hs = [...new Set([...read, ...hydrogensOfHeld(doc, going), ...hydrogensOfLigand(doc, going)])].filter((h) => { const on = holding(h); return on.length > 0 && on.every((n) => all.atoms.has(n) && !kept.has(n)); });
     // (that hydrogen goes with the structure, so what is tied to all of it does too)
     const stays = new Set([...kept].filter((id) => !hs.includes(id)));
     const took = withTiedText(doc, hs.length ? { ...all, atoms: new Set([...all.atoms, ...hs]) } : all, stays);
@@ -12646,10 +12645,13 @@ export class Editor {
       ctx.save();
       ctx.setLineDash([2 * px, 2 * px]);
       ctx.beginPath();
+      const ofArrow = new Map<Arrow, Vec[] | null>();
       for (const hd of handles) {
         if (hd.kind !== 'arrow' || hd.which[0] !== 'b') continue;
         const r = doc.arrows.get(hd.id);
-        const pts = r && bezPoints(r);
+        // (its points worked out once, not for each of them: an arrow read from a file can have thousands)
+        const pts = r && (ofArrow.has(r) ? ofArrow.get(r)! : bezPoints(r));
+        if (r) ofArrow.set(r, pts ?? null);
         if (!pts) continue;
         const k = Number(hd.which.slice(1)) + 1;
         // a control point hangs off the point next to it (a join has none of its own)
@@ -13113,7 +13115,9 @@ export class Editor {
         const how = { existing: place.existing, bondFrom: place.bondFrom, noMerge: place.noMerge, ok: this.pickableAtom };
         const out = templateBondEndsLeftOut(doc, tp, place.pl, how), { orders, drawn } = templateOrders(doc, tp, place.pl, how);
         // (one line on a bond that is drawn already with the order it will have: its own second line shows under the preview)
-        const shown = tp.bonds.flatMap(([a, b, , display], k): [number, number, number, typeof display][] => (out.has(a) || out.has(b) ? [] : [[a, b, drawn[k] === orders[k] ? 1 : orders[k], display]]));
+        // (nor on the bonds of a ring drawn with a circle, which has none)
+        const sideKey = (a: number, b: number) => (a < b ? `${a} ${b}` : `${b} ${a}`), circled = new Set((tp.circle ?? []).flatMap((ring) => ring.map((a, i) => sideKey(a, ring[(i + 1) % ring.length]))));
+        const shown = tp.bonds.flatMap(([a, b, , display], k): [number, number, number, typeof display][] => (out.has(a) || out.has(b) ? [] : [[a, b, drawn[k] === orders[k] || circled.has(sideKey(a, b)) ? 1 : orders[k], display]]));
         ctx.beginPath();
         // (its double and triple bonds too, each second line on the side of the bond's neighbors)
         const nbrs = (i: number, skip: number) => shown.flatMap(([p, q]) => (p === i && q !== skip ? [pts[q]] : q === i && p !== skip ? [pts[p]] : []));
@@ -13123,6 +13127,13 @@ export class Editor {
           return { a: pts[a], b: pts[b], order: !display || display === 'solid' || display === 'bold' ? order : 1, side };
         }));
         ctx.beginPath();
+        for (const ring of tp.circle ?? []) {
+          // the circle, or the ellipse of a ring seen at an angle, as it will be drawn
+          const c = circleIn(ring.map((i) => pts[i])), ax = c.ellipse && ellipseAxes(c.ellipse);
+          const rx = ax ? Math.hypot(ax.major.x, ax.major.y) : c.radius, ry = ax ? Math.hypot(ax.minor.x, ax.minor.y) : c.radius, turn = ax ? Math.atan2(ax.major.y, ax.major.x) : 0;
+          ctx.moveTo(c.center.x + rx * Math.cos(turn), c.center.y + rx * Math.sin(turn));
+          ctx.ellipse(c.center.x, c.center.y, rx, ry, turn, 0, Math.PI * 2);
+        }
         if (place.bondFrom !== undefined) { const f = doc.atoms.get(place.bondFrom)!; ctx.moveTo(f.x, f.y); ctx.lineTo(pts[tp.attach].x, pts[tp.attach].y); }
         for (const [kind, x1, y1, x2, y2] of tp.shapes ?? []) {
           const a = placePoint(place.pl, x1, y1), b = placePoint(place.pl, x2, y2);

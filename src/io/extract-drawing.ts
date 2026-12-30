@@ -3,7 +3,7 @@
 
 import { acceptorsOf, hydrogensHeldBy, turnedAsDrawn, withoutAcceptors, type Held } from '../chem/held-ligand';
 import { sigmaBonds } from '../chem/orbital-follow';
-import { Doc, applyBase, carryStereo, isMetalAtom, isWedge, type Shape } from '../model';
+import { Doc, applyBase, carryStereo, isMetalAtom, usedStereoGroups, type Shape } from '../model';
 import type { Selection } from '../editor/editor';
 import { turnMorphFor } from '../morph/turn-pairing';
 import { atomDrawn, figureHeld, frameMembers } from '../editor/frames';
@@ -14,17 +14,36 @@ import { fragmentKey, isHeldKey } from '../design/newman';
 import { orbitalIdSource, orbitalPartsOf } from '../chem/orbitals';
 import { hybridPartsOf, showLostCharges } from '../editor/hybrid-brackets';
 import { fragSpans, fragAtomsIn } from './kept-refs';
-import { minOf, pushAll } from './min-max';
+import { maxOf, minOf, pushAll } from './min-max';
 import { signsOf } from '../chem/pins';
 import { keptRepeatGroups, visibleRepeatGroups, type RepeatGroup } from '../chem/polymer';
 import { flagEachPart, flagOwners } from '../chem/chiral-flag';
 import { hydrogensOfHeld, repeatBracketsOf } from '../chem/move-structure';
 import { hydrogensReadBy } from '../chem/ring-views';
+import { configurationShown } from '../chem/shown-configuration';
+
+/**
+ * flagEachPart, and where two or more parts of a Racemic or Relative structure show a configuration (two ligands taken without their metal), their
+ * stereocenters in one AND or OR group: with a flag each they would be two mixtures, the meso form among them.
+ */
+function flagParts(doc: Doc, out: Doc): void {
+  const cut = flagEachPart(doc, out).filter(({ flag }) => flag.symbol === 'Racemic' || flag.symbol === 'Relative');
+  if (!cut.length) return;
+  const shown = configurationShown(out, cut.flatMap(({ parts }) => parts.flatMap((part) => [...part]))), used = usedStereoGroups(doc);
+  for (const { flag, parts } of cut) {
+    const type = flag.symbol === 'Racemic' ? 'and' as const : 'or' as const;
+    const marked = parts.map((part) => [...part].filter((id) => shown.has(id) && !out.atoms.get(id)!.enhStereo)).filter((ids) => ids.length);
+    if (marked.length < 2) continue;
+    const group = maxOf([0, ...used[type]]) + 1;
+    used[type].add(group);
+    for (const ids of marked) for (const id of ids) out.updateAtom(id, { enhStereo: { type, group } });
+  }
+}
 
 /** The same for a copy to be put somewhere else: a resonance hybrid's charge is on its atoms where its brackets, beside which it is written, aren't copied too (only some of its atoms were). */
 export function copiedDrawing(doc: Doc, sel: Selection | null, without?: Pick<Selection, 'captions' | 'arrows' | 'shapes'>): Doc {
   const out = extractDrawing(doc, sel, without);
-  if (sel) out.bulk(() => { showLostCharges(out, [...out.atoms.keys()]); flagEachPart(doc, out); });
+  if (sel) out.bulk(() => { showLostCharges(out, [...out.atoms.keys()]); flagParts(doc, out); });
   return out;
 }
 
@@ -71,7 +90,7 @@ export function withoutLeftOut(doc: Doc, sel: Selection): Doc {
   const leftOut = new Set([...(ids?.leftOut ?? [])].filter((id) => { const b = doc.bonds.get(id); return !!b && (ids!.atoms.has(b.a1) || ids!.atoms.has(b.a2)); }));
   if (!leftOut.size) return doc;
   const out = extractDrawing(doc, { atoms: new Set(doc.atoms.keys()), bonds: new Set(), captions: new Set(doc.captions.keys()), arrows: new Set(doc.arrows.keys()), shapes: new Set(doc.shapes.keys()), leftOut });
-  out.bulk(() => flagEachPart(doc, out));
+  out.bulk(() => flagParts(doc, out));
   taken.set(out, ids!.atoms);
   return out;
 }
@@ -263,33 +282,40 @@ export function holdsRef(d: Doc, ref: string): boolean {
 
 /**
  * The repeat brackets of a ligand taken (copied, cut) without its metal, those it would have alone: the metal was one of the group's atoms, or inside them.
- * Not those round all of it, where only the bond to the metal crossed them, nor those of a chain that ends at the metal (one bond across them is then left, as a branch has).
+ * Not those round the whole complex (its charge, its count), nor those round all of the ligand, where only the bond to the metal crossed them, nor those of a chain that ends at the metal (one bond across them is then left, as a branch has).
  */
 export function ligandBrackets(doc: Doc, atoms: ReadonlySet<number>): number[] {
   if (!keptRepeatGroups(doc).length) return [];
   const alone = withoutAcceptors(doc, atoms)?.doc;
   if (!alone) return [];
   const across = new Map(keptRepeatGroups(doc).map((g) => [g.label.id, g.crossing.length]));
-  const chain = new Set(keptRepeatGroups(alone).filter((g) => g.crossing.length > 1 || g.crossing.length === across.get(g.label.id)).flatMap((g) => [g.label.id, g.other.id]));
+  const chain = new Set(keptRepeatGroups(alone).filter((g) => g.crossing.length > 1 || (g.crossing.length > 0 && g.crossing.length === across.get(g.label.id))).flatMap((g) => [g.label.id, g.other.id]));
   return chain.size ? repeatBracketsOf(alone)(atoms).filter((id) => chain.has(id)) : [];
 }
 
-/** The chiral flags of ligands taken whole without their metal: what the flag says of the complex it says of each ligand with a wedge, which would read as one enantiomer without it. */
-function ligandFlags(doc: Doc, atoms: ReadonlySet<number>): number[] {
+/** hydrogensOfHeld for the brackets of a ligand taken without its metal (ligandBrackets). */
+export function hydrogensOfLigand(doc: Doc, atoms: ReadonlySet<number>): number[] {
+  if (!keptRepeatGroups(doc).length) return [];
+  const alone = withoutAcceptors(doc, atoms)?.doc;
+  return alone ? hydrogensOfHeld(alone, atoms) : [];
+}
+
+/** The chiral flags of ligands taken whole without their metal: what the flag says of the complex it says of each ligand that shows a configuration, which would read as one enantiomer without it. `leftOut`: bonds that count as not there. */
+function ligandFlags(doc: Doc, atoms: ReadonlySet<number>, leftOut?: ReadonlySet<number>): number[] {
   const out: number[] = [];
+  let shown: Set<number> | undefined;
   for (const [first, flag] of flagOwners(doc)) {
     const frag = doc.fragmentOf(first), seen = new Set<number>();
     for (const at of frag) {
       if (seen.has(at) || !atoms.has(at)) continue;
       // (the part of the structure round this atom that is taken, and whether only bonds to metals leave it)
-      let whole = true, marked = false;
+      let whole = true, marked = (shown ??= configurationShown(doc, atoms)).has(at);
       seen.add(at);
       const next = [at];
       for (let id = next.pop(); id !== undefined; id = next.pop()) for (const bid of doc.adj.get(id) ?? []) {
         const b = doc.bonds.get(bid)!, far = b.a1 === id ? b.a2 : b.a1;
-        marked ||= isWedge(b.display) && atoms.has(far);
-        if (!atoms.has(far)) whole &&= isMetalAtom(doc.atoms.get(far));
-        else if (!seen.has(far)) { seen.add(far); next.push(far); }
+        if (!atoms.has(far) || leftOut?.has(bid)) whole &&= isMetalAtom(doc.atoms.get(far));
+        else if (!seen.has(far)) { seen.add(far); marked ||= shown.has(far); next.push(far); }
       }
       if (whole && marked) { out.push(flag.id); break; }
     }
@@ -325,7 +351,7 @@ export function copiedIds(doc: Doc, sel: Selection | null): Selection {
   if (sel) {
     const hs = [...new Set([...hydrogensReadBy(doc, atoms, leftOut), ...hydrogensHeldBy(doc, atoms, leftOut)])];
     for (const h of hs) atoms.add(h);
-    for (const h of hydrogensOfHeld(doc, atoms)) { atoms.add(h); hs.push(h); }
+    for (const h of [...hydrogensOfHeld(doc, atoms), ...hydrogensOfLigand(doc, atoms)]) { atoms.add(h); hs.push(h); }
     if (hs.length && leftOut?.size) leftOut = new Set([...leftOut].filter((id) => { const b = doc.bonds.get(id); return !b || !hs.includes(b.a1) && !hs.includes(b.a2); }));
   }
   // a ring's middle comes with its atoms; and with the ring and the metal bonded to it, it comes too
@@ -342,7 +368,7 @@ export function copiedIds(doc: Doc, sel: Selection | null): Selection {
   // compound (CH3-[CH2]4-CH3 would be propane)
   if (sel) for (const id of repeatBracketsOf(doc)(atoms)) shapes.add(id);
   if (sel) for (const id of ligandBrackets(doc, atoms)) shapes.add(id);
-  if (sel && !leftOut?.size) for (const id of ligandFlags(doc, atoms)) shapes.add(id);
+  if (sel) for (const id of ligandFlags(doc, atoms, leftOut)) shapes.add(id);
   // and the signs that show its atoms' charges, however far from them they were moved: an atom whose charge is
   // hidden would be a cation with nothing to say so
   if (sel) for (const id of signsOf(doc, atoms)) shapes.add(id);
