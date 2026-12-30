@@ -82,6 +82,8 @@ export function readInBackground(bytes: Uint8Array, name: string): Promise<Repor
 const MOST_AT_ONCE = 64 * 1024 * 1024;
 /** What a file whose size isn't known counts as. */
 const UNKNOWN_SIZE = 16 * 1024 * 1024;
+/** How long a file keeps others waiting, in ms: one on a drive that stopped answering doesn't hold up the rest for good. */
+const MOST_WAIT = 20_000;
 let taken = 0;
 const inLine: { size: number; go: () => void }[] = [];
 
@@ -95,8 +97,12 @@ function letIn(): void {
 
 /** Does `f` once there is room for a file of `size` bytes, in the order asked. */
 async function withRoom<T>(size: number, f: () => Promise<T>): Promise<T> {
+  if (!(size >= 0 && size < Infinity)) size = UNKNOWN_SIZE;
   await new Promise<void>((go) => { inLine.push({ size, go }); letIn(); });
-  try { return await f(); } finally { taken -= size; letIn(); }
+  let held = true;
+  const free = (): void => { if (held) { held = false; taken -= size; letIn(); } };
+  const timer = setTimeout(free, MOST_WAIT);
+  try { return await f(); } finally { clearTimeout(timer); free(); }
 }
 
 // ---------------------------------------------------------------- remembered

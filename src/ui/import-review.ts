@@ -135,7 +135,8 @@ export function openReview(o: ReviewOptions): void {
     return el('img', { alt: '', draggable: false, loading: 'lazy', src: url });
   };
   let closed = false;
-  const close = () => { closed = true; if (d.open) d.close(); d.remove(); };
+  const over = () => { closed = true; d.remove(); for (const u of urls.splice(0)) URL.revokeObjectURL(u); };
+  const close = () => { if (d.open) d.close(); over(); };
   const rows: Row[] = o.found.map((found) => {
     const img = shownPicture(found.pixels);
     img.className = 'import-picture';
@@ -376,7 +377,7 @@ export function openReview(o: ReviewOptions): void {
     if (chosen.length) o.place(chosen);
   });
   cancel.addEventListener('click', close);
-  d.addEventListener('close', () => { closed = true; d.remove(); for (const u of urls.splice(0)) URL.revokeObjectURL(u); });
+  d.addEventListener('close', over);
   all.addEventListener('click', () => { for (const r of rows) { r.held = false; if (!r.tick.disabled && !r.el.hidden) r.tick.checked = true; } count(); });
   none.addEventListener('click', () => { for (const r of rows) { r.held = true; r.tick.checked = false; } count(); });
   aiAll?.addEventListener('click', async () => {

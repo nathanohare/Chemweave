@@ -9,6 +9,7 @@ import type { Pixels } from '../src/recognise/picture';
 import { svgSize } from '../src/render/images';
 import type { SiFolder } from '../src/si/folder';
 import { forgetReports, readReportFile } from '../src/si/report-files';
+import { editSvg, NO_CROP, svgSize as sizeInSi } from '../src/si/picture-edit';
 import { ACS_1996 } from '../src/style';
 import type { FoundPicture } from '../src/ui/import-review';
 import { importPictureFiles, type ImportHost } from '../src/ui/import-structures';
@@ -19,6 +20,15 @@ describe('the size of an SVG picture', () => {
   it('of a damaged file with a long run of spaces is read at once', () => {
     const gap = ' '.repeat(80_000);
     for (const at of [`width="10${gap}!"`, `width="${gap}"`, `a${gap}`, `viewBox="0 0 10${gap}!"`]) expect(took(() => svgSize(`<svg ${at} viewBox="0 0 30 20">`)), at.slice(0, 20)).toBeLessThan(700);
+  });
+  it('is read at once in an SI project too, and turning it', () => {
+    const gap = ' '.repeat(80_000), edit = { rotate: 1, flip: false, crop: NO_CROP } as unknown as Parameters<typeof editSvg>[1];
+    for (const at of [`width="10${gap}!" height="5"`, `width="10" height="5"${gap}id="a"`]) {
+      const svg = `<svg ${at} viewBox="0 0 30 20"></svg>`;
+      expect(took(() => { sizeInSi(svg); editSvg(svg, edit); }), at.slice(0, 20)).toBeLessThan(700);
+    }
+    expect(sizeInSi('<svg width=" 1 in " height="48"/><svg></svg>')).toBeNull();
+    expect(sizeInSi('<svg width=" 1 in " height="48"></svg>')).toEqual({ w: 96, h: 48 });
   });
   it('is read as before', () => {
     expect(svgSize('<svg width="10" height=\' 20 px \'>')).toEqual({ w: 10, h: 20 });
@@ -44,6 +54,13 @@ describe('what was read in a picture, in a damaged file', () => {
       expect(made!.problems).toEqual(['A structure was read at the wrong size and is kept as a picture.']);
       expect(made!.rest).not.toBeNull();
     }
+  });
+  it('is kept as a picture where it has thousands of atoms', () => {
+    const n = 5000, part = read([]);
+    if ('graph' in part) part.graph = { ...part.graph, symbols: Array.from({ length: n }, () => 'C'), coords: Array.from({ length: n }, (_, i) => [i / n, 0.5] as [number, number]), edges: [] };
+    let made: ReturnType<typeof make> | undefined;
+    expect(took(() => { made = make(part); })).toBeLessThan(250);
+    expect(made!.contents.atoms).toEqual([]);
   });
   it('is still made where it fits', () => {
     expect(make(read([[0.25, 0.5], [0.75, 0.5]])).contents.atoms).toHaveLength(2);
@@ -91,5 +108,23 @@ describe('the report files of one compound', () => {
     // (one of 100 MB by itself; then 40 and 20 together; then 20, 40 and 1)
     expect(seen).toEqual([1, 3, 5, 5, 5]);
     expect((await all).map((d) => d.readable)).toEqual([true, true, true, true, true]);
+  });
+  it('go on past one that is never read, and whatever sizes the folder gives', async () => {
+    forgetReports();
+    vi.useFakeTimers();
+    try {
+      const { f, started, go } = folder([100, NaN, -5, 40, 40]), all = [0, 1, 2, 3, 4].map((i) => readReportFile(f, 'hrms', `r${i}.csv`));
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(started).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(started).toHaveLength(3);
+      go.slice(1).forEach((g) => g());
+      await vi.advanceTimersByTimeAsync(100);
+      expect(started).toHaveLength(4);
+      go[3]();
+      await vi.advanceTimersByTimeAsync(100);
+      go[4]();
+      expect((await Promise.all(all.slice(1))).map((d) => d.readable)).toEqual([true, true, true, true]);
+    } finally { vi.useRealTimers(); }
   });
 });

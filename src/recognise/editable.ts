@@ -173,6 +173,8 @@ export function editableFromMolfile(molblock: string, p: Pixels, ptPerPx: number
  */
 export type PartRead = { box?: ReadFrame } & ({ graph: ReadGraph; frame: ReadFrame } | { molblock: string });
 
+/** Said of a part past MAX_STEPS. */
+const TOO_MUCH = 'A structure has too much in it to measure and is kept as a picture.';
 const MISFIT = 'A structure was read at the wrong size and is kept as a picture.';
 
 export interface EditableParts extends Editable {
@@ -204,23 +206,24 @@ function touchesLines(c: FoundText, marks: Mark[]): boolean {
     && m.x1 <= x2 + pad && m.x2 >= x1 - pad && m.y1 <= y2 + pad && m.y2 >= y1 - pad);
 }
 
-/** The steps measuring a reading may take: a page-wide scheme of hundreds of atoms takes a small part of it. */
-const MAX_STEPS = 1e9;
+/** The steps measuring what was read in one picture may take, some seconds at most: a page-wide scheme of 800 atoms takes about 3e8. */
+const MAX_STEPS = 4e8;
+/** The most atoms one structure read can have: far more than a picture shows. */
+const MAX_READ = 2000;
 /** About how many times measuring a reading looks at the picture (refineAtoms, glyphAt); Infinity for one that isn't of a picture `w` × `h`. */
 export function measureSteps(g: ReadGraph, frame: ReadFrame, w: number, h: number): number {
-  const far = (v: number, most: number): boolean => !(v >= -most && v <= 2 * most);
-  if (!isBoxIn(frame, w, h) || g.symbols.length !== g.coords.length) return Infinity;
+  const far = (v: number, size: number): boolean => !(v >= -size && v <= 2 * size), n = g.symbols.length;
+  if (!isBoxIn(frame, w, h) || n !== g.coords.length || n > MAX_READ) return Infinity;
   const pts = g.coords.map(([x, y]) => [frame.x + x * frame.w, frame.y + y * frame.h] as [number, number]);
   if (pts.some(([x, y]) => far(x, w + 50) || far(y, h + 50))) return Infinity;
+  const lengths = readBonds(g).map(({ a, b }) => Math.hypot(pts[a][0] - pts[b][0], pts[a][1] - pts[b][1]));
+  // (each end tried in 17 × 17 places in three rounds, along the whole bond, on its two sides)
   let steps = 0;
-  const lengths: number[] = [];
-  const type = (a: number, b: number): number => g.edges[a]?.[b] || g.edges[b]?.[a] || 0;
-  for (let a = 0; a < pts.length; a++) for (let b = a + 1; b < pts.length; b++) if (type(a, b)) lengths.push(Math.hypot(pts[a][0] - pts[b][0], pts[a][1] - pts[b][1]));
-  // (each end tried in 17 × 17 places in three rounds, along the whole bond)
-  for (const l of lengths) steps += 2 * 3 * 17 * 17 * 2 * Math.max(4, l / 1.5);
-  // (a letter is looked for round each atom, as far as a share of the bond length)
+  for (const l of lengths) steps += 2 * 3 * 17 * 17 * 4 * Math.max(4, l / 1.5);
+  // (round each letter, four times: the nearest ink as far as a share of the bond length, and all that joins it up to a bond's length)
   const bond = lengths.sort((a, b) => a - b)[lengths.length >> 1] ?? Math.max(frame.w, frame.h) / 6;
-  return steps + 5 * pts.length * Math.min(w * h, (0.7 * bond + Math.max(frame.w, frame.h) / 20) ** 2);
+  const letters = g.symbols.filter((s) => s !== 'C').length;
+  return steps + letters * 4 * (Math.min(w * h, (0.7 * bond + Math.max(frame.w, frame.h) / 20) ** 2) + 12 * Math.min(w * h, bond * bond));
 }
 /** Whether a box can be a part of a picture `w` × `h`, with a margin round it. */
 const isBoxIn = (b: ReadFrame, w: number, h: number): boolean => b.w > 0 && b.h > 0 && b.w <= w + 100 && b.h <= h + 100 && b.x >= -100 && b.y >= -100 && b.x <= w && b.y <= h;
@@ -235,7 +238,7 @@ export function editableFromParts(parts: PartRead[], picture: Pixels, ptPerPx: n
   const pieces = parts.flatMap((part): Piece[] => {
     const box = part.box ?? { x: 0, y: 0, w: p.width, h: p.height };
     const takes = isBoxIn(box, p.width, p.height) ? 'graph' in part ? measureSteps(part.graph, part.frame, box.w, box.h) : 0 : Infinity;
-    if (takes > steps || box.w * box.h > room) { if (!problems.length) problems.push(MISFIT); return []; }
+    if (takes > steps || box.w * box.h > room) { const why = takes === Infinity ? MISFIT : TOO_MUCH; if (!problems.includes(why)) problems.push(why); return []; }
     steps -= takes;
     room -= box.w * box.h;
     const sub = part.box ? partPixels(p, part.box) : p;
