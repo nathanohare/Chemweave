@@ -9,6 +9,7 @@ import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { countElectrons, countSummary } from '../src/chem/electrons';
 import { smilesMolfile } from '../src/chem/molfile';
+import { labelAtomAt, labelGraph } from '../src/chem/labels';
 import { Doc } from '../src/model';
 
 type RDKitMol = { get_smiles(): string; delete(): void };
@@ -68,6 +69,17 @@ describe('a ligand with no brackets last in a complex’s label', () => {
   });
 });
 
+describe('a bond drawn from a letter of a complex’s label', () => {
+  it('is that letter’s atom’s where the label is read with brackets put in', () => {
+    for (const [label, letter, z, bracketed] of [['Fe(CO)4CN', 'N', 7, 'Fe(CO)4(CN)'], ['PdCl(PPh3)NMe2', 'N', 7, 'PdCl(PPh3)(NMe2)'], ['PdClPPh3SMe', 'S', 16, 'PdCl(PPh3)(SMe)']] as const) {
+      const k = labelAtomAt(label, 0, label.lastIndexOf(letter), 0, true);
+      expect(k, label).not.toBeNull();
+      expect(labelGraph(label, 0)!.atoms[k!].z, label).toBe(z);
+      expect(k, label).toBe(labelAtomAt(bracketed, 0, bracketed.lastIndexOf(letter), 0, true));
+    }
+  });
+});
+
 describe('an alkyl chain in a complex’s label', () => {
   it('leaves the charge typed at the label’s end to the metal', () => {
     // no source needed: the alkyl each label spells, on the metal with its chlorides
@@ -87,7 +99,8 @@ describe('an alkyl chain in a complex’s label', () => {
     expect(of('PtCl3CHPh-').smiles).toBe(read('[Cl][Pt]([Cl])([Cl])[CH-]c1ccccc1'));
     expect(of('PtCl3CMe2-').smiles).toBe(read('C[C-](C)[Pt]([Cl])([Cl])[Cl]'));
     expect(of('PtCl(CH2)4-').smiles).toBe(read('[CH2-]CCC[Pt][Cl]'));
-    expect(of('CpFe(CO)2CHPh+').smiles).toContain('[Fe][CH+]c2ccccc2');
+    expect(of('PtCl2(CH2)2CMe2+').smiles).toBe(read('C[C+](C)CC[Pt]([Cl])[Cl]'));
+    same('CpFe(CO)2CHPh+', 'CpFe(CO)2(CHPh)+');
   });
   it('ends before a ligand in brackets, which is on the metal', () => {
     same('PtCl(CH2)3Ph(PPh3)', 'PtCl(CH2CH2CH2Ph)(PPh3)'); same('PtClCH3(PPh3)', 'PtCl(CH3)(PPh3)'); same('PtClCH2Ph(PPh3)', 'PtCl(CH2Ph)(PPh3)'); same('PtCl(CH2)3CH3(PPh3)2', 'PtCl(CH2CH2CH2CH3)(PPh3)2'); same('PtCl(CH2)3Ph(CO)', 'PtCl(CH2CH2CH2Ph)(CO)');

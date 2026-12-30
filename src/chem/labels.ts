@@ -8312,7 +8312,15 @@ export function labelAtomAt(label: string, ext: number, at: number, takes = 1, t
   if (!Number.isInteger(at) || at < 0 || at >= label.length || NICKNAMES[label] || isGenericLabel(label)) return null;
   // (a metal complex read in another spelling, Pd[P(Ph)3]2 as Pd(PPh3)2: the characters of the text
   // as written are not those it was read from, so no character tells an atom; the first atom joins)
-  if (metalFormula(label) !== label) return null;
+  // (one read with only brackets put in, Fe(CO)4CN as Fe(CO)4(CN), has every character of its own there, further on)
+  const spelt = metalFormula(label);
+  if (spelt !== label) {
+    let i = 0, to = -1;
+    for (let j = 0; j < spelt.length; j++) { // bounded: once for each character
+      if (spelt[j] === label[i]) { if (i++ === at) to = j; } else if (spelt[j] !== '(' && spelt[j] !== ')') return null;
+    }
+    return i === label.length && to >= 0 && metalFormula(spelt) === spelt ? labelAtomAt(spelt, ext, to, takes, toMetal, others, kept) : null;
+  }
   // (the graph first: it is null for a label too big to read, so the text is never spelled out past it)
   const g = labelGraph(label, ext);
   if (!g || g.atoms.length < 2) return null;
