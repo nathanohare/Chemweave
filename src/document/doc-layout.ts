@@ -1422,7 +1422,7 @@ export class DocLayouter {
           col = 0;
         } else {
           // an Even Page or Odd Page break leaves a blank page when the next would be the wrong one
-          const next = s.restart ?? num + 1 + leftOut;
+          const next = s.restart ?? restartAt ?? num + 1 + leftOut;
           if ((s.kind === 'evenPage' && next % 2 === 1) || (s.kind === 'oddPage' && next % 2 === 0)) newPage();
           newPage(si);
         }

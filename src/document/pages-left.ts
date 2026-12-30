@@ -33,11 +33,15 @@ export function pagesLeft(t: DocText, pages: string[] | undefined, pageCount: nu
   // (`left`: the places with text left, or where a paragraph left empty starts; `own`: the paragraphs whose break stays. Of those joined to one these are
   // the first (`head`, also with all its text gone: paraAfterDeleted) and the one the text left starts in, where that is left from its start)
   const starts = [0], left: number[] = [], own = new Set<number>(), empty = new Set<number>();
-  let at = 0, p = 0, head = 0, open = false, cut = false, whole = true;
+  // (`lead`: the paragraph the text left starts in, whose own break is no longer one)
+  let at = 0, p = 0, head = 0, open = false, cut = false, whole = true, lead = -1;
   const stays = (end = false) => {
     if (!open) {
-      own.add(head);
+      // (of two sections the later one's break counts)
+      const h = t.paras[head];
+      if (!(whole && p > head && t.paras[p]?.section && h?.section && !h.pageBreak && !h.colBreak)) own.add(head);
       if (whole || (!end && breaks(head))) own.add(p);
+      if (lead < 0) lead = own.has(p) ? p : head;
       const place = end && !(whole && breaks(p)) ? starts[head] : at;
       if (end) empty.add(place);
       left.push(place);
@@ -66,7 +70,10 @@ export function pagesLeft(t: DocText, pages: string[] | undefined, pageCount: nu
   const spent = new Set<number>();
   let k = 0, lost = false, held = false, some = false, blank = 0, gone = 0, was = -1;
   // (the page numbers as they will be, as an Even Page or Odd Page break leaves a blank page where the next would be the wrong one: one that did may not, and the other way round)
-  const starting = new Map(sectionsOf(t).map((s) => [s.first, s]));
+  const secs = sectionsOf(t), starting = new Map(secs.map((s) => [s.first, s]));
+  // (sections that begin on a page rather than start one, whose own number the next page has)
+  const within = secs.filter((s, i) => i > 0 && s.restart !== undefined && !sects.has(s.first) && own.has(s.first) && s.first !== lead);
+  let w = 0, again: number | undefined;
   let num = (t.hf?.start ?? 1) - 1, begun: ReturnType<typeof sectionsOf>[number] | undefined;
   for (const page of on) {
     // (a blank page, before an odd one, goes with the page after it)
@@ -85,14 +92,20 @@ export function pagesLeft(t: DocText, pages: string[] | undefined, pageCount: nu
       }
     }
     if (has && !(lost && some)) {
-      const next = begun?.restart ?? num + 1, wrong = (begun?.kind === 'evenPage' && next % 2 === 1) || (begun?.kind === 'oddPage' && next % 2 === 0);
-      if (some && (begun?.kind === 'evenPage' || begun?.kind === 'oddPage')) gone += blank - (wrong ? 1 : 0);
-      num = begun?.restart ?? num + 1 + (wrong ? 1 : 0);
+      if (!some) { gone += blank; num++; } else {
+        const next = begun?.restart ?? again ?? num + 1, wrong = (begun?.kind === 'evenPage' && next % 2 === 1) || (begun?.kind === 'oddPage' && next % 2 === 0);
+        // (without the text on each page, blank ones aren't known)
+        if (text && (begun?.kind === 'evenPage' || begun?.kind === 'oddPage')) gone += blank - (wrong ? 1 : 0);
+        num = begun?.restart ?? (wrong ? (again ?? num + 1) + 1 : next);
+      }
+      again = undefined;
       some = true;
       blank = 0;
       begun = undefined;
     } else { gone++; if (!held) { gone += blank; blank = 0; } }
     if (has) lost = held = false;
+    const end = page[0][1];
+    for (; w < within.length && starts[within[w].first] < end; w++) again = within[w].restart; // bounded: on through the sections
   }
   return Math.max(1, all - gone);
 }

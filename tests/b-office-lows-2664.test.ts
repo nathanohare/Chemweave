@@ -25,10 +25,11 @@ import { Doc, type ParaStyle, type TextRun } from '../src/model';
 import { rgbaToPng } from '../src/render/emf-read';
 import { crc32, pngChunk } from '../src/render/image-header';
 import { shownDpi } from '../src/render/images';
+import { bulletIn } from '../src/text/paragraphs';
 import * as rt from '../src/richtext';
 import type { TableData } from '../src/model';
 import { arialWidth } from '../src/text-metrics';
-import { styleDecl } from '../src/text/html';
+import { dropHidden, styleDecl } from '../src/text/html';
 
 const del = 'del|Researcher|2026-01-01T00:00:00Z';
 const layouter = () => new DocLayouter({ measure: (s, size) => s.length * size * 0.5, drawingSize: () => ({ w: 40, h: 30 }) });
@@ -37,6 +38,7 @@ const rtf = (s: string) => readRtf(Uint8Array.from(s, (c) => c.charCodeAt(0))).d
 describe('a figure list’s field code', () => {
   it('keeps a switch after a word that ends in a quote mark of its own', () => {
     expect(tocIsPart('TOC \\c Figure" \\b Chapter1')).toBe(true);
+    expect(tocIsPart('TOC \\c Figure"" \\b Chapter1')).toBe(true);
     expect(parseToc('TOC \\c Figure" \\h \\z')).toEqual({ kind: 'tof', name: 'Figure' });
     // (letters in a quoted argument are no switch still, right after its switch too)
     expect(tocIsPart('TOC \\t "Style \\b x,1"\\o "1-3"')).toBe(false);
@@ -123,6 +125,26 @@ describe('pages left without the deleted text', () => {
     expect(cut('nextPage', all)).toBe(2);
     expect(cut('evenPage', [all[0], all[1], [], all[2]])).toBe(2);
   });
+  it('are as many as the document has when it is laid out without that text', () => {
+    // (each paragraph: its break, the number its section starts at, and "gone" for one deleted whole, "text" for its text only)
+    type P = [kind: '' | 'pageBreak' | 'nextPage' | 'continuous' | 'evenPage' | 'oddPage', restart?: number, cut?: 'gone' | 'text'];
+    const same = (...ps: P[]) => {
+      const base = newDocument(), nl = (i: number) => (i < ps.length - 1 ? '\n' : '');
+      const t = { ...base, runs: ps.flatMap(([, , how], i): TextRun[] => (how === 'gone' ? [{ text: `x${nl(i)}`, rev: del }] : how ? [{ text: 'x', rev: del }, { text: nl(i) }].filter((r) => r.text) : [{ text: `x${nl(i)}` }])),
+        paras: ps.map(([kind, restart]) => (!kind ? {} : kind === 'pageBreak' ? { pageBreak: true } : { section: { kind, hf: base.hf!, restart } })) as ParaStyle[] } as DocText;
+      const l = layouter().layout(t), lines = l.text.lines, first = l.pages.map((p) => (p.end > p.first ? lines[p.first].start : -1));
+      const text = first.map((at, i) => (at < 0 ? [] : [[at, first.slice(i + 1).find((x) => x >= 0) ?? l.text.length + 1]])) as unknown as PageText;
+      return [pagesLeft(t, undefined, l.pages.length, text), layouter().layout(decide(t, true)).pages.length];
+    };
+    // (numbers started again by a section that begins on the page)
+    expect(same(['', , 'text'], ['continuous', 1], ['pageBreak'], ['oddPage'])).toEqual([4, 4]);
+    expect(same(['', , 'text'], ['continuous', 1], ['pageBreak'], ['evenPage'])).toEqual([3, 3]);
+    // (the first page has the document's own number, whatever break its paragraph had)
+    expect(same(['', , 'gone'], ['oddPage'])).toEqual([1, 1]);
+    expect(same(['', , 'gone'], ['evenPage', 1], ['nextPage', , 'gone'], ['oddPage'])).toEqual([3, 3]);
+    // (of two breaks joined, the later section's counts)
+    expect(same([''], ['nextPage', , 'gone'], ['continuous'])).toEqual([1, 1]);
+  });
 });
 
 // ---------------------------------------------------------------- figures, pictures and layout
@@ -151,6 +173,13 @@ describe('a figure flipped one way', () => {
     const [x, y] = middle(atoms[0].numberLabel!, '1');
     d.edit('Flip', () => transform(d, snapshot(d, all, plainMeasure(d)), (p) => ({ x: p.x, y: -p.y }), true));
     expect(middle(d.atoms.get(atoms[0].id)!.numberLabel!, '1')).toEqual([x, -y]);
+  });
+});
+
+describe('an Even Page break', () => {
+  it('leaves a blank page after a page whose number a section on it set, where the next is odd', () => {
+    const base = newDocument(), t = { ...base, runs: [{ text: 'A\nB\nC' }], paras: [{}, { section: { kind: 'continuous', hf: base.hf!, restart: 5 } }, { section: { kind: 'evenPage', hf: base.hf! } }] as ParaStyle[] };
+    expect(layouter().layout(t).pages.map((p) => p.n)).toEqual([1, 5, 6]);
   });
 });
 
@@ -266,12 +295,14 @@ describe('a Word file', () => {
   it('keeps the text of a field that ends past the rows a table is cut to', async () => {
     const cols = 60, plain = `<w:tr>${`<w:tc><w:p>${run('x')}</w:p></w:tc>`.repeat(cols)}</w:tr>`;
     const last = `<w:tr><w:tc><w:p>${run('42')}</w:p></w:tc></w:tr>`;
-    const { doc } = await word(`<w:p>${run('See ')}${start('REF Here')}</w:p><w:tbl><w:tblGrid>${'<w:gridCol w:w="200"/>'.repeat(cols)}</w:tblGrid>${plain.repeat(17_200)}${last}</w:tbl><w:p>${mark('end')}${run(' end')}</w:p>`);
+    const { doc } = await word(`<w:p>${run('See ')}${start('REF Here')}</w:p><w:tbl><w:tblGrid>${'<w:gridCol w:w="200"/>'.repeat(cols)}</w:tblGrid>${plain}${`<w:tr><w:tc><w:p>${run('x')}</w:p></w:tc></w:tr>`.repeat(17_200)}${last}</w:tbl><w:p>${mark('end')}${run(' end')}</w:p>`);
     expect(rt.plainText(doc.runs)).toContain('42');
   }, 120_000);
   it('has the letters of an ordinary font whose name starts as a sign font’s does', () => {
-    for (const name of ['MT Extra', 'MT Extra Tiger', 'Wingdings', 'Wingdings 2', 'Wingdings2', 'ZapfDingbats', 'ZapfDingbatsITC', 'ITC Zapf Dingbats', 'Marlett', 'MS Reference 1']) expect(SIGN_FONT.test(name), name).toBe(true);
+    for (const name of ['MT Extra', 'MT Extra Tiger', 'Wingdings', 'Wingdings 2', 'Wingdings2', 'ZapfDingbats', 'ZapfDingbatsITC', 'ITC Zapf Dingbats', 'ZapfDingbatsBT', 'ZapfDingbatsStd', 'Marlett', 'MarlettMT', 'WingdingsRegular', 'MS Reference 1']) expect(SIGN_FONT.test(name), name).toBe(true);
     for (const name of ['MT ExtraBold', 'Marlettia', 'Webdingsworth']) expect(SIGN_FONT.test(name), name).toBe(false);
+    // (a list's bullet too)
+    expect([bulletIn('o', 'Symbola'), bulletIn('\u00b7', 'SymbolMT'), bulletIn('\u00b7', 'Symbol')]).toEqual([bulletIn('o', 'Arial'), '•', '•']);
   });
 });
 
@@ -298,15 +329,18 @@ describe('a PowerPoint file', () => {
     const host = new Doc(), d = Deck.blank(host);
     d.attach();
     host.edit('Picture', () => host.addShape({ kind: 'picture', x1: 100, y1: 100, x2: 300, y2: 200, src: png(200), px: { w: 1, h: 1 }, fx: { sharpen: 0.5 } }));
-    const files = unzipSync(await writePptx({ size: d.size, master: d.master, slides: d.slides.map((s, i) => ({ layout: s.layout, doc: d.docOf(i), notes: s.notes })) }, { async picture() { return null; }, async svgToPng() { return bytes; }, async bakePicture() { return bytes; } }));
+    const saved = unzipSync(await writePptx({ size: d.size, master: d.master, slides: d.slides.map((s, i) => ({ layout: s.layout, doc: d.docOf(i), notes: s.notes })) }, { async picture() { return null; }, async svgToPng() { return bytes; }, async bakePicture() { return bytes; } }));
+    for (const original of ['image/dib;base64,AAAA', 'image/png;base64,AAAA', 'image/jpeg;base64,AAAA', `image/png;base64,${png(200).split(',')[1].slice(0, 24)}`]) {
     let damaged = 0;
+    const files = { ...saved };
     for (const k of Object.keys(files).filter((f) => f.startsWith('ppt/tags/'))) {
-      const t = strFromU8(files[k]), next = t.replace(/(name="CHEMILLUSTRATOR_PICTURE_ORIG" val=")[^"]*"/, '$1data:image/dib;base64,AAAA"');
+      const t = strFromU8(files[k]), next = t.replace(/(name="CHEMILLUSTRATOR_PICTURE_ORIG" val=")[^"]*"/, `$1data:${original}"`);
       if (next !== t) { damaged++; files[k] = new Uint8Array(strToU8(next)); }
     }
     expect(damaged).toBe(1);
     const pic = readPptx(zipSync(Object.fromEntries(Object.entries(files).map(([k, v]) => [k, new Uint8Array(v)])))).slides[0].contents.shapes.find((s) => s.kind === 'picture')!;
-    expect(pic.src).toBe(shown);
+    expect(pic.src, original).toBe(shown);
+    }
   });
 });
 
@@ -317,6 +351,11 @@ describe('pasted text whose style is written with escapes', () => {
     expect(styleDecl(el, 'display')).toBe('inline');
     el.setAttribute('style', 'd\\69 splay:n\\6f ne');
     expect(styleDecl(el, 'display')).toBe('none');
+    el.setAttribute('style', 'display:n\\6F\r\nne');
+    expect(styleDecl(el, 'display')).toBe('none');
+    const page = new DOMParser().parseFromString('<meta name="Generator" content="Microsoft Word 15"><p>a<span style="mso-h\\69 de:all">b</span></p>', 'text/html');
+    dropHidden(page);
+    expect(page.body.textContent).toBe('a');
     // (a string or an address is left as it is)
     el.setAttribute('style', 'background-image:url(a\\29 b.png)');
     expect(styleDecl(el, 'background-image')).toBe('url(a\\29 b.png)');

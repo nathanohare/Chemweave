@@ -14,5 +14,7 @@ Fixed: Files: a section break inside a table cell of an RTF file no longer chang
 Fixed: Files: page numbers go on in an RTF section that says so, also after an empty section that starts them again.
 Fixed: Files: the number of pages saved in RTF and OpenDocument files counts the blank page an Odd Page or Even Page break leaves once deleted text is out.
 Fixed: Files: symbols in an ordinary font whose name starts like a symbol font's, such as MT ExtraBold, show as its letters.
+Fixed: Document: a section that starts on an even or odd page leaves a blank page where the page number set by a section on the page before asks for one.
+Fixed: Files: a list's bullet in an ordinary font whose name starts like a symbol font's keeps its own character.
 Changed: Document: Find with Whole Words, long tables beside a floating figure, and changing a style or theme that many styles follow are much faster.
 Changed: Files: documents with the same bookmarks in many table cells are saved faster.

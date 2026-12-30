@@ -375,9 +375,9 @@ export function defaultBullet(level: number): string { return BULLETS[Math.max(0
 /** Bullets of symbol fonts (Symbol and Wingdings, at U+F020 to U+F0FF; LibreOffice's OpenSymbol; Courier New's o), as the characters they show. */
 const SYMBOL_BULLETS = new Map([['\uf0b7', '•'], ['\uf0a7', '■'], ['\uf0d8', '➢'], ['\uf0fc', '✓'], ['\uf076', '◆'], ['\uf0a8', '◆'], ['\uf06f', '○'], ['o', '○'], ['\uf0ab', '★'], ['\uf02d', '–'], ['\ue00a', '•'], ['\ue00c', '■']]);
 /** Fonts whose letters are signs: a character's code in one is its place in the font (OpenSymbol and StarSymbol are not: they have Unicode's own characters). */
-const SIGN_FONTS = /^["']?(symbol|wingdings|webdings|marlett|zapf ?dingbats|monotype sorts)/i;
+const SIGN_FONTS = /^["']?(symbol|wingdings|webdings|marlett|(?:itc )?zapf ?dingbats|monotype sorts)(?!(?!(?:itc|bt|std|mt|ps|regular)+(?![a-z]))[a-z])/i;
 /** Wingdings 2, Wingdings 3 and the like, whose signs are at other places than the ones known here. */
-const OTHER_SIGNS = /^["']?(wingdings ?[23]|webdings|marlett|zapf ?dingbats|monotype sorts)/i;
+const OTHER_SIGNS = /^["']?(wingdings ?[23]|webdings|marlett|(?:itc )?zapf ?dingbats|monotype sorts)(?!(?!(?:itc|bt|std|mt|ps|regular)+(?![a-z]))[a-z])/i;
 /**
  * The bullet a file's list level shows (its first character, in the font the level names, if any), as a character any font can show;
  * undefined for none, and for a sign of a symbol font not known here, whose letter would be another sign.

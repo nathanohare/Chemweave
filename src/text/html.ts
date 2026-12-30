@@ -299,7 +299,7 @@ function displayTakes(v: string): boolean {
     && inside.every((w) => (listed ? /^flow(?:-root)?$/ : /^(?:flow|flow-root|table|flex|grid|grid-lanes|ruby|math)$/).test(w));
 }
 /** A property's name or a word it has as value with its escapes as the characters they stand for (CSS Syntax 3 §4.3.7: \69 is an i); one with a string or a function is left. */
-const plainWord = (v: string): string => (!v.includes('\\') || /["'(]/.test(v) ? v : v.replace(/\\(?:([0-9a-f]{1,6})\s?|([^\n]))/gi, (_m, hex: string | undefined, c: string | undefined) => {
+const plainWord = (v: string): string => (!v.includes('\\') || /["'(]/.test(v) ? v : v.replace(/\\(?:([0-9a-f]{1,6})(?:\r\n|\s)?|([^\n]))/gi, (_m, hex: string | undefined, c: string | undefined) => {
   if (hex === undefined) return c!;
   const n = parseInt(hex, 16);
   return n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : '\ufffd';
@@ -512,7 +512,7 @@ const notShown = (el: Element, word: boolean): boolean => {
   const display = /display|\\/i.test(style) ? styleDecl(el, 'display') : null;
   if (display ? /^none$/i.test(display) : el.hasAttribute('hidden')) return true;
   // (beside a display that shows it, only in Word's own HTML: an e-mail's button has the two so that Outlook alone leaves it out)
-  return (word || !display) && (/mso-hide/i.test(style) && /^all$/i.test(styleDecl(el, 'mso-hide') ?? ''));
+  return (word || !display) && (/mso-hide|\\/i.test(style) && /^all$/i.test(styleDecl(el, 'mso-hide') ?? ''));
 };
 /** Take what isn't shown out of pasted HTML, before any of it is read. A table's hidden rows and cells stay, as Excel pastes those of the cells copied, so its columns stay in line. */
 export function dropHidden(dom: Document): void {

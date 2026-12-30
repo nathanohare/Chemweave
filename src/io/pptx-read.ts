@@ -175,6 +175,9 @@ export { imageSize };
 /** Picture types a web page can show. */
 export const SHOWABLE = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/svg+xml', 'image/bmp', 'image/webp', 'image/x-emf']);
 
+/** Whether a picture's original kept in the file is damaged: a bitmap no program could show, or one of the usual kinds with no size to be read from its start. */
+const unreadable = (mime: string, b: Uint8Array): boolean => brokenBitmap(mime, b) || (SHOWABLE.has(mime) && !/svg|emf/.test(mime) && !imageSize(b, mime));
+
 // ---------------------------------------------------------------- positions
 
 /** A picture's image (as a data URL), its size in pixels, its cropping, and how far in from each side of its box it sits (fractions of the box). */
@@ -3499,13 +3502,13 @@ class Reader {
     let bytes: Uint8Array | null = null, mime: string | undefined, original: string | undefined;
     if (layer === 'tag') {
       // (not one PowerPoint cut short: the picture then stays as PowerPoint shows it)
-      try { if (origTag && !tagLooksCut(origTag)) { ({ bytes, mime } = fromDataUrl(origTag)); mime = canonicalPicture(mime); if (brokenBitmap(mime, bytes)) bytes = null; } } catch { /* lost */ }
+      try { if (origTag && !tagLooksCut(origTag)) { ({ bytes, mime } = fromDataUrl(origTag)); mime = canonicalPicture(mime); if (unreadable(mime, bytes)) bytes = null; } } catch { /* lost */ }
     } else if (layer) {
       const rel = this.r.rels(from).get(layer);
       const target = rel && /\/image$/.test(rel.type ?? '') ? rel.target : undefined;
       bytes = target ? this.r.bytes(target) : null;
       mime = target && bytes ? this.mediaMime(target, bytes) : undefined;
-      if (bytes && mime && brokenBitmap(mime, bytes)) bytes = null;
+      if (bytes && mime && unreadable(mime, bytes)) bytes = null;
       original = target;
     }
     if (whole && bytes && mime && SHOWABLE.has(mime) && !img.mime.includes('svg')) {
