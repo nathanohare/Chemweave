@@ -1,0 +1,99 @@
+// @vitest-environment jsdom
+//
+// Small faults left from earlier batches: boxes round the reagents of a Smart Scheme's step, and a grouped value of an energy
+// diagram with several pathways.
+// no source needed: no chemistry values, the structures (ethane) are drawn for their shape alone and the energies are made up
+
+import { beforeAll, describe, expect, it } from 'vitest';
+import { Doc, type Arrow } from '../src/model';
+import { plainMeasure } from '../src/chem/reaction';
+import { arrangeSmart, makeSmart, refitSmart } from '../src/chem/smart-scheme';
+import { ENERGY_DEFAULTS, putEnergy, type EnergyData } from '../src/design/energy';
+import { groupSelection } from '../src/editor/groups';
+import { browserParts } from './c-si-helpers';
+
+beforeAll(browserParts);
+
+const LINE = { headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 } as const;
+const ethane = (doc: Doc, x: number, y = 0): number => { const a = doc.addAtom(x - 7.2, y).id; doc.addBond(a, doc.addAtom(x + 7.2, y).id); return a; };
+const none = () => ({ atoms: new Set<number>(), bonds: new Set<number>(), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>() });
+
+describe('a box round what a step of a Smart Scheme has over its arrow', () => {
+  type Over = 'typed' | 'drawn' | 'both';
+  /** Steps between ethanes, the first with these reagents over its arrow; `run`: how long the arrows are. */
+  const scheme = (over: Over, { n = 2, cycle = false, run = 90 } = {}) => {
+    const doc = new Doc(), m = plainMeasure(doc), far = run + 50;
+    let id = 0, first: number[] = [], drawn = 0, typed = 0;
+    doc.edit('make', () => {
+      first = Array.from({ length: n }, (_, i) => ethane(doc, i * far));
+      if (over !== 'typed') drawn = ethane(doc, far / 2, -20);
+      if (over !== 'drawn') typed = doc.addCaption({ x: far / 2, y: over === 'both' ? -34 : -8, runs: [{ text: 'Pd/C', size: 8 }], justify: 'center' }).id;
+      const above = [...(typed ? ['c' + typed] : []), ...(drawn ? ['a' + drawn] : [])];
+      const arrows = first.slice(1).map((to, i) => doc.addArrow({ ...LINE, tail: { x: i * far + 25, y: 0 }, head: { x: i * far + 25 + run, y: 0 }, step: { reactants: ['a' + first[i]], products: ['a' + to], above: i ? [] : above, below: [], manual: true } } as Omit<Arrow, 'id'>).id);
+      id = makeSmart(doc, m, { ...none(), atoms: new Set(doc.atoms.keys()), captions: new Set(typed ? [typed] : []), arrows: new Set(arrows) }, { layout: 'line' })!;
+    });
+    if (cycle) doc.edit('cycle', () => arrangeSmart(doc, m, id, { layout: 'cycle' }));
+    const held = () => {
+      const pts = [...(drawn ? [...doc.fragmentOf(drawn)].map((i) => doc.atoms.get(i)!) : [])].map(({ x, y }) => ({ x1: x, y1: y, x2: x, y2: y }));
+      if (typed) pts.push(m.captionBox(doc.captions.get(typed)!));
+      return { x1: Math.min(...pts.map((p) => p.x1)), y1: Math.min(...pts.map((p) => p.y1)), x2: Math.max(...pts.map((p) => p.x2)), y2: Math.max(...pts.map((p) => p.y2)) };
+    };
+    /** Draw a box round them, this much wider and taller. */
+    const box = (padX = 4, padY = 3) => { const b = held(); return doc.edit('box', () => doc.addShape({ kind: 'rect', x1: b.x1 - padX, y1: b.y1 - padY, x2: b.x2 + padX, y2: b.y2 + padY }).id); };
+    doc.beforeCommit = (before) => refitSmart(doc, before, m);
+    const place = (b: number) => { const s = doc.shapes.get(b)!, h = held(); return [s.x1 - h.x1, s.y1 - h.y1, s.x2 - h.x2, s.y2 - h.y2].map((v) => Math.round(v * 10) / 10 + 0); };
+    const drag = (k = 1, dx = 40, dy = 60) => doc.edit('drag', () => { for (const i of doc.fragmentOf(first[k])) { const p = doc.atoms.get(i)!; doc.updateAtom(i, { x: p.x + dx, y: p.y + dy }); } });
+    return { doc, held, box, place, drag, drawn, typed, first };
+  };
+  /** Whether the box is where it was round them after a species is dragged, and they went at all. */
+  const goes = (s: ReturnType<typeof scheme>, b: number): boolean => {
+    const was = s.place(b), x = s.held();
+    s.drag();
+    expect(Math.hypot(s.held().x1 - x.x1, s.held().y1 - x.y1)).toBeGreaterThan(5);
+    return s.place(b).every((v, i) => Math.abs(v - was[i]) < 0.15);
+  };
+
+  it.each(['typed', 'both'] as const)('goes with them when a species is dragged (%s)', (over) => {
+    const s = scheme(over), b = s.box(), at = s.place(b);
+    expect(goes(s, b)).toBe(true);
+    s.doc.undo();
+    expect(s.place(b)).toEqual(at);
+  });
+  it('goes with a typed reagent round a cycle', () => {
+    const s = scheme('typed', { n: 4, cycle: true });
+    expect(goes(s, s.box())).toBe(true);
+  });
+  it('goes where it covers the whole of a short arrow', () => {
+    const s = scheme('drawn', { run: 30 });
+    expect(goes(s, s.box(10, 24))).toBe(true);
+  });
+  it('goes with the name it is grouped with', () => {
+    const s = scheme('drawn'), b = s.box(6, 12), name = s.doc.edit('name', () => s.doc.addCaption({ x: s.held().x1, y: s.held().y1 - 3, runs: [{ text: 'x', size: 5 }], justify: 'left' }).id);
+    s.doc.edit('group', () => groupSelection(s.doc, { ...none(), atoms: new Set(s.doc.fragmentOf(s.drawn)), captions: new Set([name]), shapes: new Set([b]) }));
+    const off = () => { const c = s.doc.captions.get(name)!, h = s.held(); return [c.x - h.x1, c.y - h.y1].map((v) => Math.round(v * 10) / 10); }, was = off();
+    expect(goes(s, b)).toBe(true);
+    expect(off()).toEqual(was);
+  });
+  it('stays where it is round something else too, is locked, or is a panel behind the scheme', () => {
+    const stays = (make: (s: ReturnType<typeof scheme>) => number) => { const s = scheme('typed'), b = make(s), was = { ...s.doc.shapes.get(b)! }; s.drag(); const now = s.doc.shapes.get(b)!; return now.x1 === was.x1 && now.y1 === was.y1; };
+    expect(stays((s) => { const b = s.box(4, 20); s.doc.edit('other', () => ethane(s.doc, (s.held().x1 + s.held().x2) / 2, s.held().y1 - 12)); return b; })).toBe(true);
+    expect(stays((s) => { const b = s.box(); s.doc.edit('lock', () => s.doc.updateShape(b, { locked: true })); return b; })).toBe(true);
+    expect(stays((s) => s.box(200, 200))).toBe(true);
+  });
+});
+
+it('a grouped value of an energy diagram with several pathways stays in its group when its number changes', () => {
+  const words = (c: { runs: { text: string }[] }) => c.runs.map((r) => r.text).join('');
+  const data = (a: number[], b: number[]): EnergyData => ({ ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', axis: false, w: 1000, h: 180, paths: [a, b].map((g) => ({ name: '', color: '#000000', points: g.map((v, k) => ({ label: 'ABC'[k], g: v })) })) } as EnergyData);
+  /** The value 7.0 and a line in a group, then these values: the values in a group. */
+  const after = (a: number[], b: number[]) => {
+    const doc = new Doc(), m = plainMeasure(doc), id = doc.edit('Draw', () => putEnergy(doc, m, data([0, 5, 10], [0, 7, 12]), { x: 0, y: 0 }));
+    const text = [...doc.captions.values()].find((c) => /7\.0/.test(words(c)))!, line = [...doc.shapes.values()].find((s) => s.kind === 'line')!;
+    doc.edit('Group', () => groupSelection(doc, { ...none(), captions: new Set([text.id]), shapes: new Set([line.id]) }));
+    doc.edit('Change', () => { const s = doc.shapes.get(id)!, e = structuredClone(s.energy!), mg = e.margins!; e.paths = data(a, b).paths; putEnergy(doc, m, e, { x: s.x1 + mg.l, y: s.y1 + mg.t }, id); });
+    return [...doc.captions.values()].filter((c) => c.grp !== undefined).map(words);
+  };
+  expect(after([0, 5, 10], [0, 8, 12])).toEqual(['8.0']);
+  // (two that trade numbers)
+  expect(after([0, 7, 10], [0, 5, 12])).toEqual(['5.0']);
+});

@@ -19,7 +19,7 @@ import { frameBox, frameMembers } from '../editor/frames';
 import type { Measure, Selection } from '../editor/arrange';
 import { applyArrange, forwardHeads, planArrange, readScheme, schemeNet, schemeTree, type ArrangePlan, type Scope } from './scheme-arrange';
 import { crowdedLinks, type NetJoin } from './cycle-net';
-import { moveShapesRound, moveShapesRoundAll, moveTextBeside, shapesRound, textBeside } from './scheme-shapes';
+import { boxesRoundStep, hasOutlines, moveShapesRound, moveShapesRoundAll, moveTextBeside, shapesRound, textBeside } from './scheme-shapes';
 import { arrowFrame, atomsOf, moveItemShape, schemeItems, type Item } from './reaction';
 import { arrowTextRefs, labelsOf, prefsOf, spacing } from './scheme-layout';
 import { cleanFormat, formatDefaults, formatPrefs, restyleSmart, SIZE_FORMAT, SPACING_FORMAT, styledRuns, type SmartFormat } from './smart-format';
@@ -1916,10 +1916,10 @@ export function refitSmart(doc: Doc, before: ReadonlyMap<string, Entity | null>,
 }
 
 /** What is drawn round each structure of the drawing and the text beside that (shapesRound, textBeside), found when first asked for: before what they are round has moved. */
-type Rounds = () => { round: ReadonlyMap<string, readonly number[]>; beside: ReadonlyMap<string, readonly number[]> };
+type Rounds = () => { round: ReadonlyMap<string, readonly number[]>; beside: ReadonlyMap<string, readonly number[]>; items: readonly Item[] };
 function roundsOf(doc: Doc, m: Measure): Rounds {
   let got: ReturnType<Rounds> | undefined;
-  return () => { if (!got) { const items = schemeItems(doc, m), round = shapesRound(doc, items); got = { round, beside: textBeside(doc, items, round) }; } return got; };
+  return () => { if (!got) { const items = schemeItems(doc, m), round = shapesRound(doc, items); got = { round, beside: textBeside(doc, items, round), items }; } return got; };
 }
 
 /** Move what is drawn round a step's reagent and the text beside that by `d` with it: not what this change (`before`) moved already, nor the texts `own` that go by themselves. */
@@ -1931,8 +1931,22 @@ function moveRound(doc: Doc, rounds: Rounds, it: Item, d: Vec, own: ReadonlySet<
   moveTextBeside(doc, beside, it, d, (ref) => own.has(ref) || !!before?.has(ref));
 }
 
-/** Whether a step has a drawn reagent, which a box can be round. */
-const holdsDrawn = (l: SmartLink): boolean => [...l.above, ...l.below, ...l.inside].some((it) => it.atoms.length > 0);
+/** Whether a step has something over or under its arrow that a box can be round: a drawn reagent, or anything where the drawing has a box. */
+const holdsBoxed = (doc: Doc, l: SmartLink): boolean => { const all = [...l.above, ...l.below, ...l.inside]; return all.some((it) => it.atoms.length > 0) || (all.length > 0 && hasOutlines(doc)); };
+
+/** The boxes round a step's typed reagents, several of them or one in a group (boxesRoundStep): those that go with no single drawn reagent (moveRound), and were not moved by this change (`before`) already. */
+function stepBoxes(doc: Doc, rounds: Rounds, l: SmartLink, going: readonly Item[], own: ReadonlySet<string>, before?: ReadonlyMap<string, Entity | null>): ReturnType<typeof boxesRoundStep> {
+  if (!going.length || !hasOutlines(doc)) return [];
+  const { round, items } = rounds(), theirs = new Set([...round.values()].flat());
+  const arrows = new Set([l.arrow.id, ...[...doc.arrows.values()].filter((x) => x.reagentFor === l.arrow.id).map((x) => x.id)]);
+  return boxesRoundStep(doc, items, going, arrows, own).filter(({ id }) => !theirs.has(id) && !before?.has('s' + id));
+}
+
+/** Move a step's box and the texts grouped with it (stepBoxes) by `d`, but not a text this change (`before`) moved already. */
+function moveBox(doc: Doc, { id, texts }: ReturnType<typeof boxesRoundStep>[number], d: Vec, together: Set<number>, before?: ReadonlyMap<string, Entity | null>): void {
+  moveItemShape(doc, id, d, together);
+  for (const t of texts) { const c = doc.captions.get(t); if (c && !before?.has('c' + t)) doc.updateCaption(t, { x: c.x + d.x, y: c.y + d.y }); }
+}
 
 /** The refs of all a Smart Scheme's species and steps hold, which go where those do. */
 const ownRefs = (read: Pick<SmartRead, 'slots' | 'links'>): Set<string> => new Set([...read.slots.flatMap((sl) => [...sl.items, ...sl.labels]), ...read.links.flatMap((l) => [...l.above, ...l.below, ...l.inside, ...l.plusses])].map((it) => it.ref));
@@ -1968,16 +1982,18 @@ function refitLink(doc: Doc, read: SmartRead, l: SmartLink, gap: number, rounds:
   const next = fwd ? { tail, head } : { tail: head, head: tail };
   if (Math.hypot(next.tail.x - r.tail.x, next.tail.y - r.tail.y) + Math.hypot(next.head.x - r.head.x, next.head.y - r.head.y) < 1e-6) return;
   // (with what is drawn round them as they are now)
-  if (holdsDrawn(l)) rounds();
+  const going = [...l.above, ...l.below, ...l.inside].filter((it) => !handled(it) && !(keepStructures && it.atoms.length));
+  if (holdsBoxed(doc, l)) rounds();
+  const own = ownRefs(read), boxes = stepBoxes(doc, rounds, l, going, own, before);
   doc.updateArrow(r.id, next);
   const now = arrowMid({ ...r, ...next });
   const d = { x: now.x - was.x, y: now.y - was.y };
   // the conditions go with the arrow: typed ones, drawn reagents and reagent placeholders (not
   // one moved in this change already, dragged along with the species)
-  const going = [...l.above, ...l.below, ...l.inside].filter((it) => !handled(it) && !(keepStructures && it.atoms.length));
-  const together = atomsOf(going), own = ownRefs(read);
+  const together = atomsOf(going);
   const move = structureMover(doc);
   for (const it of going) { moveRound(doc, rounds, it, d, own, before); moveItem(doc, it, d, together, move); }
+  for (const b of boxes) moveBox(doc, b, d, together, before);
   for (const x of [...doc.arrows.values()]) if (x.reagentFor === r.id && !before.has('r' + x.id)) doc.updateArrow(x.id, { tail: { x: x.tail.x + d.x, y: x.tail.y + d.y }, head: { x: x.head.x + d.x, y: x.head.y + d.y } });
 }
 
@@ -2056,7 +2072,7 @@ export function cleanUpCycle(doc: Doc, m: Measure, frameId: number): boolean {
     }
   }
   for (const [k, sl] of read.slots.entries()) { const c = mid(sl.box), p = places[k]; shiftSlot(doc, sl, { x: p.x - c.x, y: p.y - c.y }, move, round, beside); }
-  refitCycle(doc, read, gap, () => ({ round, beside }), e, undefined, !!data.reagentArrows);
+  refitCycle(doc, read, gap, () => ({ round, beside, items }), e, undefined, !!data.reagentArrows);
   return true;
 }
 
@@ -2077,11 +2093,13 @@ function refitCycle(doc: Doc, read: Pick<SmartRead, 'slots' | 'links'>, gap: num
   const curves = cycleCurves(pts, boxes, ellipse, anticlockwise);
   const centre = { x: pts.reduce((a, p) => a + p.x, 0) / n, y: pts.reduce((a, p) => a + p.y, 0) / n };
   const move = structureMover(doc), own = ownRefs(read);
-  if (read.links.some(holdsDrawn)) rounds();
+  if (read.links.some((l) => holdsBoxed(doc, l))) rounds();
   read.links.forEach((l, k) => {
     const c = curves[k], r = l.arrow;
     if (!c || r.bent || skip?.has(k)) return;
     const oldPath = pathPoints(r);
+    const goes = (it: Item) => !(before && touchedItem(it, before)) && !(keepStructures && it.atoms.length);
+    const boxes = stepBoxes(doc, rounds, l, [...l.above, ...l.below, ...l.inside].filter(goes), own, before), went = new Map<string, Vec>();
     const fwd = r.headStyle !== 'none' || r.tailStyle === 'none';
     const path = fwd ? c : [...c].reverse();
     const tail = path[0], head = path[path.length - 1];
@@ -2116,9 +2134,9 @@ function refitCycle(doc: Doc, read: Pick<SmartRead, 'slots' | 'links'>, gap: num
     }
     // (typed ones, drawn reagents and reagent placeholders, but not one moved in this change
     // already, dragged along with the species)
-    const going = (its: Item[]) => its.filter((it) => !(before && touchedItem(it, before)) && !(keepStructures && it.atoms.length));
+    const going = (its: Item[]) => its.filter(goes);
     const together = atomsOf(going([...l.above, ...l.below, ...l.inside]));
-    const moveAll = (its: Item[], by: Vec) => { for (const it of going(its)) { moveRound(doc, rounds, it, by, own, before); moveItem(doc, it, by, together, move); } };
+    const moveAll = (its: Item[], by: Vec) => { for (const it of going(its)) { moveRound(doc, rounds, it, by, own, before); moveItem(doc, it, by, together, move); went.set(it.ref, by); } };
     // the step's name (and, without small arrows, what comes in and goes out) keeps its place
     // beside the middle of the arrow, turning as the arrow there turns
     const a0 = alongCurve(oldPath, 0.5), a1 = alongCurve(path, 0.5);
@@ -2133,11 +2151,17 @@ function refitCycle(doc: Doc, read: Pick<SmartRead, 'slots' | 'links'>, gap: num
         const by = sub(to, p);
         moveRound(doc, rounds, it, by, own, before);
         moveItem(doc, it, by, together, move);
+        went.set(it.ref, by);
       }
     };
     if (placed.has(0)) moveAll(l.above, placed.get(0)!); else beside(l.above);
     if (placed.has(1)) moveAll(l.below, placed.get(1)!); else beside(l.below);
     beside(l.inside);
+    // (a box goes as what it holds went, one round several as they did on the whole)
+    for (const b of boxes) {
+      const by = b.holds.flatMap((ref) => went.get(ref) ?? []);
+      if (by.length) moveBox(doc, b, mul(by.reduce(add), 1 / by.length), together, before);
+    }
   });
 }
 

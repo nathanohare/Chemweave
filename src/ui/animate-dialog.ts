@@ -536,6 +536,9 @@ export class AnimateDialog {
     addInfo(slideName, 'A double bond that moves to a neighboring bond during the step, such as C=C becoming C=O when an enol turns into a ketone. Type the bond it leaves, then the bond it moves to, in the starting structure\'s numbers: 7-8>4-7. Separate several with commas.');
     const facts = el('p', 'animate-step-facts');
     const err = el('p', 'animate-error');
+    // (shown as the pairing now is: with only the pairs chosen, nothing is left to be paired automatically)
+    const tooMany = el('p', 'animate-error', 'These structures have too many atoms to be paired automatically. Only the pairs you choose here move; the other atoms fade.');
+    tooMany.hidden = !base.large;
     const actions = el('div', 'ask-buttons');
     const clear = button('Clear My Pairs');
     const cancel = button('Cancel');
@@ -543,7 +546,7 @@ export class AnimateDialog {
       : keepsMorph(this.plan, i) ? 'Kept with the structure after the equivalency sign when the drawing is saved' : 'These structures have no arrow between them, so the pairing lasts while this window is open');
     save.classList.add('primary');
     actions.append(clear, el('span', 'spacer'), cancel, save);
-    pane.append(withInfo(el('h3', undefined, this.steps.length > 1 ? `Pairing for step ${i + 1}` : 'Pairing'), introText), row, exactRow, shiftRow, slideRow, ...(base.large ? [el('p', 'animate-error', 'These structures have too many atoms to be paired automatically. Only the pairs you choose here move; the other atoms fade.')] : []), facts, err, actions);
+    pane.append(withInfo(el('h3', undefined, this.steps.length > 1 ? `Pairing for step ${i + 1}` : 'Pairing'), introText), row, exactRow, shiftRow, slideRow, tooMany, facts, err, actions);
     this.previewPane.hidden = true;
     this.side.hidden = true;
     pane.hidden = false;
@@ -626,6 +629,7 @@ export class AnimateDialog {
         if (say === null) throw e;
         err.textContent = say;
       }
+      tooMany.hidden = !map.large;
       const sm = paired();
       const n = (k: string) => nn(Number(k));
       const bt = (l: [string, string][]) => (l.length ? l.map(([a, b]) => `${n(a)}–${n(b)}`).join(', ') : 'none');

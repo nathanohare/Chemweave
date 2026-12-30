@@ -309,6 +309,36 @@ export function putCaret(box: HTMLElement, { block, from, to }: Place): void {
   if (a && z) sel.setBaseAndExtent(...a, ...z);
 }
 
+/** The selection in a box by the way down to its two ends, over any number of its lines, and what the box holds: for the same box drawn again. Null when it isn't in the box. */
+export function selectionPath(box: HTMLElement): { html: string; from: number[]; to: number[] } | null {
+  const sel = getSelection();
+  if (!sel?.anchorNode || !sel.focusNode) return null;
+  const way = (n: Node, at: number): number[] | null => {
+    const out = [at];
+    for (let x = n; x !== box; x = x.parentNode) { // bounded: up to the box
+      if (!x.parentNode) return null;
+      out.unshift([...x.parentNode.childNodes].indexOf(x as ChildNode));
+    }
+    return out;
+  };
+  const from = way(sel.anchorNode, sel.anchorOffset), to = way(sel.focusNode, sel.focusOffset);
+  return from && to ? { html: box.innerHTML, from, to } : null;
+}
+
+/** Select in a box what selectionPath found; false when it doesn't hold the same as then. */
+export function putSelectionPath(box: HTMLElement, { html, from, to }: { html: string; from: number[]; to: number[] }): boolean {
+  const down = (way: number[]): [Node, number] | null => {
+    let n: Node | undefined = box;
+    for (const i of way.slice(0, -1)) n = n?.childNodes[i];
+    const at = way[way.length - 1];
+    return n && at <= (n.nodeType === 3 ? (n as Text).data.length : n.childNodes.length) ? [n, at] : null;
+  };
+  const a = box.innerHTML === html ? down(from) : null, z = a && down(to);
+  if (!a || !z) return false;
+  getSelection()?.setBaseAndExtent(...a, ...z);
+  return true;
+}
+
 /** One change made here: the box before and after it, where the caret was, and the text after it, with its ordinary and non-breaking spaces. */
 interface Change { was: string; now: string; caret: Place | null; /** Where the caret was put after it. */ after?: Place | null; text: string }
 interface Kept {

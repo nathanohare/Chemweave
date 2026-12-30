@@ -125,6 +125,53 @@ export function shapesRound(doc: Doc, items: readonly Item[]): Map<string, numbe
   return out;
 }
 
+/** Whether the drawing has a box, an oval or the like that can be round something. */
+export const hasOutlines = (doc: Doc): boolean => { for (const s of doc.shapes.values()) if (outlines(s)) return true; return false; };
+
+/**
+ * The boxes drawn round what a step's arrow has over or under it (`going`, of the drawing's `items`): round a typed reagent, one
+ * of several pieces, or several with a short arrow of theirs (`arrows`), with nothing else inside, and not much larger than what
+ * they hold: each with the refs of what it holds, and the texts grouped with it (a name) that are no part of the scheme (`own`, by ref), which go
+ * with it. Not a locked or hidden one, nor one grouped with something that stays.
+ */
+export function boxesRoundStep(doc: Doc, items: readonly Item[], going: readonly Item[], arrows: ReadonlySet<number>, own: ReadonlySet<string>): { id: number; holds: string[]; texts: number[] }[] {
+  if (!going.length || !hasOutlines(doc)) return [];
+  const refs = new Set(going.map((it) => it.ref)), atoms = new Set(going.flatMap((it) => it.atoms)), holders = new Set(items.map((it) => it.shape)), drawn = new Set<number>();
+  for (const s of doc.shapes.values()) if (s.frame && !s.smart && DATA_FRAME_KINDS.some((k) => s[k] !== undefined)) for (const id of s.frame.shapes) drawn.add(id);
+  const middle = (b: Item['box']): Vec => ({ x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 }), tied = (c: { attach?: { atoms: number[] } } | undefined): boolean => !!c?.attach?.atoms.some((id) => atoms.has(id));
+  // (a name grouped with the box: no reagent, species or number of the scheme)
+  const named = (id: number | undefined, grp: number | undefined): boolean => { const c = id === undefined ? undefined : doc.captions.get(id); return !!c && grp !== undefined && c.grp === grp && !c.attach && !own.has('c' + c.id); };
+  const out = new Map<number, string[]>();
+  for (const s of doc.shapes.values()) {
+    if (!outlines(s) || inkLine(s) || holders.has(s.id) || drawn.has(s.id) || s.locked || isHidden(s)) continue;
+    const poly = turnedCorners(s, shapeMid(s), shapeTurn(s)), box = boxOf(poly), has = (p: Vec): boolean => rectContains(box, p) && inPolygon(p, poly);
+    const inside = items.filter((it) => has(middle(it.box)));
+    if (!inside.some((it) => refs.has(it.ref)) || inside.some((it) => !refs.has(it.ref) && !(it.caption !== undefined && (tied(doc.captions.get(it.caption)) || named(it.caption, s.grp))))) continue;
+    const b = boxOf(inside.flatMap((it) => [{ x: it.box.x1, y: it.box.y1 }, { x: it.box.x2, y: it.box.y2 }])), reach = REACH_BONDS * doc.style.bondLength + REACH_PART * Math.max(b.x2 - b.x1, b.y2 - b.y1);
+    if (box.x1 < b.x1 - reach || box.y1 < b.y1 - reach || box.x2 > b.x2 + reach || box.y2 > b.y2 + reach) continue;
+    if ([...doc.atoms.values()].some((a) => !atoms.has(a.id) && has(a)) || [...doc.arrows.values()].some((r) => !arrows.has(r.id) && !r.pin?.tail && !r.pin?.head && has(arrowMid(r, turnsIn(doc.shapes))))) continue;
+    out.set(s.id, inside.flatMap((it) => (refs.has(it.ref) ? [it.ref] : [])));
+  }
+  // (a group is not pulled apart: all of it goes, or none)
+  const stays = new Set<number>(), left = (grp: number | undefined, goes: boolean): void => { if (grp !== undefined && !goes) stays.add(grp); };
+  if ([...out.keys()].some((id) => doc.shapes.get(id)!.grp !== undefined)) {
+    for (const a of doc.atoms.values()) left(a.grp, atoms.has(a.id));
+    for (const c of doc.captions.values()) left(c.grp, refs.has('c' + c.id) || tied(c) || named(c.id, c.grp));
+    for (const r of doc.arrows.values()) left(r.grp, arrows.has(r.id));
+    for (const s of doc.shapes.values()) left(s.grp, out.has(s.id) || refs.has('s' + s.id));
+  }
+  const taken = new Set<number>();
+  return [...out].flatMap(([id, holds]) => {
+    const g = doc.shapes.get(id)!.grp;
+    if (g === undefined) return [{ id, holds, texts: [] }];
+    if (stays.has(g)) return [];
+    // (two boxes of a group: its names go with the first)
+    const texts = taken.has(g) ? [] : [...doc.captions.values()].flatMap((c) => (named(c.id, g) ? [c.id] : []));
+    taken.add(g);
+    return [{ id, holds, texts }];
+  });
+}
+
 /** Move the shapes drawn round structure `it` (shapesRound, worked out before anything moved) by `d` with it; its repeat brackets go by structureMover. Call inside an edit. */
 export function moveShapesRound(doc: Doc, round: ReadonlyMap<string, readonly number[]>, it: Item, d: Vec): void {
   const ids = round.get(it.ref);
