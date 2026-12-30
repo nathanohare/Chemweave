@@ -466,8 +466,8 @@ export function typingFormats(text: string, end: number, look: (i: number) => Ch
 
 // ------------------------------------------------------------------ compound numbers and stereodescriptors
 
-/** CIP and double-bond descriptors in parentheses in front of a name: (S)-, (R,R)-, (2E,4Z)-, (1R*,2S*)-, (1r,4r)-. */
-const STEREO_PREFIX = /(?:^|[\s([{\[–—])\(((?:\d{0,3}[RSEZrs]\*?)(?:,\s?\d{0,3}[RSEZrs]\*?)*)\)$/;
+/** CIP and double-bond descriptors in parentheses in front of a name: (S)-, (R,R)-, (2E,4Z)-, (1R*,2S*)-, (1RS,2SR)-, (1r,4r)-. */
+const STEREO_PREFIX = /(?:^|[\s([{\[–—])\(((?:\d{0,3}(?:RS|SR|[RSEZrs]\*?))(?:,\s?\d{0,3}(?:RS|SR|[RSEZrs]\*?))*)\)$/;
 /** A compound number in parentheses: (4), (4a), (12b), (4a,b), (4a–c), (3,4). Not years (2019) or amounts (5%). */
 const NUMBER_IN_BRACKETS = /(?:^|[\s[{–—])\((\d{1,3}[a-z]?(?:\s?[,–]\s?(?:\d{1,3}[a-z]?|[a-z]))*)$/;
 /** A compound number after "compound" or "compounds": compound 4, compounds 4a. */

@@ -14,6 +14,7 @@ import type { Rect, Vec } from '../geom';
 import { add, angleOf, DEG, dist, distToSegment, fromAngle, mul, norm, normAngle, perp, sub } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { arrowPoints, isCurved, turnsIn } from '../objects';
+import { splitHapto } from './hapto';
 import { isMetal, hasImplicitH, implicitHydrogens, SYMBOLS, valenceOfBonds } from './elements';
 import { electronsOf, OCTET } from './atom-electrons';
 import { chargesByAtoms, chargeSpot } from './charge-signs';
@@ -54,6 +55,9 @@ export interface PushIssue {
 export interface PushStep { arrow: number; k: number; from: PushEnd; to: PushEnd }
 
 /** What a set of arrows does to the structure they are drawn on. */
+/** In PushReading.slipped, a bond to the middle of an allyl, a diene or a ring that is drawn as a line to each of its atoms. */
+const SPLIT = -1;
+
 export interface PushReading {
   steps: PushStep[];
   /** Change in each atom's non-bonding electrons. */
@@ -64,7 +68,8 @@ export interface PushReading {
   after: Map<number, { charge: number; radical: Atom['radical']; h: number | null }>;
   /**
    * The lines from a metal to a double bond that gives it its pair, by key: the order each has after. The line to the end that
-   * binds the metal is that bond now (1), not one more beside it, and the one to the other end goes (0).
+   * binds the metal is that bond now (1), not one more beside it, and the one to the other end goes (0). A bond to the middle
+   * of three atoms or more is drawn as a line to each of them first (SPLIT).
    */
   slipped: Map<string, number>;
   issues: PushIssue[];
@@ -291,6 +296,10 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
         const middle = k === 2 && isMetalAtom(t) && dest.bond[0] === end.id && (doc.bondBetween(x.id, y.id)?.order ?? 0) >= 2
           ? doc.neighbors(t.id).find((c) => c.multi?.length === 2 && !c.variable && c.multi.includes(x.id) && c.multi.includes(y.id)) : undefined;
         if (middle) slipped.set(key(middle.id, t.id), 0);
+        // (or by one bond to the middle of an allyl, a diene or a ring they are part of: a line to each atom after, as above)
+        const wide = k === 2 && isMetalAtom(t) && dest.bond[0] === end.id && (doc.bondBetween(x.id, y.id)?.order ?? 0) >= 2
+          ? doc.neighbors(t.id).find((c) => (c.multi?.length ?? 0) > 2 && !c.variable && c.multi!.includes(x.id) && c.multi!.includes(y.id)) : undefined;
+        if (wide) { slipped.set(key(wide.id, t.id), SPLIT); slipped.set(key(end.id, t.id), 1); slipped.set(key(end === x ? y.id : x.id, t.id), 0); }
       }
     } else {
       const pq = pairOf(doc, to);
@@ -590,6 +599,7 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       if (copy.hybrid) { delete copy.hybrid; copy.dpos = 'auto'; }
       out.addBond(b.a1, b.a2, b.order, b.display, copy);
     }
+    for (const [kk, n] of reading.slipped) { const b = n === SPLIT ? out.bondBetween(...unkey(kk)) : undefined; if (b) splitHapto(out, b.id); }
     const rebonded = new Set([...reading.de].flatMap(([kk, d]) => (d ? unkey(kk) : [])));
     for (const [id, x] of reading.after) {
       const a = out.atoms.get(id)!;

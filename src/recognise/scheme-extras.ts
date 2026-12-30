@@ -460,10 +460,12 @@ const NEEDS_3 = /(^|[^A-Za-z0-9)])(CrO|PPh|(Li|Na|K|Rb|Cs|Ag|Tl|\(NH4\))2CO|(Li|
 const THREE_ON_SI = /(?:(?:^|[^H]|(?:^|[^C])H)3|2(?:Me|Et|Ph|[in]?Pr|[istn]?Bu|Bn|Vi|Cy|H)|(?:Me|Et|Ph|[in]?Pr|[istn]?Bu|Bn|Vi|Cy|H)(?:(?:Me|Et|Ph|[in]?Pr|[istn]?Bu|Bn|Vi|Cy|H)2|(?:Me|Et|Ph|[in]?Pr|[istn]?Bu|Bn|Vi|Cy|H){2}))SiO[inst]?[A-Z][a-z]?$/;
 /** What goes on after two alkoxides on P or Si: a halogen, an H at the end or an amine (POiPr2Cl, POtBu2NiPr2), not a reagent of its own (Ph2POiPr,CuI and Ph2POiPr,THF). */
 const ON_P = /^(?:(?:Cl|Br|I|F)(?![A-Za-z\d+\-−–⁻])|H$|N(?:H2|Me2|Et2|iPr2)(?![A-Za-z\d]))/;
-/** A silyl halide whose Si has its three groups: Me3SiCl, tBuMe2SiCl. */
-const SILYL_HALIDE = /(?:[a-z]3|[a-z]2(?:Me|Et|Ph|[ist]?Bu|i?Pr)|(?:Me|Et|Ph|[ist]?Bu|i?Pr)(?:Me|Et|Ph|i?Pr)2|\(CH3\)3)Si(?:Cl|Br|I)$|(?:TMS|TES|TBS|TIPS|TBDPS)(?:Cl|Br|I)$/;
+/** A silyl halide, a silane or a stannane whose Si or Sn has its three groups: Me3SiCl, tBuMe2SiCl, Et3SiH, Bu3SnH. */
+const SILYL_HALIDE = /(?:[a-z]3|[a-z]2(?:Me|Et|Ph|[ist]?Bu|i?Pr)|(?:Me|Et|Ph|[ist]?Bu|i?Pr)(?:Me|Et|Ph|i?Pr)2|\(CH3\)3)(?:Si(?:Cl|Br|I|H)|SnH)$|(?:TMS|TES|TBS|TIPS|TBDPS)(?:Cl|Br|I)$/;
 /** A solvent, a halide ion or a copper salt after an alkoxide on P or Si: the next reagent, Ph2POEt,THF and Ph2POMe,Cl−, not one more group on it. */
-const NEXT_REAGENT = /^(?:(?:Cl|Br|I|F)[-−–⁻](?![A-Za-z])|(?:THF|DMF|DMSO|DMA|DME|DCM|DCE|NMP|MeCN|MeOH|EtOH|H2O|CH2Cl2|CHCl3|Et2O|EtOAc|PhMe|Et3N|NEt3|DIPEA|DMAP|K2CO3|MeI|EtI|BnBr|AcOH|TFA|HCl|HBr|NaH|KH|LDA|LiHMDS|NaHMDS|KHMDS|BuLi|DBU|TBAF|TMEDA|Py|Mg|Zn|NaI|KI|LiI|NaN3|NaCN|KCN|NaOH|KOH|LiOH|NaOMe|NaOEt|KOtBu|NaHCO3|Na2CO3|Cs2CO3|Pd\(OAc\)2|Cu(?:Cl2?|Br2?|I|CN))(?![A-Za-z\d]))/;
+const NEXT_REAGENT = /^(?:(?:Cl|Br|I|F)[-−–⁻](?![A-Za-z])|(?:THF|DMF|DMSO|DMA|DME|DCM|DCE|NMP|MeCN|MeOH|EtOH|H2O|CH2Cl2|CHCl3|Et2O|EtOAc|PhMe|Et3N|NEt3|DIPEA|DMAP|K2CO3|MeI|EtI|BnBr|AcOH|TFA|HCl|HBr|NaH|KH|LDA|LiHMDS|NaHMDS|KHMDS|BuLi|DBU|TBAF|TMEDA|Py|Mg|Zn|NaI|KI|LiI|NaN3|NaCN|KCN|NaOH|KOH|LiOH|NaOMe|NaOEt|KOtBu|NaHCO3|Na2CO3|Cs2CO3|Ac2O|Tf2O|TfOH|TsOH|MsOH|TsCl|MsCl|AIBN|NBS|NCS|NIS|DCC|EDC|Pd\(OAc\)2|Cu(?:Cl2?|Br2?|I|CN))(?![A-Za-z\d])|Pd(?:$|\/C|Cl2|2?\((?:OAc|dba|PPh3|dppf|PtBu3|TFA)\)))/;
+/** The longest word that chemWord looks at. */
+const MOST_LETTERS = 400;
 /** Whether a text is one of those reagents and no more. */
 const isReagent = (text: string): boolean => NEXT_REAGENT.exec(text)?.[0].length === text.length;
 /**
@@ -473,7 +475,8 @@ const isReagent = (text: string): boolean => NEXT_REAGENT.exec(text)?.[0].length
  * and AlH, 3 for NaBH3CN, Ph3P, Et3N and CrO3, else 2 (the commonest; any of them can be typed over).
  */
 export function chemWord(w: string): string {
-  if (!/[A-Za-z]/.test(w)) return w;
+  // (no formula is that long)
+  if (w.length > MOST_LETTERS || !/[A-Za-z]/.test(w)) return w;
   const sub = (before: string, after: string) => {
     // (a cyanoborohydride has three H: NaBH3CN)
     if (/BH$/.test(before) && /^CN(?![a-z])/.test(after)) return '3';

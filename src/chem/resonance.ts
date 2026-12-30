@@ -299,8 +299,9 @@ function azideEnd(f: Frame, s: Lewis, i: number): boolean {
 /** Can an atom of EITHER have a double bond to this neighbor for its + and −? Phosphorus and sulfur to any, as in their ylides; selenium and a halogen to oxygen only (an iodonium ylide keeps its I⁺–C⁻). */
 const takesFrom = (f: Frame, i: number, from: number): boolean => f.sites[i].z === 15 || f.sites[i].z === 16 || EITHER.has(f.sites[i].z) && f.sites[from].z === 8;
 
-/** Is an atom drawn with no double bonds, or a halogen on oxygens alone, some of them double: a perchlorate drawn halfway, O=Cl²⁺ with three O⁻, can take the rest. */
-const toOxygen = (f: Frame, i: number): boolean => piAt(f, f.drawn, i) === 0 || HALOGENS.has(f.sites[i].z) && f.sites[i].nbrs.every((n) => f.sites[n.to].z === 8);
+/** Is an atom drawn with no double bonds, a halogen on oxygens alone, some of them double, or a sulfur or selenium with single bonds to all but oxygen: a perchlorate drawn halfway, O=Cl²⁺ with three O⁻, or a sulfone, O=S⁺ with an O⁻, can take the rest. */
+const toOxygen = (f: Frame, i: number): boolean => piAt(f, f.drawn, i) === 0 || HALOGENS.has(f.sites[i].z) && f.sites[i].nbrs.every((n) => f.sites[n.to].z === 8)
+  || (f.sites[i].z === 16 || f.sites[i].z === 34) && f.sites[i].nbrs.length === 4 && f.sites[i].nbrs.every((n) => !f.drawn.pi[n.b] || f.sites[n.to].z === 8);
 /** Phosphorus, sulfur, selenium or a halogen drawn with a plus charge and single bonds (or some to oxygen double already), some of that charge now gone into double bonds (Ph3P=CH2, Me2S=O; a sulfonate drawn S²⁺ takes two, a perchlorate drawn Cl³⁺ three). */
 function expands(f: Frame, s: Lewis, i: number): boolean {
   const q = chargeOf(f, s, i);

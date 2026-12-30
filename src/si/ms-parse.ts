@@ -143,9 +143,9 @@ const FOOT = () => guarded(/(?<f>[a-h])\b|\[(?<g>[a-h])\](?![A-Za-z])|\^(?<h>[a-
 
 // Compound labels: 3, 3a, 12b', S1, 4aa, (±)-5, ent-7, (R)-3b, (S,S)-3b, (1R,2S)-3b, cis-5a, trans-5h
 // (and both hands of a center, the (1RS,2SR)-3 of a racemate: IUPAC Recommendations 2013, P-93.1.3)
-// (a locant may have a letter or a prime, 3aR and 1'S; r and s after one are pseudoasymmetric centers, aR and Rp an axis and a plane: IUPAC 2013, P-31.1.4.3.4. No helix's M: "(M)-15" is a mass spectrum's loss of 15)
-const DESCRIPTOR = String.raw`(?:\d+[a-z]?'*(?:RS|SR|[RSEZrs])|RS|SR|[RSEZ]|[ap][RS]|[RS][ap]|E/Z|Z/E)\*?`;
-export const ID_PREFIX = String.raw`(?:\((?:[±+-]|${DESCRIPTOR}(?:,\s*${DESCRIPTOR})*|rac|rel|RS|DL|D,L)\)-|ent-|rac-|rel-|DL-|D,L-|cis-|trans-|meso-|syn-|anti-)`;
+// (a locant may have a letter or a prime, 3aR and 1'S; r and s after one are pseudoasymmetric centers, aR and Rp an axis and a plane: IUPAC 2013, P-31.1.4.3.4. A helix's M or P only before a number with a letter, (M)-3a: "(M)-15" is a mass spectrum's loss of 15)
+const DESCRIPTOR = String.raw`(?:\d+[a-z]?'*(?:RS|SR|E/Z|Z/E|[RSEZrs])|RS|SR|[RSEZ]|[ap][RS]|[RS][ap]|E/Z|Z/E)\*?`;
+export const ID_PREFIX = String.raw`(?:\((?:[±+-]|${DESCRIPTOR}(?:,\s*${DESCRIPTOR})*|rac|rel|RS|DL|D,L)\)-|\([MP]\)-(?=S?\d{1,3}[a-z])|ent-|rac-|rel-|DL-|D,L-|cis-|trans-|meso-|syn-|anti-)`;
 /** What says the same after an ID: "3-rac", "3a(rac)", "3(±)" (a habit of papers; IUPAC's own is the prefix, rac-: Recommendations 2013, P-93.1.3). */
 const ID_SUFFIX = String.raw`(?:-(?:rac|rel)|\((?:rac|rel|RS|±)\))`;
 export const ID_RE = new RegExp(String.raw`^${ID_PREFIX}?(?:S|SI-)?\d{1,3}[a-z]{0,3}'*${ID_SUFFIX}?$`);
@@ -1291,7 +1291,8 @@ export function sentenceRecords(text: string): Rec[] {
 export function mentionedIds(text: string): Set<string> {
   const t = normalize(text);
   return new Set(all(/(?:\b[Cc]ompounds?\s+|\b[Pp]roducts?\s+|\()((?:S|SI-)?\d{1,3}(?:[a-z]{1,3}|[A-Z]{1,2})'*)(?=[\s),;.:]|$)/g, t)
-    // ("(2R,3S)-butane-2,3-diol" has a descriptor there)
+    // ("(2R,3S)-butane-2,3-diol" and "(1r,4r)-cyclohexane-1,4-diol" have descriptors there)
+    .filter((m) => !(m[0].startsWith('(') && /^\d+[rs]$/.test(m[1]) && /^,\s?\d+[rs]\)-/.test(t.slice(m.index + m[0].length, m.index + m[0].length + 8))))
     .filter((m) => ID_RE.test(m[1]) || (m[0].startsWith('(') && /^\d+(?:RS|SR|[RSEZ])$/.test(m[1]) && /^(?:,\s?\d*(?:RS|SR|[RSEZ])\b|\)-)/.test(t.slice(m.index + m[0].length, m.index + m[0].length + 8)) ? false : m[0].startsWith('(') ? namedId(t.slice(Math.max(0, m.index - 80), m.index), m[1]) : findIds(m[0]).includes(m[1]))).map((m) => m[1]));
 }
 
