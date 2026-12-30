@@ -7079,8 +7079,8 @@ const joinsLast = (g: MiniGraph): boolean => {
 };
 
 /** The groups an alkylidene's carbon has beside its hydrogen, by their usual names. */
-const ON_YLIDENE = String.raw`(?:Ph|Me|Et|Ar|Cy|Mes|Tol|TMS|R[1-9]?|CH3|C6H5|C2H5|(?:[inst]-?)?(?:Pr|Bu)|CMe3|C\(CH3\)3|CMe2Ph|SiMe3|NMe2|F|Cl|Br|I)`;
-const YLIDENE = new RegExp(String.raw`\((=?)(?:CH(${ON_YLIDENE})|(${ON_YLIDENE})CH|C(Ph|Me|Et|Ar|R)2|(Ph|Me|Et|Ar|R)2C)\)`, 'g');
+const ON_YLIDENE = String.raw`(?:Ph|Me|Et|Ar|Cy|Mes|Tol|TMS|Bn|R[1-9]?|CH3|C6H5|C2H5|C6H4(?:Me|OMe|F|Cl|Br|CF3|NO2|NMe2)|CO2(?:Me|Et|tBu)|(?:[inst]-?)?(?:Pr|Bu)|CMe3|C\(CH3\)3|CMe2Ph|Si(?:Me|Et)3|NMe2|F|Cl|Br|I)`;
+const YLIDENE = new RegExp(String.raw`\((=?)(?:CH(${ON_YLIDENE})|CH\((${ON_YLIDENE})\)|(${ON_YLIDENE})CH|C(Ph|Me|Et|Ar|R)2|(Ph|Me|Et|Ar|R)2C)\)(\d*)`, 'g');
 /** The bonds a label's metal makes with electrons of its own: a ligand that gives a pair, PMe3, CO, an isocyanide, a carbene with two N or an alkene, is not counted. */
 function boundState(g: MiniGraph, m: number): number {
   const on = (i: number) => g.bonds.filter((b) => b.a === i || b.b === i);
@@ -7097,29 +7097,43 @@ function boundState(g: MiniGraph, m: number): number {
 /**
  * A metal's label with alkylidenes in brackets, Pd(CHPh)2, Cp2Ti(=CHPh)(PMe3) or W(CO)5(CPh2): each on the metal by a double bond, never a
  * chain of them, nor with the next ligand on their carbon. Read with a deuterium in the place of the double bond's second line, as the alkyl ligands
- * they are then. Null where the metal can't have them (Zn(CHPh)2, Cp2Zr(CHPh)2: a CHPh2 or CH2Ph mistyped), undefined for any other label.
+ * they are then. Null where the metal can't have them (Zn(CHPh)2, Cp2Zr(CHPh)2: a CHPh2 or CH2Ph mistyped), undefined for any other label, one
+ * with such a bracket in a ligand or a chain of its own too (NaO2C(CHPh)CH3, BrZn(CHMe)CO2Et, Pd(O(CMe2)2O)(PPh3)2).
  */
 function alkylidenes(label: string, ext: number, charge: number, link: boolean): LabelRead | null | undefined {
-  if (label.length > 120 || !label.includes('C') || /D(?![a-z])/.test(label.replace(/COD|NBD/g, ''))) return undefined;
-  let bare = false;
-  const asAlkyl = label.replace(YLIDENE, (_all, line: string, one?: string, first?: string, two?: string, before?: string) => {
+  // (a deuterium written, but not the D of an abbreviation, DMSO or DPPE)
+  if (label.length > 120 || !label.includes('C') || /D(?![a-z])/.test(label.replace(/[A-Z]{3,20}/g, (run) => (/CD|HD|DH/.test(run) ? run : '')))) return undefined;
+  let bare = false, depth = 0, upTo = 0, joined = false, counted = false, heads = 0;
+  const first = leadingMetal(label), lead = first === null ? -1 : (SYMBOLS[first] ?? '').length;
+  const asAlkyl = label.replace(YLIDENE, (all: string, line: string, one?: string, boxed?: string, first?: string, two?: string, before?: string, count?: string, at?: number) => {
+    // (one in a ligand's own brackets is that ligand's)
+    for (; upTo < at!; upTo++) depth += label[upTo] === '(' ? 1 : label[upTo] === ')' ? -1 : 0;
+    if (depth > 0) return all;
+    const after = label.slice(at! + all.length);
     if (!line) bare = true;
-    return one || first ? `(CHD${one ?? first})` : `(CD${two ?? before}2)`;
+    heads++;
+    // (with a carbon group after it and no bracket between, PdCl(CHMe)Ph, it may be a chain)
+    if (!line && !count && /^(?:C(?![a-z])|Me|Et|Ph|[in]?-?Pr|[inst]?-?Bu|Bn|Ar)/.test(after)) joined = true;
+    if (at === lead && Number(count) > 1 && !after) counted = true;
+    const on = one ?? boxed ?? first;
+    return `${on ? `(CHD${on})` : `(CD${two ?? before}2)`}${count ?? ''}`;
   });
-  // (one with its = written and read as before is left so, where this can't do it)
-  const none = bare ? null : undefined;
-  if (asAlkyl === label || !holdsMetal(label)) return undefined;
+  if (!heads || !holdsMetal(label)) return undefined;
   const own = readLabel(asAlkyl, ext, charge, 0, link), g = own.g, metals = g ? g.atoms.flatMap((a, i) => (!a.dummy && isMetal(a.z) ? [i] : [])) : [];
-  if (metals.length > 1) return undefined;
-  if (!g || own.over.length || own.doubt || !metals.length) return none;
+  if (!g || metals.length !== 1) return counted && !g ? null : undefined;
   const [m] = metals, column = groupNumber(g.atoms[m].z) ?? 0;
-  if (!dBlock(g.atoms[m].z) || column > 10) return none;
   const spare = new Set(g.atoms.flatMap((a, i) => (a.z === 1 && a.iso === 2 ? [i] : [])));
   const end = (b: { a: number; b: number }, i: number): number | undefined => (b.a === i ? b.b : b.b === i ? b.a : undefined);
   const carbons = new Set([...spare].flatMap((d) => g.bonds.flatMap((b) => end(b, d) ?? [])));
   const doubled = g.bonds.map((b) => (carbons.has(end(b, m) ?? -1) && b.order === 1 ? { ...b, order: 2 } : b));
-  // (each on the metal, and no more bonds than the metal has electrons for)
-  if (doubled.filter((b, i) => b !== g.bonds[i]).length !== spare.size) return none;
+  // (each on the metal; else a group's own carbon, in a chain)
+  if (!spare.size || doubled.filter((b, i) => b !== g.bonds[i]).length !== spare.size) return undefined;
+  const can = dBlock(g.atoms[m].z) && column <= 10;
+  if (joined && (!can || column < 5 || column > 9)) return undefined;
+  // (one with its = written and read as before is left so, where this can't do it; and on a main-group metal only a count of them says that they are ligands)
+  const none = !bare ? undefined : can || counted ? null : undefined;
+  if (!can) return none;
+  // (and no more bonds than the metal has electrons for)
   if (boundState({ atoms: g.atoms, bonds: doubled.filter((b) => !spare.has(b.a) && !spare.has(b.b)) }, m) + ext + g.atoms[m].charge + charge > (HIGHEST_STATE[SYMBOLS[g.atoms[m].z]] ?? column)) return none;
   const kept = g.atoms.flatMap((_a, i) => (spare.has(i) ? [] : [i])), place = new Map(kept.map((i, k) => [i, k]));
   return {

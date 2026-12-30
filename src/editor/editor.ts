@@ -531,7 +531,9 @@ function plainFormula(text: string): string {
 function saysWholeCharge(text: string, charge: number): boolean {
   const reads = [labelGraph(text, 1), labelGraph(text, 0)].filter((g) => !!g);
   if (reads.length) return reads.some((g) => netCharge(g) === charge);
-  return !/[+\-−–⁺⁻]/.test(text.trim().replace(/[\d⁰¹²³⁴-⁹]*[+\-−–⁺⁻]{1,9}$/, ''));
+  // (its text without that charge is a formula: not a word ending in a hyphen)
+  const body = text.trim().replace(/(?:\s\d|[⁰¹²³⁴-⁹])?[+\-−–⁺⁻]{1,9}$/, '').trim();
+  return !!body && !/[+\-−–⁺⁻]/.test(body) && !!labelGraph(plainScripts(body), 0);
 }
 
 /** Whether a name typed as a label is an element, alone or with its hydrogens, as applyLabel reads it: NH₂ and ¹³C too. */
@@ -13347,6 +13349,8 @@ export function applyCharge(doc: Doc, id: number, charge: number, circled: boole
   if (!a) return;
   // (the atom's own signs: one beside a neighbour, nearer it, is the neighbour's and stays)
   const near = ownSymbols(doc, a, CHARGE_SIGNS);
+  // (an isotope's ion typed on its own shows no hydrogens; with another charge it is an atom as any other, its hydrogens worked out)
+  if (a.asTyped && a.isotope && a.charge && charge !== a.charge && a.label === SYMBOLS[a.z]) doc.updateAtom(id, { label: null, asTyped: undefined });
   // a radical cation's or anion's •+ or •− shows the charge too: with a charge of one it takes the
   // new sign where it is; with any other it gives way to a plain radical dot in the same place
   // (the atom stays a radical) and the charge shows in the label

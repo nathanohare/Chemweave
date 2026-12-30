@@ -91,6 +91,17 @@ describe('a wedge drawn on a ring bond of a chair’s P=O or S=O', () => {
     doc.undo(); doc.undo(); doc.undo(); doc.undo();
     expect(centre(doc).out.map((b) => b.display)).toContain('wavy');
   });
+  it('leaves the wavy bond for a wedge of another ring', () => {
+    const doc = drawnFrom('C[C@H]1CCCC(C)(C2CC2)C1'); // (no source needed: a made-up ring)
+    const six = () => { const ring = [...doc.bonds.keys()].map((id) => doc.ringThroughBond(id)).find((r) => r?.length === 6)!; return viewRingOf(doc, ring) as { ring: Parameters<typeof stepRing>[1] }; };
+    doc.edit('Turn', () => stepRing(doc, six().ring, 'chair'));
+    const wavy = () => [...doc.bonds.values()].filter((b) => b.display === 'wavy').length, before = wavy();
+    const small = [...doc.bonds.values()].find((b) => doc.ringThroughBond(b.id)?.length === 3 && [b.a1, b.a2].some((id) => doc.degree(id) === 3))!;
+    const at = doc.degree(small.a1) === 3 ? small.a1 : small.a2;
+    doc.edit('Wedge', () => doc.updateBond(small.id, { display: 'wedge', a1: at, a2: small.a1 === at ? small.a2 : small.a1 }));
+    expect(before).toBeGreaterThan(0);
+    expect(wavy()).toBe(before);
+  });
   it('leaves a wavy bond someone drew', () => {
     const doc = drawnFrom('C[C@H]1CCCP(=O)(C)C1'); // (no source needed: a made-up ring)
     turn(doc, 'chair');
@@ -127,6 +138,20 @@ describe('alkylidenes on a metal, in brackets with a count', () => {
     expect(read('RuCl2(CHPh)(PCy3)2')).toEqual([2]);
     expect(read('W(CHtBu)2Cl2')).toEqual([2, 2]);
   });
+  it('are read beside other ligands with a D or hydrogens of their own', () => {
+    // (Grubbs's second catalyst, RuCl2(=CHPh)(H2IMes)(PCy3): Scholl et al., Org. Lett. 1999, 1, 953; the others made up of textbook ligands)
+    expect(read('RuCl2(CHPh)(H2IMes)(PCy3)')).toContain(2);
+    expect(read('Pd(CHPh)2(DMSO)')).toEqual([2, 2]);
+    expect(read('Pd(CHC6H4Me)2')).toEqual([2, 2]);
+  });
+  it('are not a CHR of a chain or of a ligand', () => {
+    // (no source needed: each read by its letters, atom by atom, hydrogens left out)
+    for (const [label, atoms] of [['NaO2C(CHPh)CH3', 12], ['BrZn(CHMe)CO2Et', 9], ['ClMg(CHMe)Et', 6], ['PdCl(CHMe)Ph', 10], ['Pd(O(CMe2)2O)(PPh3)2', 47], ['PtCl2(NH2(CHPh)2NH2)', 19], ['Bu3Sn(CHMe)2Ph', 23]] as const) {
+      const g = labelGraph(label, 0);
+      expect(g?.atoms.length, label).toBe(atoms);
+      expect(g!.bonds.some((b) => b.order === 2 && [b.a, b.b].some((i) => ['Pd', 'Pt', 'Zn', 'Mg', 'Na', 'Sn'].includes(SYMBOLS[g!.atoms[i].z]))), label).toBe(false);
+    }
+  });
   it('are not read on a metal that can’t have them, and it says so', () => {
     // (a zirconocene has two bonds to give, zinc and magnesium two: a CH2Ph or CHPh2 mistyped)
     for (const label of ['Zn(CHSiMe3)2', 'Cp2Zr(CHPh)2', 'Mg(CHPh)2']) {
@@ -147,6 +172,12 @@ describe('an isotope’s ion with more than one charge, on its own', () => {
       expect(chargeOf(doc, id), text).toBe(2);
       expect(smilesOf(readCdxml(writeCdxml(doc)).doc), `${text} saved and opened`).toBe(`[${mass}${SYMBOLS[z]}+2]`);
     }
+  });
+  it('is an atom as any other once its charge is changed', () => {
+    // (¹⁵N-ammonium, [15NH4+], and ¹⁵N-ammonia: textbook ions)
+    const { doc, id, a } = typedOver('¹⁵N²⁺');
+    doc.edit('Charge', () => applyCharge(doc, id, 1, false, () => ({ x: 0, y: 0 })));
+    expect([a().label, smilesOf(doc)]).toEqual([null, '[15NH4+]']);
   });
 });
 
@@ -172,6 +203,8 @@ describe('an ion typed over an ion', () => {
       const { doc, id, a } = typedOver(text, z, q);
       expect([chargeOf(doc, id), atomWarnings(doc, a()).length], `${text} over ${q}`).toEqual([charge, 0]);
     }
+    // (nor is the hyphen of a word a charge)
+    expect(typedOver('anti-', 7, 1).a().charge).toBe(1);
     // (a salt's last charge is not all of its charge, so the atom keeps its own)
     expect(typedOver('O-Na+', 8, -1).a().charge).toBe(-1);
   });

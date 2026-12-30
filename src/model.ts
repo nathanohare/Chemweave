@@ -3457,7 +3457,7 @@ export class Doc {
     if (('display' in patch || next.a1 !== b.a1) && next.order === 1 && (next.display === 'wedge' || next.display === 'hashWedge' || next.display === 'hollowWedge') && this.ringThroughBond(id)) {
       for (const bid of this.adj.get(next.a1) ?? []) {
         const w = this.bonds.get(bid);
-        if (w && bid !== id && w.shapeWavy && w.display === 'wavy') this.updateBond(bid, { display: 'solid', faceGuessed: true });
+        if (w && bid !== id && w.a1 === next.a1 && w.shapeWavy && w.display === 'wavy') this.updateBond(bid, { display: 'solid', faceGuessed: true });
       }
     }
     if ('faceGuessed' in patch && !patch.faceGuessed) delete next.faceGuessed;
