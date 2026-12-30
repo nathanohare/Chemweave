@@ -2,6 +2,7 @@
 
 import type { Atom, Bond, Doc } from '../model';
 import { atomLabelGraph } from './labels';
+import { visibleRepeatGroups } from './polymer';
 import { isLonePair, pairOwner, symbolShown } from './mechanism';
 import { alikeFlat, alikeIn, elementWord, gradeOne, hash, readLewis, reasonFor, type Lewis, type Resonance } from './resonance';
 import type { Flow } from './resonance';
@@ -153,6 +154,9 @@ function twoAlike(r: Resonance, id: number): boolean {
     seen.add(near[j]); arms.push(near[j]);
     // bounded: as above, for the other group
     for (let k = from; k < arms.length; k++) for (const n of base.neighbors(arms[k])) if (!seen.has(n.id)) { seen.add(n.id); arms.push(n.id); }
+    // (two chains drawn the same with other numbers on their repeat brackets are two groups: brackets round one part of these atoms and not another)
+    const all = new Set([id, ...arms]);
+    if (visibleRepeatGroups(base).some((g) => { const held = g.inner.filter((x) => all.has(x)).length; return held && held < all.size; })) continue;
     const sided = (x: number) => (base.adj.get(x) ?? []).some((bid) => { const b = base.bonds.get(bid)!; return holdsSides(base, b) && !!sideOf(base, b.a1, b.a2, (n) => n, (p, q) => alikeFlat(r, p, q)); });
     if (!arms.some((x) => handOf(base, x, (n) => n) || sided(x))) return true;
   }

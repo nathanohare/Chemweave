@@ -2,7 +2,7 @@
 // #2738, #2740 and #2743). Each failed before its fix.
 import { describe, expect, it } from 'vitest';
 import { countElectrons } from '../src/chem/electrons';
-import { unpairedRepeats, unpairedRepeatText } from '../src/chem/polymer';
+import { unpairedRepeats, unpairedRepeatText, visibleRepeatGroups } from '../src/chem/polymer';
 import { plainMeasure } from '../src/chem/reaction';
 import { resonanceOf, type Flow, type Resonance } from '../src/chem/resonance';
 import { checkAttempt } from '../src/chem/resonance-check';
@@ -66,6 +66,20 @@ describe('Practice Resonance Structures', () => {
     // (with a chlorine on one of the methyls it is one)
     expect(check(acid(true, 'wedge', 17), acid(false, 'hashWedge', 17)).text).toContain('points the other way');
     expect(check(acid(true, 'wedge', 17), acid(false, 'wedge', 17))).toMatchObject({ ok: true });
+    // (nor where the two chains have other numbers on their repeat brackets, (CH2)3CH3 and (CH2)5CH3)
+    const chains = (first: boolean, way: 'wedge' | 'hashWedge', counts: string[]) => {
+      const doc = build([[0, 0], [0, 1], [-0.87, -0.5], [0.87, -0.5], [-0.87, 1.5, 8, first ? {} : minus], [0.87, 1.5, 8, first ? minus : {}], [-1.74, 0], [1.74, 0]],
+        [[0, 1, 1, way], [0, 2], [0, 3], [1, 4, first ? 2 : 1], [1, 5, first ? 1 : 2], [2, 6], [3, 7]]);
+      doc.edit('Brackets', () => counts.forEach((repeat, k) => {
+        const at = (x: number) => 200 + (k ? 0.87 + x : -0.87 + x) * L, up = 200 - 1.1 * L, down = 200 + 0.1 * L;
+        doc.addShape({ kind: 'bracket', x1: at(-0.4), y1: down, x2: at(-0.4), y2: up, bracketPair: k + 1 });
+        doc.addShape({ kind: 'bracket', x1: at(0.4), y1: up, x2: at(0.4), y2: down, bracketPair: k + 1, repeat });
+      }));
+      expect(visibleRepeatGroups(doc).map((g) => g.inner.length)).toEqual(counts.map(() => 1));
+      return doc;
+    };
+    expect(check(chains(true, 'wedge', ['3', '5']), chains(false, 'hashWedge', ['3', '5'])).text).toContain('points the other way');
+    expect(check(chains(true, 'wedge', []), chains(false, 'hashWedge', []))).toMatchObject({ ok: true });
     // (nor where the two groups are alike but for a wedge on either of them, or are an (E)- and a (Z)-propenyl group)
     const two = (first: boolean, way: 'wedge' | 'hashWedge', on: number) => build([[0, 0], [0, 1], [-0.87, -0.5], [0.87, -0.5], [-0.87, 1.5, 8, first ? {} : minus], [0.87, 1.5, 8, first ? minus : {}], [-1.74, 0, 17], [-0.87, -1.5], [1.74, 0, 17], [0.87, -1.5]],
       [[0, 1, 1, way], [0, 2], [0, 3], [1, 4, first ? 2 : 1], [1, 5, first ? 1 : 2], [2, 6, 1, on === 0 ? 'wedge' : 'solid'], [2, 7], [3, 8, 1, on === 1 ? 'wedge' : 'solid'], [3, 9]]);
