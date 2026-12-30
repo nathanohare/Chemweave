@@ -27,7 +27,8 @@ import { itemsToSvg } from '../render/svg';
 import { copyPictureItems, copySvg } from '../io/clipboard';
 import { writeFile, PICTURE, SVG } from '../io/files';
 import { saveCopy } from '../io/save-copy';
-import { canvasPng } from '../render/picture';
+import { bitmapScale, canvasPng, EXPORT_MAX_PIXELS, EXPORT_MAX_SIDE } from '../render/picture';
+import { pngWithDpi } from '../render/emf-read';
 import { inchesShown, inchesText } from './length-unit';
 import { fitEnergyUnit, isEnergyUnit } from '../energy-unit';
 
@@ -373,16 +374,17 @@ export class SheetCharts {
     this.patch((x) => ({ ...x, series: x.series.map((s) => clean({ ...s, labels: on || undefined })) }), 'Data Labels');
   }
 
-  /** The chart as shapes in points, and a bitmap of it. */
-  private pictureOf(c: Chart, dpi = 300, data = this.dataOf(c)): { items: ReturnType<typeof chartItems>; canvas: HTMLCanvasElement } {
-    return { items: chartItems(c, data), canvas: chartCanvas(c, data, dpi / 96) };
+  /** The chart as shapes in points, and a bitmap of it, at fewer dots per inch than asked for where the bitmap would be larger than a browser can draw. */
+  private pictureOf(c: Chart, asked = 300, data = this.dataOf(c)): { items: ReturnType<typeof chartItems>; canvas: HTMLCanvasElement; dpi: number } {
+    const dpi = 72 * bitmapScale(c.w * 0.75, c.h * 0.75, asked, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS);
+    return { items: chartItems(c, data), canvas: chartCanvas(c, data, dpi / 96), dpi };
   }
 
   async copyPicture(): Promise<void> {
     const c = this.chart;
     if (!c) return;
-    const p = this.pictureOf(c);
-    this.host.flash(await copyPictureItems(p.items, { x1: 0, y1: 0, x2: c.w * 0.75, y2: c.h * 0.75 }, p.canvas, 300, 'Save as Picture').catch((e: unknown) => `Could not copy: ${String(e)}`));
+    const p = this.pictureOf(c), fewer = p.dpi < 299 ? ` At ${Math.round(p.dpi)} dpi, the most for a chart this big.` : '';
+    this.host.flash(await copyPictureItems(p.items, { x1: 0, y1: 0, x2: c.w * 0.75, y2: c.h * 0.75 }, p.canvas, p.dpi, 'Save as Picture').then((m) => m + fewer).catch((e: unknown) => `Could not copy: ${String(e)}`));
   }
 
   async copySvg(): Promise<void> {
@@ -409,10 +411,10 @@ export class SheetCharts {
     const type = svg ? SVG : PICTURE;
     const name = `${(plainTitle(c.title) || 'Chart').replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Chart'}.${type.extension}`;
     await saveCopy(name, type, async (where) => {
-      const p = this.pictureOf(c, Math.max(72, Math.min(1200, Number(got.dpi) || 300)), numbers);
-      const data = svg ? itemsToSvg(p.items, { x1: 0, y1: 0, x2: c.w * 0.75, y2: c.h * 0.75 }) : new Uint8Array(await (await canvasPng(p.canvas)).arrayBuffer());
+      const asked = Math.max(72, Math.min(1200, Number(got.dpi) || 300)), p = svg ? null : this.pictureOf(c, asked, numbers);
+      const data = !p ? itemsToSvg(chartItems(c, numbers), { x1: 0, y1: 0, x2: c.w * 0.75, y2: c.h * 0.75 }) : pngWithDpi(new Uint8Array(await (await canvasPng(p.canvas)).arrayBuffer()), p.dpi);
       await writeFile(where.ref, where.name, data, type);
-      this.host.flash(`Saved ${where.name}.`);
+      this.host.flash(`Saved ${where.name}${p && p.dpi < asked - 1 ? ` at ${Math.round(p.dpi)} dpi (the most for a chart this big)` : ''}.`);
     }, (e) => { throw e; });
   }
 

@@ -139,11 +139,13 @@ export function polymerForm(doc: Doc, atoms: readonly number[], species: readonl
   const maps = o.mapped && ids.some((id) => d.atoms.get(id)?.mapNo)
     ? atomMapsIn(toMolfile(d, ids, '', { species: typed, enhanced: true, flagOwners: flags, held, maps: true }).molblock, sets.length) : undefined;
   const outside = new Set(ids.filter((id) => !all.some((g) => g.inside.has(id))));
+  // (an ion typed beside the chain is of its ends, also where every drawn atom is in brackets)
+  const beside = typed.filter((s) => !groupsRound(left, s.from ?? s).length);
   return {
     molblock: ex.molblock, sets, ...(maps ? { maps } : {}),
     groups: all.map(({ group }, i) => ({ label: group.text, sets: [...numbers].filter(([key]) => key.split(',').includes(String(i))).map(([, n]) => n) })),
     units: all.map(({ inside, holds }) => cutMolfile(d, ids, inside, typed.filter(holds), flags, held)),
-    ends: outside.size ? cutMolfile(d, ids, outside, typed.filter((s) => !groupsRound(left, s.from ?? s).length), flags, held) : '',
+    ends: outside.size || beside.length ? cutMolfile(d, ids, outside, beside, flags, held) : '',
   };
 }
 

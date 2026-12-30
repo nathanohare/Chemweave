@@ -47,8 +47,10 @@ export function bondChanges(s: Step, brought: readonly number[] = []): BondChang
   const kek = s.opt.kekule?.[0] ?? new Set<string>();
   // (a by-product of the step before, on screen beside what this one uses, keeps its bonds)
   const beside = standsBeside(s.A, usedAtoms(s.A, s.map));
+  // (structures too large to be paired automatically: what an atom with no partner becomes isn't known, so its bonds are neither broken nor made)
+  const large = !!s.map.large, paired = new Set(s.map.nmap.values());
   for (const [k, b] of s.A.bonds) {
-    if (beside.has(b.b)) continue;
+    if (beside.has(b.b) || large && !(s.map.nmap.has(b.b) && s.map.nmap.has(b.e))) continue;
     const to = carried.get(k);
     if (to === undefined) { breaking.push({ id: Number(k), lines: 0 }); continue; }
     if (kek.has(k)) continue;
@@ -58,7 +60,7 @@ export function bondChanges(s: Step, brought: readonly number[] = []): BondChang
   const came = new Set(brought.map(String));
   for (const [k, b] of s.B.bonds) {
     // (a reagent's bonds were there before it: they only come on screen with this step)
-    if (came.has(b.b) && came.has(b.e)) continue;
+    if (came.has(b.b) && came.has(b.e) || large && !(paired.has(b.b) && paired.has(b.e))) continue;
     const from = back.get(k);
     if (from === undefined) { forming.push({ id: Number(k), lines: 0 }); continue; }
     if (kek.has(from)) continue;

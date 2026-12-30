@@ -7,6 +7,7 @@
 
 import { Doc, type Contents } from '../model';
 import type { Vec } from '../geom';
+import { carryFlag, flagAtom, flagOwners, isChiralFlag } from './chiral-flag';
 import { marksOf } from './pins';
 import { keptRepeatGroups } from './polymer';
 import { hydrogensOfGroups, looseH } from './ring-views';
@@ -133,9 +134,19 @@ export function repeatPairsIn(c: Contents): { shapes: number[]; poly: Vec[] }[] 
 export function structureMover(doc: Doc): (atoms: Iterable<number>, d: Vec, together?: Atoms, skip?: ReadonlySet<number>) => void {
   const bracketsOf = repeatBracketsOf(doc);
   const moved = new Set<number>();
+  // (a chiral flag stuck to no atom goes with the structure it is read as belonging to, and is stuck to it then, so it isn't read as another's at its new place)
+  const flags = new Map<number, number>();
+  if ([...doc.shapes.values()].some((s) => isChiralFlag(s) && !s.pin)) for (const [first, s] of flagOwners(doc)) if (!s.pin && !s.locked) flags.set(first, s.id);
   return (atoms, d, together, skip) => {
     const ids = [...atoms];
     if (!ids.length) return;
+    if (flags.size) for (const a of ids) {
+      const flag = flags.get(a);
+      if (flag === undefined || moved.has(flag) || skip?.has(flag)) continue;
+      moved.add(flag);
+      const near = flagAtom(doc, doc.shapes.get(flag)!, a);
+      if (near !== undefined) carryFlag(doc, flag, near, d);
+    }
     for (const id of bracketsOf(together ?? new Set(ids), ids)) {
       if (moved.has(id) || skip?.has(id)) continue;
       moved.add(id);

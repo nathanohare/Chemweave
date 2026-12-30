@@ -10,13 +10,20 @@ import { shownTurned } from './diatomic-bridge';
 import { atomLabelGraph } from './labels';
 import { sideBonds } from './molfile';
 import { keptRepeatGroups } from './polymer';
-import { contactBond, PYRAMIDAL, shownDescriptor } from './stereo';
+import { contactBond, PYRAMIDAL, shownDescriptor, stereoAnchor, stereoSense } from './stereo';
 
 /**
  * Which way from a phosphorus or sulfur the metal its lone pair goes to is drawn, for each one taken without it (its atom id): all that is
- * kept of the metal, which is then no part of the drawing the ligand is written from.
+ * kept of the metal, which is then no part of the drawing the ligand is written from. `mark`: a wedge (1) or hash (6) from the atom on that bond, which goes with it.
  */
-export type Held = ReadonlyMap<number, Vec>;
+export type Held = ReadonlyMap<number, HeldAt>;
+export interface HeldAt extends Vec { mark?: 1 | 6 }
+
+/** The wedge (1) or hash (6) that a bond has at its narrow end at atom `id`, as `Held` keeps it. */
+export function markAt(doc: Doc, id: number, b: Bond): { mark?: 1 | 6 } {
+  const sense = stereoAnchor(doc, b) === id ? stereoSense(b) : null;
+  return sense === 'up' ? { mark: 1 } : sense === 'down' ? { mark: 6 } : {};
+}
 
 /** Whether a bond is a lone pair's to an acceptor, for the atom `id` that has the pair: a dative one, or a plain one to a metal, which is the same drawn otherwise (not an ionic or a hydrogen bond, which takes no pair). */
 export function holdsLonePair(doc: Doc, id: number, b: Bond): boolean {
@@ -50,10 +57,10 @@ export function hydrogensHeldBy(doc: Doc, ids: ReadonlySet<number>, leftOut?: Re
 }
 
 /** The atoms that `ids` are taken without, each on the lone pair of a phosphorus or a sulfur of theirs or a contact beside it, and where those they are read by stand. Null for none. `ids`: with hydrogensHeldBy's. */
-export function acceptorsOf(doc: Doc, ids: ReadonlySet<number>, leftOut?: ReadonlySet<number>): { outside: Set<number>; held: Map<number, Vec>; ids: ReadonlySet<number> } | null {
+export function acceptorsOf(doc: Doc, ids: ReadonlySet<number>, leftOut?: ReadonlySet<number>): { outside: Set<number>; held: Map<number, HeldAt>; ids: ReadonlySet<number> } | null {
   const hs = hydrogensHeldBy(doc, ids, leftOut);
   if (hs.length) ids = new Set([...ids, ...hs]);
-  const outside = new Set<number>(), held = new Map<number, Vec>();
+  const outside = new Set<number>(), held = new Map<number, HeldAt>();
   for (const id of ids) {
     const bonds = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !leftOut?.has(b.id)), far = (b: Bond) => (b.a1 === id ? b.a2 : b.a1);
     const away = bonds.filter((b) => !ids.has(far(b)) && (holdsLonePair(doc, id, b) || contactBond(b) && !!doc.atoms.get(id)!.label));
@@ -66,7 +73,7 @@ export function acceptorsOf(doc: Doc, ids: ReadonlySet<number>, leftOut?: Readon
     if (!to || others.some((b) => !ids.has(far(b))) || (others.length !== 3 && !(a.label && others.length === 2))) continue;
     // (a metal on another atom of the label, the O of S(O), says nothing of the P's or S's own lone pair)
     if (a.label && (!PYRAMIDAL.has(atomLabelGraph(a, others.length)?.atoms[0]?.z ?? 0) || !sideBonds(doc, id).includes(pairs[0].id))) continue;
-    held.set(id, { x: to.x - a.x, y: to.y - a.y });
+    held.set(id, { x: to.x - a.x, y: to.y - a.y, ...markAt(doc, id, pairs[0]) });
   }
   return outside.size ? { outside, held, ids } : null;
 }
@@ -122,6 +129,9 @@ function metalsAtGroups(doc: Doc, ids: ReadonlySet<number>): number[] {
   const out = new Set<number>();
   for (const g of keptRepeatGroups(doc)) {
     const across = g.crossing.map((c) => far(doc.bonds.get(c.bond)!, c.inner)), taken = across.filter((id) => ids.has(id)).length;
+    // (and one that the brackets have beside its ligand, whose count is the complex's: withoutAcceptors takes them off)
+    // (and one across brackets round the ligand alone, but not at an end of a chain's: Me–[OCH2CH2]3–Pd copied without either end is the group, as with a carbon there)
+    if (!taken && g.inner.some((id) => ids.has(id))) for (const id of across.length > 1 ? g.inner : [...g.inner, ...across]) if (beside.has(id)) out.add(id);
     if (!taken || (taken === 1 && across.length > 1)) continue;
     const inner = new Set(g.inner), next = [...g.inner, ...across].filter((id) => beside.has(id));
     for (const id of next) out.add(id);
@@ -136,6 +146,16 @@ function metalsAtGroups(doc: Doc, ids: ReadonlySet<number>): number[] {
 }
 
 /**
+ * The brackets of `alone`, the drawing `doc` without the metals a ligand is taken without, that the ligand has alone: the metal was one of their group's
+ * atoms, or inside them. Not those round the whole complex (its count), nor those round all of the ligand, where only the bond to the metal crossed them,
+ * nor those of a chain that ends at the metal (one bond across them is then left, as a branch has).
+ */
+export function bracketsAlone(doc: Doc, alone: Doc): Set<number> {
+  const across = new Map(keptRepeatGroups(doc).map((g) => [g.label.id, g.crossing.length]));
+  return new Set(keptRepeatGroups(alone).filter((g) => g.crossing.length > 1 || (g.crossing.length > 0 && g.crossing.length === across.get(g.label.id))).flatMap((g) => [g.label.id, g.other.id]));
+}
+
+/**
  * The drawing without the metals that the atoms `ids` are taken without, and where they stood; null where there are none. A ligand is written from this,
  * as a copy of it is, so that a label is read (S(NH) from its S or its N) and a repeat group drawn out as in the ligand alone. `owners`: each structure's
  * chiral flag, as flagOwners has them for the drawing, or `given`. `ids`: the atoms to write, with the hydrogens they are read by (hydrogensHeldBy).
@@ -143,11 +163,17 @@ function metalsAtGroups(doc: Doc, ids: ReadonlySet<number>): number[] {
 export function withoutAcceptors(doc: Doc, ids: ReadonlySet<number>, given?: ReadonlyMap<number, Shape>): { doc: Doc; ids: number[]; held: Held; owners: Map<number, Shape> } | null {
   const pairs = acceptorsOf(doc, ids), lines = metalsAtGroups(doc, pairs?.ids ?? ids);
   if (!pairs && !lines.length) return null;
-  const found = { ids: pairs?.ids ?? ids, held: pairs?.held ?? new Map<number, Vec>(), outside: new Set([...(pairs?.outside ?? []), ...lines]) };
+  const found = { ids: pairs?.ids ?? ids, held: pairs?.held ?? new Map<number, HeldAt>(), outside: new Set([...(pairs?.outside ?? []), ...lines]) };
   ids = found.ids;
   const out = new Doc();
   out.loadFrom(doc);
   out.bulk(() => { for (const id of found.outside) out.removeAtom(id); });
+  // (the count round a complex is not its ligand's: the brackets whose atoms were taken out of them, but those a ligand has alone)
+  const groups = keptRepeatGroups(doc).filter((g) => g.inner.some((id) => found.outside.has(id)) || g.crossing.some((c) => { const b = doc.bonds.get(c.bond)!; return found.outside.has(b.a1) || found.outside.has(b.a2); }));
+  if (groups.length) {
+    const own = bracketsAlone(doc, out);
+    out.bulk(() => { for (const g of groups) for (const s of [g.label.id, g.other.id]) if (!own.has(s)) out.removeShape(s); });
+  }
   const turn = turnedAsDrawn(doc, out, ids);
   if (turn.length) out.bulk(() => { for (const [id, just] of turn) out.updateAtom(id, { just }); });
   // (two ligands on one metal are one structure in the drawing, with one flag for both)

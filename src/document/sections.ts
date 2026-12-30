@@ -144,17 +144,21 @@ function sameBodies(a: HeaderFooter['bodies'], b: HeaderFooter['bodies'], object
   return HF_KEYS.every((k) => {
     const x = a[k], y = b[k];
     if (x === y) return true;
-    if (!x || !y || textLength(x) !== textLength(y)) return false;
-    // (the two of a file are asked about many times over, for each way that one section may go on with the other)
-    const met = lastSame.get(x);
-    if (objects && met?.to === y && met.objects === objects) return met.same;
-    const same = JSON.stringify(x) === JSON.stringify(y) || (!!objects && contentKey(x, objects) === contentKey(y, objects));
-    if (objects) lastSame.set(x, { to: y, objects, same });
+    if (!x || !y) return false;
+    // (the two of a file are asked about many times over, for each section and each way that it may go on with the other)
+    const met = objects && compared.get(x)?.get(y);
+    if (met && met.objects === objects) return met.same;
+    const same = textLength(x) === textLength(y) && (JSON.stringify(x) === JSON.stringify(y) || (!!objects && contentKey(x, objects) === contentKey(y, objects)));
+    if (objects) {
+      let to = compared.get(x);
+      if (!to) compared.set(x, to = new WeakMap());
+      to.set(y, { objects, same });
+    }
     return same;
   });
 }
-/** What each body read from a file was last compared with. */
-const lastSame = new WeakMap<HfBody, { to: HfBody; objects: Record<number, DocObject | undefined>; same: boolean }>();
+/** What each body read from a file was compared with. */
+const compared = new WeakMap<HfBody, WeakMap<HfBody, { objects: Record<number, DocObject | undefined>; same: boolean }>>();
 const textLength = (b: HfBody): number => b.runs.reduce((n, r) => n + r.text.length, 0);
 
 /** Whether a header and footer have text or anything else of their own for a first page (Word keeps it with Different First Page off too). */
