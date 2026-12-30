@@ -48,7 +48,7 @@ function valueBlocks(n: Node, value: boolean, out: number[], old = false, inArra
     // (in an argument that takes a block, the old way would take all of it: =SUM(@A1:A3))
     // (nor would it take one of the answers of a function that can give a block: =@IFERROR(A1:A3,0) is the first of them, where the old way gave the function one cell)
     case 'at':
-      if (!old && (n.x.t === 'arr' || (n.x.t === 'fn' ? GIVES_BLOCK.has(n.x.name) : !value && (n.x.t === 'ref' ? n.x.v.kind !== 'cell' || n.x.v.spill : isBlockName(n.x))))) out.push(0);
+      if (!old && (!value || (n.x.t !== 'ref' && n.x.t !== 'name')) && canGiveBlock(n.x, names)) out.push(0);
       if (!old) valueBlocks(n.x, false, out, old, inArray, place, among, names);
       return;
     case 'neg': case 'pct': valueBlocks(n.x, true, out, old, inArray, place, among, names); return;
@@ -76,6 +76,25 @@ function valueBlocks(n: Node, value: boolean, out: number[], old = false, inArra
       return;
     }
     default: return;
+  }
+}
+
+/**
+ * Can this give a block of values, as far as is written? A function can when it is one of those that do, or when an argument of which
+ * it takes one value (a rank, a number to round) can: LARGE(A1:A3,{1,2}), ROW(IF(TRUE,A1:A3)). Said of too many rather than too few:
+ * an @ not needed does no harm in the file, and one left out changes the answer.
+ */
+function canGiveBlock(n: Node, names?: ReadonlySet<string>): boolean {
+  switch (n.t) {
+    case 'arr': case 'call': return true;
+    case 'ref': return n.v.kind !== 'cell' || !!n.v.spill;
+    case 'name': return !!names?.has(nameParts(n.v).name.toUpperCase());
+    case 'neg': case 'pct': return canGiveBlock(n.x, names);
+    case 'bin': return canGiveBlock(n.l, names) || canGiveBlock(n.r, names);
+    case 'fn':
+      if (GIVES_BLOCK.has(n.name) || DYNAMIC_FUNCTIONS.has(n.name)) return true;
+      return n.args.some((a, k) => (['TRANSPOSE', 'ROW', 'COLUMN'].includes(n.name) || takesOneValue(n.name, k)) && canGiveBlock(a, names));
+    default: return false;
   }
 }
 
