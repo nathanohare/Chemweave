@@ -20,4 +20,3 @@ Fixed: Charts: a curve fitted on a logarithmic x axis no longer stretches the y 
 Fixed: Charts: a fitted line on a logarithmic y axis shows its small end where it is less than a billionth of the largest value.
 Fixed: Excel files: a formula in a damaged .xls file whose list of sheets ends too early reads the right sheet.
 Fixed: Excel files: a sheet's own name that is left out of a very large .xls file shows #N/A in the cells that use it, not the value of the workbook's name of the same words.
-Changed: Spreadsheet: Fill Down and Fill Right with thousands of blocks selected beside thousands of arrays are about 20 times faster.

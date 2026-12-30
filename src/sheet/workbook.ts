@@ -19,8 +19,8 @@ import { ACS_1996, ANSWERS_STEP, keepAnswers } from '../style';
 import { Chart, mapChartRefs } from './chart';
 import { Dashboard, mapDashboardRefs, renameTableInDashboard } from './dashboard';
 import { type RefToken, Node, parseFormula, shiftFormula, adjustFormula, adjustRef, mapRefs, moveNameRef, moveNameRefWith, nameRefAt, nameTreeAt, refText, breakSheetInFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, nameParts, tokenize, type Token } from './formula';
-import { evaluatePart, FUNCTION_NAMES, SeveralSheets, evaluate, evaluateArg, blockOnSheet, giveRef, givenRef, refOnSheet, oneOfArray, type Given, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized, refRange } from './evaluate';
-import { Arg, isBlock, isMulti, MAX_ARRAY, MAX_BLOCK, MAX_RANGE, TooManyCells, rowsOf } from './args';
+import { evaluatePart, resetLambdaCalls, FUNCTION_NAMES, SeveralSheets, evaluate, evaluateArg, blockOnSheet, giveRef, givenRef, refOnSheet, oneOfArray, type Given, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized, refRange } from './evaluate';
+import { Arg, isBlock, isMulti, MAX_ARRAY, MAX_BLOCK, MAX_RANGE, TooManyCells, rowsOf, rowSize } from './args';
 import { BlockCache } from './block-cache';
 import { anyWithin } from '../sorted';
 import { type DefinedName, isRelativeName, nameFinder, qualifyNames } from './names';
@@ -1679,8 +1679,17 @@ export class Sheet {
       cut(ys, x.range.r1, R.r1, R.r2); cut(ys, x.range.r2 + 1, R.r1, R.r2);
     }
     if (!onlyKept) {
-      for (const c of this.colStyles.keys()) if (c >= R.c1 && c <= R.c2) { cut(xs, c, R.c1, R.c2); cut(xs, c + 1, R.c1, R.c2); }
-      for (const row of this.rowStyles.keys()) if (row >= R.r1 && row <= R.r2) { cut(ys, row, R.r1, R.r2); cut(ys, row + 1, R.r1, R.r2); }
+      // (lines side by side with the same formatting are one part: thousands of rows by thousands of columns, each with its own, made millions)
+      const looks = new Map<CellStyle, string>(), look = (st: CellStyle | undefined) => { if (!st) return ''; let k = looks.get(st); if (k === undefined) looks.set(st, (k = JSON.stringify(st))); return k; };
+      const lines = (set: Set<number>, styles: ReadonlyMap<number, CellStyle>, lo: number, hi: number) => {
+        for (const [k, st] of styles) {
+          if (k < lo || k > hi) continue;
+          if (look(styles.get(k - 1)) !== look(st)) cut(set, k, lo, hi);
+          if (look(styles.get(k + 1)) !== look(st)) cut(set, k + 1, lo, hi);
+        }
+      };
+      lines(xs, this.colStyles, R.c1, R.c2);
+      lines(ys, this.rowStyles, R.r1, R.r2);
     }
     const X = [...xs].sort((a, b) => a - b), Y = [...ys].sort((a, b) => a - b);
     // (each formatting worked out once, not again for each of the thousands of parts that have it)
@@ -3659,6 +3668,43 @@ export class Sheet {
 
 /** Columns per sheet in the index of which formulas read which cells. */
 const READER_COLS = 1 << 15;
+
+/** A reference across more columns than this is kept once for them all (a thousand sums of whole rows out to column XFD would make sixteen million entries). */
+const WIDE_COLS = 64;
+
+/** Which formulas read each column: [first row, last row, formula] for each reference, one after another. */
+class Readers {
+  private cols = new Map<number, number[]>();
+  /** By sheet: [first column, last column, first row, last row, formula] of each wide reference. */
+  private wide = new Map<number, number[]>();
+  add(si: number, c1: number, c2: number, r1: number, r2: number, i: number): void {
+    if (c2 - c1 >= WIDE_COLS) {
+      const list = this.wide.get(si);
+      if (list) list.push(c1, c2, r1, r2, i); else this.wide.set(si, [c1, c2, r1, r2, i]);
+      return;
+    }
+    for (let k = si * READER_COLS + c1; k <= si * READER_COLS + c2; k++) {
+      const list = this.cols.get(k);
+      if (list) list.push(r1, r2, i); else this.cols.set(k, [r1, r2, i]);
+    }
+  }
+  /** Tell `each` the formulas that read any of the rows r1 to r2 of a column (sheet × READER_COLS + column). */
+  into(k: number, r1: number, r2: number, each: (i: number) => void): void {
+    const own = this.cols.get(k), wide = this.wide.get(Math.floor(k / READER_COLS)), col = k % READER_COLS;
+    if (own) for (let j = 0; j < own.length; j += 3) if (own[j] <= r2 && r1 <= own[j + 1]) each(own[j + 2]);
+    if (wide) for (let j = 0; j < wide.length; j += 5) if (wide[j + 2] <= r2 && r1 <= wide[j + 3] && wide[j] <= col && col <= wide[j + 1]) each(wide[j + 4]);
+  }
+}
+
+/** The most changes (a cell's, a column's width…) the undo steps kept hold between them: sorting 100,000 cells twenty times over. */
+const UNDO_CHANGES = 2_000_000;
+/** The steps kept whatever they hold. */
+const UNDO_KEPT = 5;
+
+const cellsIn = (R: Range): number => (R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1);
+
+/** The most cells whose molecules are kept while the sheets are worked out (identityCache), unless one block alone holds more. */
+const IDENTITY_CELLS = 5_000_000;
 /** The most running totals (SUM down one column) kept while sheets are worked out. */
 const RUNNING_MAX = 4_000_000;
 
@@ -3744,7 +3790,15 @@ export function sumRangesIn(n: Node, named: (name: string) => RefToken | undefin
         x.args.forEach((a) => walk(a));
         break;
       case 'call': walk(x.f, x.args.map(ref)); x.args.forEach((a) => walk(a)); break;
-      case 'bin': walk(x.l); walk(x.r); break;
+      case 'bin': {
+        // (1+1+1+… of thousands of terms nests as deep on its left: gone down in a loop)
+        const right: Node[] = [];
+        let l: Node = x;
+        while (l.t === 'bin') { right.push(l.r); l = l.l; } // bounded: down the formula's own tree
+        walk(l);
+        for (let i = right.length - 1; i >= 0; i--) walk(right[i]);
+        break;
+      }
       case 'neg': case 'pct': case 'at': walk(x.x); break;
       case 'arr': x.rows.forEach((r) => r.forEach((a) => walk(a))); break;
       default: break;
@@ -3969,7 +4023,7 @@ interface Graph {
   /** For each formula, the formulas that read it. */
   dependents: number[][];
   /** For each sheet and column (sheet × READER_COLS + column): first row, last row and formula of each reference into it. */
-  readers: Map<number, number[]>;
+  readers: Readers;
   /** Formulas in a loop, or reading one: they stay #CIRC! until the formulas change. */
   loop: boolean[];
   /** The formulas in the order they were worked out (each after those it reads). */
@@ -4138,7 +4192,7 @@ export class Workbook {
       if (entry.changes.length) {
         entry.after = after?.() ?? before;
         this.undoList.push(entry);
-        if (this.undoList.length > 500) this.undoList.shift();
+        this.trimUndo();
         this.redoList.length = 0;
         this.edits++;
         this.recalcAfter(entry.changes);
@@ -4146,6 +4200,17 @@ export class Workbook {
       }
     }
     return result!;
+  }
+
+  /** Keep the last 500 steps, and of those only as many as hold UNDO_CHANGES changes between them (the last UNDO_KEPT always, so a large sort can still be undone after a few cells are typed). */
+  private trimUndo(): void {
+    const list = this.undoList;
+    let from = Math.max(0, list.length - 500), held = 0;
+    for (let i = list.length - 1; i >= from; i--) {
+      held += list[i].changes.length;
+      if (held > UNDO_CHANGES && i < list.length - UNDO_KEPT) from = i + 1;
+    }
+    if (from) list.splice(0, from);
   }
 
   /** Set while building when cells went in without a record (Sheet.loadRepeatedRows). */
@@ -4716,6 +4781,7 @@ export class Workbook {
    */
   recalc(): void {
     this.recalcs++;
+    resetLambdaCalls();
     // (arrays that spill one way, then the other, and back again stop once a layout comes round again)
     const seen = new Set([this.spillSignature()]);
     for (let pass = 0; pass < spillPasses(this.arrayCount()); pass++) {
@@ -4962,7 +5028,7 @@ export class Workbook {
     const dependents: number[][] = nodes.map(() => []);
     const indeg = new Array<number>(nodes.length).fill(0);
     // which formulas read each column: [first row, last row, formula] for each reference
-    const readers = new Map<number, number[]>();
+    const readers = new Readers();
     // as far across as the cells held and the arrays spilled last time (they spill again below;
     // one that comes out wider is worked out in another pass, which reaches it)
     const readTo = this.sheets.map((s) => { let c = s.lastCol; for (const R of lastSpills.get(s)?.values() ?? []) c = Math.max(c, R.c2); return c; });
@@ -5012,12 +5078,7 @@ export class Workbook {
           dependents[dep].push(i);
           indeg[i]++;
         }
-        for (let col = c1; col <= Math.min(c2, readTo[si]); col++) {
-          const k = si * READER_COLS + col;
-          let list = readers.get(k);
-          if (!list) readers.set(k, (list = []));
-          list.push(r1, r2, i);
-        }
+        readers.add(si, c1, Math.min(c2, readTo[si]), r1, r2, i);
         const cols = formulaRowsByCol.get(s);
         if (!cols) continue;
         const add = (dep: number | undefined) => {
@@ -5398,6 +5459,7 @@ export class Workbook {
 
   /** `now`: which side of each change is in place (undo puts back 'before'). */
   private recalcChanged(changes: Change[], now: 'before' | 'after'): boolean {
+    resetLambdaCalls();
     const g = this.graph;
     if (!g || g.sheets.length !== this.sheets.length || g.sheets.some((s, i) => s !== this.sheets[i])) return false;
     const typed: { s: Sheet; si: number; key: number; cell: Cell | undefined }[] = [];
@@ -5436,10 +5498,8 @@ export class Workbook {
     // the formulas that read the changed cells
     const start = new Set<number>();
     for (const t of typed) {
-      const list = g.readers.get(t.si * READER_COLS + colOf(t.key));
-      if (!list) continue;
       const r = rowOf(t.key);
-      for (let j = 0; j < list.length; j += 3) if (list[j] <= r && r <= list[j + 1]) start.add(list[j + 2]);
+      g.readers.into(t.si * READER_COLS + colOf(t.key), r, r, (i) => start.add(i));
     }
     // formulas using INDIRECT or OFFSET might read any cell
     this.takeSizedSums(g);
@@ -5586,8 +5646,7 @@ export class Workbook {
       const col = colOf(inp.key), r = rowOf(inp.key);
       // the index of readers covers the columns in use; anything further out could be read by any formula
       if (si < 0 || col > g.bounds[si].lastCol) { all = true; break; }
-      const list = g.readers.get(si * READER_COLS + col);
-      if (list) for (let j = 0; j < list.length; j += 3) if (list[j] <= r && r <= list[j + 1]) start.add(list[j + 2]);
+      g.readers.into(si * READER_COLS + col, r, r, (i) => start.add(i));
     }
     const inputKeys = new Set(inputs.map((i) => `${i.s.uid}|${i.key}`));
     const todo = new Set<number>();
@@ -5619,10 +5678,7 @@ export class Workbook {
       for (const R of ranges) {
         if (!R) continue;
         if (si < 0 || R.c2 > g.bounds[si].lastCol) { all = true; break; }
-        for (let col = R.c1; col <= R.c2; col++) {
-          const list = g.readers.get(si * READER_COLS + col);
-          if (list) for (let j = 0; j < list.length; j += 3) if (list[j] <= R.r2 && R.r1 <= list[j + 1]) start.push(list[j + 2]);
-        }
+        for (let col = R.c1; col <= R.c2; col++) g.readers.into(si * READER_COLS + col, R.r1, R.r2, (i) => start.push(i));
       }
       if (all) break;
     }
@@ -5845,14 +5901,7 @@ export class Workbook {
       // computed references, which are evaluated again after each table is filled.
       const readers = new Set<number>();
       const offset = sheetIndex.get(s)! * READER_COLS;
-      for (let c = R.c1; c <= R.c2; c++) {
-        const list = g.readers.get(offset + c);
-        if (!list) continue;
-        for (let j = 0; j < list.length; j += 3) {
-          const reader = list[j + 2];
-          if (list[j] <= R.r2 && list[j + 1] >= R.r1 && !g.loop[reader]) readers.add(reader);
-        }
-      }
+      for (let c = R.c1; c <= R.c2; c++) g.readers.into(offset + c, R.r1, R.r2, (reader) => { if (!g.loop[reader]) readers.add(reader); });
       for (const reader of readers) needs[count + reader].push(i);
     });
 
@@ -5986,10 +6035,8 @@ export class Workbook {
     const start = new Set<number>();
     for (const t of cells) {
       const si = g.sheets.indexOf(t.s);
-      const list = si < 0 ? undefined : g.readers.get(si * READER_COLS + colOf(t.key));
-      if (!list) continue;
       const r = rowOf(t.key);
-      for (let j = 0; j < list.length; j += 3) if (list[j] <= r && r <= list[j + 1]) start.add(list[j + 2]);
+      if (si >= 0) g.readers.into(si * READER_COLS + colOf(t.key), r, r, (i) => start.add(i));
     }
     const stack = [...start];
     while (stack.length) {
@@ -6214,8 +6261,8 @@ export class Workbook {
    */
   private spill(s: Sheet, key: number, a: Arg, checked = false): Value {
     this.forgetRunningSums();
-    const rows = rowsOf(a);
-    const h = rows.length, w = rows[0]?.length ?? 0;
+    // (its size first: a range of millions of empty cells that can't spill is not filled out)
+    const { h, w } = rowSize(a);
     const r0 = rowOf(key), c0 = colOf(key);
     const R = this.blockRange(key, h, w);
     const blocked = checked ? null : this.blockedSpill(s, key, h, w);
@@ -6225,6 +6272,7 @@ export class Workbook {
       s.spillWanted.set(key, R);
       return full;
     }
+    const rows = rowsOf(a);
     // empty cells come out as 0, as Excel spills them
     const cell = (v: Value): Value => { const t = tidyValue(v); return t === null ? 0 : t; };
     for (let i = 0; i < h; i++) for (let j = 0; j < w; j++) {
@@ -6279,9 +6327,12 @@ export class Workbook {
   private identityCache = new Map<string, { s: Sheet; R: Range; rows: (string | CellError | null)[][]; failure?: ChemistryEngineError }>();
   /** The keys of identityCache by sheet and column, to forget only the blocks holding cells that changed. */
   private identityCols = new Map<Sheet, Map<number, Set<string>>>();
+  /** How many cells they hold between them. */
+  private identityCells = 0;
   private forgetAllIdentities(): void {
     this.identityCache.clear();
     this.identityCols.clear();
+    this.identityCells = 0;
   }
   /** Forget the molecules kept for the blocks that hold any cell of R. */
   private forgetIdentities(s: Sheet, R: Range | undefined): void {
@@ -6291,7 +6342,7 @@ export class Workbook {
       for (const key of keys) {
         const e = this.identityCache.get(key);
         if (e && !rangesOverlap(e.R, R)) continue;
-        this.identityCache.delete(key);
+        if (this.identityCache.delete(key) && e) this.identityCells -= cellsIn(e.R);
         for (let c = e ? e.R.c1 : 0; e && c <= e.R.c2; c++) cols.get(c)?.delete(key);
       }
     };
@@ -6572,6 +6623,8 @@ export class Workbook {
           out.push(line);
         }
         const R: Range = { r1: r.r1, c1: r.c1, r2, c2 };
+        if (this.identityCells + cellsIn(R) > IDENTITY_CELLS) this.forgetAllIdentities();
+        if (!this.identityCache.has(key)) this.identityCells += cellsIn(R);
         this.identityCache.set(key, { s, R, rows: out, failure });
         let cols = this.identityCols.get(s);
         if (!cols) this.identityCols.set(s, (cols = new Map()));
