@@ -198,18 +198,19 @@ export function adjustTemplate(text: string, on: string, ch: SheetChange, first:
   const limit = (ch.axis === 'row' ? MAX_ROWS : MAX_COLS) - 1;
   const by = (r: RefToken, d: number): RefToken => ({ ...r, a: { ...r.a, [key]: r.a[key] + d }, ...(r.b ? { b: { ...r.b, [key]: r.b[key] + d } } : {}) });
   /** Past the first row (column), from the sheet's last one back. */
-  const wrapped = (r: RefToken): RefToken => { const on = (c: CellRef): CellRef => ({ ...c, [key]: c[key] < 0 ? c[key] + limit + 1 : c[key] }); return { ...r, a: on(r.a), ...(r.b ? { b: on(r.b) } : {}) }; };
+  const wrapped = (r: RefToken): RefToken => { const back = (c: CellRef): CellRef => ({ ...c, [key]: c[key] < 0 ? c[key] + limit + 1 : c[key] }); return { ...r, a: back(r.a), ...(r.b ? { b: back(r.b) } : {}) }; };
   /** Where one of the formula's own cells is afterwards (null: taken out). */
   const now = (p: number) => (p < ch.at ? p : p < ch.at - ch.count ? null : p + ch.count);
   return mapRefs(text, (r) => {
     const a = adjustRef(r, on, ch);
     const corners = r.b ? [r.a, r.b] : [r.a];
-    // (round the edge for the first of them: as the last reads it, a cell on this side)
-    if (round && !r.broken && last > first && (r.sheet ?? on).toLowerCase() === ch.sheet.toLowerCase() && r.kind !== (ch.axis === 'row' ? 'cols' : 'rows') && corners.every((c) => !c[abs] && c[key] - first > limit / 2 && c[key] + last - first > limit)) {
-      const there = now(last), here = now(first);
-      if (there === null || here === null) return a;
-      const seen = adjustRef(by(r, last - first - limit - 1), on, ch);
-      return seen.broken ? a : wrapped(by(seen, here - there));
+    // (round the edge for the first of them, the cell above for all the others: as far from its own cell as before)
+    const round1 = (c: CellRef): boolean => c[key] - first > limit / 2 && c[key] + last - first > limit;
+    if (round && !r.broken && last > first && (r.sheet ?? on).toLowerCase() === ch.sheet.toLowerCase() && r.kind !== (ch.axis === 'row' ? 'cols' : 'rows') && corners.every((c) => !c[abs]) && corners.some(round1)) {
+      const here = now(first);
+      if (here === null) return a;
+      const moved = (c: CellRef): CellRef => ({ ...c, [key]: c[key] - (round1(c) ? limit + 1 : 0) + here - first });
+      return wrapped({ ...r, a: moved(r.a), ...(r.b ? { b: moved(r.b) } : {}) });
     }
     if (ch.count > 0 || !a.broken || r.broken || corners.some((c) => c[abs])) return a;
     const far = Math.min(last - first, limit - Math.max(...corners.map((c) => c[key])));
@@ -218,7 +219,7 @@ export function adjustTemplate(text: string, on: string, ch: SheetChange, first:
     const seen = adjustRef(by(r, far), on, ch);
     if (seen.broken) return a;
     const out = by(seen, here - there);
-    return out.a[key] < 0 || (out.b && out.b[key] < 0) ? a : out;
+    return out.a[key] < 0 || (out.b && out.b[key] < 0) ? (round ? wrapped(out) : a) : out;
   });
 }
 

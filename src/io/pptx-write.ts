@@ -39,7 +39,7 @@ import { drawingBeside } from './extract-drawing';
 import { contentsAlt, titleOverlaps, roughCaptionBox } from '../accessibility';
 import type { Selection } from '../editor/editor';
 import { isFigureFrame } from '../editor/frames';
-import { Package, NS, REL, emu, fromEmu, xml, xmlAttr, hex6, szOf, spcOf, spcPtsOf, MediaFiles, structureAltText, isMadeAlt, bytesHash, sameBytes, runTextXml, MAX_COORD } from './ooxml';
+import { Package, NS, REL, emu, fromEmu, xml, xmlAttr, hex6, szOf, spcOf, spcPctOf, spcPtsOf, MediaFiles, structureAltText, isMadeAlt, bytesHash, sameBytes, runTextXml, MAX_COORD } from './ooxml';
 import { SLIDE_SIZE_TYPES, hasItems, boxFrame, type Frame } from '../deck/deck';
 import { templateName } from '../deck/templates';
 import { masterBoxes } from '../deck/master-view';
@@ -848,10 +848,10 @@ export function paragraphsXml(c: Caption, explicit: ExplicitLook | null, default
     attrs.push(`algn="${align === 'center' ? 'ctr' : align === 'right' ? 'r' : align === 'justify' ? (kept?.dist ? 'dist' : 'just') : 'l'}"`);
     let inner = '';
     // line spacing: the paragraph's own, else the box's (21.1.2.2.5)
-    if (ps.linePt) inner += `<a:lnSpc><a:spcPts val="${spcPtsOf(ps.linePt)}"/></a:lnSpc>`;
-    else if (ps.line) inner += `<a:lnSpc><a:spcPct val="${Math.round(ps.line * 100000)}"/></a:lnSpc>`;
+    if (ps.linePt && ps.linePt > 0) inner += `<a:lnSpc><a:spcPts val="${spcPtsOf(ps.linePt)}"/></a:lnSpc>`;
+    else if (ps.line) inner += `<a:lnSpc><a:spcPct val="${spcPctOf(ps.line)}"/></a:lnSpc>`;
     else if (c.lineHeight) inner += `<a:lnSpc><a:spcPts val="${spcPtsOf(c.lineHeight)}"/></a:lnSpc>`;
-    else if (c.lineSpacing && c.lineSpacing !== 1) inner += `<a:lnSpc><a:spcPct val="${Math.round(c.lineSpacing * 100000)}"/></a:lnSpc>`;
+    else if (c.lineSpacing && c.lineSpacing !== 1) inner += `<a:lnSpc><a:spcPct val="${spcPctOf(c.lineSpacing)}"/></a:lnSpc>`;
     if (ps.spaceBefore) inner += `<a:spcBef><a:spcPts val="${spcPtsOf(ps.spaceBefore)}"/></a:spcBef>`;
     if (ps.spaceAfter) inner += `<a:spcAft><a:spcPts val="${spcPtsOf(ps.spaceAfter)}"/></a:spcAft>`;
     const indent = ps.indent ?? 0;
@@ -3418,7 +3418,7 @@ function footerShape(id: number, name: string, ph: string, r: Rect, m: Master, t
 /** The master's title style. */
 function titleLevel(m: Master): string {
   const f = masterFmt(m, 'title');
-  return `<a:lvl1pPr algn="${algnOf(masterBoxes(m)[0].justify)}" defTabSz="914400" rtl="0" eaLnBrk="1" latinLnBrk="0" hangingPunct="1"><a:lnSpc><a:spcPct val="${Math.round((f.lineSpacing ?? 1) * 100000)}"/></a:lnSpc>${spacingXml(f.spaceBefore, f.spaceAfter, true)}${levelBulletXml(f.bullet ?? 'none', 0)}` +
+  return `<a:lvl1pPr algn="${algnOf(masterBoxes(m)[0].justify)}" defTabSz="914400" rtl="0" eaLnBrk="1" latinLnBrk="0" hangingPunct="1"><a:lnSpc><a:spcPct val="${spcPctOf(f.lineSpacing ?? 1)}"/></a:lnSpc>${spacingXml(f.spaceBefore, f.spaceAfter, true)}${levelBulletXml(f.bullet ?? 'none', 0)}` +
     `<a:defRPr sz="${szOf(m.titleSize)}" b="${m.titleBold ? 1 : 0}"${f.italic ? ' i="1"' : ''} kern="1200"><a:solidFill><a:srgbClr val="${hex6(m.titleColor)}"/></a:solidFill><a:latin typeface="+mj-lt"/><a:ea typeface="+mj-ea"/><a:cs typeface="+mj-cs"/></a:defRPr></a:lvl1pPr>`;
 }
 
@@ -3460,7 +3460,7 @@ function bodyLevels(m: Master): string {
     const markLeft = l * 1.6 * em, textLeft = markLeft + 1.1 * em;
     // (the master's bullets and spacing, from Slide Master view; bullets on every level as they come)
     out.push(`<a:lvl${l + 1}pPr marL="${emu(textLeft)}" indent="${emu(markLeft - textLeft)}" algn="${algn}" defTabSz="914400" rtl="0" eaLnBrk="1" latinLnBrk="0" hangingPunct="1">` +
-      `<a:lnSpc><a:spcPct val="${Math.round((f.lineSpacing ?? 1) * 100000)}"/></a:lnSpc>${spacingXml(f.spaceBefore, f.spaceAfter, false)}${levelBulletXml(f.bullet ?? 'bullet', l)}` +
+      `<a:lnSpc><a:spcPct val="${spcPctOf(f.lineSpacing ?? 1)}"/></a:lnSpc>${spacingXml(f.spaceBefore, f.spaceAfter, false)}${levelBulletXml(f.bullet ?? 'bullet', l)}` +
       `<a:defRPr sz="${levelSizes(m)[l]}"${f.bold ? ' b="1"' : ''}${f.italic ? ' i="1"' : ''} kern="1200"><a:solidFill><a:srgbClr val="${hex6(m.textColor)}"/></a:solidFill><a:latin typeface="+mn-lt"/><a:ea typeface="+mn-ea"/><a:cs typeface="+mn-cs"/></a:defRPr></a:lvl${l + 1}pPr>`);
   }
   return out.join('');
@@ -3486,7 +3486,7 @@ function lvl1Xml(f: PlaceholderFmt & { algn?: string; color?: string }): string 
   ].join('');
   const kids = (f.color ? `<a:solidFill><a:srgbClr val="${hex6(f.color)}"/></a:solidFill>` : '') + (f.font ? `<a:latin typeface="${xmlAttr(f.font)}"/>` : '');
   return `<a:lvl1pPr${marL}${f.algn ? ` algn="${f.algn}"` : ''}>` +
-    (f.lineSpacing !== undefined ? `<a:lnSpc><a:spcPct val="${Math.round(f.lineSpacing * 100000)}"/></a:lnSpc>` : '') +
+    (f.lineSpacing !== undefined ? `<a:lnSpc><a:spcPct val="${spcPctOf(f.lineSpacing)}"/></a:lnSpc>` : '') +
     (f.spaceBefore !== undefined ? `<a:spcBef><a:spcPts val="${spcPtsOf(f.spaceBefore)}"/></a:spcBef>` : '') +
     (f.spaceAfter !== undefined ? `<a:spcAft><a:spcPts val="${spcPtsOf(f.spaceAfter)}"/></a:spcAft>` : '') +
     (f.bullet ? levelBulletXml(f.bullet, 0) : '') +

@@ -727,8 +727,8 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
     const written = plainDigits(String(nucleus ?? '')).replace(/\{[^{}]{0,20}\}|[([]\s?1H\s?[)\]]|(?:(?:broadband|BB)[\s-])?(?:1H|19F|31P)[\s-](?:(?:broadband|BB)[\s-])?dec(?:oupled|oupling|\.)/gi, ''), iso = leadingIsotope(written);
     return /DEPT|COSY|TOCSY|HSQC|HMQC|HMBC|NOE|ROE|DOSY|INADEQUATE/i.test(written) || /\d[A-Z][a-z]?(?![A-Za-z]).*[^\dA-Za-z.](?:[12]H|7Li|1[01]B|13C|1[45]N|17O|19F|29Si|31P|77Se|119Sn|195Pt)(?![A-Za-z])/.test(written) ? '' : iso;
   };
-  // (the nucleus whose shifts and frequency a report lists: a DEPT's too, never one of a 2D spectrum's two, "1H-13C HSQC")
-  const listed = (nucleus: string): string => oneD(nucleus) || (/DEPT/i.test(nucleus) ? leadingIsotope(nucleus) : '');
+  // (the nucleus whose shifts and frequency a report lists: a DEPT's too, never one of a 2D spectrum's two, "1H-13C HSQC" or "1H-13C HSQC-DEPT")
+  const listed = (nucleus: string): string => oneD(nucleus) || (/DEPT/i.test(nucleus) && !/COSY|HSQC|HMQC|HMBC/i.test(nucleus) ? leadingIsotope(nucleus) : '');
   // 2. ¹³C signal count, 3. ¹H integration (approximate by design)
   if (facts?.info) {
     reports.forEach((r, i) => {

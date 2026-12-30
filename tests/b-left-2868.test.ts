@@ -56,10 +56,18 @@ describe('PowerPoint files', () => {
     const all = (re: RegExp) => [...x.matchAll(re)].map((m) => Number(m[1]));
     // (ST_TextSpacingPoint: 0 to 158400, and ST_TextPoint: -400000 to 400000; ECMA-376 Part 1, 20.1.10.78 and 20.1.10.74)
     expect(all(/<a:spcPts val="([^"]+)"/g).filter((n) => !(n >= 0 && n <= 158_400))).toEqual([]);
+    const lines = async (para: object) => {
+      const d = new Doc();
+      d.edit('Type', () => { d.addCaption({ x: 50, y: 50, justify: 'left', runs: [{ text: 'lines' }], paras: [para] }); });
+      return /<a:lnSpc>.*?<\/a:lnSpc>/.exec(strFromU8(unzipSync(await saved(1, () => ({ slides: [{ id: 1, layout: 'blank', doc: d, notes: '' }] } as never)))['ppt/slides/slide1.xml']))?.[0];
+    };
+    // (ST_TextSpacingPercent: 0 to 13200000, 20.1.10.77; a height below nothing is left out)
+    expect(await lines({ line: 5000 })).toBe('<a:lnSpc><a:spcPct val="13200000"/></a:lnSpc>');
+    expect(await lines({ linePt: -5 })).toBeUndefined();
     expect([Math.max(...all(/<a:spcPts val="([^"]+)"/g)), ...all(/ spc="([^"]+)"/g)]).toEqual([158_400, 400_000]);
   });
   it('keep the slides of Set Up Show’s From and To where one before them is missing from the file', async () => {
-    const show = async (lost: number[], from: number, to: number) => {
+    const show = async (lost: number[], from: number, to?: number) => {
       const files = unzipSync(await saved(6, () => ({ settings: { show: { type: 'speaker', from, to } } })));
       for (const k of lost) delete files[`ppt/slides/slide${k}.xml`];
       const got = readPptx(zipSync(files));
@@ -69,6 +77,9 @@ describe('PowerPoint files', () => {
     expect(await show([], 3, 5)).toEqual([3, 5]);
     expect(await show([2], 3, 5)).toEqual([2, 4]);
     expect(await show([3, 5], 3, 5)).toEqual([3, 3]);
+    // (the last ones missing, with a From alone after them)
+    expect(await show([5, 6], 5)).toEqual([undefined, undefined]);
+    expect(await show([6], 5)).toEqual([5, undefined]);
     // (none of them left: the whole show)
     expect(await show([3, 4], 3, 4)).toEqual([undefined, undefined]);
   });

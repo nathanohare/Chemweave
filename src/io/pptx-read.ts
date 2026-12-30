@@ -1039,7 +1039,8 @@ class Reader {
     if (show && inFile > listed.length && listed.length) {
       const { from, to, ...rest } = show, upTo = (v: number) => (v > inFile ? listed.length + (v - inFile) : listed.filter((x) => x.nth <= v).length);
       const first = from === undefined || from < 1 ? from : upTo(from - 1) + 1, last = to === undefined || to < 1 ? to : upTo(to);
-      show = last !== undefined && last < (first ?? 1) && to! >= (from ?? 1) ? rest : { ...rest, ...(first !== undefined ? { from: first } : {}), ...(last !== undefined ? { to: last } : {}) };
+      const none = (last !== undefined && last < (first ?? 1) && to! >= (from ?? 1)) || (last === undefined && first !== undefined && first > listed.length && from! <= inFile);
+      show = none ? rest : { ...rest, ...(first !== undefined ? { from: first } : {}), ...(last !== undefined ? { to: last } : {}) };
     }
     // (From/To count the file's slides: a canvas's keyframe slides are one slide here; coordinators #232)
     if (show && joined.joined && (show.from !== undefined || show.to !== undefined)) {

@@ -794,5 +794,7 @@ export function structureAltText(smiles: string | null): string {
 export const szOf = (pt: number): number => (Number.isFinite(pt) ? Math.max(100, Math.min(400_000, Math.round(pt * 100))) : 1800);
 /** A space between lines or paragraphs in points as DrawingML's spcPts, 0 to 158400 hundredths of a point (ST_TextSpacingPoint, ECMA-376 Part 1, 20.1.10.78). */
 export const spcPtsOf = (pt: number): number => (Number.isFinite(pt) ? Math.max(0, Math.min(158_400, Math.round(pt * 100))) : 0);
+/** Line spacing as so many lines as DrawingML's spcPct, 0 to 13200000 thousandths of a percent (ST_TextSpacingPercent, 20.1.10.77). */
+export const spcPctOf = (lines: number): number => (Number.isFinite(lines) ? Math.max(0, Math.min(13_200_000, Math.round(lines * 100_000))) : 100_000);
 /** Character spacing in points as DrawingML's spc, -400000 to 400000 hundredths of a point (ST_TextPoint, 20.1.10.74). */
 export const spcOf = (pt: number): number => (Number.isFinite(pt) ? Math.max(-400_000, Math.min(400_000, Math.round(pt * 100))) : 0);

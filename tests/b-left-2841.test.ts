@@ -15,7 +15,7 @@ import { setReviewAuthor } from '../src/document/revisions';
 import { newCondFormat } from '../src/sheet/conditional';
 import { MAX_ROWS } from '../src/sheet/refs';
 import { Doc, type Atom, type Bond } from '../src/model';
-import { adductDisplay } from '../src/si/chem';
+import { adductDisplay, parseAdduct as adductOfSi } from '../src/si/chem';
 import { allWarnings } from '../src/si/checks';
 import { MemoryFolder } from '../src/si/folder';
 import { SiProject, valuesOf } from '../src/si/project';
@@ -44,6 +44,16 @@ describe('a rule that reads the cell above, written for the first row', () => {
     wb.edit('Delete', () => s.deleteRows(8, 3));
     expect(formulas(s)).toEqual([[[[0, 97]], '=A1<>A1048576']]);
     expect(MAX_ROWS).toBe(1_048_576);
+    // (also with the change at either end of the list, and for the cell above together with its own)
+    for (const change of [(x: Sheet) => x.insertRows(99, 1), (x: Sheet) => x.deleteRows(98, 1), (x: Sheet) => x.deleteRows(95, 4), (x: Sheet) => x.deleteRows(0, 3), (x: Sheet) => x.insertRows(0, 2)]) {
+      const t = ruled(['Sheet1'], 0, '=A1<>A1048576');
+      t.wb.edit('Change', () => change(t.s));
+      const [[ranges, f]] = formulas(t.s) as unknown as [number[][], string][], first = ranges[0][0] + 1;
+      expect(f).toBe(`=A${first}<>A${first === 1 ? 1048576 : first - 1}`);
+    }
+    const both = ruled(['Sheet1'], 0, '=SUM(A1048576:A1)>0');
+    both.wb.edit('Insert', () => both.s.insertRows(5, 1));
+    expect(formulas(both.s)[0][1]).toBe('=SUM(A1048576:A1)>0');
   });
   it('and where it reads another sheet', () => {
     const { wb, s } = ruled(['Data', 'Other'], 1, '=Data!A1048576>0');
@@ -90,6 +100,8 @@ describe('the charge of an ion', () => {
     // (no source needed: how the text is read, not a mass)
     const z = (t: string) => parseAdduct(t).z;
     expect([z('[M+2H]++'), z('[M+2H]⁺⁺'), z('[M-2H]--'), z('[M+H]＋'), z('[M－H]－')]).toEqual([2, 2, -2, 1, -1]);
+    const si = (t: string) => adductOfSi(t).z;
+    expect([si('[M+2H]++'), si('[M-2H]--'), si('[M+H]＋')]).toEqual([si('[M+2H]2+'), si('[M-2H]2-'), si('[M+H]+')]);
     for (const t of ['[M+H]+-', '[M+H]+++++']) expect(() => z(t), t).toThrow();
   });
 });
@@ -119,9 +131,16 @@ describe('a link under the mouse', () => {
       return items.some((x) => /Remove (?:Hyperlink|Link)/.test(x));
     };
     // (the t of this, the space before it nearer to the link, and the one after it nearer to the link)
-const [before, link, after] = line.pieces;
+    const [before, link, after] = line.pieces;
     // (on its first letter, and on the half of the space before it and of the one after it that is nearer to it)
     expect([link.x + 2, link.x - 1, after.x + 1].map(offered)).toEqual([true, false, false]);
+    // (and past the end of a line that ends with a link)
+    const { dm: dm2, f: f2 } = await docMode({ runs: [{ text: 'See ' }, { text: 'this page', link: LINK }], paras: [{}] });
+    const v2 = (dm2 as unknown as { view: typeof v }).view;
+    v2.setZoom(1);
+    const last = f2.layout().text.lines[0], end = last.pieces[1];
+    v.scroller = v2.scroller; v.toScreen = (x, y) => v2.toScreen(x, y);
+    expect([end.x + end.w - 2, end.x + end.w + 60].map(offered)).toEqual([true, false]);
     expect([before.text, link.text, after.text]).toEqual(['See ', 'this page', ' for more']);
   });
 });
@@ -141,6 +160,7 @@ describe('Practice Resonance Structures', () => {
     if (typeof r === 'string') throw new Error(r);
     const said = (to: Doc) => checkAttempt(r, to, new Map([...from.atoms.keys()].map((id, k) => [id, [...to.atoms.keys()][k]]))).text;
     expect(said(allyl({ charge: 0, radical: 'triplet' }))).toContain('two unpaired electrons');
+    expect(said(allyl({ charge: 0, radical: 'triplet' }))).not.toContain('Draw them as a lone pair');
     expect(said(allyl({}, 'dative'))).toContain('dative or ionic bond');
   });
 });
@@ -154,6 +174,7 @@ describe('the report of a 2D spectrum', () => {
     };
     // (δ 7.26 is where CHCl3 is in CDCl3: Fulmer et al., Organometallics 2010, 29, 2176; and 13C at 101 MHz is not with 1H at 600 MHz)
     expect(said('1H', '1H NMR (600 MHz, CDCl3) δ 7.26 (s, 1H).').sort()).toEqual(['frequency', 'impurity']);
+    for (const kind of ['1H-13C HSQC-DEPT', '1H-13C edited HSQC (DEPT)']) expect(said(kind, `${kind} (600 MHz, CDCl3) δ 7.26 (s, 1H).`), kind).toEqual([]);
     expect(said('1H-13C HSQC', '1H-13C HSQC (600 MHz, CDCl3) δ 7.26 (s, 1H).')).toEqual([]);
   });
 });
