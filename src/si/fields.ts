@@ -96,10 +96,10 @@ export const hrmsLineFormat = (settings: Record<string, unknown> | null | undefi
   return v === 'formula-first' || v === 'ion-last' || v === 'with-error' ? v : 'ion-first';
 };
 /** The 1D nucleus a report's nucleus field names: "13C" for "13C", "13C{1H}" and "¹³C" (an isotope, with a decoupling in
- *  braces or none, and nothing after it); else the field as written ("1H-13C HSQC", "13C DEPT-135", "Other NMR"). */
+ *  braces or none, and only "NMR" after it: "13C NMR"); else the field as written ("1H-13C HSQC", "13C DEPT-135", "Other NMR"). */
 export function reportNucleus(nucleus: string): string {
-  const m = /^\s*(\d{1,3}[A-Z][a-z]?)\s{0,3}(?:\{[^{}]{0,20}\})?\s*$/.exec(plainDigits(nucleus));
-  return m ? m[1] : nucleus;
+  const m = /^\s*(\d{1,3}[A-Z][a-z]?)(?:[\s-]{0,3}\{[^{}]{0,20}\}){0,4}(?:[\s-]{0,3}NMR)?\s*$/.exec(plainDigits(nucleus));
+  return m && !/^\d+D$/.test(m[1]) ? m[1] : nucleus;
 }
 export const NUCLEI = ['1H', '13C', '19F', '31P', '11B', '15N', '29Si', '2H', '77Se', '119Sn', '195Pt'] as const;
 export const SPECTRUM_TYPES = ['1H', '13C', '19F', '31P', '11B', 'Other NMR', '2D NMR', 'HPLC/SFC', 'IR', 'Other'] as const;

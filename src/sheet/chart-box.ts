@@ -527,6 +527,9 @@ export function boxFromCaches(chart: Chart, caches: ChartCache[], cut?: { values
 function sameAsTyped(a: ChartBox, b: ChartBox): boolean {
   const refs = chartRefs(a.chart);
   if (a.chart.kind !== b.chart.kind || boxSheetName(a) !== boxSheetName(b) || JSON.stringify(refs) !== JSON.stringify(chartRefs(b.chart))) return false;
+  // (a name typed in is in no cell: one renamed in Word or PowerPoint is a name of its own)
+  const typed = (c: Chart) => JSON.stringify(c.series.map((s) => (s.nameText || !s.name?.startsWith('=') ? s.name ?? '' : null)));
+  if (typed(a.chart) !== typed(b.chart)) return false;
   if (!refs.every((f) => /^=?[^!]+!\$?[A-Z]+\$?\d+(:\$?[A-Z]+\$?\d+)?$/i.test(f))) return false;
   const charted = refs.flatMap((f) => formulaRefs(f)).map(refRange);
   // (few cells differ but aren't charted: with more, the series tell)
@@ -571,7 +574,7 @@ export function sameBoxData(a: ChartBox, b: ChartBox, olderBox = false, da = box
   // (labels are saved as they are drawn, a date or 50%: read back they are that text)
   // (an x-y chart saves only the numbers of its x values, compared as such: a text among them is a gap in the file)
   const xy = isXY(a.chart.kind);
-  const labels = (p: (typeof da)[number], f: (typeof da)[number], q: (typeof da)[number]) => (xy && p.cats.length === q.cats.length && q.cats.every((t, j) => t === '' || t === p.cats[j] || Number.isFinite(p.xs[j]))) || texts(p.cats, f.cats, q.cats) || texts(catTexts(p), catTexts(f), catTexts(q));
+  const labels = (p: (typeof da)[number], f: (typeof da)[number], q: (typeof da)[number]) => (xy && p.cats.length === q.cats.length && q.cats.every((t, j) => t === '' || t === p.cats[j] || (!p.words && Number.isFinite(p.xs[j])))) || texts(p.cats, f.cats, q.cats) || texts(catTexts(p), catTexts(f), catTexts(q));
   // (a series renamed in Word or PowerPoint; a name not saved, past the most letters, says nothing)
   const name = (t: string) => t.replace(/\s+/g, ' ').trim();
   // (error amounts from cells; a file saved without their numbers says nothing)

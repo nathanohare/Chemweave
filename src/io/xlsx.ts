@@ -2772,7 +2772,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   const shared = sharedDoc ? kids(sharedDoc.documentElement, 'si').map((si) => stringItem(si, theme)) : [];
 
   // our own part, if this file was saved here (found by name: programs that keep it don't all keep its link)
-  let model: Model | null = null, damagedKept = { structures: 0, charts: 0, dashboards: 0, rules: 0 };
+  let model: Model | null = null, damagedKept = { structures: 0, charts: 0, dashboards: 0, rules: 0, filters: 0 };
   const custom = pkg.names().filter((n) => /^customXml\/item\d*\.xml$/i.test(n)).map((n) => {
     try { return pkg.xml(n); } catch { return null; }
   }).find((d) => d?.documentElement.namespaceURI === MODEL_NS);
@@ -4327,6 +4327,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   if (damagedKept.structures) warnings.push(`${damagedKept.structures} structure${damagedKept.structures > 1 ? 's' : ''} saved in this workbook ${damagedKept.structures > 1 ? 'are' : 'is'} damaged: ${damagedKept.structures > 1 ? 'their cells' : 'its cell'} came in as Excel has ${damagedKept.structures > 1 ? 'them' : 'it'}.`);
   if (damagedKept.charts) warnings.push(`${damagedKept.charts} chart${damagedKept.charts > 1 ? 's' : ''} saved in this workbook ${damagedKept.charts > 1 ? 'are' : 'is'} damaged here and came in as Excel has ${damagedKept.charts > 1 ? 'them' : 'it'}.`);
   if (damagedKept.rules) warnings.push(`${damagedKept.rules} conditional formatting or Data Validation rule${damagedKept.rules > 1 ? 's' : ''} saved in this workbook ${damagedKept.rules > 1 ? 'are' : 'is'} damaged: ${damagedKept.rules > 1 ? 'they' : 'it'} came in as Excel has ${damagedKept.rules > 1 ? 'them' : 'it'}, or ${damagedKept.rules > 1 ? 'were' : 'was'} left out where Excel has none.`);
+  if (damagedKept.filters) warnings.push(`The structure of ${damagedKept.filters} saved filter${damagedKept.filters > 1 ? 's' : ''} is damaged: clear the filter to show its rows, or choose the structure again.`);
   if (damagedKept.dashboards) warnings.push(`${damagedKept.dashboards} dashboard${damagedKept.dashboards > 1 ? 's' : ''} saved in this workbook ${damagedKept.dashboards > 1 ? 'are' : 'is'} damaged and came in as the charts and cells Excel shows.`);
   if (restored.changed) warnings.push(`${restored.changed} structure or calculated cell${restored.changed > 1 ? 's were' : ' was'} changed in another program: ${restored.changed > 1 ? 'they show' : 'it shows'} what that program saved${changedCells.size ? `. ${restored.changed > 1 ? 'Cells' : 'Cell'}: ${firstOf([...changedCells], restored.changed)}` : ''}.`);
   if (cutFormulas.length) {
@@ -4505,8 +4506,8 @@ function soundCondFormat(x: unknown): boolean {
  * Our own part with only what is sound of its sheets' structures and charts, each checked field by field as a pasted
  * one is (clip-check.ts): a cell whose structure isn't is read as Excel has it, a chart from its own part, and a dashboard as the sheet of charts and cells Excel shows. How many were left out.
  */
-function soundModel(model: Model): { structures: number; charts: number; dashboards: number; rules: number } {
-  let structures = 0, charts = 0, dashboards = 0, rules = 0;
+function soundModel(model: Model): { structures: number; charts: number; dashboards: number; rules: number; filters: number } {
+  let structures = 0, charts = 0, dashboards = 0, rules = 0, filters = 0;
   const whole = (v: unknown) => Number.isInteger(v) && (v as number) >= 0;
   const list = (ok: (x: unknown) => boolean) => (v: unknown) => Array.isArray(v) && v.every(ok);
   const pairs = list((x) => Array.isArray(x) && whole(x[0]) && x.length === 2);
@@ -4523,6 +4524,17 @@ function soundModel(model: Model): { structures: number; charts: number; dashboa
     cfLeftOut: Array.isArray, boxLevels: Array.isArray, validationsLeftOut: Array.isArray, validationsLeftOutAt: Array.isArray, pivotEnds: thing, pivotFormats: (x) => typeof x === 'boolean', namesOfTables: list((x) => typeof x === 'string'),
     condFormats: Array.isArray, tables: list(thing), dataTables: list(thing), pivots: list(thing),
   };
+  // (a filter by a part of a structure whose drawing can't be read is kept with none, and said: it can still be cleared, which shows its rows again)
+  const queries = (f: unknown) => {
+    if (!thing(f) || !thing(f.conditions)) return;
+    for (const t of Object.values(f.conditions)) {
+      if (!thing(t) || t.kind !== 'substructure') continue;
+      const sound = storedContents(t.query);
+      t.query = sound ?? { atoms: [], bonds: [], captions: [], arrows: [], shapes: [] };
+      if (!sound) filters++;
+    }
+  };
+  for (const v of Array.isArray(model.customViews) ? model.customViews as unknown[] : []) if (thing(v) && Array.isArray(v.sheets)) for (const s of v.sheets) if (thing(s)) queries(s.filter);
   // (a sheet that is no sheet keeps its place, as sheets may be told by their order)
   if (model.customViews !== undefined) model.customViews = Array.isArray(model.customViews) && model.customViews.every(soundView) ? model.customViews : undefined;
   model.sheets = (Array.isArray(model.sheets) ? model.sheets : []).map((ms) => (ms && typeof ms === 'object' ? ms : { name: '', cells: [], defs: [], chemCols: [], filter: null }));
@@ -4532,6 +4544,7 @@ function soundModel(model: Model): { structures: number; charts: number; dashboa
     ms.defs = (Array.isArray(ms.defs) ? ms.defs : []).filter((d) => thing(d) && whole(d.col) && thing(d.def) && typeof d.def.formula === 'string' && whole(d.def.firstRow));
     ms.chemCols = (Array.isArray(ms.chemCols) ? ms.chemCols : []).filter(whole);
     if (!thing(ms.filter) || !thing(ms.filter.range) || !thing(ms.filter.conditions)) ms.filter = null;
+    queries(ms.filter);
     for (const k of Object.keys(ofSheet) as (keyof ModelSheet)[]) if (ms[k] !== undefined && !ofSheet[k]!(ms[k])) delete ms[k];
     // (a damaged rule is left out alone: the others may be kept nowhere else)
     if (ms.condFormats) {
@@ -4560,7 +4573,7 @@ function soundModel(model: Model): { structures: number; charts: number; dashboa
       ms.charts = sound;
     }
   }
-  return { structures, charts, dashboards, rules };
+  return { structures, charts, dashboards, rules, filters };
 }
 
 /**

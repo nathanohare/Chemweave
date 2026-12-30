@@ -426,8 +426,8 @@ describe('Settings that change how labels are drawn', () => {
   const PREF_STAND_INS = [
     'GROUP_ANSWERS', 'GROUP_CHOICES', 'PASTE_MODES', 'answersStyle', 'cleanAnswers', 'pasteQuestions', 'setFileAnswers',
     'ALKYL_LOOK_CHOICES', 'ARROW_GAP_MAX', 'STEREO_SIZE_MAX', 'STEREO_SIZE_MIN', 'showStereoLook', 'stereoLook', 'BOND_END_CHOICES', 'FOCAL_LOOKS', 'LENGTH_UNITS', 'alkylPrefs', 'arrowGap',
-    'arrowGaps', 'arrowRules', 'autoArrowGap', 'axialStyle', 'chiralPrefs', 'labelTips', 'linkLook', 'matchStructure', 'nearWarnings', 'parseAlkylLook', 'resonanceTips',
-    'refreshKeys', 'setFocalDefault', 'setNearWarnings', 'setWarnLook', 'showArrowProducts', 'showGroupTips', 'showHelicity',
+    'arrowGaps', 'arrowRules', 'autoArrowGap', 'axialStyle', 'chiralPrefs', 'donorStereo', 'labelTips', 'linkLook', 'matchStructure', 'nearWarnings', 'parseAlkylLook', 'resonanceTips',
+    'refreshKeys', 'setFocalDefault', 'setNearWarnings', 'setWarnLook', 'showArrowProducts', 'showDonorStereo', 'showGroupTips', 'showHelicity',
     'storeSettings', 'straightenLinear'
   ];
   const APPLY_STAND_INS = [
@@ -445,7 +445,7 @@ describe('Settings that change how labels are drawn', () => {
     'setPreferredStyle', 'setReviewAuthor', 'setRibbonCollapsed', 'setRibbonLook', 'setSchemePrefs', 'setShadows',
     'setShapesInk', 'setToolCells', 'setToolboxScale', 'setTouchMode', 'setTypingPrefs', 'setUiScale', 'setWarnLook',
     'contextBoxes', 'sheetMode', 'showAllRoles', 'showArrowProducts', 'showAssistantMenu', 'showChemPanes', 'showDark', 'showDevTools',
-    'showGroupTips', 'showGuides', 'showHelicity', 'showScrollBars', 'showToolTips', 'siPreviewPrefs', 'slideLook',
+    'showDonorStereo', 'showGroupTips', 'showGuides', 'showHelicity', 'showScrollBars', 'showToolTips', 'siPreviewPrefs', 'slideLook',
     'slidePanes', 'sheetPrefs', 'smilesPrefs', 'straightenLinear', 'styleNamed', 'tickAutoSave', 'tickMethylStyle', 'tickToolboxes',
     'toolboxes', 'unitPrefs', 'useOwnTemplates', 'withoutRetired', 'ws'
   ];

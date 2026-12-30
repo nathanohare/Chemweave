@@ -395,10 +395,14 @@ export interface EmbeddedRoom { unpacked: number; xml: number }
 
 /** Whether a part starts as XML does, whatever its name: with "<", after a byte order mark or blanks. */
 function startsAsXml(b: Uint8Array): boolean {
+  // (looked up, as a small zip can hold hundreds of megabytes of blanks)
   let i = 0;
-  while (i < b.length && [0xef, 0xbb, 0xbf, 0xff, 0xfe, 0, 9, 10, 13, 32].includes(b[i])) i++;
+  while (i < b.length && BEFORE_XML[b[i]]) i++;
   return b[i] === 0x3c;
 }
+/** The bytes that may stand before the "<" of XML. */
+const BEFORE_XML = new Uint8Array(256);
+for (const c of [0xef, 0xbb, 0xbf, 0xff, 0xfe, 0, 9, 10, 13, 32]) BEFORE_XML[c] = 1;
 
 /**
  * Unpack an Office or OpenDocument file (a zip). A small hostile or damaged zip can hold parts that

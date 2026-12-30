@@ -10,6 +10,7 @@ import { add, dot, mul, sub } from '../geom';
 import { isHidden } from '../live/visible';
 import { figureHeld } from '../editor/frames';
 import { heldWith } from './bracket-refit';
+import { labelNumber } from './compound-numbers';
 import { focalPoint } from './focal';
 import type { Measure } from '../editor/arrange';
 import { atomsShiftedBy, moveItemShape, arrowFrame, chartArrow, inFrame, interpretArrow, isReactionArrow, isSequenceArrow, isStep, itemFinder, linkRows, rolesOf, ROLE_LIMITS, schemeItems, setRoleLimits, type Frame, type Item } from './reaction';
@@ -299,14 +300,18 @@ function arrowTexts(items: Item[], doc: Doc, bond: number): Map<string, Set<stri
   };
   for (const r of doc.arrows.values()) {
     if (isHidden(r) || figureHeld(doc).hidden.arrows.has(r.id)) continue;
+    const readNow = !r.step?.manual && (isReactionArrow(r) || isSequenceArrow(r)) && !chartArrow(doc, r.id), now = readNow ? rolesOf(r, items, bond, doc) : null;
     if (r.step) {
+      // (what its step says, less a compound number since moved off the arrow; a yield stays its own wherever it is)
+      const still = now && new Set([...now.reactants, ...now.products, ...now.above, ...now.below, ...now.inside ?? []]);
+      const moved = (ref: string) => { const c = still && !still.has(ref) && ref[0] === 'c' ? doc.captions.get(+ref.slice(1)) : undefined; return !!c && labelNumber(plainText(c.runs)) !== null; };
       const over = [...r.step.above, ...r.step.below];
       for (const refs of [r.step.reactants, r.step.products, r.step.above, r.step.below, r.step.inside ?? []]) {
-        for (const ref of refs) note(stored, ref, over);
+        for (const ref of refs) if (!moved(ref)) note(stored, ref, over);
       }
     }
-    if (r.step?.manual || (!isReactionArrow(r) && !isSequenceArrow(r)) || chartArrow(doc, r.id)) continue;
-    const { above, below } = rolesOf(r, items, bond, doc);
+    if (!now) continue;
+    const { above, below } = now;
     for (const ref of [...above, ...below]) note(read, ref, [...above, ...below]);
   }
   // (an ID label tied to a structure stays its label, whatever an arrow reads it as)
@@ -333,12 +338,24 @@ export function compoundLabels(items: Item[], doc: Doc, bond: number): Map<Item,
     if (kept.length < ls.length) { if (kept.length) labels.set(s, kept); else labels.delete(s); }
   }
   const away = arrowTexts(items, doc, bond);
-  if (!away.size) return labels;
+  takeArrowTexts(labels, away);
+  return labels;
+}
+
+/** The texts under each structure that move with it (labelsOf), less a short condition of another arrow, which stays with that arrow. */
+export function numbersOf(items: Item[], used: Set<Item>, doc: Doc, bond: number): Map<Item, Item[]> {
+  const labels = labelsOf(items, used, doc, bond);
+  if (labels.size) takeArrowTexts(labels, arrowTexts(items, doc, bond));
+  return labels;
+}
+
+/** Takes what an arrow has as its text (arrowTexts) out of the numbers under each structure, unless the structure is itself over or under that arrow. */
+function takeArrowTexts(labels: Map<Item, Item[]>, away: ReadonlyMap<string, ReadonlySet<string>>): void {
+  if (!away.size) return;
   for (const [s, ls] of labels) {
     const kept = ls.filter((l) => !away.has(l.ref) || away.get(l.ref)!.has(s.ref));
     if (kept.length) labels.set(s, kept); else labels.delete(s);
   }
-  return labels;
 }
 
 /** The texts standing under a structure, top first. */
@@ -422,9 +439,17 @@ export function planCleanUp(doc: Doc, m: Measure, arrowIds?: Iterable<number>, o
 
 /**
  * `held` is set when a step was left as it is because of a locked figure (so "already tidy" would be wrong). `fixStructures`:
- * no structure moves (Lock Structures), so only the arrows, text and + signs between them are laid out again.
+ * the structures that don't move (Lock Structures): those of these atoms, or all (true). The arrows, text and + signs between them are laid out again.
  */
-export interface PlanExtra { held?: boolean; fixStructures?: boolean }
+export interface PlanExtra { held?: boolean; fixStructures?: true | ((atom: number) => boolean); only?: SchemeParts }
+
+/** What of a drawing is read as its scheme's parts (a reaction just pasted): what else lies near its arrows is not in it. */
+export interface SchemeParts { atoms: ReadonlySet<number>; captions: ReadonlySet<number>; shapes: ReadonlySet<number> }
+
+const itemsOf = (doc: Doc, m: Measure, only?: SchemeParts): Item[] => {
+  const all = schemeItems(doc, m);
+  return only ? all.filter((it) => (it.atoms.length ? it.atoms.some((id) => only.atoms.has(id)) : it.caption !== undefined ? only.captions.has(it.caption) : it.shape !== undefined && only.shapes.has(it.shape))) : all;
+};
 
 const PARTS = ['reactants', 'products', 'above', 'below', 'plusses'] as const;
 
@@ -450,15 +475,15 @@ function stepsRead(doc: Doc, items: Item[]): Step[] {
 /** Whether a step is one Clean Up Reaction lays out: with something on both sides, or conditions. */
 const isLaid = ({ roles }: Step): boolean => isStep(roles) || roles.above.length > 0 || roles.below.length > 0;
 
-/** Does a step Clean Up Reaction would lay out (of `arrowIds`, else any) have a structure in it? */
-export function cleanUpMovesStructures(doc: Doc, m: Measure, arrowIds?: Iterable<number>): boolean {
-  const items = schemeItems(doc, m), find = itemFinder(items), ids = arrowIds ? new Set(arrowIds) : null;
-  return stepsRead(doc, items).some((s) => isLaid(s) && (!ids || ids.has(s.arrow.id)) && PARTS.some((k) => (s.roles[k] ?? []).some((ref) => (find(ref)?.atoms.length ?? 0) > 0)));
+/** Does a step Clean Up Reaction would lay out (of `arrowIds`, else any) have a structure in it, one with an atom `held` says yes to? */
+export function cleanUpMovesStructures(doc: Doc, m: Measure, arrowIds?: Iterable<number>, held: (atom: number) => boolean = () => true, only?: SchemeParts): boolean {
+  const items = itemsOf(doc, m, only), find = itemFinder(items), ids = arrowIds ? new Set(arrowIds) : null;
+  return stepsRead(doc, items).some((s) => isLaid(s) && (!ids || ids.has(s.arrow.id)) && PARTS.some((k) => (s.roles[k] ?? []).some((ref) => find(ref)?.atoms.some(held))));
 }
 
 function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanExtra): SchemePlan | null {
   const bond = doc.style.bondLength;
-  const items = schemeItems(doc, m);
+  const items = itemsOf(doc, m, extra?.only);
   const find = itemFinder(items);
   const ids = arrowIds ? new Set(arrowIds) : null;
   const all = stepsRead(doc, items);
@@ -477,7 +502,8 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
   // ends at one, or has one as its conditions, could only be laid out by moving it, so it is left as it is too, and what it
   // has stays: the steps before a locked structure, and no others)
   const fixed = new Set<Item>();
-  if (extra?.fixStructures) for (const it of items) if (it.atoms.length) fixed.add(it);
+  const fix = extra?.fixStructures, stays = fix === true ? () => true : fix;
+  if (stays) for (const it of items) if (it.atoms.some(stays)) fixed.add(it);
   // (a step that ends at what stays is still laid out when everything it starts from stays too: its arrow is fitted between them)
   const between = (s: Step) => partsOf(s.roles, ['reactants']).length > 0 && partsOf(s.roles, ['reactants']).every((it) => fixed.has(it)) && partsOf(s.roles, ['products']).length > 0 && partsOf(s.roles, ['products']).every((it) => fixed.has(it)) && !partsOf(s.roles, ['above', 'below', 'plusses']).some((it) => fixed.has(it));
   for (let grew = true, k = 0; grew && k <= laid.length; k++) {
@@ -492,7 +518,7 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
 
   const used = new Set<Item>();
   for (const { roles } of steps) for (const k of ['reactants', 'products', 'above', 'below', 'plusses'] as const) for (const ref of roles[k] ?? []) { const it = find(ref); if (it) used.add(it); }
-  const labels = labelsOf(items, used, doc, bond);
+  const labels = numbersOf(items, used, doc, bond);
 
   // steps in order: a step whose starting material is another's product comes after it
   const producedBy = new Map<Item, Step>();

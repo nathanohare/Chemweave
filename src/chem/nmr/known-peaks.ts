@@ -156,10 +156,10 @@ function tidy(part: string): string {
   return t.slice(lo, hi + 1);
 }
 /** A lock in a bracket whose words are parted by commas, with a temperature, "25 °C", "298 K", "25.0 C", "rt", or none (withoutLocks). */
-const LOCK_IN_BRACKET = /([([])(?:\s{0,3}(?:r\.?t\.?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C))\s{0,3},)?\s{0,3}[^\s,;()[\]]{1,20}\s{0,3}(?:,\s{0,3}(?:r\.?t\.?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C))\s{1,3}|,\s{0,3}(?:(?:r\.?t\.?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C))\s{0,3},\s{0,3})?)(?:[a-z]{1,12}\.?\s{1,3})?lock(?:ed)?(?:\s{0,3}[,;][^()[\]]{0,40})?\s{0,3}(?=[)\]])/gi;
+const LOCK_IN_BRACKET = /([([])(?:\s{0,3}(?:r\.?t\.?|(?:room|ambient)\s{1,3}temp(?:erature|\.)?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:(?:[°º˚]|deg(?:rees?)?\.?)\s{0,2}[CF]|℃|℉|K|C))\s{0,3},)?\s{0,3}[^\s,;()[\]]{1,20}\s{0,3}(?:,\s{0,3}(?:r\.?t\.?|(?:room|ambient)\s{1,3}temp(?:erature|\.)?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:(?:[°º˚]|deg(?:rees?)?\.?)\s{0,2}[CF]|℃|℉|K|C))\s{1,3}|,\s{0,3}(?:(?:r\.?t\.?|(?:room|ambient)\s{1,3}temp(?:erature|\.)?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:(?:[°º˚]|deg(?:rees?)?\.?)\s{0,2}[CF]|℃|℉|K|C))\s{0,3},\s{0,3})?)(?:[a-z]{1,12}\.?\s{1,3})?lock(?:ed)?(?:\s{0,3}[,;][^()[\]]{0,40})?\s{0,3}(?=[)\]])/gi;
 /** A bracket in a header's part that names the lock's solvent: "(CDCl3 lock)", "[D2O external lock]", "(D2O, lock)", "(CDCl3-lock)", "(CDCl3 locked)",
  *  "(CDCl3 lock, 25 °C)", "(CDCl3, 25 °C, lock)", with some words after it, "at 25 °C", one bracket more, "(298 K)", and a second solvent after that, "/ CD3OD"; [1] what is before it, [2] what is after it. */
-const LOCK_BRACKET = /^(.*?)\s{0,3}[([](?:\s{0,3}(?:r\.?t\.?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C))\s{0,3},)?\s{0,3}[^\s,;()[\]]{1,20}?(?:\s{0,3},\s{0,3}(?:r\.?t\.?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C)))?(?:\s{0,3},\s{0,3}|\s{1,3}|-)(?:[a-z]{1,12}\.?\s{1,3})?lock(?:ed)?(?:\s{0,3}[,;][^()[\]]{0,40})?[)\]]((?:\s{0,3}[^\s()[\]][^()[\]]{0,60})?(?:\s{0,3}[([][^()[\]]{1,40}[)\]])?(?:\s{0,3}[/+:&][^()[\]]{0,60}|\s{1,3}(?:and|in)\s[^()[\]]{0,60})?)$/i;
+const LOCK_BRACKET = /^(.*?)\s{0,3}[([](?:\s{0,3}(?:r\.?t\.?|(?:room|ambient)\s{1,3}temp(?:erature|\.)?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:(?:[°º˚]|deg(?:rees?)?\.?)\s{0,2}[CF]|℃|℉|K|C))\s{0,3},)?\s{0,3}[^\s,;()[\]]{1,20}?(?:\s{0,3},\s{0,3}(?:r\.?t\.?|(?:room|ambient)\s{1,3}temp(?:erature|\.)?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:(?:[°º˚]|deg(?:rees?)?\.?)\s{0,2}[CF]|℃|℉|K|C)))?(?:\s{0,3},\s{0,3}|\s{1,3}|-)(?:[a-z]{1,12}\.?\s{1,3})?lock(?:ed)?(?:\s{0,3}[,;][^()[\]]{0,40})?[)\]]((?:\s{0,3}[^\s()[\]][^()[\]]{0,60})?(?:\s{0,3}[([][^()[\]]{1,40}[)\]])?(?:\s{0,3}[/+:&][^()[\]]{0,60}|\s{1,3}(?:and|in)\s[^()[\]]{0,60})?)$/i;
 /** The temperature or bracket straight after a lock's, "(298 K)" of "(CDCl3 lock) (298 K) / CD3OD", "at 25 °C (298 K)". */
 const BRACKET_FIRST = /^(?:\s{0,3}at\s{1,3}[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C)(?![A-Za-z\d]))?(?:\s{0,3}[([][^()[\]]{1,40}[)\]])?/;
 /** The lock's solvent as a part of its own, "acetone, CDCl3 lock". */
@@ -198,7 +198,7 @@ const perVolume = (part: string): string => part.replace(/(%|\d)\s{0,3}\(?(?:v\/
  *  "CH2Cl2 (0.5 mL)", "0.1 M CH2Cl2", "90% H2O / 10% D2O"; not one with other words, "water suppression", "TFA as external standard", nor CFCl3, the 19F reference. */
 function whollySolvent(given: string): boolean {
   // (its temperature is no amount: "water (25 °C)")
-  const part = given.replace(/\s{0,3}\(\s{0,3}(?:r\.?t\.?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C))\s{0,3}\)\s{0,3}$/i, '');
+  const part = given.replace(/\s{0,3}\(\s{0,3}(?:r\.?t\.?|(?:room|ambient)\s{1,3}temp(?:erature|\.)?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:(?:[°º˚]|deg(?:rees?)?\.?)\s{0,2}[CF]|℃|℉|K|C))\s{0,3}\)\s{0,3}$/i, '');
   const t = perVolume(part.trim()).replace(/^.{0,40}\sin\s{1,3}/i, '').replace(/\s{0,3}\([^()]{0,30}\)$/, '').replace(/^[\d.]{1,8}\s{0,3}(?:m?M|[mµμu][Ll])\s{1,3}/, '').replace(/\s{1,3}[\d.]{1,8}\s{0,3}(?:m?M|[mµμu][Ll])$/, '').trim();
   if (!t || t.length > 60 || /^CFCl3$/i.test(t) || withoutReference(part) !== part) return false;
   // (an acid or water with an amount, "5% TFA", "0.1 M water", is dissolved in the lock's solvent)
