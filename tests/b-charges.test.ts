@@ -182,6 +182,16 @@ describe('an iron or molybdenum complex with a CHR and another group', () => {
   it.each(['CpFe(CO)(P(OMe)3)(CHPh)Me', 'CpFe(CO)(PEt2Ph)(CHPh)Me', 'CpRu(cod)(CHPh)Cl', 'K[Fe(CO)4(CHPh)Cl]'])('%s has an alkyl', (label) => { expect(saved(label)).not.toMatch(/=\[CH\]|\[CH\]=/); });
   it('CpFe(CO)2(CHPh) without its charge is flagged', () => { expect(warned('CpFe(CO)2(CHPh)')).toContain('may be read wrongly'); expect(saved('CpFe(CO)2(CHPh)', 1)).toMatch(/\[CH\]/); expect(warned('CpFe(CO)2(CHPh)', 1)).toBe(''); });
   it.each(['CpFe(CO)2(CHPh)Br', 'Cp(CO)2Fe(CHMe)Br', '(CO)2CpFe(CHMe)Br', 'CpMo(CO)3(CHPh)OMe', 'Mn(CO)5(CHPh)OMe', 'Mn(CO)5(CHPh)OCH3', 'CpFe(CO)2(CHPh)OH', 'CpFe(CO)2(CHPh)CF3'])('Electron Count of %s has one alkyl', (label) => { expect(count(label)).toMatch(/^[A-Z][a-z]\([12]\) 18 .*1xCH\((?:Ph|Me)\)(?:Br|OMe|OCH3|OH|CF3):X/); expect(saved(label)).not.toMatch(/=\[?CH?\]?\(?\[?(?:Fe|Mo|Mn)|(?:Fe|Mo|Mn)[^.]*\]=\[?C/); });
+  // no source needed: 18 electrons, as with its charge beside the label
+  it.each([['CpFe(CO)2(CHOMe)', 'CpFe(CO)2(CHOMe)'], ['CpRu(CO)2(CHOEt)', 'CpRu(CO)2(CHOEt)'], ['(PhCH)FeCp(CO)2', 'CpFe(CO)2(CHPh)'], ['(PhCH)CpFe(CO)2', 'CpFe(CO)2(CHPh)'], ['CpFe(CO)2(PhCH)', 'CpFe(CO)2(CHPh)'], ['CpFe(CO)2(=CHPh)', 'CpFe(CO)2(CHPh)'], ['CpFe(CO)2(=CHOMe)', 'CpFe(CO)2(CHOMe)']])('[%s]PF6 has its alkylidene', (ion, plain) => {
+    const alone = saved(plain, 1);
+    expect(alone).toMatch(/=\[(?:Fe|Ru)\+\]|\[(?:Fe|Ru)\+\]=/);
+    for (const [salt, anion] of [[`[${ion}]PF6`, 'F[P-](F)(F)(F)(F)F'], [`[${ion}]BF4`, 'F[B-](F)(F)F']]) { expect(warned(salt)).toBe(''); expect(saved(salt)).toBe(canonical(`${alone}.${anion}`)); }
+  });
+  // no source needed: 19 electrons without its charge, and never an acyl
+  it('CpFe(CO)2(CHOMe) without its charge is not read', () => { expect(warned('CpFe(CO)2(CHOMe)')).toContain("can't be read"); expect(warned('CpFe(CO)2(CHOMe)', 1)).toBe(''); });
+  // no source needed: 18 electrons as an alkyl
+  it.each(['CpRu(PMePh2)2(CHPh)Cl', 'CpRu(PiPr3)2(CHPh)Cl', 'CpRu(dcpe)(CHPh)Cl', 'CpRu(tmeda)(CHPh)Cl'])('%s has no alkylidene', (label) => { expect(saved(label)).not.toMatch(/=\[Ru|\[Ru\]\(?=/); });
   // no source needed: two alkyls in the saved structure, two alkylidenes in the other
   it('Pd(CHPh)2 has two X and Os(CHtBu)2(CH2tBu)2 two X2', () => { expect(count('Pd(CHPh)2')).toBe('Pd(2) 12 2xCHPh:X'); expect(count('Os(CHtBu)2(CH2tBu)2')).toContain('2xCHtBu:X2'); });
   it('RuCl2(PCy3)2(CHPh) keeps its alkylidene', () => { expect(count('RuCl2(PCy3)2(CHPh)')).toMatch(/^Ru\(4\) 16 1xCHPh:X2/); });
