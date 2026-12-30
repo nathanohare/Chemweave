@@ -601,8 +601,6 @@ export async function pdfSpectra(pdf: PdfPages, plan: ImportPlan, pages: number[
     // ("Compound 4" or "4 in CDCl3" is a label for certain, a bare 4 may be one of the row)
     const [only] = pageIds;
     if (pageIds.size === 1 && inSeries(only, ticks, ids) && lines.every((L) => numbers.has(L) || ticks.has(L) || idOfLine(L, ids) !== only || linePlain(L) === only)) pageIds.clear();
-    const left = spans.length ? Math.min(...spans.map((s) => s.x0)) : pageLeft + 36;
-    const right = spans.length ? Math.max(...spans.map((s) => s.x1)) : pageLeft + 576;
     // (page numbers and footers, not the spectrum's own axis, which on a full-page spectrum is as low)
     const around = new Set([before, after].flatMap((p) => (p ? p.lines.filter((L) => L.base > 0.9 * p.height).map((L) => stripDigits(linePlain(L))) : [])));
     const bottomText = lines.filter((L) => L.base > 0.9 * height);
@@ -618,7 +616,8 @@ export async function pdfSpectra(pdf: PdfPages, plan: ImportPlan, pages: number[
       const end = next ? next.base - next.size - 2 : pageBottom - 2;
       if (end - top < 60) continue;
       let cut = null;
-      try { cut = await pdf.cut(n, [Math.max(pageLeft, left - 6), top, Math.min(pageLeft + width, right + 6), end]); } catch { cut = null; }
+      // (the page's whole width, trimmed to the ink: a spectrum that is a picture or lines is wider than the page's text)
+      try { cut = await pdf.cut(n, [pageLeft, top, pageLeft + width, end]); } catch { cut = null; }
       if (!cut) continue;
       let cid = title ? findId(title, ids) : '';
       let how = cid ? 'by the ID in its header' : '';

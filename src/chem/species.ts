@@ -22,7 +22,7 @@ import { takesTriiodide } from './electrons';
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
-import { atomLabelGraph, chargeOnTheLine, chargedDiatomic, sideOnOxygen, countedInBrackets, digitsCountAtoms, isGenericLabel, isOwnName, isocyanideLabel, L_LIGAND_NAMES, MAX_LABEL_ATOMS, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, withoutTypedCharge, writesOxidation, type MiniAtom, type MiniGraph, oxideIon } from './labels';
+import { atomLabelGraph, isChelated, isDiol, chargeOnTheLine, chargedDiatomic, sideOnOxygen, countedInBrackets, digitsCountAtoms, isGenericLabel, isOwnName, isocyanideLabel, L_LIGAND_NAMES, MAX_LABEL_ATOMS, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, withoutTypedCharge, writesOxidation, type MiniAtom, type MiniGraph, oxideIon } from './labels';
 import { labelCharge, netCharge } from '../label-charge';
 import { FIXED_CATIONS, SALT_CHARGES, metalSaltCharges, metalSaltParts } from './metal-charges';
 import { HIGHEST_STATE, metalCompound } from './metal-oxides';
@@ -394,6 +394,19 @@ function writtenH(body: string, freeL = false): number | null {
   return stack.length === 1 ? stack[0] : null;
 }
 
+/** How many diols by their abbreviations (pin, cat, BINOL) a formula with a boron, silicon, phosphorus or arsenic writes. */
+function chelatedDiols(body: string): number {
+  const stack = [0];
+  let on = false;
+  for (const t of tokenize(body)) {
+    if (t.text === '(') stack.push(0);
+    else if (t.text === ')' && stack.length > 1) { const inner = stack.pop()!; stack[stack.length - 1] += inner * (t.explicit ? t.count : 1); }
+    else if (t.kind === 'el') on ||= isChelated(elementNumber(t.text) ?? 0);
+    else if (isDiol(t.text)) stack[stack.length - 1] += Math.max(1, t.count);
+  }
+  return on ? stack[0] : 0;
+}
+
 /** The highest oxidation state a metal is known in (HIGHEST_STATE), one of group 1 or 2 its group's; no limit where that isn't listed. */
 function knownState(z: number): number {
   const n = groupNumber(z);
@@ -481,8 +494,9 @@ function readFormula(body: string, written: number, complex = false): Species | 
     dative = givenPairs(g, body, { charge: ion });
     if (dative) { drawn = drawnComplex(g, body, 0, undefined, ion); g = dative; }
   }
-  const h = writtenH(plain, !!dative);
-  if (h === null || h !== hydrogens(groupFormula(g, 0))) return null;
+  const h = writtenH(plain, !!dative), has = hydrogens(groupFormula(g, 0));
+  // (a diol on a boron, silicon or phosphorus by both its O, HB(cat), MeB(pin) or PCl(cat), has no hydrogen on the second)
+  if (h === null || (h !== has && h - chelatedDiols(plain) !== has)) return null;
   if (ion) {
     const charged = (m: MiniGraph) => ({ ...m, atoms: m.atoms.map((a, i) => (i !== center ? a : { ...a, charge: a.charge + ion })) });
     if (!isMetal(g.atoms[center].z) || netCharge(g)) return null;
@@ -749,6 +763,9 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
   const inside = written > 0 ? /^\(([A-Za-z0-9]+)\)$/.exec(body)?.[1] : undefined;
   const entry = GROUP_LIKE.has(body) && Math.abs(written) > 1 ? null : lookUp(inside && CATION_ENTRIES.includes(inside) ? inside : body, written), known = entry && fromEntry(entry, body, written);
   if (known && !known.expected) return known;
+  // (an oxoacid's alkali salt with its metal written last, H2PO4Na or HPO3Na2: as with it first)
+  const turned = written || body !== plainSubs(raw) ? null : metalLastSalt(body);
+  if (turned) return turned;
   // (chromate, dichromate, manganate, uranyl: the metal's oxo ion with the charge written)
   const metal = oxoMetalate(body, written);
   if (metal) return { body, written, charge: written, graph: metal, kind: 'formula' };
@@ -1369,11 +1386,29 @@ function acceptorOf(g: MiniGraph): number {
     || first((x, k) => amine(x, k) && !shared(x, k) && !cumulated(k)) || first(amine) || first((x, k) => x.z === 8 && !oxo(k)) || first((_, k) => oxo(k));
 }
 
+/** A text with its lowered digits as plain ones, HPO₄Na₂ as HPO4Na2: as arrow text and text boxes write a formula. */
+const plainSubs = (t: string): string => t.replace(/[₀-₉]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0x2050));
+
+/**
+ * An oxoacid's alkali salt written with its metal last, H2PO4Na or CO3Na2, read as with it first, NaH2PO4 or Na2CO3. Null for any
+ * other text, and where the metals' charges are not the anion's (NO3Na2): that is no salt, and its label is checked as it is written.
+ */
+function metalLastSalt(text: string): Species | null {
+  const m = /^((?:H2?)?(?:P|As|S|Se|C|N|Cl)O[2-4])(Li|Na|K|Rb|Cs)([23]?)$/.exec(plainSubs(text));
+  const salt = m && readSpecies(m[2] + m[3] + m[1], { fragments: true });
+  if (!m || !salt || salt.expected || salt.charge || salt.kind === 'radical' || !salt.graph) return null;
+  const { atoms, bonds } = salt.graph, z = elementNumber(m[2]), metals = atoms.flatMap((x, i) => (x.z === z ? [i] : []));
+  // (each metal an ion of its own, with nothing on it; what is left has the opposite charge, in one piece)
+  if (metals.length !== Number(m[3] || 1) || metals.some((i) => atoms[i].charge !== 1 || atoms[i].hCount || bonds.some((b) => b.a === i || b.b === i))) return null;
+  if (atoms.reduce((t, x) => t + x.charge, 0) || bonds.length < atoms.length - metals.length - 1) return null;
+  return { ...salt, body: text };
+}
+
 /** Whether a label with no bond is a listed compound, NH4Cl, NaHCO3 or HNO3, or a metal's salt, Pr2(SO4)3: drawn and checked as that (aloneGraph), not atom by atom from its text. */
 export const isLoneCompound = (a: Pick<Atom, 'label' | 'charge' | 'group' | 'isotope' | 'radical'>): boolean => {
   if (a.charge || !a.label || !aloneGraph(a, 0)) return false;
   const read = readSpecies(a.label, { fragments: true });
-  return read?.kind === 'reagent' || abbreviatedCation(a.label, read) || !!readMetalSalt(a.label.trim());
+  return read?.kind === 'reagent' || abbreviatedCation(a.label, read) || !!readMetalSalt(a.label.trim()) || !!metalLastSalt(a.label.trim());
 };
 
 /**

@@ -330,7 +330,11 @@ export function makeRoomForPair(doc: Doc, id: number, charge: (id: number, to: n
   const a = doc.atoms.get(id), e = electronsOf(doc, id, true);
   // (nor one whose lone pair is in an arrow bond, or that has taken one: H3N→BH3)
   if (!a || !e || e.dative) return false;
+  // (never with hydrogens nobody drew: a neutral boron, R2BH or R2B•, given a minus would be read as R2BH2−)
+  const adds = (fewer: number, to: number) => hasImplicitH(a.z) && implicitHydrogens(a.z, doc.valenceSum(id) - fewer, to) > e.h;
   if (unpairedOn(doc, id) === 1) {
+    // (the odd electron counts as one of the atom's bonds while it is there: a CH3S• is not left short of a hydrogen as CH3S−)
+    if (adds(1, a.charge - 1)) return false;
     for (const s of pairsOn(doc, id)) if (s.symbol === 'Electron') doc.removeShape(s.id);
     // (a •+ or •− shows the unpaired electron too, moved away from its atom or not)
     for (const s of [...doc.shapes.values()]) if (s.symbol && RADICAL_IONS.includes(s.symbol) && (s.pin?.on === 'atom' ? s.pin.ref[0] : symbolOwner(doc, s)) === id) doc.removeShape(s.id);
@@ -340,13 +344,14 @@ export function makeRoomForPair(doc: Doc, id: number, charge: (id: number, to: n
   }
   if (a.radical) return false;
   if (a.charge > 0 && e.nb + 2 * (e.bonds + e.h) + e.dative <= 6) {
-    // (never with hydrogens nobody drew: a borenium R2B+ would be read as R2BH2−)
-    if (hasImplicitH(a.z) && implicitHydrogens(a.z, doc.valenceSum(id), a.charge - 2) > e.h) return false;
+    if (adds(0, a.charge - 2)) return false;
     charge(id, a.charge - 2);
     return true;
   }
   // (boron and its like gain a hydrogen with a minus charge: BH3 has no way to take a pair)
   if (e.h > 0 && implicitHydrogens(a.z, doc.valenceSum(id), a.charge - 1) < e.h) { charge(id, a.charge - 1); return true; }
+  // (what is left takes one bond from it)
+  if (adds(1, a.charge - 1)) return false;
   const bonds = [...(doc.adj.get(id) ?? [])].map((b) => doc.bonds.get(b)!), other = (b: { a1: number; a2: number }) => doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!;
   // (a hydrogen drawn as an atom, on nothing else, an agostic C–H's metal included, with nothing said about it and nothing stuck to it)
   const held = heldAtoms(doc);

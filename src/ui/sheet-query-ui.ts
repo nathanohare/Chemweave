@@ -239,7 +239,10 @@ export function sheetsRead(book: Workbook, item: string): Sheet[] | null {
         if (t.t === 'name' && named.has(nameParts(t.v).name.toUpperCase())) return null;
         if (t.t !== 'ref' || t.v.sheet === undefined) continue;
         const o = byName.get(t.v.sheet.toLowerCase());
-        if (o && !need.has(o)) { need.add(o); todo.push(o); }
+        // (a 3-D reference, Jan:Mar!B1: every sheet of it; one with an end that isn't there can't be told)
+        const spanned = o ? [o] : book.sheetsSpanned(t.v.sheet);
+        if (!spanned.length && t.v.sheet.includes(':') && !t.v.sheet.includes('[')) return null;
+        for (const x of spanned) if (!need.has(x)) { need.add(x); todo.push(x); }
       }
     }
   }

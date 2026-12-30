@@ -4,6 +4,7 @@
 // computers or is shared by the group. Each save reads what is there first and merges it in
 // (mergeLibraries), so changes made on another computer meanwhile are kept.
 
+import { rawBytes } from '../io/raw-bytes';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getChecked, keepStore, putText, type KeepStore } from '../keep/store';
 import { joinPath } from '../io/workspace-file';
@@ -159,7 +160,7 @@ export function folderPlace(folder: string): LibraryPlace {
     async writeFile(name, data) {
       const path = joinPath(pdfs, attachment(name));
       await invoke('make_folder', { path: pdfs });
-      await invoke('write_binary_file', data, { headers: { path: encodeURIComponent(path) } });
+      await invoke('write_binary_file', rawBytes(data), { headers: { path: encodeURIComponent(path) } });
     },
     // a PDF in a shared folder is left there (someone else's copy of the library may still use it)
     async removeFile() {},
