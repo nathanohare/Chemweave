@@ -241,7 +241,7 @@ describe('Document ▸ a damaged settings part says its editing restriction was 
   it('says so in the warning when the part held documentProtection', async () => {
     const got = await readWith(SETTINGS('<w:documentProtection w:edit="readOnly" w:enforcement="1"/>'));
     expect(got.doc.runs.map((r) => r.text).join('')).toContain('Hello');
-    expect(got.warnings.join(' ')).toContain('with any editing restriction (Restrict Editing) the document had');
+    expect(got.warnings.join(' ')).toContain('If the document had an editing restriction (Restrict Editing), it has none now.');
   });
   it('does not say so when it held no restriction', async () => {
     const got = await readWith(SETTINGS('<w:zoom w:percent="100"/>'));

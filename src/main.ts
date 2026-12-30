@@ -144,7 +144,7 @@ import { SHOW_JUMPS, jumpOutsideShow, SHOW_TOOLS, cellOfLink, keyOfLink, linkSpa
 import { mayOpenObject } from './ui/confirm';
 import { saveCopy, setOpenFiles } from './io/save-copy';
 import { rawBytes } from './io/raw-bytes';
-import { type FileRef, type FileHandle, openFileDialog, openManyBytesDialog, openBytesDialog, CSV, openAnyBytesDialog, stampOf, sameFile, readStamped, readRef, saveFileDialog, writeFile, fileThereAlready, showError, baseName, extensionOf as fileExtension, readPath, withExtension, setEmbeddedWriter, fileMissing, KEYMAP_FILE, SETTINGS_FILE, MOL, PDF, SDF, PICTURE, SVG, TIFF, EMF, EPS, SLIDES_PICK, WORD_PICK, PICTURE_EXTENSIONS, CHEMSI, pickFilePath, pathExists, saveQuestionOpen, type FileType } from './io/files';
+import { type FileRef, type FileHandle, openFileDialog, openManyBytesDialog, openBytesDialog, CSV, openAnyBytesDialog, stampOf, sameFile, readStamped, readRef, realPath, saveFileDialog, writeFile, fileThereAlready, showError, baseName, extensionOf as fileExtension, readPath, withExtension, setEmbeddedWriter, fileMissing, KEYMAP_FILE, SETTINGS_FILE, MOL, PDF, SDF, PICTURE, SVG, TIFF, EMF, EPS, SLIDES_PICK, WORD_PICK, PICTURE_EXTENSIONS, CHEMSI, pickFilePath, pathExists, saveQuestionOpen, type FileType } from './io/files';
 import { writeTiff } from './render/tiff';
 import { itemsToEps } from './render/eps';
 import { GLOW_TRANSPARENCY } from './render/shape-fx';
@@ -1273,6 +1273,7 @@ const pagePens: InkPens = {
   snap: () => editor.inkSnap,
   stop: () => pickTool('select'),
   changed: () => showInk(),
+  say: (text) => flash(text, 6000),
   menu: (x, y) => void popupMenu(x, y, [
     ...(inkHost.canConvert() ? [['Convert Ink with AI…', inkHost.convert] as [string, () => void], null] : []),
     ['Cut', () => void command('cut')], ['Copy', () => void command('copy')], ['Delete', () => void pageInkNow()?.erase()],
@@ -14516,10 +14517,13 @@ async function openSiProject(create: boolean, at?: string, o: { behind?: boolean
   if (!path) return null;
   // a project folder (Chem SI Assistant's, or from before projects were files): converted
   if (!packed.isSiFile(path) && await invoke<boolean>('path_exists', { path: trimEndSep(path) + '/project.json' }).catch(() => false)) return convertSiFolder(path);
-  const already = ws.tabs.find((t) => t.si?.file && samePath(t.si.file, path));
+  // (open already through another path too: a link to it or to its folder, or the file a link leads to)
+  const [real, own] = await Promise.all([realPath(path), ws.openedAs(path)]);
+  const already = ws.tabs.find((t) => t.si?.file && (samePath(t.si.file, path) || (own !== null && samePath(t.si.file, own))));
   if (already) { if (!o.behind) ws.activate(already); return already.si ?? null; }
-  if (siOpening.has(folderKey(path))) return null;
-  siOpening.add(folderKey(path));
+  const opening = folderKey(real ?? path);
+  if (siOpening.has(opening)) return null;
+  siOpening.add(opening);
   try {
     // a .zip of a project folder (an SI Assistant snapshot, or a project sent zipped) opens as a new project: Save asks where
     const projectFile = /\.chemsi$/i.test(path);
@@ -14546,7 +14550,7 @@ async function openSiProject(create: boolean, at?: string, o: { behind?: boolean
     try { w = await files.unpack(path); } catch (e) { await showError(e instanceof Error ? e.message : String(e)); return null; }
     return await openSiWorking(w, projectFile ? path : null, { unsaved: !projectFile, readOnly, problem, stamp, suggest: projectFile ? undefined : baseName(packed.asSiFile(path)), behind: o.behind });
   } finally {
-    siOpening.delete(folderKey(path));
+    siOpening.delete(opening);
   }
 }
 
@@ -15936,8 +15940,9 @@ const siAccess: SiAccess = {
   openCompound: (link, key) => {
     const tab = ws.tabs.find((t) => !!t.si && samePath(t.si.key, link.path));
     if (tab) { openSiCompound(tab, key); return; }
-    void openSiProject(false, link.path).then(() => {
-      const t = ws.tabs.find((x) => !!x.si && samePath(x.si.key, link.path));
+    void openSiProject(false, link.path).then((p) => {
+      // (or its tab that is open through another path)
+      const t = ws.tabs.find((x) => !!x.si && (x.si === p || samePath(x.si.key, link.path)));
       if (t) openSiCompound(t, key);
     });
   },

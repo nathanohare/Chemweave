@@ -285,8 +285,8 @@ const DAMAGED_LINK = 'A link to another workbook was damaged in this file or mis
 
 /** And of one whose workbook isn't known either. */
 const LOST_WORKBOOK = 'Missing workbook.xlsx';
-const LOST_LINK = `A link to another workbook was damaged in this file or missing from it, with the name of that workbook. It was kept as a link to "${LOST_WORKBOOK}", so that the formulas after it still read the right ones.`;
-const LINKS_CUT = 'This workbook lists more links to other workbooks that are not in the file than can be kept. The links after those were left out.';
+const LOST_LINK = `A link to another workbook was damaged in this file or missing from it, so that workbook\u2019s name is not known. The link was kept as one to "${LOST_WORKBOOK}", so that formulas that use the file\u2019s other links still read the right workbooks.`;
+const LINKS_CUT = 'This workbook lists more links to other workbooks than can be kept. The last ones were left out.';
 
 const LINK_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.externalLink+xml';
 /** Links whose part the file doesn't name, kept in their place, at most: a file of nothing but those would take minutes to save. */
