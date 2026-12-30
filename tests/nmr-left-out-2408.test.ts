@@ -42,7 +42,7 @@ describe('Typed NMR shifts are read or named, never lost in silence', () => {
   });
   it('a group whose numbers may be something else is named', () => {
     read(`${H}7.26 (s, 1H), NH (8.10), 2.10 (s, 3H)`, [7.26, 2.1], 'NH (8.10) was not read, or not in full: type each shift before its bracket, as in “8.10 (NH)”.');
-    expect(both(`${C}170.0, Ar (7.40, 7.30), 14.1.`).si).toEqual({ shifts: [170, 14.1], note: 'Ar (7.40, 7.30) was not read, or not in full: type each shift before its bracket, as in “8.10 (NH)”.' });
+    expect(both(`${C}170.0, Ar (7.40, 7.30), 14.1.`).si).toEqual({ shifts: [170, 14.1], note: 'Ar (7.40, 7.30) was not read, or not in full: type each shift before its bracket, as in “28.3 (tBu)”.' });
   });
   it('solvents, minor isomers, other data and the literature are neither read nor named', () => {
     for (const item of ['CDCl3 (77.2)', 'DMSO (39.5)', 'TMS (0.0)', 'minor (169.5)', 'minor isomer (169.5, 80.2)', 'J (245.0)']) read(`${C}170.0, ${item}, 14.1.`, [170, 14.1]);
@@ -80,7 +80,7 @@ describe('Typed NMR shifts are read or named, never lost in silence', () => {
   });
   it('a proton’s shift beside a carbon’s, or alone, is no carbon’s', () => {
     for (const item of ['OMe (55.3, 3.80)', 'OMe (55.3/3.80)', 'OMe (55.3 and 3.80)', 'OMe (55.3,3.80)', 'and OMe (55.3, 3.80)', 'OMe (55.3, 3.801)']) read(`${C}170.0, ${item}, 14.1.`, [170, 55.3, 14.1]);
-    for (const item of ['OMe (3.80)', 'Cp (4.15)']) expect(both(`${C}170.0, ${item}, 14.1.`).si, item).toEqual({ shifts: [170, 14.1], note: `${item} was not read, or not in full: type each shift before its bracket, as in “8.10 (NH)”.` });
+    for (const item of ['OMe (3.80)', 'Cp (4.15)']) expect(both(`${C}170.0, ${item}, 14.1.`).si, item).toEqual({ shifts: [170, 14.1], note: `${item} was not read, or not in full: type each shift before its bracket, as in “28.3 (tBu)”.` });
   });
   it('a remark in one peak’s bracket stops no later group', () => {
     for (const remark of ['C=O, lit. 170.9', 'C=O, assigned by HMBC', 'NOE']) read(`${C}170.0 (${remark}), Boc (28.3, 80.1), 14.1.`, [170, 28.3, 80.1, 14.1]);
@@ -116,7 +116,7 @@ describe('Typed NMR shifts are read or named, never lost in silence', () => {
   });
   it('two groups joined by “and”, each with its proton’s shift too, give their carbons’', () => {
     read(`${C}170.0, OMe (55.3, 3.80) and OMe (55.1, 3.75), 14.1.`, [170, 55.3, 55.1, 14.1]);
-    for (const item of ['OMe (3.80, 3.75)', 'Cp (4.15, 4.10)', 'CH3 (1.25, 0.88)']) expect(both(`${C}170.0, ${item}, 14.1.`).si, item).toEqual({ shifts: [170, 14.1], note: `${item} was not read, or not in full: type each shift before its bracket, as in “8.10 (NH)”.` });
+    for (const item of ['OMe (3.80, 3.75)', 'Cp (4.15, 4.10)', 'CH3 (1.25, 0.88)']) expect(both(`${C}170.0, ${item}, 14.1.`).si, item).toEqual({ shifts: [170, 14.1], note: `${item} was not read, or not in full: type each shift before its bracket, as in “28.3 (tBu)”.` });
   });
   it('every formula of a group is read by its symbol', () => {
     for (const item of [
