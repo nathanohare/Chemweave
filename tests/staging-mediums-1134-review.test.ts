@@ -3,6 +3,7 @@
 // The outside review of the staging fixes for #1121-#1125 (coordinators #1090-#1093, #1097): the
 // places those fixes left open. Every document and file here is built in the test.
 
+import { holdSave } from './saves-helpers';
 import { describe, expect, it, vi } from 'vitest';
 
 const asked: string[] = [];
@@ -45,7 +46,7 @@ describe('Closing the window ▸ an SI project answered Don’t Save', () => {
     ws.tabs.push(si);
     si.dirty = true;
     let release!: () => void;
-    (ws as unknown as { writing: Map<unknown, Promise<unknown>> }).writing.set('a save', new Promise<void>((r) => { release = r; }));
+    holdSave(ws, {}, new Promise<void>((r) => { release = r; }));
     answers.push('discard');
     const closing = ws.closeAll();
     await new Promise((r) => setTimeout(r, 10));

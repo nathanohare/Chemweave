@@ -3,6 +3,7 @@
 // Files and recovery (coordinators #2242): Save Workspace beside a file that arrives as it saves, and an
 // AutoSave and a recovery copy that never end.
 
+import { holdSave } from './saves-helpers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const disk = new Map<string, string>();
@@ -59,11 +60,11 @@ describe('Save Workspace', () => {
 
 describe('a document\'s other window, when its first is closed during a save that hasn\'t ended', () => {
   it('saves only after that one, so the older contents don\'t land last', async () => {
-    const ws = new Workspace(new Doc(), { leave: () => {}, enter: () => {}, changed: () => {}, flash: () => {}, measure: (t: string, s: number) => t.length * s * 0.5 } as unknown as WorkspaceHooks) as unknown as { writing: Map<object, Promise<unknown>>; tabs: Tab[]; handOver(t: Tab): Tab | null; saving(t: Tab): boolean };
+    const ws = new Workspace(new Doc(), { leave: () => {}, enter: () => {}, changed: () => {}, flash: () => {}, measure: (t: string, s: number) => t.length * s * 0.5 } as unknown as WorkspaceHooks) as unknown as { tabs: Tab[]; handOver(t: Tab): Tab | null; saving(t: Tab): boolean };
     const main = { id: 1, windowOf: null } as unknown as Tab, other = { id: 2, windowOf: main } as unknown as Tab;
     ws.tabs.push(main, other);
     let end = () => {};
-    ws.writing.set(main, new Promise<void>((r) => { end = r; }));
+    holdSave(ws, main, new Promise<void>((r) => { end = r; }));
     expect(ws.handOver(main)).toBe(other);
     expect(ws.saving(other)).toBe(true);
     end();

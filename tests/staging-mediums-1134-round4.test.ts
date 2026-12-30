@@ -3,6 +3,7 @@
 // The data-loss lows from the second outside pass on #1134: a given-up restart list that can't be
 // read, a caption typed in a split screen canvas while its Save is written, and a cell held by a
 // data validation warning when the window closes.
+import { holdSave } from './saves-helpers';
 import { describe, expect, it, vi } from 'vitest';
 
 const asked: string[] = [];
@@ -82,7 +83,7 @@ describe('Closing the window ▸ a caption typed in the split screen canvas whil
     ws.setSplit({ left: canvas, right: words });
     expect(ws.pane).toBe(canvas);
     let release!: () => void;
-    (ws as unknown as { writing: Map<unknown, Promise<unknown>> }).writing.set('a save', new Promise<void>((r) => { release = r; }));
+    holdSave(ws, {}, new Promise<void>((r) => { release = r; }));
     const closing = ws.closeAll();
     await new Promise((r) => setTimeout(r, 10));
     typing = true;

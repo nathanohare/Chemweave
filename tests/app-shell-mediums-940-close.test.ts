@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // Medium finding from coordination batch #940: closing a tab right after Save.
+import { holdSave } from './saves-helpers';
 import { describe, expect, it, vi } from 'vitest';
 
 const answers: ('save' | 'discard' | 'cancel')[] = [];
@@ -34,7 +35,7 @@ describe('Closing after Save', () => {
   it('asks about cell typing that began while an existing save was finishing', async () => {
     const ws = workspace();
     const tab = ws.newSheet();
-    const state = ws as unknown as { hooks: WorkspaceHooks; writing: Map<Tab, Promise<unknown>> };
+    const state = ws as unknown as { hooks: WorkspaceHooks };
     let pending = false;
     state.hooks.closing = () => {
       if (!pending) return;
@@ -42,7 +43,7 @@ describe('Closing after Save', () => {
       tab.book!.edit('Type', () => tab.book!.sheet.setInput(0, 0, 'later'));
     };
     let finish!: () => void;
-    state.writing.set(tab, new Promise<void>((resolve) => { finish = resolve; }));
+    holdSave(ws, tab, new Promise<void>((resolve) => { finish = resolve; }));
     answers.length = 0; asked = 0;
     const closing = ws.close(tab);
     pending = true;

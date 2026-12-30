@@ -1092,6 +1092,7 @@ export class Keeper {
   private workOnCopy(t: Tab): void {
     void this.unlock(t, t.ref);
     const stem = t.name.replace(/\.[^.]*$/, ''), ext = t.name.slice(stem.length);
+    this.ws.letGoOfFile(t);
     t.ref = { kind: 'none' };
     t.name = `${stem} (copy)${ext}`;
     t.stamp = null;

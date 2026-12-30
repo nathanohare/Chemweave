@@ -3,6 +3,7 @@
 // Coordinators #1097 (outside review of the staging change for closing the window while a save is
 // being written), the medium item: a change made while the window waits is asked about too.
 
+import { holdSave } from './saves-helpers';
 import { describe, expect, it, vi } from 'vitest';
 
 const asked: string[] = [];
@@ -31,7 +32,7 @@ describe('Closing the window ▸ a change made while it waits for a save', () =>
     const ws = new Workspace(host, hooks);
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
-    (ws as unknown as { writing: Map<unknown, Promise<unknown>> }).writing.set(ws.active, gate);
+    holdSave(ws, ws.active, gate);
     expect(ws.active.dirty).toBe(false);
     const closing = ws.closeAll();
     await new Promise((r) => setTimeout(r, 10));
@@ -50,7 +51,7 @@ describe('Closing the window ▸ a change made while it waits for a save', () =>
     ws.noteChange();
     expect(ws.active.dirty).toBe(true);
     let release!: () => void;
-    (ws as unknown as { writing: Map<unknown, Promise<unknown>> }).writing.set('another tab', new Promise<void>((r) => { release = r; }));
+    holdSave(ws, {}, new Promise<void>((r) => { release = r; }));
     answers.push('discard');
     const closing = ws.closeAll();
     await new Promise((r) => setTimeout(r, 10));
