@@ -19,7 +19,7 @@ export function shortMark(mark: string): string {
 export const LONG_MARK_NOTE = `Note marks longer than ${MAX_NOTE_MARK} characters were shortened.`;
 
 /** The fonts of signs rather than letters: a character of one is kept at U+F020 to U+F0FF, as Word keeps it. */
-export const SIGN_FONT = /^(wingdings|webdings|marlett|(?:itc )?zapf ?dingbats|monotype sorts|mt extra|ms outlook|ms reference (?:specialty|[12]\b)|bookshelf symbol)/i;
+export const SIGN_FONT = /^(wingdings|webdings|marlett|(?:itc )?zapf ?dingbats|monotype sorts|mt extra|ms outlook|ms reference (?:specialty|[12]\b)|bookshelf symbol)(?!(?!(?:itc|bt|std|mt|ps|regular)+(?![a-z]))[a-z])/i;
 /** The character at a Shift-JIS code of one or two bytes, or '' for none. */
 function shiftJis(code: number): string {
   if (code > 0xffff) return '';

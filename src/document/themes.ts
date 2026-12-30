@@ -4,7 +4,7 @@
 // what was formatted by hand). The themes and style sets are this app's own, set in the free
 // fonts that come with it (or Times New Roman, the journal default).
 
-import { defaultStyles, modifyStyle, type DocDesign, type DocText, type NamedStyle } from './document';
+import { defaultStyles, modifyStyle, modifyStyles, type DocDesign, type DocText, type NamedStyle } from './document';
 
 export type { DocDesign };
 
@@ -101,12 +101,7 @@ function themed(s: NamedStyle, body: string | undefined, fonts?: ThemeFonts, col
 
 /** Apply each changed style, so the paragraphs in it follow. */
 function withStyles(t: DocText, change: (s: NamedStyle) => NamedStyle): DocText {
-  let out = t;
-  for (const s of Object.values(t.styles)) {
-    const next = change(s);
-    if (JSON.stringify(next) !== JSON.stringify(s)) out = modifyStyle(out, next);
-  }
-  return out;
+  return modifyStyles(t, Object.values(t.styles).flatMap((s) => { const next = change(s); return JSON.stringify(next) !== JSON.stringify(s) ? [next] : []; }));
 }
 
 export function setThemeFonts(t: DocText, name: string): DocText {

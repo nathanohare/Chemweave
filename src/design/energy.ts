@@ -448,7 +448,7 @@ function sameTexts(was: Contents, now: Contents): (number | undefined)[] {
 }
 
 /** The groups made by hand that a diagram's own labels (by their words, those with the same words in order), lines and arrows (by their place among them) are in. */
-interface OwnGroups { labels: Map<string, (InGroup | null)[]>; lines: (InGroup | null)[]; arrows: (InGroup | null)[]; /** Its species as they were (speciesOrder), for lines and arrows known by their order alone. */ order: SpeciesOrder }
+interface OwnGroups { labels: Map<string, (InGroup | null)[]>; /** Of the same labels, in the order they are drawn. */ inTurn: { text: string; group: InGroup | null }[]; lines: (InGroup | null)[]; arrows: (InGroup | null)[]; /** Its species as they were (speciesOrder), for lines and arrows known by their order alone. */ order: SpeciesOrder }
 
 /** Which species a diagram's lines are of, in the order they are drawn: a line is known by its place only while this is the same. */
 type SpeciesOrder = { label: string; drawn: boolean }[][];
@@ -474,15 +474,18 @@ function groupsOfOwn(doc: Doc, f: Frame, before: EnergyData | undefined): OwnGro
   const first = before && speciesTracker(before.paths);
   const theirs = (before?.paths ?? []).flatMap((p) => p.points.flatMap((q, k) => (q.g !== null && isFinite(q.g) && q.drawn?.atoms.length && first!(k, q) ? [q.drawn] : [])));
   for (const t of theirs.flatMap((c) => c.captions)) labels.get(plainText(t.runs))?.pop();
+  const inTurn = f.captions.map((id) => { const c = doc.captions.get(id); return { text: c ? plainText(c.runs) : '', group: of(c) }; });
+  inTurn.length = Math.max(0, inTurn.length - theirs.reduce((n, c) => n + c.captions.length, 0));
   const lines = f.shapes.flatMap((id) => { const s = doc.shapes.get(id); return s && energyDrawn(s) ? [of(s)] : []; });
   lines.length = Math.max(0, lines.length - theirs.reduce((n, c) => n + c.shapes.filter(energyDrawn).length, 0));
   const arrows = f.arrows.map((id) => of(doc.arrows.get(id)));
-  return [...labels.values()].some((l) => l.some(Boolean)) || lines.some(Boolean) || arrows.some(Boolean) ? { labels, lines, arrows, order: speciesOrder(before) } : undefined;
+  return [...labels.values()].some((l) => l.some(Boolean)) || lines.some(Boolean) || arrows.some(Boolean) ? { labels, inTurn, lines, arrows, order: speciesOrder(before) } : undefined;
 }
 
 /**
  * Put a diagram's own labels and lines, drawn again, back in the groups they were in with something else: a label by its
- * words, or those it had before its species was renamed (and its place among those with the same words, while there are as many), the lines and arrows by their order while the species are the same and there are as many as before. A group with nothing else left in it goes.
+ * place where nothing but numbers and names changed in a diagram of one pathway (a value that changed stays its species': with
+ * several, a level two of them share is written once, so a place can be another's), else by its words, or those it had before its species was renamed (and its place among those with the same words, while there are as many), the lines and arrows by their order while the species are the same and there are as many as before. A group with nothing else left in it goes.
  */
 function regroupOwn(doc: Doc, parts: EnergyParts, had: OwnGroups, d: EnergyData): void {
   const ofSpecies = new Set((parts.copies ?? []).flatMap(({ made }) => made.captions)), shapesOf = new Set((parts.copies ?? []).flatMap(({ made }) => made.shapes));
@@ -491,8 +494,13 @@ function regroupOwn(doc: Doc, parts: EnergyParts, had: OwnGroups, d: EnergyData)
   const put: { group: InGroup; set: (g: InGroup) => void }[] = [];
   const labels = new Map<string, number[]>();
   for (const id of parts.captions) if (!ofSpecies.has(id)) { const t = plainText(doc.captions.get(id)!.runs), l = labels.get(t); if (l) l.push(id); else labels.set(t, [id]); }
-  const renamed = renamedSpecies(had.order, speciesOrder(d));
-  for (const [text, ids] of labels) {
+  const renamed = renamedSpecies(had.order, speciesOrder(d)), own = parts.captions.filter((id) => !ofSpecies.has(id));
+  // (what a label says besides its numbers)
+  const words = (t: string) => t.replace(/[\d.,+\-−–\s]/g, '');
+  const inPlace = !!renamed && speciesOrder(d).filter((p) => p.some((q) => q.drawn)).length === 1 && own.length === had.inTurn.length
+    && own.every((id, i) => { const t = plainText(doc.captions.get(id)!.runs); return words(renamed.get(t) ?? t) === words(had.inTurn[i].text); });
+  if (inPlace) had.inTurn.forEach(({ group }, i) => { if (group) put.push({ group, set: (g) => doc.updateCaption(own[i], g) }); });
+  else for (const [text, ids] of labels) {
     const was = had.labels.get(text) ?? had.labels.get(renamed?.get(text) ?? text);
     if (was?.length === ids.length) was.forEach((group, i) => { if (group) put.push({ group, set: (g) => doc.updateCaption(ids[i], g) }); });
   }
