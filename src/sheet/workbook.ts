@@ -1445,7 +1445,7 @@ export class Sheet {
    * it with it, so the change shows there too (the cells in use keep theirs).
    */
   patchColumn(col: number, patch: Partial<CellStyle>): void {
-    this.put('colStyles', this.colStyles, col, patchStyleWith(this.colStyles.get(col), patch));
+    this.put('colStyles', this.colStyles, col, this.lineLook(this.colStyles.get(col), (st) => patchStyleWith(st, patch)));
     // where it crosses rows with their own formatting, the cells there take the change on the row's, as in patchStyle
     this.keepCrossings([...this.rowStyles.keys()], [col], (st) => patchStyleWith(st, patch));
     this.layRange({ r1: 0, c1: col, r2: MAX_ROWS - 1, c2: col }, (st) => patchStyleWith(st, patch), true);

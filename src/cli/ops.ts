@@ -4,7 +4,7 @@
 // made here is the same as one saved from the app.
 
 import { setStereoShown } from '../chem/stereo';
-import { fullTitle, sdTitle, sdValue, titleCut } from '../io/sd-text';
+import { fullTitle, fullTitleTag, sdItems, sdTitle, sdValue, titleCut, unguarded } from '../io/sd-text';
 import { Doc, shiftDrawing, type Atom, type Contents, type Shape } from '../model';
 import { addChiralFlag, flagOwners, isChiralFlag, removeStructureFlags, type ChiralFlag } from '../chem/chiral-flag';
 import { minOf, pushAll } from '../io/min-max';
@@ -259,6 +259,16 @@ export async function readStructureText(text: string, kind?: 'smiles' | 'name'):
   return { molblock: mb, smiles: r.smiles, warnings: [...r.warnings, ...cxNotes(r.smiles)], attach: attachmentAtoms(r.smiles), named: true };
 }
 
+/** SD records whose names were cut to fit the title line, with the whole names from the data item that holds them (sdfText), which is no field of theirs. */
+function withFullNames<T extends { name: string; fields: string }>(records: T[]): T[] {
+  const read = records.map((r) => { const lines = r.fields.split('\n'), items = sdItems(lines); return { r, lines, items, title: r.name, data: items.map((x): [string, string] => [x.name, x.value]) }; });
+  const tag = fullTitleTag(read);
+  return tag === undefined ? records : read.map(({ r, lines, items }) => {
+    const it = items.find((x) => x.name === tag);
+    return it ? { ...r, name: unguarded(it.value), fields: [...lines.slice(0, it.at), ...lines.slice(it.to + 1)].join('\n').trimEnd() } : r;
+  });
+}
+
 /** The records of an SD file: each one's name (first line), molblock, and data fields after "M  END". */
 export function sdRecords(text: string): { name: string; molblock: string; fields: string }[] {
   const out: { name: string; molblock: string; fields: string }[] = [];
@@ -270,7 +280,7 @@ export function sdRecords(text: string): { name: string; molblock: string; field
     const molblock = body.slice(0, end) + '\n';
     out.push({ name: molblock.split('\n')[0].trim(), molblock, fields: body.slice(end).replace(/^[^\n]*\n?/, '').trimEnd() });
   }
-  return out;
+  return text.includes('<Full Name') ? withFullNames(out) : out;
 }
 
 /** The most text a file's records are kept for between pages (a bigger file is split again for each page). */

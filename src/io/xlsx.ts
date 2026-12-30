@@ -510,6 +510,10 @@ function withExcelEdits(was: Chart, excel: Chart): Chart {
     if (excel.kind === 'pie' && given.hole !== excel.hole) {
       if (excel.hole !== undefined) out.hole = excel.hole; else delete out.hole;
     }
+    // (and where its first slice starts)
+    if (excel.kind === 'pie' && given.firstSlice !== excel.firstSlice) {
+      if (excel.firstSlice !== undefined) out.firstSlice = excel.firstSlice; else delete out.firstSlice;
+    }
     // (the data labels: shown or not, what a pie's hold and their number format)
     if (given.kind === excel.kind) {
       out.series = out.series.map((sr, i) => {

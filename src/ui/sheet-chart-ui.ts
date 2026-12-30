@@ -18,7 +18,7 @@ import { placeBoxChart, presetSpot, type ChartPreset } from '../sheet/chart-box'
 import {
   Chart, ChartKind, ChartAxis, Series, SeriesFit, ErrorBars, MarkerShape, CHART_NAMES, CHART_PALETTES, MARKERS,
   boundedChartFromRange, INSERT_CHART_CELLS, chartData, labelTexts, readRef, refText, unionParts, isXY, hasLevels, showsLevels, comboAs, onSecondAxis, Bins, BoxOptions, retitle, titleIs, titleWithLook, withDir, newChartId, seriesNameIsCell, seriesCellFilled, nameIsRef, type SeriesData,
-  doughnutHole, holeSize, DOUGHNUT_HOLE, plainTitle,
+  doughnutHole, holeSize, sliceAngle, DOUGHNUT_HOLE, plainTitle,
 } from '../sheet/chart';
 import { CHEM_FITS, FIT_NAMES, FitKind, fitEquation, fitResults, fromAbove, isChemFit, isTemperatureFit, r2Text, fitNumber } from '../sheet/fit';
 import { histogram } from '../sheet/chart-stats';
@@ -563,6 +563,7 @@ export class SheetCharts {
     if (c.kind === 'pie') {
       const hole = doughnutHole(c), setHole = (v: number | undefined) => this.patch((x) => clean({ ...x, hole: v }), 'Doughnut');
       out.push(row('Doughnut', check(hole !== undefined, (v) => setHole(v ? DOUGHNUT_HOLE : undefined))));
+      out.push(row('Angle of First Slice', numberBox(sliceAngle(c.firstSlice), (v) => this.patch((x) => clean({ ...x, firstSlice: sliceAngle(v) || undefined }), 'Angle of First Slice'), '0', '°', 1)));
       if (hole !== undefined) out.push(row('Doughnut Hole Size', numberBox(hole, (v) => setHole(holeSize(v ?? DOUGHNUT_HOLE)), String(DOUGHNUT_HOLE), '%', 1)));
     }
     if (c.kind === 'radar') out.push(row('Filled', check(!!c.filled, (v) => this.patch((x) => clean({ ...x, filled: v || undefined }), 'Filled Radar'), 'Shapes filled in')));
@@ -786,7 +787,7 @@ export function withStacking(c: Chart, stacked: boolean, percent: boolean): Char
  */
 export function withKind(was: Chart, k: ChartKind): Chart {
   // (Pie is a pie, and a doughnut's hole is no setting of the others)
-  const { hole: _hole, ...c } = was;
+  const { hole: _hole, firstSlice: _first, ...c } = was;
   const stacks = canStack(k) && (k !== 'line' || c.kind === 'line');
   if ((c.kind === 'bar') !== (k === 'bar') && !isXY(c.kind) && !isXY(k)) {
     // (a 100% chart's limits are set again: they go before the axes change places)

@@ -38,3 +38,31 @@ export function fullTitle(headers: ReadonlySet<string>): string {
   for (let n = 2; headers.has(tag); n++) tag = `Full Name (${n})`;
   return tag;
 }
+
+/** The names fullTitle gives. */
+const FULL_TITLE = /^Full Name(?: \(\d{1,4}\))?$/;
+
+/** The item of these records (each with its title and its data items) that holds the names cut to fit their title lines, whole, as fullTitle named it; undefined where none does. */
+export function fullTitleTag(records: readonly { title: string; data: readonly [string, string][] }[]): string | undefined {
+  const isWhole = (v: string, title: string) => title !== '' && titleCut(v) && sdTitle(v).trim() === title;
+  const tags = new Set(records.flatMap((r) => r.data.map(([k]) => k).filter((k) => FULL_TITLE.test(k))));
+  // (of several, the last by number: fullTitle passes the names that columns have)
+  const number = (t: string) => Number(/\((\d+)\)$/.exec(t)?.[1] ?? 1);
+  return [...tags].sort((a, b) => number(b) - number(a)).find((t) => records.every((r) => r.data.every(([k, v]) => k !== t || isWhole(v, r.title))));
+}
+
+/** A value without the space sdValue puts before a line that starts $$$$. */
+export const unguarded = (v: string): string => v.replace(/^ (?=\$\$\$\$)/, '');
+
+/** The data items from line `from` of a record on, in order: each one's name and value, and its lines (`at` up to `to`, which is the blank line that ends it, or past the last). */
+export function sdItems(lines: readonly string[], from = 0): { name: string; value: string; at: number; to: number }[] {
+  const out: { name: string; value: string; at: number; to: number }[] = [];
+  for (let i = from; i < lines.length; i++) {
+    const m = /^>.*?<([^>]+)>/.exec(lines[i]), at = i;
+    if (!m) continue;
+    // bounded: one more line each time, up to the last
+    for (i++; i < lines.length && lines[i].trim() !== '';) i++;
+    out.push({ name: m[1].trim(), value: lines.slice(at + 1, i).join('\n'), at, to: i });
+  }
+  return out;
+}
