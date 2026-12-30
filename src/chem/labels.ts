@@ -7403,7 +7403,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
   const carbonyl = ext || mass || NICKNAMES[label] ? null : /^(?:(Me|Et|Ph|Bn|[int]?-?Pr|[inst]?-?Bu|H)O2C|CO2(Me|Et|Ph|Bn|[int]?-?Pr|[inst]?-?Bu|H))([-−]?)$/.exec(label);
   if (carbonyl && (carbonyl[3] ? !charge : charge === -1 && carbonyl[1])) {
     // (an acid's is the formate, its − on an O)
-    if ((carbonyl[1] ?? carbonyl[2]) === 'H') return { ...readLabel(`HCO2${carbonyl[3]}`, 0, charge, 0, link), pos: undefined };
+    if ((carbonyl[1] ?? carbonyl[2]) === 'H') return { ...r, g: parseSmiles(carbonyl[3] ? '[O-]C=O' : 'OC=O'), oxyanion: carbonyl[3] ? undefined : true };
     const own = readLabel(`CO2${carbonyl[1] ?? carbonyl[2]}`, 0, 0, 0, link).g;
     // (typed on the line the − is the graph's; beside the label it is the caller's to add)
     if (own) return { ...r, g: { ...own, atoms: own.atoms.map((x, k) => (k ? x : { ...x, hCount: 0, charge: carbonyl[3] ? -1 : 0 })) }, oxyanion: carbonyl[3] ? undefined : true };
@@ -8762,7 +8762,7 @@ export function givesFromCarbon(label: string): boolean {
   const own = g.bonds.filter((b) => b.a === 0 || b.b === 0);
   // (nor have a nitro's N⁺, MeNO2, and a sulfone's S, PhSO2Me, one)
   if ((head.z === 7 && head.charge > 0) || (head.z === 16 && valenceOfBonds(own.map((b) => b.order), 16) === 6)) return true;
-  if (head.charge || (head.z !== 6 && head.z !== 14)) return false;
+  if (head.charge || ![6, 14, 32].includes(head.z)) return false;
   return !own.some((b) => b.order === 3 || (b.order === 2 && g.atoms[b.a === 0 ? b.b : b.a].z === 6)) && !(head.z === 6 && valenceOfBonds(own.map((b) => b.order), 6) + (head.hCount ?? 0) < 4);
 }
 

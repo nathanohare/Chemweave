@@ -1,0 +1,101 @@
+// @vitest-environment jsdom
+//
+// Labels of aryl groups with a position after a hyphen, acids' anions on a metal typed without brackets, silyl amides before their metal,
+// the anions of esters' carbonyls, and salts with a charge beside them.
+import { createRequire } from 'node:module';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { countElectrons } from '../src/chem/electrons';
+import { toMolfile } from '../src/chem/molfile';
+import { atomWarnings } from '../src/chem/warnings';
+import { Doc } from '../src/model';
+
+vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let RDKit: any;
+beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
+
+const canonical = (text: string): string => { const m = RDKit.get_mol(text); if (!m) return 'refused'; try { return m.get_smiles(); } finally { m.delete(); } };
+/** A label with a charge beside it, on its own, on methyls (a number) or on a metal (its symbol's atomic number, negative). */
+function drawn(label: string, charge = 0, on = 0): { doc: Doc; id: number; metal: number } {
+  const doc = new Doc();
+  let metal = -1;
+  const id = doc.edit('Draw', () => {
+    const l = doc.addAtom(0, 0, 6, { label, charge }).id;
+    if (on < 0) { metal = doc.addAtom(-20, 0, -on).id; doc.addBond(metal, l); }
+    for (let k = 0; k < on; k++) doc.addBond(doc.addAtom(k ? 20 : -20, 0, 6).id, l);
+    return l;
+  });
+  return { doc, id, metal: metal < 0 ? id : metal };
+}
+const warned = (label: string, charge = 0, on = 0): string => { const { doc, id } = drawn(label, charge, on); return atomWarnings(doc, doc.atoms.get(id)!).join(' '); };
+const saved = (label: string, charge = 0, on = 0): string => { const { doc } = drawn(label, charge, on); return canonical(toMolfile(doc, doc.atoms.keys(), '', {}).molblock); };
+/** The first metal's oxidation state, its electrons and its ligands. */
+const count = (label: string, charge = 0, on = 0): string => {
+  const { doc, metal } = drawn(label, charge, on), m = countElectrons(doc, metal)[0];
+  return m ? `${m.symbol}(${m.oxidation}) ${m.electrons} ${m.ligands.map((l) => `${l.count}x${l.name}:${l.type}`).sort().join(' ')}`.trim() : 'none';
+};
+const reads = (label: string, smiles: string, charge = 0, on = 0) => { expect(saved(label, charge, on)).toBe(canonical(smiles)); expect(warned(label, charge, on)).toBe(''); };
+const same = (label: string, full: string) => {
+  expect(saved(label)).toBe(saved(full));
+  expect(saved(label)).not.toBe('refused');
+  expect(warned(label)).toBe('');
+  expect(count(label)).toBe(count(full));
+};
+
+describe('aryl groups with a position after a hyphen', () => {
+  // no source needed: each group's own structure, as its text says it
+  it.each([['P(C6H4Me-4)3', 'Cc1ccc(cc1)P(c1ccc(C)cc1)c1ccc(C)cc1'], ['P(C6H4OMe-4)3', 'COc1ccc(cc1)P(c1ccc(OC)cc1)c1ccc(OC)cc1'], ['P(C6H4Me-2)3', 'Cc1ccccc1P(c1ccccc1C)c1ccccc1C'],
+    ['P(C6H4Me-o)3', 'Cc1ccccc1P(c1ccccc1C)c1ccccc1C'], ['4-Me-C6H4-OH', 'Cc1ccc(O)cc1'], ['4-Cl-C6H4-NH2', 'Nc1ccc(Cl)cc1'], ['4-tBu-C6H4-Br', 'CC(C)(C)c1ccc(Br)cc1'], ['4-Me-C6H4-B(OH)2', 'Cc1ccc(cc1)B(O)O'],
+    ['4-Me-C6H4-SO3H', 'Cc1ccc(cc1)S(=O)(=O)O'], ['2-HO-C6H4-CO2-', 'Oc1ccccc1C(=O)[O-]'], ['(C6H4Me-4)2', 'Cc1ccc(cc1)-c1ccc(C)cc1']])('%s on its own', (label, smiles) => { reads(label, smiles); });
+  // no source needed: the same groups on a methyl
+  it.each([['(C6H4Me-4)', 'Cc1ccc(C)cc1'], ['4-Me-C6H4-SO2', 'Cc1ccc(cc1)S(C)(=O)=O'], ['4-F-C6H4-CH2', 'CCc1ccc(F)cc1'], ['4-Me-C6H4-NH', 'CNc1ccc(C)cc1'], ['4-Cl-C6H4-O', 'COc1ccc(Cl)cc1'],
+    ['4-MeO-C6H4-CH2', 'CCc1ccc(OC)cc1'], ['Si(C6H4F-4)3', 'C[Si](c1ccc(F)cc1)(c1ccc(F)cc1)c1ccc(F)cc1']])('%s on a structure', (label, smiles) => { reads(label, smiles, 0, 1); });
+  // no source needed: the group as a ligand
+  it('Pd(C6H4Me-4)(PPh3)2Cl has a tolyl', () => { expect(saved('Pd(C6H4Me-4)(PPh3)2Cl')).toBe(saved('Pd(4-MeC6H4)(PPh3)2Cl')); expect(saved('Pd(C6H4Me-4)(PPh3)2Cl')).not.toContain('*'); });
+  // no source needed: two positions on one ring, or a second ring with a position, are left as they were
+  it.each(['4-Me-C6H4-4-Me', '4-Me-C6H4-C6H4-4-Me'])('%s is still not read', (label) => { expect(warned(label)).toContain("can't be read"); });
+});
+
+describe('ligands typed without brackets', () => {
+  // no source needed: the same complex with each of its ligands in brackets
+  it.each([['CuSO4H', 'Cu(HSO4)'], ['CuSO3H', 'Cu(SO3H)'], ['CuCO3H', 'Cu(HCO3)'], ['Cu(CO3H)2', 'Cu(HCO3)2'], ['CuSO4Me', 'Cu(OSO3Me)'], ['Cu(SO4Me)2', 'Cu(OSO3Me)2'], ['PdSO3NH2', 'Pd(OSO2NH2)'], ['PdSO3NH(Me)', 'Pd(OSO2NHMe)'],
+    ['Pd(SO3NHMe)', 'Pd(OSO2NHMe)'], ['CuSO3Na', 'Cu(SO3Na)'], ['PdpySO3Me', 'Pd(py)(OMs)'], ['Pdpy2SO3Me', 'Pd(py)2(OMs)'], ['PdpyOTf', 'Pd(py)(OTf)'], ['PdCODSO3', 'Pd(COD)(SO3)'], ['RuCpSO3', 'RuCp(SO3)']])('%s', (label, full) => {
+    expect(saved(label)).toBe(saved(full));
+    expect(warned(label)).toBe('');
+    expect(count(label).replace(/x\S+?:/g, ':')).toBe(count(full).replace(/x\S+?:/g, ':'));
+  });
+  // no source needed: the ligand's group is on an oxygen or the nitrogen on the sulfur, as its name says
+  it('a methyl sulfate and a sulfamate have their groups in place', () => { reads('CuSO4Me', 'COS(=O)(=O)O[Cu]'); reads('PdSO3NH2', 'NS(=O)(=O)O[Pd]'); });
+  // no source needed: phenylacetonitrile by its nitrogen
+  it('Pd(NCBn)2Cl2 has two nitriles', () => { reads('Pd(NCBn)2Cl2', 'Cl[Pd]Cl.N#CCc1ccccc1.N#CCc1ccccc1'); expect(count('Pd(NCBn)2Cl2')).toBe(count('Pd(PhCH2CN)2Cl2').replace('PhCH2CN', 'NCBn')); });
+  // no source needed: the same amide with the metal first
+  it.each([['((Me3Si)2N)2Mg', 'Mg(N(SiMe3)2)2'], ['((Me3Si)2N)2Zn', 'Zn(N(SiMe3)2)2'], ['((Me3Si)2N)2Fe', 'Fe(N(SiMe3)2)2'], ['((Me3Si)2N)3Al', 'Al(N(SiMe3)2)3']])('%s is counted', (label, full) => { same(label, full); });
+  // no source needed: 21H,23H-porphyrin with its two hydrogens typed first
+  it('H2(TPP) is H2TPP', () => { expect(saved('H2(TPP)')).toBe(saved('H2TPP')); expect(warned('H2(TPP)')).toBe(''); });
+});
+
+describe('anions and salts', () => {
+  // no source needed: the anion with its − on the carbonyl's carbon, and the formate
+  it.each([['EtO2C', 'CCO[C-]=O'], ['MeO2C', 'CO[C-]=O'], ['PhO2C', 'O=[C-]Oc1ccccc1'], ['tBuO2C', 'CC(C)(C)O[C-]=O'], ['HO2C', 'O=C[O-]']])('%s− is the anion of its carbonyl', (label, smiles) => {
+    reads(`${label}-`, smiles);
+    reads(`${label}−`, smiles);
+    reads(label, smiles, -1);
+  });
+  it('CO2Et− is too', () => { reads('CO2Et-', 'CCO[C-]=O'); });
+  // no source needed: which ion has the charge isn't told, so it isn't read
+  it.each(['NaCl', 'NaOAc', 'KOtBu', 'NaBPh4'])('%s with a − beside it is not read, and says so', (label) => { expect(saved(label, -1)).not.toMatch(/Na|K/); expect(warned(label, -1)).toContain("can't be read"); });
+  // no source needed: a solvated ion keeps its charge
+  it.each(['Na(THF)4', 'Li(TMEDA)', 'K(18-crown-6)'])('%s+ is still read', (label) => { expect(saved(label, 1)).toMatch(/\[(?:Na|Li|K)\+\]/); });
+  // no source needed: the carbonyl's carbon has the bond, as in Me2NCO
+  it.each([['(Me3Si)2NCO', 'CC(=O)N([Si](C)(C)C)[Si](C)(C)C'], ['(Et3Si)2NCO', 'CC(=O)N([Si](CC)(CC)CC)[Si](CC)(CC)CC'], ['(TMS)2NCS', 'CC(=S)N([Si](C)(C)C)[Si](C)(C)C']])('%s on a structure is joined by its carbon', (label, smiles) => { reads(label, smiles, 0, 1); });
+});
+
+describe('Electron Count and warnings', () => {
+  // no source needed: there is no such neutral oxide, and its label isn't read as a structure either
+  it.each(['WO4', 'FeO4', 'CrO4', 'MoO4'])('%s with no charge has no count of its oxygens', (label) => { expect(count(label)).not.toContain('O:X'); });
+  // no source needed: tungstate(VI) and osmium(VIII) oxide are named so (IUPAC Red Book 2005, IR-5.4.2.2)
+  it('WO4 with 2− and OsO4 are counted', () => { expect(count('WO4', -2)).toMatch(/^W\(6\)/); expect(count('OsO4')).toMatch(/^Os\(8\)/); });
+  // no source needed: a germanium with four methyls has no lone pair
+  it('tetramethylgermane on a metal has the warning of tetramethylsilane', () => { expect(warned('GeMe4', 0, -46)).toBe(warned('SiMe4', 0, -46).replace('SiMe4', 'GeMe4')); expect(warned('GeMe4', 0, -46)).not.toBe(''); });
+});

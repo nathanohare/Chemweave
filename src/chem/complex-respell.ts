@@ -6,7 +6,7 @@
 /** The names of the diphosphines with two CH2 between their phosphorus atoms, by the group on them. */
 const DIPHOSPHINES: Record<string, string> = { Cy: 'dcpe', Me: 'dmpe', Et: 'depe', iPr: 'dippe', tBu: 'dtbpe' };
 /** An acid's anion written with its hydrogen or group last, as a metal's ligand, by the spelling both readers know: CO3H as HCO3, SO4Me as OSO3Me, SO3NH2 as OSO2NH2. */
-const anionLast = (acid: string): string => (acid === 'CO3H' ? 'HCO3' : acid === 'SO4H' ? 'HSO4' : acid.startsWith('SO4') ? `OSO3${acid.slice(3)}` : acid.startsWith('SO3N') ? `OSO2${acid.slice(3).replace(/\((Me|Et|Ph)\)/, '$1')}` : acid);
+const anionLast = (acid: string): string => (acid === 'CO3H' ? 'HCO3' : acid === 'SO4H' ? 'HSO4' : acid.startsWith('SO4') ? `OSO3${acid.slice(3)}` : /^SO3N(?!a)/.test(acid) ? `OSO2${acid.slice(3).replace(/\((Me|Et|Ph)\)/, '$1')}` : acid);
 /** A metal's pyridines in brackets: py2 as (py)2. */
 const pyridines = (py: string): string => py && `(py)${py.slice(2)}`;
 /** Each spelling, and what it stands for; the first group is all before the metal and the second the metal, a transition metal. */
