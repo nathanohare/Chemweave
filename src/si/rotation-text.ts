@@ -114,8 +114,8 @@ function decimalPoints(text: string): string {
     const run = /\d/.test(text[i]) && !/[\d.]$|\d,$/.test(text.slice(Math.max(0, i - 2), i)) ? /^\d{1,9}(?:,\d{1,9})+/.exec(text.slice(i, i + 80)) : null;
     if (!run) { out += text[i++]; continue; }
     const parts = run[0].split(','), named = LOCANTS.test(text.slice(i, i + 80));
-    // ("c 1,95% EtOH": 1 in EtOH of 95%)
-    const isOf = parts.length === 2 && /^[5-9]\d$/.test(parts[1]) && /^\s?%\s?[A-Za-z]/.test(text.slice(i + run[0].length, i + run[0].length + 4));
+    // ("c 1,95% EtOH": 1 in ethanol of 95%, as it is sold; any other is a decimal comma, "c 0,95% EtOH", "c 1,50% MeOH")
+    const isOf = parts.length === 2 && parts[0] !== '0' && /^9[569]$/.test(parts[1]) && /^\s?%\s?(?:aq(?:ueous|\.)?\s)?(?:EtOH|ethanol)(?![A-Za-z])/i.test(text.slice(i + run[0].length, i + run[0].length + 20));
     const isC = /(?:^|[\s;,])c\s?[=:]?\s?$|^C\s?[=:]?\s?$/.test(out.slice(-12));
     if (isC && isOf) out += `${parts[0]}; ${parts[1]}`;
     else if (isC && (named || parts.length > 2)) {
@@ -173,7 +173,8 @@ export function readRotationBrackets(text: string, known: { isD: boolean; temper
   // (and so has a second measurement: another c, or another value, "+14.2 at 25 °C in EtOH"; the same c in another unit is none, "10 mg/mL, c 1.0")
   const cOf = (p: string): string | undefined => { const m = CONC.exec(p); return m ? per100ml(m[2], m[1] || p.slice(m.index + m[0].length))?.c ?? m[2] : bareC(p); };
   const firstC = list.findIndex((p) => CONC.test(p) || bareC(p) !== undefined);
-  const second = list.findIndex((p, i) => i > 0 && ((i > firstC && firstC >= 0 && CONC.test(p) && Number(cOf(p)) !== Number(cOf(list[firstC]))) || (OTHER_VALUE.test(p) && !CELSIUS.test(p) && !solventStart(p))));
+  const again = (p: string, i: number): boolean => !CONC.test(list[firstC]) && Number(cOf(p)) === Number(cOf(list[firstC])) && !list.slice(firstC, i).some((x) => isSolventText(x) || hasSolvent(x));
+  const second = list.findIndex((p, i) => i > 0 && ((i > firstC && firstC >= 0 && CONC.test(p) && !again(p, i)) || (OTHER_VALUE.test(p) && !CELSIUS.test(p) && !solventStart(p))));
   // (its solvent and temperature can stand before its c: "CHCl3, c 1.0; MeOH, 25 °C, c 0.5", "c 1.0, CHCl3; MeOH, 25 °C, c 0.5". It
   // begins after the last semicolon, or with its solvent, where the first has a c and a solvent of its own by then)
   const cut = ((): number => {
@@ -205,7 +206,7 @@ export function readRotationBrackets(text: string, known: { isD: boolean; temper
     // ("c 1.0 in CHCl3", "c 1.0 CHCl3", "c 1.0/CHCl3", "c 1.0 (CHCl3)", "c 1.0 at 20 °C"; whatever else follows is part of the number)
     const said = after.slice(used).trim(), open = said.replace(/^\(([^()]*)\)$/, '$1').trim(), isIn = /^(?:in|of)\s(?:[^\d\s]|\d+(?:\.\d+)?\s?(?:%|[mn]?M\s)|\d{1,2}(?:,\d{1,2}){0,4}-[A-Za-z])/i.test(open), more = open.replace(/^(?:(?:in|of)\s|[:/]\s?)/i, '').replace(/^\(([^()]*)\)$/, '$1').trim();
     const [first, ...others] = isIn ? [more] : pieces(more), aside = /^(?:at|for)\s/i.test(said);
-    if (!(Number(n) > 0) || /^\s?[-−–]\s?\d/.test(after) || (number[1] && !got) || (said && !isIn && !aside && !(first && solventStart(first) && !/^[mµμun]?[MN]\s/.test(open)))) {
+    if (!(Number(n) > 0) || /^\s?[-−–]\s?\d(?!(?:,\d){0,4}-[A-Za-z])/.test(after) || (number[1] && !got) || (said && !isIn && !aside && !(first && solventStart(first) && !/^[mµμun]?[MN]\s/.test(open)))) {
       // (in moles, a range, a power of ten: kept as it is, with its solvent read)
       const inAt = /^[^()]*?\sin\s(?=[^\d\s])/.exec(after);
       out.left.push(p.slice(0, inAt ? number.index + number[0].length + inAt[0].length - 4 : p.length).trim());

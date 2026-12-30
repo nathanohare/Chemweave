@@ -1040,7 +1040,7 @@ export class DocLayouter {
       const bib = runs.some(isBib) || tabs.length > 0;
       const W = widthOf(p);
       // (its section's settings are the page's: a long header there isn't written out for each)
-      const key = JSON.stringify([resolved, ps.section ? { ...ps, section: undefined } : ps, markers[p], numberStyle(t, ps), W, objs, st.size, st.font, bib ? [t.citeStyle, t.citeOptions, [...new Set(entriesOf.values())].map((list) => list.map((e) => [e.label, e.pieces])), st.font, tocKey, runs.filter(isBib).map((r) => blockLook(r.obj!))] : 0, tabs.map((x) => [x.xs, x.hs]), hyph && !ps.noHyphen ? t.hyphen : 0]);
+      const key = JSON.stringify([resolved, ps.section ? { ...ps, section: undefined } : ps, markers[p], numberStyle(t, ps), W, objs, st.size, st.font, bib ? [t.citeStyle, t.citeOptions, [...new Set(tabs.length ? entriesOf.values() : runs.filter(isBib).map((r) => entriesOf.get(r.obj!) ?? []))].map((list) => list.map((e) => [e.label, e.pieces])), st.font, tocKey, runs.filter(isBib).map((r) => blockLook(r.obj!))] : 0, tabs.map((x) => [x.xs, x.hs]), hyph && !ps.noHyphen ? t.hyphen : 0]);
       const hy = hyph && !ps.noHyphen ? { hyphenate: hyph } : {};
       let lay = this.cache.get(key);
       if (!lay) {

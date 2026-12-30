@@ -79,6 +79,9 @@ describe('two measurements in one rotation’s brackets (coordinators #2925)', (
     // (a temperature of the first one's own is its)
     expect(read('CHCl3, c 1.0, 25 °C; MeOH, c 0.5').r).toEqual({ c: '1.0', solvent: 'CHCl3', temperature: '25' });
     expect(read('10 mg/mL, c 1.0, CHCl3').r).toEqual({ c: '1.0', solvent: 'CHCl3' });
+    // (two in the same concentration)
+    for (const inside of ['c 1.0, CHCl3; c 1.0, MeOH', 'c 1.0 in CHCl3; c 1.0 in MeOH', '10 mg/mL, CHCl3; c 1.0, MeOH']) expect(read(inside).r, inside).toEqual({ c: '1.0', solvent: 'CHCl3' });
+    expect(read('c 1.0, CHCl3, 25 °C; c 1.0, MeOH, 20 °C').r).toEqual({ c: '1.0', solvent: 'CHCl3', temperature: '25' });
   });
   it('take the unit after a comma however it is written', () => {
     for (const unit of ['MG/ML', '[mg/mL]', '(MG/ML)', 'g/L', 'kg/m3']) expect(read(`c 1.0, ${unit}, CHCl3`).r, unit).toEqual({ c: '0.10', solvent: 'CHCl3' });
@@ -88,6 +91,8 @@ describe('two measurements in one rotation’s brackets (coordinators #2925)', (
   });
   it('read a comma before a percentage as a comma, and no single value from a range', () => {
     expect(read('c 1,95% EtOH').r).toEqual({ c: '1', solvent: '95% EtOH' });
+    for (const [inside, c, solvent] of [['c 0,95% EtOH', '0.95', 'EtOH'], ['c 1,50% in MeOH', '1.50', 'MeOH'], ['c 2,50% w/v MeOH', '2.50', 'MeOH'], ['c 0,75% CHCl3', '0.75', 'CHCl3'], ['c 1,95% w/v EtOH', '1.95', 'EtOH']]) expect(read(inside).r, inside).toEqual({ c, solvent });
+    expect(read('c 1.0 - 2-propanol').r).toHaveProperty('c', '1.0');
     expect(read('c 1–2 CHCl3').r).not.toHaveProperty('c');
   });
 });

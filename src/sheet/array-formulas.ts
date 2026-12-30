@@ -44,9 +44,10 @@ const firstTwo = { 0: true, 1: true } as const;
  * functions' parameters (ForceArray and ReferenceOrForceArray, formula/paramclass.hxx), checked with LibreOffice 26.8.
  */
 const CALC_ARRAYS: Record<string, Record<number, InArray>> = {
+  // duplicate-ok: LibreOffice's own list of functions, not Excel's (PAIRED): each follows its program
   ...Object.fromEntries(['SLOPE', 'INTERCEPT', 'RSQ', 'CORREL', 'PEARSON', 'STEYX', 'COVAR', 'COVARIANCE.P', 'COVARIANCE.S', 'SUMXMY2', 'SUMX2MY2', 'SUMX2PY2', 'F.TEST', 'FTEST',
     'CHISQ.TEST', 'CHITEST', 'T.TEST', 'TTEST', 'LINEST', 'LOGEST', 'MMULT', 'PROB'].map((name) => [name, firstTwo])),
-  FORECAST: { 1: true, 2: true }, 'FORECAST.LINEAR': { 1: true, 2: true }, MDETERM: { 0: true }, MINVERSE: { 0: true }, TRANSPOSE: { 0: true },
+  FORECAST: { 1: true, 2: true }, 'FORECAST.LINEAR': { 1: true, 2: true }, LARGE: { 1: true }, SMALL: { 1: true }, MDETERM: { 0: true }, MINVERSE: { 0: true }, TRANSPOSE: { 0: true },
   FILTER: { 1: true }, SORT: { 1: true, 2: true }, MAP: { 0: true }, REDUCE: { 1: true }, SCAN: { 1: true }, BYROW: { 0: true }, BYCOL: { 0: true },
   FREQUENCY: { 0: 'unless ref', 1: 'unless ref' }, LOOKUP: { 1: 'unless ref', 2: 'unless ref' }, XLOOKUP: { 1: 'unless ref', 2: 'unless ref' },
   VLOOKUP: { 1: 'unless ref' }, HLOOKUP: { 1: 'unless ref' }, MATCH: { 1: 'unless ref' }, XMATCH: { 1: 'unless ref' },

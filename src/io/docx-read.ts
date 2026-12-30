@@ -3774,6 +3774,8 @@ class DocxReader {
     }
   }
 
+  /** The last run a field's result starts in, and its look. */
+  private lookOf?: { run: Element; rPr: Element | null };
   /** More of a field's instruction, in a run with look `r`. */
   private toCode(f: Field, text: string, r: RProps): void {
     eqLook((f.looks ??= []), f.instr.length, eqPos(r.pos === 'sup', r.pos === 'sub', r.raise), rt.isSymbolFont(r.font ?? ''));
@@ -3944,7 +3946,9 @@ class DocxReader {
   /** How a field's result looks: its first run of text after the separator, in the same paragraph. */
   private resultLook(sep: Element, ctx: Ctx): RProps | undefined {
     const run = this.resultAt(sep)?.look;
-    return run && mergeR(ctx.base, this.readRPr(kid(run, 'rPr')));
+    // (looked for once in a run, which a damaged file can have thousands of fields in)
+    if (run && this.lookOf?.run !== run) this.lookOf = { run, rPr: kid(run, 'rPr') };
+    return run && mergeR(ctx.base, this.readRPr(this.lookOf!.rPr));
   }
 
   private simpleField(el: Element, ctx: Ctx): void {
@@ -4338,7 +4342,8 @@ class DocxReader {
     if (o?.kind === 'form') return o.type === 'text' ? o.value ?? '' : null;
     if (o?.kind === 'field' && o.code === 'word') return o.text ?? '';
     if (o?.kind === 'cite') return o.live?.text ?? null;
-    if (o?.kind === 'seq' && o.hidden) return '';
+    // (a reference shows no note's number nor an equation)
+    if (o?.kind === 'note' || o?.kind === 'math' || (o?.kind === 'seq' && o.hidden)) return '';
     // (one not noted showed nothing)
     return this.showed.get(id) ?? (o?.kind === 'field' && !alwaysShows(o) ? '' : null);
   }

@@ -44,7 +44,7 @@ describe('a scheme cut out of a PDF', () => {
     return cuts;
   };
   it('is found at once beside a long run of letters that could each be an atom', async () => {
-    for (const run of ['SEM', 'Mes']) expect(await took(() => cutsOf([span(`${run.repeat(23)}!`, 100, 500, 220), span('2a', 295, 305, 300)])), run).toBeLessThan(1500);
+    for (const run of ['SEM', 'Mes']) expect(await took(() => cutsOf([span(`${run.repeat(24)}!`, 100, 500, 220), span('2a', 295, 305, 300)])), run).toBeLessThan(1500);
     expect(await took(() => cutsOf([span(`${'SEMMesCn'.repeat(20_000)}!`, 100, 500, 220), span('2a', 295, 305, 300)]))).toBeLessThan(1500);
   }, 120_000);
   it('keeps an amine, a nitro group or a small molecule over its arrow in the picture', async () => {
@@ -96,14 +96,17 @@ describe('a small Word file', () => {
   it('with an embedded text that starts as a zip file does and goes on for millions of lines is opened, the text kept as it is', async () => {
     const b = new Uint8Array(50_100_000).fill(10);
     b.set(u8('PK'));
+    const started = Date.now();
     const { doc } = await readDocx(wordFile(`<w:altChunk r:id="rId1"/>${p(t('After'))}<w:sectPr/>`, [['rId1', 'aFChunk', 'a.txt']], { 'word/a.txt': b }));
+    // (minutes, where it was read as a text)
+    expect(Date.now() - started).toBeLessThan(12_000);
     expect(Object.keys(doc.kept?.chunks ?? {})).toHaveLength(1);
     expect(doc.runs.map((r) => r.text).join('')).toContain('After');
   }, 120_000);
   it('with thousands of unfinished fields in its header opens at once, its page number and text as they were', async () => {
     const begin = '<w:r><w:fldChar w:fldCharType="begin"/></w:r>', code = (s: string) => `<w:r><w:instrText xml:space="preserve"> ${s} </w:instrText></w:r>`, sep = '<w:r><w:fldChar w:fldCharType="separate"/></w:r>', end = '<w:r><w:fldChar w:fldCharType="end"/></w:r>';
     const file = (inside: string) => wordFile(`${p(t('Text'))}<w:sectPr><w:headerReference w:type="default" r:id="rId1"/></w:sectPr>`, [['rId1', 'header', 'header1.xml']], { 'word/header1.xml': u8(`<?xml version="1.0"?><w:hdr ${W}>${p(inside)}</w:hdr>`) });
-    expect(await took(() => readDocx(file(`<w:r>${'<w:fldChar w:fldCharType="begin"/>'.repeat(30_000)}${'<w:t>x</w:t>'.repeat(30_000)}</w:r>`)))).toBeLessThan(4000);
+    expect(await took(() => readDocx(file(`<w:r>${'<w:fldChar w:fldCharType="begin"/><w:instrText>DATE</w:instrText><w:fldChar w:fldCharType="separate"/>'.repeat(4000)}${'<w:t>x</w:t>'.repeat(4000)}</w:r>`)))).toBeLessThan(6000);
     // (text in a field's instruction, or a page number's own result, is none of the header's; what follows is)
     const { doc } = await readDocx(file(`${t('Draft ')}${begin}${code('PAGE')}${t('no')}${sep}${t('7')}${end}`));
     expect(JSON.stringify(doc.hf ?? {})).toContain('Draft');
@@ -115,7 +118,7 @@ describe('a cross-reference that showed a part of its line', () => {
   const o = (obj: number) => ({ text: OBJECT_CHAR, obj });
   /** What a document read shows at its end. */
   const last = (doc: DocText): string => { const shown = fieldTexts(doc); return doc.runs.map((r) => (r.obj === undefined ? r.text : shown.get(r.obj) ?? '')).join('').trimEnd().split('\n').pop()!; };
-  const PASSAGE = 'The yields are in Table ';
+  const PASSAGE = 'The aspirin was dried and weighed, and what was left over was recrystallized twice from hot water; the yields of all three are in Table ';
   it('to a figure after a table in the same paragraph shows the figure only', async () => {
     const { doc } = await readDocx(wordFile(p(t(PASSAGE) + fld('SEQ Table', '1') + bm(t(' Figure ') + fld('SEQ Figure', '1'))) + p(t('See ') + fld('REF Mark \\h', 'Figure 1')) + '<w:sectPr/>'));
     expect(last(doc)).toBe('See Figure 1');

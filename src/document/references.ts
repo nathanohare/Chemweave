@@ -1330,7 +1330,8 @@ export function bibliographies(t: Citing, gone?: (r: TextRun) => boolean): (id?:
   type Kept = { label: string; pieces: Piece[] }[];
   const kept = new Map<number, Kept>();
   for (const [k, o] of Object.entries(t.objects)) if (o.kind === 'bib' && o.live?.entries && o.live.for === key) kept.set(Number(k), o.live.entries);
-  const asKept = (entries: Kept): BibEntry[] => entries.map((e, i) => ({ n: i + 1, ref: byId.get(cited[i]) ?? byId.get(cited[0]) ?? blankRef(), label: e.label, pieces: e.pieces, typed: false }));
+  const lists = new Map<Kept, BibEntry[]>();
+  const asKept = (entries: Kept): BibEntry[] => { const got = lists.get(entries) ?? entries.map((e, i) => ({ n: i + 1, ref: byId.get(cited[i]) ?? byId.get(cited[0]) ?? blankRef(), label: e.label, pieces: e.pieces, typed: false })); lists.set(entries, got); return got; };
   const automatic = (): BibEntry[] => [...numbers.entries()].sort((a, b) => a[1] - b[1]).map(([id, n]) => {
     const ref = byId.get(id)!;
     const typed = ref.typed !== undefined;
