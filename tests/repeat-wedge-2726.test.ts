@@ -74,4 +74,54 @@ describe('a wedge on a bond that crosses a numbered bracket', () => {
       expect(smiles(doc).match(/\[C@+H\]/g) ?? []).toHaveLength(marks[0][0] === 3 ? 1 : 0);
     }
   });
+
+  it('says in each unit what two marks on one atom say in the drawn one', () => {
+    const halogens = { 2: F, 5: 35 };
+    for (const [first, last] of [[2, 2], [1, 2], [2, 3]]) for (const a of ['wedge', 'hashWedge'] as const) for (const b of ['wedge', 'hashWedge'] as const) for (const far of [1, 3]) for (const repeat of ['2', '3']) {
+      const marks: Mark[] = [[2, 102, a], [2, far, b]], brackets = { first, last, repeat }, what = JSON.stringify([marks, brackets]);
+      if (!/@/.test(smiles(chain(6, halogens, marks)))) {
+        // (a wedge and a hash that contradict each other: no hand as drawn, and none in a copy)
+        expect(smiles(chain(6, halogens, marks, brackets)), what).not.toMatch(/@/);
+        continue;
+      }
+      const want = smiles(chain(6, halogens, onHalogens(6, halogens, marks, [2]), brackets));
+      expect(want.match(/\[C@+H\]/g), what).toHaveLength(+repeat);
+      expect(smiles(chain(6, halogens, marks, brackets)), what).toBe(want);
+    }
+  });
+
+  const labels = (doc: Doc): string[] => { const m = RDKit.get_mol(smilesMolfile(doc, doc.atoms.keys()).molblock); try { return JSON.parse(m.get_stereo_tags()).CIP_atoms.map(([, l]: [number, string]) => l); } finally { m.delete(); } };
+
+  it('is the same hand in each copy of a branch, which stands on another side of the atom it is on', () => {
+    // (no source needed: a group drawn once and marked 2 is two of the same, so R twice or S twice, never one of each)
+    for (const mark of ['wedge', 'hashWedge'] as const) {
+      const [once, twice] = ['1', '2'].map((repeat) => {
+        const doc = new Doc();
+        doc.edit('Draw', () => {
+          const [o, c, x, f, me] = ([[0, 10, 8], [15, 0, 6], [30, -9, 6], [38, -23, F], [38, 6, 6]] as const).map(([px, py, z]) => doc.addAtom(px, py, z).id);
+          doc.addBond(o, c); doc.addBond(c, x); doc.addBond(x, f, 1, mark); doc.addBond(x, me);
+          doc.addShape({ kind: 'bracket', bracket: 'square', x1: 22, y1: 30, x2: 22, y2: -40 } as never);
+          doc.addShape({ kind: 'bracket', bracket: 'square', x1: 52, y1: -40, x2: 52, y2: 30, repeat } as never);
+        });
+        return labels(doc);
+      });
+      expect(once).toHaveLength(1);
+      expect(twice).toEqual([once[0], once[0]]);
+    }
+  });
+
+  it('leaves an atom beside the brackets its hand where the group is in a ring', () => {
+    for (const mark of ['wedge', 'hashWedge'] as const) for (const repeat of ['2', '3']) {
+      const doc = new Doc();
+      doc.edit('Draw', () => {
+        const at = Array.from({ length: 12 }, (_, i) => doc.addAtom(i < 6 ? i * 17 : (11 - i) * 17, i < 6 ? (i % 2 ? -30 : -20) : i % 2 ? 20 : 30, 6).id);
+        at.forEach((id, i) => doc.addBond(id, at[(i + 1) % 12]));
+        doc.addBond(at[1], doc.addAtom(17, -46, Cl).id, 1, mark);
+        doc.addBond(at[8], doc.addAtom(51, 46, F).id);
+        doc.addShape({ kind: 'bracket', bracket: 'square', x1: 25.5, y1: 0, x2: 25.5, y2: -60 } as never);
+        doc.addShape({ kind: 'bracket', bracket: 'square', x1: 59.5, y1: -60, x2: 59.5, y2: 0, repeat } as never);
+      });
+      expect(smiles(doc), `${mark} ${repeat}`).toMatch(/\[C@+H\]/);
+    }
+  });
 });

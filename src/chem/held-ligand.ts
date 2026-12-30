@@ -7,6 +7,7 @@ import { flagOwners } from './chiral-flag';
 import { shownTurned } from './diatomic-bridge';
 import { atomLabelGraph } from './labels';
 import { sideBonds } from './molfile';
+import { keptRepeatGroups } from './polymer';
 import { contactBond, PYRAMIDAL } from './stereo';
 
 /**
@@ -84,13 +85,29 @@ export function turnedAsDrawn(doc: Doc, out: Doc, ids: Iterable<number>, leftOut
 }
 
 /**
+ * The metals not among `ids`, bonded to one of them (an amine's N, an ether's O or a carbon too), that a repeat group of theirs has for an atom, in the brackets
+ * or across them: without the metal the group is one of a chain. Not where only bonds to metals cross the brackets, round all of the ligand.
+ */
+function metalsAtGroups(doc: Doc, ids: ReadonlySet<number>): number[] {
+  if (![...doc.shapes.values()].some((s) => s.kind === 'bracket' && s.repeat)) return [];
+  const out = new Set<number>(), left = (id: number) => !ids.has(id) && isMetalAtom(doc.atoms.get(id));
+  for (const g of keptRepeatGroups(doc)) {
+    const across = g.crossing.map((c) => { const b = doc.bonds.get(c.bond)!; return b.a1 === c.inner ? b.a2 : b.a1; });
+    if (!across.some((id) => ids.has(id))) continue;
+    for (const id of [...g.inner, ...across]) if (left(id) && (doc.adj.get(id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!; return ids.has(b.a1 === id ? b.a2 : b.a1); })) out.add(id);
+  }
+  return [...out];
+}
+
+/**
  * The drawing without the metals that the atoms `ids` are taken without, and where they stood; null where there are none. A ligand is written from this,
  * as a copy of it is, so that a label is read (S(NH) from its S or its N) and a repeat group drawn out as in the ligand alone. `owners`: each structure's
  * chiral flag, as flagOwners has them for the drawing, or `given`. `ids`: the atoms to write, with the hydrogens they are read by (hydrogensHeldBy).
  */
 export function withoutAcceptors(doc: Doc, ids: ReadonlySet<number>, given?: ReadonlyMap<number, Shape>): { doc: Doc; ids: number[]; held: Held; owners: Map<number, Shape> } | null {
-  const found = acceptorsOf(doc, ids);
-  if (!found) return null;
+  const pairs = acceptorsOf(doc, ids), lines = metalsAtGroups(doc, pairs?.ids ?? ids);
+  if (!pairs && !lines.length) return null;
+  const found = { ids: pairs?.ids ?? ids, held: pairs?.held ?? new Map<number, Vec>(), outside: new Set([...(pairs?.outside ?? []), ...lines]) };
   ids = found.ids;
   const out = new Doc();
   out.loadFrom(doc);

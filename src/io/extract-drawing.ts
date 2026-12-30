@@ -3,7 +3,7 @@
 
 import { acceptorsOf, hydrogensHeldBy, turnedAsDrawn, withoutAcceptors, type Held } from '../chem/held-ligand';
 import { sigmaBonds } from '../chem/orbital-follow';
-import { Doc, applyBase, carryStereo, type Shape } from '../model';
+import { Doc, applyBase, carryStereo, isMetalAtom, isWedge, type Shape } from '../model';
 import type { Selection } from '../editor/editor';
 import { turnMorphFor } from '../morph/turn-pairing';
 import { atomDrawn, figureHeld, frameMembers } from '../editor/frames';
@@ -262,6 +262,41 @@ export function holdsRef(d: Doc, ref: string): boolean {
 }
 
 /**
+ * The repeat brackets of a ligand taken (copied, cut) without its metal, those it would have alone: the metal was one of the group's atoms, or inside them.
+ * Not those round all of it, where only the bond to the metal crossed them.
+ */
+export function ligandBrackets(doc: Doc, atoms: ReadonlySet<number>): number[] {
+  if (!keptRepeatGroups(doc).length) return [];
+  const alone = withoutAcceptors(doc, atoms)?.doc;
+  if (!alone) return [];
+  const chain = new Set(keptRepeatGroups(alone).filter((g) => g.crossing.length).flatMap((g) => [g.label.id, g.other.id]));
+  return chain.size ? repeatBracketsOf(alone)(atoms).filter((id) => chain.has(id)) : [];
+}
+
+/** The chiral flags of ligands taken whole without their metal: what the flag says of the complex it says of each ligand with a wedge, which would read as one enantiomer without it. */
+function ligandFlags(doc: Doc, atoms: ReadonlySet<number>): number[] {
+  const out: number[] = [];
+  for (const [first, flag] of flagOwners(doc)) {
+    const frag = doc.fragmentOf(first), seen = new Set<number>();
+    for (const at of frag) {
+      if (seen.has(at) || !atoms.has(at)) continue;
+      // (the part of the structure round this atom that is taken, and whether only bonds to metals leave it)
+      let whole = true, marked = false;
+      seen.add(at);
+      const next = [at];
+      for (let id = next.pop(); id !== undefined; id = next.pop()) for (const bid of doc.adj.get(id) ?? []) {
+        const b = doc.bonds.get(bid)!, far = b.a1 === id ? b.a2 : b.a1;
+        marked ||= isWedge(b.display);
+        if (!atoms.has(far)) whole &&= isMetalAtom(doc.atoms.get(far));
+        else if (!seen.has(far)) { seen.add(far); next.push(far); }
+      }
+      if (whole && marked) { out.push(flag.id); break; }
+    }
+  }
+  return out;
+}
+
+/**
  * The ids of what extractDrawing copies of `sel` (everything when it is null): with what its
  * frames hold, a selected bond's atoms, the bonds between selected atoms, a ring's middle with its
  * atoms, the ring fills of rings copied whole and the repeat brackets of groups copied whole. Cut watches these for changes while it copies
@@ -305,13 +340,8 @@ export function copiedIds(doc: Doc, sel: Selection | null): Selection {
   // so do the repeat brackets of groups copied whole, locked ones too: without them the copy is another
   // compound (CH3-[CH2]4-CH3 would be propane)
   if (sel) for (const id of repeatBracketsOf(doc)(atoms)) shapes.add(id);
-  // (a ligand taken without its metal has the brackets it would have alone: the metal was one of the group's atoms, or inside them.
-  // Not those round all of it, where only the bond to the metal crossed them)
-  if (sel && keptRepeatGroups(doc).length) {
-    const alone = withoutAcceptors(doc, atoms)?.doc;
-    const chain = new Set((alone ? keptRepeatGroups(alone) : []).filter((g) => g.crossing.length).flatMap((g) => [g.label.id, g.other.id]));
-    if (chain.size) for (const id of repeatBracketsOf(alone!)(atoms)) if (chain.has(id)) shapes.add(id);
-  }
+  if (sel) for (const id of ligandBrackets(doc, atoms)) shapes.add(id);
+  if (sel && !leftOut?.size) for (const id of ligandFlags(doc, atoms)) shapes.add(id);
   // and the signs that show its atoms' charges, however far from them they were moved: an atom whose charge is
   // hidden would be a cation with nothing to say so
   if (sel) for (const id of signsOf(doc, atoms)) shapes.add(id);
