@@ -47,7 +47,7 @@ describe('an ion typed with its mass number and more than one charge', () => {
 
   it('is left as typed where the text may be of more than one atom, or the element has no such mass', () => {
     // (¹⁵N3- may be azide, ¹⁸O2+ dioxygen’s; no actinium has a mass of 13)
-    for (const text of ['¹⁵N3-', '¹⁸O2+', '¹³Ac³⁺']) expect(typed(text).a, text).toMatchObject({ label: text, isotope: 0 });
+    for (const text of ['¹⁵N3-', '¹⁸O2+', '¹³Ac³⁺', '¹³CH22+']) expect(typed(text).a, text).toMatchObject({ label: text, isotope: 0 });
   });
 });
 

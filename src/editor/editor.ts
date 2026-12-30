@@ -481,7 +481,7 @@ function massAndLabel(text: string): { mass: number; label: string; charge?: num
   const mass = Number(plainScripts(m[1])), ion = /^([A-Z][a-z]?)(?:([²³⁴-⁹])([⁺⁻])|([2-9])\+)$/.exec(m[2]);
   // (with the number on the line only a metal's, ¹⁴¹Pr3+: ¹⁵N3- may be azide, and ¹⁸O2+ two atoms)
   if (ion && (ion[4] ? isMetal(elementNumber(ion[1]) ?? 0) : plainFormula(m[2]) === m[2] || ion[1] === 'Ar')) return { mass, label: ion[1], charge: Number(plainScripts(ion[2] ?? ion[4])) * (ion[3] === '⁻' ? -1 : 1) };
-  if (/[²³⁴-⁹][⁺⁻]$/.test(m[2]) && plainFormula(m[2]) === m[2] || ion?.[4]) return null;
+  if (/[²³⁴-⁹][⁺⁻]$/.test(m[2]) && plainFormula(m[2]) === m[2] || ion?.[4] || /[2-9]{2}\+$/.test(m[2])) return null;
   return { mass, label: plainScripts(m[2]) };
 }
 const SMALL = '₀₁₂₃₄₅₆₇₈₉⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻';

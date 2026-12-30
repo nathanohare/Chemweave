@@ -150,7 +150,7 @@ const HIGHER_VALENCE: ReadonlySet<number> = new Set([15, 16, 33, 34, 52]);
  */
 export const metalZ = (a: { z: number; label?: string | null; group?: string; charge?: number }): number => {
   if (!a.label) return a.z;
-  if (nickelBeside(a)) return 28;
+  if (nickelBeside(a) && !NICKNAMES[a.label!.trim()]) return 28;
   const bondedBy = () => { const head = atomLabelGraph(a, 1)?.atoms[0]; return head && !head.dummy && isMetal(head.z) ? head.z : null; };
   // (a contracted group's or an abbreviation's by the atom it is bonded by first, whatever its name)
   const named = !!a.group || !!NICKNAMES[a.label];
