@@ -135,6 +135,8 @@ describe('what the outside review found', () => {
     doc.edit('Expand', () => { expandInPlace(doc, id, molblock); });
     expect([...doc.atoms.values()].filter((a) => a.z === 1)).toHaveLength(9);
   });
+  // no source needed: the salt of an acid on a ligand (tests/b-charges.test.ts has PdOSO3Na) leaves the complex neutral
+  it.each([['Pd(PPh3)2SO3Na', '1xSO3Na:X'], ['Fe(PPh3)2OSO3K', '1xOSO3K:X']])('%s has its sodium or potassium on the ligand', (label, ligand) => { expect(count(label)).toContain(ligand); });
   // KMnO4 is manganese(VII), K2CrO4 chromium(VI) and K2PdCl4 palladium(II), whichever ion is typed first: Greenwood and Earnshaw, 2nd ed., ch. 23, 24 and 27
   it.each([['MnO4K', 'KMnO4', 'Mn(7) 16'], ['CrO4K2', 'K2CrO4', 'Cr(6) 16'], ['CrO4Mg', 'MgCrO4', 'Cr(6) 16'], ['CrO4(NH4)2', '(NH4)2CrO4', 'Cr(6) 16'], ['PdCl4K2', 'K2PdCl4', 'Pd(2) 16'], ['Fe(CN)6K3', 'K3Fe(CN)6', 'Fe(3) 17']])('Electron Count of %s is that of %s', (last, first, state) => {
     expect(count(last)).toBe(count(first));
