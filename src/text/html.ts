@@ -283,8 +283,10 @@ const LENGTH = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:%|r?em|ex|ch|cap|ic|r?lh|px|pt|p
 const CSS_VALUES: Record<string, RegExp> = {
   'font-weight': /^(?:normal|bold|bolder|lighter|\d{1,4}(?:\.\d+)?)$/i,
   'font-style': /^(?:normal|italic|oblique(?:\s.*)?)$/i,
+  'font-variant': /^[a-z][a-z0-9\s(),@-]*$/i,
   'text-decoration': /(?:^|\s)(?:none|underline|overline|line-through|blink)(?:\s|$)/i,
   'text-decoration-line': /^(?:none|(?:(?:underline|overline|line-through|blink)\s*)+)$/i,
+  'text-transform': /^(?:none|capitalize|uppercase|lowercase|full-width|full-size-kana|math-auto)(?:\s.*)?$/i,
   'white-space': /^(?:normal|nowrap|pre|pre-wrap|pre-line|break-spaces|collapse|preserve)(?:\s.*)?$/i,
   'text-align': /^(?:left|right|center|justify|start|end|match-parent|justify-all|-webkit-[a-z]+|-moz-[a-z]+)$/i,
 };
@@ -350,25 +352,50 @@ function declarations(style: string): string[] {
   return out;
 }
 
+/** The properties `font` sets with the rest of the text's font (CSS Fonts 4 §2.7). */
+const FONT_PARTS = new Set(['font-style', 'font-variant', 'font-variant-caps', 'font-weight', 'font-size', 'font-family']);
+
+/** What `font: <v>` says of one of its parts ("italic small-caps bold 12pt/1.2 'Times New Roman', serif"); null where it can't be read, or is a system font's name. */
+function fontPart(v: string, prop: string): string | null {
+  if (CSS_WIDE.test(v)) return v;
+  const words = v.slice(0, 1000).trim().split(/\s+/), at = words.findIndex((w) => SIZE_WORD.test(w.split('/')[0]) || (LENGTH.test(w.split('/')[0]) && /[^\d.+]/.test(w.split('/')[0])));
+  if (at < 0) return null;
+  const [size, ...high] = words[at].split('/');
+  // (the line height, with spaces about its slash or none: "12pt / 1.2 Arial")
+  let from = at + 1;
+  if (high.length ? !high[0] : words[from]?.startsWith('/')) from += !high.length && words[from] === '/' ? 2 : 1;
+  const family = words.slice(from).join(' ');
+  if (!family) return null;
+  // (a size worked out, calc(1em + 2px), has spaces of its own)
+  if (size.includes('(') && (prop === 'font-size' || prop === 'font-family')) return null;
+  if (prop === 'font-size') return size;
+  if (prop === 'font-family') return family;
+  const front = words.slice(0, at);
+  if (prop === 'font-weight') return front.find((w) => w.toLowerCase() !== 'normal' && CSS_VALUES['font-weight'].test(w)) ?? 'normal';
+  if (prop === 'font-style') return front.find((w) => /^(?:italic|oblique)$/i.test(w)) ?? 'normal';
+  return front.find((w) => /^small-caps$/i.test(w)) ?? 'normal';
+}
+
 /**
  * One property of a tag's own style, without an "!important" at its end (CSS Cascade 4 §8.1: it is
  * no part of the value). Of two, the later one, or the one marked important (§6.1); one the
  * property can't have is passed over, as CSS passes over a declaration it can't read. Several `props`: the one of them that
- * counts, where one sets another's value too (background sets background-color).
+ * counts, where one sets another's value too (background sets background-color). A part of the font is read from `font` too.
  */
 export function styleDecl(el: Element, ...props: string[]): string | null {
   const s = el.getAttribute('style');
   if (!s) return null;
   let got: string | null = null, strong = false;
+  const isFont = FONT_PARTS.has(props[0]);
   for (const part of declarations(s)) {
     const i = part.indexOf(':');
     const prop = i > 0 ? part.slice(0, i).trim().toLowerCase() : '';
-    if (prop && props.includes(prop)) {
+    if (prop && (props.includes(prop) || (isFont && prop === 'font'))) {
       const v = part.slice(i + 1).trim();
       const mark = v.lastIndexOf('!');
       const important = mark >= 0 && v.slice(mark + 1).trim().toLowerCase() === 'important';
-      const value = important ? v.slice(0, mark).trim() : v;
-      if ((strong && !important) || !cssTakes(prop, value)) continue;
+      const said = important ? v.slice(0, mark).trim() : v, value = isFont && prop === 'font' ? fontPart(said, props[0]) : said;
+      if (value === null || (strong && !important) || !cssTakes(isFont ? props[0] : prop, value)) continue;
       got = value;
       strong = important;
     }
@@ -559,14 +586,17 @@ function plainTextOf(root: Node, pre = false): string {
   return out;
 }
 
+/** The mark of a style a browser writes on what it copies from a page: all the computed properties at once, this one among them. */
+const COPIED = '-webkit-text-stroke-width';
+
 /**
- * Whether an element's style is only what a browser writes on any text copied from a page: all its computed
- * properties at once (-webkit-text-stroke-width among them), here with nothing bold, slanted, underlined, raised
+ * Whether an element's style is only what a browser writes on any text copied from a page (COPIED), or is
+ * inside one with such a style, here with nothing bold, slanted, underlined, raised
  * highlighted or colored. The font, size and shade of gray are the page's own.
  */
 function asCopiedByBrowser(el: Element): boolean {
   const st = new Map((el.getAttribute('style') ?? '').split(';').map((d) => { const k = d.indexOf(':'); return [d.slice(0, Math.max(0, k)).trim().toLowerCase(), d.slice(k + 1).replace(/!important/i, '').trim().toLowerCase()]; }));
-  if (!st.has('-webkit-text-stroke-width')) return false;
+  if (!inCopied(el)) return false;
   const said = (k: string, ...plain: string[]) => { const v = st.get(k)?.split(' ')[0]; return v !== undefined && v !== '' && !['initial', 'none', 'normal', ...plain].includes(v); };
   // (Chrome gives a color as the page wrote it where that is oklch, its second number the chroma; a color in another form is one)
   const colored = (k: string) => {
@@ -578,11 +608,18 @@ function asCopiedByBrowser(el: Element): boolean {
     && !(Number(st.get('font-weight')) >= 600 || /^bold/.test(st.get('font-weight') ?? '')) && !colored('color') && !colored('background-color');
 }
 
-/** Whether copied HTML has any formatting of its own: a tag that isn't only a wrapper (b, li, td), or a style, class or alignment on one (not the style a browser writes on all it copies: asCopiedByBrowser). */
+/** Whether an element is one a browser copied from a page with its computed style, or is inside one. */
+const inCopied = (el: Element): boolean => !!el.closest(`[style*="${COPIED}" i]`);
+
+/**
+ * Whether copied HTML has any formatting of its own: a tag that isn't only a wrapper (b, li, td), or a style, class or alignment on one
+ * (not the style a browser writes on all it copies: asCopiedByBrowser, nor the classes, <pre> and <code> of the page the text stood in).
+ */
 export function hasFormatting(html: string): boolean {
   const dom = new DOMParser().parseFromString(html, 'text/html');
   // (a browser marks the line break and the spaces it adds with a class of its own)
-  return !!dom.querySelector('style, body *:not(span):not(p):not(div):not(br):not(meta), [class]:not(.Apple-interchange-newline):not(.Apple-converted-space), [color], [face], [size], [align], [bgcolor]') || [...dom.querySelectorAll('[style]')].some((el) => !asCopiedByBrowser(el));
+  return !!dom.querySelector('style, body *:not(span):not(p):not(div):not(br):not(meta):not(pre):not(code), [color], [face], [size], [align], [bgcolor]')
+    || [...dom.querySelectorAll('pre, code, [class]:not(.Apple-interchange-newline):not(.Apple-converted-space)')].some((el) => !inCopied(el)) || [...dom.querySelectorAll('[style]')].some((el) => !asCopiedByBrowser(el));
 }
 
 /**
@@ -725,8 +762,8 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
     const fs = styleDecl(el, 'font-style')?.toLowerCase();
     if (fs) n.italic = fs === 'italic' || fs === 'oblique';
     // (letters shown as capitals: their own case stays in the text)
-    const tt = styleDecl(el, 'text-transform')?.toLowerCase(), fv = styleDecl(el, 'font-variant', 'font-variant-caps', 'font')?.toLowerCase();
-    if (tt && tt !== 'inherit') n.allCaps = tt === 'uppercase' || undefined;
+    const tt = styleDecl(el, 'text-transform')?.toLowerCase(), fv = styleDecl(el, 'font-variant', 'font-variant-caps')?.toLowerCase();
+    if (tt && tt !== 'inherit') n.allCaps = /\buppercase\b/.test(tt) || undefined;
     if (fv && fv !== 'inherit') n.smallCaps = /\bsmall-caps\b/.test(fv) || undefined;
     const td = styleDecl(el, 'text-decoration') ?? styleDecl(el, 'text-decoration-line') ?? styleDecl(el, 'text-underline');
     if (td) n.underline = /underline|single/i.test(td);

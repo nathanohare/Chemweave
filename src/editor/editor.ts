@@ -8371,8 +8371,8 @@ export class Editor {
    */
   cleanUpAndOrient(moves: { atoms: Iterable<number>; f: (p: Vec) => Vec; mirror: boolean }[]): false | 'matched' | 'fitted' {
     this.schemeHeld = false;
-    // (no structure moves through Lock Structures)
-    if (this.structuresLocked) return false;
+    // (no structure moves through Lock Structures: `moves` are of those drawn since)
+    if (this.structuresLocked && this.reactionHoldsStructures()) return false;
     let tidied = false as false | 'matched' | 'fitted';
     this.doc.edit('Clean Up and Orient Reaction', () => {
       if (moves.length) this.reorient(moves);
@@ -8850,6 +8850,14 @@ export class Editor {
       const q = this.reactionRoles(id) ?? this.sequenceRoles(id);
       return !!q && (q.reactants.length > 0 || q.products.length > 0 || (this.sel.arrows.has(id) && q.above.length + q.below.length > 0));
     });
+  }
+
+  /** What Lock Structures holds of what Smart Clean would tidy with no structure selected: 'all' of it, the 'scheme' with structures drawn since left to tidy, or null. */
+  smartCleanHeld(): 'all' | 'scheme' | null {
+    if (!this.structuresLocked || this.sel.atoms.size) return null;
+    const free = this.wholeDrawingFragments().length > 0, scheme = this.schemeInContext();
+    if (scheme && this.reactionHoldsStructures()) return free && !this.hasSelection() ? 'scheme' : 'all';
+    return free || scheme ? null : 'all';
   }
 
   /**

@@ -105,16 +105,24 @@ export function rowsLeftOutNote(rows: PastedRows): string {
   return [cut, objects].filter(Boolean).join(' ');
 }
 
+/** The properties of its text a cell has from its row, its section or its table where it says none itself, and the others that set them too. */
+const FROM_ROW: readonly (readonly string[])[] = [['font-weight'], ['font-style'], ['text-transform'], ['font-variant', 'font-variant-caps']];
+
 /**
  * What a cell holds, in the bold, italic, underline, capitals and color set on the cell itself (Google Sheets
- * puts them there).
+ * puts them there); bold, italic and capitals from its row, section or table where it says none.
  */
 function cellHtml(td: Element): string {
   const box = td.ownerDocument.createElement('span');
-  for (const prop of ['font-weight', 'font-style', 'text-decoration', 'text-decoration-line', 'color', 'text-transform', 'font-variant', 'font-variant-caps']) {
+  for (const prop of ['text-decoration', 'text-decoration-line', 'color']) {
     const v = styleDecl(td, prop);
-    if (!v) continue;
-    box.style.setProperty(prop, v);
+    if (v) box.style.setProperty(prop, v);
+  }
+  for (const props of FROM_ROW) for (let e: Element | null = td; e; e = e.tagName === 'TABLE' ? null : e.parentElement) {
+    const v = styleDecl(e, ...props);
+    if (!v || /^(?:inherit|unset|revert|revert-layer)$/i.test(v)) continue;
+    box.style.setProperty(props[0], v);
+    break;
   }
   box.innerHTML = td.innerHTML;
   return box.outerHTML;

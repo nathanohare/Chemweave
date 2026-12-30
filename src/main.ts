@@ -5907,9 +5907,10 @@ async function smartClean(): Promise<void> {
   const s = editor.sel;
   const arrows = [...s.arrows].map((id) => doc.arrows.get(id)).filter((r): r is Arrow => !!r);
   if (arrows.length && !s.atoms.size && !s.captions.size && !s.shapes.size && arrows.every((r) => isCurved(r) && !r.step)) { COMMANDS['clean-up-arrow'](); return; }
-  // (a scheme, or a structure with an arrow beside it, is structures: Lock Structures leaves them as they are, and says so)
-  if (editor.structuresLocked && !s.atoms.size) { flash(LOCKED_WHY, 6000); return; }
-  if (!editor.schemeInContext()) { await cleanUpStructures(); return; }
+  // (a scheme, or a structure with an arrow beside it, is structures: Lock Structures leaves them as they are, and says so; those drawn since are tidied)
+  const hold = editor.structuresLocked ? editor.smartCleanHeld() : null;
+  if (hold === 'all') { flash(LOCKED_WHY, 6000); return; }
+  if (hold === 'scheme' || !editor.schemeInContext()) { await cleanUpStructures(); return; }
   const here = sameDrawing('The clean-up', 'done'), picked = sameSelection();
   const seeds = await engineLayouts();
   if (here.left() || picked.changed()) return;
@@ -16505,12 +16506,13 @@ function lockedCommand(name: string): boolean {
   if (!doc.atoms.size) return false;
   // (a cycle drawn as text alone has no structure to hold; with no Smart Scheme selected the command says what it needs itself)
   if (name === 'clean-up-cycle') { const id = editor.selectedSmart(); return id !== null && editor.smartHoldsStructures(id); }
-  // (a reaction of text alone has none either; Clean Up and Orient turns every structure on the page, so it is always held)
+  // (a reaction of text alone has none either)
   if (name === 'clean-up-reaction') return editor.reactionHoldsStructures();
   if (name === 'arrange-scheme') return editor.arrangeHoldsStructures();
-  if (name === 'clean-up-reaction-orient') return true;
+  // (Clean Up and Orient turns the structures of the whole page, those drawn since the lock)
+  if (name === 'clean-up-reaction-orient') return editor.reactionHoldsStructures() || (!editor.wholeDrawingFragments().length && !editor.schemeInContext());
   if (editor.sel.atoms.size) return false;
-  if (name === 'smart-clean') return !editor.hasSelection();
+  if (name === 'smart-clean') return !editor.hasSelection() && editor.smartCleanHeld() === 'all';
   // (with one structure drawn, these take it without its being selected: held, unless it was drawn since the lock)
   if (name === 'draw-resonance' || name === 'practice-resonance') return !editor.sel.bonds.size && !editor.wholeDrawingFragments().length;
   // (with nothing selected, those drawn since the lock are cleaned up, or gone through)
@@ -21726,7 +21728,8 @@ async function setRepeatGroup(): Promise<void> {
   doc.edit('Repeat Brackets', () => { on = labelBrackets(doc, br.map((s) => s.id), text); });
   editor.changed();
   if (!text) return;
-  const groups = everyRepeatGroup(doc).filter((x, i, all) => on.includes(x.label.id) && all.findIndex((y) => y.label === x.label) === i);
+  // (no hydrogen that is bonded to nothing, and no hydrogen bond, is part of what is repeated)
+  const groups = withoutStrays(doc, everyRepeatGroup(doc)).filter((x, i, all) => on.includes(x.label.id) && all.findIndex((y) => y.label === x.label) === i);
   if (groups.length < on.length) flash('Couldn\'t find the bracket facing this one. Draw both brackets, facing each other, around the repeat unit.');
   else if (groups.some((g) => !g.inner.length)) flash('There are no atoms between these brackets.');
   else if (groups.length > 1) flash(`Labeled ${groups.length} repeat units.`);
