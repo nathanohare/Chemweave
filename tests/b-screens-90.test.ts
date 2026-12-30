@@ -18,7 +18,7 @@ import type { EnergyData } from '../src/design/energy';
 import { fetchZotero } from '../src/library/online';
 import { Doc } from '../src/model';
 import { buildSteps, DEFAULT_TIMING, planOf } from '../src/morph/clip';
-import { SchemeClip } from '../src/morph/scheme-clip';
+import { newReagents, SchemeClip } from '../src/morph/scheme-clip';
 import { journalById, preflight } from '../src/preflight';
 import type { Checked } from '../src/recognise/check';
 import type { ReadResult } from '../src/recognise/reader';
@@ -195,6 +195,45 @@ describe('the pen and ink eraser held down on a slide while another comes to the
     deck.undo();
     expect(inks()).toEqual([0, 0]);
   });
+  it('are called off, held still, when Undo or Redo is what takes the slide away', () => {
+    const [scene, overlay] = [0, 1].map(() => document.createElement('canvas')), host = document.createElement('div');
+    host.append(scene, overlay);
+    document.body.append(host);
+    overlay.setPointerCapture = noop;
+    const doc = new Doc(), deck = Deck.blank(doc);
+    deck.attach();
+    deck.addSlide('blank');
+    const ed = new Editor(doc, new Renderer(scene, overlay), host);
+    // (as main.ts has it)
+    deck.onLeave = () => { if (deck.inHistory) ed.dropUnfinished(); else ed.finishUnfinished(); };
+    Object.assign(ed.r.view, { ox: 0, oy: 0, scale: 1 });
+    const send = (type: string, x: number, y = 100) => overlay.dispatchEvent(Object.assign(new MouseEvent(type, { clientX: x, clientY: y, button: 0, buttons: type === 'pointerup' ? 0 : 1, bubbles: true, cancelable: true }), { pointerId: 1, pointerType: 'mouse' }));
+    const inks = () => [0, 1].map((i) => [...deck.docOf(i).shapes.values()].filter(isInk).length);
+    const line = () => { ed.setTool('ink-pen'); send('pointerdown', 100); send('pointermove', 160); send('pointerup', 160); };
+    deck.go(1); line();
+    deck.go(0); line();
+    expect(inks()).toEqual([1, 1]);
+    for (const tool of ['ink-eraser', 'ink-pen'] as const) {
+      deck.go(1);
+      ed.setTool(tool);
+      send('pointerdown', 130);
+      deck.undo();
+      send('pointerup', 130);
+      // (the line of the first slide is taken back, the second slide's is as it was)
+      expect(inks(), tool).toEqual([0, 1]);
+      deck.redo();
+      expect(inks(), tool).toEqual([1, 1]);
+    }
+    // (on the same slide, Ctrl+Z waits for the press to end)
+    deck.go(1);
+    ed.setTool('ink-eraser');
+    send('pointerdown', 130);
+    const undo = vi.spyOn(doc, 'undo');
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true, cancelable: true }));
+    expect(undo).not.toHaveBeenCalled();
+    send('pointerup', 130);
+    expect(inks()).toEqual([1, 0]);
+  });
 });
 
 describe('Convert Ink with AI: two structures read from the same ink', () => {
@@ -301,6 +340,11 @@ describe('the journal check of a drawing whose only pictures are SVGs of lines',
   it('goes by what is drawn, not by comments, words or an editor\'s own settings', () => {
     expect(kind('<!-- fill="#f00" --><sodipodi:namedview bordercolor="#ff0000"/><text>stroke: red</text><path d="M0 0L9 9" stroke="#000" fill="none"/>')).toBe('line');
   });
+  it('reads many style sheets in time that goes with their length', () => {
+    const many = (n: number) => { const t0 = performance.now(); expect(kind('<style>;'.repeat(n))).toBe('line'); return performance.now() - t0; };
+    many(100);
+    expect(many(20_000)).toBeLessThan(1500);
+  });
 });
 
 describe('Sync with Zotero from a server that sends the same page every time', () => {
@@ -368,6 +412,38 @@ describe('Animate Reaction: what a step with a new reagent beside its product is
       const forming = [...stepsList.querySelectorAll('.animate-step-facts')].map((x) => /Forming: ([^.]*)/.exec(x.textContent!)?.[1] ?? '').join(', ');
       expect(forming).toMatch(/\d–\d/);
       for (const [a, b] of [[0, 1], [1, 2]]) expect(forming.split(', ')).not.toContain(`${reagent[a]}–${reagent[b]}`);
+    });
+  });
+  it('counts a by-product’s bonds as formed when its reagent is only typed over the arrow', () => {
+    const doc = new Doc(), L = doc.style.bondLength;
+    const chain = (x: number, zs: number[], order: 1 | 2 = 1) => {
+      const ids = zs.map((z, i) => doc.addAtom((x + i * 0.87) * L, (i % 2) * 0.5 * L, z).id);
+      ids.forEach((id, i) => { if (i) doc.addBond(ids[i - 1], id, order); });
+      return ids;
+    };
+    const arrow = (x1: number, x2: number) => doc.addArrow({ tail: { x: x1 * L, y: 0.25 * L }, head: { x: x2 * L, y: 0.25 * L }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, ctrl: null });
+    const typed = (reagent: string) => {
+      doc.edit('clear', () => { for (const id of [...doc.atoms.keys()]) doc.removeAtom(id); for (const id of [...doc.arrows.keys()]) doc.removeArrow(id); for (const id of [...doc.captions.keys()]) doc.removeCaption(id); });
+      // (ethanol to chloroethane and SO2, and the chloroethane to butane)
+      return doc.edit('scheme', () => {
+        chain(0, [8, 6, 6]);
+        arrow(3, 6);
+        if (reagent) doc.addCaption({ x: 4 * L, y: -0.2 * L, runs: [{ text: reagent }], justify: 'left' });
+        chain(7, [17, 6, 6]);
+        doc.addCaption({ x: 9.8 * L, y: 0.25 * L + 4, runs: [{ text: '+' }], justify: 'left' });
+        const so2 = chain(10.8, [8, 16, 8], 2);
+        arrow(14, 17);
+        chain(18, [6, 6, 6, 6]);
+        return so2;
+      });
+    };
+    const none = { getContext: () => null } as unknown as HTMLCanvasElement;
+    withMeasure((t, s) => arialWidth(t, s), () => {
+      const r = new Renderer(none, none), came = (reagent: string) => { const so2 = typed(reagent), plan = planOf(doc); return so2.every((a) => newReagents(doc, plan, buildSteps(doc, plan, r))[0].includes(a)); };
+      expect(came('SOCl2')).toBe(false);
+      // (nothing says where it comes from: a new reagent of the next step)
+      expect(came('')).toBe(true);
+      expect(came('THF, rt')).toBe(true);
     });
   });
 });

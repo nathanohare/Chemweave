@@ -4801,9 +4801,10 @@ export class Editor {
   /**
    * Drop a freeform or a curved arrow half drawn through points, with no shape and no step (as
    * Esc does): Undo or Redo is taking the drawing away to another slide, and a step made now
-   * would come between it and what Redo can do again.
+   * would come between it and what Redo can do again. A pen or eraser held down is called off too.
    */
   dropUnfinished(): void {
+    if (this.drag?.mode === 'ink' || this.drag?.mode === 'ink-erase') this.abandonPress();
     if (!this.pen && !this.route) return;
     this.pen = null;
     this.route = null;
@@ -10055,7 +10056,8 @@ export class Editor {
     if ((chord === 'Tab' || chord === 'Shift+Tab') && this.cycleTemplate(chord === 'Tab' ? 1 : -1)) { e.preventDefault(); return; }
     // in the middle of a drag (its step still open), commands wait: Undo or a tab switch now
     // would act on a half-made change
-    if (this.drag?.moved && chord !== 'Escape' && !/^(Shift|Control|Alt|Meta)$/.test(e.key)) { e.preventDefault(); return; }
+    // (the pen and the ink eraser from the press on: it can be held still)
+    if ((this.drag?.moved || this.drag?.mode === 'ink' || this.drag?.mode === 'ink-erase') && chord !== 'Escape' && !/^(Shift|Control|Alt|Meta)$/.test(e.key)) { e.preventDefault(); return; }
     // Tab moves on through the window's buttons unless the drawing has the keys (or the mouse)
     if (/^(Shift\+)?Tab$/.test(chord) && !this.pointerInside && target !== this.r.overlay) return;
     // drawing a curved arrow through points: Enter ends it, Backspace takes back a point, Esc stops

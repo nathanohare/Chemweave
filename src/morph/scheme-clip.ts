@@ -17,6 +17,9 @@ import { distToSegment, type Rect } from '../geom';
 import type { Renderer } from '../render/renderer';
 import { colorChannels } from '../render/css-color';
 import { plainMeasure } from '../chem/reaction';
+import { elementNumber } from '../chem/elements';
+import { drawnFormulas } from '../text/chemtext';
+import { plainText } from '../richtext';
 import { standsBeside, usedAtoms } from './mapping';
 import { gifRate, timeline, type Plan, type Step, type Timing } from './clip';
 
@@ -91,24 +94,35 @@ export function cameIn(s: Step, byProduct: (atoms: number[]) => boolean = () => 
   return any ? out : [];
 }
 
+/** The elements of a typed formula, by atomic number, with how many of each: (COCl)2 has two of each in its brackets. */
+function typedElements(formula: string): [number, number][] {
+  const out: [number, number][] = [];
+  const count = (part: string, times: number) => { for (const [, sym, n] of part.matchAll(/([A-Z][a-z]?)(\d{0,3})/g)) { const z = elementNumber(sym); if (z) out.push([z, times * Number(n || 1)]); } };
+  count(formula.replace(/\(([^()]*)\)(\d{0,3})/g, (_, inner: string, n: string) => { count(inner, Number(n || 1)); return ' '; }), 1);
+  return out;
+}
+
 /**
- * The elements drawn over or under each arrow of a plan, each as often as it is drawn: a reagent
+ * The elements drawn or typed as a formula (SOCl2) over or under each arrow of a plan, each as often as it is there: a reagent
  * there takes no part in the step's pairing, but what it leaves behind is made by the step.
  */
 function overArrows(doc: Doc, plan: Plan): Map<number, number>[] {
   const out = plan.arrows.map(() => new Map<number, number>());
-  for (const id of plan.still ?? []) {
-    const a = doc.atoms.get(id);
-    if (!a) continue;
+  const add = (at: { x: number; y: number }, z: number, n: number) => {
     // (the arrow it is nearest to)
     let near = -1, best = Infinity;
     plan.arrows.forEach((r, i) => {
       const arrow = r === null ? undefined : doc.arrows.get(r);
       if (!arrow) return;
-      const d = distToSegment(a, arrow.tail, arrow.head);
+      const d = distToSegment(at, arrow.tail, arrow.head);
       if (d < best) { best = d; near = i; }
     });
-    if (near >= 0) out[near].set(a.z, (out[near].get(a.z) ?? 0) + 1);
+    if (near >= 0) out[near].set(z, (out[near].get(z) ?? 0) + n);
+  };
+  for (const id of plan.still ?? []) { const a = doc.atoms.get(id); if (a) add(a, a.z, 1); }
+  for (const id of plan.texts ?? []) {
+    const c = doc.captions.get(id);
+    if (c) for (const { text } of drawnFormulas(plainText(c.runs).slice(0, 500))) for (const [z, n] of typedElements(text)) add(c, z, n);
   }
   return out;
 }

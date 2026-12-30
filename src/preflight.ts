@@ -350,6 +350,8 @@ function drawnInLines(it: Extract<Item, { kind: 'image' }>): { colour: boolean }
       if (name.toLowerCase() === 'style' && !tag.endsWith('/')) {
         const close = svg.indexOf('</', at);
         if (styleColoured(svg.slice(at, close < 0 ? svg.length : close))) return { colour: true };
+        // (on from its end: a sheet is read once, however many tags stand in it)
+        at = close < 0 ? svg.length : close;
       }
     }
     return { colour: false };
