@@ -5,6 +5,7 @@
 import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { countElectrons } from '../src/chem/electrons';
+import { labelGraph } from '../src/chem/labels';
 import { toMolfile } from '../src/chem/molfile';
 import { atomWarnings } from '../src/chem/warnings';
 import { Doc } from '../src/model';
@@ -106,6 +107,14 @@ describe('salts and acids', () => {
 
 describe('two halves, germylenes and counts', () => {
   // no source needed: each half as it is on its own
+  // (dirhodium and dichromium tetraacetate have a bond between their metals: Cotton, Murillo and Walton, Multiple Bonds Between Metal Atoms, 3rd ed., 2005, chapters 1 and 12)
+  it.each(['Rh', 'Cr', 'Mo'])('%s acetate typed as two halves keeps the bond between its metals', (metal) => {
+    const z = { Rh: 45, Cr: 24, Mo: 42 }[metal];
+    for (const label of [`[${metal}(OAc)2]2`, `(${metal}(OAc)2)2`, `${metal}2(OAc)4`]) {
+      const g = labelGraph(label, 0)!;
+      expect([label, g.bonds.some((b) => g.atoms[b.a].z === z && g.atoms[b.b].z === z)]).toEqual([label, true]);
+    }
+  });
   it.each([['[RuCl2(p-cymene)]2', 'RuCl2(p-cymene)'], ['[Pd(OAc)2]2', 'Pd(OAc)2'], ['[Pd(O2CCF3)2]2', 'Pd(O2CCF3)2'], ['[Cu(OAc)2]2', 'Cu(OAc)2']])('%s is two halves', (label, half) => { expect(warned(label)).toBe(''); expect(saved(label)).toBe(canonical(`${saved(half)}.${saved(half)}`)); });
   // germanium(II) and tin(II) amides and alkyls have two groups and no hydrogen: Davidson, Harris and Lappert, J. Chem. Soc., Dalton Trans. 1976, 2268
   it.each([['((Me3Si)2N)2Ge', 'C[Si](C)(C)N([Ge]N([Si](C)(C)C)[Si](C)(C)C)[Si](C)(C)C'], ['((Me3Si)2CH)2Ge', 'C[Si](C)(C)C([Ge]C([Si](C)(C)C)[Si](C)(C)C)[Si](C)(C)C'], ['Ge(NMe2)2', 'CN(C)[Ge]N(C)C'], ['Ge(OtBu)2', 'CC(C)(C)O[Ge]OC(C)(C)C']])('%s has no hydrogens on its germanium', (label, smiles) => { reads(label, smiles); });
