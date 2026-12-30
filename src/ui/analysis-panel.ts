@@ -317,7 +317,7 @@ export function benchValues(r: FragmentResult, c?: Compound | null): Bench {
     const bp = readBoilingPoint(c.boilingPoint.map((t) => ownBoiling(t, r.smiles)));
     if (bp && isFinite(bp.c)) out.bp = { v: bp.c, measured: !bp.estimate, ...(bp.how ? { how: bp.how } : {}), ...(bp.q ? { q: bp.q } : {}), ...(bp.from ? { from: bp.from } : {}) };
     const mp = readMeltingPoint(c.meltingPoint.map(ownTemperature));
-    if (mp && isFinite(mp.c)) out.mp = { v: mp.c, measured: true, ...(mp.how ? { how: mp.how } : {}) };
+    if (mp && isFinite(mp.c)) out.mp = { v: mp.c, measured: true, ...(mp.how ? { how: mp.how } : {}), ...(mp.q ? { q: mp.q } : {}) };
     const vp = readPressureAt(c.vaporPressure ?? [], r.smiles);
     // (just 1 atm, with no temperature, for a compound that boils below room temperature only says it is a gas)
     const gas = vp && vp.at === null && Math.abs(vp.kPa - 101.325) < 0.01 && out.bp && out.bp.v < 20 && out.bp.q !== '>';
@@ -338,9 +338,10 @@ export function benchValues(r: FragmentResult, c?: Compound | null): Bench {
 
 /** Liquid at room temperature (25 °C), as far as the melting and boiling points tell; null when unknown. */
 export function isLiquid(b: Bench): boolean | null {
-  if (b.mp && b.mp.v > 25) return false;
+  // ("<50 °C" and ">-20 °C" don't say on which side of 25 °C it melts)
+  if (b.mp && b.mp.v > 25 && b.mp.q !== '<') return false;
   if (b.bp && b.bp.v < 25 && b.bp.q !== '>') return false;
-  return b.mp ? true : null;
+  return b.mp && (b.mp.v > 25 ? false : b.mp.q !== '>') ? true : null;
 }
 
 /** A lab calculation's parts for a structure ("39.6 mg", "40.3 µL"). */
