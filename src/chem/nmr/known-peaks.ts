@@ -654,8 +654,10 @@ export function withoutEarlyReference(report: string): string {
   const early = text.slice(0, head.index), m = /\(([^()δ]{0,60})(δ[^()]{1,300})\)\s{0,3}$/.exec(early.slice(-380));
   if (!m) return text;
   const start = Math.max(0, early.length - 380) + m.index, end = start + m[0].length;
-  const nucleus = /(13C|1H)(?:\{[^{}]{0,20}\})?[\s\-‐-―−]{0,3}NMR/.exec(plainDigits(early.slice(-380)))?.[1] as CheckNucleus | undefined;
-  const alone = nucleus && !shiftsAfter(text.slice(head.index + head.length)) ? nucleus : null;
-  const own = onlyReference(m[1], m[2], alone) ? ' '.repeat(m[0].length) : m[0].replace(/[,;]\s?(?:cf\.?\s?)?lit(?:\.|erature)[^()]{0,40}(?=\))/i, (x) => ' '.repeat(x.length));
+  // (the nearest heading's, "1H NMR (CDCl3). 13C NMR (CDCl3, δ 7.26) (101 MHz)")
+  const nucleus = [...plainDigits(early.slice(-380)).matchAll(/(13C|1H)(?:\{[^{}]{0,20}\})?[\s\-‐-―−]{0,3}NMR/g)].pop()?.[1] as CheckNucleus | undefined;
+  const listed = shiftsAfter(text.slice(head.index + head.length)), alone = nucleus && !listed ? nucleus : null;
+  // (the one shift of a bracket before a list of its own is what the spectrum was referenced to, "13C NMR (D2O, δ 67.4) (101 MHz): 171.4, 60.5")
+  const own = onlyReference(m[1], m[2], alone) || (listed && (/(?:^|[^A-Za-z])(?:ref|dioxane)/i.test(m[1]) || !!preferredSolvent(m[1])) && /^δ\s{0,3}[CH]?\s{0,3}=?\s{0,3}[-−]?\d{1,3}\.\d{1,3}\s{0,3}(?:ppm\s{0,3})?$/.test(m[2])) ? ' '.repeat(m[0].length) : m[0].replace(/[,;]\s?(?:cf\.?\s?)?lit(?:\.|erature)[^()]{0,40}(?=\))/i, (x) => ' '.repeat(x.length));
   return text.slice(0, start) + own + text.slice(end);
 }

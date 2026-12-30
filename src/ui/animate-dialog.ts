@@ -505,7 +505,7 @@ export class AnimateDialog {
     let hover: { side: 'A' | 'B'; key: string } | null = null;
     const pane = this.pairPane;
     pane.replaceChildren();
-    const introText = 'Click an atom on the left, then its match on the right; click a paired atom again to unpair it. Unpaired atoms are matched automatically unless you check the box. Red bonds break, green bonds form. Blue: your pairs; gray: automatic; orange: unmatched; light gray: a by-product that fades out.';
+    const introText = `Click an atom on the left, then its match on the right; click a paired atom again to unpair it.${base.large ? '' : ' Unpaired atoms are matched automatically unless you check the box.'} Red bonds break, green bonds form. Blue: your pairs; gray: automatic; orange: unmatched; light gray: a by-product that fades out.`;
     const row = el('div', 'animate-pair-canvases');
     const cA = el('canvas', 'animate-pair-canvas');
     const cB = el('canvas', 'animate-pair-canvas');
@@ -543,7 +543,7 @@ export class AnimateDialog {
       : keepsMorph(this.plan, i) ? 'Kept with the structure after the equivalency sign when the drawing is saved' : 'These structures have no arrow between them, so the pairing lasts while this window is open');
     save.classList.add('primary');
     actions.append(clear, el('span', 'spacer'), cancel, save);
-    pane.append(withInfo(el('h3', undefined, this.steps.length > 1 ? `Pairing for step ${i + 1}` : 'Pairing'), introText), row, exactRow, shiftRow, slideRow, facts, err, actions);
+    pane.append(withInfo(el('h3', undefined, this.steps.length > 1 ? `Pairing for step ${i + 1}` : 'Pairing'), introText), row, exactRow, shiftRow, slideRow, ...(base.large ? [el('p', 'animate-error', 'These structures have too many atoms to be paired automatically. Only the pairs you choose here move; the other atoms fade.')] : []), facts, err, actions);
     this.previewPane.hidden = true;
     this.side.hidden = true;
     pane.hidden = false;

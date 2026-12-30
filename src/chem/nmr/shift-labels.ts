@@ -503,13 +503,14 @@ export function plainReport(textIn: string, /** Whether a text with no heading i
   // (and not in the words after a list whose shifts stand on their own, "170.5 (C1), 21.0; C1 (15), C2 (20) were assigned")
   // (labels with whole-number shifts and no brackets, two or more from the start of the list, "δ C-1 145, C-2 136", as the shifts; straight after the header the list gets the δ it leaves out)
   // (and the C, where only its labels said that it is a carbon list)
-  const carbonNamed = /13\s?C|¹³C|[Cc]arbon/.test(text);
+  // (named before the list, not in what comes after it, "…; sodium carbonate")
+  const carbonNamed = (before: string): boolean => /13\s?C|¹³C|[Cc]arbon(?![a-z])/.test(before.slice(-400));
   if (CARBON_LIST.test(text)) {
     text = text.replace(LABELED_UNPARTED, (w: string, pre: string, list: string) => { const shifts = labeledInOrder(list); return shifts ? pre + shifts.join(', ') : w; })
       // (with a decimal each, as the shifts around them have)
       .replace(LABELED_AFTER, (w: string, pre: string, list: string, at: number, all: string) => { const shifts = labeledInOrder(list); return shifts && inCarbonList(all, at + pre.length, carbon) ? `${pre}${shifts.map((x) => `${x}.0`).join(', ')}` : w; });
   }
-  if (CARBON_LIST.test(text)) text = text.replace(LABELED_WHOLES, (w: string, pre: string, list: string, at: number, all: string) => REMARK_AFTER.test(`, ${all.slice(at + w.length, at + w.length + 160)}`) ? w : `${pre}${pre.startsWith('MHz') ? 'δ ' : ''}${!/C/.test(pre) && !carbonNamed ? 'C ' : ''}${list.replace(/(?:and\s{1,3})?C(?:-?\d{1,2}[a-z'′]?|=[OCN]|q|H[23₂₃]?)(?:\s{0,3}\(\s{0,3}(\d{2,3})\s{0,3}\)|\s{1,3}(?=\d))/g, '$1')}`);
+  if (CARBON_LIST.test(text)) text = text.replace(LABELED_WHOLES, (w: string, pre: string, list: string, at: number, all: string) => REMARK_AFTER.test(`, ${all.slice(at + w.length, at + w.length + 160)}`) ? w : `${pre}${pre.startsWith('MHz') ? 'δ ' : ''}${!/C/.test(pre) && !carbonNamed(all.slice(0, at)) ? 'C ' : ''}${list.replace(/(?:and\s{1,3})?C(?:-?\d{1,2}[a-z'′]?|=[OCN]|q|H[23₂₃]?)(?:\s{0,3}\(\s{0,3}(\d{2,3})\s{0,3}\)|\s{1,3}(?=\d))/g, '$1')}`);
   // (a carbon's kind after its bracket, "C1 (170) quaternary, C2 (128)", says nothing of its shift)
   if (CARBON_LIST.test(text)) text = text.replace(/(C-?\d{1,2}[a-z'′]{0,2}\s{0,3}\(\s{0,3}\d{2,3}\s{0,3}\))\s{1,3}(?:quat(?:ernary|\.)?|tertiary|secondary|primary|aromatic|aliphatic|olefinic|vinylic|carbonyl)(?=\s{0,3}(?:[,;]|\.?\s{0,3}$))/g, '$1');
   // (first without a remark's, "C1 (15) was assigned", "C=O (165) not observed")
