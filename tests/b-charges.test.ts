@@ -178,6 +178,9 @@ describe('sulfite written oxygen first', () => {
 
 describe('an iron or molybdenum complex with a CHR and another group', () => {
   // no source needed: 18 electrons, with the group on the carbon as the saved structure has it
+  // (18 electrons as an alkyl, 20 as an alkylidene; and [CpFe(CO)2(CHPh)]+ has 18 as one)
+  it.each(['CpFe(CO)(P(OMe)3)(CHPh)Me', 'CpFe(CO)(PEt2Ph)(CHPh)Me', 'CpRu(cod)(CHPh)Cl', 'K[Fe(CO)4(CHPh)Cl]'])('%s has an alkyl', (label) => { expect(saved(label)).not.toMatch(/=\[CH\]|\[CH\]=/); });
+  it('CpFe(CO)2(CHPh) without its charge is flagged', () => { expect(warned('CpFe(CO)2(CHPh)')).toContain('may be read wrongly'); expect(saved('CpFe(CO)2(CHPh)', 1)).toMatch(/\[CH\]/); expect(warned('CpFe(CO)2(CHPh)', 1)).toBe(''); });
   it.each(['CpFe(CO)2(CHPh)Br', 'Cp(CO)2Fe(CHMe)Br', '(CO)2CpFe(CHMe)Br', 'CpMo(CO)3(CHPh)OMe', 'Mn(CO)5(CHPh)OMe', 'Mn(CO)5(CHPh)OCH3', 'CpFe(CO)2(CHPh)OH', 'CpFe(CO)2(CHPh)CF3'])('Electron Count of %s has one alkyl', (label) => { expect(count(label)).toMatch(/^[A-Z][a-z]\([12]\) 18 .*1xCH\((?:Ph|Me)\)(?:Br|OMe|OCH3|OH|CF3):X/); expect(saved(label)).not.toMatch(/=\[?CH?\]?\(?\[?(?:Fe|Mo|Mn)|(?:Fe|Mo|Mn)[^.]*\]=\[?C/); });
   // no source needed: two alkyls in the saved structure, two alkylidenes in the other
   it('Pd(CHPh)2 has two X and Os(CHtBu)2(CH2tBu)2 two X2', () => { expect(count('Pd(CHPh)2')).toBe('Pd(2) 12 2xCHPh:X'); expect(count('Os(CHtBu)2(CH2tBu)2')).toContain('2xCHtBu:X2'); });
