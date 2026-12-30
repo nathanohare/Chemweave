@@ -2,8 +2,8 @@
 // made wholly of words known here are answered, in whatever order they stand ("Calculated exact m/z", "m/z (found)", "Actual ion mass");
 // any other word leaves the question open, as it may say the opposite of what is guessed.
 
-/** 'soft': "Exp. m/z" (experimental or expected) and "Accurate mass", which is measured but where another column says so of itself; 'exact': see expColumns. */
-export type HeadingKind = 'calc' | 'meas' | 'soft' | 'exact' | 'plain';
+/** 'soft': "Exp. m/z" (experimental or expected); 'accurate': "Accurate mass", measured but where another says so of itself; 'exact': see expColumns. */
+export type HeadingKind = 'calc' | 'meas' | 'soft' | 'accurate' | 'exact' | 'plain';
 
 const words = (s: string): Set<string> => new Set(s.split(' '));
 const CALC = words('calc calcd calculated theor theo theory theoretical expected pred predicted computed required requires target tgt simulated sim reference ref');
@@ -14,7 +14,8 @@ const BESIDE = words('ion ions value values da amu u th esi apci appi ei ci fab 
 
 /** The words of a heading, the name of a mass as "mz", without the ion they are of ("Found [M+H]+", "Calcd (M+H)+") and a unit in brackets. */
 export function headingWords(text: string): string[] {
-  return text.slice(0, 200).toLowerCase().replace(/_/g, ' ').replace(/[[(]\d?m\s?[+\-−⁺⁻•·][^\][()]{0,30}[\])]\s?\d?[+⁺−⁻-]?/g, ' ').replace(/m\s?\/\s?z(?![a-z])|\bm\.z\.|\bmass(?:es)?(?![a-z])/g, (m) => (m.startsWith('mass') ? ' mass ' : ' mz '))
+  // ("m/z (th.)", beside "m/z (exp.)"; as a unit it has no point)
+  return text.slice(0, 200).toLowerCase().replace(/_/g, ' ').replace(/calc['\u2019]d/g, 'calcd').replace(/\bth\./g, 'theor').replace(/[[(]\d?m\s?[+\-−⁺⁻•·][^\][()]{0,30}[\])]\s?\d?[+⁺−⁻-]?/g, ' ').replace(/m\s?\/\s?z(?![a-z])|\bm\.z\.|\bmass(?:es)?(?![a-z])/g, (m) => (m.startsWith('mass') ? ' mass ' : ' mz '))
     .split(/[^a-zµμ0-9]+/).filter(Boolean);
 }
 
@@ -38,5 +39,46 @@ export function headingKind(text: string): HeadingKind | null {
   if (exp) return 'soft';
   // ("Exact mass" is the calculated one in every program that has it; an "Exact m/z" is not always)
   if (exact) return nouns[0] === 'mass' && !all.includes('monoisotopic') ? 'calc' : 'exact';
-  return accurate ? 'soft' : 'plain';
+  return accurate ? 'accurate' : 'plain';
+}
+
+/** Words of a table's other columns, and those between a label and its number. */
+const OTHER = words('intensity intens int inten abund abundance rel relative ra height area counts ppm mda error err diff delta dev deviation formula composition dbe rdb score no nr id compound sample entry name z charge adduct species rt min');
+const knownWord = (w: string): boolean => w === 'mz' || w === 'mass' || w === 'exact' || w === 'monoisotopic' || w === 'accurate' || CALC.has(w) || MEAS.has(w) || EXP.has(w) || BESIDE.has(w) || OTHER.has(w) || /^\d+$/.test(w);
+/** Whether every word of a header line of single spaces is known: only then does the order of its names say which number is which. */
+export const allKnown = (line: string): boolean => line.length <= 200 && headingWords(line).every(knownWord);
+
+/**
+ * Which columns surely hold a measured mass, by the kinds of all of a table's: a value equal to the calculated m/z is filled in from
+ * these only. An "Exp. m/z" or a plain "m/z" is one only beside a calculated column, with no other that may be the measured one.
+ */
+export function provenColumns(kinds: (string | null)[]): boolean[] {
+  const has = (...of: string[]): boolean => kinds.some((k) => k !== null && of.includes(k)), calc = has('calc', 'exact'), one = (k: string): boolean => kinds.indexOf(k) === kinds.lastIndexOf(k);
+  return kinds.map((k) => k === 'meas' || (calc && ((k === 'soft' && one(k) && !has('meas', 'plain', 'accurate')) || (k === 'accurate' && one(k) && !has('meas', 'plain', 'soft')) || (k === 'plain' && one(k) && !has('meas', 'soft', 'accurate')))));
+}
+
+const CALC_AFTER = /^[\s([,:]{0,4}(?:calc|theor|expected|predicted|required|computed|reference|lit)/i, MEAS_AFTER = /^\s?(?:\(\s?)?(?:found|meas(?:ured|\.)|observed|obsd)(?![a-z])(?![\s:=,;]{0,4}(?:m\/z)?[\s:=]{0,3}\d)/i;
+/**
+ * What the words by a number in running text surely say of it: `before` from the number before it (or the line's start), `after` up to the
+ * line's end. "meas" only for a known word for it with nothing unknown between ("Found [M+H]+: 166.0871"), nor before it ("not found", "lit. found").
+ */
+export function provenLabel(before: string, after: string): 'meas' | 'soft' | null {
+  if (CALC_AFTER.test(after)) return null;
+  if (MEAS_AFTER.test(after)) return 'meas';
+  // (the words after the last mark before the label: "HRMS (ESI): calcd for ..., found")
+  const all = headingWords(before.slice(-120).replace(/\b(?:[A-Z][a-z]?\d*){2,}\d*(?![a-z])/g, ' '));
+  let k = all.length - 1;
+  while (k >= 0 && (all[k] === 'mz' || all[k] === 'mass' || all[k] === 'exact' || all[k] === 'monoisotopic' || all[k] === 'accurate' || all[k] === 'was' || all[k] === 'at' || BESIDE.has(all[k]))) k--;
+  if (k < 0 || !(MEAS.has(all[k]) || EXP.has(all[k]))) return null;
+  const kind = MEAS.has(all[k]) ? 'meas' : 'soft', prior = all[k - 1], at = before.toLowerCase().lastIndexOf(all[k]), marked = at >= 0 && /(?:^|[;:,|\t\n)]|\s{2})\s*$/.test(before.slice(0, at));
+  return marked || prior === undefined || prior === 'mz' || prior === 'mass' || prior === 'and' || prior === 'accurate' || prior === 'exact' || BESIDE.has(prior) ? kind : null;
+}
+
+const LIST_WORDS = words('spectrum spectra peak peaks list lists value values data pattern isotope isotopic distribution ms profile table masses the of');
+/** A title that says the masses under it are calculated ("Calculated spectrum", "Theoretical peaks"), or measured; null for any other line. */
+export function titleKind(line: string): 'calc' | 'meas' | null {
+  if (line.length > 80 || !/calc|theo|expected|pred|computed|simul|model|reference|library|found|meas|obs|experimental|detected/i.test(line)) return null;
+  const all = headingWords(line), is = (set: Set<string>): boolean => all.some((w) => set.has(w)), model = all.includes('model') || all.includes('library');
+  if (!all.length || !all.every((w) => CALC.has(w) || MEAS.has(w) || LIST_WORDS.has(w) || BESIDE.has(w) || w === 'mz' || w === 'mass' || w === 'model' || w === 'library')) return null;
+  return is(CALC) || model ? 'calc' : is(MEAS) ? 'meas' : null;
 }

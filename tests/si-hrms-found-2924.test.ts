@@ -91,8 +91,49 @@ describe('one table or value beside another', () => {
   });
 });
 
+describe('a value equal to the calculated one is filled in only where the report surely says it was measured', () => {
+  const each = async (want: string, texts: string[]): Promise<void> => {
+    const bad: string[] = [];
+    for (const t of texts) for (const name of /,|\t/.test(t.split('\n')[0]) && !/[:;]/.test(t) ? ['a.csv', 'a.txt'] : ['a.txt']) { const got = await filled(t, name); if (got !== want) bad.push(`${name} ${JSON.stringify(t)}: ${got}`); }
+    none(bad);
+  };
+  it('names of single spaces, or of another number than the columns', async () => {
+    const texts: string[] = [];
+    for (const n of [1, 3]) {
+      for (const h of ['m/z Found', 'Mass Found', 'Exact mass Found', 'Exact mass Observed', 'Monoisotopic mass Found', 'Exact m/z Found', 'm/z (ion) Observed', 'Calculated Found', 'Calcd. m/z Found m/z']) texts.push(`${h}\n${`${c} ${f}\n`.repeat(n)}`);
+      for (const h of ['m/z Calculated', 'm/z Theoretical', 'm/z Reference', 'Mass Target', 'Accurate mass Calculated', 'Meas. m/z Calc. m/z']) texts.push(`${h}\n${`${f} ${c}\n`.repeat(n)}`);
+      for (const h of ['No. Calc. m/z    Found m/z    ppm', '# Calc. m/z    Found m/z    ppm', 'ID Calculated    Found    ppm']) texts.push(`${h}\n${`1 ${c} ${f} 4.8\n`.repeat(n)}`);
+      texts.push(`Meas. m/z Calc. m/z    ppm\n${`${f} ${c} 4.8\n`.repeat(n)}`);
+    }
+    await each(f, texts);
+  });
+  it('running text with the value before its word, or with a word not known', async () => {
+    for (const t of [`Found ${f} vs. ${c} calculated`, `${f} (found), ${c} (calculated)`, `Observed m/z: ${f} (4.8 ppm from ${c})`, `HRMS: found ${f}, C9H12NO2 needs ${c}`, `Lit. found ${c}; found ${f}`]) expect(await filled(`${t}\n`), t).toBe(f);
+    await each('', [`Lit. found m/z ${c}\n`, `Not found: ${c}\n`, `Exp. m/z: ${c}\nm/z: ${f}\n`.replace(f, '300.1234'), `Exp. m/z,Intensity\n${c},900\n`, `Non-measured mass,Intensity\n${c},900\n`, `Calc'd m/z,Intensity\n${c},900\n`, `Calc\u2019d m/z,Intensity\n${c},900\n`]);
+    for (const t of [`Exp. m/z: ${c}\nm/z: ${f}\n`, `Exp. mass ${c}\nAccurate mass ${f}\n`, `Non-measured mass,Mass\n${c},${f}\n`]) expect(await filled(t), t).not.toBe(c);
+    await each(c, [`Found ${c}\n`, `HRMS (ESI) m/z: [M+H]+ calcd for C9H12NO2 ${c}, found ${c}.\n`, `HRMS (ESI) m/z: [M+H]+ Calcd for C9H12NO2+ ${c}; Found: ${c}\n`, `Calcd. ${c}\nFound m/z ${c}\n`, `Calcd ${c}, exp. ${c}\n`, `Observed mass [M+H]+: ${c}\n`, `${c} (calculated), ${c} (found)\n`]);
+  });
+  it('a second table with names of its own, and a title that says it is calculated', async () => {
+    const texts: string[] = [];
+    for (const sep of [',', '\t', '    ']) for (const [x, y] of [['Model', 'Sample'], ['Berechnet', 'Gefunden'], ['\u7406\u8bba\u503c', '\u5b9e\u6d4b\u503c'], ['Lit.', 'This work']]) for (const between of ['', 'Compound 2\n']) texts.push(`Found m/z${sep}Calc. m/z\n300.1239${sep}300.1234\n\n${between}${x}${sep}${y}\n${c}${sep}${f}\n`);
+    for (const t of texts) expect(await filled(t, t.includes(',') ? 'a.csv' : 'a.txt'), JSON.stringify(t)).not.toBe(c);
+    for (const [sep, name] of [[',', 'a.csv'], ['\t', 'a.txt'], ['    ', 'a.txt'], [' ', 'a.txt']]) for (const x of ['Reference', 'Simulated', 'Model', 'Calculated', 'Calculated m/z', "Calc'd m/z"]) {
+      const t = `Measured m/z${sep}Intensity\n300.1234${sep}900\n301.1268${sep}90\n302.1290${sep}9\n\n${x}${sep}Intensity\n${c}${sep}900\n167.0896${sep}90\n`;
+      expect(await filled(t, name), JSON.stringify(t)).toBe('');
+    }
+    for (const x of ['Calculated spectrum', 'Calculated', 'Predicted peaks', 'Model spectrum', 'Theoretical values']) for (const [sep, name] of [[',', 'a.csv'], ['\t', 'a.txt'], ['    ', 'a.txt']]) for (const head of [`m/z${sep}Intensity\n`, '']) { const t = `${x}\n${head}${c}${sep}100\n167.0896${sep}10.2\n168.0921${sep}1.0\n`; expect(await filled(t, name), JSON.stringify(t)).toBe(''); }
+  });
+  it('words over two columns that are both headed mass, and two both called measured', async () => {
+    for (const [x, y] of [['Calculated', 'Gefunden'], ['Calc. Lock', 'Act.'], ['Calculated', 'Lock-corrected'], ['Calculated', 'Found']]) { const t = `${x},${y}\nmass,mass\n${c},${f}\n`; expect(await filled(t, 'a.csv'), t).not.toBe(c); }
+    for (const h of ['Act. mass,Detected mass', 'Found m/z,Measured m/z']) expect(await filled(`${h}\n${c},${f}\n`, 'a.csv'), h).not.toBe(c);
+  });
+});
+
 describe('ordinary reports still give a measured value', () => {
+  it('that is not the calculated one', async () => {
+    for (const [text, name] of [[`m/z,Accurate mass,Abund\n${c},${f},900\n`, 'a.csv'], [`m/z (th.),m/z (exp.)\n${c},${f}\n`, 'a.csv'], [`Exp. m/z\n${f}\n`, 'a.txt']]) expect(await filled(text, name), text).toBe(f);
+  });
   it('that is equal to the calculated one', async () => {
-    for (const [text, name] of [[`m/z,Intensity\n${c},900\n167.0896,90\n`, 'a.csv'], [`m/z    Intensity\n${c}    900\n167.0896    90\n`, 'a.txt'], [`${c}\t1.2E6\n167.0896\t1.2E5\n168.0921\t9.0E3\n`, 'a.txt'], [`Calcd ${c}, found ${c}\n`, 'a.txt'], [`Calc. m/z,Found m/z\n${c},${c}\n`, 'a.csv'], [`Peak List\nm/z\tz\tAbund\n${c}\t1\t1204233\n167.0896\t1\t120423\n`, 'a.txt'], [`Mass    Calc. Mass    mDa    PPM    DBE    Formula\n${c}    ${c}    0.0    0.0    4.5    C9 H12 N O2\n`, 'a.txt'], [`Meas. m/z    #    Ion Formula    m/z    err [ppm]\n${c}    1    C9H12NO2    ${c}    0.0\n`, 'a.txt']]) expect(await filled(text, name), text).toBe(c);
+    for (const [text, name] of [[`m/z,Intensity\n${c},900\n167.0896,90\n`, 'a.csv'], [`m/z    Intensity\n${c}    900\n167.0896    90\n`, 'a.txt'], [`${c}\t1.2E6\n167.0896\t1.2E5\n168.0921\t9.0E3\n`, 'a.txt'], [`Calcd ${c}, found ${c}\n`, 'a.txt'], [`Calc. m/z,Found m/z\n${c},${c}\n`, 'a.csv'], [`Peak List\nm/z\tz\tAbund\n${c}\t1\t1204233\n167.0896\t1\t120423\n`, 'a.txt'], [`Mass    Calc. Mass    mDa    PPM    DBE    Formula\n${c}    ${c}    0.0    0.0    4.5    C9 H12 N O2\n`, 'a.txt'], [`Accurate Mass Report\n${c}  900\n167.0896  90\n`, 'a.txt'], [`Lock mass: on\nMass Calibration: passed\nm/z    Intensity\n${c}    900\n`, 'a.txt'], [`Meas. m/z    #    Ion Formula    m/z    err [ppm]\n${c}    1    C9H12NO2    ${c}    0.0\n`, 'a.txt']]) expect(await filled(text, name), text).toBe(c);
   });
 });
