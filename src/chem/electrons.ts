@@ -357,9 +357,17 @@ function bareGroups(label: string): string | null {
   return other ? null : ahead ? named : moved;
 }
 
+/** An acid of a metal halide, HAuCl4 or H2PtCl6, with its anion in brackets, as the label is read; any other label as it is. */
+function acidInBrackets(label: string): string {
+  const acid = /^(H[2-4]?)([A-Z][a-z]?(?:F|Cl|Br|I)[4-6])$/.exec(label);
+  return acid && (groupNumber(leadingMetal(acid[2]) ?? 0) ?? 0) > 2 ? `${acid[1]}[${acid[2]}]` : label;
+}
+
 /** Halides, a hydride or alkyls and aryls written before a metal, ClFe(TPP), ClBrPd(PPh3)2, HRh(CO)(PPh3)3 or PhPd(PPh3)2Br, and the rest, which is the same complex with them after it. */
 function groupsFirst(label: string): [string, string] | null {
-  const m = /^((?:(?:Cl|Br|I|F|H|Me|Et|Ph|Bn|Mes)\d?|\((?:Cl|Br|I|F|H|Me|Et|Ph|Bn|Mes)\)\d?){1,6})([A-Z][a-z]?\(.+)$/.exec(label);
+  const m = /^((?:(?:Cl|Br|I|F|H|Me|Et|Ph|Bn|Mes)\d?|\((?:Cl|Br|I|F|H|Me|Et|Ph|Bn|Mes)\)\d?){1,6})([A-Z][a-z]?\(.+)$/.exec(label)
+    // (one halide or hydride, whatever comes after the metal, ClAuPPh3 or HPtMe(PCy3)2)
+    ?? /^(Cl|Br|I|F|H)([A-Z][a-z]?(?![a-z]).+)$/.exec(label);
   return m && leadingMetal(m[2]) !== null ? [m[1], m[2]] : null;
 }
 
@@ -379,7 +387,7 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
   // (a charge typed raised, or a geometry before the complex, as the label reader reads them)
   const named = bareGroups(labelAsRead(label, false));
   if (named === null) return null;
-  label = named;
+  label = acidInBrackets(named);
   // (square brackets that hold ligands before a metal, [(OAc)4(H2O)2Rh]2+ or [(Cp)2(CO)4Fe]2+: the count has no
   // rule of its own for them, so they are read as the label without them, (OAc)4(H2O)2Rh2+)
   const ligandsFirst = /^\[(\([^[\]]+)\]([2-8]?[+\-−])$/.exec(plainSigns(label.trim()));
@@ -1080,6 +1088,8 @@ function labelClass(label: string, order: number, others: number): { l: number; 
   const lig = ligandByAbbr(label);
   // (one written with its two acid hydrogens, H2salen, is the neutral molecule)
   if (lig && lig.x === 2 && /^H2/.test(label)) return { l: lig.l, x: 0 };
+  // (a bipyridine or phenanthroline with two groups, 4,4'-(MeO)2bpy or 4,7-Ph2phen, is its two pairs as bpy is)
+  if (!lig && /^(?:\d,\d['′’]?-?)?(?:\([A-Za-z\d-]{1,6}\)|[A-Z][A-Za-z]{0,3}|t-?Bu|CO)2-?(?:bpy|bipy|phen)$/.test(label)) return { l: 2, x: 0 };
   if (lig) return { l: lig.l, x: lig.x, ...(lig.hapto ? { hapto: lig.hapto } : {}) };
   if (labelDonates(label, others) && (others || !joinsByLaterAtom(label))) return { l: 1, x: 0 };
   return { l: 0, x: order };

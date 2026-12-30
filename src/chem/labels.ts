@@ -7021,11 +7021,22 @@ export function sideOnOxygen(g: MiniGraph): MiniGraph {
   return { ...g, bonds: [...g.bonds.map((x) => (single.has(x) ? { ...x, order: 1 } : x)), ...ends.map((e) => ({ ...e.b, a: e.other, order: 1 }))] };
 }
 
+/** Whether a label's first atom in its graph, the one that joins, is a carbonyl's carbon with a single bond of its own. */
+const joinsLast = (g: MiniGraph): boolean => {
+  const on = g.bonds.filter((b) => b.a === 0 || b.b === 0);
+  return g.atoms[0].z === 6 && on.length === 2 && on.some((b) => b.order === 2 && g.atoms[b.a + b.b].z === 8) && on.some((b) => b.order === 1);
+};
+
 function readLabel(label: string, ext: number, charge: number, mass = 0, link = false): LabelRead {
   const r: LabelRead = { g: null, over: [] };
   if (label.length > MAX_LABEL_TEXT) return r;
   // (a hydrogen, a deuterium too, has one bond: C(=H)3, C(=D)3 and C(#H) are mistyped, and not read as a CH3 or CH)
   if (/[=#≡][HDT]\d*(?=$|[()[\]])/.test(label) && !NICKNAMES[label]) return r;
+  // (an acyl group with its double bond written last, CH3C=O or PhC=O, joined by its C as CH3C(=O) is; not a chain that has its bond's place at its start, CH2C=O)
+  if (ext === 1 && !charge && !mass && label.length < 40 && /[A-Za-z\d)]C=O$/.test(label) && !NICKNAMES[label]) {
+    const own = readLabel(`${label.slice(0, -2)}(=O)`, ext, 0, 0, link);
+    if (own.g && !own.over.length && !own.doubt && joinsLast(own.g)) return { ...own, pos: own.pos && new Map([...own.pos].map(([at, k]) => [at > label.length - 2 ? at - 1 : at, k])) };
+  }
   // (Pr³⁺, Ac³⁺ or Np⁴⁺ alone, or with its digit or all of it on the line, Ac3+, is the metal's ion, not a propyl, acetyl or neopentyl: none of those has two charges or more)
   const cation = ext === 0 && !charge && !mass ? /^([A-Z][a-z])([²³⁴2-4])[⁺+]$/.exec(numberFirst(label.trim())) : null;
   if (cation && NICKNAMES[cation[1]] && isMetal(elementNumber(cation[1]) ?? 0)) {
@@ -7049,6 +7060,8 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
     if (bare.g && !bare.over.length && !bare.doubt) return { ...bare, pos: undefined };
     if (!NICKNAMES[salt2[2]]) return r;
   }
+  // (a bipyridine or phenanthroline with two groups and no positions, Me2bpy, is not read, never as one with methyls on its metal)
+  if (!NICKNAMES[label] && /(?:^|\()(?:Me|Et|Ph|OMe|CF3|Cl|Br|F)2(?:bpy|bipy|phen)(?![a-z])/.test(label)) return r;
   // (one CO with no count before a metal that has a bond is an acyl group's, the (CO)ZrCp2Cl of an acylzirconocene)
   if (!NICKNAMES[label] && !(ext > 0 && /^\(CO\)[A-Z]/.test(label))) label = (ext ? null : loosePhosphinite(label)) ?? lewisAdduct(metalFormula(label));
   // (a phenylene with deuterium, C6D4Me, as C6H4Me is read, its four hydrogens deuterium)
@@ -8351,7 +8364,7 @@ export const isCarbonylLabel = (label: string) => label === 'CO' || label === 'O
 export const CARBONYL_AS_DRAWN: MiniGraph = parseSmiles('C#O');
 
 /** A peroxide written as one (tBuOOH, AcO2H, Bz2O2, tBuO2tBu, Pt(O2)(PPh3)2, KO2) and the elements (O2, O=O, O3). */
-const PEROXIDE = /O[-–=]?O|\(O2\)|2O2$|^H?O[23]H?[-−]?$|^(?!Li|Na|K|Rb|Cs)(?:.{0,40}[a-z)])?O2H$|^(?:Li|Na|K|Rb|Cs)O2$|(?:Bu|Pr|Me|Et|Ac|Bz|Bn|Ph)O2(?:[tisn]-?)?(?:Bu|Pr|Me|Et|Ac|Bz|Bn|Ph)$|\(O2(?:[tisn]-?)?(?:Bu|Pr|Me|Et)\)/;
+const PEROXIDE = /O[-–=]?O|\(O2\)|2O2$|^H?O[23]H?[-−]?$|^(?!Li|Na|K|Rb|Cs)(?:.{0,40}[a-z)])?O2H$|^(?:Li|Na|K|Rb|Cs)O2$|(?:Bu|Pr|Me|Et|Ac|Bz|Bn|Ph)O2(?:[tisn]-?)?(?:Bu|Pr|Me|Et|Ac|Bz|Bn|Ph)$|\(O2(?:[tisn]-?)?(?:Bu|Pr|Me|Et)\)|\((?:TPP|OEP|Pc)\)\(O2H\)/;
 
 /** What makes a reading doubtful (LabelDoubt), whatever way the label was taken apart. A label of one element with its hydrogens, NH or P, has its own check. */
 function doubtOf(label: string, b: LabelBuilder, g: MiniGraph, ext: number): LabelDoubt | undefined {

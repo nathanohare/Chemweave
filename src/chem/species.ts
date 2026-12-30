@@ -699,6 +699,21 @@ export function ionOfOne(label: string, bonds: number): MiniAtom | null {
   return Math.abs(at.charge) > 1 && [1, 9, 17, 35, 53].includes(at.z) ? null : at;
 }
 
+/**
+ * An acid written as its H and the complex anion in square brackets, H[AuCl4], H2[PtCl6] or H[BF4], or as the H of a hexafluoride, H2SiF6 or HSbF6:
+ * the potassium salt of that anion with H⁺ for each K⁺, as HAuCl4 and HBF4 are listed. Null for any other text.
+ */
+function acidOfAnion(body: string): Species | null {
+  const m = /^H([2-6]?)(?:(\[[^[\]]{2,60}\])|((?:Si|Ge|Sn|Ti|Zr|Hf|P|As|Sb|Nb|Ta)F6))$/.exec(body);
+  if (!m || NICKNAMES[body]) return null;
+  const salt = readSpecies(`K${m[1]}${m[2] ?? m[3]}`), n = Number(m[1] || 1);
+  const lone = (g: MiniGraph) => g.atoms.flatMap((a, i) => (a.z === 19 && a.charge === 1 && !g.bonds.some((b) => b.a === i || b.b === i) ? [i] : []));
+  const protons = (g: MiniGraph): MiniGraph => { const at = new Set(lone(g)); return { ...g, atoms: g.atoms.map((a, i) => (at.has(i) ? { ...a, z: 1, hCount: 0 } : a)) }; };
+  // (the anion of a metal, boron or the like, not acetate or sulfate, whose hydrogen is on an oxygen)
+  if (!salt || salt.expected || !salt.graph.atoms.some((a) => a.charge < 0 && (isMetal(a.z) || a.z === 5 || a.z === 14 || a.z === 15 || a.z > 30)) || lone(salt.graph).length !== n || (salt.drawn && lone(salt.drawn).length !== n)) return null;
+  return { body, written: 0, charge: 0, graph: protons(salt.graph), kind: 'reagent', ...(salt.drawn ? { drawn: protons(salt.drawn) } : {}) };
+}
+
 /** As ionOfOne, and one whose mass is typed raised before it or that is hydrogen's D or T, with its charge raised (¹⁸O²⁻, ²³Na⁺, D⁺), which no label reading takes. */
 export function ionOfOneMass(label: string, bonds: number): MiniAtom | null {
   const heavy = bonds ? null : /^\s*([DT])([⁺⁻])\s*$/.exec(label);
@@ -810,6 +825,8 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
       const z = elementNumber(m[1])!;
       return { body, written: 0, charge: 0, graph: joined([{ atoms: [{ z, charge: 1, aromatic: false, dummy: false, hCount: 0 }], bonds: [] }, ion]), name: `${elementName(m[1])} ${m[2] === 'O2' ? 'superoxide' : 'ozonide'}`, kind: 'reagent' };
     }
+    const acid = acidOfAnion(body);
+    if (acid) return acid;
     const spheres = boxedText ? null : readSpheres(body);
     if (spheres) return spheres;
     const salt = readSalt(body) ?? readOxyanionSalt(body);
