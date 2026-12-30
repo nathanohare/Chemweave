@@ -258,7 +258,7 @@ function shiftsAround(text: string): { first: number; last: number; low: number;
   // ("31.0 -30.0 (m)": a range's dash after a shift and a space, no shift below zero)
   const signed = bare.replace(/(\d\s{1,3})[-−](?=\d)/g, '$1 ');
   // (a list of whole numbers alone: those that stand as its items, "194 (2C), 100, 71")
-  const items = /\d\.\d/.test(bare) ? /(?:^|[^\w.])([-−]?\d{1,3}\.\d{1,4})(?!\.?\d)(?!\s{0,3}(?:°|K\b|M\b|%))|δ\s?[HC]?\s?(\d{1,3})(?![\d.])/g : /(?:^|[,;:]|\s|δ\s?[HC]?)(\d{1,3})(?=\s{0,3}(?:ppm\s{0,3})?(?:[,;]|$))/g;
+  const items = /\d\.\d/.test(bare) ? /(?:^|[^\w.])([-−]?\d{1,3}\.\d{1,4})(?!\.?\d)(?!\s{0,3}(?:°|K\b|M\b|%))|δ\s?[HC]?\s?(\d{1,3})(?![\d.])/g : /(?:^|[,;:]|\s|δ\s?[HC]?)([-−]?\d{1,3})(?=\s{0,3}(?:ppm\s{0,3})?(?:[,;]|$))/g;
   // (a minus with a space or comma before it is the shift's own, "30.0, −5.0", not a range's)
   const n = [...signed.matchAll(items)].map((m) => Number((m[1] ?? m[2]).replace('−', '-')));
   return n.length ? { first: n[0], last: n[n.length - 1], low: minOf(n), high: maxOf(n) } : null;
@@ -360,8 +360,8 @@ const MASS_NOTE = /^\s{0,3}[([]\s{0,3}(?:(?:[Ff]ound|[Cc]alcd)\b|\[?M(?:[+\-−�
  *  280.3", nor is the "and" before the last shift. */
 const OTHER_WORDS = /[A-Za-z]{2,}|[=:λ]/;
 const CARBON_WORD = /C[=≡\d]|(?:^|[^A-Za-z])(?:CO?|NHC|C?[Cc]arb(?:ene|yne|onyl)|[Aa]lkylid[ey]ne)(?![A-Za-z])|^[\s,;]{0,6}(?:and|&)\s{0,3}$/;
-/** An isomer's or rotamer's name right before a shift, with nothing but a colon, a label's bracket or a δ between, "minor isomer: ", "(Z)-isomer δ ". */
-const ISOMER_LIST = /(?:^|[^A-Za-z])(?:major|minor|(?:[a-z]{0,12}(?:isom|rotam|om))ers?)\s{0,3}(?:\((?:[EZRSAB]|cis|trans|syn|anti|endo|exo|major|minor|alpha|beta|[αβ])\)\s{0,3})?[:=,]?\s{0,3}(?:δ\s{0,3}[:=]?\s{0,3})?$/i;
+/** An isomer's or rotamer's name right before a shift, with nothing but a colon, a label's bracket or a δ between, "minor isomer: ", "minor isomer (10%) ", "(Z)-isomer δ ". */
+const ISOMER_LIST = /(?:^|[^A-Za-z])(?:major|minor|[a-z]{0,12}(?:isom|rotam|stereom|enantiom|anom|epim|conform|tautom)ers?)\s{0,3}(?:\((?:[EZRSAB]|cis|trans|syn|anti|endo|exo|major|minor|alpha|beta|[αβ]|[~≈]?\s?\d{1,3}(?:\.\d)?\s?%|\d{1,3}\s?[:\/]\s?\d{1,3})\)\s{0,3})?[:=,]?\s{0,3}(?:δ\s{0,3}[:=]?\s{0,3})?$/i;
 /** What a number over 260 in a 13C list is: such a shift is a carbene's or a metal carbonyl's. 'end': another datum, "LCMS: 311.2", or the first
  *  of a mass spectrum's fragments, "171, 128, 21; 310 (M+), 105, 77", after a semicolon or stop, or where a list going down goes up again after
  *  it too; 'skip': no shift, as a list going up goes on below it, "14, 22, 280, 128, 170"; 'shift' otherwise. `gap` stands before it, `rest` after it; `first` and
@@ -949,9 +949,9 @@ export function isAcidity(text: string, at: number): boolean {
   const next = text.slice(at, at + 60).split(/\.\s/)[0];
   // (only a bare "pH 7.05" can be a proton's: not a pKa, "pH of 7.4" or "pH 7.4 buffer")
   const labels = /(?:^|[^A-Za-z])[om]H\s{0,3}[=:(]?\s{0,3}\d/, peak = /^\d{1,2}[.,]\d{1,3}(?:\s?[-–−]\s?\d{1,2}[.,]\d{1,3})?\s{0,3}\((?:br\.?\s?)?(?:\d{1,2}H\b|[^()]{0,60}[,;]\s?\d{1,2}H\b|(?:[sdtqm]|[dtq]{2,3}|quint?|sept?|hept?)\s?[,)]|br\.?(?:\ss)?\s?[,)])/,
-    // (a whole number only with its multiplicity and count, "pH 7 (t, 1H)")
-    wholePeak = /^\d{1,2}\s{0,3}\(\s{0,3}(?:(?:br\.?\s?)?(?:[sdtqm]|[dtq]{2,3}|quint?|sept?|hept?)\s{0,3},\s{0,3}\d{1,2}\s?H|\d{1,2}\s?H\s{0,3},\s{0,3}(?:br\.?\s?)?(?:[sdtqm]|[dtq]{2,3}|quint?|sept?|hept?))\s{0,3}[,)]/, proton = /(?:^|[^A-Za-z])pH\s{0,3}[=:(]?\s{0,3}$/.test(before)
-    && !/^[\d.,]{1,6}\s{0,3}\(?(?:[A-Za-z0-9]{1,12}\s{1,3})?(?:buffer|phosphate|D2O|D₂O|H2O|H₂O)/.test(text.slice(at, at + 40)) && (labels.test(here) || labels.test(next) || peak.test(text.slice(at, at + 100)) || wholePeak.test(text.slice(at, at + 60)));
+    // (a whole number only with its multiplicity and count, "pH 7 (t, 1H)", "pH 7 (t, J = 7.5 Hz, 1H)")
+    wholePeak = /^\d{1,2}\s{0,3}\(\s{0,3}(?:(?:br\.?\s?)?(?:[sdtqm]|[dtq]{2,3}|quint?|sept?|hept?)\s{0,3},\s{0,3}(?:[\d²³⁴]?\s?J[^=(),;]{0,14}=\s{0,3}\d{1,2}(?:[.,]\d{1,2})?(?:\s{0,3}(?:,|and)\s{0,3}\d{1,2}(?:[.,]\d{1,2})?){0,3}\s{0,3}Hz\s{0,3},\s{0,3})?\d{1,2}\s?H|\d{1,2}\s?H\s{0,3},\s{0,3}(?:br\.?\s?)?(?:[sdtqm]|[dtq]{2,3}|quint?|sept?|hept?))\s{0,3}[,)]/, proton = /(?:^|[^A-Za-z])pH\s{0,3}[=:(]?\s{0,3}$/.test(before)
+    && !/^[\d.,]{1,6}\s{0,3}\(?(?:[A-Za-z0-9]{1,12}\s{1,3})?(?:buffer|phosphate|D2O|D₂O|H2O|H₂O)/.test(text.slice(at, at + 40)) && (labels.test(here) || labels.test(next) || peak.test(text.slice(at, at + 100)) || wholePeak.test(text.slice(at, at + 90)));
   return !proton && /(?:^|[^A-Za-z])p(?:[HD]\*?|K[aₐ][\d₁₂₃]?)\s{0,3}\(?\s{0,3}(?:(?:of|was|is|at|adjusted\s{1,3}to)\s{1,3})?(?:ca\.?|about|[=:≈~∼<>≤≥])?\s{0,3}(?:\d{1,2}(?:[.,]\d{1,2})?\s{0,3}(?:\/|±|and|to|[-–−])\s{0,3}|\d{1,2},(?=$)){0,3}$/.test(before) || (!proton && secondOf(before, text.slice(at, at + 24)));
 }
 /** Whether the number from `start` to `end` is a temperature with the same one in its bracket, at the end of a heading,

@@ -102,7 +102,7 @@ function temperatureEnd(t: string, at: number): number | null {
     if (!is) {
       // ("24.5/0.97": a temperature and the value at it. "13.6/4.0", "13.6/3.5" and "22.5/3.0" are a value and its temperature:
       // no substance is denser than osmium, 22.59, and a temperature is seldom under 1 or written to a hundredth; not "20/2.00: 0.98", with the value after it)
-      if (pair && !more && v >= 10 && !second && Number(m[2]) < 3.9 && !/^\s?[:=]\s?\d+\.\d/.test(past) && (v > 22.6 || Number(m[2]) < 1 || /\.\d\d/.test(m[2]))) return end;
+      if (pair && !more && v >= 10 && !second && Number(m[2]) < 3.9 && !/^\s?(?:\([^()]{1,40}\)\s?)?[:=]\s?\d+\.\d/.test(past) && (v > 22.6 || Number(m[2]) < 1 || /\.\d\d/.test(m[2]))) return end;
       // ("13.5, 20.0 °C" is a value and its temperature)
       if (m[1] === ',' && more && !whole && !/^[\s:=]{0,3}\d+\.\d/.test(past.slice(more[0].length))) return null;
       // a value may have its temperature after a slash, a dash or "to" ("13.6/4", "0.98/20 °C", "1.02 - 20 °C"): two

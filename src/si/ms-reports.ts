@@ -1370,7 +1370,7 @@ function twoRowHeader(rows: string[][], r: number, comma: boolean): string[] | n
 /** The words of a cell that only names a column of masses. */
 const NAME_WORDS = new Set(('m z mz mass masses exact accurate monoisotopic ion ions value values calc calcd calculated theor theo theory theoretical '
   + 'expected found measured meas observed obs obsd exp exptl experimental expt da amu u pred predicted computed tgt required requires target detected th '
-  + 'esi apci pos neg positive negative mode').split(' '));
+  + 'esi apci appi ei ci fab fd fi ldi maldi dart tof pos neg positive negative mode').split(' '));
 /** Whether a cell only names a column of masses ("Calculated m/z", "Found (Da)"), and says nothing else ("not found", "Target compounds"). */
 function namesMass(cell: string): boolean {
   if (cell.length > 60) return false;

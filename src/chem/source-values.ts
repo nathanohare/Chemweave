@@ -46,8 +46,8 @@ const LISTED = /(?:(?:melt|boil|dec|subl|explo)[a-z]{0,10}\.?, ){0,3}(?:melt|boi
 const denialOf = (before: string): RegExpExecArray | null => DENIED.exec(before.replace(LISTED, ''));
 /** Said of it before in the clause, "without decomposition" says that it does: "cannot be distilled without decomposition". */
 const NOT_WITHOUT = /\b(?:not|fail(?:s|ed|ure)? to|cannot|never|no|hardly|difficult|impossible|unable)\b|n['’]t\b/i;
-/** A denial that holds only up to a temperature, or under vacuum (not at 1 atm, "at 760 mm Hg", "at 101.3 kPa") or at room temperature: "does not decompose at 100 °C", "no decomposition below 150 °C", "in vacuo", "only under vacuum". */
-const ONLY_THERE = /^[a-z]{0,10}\.?,? ?(?:only |solely )?(?:(?:when|if|on|upon|being|during) (?:heated |heating |distilled |distillation )?)?(?:(?:at|below|under|up to|until|to|before|from|between) ?(?:about |approximately |temperatures (?:of|below|under|up to) )?[<~≈]? ?[-−–]?\d{1,5}(?:\.\d{1,3})? ?(?:°|deg|[CFK]\b|(?:to|and|[-−–]) ?[-−–]?\d)|(?:at|under|in|below) (?:a |an )?(?:(?:room|ambient|ordinary|normal) temp|(?:high )?vacu|(?:reduced|lower) press|(?!(?:7[56]\d(?:\.\d{1,3})? ?(?:mm(?: ?hg)?|torr)|76(?:\.\d)? ?cm|10[12](?:\.\d{1,4})? ?kpa|101[34](?:\.\d{1,3})? ?(?:hpa|mbar)|1(?:\.0\d{0,4})? ?bar)\b)\d{1,4}(?:\.\d{1,4})? ?(?:mm|torr|mtorr|[hk]?pa\b|m?bars?\b|(?:cm|in\.?) ?hg|microns?\b)|0?\.[0-8]\d{0,3} ?atm(?:ospheres?)?\b))/i;
+/** A denial that holds only up to a temperature, or under vacuum (not at about 1 atm, "at 740 mm Hg", "at 101.3 kPa"; "below 760 mm Hg" is one) or at room temperature: "does not decompose at 100 °C", "no decomposition below 150 °C", "in vacuo", "only under vacuum". */
+const ONLY_THERE = /^[a-z]{0,10}\.?,? ?(?:only |solely )?(?:(?:when|if|on|upon|being|during) (?:heated |heating |distilled |distillation )?)?(?:(?:at|below|under|up to|until|to|before|from|between) ?(?:about |approximately |temperatures (?:of|below|under|up to) )?[<~≈]? ?[-−–]?\d{1,5}(?:\.\d{1,3})? ?(?:°|deg|[CFK]\b|(?:to|and|[-−–]) ?[-−–]?\d)|(?:at|under|in|below) (?:a |an )?(?:(?:room|ambient|ordinary|normal) temp|(?:high )?vacu|(?:reduced|lower) press|(?!(?:(?:7\d\d|800)(?:\.\d{1,3})? ?(?:mm(?: ?hg)?|torr)|(?:7\d|80)(?:\.\d{1,2})? ?cm(?: ?hg)?|(?:9[4-9]|10[0-6])(?:\.\d{1,4})? ?kpa|(?:9[4-9]\d|10[0-6]\d)(?:\.\d{1,3})? ?(?:hpa|mbar)|(?:2[89]|3[01])(?:\.\d{1,3})? ?in\.? ?hg|(?:1(?:\.0[0-6]?\d{0,3})?|0?\.9[4-9]\d{0,2}) ?bar)\b)\d{1,4}(?:\.\d{1,4})? ?(?:mm|torr|mtorr|[hk]?pa\b|m?bars?\b|(?:cm|in\.?) ?hg|microns?\b)|0?\.[0-8]\d{0,3} ?atm(?:ospheres?)?\b)|below (?:about )?\d{1,4}(?:\.\d{1,4})? ?(?:mm|torr|[hk]?pa\b|m?bars?\b|(?:cm|in\.?) ?hg|atm(?:ospheres?)?\b))/i;
 /** Does the text say the change `what` happens, not only deny it (`limited`: a denial for some conditions only is none)? */
 function says(text: string, what: RegExp, limited = false): boolean {
   const t = text.replace(/\s+/g, ' ');
@@ -81,7 +81,7 @@ const undated = (t: string): string => t
 /** Does the text say it decomposes or explodes, "dec." too ("does not decompose" does not; "does not decompose at 100 °C" leaves it open, so it counts)? */
 export const saysItBreaksDown = (t: string): boolean => says(undated(oneSpace(plainDegrees(t))), /decomp|explodes?\b|\bdec(?![a-z])/gi, true);
 /** From a denied change to the temperature it is denied at: "decomposition below ", "decompose when heated to about "; not past what it does instead, "decompose but distills at ". */
-const UP_TO = /^[a-z]*\.?(?: (?!(?:but|and) (?:it |then )?(?:melts|boils|distill?s|sublim|decomp))[a-z]{1,12}){0,4} (?:at|below|under|up to|to|until|before|above|between|from)(?: (?:about|approximately|around|ca\.?|temperatures (?:of|below|under|up to)))?(?: ?[-−]?\d{1,4}(?:\.\d{1,2})? ?(?:and|to|[-–−]))? ?[<>~≈]? ?-?$/i;
+const UP_TO = /^[a-z]*\.?(?: (?!(?:but|and) (?:it |then )?(?:[a-z]{2,14}ly )?(?:melts|boils|distill?s|sublim|decomp))[a-z]{1,12}){0,4} (?:at|below|under|up to|to|until|before|above|between|from)(?: (?:about|approximately|around|ca\.?|temperatures (?:of|below|under|up to)))?(?: ?[-−]?\d{1,4}(?:\.\d{1,2})? ?(?:and|to|[-–−]))? ?[<>~≈]? ?-?$/i;
 /**
  * Is the temperature after `before` (its clause so far, back to the last temperature) one that a change is said not to happen
  * at, "no decomposition below 150 °C", "does not decompose at 200 °C"? Not one it melts, boils or sublimes at, "melts without
@@ -111,6 +111,8 @@ const ITS_OWN = /\d ?(?:°|deg|[CFK]\b)|\b(?:room|higher|elevated|vacuum|vacuo)\
 
 /** The property's name with a colon right before what happens instead, the "bp: " of "bp: decomposes at 250 °C": it says of no boiling. */
 const BARE_LABEL = /(?:\b[mb]\.? ?p\.?|\b(?:melting|boiling) point) ?: ?$/i;
+/** The same before what it is said not to do, the "Boiling point: " of "Boiling point: does not sublime but decomposes at 200 °C". */
+const LABEL_OF_DENIAL = /^\W*(?:[mb]\.? ?p\.?|(?:melting|boiling) point) ?: ?(?=(?:do(?:es)?|did|will|would) not |no |without )/i;
 
 /**
  * The change said to happen at a temperature, from the text before it in its own clause ("Decomposes
@@ -123,7 +125,7 @@ export function changeAt(textBefore: string, textAfter: string): { how: Change; 
   const all = [...before.matchAll(CHANGES)], but = all.length > 1 ? before.search(/\bbut\b/i) : -1;
   const b = [all[0], ...(but < 0 ? [] : all.slice(1).filter((m) => m.index > but))].find((m) => m && !/\b(?:without|no|not|never) (?:(?!but )[a-z]{1,14} ){0,2}$/i.test(before.slice(0, m.index)));
   if (b) {
-    return { how: changeOf(b[0]), only: !/melt|boil|distil|\b[mb]\.? ?p\b/i.test(before.slice(0, b.index).replace(BARE_LABEL, '').concat(before.slice(b.index)).replace(/\b(?:without|before|not) (?:melt|boil)\w{0,4}/gi, ' ')) };
+    return { how: changeOf(b[0]), only: !/melt|boil|distil|\b[mb]\.? ?p\b/i.test(before.slice(0, b.index).replace(BARE_LABEL, '').replace(LABEL_OF_DENIAL, '').concat(before.slice(b.index)).replace(/\b(?:without|before|not) (?:melt|boil)\w{0,4}/gi, ' ')) };
   }
   if (/^ ?; ?dec(?:omp[a-z]{0,8})?\.?(?: ?$| (?:slowly )?at (?:its |the )?melting)/i.test(after)) return { how: 'decomposes', only: false };
   const a = CHANGE_AFTER.exec(after);
@@ -480,11 +482,16 @@ export const plainDegrees = (text: string): string => text
   .replace(/(\d ?|°\s?|deg(?:rees?)?\s?)(?:Celsius|Fahrenheit|Kelvin)(?![a-z])/gi, (m, d: string) => d + m[d.length].toUpperCase());
 
 /** What distills with something else, or is not the compound: its temperature is no boiling point of the compound's, "steam distills at 99 °C", "the azeotrope with water distills at 85 °C". */
-export const DISTILLS_WITH = /(?:\b(?:steam|azeotrop\w{0,6})\b[^;.,]{0,60}[\s-]|\bsolvents? )distill?s (?:at|@) ?$/i;
+const DISTILLS_WITH = /(?:\b(?:steam|azeotrop\w{0,6})\b[^;.,]{0,60}[\s-]|\bsolvents? )distill?s (?:at|@) ?$/i;
+/** Whether the text before a temperature says that, "steam distills at "; not that it forms no azeotrope, "does not form an azeotrope with water and distills at ". */
+export function distillsWith(before: string): boolean {
+  const m = DISTILLS_WITH.exec(before);
+  return !!m && !/\b(?:no|not|never|without|n['’]t)(?: (?:form|make|give)s?(?: an?| any)?)? $/i.test(before.slice(0, m.index).slice(-40));
+}
 /** The same said after its temperature: "distills at 98 °C with steam". */
 export const WITH_STEAM = /^ ?(?:\([^()]{1,30}\) ?)?(?:\(?with |as an? |in |\()(?:steam|water|azeotrop)/i;
 /** Right after a temperature, what makes it how fast something was heated, no temperature of its own: "10 °C/min", "10 K min-1", "2 °C per minute". */
-export const HEATING_RATE = /^ ?(?:(?:\/|per) ?(?:min(?:ute)?|MIN|sec(?:ond)?|hour|hr?|s)(?![A-Za-z\d-]|\.[A-Za-z])|(?:[·⋅] ?|\.(?=min))?(?:min|s|h) ?(?:[-−–] ?1(?!\d)|⁻¹))/;
+export const HEATING_RATE = /^ {0,3}(?:(?:\/|per) {0,3}(?:(?:[Mm]in(?:ute)?|MIN(?:UTE)?|[Ss]ec(?:ond)?|SEC(?:OND)?|[Hh](?:ou)?r|H(?:OU)?R)[Ss]?|h|s)(?![A-Za-z\d-]|\.[A-Za-z])|(?:[·⋅] ?|\.(?=min))?(?:min|s|h) ?(?:\^? ?[-−–] ?1(?!\d)|⁻¹))/;
 
 /**
  * A density's text as both readers take it apart: degrees written plainly, a
@@ -639,7 +646,7 @@ function withoutMixture(part: string): string {
   const from = [...before.slice(0, Math.max(0, last)).matchAll(/[,.] | and /g)].pop()?.index ?? 0;
   // (and a reading after it that is said to be the pure compound's stays: "132 °C (open cup) for the 80:20 mixture, 127 °C (closed cup) for the pure compound")
   // (never from its decimal point: 127.5 °C is no 5 °C)
-  const pure = /\bmixture\b(?:,|[^,.]{0,40}(?:[,.](?!\d)| and)) ?((?:[a-z]+ ){0,2}[<>~]? ?\d{1,4}(?:\.\d{1,2})? ?° ?[CF]\b(?: ?\((?:open|closed)[- ]cup\))? ?(?:\((?:pure|neat|undiluted)\)|(?:for|of) (?:the )?(?:pure|neat|undiluted) (?:compound|substance|material|product|liquid|chemical|solvent|isomer)\b))/i.exec(part.slice(at));
+  const pure = /\bmixture\b(?:,|[^,.]{0,40}(?:[,.](?!\d)| and)) ?((?:[a-z]+ ){0,2}[<>~]? ?[-−–]?\d{1,4}(?:\.\d{1,2})? ?° ?[CF]\b(?: ?\([-−–]?\d{1,4}(?:\.\d{1,2})? ?° ?[CF]\))?(?: ?\((?:[a-z][a-z-]{1,20} ){0,2}(?:open|closed)[- ]cup\))? ?(?:\((?:pure|neat|undiluted)\)|(?:for|of) (?:the )?(?:pure|neat|undiluted) (?:compound|substance|material|product|liquid|chemical|solvent|isomer)\b))/i.exec(part.slice(at));
   return [part.slice(0, from), pure?.[1] ?? ''].filter(Boolean).join(', ');
 }
 /** One reading in two units, the second in brackets or after a slash: "174 °F/ 345 °C", "106-109 °F /(41.11-42.78 °C)/". */

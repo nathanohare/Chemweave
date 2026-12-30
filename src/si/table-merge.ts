@@ -122,6 +122,8 @@ function changedRows(base: Json, theirs: Json, most: number): { rows: number[]; 
     for (const x of joined) { const l = Array.from({ length: x.rows }, (_, k) => x.r + k); if (l.some((k) => take.has(k))) for (const k of l) take.add(k); }
     // (with no room for all of a group its name alone, so that no value is under another's)
     const names = new Set([...take].map((i) => startOf[i]).filter((i) => !take.has(i)));
+    // (with the rows merged with each, which come with it)
+    for (const x of joined) { const l = Array.from({ length: x.rows }, (_, k) => x.r + k); if (l.some((k) => names.has(k))) for (const k of l) if (!take.has(k)) names.add(k); }
     if (take.size + names.size <= most + heads(theirs)) for (const i of names) take.add(i);
   }
   return { rows: [...take].sort((a, b) => a - b), other };
