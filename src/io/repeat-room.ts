@@ -12,7 +12,7 @@ export class RepeatRoom {
   readonly damaged = new Set<string>();
 
   /** What is left; one for all the files that share it (shared()). */
-  private room: { left: number };
+  room: { left: number };
   constructor(left: number) { this.room = { left }; }
 
   /** The same room for another file embedded in this one, whose parts have names of their own. */

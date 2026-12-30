@@ -201,8 +201,10 @@ describe('ChemDraw\'s links to what is gone, and pictures ChemDraw can\'t hold',
     const own = all(parse(writeCdxml(doc, { raster, own: true })), 'embeddedobject')[0];
     expect(own.getAttribute('ChemIllustratorPicture')).toBe(svg);
     expect([...readCdxml(writeCdxml(doc, { raster, own: true })).doc.shapes.values()][0].src).toBe(svg);
-    // not drawn yet: left out, as before
-    expect(all(parse(writeCdxml(doc, { raster: () => null })), 'embeddedobject')).toHaveLength(0);
+    // not drawn yet: a gray box in ChemDraw, and the equation and its picture kept (coordinators #2760)
+    const early = writeCdxml(doc, { raster: () => null });
+    expect(all(parse(early), 'embeddedobject')).toHaveLength(1);
+    expect([...readCdxml(early).doc.shapes.values()][0]).toMatchObject({ src: svg, math: { tex: 'E=mc^2' } });
   });
 });
 
