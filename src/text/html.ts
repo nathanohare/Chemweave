@@ -745,7 +745,7 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
     if (c.smallCaps) r.smallCaps = true;
     if (c.italic) r.italic = true;
     if (c.underline) r.underline = true;
-    if (c.strike) r.strike = true;
+    if (c.strike) { r.strike = true; if (c.dstrike) r.dstrike = true; }
     // (pale text on a dark fill, a table's heading or a dark box: the fill is not pasted, and the text would not show without it)
     if (c.color && !(c.behind === 'dark' && paleColor(c.color))) r.color = c.color;
     if (c.pos === 'sub') r.sub = true;
@@ -808,6 +808,10 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
     const td = styleDecl(el, 'text-decoration') ?? styleDecl(el, 'text-decoration-line') ?? styleDecl(el, 'text-underline');
     // (a line drawn by what the text is in goes through it whatever it says itself, CSS Text Decoration 3 §2; an underline ends at "none", as programs write it)
     if (td) { n.underline = /underline|single/i.test(td) || (c.underline && !/none/i.test(td)); n.strike = /line-through/i.test(td) || c.strike; }
+    // (Word's own name for a strikethrough's kind, and a double one as CSS says it)
+    const through = styleDecl(el, 'text-line-through')?.toLowerCase();
+    if (through && through !== 'none' && !AS_AROUND.test(through)) n.strike = true;
+    if (through === 'double' || (((td && /line-through/i.test(td)) || (n.strike && !c.strike)) && /\bdouble\b/i.test(styleDecl(el, 'text-decoration-style') ?? td ?? ''))) n.dstrike = true;
     const va = styleDecl(el, 'vertical-align')?.toLowerCase();
     if (va) n.pos = va === 'sub' ? 'sub' : va === 'super' ? 'sup' : va === 'baseline' && !movedByTop(el, tag) ? undefined : n.pos;
     const col = styleDecl(el, 'color') ?? (tag === 'FONT' ? el.getAttribute('color') : null);
