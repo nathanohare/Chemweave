@@ -889,13 +889,17 @@ const ACID_LAST = /(?:(SO3|OSO2|O2C|OCO|CO2|O|S)\(((?:(?:[2-6]|[omp])-)?(?:Me|CH
  */
 function acidBracketed(label: string): string {
   const m = label.length < 80 ? ACID_LAST.exec(label) : null, from = m ? /^(?:Li|Na|K|Rb|Cs)(?=[A-Z])/.exec(label)?.[0].length ?? metalAt(label) : -1;
-  if (!m || from < 0 || from > m.index || !ligandsOnly(label.slice(from, m.index))) return label;
+  if (!m || from < 0 || from > m.index) return label;
+  const chain = /(?:\(CH2\)\d{0,2}|(?:CH2)+)$/.exec(label.slice(from, m.index));
+  if (!ligandsOnly(label.slice(from, chain ? from + chain.index : m.index))) return label;
   const acid = m[1] ?? m[3], group = m[2] ?? m[4], column = groupNumber(elementNumber(/[A-Z][a-z]?$/.exec(label.slice(0, from))![0]) ?? 0) ?? 0;
+  // (a group that starts with a number, a position or its dash keeps its brackets: S(n-Bu) and S(nBu) are no tin, S(iPr) no silicon)
+  const own = /^(?:\d|[a-z]-)/.test(group) || (acid === 'S' && /^[in](?=[A-Z])/.test(group));
+  // (at the end of a chain it is the chain's, Cu(CH2)3CO2Ph and Cu(CH2)3S(Me))
+  if (chain) return `${label.slice(0, from + chain.index)}(${chain[0]}${acid === 'O2C' ? 'OCO' : acid}${own ? `(${group})` : group})`;
   if (acid.length === 1 && (column < 10 || column > 12)) return label;
   // (without brackets only on a transition metal, and a phenyl's thiolate and carboxylate are read as they are: CuSPh, CuO2CPh; so is a small group's in brackets, AgO2C(CF3))
   if (m[3] ? column < 3 || column > 12 || (group === 'Ph' && acid !== 'CO2') : acid === 'O2C' && !/C6H4|^C6H11$|^Cy$/.test(group)) return label;
-  // (a group that starts with a number, a position or its dash keeps its brackets: S(n-Bu) is no tin)
-  const own = /^(?:\d|[a-z]-)/.test(group);
   return `${label.slice(0, m.index)}(${own ? `${acid === 'SO3' ? 'OSO2' : acid}(${group})` : acid + group})`;
 }
 

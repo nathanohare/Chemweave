@@ -1496,7 +1496,7 @@ function knownClass(a: Atom): { l: number; x: number; hapto?: number } | undefin
   if (!a.label) return undefined;
   // (these names have no structure to compare a kept group with, so the group itself is read, by the last rule here)
   const asClass = a.group && DIANION_NAMES.has(a.label) ? undefined : namedClass(a.label);
-  const lib = asClass ? undefined : ligandByAbbr(a.label);
+  const lib = asClass ? undefined : ligandByAbbr(namedBipyridine(a.label));
   const cls = asClass ?? (lib && { l: lib.l, x: lib.x, ...(lib.hapto ? { hapto: lib.hapto } : {}) });
   const minus = a.group ? -ionCharge({ ...a, charge: 0 }) : 0;
   // (one kept with fewer charges than its X, salen with one OH left, gives that many X; the OH gives a lone pair)
