@@ -12,7 +12,7 @@ import { ringsThroughBond } from './rings-through-bond';
 import type { Atom, Doc } from '../model';
 import { bondEndHalf, doubleBondGap } from '../style';
 import { borateSalt, plainSalt, respelled } from './label-respell';
-import { GROUP_13, ownName, AMINE_FIRST, PLATINUM_HYDRIDE, BRACKETED_GROUP, NICKELATE, GROUP_LIKE, CYANAMIDES, SYMBOLS, boxedLabel, elementNumber, groupNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, isPhosphine, leadingMetal, loosePhosphinite, metalFormula, lewisAdduct, isLewisAdduct, isImido, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, bracketedComplex, valenceOfBonds, tertiaryGroup, tablePosition, NITRIDO_METALS, porphyrinAt, CARBOXYLATE, CHAIN_END, besideOxides } from './elements';
+import { GROUP_13, ownName, AMINE_FIRST, PLATINUM_HYDRIDE, BRACKETED_GROUP, NICKELATE, nickelBeside, GROUP_LIKE, CYANAMIDES, SYMBOLS, boxedLabel, elementNumber, groupNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, isPhosphine, leadingMetal, loosePhosphinite, metalFormula, lewisAdduct, isLewisAdduct, isImido, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, bracketedComplex, valenceOfBonds, tertiaryGroup, tablePosition, NITRIDO_METALS, porphyrinAt, CARBOXYLATE, CHAIN_END, besideOxides } from './elements';
 import { LIGANDS } from './ligands';
 import { HIGHEST_STATE, metalCompound } from './metal-oxides';
 import { lacksCharge, paddlewheelHalves, BONDED_PAIRS, raisedCount, twoCompounds } from './loose-ligands';
@@ -6890,6 +6890,8 @@ export const withoutTypedCharge = (label: string): string => {
 };
 /** Whether a label is a name a person has defined, DMP for a group of their own, with a charge typed after it or none. */
 export const isOwnName = (label: string): boolean => isTheirs(label.trim()) || isTheirs(withoutTypedCharge(label));
+/** Whether a label is a custom abbreviation, the person's own or an opened file's, with or without a charge typed after it. */
+export const isAddedName = (label: string): boolean => [label.trim(), withoutTypedCharge(label)].some((n) => !!NICKNAMES[n] && !BUILT_IN.has(n));
 /** Whether a name a person has defined starts at this character of a label. */
 const ownNameAt = (label: string, at: number): boolean => !!NICK_NAMES.get(label[at])?.some((n) => isTheirs(n) && label.startsWith(n, at) && !/[a-z]/.test(label[at + n.length] ?? ''));
 
@@ -8197,6 +8199,12 @@ export function atomLabelGraph(a: { label?: string | null; group?: string; charg
       groupGraphs.set(a.group, g);
     }
     return g.atoms.length ? g : null;
+  }
+  // (nickel's ion with its charge beside it, as with it typed, [NiBu2Me]−: the charge is the caller's to add)
+  const nickel = nickelBeside(a);
+  if (nickel && !NICKNAMES[a.label!.trim()]) {
+    const g = labelGraph(nickel, ext, bonds);
+    if (g) return { ...g, atoms: g.atoms.map((x) => (x.charge ? { ...x, charge: 0 } : x)) };
   }
   // (an ion in square brackets with its charge beside it, [PF6] or [NH4], by what is in them, as a ChemDraw file opens [PF6]−)
   const inner = a.charge && !NICKNAMES[a.label ?? ''] ? /^\[([^[\]]{1,80})\]$/.exec(a.label?.trim() ?? '')?.[1] : undefined;
