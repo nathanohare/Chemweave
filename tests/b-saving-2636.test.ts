@@ -12,6 +12,7 @@ vi.mock('@tauri-apps/api/core', () => ({
     const a = args as Record<string, string>;
     if (cmd === 'file_real_path') return sys.links.get(a.path) ?? (sys.disk.has(a.path) ? a.path : null);
     if (cmd === 'file_stamp') { const f = sys.disk.get(a.path); return f ? { modified: 1, size: f.length } : null; }
+    if (cmd === 'read_binary_file' && sys.disk.has(a.path)) return sys.disk.get(a.path)!.slice().buffer;
     if (cmd === 'path_found' || cmd === 'path_exists') return sys.disk.has(a.path);
     if (cmd === 'write_text_file') { sys.onWrite?.(a.path); sys.disk.set(a.path, new TextEncoder().encode(a.contents)); return; }
     if (cmd === 'write_binary_file') { const p = decodeURIComponent(opts!.headers.path); sys.onWrite?.(p); sys.disk.set(p, args as Uint8Array); return; }
@@ -27,6 +28,7 @@ vi.mock('../src/io/files', async (orig) => ({
 import { newDocument } from '../src/document/document';
 import { Doc } from '../src/model';
 import { FILE_THERE_ALREADY, type FileHandle } from '../src/io/files';
+import { WORKSPACE } from '../src/io/workspace-file';
 import { bookFromText } from '../src/io/sheet-files';
 import { saveCopy, setOpenFiles } from '../src/io/save-copy';
 import { Workspace, type Tab, type WorkspaceHooks } from '../src/workspace';
@@ -142,6 +144,16 @@ describe('a copy saved over a file of the desktop app', () => {
     sys.links.set('/links/a.cdxml', '/w/a.cdxml');
     await Promise.all(['/w/a.cdxml', '/links/a.cdxml'].map((p) => ws.openBytes(sys.disk.get('/w/a.cdxml')!, 'a.cdxml', path(p), 'a.cdxml')));
     expect(ws.tabs.filter((t) => t.ref.kind === 'path').length).toBe(1);
+  });
+  it('is opened as the file itself by a workspace that lists it through a link, or twice', async () => {
+    for (const [had, files] of [['/w/a.cdxml', ['/links/a.cdxml']], ['/links/a.cdxml', ['/w/a.cdxml']], [null, ['/w/a.cdxml', '/links/a.cdxml']]] as const) {
+      const said: string[] = [], { ws } = setUp({ flash: (m) => { said.push(m); } }), a = enc(cdxml(2)), list = enc(JSON.stringify({ kind: 'workspace', tabs: files.map((file) => ({ file })), active: 0 }));
+      sys.links.set('/links/a.cdxml', '/w/a.cdxml');
+      for (const p of ['/w/a.cdxml', '/links/a.cdxml']) sys.disk.set(p, a);
+      if (had) await ws.openBytes(a, 'a.cdxml', path(had), 'a.cdxml');
+      await ws.openBytes(list, `All.${WORKSPACE.extension}`, path(`/w/All.${WORKSPACE.extension}`));
+      expect([ws.tabs.filter((t) => t.ref.kind === 'path').length, ws.workspacePath, said.at(-1)]).toEqual([1, `/w/All.${WORKSPACE.extension}`, `Opened workspace All.${WORKSPACE.extension}: 1 file.`]);
+    }
   });
   it('leaves the tab unsaved where it is another name of the tab’s own file', async () => {
     const { ws } = setUp();

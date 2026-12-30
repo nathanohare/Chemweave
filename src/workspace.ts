@@ -1183,7 +1183,7 @@ export class Workspace {
   }
 
   /** Where the tab says it is that has a file open through another path, a link to it or to its folder (or the reverse); null when none has. Waits for the `earlier` openings of it. */
-  private async openedAs(path: string, earlier: readonly (readonly [string, Promise<boolean>])[]): Promise<string | null> {
+  async openedAs(path: string, earlier: readonly (readonly [string, Promise<boolean>])[] = []): Promise<string | null> {
     const tabs = () => this.tabs.flatMap((t) => (t.ref.kind === 'path' ? [t.ref.path] : [])), had = tabs();
     if (had.some((p) => samePath(p, path)) || (!had.length && !earlier.length)) return null;
     const others = [...had, ...earlier.map(([p]) => p)];
@@ -2811,7 +2811,10 @@ export class Workspace {
       const ok = await this.openBytes(bytes, baseName(full), { kind: 'path', path: full }, baseName(full), stamp, { behind: true, into: got, listedBy: listing });
       if (!ok) failed.push(e.file);
       if (listing.shown) inner.set(i, listing.shown);
-      const own = ok ? this.tabs.find((t) => t.ref.kind === 'path' && samePath(t.ref.path, full)) ?? null : null;
+      const tabAt = (p: string): Tab | null => this.tabs.find((t) => t.ref.kind === 'path' && samePath(t.ref.path, p)) ?? null;
+      let own = ok ? tabAt(full) : null;
+      // (open through another path, a link to it or the reverse: that tab is the file)
+      if (ok && !own) { const at = await this.openedAs(full); if (at !== null) own = tabAt(at); }
       // (opened, but no tab is the file: a damaged drawing's "(Recovered)" copy. A workspace has no tab
       // of its own: the files it lists are counted as it is opened)
       if (ok && !own && extensionOf(baseName(full)) !== WORKSPACE.extension) copies.push(e.file);
@@ -2829,7 +2832,7 @@ export class Workspace {
     // the split screen (the first one listed: workspaces saved before split screen could list one per
     // document, sheet or deck, each with a canvas on its right), then the tab that was showing.
     // Only tabs still open: the person may have closed some while the others were read
-    const n = opened.filter((t) => t).length;
+    const n = new Set(opened.filter((t) => t)).size;
     opened.forEach((t, i) => { if (t && !this.tabs.includes(t)) opened[i] = null; });
     for (const t of added) if (!this.tabs.includes(t)) added.delete(t);
     if (last && !this.tabs.includes(last)) last = this.tabs.filter((t) => added.has(t)).at(-1) ?? null;

@@ -80,6 +80,22 @@ describe('File ▸ New SI Project', () => {
   });
 });
 
+describe('File ▸ Open SI Project', () => {
+  it('goes to the tab that has the project open through another path', async () => {
+    const si = {}, tab = { si: Object.assign(si, { file: '/d/a.chemsi' }) }, shown: unknown[] = [], real = (p: string): string => p.replace('/links/', '/d/');
+    let unpacked = 0;
+    const open = command<(create: boolean, at: string) => Promise<unknown>>('openSiProject', {
+      isTauri: () => true, finishTab: nothing, siFiles: async () => ({ unpack: async () => { unpacked++; return {}; } }), siOpening: new Set(), folderKey: (x: string) => x, samePath: (a: string, b: string) => a === b, realPath: async (p: string) => real(p),
+      load: async () => ({ isSiFile: () => true }), sharesSi: () => false, keeper: { heldBy: async () => null }, stampOf: async () => null, openSiWorking: async () => 'opened',
+      ws: { tabs: [tab], activate: (t: unknown) => { shown.push(t); }, openedAs: async (p: string) => (real(p) === '/d/a.chemsi' ? '/d/a.chemsi' : null) },
+    });
+    expect([await open(false, '/links/a.chemsi'), shown, unpacked]).toEqual([si, [tab], 0]);
+    expect([await open(false, '/links/b.chemsi'), unpacked]).toEqual(['opened', 1]);
+    // (and a link and its file opened together open once)
+    expect(await Promise.all(['/links/c.chemsi', '/d/c.chemsi'].map((p) => open(false, p)))).toEqual(['opened', null]);
+  });
+});
+
 describe('Which NMR report is meant', () => {
   it('of two with the same text, the one with the label that is given', async () => {
     const { p } = await openProject(), c = p.compounds[0], text = '1H NMR (400 MHz, CDCl3) δ 7.26 (s, 1H).', of = (label: string, id: string): Json => ({ id, nucleus: '1H', label, text });
