@@ -5,6 +5,7 @@
 // formula). Rules apply in list order: where two rules set the same thing, the first one wins,
 // and a rule marked "stop" keeps the rules below it off the cells it matches.
 
+import { idAfter } from './file-ids';
 import type { Range } from './refs';
 import { colOf, keyOf, inRange, rowOf, MAX_ROWS, MAX_COLS } from './refs';
 import { Value, isError, compareValues, sigFigs15 } from './values';
@@ -106,8 +107,7 @@ export function newCondFormat(ranges: Range[], rule: CfRule, stop?: boolean): Co
 
 /** Keep new ids clear of ones read from a file. */
 export function seenCondFormatId(id: number): void {
-  // (a damaged file's 1e308 would leave every new rule with the same id)
-  if (id >= nextId && Number.isSafeInteger(id + 1)) nextId = id + 1;
+  nextId = idAfter(nextId, id);
 }
 
 /** A new id for a rule (one read from a file whose id another rule has). */

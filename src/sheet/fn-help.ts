@@ -286,7 +286,7 @@ export function functionHelp(): Map<string, FnHelp> {
   for (const [name, p] of Object.entries(ISOTOPE_FUNCTIONS)) {
     all.set(name, {
       name, category: 'Chemistry', about: `${p.label}: ${p.help}.`,
-      args: ['structure: a structure, SMILES or formula (C10H12N2O)', '[ion]: the ion, such as "[M+H]+"', '[peak]: 0 for M, 1 for M+1, 2 for M+2…'].map(parseArg),
+      args: ['structure: a structure, SMILES or formula (C10H12N2O)', '[ion]: the ion, such as "[M+H]+"', ...(name === 'ISOION' ? [] : ['[peak]: 0 for M, 1 for M+1, 2 for M+2…'])].map(parseArg),
     });
   }
   for (const name of FUNCTION_NAMES) {

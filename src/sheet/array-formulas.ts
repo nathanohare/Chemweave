@@ -7,7 +7,6 @@
 
 import { nameParts, parseFormula, tokenize, untokenize, type Node, type Token } from './formula';
 import { takesOneValue, FUNCTION_NAMES } from './evaluate';
-import { notAfter } from '../regex-behind';
 import { maskParts } from './formula-parts';
 
 /** Functions that only work in Excel with dynamic arrays. */
@@ -337,10 +336,9 @@ function topLevelComma(toks: { t: string; v?: unknown }[]): boolean {
  */
 export function readFileFormula(text: string): string {
   const { masked, unmask } = maskParts(text);
-  let f = masked.replace(/_xlfn\.|_xlws\.|_xlpm\./g, '');
+  // (only as Excel writes them, with _xlfn.: a LAMBDA of the workbook's own can be named SINGLE or ANCHORARRAY)
   // (what the brackets hold, then whether it is a cell, so no character is tried in two places)
-  f = f.replace(/\bANCHORARRAY\(([^()]*)\)/gi, (all, inside: string) => (/^(?:\u0001\d+\u0002!?|[\p{L}\p{M}\p{Nd}_.]+!)?\$?[A-Za-z]{1,3}\$?\d+$/u.test(inside.trim()) ? `${inside.trim()}#` : all));
-  // (SINGLE itself, not a name ending in it: A.SINGLE(1) stays)
-  f = f.replace(notAfter(/SINGLE\(/gi, /[\p{L}\p{M}\p{Nd}_.]/u), '@(');
+  let f = masked.replace(/_xlfn\.ANCHORARRAY\(([^()]*)\)/gi, (all, inside: string) => (/^(?:\u0001\d+\u0002!?|[\p{L}\p{M}\p{Nd}_.]+!)?\$?[A-Za-z]{1,3}\$?\d+$/u.test(inside.trim()) ? `${inside.trim()}#` : all));
+  f = f.replace(/_xlfn\.SINGLE\(/gi, '@(').replace(/_xlfn\.|_xlws\.|_xlpm\./g, '');
   return '=' + unmask(f);
 }

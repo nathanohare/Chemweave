@@ -23,7 +23,7 @@ import { evaluatePart, FUNCTION_NAMES, SeveralSheets, evaluate, evaluateArg, blo
 import { Arg, isBlock, isMulti, MAX_ARRAY, MAX_BLOCK, MAX_RANGE, TooManyCells, rowsOf } from './args';
 import { BlockCache } from './block-cache';
 import { anyWithin } from '../sorted';
-import { type DefinedName, isRelativeName, qualifyNames, resolveName } from './names';
+import { type DefinedName, isRelativeName, nameFinder, qualifyNames } from './names';
 import { rowLimit } from './filter-value';
 import { hasWildcards, wildcardRegex, WildcardTooLong } from './fn-criteria';
 import { CellError, ChemistryEngineError, ERR, Value, readTyped, compareValues, isError, percentEntry, percentToEdit } from './values';
@@ -2475,7 +2475,9 @@ export class Sheet {
     if (!moveFits(from, at)) return { r1: from.r1, c1: from.c1, r2: from.r1 - 1, c2: from.c1 - 1 };
     const far = dest !== this;
     // (names that mean another one on the other sheet take their sheet with them: a sheet's own, or the workbook's where the other sheet has its own)
-    const names = this.wb.names, other = (n: string) => { const was = resolveName(names, n, this); return !!was && was !== resolveName(names, n, dest); };
+    const names = this.wb.names;
+    let find: ReturnType<typeof nameFinder> | null = null;
+    const resolve = (n: string, on: Sheet) => (find ??= nameFinder(names))(n, on), other = (n: string) => { const was = resolve(n, this); return !!was && was !== resolve(n, dest); };
     const mv: BlockMove = { sheet: this.name, from, dr, dc, ...(far ? { to: dest.name, names: other } : {}) };
     const block = this.copy(from);
     const unfilter = whole ? this.liftFilter(from, dest, dr, dc) : null;
@@ -2503,7 +2505,9 @@ export class Sheet {
     const onto: Range = { r1: from.r1 + dr, c1: from.c1 + dc, r2: from.r2 + dr, c2: from.c2 + dc };
     const moved = this.merges.filter((m) => within(m, from)).map((m) => ({ r1: m.r1 + dr, c1: m.c1 + dc, r2: m.r2 + dr, c2: m.c2 + dc }));
     if (moved.length) this.setMerges(this.merges.filter((m) => !within(m, from)));
-    const kept = dest.merges.filter((m) => !within(m, onto) && !moved.some((x) => rangesOverlap(x, m)));
+    // (a table can't hold merged cells: a block one is put over is unmerged, as Excel does)
+    const tables = this.tablesCut(from, dest, dr, dc).going.map((t) => shifted(t.range, dr, dc));
+    const kept = dest.merges.filter((m) => !within(m, onto) && !moved.some((x) => rangesOverlap(x, m)) && !tables.some((x) => rangesOverlap(x, m)));
     if (moved.length || kept.length !== dest.merges.length) dest.setMerges([...kept, ...moved]);
   }
 
@@ -2538,6 +2542,17 @@ export class Sheet {
     for (const t of this.dataTablesIn(from)) for (const f of [t.rowInput, t.colInput]) {
       const left = f ? formulaRefs(f).find((r) => !r.broken && r.sheet?.toLowerCase() !== dest.name.toLowerCase() && !inRange(from, r.a.row, r.a.col)) : undefined;
       if (left) return { r1: left.a.row, c1: left.a.col, r2: left.a.row, c2: left.a.col };
+    }
+    return null;
+  }
+
+  /** The input cell of a data table in a block cut that the block would be put over on the same sheet (null: none): the table would try its values in a cell of its own. */
+  dataTableInputUnder(from: Range, dest: Sheet, dr: number, dc: number): Range | null {
+    if (dest !== this) return null;
+    const onto = shifted(from, dr, dc);
+    for (const t of this.dataTablesIn(from)) for (const f of [t.rowInput, t.colInput]) {
+      const under = f ? formulaRefs(f).find((r) => !r.broken && (!r.sheet || r.sheet.toLowerCase() === this.name.toLowerCase()) && inRange(onto, r.a.row, r.a.col) && !inRange(from, r.a.row, r.a.col)) : undefined;
+      if (under) return { r1: under.a.row, c1: under.a.col, r2: under.a.row, c2: under.a.col };
     }
     return null;
   }
@@ -3653,19 +3668,20 @@ function allowedSet(cond: { allowed: string[] }): Set<string> {
 }
 
 /** The references a sum range given through INDEX, IF and the like can start in; null when they aren't all written. */
-function startsIn(n: Node): RefToken[] | null {
+function startsIn(n: Node, named?: (name: string) => RefToken | undefined): RefToken[] | null {
   if (n.t === 'ref') return [n.v];
+  if (n.t === 'name') { const at = named?.(n.v); return at ? [at] : null; }
   if (n.t === 'num' || n.t === 'str' || n.t === 'bool') return [];
-  if (n.t === 'at') return startsIn(n.x);
+  if (n.t === 'at') return startsIn(n.x, named);
   if (n.t !== 'fn') return null;
   const picks = n.name === 'INDEX' ? n.args.slice(0, 1) : n.name === 'IF' || n.name === 'CHOOSE' ? n.args.slice(1) : n.name === 'IFERROR' || n.name === 'IFNA' ? n.args : [];
-  const all = picks.map(startsIn);
+  const all = picks.map((x) => startsIn(x, named));
   return all.length && all.every((x) => x) ? all.flatMap((x) => x!) : null;
 }
 
-/** The cells a sum range picked by INDEX(B1:B9,2) or IF(A1,B1,C1) can take in, from any it can start at (for sumRangesIn's `other`); null when they aren't all written. */
-export function sumRangesFrom(criteria: RefToken | Node, sum: Node): RefToken[] | null {
-  const from = 't' in criteria ? null : startsIn(sum);
+/** The cells a sum range picked by INDEX(B1:B9,2) or IF(A1,B1,C1) can take in, from any it can start at (for sumRangesIn's `other`; `named`: what a name stands for); null when they aren't all written. */
+export function sumRangesFrom(criteria: RefToken | Node, sum: Node, named?: (name: string) => RefToken | undefined): RefToken[] | null {
+  const from = 't' in criteria ? null : startsIn(sum, named);
   if (!from || from.some((x) => x.broken || x.spill)) return null;
   const tested = criteria as RefToken;
   // (how many cells # stands for isn't written)
@@ -3679,9 +3695,9 @@ export function sumRangesFrom(criteria: RefToken | Node, sum: Node): RefToken[] 
 
 /**
  * The sum ranges SUMIF and AVERAGEIF read, sized to the range tested (see sumRangeSized).
- * `other`: told of each one whose size or place isn't written, with the range tested when that is.
+ * `other`: told of each one whose size or place isn't written, with the range tested when that is, and what a name stands for there (LET's own go first).
  */
-export function sumRangesIn(n: Node, named: (name: string) => RefToken | undefined, other?: (criteria: RefToken | Node, sum: Node) => void): RefToken[] {
+export function sumRangesIn(n: Node, named: (name: string) => RefToken | undefined, other?: (criteria: RefToken | Node, sum: Node, named: (name: string) => RefToken | undefined) => void): RefToken[] {
   const out: RefToken[] = [];
   let locals = new Map<string, RefToken | undefined>();
   const ref = (a: Node): RefToken | undefined => {
@@ -3720,7 +3736,7 @@ export function sumRangesIn(n: Node, named: (name: string) => RefToken | undefin
           const criteria = ref(x.args[0]), target = ref(x.args[2]);
           const sized = criteria && target && sumRangeSized(criteria, target);
           if (sized) out.push(sized);
-          else if (!criteria || !target) other?.(criteria ?? x.args[0], x.args[2]);
+          else if (!criteria || !target) other?.(criteria ?? x.args[0], x.args[2], (v) => ref({ t: 'name', v }));
         }
         x.args.forEach((a) => walk(a));
         break;
@@ -4816,7 +4832,8 @@ export class Workbook {
     return at && !isError(tree) && isRelativeName(n) ? nameTreeAt(tree, at.row, at.col) : tree;
   }
 
-  private nameReference(name: string, home: Sheet, at?: { row: number; col: number }): RefToken | undefined {
+  /** The cells a name stands for on a sheet, through names that stand for another; undefined when it is not one reference. */
+  nameReference(name: string, home: Sheet, at?: { row: number; col: number }): RefToken | undefined {
     // A chain of aliases can visit at most this many names before repeating one.
     let on = home;
     for (let depth = 0; depth < this.names.length; depth++) {
