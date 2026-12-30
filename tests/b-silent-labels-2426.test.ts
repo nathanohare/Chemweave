@@ -210,9 +210,9 @@ describe('a label that may be read wrongly, however it was taken apart', () => {
     for (const text of ['CH2C=O', 'MeCH=CH2', 'EtO2CCH=CH2', 'HCO2H', 'NCOMe', 'CPh2', 'CMe', 'S=C=NPh', 'CHPh', 'CHMe', 'CHCl', 'PhCH', 'SiHMe']) expect(warned(label(text, 6)), text).not.toBe('');
   });
   it('is flagged when two oxygens are joined that it does not write so', () => {
-    for (const text of ['O4P', 'O4Os', 'O2CCH=CH2']) expect(warned(label(text)), text).toMatch(/oxygens are joined/);
+    for (const text of ['O4P', 'O4Os', 'O2CCF=CF2']) expect(warned(label(text)), text).toMatch(/oxygens are joined/);
     // (on a bond to each of two metals too, where its first atom has a bond too many)
-    for (const text of ['O4P', 'O2CCH=CH2', 'NaH2PO4']) {
+    for (const text of ['O4P', 'O2CCF=CF2', 'NaH2PO4']) {
       const doc = label(text, 46);
       doc.edit('Bond', () => { doc.addBond([...doc.atoms.values()].find((a) => a.label)!.id, doc.addAtom(-20, 3, 46).id, 1); });
       expect(warned(doc), text).not.toBe('');

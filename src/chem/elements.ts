@@ -301,7 +301,7 @@ const HALIDE_AT = /^(?:Cl|Br|F|I)(?![a-z])/;
 const ON_PHOSPHORUS = /(3,5-Xyl|[omp]-Tol|Ph|Mes|Ar|HetAr|Het|Me|Et|n-?Pr|i-?Pr|n-?Bu|i-?Bu|s-?Bu|t-?Bu|Pr|Bu|Cy|Bn|Tol|Ad|H)([23]?)/y;
 
 /** A label with a ring ligand ([1]) or a chelate or ring in brackets ([2]), its count ([3]), a transition metal ([4]; not the P of a PtBu2 or N of an NiPr2) and the metal's other ligands ([5]). */
-const RING_FIRST = /^(?:(Cp[*′]?|C5H5|C5Me5|Ind|Tp\*?)|\((Cp\*?|C5H5|C5Me5|Ind|cod|COD|nbd|NBD|bpy|bipy|dmbpy|dtbbpy|dtbpy|phen|tpy|terpy|en|dppm|dppe|DPPE|dppp|dppb|dppf|dcpe|dmpe|dme|BINAP|Xantphos|TMEDA|tmeda|acac|NO)\))(\d?)(?!Pt-?Bu|Ni-?(?:Pr|Bu))([A-Z][a-z]?)(?=[A-Z([])(.{1,80})$/;
+const RING_FIRST = /^(?:(Cp[*′]?|C5H5|C5Me5|Ind|Tp\*?)|\((Cp[*′]?|Tp\*?|C5H5|C5Me5|Ind|cod|COD|nbd|NBD|bpy|bipy|dmbpy|dtbbpy|dtbpy|phen|tpy|terpy|en|dppm|dppe|DPPE|dppp|dppb|dppf|dcpe|dmpe|dme|BINAP|Xantphos|TMEDA|tmeda|acac|NO)\))(\d?)(?!Pt-?Bu|Ni-?(?:Pr|Bu))([A-Z][a-z]?)(?=[A-Z([])(.{1,80})$/;
 /** One with neutral ligands in brackets ([3]) between its cyclopentadienyls ([1], their count [2]) and the metal ([4]). */
 const RING_THEN = /^(Cp\*?|C5H5|C5Me5|Ind)([23]?)((?:\((?:CO|C2H4|NO|PPh3|PMe3|PEt3|PCy3|MeCN|NCMe|cod|COD|nbd|NBD|bpy|bipy|phen|dppe|dppm|dppp|dmpe)\)[1-4]?){1,3})(?!Pt-?Bu|Ni-?(?:Pr|Bu))([A-Z][a-z]?)(?![a-z\d])(.{0,80})$/;
 /**
@@ -909,7 +909,7 @@ const BARE_FIRST = /^(S?I(?:Pr|Mes)|I(?:Cy|Ad|tBu)|CAAC|[XS]Phos|RuPhos|JohnPhos
 /** A small organic group or a silyl, as it stands in an alkyl's or amide's brackets. */
 const GROUP_BEFORE = /^(?:Ph|Me|Et|Bn|Cy|Ad|Ar|Mes|Dipp|(?:[inst]-?)?(?:Pr|Bu)|(?:Me|Et|Ph|iPr)3Si|PhMe2Si|Me2PhSi|tBuMe2Si)$/;
 /** One to six alkyls, amides or imides in brackets, their groups written first ([1] or [3], with a count [2] or [4]) or after their N or CH ([6] and [7]), before a metal ([9]) with more on it. */
-const ANIONS_FIRST = /^(?:\((?:\(([A-Z][A-Za-z\d]{1,8})\)([23])|([A-Za-z][A-Za-z-]{1,4}?(?:[23]Si)?|[A-Z][A-Za-z]{1,3}2(?:Me|Ph)?Si|tBuMe2Si)([23]?))(CH2|CH|N|C)\)|\((N|CH)([A-Za-z-]{2,5})?\))([2-6]?)([A-Z][a-z]?)(?![a-z])(?=[A-Z([])/;
+const ANIONS_FIRST = /^(?:\((?:\(([A-Z][A-Za-z\d]{1,8})\)([23])|([A-Za-z][A-Za-z-]{1,4}?(?:[23]Si)?|[A-Z][A-Za-z]{1,3}2(?:Me|Ph)?Si|tBuMe2Si)([23]?))(CH2|CH|N|C)\)|\((N|CH)([A-Za-z-]{2,5})?\))([2-6]?)([A-Z][a-z]?)(?![a-z])(?=[A-Z([]|$)/;
 const silylLast = (group: string): string => group.replace(/^(Me|Et|Ph)3Si$/, 'Si$13').replace(/^iPr3Si$/, 'Si(iPr)3').replace(/^(?:PhMe2Si|Me2PhSi)$/, 'SiMe2Ph').replace(/^tBuMe2Si$/, 'Si(tBu)Me2');
 
 /**
@@ -926,21 +926,27 @@ function anionsFirst(typed: string): string {
   // (an imide, a nitride or an alkylidene only on a metal of groups 4 to 9, which has them)
   const bonds = on === 'CH2' ? 1 : on === 'C' ? 3 : 2;
   if (group && count === bonds ? false : !(count === 1 && (on === 'N' || on === 'CH') && column >= 4 && column <= (on === 'N' ? 8 : 9))) return typed;
+  // (two alkylidenes are read by readLabel; two nitrides aren't)
+  if (m[8] && (on === 'CH' && bonds === 2 && count === 1 || !group)) return typed;
   const last = group ? silylLast(group.replace('-', '')) : '', anion = count > 1 ? (last.startsWith('Si') ? `${on}(${last})${count}` : `${on}${last}${count}`) : on + last;
-  return `${m[9]}(${anion})${m[8]}${label.slice(m[0].length)}`;
+  // (a donor with no brackets on an alkali metal, (iPr2N)LiTHF)
+  return `${m[9]}(${anion})${m[8]}${label.slice(m[0].length).replace(/^(THF|TMEDA|tmeda|DME|OEt2|Et2O)$/, '($1)')}`;
 }
 
+/** A metal ([1]), its other ligands ([2]) and last a carboxylate ([3]) of an unsaturated acid or of one with a halogen or another group on its chain. */
+const CARBOXYLATE_LAST = /^((?:Cl|Br|I)?[A-Z][a-z]?)(.*)((?:O2C|OCO)(?:CH=CH(?:2|Me|Ph)|C(?:Me|\((?:Me|CH3)\))=CH2|C[≡#]C(?:H|Me|Ph)|CH2(?:Cl|Br|I|F|CF3|CN|O(?:Me|Et|Ph|H)|N(?:Me2|H2|HBoc|HAc)|S(?:Me|Ph)|Me|Et|iPr|tBu|CH2(?:Cl|Br|I|OMe|Ph)|CH=CH2)|CH(?:Cl2|Br2|F2|Ph2)|C(?:Cl3|Br3|F2H|F2CF3)|Cy))$/;
+
 /** A phosphine ([2]), with or without brackets, and a sulfinate or sulfonate ([3]) written after it on a metal. */
-const SULFINATE_LAST = /^([A-Z][a-z]?(?:(?:Cl|Br|I|H|Me|Ph)(?![a-z])\d?)?)(\(P[A-Za-z]{2,5}\d?(?:Me|Ph)?\)\d?|P(?:Ph|Me|Et|Cy)3|P(?:Ph2Me|MePh2|Me2Ph|PhMe2))(SO2(?:Me|Et|Ph|Tol|CF3|C6H4Me)|SO3(?:H|Na|K|Li|Me|Ph|CF3))$/;
+const SULFINATE_LAST = /^([A-Z][a-z]?(?:(?:Cl|Br|I|H|Me|Ph)(?![a-z])\d?)?)(\(P[A-Za-z]{2,5}\d?(?:Me|Ph)?\)\d?|P(?:Ph|Me|Et|Cy|tBu)3|P(?:Ph2Me|MePh2|Me2Ph|PhMe2))(SO2(?:Me|CH3|Et|Ph|Bn|iPr|[nt]Bu|(?:p-?)?Tol|Mes|CF3|C6H4Me|NMe2|NH2)|SO3(?:H|Na|K|Li|Me|Ph|CF3))$/;
 
 function spellMetal(typed: string): string {
   // (a nitrosyl with no brackets before a carbonyl, a phosphine or a halide, CoNO(CO)3)
-  let label = anionsFirst(typed).replace(/^([A-Z][a-z]?)NO(?=\((?:CO|P[A-Z(])|(?:Cl|Br|I)(?![a-z])|H\()/, (t, metal: string) => (namesTransition(metal) ? `${metal}(NO)` : t));
+  let label = anionsFirst(typed).replace(/^((?:Cp[*′]?)?)([A-Z][a-z]?)NO(?=\((?:CO|P[A-Z(]|NH3|dpp[mepbf]|dcpe|dmpe|cod|COD|CN|NO3|py|bpy|en|phen)|(?:Cl|Br|I|Cp)(?![a-z])|H\()/, (t, ring: string, metal: string) => (namesTransition(metal) ? `${ring}${metal}(NO)` : t));
   // (methyltrioxorhenium with a donor on it, ReO3Me(py): the methyl on the metal, not a methoxide)
-  label = label.replace(/^(Re|Tc)O3(Me|CH3|Et|Ph)(?=\()/, '$1(O)3($2)').replace(/^(OsO4|CrO3)py(\d?)$/, '$1(py)$2');
-  // (an acrylate, methacrylate or propiolate with no brackets last on a metal, PdO2CCH=CH2: joined by its O, not an oxo beside an acyl)
-  const acrylate = label.length < 80 ? /^((?:Cl|Br|I)?[A-Z][a-z]?)(.*)((?:O2C|OCO)(?:CH=CH(?:2|Me|Ph)|C(?:Me|\((?:Me|CH3)\))=CH2|C[≡#]C(?:H|Me|Ph)))$/.exec(label) : null;
-  if (acrylate && namesTransition(acrylate[1].replace(/^(?:Cl|Br|I)(?=[A-Z])/, '')) && /^$|[)\d*]$|(?:Cl|Br|I|Cp|Me|Ph)$/.test(acrylate[2])) label = `${acrylate[1]}${acrylate[2]}(${acrylate[3].replace(/C(?:Me|\((?:Me|CH3)\))=CH2$/, 'C(=CH2)Me')})`;
+  label = label.replace(/^(Re|Tc)O3(Me|CH3|Et|Ph)(?=\()/, '$1(O)3($2)').replace(/^(OsO4|RuO4|CrO3|MoO3)(py|bpy|NEt3|NMe3)([2-9]?)$/, '$1($2)$3');
+  // (a carboxylate with no brackets last on a metal, PdO2CCH=CH2 or PdO2CCH2Cl: joined by its O, not an oxo beside an acyl)
+  const carboxylate = label.length < 80 ? CARBOXYLATE_LAST.exec(label) : null;
+  if (carboxylate && namesTransition(carboxylate[1].replace(/^(?:Cl|Br|I)(?=[A-Z])/, '')) && /^$|[)\d*]$|(?:Cl|Br|I|Cp)$/.test(carboxylate[2])) label = `${carboxylate[1]}${carboxylate[2]}(${carboxylate[3].replace(/C(?:Me|\((?:Me|CH3)\))=CH2$/, 'C(=CH2)Me')})`;
   const sulfinate = label.length < 80 ? SULFINATE_LAST.exec(label) : null;
   if (sulfinate && namesTransition(/^[A-Z][a-z]?/.exec(sulfinate[1])![0])) label = `${sulfinate[1]}${sulfinate[2].startsWith('(') ? sulfinate[2] : `(${sulfinate[2]})`}(${sulfinate[3]})`;
   // (small molecules in brackets are a metal's ligands: ((CH3)2CO) alone is left as it is typed)

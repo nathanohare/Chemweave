@@ -52,6 +52,7 @@ describe('an alkyl, an amide or an imide written before its metal', () => {
   it.each([
     ['((Me3Si)2N)Li(THF)', '[Li+].C[Si](C)(C)[N-][Si](C)(C)C.C1CCOC1'], ['(Me3Si)2NLi(THF)', '[Li+].C[Si](C)(C)[N-][Si](C)(C)C.C1CCOC1'], ['(iPr2N)Li(THF)', '[Li+].CC(C)[N-]C(C)C.C1CCOC1'],
     ['((Me3Si)2CH)Li(THF)', '[Li+].C[Si](C)(C)[CH-][Si](C)(C)C.C1CCOC1'], ['((Me3Si)2CH)Li(TMEDA)', '[Li+].C[Si](C)(C)[CH-][Si](C)(C)C.CN(C)CCN(C)C'],
+    ['(Me3SiCH2)Li', '[Li+].[CH2-][Si](C)(C)C'], ['(iPr2N)LiTHF', '[Li+].CC(C)[N-]C(C)C.C1CCOC1'],
     ['(PhCH2)Li(TMEDA)', '[Li+].[CH2-]c1ccccc1.CN(C)CCN(C)C'], ['(Ph3C)Li(THF)', '[Li+].[C-](c1ccccc1)(c1ccccc1)c1ccccc1.C1CCOC1'],
   ])('%s', (label, smiles) => { expect(saved(label)).toBe(canonical(smiles)); expect(warned(label)).toBe(''); });
   // no source needed: an amine and an ammonia stay the neutral ligands they are
@@ -68,22 +69,31 @@ describe('an alkylidene in brackets with no double bond written', () => {
   it.each([
     ['Ta(CHtBu)(CH2tBu)3', 'Ta', 'CC(C)(C)C=[Ta](CC(C)(C)C)(CC(C)(C)C)CC(C)(C)C'], ['(tBuCH)Ta(CH2tBu)3', 'Ta', 'CC(C)(C)C=[Ta](CC(C)(C)C)(CC(C)(C)C)CC(C)(C)C'],
     ['Mo(NPh)(CHtBu)(OtBu)2', 'Mo', 'CC(C)(C)C=[Mo](=Nc1ccccc1)(OC(C)(C)C)OC(C)(C)C'], ['Mo(NPh)(CHCMe2Ph)(OtBu)2', 'Mo', 'CC(C)(c2ccccc2)C=[Mo](=Nc1ccccc1)(OC(C)(C)C)OC(C)(C)C'],
-    ['RuCl2(PCy3)2(CHPh)', 'Ru', 'Cl[Ru](Cl)=Cc1ccccc1'], ['(PhCH)RuCl2(PCy3)2', 'Ru', 'Cl[Ru](Cl)=Cc1ccccc1'], ['Cp2Ta(CH2)Me', 'Ta', 'C[Ta](=C)(C1C=CC=C1)C1C=CC=C1'],
+    ['RuCl2(PCy3)2(CHPh)', 'Ru', 'Cl[Ru](Cl)=Cc1ccccc1'], ['(PhCH)RuCl2(PCy3)2', 'Ru', 'Cl[Ru](Cl)=Cc1ccccc1'], ['Cp2Ta(CH2)Me', 'Ta', 'C[Ta](=C)(C1C=CC=C1)C1C=CC=C1'], ['Cp2Ta(CH3)(CH2)', 'Ta', 'C[Ta](=C)(C1C=CC=C1)C1C=CC=C1'],
+    ['Mo(NPh)(CHtBu)(OTf)2(dme)', 'Mo', 'CC(C)(C)C=[Mo](=Nc1ccccc1)(OS(=O)(=O)C(F)(F)F)OS(=O)(=O)C(F)(F)F'], ['Os(CHtBu)2(CH2tBu)2', 'Os', 'CC(C)(C)C=[Os](=CC(C)(C)C)(CC(C)(C)C)CC(C)(C)C'], ['(PhCH)2RuCl2', 'Ru', 'Cl[Ru](Cl)(=Cc1ccccc1)=Cc1ccccc1'], ['RuBr2(PCy3)2(CHPh)', 'Ru', 'Br[Ru](Br)=Cc1ccccc1'], ['Cr(CO)5(CHOMe)', 'Cr', 'COC=[Cr]'],
   ])('%s', (label, metal, smiles) => { expect(onMetal(label, metal)).toBe(canonical(smiles)); expect(warned(label)).toBe(''); });
   // no source needed: the atoms the label writes, added up
   it('(PhCH)RuCl2(PCy3)2 has no hydrogen more than (CHPh)', () => { expect(formula('(PhCH)RuCl2(PCy3)2')).toBe(formula('(CHPh)RuCl2(PCy3)2')); });
+  // no source needed: the group whose double bond is written, or that has too few hydrogens, has it
+  it.each([
+    ['Ta(CH2tBu)3(CHPh)', 'Ta', 'CC(C)(C)C[Ta](=Cc1ccccc1)(CC(C)(C)C)CC(C)(C)C'], ['Ta(CH2Ph)3(CHtBu)', 'Ta', 'CC(C)(C)C=[Ta](Cc1ccccc1)(Cc1ccccc1)Cc1ccccc1'],
+    ['Cp2Ta(CH2Ph)(=CHtBu)', 'Ta', 'CC(C)(C)C=[Ta](Cc1ccccc1)(C1C=CC=C1)C1C=CC=C1'], ['TaEt3(CHPh)', 'Ta', 'CC[Ta](=Cc1ccccc1)(CC)CC'],
+    ['PdCH2C(=CHPh)Me', 'Pd', 'CC(=Cc1ccccc1)C[Pd]'], ['Pd(Me)CH2C(=CH2)Ph', 'Pd', 'C=C(C[Pd]C)c1ccccc1'], ['Me3SnC(=CH2)OEt', 'Sn', 'C=C(OCC)[Sn](C)(C)C'],
+  ])('%s has it on that carbon', (label, metal, smiles) => { expect(onMetal(label, metal)).toBe(canonical(smiles)); });
   // no source needed: groups that are alkyls, whatever their hydrogens
   it('an isopropyl, and a CH2 with a phenyl after it, stay alkyls', () => {
     expect(saved('Pd(CHMe2)Cl')).toBe(canonical('CC(C)[Pd]Cl'));
     expect(saved('Pd(CH2)Ph')).toBe(canonical('[Pd]Cc1ccccc1'));
+    expect(onMetal('Cp2Zr(CHMe)Cl', 'Zr')).toBe(canonical('CC(Cl)[Zr](C1C=CC=C1)C1C=CC=C1'));
+    expect(onMetal('FeCp(CO)2(CHMe)OMe', 'Fe')).toBe(canonical('COC(C)[Fe]C1C=CC=C1'));
   });
   // no source needed: an alkylidene is X2 (M. L. H. Green, J. Organomet. Chem. 1995, 500, 127)
-  it.each([['Ta(CHtBu)(CH2tBu)3', 'Ta(5) 10 1xCHtBu:X2 3xCH2tBu:X'], ['Mo(NPh)(CHtBu)(OtBu)2', 'Mo(6) 12 1xCHtBu:X2 1xNPh:X2 2xOtBu:X']])('Electron Count of %s', (label, says) => { expect(count(label)).toBe(says); });
+  it.each([['Os(CHtBu)2(CH2tBu)2', 'Os(6) 14 2xCH2tBu:X 2xCHtBu:X2'], ['Ta(CHtBu)(CH2tBu)3', 'Ta(5) 10 1xCHtBu:X2 3xCH2tBu:X'], ['Mo(NPh)(CHtBu)(OtBu)2', 'Mo(6) 12 1xCHtBu:X2 1xNPh:X2 2xOtBu:X']])('Electron Count of %s', (label, says) => { expect(count(label)).toBe(says); });
 });
 
 describe('a scorpionate on a metal', () => {
   // no source needed: the borate's minus and the metal's plus, a neutral complex (S. Trofimenko, Chem. Rev. 1993, 93, 943)
-  it.each([['KTp', `[K+].${TP}`], ['TpZnCl', `Cl[Zn+].${TP}`]])('%s is neutral', (label, smiles) => {
+  it.each([['KTp', `[K+].${TP}`], ['TpZnCl', `Cl[Zn+].${TP}`], ['KTpMo(CO)3', `[K+].[Mo].[C-]#[O+].[C-]#[O+].[C-]#[O+].${TP}`]])('%s is neutral', (label, smiles) => {
     expect(saved(label)).toBe(canonical(smiles));
     expect(formula(label)).not.toMatch(/[−+]$/);
   });
@@ -94,13 +104,14 @@ describe('a scorpionate on a metal', () => {
 describe('a ligand with no brackets of its own', () => {
   // no source needed: the bonds the label writes
   it.each([
-    ['CoNO(CO)3', 'Co', 'O=N[Co]'], ['RuNOCl3(PPh3)2', 'Ru', 'O=N[Ru](Cl)(Cl)Cl'], ['RuNOH(PPh3)3', 'Ru', 'O=N[RuH]'],
-    ['PdPPh3SO2Me', 'Pd', 'CS(=O)(=O)[Pd]'], ['PdPPh3SO3H', 'Pd', 'OS(=O)(=O)[Pd]'], ['PdPPh2MeSO3Me', 'Pd', 'CS(=O)(=O)O[Pd]'],
-    ['ReO3Me(py)', 'Re', 'C[Re](=O)(=O)=O'], ['NbO3Me(py)', 'Nb', 'CO[Nb](=O)=O'], ['OsO4py', 'Os', 'O=[Os](=O)(=O)=O'], ['CrO3py2', 'Cr', 'O=[Cr](=O)=O'],
+    ['CoNO(CO)3', 'Co', 'O=N[Co]'], ['RuNOCl3(PPh3)2', 'Ru', 'O=N[Ru](Cl)(Cl)Cl'], ['RuNOH(PPh3)3', 'Ru', 'O=N[RuH]'], ['CpReNO(CO)Me', 'Re', 'O=N[Re](C)C1C=CC=C1'], ['CoNO(dppe)2', 'Co', 'O=N[Co]'],
+    ['PdPPh3SO2Me', 'Pd', 'CS(=O)(=O)[Pd]'], ['PdPPh3SO3H', 'Pd', 'OS(=O)(=O)[Pd]'], ['PdPPh2MeSO3Me', 'Pd', 'CS(=O)(=O)O[Pd]'], ['PdPPh3SO2NMe2', 'Pd', 'CN(C)S(=O)(=O)[Pd]'], ['PdPtBu3SO2Me', 'Pd', 'CS(=O)(=O)[Pd]'],
+    ['ReO3Me(py)', 'Re', 'C[Re](=O)(=O)=O'], ['NbO3Me(py)', 'Nb', 'CO[Nb](=O)=O'], ['OsO4py', 'Os', 'O=[Os](=O)(=O)=O'], ['CrO3py2', 'Cr', 'O=[Cr](=O)=O'], ['MoO3py2', 'Mo', 'O=[Mo](=O)=O'],
     ['PdO2CCH=CH2', 'Pd', 'C=CC(=O)O[Pd]'], ['PdO2CCMe=CH2', 'Pd', 'C=C(C)C(=O)O[Pd]'], ['CuOCOC≡CH', 'Cu', 'C#CC(=O)O[Cu]'], ['ClPdO2CCH=CH2', 'Pd', 'C=CC(=O)O[Pd]Cl'],
+    ['PdO2CCH2Cl', 'Pd', 'ClCC(=O)O[Pd]'], ['PdO2CCHCl2', 'Pd', 'ClC(Cl)C(=O)O[Pd]'], ['PdO2CCH2OMe', 'Pd', 'COCC(=O)O[Pd]'],
   ])('%s', (label, metal, smiles) => { expect(onMetal(label, metal)).toBe(canonical(smiles)); expect(warned(label)).toBe(''); });
-  // no source needed: a methylcyclopentadienyl, however its prime is typed
-  it("Cp'Mn(CO)3 is read as Cp′Mn(CO)3", () => { expect(formula("Cp'Mn(CO)3")).toBe('C9H7MnO3'); expect(count("Cp'Mn(CO)3")).toBe('Mn(1) 18 1xCp′:L2X 3xCO:L'); });
+  // no source needed: a methylcyclopentadienyl, C6H7, with three CO, added up; 18 electrons (R. H. Crabtree, The Organometallic Chemistry of the Transition Metals, on CpMn(CO)3)
+  it("Cp'Mn(CO)3 is read as Cp′Mn(CO)3", () => { expect(formula("Cp'Mn(CO)3")).toBe('C9H7MnO3'); expect(count("Cp'Mn(CO)3")).toBe('Mn(1) 18 1xCp′:L2X 3xCO:L'); expect(count("(Cp')2ZrCl2")).toBe(count('Cp′2ZrCl2')); });
   // no source needed: an acrylate and a methacrylate are esters on a carbon
   it.each([['O2CCH=CH2', 'COC(=O)C=C'], ['O2CC≡CH', 'COC(=O)C#C'], ['O2CC(Me)=CH2', 'COC(=O)C(C)=C']])('%s on a carbon', (label, smiles) => { expect(saved(label, 1)).toBe(canonical(smiles)); expect(warned(label, 1)).toBe(''); });
   // no source needed: which atom joins

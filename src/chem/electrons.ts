@@ -579,7 +579,7 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
       // as in Pd(CH2)4, may be the chain of a ring closed on the metal: left one bond each)
       const chain = chainGroupAt(name);
       if (chain?.name === name) order = chain.order;
-    }
+    } else if (n === 2 && /^CH(?:Ph|C6H5|Cy|Mes|t-?Bu|CMe3|CMe2Ph|SiMe3)$/.test(name)) order = 2; // (two alkylidenes, Os(CHtBu)2(CH2tBu)2)
     // (no real complex holds more than a few dozen ligands: a label that says so isn't read for them, rather
     // than one entry each for a typed count of millions; a count of 0, as in PdCl0, is no formula either,
     // as a formula is read elsewhere, and isn't taken as the ligand left out)
