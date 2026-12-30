@@ -10911,6 +10911,18 @@ export class Editor {
   /** The caption being typed in (null for a new one). */
   private captionEdId: number | null = null;
   /** The text being typed, if any. */
+  /** The number of the text box being typed in. */
+  get typedCaptionId(): number | null { return this.typingCaption ? this.captionEdId : null; }
+  /** Finish typing in a text box, which is then the thing selected. */
+  pickTypedCaption(): void {
+    const id = this.typedCaptionId;
+    if (id === null) return;
+    // (selected before the typing ends: what shows the selection is told of the text changed first)
+    this.sel = emptySel();
+    if (this.doc.captions.has(id)) this.sel.captions.add(id);
+    this.closeCaption();
+  }
+
   get typingCaption(): CaptionEditor | null { return this.captionEd?.isOpen ? this.captionEd : null; }
 
   /** Finish typing in a caption or an atom's label, if one is open (before a save, Undo or tab change). */

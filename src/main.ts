@@ -11423,7 +11423,9 @@ function showMasterView(opened = false): void {
   masterPanel ??= new MasterPanel($('#master-panel'), {
     deck: () => masterViewNow(),
     doc: () => doc,
-    picked: () => [...editor.sel.captions].map((id) => doc.captions.get(id)).filter((c): c is Caption => !!c?.ph),
+    // (the placeholder being typed in too, as PowerPoint formats the one the cursor is in)
+    picked: () => (editor.typedCaptionId !== null ? [editor.typedCaptionId] : [...editor.sel.captions]).map((id) => doc.captions.get(id)).filter((c): c is Caption => !!c?.ph),
+    pickTyped: () => editor.pickTypedCaption(),
     finishTyping,
     pickPicture: async () => {
       const p = await pickPicture();
@@ -25268,7 +25270,7 @@ const textRibbonNow = () => (ws.active.mode === 'slides' ? slideText : ws.active
 // Paragraph groups: with either showing, the bar above the text hides (with the ribbon collapsed or on
 // another tab, it shows as before)
 CaptionEditor.barElsewhere = () => toolboxes.isShown('text') || (!canvasRibbon.el.hidden && !ribbonCollapsed() && canvasRibbon.tab === 'home');
-CaptionEditor.onState = () => { textRibbonNow()?.refresh(); textToolbox?.refresh(); canvasFont?.refresh(); };
+CaptionEditor.onState = () => { textRibbonNow()?.refresh(); textToolbox?.refresh(); canvasFont?.refresh(); if (document.body.classList.contains('master-view')) masterPanel?.refresh(); };
 // the Smart Scheme pane: the selected scheme's species, beside it
 const smartPane = new SmartPane({
   doc: () => editor.doc,
