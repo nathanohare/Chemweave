@@ -225,7 +225,7 @@ export function sureCharges(text: string): Set<number> {
     const next = t.slice(i + 1, i + 3);
     if (t[i] !== '+' && (/^(?:>|\(?[\u0370-\u03ff\u00b5])/.test(next) || (count.length === 1 && !formula.endsWith(']') && /^(?:\[|\([A-Z[])/.test(next)))) continue;
     // (nor inside a bracket that goes on after it, [Rh2-(cod)2], but with its state, [SO42-(aq)])
-    if (t[i] !== '+' && t[word - 1] === '[' && /^[([]/.test(next) && !STATE.test(t.slice(i + 1, i + 9))) continue;
+    if (t[i] !== '+' && t[word - 1] === '[' && /^[([]/.test(next) && !STATE.test(t.slice(i + 1, i + 40))) continue;
     // (nor is the 2 of a metal dimer with a dash after it, [Rh(cod)Cl]2-(BINAP), as in the text over arrows)
     if (t[i] !== '+' && /^[24]$/.test(count) && t[from - 1] === ']' && dimerUnit(bracketBefore(t, from))) continue;
     if (count.length >= 2 && !formula.endsWith(']')) {
@@ -273,8 +273,8 @@ export function chargeDigitEdits(text: string, isUp: (i: number) => boolean, fro
 /** An ion left as typed: its text, where its last digits and sign are, and whether it is of C, H, D and T alone. */
 interface Unsure { start: number; end: number; text: string; organic: boolean }
 
-/** The state of an ion written after it: (aq), (s), (solv.). */
-const STATE = /^\((?:aq|s|l|g|am|solv)\.?\)/;
+/** The state of an ion written after it: (aq), (s), (solv.), (aq, 1 M); not a ligand, whose number or bond comes after it, (l)2. */
+const STATE = /^\((?:aq|s|l|g|am|cr|ads|conc|dil|sln|sol|solv)\.?(?:,[^()]{0,24})?\)(?![\dA-Za-z\-−–])/;
 
 /** Whether a formula is one metal's symbol and nothing else: a digit after it may count it, as in Rh2. */
 const loneMetal = (formula: string): boolean => elementNumber(formula) !== undefined && !NON_METALS.has(formula);
@@ -321,7 +321,7 @@ function readCharges(text: string, isUp: (i: number) => boolean, from = 0, to = 
       else n = 1;
     } else continue;
     // (with a ligand or a bridge right after it, a count and a bond: [Rh2-(cod)2], Rh2-(cod)2, [Rh2-μ-Cl2])
-    if (n && m[2] !== '+' && digits.length === 1 && loneMetal(text.slice(formulaStart(text, at), at)) && /^[([{\u0370-\u03ff\u00b5]/.test(text.slice(sign + 1, sign + 2)) && !STATE.test(text.slice(sign + 1, sign + 9))) continue;
+    if (n && m[2] !== '+' && digits.length === 1 && loneMetal(text.slice(formulaStart(text, at), at)) && /^[([{\u0370-\u03ff\u00b5]/.test(text.slice(sign + 1, sign + 2)) && !STATE.test(text.slice(sign + 1, sign + 40))) continue;
     if (n === 0 || /^0+$/.test(digits.slice(digits.length - n)) || digits[digits.length - n] === '0') continue;
     for (let i = sign - n; i < sign; i++) if (i >= from) raise(i);
     raise(sign);

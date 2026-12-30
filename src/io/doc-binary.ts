@@ -276,6 +276,9 @@ const MAX_FIELD_DEPTH = 64;
 /** An index entry or a citation marked for a table of authorities. */
 interface Listed { xe?: IndexMark; ta?: AuthorityMark }
 
+/** The start of the instruction of one, as far as it is read. */
+const ENTRY_START = /^\s{0,8}(?:$|[XT]$|(?:XE|TA)(?![A-Za-z\d]))/i;
+
 /** `ps` with those met in it, added to the ones it has. */
 function withListed(ps: ParaStyle, got: readonly Listed[]): ParaStyle {
   const xe = got.flatMap((g) => g.xe ?? []), ta = got.flatMap((g) => g.ta ?? []);
@@ -294,7 +297,7 @@ type CodeAt = 'slash' | 'switch' | 'quotes' | 'escaped' | 'text';
  * What a field met in an outer field's instruction shows is part of that instruction, not text.
  */
 class FieldStack {
-  private all: { inCode: boolean; code: string; seen: string; /** How its text looks (eqLook). */ looks?: EqLook[]; link?: string; /** Where its result starts. */ from?: number; /** How what is read of its instruction stands to a switch: see codeChar. */ sw?: CodeAt; /** The brackets open in what its switches hold: whether each was put in with Insert > Symbol. */ open?: boolean[] }[] = [];
+  private all: { inCode: boolean; code: string; seen: string; /** The instruction of an index entry or a marked citation, as it shows (entryChar). */ entry?: string; /** How its text looks (eqLook). */ looks?: EqLook[]; link?: string; /** Where its result starts. */ from?: number; /** How what is read of its instruction stands to a switch: see codeChar. */ sw?: CodeAt; /** The brackets open in what its switches hold: whether each was put in with Insert > Symbol. */ open?: boolean[] }[] = [];
   /** The fields still in their instruction, and those that are links, in the order of the nesting. */
   private codes: FieldStack['all'] = [];
   private links: { inCode: boolean; code: string; seen: string; link?: string }[] = [];
@@ -347,8 +350,8 @@ class FieldStack {
   listed(): Listed | null {
     const f = this.all[this.all.length - 1];
     // (one in another field's instruction is part of that)
-    if (!f || this.goneInCode || this.codes.length > (f.inCode ? 1 : 0) || !/^\s*(?:XE|TA)\b/i.test(f.code)) return null;
-    const xe = parseXe(f.code.trim()), ta = xe ? null : parseTa(f.code.trim());
+    if (!f || this.goneInCode || this.codes.length > (f.inCode ? 1 : 0) || !f.entry) return null;
+    const xe = parseXe(f.entry.trim()), ta = xe ? null : parseTa(f.entry.trim());
     return xe ? { xe } : ta && { ta };
   }
 
@@ -1087,7 +1090,7 @@ class DocReader {
         }
         // (what a field in an outer field's instruction shows is part of that instruction, not text)
         const field = fields.code();
-        if (field) { field.code += ch; if (!c.deleted && !c.hidden) this.readCode(c, ch, field); continue; }
+        if (field) { field.code += ch; if (!c.deleted) this.entryChar(c, ch, field); if (!c.deleted && !c.hidden) this.readCode(c, ch, field); continue; }
         if (c.deleted || c.hidden) continue;
         if (code === 0x01 || code === 0x08) { this.pictures++; continue; }
         // (a line break, 0x0B, ends a line of the paragraph: the next is a soft line of it, as in the text)
@@ -1165,6 +1168,7 @@ class DocReader {
     if (outer) {
       const text = plainOfEq(got);
       outer.code += text;
+      if (outer.entry !== undefined && ENTRY_START.test(outer.entry)) outer.entry += text;
       outer.seen += text;
       return null;
     }
@@ -1178,6 +1182,17 @@ class DocReader {
     if (got.tex !== undefined) return [{ ...look, obj: this.b.reserve({ kind: 'math', tex: got.tex }), text: '\ufffc' }];
     if (got.parts) return got.parts.filter((p) => p.text).map((p) => ({ ...look, sup: p.at === 'up' || undefined, sub: p.at === 'do' || undefined, text: p.text }));
     return got.text ? [{ ...look, text: got.text }] : [];
+  }
+
+  /**
+   * The next character of a field's instruction, onto what an index entry or a marked citation says (Word's XE and TA fields, which it hides): a sign
+   * put in with Insert > Symbol, a Symbol letter and a non-breaking hyphen as they show. Of any other field, only its first letter is.
+   */
+  private entryChar(c: Chp, ch: string, field: { entry?: string }): void {
+    const was = field.entry ?? '';
+    if (!ENTRY_START.test(was)) return;
+    // (the instruction's own signs are themselves, whatever font they are in)
+    field.entry = was + (ch === '\x1e' ? '\u2011' : ch === '\x1f' ? '' : /["\\:]/.test(ch) ? ch : this.shownChar(c, ch).text.replace(/[\ue000-\uf8ff]/g, ''));
   }
 
   /** The next character of a field's instruction, onto what is read of it (codeChar). */
@@ -1434,7 +1449,7 @@ class DocReader {
       }
       // (what a field in an outer field's instruction shows is part of that instruction, not text)
       const field = fields.code();
-      if (field) { field.code += ch; if (!c.deleted && !c.hidden) this.readCode(c, ch, field); continue; }
+      if (field) { field.code += ch; if (!c.deleted) this.entryChar(c, ch, field); if (!c.deleted && !c.hidden) this.readCode(c, ch, field); continue; }
       if (c.deleted) { this.warnings.add('Tracked deletions were left out (the text is as it will read).'); continue; }
       if (c.hidden && code !== 0x0d && code !== 0x07) continue;
       const link = fields.link();
@@ -1500,7 +1515,7 @@ class DocReader {
         }
         // (a page break, or a section's end, [MS-DOC] 2.8.26 PlcfSed: where the next section goes on without a new page,
         // continuous, only the paragraph ends; and a section's end is its last paragraph's, never the middle of one)
-        else if (code === 0x0c) { const ends = sections.get(cp + 1); if (cell.length || row.length || lookup(pap, fc)?.inTable) flushText(); else flushTable(); if (this.b.hasText) { const at = lookup(pap, fc) ?? {}; const done = ending(at); this.b.endPara(done); this.cutList = ends === undefined && this.withStyleList(at).list && done.list ? done : null; } lineOf = null; if (ends) startSection(ends); else this.b.pendingBreak = true; continue; }
+        else if (code === 0x0c) { const ends = sections.get(cp + 1); if (cell.length || row.length || lookup(pap, fc)?.inTable) flushText(); else flushTable(); if (this.b.hasText || listed.length) { const at = lookup(pap, fc) ?? {}; const done = ending(at); this.b.endPara(done); this.cutList = ends === undefined && this.withStyleList(at).list && done.list ? done : null; } lineOf = null; if (ends) startSection(ends); else this.b.pendingBreak = true; continue; }
         else if (code === 0x1e) text = '‑';
         else if (code === 0x1f) continue;
         else if (code < 0x20) continue;

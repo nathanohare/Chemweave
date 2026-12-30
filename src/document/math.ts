@@ -1215,16 +1215,20 @@ function flatMath(root: MathNode): string {
     return s.includes(' ') || /[^\s+\-−±/=(][+−=/]\S|[\dA-Z)]-\S|\S-[\dA-Z(]/.test(s) ? `(${s})` : s;
   };
   const limits = (sub?: MathNode, sup?: MathNode): string => `${sub ? `_${term(sub)}` : ''}${sup ? `^${term(sup)}` : ''}`;
-  // (what has scripts of its own, with nothing beside it)
-  const scripted = (n: MathNode): boolean => (n.t === 'row' && n.kids.length === 1 ? scripted(n.kids[0]) : n.t === 'scr' && !!(n.sub || n.sup));
+  // (what ends in scripts of its own, a spaced sign or a fraction in it: a power of it is of the whole)
+  const many = (n: MathNode): boolean => {
+    if (n.t !== 'row') return n.t === 'frac' || (n.t === 'scr' && !!(n.sub || n.sup));
+    const said = n.kids.filter((k) => flat(k).trim());
+    return said.length > 0 && (said.some((k, i) => k.t === 'sym' && k.style === 'op' && i > 0) || many(said[said.length - 1]));
+  };
   const flat = (n: MathNode): string => {
     switch (n.t) {
       case 'row': return n.kids.map(flat).join('');
       case 'sym': return n.style === 'op' ? ` ${n.s} ` : n.s;
       case 'space': return n.em >= 0.2 ? ' ' : '';
       case 'frac': return `(${flat(n.num)})/(${flat(n.den)})`;
-      // (a power of what has scripts, (x^2)^3, in brackets)
-      case 'scr': return `${scripted(n.base) ? `(${flat(n.base)})` : flat(n.base)}${limits(n.sub, n.sup)}`;
+      // (a power of more than one thing in brackets: (x^2)^3, (x + y)^2)
+      case 'scr': return `${many(n.base) ? `(${flat(n.base).trim()})` : flat(n.base)}${limits(n.sub, n.sup)}`;
       case 'sqrt': return `√${n.index ? `[${flat(n.index).trim()}]` : ''}(${flat(n.body)})`;
       case 'delim': return n.body.t === 'matrix' ? `${n.open}${flat(n.body).slice(1, -1)}${n.close}` : `${n.open}${flat(n.body)}${n.close}`;
       // (a space after limits: what is summed is not part of the upper one)

@@ -3976,7 +3976,7 @@ class DocxReader {
     // the date, a document property, the file's name, a page number, a bookmark's page: fields of ours
     const fo = /^(PAGE)?REF\b/i.test(ins) ? null : parseFieldInstr(ins);
     if (fo && !ctx.cell) {
-      if (this.emitObject(ctx, fo, f.props, true) !== null) f.swallow = true;
+      if (this.emitObject(ctx, fo, f.shown ?? f.props, true) !== null) f.swallow = true;
       return;
     }
     // (in a part embedded in another file: a citation and a bibliography stay the text they show there, as their references stay behind)

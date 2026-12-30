@@ -577,13 +577,13 @@ const withEq = (f: string | null | undefined) => (f ? `=${f.trim().replace(/^=/,
 function readTitle(t: Element | null): { title?: string; runs?: TitleRun[]; size?: number } {
   const rich = kid(t, 'tx', 'rich');
   // (its text size in points: its first run's, or its paragraph's, or the title's own text settings')
-  const szOf = (el: Element | null) => { const v = Number(el?.getAttribute('sz') ?? NaN); return v > 0 ? v / 100 : undefined; };
-  let size = szOf(kid(t, 'txPr', 'p', 'pPr', 'defRPr'));
+  const sizeIn = (el: Element | null) => { const v = Number(el?.getAttribute('sz') ?? NaN); return v > 0 ? v / 100 : undefined; };
+  let size = sizeIn(kid(t, 'txPr', 'p', 'pPr', 'defRPr'));
   if (rich) {
     const runs: TitleRun[] = [];
     let more = false;
     const firstP = kid(rich, 'p');
-    size = szOf(kid(kid(firstP, 'r'), 'rPr')) ?? szOf(kid(firstP, 'pPr', 'defRPr')) ?? size;
+    size = sizeIn(kid(kid(firstP, 'r'), 'rPr')) ?? sizeIn(kid(firstP, 'pPr', 'defRPr')) ?? size;
     kids(rich, 'p').forEach((p, i) => {
       if (i) { runs.push({ text: '\n' }); more = true; }
       // a run's look is its own, or its paragraph's (a:pPr/a:defRPr)

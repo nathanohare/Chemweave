@@ -13,13 +13,15 @@ import type { Vec } from '../src/geom';
 import { readDoc } from '../src/io/doc-binary';
 import { readDocx } from '../src/io/docx-read';
 import { writeDocx } from '../src/io/docx-write';
+import { writeXlsx } from '../src/io/xlsx';
+import { Workbook } from '../src/sheet/workbook';
 import { readPptx } from '../src/io/pptx-read';
 import { writePptx, type DeckData, type PptxOptions } from '../src/io/pptx-write';
 import { Doc } from '../src/model';
 import { chargeDigitEdits, sureCharges } from '../src/text/charge-digits';
 import { bulletIn } from '../src/text/paragraphs';
 import { SiPreview } from '../src/ui/si-preview';
-import { makeDoc } from './doc-binary-maker';
+import { makeDoc, sprm } from './doc-binary-maker';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 30]);
 const LINK = 'https://example.org/box', TEXT_LINK = 'https://example.org/text';
@@ -64,6 +66,15 @@ describe('a group of figures dragged past the edge of its page', () => {
     expect(at(6).x - at(5).x).toBeCloseTo(150, 0);
     expect(at(6).y - at(5).y).toBeCloseTo(20, 0);
   }, 60_000);
+  it('is not moved up or down on the printed page where no pages show', async () => {
+    const down = (x: number, y: number) => { const p = pic(x, y); return { ...p, float: { ...p.float, yFrom: 'page' } }; };
+    const { dm, f } = await docMode({ runs: [objectRun(5, {}), objectRun(6, {}), { text: 'Line' }], objects: { 5: down(0, 400), 6: down(150, 420) }, paras: [{}] } as never);
+    f.view = { ...f.view, kind: 'draft' };
+    const priv = dm as never as { reanchor(id: number, others: number[], dragged: unknown): void };
+    const boxes = f.layout().objects.map((o) => ({ id: o.id, x: o.x + 900, y: o.y }));
+    priv.reanchor(5, [6], boxes);
+    expect([5, 6].map((id) => (f.t.objects[id] as { float: Float }).float.y)).toEqual([400, 420]);
+  }, 60_000);
 });
 
 describe('Raise Charge Digits', () => {
@@ -72,16 +83,19 @@ describe('Raise Charge Digits', () => {
     for (const t of ['Rh2-(cod)2', '[Rh2-{P(OMe)3}4]', '[Rh2-μ-Cl2]', 'Fe2-μ-OH', 'Co2-(CO)8']) expect(raised(t), t).toBe('');
     // (an ion with its state is one)
     expect([raised('Ca2+(aq)'), raised('SO42-(aq)'), raised('[Rh(cod)2]2+ and SO42-')]).toEqual(['2+', '2-', '2+2-']);
+    // (a ligand named as a state is, with its number after it, is a ligand)
+    expect(raised('[Mo2-(l)4]')).toBe('');
   });
   it('raises an ion with its state inside a bracket in a label', () => {
     expect([...sureCharges('[SO42-(aq)]')].sort((a, b) => a - b)).toEqual([4, 5]);
-    expect(sureCharges('[Rh2-(cod)2]').size).toBe(0);
+    expect([sureCharges('[SO42-(aq, 1 M)]').size, sureCharges('[Rh2-(cod)2]').size]).toEqual([2, 0]);
   });
 });
 
 describe('an equation as plain text', () => {
   it('tells a power of a power from one with a power in it', () => {
     expect([mathText('{x^2}^3'), mathText('x^{2^3}'), mathText('x^2'), mathText('K_{a}')]).toEqual(['(x^2)^3', 'x^(2^3)', 'x^2', 'K_a']);
+    expect([mathText('{ab^2}^3'), mathText('{x+y}^2'), mathText('\\mathrm{Ca}^{2+}'), mathText('10^{-3}')]).toEqual(['(ab^2)^3', '(x + y)^2', 'Ca^2+', '10^−3']);
   });
 });
 
@@ -101,6 +115,9 @@ describe('Word files', () => {
     expect(doc.runs.map((r) => !!r.sup)).toEqual([false, true, false, true]);
     const again = await readDocx(await writeDocx(doc, { async picture() { return null; } }));
     expect(again.doc.runs.map((r) => !!r.sup)).toEqual([false, true, false, true]);
+    // (the look of what shows, not of the field's own marks)
+    const shown = await readDocx(wordFile(`<w:p>${field('PAGE', '1').replace(up, '').replace(up, '').replace(up, '')}</w:p>`));
+    expect(shown.doc.runs.map((r) => !!r.sup)).toEqual([true]);
   });
   it('of the older kind keep their index entries and marked citations', () => {
     const { doc } = readDoc(makeDoc([
@@ -113,9 +130,15 @@ describe('Word files', () => {
     expect(doc.paras.map((p) => p.xe?.map((x) => [x.main, x.sub, !!x.bold]))).toEqual([[['aspirin', 'synthesis', true]], undefined, [['second line', undefined, false]], undefined, undefined]);
     expect(doc.paras[3].ta?.[0]).toMatchObject({ short: 'Smith' });
   });
+  it('of the older kind keep the signs of an index entry', () => {
+    const at = 'x\x13 XE "'.length;
+    // (a non-breaking hyphen is 1E, [MS-DOC] 2.4.1; sprmCFRMarkDel, 0x0800: the word deleted)
+    const { doc } = readDoc(makeDoc([{ text: 'x\x13 XE "Diels\x1eAlder" \x15\r' }, { text: 'x\x13 XE "gonenew" \x15\r', runs: [[at, at + 4, sprm(0x0800, 1)]] }]));
+    expect(doc.paras.map((p) => p.xe?.map((e) => e.main))).toEqual([['Diels\u2011Alder'], ['new']]);
+  });
   it('and their lists show the box, circle and square bullets of Wingdings', () => {
-    // (the font's letters 6C, 6E, 6F, 71 and A8: Unicode's mapping of Wingdings, L2/11-344)
-    expect(['\uf06c', '\uf06e', '\uf06f', '\uf071', '\uf0a8', '\uf0fe', 'o'].map((c) => bulletIn(c, 'Wingdings'))).toEqual(['●', '■', '□', '❑', '□', '☑', '□']);
+    // (the font's letters 6C, 6E, 6F, 71, 76 and A8: Unicode's mapping of Wingdings, L2/11-344)
+    expect(['\uf06c', '\uf06e', '\uf06f', '\uf071', '\uf076', '\uf0a8', '\uf0fe', 'o'].map((c) => bulletIn(c, 'Wingdings'))).toEqual(['●', '■', '□', '❑', '❖', '□', '☑', '□']);
     // (Symbol's diamond and Courier New's o are not Wingdings')
     expect([bulletIn('\uf0a8', 'Symbol'), bulletIn('o', 'Courier New'), bulletIn('\uf0b7', 'Symbol')]).toEqual(['◆', '○', '•']);
   });
@@ -131,6 +154,18 @@ async function saved(change: (deck: Deck) => Partial<DeckData> = () => ({})): Pr
   const deck = Deck.blank(new Doc());
   return writePptx({ size: deck.size, master: deck.master, slides: [{ id: 1, layout: 'blank', doc: new Doc(), notes: '' }], ...change(deck) } as unknown as DeckData, opts);
 }
+describe('an Excel file', () => {
+  it('has every cell’s text size within Excel’s limits', async () => {
+    const wb = new Workbook();
+    wb.sheet.setInput(0, 0, 'a');
+    wb.sheet.setInput(1, 0, 'b');
+    wb.sheet.patchStyle({ r1: 0, c1: 0, r2: 0, c2: 0 }, { size: 0.5 });
+    wb.sheet.patchStyle({ r1: 1, c1: 0, r2: 1, c2: 0 }, { size: 900 });
+    const x = strFromU8(unzipSync(await writeXlsx(wb, { box: () => ({ w: 60, h: 40 }), picture: async () => null }))['xl/styles.xml']);
+    // (1 to 409 points: Excel specifications and limits)
+    expect([...x.matchAll(/<sz val="([^"]+)"/g)].map((m) => Number(m[1])).filter((n) => !(n >= 1 && n <= 409))).toEqual([]);
+  });
+});
 describe('PowerPoint files', () => {
   it('have every size of the master within PowerPoint’s limits', async () => {
     const files = unzipSync(await saved((deck) => ({ master: { ...deck.master, titleSize: 0.4, bodySize: Number.NaN, footerSize: 9000, subtitleSize: 0.2 } })));

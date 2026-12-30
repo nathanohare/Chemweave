@@ -382,7 +382,7 @@ export const WINGDINGS_SIGNS: Readonly<Record<string, string>> = { '§': '■', 
 /**
  * The bullet of a file's Wingdings letter that SYMBOL_BULLETS doesn't have, or has as another font's sign (Symbol's ◆ is Wingdings' □, and its ο Wingdings' □).
  */
-const OF_WINGDINGS: ReadonlyMap<string, string> = new Map(['n', 'l', 'q', 'r', 'þ', 'è', 'w', 'u', 'o', '¨'].map((c) => [String.fromCharCode(0xf000 + c.charCodeAt(0)), WINGDINGS_SIGNS[c]]));
+const OF_WINGDINGS: ReadonlyMap<string, string> = new Map(['n', 'l', 'q', 'r', 'v', 'þ', 'è', 'w', 'u', 'o', '¨'].map((c) => [String.fromCharCode(0xf000 + c.charCodeAt(0)), WINGDINGS_SIGNS[c]]));
 /** Fonts whose letters are signs: a character's code in one is its place in the font (OpenSymbol and StarSymbol are not: they have Unicode's own characters). */
 const SIGN_FONTS = /^["']?(symbol|wingdings|webdings|marlett|zapf ?dingbats|monotype sorts)/i;
 /** Wingdings 2, Wingdings 3 and the like, whose signs are at other places than the ones known here. */
@@ -396,7 +396,7 @@ export function bulletIn(text: string | null | undefined, font?: string): string
   if (!ch) return undefined;
   if (font && OTHER_SIGNS.test(font.trim())) return undefined;
   const sign = font && SIGN_FONTS.test(font.trim()) && ch.charCodeAt(0) < 0x100 ? String.fromCharCode(0xf000 + ch.charCodeAt(0)) : ch;
-  const got = (font && /^["']?wingdings["']?$/i.test(font.trim()) ? OF_WINGDINGS.get(sign) : undefined) ?? SYMBOL_BULLETS.get(sign) ?? sign;
+  const got = (font && /^["']?wingdings["']?\s*(?:,|$)/i.test(font.trim()) ? OF_WINGDINGS.get(sign) : undefined) ?? SYMBOL_BULLETS.get(sign) ?? sign;
   // (nor a character that shows nothing: a zero-width space, a soft hyphen)
   return got.trim() && !/[\p{Cc}\p{Cf}\ue000-\uf8ff]/u.test(got) ? got : undefined;
 }
