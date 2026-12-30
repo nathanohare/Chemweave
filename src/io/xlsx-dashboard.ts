@@ -117,7 +117,7 @@ export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data
           // (bars both ways of different sizes: a column for each way)
           const uneven = (d: SeriesData) => !d.dir && !!d.plus && !!d.minus && d.minus.some((m, j) => !Object.is(m, d.plus![j]));
           // series whose x values differ each get an x column of their own (the first series' stays the shared one)
-          const ownX = scatter && shown.some((d) => Array.from({ length: n }, (_, j) => !Object.is(d.xs[j], shown[0].xs[j])).some(Boolean));
+          const ownX = scatter && shown.some((d) => !!d.words !== !!shown[0].words || Array.from({ length: n }, (_, j) => (d.words ? d.cats[j] !== shown[0].cats[j] : !Object.is(d.xs[j], shown[0].xs[j]))).some(Boolean));
           const need = 1 + (ownX ? shown.length - 1 : 0) + shown.length + shown.filter((d) => d.plus).length + shown.filter(uneven).length + (bubble ? shown.length : 0);
           const fits = n + 1 <= rows && need <= Math.max(1, Math.floor(b.w / DEFAULT_COL_W));
           const dc = fits ? c0 : spare;
@@ -125,7 +125,7 @@ export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data
           later.push(() => {
             for (let j = 0; j < n; j++) {
               const first = shown[0];
-              if (scatter) { if (Number.isFinite(first?.xs[j])) put(r0 + 1 + j, dc, first.xs[j]); }
+              if (scatter) { if (Number.isFinite(first?.xs[j])) put(r0 + 1 + j, dc, first.words ? first.cats[j] : first.xs[j]); }
               else if (!bare && first?.cats[j]) put(r0 + 1 + j, dc, first.cats[j]);
             }
           });
@@ -137,7 +137,7 @@ export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data
             const mc = uneven(d) ? col++ : null;
             const sc = bubble ? col++ : null;
             later.push(() => {
-              if (xc !== dc) { put(r0, xc, `${d.name} X`); d.xs.forEach((x, j) => { if (j < n && Number.isFinite(x)) put(r0 + 1 + j, xc, x); }); }
+              if (xc !== dc) { put(r0, xc, `${d.name} X`); d.xs.forEach((x, j) => { if (j < n && Number.isFinite(x)) put(r0 + 1 + j, xc, d.words ? d.cats[j] : x); }); }
               if (sc !== null) { put(r0, sc, `${d.name} size`); (d.sizes ?? []).forEach((v, j) => { if (Number.isFinite(v)) put(r0 + 1 + j, sc, v); }); }
               put(r0, yc, d.name);
               d.ys.forEach((y, j) => { if (Number.isFinite(y)) put(r0 + 1 + j, yc, y); });

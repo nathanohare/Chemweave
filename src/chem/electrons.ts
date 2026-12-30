@@ -2328,6 +2328,11 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     const gives = new Set(rows.get(m)!.flatMap((r) => (r.auto === 'L' ? [r.name] : [])));
     // (nor one whose type was set as an X's, while an acetate that gave L was there)
     for (const r of rows.get(m)!) if (r.setBy && ((r.setBy === 'L' && gives.has(r.name)) || (settings.types && settings.types[typeKey(r.name, r.setBy)] === undefined && settings.types[typeKey(r.name, r.auto)] !== undefined))) delete r.setBy;
+    // (a sulfide, selenide or telluride beside an oxide in a label was an X before it was read as X2: a type set then still holds)
+    if (settings.types) for (const r of rows.get(m)!) {
+      if (!r.mm && !r.setBy && r.auto === 'X2' && r.name !== 'O' && CHALCOGENS.has(r.name) && settings.types[ligandKey(r)] === undefined && settings.types[typeKey(r.name, 'X')] !== undefined
+        && rows.get(m)!.some((o) => o.name === 'O') && !rows.get(m)!.some((o) => o.name === r.name && o.auto === 'X')) r.setBy = 'X';
+    }
     // (nor by its present name where one set by the name it had before is all there is, and no ligand has that name)
     if (settings.types) for (const r of rows.get(m)!) {
       const was = r.mm || settings.types[ligandKey(r)] !== undefined ? null : formerName(r.name);
