@@ -591,6 +591,10 @@ function inheritEl(own: Element | null, chain: Chain, lvl: number, names: string
 
 // ---------------------------------------------------------------- the reader
 
+/** The slides and notes pages kept as they are in the file while it is read (each is asked for a few times): 2,000 at once took over 700 MB. */
+const SLIDES_KEPT = 100;
+/** What the part of a slide with a footer, a number or a date has in it. */
+const FOOTER_TEXT = /type\s*=\s*["'](?:sldNum|ftr|dt)/;
 /** The most characters of the tags parts given to more than one shape, all those after the first together (each tag counts as TAG_COST more). */
 const SHARED_TAG_CHARS = 20_000_000, TAG_COST = 100;
 /** The most things (atoms, bonds, shapes...) made from parts used in more than one place, all those after each part's first together. */
@@ -740,24 +744,38 @@ class Reader {
   /** Each slide's mark as a keyframe's slide of a canvas slide (null for other slides), by its place. */
   private partsRead: (PartRead | null)[] = [];
 
-  /** Slide, layout and master parts read so far (each is read once, not again for every slide that uses it). */
+  /** Slide, layout and master parts read so far (each is read once, not again for every slide that uses it; of slides and notes pages the last SLIDES_KEPT). */
   private parts = new Map<string, Part | null>();
+  /** The slides and notes pages among them, the one asked for last at the end. */
+  private slideParts = new Set<string>();
 
   private part(path: string | null): Part | null {
     if (!path) return null;
-    if (this.parts.has(path)) return this.parts.get(path)!;
+    const had = this.parts.get(path);
+    if (had !== undefined) {
+      if (this.slideParts.delete(path)) this.slideParts.add(path);
+      return had;
+    }
     const doc = this.r.xml(path);
     const cSld = doc ? kids(doc.documentElement).find((k) => k.localName === 'cSld') ?? null : null;
     const got = doc ? { path, doc, tree: kid(cSld, 'spTree') } : null;
     if (got && /\/slide(Master|Layout)s\//.test(path)) choosePlaceholders(got.tree);
     this.parts.set(path, got);
+    if (got && /\/(?:slides|notesSlides)\//.test(path)) {
+      this.slideParts.add(path);
+      if (this.slideParts.size > SLIDES_KEPT) {
+        const [first] = this.slideParts;
+        this.slideParts.delete(first);
+        this.parts.delete(first);
+      }
+    }
     return got;
   }
 
   /** Each tags part's tags, read once (a shape's are asked for several times). */
   private tagParts = new Map<string, Record<string, string> | null>();
   /** What has each tags part (for our copy of a chart, the chart parts it is a copy of), and the characters that may still be given to more than the first of them. */
-  private tagHolders = new Map<string, Set<Element | string | null>>();
+  private tagHolders = new Map<string, { named: Set<string | null>; shapes: WeakSet<Element> }>();
   private tagRoom = SHARED_TAG_CHARS;
   /** What one more holder of each takes of that room. */
   private tagSizes = new Map<string, number>();
@@ -779,21 +797,27 @@ class Reader {
    * path), not for each shape.
    */
   private mayHaveTags(part: string, holder: Element | string | null, tags: Record<string, string>): boolean {
-    const ofChart = typeof holder === 'string', key = ofChart ? `chart ${part}` : part, has = this.tagHolders.get(key);
-    if (!has) { this.tagHolders.set(key, new Set([holder])); return true; }
-    if (has.has(holder)) return true;
+    const ofChart = typeof holder === 'string' && !holder.startsWith('slide '), key = ofChart ? `chart ${part}` : part;
+    let has = this.tagHolders.get(key);
+    const known = !!has;
+    if (!has) this.tagHolders.set(key, (has = { named: new Set(), shapes: new WeakSet() }));
+    const shape = typeof holder === 'object' ? holder : null, name = typeof holder === 'string' ? holder : null;
+    if (shape ? has.shapes.has(shape) : has.named.has(name)) return true;
+    const add = (): void => { if (shape) has.shapes.add(shape); else has.named.add(name); };
+    if (!known) { add(); return true; }
     let size = this.tagSizes.get(key);
     if (size === undefined) this.tagSizes.set(key, (size = Object.entries(tags).reduce((n, [k, v]) => n + TAG_COST + k.length + (k === TAG.chart && !ofChart ? 0 : v.length), 0)));
     if (size > this.tagRoom) { this.warnings.add(SHARED_TAG_WARNING); return false; }
     this.tagRoom -= size;
-    has.add(holder);
+    add();
     return true;
   }
 
   /** Is a part with the data other programs and this one keep named on a slide, but not in the file? */
   private tagsMissing = false;
   /** The tags of `holder`; `user`: what makes things of them, where several places share those (a chart part). */
-  private tagsOf(from: string, holder: Element | null, user: Element | string | null = holder): Record<string, string> {
+  // (a slide's own by its path: the slide may be read again, SLIDES_KEPT)
+  private tagsOf(from: string, holder: Element | null, user: Element | string | null = holder?.localName === 'cSld' ? `slide ${from}` : holder): Record<string, string> {
     const out: Record<string, string> = {}, met = new Set<string>();
     for (const t of kids(kid(holder, 'custDataLst'), 'tags')) {
       const rel = this.r.rels(from).get(rAttr(t, 'id') ?? '');
@@ -1174,6 +1198,8 @@ class Reader {
     // with other text keeps its own, and an empty footer is no slide's text to share)
     const texts = new Map<string, number>();
     for (const p of slidePaths) {
+      // (a slide without any isn't gone through here: in a long deck each would be read twice)
+      if (!FOOTER_TEXT.test(this.r.text(p) ?? '')) continue;
       const s = this.part(p);
       for (const sp of kids(s?.tree, 'sp')) {
         const ph = phOf(sp);
