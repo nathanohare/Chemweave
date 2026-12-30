@@ -261,7 +261,9 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
         const tw = widthOf(text);
         if (tw > 0.85 * room && room > 0) fit = ` textLength="${Math.min(tw, room).toFixed(2)}" lengthAdjust="spacingAndGlyphs"`;
       }
-      const y = st?.valign === 'top' ? top + size : st?.valign === 'middle' ? (top + bottom) / 2 + size * 0.35 : bottom - 4;
+      // (room under the baseline for what is lowered, a formula's numbers, as the grid leaves it)
+      const low = (lineParts(text, 0) ?? []).reduce((n, { text: t, look: l }) => (l.pos === 'sub' ? Math.max(n, sizeOf(l) * (0.26 + (/[gjpqy,;()[\]{}Q]/.test(t) ? 0.17 : 0))) : n), 0);
+      const under = Math.max(4, low + 1), y = st?.valign === 'top' ? top + size : st?.valign === 'middle' ? Math.min((top + bottom) / 2 + size * 0.35, bottom - (low ? under : 0)) : bottom - under;
       // text runs on over empty cells beside it, as in Excel, up to the first filled one (numbers,
       // and the text of a merged block, always stay in their cell)
       let from = c, to = c2;

@@ -112,12 +112,17 @@ describe('Word files, after the outside review of their stalls', () => {
   it('a part of nothing but blanks in an embedded file is gone through about as fast as it is unpacked', async () => {
     const n = 60_000_000, room = () => ({ unpacked: 2 * n, xml: 2_000_000 });
     const blank = zipSync({ 'word/blank.bin': new Uint8Array(n).fill(32) }, { level: 1 }), other = zipSync({ 'word/data.bin': new Uint8Array(n).fill(7) }, { level: 1 });
-    // (the best of three, as another program may take the time of one)
-    const best = async (file: Uint8Array) => { const all: number[] = []; for (let i = 0; i < 3; i++) all.push(await took(() => unzipPackage(file, room()))); return Math.min(...all); };
-    await best(other);
-    const plain = await best(other), blanks = await best(blank);
-    // (with room for a busy computer: a stall takes many times as long)
-    expect(blanks).toBeLessThan(10 * plain + 1000);
+    // (going through as many bytes once, on this machine now; looking each up in a list took three times that and more)
+    const bytes = new Uint8Array(n).fill(32), known = new Uint8Array(256).fill(1);
+    const pass = () => { let i = 0; while (i < bytes.length && known[bytes[i]]) i++; return i; };
+    // (the least of all the rounds so far of each, measured again while over, as another program may take the time of some: a reader that is really slow is over in every one)
+    let plain = Infinity, blanks = Infinity, once = Infinity;
+    for (let round = 0; round < 3 || (round < 12 && blanks >= plain + 2 * once + 100); round++) {
+      plain = Math.min(plain, await took(() => unzipPackage(other, room())));
+      blanks = Math.min(blanks, await took(() => unzipPackage(blank, room())));
+      once = Math.min(once, await took(pass));
+    }
+    expect(blanks).toBeLessThan(plain + 2 * once + 100);
     // (one that begins with blanks, or with zeros as a picture's data can, is XML only where "<" comes after them)
     const starts = (then: string) => { const b = new Uint8Array(3_000_000); b.set(u8(then), 2_000_000); return zipSync({ 'word/data.bin': b }); };
     expect(Object.keys(unzipPackage(starts('abc'), room()))).toEqual(['word/data.bin']);
