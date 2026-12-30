@@ -464,6 +464,8 @@ const ON_P = /^(?:(?:Cl|Br|I|F)(?![A-Za-z\d+\-−–⁻])|H$|N(?:H2|Me2|Et2|iPr2
 const SILYL_HALIDE = /(?:[a-z]3|[a-z]2(?:Me|Et|Ph|[ist]?Bu|i?Pr)|(?:Me|Et|Ph|[ist]?Bu|i?Pr)(?:Me|Et|Ph|i?Pr)2|\(CH3\)3)(?:Si(?:Cl|Br|I|H)|SnH)$|(?:TMS|TES|TBS|TIPS|TBDPS)(?:Cl|Br|I)$/;
 /** A solvent, a halide ion or a copper salt after an alkoxide on P or Si: the next reagent, Ph2POEt,THF and Ph2POMe,Cl−, not one more group on it. */
 const NEXT_REAGENT = /^(?:(?:Cl|Br|I|F)[-−–⁻](?![A-Za-z])|(?:THF|DMF|DMSO|DMA|DME|DCM|DCE|NMP|MeCN|MeOH|EtOH|H2O|CH2Cl2|CHCl3|Et2O|EtOAc|PhMe|Et3N|NEt3|DIPEA|DMAP|K2CO3|MeI|EtI|BnBr|AcOH|TFA|HCl|HBr|NaH|KH|LDA|LiHMDS|NaHMDS|KHMDS|BuLi|DBU|TBAF|TMEDA|Py|Mg|Zn|NaI|KI|LiI|NaN3|NaCN|KCN|NaOH|KOH|LiOH|NaOMe|NaOEt|KOtBu|NaHCO3|Na2CO3|Cs2CO3|Ac2O|Tf2O|TfOH|TsOH|MsOH|TsCl|MsCl|AIBN|NBS|NCS|NIS|DCC|EDC|Pd\(OAc\)2|Cu(?:Cl2?|Br2?|I|CN))(?![A-Za-z\d])|Pd(?:$|\/C|Cl2|2?\((?:OAc|dba|PPh3|dppf|PtBu3|TFA)\)))/;
+/** Whether what comes after a group's lost count is a silane, stannane or silyl halide with one H or halogen, SiH or SnH, at the end or before the next reagent: it has three of the group. */
+const oneOnSi = (after: string): boolean => { const m = /^S[in](?:H|Cl|Br)(?=$|,)/.exec(after); return !!m && (m[0].length === after.length || NEXT_REAGENT.test(after.slice(m[0].length + 1))); };
 /** The longest word that chemWord looks at. */
 const MOST_LETTERS = 400;
 /** Whether a text is one of those reagents and no more. */
@@ -481,7 +483,7 @@ export function chemWord(w: string): string {
     // (a cyanoborohydride has three H: NaBH3CN)
     if (/BH$/.test(before) && /^CN(?![a-z])/.test(after)) return '3';
     if (/(BH|AlH)$/.test(before)) return '4';
-    if ((/Ph$/.test(before) && /^P/.test(after)) || (/Et$/.test(before) && /^N/.test(after)) || /CrO$/.test(before) || /\((OMe|OEt)\)$/.test(before)) return '3';
+    if ((/Ph$/.test(before) && /^P/.test(after)) || (/Et$/.test(before) && /^N/.test(after)) || (/(?:^|[^A-Za-z0-9)])(?:Me|Et|Ph|[in]?-?(?:Pr|Bu))$/.test(before) && oneOnSi(after)) || /CrO$/.test(before) || /\((OMe|OEt)\)$/.test(before)) return '3';
     return '2';
   };
   let out = '';

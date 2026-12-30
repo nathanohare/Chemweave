@@ -409,8 +409,11 @@ export class SheetCharts {
     const type = svg ? SVG : PICTURE;
     const name = `${(plainTitle(c.title) || 'Chart').replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Chart'}.${type.extension}`;
     // (made before the file is asked for: a browser empties the file as it is chosen, and a picture that can't be made would leave it so)
-    const p = this.pictureOf(c, Math.max(72, Math.min(1200, Number(got.dpi) || 300)), numbers);
-    const data = svg ? itemsToSvg(p.items, { x1: 0, y1: 0, x2: c.w * 0.75, y2: c.h * 0.75 }) : new Uint8Array(await (await canvasPng(p.canvas)).arrayBuffer());
+    let data: string | Uint8Array;
+    try {
+      const p = this.pictureOf(c, Math.max(72, Math.min(1200, Number(got.dpi) || 300)), numbers);
+      data = svg ? itemsToSvg(p.items, { x1: 0, y1: 0, x2: c.w * 0.75, y2: c.h * 0.75 }) : new Uint8Array(await (await canvasPng(p.canvas)).arrayBuffer());
+    } catch (e) { this.host.flash(`The picture could not be made: ${e instanceof Error ? e.message : String(e)}`); return; }
     await saveCopy(name, type, async (where) => {
       await writeFile(where.ref, where.name, data, type);
       this.host.flash(`Saved ${where.name}.`);

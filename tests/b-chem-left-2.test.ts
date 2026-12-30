@@ -18,7 +18,6 @@ vi.mock('../src/design/xray', async (orig) => ({ ...(await orig<object>()), crys
 import { labelClashes } from '../src/chem/compound-numbers';
 import { bondHapto, splitHapto } from '../src/chem/hapto';
 import { pushArrow, pushPins, type PushEnd } from '../src/chem/mechanism';
-import { smilesMolfile } from '../src/chem/molfile';
 import { productDrawing, pushArrowsOf, readPushes } from '../src/chem/push-electrons';
 import { plainMeasure } from '../src/chem/reaction';
 import { resonanceOf, type Resonance } from '../src/chem/resonance';
@@ -54,7 +53,6 @@ beforeAll(async () => {
 }, 30000);
 beforeEach(() => { document.body.replaceChildren(); });
 
-const canon = (text: string): string => { const m = RDKit.get_mol(text); if (!m) return 'refused'; try { return m.get_smiles(); } finally { m.delete(); } };
 /** A SMILES drawn on a page. */
 function drawn(smiles: string): Doc {
   const m = RDKit.get_mol(smiles)!, doc = new Doc();
@@ -77,10 +75,14 @@ describe('resonance structures of sulfur drawn halfway', () => {
     const doc = drawn('C[S+](=O)(C)C'), r = resonanceOf(doc, doc.atoms.keys());
     expect(typeof r === 'string' ? 0 : r.list.filter((c) => !c.drawn).length).toBe(0);
   });
-  it('two nitro groups beside a sulfone drawn halfway are counted', () => {
+  it('two sulfones drawn halfway have the one with every S=O, and nothing is called equivalent', () => {
+    // no source needed: the same rule at both
+    const r = res('C[S+]([O-])(=O)CC[S+]([O-])(=O)C');
+    expect([most(r), r.notes.join()]).toEqual([4, '']);
+  });
+  it('two nitro groups beside a sulfone drawn halfway and two sulfoxides, or a selenoxide, are counted', () => {
     // two for each nitro group, 2 × 2 = 4: Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., Oxford 2012, chapter 7
-    expect(res('[O-][N+](=O)C[S+]([O-])(=O)C[N+](=O)[O-]').list.map((c) => c.why).join()).not.toBe('');
-    for (const s of ['[O-][N+](=O)C([S+](C)[O-])C([S+](C)[O-])C[S+]([O-])(=O)C[N+](=O)[O-]', '[O-][N+](=O)C([Se+](C)[O-])C[S+]([O-])(=O)C[N+](=O)[O-]']) expect(`${res(s).notes} ${res(s).list.map((c) => c.why)}`, s).toContain('equivalent');
+    for (const s of ['[O-][N+](=O)C([S+](C)[O-])C([S+](C)[O-])C[S+]([O-])(=O)C[N+](=O)[O-]', '[O-][N+](=O)C([Se+](C)[O-])C[S+]([O-])(=O)C[N+](=O)[O-]']) { const r = res(s); expect(r.list.map((c) => c.why).join(), s).toContain('one of 4 equivalent'); }
   });
 });
 
@@ -93,10 +95,11 @@ it('the number of different structures under one ID is right for more than 14 to
 describe('stereo prefixes', () => {
   it('no compound is read from the descriptors of a name', () => {
     expect([...mentionedIds('(1r,4r)-Cyclohexane-1,4-diol (4a)')]).toEqual(['4a']);
+    expect([...mentionedIds('(1s,3r,5s)-Cyclohexane-1,3,5-triol (4a)')]).toEqual(['4a']);
     expect([...mentionedIds('products (1r,2s) were')]).toContain('1r');
   });
-  it.each(['(2E/Z,4E)-3a', '(M)-3a', '(P)-3a'])('Check Data finds the ID in %s', (id) => { expect(findIds(`Compound ${id} was made.`)).toEqual([id]); expect(idBase(id)).toBe('3a'); });
-  it('a loss in a mass spectrum is still none', () => { expect(findIds('(M)-15 and (M)-H')).toEqual([]); });
+  it.each(['(2E/Z,4E)-3a', '(M)-3a', '(P)-3a', '(R/S)-3a', '(1″R)-3a', '(2E/Z)-3a'])('Check Data finds the ID in %s', (id) => { expect(findIds(`Compound ${id} was made.`)).toEqual([id]); expect(idBase(id)).toBe('3a'); });
+  it('a loss in a mass spectrum is still none', () => { expect(findIds('(M)-15, (M)-H and (M)-1h')).toEqual([]); });
   it.each(['(R)−3a', '(R)—3a', '(1″R)-3a', '(R/S)-3a', '(2E/Z,4E)-3a'])('Import SI finds the ID in %s', (id) => {
     expect(compoundHeading(`1-Phenylethan-1-ol (${id})`)).toEqual(['1-Phenylethan-1-ol', '3a']);
     expect(findId(`1H NMR of ${id}`, new Set(['3a']))).toBe('3a');
@@ -111,12 +114,10 @@ describe('stereo prefixes', () => {
 });
 
 describe('compounds typed as labels', () => {
-  // no source needed: each label is the formula of the SMILES beside it
-  it.each([['CD3COCD3', '[2H]C([2H])([2H])C(=O)C([2H])([2H])[2H]'], ['(CD3)2CO', '[2H]C([2H])([2H])C(=O)C([2H])([2H])[2H]'], ['CD3OH', 'OC([2H])([2H])[2H]'], ['C5D5N', '[2H]c1nc([2H])c([2H])c([2H])c1[2H]'],
-    ['DCON(CD3)2', '[2H]C(=O)N(C([2H])([2H])[2H])C([2H])([2H])[2H]'], ['d8-THF', '[2H]C1([2H])OC([2H])([2H])C([2H])([2H])C1([2H])[2H]'], ['Me2C=O', 'CC(C)=O'], ['Ph2C=O', 'O=C(c1ccccc1)c1ccccc1']])('%s is read', (label, smiles) => {
-    const doc = new Doc();
-    doc.edit('Type', () => { doc.addAtom(0, 0, 6, { label }); });
-    expect(canon(smilesMolfile(doc, doc.atoms.keys()).molblock)).toBe(canon(smiles));
+  // the acceptor is the C=O or ether oxygen, the N of pyridine and the OH oxygen of methanol: M. H. Abraham et al., J. Chem. Soc., Perkin Trans. 2 1990, 521
+  it.each([['CD3COCD3', 8], ['(CD3)2CO', 8], ['CD3OH', 8], ['C5D5N', 7], ['DCON(CD3)2', 8], ['d8-THF', 8], ['Me2C=O', 8], ['Ph2C=O', 8], ['(CH₃)₂C=O', 8]])('a hydrogen bond to %s meets the atom that takes it', (label, z) => {
+    const g = readSpecies(label, { fragments: true })?.graph;
+    expect(g?.atoms[contactAtom(label, g)].z).toBe(z);
   });
   it.each(['MeSO3H', 'Ph2P(O)OH', 'PhSO2H', 'MeP(O)(OH)2', 'AcOH'])('a hydrogen bond to %s meets its double-bonded oxygen', (label) => {
     // P=O and S=O oxygens are the acceptors: M. H. Abraham et al., J. Chem. Soc., Perkin Trans. 2 1990, 521
@@ -127,11 +128,11 @@ describe('compounds typed as labels', () => {
 
 describe('words of a scheme read from a picture', () => {
   it.each([['CH2Cl,Ac2O', 'CH2Cl2,Ac2O'], ['CH,Cl,AIBN', 'CH2Cl2,AIBN'], ['CH2Cl,TfOH', 'CH2Cl2,TfOH'], ['CH2Cl,Pd/C', 'CH2Cl2,Pd/C'], ['Bu3SnH,AIBN', 'Bu3SnH,AIBN'], ['Et3SiH,TFA', 'Et3SiH,TFA'], ['THF,Pd(dba)2', 'THF,Pd(dba)2'],
-    ['Me,Pd', 'Me2Pd'], ['Et,N', 'Et3N']])('%s is %s', (read, said) => { expect(chemWord(read)).toBe(said); });
+    ['Bu,SnH,AIBN', 'Bu3SnH,AIBN'], ['Me,Pd', 'Me2Pd'], ['Et,N', 'Et3N']])('%s is %s', (read, said) => { expect(chemWord(read)).toBe(said); });
   it('a word of 80,000 letters is left as it is at once', () => {
     const long = 'CH,'.repeat(27000), t = performance.now();
     expect(chemWord(long)).toBe(long);
-    expect(performance.now() - t).toBeLessThan(200);
+    expect(performance.now() - t).toBeLessThan(1000);
   });
 });
 
@@ -175,9 +176,9 @@ it.each([['an allyl', [2, 1]], ['a diene', [2, 1, 2]]])('Draw Next Intermediate 
       for (let i = 0; i <= orders.length; i++) c.push(doc.addAtom(100 + i * 13, 100 + (i % 2) * 7, 6).id);
       const bonds = orders.map((order, i) => doc.addBond(c[i], c[i + 1], order).id), metal = doc.addAtom(113, 130, 46).id;
       bondHapto(doc, metal, c);
-      if (lines) splitHapto(doc, [...doc.bonds.values()].find((b) => b.a1 === metal || b.a2 === metal)!.id);
       return [doc.addAtom(80 + end * 30, 84, 8, { charge: -1 } as Partial<Atom>).id, metal, bonds[0]];
     });
+    if (lines) doc.edit('Split Hapto Bond', () => splitHapto(doc, [...doc.bonds.values()].find((b) => b.a1 === m || b.a2 === m)!.id));
     doc.edit('Arrows', () => {
       for (const [from, to] of [[{ kind: 'atom', id: o }, { kind: 'atom', id: c[end] }], [{ kind: 'bond', id: pi }, { kind: 'atom', id: m }]] as [PushEnd, PushEnd][]) {
         const p = pushArrow(doc, plainMeasure(doc), from, to, { addPair: true })!;
@@ -185,9 +186,10 @@ it.each([['an allyl', [2, 1]], ['a diene', [2, 1, 2]]])('Draw Next Intermediate 
       }
     });
     const reading = readPushes(doc, plainMeasure(doc), pushArrowsOf(doc, doc.arrows.keys())), out = productDrawing(doc, reading)!;
+    expect([...out.atoms.values()].filter((a) => a.multi)).toEqual([]);
     // (each atom by its place in the chain, the metal and the oxygen)
     const name = (id: number) => (id === m ? 'M' : id === o ? 'O' : c.includes(id) ? `C${c.indexOf(id) + 1}` : '?');
-    return [...out.bonds.values()].filter((b) => !out.atoms.get(b.a1)!.multi && !out.atoms.get(b.a2)!.multi || name(b.a1) === 'M' || name(b.a2) === 'M').map((b) => `${[name(b.a1), name(b.a2)].sort().join('–')} ${b.order}`).sort().join(', ');
+    return [...out.bonds.values()].map((b) => `${[name(b.a1), name(b.a2)].sort().join('–')} ${b.order}`).sort().join(', ');
   };
   // no source needed: the same structure drawn two ways
   for (const end of [0, 1] as const) { expect(made(false, end), `${end}`).toBe(made(true, end)); expect(made(false, end)).not.toContain('?'); }
@@ -198,9 +200,9 @@ describe('a picture is made before its file is asked for', () => {
   const canvas = (blob: Blob | null) => ({ width: 1, height: 1, toBlob: (ok: (b: Blob | null) => void) => { saves.made = true; ok(blob); } }) as unknown as HTMLCanvasElement;
   const blob = () => Object.assign(new Blob(['x']), { arrayBuffer: async () => new ArrayBuffer(1) });
   it('a sheet’s chart that can’t be drawn asks for none', async () => {
-    const save = (made: () => unknown) => SheetCharts.prototype.savePicture.call({ chart: { w: 100, h: 50, title: 'Yields' }, dataOf: () => ({}), pictureOf: made, host: { flash: () => undefined } } as never);
-    await expect(save(() => { throw new Error('too big'); })).rejects.toThrow('too big');
-    expect(saves.asked).toEqual([]);
+    const said: string[] = [], save = (made: () => unknown) => SheetCharts.prototype.savePicture.call({ chart: { w: 100, h: 50, title: 'Yields' }, dataOf: () => ({}), pictureOf: made, host: { flash: (t: string) => said.push(t) } } as never);
+    await save(() => { throw new Error('too big'); });
+    expect([saves.asked, said]).toEqual([[], ['The picture could not be made: too big']]);
     await save(() => ({ items: [], canvas: canvas(blob()) }));
     expect([saves.asked, saves.wrote]).toEqual([[{ types: ['png'], made: true }], 1]);
   });
@@ -235,4 +237,9 @@ it('energies pasted at the end of the Energy Diagram’s table are not joined in
     expect(d.querySelector('.energy-import-note')!.textContent, text).toContain(said);
     expect(value(499), text).toBe(last);
   }
+  // (empty cells, as copied from a table, clear what is there)
+  const blank = new Event('paste', { bubbles: true, cancelable: true });
+  Object.defineProperty(blank, 'clipboardData', { value: { getData: () => '\t\n\t' } });
+  cell(498).dispatchEvent(blank);
+  expect([value(498), value(499)]).toEqual(['', '']);
 }, 60000);

@@ -599,7 +599,7 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       if (copy.hybrid) { delete copy.hybrid; copy.dpos = 'auto'; }
       out.addBond(b.a1, b.a2, b.order, b.display, copy);
     }
-    for (const [kk, n] of reading.slipped) { const b = n === SPLIT ? out.bondBetween(...unkey(kk)) : undefined; if (b) splitHapto(out, b.id); }
+    for (const [kk, n] of reading.slipped) { const b = n === SPLIT ? out.bondBetween(...unkey(kk)) : undefined; if (!b) continue; splitHapto(out, b.id); for (const id of [b.a1, b.a2]) if (out.atoms.get(id)?.multi && !out.degree(id)) out.removeAtom(id); }
     const rebonded = new Set([...reading.de].flatMap(([kk, d]) => (d ? unkey(kk) : [])));
     for (const [id, x] of reading.after) {
       const a = out.atoms.get(id)!;

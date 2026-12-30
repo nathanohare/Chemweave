@@ -2265,7 +2265,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       // one value with stray line breaks around it (copied from a document) is a plain paste
       if (!norm.includes('\t') && all.filter((l) => l.trim()).length <= 1) return false;
       // (near the table's last row only the empty lines before the values can fit: nothing is put in, and what is there stays)
-      if (lines.every((l) => !l.trim())) {
+      if (all.length > lines.length && lines.every((l) => !l.trim() && !l.includes('\t'))) {
         const said = $<HTMLParagraphElement>('.energy-import-note');
         said.hidden = false;
         said.textContent = `Nothing was put in: the lines you pasted start with empty ones, and the table has up to ${MOST_ROWS} species.`;
