@@ -17,6 +17,9 @@ const KEEP = 400;
  * every time); past MAX_PIXELS the oldest go whatever their use, so the memory held stays bounded.
  */
 const RECENT = 400;
+/** The most pictures that may all be in use at once, small as they are in a sheet zoomed far out: past it, or past MAX_PIXELS of drawn
+ *  pixels, the oldest go. Fewer than are on screen would have the grid make them over and over. */
+const MOST_IN_USE = 12_000;
 /**
  * The most the bitmaps hold together, in pixels (4 bytes each), a small one counted as SMALLEST. It is
  * more than twice a 4K screen (3840 × 2160) covered with pictures, so what is on screen always fits: when it
@@ -34,6 +37,8 @@ export class StructurePictures {
   private recorded = new Map<number, { doc: Doc; pic: Picture | null; labels: number; used: number }>();
   private bitmaps = new Map<string, { canvas: HTMLCanvasElement; used: number }>();
   private pixels = 0;
+  /** The pixels drawn, a small bitmap counted as it is. */
+  private drawn = 0;
 
   private style: () => DocStyle;
 
@@ -68,7 +73,7 @@ export class StructurePictures {
     this.recorded.set(s.id, r);
     while (this.recorded.size > KEEP_RECORDED) {
       const [oldest, v] = this.recorded.entries().next().value as [number, { used: number }];
-      if (now - v.used < RECENT_RECORDED && this.recorded.size <= KEEP_RECORDED * 5) break;
+      if (now - v.used < RECENT_RECORDED && this.recorded.size <= MOST_IN_USE) break;
       this.recorded.delete(oldest);
     }
     return r;
@@ -113,12 +118,14 @@ export class StructurePictures {
     const now = Date.now();
     this.bitmaps.set(key, { canvas, used: now });
     this.pixels += weight(canvas);
+    this.drawn += canvas.width * canvas.height;
     // (one still in use goes only past both limits, so a very large screen of pictures isn't made over and over)
     while (this.bitmaps.size > KEEP || (this.pixels > MAX_PIXELS && this.bitmaps.size > 1)) {
       const [oldest, v] = this.bitmaps.entries().next().value as [string, { canvas: HTMLCanvasElement; used: number }];
-      if (now - v.used < RECENT && !(this.bitmaps.size > KEEP && this.pixels > MAX_PIXELS)) break;
+      if (now - v.used < RECENT && !(this.bitmaps.size > KEEP && (this.drawn > MAX_PIXELS || this.bitmaps.size > MOST_IN_USE))) break;
       this.bitmaps.delete(oldest);
       this.pixels -= weight(v.canvas);
+      this.drawn -= v.canvas.width * v.canvas.height;
     }
     return canvas;
   }
@@ -141,6 +148,7 @@ export class StructurePictures {
     this.recorded.clear();
     this.bitmaps.clear();
     this.pixels = 0;
+    this.drawn = 0;
   }
 }
 
