@@ -113,6 +113,14 @@ describe('a value equal to the calculated one is filled in only where the report
     for (const t of [`Exp. m/z: ${c}\nm/z: ${f}\n`, `Exp. mass ${c}\nAccurate mass ${f}\n`, `Non-measured mass,Mass\n${c},${f}\n`]) expect(await filled(t), t).not.toBe(c);
     await each(c, [`Found ${c}\n`, `HRMS (ESI) m/z: [M+H]+ calcd for C9H12NO2 ${c}, found ${c}.\n`, `HRMS (ESI) m/z: [M+H]+ Calcd for C9H12NO2+ ${c}; Found: ${c}\n`, `Calcd. ${c}\nFound m/z ${c}\n`, `Calcd ${c}, exp. ${c}\n`, `Observed mass [M+H]+: ${c}\n`, `${c} (calculated), ${c} (found)\n`]);
   });
+  it('a calculated value with "found" or "observed" after it, and sentences that say no or name another ion', async () => {
+    for (const t of [`HRMS (ESI) calcd for C9H12NO2 [M+H]+ ${c} found\n${f}.`, `Calculated mass ${c} observed mass ${f}`, `C9H12NO2 requires ${c} found [M+H]+: ${f}`, `calcd ${c} found value ${f}`, `calcd ${c} found (ESI) ${f}`, `calcd ${c} measured accurate mass ${f}`, `calc. for C9H12NO2 [M+H]+ ${c} (found: [M+H]+ ${f})`, `Calculated: ${c} Found (ESI+): ${f}`, `Exact mass ${c} Found mass ${f}`]) expect(await filled(`${t}\n`), t).toBe(f);
+    for (const t of [`requires ${c} (found in ref. 3)`, `${c} found in database`, `calcd ${c} found [M+H]+`, `No peak found at ${c}`, `No ion observed at m/z ${c}`, `Calculated m/z of observed ion: ${c}`, `Theoretical mass of detected ion ${c}`, `Calcd for observed [M+H]+: ${c}`, `Detected ion: [M+H]+, exact mass ${c}`, `Formula: found C9H12NO2, exact mass ${c}`]) expect(await filled(`${t}\n`), t).toBe('');
+    for (const x of ['Calculated spectrum', 'Calculated spectrum (C9H12NO2)', 'Calculated spectrum of compound 3', 'Expected peaks for C9H12NO2', 'Predicted peaks', 'Spectrum 2: calculated', 'Simulated spectrum']) for (const [sep, name] of [[',', 'a.csv'], ['\t', 'a.txt'], ['    ', 'a.txt']]) {
+      expect(await filled(`${x}\nm/z${sep}Intensity\n${c}${sep}100\n167.0896${sep}10.2\n`, name), x).toBe('');
+      expect(await filled(`Found m/z${sep}Intensity\n300.1239${sep}900\n\n${x}\n${c}${sep}100\n`, name), `${x} after ${JSON.stringify(sep)}`).toBe('');
+    }
+  });
   it('a second table with names of its own, and a title that says it is calculated', async () => {
     const texts: string[] = [];
     for (const sep of [',', '\t', '    ']) for (const [x, y] of [['Model', 'Sample'], ['Berechnet', 'Gefunden'], ['\u7406\u8bba\u503c', '\u5b9e\u6d4b\u503c'], ['Lit.', 'This work']]) for (const between of ['', 'Compound 2\n']) texts.push(`Found m/z${sep}Calc. m/z\n300.1239${sep}300.1234\n\n${between}${x}${sep}${y}\n${c}${sep}${f}\n`);
@@ -130,6 +138,22 @@ describe('a value equal to the calculated one is filled in only where the report
 });
 
 describe('ordinary reports still give a measured value', () => {
+  it('under names with no m/z in them, beside other columns, and in a header of single spaces', async () => {
+    const texts: [string, string[]][] = [
+      ['Compound|Calcd|Found', ['3a', c, c]], ['Calculated|Found', [c, c]], ['Calc.|Obs.', [c, c]], ['Theoretical|Experimental', [c, c]], ['Expected|Observed', [c, c]], ['HRMS calcd|HRMS found', [c, c]],
+      ['Calcd [M+H]+|Found [M+H]+', [c, c]], ['Exact mass|Found|ppm', [c, c, '0.0']], ['Calc. m/z|Found', [c, c]], ['Formula|Calcd|Found|Error (ppm)', ['C9H12NO2', c, c, '0.0']],
+      ['Formula|Score|Mass|Calc Mass|m/z|Calc m/z|Diff (ppm)', ['C9H11NO2', '99.1', '165.0790', '165.0790', c, c, '0.1']], ['Calc. m/z|Observed m/z (average)', [c, c]], ['Calc. m/z|Lock-corrected measured m/z', [c, c]],
+    ];
+    const bad: string[] = [];
+    for (const [h, row] of texts) for (const [text, name] of layouts(h.split('|'), row)) { const got = await filled(text, name); if (got !== c) bad.push(`${JSON.stringify(text)}: ${got}`); }
+    for (const [h, row] of [['Meas. m/z # Ion Formula m/z err [ppm] mSigma # mSigma Score rdb Conf N-Rule', `${c} 1 C9H12NO2 ${c} 0.1 1.2 1 100.00 4.5 even ok`], ['m/z Theo. Mass Delta (ppm) RDB equiv. Composition', `${c} ${c} 0.10 4.5 C9 H12 O2 N`], ['Mass Calc. Mass mDa PPM DBE i-FIT Formula', `${c} ${c} 0.0 0.0 4.5 50.1 C9 H12 N O2`],
+      ['Meas. m/z Pred. m/z Df (mDa) Df (ppm) Iso DBE Formula Score', `${c} ${c} 0.0 0.0 98 4.5 C9H11NO2 99.1`]]) { const got = await filled(`${h}\n${row}\n`); if (got !== c) bad.push(`${h}: ${got}`); }
+    none(bad);
+  });
+  it('in a sentence with the calculated one after it, and under a title that says measured', async () => {
+    for (const t of [`found ${c} (calcd ${c})`, `found ${c}, calcd ${c}`, `Found: ${c} (calculated for C9H12NO2: ${c})`, `Found: ${c}, Calculated: ${c}, Difference: 0.1 ppm`, `Measured m/z: ${c} (theoretical: ${c}, 0.1 ppm)`, `Observed ${c} (expected ${c})`, `LRMS n/a. HRMS found ${c}; C9H12NO2 requires ${c}`]) expect(await filled(`${t}\n`), t).toBe(c);
+    for (const x of ['Measured spectrum', 'Observed spectrum', 'Experimental data', 'Measured', 'Found', 'Observed peaks', 'Spectrum']) for (const [sep, name] of [[',', 'a.csv'], ['\t', 'a.txt'], ['    ', 'a.txt']]) { const t = `${x}\nm/z${sep}Intensity\n${c}${sep}900\n167.0896${sep}90\n168.0921${sep}9\n`; expect(await filled(t, name), JSON.stringify(t)).toBe(c); }
+  });
   it('that is not the calculated one', async () => {
     for (const [text, name] of [[`m/z,Accurate mass,Abund\n${c},${f},900\n`, 'a.csv'], [`m/z (th.),m/z (exp.)\n${c},${f}\n`, 'a.csv'], [`Exp. m/z\n${f}\n`, 'a.txt']]) expect(await filled(text, name), text).toBe(f);
   });

@@ -34,7 +34,7 @@ import { guarded } from '../regex-behind';
 import { withoutBom } from '../text/bom';
 import { pushAll } from '../io/min-max';
 import { decodeUnmarked } from '../text/code-page';
-import { allKnown, headingKind, headingWords, provenColumns, provenLabel, titleKind } from './ms-headings';
+import { allKnown, columnKind, headingKind, headingWords, provenColumns, provenLabel, titleKind } from './ms-headings';
 
 export const HRMS_DIR = 'hrms';
 export const REPORTS_KEY = 'reports';
@@ -1295,7 +1295,7 @@ export function parseReportText(text: string, kind = 'text report'): ReportData 
   /** The line of names over the numbers, not read as a header (headedOther). */
   let above = '';
   /** Whether a title says the lists under it are calculated ("Calculated spectrum"). */
-  let calcTitle = false;
+  let calcTitle = false, listed = false;
   /** Keep note of a line's values: `told`, those that a word calls calculated or measured; `proven`, those surely measured (ms-headings.ts), all others being in doubt where equal to the calculated m/z. Peaks with intensities (`heading`: their header names them) are measured too. */
   const heed = (line: string, numbers: [number, number][], told: (k: number) => string, proven: (k: number) => boolean, heading = ''): void => {
     const other = lost || heading.split(/\t|\s{2,}/).some(isOther);
@@ -1316,7 +1316,7 @@ export function parseReportText(text: string, kind = 'text report'): ReportData 
     const head = headerColumns(names);
     if (!head) return null;
     const cells = wideCells(names);
-    return { line, columns: head, kinds: headerKinds(names, head), told: head.length > 1 || massNames(names).some(([, , k]) => k === 'soft'), cells: cells.length > 1 ? provenColumns(cells.map(headingKind)) : [], order: allKnown(names) ? provenColumns(massNames(names).map(([, , k]) => k)) : [] };
+    return { line, columns: head, kinds: headerKinds(names, head), told: head.length > 1 || massNames(names).some(([, , k]) => k === 'soft'), cells: cells.length > 1 ? provenColumns(cells.map(columnKind), cells) : [], order: allKnown(names) ? provenColumns(massNames(names).map(([, , k]) => k), massNames(names).map(([a, b]) => names.slice(a, b))) : [] };
   };
   for (let n = 0; n < lines.length; n++) {
     const line = lines[n];
@@ -1326,8 +1326,10 @@ export function parseReportText(text: string, kind = 'text report'): ReportData 
       if (head) header = head;
       else if (/[a-z]/i.test(line) && line.length < 300 && !mzIn(line).length) {
         const title = titleKind(line);
-        if (title) calcTitle = title === 'calc';
-        if (namesOtherMass(wideCells(line))) { columns = null; kinds = null; lost = true; }
+        // (another title after the numbers under it ends it)
+        if (title || (listed && line.trim())) calcTitle = title === 'calc';
+        listed = false;
+        if ((title === 'calc' && columns) || namesOtherMass(wideCells(line))) { columns = null; kinds = null; lost = true; }
       }
     }
     if (line === header?.line) { ({ columns, kinds } = header); idle = 0; under = null; lost = false; above = ''; continue; }
@@ -1354,6 +1356,7 @@ export function parseReportText(text: string, kind = 'text report'): ReportData 
     }
     if (!numbers.length) { if (line.trim()) above = line; if (line.trim() && ++idle > 3) { columns = null; kinds = null; } continue; }
     idle = 0;
+    listed = true;
     if (above) {
       const row = numberCells(line), names = numberCells(above), spaced = above.trim().split(/\s+/), first = row.findIndex((cell) => mzOfCell(cell) !== undefined);
       // (names of a second table that were not read: what is under them is not of the first one's columns)
@@ -1391,11 +1394,12 @@ export function parseReportText(text: string, kind = 'text report'): ReportData 
       continue;
     }
     if (columns && numbers.length === 1 && columns.every((c) => c === 'meas') && !labels[0]) { measured.push(numbers[0][1]); heed(line, numbers, () => (header!.told ? 'meas' : ''), () => header!.order.some(Boolean), header!.line); continue; }
-    const says = numbers.map(([at], k) => { const last = k ? /^[\d.]+/.exec(line.slice(numbers[k - 1][0]))![0].length + numbers[k - 1][0] : 0, end = at + /^[\d.]*/.exec(line.slice(at, at + 20))![0].length; return line.length < 20_000 ? provenLabel(line.slice(Math.max(last, at - 200), at), line.slice(end, end + 40)) : null; });
+    const ends = numbers.map(([at]) => at + /^[\d.]*/.exec(line.slice(at, at + 20))![0].length);
+    const says = numbers.map(([at], k) => (line.length < 20_000 ? provenLabel(line.slice(Math.max(k ? ends[k - 1] : 0, at - 200), at), line.slice(ends[k], ends[k] + 40)) : null));
     // ("166.0871 (found)")
-    says.forEach((of, k) => { if (of === 'meas') labels[k] = 'found'; });
+    says.forEach((of, k) => { if (of === 'meas' && (labels[k] !== 'calc' || /^\s?\(/.test(line.slice(ends[k], ends[k] + 2)))) labels[k] = 'found'; });
     numbers.forEach(([, v], k) => (labels[k] === 'calc' ? calculated : labels[k] === 'found' ? measured : plain).push(v));
-    heed(line, numbers, (k) => (labels[k] === 'found' ? 'meas' : labels[k]), (k) => says[k] === 'meas' || (says[k] === 'soft' && hasCalc() && !hasFound()));
+    heed(line, numbers, (k) => (labels[k] === 'found' ? 'meas' : labels[k]), (k) => (says[k] === 'meas' && labels[k] === 'found') || (says[k] === 'soft' && hasCalc() && !hasFound()));
   }
   // (one that a word calls measured somewhere is)
   for (const v of named) { unnamed.delete(v); unsure.delete(v); }
@@ -1577,7 +1581,7 @@ const namesOtherMass = (cells: string[]): boolean => cells.filter((cell) => cell
 const headedOther = (heads: string[], width: number, c: number): boolean => {
   const name = heads[c] ?? '';
   // (names in another number of cells: only one that says it is calculated)
-  if (heads.length !== width) return heads.length > 1 && heads.length > width && allKnown(heads.join(' ')) && provenColumns(heads.map((h) => (headingKind(`${h} mass`)))).length > 0 && heads.some((h) => headingKind(`${h} mass`) === 'calc');
+  if (heads.length !== width) return heads.length > 1 && heads.length > width && allKnown(heads.join(' ')) && heads.some((h) => headingKind(`${h} mass`) === 'calc');
   return width > 1 && /[a-z\u00c0-\uffff]/i.test(name) && !['plain', 'meas', 'soft', 'accurate'].includes(headingKind(name) ?? '')
     && !(/[a-z]/i.test(name) && name.toLowerCase().split(/[^a-z]+/).every((w) => !w || PEAK_NAMES.has(w) || /^(?:mz|moverz|peaks|position|pos|centre|center|x|m|z)$/.test(w)));
 };
@@ -1624,7 +1628,7 @@ export function tableValues(rows: string[][], comma = false, kind = 'peak list')
     namedMeasured = new Set(kinds.map((k, c) => (k === 'meas' ? c : -1)).filter((c) => c >= 0));
     massCols = kinds.map((k, c) => [c, k] as [number, string | null]).filter((x): x is [number, string] => !!x[1]).map(([c, k]) => [c, k === 'plain' ? (hasMeas ? 'calc' : 'meas') : k]);
     paired = massCols.some(([, k]) => k === 'calc');
-    proven = provenColumns(row.map((cell) => headingKind(String(cell))));
+    proven = provenColumns(row.map((cell) => columnKind(String(cell))), row);
     lost = false;
     // (one that names intensities before one that may, "%": and a score or an isotope fit is none)
     const column = (is: (cell: string) => boolean): number => row.findIndex((cell, c) => kinds[c] === null && INTENSITY_HEADER.test(String(cell)) && !ERROR_HEADER.test(String(cell)) && !/fit|score|match|purity|confid|prob/i.test(String(cell)) && is(String(cell)));
@@ -1636,7 +1640,8 @@ export function tableValues(rows: string[][], comma = false, kind = 'peak list')
   };
   for (let r = 0; r < Math.min(50, rows.length); r++) {
     const title = rows[r].some((cell) => cellNumber(cell, comma) !== null) ? null : titleKind(rows[r].join(' ').trim());
-    if (readHeader(r)) break;
+    // ("Measured spectrum" over "m/z, Intensity" is a title)
+    if (!(title && rows[r].filter((cell) => cell.trim()).length === 1 && rows[r + 1] && cellKinds(rows[r + 1], comma).some(Boolean)) && readHeader(r)) break;
     if (title) calcTitle = title === 'calc';
   }
   const measured: number[] = [], calculated: number[] = [], plain: number[] = [];
@@ -1660,10 +1665,12 @@ export function tableValues(rows: string[][], comma = false, kind = 'peak list')
       }
       if (!row.some((cell) => cellNumber(cell, comma) !== null)) {
         const names = row.filter((cell) => cell.trim()), title = names.length ? titleKind(names.join(' ')) : null;
-        if (title && names.length === 1) calcTitle = title === 'calc';
+        if (names.length === 1 && (title || r > headerAt + 1)) calcTitle = title === 'calc';
+        if (title === 'calc' && names.length === 1 && r > headerAt + 1) lost = true;
         if (r > headerAt + 1 && (namesOtherMass(row) || (rows[r + 1]?.some((cell) => cellNumber(cell, comma) !== null) && massCols.some(([c]) => headedOther(row, rows[r + 1].length, c))))) lost = true;
       }
       const inten = intenCol !== null && intenCol < row.length ? cellNumber(row[intenCol], comma) : null;
+      const sureOnes = massCols.filter(([m]) => proven[m]).length > 1 ? massCols.flatMap(([m]) => (proven[m] ? [cellNumber(row[m] ?? '', comma) ?? 0] : [])) : [], differ = sureOnes.length > 1 && sureOnes.some((v) => nearlyEqual(v, sureOnes.find((w) => w !== v) ?? v));
       for (const [c, k] of massCols) {
         if (c >= row.length) continue;
         const v = cellNumber(row[c], comma);
@@ -1671,7 +1678,7 @@ export function tableValues(rows: string[][], comma = false, kind = 'peak list')
         if (k === 'calc') calculated.push(v);
         // (a mass listed twice has the larger of its intensities)
         else {
-          const told = !lost && k !== 'doubt' && (paired || namedMeasured.has(c)), sure = told && proven[c] && !massCols.some(([m]) => { const w = m !== c && proven[m] ? cellNumber(row[m] ?? '', comma) : null; return w !== null && nearlyEqual(v, w); });
+          const told = !lost && k !== 'doubt' && (paired || namedMeasured.has(c)), sure = told && proven[c] && !differ;
           if (sure) named.add(r6(v));
           else {
             // (a "m/z" beside a column with more to its name, "Calibrated m/z" or "Centroid", is the one meant; and an error in ppm is that of a measured one)
