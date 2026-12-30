@@ -6151,6 +6151,8 @@ function chemistryInSelection(): { atoms: number[]; species: PlacedSpecies[] } {
   const chosen = selectedSpecies();
   const lone = chosen.length ? null : loneAtomStructure();
   const picked = pickedWithFrames().atoms, any = picked.size > 0 || chosen.length > 0 || !!lone;
+  // (a frame picked whose structures are all hidden holds none to write: not the rest of the drawing)
+  if (!any && withFrameMembers(doc, editor.sel).atoms.size) return { atoms: [], species: [] };
   // (with nothing picked, every structure but a hidden figure's, which isn't drawn: drawnAtomIds)
   const atoms = [...(lone ?? (any ? picked : drawnAtomIds(doc)))];
   // (nothing picked, Export Molfile: the whole drawing's rule, drawingSpecies: an ion grouped with a
@@ -6398,8 +6400,10 @@ async function expandLabel(full = false): Promise<void> {
   if (here.left()) return;
   let list = editor.expandableLabels();
   let made: number[] = [];
-  if (!list.length && selectedSpecies().length) {
-    made = await expandText(selectedSpecies(), full);
+  // (the text boxes picked themselves, not every one in a picked frame)
+  const texts = selectedSpecies().filter((c) => editor.sel.captions.has(c.id));
+  if (!list.length && texts.length) {
+    made = await expandText(texts, full);
     if (!full || !made.length) return;
     editor.selectThese({ atoms: new Set(made), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
     list = editor.expandableLabels();
@@ -22025,7 +22029,8 @@ async function setChiralFlag(): Promise<void> {
  */
 function toggleStereoLabels(): void {
   const s = editor.sel, picked = s.atoms.size || s.bonds.size;
-  if (!picked && editor.structuresLocked) { flash(LOCKED_WHY, 6000); return; }
+  // (those drawn since Lock Structures was turned on stay free)
+  if (!picked && editor.structuresLocked && !editor.shownAtoms().length) { flash(LOCKED_WHY, 6000); return; }
   // (with nothing selected, the structures that are shown and not locked: not a hidden ChemDraw object's, nor a hidden or locked figure's)
   const roots = picked ? [...s.atoms, ...[...s.bonds].map((id) => doc.bonds.get(id)?.a1 ?? -1)] : editor.shownAtoms();
   const atoms = new Set<number>();
@@ -22849,7 +22854,7 @@ function drawingMenu(): MenuItem[] {
     })(), null] : []),
     ...(selectedOrbitals().length ? [{ cmd: 'edit-orbital' }, null] : []),
     ...(editor.selectedDiagram() !== null ? [{ cmd: 'edit-diagram' }, { cmd: 'diagram-to-shapes' }, null] : []),
-    ...(s.captions.size ? [readAsMenu(), ...(texts && !atoms ? [{ cmd: 'expand-label', label: 'Expand Label' }, { cmd: 'expand-label-full', label: 'Expand Label Fully' }] : [])] : []),
+    ...(s.captions.size ? [readAsMenu(), ...(!atoms && selectedSpecies().some((c) => s.captions.has(c.id)) ? [{ cmd: 'expand-label', label: 'Expand Label' }, { cmd: 'expand-label-full', label: 'Expand Label Fully' }] : [])] : []),
     ...(s.captions.size ? [{ cmd: 'raise-charge-digits' }, { cmd: 'link-text' }] : []),
     ...([...s.captions].some((id) => doc.captions.get(id)?.runs.some((r) => r.link))
       ? [{ cmd: 'open-link', label: 'Open Link' }, { cmd: 'insert-link', label: 'Edit Link…' }, { cmd: 'remove-link', label: 'Remove Link' }]
