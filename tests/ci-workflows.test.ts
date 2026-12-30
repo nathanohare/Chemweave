@@ -693,11 +693,11 @@ describe('draft pull requests', () => {
     // every file the check opens files with: a read…, …To… or checked… function it imports
     const readers = [...readFileSync('tests/growth-files.ts', 'utf8').matchAll(/^import (?!type)\{([^}]*)\} from '\.\.\/(src\/[^']+)'/gm)].filter((m) => /\b(read[A-Z]|checked[A-Z]|\w+To[A-Z])/.test(m[1])).map((m) => `${m[2]}.ts`);
     expect(readers.length).toBeGreaterThan(11);
-    for (const f of [...readers, 'src/io/zip-read.ts', 'package.json', 'vite.config.ts', 'tests/growth-samples.ts', 'package-lock.json', '.github/workflows/ci.yml']) expect(growthRuns('staging', ['docs/a.md', f]), f).toBe(true);
+    for (const f of [...readers, 'src/io/zip-read.ts', 'src/si/ms-parse.ts', 'src/si/cdxml-brackets.ts', 'src/sheet/workbook.ts', 'src/sheet/sheet-objects.ts', 'src/document/math.ts', 'src/render/emf-read.ts', 'src/render/wmf-read.ts', 'src/chem/molfile.ts', 'tests/setup/timed-sequencer.ts', 'package.json', 'vite.config.ts', 'tests/growth-samples.ts', 'package-lock.json', '.github/workflows/ci.yml']) expect(growthRuns('staging', ['docs/a.md', f]), f).toBe(true);
     for (const f of ['src/ui/ribbon.ts', 'src/text/layout.ts', 'src/app.css', 'tests/a.test.ts', 'docs/developers.md']) expect(growthRuns('staging', [f]), f).toBe(false);
     for (const f of ['src/ui/ribbon.ts', 'tests/a.test.ts']) expect(growthRuns('main', [f]), f).toBe(true);
     // each of its files is in that job and in no part of the others; the file that tries the check itself stays with them
-    expect(text('ci.yml')).toContain("npx vitest run --exclude 'tests/growth-*.test.ts' --shard=");
+    expect(text('ci.yml')).toContain("npx vitest run --exclude 'tests/growth-*' --shard=");
     expect(text('ci.yml')).toContain('npx vitest run tests/growth- --shard=');
   });
 
