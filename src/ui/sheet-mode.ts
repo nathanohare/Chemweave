@@ -3526,6 +3526,8 @@ export class SheetMode {
       if (split) { this.host.flash(`The cut cells would cover part of the data table in ${rangeName(split)}, and part of a data table can’t be changed. Paste them somewhere else.`, 6000); return null; }
       const input = cut && cut.sheet.dataTableInputLeft(cut.range, s);
       if (input) { this.host.flash(`The cut data table tries its values in ${rangeName(input)}, which is not among the cells cut. Cut that cell too, or paste on the same sheet.`, 7000); return null; }
+      const hidden = cut && cut.sheet.dataTableInputUnder(cut.range, s, top - cut.range.r1, left - cut.range.c1);
+      if (hidden) { this.host.flash(`The cut data table tries its values in ${rangeName(hidden)}, which it would cover there. Paste it somewhere else.`, 6000); return null; }
       // copied cells that would run off the sheet aren't pasted at all either (as in Excel), rather than only the part that fits
       if (target.r2 >= MAX_ROWS || target.c2 >= MAX_COLS) {
         this.host.flash('The copied cells don\'t fit there: they would run past the edge of the sheet. Select a cell further up or to the left.', 6000);
@@ -4241,10 +4243,13 @@ export class SheetMode {
     parts.push(fmtRow, para(describeFormat(st?.numFmt), 'muted small'));
     // (Tab from the Format box puts the format in and goes to the next control: that one keeps the focus)
     const controls = () => [...p.querySelectorAll<HTMLElement>('button, input, select, textarea, [tabindex]')];
-    const at = shown === String(k) ? controls().indexOf(document.activeElement as HTMLElement) : -1;
+    // (found again by what it is, as answers that come in put more buttons above it)
+    const same = (x: HTMLElement) => `${x.tagName} ${x.className} ${x.textContent} ${x.title}`;
+    const old = shown === String(k) ? controls() : [], at = old.indexOf(document.activeElement as HTMLElement);
+    const kind = at >= 0 ? same(old[at]) : '', nth = at >= 0 ? old.slice(0, at).filter((x) => same(x) === kind).length : 0;
     p.dataset.cell = String(k);
     p.replaceChildren(...parts);
-    if (at >= 0) controls()[at]?.focus({ preventScroll: true });
+    if (at >= 0) (controls().filter((x) => same(x) === kind)[nth] ?? controls()[at])?.focus({ preventScroll: true });
   }
 
   /** A structure's properties, each with a button to add it as a column. */

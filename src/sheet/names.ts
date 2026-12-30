@@ -65,6 +65,21 @@ export function resolveName(list: readonly DefinedName[], name: string, home: Sh
   return (home && findName(list, name, home)) || findName(list, name, undefined);
 }
 
+/** resolveName over one list of names, for many formulas: the names are put in order once. */
+export function nameFinder(list: readonly DefinedName[]): (name: string, home: Sheet | undefined) => DefinedName | undefined {
+  const at = new Map<Sheet | undefined, Map<string, DefinedName>>();
+  for (const n of list) {
+    let own = at.get(n.sheet);
+    if (!own) at.set(n.sheet, (own = new Map()));
+    const low = n.name.toLowerCase();
+    if (!own.has(low)) own.set(low, n);
+  }
+  return (name, home) => {
+    const low = name.toLowerCase();
+    return (home && at.get(home)?.get(low)) || at.get(undefined)?.get(low);
+  };
+}
+
 /** The cells a name stands for, when it is just a block of cells (=Sheet1!$C$2:$C$40); null otherwise. */
 export function nameTarget(formula: string): { sheet: string | null; range: Range } | null {
   // the sheet and its ! are one optional unit, so AB5 is read as column AB, not as sheet A with B5
@@ -107,6 +122,24 @@ export function renameInFormula(formula: string, from: string, to: string, calls
     return t.t === 'ref' ? untokenize([t]) : t.s;
   });
   return changed ? (formula.startsWith('=') ? '=' : '') + out.join('') : formula;
+}
+
+/** Is a name a LAMBDA, called as a function: one written in it, or that of another name it stands for (=Moles)? */
+export function namesLambda(list: readonly DefinedName[], n: DefinedName): boolean {
+  let on = n;
+  for (const seen = new Set<DefinedName>(); !seen.has(on);) { // bounded: each name once
+    seen.add(on);
+    let toks: Token[];
+    try { toks = tokenize(on.formula.replace(/^=/, '')); } catch { return false; }
+    if (toks[0]?.t === 'fn') return /^LAMBDA$/i.test(toks[0].v);
+    if (toks.length !== 1 || toks[0].t !== 'name') return false;
+    const { sheet, name } = nameParts(toks[0].v);
+    const home = sheet === undefined ? on.sheet : list.find((x) => x.sheet?.name.toLowerCase() === sheet.toLowerCase())?.sheet;
+    const next = resolveName(list, name, home);
+    if (!next) return false;
+    on = next;
+  }
+  return false;
 }
 
 /** A formula with this sheet written before the names that need it (`needs`), but for LET's and LAMBDA's own and those with a sheet already: Loc as Data!Loc. */

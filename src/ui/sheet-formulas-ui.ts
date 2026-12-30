@@ -16,7 +16,7 @@ import { Range, sameRange, rangeName, keyOf } from '../sheet/refs';
 import { CATEGORIES, type Category, type FnHelp, functionHelp, searchFunctions, syntaxOf } from '../sheet/fn-help';
 import { nameFormulaAt } from '../sheet/formula';
 import {
-  type DefinedName, nameProblem, findName, resolveName, isBuiltInName, isRelativeName, nameBlock, refersTo, renameInFormula, nameFromLabel,
+  type DefinedName, nameProblem, findName, resolveName, isBuiltInName, isRelativeName, nameBlock, namesLambda, refersTo, renameInFormula, nameFromLabel,
 } from '../sheet/names';
 
 export interface FormulasUiHost {
@@ -453,7 +453,7 @@ export class SheetFormulas {
       // spelling are two names, and a formula follows the one it resolves to
       for (const { from, to, was } of renames) {
         // (which name a sheet's formulas mean, found once for the sheet)
-        const means = new Map<string, boolean>(), calls = /^=?\s*LAMBDA\s*\(/i.test(was.formula);
+        const means = new Map<string, boolean>(), calls = namesLambda(before, was);
         wb.rewriteAllFormulas((f, home) => {
           let mine = means.get(home);
           if (mine === undefined) means.set(home, (mine = resolveName(before, from, wb.sheetNamed(home)) === was));

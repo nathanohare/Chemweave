@@ -338,8 +338,9 @@ export function readFileFormula(text: string): string {
   const { masked, unmask } = maskParts(text);
   let f = masked.replace(/_xlfn\.|_xlws\.|_xlpm\./g, '');
   // (what the brackets hold, then whether it is a cell, so no character is tried in two places)
-  f = f.replace(/\bANCHORARRAY\(([^()]*)\)/gi, (all, inside: string) => (/^(?:\u0001\d+\u0002!?|[\p{L}\p{M}\p{Nd}_.]+!)?\$?[A-Za-z]{1,3}\$?\d+$/u.test(inside.trim()) ? `${inside.trim()}#` : all));
+  // (a sheet's own LAMBDA of that spelling, Data!ANCHORARRAY(A1), is not Excel's function, nor is Data!SINGLE(A1))
+  f = f.replace(notAfter(/ANCHORARRAY\(([^()]*)\)/gi, /[\p{L}\p{M}\p{Nd}_.!]/u), (all, inside: string) => (/^(?:\u0001\d+\u0002!?|[\p{L}\p{M}\p{Nd}_.]+!)?\$?[A-Za-z]{1,3}\$?\d+$/u.test(inside.trim()) ? `${inside.trim()}#` : all));
   // (SINGLE itself, not a name ending in it: A.SINGLE(1) stays)
-  f = f.replace(notAfter(/SINGLE\(/gi, /[\p{L}\p{M}\p{Nd}_.]/u), '@(');
+  f = f.replace(notAfter(/SINGLE\(/gi, /[\p{L}\p{M}\p{Nd}_.!]/u), '@(');
   return '=' + unmask(f);
 }

@@ -818,6 +818,8 @@ export interface ModelSheet {
   fitRows?: [number, number][];
   /** Conditional formatting and tables as this program holds them (Excel's own copy can't say everything). */
   condFormats?: CondFormat[];
+  /** (worked out on opening, never saved) Where each of them goes among the sheet's rules, when damaged ones were taken out. */
+  condFormatsAt?: number[];
   /**
    * The conditional formatting rules (by id) and the data validation rules left out of Excel's copy
    * because their formulas use chemistry, which Excel can't work out (a validation rule would turn
@@ -1221,10 +1223,13 @@ export async function writeXlsx(book: Workbook, deps: XlsxPictures, opts: { macr
   copy.chem = book.chem;
   copy.build(() => {
     copy.sheets.forEach((sh, i) => {
+      const fitted = [...sh.fittedRows];
       for (const [k, c] of [...sh.cells]) {
         const own = c.structure && book.sheets[i].cells.get(k)?.structure;
         if (own) sh.setCell(rowOf(k), colOf(k), { ...c, structure: own });
       }
+      // (setting a cell takes its row's fit off)
+      for (const [r, px] of fitted) sh.setFittedRow(r, px);
     });
     for (const [i, name] of fixes) copy.sheets[i].rename(name);
   });
@@ -3053,15 +3058,16 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
     // sheet and stays with a renamed one: a sheet of another name without it is new, in a file whose program keeps such names; and
     // so is one of the same name, where another sheet still has its hidden name, as Excel's Document Inspector takes all of them out)
     const gridded = new Set(definedNames.filter((d) => d.getAttribute('name') === GRID_NAME && /^\s*\d+\s*$/.test(d.getAttribute('localSheetId') ?? '')).map((d) => Number(d.getAttribute('localSheetId'))));
-    let app: Element | null = null;
+    let app: Element | null = null, appLost = false;
     // (its note is readKeptParts', or is given here for one no relationship names)
-    try { app = pkg.xml('docProps/app.xml')?.documentElement ?? null; } catch (e) { const note = e instanceof PartTooDeep ? DEEP_KEPT : DAMAGED_KEPT; if (!warnings.includes(note)) warnings.push(note); }
+    try { app = pkg.xml('docProps/app.xml')?.documentElement ?? null; } catch (e) { appLost = true; const note = e instanceof PartTooDeep ? DEEP_KEPT : DAMAGED_KEPT; if (!warnings.includes(note)) warnings.push(note); }
     const application = kid(app, 'Application')?.textContent?.trim() ?? '';
     const keepsNames = gridded.size > 0 || /^Microsoft/i.test(application);
     const isNew = (x: ModelSheet, si: number) => (x.name === book.sheets[si].name ? gridded.size > 0 : keepsNames) && !!x.grid && !gridded.has(allSheetEls.indexOf(sheetEls[si]));
     const ids = () => take((si) => { const x = byId.get(Number(sheetEls[si].getAttribute('sheetId') ?? NaN)); return x && !isNew(x, si) ? x : undefined; });
     const names = () => take((si) => { const x = byName.get(book.sheets[si].name); return x && !isNew(x, si) ? x : undefined; });
-    if (/^LibreOffice/i.test(application)) { names(); ids(); } else { ids(); names(); }
+    // (nor is it known which program saved a file whose properties can't be read: a sheet with its own name is the likelier)
+    if (appLost || /^LibreOffice/i.test(application)) { names(); ids(); } else { ids(); names(); }
     if (!byId.size && model.sheets.length === book.sheets.length) take((si) => model.sheets[si]);
   }
   const savedSheetOf = (_el: Element, si: number): ModelSheet | undefined => savedSheets[si];
@@ -3697,7 +3703,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         // the rules left out of Excel's copy for their chemistry, back in their places
         // (one whose ranges no longer read the same is several rules now, the added ones with new ids)
         for (const x of ms.condFormats) seenCondFormatId(x.id);
-        rules = putBack(rules, ms.condFormats.flatMap((x, i) => (cfOut.has(x.id) ? [{ at: i, rules: movedCondFormats(renamedRule(x), s.name, full) }] : [])));
+        rules = putBack(rules, ms.condFormats.flatMap((x, i) => (cfOut.has(x.id) ? [{ at: ms.condFormatsAt?.[i] ?? i, rules: movedCondFormats(renamedRule(x), s.name, full) }] : [])));
         for (const x of rules) seenCondFormatId(x.id);
       }
       if (rules.length) s.setCondFormats(rules);
@@ -4547,8 +4553,14 @@ function soundModel(model: Model): { structures: number; charts: number; dashboa
     queries(ms.filter);
     for (const k of Object.keys(ofSheet) as (keyof ModelSheet)[]) if (ms[k] !== undefined && !ofSheet[k]!(ms[k])) delete ms[k];
     // (a damaged rule is left out alone: the others may be kept nowhere else)
+    delete ms.condFormatsAt;
     if (ms.condFormats) {
-      const sound = ms.condFormats.filter(soundCondFormat);
+      const sound = ms.condFormats.filter(soundCondFormat), out = new Set<unknown>(Array.isArray(ms.cfLeftOut) ? ms.cfLeftOut : []);
+      if (sound.length < ms.condFormats.length) {
+        // (a damaged one that Excel has keeps its place there; one Excel never had takes none)
+        let gone = 0;
+        ms.condFormatsAt = ms.condFormats.flatMap((x, i) => { if (soundCondFormat(x)) return [i - gone]; if (out.has((x as CondFormat | null)?.id)) gone++; return []; });
+      }
       rules += ms.condFormats.length - sound.length;
       ms.condFormats = sound;
     }
@@ -4556,7 +4568,13 @@ function soundModel(model: Model): { structures: number; charts: number; dashboa
       const sound = ms.validationsLeftOut.map(soundValidation), places = ms.validationsLeftOutAt;
       rules += sound.filter((ok) => !ok).length;
       ms.validationsLeftOut = ms.validationsLeftOut.filter((_, i) => sound[i]);
-      if (places) ms.validationsLeftOutAt = places.filter((_, i) => sound[i]);
+      // (Excel never had the damaged ones, so those after them are that much nearer the start)
+      if (places) {
+        const order = places.map((_, i) => i).sort((a, b) => places[a] - places[b]), nearer = new Map<number, number>();
+        let gone = 0;
+        for (const i of order) if (sound[i]) nearer.set(i, places[i] - gone); else gone++;
+        ms.validationsLeftOutAt = places.flatMap((_, i) => (sound[i] ? [nearer.get(i)!] : []));
+      }
     }
     if (ms.dashboard !== undefined && !soundDashboard(ms.dashboard)) { delete ms.dashboard; dashboards++; }
     if (ms.tileCharts !== undefined) ms.tileCharts = Array.isArray(ms.tileCharts) ? ms.tileCharts.filter(soundSheetChart) : [];
