@@ -927,8 +927,11 @@ class DocxWriter {
     const objs = (p: number) => (runsOf[p] ?? []).flatMap((r) => (r.obj !== undefined && t.objects[r.obj] ? [t.objects[r.obj]] : []));
     // (with changes tracked, a line with an embedded part between it and the one before is not joined either: the part ends the paragraph, and its change would be lost)
     const parted = this.parted(runsOf, markRev);
-    this.markRev = this.endRevs(markRev, runsOf, paras, (p) => endsSection.has(p) || objs(p).some((o) => LISTS.has(o.kind) || (o.kind === 'drawing' && runsOf[p].length === 1 && runsOf[p][0].text === OBJECT_CHAR && !!soleTable(o.contents))),
-      (p) => !!paras[p]?.clear || emptyBreak(paras[p] ?? {}, runsOf[p] ?? []) || parted(p));
+    const alone = (p: number): boolean => endsSection.has(p) || objs(p).some((o) => LISTS.has(o.kind) || (o.kind === 'drawing' && runsOf[p].length === 1 && runsOf[p][0].text === OBJECT_CHAR && !!soleTable(o.contents)));
+    const starts = (p: number): boolean => !!paras[p]?.clear || emptyBreak(paras[p] ?? {}, runsOf[p] ?? []) || parted(p);
+    this.markRev = this.endRevs(markRev, runsOf, paras, alone, starts);
+    // (the lines after line breaks go into one Word paragraph: its mark is the one its last line ends with, or, at the end of the text, as its last words are)
+    for (let i = Math.min(markRuns.length, n - 1) - 1; i >= 0; i--) if (joins(paras[i], paras[i + 1]) && !alone(i) && !starts(i + 1)) markRuns[i] = markRuns[i + 1] ?? runsOf[i + 1]?.filter((r) => r.text && r.obj === undefined).pop() ?? markRuns[i];
     for (let p = 0; p < n; p++) {
       const runs = runsOf[p] ?? [];
       const ps = paras[p];
