@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // Lows of NMR lists, physical data, mass spectra, calculation outputs, SI tables and structures in sheets (coordinators #2582, #2583,
-// #2614, #2626, #2674). The lists, masses, energies and coordinates are made up: each test is of how a text is read, not of a compound.
+// #2614, #2626, #2674). The lists, masses, energies, coordinates, temperatures and densities are made up: each test is of how a text is read, not of a compound.
 import { describe, expect, it, vi } from 'vitest';
 import { ionCounts } from '../src/chem/analysis';
 import { readDensity, readMeltingPoint } from '../src/chem/bench';
@@ -36,11 +36,14 @@ const bothRead = (t: string, want: number[]): void => { expect(check(t), t).toEq
 
 describe('NMR lists', () => {
   it('a para proton with its coupling before its count is a peak, and a pH is none', () => {
-    for (const p of ['pH 7 (t, J = 7.5 Hz, 1H)', 'pH 7 (tt, 3JHH = 7.5, 1.2 Hz, 1H)']) bothRead(`${H1} ${p}, 2.10 (s, 3H)`, [7, 2.1]);
+    for (const p of ['pH 7 (t, J = 7.5 Hz, 1H)', 'pH 7 (tt, 3JHH = 7.5, 1.2 Hz, 1H)', 'pH 7 (dd, J = 7.5 Hz, J = 1.2 Hz, 1H)', 'pH 7 (t, J(H,H) = 7.5 Hz, 1H)', 'pH 7 (t, 7.5 Hz, 1H)', 'pH 7 (t, J = 7.5, 1H)']) bothRead(`${H1} ${p}, 2.10 (s, 3H)`, [7, 2.1]);
     bothRead('1H NMR (400 MHz, D2O) δ 2.10 (s, 3H), pH 7 (buffer, 1H)', [2.1]);
   });
   it('the pH of a heading and the shift it was referenced to are no shifts of the list in SI Project', () => {
     bothRead('13C NMR (101 MHz, D2O), pH 7.4: 171.4, 60.5, 14.1', [171.4, 60.5, 14.1]);
+    for (const x of [', pH 7.4;', ', pH 7.4–7.6:', ', pH 7.4, 298 K:', ', pH 7.4,']) expect(project(`13C NMR (101 MHz, D2O)${x} 171.4, 60.5, 14.1`), x).toEqual([171.4, 60.5, 14.1]);
+    // (a shift named by its carbon there is the compound's)
+    expect(project('13C NMR (C=O, δ 171.4) (101 MHz, CDCl3): 60.5, 14.1')).toEqual([171.4, 60.5, 14.1]);
     bothRead('13C NMR (D2O, δ 67.4) (101 MHz), pH 7.4: 171.4, 60.5, 14.1', [171.4, 60.5, 14.1]);
     // (one with no list after it is the shift)
     bothRead('13C NMR (D2O, δ 67.4) (101 MHz, 298 K, pH 7.4)', [67.4]);
@@ -53,14 +56,23 @@ describe('NMR lists', () => {
     expect(project(`${C13} [${many.map((x) => x.toFixed(1)).join(', ')}]`)).toEqual(many);
     bothRead(`${C13} [170.5, 128.4, 21.0]`, [170.5, 128.4, 21]);
     expect(project('13C NMR (101 MHz, CDCl3): [170.5, 128.4, 21.0]')).toEqual([170.5, 128.4, 21]);
+    expect(project(`${C13} (ppm) [170.5, 128.4]`)).toEqual([170.5, 128.4]);
+    expect(project(`${H1} [7.26–7.30 (m, 5H), 2.10 (s, 3H)]`)).toHaveLength(2);
+    // (a reference's shift in one is none of the compound's, nor does a bracket that is never closed keep a long note)
+    for (const x of ['4.79, HOD reference', '0.00, TMS', '2.50; DMSO', '67.19 (dioxane)', '25.0, 1.0 M']) expect(project(`${H1} [${x}] 7.20 (s, 1H)`), x).toEqual([7.2]);
+    expect(project(`${C13} 140.1, 21.0 [see [ref ${'note '.repeat(230)} 99.9, 88.8]`)).toEqual([140.1, 21]);
     for (const x of ['[inner]', 'δ', 'NMR']) expect(project(`${C13} 140.1, 21.0 [${'note '.repeat(230)}${x} 99.9, 88.8]`), x).toEqual([140.1, 21]);
   });
   it('labeled whole-number shifts are carbon’s, also with a carbonate named after them', () => {
     expect(check('NMR (101 MHz, CDCl3) δ C-1 145, C-2 136; sodium carbonate')).toEqual([145, 136]);
   });
-  it('literature shifts below zero typed as whole numbers are left out', () => bothRead('13C NMR δ 30, −5, lit. δ 30, −5', [30, -5]));
+  it('literature shifts below zero typed as whole numbers are left out', () => {
+    bothRead('13C NMR δ 30, −5, lit. δ 30, −5', [30, -5]);
+    bothRead('13C NMR δ 30.1, −5, lit. δ 30.1, −5', [30.1, -5]);
+  });
   it('a minor isomer’s list goes on after its share in brackets', () => {
     for (const share of ['10%', '~10 %', '1:9']) bothRead(`13C NMR δ 315.2 (C=Cr), 130.4, 21.5; minor isomer (${share}) 312.6 (C=Cr), 129.8, 20.7`, [315.2, 130.4, 21.5, 312.6, 129.8, 20.7]);
+    for (const name of ['atropisomer', 'atropomer', 'invertomer', 'rotomer', 'isotopomer']) bothRead(`13C NMR δ 315.2 (C=Cr), 130.4, 21.5; minor ${name} 312.6 (C=Cr), 129.8, 20.7`, [315.2, 130.4, 21.5, 312.6, 129.8, 20.7]);
     // (any other word before a number too large for a shift ends the list, "monomer 312.6")
     expect(check('13C NMR δ 130.4, 21.5; monomer 312.6, 129.8')).toEqual([130.4, 21.5]);
   });
@@ -75,27 +87,28 @@ describe('melting points, boiling points, densities and flash points', () => {
   it('a boiling point is estimated where it distills unchanged at about 1 atm, in any unit, and not where only below it', () => {
     // (the estimate itself is tested in tests/boiling-point.test.ts)
     for (const p of ['100 kPa', '740 mmHg', '1000 mbar', '29.9 inHg', '76 cmHg', '1.01 bar']) expect(bp(`100 °C at 10 mm Hg; distills without decomposition at ${p}`), p).not.toBeNull();
-    for (const p of ['only below 760 mmHg', 'below 760 mm Hg', 'below 1 atm', 'at 10 mmHg', 'at 5 kPa', 'at 20 inHg']) expect(bp(`100 °C at 10 mm Hg; distills without decomposition ${p}`), p).toBeNull();
+    for (const p of ['only below 760 mmHg', 'below 760 mm Hg', 'below 1 atm', 'at less than 760 mmHg', 'under 760 mmHg', 'at pressures below 100 kPa', 'below atmospheric pressure', 'at 10 mmHg', 'at 5 kPa', 'at 20 inHg']) expect(bp(`100 °C at 10 mm Hg; distills without decomposition ${p}`), p).toBeNull();
   });
   it('what is said not to happen takes no boiling point away', () => {
     expect(bp('Does not form an azeotrope with water and distills at 120 °C')).toBe(120);
     expect(bp('Does not decompose but slowly distills at 120 °C')).toBe(120);
     expect(bp('Boiling point: does not sublime but decomposes at 200 °C; 180 °C')).toBe(180);
-    expect(bp('The azeotrope with water distills at 85 °C')).toBeNull();
+    expect(bp('Doesn’t form a binary azeotrope with water and distills at 120 °C')).toBe(120);
+    for (const t of ['The azeotrope with water distills at 85 °C', 'No azeotrope with water distills at 85 °C', 'Does not form an azeotrope with water and the azeotrope with ethanol distills at 78 °C']) expect(bp(t), t).toBeNull();
   });
   it('a heating rate is no melting point, however its unit is typed', () => {
-    for (const u of ['HR', 'Min', 'mins', 'minutes', 'Hours', 'min^-1']) {
-      const t = `10 K${u.includes('^') ? ' ' : '/'}${u}; mp 400 K`;
+    for (const u of ['HR', 'Min', 'mins', 'minutes', 'Hours', 'min^-1', 'Min-1']) {
+      const t = `10 K${/-1/.test(u) ? ' ' : '/'}${u}; mp 400 K`;
       expect(readMeltingPoint([t])!.c, t).toBeCloseTo(126.85, 6);
       expect(tempCell(t)!.value, t).toBeCloseTo(126.9, 6);
     }
   });
   it('a specific gravity after a note in brackets is not its temperature', () => {
-    for (const f of [(t: string) => readDensity([t]), (t: string) => densityCell(t)!.value]) expect(f('Specific gravity 20/2.00 (water = 1): 0.98')).toBe(0.98);
+    for (const f of [(t: string) => readDensity([t]), (t: string) => densityCell(t)!.value]) for (const t of ['(water = 1): 0.98', '[water = 1]: 0.98']) expect(f(`Specific gravity 20/2.00 ${t}`), t).toBe(0.98);
   });
   it('a pure compound’s flash point after a mixture’s is read, below zero, in two units or with the method’s name', () => {
     const mix = '132 °C (open cup) for the 80:20 mixture, ';
-    for (const [t, c] of [['-18 °C (closed cup)', -18], ['127 °C (Tag closed cup)', 127], ['127 °C (261 °F) (closed cup)', 127]] as const) expect(tempCell(`${mix}${t} for the pure compound`, 'flash')!.value, t).toBe(c);
+    for (const [t, c] of [['-18 °C (closed cup)', -18], ['–18 °C (closed cup)', -18], ['127 °C (Tag closed cup)', 127], ['127 °C (ASTM D93)', 127], ['127 °C closed cup', 127], ['127 °C (261 °F) (closed cup)', 127]] as const) expect(tempCell(`${mix}${t} for the pure compound`, 'flash')!.value, t).toBe(c);
   });
 });
 
@@ -110,7 +123,7 @@ describe('masses', () => {
     expect(ionCounts(new Map([['C', 2], ['H', 6], ['[18O]', 1]]), parsePanelAdduct('[M-H2O+MeOH+H]+')!)!.has('[18O]')).toBe(false);
   });
   it('a second heading of a table of masses may name how they were ionized', () => {
-    for (const how of ['(EI+)', 'MALDI+', '(CI)', '(APPI+)']) {
+    for (const how of ['(EI+)', 'MALDI+', '(CI)', '(APPI+)', '(HR-ESI)', '(EI 70 eV)', '(ESI+ Orbitrap)', '(HRMS)']) {
       const d = tableValues(`Found m/z,Calculated m/z\n181.0497,181.0495\nCalculated m/z ${how},Found m/z ${how}\n203.0315,203.0321`.split('\n').map((l) => l.split(',')))!;
       expect([d.mz, d.calculated], how).toEqual([[181.0497, 203.0321], [181.0495, 203.0315]]);
     }
@@ -141,7 +154,7 @@ describe('outputs of calculations', () => {
   });
   it('ghost atoms with a number or an isotope in their name are none of the molecule', () => {
     const single = (ghost: string) => readQmOutput(`${job('#p opt freq b3lyp/6-31g(d)', [...orientation(WATER), scf('-76.4089533'), ...thermal])}\n${job('#p b3lyp/6-311g(d) nosymm', [' Charge =  0 Multiplicity = 1', ' O 0. 0. 0.117', ' H 0. 0.757 -0.469', ' H 0. -0.757 -0.469', ` ${ghost} 0. 0. 3.`, '', scf('-76.5')])}`, 'a.log')!;
-    for (const g of ['H1-Bq', 'H(Iso=2)-Bq', 'O12-Bq']) expect(single(g).free, g).not.toBeNull();
+    for (const g of ['H1-Bq', 'H(Iso=2)-Bq', 'H(Iso=2, Spin=1)-Bq', 'O12-Bq']) expect(single(g).free, g).not.toBeNull();
     expect(single('H').free).toBeNull();
   });
   it('a finished job with another after it has its last geometry', () => {
@@ -163,6 +176,10 @@ describe('outputs of calculations', () => {
     const r = readQmOutput(orca(['! B3LYP def2-SVP', '* xyz 1 2', 'O 0 0 0.117', 'H 0 0.757 -0.469', 'H 0 -0.757 -0.469', '*', '$new_job', '! PBE0 def2-SVP'],
       ['FINAL SINGLE POINT ENERGY       -76.000000000', '$$$$$$$$$$', '$$$  JOB NUMBER  2 $$$', '$$$$$$$$$$', 'FINAL SINGLE POINT ENERGY       -76.100000000']), 'a.out')!;
     expect([r.scf, r.charge, r.multiplicity]).toEqual([-76.1, 1, 2]);
+    // (and one whose %coords block says only the spin has the charge of the job before it, not a number of a block after it)
+    const own = readQmOutput(orca(['! B3LYP def2-SVP', '* xyz 1 2', 'O 0 0 0.117', 'H 0 0.757 -0.469', 'H 0 -0.757 -0.469', '*', '$new_job', '! PBE0 def2-SVP', '%coords', 'Mult 4', 'coords', 'O 0 0 0.117', 'end', 'end', '%other', 'charge 5', 'end'],
+      ['FINAL SINGLE POINT ENERGY       -76.000000000', '$$$$$$$$$$', '$$$  JOB NUMBER  2 $$$', '$$$$$$$$$$', 'FINAL SINGLE POINT ENERGY       -76.100000000']), 'a.out')!;
+    expect([own.charge, own.multiplicity]).toEqual([1, 4]);
   });
 });
 

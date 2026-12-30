@@ -326,22 +326,33 @@ const NUMBER_UNIT = /^[-+−]?[\d.,]{1,12}\s{0,3}(?:[°º˚]\s{0,3}[CK]?|℃|C|d
 /** The note for a report whose header gives acetone with no deuteration, or methanol-d; null otherwise. */
 export const solventAssumption = (text: string): string | null => headerSolvent(text)?.note ?? null;
 
+/** What says that the shift in a square bracket is a reference's, "[4.79, HOD]", "[77.16, CDCl3 reference]". */
+const REFERENCE_NOTE = /(?:^|[^A-Za-z])(?:ref|TMS|DSS|TSP|solvent|residual|H[OD]D|D2O|CDCl3|CHCl3|DMSO|(?:1,4-)?dioxane|C6D6|CD[23]|lit)/i;
+/** A shift or a range of them with a decimal, as an item of a list. */
+const LIST_ITEM = /(?:^|[,;]|\band)\s{0,3}[-−]?\d{1,3}\.\d{1,3}(?:\s{0,3}[-–−]\s{0,3}\d{1,3}\.\d{1,3})?(?=\s{0,3}(?:[,;(]|and\b|$))/g;
 /**
  * A report without its square-bracketed notes over 1,000 characters, whatever stands in them (notes in brackets of their own, a δ): each gone with
  * its inner ones. One right after the list's δ or header, or that starts with a δ or a heading, or is mostly numbers, is the list; its brackets go.
  */
 function withoutLongNotes(text: string): string {
   if (!text.includes('[')) return text;
-  let out = '', from = 0, depth = 0, open = 0;
+  // (each bracket with its own end; one that is never closed is none)
+  const opens: number[] = [], pairs: [number, number][] = [];
   for (let i = 0; i < text.length; i++) {
-    if (text[i] === '[') { if (!depth++) open = i; continue; }
-    if (text[i] !== ']' || !depth || --depth) continue;
-    const inside = text.slice(open + 1, i), long = inside.length > 1000, after = /(?:δ\s{0,3}[HC]?\s{0,3}[:=]?|MHz[^()]{0,40}\)\s{0,3}:?)\s{0,3}$/.test(text.slice(Math.max(0, open - 60), open));
-    // ("δ [170.5, 128.4]" at any length, not "δ [25 °C]" or a note's one number)
-    const list = (after && /^\s{0,3}[-−]?\d{1,3}\.\d{1,3}\s{0,3}[,;(]/.test(inside)) || (long && (/^\s{0,3}(?:δ|(?:13C|1H)[^δ]{0,20}NMR)/.test(inside) || (inside.match(/[\d.,\s]/g)?.length ?? 0) > inside.length * 0.8));
+    if (text[i] === '[') opens.push(i);
+    else if (text[i] === ']' && opens.length) pairs.push([opens.pop()!, i]);
+  }
+  let out = '', from = 0, past = -1;
+  for (const [open, end] of pairs.sort((a, b) => a[0] - b[0])) {
+    // (only the outermost)
+    if (open < past) continue;
+    past = end;
+    const inside = text.slice(open + 1, end), long = inside.length > 1000, after = /(?:δ\s{0,3}[HC]?\s{0,3}(?:\(\s?ppm\s?\)|\/?\s?ppm)?\s{0,3}[:=]?|MHz[^()]{0,40}\)\s{0,3}:?)\s{0,3}$/.test(text.slice(Math.max(0, open - 60), open));
+    // ("δ [170.5, 128.4]" at any length, not "δ [25 °C]" or a reference's shift, "δ [4.79, HOD]")
+    const list = (after && /^\s{0,3}[-−]?\d{1,3}\.\d/.test(inside) && (inside.match(LIST_ITEM)?.length ?? 0) > 1 && !REFERENCE_NOTE.test(inside)) || (long && (/^\s{0,3}(?:δ|(?:13C|1H)[^δ]{0,20}NMR)/.test(inside) || (inside.match(/[\d.,\s]/g)?.length ?? 0) > inside.length * 0.8));
     if (!list && !long) continue;
     out += `${text.slice(from, open)} ${list ? inside : ''} `;
-    from = i + 1;
+    from = end + 1;
   }
   return out + text.slice(from);
 }
@@ -403,7 +414,7 @@ export function dataPart(text: string, /** Gets the shifts with too many digits,
     if (text[e] === '(') e -= LABEL_JUST_BEFORE.exec(text.slice(Math.max(0, e - 14), e))?.[0].length ?? 0;
     let start = e < text.length ? e : /^[^()]*NMR\s*\([^)]*\)\s*:?/.exec(read)?.[0].length ?? 0;
     // (nor the pH of a heading, "13C NMR (101 MHz, D2O), pH 7.4: 171.4, 60.5")
-    const acid = /^\d{1,2}(?:\.\d{1,2})?\s{0,3}[)\]]?\s{0,3}:/.exec(text.slice(start, start + 20));
+    const acid = /^\d{1,2}(?:\.\d{1,2})?(?:\s?[-–−]\s?\d{1,2}(?:\.\d{1,2})?)?\s{0,3}[)\]]?\s{0,3}(?:,\s{0,3}\d{3}(?:\.\d{1,2})?\s?K\s{0,3})?[:;,]/.exec(text.slice(start, start + 40));
     if (acid && isAcidity(text, start)) start += acid[0].length;
     data = text.slice(start);
   }

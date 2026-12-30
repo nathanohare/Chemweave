@@ -380,8 +380,8 @@ function readGaussian(text: string, name: string): QmResult {
 
 /** Whether a job with another after it in its log ended normally: its text goes on to the next one's route ("Link1:  Proceeding to internal job step number 2"). */
 function endedWell(job: string): boolean {
-  const tail = job.slice(-4000), normal = tail.lastIndexOf('Normal termination of Gaussian');
-  return normal >= 0 && !tail.includes('Error termination', normal);
+  const normal = job.lastIndexOf('Normal termination of Gaussian');
+  return normal >= 0 && !job.includes('Error termination', normal);
 }
 
 /**
@@ -432,7 +432,7 @@ function listedKey(lines: Iterable<string>, ends: RegExp): string {
   const n = new Map<string, number>();
   for (const l of lines) {
     if (ends.test(l)) return countsKey(n);
-    const m = /^\s*([A-Za-z]{1,2})(?![A-Za-z])(\d{0,4}(?:\s{0,8}:|(?:\([^()\s]{0,60}\))?-Bq(?![A-Za-z])))?/i.exec(l);
+    const m = /^\s*([A-Za-z]{1,2})(?![A-Za-z])(\d{0,6}(?:\s{0,8}:|(?:\([^()]{0,60}\))?-Bq(?![A-Za-z])))?/i.exec(l);
     if (!m) return '';
     const el = m[1][0].toUpperCase() + m[1].slice(1).toLowerCase();
     if (m[2] || /^(?:X|Xx|Bq|Da)$/.test(el)) continue;
@@ -1235,8 +1235,10 @@ function orcaState(input: string[]): Pick<QmResult, 'charge' | 'multiplicity'> {
   }
   const from = input.findIndex((l) => /^\s*%coords\b/i.test(l));
   if (from >= 0) {
-    const block = input.slice(from, from + 12).map(orcaComments).join('\n'), charge = /\bcharge[\s=]+(-?\d+)/i.exec(block), mult = /\bmult[\s=]+(\d+)/i.exec(block);
-    return { charge: charge ? Number(charge[1]) : undefined, multiplicity: mult ? Number(mult[1]) : undefined };
+    // (they stand before its list of atoms)
+    const rest = input.slice(from, from + 12).map(orcaComments), stop = rest.findIndex((l, i) => i > 0 && /^\s*(?:end|coords)\b/i.test(l));
+    const block = rest.slice(0, stop < 0 ? undefined : stop).join('\n'), charge = /\bcharge[\s=]+(-?\d+)/i.exec(block), mult = /\bmult[\s=]+(\d+)/i.exec(block);
+    return { ...(charge ? { charge: Number(charge[1]) } : {}), ...(mult ? { multiplicity: Number(mult[1]) } : {}) };
   }
   return {};
 }

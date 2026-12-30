@@ -19,7 +19,7 @@ const KEEP = 400;
 const RECENT = 400;
 /** The most pictures that may all be in use at once, small as they are in a sheet zoomed far out: past it, or past MAX_PIXELS of drawn
  *  pixels, the oldest go. Fewer than are on screen would have the grid make them over and over. */
-const MOST_IN_USE = 30_000;
+const MOST_IN_USE = 12_000;
 /**
  * The most the bitmaps hold together, in pixels (4 bytes each), a small one counted as SMALLEST. It is
  * more than twice a 4K screen (3840 × 2160) covered with pictures, so what is on screen always fits: when it
