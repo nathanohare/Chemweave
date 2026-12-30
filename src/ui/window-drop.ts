@@ -137,6 +137,9 @@ export function refuseDropBehindWindow(e: DragEvent, root: ParentNode = document
 const modalWindows = (root: ParentNode): HTMLDialogElement[] =>
   [...root.querySelectorAll<HTMLDialogElement>('dialog[open]')].filter((d) => !d.classList.contains('embedded') && isModal(d));
 
+/** A modal question waits for its answer (not a tool's window that stays open beside the page). */
+export const questionOpen = (root: ParentNode = document): boolean => modalWindows(root).some((d) => d.classList.contains('ask'));
+
 /**
  * A drag is over the page behind the modal windows, or over a window's backdrop or frame, not
  * over what a window holds (where it may be on its way to a drop box): only then is it told that

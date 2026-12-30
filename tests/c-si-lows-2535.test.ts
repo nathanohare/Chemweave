@@ -38,7 +38,7 @@ describe('Save As in a browser', () => {
       // (said after a save when the project holds more than this web version could open again: never here)
       webTooBig: async () => null,
       siWebStates: new Map([[p, st]]), flash: (m: string) => said.push(m), siWebSaveName: () => st.name, canSaveBack: () => true, canKeepHandles: () => false, mayWrite: async () => true, saveQuestionOpen: () => false, CHEMSI: { extension: 'chemsi' }, freeName: (n: string) => n,
-      saveFileDialog: async () => ({ name: 'Copy.chemsi', ref: { kind: 'handle', handle } }), siMode: { saved: async () => {} }, packWeb: async () => { if (o.comes !== undefined) { at += 9000; size = o.comes; } return new Uint8Array(1); }, writeFile: async (_: unknown, name: string) => { wrote.push(name); }, showError: async (m: string) => { said.push(m); },
+      saveFileDialog: async () => ({ name: 'Copy.chemsi', ref: { kind: 'handle', handle } }), siTyped: async () => true, siMode: { saved: async () => {} }, packWeb: async () => { if (o.comes !== undefined) { at += 9000; size = o.comes; } return new Uint8Array(1); }, writeFile: async (_: unknown, name: string) => { wrote.push(name); }, showError: async (m: string) => { said.push(m); },
       stampOf, readWebStamp, webSavedOverCheck, ws: { namesOpen: [], noteChange: nothing, takeHandle: async () => ({ replaced: [], end: nothing }), askReplaced: nothing }, sameFile: async (x: unknown, y: unknown) => x === y, keepPrefs: { recoveryMinutes: 0 }, renderTabs: nothing, updateTitle: nothing, siWebKept: async () => ({ remove: async () => {} }),
     });
     return { isSaved: await save(tab, 'saved', true), wrote, said };
