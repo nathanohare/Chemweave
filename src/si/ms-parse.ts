@@ -790,6 +790,40 @@ function unlabelledEr(cell: string): string {
   return '';
 }
 
+// (a number with an amount's unit after it, as the scale in "quant. (1 mmol)" or a mass "85 mg",
+// is no yield; "92% yield" is one, and so is "85a" or "85 b" with a footnote letter)
+const AMOUNT_UNIT = /^\s*(?:[kmµμun]?mol|[kmµμu]?g|[mµμu]?l|equiv|eq)\.?(?![\p{L}\p{N}])/iu;
+
+/** A cell's numbers, with their sign, a decimal comma or point and the % sign. */
+export const CELL_NUMBER = /(?:[<>≥≤]\s*)?\d+(?:[.,]\d+)?(?:\s*%)?/g;
+/** What a number is when it is another value than the yield: an ee, a ratio, a conversion, a temperature or a time, said after it ("95% ee", "24 h", "95 (ee)") or before it ("ee 95%"). */
+const OTHER_AFTER = /^\s*(?:[([]\s*)?(?:e\.?\s?e|[ed]\.?\s?r|r\.?\s?r|d\.?\s?e|(?:enantio|diastereo|regio)\w*|ratio|selectivity|conv\w*|recover\w*|b?rsm|purity|pure|h(?:rs?|ours?)|min(?:utes?)?|sec(?:onds?)?|days?|weeks?|steps?|runs?|cycles?|[°º]\s?[CFK]|℃|[mμµ]M|nm|wt|k?bar|atm|psi|:)\.?(?![\p{L}\p{N}])/iu;
+/** What may stand beside a number in brackets that is a yield: "quant. (95)", "n.d. (95% isolated yield)", "trace (95% by NMR)". Beside any other word it is another value: "(95% HPLC purity)", "(300 W)", "(pH 7)". */
+const YIELD_NOTE = new Set('ca approx isolated isol yield yields of by from crude nmr gc hplc lc assay overall combined average avg total chemical determined'.split(' '));
+const isYieldNote = (words: string): boolean => words.toLowerCase().split(/[\s,.:=%~-]/).every((w) => !w || YIELD_NOTE.has(w));
+const OTHER_BEFORE = /(?:^|[^\p{L}])(?:e\.?\s?e|[ed]\.?\s?r|r\.?\s?r|d\.?\s?e|(?:enantio|diastereo|regio)\w*|ratio|conv\w*|brsm|purity|pH|entry|run|step)\.?\s?(?:of\s|[:=])?\s*$/iu;
+
+const NAMES_BRACKET = /(?:^|[^\p{L}])(?:e\.?\s?e|[ed]\.?\s?r|r\.?\s?r|d\.?\s?e|(?:enantiomeric|diastereomeric|regioisomeric)\s(?:excess|ratio)|conv\w*|brsm|purity|pH)\.?\s?[:=]?\s?[([]\s?$/iu;
+/** Where a bracket has another thing to say, "(24 h, 95%)", "(95%; 2 steps)", not a decimal comma. */
+const BRACKET_PARTS = /[;,](?!\d)/;
+/** What stands beside a number in its bracket: the rest of its own part, and the next ones up to one with a number of its own. */
+function partBeside(parts: string[]): string {
+  const end = parts.findIndex((x, k) => k > 0 && /\d/.test(x));
+  return (end < 0 ? parts : parts.slice(0, end)).join(' ');
+}
+/** What a yield's cell says for no number: "n.d.", "trace", "quant.", "–". */
+const NO_NUMBER = /^(?:n\.?\s?[adr]\.?(?![\p{L}\p{N}])|traces?(?!\p{L})|quant\w*\.?|not? \p{L}+|[-–—<]+(?=$|\s?[([]))/iu;
+
+/** Whether the number at a place of a cell's text is no yield: an amount with its unit, or another value of the reaction. */
+export function noYield(text: string, start: number, end: number): boolean {
+  // ("n.d.; ee (95%)": the value named right before a bracket is what is in it)
+  if (NAMES_BRACKET.test(text.slice(0, start))) return true;
+  const before = text.slice(0, start), after = text.slice(end), pct = text.slice(start, end).endsWith('%');
+  const open = Math.max(before.lastIndexOf('('), before.lastIndexOf('['), before.lastIndexOf(')'), before.lastIndexOf(']'));
+  if (open >= 0 && /[([]/.test(before[open])) return !isYieldNote(partBeside(before.slice(open + 1).split(BRACKET_PARTS).reverse())) || !isYieldNote(partBeside(after.split(/[)\]]/, 1)[0].split(BRACKET_PARTS))) || OTHER_AFTER.test(after.replace(/^[^)\]]*[)\]]?/, ''));
+  return OTHER_AFTER.test(after) || OTHER_BEFORE.test(before) || (!pct && (AMOUNT_UNIT.test(after) || /^\s+h(?![\p{L}\p{N}])/u.test(after)));
+}
+
 /** A table row's cells by meaning: {entry, product_id, yield, ee, …, footnotes}. */
 export function rowFields(cells: Record<string, string>): Values {
   const parsed: Values = {};
@@ -829,6 +863,12 @@ export function rowFields(cells: Record<string, string>): Values {
       const other = /[<>≥≤]?\s*\d+(?:\.\d+)?/.exec(b)?.[0].replace(/\s+/g, '') ?? (isQuant(b) ? b : '');
       if (other && !parsed[second]) parsed[second] = other;
       vv = a;
+    }
+    const none = NO_NUMBER.exec(vv)?.[0].trim();
+    if ((f === 'yield' || f === 'yield_nmr') && none && /[([]/.test(vv)) {
+      // (the first number that is a yield: of "n.d. (24 h) (95%)" the 95; "n.d. (24 h)" and "quant. (95% ee)" have none, and say what stands before the brackets)
+      const own = [...vv.matchAll(CELL_NUMBER)].find((m) => !noYield(vv, m.index, m.index + m[0].length));
+      vv = own ? own[0] : none;
     }
     if (['yield', 'yield_nmr', 'ee', 'conversion'].includes(f)) {
       // (with a decimal comma, "95,6", and an ee's minus, "−95", for the other enantiomer: a dash inside the cell is no sign)

@@ -21,7 +21,7 @@ import { recordPicture, pictureCanvas, canvasPng, pictureSvgToShare, holdsCroppe
 import { pngWithDpi } from '../render/emf-read';
 import { fxPicturesReady } from '../render/picture-fx';
 import { decodedPictures, unreadFills } from '../render/fx-ready';
-import { picturesDecoded, rasterPng } from '../render/images';
+import { picturesDecoded } from '../render/images';
 import { trimEndChars } from '../text/space-runs';
 
 export type BatchFormat = 'cdxml' | 'cdx' | 'mol' | 'svg' | 'png' | 'smi';
@@ -288,14 +288,10 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
   if (format !== 'mol' && !await stereoReady([d])) notes?.push(STEREO_LEFT_OUT);
   switch (format) {
     case 'cdxml': case 'cdx': {
-      // (an SVG or WebP picture goes in as a PNG of it, made once it has loaded, as Save As waits for it; one that can't be made is said)
+      // (an SVG or WebP picture goes in as a PNG of it, made once it has loaded, as Save As waits for it; writeCdxml says which can't be made)
       await picturesDecoded([...d.shapes.values()].map((s) => s.src ?? '').filter((u) => /^data:image\/(?:svg\+xml|webp)[;,]/i.test(u)));
-      let unmade = 0;
-      const raster = (src: string, w: number, h: number) => { const png = rasterPng(src, w, h, '#ffffff'); if (!png) unmade++; return png; };
-      const xml = writeCdxml(d, { ...(format === 'cdx' ? { cdx: true } : { notes }), raster });
-      const data = format === 'cdx' ? cdxmlToCdx(xml, notes) : xml;
-      if (unmade) missed?.(unmade);
-      return data;
+      const xml = writeCdxml(d, { ...(format === 'cdx' ? { cdx: true } : {}), notes });
+      return format === 'cdx' ? cdxmlToCdx(xml, notes) : xml;
     }
     // (as Save As MOL writes it)
     case 'mol': {

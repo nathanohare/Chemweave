@@ -19,6 +19,7 @@ import { readQmOutput } from '../src/chem/qm-output';
 import { stepRing, viewRingOf, type RingStep } from '../src/chem/ring-views';
 import { addMolfile } from '../src/io/chem-formats';
 import { readCdxml } from '../src/io/cdxml';
+import { writeCdxml } from '../src/io/cdxml-write';
 import { polymerForm } from '../src/chem/polymer-smiles';
 import { bracketsAround } from '../src/objects';
 import { build, systemOf } from './orbital-kit';
@@ -219,6 +220,70 @@ describe('a chair or boat with a C=C on it', () => {
       const go = (s: RingStep) => { const r = viewRingOf(doc, doc.atoms.keys()); if ('why' in r) throw new Error(r.why); doc.edit('Turn', () => stepRing(doc, r.ring, s)); return smilesOf(doc); };
       const read = [go(first), ...Array.from({ length: 6 }, () => go(turn)), go('flat')];
       expect(new Set(read), `${first} ${turn}`).toEqual(new Set([canonical(smi)]));
+    }
+  });
+});
+
+describe('a chair or boat with a C=C on it, read as it is drawn on the page', () => {
+  /** The structure by its page positions and its stereo bonds alone, as a reader of the drawing takes it (no depths). */
+  const onPage = (doc: Doc): string => {
+    const ids = [...doc.atoms.keys()], bonds = [...doc.bonds.values()], pad = (v: string | number, n: number) => String(v).padStart(n);
+    const mark = (b: (typeof bonds)[number]) => (b.display === 'wedge' || b.display === 'bold' || b.display === 'hollowWedge' ? 1 : b.display === 'solid' ? 0 : 6);
+    const block = ['', '', '', `${pad(ids.length, 3)}${pad(bonds.length, 3)}  0  0  1  0            999 V2000`,
+      ...ids.map((id) => { const a = doc.atoms.get(id)!; return `${pad((a.x / 10).toFixed(4), 10)}${pad((-a.y / 10).toFixed(4), 10)}    0.0000 ${({ 6: 'C', 7: 'N', 8: 'O', 17: 'Cl' } as Record<number, string>)[a.z].padEnd(3)} 0  0  0  0  0  0  0  0  0  0  0  0`; }),
+      ...bonds.map((b) => `${pad(ids.indexOf(b.a1) + 1, 3)}${pad(ids.indexOf(b.a2) + 1, 3)}  ${b.order}  ${mark(b)}`), 'M  END', ''].join('\n');
+    const m = RDKit.get_mol(block);
+    try { return m.get_smiles(); } finally { m.delete(); }
+  };
+  // (no source needed: made-up structures, each turned and read back as the SMILES it was drawn from)
+  it.each(['C[C@H](O)C=C1CCCCC1', 'C[C@H](O)N=C1CCCCC1', 'C[C@H](Cl)[C@@H](O)C=C1CCCCC1', 'C1CCCCC1=C[C@@H]1CCCO1'].flatMap((smi) => [[smi, 'wedges'], [smi, 'plain bold and hashed bonds']]))('shows the configuration of its branch at every place on the ring: %s, by %s', (smi, by) => {
+    const mol = RDKit.get_mol(smi), canonical = mol.get_smiles();
+    mol.set_new_coords(true);
+    const molblock = mol.get_molblock();
+    mol.delete();
+    for (const first of ['chair', 'chair-flip', 'boat'] as RingStep[]) for (const turn of ['cw', 'ccw'] as RingStep[]) {
+      const doc = new Doc();
+      doc.bulk(() => addMolfile(doc, molblock, 200, 200));
+      if (by !== 'wedges') doc.edit('Plain', () => { for (const b of [...doc.bonds.values()]) if (b.display !== 'solid') doc.updateBond(b.id, { display: b.display === 'wedge' ? 'bold' : 'hash' }); });
+      const drawn = [...doc.bonds.values()].map((b) => b.display);
+      const go = (s: RingStep) => { const r = viewRingOf(doc, doc.atoms.keys()); if ('why' in r) throw new Error(r.why); doc.edit('Turn', () => stepRing(doc, r.ring, s)); return [onPage(doc), smilesOf(doc)]; };
+      const read = [go(first), ...Array.from({ length: 6 }, () => go(turn)), go('flat')].flat();
+      expect(new Set(read), `${first} ${turn}`).toEqual(new Set([canonical]));
+      expect([...doc.bonds.values()].map((b) => b.display).filter((d) => d !== 'solid')).toHaveLength(drawn.filter((d) => d !== 'solid').length);
+    }
+  });
+  const walk = (doc: Doc, s: RingStep) => { const r = viewRingOf(doc, doc.atoms.keys()); if ('why' in r) throw new Error(r.why); doc.edit('Turn', () => stepRing(doc, r.ring, s)); };
+  const drawnFrom = (smi: string) => { const mol = RDKit.get_mol(smi); mol.set_new_coords(true); const doc = new Doc(), molblock = mol.get_molblock(); mol.delete(); doc.bulk(() => addMolfile(doc, molblock, 200, 200)); return doc; };
+  it.each(['chair', 'chair-flip', 'boat'] as RingStep[])('shows that of a branch drawn on once the ring was turned: %s', (first) => {
+    for (const turn of ['cw', 'ccw', 'flip'] as RingStep[]) for (let k = 0; k < 6; k++) for (const down of [false, true]) {
+      const doc = drawnFrom('C1CCCCC1');
+      walk(doc, first);
+      const at = [...doc.atoms.values()][k], all = [...doc.atoms.values()], mid = { x: all.reduce((t, a) => t + a.x, 0) / 6, y: all.reduce((t, a) => t + a.y, 0) / 6 };
+      // (CH(OH)CH3 on a double bond pointing straight out from the ring, its bonds a hexagon's)
+      const L = doc.style.bondLength, out = Math.atan2(at.y - mid.y, at.x - mid.x), go = (p: { x: number; y: number }, turned: number) => [p.x + L * Math.cos(out + turned), p.y + L * Math.sin(out + turned)] as const;
+      doc.edit('Draw', () => {
+        const c1 = doc.addAtom(...go(at, 0)), c2 = doc.addAtom(...go(c1, Math.PI / 3)), o = doc.addAtom(...go(c2, (2 * Math.PI) / 3), 8), me = doc.addAtom(...go(c2, 0));
+        doc.addBond(at.id, c1.id, 2); doc.addBond(c1.id, c2.id); doc.addBond(c2.id, o.id, 1, down ? 'hashWedge' : 'wedge'); doc.addBond(c2.id, me.id);
+      });
+      const says = onPage(doc);
+      expect(says).toContain('@');
+      for (let n = 0; n < 7; n++) { expect([onPage(doc), smilesOf(doc)], `${turn} ${k} ${n}`).toEqual([says, says]); walk(doc, turn); }
+      walk(doc, 'flat');
+      expect([onPage(doc), smilesOf(doc)]).toEqual([says, says]);
+    }
+  });
+  it.each(['C[C@H](O)C=C1CCCCC1', 'C[C@H](O)C=C=C1CCCCC1'])('shows that of one saved and opened again at any place, drawn with dashed bonds or hollow wedges too: %s', (smi) => {
+    for (const as of [null, 'dash', 'hollowWedge'] as const) for (const first of ['chair', 'boat'] as RingStep[]) for (const turn of ['cw', 'ccw'] as RingStep[]) {
+      let doc = drawnFrom(smi);
+      if (as) doc.edit('Look', () => { for (const b of [...doc.bonds.values()]) if (b.display !== 'solid') doc.updateBond(b.id, { display: as }); });
+      const says = smilesOf(doc);
+      expect(says).toContain('@');
+      for (const s of [first, ...Array<RingStep>(6).fill(turn), 'flat'] as RingStep[]) {
+        walk(doc, s);
+        doc = readCdxml(writeCdxml(doc)).doc;
+        expect(smilesOf(doc), `${as} ${first} ${turn} ${s}`).toBe(says);
+        expect(onPage(doc), `${as} ${first} ${turn} ${s}`).toBe(says);
+      }
     }
   });
 });
