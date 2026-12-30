@@ -66,7 +66,7 @@ describe('spectra', () => {
     for (const found of ['found', 'Found', 'Obsd.', 'Observed', 'Measured']) expect(hrms(`HRMS (EI): m/z calc. ${found} 148.0885.`).calcd, found).toBe('');
   });
   it('a formula with its adduct beside it before “calcd” is read', () => {
-    // C10H13O⁺: 149.0961 from the same masses
+    // C10H13O⁺: 149.0961 from the same NIST monoisotopic masses, less an electron (CODATA 2018)
     for (const t of ['[M+H]+ C10H13O calcd', 'C10H13O [M+H]+ calcd', 'C10H13O+ [M+H]+ calcd', '[M+H]+ calcd for C10H13O']) expect(hrms(`HRMS (ESI) m/z: ${t} 149.0961, found 149.0960.`), t).toMatchObject({ calcd: '149.0961', formula: 'C10H12O' });
   });
   it('a formula without a charge before “calcd” is read', () => {
