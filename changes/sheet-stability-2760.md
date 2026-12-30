@@ -1,5 +1,5 @@
 Fixed: Spreadsheet: a LAMBDA that calls itself more than once at each step without coming to an end gives #NUM! instead of freezing the app.
-Fixed: Spreadsheet: formulas such as MAX(IF(A:A<>"",ROW(A:A))) and MAX((A:A<>"")*ROW(A:A)) are worked out at once instead of over a million rows each.
+Fixed: Spreadsheet: formulas such as MAX(IF(A:A<>"",ROW(A:A))) and MAX((A:A<>"")*ROW(A:A)) are calculated at once instead of going over a million rows each.
 Fixed: Spreadsheet: a SUMIF or AVERAGEIF in a formula with thousands of terms no longer empties the other formulas' values.
 Fixed: Spreadsheet: a thousand formulas that each read whole rows no longer take hundreds of megabytes of memory.
 Fixed: Spreadsheet: a formula for a very large range that can't spill says so at once, without filling out its millions of cells first.
