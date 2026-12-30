@@ -259,7 +259,8 @@ export class Recovery {
           this.tokens.set(t.id, of);
           n++;
         } catch (e) {
-          failed.set(t.id, e);
+          // (a structure drawn in its place since: it is copied once that is done, as one held from the start)
+          if (t.held) { if (this.failed.has(t.id)) held.set(t.id, this.failed.get(t.id)); } else failed.set(t.id, e);
         }
       }
       this.failed = new Map([...held, ...failed]);
@@ -585,7 +586,8 @@ export class Recovery {
       }
       if (s && !s.tabs.length && s.locks?.length && now - last <= days * 86_400_000) continue;
       if (!s || !s.tabs.length || now - last > days * 86_400_000) {
-        await this.store.remove(`${FOLDER}/${e.name}`);
+        // (one that can't be taken away just now is no reason to say there are no copies)
+        await this.store.remove(`${FOLDER}/${e.name}`).catch(() => {});
         continue;
       }
       out.push(s);
