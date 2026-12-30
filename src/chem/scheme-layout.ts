@@ -10,6 +10,7 @@ import { add, dot, mul, sub } from '../geom';
 import { isHidden } from '../live/visible';
 import { figureHeld } from '../editor/frames';
 import { heldWith } from './bracket-refit';
+import { labelNumber } from './compound-numbers';
 import { focalPoint } from './focal';
 import type { Measure } from '../editor/arrange';
 import { atomsShiftedBy, moveItemShape, arrowFrame, chartArrow, inFrame, interpretArrow, isReactionArrow, isSequenceArrow, isStep, itemFinder, linkRows, rolesOf, ROLE_LIMITS, schemeItems, setRoleLimits, type Frame, type Item } from './reaction';
@@ -299,14 +300,18 @@ function arrowTexts(items: Item[], doc: Doc, bond: number): Map<string, Set<stri
   };
   for (const r of doc.arrows.values()) {
     if (isHidden(r) || figureHeld(doc).hidden.arrows.has(r.id)) continue;
+    const readNow = !r.step?.manual && (isReactionArrow(r) || isSequenceArrow(r)) && !chartArrow(doc, r.id), now = readNow ? rolesOf(r, items, bond, doc) : null;
     if (r.step) {
+      // (what its step says, less a compound number since moved off the arrow; a yield stays its own wherever it is)
+      const still = now && new Set([...now.reactants, ...now.products, ...now.above, ...now.below, ...now.inside ?? []]);
+      const moved = (ref: string) => { const c = still && !still.has(ref) && ref[0] === 'c' ? doc.captions.get(+ref.slice(1)) : undefined; return !!c && labelNumber(plainText(c.runs)) !== null; };
       const over = [...r.step.above, ...r.step.below];
       for (const refs of [r.step.reactants, r.step.products, r.step.above, r.step.below, r.step.inside ?? []]) {
-        for (const ref of refs) note(stored, ref, over);
+        for (const ref of refs) if (!moved(ref)) note(stored, ref, over);
       }
     }
-    if (r.step?.manual || (!isReactionArrow(r) && !isSequenceArrow(r)) || chartArrow(doc, r.id)) continue;
-    const { above, below } = rolesOf(r, items, bond, doc);
+    if (!now) continue;
+    const { above, below } = now;
     for (const ref of [...above, ...below]) note(read, ref, [...above, ...below]);
   }
   // (an ID label tied to a structure stays its label, whatever an arrow reads it as)
@@ -333,12 +338,24 @@ export function compoundLabels(items: Item[], doc: Doc, bond: number): Map<Item,
     if (kept.length < ls.length) { if (kept.length) labels.set(s, kept); else labels.delete(s); }
   }
   const away = arrowTexts(items, doc, bond);
-  if (!away.size) return labels;
+  takeArrowTexts(labels, away);
+  return labels;
+}
+
+/** The texts under each structure that move with it (labelsOf), less a short condition of another arrow, which stays with that arrow. */
+export function numbersOf(items: Item[], used: Set<Item>, doc: Doc, bond: number): Map<Item, Item[]> {
+  const labels = labelsOf(items, used, doc, bond);
+  if (labels.size) takeArrowTexts(labels, arrowTexts(items, doc, bond));
+  return labels;
+}
+
+/** Takes what an arrow has as its text (arrowTexts) out of the numbers under each structure, unless the structure is itself over or under that arrow. */
+function takeArrowTexts(labels: Map<Item, Item[]>, away: ReadonlyMap<string, ReadonlySet<string>>): void {
+  if (!away.size) return;
   for (const [s, ls] of labels) {
     const kept = ls.filter((l) => !away.has(l.ref) || away.get(l.ref)!.has(s.ref));
     if (kept.length) labels.set(s, kept); else labels.delete(s);
   }
-  return labels;
 }
 
 /** The texts standing under a structure, top first. */
@@ -492,7 +509,7 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
 
   const used = new Set<Item>();
   for (const { roles } of steps) for (const k of ['reactants', 'products', 'above', 'below', 'plusses'] as const) for (const ref of roles[k] ?? []) { const it = find(ref); if (it) used.add(it); }
-  const labels = labelsOf(items, used, doc, bond);
+  const labels = numbersOf(items, used, doc, bond);
 
   // steps in order: a step whose starting material is another's product comes after it
   const producedBy = new Map<Item, Step>();

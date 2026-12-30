@@ -102,7 +102,7 @@ export function madeFrom(h: History, items: Items, had: ReadonlySet<string> | nu
   };
   const all = h.state.entries, inIt = new Set<Entry>();
   // (with all that those known to be in it were made after)
-  if (had) for (const e of all) if (had.has(e.id)) for (const x of all) if (x === e || hasSeen(e, x)) inIt.add(x);
+  if (had) all.forEach((e, i) => { if (had.has(e.id)) for (const x of all.slice(0, i + 1)) if (x === e || hasSeen(e, x)) inIt.add(x); });
   const whole = fit(had ? all.filter((e) => inIt.has(e)) : all);
   let now = whole;
   if (!now.size) return now.entries;
