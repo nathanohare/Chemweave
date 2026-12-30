@@ -30,6 +30,8 @@ pub struct Edit {
     /// The program and document it lives in ("Microsoft Word", "Report.docx"), when they said.
     pub app: String,
     pub doc: String,
+    /// Saved here, but the other program didn't take it: the page opens it as unsaved.
+    pub unsaved: bool,
 }
 
 /// Edits asked for before the page was listening (the app was started by Word), and whether it
@@ -51,6 +53,12 @@ pub(crate) fn page_gone() {
     *WAITING.lock().unwrap_or_else(|e| e.into_inner()) = (false, Vec::new());
     #[cfg(windows)]
     std::thread::spawn(|| win::call(win::hand_over_again));
+}
+
+/// A drawing closed before the page asked for it.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn forget_waiting(id: u32) {
+    WAITING.lock().unwrap_or_else(|e| e.into_inner()).1.retain(|e| e.id != id);
 }
 
 /// The page saved a drawing being edited for Word: the CDXML and its picture (an EMF), packed
@@ -1131,7 +1139,7 @@ pub(crate) mod win {
                             id
                         });
                         s.open = Some(id);
-                        (id, Some(Edit { id, cdxml: s.cdxml.clone(), app: s.app.clone(), doc: s.doc.clone() }))
+                        (id, Some(Edit { id, cdxml: s.cdxml.clone(), app: s.app.clone(), doc: s.doc.clone(), unsaved: false }))
                     }
                 }
             };
@@ -1192,7 +1200,7 @@ pub(crate) mod win {
         let open: Vec<Edit> = OPEN.with(|o| {
             o.borrow().iter().map(|(&id, obj)| {
                 let s = obj.s.borrow();
-                Edit { id, cdxml: s.cdxml.clone(), app: s.app.clone(), doc: s.doc.clone() }
+                Edit { id, cdxml: s.cdxml.clone(), app: s.app.clone(), doc: s.doc.clone(), unsaved: s.dirty }
             }).collect()
         });
         if let Some(app) = APP.get() {
@@ -1205,6 +1213,8 @@ pub(crate) mod win {
 
     /// The drawing's tab closed (`from_container`: the other program closed it).
     pub fn close(id: u32, from_container: bool) -> Result<(), String> {
+        // (closed while the page was being loaded again: the new page isn't given it)
+        super::forget_waiting(id);
         let Some(obj) = OPEN.with(|o| o.borrow_mut().remove(&id)) else { return Ok(()) };
         let (site, advise) = {
             let mut s = obj.s.borrow_mut();
@@ -1554,6 +1564,15 @@ pub(crate) mod win {
 #[cfg(test)]
 mod tests {
     use super::{server_exe, takes_registration};
+
+    #[test]
+    fn a_drawing_closed_before_the_page_asks_is_not_given_to_it() {
+        let edit = |id| super::Edit { id, cdxml: String::new(), app: String::new(), doc: String::new(), unsaved: false };
+        super::WAITING.lock().unwrap().1.extend([edit(900_001), edit(900_002)]);
+        super::forget_waiting(900_001);
+        let left: Vec<u32> = super::ole_pending().iter().map(|e| e.id).collect();
+        assert!(!left.contains(&900_001) && left.contains(&900_002));
+    }
 
     #[test]
     fn reads_the_program_out_of_a_registration() {
