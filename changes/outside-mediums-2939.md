@@ -1,2 +1,3 @@
-Fixed: Canvas: Draw Next Intermediate draws the right product where the arrow of an attack on an alkene held by a metal ends in the gap beside the carbon, not on it. It put the metal and the new group on the same carbon, with no message.
-Changed: Canvas: Check Arrows says when an alkene drawn with a single bond from each carbon to its metal shows one hydrogen too few on them, and how to draw it to show them all.
+Fixed: Canvas: Draw Next Intermediate puts the metal on the right carbon of an alkene it holds when the attacking arrow ends in the gap beside the other carbon, or on its bond, not on the carbon itself. It put the metal and the new bond on the same carbon, with no message.
+Fixed: Canvas: arrows that attack both carbons of an alkene on a metal while its pair goes to the metal are an error in Check Arrows. The metal was put on the nearer carbon.
+Changed: Canvas: Check Arrows says when the single bonds of an alkene to its metal leave its carbons too few hydrogens, where an arrow moves the alkene's pair to the metal.

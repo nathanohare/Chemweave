@@ -231,12 +231,11 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
     if (hs.length !== 1 || src.length !== 2) return null;
     return k === 2 && arrows.some((o) => o !== r && ends.get(o)!.includes(hs[0])) ? src.find((id) => id !== hs[0])! : hs[0];
   };
-  /** Whether another arrow brings electrons to an atom: it ends on the atom, or in the gap beside it from the gap's other side. */
+  /** Whether another arrow brings electrons to an atom: it ends on the atom, or on a bond of the atom or in the gap beside it, from electrons that aren't the atom's. */
   const attacked = (r: Arrow, id: number): boolean => arrows.some((o) => {
     const e = heads.get(o)!;
     if (o === r || o.tailStyle !== 'none') return false;
-    if (e.kind === 'atom') return e.id === id;
-    return e.kind === 'gap' && ends.get(o)!.includes(id) && !endAtoms(doc, tails.get(o)!).includes(id);
+    return e.kind === 'atom' ? e.id === id : ends.get(o)!.includes(id) && !endAtoms(doc, tails.get(o)!).includes(id);
   });
   /** The double bond `end`=`other` gives metal `t` its pair as a bond from `end`: what held it there before goes, a line to each of the two or one to their middle. */
   const letGo = (r: Arrow, t: Atom, end: Atom, other: Atom): void => {
@@ -248,8 +247,10 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
       slipped.set(key(other.id, t.id), 0);
       // (drawn so, each carbon's four bonds count both the double bond and the line, as in a metallacyclopropene: an alkene's carbon has one hydrogen more, and the product shows it)
       const off = (a: Atom) => valenceOfBonds((doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!).filter((b) => b.a1 !== t.id && b.a2 !== t.id && !outsideValence(b)).map((b) => b.order), 6);
-      const short = [end, other].filter((a) => a.z === 6 && !a.label && !a.charge && !a.radical && implicitHydrogens(6, doc.valenceSum(a.id), 0) < implicitHydrogens(6, off(a), 0));
-      if (short.length) say('warning', 'This double bond has a single bond from each end to the metal, which leaves its carbons one H fewer than in an alkene. The next drawing gives them an alkene\'s H. To show it here too, bond the metal to the middle of the double bond.', { arrows: [r.id], atoms: short.map((a) => a.id) });
+      const plain = [end, other].every((a) => a.z === 6) && doc.bondBetween(end.id, other.id)!.order === 2;
+      const short = plain ? [end, other].filter((a) => !a.label && !a.charge && !a.radical && implicitHydrogens(6, doc.valenceSum(a.id), 0) < implicitHydrogens(6, off(a), 0)) : [];
+      const text = 'The single bonds from this alkene to the metal leave its carbons too few H, which the product adds. Bond the metal to the middle of the double bond instead.';
+      if (short.length && !issues.some((x) => x.text === text && x.atoms.includes(short[0].id))) say('warning', text, { arrows: [r.id], atoms: short.map((a) => a.id) });
     }
     // (or on it by one bond to the middle of the two)
     const middle = doc.neighbors(t.id).find((c) => c.multi?.length === 2 && !c.variable && c.multi.includes(end.id) && c.multi.includes(other.id));
@@ -303,6 +304,7 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
         const [x, y] = src.map((id) => doc.atoms.get(id)!);
         // (a π bond's pair going to a metal beside an attack on one of its ends: from the other end, which has room for it)
         const hit = isMetalAtom(t) ? [x, y].filter((a) => attacked(r, a.id)) : [];
+        if (k === 2 && hit.length === 2) say('error', 'Other arrows bring electrons to both ends of this double bond, so neither end can take its pair to the metal.', { arrows: [r.id], atoms: [x.id, y.id, t.id] });
         const end = hit.length === 1 ? (hit[0] === x ? y : x) : dist(x, t) <= dist(y, t) ? x : y;
         dest = { bond: [goes(r, k, src) ?? end.id, to.id] };
         if (k === 2 && isMetalAtom(t) && dest.bond[0] === end.id) letGo(r, t, end, end === x ? y : x);
