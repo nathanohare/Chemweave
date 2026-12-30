@@ -560,7 +560,8 @@ describe('the SMILES of an ordinary Copy', () => {
       expect(copy).toBe(await groups(smilesMolfile(doc, sel.atoms).molblock));
       expect(copy).toMatch(flag === 'Racemic' ? /&1:\d+,\d+/ : /o1:\d+,\d+/);
       const part = copiedDrawing(doc, sel), alone = await groups(smilesMolfile(part, part.atoms.keys()).molblock);
-      expect(alone!.match(flag === 'Racemic' ? /&\d+:/g : /o\d+:/g)).toHaveLength(2);
+      // (one group in the pasted drawing too: two would add the meso form)
+      expect(alone!.match(flag === 'Racemic' ? /&\d+:/g : /o\d+:/g)).toHaveLength(1);
       expect(new TextDecoder('latin1').decode(clip(doc, part)).match(/STE(?:RAC|REL)\d+/g), 'one group in the molfile beside the text').toHaveLength(1);
       const flags = [...part.shapes.values()];
       expect(new Set(flags.map((s) => s.x1)).size, 'each beside its own ligand').toBe(2);

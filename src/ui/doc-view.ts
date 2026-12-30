@@ -23,6 +23,7 @@ import { drawMath } from '../document/math';
 import { selectionRects, selectionRectsNear, wavyLines, type TextLayout } from '../text/layout';
 import { imageFor, onImageReady } from '../render/images';
 import { fxCanvas, fxSideFor, hasFx, showsFx, traceShape } from '../render/picture-fx';
+import { maxOf, minOf } from '../io/min-max';
 import { paintChartBox } from '../render/chart-box-paint';
 import { drawBoxShading, drawParaBorders, drawParaShading } from '../document/para-borders';
 import { meet } from './print-ink';
@@ -1295,7 +1296,7 @@ function drawMarksOn(ctx: CanvasRenderingContext2D, lay: DocLayout, p: PageBox, 
     ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
     if (!rs.length) { if (wash) ctx.fillRect(p.x, p.top, p.w, p.h); }
     else {
-      const y1 = Math.min(...rs.map((r) => r.y1)) - 4, y2 = Math.max(...rs.map((r) => r.y2)) + 4;
+      const y1 = minOf(rs.map((r) => r.y1)) - 4, y2 = maxOf(rs.map((r) => r.y2)) + 4;
       if (wash) {
         ctx.fillRect(p.x, p.top, p.w, Math.max(0, y1 - p.top));
         ctx.fillRect(p.x, y2, p.w, Math.max(0, p.top + p.h - y2));
@@ -1350,7 +1351,7 @@ function drawMarksOn(ctx: CanvasRenderingContext2D, lay: DocLayout, p: PageBox, 
       ctx.globalAlpha = 0.28;
       for (const r of rs) ctx.fillRect(r.x1 - 0.5, r.y1, r.x2 - r.x1 + 1, r.y2 - r.y1);
       ctx.restore();
-      ctx.fillRect(left - 4, Math.min(...rs.map((r) => r.y1)), 1.6, Math.max(...rs.map((r) => r.y2)) - Math.min(...rs.map((r) => r.y1)));
+      ctx.fillRect(left - 4, minOf(rs.map((r) => r.y1)), 1.6, maxOf(rs.map((r) => r.y2)) - minOf(rs.map((r) => r.y1)));
     } else {
       ctx.lineWidth = 0.9;
       ctx.setLineDash([1, 1.4]);

@@ -453,7 +453,7 @@ export class SiReview {
     e.addEventListener('click', (ev) => { if (!(ev.target as HTMLElement).closest('button:not(.si-review-at), textarea') && !String(getSelection() ?? '')) this.goTo(s, c); });
     if (c.type === 'conflict') {
       if (c.kind === 'check') e.append(this.said(s, c.here));
-      else for (const [who, v] of [[c.hereBy ? `On your page (${c.hereBy})` : 'Yours', c.here], [c.otherBy || 'Your other version', c.other]] as const) { const row = el('div', 'si-review-v'); row.append(el('span', 'muted', `${who}: `), this.said(s, v)); e.append(row); }
+      else for (const [who, v] of [[c.isHereTheirs ? c.hereBy : c.hereBy ? `On your page (${c.hereBy})` : 'Yours', c.here], [c.otherBy || 'Your other version', c.other]] as const) { const row = el('div', 'si-review-v'); row.append(el('span', 'muted', `${who}: `), this.said(s, v)); e.append(row); }
     } else if (c.type === 'update') e.append(...this.changes(s, c));
     else {
       if (c.now) e.append(this.said(s, c.now));
@@ -533,7 +533,7 @@ export class SiReview {
     const btn = (text: string, title: string, key: string, f: () => void): HTMLButtonElement => { const b = el('button', 'si-btn', text); b.type = 'button'; b.title = title; b.disabled = isFixed; b.dataset.key = `${key} ${c.id}`; b.addEventListener('click', f); return b; };
     const say = (): string => s.asked?.text ?? '';
     if (asks) row.append(this.whyBox(s, c, isFixed, by));
-    const [yes, no] = c.type === 'conflict' ? [isCheck ? 'Mark as checked: it belongs together' : `Use ${c.otherBy ? `${c.otherBy}’s` : 'your other'} version`, c.hereBy ? `Keep the version on your page (${c.hereBy}’s)` : 'Keep your version'] : c.reject.length ? ['Mark as seen', c.did === 'added' ? 'Take it out again' : 'Put the old version back'] : ['Mark as seen', ''];
+    const [yes, no] = c.type === 'conflict' ? [isCheck ? 'Mark as checked: it belongs together' : `Use ${c.otherBy ? `${c.otherBy}’s` : 'your other'} version`, c.isHereTheirs ? `Keep ${c.hereBy}’s version` : c.hereBy ? `Keep the version on your page (${c.hereBy}’s)` : 'Keep your version'] : c.reject.length ? ['Mark as seen', c.did === 'added' ? 'Take it out again' : 'Put the old version back'] : ['Mark as seen', ''];
     const more = asks ? ' with Comment' : '';
     row.append(btn(`Accept${more}`, yes, 'accept', () => void this.decide(s, [c], true, asks ? say() : '')));
     if (this.canReject(c)) row.append(btn(`Reject${more}`, no, 'reject', () => void this.decide(s, [c], false, asks ? say() : '')));

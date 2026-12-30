@@ -9,6 +9,7 @@
 // again and the scheme is laid out again, the conditions going with their arrows. A species moved
 // by hand keeps its new place, and the arrows to and from it follow it.
 
+import { minOf } from '../io/min-max';
 import { scaleInBox, type Arrow, type Caption, type Doc, type Entity, type Frame, type StepRoles, type TextRun } from '../model';
 import { add, arcCenter, cross, dist, dot, inPolygon, mul, sub, type Rect, type Vec } from '../geom';
 import { newArrowSizes, scaleOwnLabels, scaleOwnWidths } from '../style';
@@ -610,7 +611,7 @@ function circleMiddle(doc: Doc, arrows: number[]): Vec | null {
 function moveFrameBy(doc: Doc, m: Measure, f: Frame, dx: number, dy: number): void {
   const mem = frameMembers(doc, f);
   // (and the boxes and brackets drawn round its structures that aren't in the frame's own list)
-  moveShapesRoundAll(doc, m, mem.atoms, { x: dx, y: dy }, mem.shapes);
+  moveShapesRoundAll(doc, m, mem.atoms, { x: dx, y: dy }, mem.captions, mem.shapes);
   structureMover(doc)(mem.atoms, { x: dx, y: dy }, undefined, mem.shapes);
   for (const id of mem.captions) { const c = doc.captions.get(id); if (c) doc.updateCaption(id, { x: c.x + dx, y: c.y + dy }); }
   for (const id of mem.arrows) { const a = doc.arrows.get(id); if (a) doc.updateArrow(id, { tail: { x: a.tail.x + dx, y: a.tail.y + dy }, head: { x: a.head.x + dx, y: a.head.y + dy } }); }
@@ -1008,7 +1009,7 @@ function fragmentFirsts(doc: Doc, atoms: number[]): number[] {
     if (seen.has(a) || !doc.atoms.has(a)) continue;
     const frag = [...doc.fragmentOf(a)];
     for (const x of frag) seen.add(x);
-    firsts.push(Math.min(...frag));
+    firsts.push(minOf(frag));
   }
   return firsts;
 }
@@ -1146,7 +1147,7 @@ export function fillHolder(doc: Doc, m: Measure, holder: number, atoms: number[]
     if (seen.has(a) || !doc.atoms.has(a)) continue;
     const frag = [...doc.fragmentOf(a)];
     for (const x of frag) seen.add(x);
-    firsts.push(Math.min(...frag));
+    firsts.push(minOf(frag));
   }
   if (!firsts.length) return false;
   doc.removeShape(holder);

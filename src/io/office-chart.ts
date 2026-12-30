@@ -255,7 +255,7 @@ export function cachesOf(doc: Document, cut?: { values: number }, file: { values
       if (n > each) points = Math.max(points, each);
       return n > each;
     });
-    return cachesUpTo(doc, cut, file, { points, all: CACHE_TOTAL });
+    return cachesUpTo(doc, cut, file, { points, all: CACHE_TOTAL, shared: true });
   }
   Object.assign(file, counted);
   if (cut) cut.values += lost.values;
@@ -263,12 +263,12 @@ export function cachesOf(doc: Document, cut?: { values: number }, file: { values
 }
 
 /** cachesOf, with at most `most.points` of each (all that are in the file without it); `state`: whether one had more than MAX_POINTS, whether one was left out for room, and how long each is. */
-function cachesUpTo(doc: Document, cut: { values: number } | undefined, file: { values: number; empty?: number }, most: { points?: number; all: number }, state?: { long: boolean; over: boolean; sizes: number[] }): ChartCache[] {
+function cachesUpTo(doc: Document, cut: { values: number } | undefined, file: { values: number; empty?: number }, most: { points?: number; all: number; /** The points are what the longest are cut to: none gets more than it had room for by itself. */ shared?: boolean }, state?: { long: boolean; over: boolean; sizes: number[] }): ChartCache[] {
   const out: ChartCache[] = [];
   const pointsOf = (places: number[], count: string | null | undefined): number => {
     // (and the empty places after the last point, where most of those the file counts have one)
     const said = Number(count), last = lastPlace(places, MAX_ROWS), whole = said > last && said <= MAX_ROWS && !isSparse(said, places.length) ? said : last;
-    const n = most.points ?? Math.max(MAX_POINTS, whole);
+    const own = Math.max(MAX_POINTS, whole), n = most.points === undefined ? own : most.shared ? Math.min(most.points, own) : most.points;
     if (state && n > MAX_POINTS) state.long = true;
     return n;
   };

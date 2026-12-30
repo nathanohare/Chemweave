@@ -26,6 +26,8 @@ describe('sameData', () => {
     expect(sameData({ a: [1, 2] }, { a: [2, 1] })).toBe(false);
     expect(sameData({ a: 1 }, { a: 1, b: 0 })).toBe(false);
     expect(sameData([], {})).toBe(false);
+    // (a place in an array with nothing in it)
+    expect(sameData([, 1], [2, 1])).toBe(false);
   });
 });
 
