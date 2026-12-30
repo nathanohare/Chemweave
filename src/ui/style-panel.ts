@@ -17,6 +17,7 @@ import { COMMON_ADDUCTS } from '../chem/hrms';
 import { DOT_DENSITY, hasOutline, lineClear, PATTERN_CHOICES, PATTERNS, RING_FILL_COLOUR, patternSwatch, RING_PATTERN_COLOUR, patternSpacing, ringShadowSize, shadowLook } from '../render/fills';
 import { arrowKind, drawnKind, plainMeasure, type Role } from '../chem/reaction';
 import { chargeSpot } from '../chem/charge-signs';
+import { METAL_COUNTED_INFO, metalCounted } from '../chem/held-ligand';
 import { atomStereoText, bondStereoText, ownStereoLabel, setStereoShown, setStereoSize, setStereoText, shownDescriptor, stereoSize, stereoText } from '../chem/stereo';
 import { arialWidth } from '../text-metrics';
 import { applyCharge, type Selection } from '../editor/editor';
@@ -2355,8 +2356,9 @@ export class StylePanel {
     const info = this.doc.stereo;
     const n = centres.length + dbls.length;
     this.heading(n > 1 ? 'Stereo labels' : centres.length ? 'Stereocenter' : 'Double bond');
-    const found = [...centres.map((a) => info?.atom(a.id)), ...dbls.map((b) => info?.bond(b.id))].filter((d) => !!d);
-    if (found.length) this.note(`Calculated: ${found.map((d) => shownDescriptor(d!)).join(', ')}`);
+    const found = [...centres.map((a) => [info?.atom(a.id), metalCounted(this.doc, a.id)] as const), ...dbls.map((b) => [info?.bond(b.id), ''] as const)].filter(([d]) => !!d);
+    if (found.length) this.note(`Calculated: ${found.map(([d, metal]) => shownDescriptor(d!) + metal).join(', ')}`);
+    if (found.some(([, metal]) => metal)) addInfo(this.body.lastElementChild as HTMLElement, METAL_COUNTED_INFO);
     if (centres.some((a) => info?.undecided?.('a', a.id)) || dbls.some((b) => info?.undecided?.('b', b.id))) {
       this.note('Can\'t be calculated here.');
       this.help('An R, Ar or unrecognized group determines priority here, so CIP rules can\'t assign a label. Type one below if needed.');

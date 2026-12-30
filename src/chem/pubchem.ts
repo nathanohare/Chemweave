@@ -295,7 +295,12 @@ function densityTexts(view: unknown, title: string): string[] {
 /** Whether a melting point's text, or a density's, gives something of the compound's own and not only of a solution. */
 const ownMelting = (t: string): boolean => !!ownTemperature(t).trim();
 // (a density's may name only the strength after the value, "1.23 for 70% solution")
-const ownDensity = (t: string): boolean => withoutSolutions(t).split(';').some((part) => !!part.trim() && !anotherDensity(part) && !anotherDensity(part.replace(/^\D{0,40}\d{1,4}(?:\.\d{1,8})?/, '')));
+const ownDensity = (t: string): boolean => {
+  const all = t.split(';').filter((part) => part.trim()), own = all.filter(isOwnDensity);
+  // (nor is a remark beside a solution's a density, "1.18 for 37% HCl; will sink at 20 °C"; a gas's in g/L is one, though not read as a number here)
+  return own.length === all.length ? own.length > 0 : own.some((part) => readDensity([part]) !== null || /\d ?[mk]?g ?\/ ?(?:L|dm|m|cu)/i.test(part));
+};
+const isOwnDensity = (t: string): boolean => withoutSolutions(t).split(';').some((part) => !!part.trim() && !anotherDensity(part) && !anotherDensity(part.replace(/^\D{0,40}\d{1,4}(?:\.\d{1,8})?/, '')));
 
 /** Everything the Analysis panel shows for a compound, by its PubChem number; `smiles`, its structure, tells a salt's own boiling point from its solution's. */
 export async function pubchemCompound(cid: number, fetchFn: Fetch = fetch, smiles = ''): Promise<Compound> {

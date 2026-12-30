@@ -11,7 +11,7 @@
 // and structures are files of their own beside it, named by their SHA-256.
 
 import { HISTORY_FILE, hashOf, itemsOf, type Blobs, type BlobValue, type Files, type Items } from '../merge/items';
-import { hasSeen, newState, type Entry } from '../merge/engine';
+import { hasSeen, MOST_UNSAID_CELLS, newState, type Entry } from '../merge/engine';
 import { addEntries, openHistory, recordOutside, readEntry, type History } from '../merge/history';
 import { changesOf } from '../merge/record';
 import { isObj, regOf } from '../merge/registers';
@@ -31,18 +31,16 @@ export function writeChangeFile(f: ChangeFile): Uint8Array {
   return out;
 }
 
-/** The most cells of a file's tables that only their rows and columns name: put together, 2,000 empty rows of 2,000 columns took 2.6 GB. */
-const MOST_UNSAID_CELLS = 500_000;
-
-/** Whether the entries make tables far larger than what they say of the cells. (Chemweave leaves a blank cell out, so some of its own are unsaid: a table of 5,000 rows and 100 columns may be empty.) */
+/** Whether the entries, by themselves, make tables far larger than what they say of the cells (MOST_UNSAID_CELLS). What several files make together is told when they are put together (View.grid). */
 function hasHugeTables(entries: readonly Entry[]): boolean {
   const tables = new Map<string, { row: Set<string>; col: Set<string>; cells: Set<string> }>();
   for (const e of entries) for (const c of e.changes) {
-    const r = c.after === null ? null : regOf(c.key);
+    const r = regOf(c.key);
     if (r?.type !== 'row' && r?.type !== 'col' && r?.type !== 'cell') continue;
     let t = tables.get(r.item);
     if (!t) tables.set(r.item, t = { row: new Set(), col: new Set(), cells: new Set() });
-    if (r.type === 'cell') t.cells.add(c.key); else t[r.type].add(r.part!);
+    // (a row or column taken out again is none)
+    if (r.type === 'cell') { if (c.after !== null) t.cells.add(c.key); else t.cells.delete(c.key); } else if (c.after === null) t[r.type].delete(r.part!); else t[r.type].add(r.part!);
   }
   return [...tables.values()].reduce((n, t) => n + Math.max(0, t.row.size * t.col.size - t.cells.size), 0) > MOST_UNSAID_CELLS;
 }
@@ -102,7 +100,7 @@ export function madeFrom(h: History, items: Items, had: ReadonlySet<string> | nu
   };
   const all = h.state.entries, inIt = new Set<Entry>();
   // (with all that those known to be in it were made after)
-  if (had) for (const e of all) if (had.has(e.id)) for (const x of all) if (x === e || hasSeen(e, x)) inIt.add(x);
+  if (had) all.forEach((e, i) => { if (had.has(e.id)) for (const x of all.slice(0, i + 1)) if (x === e || hasSeen(e, x)) inIt.add(x); });
   const whole = fit(had ? all.filter((e) => inIt.has(e)) : all);
   let now = whole;
   if (!now.size) return now.entries;

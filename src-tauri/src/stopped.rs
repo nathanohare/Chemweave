@@ -3,7 +3,7 @@
 //! part of a problem report. Nothing is sent anywhere, and no note holds a file's name, a path or
 //! anything from a document: only what kind of stop it was, and numbers.
 //!
-//! - "stop-<time>.txt": the page's process ended or stopped answering, Windows was closing, or
+//! - "stop-<time>-<n>.txt": the page's process ended or stopped answering, Windows was closing, or
 //!   the app's own code hit a fault (the exception's number, and where in which module).
 //! - "shell.txt": when the app itself (not the page) was last running, every half minute, and when it
 //!   started. The page keeps a time of its own, so the two together tell a frozen page from an app that ended.
@@ -13,11 +13,14 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+#[cfg(desktop)]
+use std::time::Instant;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The diagnostics folder, set once at the start.
 static DIR: OnceLock<PathBuf> = OnceLock::new();
 /// Whether the page loaded last has started (page_back).
+#[cfg(desktop)]
 static BACK: AtomicBool = AtomicBool::new(true);
 /// How often the app says it is running (BEAT_MS in src/diagnostics.ts).
 const BEAT: Duration = Duration::from_secs(30);
@@ -86,10 +89,13 @@ fn keep_last(dir: &Path) {
 
 /// How often the page may be loaded again before the person is asked: a page that ends each time it
 /// is loaded must not go round for ever.
+#[cfg(desktop)]
 const TRIES: usize = 2;
+#[cfg(desktop)]
 const TRIES_IN: Duration = Duration::from_secs(5 * 60);
 
 /// Whether to try once more, given when it was tried before (`now` joins them).
+#[cfg(desktop)]
 fn again(tried: &mut Vec<Instant>, now: Instant) -> bool {
     tried.retain(|t| now.duration_since(*t) < TRIES_IN);
     tried.push(now);
@@ -98,7 +104,9 @@ fn again(tried: &mut Vec<Instant>, now: Instant) -> bool {
 
 /// The page's process ended: the window shows nothing that works, and its closing question can't be
 /// asked, so not even the X closes it. The page is loaded again, and offers the recovery copies as it
-/// does after any stop. (From a thread of its own: this is called from inside the page's own event.)
+/// does after any stop. (From a thread of its own: this is called from inside the page's own event.
+/// Not on an iPad, where nothing says that the page ended.)
+#[cfg(desktop)]
 pub(crate) fn page_ended(app: &tauri::AppHandle) {
     static TRIED: Mutex<Vec<Instant>> = Mutex::new(Vec::new());
     let more = again(&mut TRIED.lock().unwrap_or_else(|e| e.into_inner()), Instant::now());
@@ -136,10 +144,12 @@ pub(crate) fn page_ended(app: &tauri::AppHandle) {
 }
 
 /// How long a page loaded again may take to start.
+#[cfg(desktop)]
 const BACK_IN: Duration = Duration::from_secs(90);
 
 /// The page has started (keep_list).
 pub(crate) fn page_back() {
+    #[cfg(desktop)]
     BACK.store(true, Ordering::SeqCst);
 }
 
@@ -255,7 +265,7 @@ fn failed_reason(reason: i32) -> &'static str {
 
 #[cfg(windows)]
 mod imp {
-    use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::SeqCst};
+    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::SeqCst};
     use std::sync::OnceLock;
     use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2ProcessFailedEventArgs2, COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_REASON};
     use webview2_com::ProcessFailedEventHandler;
@@ -323,6 +333,7 @@ mod imp {
 
     /// The fault: its number and address, for the thread that writes it down.
     static CODE: AtomicU32 = AtomicU32::new(0);
+    static FAULTED: AtomicBool = AtomicBool::new(false);
     static AT: AtomicUsize = AtomicUsize::new(0);
     /// 0: none yet; 1: to be written; 2: written.
     static STAGE: AtomicU32 = AtomicU32::new(0);
@@ -354,7 +365,8 @@ mod imp {
         let record = unsafe { info.as_ref().and_then(|i| i.ExceptionRecord.as_ref()) };
         if let (Some(r), Some(writer)) = (record, WRITER.get()) {
             // (only the first fault: one while it is being written goes straight on)
-            if AT.compare_exchange(0, r.ExceptionAddress as usize, SeqCst, SeqCst).is_ok() {
+            if !FAULTED.swap(true, SeqCst) {
+                AT.store(r.ExceptionAddress as usize, SeqCst);
                 CODE.store(r.ExceptionCode.0 as u32, SeqCst);
                 STAGE.store(1, SeqCst);
                 writer.unpark();
@@ -375,6 +387,10 @@ mod imp {
 
     /// The file name (never the folder) of the module holding an address, and where it starts.
     fn module_at(at: usize) -> (String, usize) {
+        // (a call through nothing: Windows would take address 0 for the app itself)
+        if at == 0 {
+            return ("unknown".into(), 0);
+        }
         let mut m = HMODULE::default();
         let flags = GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
         if unsafe { GetModuleHandleExW(flags, windows::core::PCWSTR(at as *const u16), &mut m) }.is_err() {
@@ -383,7 +399,8 @@ mod imp {
         let mut buf = [0u16; 520];
         let n = unsafe { GetModuleFileNameW(Some(m), &mut buf) } as usize;
         let path = String::from_utf16_lossy(&buf[..n.min(buf.len())]);
-        (path.rsplit(['\\', '/']).next().unwrap_or("unknown").to_owned(), m.0 as usize)
+        let name = path.rsplit(['\\', '/']).next().filter(|n| !n.is_empty()).unwrap_or("unknown");
+        (name.to_owned(), m.0 as usize)
     }
 }
 

@@ -196,7 +196,7 @@ describe('A check by the AI Assistant', () => {
 
 describe('Add Numbered to Library in a document with no compound numbers', () => {
   it('names no menu a document lacks', async () => {
-    const run = fromMain<() => Promise<unknown>>('numberedForLibrary', { chem: { ready: true }, ws: { mainOf: (t: unknown) => t }, focusTab: () => ({ document: { t: { objects: {} } } }), usedObjects: () => [], structuresFor: () => [], partsOf: () => [], withSmiles: () => [], shownFigure: () => null, engineDownText: () => '' });
+    const run = fromMain<() => Promise<unknown>>('numberedForLibrary', { chem: { ready: true }, ws: { mainOf: (t: unknown) => t }, focusTab: () => ({ document: { t: { objects: {} } } }), usedObjects: () => [], structuresFor: () => [], partsOf: () => [], withSmiles: () => [], shownFigure: () => null, atomBudget: () => ({ left: 1 }), engineDownText: () => '' });
     expect(await run()).toBe('No structure in this document has a compound number under it: double-click a structure and type its number under it.');
   });
 });
