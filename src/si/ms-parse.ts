@@ -318,7 +318,7 @@ export const ISOLATED_ONLY = /^\s?(\d+(?:\.\d+)?)\s?%\s?(?:isolated(?:\syield)?|
 /** parseValues, with the text it read (normalized) and the places in it that its values take up. */
 function valuesWithPlaces(text: string): { found: Values; t: string; spans: [number, number][] } {
   // (runs of spaces read as one: the patterns below would retry from each space of a long run)
-  const t = oneSpace(methodAside(ratioPoints(slashErs(valuesFirst(decimalCommas(oneSpace(normalizeValues(text))), true)))));
+  const t = oneSpace(methodAside(ratioPoints(slashErs(valuesFirst(decimalCommas(oneSpace(normalizeValues(text))), true))), true));
   const found: Values = {};
   const spans: [number, number][] = [];
   // (each character that a value has, so that a text with thousands of values isn't read again for each)
@@ -1244,12 +1244,12 @@ const SHORTENED = /(?:^|[^A-Za-z\d])(?:[A-Z][a-z]{0,5}|al|cf|etc|approx|ca|[eE]\
 /** The end of a sentence that gave a yield, ee, er or dr. */
 const ENDS_RESULT = /(?:%|[\d\s](?:ee|er|dr|e\.[er]|d\.r|yield)|\d\s?:\s?\d{1,3})(?:\s?\([^()]{0,40}\))?$/;
 /** A compound's number, or more of them, and a verb: the start of a sentence of its own. */
-const STARTS_RESULT = /^\d{1,3}[a-z]{1,2}(?:(?:, and|,| and) \d{1,3}[a-z]{1,2}){0,6} (?:was|were|is|are|gave|had|has|showed|formed|could|afforded|furnished|provided)\b/;
+const STARTS_RESULT = /^\d{1,3}[a-z]{1,2}(?:(?:, and|,| and|,? or) \d{1,3}[a-z]{1,2}){0,6} (?:was|were|is|are|gave|had|has|showed|formed|could|afforded|furnished|provided)\b/;
 /** A text's sentences, and the parts of one after a semicolon. A point inside short brackets ("(Dr. Example)") ends none. */
 function sentencesOf(t: string): string[] {
   const out: string[] = [];
   let from = 0, inBrackets = false;
-  for (const m of t.matchAll(/([.;])\s+(?=[A-Z(]|\d{1,3}[a-z]\s)/g)) {
+  for (const m of t.matchAll(/([.;])\s+(?=[A-Z(]|\d{1,3}[a-z]{1,2}[\s,])/g)) {
     const next = m.index + m[0].length;
     // (a compound's number starts a sentence after one with such brackets; elsewhere it isn't known to, "cf. 3b")
     // (and after a result, "… 94% ee. 3b was …")

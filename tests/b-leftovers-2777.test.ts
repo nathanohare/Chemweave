@@ -112,9 +112,25 @@ describe('an ee, er or dr', () => {
     expect(parseValues('10:1 dr (NMR), 97:3 er')).toMatchObject({ er: '97:3', dr: '10:1' });
   });
   it('is not the ratio of an eluent', () => {
-    for (const t of ['er (HPLC) 90:10 hexanes/iPrOH', 'er (HPLC): 90:10 hexanes/iPrOH', 'er (HPLC) 90:10 (heptane/EtOH)', 'er (HPLC) 90:10 scCO2/MeOH']) expect([t, parseValues(t).er, imported(`White solid. ${t}.`).values.ee]).toEqual([t, undefined, undefined]);
+    for (const t of ['er (HPLC) 90:10 hexanes/iPrOH', 'er (HPLC): 90:10 hexanes/iPrOH', 'er (HPLC) 90:10 scCO2/MeOH', 'er (HPLC) 90:10 DCM/MeOH', 'er (HPLC) 90:10 CH2Cl2/MeOH', 'er (HPLC) 90:10 hexanes/2-propanol', 'er (HPLC) 90:10 (v/v) hexanes/iPrOH']) expect([t, parseValues(t).er, imported(`White solid. ${t}.`).values.ee]).toEqual([t, undefined, undefined]);
     for (const t of ['er (HPLC) 97:3 THF adduct', 'er (HPLC) 97:3']) expect([t, parseValues(t).er, imported(`White solid. ${t}.`).values.ee]).toMatchObject([t, '97:3', { value: '97:3 er' }]);
     expect(parseValues('er (HPLC) 97:3, hexanes/iPrOH 90:10').er).toBe('97:3');
+  });
+  it('is the er where the solvents come after it in brackets', () => {
+    for (const t of ['er (HPLC) 97:3 (hexanes/iPrOH)', 'er (HPLC) 97:3 (hexanes/iPrOH = 90:10)', 'er (HPLC): 97:3 (CO2/MeOH 85:15)', 'er (HPLC), 97:3 (hexanes/iPrOH 90:10)', 'er (chiral HPLC) 97:3 (n-hexane/iPrOH 95:5, 1 mL/min, 254 nm)']) expect([t, parseValues(t).er, imported(`White solid. ${t}.`).values.ee]).toMatchObject([t, '97:3', { value: '97:3 er' }]);
+    expect(imported('White solid. dr (HPLC) 95:5 (MeCN/water 60:40).').values.dr).toMatchObject({ value: '95:5' });
+  });
+  it('is left as text where it may be the er or the eluent, or one of two', () => {
+    for (const t of ['er (HPLC), 90:10 (hexanes/iPrOH).', 'er (HPLC); 90:10 (hexanes/iPrOH).', 'ee (HPLC), 80% before recrystallization, 98% after.', 'ee (HPLC), 94% (major), ee (HPLC), −80% (minor).']) {
+      const c = imported(`White solid. ${t}`);
+      expect([t, c.values.ee, c.unrecognised]).toEqual([t, undefined, [t]]);
+    }
+    expect(imported('White solid. er (HPLC), 90:10 (hexanes/iPrOH), 97:3 er.').values.ee).toMatchObject({ value: '97:3 er' });
+  });
+  it('with a nucleus in the brackets is no spectrum, and an ee no yield', () => {
+    for (const t of ['dr [1H NMR] 10:1.', 'dr [HPLC analysis] 10:1.']) { const c = imported(`White solid. ${t}`); expect([t, c.values.dr?.value, c.values.nmr, c.unrecognised]).toEqual([t, '10:1', undefined, []]); }
+    for (const t of ['ee [HPLC] 94%', 'ee (HPLC), 94%']) expect(imported(`White solid (45 mg, ${t}).`).values).toMatchObject({ yield: { mass: '45', mass_unit: 'mg' }, ee: { value: '94% ee' } });
+    expect(imported('White solid (45 mg, ee (HPLC), 94%).').values.yield).not.toHaveProperty('percent');
   });
 });
 
@@ -123,6 +139,8 @@ describe('sentences', () => {
     expect(sentenceRecords('3a was obtained in 85% yield and 94% ee. 3b was obtained in 80% yield.')).toMatchObject([{ ids: ['3a'], yield: '85', ee: '94' }, { ids: ['3b'], yield: '80' }]);
     expect(sentenceRecords('3a gave 94% ee (HPLC). 3b afforded 80% ee.')).toMatchObject([{ ids: ['3a'], ee: '94' }, { ids: ['3b'], ee: '80' }]);
     expect(sentenceRecords('3a was obtained in 85% yield. 3b and 3c were obtained in 80% yield.')).toMatchObject([{ ids: ['3a'], yield: '85' }]);
+    expect(sentenceRecords('3a was obtained in 85% yield and 94% ee. 3aa was obtained in 80% yield.')).toMatchObject([{ ids: ['3a'], yield: '85' }, { ids: ['3aa'], yield: '80' }]);
+    expect(sentenceRecords('3a was obtained in 85% yield. 3b, 3c and 3d were obtained in 80% yield.')).toMatchObject([{ ids: ['3a'], yield: '85' }]);
     // (the point of a shortened word ends none)
     expect(sentenceRecords('As in ref. 3b was used, 3a had 94% ee.')).toMatchObject([{ ids: ['3a'], ee: '94' }]);
   });

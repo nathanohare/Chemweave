@@ -254,7 +254,9 @@ const WORD = /[\p{L}\p{N}_]/u, WORD_POINT = /[\p{L}\p{N}_.]/u;
 // (the mass number in plain or superscript digits: "1H NMR" or "¹H NMR"; the decoupled nuclei and the dash before NMR as
 // printing reads a heading, blocks.ts NMR_HEADING: "13C{1H, 19F} NMR", "13C{H} NMR", "1H–NMR"; a long dash
 // between spaces only before the heading's brackets, as "compound 3B – NMR data match" names a compound)
-export const NMR_HEAD = rx('(?:(?P<mass>[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\\s*(?P<el>[A-Z][a-z]?)|(?P<el2>[A-Z][a-z]?)-(?P<mass2>\\d{1,3}))(?:\\s*\\{\\s*(?:[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\\s*)?[A-Z][a-z]?(?:\\s*,\\s*(?:[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\\s*)?[A-Z][a-z]?)*\\s*\\})?(?:\\s*(?:[-‐‑−]\\s*)?|[–—]\\s?|\\s[–—]\\s?(?=NMR\\s?[(:]))NMR\\b', '', notFollowing(/[\p{L}\p{N}_{]/u));
+/** Whether what starts at `at` is in the brackets of a label's method, "dr [1H NMR] 10:1", "dr [HPLC analysis] 10:1". */
+const ofLabel = (t: string, at: number): boolean => /(?:^|[^A-Za-z])(?:ee|[edr]r|[edr]\.\s?r\.?|e\.\s?e\.?)\s?\[[^()[\]]{0,20}$/.test(t.slice(Math.max(0, at - 32), at)) && /^[^()[\]]{0,40}\]/.test(t.slice(at, at + 41));
+export const NMR_HEAD = rx('(?:(?P<mass>[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\\s*(?P<el>[A-Z][a-z]?)|(?P<el2>[A-Z][a-z]?)-(?P<mass2>\\d{1,3}))(?:\\s*\\{\\s*(?:[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\\s*)?[A-Z][a-z]?(?:\\s*,\\s*(?:[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\\s*)?[A-Z][a-z]?)*\\s*\\})?(?:\\s*(?:[-‐‑−]\\s*)?|[–—]\\s?|\\s[–—]\\s?(?=NMR\\s?[(:]))NMR\\b', '', (m, t) => notFollowing(/[\p{L}\p{N}_{]/u)(m, t) && !ofLabel(t, m.index));
 /** A text with each spectrum's heading written the Romance way, "RMN 13C (101 MHz", "NMR ¹³C{¹H}:" or "13C RMN (", as "13C NMR": as long as before, so places stay the same. */
 const plainNmrHeadings = (text: string): string => (!/RMN|NMR[\s\-‐-―]{1,3}[\d⁰¹²³⁴⁵⁶⁷⁸⁹]/.test(text) ? text : text
   .replace(/([\d⁰¹²³⁴⁵⁶⁷⁸⁹][A-Z][a-z]?(?:\s?\{[^{}]{0,30}\})?[\s\-‐-―]{0,3})RMN(?=\s{0,3}(?:\(|:|δ))/g, '$1NMR')
@@ -267,7 +269,7 @@ const ownAfter = (m: RegExpExecArray, t: string): boolean => {
   return !ratioNext(t, end) || ratioAfterIsOwn(t, end);
 };
 /** The same of an er or ee: a ratio before its label is its own unless the label has one after it ("d.r. 10:1 e.r. 97:3"). */
-const ownEr = (m: RegExpExecArray, t: string): boolean => (/^\s?[\d<≤>≥]/.test(m[0]) ? notFollowing(WORD_POINT)(m, t) && (m[0].includes('%') || !ratioAfterIsOwn(t, m.index + m[0].length)) : ownAfter(m, t));
+const ownEr = (m: RegExpExecArray, t: string): boolean => !ofLabel(t, m.index) && (/^\s?[\d<≤>≥]/.test(m[0]) ? notFollowing(WORD_POINT)(m, t) && (m[0].includes('%') || !ratioAfterIsOwn(t, m.index + m[0].length)) : ownAfter(m, t));
 /** Whether a "dr" at a match's start begins the value: not when the ratio before it is the dr ("10:1 dr (NMR)", "10:1 dr 97:3 er"). */
 const drStarts = (m: RegExpExecArray, t: string): boolean => {
   if (!notFollowing(WORD)(m, t) || !ownAfter(m, t)) return false;
@@ -327,7 +329,9 @@ function cleanState(textIn: string): string {
 }
 
 /** Mass and yield from what a state's parentheses hold: "57.4 mg, 94%", "94% yield", "57 mg, 0.47 mmol, 94%". */
-function insideValues(inside: string): Values {
+function insideValues(insideIn: string): Values {
+  // ("45 mg, ee (HPLC), 94%": an ee's percentage, not the yield)
+  const inside = oneSpace(methodAside(insideIn));
   const out: Values = {};
   const m = search(MASS, inside);
   if (m) { out.mass = m.group('v'); out.mass_unit = unitOf(m.group('u')!); }
