@@ -169,7 +169,8 @@ describe('the points a chart part has beside its references', () => {
     expect(read([[250_001, every(1000, 251)], [250_001, every(500, 501)]])).toMatchObject({ lengths: [250_001, 250_001], cut: false, file: { values: 752 } });
   });
   it('are cut to one length where the chart has more than a million, so that no series is left out and the room is used', () => {
-    expect(read(Array.from({ length: 5 }, () => [250_001, every(1000, 251)] as [number, number[]]))).toMatchObject({ lengths: Array(5).fill(200_000), cut: true, file: { values: 5 * 251 } });
+    // (each series is a point every 1,000 places: 200 of its 251 are among the 200,000 kept, and only those take up room)
+    expect(read(Array.from({ length: 5 }, () => [250_001, every(1000, 251)] as [number, number[]]))).toMatchObject({ lengths: Array(5).fill(200_000), cut: true, file: { values: 5 * 200 } });
     expect(read([[900_001, every(1000, 901)], [60_000, every(1000, 60)], [60_000, every(1000, 60)]])).toMatchObject({ lengths: [880_000, 60_000, 60_000], cut: true });
     expect(read(Array.from({ length: 20 }, () => [150_001, every(1000, 151)] as [number, number[]])).lengths).toEqual(Array(10).fill(100_000));
   });

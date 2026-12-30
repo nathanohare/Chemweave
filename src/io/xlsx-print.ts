@@ -4,7 +4,7 @@
 // _xlnm.Print_Titles, 18.2.5), and pictures, shapes and text boxes in the sheet's drawing part
 // (SpreadsheetML drawing, 20.5).
 
-import { xml, xmlAttr, hex6, kids, kid, rAttr, bareFormula, emuOf } from './ooxml';
+import { xml, xmlAttr, hex6, szOf, kids, kid, rAttr, bareFormula, emuOf } from './ooxml';
 import { applyColorMods, dmlFraction, partsColorHex, systemColorHex } from './dml-color';
 import { adjustGdFor, avLst, readAdjustGd } from './picture-xml';
 import { colName, quoteSheet, MAX_COLS, MAX_ROWS, Range, colIndex } from '../sheet/refs';
@@ -277,8 +277,8 @@ export function objectAnchorXml(o: SheetObject, to: Corner, n: number, at: { x: 
     const v = o.valign ?? (o.kind === 'text' ? 'top' : 'middle'), a = o.align ?? (o.kind === 'text' ? 'left' : 'center');
     const anchor = v === 'middle' ? 'ctr' : v === 'bottom' ? 'b' : 't';
     const algn = a === 'center' ? 'ctr' : a === 'right' ? 'r' : 'l';
-    const rPr = `<a:rPr lang="en-US" sz="${Math.round((o.size ?? 11) * 100)}"${o.bold ? ' b="1"' : ''}${o.italic ? ' i="1"' : ''}>${solid(look.color)}${o.font ? `<a:latin typeface="${xmlAttr(o.font)}"/>` : ''}</a:rPr>`;
-    const paras = (o.text ?? '').split('\n').map((line) => `<a:p><a:pPr algn="${algn}"/>${line ? `<a:r>${rPr}<a:t>${xml(line)}</a:t></a:r>` : `<a:endParaRPr lang="en-US" sz="${Math.round((o.size ?? 11) * 100)}"/>`}</a:p>`).join('');
+    const rPr = `<a:rPr lang="en-US" sz="${szOf(o.size ?? 11)}"${o.bold ? ' b="1"' : ''}${o.italic ? ' i="1"' : ''}>${solid(look.color)}${o.font ? `<a:latin typeface="${xmlAttr(o.font)}"/>` : ''}</a:rPr>`;
+    const paras = (o.text ?? '').split('\n').map((line) => `<a:p><a:pPr algn="${algn}"/>${line ? `<a:r>${rPr}<a:t>${xml(line)}</a:t></a:r>` : `<a:endParaRPr lang="en-US" sz="${szOf(o.size ?? 11)}"/>`}</a:p>`).join('');
     body = `<xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="${n}" name="${name}"${descr}/><xdr:cNvSpPr${o.kind === 'text' ? ' txBox="1"' : ''}/></xdr:nvSpPr>` +
       `<xdr:spPr>${xfrm}<a:prstGeom prst="${PRESET[o.shape ?? 'rect']}"><a:avLst/></a:prstGeom>${fill}${ln}</xdr:spPr>` +
       `<xdr:txBody><a:bodyPr vertOverflow="clip" horzOverflow="clip" wrap="square" rtlCol="0" anchor="${anchor}"/><a:lstStyle/>${paras}</xdr:txBody></xdr:sp>`;

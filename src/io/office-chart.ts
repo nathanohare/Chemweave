@@ -183,6 +183,8 @@ function embeddedBook(pkg: PackageReader, path: string, doc: Document): { xlsx?:
 
 /** The places a cache's points say they have (c:pt idx), read once: a cache can hold a great many. */
 const placesOf = (pts: Element[]): number[] => pts.map((p) => Number(p.getAttribute('idx')));
+/** How many of the points at these places are in the first `count`. */
+const keptOf = (places: number[], count: number): number => places.reduce((n, i) => n + (Number.isInteger(i) && i >= 0 && i < count ? 1 : 0), 0);
 
 /** A cache's point count: a whole number from 0 to `most` (the points past that left out, and counted in `cut`). */
 function pointCount(v: string | null | undefined, places: number[], cut?: { values: number }, most = MAX_POINTS): number {
@@ -298,7 +300,7 @@ function cachesUpTo(doc: Document, cut: { values: number } | undefined, file: { 
       const pts = kids(lvl, 'pt');
       const places = placesOf(pts), count = pointCount(lvl.getAttribute('ptCount'), places, cut, pointsOf(places, lvl.getAttribute('ptCount'))), sparse = isSparse(count, pts.length);
       const ref = block ? block.ref(li) : f;
-      if (!room(count, pts.length, emptyIn(places, count, sparse, ref))) return;
+      if (!room(count, keptOf(places, count), emptyIn(places, count, sparse, ref))) return;
       const values: string[] = emptyValues(count, sparse);
       for (let k = 0; k < pts.length; k++) {
         const i = places[k];
@@ -321,7 +323,7 @@ function cachesUpTo(doc: Document, cut: { values: number } | undefined, file: { 
       if (!f || !cache) continue;
       const pts = kids(cache, 'pt');
       const places = placesOf(pts), said = kids(cache, 'ptCount')[0]?.getAttribute('val'), count = pointCount(said, places, cut, pointsOf(places, said)), sparse = isSparse(count, pts.length);
-      if (!room(count, pts.length, emptyIn(places, count, sparse, f))) continue;
+      if (!room(count, keptOf(places, count), emptyIn(places, count, sparse, f))) continue;
       const values: string[] = emptyValues(count, sparse);
       for (let k = 0; k < pts.length; k++) {
         const i = places[k];
@@ -339,16 +341,16 @@ function cachesUpTo(doc: Document, cut: { values: number } | undefined, file: { 
     const cache = kids(el, 'multiLvlStrCache')[0];
     const lvls = kids(cache, 'lvl');
     const places = lvls.flatMap((l) => placesOf(kids(l, 'pt')));
-    const said = kids(cache, 'ptCount')[0]?.getAttribute('val'), n = pointCount(said, places, cut, pointsOf(places, said));
     // (a reference with no cache covers every level its block has, as the Excel reader counts them)
     // (which way the block runs is told by the count the file gives, as the Excel reader tells it: none when it gives none)
     const given = Number(kids(cache, 'ptCount')[0]?.getAttribute('val') ?? 0) || 0;
     const block = levelBlock(kids(el, 'f')[0]?.textContent ?? '', lvls.length || Number.MAX_SAFE_INTEGER, given, seriesAcross(el));
     if (!block) continue;
+    const said = kids(cache, 'ptCount')[0]?.getAttribute('val'), n = pointCount(said, places, cut, pointsOf(places, said));
     lvls.forEach((lvl, li) => {
       const pts = kids(lvl, 'pt');
       const sparse = isSparse(n, pts.length);
-      if (li >= block.levels || !room(n, pts.length, emptyIn(placesOf(pts), n, sparse, block.ref(li)))) return;
+      if (li >= block.levels || !room(n, keptOf(placesOf(pts), n), emptyIn(placesOf(pts), n, sparse, block.ref(li)))) return;
       const values = emptyValues(n, sparse);
       for (const pt of pts) {
         const i = Number(pt.getAttribute('idx'));

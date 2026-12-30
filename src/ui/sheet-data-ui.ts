@@ -3,6 +3,7 @@
 // Special (Ctrl+Alt+V), Text to Columns, Remove Duplicates, Flash Fill (Ctrl+E), Sort with
 // several levels, Advanced Filter, and Freeze Panes and Split on the View tab.
 
+import { wholeChars } from '../text/clusters';
 import { withInfo, addInfo } from './info-tip';
 import type { SheetView } from './sheet-view';
 import { popupMenu } from './sheet-view';
@@ -636,7 +637,8 @@ export class SheetData {
     delim.append(el('legend', undefined, 'Delimiters'));
     const ds = { tab: check('Tab', guess === '\t'), semi: check('Semicolon', guess === ';'), comma: check('Comma', guess === ','), space: check('Space', guess === ' ') };
     const other = el('input');
-    other.maxLength = 1;
+    // (one character as people see it: an emoji is several units)
+    other.maxLength = 16;
     other.size = 2;
     const otherRow = el('label', 'ask-row ask-check');
     const otherBox = el('input');
@@ -661,7 +663,7 @@ export class SheetData {
     let formats: SplitOptions['formats'] = [];
     const options = (): SplitOptions => ({
       mode: mode.value(),
-      delimiters: (ds.tab.box.checked ? '\t' : '') + (ds.semi.box.checked ? ';' : '') + (ds.comma.box.checked ? ',' : '') + (ds.space.box.checked ? ' ' : '') + (otherBox.checked ? other.value : ''),
+      delimiters: [ds.tab.box.checked ? '\t' : '', ds.semi.box.checked ? ';' : '', ds.comma.box.checked ? ',' : '', ds.space.box.checked ? ' ' : '', otherBox.checked ? wholeChars(other.value)[0] ?? '' : ''].filter(Boolean),
       consecutive: consecutive.box.checked,
       qualifier: qual.value,
       breaks: breaks.value.split(/[,;\s]+/).map(Number).filter((n) => Number.isInteger(n) && n > 0),
@@ -707,7 +709,7 @@ export class SheetData {
     update();
     w.onOk(() => {
       const o = options();
-      if (o.mode === 'delimited' && !o.delimiters) return 'Select at least one delimiter.';
+      if (o.mode === 'delimited' && !o.delimiters?.length) return 'Select at least one delimiter.';
       if (o.mode === 'fixed' && !o.breaks!.length) return 'Enter where to break each line (character positions from the start, such as 10, 18).';
       const at = readCell(dest.value);
       if (!at) return `"${dest.value}" isn't a cell (for example $B$2).`;
@@ -715,7 +717,7 @@ export class SheetData {
       const plan = () => {
         const lines = splitLines(s, R, o), out = textToColumnsRange(s, R, o, at, lines), under = textToColumnsMerge(s, R, o, at, lines);
         const why = out && !fitsOnSheet(out) ? 'The split columns do not fit on the sheet: choose a destination further up or to the left.'
-          : under ? `${rangeName(under)} is merged, so a piece put there would be hidden. Unmerge it first (Home, Merge) or choose another destination.` : undefined;
+          : under ? `${rangeName(under)} is merged, so a piece put there would be hidden. Unmerge it first (Home ▸ Merge) or choose another destination.` : undefined;
         return { why, over: textToColumnsOverwrites(s, R, o, at, lines), split: `${lines.map((x) => shortText(JSON.stringify(x))).join()} ${contentsIn(s, R)}`, out, isCut: lines.some((x) => x.parts.length > 1) };
       };
       const first = plan();
@@ -1029,7 +1031,7 @@ export class SheetData {
             return 'The copied rows do not fit on the sheet: choose a cell further up or to the left.';
           }
           const under = copyUnderMerge(s, { list: L, criteria: C, copyTo: dest }, pass);
-          if (under) return `${rangeName(under)} is merged, so a value copied there would be hidden. Unmerge it first (Home, Merge) or choose another cell to copy to.`;
+          if (under) return `${rangeName(under)} is merged, so a value copied there would be hidden. Unmerge it first (Home ▸ Merge) or choose another cell to copy to.`;
           const block = rangeName({ r1: dest.row, c1: dest.col, r2: dest.row + pass.length, c2: dest.col + L.c2 - L.c1 });
           // (what is there is read only where the copy would cover something: the block can be a whole sheet)
           const covers = extractCovers(s, { list: L, criteria: C, copyTo: dest }, pass.length);

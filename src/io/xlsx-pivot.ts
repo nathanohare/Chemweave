@@ -246,7 +246,7 @@ export function readPivot(table: Document, cache: Document | null, sheetName: st
   const c = cache.documentElement;
   const ws = kid(c, 'cacheSource', 'worksheetSource');
   if (!ws) return null;
-  const sourceName = ws.getAttribute('name');
+  const sourceName = ws.getAttribute('name') || null;
   const ref = ws.getAttribute('ref') ? parseRange(ws.getAttribute('ref')!) : null;
   // (records in another workbook, 18.10.1.95 r:id: named as Excel names them, never taken for a sheet here)
   const link = ws.getAttributeNS(RNS, 'id');
@@ -379,7 +379,7 @@ export function samePivot(a: PivotTable, b: PivotTable, home = '', items?: Recor
   } else {
     const named = (p: PivotTable, table = isTable) => {
       const text = p.source.trim().replace(/^=/, ''), own = sheetName(text), isOne = !!table?.(own ?? { sheet: '', name: text });
-      return `${isOne ? 'table' : 'name'} ${(own && isOne ? own.name : text).toLowerCase()}`;
+      return `${isOne ? 'table' : 'name'} ${(!own ? text : isOne ? own.name : `${own.sheet}!${own.name}`).toLowerCase()}`;
     };
     if (x || y || named(a, wasTable) !== named(b)) return false;
   }

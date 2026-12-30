@@ -7,6 +7,7 @@
 
 import { Doc, type Contents } from '../model';
 import type { Vec } from '../geom';
+import { marksOf } from './pins';
 import { keptRepeatGroups } from './polymer';
 import { hydrogensOfGroups, looseH } from './ring-views';
 import { moveItemShape, type Item } from './reaction';
@@ -161,14 +162,14 @@ export function moveStructure(doc: Doc, atoms: Iterable<number>, brackets: Itera
 export type StructureRemover = (atoms: Iterable<number>) => void;
 
 /**
- * Takes structures out with their repeat brackets: made before anything is removed, and before a
+ * Takes structures out with their repeat brackets, lone pairs, signs and orbitals: made before anything is removed, and before a
  * structure put in their place is there, whose atoms their brackets would enclose. Call inside an edit.
  */
 export function structureRemover(doc: Doc): StructureRemover {
   const bracketsOf = repeatBracketsOf(doc);
   return (atoms) => {
     const ids = new Set(atoms);
-    for (const id of bracketsOf(ids)) doc.removeShape(id);
+    for (const id of new Set([...bracketsOf(ids), ...marksOf(doc, ids)])) doc.removeShape(id);
     for (const id of ids) doc.removeAtom(id);
   };
 }
