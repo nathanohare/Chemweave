@@ -46,7 +46,7 @@ describe('the SMILES of an ordinary Copy', () => {
     return [await (await items.at(-1)!['text/plain']).text(), await engine(smilesMolfile(from, sel.atoms).molblock)];
   };
   /** The molfile Copy puts on the clipboard for a part of a drawing. */
-  const clip = (doc: Doc, part: Doc): Uint8Array => { const from = readAsIn(doc, part); return mdlctOf(from.doc, true, from.held)!; };
+  const clip = (doc: Doc, part: Doc): Uint8Array => { const from = readAsIn(doc, part); return mdlctOf(from.doc, true, from.held, from.flags)!; };
   const picked = (atoms: Iterable<number>, more: Partial<Selection> = {}): Selection => ({ atoms: new Set(atoms), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set(), ...more });
 
   /** A phosphorus or sulfur with three groups, the first on a wedge or hash, and an arrow to a metal, each at an angle in degrees. */
@@ -234,11 +234,11 @@ describe('the SMILES of an ordinary Copy', () => {
 
   /** Atoms by place and element, bonds between them, an arrow or a plain bond to a metal from the first P, and brackets with a number. */
   function drawn(atoms: [number, number, string][], bonds: [number, number, BondDisplay?][], metal: [number, number], joined: BondDisplay, brackets: [number, number, string]): { doc: Doc; own: number[] } {
-    const doc = new Doc(), own: number[] = [], Z: Record<string, number> = { P: 15, F: 9, O: 8, C: 6 };
+    const doc = new Doc(), own: number[] = [], Z: Record<string, number> = { P: 15, F: 9, O: 8, C: 6, N: 7 };
     doc.edit('Draw', () => {
       for (const [x, y, el] of atoms) own.push(doc.addAtom(x, y, Z[el] ?? 15, Z[el] ? {} : { label: el }).id);
       for (const [a, b, mark] of bonds) doc.addBond(own[a], own[b], 1, mark ?? 'solid');
-      doc.addBond(own[atoms.findIndex(([, , el]) => el[0] === 'P')], doc.addAtom(...metal, 46).id, 1, joined);
+      doc.addBond(own[atoms.findIndex(([, , el]) => el[0] === 'P' || /^[NO]/.test(el))], doc.addAtom(...metal, 46).id, 1, joined);
       const [x1, x2, repeat] = brackets;
       doc.addShape({ kind: 'bracket', bracket: 'square', x1, y1: 45, x2: x1, y2: -45 } as never);
       doc.addShape({ kind: 'bracket', bracket: 'square', x1: x2, y1: -45, x2, y2: 45, repeat } as never);
@@ -447,6 +447,131 @@ describe('the SMILES of an ordinary Copy', () => {
       const { doc, own } = labeled('S(NH)', 16, deg, 'dative'), smiles = RDKit.get_mol(want).get_smiles();
       // (no source needed: CH2Cl is on the left and CH2F on the right)
       expect(await allWays(doc, own), String(deg)).toEqual([smiles, smiles, smiles, smiles]);
+    }
+  });
+
+  it('has one hand in the SMILES and the molfile for a sulfoxide with its oxygen drawn S→O', async () => {
+    // (no source needed: the same sulfoxide with its S=O drawn)
+    for (const at of [[90, 210, 330, 270], [90, 180, 0, 270], [0, 90, 270, 180]]) for (const mark of ['wedge', 'hashWedge'] as const) for (const joined of ['dative', 'solid'] as const) {
+      const [double, arrow] = [false, true].map((change) => {
+        const x = ligand(16, at, mark), so = [...x.doc.bonds.values()].find((b) => b.order === 2)!;
+        x.doc.edit('Bond', () => { x.doc.updateBond(x.arrow, { display: joined }); if (change) x.doc.updateBond(so.id, { order: 1, display: 'dative' }); });
+        return x;
+      });
+      const want = said((await both(double.doc, picked(double.own)))[0]);
+      expect(want).toMatch(/[RS]/);
+      expect((await both(arrow.doc, picked(arrow.own))).map(said), `${at} ${mark} ${joined}`).toEqual([want, want]);
+      // (the engine reads no hand beside a bond of type 9, S→O: asked with it as S=O)
+      const from = readAsIn(arrow.doc, copiedDrawing(arrow.doc, picked(arrow.own)));
+      for (const file of [molfileToSave(arrow.doc, arrow.own, ''), molfileToSave(from.doc, arrow.own, '', { held: from.held })]) {
+        expect(file.molblock).toMatch(/^M {2}V30 \d+ 9 /m);
+        expect(said(await engine(file.molblock.replace(/^(M {2}V30 \d+) 9 /m, '$1 2 '))), `${at} ${mark} ${joined}`).toBe(want);
+      }
+    }
+  });
+  /** The R or S of each stereocenter of a SMILES. */
+  const said = (smiles: string | null): string => { const m = RDKit.get_mol(smiles); try { return JSON.parse(m.get_stereo_tags()).CIP_atoms.map(([, l]: [number, string]) => l).join(); } finally { m.delete(); } };
+
+  it('has every unit of numbered brackets that are not selected, the metal bonded to an atom in them or itself in them', async () => {
+    for (const joined of ['dative', 'solid'] as const) {
+      const chain: [number, number, string][] = [[-20, 0, 'C'], [0, 0, 'C'], [20, 0, 'C'], [40, 0, 'C'], [20, 20, 'PMe2']];
+      // (no source needed: the three units written out by hand)
+      const want = RDKit.get_mol('CCC(P(C)C)CC(P(C)C)CC(P(C)C)C').get_smiles();
+      for (const metal of [[20, 60], [22, 38]] as [number, number][]) {
+        const { doc, own } = drawn(chain, [[0, 1], [1, 2], [2, 3], [2, 4]], metal, joined, [-10, 30, '3']), part = copiedDrawing(doc, picked(own));
+        expect(await both(doc, picked(own)), `${joined} ${metal}`).toEqual([want, want]);
+        expect(part.shapes.size).toBe(2);
+        expect(part.atoms.size).toBe(own.length);
+      }
+    }
+  });
+
+  const editor = (doc: Doc, sel: Selection): Editor => {
+    const scene = document.createElement('canvas'), overlay = document.createElement('canvas'), host = document.createElement('div');
+    host.append(scene, overlay);
+    const ed = new Editor(doc, new Renderer(scene, overlay), host);
+    ed.paused = true;
+    ed.sel = sel;
+    return ed;
+  };
+
+  it('has every unit where an amine or an ether holds the metal', async () => {
+    for (const [label, written] of [['NMe2', 'N(C)C'], ['OMe', 'OC'], ['N', 'N'], ['O', 'O']]) for (const joined of ['dative', 'solid'] as const) for (const metal of [[20, 60], [22, 38]] as [number, number][]) {
+      const { doc, own } = drawn([[-20, 0, 'C'], [0, 0, 'C'], [20, 0, 'C'], [40, 0, 'C'], [20, 20, label]], [[0, 1], [1, 2], [2, 3], [2, 4]], metal, joined, [-10, 30, '3']);
+      // (no source needed: the three units written out by hand)
+      const want = RDKit.get_mol(`CCC(${written})CC(${written})CC(${written})C`).get_smiles();
+      expect(await both(doc, picked(own)), `${label} ${joined} ${metal}`).toEqual([want, want]);
+    }
+  });
+
+  it('has every unit with a chloride on the metal, both in the brackets, and no brackets where the chain ends at the metal', async () => {
+    // (no source needed: the three units written out by hand)
+    for (const [label, written] of [['PMe2', 'P(C)C'], ['NMe2', 'N(C)C']]) {
+      const { doc, own } = drawn([[-20, 0, 'C'], [0, 0, 'C'], [20, 0, 'C'], [40, 0, 'C'], [15, 15, label]], [[0, 1], [1, 2], [2, 3], [2, 4]], [12, 30], 'dative', [-10, 30, '3']);
+      doc.edit('Chloride', () => { doc.addBond([...doc.atoms.values()].find((a) => a.z === 46)!.id, doc.addAtom(12, 42, 17).id); });
+      const want = RDKit.get_mol(`CCC(${written})CC(${written})CC(${written})C`).get_smiles();
+      expect(await both(doc, picked(own)), label).toEqual([want, want]);
+    }
+    for (const el of ['C', 'O', 'N']) {
+      const { doc, own } = drawn([[20, 0, 'O'], [40, 0, 'C'], [60, 0, 'C']], [[0, 1], [1, 2]], [0, 0], 'solid', [10, 30, '3']);
+      doc.edit('Element', () => { doc.updateAtom(own[0], { z: { C: 6, O: 8, N: 7 }[el] }); });
+      expect(copiedDrawing(doc, picked(own)).shapes.size, el).toBe(0);
+      // (never three of them on the one carbon)
+      for (const text of await both(doc, picked(own))) expect(text, el).not.toMatch(/\)\(/);
+    }
+  });
+
+  it('is what Cut takes too: brackets with the metal in them go with the ligand', () => {
+    const { doc, own } = drawn([[-20, 0, 'C'], [0, 0, 'C'], [20, 0, 'C'], [40, 0, 'C'], [20, 20, 'PMe2']], [[0, 1], [1, 2], [2, 3], [2, 4]], [22, 38], 'dative', [-10, 30, '3']);
+    const ed = editor(doc, picked(own)), brackets = [...doc.shapes.keys()];
+    expect([...ed.copyTargets(ed.copySelection()).shapes].sort()).toEqual(brackets);
+    expect([...ed.cutTargets().took.shapes].sort()).toEqual(brackets);
+  });
+
+  it('takes no flag for a ligand whose only wedge is its bond to the metal', () => {
+    const { doc, own, metal } = ligand(15, [90, 210, 330, 270], 'wedge'), more: number[] = [];
+    doc.edit('Chloride', () => {
+      const m = doc.atoms.get(metal)!, p = doc.addAtom(m.x + 20, m.y, 15).id;
+      more.push(p, doc.addAtom(m.x + 40, m.y, 6).id);
+      doc.addBond(p, metal, 1, 'wedge'); doc.addBond(p, more[1]);
+      addChiralFlag(doc, doc.atoms.keys(), 'Racemic');
+    });
+    for (const [ids, n] of [[more, 0], [own, 1]] as const) { const ed = editor(doc, picked(ids)); expect(ed.copyTargets(ed.copySelection()).shapes.size).toBe(n); }
+  });
+
+  it('keeps a Racemic or Relative flag for each of two ligands on one metal', async () => {
+    // (no source needed: two commands on one selection, and the drawing that is pasted)
+    const groups = async (molblock: string): Promise<string | null> => { const m = RDKit.get_mol(molblock); try { return m.get_cxsmiles(JSON.stringify({ CX_ENHANCEDSTEREO: true })); } finally { m.delete(); } };
+    setSmilesMaker(groups);
+    for (const flag of ['Racemic', 'Relative'] as const) for (const joined of ['dative', 'solid'] as const) {
+      const doc = new Doc(), own: number[] = [];
+      let at = 0;
+      doc.edit('Draw', () => {
+        const pd = doc.addAtom(0, 0, 46).id;
+        for (const side of [-1, 1]) {
+          const [p, f, a, b, o] = [[20, 0, 15], [20, -20, 9], [37, 10, 6], [20, 20, 6], [20, 40, 8]].map(([x, y, z]) => { const { id } = doc.addAtom(side * x, y, z); own.push(id); return id; });
+          doc.addBond(p, f, 1, 'wedge'); doc.addBond(p, a); doc.addBond(p, b); doc.addBond(b, o); doc.addBond(p, pd, 1, joined);
+        }
+        at = addChiralFlag(doc, doc.atoms.keys(), flag)!;
+      });
+      // (the flag isn't selected: it is the whole complex's)
+      const ed = editor(doc, picked(own)), sel = ed.copyTargets(ed.copySelection()), copy = (await both(doc, sel))[0];
+      expect([...sel.shapes]).toEqual([at]);
+      expect(copy).toBe(await groups(smilesMolfile(doc, sel.atoms).molblock));
+      expect(copy).toMatch(flag === 'Racemic' ? /&1:\d+,\d+/ : /o1:\d+,\d+/);
+      const part = copiedDrawing(doc, sel), alone = await groups(smilesMolfile(part, part.atoms.keys()).molblock);
+      expect(alone!.match(flag === 'Racemic' ? /&\d+:/g : /o\d+:/g)).toHaveLength(2);
+      expect(new TextDecoder('latin1').decode(clip(doc, part)).match(/STE(?:RAC|REL)\d+/g), 'one group in the molfile beside the text').toHaveLength(1);
+      const flags = [...part.shapes.values()];
+      expect(new Set(flags.map((s) => s.x1)).size, 'each beside its own ligand').toBe(2);
+      // one of them alone has it too, and part of one does not
+      for (const [ids, n] of [[own.slice(0, 5), 1], [own.slice(5), 1], [own.slice(0, 3), 0]] as const) {
+        ed.sel = picked(ids);
+        const part = copiedDrawing(doc, ed.copyTargets(ed.copySelection())), own = [...part.atoms.values()].map((a) => a.x);
+        expect(part.shapes.size, String(ids)).toBe(n);
+        // (beside the ligand, not where the other one is)
+        for (const f of part.shapes.values()) expect((f.x1 + f.x2) / 2 > 0, String(ids)).toBe(own[0] > 0);
+      }
     }
   });
 });
