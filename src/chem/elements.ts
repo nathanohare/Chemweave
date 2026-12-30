@@ -975,6 +975,8 @@ const SIMPLE_LIGAND = /(?:Cl|Br|I(?!Pr|Mes|Cy|Ad|t-?Bu)|F|Me|Et|Ph|Cp\*?|H(?!2?[
 /** An acid's anion or an alkoxide joined by its O (a sulfinate by its S), whole. */
 // redos-ok: at most 80 characters, and each part starts with letters of its own
 const ACID_WHOLE = /^(?:O(?:H|Ac|Tf|Ts|Ms|Bz|Piv|TMS|TBS|TIPS|Si(?:Me|Et|Ph|iPr)3|CHO|CO2H|NO2|ClO3|SO2(?:F|NMe2)|3SCF3|P\(O\)(?:(?:Ph|Me|Et)2|\((?:OPh|OMe|OEt)\)2))|OCH2(?:CF3|t-?Bu)|(?:O|OSO[23]|SO[23]|OCO2?|O2C)(?:CH3|CF3|CCl3|C2H5|C2F5|C6H5|C6F5|C6H4(?:Me|CH3|OMe|NO2|Br|Cl|F|CF3)|CH2CF3|CH2Ph|CHMe2|CMe3|Me|Et|Ph|Bn|Cy|Ad|Ar|(?:p-?)?Tol|Mes|[int]-?(?:Pr|Bu)|Pr|Bu)|OC\(=?O\)(?:CH3|CF3|CCl3|C2H5|C2F5|C6H5|C6F5|C6H4(?:Me|CH3|OMe|NO2|Br|Cl|F|CF3)|CH2CF3|CH2Ph|CHMe2|CMe3|Me|Et|Ph|Bn|Cy|Ad|Ar|(?:p-?)?Tol|Mes|[int]-?(?:Pr|Bu)|Pr|Bu)|(?:OSO3|SO3|O2C|OCO)H)$/;
+/** An alkyl, acyl, silyl or amide last in a label, whole. */
+const ALKYL_LAST = /^(?:CH3|CF3|C2H5|C6H5|C6F5|CH2(?:Ph|CN|SiMe3|CMe3|t-?Bu|CO2Me|CO2Et|CH3|CH2Ph|CH2CH3)|CHMe2|CHPh2|CMe3|C\(?O\)?(?:Me|Et|Ph|CH3)|CH=CH2|CCPh|CN|SiMe3|SiPh3|SnMe3|SnBu3|SPh|SMe|SEt|NTf2|N(?:Me|Et|Ph)2|N\(SiMe3\)2)$/;
 /** An amine written from its hydrogens or with its group after the N; or another neutral ligand. */
 const AMINE_WHOLE = /^(?:H2N(?:CH3|C2H5|C6H5|C6H4(?:Me|CH3|OMe|NO2|Br|Cl|F|CF3)|CH2Ph|Me|Et|Ph|Bn|Cy|Ad|Ar|(?:p-?)?Tol|Mes|[int]-?(?:Pr|Bu)|Pr|Bu)|NH2(?:CH3|C2H5|C6H5|C6H4(?:Me|CH3|OMe|NO2|Br|Cl|F|CF3)|CH2Ph|Me|Et|Ph|Bn|Cy|Ad|Ar|(?:p-?)?Tol|Mes|[int]-?(?:Pr|Bu)|Pr|Bu)|HN(?:Me|Et|Ph|iPr|Cy|Bn)2|NH(?:Me|Et|Ph|iPr|Cy|Bn)2|(?:Me|Et|iPr)2NH|NH(?:Me|Et)Ph|(?:Me|Et)3N)$/;
 /** An amine with its group first, PhNH2, which may also be that group and an amide. */
@@ -1000,7 +1002,7 @@ function lastApart(typed: string): string {
     if (any) {
       const signs = /[+⁺]/.test(end) ? 1 : /[-−⁻]/.test(end) ? -1 : 0, total = charge + signs * (end.includes('²') ? 2 : end.includes('³') ? 3 : 1);
       const amine = AMINE_WHOLE.test(tail) || (GROUP_AMINE.test(tail) && known && USUAL_CHARGE[metal]?.includes(total));
-      if (amine || (neutral && (ACID_WHOLE.test(tail) || (!/^(?:NO|N2|en|CO)$/.test(tail) && NEUTRAL_LIGAND.test(tail))))) return `${open}${ring}${metal}${out}(${tail})${end}`;
+      if (amine || (neutral && (ACID_WHOLE.test(tail) || ALKYL_LAST.test(tail) || (!/^(?:NO|N2|en|CO)$/.test(tail) && NEUTRAL_LIGAND.test(tail))))) return `${open}${ring}${metal}${out}(${tail})${end}`;
       const rings = neutral ? /^(py)([2-5])$/.exec(tail) : null;
       if (rings) return `${open}${ring}${metal}${out}(${rings[1]})${rings[2]}${end}`;
       // (a phenyl and an amide, on the metal and not on the phosphine before them)
@@ -1030,7 +1032,8 @@ function lastApart(typed: string): string {
     }
     any = true;
   }
-  return typed;
+  // (whole to its end, a halide or alkyl last: PdMePCy3Cl−, whose chlorine isn't on the phosphorus)
+  return `${open}${ring}${metal}${out}${end}`;
 }
 
 function spellMetal(typed: string): string {

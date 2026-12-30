@@ -6379,6 +6379,8 @@ function complexCharge(label: string, r: LabelRead): LabelRead {
   const ligand = new Set([k]);
   for (const i of ligand) for (const n of beside(i)) if (n !== metals[0]) ligand.add(n); // bounded: each atom of the label once
   const full = (i: number): boolean => { const a = g.atoms[i]; return a.dummy || a.aromatic || (a.z === 6 && a.hCount === undefined && !r.written?.has(i) ? used(i) <= 4 : used(i) === FULL[a.z] || (a.z === 16 || a.z === 15 ? used(i) > FULL[a.z] : i !== k && a.z !== 6)); };
+  // (nor where it is read on a phosphine that the metal holds, PtHPMe3COMe+: the reading is of no such complex, so the charge isn't moved to make it one)
+  if ([...ligand].some((i) => (g.atoms[i].z === 15 || g.atoms[i].z === 33) && beside(i).includes(metals[0]) && used(i) > 4)) return r;
   if (![...ligand].every(full)) return r;
   return { ...r, g: { ...g, atoms: g.atoms.map((a, i) => (i === k ? { ...a, charge: 0 } : i === metals[0] ? { ...a, charge: at.charge } : a)) }, over: r.over.filter((o) => o.atom !== k) };
 }

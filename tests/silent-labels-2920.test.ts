@@ -38,6 +38,10 @@ describe('a ligand with no brackets last in a complex’s label', () => {
     expect(of('AuIPrOMs').smiles.split('.')).toContain(read('CS(=O)(=O)[O][Au]'));
     expect(of('AuIPrOMs').count).toBe('Au(I), d¹⁰, 14 electrons · MLX');
   });
+  it('is an alkyl, a halide or a second phosphine, on the metal and not on the phosphine before it', () => {
+    same('PdBrPPh3CH3', 'PdBr(PPh3)(CH3)'); same('PdClPPh3CH2SiMe3', 'PdCl(PPh3)(CH2SiMe3)'); same('PtIPPh3COMe', 'PtI(PPh3)(COMe)');
+    same('PdMePCy3Cl-', 'PdMe(PCy3)(Cl)-'); same('PtCl2PPh3PMe3', 'PtCl2(PPh3)(PMe3)'); same('PtMe2IMesCF3', 'PtMe2(IMes)(CF3)');
+  });
   it('is an amine written from its hydrogens or its group, H2NPh, HNEt2 or PhNH2', () => {
     same('PdCl2IMesH2NPh', 'PdCl2(IMes)(H2NPh)'); same('PdCl2IPrH2NEt', 'PdCl2(IPr)(H2NEt)'); same('PdCl2H2NPh', 'PdCl2(H2NPh)');
     same('PdCl2PPh3H2NPh', 'PdCl2(PPh3)(H2NPh)'); same('PdCl2PPh3NHMe2', 'PdCl2(PPh3)(NHMe2)');
