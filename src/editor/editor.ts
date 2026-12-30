@@ -17,7 +17,7 @@ import { dragPress } from '../ui/drag-press';
 import { fixedText } from '../ui/minus-text';
 import { followLink, linkTip } from '../ui/links-ui';
 import { keepInSlide, stopAtEdge, SlideFlip, type ScrollContent } from '../ui/scrollbars';
-import { keyNotForPage } from '../ui/window-drop';
+import { floatingWindowInUse, keyNotForPage } from '../ui/window-drop';
 
 /** Screen pixels of grey left showing past a fixed page edge when panned as far as it goes. */
 export const WALL_BAND = 14;
@@ -4112,7 +4112,8 @@ export class Editor {
       doc.edit('Template', () => this.placeTemplateAt(t.id, h, d.start, p, d.alt, d));
     } else if (t.kind === 'fragment') {
       const line = brokenLine(doc, d.start, p);
-      this.onFragment(line.p, line.q, crossedBonds(doc, line.p, line.q));
+      // (the bonds of the line as it was drawn, as the preview has them: cut short it can pass an atom it goes right through on the other side)
+      this.onFragment(line.p, line.q, crossedBonds(doc, d.start, p));
       this.requestScene();
       return;
     }
@@ -10117,6 +10118,8 @@ export class Editor {
     if ((e.key === 'Delete' || e.key === 'Backspace') && !inOwnDialogHost) {
       const pop = target?.closest?.('[role="dialog"], [role="menu"]');
       if (pop && !pop.contains(this.host)) return;
+      // (nor after a blank part of a floating window was clicked, which leaves the focus on the page)
+      if (floatingWindowInUse()) return;
     }
     const chord = chordOf(e);
     if (!chord) return;
