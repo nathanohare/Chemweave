@@ -68,11 +68,22 @@ export function fillsOnSpill(s: Sheet, fills: readonly { src: Range; dst: Range 
     ? [{ ...dst, r2: Math.min(dst.r2, src.r1 - 1) }, { ...dst, r1: Math.max(dst.r1, src.r2 + 1) }]
     : [{ ...dst, c2: Math.min(dst.c2, src.c1 - 1) }, { ...dst, c1: Math.max(dst.c1, src.c2 + 1) }]).filter((R) => R.r1 <= R.r2 && R.c1 <= R.c2)));
   const filled = (i: number, r: number, c: number): boolean => inRange(fills[i].dst, r, c) && !inRange(fills[i].src, r, c) && !hidden(r);
+  // (the fills over each row, so that a cell asks only those near it; those over many rows are asked by every cell)
+  const byRow = new Map<number, number[]>(), tall: number[] = [];
+  fills.forEach(({ dst }, j) => {
+    if (dst.r2 - dst.r1 >= 50) { tall.push(j); return; }
+    for (let r = dst.r1; r <= dst.r2; r++) { const l = byRow.get(r); if (l) l.push(j); else byRow.set(r, [j]); }
+  });
+  /** The last fill before the `i`th that fills a cell, or -1. */
+  const lastBefore = (i: number, r: number, c: number): number => {
+    let last = -1;
+    for (const l of [byRow.get(r) ?? [], tall]) for (let k = l.length - 1; k >= 0 && l[k] > last; k--) if (l[k] < i && filled(l[k], r, c)) { last = l[k]; break; }
+    return last;
+  };
   /** The cell whose content a cell has once the fills before the `i`th are done: a cell as it was, copied there by the last of them that reached it from what that one found. */
   const held = (i: number, r: number, c: number) => {
     if (!reached(r, c)) return { r, c };
-    for (let j = i - 1; j >= 0; j--) { // bounded: once for each fill before it
-      if (!filled(j, r, c)) continue;
+    for (let j = lastBefore(i, r, c); j >= 0; j = lastBefore(j, r, c)) { // bounded: j goes down each time
       const { src } = fills[j], high = src.r2 - src.r1 + 1, wide = src.c2 - src.c1 + 1;
       if (down) r = src.r1 + (((r - src.r1) % high) + high) % high; else c = src.c1 + (((c - src.c1) % wide) + wide) % wide;
     }
@@ -85,7 +96,7 @@ export function fillsOnSpill(s: Sheet, fills: readonly { src: Range; dst: Range 
     let at = goneFrom.get(key);
     if (at === undefined && !reached(r, c)) at = fills.length;
     if (at === undefined) {
-      const by = fills.flatMap((_, j) => (filled(j, r, c) ? [j] : []));
+      const by = [...byRow.get(r) ?? [], ...tall].filter((j) => filled(j, r, c)).sort((a, b) => a - b);
       at = by.some((j) => { const at = held(j + 1, r, c); return s.effectiveInput(at.r, at.c)?.startsWith('='); }) ? fills.length : by[0] ?? fills.length;
       goneFrom.set(key, at);
     }
