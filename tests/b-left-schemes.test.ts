@@ -1,16 +1,23 @@
 // @vitest-environment jsdom
 //
-// Small faults left from earlier batches: boxes round the reagents of a Smart Scheme's step, and a grouped value of an energy
-// diagram with several pathways.
+// Small faults left from earlier batches: boxes round the reagents of a Smart Scheme's step, a grouped value of an energy
+// diagram with several pathways, the Analysis list, Align Conditions and Edit Pairing's note about too many atoms.
 // no source needed: no chemistry values, the structures (ethane) are drawn for their shape alone and the energies are made up
 
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { Doc, type Arrow } from '../src/model';
 import { plainMeasure } from '../src/chem/reaction';
 import { arrangeSmart, makeSmart, refitSmart } from '../src/chem/smart-scheme';
 import { ENERGY_DEFAULTS, putEnergy, type EnergyData } from '../src/design/energy';
 import { groupSelection } from '../src/editor/groups';
+import { Renderer, withMeasure } from '../src/render/renderer';
+import { editorData } from '../src/si/scheme-edit';
+import { arialWidth } from '../src/text-metrics';
+import { AnimateDialog } from '../src/ui/animate-dialog';
+import { AnalysisBox } from '../src/ui/canvas-ribbon-boxes';
+import { SiSchemePage } from '../src/ui/si-scheme';
 import { browserParts } from './c-si-helpers';
+import { openProject } from './review-batch06-helpers';
 
 beforeAll(browserParts);
 
@@ -97,3 +104,61 @@ it('a grouped value of an energy diagram with several pathways stays in its grou
   // (two that trade numbers)
   expect(after([0, 7, 10], [0, 5, 12])).toEqual(['5.0']);
 });
+
+it('the Analysis list is placed again when it grows while it is open', () => {
+  const grown: (() => void)[] = [];
+  vi.stubGlobal('ResizeObserver', class { constructor(f: () => void) { grown.push(f); } observe() {} unobserve() {} disconnect() {} });
+  const box = new AnalysisBox(document.createElement('div'));
+  document.body.append(box.el);
+  const low = { left: 10, right: 60, top: innerHeight - 60, bottom: innerHeight - 30 } as DOMRect;
+  for (const el of [box.button, box.el]) vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(low);
+  const tall = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(20);
+  box.open();
+  tall.mockReturnValue(150);
+  for (const f of grown) f();
+  expect(parseFloat(box.pop.style.top) + 150).toBeLessThanOrEqual(innerHeight);
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+it('Align Conditions keeps a selection over several lines', async () => {
+  const { p, j } = await openProject(), scheme = p.schemes.find((k) => editorData(k).steps.length)!, step = editorData(scheme).steps[0];
+  step.top = 'first line\nsecond line';
+  const x = new SiSchemePage({
+    project: p, scheme, flash: () => {}, label: (r: string) => r, mentionable: () => [], contentsOf: () => null, molfileOf: () => ({ molblock: 'mol\n' }), pictureOf: () => null, drawingSvg: () => null, editStructure: () => {},
+    readClipboard: async () => ({}), idOf: () => '1', chosen: () => {}, redraw: () => {}, openCompound: () => {}, step: (l: string, f: () => Promise<unknown>) => j.step(l, f),
+  } as never);
+  document.body.append(x.el);
+  await x.paint();
+  // (jsdom can't put the cursor in a box that is typed in)
+  const focus = vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (this: HTMLElement) { this.dispatchEvent(new FocusEvent('focus')); });
+  const conds = () => (x as never as { conds: Map<string, { el: HTMLElement }> }).conds.get(`${step.id}:top`)!.el, box = conds();
+  const texts: Text[] = [];
+  for (let w = document.createTreeWalker(box, NodeFilter.SHOW_TEXT), n = w.nextNode(); n; n = w.nextNode()) if (/line/.test(n.textContent ?? '')) texts.push(n as Text);
+  expect(texts).toHaveLength(2);
+  getSelection()!.setBaseAndExtent(texts[0], 2, texts[1], 6);
+  x.picked = { kind: 'step', id: step.id, which: 'top' };
+  await x.command('align', 'center');
+  await new Promise((r) => setTimeout(r, 40));
+  focus.mockRestore();
+  const s = getSelection()!;
+  expect([conds() === box, conds().contains(s.anchorNode), s.anchorNode?.textContent, s.anchorOffset, s.focusNode?.textContent, s.focusOffset]).toEqual([false, true, 'first line', 2, 'second line', 6]);
+});
+
+it('the note about too many atoms goes when only the pairs chosen are used', () => withMeasure((t, z) => arialWidth(t, z), () => {
+  const doc = new Doc(), chains: number[][] = [];
+  doc.edit('Draw', () => {
+    for (const x0 of [0, 20000]) { const c: number[] = []; for (let i = 0; i < 1010; i++) { c.push(doc.addAtom(x0 + i * 12, i % 2 ? 7 : 0).id); if (i) doc.addBond(c[i - 1], c[i]); } chains.push(c); }
+    doc.addArrow({ ...LINE, tail: { x: 1010 * 12 + 30, y: 0 }, head: { x: 19970, y: 0 }, morph: { pairs: [[chains[0][0], chains[1][0]]] } } as unknown as Omit<Arrow, 'id'>);
+  });
+  const none = { getContext: () => null } as unknown as HTMLCanvasElement;
+  const dlg = new AnimateDialog({
+    doc: () => doc, renderer: () => new Renderer(none, none), selectedAtoms: () => new Set<number>(), setMorph: () => {}, name: () => 'scheme', flash: () => undefined, onSlide: () => false, slide: () => null, putOnSlide: () => undefined,
+  } as never);
+  dlg.open();
+  [...document.querySelectorAll('button')].find((b) => b.textContent === 'Edit Pairing…')!.click();
+  const note = () => [...document.querySelectorAll<HTMLElement>('p.animate-error')].some((e) => !e.hidden && /too many atoms to be paired automatically\. Only the pairs you choose here/.test(e.textContent ?? ''));
+  const exact = [...document.querySelectorAll('label')].find((l) => l.textContent?.startsWith('Use only my pairs'))!.querySelector('input')!, check = (on: boolean) => { exact.checked = on; exact.dispatchEvent(new Event('change')); return note(); };
+  expect([note(), check(true), check(false)]).toEqual([true, false, true]);
+  dlg.close();
+}));
