@@ -17,6 +17,8 @@ export interface MasterPanelHooks {
   doc(): Doc;
   /** The placeholders picked on the page. */
   picked(): Caption[];
+  /** End typing in a placeholder, which stays the one picked. */
+  pickTyped?(): void;
   /** Stop typing in a text box first. */
   finishTyping(): void;
   pickPicture(): Promise<Image | null>;
@@ -38,7 +40,11 @@ export class MasterPanel {
   /** Each control's way of showing the current value. */
   private fills: (() => void)[] = [];
 
-  constructor(private el: HTMLElement, private hooks: MasterPanelHooks) {}
+  constructor(private el: HTMLElement, private hooks: MasterPanelHooks) {
+    // A press in the panel ends typing in the placeholder before the box or list pressed gets it: typing that ended after it would
+    // draw the panel again under the pointer, and the press would do nothing else.
+    el.addEventListener('pointerdown', () => this.hooks.pickTyped?.(), true);
+  }
 
   /** Show what is picked on the page being edited (hidden outside Slide Master view). */
   refresh(): void {
@@ -129,8 +135,7 @@ export class MasterPanel {
   }
 
   /**
-   * A press on a button doesn't end typing in the placeholder, which would draw this panel again under the pointer and lose
-   * the click. (A value typed in one of the panel's own boxes is taken first, as any press elsewhere takes it.)
+   * A press on a button leaves the keyboard where it is, on the page. (A value typed in one of the panel's own boxes is taken first, as any press elsewhere takes it.)
    */
   private keepTyping(b: HTMLElement): void {
     b.addEventListener('mousedown', (e) => { if (!this.el.contains(document.activeElement)) e.preventDefault(); });

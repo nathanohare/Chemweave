@@ -171,7 +171,7 @@ describe('a picture dropped and read slowly', () => {
     let leave = false;
     const drop = fromMain<(f: unknown[], at: object) => Promise<void>>('async function dropFiles(', 'dropFiles', {
       modalWindowOpen: () => false, isWorkspaceFile: () => false, sheetActive: () => false, docActive: () => false, siActive: () => false,
-      whileNoModalWindow, dropOpensByPath, fileDropAction, mayBePicture, dropFailureReason, dropFailureMessage, DROP_TAB_LEFT, DROP_SLIDE_LEFT, ws, flash, placePicture,
+      whileNoModalWindow, dropOpensByPath, fileDropAction, mayBePicture, dropFailureReason, dropFailureMessage, DROP_TAB_LEFT, DROP_SLIDE_LEFT, MOST_KEPT: Infinity, tooLarge: () => '', ws, flash, placePicture,
       // (the drawing a picture is dropped on, held across the read as the tab is: the same one all through here)
       doc: { contentsKey: {} },
       readStamped: async () => { if (leave) ws.active = other; return { bytes: new Uint8Array(4), stamp: null }; },
