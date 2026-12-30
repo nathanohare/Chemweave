@@ -4,6 +4,7 @@
 // here each is worked out from the Office colours, as near to Excel's as plain rules get.
 // A table can also set its own header and band colours.
 
+import { idAfter } from './file-ids';
 import type { Range } from './refs';
 import type { Border, Side } from './workbook';
 import { applyTint } from '../colours';
@@ -200,7 +201,7 @@ export function tableCellLook(t: TableDef, row: number, col: number, hiddenBefor
 
 let nextTableId = 1;
 export function seenTableId(id: number): void {
-  if (id >= nextTableId) nextTableId = id + 1;
+  nextTableId = idAfter(nextTableId, id);
 }
 /** An id no table has yet (for one read from a file). */
 export function newTableId(): number {

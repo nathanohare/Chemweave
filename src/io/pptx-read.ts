@@ -29,7 +29,7 @@ import { partKey, PackageError, PackageReader, NS, REL, kids, kid, rAttr, fromEm
 import { contentsAlt } from '../accessibility';
 import { PartRefused } from './xml';
 import { sameData, inBoxDy, putInBox, type BoxText } from '../model';
-import { SLIDE_SIZE_TYPES, FMT_TEXT, FMT_PARA, masterFmt, builtinLayout, isBuiltinLayout, layoutDef, type BuiltinLayout, type PlaceholderFmt } from '../deck/deck';
+import { SLIDE_SIZE_TYPES, TEXT_VERTS, FMT_TEXT, FMT_PARA, masterFmt, builtinLayout, isBuiltinLayout, layoutDef, type BuiltinLayout, type PlaceholderFmt } from '../deck/deck';
 import { DAMAGED_KEPT, readKeptParts, elementXml, relativeTarget, type KeptParts } from './kept-parts';
 import { linkFromTarget, linkOnceSaved, officeTarget, slideOfLink, relinkValues } from '../links';
 import { readCdxml, soundOrbitalTag, type ReadStats } from './cdxml';
@@ -560,6 +560,57 @@ function unstyle(t: TableData, plain: string, oldBlack = false): TableData {
 /** List styles to look through, most specific first (the shape's own, its layout's, its master's, the defaults). */
 type Chain = (Element | null)[];
 
+/**
+ * Which of a saved table's rows (or columns: `sets`, each its words in any order) each one now is, in the order they were
+ * (undefined for a new one): one with the same words, or, some of them changed, with at least half of them. The most words matched.
+ * As many as there were: ones between the same two others, as many as were there, are those (their words all changed).
+ */
+function sameLines(was: readonly string[][], now: readonly string[][], sets = false): (number | undefined)[] {
+  const out = likeLines(was, now, sets);
+  if (was.length !== now.length) return out;
+  for (let j = 0, i = 0; j <= out.length;) {
+    let end = j;
+    while (end < out.length && out[end] === undefined) end++;
+    const next = end < out.length ? out[end]! : was.length;
+    if (next - i === end - j) for (; j < end; j++, i++) out[j] = i;
+    j = end + 1;
+    i = next + 1;
+  }
+  return out;
+}
+function likeLines(was: readonly string[][], now: readonly string[][], sets: boolean): (number | undefined)[] {
+  const n = was.length, m = now.length, out = Array<number | undefined>(m).fill(undefined);
+  const keys = was.map((x) => JSON.stringify(x)), nowKeys = now.map((x) => JSON.stringify(x));
+  // (a huge table: only the rows with the same words, one after another)
+  if (n * m > 250_000) {
+    let next = 0;
+    nowKeys.forEach((key, j) => { const k = keys.indexOf(key, next); if (k >= 0) { out[j] = k; next = k + 1; } });
+    return out;
+  }
+  const words = (x: readonly string[]) => x.reduce((k, w) => k + (w.trim() ? 1 : 0), 0);
+  const wasWords = was.map(words), nowWords = now.map(words);
+  const like = (i: number, j: number): number => {
+    const most = Math.max(wasWords[i], nowWords[j]);
+    if (keys[i] === nowKeys[j]) return 2 * most + 1;
+    let same = 0;
+    if (sets) for (let a = 0, b = 0; a < was[i].length && b < now[j].length;) { if (was[i][a] === now[j][b]) { same++; a++; b++; } else if (was[i][a] < now[j][b]) a++; else b++; }
+    else for (let k = 0; k < now[j].length; k++) if (now[j][k].trim() && now[j][k] === was[i][k]) same++;
+    return same * 2 >= most ? same : 0;
+  };
+  // (best[i][j]: the most that the rows from i and from j on can match; of two ways that match as much, as with a yield changed to the
+  // next row's, the one that leaves the rows nearer where they were)
+  const whole = n * m + 1;
+  const best = Array.from({ length: n + 1 }, () => new Float64Array(m + 1)), at = Array.from({ length: n }, () => new Float64Array(m));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) {
+    const k = like(i, j) * whole;
+    at[i][j] = k && k - Math.abs(i - j);
+    best[i][j] = Math.max(best[i + 1][j], best[i][j + 1], k ? at[i][j] + best[i + 1][j + 1] : 0);
+  }
+  for (let i = 0, j = 0; i < n && j < m;) {
+    if (at[i][j] && best[i][j] === at[i][j] + best[i + 1][j + 1]) { out[j] = i; i++; j++; } else if (best[i][j] === best[i + 1][j]) i++; else j++;
+  }
+  return out;
+}
 const lvlOf = (lst: Element | null, lvl: number) => (lst?.localName === 'pPr' ? lst : kid(lst, `lvl${lvl + 1}pPr`));
 
 /** The first value an attribute has along the chain (the run or paragraph first, then each level). */
@@ -591,6 +642,12 @@ function inheritEl(own: Element | null, chain: Chain, lvl: number, names: string
 
 // ---------------------------------------------------------------- the reader
 
+/** The slides and notes pages kept as they are in the file while it is read (each is asked for a few times): 2,000 at once took over 700 MB. */
+const SLIDES_KEPT = 100;
+/** What a slide itself, as the holder of its tags, is named by before its path (no part's path begins so). */
+const SLIDE_HOLDER = '\u0000slide ';
+/** What the part of a slide with a footer, a number or a date has in it. */
+const FOOTER_TEXT = /type\s*=\s*["'](?:sldNum|ftr|dt|[A-Za-z]{0,9}&)/;
 /** The most characters of the tags parts given to more than one shape, all those after the first together (each tag counts as TAG_COST more). */
 const SHARED_TAG_CHARS = 20_000_000, TAG_COST = 100;
 /** The most things (atoms, bonds, shapes...) made from parts used in more than one place, all those after each part's first together. */
@@ -740,24 +797,41 @@ class Reader {
   /** Each slide's mark as a keyframe's slide of a canvas slide (null for other slides), by its place. */
   private partsRead: (PartRead | null)[] = [];
 
-  /** Slide, layout and master parts read so far (each is read once, not again for every slide that uses it). */
+  /** Slide, layout and master parts read so far (each is read once, not again for every slide that uses it; of slides and notes pages the last SLIDES_KEPT). */
   private parts = new Map<string, Part | null>();
+  /** The slides and notes pages among them, the one asked for last at the end. */
+  private slideParts = new Set<string>();
 
-  private part(path: string | null): Part | null {
+  /** `passing`: the slide is asked for in going through them all, so none is let go for it. */
+  private part(path: string | null, passing = false): Part | null {
     if (!path) return null;
-    if (this.parts.has(path)) return this.parts.get(path)!;
+    const had = this.parts.get(path);
+    if (had !== undefined) {
+      if (this.slideParts.delete(path)) this.slideParts.add(path);
+      return had;
+    }
     const doc = this.r.xml(path);
     const cSld = doc ? kids(doc.documentElement).find((k) => k.localName === 'cSld') ?? null : null;
     const got = doc ? { path, doc, tree: kid(cSld, 'spTree') } : null;
     if (got && /\/slide(Master|Layout)s\//.test(path)) choosePlaceholders(got.tree);
+    const slide = !!got && /\/(?:slides|notesSlides)\//i.test(path);
+    if (slide && passing && this.slideParts.size >= SLIDES_KEPT) return got;
     this.parts.set(path, got);
+    if (slide) {
+      this.slideParts.add(path);
+      if (this.slideParts.size > SLIDES_KEPT) {
+        const [first] = this.slideParts;
+        this.slideParts.delete(first);
+        this.parts.delete(first);
+      }
+    }
     return got;
   }
 
   /** Each tags part's tags, read once (a shape's are asked for several times). */
   private tagParts = new Map<string, Record<string, string> | null>();
   /** What has each tags part (for our copy of a chart, the chart parts it is a copy of), and the characters that may still be given to more than the first of them. */
-  private tagHolders = new Map<string, Set<Element | string | null>>();
+  private tagHolders = new Map<string, { named: Set<string | null>; shapes: WeakSet<Element> }>();
   private tagRoom = SHARED_TAG_CHARS;
   /** What one more holder of each takes of that room. */
   private tagSizes = new Map<string, number>();
@@ -779,21 +853,27 @@ class Reader {
    * path), not for each shape.
    */
   private mayHaveTags(part: string, holder: Element | string | null, tags: Record<string, string>): boolean {
-    const ofChart = typeof holder === 'string', key = ofChart ? `chart ${part}` : part, has = this.tagHolders.get(key);
-    if (!has) { this.tagHolders.set(key, new Set([holder])); return true; }
-    if (has.has(holder)) return true;
+    const ofChart = typeof holder === 'string' && !holder.startsWith(SLIDE_HOLDER), key = ofChart ? `chart ${part}` : part;
+    let has = this.tagHolders.get(key);
+    const known = !!has;
+    if (!has) this.tagHolders.set(key, (has = { named: new Set(), shapes: new WeakSet() }));
+    const shape = typeof holder === 'object' ? holder : null, name = typeof holder === 'string' ? holder : null;
+    if (shape ? has.shapes.has(shape) : has.named.has(name)) return true;
+    const add = (): void => { if (shape) has.shapes.add(shape); else has.named.add(name); };
+    if (!known) { add(); return true; }
     let size = this.tagSizes.get(key);
     if (size === undefined) this.tagSizes.set(key, (size = Object.entries(tags).reduce((n, [k, v]) => n + TAG_COST + k.length + (k === TAG.chart && !ofChart ? 0 : v.length), 0)));
     if (size > this.tagRoom) { this.warnings.add(SHARED_TAG_WARNING); return false; }
     this.tagRoom -= size;
-    has.add(holder);
+    add();
     return true;
   }
 
   /** Is a part with the data other programs and this one keep named on a slide, but not in the file? */
   private tagsMissing = false;
   /** The tags of `holder`; `user`: what makes things of them, where several places share those (a chart part). */
-  private tagsOf(from: string, holder: Element | null, user: Element | string | null = holder): Record<string, string> {
+  // (a slide's own by its path: the slide may be read again, SLIDES_KEPT)
+  private tagsOf(from: string, holder: Element | null, user: Element | string | null = holder?.localName === 'cSld' ? `${SLIDE_HOLDER}${from}` : holder): Record<string, string> {
     const out: Record<string, string> = {}, met = new Set<string>();
     for (const t of kids(kid(holder, 'custDataLst'), 'tags')) {
       const rel = this.r.rels(from).get(rAttr(t, 'id') ?? '');
@@ -1174,7 +1254,9 @@ class Reader {
     // with other text keeps its own, and an empty footer is no slide's text to share)
     const texts = new Map<string, number>();
     for (const p of slidePaths) {
-      const s = this.part(p);
+      // (a slide without any isn't gone through here: in a long deck each would be read twice)
+      if (!FOOTER_TEXT.test(this.r.text(p) ?? '')) continue;
+      const s = this.part(p, true);
       for (const sp of kids(s?.tree, 'sp')) {
         const ph = phOf(sp);
         if (ph?.type === 'sldNum') numbers = true;
@@ -1279,13 +1361,13 @@ class Reader {
       inherit(null, [...from.slice(1).map((e) => kid(e, 'txBody', 'lstStyle')), this.txStyle(kind)], 0, (e) => e.getAttribute('algn'));
     const bp = (k: string) => from.map((e) => kid(e, 'txBody', 'bodyPr')?.getAttribute(k) ?? null).find((v) => v !== null) ?? null;
     const ins = (k: string, d: number) => { const v = bp(k); return v === null ? d : fromEmuOr(v, d); };
-    const anchor = bp('anchor');
+    const anchor = bp('anchor'), vert = bp('vert') ?? '';
     // (a text placeholder's kind, and the layout's text styles for it, kept)
     const lst = lstXml(sp);
     return {
       ph: kind, x: r(b.x1 / this.size.w), y: r(b.y1 / this.size.h), w: r((b.x2 - b.x1) / this.size.w), h: r((b.y2 - b.y1) / this.size.h),
       justify: algn === 'ctr' ? 'center' : algn === 'r' ? 'right' : algn === 'just' || algn === 'dist' ? 'justify' : 'left',
-      ...(ph.type === 'body' && !onMaster ? { pptType: 'body' as const } : {}), ...(lst ? { lst } : {}),
+      ...(ph.type === 'body' && !onMaster ? { pptType: 'body' as const } : {}), ...(lst ? { lst } : {}), ...(TEXT_VERTS.includes(vert) ? { vert } : {}),
       text: { l: ins('lIns', 7.2), t: ins('tIns', 3.6), r: ins('rIns', 7.2), b: ins('bIns', 3.6), ...(anchor === 'ctr' || anchor === 'b' ? { anchor } : {}) },
     };
   }
@@ -2279,8 +2361,8 @@ class Reader {
     const np = this.r.relOfType(path, REL.notesSlide);
     if (np && !this.r.has(np)) this.warnings.add(NOTES_WARNING);
     // (a damaged one that many slides name is read once)
-    const n = np && this.badNotes.has(np) ? null : this.orElse(NOTES_WARNING, () => this.part(np), () => { this.badNotes.add(np!); return null; }, sideRefusal);
-    if (!n || !np || !this.mayReadAgain(np)) return { notes: '' };
+    const n = np && this.badNotes.has(np) ? null : this.orElse(NOTES_WARNING, () => (np && this.r.has(np) && !this.mayReadAgain(np) ? null : this.part(np)), () => { this.badNotes.add(np!); return null; }, sideRefusal);
+    if (!n || !np) return { notes: '' };
     const body = kids(n.tree, 'sp').find((sp) => phOf(sp)?.type === 'body');
     const tx = kid(body, 'txBody');
     const { text, looks } = this.notesText(tx);
@@ -3183,7 +3265,7 @@ class Reader {
       for (const p of this.slidesWith.get(key) ?? []) {
         if (found !== undefined) break;
         const rels = this.r.rels(p);
-        for (const el of Array.from(this.part(p)?.doc.getElementsByTagNameNS(NS.p, 'graphicFrame') ?? [])) {
+        for (const el of Array.from(this.part(p, true)?.doc.getElementsByTagNameNS(NS.p, 'graphicFrame') ?? [])) {
           const ref = kid(el, 'graphic', 'graphicData', 'chart'), at = ref && rels.get(rAttr(ref, 'id') ?? '')?.target;
           if (at && partKey(at) === key) found ??= this.tagsOf(p, kid(el, 'nvGraphicFramePr', 'nvPr'), key)[TAG.chart];
         }
@@ -3967,7 +4049,8 @@ class Reader {
     }
     const tags = this.tagsOf(s.path, kid(sp, 'nvSpPr', 'nvPr'));
     // text running down or up: read as text in the box the other way round, turned a quarter more
-    const vert = kid(sp, 'txBody', 'bodyPr')?.getAttribute('vert');
+    // (a placeholder's own, or its layout's: 19.3.1.36 ph)
+    const vert = [sp, ...(ph ? from : [])].map((e) => kid(e, 'txBody', 'bodyPr')?.getAttribute('vert')).find((v) => v);
     const quarter = vert === 'vert' || vert === 'eaVert' ? 90 : vert === 'vert270' ? -90 : 0;
     const tbox = quarter ? { ...box, ...swapBox(box), rot: box.rot + quarter } : box;
     const ours = this.ourText(tags[TAG.text], sp, tbox, ph, from);
@@ -4594,12 +4677,25 @@ class Reader {
       return out.some(Boolean) ? out : undefined;
     };
     // the room kept in a cell for a structure, which PowerPoint has no place for: as saved, cell by cell, while the
-    // table has its columns (`was`: the saved row each row is, where rows were added or deleted)
-    const withFigs = (tb: TableData, was?: (number | undefined)[]): TableData => ({ ...tb, rows: tb.rows.map((row, r) => row.map((c, k) => {
-      const fig = saved?.table.rows[was ? was[r] ?? -1 : r]?.[k]?.fig;
+    // table has its columns (`was` and `cols`: the saved row and column each is, where some were added or deleted)
+    const withFigs = (tb: TableData, was?: (number | undefined)[], cols?: (number | undefined)[]): TableData => ({ ...tb, rows: tb.rows.map((row, r) => row.map((c, k) => {
+      const fig = saved?.table.rows[was ? was[r] ?? -1 : r]?.[cols ? cols[k] ?? -1 : k]?.fig;
       const sound = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n > 0 && n <= 10_000;
       return fig && !c.fig && sound(fig.w) && sound(fig.h) ? { ...c, fig: { w: fig.w, h: fig.h } } : c;
     })) });
+    // (`byPlace`: a table of as many rows and columns as saved, with no words saved to tell them by)
+    // (and with rows or columns added, deleted or moved up since: each row with the words it was saved with, or half of them, in the
+    // order they were, is that row, and so a column)
+    const refig = (tb: TableData, byPlace = false): TableData => {
+      if (!saved?.plain?.length || !Array.isArray(saved.plain) || !saved.plain.every((x) => Array.isArray(x) && x.every((w) => typeof w === 'string')) || !saved.table.rows.some((row) => row.some((c) => c.fig))) return byPlace ? withFigs(tb) : tb;
+      const had = saved.plain, now = rows.map((row) => row.map((c) => c.runs.map((x) => x.text).join('')));
+      const n = saved.table.cols.length;
+      const turned = (lines: string[][], k: number) => Array.from({ length: k }, (_, c) => lines.map((l) => l[c] ?? '').filter((w) => w.trim()).sort());
+      const cols = sameLines(turned(had, n), turned(now, m), true);
+      // (compared by the columns both have)
+      const both = cols.flatMap((was, c) => (was === undefined ? [] : [{ was, c }]));
+      return both.length ? withFigs(tb, sameLines(had.map((l) => both.map((x) => l[x.was] ?? '')), now.map((l) => both.map((x) => l[x.c]))), cols) : byPlace ? withFigs(tb) : tb;
+    };
     // a table changed in PowerPoint: a column with no words keeps the alignment saved for it, and a cell in it the one saved for it
     // unless PowerPoint wrote another (the cells read tell a column's alignment by those with words)
     const usual = (c: number): Justify => (c === 0 ? 'left' : 'center');
@@ -4643,7 +4739,7 @@ class Reader {
       return runs ? { ...cell, runs: this.relink(emboldened(runs, r, c), tc, this.plain(tc)) } : cell;
     })) });
     if (saved?.table && saved.table.rows.length === rows.length && saved.table.cols.length === m && (lookNow !== savedTableLook(saved.table) || (typeof saved.pf === 'string' && saved.pf !== printNow.frame))) {
-      this.tables.push({ key: String(saved.key), table: withFigs(withRows({ ...alignSaved(asKept(read)), ...(saved.table.rowH ? { rowH: saved.table.rowH } : {}) })), frame, color, ...lineOwn, ...shown });
+      this.tables.push({ key: String(saved.key), table: refig(withRows({ ...alignSaved(asKept(read)), ...(saved.table.rowH ? { rowH: saved.table.rowH } : {}) }), true), frame, color, ...lineOwn, ...shown });
       return;
     }
     if (saved?.table && saved.table.rows.length === rows.length && saved.table.cols.length === m) {
@@ -4679,23 +4775,13 @@ class Reader {
       if (!same) table = alignSaved({ ...table, align: colAlign ?? undefined });
       else table = alignNow(table);
       // text changed in PowerPoint carries the style's colours written out on it
-      this.tables.push({ key: String(saved.key), table: withRows(same ? table : withFigs(unstyle(table, textColor, oldBlack))), frame, color, ...lineOwn, ...shown });
+      this.tables.push({ key: String(saved.key), table: withRows(same ? table : refig(unstyle(table, textColor, oldBlack))), frame, color, ...lineOwn, ...shown });
       return;
     }
     // a table made in PowerPoint (or one of ours whose rows were added or taken away there): each
     // row at least as tall as PowerPoint has it, as a row's height is in PowerPoint (a:tr h, its
     // least height, 21.1.3.18; the maintainer, matching Office)
-    // (a row of ours with the words it was saved with, in the order they were, is that row: it keeps its structures' room)
-    if (saved && saved.table.cols.length === m && Array.isArray(saved.plain)) {
-      const words = saved.plain.map((row) => JSON.stringify(row));
-      let next = 0;
-      read = withFigs(read, rows.map((row) => {
-        const k = words.indexOf(JSON.stringify(row.map((c) => c.runs.map((r) => r.text).join(''))), next);
-        if (k < 0) return undefined;
-        next = k + 1;
-        return k;
-      }));
-    }
+    read = refig(read);
     const least = trH.length === read.rows.length && trH.some((h) => h !== null) ? trH.map((h) => (h !== null ? { h: fromEmu(h) * t.sy } : null)) : null;
     this.tables.push({ key, table: least ? { ...read, rowH: least } : read, frame, color, ...lineOwn, ...shown });
   }
@@ -4953,7 +5039,7 @@ class Reader {
     if (!this.placeOfId) {
       this.placeOfId = new Map();
       this.slidePaths.forEach((p, i) => {
-        const v = this.tagsOf(p, kid(this.part(p)?.doc.documentElement ?? null, 'cSld'))[TAG.slideId];
+        const v = this.tagsOf(p, kid(this.part(p, true)?.doc.documentElement ?? null, 'cSld'))[TAG.slideId];
         if (v) this.placeOfId!.set(Number(v), i);
       });
     }
@@ -5796,6 +5882,7 @@ function cleanMaster(given: Record<string, unknown>): boolean {
   // (a box's text styles and margins go into the saved master or layout as they are, so only sound ones are kept: the box itself stays)
   const styled = (v: unknown) => { if (Array.isArray(v)) for (const b of v) if (thing(b)) {
     if (b.lst !== undefined && !soundLevels(b.lst)) delete b.lst;
+    if (b.vert !== undefined && !TEXT_VERTS.includes(b.vert as string)) delete b.vert;
     const t = b.text;
     if (t === undefined) continue;
     if (!thing(t) || !['l', 't', 'r', 'b'].every((k) => typeof t[k] === 'number' && Math.abs(t[k]) < 1e5)) delete b.text;
