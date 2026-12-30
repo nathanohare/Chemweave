@@ -226,6 +226,9 @@ export function pageAngle(doc: Doc, atom: number): number {
   // Any other it refuses, a ring on a metal, starts up the page: its Kekulé bonds would each give a way of their own)
   if (typeof got === 'string' && got !== 'cumulated') return 0;
   const atoms = typeof got === 'string' ? joinedByPi(doc, atom) : got[0].atoms.map((a) => a.id);
+  // (nor a phenyl ring beside the cumulene, PhNCO's, for the same reason: only the run with the cumulated atom in it)
+  const doubles = (id: number) => (doc.adj.get(id) ?? []).filter((bid) => { const b = doc.bonds.get(bid)!; return b.order >= 2 && !outsideValence(b); }).length;
+  if (typeof got === 'string' && !atoms.some((id) => doubles(id) > 1)) return 0;
   if (atoms.length < 2) return 0;
   const u = upright(doc, atoms);
   return Math.abs(u[0]) > Math.abs(u[1]) ? angleOfDir({ x: u[0], y: u[1] }) : 0;

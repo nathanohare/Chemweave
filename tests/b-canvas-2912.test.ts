@@ -145,6 +145,13 @@ describe('a p orbital', () => {
     const ring = sixRing(), L = ring.doc.style.bondLength, c = ring.doc.atoms.get(ring.atoms[1])!;
     ring.doc.edit('Pd', () => ring.doc.addBond(c.id, ring.doc.addAtom(c.x + L, c.y - L / 2, 46).id, 1));
     expect(ring.atoms.map((a) => pageAngle(ring.doc, a))).toEqual([0, 0, 0, 0, 0, 0]);
+    // (phenyl isocyanate and phenylketene, whose ring is drawn as benzene's is: only the cumulated part has a way of its own)
+    for (const run of [[7, 6, 8], [6, 6, 8]]) {
+      const ph = sixRing(), at = ph.doc.atoms.get(ph.atoms[0])!, more: number[] = [];
+      ph.doc.edit('Cumulene', () => run.forEach((z, k) => { more.push(ph.doc.addAtom(at.x, at.y - (k + 1) * L, z).id); ph.doc.addBond(k ? more[k - 1] : at.id, more[k], k ? 2 : 1); }));
+      expect(ph.atoms.map((a) => pageAngle(ph.doc, a))).toEqual([0, 0, 0, 0, 0, 0]);
+      expect(more.map((a) => ((pageAngle(ph.doc, a) % 180) + 180) % 180)).toEqual([90, 90, 90]);
+    }
     // (a carbon with single bonds only: up the page)
     expect(upright([[0, 0], [0, 14], [0, 28]], [1, 1])).toEqual([0, 0, 0]);
   });
