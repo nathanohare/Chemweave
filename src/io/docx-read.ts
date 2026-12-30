@@ -79,7 +79,7 @@ import { cleanOptions, knownStyle } from '../document/cite-styles';
 import { diagramShapePrints, groupHasOtherShapes, listIndent, sameShapeLook, wspPrint, ownStyleXml, tableText, usedControlIds } from './docx-write';
 import { effectsIn } from './pptx-effects';
 import { chartLostWarning, ownChart, readChart, sameAsPart, themeColorsOf, withFileBook } from './office-chart';
-import { applyColorMods, customDash, dmlFraction, opacityOf, partsColorHex, systemColorHex, themeColorHex, wordTintShade } from './dml-color';
+import { applyColorMods, customDash, dmlFraction, opacityOf, whollyClear, partsColorHex, systemColorHex, themeColorHex, wordTintShade } from './dml-color';
 import { freshBox, sizedBox } from '../sheet/chart-box';
 import { chartBoxPng } from '../render/chart-box-paint';
 import { contentsAlt } from '../accessibility';
@@ -184,6 +184,10 @@ const USUAL_PARTS: readonly (readonly [type: string, name: string])[] = [
   [DOCX_REL.footnotes, 'footnotes.xml'], [DOCX_REL.endnotes, 'endnotes.xml'], [DOCX_REL.comments, 'comments.xml'], [DOCX_REL.commentsExtended, 'commentsExtended.xml'], [DOCX_REL.commentsIds, 'commentsIds.xml'],
   [DOCX_REL.commentsExtensible, 'commentsExtensible.xml'], [REL.vbaProject, 'vbaProject.bin'],
 ];
+/** The parts the package's own list names, by the names Word gives them. */
+const PACKAGE_PARTS: readonly (readonly [type: string, name: string])[] = [[REL.officeDocument, 'word/document.xml'], [REL.coreProps, 'docProps/core.xml'], [REL.extendedProps, 'docProps/app.xml'], [REL.customProps, 'docProps/custom.xml']];
+/** The largest number line numbers start at or count by: a signed 16-bit whole number, as Word keeps short counts. */
+const MOST_NUMBER = 32767;
 
 const WARN = {
   links: 'Links were kept as plain text.',
@@ -192,6 +196,7 @@ const WARN = {
   damagedSettings: 'The settings of this file were damaged, or nested too deeply to be read, and were left out; the text was read. If the document had an editing restriction (Restrict Editing), it has none now.',
   damagedPart: 'A part of this file that holds its properties or settings was damaged and was left out; the text was read.',
   damagedStyles: 'The styles of this file were damaged or missing and were left out; the text was read.',
+  damagedParts: 'The list of the parts of this file was damaged, so its text and properties were found by their usual names.',
   damagedLinks: 'The list of links and pictures of this file, or of a part of it (notes, a header or a footer), was damaged, so those in it were left out; the text was read.',
   damagedNumbering: 'The list numbering of this file was damaged or missing and was left out; the text was read.',
   damagedTheme: 'The theme of this file (its theme fonts and colors) was damaged or missing and was left out; the text was read.',
@@ -815,7 +820,7 @@ class DocxReader {
 
   /** The reference manager whose bibliography the document has (EndNote, Mendeley, Zotero), or null. */
   bibliographyApp(): CiteManager | null {
-    const main = this.pkg.relOfType('', REL.officeDocument) ?? 'word/document.xml';
+    const main = this.mainPart();
     const root = this.pkg.xml(main)?.documentElement;
     if (!root) return null;
     // a field's instruction can be split over runs: all of them joined, each field's apart
@@ -831,9 +836,15 @@ class DocxReader {
     return tagged ? 'mendeley-cite' : null;
   }
 
+  /** The document's own part. Where the package's list is damaged, it and the file's properties are found by the names Word gives them. */
+  private mainPart(): string {
+    try { this.pkg.rels(''); } catch { this.pkg.relsAre('', PACKAGE_PARTS); this.warn('damagedParts'); }
+    return this.pkg.relOfType('', REL.officeDocument) ?? 'word/document.xml';
+  }
+
   read(): { doc: DocText; warnings: string[] } {
     const pkg = this.pkg;
-    this.main = pkg.relOfType('', REL.officeDocument) ?? 'word/document.xml';
+    this.main = this.mainPart();
     this.part = this.main;
     // (its list of parts and links is damaged: the text is read without the links and pictures, with the styles, settings, notes and comments found by the names Word gives them)
     // (one that lists nothing where such parts are there, or that is not there itself, is damaged too)
@@ -1870,14 +1881,14 @@ class DocxReader {
     return v === 'lowerRoman' || v === 'upperRoman' || v === 'lowerLetter' || v === 'upperLetter' ? v : 'decimal';
   }
 
-  /** A section's line numbers: Word counts its start from 0 (start="4" is numbered from 5). */
+  /** A section's line numbers (at most Word's own largest start, 32,767, in a damaged file): Word counts its start from 0 (start="4" is numbered from 5). */
   private lineNumbersOf(sect: Element | null): LineNumbers | undefined {
     const el = kid(sect, 'lnNumType');
     const by = Number(this.a(el, 'countBy') ?? 0);
     if (!el || !(by >= 1)) return undefined;
     const start = Number(this.a(el, 'start') ?? 0);
     const r = this.a(el, 'restart');
-    const out: LineNumbers = { start: Number.isFinite(start) ? Math.max(0, Math.round(start)) + 1 : 1, countBy: Math.round(by), restart: r === 'continuous' ? 'continuous' : r === 'newSection' ? 'section' : 'page' };
+    const out: LineNumbers = { start: Number.isFinite(start) ? Math.min(MOST_NUMBER, Math.max(0, Math.round(start)) + 1) : 1, countBy: Math.min(MOST_NUMBER, Math.round(by)), restart: r === 'continuous' ? 'continuous' : r === 'newSection' ? 'section' : 'page' };
     const d = this.tw(el, 'distance');
     if (d !== undefined && d > 0) out.distance = round(atMost(d));
     return out;
@@ -3431,8 +3442,8 @@ class DocxReader {
       if (chiralShown(d)) this.warn('mirrored');
     }
     const { formula: _f, sub, sup, ...style } = this.runStyle(r);
-    // a citation, and a field kept as Word had it, keeps its sub- or superscript; caption numbers and references take the text's position
-    this.piece(ctx).runs.push({ ...style, ...(keepPos ? rt.cleanStyle({ sub, sup }) : {}), ...(this.rev ? { rev: this.rev } : {}), ...this.cmtMark(ctx), ...(this.link ? { link: this.link } : {}), ...this.ccMark(ctx), obj: id, text: OBJECT_CHAR });
+    // a citation, a field kept as Word had it, a page or caption number and a reference keep their sub- or superscript
+    this.piece(ctx).runs.push({ ...style, ...(keepPos || o.kind === 'ref' || o.kind === 'seq' || o.kind === 'field' ? rt.cleanStyle({ sub, sup }) : {}), ...(this.rev ? { rev: this.rev } : {}), ...this.cmtMark(ctx), ...(this.link ? { link: this.link } : {}), ...this.ccMark(ctx), obj: id, text: OBJECT_CHAR });
     return id;
   }
 
@@ -3946,6 +3957,9 @@ class DocxReader {
   }
 
   /** A field's instruction is known: caption numbers and references become ours; other fields keep the text Word showed. */
+  /** A field's look, raised or lowered as its shown result is. */
+  private raisedAs(f: Field): RProps { return f.shown ? { ...f.props, pos: f.shown.pos, raise: f.shown.raise } : f.props; }
+
   private startField(f: Field, ctx: Ctx, simple?: Element): void {
     if (f.done) return;
     f.done = true;
@@ -3961,7 +3975,7 @@ class DocxReader {
     if (seq && !(hid && ctx.cell)) {
       const other = /\\[rs](?![a-z])/i.test(seq[3]) || seqShowsOther(seq[3]);
       if (ctx.cell) return;
-      const id = this.emitObject(ctx, { kind: 'seq', name: seq[1] ?? seq[2], ...(other || hid ? { switches: seq[3].trim(), text: '' } : {}) }, f.props);
+      const id = this.emitObject(ctx, { kind: 'seq', name: seq[1] ?? seq[2], ...(other || hid ? { switches: seq[3].trim(), text: '' } : {}) }, this.raisedAs(f));
       if (id === null) return;
       // (each open bookmark takes the first caption number inside it, once: the set is emptied, so the work is not a bookmark for each caption)
       for (const open of this.markWait) {
@@ -4030,7 +4044,7 @@ class DocxReader {
     // (its bookmark's name in quotes or not, as Word reads either; a name has no quote in it)
     const ref = /^(PAGE)?REF\s+"?([^\s"]+)/i.exec(ins);
     if (ref && !ctx.cell) {
-      const id = this.emitObject(ctx, { kind: 'ref', target: -1 }, f.props);
+      const id = this.emitObject(ctx, { kind: 'ref', target: -1 }, this.raisedAs(f));
       if (id === null) return;
       f.ref = { id, mark: ref[2], text: '', ...(ref[1] ? { page: true } : /\\p\b/i.test(ins) && !/\\[nrw]\b/i.test(ins) ? { above: true } : {}) };
       if (!ref[1] && /\\[nrw](?![a-z])/i.test(ins) && !f.inner && this.plainResult(f, simple)) f.ref.number = f.instr;
@@ -4741,9 +4755,8 @@ class DocxReader {
     const st = this.shapeStyle(wsp, spPr);
     const ownLine = hasOwnLine(ln);
     // (a wholly see-through one is none, as is such a fill)
-    const clear = (el: Element | null) => { const c = kid(el, 'solidFill')?.firstElementChild; return !!c && opacityOf(c) === 0; };
-    const clearFill = clear(spPr);
-    const lineClr = ln && (kid(ln, 'noFill') || clear(ln)) ? null : this.solidFillOf(ln) ?? (!ownLine && st.line === null ? null : st.line ?? (ln ? '#000000' : null));
+    const clearFill = whollyClear(spPr);
+    const lineClr = ln && (kid(ln, 'noFill') || whollyClear(ln)) ? null : this.solidFillOf(ln) ?? (!ownLine && st.line === null ? null : st.line ?? (ln ? '#000000' : null));
     // the fill, when the shape gives none of its own: the shape style's (a:fillRef)
     const styleFill = st.fill;
     // (a fill it asks for, its own or the style's, that can't be read here: said where a shape is left unfilled or gone for it)

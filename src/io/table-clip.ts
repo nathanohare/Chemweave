@@ -109,6 +109,13 @@ export function rowsLeftOutNote(rows: PastedRows): string {
 const FROM_ROW: readonly (readonly string[])[] = [['font-weight'], ['font-style'], ['text-transform'], ['font-variant', 'font-variant-caps'], ['color']];
 /** In a style that a browser wrote whole as it copied a page: its color is the page's, not one the row was given. */
 const COPIED = '-webkit-text-stroke-width';
+/** What the tags round a table say as a style would: <b>, <i> and <font color>, where the tag's own style says nothing. */
+const TAG_SAYS: Record<string, [prop: string, value: string]> = { B: ['font-weight', 'bold'], STRONG: ['font-weight', 'bold'], I: ['font-style', 'italic'], EM: ['font-style', 'italic'] };
+const tagSays = (e: Element): (string | null)[] => FROM_ROW.map(([prop]) => (styleDecl(e, prop) ? null : TAG_SAYS[e.tagName]?.[0] === prop ? TAG_SAYS[e.tagName][1] : prop === 'color' && e.tagName === 'FONT' ? e.getAttribute('color') : null));
+const tagLine = (e: Element): string[] => (TAG_LINES[e.tagName] && !styleDecl(e, 'text-decoration', 'text-decoration-line') ? [TAG_LINES[e.tagName]] : []);
+const TAG_LINES: Record<string, string> = { U: 'underline', INS: 'underline', S: 'line-through', STRIKE: 'line-through', DEL: 'line-through' };
+/** Whether an element's strikethrough is a double one, in its style or in Word's own words. */
+const doubleThrough = (e: Element): boolean => wordStrike(e) === 'double' || (linesOf(e).includes('line-through') && /\bdouble\b/i.test(styleDecl(e, 'text-decoration-style') ?? styleDecl(e, 'text-decoration') ?? ''));
 /** The lines a style draws through or under text. */
 const linesOf = (e: Element): string[] => (styleDecl(e, 'text-decoration', 'text-decoration-line') ?? '').toLowerCase().match(/\b(?:underline|line-through)\b/g) ?? [];
 /** The kind of strikethrough a cell says in Word's own words (text-line-through), which a browser drops from a style; null for none. */
@@ -119,7 +126,7 @@ const wordStrike = (e: Element): string | null => { const v = styleDecl(e, 'text
  * puts them there), or on its row, section, table or what the table is in where it says none; a line under or through a row is drawn
  * in its cells whatever they say (CSS Text Decoration 3 §2).
  */
-function cellHtml(td: Element, over: Map<Element, { says: (string | null)[]; lines: string[] }>): string {
+function cellHtml(td: Element, over: Map<Element, { says: (string | null)[]; lines: string[]; twice: boolean }>): string {
   const box = td.ownerDocument.createElement('span');
   for (const prop of ['text-decoration', 'text-decoration-line']) {
     const v = styleDecl(td, prop);
@@ -129,28 +136,32 @@ function cellHtml(td: Element, over: Map<Element, { says: (string | null)[]; lin
   const saysOf = (e: Element): (string | null)[] => FROM_ROW.map((props) => { if (e !== td && props[0] === 'color' && e.getAttribute('style')?.toLowerCase().includes(COPIED)) return null; const v = styleDecl(e, ...props); return v && !AS_AROUND.test(v) && !/^var\(/i.test(v) ? v : null; });
   const own = saysOf(td), lines = linesOf(td), mine = lines.length;
   const word = wordStrike(td);
+  let twice = false;
   if (word && !lines.includes('line-through')) lines.push('line-through');
   for (let e = td.tagName === 'TABLE' ? null : td.parentElement; e; e = e.tagName === 'TABLE' ? null : e.parentElement) {
     let says = over.get(e);
     if (!says) {
-      says = { says: saysOf(e), lines: linesOf(e) };
+      says = { says: saysOf(e), lines: linesOf(e), twice: doubleThrough(e) };
+      if (wordStrike(e) && !says.lines.includes('line-through')) says.lines.push('line-through');
       // (a table's with those of what it is in, once for all its cells; not a pale color there: it stood on a dark page, which is not pasted)
       let pale = false;
       if (e.tagName === 'TABLE') for (let up = e.parentElement; up && up.tagName !== 'BODY'; up = up.parentElement) {
-        const more = saysOf(up), color = FROM_ROW.findIndex((p) => p[0] === 'color'), shade = more[color];
+        const tag = tagSays(up), more = saysOf(up).map((v, k) => v ?? tag[k]), color = FROM_ROW.findIndex((p) => p[0] === 'color'), shade = more[color];
         pale ||= !!shade && !says.says[color] && paleColor(shade);
         if (pale) more[color] = null;
         says.says = says.says.map((v, k) => v ?? more[k]);
-        for (const l of linesOf(up)) if (!says.lines.includes(l)) says.lines.push(l);
+        if (!says.lines.includes('line-through')) says.twice = doubleThrough(up);
+        for (const l of [...linesOf(up), ...tagLine(up), ...(wordStrike(up) ? ['line-through'] : [])]) if (!says.lines.includes(l)) says.lines.push(l);
       }
       over.set(e, says);
     }
     own.forEach((v, k) => { own[k] = v ?? says!.says[k]; });
+    twice ||= says.twice && !lines.includes('line-through');
     for (const l of says.lines) if (!lines.includes(l)) lines.push(l);
   }
   own.forEach((v, k) => { if (v) box.style.setProperty(FROM_ROW[k][0], v); });
   if (lines.length > mine) box.style.setProperty('text-decoration', lines.join(' '));
-  const kind = word === 'double' ? word : styleDecl(td, 'text-decoration-style');
+  const kind = word === 'double' ? word : styleDecl(td, 'text-decoration-style') ?? (twice && !lines.includes('underline') ? 'double' : null);
   if (kind) box.style.setProperty('text-decoration-style', kind);
   box.innerHTML = td.innerHTML;
   return box.outerHTML;

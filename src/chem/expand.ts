@@ -4,7 +4,7 @@
 // chemistry engine from SMILES and turned to lie along the bond the label hung from.
 
 import { labelIsotopeAtom, labelMarksGoTo, typedAnion, withLabelCharge } from './label-own-marks';
-import { labelCharge } from '../label-charge';
+import { labelCharge, netCharge } from '../label-charge';
 import type { Doc, Atom, Bond, BondDisplay } from '../model';
 import { isMetalAtom, isOxideBond, joinValence, labelChargeOnRing, otherIsMetal, outsideValence } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
@@ -23,7 +23,7 @@ import { joinGroupOf, nameInPlaceOf } from './take-place';
 import { extraMarks, groupSide, shownValence, sideBonds } from './molfile';
 import { contactBond, onContactsOnly, wedgeEnd } from './stereo';
 import { arrowStart, unsaidWedges } from './label-sides';
-import { aloneGraph, contactAtom, ionAsLabel, isLoneCompound, readSpecies } from './species';
+import { aloneGraph, contactAtom, ionAsLabel, isLoneCompound, readSpecies, takesContact } from './species';
 import { labelWithoutCharge, radicalElectrons } from './hydrogen-count';
 import { joinV3000, v2000Lines } from './engine-guard';
 
@@ -118,10 +118,11 @@ const ONIUM: Partial<Record<number, number>> = { 7: 4, 8: 3 };
  */
 function oniumGraph(label: string, g: MiniGraph | null, ext = 1): MiniGraph | null {
   const head = g?.atoms[0];
-  if (!g || !head || head.charge || g.atoms.some((x) => x.dummy)) return null;
+  if (!g || !head || (head.charge && (ext || netCharge(g))) || g.atoms.some((x) => x.dummy)) return null;
   const bonds = (head.hCount ?? 0) + valenceOfBonds([1, ...g.bonds.filter((b) => b.a === 0 || b.b === 0).map((b) => b.order)]);
   const used = g.atoms.map((_, k) => (k ? 0 : ext) + valenceOfBonds(g.bonds.filter((b) => b.a === k || b.b === k).map((b) => b.order)));
-  const later = isMetal(head.z) || g.atoms.some((x) => x.charge) ? 0 : oniumSite(g.atoms, used, 0);
+  // (an azide's or nitro's charges, which cancel, are not the +, N3CH2CH2NH3 with +)
+  const later = isMetal(head.z) || netCharge(g) ? 0 : oniumSite(g.atoms, used, 0);
   const plus = later || (ext === 1 && bonds === ONIUM[head.z]) ? withLabelCharge(g, label, 1, ext) : null;
   return plus?.atoms[later].charge === 1 ? plus : null;
 }
@@ -212,7 +213,7 @@ export function oneBondSmiles(doc: Doc, drawn: Atom): string | null {
   if (!smi || !b || !a.label || double) return smi;
   // (a hydrogen bond to a solvent or reagent is to the atom that takes it, the O of THF, as the files have it: contactAtom)
   // (one drawn to a letter of the label, the N of CH3CONH2, goes to that atom, below)
-  if (contactBond(b) && !(b.a1 === a.id ? b.beginAttach : b.endAttach) && isLoneCompound(a)) {
+  if (contactBond(b) && !(b.a1 === a.id ? b.beginAttach : b.endAttach) && takesContact(a)) {
     const lone = readSpecies(a.label, { fragments: true }), k = lone && !lone.drawn ? contactAtom(a.label, lone.graph) : 0;
     if (k) return miniSmiles(fromAtom(lone!.graph, k));
   }
