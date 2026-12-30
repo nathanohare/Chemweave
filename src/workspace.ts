@@ -2073,7 +2073,9 @@ export class Workspace {
           // (what couldn't be written is asked about, as closing the tab does)
           const lacking = projects.filter((t, i) => late[i] && this.tabs.includes(t) && !discard.includes(t));
           // (a question about one, which came up in its save too, is answered first)
-          if (projects.some((t) => !discard.includes(t) && si.asking?.(t)) || (lacking.length && questionOpen())) return false;
+          const held = projects.find((t) => this.tabs.includes(t) && !discard.includes(t) && si.asking?.(t));
+          if (held && held !== this.active) this.activate(held);
+          if (held || (lacking.length && questionOpen())) return false;
           for (const t of lacking) t.dirty = true;
         }
         if (this.active.mode !== 'si') this.noteChange(this.active);

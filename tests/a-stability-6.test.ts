@@ -155,13 +155,24 @@ describe('an SI project another program changed too', () => {
     expect(await ws.closeAll()).toBe(false);
     expect([shown, ws.active === project]).toEqual([[], true]);
   });
+  it('is in front, too, when its question came up only as Chemweave looked at every project', async () => {
+    let asks = false;
+    const ws = new Workspace(new Doc(), { leave: () => {}, enter: () => {}, changed: () => {}, flash: () => {}, measure: () => 1, si: { asking: (t: unknown) => asks && t === project, dirty: () => false, flush: async () => { asks = true; return true; }, discarded: () => {} } } as unknown as WorkspaceHooks);
+    const project = ws.active;
+    project.mode = 'si';
+    ws.newDrawing();
+    expect(await ws.closeAll()).toBe(false);
+    expect([shown, ws.active === project]).toEqual([[], true]);
+  });
   it('asks again after Cancel, also when it was saved once more while the question was open', async () => {
     const { p } = await openProject(), mode = makeMode() as unknown as { asked: unknown; whose(p: unknown, e: unknown, mine: () => void, theirs: () => void): void };
     const asking = vi.spyOn(p, 'asking'), e = new ChangedOutsideError('a.json', 'Changed.', null, new Map([['text', 'theirs']]), false, ['text']);
+    const said = vi.spyOn((mode as unknown as { host: { flash(t: string): void } }).host, 'flash');
     mode.asked = p;
     mode.whose(p, e, () => {}, () => {});
     // (what makes the next save of it be refused again)
     expect(asking).toHaveBeenCalledWith(e);
+    expect(said.mock.calls[0][0]).toContain('Answer the question that is open first.');
   });
   for (const which of ['cover', 'general'] as const) it(`counts ${which === 'cover' ? 'Extra text' : 'General Information'} that could not be saved`, async () => {
     const { p } = await openProject(), mode = makeMode() as SiMode;
