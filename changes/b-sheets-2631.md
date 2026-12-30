@@ -10,7 +10,7 @@ Fixed: Spreadsheets: @ before a value calculated from an array of one gives a si
 Fixed: Spreadsheets: IFERROR and ISERROR catch the error of XLOOKUP with too many * in its pattern also inside ROW, ROWS and COLUMNS.
 Fixed: Spreadsheets: a Solver model from a file that leaves out some of its limits keeps the others.
 Fixed: Spreadsheets: a histogram asked for one bin has one bin however far apart the numbers are.
-Fixed: Spreadsheets: sorting a very long block takes the look of an empty row filled whole along with it, as in a short block.
+Fixed: Spreadsheets: sorting a very long block moves the formatting of an empty row filled whole along with it, as in a short block.
 Fixed: Spreadsheets: Data Analysis, PivotTables and queries can ask to replace cells that hold a very large amount of text, instead of stopping with an error.
 Fixed: Spreadsheets: Change Source in the Query Editor shows the file chosen last, even if one chosen before it takes longer to read.
 Fixed: Excel files: a damaged link to another workbook no longer takes a web link for that workbook.

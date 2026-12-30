@@ -14,9 +14,19 @@ export const contentOf = (c: Cell | undefined): string => (c && cellHoldsContent
 /** What the cells of `area` hold of their own, to tell whether any of it was changed meanwhile (a long text by its hash: all of a large sheet's would be more than a string can hold), but for those in `but`: agreed to be written over for these, not for what comes in while the question is open. */
 export function contentsIn(s: Sheet, area: Range, but?: Range | null): string {
   const out: string[] = [];
+  // (the same text in many cells, as Excel keeps it once, is hashed once)
+  const hashes = new Map<string, string>();
+  const short = (text: string): string => {
+    if (text.length <= 100) return text;
+    let h = hashes.get(text);
+    if (h === undefined) hashes.set(text, (h = hashOf(text)));
+    return h;
+  };
   for (const k of s.keysIn(area).sort((a, b) => a - b)) {
-    const text = but && inRange(but, rowOf(k), colOf(k)) ? '' : contentOf(s.cells.get(k));
-    if (text) out.push(`${k} ${text.length > 100 ? hashOf(text) : text}`);
+    if (but && inRange(but, rowOf(k), colOf(k))) continue;
+    const c = s.cells.get(k), typed = c?.input ?? '';
+    const text = typed.length > 100 ? `${short(typed)} ${contentOf({ ...c, input: undefined })}` : contentOf(c);
+    if (text) out.push(`${k} ${short(text)}`);
   }
   return out.join(' ');
 }

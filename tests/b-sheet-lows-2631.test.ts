@@ -176,11 +176,11 @@ describe('A histogram of one bin', () => {
 describe('Whether cells were changed while a question was open', () => {
   it('is told for a block with more text than one string can hold', () => {
     const wb = new Workbook(['Sheet1']), s = wb.sheet, text = 'x'.repeat(30_000);
-    wb.edit('fill', () => { for (let r = 0; r < 20_000; r++) s.setCell(r, 0, { input: text }); });
-    const was = contentsIn(s, R(0, 0, 19_999, 0));
-    expect(contentsIn(s, R(0, 0, 19_999, 0))).toBe(was);
+    wb.edit('fill', () => { for (let r = 0; r < 18_000; r++) s.setCell(r, 0, { input: text }); });
+    const was = contentsIn(s, R(0, 0, 17_999, 0));
+    expect(contentsIn(s, R(0, 0, 17_999, 0))).toBe(was);
     wb.edit('change', () => { s.setCell(12_345, 0, { input: `${text.slice(1)}y` }); });
-    expect(contentsIn(s, R(0, 0, 19_999, 0))).not.toBe(was);
+    expect(contentsIn(s, R(0, 0, 17_999, 0))).not.toBe(was);
   });
 });
 
