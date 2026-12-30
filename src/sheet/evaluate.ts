@@ -220,8 +220,7 @@ function evalNode(n: Node, host: EvalHost): Arg {
     }
     case 'neg': { const a = evalNode(n.x, host), one = oneOfArray(a); return valueFrom(unary(a, (x) => -x), one); }
     case 'pct': { const a = evalNode(n.x, host), one = oneOfArray(a); return valueFrom(unary(a, (x) => x / 100), one); }
-    // (one value of an array is a value, no array of one)
-    case 'at': { const a = intersect(evalNode(n.x, host), host); if (given === 'array') given = undefined; return a; }
+    case 'at': return intersect(evalNode(n.x, host), host);
     case 'arr': return plain(array(n.rows.map((r) => r.map((x) => scalar(evalNode(x, host))))));
     case 'bin': {
       const l = evalNode(n.l, host), one = oneOfArray(l), r = evalNode(n.r, host), either = oneOfArray(r) || one;

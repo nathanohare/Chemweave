@@ -10,7 +10,6 @@ Fixed: Spreadsheet: pasting into a merged block no longer turns SMILES in a cell
 Fixed: Spreadsheet: Ctrl+Enter from a time left as it was keeps the parts of a second when it fills a percent cell.
 Fixed: Spreadsheet: a reply to a comment that waits for the author name goes to its comment where a sort has moved it meanwhile.
 Fixed: Spreadsheet: FORECAST keeps a value that is far smaller than the known ones, which came out as 0.
-Fixed: Spreadsheet: SUM adds a number written as text that @ takes from an array of one value, as it does from a longer array.
 Fixed: Spreadsheet: a text box with a space before a measurement such as 1.05 g/cm³ goes into cells as the measurement, not as text.
 Fixed: Spreadsheet: refreshing a query whose heading row was deleted keeps a heading such as 5 g as words in a column with a unit.
 Fixed: Spreadsheet: opening a group beside a filter shows a row whose value was changed since the filter was applied, as a sheet without groups does.
