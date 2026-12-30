@@ -950,7 +950,8 @@ export function restyleRun(r: TextRun, from: NamedStyle, to: NamedStyle): TextRu
   if ((r.size ?? from.size) === from.size) out.size = to.size;
   if (!!r.bold === from.bold) out.bold = to.bold || undefined;
   if (!!r.italic === from.italic) out.italic = to.italic || undefined;
-  if ((r.color ?? undefined) === (from.color ?? undefined)) out.color = to.color;
+  // (a color is the same in either case)
+  if (r.color?.toLowerCase() === from.color?.toLowerCase()) out.color = to.color;
   return out;
 }
 

@@ -25,10 +25,12 @@ export function columnEdgeAt(lay: DocLayout, objects: DocText['objects'], p: { x
     const r = tb.rows.findIndex((row, i) => p.y >= row.y && p.y <= row.y + tb.hs[i]);
     if (r < 0) continue;
     for (let c = -1; c + 1 < tb.xs.length; c++) {
-      const x = tb.rows[r].x + tb.xs[c + 1], off = Math.abs(p.x - x);
+      const x = tb.rows[r].x + tb.xs[c + 1], off = Math.abs(p.x - x), left = c < 0;
       const w = p.x <= x ? (c < 0 ? Infinity : tb.xs[c + 1] - tb.xs[c]) : c + 2 < tb.xs.length ? tb.xs[c + 2] - tb.xs[c + 1] : Infinity;
-      if (off > Math.min(near, w / 4) || (best && (off > best.off || (off === best.off && tb.depth <= best.depth)))) continue;
-      if (c < 0) { best = { id, c, x, off, depth: tb.depth }; continue; }
+      if (off > Math.min(near, w / 4)) continue;
+      // (a table's left edge only where no border between columns or right edge is as well: a table in a cell starts close to the cell's own border)
+      if (best && (left !== best.c < 0 ? left : off > best.off || (off === best.off && tb.depth <= best.depth))) continue;
+      if (left) { best = { id, c, x, off, depth: tb.depth }; continue; }
       const a = coveringCell(o.table, r, c), b = coveringCell(o.table, r, c + 1);
       if (c + 2 < tb.xs.length && a.r === b.r && a.c === b.c) continue;
       best = { id, c, x, off, depth: tb.depth };

@@ -6,7 +6,7 @@ import { docMode, press, type } from './doc-mode-harness';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import type { CharStyle, DocObject, DocText } from '../src/document/document';
-import { changeCharStyle, newDocument, objectRun } from '../src/document/document';
+import { changeCharStyle, changeStyle, newDocument, objectRun } from '../src/document/document';
 import type { DocFile } from '../src/document/doc-file';
 import { readDocx } from '../src/io/docx-read';
 import { writeDocx } from '../src/io/docx-write';
@@ -16,6 +16,7 @@ import type { ParaStyle, TableCell, TableData, TextRun } from '../src/model';
 import { chartFromRange } from '../src/sheet/chart';
 import { Workbook } from '../src/sheet/workbook';
 import { TextEditing } from '../src/text/editing';
+import { columnEdgeAt } from '../src/ui/doc-columns';
 import type { DocumentMode } from '../src/ui/doc-mode';
 
 // the windows asked with: answered by the test
@@ -98,6 +99,15 @@ describe('a text box typed in', () => {
     await settle(); await settle();
     const text = () => plain((s.f.t.objects[1] as { runs: TextRun[] }).runs);
     expect([text(), plain(s.f.t.runs)]).toEqual(['a\ufffc', 'the word\n\ufffc\nthe yield']);
+    // (picked there, Edit Equation changes it there)
+    s.f.box!.ed.select(1, 2);
+    answers.math = { tex: 'E=h\\nu', display: false };
+    s.dm.run('edit-equation');
+    await settle(); await settle();
+    const tex = () => Object.values(s.f.t.objects).flatMap((o) => (o.kind === 'math' ? [o.tex] : []));
+    expect([tex(), text(), s.f.box?.id]).toEqual([['E=h\\nu'], 'a\ufffc', 1]);
+    s.dm.run('undo');
+    expect(tex()).toEqual(['E=mc^2']);
     s.dm.run('undo');
     expect(text()).toBe('a');
   }, 60_000);
@@ -118,6 +128,10 @@ describe('misspelled words in text boxes and notes', () => {
     const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent?.trim() === 'word');
     item!.click();
     expect(plain((s.f.t.objects[1] as { runs: TextRun[] }).runs)).toBe('the word');
+    // (none in Read Mode, as in the text)
+    expect(marked(s)).toEqual([[2, 2, 6]]);
+    s.dm.run('view-read');
+    expect(marked(s)).toBeUndefined();
   }, 60_000);
 });
 
@@ -140,6 +154,15 @@ describe('the left border of a table', () => {
     const s = await open(around({ kind: 'table', table: grid([['a', 'b']]) }, { align: 'center' }));
     drag(s, 30);
     expect(tableOf(s.f).cols).toEqual([100, 100]);
+  }, 60_000);
+  it('gives way to the border of the cell the table is in, where both are near', async () => {
+    const outer = grid([['a', 'b']]);
+    outer.rows[0][1] = { runs: [objectRun(2, {})] };
+    const s = await open({ ...around({ kind: 'table', table: outer }), objects: { 1: { kind: 'table', table: outer }, 2: { kind: 'table', table: grid([['c', 'd']], { cols: [40, 40] }) } } });
+    const { tables } = s.f.layout(), a = tables.get(1)!, b = tables.get(2)!, x = a.rows[0].x + a.xs[1], within = b.rows[0].x + b.xs[0];
+    const y = b.rows[0].y + b.hs[0] / 2, near = within - x + 1;
+    expect(columnEdgeAt(s.f.layout(), s.f.t.objects, { x: within - 1, y }, near)).toMatchObject({ id: 1, c: 0 });
+    expect(columnEdgeAt(s.f.layout(), s.f.t.objects, { x: within, y }, 1)).toMatchObject({ id: 2, c: -1 });
   }, 60_000);
 });
 
@@ -189,6 +212,11 @@ describe('Suppress for Current Paragraph and Don’t Hyphenate This Paragraph', 
       expect(s.f.t, cmd).toBe(was);
       expect(s.said.length, cmd).toBe(n + 1);
     }
+    // (nor does the list on the ribbon stay on what was turned away)
+    const list = document.querySelector<HTMLSelectElement>('#doc-linenums')!, was = list.value;
+    list.value = 'suppress';
+    list.dispatchEvent(new Event('change'));
+    expect(list.value).toBe(was);
   }, 60_000);
 });
 
@@ -202,6 +230,9 @@ describe('character styles', () => {
   it('change the color of text whose own is written in capitals', () => {
     const A: CharStyle = { id: 'A', name: 'A', custom: true, color: '#AABBCC' };
     expect(change({ A }, { ...A, color: '#445566' }, { color: '#aabbcc' }).runs[0].color).toBe('#445566');
+    // (a paragraph's style too)
+    const t = newDocument(), N = { ...t.styles.Normal, color: '#AABBCC' };
+    expect(changeStyle({ ...t, styles: { ...t.styles, Normal: N }, runs: [{ text: 'x', color: '#aabbcc' }] }, { ...N, color: '#445566' }).runs[0].color).toBe('#445566');
   });
 });
 
@@ -216,8 +247,8 @@ describe('an .odt file with one bookmark name in a paragraph and in its note', (
 });
 
 describe('a chart from an Excel file', () => {
-  /** Its background as Excel has it, `ground` in the file, with `more` before the chart. */
-  const ground = async (fill: string, more = '') => {
+  /** The workbook with its background as Excel has it, `ground` in the file, with `more` before the chart. */
+  const opened = async (fill: string, more = '') => {
     const wb = new Workbook();
     wb.edit('fill', () => [['x', 'y'], [1, 2], [2, 4], [3, 7]].forEach((row, i) => row.forEach((v, j) => wb.sheet.setInput(i, j, String(v)))));
     wb.edit('chart', () => wb.sheet.setCharts([{ ...chartFromRange(wb.sheet, { r1: 0, c1: 0, r2: 3, c2: 1 }, 'scatter'), background: '#123456' }]));
@@ -226,12 +257,16 @@ describe('a chart from an Excel file', () => {
     expect(next).not.toContain('123456');
     f['xl/charts/chart1.xml'] = strToU8(next);
     f['xl/drawings/drawing1.xml'] = strToU8(strFromU8(f['xl/drawings/drawing1.xml']).replace(/name="Chart [^"]*"/, 'name="Made in Excel"'));
-    return (await readXlsx(zipSync(f))).book.sheet.charts[0].background;
+    return (await readXlsx(zipSync(f))).book;
   };
+  const ground = async (fill: string, more = '') => (await opened(fill, more)).sheet.charts[0].background;
+  const saved = async (wb: Workbook) => (await readXlsx(await writeXlsx(wb, { box: () => ({ w: 10, h: 10 }), async picture() { return null; } }))).book;
   it('has no background where every way of saying so makes it see-through', async () => {
     for (const a of ['<a:alphaMod val="0"/>', '<a:alpha val="100000"/><a:alphaOff val="-100000"/>', '<a:alpha val="0"/>']) expect(await ground(`<a:solidFill><a:srgbClr val="FF0000">${a}</a:srgbClr></a:solidFill>`), a).toBe('none');
     const stop = (pos: number, alpha: number) => `<a:gs pos="${pos}"><a:srgbClr val="FF0000"><a:alpha val="${alpha}"/></a:srgbClr></a:gs>`;
     expect(await ground(`<a:gradFill><a:gsLst>${stop(0, 0)}${stop(100000, 0)}</a:gsLst></a:gradFill>`)).toBe('none');
+    const clear = '<a:srgbClr val="FF0000"><a:alpha val="0"/></a:srgbClr>';
+    expect(await ground(`<a:pattFill prst="pct50"><a:fgClr>${clear}</a:fgClr><a:bgClr>${clear}</a:bgClr></a:pattFill>`)).toBe('none');
     expect(await ground(`<a:gradFill><a:gsLst>${stop(0, 0)}${stop(100000, 50000)}</a:gsLst></a:gradFill>`)).not.toBe('none');
   });
   it('has its background in the colors its own color map names', async () => {
@@ -239,5 +274,11 @@ describe('a chart from an Excel file', () => {
     // (tx2 is accent 2 there: ED7D31 in Office's theme, and dark 2, 44546A, without the map)
     expect(await ground('<a:solidFill><a:schemeClr val="tx2"/></a:solidFill>', map)).toBe('#ed7d31');
     expect(await ground('<a:solidFill><a:schemeClr val="tx2"/></a:solidFill>')).toBe('#44546a');
+    // (saved here and opened again, and changed here and saved, too)
+    let wb = await saved(await opened('<a:solidFill><a:schemeClr val="tx2"/></a:solidFill>', map));
+    expect(wb.sheet.charts[0].background).toBe('#ed7d31');
+    wb.edit('chart', () => wb.sheet.setCharts([{ ...wb.sheet.charts[0], title: 'Yield' }]));
+    wb = await saved(wb);
+    expect([wb.sheet.charts[0].title, wb.sheet.charts[0].background]).toEqual(['Yield', '#ed7d31']);
   });
 });

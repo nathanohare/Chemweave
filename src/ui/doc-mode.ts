@@ -330,7 +330,7 @@ const CELL_COMMANDS = /^(table-|tbl-|insert-table$|insert-date$|insert-field$|do
  * a table cell takes any of them, a text box or note what BOX_TAKES says (in a header, a field; the
  * others leave it first).
  */
-const TEXT_INSERTS = new Map([['insert-equation', 'math'], ['compound-number', 'seq'], ['si-compound', 'seq'], ['cross-reference', 'ref'], ['insert-citation', 'cite'], ['si-reference', 'si'], ['insert-field', 'field'], ['doc-property', 'field'], ['insert-date', 'field']]);
+const TEXT_INSERTS = new Map([['insert-equation', 'math'], ['edit-equation', 'math'], ['compound-number', 'seq'], ['si-compound', 'seq'], ['cross-reference', 'ref'], ['insert-citation', 'cite'], ['si-reference', 'si'], ['insert-field', 'field'], ['doc-property', 'field'], ['insert-date', 'field']]);
 
 /** Commands that work on the marks of the paragraph typed in, in a table cell, a text box or a note (not a header or footer, whose marks are not listed). */
 const MARK_COMMANDS = /^mark-(entry|citation)$/;
@@ -1896,7 +1896,7 @@ export class DocumentMode {
     const ov = this.overlayNow(f);
     // the caret shows in the pane being worked in, and not in Read Mode
     if (pane !== this.view || f.view.kind === 'read') ov.caret = null;
-    if (f.view.kind === 'read') { ov.squiggles = []; delete ov.cellSquiggles; }
+    if (f.view.kind === 'read') { ov.squiggles = []; delete ov.cellSquiggles; delete ov.boxSquiggles; }
     return ov;
   }
 
@@ -6012,7 +6012,7 @@ export class DocumentMode {
     if (!f) return false;
     // (said before the header or footer is left: what is typed there goes on)
     const why = this.cannotRun(cmd);
-    if (why) { this.host.flash(why, 7000); this.focus(); return true; }
+    if (why) { this.host.flash(why, 7000); this.updateRibbon(); this.focus(); return true; }
     // (a citation picked in a note, text box or cell is the one Insert Citation and Zotero edit, though they leave it)
     const cite = f.box && /^(insert-citation|zotero-cite)$/.test(cmd) ? this.pickedField('cite')?.id : undefined;
     // in a text box, the text buttons work on its text; other commands leave it first

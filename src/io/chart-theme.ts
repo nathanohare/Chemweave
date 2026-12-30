@@ -78,6 +78,14 @@ export function chartInTheme(chart: Chart, colors: readonly string[]): Chart {
   return JSON.stringify(next) === JSON.stringify(chart) ? chart : next;
 }
 
+/** A chart's theme colors by the names they have in the theme itself, as its own color map (`map`) gives them: it looks so without the map, after a change here, in another theme and when it is saved too. */
+export function withMappedColors(chart: Chart, map: Record<string, string> | undefined): void {
+  if (!map) return;
+  const named = (scheme: string): string => scheme.replace(/^<a:schemeClr val="([^"]+)"/, (all, name: string) => (Object.hasOwn(map, name) && /^\w+$/.test(map[name]) ? `<a:schemeClr val="${map[name]}"` : all));
+  for (const s of chart.series) for (const x of [s, s.fit]) if (x?.scheme) x.scheme = named(x.scheme);
+  if (chart.backgroundScheme) chart.backgroundScheme = named(chart.backgroundScheme);
+}
+
 /** A chart's own color map (c:clrMapOvr > a:overrideClrMapping), when it has one. */
 export function chartColorMap(doc: Document): Record<string, string> | undefined {
   const o = kids(kids(doc.documentElement, 'clrMapOvr')[0] ?? null, 'overrideClrMapping')[0];

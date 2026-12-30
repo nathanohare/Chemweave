@@ -669,8 +669,9 @@ const groundIn = (sp: Element | null): string | undefined => {
 
 /** A chart's background: none (also a color with nothing of it showing), a color (white is what one without has), or one of the theme, kept as that (Chart.backgroundScheme). */
 const setGround = (chart: Chart, sp: Element | null): void => {
-  const solid = kid(sp, 'solidFill'), stops = kids(kid(sp, 'gradFill', 'gsLst'), 'gs'), colors = (solid ? [solid] : stops).map((x) => kids(x)[0]);
-  // (all of it see-through, a gradient at every stop)
+  const solid = kid(sp, 'solidFill'), pattern = kid(sp, 'pattFill');
+  const colors = (solid ? [solid] : pattern ? ['fgClr', 'bgClr'].map((n) => kid(pattern, n)) : kids(kid(sp, 'gradFill', 'gsLst'), 'gs')).map((x) => (x ? kids(x)[0] : undefined));
+  // (all of it see-through, a gradient at every stop, a pattern in both its colors)
   if (kid(sp, 'noFill') || (colors.length && colors.every((c) => c && opacityOf(c) <= 0))) { chart.background = 'none'; return; }
   const color = groundIn(sp), scheme = color || !solid ? undefined : paintIn(sp)?.scheme;
   if (color && color !== '#ffffff') chart.background = color;
