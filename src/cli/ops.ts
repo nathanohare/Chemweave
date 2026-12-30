@@ -19,7 +19,7 @@ import { haptoJoins, smilesMolfile } from '../chem/molfile';
 import { genericNamesOf } from '../chem/markush';
 import { chargedWithRepeats, groupedIonFragments, groupedIons, ionCharge, placeSpecies } from '../chem/species';
 import { isElementList } from '../chem/labels';
-import { visibleRepeatGroups, withoutIons, expandNumbered, movedCuts, speciesDrawnOut, weighLeftUnits, leftUnitsProblem, unitMissText, unitOf, type UnitMiss } from '../chem/polymer';
+import { visibleRepeatGroups, withoutIons, withoutStrays, expandNumbered, movedCuts, speciesDrawnOut, weighLeftUnits, leftUnitsProblem, unitMissText, unitOf, type UnitMiss } from '../chem/polymer';
 import { withRepeats } from '../ui/analysis-panel';
 import { hasWildcard, smilesHasWildcard } from '../chem/formula';
 import { recordPicture, pictureEmf, type Picture } from '../render/picture';
@@ -813,10 +813,10 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
   const needAtoms = () => { if (!doc.atoms.size) throw new Error(`${d.name}: the drawing has no structure for a ${format} file.`); };
   switch (format) {
     case 'cdxml': case 'cdx': {
-      const { raster, left } = await pngsForChemDraw(doc);
-      const notes = left ? [`${left} picture${left === 1 ? ' was' : 's were'} left out of the ${format.toUpperCase()} file, which can't hold ${left === 1 ? 'its' : 'their'} kind of picture`] : [];
+      const { raster } = await pngsForChemDraw(doc);
+      const notes: string[] = [];
       if (format === 'cdxml') return { data: writeCdxml(doc, { raster, notes }), notes };
-      return { data: cdxmlToCdx(writeCdxml(doc, { cdx: true, raster }), notes), notes };
+      return { data: cdxmlToCdx(writeCdxml(doc, { cdx: true, raster, notes }), notes), notes };
     }
     case 'mol': needAtoms(); return chem(writeMolFile(doc, d.name, { v3000 }));
     case 'sdf': needAtoms(); return holds(await sdFile(d.each ?? [d], v3000));
@@ -981,7 +981,7 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
   };
   const out: StructureInfo[] = [];
   // (as the Analysis panel counts them: brackets marked ‡ or •, or with a charge, repeat nothing)
-  const groups = withoutIons(visibleRepeatGroups(doc));
+  const groups = withoutStrays(doc, withoutIons(visibleRepeatGroups(doc)));
   // (each grouped ion counts once, with a charged structure: never again with every other structure in its group)
   const usedIons = new Set<number>();
   for (const ids of sets) {

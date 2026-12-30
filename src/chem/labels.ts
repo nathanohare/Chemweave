@@ -6301,7 +6301,9 @@ function brokenEthyleneSalt(label: string, g: MiniGraph): boolean {
  */
 function scorpionateSalt(g: MiniGraph): MiniGraph {
   const borates = g.atoms.flatMap((a, i) => (a.z === 5 && a.charge === -1 && g.bonds.filter((b) => (b.a === i || b.b === i) && g.atoms[b.a + b.b - i].z === 7).length === 3 ? [i] : []));
-  const metals = borates.length ? g.atoms.flatMap((a, i) => (!a.dummy && isMetal(a.z) ? [i] : [])) : [];
+  const every = borates.length ? g.atoms.flatMap((a, i) => (!a.dummy && isMetal(a.z) ? [i] : [])) : [];
+  // (the iron of a ferrocene in a ligand, TpRuCl(dppf), has its own charge and is not the one the borate is on)
+  const apart = every.filter((i) => !(g.atoms[i].z === 26 && g.atoms[i].charge === 2 && !g.bonds.some((b) => b.a === i || b.b === i))), metals = apart.length ? apart : every;
   // (an alkali metal's salt of a complex, KTpMo(CO)3: its own + balances the borate, and the complex's metal is neutral)
   const alkali = metals.filter((i) => ALKALI.has(SYMBOLS[g.atoms[i].z]));
   // (a ring's nitrogen that was given a − for the alkali metal; not an azide's, beside its N+)
