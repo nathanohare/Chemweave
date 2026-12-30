@@ -86,6 +86,7 @@ import { lookAround } from './si-look';
 import { KEEP_TAGS, SiRichBox, htmlFor, keysNow, selectIn, selectionHasTag, selectionIn, typeInto, type FigureCopy, type PastedFigures } from './si-rich';
 import { SiTableEditor } from './si-table';
 import { SiFigureEditor } from './si-figure';
+import { asPrinted, pictureMime } from '../render/images';
 import { SiPictures, PICTURE_MIME, toPng as pngOf } from './si-picture';
 import { SiXrayPage } from './si-xray';
 import { SiAttachmentPage } from './si-attachment';
@@ -2670,8 +2671,12 @@ export class SiMode {
   /** How many changes made to a project could not be written to its folder: more after `saved` than before it, and a save made then lacks one. */
   failures(p: SiProject): number { return this.kept(p).failed; }
 
+  /** Whether something typed in a project's Live Preview could not be written to its folder, and is only on the page. */
+  unwritten(p: SiProject): boolean { return !!this.preview?.unwritten(p); }
+
   /** A project's tab closed: what was kept for it goes. */
   closed(p: SiProject): void {
+    this.preview?.closed(p);
     // (nothing of a project that is closed is reviewed any more: a retry that is waiting its turn gives up)
     this.review?.share(p, null);
     const k = this.keptOf.get(p);
@@ -4853,7 +4858,7 @@ export class SiMode {
         const bytes = await p.folder.readBytes(path).catch(() => null);
         if (!bytes) return null;
         if (mime) {
-          const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: mime }));
+          const shown = await asPrinted(bytes, pictureMime(path, bytes) ?? mime), url = URL.createObjectURL(new Blob([shown.bytes as BlobPart], { type: shown.mime }));
           // (given back when the project closes, or its files change: forgetThumbs)
           if (this.keptOf.get(p) === k && k.thumbs.get(path) === got) k.urls.push(url); else { URL.revokeObjectURL(url); return null; }
           return url;

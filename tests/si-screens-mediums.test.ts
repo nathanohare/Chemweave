@@ -63,7 +63,7 @@ describe('Live Preview: new custom text emptied, then typed again before it was 
     const src = customSrc(id);
     Object.assign(pv, {
       fresh: new Map([[id, { id, node: 'project', after: '', gap: '' }]]), gone: new Map(), writeLabel: null, waiting: null, failed: false,
-      written: new Map(),
+      written: new Map(), writtenCustom: new Map(), triedCustom: new Map(), unread: new Set(),
       api: { writeCustom: async (change: (x: CustomText[]) => CustomText[]) => { stored = change(stored); }, flash: () => {}, refresh: () => {} },
     });
     const writeEach = pv.writeEach as (text: string, spans: unknown[], srcs: string[], owner: unknown, doc: unknown) => Promise<boolean>;
