@@ -2,7 +2,7 @@ Fixed: Paste: a font whose name is small-caps no longer turns small capitals on,
 Fixed: Paste: text and cells pasted from a web page keep the bold, italic, size and font that the page sets with the font shorthand.
 Fixed: Paste: pasted cells keep the capitals, small capitals, bold and italic set on their row or table.
 Fixed: Paste: with Keep Source Formatting, a SMILES copied from a code block on a web page is pasted as its structure.
-Fixed: Lock Structures: Smart Clean and Clean Up and Orient Reaction tidy structures drawn after the lock, instead of being refused.
+Fixed: Presentation: with Lock Structures on, Smart Clean and Clean Up and Orient Reaction tidy structures drawn after the lock, instead of being refused.
 Fixed: ChemDraw files: a loose hydrogen in repeat brackets, and a hydrogen bond across them, are no longer listed with the atoms and bonds that the brackets repeat.
-Fixed: Polymer or Repeat Brackets: the message no longer counts a loose hydrogen or a hydrogen bond in the repeat unit.
+Fixed: Canvas: the message of Polymer or Repeat Brackets no longer counts a loose hydrogen or a hydrogen bond in the repeat unit.
 Fixed: Print: a selection to print takes an empty merged block whole when text runs over up to it.
