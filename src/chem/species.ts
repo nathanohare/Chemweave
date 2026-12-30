@@ -8,7 +8,7 @@
 // as the radical or atom it stands for, which a box left to read itself keeps as text.
 
 import { aquaIon, raisedCount, twoCompounds } from './loose-ligands';
-import { chargeDigitAt, oneAtomsCharge, plainSigns, severalAtoms } from './typed-charge';
+import { chargeDigitAt, oneAtomsCharge, plainSigns, severalAtoms, signLast } from './typed-charge';
 import { figureHeld, atomDrawn } from '../editor/frames';
 import { isHidden } from '../live/visible';
 import { atomCharge, MAX_CHARGE } from '../label-charge';
@@ -22,7 +22,7 @@ import { takesTriiodide } from './electrons';
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
-import { atomLabelGraph, isChelated, isDiol, chargeOnTheLine, chargedDiatomic, sideOnOxygen, countedInBrackets, digitsCountAtoms, isGenericLabel, isOwnName, isocyanideLabel, L_LIGAND_NAMES, MAX_LABEL_ATOMS, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, withoutTypedCharge, writesOxidation, type MiniAtom, type MiniGraph, oxideIon } from './labels';
+import { cationYlidene, openGroup, atomLabelGraph, isChelated, isDiol, chargeOnTheLine, chargedDiatomic, sideOnOxygen, countedInBrackets, digitsCountAtoms, isGenericLabel, isOwnName, isocyanideLabel, L_LIGAND_NAMES, MAX_LABEL_ATOMS, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, withoutTypedCharge, writesOxidation, type MiniAtom, type MiniGraph, oxideIon } from './labels';
 import { labelCharge, netCharge } from '../label-charge';
 import { FIXED_CATIONS, SALT_CHARGES, metalSaltCharges, metalSaltParts } from './metal-charges';
 import { HIGHEST_STATE, metalCompound } from './metal-oxides';
@@ -33,6 +33,7 @@ import { isCondition, isStepResult, reagentPieces, type ReagentPiece } from './s
 import { isShownStep, itemFinder, plainMeasure, ROLE_LIMITS, schemeItems, type Item } from './reaction';
 import type { Measure } from '../editor/arrange';
 import { REPEAT_COUNT_MAX, visibleRepeatGroups, withoutIons, type RepeatGroup } from './polymer';
+import { besideSpelled } from './label-respell';
 import { trimEndChars } from '../text/space-runs';
 
 export interface Species {
@@ -174,7 +175,7 @@ function fromEntry(e: SpeciesEntry, body: string, written: number): Species {
 }
 
 const HALIDES = new Set(['F', 'Cl', 'Br', 'I']);
-const CATION_ENTRIES = ['NH4', 'NBu4', 'Bu4N', 'NEt4', 'Et4N', 'NMe4', 'Me4N', 'PPh4', 'Ph4P', 'HNEt3', 'Et3NH', 'pyH', 'PyH', 'BMIM', 'EMIM', 'PPN', 'HPtBu3', 'tBu3PH', 'PtBu3H', 'P(tBu)3H', 'HP(tBu)3', 'DBUH', 'HDBU', 'DMAPH', 'HDMAP'];
+const CATION_ENTRIES = ['TBA', 'Ph2I', '(C6H5)2I', '(Ph)2I', 'Mes2I', '(Mes)2I', 'NH4', 'NBu4', 'Bu4N', 'NEt4', 'Et4N', 'NMe4', 'Me4N', 'PPh4', 'Ph4P', 'HNEt3', 'Et3NH', 'pyH', 'PyH', 'BMIM', 'EMIM', 'PPN', 'HPtBu3', 'tBu3PH', 'PtBu3H', 'P(tBu)3H', 'HP(tBu)3', 'DBUH', 'HDBU', 'DMAPH', 'HDMAP'];
 
 /** The most of one ion a salt written as one formula is read with. */
 export const MAX_SALT_COUNT = 24;
@@ -459,7 +460,9 @@ function readFormula(body: string, written: number, complex = false): Species | 
   const label = body + (ion ? '' : written > 0 ? '+' : written < 0 ? '-' : '');
   // (three or four oxides with ligands after them, [MoO3(Cl)2]2−: with its charge, which leaves the metal room for those)
   const oxides = ion ? oxideIon(label, ion) : null;
-  let g = oxides ?? labelGraph(label, 0);
+  // (the alkylidene of a cation, [CpFe(CO)2(CHOMe)]PF6, on its metal by a double bond)
+  const read = ion > 0 ? cationYlidene(label) : label;
+  let g = oxides ?? labelGraph(read, 0);
   if (g && ion) g = sideOnOxygen(g);
   if (!g || g.atoms.some((a) => a.dummy)) return null;
   // (a complex ion's metal has the bonds its charge gives it, Zn(OH)4 2−)
@@ -467,7 +470,7 @@ function readFormula(body: string, written: number, complex = false): Species | 
   const metals = complex ? g.atoms.flatMap((a, i) => (isMetal(a.z) && !a.charge ? [i] : [])) : [0];
   if (metals.length !== 1) return null;
   const center = metals[0];
-  const over = oxides ? [] : labelOverValent(label, 0).filter((o) => !ion || o.atom !== center);
+  const over = oxides ? [] : labelOverValent(read, 0).filter((o) => !ion || o.atom !== center);
   let dative: MiniGraph | null = null;
   let drawn: MiniGraph | undefined;
   if (over.length) {
@@ -736,13 +739,23 @@ export function ionOfOneMass(label: string, bonds: number): MiniAtom | null {
   return elementNumber(/^[A-Z][a-z]?/.exec(label.slice(mass[0].length))![0]) === at.z ? { ...at, iso } : null;
 }
 
+/** A cation's typed alkylidene without its =, [CpFe(CO)2(=CHPh)]BF4, where reading gives it back (cationYlidene); any other keeps it, [PdCl(PPh3)2(=CHPh)]+. */
+function plainYlidene(text: string): string {
+  const typed = /^\[([^=[\]]{1,40}\()=(CH[A-Z][^=[\]]{0,40})\]/.exec(text);
+  if (!typed) return text;
+  const plain = typed[1] + typed[2];
+  return cationYlidene(plain) === plain ? text : `[${plain}]${text.slice(typed[0].length)}`;
+}
+
 /**
  * What a text box's whole text is, as chemistry, or null when it is ordinary text. One line,
  * one species; BF4 without its charge is still tetrafluoroborate (with `expected` set).
  */
 export function readSpecies(text: string, opts: ReadOptions = {}): Species | null {
   // (a trade name's ® or ™ says nothing about the compound: Oxone®)
-  const read = text.trim().replace(/[®™]$/, '');
+  const own = plainYlidene(text.trim().replace(/[®™]$/, ''));
+  // (its charge typed first, ⁻NO3)
+  const read = signLast(own) ?? own;
   // (only its sign raised after the bracket's digit or one set apart, [S2]2⁻ and Fe(CN)6 3⁻: the same as [S2]2− and Fe(CN)6 3−)
   const raw = /[\]\s][1-8][⁺⁻]$/.test(read) ? plainSigns(read) : read;
   // (a longer one only where its ions are told apart, as Electron Count tells them)
@@ -754,6 +767,12 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
   // (read again from `body` itself, with its charge written as splitCharge reads it back: `body` is not always
   // part of `raw` (subscripts typed, brackets round it), so patching `raw` could leave it as it was and read on
   // and on. A reading that doesn't change the text is no reading)
+  // (CuSO4.5H2O and [Cu(MeCN)4][B(C6F5)4], as CuSO4·5H2O and [Cu(MeCN)4]BArF20)
+  const beside = written ? body : besideSpelled(body);
+  // (a group with an open bond before the full stop, NMe2.HCl or tBu.HCl, would be a radical)
+  const before = beside !== body && beside.includes('·') ? body.slice(0, beside.indexOf('·')) : '';
+  if (before && openGroup(before) && !readSpecies(before)) return null;
+  if (beside !== body) { const read = readSpecies(beside, opts); return read && { ...read, body }; }
   // (what comes out of square brackets, a geometry in them too, [cis-Co(NH3)4Cl3], is all on the metal: outerSphere)
   const boxedText = !!opts.boxed || raw.includes('['), how = boxedText ? { ...opts, boxed: true } : opts;
   const reread = (now: string, as = how): Species | null => {

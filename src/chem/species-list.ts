@@ -79,7 +79,7 @@ const IONS: SpeciesEntry[] = [
   { names: ['C7H7'], smiles: '[CH-]1C=CC=CC=C1', name: 'cycloheptatrienyl anion', kind: 'anion', needsSign: true, caution: ANTIAROMATIC(8) },
   { names: ['HSO4'], smiles: 'OS(=O)(=O)[O-]', name: 'hydrogen sulfate', kind: 'anion' },
   { names: ['SO4'], smiles: '[O-]S(=O)(=O)[O-]', name: 'sulfate', kind: 'anion' },
-  { names: ['SO3'], smiles: '[O-]S([O-])=O', name: 'sulfite', kind: 'anion', needsSign: true },
+  { names: ['SO3', 'O3S'], smiles: '[O-]S([O-])=O', name: 'sulfite', kind: 'anion', needsSign: true },
   { names: ['S2O3'], smiles: '[O-]S([O-])(=O)=S', name: 'thiosulfate', kind: 'anion' },
   { names: ['HCO3'], smiles: 'OC([O-])=O', name: 'hydrogen carbonate (bicarbonate)', kind: 'anion' },
   { names: ['CO3'], smiles: '[O-]C([O-])=O', name: 'carbonate', kind: 'anion' },
@@ -108,6 +108,8 @@ const IONS: SpeciesEntry[] = [
   // tartrate C4H4O6 2−, PubChem CID 3806114, and citrate C6H5O7 3−, PubChem CID 31348 (their acids without the carboxylic H)
   { names: ['C4H4O6'], smiles: '[O-]C(=O)C(O)C(O)C(=O)[O-]', name: 'tartrate', kind: 'anion', needsSign: true },
   { names: ['C6H5O7'], smiles: '[O-]C(=O)CC(O)(CC(=O)[O-])C(=O)[O-]', name: 'citrate', kind: 'anion', needsSign: true },
+  // iodate IO3−, CHEBI:29226: https://www.ebi.ac.uk/chebi/CHEBI:29226
+  { names: ['IO3'], smiles: '[O-]I(=O)=O', name: 'iodate', kind: 'anion', needsSign: true },
   { names: ['IO4'], smiles: '[O-]I(=O)(=O)=O', name: 'periodate', kind: 'anion' },
   { names: ['IO6'], smiles: '[O-]I(=O)([O-])([O-])([O-])[O-]', name: 'orthoperiodate', kind: 'anion' },
   { names: ['MnO4'], smiles: '[O-][Mn](=O)(=O)=O', name: 'permanganate', kind: 'anion' },
@@ -136,12 +138,15 @@ const IONS: SpeciesEntry[] = [
   { names: ['NMe4', 'Me4N'], smiles: 'C[N+](C)(C)C', name: 'tetramethylammonium', kind: 'cation' },
   { names: ['NEt4', 'Et4N'], smiles: 'CC[N+](CC)(CC)CC', name: 'tetraethylammonium', kind: 'cation' },
   { names: ['NBu4', 'Bu4N', 'nBu4N', 'n-Bu4N', 'N(nBu)4', 'TBA'], smiles: 'CCCC[N+](CCCC)(CCCC)CCCC', name: 'tetrabutylammonium', kind: 'cation' },
+  // Ph2I⁺, IUPAC Recommendations 2013, P-73.1.1.1 ((C6H5)2I+, diphenyliodonium or diphenyliodanium)
+  { names: ['Ph2I', '(C6H5)2I', '(Ph)2I'], smiles: `${PH}[I+]${PH}`, name: 'diphenyliodonium', kind: 'cation', needsSign: true },
+  { names: ['Mes2I', '(Mes)2I'], smiles: 'Cc1cc(C)cc(C)c1[I+]c1c(C)cc(C)cc1C', name: 'dimesityliodonium', kind: 'cation', needsSign: true },
   { names: ['HNEt3', 'Et3NH', 'NHEt3'], smiles: 'CC[NH+](CC)CC', name: 'triethylammonium', kind: 'cation' },
   { names: ['PPh4', 'Ph4P'], smiles: `[P+](${PH})(${PH})(${PH})${PH}`, name: 'tetraphenylphosphonium', kind: 'cation' },
   { names: ['HPtBu3', 'tBu3PH', 'HP(tBu)3', 'P(tBu)3H'], smiles: 'CC(C)(C)[PH+](C(C)(C)C)C(C)(C)C', name: 'tri-tert-butylphosphonium', kind: 'cation' },
   // (with no + it is a platinum hydride by its letters)
   { names: ['PtBu3H'], smiles: 'CC(C)(C)[PH+](C(C)(C)C)C(C)(C)C', name: 'tri-tert-butylphosphonium', kind: 'cation', needsSign: true },
-  { names: ['PPN', '(Ph3P)2N', 'N(PPh3)2'], smiles: `${PH}P(${PH})(${PH})=[N+]=P(${PH})(${PH})${PH}`, name: 'bis(triphenylphosphine)iminium', kind: 'cation' },
+  { names: ['PPN', '(Ph3P)2N', '[Ph3P]2N', 'N(PPh3)2'], smiles: `${PH}P(${PH})(${PH})=[N+]=P(${PH})(${PH})${PH}`, name: 'bis(triphenylphosphine)iminium', kind: 'cation' },
   { names: ['pyH', 'PyH', 'HPy'], smiles: 'c1cc[nH+]cc1', name: 'pyridinium', kind: 'cation' },
   // (each with its H on the nitrogen that holds no groups: the amidine's N=C, and the ring's)
   { names: ['DBUH', 'HDBU'], smiles: 'C1CCC2=[NH+]CCCN2CC1', name: '1,8-diazabicyclo[5.4.0]undec-7-enium', kind: 'cation' },

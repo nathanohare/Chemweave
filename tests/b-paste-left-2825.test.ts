@@ -85,6 +85,10 @@ describe('Pasted cells', () => {
   it('have the color, underline and strikethrough of their row, section or table', () => {
     expect(looks('<table style="color: #ff0000"><tbody style="text-decoration: underline"><tr style="text-decoration: line-through"><td>a</td><td style="color: #0000ff; text-decoration: none">b</td></tr></tbody></table>'))
       .toEqual([[{ color: '#ff0000', underline: true, strike: true }, { color: '#0000ff', underline: true, strike: true }]]);
+    // (and of what the table is in, but not pale text of a dark page, which would not show)
+    expect(looks('<div style="color: #ff0000"><p style="text-decoration: line-through"></p><span style="text-decoration: underline"><table><tr><td>a</td></tr></table></span></div>')).toEqual([[{ color: '#ff0000', underline: true }]]);
+    expect(looks('<div style="color: #ffffff"><table><tr><td>a</td></tr></table></div>')).toEqual([[{}]]);
+    expect(looks('<div style="color: #ff0000"><div style="color: #ffffff"><table><tr><td>a</td></tr></table></div></div>')).toEqual([[{}]]);
     // (not the page's own color, which a browser writes on all it copies)
     expect(looks('<table><tr style="color: rgb(33, 37, 41); -webkit-text-stroke-width: 0px"><td>a</td></tr></table>')).toEqual([[{}]]);
   });

@@ -2260,10 +2260,13 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       while (cut > 0 && norm[cut - 1] === '\n') cut--;
       norm = norm.slice(0, cut);
       if (!norm.includes('\n') && !norm.includes('\t')) return false;
-      const all = norm.split('\n'), lines = all.slice(0, Math.max(1, MOST_ROWS - startRow));
+      const all = norm.split('\n');
+      // (the empty lines before a value pasted in the last row don't take its place)
+      while (startRow >= MOST_ROWS - 1 && all.length > 1 && !all[0].trim() && !all[0].includes('\t')) all.shift(); // bounded: each round takes a line
+      const lines = all.slice(0, Math.max(1, MOST_ROWS - startRow));
       if (!lines.length || lines.every((l) => !l.trim() && !l.includes('\t'))) return false;
       // one value with stray line breaks around it (copied from a document) is a plain paste
-      if (!norm.includes('\t') && lines.filter((l) => l.trim()).length <= 1) return false;
+      if (!norm.includes('\t') && all.filter((l) => l.trim()).length <= 1) return false;
       read();
       const grid = lines.map(splitPasteLine);
       while (rows.length < startRow + grid.length) {
