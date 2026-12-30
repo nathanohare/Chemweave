@@ -313,13 +313,15 @@ export function signsOf(doc: Doc, atoms: ReadonlySet<number>): number[] {
   return out;
 }
 
-/** Lone pairs and radical dots: symbols that say what is on an atom, and go with it. */
-const ON_ATOM = new Set(['LonePair', 'LonePairBar', 'Electron', 'RadicalCation', 'RadicalAnion']);
+/** Symbols that sit on an atom and go with it. */
+const ON_ATOM = new Set(['LonePair', 'LonePairBar', 'Electron', 'RadicalCation', 'RadicalAnion', 'CirclePlus', 'CircleMinus', 'Plus', 'Minus']);
+/** Those that are the atom's own electrons, not a sign, which may be drawn beside an atom with no charge. */
+const isElectrons = (s: Shape): boolean => s.kind === 'symbol' && ON_ATOM.has(s.symbol ?? '') && !/^(?:Circle)?(?:Plus|Minus)$/.test(s.symbol!);
 
 /** The lone pairs and radical dots stuck to these atoms (or between two of them), and the signs of their hidden charges: what a copy of the atoms takes along. */
 export function electronsWith(doc: Doc, atoms: ReadonlySet<number>): number[] {
   const out = new Set(signsOf(doc, atoms));
-  for (const s of doc.shapes.values()) if (s.kind === 'symbol' && ON_ATOM.has(s.symbol ?? '') && s.pin && pinAtoms(s.pin).every((id) => atoms.has(id))) out.add(s.id);
+  for (const s of doc.shapes.values()) if (isElectrons(s) && s.pin && pinAtoms(s.pin).every((id) => atoms.has(id))) out.add(s.id);
   return [...out];
 }
 
