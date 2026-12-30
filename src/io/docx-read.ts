@@ -178,6 +178,12 @@ const MAX_STYLE_LEVELS = 100;
  */
 const MAX_READ_NESTING = 200;
 
+/** Whether the fill of a shape or a line (its a:spPr or a:ln) is a single color or a gradient that is wholly see-through: it shows nothing. */
+function seeThroughFill(el: Element | null): boolean {
+  const one = kid(el, 'solidFill'), stops = one ? [one] : kids(kid(el, 'gradFill', 'gsLst'));
+  return stops.length > 0 && stops.every((s) => !!s.firstElementChild && opacityOf(s.firstElementChild) === 0);
+}
+
 const WARN = {
   links: 'Links were kept as plain text.',
   deepPart: 'A part of this file (such as its styles, settings or notes) is nested too deeply to be read and was left out; the text was read.',
@@ -4580,7 +4586,7 @@ class DocxReader {
       const fillClr = this.solidFillOf(spPr);
       const grad = gradOf(kid(spPr, 'gradFill'));
       // (its own solid fill with no color that can be read: none, as a freeform's has it, rather than white over what is behind it; said, fillUnread)
-      const fill = fillClr ?? (kid(spPr, 'noFill') || kid(spPr, 'solidFill') ? undefined : grad?.fill) ?? st.fill ?? undefined;
+      const fill = seeThroughFill(spPr) ? undefined : fillClr ?? (kid(spPr, 'noFill') || kid(spPr, 'solidFill') ? undefined : grad?.fill) ?? st.fill ?? undefined;
       // (a fill it asks for that can't be read here, its own or its style's: the box comes in unfilled, and that is said)
       if (this.fillUnread(spPr, st, fill, fillClr)) this.warn('fills');
       const float = place(look);
@@ -4643,7 +4649,7 @@ class DocxReader {
     const fillClr = this.solidFillOf(spPr);
     const grad = gradOf(kid(spPr, 'gradFill'));
     // (its own solid fill with no color that can be read: none, as in a text box)
-    const fill = fillClr ?? (kid(spPr, 'noFill') || kid(spPr, 'solidFill') ? undefined : grad?.fill) ?? st.fill ?? undefined;
+    const fill = seeThroughFill(spPr) ? undefined : fillClr ?? (kid(spPr, 'noFill') || kid(spPr, 'solidFill') ? undefined : grad?.fill) ?? st.fill ?? undefined;
     if (this.fillUnread(spPr, st, fill, fillClr)) this.warn('fills');
     const float = place(look);
     // (a box in a group turned other than by half turns stays upright, and one that points a way stays as it was: said)
@@ -4706,6 +4712,8 @@ class DocxReader {
 
   /** Whether a shape that is kept came in without the fill it asks for (asksFill): its own solid fill whose color could not be read included. */
   private fillUnread(spPr: Element | null, st: { fillLost: boolean }, fill: string | null | undefined, fillClr: string | null): boolean {
+    // (one that is wholly see-through is none)
+    if (seeThroughFill(spPr)) return false;
     return (!fill && this.asksFill(spPr, st)) || (!fillClr && !kid(spPr, 'noFill') && !!kid(spPr, 'solidFill'));
   }
 
@@ -4723,7 +4731,7 @@ class DocxReader {
     const st = this.shapeStyle(wsp, spPr);
     const ownLine = hasOwnLine(ln);
     // (a wholly see-through one is none, as is such a fill)
-    const clear = (el: Element | null) => { const c = kid(el, 'solidFill')?.firstElementChild; return !!c && opacityOf(c) === 0; };
+    const clear = seeThroughFill;
     const clearFill = clear(spPr);
     const lineClr = ln && (kid(ln, 'noFill') || clear(ln)) ? null : this.solidFillOf(ln) ?? (!ownLine && st.line === null ? null : st.line ?? (ln ? '#000000' : null));
     // the fill, when the shape gives none of its own: the shape style's (a:fillRef)

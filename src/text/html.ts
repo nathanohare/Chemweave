@@ -8,7 +8,7 @@ import * as rt from '../richtext';
 import { colorChannels, isCssColor } from '../render/css-color';
 import { cssFamily, safeColor } from '../render/css-string';
 import { allowedLink, ownCopy } from './own-copy';
-import { fitParas, formatNumber, lineGroups, listInfo, listMarkers, LIST_SCHEMES, ownSchemeId, paraCount, splitParagraphs, type NumFormat, type SchemeLevel } from './paragraphs';
+import { bulletIn, defaultBullet, fitParas, formatNumber, lineGroups, listInfo, listMarkers, LIST_SCHEMES, ownSchemeId, paraCount, splitParagraphs, type NumFormat, type SchemeLevel } from './paragraphs';
 import { trimEndSpaces } from './space-runs';
 
 /** The attribute that carries our own copy of the text. */
@@ -866,11 +866,14 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
       const level = Math.min(8, Number(msoList[1]) - 1);
       if (level > 0) p.level = level;
       const at = Math.max(0, level);
+      // (its own bullet, in the font Word gives it, when it isn't the level's usual one)
+      const sign = p.list === 'bullet' ? bulletIn(marker, markerFont(el)) : undefined;
+      if (sign && sign !== defaultBullet(at)) p.bullet = sign;
       const before = wordNums[at];
       const key = (styleDecl(el, 'mso-list') ?? '').toLowerCase().replace(/\blevel\d+/, '').replace(/\s+/g, ' ');
       const got = p.list === 'number' ? wordNumber(marker ?? '', at, wordLists.get(key)?.[at]) : null;
       // (letters in square brackets that are no Roman number, [lvx]: a mark, not a number)
-      if (!got && marker?.startsWith('[')) p.list = 'bullet';
+      if (!got && marker?.startsWith('[')) { p.list = 'bullet'; p.bullet = bulletIn(marker); }
       if (got) {
         // (its look, A. or c) say, is its list's at that level; a list is one until a level of it is numbered another way)
         let of = wordLists.get(key);
@@ -1172,6 +1175,16 @@ function listNumber(v: string | null): number | null {
   if (!m) return null;
   const n = Number(m[1]);
   return n >= 0 && n <= 32767 ? n : null;
+}
+
+/** The font of the number or bullet in front of a Word list item: what is said nearest to it. */
+function markerFont(el: Element): string | undefined {
+  const ign = el.querySelector('[style*="mso-list:Ignore" i], [style*="mso-list: Ignore" i]');
+  for (let e: Element | null = ign; e && e !== el.parentElement; e = e.parentElement) { // bounded: up to the item
+    const font = styleDecl(e, 'font-family');
+    if (font) return font;
+  }
+  return undefined;
 }
 
 function wordMarker(el: Element): string | null {
