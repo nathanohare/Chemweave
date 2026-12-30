@@ -46,7 +46,8 @@ const EMOJI_TAGS = /^[\u{E0020}-\u{E007E}]{1,32}\u{E007F}/u;
  */
 export function linkEnd(t: string): number {
   const end = blankEnd(t), rest = t.slice(end, end + 80);
-  if (/^[\ufe00-\ufe0f]/.test(rest)) return end + 1;
-  const tags = t.slice(Math.max(0, end - 2), end) === '\u{1F3F4}' ? EMOJI_TAGS.exec(rest) : null;
-  return tags ? end + tags[0].length : end;
+  const look = /^[\ufe00-\ufe0f]/.test(rest) ? 1 : 0;
+  // (a flag's tags can follow the character that asks for its colored look)
+  const tags = t.slice(Math.max(0, end - 2), end) === '\u{1F3F4}' ? EMOJI_TAGS.exec(rest.slice(look)) : null;
+  return end + look + (tags ? tags[0].length : 0);
 }

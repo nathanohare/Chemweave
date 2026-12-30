@@ -1060,6 +1060,9 @@ function readTags(RDKit: any, molblock: string, skip: readonly number[]): Stereo
 
 // ------------------------------------------------------------------ what a label says
 
+/** R and S at a phosphorus, sulfur or the like that gives its lone pair to a metal or boron: with that atom as its fourth group, or `free`, as the ligand's on its own (Edit ▸ Settings). */
+export const donorStereo = { free: false };
+
 /** How axial chirality is written: Ra/Sa, or as helicity P/M (Edit ▸ Settings). */
 export const axialStyle = { helicity: false };
 
@@ -1291,6 +1294,13 @@ export class StereoPlacer {
   /** Atoms within `r` of a point (found through a grid of the drawing, made once). */
   private atomsNear(p: Vec, r: number): number[] {
     const cell = this.doc.style.bondLength;
+    const n = Math.ceil(r / cell);
+    const cx = Math.floor(p.x / cell), cy = Math.floor(p.y / cell);
+    // (a damaged file's bond length of next to nothing has more cells than there are atoms, or so many that i + 1 is i
+    // again and the walk never ends: the atoms are gone through instead)
+    if (!(n <= 20) || !Number.isSafeInteger(Math.abs(cx) + n) || !Number.isSafeInteger(Math.abs(cy) + n)) {
+      return [...this.doc.atoms.values()].filter((a) => Math.hypot(a.x - p.x, a.y - p.y) <= r).map((a) => a.id);
+    }
     if (!this.grid) {
       this.grid = new Map();
       for (const a of this.doc.atoms.values()) {
@@ -1299,8 +1309,6 @@ export class StereoPlacer {
       }
     }
     const out: number[] = [];
-    const n = Math.ceil(r / cell);
-    const cx = Math.floor(p.x / cell), cy = Math.floor(p.y / cell);
     for (let i = cx - n; i <= cx + n; i++) for (let j = cy - n; j <= cy + n; j++) {
       for (const id of this.grid.get(`${i},${j}`) ?? []) {
         const a = this.doc.atoms.get(id)!;
