@@ -10,7 +10,7 @@ import { COLOR_TURNS, groundScheme } from './chart-theme';
 import { drawingColour } from './xlsx-print';
 import { xml, xmlAttr, hex6, szOf, kid, kids, onOff, emuOf, type Package, bareFormula } from './ooxml';
 import type { Chart, ChartAxis, ChartKind, Series, SeriesData, SeriesFit, ErrorBars, MarkerShape, Bins, BoxOptions } from '../sheet/chart';
-import { chartInk, MAX_LEVEL_CHARS, MAX_LEVEL_LABELS, nameIsRef, catTexts, pieShareFormat, seenChartId, isChartEx, hasLevels, doughnutHole, holeSize, comboAs, onSecondAxis, titleMarkup, titleRunsOf, type TitleRun } from '../sheet/chart';
+import { chartInk, MAX_LEVEL_CHARS, MAX_LEVEL_LABELS, nameIsRef, catTexts, pieShareFormat, seenChartId, isChartEx, hasLevels, doughnutHole, holeSize, sliceAngle, comboAs, onSecondAxis, titleMarkup, titleRunsOf, type TitleRun } from '../sheet/chart';
 import type { FitKind } from '../sheet/fit';
 import { percentAxis, percentStacked, textRuns } from '../render/chart-draw';
 
@@ -340,8 +340,8 @@ export function chartXml(c: Chart, data: SeriesData[], inTheme = false): string 
     }
     case 'pie':
       plot = doughnutHole(c) === undefined
-        ? `<c:pieChart>${v('varyColors', true)}${all('pie')}${v('firstSliceAng', 0)}</c:pieChart>`
-        : `<c:doughnutChart>${v('varyColors', true)}${all('pie')}${v('firstSliceAng', 0)}${v('holeSize', doughnutHole(c)!)}</c:doughnutChart>`;
+        ? `<c:pieChart>${v('varyColors', true)}${all('pie')}${v('firstSliceAng', sliceAngle(c.firstSlice))}</c:pieChart>`
+        : `<c:doughnutChart>${v('varyColors', true)}${all('pie')}${v('firstSliceAng', sliceAngle(c.firstSlice))}${v('holeSize', doughnutHole(c)!)}</c:doughnutChart>`;
       break;
   }
   // Excel's automatic title, as the file had it
@@ -985,6 +985,8 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   if (kind === 'scatter' || kind === 'line') chart.y.grid = chart.y.grid ?? false;
   if (y2Ax) chart.y2 = readAxis(y2Ax);
   if (kind === 'radar' && val(main, 'radarStyle') === 'filled') chart.filled = true;
+  const turn = kind === 'pie' ? sliceAngle(numVal(main, 'firstSliceAng')) : 0;
+  if (turn) chart.firstSlice = turn;
   if (main.localName === 'doughnutChart') {
     // (a size with no value, or one that is no number, is the schema's 10; with no size at all, the usual half)
     const el = kid(main, 'holeSize'), n = parseFloat(el?.getAttribute('val') ?? '');
