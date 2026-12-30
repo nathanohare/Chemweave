@@ -1214,11 +1214,12 @@ const signed = (s: string): string => s.replace(/\s+/g, ' ').trim().replace(/^([
 
 /** What a part of an equation is without the boxes round it, which its text doesn't say. */
 function unboxed(n: MathNode): MathNode {
-  for (;;) {
-    if (n.t === 'acc' && n.mark === 'box') n = n.body;
-    else if (n.t === 'row' && n.kids.length === 1) n = n.kids[0];
-    else return n;
+  let inner: MathNode | undefined = n;
+  while (inner) {
+    n = inner;
+    inner = n.t === 'acc' && n.mark === 'box' ? n.body : n.t === 'row' && n.kids.length === 1 ? n.kids[0] : undefined;
   }
+  return n;
 }
 
 /** The text of a part of an equation, as mathText has it. */
