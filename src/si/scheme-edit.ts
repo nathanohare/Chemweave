@@ -237,6 +237,7 @@ async function saveOrPutBack(p: SiProject, k: SiScheme, before: unknown): Promis
   try {
     await p.saveScheme(k);
   } catch (e) {
+    if (e instanceof ChangedOutsideError) { syncChildren(k); throw e; }   // (it has the other program's changes now)
     k.data.editor = before as Json;
     syncChildren(k);
     throw e;
@@ -481,7 +482,7 @@ export async function unlinkBox(p: SiProject, k: SiScheme, id: string): Promise<
   try {
     await p.saveScheme(k);
   } catch (e) {
-    k.data.editor = before;
+    if (!(e instanceof ChangedOutsideError)) k.data.editor = before;
     syncChildren(k);
     for (const x of copies) await p.setAside(x).catch(() => {});
     throw e;

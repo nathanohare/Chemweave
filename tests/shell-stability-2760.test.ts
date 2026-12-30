@@ -105,6 +105,19 @@ describe('a library change where another computer’s clock is ahead', () => {
   });
 });
 
+describe('a library change where another computer’s clock is ahead, not read here yet', () => {
+  it('is kept: an edit and a deletion; a change made there at a time gone by still wins', async () => {
+    const p = place({ ...emptyLibrary(), compounds: [cpd('a', 'first', 5), cpd('b', 'second', 5), cpd('c', 'third', 5)] });
+    const lib = new Library(p, 60_000);
+    await lib.load();
+    const now = Date.now(), ahead = now + 3_600_000;
+    p.text = libraryText({ ...emptyLibrary(), compounds: [cpd('a', 'theirs', ahead), cpd('b', 'theirs', ahead), cpd('c', 'theirs', now - 1000)] });
+    lib.change((l) => ({ ...l, compounds: l.compounds.filter((c) => c.id !== 'b').map((c) => (c.id === 'a' ? { ...c, label: 'mine', modified: now } : c.id === 'c' ? { ...c, label: 'mine', modified: now - 2000 } : c)), deleted: { ...l.deleted, b: now } }));
+    await lib.flush();
+    expect(parseLibrary(p.text!).compounds.map((c) => `${c.id} ${c.label}`).sort()).toEqual(['a mine', 'c theirs']);
+  });
+});
+
 describe('a library on a drive that was away', () => {
   it('is read once the drive is back, with what was added meanwhile', async () => {
     const p = place({ ...emptyLibrary(), compounds: [cpd('a', 'there', 5)] });
@@ -114,7 +127,13 @@ describe('a library on a drive that was away', () => {
     expect(lib.problem).not.toBe('');
     lib.change((l) => ({ ...l, compounds: [cpd('b', 'here', 6)] }));
     p.away = false;
+    // (not tried again at each of many asks in a row)
+    const tries = p.reads;
     await lib.load();
+    expect(p.reads).toBe(tries);
+    const later = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 6000);
+    await lib.load();
+    later.mockRestore();
     expect(lib.now.compounds.map((c) => c.label).sort()).toEqual(['here', 'there']);
     // (and not read again after that)
     const n = p.reads;

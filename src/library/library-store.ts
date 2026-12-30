@@ -9,7 +9,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getChecked, keepStore, putText, type KeepStore } from '../keep/store';
 import { joinPath } from '../io/workspace-file';
 import { isDeviceName } from '../si/ids';
-import { emptyLibrary, libraryText, libraryTextProblem, mergeLibraries, parseLibrary, pruneDeleted, stampedAfter, type LibReference, type LibraryData } from './library';
+import { emptyLibrary, libraryText, libraryTextProblem, mergeLibraries, parseLibrary, changedIds, pruneDeleted, stampedAfter, stampedPast, type LibReference, type LibraryData } from './library';
 
 /** Where the library's file and its PDFs are read and written. */
 export interface LibraryPlace {
@@ -251,7 +251,7 @@ export function writePlaceChoice(store: KeepStore, c: PlaceChoice): Promise<void
  * library as written, and its text. `overBlank`: a file with nothing in it is taken for none and
  * written over (the person said so); otherwise it stops the save.
  */
-async function writeMerged(place: LibraryPlace, mine: LibraryData, overBlank = false): Promise<{ merged: LibraryData; text: string }> {
+async function writeMerged(place: LibraryPlace, mine: LibraryData, overBlank = false, changed: ReadonlySet<string> = new Set()): Promise<{ merged: LibraryData; text: string }> {
   // what is there now; if it can't be read (a cloud folder not synced, a file half written),
   // nothing is written over it: the changes wait here, and are saved with the next change
   const read = () => place.read().catch((e: unknown) => { if (overBlank && e instanceof BlankLibraryError) return null; throw e; });
@@ -261,7 +261,7 @@ async function writeMerged(place: LibraryPlace, mine: LibraryData, overBlank = f
     const problem = text?.trim() ? libraryTextProblem(text) : null;
     if (problem) throw new Error(problem);
     const there: LibraryData | null = text ? parseLibrary(text) : null;
-    merged = pruneDeleted(there ? mergeLibraries(there, mine) : mine);
+    merged = pruneDeleted(there ? mergeLibraries(there, stampedPast(mine, there, changed)) : mine);
     text2 = libraryText(merged);
     if (last) break;
     // another computer sharing the folder may have written since the read: read it again just
@@ -328,6 +328,9 @@ async function settles(p: Promise<unknown>, ms: number): Promise<boolean> {
 export class Library {
   private data: LibraryData = emptyLibrary();
   private loading: Promise<void> | null = null;
+  /** The items changed or deleted here since the last save. */
+  private changed = new Set<string>();
+  private failedAt = -Infinity;
   /** Something was changed here. */
   private wasTouched = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -399,6 +402,8 @@ export class Library {
 
   /** Read it from its place, once (later calls wait for the same read; after one that failed, as a drive that was away, the next reads again). */
   load(): Promise<void> {
+    // (not at each of many asks in a row: a drive that is away can take long to say so)
+    if (!this.loading && Date.now() - this.failedAt < 5000) return Promise.resolve();
     return (this.loading ??= (async () => {
       try {
         const there = await this.readThere();
@@ -407,6 +412,7 @@ export class Library {
         if (!this.unsaved) this.problem = '';
       } catch (e) {
         this.loading = null;
+        this.failedAt = Date.now();
         this.problem = `Your library could not be read: ${e instanceof Error ? e.message : String(e)}`;
       }
       this.tell();
@@ -676,7 +682,9 @@ export class Library {
     const next = f(this.data);
     if (next === this.data) return;
     this.wasTouched = true;
-    this.data = stampedAfter(this.data, next);
+    const was = this.data;
+    this.data = stampedAfter(was, next);
+    for (const id of changedIds(was, this.data)) this.changed.add(id);
     this.tell();
     this.later();
   }
@@ -691,9 +699,11 @@ export class Library {
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
     this.writes++;
     this.saving = this.saving.then(async () => {
+      const changed = this.changed;
+      this.changed = new Set();
       try {
         const mine = this.data;
-        const { merged, text } = await writeMerged(this.place, mine, overBlank);
+        const { merged, text } = await writeMerged(this.place, mine, overBlank, changed);
         // what came from elsewhere shows here too: new items, and items changed on another computer
         const came = text !== libraryText(pruneDeleted(mine));
         // a change made while the file was written stays (its own save, queued by change(), writes it)
@@ -705,6 +715,7 @@ export class Library {
         this.readWhy = '';
         if (came || hadProblem) this.tell();
       } catch (e) {
+        for (const id of changed) this.changed.add(id);
         const was = this.problem;
         this.problem = `Your library could not be saved: ${e instanceof Error ? e.message : String(e)}`;
         // tried again later (a cloud folder still syncing), and on closing, unless a change saves it first

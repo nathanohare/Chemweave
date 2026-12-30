@@ -142,6 +142,11 @@ import { trimEndWhere } from '../text/space-runs';
 
 /** Said when a change was made on a page of before the project was read again (Undo, Reload): its objects are no longer the project's. */
 const READ_AGAIN = 'The project was reloading when this change was made, so the change was not saved. Apply it again.';
+
+/** A save that failed for a reason that may be over when it is tried again (a full disk, a locked file, a drive that is away): `isKept` tells the Live Preview to keep what was typed. */
+class NotSavedYet extends Error { readonly isKept = true; }
+/** `e` as such an error, unless it says why the change can't be made at all (or is a fault here). */
+const stillToSave = (e: unknown): unknown => (e instanceof SiProjectError || e instanceof NotSavedYet || e instanceof TypeError || e instanceof RangeError || e instanceof ReferenceError ? e : new NotSavedYet(e instanceof Error ? e.message : String(e)));
 /** Said when pasting text after a drawing copied here could not be put on the clipboard. */
 
 export interface SiModeHost {
@@ -4074,9 +4079,11 @@ export class SiMode {
     // (into the project it was drawn for, also when another tab is shown by now: a switch ends the drawing)
     try {
       await this.change(p, 'Insert Figure', async () => {
-        if (p.revision !== rev) throw new SiProjectError(READ_AGAIN);
+        // (a project read from its files again meanwhile, as after a sync: the same section as it is now)
+        if (p.revision !== rev) s = p.sections.find((x) => x.id === s.id) ?? s;
+        if (!p.sections.includes(s)) throw new SiProjectError(READ_AGAIN);
         await p.addObjects(s, [id], async (made) => {
-          const file = await pics.writePending(rel, made);
+          const file = await pics.writePending(rel, made, s);
           await p.setFigureEntry(s, id, { file, [CAPTION_KEY]: caption });
           const text = (await p.readSectionText(s)).trimEnd();
           await p.writeSectionText(s, `${text ? text + '\n' : ''}!figure{${id}}`);
@@ -4312,6 +4319,7 @@ export class SiMode {
     const p = this.project!;
     if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
     await this.commitAll();
+    if (this.project !== p) return;
     const id = newId('t');
     await this.act(() => p.addObjects(s, [id], async (made) => {
       await p.writeMadeTable(s, { ...newTable(id), [CAPTION_KEY]: 'Caption of the table' }, made);
@@ -4472,7 +4480,7 @@ export class SiMode {
             const was = cloneJson(c.data);
             for (const [, i] of spectrumItems(c)) if (i.layout || i.pages) { delete i.layout; delete i.pages; touched = true; }
             // (put back when it can't be saved)
-            if (touched) try { await p.saveCompound(c); } catch (e) { putBack(c.data, was); failed.push(this.idOf(c)); why ||= e instanceof Error ? e.message : String(e); }
+            if (touched) try { await p.saveCompound(c); } catch (e) { if (!(e instanceof ChangedOutsideError)) putBack(c.data, was); failed.push(this.idOf(c)); why ||= e instanceof Error ? e.message : String(e); }
           }
           if (failed.length) this.host.flash(`Could not apply the defaults to the spectra of ${failed.length > 5 ? `${failed.slice(0, 5).join(', ')} and ${failed.length - 5} more` : failed.join(', ')}: ${why}`, 8000);
         });
@@ -5721,31 +5729,37 @@ export class SiMode {
       hoverSource: (src) => this.lightOnPage(src),
       goToSource: (src) => this.goToSource(src),
       labelOf: (src) => this.sourceLabel(src),
-      read: async (src, owner) => sourceAccess(asProject(owner), src)?.read() ?? null,
+      read: async (src, owner) => { try { return (await sourceAccess(asProject(owner), src)?.read()) ?? null; } catch (e) { throw stillToSave(e); } },
       write: async (src, text, owner, was) => {
         const p = asProject(owner);
         const a = sourceAccess(p, src);
         if (!a) throw new Error('The field is gone (deleted, or taken back by Undo).');
         // (one step of Undo; the SI page drawn again with the field's new value)
         const c = parseSrc(src)?.owner === 'c' ? p.compounds.find((x) => x.id === parseSrc(src)!.id) : undefined;
-        let done = false, isStorage = false;
-        const save = async (): Promise<void> => { try { await a.write(text, was); done = true; } catch (e) { isStorage = !(e instanceof SiProjectError); throw e; } };
-        if (p !== this.project) await this.change(p, 'Edit in Live Preview', save).catch((e) => { throw Object.assign(e as Error, { isKept: isStorage }); });
+        let done = false;
+        const save = async (): Promise<void> => { await a.write(text, was); done = true; };
+        this.triedAgain.set(save, null);
+        if (p !== this.project) await this.change(p, 'Edit in Live Preview', save).catch((e) => { throw stillToSave(e); });
         else await this.act(save, true, c);
         // (act says what went wrong and goes on: the preview must not take the text for saved; on a full disk or a locked file
         // it keeps what was typed, and tries again)
-        if (!done) throw Object.assign(new Error('Not saved'), { name: 'SaidAlready', isKept: isStorage });
+        const later = this.triedAgain.get(save);
+        if (later) throw later;
+        if (!done) throw Object.assign(new Error('Not saved'), { name: 'SaidAlready' });
       },
       writeCustom: async (f, owner, label) => {
         const p = asProject(owner);
-        let done = false, isStorage = false;
+        let done = false;
         const save = async (): Promise<void> => {
-          const all = customTextJson(f(await readCustomTextToChange(p.folder)));
-          try { await p.folder.writeText(CUSTOM_TEXT_FILE, all); done = true; } catch (e) { isStorage = !(e instanceof SiProjectError); throw e; }
+          await p.folder.writeText(CUSTOM_TEXT_FILE, customTextJson(f(await readCustomTextToChange(p.folder))));
+          done = true;
         };
-        if (p !== this.project) await this.change(p, label ?? 'Type in Live Preview', save).catch((e) => { throw Object.assign(e as Error, { isKept: isStorage }); });
+        this.triedAgain.set(save, null);
+        if (p !== this.project) await this.change(p, label ?? 'Type in Live Preview', save).catch((e) => { throw stillToSave(e); });
         else await this.act(save, false, undefined, undefined, label ?? 'Type in Live Preview');
-        if (!done) throw Object.assign(new Error('Not saved'), { name: 'SaidAlready', isKept: isStorage });
+        const later = this.triedAgain.get(save);
+        if (later) throw later;
+        if (!done) throw Object.assign(new Error('Not saved'), { name: 'SaidAlready' });
       },
       writeFormat: async (fields, change, owner, what = 'Format') => {
         const p = asProject(owner);
@@ -7029,6 +7043,9 @@ export class SiMode {
 
   // ---------------------------------------------------------------- commands
 
+  /** The Live Preview's saves, each with why it is to be tried again. */
+  private triedAgain = new WeakMap<() => Promise<unknown>, NotSavedYet | null>();
+
   /** A box's save starting now (bind): the box and the text it saves, for act() to know. */
   private boxSaving: { input: HTMLInputElement; value: string } | null = null;
   /** While the page is drawn again after a box's save that failed: that box and the text it could not save. */
@@ -7058,6 +7075,12 @@ export class SiMode {
       } catch (e) {
         failed = true;
         p.leftUndone.length = 0;   // (of a step that failed: nothing to say with a later one)
+        // (the Live Preview's, which it tries again by itself and says: the page is not drawn again, as that would take away what was
+        // typed in a box of it that can't be saved now either)
+        if (this.triedAgain.has(f)) {
+          const later = stillToSave(e);
+          if (later instanceof NotSavedYet) { this.triedAgain.set(f, later); k.stale = true; return; }
+        }
         // (typed in a box, and changed by another program too: the person says whose stays, the page showing what is saved)
         if (e instanceof ChangedOutsideError && this.project === p && p.revision === rev && !p.readOnly && (typed || from || isStructureFile(e.path))) {
           k.stale = true;

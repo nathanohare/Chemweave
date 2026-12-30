@@ -67,7 +67,79 @@ describe('text typed in the Live Preview that can’t be saved yet', () => {
     type(3, 'X');
     await live.writeNow();
     pv.show(shown('Other.', [{ start: 0, end: 6, src: SRC }], {}));
-    expect([live.file.ed.text, live.typingLeft(), at.said.join()]).toEqual(['Other.', false, expect.stringContaining('OneX two.')]);
+    expect([live.file.ed.text, live.typingLeft(), at.said.join()]).toEqual(['Other.', false, expect.stringContaining('could not be saved: “X”')]);
+  });
+});
+
+describe('text typed in the Live Preview, tried again', () => {
+  const SRC = 's:s-1|content|@text';
+  const shown = (text: string, owner: object) => ({ compiled: { doc: { ...newDocument(), runs: [{ text }], paras: [{}] } as DocText, sources: [{ start: 0, end: text.length, src: SRC }], blocks: [], notes: [], custom: [] }, key: 'whole', owner, editable: true, gen: undefined }) as never;
+  const made = (more: object = {}) => {
+    const at = { stored: 'One two.', fails: 'write' as '' | 'read' | 'write', said: [] as string[] }, owner = {};
+    const refused = (): never => { throw Object.assign(new Error('The disk is full.'), { isKept: true }); };
+    const host = document.createElement('div');
+    document.body.append(host);
+    const pv = new SiPreview(host, {
+      flash: (m: string) => { at.said.push(m); }, labelOf: () => 'Notes', refresh: () => {}, hoverSource: () => {}, pick: () => {},
+      read: async () => (at.fails === 'read' ? refused() : at.stored),
+      write: async (_s: string, t: string) => { if (at.fails) refused(); at.stored = t; }, ...more,
+    } as never);
+    pv.show(shown(at.stored, owner));
+    const live = pv as never as { file: { ed: { text: string; select(a: number, b: number): void } }; ta: HTMLTextAreaElement; writeNow(): Promise<void>; typingLeft(): boolean };
+    const type = (at0: number, s: string) => { live.file.ed.select(at0, at0); for (const ch of s) live.ta.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: ch, cancelable: true, bubbles: true })); };
+    return { at, pv, live, type, owner };
+  };
+  it('is kept when the drive can’t even be read, and the reason is said once', async () => {
+    const { at, live, type } = made();
+    type(3, 'X');
+    await live.writeNow();
+    at.fails = 'read';
+    await live.writeNow();
+    expect([live.typingLeft(), live.file.ed.text]).toEqual([true, 'OneX two.']);
+    expect(at.said).toEqual(['Could not save the change: The disk is full. What you typed stays in the Live Preview and is saved as soon as it can be.']);
+    at.fails = '';
+    await live.writeNow();
+    expect(at.stored).toBe('OneX two.');
+  });
+  it('is not put into text that was changed meanwhile: its words are said', async () => {
+    const { at, live, type } = made();
+    type(3, 'XYZ');
+    await live.writeNow();
+    at.fails = '';
+    at.stored = 'Rewritten wholly elsewhere.';
+    await live.writeNow();
+    expect(at.stored).toBe('Rewritten wholly elsewhere.');
+    expect(at.said.at(-1)).toContain('“XYZ”');
+  });
+  it('goes past the text of another project that comes while it is tried', async () => {
+    const { pv, live, type } = made();
+    type(3, 'X');
+    const going = live.writeNow();
+    await Promise.resolve();
+    pv.show(shown('Other.', {}));
+    await going;
+    expect(live.file.ed.text).toBe('Other.');
+  });
+  it('a formatted paste that waited is not put in another project’s text', async () => {
+    let go: () => Promise<void> = async () => {};
+    const { at, pv, live } = made({ oneStep: async (_l: string, _o: unknown, f: () => Promise<void>) => { go = f; } });
+    await pv.pasteFormatted('<b>Bold</b>', 'Bold');
+    pv.show(shown('Other.', {}));
+    await go();
+    expect(live.file.ed.text).toBe('Other.');
+    expect(at.said.join()).toContain('was not pasted');
+  });
+  it('does not draw the page again when it fails, which would empty a box that can’t be saved either', async () => {
+    const { p } = await openProject(), mode = makeMode();
+    show(mode, tabOf(p));
+    type Inside = { live: { host: HTMLElement }; livePreview(): Promise<{ api: { writeCustom(f: (x: unknown[]) => unknown[], owner: unknown): Promise<void> } }>; refresh(): void };
+    const inside = mode as unknown as Inside, api = (await inside.livePreview() as unknown as { api: { writeCustom(f: (x: unknown[]) => unknown[], owner: unknown): Promise<void> } }).api;
+    // (the facts of the page just shown are read first, and draw it once more)
+    await vi.waitFor(async () => { const n = vi.spyOn(inside, 'refresh'); n.mockClear(); await tick(100); expect(n).not.toHaveBeenCalled(); }, 10_000);
+    const drawn = vi.spyOn(inside, 'refresh'), write = vi.spyOn(p.folder, 'writeText').mockRejectedValue(new Error('The disk is full.'));
+    await expect(api.writeCustom(() => [], p)).rejects.toMatchObject({ isKept: true, message: 'The disk is full.' });
+    expect(drawn).not.toHaveBeenCalled();
+    write.mockRestore();
   });
 });
 

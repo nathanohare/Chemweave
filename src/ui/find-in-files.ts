@@ -131,7 +131,7 @@ export class FindInFilesWindow {
     // (a double-click is told by the click's count)
     this.body.addEventListener('click', (e) => {
       const tr = (e.target as HTMLElement).closest('tr');
-      if (tr && 'more' in tr.dataset) { this.most += ROWS_MORE; this.fill(); return; }
+      if (tr && 'more' in tr.dataset) { this.most += ROWS_MORE; this.fill(); this.body.querySelector<HTMLElement>('tr[data-more] button')?.focus(); return; }
       if (!tr?.dataset.n) return;
       this.picked = Number(tr.dataset.n);
       if (e.detail === 2) { void this.openPicked(); return; }
@@ -207,9 +207,11 @@ export class FindInFilesWindow {
 
   /** While searching: add rows for the hits found since the last paint, leaving the rows already there. */
   private addRows(): void {
-    if (this.rowsShown === Math.min(this.most, this.hits.length)) return;
+    const more = this.body.querySelector('tr[data-more]');
+    if (this.rowsShown === Math.min(this.most, this.hits.length)) { if (this.hits.length > this.most) { more?.remove(); this.body.append(...this.moreRow()); } return; }
+    more?.remove();
     if (this.rowsShown === 0) this.body.replaceChildren(); // ("Searching…")
-    this.body.append(...this.hits.slice(this.rowsShown, this.most).map((h, k) => this.rowFor(h, this.rowsShown + k)));
+    this.body.append(...this.hits.slice(this.rowsShown, this.most).map((h, k) => this.rowFor(h, this.rowsShown + k)), ...this.moreRow());
     this.rowsShown = Math.min(this.most, this.hits.length);
   }
 

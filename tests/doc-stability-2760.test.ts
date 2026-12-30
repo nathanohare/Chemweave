@@ -14,5 +14,5 @@ describe('a document changed behind the tab showing', () => {
     f.ed.update({ ...f.t, objects: { ...f.t.objects, 5: { kind: 'picture', src: 'data:image/png;base64,', w: 5, h: 5 } } } as DocText, 'Edit Object');
     expect(changedBehind).toHaveBeenCalledTimes(1);
     expect(changedBehind.mock.calls[0][0].name).toBe('Test');
-  });
+  }, 60_000);   // (the app's page and Document mode are loaded first)
 });

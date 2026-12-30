@@ -982,7 +982,7 @@ export class EditLog {
   putBack(src: string, was: FieldEdits | undefined): void {
     if (!was) return;
     const e = this.edits.get(src);
-    if (e) { e.from = was.from; e.steps.unshift(...was.steps); } else this.edits.set(src, was);
+    if (e) { e.from = was.from; e.steps = [...was.steps, ...e.steps]; } else this.edits.set(src, was);
   }
 
   /** The text of `src` as the edits kept leave it; undefined with none. */

@@ -533,6 +533,37 @@ export function stampedAfter(was: LibraryData, next: LibraryData): LibraryData {
   return references || compounds || collections ? { ...out, ...(references ? { references } : {}), ...(compounds ? { compounds } : {}), ...(collections ? { collections } : {}) } : out;
 }
 
+/** The items changed (with a new time), put in or deleted from `was` to `next`. */
+export function changedIds(was: LibraryData, next: LibraryData): string[] {
+  const out: string[] = [];
+  const add = (old: readonly Stamped[], now: readonly Stamped[]): void => {
+    if (old === now) return;
+    const had = new Map(old.map((x) => [x.id, x.modified]));
+    for (const x of now) { if (had.get(x.id) !== x.modified) out.push(x.id); had.delete(x.id); }
+    for (const id of had.keys()) out.push(id);
+  };
+  add(was.references, next.references); add(was.compounds, next.compounds); add(was.collections, next.collections);
+  return out;
+}
+
+/**
+ * The library here with the items `changed` in it since the last save stamped later than in the copy `there`, where that copy's time
+ * is still to come: the computer that wrote it has its clock ahead, so its time says nothing about which change was the last.
+ */
+export function stampedPast(mine: LibraryData, there: LibraryData, changed: ReadonlySet<string>, now = Date.now()): LibraryData {
+  if (!changed.size) return mine;
+  const theirs = new Map<string, number>();
+  const ahead = (id: string, at: number): void => { if (at > now && changed.has(id) && at > (theirs.get(id) ?? 0)) theirs.set(id, at); };
+  for (const list of [there.references, there.compounds, there.collections]) for (const x of list) ahead(x.id, x.modified);
+  for (const [id, at] of Object.entries(there.deleted)) ahead(id, at);
+  if (!theirs.size) return mine;
+  const held = new Set<string>();
+  const past = <T extends Stamped>(list: T[]): T[] => list.map((x) => { const at = theirs.get(x.id); held.add(x.id); return at === undefined || x.modified > at ? x : { ...x, modified: at + 1 }; });
+  const out = { ...mine, references: past(mine.references), compounds: past(mine.compounds), collections: past(mine.collections), deleted: { ...mine.deleted } };
+  for (const [id, at] of theirs) if (!held.has(id) && Object.hasOwn(mine.deleted, id)) out.deleted[id] = Math.max(at, out.deleted[id]);
+  return out;
+}
+
 /** Deleted marks older than this are let go (every copy has seen them by then). */
 const FORGET_DELETED_MS = 180 * 24 * 3600 * 1000;
 
