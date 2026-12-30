@@ -275,6 +275,12 @@ interface Unsure { start: number; end: number; text: string; organic: boolean }
 
 /** The state of an ion written after it: (aq), (s), (solv.), (aq, 1 M); not a ligand, whose number or bond comes after it, (l)2. */
 const STATE = /^\((?:aq|s|l|g|am|cr|ads|conc|dil|sln|sol|solv)\.?(?:,[^()]{0,24})?\)(?![\dA-Za-z\-−–])/;
+/** Whether the count at `at` is of a metal, the Fe of Fe2, or of a group in brackets, (CpFe)2. */
+function metalBefore(text: string, at: number): boolean {
+  if (text[at - 1] === ')') return true;
+  const symbol = /[A-Z][a-z]?$/.exec(text.slice(Math.max(0, at - 2), at))?.[0];
+  return !!symbol && isMetal(elementNumber(symbol) ?? 0);
+}
 
 /** Whether a formula is one metal's symbol and nothing else: a digit after it may count it, as in Rh2. */
 const loneMetal = (formula: string): boolean => elementNumber(formula) !== undefined && !NON_METALS.has(formula);
@@ -287,6 +293,8 @@ function readCharges(text: string, isUp: (i: number) => boolean, from = 0, to = 
     const at = m.index!, digits = m[1];
     const sign = at + digits.length;
     if (sign < from || sign >= to) continue;
+    // (a hyphen before a Greek letter joins a bridging ligand, or one bonded by several atoms, to the metals counted before it: [Fe2-μ-OH], Fe2-(μ-O))
+    if (m[2] !== '+' && /^[([{]*[\u0370-\u03ff\u00b5]/.test(text.slice(sign + 1, sign + 5)) && metalBefore(text, at)) continue;
     const prev = text[at - 1];
     if (prev === undefined) continue;
     let n = 0;

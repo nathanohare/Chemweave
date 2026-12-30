@@ -282,10 +282,13 @@ function headElectrons(doc: Doc, id: number): Electrons | null {
 /** An atom's electrons (electronsOf), or those of the atom its group's label is read from. */
 export const shellOf = (doc: Doc, id: number): Electrons | null => electronsOf(doc, id, true) ?? (doc.atoms.has(id) ? headElectrons(doc, id) : null);
 
+/** The most lone pairs counted on an atom, its s, p and d orbitals all full: a damaged file's charge of −10,000 would be thousands to find room for. */
+const MOST_PAIRS = 9;
+
 /** How many lone pairs an atom really has as it is drawn (0 where its electrons can't be told: a metal, a label that can't be read). */
 export function pairCount(doc: Doc, id: number): number {
   const e = shellOf(doc, id);
-  return e ? Math.max(0, Math.floor((e.nb - unpairedOn(doc, id)) / 2)) : 0;
+  return e ? Math.max(0, Math.min(MOST_PAIRS, Math.floor((e.nb - unpairedOn(doc, id)) / 2))) : 0;
 }
 
 /** How many of an atom's lone pairs aren't drawn. */
