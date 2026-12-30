@@ -6,3 +6,7 @@ Fixed: Document: Check Accessibility names a heading with a page number in it by
 Fixed: Analysis and SI Project: an ion's charge typed as two signs, as in “[M+2H]++”, or with a full-width sign is read as its charge.
 Fixed: SI Project: the report of a 2D spectrum, such as ¹H–¹³C HSQC, is not checked for solvent peaks and frequency as a ¹H spectrum's.
 Fixed: Canvas: Practice Resonance Structures says that it can't read a triplet carbene or a dative or ionic bond, not that the atom's bonds and charge are wrong.
+Fixed: SI Project: in the Live Preview a click on a table of contents no longer follows a link of a text box behind it.
+Fixed: Canvas: a label such as [SO42-(H2O)] shows the charge of the ion raised, as [SO₄²⁻(H₂O)].
+Fixed: Files: very large spacing between lines, paragraphs or characters is saved to PowerPoint within the limits that it takes.
+Fixed: Presentation: Set Up Slide Show's From and To keep their slides when a slide before them is missing from the PowerPoint file.

@@ -21,7 +21,7 @@ import { OBJECT_CHAR, equationRun, floatOf, nextObjectId, styleOf, type DocText 
 import { bookmarkPara } from '../document/bookmarks';
 import { askEquation } from './equation-dialog';
 import { askLink, followLink, linkMenuLines, linkTip, type LinkPlace } from './links-ui';
-import { LINK_COLOUR, linkAt, linkAtPoint } from '../links';
+import { LINK_COLOUR, linkAt, linkAtPoint, shownLinkAt } from '../links';
 import { textsUnder } from '../document/text-under';
 import { showContextMenu, type MenuItem } from './context-menu';
 import * as rt from '../richtext';
@@ -2282,7 +2282,7 @@ export class SiPreview {
       const link = linkAtPoint(u.lay, u.runs, u.x, u.y)?.link;
       if (!link) continue;
       // (a box behind the text: a link of the text drawn over it goes first, as in Document mode)
-      if (floatOf(f.t.objects[u.id])?.wrap === 'behind' && linkAtPoint(f.layout().text, f.t.runs, p.x, p.y)) return null;
+      if (floatOf(f.t.objects[u.id])?.wrap === 'behind' && (linkAtPoint(f.layout().text, f.t.runs, p.x, p.y) || shownLinkAt(f.layout().text, p.x, p.y))) return null;
       return link;
     }
     return null;

@@ -224,8 +224,8 @@ export function sureCharges(text: string): Set<number> {
     // (a plus is never a bond)
     const next = t.slice(i + 1, i + 3);
     if (t[i] !== '+' && (/^(?:>|\(?[\u0370-\u03ff\u00b5])/.test(next) || (count.length === 1 && !formula.endsWith(']') && /^(?:\[|\([A-Z[])/.test(next)))) continue;
-    // (nor inside a bracket that goes on after it, [Rh2-(cod)2], but with its state, [SO42-(aq)])
-    if (t[i] !== '+' && t[word - 1] === '[' && /^[([]/.test(next) && !STATE.test(t.slice(i + 1, i + 40))) continue;
+    // (nor inside a bracket that goes on after it, [Rh2-(cod)2], but with its state, [SO42-(aq)], or of a whole ion with no metal, [SO42-(H2O)])
+    if (t[i] !== '+' && t[word - 1] === '[' && /^[([]/.test(next) && !STATE.test(t.slice(i + 1, i + 40)) && (count.length < 2 || symbols.length < 2 || symbols.some((x) => isMetal(elementNumber(x) ?? 0)))) continue;
     // (nor is the 2 of a metal dimer with a dash after it, [Rh(cod)Cl]2-(BINAP), as in the text over arrows)
     if (t[i] !== '+' && /^[24]$/.test(count) && t[from - 1] === ']' && dimerUnit(bracketBefore(t, from))) continue;
     if (count.length >= 2 && !formula.endsWith(']')) {

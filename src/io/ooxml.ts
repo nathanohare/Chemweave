@@ -792,3 +792,7 @@ export function structureAltText(smiles: string | null): string {
 
 /** A text size (points) as PowerPoint and Excel take one in a drawing: hundredths of a point from 100 to 400000 (ST_TextFontSize, ECMA-376 Part 1, 20.1.10.68), 18 pt where it is no number. */
 export const szOf = (pt: number): number => (Number.isFinite(pt) ? Math.max(100, Math.min(400_000, Math.round(pt * 100))) : 1800);
+/** A space between lines or paragraphs in points as DrawingML's spcPts, 0 to 158400 hundredths of a point (ST_TextSpacingPoint, ECMA-376 Part 1, 20.1.10.78). */
+export const spcPtsOf = (pt: number): number => (Number.isFinite(pt) ? Math.max(0, Math.min(158_400, Math.round(pt * 100))) : 0);
+/** Character spacing in points as DrawingML's spc, -400000 to 400000 hundredths of a point (ST_TextPoint, 20.1.10.74). */
+export const spcOf = (pt: number): number => (Number.isFinite(pt) ? Math.max(-400_000, Math.min(400_000, Math.round(pt * 100))) : 0);
