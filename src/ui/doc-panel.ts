@@ -460,8 +460,11 @@ export class DocPanel {
     if (block && o?.kind === 'table') {
       return block.cells.flatMap(({ r, c }) => { const x = o.table.rows[r][c]; return fits(this.cellRoom(f, block.id, r, c), fitParas(x.paras, paraCount(rt.plainText(x.runs)))); });
     }
-    const ed = f.textEd, [a, b] = ed.selectedParas();
-    return fits(this.textRoom(f), fitParas(ed.t.paras, paraCount(ed.text)).slice(a, b + 1));
+    const ed = f.textEd, [a, b] = ed.selectedParas(), paras = fitParas(ed.t.paras, paraCount(ed.text)).slice(a, b + 1);
+    if (f.box) return fits(this.textRoom(f), paras);
+    // (each in the columns of the section it is in: a selection can go over several)
+    const secs = sectionsOf(f.t);
+    return paras.flatMap((p, i) => fits(this.columnRoom(sectionAt(secs, a + i).page), [p]));
   }
 
   /** How wide the text typed into is: the column's, or the table cell's, text box's, note's, header's or footer's. */

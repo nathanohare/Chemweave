@@ -455,16 +455,24 @@ function readContents(reader: DocxReader, again: (asLines: ReadonlySet<number>) 
 
 /**
  * Whether a text is these pieces in order, with anything between them: from its start to its end. Pieces of only spaces say
- * nothing (one beside a field that shows nothing isn't saved), and with no others any text would do: false. `more`: something
- * must be between them, as a field there always shows something.
+ * nothing (one beside a field that shows nothing isn't saved), and with no others any text would do: false. `room`: how
+ * many characters are at least between each and the one before, as some fields always show something.
  */
-function hasPieces(text: string, pieces: string[], more = false): boolean {
+function hasPieces(text: string, pieces: string[], room: readonly number[] = []): boolean {
   if (!pieces.some((x) => x.trim())) return false;
   const first = pieces[0].trimStart(), last = pieces[pieces.length - 1].trimEnd();
   if (!text.startsWith(first) || !text.endsWith(last)) return false;
-  let at = first.length;
-  for (const x of pieces.slice(1, -1)) { if (!x.trim()) continue; const i = text.indexOf(x, at); if (i < 0) return false; at = i + x.length; }
-  return more ? at < text.length - last.length : at <= text.length - last.length;
+  let at = first.length, need = 0;
+  for (const [k, x] of pieces.entries()) {
+    if (!k) continue;
+    need += room[k] ?? 0;
+    if (k === pieces.length - 1 || !x.trim()) continue;
+    const i = text.indexOf(x, at + need);
+    if (i < 0) return false;
+    at = i + x.length;
+    need = 0;
+  }
+  return at + need <= text.length - last.length;
 }
 /** Whether a field always shows something: a page number, a date. */
 const alwaysShows = (o: DocObject | undefined): boolean => o?.kind === 'field' && ['page', 'numpages', 'pageref', 'date', 'time'].includes(o.code);
@@ -4181,7 +4189,7 @@ class DocxReader {
       for (const m of markedInside({ runs, paras: this.out.map((p) => p.ps), objects: this.objects, hf: this.firstHf ?? undefined })) held.push({ marks: [m.mark], runs: m.runs });
     }
     // (read once for each paragraph, however many bookmarks are on it: a copy each took gigabytes)
-    const wordsOf = new Map<TextRun[], string>(), parts = new Map<TextRun[], { pieces: string[]; all: string; shows: boolean }>();
+    const wordsOf = new Map<TextRun[], string>(), parts = new Map<TextRun[], { pieces: string[]; all: string; room: number[] }>();
     for (const p of held) {
       for (const m of p.marks) {
         if (markText.has(m.toLowerCase())) continue;
@@ -4192,14 +4200,15 @@ class DocxReader {
     }
     // (one with fields in it, which the reference shows too: the words between them, as what a date or a page number showed is not kept)
     // (`said`: the whole of what one with only other references in it said, with what those did)
-    const between = new Map<string, string[]>(), said = new Map<string, string>(), partly = new Set<string>(), refText = new Map(this.refs.map((f) => [f.id, f.text]));
+    const between = new Map<string, string[]>(), said = new Map<string, string>(), partly = new Map<string, number[]>(), refText = new Map(this.refs.map((f) => [f.id, f.text]));
     for (const p of held) {
       const marks = p.marks.filter((m) => !between.has(m.toLowerCase()));
       if (!marks.length) continue;
       let got = parts.get(p.runs);
       if (!got) {
         const pieces = [''];
-        let shows = false, whole = true, all: string | null = '';
+        const room = [0];
+        let whole = true, all: string | null = '';
         for (const r of p.runs) {
           const kind = r.obj === undefined ? undefined : this.objects[r.obj]?.kind;
           if (all !== null) { const text = r.obj === undefined ? r.text : refText.get(r.obj); all = text === undefined ? null : all + text; }
@@ -4207,14 +4216,14 @@ class DocxReader {
           // (Word's field that shows nothing, an index entry's say, leaves its words together)
           else if (kind === 'field' && showsNothing(this.objects[r.obj])) continue;
           // (another reference too, which is not known yet itself: what it showed is part of what this one did)
-          else if (kind === 'field' || kind === 'si' || kind === 'form' || kind === 'cite' || kind === 'ref') { pieces.push(''); if (kind === 'field') shows ||= alwaysShows(this.objects[r.obj]); }
+          else if (kind === 'field' || kind === 'si' || kind === 'form' || kind === 'cite' || kind === 'ref') { pieces.push(''); room.push(alwaysShows(this.objects[r.obj]) ? 1 : 0); }
           else if (kind === 'seq') whole = false;
         }
-        parts.set(p.runs, (got = { pieces: whole && pieces.length > 1 ? pieces : [], all: all?.trim() ?? '', shows }));
+        parts.set(p.runs, (got = { pieces: whole && pieces.length > 1 ? pieces : [], all: all?.trim() ?? '', room }));
       }
       for (const m of marks) {
         between.set(m.toLowerCase(), got.pieces);
-        if (got.shows) partly.add(m.toLowerCase());
+        if (got.room.includes(1)) partly.set(m.toLowerCase(), got.room);
         if (got.all) said.set(m.toLowerCase(), got.all);
       }
     }
@@ -4228,7 +4237,7 @@ class DocxReader {
       // a bookmark's page, or "above" or "below" it: a field showing it
       else if (marked && (ref.page || ref.above)) this.objects[ref.id] = { kind: 'field', code: ref.page ? 'pageref' : 'abovebelow', target: ref.mark };
       // a bookmark's text, when it is its whole paragraph (else Word's text, as a bookmark here is a paragraph)
-      else if (marked && ref.text.trim() && ([markText, labels.paras, said].some((m) => (m !== markText || !partly.has(ref.mark.toLowerCase())) && m.get(ref.mark.toLowerCase()) === ref.text.trim()) || hasPieces(ref.text.trim(), between.get(ref.mark.toLowerCase()) ?? [], partly.has(ref.mark.toLowerCase())))) this.objects[ref.id] = { kind: 'field', code: 'ref', target: ref.mark };
+      else if (marked && ref.text.trim() && ([markText, labels.paras, said].some((m) => (m !== markText || !partly.has(ref.mark.toLowerCase())) && m.get(ref.mark.toLowerCase()) === ref.text.trim()) || hasPieces(ref.text.trim(), between.get(ref.mark.toLowerCase()) ?? [], partly.get(ref.mark.toLowerCase())))) this.objects[ref.id] = { kind: 'field', code: 'ref', target: ref.mark };
       else { plain.set(ref.id, ref.text); delete this.objects[ref.id]; }
     }
     // (one showing a paragraph's number, a heading's say: Word's field, showing the number Word last gave it, so Word still updates it)
@@ -5286,7 +5295,7 @@ class DocxReader {
     const fit = new TableFit(this.tableCells);
     let head = 0, counting = true;
     for (const [ri, tr] of rows.entries()) {
-      if (fit.full && this.plainRow(tr)) continue;
+      if (fit.full && !this.fields.length && this.plainRow(tr)) continue;
       const trPr = kid(tr, 'trPr');
       if (counting && kid(trPr, 'tblHeader') && this.on(kid(trPr, 'tblHeader'))) head++;
       else counting = false;
@@ -5585,7 +5594,7 @@ class DocxReader {
     this.inCell = true;
     try {
       for (const [ri, tr] of rows.entries()) {
-        if (fit.full && this.plainRow(tr, paraLook)) continue;
+        if (fit.full && !this.fields.length && this.plainRow(tr, paraLook)) continue;
         if (fit.full) this.tableCells = this.leftOutCells;
         const trPr = kid(tr, 'trPr');
         // (Repeat Header Rows: a row with it off is not a heading row, ECMA-376 Part 1, 17.4.49)
@@ -5832,7 +5841,7 @@ class DocxReader {
 
   /**
    * Whether a row left out of its table (past the most cells one opens with) holds nothing but plain text, so nothing outside it
-   * depends on it and it need not be read: no field, bookmark, comment, note, list item, change or control. Files have hundreds
+   * depends on it and it need not be read (but in a field that is open, whose result it is part of): no field, bookmark, comment, note, list item, change or control. Files have hundreds
    * of thousands of such rows.
    */
   private plainRow(tr: Element, look: CellLook | null = null): boolean {

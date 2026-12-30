@@ -5,7 +5,7 @@ import type { TextRun } from '../model';
 import type { DocText } from './document';
 import { pageTotalOf } from './hf-bodies';
 import { parseRev } from './revisions';
-import { sectionPageStarts } from './sections';
+import { sectionPageStarts, sectionsOf } from './sections';
 
 /** The text on each page as laid out, as places in the document's text, each from the first up to the second. A page with a table's later rows has the table's character too; a blank one has none. */
 export type PageText = readonly (readonly (readonly [number, number])[])[];
@@ -65,11 +65,14 @@ export function pagesLeft(t: DocText, pages: string[] | undefined, pageCount: nu
   // (`held`: a break that stays started a page with nothing left on it, so the text after it still starts one)
   const spent = new Set<number>();
   let k = 0, lost = false, held = false, some = false, blank = 0, gone = 0, was = -1;
+  // (the page numbers as they will be, as an Even Page or Odd Page break leaves a blank page where the next would be the wrong one: one that did may not, and the other way round)
+  const starting = new Map(sectionsOf(t).map((s) => [s.first, s]));
+  let num = (t.hf?.start ?? 1) - 1, begun: ReturnType<typeof sectionsOf>[number] | undefined;
   for (const page of on) {
     // (a blank page, before an odd one, goes with the page after it)
     if (!page.length) { blank++; continue; }
     const first = paraAt.get(page[0][0]);
-    if (first !== undefined && first !== was && breaks(first)) { if (own.has(first)) { held = true; lost = false; } else lost = !held; }
+    if (first !== undefined && first !== was && breaks(first)) { if (own.has(first)) { held = true; lost = false; begun = starting.get(first) ?? begun; } else lost = !held; }
     if (first !== undefined) was = first;
     let has = false;
     for (const [from, to] of page) {
@@ -81,7 +84,14 @@ export function pagesLeft(t: DocText, pages: string[] | undefined, pageCount: nu
         else if (!spent.has(left[k])) { spent.add(left[k]); has = true; }
       }
     }
-    if (has && !(lost && some)) { some = true; blank = 0; } else { gone++; if (!held) { gone += blank; blank = 0; } }
+    if (has && !(lost && some)) {
+      const next = begun?.restart ?? num + 1, wrong = (begun?.kind === 'evenPage' && next % 2 === 1) || (begun?.kind === 'oddPage' && next % 2 === 0);
+      if (some && (begun?.kind === 'evenPage' || begun?.kind === 'oddPage')) gone += blank - (wrong ? 1 : 0);
+      num = begun?.restart ?? num + 1 + (wrong ? 1 : 0);
+      some = true;
+      blank = 0;
+      begun = undefined;
+    } else { gone++; if (!held) { gone += blank; blank = 0; } }
     if (has) lost = held = false;
   }
   return Math.max(1, all - gone);

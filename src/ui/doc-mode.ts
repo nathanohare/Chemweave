@@ -2889,10 +2889,9 @@ export class DocumentMode {
     data.setData('text/plain', plain);
     const id = nextObjectId(f.t);
     // (what is left out counts only what the markup view shows)
-    const seen = { ...table, rows: table.rows.map((row) => row.map((c) => ({ ...c, runs: shownOnly({ runs: c.runs, paras: [] }, f.review).runs }))) };
     const block = { [id]: { ...o, table } }, runs = [objectRun(id, {})];
     this.keepOwnCopy(f, { runs, paras: [{}] }, plain, data, undefined, block);
-    this.stampCopy(data, markLeftOut(tableHtml(shown, { document: true }), leftOutOf({ ...f.t.objects, [id]: { ...o, table: seen } }, runs)));
+    this.stampCopy(data, markLeftOut(tableHtml(shown, { document: true }), leftOutOf({ ...f.t.objects, ...block }, runs, (x) => shownOnly({ runs: x, paras: [] }, f.review).runs)));
   }
 
   /** The text each field shows in other programs (a caption number shown as nothing is nothing there, not an invisible character). */
@@ -2932,7 +2931,7 @@ export class DocumentMode {
       const flat = { runs: shown.runs.map(asText), paras: shown.paras };
       const plain = richToPlain(flat);
       e.clipboardData.setData('text/plain', plain);
-      const html = markLeftOut(richToHtml(flat, { defaultSize: 11, ownParas: sel.paras, looks: looksOf(f.t, sel.paras) }), leftOutOf(f.t.objects, sel.runs));
+      const html = markLeftOut(richToHtml(flat, { defaultSize: 11, ownParas: sel.paras, looks: looksOf(f.t, sel.paras) }), leftOutOf(f.t.objects, sel.runs, (x) => shownOnly({ runs: x, paras: [] }, f.review).runs));
       // a logo, page number, equation or citation in it: this window's own copy too, so Paste here
       // puts it back (a cut header keeps its picture); as the markup view shows it, as the text is
       // (or a bookmark or index entry: cut, it goes along with its text)
@@ -3015,7 +3014,7 @@ export class DocumentMode {
     const copied = table ? tableHtml(table, { document: true }) : richToHtml({ runs: htmlRuns, paras: visParas }, { defaultSize: 11, ownParas, looks: looksOf(f.t, ownParas), objectHtml: (r) => { const t = tableOf(r.obj); return t ? tableHtml(t, { document: true }) : null; } });
     this.keepOwnCopy(f, sel, plain, e.clipboardData);
     // (with a count of the structures, equations and pictures it can't bring, for a paste on a slide or a canvas to say)
-    this.stampCopy(e.clipboardData, lone && !table ? copied : markLeftOut(copied, leftOutOf(f.t.objects, visible)));
+    this.stampCopy(e.clipboardData, lone && !table ? copied : markLeftOut(copied, leftOutOf(f.t.objects, visible, (x) => shownOnly({ runs: x, paras: [] }, view).runs)));
     // a picture on its own also goes as a PNG, for other programs and the other modes (which takes
     // the clipboard over: pasted back here, it is known by its size and comes back as copied)
     if (lone?.kind === 'picture' && this.host.copyPicture) {
@@ -4468,7 +4467,7 @@ export class DocumentMode {
     const p = this.view.toDoc(e.clientX, e.clientY);
     const h = at ? f.layout().hfs.find((x) => x.page === at.page && x.kind === at.kind) : undefined;
     if (!h) return null;
-    const hit = h.objects.filter((o) => p.x >= o.x && p.x <= o.x + o.w && p.y >= o.y && p.y <= o.y + o.h).reverse();
+    const hit = h.objects.filter((o) => inTurned(o, turnOf(f!.t.objects[o.id])?.rot ?? 0, p)).reverse();
     const top = hit.find((o) => o.wrap && o.wrap !== 'behind') ?? hit.find((o) => !o.wrap);
     if (top) return top.id;
     const area = this.view.hfAt(e.clientX, e.clientY);
@@ -8934,7 +8933,7 @@ export class DocumentMode {
 
 
 /** The structures, equations and pictures in copied text (also in its tables' cells), which go to other programs and the other modes as nothing. */
-export function leftOutOf(objects: Record<number, DocObject>, runs: TextRun[]): LeftOutCounts {
+export function leftOutOf(objects: Record<number, DocObject>, runs: TextRun[], /** What of a cell's text the markup view shows: a picture deleted in it wasn't in the copy. */ seen: (runs: TextRun[]) => TextRun[] = (x) => x): LeftOutCounts {
   const n: LeftOutCounts = { structure: 0, equation: 0, picture: 0 };
   const count = (ids: number[], deep: number) => {
     for (const id of ids) {
@@ -8942,7 +8941,7 @@ export function leftOutOf(objects: Record<number, DocObject>, runs: TextRun[]): 
       if (o?.kind === 'drawing') n.structure++;
       else if (o?.kind === 'math') n.equation++;
       else if (o?.kind === 'picture') n.picture++;
-      else if (o?.kind === 'table' && deep < 8) count(innerObjects(o), deep + 1);
+      else if (o?.kind === 'table' && deep < 8) count(o.table.rows.flatMap((row) => row.flatMap((c) => objectsInText(seen(c.runs)))), deep + 1);
     }
   };
   count(objectsInText(runs), 0);

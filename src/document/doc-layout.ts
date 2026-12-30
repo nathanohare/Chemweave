@@ -1465,12 +1465,12 @@ export class DocLayouter {
       // (a table whose first row starts a vertically merged cell: the rows that cell spans, which go
       // to the next page together, unless taller than a page)
       // (the lines' heights worked out only for such a table)
-      const keptRows = (ls: LaidLine[], h: (l: LaidLine, i: number) => number): number => {
+      const keptCount = (ls: LaidLine[], h: (l: LaidLine, i: number) => number): number => {
         const tb = ls[0]?.block !== undefined ? tables.get(ls[0].block) : undefined;
         if (!tb?.merges) return 0;
-        const rowHs = ls.map(h);
-        return sum(rowHs.slice(0, keptGroups(tb.merges, rowHs, textH).get(0) ?? 0));
+        return keptGroups(tb.merges, ls.map(h), textH).get(0) ?? 0;
       };
+      const keptRows = (ls: LaidLine[], h: (l: LaidLine, i: number) => number): number => sum(ls.slice(0, keptCount(ls, h)).map(h));
       if (ps.keepNext && canMove() && p + 1 < n && !startsAnew(p + 1)) {
         // the room it takes with the paragraphs kept with it, up to `last`, and the start of the one after them (with
         // the footnotes of them all); null when that is taller than a page
@@ -1489,7 +1489,9 @@ export class DocLayouter {
             need += (paras[q].spaceBefore ?? 0) + (bRoom?.above[q] ?? 0);
             reach = Math.max(reach, need + floatsBelow(q));
             need += Math.max(sum(part.map(heightOf)), more ? 0 : keptRows(next, heightOf), beside ? 0 : floatsBelow(q)) + (more ? (paras[q].spaceAfter ?? 0) + (bRoom?.below[q] ?? 0) : 0);
-            pushAll(ids, part.flatMap(lineFeet));
+            // (with the notes of all the rows a merged cell in its first one spans, unless they take them past a page)
+            const rows = more ? 0 : keptCount(next, heightOf), spanned = rows > part.length ? next.slice(0, rows).flatMap(lineFeet) : [];
+            pushAll(ids, spanned.length && need - goes() + noteArea([...ids, ...spanned]) <= textH ? spanned : part.flatMap(lineFeet));
             if (Math.max(need, reach) - goes() + noteArea(ids) > textH) return null;
             if (!more) return { need: Math.max(need, reach), ids };
           }
@@ -1613,8 +1615,12 @@ export class DocLayouter {
         pl = wl;
         hs = pl.map(heightOf);
       };
-      // (the row of its table each line is, counted once: for the merged cells' check below)
-      let rowNo: number[] | null = null;
+      // (the row of its table each line is, counted once: for the merged cells, and a figure in a row's way)
+      let rowNo: { of: LaidLine[]; at: number[] } | null = null;
+      const rowOf = (k: number): number => {
+        if (rowNo?.of !== pl) { const at: number[] = []; for (let j = 0; j < pl.length; j++) at.push(j > 0 && pl[j - 1].block === pl[j].block ? at[j - 1] + 1 : 0); rowNo = { of: pl, at }; }
+        return rowNo.at[k];
+      };
       let kept: { of: TableBox; groups: Map<number, number> } | null = null;
       while (i < pl.length) {
         let ft = lineFeet(pl[i]);
@@ -1623,8 +1629,7 @@ export class DocLayouter {
         // unless they wouldn't fit on a page of their own either
         const tbk = pl[i].block !== undefined ? tables.get(pl[i].block!) : undefined;
         if (tbk?.merges && hasContent) {
-          if (!rowNo) { const r: number[] = []; for (let k = 0; k < pl.length; k++) r.push(k > 0 && pl[k - 1].block === pl[k].block ? r[k - 1] + 1 : 0); rowNo = r; }
-          const row = rowNo[i];
+          const row = rowOf(i);
           if (!kept || kept.of !== tbk) kept = { of: tbk, groups: keptGroups(tbk.merges, hs.slice(i - row, i - row + tbk.hs.length), textH) };
           const to = kept.groups.get(row);
           if (to !== undefined) {
@@ -1662,8 +1667,7 @@ export class DocLayouter {
         // a table's row that a figure on this page is in the way of goes under the figure (with the rows its
         // merged cell spans), or on to the next column or page where there is no room for it there
         if (tbk && !fr && !stay && rects.length) {
-          let row = 0;
-          while (row < i && pl[i - row - 1].block === pl[i].block) row++;
+          const row = rowOf(i);
           // (room its line has above it already, to clear a figure)
           const gap = Math.max(0, hs[i] - (tbk.hs[row] ?? hs[i]));
           // (of this table: a paragraph can hold two; and at the top of a column too, where the check above has nothing to do)

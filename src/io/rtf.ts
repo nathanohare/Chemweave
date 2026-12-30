@@ -738,7 +738,8 @@ class RtfReader {
       if (after?.at === s.at) {
         after.hfs = new Map([...s.hfs, ...after.hfs]);
         if (after.kind === 'continuous') after.kind = s.kind;
-        if (!after.restart && s.restart) { after.restart = true; after.pgnStart ??= s.pgnStart; }
+        // (one that says its numbers go on, \\pgncont, has said so)
+        if (after.restart === undefined && s.restart) { after.restart = true; after.pgnStart ??= s.pgnStart; }
         continue;
       }
       const own = s.hfs.size > 0;
@@ -1734,7 +1735,8 @@ class RtfReader {
     if (st.dest === 'pib' && w !== 'pict') { if (w === 'bin') this.skipBin(n); else if (w === 'uc') st.uc = n ?? 1; else if (w === 'u') this.skipFallback(st.uc); else if (SKIP.has(w)) st.dest = 'skip'; return; }
     if (this.noSect && st.dest === 'text') {
       // (a \\pard may come between them, with the \\intbl after it that says the text is the cell's still)
-      if (SECT_WORDS.has(w) && (this.note || this.ps.intbl)) return;
+      // (nor when the \\sect was in braces that gave the cell's \\intbl too, over by now: it began no section all the same)
+      if (SECT_WORDS.has(w)) return;
       if (SECT_ENDS.has(w)) this.noSect = false;
     }
     switch (w) {

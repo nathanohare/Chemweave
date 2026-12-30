@@ -48,7 +48,7 @@ import type { DocStyle } from '../style';
 import { drawingInEmf } from '../render/emf';
 import { imageSize, pictureMime, pictureDataUrl } from '../render/images';
 import { placedSrc } from '../render/upright';
-import { PICTURE_EXT, EXT_PICTURE, canonicalPicture, cleanExt, sniffPicture } from './picture-parts';
+import { PICTURE_EXT, EXT_PICTURE, canonicalPicture, cleanExt, sniffPicture, brokenBitmap } from './picture-parts';
 import { cropKeeps, wholeSize } from '../render/crop';
 import { tidyFx } from '../render/picture-fx';
 import { applyColorMods, customDash, dmlDegrees, dmlFraction, opacityOf, partsColorHex, systemColorHex, themeColorHex, themeSlotHex } from './dml-color';
@@ -3499,12 +3499,13 @@ class Reader {
     let bytes: Uint8Array | null = null, mime: string | undefined, original: string | undefined;
     if (layer === 'tag') {
       // (not one PowerPoint cut short: the picture then stays as PowerPoint shows it)
-      try { if (origTag && !tagLooksCut(origTag)) { ({ bytes, mime } = fromDataUrl(origTag)); mime = canonicalPicture(mime); } } catch { /* lost */ }
+      try { if (origTag && !tagLooksCut(origTag)) { ({ bytes, mime } = fromDataUrl(origTag)); mime = canonicalPicture(mime); if (brokenBitmap(mime, bytes)) bytes = null; } } catch { /* lost */ }
     } else if (layer) {
       const rel = this.r.rels(from).get(layer);
       const target = rel && /\/image$/.test(rel.type ?? '') ? rel.target : undefined;
       bytes = target ? this.r.bytes(target) : null;
       mime = target && bytes ? this.mediaMime(target, bytes) : undefined;
+      if (bytes && mime && brokenBitmap(mime, bytes)) bytes = null;
       original = target;
     }
     if (whole && bytes && mime && SHOWABLE.has(mime) && !img.mime.includes('svg')) {
