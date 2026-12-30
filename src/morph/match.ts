@@ -422,32 +422,43 @@ export function matchEquivalent(A: MScene, B: MScene, limit = 400, forced: NodeM
     }
   }
   const pinned = new Set(forced.values());
-  const compat = new Map<string, string[]>();
-  for (const u of A.nodes.keys()) {
-    let c = [...B.nodes.keys()].filter((v) => nB.get(v)!.length === nA.get(u)!.length && lab(B.nodes.get(v)!) === lab(A.nodes.get(u)!) && !otherIsotope(B.nodes.get(v)!, A.nodes.get(u)!));
-    const want = forced.get(u);
-    c = want !== undefined ? c.filter((v) => v === want) : c.filter((v) => !pinned.has(v));
-    if (!c.length) return new Map();
-    compat.set(u, c);
+  // the atoms of B an atom of A may be, in B's order: with as many bonds and the same label (looked up, not gone through for each atom)
+  const alike = new Map<string, string[]>(), place = new Map<string, number>();
+  const kind = (sc: MScene, k: string) => `${sc.nbr.get(k)!.length} ${lab(sc.nodes.get(k)!)}`;
+  for (const v of B.nodes.keys()) {
+    place.set(v, place.size);
+    const key = kind(B, v), l = alike.get(key);
+    if (l) l.push(v); else alike.set(key, [v]);
   }
-  const sols: NodeMap[] = [];
+  const fitsAt = (u: string, v: string) => !otherIsotope(B.nodes.get(v)!, A.nodes.get(u)!) && (forced.has(u) ? forced.get(u) === v : !pinned.has(v));
+  for (const u of A.nodes.keys()) if (!alike.get(kind(A, u))?.some((v) => fitsAt(u, v))) return new Map();
   const m: NodeMap = new Map(), inv = new Map<string, string>();
-  let tried = 0;
-  const walk = (i: number) => {
-    if (sols.length >= limit || tried > budget) return;
-    if (i === ka.length) { sols.push(new Map(m)); return; }
-    const u = ka[i];
-    for (const v of compat.get(u)!) {
-      if (inv.has(v)) continue;
-      if (++tried > budget) return;
-      if (nA.get(u)!.some((w) => m.has(w) && !nB.get(v)!.includes(m.get(w)!))) continue;
-      if (nB.get(v)!.some((x) => inv.has(x) && !nA.get(u)!.includes(inv.get(x)!))) continue;
-      m.set(u, v); inv.set(v, u);
-      walk(i + 1);
-      m.delete(u); inv.delete(v);
-    }
+  /** The atoms to try for `u`: beside the partner of a neighbor that has one, else any. */
+  const choices = (u: string): string[] => {
+    const by = nA.get(u)!.find((w) => m.has(w));
+    if (by === undefined) return alike.get(kind(A, u))!;
+    const key = kind(A, u);
+    return nB.get(m.get(by)!)!.filter((v) => kind(B, v) === key).sort((x, y) => place.get(x)! - place.get(y)!);
   };
-  walk(0);
+  const sols: NodeMap[] = [], most = Math.min(limit, Math.max(1, Math.ceil((limit * 1000) / Math.max(1, ka.length))));
+  let tried = 0, passed = 0;
+  // (one entry for each atom placed so far, not a call inside a call: a chain of thousands of atoms would overflow the stack)
+  const at: { from: string[]; next: number }[] = ka.length ? [{ from: choices(ka[0]), next: 0 }] : [];
+  // bounded: each round tries one more partner, up to the budget, or goes back to the atom before
+  while (at.length && sols.length < most && tried <= budget) {
+    const top = at[at.length - 1], u = ka[at.length - 1], had = m.get(u);
+    if (had !== undefined) { m.delete(u); inv.delete(had); }
+    const v = top.from[top.next++];
+    if (v === undefined) { at.pop(); continue; }
+    // (those that are taken count for less, but count: many small molecules have as many to pass over for each)
+    if (inv.has(v) || !fitsAt(u, v)) { if (++passed > 20 * budget) break; continue; }
+    if (++tried > budget) break;
+    if (nA.get(u)!.some((w) => m.has(w) && !nB.get(v)!.includes(m.get(w)!))) continue;
+    if (nB.get(v)!.some((x) => inv.has(x) && !nA.get(u)!.includes(inv.get(x)!))) continue;
+    m.set(u, v); inv.set(v, u);
+    if (at.length === ka.length) sols.push(new Map(m));
+    else at.push({ from: choices(ka[at.length]), next: 0 });
+  }
   if (!sols.length) return new Map();
   if (sols.length === 1) return sols[0];
   const cost = (s: NodeMap) => {
