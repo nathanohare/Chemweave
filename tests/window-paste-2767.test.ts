@@ -16,25 +16,26 @@ const part = (start: string, end: string): string => { const at = main.indexOf(s
 let pasted: string[] = [], said: string[] = [], ran: string[] = [], mode = 'drawing', off: () => void = () => {};
 /** The app's own paste handler and the key commands beside it, on this page. */
 function app(native = false): { key: (name: string) => boolean; sheetKey: (name: string) => boolean; docKey: (name: string) => boolean } {
-  const handlers: ((e: Event) => void)[] = [];
+  const handlers: [string, (e: Event) => void][] = [];
   const editor = { runCommand: (_: string): boolean => false };
   const lookup = (ctx: string, chord: string): string | undefined => (ctx === 'command' ? `command ${chord.replace('Ctrl+', '')}` : undefined);
   const env: Record<string, unknown> = {
     ...drop, document, HTMLElement, nativeClipboard: native, editor, isTyping: isTypingField, copyWasRefused: () => false, NO_TEXT_IN_DRAWING: '',
-    window: { addEventListener: (_: string, f: (e: Event) => void) => { handlers.push(f); } },
+    window: { addEventListener: (type: string, f: (e: Event) => void) => { handlers.push([type, f]); } },
     siActive: () => mode === 'si', sheetActive: () => mode === 'sheet', docActive: () => mode === 'document',
-    sheetMode: { paste: () => pasted.push('sheet') }, docMode: { paste: () => pasted.push('document') },
+    sheetMode: { paste: () => pasted.push('sheet'), focus: () => $('page').focus() }, docMode: { paste: () => pasted.push('document'), focus: () => $('page').focus() },
     paste: () => pasted.push('drawing'), pasteFrom: () => pasted.push('drawing'), readPasteEvent: () => null, typeClipboardText: () => {},
     flash: (m: string) => said.push(m), textSelected: () => false, command: (n: string) => { ran.push(n); return true; },
-    chordOf: (e: { chord: string }) => e.chord, keymap: { lookup }, parseAction: (a: string) => ({ verb: a.split(' ')[0], arg: a.split(' ')[1] }),
+    chordOf: (e: { chord?: string }) => e.chord ?? null, keymap: { lookup }, parseAction: (a: string) => ({ verb: a.split(' ')[0], arg: a.split(' ')[1] }),
   };
   // (nothing here before the fix)
   const held = part('function pasteStaysInWindow(', '\n}\n') + part('const pasteKeyHeld = ', '\n');
-  const code = ts.transpileModule(`${held}${part("window.addEventListener('paste', (e) => {", '\n});\n')}${part('function sheetKey(', '\n}\n')}${part('function docKey(', '\n}\n')}${part('editor.runCommand = (name) => {', '\n};\n')}`, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
+  const code = ts.transpileModule(`${held}${part("window.addEventListener('paste', (e) => {", '\n});\n')}${part('function sheetKey(', '\n}\n')}${part('function docKey(', '\n}\n')}${part('editor.runCommand = (name) => {', '\n};\n')}${part("window.addEventListener('keydown', (e) => {\n  if (!sheetActive()", '\n});\n')}${part("window.addEventListener('keydown', (e) => {\n  if (!docActive()", '\n});\n')}`, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
   const keys = new Function(...Object.keys(env), `${code}; return { sheetKey, docKey };`)(...Object.values(env)) as { sheetKey: (e: unknown) => boolean; docKey: (e: unknown) => boolean };
-  window.addEventListener('paste', handlers[0]);
+  expect(handlers.map((h) => h[0])).toEqual(['paste', 'keydown', 'keydown']);
+  for (const [type, f] of handlers) window.addEventListener(type, f);
   const unwatch = (drop as Partial<typeof drop>).watchFloatingWindows?.();
-  off = () => { window.removeEventListener('paste', handlers[0]); unwatch?.(); };
+  off = () => { for (const [type, f] of handlers) window.removeEventListener(type, f); unwatch?.(); };
   return { key: (n) => editor.runCommand(n), sheetKey: (n) => keys.sheetKey({ chord: `Ctrl+${n}` }), docKey: (n) => keys.docKey({ chord: `Ctrl+${n}` }) };
 }
 const press = (el: Element): void => {
@@ -44,7 +45,11 @@ const press = (el: Element): void => {
   const to = el.closest<HTMLElement>('button, input, [tabindex]');
   if (to) to.focus(); else (document.activeElement as HTMLElement | null)?.blur();
 };
-const paste = (): void => { (document.activeElement ?? document.body).dispatchEvent(new Event('paste', { bubbles: true, cancelable: true })); };
+/** Ctrl+V: the keys, then the paste, sent to what has the focus (or `to`: a browser sends it to the text last selected). */
+const paste = (to?: Element): void => {
+  for (const key of ['Control', 'v']) (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey: true, bubbles: true, cancelable: true }));
+  (to ?? document.activeElement ?? document.body).dispatchEvent(new Event('paste', { bubbles: true, cancelable: true }));
+};
 
 beforeEach(() => {
   pasted = []; said = []; ran = []; mode = 'drawing';
@@ -79,7 +84,43 @@ describe('a paste while a floating window has the focus', () => {
     press(go); press($('page')); paste();
     press($('side')); paste();
     press(blank); box.close(); paste();
-    expect([pasted, said]).toEqual([['drawing', 'drawing', 'drawing', 'drawing'], []]);
+    // (some browsers leave the focus on the button of a window that closed)
+    box.show(); press(go); box.close(); expect(document.activeElement).toBe(go); paste();
+    expect([pasted, said]).toEqual([Array(5).fill('drawing'), []]);
+  });
+
+  it('goes into the page once the page is pressed, though the focus or the text selected is still in the window', () => {
+    app();
+    const { go, blank } = calculator();
+    // a toolbox button that leaves the focus alone, and a finger on the drawing, which no mousedown follows
+    $('side').addEventListener('mousedown', (e) => e.preventDefault());
+    press(go); press($('side')); expect(document.activeElement).toBe(go); paste();
+    press(go); $('page').dispatchEvent(new Event('pointerdown', { bubbles: true })); paste();
+    // text selected in the window, then the page clicked: the browser sends the paste to that text
+    press(blank); press($('page')); paste(blank);
+    const guide = document.createElement('div');
+    guide.className = 'guide-window'; guide.setAttribute('role', 'dialog'); document.body.append(guide);
+    press(guide); press($('page')); paste(guide);
+    expect([pasted, said]).toEqual([Array(4).fill('drawing'), []]);
+  });
+
+  it('goes into the drawing of a Draw window, wherever in that window was clicked', () => {
+    app();
+    for (const role of ['dialog', '']) {
+      const win = document.createElement('div'), title = document.createElement('h3'), done = document.createElement('button');
+      win.className = 'kb-draw'; if (role) win.setAttribute('role', role);
+      win.append(title, done); document.body.append(win);
+      press(title); paste(); press(done); paste();
+    }
+    expect(pasted).toEqual(Array(4).fill('drawing'));
+  });
+
+  it('stays out of the page after a menu opened from the window was used', () => {
+    app();
+    const { go } = calculator(), menu = document.createElement('div'), item = document.createElement('button');
+    menu.className = 'menu popup-menu'; menu.setAttribute('role', 'menu'); menu.append(item); document.body.append(menu);
+    press(go); press(item); menu.remove(); paste();
+    expect(pasted).toEqual([]);
   });
 
   it('stays out of the page when the button pressed is gone', () => {
@@ -111,7 +152,7 @@ describe('a paste while a floating window has the focus', () => {
     const { go } = calculator();
     press(go);
     for (const k of [key, sheetKey]) expect(k('paste')).toBe(false);
-    for (const k of [key, sheetKey, docKey]) for (const n of ['paste-smiles', 'paste-special']) { said = []; expect(k(n)).toBe(true); expect(said).toHaveLength(1); }
+    for (const k of [key, sheetKey, docKey]) for (const n of ['paste-smiles', 'paste-special', 'import-paste']) { said = []; expect(k(n)).toBe(true); expect(said).toHaveLength(1); }
     expect(ran).toEqual([]);
     // (other keys still work on the page from there, and all do on the page)
     key('undo'); press($('page')); key('paste'); sheetKey('paste-special');
@@ -122,8 +163,8 @@ describe('a paste while a floating window has the focus', () => {
 describe('every window the app floats', () => {
   /** What floats and is no window: where the keys are in one of these, a paste is still the page's. */
   const NOT_WINDOWS = new Set([
-    // menus and lists that close on a choice
-    '.flyout', '.hl-menu', '.cb-pop', '.context-menu', '.text-menu', '.combo-list', '.plate-menu', '.mo-name-pop', '.rb-row', '.rb-fly-menu', '.si-mention-menu',
+    // menus and drop-downs of the page's own commands
+    '.popup-menu', '.flyout', '.hl-menu', '.cb-pop', '.context-menu', '.text-menu', '.combo-list', '.plate-menu', '.mo-name-pop', '.rb-row', '.rb-fly-menu', '.si-mention-menu',
     // tips, pictures and marks that take no clicks
     '.rb-glide', '.info-pop', '#flash', '.modal-title-strip', '.dl-preview', '.tw-zoom', '.tool-tip', '.label-tip', '.calc-mol-tip', '.bond-pick-banner', '.stc-mark',
     // what is dragged

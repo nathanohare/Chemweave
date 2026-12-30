@@ -1904,7 +1904,7 @@ function pasteStaysInWindow(): boolean {
   return true;
 }
 /** A menu command that pastes, pressed by its key in a floating window: not run. (Paste itself goes on to the paste event, which is refused there too.) */
-const pasteKeyHeld = (name: string): boolean => /^paste-/.test(name) && pasteStaysInWindow();
+const pasteKeyHeld = (name: string): boolean => /^(?:paste-|import-paste$)/.test(name) && pasteStaysInWindow();
 
 stopRefusedPaste(copyWasRefused, (text) => { if (topModalWindow()) sayInTopWindow(text); else flash(text); });
 
@@ -1912,7 +1912,7 @@ stopRefusedPaste(copyWasRefused, (text) => { if (topModalWindow()) sayInTopWindo
 window.addEventListener('paste', (e) => {
   // (pasted already by the part of the page it went to, or the SI Project, which pastes for
   // itself: not into the drawing hidden behind it as well, review F019)
-  const to = pasteTarget({ typing: isTyping(e.target), inDialog: keyNotForPage(e) || !!floatingWindowInUse(e.target), taken: e.defaultPrevented, si: siActive(), sheet: sheetActive(), document: docActive() });
+  const to = pasteTarget({ typing: isTyping(e.target), inDialog: modalWindowOpen() || !!floatingWindowInUse(), taken: e.defaultPrevented, si: siActive(), sheet: sheetActive(), document: docActive() });
   if (to === 'none') {
     // (after a copied drawing the browser would not put on the clipboard, the text still there is older than that copy: not pasted in its place)
     if (!e.defaultPrevented && isTyping(e.target) && copyWasRefused()) {
@@ -1927,7 +1927,7 @@ window.addEventListener('paste', (e) => {
       e.preventDefault();
       void typeClipboardText(field);
     }
-    if (!e.defaultPrevented && !isTyping(e.target) && !siActive()) pasteStaysInWindow();
+    if (!e.defaultPrevented && !isTyping(e.target)) pasteStaysInWindow();
     return;
   }
   e.preventDefault();
@@ -13204,7 +13204,8 @@ window.addEventListener('keydown', (e) => {
   const t = e.target as HTMLElement | null;
   if (isTyping(t) || keyNotForPage(e, '.menu, .menu-wrap, #backstage, #sheet-pane, select')) return;
   if (sheetKey(e)) { e.preventDefault(); return; }
-  if (!t || t === document.body) sheetMode.focus();
+  // (not from a floating window whose blank part was clicked: the Ctrl of its Ctrl+V would bring the paste here)
+  if ((!t || t === document.body) && !floatingWindowInUse()) sheetMode.focus();
 });
 
 /** Menu commands that work differently while a sheet shows. */
@@ -16034,7 +16035,7 @@ window.addEventListener('keydown', (e) => {
   const t = e.target as HTMLElement | null;
   if (isTyping(t) || keyNotForPage(e, '.menu, .menu-wrap, #backstage, select, aside, .ribbon')) return;
   if (docKey(e)) { e.preventDefault(); return; }
-  if (!t || t === document.body) docMode.focus();
+  if ((!t || t === document.body) && !floatingWindowInUse()) docMode.focus();
 });
 
 /** Menu commands that work the same whatever shows. */
