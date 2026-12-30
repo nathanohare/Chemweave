@@ -221,7 +221,7 @@ const chart = {
   x: axis, y: axis, y2: axis, legend: '', stacked: true, percent: true, palette: '', themePalette: [''], font: '', fontSize: length, background: '', backgroundScheme: themeColour, themeGround: { scheme: themeColour, color: '' }, border: true, showHidden: true, oneLevel: true,
   bins: { width: amount, count: amount, overflow: amount, underflow: amount } satisfies Record<keyof Bins, Spec>,
   boxes: { mean: true, meanLine: true, outliers: true, points: true, quartiles: oneOf('exclusive', 'inclusive') } satisfies Record<keyof BoxOptions, Spec>,
-  hole: orNull(num), filled: true, path: [''], pivot: amount, at: { row: amount, col: amount, dx: amount, dy: amount }, placement: oneOf('oneCell', 'absolute'), w: length, h: length, file: null,
+  hole: orNull(num), firstSlice: amount, filled: true, path: [''], pivot: amount, at: { row: amount, col: amount, dx: amount, dy: amount }, placement: oneOf('oneCell', 'absolute'), w: length, h: length, file: null,
 } satisfies Record<keyof Chart, Spec>;
 const pick = [{ level: 0, value: '' }] satisfies Record<keyof CategoryPick[number], Spec>[];
 const source = { table: '', range: '' } satisfies Record<keyof Source, Spec>;

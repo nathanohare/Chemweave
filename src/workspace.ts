@@ -2540,8 +2540,13 @@ export class Workspace {
       if (tab.book && formats) formatsRead.set(tab.book, { ext: extensionOf(name), formats });
       if (!auto) { enc.note = saveNoteWith(enc.note, [...said, this.officeNoteFor(tab, name)]); this.autoTold.delete(tab); }
       // (AutoSave shows no save note: a picture it could not make, or a PivotTable saved as plain cells, is still said, once until a save has none to say, as Save says it)
-      else if (!enc.pictureNote) this.autoTold.delete(tab);
-      else if (this.autoTold.get(tab) !== enc.pictureNote) { this.autoTold.set(tab, enc.pictureNote); this.hooks.flash(`${name} was saved. ${enc.pictureNote}`, 8000); }
+      // (nor does it ask before it shortens text that an Excel cell can't hold: said the same way)
+      else {
+        const cut = tab.book && (enc.type === XLSX || enc.type === XLSM) ? excelLimitNote(tab.book).trim().replace(/^\((.)(.*)\)$/, (_, a: string, b: string) => `${a.toUpperCase()}${b}.`) : '';
+        const note = [enc.pictureNote, cut].filter(Boolean).join(' ');
+        if (!note) this.autoTold.delete(tab);
+        else if (this.autoTold.get(tab) !== note) { this.autoTold.set(tab, note); this.hooks.flash(`${name} was saved. ${note}`, 8000); }
+      }
       // later saves of a ChemDraw file rewrite only what changed since this one (unless it changed while being written)
       if (enc.type === CDXML && this.countChanges(tab) === changes) adoptSaved(this.docOf(tab), enc.data as string);
     } catch (e) {
