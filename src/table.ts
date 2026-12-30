@@ -662,7 +662,8 @@ function renumbered(from: TableData, to: TableData, r: number, c: number): { r: 
   return at;
 }
 
-export function insertRow(t: TableData, at: number): TableData {
+export function insertRow(given: TableData, at: number): TableData {
+  const t = settled(given);
   const rows = [...t.rows];
   const row = t.cols.map(emptyCell);
   // a row put in among the rows a merged cell covers is covered by it too
@@ -674,11 +675,12 @@ export function insertRow(t: TableData, at: number): TableData {
   }
   rows.splice(at, 0, row);
   // a row put in among the headings is a heading too; it is as tall as its text
-  return shifted({ ...t, rows, head: at < t.head ? t.head + 1 : t.head, ...rowHeights(t, (h) => h.splice(at, 0, null)) }, t, { axis: 'row', at, delta: 1 });
+  return shifted({ ...t, rows, head: at < t.head ? t.head + 1 : t.head, ...rowHeights(t, (h) => h.splice(at, 0, null)) }, given, { axis: 'row', at, delta: 1 });
 }
 
-export function deleteRow(t: TableData, r: number): TableData {
-  if (t.rows.length <= 1) return t;
+export function deleteRow(given: TableData, r: number): TableData {
+  if (given.rows.length <= 1) return given;
+  const t = settled(given);
   const rows = [...t.rows];
   for (let c = 0; c < t.cols.length; c++) {
     const o = coveringCell(t, r, c);
@@ -690,7 +692,7 @@ export function deleteRow(t: TableData, r: number): TableData {
     else if (rows[r + 1]) rows[r + 1] = rows[r + 1].map((x, k) => (k === c ? tidySpan({ ...t.rows[r][c], rowSpan: down - 1 }) : x));
   }
   rows.splice(r, 1);
-  return shifted({ ...t, rows, head: r < t.head ? t.head - 1 : t.head, ...rowHeights(t, (h) => h.splice(r, 1)) }, t, { axis: 'row', at: r, delta: -1, keep: new Set(t.cols.map((_, c) => c).filter((c) => { const o = coveringCell(t, r, c); return o.r === r && o.c === c && rowSpanOf(t, r, c) > 1; })) });
+  return shifted({ ...t, rows, head: r < t.head ? t.head - 1 : t.head, ...rowHeights(t, (h) => h.splice(r, 1)) }, given, { axis: 'row', at: r, delta: -1, keep: new Set(t.cols.map((_, c) => c).filter((c) => { const o = coveringCell(t, r, c); return o.r === r && o.c === c && rowSpanOf(t, r, c) > 1; })) });
 }
 
 /**
@@ -701,7 +703,8 @@ function defaultAligns(t: TableData, rest: Justify = 'center'): Justify[] {
   return t.cols.map((_, k) => t.align?.[k] ?? (k === 0 ? 'left' : rest));
 }
 
-export function insertColumn(t: TableData, at: number, width = t.cols[Math.max(0, Math.min(at, t.cols.length - 1))] ?? 60, rest: Justify = 'center'): TableData {
+export function insertColumn(given: TableData, at: number, width = given.cols[Math.max(0, Math.min(at, given.cols.length - 1))] ?? 60, rest: Justify = 'center'): TableData {
+  const t = settled(given);
   const cols = [...t.cols];
   cols.splice(at, 0, width);
   const rows = t.rows.map((row) => {
@@ -718,7 +721,7 @@ export function insertColumn(t: TableData, at: number, width = t.cols[Math.max(0
   // first, or the old first column would move to the second place and change from left to centred)
   const align = defaultAligns(t, rest);
   align.splice(at, 0, rest);
-  return shifted({ ...t, cols, rows, align }, t, { axis: 'col', at, delta: 1 });
+  return shifted({ ...t, cols, rows, align }, given, { axis: 'col', at, delta: 1 });
 }
 
 /**
@@ -732,8 +735,9 @@ export function keepWidth(cols: number[], was: number[], room: number): number[]
   return now <= room + 0.5 || !(now > 0) ? cols : cols.map((w) => (w * old) / now);
 }
 
-export function deleteColumn(t: TableData, c: number, rest: Justify = 'center'): TableData {
-  if (t.cols.length <= 1) return t;
+export function deleteColumn(given: TableData, c: number, rest: Justify = 'center'): TableData {
+  if (given.cols.length <= 1) return given;
+  const t = settled(given);
   const rows = t.rows.map((row) => {
     const out = [...row];
     for (let k = 0; k < c && k < out.length; k++) {
@@ -747,7 +751,7 @@ export function deleteColumn(t: TableData, c: number, rest: Justify = 'center'):
     return out.map((cell) => (cell.span === undefined && cell.rowSpan === undefined ? cell : tidySpan(cell)));
   });
   const align = defaultAligns(t, rest).filter((_, k) => k !== c);
-  return shifted({ ...t, cols: t.cols.filter((_, k) => k !== c), rows, align }, t, { axis: 'col', at: c, delta: -1, keep: new Set(t.rows.map((_, r) => r).filter((r) => (t.rows[r][c]?.span ?? 1) > 1 && !isCovered(t, r, c))) });
+  return shifted({ ...t, cols: t.cols.filter((_, k) => k !== c), rows, align }, given, { axis: 'col', at: c, delta: -1, keep: new Set(t.rows.map((_, r) => r).filter((r) => (t.rows[r][c]?.span ?? 1) > 1 && !isCovered(t, r, c))) });
 }
 
 function tidySpan(cell: TableCell): TableCell {
@@ -757,18 +761,36 @@ function tidySpan(cell: TableCell): TableCell {
   return out;
 }
 
+/**
+ * A table whose cells say they cover what they do. One can say more, where another merged cell is in its way: once that
+ * one is split or taken out, it would spread over cells with text of their own, which would then be neither drawn nor saved.
+ */
+function settled(t: TableData): TableData {
+  let changed = false;
+  const rows = t.rows.map((row, r) => row.map((cell, c) => {
+    if (cell.span === undefined && cell.rowSpan === undefined) return cell;
+    const span = spanOf(t, r, c), down = rowSpanOf(t, r, c);
+    if ((cell.span ?? 1) === span && (cell.rowSpan ?? 1) === down) return cell;
+    changed = true;
+    return tidySpan({ ...cell, span, rowSpan: down });
+  }));
+  return changed ? { ...t, rows } : t;
+}
+
 /** Join a cell with the next ones to its right (or split it again with span 1). */
 export function setSpan(t: TableData, r: number, c: number, span: number): TableData {
+  t = settled(t);
   const s = Math.max(1, Math.min(Math.floor(span), t.cols.length - c));
   const rows = t.rows.map((row, k) => k !== r ? row : row.map((cell, j) => j === c ? tidySpan({ ...cell, span: s }) : cell));
-  return takeCovered(t, { ...t, rows }, r, c);
+  return settled(takeCovered(t, { ...t, rows }, r, c));
 }
 
 /** Merge a cell down into the rows under it (documents), or split it again with 1. */
 export function setRowSpan(t: TableData, r: number, c: number, down: number): TableData {
+  t = settled(t);
   const s = Math.max(1, Math.min(Math.floor(down), t.rows.length - r));
   const rows = t.rows.map((row, k) => k !== r ? row : row.map((cell, j) => j === c ? tidySpan({ ...cell, rowSpan: s }) : cell));
-  return takeCovered(t, { ...t, rows }, r, c);
+  return settled(takeCovered(t, { ...t, rows }, r, c));
 }
 
 /** Do any of these runs say anything? */

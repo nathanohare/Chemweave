@@ -4,7 +4,7 @@
 // fourth group, wherever that stands, and its R or S counts the metal or, by a setting, is the free ligand's.
 import { createRequire } from 'node:module';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { LiveStereo, stereoJobOf } from '../src/chem/live-stereo';
+import { answerTo, LiveStereo, questionsOf, stereoJobOf } from '../src/chem/live-stereo';
 import { atomSymbol, metalCounted, metalCountedText } from '../src/chem/held-ligand';
 import { toMolfile } from '../src/chem/molfile';
 import { setStereoEngine, stereoReady } from '../src/chem/off-screen-stereo';
@@ -22,7 +22,9 @@ const canonical = (text: string): string => { const m = RDKit.get_mol(text); if 
 const engine = (doc: Doc): string => canonical(toMolfile(doc, doc.atoms.keys(), '').molblock);
 const shown = (doc: Doc, id: number): string => {
   const q = stereoJobOf(doc, new Set(doc.atoms.keys()));
-  return q ? stereoTags(RDKit, q.job.molblock, q.job.skip, undefined, q.job.generic).atoms.filter(([k]) => q.map[k] === id).map(([, l]) => l).join() : '';
+  if (!q) return '';
+  const got = new Map(questionsOf(q).map(({ key, job }) => [key, stereoTags(RDKit, job.molblock, job.skip, undefined, job.generic)]));
+  return answerTo(q, (key) => got.get(key))!.atoms.filter(([k]) => q.map[k] === id).map(([, l]) => l).join();
 };
 const both = (doc: Doc, id: number): string => { donorStereo.free = false; const metal = shown(doc, id); donorStereo.free = true; const free = shown(doc, id); donorStereo.free = false; return `${metal} ${free}`; };
 

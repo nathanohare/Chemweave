@@ -8,7 +8,7 @@ import { emfToSvg, emfSize } from './emf-read';
 import { startsAsSvg } from '../io/cdxml-sniff';
 import { dibAsBmp, pictureInBitmap, pictureTurn, pngChunk, pngTurns, shownPictureSize } from './image-header';
 
-interface Entry { img: HTMLImageElement; ready: boolean; failed: boolean; /** The turn it was last asked for in (see `paintTurn`). */ used?: number }
+interface Entry { img: HTMLImageElement; ready: boolean; failed: boolean; /** The turn it was last asked for in (see `paintTurn`), and when. */ used?: number; at?: number }
 
 let turn = 0, turnEnding = false;
 /**
@@ -28,16 +28,36 @@ const cache = new Map<string, Entry>();
 /** Pictures are forgotten, least recently drawn first, once their data passes `keepChars` characters (decoded again if needed; tests set it lower). */
 export const imageCache = { keepChars: 150_000_000 };
 
+/** How soon a picture forgotten for room and asked for again says that what is on the screen is more than is kept (milliseconds). */
+const AGAIN = 10_000;
+/** The pictures just forgotten, by a short key, and when; and until when those asked for lately all stay. */
+const gone = new Map<string, number>();
+let stayUntil = -Infinity;
+const shortKey = (src: string): string => `${src.length}:${src.slice(0, 40)}:${src.slice(-80)}`;
+
+/**
+ * Pictures on the screen that are together more than is kept: a page is painted a piece at a time, and each picture that loads paints
+ * it again, so one forgotten for another would be asked for, load and forget the next, without end. Those asked for lately stay then.
+ */
+function askedAgain(src: string): void {
+  const t = performance.now(), key = shortKey(src), at = gone.get(key);
+  if (at !== undefined && t - at < AGAIN) stayUntil = t + AGAIN;
+  gone.delete(key);
+}
+
 function forgetOld(now: number): void {
+  const t = performance.now(), stay = t < stayUntil;
+  for (const [k, at] of gone) { if (t - at < AGAIN) break; gone.delete(k); }
   let total = 0;
   for (const k of cache.keys()) total += k.length;
   for (const [k, e] of cache) {
     if (total <= imageCache.keepChars || cache.size <= 1) break;
     // (one drawn in this paint stays, even past the limit)
-    if (e.used === now) continue;
+    if (e.used === now || (stay && t - (e.at ?? -Infinity) < AGAIN)) continue;
     total -= k.length;
     cache.delete(k);
     shown.delete(k);
+    gone.set(shortKey(k), t);
   }
 }
 const listeners: (() => void)[] = [];
@@ -135,11 +155,13 @@ export function imageFor(src: string): HTMLImageElement | null {
     cache.delete(src);
     cache.set(src, e);
     e.used = now;
+    e.at = performance.now();
   } else {
+    askedAgain(src);
     forgetOld(now);
     if (typeof Image === 'undefined') return null;
     const img = new Image();
-    e = { img, ready: false, failed: false, used: now };
+    e = { img, ready: false, failed: false, used: now, at: performance.now() };
     cache.set(src, e);
     const entry = e;
     img.onload = () => { entry.ready = true; tellReady(); };
@@ -210,7 +232,7 @@ export function loadImage(src: string, keep = true): Promise<HTMLImageElement> {
     img.onload = () => {
       if (keep && !cache.has(src)) {
         const now = paintTurn();
-        cache.set(src, { img, ready: true, failed: false, used: now });
+        cache.set(src, { img, ready: true, failed: false, used: now, at: performance.now() });
         forgetOld(now);
       }
       resolve(img);
