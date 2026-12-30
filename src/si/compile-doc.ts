@@ -27,7 +27,7 @@ import { displayId, type IdReport } from './compound-ids';
 import { fieldDef, hrmsAdduct, partText, percentText } from './fields';
 import { hrmsCalc, hrmsSpecies, hrmsTolerance, mentionKind } from './checks';
 import { formatMz, listingFailed, peaksNear, reportListing, summary, type ReportData } from './ms-reports';
-import { readReportFile } from './report-files';
+import { readInTime, readReportFile } from './report-files';
 import { parseAdduct, type MolFacts } from './chem';
 import type { SiFolder } from './folder';
 import { R, formatChemistry, scriptCharacters, spectrumRuns, type Leave } from './format';
@@ -1687,7 +1687,7 @@ class Compiler {
       if (data.kind === 'missing') { this.notes.push(`${where}: the HRMS report ${file} is missing; omitted.`); return; }
       start(); title(); this.peaksTable(c, file, data, where); return;
     }
-    const bytes = await this.p.folder.readBytes(joinPath(c.folder, 'hrms', file));
+    const bytes = await readInTime(this.p.folder, joinPath(c.folder, 'hrms', file));
     if (!bytes) { this.notes.push(`${where}: the HRMS report ${file} is missing; omitted.`); return; }
     if (kind === 'pdf') {
       const pics = await this.pdfPictures(bytes, file, where, room);
