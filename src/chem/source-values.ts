@@ -152,6 +152,8 @@ const GLASS_AFTER = /^\)? ?(?:\([^()]{1,20}° ?[CFK]\) ?)?[,(/]? ?Tg(?=\)|, ?(?:
 const AS_IT_MELTS = /(?:^|[^a-z])(not )?(?:on|upon|while|when|during|with|and|as it|at|at its|at the) (?:it )?(?:melt(?![a-z]{0,3}[ -]?quench)|fusion|m\.? ?p\b)/i;
 /** And in the next words of its brackets: "(loses water, melts)". */
 const THEN_MELTS = /^, ?(?:and )?(?:melts|melting|m\.? ?p\.?) ?\)/i;
+/** Or at another temperature: "(loses water and melts at 180 °C)". */
+const MELTS_ELSEWHERE = /^[^\d]{0,20}\b(?:melts|melting|m\.? ?p\.?) (?:at |of )?(?:about |ca\.? ?|~ ?|≈ ?)?\d/i;
 const thenMelts = (a: RegExpExecArray, after: string): boolean => !/glass|Tg\b/i.test(a[0]) && THEN_MELTS.test(after.slice(a[0].length));
 const meltsToo = (a: RegExpExecArray): boolean => { const m = AS_IT_MELTS.exec(a[1]); return !!m && !m[1] && !/glass|Tg\b/i.test(a[0]) && !/^[a-z]{0,3},? (?:(?:much |shortly |soon |immediately )?(?:later|after(?:wards?)?)|subsequently|thereafter|eventually|on further|then|only|at (?:about |ca\.? |~ ?)?\d|at (?:a )?higher|above|not|never|(?:is|was) not)(?![a-z])/i.test(a[1].slice(m.index + m[0].length)); };
 /** Whether a remark after a temperature says that water is lost as it melts there. */
@@ -159,8 +161,11 @@ export const losesWaterMelting = (after: string): boolean => { const a = NOT_MEL
 /** Whether what a source says happens at a temperature is the loss of water or a glass transition, not melting, from the text `before` it in its
  *  own clause ("loses 2H2O at", "Glass transition temperature:") and `after` it; never where it is said to melt or decompose there. */
 export function meltsNot(before: string, after: string): boolean {
-  if (/melt|\bm\.? ?p\b|fusion/i.test(before) || changeAt(before, after)) return false;
+  if (/melt|\bm\.? ?p\b|fusion/i.test(before)) return false;
   const a = NOT_MELTING_AFTER.exec(after) ?? GLASS_AFTER.exec(after);
+  // (it melts at a temperature of its own: "(loses water and melts at 180 °C)")
+  if (a && MELTS_ELSEWHERE.test(a[1])) return true;
+  if (changeAt(before, after)) return false;
   if (a && thenMelts(a, after)) return false;
   return NOT_MELTING.test(before) || GLASS.test(before) || (!!a && !ITS_OWN.test(a[1]) && !meltsToo(a) && !/dec|^[\s:=]{0,3}(?:(?:is|was) )?(?:not (?:observed|seen|detected|found)|none|absent)\b/i.test(a[1]));
 }
@@ -701,7 +706,7 @@ function unitsDisagree(part: string): boolean {
  */
 export const ownFlash = (text: string): string => withoutSolutions(oneSpace(text)
   // (a minus typed as an en dash, "–18 °C (closed cup)", not a range's, "20–30 °C")
-  .replace(/(^|[;,.:(] ?)–(?= ?\d)/g, '$1-')
+  .replace(/(^|[;,.:([] ?)–(?= ?\d)/g, '$1-')
   // (nor one after a word, a bracket or a sign, "Flash point –18 °C", "(closed cup) –18 °C", "<–18 °C", "= –18 °C": after a temperature it is a range's)
   .replace(/(\d ?(?:°|deg(?:rees?|\.)?)? ?[CF]?\)? |[a-z)] |[<>≤≥~≈=] ?)–(?=\d)/gi, (all, before: string) => (/^\d/.test(before) ? all : `${before}-`))
   .replace(/(^|[^\d.])(\d{1,4}(?:\.\d)?) (\((?:[-−]?\d{1,4}(?:\.\d)?) ?° ?C\)) ?° ?F\b/g, '$1$2 °F $3')

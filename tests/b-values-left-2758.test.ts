@@ -24,6 +24,9 @@ describe('physical data', () => {
     parseData('mp 120 °C (loses water, melts) (hexane).', c);
     expect(c.values.mp).toMatchObject({ value: '120', solvent: 'hexane' });
   });
+  it('water lost and a melting at a temperature of its own is a melting point there', () => {
+    for (const t of ['loses water and melts at 200 °C', 'loses water with melting at 200 °C']) expect(readMeltingPoint([`120 °C (${t})`]), t).toEqual({ c: 200 });
+  });
   it('water lost before a melting said to come later is none', () => {
     for (const t of ['melts afterwards', 'melts afterward', 'melts subsequently', 'melts much later', 'melts shortly after', 'melts thereafter', 'melts on further heating']) expect(readMeltingPoint([`120 °C loses water and ${t}`]), t).toBeNull();
     expect(readMeltingPoint(['120 °C loses water and melts'])).toEqual({ c: 120 });
@@ -47,20 +50,24 @@ describe('spectra', () => {
     expect(shifts(`${C}δ [77, 78] 170.5, 21.0`)).toEqual(shifts(`${C}δ 170.5, 21.0`));
   });
   it('a flash point below zero after “=” with an en dash is below zero', () => {
-    expect(['Flash point = –18 °C', 'Flash point (closed cup)=–18 °C', '20 °C –30 °C'].map((x) => ownFlash(x).includes('-'))).toEqual([true, true, false]);
+    expect(['Flash point = –18 °C', 'Flash point (closed cup)=–18 °C', 'Flash point [–18 °C]', '20 °C –30 °C'].map((x) => ownFlash(x).includes('-'))).toEqual([true, true, true, false]);
   });
   it('a range with the carbon after each end is one signal after “ppm” or with the carbon in brackets', () => {
     const count = (t: string): number[] => [parsePeakReport(t).lists.flatMap((l) => l.peaks).length, readPeaks(t).peaks.length];
-    for (const t of ['(ppm) 14.1 C to 14.3 C, 21.0.', 'ppm 14.1 C–14.3 C, 21.0.', '14.1 (C) to 14.3 (C), 21.0.', '29.3 (CH2)–29.7 (CH2), 21.0.', '29.3 (CH₂)–29.7 (CH₂), 21.0.', '14.1 ( C ) to 14.3 ( C ), 21.0.']) expect(count(`13C NMR (101 MHz, CDCl3) δ ${t}`), t).toEqual([2, 2]);
+    for (const t of ['(ppm) 14.1 C to 14.3 C, 21.0.', 'ppm 14.1 C–14.3 C, 21.0.', '14.1 (C) to 14.3 (C), 21.0.', '29.3 (CH2)–29.7 (CH2), 21.0.', '29.3 (CH₂)–29.7 (CH₂), 21.0.', '14.1 ( C ) to 14.3 ( C ), 21.0.', '21.0, 14.1 (C) to 14.3 (C) ppm.']) expect(count(`13C NMR (101 MHz, CDCl3) δ ${t}`), t).toEqual([2, 2]);
     expect(count('13C NMR (101 MHz, CDCl3) δ 14.1 (C), 14.3 (C), 21.0.')).toEqual([3, 3]);
   });
-  const hrms = (t: string) => { const c = parseCompound('1', 'Example', []); parseData(t, c); return { calcd: c.hrms_calcd, formula: (c.values.hrms as { formula?: string }).formula, said: c.warnings.join() }; };
+  const hrms = (t: string) => { const c = parseCompound('1', 'Example', []); parseData(t, c); return { calcd: c.hrms_calcd, formula: (c.values.hrms as { formula?: string } | undefined)?.formula, said: c.warnings.join() }; };
   // C10H12O: M 148.0883 from NIST monoisotopic masses (¹²C 12, ¹H 1.00782503223, ¹⁶O 15.99491461957), less an electron (CODATA 2018)
   it('“calc.” in an HRMS line is read as “calcd”', () => {
     expect(hrms('HRMS (EI) m/z calc. for C10H12O 148.0883, found 148.0885.')).toMatchObject({ calcd: '148.0883', formula: 'C10H12O' });
     expect(hrms('HRMS (ESI): calc. [M+H]+ 149.0961, found 149.0960.').calcd).toBe('149.0961');
     for (const calc of ['calc.:', 'calc. =', 'calc for C10H12O']) expect(hrms(`HRMS (EI): m/z ${calc} 148.0883; found: 148.0885.`).calcd, calc).toBe('148.0883');
-    expect(hrms('HRMS (EI): m/z calc. found 148.0885.').calcd).toBe('');
+    for (const found of ['found', 'Found', 'Obsd.', 'Observed', 'Measured']) expect(hrms(`HRMS (EI): m/z calc. ${found} 148.0885.`).calcd, found).toBe('');
+  });
+  it('a formula with its adduct beside it before “calcd” is read', () => {
+    // C10H13O⁺: 149.0961 from the same masses
+    for (const t of ['[M+H]+ C10H13O calcd', 'C10H13O [M+H]+ calcd', 'C10H13O+ [M+H]+ calcd', '[M+H]+ calcd for C10H13O']) expect(hrms(`HRMS (ESI) m/z: ${t} 149.0961, found 149.0960.`), t).toMatchObject({ calcd: '149.0961', formula: 'C10H12O' });
   });
   it('a formula without a charge before “calcd” is read', () => {
     expect(hrms('HRMS (EI): C10H12O calcd 148.0883, found 148.0885.')).toMatchObject({ calcd: '148.0883', formula: 'C10H12O' });
