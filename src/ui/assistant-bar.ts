@@ -329,8 +329,10 @@ export class AssistantBar {
   /** The question has gone: a whole document that was turned on for it alone is off again. */
   private documentSent(tab: object): void {
     const it = this.items.find((i) => i.id === 'document');
-    if (!it?.on || this.wholeFor(tab) !== 'once') return;
-    this.choices.get(tab)?.delete('document');
+    if (this.wholeFor(tab) !== 'once' || (it && !it.on)) return;
+    // (nor is it left on for the next question when the document had nothing to send this time)
+    if (it || this.choices.get(tab)?.get('document')) this.choices.get(tab)?.delete('document');
+    if (!it) return;
     it.on = false;
     this.drawChips();
   }

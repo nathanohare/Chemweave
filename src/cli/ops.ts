@@ -4,7 +4,7 @@
 // made here is the same as one saved from the app.
 
 import { setStereoShown } from '../chem/stereo';
-import { fullTitle, sdTitle, sdValue, titleCut } from '../io/sd-text';
+import { fullTitle, fullTitleTag, sdItems, sdTitle, sdValue, titleCut, unguarded } from '../io/sd-text';
 import { Doc, shiftDrawing, type Atom, type Contents, type Shape } from '../model';
 import { addChiralFlag, flagOwners, isChiralFlag, removeStructureFlags, type ChiralFlag } from '../chem/chiral-flag';
 import { minOf, pushAll } from '../io/min-max';
@@ -39,7 +39,7 @@ import { markupRuns } from '../render/chart-draw';
 import { boxSeriesNames } from '../sheet/chart-box';
 import { figuresIn, figureKind, figureAtoms, structureSets } from './figure-kind';
 import { structureDoc } from '../sheet/structure-doc';
-import { shownFigure } from '../document/shown-figure';
+import { flippedContents, shownFigure } from '../document/shown-figure';
 import { shownFragments, withoutHidden } from '../live/visible';
 
 /** One drawing read from an input, with the name it goes by (a file's stem, an SD record's name). */
@@ -259,6 +259,16 @@ export async function readStructureText(text: string, kind?: 'smiles' | 'name'):
   return { molblock: mb, smiles: r.smiles, warnings: [...r.warnings, ...cxNotes(r.smiles)], attach: attachmentAtoms(r.smiles), named: true };
 }
 
+/** SD records whose names were cut to fit the title line, with the whole names from the data item that holds them (sdfText), which is no field of theirs. */
+function withFullNames<T extends { name: string; fields: string }>(records: T[]): T[] {
+  const read = records.map((r) => { const lines = r.fields.split('\n'), items = sdItems(lines); return { r, lines, items, title: r.name, data: items.map((x): [string, string] => [x.name, x.value]) }; });
+  const tag = fullTitleTag(read);
+  return tag === undefined ? records : read.map(({ r, lines, items }) => {
+    const it = items.find((x) => x.name === tag);
+    return it ? { ...r, name: unguarded(it.value), fields: [...lines.slice(0, it.at), ...lines.slice(it.to + 1)].join('\n').trimEnd() } : r;
+  });
+}
+
 /** The records of an SD file: each one's name (first line), molblock, and data fields after "M  END". */
 export function sdRecords(text: string): { name: string; molblock: string; fields: string }[] {
   const out: { name: string; molblock: string; fields: string }[] = [];
@@ -270,7 +280,7 @@ export function sdRecords(text: string): { name: string; molblock: string; field
     const molblock = body.slice(0, end) + '\n';
     out.push({ name: molblock.split('\n')[0].trim(), molblock, fields: body.slice(end).replace(/^[^\n]*\n?/, '').trimEnd() });
   }
-  return out;
+  return text.includes('<Full Name') ? withFullNames(out) : out;
 }
 
 /** The most text a file's records are kept for between pages (a bigger file is split again for each page). */
@@ -716,16 +726,18 @@ const CHEMISTRY_ONLY = new Set<OutFormat>(['mol', 'sdf', 'rxn', 'mrv', 'cml', 'k
 /**
  * A drawing read from a Word file turned over as Word shows it, where its figure is flipped one way: that shows the mirror
  * image, so its wedges stand for the other enantiomer (shownFigure). Flipped up and down, it is turned over left for right
- * and is half a turn from what Word shows. Any other drawing as it is.
+ * and is half a turn from what Word shows, or with `down` it is turned over up and down, just as Word shows it (for something added to it, which a half turn
+ * would put upside down). Any other drawing as it is.
  */
-export function asWordShows(d: Drawing): Drawing {
+export function asWordShows(d: Drawing, down = false): Drawing {
   const { flipH, flipV, rot = 0, ...rest } = d.figureTransform ?? {};
   if (!!flipH === !!flipV) return d;
-  const doc = shownFigure({ kind: 'drawing', contents: d.doc.contents(), flipH, flipV }, d.doc.style);
+  const figure = { kind: 'drawing' as const, contents: d.doc.contents(), flipH, flipV }, over = down && flipV ? flippedContents(figure, d.doc.style) : null;
+  const doc = over ? structureDoc(over, d.doc.style) : shownFigure(figure, d.doc.style);
   // (where it was, not on the other side of the page's corner: off a slide)
   const was = d.doc.bounds(), now = doc.bounds();
   if (was && now) doc.bulk(() => shiftDrawing(doc, was.x1 - now.x1, was.y1 - now.y1));
-  return { ...d, doc, figureTransform: { ...rest, rot: flipV && d.doc.atoms.size ? (((rot + 180) % 360) + 360) % 360 : rot } };
+  return { ...d, doc, figureTransform: { ...rest, rot: flipV && !over && d.doc.atoms.size ? (((rot + 180) % 360) + 360) % 360 : rot } };
 }
 
 /**
@@ -849,7 +861,7 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
 /** Drawings in a format that holds many in one file (sdf, smi), or one drawing in any format. */
 export async function writeAll(drawings: Drawing[], format: OutFormat, png: PngOptions = {}, o: WriteOptions = {}): Promise<Written> {
   if (format === 'smi' || format === 'sdf') {
-    drawings = drawings.map(asWordShows);
+    drawings = drawings.map((x) => asWordShows(x));
     // (a figure's own atoms are left out, as writeDrawing leaves them out of one drawing's file)
     const figs = new Map<string, number>();
     const records = drawings.flatMap((d) => d.each ?? [d]).map((r) => {

@@ -59,7 +59,7 @@ describe('Remove White Background', () => {
     const px = picture(100);
     const canvas = { width: 0, height: 0, getContext: () => ({ drawImage() {}, getImageData: () => ({ data: px }), putImageData() {} }) };
     const removeWhite = run<(ids: number[]) => Promise<void>>(cut('async function removeWhite(', '\n}\n'), 'removeWhite', {
-      doc, whiteToClear, sameDrawing: () => ({ left: () => false }), ask: async () => ({ which: 'edges', tol: '24' }),
+      MOST_CLEARED: 100e6, doc, whiteToClear, sameDrawing: () => ({ left: () => false }), ask: async () => ({ which: 'edges', tol: '24' }),
       loadImage: async () => ({ naturalWidth: 7, naturalHeight: 7 }), document: { createElement: () => canvas }, showError: async () => {},
       canvasPng: async () => ({ arrayBuffer: async () => new ArrayBuffer(1) }), dataUrl: () => 'data:image/png;base64,BB==', editor: { changed() {} }, flash: (m: string) => said.push(m),
     });

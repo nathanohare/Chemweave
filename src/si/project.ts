@@ -363,6 +363,8 @@ export class SiProject {
   warnings: string[] = [];
   /** What a change left undone that did not stop it (a file that would not go to the Trash), to say once: the SI page takes them after each change. */
   leftUndone: string[] = [];
+  /** How many changes were not saved over another program's (ChangedOutsideError). */
+  refusals = 0;
   /** Warnings attached when the project was opened (such as files renamed on unpack) that stay across reload(). */
   private stickyWarnings: string[] = [];
 
@@ -961,6 +963,7 @@ export class SiProject {
       this.outside = true;
       took?.(was, was);
       this.told.set(rel, told.set('', text));
+      this.refusals++;
       throw new ChangedOutsideError(rel, `${rel} was changed by another program and can’t be read now (it may be partly synced), so your change was not saved. Try again in a moment. Making the change once more replaces the file.`, null, new Map(told), true);
     }
     if (JSON.stringify(now) === known) return;
@@ -974,6 +977,7 @@ export class SiProject {
     this.refused.set(rel, { data, now: JSON.stringify(now), known });
     for (const c of got.clashes) told.set(c.name, JSON.stringify(c.theirs) ?? '');
     this.told.set(rel, told);
+    this.refusals++;
     throw new ChangedOutsideError(rel, `Another program changed the same thing in the project’s folder since it was read here (${rel}: ${got.clashes[0].name || 'its contents'}), so your change was not saved over it. Make the change again to replace the other version (Undo brings that one back).`, null, new Map(told), false, got.clashes.map((c) => c.name));
   }
 
@@ -1044,7 +1048,8 @@ export class SiProject {
     const told = this.told.get(rel);
     this.told.delete(rel);
     try { await save(); return true; } catch (e) {
-      if (e instanceof ChangedOutsideError) this.asking(e);
+      // (no change of the person's: nothing of theirs is missing from a save)
+      if (e instanceof ChangedOutsideError) { this.refusals--; this.asking(e); }
       if (told) this.told.set(rel, told); else this.told.delete(rel);
       return false;
     }
@@ -1081,6 +1086,7 @@ export class SiProject {
     if (sameText(now, text) || (!putBack && was.some((x) => sameText(now, x))) || this.agreed.get(path) === now) return;
     // (a compound's texts are kept in memory)
     if (path.startsWith(`${SECTIONS_DIR}/`) && path.includes(`/${COMPOUNDS_DIR}/`)) { this.texts.set(path, now); this.present.add(path); }
+    this.refusals++;
     throw new ChangedOutsideError(path, `Another program changed this text in the project’s folder since it was read here (${path}), so yours was not saved over it.`, now);
   }
 
@@ -3131,6 +3137,7 @@ export class SiProject {
     if ([molblock, was].some((x) => sameText(now.trimEnd(), x.trimEnd())) || this.agreed.get(path) === now) return;
     // (a page that had none has one now)
     this.present.add(path);
+    this.refusals++;
     throw new ChangedOutsideError(path, `Another program changed this structure in the project’s folder since it was read here (${path}), so yours was not saved over it.`, now);
   }
 
@@ -3139,6 +3146,7 @@ export class SiProject {
 
   private pictureCame(c: SiCompound): never {
     const path = join(c.folder, COMPOUND_FILE);
+    this.refusals++;
     throw new ChangedOutsideError(path, `Another program gave this compound a picture as its structure since it was read here (${path}), so yours was not saved over it. Make the change again to replace that picture.`);
   }
   /** Refuse a structure, before anything of it is saved, for a compound that another program gave a ChemDraw picture since it was read here: the picture is taken in. */

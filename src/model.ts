@@ -3453,6 +3453,13 @@ export class Doc {
     // as Bond.faceGuessed says)
     if (next.faceGuessed && ('display' in patch || (next.a1 === b.a2 && next.a2 === b.a1)) && next.order === 1 && !('faceGuessed' in patch)
       && (next.display === 'wedge' || next.display === 'hashWedge' || next.display === 'hollowWedge') && this.saysFace(next)) delete next.faceGuessed;
+    // (and one drawn along the ring says what the wavy bond the chair drew at its atom left open: that bond is plain now, its place still noted as not given)
+    if (('display' in patch || next.a1 !== b.a1) && next.order === 1 && (next.display === 'wedge' || next.display === 'hashWedge' || next.display === 'hollowWedge') && this.ringThroughBond(id)) {
+      for (const bid of this.adj.get(next.a1) ?? []) {
+        const w = this.bonds.get(bid);
+        if (w && bid !== id && w.a1 === next.a1 && w.shapeWavy && w.display === 'wavy') this.updateBond(bid, { display: 'solid', faceGuessed: true });
+      }
+    }
     if ('faceGuessed' in patch && !patch.faceGuessed) delete next.faceGuessed;
     if ('fileOrder' in patch && patch.fileOrder === undefined) delete next.fileOrder;
     if (!next.sigma) delete next.sigma;
@@ -3619,9 +3626,12 @@ export class Doc {
    * slide deck keeps each slide in a document of its own and swaps the one being edited into
    * this one, so the editor, the checks and the chemistry engine always work on this document.
    * Watchers, live stereo labels and the commit hook stay with this document.
+   * A step still open here (a drag going on) ends first, in the drawing it was made in: refusing it
+   * would leave the caller partway, with a tab or slide that no longer has its drawing.
    */
   swap(other: Doc): void {
-    if (this.tx || other.tx) throw new Error('Cannot swap documents in the middle of an edit');
+    if (other.tx) throw new Error('Cannot swap documents in the middle of an edit');
+    this.commit();
     // (the labels as first read go with their drawing: a slide swapped out would otherwise trust a file's
     // (S) again after its wedge was changed)
     // (those of things deleted or labelled by hand since stay: undo brings them back)
@@ -3995,26 +4005,31 @@ export class Doc {
   }
 }
 
-/** Whether a finished step leaves everything it touched as it was. */
 /**
  * The same data, whatever order their fields were set in (a run's { text, bold } and { bold, text }),
  * a field set to undefined counting as left out.
  */
 export function sameData(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
+  if (a === b || (a !== a && b !== b)) return true;
   if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
   if (Array.isArray(a) !== Array.isArray(b)) return false;
-  if (Array.isArray(a)) return a.length === (b as unknown[]).length && a.every((x, i) => sameData(x, (b as unknown[])[i]));
+  if (Array.isArray(a)) {
+    // (by its indexes: every() passes over an array's holes)
+    if (a.length !== (b as unknown[]).length) return false;
+    for (let i = 0; i < a.length; i++) if (!sameData(a[i], (b as unknown[])[i])) return false;
+    return true;
+  }
   const ka = Object.keys(a).filter((k) => (a as Record<string, unknown>)[k] !== undefined);
   const kb = Object.keys(b).filter((k) => (b as Record<string, unknown>)[k] !== undefined);
   return ka.length === kb.length && ka.every((k) => sameData((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
 }
 
+/** Whether a finished step leaves everything it touched as it was. (Compared field by field: written out as text, a video on a slide would be copied twice at every move.) */
 function unchanged(tx: UndoEntry): boolean {
   for (const [key, was] of tx.before) {
     const now = tx.after.get(key) ?? null;
     if (was === now) continue;
-    if (!was || !now || JSON.stringify(was) !== JSON.stringify(now)) return false;
+    if (!was || !now || !sameData(was, now)) return false;
   }
   return true;
 }

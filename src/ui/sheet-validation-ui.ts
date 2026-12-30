@@ -160,7 +160,7 @@ export class SheetValidation {
       const v = s.value(row, c);
       if (typeof v === 'string' && v.trim()) seen.add(s.shownText(row, c));
     }
-    return [...seen].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+    return [...seen].sort(new Intl.Collator(undefined, { sensitivity: 'base' }).compare);
   }
 
   // ---------------------------------------------------------------- the alert

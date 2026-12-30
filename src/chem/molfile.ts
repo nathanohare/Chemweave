@@ -591,6 +591,9 @@ function unlabelledStatedValence(doc: Doc, id: number, a: { z: number; charge: n
 export function shownValence(doc: Doc, id: number, label: string, z: number, charge: number, dative: Set<number> = new Set(), written?: ReadonlyMap<number, number>, kekule?: ReadonlyMap<number, number>, oxides?: ReadonlySet<number>): number | undefined {
   const shown = labelHydrogens(label, z);
   if (shown === null || z === 1) return undefined;
+  // (an element's ion on its own, typed with no hydrogens, ¹⁸O²⁺ or ¹¹⁹Sn²⁺: it has none, where the rule gives it some)
+  const lone = doc.atoms.get(id);
+  if (lone?.asTyped && lone.charge && label === SYMBOLS[z] && !doc.degree(id) && ruleHydrogens(z, 0, charge, lone.radical) > 0) return 0;
   // (tin, lead, aluminum: the hydrogens the label shows, which the engine would count otherwise, CH3SnH3 not CH3SnH)
   // (a 1½ bond counts as the file writes it, `kekule`: single or double, or aromatic, 1½, so an SnH2
   // between two 1½ bonds keeps its hydrogens)

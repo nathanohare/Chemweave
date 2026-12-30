@@ -313,6 +313,51 @@ function photosIn(it: Extract<Item, { kind: 'image' }>, drawn: { w: number; h: n
   } catch { return metafile ? 'none' : null; }
 }
 
+/** Paint that shows no color of its own, and paint whose color can't be told here (then it is taken for color). */
+const NO_PAINT = /^(?:none|transparent|inherit|initial|unset|currentcolor|context-(?:fill|stroke)|url\()/i, UNTOLD_PAINT = /^(?:var|oklch|oklab|lab|lch|hwb|color(?:-mix)?)\(|&/i;
+const paintColoured = (v: string): boolean => !NO_PAINT.test(v) && (UNTOLD_PAINT.test(v) || isColour(v));
+/** What a style or a style sheet paints with. */
+const styleColoured = (css: string): boolean => css.split(/[;{}]/).some((one) => {
+  const at = one.indexOf(':');
+  return at > 0 && PAINTS.has(one.slice(0, at).trim().toLowerCase()) && paintColoured(one.slice(at + 1).replace('!important', '').trim());
+});
+const PAINTS = new Set(['fill', 'stroke', 'color', 'stop-color', 'flood-color', 'lighting-color']);
+
+/**
+ * An SVG, or an EMF or WMF read as one, that holds no photo: a drawing of lines, not a picture in the journals' sense.
+ * Says whether it paints with color; null for any other picture, or one that can't be read.
+ */
+function drawnInLines(it: Extract<Item, { kind: 'image' }>): { colour: boolean } | null {
+  if (!/^data:image\/(?:svg|x-[ew]mf)/i.test(it.src)) return null;
+  try {
+    const src = /^data:image\/x-/i.test(it.src) ? showableSrc(it.src) : it.src;
+    if (!src || !/^data:image\/svg/i.test(src) || photosIn(it, { w: 1, h: 1 }) !== 'none') return null;
+    const svg = new TextDecoder().decode(fromDataUrl(src).bytes);
+    // (one in another encoding, or with a photo put in by a filter, a style or a page inside it)
+    if (!/<(?:\w{1,20}:)?svg\b/i.test(svg) || /foreignObject|feImage|data:image\/(?!svg)/i.test(svg)) return null;
+    // (its tags and style sheets, not its comments or the words in it)
+    for (let at = svg.indexOf('<'); at >= 0; at = svg.indexOf('<', at)) { // bounded: `at` moves past each tag
+      const comment = svg.startsWith('<!--', at), end = svg.indexOf(comment ? '-->' : '>', at + 1);
+      if (end < 0) break;
+      const tag = comment ? '' : svg.slice(at + 1, end), name = /^(?:svg:)?([a-z]{1,30})(?=[\s/]|$)/i.exec(tag)?.[1];
+      at = end + 1;
+      // (an editor's own elements, sodipodi:namedview, draw nothing)
+      if (!name) continue;
+      for (const [, a, one, two] of tag.matchAll(/\s([a-z-]{1,30})\s{0,9}=\s{0,9}(?:"([^"]*)"|'([^']*)')/gi)) {
+        const v = one ?? two;
+        if (PAINTS.has(a.toLowerCase()) ? paintColoured(v.trim()) : a.toLowerCase() === 'style' && styleColoured(v)) return { colour: true };
+      }
+      if (name.toLowerCase() === 'style' && !tag.endsWith('/')) {
+        const close = svg.indexOf('</', at);
+        if (styleColoured(svg.slice(at, close < 0 ? svg.length : close))) return { colour: true };
+        // (on from its end: a sheet is read once, however many tags stand in it)
+        at = close < 0 ? svg.length : close;
+      }
+    }
+    return { colour: false };
+  } catch { return null; }
+}
+
 /** A picture's resolution at the size it prints (dots per inch), from its own pixels: the lower of
  *  across and down, so a picture stretched one way only is judged by the way it is stretched. */
 export function pictureDpi(it: Extract<Item, { kind: 'image' }>, scale: number): number | null {
@@ -522,8 +567,11 @@ export function preflight(all: Item[], box: Rect, journal: JournalRules, sizeId:
   }
 
   // ------------------------------------------------ colour, and how to send it
-  const coloured = items.some((it) => (it.kind === 'text' && isColour(it.color)) || (it.kind === 'path' && (isColour(it.fill) || isColour(it.stroke?.color))));
-  const kind: PreflightResult['kind'] = images.length ? 'combination' : coloured ? 'colour' : 'line';
+  // (a spectrum or plate kept as an SVG, EMF or WMF is lines like the rest of the drawing)
+  const lines = images.map(drawnInLines);
+  const coloured = items.some((it) => (it.kind === 'text' && isColour(it.color)) || (it.kind === 'path' && (isColour(it.fill) || isColour(it.stroke?.color))))
+    || lines.some((l) => l?.colour);
+  const kind: PreflightResult['kind'] = lines.some((l) => !l) ? 'combination' : coloured ? 'colour' : 'line';
   const d = journal.dpi;
   const dpi = kind === 'combination' ? (d.combination ?? Math.max(d.line ?? 0, d.photo ?? 0, 300))
     : kind === 'colour' ? Math.max(d.line ?? 0, d.colour ?? 0, d.combination ?? 0, 300)

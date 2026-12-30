@@ -251,6 +251,8 @@ export interface Chart {
    * series, the first the innermost (c:holeSize, ECMA-376 Part 1, 21.2.2). Unset: a pie.
    */
   hole?: number;
+  /** Pie charts: how far clockwise from the top the first slice starts, in degrees (c:firstSliceAng, ECMA-376 Part 1, 21.2.2). Unset: at the top. */
+  firstSlice?: number;
   /** Radar charts: filled shapes in place of lines with markers. */
   filled?: boolean;
   /**
@@ -315,6 +317,8 @@ export const hasLevels = (k: ChartKind): boolean => ['sankey', 'treemap', 'decom
 export const DOUGHNUT_HOLE = 75;
 /** A hole size within what a doughnut chart takes: 1 to 90 percent (ST_HoleSize, ECMA-376 Part 1, 21.2.3). */
 export const holeSize = (n: number): number => (Number.isFinite(n) ? Math.max(1, Math.min(90, Math.round(n))) : DOUGHNUT_HOLE);
+/** Where a pie's first slice starts: whole degrees clockwise from the top, 0 to 359 (360 is 0). */
+export const sliceAngle = (n: unknown): number => { const a = Math.round(Number(n)); return a > 0 && a < 360 ? a : 0; };
 /** The hole of a doughnut chart, in percent; undefined for a pie or any other chart. */
 export const doughnutHole = (c: Chart): number | undefined => (c.kind === 'pie' && c.hole !== undefined && c.hole !== null ? holeSize(Number(c.hole)) : undefined);
 /** Charts whose x values are numbers (an axis of values, not of categories). */

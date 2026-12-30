@@ -3,7 +3,7 @@
 // 100%; the caller scales the canvas. Titles take simple sub- and superscripts: k_{obs}, s^{−1}.
 
 import type { Chart, ChartAxis, CategoryPick, Series, SeriesData, MarkerShape } from '../sheet/chart';
-import { niceTicks, logTicks, chartPalette, chartInk, CHART_TEXT, isXY, hasLevels, catTexts, pieShareFormat, doughnutHole, comboAs, onSecondAxis, hasBubble, titleRunsOf, titleMarkup, textRuns, type MarkupRun, type TitleRun } from '../sheet/chart';
+import { niceTicks, logTicks, chartPalette, chartInk, CHART_TEXT, isXY, hasLevels, catTexts, pieShareFormat, sliceAngle, doughnutHole, comboAs, onSecondAxis, hasBubble, titleRunsOf, titleMarkup, textRuns, type MarkupRun, type TitleRun } from '../sheet/chart';
 import type { Piece } from '../sheet/cell-text';
 import { histogram, boxGroups } from '../sheet/chart-stats';
 import { bandAt, drawDecomp, drawSankey, drawTreemap, type Pen } from './level-charts';
@@ -974,7 +974,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   if (xy) for (const e of spans) e?.forEach(growX);
   // (a log x axis has no place for a line at 0 or less: from its left end, the power of ten under all that is on it, or its minimum set by hand)
   const logLeft = Math.min(...(chart.x.min! > 0 ? [chart.x.min!] : []), Math.pow(10, Math.floor(Math.log10(xlo))));
-  chart.series.forEach((s, i) => {
+  chart.series.forEach((_, i) => {
     const f = fits[i], e = spans[i];
     if (!f || !e) return;
     const [a, b] = e, from = xy && chart.x.log && !(a > 0) ? logLeft : a;
@@ -1725,7 +1725,7 @@ function drawPie(ctx: Ctx, chart: Chart, data: SeriesData[], area: Box, fs: numb
     const total = vals.reduce((a, b) => a + b, 0);
     // on a dashboard, the categories the pick leaves any of (the rest are faded)
     const left = shown?.[i], leftIn = shown && new Set(left?.cats.filter((_, j) => left.ys[j] > 0));
-    let a0 = -Math.PI / 2;
+    let a0 = (sliceAngle(chart.firstSlice) / 180 - 0.5) * Math.PI;
     vals.forEach((v, j) => {
       if (!total || !v) return;
       const a1 = a0 + (v / total) * Math.PI * 2;

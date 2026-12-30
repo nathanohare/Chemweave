@@ -1,6 +1,7 @@
 // Atom labels: reading label text ("OMe", "CO2Et", "NHBoc"), choosing which way it runs
 // (OH vs HO, CH3 vs H3C), and turning it into atoms for the chemistry engine.
 
+import { maxOf, minOf } from '../io/min-max';
 import { trimEndChars } from '../text/space-runs';
 import { chargeAsUsual, chargeDigitAt, isDiazoAnion, numberFirst, oneAtomsCharge, plainSigns, raisedCharge, severalAtoms } from './typed-charge';
 import { strangeMetalSalt } from './metal-charges';
@@ -543,9 +544,19 @@ const DT_FORMULA = (k: string): boolean => {
 };
 /** The names by their first character, so that a label isn't tried against every name at every letter of it (slow for a very long one). */
 const byFirstLetter = (names: string[]): Map<string, string[]> => { const m = new Map<string, string[]>(); for (const n of names) { const at = m.get(n[0]); if (at) at.push(n); else m.set(n[0], [n]); } return m; };
-const nickNames = () => byFirstLetter(Object.keys(NICKNAMES)
-  .filter((k) => !(/^[CNOSB][A-Z0-9]/.test(k) && formulaLike(k)) && !PHOSPHINE.test(k) && !WHOLE_ONLY.has(k))
-  .sort((a, b) => b.length - a.length));
+const splitsLabels = (k: string): boolean => !(/^[CNOSB][A-Z0-9]/.test(k) && formulaLike(k)) && !PHOSPHINE.test(k) && !WHOLE_ONLY.has(k);
+const nickNames = () => byFirstLetter(Object.keys(NICKNAMES).filter(splitsLabels).sort((a, b) => b.length - a.length));
+/** `names`, new ones, put among NICK_NAMES where nickNames would have them, after those as long: a file of thousands of names adds them one at a time. */
+const withNames = (names: readonly string[]): void => {
+  for (const k of names) {
+    if (!splitsLabels(k)) continue;
+    let at = NICK_NAMES.get(k[0]);
+    if (!at) NICK_NAMES.set(k[0], at = []);
+    let lo = 0, hi = at.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (at[m].length >= k.length) lo = m + 1; else hi = m; }
+    at.splice(lo, 0, k);
+  }
+};
 const GENERIC_NAMES = byFirstLetter([...GENERIC].sort((a, b) => b.length - a.length));
 let NICK_NAMES = nickNames();
 
@@ -655,7 +666,7 @@ export function groupBeyondText(a: { label?: string | null; group?: string }): s
 }
 
 function putNicknames(more: Record<string, string>, fromFile: boolean): { added: string[]; kept: string[] } {
-  const added: string[] = [], kept: string[] = [];
+  const added: string[] = [], kept: string[] = [], fresh: string[] = [];
   for (const [name, smi] of Object.entries(more)) {
     if (!name || BUILT_IN.has(name) || RESERVED.has(name) || typeof smi !== 'string' || !smi) continue;
     if (fromFile && onlyThisGroup(name, smi)) continue;
@@ -668,11 +679,12 @@ function putNicknames(more: Record<string, string>, fromFile: boolean): { added:
     // (the same name, group and source again, as a file gives on every atom that carries it: nothing changes)
     if (NICKNAMES[name] === smi && FROM_FILE.has(name) === fromFile) continue;
     if (fromFile) FROM_FILE.add(name); else { FROM_FILE.delete(name); ownName(name, true); }
+    if (!(name in NICKNAMES)) fresh.push(name);
     NICKNAMES[name] = smi;
     nickCache.delete(name);
     added.push(name);
   }
-  if (added.length) { NICK_NAMES = nickNames(); graphCache.clear(); linkReads.clear(); SAME_READING.clear(); nicknameVersion++; }
+  if (added.length) { withNames(fresh); graphCache.clear(); linkReads.clear(); SAME_READING.clear(); nicknameVersion++; }
   return { added, kept };
 }
 
@@ -1673,7 +1685,7 @@ export function layoutLabel(spec: LabelSpec, bondDirs: LabelBond[], size: number
   // a centred label: the middle of its letters on the atom
   const centred = !!spec.centred && charge === undefined && runs.length && runs.every((r) => Math.abs(r.dy - runs[0].dy) < size);
   if (centred) {
-    const x1 = Math.min(...boxes.map((b) => b.x1)), x2 = Math.max(...boxes.map((b) => b.x2));
+    const x1 = minOf(boxes.map((b) => b.x1)), x2 = maxOf(boxes.map((b) => b.x2));
     const dx = -(x1 + x2) / 2;
     for (const r of runs) r.dx += dx;
     for (const b of boxes) { b.x1 += dx; b.x2 += dx; }
@@ -1833,7 +1845,7 @@ export const CHARGE_ROOM = 0.1;
  */
 function chargeAround(text: string, home: { x: number; dy: number }, boxes: Rect[], size: number, measure: Measure, touches: (p: { x: number; dy: number }) => boolean, rings: Vec[][] = []): { x: number; dy: number } | null {
   const ink = chargeInk(text, 0, 0, size * SUB_SCALE, measure);
-  const x1 = Math.min(...ink.map((r) => r.x1)), x2 = Math.max(...ink.map((r) => r.x2)), y1 = Math.min(...ink.map((r) => r.y1)), y2 = Math.max(...ink.map((r) => r.y2));
+  const x1 = minOf(ink.map((r) => r.x1)), x2 = maxOf(ink.map((r) => r.x2)), y1 = minOf(ink.map((r) => r.y1)), y2 = maxOf(ink.map((r) => r.y2));
   const cx = (x1 + x2) / 2, cy = (y1 + y2) / 2, half = (x2 - x1) / 2, gap = 0.1 * size;
   // (a minus takes some height too, or over a letter it would read as a bar on it)
   const tall = Math.max((y2 - y1) / 2, 0.3 * (x2 - x1));
@@ -1853,7 +1865,7 @@ function chargeAround(text: string, home: { x: number; dy: number }, boxes: Rect
     // beside the atom or below it only when no place above is clear, and then best at a corner
     let far = y < -0.2 * size ? Math.abs(k) : 100 + Math.abs(Math.atan2(v, Math.abs(c)) - Math.PI / 4) / step + (c < 0 ? 1 : 0);
     // (next to another letter it would read as that one's: H⁺)
-    const mine = Math.min(...own.map((b) => apart(b, x, y)));
+    const mine = minOf(own.map((b) => apart(b, x, y)));
     if (others.some((b) => apart(b, x, y) < mine + 0.05 * size)) far += 200;
     if (far < least - 1e-9) { least = far; best = p; }
   }
@@ -2859,6 +2871,15 @@ function countedLigand(items: Item[], i: number, metal: string, given: number): 
  * complex's charge where the text doesn't have it: the ligands are the same wherever the charge is written.
  */
 export function countedInBrackets(label: string, ext = 0, charge = 0): string {
+  try {
+    return bracketsCounted(label, ext, charge);
+  } catch (e) {
+    // (a label of thousands of atoms, ZrO(CH2)3000Me, is not read)
+    if (!(e instanceof TooBig)) throw e;
+    return label;
+  }
+}
+function bracketsCounted(label: string, ext: number, charge: number): string {
   if (label.length > MAX_LABEL_TEXT || !/[OS][^()]*\d|O(?:R|Ar)/.test(label)) return label;
   const items = groupItems(formulaGroups(tokenize(label))), read = items && metalAnions(items, ext, charge);
   if (!items || !read) return label;
@@ -7057,6 +7078,80 @@ const joinsLast = (g: MiniGraph): boolean => {
   return g.atoms[0].z === 6 && on.length === 2 && on.some((b) => b.order === 2 && g.atoms[b.a + b.b].z === 8) && on.some((b) => b.order === 1);
 };
 
+/** The groups an alkylidene's carbon has beside its hydrogen, by their usual names. */
+const ON_YLIDENE = /^(?:Ph|Me|Et|Ar|Cy|Mes|Tol|TMS|Bn|R[1-9]?|CH3|C6H5|C2H5|C6H4(?:Me|OMe|F|Cl|Br|CF3|NO2|NMe2)|CO2(?:Me|Et|tBu)|(?:[inst]-?)?(?:Pr|Bu)|CMe3|C\(CH3\)3|CMe2Ph|Si(?:Me|Et)3|NMe2|F|Cl|Br|I)$/;
+/** A bracket with what is in it, the = before that and the count after it. */
+// redos-ok: at most 120 characters (alkylidenes)
+const IN_BRACKET = /\((=?)((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)(\d*)/g;
+/** What an alkylidene's bracket writes on its carbon beside the hydrogen (`one`, the Ph of CHPh, CH(Ph) and PhCH) or twice (`two`, that of CPh2 and Ph2C); null for any other. */
+function ylideneIn(text: string): { one?: string; two?: string } | null {
+  const two = /^(?:C(Ph|Me|Et|Ar|R)2|(Ph|Me|Et|Ar|R)2C)$/.exec(text);
+  if (two) return { two: two[1] ?? two[2] };
+  const one = [text.startsWith('CH(') && text.endsWith(')') ? text.slice(3, -1) : '', text.startsWith('CH') ? text.slice(2) : '', text.endsWith('CH') ? text.slice(0, -2) : ''].find((x) => ON_YLIDENE.test(x));
+  return one ? { one } : null;
+}
+/** The bonds a label's metal makes with electrons of its own: a ligand that gives a pair, PMe3, CO, an isocyanide, a carbene with two N or an alkene, is not counted. */
+function boundState(g: MiniGraph, m: number): number {
+  const on = (i: number) => g.bonds.filter((b) => b.a === i || b.b === i);
+  return on(m).reduce((t, b) => {
+    const i = b.a === m ? b.b : b.a, x = g.atoms[i], rest = on(i).filter((o) => o !== b), far = (o: MiniBond) => g.atoms[o.a === i ? o.b : o.a];
+    const used = valenceOfBonds([b, ...rest].map((o) => o.order), x.z) + (x.hCount ?? 0);
+    const gives = b.order === 9 || (!x.dummy && !x.charge && (({ 7: [4], 8: [3], 15: [4, 6], 16: [3, 5, 7], 33: [4, 6], 34: [3, 5] } as Record<number, number[] | undefined>)[x.z]?.includes(used)
+      || (x.z === 7 && rest.length === 1 && rest[0].order === 2 && far(rest[0]).z === 8)
+      || (x.z === 6 && (used > 4 || (b.order === 1 && !x.hCount && ((rest.length === 1 && rest[0].order > 1 && (far(rest[0]).z === 8 || on(rest[0].a === i ? rest[0].b : rest[0].a).length > 1)) || (rest.length === 2 && rest.every((o) => far(o).z === 7))))))));
+    return gives ? t : t + b.order;
+  }, 0);
+}
+
+/**
+ * A metal's label with alkylidenes in brackets, Pd(CHPh)2, Cp2Ti(=CHPh)(PMe3) or W(CO)5(CPh2): each on the metal by a double bond, never a
+ * chain of them, nor with the next ligand on their carbon. Read with a deuterium in the place of the double bond's second line, as the alkyl ligands
+ * they are then. Null where the metal can't have them (Zn(CHPh)2, Cp2Zr(CHPh)2: a CHPh2 or CH2Ph mistyped), undefined for any other label, one
+ * with such a bracket in a ligand or a chain of its own too (NaO2C(CHPh)CH3, BrZn(CHMe)CO2Et, Pd(O(CMe2)2O)(PPh3)2).
+ */
+function alkylidenes(label: string, ext: number, charge: number, link: boolean): LabelRead | null | undefined {
+  // (a deuterium written, but not the D of an abbreviation, DMSO or DPPE)
+  if (label.length > 120 || !label.includes('C') || /D(?![a-z])/.test(label.replace(/[A-Z]{3,20}/g, (run) => (/CD|HD|DH/.test(run) ? run : '')))) return undefined;
+  let bare = false, depth = 0, upTo = 0, joined = false, counted = false, heads = 0;
+  const first = leadingMetal(label), lead = first === null ? -1 : (SYMBOLS[first] ?? '').length;
+  const asAlkyl = label.replace(IN_BRACKET, (all: string, line: string, text: string, count: string, at: number) => {
+    const on = ylideneIn(text);
+    if (!on) return all;
+    // (one in a ligand's own brackets is that ligand's)
+    for (; upTo < at; upTo++) depth += label[upTo] === '(' ? 1 : label[upTo] === ')' ? -1 : 0;
+    if (depth > 0) return all;
+    const after = label.slice(at + all.length);
+    if (!line) bare = true;
+    heads++;
+    // (with a carbon group after it and no bracket between, PdCl(CHMe)Ph, it may be a chain)
+    if (!line && !count && /^(?:C(?![a-z])|Me|Et|Ph|[in]?-?Pr|[inst]?-?Bu|Bn|Ar)/.test(after)) joined = true;
+    if (at === lead && Number(count) > 1 && !after) counted = true;
+    return `${on.one ? `(CHD${on.one})` : `(CD${on.two}2)`}${count}`;
+  });
+  if (!heads || !holdsMetal(label)) return undefined;
+  const own = readLabel(asAlkyl, ext, charge, 0, link), g = own.g, metals = g ? g.atoms.flatMap((a, i) => (!a.dummy && isMetal(a.z) ? [i] : [])) : [];
+  if (!g || metals.length !== 1) return counted && !g ? null : undefined;
+  const [m] = metals, column = groupNumber(g.atoms[m].z) ?? 0;
+  const spare = new Set(g.atoms.flatMap((a, i) => (a.z === 1 && a.iso === 2 ? [i] : [])));
+  const end = (b: { a: number; b: number }, i: number): number | undefined => (b.a === i ? b.b : b.b === i ? b.a : undefined);
+  const carbons = new Set([...spare].flatMap((d) => g.bonds.flatMap((b) => end(b, d) ?? [])));
+  const doubled = g.bonds.map((b) => (carbons.has(end(b, m) ?? -1) && b.order === 1 ? { ...b, order: 2 } : b));
+  // (each on the metal; else a group's own carbon, in a chain)
+  if (!spare.size || doubled.filter((b, i) => b !== g.bonds[i]).length !== spare.size) return undefined;
+  const can = dBlock(g.atoms[m].z) && column <= 10;
+  if (joined && (!can || column < 5 || column > 9)) return undefined;
+  // (one with its = written and read as before is left so, where this can't do it; and on a main-group metal only a count of them says that they are ligands)
+  const none = !bare ? undefined : can || counted ? null : undefined;
+  if (!can) return none;
+  // (and no more bonds than the metal has electrons for)
+  if (boundState({ atoms: g.atoms, bonds: doubled.filter((b) => !spare.has(b.a) && !spare.has(b.b)) }, m) + ext + g.atoms[m].charge + charge > (HIGHEST_STATE[SYMBOLS[g.atoms[m].z]] ?? column)) return none;
+  const kept = g.atoms.flatMap((_a, i) => (spare.has(i) ? [] : [i])), place = new Map(kept.map((i, k) => [i, k]));
+  return {
+    ...own, pos: undefined, ...(own.salt ? { salt: new Set([...own.salt].flatMap((i) => place.get(i) ?? [])) } : {}),
+    g: { ...g, atoms: kept.map((i) => ({ ...g.atoms[i] })), bonds: doubled.filter((b) => !spare.has(b.a) && !spare.has(b.b)).map((b) => ({ ...b, a: place.get(b.a)!, b: place.get(b.b)! })) },
+  };
+}
+
 function readLabel(label: string, ext: number, charge: number, mass = 0, link = false): LabelRead {
   const r: LabelRead = { g: null, over: [] };
   if (label.length > MAX_LABEL_TEXT) return r;
@@ -7067,6 +7162,8 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
     const own = readLabel(`${label.slice(0, -2)}(=O)`, ext, 0, 0, link);
     if (own.g && !own.over.length && !own.doubt && joinsLast(own.g)) return { ...own, pos: own.pos && new Map([...own.pos].map(([at, k]) => [at > label.length - 2 ? at - 1 : at, k])) };
   }
+  const carbenes = mass || NICKNAMES[label] ? undefined : alkylidenes(label, ext, charge, link);
+  if (carbenes !== undefined) return carbenes ?? r;
   // (one alkylidene with its double bond to the metal written in its brackets, RuCl2(PCy3)2(=CHPh): as with it last, RuCl2(PCy3)2=CHPh)
   const ylidene = !ext && !charge && !mass && label.length < 80 && !NICKNAMES[label] ? /\(=(CH2|CPh2|CH(?:Ph|Me|Et|C6H5|t-?Bu|CMe3))\)(?!\d)/.exec(label) : null;
   if (ylidene && label.split('=').length === 2 && /\d|\)$/.test(label) && (leadingMetal(label) !== null || /[A-Z][a-z]?\(=/.test(label))) {
