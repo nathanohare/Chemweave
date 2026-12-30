@@ -21205,9 +21205,10 @@ async function descriptorName({ ex, r, polymer }: Pick<Awaited<ReturnType<typeof
 }
 
 /** Why a structure that was weighed has nothing to attach of what is chosen to be shown. */
-function nothingToAttach(partial: boolean, show: readonly string[], nameFailed: boolean): string {
+function nothingToAttach(partial: boolean, polymer: boolean, show: readonly string[], nameFailed: boolean): string {
   const turnOn = 'Turn on Formula under Attached descriptors in Edit ▸ Settings ▸ Analysis.';
   if (partial) return `Part of the structure is undefined, so it has only a formula to attach. ${turnOn}`;
+  if (polymer) return `That polymer has only a formula to attach. ${turnOn}`;
   if (nameFailed) return 'Couldn\'t name that structure. Try Attach Descriptors again.';
   if (show.length === 1 && show[0] === 'name') return `That structure has no systematic name to attach. ${turnOn}`;
   return `None of the chosen descriptors has a value for that structure. ${turnOn}`;
@@ -21260,9 +21261,9 @@ async function attachDescriptors(chosen = chosenStructures()): Promise<void> {
       const r = weighedAll[i].r;
       if (!r || !f.size) return;
       const adduct = adductSel.value;
-      const runs = descriptorRuns(r, show, adduct, analysisPrefs(), benchOf(r), names[i]);
+      const runs = descriptorRuns(weighedAll[i].whole ?? r, show, adduct, analysisPrefs(), benchOf(r), names[i]);
       // (nothing to show: a structure with a group that could be anything has only its formula, and Formula is off; or only a name is asked for, and it has none)
-      if (!runs.some((x) => x.text.trim())) { nothing = nothingToAttach(!!r.partial, show, nameFailed.has(i) || !lookedUp[i] || !!r.lookupFailed); return; }
+      if (!runs.some((x) => x.text.trim())) { nothing = nothingToAttach(!!r.partial, !!weighedAll[i].polymer, show, nameFailed.has(i) || !lookedUp[i] || !!r.lookupFailed); return; }
       // (the engine, its link or the namer failed: the signature kept matches no structure, so the text is
       // worked out again rather than standing as the structure's with no name in it)
       const keep = weighedAll[i].r?.lookupFailed || nameFailed.has(i) ? { show, adduct, sig: `${sigs[i]}?` } : { show, adduct, sig: sigs[i] };
@@ -21352,10 +21353,10 @@ async function refreshDescriptors(): Promise<void> {
         }
         if (!now?.attach) continue;
         // (a structure with nothing of what is shown, such as a name, shows its formula rather than keeping the text of the one it was)
-        const runs = tiedDescriptorRuns(r, now.attach.show ?? newDescriptors(), now.attach.adduct ?? adductSel.value, analysisPrefs(), benchOf(r), name, whole);
+        const runs = tiedDescriptorRuns(whole ?? r, now.attach.show ?? newDescriptors(), now.attach.adduct ?? adductSel.value, analysisPrefs(), benchOf(r), name);
         // (the text is the stand-in formula when what the box shows gives none: marked, so the box
         // doesn't keep it once the structure is whole again)
-        const fallback = runs.some((x) => x.text.trim()) && !descriptorRuns(r, now.attach.show ?? newDescriptors(), now.attach.adduct ?? adductSel.value, analysisPrefs(), benchOf(r), name).some((x) => x.text.trim());
+        const fallback = runs.some((x) => x.text.trim()) && !descriptorRuns(whole ?? r, now.attach.show ?? newDescriptors(), now.attach.adduct ?? adductSel.value, analysisPrefs(), benchOf(r), name).some((x) => x.text.trim());
         // (nothing left to show even so: the caption keeps its last text rather than going blank, and
         // isn't asked again until the structure changes)
         if (!runs.some((x) => x.text.trim())) {
