@@ -66,7 +66,7 @@ describe("metals' hydride ions with their charge beside them", () => {
 describe('salts', () => {
   // no source needed: each salt's own ions
   it.each([['SO4Mg', '[Mg+2].[O-]S(=O)(=O)[O-]'], ['CO3Ca', '[Ca+2].[O-]C(=O)[O-]'], ['NO3Ag', '[Ag+].[O-][N+](=O)[O-]'], ['SO4(NH4)2', '[NH4+].[NH4+].[O-]S(=O)(=O)[O-]'], ['BO3Na3', '[Na+].[Na+].[Na+].[O-]B([O-])[O-]'], ['PO4K3', '[K+].[K+].[K+].[O-]P(=O)([O-])[O-]'],
-    ['TBAOPh', `${TBA}.[O-]c1ccccc1`], ['TBAO2CPh', `${TBA}.[O-]C(=O)c1ccccc1`], ['TBAI3', `${TBA}.I[I-]I`], ['TBA2PdCl4', `${TBA}.${TBA}.Cl[Pd-2](Cl)(Cl)Cl`],
+    ['TBAOPh', `${TBA}.[O-]c1ccccc1`], ['TBAO2CPh', `${TBA}.[O-]C(=O)c1ccccc1`], ['TBAI3', `${TBA}.I[I-]I`], ['TBA2PdCl4', `${TBA}.${TBA}.Cl[Pd-2](Cl)(Cl)Cl`], ['(TBA)2PdCl4', `${TBA}.${TBA}.Cl[Pd-2](Cl)(Cl)Cl`],
     ['[IPh2][BF4]', 'F[B-](F)(F)F.c1ccccc1[I+]c1ccccc1'], ['Ph(Mes)IOTf', 'Cc1cc(C)cc(C)c1[I+]c1ccccc1.[O-]S(=O)(=O)C(F)(F)F']])('%s', (label, smiles) => { reads(label, smiles); });
   // no source needed: the same salt typed metal first
   it.each([['S2O3Na2', 'Na2S2O3'], ['CrO4K2', 'K2CrO4'], ['IO3K', 'KIO3'], ['BrO3K', 'KBrO3'], ['MnO4K', 'KMnO4'], ['NCCuNa', 'NaCuCN'], ['CuCNK', 'KCuCN'], ['TBAReO4', 'Bu4NReO4']])('%s as %s', (label, other) => { expect(saved(label)).toBe(saved(other)); expect(saved(label)).not.toContain('*'); });

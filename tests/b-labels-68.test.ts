@@ -65,7 +65,7 @@ describe('a group written with its C or S and the O last', () => {
 describe('salts and links', () => {
   // no source needed: tetrabutylammonium, C16H36N+, with the anion each label names
   it.each([['TBACl', `${TBA}.[Cl-]`], ['TBAOH', `${TBA}.[OH-]`], ['TBAPF6', `${TBA}.F[P-](F)(F)(F)(F)F`], ['TBABF4', `${TBA}.F[B-](F)(F)F`], ['TBAN3', `${TBA}.[N-]=[N+]=[N-]`], ['[TBA]Cl', `${TBA}.[Cl-]`]])('%s is a tetrabutylammonium salt', (label, smiles) => { reads(label, smiles); });
-  it.each(['TBAT', 'TBAH', 'TBATB', '(TBA)2PdCl4'])('%s is not read as tritium and boron', (label) => { expect(warned(label)).not.toBe(''); expect(saved(label)).not.toMatch(/B/); });
+  it.each(['TBAT', 'TBAH', 'TBATB'])('%s is not read as tritium and boron', (label) => { expect(warned(label)).not.toBe(''); expect(saved(label)).not.toMatch(/B/); });
   // (C6H5)2I+ is diphenyliodonium: IUPAC Recommendations 2013, P-73.1.1.1, https://iupac.qmul.ac.uk/BlueBook/P7.html
   it.each([['Ph2ICl', 'c1ccc([I+]c2ccccc2)cc1.[Cl-]'], ['Ph2IOTf', 'c1ccc([I+]c2ccccc2)cc1.O=S(=O)([O-])C(F)(F)F'], ['Ph2IPF6', 'c1ccc([I+]c2ccccc2)cc1.F[P-](F)(F)(F)(F)F'], ['Ph2I+', 'c1ccc([I+]c2ccccc2)cc1'], ['Mes2IBF4', `Cc1cc(C)cc(C)c1[I+]c1c(C)cc(C)cc1C.F[B-](F)(F)F`]])('%s is a diaryliodonium', (label, smiles) => { reads(label, smiles); });
   // no source needed: a methylene group in brackets with one bond on each side
