@@ -86,6 +86,13 @@ const refWords = (s: string): string => s.replace(/\s+/g, ' ').trim();
 /** What a cross-reference showed in the file. */
 interface RefText { name: string; runs: TextRun[]; split?: boolean }
 
+/** A list level of a .doc or .rtf file with no number (nfc 255) but with words or a sign in front of its items ("Part"): a numbered level whose text has no number of its own in it. Any other level as it is. */
+export function wordsLevel(nfc: number, text: string, level: number): { nfc: number; text: string } {
+  // (its own number shows nothing; those of the levels above do)
+  const words = nfc === 255 ? text.replaceAll(`%${level + 1}`, '') : '';
+  return /[^\s\p{Cc}\p{Cf}\p{Co}]/u.test(words) ? { nfc: 0, text: words } : { nfc, text };
+}
+
 /**
  * The cross-references to caption numbers met in an RTF or OpenDocument file. One can come before the caption it names, so each is
  * put in the text as an object, with the name it goes to and the text it showed, and settled once the whole text is read: a live
