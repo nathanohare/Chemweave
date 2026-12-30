@@ -1800,7 +1800,14 @@ export function parseData(textIn: string, into: ImportedCompound): void {
     // ("6:1 dr before recrystallization, 10:1 dr after.": the one before is kept as text)
     const own = withoutAnother(rest), dr = 'dr' in values ? null : drNow(own);
     if (dr?.value.value && !dr.left) { values.dr = dr.value; pushAll(into.unrecognised, own.parts); }
-    else if (strip(rest, ' .;,')) into.unrecognised.push(strip(rest));
+    else {
+      // ("10:1 dr. The minor isomer decomposes.": the sentence after it is kept as text)
+      // (not where what follows names another ratio, "3:1 dr. After recrystallization, 20:1 dr.", or has another dr further on, "the dr was 20:1": which is the compound's is for the person to say)
+      const all = strip(rest), head = /^[^.]{0,80}(?:\.\d[^.]{0,80}){0,4}\bd\.\s?r\.(?=\s[A-Z])/.exec(all)?.[0] ?? sentencesOf(all)[0], after = lstrip(all.slice(head.length), ' .');
+      const first = after && !('dr' in values) && !spans.some(([kind]) => kind === 'dr') && !/\d\s?:\s?\d|(?:^|[^A-Za-z])(?:dr|d\.\s?r\.|ratio|diastereo[a-z]{0,20})(?![A-Za-z])/i.test(after) ? withoutAnother(head) : null, alone = first && drNow(first);
+      if (first && alone?.value.value && !alone.left) { values.dr = alone.value; pushAll(into.unrecognised, [...first.parts, after]); }
+      else if (strip(rest, ' .;,')) into.unrecognised.push(strip(rest));
+    }
   }
   for (const [kind, start, end] of spans) {
     let piece = strip(text.slice(start, end));
