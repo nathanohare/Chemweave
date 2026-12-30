@@ -19,7 +19,7 @@
 // Electron Count): a ligand's type, the oxidation state, the complex's charge and the count expected.
 
 import { chargeAsUsual, numberFirst, chargeDigitAt, isDiazoAnion, plainSigns, raisedCharge } from './typed-charge';
-import { solvateDot } from './label-respell';
+import { oniumOxide, solvateDot } from './label-respell';
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, isOxideBond, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
 import { negativeChargeSite, CYANAMIDES, namedBipyridine, isImido, CARBOXYLATE, CHAIN_END, silylEnd, GROUP_LIKE, bracketedSalt, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, nickelBeside, startsAsGroup, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, metalLigand, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds, porphyrinAt, OXO_METALS, NITRIDO_METALS, peroxideAfter } from './elements';
 import { looseLigands, paddlewheelHalves } from './loose-ligands';
@@ -431,7 +431,7 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
     return parts && { ...parts, counter: [...parts.counter, ...spheres.ions.map((name) => ({ name, minus: SALT_ANIONS.get(name) ?? 1 }))], sealed: true, charge: spheres.charge };
   }
   // (a charge typed raised, or a geometry before the complex, as the label reader reads them)
-  const named = joinedAlkyl(bareGroups(solvateDot(labelAsRead(label, false))));
+  const named = joinedAlkyl(bareGroups(oniumOxide(solvateDot(labelAsRead(label, false)))));
   if (named === null) return null;
   label = oneGroupFirst(ext ? named : acidInBrackets(named));
   // (square brackets that hold ligands before a metal, [(OAc)4(H2O)2Rh]2+ or [(Cp)2(CO)4Fe]2+: the count has no

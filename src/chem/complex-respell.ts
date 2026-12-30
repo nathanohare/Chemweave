@@ -3,33 +3,37 @@
  * would take apart wrongly, and the same complex as both read it. Only the reading: the drawn text stays as it was typed.
  */
 
+/** The names of the diphosphines with two CH2 between their phosphorus atoms, by the group on them. */
+const DIPHOSPHINES: Record<string, string> = { Cy: 'dcpe', Me: 'dmpe', Et: 'depe', iPr: 'dippe', tBu: 'dtbpe' };
 /** Each spelling, and what it stands for; the first group is all before the metal and the second the metal, a transition metal. */
 const TRANSITION: readonly [RegExp, string | ((...m: string[]) => string)][] = [
   // (a cyanide or hydrogen cyanide on each side of the metal or after it, PdNCH; NCCuLi is respelled in label-respell.ts)
-  [/^()([A-Z][a-z]?)NCH$/, '$2(NCH)'],
+  [/^()((?!Th|Pa|U)[A-Z][a-z]?)NCH$/, '$2(NCH)'],
   // (a methyl or trifluoromethyl before a carbonyl, RhMeCO(PPh3)2: no acetyl, which is written COMe)
-  [/^()([A-Z][a-z]?)(Me|CH3|Et|Ph|CF3)CO(?=\(P[A-Z(])/, '$1$2($3)(CO)'],
-  // (a sulfide or oxide of a phosphine after a halide, ClAuSPPh3)
-  [/^((?:Cl|Br|I)?)(Cu|Ag|Au|Pd|Pt)((?:S|Se|O)P(?:Ph|Me|Et|Cy)3)$/, '$2($3)$1'],
+  [/^(Cp\*?|)([A-Z][a-z]?)(Cl|Br|I|)(Me|CH3|Et|Ph|CF3|Bn|iPr)(2?)CO(?=\((?:P(?:[A-Z(]|[int]-?(?:Pr|Bu))|As[A-Z]|dpp[a-z]|dmpe))/, '$1$2$3($4)$5(CO)'],
+  // (a sulfide or oxide of a phosphine with a halide on either side, ClAuSPPh3 or PdSPPh3Cl2)
+  [/^((?:(?:Cl|Br|I|F)2?)?)(Cu|Ag|Au|Pd|Pt|Ni|Rh)((?:S|Se|O)P(?:(?:Ph|Me|Et|Cy)3|Ph2Me))((?:(?:Cl|Br|I|F)2?)?)$/, '$2($3)$1$4'],
   // (dioxo complexes with a cyclopentadienyl, an oxide or an alkoxide beside it: CpMoO2OMe and CpMo(O)2(OSiMe3) as MoO2(OMe)(Cp))
-  [/^(Cp\*?)(Mo|W)(?:O2|\(O\)2)\(?(O(?:H|Me|Et|Ph|Ac|Tf|SiMe3|SiPh3|TMS|[it]-?(?:Pr|Bu)))\)?$/, '$2O2($3)($1)'],
+  [/^(Cp\*?)(Mo|W)(?:O2|\(O\)2)\(?(O(?:H|Me|CH3|Et|Ph|Bn|Bz|Ac|Tf|SiMe3|SiPh3|TMS|TBS|[int]-?(?:Pr|Bu)))\)?$/, '$2O2($3)($1)'],
   [/^(Cp\*?)(Re|Tc|Mo|W)\(O\)3$/, '$1$2O3'],
   [/^()(Mn)\(O\)3(?=(?:F|Cl)$)/, '$2O3'],
   [/^((?:\((?:PPh3|PMe3|py|THF|bpy|phen|OPPh3|DMF|DMSO)\)\d?){1,2})(Mo|W)\(O\)2((?:\([A-Z][A-Za-z\d]{1,9}\)\d?|Cl2|Br2){1,2})$/, '$2O2$3$1'],
-  [/^((?:\((?:PPh3|PCy3|py|bpy|phen|OPPh3)\)\d?){1,2})(Ru|Os)O2(Cl2|Br2|F2)$/, '$2O2$3$1'],
+  [/^((?:\((?:PPh3|PMe3|PEt3|PCy3|py|bpy|phen|OPPh3)\)\d?){1,2})(Ru|Os)O2(Cl2|Br2|I2|F2)$/, '$2O2$3$1'],
   // (an ethoxide after a cyclopentadienyl metal, CpMoOC2H5, as CpMoOCH3 is)
   [/^(Cp\*?2?|C5H5|Ind)([A-Z][a-z]?)(OC2H5|OCH2CH3)$/, '$1$2($3)'],
   // (a silyloxide with a halide, a hydrogen or an alkoxide on its silicon, no oxide with a silyl)
   [/^()([A-Z][a-z]?)O(Si(?:Me2|Ph2|Et2)(?:Cl|H|OH|OMe|OEt))$/, '$2(O$3)'],
   [/^()([A-Z][a-z]?)OSiCH3Ph2$/, '$2(OSiPh2(CH3))'],
   // (a diphosphine with no brackets of its own, by its name)
-  [/^()([A-Z][a-z]?)((?:Cl2|Br2|I2)?)PPh2(\(C2H4\)|CH2|CH2CH2|\(CH2\)[1-4])PPh2((?:Cl2|Br2|I2)?)$/, (_all, _f, metal, before, link, after) => {
-    const n = link === '(C2H4)' || link === 'CH2CH2' ? 2 : Number(/\d$/.exec(link.slice(3))?.[0] ?? 1);
-    return `${metal}(dpp${'mepb'[n - 1]})${before}${after}`;
+  [/^()([A-Z][a-z]?)((?:Cl2|Br2|I2)?)P(Ph|Cy|Me|Et|iPr|tBu)2(\(C2H4\)|C2H4|CH2|CH2CH2|\(CH2\)[1-6])P(Ph|Cy|Me|Et|iPr|tBu)2((?:Cl2|Br2|I2|Me2|\(OAc\)2)?)$/, (all, _f, metal, before, one, link, other, after) => {
+    if (one !== other || (before && (after || link === '(C2H4)'))) return all;
+    const n = /C2H4|CH2CH2/.test(link) ? 2 : Number(/\d$/.exec(link.slice(3))?.[0] ?? 1);
+    const name = one === 'Ph' ? n < 5 && `dpp${'mepb'[n - 1]}` : n === 2 && DIPHOSPHINES[one];
+    return `${metal}(${name || `P${one}2${n === 1 ? 'CH2' : `(CH2)${n}`}P${one}2`})${before}${after}`;
   }],
-  // (acetophenone and acetic acid as ligands)
-  [/^((?:Cl\d?|Br\d?)?)([A-Z][a-z]?)([A-Za-z\d()]{0,12})\(OC\((Me|Et|CH3)\)Ph\)/, '$1$2$3(O=C($4)Ph)'],
-  [/^(\[?(?:Cl\d?|Br\d?)?)([A-Z][a-z]?)([A-Za-z\d]{0,8})\(HO2C(?:Me|CH3)\)/, '$1$2$3(HOAc)'],
+  // (acetophenone, acetic acid and benzoic acid as ligands of a metal's halide or acetate)
+  [/^((?:Cl\d?|Br\d?)?)([A-Z][a-z]?)([A-Za-z\d()]{0,12})\(OC\((Me|Et|CH3)\)Ph\)/, (all, before, metal, between, alkyl) => (/Cl|Br|I(?![a-z])/.test(before + between) ? `${before}${metal}${between}(O=C(${alkyl})Ph)` : all)],
+  [/^(\[?(?:Cl\d?|Br\d?)?)([A-Z][a-z]?)([A-Za-z\d]{0,8}(?:\((?:PPh3|OAc)\)\d?)?)\(HO2C(Me|CH3|Ph)\)/, (_all, before, metal, between, acid) => `${before}${metal}${between}${acid === 'Ph' ? '(O=C(OH)Ph)' : '(HOAc)'}`],
 ];
 
 /** A metal's carboxylate with no brackets: what is before the metal ([1]), the metal ([2]), one or two groups of one place ([3]), the acid's group ([4]) and what is after it ([5]). */
@@ -48,8 +52,9 @@ export function clearerComplex(label: string, transition: (symbol: string) => bo
     const m = form.exec(label);
     if (m && transition(m[2])) return typeof to === 'string' ? label.replace(form, to) : label.replace(form, to as (...a: string[]) => string);
   }
+  // (a phosphine alone after it is right as it is typed)
   const acid = CARBOXYLATE_INSIDE.exec(label);
-  if (acid && transition(acid[2]) && (acid[3] || acid[5])) {
+  if (acid && transition(acid[2]) && (acid[3] || (acid[5] && !/^P(?:Ph|Me|Et|Cy)3$/.test(acid[5])))) {
     const groups = acid[3].replace(/H$|Me|CH3|Et|Ph|Bn|Np|i-?Pr|[nt]-?Bu/g, (g) => `(${g.replace('-', '')})`);
     return `${acid[1]}${acid[2]}${groups}(O2C${acid[4].replace('-', '')})${apart(acid[5])}`;
   }
