@@ -10,14 +10,14 @@ Fixed: Excel files: a chart with a gradient behind it gets the background color 
 Fixed: Excel files: showing a folded group shows no row that fails a filter's condition when the sheet has another condition that Chemweave does not read, such as Top 10.
 Changed: Excel files: a sheet with thousands of folded groups and filtered rows opens faster.
 Fixed: Excel files: a chart in a file whose series take their x and y values from more than 255 sheets in all keeps the values of every one.
-Changed: Excel 97-2003 files: a file with a very long formula shared by thousands of cells opens much faster.
+Changed: Excel files: an Excel 97-2003 file with a very long formula shared by thousands of cells opens much faster.
 Fixed: Spreadsheet: a formula that refers to its own cell through INDIRECT no longer makes the sheet count as many more rows in use.
 Fixed: Spreadsheet: formulas that refer to their own cells through INDIRECT all show #CIRC!, also when there are more than 100. They showed 0.
 Fixed: Spreadsheet: =F.DIST() gives the density for x next to 0, where it gave 0.
 Fixed: Spreadsheet: =CHISQ.INV.RT() keeps its precision for a probability next to 1.
 Changed: Spreadsheet: Circle Invalid Data is faster in a sheet with many rules on empty cells.
 Changed: Charts: a chart with very many series named by the same cells lists their names faster.
-Fixed: Dashboards: a tile can no longer be placed or made so far down (past 10,000 rows) that the saved workbook loses the whole dashboard when it is opened again.
+Fixed: Spreadsheet: a dashboard tile can no longer be placed or made so far down (past 10,000 rows) that the saved workbook loses the whole dashboard when it is opened again.
 Fixed: Spreadsheet: Increase Indent on a whole row keeps a bold column bold where they cross, in a workbook whose Normal style is bold.
 Fixed: Spreadsheet: a tiny amount typed in another unit, 0.000001 mM in a cell in M, shows its value. It showed 0.
 Fixed: Spreadsheet: Highlight Duplicate Values keeps CO and Co apart under a Formula heading also when the first cell under the heading is blank or a number.
