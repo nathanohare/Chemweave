@@ -3527,10 +3527,11 @@ class LabelBuilder {
    */
   overHighestState(): boolean {
     const metals = this.g.atoms.flatMap((a, i) => (!a.dummy && isMetal(a.z) ? [i] : []));
-    const at = metals[0], m = this.g.atoms[at], top = metals.length === 1 ? HIGHEST_STATE[SYMBOLS[m.z]] : undefined;
+    // (two for magnesium and the metals below it, MgEt3 or Mg(CH2SiMe3)2Cl)
+    const at = metals[0], m = this.g.atoms[at], top = metals.length === 1 ? HIGHEST_STATE[SYMBOLS[m.z]] ?? (groupNumber(m.z) === 2 ? 2 : undefined) : undefined;
     const on = (zs: number[]) => this.g.bonds.filter((b) => b.order === 1 && (b.a === at || b.b === at) && zs.includes(this.g.atoms[b.a === at ? b.b : b.a].z)).length;
     // (a halide of these metals may be an ion's, lacksCharge, or have one that bridges, Me2AlCl2; those beside three alkyls, AlEt3Cl and SnMe3Cl2, are counted)
-    if (!top || m.charge || ([13, 31, 49, 50, 81, 82, 83].includes(m.z) && on([9, 17, 35, 53]) && on([6]) < 3)) return false;
+    if (!top || m.charge || (groupNumber(m.z) === 2 && this.g.atoms.every((x) => x === m || HALOGENS_ON_O.has(x.z))) || ([13, 31, 49, 50, 81, 82, 83].includes(m.z) && on([9, 17, 35, 53]) && on([6]) < 3)) return false;
     const own = this.g.bonds.reduce((t, b) => {
       const other = b.a === at ? b.b : b.b === at ? b.a : -1;
       if (other < 0 || b.order === 9) return t;
@@ -3538,6 +3539,9 @@ class LabelBuilder {
       const o = this.g.atoms[other], given = ({ 7: [4], 8: [3], 15: [4, 6], 16: [3, 5, 7], 33: [4, 6], 34: [3, 5] } as Record<number, number[] | undefined>)[o.z];
       // (nor is a nitrosyl counted, NO+ on most metals; a nitro is)
       if (o.z === 7 && this.g.bonds.filter((x) => x.a === other || x.b === other).length === 2 && this.g.bonds.some((x) => x.order === 2 && (x.a === other || x.b === other) && this.g.atoms[x.a === other ? x.b : x.a].z === 8)) return t;
+      // (an ethylenediamine's, Mg(en)2Cl2, whose hydrogens aren't counted here, gives its pair)
+      const next = (i: number, but: number) => this.g.bonds.flatMap((x) => (x.a === i && x.b !== but ? [x.b] : x.b === i && x.a !== but ? [x.a] : []));
+      if (o.z === 7 && !o.charge && this.used(other) === 2 && next(other, at).some((c) => this.g.atoms[c].z === 6 && next(c, other).some((d) => this.g.atoms[d].z === 6 && next(d, c).some((n) => this.g.atoms[n].z === 7 && next(n, d).every((x) => x === at))))) return t;
       // (a halide in brackets, Ag(Cl)4, is a halide)
       // (and an alkyl or aryl in brackets, Al(Et)3Cl or Al(C6F5)3Cl, is one; not a carbene between two nitrogens or an ylide's carbon)
       const near = this.g.bonds.filter((x) => x.a === other || x.b === other);
@@ -6449,6 +6453,12 @@ function scorpionateSalt(g: MiniGraph): MiniGraph {
   return metals.length === 1 ? { ...g, atoms: g.atoms.map((a, i) => (i === metals[0] ? { ...a, charge: ALKALI.has(SYMBOLS[a.z]) ? borates.length : a.charge + borates.length } : ALKALI.has(SYMBOLS[g.atoms[metals[0]].z]) && freed(a, i) ? { ...a, charge: 0 } : a)) } : g;
 }
 
+/** Tin(II) or lead(II) with a scorpionate, TpSnCl: its + balances the borate's −, and it has a lone pair, no hydrogens. */
+function bareTetryl(g: MiniGraph): MiniGraph {
+  const open = (a: MiniAtom): boolean => (a.z === 50 || a.z === 82) && a.charge === 1 && a.hCount === undefined, borate = (i: number): boolean => g.atoms[i].z === 5 && g.atoms[i].charge === -1 && g.bonds.filter((b) => (b.a === i && g.atoms[b.b].z === 7) || (b.b === i && g.atoms[b.a].z === 7)).length > 1;
+  return g.atoms.some(open) && g.atoms.some((_, i) => borate(i)) ? { ...g, atoms: g.atoms.map((a) => (open(a) ? { ...a, hCount: 0 } : a)) } : g;
+}
+
 /** A germylene, Ge(N(SiMe3)2)2 or Ge(OtBu)2, its germanium with two groups by N, O, S or a CH(SiMe3)2 and no hydrogens, as Sn(N(SiMe3)2)2 is (J. Chem. Soc., Dalton Trans. 1976, 2268). */
 function germylene(g: MiniGraph): MiniGraph {
   const near = (i: number): number[] => g.bonds.flatMap((b) => (b.order !== 1 ? [] : b.a === i ? [b.b] : b.b === i ? [b.a] : []));
@@ -6526,7 +6536,7 @@ function buildLabel(label: string, ext: number, charge = 0, mass = 0, link = fal
     r = { g: null, over: [] };
   }
   if (r.g && brokenEthyleneSalt(label, r.g)) r = { g: null, over: [] };
-  if (r.g) r = { ...r, g: scorpionateSalt(r.g) };
+  if (r.g) r = { ...r, g: bareTetryl(scorpionateSalt(r.g)) };
   if (r.g && !ext && /Ge(?![a-z])/.test(label)) r = { ...r, g: germylene(r.g) };
   if (r.g) r = complexCharge(label, r);
   if (graphCache.size > 2000) graphCache.clear();
@@ -7332,10 +7342,12 @@ export function ylideneBehind(label: string): string {
   return first && carbenesOn(elementNumber(first[4]) ?? 0) ? `${first[4]}(CH${first[1] ?? first[2]})${first[3]}${label.slice(first[0].length)}` : label;
 }
 
+/** Praseodymium with three groups of its own ([1]), Pr(OTf)3 or Pr(Cp)3, and ligands or water after them: a propyl has one bond. */
+export const PRASEODYMIUM = /^Pr(\((?=O[A-Z\dit]|O-[it]|NO3\)|N\(|N(?:R|Me|Et|Tf|iPr)2\)|N3\)|Cp\*?\)|C5(?:H|Me)5\)|CH2SiMe3\)|CH\(SiMe3\)2\)|CF3SO3\)|ClO4\)|acac|hfac|dpm|thd|tmhd|fod|S2C)(?:[^+\-−]|-(?=iPr|tBu)){1,40}\)3(?:[(·•].{0,20})?)$/;
 /** One or two alkylidenes before their metal ([4]), (PhCH) or (CHPh). */
-const YLIDENE_FIRST = /^\((?:(Ph|Me|Et|C6H5|Cy|Mes|t-?Bu)CH|CH(Ph|Me|CH3|Et|C6H5|Cy|Bn|Mes|t-?Bu|CMe3|CMe2Ph|SiMe3|OMe|OEt))\)(2?)([A-Z][a-z]?)(?=[A-Z(])/;
+const YLIDENE_FIRST = /^\((?:(Ph|Me|Et|C6H5|Cy|Mes|t-?Bu)CH|CH(Ph|Me|CH3|Et|C6H5|Cy|Bn|Mes|t-?Bu|CMe3|CMe2Ph|SiMe3|OMe|OEt|CH=C(?:Ph2|Me2|HPh|HMe)))\)(2?)([A-Z][a-z]?)(?=[A-Z(])/;
 /** An alkylidene in brackets, with or without its double bond ([1]), CH2 or CH and a group ([2]), and how many ([3]). */
-const YLIDENE = /\((=?)(CH2|CH(?:Ph|Me|CH3|Et|C6H5|Cy|Bn|Mes|t-?Bu|CMe3|CMe2Ph|SiMe3|OMe|OEt))\)(2?)(?!\d)/;
+const YLIDENE = /\((=?)(CH2|CH(?:Ph|Me|CH3|Et|C6H5|Cy|Bn|Mes|t-?Bu|CMe3|CMe2Ph|SiMe3|OMe|OEt|CH=C(?:Ph2|Me2|HPh|HMe)))\)(2?)(?!\d)/;
 
 /**
  * The graph with its alkylidenes, read as `count` alkyls that have a bromine as a mark, given their double bond to the metal and rid of the mark;
@@ -7379,7 +7391,7 @@ function otherTmp(label: string): boolean {
 }
 
 /** The groups an alkylidene's carbon has beside its hydrogen, by their usual names. */
-const ON_YLIDENE = /^(?:Ph|Me|Et|Ar|Cy|Mes|Tol|TMS|Bn|R[1-9]?|CH3|C6H5|C2H5|C6H4(?:Me|OMe|F|Cl|Br|CF3|NO2|NMe2)|C6D5|CD3|CO2(?:Me|Et|tBu)|(?:[inst]-?)?(?:Pr|Bu)|CMe3|C\(C[HD]3\)3|CMe2Ph|Si(?:Me|Et)3|NMe2|F|Cl|Br|I)$/;
+const ON_YLIDENE = /^(?:Ph|Me|Et|Ar|Cy|Mes|Tol|TMS|Bn|R[1-9]?|CH3|C6H5|C2H5|C6H4(?:Me|OMe|F|Cl|Br|CF3|NO2|NMe2)|C6D5|CD3|CO2(?:Me|Et|tBu)|(?:[inst]-?)?(?:Pr|Bu)|CMe3|C\(C[HD]3\)3|CMe2Ph|Si(?:Me|Et)3|NMe2|CH=C(?:Ph2|Me2|HPh|HMe)|F|Cl|Br|I)$/;
 /** A bracket with what is in it, the = before that and the count after it. */
 // redos-ok: at most 120 characters (alkylidenes)
 const IN_BRACKET = /\((=?)((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)(\d*)/g;
@@ -7565,6 +7577,12 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
   if (cation && NICKNAMES[cation[1]] && isMetal(elementNumber(cation[1]) ?? 0)) {
     r.g = { atoms: [{ z: elementNumber(cation[1])!, charge: '²³⁴234'.indexOf(cation[2]) % 3 + 2, aromatic: false, dummy: false, hCount: 0 }], bonds: [] };
     return r;
+  }
+  // (praseodymium's alkoxides, amides, carboxylates and the like, Pr(OTf)3 and Pr(N(SiMe3)2)3, as neodymium's are read: a propyl has one bond)
+  const praseodymium = ext || charge || mass || NICKNAMES[label] ? null : PRASEODYMIUM.exec(label);
+  if (praseodymium) {
+    const own = readLabel(`Nd${praseodymium[1]}`, 0, 0, 0, link);
+    if (own.g && !own.over.length) return { ...own, g: { ...own.g, atoms: own.g.atoms.map((x) => (x.z === 60 ? { ...x, z: 59 } : x)) } };
   }
   // (H2+, H3+ and D2+ are that many hydrogens with one charge between them: no structure is made of them, so they are flagged)
   if (!NICKNAMES[label] && /^[HDT][2-9][+\-−]{1,4}$/.test(label.trim())) return r;
@@ -8772,7 +8790,7 @@ export function atomLabelGraph(a: { label?: string | null; group?: string; charg
   // (N2 given its + by the charge tool, on one bond, is the diazonium N2+ is: N≡N, whose first N the + goes on)
   if (a.charge === 1 && ext === 1 && a.label?.trim() === 'N2') return labelGraph(a.label, 0);
   // (nor an aryldiazonium's with it beside the label, 4-MeC6H4N2)
-  if (a.charge === 1 && !ext && a.label && a.label.length < 60 && /(?:C6H4|C6H5|Ph)[-‐‑–]?N2$/.test(a.label)) {
+  if (a.charge === 1 && !ext && a.label && a.label.length < 60 && ARYLDIAZONIUM.test(a.label)) {
     const g = labelGraph(`${a.label}+`, 0);
     if (g && netCharge(g) === 1) return { ...g, atoms: g.atoms.map((x) => (x.charge === 1 && x.z === 7 && g.bonds.some((b) => b.order === 3 && (g.atoms[b.a] === x || g.atoms[b.b] === x)) ? { ...x, charge: 0 } : x)) };
   }
@@ -8956,12 +8974,23 @@ function inChain(g: MiniGraph): boolean {
   return joined.length > 1 && joined.some((b, i) => joined.some((c, k) => k !== i && (c.a === b.a || c.a === b.b || c.b === b.a || c.b === b.b)));
 }
 
+/** An aryl group with N2 at the end of its label, PhN2 or 4-MeC6H4N2, which a + makes a diazonium. */
+const ARYLDIAZONIUM = /(?:C6H4|C6H5|Ph)[-‐‑–]?N2$/;
 const HALOGENS_ON_O = new Set([9, 17, 35, 53]);
-/** Whether an oxygen of a metal complex has a halogen on it that the label doesn't write as a hypohalite, CrO3Cl or CpNbO2Cl, or two. */
-const haloOxide = (label: string, g: MiniGraph): boolean => g.atoms.some((a) => isMetal(a.z)) && !/O(?:Cl|Br|I)|(?:Cl|Br|I)O/.test(label.replace(/O\d(?=Cl|Br|I)/g, '')) && g.atoms.some((o, i) => {
-  const on = o.z === 8 ? g.bonds.flatMap((b) => (b.a === i ? [g.atoms[b.b].z] : b.b === i ? [g.atoms[b.a].z] : [])) : [];
-  return on.length > 1 && on.some((z) => HALOGENS_ON_O.has(z)) && on.every((z) => isMetal(z) || HALOGENS_ON_O.has(z));
-});
+/**
+ * Whether an oxygen, nitrogen or sulfide of a metal complex has a halogen on it that the label doesn't write so, CrO3Cl, CpNbO2Cl, Mo(N)2Cl2, Ru(S)Cl2 or
+ * Pd(C6H4-4-SO3)Br: one with nothing else on it but the metal, and for an oxygen the sulfur of its acid.
+ */
+const haloOxide = (label: string, g: MiniGraph): boolean => {
+  if (!g.atoms.some((a) => isMetal(a.z)) || !g.atoms.some((a) => HALOGENS_ON_O.has(a.z))) return false;
+  const typed = label.replace(/([ONS])\d(?=Cl|Br|I|F)/g, '$1 ').replace(/NH2?(?=(?:Cl|Br|I|F)\))/g, 'N').replace(/([NS])\((Cl|Br|I|F)\)(?=[23])/g, '$1$2').replace(/\((Cl|Br|F|I)2([NOS])/g, '($1$2'), wrote = (x: string) => ['Cl', 'Br', 'I', 'F'].some((h) => typed.includes(x + h) || typed.includes(h + x));
+  const by: Record<number, string> = { 7: 'N', 8: 'O', 16: 'S' };
+  return g.atoms.some((o, i) => {
+    if (!by[o.z] || o.charge) return false;
+    const on = g.bonds.flatMap((b) => (b.a === i ? [g.atoms[b.b].z] : b.b === i ? [g.atoms[b.a].z] : []));
+    return on.length > 1 && on.some((z) => HALOGENS_ON_O.has(z)) && on.every((z) => isMetal(z) || HALOGENS_ON_O.has(z) || (z === 16 && o.z === 8) || (z === 7 && o.z === 7)) && !wrote(by[o.z]);
+  });
+};
 
 /** What makes a reading doubtful (LabelDoubt), whatever way the label was taken apart. A label of one element with its hydrogens, NH or P, has its own check. */
 function doubtOf(label: string, b: LabelBuilder, g: MiniGraph, ext: number): LabelDoubt | undefined {
@@ -9041,6 +9070,10 @@ export function labelDoubt(label: string, ext = 1, charge = 0, alone = false): L
  */
 export function labelOverValent(label: string, ext = 1, charge = 0): OverValent[] {
   const over = buildLabel(label, ext, charge).over;
+  // (benzenediazonium with its + beside it, PhN2: its N has the four bonds, atomLabelGraph)
+  if (charge === 1 && !ext && label.length < 60 && ARYLDIAZONIUM.test(label.trim())) {
+    return over.filter((o) => o.z !== 6 || o.used !== 4);
+  }
   // (a phosphine or amine with three groups in brackets and a hydrogen, P(tBu)3H or HP(Cy)3 with no +: as HPtBu3)
   const onium = charge || over.length ? null : /^(?:H([NP])\((?![OS]\)|Se\))[^()]{1,8}\)3|([NP])\((?![OS]\)|Se\))[^()]{1,8}\)3H)$/.exec(label.trim());
   return onium ? [{ atom: 0, z: (onium[1] ?? onium[2]) === 'N' ? 7 : 15, used: 4 + ext, max: 3, h: 1 }] : over;
