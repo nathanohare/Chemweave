@@ -649,7 +649,7 @@ export class Library {
       try {
         const mine = this.data;
         unread = this.readWhy;
-        const { merged } = await writeMerged(place, asMoved(mine));
+        const { merged } = await writeMerged(place, asMoved(mine), false, new Set(this.changed));
         this.place = place;
         this.problem = '';
         this.unsaved = false;

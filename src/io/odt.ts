@@ -398,7 +398,7 @@ function odLevel(el: Element, level: number): OdLevel {
     if (f === null) return out;
     // (a label longer than any is, in a damaged file, cut; it goes with every paragraph of the list)
     // (nor can a list's own scheme hold a tab or a |, ownSchemeId: what looks nearest them)
-    const side = (n: string) => (attr(el, 'style', n) ?? '').slice(0, 64).replace(/\t/g, ' ').replace(/\|/g, '¦');
+    const clean = (s: string) => s.slice(0, 128).replace(/\t/g, ' ').replace(/\|/g, '¦'), side = (n: string) => clean((attr(el, 'style', n) ?? '').slice(0, 64));
     const before = side('num-prefix'), after = side('num-suffix');
     // (headings with no number show no prefix or suffix either: LibreOffice's own outline has a "." on such levels)
     if (f === '') { if ((before + after).trim() && el.localName !== 'outline-level-style') out.number = { fmt: 'decimal', text: before + after }; else out.none = true; }
@@ -410,8 +410,22 @@ function odLevel(el: Element, level: number): OdLevel {
     if (format) out.format = format.slice(0, 256);
     // (text that would itself be read as a level's number)
     if (/%\d/.test(before + after)) out.number = undefined;
+    // (the label as LibreOffice writes it, with the signs between its levels' numbers, 1-2: text:display-levels has only dots)
+    else if (f !== '' && out.format) {
+      const label = clean(out.format), bare = label.replace(/%[1-9]%/g, '');
+      if (label.includes(`%${level}%`) && !bare.includes('%') && [...label.matchAll(/%([1-9])%/g)].every((m) => Number(m[1]) <= level)) out.number = { fmt: out.number!.fmt, text: label.replace(/%([1-9])%/g, '%$1') };
+    }
   }
   return out;
+}
+
+/** The columns a page's or a section's properties give (17.12 style:columns and 17.13 style:column), those shown here being four at most; null for one. */
+function columnsIn(props: Element | null): { count: number; cols: number; colGap: number } | null {
+  const columns = kid(props, 'columns'), count = Math.floor(Number(attr(columns, 'fo', 'column-count') ?? '1'));
+  if (!columns || !(count > 1)) return null;
+  const each = kids(columns).filter((k) => k.localName === 'column'), room = (e: Element | undefined, n: string) => points(attr(e, 'fo', n)) ?? 0;
+  const gap = points(attr(columns, 'fo', 'column-gap')) || room(each[0], 'end-indent') + room(each[1], 'start-indent');
+  return { count, cols: Math.min(4, count), colGap: Math.max(0, Math.min(MOST_PAPER, gap)) };
 }
 
 /** The name the headings' numbering (text:outline-style) has here among the list styles. */
@@ -556,7 +570,7 @@ class OdtReader {
     try { meta = parse('meta.xml'); } catch { meta = null; }
     if (!meta && this.part('meta.xml')) this.warnings.add(DAMAGED_META);
     const title = meta?.getElementsByTagNameNS(NS.dc, 'title')[0]?.textContent?.trim();
-    const doc = atFirstColumn(this.b.finish({ page, hf, ...(title ? { props: { title } } : {}), ...(defaultTab !== null ? { defaultTab } : {}), ...(this.pageFormat && this.pageFormat !== 'decimal' ? { numFormat: this.pageFormat } : {}) }));
+    const doc = atFirstColumn(this.columnSections(this.b.finish({ page, hf, ...(title ? { props: { title } } : {}), ...(defaultTab !== null ? { defaultTab } : {}), ...(this.pageFormat && this.pageFormat !== 'decimal' ? { numFormat: this.pageFormat } : {}) })));
     this.captions.settle(doc);
     return { doc, warnings: [...this.warnings] };
   }
@@ -774,6 +788,7 @@ class OdtReader {
       const name = attr(s, 'style', 'name');
       if (!name) continue;
       const family = attr(s, 'style', 'family') ?? 'paragraph';
+      if (family === 'section') { const cols = columnsIn(kid(s, 'section-properties')); if (cols) this.sectionColumns.set(name, cols); }
       if (family === 'table-column') {
         const w = attr(kid(s, 'table-column-properties'), 'style', 'column-width');
         if (w) this.columnWidths.set(name, w);
@@ -805,7 +820,7 @@ class OdtReader {
         // (nor does one that shows only words, "Part", have a number to show below it, also in LibreOffice; a file saved here says where it does: levelFormat)
         const words = new Set([...written].flatMap(([k, lv]) => (lv.number && !/%\d/.test(lv.number.text) ? [k] : [])));
         const kept = (k: number, lv: OdLevel) => (words.has(k) ? this.own && (lv.format?.includes(`%${k}%`) ?? true) : outline ? !!written.get(k)?.number : !written.get(k)?.none);
-        for (const lv of written.values()) if (lv.number) lv.number = { ...lv.number, text: lv.number.text.replace(/%(\d+)\.?/g, (m, k: string) => (kept(Number(k), lv) ? m : '')) };
+        for (const lv of written.values()) if (lv.number) lv.number = { ...lv.number, text: lv.number.text.replace(/%(\d+)[.-]?/g, (m, k: string) => (kept(Number(k), lv) ? m : '')) };
         this.levels.set(name, written);
         this.schemes.set(name, schemeOfStyle(written, outline));
       }
@@ -893,13 +908,11 @@ class OdtReader {
     if (mb !== null) this.page.bottom = mb;
     // its columns of text (ODF 1.3 Part 3, 17.12 style:columns): up to the four a page has here, with the space between them, which
     // may be given as each column's own room at its sides instead (17.13 style:column)
-    const columns = kid(pl, 'columns'), count = Math.floor(Number(attr(columns, 'fo', 'column-count') ?? '1'));
-    if (count > 1) {
-      const each = kids(columns!).filter((k) => k.localName === 'column'), room = (e: Element | undefined, n: string) => points(attr(e, 'fo', n)) ?? 0;
-      const gap = points(attr(columns, 'fo', 'column-gap')) || room(each[0], 'end-indent') + room(each[1], 'start-indent');
-      this.columns = count;
-      this.page.cols = Math.min(4, count);
-      this.page.colGap = Math.max(0, Math.min(MOST_PAPER, gap));
+    const columns = columnsIn(pl);
+    if (columns) {
+      this.columns = columns.count;
+      this.page.cols = columns.cols;
+      this.page.colGap = columns.colGap;
     }
     // the page's margins run to the header and the footer, where it has them: the text starts below the header's area and
     // ends above the footer's (style:header-style and style:footer-style, ODF 1.3 Part 3, 16.6 and 16.7); here the top
@@ -1187,7 +1200,7 @@ class OdtReader {
           this.blocks(kids(el).filter((k) => k.localName !== 'index-title-template' && !/-source$/.test(k.localName)), ctx, into);
           break;
         }
-        case 'section': this.sections++; try { this.blocks(kids(el), ctx, into); } finally { this.sections--; } break;
+        case 'section': this.section(el, ctx, into); break;
         case 'index-body': case 'alphabetical-index': case 'illustration-index': case 'table-index': case 'object-index': case 'user-index': case 'bibliography': this.blocks(kids(el).filter((k) => k.localName !== 'index-title-template' && !/-source$/.test(k.localName)), ctx, into); break;
         case 'index-title': this.blocks(kids(el), ctx, into); break;
         // (tracked changes, ODF 1.3 Part 3, 5.5: the text reads as if they were accepted; deleted text, kept only in
@@ -1528,6 +1541,38 @@ class OdtReader {
   private column = 0;
   private softBefore = false;
   private sections = 0;
+  /** The columns of each section style that has more than one (style:section-properties, ODF 1.3 Part 3, 17.11). */
+  private sectionColumns = new Map<string, { cols: number; colGap: number }>();
+  /** The paragraphs of the text in a section with columns of its own, on a page of one: from `at` up to `to`. */
+  private inColumns: { at: number; to: number; cols: number; colGap: number }[] = [];
+  private withinColumns = false;
+  /** A section of the text (text:section): one with columns is a section on the same page here, and what comes after it another (columnSections). */
+  private section(el: Element, ctx: { list: ListCtx | null }, into?: Into): void {
+    // (in a page's own columns, a section's divide one of those, which no document here can; so do those of a section in one)
+    const own = !into && this.columns < 2 && !this.withinColumns ? this.sectionColumns.get(attr(el, 'text', 'style-name') ?? '') : undefined, at = this.b.paraCount;
+    this.sections++;
+    if (own) this.withinColumns = true;
+    try { this.blocks(kids(el), ctx, into); } finally {
+      this.sections--;
+      if (own) { this.withinColumns = false; if (this.b.paraCount > at) this.inColumns.push({ at, to: this.b.paraCount, cols: own.cols, colGap: own.colGap }); }
+    }
+  }
+  /** The document with its sections that have columns: the first of them, where the text starts with it, by the document's own page. */
+  private columnSections(doc: DocText): DocText {
+    if (!this.inColumns.length) return doc;
+    const paras = doc.paras.slice(), one = doc.page;
+    let page = one;
+    const start = (p: number, its: DocText['page']) => {
+      if (p === 0) page = its;
+      else if (p < paras.length) {
+        // (one whose first paragraph starts a page is a section on a new page)
+        const { pageBreak, ...ps } = paras[p];
+        paras[p] = { ...ps, section: { kind: pageBreak ? 'nextPage' : 'continuous', ...ps.section, page: its } };
+      }
+    };
+    for (const { at, to, cols, colGap } of this.inColumns) { start(at, { ...one, cols, colGap }); start(to, one); }
+    return { ...doc, page, paras };
+  }
   private newPage(n = 1): void { this.pageAt += n; this.column = 0; }
   /**
    * What starts here with this formatting (`el`) goes on to a new page or column first, and to the page that a soft break at its very start
@@ -2402,8 +2447,8 @@ const PICTURE_MEDIA: Record<string, string> = { png: 'image/png', jpg: 'image/jp
 
 /** Said when a later section's own headers and footers are left out of an OpenDocument file (the first section's go on its master page). */
 /** What of a page's setup is in the file, to compare two. */
-const samePage = (p: DocText['page']): string => { const { n, gap } = columnsOf(p, p.w - p.left - p.right); return [p.w, p.h, p.left, p.right, p.top, p.bottom, n, n > 1 ? gap : 0].join(' '); };
-export const ODT_PAGE_NOTE = "A section's own paper size, margins and columns were left out (the whole document uses the first section's): save as .docx to keep them.";
+const samePage = (p: DocText['page']): string => [p.w, p.h, p.left, p.right, p.top, p.bottom].join(' ');
+export const ODT_PAGE_NOTE = "A section's own paper size and margins were left out (the whole document uses the first section's): save as .docx to keep them.";
 export const ODT_HF_NOTE = "A section's own headers and footers were left out (the whole document uses the first section's): save as .docx to keep them.";
 
 /**
@@ -2572,7 +2617,10 @@ function levelLabel(l: SchemeLevel, level: number, levels: readonly SchemeLevel[
  * above it shows only words: how many levels are shown (text:display-levels) doesn't tell whether that one is counted.
  */
 function levelFormat(l: SchemeLevel, level: number, levels: readonly SchemeLevel[]): string {
-  if (!/%\d/.test(l.text) || !levels.slice(0, level - 1).some((x) => x.text && !/%\d/.test(x.text))) return '';
+  const at = [...l.text.matchAll(/%\d/g)];
+  // (nor where they are parted by other signs than dots, 1-2)
+  const dotted = at.every((m, k) => !k || l.text.slice(at[k - 1].index + 2, m.index) === '.');
+  if (!at.length || (dotted && !levels.slice(0, level - 1).some((x) => x.text && !/%\d/.test(x.text)))) return '';
   return ` loext:num-list-format="${esc(l.text.replace(/%(\d)/g, '%$1%'))}"`;
 }
 
@@ -3202,9 +3250,13 @@ class OdtWriter {
       if (o?.kind === 'toc') { if (!contents.has(p)) contents.set(p, tocEntries(t, o.levels)); return contents.get(p)!.length ? o : undefined; }
       return o?.kind === 'table' || o?.kind === 'bib' ? o : undefined;
     };
-    const alone = ownParagraph(t);
+    const alone = ownParagraph(t), apart = this.columnsApart();
+    let within = '';
     for (const g of lineGroups(own, alone)) {
       const p = g[0];
+      // (a section with columns: what it holds, in a section of its own there)
+      const starts = apart && g.find((k) => apart.has(k));
+      if (starts !== undefined && starts !== null) { out += lists.close() + within; const s = apart!.get(starts)!; out += s; within = s && '</text:section>'; }
       const rs = runsOf[p] ?? [];
       const only = rs.filter((r) => r.text);
       const tb = blockAt(p);
@@ -3232,7 +3284,26 @@ class OdtWriter {
       const el = h ? `<text:h text:style-name="${name}" text:outline-level="${h[1]}">${inner}</text:h>` : `<text:p text:style-name="${name}">${inner}</text:p>`;
       out += el;
     }
-    return this.sequenceDecls + this.settledRefs(out + lists.close());
+    return this.sequenceDecls + this.settledRefs(out + lists.close() + within);
+  }
+
+  /** The section styles written, by their properties. */
+  private sectionStyles = new Map<string, string>();
+  /**
+   * Where the sections have other columns than the page, the start of each (by its first paragraph): text:section with a
+   * style of its columns (ODF 1.3 Part 3, 5.4 and 17.11), nothing for one of a single column. The page itself has one then.
+   */
+  private columnsApart(): Map<number, string> | null {
+    const secs = sectionsOf(this.t).map((s) => ({ first: s.first, last: s.end >= this.t.paras.length, ...columnsOf(s.page, s.page.w - s.page.left - s.page.right) }));
+    if (secs.every((s) => s.n === secs[0].n && s.gap === secs[0].gap)) return null;
+    return new Map(secs.map((s, k) => {
+      if (s.n < 2) return [s.first, ''];
+      // (the columns of the text's last section are filled one after another, as a page's are)
+      const props = `${s.last ? ' text:dont-balance-text-columns="true"' : ''}><style:columns fo:column-count="${s.n}" fo:column-gap="${pt(s.gap)}"/>`;
+      let name = this.sectionStyles.get(props);
+      if (!name) this.sectionStyles.set(props, (name = `Sect${this.sectionStyles.size + 1}`));
+      return [s.first, `<text:section text:style-name="${name}" text:name="Section${k + 1}">`];
+    }));
   }
 
   /** A paragraph's text with its lines (a group of lineGroups), each after a line break (text:line-break, ODF 1.3 Part 3, 6.1.5) and with its own bookmarks and index entries (the first line's are written before it). */
@@ -3300,6 +3371,7 @@ class OdtWriter {
     for (const [props, name] of this.autoText) out += `<style:style style:name="${name}" style:family="text"><style:text-properties ${props}/></style:style>`;
     for (const [props, name] of this.autoGraphic) out += `<style:style style:name="${name}" style:family="graphic"><style:graphic-properties ${props}/></style:style>`;
     for (const [props, name] of this.pageTables) if (!this.prefix) out += `<style:style style:name="${name}" style:family="table"${props.startsWith('style:page-number') ? ' style:master-page-name="Standard"' : ''}><style:table-properties ${props}/></style:style>`;
+    for (const [props, name] of this.sectionStyles) if (!this.prefix) out += `<style:style style:name="${name}" style:family="section"><style:section-properties${props}</style:section-properties></style:style>`;
     for (const [name, w] of this.colWidths) out += `<style:style style:name="${name}" style:family="table-column"><style:table-column-properties style:column-width="${pt(w)}"/></style:style>`;
     for (const [props, name] of this.cellStyles) out += `<style:style style:name="${name}" style:family="table-cell"><style:table-cell-properties${props}/></style:style>`;
     return out;
@@ -3345,7 +3417,7 @@ class OdtWriter {
     const area = (kind: 'header' | 'footer', full: number, to: number) => (master.parts.includes(`<style:${kind}`) ? { margin: len(to), xml: `<style:${kind}-style><style:header-footer-properties fo:min-height="${pt(len(full - to))}"/></style:${kind}-style>` } : { margin: full, xml: '' });
     const top = area('header', pg.top, pg.header), bottom = area('footer', pg.bottom, pg.footer);
     const cols = columnsOf(pg, pg.w - pg.left - pg.right);
-    const layout = `<style:page-layout style:name="pm1"><style:page-layout-properties fo:page-width="${pt(pg.w)}" fo:page-height="${pt(pg.h)}" style:print-orientation="${pg.w > pg.h ? 'landscape' : 'portrait'}" fo:margin-top="${pt(top.margin)}" fo:margin-bottom="${pt(bottom.margin)}" fo:margin-left="${pt(pg.left)}" fo:margin-right="${pt(pg.right)}"${cols.n > 1 ? `><style:columns fo:column-count="${cols.n}" fo:column-gap="${pt(cols.gap)}"/></style:page-layout-properties>` : '/>'}${top.xml}${bottom.xml}</style:page-layout>`;
+    const layout = `<style:page-layout style:name="pm1"><style:page-layout-properties fo:page-width="${pt(pg.w)}" fo:page-height="${pt(pg.h)}" style:print-orientation="${pg.w > pg.h ? 'landscape' : 'portrait'}" fo:margin-top="${pt(top.margin)}" fo:margin-bottom="${pt(bottom.margin)}" fo:margin-left="${pt(pg.left)}" fo:margin-right="${pt(pg.right)}"${cols.n > 1 && !this.sectionStyles.size ? `><style:columns fo:column-count="${cols.n}" fo:column-gap="${pt(cols.gap)}"/></style:page-layout-properties>` : '/>'}${top.xml}${bottom.xml}</style:page-layout>`;
     return `<?xml version="1.0" encoding="UTF-8"?><office:document-styles ${nsDecl()} office:version="1.3"><office:font-face-decls>${this.fontFaces()}</office:font-face-decls><office:styles>${st}</office:styles><office:automatic-styles>${layout}${master.auto}</office:automatic-styles><office:master-styles><style:master-page style:name="Standard" style:page-layout-name="pm1"${master.parts ? `>${master.parts}</style:master-page>` : '/>'}</office:master-styles></office:document-styles>`;
   }
 

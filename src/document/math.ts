@@ -25,7 +25,7 @@ export type MathNode =
   | { t: 'delim'; open: string; close: string; body: MathNode }
   /** A big operator (∑, ∏, ∫) with its limits. */
   | { t: 'big'; op: string; sub?: MathNode; sup?: MathNode }
-  /** A mark over something (a bar, hat, arrow, dot or tilde), or a bar under it. */
+  /** A mark over something (a bar, hat, arrow, dot or tilde), a bar under it, or a box round it. */
   | { t: 'acc'; mark: Accent; body: MathNode }
   /** Something with a smaller thing over or under it (\overset, \underset). */
   | { t: 'over'; body: MathNode; over?: MathNode; under?: MathNode }
@@ -36,7 +36,7 @@ export type MathNode =
   /** A matrix (\begin{matrix} a & b \\ c & d \end{matrix}): its rows of entries. */
   | { t: 'matrix'; rows: MathNode[][] };
 
-export type Accent = 'bar' | 'under' | 'hat' | 'vec' | 'dot' | 'ddot' | 'tilde';
+export type Accent = 'box' | 'bar' | 'under' | 'hat' | 'vec' | 'dot' | 'ddot' | 'tilde';
 
 /** Named symbols: Greek letters, operators, relations and arrows. */
 const SYMBOLS: Record<string, string> = {
@@ -57,7 +57,7 @@ const OPERATORS: Record<string, string> = {
 export const mathSymbol = (name: string): string | undefined => (Object.hasOwn(SYMBOLS, name) ? SYMBOLS[name] : Object.hasOwn(OPERATORS, name) ? OPERATORS[name] : undefined);
 const BIG: Record<string, string> = { sum: '∑', prod: '∏', int: '∫', iint: '∬', oint: '∮' };
 const FUNCTIONS = new Set(['sin', 'cos', 'tan', 'cot', 'sec', 'csc', 'sinh', 'cosh', 'tanh', 'arcsin', 'arccos', 'arctan', 'ln', 'log', 'lg', 'exp', 'lim', 'max', 'min', 'det', 'deg', 'arg', 'dim', 'gcd', 'Pr']);
-const ACCENTS: Record<string, Accent> = { bar: 'bar', overline: 'bar', underline: 'under', underbar: 'under', hat: 'hat', widehat: 'hat', vec: 'vec', overrightarrow: 'vec', dot: 'dot', ddot: 'ddot', tilde: 'tilde', widetilde: 'tilde' };
+const ACCENTS: Record<string, Accent> = { bar: 'bar', overline: 'bar', underline: 'under', underbar: 'under', hat: 'hat', widehat: 'hat', vec: 'vec', overrightarrow: 'vec', dot: 'dot', ddot: 'ddot', tilde: 'tilde', widetilde: 'tilde', boxed: 'box' };
 const SPACES: Record<string, number> = { ',': 3 / 18, ':': 4 / 18, '>': 4 / 18, ';': 5 / 18, '!': -3 / 18, quad: 1, qquad: 2, ' ': 0.25 };
 /** The brackets named after \left and \right, and on their own (\lfloor x \rfloor, at the text's size). */
 const BRACKETS: Record<string, string> = {
@@ -774,6 +774,11 @@ export class MathLayout {
       const yu = body.descent + 0.04 * size;
       return { ...body, descent: yu + th, items: [...body.items, { k: 'path', d: [['M', x1, yu], ['L', x2, yu]], width: th }] };
     }
+    if (n.mark === 'box') {
+      const pad = 0.15 * size, w = body.w + 2 * (pad + th), up = body.ascent + pad, down = body.descent + pad;
+      const line: MathItem = { k: 'path', d: [['M', th / 2, -up], ['L', w - th / 2, -up], ['L', w - th / 2, down], ['L', th / 2, down], ['Z']], width: th };
+      return { w, ascent: up + th, descent: down + th, items: [...shift(body, pad + th, 0), line] };
+    }
     let mark: MathItem[];
     switch (n.mark) {
       case 'bar': mark = [{ k: 'path', d: [['M', x1, y], ['L', x2, y]], width: th }]; break;
@@ -886,7 +891,7 @@ export function mathSvg(b: MathBox, family: string, color = '#000', fit?: { w: n
 // ---------------------------------------------------------------- Word's equations (OMML)
 
 const esc = (s: string) => xmlChars(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-const ACCENT_CHARS: Record<Accent, string> = { bar: '̅', under: '̲', hat: '̂', vec: '⃗', dot: '̇', ddot: '̈', tilde: '̃' };
+const ACCENT_CHARS: Record<Accent, string> = { bar: '̅', under: '̲', hat: '̂', vec: '⃗', dot: '̇', ddot: '̈', tilde: '̃', box: '' };
 
 function ommlRun(s: string, style: 'it' | 'up' | 'op' | 'text'): string {
   // Word shows letters in italic by itself; upright text says so, and words are "normal text"
@@ -948,6 +953,7 @@ function omml(n: MathNode): string {
     case 'big': return nary(n, undefined);
     case 'acc':
       if (n.mark === 'bar' || n.mark === 'under') return `<m:bar><m:barPr><m:pos m:val="${n.mark === 'bar' ? 'top' : 'bot'}"/></m:barPr><m:e>${e(n.body)}</m:e></m:bar>`;
+      if (n.mark === 'box') return `<m:borderBox><m:e>${e(n.body)}</m:e></m:borderBox>`;
       return `<m:acc><m:accPr><m:chr m:val="${ACCENT_CHARS[n.mark]}"/></m:accPr><m:e>${e(n.body)}</m:e></m:acc>`;
     case 'over': {
       let x = e(n.body);
@@ -985,7 +991,7 @@ NAME_OF.set('≤', 'leq');
 NAME_OF.set('≥', 'geq');
 NAME_OF.set('≠', 'neq');
 NAME_OF.set('ϵ', 'epsilon');
-const ACCENT_OF = new Map<string, Accent>(Object.entries(ACCENT_CHARS).map(([k, v]) => [v, k as Accent]));
+const ACCENT_OF = new Map<string, Accent>(Object.entries(ACCENT_CHARS).filter(([, v]) => v).map(([k, v]) => [v, k as Accent]));
 ACCENT_OF.set('^', 'hat').set('ˆ', 'hat').set('→', 'vec').set('˙', 'dot').set('¨', 'ddot').set('~', 'tilde').set('˜', 'tilde').set('¯', 'bar').set('̄', 'bar');
 const LONG_OF = new Map(Object.entries(LONG_ARROWS).map(([k, v]) => [v, k]));
 
@@ -1161,7 +1167,9 @@ function texElAt(e: Element, marks: boolean): string {
       return up ? `\\overset{${lim}}{${body}}` : `\\underset{${lim}}{${body}}`;
     }
     case 'func': return `${part('fName')} ${part('e')}`;
-    case 'box': case 'borderBox': case 'phant': return part('e');
+    // (a border with a side hidden or a line through it is none of these: what is in it is kept)
+    case 'borderBox': return kidsOf(childOf(e, 'borderBoxPr')).some((k) => /^(?:hide|strike)/.test(local(k)) && !/^(?:0|false|off)$/.test(k.getAttributeNS(e.namespaceURI, 'val') ?? k.getAttribute('m:val') ?? '1')) ? part('e') : `\\boxed{${part('e')}}`;
+    case 'box': case 'phant': return part('e');
     // (in an array's rows Word reads & as an alignment point and # as the start of the equation's number, and shows neither: the number is set off by a space here)
     case 'eqArr': return kidsOf(e).filter((k) => local(k) === 'e').map((k) => texOf(kidsOf(k), true)).join(' \\quad ');
     // a matrix: its entries and rows as LaTeX's (its brackets, if any, are the m:d round it)
@@ -1244,6 +1252,8 @@ function flatMath(root: MathNode): string {
         // (one letter with its mark on it, more than one with the mark's name)
         const s = flat(n.body).trim();
         if (!s) return '';
+        // (a box is not said in the text)
+        if (n.mark === 'box') return s;
         return [...s].length === 1 ? s + ACCENT_CHARS[n.mark] : `${n.mark}(${s})`;
       }
       case 'over': {
