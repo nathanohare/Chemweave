@@ -27,27 +27,27 @@ const main = readFileSync('src/main.ts', 'utf8');
 const js = (code: string) => ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 
 describe('an SI project in the browser whose drive stops answering', () => {
-  function browser() {
-    let isAway = true;
+  function browser(stamped: () => Promise<unknown> = async () => ({ modified: 1, size: 2 })) {
+    let isAway = true, asked = 0, answer = (_: unknown) => {};
     const wrote: string[] = [], flashed: string[] = [];
-    const handle = { name: 'Example.chemsi', getFile: async () => (isAway ? never() : { lastModified: 1, size: 1 }) };
+    const handle = { name: 'Example.chemsi', getFile: () => { asked++; return isAway ? new Promise((r) => { answer = r; }) : Promise.resolve({ lastModified: 1, size: 2 }); } };
     const p = { readOnly: false, fileName: 'Example.chemsi' }, tab = { si: p, name: 'Example.chemsi' };
     const st: Record<string, unknown> & { saving: Promise<boolean> | null; autoPaused: boolean; counter: { saved: number; changes: number; dirty: boolean } } = {
-      ref: { kind: 'handle', handle }, stamp: { modified: 1, size: 1 }, saving: null, autoPaused: false, name: 'Example.chemsi', folder: { files: new Map() }, copied: -1, recoveryId: 'x',
+      ref: { kind: 'handle', handle }, stamp: { modified: 1, size: 2 }, saving: null, autoPaused: false, name: 'Example.chemsi', folder: { files: new Map() }, copied: -1, recoveryId: 'x',
       counter: { saved: 0, changes: 1, get dirty() { return this.saved !== this.changes; } },
     };
     const deps: Record<string, unknown> = {
       inTime, within, ANSWER_MS, unlessStuck, isStuck, onDrive, readWebStamp, webSavedOverCheck, siWebStates: new Map([[p, st]]), siWebSaveName: () => 'Example.chemsi', canSaveBack: () => true, mayWrite: async () => true, saveQuestionOpen: () => false, CHEMSI,
-      stampOf: async () => ({ modified: 1, size: 1 }), ws: { discardChosen: () => false, noteChange: () => {} }, siTyped: async () => true, siNotAll: () => {}, siWebKept: async () => ({ remove: async () => {} }), canKeepHandles: () => false, renderTabs: () => {}, updateTitle: () => {},
+      stampOf: () => stamped(), ws: { discardChosen: () => false, noteChange: () => {} }, siTyped: async () => true, siNotAll: () => {}, siWebKept: async () => ({ remove: async () => {} }), canKeepHandles: () => false, renderTabs: () => {}, updateTitle: () => {},
       packWeb: async () => 'v1', writeFile: async (_: unknown, name: string) => { wrote.push(name); }, flash: (m: string) => { flashed.push(m); }, showError: async (m: string) => { flashed.push(m); }, webTooBig: async () => null,
     };
-    const at = main.indexOf('async function saveSiWeb('), consts = (main.match(/^const (?:webStampSoon|webSlowNote|PICK_WAIT_MS) = .*$/gm) ?? []).join('\n');
+    const at = main.indexOf('async function saveSiWeb('), consts = (main.match(/^const (?:webStampSoon|webSlowNote|PICK_WAIT_MS|LOOK_AGAIN_MS) = .*$/gm) ?? []).join('\n');
     const save = new Function(...Object.keys(deps), `${js(`${consts}\n${main.slice(at, main.indexOf('\n}\n', at) + 2)}`)}; return saveSiWeb;`)(...Object.values(deps)) as (t: unknown, how: string, as: boolean) => Promise<boolean>;
-    return { save, tab, st, wrote, flashed, back: () => { isAway = false; } };
+    return { save, tab, st, wrote, flashed, back: () => { isAway = false; answer({ lastModified: 1, size: 2 }); }, looks: () => asked, states: deps.siWebStates as Map<unknown, unknown> };
   }
   it('is saved by AutoSave again once the drive answers', async () => {
     vi.useFakeTimers();
-    const { save, tab, st, wrote, flashed, back } = browser();
+    const { save, tab, st, wrote, flashed, back, looks } = browser();
     for (let n = 0; n < 2; n++) {
       const auto = save(tab, 'autosaved', false);
       await vi.advanceTimersByTimeAsync(1000);
@@ -55,11 +55,46 @@ describe('an SI project in the browser whose drive stops answering', () => {
       expect(st.saving).toBeNull();
       await vi.advanceTimersByTimeAsync(ANSWER_MS);
       expect(await auto).toBe(false);
+      // (and it isn't asked again at once)
+      expect(await save(tab, 'autosaved', false)).toBe(false);
+      await vi.advanceTimersByTimeAsync(60_000);
     }
+    expect(looks()).toBe(2);
     expect([st.autoPaused, flashed.length]).toEqual([false, 1]);
     back();
     expect(await save(tab, 'autosaved', false)).toBe(true);
     expect([wrote, st.counter.dirty]).toEqual([['Example.chemsi'], false]);
+  });
+  for (const what of ['saved', 'saved and closed', 'saved elsewhere', 'answered Don’t Save']) it(`is left alone when it was ${what} while AutoSave looked`, async () => {
+    vi.useFakeTimers();
+    const { save, tab, st, wrote, flashed, states } = browser();
+    const auto = save(tab, 'autosaved', false);
+    await vi.advanceTimersByTimeAsync(1000);
+    if (what === 'answered Don’t Save') st.discarded = true;
+    else if (what === 'saved elsewhere') st.ref = { kind: 'handle', handle: { name: 'Other.chemsi' } };
+    else st.counter.saved = st.counter.changes;
+    if (what === 'saved and closed') states.clear();
+    await vi.advanceTimersByTimeAsync(ANSWER_MS);
+    await auto;
+    expect([wrote, flashed]).toEqual([[], []]);
+  });
+  it('is saved by AutoSave after a save whose file could not be looked at until later', async () => {
+    vi.useFakeTimers();
+    let answer = (_: unknown) => {};
+    const { save, tab, st, wrote, back } = browser(() => new Promise((r) => { answer = r; }));
+    back();
+    const first = save(tab, 'saved', false);
+    await vi.advanceTimersByTimeAsync(ANSWER_MS + 100);
+    expect([await first, st.stamp]).toEqual([true, null]);
+    // (the size of what was written)
+    answer({ modified: 1, size: 2 });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(st.stamp).toEqual({ modified: 1, size: 2 });
+    st.counter.changes++;
+    const auto = save(tab, 'autosaved', false);
+    await vi.advanceTimersByTimeAsync(ANSWER_MS + 100);
+    expect(await auto).toBe(true);
+    expect([wrote.length, st.autoPaused]).toEqual([2, false]);
   });
   it('is copied for recovery while its save doesn’t end', () => {
     const at = main.indexOf('const siWebCopyClock'), end = main.indexOf('}, 2000);', at) + 9;
