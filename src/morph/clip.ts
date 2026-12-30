@@ -16,7 +16,7 @@ import { resolve, summary, type Mapping, type StepConfig, type StepSummary } fro
 import { frame, type FrameData, type FrameOptions } from './frame';
 import { planSwaps, paintFrame, framesBox, type Swaps } from './paint';
 import { turnPlan, kekuleShift, kekuleTime, reflectionAxis } from './turn';
-import { matchBonds } from './match';
+import { matchBonds, tooManyToPair } from './match';
 import { MIN_POSE_ATOMS, count3d, setupTurn, guideAt, ringOpenness, type TurnNote } from './rotate';
 import { sourceAttr, atomNumbers } from './numbers';
 
@@ -526,6 +526,8 @@ export interface Step {
   keptExact?: boolean;
   /** `error` says why the rotation could not be measured in 3-D (a solid turn was tried), so the atoms are carried across the page instead. */
   flat?: boolean;
+  /** The structures have too many atoms to be paired automatically: only the pairs chosen by hand are used. */
+  large?: boolean;
 }
 
 /** The second drawing of a turn step as drawn (before it is laid over the first), and the 3-D poses above the two, if any. */
@@ -674,10 +676,19 @@ export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphSte
       if (rest) saved = { kept: true, ...(cfg.exact ? { keptExact: true } : {}) };
     }
     const { B, opt } = flatFit(A, Bdrawn, map);
-    out.push({ A, B, map, opt, swaps: planSwaps(A, B, map, ts, opt), arrow, kind, error, ...(saved ?? keptNote(error)), ...(flat ? { flat: true } : {}), ...(tried ? { solid: tried } : {}) });
+    out.push({ A, B, map, opt, swaps: planSwaps(A, B, map, ts, opt), arrow, kind, error, ...(saved ?? keptNote(error)), ...(flat ? { flat: true } : {}), ...(tried ? { solid: tried } : {}), ...(!cfg.exact && tooManyToPair(A, Bdrawn) && (kind !== 'turn' || !map.nmap.size) ? { large: true } : {}) });
     prev = B;
   }
   return out;
+}
+
+/** The most bytes of frames kept together for one zip file. */
+export const MOST_ZIPPED = 1024 * 2 ** 20;
+
+/** Why frames of this size can't be made, or null: a tall scheme at a large width is more than a canvas holds (16,384 across or down) or takes a minute a frame. */
+export function tooBig(w: number, h: number): string | null {
+  if (w <= 16_384 && h <= 16_384 && w * h <= 64e6) return null;
+  return `At this width each frame would be ${w.toLocaleString('en-US')} × ${h.toLocaleString('en-US')} pixels, more than can be made here. Choose a smaller width.`;
 }
 
 /** The sentence a step's window row gives when part of its saved pairing was left out and the rest is kept. */

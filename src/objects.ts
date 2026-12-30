@@ -305,6 +305,8 @@ export function bezPathAt(pts: Vec[], t: number): Vec {
 /** A run of cubic curves (as bezPoints gives it) as a line of short straight pieces, `per` to a curve. */
 export function sampleBez(pts: Vec[], per = 48): Vec[] {
   const n = (pts.length - 1) / 3;
+  // (one of thousands of curves, each short, in fewer pieces: at most about 20,000, or 4 to a curve)
+  if (n * per > 20_000) per = Math.max(Math.min(4, per), Math.floor(20_000 / n));
   const out: Vec[] = [];
   for (let i = 0; i <= n * per; i++) out.push(bezPathAt(pts, i / per));
   return out;

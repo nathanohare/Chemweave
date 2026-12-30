@@ -578,7 +578,7 @@ interface Drag {
   fromAny?: Vec[];
   /** The lone pair to draw, once let go, for the arrow whose tail is being dragged onto an atom with none drawn. */
   pairFor?: PushArrow;
-  /** The pointer that draws or erases ink: no other one's moves or release count. */
+  /** The pointer that drags: no other one's moves or release count. */
   pointerId?: number;
   /** Something was selected when the button went down (a marquee rewrites the selection as it goes). */
   hadSel?: boolean;
@@ -2015,6 +2015,13 @@ export class Editor {
       this.drag = null;
       this.inkUp(inking);
     }
+    // (a second pointer, a finger on the screen while the mouse drags, does nothing; where the drag's own is gone, its end was
+    // never told and the drag ends here, or its step would stay open and Undo do nothing)
+    const going = this.drag;
+    if (going) {
+      if (going.pointerId !== undefined && going.pointerId !== e.pointerId && this.r.overlay.hasPointerCapture?.(going.pointerId)) return;
+      this.endPress(going);
+    }
     if (this.inkDown(e)) return;
     // picking a focal point: this click names the atom, bond or ring
     if (this.focalPicking && e.button === 0) { this.pickFocalAt(this.docPoint(e)); return; }
@@ -2060,7 +2067,7 @@ export class Editor {
       if (cap.pointerDown(p, e.shiftKey, e.ctrlKey || e.metaKey)) return;
       const rect = this.r.overlay.getBoundingClientRect();
       this.r.overlay.setPointerCapture(e.pointerId);
-      this.drag = { start: p, startScreen: { x: e.clientX - rect.left, y: e.clientY - rect.top }, hit: null, button: 0, moved: false, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey || e.metaKey, mode: 'text', last: p };
+      this.drag = { pointerId: e.pointerId, start: p, startScreen: { x: e.clientX - rect.left, y: e.clientY - rect.top }, hit: null, button: 0, moved: false, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey || e.metaKey, mode: 'text', last: p };
       return;
     }
     // a link in a caption: Ctrl+click follows it (or a plain click with the Select tool, when
@@ -2111,7 +2118,7 @@ export class Editor {
     if (e.button === 0 && !this.painter && this.tool.kind === 'pen') {
       this.r.overlay.setPointerCapture(e.pointerId);
       const p = this.wallPoint(this.docPoint(e)), rect = this.r.overlay.getBoundingClientRect();
-      this.drag = { start: p, startScreen: { x: e.clientX - rect.left, y: e.clientY - rect.top }, hit: null, button: 0, moved: false, shift: e.shiftKey, alt: e.altKey, ctrl: false, mode: 'pen', last: p };
+      this.drag = { pointerId: e.pointerId, start: p, startScreen: { x: e.clientX - rect.left, y: e.clientY - rect.top }, hit: null, button: 0, moved: false, shift: e.shiftKey, alt: e.altKey, ctrl: false, mode: 'pen', last: p };
       return;
     }
     this.keyHot = null;
@@ -2122,7 +2129,7 @@ export class Editor {
     if (this.liveRoute() && e.button === 0) {
       if (!this.curvedTool()) this.dropRoute();
       else {
-        this.drag = { start: p, startScreen: { x: e.clientX - rect.left, y: e.clientY - rect.top }, hit: null, button: 0, moved: false, shift: e.shiftKey, alt: e.altKey, ctrl: false, mode: 'route', last: p };
+        this.drag = { pointerId: e.pointerId, start: p, startScreen: { x: e.clientX - rect.left, y: e.clientY - rect.top }, hit: null, button: 0, moved: false, shift: e.shiftKey, alt: e.altKey, ctrl: false, mode: 'route', last: p };
         return;
       }
     }
@@ -2141,7 +2148,7 @@ export class Editor {
     if (handle?.kind === 'arrow' && (handle.which === 'ea' || handle.which === 'eb')) handle = { ...handle, off: sub(p, handle.off ? sub(handle.at, handle.off) : handle.at) };
     const hit = handle || rotating || tilt ? null : this.hitTest(p);
     this.drag = {
-      start: p, startScreen: { x: e.clientX - rect.left, y: e.clientY - rect.top }, hit, button: e.button, moved: false,
+      pointerId: e.pointerId, start: p, startScreen: { x: e.clientX - rect.left, y: e.clientY - rect.top }, hit, button: e.button, moved: false,
       shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey || e.metaKey, mode: handle ? 'handle' : rotating ? 'rotate' : 'none', last: p, path: [p],
       ...(e.shiftKey ? { pressShift: true } : {}),
       ...(painting ? { paint: true } : {}),
@@ -2631,6 +2638,14 @@ export class Editor {
         // dragging across empty space makes a text box that wide
         return d.hit && d.hit.kind === 'caption' ? 'move' : d.hit ? 'none' : 'draw';
     }
+  }
+
+  /** End a press whose own end was never told where it got to, as if let go there; one that hadn't moved is forgotten. */
+  private endPress(d: Drag): void {
+    if (!d.moved) { this.drag = null; this.relock(); return; }
+    const at = this.lastClient ?? { x: 0, y: 0 };
+    this.relock();
+    this.onUp({ type: 'pointercancel', pointerId: d.pointerId, button: d.button, clientX: at.x, clientY: at.y, shiftKey: d.shift, altKey: d.alt, ctrlKey: d.ctrl, metaKey: false, timeStamp: performance.now(), preventDefault: () => {} } as unknown as PointerEvent);
   }
 
   /**

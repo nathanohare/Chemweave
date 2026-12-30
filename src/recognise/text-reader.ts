@@ -47,9 +47,12 @@ function start(): Promise<Worker> {
   return worker;
 }
 
+const MOST_LINES = 500;
+
 /** The lines of text in the picture, each word with its box (the picture's pixels) and how sure the reader is (0 to 100). */
 export async function readText(p: Pixels): Promise<ReadLine[]> {
-  const boxes = textLineBoxes(p);
+  // (the longest where there are more than any page has: the specks of a halftone picture are thousands, each read by itself)
+  const all = textLineBoxes(p), boxes = all.length > MOST_LINES ? [...all].sort((a, b) => b.w - a.w).slice(0, MOST_LINES).sort((a, b) => a.y - b.y || a.x - b.x) : all;
   if (!boxes.length) return [];
   const w = await start();
   const out: ReadLine[] = [];

@@ -48,7 +48,8 @@ export function pathPoints(r: Path): Vec[] {
  * shafts. Beside an arc it is an arc round the same center.
  */
 export function besidePath(pts: Vec[], off: number): Vec[] {
-  const n = (pts.length - 1) / 3, per = 6;
+  // (one of thousands of curves, each short, in fewer pieces)
+  const n = (pts.length - 1) / 3, per = n > 1000 ? 1 : n > 300 ? 2 : 6;
   const out: Vec[] = [];
   let last: Vec = norm(sub(pts[pts.length - 1], pts[0]));
   // the way a curve leaves its first point (where its control point sits on it, the way to the next one)
@@ -402,6 +403,9 @@ export function smoothPath(pts: Vec[]): Vec[] {
   return out;
 }
 
+/** The most curves simplifyPath fits at once. */
+const MOST_FITTED = 100;
+
 /**
  * A path drawn again with as few curves as keep within `tol` of it (a path built up bend by bend,
  * or drawn freehand, tidied). Null when it can't be done with fewer.
@@ -409,6 +413,12 @@ export function smoothPath(pts: Vec[]): Vec[] {
 export function simplifyPath(pts: Vec[], tol: number): Vec[] | null {
   const n = (pts.length - 1) / 3;
   if (n < 2) return null;
+  // (one of thousands of curves is tidied a part at a time: a part takes a time that grows as its square)
+  if (n > MOST_FITTED) {
+    const out = [pts[0]];
+    for (let k = 0; k < n; k += MOST_FITTED) { const part = pts.slice(3 * k, 3 * Math.min(n, k + MOST_FITTED) + 1); out.push(...(simplifyPath(part, tol) ?? part).slice(1)); }
+    return out.length < pts.length ? out : null;
+  }
   const along: Vec[] = [];
   for (let s = 0; s <= 40 * n; s++) along.push(bezPathAt(pts, s / 40));
   const fit = fitPath(along, tol);

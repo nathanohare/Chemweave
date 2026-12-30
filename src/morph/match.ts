@@ -33,6 +33,9 @@ const isotopeAway = (x: MNode, y: MNode): boolean => { const p = elementOf(x), q
  */
 const ISOTOPE_COST = 20;
 
+/** Whether two structures have too many atoms to be paired automatically: the time grows as the cube of their number, about 5 seconds for 500 atoms each. */
+export const tooManyToPair = (A: MScene, B: MScene): boolean => A.nodes.size * B.nodes.size > 500 * 500;
+
 /**
  * Hungarian assignment on aligned position + label + degree, refined by neighbour consistency
  * (pairs whose neighbours also pair get cheaper). `forced` pins pairs the person chose.
@@ -40,6 +43,7 @@ const ISOTOPE_COST = 20;
 export function matchNodes(A: MScene, B: MScene, forced: NodeMap = new Map(), maxCost = 22, iters = 6, consistency = 3): NodeMap {
   const ka = [...A.nodes.keys()], kb = [...B.nodes.keys()];
   if (!ka.length || !kb.length) return new Map();
+  if (tooManyToPair(A, B)) return new Map([...forced].filter(([a, b]) => A.nodes.has(a) && B.nodes.has(b)));
   const ia = new Map(ka.map((k, i) => [k, i])), ib = new Map(kb.map((k, j) => [k, j]));
   const na = A.nbr, nb = B.nbr;
   const PB = kb.map((k) => B.nodes.get(k)!.p);
