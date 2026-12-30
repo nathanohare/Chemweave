@@ -5,8 +5,10 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { Doc, type Shape, type TableData } from '../src/model';
-import { Deck, layoutDef, placeholderRect, type Master } from '../src/deck/deck';
-import { layoutPageDoc, readLayoutPage } from '../src/deck/master-view';
+import { turnAbout } from '../src/geom';
+import { Deck, deckLayouts, layoutDef, placeholderRect, turnedRect, type Master } from '../src/deck/deck';
+import { MASTER_PAGE, layoutPageDoc, readLayoutPage } from '../src/deck/master-view';
+import { MasterPanel } from '../src/ui/master-panel';
 import { SlideComparePane } from '../src/ui/slide-compare';
 import { duplicateFinder, findDuplicate, type Reference } from '../src/document/references';
 import { stackItems } from '../src/editor/stacking';
@@ -102,6 +104,10 @@ describe('Compare ▸ a References slide that lists every reference', () => {
   it('one shown on another slide here, or added here at the end, stays', () => {
     const a = make([['Intro', ['first', 'second', 'mine']], ['Results', ['first']]], ['first', 'second', 'mine'], true, true), b = make([['Intro', ['second']], ['Results', ['second']]], ['second']);
     compared(a, b, (accept) => { accept('References'); accept('Intro'); expect(ids(a)).toEqual(['first', 'second', 'mine']); });
+  });
+  it('one added here at the end stays when the other version added one too', () => {
+    const [a, b] = [make([['Intro', ['first', 'mine']]], ['first', 'mine'], true, true), make([['Intro', ['first', 'theirs']]], ['first', 'theirs'])];
+    compared(a, b, (accept) => { accept('References'); accept('Intro'); expect(ids(a).sort()).toEqual(['first', 'mine', 'theirs']); });
   });
   it('put in by Accept All: a reference no slide shows any more goes', () => {
     const a = make([['Intro', ['first', 'second']]], ['first', 'second'], false, true), b = make([['Intro', ['second']]], ['second']);
@@ -221,10 +227,10 @@ const foreign = (p: Record<string, Uint8Array>) => Object.fromEntries(Object.ent
 describe('a table changed in PowerPoint keeps the room for its structures', () => {
   const words = [['Entry', 'Product', 'Yield'], ['1', '', '82%'], ['2', '', '90%'], ['3', '', '75%']];
   const table: TableData = { cols: [80, 120, 80], rows: words.map((row, r) => row.map((text, c) => ({ runs: text ? [{ text }] : [], ...(r && c === 1 ? { fig: { w: 40 + r, h: 30 } } : {}) }))), head: 1, lines: 'grid' };
-  const made = async () => {
+  const made = async (what = table) => {
     const doc = new Doc(), d = Deck.blank(doc);
     d.attach();
-    doc.edit('Table', () => { doc.addShape({ kind: 'table', x1: 100, y1: 120, x2: 380, y2: 300, table }); });
+    doc.edit('Table', () => { doc.addShape({ kind: 'table', x1: 100, y1: 120, x2: 380, y2: 300, table: what }); });
     return saved(d);
   };
   const S = 'ppt/slides/slide1.xml';
@@ -248,6 +254,18 @@ describe('a table changed in PowerPoint keeps the room for its structures', () =
     expect(t.rows.map((r) => r[0].runs.map((y) => y.text).join(''))).toEqual(['Entry', '2', '3', '9']);
     expect(rooms(t)).toEqual(['0,0,0', '0,42,0', '0,43,0', '0,0,0']);
     expect(rooms(changed(p, (x) => x.replace('82%', '12%').replace('>1<', '>1a<')))).toEqual(['0,0,0', '0,41,0', '0,42,0', '0,43,0']);
+  });
+  it('when a yield is changed to the one in the next row, and that is all that tells the rows apart', async () => {
+    const two = words.map((row) => row.slice(1)), p = await made({ cols: [120, 80], rows: table.rows.map((row) => row.slice(1)), head: 1, lines: 'grid' });
+    const t = changed(p, (x) => x.replace('82%', '90%'));
+    expect(t.rows.map((r) => r[1].runs.map((y) => y.text).join(''))).toEqual([two[0][1], '90%', '90%', '75%']);
+    expect(rooms(t)).toEqual(['0,0', '41,0', '42,0', '43,0']);
+  });
+  it('when one row is deleted, another added and a cell filled in the same edit', async () => {
+    const p = await made(), fill = (row: string) => row.replace(/<a:tcPr([^>]*?)\/>|<a:tcPr([^>]*)>(?=[\s\S]*?<\/a:tcPr>)/, (_, a, b) => (a !== undefined ? `<a:tcPr${a}><a:solidFill><a:srgbClr val="FFCC00"/></a:solidFill></a:tcPr>` : `<a:tcPr${b}>`)).replace(/<\/a:tcPr>/, (m, at, all) => (all.slice(0, at).includes('FFCC00') ? m : `<a:solidFill><a:srgbClr val="FFCC00"/></a:solidFill>${m}`));
+    const t = changed(p, (x) => { const r = rowsOf(x); return x.replace(r[1], '').replace(r[2], fill(r[2].replace(/<a:noFill\/>(?=<\/a:tcPr>)/, ''))).replace(r[3], r[3] + r[3].replace('75%', '60%').replace('>3<', '>9<')); });
+    expect(t.rows[1][0].fill?.toLowerCase()).toBe('#ffcc00');
+    expect(rooms(t)).toEqual(['0,0,0', '0,42,0', '0,43,0', '0,0,0']);
   });
   it('when a column is deleted or added', async () => {
     const p = await made();
@@ -316,5 +334,56 @@ describe('a layout from PowerPoint whose title runs down (Vertical Title and Tex
     const back = readLayoutPage(doc, def, d.master, wrote, d.size, boxOfId);
     expect(back.boxes.map(({ ph, x, y, w, h, vert }) => ({ ph, x, y, w, h, vert }))).toEqual(def.boxes.map(({ ph, x, y, w, h, vert }) => ({ ph, x, y, w, h, vert })));
     expect(back.boxes.find((b) => b.ph === 'title')!.vert).toBe('eaVert');
+  });
+  const kind = (doc: Doc, ph: string) => [...doc.captions.values()].find((c) => c.ph === ph)!;
+  /** Text Direction on a placeholder, as the ribbon gives it: turned about the middle of its box. */
+  const turn = (d: Deck, host: Doc, ph: 'title' | 'body', dir: 'vert' | undefined) => {
+    const c = kind(host, ph), r = turnedRect(c, host.textStyles?.[ph]), at = turnAbout(c, { x: (r.x1 + r.x2) / 2, y: (r.y1 + r.y2) / 2 }, dir ? 90 : -90);
+    host.edit('Text Direction', () => host.updateCaption(c.id, { ...at, rot: dir ? 90 : undefined, dir }));
+    return d;
+  };
+  it('the layouts follow the master there and back, by Horizontal and by Undo', () => {
+    for (const back of ['horizontal', 'undo']) {
+      const host = new Doc(), d = Deck.blank(host);
+      d.attach();
+      d.openMasterView('title-content');
+      const page = d.slides.findIndex((s) => s.layout === 'title-content'), master = d.slides.findIndex((s) => s.layout === MASTER_PAGE);
+      const was = turnedRect(kind(d.docOf(page), 'title'), undefined);
+      d.go(master);
+      turn(d, host, 'title', 'vert');
+      expect(kind(d.docOf(page), 'title')).toMatchObject({ dir: 'vert', rot: 90 });
+      if (back === 'undo') d.undo(); else turn(d, host, 'title', undefined);
+      const c = kind(d.docOf(page), 'title');
+      expect([c.dir, c.rot], back).toEqual([undefined, undefined]);
+      expect(turnedRect(c, undefined).x2 - turnedRect(c, undefined).x1, back).toBeCloseTo(was.x2 - was.x1, 1);
+    }
+  });
+  it('an empty text box that ran down is across again on Title Slide', () => {
+    const host = new Doc(), d = Deck.blank(host);
+    d.attach();
+    const layouts = deckLayouts(d.master).map((l) => (l.id === 'title-content' ? { ...l, boxes: l.boxes.map((b) => (b.ph === 'body' ? { ...b, vert: 'eaVert' } : b)) } : l));
+    d.master = { ...d.master, layouts };
+    d.addSlide('title-content');
+    expect(kind(host, 'body')).toMatchObject({ dir: 'vert', rot: 90 });
+    d.setLayout('title');
+    expect(kind(host, 'subtitle')).toBeDefined();
+    expect([kind(host, 'subtitle').dir, kind(host, 'subtitle').rot]).toEqual([undefined, undefined]);
+    d.undo();
+    expect(kind(host, 'body')).toMatchObject({ dir: 'vert', rot: 90 });
+  });
+  it('the Slide Master panel gives its box as it stands, and moves it so', async () => {
+    const { host, d, layout } = await open(), box = d.master.layouts!.find((l) => l.id === layout)!.boxes.find((b) => b.ph === 'title')!;
+    d.openMasterView(layout);
+    const el = document.createElement('div'), panel = new MasterPanel(el, { deck: () => d, doc: () => host, picked: () => [title(host)], finishTyping: noop, pickPicture: async () => null });
+    panel.refresh();
+    const field = (name: string) => el.querySelector<HTMLInputElement>(`input[aria-label^="${name}"]`)!;
+    const shown = () => ['Left', 'Top', 'Width', 'Height'].map((x) => Number(field(x).value));
+    [box.x, box.y, box.w, box.h].forEach((v, k) => expect(shown()[k]).toBeCloseTo(v * 100, 0));
+    field('Left').value = '20';
+    field('Left').dispatchEvent(new Event('change'));
+    panel.refresh();
+    expect(shown()[0]).toBeCloseTo(20, 0);
+    [box.y, box.w, box.h].forEach((v, k) => expect(shown()[k + 1]).toBeCloseTo(v * 100, 0));
+    expect(title(host)).toMatchObject({ dir: 'vert', rot: 90 });
   });
 });

@@ -2718,10 +2718,10 @@ export class Deck {
       const own = c && was ? boxTextOf(c) : undefined;
       const fields = frameFields(own && !texts.some((x) => x.ph === c!.ph && sameData(x.text, own)) ? { ...f, text: own } : f, styles);
       if (c) {
-        if (c.ph !== f.ph && isEmptyText(c)) { d.updateCaption(c.id, { ...fields, ...startFields(master, layout, f.ph) }); continue; }
         // (out of the direction the old layout gave it)
         const old = texts.find((x) => x.ph === c.ph && dirOf(x.vert) === c.dir && c.dir);
         if (old) Object.assign(fields, { rot: undefined, dir: undefined, ...fields });
+        if (c.ph !== f.ph && isEmptyText(c)) { d.updateCaption(c.id, { ...fields, ...startFields(master, layout, f.ph) }); continue; }
         // its paragraphs follow the layout's look where they had the old one's
         const look = was ? refitParas(c, phFmt(was.master, was.layout, c.ph!), phFmt(master, layout, f.ph)) : {};
         d.updateCaption(c.id, { ...fields, ...look });
@@ -4069,7 +4069,7 @@ export class Deck {
             if (ob && nb) {
               const o = at(ob);
               if (Math.abs(r.x1 - o.x1) + Math.abs(r.y1 - o.y1) + Math.abs(r.x2 - o.x2) + Math.abs(r.y2 - o.y2) < 0.5) {
-                Object.assign(patch, frameFields({ ...nf!, justify: c.justify, vert: c.dir === dirOf(ob.vert) ? nf!.vert : undefined }, newBase));
+                Object.assign(patch, straight(c, ob.vert, nb.vert), frameFields({ ...nf!, justify: c.justify, vert: c.dir === dirOf(ob.vert) ? nf!.vert : undefined }, newBase));
                 delete patch.justify;
               }
             }
@@ -4146,6 +4146,8 @@ export class Deck {
 
   /** The deck (its uid) each slide accepted from another version came from. */
   private takenFrom = new WeakMap<Slide, number>();
+  /** The references kept as added here when a References slide that lists them all was accepted, by that slide: no change accepted later takes them for ones the other version took out. */
+  private addedHere = new WeakMap<Slide, ReadonlySet<string>>();
 
   /**
    * After Compare's Accept took slide `old` out of this deck (or put the other version's in its place), when a References slide
@@ -4163,7 +4165,7 @@ export class Deck {
     // (as in wholeList: one after the last they share may have been added here since, and stays)
     let last = -1;
     refs.list.forEach((r, k) => { if (shared.has(r.id)) last = k; });
-    const list = refs.list.filter((r, k) => !gone.has(r.id) || shared.has(r.id) || k > last);
+    const list = refs.list.filter((r, k) => !gone.has(r.id) || shared.has(r.id) || k > last || lists.some((s) => this.addedHere.get(s)?.has(r.id)));
     if (list.length < refs.list.length) this.setRefState({ ...refs, list }, new Map(), label);
   }
 
@@ -4188,6 +4190,7 @@ export class Deck {
     const shared = new Set(theirs);
     let last = -1;
     had.forEach((r, k) => { if (shared.has(r.id)) last = k; });
+    this.addedHere.set(made, new Set(had.flatMap((r, k) => (k > last ? [r.id] : []))));
     // (each that stays keeps its place, after the one it followed)
     const after = new Map<string, Reference[]>();
     let prev = '';

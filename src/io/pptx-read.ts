@@ -597,11 +597,14 @@ function likeLines(was: readonly string[][], now: readonly string[][], sets: boo
     else for (let k = 0; k < now[j].length; k++) if (now[j][k].trim() && now[j][k] === was[i][k]) same++;
     return same * 2 >= most ? same : 0;
   };
-  // (best[i][j]: the most that the rows from i and from j on can match)
+  // (best[i][j]: the most that the rows from i and from j on can match; of two ways that match as much, as with a yield changed to the
+  // next row's, the one that leaves the rows nearer where they were)
+  const whole = n * m + 1;
   const best = Array.from({ length: n + 1 }, () => new Float64Array(m + 1)), at = Array.from({ length: n }, () => new Float64Array(m));
   for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) {
-    const k = (at[i][j] = like(i, j));
-    best[i][j] = Math.max(best[i + 1][j], best[i][j + 1], k ? k + best[i + 1][j + 1] : 0);
+    const k = like(i, j) * whole;
+    at[i][j] = k && k - Math.abs(i - j);
+    best[i][j] = Math.max(best[i + 1][j], best[i][j + 1], k ? at[i][j] + best[i + 1][j + 1] : 0);
   }
   for (let i = 0, j = 0; i < n && j < m;) {
     if (at[i][j] && best[i][j] === at[i][j] + best[i + 1][j + 1]) { out[j] = i; i++; j++; } else if (best[i][j] === best[i + 1][j]) i++; else j++;
@@ -4639,17 +4642,18 @@ class Reader {
       const sound = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n > 0 && n <= 10_000;
       return fig && !c.fig && sound(fig.w) && sound(fig.h) ? { ...c, fig: { w: fig.w, h: fig.h } } : c;
     })) });
+    // (`byPlace`: a table of as many rows and columns as saved, with no words saved to tell them by)
     // (and with rows or columns added, deleted or moved up since: each row with the words it was saved with, or half of them, in the
     // order they were, is that row, and so a column)
-    const refig = (tb: TableData): TableData => {
-      if (!saved?.plain?.length || !Array.isArray(saved.plain) || !saved.plain.every((x) => Array.isArray(x) && x.every((w) => typeof w === 'string')) || !saved.table.rows.some((row) => row.some((c) => c.fig))) return tb;
+    const refig = (tb: TableData, byPlace = false): TableData => {
+      if (!saved?.plain?.length || !Array.isArray(saved.plain) || !saved.plain.every((x) => Array.isArray(x) && x.every((w) => typeof w === 'string')) || !saved.table.rows.some((row) => row.some((c) => c.fig))) return byPlace ? withFigs(tb) : tb;
       const had = saved.plain, now = rows.map((row) => row.map((c) => c.runs.map((x) => x.text).join('')));
       const n = saved.table.cols.length;
       const turned = (lines: string[][], k: number) => Array.from({ length: k }, (_, c) => lines.map((l) => l[c] ?? '').filter((w) => w.trim()).sort());
       const cols = sameLines(turned(had, n), turned(now, m), true);
       // (compared by the columns both have)
       const both = cols.flatMap((was, c) => (was === undefined ? [] : [{ was, c }]));
-      return both.length ? withFigs(tb, sameLines(had.map((l) => both.map((x) => l[x.was] ?? '')), now.map((l) => both.map((x) => l[x.c]))), cols) : tb;
+      return both.length ? withFigs(tb, sameLines(had.map((l) => both.map((x) => l[x.was] ?? '')), now.map((l) => both.map((x) => l[x.c]))), cols) : byPlace ? withFigs(tb) : tb;
     };
     // a table changed in PowerPoint: a column with no words keeps the alignment saved for it, and a cell in it the one saved for it
     // unless PowerPoint wrote another (the cells read tell a column's alignment by those with words)
@@ -4694,7 +4698,7 @@ class Reader {
       return runs ? { ...cell, runs: this.relink(emboldened(runs, r, c), tc, this.plain(tc)) } : cell;
     })) });
     if (saved?.table && saved.table.rows.length === rows.length && saved.table.cols.length === m && (lookNow !== savedTableLook(saved.table) || (typeof saved.pf === 'string' && saved.pf !== printNow.frame))) {
-      this.tables.push({ key: String(saved.key), table: withFigs(withRows({ ...alignSaved(asKept(read)), ...(saved.table.rowH ? { rowH: saved.table.rowH } : {}) })), frame, color, ...lineOwn, ...shown });
+      this.tables.push({ key: String(saved.key), table: refig(withRows({ ...alignSaved(asKept(read)), ...(saved.table.rowH ? { rowH: saved.table.rowH } : {}) }), true), frame, color, ...lineOwn, ...shown });
       return;
     }
     if (saved?.table && saved.table.rows.length === rows.length && saved.table.cols.length === m) {
