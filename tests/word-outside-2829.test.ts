@@ -40,6 +40,19 @@ describe('lists, headers and tracked lists of Word and RTF files', () => {
     }
   });
 
+  it('an item moved in to a level that its list defines itself, or gives no number, keeps one', async () => {
+    const own = `<w:lvlOverride w:ilvl="1">${lvl(1, 'lowerLetter', '%2)')}</w:lvlOverride>`, none = '<w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="none"/><w:lvlText w:val=""/></w:lvl>';
+    for (const [more, over] of [['', own], [none, '']]) {
+      const numbering = `<w:abstractNum w:abstractNumId="0"><w:nsid w:val="00000001"/>${lvl(0)}${more}</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/>${over}</w:num>`;
+      const { doc } = await readDocx(wordFile(['A', 'B', 'C', 'D'].map((x) => item(x, 1)).join(''), numbering));
+      const moved = { ...doc, paras: doc.paras.map((p, i) => (i === 1 ? { ...p, level: 1 } : p)) };
+      const got = await again(moved);
+      expect([got.paras.map((p) => p.list), listMarkers(got.paras).filter((_, i) => i !== 1)]).toEqual([['number', 'number', 'number', 'number'], ['1.', '2.', '3.']]);
+      expect(listMarkers(got.paras)[1]).toMatch(over ? /^a\)$/ : /^a/);
+      expect(listMarkers((await again(got)).paras)).toEqual(listMarkers(got.paras));
+    }
+  });
+
   it('a list in a text box is counted apart from the lists made here in the text', async () => {
     const numbering = `<w:abstractNum w:abstractNumId="0"><w:nsid w:val="00000001"/>${lvl(0)}</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>`;
     const { doc } = await readDocx(wordFile(['A', 'B', 'C', 'D'].map((x) => item(x, 1)).join(''), numbering));
@@ -71,6 +84,26 @@ describe('lists, headers and tracked lists of Word and RTF files', () => {
       expect([got.runs[at].rev, got.runs[at + 1].text[0], got.runs[at + 1].rev], `${kind} ${move} ${after}`).toEqual([rev, '\n', after ? rev : undefined]);
     }
   });
+
+  it.each([['Mendeley Cite', 'mendeley-cite', true], ['no', undefined, false]] as const)('a tracked bibliography of %s manager, with or without entries, is still tracked after saving and opening again', async (_, citeManager, entries) => {
+    for (const kind of ['ins', 'del'] as const) for (const move of [undefined, 'move1']) for (const after of [false, true]) for (const keepCitations of [false, true]) {
+      const rev = revText({ kind, author: 'Researcher', date: '2024-01-01T00:00:00Z', ...(move ? { move } : {}) });
+      const doc: DocText = { ...newDocument(), ...(citeManager ? { citeManager } : {}), references: [ref('a', 'One'), ref('b', 'Two')],
+        runs: [{ text: 'First\n' }, { text: OBJECT_CHAR, obj: 1, rev }, { text: '\n', ...(after ? { rev } : {}) }, { text: 'End' }, ...(entries ? [{ text: OBJECT_CHAR, obj: 2 }] : [])],
+        paras: [{}, {}, {}], objects: { 1: { kind: 'bib' }, ...(entries ? { 2: { kind: 'cite', refs: ['a', 'b'] } } : {}) } as DocText['objects'] };
+      const got = (await readDocx(await writeDocx(doc, deps), { ...deps, async keepBibliography() { return keepCitations; } })).doc;
+      const at = got.runs.findIndex((r) => r.obj !== undefined && got.objects[r.obj].kind === 'bib');
+      expect([got.runs[at].rev, got.runs[at + 1].text[0], got.runs[at + 1].rev], `${kind} ${move} ${after} ${keepCitations}`).toEqual([rev, '\n', after ? rev : undefined]);
+    }
+  });
+
+  it('first page footers that differ in a word are gone through once for each section', () => {
+    const file = (n: number) => u8(`{\\rtf1{\\header h\\par}Text\\par ${Array.from({ length: n }, (_, i) => `\\sect\\sectd\\titlepg{\\footerf ${'{\\b a}{\\i b}'.repeat(3000)} F${i}\\par}T\\par `).join('')}}`);
+    readRtf(file(1));
+    const from = performance.now(), { doc } = readRtf(file(9));
+    expect(performance.now() - from).toBeLessThan(4000);
+    expect(new Set(sectionsOf(doc).map((s) => s.hf.bodies?.firstFooter?.runs.map((r) => r.text).join('').slice(-2))).size).toBe(10);
+  }, 60_000);
 
   it('a long header that many sections go on with is gone through once, not for each', () => {
     const file = (n: number) => u8(`{\\rtf1{\\header ${'{\\b a}{\\i b}'.repeat(3000)}\\par}Text\\par ${Array.from({ length: n }, (_, i) => `\\sect\\sectd\\titlepg{\\footerf {\\b F${i}} x\\par}T\\par `).join('')}}`);

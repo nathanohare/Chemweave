@@ -427,7 +427,7 @@ class DocxWriter {
   /** Word's lists (numbering.xml): the levels of each kind of list (abstractNum), and each list using them (num, by numId from 1). */
   private abstractNums = new Map<string, number>();
   /** Each list's levels (abs), whether it counts from 1 (restart), and a level it starts again at a number of its own (at). */
-  private nums: { abs: number; restart: boolean; at?: { level: number; value: number }; kept?: string }[] = [];
+  private nums: { abs: number; restart: boolean; at?: { level: number; value: number }; kept?: string; /** The file's list (its id there) that this one goes on from: the levels it defines itself are this one's too. */ from?: string }[] = [];
   /** Each list's kind (its key), by numId − 1. */
   private numKeys: string[] = [];
   /**
@@ -505,8 +505,25 @@ class DocxWriter {
 
   /** Whether the file's own list gives this level a number or bullet: an item moved in to one that it leaves out would have none in Word. (A list that only names a list style's has all of that one's.) */
   private keptHasLevel(fileId: string, level: number): boolean {
-    const id = this.keptNumIds.get(fileId)!, { start } = this.keptLevels(this.keptAbsOf.get(id)!);
-    return !start.length || start[level] !== undefined || (this.t.kept?.numbering?.nums[Number(id) - 1]?.xml ?? '').split('<w:lvlOverride ').some((x) => x.startsWith(`w:ilvl="${level}"`) && x.includes('<w:lvl '));
+    const id = this.keptNumIds.get(fileId)!, { start, none } = this.keptLevels(this.keptAbsOf.get(id)!);
+    const own = this.levelsOfNum(fileId);
+    return own.has(level) ? !own.get(level)!.none : !none.has(level) && (!start.length || start[level] !== undefined);
+  }
+
+  private numLevelsMemo = new Map<string, Map<number, { xml: string; start: number; none: boolean }>>();
+  /** The levels that a list of the file (its id there) defines itself, in place of its set of levels' (w:lvlOverride with a w:lvl). */
+  private levelsOfNum(fileId: string): Map<number, { xml: string; start: number; none: boolean }> {
+    const known = this.numLevelsMemo.get(fileId);
+    if (known) return known;
+    const out = new Map<number, { xml: string; start: number; none: boolean }>();
+    for (const o of (this.t.kept?.numbering?.nums.find((n) => n.id === fileId)?.xml ?? '').split('<w:lvlOverride ').slice(1)) {
+      const at = o.indexOf('<w:lvl '), end = o.indexOf('</w:lvl>'), level = Number(/^[^>]*?w:ilvl="(\d)"/.exec(o)?.[1] ?? NaN);
+      if (at < 0 || end < at || !(level < 9)) continue;
+      const x = o.slice(at, end + '</w:lvl>'.length);
+      out.set(level, { xml: x, start: Number(/<w:start w:val="(-?\d+)"/.exec(x)?.[1] ?? 0), none: x.includes('<w:numFmt w:val="none"') });
+    }
+    this.numLevelsMemo.set(fileId, out);
+    return out;
   }
 
   /** Word's counts of the lists made here, by their levels (abstractNum): each level's last number, and a list's own start for a level not yet counted in it. */
@@ -553,25 +570,27 @@ class DocxWriter {
     return id;
   }
 
-  private keptLevelsMemo = new Map<string, { start: number[]; restart: (number | undefined)[] }>();
+  private keptLevelsMemo = new Map<string, { start: number[]; restart: (number | undefined)[]; none: Set<number> }>();
   /** A kept set of levels' start values and restarts (w:start, w:lvlRestart), from its XML (read once). */
-  private keptLevels(abs: string): { start: number[]; restart: (number | undefined)[] } {
+  private keptLevels(abs: string): { start: number[]; restart: (number | undefined)[]; none: Set<number> } {
     const known = this.keptLevelsMemo.get(abs);
     if (known) return known;
     const lv = this.readKeptLevels(abs);
     this.keptLevelsMemo.set(abs, lv);
     return lv;
   }
-  private readKeptLevels(abs: string): { start: number[]; restart: (number | undefined)[] } {
+  private readKeptLevels(abs: string): { start: number[]; restart: (number | undefined)[]; none: Set<number> } {
     const x = this.t.kept?.numbering?.abs.find((a) => a.id === abs)?.xml ?? '';
-    const start: number[] = [], restart: (number | undefined)[] = [];
-    for (const m of x.matchAll(/<w:lvl\b[^>]*?w:ilvl="(\d+)"[^>]*>([\s\S]*?)<\/w:lvl>/g)) {
+    const start: number[] = [], restart: (number | undefined)[] = [], none = new Set<number>();
+    for (const m of x.matchAll(/<w:lvl\b[^>]*?w:ilvl="(\d+)"[^>/]*>([\s\S]*?)<\/w:lvl>/g)) {
       const i = Number(m[1]);
+      // (a level that shows no number is none to put an item in)
+      if (m[2].includes('<w:numFmt w:val="none"')) { none.add(i); continue; }
       start[i] = Number(/<w:start w:val="(-?\d+)"/.exec(m[2])?.[1] ?? 0);
       const r = /<w:lvlRestart w:val="(\d+)"/.exec(m[2]);
       if (r) restart[i] = Number(r[1]);
     }
-    return { start, restart };
+    return { start, restart, none };
   }
 
   /** The start overrides of a written list (w:lvlOverride/w:startOverride): a kept one's from its XML, one made here from its own. */
@@ -602,7 +621,7 @@ class DocxWriter {
    * The number Word gives the next item of written list `id` (on kept levels `abs`) at level `L`,
    * counted as the file reader counts (docx-read.ts listNumbers); `commit` counts the item.
    */
-  private wordNext(id: string, abs: string, L: number, commit: boolean): number {
+  private wordNext(id: string, abs: string, L: number, commit: boolean, fileId: string): number {
     const lv = this.keptLevels(abs);
     const was = this.wordCounts.get(abs) ?? { c: [], pend: [] };
     const st = commit ? was : { c: [...was.c], pend: [...was.pend] };
@@ -611,7 +630,7 @@ class DocxWriter {
       for (const [l, v] of this.startsOf(id)) st.pend[l] = v;
       if (commit) this.wordUsed.add(id);
     }
-    if (st.pend[L] !== undefined) { st.c[L] = st.pend[L]; st.pend[L] = undefined; } else st.c[L] = st.c[L] === undefined ? lv.start[L] ?? 0 : st.c[L]! + 1;
+    if (st.pend[L] !== undefined) { st.c[L] = st.pend[L]; st.pend[L] = undefined; } else st.c[L] = st.c[L] === undefined ? this.levelsOfNum(fileId).get(L)?.start ?? lv.start[L] ?? 0 : st.c[L]! + 1;
     for (let m = L + 1; m < 9; m++) {
       const r = lv.restart[m];
       const after = r === undefined || r > m ? m : r;
@@ -630,18 +649,18 @@ class DocxWriter {
     const kept = this.keptNumIds.get(fileId);
     if (!kept) return undefined;
     const abs = this.keptAbsOf.get(kept)!;
-    if (!numbered) { this.wordNext(kept, abs, L, true); return kept; }
+    if (!numbered) { this.wordNext(kept, abs, L, true, fileId); return kept; }
     const shown = this.shownN;
     if (shown === undefined) return undefined;
     let id = this.keptRun.get(fileId) ?? kept;
-    if (this.wordNext(id, abs, L, false) !== shown) {
-      this.nums.push({ abs: -1, kept: abs, restart: false, at: { level: L, value: shown } });
+    if (this.wordNext(id, abs, L, false, fileId) !== shown) {
+      this.nums.push({ abs: -1, kept: abs, restart: false, at: { level: L, value: shown }, from: fileId });
       this.numKeys.push('');
       id = String(this.nums.length + this.keptNumCount);
       this.keptRun.set(fileId, id);
       this.keptAbsOf.set(id, abs);
     }
-    this.wordNext(id, abs, L, true);
+    this.wordNext(id, abs, L, true, fileId);
     return id;
   }
 
@@ -991,7 +1010,7 @@ class DocxWriter {
           // (and the marks of the moved text it begins or ends)
           const edge = this.moveEdges.get(r);
           const lines = o?.kind === 'toc' ? this.contents(o.levels, ps, o.look, !o.noLinks) : o?.kind === 'tof' ? this.figureList(o.name, ps)
-            : o?.kind === 'index' ? this.indexField(o, ps) : o?.kind === 'toa' ? this.toaField(o, ps) : this.bibliography(r.obj!, ps);
+            : o?.kind === 'index' ? this.indexField(o, ps) : o?.kind === 'toa' ? this.toaField(o, ps) : this.bibliography(r.obj!, ps, r.rev);
           out.push((edge?.before ?? '') + this.cmtRound(r, this.trackedLines(lines, r, r === runs[runs.length - 1] ? markRev[p] : undefined)) + (edge?.after ?? ''));
         }
         if (part.some((x) => x.text) || own.xe || own.ta) out.push(await partPara(true));
@@ -1681,7 +1700,7 @@ class DocxWriter {
    * in italics and bold as the style prints it, all inside a hidden bookmark so it is found
    * again when the file is opened here.
    */
-  private bibliography(id: number, ps: ParaStyle): string {
+  private bibliography(id: number, ps: ParaStyle, rev?: string): string {
     const t = this.t;
     const st = styleOf(t, undefined);
     const entries = bibliography(t, this.gone);
@@ -1707,7 +1726,7 @@ class DocxWriter {
       paras[0] = `<w:bookmarkStart w:id="${mark}" w:name="${name}"/>${paras[0]}`;
       paras[paras.length - 1] += `<w:bookmarkEnd w:id="${mark}"/>`;
       this.model.bibliographies ??= {};
-      this.model.bibliographies[id] = { text: entries.map((e) => `${e.label}\t${piecesText(e.pieces)}`).join('\n'), ps };
+      this.model.bibliographies[id] = { text: entries.map((e) => `${e.label}\t${piecesText(e.pieces)}`).join('\n'), ps, ...(rev && !entries.length ? { rev } : {}) };
     }
     const out = paras.map((x) => `<w:p>${entries.length ? pPr : '<w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr>'}${x}</w:p>`).join('');
     return app === 'mendeley-cite' ? `<w:sdt><w:sdtPr><w:tag w:val="${bibInstr(app).tag}"/><w:id w:val="${this.sdtId++}"/></w:sdtPr><w:sdtContent>${out}</w:sdtContent></w:sdt>` : out;
@@ -3340,7 +3359,8 @@ class DocxWriter {
     for (const a of kept?.abs ?? []) out.push(a.xml.replace(/(<w:abstractNum\b[^>]*?w:abstractNumId=")[^"]*"/, `$1${keptAbs.get(a.id)}"`));
     this.nums.forEach((n, k) => {
       const over = (i: number, v: number) => `<w:lvlOverride w:ilvl="${i}"><w:startOverride w:val="${v}"/></w:lvlOverride>`;
-      const restart = n.restart ? Array.from({ length: 9 }, (_, i) => over(i, n.at?.level === i ? n.at.value : 1)).join('') : n.at ? over(n.at.level, n.at.value) : '';
+      const levels = n.from !== undefined ? this.levelsOfNum(n.from) : undefined;
+      const restart = levels?.size ? Array.from({ length: 9 }, (_, i) => { const x = levels.get(i)?.xml ?? '', v = n.at?.level === i ? `<w:startOverride w:val="${n.at.value}"/>` : ''; return x || v ? `<w:lvlOverride w:ilvl="${i}">${v}${x}</w:lvlOverride>` : ''; }).join('') : n.restart ? Array.from({ length: 9 }, (_, i) => over(i, n.at?.level === i ? n.at.value : 1)).join('') : n.at ? over(n.at.level, n.at.value) : '';
       out.push(`<w:num w:numId="${k + 1 + K}"><w:abstractNumId w:val="${n.kept !== undefined ? keptAbs.get(n.kept) : n.abs + A}"/>${restart}</w:num>`);
     });
     for (const n of kept?.nums ?? []) {

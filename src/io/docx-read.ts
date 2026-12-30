@@ -754,7 +754,7 @@ class DocxReader {
   /** Keep reference managers' citations and bibliographies as Word showed them (asked on open). */
   keepBib = false;
   /** A manager's bibliography being kept: the runs of each of its paragraphs, as read. */
-  private capture: { id: number; paras: TextRun[][] } | null = null;
+  private capture: { id: number; paras: TextRun[][]; /** For a content control's: the tracked changes its text is in. */ revs?: Set<string | undefined> } | null = null;
   /** Citations and bibliographies kept as Word showed them, by object id. */
   private keptCites: number[] = [];
   private keptBibs: number[] = [];
@@ -2050,10 +2050,11 @@ class DocxReader {
           if (!this.isChunk && this.sdtTag(el) === 'MENDELEY_BIBLIOGRAPHY') {
             const id = this.managedBibliography();
             // kept as Word had it: its paragraphs become the bibliography's entries
-            if (this.keepBib && !this.capture) {
-              this.capture = { id, paras: [] };
+            // (and read for its tracked change, which its text and the ends of its paragraphs are in)
+            if (!this.capture) {
+              this.capture = { id, paras: [], revs: new Set() };
               this.blocks(kids(kid(el, 'sdtContent')));
-              this.keepEntries();
+              if (this.keepBib) this.keepEntries(); else this.capture = null;
             }
             break;
           }
@@ -2634,10 +2635,15 @@ class DocxReader {
       last.pageBreak = false;
       popped = true;
     }
+    if (this.capture?.revs) for (const r of this.capture.paras[this.capture.paras.length - 1]) if (r.text) this.capture.revs.add(r.rev);
     if (inToc && ctx.pieces.every((pc) => !pc.runs.length)) {
       // (the end of the list's last line is the end of the paragraph the list is in here: the change that end is in, or none)
       const held = this.out[this.out.length - 1], listed = held?.runs[held.runs.length - 1]?.obj, kind = listed === undefined ? undefined : this.objects[listed]?.kind;
-      if (kind === 'toc' || kind === 'tof' || kind === 'index' || kind === 'toa' || kind === 'bib') held.markRev = this.markChange(kid(pPr, 'rPr'), [held]);
+      if (kind === 'toc' || kind === 'tof' || kind === 'index' || kind === 'toa' || kind === 'bib') {
+        const revs = this.capture?.revs, at = held.runs.length - 1;
+        if (revs && kind === 'bib') held.runs[at] = { ...held.runs[at], rev: revs.size === 1 ? [...revs][0] : undefined };
+        held.markRev = this.markChange(kid(pPr, 'rPr'), [held]);
+      }
       // (a break after the contents' end in this paragraph: the text after it starts the page or column)
       const ended = !this.capture && !this.nearest((f) => !!f.toc, 'contents');
       const page = popped || !!own.pageBreak || ctx.pieces.some((pc) => pc.pageBreak), column = ctx.pieces.some((pc) => pc.colBreak);
@@ -4135,8 +4141,8 @@ class DocxReader {
         const id = this.nextId++;
         this.objects[id] = { kind: 'bib' };
         // (put in, taken out or moved while tracking: each of its runs is in the change)
-        const revs = new Set(group.flatMap((g) => g.runs.map((r) => r.rev))), rev = revs.size === 1 ? [...revs][0] : undefined;
-        out.push({ ...p, ps: cleanPara(mine.ps ?? {}), runs: [{ ...p.mark, rev, obj: id, text: OBJECT_CHAR }], style: mine.ps?.style ?? 'Normal', bib: undefined, markRev: group[group.length - 1].markRev });
+        const revs = new Set(group.flatMap((g) => g.runs.map((r) => r.rev))), rev = revs.size === 1 ? [...revs][0] : revs.size === 0 && typeof mine.rev === 'string' ? mine.rev : undefined, end = group[group.length - 1].markRev;
+        out.push({ ...p, ps: cleanPara(mine.ps ?? {}), runs: [{ ...p.mark, rev, obj: id, text: OBJECT_CHAR }], style: mine.ps?.style ?? 'Normal', bib: undefined, markRev: end && !revs.size && rev && parseRev(rev)?.kind === parseRev(end)?.kind && parseRev(rev)?.author === parseRev(end)?.author ? rev : end });
       } else for (const g of group) out.push(g);
       i = j;
     }

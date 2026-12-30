@@ -145,9 +145,16 @@ function sameBodies(a: HeaderFooter['bodies'], b: HeaderFooter['bodies'], object
     const x = a[k], y = b[k];
     if (x === y) return true;
     if (!x || !y || textLength(x) !== textLength(y)) return false;
-    return JSON.stringify(x) === JSON.stringify(y) || (!!objects && contentKey(x, objects) === contentKey(y, objects));
+    // (the two of a file are asked about many times over, for each way that one section may go on with the other)
+    const met = lastSame.get(x);
+    if (objects && met?.to === y && met.objects === objects) return met.same;
+    const same = JSON.stringify(x) === JSON.stringify(y) || (!!objects && contentKey(x, objects) === contentKey(y, objects));
+    if (objects) lastSame.set(x, { to: y, objects, same });
+    return same;
   });
 }
+/** What each body read from a file was last compared with. */
+const lastSame = new WeakMap<HfBody, { to: HfBody; objects: Record<number, DocObject | undefined>; same: boolean }>();
 const textLength = (b: HfBody): number => b.runs.reduce((n, r) => n + r.text.length, 0);
 
 /** Whether a header and footer have text or anything else of their own for a first page (Word keeps it with Different First Page off too). */
