@@ -61,7 +61,7 @@ import { changeCells, flatText, type OwnText, type CellPlace, type TextPlace } f
 import { askLink, followLink, linkMenuLines, linkTip } from './links-ui';
 import { DocSiPanel, DocSiUI, whyNotInHeader, type SiAccess } from './doc-si';
 import { paintCanRun } from './can-run';
-import { bookmarkName, linkAtPoint, shownLinkAt, linkSpans } from '../links';
+import { bookmarkName, linkAtPoint, onText, shownLinkAt, linkSpans } from '../links';
 import { compareMessage, compareTitle, titlesKeptMessage } from '../document/compare-names';
 import { addBookmark, bareMarks, bookmarkInner, bookmarkPara, bookmarksOf, docPlaces, ownEntries, pastedInnerMarks, pastedMarks, placeLink, placeName, removeBookmark, takenParas, withoutTaken } from '../document/bookmarks';
 import { DocComments } from './doc-comments';
@@ -2417,7 +2417,9 @@ export class DocumentMode {
     }
     // a link here
     // (the one the character clicked is of: on the right half of a link's last character the nearest place in the text is the start of the link after it)
-    const links = linkSpans(ed.t.runs), under = (point && offset >= 0 ? linkAtPoint(ed.layout(), ed.t.runs, point.x, point.y) : null) ?? links.find((s) => s.start <= offset && s.end > offset) ?? links.find((s) => s.end === offset);
+    const links = linkSpans(ed.t.runs), under = (point && offset >= 0 ? linkAtPoint(ed.layout(), ed.t.runs, point.x, point.y) : null)
+      // (a right-click on the space beside a link is on no link, though the nearest place is the link's end)
+      ?? (point && offset >= 0 && onText(ed.layout(), point.x, point.y) ? undefined : links.find((s) => s.start <= offset && s.end > offset) ?? links.find((s) => s.end === offset));
     const linkHere = under?.link;
     if (under) {
       if (word || issue) line();

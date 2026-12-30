@@ -110,6 +110,9 @@ export interface Adduct {
   label: string;
 }
 
+/** An ion's label with a sign typed full width as the plain one, and a charge typed as several signs as a number and one: "[M+2H]⁺⁺" as "[M+2H]2+". */
+export const oneCharge = (text: string): string => text.replace(/[＋－]/g, (c) => (c === '＋' ? '+' : '-')).replace(/\]\s?([+\-−⁺⁻])\1{1,3}(?=\s*$)/, (all, sign: string) => `]${all.replace(/^\]\s?/, '').length}${sign === '⁺' ? '+' : sign === '⁻' ? '-' : sign}`);
+
 /**
  * Read an adduct: "[M+H]+", "[M+H]⁺", "M+Na", "[M-H]-", "[M+2H]2+", "[2M+NH4]+", "[M+H-H2O]+", "[M]+".
  * When the charge isn't written it comes from the ions (M+Na is +1, M−H is −1). Throws with a
@@ -119,6 +122,7 @@ export function parseAdduct(text: string): Adduct {
   // (no adduct is this long: a cap keeps a long run of raised digits from slowing the reading below)
   if (text.replace(/\s+/g, '').length > MAX_ADDUCT_LENGTH) throw new Error(`“${text.slice(0, 20)}…” is too long to be an adduct. Write it like “[M+H]+”.`);
   // (a charge raised as ⁺ ⁻ ² … is read as + − 2 …)
+  text = oneCharge(text);
   const raised: Record<string, string> = { '⁺': '+', '⁻': '-', '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9' };
   const plain = (d: string) => d.replace(/[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => raised[c]!);
   // (a raised number at the start is the number of M, ²M+H; one before an element is its mass

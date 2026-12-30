@@ -231,8 +231,10 @@ export class SheetNotes {
         // (a sort that ends while the name is asked for takes the comment along: the reply goes where it is then)
         const was = this.noteOn(s, r, c), same = (n: CellNote | undefined) => !!was && !!n && n.text === was.text && n.author === was.author && n.date === was.date;
         return this.host.askName().then((ok) => {
-          if (!ok || same(this.noteOn(s, r, c))) { if (ok) add(); return ok; }
-          const at = [...s.notes].find(([, n]) => same(n))?.[0];
+          // (the comment itself first: a copy of it, with the same author, date and text, can be where it was)
+          const itself = was && [...s.notes].find(([, n]) => n === was)?.[0];
+          if (!ok || (itself === undefined ? same(this.noteOn(s, r, c)) : itself === keyOf(r, c))) { if (ok) add(); return ok; }
+          const at = itself ?? [...s.notes].find(([, n]) => same(n))?.[0];
           if (at !== undefined) void this.actions(s, rowOf(at), colOf(at)).reply(text);
           return at !== undefined;
         });

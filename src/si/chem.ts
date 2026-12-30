@@ -14,7 +14,7 @@
 // has them through RDKit); the electron mass is CODATA 2018 (chem/hrms.ts).
 
 import { ISOTOPES, hydrogenLabelKey, tooManyForPattern } from '../chem/analysis';
-import { ALIASES, ELECTRON, MAX_ADDUCT_LENGTH, lostTfaIsAcid, partCharge, raisedMassNumbers } from '../chem/hrms';
+import { ALIASES, ELECTRON, MAX_ADDUCT_LENGTH, lostTfaIsAcid, oneCharge, partCharge, raisedMassNumbers } from '../chem/hrms';
 import { elementNumber, isMetal, SYMBOLS } from '../chem/elements';
 import { isotopeMassOf, mostCommonIsotope } from './isotope-masses';
 import { DEEP_LIMIT, longestPathBound, v2000Lines } from '../chem/engine-guard';
@@ -421,7 +421,7 @@ export function parseAdduct(label: string): Adduct {
 
 /** "[M+NH4]+" → "[M+NH4]⁺" (the charge as superscript, minus signs as −). */
 export function adductDisplay(label: string): string {
-  const m = /^(\[.*\])\s*([•·.]?[\d⁰¹²³⁴-⁹]*[•·.]?[+\-−⁺⁻][•·.]?)$/.exec(label.trim());
+  const m = /^(\[.*\])\s*([•·.]?[\d⁰¹²³⁴-⁹]*[•·.]?[+\-−⁺⁻][•·.]?)$/.exec(oneCharge(label.trim()));
   if (!m) return label;
   const charge = m[2].replace(/−/g, '-').replace(/[.·]/g, '•');
   return m[1].replace(/-/g, '−') + charge.replace(/[0-9+-]/g, (c) => '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻'['0123456789+-'.indexOf(c)]);

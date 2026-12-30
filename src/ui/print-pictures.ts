@@ -120,8 +120,8 @@ function picturesInStyles(svg: string): StylePicture[] {
       const quote = quoteAt(i);
       if (svg[i] === '\\') i += 2;
       else if (svg.startsWith('/*', i)) { const to = svg.indexOf('*/', i + 2); i = to < 0 ? svg.length : to + 2; }
-      // (the end of a text that has the bracket in it, --label: "image(";, not the start of one)
-      else if (quote && /^\s*[;}]/.test(svg.slice(i + 1, i + 20))) break;
+      // (the end of a text that has the bracket in it, --label: "image("; or "image(" !important or "image(" attr(x), not the start of one)
+      else if (quote && /^\s*(?:[;}]|!\s*important|\/\*|(?:attr|counters?|var)\()/i.test(svg.slice(i + 1, i + 24))) break;
       else if (quote) {
         const to = closing(i + quote.length, quote);
         if (to < 0) break;
