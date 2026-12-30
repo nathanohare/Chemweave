@@ -79,7 +79,7 @@ describe('melting points and densities', () => {
     expect(read('mp 120 °C (loses water, melts at 200 °C), lit. 199 °C.').unrecognised.join()).toContain('lit. 199 °C');
     for (const t of ['loses water', 'loses water; lit. mp 118 °C', 'loses water on heating; no melting below 300 °C']) expect(read(`mp 120 °C (${t}).`).values.mp.value, t).toBe('120');
   });
-  it('takes no heating rate for a melting point', () => { for (const t of ['10 K·H⁻¹, 180 °C', '10 K H-1; 180 °C', '10 K PER H; 180 °C']) { expect(readMeltingPoint([t]), t).toEqual({ c: 180 }); expect(tempCell(t)?.value, t).toBe(180); }
+  it('takes no heating rate for a melting point', () => { for (const t of ['10 K·H⁻¹, 180 °C', '10 K PER H; 180 °C']) { expect(readMeltingPoint([t]), t).toEqual({ c: 180 }); expect(tempCell(t)?.value, t).toBe(180); }
     for (const t of ['10 K/min, 180 °C', '10 K·H⁻¹, 180 °C', '10 °C/min, 180 °C']) expect(read(`mp ${t}.`).values.mp.value, t).toBe('180'); });
   it("takes no gas's density against air for a liquid's", () => { expect(densityCell('1.2 (air (25 °C, 1.013 bar) = 1)')?.value).toBeNull(); });
 });
