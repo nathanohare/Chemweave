@@ -9,7 +9,7 @@ import { isHidden } from '../live/visible';
 import { arrowMid, boxOf, shapeMid, shapeTurn, turnsIn } from '../objects';
 import { inkLine, isHighlighterInk } from '../design/ink';
 import { bracketRegions } from './polymer';
-import { moveItemShape, reactionSteps, ROLE_LIMITS, ROLES, schemeItems, type Item } from './reaction';
+import { moveItemShape, reactionSteps, ROLE_LIMITS, ROLES, STACK_BONDS, schemeItems, type Item } from './reaction';
 import type { Measure } from '../editor/arrange';
 import { arrowTextRefs, labelsOf } from './scheme-layout';
 import { captionSpecies } from './species';
@@ -130,12 +130,12 @@ export function moveShapesRound(doc: Doc, round: ReadonlyMap<string, readonly nu
 
 /**
  * How far the boxes and brackets drawn round each structure (`round`, from shapesRound), with the text beside them
- * (`beside`, from textBeside), reach past the structure's own box, by its ref: the room to leave for them. No more than lets an arrow that is put
- * `gap` past it still be read as the structure's (ROLE_LIMITS.reach).
+ * (`beside`, from textBeside), reach past the structure's own box, by its ref: the room to leave for them, but no more than
+ * lets the arrow still be read as the structure's (mostRoom, mostStackRoom).
  */
-export function reachRound(doc: Doc, m: Measure, items: readonly Item[], round: ReadonlyMap<string, readonly number[]>, beside: ReadonlyMap<string, readonly number[]>, gap: number): Map<string, { l: number; t: number; r: number; b: number }> {
+export function reachRound(doc: Doc, m: Measure, items: readonly Item[], round: ReadonlyMap<string, readonly number[]>, beside: ReadonlyMap<string, readonly number[]>): Map<string, { l: number; t: number; r: number; b: number }> {
   const out = new Map<string, { l: number; t: number; r: number; b: number }>();
-  const most = Math.max(0, (ROLE_LIMITS.reach - 0.1) * doc.style.bondLength - gap), room = (v: number): number => Math.min(most, Math.max(0, v));
+  const room = (v: number): number => Math.max(0, v);
   for (const it of items) {
     const ids = round.get(it.ref);
     if (!ids?.length) continue;
@@ -146,6 +146,11 @@ export function reachRound(doc: Doc, m: Measure, items: readonly Item[], round: 
   }
   return out;
 }
+
+/** The most room to leave past a structure for a box round it, so an arrow that is put `gap` past the room is still read as the structure's (ROLE_LIMITS.reach). */
+export const mostRoom = (bond: number, gap: number): number => Math.max(0, (ROLE_LIMITS.reach - 0.1) * bond - gap);
+/** ... and between an arrow and a structure over or under it, `gap` from the room, which has to stay near enough to be the arrow's (STACK_BONDS). */
+export const mostStackRoom = (bond: number, gap: number): number => Math.max(0, (STACK_BONDS - 0.1) * bond - gap);
 
 /** A box with the room `reach` round it (reachRound). */
 export const outerBox = (b: Item['box'], reach?: { l: number; t: number; r: number; b: number }): Item['box'] => (reach ? { x1: b.x1 - reach.l, y1: b.y1 - reach.t, x2: b.x2 + reach.r, y2: b.y2 + reach.b } : b);

@@ -16,9 +16,10 @@ import { shapesRound } from '../src/chem/scheme-shapes';
 import { Deck } from '../src/deck/deck';
 import type { Selection } from '../src/editor/arrange';
 import { Editor } from '../src/editor/editor';
-import { cdxmlDrawing, pastedElementListNote } from '../src/io/clipboard';
+import { cdxmlDrawing, insertDrawing, pastedElementListNote } from '../src/io/clipboard';
 import { readPptx } from '../src/io/pptx-read';
 import { writePptx, type DeckData } from '../src/io/pptx-write';
+import { copiedDrawing } from '../src/io/extract-drawing';
 import { Doc, type Arrow, type Shape } from '../src/model';
 import { arrowMid, elbowRoute, gluePoint, polylineLength, portNear } from '../src/objects';
 import { Renderer } from '../src/render/renderer';
@@ -89,6 +90,55 @@ describe('structures in uneven or very wide boxes in a scheme that is arranged',
   });
 });
 
+describe('a box round a structure that a tidied scheme leaves room for', () => {
+  const all = (d: Doc) => ({ atoms: new Set(d.atoms.keys()), arrows: new Set(d.arrows.keys()), captions: new Set(d.captions.keys()), shapes: new Set(d.shapes.keys()) });
+  const ethane = (d: Doc, x: number, y: number, side: number, up = side, tall = 0): void => {
+    const a = d.addAtom(x, y - tall / 2), b = d.addAtom(x + (tall ? 0 : 14.4), y + tall / 2);
+    d.addBond(a.id, b.id);
+    if (side) d.addShape({ kind: 'rect', x1: x - side, y1: y - tall / 2 - up, x2: x + (tall ? 0 : 14.4) + side, y2: y + tall / 2 + up });
+  };
+  const steps = (d: Doc) => reactionSteps(d, schemeItems(d, plainMeasure(d))).map((s) => [s.roles.reactants.length, s.roles.above.length + s.roles.below.length, s.roles.products.length]);
+  const clean = (d: Doc) => { const m = plainMeasure(d), plan = planCleanUp(d, m); if (plan) applySchemePlan(d, m, plan); };
+  it('keeps the structures of a diagonal arrow its own', () => {
+    for (const wide of [20, 25, 30, 60]) {
+      const doc = new Doc();
+      doc.edit('build', () => { ethane(doc, 0, 0, wide); ethane(doc, 130, 130, wide); doc.addArrow({ ...LINE, tail: { x: 38, y: 32 }, head: { x: 106, y: 100 } } as Omit<Arrow, 'id'>); });
+      expect(steps(doc), `${wide} before`).toEqual([[1, 0, 1]]);
+      clean(doc);
+      expect(steps(doc), `${wide}`).toEqual([[1, 0, 1]]);
+      // (the same without the roles stored with the arrow)
+      doc.bulk(() => { for (const r of doc.arrows.values()) doc.updateArrow(r.id, { step: undefined }); });
+      expect(steps(doc), `${wide} read again`).toEqual([[1, 0, 1]]);
+    }
+  });
+  it('keeps a boxed structure over or under the arrow one of its conditions, however often it is tidied', () => {
+    for (const low of [5, 15, 20]) for (const side of [1, -1]) for (const n of low > 5 ? [1] : [1, 2]) {
+      const doc = new Doc();
+      doc.edit('build', () => { ethane(doc, 0, 0, 0); ethane(doc, 180, 0, 0); ethane(doc, 88, -21 * side, low); if (n > 1) ethane(doc, 88, -38 * side, 0); doc.addArrow({ ...LINE, tail: { x: 30, y: 0 }, head: { x: 165, y: 0 } } as Omit<Arrow, 'id'>); });
+      expect(steps(doc), `${low} before`).toEqual([[1, n, 1]]);
+      for (let k = 0; k < 3; k++) { clean(doc); expect(steps(doc), `${low} ${side} time ${k + 1}`).toEqual([[1, n, 1]]); }
+    }
+  });
+  it('leaves the rows of Arrange Scheme near enough that each goes on from the one above', () => {
+    for (const up of [20, 31, 50]) {
+      const doc = new Doc(), m = plainMeasure(doc);
+      doc.edit('build', () => { for (let k = 0; k < 3; k++) { ethane(doc, 150 * k, 0, 10, up, 14.4); if (k) doc.addArrow({ ...LINE, tail: { x: 150 * k - 125, y: 0 }, head: { x: 150 * k - 25, y: 0 } } as Omit<Arrow, 'id'>); } });
+      expect(steps(doc)).toEqual([[1, 0, 1], [1, 0, 1]]);
+      applyArrange(doc, m, planArrange(doc, m, all(doc), { kind: 'rows', perRow: 1 })!);
+      doc.bulk(() => { for (const r of doc.arrows.values()) doc.updateArrow(r.id, { step: undefined }); });
+      expect(steps(doc), `${up}`).toEqual([[1, 0, 1], [1, 0, 1]]);
+    }
+  });
+  it('keeps every step of a cycle and of a scheme down the page', () => {
+    for (const kind of ['cycle', 'down'] as const) {
+      const doc = new Doc(), m = plainMeasure(doc);
+      doc.edit('build', () => { for (let k = 0; k < 4; k++) { ethane(doc, 150 * k, 0, 40); if (k) doc.addArrow({ ...LINE, tail: { x: 150 * k - 90, y: 0 }, head: { x: 150 * k - 45, y: 0 } } as Omit<Arrow, 'id'>); } });
+      applyArrange(doc, m, planArrange(doc, m, all(doc), { kind })!);
+      expect(steps(doc).filter((s) => s[0] === 1 && s[2] === 1).length, kind).toBeGreaterThanOrEqual(3);
+    }
+  });
+});
+
 describe('a name written inside a box round a structure', () => {
   it('goes where the box goes', () => {
     const { doc, boxes, name } = boxed(), gap = (): number => doc.captions.get(name)!.x - doc.shapes.get(boxes[1])!.x1;
@@ -149,6 +199,13 @@ describe('a chiral flag drawn beside a structure and stuck to nothing', () => {
     expect([doc.atoms.size, doc.shapes.size]).toEqual([0, 0]);
     doc.undo();
     expect(doc.shapes.has(flag)).toBe(true);
+  });
+  it('is the copy\'s own when the copy is put over the original, as Ctrl+drag does', () => {
+    const { doc, ids, flag } = flagged(), old = new Set(ids);
+    const part = copiedDrawing(doc, { ...NONE(), atoms: new Set(ids), bonds: new Set(doc.bonds.keys()), shapes: new Set([flag]) }), pb = part.bounds()!;
+    insertDrawing(doc, part, { x: (pb.x1 + pb.x2) / 2, y: (pb.y1 + pb.y2) / 2 }, 'Copy');
+    const copy = [...doc.shapes.values()].find((s) => isChiralFlag(s) && s.id !== flag)!;
+    expect(copy.pin?.ref.some((id) => old.has(id))).toBe(false);
   });
   it('is not taken from a structure beside it that stays', () => {
     const { doc, ed, ids, flag } = flagged();

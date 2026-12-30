@@ -10,9 +10,9 @@ import type { Rect, Vec } from '../geom';
 import { add, cross, dot, mul, sub, fromAngle, dist } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { ROLE_LISTS } from './gone-atoms';
-import { atomsShiftedBy, moveItemShape, arrowFrame, inFrame, interpretArrow, isStep, rolesOf, itemFinder, schemeItems, type Item, isShownStep } from './reaction';
+import { atomsShiftedBy, moveItemShape, arrowFrame, inFrame, interpretArrow, isStep, rolesOf, itemFinder, schemeItems, type Item, isShownStep, rowBelow } from './reaction';
 import { arrowTextRefs, isLockedItem, labelsOf, lockedParts, spacing, fittedLength, prefsOf, withSchemePrefs, type SchemePrefs } from './scheme-layout';
-import { moveShapesRound, moveTextBeside, outerBox, reachRound, shapesRound, textBeside } from './scheme-shapes';
+import { moveShapesRound, moveTextBeside, mostRoom, outerBox, reachRound, shapesRound, textBeside } from './scheme-shapes';
 import { focalPoint } from './focal';
 import { smallHead } from './mechanism';
 import { figureHeld } from '../editor/frames';
@@ -68,8 +68,9 @@ export interface Scope { atoms: Set<number>; captions: Set<number>; shapes: Set<
 
 /** A structure, or starting materials joined by + signs, that the scheme leads into or out of. */
 /** `focus`: the own focal point of its one structure, which goes on the arrows' line in a row. */
+/** `room`: how much of its box, over and under its structures alike, is the room for boxes drawn round them. */
 /** `over`, `under`: how far its structures' numbers and other labels reach above and below its box. */
-interface Node { items: Item[]; box: Rect; focus?: Vec; over?: number; under?: number }
+interface Node { items: Item[]; box: Rect; focus?: Vec; room?: number; over?: number; under?: number }
 /** One step: an arrow (made new when there isn't one) from one node to the next, with its conditions. */
 /**
  * `reactants` and `products`: the step's own, where it has them. A node can hold more than one
@@ -253,10 +254,11 @@ export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
   for (const it of reading) { const n = nodes.length; nodes.push({ items: [it], box: { ...it.box } }); nodeOf.set(it, n); parent.set(it, it); }
 
   // (with the room for a box or brackets drawn round a structure, which go with it: as much on both sides, so the structures and not the boxes line up)
-  const round = shapesRound(doc, items), reach = reachRound(doc, m, items, round, textBeside(doc, items, round), spacing(bond).gap);
+  const round = shapesRound(doc, items), reach = reachRound(doc, m, items, round, textBeside(doc, items, round)), most = mostRoom(bond, spacing(bond).gap);
   if (reach.size) for (const n of nodes) {
     const o = n.items.map((it) => outerBox(it.box, reach.get(it.ref))).reduce(union), b = n.box;
-    const x = Math.max(b.x1 - o.x1, o.x2 - b.x2, 0), y = Math.max(b.y1 - o.y1, o.y2 - b.y2, 0);
+    const x = Math.min(most, Math.max(b.x1 - o.x1, o.x2 - b.x2, 0)), y = Math.min(most, Math.max(b.y1 - o.y1, o.y2 - b.y2, 0));
+    n.room = y;
     n.box = { x1: b.x1 - x, y1: b.y1 - y, x2: b.x2 + x, y2: b.y2 + y };
   }
 
@@ -577,11 +579,11 @@ class Layout {
       rowsOf[rowsOf.length - 1].push(k);
     }
     // how far a row reaches above and below its middle line
-    const extent = (ks: number[], withFirst: boolean) => {
+    const extent = (ks: number[], withFirst: boolean, /** Without the room for boxes. */ bare = false) => {
       let up = 0, dn = 0;
       const ns = ks.map((k) => path[k + 1]);
       if (withFirst && ks.length) ns.push(path[ks[0]]);
-      for (const i of ns) { up = Math.max(up, upOf(i)); dn = Math.max(dn, downOf(i)); }
+      for (const i of ns) { const room = bare ? nodes[i].room ?? 0 : 0; up = Math.max(up, upOf(i) - room); dn = Math.max(dn, downOf(i) - room); }
       for (const k of ks) { const r = this.reach(link(k), right); up = Math.max(up, r.above); dn = Math.max(dn, r.below); }
       return { up, dn };
     };
@@ -611,7 +613,10 @@ class Layout {
       if (!snake) {
         // the next row starts at the left with its arrow
         const e = extent(ks, false);
-        axis += dn + 1.6 * bond + e.up;
+        // (no further down than where its step is still read as going on from the end of the row above: linkRows)
+        const last = nodes[path[ks[0]]], low = minOf(last.items.filter((it) => it.atoms.length).map((it) => height(it.box)));
+        const bare = extent(rowsOf[r - 1], r === 1, true).dn + 1.6 * bond + extent(ks, false, true).up;
+        axis += Math.max(bare, Math.min(dn + 1.6 * bond + e.up, rowBelow(Number.isFinite(low) ? low : 0, bond) - 0.1 * bond));
         dn = e.dn;
         lay(ks, this.origin.x, axis, 1);
         continue;
