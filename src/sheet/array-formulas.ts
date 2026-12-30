@@ -240,10 +240,9 @@ export function fileFormula(text: string, dynamic: boolean, /** Excel's own func
   const toks = tokens(text);
   const asTyped = () => {
     // a formula that can't even be split into its parts: written as it is, with
-    // @( … ) as Excel spells it (SINGLE in a dynamic array formula, left out in an old-style one),
-    // outside text in quotes and quoted sheet names (a table's [@Column] has no bracket after its @)
-    const raw = text.startsWith('=') ? text.slice(1) : text;
-    return raw.split(/("(?:[^"]|"")*"|'(?:[^']|'')*')/).map((p, i) => (i % 2 ? p : p.replace(/@\s*\(/g, dynamic ? '_xlfn.SINGLE(' : '('))).join('');
+    // @ as Excel spells it (SINGLE in a dynamic array formula, left out in an old-style one),
+    // outside text in quotes, quoted sheet names and a table's brackets ([@Column])
+    return singlesTyped(text.startsWith('=') ? text.slice(1) : text, dynamic);
   };
   if (!toks) return asTyped();
   // (one this program can split but not take apart, a union in brackets say, is written from its parts all the same)
@@ -253,6 +252,50 @@ export function fileFormula(text: string, dynamic: boolean, /** Excel's own func
   try { bound = boundTokens(all, (n) => BUILT_IN.has(n) || !!excelOnly?.has(n)); } catch { bound = new Set(); }
   // (nor is one with brackets nested too deep to write)
   try { return written(all, 0, all.length, dynamic, bound, closings(all)); } catch { return asTyped(); }
+}
+
+/** The text of a formula that can't be split into its parts, with each @ before a bracket, a function, a cell or a table's column written as Excel spells it. */
+function singlesTyped(raw: string, dynamic: boolean): string {
+  const n = raw.length, NAME = /[\p{L}\p{N}_.$!:#\\]/u;
+  // (where each text in quotes, table's bracket and ( that is closed ends)
+  const ends = new Map<number, number>(), round: number[] = [];
+  for (let i = 0; i < n;) {
+    const c = raw[i];
+    let e = i + 1;
+    if (c === '"' || c === "'") {
+      for (;;) { const q = raw.indexOf(c, e); if (q < 0) { e = n; break; } e = q + 1; if (raw[e] !== c) break; e++; }
+      ends.set(i, e);
+    } else if (c === '[') {
+      // (in it, ' says the next character is one of a column's name)
+      for (let d = 1; e < n && d; e++) { if (raw[e] === "'") e++; else if (raw[e] === '[') d++; else if (raw[e] === ']') d--; }
+      ends.set(i, e = Math.min(e, n));
+    } else if (c === '(') round.push(i);
+    else if (c === ')') { const from = round.pop(); if (from !== undefined) ends.set(from, e); }
+    i = e;
+  }
+  const write = (lo: number, hi: number, depth: number): string => {
+    let out = '';
+    for (let i = lo; i < hi;) {
+      const c = raw[i];
+      if (c === '"' || c === "'" || c === '[') { const e = Math.min(ends.get(i) ?? hi, hi); out += raw.slice(i, e); i = e; continue; }
+      if (c !== '@') { out += c; i++; continue; }
+      let j = i + 1;
+      while (j < hi && /\s/.test(raw[j])) j++;
+      if (raw[j] === '(') { out += dynamic ? '_xlfn.SINGLE(' : '('; i = j + 1; continue; }
+      // what it is of: a name, a cell or a range, with its sheet, and a function's or a table's brackets
+      let e = j, open = false;
+      while (e < hi && !open) {
+        if (NAME.test(raw[e])) e++;
+        else if (raw[e] === '(' || raw[e] === '[' || (raw[e] === "'" && e === j)) { const to = ends.get(e); if (to === undefined || to > hi) open = true; else e = to; } else break;
+      }
+      if (!dynamic && (open || e > j)) { i = j; continue; }
+      if (open || e === j || depth >= DEEPEST) { out += c; i++; continue; }
+      out += `_xlfn.SINGLE(${write(j, e, depth + 1)})`;
+      i = e;
+    }
+    return out;
+  };
+  return write(0, n, 0);
 }
 
 /** Each ( and { with the place of its ) or }. */

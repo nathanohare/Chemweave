@@ -31,6 +31,9 @@ function findStarts(text: string, by: Intl.Segmenter | null): number[] | null {
   return starts.length === text.length ? null : starts;
 }
 
+/** The whole characters of `text`. */
+export const wholeChars = (text: string): string[] => { const at = charStarts(text); return at ? at.map((a, i) => text.slice(a, at[i + 1])) : [...text]; };
+
 /** How many whole characters `text` has (character spacing goes after each). */
 export const charCount = (text: string): number => charStarts(text)?.length ?? text.length;
 

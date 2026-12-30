@@ -202,7 +202,10 @@ const NUM_FORMAT_OF: Record<PageNumFormat, string> = { decimal: '1', lowerRoman:
 const TITLE_STYLE = 'Table_20_Title';
 const NOTES_STYLE = 'Table_20_Notes';
 
-interface OdStyle { name: string; family: string; parent?: string; display?: string; text: TextProps; para: ParaProps; listStyle?: string; /** The master page it starts a page of (style:master-page-name; '' for none, over its parent's). */ master?: string; /** A frame's style (family graphic): its style:graphic-properties. */ graphic?: Element; /** A table cell's style: the way its text runs (TableCell.textDir), null for across. */ dir?: TableCell['textDir'] | null; /** Its lines, shading, place up and down and margins. */ cell?: CellLook }
+interface OdStyle { /** A table row's height, or its least. */ tall?: number; name: string; family: string; parent?: string; display?: string; text: TextProps; para: ParaProps; listStyle?: string; /** The master page it starts a page of (style:master-page-name; '' for none, over its parent's). */ master?: string; /** A frame's style (family graphic): its style:graphic-properties. */ graphic?: Element; /** A table cell's style: the way its text runs (TableCell.textDir), null for across. */ dir?: TableCell['textDir'] | null; /** Its lines, shading, place up and down and margins. */ cell?: CellLook }
+
+/** The height, or least height, a table row's style gives, in points. */
+const rowTall = (el: Element | null): number => Math.max(0, points(attr(el, 'style', 'row-height')) ?? points(attr(el, 'style', 'min-row-height')) ?? 0);
 
 /** What a table cell's style says of how it looks, each setting on its own; null for none. */
 interface CellLook extends Partial<Record<BorderSide, BorderLine | null>> { fill?: string | null; valign?: TableCell['valign'] | null; pad?: Partial<CellMargins> }
@@ -774,7 +777,7 @@ class OdtReader {
       // (by family as well as name: a paragraph style and a text style may share a name, ODF 1.3 Part 3 §16.2)
       this.styles.set(styleKey(family, name), {
         name, family, parent: attr(s, 'style', 'parent-style-name') ?? undefined, display: attr(s, 'style', 'display-name') ?? undefined,
-        text: textProps(kid(s, 'text-properties'), this.fonts), para: { ...(family === 'table' ? breaks(kid(s, 'table-properties')) : paraProps(kid(s, 'paragraph-properties'))), ...pageStart(s) }, master: attr(s, 'style', 'master-page-name') ?? undefined, listStyle: attr(s, 'style', 'list-style-name') ?? undefined,
+        text: textProps(kid(s, 'text-properties'), this.fonts), para: { ...(family === 'table' ? breaks(kid(s, 'table-properties')) : paraProps(kid(s, 'paragraph-properties'))), ...pageStart(s) }, master: attr(s, 'style', 'master-page-name') ?? undefined, ...(family === 'table-row' ? { tall: rowTall(kid(s, 'table-row-properties')) } : {}), listStyle: attr(s, 'style', 'list-style-name') ?? undefined,
         ...(family === 'table-cell' ? { dir: cellFlow(kid(s, 'table-cell-properties')), cell: cellLook(kid(s, 'table-cell-properties'), this.own) } : {}),
         ...(family === 'table' || family === 'table-row' ? { cell: cellLook(kid(s, `${family}-properties`), this.own) } : {}),
         ...(family === 'graphic' && kid(s, 'graphic-properties') ? { graphic: kid(s, 'graphic-properties')! } : {}),
@@ -923,14 +926,24 @@ class OdtReader {
     return Math.min((this.page.h ?? this.b.doc.page.h) / 2, Math.max(len('min-height'), len('height', 'svg'), lines + space));
   }
 
-  /** How tall the lines under an element are, one for each paragraph: with those of its lists and sections, and of a table the tallest cell of each row (a table inside a cell is not opened). */
+  /** How tall the lines under an element are, one for each paragraph, as tall as a picture in it: with those of its lists and sections, and of a table the tallest cell of each row with the room round its text, or the row's own height (a table inside a cell is not opened). */
   private linesTall(e: Element, depth = 0, inCell = false): number {
     // (a header has a few lines: no more are counted, nor any nested deeper than a table in a list in a section)
     if (depth > 8) return 0;
     let tall = 0;
     for (const k of kids(e).filter((x) => isPara(x) || x.localName === 'table-row' || (LINES_IN.has(x.localName) && !(inCell && x.localName === 'table'))).slice(0, 20)) {
-      if (isPara(k)) tall += 1.15 * (this.resolved(attr(k, 'text', 'style-name'), 'paragraph').text.size ?? 12);
-      else if (k.localName === 'table-row') tall += Math.max(0, maxOf(kids(k).filter((c) => c.localName === 'table-cell').slice(0, 20).map((c) => this.linesTall(c, depth + 1, true) / Math.max(1, Number(attr(c, 'table', 'number-rows-spanned')) || 1))));
+      if (isPara(k)) {
+        // (a picture or text box in the line makes it as tall)
+        const inLine = Array.from(k.getElementsByTagNameNS(NS.draw, 'frame')).slice(0, 20).filter((f) => attr(f, 'text', 'anchor-type') === 'as-char').map((f) => points(attr(f, 'svg', 'height')) ?? points(attr(kid(f, 'text-box'), 'fo', 'min-height')) ?? 0);
+        tall += Math.max(1.15 * (this.resolved(attr(k, 'text', 'style-name'), 'paragraph').text.size ?? 12), ...inLine);
+      } else if (k.localName === 'table-row') {
+        const style = (family: string, of: Element) => this.styles.get(styleKey(family, attr(of, 'table', 'style-name') ?? ''));
+        const cells = kids(k).filter((c) => c.localName === 'table-cell').slice(0, 20).map((c) => {
+          const pad = style('table-cell', c)?.cell?.pad;
+          return ((pad?.top ?? 0) + (pad?.bottom ?? 0) + this.linesTall(c, depth + 1, true)) / Math.max(1, Number(attr(c, 'table', 'number-rows-spanned')) || 1);
+        });
+        tall += Math.max(style('table-row', k)?.tall ?? 0, ...cells) * Math.max(1, Math.min(20, Number(attr(k, 'table', 'number-rows-repeated')) || 1));
+      }
       else tall += this.linesTall(k, depth + 1, inCell);
     }
     return tall;

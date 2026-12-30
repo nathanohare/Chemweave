@@ -3,6 +3,7 @@
 // Special (Ctrl+Alt+V), Text to Columns, Remove Duplicates, Flash Fill (Ctrl+E), Sort with
 // several levels, Advanced Filter, and Freeze Panes and Split on the View tab.
 
+import { wholeChars } from '../text/clusters';
 import { withInfo, addInfo } from './info-tip';
 import type { SheetView } from './sheet-view';
 import { popupMenu } from './sheet-view';
@@ -636,7 +637,8 @@ export class SheetData {
     delim.append(el('legend', undefined, 'Delimiters'));
     const ds = { tab: check('Tab', guess === '\t'), semi: check('Semicolon', guess === ';'), comma: check('Comma', guess === ','), space: check('Space', guess === ' ') };
     const other = el('input');
-    other.maxLength = 1;
+    // (one character as people see it: an emoji is several units)
+    other.maxLength = 16;
     other.size = 2;
     const otherRow = el('label', 'ask-row ask-check');
     const otherBox = el('input');
@@ -661,7 +663,7 @@ export class SheetData {
     let formats: SplitOptions['formats'] = [];
     const options = (): SplitOptions => ({
       mode: mode.value(),
-      delimiters: (ds.tab.box.checked ? '\t' : '') + (ds.semi.box.checked ? ';' : '') + (ds.comma.box.checked ? ',' : '') + (ds.space.box.checked ? ' ' : '') + (otherBox.checked ? other.value : ''),
+      delimiters: (ds.tab.box.checked ? '\t' : '') + (ds.semi.box.checked ? ';' : '') + (ds.comma.box.checked ? ',' : '') + (ds.space.box.checked ? ' ' : '') + (otherBox.checked ? wholeChars(other.value)[0] ?? '' : ''),
       consecutive: consecutive.box.checked,
       qualifier: qual.value,
       breaks: breaks.value.split(/[,;\s]+/).map(Number).filter((n) => Number.isInteger(n) && n > 0),
