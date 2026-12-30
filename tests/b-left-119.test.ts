@@ -145,6 +145,20 @@ describe('an array worked out from whole columns', () => {
     expect([gives('COUNT(TRANSPOSE(A:A+1))'), gives('INDEX(TRANSPOSE(A:A+1),1,100)')]).toEqual([1048576, 1]);
     expect([gives('COUNT(TRANSPOSE(A:A+1)+0)'), gives('SUM(TRANSPOSE(A:A+1)*2)')]).toEqual([1048576, 2 * (4 + 2 + 3 + 1048573)]);
   });
+  it('goes with a whole row or column turned about by TRANSPOSE', () => {
+    const { wb, s, gives } = sheet();
+    wb.edit('t', () => { ['a', 'b', 'c'].forEach((v, j) => { s.setInput(9, j, v); s.setInput(10, j, String(j + 1)); }); });
+    expect(gives('XLOOKUP("b",TRANSPOSE(10:10),TRANSPOSE(11:11*1))')).toBe(2);
+    expect(gives('SUM(TRANSPOSE(11:11*1)*(TRANSPOSE(10:10)="b"))')).toBe(2);
+    // (A:A is 3, 1, 2, six empty cells, a, 1: with the letter left out)
+    wb.edit('t', () => s.setInput(9, 0, ''));
+    expect(gives('SUM(TRANSPOSE(A:A+1)+TRANSPOSE(A:A))')).toBe(1048576 + 7 + 7);
+    expect([gives('ROWS(TRANSPOSE(11:11))'), gives('SUM(TRANSPOSE(TRANSPOSE(A:A)))'), gives('TEXTJOIN(",",TRUE,TRANSPOSE(11:11))')]).toEqual([16384, 7, '1,2,3']);
+    // (shown only as far as the cells in use, as the row itself is)
+    wb.edit('t', () => s.setInput(12, 4, '=TRANSPOSE(11:11)'));
+    wb.recalc();
+    expect([12, 13, 14, 200].map((r) => s.value(r, 4))).toEqual([1, 2, 3, null]);
+  });
   it('goes on past them where a whole row turned into a column spills', () => {
     const { wb, s, gives } = sheet();
     // (1:1+1 is 4, 6 and then 1 in each of the empty columns, 16,384 in all)
@@ -199,7 +213,7 @@ describe('whole columns pasted lower down', () => {
 
 describe('an ee, er or dr', () => {
   it('is an ee of the other enantiomer with a true minus after a comma', () => {
-    for (const t of ['ee (HPLC), −94%', '85% yield, ee (chiral HPLC), −94%', 'ee (HPLC), −94% (R)', 'ee (HPLC) −94% (S)']) expect([t, parseValues(t).ee]).toEqual([t, '−94']);
+    for (const t of ['ee (HPLC), −94%', '85% yield, ee (chiral HPLC), −94%', 'ee (HPLC), −94% (R)', 'ee (HPLC) −94% (S)', 'ee (HPLC), −94% (1R,2S)', 'ee (HPLC), −94% (2S)', 'ee (HPLC), −94% (major)', 'ee (HPLC), −94% (S) enantiomer', 'ee (HPLC), −94% (S)-enantiomer']) expect([t, parseValues(t).ee]).toEqual([t, '−94']);
     expect(parseValues('ee (HPLC), −94% yield')).toEqual({ yield: '94' });
   });
   it('is read in “a dr of 10:1”', () => {

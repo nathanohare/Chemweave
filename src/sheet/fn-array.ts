@@ -5,6 +5,7 @@
 
 import { Arg, Block, FnDef, array, asBlock, at, isBlock, numArg, omitted, optBool, optNumber, rowsOf, rowSize, MAX_ARRAY, pastHeld } from './args';
 import { CellError, ERR, Value, compareValues, isError, maxOf, toBool, toNumber } from './values';
+import { MAX_COLS, MAX_ROWS } from './refs';
 import { textKey } from './cell-match';
 
 /** A key for telling values apart as Excel's UNIQUE does: numbers to 15 figures (text: textKey). */
@@ -106,7 +107,7 @@ export function partOf(take: boolean, args: Arg[], h: number, w: number): { r1: 
  */
 function takenPast(args: Arg[]): Arg | null {
   const a = args[0];
-  if (!isBlock(a) || !a.beyond) return null;
+  if (!isBlock(a) || !a.beyond || a.empties) return null;
   const r = omitted(args, 1) ? null : wholeArg(args, 1, 0), c = omitted(args, 2) ? null : wholeArg(args, 2, 0), size = rowSize(a);
   if (isError(r) || isError(c) || r === 0 || c === 0) return null;
   /** Along one side: from where, how many are worked out here, and how many there are. */
@@ -153,7 +154,7 @@ function alikeRows(a: Arg, b: Arg, h = 0, w = 0): [Value[][], Value[][]] {
 
 /** An array of these rows, which goes on as `beyond` says to `h` rows and `w` columns where the block it is made from (A:A*2) has values past the cells in use. */
 const past = (from: Block, rows: Value[][], h: number, w: number, beyond: (i: number, j: number) => Value): Block =>
-  (from.beyond ? { block: rows, h, w, array: true, beyond } : array(rows));
+  (from.beyond ? { block: rows, h, w, array: true, beyond, ...(from.empties ? { empties: true } : {}) } : array(rows));
 
 export const ARRAY_FUNCTIONS: Record<string, FnDef> = {
   // FILTER(array, include, [if empty]): the rows (or columns) whose include value is TRUE
@@ -298,7 +299,11 @@ export const ARRAY_FUNCTIONS: Record<string, FnDef> = {
     min: 1, max: 1,
     fn: (args) => {
       const a = args[0];
-      return isBlock(a) ? past(a, transpose(rowsOf(a)), a.w, a.h, (i, j) => at(a, j, i)) : a;
+      if (!isBlock(a)) return a;
+      const turned = transpose(rowsOf(a));
+      // (whole columns and rows keep their full size, so they go with an array worked out from others: TRANSPOSE(1:1)="b" with TRANSPOSE(2:2*1))
+      if (!a.array && (a.h >= MAX_ROWS || a.w >= MAX_COLS)) return { block: turned, h: a.w, w: a.h, array: true, beyond: () => null, empties: true };
+      return past(a, turned, a.w, a.h, (i, j) => at(a, j, i));
     },
   },
   VSTACK: stack(true),
