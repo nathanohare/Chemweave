@@ -45,11 +45,30 @@ export function dibAsBmp(b: Uint8Array): Uint8Array | null {
   return out;
 }
 
+/**
+ * The JPEG or PNG that a Windows bitmap holds in place of pixels (its header's compression is BI_JPEG or BI_PNG,
+ * MS-WMF 2.1.1.7, with or without a file header in front), which no browser shows as a bitmap; null for any other.
+ */
+export function pictureInBitmap(b: Uint8Array): { bytes: Uint8Array; mime: string } | null {
+  const from = b[0] === 0x42 && b[1] === 0x4d ? 14 : 0;
+  if (b.length < from + 40) return null;
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength), size = dv.getUint32(from, true);
+  if (![40, 52, 56, 108, 124].includes(size) || ![4, 5].includes(dv.getUint32(from + 16, true))) return null;
+  // (right after the header, or where the file header says its pixels start)
+  for (const at of from ? [from + size, dv.getUint32(10, true)] : [size]) {
+    if (b[at] === 0xff && b[at + 1] === 0xd8) return { bytes: b.slice(at), mime: 'image/jpeg' };
+    if ([0x89, 0x50, 0x4e, 0x47].every((x, k) => b[at + k] === x)) return { bytes: b.slice(at), mime: 'image/png' };
+  }
+  return null;
+}
+
 /** A PNG, GIF, BMP, JPEG or WebP picture's size in pixels from its header; null when it can't be read. */
 export function rasterSize(b: Uint8Array, mime: string): { w: number; h: number } | null {
   // (a packed DIB, which Office files hold as a .dib, has no file header: read as the BMP file it is the body of)
   if (mime === 'image/x-png') mime = 'image/png';   // (an older name for the same)
-  if (mime === 'image/bmp' && !(b[0] === 0x42 && b[1] === 0x4d)) b = dibAsBmp(b) ?? b;
+  const own = mime === 'image/bmp' ? pictureInBitmap(b) : null;
+  if (own) ({ bytes: b, mime } = own);
+  else if (mime === 'image/bmp' && !(b[0] === 0x42 && b[1] === 0x4d)) b = dibAsBmp(b) ?? b;
   const got = headerSize(b, mime);
   // (a size of nothing, from a damaged or unusual header, is no size)
   return got && got.w > 0 && got.h > 0 ? got : null;

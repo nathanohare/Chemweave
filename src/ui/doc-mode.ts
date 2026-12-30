@@ -116,7 +116,7 @@ import { outgrownFrame } from '../document/figures';
 import { docObjectLook, withObjectLook } from '../document/object-look';
 import type { TableData } from '../model';
 import {
-  canMerge, coveringCell, deleteColumn, deleteRow, emptyTable, evenColumns, fillColumns, nearestSide, shadeCells, valignCells, insertColumn, keepWidth, tableFromCells, insertRow, isCovered, mergeDown, mergeRight, nextCell, rowSpanOf, setColumnAlign, setColumnWidth, setPart, splitCell, spanOf,
+  widenForMerged, canMerge, coveringCell, deleteColumn, deleteRow, emptyTable, evenColumns, fillColumns, nearestSide, shadeCells, valignCells, insertColumn, keepWidth, tableFromCells, insertRow, isCovered, mergeDown, mergeRight, nextCell, rowSpanOf, setColumnAlign, setColumnWidth, setPart, splitCell, spanOf,
 } from '../table';
 import { CELL_PAD, PaintDrag, cellMargins, type CellBlock } from '../document/table-styles';
 import { blockOf, canMergeBlock, mergeBlock } from '../document/table-convert';
@@ -738,6 +738,7 @@ export class DocumentMode {
       focus: () => this.focus(),
       insertObject: (o, kind) => this.insertObject(o, kind),
       goToCell: (x) => { if (x) this.startCell(x.id, x.r, x.c); else this.stopBox(); },
+      goToBox: (id) => { this.startBox(id); },
     });
     this.tables = new DocTablesUI({
       file: () => this.file,
@@ -3276,7 +3277,7 @@ export class DocumentMode {
         const t0 = tableFromCells(drawn.rows, this.host.measure, N.size, { head: 0 });
         // (as wide as each cell's text in the document's font with its margins, so none of it wraps; a long text is held to a sensible width)
         const least = 2 * N.size + 2 * CELL_PAD.x, most = 40 * N.size + 2 * CELL_PAD.x;
-        t0.cols = fitDocColumns({ ...t0, lines: 'grid' }, f, Infinity).cols.map((w) => Math.max(least, Math.min(most, w)));
+        t0.cols = fitDocColumns({ ...t0, lines: 'grid' }, f, Infinity, room).cols.map((w) => Math.max(least, Math.min(most, w)));
         for (const [k, w] of drawn.width) t0.cols[k] = Math.max(t0.cols[k], w);
         // as wide as its text needs, up to the width of the text
         const wide = t0.cols.reduce((a, b) => a + b, 0);
@@ -4610,17 +4611,27 @@ export class DocumentMode {
       return;
     }
     // a document protected for filling in forms: a click on a form field fills it in
-    if (f.t.protect?.edit === 'forms' && (!f.box || f.box.cell) && !e.shiftKey) {
-      // (one in a table's cell too)
+    if (f.t.protect?.edit === 'forms' && !e.shiftKey) {
+      // (one in a table's cell or a text box too, also with another text box or a note open)
       const over = this.objectAt(e.clientX, e.clientY), c = over !== null && this.floatsOver(over) ? null : this.cellAt(p), table = c ? f.t.objects[c.id] : undefined, runs = c && table?.kind === 'table' ? table.table.rows[c.r]?.[c.c]?.runs : undefined;
       if (c && runs?.some((r) => r.obj !== undefined && f.t.objects[r.obj]?.kind === 'form') && this.startCell(c.id, c.r, c.c) && f.box) {
         const ed = f.box.ed, o = offsetAt(ed.layout(), p.x, p.y);
         const obj = this.formAt(f, ed, p, o);
         if (obj !== undefined) { void this.indexes.fill(obj); return; }
       }
-      if (f.box && !c) this.stopBox();
+      const box = over !== null && !c ? f.t.objects[over] : undefined, held = box?.kind === 'textbox' ? objectOffsets(f.t.runs).get(over!) : undefined;
+      const mark = held !== undefined ? rt.sliceRuns(f.t.runs, held, held + 1)[0] : undefined, hidden = !!this.coveredBy(e.clientX, e.clientY);
+      // (not in one that is deleted)
+      if (box?.kind === 'textbox' && !(mark && (parseRev(mark.rev)?.kind === 'del' || f.gone?.(mark))) && box.runs.some((r) => r.obj !== undefined && f.t.objects[r.obj]?.kind === 'form') && this.startBox(over!) && f.box) {
+        const ed = f.box.ed, obj = this.formAt(f, ed, p, offsetAt(ed.layout(), p.x, p.y));
+        if (obj !== undefined) { void this.indexes.fill(obj); return; }
+        // (elsewhere in a shape, a click picks it)
+        if (box.geo) this.stopBox();
+      }
+      if (f.box?.cell && !c) this.stopBox();
+      else if (f.box && !c && !hidden && over !== f.box.id && this.formAt(f, f.ed, p, offsetAt(f.layout().text, p.x, p.y)) !== undefined) this.stopBox();
     }
-    if (f.t.protect?.edit === 'forms' && !f.box && !e.shiftKey) {
+    if (f.t.protect?.edit === 'forms' && !f.box && !e.shiftKey && !this.coveredBy(e.clientX, e.clientY)) {
       const o = offsetAt(f.layout().text, p.x, p.y);
       for (const at of [o, o - 1]) {
         const run: TextRun | undefined = at >= 0 ? rt.sliceRuns(f.t.runs, at, at + 1)[0] : undefined, obj = run?.obj;
@@ -8966,7 +8977,7 @@ function runLooks(runs: TextRun[]): CharLook[] {
  * Columns as wide as their widest cell (text unwrapped, structures at their own size), the
  * table no wider than the text: Word's AutoFit to Contents.
  */
-export function fitDocColumns(t: TableData, f: DocFile, textW: number): TableData {
+export function fitDocColumns(t: TableData, f: DocFile, textW: number, room = textW): TableData {
   const cols = t.cols.map((_, c) => {
     let w = 18;
     t.rows.forEach((row, r) => {
@@ -8975,6 +8986,9 @@ export function fitDocColumns(t: TableData, f: DocFile, textW: number): TableDat
     });
     return Math.ceil(w);
   });
+  // (a merged cell takes the room that is left on the page, and wraps in it, as the columns' own texts come first)
+  const own = cols.reduce((a, b) => a + b, 0);
+  widenForMerged(t, cols, (r, c) => f.layouter.naturalCellWidth(f.t, t, r, c), room - own);
   const total = cols.reduce((a, b) => a + b, 0);
   return { ...t, cols: total > textW ? cols.map((w) => (w * textW) / total) : cols };
 }

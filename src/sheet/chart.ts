@@ -9,6 +9,7 @@
 // calibration curves and the like. Data in rows hidden by a filter is left out, as Excel does by
 // default, so a filtered table charts only what shows.
 
+import { idAfter } from './file-ids';
 import type { Sheet, Workbook } from './workbook';
 import { formulaRefs, adjustFormula, renameSheetInFormula, SheetChange } from './formula';
 import { Range, colName, colOf, quoteSheet, keyOf, parseCellRef, rowOf, MAX_ROWS } from './refs';
@@ -349,7 +350,7 @@ export const CHART_NAMES: Record<ChartKind, string> = {
 
 let nextChartId = 1;
 export function seenChartId(id: number): void {
-  if (id >= nextChartId) nextChartId = id + 1;
+  nextChartId = idAfter(nextChartId, id);
 }
 export const newChartId = (): number => nextChartId++;
 
