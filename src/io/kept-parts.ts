@@ -159,6 +159,8 @@ export interface KeptReadOptions {
 
 /** What is said when such a part is sound but nested past what is read here. */
 export const DEEP_KEPT = 'Something in this file that Chemweave only keeps for other programs, such as an add-in\'s settings or the file\'s properties, was nested too deeply to be read and was left out.';
+/** Said when an Office file's list of its parts' types ([Content_Types].xml) is damaged or missing. */
+export const NO_TYPES_NOTE = 'This file\'s own list of what its parts are was damaged or missing. The parts were read by their names, so something in it may have been left out.';
 /** What is said when a damaged part kept for other programs was left out. */
 export const DAMAGED_KEPT = 'Something in this file that Chemweave only keeps for other programs, such as an add-in\'s settings or the file\'s properties, was damaged or missing and was left out.';
 
