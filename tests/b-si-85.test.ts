@@ -142,6 +142,12 @@ describe('spectra of an imported SI', () => {
     expect(findId('13C NMR (100/101 MHz, 298 K) of 4', ['4', '100', '101', '298'])).toBe('4');
     expect(findId('Compound 400, 400 MHz', ['400'])).toBe('400');
   });
+  it('does not take a third frequency or any temperature for a compound’s number', () => {
+    expect(findId('NMR (400/101/376 MHz, 298.15 K) of 4', ['4', '101', '298', '376', '400'])).toBe('4');
+    expect(findId('1H NMR (25 °C, CDCl3) of 4', ['4', '25'])).toBe('4');
+    expect(findId('EPR (77 K) of 4', ['4', '77'])).toBe('4');
+    expect([findId('25 K-salt', ['25']), findId('Compound 25, 25 °C', ['25'])]).toEqual(['25', '25']);
+  });
   it('finds a compound’s number run on to scandium-45, copper-65 or cesium-133', () => {
     // (Source of the NMR nuclei: IUPAC Recommendations 2001, Pure Appl. Chem. 73, 1795)
     expect([findId('345Sc NMR', ['3']), findId('365Cu NMR', ['3']), findId('2133Cs NMR', ['2'])]).toEqual(['3', '3', '2']);

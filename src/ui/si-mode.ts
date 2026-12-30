@@ -4186,10 +4186,7 @@ export class SiMode {
   /** Figures copied from a text and pasted in one: each a figure of its own, in one step of Undo with the text. */
   private pasteCopies(s: SiSection, text: string, copies: FigureCopy[], keepInline: ReadonlySet<string>, box: () => SiRichBox, knew: readonly string[]): void {
     const p = this.project!;
-    // (the copy gets the focus when the page is drawn again with it)
-    const last = copies[copies.length - 1];
-    if (!last) return;
-    void this.focusPasted(box(), last.id, () => this.savePasted(s, keepInline, box, { ids: copies.map((c) => c.id), add: async (t, made) => {
+    const save = (): Promise<void> => this.savePasted(s, keepInline, box, { ids: copies.map((c) => c.id), add: async (t, made) => {
       const placed = new Set(parseMarkup(t).map((x) => x.figure));
       for (const c of copies) {
         // (taken out of the text again before it was saved, or saved already)
@@ -4198,7 +4195,10 @@ export class SiMode {
         if (!from) throw new SiProjectError('The copied figure is no longer in the project.');
         await p.copyTextFigure(from, c.from, s, c.id, c.caption, made);
       }
-    } }, text, knew, 'Paste'));
+    } }, text, knew, 'Paste');
+    // (the copy gets the focus when the page is drawn again with it; a figure cut and pasted back is no copy, and its text is saved all the same)
+    const last = copies[copies.length - 1];
+    void (last ? this.focusPasted(box(), last.id, save) : save());
   }
 
   /**

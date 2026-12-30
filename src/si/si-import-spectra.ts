@@ -472,6 +472,9 @@ function idPlaces(text: string, cid: string): number[] {
   return out;
 }
 
+/** What follows a number that is a spectrometer's frequency, or one of several for its nuclei; and one that is a temperature. */
+const FREQUENCY_REST = /^(?:\.\d{1,4})?(?:\s?\/\s?\d{1,4}(?:\.\d{1,4})?){0,4}\s{0,3}M\s?Hz\b/i, TEMPERATURE_REST = /^(?:\.\d{1,3})?\s{0,2}(?:K\b(?!-)|[°º]\s?C\b|℃)/;
+
 /** The first compound ID in a header ("2a — 1H NMR…", "1H NMR of 2", "9a13C NMR"). */
 export function findId(text: string, ids: string[]): string {
   let best: [number, string] | null = null;
@@ -482,8 +485,8 @@ export function findId(text: string, ids: string[]): string {
       // not the nucleus itself ("1H", "13C": an ID "1" or "13" must not match there)
       if ((/^[A-Z][a-z]?\b/.test(text.slice(end)) || NUCLEUS_AFTER.test(text.slice(end))) && /^\d+$/.test(cid)) continue;
       if (isNucleus(text, index, end)) continue;
-      // (nor the spectrometer's frequency, "400 MHz", "100.6 MHz" or "400/101 MHz", or a temperature, "298 K", in an SI with that many compounds)
-      if (/^\d+$/.test(cid) && (/^(?:\.\d{1,4})?(?:\s?\/\s?\d{1,4}(?:\.\d{1,4})?)?\s{0,3}M\s?Hz\b/i.test(text.slice(end, end + 30)) || (cid.length === 3 && /^\s?K\b/.test(text.slice(end, end + 3))))) continue;
+      // (nor the spectrometer's frequency, "400 MHz", "100.6 MHz" or "400/101/376 MHz", or a temperature, "298 K", "298.15 K" or "25 °C", in an SI with that many compounds)
+      if (/^\d+$/.test(cid) && (FREQUENCY_REST.test(text.slice(end, end + 60)) || (cid.length > 1 && TEMPERATURE_REST.test(text.slice(end, end + 12))))) continue;
       if (!best || index < best[0] || (index === best[0] && cid.length > best[1].length)) best = [index, cid];
     }
   }
