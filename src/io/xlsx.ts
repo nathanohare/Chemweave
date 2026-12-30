@@ -4878,12 +4878,12 @@ function markFiltered(s: Sheet, R: Range): void {
   }
 }
 
-/** Mark a filter's hidden rows as its own: those outside the folded groups, and in the groups those that fail a condition (the others are the group's). */
+/** Mark a filter's hidden rows as its own: those outside the folded groups, and in the groups those that fail a condition (the others are the group's, and so are those whose value waits for the chemistry engine). */
 function filterMarks(s: Sheet, f: Filter): void {
   markFiltered(s, f.range);
   if (!foldedSpans(s, 'row').some((g) => g.from <= f.range.r2 && g.to >= f.range.r1)) return;
-  const conds = Object.entries(f.conditions);
-  for (const [r, by] of [...s.hiddenRows]) if (by !== 'filter' && r > f.range.r1 && r <= f.range.r2 && conds.some(([c, cond]) => s.passes(r, Number(c), cond) === false)) s.setRowHidden(r, true, 'filter');
+  const conds = Object.entries(f.conditions), waits = (r: number, c: number) => { const v = s.value(r, c); return isError(v) && v.code === '#BUSY!'; };
+  for (const [r, by] of [...s.hiddenRows]) if (by !== 'filter' && r > f.range.r1 && r <= f.range.r2 && conds.some(([c, cond]) => !waits(r, Number(c)) && s.passes(r, Number(c), cond) === false)) s.setRowHidden(r, true, 'filter');
 }
 
 /** Our filter over the rows Excel's has now, where they aren't those it was given (ModelSheet.filterTo): some were added at its end there, or taken off. */
