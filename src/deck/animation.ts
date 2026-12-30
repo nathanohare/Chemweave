@@ -16,7 +16,8 @@
 // play there too, and they are read back from PowerPoint files (other kinds come in as Fade).
 
 import { dmlFraction } from '../io/dml-color';
-import type { Doc, Media } from '../model';
+import type { AtomsGone, Doc, Media } from '../model';
+import type { Rect } from '../geom';
 
 /** A video or sound on a slide, for the slide's timing: its PowerPoint shape and how it plays. */
 export interface MediaTiming { spid: number; media: Media }
@@ -686,11 +687,27 @@ export function hostOf(parts: Part[], h: Part): Part | undefined {
 
 /**
  * The animations of structures after an edit that took away the atom one was known by (targetOf), each still on what
- * is left of its structure, and those of highlights; `now` gives the atom to know it by instead (Doc.lastAtomsGone). The same list when nothing changed.
+ * is left of its structure, and those of highlights; `now` gives the atom to know it by instead (Doc.lastAtomsGone), and
+ * `beside` an atom of a structure close enough to a box to be one object with what was in it (structureBeside). The same list when nothing changed.
  */
-export function followAtoms(anims: Anim[], now: { atoms: ReadonlyMap<number, number>; lit: ReadonlyMap<number, number> }): Anim[] {
-  if (!now.atoms.size) return anims;
-  const moved = (t: AnimTarget): AnimTarget => { const id = t.kind === 'atom' ? now.atoms.get(t.id) : t.kind === 'highlight' && !t.bond ? now.lit.get(t.id) : undefined; return id === undefined ? t : { ...t, id }; };
+export function followAtoms(anims: Anim[], now: AtomsGone, beside: (box: Rect) => number | undefined): Anim[] {
+  if (!now.atoms.size && !now.lit.size && !now.alone.size) return anims;
+  const besides = new Map<Rect, number | undefined>();
+  const moved = (t: AnimTarget): AnimTarget => {
+    if (t.kind === 'highlight') {
+      const to = now.lit.get(`${t.bond ? 'b' : 'a'}${t.id}`);
+      if (!to) return t;
+      const { bond: _b, ...rest } = t;
+      void _b;
+      return { ...rest, ...to };
+    }
+    if (t.kind !== 'atom') return t;
+    let id = now.atoms.get(t.id);
+    const box = now.alone.get(t.id);
+    // (nothing left of what it was bonded to, such as an ion of a salt: what else was in its object)
+    if (id === undefined && box) { if (!besides.has(box)) besides.set(box, beside(box)); id = besides.get(box); }
+    return id === undefined ? t : { ...t, id };
+  };
   let changed = false;
   const out = anims.map((a) => {
     const target = moved(a.target), trigger = a.trigger && moved(a.trigger);
