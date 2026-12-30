@@ -709,7 +709,7 @@ function runXml(r: TextRun, explicit: ExplicitLook | null, hlink?: LinkXml, clr:
     if (r.strike) attrs.push(`strike="${r.dstrike ? 'dblStrike' : 'sngStrike'}"`);
     if (r.allCaps) attrs.push('cap="all"');
     else if (r.smallCaps) attrs.push('cap="small"');
-    if (r.spacing) attrs.push(`spc="${Math.round(r.spacing * 100)}"`);
+    if (r.spacing) attrs.push(`spc="${Math.round(Math.max(-4000, Math.min(4000, r.spacing)) * 100)}"`);
     if (r.noKern) attrs.push('kern="0"');
     // (a kern size is a whole number of hundredths of a point from 0 to 400000, ST_TextNonNegativePoint, ECMA-376 Part 1, 20.1.10.75: anything else in a damaged tag is left out)
     else if (now.kern && /^\d{1,6}$/.test(now.kern) && Number(now.kern) <= 400000) attrs.push(`kern="${now.kern}"`);
@@ -848,12 +848,12 @@ export function paragraphsXml(c: Caption, explicit: ExplicitLook | null, default
     attrs.push(`algn="${align === 'center' ? 'ctr' : align === 'right' ? 'r' : align === 'justify' ? (kept?.dist ? 'dist' : 'just') : 'l'}"`);
     let inner = '';
     // line spacing: the paragraph's own, else the box's (21.1.2.2.5)
-    if (ps.linePt) inner += `<a:lnSpc><a:spcPts val="${Math.round(ps.linePt * 100)}"/></a:lnSpc>`;
-    else if (ps.line) inner += `<a:lnSpc><a:spcPct val="${Math.round(ps.line * 100000)}"/></a:lnSpc>`;
-    else if (c.lineHeight) inner += `<a:lnSpc><a:spcPts val="${Math.round(c.lineHeight * 100)}"/></a:lnSpc>`;
-    else if (c.lineSpacing && c.lineSpacing !== 1) inner += `<a:lnSpc><a:spcPct val="${Math.round(c.lineSpacing * 100000)}"/></a:lnSpc>`;
-    if (ps.spaceBefore) inner += `<a:spcBef><a:spcPts val="${Math.round(ps.spaceBefore * 100)}"/></a:spcBef>`;
-    if (ps.spaceAfter) inner += `<a:spcAft><a:spcPts val="${Math.round(ps.spaceAfter * 100)}"/></a:spcAft>`;
+    if (ps.linePt) inner += `<a:lnSpc><a:spcPts val="${spacingPts(ps.linePt)}"/></a:lnSpc>`;
+    else if (ps.line) inner += `<a:lnSpc><a:spcPct val="${spacingPct(ps.line)}"/></a:lnSpc>`;
+    else if (c.lineHeight) inner += `<a:lnSpc><a:spcPts val="${spacingPts(c.lineHeight)}"/></a:lnSpc>`;
+    else if (c.lineSpacing && c.lineSpacing !== 1) inner += `<a:lnSpc><a:spcPct val="${spacingPct(c.lineSpacing)}"/></a:lnSpc>`;
+    if (ps.spaceBefore) inner += `<a:spcBef><a:spcPts val="${spacingPts(ps.spaceBefore)}"/></a:spcBef>`;
+    if (ps.spaceAfter) inner += `<a:spcAft><a:spcPts val="${spacingPts(ps.spaceAfter)}"/></a:spcAft>`;
     const indent = ps.indent ?? 0;
     // (words not painted at all, a paragraph that has left its text box, have no bullet or number either, as on screen: layout.ts)
     const said = group.flatMap((k) => paras[k].filter((r) => r.text)), unseen = said.length > 0 && said.every((r) => r.noFill && !r.outline);
@@ -3418,7 +3418,7 @@ function footerShape(id: number, name: string, ph: string, r: Rect, m: Master, t
 /** The master's title style. */
 function titleLevel(m: Master): string {
   const f = masterFmt(m, 'title');
-  return `<a:lvl1pPr algn="${algnOf(masterBoxes(m)[0].justify)}" defTabSz="914400" rtl="0" eaLnBrk="1" latinLnBrk="0" hangingPunct="1"><a:lnSpc><a:spcPct val="${Math.round((f.lineSpacing ?? 1) * 100000)}"/></a:lnSpc>${spacingXml(f.spaceBefore, f.spaceAfter, true)}${levelBulletXml(f.bullet ?? 'none', 0)}` +
+  return `<a:lvl1pPr algn="${algnOf(masterBoxes(m)[0].justify)}" defTabSz="914400" rtl="0" eaLnBrk="1" latinLnBrk="0" hangingPunct="1"><a:lnSpc><a:spcPct val="${spacingPct(f.lineSpacing ?? 1)}"/></a:lnSpc>${spacingXml(f.spaceBefore, f.spaceAfter, true)}${levelBulletXml(f.bullet ?? 'none', 0)}` +
     `<a:defRPr sz="${szOf(m.titleSize)}" b="${m.titleBold ? 1 : 0}"${f.italic ? ' i="1"' : ''} kern="1200"><a:solidFill><a:srgbClr val="${hex6(m.titleColor)}"/></a:solidFill><a:latin typeface="+mj-lt"/><a:ea typeface="+mj-ea"/><a:cs typeface="+mj-cs"/></a:defRPr></a:lvl1pPr>`;
 }
 
@@ -3460,15 +3460,18 @@ function bodyLevels(m: Master): string {
     const markLeft = l * 1.6 * em, textLeft = markLeft + 1.1 * em;
     // (the master's bullets and spacing, from Slide Master view; bullets on every level as they come)
     out.push(`<a:lvl${l + 1}pPr marL="${emu(textLeft)}" indent="${emu(markLeft - textLeft)}" algn="${algn}" defTabSz="914400" rtl="0" eaLnBrk="1" latinLnBrk="0" hangingPunct="1">` +
-      `<a:lnSpc><a:spcPct val="${Math.round((f.lineSpacing ?? 1) * 100000)}"/></a:lnSpc>${spacingXml(f.spaceBefore, f.spaceAfter, false)}${levelBulletXml(f.bullet ?? 'bullet', l)}` +
+      `<a:lnSpc><a:spcPct val="${spacingPct(f.lineSpacing ?? 1)}"/></a:lnSpc>${spacingXml(f.spaceBefore, f.spaceAfter, false)}${levelBulletXml(f.bullet ?? 'bullet', l)}` +
       `<a:defRPr sz="${levelSizes(m)[l]}"${f.bold ? ' b="1"' : ''}${f.italic ? ' i="1"' : ''} kern="1200"><a:solidFill><a:srgbClr val="${hex6(m.textColor)}"/></a:solidFill><a:latin typeface="+mn-lt"/><a:ea typeface="+mn-ea"/><a:cs typeface="+mn-cs"/></a:defRPr></a:lvl${l + 1}pPr>`);
   }
   return out.join('');
 }
 
+/** Points of spacing as PowerPoint takes them, hundredths of a point from 0 to 1584 points, and lines as thousandths of a percent up to 13,200% (ECMA-376 part 1, 20.1.10.77 and 20.1.10.78): a file with more is damaged to it. */
+const spacingPts = (pt: number): number => Math.round(Math.max(0, Math.min(1584, pt)) * 100), spacingPct = (lines: number): number => Math.round(Math.max(0, Math.min(132, lines)) * 100000);
+
 /** A paragraph's space before (always written, as PowerPoint's masters do) and after, in points. */
 function spacingXml(before = 0, after = 0, pct: boolean): string {
-  return `<a:spcBef>${pct && !before ? '<a:spcPct val="0"/>' : `<a:spcPts val="${Math.round(before * 100)}"/>`}</a:spcBef>${after ? `<a:spcAft><a:spcPts val="${Math.round(after * 100)}"/></a:spcAft>` : ''}`;
+  return `<a:spcBef>${pct && !before ? '<a:spcPct val="0"/>' : `<a:spcPts val="${spacingPts(before)}"/>`}</a:spcBef>${after ? `<a:spcAft><a:spcPts val="${spacingPts(after)}"/></a:spcAft>` : ''}`;
 }
 
 /** A level's bullet: none, a numbered list, or the bullet character for that level. */
@@ -3486,9 +3489,9 @@ function lvl1Xml(f: PlaceholderFmt & { algn?: string; color?: string }): string 
   ].join('');
   const kids = (f.color ? `<a:solidFill><a:srgbClr val="${hex6(f.color)}"/></a:solidFill>` : '') + (f.font ? `<a:latin typeface="${xmlAttr(f.font)}"/>` : '');
   return `<a:lvl1pPr${marL}${f.algn ? ` algn="${f.algn}"` : ''}>` +
-    (f.lineSpacing !== undefined ? `<a:lnSpc><a:spcPct val="${Math.round(f.lineSpacing * 100000)}"/></a:lnSpc>` : '') +
-    (f.spaceBefore !== undefined ? `<a:spcBef><a:spcPts val="${Math.round(f.spaceBefore * 100)}"/></a:spcBef>` : '') +
-    (f.spaceAfter !== undefined ? `<a:spcAft><a:spcPts val="${Math.round(f.spaceAfter * 100)}"/></a:spcAft>` : '') +
+    (f.lineSpacing !== undefined ? `<a:lnSpc><a:spcPct val="${spacingPct(f.lineSpacing)}"/></a:lnSpc>` : '') +
+    (f.spaceBefore !== undefined ? `<a:spcBef><a:spcPts val="${spacingPts(f.spaceBefore)}"/></a:spcBef>` : '') +
+    (f.spaceAfter !== undefined ? `<a:spcAft><a:spcPts val="${spacingPts(f.spaceAfter)}"/></a:spcAft>` : '') +
     (f.bullet ? levelBulletXml(f.bullet, 0) : '') +
     `<a:defRPr${rpr}>${kids}</a:defRPr></a:lvl1pPr>`;
 }
