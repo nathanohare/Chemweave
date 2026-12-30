@@ -204,6 +204,8 @@ describe('the list the app carries, and the highlights (a throwaway git reposito
     git('tag', 'v0.1.5');
     try {
       expect(data('0.1.5')[0]).toMatchObject({ version: '0.1.5', highlights: ['Canvas: a highlight on its own.'], changes: [] });
+      expect(tool('notes', 'notes.md', '0.1.5').status).toBe(0);
+      expect(readFileSync(join(dir, 'notes.md'), 'utf8')).toMatch(/^### Highlights\n\n- Canvas: a highlight on its own\./);
       git('rm', '-q', 'changes/highlights/two.md'); git('commit', '-q', '-m', 'Take it out');
       const r = tool('check', 'HEAD^1');
       expect(r.status).toBe(1);

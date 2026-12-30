@@ -381,13 +381,14 @@ function notes(version) {
   for (const f of added) {
     for (const e of readEntries(f)) entries.push({ pr: by.get(f)?.pr, ...e });
   }
-  if (entries.length) return fitNotes(entries, `\n\nEvery version: [CHANGELOG.md](https://github.com/${REPO}/blob/main/CHANGELOG.md)`, NOTES_LIMIT, renderHighlights(chosenHighlights(addedSince(prev, highlightFiles))));
+  const highlights = renderHighlights(chosenHighlights(addedSince(prev, highlightFiles)));
+  if (entries.length) return fitNotes(entries, `\n\nEvery version: [CHANGELOG.md](https://github.com/${REPO}/blob/main/CHANGELOG.md)`, NOTES_LIMIT, highlights);
   // no change files: the pull requests' titles, never a merge commit's template text
   const titles = lines(git('log', '--format=%s', range)).filter((s) => prOf(s) && !isRollUp(s) && !/^Merge pull request\b/.test(s));
-  if (!titles.length) return 'Small changes; see the commits for this version.';
+  if (!titles.length) return highlights.trimEnd() || 'Small changes; see the commits for this version.';
   // (held to the same limit: a line of its own says how many titles are left out)
   const shown = [];
-  let size = 0;
+  let size = Buffer.byteLength(highlights, 'utf8');
   for (const t of titles) {
     const line = Buffer.byteLength(`- ${t}\n`, 'utf8');
     if (size + line > NOTES_LIMIT - 60) break;
@@ -395,7 +396,7 @@ function notes(version) {
     size += line;
   }
   if (shown.length < titles.length) shown.push(`- …and ${titles.length - shown.length} more`);
-  return shown.join('\n');
+  return highlights + shown.join('\n');
 }
 
 /**

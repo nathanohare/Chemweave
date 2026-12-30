@@ -234,19 +234,21 @@ export function boundNameTokens(all: Token[]): Set<number> {
  */
 export function fileFormula(text: string, dynamic: boolean, /** Excel's own functions this program doesn't have (capitals). */ excelOnly?: ReadonlySet<string>): string {
   const toks = tokens(text);
-  if (!toks) {
+  const asTyped = () => {
     // a formula that can't even be split into its parts: written as it is, with
     // @( … ) as Excel spells it (SINGLE in a dynamic array formula, left out in an old-style one),
     // outside text in quotes and quoted sheet names (a table's [@Column] has no bracket after its @)
     const raw = text.startsWith('=') ? text.slice(1) : text;
     return raw.split(/("(?:[^"]|"")*"|'(?:[^']|'')*')/).map((p, i) => (i % 2 ? p : p.replace(/@\s*\(/g, dynamic ? '_xlfn.SINGLE(' : '('))).join('');
-  }
+  };
+  if (!toks) return asTyped();
   // (one this program can split but not take apart, a union in brackets say, is written from its parts all the same)
   const all = toks.all;
   // (the names LET and LAMBDA give, where they hold; none for a formula nested too deep to follow, which Excel's limit of 64 levels never reaches)
   let bound: Set<number>;
   try { bound = boundTokens(all, (n) => BUILT_IN.has(n) || !!excelOnly?.has(n)); } catch { bound = new Set(); }
-  return written(all, 0, all.length, dynamic, bound);
+  // (nor is one with brackets nested too deep to write)
+  try { return written(all, 0, all.length, dynamic, bound); } catch { return asTyped(); }
 }
 
 /** End index (inclusive) of the operand of @ starting at token j, and whether it is one bare (...) group. A % after it is of @'s one value (@A1:A3% is SINGLE(A1:A3)%), unless a sign comes first (@-A1%). */
@@ -288,19 +290,28 @@ function operandEnd(all: Token[], j: number, hi: number): { end: number; grouped
   return { end, grouped };
 }
 
+/** Whether the @ at i is a sign before a value: right after no other value ("user@example.com"), and with one after it. */
+function signAt(all: Token[], i: number, lo: number, hi: number): boolean {
+  let n = i + 1;
+  while (n < hi && all[n].t === 'ws') n++;
+  if (n >= hi) return false;
+  const before = i > lo ? all[i - 1] : undefined, after = all[n];
+  if (before && (before.t === 'op' ? before.v === '%' : !['ws', '(', '{', ',', ';'].includes(before.t))) return false;
+  return after.t === 'op' ? '-+@'.includes(after.v) : ![')', '}', ',', ';'].includes(after.t);
+}
+
 /** Tokens lo to hi of a formula as Excel saves them (fileFormula); `bound`: LET's and LAMBDA's names among them. */
 function written(all: Token[], lo: number, hi: number, dynamic: boolean, bound: ReadonlySet<number>): string {
   const out: string[] = [];
   for (let i = lo; i < hi; i++) {
     const tok = all[i];
-    if (tok.t === 'op' && tok.v === '@') {
+    // (an @ between two things, as in an email address, or with nothing after it is no operator: kept as typed)
+    if (tok.t === 'op' && tok.v === '@' && signAt(all, i, lo, hi)) {
       if (!dynamic) continue;
       // @ applies to the full unary operand that follows (a reference, name, array constant,
       // bracketed expression, unary +/-/@, or function call with any postfix call), not to a % after it
       let j = i + 1;
       while (j < hi && all[j]?.t === 'ws') j++;
-      const nx = j < hi ? all[j] : undefined;
-      if (!nx) continue;
       const { end, grouped } = operandEnd(all, j, hi);
       // (@ on brackets, as SINGLE(x) is read back as @(x): SINGLE's own brackets are enough, so a
       // save doesn't add a pair each time; not round a union, A1,B1, which they would make two arguments)

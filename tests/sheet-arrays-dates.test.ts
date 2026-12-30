@@ -479,6 +479,11 @@ describe('implicit intersection: the review\'s cases', () => {
     expect(fileFormula('=@SUM((A1,B1))', true)).toBe('_xlfn.SINGLE(SUM((A1,B1)))');
     expect(fileFormula('=@SUM((A1,B1))', false)).toBe('SUM((A1,B1))');
     expect(thrice('_xlfn.SINGLE((A1:A3,B1:B3))')).toBe('_xlfn.SINGLE((A1:A3,B1:B3))');
+    for (const f of ['_xlfn.SINGLE(SUM((A1,B1)))', 'SUM(_xlfn.SINGLE((A1,B1)))']) expect(thrice(f), f).toBe(f);
+    // (an @ that is no sign before a value stays as typed)
+    for (const f of ['user@example.com', '@', '1+@', 'SUM(@)', 'SUM(@']) for (const dynamic of [true, false]) expect(fileFormula(`=${f}`, dynamic), f).toBe(f);
+    // (nested too deep to take apart: still written)
+    expect(fileFormula(`=${'@('.repeat(6000)}(A1,B1)${')'.repeat(6000)}`, true)).toContain('(A1,B1)');
     // (text in quotes left alone)
     expect(fileFormula('=@((A1,B1))&"@("', true)).toBe('_xlfn.SINGLE((A1,B1))&"@("');
   });

@@ -1001,9 +1001,13 @@ export function parseIr(textIn: string): Values {
   return value;
 }
 
-const STAINS = rx('^(?:UV.*|KMnO.*|CAM|PMA|p-?anisaldehyde|anisaldehyde|vanillin|ninhydrin|I2|iodine|phosphomolybdic.*|ceric.*|Dragendorff.*|.*\\bstain)$', 'i');
+const STAINS = rx('^(?:UV.*|KMnO.*|(?:CAM|PMA|p-?anisaldehyde|anisaldehyde|vanillin|ninhydrin|I[2₂]|iodine)(?: (?:spray|dip|chamber|vapou?rs?|reagent|solution))?|phosphomolybdic.*|ceric.*|Dragendorff.*|.*\\bstain)$', 'i');
+/** UV as a way to see a spot, after the brackets of an Rf value or with none: not a UV–vis spectrum ("UV (MeOH) λmax 254 nm") or a word. */
+const UV_LIGHT = rx('^UV(?:[ -]?(?:light|lamp|active))?[ –—-]{0,3}(?:at )?(?:\\(?\\d{3}(?:(?:/| and )\\d{3})?(?: ?nm)?\\)?)?$', 'i');
 /** What a list of stains can begin with ("visualized with UV"). */
-const SEEN_WITH = rx('^(?:visuali[sz](?:ed|ation)|stained|detected|detection)\\s*:?\\s*(?:(?:with|by|under|using|in)\\s+)?', 'i');
+const SEEN_WITH = rx('^(?:and )?(?:then )?(?:(?:visuali[sz](?:ed|ation)|stained|stain(?=:)|detected|detection)\\s*:?\\s*(?:(?:with|by|under|using|in)\\s+)?(?:an? |the )?)?', 'i');
+/** What joins two stains named together ("UV and KMnO4", "UV + CAM"). */
+const TWO_STAINS = rx(' (?:and|then|&|\\+) ');
 
 export function parseRf(textIn: string): Values {
   // (runs of spaces read as one, as in parseEe: the patterns below would try every split of a run)
@@ -1013,22 +1017,26 @@ export function parseRf(textIn: string): Values {
   const value: Values = { value: m.group('v') };
   const after = lstrip(text.slice(m.end));
   const [inside, end] = paren(after, 0);
-  let vis: string[] = [];
-  const stainOf = (part: string): string => { const p = strip(part), bare = sub(SEEN_WITH, '', p); return match(STAINS, bare) ? bare : p; };
+  const vis: string[] = [];
+  // (a stain without the words it is given with, or null; `loose`: outside brackets, where anything can follow)
+  const stainOf = (part: string, loose = false): string | null => {
+    const bare = sub(SEEN_WITH, '', strip(part)), one = (s: string) => !!match(STAINS, s) && (!loose || !/^UV/i.test(s) || !!match(UV_LIGHT, s));
+    return one(bare) || split(TWO_STAINS, bare).every(one) ? bare : null;
+  };
   if (inside) {
-    const parts = split(rx('[,;]\\s*'), inside).map(stainOf);
-    vis = parts.filter((p) => match(STAINS, p));
-    const eluent = parts.filter((p) => !vis.includes(p));
+    const eluent: string[] = [];
+    for (const part of split(rx('[,;]\\s*'), inside)) { const stain = stainOf(part); if (stain === null) eluent.push(strip(part)); else vis.push(stain); }
     if (eluent.length) value.eluent = eluent.join(', ');
   }
   // the stains may follow the parentheses: "(100% Et2O), UV – 254 nm, KMnO4 stain"
-  // (or the value itself: "Rf = 0.35; UV")
-  const tail = strip(inside ? after.slice(end) : after, ' ,;.');
-  if (tail) {
-    const more = split(rx('[,;]\\s*'), tail).map(stainOf);
-    if (more.every((p) => match(STAINS, p))) vis = [...vis, ...more];
+  // (or the value itself: "Rf = 0.35; UV"), up to the end of the sentence or the first thing that is no stain
+  const tail = split(rx('\\. '), strip(inside ? after.slice(end) : after, ' ,;.'))[0];
+  for (const part of tail ? split(rx('[,;]\\s*'), tail) : []) {
+    const stain = stainOf(strip(part, ' .'), true);
+    if (stain === null) break;
+    vis.push(stain);
   }
-  if (vis.length) value.visualization = vis.join(', ');
+  if (vis.length) value.visualization = [...new Set(vis)].join(', ');
   return value;
 }
 

@@ -447,7 +447,7 @@ function pageStart(s: Element): { restart?: number } {
 }
 
 /** What holds paragraphs in a header or footer: lists, sections and tables (ODF 1.3 Part 3, 5.3, 5.4 and 9.1). */
-const LINES_IN = new Set(['list', 'list-header', 'list-item', 'section', 'table', 'table-header-rows', 'table-row-group', 'table-rows']);
+const LINES_IN = new Set(['numbered-paragraph', 'table-of-content', 'index-body', 'list', 'list-header', 'list-item', 'section', 'table', 'table-header-rows', 'table-row-group', 'table-rows']);
 
 class OdtReader {
   private b = new DocBuilder();
@@ -917,15 +917,15 @@ class OdtReader {
     return Math.min((this.page.h ?? this.b.doc.page.h) / 2, Math.max(len('min-height'), len('height', 'svg'), lines + space));
   }
 
-  /** How tall the lines under an element are, one for each paragraph: with those of its lists and sections, and of a table the tallest cell of each row. */
-  private linesTall(e: Element, depth = 0): number {
+  /** How tall the lines under an element are, one for each paragraph: with those of its lists and sections, and of a table the tallest cell of each row (a table inside a cell is not opened). */
+  private linesTall(e: Element, depth = 0, inCell = false): number {
     // (a header has a few lines: no more are counted, nor any nested deeper than a table in a list in a section)
     if (depth > 8) return 0;
     let tall = 0;
-    for (const k of kids(e).slice(0, 20)) {
+    for (const k of kids(e).filter((x) => isPara(x) || x.localName === 'table-row' || (LINES_IN.has(x.localName) && !(inCell && x.localName === 'table'))).slice(0, 20)) {
       if (isPara(k)) tall += 1.15 * (this.resolved(attr(k, 'text', 'style-name'), 'paragraph').text.size ?? 12);
-      else if (k.localName === 'table-row') tall += maxOf(kids(k).slice(0, 20).map((c) => this.linesTall(c, depth + 1)));
-      else if (LINES_IN.has(k.localName)) tall += this.linesTall(k, depth + 1);
+      else if (k.localName === 'table-row') tall += Math.max(0, maxOf(kids(k).filter((c) => c.localName === 'table-cell').slice(0, 20).map((c) => this.linesTall(c, depth + 1, true) / Math.max(1, Number(attr(c, 'table', 'number-rows-spanned')) || 1))));
+      else tall += this.linesTall(k, depth + 1, inCell);
     }
     return tall;
   }

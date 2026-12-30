@@ -289,6 +289,8 @@ export class GuideWindow {
       b.classList.toggle('on', current);
       if (current) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     }
+    const on = this.list.querySelector<HTMLElement>('button.on');
+    if (on) scrollToItem(on);
     const md = this.texts.get(page)!;
     this.article.innerHTML = await this.md.parse(md);
     // (the anchors as search and Search Commands reckon them; a heading the Markdown doesn't make,

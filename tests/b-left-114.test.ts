@@ -8,7 +8,10 @@ import { strToU8 } from 'fflate';
 import { WhatsNewWindow } from '../src/ui/whats-new-window';
 import { parseRf } from '../src/si/si-import';
 import { readDocumentFile } from '../src/io/doc-files';
+import { isRtf } from '../src/io/doc-sniff';
 import { readOdt, zipFiles } from '../src/io/odt';
+import { TLC_VISUALIZATION } from '../src/si/fields';
+import { chunkText } from '../src/io/alt-chunk';
 
 afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren(); });
 
@@ -38,6 +41,20 @@ describe('An Rf value', () => {
     expect(parseRf('Rf = 0.35; white solid')).toEqual({ value: '0.35' });
     expect(parseRf('Rf = 0.35 (visualized as a blue spot)')).toEqual({ value: '0.35', eluent: 'visualized as a blue spot' });
   });
+  it('is read with every stain this program offers, and with stains named together or by how they are put on', () => {
+    for (const stain of TLC_VISUALIZATION) {
+      expect(parseRf(`Rf = 0.35 (10% EtOAc/hexanes; ${stain})`), stain).toEqual({ value: '0.35', eluent: '10% EtOAc/hexanes', visualization: stain });
+      expect(parseRf(`Rf = 0.35 (10% EtOAc/hexanes), ${stain}`), stain).toEqual({ value: '0.35', eluent: '10% EtOAc/hexanes', visualization: stain });
+    }
+    const seen = (t: string) => parseRf(`Rf = 0.35 (hexanes; ${t})`);
+    for (const [t, stain] of [['visualized by UV light, then stained with KMnO4', 'UV light, KMnO4'], ['visualized with CAM and UV', 'CAM and UV'], ['visualized with a UV lamp', 'UV lamp'],
+      ['stain: KMnO4', 'KMnO4'], ['visualized with ninhydrin spray', 'ninhydrin spray'], ['UV, visualized with UV', 'UV']]) expect(seen(t), t).toEqual({ value: '0.35', eluent: 'hexanes', visualization: stain });
+  });
+  it('leaves what follows it alone when that is no stain', () => {
+    for (const t of ['UV (MeOH) λmax 254 nm', 'UV-Vis (CH2Cl2): λmax = 350 nm.', 'uvula']) expect(parseRf(`Rf = 0.35; ${t}`), t).toEqual({ value: '0.35' });
+    expect(parseRf('Rf = 0.35; UV. Colorless oil.')).toEqual({ value: '0.35', visualization: 'UV' });
+    expect(parseRf('Rf = 0.35 (hexanes), visualized under UV, white solid')).toEqual({ value: '0.35', eluent: 'hexanes', visualization: 'UV' });
+  });
 });
 
 describe('A Rich Text file', () => {
@@ -46,6 +63,14 @@ describe('A Rich Text file', () => {
       const { doc } = await readDocumentFile(Uint8Array.from(`${head}\\ansi One\\par}`, (c) => c.charCodeAt(0)), 'a.rtf');
       expect(doc.runs.map((r) => r.text).join('')).toBe('One');
     }
+  });
+  it('opens after any number of line breaks or spaces, on its own or inside a Word file, and a space after its first brace makes it none', () => {
+    const bytes = (t: string) => Uint8Array.from(t, (c) => c.charCodeAt(0));
+    for (const head of ['\r\n'.repeat(20), ' '.repeat(3000)]) {
+      const got = chunkText(bytes(`${head}{\\rtf1\\ansi One\\par}`), () => { throw new Error('not a .docx'); }, () => {});
+      expect(typeof got === 'object' && got && 'runs' in got ? got.runs.map((r) => r.text).join('') : got).toBe('One');
+    }
+    expect(isRtf(bytes('{ \\rtf1 One}'))).toBe(false);
   });
 });
 
@@ -65,5 +90,10 @@ describe('An OpenDocument header', () => {
     expect(top(`<text:list>${`<text:list-item>${p}</text:list-item>`.repeat(3)}</text:list>`)).toBeCloseTo(lines(3), 1);
     // (a row is as tall as its tallest cell)
     expect(top(`<table:table><table:table-column table:number-columns-repeated="2"/><table:table-row><table:table-cell>${p}${p}</table:table-cell><table:table-cell>${p}</table:table-cell></table:table-row><table:table-row><table:table-cell>${p}</table:table-cell><table:table-cell>${p}</table:table-cell></table:table-row></table:table>`)).toBeCloseTo(lines(3), 1);
+    // (a row with nothing in it takes nothing away, a merged cell's lines are shared by its rows, and a numbered paragraph is a line)
+    expect(top(`<table:table><table:table-row/></table:table>${p}`)).toBeCloseTo(lines(1), 1);
+    const one = `<table:table-cell>${p}</table:table-cell>`;
+    expect(top(`<table:table><table:table-column table:number-columns-repeated="2"/><table:table-row><table:table-cell table:number-rows-spanned="3">${p.repeat(3)}</table:table-cell>${one}</table:table-row>${`<table:table-row><table:covered-table-cell/>${one}</table:table-row>`.repeat(2)}</table:table>`)).toBeCloseTo(lines(3), 1);
+    expect(top(`<text:numbered-paragraph>${p}</text:numbered-paragraph>`.repeat(3))).toBeCloseTo(lines(3), 1);
   });
 });
