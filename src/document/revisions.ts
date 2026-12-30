@@ -417,16 +417,18 @@ export function noteCut(paras: ParaStyle[]): ParaStyle[] {
   return paras.map((p) => markLists(p, (l) => { const own = [...l]; cutLists.add(own); return own; }));
 }
 
-/** The words of each paragraph put in, deleted and neither. `led`: those deleted at its start, before any other. */
-function changedLines(runs: TextRun[]): { ins: string; del: string; stays: string; led: string }[] {
-  const lines = [{ ins: '', del: '', stays: '', led: '' }];
+/** The words of each paragraph put in, deleted and neither. `led`: those deleted at its start, before any other. `was`, `now`: the paragraph with every change rejected, and accepted. */
+function changedLines(runs: TextRun[]): { ins: string; del: string; stays: string; led: string; was: string; now: string }[] {
+  const lines = [{ ins: '', del: '', stays: '', led: '', was: '', now: '' }];
   for (const r of runs) {
     const kind = parseRev(r.rev)?.kind ?? 'stays';
     r.text.split('\n').forEach((part, k) => {
-      if (k) lines.push({ ins: '', del: '', stays: '', led: '' });
+      if (k) lines.push({ ins: '', del: '', stays: '', led: '', was: '', now: '' });
       const line = lines[lines.length - 1];
       if (kind === 'del' && !line.ins && !line.stays) line.led += part;
       line[kind] += part;
+      if (kind !== 'ins') line.was += part;
+      if (kind !== 'del') line.now += part;
     });
   }
   return lines;
@@ -448,7 +450,7 @@ const enough = (s: string): boolean => s.trim().length >= 12 && /\s/.test(s.trim
  */
 export function relinkMoved<T extends WithObjects>(t: T, ends = true): T {
   if (!hasChangesAnywhere(t)) return t;
-  type Place = { x: object; at: ParaStyle; del: string; stays: string; whole: boolean; used: boolean };
+  type Place = { x: object; at: ParaStyle; del: string; stays: string; was: string; now: string; whole: boolean; /** Other words were put in where these were: they can have the entry, so only a bookmark says that it went with these. */ replaced: boolean; used: boolean };
   type Put = { x: object; at: ParaStyle; says: string; ins: string; whole: boolean };
   const from = new Map<string, Place[]>(), put: Put[] = [], tablesPut = new Set<number>();
   for (const { runs, paras } of allTexts(t)) {
@@ -465,7 +467,7 @@ export function relinkMoved<T extends WithObjects>(t: T, ends = true): T {
         if (line.ins.trim() && (whole || p?.marks)) put.push({ x, at: p, says, ins: line.ins, whole });
         // (cut and pasted next to where it was, in one paragraph: it is there still)
         const here = !!line.del && line.ins.includes(line.del);
-        if (line.del.trim() || line.stays.trim()) mapPush(from, says, { x, at: p, del: here ? '' : line.del, stays: here ? line.stays + line.del : line.stays, whole: !line.stays.trim() || (!ends && line.led === line.del), used: false });
+        if (line.del.trim() || line.stays.trim()) mapPush(from, says, { x, at: p, del: here ? '' : line.del, stays: here ? line.stays + line.del : line.stays, was: line.was, now: line.now, whole: !line.stays.trim() || (!ends && line.led === line.del), replaced: !!line.ins.trim() && !here, used: false });
       }
     });
   }
@@ -473,15 +475,39 @@ export function relinkMoved<T extends WithObjects>(t: T, ends = true): T {
   const moved = (d: Put, s: Place | undefined): boolean => { if (s) { s.used = true; same.set(d.x, s.x); } return !!s; };
   // the same words first
   const byWords = new Map<string, Place[]>();
-  for (const [says, places] of from) for (const p of places) if (p.del.trim() && p.whole) mapPush(byWords, `${says}\n${p.del}`, p);
+  // (and by a bookmark of theirs, for those that only one can tell: not every place with the words is compared then)
+  const byMark = new Map<string, Place[]>(), bookmarksOf = new Map<ParaStyle, Set<string>>();
+  // (a paragraph has few: a hostile file's thousands, with as many entries, aren't all paired)
+  const marksOn = (p: ParaStyle) => { let got = bookmarksOf.get(p); if (!got) bookmarksOf.set(p, (got = new Set((p.marks ?? []).slice(0, 50).map((m) => m.toLowerCase())))); return got; };
+  for (const [says, places] of from) for (const p of places) {
+    if (!p.del.trim() || !p.whole) continue;
+    if (!p.replaced) mapPush(byWords, `${says}\n${p.del}`, p);
+    for (const m of marksOn(p.at)) mapPush(byMark, `${says}\n${p.del}\n${m}`, p);
+  }
   // (a bookmark that is on both says that it is the same text, whatever was typed in it since: a copy has none)
-  const named = (a: ParaStyle, b: ParaStyle) => !!a.marks?.some((m) => b.marks?.some((n) => n.toLowerCase() === m.toLowerCase()));
-  const left = put.filter((d) => { const got = byWords.get(`${d.says}\n${d.ins}`); while (got?.length && got[0].used) got.shift(); return !moved(d, got?.find((p) => !p.used && p.at !== d.at && (d.whole || named(p.at, d.at)))); });
+  const allMarks = new Map<ParaStyle, Set<string>>();
+  const everyMark = (p: ParaStyle) => { let got = allMarks.get(p); if (!got) allMarks.set(p, (got = new Set(p.marks?.map((m) => m.toLowerCase())))); return got; };
+  const named = (a: ParaStyle, b: ParaStyle) => { const has = everyMark(a); return has.size > 0 && [...everyMark(b)].some((m) => has.has(m)); };
+  const next = (got: Place[] | undefined, d: Put): Place | undefined => { while (got?.length && got[0].used) got.shift(); return got?.find((p) => !p.used && p.at !== d.at); };
+  const left = put.filter((d) => {
+    let s: Place | undefined;
+    for (const m of marksOn(d.at)) if ((s = next(byMark.get(`${d.says}\n${d.ins}\n${m}`), d))) break;
+    return !moved(d, s ?? (d.whole ? next(byWords.get(`${d.says}\n${d.ins}`), d) : undefined));
+  });
   // then a part of them (some deleted before, or typed since), and whole paragraphs copied
   const alike = (a: string, b: string) => enough(a) && enough(b) && (a.includes(b) || b.includes(a));
+  // (two paragraphs are compared once, however many entries they have: a small file can have hundreds, and as many bookmarks)
+  let fitsTo: ParaStyle | undefined;
+  const fits = new Map<ParaStyle, { moved: boolean; copied: boolean }>();
+  const fit = (p: Place, d: Put): { moved: boolean; copied: boolean } => {
+    if (fitsTo !== d.at) { fits.clear(); fitsTo = d.at; }
+    let got = fits.get(p.at);
+    if (!got) fits.set(p.at, (got = { moved: !p.stays.trim() && (named(p.at, d.at) || (d.whole && !p.replaced && alike(p.del, d.ins))), copied: p.was === d.ins || p.now === d.ins }));
+    return got;
+  };
   for (const d of left) {
     const places = (from.get(d.says) ?? []).slice(0, MOST_ALIKE).filter((p) => p.at !== d.at);
-    if (!moved(d, places.find((p) => !p.used && !p.stays.trim() && (named(p.at, d.at) || (d.whole && alike(p.del, d.ins))))) && d.whole && places.some((p) => p.stays + p.del === d.ins)) copiedEntries.add(d.x);
+    if (!moved(d, places.find((p) => !p.used && fit(p, d).moved)) && d.whole && places.some((p) => fit(p, d).copied)) copiedEntries.add(d.x);
   }
   // the cells cut: the same text and marks are in a table put in
   const marked = (p: ParaStyle | undefined) => !!(p?.marks || p?.xe || p?.ta);
@@ -722,12 +748,14 @@ function movedApart<T extends WithObjects>(t: T, out: T, accept: boolean): T {
   if (texts.filter((x) => x.paras?.some((p) => p?.marks || p?.xe || p?.ta)).length < 2) return out;
   // each mark's texts: 1 where it is on words put in, 2 where it is on words deleted, 3 where it is on both or neither
   const on = new Map<string | object, Map<number, number>>();
+  // (and those on a paragraph some of whose words are neither: it stays, whatever was cut from it)
+  const kept = new Map<string | object, Set<number>>();
   texts.forEach(({ runs, paras }, k) => {
     if (!paras?.some((p) => p?.marks || p?.xe || p?.ta)) return;
     const lines = changedLines(runs);
     paras.forEach((p, i) => {
-      const { ins, del } = lines[i] ?? { ins: '', del: '' }, kind = !!ins === !!del ? 3 : ins ? 1 : 2;
-      for (const x of marksIn(p)) { let at = on.get(x); if (!at) on.set(x, (at = new Map())); at.set(k, (at.get(k) ?? 0) | kind); }
+      const { ins, del, stays: left } = lines[i] ?? { ins: '', del: '', stays: '' }, kind = !!ins === !!del ? 3 : ins ? 1 : 2;
+      for (const x of marksIn(p)) { let at = on.get(x); if (!at) on.set(x, (at = new Map())); at.set(k, (at.get(k) ?? 0) | kind); if (left.trim()) { let there = kept.get(x); if (!there) kept.set(x, (there = new Set())); there.add(k); } }
     });
   });
   const stays = accept ? 1 : 2, goes = accept ? 2 : 1;
@@ -738,15 +766,16 @@ function movedApart<T extends WithObjects>(t: T, out: T, accept: boolean): T {
   for (const [x, at] of on) {
     // (a section break decided away takes its headers along, and those after it have another place then)
     if ([...at.keys()].some((k) => k >= known)) continue;
-    if (at.size < 2 || ![...at].some(([k, kind]) => kind === stays && has(k, x))) continue;
-    // (text pasted in a header or footer is not marked as put in: it stays there when its cut is rejected, without the bookmark)
+    // (text pasted in a header or footer is not marked as put in: it stays there when its cut is rejected, without the bookmark, and has it when the cut is accepted)
     const inHf = (k: number) => k >= texts.length - headers;
-    for (const [k, kind] of at) if ((kind === goes || (!accept && kind === 3 && typeof x === 'string' && inHf(k))) && has(k, x)) mapPush(drop, now[k], x);
+    const marked = [...at].some(([k, kind]) => kind === stays && has(k, x));
+    if (at.size < 2 || (!marked && !(accept && typeof x === 'string' && [...at].some(([k, kind]) => kind === 3 && inHf(k) && has(k, x))))) continue;
+    for (const [k, kind] of at) if ((marked || !kept.get(x)?.has(k)) && ((kind === goes || (!accept && kind === 3 && typeof x === 'string' && inHf(k))) && has(k, x))) mapPush(drop, now[k], x);
   }
   if (!drop.size) return out;
   const bared = <X extends InnerText>(x: X): X => { const marks = drop.get(x), held = marks && heldOf(marks); return held ? { ...x, paras: x.paras!.map((p) => withoutMarks(p, held)) } : x; };
-  const own = drop.get(out as InnerText), next = innerMapped(out, bared);
-  return own ? { ...next, paras: next.paras!.map((p) => withoutMarks(p, heldOf(own))) } : next;
+  const own = drop.get(out as InnerText), held = own && heldOf(own), next = innerMapped(out, bared);
+  return held ? { ...next, paras: next.paras!.map((p) => withoutMarks(p, held)) } : next;
 }
 
 /** At most this many changes are decided one by one: each takes a walk over the text. */

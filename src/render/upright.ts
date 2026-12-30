@@ -3,6 +3,7 @@
 // those files get is turned here to look as it does on the screen.
 
 import { crc32, pictureTurn, pngChunk, pngTurns, shownPictureSize, TURN_WITHIN, TURNED, withoutTurn } from './image-header';
+import { uprightApng } from './apng-turn';
 import { pngWithDpi } from './emf-read';
 import { dataUrl, fromDataUrl } from './images';
 
@@ -81,6 +82,9 @@ export async function uprightPicture<P extends { mime: string; bytes: Uint8Array
   if (!TURNS.test(p.mime) || pictureTurn(p.bytes) === 1) return p;
   const i = made.findIndex((x) => sameBytes(x.from, p.bytes));
   if (i >= 0) { const [got] = made.splice(i, 1); made.push(got); return got.to; }
+  // (an animated PNG keeps all its frames, which a canvas would not)
+  const moving = PNG.test(p.mime) ? uprightApng(p.bytes) : null;
+  if (moving) return keepMade(p.bytes, { mime: 'image/png', bytes: moving });
   try {
     if (typeof createImageBitmap === 'function') {
       const bmp = await createImageBitmap(new Blob([p.bytes as BlobPart], { type: p.mime }), { imageOrientation: 'from-image' });
