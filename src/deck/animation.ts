@@ -688,9 +688,9 @@ export function hostOf(parts: Part[], h: Part): Part | undefined {
  * The animations of structures after an edit that took away the atom one was known by (targetOf), each still on what
  * is left of its structure, and those of highlights; `now` gives the atom to know it by instead (Doc.lastAtomsGone). The same list when nothing changed.
  */
-export function followAtoms(anims: Anim[], now: { atoms: ReadonlyMap<number, number>; lit: ReadonlyMap<number, number> }): Anim[] {
-  if (!now.atoms.size) return anims;
-  const moved = (t: AnimTarget): AnimTarget => { const id = t.kind === 'atom' ? now.atoms.get(t.id) : t.kind === 'highlight' && !t.bond ? now.lit.get(t.id) : undefined; return id === undefined ? t : { ...t, id }; };
+export function followAtoms(anims: Anim[], now: { atoms: ReadonlyMap<number, number>; lit: ReadonlyMap<number, number>; litBonds: ReadonlyMap<number, number> }): Anim[] {
+  if (!now.atoms.size && !now.litBonds.size) return anims;
+  const moved = (t: AnimTarget): AnimTarget => { const id = t.kind === 'atom' ? now.atoms.get(t.id) : t.kind === 'highlight' ? (t.bond ? now.litBonds : now.lit).get(t.id) : undefined; return id === undefined ? t : { ...t, id }; };
   let changed = false;
   const out = anims.map((a) => {
     const target = moved(a.target), trigger = a.trigger && moved(a.trigger);

@@ -12,7 +12,7 @@ import type { Measure } from '../editor/arrange';
 import { ROLE_LISTS } from './gone-atoms';
 import { atomsShiftedBy, moveItemShape, arrowFrame, inFrame, interpretArrow, isStep, rolesOf, itemFinder, schemeItems, type Item, isShownStep, rowBelow } from './reaction';
 import { arrowTextRefs, isLockedItem, labelsOf, lockedParts, spacing, fittedLength, prefsOf, withSchemePrefs, type SchemePrefs } from './scheme-layout';
-import { moveShapesRound, moveTextBeside, mostRoom, outerBox, reachRound, shapesRound, textBeside } from './scheme-shapes';
+import { moveShapesRound, moveTextBeside, mostRoom, mostStackRoom, outerBox, reachRound, shapesRound, textBeside } from './scheme-shapes';
 import { focalPoint } from './focal';
 import { smallHead } from './mechanism';
 import { figureHeld } from '../editor/frames';
@@ -260,6 +260,16 @@ export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
     const x = Math.min(most, Math.max(b.x1 - o.x1, o.x2 - b.x2, 0)), y = Math.min(most, Math.max(b.y1 - o.y1, o.y2 - b.y2, 0));
     n.room = y;
     n.box = { x1: b.x1 - x, y1: b.y1 - y, x2: b.x2 + x, y2: b.y2 + y };
+  }
+  // (and round one over or under an arrow, as much on both sides too, but no more than lets it still be read as this arrow's)
+  if (reach.size) {
+    const sp = spacing(bond);
+    for (const l of links) for (const [its, gap] of [[l.above, sp.conditions], [l.below, sp.conditionsBelow]] as const) for (const it of its) {
+      const past = reach.get(it.ref);
+      if (!past || nodeOf.has(it)) continue;
+      const b = it.box, most = mostStackRoom(bond, gap), y = Math.min(most, Math.max(past.t, past.b)), x = Math.min(most, Math.max(past.l, past.r));
+      it.box = { x1: b.x1 - x, y1: b.y1 - y, x2: b.x2 + x, y2: b.y2 + y };
+    }
   }
 
   const { path, closed } = chainOf(nodes.length, links, reading.map((it) => nodeOf.get(it)!), nodes, doc.style.bondLength);

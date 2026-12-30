@@ -2560,17 +2560,27 @@ export class Doc {
    * The atoms the last step took away while some of their structure stayed, each with the atom to know that
    * structure by from now on (a slide's animations name a structure by one of its atoms): of what the atom held
    * together, the largest part left, by its lowest id. `lit`: the same for a highlight, which is known by one of its
-   * highlighted atoms, by the lowest id of those left beside it in its color.
+   * highlighted atoms, by the lowest id of those left beside it in its color; `litBonds`: for one known by a bond, by the
+   * lowest id of the bonds in its color left beside it. An atom taken away with all it was bonded to is followed by what is left of its group.
    */
-  lastAtomsGone(): { atoms: Map<number, number>; lit: Map<number, number> } {
-    const out = new Map<number, number>(), lit = new Map<number, number>();
+  lastAtomsGone(): { atoms: Map<number, number>; lit: Map<number, number>; litBonds: Map<number, number> } {
+    const out = new Map<number, number>(), lit = new Map<number, number>(), litBonds = new Map<number, number>();
     const step = this.undoStack[this.undoStack.length - 1];
     const gone = new Map<number, number[]>();
     for (const [key, was] of step?.before ?? []) if (key[0] === 'a' && was && !this.atoms.has(Number(key.slice(1)))) gone.set(Number(key.slice(1)), []);
-    if (!gone.size) return { atoms: out, lit };
+    if (!gone.size) return { atoms: out, lit, litBonds };
+    for (const id of gone.keys()) {
+      // (a point in the middle of a ring holds the ring's atoms as a bond would)
+      for (const n of (step.before.get(`a${id}`) as Atom).multi ?? []) { gone.get(id)!.push(n); gone.get(n)?.push(id); }
+    }
     for (const [key, was] of step.before) {
       if (key[0] !== 'b' || !was) continue;
-      const { a1, a2 } = was as Bond;
+      const { a1, a2, highlight } = was as Bond;
+      if (highlight && !this.bonds.has(Number(key.slice(1)))) {
+        let next = Infinity;
+        for (const end of [a1, a2]) for (const b of this.adj.get(end) ?? []) if (b < next && this.bonds.get(b)!.highlight === highlight) next = b;
+        if (next < Infinity) litBonds.set(Number(key.slice(1)), next);
+      }
       gone.get(a1)?.push(a2);
       gone.get(a2)?.push(a1);
     }
@@ -2583,6 +2593,15 @@ export class Doc {
       for (const x of f) { parts.set(x, part); if (x < part.low) part.low = x; }
       return part;
     };
+    // (the lowest atom left of each group, those the step took out of it among them: a group of one thing is none any more)
+    let lows: Map<number, number> | undefined;
+    const lowOf = (grp: number): number | undefined => {
+      if (!lows) {
+        lows = new Map();
+        for (const a of this.atoms.values()) { const g = a.grp ?? (step.before.get(`a${a.id}`) as Atom | null | undefined)?.grp; if (g !== undefined && a.id < (lows.get(g) ?? Infinity)) lows.set(g, a.id); }
+      }
+      return lows.get(grp);
+    };
     const seen = new Set<number>();
     for (const start of gone.keys()) {
       if (seen.has(start)) continue;
@@ -2594,7 +2613,13 @@ export class Doc {
       }
       let best: { low: number; size: number } | null = null;
       for (const id of left) { const p = partAt(id); if (!best || p.size > best.size || (p.size === best.size && p.low < best.low)) best = p; }
-      if (!best) continue;
+      if (!best) {
+        // (nothing left of what it was bonded to: a lone ion of a salt drawn as one group)
+        const grp = (step.before.get(`a${start}`) as Atom).grp;
+        const low = grp === undefined ? undefined : lowOf(grp);
+        if (low !== undefined) for (const id of lost) out.set(id, low);
+        continue;
+      }
       const colors = new Map<string, number>();
       for (const id of left) { const c = this.atoms.get(id)!.highlight; if (c && id < (colors.get(c) ?? Infinity)) colors.set(c, id); }
       for (const id of lost) {
@@ -2603,7 +2628,7 @@ export class Doc {
         if (to !== undefined) lit.set(id, to);
       }
     }
-    return { atoms: out, lit };
+    return { atoms: out, lit, litBonds };
   }
   /** The last step on the undo list (to amend later only that step: Doc.amend's onto). */
   lastStep(): object | undefined { return this.undoStack[this.undoStack.length - 1]; }
