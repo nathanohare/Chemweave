@@ -11,7 +11,7 @@ import { ask, Field } from './ask';
 import type { Sheet, Workbook } from '../sheet/workbook';
 import { whyAway } from './sheet-away';
 import { MAX_ROWS, MAX_COLS, fitsOnSheet, colName, keyOf, parseCellRef, rangeName, type Range } from '../sheet/refs';
-import { cellHoldsContent, contentOf } from '../sheet/cell-holds';
+import { cellHoldsContent, contentOf, shortText } from '../sheet/cell-holds';
 import { positivesShown } from '../sheet/numfmt';
 import { inTheWay, inTheWayText } from '../sheet/placement';
 import { placeBoxChart, presetSpot, type ChartPreset } from '../sheet/chart-box';
@@ -463,7 +463,7 @@ export class SheetCharts {
       for (let r = range.r1; r <= range.r2; r++) {
         for (let col = range.c1; col <= range.c2; col++) {
           const cell = sheet.cell(r, col);
-          if (cellHoldsContent(cell) || sheet.spillOwner.has(keyOf(r, col)) || sheet.defAt(r, col)) out.push(`${r},${col} ${contentOf(cell)}`);
+          if (cellHoldsContent(cell) || sheet.spillOwner.has(keyOf(r, col)) || sheet.defAt(r, col)) out.push(`${r},${col} ${shortText(contentOf(cell))}`);
         }
       }
       return out.join(' ');

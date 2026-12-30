@@ -184,11 +184,25 @@ function splitBetween(a: Shape, b: Shape, loose: readonly Shape[]): boolean {
   return open === 0 && least < 0;
 }
 
+/** The one structure whose bonds a bracket is drawn across, by one of its atoms; none where there is none, or more than one. */
+const structureOf = (doc: Doc, s: Shape): number | undefined => { const on = bondsAcross(doc, s).structures; return on.size === 1 ? [...on][0] : undefined; };
+
+/** Where each bracket's middle is, which way its lips point and its structure, worked out once for all that look for a partner among them (kept by their drawnPairs). */
+interface Place { o: Shape; x: number; y: number; lip: Vec; structure: number | undefined }
+const places = new WeakMap<ReadonlyMap<number, Shape>, { stamp: string; among: readonly Shape[] | null; list: Place[] }>();
+function placesOf(doc: Doc, drawn: ReadonlyMap<number, Shape>, among: readonly Shape[] | null): Place[] {
+  const known = places.get(drawn);
+  if (known?.stamp === doc.stamp && known.among === among) return known.list;
+  const list = [...among ?? doc.shapes.values()].filter((o) => o.kind === 'bracket').map((o): Place => ({ o, x: (o.x1 + o.x2) / 2, y: (o.y1 + o.y2) / 2, lip: lipDirection(o), structure: structureOf(doc, o) }));
+  places.set(drawn, { stamp: doc.stamp, among, list });
+  return list;
+}
+
 /**
  * The bracket that pairs with this one: the other half it was drawn with, while the two still face
  * each other; for one with no other half, the nearest bracket on its lips' side whose lips face back.
  */
-function partner(doc: Doc, s: Shape, /** drawnPairs, where many are asked for. */ drawn = drawnPairs(doc), /** The brackets one may pair with, where not every one in the drawing. */ among: Iterable<Shape> = doc.shapes.values()): { other: Shape; spine: [Vec, Vec] } | null {
+function partner(doc: Doc, s: Shape, /** drawnPairs, where many are asked for. */ drawn = drawnPairs(doc), /** The brackets one may pair with, where not every one in the drawing. */ among: readonly Shape[] | null = null): { other: Shape; spine: [Vec, Vec] } | null {
   const [p, q] = spineOf(s);
   if (s.pair) {
     const l = Math.hypot(q.x - p.x, q.y - p.y);
@@ -207,14 +221,15 @@ function partner(doc: Doc, s: Shape, /** drawnPairs, where many are asked for. *
   const across = (m: Vec) => Math.abs((m.x - mid.x) * lip.y - (m.y - mid.y) * lip.x);
   const inLine: { o: Shape; at: number; opens: boolean }[] = [];
   const facing: { o: Shape; at: number }[] = [];
-  for (const o of among) {
+  const own = structureOf(doc, s);
+  for (const { o, x, y, lip: back, structure } of placesOf(doc, drawn, among)) {
     // (a bracket with its own other half is neither this one's partner nor one to count between)
-    if (o.kind !== 'bracket' || o.id === s.id || drawn.has(o.id)) continue;
-    const om = { x: (o.x1 + o.x2) / 2, y: (o.y1 + o.y2) / 2 };
-    const back = lipDirection(o);
+    if (o.id === s.id || drawn.has(o.id)) continue;
+    const om = { x, y };
     const turn = back.x * lip.x + back.y * lip.y;
-    const at = (om.x - mid.x) * lip.x + (om.y - mid.y) * lip.y;
-    if (at > 0 && turn <= -0.7) facing.push({ o, at: Math.hypot(om.x - mid.x, om.y - mid.y) });
+    const at = (x - mid.x) * lip.x + (y - mid.y) * lip.y;
+    // (never one drawn across another structure's bonds)
+    if (at > 0 && turn <= -0.7 && !(own !== undefined && structure !== undefined && own !== structure)) facing.push({ o, at: Math.hypot(x - mid.x, y - mid.y) });
     if (!o.pair && Math.abs(turn) >= 0.7 && across(om) <= span) inLine.push({ o, at, opens: turn < 0 });
   }
   // (the in-line brackets ahead, in order, with a running count of those that open: how many open
@@ -431,13 +446,15 @@ export function repeatLoss(doc: Doc, ids: ReadonlySet<number>): string | null {
 }
 
 /** The repeat group a labeled bracket and the one facing it make (null for any other shape, or with none facing it). */
-export function repeatGroupOf(doc: Doc, s: Shape, /** The brackets drawn as pairs, where they are known. */ drawn?: Map<number, Shape>, /** The brackets one may pair with, where not every one in the drawing. */ among?: Iterable<Shape>): RepeatGroup | null {
+export function repeatGroupOf(doc: Doc, s: Shape, /** The brackets drawn as pairs, where they are known. */ drawn?: Map<number, Shape>, /** The brackets one may pair with, where not every one in the drawing. */ among?: readonly Shape[]): RepeatGroup | null {
   if (s.kind !== 'bracket' || !s.repeat) return null;
   const pr = partner(doc, s, drawn, among);
   if (!pr) return null;
   const a = spineOf(s), b = pr.spine;
   const poly = regionOf(a, b);
-  const inner = [...doc.atoms.values()].filter((at) => inPolygon(at, poly)).map((at) => at.id);
+  const x1 = Math.min(...poly.map((v) => v.x)), x2 = Math.max(...poly.map((v) => v.x)), y1 = Math.min(...poly.map((v) => v.y)), y2 = Math.max(...poly.map((v) => v.y));
+  const inner: number[] = [];
+  for (const at of doc.atoms.values()) if (at.x >= x1 && at.x <= x2 && at.y >= y1 && at.y <= y2 && inPolygon(at, poly)) inner.push(at.id);
   const inSet = new Set(inner);
   const crossing: RepeatGroup['crossing'] = [];
   const seen = new Set<number>();

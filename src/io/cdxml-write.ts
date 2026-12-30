@@ -20,7 +20,7 @@ import { Vec, DEG, arcCenter, norm, sub, Rect, turnedCorners, turnAbout } from '
 import { arrowEllipse, bezPoints, boxOf, elbowRoute, isElbow, shapeTurn, shapeMid, turnsIn, type TurnOf } from '../objects';
 import { kids, descendants, wellFormed, withoutDoctype, MAX_OBJECT_ID } from './xml';
 import { CD_OBJECTS, type CdObject } from './chemdraw-objects';
-import { fitObjectIds, renameObjectRefs, withoutCdxOnly } from './cdx';
+import { fitObjectIds, hexText, renameObjectRefs, withoutCdxOnly } from './cdx';
 import { CDX_OBJECT } from './chemdraw-names';
 import { arialWidth } from '../text-metrics';
 import { chemDrawSafeText, toSymbolPieces, isSymbolFont, faceFromStyle } from '../richtext';
@@ -3486,9 +3486,7 @@ class CdxmlWriter {
           const { mime, bytes } = fromDataUrl(src);
           const attr = types[mime];
           if (!attr) return false;
-          const hex: string[] = [];
-          for (const b of bytes) hex.push((b < 16 ? '0' : '') + b.toString(16));
-          this.set(e, attr, hex.join('').toUpperCase());
+          this.set(e, attr, hexText(bytes));
           return true;
         } catch {
           // not a picture this program made; nothing to write
