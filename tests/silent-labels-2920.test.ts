@@ -33,16 +33,29 @@ describe('a ligand with no brackets last in a complex’s label', () => {
     same('AuIPrOMs', 'Au(IPr)(OMs)'); same('AuIPrOSO2CF3', 'Au(IPr)(OSO2CF3)'); same('AuSIPrOMs', 'Au(SIPr)(OMs)');
     same('AuIMesO2CMe', 'Au(IMes)(O2CMe)'); same('AuIPrOCOPh', 'Au(IPr)(OCOPh)'); same('AuIPrSO3Me', 'Au(IPr)(SO3Me)'); same('AuPPh3OCOMe', 'Au(PPh3)(OCOMe)');
     same('PdMeIPrOCOMe', 'PdMe(IPr)(OCOMe)'); same('AuIPrOP(O)Ph2', 'Au(IPr)(OP(O)Ph2)'); same('AuIPrOCH2Ph', 'Au(IPr)(OCH2Ph)');
+    same('PdMePPh3OMe', 'PdMe(PPh3)(OMe)'); same('AuIPrOC(O)Me', 'Au(IPr)(OC(O)Me)'); same('AuIPrOCHMe2', 'Au(IPr)(OCHMe2)'); same('AuXPhosOMs', 'Au(XPhos)(OMs)');
+    // no source needed: gold mesylate, the ligand the label spells
     expect(of('AuIPrOMs').smiles.split('.')).toContain(read('CS(=O)(=O)[O][Au]'));
     expect(of('AuIPrOMs').count).toBe('Au(I), d¹⁰, 14 electrons · MLX');
   });
   it('is an amine written from its hydrogens or its group, H2NPh, HNEt2 or PhNH2', () => {
     same('PdCl2IMesH2NPh', 'PdCl2(IMes)(H2NPh)'); same('PdCl2IPrH2NEt', 'PdCl2(IPr)(H2NEt)'); same('PdCl2H2NPh', 'PdCl2(H2NPh)');
     same('PdCl2PPh3H2NPh', 'PdCl2(PPh3)(H2NPh)'); same('PdCl2PPh3NHMe2', 'PdCl2(PPh3)(NHMe2)');
+    same('PdCl2(IMes)H2NPh', 'PdCl2(IMes)(H2NPh)'); same('PdCl2IMesH2NC6H5', 'PdCl2(IMes)(H2NC6H5)'); same('PdCl2IMesH2NCH3', 'PdCl2(IMes)(H2NCH3)');
+    same('PdCl2IPrpy', 'PdCl2(IPr)(py)'); same('PdCl2PPh3py', 'PdCl2(PPh3)(py)'); same('Cp*IrCl2PhNH2', 'Cp*IrCl2(H2NPh)');
+    // no source needed: aniline and palladium dichloride, as the labels spell them
     expect(of('PdCl2IMesH2NPh').smiles.split('.')).toEqual(expect.arrayContaining([read('Nc1ccccc1'), read('[Cl][Pd][Cl]')]));
     for (const label of ['PdCl2IPrPhNH2', 'PdCl2PhNH2']) expect(of(label).smiles.split('.'), label).toEqual(expect.arrayContaining([read('Nc1ccccc1'), read('[Cl][Pd][Cl]')]));
   });
+  it('is an amine or a phenyl and an amide by the metal’s charge, the same in the structure and the count', () => {
+    for (const [a, b] of [['PtCl3PhNH2-', 'PtCl3(H2NPh)-'], ['[PtCl3PhNH2]-', '[PtCl3(H2NPh)]-'], ['AuIPrPhNH2+', 'Au(IPr)(H2NPh)+'], ['PdClPhNH2', 'PdCl(Ph)(NH2)']]) {
+      const x = of(a), y = of(b);
+      expect(x.smiles, a).toBe(y.smiles);
+      expect(x.count.replace(/ ::.*/, ''), a).toBe(y.count.replace(/ ::.*/, ''));
+    }
+  });
   it('is an amide beside an alkyl where the metal has room for both, and water stays water', () => {
+    // no source needed: the platinum with the three ligands the label spells
     expect(of('PtClMeNH2').smiles).toBe(read('C[Pt]([NH2])[Cl]'));
     same('PdCl2IMesH2O', 'PdCl2(IMes)(H2O)');
     same('RuH2IPr(CO)3', 'RuH2(IPr)(CO)3');
@@ -52,6 +65,7 @@ describe('a ligand with no brackets last in a complex’s label', () => {
 
 describe('an alkyl chain in a complex’s label', () => {
   it('leaves the charge typed at the label’s end to the metal', () => {
+    // no source needed: the alkyl each label spells, on the metal with its chlorides
     for (const [label, want] of [
       ['PtCl(CH2)3Ph-', '[Cl][Pt-]CCCc1ccccc1'], ['[PtCl(CH2)3Ph]−', '[Cl][Pt-]CCCc1ccccc1'], ['PtCl(CH2)3Ph+', '[Cl][Pt+]CCCc1ccccc1'],
       ['PtCl3CH3-', 'C[Pt-]([Cl])([Cl])[Cl]'], ['PtCl3CH3²⁻', 'C[Pt-2]([Cl])([Cl])[Cl]'], ['PtCl3CMe3-', 'CC(C)(C)[Pt-]([Cl])([Cl])[Cl]'],
@@ -59,12 +73,18 @@ describe('an alkyl chain in a complex’s label', () => {
     ]) expect(of(label).smiles, label).toBe(read(want));
   });
   it('keeps the charge of an acid or an open end, and of a carbanion on tin', () => {
+    // no source needed: the chain each label spells, with its own charge
     expect(of('PtCl(CH2)3CO2-').smiles).toBe(read('[Cl][Pt]CCCC(=O)[O-]'));
     expect(of('PtCl2CH2CH2-').smiles).toBe(read('[CH2-]C[Pt]([Cl])[Cl]'));
     expect(of('SnMe3CH2Ph-').smiles).toBe(read('C[Sn](C)(C)[CH-]c1ccccc1'));
     expect(of('PtCl2CH2O-').smiles).toBe(read('[O-]C[Pt]([Cl])[Cl]'));
+    // no source needed: a carbon with a bond still to make, as each label spells it
+    expect(of('PtCl3CHPh-').smiles).toBe(read('[Cl][Pt]([Cl])([Cl])[CH-]c1ccccc1'));
+    expect(of('PtCl3CMe2-').smiles).toBe(read('C[C-](C)[Pt]([Cl])([Cl])[Cl]'));
+    expect(of('PtCl(CH2)4-').smiles).toBe(read('[CH2-]CCC[Pt][Cl]'));
+    expect(of('CpFe(CO)2CHPh+').smiles).toContain('[Fe][CH+]c2ccccc2');
   });
   it('ends before a ligand in brackets, which is on the metal', () => {
-    same('PtCl(CH2)3Ph(PPh3)', 'PtCl(CH2CH2CH2Ph)(PPh3)'); same('PtClCH2Ph(PPh3)', 'PtCl(CH2Ph)(PPh3)'); same('PtCl(CH2)3CH3(PPh3)2', 'PtCl(CH2CH2CH2CH3)(PPh3)2'); same('PtCl(CH2)3Ph(CO)', 'PtCl(CH2CH2CH2Ph)(CO)');
+    same('PtCl(CH2)3Ph(PPh3)', 'PtCl(CH2CH2CH2Ph)(PPh3)'); same('PtClCH3(PPh3)', 'PtCl(CH3)(PPh3)'); same('PtClCH2Ph(PPh3)', 'PtCl(CH2Ph)(PPh3)'); same('PtCl(CH2)3CH3(PPh3)2', 'PtCl(CH2CH2CH2CH3)(PPh3)2'); same('PtCl(CH2)3Ph(CO)', 'PtCl(CH2CH2CH2Ph)(CO)');
   });
 });

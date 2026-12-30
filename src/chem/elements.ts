@@ -570,7 +570,7 @@ const onOneMetal = (ligands: string, after: string): boolean => /\((?:Cp|C5|C6|p
 /** What may stand right before a carbene's name with no bracket between: a halide, or a metal that seldom has two hydrides, whose H2 is the carbene's: AuClH2IMes and PdH2IMes, but not CH2IMes or RuH2IPr. */
 const BEFORE_CARBENE: ReadonlySet<string> = new Set(['F', 'Cl', 'Br', 'I', 'Ni', 'Pd', 'Cu', 'Ag', 'Au']);
 /** The hydrogens of a water, an amine or hydrogen sulfide after IMes or IPr, IMesH2O or IMesH2NPh, not those of its ring; IPrH2OTf, IPrH2NMe2, IMesH2OH2 and IMesH2NiCl2 have the ligand or the metal after it. */
-const OTHER_H2 = /^(?:\d|O(?!s|Ac|T[A-Z]|Tf|Ts|Ms|Bz|Piv|H(?![a-z\d])|H2|Me|Et|Ph|Bn|Cy|Ar|Mes|Si|2C(?![a-z])|\(|C(?![a-z])|[inst]?-?(?:Pr|Bu))|N(?![abdp]|i(?!-?(?:Pr|Bu))|Tf|C(?![a-z])|O(?![a-z])|3|H(?![a-z])|\((?:[^()]|\([^()]{1,12}\)){1,24}\)2|(?:Me|Et|Ph|Cy|Bn|Ar|TMS|[inst]?-?(?:Pr|Bu))2)|S(?:$|[^A-Za-z]))/;
+const OTHER_H2 = /^(?:\d|O(?!s|Ac|T[A-Z]|Tf|Ts|Ms|Bz|Piv|H(?![a-z\d])|H2|Me|Et|Ph|Bn|Cy|Ar|Mes|Si|2C(?![a-z])|\(|C(?![a-z])|[inst]?-?(?:Pr|Bu))|N(?![abd]|p(?!-)|i(?!-?(?:Pr|Bu))|Tf|C(?![a-z]|[26][HF]|H[23])|O(?![a-z])|3|H(?![a-z])|\((?:[^()]|\([^()]{1,12}\)){1,24}\)2|(?:Me|Et|Ph|Cy|Bn|Ar|TMS|[inst]?-?(?:Pr|Bu))2)|S(?:$|[^A-Za-z]))/;
 /** A metal of groups 7 to 10 with IPrH2 or IMesH2 and only ligands that give a pair, in brackets. */
 const HYDRIDE_COMPLEX = /^\[?(?:Mn|Re|Fe|Ru|Os|Co|Rh|Ir|Pt)I(?:Pr|Mes)H2(?:\((?:CO|P(?:Me|Et|Ph|Cy|[in]Pr|tBu)3|NH3|MeCN|NCMe|py|THF|dpp[empbf]|cod|COD|C2H4|S?I(?:Pr|Mes))\)\d?){0,6}\]?$/;
 /** A methyl or phenyl of a coinage metal, nickel or palladium right before H2IPr, AuMeH2IPr. */
@@ -970,30 +970,67 @@ const CARBOXYLATE_LAST = /^((?:Cl|Br|I|\([^()]{2,20}\)[23]?)?[A-Z][a-z]?)(.*)((?
 /** A phosphine ([2]), with or without brackets, and a sulfinate or sulfonate ([3]) written after it on a metal. */
 const SULFINATE_LAST = /^([A-Z][a-z]?(?:(?:Cl|Br|I|H|Me|Ph)(?![a-z])\d?)?)(\(P[A-Za-z]{2,5}\d?(?:Me|Ph)?\)\d?|P(?:Ph|Me|Et|Cy|tBu)3|P(?:Ph2Me|MePh2|Me2Ph|PhMe2))(SO2(?:Me|CH3|Et|Ph|Bn|iPr|[nt]Bu|(?:p-?)?Tol|Mes|CF3|C6H4Me|NMe2|NH2)|SO3(?:H|Na|K|Li|Me|Ph|CF3))$/;
 
-/** A group on an acid's, an alkoxide's or an amine's own atom. */
-const END_GROUP = '(?:CH3|CF3|CCl3|C2H5|C2F5|C6H5|C6F5|C6H4(?:Me|CH3|OMe|NO2|Br|Cl|F|CF3)|CH2CF3|CH2Ph|Me|Et|Ph|Bn|Cy|Ad|Ar|(?:p-?)?Tol|Mes|[int]-?(?:Pr|Bu)|Pr|Bu)';
-/** A metal ([1]), its halides, alkyls and rings ([2]), a carbene or phosphine with no brackets ([3], or none) and the one ligand left ([4], an acid's anion or an alkoxide; [5], an amine). */
-const BARE_LAST = new RegExp(`^((?:Cp\\*?)?[A-Z][a-z]?)((?:(?:Cl|Br|I(?!Pr|Mes|Cy|Ad|tBu)|F|Me|Et|Ph|Cp\\*?)(?![a-z])[2-4]?)*)(S?I(?:Pr|Mes)|I(?:Cy|Ad|tBu)|P(?:Ph|Me|Et|Cy|[int]?Bu|iPr)3|P(?:Ph2Me|MePh2|Me2Ph|PhMe2))?(?:(O(?:Ms|SO[23](?:H|${END_GROUP})|SO2NMe2|CO2?(?:H|${END_GROUP})|CHO|P\\(O\\)(?:Ph|Me|Et|OPh|OMe|OEt)2|NO2|ClO3|CF3|CH2(?:CF3|Ph|tBu))|O2C(?:H|${END_GROUP})|SO[23](?:H|${END_GROUP}))|(H2N${END_GROUP}|HN${END_GROUP}2|(?:Me|Et)2NH|NH(?:Me|Et|Ph|iPr|Cy)2|NH2${END_GROUP}|${END_GROUP}NH2|N(?:Me|Et)3|py))$`); // redos-ok: at most 80 characters, and each part starts with its own letters
-/** The halides and alkyls that a late metal has in its usual states: an NH2 written after a group beside so many is that group's amine, PdCl2PhNH2, and otherwise an amide, PtClMeNH2. */
-const USUAL_X: Record<string, readonly number[]> = { Ni: [2], Pd: [2], Pt: [2, 4], Cu: [1, 2], Ag: [1], Au: [1, 3], Rh: [1, 3], Ir: [1, 3], Ru: [2], Os: [2], Co: [2], Fe: [2] };
-/** An alkyl chain with what ends it ([1]), and after it a neutral ligand in brackets. */
-const ALKYL_CHAIN = /((?:\(CH2\)[2-9]\d?|(?:CH2){1,20})(?:CH3|CF3|C6H5|Me|Et|Ph|[in]?Pr|[int]?Bu|OMe|OEt|OPh|SiMe3|NMe2))(?=\(([A-Za-z\d]{2,12})\)\d?)/;
+/** Whole ligands that may stand, one after another, between a metal and its last ligand: a halide, hydride, alkyl or ring with its count; or a carbene or phosphine with no brackets ([1]). */
+const SIMPLE_LIGAND = /(?:Cl|Br|I(?!Pr|Mes|Cy|Ad|t-?Bu)|F|Me|Et|Ph|Cp\*?|H(?!2?[NO]))(?![a-z])[2-6]?|(S?I(?:Pr|Mes)\*?|I(?:Cy|Ad|t-?Bu)|(?:X|S|Ru|John|Dave|Brett)Phos|(?:P|As)(?:Ph|Me|Et|Cy|[int]?Bu|iPr)3|P(?:Ph2Me|MePh2|Me2Ph|PhMe2))(?:(?![a-z])|(?=(?:py|bpy|bipy|phen|cod|nbd|thf|dmso|dmf)\d?(?:$|[^A-Za-z])))/y;
+/** An acid's anion or an alkoxide joined by its O (a sulfinate by its S), whole. */
+// redos-ok: at most 80 characters, and each part starts with letters of its own
+const ACID_WHOLE = /^(?:O(?:H|Ac|Tf|Ts|Ms|Bz|Piv|TMS|TBS|TIPS|Si(?:Me|Et|Ph|iPr)3|CHO|CO2H|NO2|ClO3|SO2(?:F|NMe2)|3SCF3|P\(O\)(?:(?:Ph|Me|Et)2|\((?:OPh|OMe|OEt)\)2))|OCH2(?:CF3|t-?Bu)|(?:O|OSO[23]|SO[23]|OCO2?|O2C)(?:CH3|CF3|CCl3|C2H5|C2F5|C6H5|C6F5|C6H4(?:Me|CH3|OMe|NO2|Br|Cl|F|CF3)|CH2CF3|CH2Ph|CHMe2|CMe3|Me|Et|Ph|Bn|Cy|Ad|Ar|(?:p-?)?Tol|Mes|[int]-?(?:Pr|Bu)|Pr|Bu)|OC\(=?O\)(?:CH3|CF3|CCl3|C2H5|C2F5|C6H5|C6F5|C6H4(?:Me|CH3|OMe|NO2|Br|Cl|F|CF3)|CH2CF3|CH2Ph|CHMe2|CMe3|Me|Et|Ph|Bn|Cy|Ad|Ar|(?:p-?)?Tol|Mes|[int]-?(?:Pr|Bu)|Pr|Bu)|(?:OSO3|SO3|O2C|OCO)H)$/;
+/** An amine written from its hydrogens or with its group after the N; or another neutral ligand. */
+const AMINE_WHOLE = /^(?:H2N(?:CH3|C2H5|C6H5|C6H4(?:Me|CH3|OMe|NO2|Br|Cl|F|CF3)|CH2Ph|Me|Et|Ph|Bn|Cy|Ad|Ar|(?:p-?)?Tol|Mes|[int]-?(?:Pr|Bu)|Pr|Bu)|NH2(?:CH3|C2H5|C6H5|C6H4(?:Me|CH3|OMe|NO2|Br|Cl|F|CF3)|CH2Ph|Me|Et|Ph|Bn|Cy|Ad|Ar|(?:p-?)?Tol|Mes|[int]-?(?:Pr|Bu)|Pr|Bu)|HN(?:Me|Et|Ph|iPr|Cy|Bn)2|NH(?:Me|Et|Ph|iPr|Cy|Bn)2|(?:Me|Et|iPr)2NH|NH(?:Me|Et)Ph|(?:Me|Et)3N)$/;
+/** An amine with its group first, PhNH2, which may also be that group and an amide. */
+const GROUP_AMINE = /^(?:(?:CH3|C2H5|C6H5|C6H4(?:Me|CH3|OMe|NO2|Br|Cl|F|CF3)|CH2Ph|Me|Et|Ph|Bn|Cy|Ad|Ar|(?:p-?)?Tol|Mes|[int]-?(?:Pr|Bu)|Pr|Bu)NH2|Ph(?:NHMe|NHEt|NMe2|NEt2))$/;
+/** The charges a late metal usually has: a PhNH2 written after ligands that give it that one is aniline, PdCl2PhNH2, and otherwise a phenyl and an amide, PdClPhNH2. */
+const USUAL_CHARGE: Record<string, readonly number[]> = { Ti: [4], Zr: [4], Cr: [2, 3], Mn: [2], Fe: [2, 3], Ru: [2, 3], Os: [2, 3], Co: [2, 3], Rh: [1, 3], Ir: [1, 3], Ni: [2], Pd: [2], Pt: [2, 4], Cu: [1, 2], Ag: [1], Au: [1, 3], Zn: [2], Cd: [2], Hg: [2] };
+/** An alkyl with its CH2 and CH3 written out: a chain with what ends it, or a methyl or ethyl. */
+const ALKYL_WHOLE = /(?:\(CH2\)[1-9]\d?|(?:CH2){1,20})(?:CH3|CF3|C6H5|Me(?!s)|Et|Ph|[in]?Pr|[int]?Bu|OH|OMe|OEt|OPh|SiMe3|NMe2|CO2Me|CO2Et)|CH3|C2H5/y;
 
 /**
  * A transition metal's label whose last ligand has no brackets, nor the carbene or phosphine before it, with each in its own: AuIPrOMs as Au(IPr)(OMs),
- * not a sulfonyl beside an oxo, and PdCl2IMesH2NPh as PdCl2(IMes)(H2NPh), not two hydrides and an amide. So is a chain before a ligand in brackets, whose
- * end it isn't on: PtCl(CH2)3Ph(PPh3) as PtCl((CH2)3Ph)(PPh3).
+ * not a sulfonyl beside an oxo, and PdCl2IMesH2NPh as PdCl2(IMes)(H2NPh), not two hydrides and an amide. So is an alkyl before a neutral ligand in
+ * brackets, whose end that isn't on: PtCl(CH2)3Ph(PPh3) as PtCl((CH2)3Ph)(PPh3). Any label with something else in it is left as it is.
  */
-function lastApart(label: string): string {
-  if (label.length >= 80 || !namesTransition(label)) return label;
-  const own = /^(.*?)([+\-−⁺⁻]?)$/.exec(label)!, m = BARE_LAST.exec(own[1]), metal = m && /[A-Z][a-z]?$/.exec(m[1])![0];
-  if (m && metal && namesTransition(metal) && !(GROUP_LIKE.has(metal)) && (m[5] ? m[2] || m[3] : m[3])) {
-    const x = [...m[2].matchAll(/(?:Cl|Br|I|F|Me|Et|Ph)(\d?)/g)].reduce((t, one) => t + Number(one[1] || 1), 0), amine = m[5];
-    if (!amine || !amine.endsWith('NH2') || USUAL_X[metal]?.includes(x)) return `${m[1]}${m[2]}${m[3] ? `(${m[3]})` : ''}(${m[4] ?? amine})${own[2]}`;
+function lastApart(typed: string): string {
+  if (typed.length >= 80) return typed;
+  const [, open, ring, metal, rest, end] = /^(\[?)((?:Cp\*?[23]?)?)([A-Z][a-z]?)(?![a-z])(.*?)((?:[²³]?[+\-−⁺⁻])?\]?(?:[²³]?[+\-−⁺⁻])?)$/.exec(typed) ?? [];
+  const column = metal && !GROUP_LIKE.has(metal) ? groupNumber(elementNumber(metal) ?? 0) ?? 0 : 0;
+  if (!metal || column < 3 || column > 12) return typed;
+  let at = 0, out = '', charge = ring ? Number(/\d$/.exec(ring)?.[0] ?? 1) : 0, neutral = false, any = !!ring, known = true;
+  while (at < rest.length) { // bounded: each turn moves on by a ligand
+    const tail = rest.slice(at);
+    if (any) {
+      const signs = /[+⁺]/.test(end) ? 1 : /[-−⁻]/.test(end) ? -1 : 0, total = charge + signs * (end.includes('²') ? 2 : end.includes('³') ? 3 : 1);
+      const amine = AMINE_WHOLE.test(tail) || (GROUP_AMINE.test(tail) && known && USUAL_CHARGE[metal]?.includes(total));
+      if (amine || (neutral && (ACID_WHOLE.test(tail) || (!/^(?:NO|N2|en|CO)$/.test(tail) && NEUTRAL_LIGAND.test(tail))))) return `${open}${ring}${metal}${out}(${tail})${end}`;
+      const rings = neutral ? /^(py)([2-5])$/.exec(tail) : null;
+      if (rings) return `${open}${ring}${metal}${out}(${rings[1]})${rings[2]}${end}`;
+      // (a phenyl and an amide, on the metal and not on the phosphine before them)
+      if (neutral && GROUP_AMINE.test(tail)) return `${open}${ring}${metal}${out}${tail}${end}`;
+    }
+    ALKYL_WHOLE.lastIndex = at;
+    const alkyl = ALKYL_WHOLE.exec(rest)?.[0], next = alkyl ? at + alkyl.length : -1;
+    if (alkyl && rest[next] === '(') {
+      const to = closing(rest, next);
+      if (to > 0 && neutralLigand(rest.slice(next + 1, to))) return `${open}${ring}${metal}${out}(${alkyl})${rest.slice(next)}${end}`;
+      return typed;
+    }
+    if (rest[at] === '(') {
+      const to = closing(rest, at), count = to > 0 ? /^\d?/.exec(rest.slice(to + 1))![0] : '';
+      if (to < 0) return typed;
+      const name = rest.slice(at + 1, to);
+      neutral = neutralLigand(name) || name === 'CO';
+      if (!neutral) { if (/^(?:Cl|Br|I|F|H|Me|Et|Ph|CH3|OAc|OTf|OMe|CN)$/.test(name)) charge += Number(count || 1); else known = false; }
+      out += rest.slice(at, to + 1 + count.length); at = to + 1 + count.length;
+    } else {
+      SIMPLE_LIGAND.lastIndex = at;
+      const m = SIMPLE_LIGAND.exec(rest);
+      if (!m) return typed;
+      neutral = !!m[1]; at += m[0].length;
+      if (!neutral) charge += Number(/\d$/.exec(m[0])?.[0] ?? 1);
+      out += neutral ? `(${m[0]})` : m[0];
+    }
+    any = true;
   }
-  const chain = ALKYL_CHAIN.exec(label);
-  if (chain && neutralLigand(chain[2]) && onMetal(label.slice(0, chain.index))) return `${label.slice(0, chain.index)}(${chain[1]})${label.slice(chain.index + chain[0].length)}`;
-  return label;
+  return typed;
 }
 
 function spellMetal(typed: string): string {

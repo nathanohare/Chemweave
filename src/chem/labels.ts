@@ -6360,22 +6360,26 @@ function scorpionateSalt(g: MiniGraph): MiniGraph {
   return metals.length === 1 ? { ...g, atoms: g.atoms.map((a, i) => (i === metals[0] ? { ...a, charge: ALKALI.has(SYMBOLS[a.z]) ? borates.length : a.charge + borates.length } : ALKALI.has(SYMBOLS[g.atoms[metals[0]].z]) && freed(a, i) ? { ...a, charge: 0 } : a)) } : g;
 }
 
-/** The bonds an atom at the end of an alkyl has when it is full, so that a − typed after it isn't its own: the O of CH2OMe−, the F of CF3−. */
-const FULL: Record<number, number> = { 7: 3, 8: 2, 9: 1, 14: 4, 15: 3, 16: 2, 17: 1, 35: 1, 53: 1 };
-/** A label that ends in a carbon with a bond still to make and a charge, PtCl2CH2CH2− or CpFe(CO)2CH2+, which may be that carbon's. */
-const OPEN_CARBON = /[^=]CH2?[¹²³]?[+\-−⁺⁻]{1,3}\]?$/;
+/** The bonds an atom has when it is full, so that a − typed after it isn't its own: the carbon of CH3−, the O of CH2OMe−, the F of CF3−. */
+const FULL: Record<number, number> = { 6: 4, 7: 3, 8: 2, 9: 1, 14: 4, 15: 3, 16: 2, 17: 1, 35: 1, 53: 1 };
 /**
  * A charge typed at the end of a complex whose last ligand is an alkyl, PtCl3CH3−, PtCl3CF3− or PtCl(CH2)3Ph−: on the metal, as in PtCl3Me− and
- * PtCl3(CH3)−, not on the alkyl's last atom, which has every bond it takes. An open end, PtCl2CH2−, keeps it.
+ * PtCl3(CH3)−, not on the alkyl's last atom, which has every bond it takes. A carbon with a bond still to make keeps it, PtCl2CH2CH2− or CpFe(CO)2CHPh+.
  */
 function complexCharge(label: string, r: LabelRead): LabelRead {
   const g = r.g!, k = g.atoms.findIndex((a) => a.charge), at = g.atoms[k];
-  if (k < 0 || at.dummy || at.aromatic || !/[+\-−⁺⁻]\]?$/.test(label) || OPEN_CARBON.test(label) || g.atoms.some((a, i) => i !== k && a.charge)) return r;
-  const own = g.bonds.filter((b) => b.a === k || b.b === k);
-  if (at.z !== 6 && !(at.charge < 0 && valenceOfBonds(own.map((b) => b.order), at.z) + (at.hCount ?? 0) >= (FULL[at.z] ?? 99))) return r;
+  if (k < 0 || at.dummy || at.aromatic || !/[+\-−⁺⁻]\]?$/.test(label) || g.atoms.some((a, i) => i !== k && a.charge)) return r;
   const metals = g.atoms.flatMap((a, i) => (!a.dummy && isMetal(a.z) ? [i] : [])), column = metals.length === 1 ? groupNumber(g.atoms[metals[0]].z) ?? 0 : 0;
   // (a metal of groups 13 to 15 may be on a carbanion, Me3SnCHPh−, and one of group 1 is a salt's; and a halide of the metal itself is read above)
-  if (column < 2 || column > 12 || (at.z !== 6 && at.z !== 14 && own.some((b) => b.a === metals[0] || b.b === metals[0]))) return r;
+  if (column < 2 || column > 12 || (at.charge > 0 && at.z !== 6)) return r;
+  const beside = (i: number) => g.bonds.flatMap((b) => (b.a === i ? [b.b] : b.b === i ? [b.a] : []));
+  if (at.z !== 6 && at.z !== 14 && beside(k).includes(metals[0])) return r;
+  const used = (i: number) => valenceOfBonds(g.bonds.filter((b) => b.a === i || b.b === i).map((b) => (b.order === 9 ? 1 : b.order)), g.atoms[i].z) + (g.atoms[i].hCount ?? 0);
+  // (its own ligand, each atom of which must be full; a methyl or butyl known by its name has its hydrogens)
+  const ligand = new Set([k]);
+  for (const i of ligand) for (const n of beside(i)) if (n !== metals[0]) ligand.add(n); // bounded: each atom of the label once
+  const full = (i: number): boolean => { const a = g.atoms[i]; return a.dummy || a.aromatic || (a.z === 6 && a.hCount === undefined && !r.written?.has(i) ? used(i) <= 4 : used(i) === FULL[a.z] || (a.z === 16 || a.z === 15 ? used(i) > FULL[a.z] : i !== k && a.z !== 6)); };
+  if (![...ligand].every(full)) return r;
   return { ...r, g: { ...g, atoms: g.atoms.map((a, i) => (i === k ? { ...a, charge: 0 } : i === metals[0] ? { ...a, charge: at.charge } : a)) }, over: r.over.filter((o) => o.atom !== k) };
 }
 
