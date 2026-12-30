@@ -241,13 +241,16 @@ function nhcCarbon(doc: Doc, a: Atom, metalBonds: Bond[]): boolean {
 /** The same carbon of a Fischer carbene drawn out, M=C(OMe)Ph: a double bond to one metal, and an O, N or S on it (heteroCarbene is that of a label). */
 function fischerCarbon(doc: Doc, a: Atom, metalBonds: Bond[]): boolean {
   if (a.z !== 6 || a.charge || a.radical || metalBonds.length !== 1 || metalBonds[0].order !== 2) return false;
-  if (a.label) return heteroCarbene(a.label);
   const rest = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b !== metalBonds[0]);
+  if (a.label && !rest.length) return heteroCarbene(a.label);
+  // (what its label writes on it, the Me of a CMe with its OMe drawn or the OMe of a C(OMe) with its Ph drawn)
+  const g = a.label && a.label.trim() !== 'C' ? atomLabelGraph(a, 2 + rest.length) : null, inside = g ? g.bonds.filter((b) => b.a === 0 || b.b === 0) : [];
+  if (a.label && a.label.trim() !== 'C' && (!g || g.atoms[0]?.z !== 6 || g.atoms[0].charge || inside.some((b) => b.order !== 1) || inside.length + rest.length > 2)) return false;
   const gives = (x: Atom): boolean => {
     if (x.label) { const g = atomLabelGraph(x); return !!g?.atoms.length && (x.charge ?? 0) <= 0 && givesPair(g, 0, 1); }
     return (x.charge ?? 0) <= 0 && (doc.adj.get(x.id) ?? []).reduce((t, bid) => t + doc.bonds.get(bid)!.order, 0) <= (CARBENE_HETERO[x.z] ?? -1);
   };
-  return rest.length > 0 && rest.length <= 2 && rest.every((b) => b.order === 1 && !outsideValence(b)) && rest.some((b) => gives(doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!));
+  return rest.length > 0 && rest.length <= 2 && rest.every((b) => b.order === 1 && !outsideValence(b)) && (rest.some((b) => gives(doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!)) || inside.some((b) => givesPair(g!, b.a || b.b)));
 }
 
 /** Subscript digits (and n) for the classification and the names. */
