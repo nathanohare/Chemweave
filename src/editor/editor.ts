@@ -93,14 +93,14 @@ import {
   sproutDir, sprout, bondTo, bondLength, straightenAt, linearDir, atomAt, freeRing, fusedRing, fuseSide, ringOnAtom, ringDir,
   placeRing, ringAtomsAt, ringDoubles, chainPoints, chainFrom, MERGE_FRACTION,
 } from '../chem/chemgeom';
-import { isChiralFlag, looseFlagMoves } from '../chem/chiral-flag';
+import { carryFlag, isChiralFlag, looseFlagMoves } from '../chem/chiral-flag';
 import { displayForOrder, dropSecondLine } from './bond-styles';
 import { keymap, chordOf, parseAction, KeyContext } from './keymap';
 import { boxKeepsKey } from './field-keys';
 import { sproutGroup, roomForRing, fuseChair, SPROUT_KINDS, SproutKind, nextNumber } from '../chem/sprouts';
 import { joinAtoms, joinBonds, mergeAtom } from '../chem/join';
 import { NO_TEXT_IN_DRAWING, copiedDrawing, copyWasRefused, insertDrawing, nativeText, pasteLacksText } from '../io/clipboard';
-import { arrowKind, chartArrow, drawnKind, interpretArrow, isReactionArrow, moveItemShape, isSequenceArrow, isStepArrow, itemFinder, neighborsOf, reactionSteps, ROLE_LIMITS, rolesOf, ROLES, schemeItems, type Item, type Role, isShownStep } from '../chem/reaction';
+import { arrowKind, chartArrow, drawnKind, interpretArrow, isReactionArrow, isSequenceArrow, isStepArrow, itemFinder, neighborsOf, reactionSteps, ROLE_LIMITS, rolesOf, ROLES, schemeItems, type Item, type Role, isShownStep } from '../chem/reaction';
 import { applySchemePlan, cleanUpMovesStructures, planCleanUp, stepsNotHeld, type PlanExtra, type SchemeParts } from '../chem/scheme-layout';
 import { clearFocal, focalAtoms, focalPoint, focalTarget, setFocal, tidyFocal, type AlignBy } from '../chem/focal';
 import { tidyTurnMorph } from '../morph/turn-pairing';
@@ -8620,7 +8620,7 @@ export class Editor {
     if (!moves.length && !looks.length) return false;
     const flags = looseFlagMoves(doc, new Map(moves));
     doc.edit('Clean Up Structure', () => {
-      for (const [id, by] of flags) moveItemShape(doc, id, by);
+      for (const { flag, atom, by } of flags) carryFlag(doc, flag, atom, by);
       for (const [id, p] of moves) doc.updateAtom(id, p);
       for (const [id, d] of looks) doc.updateBond(id, d);
       for (const [id, at] of fit.brackets) doc.updateShape(id, at);

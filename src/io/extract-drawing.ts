@@ -1,7 +1,7 @@
 // The selected things of a drawing as a drawing of their own (copy, export and the pictures kept inside files).
 // Apart from the clipboard so that src/io/picture-embed.ts can use it without a circular import.
 
-import { acceptorsOf, hydrogensHeldBy, turnedAsDrawn, withoutAcceptors, type Held } from '../chem/held-ligand';
+import { acceptorsOf, bracketsAlone, hydrogensHeldBy, turnedAsDrawn, withoutAcceptors, type Held } from '../chem/held-ligand';
 import { sigmaBonds } from '../chem/orbital-follow';
 import { Doc, applyBase, carryStereo, isMetalAtom, usedStereoGroups, type Shape } from '../model';
 import type { Selection } from '../editor/editor';
@@ -281,15 +281,13 @@ export function holdsRef(d: Doc, ref: string): boolean {
 }
 
 /**
- * The repeat brackets of a ligand taken (copied, cut) without its metal, those it would have alone: the metal was one of the group's atoms, or inside them.
- * Not those round the whole complex (its charge, its count), nor those round all of the ligand, where only the bond to the metal crossed them, nor those of a chain that ends at the metal (one bond across them is then left, as a branch has).
+ * The repeat brackets of a ligand taken (copied, cut) without its metal, those it would have alone (bracketsAlone).
  */
 export function ligandBrackets(doc: Doc, atoms: ReadonlySet<number>): number[] {
   if (!keptRepeatGroups(doc).length) return [];
   const alone = withoutAcceptors(doc, atoms)?.doc;
   if (!alone) return [];
-  const across = new Map(keptRepeatGroups(doc).map((g) => [g.label.id, g.crossing.length]));
-  const chain = new Set(keptRepeatGroups(alone).filter((g) => g.crossing.length > 1 || (g.crossing.length > 0 && g.crossing.length === across.get(g.label.id))).flatMap((g) => [g.label.id, g.other.id]));
+  const chain = bracketsAlone(doc, alone);
   return chain.size ? repeatBracketsOf(alone)(atoms).filter((id) => chain.has(id)) : [];
 }
 

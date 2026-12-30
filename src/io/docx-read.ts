@@ -449,13 +449,16 @@ interface Ctx { base: RProps; pieces: Piece[]; cell: boolean; /** Comments on a 
  * text only, whether it asks for other styles or marked entries, whether its lines have Word's styles (toc 1 to toc 9) and one is past the third level, and its lines as Word last wrote them.
  */
 interface ContentsLines { at: number; levels: number; part: boolean; others: boolean; styled: boolean; deep: boolean; lines: string[]; /** The label of a table of figures ('' for every caption); left out for a table of contents. */ figures?: string }
-interface Field { /** How its instruction's text looks (eqLook). */ looks?: EqLook[]; /** The first field in the instruction of the one round it. */ firstInner?: boolean; /** What it is inside of (openField): text not shown, the innermost table of contents (`toc`: with its object), and the innermost whose lines are gathered. */ around?: { swallowed: boolean; toc?: Field; contents?: Field; list?: Field }; /** The part of its instruction deleted with Track Changes. */ lost?: string; /** A caption number kept as Word had it whose result is hidden text (w:vanish): its text is the cached number, shown as nothing. */ hid?: boolean; /** Its result held hidden text (and the text of it that was not deleted), and shown text that is more than spaces. */ hidSeen?: boolean; hidText?: string; visSeen?: boolean; instr: string; phase: 'instr' | 'result'; swallow: boolean; /** The field's own data (w:fldData, base64): EndNote's citations. */ data?: string; text: string; props: RProps; /** How its result's first text looks, which is what Word shows (EndNote sets superscript only there). */ shown?: RProps; done: boolean; ref?: { id: number; mark: string; text: string; above?: boolean; page?: boolean; number?: string }; toc?: boolean; /** A table of contents (TOC \\o): its object, which takes the look of its lines as Word last wrote them. */ tocId?: number; /** The lines a table of contents shows, where they may be more than the headings (contentsKept). */ list?: ContentsLines; /** A form field's settings (w:ffData), and the form field made of it. */ ff?: Element; form?: number; /** A HYPERLINK field: the link open before it, put back at its end. */ before?: { link: string | undefined }; /** A manager's citation (its object) whose shown text is kept; a manager's bibliography (its object) whose entries are kept. */ cite?: number; bib?: number; /** Its separator (where its result starts). */ sep?: Element; /** Another field inside its instruction. */ inner?: boolean; /** A field kept as Word had it: the object made of it (its result is gathered into it). */ kept?: number; /** The field itself was deleted while Word tracked changes (its result is kept as it was, deleted text and all). */ gone?: boolean }
+interface Field { /** How its instruction's text looks (eqLook). */ looks?: EqLook[]; /** The first field in the instruction of the one round it. */ firstInner?: boolean; /** What it is inside of (openField): text not shown, the innermost table of contents (`toc`: with its object), and the innermost whose lines are gathered. */ around?: { swallowed: boolean; toc?: Field; contents?: Field; list?: Field }; /** The part of its instruction deleted with Track Changes. */ lost?: string; /** A caption number kept as Word had it whose result is hidden text (w:vanish): its text is the cached number, shown as nothing. */ hid?: boolean; /** Its result held hidden text (and the text of it that was not deleted), and shown text that is more than spaces. */ hidSeen?: boolean; hidText?: string; visSeen?: boolean; instr: string; phase: 'instr' | 'result'; swallow: boolean; /** The field's own data (w:fldData, base64): EndNote's citations. */ data?: string; text: string; props: RProps; /** How its result's first text looks, which is what Word shows (EndNote sets superscript only there). */ shown?: RProps; done: boolean; ref?: { id: number; mark: string; text: string; above?: boolean; page?: boolean; number?: string }; toc?: boolean; /** A table of contents (TOC \\o): its object, which takes the look of its lines as Word last wrote them. */ tocId?: number; /** The lines a table of contents shows, where they may be more than the headings (contentsKept). */ list?: ContentsLines; /** A form field's settings (w:ffData), and the form field made of it. */ ff?: Element; form?: number; /** A HYPERLINK field: the link open before it, put back at its end. */ before?: { link: string | undefined }; /** A manager's citation (its object) whose shown text is kept; a manager's bibliography (its object) whose entries are kept. */ cite?: number; bib?: number; /** Its separator (where its result starts). */ sep?: Element; /** Another field inside its instruction. */ inner?: boolean; /** A field kept as Word had it: the object made of it (its result is gathered into it). */ kept?: number; /** The field of ours made of it, which is worked out here: its result is only looked at. */ ours?: number; /** The field itself was deleted while Word tracked changes (its result is kept as it was, deleted text and all). */ gone?: boolean }
 /** Word's lists as counted so far in one text: the number each level has reached, start overrides still to come, and the lists met. */
 interface WordCount { counters: Map<string, (number | undefined)[]>; pending: Map<string, (number | undefined)[]>; used: Set<string> }
 const wordCount = (): WordCount => ({ counters: new Map(), pending: new Map(), used: new Set() });
 /** A list item in a table cell: Word's list, and the cell paragraph it is (`idx` in `at.cell`'s paragraphs, the cell set once read). */
 interface CellNum { num: { id: string; abs: string; ilvl: number }; at: { cell?: TableCell }; idx: number }
 interface OutPara { ps: ParaStyle; runs: TextRun[]; mark: rt.RunStyle; style: string; contextual: boolean; table?: boolean; bib?: string; markRev?: string; /** A list item: Word's list (numId), the levels it uses (abstractNumId) and its level. */ num?: { id: string; abs: string; ilvl: number }; /** A list item's own w:ind as written (empty: none). */ ind?: string; /** A table's: the list items in its cells, in order, which Word counts with the rest (F2b-R05). */ cellNums?: CellNum[] }
+
+/** The change a paragraph's end is in (`end`), as that of the empty list before it (`rev`) where the two are one change: a move's name is on the list only. */
+const withList = (end: string | undefined, rev: string | undefined): string | undefined => (end && rev && parseRev(rev)?.kind === parseRev(end)?.kind && parseRev(rev)?.author === parseRev(end)?.author ? rev : end);
 
 /** Open a Word file. Throws only when the file is not a Word file at all. */
 export async function readDocx(bytes: Uint8Array, deps: DocxReadDeps = {}): Promise<{ doc: DocText; warnings: string[] }> {
@@ -821,8 +824,10 @@ class DocxReader {
     const root = this.pkg.xml(main)?.documentElement;
     if (!root) return null;
     // a field's instruction can be split over runs: all of them joined, each field's apart
-    const instr = Array.from(root.getElementsByTagNameNS('*', 'instrText')).map((e) => e.textContent ?? '').join('')
-      + Array.from(root.getElementsByTagNameNS('*', 'fldSimple')).map((e) => ` ${e.getAttributeNS(this.W, 'instr') ?? e.getAttribute('w:instr') ?? ''} `).join('');
+    const joined = (name: string): string => Array.from(root.getElementsByTagNameNS('*', name)).map((e) => e.textContent ?? '').join('');
+    // (then that of one deleted with Track Changes, which is still there until the change is accepted)
+    const instr = joined('instrText')
+      + Array.from(root.getElementsByTagNameNS('*', 'fldSimple')).map((e) => ` ${e.getAttributeNS(this.W, 'instr') ?? e.getAttribute('w:instr') ?? ''} `).join('') + ` ${joined('delInstrText')}`;
     for (const m of instr.matchAll(/ADDIN\s+(?:EN\.REFLIST|ZOTERO_BIBL|Mendeley\s+Bibliography)\b/gi)) {
       const app = bibFieldApp(m[0]);
       if (app) return app;
@@ -2123,6 +2128,7 @@ class DocxReader {
             if (!this.capture) {
               this.capture = { id, paras: [], revs: new Set() };
               this.blocks(kids(kid(el, 'sdtContent')));
+              this.emptyBibRev(el, id);
               if (this.keepBib) this.keepEntries(); else this.capture = null;
             }
             break;
@@ -2276,6 +2282,17 @@ class DocxReader {
     const ps = cleanPara({ ...this.takePage(), section: this.takeBreak() });
     this.out.push({ ps, runs: [{ ...this.runStyle(base), obj: id, text: OBJECT_CHAR }], mark: this.runStyle(base), style: 'Normal', contextual: false });
     return id;
+  }
+
+  /** The tracked change of a bibliography of Mendeley Cite's with no entries saved here, which has no text to be in it: as it was saved. */
+  private emptyBibRev(control: Element, id: number): void {
+    const held = this.out[this.out.length - 1], at = (held?.runs.length ?? 0) - 1;
+    if (!this.capture || this.capture.revs?.size || held?.runs[at]?.obj !== id || this.capture.paras.some((x) => x.some((r) => r.text))) return;
+    const pr = kid(kid(control, 'sdtPr'), 'id'), sdt = pr ? Number(this.a(pr, 'val')) : NaN;
+    const mine = Object.values(this.model?.bibliographies ?? {}).find((b) => b.sdt === sdt);
+    if (typeof mine?.rev !== 'string') return;
+    held.runs[at] = { ...held.runs[at], rev: mine.rev };
+    held.markRev = withList(held.markRev, mine.rev);
   }
 
   /**
@@ -3016,7 +3033,7 @@ class DocxReader {
       text = rt.fromSymbolFont(plain);
       props = { ...r, font: ctx.base.font };
     }
-    if (shown && (top?.ref || top?.form !== undefined || top?.kept !== undefined) && top.phase === 'result') top.text += text;
+    if (shown && (top?.ref || top?.form !== undefined || top?.kept !== undefined || top?.ours !== undefined) && top.phase === 'result') top.text += text;
     // (a caption number kept as Word had it, its result in hidden text: the number it cached is kept, and it stays hidden)
     // (hidden text is gathered apart, and is the number's only if no shown text comes with it: Word shows the shown text alone; text deleted while Word
     // tracked changes is not in it, and a result of nothing but such text is an empty one; spaces shown beside hidden text do not unhide it)
@@ -3787,6 +3804,7 @@ class DocxReader {
   private fieldEnded(f: Field): void {
     if (f.ref) f.ref.text = f.text;
     if (f.form !== undefined) this.formEnded(f);
+    if (f.ours !== undefined && f.text.trim()) this.showed.add(f.ours);
     if (f.before) this.link = f.before.link;
     if (f.cite !== undefined) this.keepCite(f.cite, f.text);
     if (f.bib !== undefined && this.capture?.id === f.bib) this.keepEntries();
@@ -4037,7 +4055,8 @@ class DocxReader {
     // the date, a document property, the file's name, a page number, a bookmark's page: fields of ours
     const fo = /^(PAGE)?REF\b/i.test(ins) ? null : parseFieldInstr(ins);
     if (fo && !ctx.cell) {
-      if (this.emitObject(ctx, fo, f.shown ?? f.props, true) !== null) f.swallow = true;
+      const id = this.emitObject(ctx, fo, f.shown ?? f.props, true);
+      if (id !== null) { f.swallow = true; f.ours = id; }
       return;
     }
     // (in a part embedded in another file: a citation and a bibliography stay the text they show there, as their references stay behind)
@@ -4251,7 +4270,7 @@ class DocxReader {
         this.objects[id] = { kind: 'bib' };
         // (put in, taken out or moved while tracking: each of its runs is in the change)
         const revs = new Set(group.flatMap((g) => g.runs.map((r) => r.rev))), rev = revs.size === 1 ? [...revs][0] : revs.size === 0 && typeof mine.rev === 'string' ? mine.rev : undefined, end = group[group.length - 1].markRev;
-        out.push({ ...p, ps: cleanPara(mine.ps ?? {}), runs: [{ ...p.mark, rev, obj: id, text: OBJECT_CHAR }], style: mine.ps?.style ?? 'Normal', bib: undefined, markRev: end && !revs.size && rev && parseRev(rev)?.kind === parseRev(end)?.kind && parseRev(rev)?.author === parseRev(end)?.author ? rev : end });
+        out.push({ ...p, ps: cleanPara(mine.ps ?? {}), runs: [{ ...p.mark, rev, obj: id, text: OBJECT_CHAR }], style: mine.ps?.style ?? 'Normal', bib: undefined, markRev: revs.size ? end : withList(end, rev) });
       } else for (const g of group) out.push(g);
       i = j;
     }
@@ -4307,6 +4326,18 @@ class DocxReader {
     };
   }
 
+  /** Fields of ours that showed something in Word. */
+  private showed = new Set<number>();
+  /** Whether an object in a line showed text in Word, which a reference to the whole line shows too. */
+  private shows(id: number, refText: ReadonlyMap<number, string>): boolean {
+    const o = this.objects[id];
+    if (o?.kind === 'ref') return !!refText.get(id)?.trim();
+    // (an empty entry shows spaces)
+    if (o?.kind === 'form') return o.type !== 'text' || !!o.value?.trim();
+    if (o?.kind === 'si') return !!o.text.trim();
+    return alwaysShows(o) || this.showed.has(id) || o?.kind === 'cite' || (o?.kind === 'seq' && !o.hidden) || (o?.kind === 'field' && o.code === 'word' && !!o.text?.trim());
+  }
+
   /** References point to the caption number inside their bookmark; one pointing elsewhere keeps the text Word showed. */
   private resolveRefs(): void {
     const plain = new Map<number, string>();
@@ -4346,8 +4377,8 @@ class DocxReader {
           // (Word's field that shows nothing, an index entry's say, leaves its words together)
           else if (kind === 'field' && showsNothing(this.objects[r.obj])) continue;
           // (another reference too, which is not known yet itself: what it showed is part of what this one did)
-          else if (kind === 'field' || kind === 'si' || kind === 'form' || kind === 'cite' || kind === 'ref') { pieces.push(''); room.push(alwaysShows(this.objects[r.obj]) ? 1 : 0); }
-          else if (kind === 'seq') whole = false;
+          else if (kind === 'field' || kind === 'si' || kind === 'form' || kind === 'cite' || kind === 'ref') { pieces.push(''); room.push(this.shows(r.obj!, refText) ? 1 : 0); }
+          else if (kind === 'seq') { whole = false; room.push(this.shows(r.obj!, refText) ? 1 : 0); }
         }
         parts.set(p.runs, (got = { pieces: whole && pieces.length > 1 ? pieces : [], all: all?.trim() ?? '', room }));
       }
