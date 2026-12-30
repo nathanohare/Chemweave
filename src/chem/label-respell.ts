@@ -57,7 +57,7 @@ export function respelledGroup(label: string, ext: number): string | null {
   const vinylene = ext === 1 ? /^(Me|Et|Ph|Ar|Tol|Bn)S(?:O|\(O\)|\(=O\))CH=CH$/.exec(label) : null;
   if (vinylene) return `CH=CHS(O)${vinylene[1]}`;
   // (a zinc, magnesium, cadmium or mercury halide with one donor after it and no brackets, ClZnTHF or ClHgPPh3: on the metal)
-  const halide = ext === 1 ? /^(Cl|Br|I)(Zn|Mg|Cd|Hg)(THF|py|DMSO|DMF|Et2O|PPh3|PHPh2|PMe3|PCy3|PH3|OPPh3)$/.exec(label) : null;
+  const halide = ext >= (label.endsWith('OPPh3') ? 0 : 1) ? /^(Cl|Br|I)(Zn|Mg|Cd|Hg)(THF|py|DMSO|DMF|Et2O|PPh3|PHPh2|PMe3|PCy3|PH3|OPPh3)$/.exec(label) : null;
   if (halide) return `${halide[2]}${halide[1]}(${halide[3]})`;
   if (label === 'HO3C') return ext ? 'C(O)OOH' : 'CO3H';
   // (the O of a C=O, S=O or the like after the other group, C(OMe)(=O) or P(OEt)2(=O))
@@ -184,7 +184,6 @@ export function respelled(label: string): string | null {
   const acetateSalt = /^(Li|Na|K|Rb|Cs|Ag)Ac$/.exec(label);
   if (acetateSalt) return `${acetateSalt[1]}OAc`;
   if (/^DI?GLYME$|^Diglyme$/.test(label)) return 'diglyme';
-  if (/^(?:GLYME|Glyme)$/.test(label)) return 'glyme';
   // (a sulfone or sulfonyl halide with its oxygens first and two groups, O2SMePh or O2SPhCl; not tin's or silicon's O2SnBu2 and O2SiPr2)
   const sulfone = /^O2S(?![in](?:Pr|Bu))(?:(R|Ar|[int]Bu|[in]Pr|Bu|Pr|Bn|Cy|CF3)2|\(?(Me|Et|Ph|Bn|Ar|R|Tol|CF3|[int]Bu|[in]Pr|Cy)\)?\(?(Me|Et|Ph|Bn|Ar|R|Tol|CF3|[int]Bu|[in]Pr|Cy|Cl|F|Br|I|NH2|NHMe|NMe2|NEt2|OH|OMe|OEt)\)?|\(?(Cl|F|Br|OMe|OEt|NMe2)\)?\(?(Me|Et|Ph|Bn|Ar|R|Tol|CF3|[int]Bu|[in]Pr|Cy)\)?)$/.exec(label);
   if (sulfone) { const [, two, one, other, halide, group] = sulfone; return two ? `${two}SO2${two}` : halide ? `${group}SO2${halide}` : `${one}SO2${other}`; }
@@ -199,7 +198,7 @@ export function respelled(label: string): string | null {
   const cuprate = /^(?:NCCu(Li|Na|K)|CuCN(Li|Na|K))$/.exec(label);
   if (cuprate) return `${cuprate[1] ?? cuprate[2]}CuCN`;
   // (an ether, sulfide or amine of ethyne, HCCOMe or HCCSPh: no acyl)
-  const ynol = /^HCC((?:O|S)(?:Me|Et|Ph|Bn|iPr|tBu|CH3)|N(?:Me|Et|Ph)2)$/.exec(label);
+  const ynol = /^HCC((?:O|S)(?:Me|Et|Ph|Bn|CH2Ph|iPr|tBu|CH3)|N(?:Me|Et|Ph)2)$/.exec(label);
   if (ynol) return `HC≡C${ynol[1]}`;
   if (label === 'PtBu2SMe') return 'P(tBu)2(SMe)';
   if (/^\((?:MeCO|CH3CO|MeOC)\)2$/.test(label)) return '(COMe)2';
@@ -268,8 +267,10 @@ export function plainSalt(label: string): string | null {
     const anion = iodonium[5], sulfonate = anion === 'OTf' ? 'C(F)(F)F' : anion === 'OTs' ? tolyl('C') : null;
     return `[I+](${aryl})${aryl}.${sulfonate ? `[O-]S(=O)(=O)${sulfonate}` : ANIONS[anion] ?? `[${anion}-]`}`;
   }
+  // (brackets that don't pair up tell no salt)
+  if (/[()[\]]/.test(label) && (['[]', '()'].some(([a, b]) => label.split(a).length !== label.split(b).length) || /^[^([]*[)\]]/.test(label))) return null;
   // (its cation and anion each in square brackets, [IPh2][BF4], and an iodonium of phenyl and mesityl, Ph(Mes)IOTf)
-  const apart = /^\[(IPh2|Ph2I|IMes2|Mes2I|I(?:Tol)2|Tol2I)\]\[?(Cl|Br|I|OTf|OTs|BF4|PF6|SbF6|AsF6)\]?$/.exec(label), mixed = /^\(?(?:Ph\)?\(Mes\)|Mes\)?\(Ph\))I\(?(OTf|OTs|BF4|PF6|Cl|Br)\)?$/.exec(label);
+  const apart = /^\[(IPh2|Ph2I|IMes2|Mes2I|I\(Tol\)2|Tol2I)\]\[?(Cl|Br|I|OTf|OTs|BF4|PF6|SbF6|AsF6)\]?$/.exec(label), mixed = /^\(?(?:Ph\)?\(Mes\)|Mes\)?\(Ph\))I\(?(OTf|OTs|BF4|PF6|Cl|Br)\)?$/.exec(label);
   if (apart) return plainSalt(`I${/Ph|Mes|Tol/.exec(apart[1])![0]}2${apart[2]}`);
   if (mixed) return plainSalt(`IPh2${mixed[1]}`)?.replace(`(${PHENYL})`, `(${IODONIUM_ARYLS.Mes})`) ?? null;
   const onium = ONIUM_OXIDE.exec(label);
@@ -284,13 +285,16 @@ export function plainSalt(label: string): string | null {
     return one ? `${four}.${alone[one]}` : `${four}.${four}.${x}[${metal}-2](${x})(${x})${x}`;
   }
   // (a salt with its metal last, SO4Mg, S2O3Na2 or IO3K: only where the charges add up)
-  const last = /^(SO4|SO3|CO3|NO3|S2O3|CrO4|MnO4|BO3|PO4|ClO[34]|BrO3|IO[34])(?:(Li|Na|K|Rb|Cs|Ag|Mg|Ca|Sr|Ba|Zn|Cu|Pb)|\((NH4)\)|(NH4)$)(\d?)$/.exec(label);
+  const last = /^(SO4|SO3|CO3|NO3|S2O3|CrO4|MnO4|BO3|PO4|ClO[34]|BrO3|IO[34])(?:(Li|Na|K|Rb|Cs|Ag|Mg|Ca|Sr|Ba|Zn|Cu|Pb|Fe|Co|Ni|Mn|Cd)|\((NH4)\)|(NH4)$)(\d?)$/.exec(label);
   if (last) {
-    const metal = last[2] ?? 'NH4', of = last[1], need = /^(?:BO3|PO4)$/.test(of) ? 3 : /^(?:SO|CO3|S2|Cr)/.test(of) ? 2 : 1, each = /^(?:Mg|Ca|Sr|Ba|Zn|Cu|Pb)$/.test(metal) ? 2 : 1, many = Number(last[5] || 1);
+    const metal = last[2] ?? 'NH4', of = last[1], need = /^(?:BO3|PO4)$/.test(of) ? 3 : /^(?:SO|CO3|S2|Cr)/.test(of) ? 2 : 1, each = /^(?:Mg|Ca|Sr|Ba|Zn|Cu|Pb|Fe|Co|Ni|Mn|Cd)$/.test(metal) ? 2 : 1, many = Number(last[5] || 1);
     if (need === each * many) return `${Array<string>(many).fill(each === 2 ? `[${metal}+2]` : `[${metal}+]`).join('.')}.${OXYANIONS[of]}`;
   }
   // (chloric, bromic and iodic acid and a metal's halates, HIO3, Cu(IO3)2 or Ca(ClO3)2: as KIO3 is read)
-  const halate = /^(?:H(Cl|Br|I)O3|(Mg|Ca|Sr|Ba|Zn|Cu|Pb|Ni|Co)\((Cl|Br|I)O3\)2|(Ag|Tl)(Br)O3)$/.exec(label);
+  const halate = /^(?:H(Cl|Br|I)O3|(Mg|Ca|Sr|Ba|Zn|Cu|Pb|Ni|Co)\((Cl|Br|I)O3\)2|(Ag|Tl)(Cl|Br)O3)$/.exec(label.replace(/^\(((?:Cl|Br|I)O3)\)2([A-Z][a-z])$/, '$2($1)2'));
+  // (potassium hydrogen diiodate, KH(IO3)2, with its iodic acid)
+  const biiodate = /^(Na|K)H\(IO3\)2$/.exec(label);
+  if (biiodate) return `[${biiodate[1]}+].${OXYANIONS.IO3}.O[I+2]([O-])[O-]`;
   if (halate) {
     return halate[1] ? `O[${halate[1]}+2]([O-])[O-]` : halate[4] ? `[${halate[4]}+].${OXYANIONS[`${halate[5]}O3`]}` : `[${halate[2]}+2].${OXYANIONS[`${halate[3]}O3`]}.${OXYANIONS[`${halate[3]}O3`]}`;
   }

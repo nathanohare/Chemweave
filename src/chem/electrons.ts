@@ -169,7 +169,7 @@ const LABEL_CLASS: Record<string, { l: number; x: number; hapto?: number }> = Ob
   Cp: { l: 2, x: 1, hapto: 5 }, C5H5: { l: 2, x: 1, hapto: 5 }, 'Cp*': { l: 2, x: 1, hapto: 5 }, C5Me5: { l: 2, x: 1, hapto: 5 },
   Ind: { l: 2, x: 1, hapto: 5 }, C9H7: { l: 2, x: 1, hapto: 5 },
   COD: { l: 2, x: 0 }, cod: { l: 2, x: 0 }, NBD: { l: 2, x: 0 }, nbd: { l: 2, x: 0 },
-  C6H6: { l: 3, x: 0, hapto: 6 }, 'p-cymene': { l: 3, x: 0, hapto: 6 }, C6Me6: { l: 3, x: 0, hapto: 6 }, 'η6-benzene': { l: 3, x: 0, hapto: 6 }, 'η6-toluene': { l: 3, x: 0, hapto: 6 }, 'η6-mesitylene': { l: 3, x: 0, hapto: 6 }, 'η6-HMB': { l: 3, x: 0, hapto: 6 },
+  C6H6: { l: 3, x: 0, hapto: 6 }, 'p-cymene': { l: 3, x: 0, hapto: 6 }, C6Me6: { l: 3, x: 0, hapto: 6 }, 'η6-benzene': { l: 3, x: 0, hapto: 6 }, 'η6-toluene': { l: 3, x: 0, hapto: 6 }, 'η6-mesitylene': { l: 3, x: 0, hapto: 6 }, 'η6-hexamethylbenzene': { l: 3, x: 0, hapto: 6 },
   dppm: { l: 2, x: 0 }, dppe: { l: 2, x: 0 }, dppp: { l: 2, x: 0 }, dppb: { l: 2, x: 0 }, dppf: { l: 2, x: 0 },
   BINAP: { l: 2, x: 0 }, binap: { l: 2, x: 0 }, Xantphos: { l: 2, x: 0 }, bpy: { l: 2, x: 0 }, bipy: { l: 2, x: 0 }, phen: { l: 2, x: 0 },
   tmeda: { l: 2, x: 0 }, TMEDA: { l: 2, x: 0 }, en: { l: 2, x: 0 }, DME: { l: 2, x: 0 }, dme: { l: 2, x: 0 },
@@ -830,7 +830,7 @@ const COUNTER_ANIONS = new Set(['BF4', 'PF6', 'SbF6', 'AsF6', 'BPh4', 'BAr4', 'B
 
 /** Other anions written after a complex ion in its square brackets, [Co(NH3)6]Cl3 or [Cu(MeCN)4]OTf, and their charges: in the label's text these are ligands. */
 const SALT_ANIONS = new Map<string, number>([...[...COUNTER_ANIONS].map((x) => [x, 1] as const),
-  ...['F', 'Cl', 'Br', 'I', 'OTf', 'TfO', 'NTf2', 'Tf2N', 'ClO4', 'NO3', 'OAc', 'OMs', 'OTs', 'CF3SO3', 'OH', 'CN', 'SCN', 'N3', 'HSO4', 'HCO3', 'ReO4', 'I3'].map((x) => [x, 1] as const),
+  ...['F', 'Cl', 'Br', 'I', 'OTf', 'TfO', 'NTf2', 'Tf2N', 'ClO4', 'NO3', 'OAc', 'OMs', 'OTs', 'CF3SO3', 'OH', 'CN', 'SCN', 'N3', 'HSO4', 'HCO3', 'ReO4', 'I3', 'IO3', 'IO4', 'ClO3', 'BrO3'].map((x) => [x, 1] as const),
   // (acetate and trifluoroacetate written out: beside an OAc they are the same counterion)
   ...['OCOCH3', 'O2CCH3', 'OOCCH3', 'OCOMe', 'O2CMe', 'OOCMe', 'OCOCF3', 'O2CCF3', 'OOCCF3'].map((x) => [x, 1] as const),
   ['SO4', 2], ['CO3', 2], ['S2O8', 2], ['PO4', 3]]);

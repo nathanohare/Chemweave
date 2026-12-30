@@ -73,9 +73,13 @@ describe('salts', () => {
   // no source needed: charges that don't add up are no salt
   it.each(['SO4Na', 'CO3Na3', 'NO3Mg'])('%s is not made a salt', (label) => { expect(saved(label)).not.toMatch(/^\[(?:Na|Mg)\+/); });
   // no source needed: a halate as KIO3 has it, and its acid
-  it.each([['HIO3', 'O[I+2]([O-])[O-]'], ['HClO3', 'O[Cl+2]([O-])[O-]'], ['Cu(IO3)2', '[Cu+2].[O-][I+2]([O-])[O-].[O-][I+2]([O-])[O-]'], ['Ca(ClO3)2', '[Ca+2].[O-][Cl+2]([O-])[O-].[O-][Cl+2]([O-])[O-]'], ['AgBrO3', '[Ag+].[O-][Br+2]([O-])[O-]']])('%s', (label, smiles) => { reads(label, smiles); });
+  it.each([['HIO3', 'O[I+2]([O-])[O-]'], ['HClO3', 'O[Cl+2]([O-])[O-]'], ['Cu(IO3)2', '[Cu+2].[O-][I+2]([O-])[O-].[O-][I+2]([O-])[O-]'], ['Ca(ClO3)2', '[Ca+2].[O-][Cl+2]([O-])[O-].[O-][Cl+2]([O-])[O-]'], ['AgBrO3', '[Ag+].[O-][Br+2]([O-])[O-]'], ['AgClO3', '[Ag+].[O-][Cl+2]([O-])[O-]'], ['(IO3)2Cu', '[Cu+2].[O-][I+2]([O-])[O-].[O-][I+2]([O-])[O-]'], ['KH(IO3)2', '[K+].[O-][I+2]([O-])[O-].O[I+2]([O-])[O-]'], ['SO4Fe', '[Fe+2].[O-]S(=O)(=O)[O-]']])('%s', (label, smiles) => { reads(label, smiles); });
   // no source needed: two iodates of charge −1
   it('Cu(IO3)2 is copper(II)', () => { expect(count('Cu(IO3)2')).toMatch(/^Cu\(2\) /); });
+  // no source needed: a counterion of charge −1
+  it('[Cu(MeCN)4]IO3 is copper(I)', () => { expect(count('[Cu(MeCN)4]IO3')).toMatch(/^Cu\(1\) 18 /); });
+  // no source needed: a salt or a sulfonamide with a charge beside it, or with brackets that don't pair, is not one its text tells
+  it.each([['TBA2PdCl4', 1], ['O2SPhNMe2', 1], ['[IPh2]BF4]', 0], ['Ph)(Mes)IOTf', 0]] as [string, number][])('%s with %i is flagged', (label, charge) => { expect(saved(label, charge)).toContain('*'); });
 });
 
 describe('dimers of halides', () => {
@@ -88,14 +92,20 @@ describe('ligands typed without brackets', () => {
   it.each([['Cp*MoNCl2', 'Cp*Mo(N)Cl2'], ['ReNCl(PPh3)2', 'Re(N)Cl(PPh3)2'], ['OsO3NtBu', 'Os(NtBu)O3'], ['(PMe3)2NiNPh', '(PMe3)2Ni(NPh)'], ['PdCOMePPh3Cl', 'Pd(COMe)(PPh3)Cl'], ['PdCOtBu(PPh3)2Cl', 'Pd(COtBu)(PPh3)2Cl'],
     ['PdCl2NCMe', 'PdCl2(NCMe)'], ['Cl2PdNCMe', 'PdCl2(NCMe)'], ['Cl2PdNCH', 'PdCl2(NCH)'], ['PdNEt3OAc2', 'Pd(NEt3)(OAc)2'], ['PdSiMe3OAc2', 'Pd(SiMe3)(OAc)2'], ['PdCH2PhOAc2', 'Pd(CH2Ph)(OAc)2'], ['(OC(Me)Ph)PdCl2', 'PdCl2(O=C(Me)Ph)'],
     ['PdO2CMepy', 'Pd(O2CMe)(py)'], ['PdO2CMebpy', 'Pd(O2CMe)(bpy)'], ['K[TpMo(CO)3]', 'KTpMo(CO)3']])('%s as %s', (label, full) => { same(label, full); });
-  // no source needed: an alkylidene before the ring is not on the ring
-  it('(CH2)CpFe(CO)2 has no CH2 on its Cp', () => { expect(saved('(CH2)CpFe(CO)2')).not.toContain('[CH2]C1'); });
+  // no source needed: an alkylidene before the ring is on the metal, as it is after it
+  it.each([['(CH2)CpFe(CO)2', 'CpFe(=CH2)(CO)2'], ['(CH2)Cp*Mn(CO)2', 'Cp*Mn(=CH2)(CO)2']])('%s as %s', (label, full) => { same(label, full); });
+  // no source needed: the same complex with its brackets
+  it.each([['(dippe)NiNPh', 'Ni(NPh)(dippe)'], ['(PMe3)2NiNMe', '(PMe3)2Ni(NMe)'], ['Cp2MoNCl', 'Cp2Mo(N)Cl'], ['ClPdClNCMe', 'PdCl2(NCMe)'], ['PdCl2NCEt', 'PdCl2(NCEt)'], ['PdCOMePPh3OAc', 'Pd(COMe)(PPh3)(OAc)'], ['NiCl2(GLYME)', 'NiCl2(glyme)'], ['Al2Cl2Me4', 'Al2Me4Cl2']])('%s as %s', (label, full) => { same(label, full); });
+  // no source needed: iron and rhodium have no such oxide, so these stay as they were, with their warning
+  it.each(['FeO2NPh', 'RhO2NPh'])('%s keeps its warning', (label) => { expect(warned(label)).toContain('may be read wrongly'); });
 });
 
 describe('groups on a structure', () => {
   // no source needed: each group's own structure on a methyl
   it.each([['PhSeO', 'C[Se](=O)c1ccccc1'], ['MeSOCH=CH', 'CC=CS(C)=O'], ['ClZnTHF', 'C[Zn]Cl.C1CCOC1'], ['ClZnpy', 'C[Zn]Cl.c1ccncc1'], ['ClMgPPh3', 'C[Mg]Cl.c1ccccc1P(c1ccccc1)c1ccccc1'], ['ClZnPHPh2', 'C[Zn]Cl.c1ccccc1Pc1ccccc1'],
     ['ClHgOPPh3', 'C[Hg]Cl.O=P(c1ccccc1)(c1ccccc1)c1ccccc1']])('%s', (label, smiles) => { reads(label, smiles, 0, 1); });
+  // no source needed: too many bonds on the zinc
+  it('ClZnTHF on two bonds is flagged', () => { expect(warned('ClZnTHF', 0, 2)).toContain('max 2'); });
   // no source needed: ethers and sulfides of ethyne, sulfonyl compounds from their oxygens, and dimethoxyethane
-  it.each([['HCCOMe', 'C#COC'], ['HCCSPh', 'C#CSc1ccccc1'], ['HCCNMe2', 'C#CN(C)C'], ['O2SPhNMe2', 'CN(C)S(=O)(=O)c1ccccc1'], ['O2SOMePh', 'COS(=O)(=O)c1ccccc1'], ['GLYME', 'COCCOC']])('%s on its own', (label, smiles) => { reads(label, smiles); });
+  it.each([['HCCOMe', 'C#COC'], ['HCCSPh', 'C#CSc1ccccc1'], ['HCCNMe2', 'C#CN(C)C'], ['O2SPhNMe2', 'CN(C)S(=O)(=O)c1ccccc1'], ['O2SOMePh', 'COS(=O)(=O)c1ccccc1'], ['GLYME', 'COCCOC'], ['HCCOCH2Ph', 'C#COCc1ccccc1']])('%s on its own', (label, smiles) => { reads(label, smiles); });
 });
