@@ -129,6 +129,11 @@ describe('Excel: links to other workbooks, rich values and sheets', () => {
     expect(got.warnings.filter((w) => w.startsWith('A link to'))).toEqual([LOST]);
     expect(linksOf(await writeXlsx(got.book, pictures))).toEqual(['Missing workbook.xlsx', 'Prices.xlsx']);
   });
+  it('a damaged link with only the long path of its workbook keeps the name', async () => {
+    const f = hurt(linked(), /externalLink1\.xml$/);
+    f['xl/externalLinks/_rels/externalLink1.xml.rels'] = strToU8(rels([['rId1', 'externalLinkPath', 'file:///C:/Data/Stock.xlsx', true]]).replace('/externalLinkPath"', '/externalLinkLongPath"'));
+    expect(linksOf(await writeXlsx((await readXlsx(zip(f))).book, pictures))).toEqual(['file:///C:/Data/Stock.xlsx', 'Prices.xlsx']);
+  });
   it('a link with another one in a comment before it is sound', async () => {
     const f = linked(), at = 'xl/externalLinks/externalLink1.xml';
     f[at] = strToU8(strFromU8(f[at]).replace('<externalBook ', '<!-- <externalBook r:id="oldId"/> --><externalBook '));

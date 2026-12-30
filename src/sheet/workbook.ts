@@ -3343,6 +3343,12 @@ export class Sheet {
     for (const k of this.notes.keys()) add(k);
     for (const line of hidden.keys()) if (line >= first && line <= last) held.add(line);
     for (const line of filled.keys()) if (line >= first && line <= last) held.add(line);
+    // (and those of a block of empty cells with formatting, where it is not alike all the way down)
+    for (const { range: b } of this.rangeStyles) {
+      if (!rangesOverlap(b, r)) continue;
+      const from = Math.max(first, across ? b.c1 : b.r1), to = Math.min(last, across ? b.c2 : b.r2);
+      if (to - from < MOST_FORMATTED_LINES && (from > first || to < last)) for (let line = from; line <= to; line++) held.add(line);
+    }
     return [...held].sort((a, b) => a - b);
   }
 
@@ -3734,6 +3740,9 @@ function formatMeaning(code: string | undefined): string {
   if (dateKind(code)) return 'date';
   return formatUnit(code) ?? (code.includes('%') ? '%' : /\[\$([^\]-]*)|[$€£¥]/.exec(code.replace(/_./g, ''))?.slice(0, 2).join(' ') ?? '');
 }
+
+/** A block of formatting longer than this isn't moved line by line when a block far longer than what it holds is sorted. */
+const MOST_FORMATTED_LINES = 20_000;
 
 /** The functions that leave out hidden rows. */
 const SUBTOTALS = /\b(SUBTOTAL|AGGREGATE)\s*\(/i;

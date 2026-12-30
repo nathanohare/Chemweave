@@ -4319,13 +4319,21 @@ export class SheetView {
     const areas = this.areasKept();
     if (!areas.some((a) => inRange(a, R.r1, R.c1) && inRange(a, R.r2, R.c2))) return false;
     let rest = areas.flatMap((a) => rangeMinus(a, R));
-    if (!rest.length) return false;
-    // (merged cells beside it that the blocks left would cut through stay whole, as a block of their own: a command
-    // on a block takes in all of the merged cells it reaches, and with them the one taken out)
-    for (const m of s.merges) {
-      if (m.r1 > R.r2 || m.r2 < R.r1 || rangesOverlap(m, R) || !areas.some((a) => within(m, a)) || rest.every((p) => !rangesOverlap(p, m) || within(m, p))) continue;
-      rest = [m, ...rest.flatMap((p) => rangeMinus(p, m))];
+    // (a command on a block takes in all of the merged cells it reaches. So those a row or column taken out runs
+    // through go with it, and any others the blocks left would cut stay whole, as a block of their own)
+    const merges = s.merges.filter((m) => areas.some((a) => rangesOverlap(a, m)));
+    for (const m of merges) if (rangesOverlap(m, R)) rest = rest.flatMap((p) => rangeMinus(p, m));
+    let whole = merges.filter((m) => !rangesOverlap(m, R) && areas.some((a) => within(m, a)));
+    for (let cut = true; cut;) { // bounded: each round makes at least one more of the merged cells a block of its own
+      const left = whole.filter((m) => {
+        if (rest.every((p) => !rangesOverlap(p, m) || within(m, p))) return true;
+        rest = [m, ...rest.flatMap((p) => rangeMinus(p, m))];
+        return false;
+      });
+      cut = left.length < whole.length;
+      whole = left;
     }
+    if (!rest.length) return false;
     // (worked in from then on: the block last selected, or what is left of it)
     const on = rest[rest.length - 1], { active } = this.sel;
     const at = inRange(on, active.r, active.c) ? active : this.cellOf(Math.max(on.r1, on.r2 >= MAX_ROWS - 1 ? this.firstVisibleRow() : 0), Math.max(on.c1, on.c2 >= MAX_COLS - 1 ? this.firstVisibleCol() : 0));

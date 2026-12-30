@@ -68,7 +68,7 @@ export function histogram(values: number[], bins: Bins = {}): Histogram {
   }
   // (the last bin before an overflow bin ends at the overflow value: what is past it is in that bin)
   const labels = counts.map((_, k) => {
-    const end = k === n - 1 && (over !== undefined || n === asked) ? hi : Math.min(Number.MAX_VALUE, stepped(lo, k + 1, width));
+    const end = k === n - 1 && (over !== undefined || (n === asked && hi > lo)) ? hi : Math.min(Number.MAX_VALUE, stepped(lo, k + 1, width));
     return `${k === 0 && under === undefined ? '[' : '('}${short(stepped(lo, k, width))}, ${short(end)}]`;
   });
   if (under !== undefined) { labels.unshift(`≤ ${short(under)}`); counts.unshift(below); }

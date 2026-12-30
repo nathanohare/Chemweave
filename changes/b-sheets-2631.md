@@ -1,5 +1,5 @@
 Fixed: Spreadsheets: Enter with several blocks selected goes down each column (or the way chosen in Settings), as it does in one block, instead of across the rows.
-Fixed: Spreadsheets: Ctrl+click on a selected cell beside merged cells leaves that cell out of what the next command changes.
+Fixed: Spreadsheets: Ctrl+click on a selected cell beside merged cells, or on a row or column that runs through some, leaves it out of what the next command changes.
 Fixed: Spreadsheets: Shift+click with the insertion point before the # of a reference such as B2# gives a formula that can be entered.
 Fixed: Spreadsheets: inserting rows or columns at several places at once is no longer refused when nothing would be pushed off the sheet.
 Fixed: Spreadsheets: a name given by LET or LAMBDA that is spelled like a defined name no longer gives #CIRC! in the cell the defined name is of.

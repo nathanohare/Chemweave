@@ -60,6 +60,25 @@ describe('Ctrl+click on a selected cell beside merged cells', () => {
   });
 });
 
+describe('Ctrl+click among several merged cells', () => {
+  const left = (merges: ReturnType<typeof R>[], sel: ReturnType<typeof R>, h: { where: string; r: number; c: number }) => {
+    const { mode, wb } = rig(), s = wb.sheets[0];
+    wb.edit('merge', () => { for (const m of merges) s.merge(m); });
+    mode.view.select(sel, { r: sel.r1, c: sel.c1 });
+    priv(mode.view).takeOut(h);
+    priv(mode).style('Fill', { fill: '#ffff00' });
+    return (r: number, c: number) => s.styleAt(r, c)?.fill;
+  };
+  it('leaves the cell out where one merged block leads to another', () => {
+    const fill = left([R(0, 2, 2, 2), R(2, 4, 4, 5)], R(0, 0, 5, 5), { where: 'cell', r: 0, c: 4 });
+    expect([fill(0, 4), fill(0, 3), fill(2, 4), fill(0, 2), fill(5, 5)]).toEqual([undefined, ...Array(4).fill('#ffff00')]);
+  });
+  it('leaves a whole row out with the merged cells it runs through', () => {
+    const fill = left([R(0, 0, 2, 0)], R(0, 0, 2, MAX_COLS - 1), { where: 'row', r: 1, c: 0 });
+    expect([fill(1, 3), fill(1, 500), fill(0, 3), fill(2, 3)]).toEqual([undefined, undefined, '#ffff00', '#ffff00']);
+  });
+});
+
 describe('Shift+click before the # of a spilled range', () => {
   it('makes a range that can be entered', () => {
     const { mode } = rig(), view = priv(mode.view);
@@ -158,8 +177,8 @@ describe('A Solver model with some of its limits missing', () => {
   it('keeps the limits there are, up to the number it says', () => {
     const wb = new Workbook(['Sheet1']), sheet = wb.sheet;
     const n = (name: string, formula: string) => ({ name, formula, sheet, hidden: true });
-    const names = [n('solver_opt', 'Sheet1!$B$1'), n('solver_adj', 'Sheet1!$A$1'), n('solver_num', '10'), n('solver_lhs10', 'Sheet1!$A$1'), n('solver_rel10', '1'), n('solver_rhs10', '5'), n('solver_lhs11', 'Sheet1!$A$2'), n('solver_lhs3', 'Sheet1!$A$3'), n('solver_rel3', '3'), n('solver_rhs3', '2')];
-    expect(modelFromNames(names, sheet)!.constraints.map((c) => [c.lhs.replace(/^=?(Sheet1!)?/, ''), c.rel, c.rhs?.replace('=', '')])).toEqual([['$A$3', '>=', '2'], ['$A$1', '<=', '5']]);
+    const names = [n('solver_opt', 'Sheet1!$B$1'), n('solver_adj', 'Sheet1!$A$1'), n('solver_num', '10'), n('solver_lhs10', 'Sheet1!$A$1'), n('solver_rel10', '1'), n('solver_rhs10', '5'), n('solver_lhs11', 'Sheet1!$A$2'), n('solver_lhs3', 'Sheet1!$A$3')];
+    expect(modelFromNames(names, sheet)!.constraints.map((c) => [c.lhs.replace(/^=?(Sheet1!)?/, ''), c.rel, c.rhs?.replace('=', '')])).toEqual([['$A$3', '<=', '0'], ['$A$1', '<=', '5']]);
   });
 });
 
@@ -168,6 +187,7 @@ describe('A histogram of one bin', () => {
     const h = histogram([-1e308, 1e308], { count: 1 });
     expect(h.counts).toEqual([2]);
     expect(h.labels[0]).toMatch(/^\[-1E\+?308, 1E\+?308\]$/i);
+    expect(histogram([5, 5], { count: 1 }).labels).toEqual(['[5, 6]']);
     expect(histogram([1, 2, 3, 4], { count: 1 }).counts).toEqual([4]);
     expect(histogram([1, 2, 3, 4], { count: 3 }).counts).toEqual([2, 1, 1]);
   });
@@ -186,16 +206,17 @@ describe('Whether cells were changed while a question was open', () => {
 
 describe('Sorting a long block with little in it', () => {
   it('takes the look of an empty row filled whole along, as in a short block', () => {
-    const run = (last: number) => {
+    const run = (last: number, block = false) => {
       const wb = new Workbook(['Sheet1']), s = wb.sheet;
       wb.edit('fill', () => {
         ['3', '', '1', '2'].forEach((v, r) => { if (v) s.setInput(r, 0, v); });
-        s.setRowStyle(1, { fill: '#ffff00' });
+        if (block) s.setRangeStyle(R(1, 0, 1, 1), { fill: '#ffff00' }); else s.setRowStyle(1, { fill: '#ffff00' });
       });
       wb.edit('sort', () => { s.sort(R(0, 0, last, 1), [{ col: 0 }]); });
       return [0, 1, 2, 3, 4].map((r) => [s.value(r, 0) ?? null, s.styleAt(r, 1)?.fill ?? null]);
     };
     expect(run(99_999)).toEqual(run(5));
+    expect(run(99_999, true)).toEqual(run(5));
     expect(run(5)[3]).toEqual([null, '#ffff00']);
   });
 });

@@ -11,15 +11,17 @@ export const cellHoldsContent = (c: Cell | undefined): boolean =>
 /** What of its own a cell holds, as text, to tell whether it was changed meanwhile ('' for nothing: formatting alone is none). */
 export const contentOf = (c: Cell | undefined): string => (c && cellHoldsContent(c) ? JSON.stringify([c.input, c.runs, c.structure?.id, c.link, c.compound, c.array, c.rich]) : '');
 
+/** A text to compare with later: a long one by its hash. */
+export const shortText = (text: string): string => (text.length > 100 ? hashOf(text) : text);
+
 /** What the cells of `area` hold of their own, to tell whether any of it was changed meanwhile (a long text by its hash: all of a large sheet's would be more than a string can hold), but for those in `but`: agreed to be written over for these, not for what comes in while the question is open. */
 export function contentsIn(s: Sheet, area: Range, but?: Range | null): string {
   const out: string[] = [];
   // (the same text in many cells, as Excel keeps it once, is hashed once)
   const hashes = new Map<string, string>();
   const short = (text: string): string => {
-    if (text.length <= 100) return text;
-    let h = hashes.get(text);
-    if (h === undefined) hashes.set(text, (h = hashOf(text)));
+    let h = text.length > 100 ? hashes.get(text) : text;
+    if (h === undefined) hashes.set(text, (h = shortText(text)));
     return h;
   };
   for (const k of s.keysIn(area).sort((a, b) => a - b)) {

@@ -1450,7 +1450,9 @@ function isotopeOf(name: string, from: CompoundSource, extra: Value[], host: Eva
 function duplicate(argNodes: Node[], host: EvalHost): Value {
   const usage = 'DUPLICATE needs a structure cell and the cells to look in: DUPLICATE(B2,B:B)';
   if (argNodes.length !== 2) return ERR.value(usage);
-  const [a, b] = argNodes;
+  const b = argNodes[1], given1 = argNodes[0], sole = given1.t === 'ref' ? cellOfRange(given1.v) : undefined;
+  // (a range of one cell, B2:B2, is the cell)
+  const a: Node = sole ? { t: 'ref', v: sole } : given1;
   if (a.t !== 'ref' || a.v.kind !== 'cell' || a.v.broken || b.t !== 'ref' || b.v.broken) return ERR.value(usage);
   for (const r of [a.v, b.v]) if (r.sheet !== undefined && !host.hasSheet(r.sheet)) return noSheet(r.sheet, host);
   if (a.v.spill) {

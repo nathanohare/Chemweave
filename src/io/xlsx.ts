@@ -295,6 +295,9 @@ const MOST_LOST_LINKS = 1000;
 /** Is a relationship of this type the one from a link to its workbook (Excel has a few kinds: a path, a missing one, one in its start folder)? */
 const toWorkbook = (type: string): boolean => type.endsWith('/externalLinkPath') || type.includes('/xlExternalLinkPath/');
 
+/** And of this one: the workbook's path in full, which Excel writes beside the other when it is long. */
+const isLongPath = (type: string): boolean => type.endsWith('/externalLinkLongPath');
+
 /** XML text without its comments (one not closed goes on to the end). */
 const uncommented = (t: string): string => t.split('<!--').map((part, i) => { const end = i ? part.indexOf('-->') : -3; return i && end < 0 ? '' : part.slice(end + 3); }).join('');
 
@@ -303,18 +306,20 @@ function bareLink(pkg: PackageReader, path: string): Pick<KeptTree, 'parts' | 'r
   let to: { type: string; target: string } | undefined;
   try {
     // (one of another kind, a web link say, isn't to a workbook)
-    to = path ? [...pkg.rels(path).values()].find((r) => r.external && toWorkbook(r.type)) : undefined;
+    const out = path ? [...pkg.rels(path).values()].filter((r) => r.external) : [];
+    to = out.find((r) => toWorkbook(r.type)) ?? out.find((r) => isLongPath(r.type));
   } catch { /* damaged too */ }
   return {
     known: !!to,
     parts: [{ path, xml: `${HEAD}<externalLink xmlns="${MAIN}"><externalBook xmlns:r="${RNS}" r:id="rId1"/></externalLink>`, type: LINK_TYPE }],
-    rels: [{ from: path, type: to?.type ?? `${RNS}/externalLinkPath`, target: to?.target ?? LOST_WORKBOOK, external: true, id: 'rId1' }],
+    rels: [{ from: path, type: to && toWorkbook(to.type) ? to.type : `${RNS}/externalLinkPath`, target: to?.target ?? LOST_WORKBOOK, external: true, id: 'rId1' }],
   };
 }
 
 /** The file an external link points at, by its name ("Inventory.xlsx"; '' when the link doesn't say). */
 function linkedFile(t: KeptTree): string {
-  const target = t.rels.find((r) => r.from === t.path && r.external)?.target ?? '';
+  const out = t.rels.filter((r) => r.from === t.path && r.external);
+  const target = (out.find((r) => toWorkbook(r.type)) ?? out.find((r) => !r.type.endsWith('/hyperlink')))?.target ?? '';
   return linkedName(target);
 }
 
