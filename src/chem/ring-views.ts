@@ -935,8 +935,12 @@ function plainH(doc: Doc, id: number): boolean {
   return a.z === 1 && (!a.label || a.label === 'H') && !a.isotope && !a.charge && !a.radical;
 }
 
-/** Whether an atom is a plain hydrogen bonded to nothing: one that lies in a structure's repeat brackets is no part of what they repeat. */
-export const looseH = (doc: Doc, id: number): boolean => !doc.adj.get(id)?.length && plainH(doc, id);
+/** Whether an atom is a hydrogen (deuterium or tritium too, and as a file written here gives a typed one, a doublet) bonded to nothing, or only touching others by hydrogen bonds: one that lies in a structure's repeat brackets is no part of what they repeat. */
+export function looseH(doc: Doc, id: number): boolean {
+  // (an atom deleted while the engine worked is none)
+  const a = doc.atoms.get(id);
+  return a?.z === 1 && (!a.label || /^[HDT]$/.test(a.label)) && !a.charge && (!a.radical || a.radical === 'doublet') && (doc.adj.get(id) ?? []).every((b) => doc.bonds.get(b)?.display === 'hydrogen');
+}
 
 /** Whether what an atom is bonded to is all among `atoms`: a hydrogen bond only touches another structure, and doesn't count beside a bond of its own. */
 function onAtomsOf(doc: Doc, id: number, atoms: ReadonlySet<number>): boolean {
@@ -947,12 +951,12 @@ function onAtomsOf(doc: Doc, id: number, atoms: ReadonlySet<number>): boolean {
 /**
  * The plain hydrogens left out of repeat groups (`inner`: the atoms inside the brackets) that are otherwise whole among
  * `atoms`: the group is there all the same, and a hydrogen not taken is on its atom either way. One bonded to nothing
- * is on no atom of theirs, and is left (looseH).
+ * is on no atom of theirs, and is left (looseH); so is one that only touches an atom not among them by a hydrogen bond.
  */
 export function hydrogensOfGroups(doc: Doc, atoms: ReadonlySet<number>, groups: readonly { inner: readonly number[] }[]): number[] {
   const out = new Set<number>();
   for (const g of groups) {
-    const left = g.inner.filter((id) => !atoms.has(id) && !looseH(doc, id));
+    const left = g.inner.filter((id) => !atoms.has(id) && !(looseH(doc, id) && !(plainH(doc, id) && doc.adj.get(id)?.length && onAtomsOf(doc, id, atoms))));
     if (left.length && left.length < g.inner.length && left.every((id) => plainH(doc, id) && onAtomsOf(doc, id, atoms))) for (const id of left) out.add(id);
   }
   return [...out];

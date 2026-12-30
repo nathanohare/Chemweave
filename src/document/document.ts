@@ -1967,9 +1967,12 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
           const x = objAt.get(i), says = x === undefined ? '' : shown.get(x) ?? '';
           if (x === undefined || t.objects[x]?.kind !== 'ref') return says;
           // (cut before the half of a character that takes two)
-          const some = says.length > room ? says.slice(0, room).replace(/[\uD800-\uDBFF]$/, '') : says;
+          // (nor inside a number, which would be another caption's: Figure 1 of Figure 12, X of XII, 2. of 2.12: the word it is in is left out whole, but for one longer than any number)
+          let end = room;
+          if (says.length > room) while (end > room - 40 && end > 0 && /\S/.test(says[end]) && /\S/.test(says[end - 1])) end--; // bounded: by 40 letters
+          const some = says.length > room ? says.slice(0, end).replace(/[\uD800-\uDBFF]$/, '') : says;
           again = true;
-          room -= some.length;
+          room = some.length < says.length ? 0 : room - some.length;
           return some;
         }).split(SEQ_HIDDEN_TEXT).join('').trim();
         if (!again) known.set(target, label);

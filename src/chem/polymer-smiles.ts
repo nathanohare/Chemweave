@@ -10,7 +10,7 @@ import { flagOwners as flagOwnersOf } from './chiral-flag';
 import { withoutAcceptors, type Held } from './held-ligand';
 import { toMolfile } from './molfile';
 import { v30Lines } from './molfile-header';
-import { expandNumbered, withoutStrayH, groupsRound, ionLabel, visibleRepeatGroups, speciesDrawnOut, type MadeFor, type RepeatExpansion, type RepeatGroup, unitOf } from './polymer';
+import { expandNumbered, withoutStrays, groupsRound, ionLabel, visibleRepeatGroups, speciesDrawnOut, type MadeFor, type RepeatExpansion, type RepeatGroup, unitOf } from './polymer';
 import type { PlacedSpecies } from './species';
 
 /** What the chemistry engine is asked for a polymer: its molfile, and each repeat unit's and the end groups'. */
@@ -98,7 +98,7 @@ export function polymerForm(doc: Doc, atoms: readonly number[], species: readonl
   // (its brackets looked for again: a metal between them was one of a group's atoms)
   if (alone) return polymerForm(alone.doc, alone.ids, species, undefined, alone.owners, { ...o, held: alone.held });
   // (a hydrogen bonded to nothing is in none of them: with it, a group inside another would not be found inside the one drawn out)
-  groups = withoutStrayH(doc, atoms, groups.filter((g) => !ionLabel(g.text)));
+  groups = withoutStrays(doc, groups.filter((g) => !ionLabel(g.text)));
   const x = expandNumbered(doc, atoms, groups, undefined, species, o.held), held = x ? x.held : o.held;
   const mine = new Set(atoms);
   // (the groups this structure is a unit of: a chain's brackets with a counterion of another
