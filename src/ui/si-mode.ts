@@ -6923,8 +6923,9 @@ export class SiMode {
      * Preview, may have changed the others since the page was drawn), and save it. `was`: what the
      * line shows, to find its report by when others were put in or taken out before it.
      */
-    const change = (at: number, was: { now: string }, f: (list: Json[], i: number) => void): Promise<void> => {
+    const change = (line: number, was: { now: string }, f: (list: Json[], i: number) => void): Promise<void> => {
       const list = cloneJson(reports()) as Json[];
+      const at = placeOf(line);
       // (one that had no id can have got one since, from another program or as it was read again, with a label from the live
       // link and its parts in another order: it is known by the rest of it)
       const then = JSON.parse(was.now) as Json;
@@ -6941,12 +6942,16 @@ export class SiMode {
       const isMoved = list.length !== lines.filter((x) => !x.isGone).length, isOthers = (k: number): boolean => hasTwin && !!partText(list[k].label);
       const only = named.includes(at) && !(isMoved && isOthers(at)) ? at : named.length === 1 && !isOthers(named[0]) ? named[0] : -1;
       // (one that got an ID in its place is this line's, whatever other report says the same)
-      const same = (list[at] && isIt(list[at])) || (only === at && !isMoved) ? at : list.findIndex(isIt), i = same >= 0 ? same : only;
+      // (nor when one just like it is where another line's was, which shows something else: this one's has moved there)
+      const moved = list.findIndex((x, k) => isIt(x) && !lines.some((o, n) => !o.isGone && placeOf(n) === k && o.now === was.now));
+      const same = (list[at] && isIt(list[at])) || (only === at && !isMoved && moved < 0) ? at : moved >= 0 ? moved : list.findIndex(isIt), i = same >= 0 ? same : only;
       f(list, i);
       return p.setValue(c, 'nmr', list);
     };
     // (what each line of the page shows, to tell a report another line shows from one changed elsewhere)
     const lines: { now: string; isGone: boolean }[] = [];
+    /** The place of a line's report, without those of lines removed before it. */
+    const placeOf = (line: number): number => line - lines.slice(0, line).filter((x) => x.isGone).length;
     reports().forEach((r, at) => {
       const id = partText(r.id), shown = { now: JSON.stringify(r), next: '', isGone: false };
       lines.push(shown);
@@ -6956,8 +6961,9 @@ export class SiMode {
         // (its own text changed too: it is known by its id; without ids the report of its nucleus in its place is the one typed over;
         // none there, one another line shows, or as many as were taken out or put in that its place is not known, it is a new one)
         const byId = id ? list.findIndex((x) => partText(x.id) === id) : -1;
-        const there = list.length === lines.filter((x) => !x.isGone).length && !id && !partText(list[at]?.id) && partText(list[at]?.nucleus) === nucleus(shown.now) && !lines.some((x) => x !== shown && x.now === JSON.stringify(list[at]));
-        const to = i >= 0 ? list[i] : byId >= 0 ? list[byId] : there ? list[at] : null;
+        const own = list[placeOf(at)];
+        const there = list.length === lines.filter((x) => !x.isGone).length && !id && !partText(own?.id) && partText(own?.nucleus) === nucleus(shown.now) && !lines.some((x) => x !== shown && x.now === JSON.stringify(own));
+        const to = i >= 0 ? list[i] : byId >= 0 ? list[byId] : there ? own : null;
         const { id: _id, label, ...rest } = JSON.parse(shown.now) as Json;
         // (its label too, unless a report of the nucleus it has now has it: a label names one)
         const nuc = partText(part.nucleus) || nucleus(shown.now);

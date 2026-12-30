@@ -10,7 +10,7 @@ import { startsAsCdxml } from '../io/cdxml-sniff';
 import { NO_TEXT_IN_DRAWING, copyWasRefused, countCopy, nativeText, pasteLacksText } from '../io/clipboard';
 import { popTop, popupHost } from './popup-host';
 import { cleanPastedHtml, hasFormatting } from './si-paste-html';
-import { checkSpelling, formatTyped, spellingMenu } from './si-spell';
+import { boxRedrawn, checkSpelling, formatTyped, spellingMenu } from './si-spell';
 import { putHtml } from './si-insert';
 import { newId } from '../si/ids';
 import type { Made } from '../si/project';
@@ -821,6 +821,7 @@ export class SiRichBox {
     this.knew = [text];
     this.dropPasted();
     this.show(text);
+    boxRedrawn(this.el);
     this.last = this.text;
     this.empty();
     setTimeout(() => checkSpelling(this.el), 0);
