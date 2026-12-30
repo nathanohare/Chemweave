@@ -869,11 +869,13 @@ export class Session {
    * someone just attached may be the same file, with a change file that has not arrived.
    */
   private async tidy(whole: Files): Promise<void> {
-    const problems: Problem[] = [], all = await this.readAll(problems);
+    const looked = this.looked, problems: Problem[] = [], all = await this.readAll(problems);
+    // (one that came in since the last look has been read here only for this: its changes are still to be taken, so the next look sees it as new)
+    this.looked = looked;
     // (nor one that says something else by the name of a change that is here: it is the only place that has it)
     const by = new Map(this.state.entries.map((e) => [e.id, e])), agrees = (f: ChangeFile): boolean => f.entries.every((e) => { const was = by.get(e.id); return !was || isSameEntry(e, was); });
     for (const [n, f] of [...all]) if (n !== this.ownFile && this.isOurs(n) && f.history === this.history.id && agrees(f) && [...f.entries.map((e) => e.id), ...f.done.keys()].every((id) => this.shared.has(id) && this.isDone(id))) {
-      await this.store.removeChange(n); this.read.delete(n); all.delete(n);
+      await this.store.removeChange(n); this.read.delete(n); this.looked.delete(n); all.delete(n);
       for (const h of f.entries.flatMap(filesIn)) this.loose.add(h);
     }
     // (one that can't be read may name any of them)

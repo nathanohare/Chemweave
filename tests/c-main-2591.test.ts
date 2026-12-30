@@ -174,7 +174,7 @@ describe('Check Figure for Journal on a keyframe after a detour', () => {
     // (a keyframe the show never stops at: the last page there is, as before)
     expect(pickedPage(7)(d)).toBe(3);
     expect(part('figure: () => {', '\n    },')).toContain('pages[pickedPage(deck)]');
-    expect(part('async function exportPicture(')).toContain('split[pickedPage(deck)]');
+    expect(part('async function exportPicture(')).toContain('page: pickedPage(deck) }');
   });
 });
 

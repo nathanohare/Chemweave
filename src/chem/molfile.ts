@@ -18,14 +18,14 @@ import { withoutAcceptors, type Held } from './held-ligand';
 import { donorStereo, onContactsOnly, PYRAMIDAL, stereoAnchor, stereoSense, wedgeEnd } from './stereo';
 import { aromaticAsSingle, kekuleDoubles } from './aromatic';
 import { ringsThroughBond } from './rings-through-bond';
-import { flatStandIn, puckeredSixRing, hydrogensOfGroups, hydrogensReadBy, looseH } from './ring-views';
+import { flatStandIn, puckeredSixRing, hydrogensOfGroups, hydrogensReadBy } from './ring-views';
 import { IN_LINE_SINE, cisTrans3d, type V3 } from './perspective';
 import { abbreviatedCation, contactAtom, isLoneCompound, loneIon, loneIonAsFiled, readSpecies, type Species } from './species';
 import { labelBridge, laterCentre, type LabelBridge } from './diatomic-bridge';
 import { bridgingPairs, pairsWanted, givenPairs, ionOnMetal, oxyanionOnMetal, labelGivesPair, labelOnMetal, metalZ } from './given-pairs';
 import { chiralPrefs, flagOwners, flagsByAtom, type ChiralFlag } from './chiral-flag';
 import type { Vec } from '../geom';
-import { expandNumbered, unitOf, groupsRound, visibleRepeatGroups, speciesDrawnOut, type MadeFor, type RepeatExpansion, type RepeatGroup, type TypedAtoms, withoutIons } from './polymer';
+import { expandNumbered, unitOf, groupsRound, visibleRepeatGroups, speciesDrawnOut, type MadeFor, type RepeatExpansion, type RepeatGroup, type TypedAtoms, withoutIons, withoutStrays } from './polymer';
 import { cleanUp } from './cleanup';
 import { maxOf } from '../io/min-max';
 import { fitsV2000, molCoord, molProgramLine, v30Lines } from './molfile-header';
@@ -666,7 +666,7 @@ export function repeatsToWrite(doc: Doc, ids: Iterable<number>, x: RepeatExpansi
   // (a bracket that marks an ion's charge, a radical or a transition state repeats nothing, so it is no unit of
   // a file, whichever path asks for one: the Analysis panel and the command line leave the charged ones in,
   // since the charge is theirs to count)
-  const groups = withoutIons(given);
+  const groups = withoutStrays(doc, withoutIons(given));
   // (by the labelled bracket: repeatGroups makes new objects each time it is asked)
   const drawn = new Map((x?.drawn ?? []).map((d) => [d.group.label.id, d]));
   const spine = (s: Shape) => [{ x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 }] as [{ x: number; y: number }, { x: number; y: number }];
@@ -724,15 +724,6 @@ export function repeatsToWrite(doc: Doc, ids: Iterable<number>, x: RepeatExpansi
 }
 
 /**
- * The repeat groups without the hydrogens bonded to nothing that lie in their brackets and aren't among these atoms: such a one is
- * no part of what the brackets repeat, so the chain is written with its count, not as one unit for want of it.
- */
-function withoutStrayH(doc: Doc, atomIds: Iterable<number>, groups: readonly RepeatGroup[]): readonly RepeatGroup[] {
-  const mine = new Set(atomIds), stray = (id: number) => !mine.has(id) && looseH(doc, id);
-  return groups.map((g) => (g.inner.some(stray) ? { ...g, inner: g.inner.filter((id) => !stray(id)) } : g));
-}
-
-/**
  * These atoms, with the hydrogens their stereocentres are read by where those were left out (hydrogensReadBy), and
  * those left out of a repeat group taken otherwise whole (hydrogensOfGroups).
  */
@@ -757,7 +748,7 @@ export function savedMolfile(doc: Doc, ids: number[], name: string, o: Pick<Molf
   const alone = o.held ? null : withoutAcceptors(doc, new Set(ids), o.flagOwners);
   if (alone) return savedMolfile(alone.doc, alone.ids, name, { ...o, held: alone.held, flagOwners: alone.owners, drawing: o.drawing ?? doc });
   // (brackets marked ‡, • or with a charge repeat nothing: a molfile has no place for them)
-  const groups = ids.length ? withoutStrayH(doc, ids, withoutIons(visibleRepeatGroups(doc))) : [];
+  const groups = ids.length ? withoutStrays(doc, withoutIons(visibleRepeatGroups(doc))) : [];
   // (before its repeat groups are looked at: one with a hydrogen left out isn't whole)
   if (groups.length) ids = withHydrogensReadBy(doc, ids, groups);
   const x = groups.length ? expandNumbered(doc, ids, groups, undefined, o.species, o.held) : null;
@@ -801,7 +792,7 @@ export function drawnOutMolfile(doc: Doc, atomIds: Iterable<number>, opts: Molfi
   const given = [...atomIds], alone = opts.held ? null : withoutAcceptors(doc, new Set(given), opts.flagOwners);
   // (its brackets looked for again: a metal between them was one of a group's atoms)
   if (alone) return drawnOutMolfile(alone.doc, alone.ids, { ...opts, held: alone.held, flagOwners: alone.owners, drawing: opts.drawing ?? doc }, groupsIn.length ? visibleRepeatGroups(alone.doc) : groupsIn);
-  const groups = withoutStrayH(doc, given, withoutIons(groupsIn));
+  const groups = withoutStrays(doc, withoutIons(groupsIn));
   if (!groups.length) return toMolfile(doc, given, '', opts);
   const ids = withHydrogensReadBy(doc, given, groups);
   const x = expandNumbered(doc, ids, groups, undefined, opts.species, opts.held);
