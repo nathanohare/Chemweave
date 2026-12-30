@@ -241,6 +241,9 @@ function markInk(ctx: CanvasRenderingContext2D, on: boolean): boolean {
   return was;
 }
 
+/** The most table cells whose layouts are kept (about 1 KB each). */
+const KEPT_CELLS = 100_000;
+
 export class Renderer {
   view: View = { scale: 2, ox: 40, oy: 40 };
   dpr = 1;
@@ -299,7 +302,8 @@ export class Renderer {
   piColors: Map<number, { n: number; color: string }> | null = null;
   /** A table being typed into: drawn as this draft (so rows grow as the text does), without the part the text editor shows. */
   tableEdit: { id: number; table: TableData; part: TablePart } | null = null;
-  private tableLayouts = new WeakMap<TableData, TableLayout>();
+  /** Each table's layout, the one asked for last at the end: undo holds every version of a table, so a layout is let go once it is old (KEPT_CELLS). */
+  private tableLayouts = new Map<TableData, TableLayout>();
   private tiles = new Map<string, Tile>();
   private stale: { tiles: Map<string, Tile>; scale: number } | null = null;
   /** When the scale last changed (a zoom step). */
@@ -3513,10 +3517,18 @@ export class Renderer {
   /** Where everything in a table goes (cached per table version). */
   tableLayout(t: TableData): TableLayout {
     let lay = this.tableLayouts.get(t);
-    if (!lay) {
+    if (lay) this.tableLayouts.delete(t);
+    else {
       lay = layoutTable(t, this.captionSize, (text, size, family, style) => measureText(text, size, family, style));
-      this.tableLayouts.set(t, lay);
+      let cells = t.rows.length * t.cols.length;
+      for (const k of this.tableLayouts.keys()) cells += k.rows.length * k.cols.length || 1;
+      for (const k of this.tableLayouts.keys()) {
+        if (cells <= KEPT_CELLS) break;
+        cells -= k.rows.length * k.cols.length;
+        this.tableLayouts.delete(k);
+      }
     }
+    this.tableLayouts.set(t, lay);
     return lay;
   }
 
@@ -3555,7 +3567,7 @@ export class Renderer {
       this.capBoxes = new WeakMap();
       this.capTurned = new WeakMap();
       this.capLayouts = new WeakMap();
-      this.tableLayouts = new WeakMap();
+      this.tableLayouts = new Map();
       this.geoLayouts = new WeakMap();
     }
   }

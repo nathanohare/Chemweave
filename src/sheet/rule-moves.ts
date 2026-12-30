@@ -16,21 +16,30 @@ export interface BlockMove { sheet: string; from: Range; dr: number; dc: number;
 
 type Place = { row: number; col: number };
 
-/** The cells reading the formula (written for `home`) for which this reference lies in the moved block (null: none). */
-function followsFor(r: RefToken, on: string, home: Place, mv: BlockMove): Range | null {
-  if (r.broken || (r.sheet ?? on).toLowerCase() !== mv.sheet.toLowerCase()) return null;
+/** Rows or columns, from the first to the last. */
+type Span = [from: number, to: number];
+
+/** The rows (columns) of `spans` whose cell `by` further on lies from `from` to `to`; `round`: with the sheet's last one before its first. */
+function spansReading(spans: Span[], from: number, to: number, by: number, max: number, round: boolean): Span[] {
+  const at = round ? [-max, 0, max] : [0];
+  return spans.flatMap(([a, b]) => at.map((k): Span => [Math.max(a, from - by + k), Math.min(b, to - by + k)])).filter(([a, b]) => a <= b);
+}
+
+/** The cells reading the formula (written for `home`) for which this reference lies in the moved block. `round`: a rule's, whose references go round the sheet's edges. */
+function followsFor(r: RefToken, on: string, home: Place, mv: BlockMove, round: boolean): Range[] {
+  if (r.broken || (r.sheet ?? on).toLowerCase() !== mv.sheet.toLowerCase()) return [];
   const B = mv.from;
-  const out: Range = { r1: 0, c1: 0, r2: MAX_ROWS - 1, c2: MAX_COLS - 1 };
-  if (r.kind === 'cols' && !(B.r1 === 0 && B.r2 >= MAX_ROWS - 1)) return null;
+  let rows: Span[] = [[0, MAX_ROWS - 1]], cols: Span[] = [[0, MAX_COLS - 1]];
+  if (r.kind === 'cols' && !(B.r1 === 0 && B.r2 >= MAX_ROWS - 1)) return [];
   for (const c of r.b ? [r.a, r.b] : [r.a]) {
     if (r.kind !== 'cols') {
-      if (c.absRow) { if (c.row < B.r1 || c.row > B.r2) return null; }
-      else { out.r1 = Math.max(out.r1, B.r1 - (c.row - home.row)); out.r2 = Math.min(out.r2, B.r2 - (c.row - home.row)); }
+      if (c.absRow) { if (c.row < B.r1 || c.row > B.r2) return []; }
+      else rows = spansReading(rows, B.r1, B.r2, c.row - home.row, MAX_ROWS, round);
     }
-    if (c.absCol) { if (c.col < B.c1 || c.col > B.c2) return null; }
-    else { out.c1 = Math.max(out.c1, B.c1 - (c.col - home.col)); out.c2 = Math.min(out.c2, B.c2 - (c.col - home.col)); }
+    if (c.absCol) { if (c.col < B.c1 || c.col > B.c2) return []; }
+    else cols = spansReading(cols, B.c1, B.c2, c.col - home.col, MAX_COLS, round);
   }
-  return out.r1 <= out.r2 && out.c1 <= out.c2 ? out : null;
+  return rows.flatMap(([r1, r2]) => cols.map(([c1, c2]): Range => ({ r1, c1, r2, c2 })));
 }
 
 /** Cells reading a formula alike: the same of its references (by their order in it) follow the moved block. */
@@ -39,16 +48,16 @@ export interface FollowPart { ranges: Range[]; follows: Set<number> }
 // duplicate-ok: accessibility.ts's boxOf puts one shape's corners in order; this is what two ranges share
 const overlap = (a: Range, b: Range): Range => ({ r1: Math.max(a.r1, b.r1), c1: Math.max(a.c1, b.c1), r2: Math.min(a.r2, b.r2), c2: Math.min(a.c2, b.c2) });
 
-/** The cells of `ranges` parted by which references of the formula (written for `home`) follow the block; the cells none of whose do come first. */
-export function followParts(refs: RefToken[], on: string, home: Place, ranges: Range[], mv: BlockMove): FollowPart[] {
+/** The cells of `ranges` parted by which references of the formula (written for `home`) follow the block; the cells none of whose do come first. `round` as followIn's. */
+export function followParts(refs: RefToken[], on: string, home: Place, ranges: Range[], mv: BlockMove, round = false): FollowPart[] {
   let parts: FollowPart[] = ranges.length ? [{ ranges, follows: new Set() }] : [];
   refs.forEach((r, i) => {
-    const area = followsFor(r, on, home, mv);
-    if (!area) return;
+    const areas = followsFor(r, on, home, mv, round);
+    if (!areas.length) return;
     parts = parts.flatMap((p) => {
-      const inside = p.ranges.filter((x) => rangesOverlap(x, area)).map((x) => overlap(x, area));
+      const inside = areas.flatMap((area) => p.ranges.filter((x) => rangesOverlap(x, area)).map((x) => overlap(x, area)));
       if (!inside.length) return [p];
-      const rest = p.ranges.flatMap((x) => rangeMinus(x, area));
+      const rest = areas.reduce((left, area) => left.flatMap((x) => rangeMinus(x, area)), p.ranges);
       return [...(rest.length ? [{ ranges: rest, follows: p.follows }] : []), { ranges: inside, follows: new Set([...p.follows, i]) }];
     });
   });
@@ -153,10 +162,10 @@ export function moveRules<T extends { ranges: Range[] }>(kind: Kind<T>, list: T[
     };
     const leaving = carry?.leaves ? rule.ranges.filter((r) => rangesOverlap(r, mv.from)).map((r) => overlap(r, mv.from)) : [];
     const staying = leaving.length ? rule.ranges.flatMap((r) => rangeMinus(r, mv.from)) : rule.ranges;
-    const parts = followParts(refs, on, home, staying, mv);
+    const parts = followParts(refs, on, home, staying, mv, true);
     let stay = parts.length === 1 && !parts[0].follows.size && !leaving.length ? [rule] : parts.map(part);
     if (carry?.onto) stay = stay.flatMap((x) => ruleOutside(kind, x, carry.onto!) ?? []);
-    for (const p of followParts(refs, on, home, leaving, mv)) {
+    for (const p of followParts(refs, on, home, leaving, mv, true)) {
       let moved = part(p);
       if (mv.to !== undefined) moved = kind.map(moved, (f) => qualifyNames(qualifyRefs(f, mv.sheet), mv.sheet, mv.names ?? (() => false)));
       moved = { ...moved, ranges: moved.ranges.map((r) => ({ r1: r.r1 + mv.dr, c1: r.c1 + mv.dc, r2: r.r2 + mv.dr, c2: r.c2 + mv.dc })) };

@@ -13,7 +13,7 @@ import { Workbook, Sheet, Structure, CellStyle, Side, growToMerges, shownBorders
 import { fillOnSpill, spillText } from '../sheet/spill-guard';
 import { Range, MAX_ROWS, MAX_COLS, colName, rangeName, parseRange, normRange, inRange, rangeMinus, rangesOverlap, within, keyOf, rowOf, colOf, cellName, sheetNameProblem } from '../sheet/refs';
 import { dateKind, formatValue, TOO_LARGE, numberFitting, numberWrapping, turnedNumber, turnedPlace, wrapWords, type TurnedCell } from '../sheet/numfmt';
-import { readTyped, isError, CellError, percentEntry, isPercent, type Value } from '../sheet/values';
+import { percentToEdit, readTyped, isError, CellError, percentEntry, isPercent, type Value } from '../sheet/values';
 import { cutPieces, chemPieces, oneBreaks, showsChem, turnedLine } from '../sheet/cell-text';
 import { type RunLook, type TextRun, type ToggleLook, looksOf, lookPieces, runsOf, runsForInput, looksForInput, sameRuns } from '../sheet/rich-text';
 import { freeForText, runsAs, textSpan } from '../sheet/text-run';
@@ -123,6 +123,8 @@ export interface SheetViewHost {
   dropDown?(r: number, c: number, at: { x: number; y: number }): void;
   /** Typing broke a cell's data validation rule: what to do about it. */
   invalid?(rule: Validation, text: string): Promise<'retry' | 'keep' | 'cancel'>;
+  /** The tab showing, to come back to: the answer brings it to the front, and gives what brings back the one that showed (null: it was closed). */
+  holdTab?(): () => (() => void) | null;
   /** The file's name, for &[File] in the headers and footers Page Layout view shows. */
   fileName?(): string;
   /** Page Layout view: a header or footer was double-clicked (open the Header and Footer window). */
@@ -395,6 +397,8 @@ export class SheetView {
   private hovered: Cursor | null = null;
   /** An alert about typing that broke a rule is showing. */
   private alerting = false;
+  /** Typing a data validation alert still asks about, whose workbook no longer shows (another tab came to the front meanwhile). */
+  private aside: SheetView['editing'] = null;
   /** How far the upper and left panes of a split window are scrolled (pixels on the sheet), by sheet. */
   private paneScroll = new WeakMap<Sheet, { top: number; left: number }>();
   /** Each sheet's frozen panes when last laid out, and where on the sheet they started (see layout). */
@@ -507,6 +511,8 @@ export class SheetView {
 
   /** Show a workbook (a sheet tab came to the front), with its selection and scroll if kept. */
   show(wb: Workbook | null, state?: ViewState | null): void {
+    // (typing an alert still asks about waits for its answer, to go into its own workbook then)
+    if (this.alerting && this.editing) this.aside = this.editing;
     this.cancelEdit();
     this.dropDrag();
     this.finishRename();
@@ -3676,7 +3682,7 @@ export class SheetView {
 
   /** Typing a data validation alert holds out of the cell while it asks (not put in yet). */
   get typingHeld(): boolean {
-    return this.alerting && !!this.editing;
+    return this.alerting && !!(this.editing ?? this.aside);
   }
 
   /**
@@ -3696,9 +3702,25 @@ export class SheetView {
     const rule = !force && text !== e.original && this.host.invalid ? s.validationAt(e.r, e.c) : undefined;
     if (rule && !rule.noAlert && !this.typedPasses(s, rule, e.r, e.c, text)) {
       this.alerting = true;
+      const bring = this.host.holdTab?.();
       void this.host.invalid!(rule, text).then((what) => {
         this.alerting = false;
-        if (this.editing !== e) return;
+        if (this.editing !== e) {
+          if (this.aside !== e) return;
+          this.aside = null;
+          if (what === 'cancel') return;
+          // (typed on in its own workbook, as if that had shown all along; Keep Value goes back to the tab showing now)
+          const at = wb.sheets.indexOf(s), back = at < 0 ? null : bring?.();
+          if (!back || this.wb !== wb) { this.host.flash(`What was typed was not kept: its ${at < 0 ? 'sheet was deleted' : 'workbook was closed'}.`, 6000); return; }
+          this.goSheet(at);
+          this.editing = e;
+          this.input.setText(text, looksForInput(text, runs));
+          this.input.hidden = false;
+          this.placeInput();
+          this.fitInput();
+          this.host.typing(text);
+          if (what === 'keep') { this.commitEdit(dr, dc, allSelected, true, byEnter); back(); return; }
+        }
         if (what === 'keep') this.commitEdit(dr, dc, allSelected, true, byEnter);
         else if (what === 'cancel') this.cancelEdit();
         else { this.input.focus(); this.input.select(); }
@@ -3762,7 +3784,10 @@ export class SheetView {
               else {
                 const had = s.styleAt(r, c)?.numFmt, own = had && /^general$/i.test(had) ? undefined : had;
                 // (a date into a percent or text cell as the box shows it: its day number would be 100 times too small, or a text)
-                s.typeInput(r, c, own && (own === '@' || isPercent(own, raw.trim() && Number.isFinite(Number(raw)) ? Number(raw) : undefined)) ? text : raw, runs);
+                // (and that date's number as a percentage, with the part of a second the box leaves out)
+                const number = raw.trim() && Number.isFinite(Number(raw)) ? Number(raw) : undefined, percent = !!own && own !== '@' && isPercent(own, number);
+                const whole = percent && number !== undefined && held !== text ? percentToEdit(raw, own) ?? raw : text;
+                s.typeInput(r, c, own === '@' || percent ? whole : raw, runs);
                 // (the format of the cell it comes from, not the one the typing alone suggests: 95.0%, not 95%)
                 // (95% goes in as 95 under a heading that says %: no percentage any more)
                 const now = s.styleAt(r, c)?.numFmt;
@@ -4757,7 +4782,7 @@ export class SheetView {
       // (two pixels: pairs of letters can be set further apart than their widths say)
       if (sums[i] + 2 <= w) break;
       const x = rows[i], r = x < 0 ? -1 - x : x, own = s.styleAt(r, index);
-      const text = runs.has(x) ? null : `${x < 0}|${this.font(own, 1)}|${own?.chem}|${s.shownText(r, index)}`;
+      const text = runs.has(x) ? null : `${x < 0}|${this.font(own, 1)}|${own?.chem}|${typeof s.value(r, index)}|${s.shownText(r, index)}`;
       if (text !== null && known.has(text)) continue;
       // (a formula is narrower with its numbers lowered than as plain text, so many can come before the widest text: after
       // this many the column is as wide as the next one's letters, which none of the rest is wider than)

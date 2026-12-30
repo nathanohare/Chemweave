@@ -370,12 +370,17 @@ export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr))
       const stubs = shape.stubs[fit.pos[i]];
       const on = stubsOn(doc, vr.ring[i], here.map((x) => x.first), stubs, fit);
       here.forEach((x, j) => { if (on[j] !== undefined) out.set(x.first, (Math.sign(dot3(stubs[on[j]].xyz, n)) * shape.hand) as Face); });
+      // (a group the shape was given with no face for: a wedge drawn on a ring bond since says it, and it says
+      // it of every group there, so where it gives the other hand than their places both groups turn over)
+      const said = here.some((x) => { const b = doc.bonds.get(x.bond)!; return unsaid(doc, b, vr.ring[i]) || wavyFromShape(b); })
+        ? saidSince(doc, vr.ring[i], here, () => shapeHand(doc, vr, i, here, shape, fit, on)) : 0;
+      if (said) { if (said < 0) for (const x of here) out.set(x.first, -(out.get(x.first) ?? 0) as Face); continue; }
       // a wavy bond from the ring atom: either face (the configuration is not given)
       for (const x of here) {
         const b = doc.bonds.get(x.bond)!;
         if (unknownFrom(doc, b, vr.ring[i])) { out.set(x.first, 0); continue; }
-        // (nor that of a ring S=O, or of a vinyl or acyl group, the shape was given with none, unless a wedge drawn on a ring bond since says it)
-        if (unsaid(doc, b, vr.ring[i])) { out.set(x.first, (saidSince(doc, vr.ring[i], here) * (out.get(x.first) ?? 0)) as Face); continue; }
+        // (nor that of a ring S=O, or of a vinyl or acyl group, the shape was given with none)
+        if (unsaid(doc, b, vr.ring[i])) { out.set(x.first, 0); continue; }
         // a group starting with a double bond (vinyl, acyl, carboxyl), whose place the chair took
         // with no face given, given its face by a wedge drawn on its bond since: the wedge says the
         // face, as on the flat ring (toward the reader is the face the ring is seen from), not the
@@ -438,17 +443,31 @@ export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr))
 /**
  * Whether a wedge drawn along the ring from a ring atom whose groups' places (`here`) say nothing by themselves, a chair's S=O,
  * gives the hand those places show (1) or the other one (−1); 0 with no such wedge, or one that can't be read.
+ * `byShape` is the hand of the shape the ring is read as, for a drawing with no depths.
  */
-function saidSince(doc: Doc, at: number, here: ViewRing['subs']): 1 | -1 | 0 {
-  // (nor where a group's own bond says it, or says it is not known)
+function saidSince(doc: Doc, at: number, here: ViewRing['subs'], byShape: () => number): 1 | -1 | 0 {
+  // (nor where a group's own bond says it, or says it is not known: a wavy bond someone drew, not the shape's own)
   const own = here.map((x) => doc.bonds.get(x.bond)!);
-  if (own.some((b) => unknownFrom(doc, b, at) || wedgeFrom(doc, b, at) !== 0)) return 0;
+  if (own.some((b) => (unknownFrom(doc, b, at) && !wavyFromShape(b)) || wedgeFrom(doc, b, at) !== 0)) return 0;
   const along = (doc.adj.get(at) ?? []).map((id) => doc.bonds.get(id)!).filter((x) => !own.includes(x) && wedgeFrom(doc, x, at) !== 0);
   // (one on each ring bond may say two things)
   if (along.length !== 1) return 0;
   const b = along[0];
-  const drawnAs = drawnHand(doc, at, b.id, wedgeFrom(doc, b, at) > 0), deep = depthHand(doc, at);
+  const drawnAs = drawnHand(doc, at, b.id, wedgeFrom(doc, b, at) > 0), deep = depthHand(doc, at) || byShape();
   return !drawnAs || !deep ? 0 : drawnAs === deep ? 1 : -1;
+}
+
+/**
+ * The handedness ring atom `i` has in the shape the ring is read as, its groups `here` on the shape's bonds `on`: what
+ * depthHand gives a chair with its depths, for one whose depths were forgotten. 0 when it can't say.
+ */
+function shapeHand(doc: Doc, vr: ViewRing, i: number, here: ViewRing['subs'], shape: Shape, fit: ViewFit, on: number[]): number {
+  const p = fit.pos[i], ways = new Map<number, V3>();
+  for (const j of [(i + 1) % 6, (i + 5) % 6]) { const q = fit.pos[j]; ways.set(vr.ring[j], [shape.at[q].x - shape.at[p].x, shape.at[q].y - shape.at[p].y, shape.z[q] - shape.z[p]]); }
+  here.forEach((x, j) => { const st = shape.stubs[p][on[j]]; if (st) ways.set(x.first, [st.d.x, st.d.y, st.z]); });
+  const c = vr.ring[i], nbrs = (doc.adj.get(c) ?? []).map((id) => doc.bonds.get(id)!).filter((b) => !outsideValence(b)).map((b) => (b.a1 === c ? b.a2 : b.a1)).sort((u, w) => u - w);
+  if (nbrs.length < 3 || nbrs.length > 4 || nbrs.some((id) => !ways.has(id))) return 0;
+  return handOfWays(nbrs.map((id) => ways.get(id)!));
 }
 
 /**
@@ -767,7 +786,7 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
         // for on its own (2-methylcyclohexanone's C2, a chiral ring with one centre), is drawn
         // wavy, as either face: the chair's shape would otherwise give it one
         else if (want[k] === 0 && ((centres.size > 1 && centres.has(id)) || real.has(id)) && b.order === 1 && (b.display === 'solid' || wedgeFrom(doc, b, x.first) || unknownFrom(doc, b, x.first))) {
-          if (!nextToDouble(doc, x.first) && b.display === 'solid') bonds.set(x.bond, { display: 'wavy', a1: id, a2: x.first, wavyFromShape: true });
+          if (!nextToDouble(doc, x.first) && b.display === 'solid') { bonds.set(x.bond, { display: 'wavy', a1: id, a2: x.first, wavyFromShape: true }); if (b.faceGuessed) (given ??= new Set()).add(x.bond); }
           // a group starting with a double bond (a vinyl, acyl or carboxyl group) can't be wavy (it
           // would also say its E or Z is not known): its place is noted as no face given instead,
           // so the chair, and the ring drawn flat again, show no configuration the drawing never gave
@@ -1929,7 +1948,12 @@ function depthHand(doc: Doc, c: number): number {
   const here = doc.atoms.get(c);
   const nbrs = (doc.adj.get(c) ?? []).map((x) => doc.bonds.get(x)!).filter((x) => !outsideValence(x)).map((x) => doc.atoms.get(x.a1 === c ? x.a2 : x.a1)!).sort((u, w) => u.id - w.id);
   if (here?.depth === undefined || nbrs.length < 3 || nbrs.length > 4 || nbrs.some((q) => q.depth === undefined)) return 0;
-  const v = nbrs.map((q): V3 => { const d = sub3([q.x, q.y, q.depth!], [here.x, here.y, here.depth!]), l = Math.hypot(...d) || 1; return [d[0] / l, d[1] / l, d[2] / l]; });
+  return handOfWays(nbrs.map((q) => sub3([q.x, q.y, q.depth!], [here.x, here.y, here.depth!])));
+}
+
+/** The handedness of three or four bonds by the ways they point (page and depth), in the order given. */
+function handOfWays(ways: V3[]): number {
+  const v = ways.map((d): V3 => { const l = Math.hypot(...d) || 1; return [d[0] / l, d[1] / l, d[2] / l]; });
   const d = v.length === 3 ? det3(v[0], v[1], v[2]) : det3(sub3(v[1], v[0]), sub3(v[2], v[0]), sub3(v[3], v[0]));
   return Math.abs(d) < 0.05 ? 0 : Math.sign(d);
 }

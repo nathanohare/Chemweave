@@ -485,7 +485,9 @@ export function relinkMoved<T extends WithObjects>(t: T, ends = true): T {
     for (const m of marksOn(p.at)) mapPush(byMark, `${says}\n${p.del}\n${m}`, p);
   }
   // (a bookmark that is on both says that it is the same text, whatever was typed in it since: a copy has none)
-  const named = (a: ParaStyle, b: ParaStyle) => !!a.marks?.some((m) => b.marks?.some((n) => n.toLowerCase() === m.toLowerCase()));
+  const allMarks = new Map<ParaStyle, Set<string>>();
+  const everyMark = (p: ParaStyle) => { let got = allMarks.get(p); if (!got) allMarks.set(p, (got = new Set(p.marks?.map((m) => m.toLowerCase())))); return got; };
+  const named = (a: ParaStyle, b: ParaStyle) => { const has = everyMark(a); return has.size > 0 && [...everyMark(b)].some((m) => has.has(m)); };
   const next = (got: Place[] | undefined, d: Put): Place | undefined => { while (got?.length && got[0].used) got.shift(); return got?.find((p) => !p.used && p.at !== d.at); };
   const left = put.filter((d) => {
     let s: Place | undefined;
@@ -494,9 +496,18 @@ export function relinkMoved<T extends WithObjects>(t: T, ends = true): T {
   });
   // then a part of them (some deleted before, or typed since), and whole paragraphs copied
   const alike = (a: string, b: string) => enough(a) && enough(b) && (a.includes(b) || b.includes(a));
+  // (two paragraphs are compared once, however many entries they have: a small file can have hundreds, and as many bookmarks)
+  let fitsTo: ParaStyle | undefined;
+  const fits = new Map<ParaStyle, { moved: boolean; copied: boolean }>();
+  const fit = (p: Place, d: Put): { moved: boolean; copied: boolean } => {
+    if (fitsTo !== d.at) { fits.clear(); fitsTo = d.at; }
+    let got = fits.get(p.at);
+    if (!got) fits.set(p.at, (got = { moved: !p.stays.trim() && (named(p.at, d.at) || (d.whole && !p.replaced && alike(p.del, d.ins))), copied: p.was === d.ins || p.now === d.ins }));
+    return got;
+  };
   for (const d of left) {
     const places = (from.get(d.says) ?? []).slice(0, MOST_ALIKE).filter((p) => p.at !== d.at);
-    if (!moved(d, places.find((p) => !p.used && !p.stays.trim() && (named(p.at, d.at) || (d.whole && !p.replaced && alike(p.del, d.ins))))) && d.whole && places.some((p) => p.was === d.ins || p.now === d.ins)) copiedEntries.add(d.x);
+    if (!moved(d, places.find((p) => !p.used && fit(p, d).moved)) && d.whole && places.some((p) => fit(p, d).copied)) copiedEntries.add(d.x);
   }
   // the cells cut: the same text and marks are in a table put in
   const marked = (p: ParaStyle | undefined) => !!(p?.marks || p?.xe || p?.ta);
