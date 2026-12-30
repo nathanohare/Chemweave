@@ -251,6 +251,8 @@ export class SiFrontPage {
     // (nothing was written: what it would have written again isn't said)
     this.p.leftUndone.length = 0;
     if (e instanceof ChangedOutsideError && this.host.whose) { this.host.whose(e, box); return; }
+    // (what a save of the project made now lacks)
+    this.p.refusals++;
     this.host.flash(`Not saved: ${e instanceof Error ? e.message : String(e)}`);
   }
 
@@ -345,6 +347,8 @@ export class SiFrontPage {
           if (!q.waiting) clear();
           over = over.filter((x) => ![...sent].some((t) => x.startsWith(`Another program changed ${t.label} to `)));
         } else clear();
+        // (one that failed before it was written, its file unreadable say, is counted nowhere else)
+        if (!outside) this.p.refusals++;
         this.host.flash([`The change could not be saved: ${e instanceof Error ? e.message : String(e)}`, ...over].join(' '), 8000);
         // (the page shows what is saved)
         if (outside) { redraw = true; q.refused = [...sent]; }

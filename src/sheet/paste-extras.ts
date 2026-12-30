@@ -126,7 +126,8 @@ export function pasteExtras(s: Sheet, x: BlockExtras, block: Pick<CellBlock, 'ro
   /** Where some of the copied cells are pasted (null: in too many pieces). `merge`: a merged block, each repeat its own. */
   const place = (c: Range, merge = false): Range[] | null => {
     // (merged cells reaching past those read, into an empty column, go along once)
-    const F = merge && (down > 1 || across > 1) ? R : whole;
+    // (whole columns pasted lower down too, a merged block that starts among the cells read: it can be taller than them)
+    const F = !merge ? whole : down > 1 || across > 1 ? R : rangesOverlap(c, R) ? x.full : whole;
     if (merge ? !within(c, F) : !rangesOverlap(c, F)) return [];
     const rows = runsOf(c.r1 - R.r1, Math.min(c.r2, F.r2) - R.r1, block.rows, block.rowFrom, turn ? 1 : down, R.r2 - R.r1 + 1, merge);
     const cols = runsOf(c.c1 - R.c1, Math.min(c.c2, F.c2) - R.c1, block.cols, block.colFrom, turn ? 1 : across, R.c2 - R.c1 + 1, merge);
