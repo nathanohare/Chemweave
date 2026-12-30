@@ -133,3 +133,18 @@ describe('aryl ligands, phosphines before their metal and acids in brackets', ()
     for (const [text, full] of [['P(C6H4Me-4)3', 'P(4-MeC6H4)3'], ['H2(TPP)', 'H2TPP']]) expect([text, readSpecies(text)?.graph?.atoms.length]).toEqual([text, readSpecies(full)?.graph?.atoms.length ?? 'none']);
   });
 });
+
+describe('labels the outside review found', () => {
+  // no source needed: each group's own structure, as its text says it
+  it.each([['4-OMe-C6H4-NH', 'COc1ccc(N[Pd])cc1'], ['4-OMeC6H4NH', 'COc1ccc(N[Pd])cc1'], ['4-OH-C6H4-NH', 'Oc1ccc(N[Pd])cc1'], ['4-NMe2-C6H4-NH', 'CN(C)c1ccc(N[Pd])cc1'], ['4-OMe-C6H4-PPh2', 'COc1ccc(P(->[Pd])(c2ccccc2)c2ccccc2)cc1'], ['4-MeOC6H4PPh2', 'COc1ccc(P(->[Pd])(c2ccccc2)c2ccccc2)cc1']])('%s is on palladium by its other end', (label, smiles) => { reads(label, smiles, 0, -46); });
+  // no source needed: as above
+  it.each([['4-OMe-C6H4-CH2', 'CCc1ccc(OC)cc1'], ['4-OH-C6H4-O', 'COc1ccc(O)cc1'], ['4-NH2-C6H4-NH', 'CNc1ccc(N)cc1'], ['4-CF3O-C6H4-NH', 'CNc1ccc(OC(F)(F)F)cc1'], ['4-OCF3-C6H4-NH', 'CNc1ccc(OC(F)(F)F)cc1']])('%s is on a carbon by its other end', (label, smiles) => { reads(label, smiles, 0, 1); });
+  // aryldiazonium, Ar–N≡N with the + on the N at the ring: IUPAC Recommendations 2013, P-73.2.2.3
+  it.each([['4-MeC6H4N2', 'Cc1ccc([N+]#N)cc1'], ['4-Me-C6H4-N2', 'Cc1ccc([N+]#N)cc1'], ['4-OMe-C6H4-N2', 'COc1ccc([N+]#N)cc1']])('%s with a + beside it is the diazonium', (label, smiles) => { reads(label, smiles, 1); });
+  // no source needed: 18 electrons, as without the square brackets
+  it.each(['CpMo(CO)3(CHPh)OMe', 'Mn(CO)5(CHPh)OMe', 'CpFe(CO)2(CHPh)Br'])('[%s] is as without its brackets', (label) => { expect(saved(`[${label}]`)).toBe(saved(label)); expect(count(`[${label}]`)).toBe(count(label)); expect(count(label)).toMatch(/\) 18 /); });
+  it('a CHR that gives 19 electrons is flagged in square brackets too', () => { for (const label of ['[CpFe(CO)2(CHOMe)]', '[CpFe(CO)2(CHPh)]']) expect(warned(label), label).not.toBe(''); expect(saved('CpFe(CO)2(CHPh)-')).toContain('[Fe][CH-]'); });
+  it('H2(TMP) is not a piperidine', () => { for (const [label, q] of [['H2(TMP)', 0], ['H2TMP', 0], ['H2(TMP)', 1]] as const) expect(warned(label, q), label).toContain("can't be read"); expect(saved('LiTMP')).toBe(canonical('[Li+].CC1(C)CCCC(C)(C)[N-]1')); });
+  it('a whole salt with one more charge beside it is not read', () => { for (const label of ['NaO2CMe', 'KO2CPh', 'Ph3CBF4', 'Et4NBF4']) for (const q of [1, -1]) expect(warned(label, q), `${label} ${q}`).not.toBe(''); expect(warned('NaO2CMe')).toBe(''); });
+  it('Electron Count gives ⁻O2C the charge of O2C−', () => { const q = (label: string) => { const { doc, metal } = drawn(label, 0, -46); return countElectrons(doc, metal)[0].charge; }; expect([q('⁻O2C'), q('O2C−'), q('O2C')]).toEqual([-1, -1, 0]); });
+});

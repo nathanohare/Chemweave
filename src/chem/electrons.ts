@@ -18,7 +18,7 @@
 // Anything worked out here can be set by hand on the metal (Atom.ecount, from the Side Panel's
 // Electron Count): a ligand's type, the oxidation state, the complex's charge and the count expected.
 
-import { chargeAsUsual, numberFirst, chargeDigitAt, isDiazoAnion, plainSigns, raisedCharge } from './typed-charge';
+import { chargeAsUsual, numberFirst, chargeDigitAt, isDiazoAnion, plainSigns, raisedCharge, signLast } from './typed-charge';
 import { arylPlaces, oniumOxide, solvateDot } from './label-respell';
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, isOxideBond, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
 import { negativeChargeSite, CYANAMIDES, namedBipyridine, isImido, CARBOXYLATE, CHAIN_END, silylEnd, GROUP_LIKE, bracketedSalt, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, nickelBeside, startsAsGroup, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, metalLigand, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds, porphyrinAt, OXO_METALS, NITRIDO_METALS, peroxideAfter } from './elements';
@@ -435,6 +435,7 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
   // (a charge typed raised, or a geometry before the complex, as the label reader reads them)
   const named = joinedAlkyl(bareGroups(oniumOxide(solvateDot(labelAsRead(label, false)))));
   if (named === null) return null;
+  if (!charged && !q && /^\[[^[\]]{0,76}\((?:CH[A-Z]|[A-Z][A-Za-z\d]*CH\))[^[\]]*\]$/.test(named)) return metalLabelParts(named.slice(1, -1), charged, ext, q);
   label = oneGroupFirst(ext ? named : acidInBrackets(named));
   // (square brackets that hold ligands before a metal, [(OAc)4(H2O)2Rh]2+ or [(Cp)2(CO)4Fe]2+: the count has no
   // rule of its own for them, so they are read as the label without them, (OAc)4(H2O)2Rh2+)
@@ -1589,6 +1590,9 @@ function knownClass(a: Atom): { l: number; x: number; hapto?: number } | undefin
 
 /** Whether a label on one line to a metal has a − typed at its end that is another atom's than the one on the metal: the carboxylate's of OCH2CO2−, the sulfonate's of PPh2C6H4SO3−. */
 function typedAway(doc: Doc, a: Atom): boolean {
+  // (its − typed first, ⁻O2C)
+  const last = a.label && !a.charge ? signLast(a.label.trim()) : null;
+  if (last) a = { ...a, label: last };
   if (a.charge || a.group || !a.label || a.label.length > 40 || !/[^\d⁰¹²³⁴⁵⁶⁷⁸⁹+\-−⁺⁻][₀-₉\d]*[-−⁻]$/.test(a.label.trim())) return false;
   const own = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!).filter((b) => !outsideValence(b) || b.display === 'dative');
   if (own.length !== 1 || own[0].beginAttach || own[0].endAttach || !isMetalAtom(doc.atoms.get(own[0].a1 === a.id ? own[0].a2 : own[0].a1)!)) return false;
@@ -1685,7 +1689,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   const counted = new Map<number, number>(metals.map((m) => [m, 0]));
   const count = (into: Map<number, number>, m: number | undefined, q: number) => { if (m !== undefined && q) into.set(m, into.get(m)! + q); };
   // (a CO2 or CS2 with its −, typed or beside it, has the charge on an oxygen or sulfur, away from the metal: drawn, not counted against it)
-  const anion = (a: Atom) => carboxylateOnMetal(doc, a.charge || (a.label?.length ?? 0) > 12 || !/^[CSO][A-Z]?[23]/.test(a.label?.trim() ?? '') ? a : { ...a, charge: labelCharge(a.label) });
+  const anion = (a: Atom) => carboxylateOnMetal(doc, a.charge || (a.label?.length ?? 0) > 12 || !/^[-−⁻]?[CSO][A-Z]?[23]/.test(a.label?.trim() ?? '') ? a : { ...a, charge: labelCharge(a.label) });
   // (such an anion's on the metal its bond is to, not on a counter-ion as near)
   for (const id of frag) { const own = away.has(id) || anion(doc.atoms.get(id)!); count(drawn, own ? boundMetals(id)[0] : near.get(id), own ? -1 : ionOn(id)?.charge === 0 ? -2 : chargeAt(id)); }
 

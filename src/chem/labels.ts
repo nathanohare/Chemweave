@@ -7263,12 +7263,12 @@ const COUNTED: readonly [RegExp, number][] = [
 ];
 /** The metal's electrons with a complex's CHR as an alkylidene, 2 each, the least there can be with ligands that aren't in the list; 0 where it writes a charge. */
 function electronsWith(label: string, ylidene: RegExpExecArray): number {
-  const typed = label.slice(0, ylidene.index) + label.slice(ylidene.index + ylidene[0].length);
+  const typed = (label.slice(0, ylidene.index) + label.slice(ylidene.index + ylidene[0].length)).replace(/[-−⁻]$/, ''), minus = /[-−⁻]$/.test(label) ? 1 : 0;
   // (its ligands before the metal, Cp(CO)2FeBr: from the metal)
   const whole = /^\(|^(?:Cp\*?|C5H5|C5Me5)\(/.test(typed) ? metalFormula(typed) : typed;
   const rings = /^((?:Cp\*?|C5H5|C5Me5|Tp\*?)?)(\d?)([A-Z][a-z]?)/.exec(whole), own = rings && groupNumber(elementNumber(rings[3]) ?? 0);
   if (!rings || !own) return 0;
-  let sum = own + (rings[1] ? 5 * (Number(rings[2]) || 1) : 0) + 2 * (Number(ylidene[3]) || 1), rest = whole.slice(rings[0].length);
+  let sum = own + minus + (rings[1] ? 5 * (Number(rings[2]) || 1) : 0) + 2 * (Number(ylidene[3]) || 1), rest = whole.slice(rings[0].length);
   while (rest) {
     const hit = COUNTED.find(([x]) => x.test(rest));
     // (any other ligand gives one electron at least)
@@ -7335,6 +7335,8 @@ function withYlidenes(g: MiniGraph | null, count: number): MiniGraph | null {
  */
 function otherTmp(label: string): boolean {
   if (!label.includes('TMP') || NICKNAMES[label] || !BUILT_IN.has('TMP')) return false;
+  // (H2TMP and H2(TMP) are the free porphyrin)
+  if (/^H2\(?TMP\)?$/.test(label)) return true;
   if (/[PT]TMP|TMP(?:[ADPSOTEVNRFGW](?![a-z])|Y)/.test(label)) return true;
   // (its salts, and those with two or written first, are amides)
   if (/^\(?TMP|TMP\)?[2-4]|(?:Bu|Et|Me|Pr)2Al\(?TMP/.test(label)) return false;
@@ -7433,6 +7435,9 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
   let alkyl = false;
   // (alkylidenes in brackets on a metal, RuCl2(PCy3)2(=CHPh), Mo(NAr)(CHtBu)(OtBu)2 or (PhCH)RuCl2(PCy3)2: read as alkyls with a mark, whose carbons then have the double bond)
   if (!ext && !charge && !mass && label.length < 80 && !NICKNAMES[label] && label.includes('CH') && !/C(?:H\d?)?Br/.test(label)) {
+    // (in square brackets with no charge, [CpMo(CO)3(CHPh)OMe]: as without them)
+    const boxed = /^\[([^[\]]{1,78})\]$/.exec(label);
+    if (boxed && YLIDENE.test(boxed[1])) return { ...readLabel(boxed[1], 0, 0, 0, link), pos: undefined };
     const typed = ylideneBehind(label);
     const ylidene = YLIDENE.exec(typed), rest = ylidene ? typed.slice(ylidene.index + ylidene[0].length) : '';
     const carbene = ylidene && (ylidene[1] || (ylidene[2] === 'CH2'
@@ -8636,6 +8641,18 @@ export function oxideIon(label: string, charge: number, ext = 0): MiniGraph | nu
   return { ...g, atoms: g.atoms.map((x, i) => (i ? x : { ...x, charge: 0 })) };
 }
 
+/** Is a label a whole salt of ions with no charge left over, NaO2CMe, Et4NBF4 or Ph3CBF4 (a transition metal's complex aside)? */
+function isWholeSalt(label: string): boolean {
+  if (label.length > 60 || NICKNAMES[label]) return false;
+  const g = labelGraph(label, 0);
+  if (!g || g.atoms.length > 400 || !g.atoms.some((x) => x.charge > 0) || netCharge(g) !== 0 || g.atoms.some((x) => dBlock(x.z))) return false;
+  const part = g.atoms.map((_x, i) => i), of = (i: number): number => { while (part[i] !== i) i = part[i]; return i; };
+  for (const b of g.bonds) part[of(b.a)] = of(b.b);
+  const net = new Map<number, number>();
+  g.atoms.forEach((x, i) => net.set(of(i), (net.get(of(i)) ?? 0) + x.charge));
+  return net.size > 1 && [...net.values()].every((q) => q !== 0);
+}
+
 /**
  * What an atom's label stands for: a contracted label's own group (the SMILES kept on the atom
  * when it was contracted, whatever nicknames this session has), otherwise the label read as
@@ -8665,8 +8682,15 @@ export function atomLabelGraph(a: { label?: string | null; group?: string; charg
   // (an ion in square brackets with its charge beside it, [PF6] or [NH4], by what is in them, as a ChemDraw file opens [PF6]−)
   const inner = a.charge && !NICKNAMES[a.label ?? ''] ? /^\[([^[\]]{1,80})\]$/.exec(a.label?.trim() ?? '')?.[1] : undefined;
   if (inner) return atomLabelGraph({ label: inner, charge: a.charge }, ext, bonds);
+  // (a whole salt, NaO2CMe or Ph3CBF4, with one more charge beside it: whose it is isn't told)
+  if (a.charge && !ext && a.label && isWholeSalt(a.label)) return null;
   // (N2 given its + by the charge tool, on one bond, is the diazonium N2+ is: N≡N, whose first N the + goes on)
   if (a.charge === 1 && ext === 1 && a.label?.trim() === 'N2') return labelGraph(a.label, 0);
+  // (nor an aryldiazonium's with it beside the label, 4-MeC6H4N2)
+  if (a.charge === 1 && !ext && a.label && a.label.length < 60 && /(?:C6H4|C6H5|Ph)[-‐‑–]?N2$/.test(a.label)) {
+    const g = labelGraph(`${a.label}+`, 0);
+    if (g && netCharge(g) === 1) return { ...g, atoms: g.atoms.map((x) => (x.charge === 1 && x.z === 7 && g.bonds.some((b) => b.order === 3 && (g.atoms[b.a] === x || g.atoms[b.b] === x)) ? { ...x, charge: 0 } : x)) };
+  }
   // (SO2 with a − beside it, from the charge tool or a file, is a sulfinate, S(=O)O−, not an S− with two oxo)
   if (a.charge === -1 && ext === 1 && /^(?:S(?:O2|\(O\)2|\(O2\))|O2S)$/.test(a.label?.trim() ?? '')) return SULFINIC;
   // (Ac, Pr or Np alone with a charge of 2 or more beside it, as a file has Ac3+, is the metal: no acetyl or propyl has two)
