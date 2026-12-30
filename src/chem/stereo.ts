@@ -669,7 +669,7 @@ export const GENERIC_RULE: GenericRule = 'undecided';
  * group itself. Both V2000 and V3000 molfiles (more than 999 atoms) are probed.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function stereoTags(RDKit: any, molblock: string, skip: readonly number[] = [], generic: GenericRule = GENERIC_RULE, groups: readonly [number, string][] = []): StereoTags {
+export function stereoTags(RDKit: any, molblock: string, skip: readonly number[] = [], generic: GenericRule = GENERIC_RULE, groups: readonly [number, string][] = [], /** Called between the readings of a structure with undefined groups, which can be many. */ beat: () => void = () => {}): StereoTags {
   const high = readTags(RDKit, molblock, skip);
   if (generic === 'highest' || !high.ok) return high;
   const table = readCtab(molblock);
@@ -678,7 +678,7 @@ export function stereoTags(RDKit: any, molblock: string, skip: readonly number[]
   if (!high.atoms.length && !high.bonds.length && !high.undecided?.length && new Set(groups.map(([, name]) => name)).size < 2) return high;
   let blocks: { all: string[]; hydrogen: string | null };
   try {
-    blocks = probeBlocks(table, groups);
+    blocks = probeBlocks(table, groups, beat);
   } catch (e) {
     if (!(e instanceof V2000Overflow)) throw e;
     // (probes that can't be written can't show that a label holds whatever the group is: a label in a
@@ -697,7 +697,7 @@ export function stereoTags(RDKit: any, molblock: string, skip: readonly number[]
       undecidedBonds: high.bonds.filter(([i]) => !free(i)).map(([i, j]) => [i, j] as [number, number]),
     };
   }
-  const runs = [high, ...blocks.all.map((b) => readTags(RDKit, b, skip)).filter((r) => r.ok)];
+  const runs = [high, ...blocks.all.map((b) => { beat(); return readTags(RDKit, b, skip); }).filter((r) => r.ok)];
   // (R as H: a center it leaves with two alike groups, CH3 and CH2R, is none then, and keeps its label for every other R)
   const bare = blocks.hydrogen === null ? null : readTags(RDKit, blocks.hydrogen, skip);
   const atomLabels = new Map<number, Set<string>>();
@@ -885,7 +885,7 @@ function readV3000(lines: string[]): Ctab | null {
  * two chains that differ further out (CH2CH2OH and CH2CH2CH3), each element is tried with each element bonded to it in the structure on it
  * too, and a carbon with one. `hydrogen`: the copy with every R that can be H made one, or null.
  */
-function probeBlocks(table: Ctab, groups: readonly [number, string][]): { all: string[]; hydrogen: string | null } {
+function probeBlocks(table: Ctab, groups: readonly [number, string][], beat: () => void): { all: string[]; hydrogen: string | null } {
   const generic: number[] = [], elements = new Set<string>();
   const used = new Array<number>(table.atoms.length).fill(0);
   table.atoms.forEach((a, k) => {
@@ -911,6 +911,7 @@ function probeBlocks(table: Ctab, groups: readonly [number, string][]): { all: s
   }
   /** The molfile with each generic atom k made `pick(k)`: an element, and the atoms (Og by default) that fill its free places, all or one of them. */
   const build = (pick: (k: number) => { e: string; heavy: boolean; with?: string; one?: boolean }): string => {
+    beat();
     const sym = new Map<number, string>();
     const added: { x: number; y: number; sym: string; to: number }[] = [];
     for (const k of generic) {

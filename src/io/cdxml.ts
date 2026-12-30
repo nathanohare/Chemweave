@@ -44,7 +44,7 @@ import { type Vec, DEG, boundArcDegrees } from '../geom';
 import { arrowEllipse, chordLocal, ellipseArcPoints, headBend, swapHalf } from '../objects';
 import { pinSymbols } from '../chem/pins';
 import { flagOwners, stickFlag } from '../chem/chiral-flag';
-import { kids, descendants, withoutDoctype, nestingDepth, nestedDeeperThan, MAX_NESTING, MAX_OBJECT_ID, partNestingLimit } from './xml';
+import { PartCutOff, kids, descendants, withoutDoctype, nestingDepth, nestedDeeperThan, MAX_NESTING, MAX_OBJECT_ID, partNestingLimit } from './xml';
 import { styleFromFace, isSymbolFont, fromSymbolFont, symbolOnlyByChoice, plainByChoice } from '../richtext';
 import { dataUrl, fromDataUrl, imageSize } from '../render/images';
 import { rasterSize } from '../render/image-header';
@@ -253,7 +253,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
   // out: one written where no declaration goes would hide what follows it from the count)
   const most = Math.min(partNestingLimit(), MAX_NESTING + 1);
   const parse = (t: string) => {
-    const cut = withoutDoctype(t);
+    let cut: string;
+    // (cut off inside a comment, or with one after the drawing that is never closed: a damaged file, below)
+    try { cut = withoutDoctype(t); } catch (e) { if (!(e instanceof PartCutOff)) throw e; cut = '<parsererror/>'; }
     if (nestedDeeperThan(cut, most)) throw tooDeep(most - (most > MAX_NESTING ? 1 : 0));
     return new DOMParser().parseFromString(cut, 'application/xml');
   };

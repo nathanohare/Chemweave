@@ -7252,7 +7252,7 @@ export class Editor {
     for (const ar of doc.arrows.values()) {
       if (oleHidden(ar) || held.arrows.has(ar.id)) continue;
       const pts = arrowPoints(ar, 24, turnsIn(doc.shapes));
-      const b = { x1: Math.min(...pts.map((q) => q.x)), y1: Math.min(...pts.map((q) => q.y)), x2: Math.max(...pts.map((q) => q.x)), y2: Math.max(...pts.map((q) => q.y)) };
+      const b = { x1: minOf(pts.map((q) => q.x)), y1: minOf(pts.map((q) => q.y)), x2: maxOf(pts.map((q) => q.x)), y2: maxOf(pts.map((q) => q.y)) };
       if (overlaps({ x1: b.x1 - 2, y1: b.y1 - 2, x2: b.x2 + 2, y2: b.y2 + 2 })) sel.arrows.add(ar.id);
     }
     for (const s of doc.shapes.values()) {
@@ -8436,7 +8436,7 @@ export class Editor {
   cleanUp(seeds: Map<number, Vec>[] = []): false | 'kept' | 'brackets' | { k: number; of: number; label: string; only?: true } {
     const doc = this.doc;
     const frags = this.cleanUpTargets();
-    const key = frags.map((f) => Math.min(...f)).sort((a, b) => a - b).join(',');
+    const key = frags.map((f) => minOf(f)).sort((a, b) => a - b).join(',');
     // stepping through other ways is for picked structures, not a whole drawing's worth
     const picked = this.sel.atoms.size > 0;
     const c = this.cleanCycle;
@@ -8520,7 +8520,7 @@ export class Editor {
   cleanUpChoices(seeds: Map<number, Vec>[] = []): { frags: Set<number>[]; options: CleanUpOption[][] } {
     const c = this.cleanCycle;
     const frags = this.cleanUpTargets();
-    const key = frags.map((f) => Math.min(...f)).sort((a, b) => a - b).join(',');
+    const key = frags.map((f) => minOf(f)).sort((a, b) => a - b).join(',');
     // straight after a Clean Up, offer the ways worked out from the drawing as it was before it
     if (c && c.version === this.doc.version && c.key === key) return { frags, options: c.options };
     return { frags, options: groupCleanUpOptions(frags.map((f) => cleanUpOptions(this.doc, f, seeds))) };
