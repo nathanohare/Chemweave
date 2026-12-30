@@ -4,7 +4,6 @@
  * emptied the file by the time the app hears which one it is (files.ts saveFileDialog), so there the tab
  * keeps its contents, counts as unsaved, and is asked about once the copy is saved.
  */
-import { cutBytes } from '../si/ids';
 import { saveFileDialog, showError, type FileRef, type FileType } from './files';
 
 /** What the open tabs do about a file saved over. */
@@ -25,9 +24,7 @@ export function setOpenFiles(o: OpenFiles | null): void { openFiles = o; }
  */
 export async function saveCopy<T>(suggested: string, type: FileType | FileType[], write: (target: { name: string; ref: FileRef }) => Promise<T>, failed: (e: unknown) => unknown = (e) => showError(String(e))): Promise<T | null> {
   let target: { name: string; ref: FileRef } | null;
-  // (a name too long for a disk is refused there: Linux holds 255 bytes, a letter of some scripts being three)
-  const ext = /\.[A-Za-z0-9]{1,8}$/.exec(suggested)?.[0] ?? '';
-  try { target = await saveFileDialog(cutBytes(suggested.slice(0, suggested.length - ext.length), 220) + ext, type); } catch (e) { await failed(e); return null; }
+  try { target = await saveFileDialog(suggested, type); } catch (e) { await failed(e); return null; }
   if (!target) return null;
   let over: (() => Promise<void>) | null | undefined;
   try { over = await openFiles?.take(target.ref); } catch (e) { await showError(`Could not save ${target.name}: ${e instanceof Error ? e.message : String(e)}`); return null; }

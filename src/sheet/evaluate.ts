@@ -378,8 +378,8 @@ function lambdaValue(f: LambdaValue, args: Arg[], refs: Given[] | undefined, cal
 }
 
 function binary(op: string, a: Value, b: Value): Value {
-  if (isError(a)) return a;
-  if (isError(b)) return b;
+  if (isError(a)) return a instanceof LambdaValue ? ERR.calc(a.detail) : a;
+  if (isError(b)) return b instanceof LambdaValue ? ERR.calc(b.detail) : b;
   if (op === '&') {
     const x = toText(a), y = toText(b);
     return isError(x) ? x : isError(y) ? y : x + y;

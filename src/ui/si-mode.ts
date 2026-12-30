@@ -144,7 +144,7 @@ import { trimEndWhere } from '../text/space-runs';
 
 /** Said when a change was made on a page of before the project was read again (Undo, Reload): its objects are no longer the project's. */
 const READ_AGAIN = 'The project was reloading when this change was made, so the change was not saved. Apply it again.';
-const PASTE_AGAIN = 'The SI project changed while the spectrum was read (Undo, or a change from outside). Nothing was pasted: paste it again.';
+const PASTE_AGAIN = 'The SI project changed or another one was opened while the spectrum was read. Nothing was pasted: paste it again.';
 
 /** A save that failed for a reason that may be over when it is tried again (a full disk, a locked file, a drive that is away): `isKept` tells the Live Preview to keep what was typed. */
 class NotSavedYet extends Error { readonly isKept = true; }
@@ -8910,7 +8910,8 @@ export class SiMode {
    */
   private sameCompound(p: SiProject, c: SiCompound, rev: number, what: string): boolean {
     if (this.project === p && p.revision === rev && p.compounds.includes(c)) return true;
-    if (this.project === p) this.host.flash(`The SI project changed meanwhile (Undo, or a change from outside). The ${what} was not put in: do it again.`, 7000);
+    this.host.flash(this.project === p ? `The SI project changed meanwhile (Undo, or a change from outside). The ${what} was not put in: do it again.`
+      : `The SI project was closed or another one was opened meanwhile. The ${what} was not put in.`, 7000);
     return false;
   }
 

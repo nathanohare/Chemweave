@@ -4578,12 +4578,11 @@ class DocxReader {
       const st = this.shapeStyle(wsp, spPr);
       const look = styledLook(this.lookOn(spPr), spPr, st);
       const fillClr = this.solidFillOf(spPr);
-      const clear = whollyClear(spPr), grad = clear ? undefined : gradOf(kid(spPr, 'gradFill'));
-      // (a wholly see-through one is none, as a freeform's is)
+      const grad = gradOf(kid(spPr, 'gradFill'));
       // (its own solid fill with no color that can be read: none, as a freeform's has it, rather than white over what is behind it; said, fillUnread)
-      const fill = clear ? undefined : fillClr ?? (kid(spPr, 'noFill') || kid(spPr, 'solidFill') ? undefined : grad?.fill) ?? st.fill ?? undefined;
+      const fill = fillClr ?? (kid(spPr, 'noFill') || kid(spPr, 'solidFill') ? undefined : grad?.fill) ?? st.fill ?? undefined;
       // (a fill it asks for that can't be read here, its own or its style's: the box comes in unfilled, and that is said)
-      if (!clear && this.fillUnread(spPr, st, fill, fillClr)) this.warn('fills');
+      if (this.fillUnread(spPr, st, fill, fillClr)) this.warn('fills');
       const float = place(look);
       // (comments on its text, which keeps no comment marks of its own here, go on the text box; one round the box goes on
       // round it, up to its end, which files saved here before could have inside the box)
@@ -4642,10 +4641,10 @@ class DocxReader {
     const st = this.shapeStyle(wsp, spPr);
     const look = styledLook(this.lookOn(spPr), spPr, st);
     const fillClr = this.solidFillOf(spPr);
-    const clear = whollyClear(spPr), grad = clear ? undefined : gradOf(kid(spPr, 'gradFill'));
-    // (its own solid fill with no color that can be read, or a wholly see-through one: none, as in a text box)
-    const fill = clear ? undefined : fillClr ?? (kid(spPr, 'noFill') || kid(spPr, 'solidFill') ? undefined : grad?.fill) ?? st.fill ?? undefined;
-    if (!clear && this.fillUnread(spPr, st, fill, fillClr)) this.warn('fills');
+    const grad = gradOf(kid(spPr, 'gradFill'));
+    // (its own solid fill with no color that can be read: none, as in a text box)
+    const fill = fillClr ?? (kid(spPr, 'noFill') || kid(spPr, 'solidFill') ? undefined : grad?.fill) ?? st.fill ?? undefined;
+    if (this.fillUnread(spPr, st, fill, fillClr)) this.warn('fills');
     const float = place(look);
     // (a box in a group turned other than by half turns stays upright, and one that points a way stays as it was: said)
     if (upright(turn) || looksTurned(turn, bareGeo)) {
