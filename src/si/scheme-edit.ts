@@ -237,8 +237,8 @@ async function saveOrPutBack(p: SiProject, k: SiScheme, before: unknown): Promis
   try {
     await p.saveScheme(k);
   } catch (e) {
-    if (e instanceof ChangedOutsideError) { syncChildren(k); throw e; }   // (it has the other program's changes now)
-    k.data.editor = before as Json;
+    // (refused over another program's change: what is in memory is that program's now)
+    if (!(e instanceof ChangedOutsideError)) k.data.editor = before as Json;
     syncChildren(k);
     throw e;
   }
@@ -298,8 +298,8 @@ export async function setBoxStructure(p: SiProject, k: SiScheme, id: string, mol
   // (not saved: the box has its picture or its earlier drawing again, here and in the folder)
   await savedOr(p, k, () => {
     for (const key of ['structure', 'picture', ...PICTURE_KEYS]) if (key in had) f.box[key] = had[key]; else delete f.box[key];
-  }, async () => {
-    if (entry) for (const x of own.picture) await p.untrash(entry, x);
+  }, async (e) => {
+    if (entry && own.picture.length) await p.untrashOrSay(entry, own.picture[0], own.picture.slice(1), e);
     await earlier();
   });
   p.structureSaved(join(k.folder, rel));
@@ -317,11 +317,11 @@ async function earlierFile(p: SiProject, path: string, next: string): Promise<()
 }
 
 /** Save the scheme; when that fails, what was changed is put back (`back`), so typing it again is a change to save, and so are the files changed with it (`files`). */
-export async function savedOr(p: SiProject, k: SiScheme, back: () => void, files?: () => Promise<void>): Promise<void> {
+export async function savedOr(p: SiProject, k: SiScheme, back: () => void, files?: (e: unknown) => Promise<void>): Promise<void> {
   try { await p.saveScheme(k); } catch (e) {
     // (refused over another program's change: what is in memory is that program's now)
     if (!(e instanceof ChangedOutsideError)) back();
-    await files?.();
+    await files?.(e);
     throw e;
   }
 }

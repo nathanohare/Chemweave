@@ -14,7 +14,7 @@ import type { Rect, Vec } from '../geom';
 import { add, angleOf, DEG, dist, distToSegment, fromAngle, mul, norm, normAngle, perp, sub } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { arrowPoints, isCurved, turnsIn } from '../objects';
-import { isMetal, hasImplicitH, implicitHydrogens, SYMBOLS } from './elements';
+import { isMetal, hasImplicitH, implicitHydrogens, SYMBOLS, valenceOfBonds } from './elements';
 import { electronsOf, OCTET } from './atom-electrons';
 import { chargesByAtoms, chargeSpot } from './charge-signs';
 import { ARROW_GAP_MAX, arrowRules, drawnEnd, isAtomSymbol, isLonePair, pairOwner, placedSign, symbolAt, symbolAtom, symbolPin, symbolSpot, unpairedOn, withoutCharge, type PushEnd } from './mechanism';
@@ -166,8 +166,14 @@ function hydrideInLabel(doc: Doc, id: number): { bond: string; expands: boolean 
   const t = a.label.trim(), alone = !doc.degree(id);
   const bond = (at: string, h: string) => `${at === 'B' ? 'a B' : 'an Al'}–${h}`;
   // (a contracted group is what it keeps, whatever its name: LAH may be a trimethylamine's, and DIBAL-H the reagent)
-  const byName = !a.group || !!atomLabelGraph(a, 0)?.atoms.some((x) => x.z === 5 || x.z === 13);
-  const named = alone && byName ? NAMED_HYDRIDE.find(([x]) => x.test(t)) : undefined;
+  const graph = a.group ? atomLabelGraph(a, 0) : null, kept = a.group ? graph?.atoms ?? [] : null, byName = !kept || kept.some((x) => x.z === 5 || x.z === 13);
+  // (a boronic acid named LAH or 9-BBN has no aluminum, nor a hydrogen on its boron)
+  const holds = (z: number): boolean => !kept || kept.some((x, i) => {
+    if (x.z !== z) return false;
+    const on = graph!.bonds.filter((b) => b.a === i || b.b === i);
+    return (x.hCount ?? implicitHydrogens(z, valenceOfBonds(on.map((b) => b.order)), x.charge)) > 0 || on.some((b) => kept[b.a === i ? b.b : b.a].z === 1);
+  });
+  const named = alone && byName ? NAMED_HYDRIDE.find(([x, at]) => x.test(t) && holds(at === 'B' ? 5 : 13)) : undefined;
   if (named) return { bond: bond(named[1], /D$/i.test(t) ? 'D' : 'H'), expands: /\[(?:B|Al)H/.test(oneBondSmiles(doc, a) ?? '') };
   // (a salt, a tetraalkylammonium's Me4NBH(OAc)3 too, is the whole reagent even with a bond drawn on its label; 9-BBN on a carbon has no B–H left)
   if (byName && /^(?:(?:Li|Na|K|Cs|Mg|Ca|Zn)(?![a-z])|n?-?(?:Me|Et|Bu)4N\+?(?=B)|TBA(?=B))/.test(t)) {
@@ -281,6 +287,10 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
           slipped.set(key(end.id, t.id), 1);
           slipped.set(key(end === x ? y.id : x.id, t.id), 0);
         }
+        // (or on it by one bond to the middle of the two)
+        const middle = k === 2 && isMetalAtom(t) && dest.bond[0] === end.id && (doc.bondBetween(x.id, y.id)?.order ?? 0) >= 2
+          ? doc.neighbors(t.id).find((c) => c.multi?.length === 2 && !c.variable && c.multi.includes(x.id) && c.multi.includes(y.id)) : undefined;
+        if (middle) slipped.set(key(middle.id, t.id), 0);
       }
     } else {
       const pq = pairOf(doc, to);
@@ -603,7 +613,8 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       else if (b) out.updateBond(b.id, { order, ...(order !== b.order && b.display !== 'solid' && b.display !== 'bold' ? { display: 'solid' } : {}), dpos: 'auto', ...(order === 1 ? { circle: undefined } : {}), showStereo: undefined, stereoLabel: undefined });
       else if (order > 0) formed.push([a1, a2]);
     }
-    for (const [kk, n] of reading.slipped) if (!n) { const b = out.bondBetween(...unkey(kk)); if (b) out.removeBond(b.id); }
+    const letGo = [...reading.slipped].flatMap(([kk, n]) => { const b = n ? undefined : out.bondBetween(...unkey(kk)); return b ? [b] : []; });
+    for (const b of letGo) if (!out.atoms.get(b.a1)!.multi && !out.atoms.get(b.a2)!.multi) out.removeBond(b.id);
     // a new bond to another structure brings it alongside
     for (const [p, q] of formed) {
       if (out.bondBetween(p, q)) continue;
@@ -637,6 +648,8 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       }
       out.addBond(p, q, order);
     }
+    // (the bond to an alkene's middle once the one in its place is there: until then it is all that holds the two together)
+    for (const b of letGo) if (out.bonds.has(b.id)) { out.removeBond(b.id); for (const id of [b.a1, b.a2]) if (out.atoms.get(id)?.multi && !out.degree(id)) out.removeAtom(id); }
     // a structure that came away moves off a little, so it looks apart
     const away: { moving: Set<number>; d: Vec }[] = [];
     const shift = ({ moving, d }: (typeof away)[number]) => { for (const id of moving) { const a = out.atoms.get(id)!; out.updateAtom(id, { x: a.x + d.x, y: a.y + d.y }); } };

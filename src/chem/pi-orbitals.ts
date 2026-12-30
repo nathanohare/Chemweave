@@ -11,7 +11,7 @@
 // its two too, with nothing to see, and so has one whose lobes were deleted by hand, so the object always
 // knows its atoms, in any file and any copy.
 
-import type { Doc, OrbitalTag, PiTag, Shape } from '../model';
+import { outsideValence, type Doc, type OrbitalTag, type PiTag, type Shape } from '../model';
 import type { Vec } from '../geom';
 import { compoundPathId, ORBITAL_LOBE, stepsBox, type GeoStep } from '../design/geo';
 import { mix } from '../render/fills';
@@ -205,14 +205,32 @@ function upright(doc: Doc, atoms: readonly number[]): V3 {
   return !ring && across < 0.4 * long && yy > xx ? [1, 0, 0] : [0, -1, 0];
 }
 
+/** An atom and those it is joined to by a run of double, triple and aromatic bonds. */
+function joinedByPi(doc: Doc, atom: number): number[] {
+  const out = new Set(doc.atoms.has(atom) ? [atom] : []);
+  // bounded: each atom is put in the set once
+  for (const id of out) for (const bid of doc.adj.get(id) ?? []) {
+    const b = doc.bonds.get(bid)!;
+    if (b.order > 1 && !outsideValence(b)) { out.add(b.a1); out.add(b.a2); }
+  }
+  return [...out];
+}
+
 /**
  * Which way a p orbital starts on a flat drawing, in degrees clockwise from up: the way all of its π system's do, so that they
  * are drawn parallel. Up the page, as textbooks draw them, unless the system runs up the page: along its bonds they would be read as σ orbitals.
  */
 export function pageAngle(doc: Doc, atom: number): number {
   const got = doc.atoms.has(atom) ? piSystems(doc, [atom]) : 'none';
-  if (typeof got === 'string') return 0;
-  const u = upright(doc, got[0].atoms.map((a) => a.id));
+  // (an allene's or a ketene's, which the reader takes no π system from: the atoms joined to this one by double and triple bonds.
+  // Any other it refuses, a ring on a metal, starts up the page: its Kekulé bonds would each give a way of their own)
+  if (typeof got === 'string' && got !== 'cumulated') return 0;
+  const atoms = typeof got === 'string' ? joinedByPi(doc, atom) : got[0].atoms.map((a) => a.id);
+  // (nor a phenyl ring beside the cumulene, PhNCO's, for the same reason: only the run with the cumulated atom in it)
+  const doubles = (id: number) => (doc.adj.get(id) ?? []).filter((bid) => { const b = doc.bonds.get(bid)!; return b.order >= 2 && !outsideValence(b); }).length;
+  if (typeof got === 'string' && !atoms.some((id) => doubles(id) > 1)) return 0;
+  if (atoms.length < 2) return 0;
+  const u = upright(doc, atoms);
   return Math.abs(u[0]) > Math.abs(u[1]) ? angleOfDir({ x: u[0], y: u[1] }) : 0;
 }
 

@@ -761,7 +761,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
       const listed = new Set<number>();
       // (Excel's column records don't overlap: a damaged file's are read only so far)
       let colBudget = 4 * XLS_COLS;
-      const shared: { r1: number; r2: number; c1: number; c2: number; d: Uint8Array; at: number; end: number; breaks: number[]; home: string; unreadable?: boolean }[] = [];
+      const shared: { r1: number; r2: number; c1: number; c2: number; d: Uint8Array; at: number; end: number; breaks: number[]; home: string; unreadable?: boolean; long?: boolean }[] = [];
       /** The cell of the last FORMULA record: the one a SHRFMLA record goes with. */
       let lastFormula = '';
       // formulas made from a shared or array formula are read once the sheet's records are all in
@@ -948,9 +948,12 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         let input: string | undefined;
         if (def && !def.unreadable) {
           try {
+            // (past the room for formulas, one that is too long for one cell is for the rest too: counted, not made again for each)
+            if (def.long) { longLeft++; unreadFormulas++; put(p.r, p.c, p.xf, p.cached); continue; }
             input = formulaOf(def.d, def.at, def.end, p.r, p.c, def.breaks);
           } catch (e) {
             // (one that can't be read for this cell can't be for the others either: not tried again for each)
+            def.long = e instanceof Unreadable && e.message === NO_ROOM;
             def.unreadable = e instanceof Unreadable && e.message !== TOO_LONG && e.message !== NO_ROOM;
           }
         }
