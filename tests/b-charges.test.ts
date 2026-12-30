@@ -199,8 +199,8 @@ describe('an iron or molybdenum complex with a CHR and another group', () => {
   it('CpFe(CO)2(CHOMe) without its charge is not read', () => { expect(warned('CpFe(CO)2(CHOMe)')).toContain("can't be read"); expect(warned('CpFe(CO)2(CHOMe)', 1)).toBe(''); });
   // no source needed: 18 electrons as an alkyl
   it.each(['CpRu(PMePh2)2(CHPh)Cl', 'CpRu(PiPr3)2(CHPh)Cl', 'CpRu(dcpe)(CHPh)Cl', 'CpRu(tmeda)(CHPh)Cl'])('%s has no alkylidene', (label) => { expect(saved(label)).not.toMatch(/=\[Ru|\[Ru\]\(?=/); });
-  // no source needed: two alkyls in the saved structure, two alkylidenes in the other
-  it('Pd(CHPh)2 has two X and Os(CHtBu)2(CH2tBu)2 two X2', () => { expect(count('Pd(CHPh)2')).toBe('Pd(2) 12 2xCHPh:X'); expect(count('Os(CHtBu)2(CH2tBu)2')).toContain('2xCHtBu:X2'); });
+  // no source needed: two alkylidenes, as in the saved structures (tests/outside-mediums-2849.test.ts)
+  it('Pd(CHPh)2 and Os(CHtBu)2(CH2tBu)2 have two X2', () => { expect(count('Pd(CHPh)2')).toBe('Pd(4) 14 2xCHPh:X2'); expect(count('Os(CHtBu)2(CH2tBu)2')).toContain('2xCHtBu:X2'); });
   it('RuCl2(PCy3)2(CHPh) keeps its alkylidene', () => { expect(count('RuCl2(PCy3)2(CHPh)')).toMatch(/^Ru\(4\) 16 1xCHPh:X2/); });
   // no source needed: the same complex, whichever ligand is first
   it.each([['(CO)2CpFeBr', 'CpFe(CO)2Br'], ['(CO)3CpMoH', 'CpMo(CO)3H']])('%s is %s', (label, same) => { expect(saved(label)).toBe(saved(same)); expect(warned(label)).toBe(''); });
