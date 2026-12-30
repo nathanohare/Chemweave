@@ -32,7 +32,7 @@ import { twoD } from './spectrum-2d';
 // a nucleus or another spectrum type named in a header or title
 // (the mass number in plain or superscript digits: "1H NMR" or "¹H NMR"; decoupled nuclei and dashes as si-import.ts NMR_HEAD)
 const NUCLEUS_SRC = String.raw`(?<mass>[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\s*(?<el>[A-Z][a-z]?)(?:\s*\{\s*(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*)?[A-Z][a-z]?(?:\s*,\s*(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*)?[A-Z][a-z]?)*\s*\})?(?:\s*(?:[-‐‑−]\s*)?|[–—]\s?|\s[–—]\s?(?=(?:NMR|nmr|Nmr)\s?[(:]))(?:NMR|nmr|Nmr)\b`;
-const TWO_D_SRC = String.raw`\b(?:2D\s+NMR|COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY)\b`;
+const TWO_D_SRC = String.raw`\b(?:2D\s+NMR|COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY|HOESY)\b`;
 const HPLC_SRC = String.raw`\b(?:HPLC|SFC|chromatogram)\b`;
 const IR_SRC = String.raw`\bIR\s+spectrum\b|\bFT-?IR\b`;
 // (a nucleus does not start inside a word or a brace)

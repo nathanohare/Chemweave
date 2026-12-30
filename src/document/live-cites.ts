@@ -17,7 +17,7 @@
 
 import { trimEndChars } from '../text/space-runs';
 import { parseNoDoctype } from '../io/xml';
-import { authorShown, cleanRef, familyAlone, findDuplicate, groupAuthor, groupLike, groupName, namedAuthors, nameParts, newRefId, untagged, surname, type RefType, type Reference } from './references';
+import { authorShown, cleanRef, findDuplicate, groupAuthor, groupLike, groupName, namedAuthors, nameParts, newRefId, personAuthor, untagged, surname, type RefType, type Reference } from './references';
 import { doiOf } from '../links';
 
 export type CiteManager = 'zotero' | 'mendeley' | 'mendeley-cite' | 'endnote';
@@ -124,8 +124,8 @@ function cslAuthors(item: Json, suffixes = true): string[] {
   for (const a of Array.isArray(item.author) ? (item.author as Json[]) : []) {
     if (!a || typeof a !== 'object') continue;
     const family = [str(a['non-dropping-particle']), str(a.family)].filter(Boolean).join(' ');
-    if (family && !str(a.given).trim() && !(suffixes && str(a.suffix))) authors.push(familyAlone(family));
-    else if (family) authors.push(`${family}, ${suffixes && str(a.suffix) ? `${str(a.suffix)}, ` : ''}${str(a.given)}`.trim().replace(/,$/, ''));
+    if (family && !(suffixes && str(a.suffix))) authors.push(personAuthor(family, str(a.given)));
+    else if (family) authors.push(`${family}, ${str(a.suffix)}, ${str(a.given)}`.trim().replace(/,$/, ''));
     else if (str(a.literal)) authors.push(groupAuthor(str(a.literal)));
   }
   return authors;

@@ -187,7 +187,11 @@ export function splitAuthors(text: string): string[] {
 /** What stands for the authors a list leaves out, as its last author. */
 const ET_AL = 'et al.';
 /** ... as other programs write it. */
-const REST = /^et\.? al\.?$/i;
+const REST = /^(?:et\.? al\.?|and others)$/i;
+/** Whether an author's two names are what stands for the authors left out, taken apart by another program ("al., et", "others, and"). */
+const restApart = (family: string, given: string): boolean => /^(?:al\.?|others)$/i.test(family.trim()) && /^(?:et\.?|and)$/i.test(given.trim());
+/** A person as an author, "Last, First", from the two names another program keeps. */
+export const personAuthor = (family: string, given: string): string => (restApart(family, given) ? ET_AL : given.trim() ? `${family}, ${given}`.trim() : familyAlone(family));
 /** The authors named, and whether the list ends with "et al." for the rest. */
 export function namedAuthors(authors: string[]): { named: string[]; more: boolean } {
   const more = authors.length > 1 && /^et al\.?$/i.test(authors[authors.length - 1].trim());
@@ -661,7 +665,7 @@ export function fromCrossref(m: Json): Reference {
   const authors: string[] = [];
   for (const a of arr(m.author) as Json[]) {
     const family = untaggedAll(str(a?.family)), given = untaggedAll(str(a?.given)), group = untaggedAll(str(a?.name));
-    if (family) authors.push(given.trim() ? `${family}, ${given}`.trim() : familyAlone(family));
+    if (family) authors.push(personAuthor(family, given));
     else if (group) authors.push(groupAuthor(group));
   }
   const dated = [m['published-print'], m['published-online'], m.issued].find((d) => d && typeof d === 'object' && arr((d as Json)['date-parts']).length) as Json | undefined;
@@ -980,7 +984,7 @@ export function parseBibtex(text: string): Reference[] {
 interface RisEntry { tags: Record<string, string>; AU: string[] }
 
 /** An AU line as an author: "Last, First" as it is; with no comma, a group's name ("Example and Sample") and a family name that starts with a small letter ("van der Example") are cited whole. */
-const risAuthor = (name: string): string => (REST.test(name.trim()) ? ET_AL : name.includes(',') ? name : /\s(?:and|&|of|for)\s/i.test(name) ? groupAuthor(name) : /^\p{Ll}/u.test(name) ? familyAlone(name) : name);
+const risAuthor = (name: string): string => (REST.test(name.trim()) || restApart(name.slice(0, name.indexOf(',')), name.slice(name.indexOf(',') + 1)) ? ET_AL : name.includes(',') ? name : /\s(?:and|&|of|for)\s/i.test(name) ? groupAuthor(name) : /^\p{Ll}/u.test(name) ? familyAlone(name) : name);
 
 function risRef({ tags: e, AU }: RisEntry): Reference {
   const type = ({ JOUR: 'article', JFULL: 'article', EJOUR: 'article', BOOK: 'book', CHAP: 'chapter', THES: 'thesis', ELEC: 'web' } as Record<string, RefType>)[e.TY] ?? 'misc';

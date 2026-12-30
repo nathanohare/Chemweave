@@ -23,7 +23,7 @@ import { moveShapesRound, moveShapesRoundAll, moveTextBeside, shapesRound, textB
 import { arrowFrame, atomsOf, moveItemShape, schemeItems, type Item } from './reaction';
 import { arrowTextRefs, labelsOf, prefsOf, spacing } from './scheme-layout';
 import { cleanFormat, formatDefaults, formatPrefs, restyleSmart, SIZE_FORMAT, SPACING_FORMAT, styledRuns, type SmartFormat } from './smart-format';
-import { arrowMid, bezPathAt, shapeCorners, turnsIn } from '../objects';
+import { arrowMid, bezPathAt, shapeCorners } from '../objects';
 import { bezFrom, pathPoints } from '../arrow-path';
 import { alongCurve, cycleCurves, fitEllipse, ontoEllipse, placesOn, type Ellipse } from './cycle-path';
 import { fullName, shortName } from './step-names';
@@ -1202,7 +1202,7 @@ export function stepToHolder(doc: Doc, m: Measure, frameId: number, k: number, p
   const it = l[part].find((x) => x.caption !== undefined);
   const c = it ? doc.captions.get(it.caption!) : undefined;
   const L = doc.style.bondLength;
-  const am = arrowMid(l.arrow, turnsIn(doc.shapes));
+  const am = arrowMid(l.arrow);
   const at = it ? mid(it.box) : { x: am.x, y: am.y + (part === 'above' ? -L : L) };
   const w = Math.max(3.5 * L, it ? it.box.x2 - it.box.x1 + 0.6 * L : 0), h = 2.2 * L;
   const sh = doc.addShape({
@@ -1374,7 +1374,7 @@ export function setStepRuns(doc: Doc, m: Measure, frameId: number, k: number, pa
       doc.updateShape(frameId, { frame: { ...now, arrows: now.arrows.filter((a) => doc.arrows.has(a)) } });
     }
   } else {
-    const mid = arrowMid(l.arrow, turnsIn(doc.shapes)), L = doc.style.bondLength;
+    const mid = arrowMid(l.arrow), L = doc.style.bondLength;
     const fmt = doc.shapes.get(frameId)!.smart?.fmt;
     const n = doc.addCaption({ x: mid.x, y: mid.y + (part === 'above' ? -0.6 * L : part === 'below' ? 1.2 * L : 2 * L), runs: styledRuns(partsRuns(trimmed), fmt?.font, fmt?.textSize), justify: 'center' });
     if (keepPlaces) besideStep(doc, m, read, l, part, n);
@@ -1964,13 +1964,13 @@ function refitLink(doc: Doc, read: SmartRead, l: SmartLink, gap: number, rounds:
   const edge = rowStart && !curved && end.x > start.x && read.slots.every((x, i) => i === l.from || i === l.to || start.x < mid(x.box).x);
   if (edge && !slotTouched(b, before)) return;
   const tail = edge ? { ...start } : leave(pa, pb, a.box, gap), head = leave(pb, edge ? start : pa, b.box, gap);
-  const turnOf = turnsIn(doc.shapes), was = arrowMid(r, turnOf);
+  const was = arrowMid(r);
   const next = fwd ? { tail, head } : { tail: head, head: tail };
   if (Math.hypot(next.tail.x - r.tail.x, next.tail.y - r.tail.y) + Math.hypot(next.head.x - r.head.x, next.head.y - r.head.y) < 1e-6) return;
   // (with what is drawn round them as they are now)
   if (holdsDrawn(l)) rounds();
   doc.updateArrow(r.id, next);
-  const now = arrowMid({ ...r, ...next }, turnOf);
+  const now = arrowMid({ ...r, ...next });
   const d = { x: now.x - was.x, y: now.y - was.y };
   // the conditions go with the arrow: typed ones, drawn reagents and reagent placeholders (not
   // one moved in this change already, dragged along with the species)
@@ -2300,7 +2300,7 @@ export function smartMarks(doc: Doc, m: Measure, frameId: number): SmartMarks | 
         adds.push({ at: along(l.arrow, fwd ? t : 1 - t), after: l.from, link: li });
         return;
       }
-      const p = arrowMid(l.arrow, turnsIn(doc.shapes)), c = loopCentre(read, mine[0].slots);
+      const p = arrowMid(l.arrow), c = loopCentre(read, mine[0].slots);
       const len = Math.hypot(p.x - c.x, p.y - c.y) || 1;
       const dir = { x: (p.x - c.x) / len, y: (p.y - c.y) / len };
       // (past the step's conditions when they are on the outside, as on a cycle of one loop)
@@ -2315,7 +2315,7 @@ export function smartMarks(doc: Doc, m: Measure, frameId: number): SmartMarks | 
     const snap = (d: Vec): Vec => (Math.abs(d.x) >= Math.abs(d.y) ? { x: Math.sign(d.x) || 1, y: 0 } : { x: 0, y: Math.sign(d.y) || 1 });
     const edge = (b: Rect, d: Vec): Vec => ({ x: mid(b).x + d.x * ((b.x2 - b.x1) / 2 + 0.9 * L), y: mid(b).y + d.y * ((b.y2 - b.y1) / 2 + 0.9 * L) });
     read.links.forEach((l, li) => {
-      const p = arrowMid(l.arrow, turnsIn(doc.shapes)), f = arrowFrame(l.arrow);
+      const p = arrowMid(l.arrow), f = arrowFrame(l.arrow);
       const dir = { x: -f.n.x, y: -f.n.y };
       const t = clearOfConditions(p, dir, l, L, 0.7 * L);
       adds.push({ at: { x: p.x + dir.x * t, y: p.y + dir.y * t }, after: l.from, link: li });
@@ -2353,7 +2353,7 @@ export function smartMarks(doc: Doc, m: Measure, frameId: number): SmartMarks | 
     }
   }
   read.links.forEach((l, k) => {
-    const p = arrowMid(l.arrow, turnsIn(doc.shapes));
+    const p = arrowMid(l.arrow);
     // past the step's conditions, away from the middle of a cycle, or beside the arrow (as the tree
     // has it: under an arrow across the page, beside one down it)
     const f = arrowFrame(l.arrow);
