@@ -331,6 +331,8 @@ export class Library {
   private loading: Promise<void> | null = null;
   /** The items changed or deleted here since the last save. */
   private changed = new Set<string>();
+  /** While the library is being moved, the ids changed here since the move began, also those a save to the old place has written meanwhile. */
+  private changedInMove: Set<string> | null = null;
   private failedAt = -Infinity;
   /** Something was changed here. */
   private wasTouched = false;
@@ -537,6 +539,11 @@ export class Library {
 
   /** The move itself. Gives why the library's file at the old place couldn't be read any more, or '', and the PDFs that were gone from there. */
   private async moveNow(place: LibraryPlace): Promise<{ unread: string; missing: string[] }> {
+    const changed = (this.changedInMove = new Set(this.changed));
+    try { return await this.moveIn(place, changed); } finally { this.changedInMove = null; }
+  }
+
+  private async moveIn(place: LibraryPlace, inMove: ReadonlySet<string>): Promise<{ unread: string; missing: string[] }> {
     await this.flush();
     // (it is read again first, in its turn after any save: what another computer wrote since goes with it. One
     // that couldn't be read, moved as it is, would be an empty one, merged into the new place, and the one that
@@ -573,7 +580,7 @@ export class Library {
       // (one deleted there counts as older than a change made here since: the merge brings it back, so it shows this PDF;
       // one the place has no record of, whether its mark expired, the place holds PDFs of its own or its list can't be read, is kept the same way: the maintainer)
       const t = theirs.get(r.id) ?? their?.deleted[r.id];
-      if (isAttachmentName(r.pdf) && (t === undefined || r.modified > t)) newerHere.add(r.pdf);
+      if (isAttachmentName(r.pdf) && (t === undefined || r.modified > t || inMove.has(r.id))) newerHere.add(r.pdf);
       else if (isAttachmentName(r.pdf) && theirs.has(r.id) && (r.modified === t || theirRefs.get(r.id)!.pdf?.toLowerCase() === r.pdf.toLowerCase())) sameAge.add(r.pdf);
     }
     // (a PDF written beside one that differs, by the name it was first kept under: the moved reference shows it)
@@ -637,7 +644,7 @@ export class Library {
     // (a PDF kept under a new name there: only the library as moved says so)
     // (where the reference there has the newer details, it keeps them)
     const shows = (r: LibReference, pdf: string, last: boolean): LibReference => {
-      const other = theirRefs.get(r.id), base = last && other && other.modified > r.modified ? other : r;
+      const other = theirRefs.get(r.id), base = last && other && other.modified > r.modified && !inMove.has(r.id) ? other : r;
       return { ...base, pdf, ...(last ? { modified: base.modified + 1 } : {}) };
     };
     const asMoved = (l: LibraryData): LibraryData => (renamed.size ? { ...l, references: l.references.map((r) => (r.pdf !== undefined && renamed.has(r.pdf) && (newerHere.has(r.pdf) || later.has(r.pdf)) ? shows(r, renamed.get(r.pdf)!, later.has(r.pdf)) : r)) } : l);
@@ -649,14 +656,14 @@ export class Library {
       try {
         const mine = this.data;
         unread = this.readWhy;
-        const { merged } = await writeMerged(place, asMoved(mine));
+        const { merged } = await writeMerged(place, asMoved(mine), false, new Set(inMove));
         this.place = place;
         this.problem = '';
         this.unsaved = false;
         this.wasRead = true;
         this.readWhy = '';
         // (changes made while it was written, whose own save waits its turn, go there with it)
-        this.data = this.data === mine ? merged : mergeLibraries(stampedPast(asMoved(this.data), merged, this.changed), merged);
+        this.data = this.data === mine ? merged : mergeLibraries(stampedPast(asMoved(this.data), merged, inMove), merged);
       } catch (e) {
         why = e instanceof Error ? e.message : String(e);
       }
@@ -685,7 +692,7 @@ export class Library {
     this.wasTouched = true;
     const was = this.data;
     this.data = stampedAfter(was, next);
-    for (const id of changedIds(was, this.data)) this.changed.add(id);
+    for (const id of changedIds(was, this.data)) { this.changed.add(id); this.changedInMove?.add(id); }
     this.tell();
     this.later();
   }

@@ -37,10 +37,10 @@ const took = async (f: () => unknown): Promise<number> => { const t0 = performan
 
 describe('a scheme cut out of a PDF', () => {
   const span = (text: string, x0: number, x1: number, y0: number) => ({ text, x0, x1, y0, y1: y0 + 12, base: y0 + 10, size: 10, bold: false, italic: false, font: '' });
-  const cutsOf = async (spans: ReturnType<typeof span>[]) => {
+  const cutsOf = async (spans: ReturnType<typeof span>[], ids = ['2a']) => {
     const cuts: number[][] = [];
     const pdf = { count: 1, spans: async () => spans, size: async () => [612, 792], cut: async (_n: number, box: number[]) => { cuts.push(box); return { data: new Uint8Array([1]), ext: '.png' }; } } as unknown as PdfPages;
-    await addPictures(pdf, { ...newPlan(), compounds: [Object.assign(newCompound('2a', ''), { geometry: [1, 0, 0, 0] })] });
+    await addPictures(pdf, { ...newPlan(), compounds: ids.map((id) => Object.assign(newCompound(id, ''), { geometry: [1, 0, 0, 0] })) });
     return cuts;
   };
   it('is found at once beside a long run of letters that could each be an atom', async () => {
@@ -55,6 +55,9 @@ describe('a scheme cut out of a PDF', () => {
     // (a compound's number above it still ends the picture there)
     const [one] = await cutsOf([span('1a', 290, 312, 220), span('2a', 295, 305, 300)]);
     expect(one[1]).toBeGreaterThan(230);
+    // (also one that reads as a group: a series named N2, N3, N4)
+    const cuts = await cutsOf([span('N2', 100, 112, 200), span('N3', 500, 512, 200), span('N4', 295, 305, 300)], ['N2', 'N3', 'N4']);
+    expect(cuts.at(-1)![1]).toBeGreaterThan(200);
   });
 });
 

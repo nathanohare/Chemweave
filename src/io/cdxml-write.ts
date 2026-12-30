@@ -34,7 +34,7 @@ import { runsForChemDraw, TEXT_TAG } from '../text/chemdraw-text';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachTag } from '../editor/attached';
 import { chargeBeside, oneCharge } from '../label-charge';
 import { chargeAsUsual, severalAtoms } from '../chem/typed-charge';
-import { aloneGraph, captionSpecies, ionOfOneMass, isListedCation, isLoneCompound, loneIonAsFiled, readSpecies, contactAtom } from '../chem/species';
+import { aloneGraph, captionSpecies, ionOfOneMass, isListedCation, isLoneCompound, loneIonAsFiled, readSpecies, contactAtom, takesContact } from '../chem/species';
 import { mayHaveShapedRing } from '../chem/ring-views';
 import { onContactsOnly, atomStereoText, bareLabel, bondStereoText, fileStereoText, StereoPlacer, PlacedLabel, wedgeEnd } from '../chem/stereo';
 import { flagOwners } from '../chem/chiral-flag';
@@ -1744,7 +1744,7 @@ class CdxmlWriter {
     const toLetter = () => !isListedCation(label) && (this.doc.adj.get(a.id) ?? []).some((bid) => { const b = this.doc.bonds.get(bid)!; return !!(b.a1 === a.id ? b.beginAttach : b.endAttach); });
     if (lone && !(g && (readAsWritten(lone, g) || sameMolecule(lone, g) || (elements(lone) === elements(g) && toLetter()))) && this.typedChain(n, a, label, donations, lone)) return;
     // (a hydrogen or ionic bond drawn to no letter of a solvent or reagent, CH3OH or AcCl, is to the atom that takes it: contactAtom)
-    if (lone && g) for (const [bid, j] of this.contactJoins(a, label, g)) joins.set(bid, j);
+    if (g && (lone || (!a.charge && onContactsOnly(this.doc, a.id) && takesContact(a)))) for (const [bid, j] of this.contactJoins(a, label, g)) joins.set(bid, j);
     // (one typed with a raised charge that the label reader reads too, NH4⁺ and Pr³⁺: one atom, not a fragment or a propyl's nickname)
     if ((!g || (g.atoms.length === 1 && /[⁺⁻]/.test(label))) && !severalAtoms(label) && !unreadIon(label, 0, 0) && this.raisedIon(n, a, label)) return;
     // (a complex in square brackets with its counterions, K2[PtCl4] or [Co(NH3)6]Cl3, which reads only as a whole compound: with every atom, not as text)
@@ -2158,7 +2158,8 @@ class CdxmlWriter {
       const shapes = g.other.id === g.label.id ? [g.label] : [g.label, g.other];
       shapes.forEach((sh) => {
         const att = this.el('bracketattachment', { id: '', GraphicID: elId('s', sh.id, ['graphic']) });
-        for (const c of g.crossing.filter((x) => x.spine === (sh.id === g.label.id ? 0 : 1) || shapes.length === 1)) {
+        // (a hydrogen bond only touches another structure: not listed, also where nothing else crosses the brackets)
+        for (const c of g.crossing.filter((x) => this.doc.bonds.get(x.bond)?.display !== 'hydrogen').filter((x) => x.spine === (sh.id === g.label.id ? 0 : 1) || shapes.length === 1)) {
           att.appendChild(this.el('crossingbond', { id: '', BondID: elId('b', c.bond, ['b']), InnerAtomID: this.nodeId(c.inner) }));
         }
         e.appendChild(att);

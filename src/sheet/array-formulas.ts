@@ -254,7 +254,7 @@ function boundTokens(all: Token[], builtIn: (name: string) => boolean): Set<numb
     return at.length === 1 && all[at[0]].t === 'name' ? at[0] : null;
   };
   const nameOf = (i: number) => (all[i] as { v: string }).v.toUpperCase();
-  /** Whether these tokens are a LAMBDA not called there, a name of one, or IF, IFS, CHOOSE or SWITCH picking from such: IF(A1, LAMBDA(x, x), f). */
+  /** Whether these tokens are a LAMBDA not called there, a name of one, or IF, IFS, CHOOSE, SWITCH or IFNA picking from such: IF(A1, LAMBDA(x, x), f); or a LET that gives one. */
   const isLambda = (from: number, to: number, bound: ReadonlyMap<string, boolean>): boolean => {
     let lo = next(from), hi = to;
     const shrink = () => { while (hi > lo && all[hi - 1].t === 'ws') hi--; }; // bounded: one token less each time
@@ -266,8 +266,15 @@ function boundTokens(all: Token[], builtIn: (name: string) => boolean): Set<numb
     const name = t.v.toUpperCase(), o = next(lo + 1);
     if (close.get(o) !== hi - 1) return false;
     if (name === 'LAMBDA') return true;
-    if (name !== 'IF' && name !== 'IFS' && name !== 'CHOOSE' && name !== 'SWITCH') return false;
-    const cuts = [...commas.get(o)!, hi - 1];
+    if (name === 'LET') {
+      const cuts = [o, ...commas.get(o)!, hi - 1], scope = new Map(bound), arg = (k: number) => [cuts[k] + 1, cuts[k + 1]] as const;
+      for (let k = 0; k + 2 < cuts.length - 1; k += 2) { const n = nameIn(...arg(k)); if (n !== null) scope.set(nameOf(n), isLambda(...arg(k + 1), scope)); }
+      return cuts.length > 3 && isLambda(...arg(cuts.length - 2), scope);
+    }
+    const either = name === 'IFNA';
+    if (!either && name !== 'IF' && name !== 'IFS' && name !== 'CHOOSE' && name !== 'SWITCH') return false;
+    // (the first argument of the others is a condition or an index)
+    const cuts = [...(either ? [o] : []), ...commas.get(o)!, hi - 1];
     return cuts.slice(1).some((e, k) => isLambda(cuts[k] + 1, e, bound));
   };
   /** `bound`: the names given here, and whether each holds a LAMBDA. */

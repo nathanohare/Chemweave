@@ -38,7 +38,7 @@ export { repeatsToWrite };
 import { chargedParts } from '../chem/counterion';
 import { arrowHidden, plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
 import { cxLeftOutNote, RD_RECORD, rxnV2000Counts, v30Continued, v30Indent, v30Line, v30Words } from '../chem/reaction-io';
-import { allSpecies, captionReading, captionSpecies, contactAtom, isListedCation, isLoneCompound, loneIonAsFiled, placeSpecies, readSpecies, signedCharge, type PlacedSpecies, netCharge } from '../chem/species';
+import { allSpecies, captionReading, captionSpecies, contactAtom, isListedCation, loneIonAsFiled, placeSpecies, readSpecies, signedCharge, takesContact, type PlacedSpecies, netCharge } from '../chem/species';
 import { newBracketPair } from '../editor/groups';
 import type { Measure } from '../editor/arrange';
 import { givenPairs } from '../chem/given-pairs';
@@ -1140,7 +1140,7 @@ function contract(mol: FMol, groups: SupGroup[], ours = false, placed = true): F
     // (only where a file written again has it at that atom too: a listed compound's or cation's, and no atom map, which goes on the label's first atom)
     // (one at another atom, the methyl of CH3CN or the OH of AcOH, is kept there by its letter; with none that says it, the group stays drawn out)
     let letter: number | null = null;
-    if ((!was.map || carried) && crossing.length && crossing.every((b) => b.hbond || b.look === 'ionic') && (isListedCation(g.label) || isLoneCompound({ label: g.label, charge: 0, isotope: 0, radical: undefined }))) {
+    if ((!was.map || carried) && crossing.length && crossing.every((b) => b.hbond || b.look === 'ionic') && (isListedCation(g.label) || takesContact({ label: g.label, charge: 0, isotope: 0, radical: undefined }))) {
       const lone = readSpecies(g.label, { fragments: true }), whole = lone && !lone.expected && !lone.drawn && lone.graph.atoms.length <= MAX_LABEL_ATOMS ? lone.graph : null;
       const usual = whole ? contactAtom(g.label, whole) : 0, met = (k: number) => { const turned = k ? startingAt(whole!, k) : whole!, c = matched(turned, 0); return c && { turned, c }; };
       let got = whole && (usual || carried) ? met(usual) : null;
@@ -1256,7 +1256,8 @@ function bent(mol: FMol, b: FBond, ...others: (readonly FBond[])[]): boolean {
  */
 function onlyToMetal(atoms: readonly FAtom[], group: readonly number[], head: number, crossing: readonly FBond[], at = head): boolean {
   const metal = (k: number) => isMetal(elementNumber(atoms[k]?.sym ?? '') ?? 0);
-  return metal(head) && crossing.every((b) => b.dative && b.b === at) && group.every((k) => k === head || !metal(k));
+  // (not with an atom map in it, one on the Cl of ClPd: the label takes the metal's alone)
+  return metal(head) && crossing.every((b) => b.dative && b.b === at) && group.every((k) => (k === head || !metal(k)) && !atoms[k]?.map);
 }
 
 /**
