@@ -27,7 +27,7 @@ describe('a web query in a browser', () => {
     expect(calls).toEqual(['manual']);
     expect(await ui.refresh(wb.queries[0])).toBeNull();
     expect(calls).toEqual(['manual', 'manual', undefined]);
-    expect(app.asked.map((m) => m.split('\n')[2])).toEqual(['example.org', 'the site that example.org sends on to', 'the site that example.org sends on to']);
+    expect(app.asked.map((m) => m.split('\n')[2])).toEqual(['example.org', 'another address that example.org sends on to', 'another address that example.org sends on to']);
     // (an address the person typed is followed, as any page is)
     await fetchWebSource('https://example.org/a.csv');
     expect(calls.at(-1)).toBeUndefined();

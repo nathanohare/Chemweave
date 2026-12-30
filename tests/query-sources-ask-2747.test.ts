@@ -112,6 +112,23 @@ describe('the sources of a workbook\'s queries', () => {
     expect(await ui.refresh(wb.queries[0])).toMatch(/without end/);
   });
 
+  it('a site sent on to is asked about once for all queries, and never for an address the person gave', async () => {
+    const to = 'https://files.example.net/x';
+    app.sendsOn = { 'https://example.org/a.csv': to, 'https://example.org/b.csv': to, 'https://example.org/c.csv': 'file:///x', 'https://example.com/own.csv': to };
+    app.answer = [true, false, true, true];
+    const { ui, wb } = made(text('https://example.org/a.csv'), text('https://example.org/b.csv'), text('https://example.org/c.csv'));
+    expect((await ui.readQueries()).problems).toHaveLength(3);
+    expect(app.asked.map((m) => m.split('\n')[2])).toEqual(['example.org', 'files.example.net']);
+    // (the next refresh asks again)
+    expect((await ui.readQueries()).problems).toEqual([expect.stringContaining("isn't on the web")]);
+    expect(app.asked).toHaveLength(3);
+    const own = made(), q = query(9, text('https://example.com/own.csv'));
+    own.ui.editor(q, { bytes: new TextEncoder().encode('a,b\n1,2\n') } as never, true);
+    own.wb.setQueries([q]);
+    expect((await own.ui.readQueries()).problems).toEqual([]);
+    expect(app.asked).toHaveLength(3);
+  });
+
   it('a "//" path on Mac and Linux is a folder of this computer, and each share mounted is asked about', async () => {
     app.answer = [true, false];
     const { ui, wb } = made(text('//Volumes/one/a.csv'), text('//Volumes/one/b.csv'), text('//Volumes/two/c.csv'), text('//Users/jdoe/d.csv'));

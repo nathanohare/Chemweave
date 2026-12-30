@@ -114,7 +114,9 @@ const allowedIn = (wb: Workbook): Set<string> => {
   if (!m) allowed.set(wb, (m = new Set()));
   return m;
 };
-const allowSource = (wb: Workbook, src: QuerySource): void => { void farPlace(src).then((p) => { if (p !== null) allowedIn(wb).add(p); }); };
+/** The addresses the person gave themselves, while a workbook is open: one that sends on to another site is followed, as when it was first read. */
+const typed = new WeakMap<Workbook, Set<string>>();
+const allowSource = (wb: Workbook, src: QuerySource): void => { typed.set(wb, (typed.get(wb) ?? new Set()).add(sourceAddress(src))); void farPlace(src).then((p) => { if (p !== null) allowedIn(wb).add(p); }); };
 /** The question a workbook has open now, and the places it names: another refresh meanwhile takes its answer. */
 const asking = new WeakMap<Workbook, { places: Set<string>; answer: Promise<boolean> }>();
 /** The most places one question names: each is shown, so none is said yes to unseen. */
@@ -126,9 +128,12 @@ const MOST_PLACES = 10;
  * that computer who asks.
  */
 const refusedSources = async (wb: Workbook, sources: readonly QuerySource[]): Promise<Set<number>> => refusedPlaces(wb, await Promise.all(sources.map(farPlace)));
+/** The places refused while all the queries of a workbook are read: no other one of them asks about the same place again. */
+const refusedNow = new WeakMap<Workbook, Set<string>>();
 async function refusedPlaces(wb: Workbook, at: readonly (string | null)[]): Promise<Set<number>> {
   const ok = allowedIn(wb);
-  const left = (): string[] => [...new Set(at.filter((p): p is string => p !== null && !ok.has(p)))].sort();
+  const no = refusedNow.get(wb) ?? new Set<string>();
+  const left = (): string[] => [...new Set(at.filter((p): p is string => p !== null && !ok.has(p) && !no.has(p)))].sort();
   const open = asking.get(wb);
   let yes = !open || await open.answer || left().some((p) => !open.places.has(p));
   while (yes && left().length) {   // bounded: each yes takes places off the list, and a no ends it
@@ -138,7 +143,7 @@ async function refusedPlaces(wb: Workbook, at: readonly (string | null)[]): Prom
     try { yes = await answer; } finally { asking.delete(wb); }
     if (yes) for (const p of names) ok.add(p);
   }
-  const no = new Set(left());
+  for (const p of left()) no.add(p);
   return new Set(at.flatMap((p, i) => (p !== null && no.has(p) ? [i] : [])));
 }
 const NOT_CONNECTED = 'The source was not read because you chose not to connect to it.';
@@ -148,10 +153,12 @@ const SENT_ON = 'sent-on:';
 
 /**
  * A web address read (in the desktop app, by the app; in a browser, where the site allows it).
- * A message names only the site, never the whole address: its query can hold a key. `asks`: the workbook
- * whose query names the address: where the site sends on to another one, that one is asked about first too.
+ * A message names only the site, never the whole address: its query can hold a key. `wb`: the workbook
+ * whose query names the address: where the site sends on to another one, that one is asked about first too,
+ * unless the person gave the address themselves.
  */
-export async function fetchWebSource(url: string, asks?: Workbook): Promise<Uint8Array> {
+export async function fetchWebSource(url: string, wb?: Workbook): Promise<Uint8Array> {
+  const asks = wb && !typed.get(wb)?.has(url) ? wb : undefined;
   if (desktop) {
     for (let at = url, hops = 0; ; hops++) {
       try {
@@ -159,6 +166,7 @@ export async function fetchWebSource(url: string, asks?: Workbook): Promise<Uint
       } catch (e) {
         if (!asks || !String(e).startsWith(SENT_ON)) throw new Error(String(e));
         at = String(e).slice(SENT_ON.length);
+        if (!isUrl(at)) throw new Error(`${webHost(url) || 'The address'} sends on to an address that isn't on the web.`);
         if (hops >= 10) throw new Error(`${webHost(url) || 'The address'} sends on from one address to another without end.`);
         if ((await refusedSources(asks, [{ kind: 'web', url: at, table: 0 }])).size) throw new Error(`${webHost(url) || 'The address'} sends on to ${webHost(at) || 'another site'}, which was not read because you chose not to connect to it.`);
       }
@@ -169,7 +177,7 @@ export async function fetchWebSource(url: string, asks?: Workbook): Promise<Uint
     res = await fetch(url, asks ? { redirect: 'manual' } : undefined);
     if (res.type === 'opaqueredirect') {
       // (a browser doesn't tell where to)
-      if ((await refusedPlaces(asks!, [`the site that ${new URL(url).host} sends on to`])).size) throw new NotConnected();
+      if ((await refusedPlaces(asks!, [`another address that ${new URL(url).host} sends on to`])).size) throw new NotConnected();
       res = await fetch(url);
     }
   } catch (e) {
@@ -1162,7 +1170,8 @@ export class SheetQueries {
     const wb = this.wb;
     const requests = wb.queries.map((q) => ({ q, token: this.beginRefresh(wb, q) }));
     // (one question for all of them, not one for each)
-    const refused = await refusedSources(wb, requests.map(({ q }) => q.source));
+    const refused = await refusedSources(wb, requests.map(({ q }) => q.source)), mine = new Set<string>();
+    refusedNow.set(wb, mine);
     for (const [i, { q, token }] of requests.entries()) {
       if (refused.has(i)) { problems.push(`${q.name}: ${NOT_CONNECTED}`); continue; }
       try {
@@ -1171,6 +1180,7 @@ export class SheetQueries {
         problems.push(`${q.name}: ${(e as Error).message}`);
       }
     }
+    if (refusedNow.get(wb) === mine) refusedNow.delete(wb);
     const write = (): string[] => {
       const out: string[] = [];
       for (const { q, t, token } of read) {
