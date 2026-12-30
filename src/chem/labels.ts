@@ -7081,6 +7081,7 @@ const joinsLast = (g: MiniGraph): boolean => {
 /** The groups an alkylidene's carbon has beside its hydrogen, by their usual names. */
 const ON_YLIDENE = /^(?:Ph|Me|Et|Ar|Cy|Mes|Tol|TMS|Bn|R[1-9]?|CH3|C6H5|C2H5|C6H4(?:Me|OMe|F|Cl|Br|CF3|NO2|NMe2)|CO2(?:Me|Et|tBu)|(?:[inst]-?)?(?:Pr|Bu)|CMe3|C\(CH3\)3|CMe2Ph|Si(?:Me|Et)3|NMe2|F|Cl|Br|I)$/;
 /** A bracket with what is in it, the = before that and the count after it. */
+// redos-ok: at most 120 characters (alkylidenes)
 const IN_BRACKET = /\((=?)((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)(\d*)/g;
 /** What an alkylidene's bracket writes on its carbon beside the hydrogen (`one`, the Ph of CHPh, CH(Ph) and PhCH) or twice (`two`, that of CPh2 and Ph2C); null for any other. */
 function ylideneIn(text: string): { one?: string; two?: string } | null {
