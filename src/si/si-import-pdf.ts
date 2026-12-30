@@ -166,17 +166,19 @@ function textInside(spans: Span[], box: Box, skip = ''): number {
   return spans.filter((s) => s.x0 >= x0 - 1 && s.x1 <= x1 + 1 && s.y0 >= y0 - 1 && s.y1 <= y1 + 1 && (!skip || idOf(s) !== skip)).reduce((n, s) => n + s.text.trim().length, 0);
 }
 
-/** Between a compound's heading and its text, as wide as the page's text; the whole page (`page`: its left edge and width) where that is narrow, as a page with little on it doesn't say how wide its text can be. */
+/** The text's edges; the page's own (`page`: its left edge and width) where the text is narrow, as a page with little on it doesn't say how wide its text can be. */
+const pageWide = (text: [number, number], page: readonly [number, number]): [number, number] => (text[1] - text[0] < 0.6 * page[1] ? [page[0] + 2, page[0] + page[1] - 2] : text);
+
+/** Between a compound's heading and its text, as wide as the page's text (pageWide). */
 function gapRegion(spans: Span[], headingBottom: number, textTop: number, page: readonly [number, number]): Box | null {
-  const text = margins(spans), [left, right] = !spans.length || text[1] - text[0] < 0.6 * page[1] ? [page[0] + 2, page[0] + page[1] - 2] : text;
+  const [left, right] = pageWide(spans.length ? margins(spans) : [0, 0], page);
   if (textTop - headingBottom < MIN_GAP) return null;
   return [left - 2, headingBottom + 1, right + 2, textTop - 1];
 }
 
 /** The drawing above the compound's label in a scheme (see the top). */
-function labelRegion(spans: Span[], cid: string, series: ReadonlySet<string>): Box | null {
-  const [left, right] = margins(spans);
-  const width = right - left;
+function labelRegion(spans: Span[], cid: string, series: ReadonlySet<string>, page: readonly [number, number]): Box | null {
+  const text = margins(spans), width = text[1] - text[0], [left, right] = pageWide(text, page);
   const labels = spans.filter((s) => isIdLabel(plainOf(s), series));
   const mid = (s: Span): number => (s.y0 + s.y1) / 2;
   const cx = (s: Span): number => (s.x0 + s.x1) / 2;
@@ -191,7 +193,8 @@ function labelRegion(spans: Span[], cid: string, series: ReadonlySet<string>): B
     const lines = new Map<number, Span[]>();
     for (const s of spans) if (s.y1 < lab.y0 - 1) { const k = Math.round(s.y1); if (!lines.has(k)) lines.set(k, []); lines.get(k)!.push(s); }
     const body = [...lines].filter(([, ss]) => Math.max(...ss.map((s) => s.x1)) - Math.min(...ss.map((s) => s.x0)) > 0.6 * width).map(([y]) => y);
-    const top = body.length ? Math.max(...body) + 2 : (spans.length ? Math.min(...spans.map((s) => s.y0)) : 36) - 2;
+    // (none: from the top margin, as a drawing's bonds can stand above the highest text, its atoms' letters)
+    const top = body.length ? Math.max(...body) + 2 : Math.min(36, ...spans.map((s) => s.y0)) - 2;
     const bottom = lab.y0 - 1;
     if (bottom - top < MIN_GAP) continue;
     // never cut through a text: one across an edge (a scheme's conditions) is left out
@@ -232,8 +235,8 @@ export async function addPictures(pdf: PdfPages, plan: ImportPlan, progress?: (d
       if (!picture) {
         for (const n of [page, page - 1]) {
           if (n < 1) continue;
-          const spans = await pdf.spans(n);
-          const box = labelRegion(spans, c.cid, series);
+          const spans = await pdf.spans(n), [width, , pageLeft = 0] = await pdf.size(n);
+          const box = labelRegion(spans, c.cid, series, [pageLeft, width]);
           if (box && textInside(spans, box, c.cid) <= MAX_TEXT_CHARS) {
             picture = await pdf.cut(n, box);
             where = `above its label “${c.cid}” in a scheme`;

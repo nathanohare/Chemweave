@@ -162,12 +162,17 @@ export function isSequenceArrow(r: Arrow): boolean {
   return arrowKind(r) === 'plain';
 }
 
+/** How far below a row the next one can be to go on from the structure, `h` high, at its end (linkRows). */
+export const rowBelow = (h: number, bond: number): number => Math.max(6 * bond, 2.5 * h + 3 * bond);
+
 /**
  * How far from an arrow a structure can be and still count as its starting material or product,
  * in bond lengths: `reach` past its head or before its tail, and `lane` either side of the line
  * it points along (Settings > Schemes).
  */
 export const ROLE_LIMITS = { reach: 3, lane: 1 };
+/** How far from an arrow, or from what is next to it, a structure or text over or under it can be and still count as one of its conditions, in bond lengths. */
+export const STACK_BONDS = 1.5;
 export function setRoleLimits(p: { reach?: number | null; lane?: number | null }): void {
   ROLE_LIMITS.reach = p.reach && p.reach > 0 ? p.reach : 3;
   ROLE_LIMITS.lane = p.lane && p.lane > 0 ? p.lane : 1;
@@ -217,7 +222,7 @@ export function interpretArrow(r: Arrow, items: Item[], bond: number): StepRoles
   const f = arrowFrame(r);
   const L = f.length;
   if (L < 1) return out;
-  const reach = ROLE_LIMITS.reach * bond, lane = ROLE_LIMITS.lane * bond, stack = 1.5 * bond, touch = 0.6 * bond;
+  const reach = ROLE_LIMITS.reach * bond, lane = ROLE_LIMITS.lane * bond, stack = STACK_BONDS * bond, touch = 0.6 * bond;
   // two structures about as near as each other (and neither against the arrow): no guessing
   const tie = 0.3 * bond, against = 0.1 * bond;
   const seen = items.map((it) => ({ it, ...inFrame(f, it.box) }));
@@ -620,7 +625,7 @@ export function linkRows(steps: { arrow: Arrow; roles: StepRoles }[], items: Ite
     }
     if (!best) continue;
     // directly above (a row's height or so), and ending to the right of where this arrow starts
-    if (best.dy > Math.max(6 * bond, 2.5 * best.h + 3 * bond)) continue;
+    if (best.dy > rowBelow(best.h, bond)) continue;
     if (best.x <= Math.min(arrow.tail.x, arrow.head.x)) continue;
     st.roles = { ...roles, reactants: [best.ref] };
     startsOf.add(find(best.ref) ?? best.ref);

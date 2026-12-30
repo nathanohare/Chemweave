@@ -167,7 +167,7 @@ export class UpdateUI {
    * shows every change since the version that ran last. Nothing when there are none to show.
    */
   async whatsNewNote(before: string, now: string): Promise<void> {
-    if (!versionsSince(await bundledVersions(), before, now).some((v) => v.changes.length)) return;
+    if (!versionsSince(await bundledVersions(), before, now).some((v) => v.changes.length || v.highlights?.length)) return;
     document.getElementById('status-whats-new')?.remove();
     const note = document.createElement('button');
     note.type = 'button';
