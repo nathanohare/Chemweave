@@ -125,7 +125,8 @@ describe('the command line and MCP server', () => {
     // (a WebP file's first bytes, and an SVG that is cut short)
     for (const src of [`data:image/webp;base64,${btoa('RIFF\x0e\x00\x00\x00WEBPVP8L\x02\x00\x00\x00')}`, `data:image/svg+xml;base64,${btoa('<svg xmlns=')}`, `data:application/octet-stream;base64,${btoa('x')}`]) {
       const w = await writeDrawing({ name: 'x', doc: pictureDoc(src) }, 'cdxml');
-      expect(w.notes.join(' ')).toMatch(/1 picture was left out/);
+      expect(w.notes.join(' ')).toMatch(/shows 1 picture as a gray box/);
+      expect([...readCdxml(String(w.data)).doc.shapes.values()][0].src).toBe(src);
     }
   });
 

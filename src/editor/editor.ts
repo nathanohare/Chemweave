@@ -27,7 +27,7 @@ import { GEO_BY_ID, ORBITAL_LOBE, geoDef, geoShapeStyle, moveSteps, shapeOutline
 import { distinctChoices } from '../chem/template-choices';
 import { untinted } from '../chem/pi-orbitals';
 import { angleOfDir, labelGap, lobeLine, openDirection, orbitalParts, orbitalShapes, putOrbital, shapeCentre as partCentre, takenDirections, type OrbitalLook, type OrbitalStyle } from '../chem/orbitals';
-import { OLD_TEMPLATE_IDS, TEMPLATES, Template, Placement, templateById, templatePoints, placePoint, fusePlacements, atomPlacements, freePlacement, crowdingOf, placeTemplate, snap15, templateBondEndsLeftOut } from '../chem/templates';
+import { bondsBrought, OLD_TEMPLATE_IDS, TEMPLATES, Template, Placement, templateById, templatePoints, placePoint, fusePlacements, atomPlacements, freePlacement, crowdingOf, placeTemplate, snap15, templateBondEndsLeftOut } from '../chem/templates';
 import { fusions3d } from '../chem/fuse3d';
 import { labelAlignPatch, type LabelAlign } from '../chem/label-align';
 import { bondHapto, haptoEnd, joinHapto, haptoLook, haptoTarget, haptoText, ringAround, splitHapto } from '../chem/hapto';
@@ -97,7 +97,7 @@ import { isChiralFlag } from '../chem/chiral-flag';
 import { displayForOrder, dropSecondLine } from './bond-styles';
 import { keymap, chordOf, parseAction, KeyContext } from './keymap';
 import { boxKeepsKey } from './field-keys';
-import { sproutGroup, fuseChair, SPROUT_KINDS, SproutKind, nextNumber } from '../chem/sprouts';
+import { sproutGroup, roomForRing, fuseChair, SPROUT_KINDS, SproutKind, nextNumber } from '../chem/sprouts';
 import { joinAtoms, joinBonds, mergeAtom } from '../chem/join';
 import { NO_TEXT_IN_DRAWING, copiedDrawing, copyWasRefused, insertDrawing, nativeText, pasteLacksText } from '../io/clipboard';
 import { arrowKind, chartArrow, drawnKind, interpretArrow, isReactionArrow, isSequenceArrow, isStepArrow, itemFinder, neighborsOf, reactionSteps, ROLE_LIMITS, rolesOf, ROLES, schemeItems, type Item, type Role, isShownStep } from '../chem/reaction';
@@ -156,7 +156,7 @@ import { groupsAmong, heldGroups, hydrogensOfHeld, repeatBracketsOf, structureRe
 import { refitHybridBrackets } from './hybrid-brackets';
 import { keptRepeatGroups, repeatLoss } from '../chem/polymer';
 import { BRACKETS_UNSETTLED, bracketedCopy, bracketsUnsettled, heldWith, keepRepeats, othersBrackets, readRepeats, relaidWithBrackets, repeatReadings, sameRepeats, type Relaid } from '../chem/bracket-refit';
-import { copiedIds, withFrameMembers } from '../io/extract-drawing';
+import { copiedIds, ligandBrackets, withFrameMembers } from '../io/extract-drawing';
 export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, joinTied, focusOf as focusOfUnit, type Room, clearOffset, roomBox, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, clearOfCopies, rotation, mirrorX, mirrorY, carriesContents } from './arrange';
 import { FIXED_CATIONS } from '../chem/metal-charges';
@@ -470,13 +470,19 @@ function isAtomText(text: string): boolean {
 
 /** Small Unicode digits and signs as they are on the line. */
 const plainScripts = (t: string): string => t.replace(/[₀-₉⁰¹²³⁴-⁹⁺⁻]/g, (c) => '01234567890123456789+-'[SMALL.indexOf(c)]);
-/** An element with its mass number raised before it, its hydrogens or deuteriums and its charge (¹³CH₃, ¹³CD₃, ¹⁸O⁻, ⁵⁷Fe³⁺): that number and the rest; null for any other text. */
-function massAndLabel(text: string): { mass: number; label: string } | null {
-  const m = /^([⁰¹²³⁴-⁹]{1,3})((?:[A-Z][a-z]?)(?:H[₂-₉2-9]?(?:D[₂-₉2-9]?)?|D[₂-₉2-9]?(?:H[₂-₉2-9]?)?)?(?:[²³⁴-⁹]?[⁺⁻]|[+\-−])?)$/.exec(text.trim());
+/**
+ * An element with its mass number raised before it, its hydrogens or deuteriums and its charge (¹³CH₃, ¹³CD₃, ¹⁸O⁻, ⁵⁷Fe³⁺): that number and the rest; null
+ * for any other text. `charge`: that of an ion whose text on the line would be a group's, for which a mass number says that it is the element: ²²⁵Ac³⁺ is
+ * actinium's and no acetyl (Ac3+), ¹⁵N³⁻ a nitride and no azide (N3-).
+ */
+function massAndLabel(text: string): { mass: number; label: string; charge?: number } | null {
+  const m = /^([⁰¹²³⁴-⁹]{1,3})((?:[A-Z][a-z]?)(?:H[₂-₉2-9]?(?:D[₂-₉2-9]?)?|D[₂-₉2-9]?(?:H[₂-₉2-9]?)?)?(?:[²³⁴-⁹]?[⁺⁻]|[+\-−]|[2-9]\+)?)$/.exec(text.trim());
   if (!m) return null;
-  // (a charge of more than one only where it is read on the line: Pr3+ is a propyl, N3- azide)
-  if (/[²³⁴-⁹][⁺⁻]$/.test(m[2]) && plainFormula(m[2]) === m[2]) return null;
-  return { mass: Number(plainScripts(m[1])), label: plainScripts(m[2]) };
+  const mass = Number(plainScripts(m[1])), ion = /^([A-Z][a-z]?)(?:([²³⁴-⁹])([⁺⁻])|([2-9])\+)$/.exec(m[2]);
+  // (with the number on the line only a metal's, ¹⁴¹Pr3+: ¹⁵N3- may be azide, and ¹⁸O2+ two atoms)
+  if (ion && (ion[4] ? isMetal(elementNumber(ion[1]) ?? 0) : plainFormula(m[2]) === m[2] || ion[1] === 'Ar')) return { mass, label: ion[1], charge: Number(plainScripts(ion[2] ?? ion[4])) * (ion[3] === '⁻' ? -1 : 1) };
+  if (/[²³⁴-⁹][⁺⁻]$/.test(m[2]) && plainFormula(m[2]) === m[2] || ion?.[4] || /[2-9]{2}\+$/.test(m[2])) return null;
+  return { mass, label: plainScripts(m[2]) };
 }
 const SMALL = '₀₁₂₃₄₅₆₇₈₉⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻';
 /**
@@ -3345,24 +3351,14 @@ export class Editor {
     straightenAt(doc, id);
   }
 
-  /** Whether a ring can't share an atom, which takes two bonds of it: it has three bonds already, or is a carbon with a double or aromatic bond that would come to more than four. */
-  private noRingRoom(id: number): boolean {
-    const doc = this.doc, a = doc.atoms.get(id)!;
-    if (doc.degree(id) >= 3) return true;
-    if (a.z !== 6 || (a.label && a.label !== 'C')) return false;
-    let n = 0;
-    for (const b of doc.adj.get(id) ?? []) { const bd = doc.bonds.get(b)!; if (!outsideValence(bd)) n += bd.order; }
-    return n + 2 > 4;
-  }
-
   /**
    * The way the new bond goes that a ring dragged from an atom hangs on, as a click there makes one (ringClick):
-   * with Alt, or where the atom has no room for two more bonds (noRingRoom). The way it is dragged, or a free way when an
+   * with Alt, or where the atom has no room for two more bonds (roomForRing). The way it is dragged, or a free way when an
    * atom is there. Null: the ring shares the atom.
    */
   private ringBondDir(a: Atom, alt: boolean, dir: Vec): Vec | null {
     const doc = this.doc;
-    if (!alt && !this.noRingRoom(a.id)) return null;
+    if (!alt && roomForRing(doc, a.id)) return null;
     const L = bondLength(doc, a);
     return doc.atomsNear(add(a, mul(dir, L)), 0.5 * L).some((x) => x.id !== a.id && !x.multi) ? sproutDir(doc, a.id) : dir;
   }
@@ -3378,7 +3374,7 @@ export class Editor {
     } else if (h && h.kind === 'atom') {
       let a = doc.atoms.get(h.id)!;
       const L = bondLength(doc, a);
-      if (alt || this.noRingRoom(a.id)) a = sprout(doc, a.id, 1, 'solid', 6, undefined, this.pickableAtom);
+      if (alt || !roomForRing(doc, a.id)) a = sprout(doc, a.id, 1, 'solid', 6, undefined, this.pickableAtom);
       const dir = ringDir(doc, a.id);
       ids = placeRing(doc, ringOnAtom(a, dir, n, L), { aromatic, shiftPhase: shift, existing: [a.id], scale: a.s, like: a, ok: this.pickableAtom });
     } else {
@@ -3432,6 +3428,8 @@ export class Editor {
       // a ligand goes on the metal however many bonds it has already
       if (t.onMetal) byBond = false;
       else if (!byBond && doc.degree(a.id) >= 3) byBond = true;
+      // (a hydroxyl's O and an ether's have no room for a ring's two bonds, as with the ring tools; Alt asks for the atom itself)
+      else if (!byBond && !alt && !roomForRing(doc, a.id, bondsBrought(t))) byBond = true;
       const dir = cursor && dist(cursor, a) > L * 0.3 ? norm(fromAngle(snapAngle(angleOf(sub(cursor, a))))) : byBond ? sproutDir(doc, a.id) : ringDir(doc, a.id);
       return distinctChoices(doc, t, rank(atomPlacements(t, a, dir, L, byBond), new Set([a.id])).map((pl): TemplateChoice => (
         byBond ? { pl, existing: new Map(), bondFrom: a.id, scale: a.s } : { pl, existing: new Map([[t.attach, a.id]]), scale: a.s })), true, this.pickableAtom);
@@ -7605,7 +7603,8 @@ export class Editor {
       }
     }
     // (and the signs of charges that go, moved away from their atoms and not picked: the copy of a Cut has them)
-    return [...repeatBracketsOf(doc)(gone), ...signsOf(doc, gone)];
+    // (and a ligand's own brackets with its metal in them, which its copy has: left behind, they would say the metal is there three times)
+    return [...new Set([...repeatBracketsOf(doc)(gone), ...ligandBrackets(doc, gone), ...signsOf(doc, gone)])];
   }
 
   /** The atoms Delete keeps of `s` (`picked` with its compound parts): those of a bond Shift+clicked out of the selection, unless picked on their own. */
@@ -10139,8 +10138,8 @@ export class Editor {
 
   /** Do what a key is bound to. False when it doesn't apply here (the key then does nothing). */
   runAction(action: string, hs: Hit = this.hotspot()): boolean {
-    commandRun(action);
     const { verb, arg } = parseAction(action);
+    commandRun(verb === 'command' ? arg : action);
     switch (verb) {
       case 'label':
       case 'atom':
@@ -10320,7 +10319,7 @@ export class Editor {
     const hot = this.markedHot();
     this.doc.lastMark = undefined;
     if (hot) { this.sel = emptySel(); this.setKeyHot(hot); }
-    // (what the step hid again, as Hide done over leaves it: not shown, so not selected, for Delete to take)
+    // (what the step hid or locked again, as Hide or Lock done over leaves it: not selected, for Delete to take)
     this.dropHiddenFromSelection();
     this.changed();
   }
@@ -10556,10 +10555,14 @@ export class Editor {
     text = plainFormula(heavy?.label ?? text);
     // (a mass is an element's: ²²⁵Ac is no acetyl)
     // (and so with its charge: ⁴⁰Ar⁺ and ¹⁴¹Pr⁺ are the element's ions, not an aryl or a propyl cation)
-    const ion = heavy && /^([A-Z][a-z]?)([+\-−])$/.exec(text), named = !!ion && (ion[1] === 'Ar' || NICKNAMES[ion[1]] !== undefined);
-    this.labelByRule(id, named ? ion[1] : text, asElement || !!heavy);
+    const sign = heavy && !heavy.charge && /^([A-Z][a-z]?)([+\-−])$/.exec(text), named = !!heavy?.charge || !!sign && (sign[1] === 'Ar' || NICKNAMES[sign[1]] !== undefined);
+    // (another charge typed is the atom's whole charge, as with its own typed again: O⁻ over a nitride's N³⁻ is O⁻ and not O⁴⁻)
+    // (not a salt's last charge, O-Na+, nor the same label typed again; a hybrid's charge is beside its brackets and stays, and an isotope's ion is given its own below)
+    const typed = named || !was?.charge || was.hybrid || text === was.label ? 0 : labelCharge(text), read = typed ? labelGraph(text, 1) ?? labelGraph(text) : null;
+    if (typed && typed !== was?.charge && (read ? netCharge(read) === typed : /^[A-Z][a-z]?\d*[+\-−–]$/.test(text))) applyCharge(this.doc, id, 0, false, (a, size) => this.openSpot(a, size, true).at);
+    this.labelByRule(id, named && sign ? sign[1] : text, asElement || !!heavy);
     // (a circled sign it has takes the new charge, as one set by hand does)
-    if (named) applyCharge(this.doc, id, ion[2] === '+' ? 1 : -1, false, (a, size) => this.openSpot(a, size, true).at);
+    if (named) applyCharge(this.doc, id, heavy?.charge ?? (sign && sign[2] === '+' ? 1 : -1), false, (a, size) => this.openSpot(a, size, true).at);
     const now = this.doc.atoms.get(id);
     // (an attachment point labeled is that atom or group, a point no more, which would hide the label)
     if (was?.attach) this.doc.updateAtom(id, { attach: undefined, attachNum: undefined });
@@ -11597,20 +11600,20 @@ export class Editor {
   }
 
   /**
-   * Take what is hidden (in the Selection Pane: a shape's or text's Hide, or a ChemDraw object's, OleMark.hidden)
-   * out of the selection, so Delete, Cut and the arrow keys can't change something that isn't drawn. Called after
-   * the Selection Pane hides something.
+   * Take what is hidden or locked (in the Selection Pane: a shape's or text's Hide or Lock, or a ChemDraw object's
+   * OleMark.hidden) out of the selection, so Delete, Cut and the arrow keys can't change something that isn't drawn or
+   * that clicks pass through. Called after the Selection Pane hides or locks something.
    */
   dropHiddenFromSelection(): void {
     const d = this.doc, s = this.sel;
     const gone = (ids: Set<number>, hidden: (id: number) => boolean) => { let n = 0; for (const id of [...ids]) if (hidden(id)) { ids.delete(id); n++; } return n; };
-    // (and the text and arrows of a figure hidden with them, figureHeld)
-    const held = figureHeld(d).hidden;
+    // (and the text and arrows of a figure hidden or locked with them, figureHeld)
+    const held = figureHeld(d).locked;
     const dropped = gone(s.atoms, (id) => { const a = d.atoms.get(id); return !!a && (oleHidden(a) || held.atoms.has(id)); })
       + gone(s.bonds, (id) => { const b = d.bonds.get(id); return !!b && (bondOleHidden(d, b) || held.atoms.has(b.a1) || held.atoms.has(b.a2)); })
       + gone(s.captions, (id) => { const c = d.captions.get(id); return !!c && (!!c.hidden || oleHidden(c) || held.captions.has(id)); })
       + gone(s.arrows, (id) => { const r = d.arrows.get(id); return !!r && (oleHidden(r) || held.arrows.has(id)); })
-      + gone(s.shapes, (id) => { const x = d.shapes.get(id); return !!x && (!!x.hidden || oleHidden(x)); });
+      + gone(s.shapes, (id) => { const x = d.shapes.get(id); return !!x && (!!x.hidden || !!x.locked || oleHidden(x)); });
     if (!dropped) return;
     this.activeHandle = null;
     this.requestOverlay();

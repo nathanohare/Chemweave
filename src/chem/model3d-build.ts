@@ -149,6 +149,8 @@ export interface Model3d {
    * structure drawn as a triplet carbene (drawnMultiplicity); left out, the lowest for the electron count.
    */
   multiplicity?: number;
+  /** None of the shapes found has the hand drawn at an axis that can't turn (axes). */
+  otherHand?: true;
   /** For a conformer search: how many starting points were relaxed. */
   starts?: number;
   /** Heavy atoms that are stereocentres, and sp3 CH2 carbons whose two hydrogens are diastereotopic (for the NMR CH2 split). */
@@ -184,14 +186,14 @@ function drawnTurns(mol: Molecule): AxisSense[] {
 }
 
 /** The hands of a molecule's conformers at the axes drawnTurns finds (null where it has none). */
-interface Hands {
+export interface Hands {
   /** Every axis as drawn, every one the other way round (`mirror`), or some of each. One that lies flat has neither hand. */
   of(xyz: readonly number[]): 'drawn' | 'mirror' | 'other';
   /** Whether nothing else in the molecule is one hand of two: its mirror image is then the drawn one, of the same energy. */
   mirrors: boolean;
 }
 
-function handsOf(mol: Molecule): Hands | null {
+export function handsOf(mol: Molecule): Hands | null {
   const drawn = drawnTurns(mol), m = drawn.length ? readMol(mol.toMolfile()) : null;
   if (!m) return null;
   let mirrors = true;
@@ -203,26 +205,27 @@ function handsOf(mol: Molecule): Hands | null {
     of: (xyz) => {
       const turns = axisSenses({ ...m, atoms: m.atoms.map((a, i) => ({ ...a, x: xyz[3 * i], y: xyz[3 * i + 1] })) }, m.atoms.map((_, i) => xyz[3 * i + 2]), ranks);
       const its = drawn.flatMap((d) => turns.filter((t) => t.ends[0] === d.ends[0] && t.ends[1] === d.ends[1]).map((t) => t.turn === d.turn));
-      return its.every((x) => x) ? 'drawn' : its.some((x) => x) ? 'other' : 'mirror';
+      // (one that lies flat has neither hand)
+      return its.length < drawn.length ? 'other' : its.every((x) => x) ? 'drawn' : its.some((x) => x) ? 'other' : 'mirror';
     },
   };
 }
 
 /** How many starting points past those asked for are tried for one with the hand drawn. */
-const MORE_FOR_HAND = 60;
+export const MORE_FOR_HAND = 60;
 
 /** Whether to try one more starting point, the `tried`th: as many as asked for, and some more while none has the hand drawn or its mirror image. */
 const oneMore = (hands: Hands | null, found: readonly Conformer[], tried: number, asked: number): boolean =>
   tried < asked || (!!hands && tried < asked + MORE_FOR_HAND && !found.some((c) => { const h = hands.of(c.xyz); return h === 'drawn' || (h === 'mirror' && hands.mirrors); }));
 
-/** Only the conformers with the hand drawn at every such axis, and the mirror images of the drawn one's turned into it. All of them, where that leaves none. */
-function drawnHands(hands: Hands | null, found: Conformer[]): Conformer[] {
-  if (!hands) return found;
+/** Only the conformers with the hand drawn at every such axis, and the mirror images of the drawn one's turned into it. All of them, where that leaves none (`otherHand`). */
+export function drawnHands(hands: Hands | null, found: Conformer[]): { shapes: Conformer[]; otherHand?: true } {
+  if (!hands) return { shapes: found };
   const right = found.flatMap((c) => {
     const h = hands.of(c.xyz);
     return h === 'drawn' ? [c] : h === 'mirror' && hands.mirrors ? [{ ...c, xyz: c.xyz.map((v, k) => (k % 3 === 2 ? -v : v)) }] : [];
   });
-  return right.length ? right : found;
+  return right.length ? { shapes: right } : { shapes: found, otherHand: true };
 }
 
 /** Stereocentres and diastereotopic CH2 carbons of a molecule (heavy-atom indices, molfile order). */
@@ -384,11 +387,12 @@ export function searchModel(molblock: string, opts: SearchOptions, seed = 1): Mo
     const xyz: number[] = [];
     for (let i = 0; i < c.getAllAtoms(); i++) xyz.push(c.getAtomX(i), c.getAtomY(i), c.getAtomZ(i));
     found.push({ xyz, energy });
-    if (opts.progress && (tried + 1) % 10 === 0) opts.progress(tried + 1, opts.starts);
+    if (opts.progress && (tried + 1) % 10 === 0) opts.progress(tried + 1, Math.max(opts.starts, tried + 1));
   }
   if (!shape || !found.length) return null;
   const model = { ...describe(shape), ...chiralAxes(mol) };
-  return { ...model, ...drawnMultiplicity(mol), conformers: distinct(drawnHands(hands, found), model, shape, opts.rmsd, opts.window), method: relaxed ? 'MMFF94s+' : NOT_RELAXED, starts: tried };
+  const { shapes, ...hand } = drawnHands(hands, found);
+  return { ...model, ...drawnMultiplicity(mol), ...hand, conformers: distinct(shapes, model, shape, opts.rmsd, opts.window), method: relaxed ? 'MMFF94s+' : NOT_RELAXED, starts: tried };
 }
 
 /**
@@ -548,5 +552,6 @@ export function buildModel(molblock: string, count: number, seed: number): Model
   const model = { ...describe(shape), ...chiralAxes(mol) };
   let flags: { stereo: number[]; diaCH2: number[] } | Record<string, never> = {};
   try { flags = ch2Flags(mol); } catch { /* the NMR CH2 split is left out */ }
-  return { ...model, ...flags, ...drawnMultiplicity(mol), conformers: distinct(drawnHands(hands, conformers), model, shape, DEFAULT_SEARCH.rmsd, Infinity), method: relaxed ? 'MMFF94s+' : NOT_RELAXED };
+  const { shapes, ...hand } = drawnHands(hands, conformers);
+  return { ...model, ...flags, ...drawnMultiplicity(mol), ...hand, conformers: distinct(shapes, model, shape, DEFAULT_SEARCH.rmsd, Infinity), method: relaxed ? 'MMFF94s+' : NOT_RELAXED };
 }

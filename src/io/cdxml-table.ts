@@ -407,6 +407,13 @@ export function isTableGroup(g: Element): boolean {
   return tableGroupOf(g) !== null;
 }
 
+/** The charge of a label's node: its own, or that of the atoms in its inner fragment where only one of them has it (BF4− as some versions save it). */
+export function labelNodeCharge(n: Element): number {
+  const own = (e: Element) => { const v = Number(e.getAttribute('Charge') ?? 0); return Number.isFinite(v) ? v : 0; };
+  const inner = n.hasAttribute('Charge') ? undefined : kids(n).find((k) => k.nodeName === 'fragment');
+  return inner ? kids(inner).reduce((q, k) => q + (k.nodeName === 'n' ? own(k) : 0), 0) : own(n);
+}
+
 /**
  * The text of a label ChemDraw made from a cell's text: a fragment of one labelled node that
  * stands for a group (Pd(OAc)2, THF: NodeType Fragment, Nickname and the like); or null for a
@@ -421,7 +428,6 @@ export function cellLabelText(frag: Element): Element | null {
   const n = nodes[0];
   const type = n.getAttribute('NodeType');
   if (type === null || type === 'Element') return null;
-  const charge = Number(n.getAttribute('Charge') ?? 0);
-  if (Number.isFinite(charge) && charge !== 0) return null;
+  if (labelNodeCharge(n) !== 0) return null;
   return kids(n).find((k) => k.nodeName === 't') ?? null;
 }
