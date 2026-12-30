@@ -117,7 +117,7 @@ const MOST_BYTES = 255;
 const byteLength = (s: string): number => new TextEncoder().encode(s).length;
 
 /** The start of `s` in at most `room` bytes, whole characters only, with no space or dot left at its end. */
-function cutBytes(s: string, room: number): string {
+export function cutBytes(s: string, room: number): string {
   let cut = '';
   for (const ch of s) {
     room -= byteLength(ch);
