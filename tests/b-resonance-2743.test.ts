@@ -157,7 +157,7 @@ describe('the index of Find Structure in Files', () => {
   it('leaves out a file whose structures are damaged, so that it is read again', () => {
     // no source needed: which entries are kept
     const file = (structure: unknown) => ({ size: 1, modified: 1, read: 1, structures: [structure] });
-    const good = { spot: { where: 'canvas' }, atoms: [1], smiles: 'C' };
+    const good = { spot: { kind: 'drawing' }, atoms: [1], smiles: 'C' };
     const files = { '/good': file(good), '/isomer': file({ ...good, isomer: 5 }), '/null': file(null), '/smiles': file({ ...good, smiles: {} }) };
     expect(Object.keys(parseIndex(JSON.stringify({ version: INDEX_VERSION, files })).files)).toEqual(['/good']);
   });
