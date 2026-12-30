@@ -79,7 +79,7 @@ import { cleanOptions, knownStyle } from '../document/cite-styles';
 import { diagramShapePrints, groupHasOtherShapes, listIndent, sameShapeLook, wspPrint, ownStyleXml, tableText, usedControlIds } from './docx-write';
 import { effectsIn } from './pptx-effects';
 import { chartLostWarning, ownChart, readChart, sameAsPart, themeColorsOf, withFileBook } from './office-chart';
-import { applyColorMods, customDash, dmlFraction, opacityOf, partsColorHex, systemColorHex, themeColorHex, wordTintShade } from './dml-color';
+import { applyColorMods, customDash, dmlFraction, opacityOf, whollyClear, partsColorHex, systemColorHex, themeColorHex, wordTintShade } from './dml-color';
 import { freshBox, sizedBox } from '../sheet/chart-box';
 import { chartBoxPng } from '../render/chart-box-paint';
 import { contentsAlt } from '../accessibility';
@@ -4755,9 +4755,8 @@ class DocxReader {
     const st = this.shapeStyle(wsp, spPr);
     const ownLine = hasOwnLine(ln);
     // (a wholly see-through one is none, as is such a fill)
-    const clear = (el: Element | null) => { const c = kid(el, 'solidFill')?.firstElementChild; return !!c && opacityOf(c) === 0; };
-    const clearFill = clear(spPr);
-    const lineClr = ln && (kid(ln, 'noFill') || clear(ln)) ? null : this.solidFillOf(ln) ?? (!ownLine && st.line === null ? null : st.line ?? (ln ? '#000000' : null));
+    const clearFill = whollyClear(spPr);
+    const lineClr = ln && (kid(ln, 'noFill') || whollyClear(ln)) ? null : this.solidFillOf(ln) ?? (!ownLine && st.line === null ? null : st.line ?? (ln ? '#000000' : null));
     // the fill, when the shape gives none of its own: the shape style's (a:fillRef)
     const styleFill = st.fill;
     // (a fill it asks for, its own or the style's, that can't be read here: said where a shape is left unfilled or gone for it)
