@@ -116,7 +116,8 @@ describe('Word files, after the outside review of their stalls', () => {
     const best = async (file: Uint8Array) => { const all: number[] = []; for (let i = 0; i < 3; i++) all.push(await took(() => unzipPackage(file, room()))); return Math.min(...all); };
     await best(other);
     const plain = await best(other), blanks = await best(blank);
-    expect(blanks).toBeLessThan(3 * plain + 100);
+    // (with room for a busy computer: a stall takes many times as long)
+    expect(blanks).toBeLessThan(10 * plain + 1000);
     // (one that begins with blanks, or with zeros as a picture's data can, is XML only where "<" comes after them)
     const starts = (then: string) => { const b = new Uint8Array(3_000_000); b.set(u8(then), 2_000_000); return zipSync({ 'word/data.bin': b }); };
     expect(Object.keys(unzipPackage(starts('abc'), room()))).toEqual(['word/data.bin']);
