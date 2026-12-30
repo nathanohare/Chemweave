@@ -14,7 +14,8 @@ import { Doc, type Shape } from '../src/model';
 import { dotCentres, hatchLines } from '../src/render/fills';
 import { imageCache, imageFor, onImageReady } from '../src/render/images';
 import { Renderer } from '../src/render/renderer';
-import { canMerge, deleteRow, isCovered, mergeDown, setRowSpan, setSpan, splitCell, type TableData } from '../src/table';
+import { canMerge, deleteRow, isCovered, mergeDown, setRowSpan, setSpan, splitCell } from '../src/table';
+import type { TableData } from '../src/model';
 
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
 
