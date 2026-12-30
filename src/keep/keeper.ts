@@ -5,7 +5,7 @@
 
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { Workspace, Tab, SaveHow } from '../workspace';
-import { type FileRef, stampOf, readRef, readPath, fileMissing, pathFound, baseName, extensionOf, withExtension, saveQuestionOpen } from '../io/files';
+import { type FileRef, stampOf, readRef, readPath, LOCK_FILE_MOST, showError, fileMissing, pathFound, baseName, extensionOf, withExtension, saveQuestionOpen } from '../io/files';
 import { readWebStamp } from '../ui/shell-guards';
 import { mayWrite, waitsForPermission } from '../recent-handles';
 import { isModal } from '../ui/popup-host';
@@ -218,6 +218,9 @@ export class Keeper {
     window.addEventListener('pointerdown', () => { this.pointerDown = true; }, true);
     window.addEventListener('pointerup', () => { this.pointerDown = false; }, true);
     window.addEventListener('pointercancel', () => { this.pointerDown = false; }, true);
+    // (let go of where the page isn't told: in another window, a dialog of the system's, or outside a browser's)
+    window.addEventListener('blur', () => { this.pointerDown = false; });
+    window.addEventListener('pointermove', (e) => { this.pointerDown = e.buttons !== 0; }, true);
     window.addEventListener('focus', () => { this.lastDisk = 0; this.lastLocks = 0; });
     if (desktop) {
       await this.whoAmI();
@@ -234,7 +237,9 @@ export class Keeper {
         left = left.filter((s) => s.started > restartMade);
       }
       if (left.length) await this.offer(left, true);
-    } catch { /* nothing to offer */ }
+    } catch (e) {
+      this.host.flash(`Could not search for recovery copies: ${e instanceof Error ? e.message : String(e)}`, 12000);
+    }
     void this.versions.tidy({ keep: this.prefs.versionsKeep, days: this.prefs.versionsDays }).catch(() => {});
   }
 
@@ -896,7 +901,7 @@ export class Keeper {
     await this.whoAmI();
     const lock = lockPath(path);
     let read: Uint8Array | null = null;
-    try { read = await readPath(lock); } catch {
+    try { read = await readPath(lock, LOCK_FILE_MOST); } catch {
       // (no lock file is no one; one that is there but can't be read, no permission or open in
       // another program, is someone's, as the desktop shell takes it too: someone unknown. This
       // app's own lock is known without reading it)
@@ -919,7 +924,7 @@ export class Keeper {
     }
     const owners = officeOwnerPaths(path);
     for (const p of owners) {
-      try { const h = parseOfficeOwner(await readPath(p)); if (h) return h; } catch { /* none */ }
+      try { const h = parseOfficeOwner(await readPath(p, LOCK_FILE_MOST)); if (h) return h; } catch { /* none */ }
     }
     // Word editing a file in OneDrive with AutoSave on writes no owner file, but still holds the file
     if (owners.length && (await invoke<boolean>('file_held', { path }).catch(() => false))) return { user: '', host: '', since: '', by: 'office' };
@@ -1108,7 +1113,7 @@ export class Keeper {
     if (own) this.going.set(path, path);
     return this.lockTurn(path, async () => {
       let owner: string | null | undefined;
-      try { owner = lockSession(new TextDecoder().decode(await readPath(path))); } catch { owner = undefined; }
+      try { owner = lockSession(new TextDecoder().decode(await readPath(path, LOCK_FILE_MOST))); } catch { owner = undefined; }
       // (a tab that opened the file again meanwhile has the lock now)
       if (own && this.hasLock(path)) { this.going.delete(path); return true; }
       const gone = (owner !== undefined && owner !== session) || (await invoke('remove_lock_file', { path, session }).then(() => true, () => false));
@@ -1150,7 +1155,10 @@ export class Keeper {
   /** File > Versions and Recovery > Recover Unsaved Work…: copies left by sessions that stopped unexpectedly. */
   async recoverCommand(): Promise<void> {
     let left: Session[] = [];
-    try { left = await this.recovery.leftOver(this.prefs.recoveryDays); } catch { /* none */ }
+    try { left = await this.recovery.leftOver(this.prefs.recoveryDays); } catch (e) {
+      await showError(`Could not search for recovery copies: ${e instanceof Error ? e.message : String(e)}`);
+      return;
+    }
     if (!left.length) {
       const m = this.prefs.recoveryMinutes;
       await choose('Recover Unsaved Work', `There is nothing to recover. ${m ? `While you work, each tab with unsaved changes is copied every ${m === 1 ? 'minute' : `${m} minutes`}; the copies are offered here if Chemweave closes before they are saved.` : 'Recovery copies are switched off (File ▸ Versions and Recovery ▸ AutoSave and Recovery Options).'}`, ['Close']);
