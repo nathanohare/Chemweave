@@ -1,0 +1,126 @@
+// @vitest-environment jsdom
+//
+// Lows of NMR lists, HRMS lines, melting and boiling points and SI pictures (coordinators #2758, #2765). The temperatures, pressures, shifts and masses
+// are made up: each test is of how a text is read, not of a compound.
+import { describe, expect, it, vi } from 'vitest';
+import { readMeltingPoint } from '../src/chem/bench';
+import { readBoilingPoint } from '../src/chem/boiling-point';
+import { parsePeakReport } from '../src/chem/nmr/check';
+import { readPeaks } from '../src/si/nmr';
+import { parseCompound, parseData } from '../src/si/si-import';
+import { SiPictures } from '../src/ui/si-picture';
+import { checkSpelling, spellingMenu } from '../src/ui/si-spell';
+import { typingPrefs } from '../src/text/typing';
+
+describe('physical data', () => {
+  it('water lost in brackets with the melting is a melting point', () => {
+    for (const t of ['120 °C (loses water, melts)', '120 °C (loses H2O, and melts)']) expect(readMeltingPoint([t]), t).toEqual({ c: 120 });
+    expect(readMeltingPoint(['120 °C (loses water)'])).toBeNull();
+    expect(readMeltingPoint(['120 °C (loses water, melts at 200 °C)'])).toEqual({ c: 200 });
+  });
+  it('water lost before a melting said to come later is none', () => {
+    for (const t of ['melts afterwards', 'melts afterward', 'melts subsequently', 'melts much later', 'melts shortly after']) expect(readMeltingPoint([`120 °C loses water and ${t}`]), t).toBeNull();
+    expect(readMeltingPoint(['120 °C loses water and melts'])).toEqual({ c: 120 });
+  });
+  it('a pressure is the boiling point’s own where another one after it is said to be the vapor pressure', () => {
+    for (const t of ['; VP 1 mm Hg', '. VP 1 mm Hg', ' with VP 1 mm Hg', ', P = 1 mm Hg', ' -- VP 1 mm Hg', ' ⇒ VP 1 mm Hg']) expect(readBoilingPoint([`100 °C, 10 mm Hg, at 25 °C${t}`]), t).toMatchObject({ estimate: true, from: { c: 100 } });
+    expect(readBoilingPoint(['100 °C, 10 mm Hg, at 25 °C'])).toEqual({ c: 100, estimate: false });
+    expect(readBoilingPoint(['100 °C, 10 mm Hg, at 25 °C; VP 1 mm Hg at 0 °C'])).toEqual({ c: 100, estimate: false });
+  });
+});
+
+describe('spectra', () => {
+  it('a range with the carbon after each end is one signal after “ppm” or with the carbon in brackets', () => {
+    const count = (t: string): number[] => [parsePeakReport(t).lists.flatMap((l) => l.peaks).length, readPeaks(t).peaks.length];
+    for (const t of ['(ppm) 14.1 C to 14.3 C, 21.0.', 'ppm 14.1 C–14.3 C, 21.0.', '14.1 (C) to 14.3 (C), 21.0.', '29.3 (CH2)–29.7 (CH2), 21.0.']) expect(count(`13C NMR (101 MHz, CDCl3) δ ${t}`), t).toEqual([2, 2]);
+    expect(count('13C NMR (101 MHz, CDCl3) δ 14.1 (C), 14.3 (C), 21.0.')).toEqual([3, 3]);
+  });
+  const hrms = (t: string) => { const c = parseCompound('1', 'Example', []); parseData(t, c); return { calcd: c.hrms_calcd, formula: (c.values.hrms as { formula?: string }).formula, said: c.warnings.join() }; };
+  // C10H12O: M 148.0883 from NIST monoisotopic masses (¹²C 12, ¹H 1.00782503223, ¹⁶O 15.99491461957), less an electron (CODATA 2018)
+  it('“calc.” in an HRMS line is read as “calcd”', () => {
+    expect(hrms('HRMS (EI) m/z calc. for C10H12O 148.0883, found 148.0885.')).toMatchObject({ calcd: '148.0883', formula: 'C10H12O' });
+    expect(hrms('HRMS (ESI): calc. [M+H]+ 149.0961, found 149.0960.').calcd).toBe('149.0961');
+  });
+  it('a formula without a charge before “calcd” is read', () => {
+    expect(hrms('HRMS (EI): C10H12O calcd 148.0883, found 148.0885.')).toMatchObject({ calcd: '148.0883', formula: 'C10H12O' });
+    expect(hrms('HRMS (ESI) m/z: C10H12O calcd 148.0883, found 148.0885.').said).toContain('no adduct is printed');
+  });
+});
+
+describe('previews of SI pictures', () => {
+  /** A PNG's start: its size, and its resolution across and down in pixels a meter (PNG 1.2, 4.1.1 and 4.2.4.2). */
+  const png = (w: number, h: number, x: number, y: number): Uint8Array => {
+    const b = new Uint8Array(8 + 25 + 21 + 12), v = new DataView(b.buffer), name = (at: number, s: string): void => { for (let i = 0; i < 4; i++) b[at + i] = s.charCodeAt(i); };
+    b.set([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]);
+    v.setUint32(8, 13); name(12, 'IHDR'); v.setUint32(16, w); v.setUint32(20, h); b.set([8, 6], 24);
+    v.setUint32(33, 9); name(37, 'pHYs'); v.setUint32(41, x); v.setUint32(45, y); b[49] = 1;
+    name(58, 'IEND');
+    return b;
+  };
+  it('have the proportions they are printed with', async () => {
+    const shown = async (file: Uint8Array): Promise<CSSStyleDeclaration> => {
+      const pictures = Object.create(SiPictures.prototype) as SiPictures;
+      Object.defineProperty(pictures, 'host', { value: { section: null, project: { readSectionFile: async () => file } } });
+      URL.createObjectURL = () => 'blob:example';
+      const box = pictures.preview('files/example.png', []);
+      await vi.waitFor(() => expect(box.querySelector('img')).not.toBeNull());
+      return box.querySelector('img')!.style;
+    };
+    // (twice as many pixels across as down for the same length: 200 × 100 pixels print as a square)
+    const [w, h] = (await shown(png(200, 100, 7874, 3937))).aspectRatio.split('/').map(Number);
+    expect(w / h).toBeCloseTo(1, 3);
+    expect((await shown(png(200, 100, 3937, 3937))).aspectRatio).toBeFalsy();
+  });
+});
+
+describe('Fix All in SI text', () => {
+  it('is undone, and done again, in one step', async () => {
+    const was = typingPrefs.spelling, g = globalThis as unknown as Record<string, unknown>;
+    typingPrefs.spelling = false;
+    g.CSS = { highlights: new Map() };
+    g.Highlight = class extends Set<Range> {};
+    Range.prototype.getClientRects = function (this: Range) { return (this.toString() === 'H2SO4' ? [{ left: 0, right: 10, top: 0, bottom: 10 }] : []) as unknown as DOMRectList; };
+    const box = document.createElement('div');
+    box.className = 'si-rich';
+    box.contentEditable = 'true';
+    box.tabIndex = 0;
+    box.innerHTML = '<div>in H2SO4 now</div><div>a line</div><div>of H2SO4 too</div><div>and H2SO4</div>';
+    document.body.append(box);
+    // (the browser's editing: a step for each change, taken back and done again one by one, as Chromium does it)
+    const undone: string[] = [], redone: string[] = [];
+    const step = (from: string[], to: string[], inputType: string): boolean => {
+      if (!from.length) return false;
+      to.push(box.innerHTML);
+      box.innerHTML = from.pop()!;
+      box.dispatchEvent(new InputEvent('input', { inputType }));
+      return true;
+    };
+    document.execCommand = ((command: string, _ui: boolean, value: string) => {
+      if (command === 'undo') return step(undone, redone, 'historyUndo');
+      if (command === 'redo') return step(redone, undone, 'historyRedo');
+      if (command !== 'insertHTML') return false;
+      undone.push(box.innerHTML);
+      const r = getSelection()!.getRangeAt(0);
+      r.deleteContents();
+      r.insertNode(document.createRange().createContextualFragment(value));
+      return true;
+    }) as typeof document.execCommand;
+    document.queryCommandState = () => false;
+    try {
+      const before = box.innerHTML;
+      checkSpelling(box);
+      spellingMenu(box, new MouseEvent('contextmenu', { clientX: 5, clientY: 5, cancelable: true }));
+      [...document.querySelectorAll<HTMLButtonElement>('.popup-menu button')].find((b) => b.textContent!.startsWith('Fix All'))!.click();
+      const after = box.innerHTML;
+      expect(box.querySelectorAll('sub')).toHaveLength(6);
+      for (let i = 0; i < 2; i++) {
+        document.execCommand('undo');
+        await Promise.resolve();
+        expect(box.innerHTML).toBe(before);
+        document.execCommand('redo');
+        await Promise.resolve();
+        expect(box.innerHTML).toBe(after);
+      }
+    } finally { typingPrefs.spelling = was; box.remove(); }
+  });
+});

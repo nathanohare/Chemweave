@@ -512,10 +512,15 @@ const IONIZED_BY = /^[[({]{0,2}\s?(?:HR-?)?(?:[nμµ]-?)?(?:GC-?)?(?:ESI|EI|CI|N
  * [C10H13O]⁺ 149.0961". One with an adduct, "[M + H]⁺ calcd", stays as it is, and so does an ionization's name, "ESI+ calcd":
  * what stands in round brackets right after "HRMS" is one whatever its name, "HRMS (Q-TOF)+" (parseHrms reads it), but for a formula with a count, "HRMS (C8H9O2)+".
  */
-function ionAfterCalcd(t: string): string {
+function ionAfterCalcd(text: string): string {
+  // ("calc." is "calcd")
+  const t = text.replace(/\bcalc\.(?=\s{0,3}(?:for\b|mass\b|[[({A-Z\d]))/gi, 'calcd');
   const m = /\b(calc(?:ulate)?d\.?)(?:\s?for)?[\s:=,]{0,3}(?=\d{2,5}\.\d{3})/i.exec(t);
   if (!m || search(ADDUCT, t)) return t;
   const from = Math.max(0, m.index - 90), ion = /(?:^|[\s:,)])([[{(A-Z][^\s,;:]{1,80}[+⁺\-−⁻])[\s,;:.]{0,3}\(?$/.exec(t.slice(from, m.index));
+  // (a formula with no charge too, "C10H12O calcd 148.0888": one of carbon and hydrogen, no name)
+  const neutral = ion ? null : /(?:^|[\s:,)])(C[\d₀-₉]{0,3}H[\d₀-₉]{1,3}(?:[A-Z][a-z]?[\d₀-₉]{0,3}){0,8})[\s,;:.]{0,3}\(?$/.exec(t.slice(from, m.index));
+  if (neutral) { const at = from + neutral.index + neutral[0].indexOf(neutral[1]); return `${t.slice(0, at)}${m[1]} for ${neutral[1]} ${t.slice(m.index + m[0].length)}`; }
   if (!ion || IONIZED_BY.test(ion[1]) || !/[\d₀-₉]/.test(ion[1]) || !balanced(ion[1].replace(/[[{]/g, '(').replace(/[\]}]/g, ')'))) return t;
   const at = from + ion.index + ion[0].indexOf(ion[1]), head = search(KEY.get('hrms')!, t);
   if (head && ion[1].startsWith('(') && !(/[A-Za-z)][\d₀-₉]{1,3}(?![\d₀-₉])/.test(ion[1]) && !/[-‐‑/]./.test(ion[1])) && /^[\s:,-]{0,4}$/.test(t.slice(head.end, at))) return t;
