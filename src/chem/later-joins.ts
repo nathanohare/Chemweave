@@ -168,7 +168,8 @@ export function metalEnds(doc: Doc, id: number, /** Told when several different 
   // (a diazo compound's anion, EtO2CCN2−, holds a metal by its carbon: diazoOnMetal in given-pairs.ts)
   if (isDiazoAnion(a.label)) return out;
   const label = a.label;
-  const lines = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!);
+  // (one that only touches it, a hydrogen or ionic bond, is no line of its own)
+  const lines = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b.display !== 'hydrogen' && b.display !== 'ionic');
   // (a drawn dative bond, as a file gives such a line back, is one line as well: to a metal, or to a boron or another atom that takes the pair)
   // (an oxide's arrow starts where oxideStart says: the N of an N-oxide, the S of a sulfoxide)
   // (as are several, PhCH2NH2 between two metals: each from an atom with a pair, one drawn at a letter from that one)
