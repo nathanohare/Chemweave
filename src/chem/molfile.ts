@@ -1189,7 +1189,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   const attach = new Map<number, number>();
   // Labels written as their atoms: where each starts, so a bond's BeginAttach or EndAttach (the
   // character of the label it meets) picks its atom: F–CH2CH2–Cl has F and Cl on different carbons.
-  const labelAt = new Map<number, { base: number; label: string; ext: number; read: number; n: number; kept?: MiniGraph }>();
+  const labelAt = new Map<number, { base: number; label: string; ext: number; read: number; n: number; kept?: MiniGraph; metal?: number }>();
   // (and where metals' lines to a label join it when not one at a time by their characters: metalEnds)
   const ends = new Map<number, { of: number; k: number; gives: boolean }>();
   // (an N2, O2 or CH2CH2 label between two atoms: the bond that meets a later atom of it, and which; labelBridge)
@@ -1211,6 +1211,11 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (an oxide's arrow attached to no letter, from the N of Me2NCH2: oxideStart)
     if (L && id === b.a1 && !b.beginAttach && isOxideBond(doc, b)) return L.base + Math.min(oxideStart(doc, b), L.n - 1);
     const i = !L ? 0 : id === b.a1 ? b.beginAttach : id === b.a2 ? b.endAttach : 0;
+    // (a lone pair drawn to a metal's label is the metal's wherever that is written, ClPd, [ClPd]+ or OTfAg, and whichever end the bond starts from; but its Cl can give one to a boron)
+    if (L?.metal !== undefined && (dative.has(b.id) || b.display === 'dative')) {
+      const o = doc.atoms.get(b.a1 === id ? b.a2 : b.a1);
+      if (o && !isMetalAtom(o) && !(i && ATE.has(o.z)) && (isMetalAtom(doc.atoms.get(id)) || (!i && b.display === 'dative' && b.a2 === id))) return L.base + L.metal;
+    }
     // (an oxoanion's coordination bond meets one of its oxygens, not the atom they all stand on, and
     // two metals on one sulfate take a charged oxygen each, in the order the bonds were drawn)
     const onO = i ? undefined : anionAt.get(id);
@@ -1723,7 +1728,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (also one with its group kept from the file, where that group is the label read as written,
     // atom for atom: then its atoms are the label's in the same order)
     const asWritten = (): boolean => readAsWritten(labelGraph(a.label!, own, doc.degree(id)), g!);
-    if (a.label && (!a.group || asWritten()) && g.atoms.length > 1 && !(isCarbonylLabel(a.label) && toMetal(id))) labelAt.set(id, { base, label: a.label, ext: swapped ? own + 1 : own, read: swapped ? 1 : own - later, n: g.atoms.length, ...(a.group ? { kept: g } : {}) });
+    if (a.label && (!a.group || asWritten()) && g.atoms.length > 1 && !(isCarbonylLabel(a.label) && toMetal(id))) labelAt.set(id, { base, label: a.label, ext: swapped ? own + 1 : own, read: swapped ? 1 : own - later, n: g.atoms.length, ...(a.group ? { kept: g } : {}), ...(g.atoms.filter((x) => isMetal(x.z)).length === 1 ? { metal: g.atoms.findIndex((x) => isMetal(x.z)) } : {}) });
     if (a.label && !a.group && !a.charge && doc.degree(id) > 1) g = wholeNitrate(g);
     const onO = a.label ? oxoanionOxygens(g) : [];
     if (onO.length) anionAt.set(id, onO);

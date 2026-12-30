@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 //
-// Found by the outside reviews of merged work (coordinators #2898, #2899): dative bonds to a metal written last in its label, numbered
+// Found by the outside reviews of merged work (coordinators #2898 to #2901, #2906): dative bonds to a metal written last in its label, numbered
 // repeats with wavy double bonds, ligands taken without their metal, chair ring bonds, lone isotope ions, and alkylidenes with a count.
 // (no source needed for any structure here but where one is given: made-up compounds, each read before and after it is saved, copied or drawn another way)
 
 import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { axialTags } from '../src/chem/axial';
 import { countElectrons, countSummary } from '../src/chem/electrons';
-import { savedMolfile, smilesMolfile } from '../src/chem/molfile';
+import { savedMolfile, smilesMolfile, toMolfile } from '../src/chem/molfile';
 import { stepRing, viewRingOf, type RingStep } from '../src/chem/ring-views';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
@@ -35,7 +36,7 @@ describe('a dative bond to a metal written last in its label', () => {
     return [...molblock.matchAll(/^M {2}V30 \d+ 9 (\d+) (\d+)/gm)].map((m) => `${sym.get(m[1])}>${sym.get(m[2])}`);
   };
   it('goes to the metal in a molfile when a CDXML file attaches it at the metal’s letter', () => {
-    for (const [label, metal, at] of [['ClPd', 'Pd', 2], ['ClAu', 'Au', 2], ['BrMg', 'Mg', 2], ['Cl2Pd', 'Pd', 3], ['ClPd', 'Pd', 0]] as const) {
+    for (const [label, metal, at] of [['ClPd', 'Pd', 2], ['ClAu', 'Au', 2], ['BrMg', 'Mg', 2], ['Cl2Pd', 'Pd', 3], ['ClPd', 'Pd', 0], ['OTfAg', 'Ag', 0], ['CH3Pd', 'Pd', 0]] as const) {
       const doc = new Doc();
       doc.edit('Draw', () => {
         const p = doc.addAtom(0, 0, 15).id, m = doc.addAtom(20, 0, 6, { label }).id;
@@ -44,7 +45,7 @@ describe('a dative bond to a metal written last in its label', () => {
         if (at) doc.updateBond(b.id, { endAttach: at });
       });
       const xml = writeCdxml(doc);
-      if (at) expect(xml).toMatch(new RegExp('EndAttach="' + at + '"'));
+      if (at) expect(xml).toContain(`EndAttach="${at}"`);
       const back = readCdxml(xml).doc;
       expect(coordination(molfileToSave(back, [...back.atoms.keys()]).molblock), `${label} ${at}`).toEqual([`P>${metal}`]);
     }
@@ -194,5 +195,115 @@ describe('alkylidenes and chains with a count', () => {
     for (const label of ['W(CHtBu)2Me2', 'W(CHtBu)2Cl2', 'W(CHtBu)2(CO)4', 'W(CHPh)2C5H5', 'WCl(=CHMe)2Ph']) expect(smiles(labelled(label).doc).match(/=\[W\]|\[W\]=|\[W\]\([^=]*=|=\[CH\]/g)?.length ?? 0, label).toBeGreaterThan(1);
     // (the Ph with a ligand after it could be the chain's or the metal's: not read)
     expect(smiles(labelled('PtCl(CHMe)2Ph(PMe3)').doc)).toBe('*');
+  });
+});
+
+describe('labels of carbenes and alkylidenes', () => {
+  const of = (label: string): { smiles: string; count: string } => {
+    const doc = new Doc(); let id = 0;
+    doc.edit('Draw', () => { id = doc.addAtom(0, 0, 6, { label }).id; });
+    return { smiles: smiles(doc), count: countElectrons(doc, id).map(countSummary).join() };
+  };
+  const same = (a: string, b: string): void => expect(of(a), a).toEqual(of(b));
+  it('counts the two hydrides of RuH2IPr as the structure has them', () => {
+    // (no source needed: the same label with its brackets written)
+    same('RuH2IPr', 'RuH2(IPr)');
+    same('RuH2IPr(CO)3', 'RuH2(IPr)(CO)3');
+    expect(of('RuH2IPr').count).toBe('Ru(II), d⁶, 12 electrons · MLX₂');
+    expect(of('PdCl2IMesH2O').count).toBe(of('PdCl2(IMes)(H2O)').count);
+  });
+  it('reads IPrH2 and IMesH2 after any metal or group as the saturated carbene, with no hydrides', () => {
+    // (no source needed: each compared with its label under the ligand's own name, SIPr or SIMes, the IPr or IMes with two more hydrogens on its ring)
+    for (const [label, plain] of [['PtIPrH2Cl2', 'Pt(SIPr)Cl2'], ['RuIMesH2Cl2', 'Ru(SIMes)Cl2'], ['RhIPrH2Cl(COD)', 'Rh(SIPr)Cl(COD)'], ['AuMeIPrH2', 'AuMe(SIPr)'], ['AuMeH2IPr', 'AuMe(SIPr)'], ['RuIMesH2Cl2(CHPh)(PCy3)', 'Ru(SIMes)Cl2(CHPh)(PCy3)']]) same(label, plain);
+    for (const x of ['OSiMe3', 'OTMS', 'OCy', 'OTFA', 'NMe2', 'N(SiMe3)2', 'NH2']) same(`AuIPrH2${x}`, `Au(SIPr)(${x})`);
+    same('AuIPrH2OH2+', 'Au(SIPr)(OH2)+');
+    // (and SIPr by that name)
+    same('PtSIPrCl2', 'Pt(SIPr)Cl2'); same('PtIPrCl2', 'Pt(IPr)Cl2'); same('AuIPrOSiMe3', 'Au(IPr)(OSiMe3)');
+  });
+  it('takes the anion of an unbracketed salt with H2IMes off the metal, as with SIMes', () => {
+    same('Rh(H2IMes)(MeCN)3OTf', 'Rh(SIMes)(MeCN)3OTf');
+    same('CpRu(H2IMes)(MeCN)2PF6', 'CpRu(SIMes)(MeCN)2PF6');
+    expect(of('Rh(H2IMes)(MeCN)3OTf').count).toBe('Rh(I), d⁸, 16 electrons · [ML₄]⁺');
+  });
+  it('keeps an alkylidene on the metal beside deuterium, THF, THT, THP or TMS', () => {
+    const ligand = (label: string, alone: string): void => { const parts = of(label).smiles.split('.'); expect(parts, label).toContain(read(alone)); expect(parts.some((x) => /=\[(?:Pd|Ru|W|Ta)\]|\[(?:Pd|Ru|W|Ta)\](?:\(\[[^\]]+\]\)){0,3}=/.test(x)), `${label} ${parts.join('.')}`).toBe(true); };
+    // (no source needed: each ligand as its abbreviation spells it, free of the metal, as SMILES leaves out its dative bond)
+    ligand('Pd(CHC6D5)2(THF)', 'C1CCOC1'); ligand('RuCl2(CDPh)(PCy3)(THF)', 'C1CCOC1'); ligand('W(CDPh)(CO)4(THF)', 'C1CCOC1'); ligand('Pd(CHC6D5)2(THT)', 'C1CCSC1');
+    ligand('RuCl2(CHPh)(PCy3)(ODMe)', '[2H]OC'); ligand('RuCl2(CHPh)(PCy3)(NDMe2)', '[2H]N(C)C'); ligand('Pd(NCCD3)(CHTMS)2', '[2H]C([2H])([2H])C#N'); ligand('Pd(NCCD3)(CHiPr)2', '[2H]C([2H])([2H])C#N');
+    // (no source needed: the same label without its deuterium)
+    for (const [label, plain] of [['Cp2Ta(CDtBu)Cl', 'Cp2Ta(CHtBu)Cl'], ['RuCl2(CDiPr)(PCy3)2', 'RuCl2(CHiPr)(PCy3)2'], ['W(CHPh)(NDPh)Cl2', 'W(CHPh)(NHPh)Cl2']]) {
+      const d = of(label);
+      expect(d.smiles, label).toContain('[2H]');
+      expect(d.count, label).toBe(of(plain).count);
+      expect(d.smiles.split('=').length, label).toBe(of(plain).smiles.split('=').length);
+    }
+  });
+  it('counts alkylidenes of two kinds, or one beside chlorides, as the double bonds they are', () => {
+    // A Schrock alkylidene is an X2 ligand (Crabtree, The Organometallic Chemistry of the Transition Metals, 6th ed., 2014, ch. 11)
+    for (const label of ['W(CHtBu)(CHPh)Cl2', 'W(CHtBu)Cl4']) expect(of(label).count, label).toBe('W(VI), d⁰, 12 electrons · MX₆');
+    expect(of('Ta(CHtBu)(CH2tBu)3').count).toBe('Ta(V), d⁰, 10 electrons · MX₅');
+    // (one its structure has in a chain is not counted as one)
+    expect(of('PdCl(CHMe)Ph').count).not.toContain('MX₄');
+  });
+  it('still reads the stable alkylidenes of W and those written MeCH as such beside a phenyl', () => {
+    // Schrock's neopentylidenes: Schrock, Chem. Rev. 2002, 102, 145
+    for (const label of ['W(CHtBu)2Ph', 'PtCl(MeCH)2Ph', 'Ta(CHtBu)2Me']) expect(of(label).smiles.match(/=\[(?:W|Pt|Ta)\]|\[(?:W|Pt|Ta)\](?:\(\[Cl\]\))?\(?=/g)?.length, `${label} ${of(label).smiles}`).toBeGreaterThan(0);
+    expect(of('W(CHtBu)2Ph').count).toBe('W(V), d¹, 11 electrons · MX₅');
+  });
+});
+
+describe('a side chain on a ring that is drawn in another shape', () => {
+  const step = (doc: Doc, s: RingStep): void => { const r = viewRingOf(doc, [...doc.atoms.keys()].slice(0, 6)); if ('why' in r) throw new Error(r.why); doc.edit('Turn', () => stepRing(doc, r.ring, s)); };
+  /** A cyclohexylidene drawn flat with =CH–CH=C=CH–Cl on ring atom `place`, its C–Cl along the allene, and a methyl or not. */
+  const allene = (place: number, side: 1 | -1, display: BondDisplay, methyl: boolean): Doc => {
+    const doc = new Doc(), L = doc.style.bondLength, dir = (d: number) => ({ x: L * Math.cos((d * Math.PI) / 180), y: L * Math.sin((d * Math.PI) / 180) });
+    doc.edit('Draw', () => {
+      const ring = Array.from({ length: 6 }, (_, i) => { const d = dir(60 * i + 30); return doc.addAtom(d.x, d.y, 6).id; });
+      ring.forEach((id, i) => doc.addBond(id, ring[(i + 1) % 6]));
+      const out = 60 * place + 30;
+      let at = ring[place];
+      const go = (d: number, order: 1 | 2, z = 6): number => { const a = doc.atoms.get(at)!, v = dir(d), n = doc.addAtom(a.x + v.x, a.y + v.y, z).id, b = doc.addBond(at, n, order)!; at = n; return b.id; };
+      go(out, 2); go(out + side * 60, 1); go(out, 2); go(out, 2);
+      doc.updateBond(go(out, 1, 17), { display });
+      if (methyl) { const r = ring[(place + 2) % 6], a = doc.atoms.get(r)!, v = dir(60 * ((place + 2) % 6) + 30); doc.addBond(r, doc.addAtom(a.x + v.x, a.y + v.y, 6).id); }
+    });
+    return doc;
+  };
+  const axis = (doc: Doc): string => { const t = axialTags(toMolfile(doc, doc.atoms.keys()).molblock); return [...t.atoms, ...t.bonds].map((x) => x[1]).join(); };
+  it('keeps the axial isomer of an allene whose wedge is drawn straight along it, and has it back when the ring is flat again', () => {
+    const wrong: string[] = [];
+    for (let place = 0; place < 6; place++) for (const side of [1, -1] as const) for (const display of ['wedge', 'hashWedge'] as const) for (const methyl of [false, true]) for (const shape of ['chair', 'chair-flip', 'boat'] as const) {
+      const doc = allene(place, side, display, methyl), was = axis(doc);
+      expect(was).toMatch(/^\(?[RSMP]a?\)?$/i);
+      step(doc, shape);
+      const there = axis(doc);
+      step(doc, 'flat');
+      if (there !== was || axis(doc) !== was) wrong.push(`${place} ${side} ${display} ${methyl} ${shape}: ${was} ${there} ${axis(doc)}`);
+    }
+    expect(wrong).toEqual([]);
+  });
+  it('is read in a moment where a file repeats its wedge a thousand times', () => {
+    const doc = new Doc(), L = doc.style.bondLength;
+    let away = 0, oxygen = 0;
+    doc.edit('Draw', () => {
+      const ring = Array.from({ length: 6 }, (_, i) => doc.addAtom(L * Math.cos(((60 * i + 30) * Math.PI) / 180), L * Math.sin(((60 * i + 30) * Math.PI) / 180), 6).id);
+      ring.forEach((id, i) => doc.addBond(id, ring[(i + 1) % 6]));
+      const add = (from: number, x: number, y: number, order: 1 | 2, z = 6) => { const a = doc.atoms.get(from)!, n = doc.addAtom(a.x + x * L, a.y + y * L, z).id; doc.addBond(from, n, order); return n; };
+      const ch = add(ring[1], 0, 1, 2);
+      away = add(ch, 0.87, 0.5, 1);
+      oxygen = add(away, 0, 1, 1, 8);
+      add(away, 0.87, -0.5, 1);
+      add(ring[4], 0, -1, 1);
+    });
+    step(doc, 'chair');
+    const xml = writeCdxml(doc);
+    const bond = [...xml.matchAll(/<b\b[^>]*\/>/g)].map((m) => m[0]), nth = [...doc.bonds.values()].findIndex((b) => b.a1 === away && b.a2 === oxygen);
+    const wedge = bond[nth].replace('/>', ' Display="WedgeBegin"/>');
+    const many = readCdxml(xml.replace(bond[nth], Array.from({ length: 1000 }, (_, k) => wedge.replace(/ id="\d+"/, ` id="${90000 + k}"`)).join(''))).doc;
+    expect(many.bonds.size).toBeGreaterThan(1000);
+    const from = performance.now();
+    toMolfile(many, many.atoms.keys());
+    // (12.7 s before; far more than it takes, for a busy machine)
+    expect(performance.now() - from).toBeLessThan(4000);
   });
 });

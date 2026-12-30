@@ -130,7 +130,8 @@ function metalsAtGroups(doc: Doc, ids: ReadonlySet<number>): number[] {
   for (const g of keptRepeatGroups(doc)) {
     const across = g.crossing.map((c) => far(doc.bonds.get(c.bond)!, c.inner)), taken = across.filter((id) => ids.has(id)).length;
     // (and one that the brackets have beside its ligand, whose count is the complex's: withoutAcceptors takes them off)
-    if (!taken && g.inner.some((id) => ids.has(id))) for (const id of g.inner) if (beside.has(id)) out.add(id);
+    // (and one across brackets round the ligand alone)
+    if (!taken && g.inner.some((id) => ids.has(id))) for (const id of [...g.inner, ...across]) if (beside.has(id)) out.add(id);
     if (!taken || (taken === 1 && across.length > 1)) continue;
     const inner = new Set(g.inner), next = [...g.inner, ...across].filter((id) => beside.has(id));
     for (const id of next) out.add(id);
