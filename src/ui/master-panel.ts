@@ -7,7 +7,7 @@
 
 import { addInfo } from './info-tip';
 import type { Caption, Doc, Placeholder } from '../model';
-import { type Deck, type Master, type Corner, type Image, type PlaceholderFmt, DECORS, type Decor, frameFields, masterFmt, placeholderRect } from '../deck/deck';
+import { type Deck, type Master, type Corner, type Image, type PlaceholderFmt, DECORS, type Decor, frameFields, masterFmt, turnedRect } from '../deck/deck';
 import { MASTER_PAGE, captionLook, withLayout } from '../deck/master-view';
 import { scaleStyleTo, STYLE_LIMITS, withinRange } from '../drawing-styles';
 
@@ -247,13 +247,14 @@ export class MasterPanel {
     if (picked.length === 1) {
       this.sub('Box');
       const { w: sw, h: sh } = deck.size;
-      const rect = () => placeholderRect(first()!, base());
+      // (its box as it stands on the page, that of text running down too)
+      const rect = () => turnedRect(first()!, base());
       const place = (patch: { x?: number; y?: number; w?: number; h?: number }) => {
         const c = first();
         if (!c) return;
         const r = rect();
         const f = { x: patch.x ?? r.x1, y: patch.y ?? r.y1, w: patch.w ?? r.x2 - r.x1, h: patch.h ?? r.y2 - r.y1 };
-        const fields = frameFields({ ph: c.ph!, ...f, justify: c.justify, ...(c.inBox ? { text: c.inBox } : {}) }, { title: base() ?? {}, subtitle: base() ?? {}, body: base() ?? {} });
+        const fields = frameFields({ ph: c.ph!, ...f, justify: c.justify, vert: c.dir, ...(c.inBox ? { text: c.inBox } : {}) }, { title: base() ?? {}, subtitle: base() ?? {}, body: base() ?? {} });
         edit('Move Placeholder', () => ({ x: fields.x, y: fields.y, wrap: fields.wrap, boxH: fields.boxH, ...(c.inBox ? { inBox: fields.inBox } : {}) }));
       };
       // (a width or height must be within its box's limits, 0.5% to 1000% of the slide; a box can start off the slide, so X and Y can be anything)
