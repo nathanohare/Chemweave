@@ -1071,6 +1071,15 @@ class Writer {
     return out;
   }
 
+  /** The colors the theme colors in a slide's XML come to, by the name each is used by, or none: choosing other ones in PowerPoint changes only the theme's part. */
+  private themeUsed(xml: string, layout: LayoutId): Record<string, string> | undefined {
+    const art = this.deck.master.art, slots = this.themeSlots, out: Record<string, string> = {};
+    if (!art?.theme || !slots) return undefined;
+    const map: Record<string, string> = { ...USUAL_CLRMAP, ...(art.clrMap ?? {}), ...(art.layouts?.[layout]?.clrMap ?? {}) };
+    for (const [, name] of xml.matchAll(/<a:schemeClr val="(\w+)"/g)) { const hex = slots[map[name] ?? name]; if (hex) out[name] = hex.toLowerCase(); }
+    return Object.keys(out).length ? out : undefined;
+  }
+
   /** The slide's placeholders' places among the layout's (1 is the first), whatever order they are written in. */
   private phAt = new Map<Caption, number>();
 
@@ -1801,7 +1810,7 @@ class Writer {
       // (and a print of its background, transition and Hide Slide, as written: a change to those in
       // PowerPoint is a change to the slide too, coordinators #710)
       const look = slideSettingsPrint(new DOMParser().parseFromString(`<p:sld ${XMLNS}${showAttrs}><p:cSld>${bg}</p:cSld>${transitionXml(s.transition)}${timing()}</p:sld>`, 'application/xml').documentElement, (x) => readTransition(x, () => undefined), (rid) => { const b = this.bgPictures.get(rid); return b ? bytesHash(b) : ''; }, shapeIdsInXml(`${GROUP}${out.join('')}`));
-      part = { [TAG.canvasPart]: JSON.stringify({ ...where, print: slidePrintXml(`<p:spTree ${XMLNS}>${GROUP}${out.join('')}</p:spTree>`), look, pics: picturePrintsXml(out.join(''), (id) => this.mediaPrints.get(this.mediaOf.get(`${path} ${id}`) ?? '')) }), ...(keep ? { [TAG.canvasKeep]: JSON.stringify(keep) } : {}) };
+      part = { [TAG.canvasPart]: JSON.stringify({ ...where, print: slidePrintXml(`<p:spTree ${XMLNS}>${GROUP}${out.join('')}</p:spTree>`), look, theme: this.themeUsed(`${bg}${out.join('')}`, s.layout), pics: picturePrintsXml(out.join(''), (id) => this.mediaPrints.get(this.mediaOf.get(`${path} ${id}`) ?? '')) }), ...(keep ? { [TAG.canvasKeep]: JSON.stringify(keep) } : {}) };
     }
     const refTag = slideRefsTag(s);
     const stepTag = stepsTag(doc, drawings.map((d) => d.sel));

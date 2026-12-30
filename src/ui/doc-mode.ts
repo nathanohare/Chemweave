@@ -4635,10 +4635,12 @@ export class DocumentMode {
         const obj = this.formAt(f, ed, p, o);
         if (obj !== undefined) { void this.indexes.fill(obj); return; }
       }
-      const box = over !== null && !c ? f.t.objects[over] : undefined, held = box?.kind === 'textbox' ? objectOffsets(f.t.runs).get(over!) : undefined;
-      const mark = held !== undefined ? rt.sliceRuns(f.t.runs, held, held + 1)[0] : undefined, hidden = !!this.coveredBy(e.clientX, e.clientY);
-      // (not in one that is deleted)
-      if (box?.kind === 'textbox' && !(mark && (parseRev(mark.rev)?.kind === 'del' || f.gone?.(mark))) && box.runs.some((r) => r.obj !== undefined && f.t.objects[r.obj]?.kind === 'form') && this.startBox(over!) && f.box) {
+      // (a text box is in the text, or in the cell under the point)
+      const box = over !== null && (!c || f.t.objects[over]?.kind === 'textbox') ? f.t.objects[over] : undefined;
+      const mark = box?.kind === 'textbox' ? (runs ?? f.t.runs).find((r) => r.obj === over) : undefined, hidden = !!this.coveredBy(e.clientX, e.clientY);
+      // (not in one that is deleted, or in a table that is)
+      const deleted = !!c && f.t.runs.some((r) => r.obj === c.id && parseRev(r.rev)?.kind === 'del');
+      if (box?.kind === 'textbox' && !deleted && !(mark && (parseRev(mark.rev)?.kind === 'del' || f.gone?.(mark))) && box.runs.some((r) => r.obj !== undefined && f.t.objects[r.obj]?.kind === 'form') && this.startBox(over!) && f.box) {
         const ed = f.box.ed, obj = this.formAt(f, ed, p, offsetAt(ed.layout(), p.x, p.y));
         if (obj !== undefined) { void this.indexes.fill(obj); return; }
         // (elsewhere in a shape, a click picks it)
