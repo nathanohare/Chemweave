@@ -10,7 +10,7 @@ import { htmlToRich } from '../text/html';
 import { fitParas, paraCount } from '../text/paragraphs';
 import { plainText } from '../richtext';
 import { chunkKey } from './docx-base';
-import { readRtf } from './rtf';
+import { isRtf, readRtf } from './rtf';
 
 /** Embedded text, with what its fields need to show their text (a citation's references and style). */
 export type ChunkText = Pick<DocText, 'runs' | 'paras' | 'objects'> & Partial<DocText>;
@@ -47,7 +47,7 @@ const MAX_TAGS = 500_000;
 export function chunkText(bytes: Uint8Array, docx: (b: Uint8Array) => DocText, warn: (w: string) => void, partial?: (what: 'pictures' | 'tables') => void, says?: ChunkSays): ChunkText | null {
   if (bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 3 && bytes[3] === 4) return docx(bytes);
   const head = byteText(bytes.subarray(0, 2048)).replace(/^\u00ef\u00bb\u00bf/, '').trimStart();
-  if (head.startsWith('{\\rtf')) {
+  if (isRtf(bytes)) {
     const got = readRtf(bytes);
     for (const w of got.warnings) warn(w);
     return got.doc;

@@ -325,7 +325,7 @@ describe('Slide guides and rulers', () => {
     if (view) d.settings.view = { ...defaultView(d.size), ...view };
     const before = { steps: d.historyLength, edits: d.edits, view: structuredClone(d.settings.view) };
     const host = document.createElement('div');
-    const drag = runnable<((...a: unknown[]) => void) & { shown: () => { view: SlideView } | null }>(`let guideDrag = null;\n${mainBody('function slideViewOf(')}\n${mainBody('function startGuideDrag(')}`, 'Object.assign(startGuideDrag, { shown: () => guideDrag })', {
+    const drag = runnable<((...a: unknown[]) => void) & { shown: () => { view: SlideView } | null }>(`let guideDrag = null, dropGuideDrag = null;\n${mainBody('function slideViewOf(')}\n${mainBody('function startGuideDrag(')}`, 'Object.assign(startGuideDrag, { shown: () => guideDrag })', {
       finishTyping: noop, host, defaultView, rulerText, addEventListener: window.addEventListener.bind(window), removeEventListener: window.removeEventListener.bind(window),
       renderer: { overlay: document.createElement('canvas'), view: { ox: 100, oy: 100, scale: 1 }, repaintAll: noop }, editor: { requestScene: noop },
       rulerPrefs: { units: 'in', from: 'corner' }, guideTip: { show: noop, hide: noop },

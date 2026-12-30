@@ -712,7 +712,8 @@ export class TextEditing {
   goIntoLink(span: LinkSpan, place: Place): void {
     if (!this.collapsed && this.start >= span.start && this.end <= span.end) return;
     const at = place.offset;
-    this.setCaret(at > span.start && at <= span.end ? place : Math.max(span.start + 1, Math.min(at, span.end)));
+    // (past the whole of its first character: an emoji is two or more of the text's)
+    this.setCaret(at > span.start && at <= span.end ? place : Math.max(Math.min(charAfter(this.text, span.start), span.end), Math.min(at, span.end)));
   }
 
   /**
@@ -759,11 +760,11 @@ export class TextEditing {
     this.commit('link', t, this.collapsed ? got.end : start, got.end);
   }
 
-  /** Link start..end to `link`, leaving the selection as it is (a link made as it is typed, so Undo puts the caret back where it was, not around the address). `level`: figures of it set lower as those of a formula (Fe3O4@SiO2, before the rest was typed) go back on the line; an address wholly lowered stays so, and a raised reference mark against it stays raised. */
-  linkRange(start: number, end: number, link: string, level = false): void {
+  /** Link start..end to `link`, leaving the selection as it is (a link made as it is typed, so Undo puts the caret back where it was, not around the address). `level`: formula style comes off it, and with `lowered` figures of it set lower as those of a formula (Fe3O4@SiO2, before the rest was typed) go back on the line; an address wholly lowered stays so, and a raised reference mark against it stays raised. */
+  linkRange(start: number, end: number, link: string, level = false, lowered = level): void {
     const got = setLinkRuns(this.t.runs, start, end, link);
     if (level) {
-      const all = rt.sliceRuns(got.runs, start, end).every((r) => r.sub);
+      const all = !lowered || rt.sliceRuns(got.runs, start, end).every((r) => r.sub);
       got.runs = rt.applyStyle(got.runs, start, end, { formula: undefined, ...(all ? {} : { sub: undefined }) });
     }
     this.commit('link', { ...this.t, runs: got.runs }, this.anchor, this.focus);

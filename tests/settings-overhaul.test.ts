@@ -132,9 +132,9 @@ describe('SettingsWindow alias routing, search highlighting, perFile scope and R
     });
 
     sw.open('mode-colours');
-    await new Promise((r) => setTimeout(r, 10));
     const win = document.querySelector<HTMLDialogElement>('dialog.settings-window')!;
-    expect(win.querySelector('.sw-list button.on')?.getAttribute('data-page')).toBe('appearance');
+    // (the page is up a frame after it opens)
+    await vi.waitFor(() => { expect(win.querySelector('.sw-list button.on')?.getAttribute('data-page')).toBe('appearance'); expect(win.querySelector<HTMLButtonElement>('.sw-apply')!.title).not.toBe(''); });
     expect(win.querySelector<HTMLElement>('.sw-scope-badge')!.hidden).toBe(true);
     expect(win.querySelector<HTMLButtonElement>('.sw-default')!.hidden).toBe(true);
     expect(win.querySelector<HTMLButtonElement>('.sw-reset')!.hidden).toBe(false);
@@ -151,21 +151,17 @@ describe('SettingsWindow alias routing, search highlighting, perFile scope and R
     search.value = '';
     search.dispatchEvent(new Event('input', { bubbles: true }));
     win.querySelector<HTMLButtonElement>('.sw-list button[data-page="style"]')!.click();
-    await new Promise((r) => setTimeout(r, 10));
-    expect(win.querySelector<HTMLElement>('.sw-scope-badge')!.hidden).toBe(false);
+    await vi.waitFor(() => { expect(win.querySelector<HTMLElement>('.sw-scope-badge')!.hidden).toBe(false); });
     expect(win.querySelector<HTMLButtonElement>('.sw-default')!.hidden).toBe(false);
     expect(win.querySelector<HTMLButtonElement>('.sw-reset')!.hidden).toBe(true);
 
     // Switch back to 'appearance' and confirm Reset Page
     win.querySelector<HTMLButtonElement>('.sw-list button[data-page="appearance"]')!.click();
-    await new Promise((r) => setTimeout(r, 10));
+    await vi.waitFor(() => { expect(win.querySelector<HTMLButtonElement>('.sw-reset')!.hidden).toBe(false); });
     win.querySelector<HTMLButtonElement>('.sw-reset')!.click();
-    await new Promise((r) => setTimeout(r, 10));
-    const confirmBtn = [...document.querySelectorAll<HTMLButtonElement>('dialog.ask button')].find((b) => b.textContent === 'Reset Page')!;
-    expect(confirmBtn).toBeTruthy();
+    const confirmBtn = await vi.waitFor(() => { const b = [...document.querySelectorAll<HTMLButtonElement>('dialog.ask button')].find((x) => x.textContent === 'Reset Page'); expect(b).toBeTruthy(); return b!; });
     confirmBtn.click();
-    await new Promise((r) => setTimeout(r, 10));
-    expect(resetCalls).toBe(1);
+    await vi.waitFor(() => { expect(resetCalls).toBe(1); });
   });
 });
 

@@ -76,6 +76,35 @@ export function readInBackground(bytes: Uint8Array, name: string): Promise<Repor
   });
 }
 
+// ---------------------------------------------------------------- room
+
+/** The report files read and not yet gone through, in bytes: more wait, except that one by itself is read whatever its size. */
+const MOST_AT_ONCE = 64 * 1024 * 1024;
+/** What a file whose size isn't known counts as. */
+const UNKNOWN_SIZE = 16 * 1024 * 1024;
+/** How long a file keeps others waiting, in ms: one on a drive that stopped answering doesn't hold up the rest for good. */
+const MOST_WAIT = 20_000;
+let taken = 0;
+const inLine: { size: number; go: () => void }[] = [];
+
+function letIn(): void {
+  while (inLine.length && (!taken || taken + inLine[0].size <= MOST_AT_ONCE)) { // bounded: each turn takes one off the line
+    const w = inLine.shift()!;
+    taken += w.size;
+    w.go();
+  }
+}
+
+/** Does `f` once there is room for a file of `size` bytes, in the order asked. */
+async function withRoom<T>(size: number, f: () => Promise<T>): Promise<T> {
+  if (!(size >= 0 && size < Infinity)) size = UNKNOWN_SIZE;
+  await new Promise<void>((go) => { inLine.push({ size, go }); letIn(); });
+  let held = true;
+  const free = (): void => { if (held) { held = false; taken -= size; letIn(); } };
+  const timer = setTimeout(free, MOST_WAIT);
+  try { return await f(); } finally { clearTimeout(timer); free(); }
+}
+
 // ---------------------------------------------------------------- remembered
 
 const CACHE_MAX = 64;
@@ -104,9 +133,13 @@ export async function readReportFile(folder: SiFolder, dir: string, name: string
     const known = reportWithoutReading(name, info);
     if (known) return remember(key, known);
   }
+  return withRoom(entry?.size ?? UNKNOWN_SIZE, () => readNow(folder, path, name, key, !!entry, pdfText));
+}
+
+async function readNow(folder: SiFolder, path: string, name: string, key: string | null, isListed: boolean, pdfText?: PdfText): Promise<ReportData> {
   let bytes: Uint8Array | null;
   try { bytes = await folder.readBytes(path); } catch (e) { return notOpened(name, e instanceof Error ? e.name : 'Error'); }
-  if (!bytes && entry) return notOpened(name);
+  if (!bytes && isListed) return notOpened(name);
   // (a copy goes to the worker: the folder may hold these very bytes, as the in-memory one does)
   const d = await readReport(bytes, name, pdfText, (b, n) => readInBackground(b.slice(), n));
   return bytes ? remember(key, d) : d;

@@ -166,6 +166,8 @@ export interface SheetModeHost {
   changed(book?: Workbook): void;
   /** Whether the workbook is still open in a tab (for work that finishes after an await). */
   isOpen(book: Workbook): boolean;
+  /** Bring a tab to the front; the answer brings back the one that showed (null: it was closed). */
+  showTab?(tab: Tab): (() => void) | null;
   /** A polymer's SMILES, which says which atoms repeat; undefined for a structure that isn't one, null for one that can't be written. Rejects when the chemistry engine gives no answer. */
   polymerSmiles?(c: Contents, style: DocStyle): Promise<string | null | undefined>;
   /** A name or SMILES as a drawing in this style (`smilesOnly`: SMILES or a molfile, never read as a name). */
@@ -323,6 +325,7 @@ export class SheetMode {
       drawn: () => this.notes.layout(),
       dropDown: (r, c, at) => this.validation.dropDown(r, c, at),
       invalid: (rule, text) => this.validation.alert(rule, text),
+      holdTab: () => { const t = this.tab; return () => (t && this.host.showTab?.(t)) ?? null; },
       typed: (r, c, text) => void this.typedStructure(r, c, text),
       cancelCopy: (cutOnly) => { if (!cutOnly || this.clip?.cut) this.clip = null; },
     });
@@ -559,7 +562,7 @@ export class SheetMode {
 
   /** Whether typing is still held out of its cell by a data validation alert. */
   typingHeld(): boolean {
-    return !!this.tab?.book && this.view.typingHeld;
+    return this.view.typingHeld;
   }
 
   /** Whether a cell is being typed in (in the cell or the formula bar). */
@@ -1681,8 +1684,14 @@ export class SheetMode {
     // (a sort of these rows, or its Undo or Redo, moves them even where equal values change places; a sort elsewhere after
     // one of these rows doesn't)
     const now = c.sheet.lastSort, was = c.sort;
-    const moved = now === was ? [] : now && now.before === was ? [now] : was && was.before === now ? [was] : [now, was];
-    const sorted = moved.some((x) => !!x && rangesOverlap(x, c.range));
+    const moved = now?.id === was?.id ? [] : now && now.before === (was?.id ?? 0) ? [now] : was && was.before === (now?.id ?? 0) ? [was] : [now, was];
+    const sorted = moved.some((x) => {
+      if (!x || !rangesOverlap(x, c.range)) return false;
+      const [from, to] = x.across ? [c.range.c1, c.range.c2] : [c.range.r1, c.range.r2];
+      if (to - from > x.lines.size) return [...x.lines].some((i) => i >= from && i <= to);
+      for (let i = from; i <= to; i++) if (x.lines.has(i)) return true; // bounded: the lines that moved
+      return false;
+    });
     c.sort = now;
     if (!sorted && c.sheet.wb.sheets.includes(c.sheet) && sameCells(c.cells, cellsIn(c.sheet, c.range))) return;
     this.endCut();
@@ -1727,7 +1736,7 @@ export class SheetMode {
     // (above or left of each block selected, as many as it has)
     const lines = selectedLines(lineAreas(v.areas(), kind), kind, (a) => (kind === 'row' ? a.r2 - a.r1 : a.c2 - a.c1) + 1);
     // as Excel does, nothing is inserted (and nothing is undone) when it would push something off the sheet
-    if (v.sheet?.insertLosesData(kind, lines[lines.length - 1].at, lines.reduce((a, x) => a + x.n, 0))) {
+    if (v.sheet?.insertsLoseData(kind, [...lines].reverse())) {
       this.host.flash(SHIFT_OFF_SHEET, 8000);
       return;
     }
@@ -2230,7 +2239,9 @@ export class SheetMode {
       list.className = 'fm-values';
       const allowed = cond?.kind === 'values' ? new Set(cond.allowed) : null;
       const boxes: HTMLInputElement[] = [];
-      const everyValue = [...seen.keys()].sort((a, b) => (a === '' ? 1 : b === '' ? -1 : a.localeCompare(b, undefined, { numeric: true })));
+      // (one collator for them all: localeCompare makes its own for each pair, 16 s for 200,000 texts)
+      const order = new Intl.Collator(undefined, { numeric: true });
+      const everyValue = [...seen.keys()].sort((a, b) => (a === '' ? 1 : b === '' ? -1 : order.compare(a, b)));
       // a long list shows its first values; the others have no box: they follow (Select All)
       const sorted = everyValue.slice(0, FILTER_LIST_MAX);
       const listed = new Set(sorted);
@@ -2520,12 +2531,14 @@ export class SheetMode {
       const d = s.colDefs.get(c);
       return !!d && r >= d.firstRow && r <= (last ??= lastRowBesides(s, R, skip));
     };
+    // (the cells unseen under a merged block hold what they held before)
+    const under = s.underMerge(R);
     scan: for (let r = R.r1; r <= Math.min(R.r2, s.lastRow); r++) {
       // (nothing was pasted in the rows a filter hides)
       if (skip(r)) continue;
       for (let c = R.c1; c <= Math.min(R.c2, s.lastCol); c++) {
         const cell = s.cell(r, c);
-        if (cell?.structure || !cell?.input || calculated(r, c)) continue;
+        if (cell?.structure || !cell?.input || under(r, c) || calculated(r, c)) continue;
         if (!smilesCandidate(cell.input)) continue;
         // (only the first 500 are drawn: the others stay as text)
         if (texts.length >= PASTED_SMILES_MAX) { more = true; break scan; }
@@ -2843,7 +2856,9 @@ export class SheetMode {
       const v = s.values.get(keyOf(r, col));
       if (s.cell(r, col)?.structure || (typeof v === 'string' && r > region.r1)) { first = r; break; }
       // (without a header, the first row's SMILES is the first compound)
-      if (typeof v === 'string' && v && r === region.r1 && !this.hasHeader(s, region) && (region.r2 === region.r1 || writtenAsSmiles(v))) { first = r; break; }
+      // (NO over more SMILES is hydroxylamine: a heading for numbers, No., would stand over numbers)
+      const under = r === region.r1 ? s.values.get(keyOf(r + 1, col)) : undefined;
+      if (typeof v === 'string' && v && r === region.r1 && !this.hasHeader(s, region) && (region.r2 === region.r1 || writtenAsSmiles(v, v.trim() === 'NO' && typeof under === 'string' && writtenAsSmiles(under)))) { first = r; break; }
     }
     if (first < 0) first = region.r1 + (this.hasHeader(s, region) ? 1 : 0);
     // (no title over the cells above when the compounds start where the block does)
@@ -3467,12 +3482,12 @@ export class SheetMode {
     const s = v.sheet;
     const wb = this.book;
     if (!s || !wb || !this.finishTyping()) return;
-    const ink = what === 'all' ? this.pageInk?.paste(e) ?? false : false;
-    if (ink === true || (ink && await ink)) { if (!this.canInk()) this.host.flash('Ink is drawn on a sheet, not on a dashboard.'); return; }
-    if (v.sheet !== s) return;
     // (the cell and range asked for: reading the clipboard can take a while, and another sheet be showing by then)
     const at = { ...v.sel.active };
     const R = { ...v.sel.range };
+    const ink = what === 'all' ? this.pageInk?.paste(e) ?? false : false;
+    if (ink === true || (ink && await ink)) { if (!this.canInk()) this.host.flash('Ink is drawn on a sheet, not on a dashboard.'); return; }
+    if (v.sheet !== s) return;
     const read = await this.readBlock(e, wb);
     if (!read) return;
     const { got, fromClip, block } = read;
@@ -3566,12 +3581,13 @@ export class SheetMode {
     const held = this.clip;
     // (asked about its labels once nothing else is in the way, and looked at again after the answer, as cells may have changed meanwhile)
     if (what !== 'formats' && blockHasStructure(to.b)) {
-      const { target: T, out: hidden, under: below } = to;
+      const { target: T, out: hidden, under: below } = to, ended = cutClip && cutClip !== held ? cutClip : null, was = ended && cellsIn(ended.sheet, ended.range);
       if (!(await this.blockLabelsFree(to.b, fromClip, wb, s, (r, c) => inRange(T, r, c) && !hidden(r) && !below(r, c)))) return;
       // (cut cells changed while the question was open are copied, not moved, as when changed before the paste)
       this.endStaleCut();
       // (and so are those of a cut given up, or followed by another copy, meanwhile)
-      if (cutClip && this.clip !== held) cutClip = null;
+      // (or, where typing had ended the cut before the question, those that are others now)
+      if (cutClip && (this.clip !== held || (ended && was && !sameCells(was, cellsIn(ended.sheet, ended.range))))) cutClip = null;
       to = plan();
       if (!to) return;
     }

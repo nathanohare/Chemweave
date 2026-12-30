@@ -3623,7 +3623,10 @@ dialog.diagram-dialog { width: min(96vw, 1060px); max-height: 94vh; }
 .gw-page .gw-here { scroll-margin-top: 8px; animation: gw-here var(--m-hi) var(--ease-hi); }
 @keyframes gw-here { from { background: var(--accent-soft); } to { background: transparent; } }
 .gw-hits li { margin: 3px 0; }
-@media (max-width: 640px) { .gw-list { display: none; } }
+.guide-window.narrow .gw-body { flex-direction: column; }
+.guide-window.narrow .gw-list { flex: none; flex-flow: row wrap; max-height: 30%; padding: 4px 6px; border-right: 0; border-bottom: 1px solid var(--line); }
+.guide-window.narrow .gw-list button { flex: none; white-space: nowrap; }
+.guide-window.narrow .gw-search { flex: 0 1 200px; min-width: 60px; }
 /* What's New: a guide window with groups of changes that open and fold */
 .whats-new { width: min(1000px, calc(100vw - 32px)); height: min(760px, calc(100vh - 90px)); }
 .wn-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 4px 12px; border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
@@ -3641,6 +3644,7 @@ dialog.diagram-dialog { width: min(96vw, 1060px); max-height: 94vh; }
 .whats-new .gw-list button { display: flex; justify-content: space-between; gap: 8px; padding: 3px 8px; }
 .whats-new .gw-list .muted { font-variant-numeric: tabular-nums; }
 .whats-new .gw-list .wn-all { margin-top: auto; color: var(--accent); }
+.whats-new.narrow .gw-list .wn-all { margin: 0 0 0 auto; }
 .wn-page { padding: 4px 14px 14px 10px; line-height: 1.4; }
 .wn-page h3, .wn-page h4 { margin: 0; font: inherit; }
 .wn-page h3 { position: sticky; top: -4px; background: var(--panel); font-size: var(--fs-lg); font-weight: 600; }

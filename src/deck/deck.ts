@@ -30,6 +30,7 @@ import { remapFrames, remapField, REF_FIELDS, type IdOf, type RefKind } from '..
 import type { Rect } from '../geom';
 import { ASCENT } from '../text/layout';
 import { slideIdLinks, slideOfLink, mapLinks } from '../links';
+import { structureBeside } from './split-slide';
 import { followAtoms, followParas, stretchPath, type Transition, type Anim } from './animation';
 import { normalizeRuns, plainText } from '../richtext';
 import { clampZoom, copyCanvas, keyRect, newCanvas, syncCamera, type CanvasData, type Keyframe } from './canvas';
@@ -1879,6 +1880,9 @@ export class Deck {
   detach(): void {
     if (!this.attached || !this.current) return;
     this.onLeave();
+    // (a step still open ends while it is still counted; in the middle of Undo or Redo it is taken back,
+    // as a new step there would come between it and what Redo can do again)
+    if (this.inHistory) this.host.abandon(); else this.host.commit();
     this.host.onCommit = null;
     this.host.onAmend = null;
     this.host.onDrop = null;
@@ -2032,7 +2036,7 @@ export class Deck {
     if (e?.kind !== 'slide' || e.slide !== this.current) return;
     const was = e.anims?.was ?? e.slide.anims;
     if (!was?.length) return;
-    let now = followAtoms(was, this.host.lastAtomsGone());
+    let now = followAtoms(was, this.host.lastAtomsGone(), (box) => structureBeside(this.host, box));
     if (was.some((a) => a.target.para !== undefined)) {
       const texts = this.host.lastTexts();
       now = followParas(now, (id) => textChange(texts.get(id)?.was, texts.get(id)?.now));

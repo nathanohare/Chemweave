@@ -1186,7 +1186,12 @@ export function mathParts(src: string): MathPart[] {
     const inside = (open: string, body: MathNode, close: string): MathPart[] => [{ text: open }, ...parts(body), { text: close }];
     switch (n.t) {
       case 'row': return n.kids.flatMap(parts);
-      case 'scr': return [...parts(n.base), ...([[n.sub, 'sub'], [n.sup, 'sup']] as const).flatMap(([at, pos]): MathPart[] => (at ? [{ text: signed(flatMath(at)), pos }] : []))];
+      case 'scr': {
+        const base = parts(n.base), scripts = ([[n.sub, 'sub'], [n.sup, 'sup']] as const).flatMap(([at, pos]): MathPart[] => (at && flatMath(at).trim() ? [{ text: signed(flatMath(at)), pos }] : []));
+        // ({x^2}^3 is (x²)³: side by side the two would read as one, x²³)
+        const last = base.filter((p) => p.text.trim()).pop()?.pos;
+        return last && last === scripts[0]?.pos ? [{ text: '(' }, ...base, { text: ')' }, ...scripts] : [...base, ...scripts];
+      }
       case 'delim': return n.body.t === 'matrix' ? [{ text: flatMath(n) }] : inside(n.open, n.body, n.close);
       case 'frac': return [...inside('(', n.num, ')/('), ...parts(n.den), { text: ')' }];
       case 'sqrt': return n.index ? [{ text: flatMath(n) }] : inside('√(', n.body, ')');
@@ -1204,7 +1209,8 @@ function flatMath(root: MathNode): string {
   // (a script or limit of more than one term in brackets: x^(n + 1) is not x^n + 1; a sign before or after one, a charge's or a power's, is part of it: Ca^2+, 10^−3)
   const term = (n: MathNode): string => {
     const s = signed(flat(n));
-    return s.includes(' ') ? `(${s})` : s;
+    // (x^(n+1) and e^(−Ea/RT), written with no spaces; not words with a hyphen, in-plane)
+    return s.includes(' ') || /[^\s+\-−±/=(][+−=/]\S|[\dA-Z)]-\S|\S-[\dA-Z(]/.test(s) ? `(${s})` : s;
   };
   const limits = (sub?: MathNode, sup?: MathNode): string => `${sub ? `_${term(sub)}` : ''}${sup ? `^${term(sup)}` : ''}`;
   const flat = (n: MathNode): string => {
