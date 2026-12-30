@@ -1609,9 +1609,8 @@ export function negativeChargeSite(atoms: readonly { z: number; charge?: number;
 export function oniumSite(atoms: readonly { z: number; charge?: number; hCount?: number; aromatic?: boolean }[], used: readonly number[], head: number): number {
   const most: Record<number, number> = { 7: 3, 8: 2, 15: 3, 16: 2, 33: 3, 34: 2 };
   // (a nitro's or an azide's own charges cancel: N3CH2CH2NH3's is the ammonium's)
-  let own = 0;
-  for (const x of atoms) own += x.charge ?? 0;
-  if (own) return head;
+  const signs = (q: number): number => atoms.filter((x) => Math.sign(x.charge ?? 0) === q).length;
+  if (signs(1) !== signs(-1)) return head;
   // (an aromatic ring's O, S or N has two bonds of 1.5 there, no bond too many: the furyl of CH(2-Fur))
   const over = atoms.flatMap((x, i) => (!x.aromatic && !x.charge && Math.ceil(used[i] - 1e-6) + (x.hCount ?? 0) === (most[x.z] ?? -9) + 1 ? [i] : []));
   return over.length === 1 ? over[0] : head;
