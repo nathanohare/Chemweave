@@ -37,7 +37,8 @@ export function histogram(values: number[], bins: Bins = {}): Histogram {
   let width = bins.width && bins.width > 0 ? bins.width : 0;
   // (Excel's number of bins counts the overflow and underflow bins too: Microsoft Support, "Create a histogram", Number of bins)
   const ends = (under !== undefined ? 1 : 0) + (over !== undefined ? 1 : 0);
-  if (!width && bins.count && bins.count > 0) width = spanOver(Math.max(1, Math.round(bins.count) - ends));
+  const asked = !width && bins.count && bins.count > 0 ? Math.max(1, Math.round(bins.count) - ends) : Infinity;
+  if (asked < Infinity) width = spanOver(asked);
   if (!width) {
     // (very large numbers are made smaller first, as their squares are more than a number holds)
     const most = Math.max(Math.abs(min), Math.abs(max)), unit = most > 1e150 ? most : 1;
@@ -55,7 +56,8 @@ export function histogram(values: number[], bins: Bins = {}): Histogram {
   if (widened) width = spanOver(MAX_BINS);
   // (no bin between an underflow and an overflow value that leave nothing between them, or past an
   // underflow or overflow value that takes in every number)
-  const n = hi < lo || (hi === lo && under !== undefined) ? 0 : Math.min(MAX_BINS, Math.max(1, Math.ceil(spanOver(width) - 1e-9)));
+  // (nor more than asked for, where one bin's width is more than a number holds)
+  const n = hi < lo || (hi === lo && under !== undefined) ? 0 : Math.min(MAX_BINS, asked, Math.max(1, Math.ceil(spanOver(width) - 1e-9)));
   const counts = new Array<number>(n).fill(0);
   let below = 0, above = 0;
   for (const v of xs) {
@@ -66,7 +68,7 @@ export function histogram(values: number[], bins: Bins = {}): Histogram {
   }
   // (the last bin before an overflow bin ends at the overflow value: what is past it is in that bin)
   const labels = counts.map((_, k) => {
-    const end = over !== undefined && k === n - 1 ? over : Math.min(Number.MAX_VALUE, stepped(lo, k + 1, width));
+    const end = k === n - 1 && (over !== undefined || (n === asked && hi > lo)) ? hi : Math.min(Number.MAX_VALUE, stepped(lo, k + 1, width));
     return `${k === 0 && under === undefined ? '[' : '('}${short(stepped(lo, k, width))}, ${short(end)}]`;
   });
   if (under !== undefined) { labels.unshift(`≤ ${short(under)}`); counts.unshift(below); }

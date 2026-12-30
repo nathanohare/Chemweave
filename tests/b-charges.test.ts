@@ -188,6 +188,13 @@ describe('an iron or molybdenum complex with a CHR and another group', () => {
     expect(alone).toMatch(/=\[(?:Fe|Ru)\+\]|\[(?:Fe|Ru)\+\]=/);
     for (const [salt, anion] of [[`[${ion}]PF6`, 'F[P-](F)(F)(F)(F)F'], [`[${ion}]BF4`, 'F[B-](F)(F)F']]) { expect(warned(salt)).toBe(''); expect(saved(salt)).toBe(canonical(`${alone}.${anion}`)); }
   });
+  // no source needed: the double bond is typed
+  it.each(['[Pd(dppe)(=CHPh)Cl]+', '[PdCl(PPh3)2(=CHPh)]+', '[Au(PPh3)(=CHPh)]+', '[CpNi(PPh3)(=CHPh)]+'])('%s keeps the double bond typed in it', (label) => {
+    const smiles = saved(label);
+    expect(smiles).toMatch(/=\[?CH?\]?|\[?CH?\]?=/);
+    expect(smiles).not.toMatch(/Cl\[CH|Cl\[?C\]?\(/);
+  });
+  it.each(['[Pd(dppe)(=CHPh)Cl]BF4', '[RuCl(PCy3)2(=CHPh)]BF4'])('%s is flagged, never the chlorine on that carbon', (label) => { expect(warned(label)).toContain("can't be read"); });
   // no source needed: 19 electrons without its charge, and never an acyl
   it('CpFe(CO)2(CHOMe) without its charge is not read', () => { expect(warned('CpFe(CO)2(CHOMe)')).toContain("can't be read"); expect(warned('CpFe(CO)2(CHOMe)', 1)).toBe(''); });
   // no source needed: 18 electrons as an alkyl

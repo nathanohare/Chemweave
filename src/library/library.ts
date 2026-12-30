@@ -284,6 +284,16 @@ export function parseLibrary(text: string | null | undefined): LibraryData {
     // hold, not by their order, which another computer's copy of the library can have the other way round: both
     // copies give each the same id, and merged they are two items, not three)
     const first = new Map<string, T>(), shared = new Set<string>();
+    // (when what is held twice or more under one id was last changed: the one of them kept is as new as the newest)
+    const last = new Map<string, number>();
+    const heldKey = (x: T): string => `${x.id}\n${holds(x)}`;
+    // (and it was seen in the files of all of them)
+    const seenIn = new Map<string, FileMention[]>();
+    const filesOf = (x: T): FileMention[] => (x as { files?: FileMention[] }).files ?? [];
+    const asNew = (x: T): T => {
+      const k = heldKey(x), t = last.get(k) ?? x.modified, files = seenIn.get(k) ?? [];
+      return t > x.modified || files.length > filesOf(x).length ? { ...x, modified: t, ...(files.length ? { files: sortMentions(files) } : {}) } : x;
+    };
     // (one that doesn't say when it was added is no older than one that does)
     const addedAt = (x: T): number => (x as { added?: number }).added || Infinity;
     for (const x of xs) {
@@ -293,18 +303,26 @@ export function parseLibrary(text: string | null | undefined): LibraryData {
       shared.add(x.id);
       if (addedAt(x) < addedAt(had) || (addedAt(x) === addedAt(had) && holds(x) < holds(had))) first.set(x.id, x);
     }
+    for (const x of xs) {
+      if (!counted(x) || !shared.has(x.id)) continue;
+      const k = heldKey(x), had = seenIn.get(k);
+      last.set(k, Math.max(last.get(k) ?? -Infinity, x.modified));
+      if (had) for (const f of filesOf(x)) had.push(f); else seenIn.set(k, [...filesOf(x)]);
+    }
     // (what those met so far under a shared id hold: each is written out once, however many share it)
     const met = new Map<string, Set<string>>();
-    for (const x of xs) {
-      if (!counted(x)) continue;
-      if (!shared.has(x.id)) { out.push(x); continue; }
-      const keeper = first.get(x.id)!;
-      const held = met.get(x.id) ?? new Set([holds(keeper)]);
-      met.set(x.id, held);
-      if (x === keeper) { out.push(x); continue; }
-      const own = holds(x);
+    for (const x0 of xs) {
+      if (!counted(x0)) continue;
+      if (!shared.has(x0.id)) { out.push(x0); continue; }
+      const keeper = first.get(x0.id)!;
+      const held = met.get(x0.id) ?? new Set([holds(keeper)]);
+      met.set(x0.id, held);
+      if (x0 === keeper) { out.push(asNew(x0)); continue; }
+      const own = holds(x0);
       if (held.has(own)) continue;
       held.add(own);
+      // (once for each that is kept, not for each that holds the same: the files of all of them are put in order there)
+      const x = asNew(x0);
       // (one deleted since under the id it had stays deleted)
       if (Object.hasOwn(deleted, x.id) && deleted[x.id] >= x.modified) continue;
       const id = stableId(x.id.slice(0, 1) || 'x', own);
@@ -471,11 +489,15 @@ function apartFrom(lib: LibraryData, other: LibraryData): LibraryData {
 /** When each collection was deleted: a mark on a short id that a sync made for another library's collection of that key (it has one on that library's long id too) is not this one's. */
 function collectionsDeleted(all: LibCollection[], deleted: Record<string, number>): Record<string, number> {
   const out = { ...deleted };
+  // (the marks of Zotero collections by the last part of their ids, so each collection looks only at those that can be its key's)
+  const lastPart = (id: string) => id.slice(id.lastIndexOf('-') + 1);
+  const byEnd = new Map<string, string[]>();
+  for (const k of Object.keys(deleted)) if (k.startsWith('z-')) { const e = lastPart(k), had = byEnd.get(e); if (had) had.push(k); else byEnd.set(e, [k]); }
   for (const c of all) {
     const own = shortOwner(c), at = deleted[c.id];
     if (!own || at === undefined) continue;
     const long = zoteroLongId(own, c.id), tail = `-${c.id.slice(2)}`;
-    const others = Object.keys(deleted).some((k) => k !== long && k !== c.id && k.startsWith('z-') && k.endsWith(tail) && deleted[k] === at);
+    const others = (byEnd.get(lastPart(c.id)) ?? []).some((k) => k !== long && k !== c.id && k.endsWith(tail) && deleted[k] === at);
     if (others) { if (deleted[long] === undefined) delete out[c.id]; else out[c.id] = deleted[long]; }
   }
   return out;
@@ -495,6 +517,15 @@ export function mergeLibraries(a0: LibraryData, b0: LibraryData): LibraryData {
     compounds: mergeList(a.compounds, b.compounds, deleted, (newer, older) => ({ ...newer, files: sortMentions([...newer.files, ...older.files]) })),
     collections: mergeList(a.collections, b.collections, collectionsDeleted([...a.collections, ...b.collections], deleted)),
   };
+  // (nothing stays in a Zotero collection that is gone from both: its short id may be another library's collection in a third copy)
+  const there = new Set(lists.collections.map((c) => c.id)), gone = (id: string) => id.startsWith('z-') && !there.has(id) && Object.hasOwn(deleted, id);
+  const out = <T extends { collections?: string[] }>(x: T): T => {
+    if (!x.collections?.some(gone)) return x;
+    const { collections, ...rest } = x, left = collections.filter((id) => !gone(id));
+    return { ...rest, ...(left.length || Array.isArray((x as { files?: unknown }).files) ? { collections: left } : {}) } as T;
+  };
+  lists.references = lists.references.map(out);
+  lists.compounds = lists.compounds.map(out);
   const unread = mergeUnread(a.unread, b.unread, lists, deleted);
   return {
     version: 1,
@@ -504,6 +535,64 @@ export function mergeLibraries(a0: LibraryData, b0: LibraryData): LibraryData {
     // (the parts neither knows: the first's, as it is the file read from disk where there is one)
     ...(a.extra || b.extra ? { extra: { ...b.extra, ...a.extra } } : {}),
   };
+}
+
+/**
+ * The library changed from `was` to `next`, each change stamped later than what it changes: another computer whose clock is ahead
+ * may have stamped that with a time still to come here, and the newer stamp wins as two copies are made one.
+ */
+export function stampedAfter(was: LibraryData, next: LibraryData): LibraryData {
+  let out = next;
+  const deleted = (id: string, at: number): void => { if ((out.deleted[id] ?? -Infinity) < at) out = { ...out, deleted: { ...out.deleted, [id]: at } }; };
+  const later = <T extends Stamped>(old: readonly T[], now: readonly T[]): T[] | null => {
+    if (old === now) return null;
+    const had = new Map(old.map((x) => [x.id, x]));
+    let changed = false;
+    const list = now.map((x) => {
+      const o = had.get(x.id), gone = o || !Object.hasOwn(was.deleted, x.id) ? undefined : was.deleted[x.id];
+      // (a stamp left as it was is no change to the item: a compound seen in one more file)
+      const at = o && o !== x && x.modified < o.modified ? o.modified + 1 : gone !== undefined && gone >= x.modified ? gone + 1 : undefined;
+      if (at === undefined) return x;
+      changed = true;
+      return { ...x, modified: at };
+    });
+    for (const x of now) had.delete(x.id);
+    for (const [id, x] of had) if (Object.hasOwn(next.deleted, id)) deleted(id, x.modified);
+    return changed ? list : null;
+  };
+  const references = later(was.references, next.references), compounds = later(was.compounds, next.compounds), collections = later(was.collections, next.collections);
+  return references || compounds || collections ? { ...out, ...(references ? { references } : {}), ...(compounds ? { compounds } : {}), ...(collections ? { collections } : {}) } : out;
+}
+
+/** The items changed (with a new time), put in or deleted from `was` to `next`. */
+export function changedIds(was: LibraryData, next: LibraryData): string[] {
+  const out: string[] = [];
+  const add = (old: readonly Stamped[], now: readonly Stamped[]): void => {
+    if (old === now) return;
+    const had = new Map(old.map((x) => [x.id, x.modified]));
+    for (const x of now) { if (had.get(x.id) !== x.modified) out.push(x.id); had.delete(x.id); }
+    for (const id of had.keys()) out.push(id);
+  };
+  add(was.references, next.references); add(was.compounds, next.compounds); add(was.collections, next.collections);
+  return out;
+}
+
+/**
+ * The library here with the items `changed` in it since the last save stamped later than in the copy `there`, where that copy's time
+ * is still to come: the computer that wrote it has its clock ahead, so its time says nothing about which change was the last.
+ */
+export function stampedPast(mine: LibraryData, there: LibraryData, changed: ReadonlySet<string>, now = Date.now()): LibraryData {
+  if (!changed.size) return mine;
+  const theirs = new Map<string, number>();
+  const ahead = (id: string, at: number): void => { if (at > now && changed.has(id) && at > (theirs.get(id) ?? 0)) theirs.set(id, at); };
+  for (const list of [there.references, there.compounds, there.collections]) for (const x of list) ahead(x.id, x.modified);
+  for (const [id, at] of Object.entries(there.deleted)) ahead(id, at);
+  if (!theirs.size) return mine;
+  const held = new Set<string>();
+  const past = <T extends Stamped>(list: T[]): T[] => list.map((x) => { const at = theirs.get(x.id); held.add(x.id); return at === undefined || x.modified > at ? x : { ...x, modified: at + 1 }; });
+  const out = { ...mine, references: past(mine.references), compounds: past(mine.compounds), collections: past(mine.collections), deleted: { ...mine.deleted } };
+  for (const [id, at] of theirs) if (!held.has(id) && Object.hasOwn(mine.deleted, id)) out.deleted[id] = Math.max(at, out.deleted[id]);
+  return out;
 }
 
 /** Deleted marks older than this are let go (every copy has seen them by then). */

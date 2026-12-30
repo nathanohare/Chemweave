@@ -39,7 +39,7 @@ import { markupRuns } from '../render/chart-draw';
 import { boxSeriesNames } from '../sheet/chart-box';
 import { figuresIn, figureKind, figureAtoms, structureSets } from './figure-kind';
 import { structureDoc } from '../sheet/structure-doc';
-import { shownFigure } from '../document/shown-figure';
+import { flippedContents, shownFigure } from '../document/shown-figure';
 import { shownFragments, withoutHidden } from '../live/visible';
 
 /** One drawing read from an input, with the name it goes by (a file's stem, an SD record's name). */
@@ -716,16 +716,18 @@ const CHEMISTRY_ONLY = new Set<OutFormat>(['mol', 'sdf', 'rxn', 'mrv', 'cml', 'k
 /**
  * A drawing read from a Word file turned over as Word shows it, where its figure is flipped one way: that shows the mirror
  * image, so its wedges stand for the other enantiomer (shownFigure). Flipped up and down, it is turned over left for right
- * and is half a turn from what Word shows. Any other drawing as it is.
+ * and is half a turn from what Word shows, or with `down` it is turned over up and down, just as Word shows it (for something added to it, which a half turn
+ * would put upside down). Any other drawing as it is.
  */
-export function asWordShows(d: Drawing): Drawing {
+export function asWordShows(d: Drawing, down = false): Drawing {
   const { flipH, flipV, rot = 0, ...rest } = d.figureTransform ?? {};
   if (!!flipH === !!flipV) return d;
-  const doc = shownFigure({ kind: 'drawing', contents: d.doc.contents(), flipH, flipV }, d.doc.style);
+  const figure = { kind: 'drawing' as const, contents: d.doc.contents(), flipH, flipV }, over = down && flipV ? flippedContents(figure, d.doc.style) : null;
+  const doc = over ? structureDoc(over, d.doc.style) : shownFigure(figure, d.doc.style);
   // (where it was, not on the other side of the page's corner: off a slide)
   const was = d.doc.bounds(), now = doc.bounds();
   if (was && now) doc.bulk(() => shiftDrawing(doc, was.x1 - now.x1, was.y1 - now.y1));
-  return { ...d, doc, figureTransform: { ...rest, rot: flipV && d.doc.atoms.size ? (((rot + 180) % 360) + 360) % 360 : rot } };
+  return { ...d, doc, figureTransform: { ...rest, rot: flipV && !over && d.doc.atoms.size ? (((rot + 180) % 360) + 360) % 360 : rot } };
 }
 
 /**
@@ -849,7 +851,7 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
 /** Drawings in a format that holds many in one file (sdf, smi), or one drawing in any format. */
 export async function writeAll(drawings: Drawing[], format: OutFormat, png: PngOptions = {}, o: WriteOptions = {}): Promise<Written> {
   if (format === 'smi' || format === 'sdf') {
-    drawings = drawings.map(asWordShows);
+    drawings = drawings.map((x) => asWordShows(x));
     // (a figure's own atoms are left out, as writeDrawing leaves them out of one drawing's file)
     const figs = new Map<string, number>();
     const records = drawings.flatMap((d) => d.each ?? [d]).map((r) => {

@@ -15,8 +15,9 @@ import { isBlock, type Arg } from '../sheet/args';
 import { Range, sameRange, rangeName, keyOf } from '../sheet/refs';
 import { CATEGORIES, type Category, type FnHelp, functionHelp, searchFunctions, syntaxOf } from '../sheet/fn-help';
 import { nameFormulaAt } from '../sheet/formula';
+import { BUILT_IN } from '../sheet/array-formulas';
 import {
-  type DefinedName, nameProblem, findName, resolveName, isBuiltInName, isRelativeName, nameBlock, refersTo, renameInFormula, nameFromLabel,
+  type DefinedName, nameProblem, findName, resolveName, isBuiltInName, isRelativeName, nameBlock, lambdaFinder, refersTo, renameInFormula, nameFromLabel,
 } from '../sheet/names';
 
 export interface FormulasUiHost {
@@ -453,7 +454,7 @@ export class SheetFormulas {
       // spelling are two names, and a formula follows the one it resolves to
       for (const { from, to, was } of renames) {
         // (which name a sheet's formulas mean, found once for the sheet)
-        const means = new Map<string, boolean>(), calls = /^=?\s*LAMBDA\s*\(/i.test(was.formula);
+        const means = new Map<string, boolean>(), calls = !BUILT_IN.has(from.toUpperCase());
         wb.rewriteAllFormulas((f, home) => {
           let mine = means.get(home);
           if (mine === undefined) means.set(home, (mine = resolveName(before, from, wb.sheetNamed(home)) === was));
@@ -601,13 +602,14 @@ export class SheetFormulas {
       const list = this.shownNames().filter((n) => !q || n.name.toLowerCase().includes(q) || this.shownFormula(n).toLowerCase().includes(q));
       list.sort((a, b) => a.name.localeCompare(b.name) || (a.sheet?.name ?? '').localeCompare(b.sheet?.name ?? ''));
       if (!list.includes(picked!)) picked = null;
+      const isLambda = lambdaFinder(wb.names);
       for (const n of list) {
         const tr = el('tr');
         const home = n.sheet ?? v.sheet!;
         const shown = this.shownFormula(n);
         let val = '';
         try { val = previewText(wb.formulaArg(home, shown, v.sel.active.r, v.sel.active.c)); } catch { val = ''; }
-        if (/^=\s*LAMBDA\(/i.test(n.formula)) val = '(a function)';
+        if (isLambda(n)) val = '(a function)';
         for (const t of [n.name, val, shown, n.sheet?.name ?? 'Workbook', n.comment ?? '']) tr.append(el('td', undefined, t));
         tr.tabIndex = 0;
         tr.setAttribute('aria-selected', String(n === picked));
@@ -656,8 +658,9 @@ export class SheetFormulas {
   useInFormulaMenu(x: number, y: number): void {
     const v = this.view;
     const names = this.shownNames().filter((n) => !n.sheet || n.sheet === v.sheet);
+    const isLambda = lambdaFinder(v.wb?.names ?? []);
     const items: ([string, () => void] | null)[] = names.sort((a, b) => a.name.localeCompare(b.name)).map((n) => {
-      const fn = /^=\s*LAMBDA\(/i.test(n.formula);
+      const fn = isLambda(n);
       return [fn ? `${n.name}(…)` : n.name, () => this.put(fn ? `${n.name}()` : n.name, fn ? 1 : 0)] as [string, () => void];
     });
     if (!items.length) items.push(['(no names yet)', () => {}]);
