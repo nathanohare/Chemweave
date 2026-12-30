@@ -55,6 +55,25 @@ it('a chiral flag stuck to no atom goes with its structure when that is laid out
   expect(doc.shapes.get(flags[0].id)!.x1).toBe(at.x1);
 });
 
+it('a loose chiral flag that goes with its structure stays its own beside another molecule', () => {
+  const make = () => {
+    const doc = new Doc(), two = (x: number, y: number) => { const t = [doc.addAtom(x, y, 6).id, doc.addAtom(x + 14, y, 6).id]; doc.addBond(t[0], t[1], 1); return t; };
+    const [a, b] = doc.edit('Draw', () => { const t = two(0, 0); addChiralFlag(doc, t, 'Absolute'); return [t, two(0, 100)]; });
+    doc.bulk(() => { for (const s of [...doc.shapes.values()]) doc.updateShape(s.id, { pin: undefined }); });
+    const flag = [...doc.shapes.values()][0].id, s = doc.shapes.get(flag)!, by = 100 - (s.y1 + s.y2) / 2 - 2;
+    return { doc, a, b, flag, by, owner: () => a.includes(doc.shapes.get(flag)!.pin?.ref[0] ?? -1), nearer: () => { const f = doc.shapes.get(flag)!, y = (f.y1 + f.y2) / 2; return Math.abs(y - 100) < Math.abs(y - doc.atoms.get(a[0])!.y); } };
+  };
+  const one = make(), host = document.createElement('div');
+  document.body.append(host);
+  const ed = new Editor(one.doc, new Renderer(document.createElement('canvas'), document.createElement('canvas')), host);
+  ed.applyCleanUp([{ label: '', pos: new Map(one.a.map((id) => [id, { x: one.doc.atoms.get(id)!.x, y: one.by }])), displays: new Map() } as never]);
+  expect([one.nearer(), one.owner()]).toEqual([true, true]);
+  const other = make();
+  // (the editor's own repair after each change, which sticks a loose flag to what is nearest)
+  other.doc.edit('Move', () => structureMover(other.doc)(other.a, { x: 0, y: other.by }));
+  expect([other.nearer(), other.owner()]).toEqual([true, true]);
+});
+
 it('"et al." is the authors left out when another program keeps it as a person\'s two names', () => {
   const roe = ['Roe, Jane', 'et al.'];
   expect(refFromCsl({ type: 'article-journal', author: [{ family: 'Roe', given: 'Jane' }, { family: 'al.', given: 'et' }] }).authors).toEqual(roe);
