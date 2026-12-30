@@ -2310,7 +2310,7 @@ body:not(.mode-window) .rb-tabs > .si-mode-info:hover, body:not(.mode-window) .r
 .canvas-ribbon .rb-group.rb-compact .cr-fly > button.cr-major { flex-direction: row; gap: 0; }
 .canvas-ribbon .rb-group.rb-compact .cr-fly > button.cr-major::after { content: '▾'; font-size: 8px; color: var(--muted); }
 .canvas-ribbon .rb-fly-btn[aria-expanded='true'] { border-color: var(--line); background: var(--accent-soft); }
-.cr-fly-menu { max-height: calc(100vh - 140px); overflow-y: auto; overscroll-behavior: contain; }
+.cr-fly-menu { overflow-y: auto; overscroll-behavior: contain; }
 .ribbon .cr-fly-menu > button { white-space: nowrap; }
 .cr-fly-menu .rb-icon svg { width: 18px; height: 18px; color: var(--accent); }
 .ribbon .cr-fly-menu > button.cr-has-drop { width: 100%; padding-right: 2px; }
@@ -4819,7 +4819,9 @@ dialog.crystal-dialog .crystal-canvas:not([tabindex='0']) { cursor: default; }
 
 /* ---- ribbon dropdowns and split buttons (src/ui/ribbon-flyout.ts) */
 .rb-fly { position: relative; display: flex; align-items: stretch; }
-.rb-fly-menu { position: fixed; z-index: 60; min-width: 180px; max-height: calc(100vh - 8px); overflow-y: auto; box-sizing: border-box; padding: 4px; display: flex; flex-direction: column; gap: 1px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-panel); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16); }
+/* (a list with a height limit of its own keeps it, wherever that is in this file) */
+:where(.rb-fly-menu) { max-height: calc(100vh - 8px); }
+.rb-fly-menu { position: fixed; z-index: 60; min-width: 180px; overflow-y: auto; box-sizing: border-box; padding: 4px; display: flex; flex-direction: column; gap: 1px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-panel); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16); }
 .rb-fly-menu[hidden] { display: none; }
 /* (the list has the focus itself when no button in it can: its ring shows for the keyboard, not after a click) */
 .rb-fly-menu:focus { outline: 2px solid transparent; outline-offset: -2px; }
