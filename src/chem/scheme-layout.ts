@@ -10,6 +10,7 @@ import { add, dot, mul, sub } from '../geom';
 import { isHidden } from '../live/visible';
 import { figureHeld } from '../editor/frames';
 import { heldWith } from './bracket-refit';
+import { labelNumber } from './compound-numbers';
 import { focalPoint } from './focal';
 import type { Measure } from '../editor/arrange';
 import { atomsShiftedBy, moveItemShape, arrowFrame, chartArrow, inFrame, interpretArrow, isReactionArrow, isSequenceArrow, isStep, itemFinder, linkRows, rolesOf, ROLE_LIMITS, schemeItems, setRoleLimits, type Frame, type Item } from './reaction';
@@ -300,12 +301,13 @@ function arrowTexts(items: Item[], doc: Doc, bond: number): Map<string, Set<stri
   for (const r of doc.arrows.values()) {
     if (isHidden(r) || figureHeld(doc).hidden.arrows.has(r.id)) continue;
     const readNow = !r.step?.manual && (isReactionArrow(r) || isSequenceArrow(r)) && !chartArrow(doc, r.id), now = readNow ? rolesOf(r, items, bond, doc) : null;
-    // (what its step says, less what has since been moved off the arrow)
-    const step = r.step && (now ?? r.step);
-    if (step) {
-      const over = [...step.above, ...step.below];
-      for (const refs of [step.reactants, step.products, step.above, step.below, step.inside ?? []]) {
-        for (const ref of refs) note(stored, ref, over);
+    if (r.step) {
+      // (what its step says, less a compound number since moved off the arrow; a yield stays its own wherever it is)
+      const still = now && new Set([...now.reactants, ...now.products, ...now.above, ...now.below, ...now.inside ?? []]);
+      const moved = (ref: string) => { const c = still && !still.has(ref) && ref[0] === 'c' ? doc.captions.get(+ref.slice(1)) : undefined; return !!c && labelNumber(plainText(c.runs)) !== null; };
+      const over = [...r.step.above, ...r.step.below];
+      for (const refs of [r.step.reactants, r.step.products, r.step.above, r.step.below, r.step.inside ?? []]) {
+        for (const ref of refs) if (!moved(ref)) note(stored, ref, over);
       }
     }
     if (!now) continue;
