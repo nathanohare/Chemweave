@@ -166,7 +166,7 @@ const BESIDE_BONDS = 0.75;
 
 /**
  * The text written beside the brackets or box round each structure (`round`, from shapesRound), by the structure's
- * ref: a ‡ or a charge at a corner, or a short name, which goes where its bracket goes, and a name written inside the box. Not text a step reads as its
+ * ref: a ‡ or a charge at a corner, or a short name at a side, over or under it, which goes where its bracket goes, and a name written inside the box. Not text a step reads as its
  * own (a reagent, a species, a + sign between two) or an arrow with a structure at one end only has over or under
  * it, a number under another structure (labelsOf), text tied to a structure, grouped text, text of a diagram, a
  * locked figure or a frame the structure isn't in, text nearer another structure, or text taller than the box.
@@ -204,8 +204,8 @@ export function textBeside(doc: Doc, items: readonly Item[], round: ReadonlyMap<
       const mx = (t.x1 + t.x2) / 2, my = (t.y1 + t.y2) / 2;
       if (mx > b.x1 && mx < b.x2 && my > b.y1 && my < b.y2 && t.x1 > b.x1 - near && t.x2 < b.x2 + near && t.y1 > b.y1 - near && t.y2 < b.y2 + near && !elsewhere(it, ref, 0)) { least = 0; best = ref; continue; }
       if (t.y2 < b.y1 - near || t.y1 > b.y2 + near || t.y2 - t.y1 > b.y2 - b.y1) continue;
-      // (from its side, right or left; text that starts well inside isn't beside it)
-      const gap = Math.min(...[t.x1 - b.x2, b.x1 - t.x2].filter((g) => g > -near / 2).map(Math.abs));
+      // (from its side, right or left, or over or under the middle of it; text that starts well inside isn't beside it)
+      const gap = Math.min(...[t.x1 - b.x2, b.x1 - t.x2, ...(mx > b.x1 && mx < b.x2 ? [t.y1 - b.y2, b.y1 - t.y2] : [])].filter((g) => g > -near / 2).map(Math.abs));
       if (gap <= least && !elsewhere(it, ref, gap)) { least = gap; best = ref; }
     }
     if (best !== undefined) { const list = out.get(best); if (list) list.push(it.caption!); else out.set(best, [it.caption!]); }

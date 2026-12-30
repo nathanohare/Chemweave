@@ -1798,12 +1798,15 @@ export class SiProject {
 
   /** Pages that came back out of the Trash can be saved again; one whose folder is still there (a file in it is open) can't, or it would be made anew without its files. The error `e` then says that it is still in the Trash. */
   private async backFromTrash(pages: readonly (SiSection | SiScheme | SiCompound)[], e: unknown): Promise<void> {
-    const left: string[] = [];
+    const left: string[] = [], stuck: string[] = [];
     for (const x of pages) {
-      if (await this.folder.exists(x.folder)) this.gone.delete(x);
+      if (await this.folder.exists(x.folder)) { this.gone.delete(x); continue; }
+      if ('kind' in x && x.kind === 'compound') stuck.push(x.id);
       // (one with a folder of its own beside the main one's: a compound inside a section's stayed with it)
-      else if (!pages.some((y) => y !== x && x.folder.startsWith(`${y.folder}/`))) left.push('type' in x ? x.name : x.kind === 'compound' ? compoundName(x) || 'unnamed compound' : str(x.data.name) || 'Scheme');
+      if (!pages.some((y) => y !== x && x.folder.startsWith(`${y.folder}/`))) left.push('type' in x ? x.name : x.kind === 'compound' ? compoundName(x) || 'unnamed compound' : str(x.data.name) || 'Scheme');
     }
+    // (an X-ray structure under a compound that stayed there is in the tree, as after a deletion)
+    await this.freeAnchored(stuck, null);
     this.stillInTrash(left, e);
   }
 

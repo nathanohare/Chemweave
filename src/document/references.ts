@@ -137,6 +137,8 @@ export function groupName(author: string): string | null {
  */
 export function groupAuthor(name: string): string {
   const n = name.replace(/[{}]/g, '').trim();
+  // (what stands for the authors left out is no group)
+  if (/^et al\.?$/i.test(n)) return ET_AL;
   return n && surname(n) !== n ? `{${n}}` : n;
 }
 
