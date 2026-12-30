@@ -184,9 +184,30 @@ const HEADING_STYLE = /^(?:heading\s*\d|title|subtitle|toc\s*\d|tocheading|capti
 /** Where typed compound numbers are not looked for: paragraphs in heading styles, and the text from the references on. */
 export interface TypedScope { paras?: readonly ({ style?: string } | undefined)[]; /** The references start at this object (a bibliography). */ stopAt?: (obj: number) => boolean; /** Runs the markup view leaves out: read as if not there (`paras` are those without them). */ gone?: Gone; /** The text of a note or a text box: a bold number that stands as a journal's volume does is no compound. */ aside?: boolean; /** One among the references: no typed number in it is a compound's. */ inRefs?: boolean }
 
-/** What stands before and after a journal's volume in a reference: "2019, |55|, 1234", "Org. Lett. |55|, 1234", "Tetrahedron |55|, 1234 (1999)", "2019, |55| (3), 1234"; not "compound |55| was made in 2019". */
-const YEAR_BEFORE = /(?:^|\D)(?:1[89]|20)\d\d\s?[),;:]{0,2}\s?$/, JOURNAL_BEFORE = /(?:^|[^A-Za-z])[A-Z][A-Za-z]{0,20}\.,?\s?$/, PAGE_AFTER = /^\s?(?:\(\d{1,3}\))?\s?[,:]\s?[A-Za-z]?\d/, PAGE_YEAR_AFTER = /^\s?(?:\(\d{1,3}\))?\s?[,:]?\s?(?:[A-Za-z]?\d[^()\n]{0,20})?\(\s?(?:1[89]|20)\d\d/;
-const isVolume = (before: string, after: string): boolean => YEAR_BEFORE.test(before) || (JOURNAL_BEFORE.test(before) && PAGE_AFTER.test(after)) || PAGE_YEAR_AFTER.test(after);
+/** A word before a bold number that says it is a compound's: "Compd. |55|, 78% yield", "Compound No. |55|". */
+const COMPOUND_WORD = /(?:^|[^A-Za-z])(?:compounds?|compds?|cmpds?|cpds?|nos?|products?|prods?|substrates?|ligands?|ligs?|catalysts?|cats?|reagents?|intermediates?|isomers?|adducts?|salts?|complex(?:es)?|derivatives?|precursors?)\.?,?\s?$/i;
+/** The end of a journal's title: written out ("Tetrahedron", "Nature Chemistry"), or in short with its full stops, two words or more ("Org. Lett.", "Angew. Chem., Int. Ed."; not the "MeOH." a sentence ends with). */
+const JOURNAL_WHOLE = /(?:^|[^A-Za-z])(?:Tetrahedron|Nature|Science|Synthesis|Synlett|Cell|Chem|Molecules|Macromolecules|Biochemistry|Organometallics|Heterocycles|Chirality|Chimia|Langmuir|Talanta|Chemistry|Letters|Communications|Reviews|Reports|Research|Society|Edition|Catalysis|Biology|Materials|Advances|Acta|JACS|PNAS),?\s?$/, JOURNAL_SHORT = /(?:^|[\s(;,])(?:[A-Z][A-Za-z]{0,14}\.?,?\s){1,8}[A-Z][A-Za-z]{1,14}\.(?:\s[A-Z])?,?\s?$/;
+/** A year before the number, "2019, |55|", "(2019), |55|"; not "In 2019, |55| was isolated". */
+const YEAR_BEFORE = /(?:^|\D)(?:1[89]|20)\d\d\)?\s?[,;:]?\s?$/, YEAR_IN_PROSE = /(?:^|[^A-Za-z])(?:in|since|by|until|from|before|after)\s(?:1[89]|20)\d\d\)?\s?[,;:]?\s?$/i;
+/** After the number its issue, if any, and a page that ends there: ", 1234.", "(3), 1234-1240.", ": e2019 (1999)", " (2014) 1234"; not ", 78% yield" or ", 2 mg". */
+const PAGE_AFTER = /^\s?(?:\(\d{1,5}(?:[-–]\d{1,5})?\)\s?[,:]?|[,:])\s?(?:pp?\.\s?)?[A-Za-z]{0,2}\d{1,9}(?:\s?[-–]\s?[A-Za-z]{0,2}\d{1,9})?\s?(?=$|[.,;](?!\d)|[)\]]|\(\s?(?:1[89]|20)\d\d\s?\))/;
+const YEAR_AFTER = /^\s?\(\s?(?:1[89]|20)\d\d\s?\)/, PAGE_AND_YEAR = /^[^()\n]{0,3}(?:\(\d{1,5}\))?[^()\n]{1,24}\(\s?(?:1[89]|20)\d\d\s?\)/;
+/**
+ * Whether a bold number in a note is a journal's volume and not a compound's: only where a citation says so on both sides, by a
+ * journal's title or a year before it, and a page or a year after it. `italicAt`: whether the text is in italics so many
+ * characters into `before` (a title no list has).
+ */
+function isVolume(before: string, after: string, italicAt: (k: number) => boolean): boolean {
+  const year = YEAR_BEFORE.test(before), title = year ? before.replace(/[\s,;:(]{0,4}\d{4}\)?\s?[,;:]?\s?$/, ' ') : before, page = PAGE_AFTER.test(after);
+  const word = /(?:^|[^A-Za-z])([A-Z][A-Za-z]{2,})[^A-Za-z]{0,3}$/.exec(title);
+  const slanted = !!word && italicAt(word.index + word[0].indexOf(word[1])), dated = page && PAGE_AND_YEAR.test(after);
+  // ("Catalysts", in italics or with a page of three digits and a year, is a journal too)
+  if (COMPOUND_WORD.test(before) && !slanted) return dated && /^\D*(?:\(\d+\)\D*)?\d{3}/.test(after);
+  if (slanted || JOURNAL_WHOLE.test(title) || JOURNAL_SHORT.test(title)) return page || YEAR_AFTER.test(after) || (year && /^\s?(?:\(\d{1,5}\))?\s?(?:$|[.,;)\]])/.test(after));
+  if (year) return page && !YEAR_IN_PROSE.test(before);
+  return dated && !/(?:^|[^A-Za-z])[a-z]{2,}\s?$/.test(before);
+}
 
 /** A typed compound number: where it starts, its digits end and its letters end in the text its runs give (textRead), its number and the letters after it, and whether it is deleted (one that isn't can have deleted text in it, which is no part of it). `split`: its digits are not one stretch of text decided at once (some typed with Track Changes on, or with deleted text between them), so one field can't stand for them. */
 interface TypedId { at: number; digits: number; end: number; num: string; letters: string; del: boolean; split: boolean }
@@ -227,6 +248,7 @@ function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): TypedId[] {
   // the bold text, runs side by side as one (a letter or prime typed with Track Changes on, or in another color, is a run of its
   // own), and deleted text apart, as it is no part of a number that stays (lettersAfter)
   const original = isOriginal(scope.gone);
+  const italicAt = (k: number): boolean => { for (let i = runs.length - 1; i >= 0; i--) if (starts[i] <= k && runs[i].text && !scope.gone?.(runs[i])) return !!runs[i].italic; return false; };
   type Bold = { text: string; places: number[]; revs: string[]; /** Whether each character is in italics. */ slant: boolean[]; del: boolean };
   const bold: Bold[] = [];
   let live: Bold | null = null, cut: Bold | null = null;
@@ -279,7 +301,7 @@ function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): TypedId[] {
       // a heading's number: "2. Results", "3) Scope" at the start of a paragraph
       const lineStart = full.lastIndexOf('\n', a - 1) + 1;
       // (a volume, "Chem. Commun. 2019, 55, 1234": all of a note can be references; a journal's line is short)
-      if (scope.aside && !m[2] && isVolume(full.slice(Math.max(lineStart, a - 40), a), full.slice(b, b + 40).split('\n')[0])) continue;
+      if (scope.aside && !m[2] && isVolume(full.slice(Math.max(lineStart, a - 60), a), full.slice(b, b + 40).split('\n')[0], (k) => italicAt(Math.max(lineStart, a - 60) + k))) continue;
       if (!full.slice(lineStart, a).trim() && /^[.)]\s+\p{Lu}/u.test(after)) continue;
       if (scope.paras && HEADING_STYLE.test(scope.paras[paraAt(a)]?.style ?? '')) continue;
       const digits = places[m.index! + m[1].length - 1] + 1;

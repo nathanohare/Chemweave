@@ -119,6 +119,18 @@ describe('a scheme’s structures cut out of a PDF', () => {
     expect(one[0]).toBeLessThan(20);
     expect(one[2]).toBeGreaterThan(590);
   });
+  it('are whole where the letters of its atoms are all the text above the label', async () => {
+    const atoms = (texts: [string, number][]) => texts.map(([t, x], i) => span(t, x, x + 7 * t.length, 180 + 40 * i));
+    for (const above of [atoms([['O', 280], ['O', 320]]), atoms([['NHBoc', 290]]), atoms([['OH', 290]]), [span('MeO', 250, 270, 220), span('CO2Me', 330, 365, 220)]]) {
+      const [one] = await cutsOf([...above, span('2a', 295, 305, 300)], ['2a']);
+      expect(one[1], above[0].text).toBeLessThanOrEqual(36);
+    }
+    // (but a line of text, and the labels and yields of the row above, are where it starts)
+    for (const row of [[span('The products were isolated by filtration from the cold mixture.', 100, 480, 180)], [span('1a', 150, 160, 180), span('1b', 450, 460, 180)], [span('85%', 150, 165, 180), span('90%', 450, 465, 180)]]) {
+      const [one] = await cutsOf([...row, span('2a', 295, 305, 300)], ['1a', '1b', '2a'].slice(row.length > 1 ? 0 : 2)).then((x) => x.slice(-1));
+      expect(one[1], row[0].text).toBeGreaterThan(190);
+    }
+  });
   it('are found with nothing but labels on the page', async () => {
     const cuts = await cutsOf([span('2a', 150, 160, 300), span('2b', 450, 460, 300)], ['2a', '2b']);
     expect(cuts).toHaveLength(2);
