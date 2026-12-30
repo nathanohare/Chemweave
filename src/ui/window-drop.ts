@@ -228,6 +228,8 @@ export function floatingWindowInUse(): Element | null {
 }
 /** What is said when a paste was made in a floating window that has nothing to paste into. */
 export const PASTE_IN_WINDOW = 'Nothing was pasted, because a window has the focus: click where you want to paste, then paste again.';
+/** And when a cut was. */
+export const CUT_IN_WINDOW = 'Nothing was cut, because a window has the focus: click the page, then cut again.';
 
 /**
  * Whether a key belongs to a modal window over `part` (a menu, a pane's list), not to
