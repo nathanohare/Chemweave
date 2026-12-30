@@ -210,6 +210,8 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
   const say = (level: PushIssue['level'], text: string, about: { arrows?: number[]; atoms?: number[]; bonds?: number[] }) =>
     issues.push({ level, text, arrows: about.arrows ?? [], atoms: about.atoms ?? [], bonds: about.bonds ?? [] });
   const steps: PushStep[] = [];
+  /** Where each step's electrons go. */
+  const goals = new Map<PushStep, { atom: number } | { bond: [number, number] }>();
   const dn = new Map<number, number>(), de = new Map<string, number>(), slipped = new Map<string, number>();
   // where each atom's electrons went, to tell a backwards arrow
   const gaveTo = new Map<number, number[]>();
@@ -293,7 +295,9 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
       const h = to.kind === 'gap' ? goes(r, k, src) : null, far = pq.find((id) => !src.includes(id));
       dest = { bond: h !== null && far !== undefined ? [h, far] : pq };
     }
-    steps.push({ arrow: r.id, k, from, to });
+    const step: PushStep = { arrow: r.id, k, from, to };
+    steps.push(step);
+    goals.set(step, dest);
     if (from.kind === 'atom') bump(dn, from.id, -k); else bump(de, key(src[0], src[1]), -k);
     if ('atom' in dest) bump(dn, dest.atom, k);
     else {
@@ -304,14 +308,30 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
 
   // bonds: whole numbers of pairs, none below nothing, none past a triple bond
   const arrowsAt = (ids: number[]) => steps.filter((s) => [s.from, s.to].some((e) => endAtoms(doc, e).some((id) => ids.includes(id)))).map((s) => s.arrow);
+  // (an arrow into or out of a bond that can't be read moves nothing in the counts, neither there nor at its other end)
+  const unread = (kk: string): void => {
+    for (const s of steps) {
+      const goal = goals.get(s)!, out = s.from.kind === 'atom' ? null : key(...pairOf(doc, s.from)), into = 'atom' in goal ? null : key(goal.bond[0], goal.bond[1]);
+      if ((out === kk) === (into === kk)) continue;
+      if (into === kk) { if (s.from.kind === 'atom') bump(dn, s.from.id, s.k); else bump(de, out!, s.k); } else if ('atom' in goal) bump(dn, goal.atom, -s.k); else bump(de, into!, -s.k);
+    }
+    for (const [id, n] of dn) if (!n) dn.delete(id);
+    de.delete(kk);
+  };
+  // (those first, before the bonds they leave their mark on are counted)
+  for (const [kk, d] of [...de]) {
+    if (!d) continue;
+    const [a1, a2] = unkey(kk), b = doc.bondBetween(a1, a2);
+    if (!b || (b.order !== 1.5 && !outsideValence(b) && b.display !== 'dative')) continue;
+    say('error', b.order === 1.5 ? 'Arrows can\'t be read around an aromatic ring drawn with a circle or dashed bonds. Draw it with alternating single and double bonds.'
+      : 'Arrows into or out of a partial, dative, hydrogen or ionic bond can\'t be read.', { arrows: arrowsAt([a1, a2]), atoms: [a1, a2], bonds: [b.id] });
+    unread(kk);
+  }
   for (const [kk, d] of de) {
     if (!d) continue;
     const [a1, a2] = unkey(kk);
     const b = doc.bondBetween(a1, a2);
     const about = { arrows: arrowsAt([a1, a2]), atoms: [a1, a2], bonds: b ? [b.id] : [] };
-    // (a bond that can't be read is left out of the atoms' counts below, so it adds no octet error of its own)
-    if (b && b.order === 1.5) { say('error', 'Arrows can\'t be read around an aromatic ring drawn with a circle or dashed bonds. Draw it with alternating single and double bonds.', about); de.delete(kk); continue; }
-    if (b && (outsideValence(b) || b.display === 'dative')) { say('error', 'Arrows into or out of a partial, dative, hydrogen or ionic bond can\'t be read.', about); de.delete(kk); continue; }
     const after = (b?.order ?? 0) + d / 2;
     if (!Number.isInteger(after)) say('error', 'A bond would be left with one electron. Each fishhook arrow moves one electron, so a bond formed or broken this way needs two fishhooks, one from each side.', about);
     else if (after < 0) say('error', `This bond doesn't have enough electrons: ${(b?.order ?? 0) === 1 ? 'a single bond holds one pair' : `it has ${b?.order ?? 0} pairs`}, and the arrows take ${-d / 2}.`, about);

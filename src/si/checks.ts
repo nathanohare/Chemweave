@@ -722,14 +722,15 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
   const textOf = (_r: Json, i: number): string => texts[i] ?? '';
   const nmrRead = lines.map((t, i) => nmrReading(t, String(reports[i].nucleus ?? '')));
 
+  // (a 1D spectrum's nucleus, 13C for "13C{1H}" and "13C NMR"; not a DEPT's or a 2D spectrum's, which lists some of the signals or other ones)
+  const oneD = (nucleus: unknown): string => reportNucleus(String(nucleus ?? '').replace(/\s{0,3}NMR\s*$/i, ''));
   // 2. ¹³C signal count, 3. ¹H integration (approximate by design)
   if (facts?.info) {
     reports.forEach((r, i) => {
       const rid = idOf(r, i), text = textOf(r, i);
       if (!text.trim()) return;
       const label = r.label ? ` (${r.label})` : '';
-      // (the leading isotope of the nucleus field, so 13C{1H} is 13C)
-      if (leadingIsotope(String(r.nucleus ?? '')) === '13C') {
+      if (oneD(r.nucleus) === '13C') {
         const n = nmrRead[i].signals;
         // (from the count without stereochemistry, SI Assistant's, to the count with diastereotopic
         // carbons told apart, which often overlap: any number in between is right)
@@ -739,7 +740,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
           out.push(w('c13', 'nmr', `¹³C NMR${label} lists ${n} signal${n === 1 ? '' : 's'}; the structure has ${has}. (Approximate: C–F coupling, rotamers and overlapping signals can make these differ.)`, `c13:${rid}`, later(text, smiles)));
         }
       }
-      if (leadingIsotope(String(r.nucleus ?? '')) === '1H') {
+      if (oneD(r.nucleus) === '1H') {
         const total = nmrRead[i].protons;
         // (a peak with no integral counts as 0 H, and is said, as Check NMR Data says it; in a list with none at all there is no total)
         const bare = total ? nmr.noIntegral(nmrRead[i].peaks) : [];
@@ -789,7 +790,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
   // 4b. large ¹H coupling constants (H–F and H–P can be that large)
   const fpAtoms = info ? (['F', 'P'] as const).filter((a) => hasNucleus(info, a, a === 'F' ? 19 : 31)) : [];
   reports.forEach((r, i) => {
-    if (leadingIsotope(String(r.nucleus ?? '')) !== '1H') return;
+    if (oneD(r.nucleus) !== '1H') return;
     const large = nmrRead[i].couplings.filter((x) => x.value > LARGE_J_HZ);
     if (large.length) out.push(w('coupling', 'nmr', largeJMessage(r, large, fpAtoms), `coupling:${idOf(r, i)}`, later(large.map((x) => x.written))));
   });
