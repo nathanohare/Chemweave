@@ -36,6 +36,8 @@ export interface DocPanelHost {
   block?(): { id: number; cells: { r: number; c: number }[] } | null;
   /** The settings of every paragraph the paragraph settings change (none: only the one the caret is in). */
   pickedParas?(): ParaStyle[];
+  /** Change the paragraphs of every cell dragged across; false (nothing done) with none. */
+  onBlock?(change: (ed: DocFile['ed']) => void): boolean;
   /** The figure or picture picked on its own. */
   picked(): number | null;
   setScale(id: number, scale: number): void;
@@ -337,7 +339,7 @@ export class DocPanel {
 
   private buildPara(): void {
     const s = this.sections.para;
-    const paras = (patch: Parameters<DocFile['ed']['setSelectedParas']>[0], kind = 'para') => this.host.file()?.textEd.setSelectedParas(patch, kind);
+    const paras = (patch: Parameters<DocFile['ed']['setSelectedParas']>[0], kind = 'para') => { if (!this.host.onBlock?.((ed) => ed.setSelectedParas(patch, kind))) this.host.file()?.textEd.setSelectedParas(patch, kind); };
     this.row(s, 'Style', this.select('p-style', [], (id) => {
       const f = this.host.file();
       if (!f) return;

@@ -19,7 +19,7 @@
 // that waits in an open conflict is kept whatever its size.
 
 import { pushAll } from '../../io/min-max';
-import { differences, FIRST, newState, State, type Change, type Conflict, type Decision, type Deletion, type Entry, type Put } from './engine';
+import { differences, FIRST, newState, State, TooLargeError, type Change, type Conflict, type Decision, type Deletion, type Entry, type Put } from './engine';
 import { fileKeyOf, HISTORY_DIR, HISTORY_FILE, hashOf, isPiece, itemsOf, jsonValue, type Blobs, type BlobValue, type Files, type Item, type Items, type Kind } from './items';
 import { lostIn, unreadable } from './check';
 import { missingAfter } from './inputs';
@@ -459,7 +459,9 @@ export function openHistory(files: Files, who = '', me: { by: string; at: string
   // (what can't be put together is damaged too, whatever it is)
   try { if (addEntries(history, entries as Entry[], ranks).waiting.length) return damaged(); } catch { return damaged(); }
   mustFit(items);
-  const { state } = history, draft = changesOf(state, who, items);
+  const { state } = history;
+  let draft: Draft;
+  try { draft = changesOf(state, who, items); } catch (e) { if (e instanceof TooLargeError) return damaged(); throw e; }
   // (the same entry on every computer that opens this file, so it is not one change made twice)
   const name = who || `outside-${hashText(JSON.stringify([state.entries.map((e) => e.id), draft, contentHash(items)])).slice(0, 16)}`;
   const outside = commit(state, { who: name, ...me }, draft, items);

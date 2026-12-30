@@ -1,14 +1,16 @@
 // A phosphine, sulfoxide or the like taken without the metal it is on: which way the metal stands is how its wedge is read.
 
 import type { Vec } from '../geom';
-import { Doc, isMetalAtom, isWedge, type Bond, type Shape } from '../model';
+import { Doc, isMetalAtom, isWedge, type Atom, type Bond, type Shape } from '../model';
 import { minOf } from '../io/min-max';
 import { flagOwners } from './chiral-flag';
+import { SYMBOLS } from './elements';
+import { metalZ } from './given-pairs';
 import { shownTurned } from './diatomic-bridge';
 import { atomLabelGraph } from './labels';
 import { sideBonds } from './molfile';
 import { keptRepeatGroups } from './polymer';
-import { contactBond, PYRAMIDAL } from './stereo';
+import { contactBond, PYRAMIDAL, shownDescriptor } from './stereo';
 
 /**
  * Which way from a phosphorus or sulfur the metal its lone pair goes to is drawn, for each one taken without it (its atom id): all that is
@@ -82,6 +84,29 @@ export function turnedAsDrawn(doc: Doc, out: Doc, ids: Iterable<number>, leftOut
     if (was !== shownTurned(out, b)) turn.push([id, was ? 'left' : 'right']);
   }
   return turn;
+}
+
+/** An atom's symbol, in a label that of the metal or the atom it is bonded by: the Pt of PtCl2, the B of BH3, the P of PMe. */
+export function atomSymbol(a: Atom): string {
+  const z = isMetalAtom(a) || !a.label ? metalZ(a) : atomLabelGraph(a, 1)?.atoms[0]?.z ?? a.z;
+  return SYMBOLS[z] ?? a.label ?? '';
+}
+
+/** Said beside an R or S that counts a metal, in the Analysis and Style panels. */
+export const METAL_COUNTED_INFO = 'An R or S at a phosphorus, sulfur or similar atom on a metal is found with the metal as one of its four groups. The free ligand’s is in parentheses: it is often the opposite letter, though the shape is the same. A metal written without its element, M or MLn, can’t be ranked, so the free ligand’s is shown. Settings ▸ Structure Drawing can show the free ligand’s instead.';
+
+/** What the Analysis and Style panels add to an R or S at an atom on a metal: " (Pd counted; free ligand R)", " (free ligand; M not counted)", or '' for any other. */
+export function metalCounted(doc: Doc, id: number): string {
+  const at = doc.stereo?.countsMetal?.(id), metal = at && doc.atoms.get(at.metal);
+  if (metal && !at.counted) return ` (free ligand; ${metal.label?.trim()} not counted)`;
+  return metal ? ` (${atomSymbol(metal)} counted${at.free === undefined ? '' : `; free ligand ${at.free ? shownDescriptor(at.free) : 'none'}`})` : '';
+}
+
+/** What is said of an R or S at an atom on a metal (or boron), where it is pointed at: `metal`, its symbol; `free`: the free ligand's, null for none, undefined where it isn't known; `counted`: false for a metal whose element isn't given. */
+export function metalCountedText(label: string, donor: string, metal: string, free: string | null | undefined, counted = true): string {
+  if (!counted) return `${label} at ${donor} is the free ligand’s: ${metal} doesn’t say which metal to count.`;
+  const alone = free === undefined ? '' : free === null ? ` The free ligand has no R or S at ${donor}.` : ` The free ligand is ${free}${free === label ? ' too' : ', with the same shape'}.`;
+  return `${label} at ${donor} counts ${metal} as one of the four groups.${alone}`;
 }
 
 /**

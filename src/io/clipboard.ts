@@ -847,6 +847,8 @@ const holdsHidden = (doc: Doc): boolean => [...doc.shapes.values()].some(isHidde
 export async function embeddedForWord(doc: Doc, cdxml: string): Promise<{ cdxml: string; picture: Uint8Array }> {
   if (!holdsHidden(doc)) return { cdxml, picture: await embeddedPicture(doc, cdxml) };
   const shown = embedDrawingOf(doc);
+  // (its stereo labels first, so the drawing inside the picture has them as the picture does)
+  await stereoReady([shown]);
   const text = writeCdxml(shown, { name: 'Drawing.cdxml', textMeasure: measureText, own: true });
   return { cdxml, picture: await embeddedPicture(shown, text) };
 }
@@ -931,7 +933,8 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
   // embeddedPicture does those with effects, so the metafile and bitmap show them as on screen; a browser's must be asked straight away)
   if (nativeClipboard) {
     await fxDrawingReady(part, true);
-    labels = await stereoReady([part]);
+    // (the drawing kept inside the picture, without what is hidden, has labels of its own to wait for)
+    labels = await stereoReady(hiddenOut ? [part, hiddenOut] : [part]);
     if (await overtaken(turn)) { taken(false); return COPIED_SINCE; }
     if (!settled || unlabeled) pic = recordPicture(part);
   }
@@ -948,7 +951,8 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
   // (and so does the SMILES text: a hidden reaction is not read out)
   const shownPart = hiddenOut ?? part;
   const shownOwn = holdsCroppedPicture(shownPart) ? null : shownPart === part ? own : writeCdxml(shownPart, { name: 'Clipboard.cdxml', textMeasure: measureText, own: true });
-  const cdxml = hasPictures(part) ? writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText, cdx: true }) : own;
+  const cdxNotes: string[] = [];
+  const cdxml = hasPictures(part) ? writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText, cdx: true, notes: cdxNotes }) : own;
   lastCopy = own;
   copiedSince = false;
   lastPart = part;
@@ -993,7 +997,6 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
       ...(smiles ? [['SMILES', enc.encode(smiles + '\0')], ['CF_UNICODETEXT', enc.encode(smiles)]] as [string, Uint8Array][] : []),
     ];
     // (ChemDraw's binary copy is one format of several: one that can't be written is left out, with why, and the others still go on the clipboard)
-    const cdxNotes: string[] = [];
     let cdx: Uint8Array | null = null;
     try { cdx = cdxmlToCdx(cdxml, cdxNotes); } catch (e) { cdxNotes.push(`the ChemDraw (CDX) copy was left out: ${e instanceof Error ? e.message.replace(/\.$/, '') : String(e)}`); }
     const block = packFormats([

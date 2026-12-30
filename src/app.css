@@ -942,6 +942,7 @@ details.style-group > :not(summary) { margin-left: 12px; }
   pointer-events: none;
   box-shadow: var(--page-shadow);
 }
+#warn-tip.note { border-color: var(--line); }
 .ok { color: var(--ok); font-weight: 600; }
 .slow { color: var(--slow); font-weight: 600; }
 
@@ -4814,7 +4815,7 @@ dialog.crystal-dialog .crystal-canvas:not([tabindex='0']) { cursor: default; }
 
 /* ---- ribbon dropdowns and split buttons (src/ui/ribbon-flyout.ts) */
 .rb-fly { position: relative; display: flex; align-items: stretch; }
-.rb-fly-menu { position: fixed; z-index: 60; min-width: 180px; padding: 4px; display: flex; flex-direction: column; gap: 1px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-panel); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16); }
+.rb-fly-menu { position: fixed; z-index: 60; min-width: 180px; max-height: calc(100vh - 8px); overflow-y: auto; box-sizing: border-box; padding: 4px; display: flex; flex-direction: column; gap: 1px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-panel); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16); }
 .rb-fly-menu[hidden] { display: none; }
 /* (the list has the focus itself when no button in it can: its ring shows for the keyboard, not after a click) */
 .rb-fly-menu:focus { outline: 2px solid transparent; outline-offset: -2px; }
