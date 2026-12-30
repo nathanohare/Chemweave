@@ -222,7 +222,7 @@ describe('a file or picture too large to keep', () => {
   /** A function of main.ts made runnable, with the constants above it, and with what it uses from the rest of the app passed in. */
   const runnable = (name: string, constants: string[], deps: Record<string, unknown>): ((...a: unknown[]) => Promise<void>) => {
     const at = main.indexOf(`async function ${name}(`), body = main.slice(at, main.indexOf('\n}\n', at) + 2);
-    const made = constants.map((c) => new RegExp(`^const ${c} = .*;$`, 'm').exec(main)?.[0] ?? '').join('\n');
+    const made = constants.map((c) => main.split('\n').find((l) => l.startsWith(`const ${c} = `) && l.endsWith(';')) ?? '').join('\n');
     const js = ts.transpileModule(`${made}\n${body}`, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
     return new Function(...Object.keys(deps), `${js}; return ${name};`)(...Object.values(deps)) as never;
   };
