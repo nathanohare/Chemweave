@@ -166,6 +166,8 @@ export interface SheetModeHost {
   changed(book?: Workbook): void;
   /** Whether the workbook is still open in a tab (for work that finishes after an await). */
   isOpen(book: Workbook): boolean;
+  /** Bring the workbook's tab to the front; the answer brings back the one that showed (null: it is open in no tab). */
+  showBook?(book: Workbook): (() => void) | null;
   /** A polymer's SMILES, which says which atoms repeat; undefined for a structure that isn't one, null for one that can't be written. Rejects when the chemistry engine gives no answer. */
   polymerSmiles?(c: Contents, style: DocStyle): Promise<string | null | undefined>;
   /** A name or SMILES as a drawing in this style (`smilesOnly`: SMILES or a molfile, never read as a name). */
@@ -323,6 +325,7 @@ export class SheetMode {
       drawn: () => this.notes.layout(),
       dropDown: (r, c, at) => this.validation.dropDown(r, c, at),
       invalid: (rule, text) => this.validation.alert(rule, text),
+      showBook: (book) => this.host.showBook?.(book) ?? null,
       typed: (r, c, text) => void this.typedStructure(r, c, text),
       cancelCopy: (cutOnly) => { if (!cutOnly || this.clip?.cut) this.clip = null; },
     });
@@ -559,7 +562,7 @@ export class SheetMode {
 
   /** Whether typing is still held out of its cell by a data validation alert. */
   typingHeld(): boolean {
-    return !!this.tab?.book && this.view.typingHeld;
+    return this.view.typingHeld;
   }
 
   /** Whether a cell is being typed in (in the cell or the formula bar). */
