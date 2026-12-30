@@ -111,6 +111,8 @@ const FROM_ROW: readonly (readonly string[])[] = [['font-weight'], ['font-style'
 const COPIED = '-webkit-text-stroke-width';
 /** The lines a style draws through or under text. */
 const linesOf = (e: Element): string[] => (styleDecl(e, 'text-decoration', 'text-decoration-line') ?? '').toLowerCase().match(/\b(?:underline|line-through)\b/g) ?? [];
+/** The kind of strikethrough a cell says in Word's own words (text-line-through), which a browser drops from a style; null for none. */
+const wordStrike = (e: Element): string | null => { const v = styleDecl(e, 'text-line-through')?.toLowerCase(); return v && v !== 'none' && !AS_AROUND.test(v) ? v : null; };
 
 /**
  * What a cell holds, in the bold, italic, underline, capitals and color set on the cell itself (Google Sheets
@@ -126,13 +128,18 @@ function cellHtml(td: Element, over: Map<Element, { says: (string | null)[]; lin
   // (said once for a row, a section and a table, whose style a browser writes in full)
   const saysOf = (e: Element): (string | null)[] => FROM_ROW.map((props) => { if (e !== td && props[0] === 'color' && e.getAttribute('style')?.toLowerCase().includes(COPIED)) return null; const v = styleDecl(e, ...props); return v && !AS_AROUND.test(v) && !/^var\(/i.test(v) ? v : null; });
   const own = saysOf(td), lines = linesOf(td), mine = lines.length;
+  const word = wordStrike(td);
+  if (word && !lines.includes('line-through')) lines.push('line-through');
   for (let e = td.tagName === 'TABLE' ? null : td.parentElement; e; e = e.tagName === 'TABLE' ? null : e.parentElement) {
     let says = over.get(e);
     if (!says) {
       says = { says: saysOf(e), lines: linesOf(e) };
       // (a table's with those of what it is in, once for all its cells; not a pale color there: it stood on a dark page, which is not pasted)
+      let pale = false;
       if (e.tagName === 'TABLE') for (let up = e.parentElement; up && up.tagName !== 'BODY'; up = up.parentElement) {
-        const more = saysOf(up).map((v, k) => (v && FROM_ROW[k][0] === 'color' && paleColor(v) ? null : v));
+        const more = saysOf(up), color = FROM_ROW.findIndex((p) => p[0] === 'color'), shade = more[color];
+        pale ||= !!shade && !says.says[color] && paleColor(shade);
+        if (pale) more[color] = null;
         says.says = says.says.map((v, k) => v ?? more[k]);
         for (const l of linesOf(up)) if (!says.lines.includes(l)) says.lines.push(l);
       }
@@ -143,6 +150,8 @@ function cellHtml(td: Element, over: Map<Element, { says: (string | null)[]; lin
   }
   own.forEach((v, k) => { if (v) box.style.setProperty(FROM_ROW[k][0], v); });
   if (lines.length > mine) box.style.setProperty('text-decoration', lines.join(' '));
+  const kind = word === 'double' ? word : styleDecl(td, 'text-decoration-style');
+  if (kind) box.style.setProperty('text-decoration-style', kind);
   box.innerHTML = td.innerHTML;
   return box.outerHTML;
 }

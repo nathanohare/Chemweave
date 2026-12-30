@@ -270,14 +270,20 @@ function trackedAs(r: TextRun, rev: string): TextRun {
 function paragraphsLeft(cell: TableCell, put: boolean, isTable: (para: TextRun[]) => boolean): { runs: TextRun[]; ps: ParaStyle | undefined; marks: Marks }[] {
   const out: { runs: TextRun[]; ps: ParaStyle | undefined; marks: Marks }[] = [], breaks = put ? paragraphMarks(cell.runs) : [];
   const gone = (r: TextRun | undefined): boolean => parseRev(r?.rev)?.kind === 'del';
-  let joins = false;
+  let joins = false, kept = false;
   splitParagraphs(cell.runs).forEach((runs, k) => {
     const ps = cell.paras?.[k], marks = withMarks({}, ps), last = out[out.length - 1];
     if (joins && last && !isTable(runs) && !isTable(last.runs)) {
-      // (what is left of one of them alone keeps its settings)
-      const left = last.runs.some((r) => !gone(r)) && runs.every(gone);
-      out[out.length - 1] = { runs: [...last.runs, ...runs], ps: left ? last.ps : ps, marks: withMarks(last.marks, marks) };
-    } else out.push({ runs, ps, marks });
+      // (what is left of one of them alone keeps its settings; the first's place, a line's start or a paragraph's, is that of both, and their bookmarks are)
+      const names = [...(last.ps?.marks ?? []), ...(ps?.marks ?? [])], soft = last.ps?.soft, { marks: _m, soft: _s, ...own } = (kept && runs.every(gone) ? last.ps : ps) ?? {};
+      for (const r of runs) last.runs.push(r);
+      last.ps = { ...own, ...(soft ? { soft } : {}), ...(names.length ? { marks: names } : {}) };
+      last.marks = withMarks(last.marks, marks);
+      kept ||= !runs.every(gone);
+    } else {
+      out.push({ runs: [...runs], ps, marks });
+      kept = !runs.every(gone);
+    }
     joins = gone(breaks[k]);
   });
   return out;

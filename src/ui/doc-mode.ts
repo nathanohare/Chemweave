@@ -4631,7 +4631,7 @@ export class DocumentMode {
       // (one in a table's cell or a text box too, also with another text box or a note open)
       const over = this.objectAt(e.clientX, e.clientY), c = over !== null && this.floatsOver(over) ? null : this.cellAt(p), table = c ? f.t.objects[c.id] : undefined, runs = c && table?.kind === 'table' ? table.table.rows[c.r]?.[c.c]?.runs : undefined;
       // (not in a table that is deleted)
-      const deleted = !!c && f.t.runs.some((r) => r.obj === c.id && (parseRev(r.rev)?.kind === 'del' || f.gone?.(r)));
+      const deleted = !!c && this.indexes.deletedObjects(f).has(c.id);
       if (c && !deleted && runs?.some((r) => r.obj !== undefined && f.t.objects[r.obj]?.kind === 'form') && this.startCell(c.id, c.r, c.c) && f.box) {
         const ed = f.box.ed, o = offsetAt(ed.layout(), p.x, p.y);
         const obj = this.formAt(f, ed, p, o);
@@ -8982,7 +8982,12 @@ export function leftOutOf(objects: Record<number, DocObject>, runs: TextRun[]): 
 /** The tables of pasted HTML (not those inside another table), each as HTML of its own. */
 export function tablesIn(html: string): string[] {
   const body = new DOMParser().parseFromString(html, 'text/html').body;
-  return [...body.querySelectorAll('table')].filter((t) => !t.parentElement?.closest('table')).map((t) => t.outerHTML);
+  return [...body.querySelectorAll('table')].filter((t) => !t.parentElement?.closest('table')).map((t) => {
+    // (in the styles of what it is in, the nearest ones, which its text has too)
+    const styles: string[] = [];
+    for (let e = t.parentElement, n = 0, room = 4000; e && e !== body && n < 30 && room > 0; e = e.parentElement, n++) { const s = e.getAttribute('style'); if (s && (room -= s.length) >= 0) styles.push(s); }
+    return styles.reduce((h, s) => { const d = body.ownerDocument.createElement('div'); d.setAttribute('style', s); const shell = d.outerHTML; return shell.slice(0, -6) + h + '</div>'; }, t.outerHTML);
+  });
 }
 
 /** Is this pasted HTML a table and nothing more (cells copied), rather than text with a table in it? */

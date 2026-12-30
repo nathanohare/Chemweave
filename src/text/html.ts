@@ -804,7 +804,7 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
     // (Word's own name for a strikethrough's kind, and a double one as CSS says it)
     const through = styleDecl(el, 'text-line-through')?.toLowerCase();
     if (through && through !== 'none' && !AS_AROUND.test(through)) n.strike = true;
-    if (through === 'double' || (td && /line-through/i.test(td) && !/underline/i.test(td) && /\bdouble\b/i.test(styleDecl(el, 'text-decoration-style') ?? td))) n.dstrike = true;
+    if (through === 'double' || (((td && /line-through/i.test(td)) || (n.strike && !c.strike)) && /\bdouble\b/i.test(styleDecl(el, 'text-decoration-style') ?? td ?? ''))) n.dstrike = true;
     const va = styleDecl(el, 'vertical-align')?.toLowerCase();
     if (va) n.pos = va === 'sub' ? 'sub' : va === 'super' ? 'sup' : va === 'baseline' && !movedByTop(el, tag) ? undefined : n.pos;
     const col = styleDecl(el, 'color') ?? (tag === 'FONT' ? el.getAttribute('color') : null);

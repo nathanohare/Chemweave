@@ -178,6 +178,13 @@ const MAX_STYLE_LEVELS = 100;
  */
 const MAX_READ_NESTING = 200;
 
+/** The parts of a document that are found by what they are, and the names Word gives them. */
+const USUAL_PARTS: readonly (readonly [type: string, name: string])[] = [
+  [DOCX_REL.styles, 'styles.xml'], [DOCX_REL.settings, 'settings.xml'], [DOCX_REL.numbering, 'numbering.xml'], [DOCX_REL.theme, 'theme/theme1.xml'], [DOCX_REL.fontTable, 'fontTable.xml'],
+  [DOCX_REL.footnotes, 'footnotes.xml'], [DOCX_REL.endnotes, 'endnotes.xml'], [DOCX_REL.comments, 'comments.xml'], [DOCX_REL.commentsExtended, 'commentsExtended.xml'], [DOCX_REL.commentsIds, 'commentsIds.xml'],
+  [DOCX_REL.commentsExtensible, 'commentsExtensible.xml'], [REL.vbaProject, 'vbaProject.bin'],
+];
+
 const WARN = {
   links: 'Links were kept as plain text.',
   deepPart: 'A part of this file (such as its styles, settings or notes) is nested too deeply to be read and was left out; the text was read.',
@@ -814,8 +821,14 @@ class DocxReader {
     const pkg = this.pkg;
     this.main = pkg.relOfType('', REL.officeDocument) ?? 'word/document.xml';
     this.part = this.main;
-    // (its list of parts and links is damaged: the text is read without them)
-    try { pkg.rels(this.main); } catch { pkg.drop(this.main.replace(/[^/]*$/, (name) => `_rels/${name}.rels`)); this.warn('damagedLinks'); }
+    // (its list of parts and links is damaged: the text is read without the links and pictures, with the styles, settings, notes and comments found by the names Word gives them)
+    let damaged = false;
+    try { pkg.rels(this.main); } catch {
+      damaged = true;
+      const dir = this.main.replace(/[^/]*$/, '');
+      pkg.relsAre(this.main, USUAL_PARTS.map(([type, name]) => [type, dir + name]));
+      this.warn('damagedLinks');
+    }
     const doc = this.textPart(pkg.xml(this.main));
     const root = doc?.documentElement;
     const body = root && kid(root, 'body');
@@ -823,6 +836,8 @@ class DocxReader {
     this.W = root.namespaceURI ?? W_NS;
     // (the properties and the settings are optional: a damaged one, an unclosed comment or an entity, costs them, not the document)
     const settingsPath = pkg.relOfType(this.main, DOCX_REL.settings);
+    // (they hold Restrict Editing: not found, it is said)
+    if (damaged && !settingsPath) this.warn('missingSettings');
     for (const path of [pkg.relOfType('', REL.coreProps), pkg.relOfType('', REL.extendedProps), pkg.relOfType('', REL.customProps), settingsPath]) {
       if (!path) continue;
       // (the settings hold Restrict Editing: its loss is said when the damaged part had one, as it is not only a property)
@@ -1848,7 +1863,7 @@ class DocxReader {
     const r = this.a(el, 'restart');
     const out: LineNumbers = { start: Number.isFinite(start) ? Math.max(0, Math.round(start)) + 1 : 1, countBy: Math.round(by), restart: r === 'continuous' ? 'continuous' : r === 'newSection' ? 'section' : 'page' };
     const d = this.tw(el, 'distance');
-    if (d !== undefined && d > 0) out.distance = round(d);
+    if (d !== undefined && d > 0) out.distance = round(atMost(d));
     return out;
   }
 
@@ -6458,7 +6473,7 @@ class DocxReader {
     const style: PageBorder['style'] = /^thi(ck|n)Thi/.test(val) || val === 'thick' ? 'thick' : val === 'double' || val === 'triple' ? 'double' : /dot/i.test(val) && !/dash/i.test(val) ? 'dotted' : /dash/i.test(val) ? 'dashed' : 'single';
     return {
       style,
-      width: Math.min(WIDEST_LINE, Math.max(0.25, Number(this.a(side, 'sz') ?? 4) / 8)),
+      width: Math.min(WIDEST_LINE, Math.max(0.25, (Number(this.a(side, 'sz') ?? 4) || 0) / 8)),
       color: colourOf(this.a(side, 'color')) ?? '#000000',
       from: this.a(pb, 'offsetFrom') === 'page' ? 'page' : 'text',
       space: Math.min(31, Math.max(0, Number(this.a(side, 'space') ?? 0) || 0)),
