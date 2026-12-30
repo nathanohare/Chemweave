@@ -7,4 +7,4 @@ Fixed: Canvas: the O2 of Fe(TPP)(Cl)O2, KFe(TPP)O2, Co(salen)(py)O2, Mn(Pc)O2 an
 Fixed: Canvas: PdOSO3CF3, PdOSO3Na and PdOSO3K have the sulfate's oxygen on the metal, not an oxide.
 Fixed: Canvas: Al(Et)3Cl, Al(C6F5)3Cl, SnMe3Cl2 and TlMe3Cl, with more groups than the metal can hold, have a warning.
 Fixed: Canvas: the sulfite ion written oxygen first, O3S²⁻, is read.
-Fixed: Properties: a temperature given as in excess of, exceeding, or greater than or equal to a value keeps its limit.
+Fixed: Analysis: a temperature given as in excess of, exceeding, or greater than or equal to a value keeps its limit.
