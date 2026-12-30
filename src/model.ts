@@ -3453,6 +3453,13 @@ export class Doc {
     // as Bond.faceGuessed says)
     if (next.faceGuessed && ('display' in patch || (next.a1 === b.a2 && next.a2 === b.a1)) && next.order === 1 && !('faceGuessed' in patch)
       && (next.display === 'wedge' || next.display === 'hashWedge' || next.display === 'hollowWedge') && this.saysFace(next)) delete next.faceGuessed;
+    // (and one drawn along the ring says what the wavy bond the chair drew at its atom left open: that bond is plain now, its place still noted as not given)
+    if (('display' in patch || next.a1 !== b.a1) && next.order === 1 && (next.display === 'wedge' || next.display === 'hashWedge' || next.display === 'hollowWedge') && this.ringThroughBond(id)) {
+      for (const bid of this.adj.get(next.a1) ?? []) {
+        const w = this.bonds.get(bid);
+        if (w && bid !== id && w.shapeWavy && w.display === 'wavy') this.updateBond(bid, { display: 'solid', faceGuessed: true });
+      }
+    }
     if ('faceGuessed' in patch && !patch.faceGuessed) delete next.faceGuessed;
     if ('fileOrder' in patch && patch.fileOrder === undefined) delete next.fileOrder;
     if (!next.sigma) delete next.sigma;

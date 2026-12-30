@@ -7078,6 +7078,56 @@ const joinsLast = (g: MiniGraph): boolean => {
   return g.atoms[0].z === 6 && on.length === 2 && on.some((b) => b.order === 2 && g.atoms[b.a + b.b].z === 8) && on.some((b) => b.order === 1);
 };
 
+/** The groups an alkylidene's carbon has beside its hydrogen, by their usual names. */
+const ON_YLIDENE = String.raw`(?:Ph|Me|Et|Ar|Cy|Mes|Tol|TMS|R[1-9]?|CH3|C6H5|C2H5|(?:[inst]-?)?(?:Pr|Bu)|CMe3|C\(CH3\)3|CMe2Ph|SiMe3|NMe2|F|Cl|Br|I)`;
+const YLIDENE = new RegExp(String.raw`\((=?)(?:CH(${ON_YLIDENE})|(${ON_YLIDENE})CH|C(Ph|Me|Et|Ar|R)2|(Ph|Me|Et|Ar|R)2C)\)`, 'g');
+/** The bonds a label's metal makes with electrons of its own: a ligand that gives a pair, PMe3, CO, an isocyanide, a carbene with two N or an alkene, is not counted. */
+function boundState(g: MiniGraph, m: number): number {
+  const on = (i: number) => g.bonds.filter((b) => b.a === i || b.b === i);
+  return on(m).reduce((t, b) => {
+    const i = b.a === m ? b.b : b.a, x = g.atoms[i], rest = on(i).filter((o) => o !== b), far = (o: MiniBond) => g.atoms[o.a === i ? o.b : o.a];
+    const used = valenceOfBonds([b, ...rest].map((o) => o.order), x.z) + (x.hCount ?? 0);
+    const gives = b.order === 9 || (!x.dummy && !x.charge && (({ 7: [4], 8: [3], 15: [4, 6], 16: [3, 5, 7], 33: [4, 6], 34: [3, 5] } as Record<number, number[] | undefined>)[x.z]?.includes(used)
+      || (x.z === 7 && rest.length === 1 && rest[0].order === 2 && far(rest[0]).z === 8)
+      || (x.z === 6 && (used > 4 || (b.order === 1 && !x.hCount && ((rest.length === 1 && rest[0].order > 1 && (far(rest[0]).z === 8 || on(rest[0].a === i ? rest[0].b : rest[0].a).length > 1)) || (rest.length === 2 && rest.every((o) => far(o).z === 7))))))));
+    return gives ? t : t + b.order;
+  }, 0);
+}
+
+/**
+ * A metal's label with alkylidenes in brackets, Pd(CHPh)2, Cp2Ti(=CHPh)(PMe3) or W(CO)5(CPh2): each on the metal by a double bond, never a
+ * chain of them, nor with the next ligand on their carbon. Read with a deuterium in the place of the double bond's second line, as the alkyl ligands
+ * they are then. Null where the metal can't have them (Zn(CHPh)2, Cp2Zr(CHPh)2: a CHPh2 or CH2Ph mistyped), undefined for any other label.
+ */
+function alkylidenes(label: string, ext: number, charge: number, link: boolean): LabelRead | null | undefined {
+  if (label.length > 120 || !label.includes('C') || /D(?![a-z])/.test(label.replace(/COD|NBD/g, ''))) return undefined;
+  let bare = false;
+  const asAlkyl = label.replace(YLIDENE, (_all, line: string, one?: string, first?: string, two?: string, before?: string) => {
+    if (!line) bare = true;
+    return one || first ? `(CHD${one ?? first})` : `(CD${two ?? before}2)`;
+  });
+  // (one with its = written and read as before is left so, where this can't do it)
+  const none = bare ? null : undefined;
+  if (asAlkyl === label || !holdsMetal(label)) return undefined;
+  const own = readLabel(asAlkyl, ext, charge, 0, link), g = own.g, metals = g ? g.atoms.flatMap((a, i) => (!a.dummy && isMetal(a.z) ? [i] : [])) : [];
+  if (metals.length > 1) return undefined;
+  if (!g || own.over.length || own.doubt || !metals.length) return none;
+  const [m] = metals, column = groupNumber(g.atoms[m].z) ?? 0;
+  if (!dBlock(g.atoms[m].z) || column > 10) return none;
+  const spare = new Set(g.atoms.flatMap((a, i) => (a.z === 1 && a.iso === 2 ? [i] : [])));
+  const end = (b: { a: number; b: number }, i: number): number | undefined => (b.a === i ? b.b : b.b === i ? b.a : undefined);
+  const carbons = new Set([...spare].flatMap((d) => g.bonds.flatMap((b) => end(b, d) ?? [])));
+  const doubled = g.bonds.map((b) => (carbons.has(end(b, m) ?? -1) && b.order === 1 ? { ...b, order: 2 } : b));
+  // (each on the metal, and no more bonds than the metal has electrons for)
+  if (doubled.filter((b, i) => b !== g.bonds[i]).length !== spare.size) return none;
+  if (boundState({ atoms: g.atoms, bonds: doubled.filter((b) => !spare.has(b.a) && !spare.has(b.b)) }, m) + ext + g.atoms[m].charge + charge > (HIGHEST_STATE[SYMBOLS[g.atoms[m].z]] ?? column)) return none;
+  const kept = g.atoms.flatMap((_a, i) => (spare.has(i) ? [] : [i])), place = new Map(kept.map((i, k) => [i, k]));
+  return {
+    ...own, pos: undefined, ...(own.salt ? { salt: new Set([...own.salt].flatMap((i) => place.get(i) ?? [])) } : {}),
+    g: { ...g, atoms: kept.map((i) => ({ ...g.atoms[i] })), bonds: doubled.filter((b) => !spare.has(b.a) && !spare.has(b.b)).map((b) => ({ ...b, a: place.get(b.a)!, b: place.get(b.b)! })) },
+  };
+}
+
 function readLabel(label: string, ext: number, charge: number, mass = 0, link = false): LabelRead {
   const r: LabelRead = { g: null, over: [] };
   if (label.length > MAX_LABEL_TEXT) return r;
@@ -7088,6 +7138,8 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
     const own = readLabel(`${label.slice(0, -2)}(=O)`, ext, 0, 0, link);
     if (own.g && !own.over.length && !own.doubt && joinsLast(own.g)) return { ...own, pos: own.pos && new Map([...own.pos].map(([at, k]) => [at > label.length - 2 ? at - 1 : at, k])) };
   }
+  const carbenes = mass || NICKNAMES[label] ? undefined : alkylidenes(label, ext, charge, link);
+  if (carbenes !== undefined) return carbenes ?? r;
   // (one alkylidene with its double bond to the metal written in its brackets, RuCl2(PCy3)2(=CHPh): as with it last, RuCl2(PCy3)2=CHPh)
   const ylidene = !ext && !charge && !mass && label.length < 80 && !NICKNAMES[label] ? /\(=(CH2|CPh2|CH(?:Ph|Me|Et|C6H5|t-?Bu|CMe3))\)(?!\d)/.exec(label) : null;
   if (ylidene && label.split('=').length === 2 && /\d|\)$/.test(label) && (leadingMetal(label) !== null || /[A-Z][a-z]?\(=/.test(label))) {
