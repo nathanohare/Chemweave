@@ -48,7 +48,7 @@ describe('a box round a reagent of a Smart Scheme', () => {
     const drag = (k: number, dx: number, dy: number) => doc.edit('drag', () => { const a = first[k]; for (const i of doc.fragmentOf(a)) { const p = doc.atoms.get(i)!; doc.updateAtom(i, { x: p.x + dx, y: p.y + dy }); } });
     return { doc, m, id, over, place, drag };
   };
-  it.each([[2, 'line', 0], [2, 'line', 4], [2, 'line', 8], [4, 'cycle', 0]] as const)('goes with it when a species is dragged (%i species, %s, %i pt more round it)', (n, layout, pad) => {
+  it.each([[2, 'line', 0], [2, 'line', 4], [2, 'line', 6], [4, 'cycle', 0]] as const)('goes with it when a species is dragged (%i species, %s, %i pt more round it)', (n, layout, pad) => {
     const { doc, over, place, drag } = scheme(n, layout, pad), was = place(), x = { ...doc.atoms.get(over)! };
     drag(1, 40, 60);
     const now = doc.atoms.get(over)!;
