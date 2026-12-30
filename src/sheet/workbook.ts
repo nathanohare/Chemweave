@@ -884,7 +884,7 @@ export class Sheet {
   private cfHost(): CfHost {
     return {
       value: (r: number, c: number) => this.value(r, c),
-      keyIn: (cells) => textCellKey(this, cells),
+      keyIn: (cells, over) => textCellKey(this, cells, over),
       formulaAt: (f: string, home: { row: number; col: number }, r: number, c: number) => this.wb.formulaAt(this, f, home, r, c),
       // (null where a quarter of them or more hold something: going through them all is quicker then)
       usedIn: (r: Range) => ((this.cells.size + this.values.size) * 4 > (r.r2 - r.r1 + 1) * (r.c2 - r.c1 + 1) ? null : [...new Set([...this.keysIn(r), ...[...this.values.keys()].filter((k) => inRange(r, rowOf(k), colOf(k)))])].filter((k) => !this.emptyAt(rowOf(k), colOf(k))).sort((a, b) => a - b)),
@@ -1192,17 +1192,18 @@ export class Sheet {
     let side = col, top = -1;
     // (a letter typed in a well, an X or an OK, is no row's: looked past)
     while (--side >= 0 && col - side <= 48) {
-      const letter = text(row, side);
-      if (!/^A?[A-Z]$/.test(letter)) continue;
+      const typed = text(row, side), letter = typed.toUpperCase();
+      if (!/^(?:A?[A-Z]|a?[a-z])$/.test(typed)) continue;
       const nth = letter.length === 2 ? 26 + letter.charCodeAt(1) - 64 : letter.charCodeAt(0) - 64, t = row - nth;
-      if (nth <= 32 && t >= 0 && text(t + 1, side) === 'A' && text(t, side + 1) === '1' && text(t, col) === String(col - side)) { top = t; break; }
+      if (nth <= 32 && t >= 0 && text(t + 1, side).toUpperCase() === 'A' && text(t, side + 1) === '1' && text(t, col) === String(col - side)) { top = t; break; }
     }
     if (top < 0) return null;
     for (const r of [top, top - 1]) {
       const title = r < 0 ? '' : text(r, side);
       if (!title || title.length > 255 || title.startsWith('=')) continue;
       const units = [...title.matchAll(/\(([^()]+)\)/g)].map((m) => headingUnit(`x (${m[1]})`)?.unit).filter((u) => u !== undefined);
-      return units.length === 1 ? units[0] : null;
+      // (a corner that names no unit, Plate 1 or Row, leaves it to the title above)
+      if (units.length) return units.length === 1 ? units[0] : null;
     }
     return null;
   }
@@ -1774,10 +1775,10 @@ export class Sheet {
     if (wholeRows && !wholeCols) this.keepCrossings(this.wholeRowsIn(r), [...this.colStyles.keys()], next, true);
     else if (wholeCols && !wholeRows) this.keepCrossings([...this.rowStyles.keys()], span(r.c1, Math.min(r.c2, MAX_COLS - 1)), next);
     if (r.r1 === 0 && r.r2 >= MAX_ROWS - 1) {
-      for (let c = r.c1; c <= Math.min(r.c2, MAX_COLS - 1); c++) this.put('colStyles', this.colStyles, c, patchStyleWith(this.colStyles.get(c), change(this.colStyles.get(c) ?? {})));
+      for (let c = r.c1; c <= Math.min(r.c2, MAX_COLS - 1); c++) this.put('colStyles', this.colStyles, c, this.lineLook(this.colStyles.get(c), next));
     }
     if (r.c1 === 0 && r.c2 >= MAX_COLS - 1) {
-      for (const row of this.wholeRowsIn(r)) this.put('rowStyles', this.rowStyles, row, patchStyleWith(this.rowStyles.get(row), change(this.rowStyles.get(row) ?? {})));
+      for (const row of this.wholeRowsIn(r)) this.put('rowStyles', this.rowStyles, row, this.lineLook(this.rowStyles.get(row), next));
     }
   }
 
@@ -3774,6 +3775,38 @@ const spillText = (r: Range | undefined): string => (r ? `${r.r1},${r.c1},${r.r2
 const MADE_LINKS = 4_000_000;
 /** The longest ring of formulas looked through for ones that show their own result (ownReaders): each is worked out as often as the ring is long. */
 const OWN_RING = 100;
+/** The most cells of arrays made while values are tried in rings, in one calculation. */
+const MOST_TRIED = 2_000_000;
+/** The most formulas in rings looked through so in one go. */
+const MOST_OWN = 100_000;
+/** Formulas in rings, each ring by itself: the formulas that read one another, there and back (`readers`: by each formula, those that read it). One that only reads a ring is not of it. */
+function ringsApart(ring: readonly number[], readers: ReadonlyMap<number, readonly number[]>): number[][] {
+  const on = new Map<number, number[]>(ring.map((i) => [i, []])), back = new Map<number, number[]>(ring.map((i) => [i, []]));
+  for (const i of ring) for (const j of readers.get(i) ?? []) { const l = back.get(j); if (l) { l.push(i); on.get(i)!.push(j); } }
+  // (Kosaraju's way: the formulas in the order a walk along the readers leaves them, and from the last of them back)
+  const order: number[] = [], seen = new Set<number>();
+  for (const first of ring) {
+    if (seen.has(first)) continue;
+    const way = [{ i: first, k: 0 }];
+    seen.add(first);
+    while (way.length) { // bounded: each link is followed once
+      const at = way[way.length - 1], j = on.get(at.i)![at.k++];
+      if (j === undefined) { order.push(at.i); way.pop(); } else if (!seen.has(j)) { seen.add(j); way.push({ i: j, k: 0 }); }
+    }
+  }
+  const of = new Map<number, number>();
+  let n = 0;
+  for (const i of order.reverse()) {
+    if (of.has(i)) continue;
+    const todo = [i];
+    of.set(i, n);
+    for (let k = 0; k < todo.length; k++) for (const j of back.get(todo[k])!) if (!of.has(j)) { of.set(j, n); todo.push(j); } // bounded: each formula goes in once
+    n++;
+  }
+  const out = Array.from({ length: n }, (): number[] => []);
+  for (const i of ring) out[of.get(i)!].push(i);
+  return out;
+}
 /** Functions given a block whose cells they need not all read, or may leave out, though they are read here. */
 const PLACE_ONLY = /\b(?:INDEX|ROWS|COLUMNS|LET|LAMBDA|[VHX]?LOOKUP|X?MATCH|(?:SUM|COUNT|AVERAGE)IFS?|(?:MAX|MIN)IFS|SUBTOTAL|AGGREGATE|TAKE|DROP|CHOOSE(?:ROWS|COLS)|FILTER|TRIMRANGE)\s*\(/i;
 /** Whether a formula has such a function: CHOOSE too, where it can choose a block, =SUM(CHOOSE(2,A1:A3,B1:B3)), not only among single values. */
@@ -5061,7 +5094,7 @@ export class Workbook {
    * These formulas with each after those it reads, by its text and by what its INDIRECT and OFFSET
    * pointed at (`made`); the ones reading each other in a ring last, as they were (`ring`: those, and any reading its own cell). Null when there are too many links to follow.
    */
-  private orderByMade(g: Graph, work: number[], made: Map<number, { s: Sheet; r: Range }[]>): { order: number[]; ring: Set<number> } | null {
+  private orderByMade(g: Graph, work: number[], made: Map<number, { s: Sheet; r: Range }[]>): { order: number[]; ring: Set<number>; readers: ReadonlyMap<number, readonly number[]> } | null {
     const place = new Map(work.map((i, at) => [i, at]));
     const bySheet = new Map<Sheet, { at: Map<number, number>; all: { i: number; row: number; col: number; spill?: Range }[] }>();
     for (const i of work) {
@@ -5117,7 +5150,7 @@ export class Workbook {
       }
       for (const i of inside) ring.add(i);
     }
-    return { order: out, ring };
+    return { order: out, ring, readers };
   }
 
   /**
@@ -5129,8 +5162,25 @@ export class Workbook {
     if (![...made.values()].some((refs) => refs.length)) return [];
     const found = this.orderByMade(g, work, made), ring = found ? found.order.filter((i) => found.ring.has(i)) : [];
     const now = this.namesCalling(/\bNOW\s*\(/i);
+    // (formulas that have nothing to do with each other are rings of their own, however many there are)
+    if (found && ring.length > OWN_RING) return ring.length > MOST_OWN ? [] : ringsApart(ring, found.readers).flatMap((r) => this.ownOfRing(g, r, now));
+    return this.ownOfRing(g, ring, now);
+  }
+
+  /** While values are tried in a ring's cells (ownOfRing): how many cells the arrays made so far have. They are not put in the sheet, which takes far longer than making them. */
+  private trying: number | null = null;
+  /** How many cells such arrays have had in one calculation. */
+  private triedCells = 0;
+
+  /** ownReaders, of the formulas of one ring (in the order they are worked out). */
+  private ownOfRing(g: Graph, ring: number[], now: ReadonlySet<string>): number[] {
     if (!ring.length || ring.length > OWN_RING || ring.some((i) => g.nodes[i].link || /\bNOW\s*\(/i.test(g.nodes[i].text) || usesName(g.nodes[i].text, now) || g.nodes[i].s.spills.has(g.nodes[i].key))) return [];
     const readers = this.ringReaders(g, ring);
+    // (nothing is left to try where each is known to read its own; and arrays of millions of cells tried for formula after formula would keep the sheet busy for minutes)
+    const room = MOST_TRIED - this.triedCells;
+    if (room <= 0 || ring.every((i) => readers.has(i))) return ring.filter((i) => readers.has(i));
+    // (the cells in use, which a value put in below can spill past)
+    const used = this.sheets.map((s) => ({ s, lastRow: s.lastRow, lastCol: s.lastCol, lastDataRow: s.lastDataRow }));
     const was = ring.map((i) => { const n = g.nodes[i]; return n.s.values.get(n.key); });
     const about = ring.map((i) => { const { s, key } = g.nodes[i]; return { wanted: s.spillWanted.get(key), one: s.oneCellArrays.has(key), failure: s.chemistryFailures.get(key) }; });
     // (a number so large that one more is the same is doubled)
@@ -5138,10 +5188,13 @@ export class Workbook {
     const put = (i: number, v: Value | undefined) => { const n = g.nodes[i]; if (v === undefined) n.s.values.delete(n.key); else n.s.values.set(n.key, v); this.forgetChangedIdentities(n, undefined); };
     ring.forEach((i, k) => put(i, typeof was[k] === 'number' ? another(was[k] as number) : 1));
     let off = ring;
-    for (let pass = 0; pass < ring.length && off.length; pass++) {
-      for (const i of ring) { this.madeRefs = []; this.evaluateNode(g.nodes[i]); }
-      off = ring.filter((i, k) => !sameShown(was[k], g.nodes[i].s.values.get(g.nodes[i].key)));
-    }
+    this.trying = 0;
+    try {
+      for (let pass = 0; pass < ring.length && off.length && this.trying <= room; pass++) {
+        for (const i of ring) if (this.trying <= room) { this.madeRefs = []; this.evaluateNode(g.nodes[i]); }
+        off = ring.filter((i, k) => !sameShown(was[k], g.nodes[i].s.values.get(g.nodes[i].key)));
+      }
+    } finally { this.triedCells += this.trying; this.trying = null; }
     // (none of them spilled before: what one spilled from the values put in goes)
     ring.forEach((i, k) => {
       const { s, key } = g.nodes[i], { wanted, one, failure } = about[k];
@@ -5151,6 +5204,7 @@ export class Workbook {
       if (one) s.oneCellArrays.add(key);
       if (failure) s.chemistryFailures.set(key, failure); else s.chemistryFailures.delete(key);
     });
+    for (const { s, ...was } of used) Object.assign(s, was);
     return ring.filter((i) => readers.has(i) || off.includes(i));
   }
 
@@ -5209,6 +5263,7 @@ export class Workbook {
     const circular = new Set<number>();
     // (a few times over: a cell found circular can let another read its own result)
     let tests = 5;
+    this.triedCells = 0;
     const keptRefs = this.madeRefs;
     // bounded: VOLATILE_PASSES, then until CHAIN_WORK formulas have been worked out
     for (let pass = 0; pass <= VOLATILE_PASSES + CHAIN_WORK; pass++) {
@@ -6002,7 +6057,8 @@ export class Workbook {
         }
         else {
           if (!block && !isMulti(a) && oneOfArray(a)) s.oneCellArrays.add(n.key);
-          v = isMulti(a) && !block ? this.spill(s, n.key, a) : tidyValue(isBlock(a) ? rowsOf(a)[0][0] : a);
+          if (this.trying !== null && isMulti(a)) this.trying += rowsOf(a).length * rowsOf(a)[0].length;
+          v = isMulti(a) && !block ? (this.trying !== null ? ERR.spill() : this.spill(s, n.key, a)) : tidyValue(isBlock(a) ? rowsOf(a)[0][0] : a);
         }
       }
     } catch (e) {
