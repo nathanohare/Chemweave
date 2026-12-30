@@ -559,9 +559,25 @@ function plainTextOf(root: Node, pre = false): string {
   return out;
 }
 
-/** Whether copied HTML has any formatting of its own: a tag that isn't only a wrapper (b, li, td), or a style, class or alignment on one. */
-export const hasFormatting = (html: string): boolean =>
-  !!new DOMParser().parseFromString(html, 'text/html').querySelector('style, body *:not(span):not(p):not(div):not(br), [style], [class], [color], [face], [size], [align], [bgcolor]');
+/**
+ * Whether an element's style is only what a browser writes on any text copied from a page: all its computed
+ * properties at once (-webkit-text-stroke-width among them), here with nothing bold, slanted, underlined, raised
+ * or colored. The font, size and shade of gray are the page's own.
+ */
+function asCopiedByBrowser(el: Element): boolean {
+  const st = new Map((el.getAttribute('style') ?? '').split(';').map((d) => { const k = d.indexOf(':'); return [d.slice(0, Math.max(0, k)).trim().toLowerCase(), d.slice(k + 1).replace(/!important/i, '').trim().toLowerCase()]; }));
+  if (!st.has('-webkit-text-stroke-width')) return false;
+  const said = (k: string, ...plain: string[]) => { const v = st.get(k)?.split(' ')[0]; return v !== undefined && v !== '' && !['initial', 'none', 'normal', ...plain].includes(v); };
+  const rgb = (st.get('color') ?? '').match(/\d{1,3}/g)?.slice(0, 3).map(Number);
+  return !said('font-style') && !said('text-decoration') && !said('text-decoration-line') && !said('vertical-align', 'baseline') && !said('text-transform') && !said('font-variant-caps')
+    && !(Number(st.get('font-weight')) >= 600 || st.get('font-weight') === 'bold') && !(rgb?.length === 3 && Math.max(...rgb) - Math.min(...rgb) > 48);
+}
+
+/** Whether copied HTML has any formatting of its own: a tag that isn't only a wrapper (b, li, td), or a style, class or alignment on one (not the style a browser writes on all it copies: asCopiedByBrowser). */
+export function hasFormatting(html: string): boolean {
+  const dom = new DOMParser().parseFromString(html, 'text/html');
+  return !!dom.querySelector('style, body *:not(span):not(p):not(div):not(br):not(meta), [class], [color], [face], [size], [align], [bgcolor]') || [...dom.querySelectorAll('[style]')].some((el) => !asCopiedByBrowser(el));
+}
 
 /**
  * Read styled text from HTML. Bold, italic, underline, subscripts, superscripts and colours

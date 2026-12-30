@@ -636,12 +636,16 @@ function keepMarks(doc: Doc, c: number, was: Marks, to: readonly number[]): void
 }
 
 /**
- * The repeat groups without the hydrogens bonded to nothing that lie in their brackets and aren't among these atoms: such a one is
- * no part of what the brackets repeat, so the chain is written with its count, not as one unit for want of it.
+ * The repeat groups without what is no part of what their brackets repeat: the hydrogens bonded to nothing that lie in them
+ * (one is there once, however many units), and the hydrogen bonds that cross them, which only touch another structure (the
+ * first unit's stays). So the chain is drawn out and written with its count, not as one unit. A group with nothing else is left.
  */
-export function withoutStrayH(doc: Doc, atomIds: Iterable<number>, groups: readonly RepeatGroup[]): readonly RepeatGroup[] {
-  const mine = atomIds instanceof Set ? atomIds as ReadonlySet<number> : new Set(atomIds), stray = (id: number) => !mine.has(id) && looseH(doc, id);
-  return groups.map((g) => (g.inner.some(stray) ? { ...g, inner: g.inner.filter((id) => !stray(id)) } : g));
+export function withoutStrays(doc: Doc, groups: readonly RepeatGroup[]): readonly RepeatGroup[] {
+  const stray = (id: number) => looseH(doc, id), touches = (c: RepeatGroup['crossing'][number]) => doc.bonds.get(c.bond)?.display === 'hydrogen';
+  return groups.map((g) => {
+    const inner = g.inner.some(stray) ? g.inner.filter((id) => !stray(id)) : g.inner, crossing = g.crossing.some(touches) ? g.crossing.filter((c) => !touches(c)) : g.crossing;
+    return (inner === g.inner || !inner.length) && (crossing === g.crossing || !crossing.length) ? g : { ...g, ...(inner.length ? { inner } : {}), ...(crossing.length ? { crossing } : {}) };
+  });
 }
 
 /**
@@ -674,7 +678,7 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
     return n;
   };
   // (brackets marked ‡, • or with a charge repeat nothing, nor do they take an ion typed inside a repeat they lie across, whoever asks)
-  const told = withoutIons(groups), whole = withoutStrayH(doc, ids, told), mine = whole.filter((g) => unitOf(g, ids));
+  const told = withoutIons(groups), whole = withoutStrays(doc, told), mine = whole.filter((g) => unitOf(g, ids));
   // (the ions typed as text inside each group, copied with its unit (speciesDrawnOut), and the text boxes they are: with a
   // cap of their own, so a structure that can be drawn out still is with the ion each unit needs. So have the ions drawn there with no
   // bond, which the typed ones are once a file written here is opened. A group marked 1 is the drawing as it is, and has none)
@@ -958,7 +962,8 @@ function farSideAlong(tmp: Doc, from: number, units: ReadonlySet<number>, by: Ve
     for (const bid of tmp.adj.get(id) ?? []) {
       const b = tmp.bonds.get(bid)!;
       const o = b.a1 === id ? b.a2 : b.a1;
-      if (units.has(o)) { touches++; continue; }
+      // (a hydrogen bond back to a unit only touches it)
+      if (units.has(o)) { if (b.display !== 'hydrogen') touches++; continue; }
       if (!seen.has(o)) { seen.add(o); todo.push(o); }
     }
   }
@@ -1015,7 +1020,7 @@ export async function weighLeftUnits(
   // (each text box's own groups, by the labeled bracket: repeatGroups makes new objects each time it is asked)
   const groups = ex.typed?.length ? visibleRepeatGroups(doc).filter((g) => g.count !== 1 && g.inner.some((id) => index.has(id))) : [];
   const typedIn = (ex.typed ?? []).map((t) => ({ atoms: t.atoms, groups: new Set(groupsRound(groups, t).map((g) => g.label.id)) }));
-  for (const g of left) {
+  for (const g of withoutStrays(doc, left)) {
     const cuts = g.crossing.flatMap((c) => {
       const m = ex.moved?.get(c.bond), b = doc.bonds.get(c.bond);
       return m ?? (b ? fragmentCuts([b], index, ex.bondAt) : []);
