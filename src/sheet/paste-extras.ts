@@ -74,7 +74,8 @@ function shownRuns(runs: Run[], out: (k: number) => boolean): Run[] {
   const kept: Run[] = [];
   for (const [a, b] of runs) {
     let start = -1;
-    for (let k = a; k <= b + 1; k++) {
+    // (no more than can be pasted)
+    for (let k = a; k <= b + 1 && kept.length <= MAX_PIECES; k++) {
       const on = k <= b && !out(k);
       if (on && start < 0) start = k;
       if (!on && start >= 0) { kept.push([start, k - 1]); start = -1; }

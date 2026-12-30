@@ -1020,7 +1020,8 @@ class DocReader {
     const storyEnd = Math.min(chars.length, ccpText + ccpFtn);
     const t = this.tbl;
     // (no more notes than both tables hold, whatever a damaged header says)
-    const n = Math.min(Math.floor((Math.min(ref.lcb, Math.max(0, t.length - ref.fc)) - 4) / 6), Math.floor((Math.min(txt.lcb, Math.max(0, t.length - txt.fc)) - 4) / 4));
+    // (the marks' own number says where what follows their places starts)
+    const marked = Math.floor((Math.min(ref.lcb, Math.max(0, t.length - ref.fc)) - 4) / 6), n = Math.min(marked, Math.floor((Math.min(txt.lcb, Math.max(0, t.length - txt.fc)) - 4) / 4));
     // (each note its own part of the footnotes' text: a damaged file can give many the same part. What was read before is
     // read again for as many characters as there are in all, so that one wrong note takes nothing from those after it)
     const read = new Uint8Array(Math.max(0, storyEnd - ccpText));
@@ -1028,7 +1029,7 @@ class DocReader {
     for (let i = 0; i < n; i++) {
       const at = this.u32(t, ref.fc + 4 * i);
       // (its FRD, after the places, [MS-DOC] 2.9.72: 0 for a mark typed by hand, which stands in the text itself)
-      const typed = this.u16(t, ref.fc + 4 * (n + 1) + 2 * i) === 0 && at < ccpText && (chars[at]?.ch ?? '') > ' ';
+      const typed = this.u16(t, ref.fc + 4 * (marked + 1) + 2 * i) === 0 && at < ccpText && (chars[at]?.ch ?? '') > ' ';
       const a = ccpText + this.u32(t, txt.fc + 4 * i), b = ccpText + this.u32(t, txt.fc + 4 * (i + 1));
       const runs: TextRun[] = [];
       /** Each paragraph's end and line break in the note, in order: whether it is a line break. */
@@ -1083,6 +1084,8 @@ class DocReader {
         }
         let same = 0;
         while (same < there.length && there[same] === said[same]) same++;
+        // (not half of a character past U+FFFF)
+        if (/[\ud800-\udbff]/.test(there[same - 1] ?? '')) same--;
         // (as long as the text goes on in that look, it is no mark of its own: its first character)
         const long = same || (alike <= MAX_NOTE_MARK ? alike : /[\ud800-\udbff]/.test(there[0] ?? '') ? 2 : 1);
         // (a picture of a font such as Wingdings is no character to number the note by: it stays, and the note has its number before it)

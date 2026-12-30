@@ -66,8 +66,8 @@ export function readRichValues(pkg: PackageReader, wbPath: string, metadataPath:
     // (they point into each other by number: with a damaged one, none can be kept)
     let damaged = false, tree: ReturnType<typeof readTree> = null;
     try { tree = readTree(pkg, r.target, false, () => { damaged = true; }); } catch { damaged = true; }
-    if (damaged) return null;
-    if (tree) trees.push({ from: 'main', type: r.type, path: r.target, ...tree });
+    if (damaged || !tree) return null;
+    trees.push({ from: 'main', type: r.type, path: r.target, ...tree });
   }
   const metadata = trees.length ? readRichMetadata(pkg, metadataPath) : null;
   return metadata ? { trees, metadata } : null;

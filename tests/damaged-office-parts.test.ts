@@ -43,7 +43,7 @@ describe('PowerPoint: parts beside the slides', () => {
     expect(got.warnings).toEqual([]);
   });
   it.each([
-    ['speaker notes', /^ppt\/notesSlides\/notesSlide2\.xml$/, 'The speaker notes of some slides were damaged or missing from this file, and were left out.', ['Note 1', '', 'Note 3']],
+    ['speaker notes', /^ppt\/notesSlides\/notesSlide2\.xml$/, 'The speaker notes of some slides were damaged in this file or missing from it. The slides were read without them.', ['Note 1', '', 'Note 3']],
     ['show settings', /^ppt\/presProps\.xml$/, 'The Set Up Show and print settings of this file were damaged or missing, so the usual ones are used.', undefined],
     ['view settings', /^ppt\/viewProps\.xml$/, 'The view settings of this file (its guides and grid) were damaged or missing, so the usual ones are used.', undefined],
     ['tags', /^ppt\/tags\/[^/]*\.xml$/, 'Some of the data Chemweave and other programs keep beside the slides was damaged or missing and was left out; what it belongs to came in as PowerPoint shows it.', undefined],
@@ -76,7 +76,7 @@ describe('PowerPoint: parts beside the slides', () => {
     expect(one.slides.map((s) => s.notes)).toEqual(['Note 1', 'Note 3']);
     expect(one.warnings).toContain('A slide is missing from this file and was left out.');
     expect(open(hurt(await deck(), /^ppt\/slides\/slide[23]\.xml$/, true)).warnings).toContain('2 slides are missing from this file and were left out.');
-    expect(open(hurt(await deck(), /^ppt\/notesSlides\/notesSlide1\.xml$/, true)).warnings).toContain('The speaker notes of some slides were damaged or missing from this file, and were left out.');
+    expect(open(hurt(await deck(), /^ppt\/notesSlides\/notesSlide1\.xml$/, true)).warnings).toContain('The speaker notes of some slides were damaged in this file or missing from it. The slides were read without them.');
   });
 });
 
@@ -94,7 +94,7 @@ describe('Excel: links to other workbooks, rich values and sheets', () => {
   }));
   const pictures: XlsxPictures = { box: () => ({ w: 60, h: 40 }), picture: async () => null };
   const LINK = 'A link to another workbook was damaged in this file or missing from it. The link was kept, without the values Excel saved with it.';
-  const LOST = 'A link to another workbook was damaged in this file or missing from it, with the name of that workbook. It was kept as a link to "Missing workbook.xlsx", so that the formulas after it still read the right ones.';
+  const LOST = 'A link to another workbook was damaged in this file or missing from it, so that workbook’s name is not known. The link was kept as one to "Missing workbook.xlsx", so that formulas that use the file’s other links still read the right workbooks.';
   /** The files a saved workbook links to, in the order its formulas number them. */
   const linksOf = (saved: Uint8Array): string[] => {
     const f = unzipSync(saved), book = strFromU8(f['xl/workbook.xml']), wb = strFromU8(f['xl/_rels/workbook.xml.rels']);
@@ -163,7 +163,7 @@ describe('Excel: links to other workbooks, rich values and sheets', () => {
     f['xl/workbook.xml'] = strToU8(strFromU8(f['xl/workbook.xml']).replace('</externalReferences>', `${'<externalReference/>'.repeat(20_000)}</externalReferences>`));
     const got = await readXlsx(zip(f));
     expect(got.book.externalLinks).toHaveLength(1002);
-    expect(got.warnings).toContain('This workbook lists more links to other workbooks that are not in the file than can be kept. The links after those were left out.');
+    expect(got.warnings).toContain('This workbook lists more links to other workbooks than can be kept. The last ones were left out.');
   });
   it('a sheet missing from the file is said', async () => {
     const got = await readXlsx(zip(hurt(linked(), /sheet2\.xml$/, true)));
@@ -200,7 +200,7 @@ describe('Word: parts missing from the file', () => {
   });
   const text = '<w:p><w:r><w:t>Text</w:t></w:r></w:p>';
   const footed = `${text}<w:sectPr><w:footerReference w:type="default" r:id="f"/></w:sectPr>`;
-  const FOOTER = 'A header or footer is missing from this file and was left out; the text was read.';
+  const FOOTER = 'A header or footer is missing from this file; the rest was read.';
   it('a footer, or the footnotes, are said', async () => {
     const footer = await readDocx(word([['f', 'footer', 'footer1.xml']], footed));
     expect(footer.warnings).toEqual([FOOTER]);

@@ -261,7 +261,7 @@ const refusal = (e: unknown): boolean => !(e instanceof Error) || e instanceof P
 const sideRefusal = (e: unknown): boolean => refusal(e) && !(e instanceof PartRefused && e.message.endsWith(' is not readable XML'));
 /** What is said of parts beside the slides that are damaged, or not in the file at all. */
 const TAGS_WARNING = 'Some of the data Chemweave and other programs keep beside the slides was damaged or missing and was left out; what it belongs to came in as PowerPoint shows it.';
-const NOTES_WARNING = 'The speaker notes of some slides were damaged or missing from this file, and were left out.';
+const NOTES_WARNING = 'The speaker notes of some slides were damaged in this file or missing from it. The slides were read without them.';
 const NOTES_ART_WARNING = 'Some notes pages were damaged in this file: their text was read, but the pictures and links on them were left out.';
 const SHOW_WARNING = 'The Set Up Show and print settings of this file were damaged or missing, so the usual ones are used.';
 const VIEW_WARNING = 'The view settings of this file (its guides and grid) were damaged or missing, so the usual ones are used.';
@@ -2754,7 +2754,7 @@ class Reader {
       // (an equation has its box's, equation())
       const sh = shapes.some((x) => x.math) ? undefined : shapes.find((x) => x.kind !== 'picture' && x.kind !== 'table');
       // (files of before the tags gave an element's number had an alt text in the tag alone for some shapes: not one taken off in PowerPoint)
-      const inTag = () => { const tags = this.tagsOf(this.curPath, kid(el, 'nvSpPr', 'nvPr')), tag = tags[TAG.geo] ?? tags[TAG.shape]; return !!tag && !/"el":\d/.test(tag); };
+      const inTag = () => { const tags = this.tagsOf(this.curPath, kid(el, el.localName === 'cxnSp' ? 'nvCxnSpPr' : 'nvSpPr', 'nvPr')), tag = tags[TAG.geo] ?? tags[TAG.shape]; return !!tag && !/"el":\d/.test(tag); };
       if (sh && sh.alt !== alt && (alt || !inTag())) doc.updateShape(sh.id, { alt });
     } else if ((el.localName === 'pic' || chemdraw || others) && !atoms.length && shapes.length === 1 && shapes[0].kind !== 'picture') {
       // (a bracket, symbol or orbital, saved as a picture or a ChemDraw object)
@@ -3173,8 +3173,9 @@ class Reader {
     if (!this.copiesFound.has(key)) {
       let found: string | undefined;
       for (const p of this.slidePaths) {
+        if (found !== undefined) break;
         const rels = this.r.rels(p);
-        if (found !== undefined || ![...rels.values()].some((r) => partKey(r.target) === key)) continue;
+        if (![...rels.values()].some((r) => partKey(r.target) === key)) continue;
         for (const el of Array.from(this.part(p)?.doc.getElementsByTagNameNS(NS.p, 'graphicFrame') ?? [])) {
           const ref = kid(el, 'graphic', 'graphicData', 'chart'), at = ref && rels.get(rAttr(ref, 'id') ?? '')?.target;
           if (at && partKey(at) === key) found ??= this.tagsOf(p, kid(el, 'nvGraphicFramePr', 'nvPr'), key)[TAG.chart];

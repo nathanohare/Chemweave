@@ -32,7 +32,7 @@ describe('Word', () => {
   it.each([
     ['theme', 'theme', 'theme/theme1.xml', 'The theme of this file (its theme fonts and colors) was damaged or missing and was left out; the text was read.'],
     ['font list', 'fontTable', 'fontTable.xml', 'The font list of this file was damaged or missing and was left out (the fonts it names are used as the system has them); the text was read.'],
-    ['settings', 'settings', 'settings.xml', 'The settings of this file are missing and were left out; the text was read.'],
+    ['settings', 'settings', 'settings.xml', 'The settings of this file are missing from it; the text was read.'],
     ['comment IDs', 'http://schemas.microsoft.com/office/2016/09/relationships/commentsIds', 'commentsIds.xml', 'The exact (UTC) times and lasting IDs of this file\'s comments were damaged or missing and were left out; the comments, their replies and Resolved marks were read.'],
     ['comment times', 'http://schemas.microsoft.com/office/2018/08/relationships/commentsExtensible', 'commentsExtensible.xml', 'The exact (UTC) times and lasting IDs of this file\'s comments were damaged or missing and were left out; the comments, their replies and Resolved marks were read.'],
   ])('a missing %s is said', async (_, type, target, said) => {
@@ -44,7 +44,7 @@ describe('Word', () => {
   });
   it('settings nested too deep that held Restrict Editing are said with it', async () => {
     const settings = `<w:settings xmlns:w="${W}"><w:documentProtection w:edit="readOnly"/>${DEEP}</w:settings>`;
-    expect((await word([COMMENTS, ['x', 'settings', 'settings.xml']], { 'word/settings.xml': settings })).warnings).toEqual(['The settings of this file were damaged, or nested too deeply to be read, and were left out, with any editing restriction (Restrict Editing) the document had; the text was read.']);
+    expect((await word([COMMENTS, ['x', 'settings', 'settings.xml']], { 'word/settings.xml': settings })).warnings).toEqual(['The settings of this file were damaged, or nested too deeply to be read, and were left out; the text was read. If the document had an editing restriction (Restrict Editing), it has none now.']);
   });
   it('a missing list of the people who commented is said', async () => {
     expect((await word([COMMENTS, ['x', 'http://schemas.microsoft.com/office/2011/relationships/people', 'people.xml']])).warnings).toEqual([DAMAGED_KEPT]);

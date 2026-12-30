@@ -2346,8 +2346,7 @@ export class SheetMode {
     const stop = () => { unwatch(); for (const p of [place, ...copies]) p.stop(); };
     this.host.editStructure(cell?.structure?.contents ?? null, `Structure in ${cellName(r, c)}${wb.sheets.length > 1 ? ` (${s.name})` : ''}`, (contents) => {
       // (nor on a sheet deleted while the drawing window was open)
-      if (!contents) stop();
-      if (!contents || this.book !== wb || !wb.sheets.includes(s)) return;
+      if (!contents || this.book !== wb || !wb.sheets.includes(s)) { stop(); return; }
       // (OK with the drawing unchanged changes nothing: a structure read from a file keeps the
       // record it was read from, one that couldn't be drawn included)
       // (rows or columns put in or taken out while it was open: the drawing goes back to the structure it came from, wherever that is now)

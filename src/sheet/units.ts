@@ -89,7 +89,8 @@ function typedWithUnit(s: string, units: Unit[] = UNITS): { u: Unit; value: numb
   // than a temperature or a time: those need a space (25 C, 3 h), or the degree sign (25°C); a signed -78C is a temperature
   if (!m[3] && !/^[+\-−]/.test(m[1]) && ((u.unit === '°C' && m[4] === 'C') || (u.unit === 'h' && /^h$/i.test(m[4])))) return null;
   const num = m[1].replace('−', '-');
-  const decimals = Math.max(0, (num.includes('.') ? num.split('.')[1].length : 0) - power);
+  // (a format shows 30 at most)
+  const decimals = Math.min(30, Math.max(0, (num.includes('.') ? num.split('.')[1].length : 0) - power));
   return { u, value: Number(`${num}e${power}`), decimals };
 }
 
@@ -196,7 +197,7 @@ export function unitEntry(input: string, numFmt: string | undefined, heading?: s
   if (own === undefined) return { input };
   const cell = own ?? (heading ? unitNamed(heading) : null);
   const pct = /^([+\-−]?(?:\d+(?:\.\d*)?|\.\d+)(?:e([+\-−]?\d{1,3}))?)(\s*)%$/i.exec(s);
-  if (pct && powerTyped(pct[2], !pct[3]) !== null && cell !== null && (SIZES[cell]?.of === 'percent' || SIZES[cell]?.of === 'loading')) return { input: pct[1].replace(/−/g, '-') };
+  if (pct && powerTyped(pct[2], false) !== null && cell !== null && (SIZES[cell]?.of === 'percent' || SIZES[cell]?.of === 'loading')) return { input: pct[1].replace(/−/g, '-') };
   const t = typedWithUnit(s) ?? (cell !== null ? typedWithUnit(s, MORE) : null);
   if (!t) return { input };
   if (t.u.unit === cell) return own === null || MORE.includes(t.u) ? { input: String(t.value) } : { input };

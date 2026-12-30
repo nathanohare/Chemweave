@@ -836,9 +836,22 @@ function byLine(args: Arg[], byRow: boolean, host: EvalHost): Arg {
     const b: Block = { block: cells, h, w: wide, at: { r, c }, ...(from.sheet !== undefined ? { sheet: from.sheet } : {}) };
     return lambdaValue(f, [b], [rangeRef(from.sheet, { r1: r, c1: c, r2: r + h - 1, c2: c + wide - 1 })], host);
   };
-  if (byRow) return array(rows.map((r, i) => [part([r], i, 0)]));
   const w = rows[0]?.length ?? 0;
-  return array([Array.from({ length: w }, (_, j) => part(rows.map((r) => [r[j]]), 0, j))]);
+  const got = byRow ? array(rows.map((r, i) => [part([r], i, 0)])) : array([Array.from({ length: w }, (_, j) => part(rows.map((r) => [r[j]]), 0, j))]);
+  // (whole columns, or rows, are gone over as far as the cells in use: the lines after those are worked out when they are asked for)
+  const whole = isBlock(from) && (!from.array || !!from.beyond) && (byRow ? from.h >= MAX_ROWS && from.h > got.h : from.w >= MAX_COLS && from.w > got.w);
+  if (!whole) return got;
+  const known = new Map<number, Value>();
+  const line = (k: number): Value => {
+    let v = known.get(k);
+    if (v === undefined) {
+      v = byRow ? part([Array.from({ length: w }, (_, j) => at(from, k, j))], k, 0) : part(rows.map((_, i) => [at(from, i, k)]), 0, k);
+      if (known.size >= 4096) known.clear();
+      known.set(k, v);
+    }
+    return v;
+  };
+  return { ...got, ...(byRow ? { h: from.h } : { w: from.w }), beyond: (i, j) => line(byRow ? i : j) };
 }
 
 /** Does argument k (from 0) of a function take one value (rather than a block of cells)? */
