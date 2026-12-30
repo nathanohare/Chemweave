@@ -114,11 +114,18 @@ describe('a label that writes a charge counts as that charge when grouping a cou
     expect(atomCharge({ charge: 1, label: 'N' })).toBe(1);
     expect(atomCharge({ charge: 0, label: null })).toBe(0);
   });
-  it('groupCounterion adds the atoms\' charges that way', () => {
+  it('groupCounterion adds the atoms\' charges that way', async () => {
     // (through ionCharge, which is atomCharge for an atom without a contracted group, and adds the charges a group holds)
     // (the choice of partner moved from main.ts to src/chem/counterion.ts, so it can be tried without the window)
     expect(body('groupCounterion')).toContain('counterionPartner(');
-    expect(readFileSync(join(__dirname, '..', 'src/chem/counterion.ts'), 'utf8')).toContain('q += ionCharge(at, doc)');
+    const { counterionPartner } = await import('../src/chem/counterion'), { Doc } = await import('../src/model');
+    const partner = (label: string) => {
+      const d = new Doc();
+      let ion = 0;
+      d.edit('Draw', () => { d.addAtom(0, 0, 6, { label }); ion = d.addCaption({ x: 20, y: 4, runs: [{ t: 'Na⁺' }] } as Parameters<typeof d.addCaption>[0]).id; });
+      return counterionPartner(d, ion, 1, () => ({ x1: 18, y1: -4, x2: 34, y2: 6 }), () => 1)?.atoms.length ?? 0;
+    };
+    expect([partner('CO2-'), partner('CO2H'), partner('NH3+')]).toEqual([1, 0, 0]);
   });
   it('ionCharge is atomCharge for an atom without a contracted group', async () => {
     const { ionCharge } = await import('../src/chem/species');
