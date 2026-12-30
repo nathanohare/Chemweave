@@ -798,8 +798,8 @@ class DocReader {
     const level = Math.max(0, Math.min(8, p.level ?? 0));
     const over = o.levels.get(level);
     const lvl = over?.lvl ?? levels[Math.min(level, levels.length - 1)];
-    // (its sign where it isn't the one the level has by default, as docx-read and rtf keep it)
-    const bullet = lvl.nfc === NFC_BULLET ? bulletIn(lvl.text, lvl.font !== undefined ? this.fonts[lvl.font] : undefined) : undefined;
+    // (its sign where it isn't the one the level has by default, as docx-read and rtf keep it; a level's number in its place is none)
+    const bullet = lvl.nfc === NFC_BULLET && !/^%\d/.test(lvl.text) ? bulletIn(lvl.text, lvl.font !== undefined ? this.fonts[lvl.font] : undefined) : undefined;
     if (lvl.nfc === NFC_BULLET) return { kind: 'bullet', level, want: 0, ...(bullet && bullet !== defaultBullet(level) ? { bullet } : {}) };
     // (no number at all: a paragraph that is indented as a list item is, with nothing in front of it)
     if (lvl.nfc === NFC_NONE) return { kind: 'none', level, want: 0 };
