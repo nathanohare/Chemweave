@@ -113,6 +113,8 @@ interface PartRead {
   look?: string; lookNow?: string;
   /** A picture was put in another's place since (pictureReplaced). */
   repictured?: boolean;
+  /** Other theme colors were chosen since, and the slide uses one of them. */
+  recolored?: boolean;
 }
 
 /**
@@ -2095,7 +2097,7 @@ class Reader {
     }, undefined, legacy), () => this.warnings.add(DAMAGED_WARNING), (id) => {
       const t = this.r.rels(path).get(id)?.target;
       return t ? this.r.hash(t) : null;
-    });
+    }, (name) => themeColorHex(this.theme.colors, name, this.clrMap));
     if (tags[TAG.slideId]) this.slideIds.set(Number(tags[TAG.slideId]), this.slidePaths.indexOf(path));
     doc.style = { ...this.masterOut.drawing };
     // a slide saved here: read with ids of its own, each thing given the id it was saved with
@@ -5980,7 +5982,7 @@ function cleanMaster(given: Record<string, unknown>): boolean {
 const DAMAGED_WARNING = 'Some charts, tables, text or canvas slides saved in this file are damaged, so they came in as PowerPoint shows them.';
 
 /** A slide's mark as a keyframe's slide (its tags), with the print of what it holds now. */
-function readPart(tag: string | undefined, keep: string | undefined, tree: Element | null, lookNow: (legacy: boolean) => string, damaged: () => void, picture: (id: string) => string | null): PartRead | null {
+function readPart(tag: string | undefined, keep: string | undefined, tree: Element | null, lookNow: (legacy: boolean) => string, damaged: () => void, picture: (id: string) => string | null, themeColor: (name: string) => string | null): PartRead | null {
   if (!tag) return null;
   try {
     const o = JSON.parse(tag) as Partial<PartRead>;
@@ -6001,7 +6003,9 @@ function readPart(tag: string | undefined, keep: string | undefined, tree: Eleme
       }
     }
     const look = typeof o.look === 'string' ? { look: o.look, lookNow: lookNow(!o.look.startsWith('v2.')) } : {};
-    return { uid: o.uid, index: o.index!, count: o.count!, print: o.print, now: tree ? slidePrint(tree, !o.print.startsWith('v2.')) : '', ...look, ...(tree && pictureReplaced(tree, (o as { pics?: unknown }).pics, picture) ? { repictured: true } : {}), ...(k ? { keep: k } : {}) };
+    const theme = (o as { theme?: unknown }).theme;
+    const recolored = !!theme && typeof theme === 'object' && Object.entries(theme).some(([name, was]) => { const now = themeColor(name); return typeof was === 'string' && now !== null && now.toLowerCase() !== was; });
+    return { ...(recolored ? { recolored } : {}), uid: o.uid, index: o.index!, count: o.count!, print: o.print, now: tree ? slidePrint(tree, !o.print.startsWith('v2.')) : '', ...look, ...(tree && pictureReplaced(tree, (o as { pics?: unknown }).pics, picture) ? { repictured: true } : {}), ...(k ? { keep: k } : {}) };
   } catch {
     return null;
   }
@@ -6025,7 +6029,7 @@ function joinCanvases(slides: PptxSlide[], parts: (PartRead | null)[], want: 'ca
     while (j < slides.length && parts[j]?.uid === first.uid && !parts[j]?.keep) j++;
     const run = parts.slice(i, j) as PartRead[];
     // (its background, transition or Hide Slide changed counts too, in files that print them: coordinators #710)
-    const changed = run.length !== first.count || run.some((p, k) => p.index !== k || p.print !== p.now || (p.look !== undefined && p.look !== p.lookNow) || p.repictured)
+    const changed = run.length !== first.count || run.some((p, k) => p.index !== k || p.print !== p.now || (p.look !== undefined && p.look !== p.lookNow) || p.repictured || p.recolored)
       // (only the first keyframe's slide is saved with notes: any on a later one were put there in PowerPoint)
       || slides.slice(i + 1, j).some((s) => !!s.notes || !!s.notesKept?.shapes?.length);
     if (changed) edited++;
