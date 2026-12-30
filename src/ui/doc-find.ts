@@ -127,6 +127,12 @@ export class DocFind {
     this.findBox.addEventListener('input', () => { this.refresh(); this.go(0); });
     for (const c of el.querySelectorAll<HTMLInputElement>('input[type=checkbox]')) c.addEventListener('change', () => { this.refresh(); this.go(0); });
     el.addEventListener('keydown', (e) => this.key(e));
+    // a press on a blank part leaves the keys in the bar (in the Find box if they were elsewhere), so typing, Escape and Ctrl+V still have a place to go
+    el.addEventListener('mousedown', (e) => {
+      if ((e.target as HTMLElement).closest('button, input, select, textarea, label, a, [tabindex]')) return;
+      e.preventDefault();
+      if (!el.contains(document.activeElement)) this.findBox.focus();
+    });
     el.addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest('button');
       if (!b) return;

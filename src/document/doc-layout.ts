@@ -817,8 +817,8 @@ export class DocLayouter {
     // (a paragraph in a frame is set in the frame's width)
     const widthOf = (p: number) => { const W = geoms[secOf[p] ?? 0].textW, fr = paras[p]?.frame; return fr && fr.w > 0 ? Math.min(fr.w, W) : W; };
     // pages of different sizes sit one under another, each in the middle of the widest
-    const maxW = Math.max(...secs.map((x) => x.page.w));
-    const maxH = Math.max(...secs.map((x) => x.page.h));
+    const maxW = maxOf(secs.map((x) => x.page.w));
+    const maxH = maxOf(secs.map((x) => x.page.h));
     let G = geoms[0];
     let page = G.page, fullW = G.fullW, cs = G.cs, textW = G.textW, colX = G.colX, textH = G.textH;
     let ox = (maxW - page.w) / 2;
@@ -1315,7 +1315,7 @@ export class DocLayouter {
         const all1 = sum(hs) + sum(gaps);
         // (where they don't fit in the columns kept together, line by line)
         if (fill(all1) > cs.n && joined.some(Boolean)) { joined.fill(false); held = groups(); }
-        let lo = Math.max(...held.map((g) => g.h)), hi = all1;
+        let lo = maxOf(held.map((g) => g.h)), hi = all1;
         for (let k = 0; k < 30 && hi - lo > 0.25; k++) { const mid = (lo + hi) / 2; if (fill(mid) <= cs.n) hi = mid; else lo = mid; }
         if (fill(hi) > cs.n) { low = cursor = Math.max(low, cursor); return; }
         let bottom = 0;

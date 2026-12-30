@@ -560,22 +560,37 @@ export function textLineBoxes(p: Pixels, marks = marksOf(p, 2)): Box[] {
   const lines: Box[] = [];
   const used = new Uint8Array(small.length);
   const order = small.map((_, i) => i).sort((a, b) => small[a].x1 - small[b].x1);
+  // (by where they start down the picture, each row from left to right, so a line is only compared with the marks beside it:
+  // a speckled or halftone picture has tens of thousands)
+  const deep = Math.max(1, typical), rows = new Map<number, number[]>();
+  for (const i of order) { const k = Math.floor(small[i].y1 / deep), row = rows.get(k); if (row) row.push(i); else rows.set(k, [i]); }
+  const widest = small.reduce((w, m) => Math.max(w, m.x2 - m.x1 + 1), 0);
   for (const i of order) {
     if (used[i]) continue;
     used[i] = 1;
     let b = { x1: small[i].x1, y1: small[i].y1, x2: small[i].x2, y2: small[i].y2 };
+    // (a mark beside the line stays so as the line grows, so the order they are taken in changes nothing)
     for (let grew = true; grew;) {
       grew = false;
-      for (const j of order) {
-        if (used[j]) continue;
-        const m = small[j], h = Math.max(b.y2 - b.y1 + 1, typical);
-        const gap = Math.max(0, m.x1 - b.x2 - 1, b.x1 - m.x2 - 1);
-        // on the line: within its height (and a little more, for dots, degree signs and subscripts)
-        const within = m.y1 >= b.y1 - 0.45 * h && m.y2 <= b.y2 + 0.45 * h && Math.min(m.y2, b.y2) - Math.max(m.y1, b.y1) >= -0.1 * h;
-        if (within && gap <= 0.8 * h) {
-          b = { x1: Math.min(b.x1, m.x1), y1: Math.min(b.y1, m.y1), x2: Math.max(b.x2, m.x2), y2: Math.max(b.y2, m.y2) };
-          used[j] = 1;
-          grew = true;
+      const tall = Math.max(b.y2 - b.y1 + 1, typical);
+      for (let k = Math.floor((b.y1 - 0.45 * tall) / deep), to = Math.floor((b.y2 + 0.1 * tall) / deep); k <= to; k++) {
+        const row = rows.get(k);
+        if (!row) continue;
+        const from = b.x1 - 0.8 * tall - widest - 1;
+        let lo = 0, hi = row.length;
+        while (lo < hi) { const m = (lo + hi) >> 1; if (small[row[m]].x1 < from) lo = m + 1; else hi = m; }
+        for (; lo < row.length; lo++) {
+          const j = row[lo], m = small[j], h = Math.max(b.y2 - b.y1 + 1, typical);
+          if (m.x1 - b.x2 - 1 > 0.8 * h) break;
+          if (used[j]) continue;
+          const gap = Math.max(0, m.x1 - b.x2 - 1, b.x1 - m.x2 - 1);
+          // on the line: within its height (and a little more, for dots, degree signs and subscripts)
+          const within = m.y1 >= b.y1 - 0.45 * h && m.y2 <= b.y2 + 0.45 * h && Math.min(m.y2, b.y2) - Math.max(m.y1, b.y1) >= -0.1 * h;
+          if (within && gap <= 0.8 * h) {
+            b = { x1: Math.min(b.x1, m.x1), y1: Math.min(b.y1, m.y1), x2: Math.max(b.x2, m.x2), y2: Math.max(b.y2, m.y2) };
+            used[j] = 1;
+            grew = true;
+          }
         }
       }
     }

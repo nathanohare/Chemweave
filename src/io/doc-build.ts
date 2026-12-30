@@ -176,7 +176,7 @@ export class CaptionRefs {
       // (the first piece in the object's own look, with its link)
       const { obj, ...look } = r;
       if (!plain.has(r.obj)) return (round.get(r.obj) ?? ['', '']).flatMap((s, i): TextRun[] => [...(s ? [{ ...look, text: s }] : []), ...(i ? [] : [r])]);
-      return plain.get(obj!)!.map((x, i) => (i ? x : { ...look, ...x }));
+      return plain.get(obj!)!.map((x, i) => { const { link, ...rest } = i ? x : { ...look, ...x }; return link ? { ...rest, link } : rest; });
     }) : runs);
     doc.runs = words(doc.runs);
     for (const o of Object.values(doc.objects)) {

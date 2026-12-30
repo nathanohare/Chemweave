@@ -7,7 +7,7 @@
 import { acetal, acylTransfer, eachToItsOwn, isomersApart } from './condense';
 import { rootedKey } from './kind';
 import { linearSumAssignment } from './assign';
-import { massOf, otherElement, sameAtom, matchBranch, matchNodes, matchConnectivity, matchFragments, matchEquivalent, matchBonds, keepWhole, motion, type NodeMap } from './match';
+import { massOf, otherElement, sameAtom, matchBranch, matchNodes, matchConnectivity, matchFragments, matchEquivalent, matchBonds, keepWhole, motion, tooManyToPair, tooManyToPlace, type NodeMap } from './match';
 import { turnPairs, mirroredRings } from './turn';
 import { orderOf, type MNode, type MScene } from './scene';
 
@@ -32,6 +32,8 @@ export interface Mapping {
   bmap: Map<string, string>;
   shifts: Map<string, Shift>;
   slides: Slide[];
+  /** The structures have too many atoms to be paired automatically: only pairs chosen by hand are in it. */
+  large?: true;
 }
 
 export class MappingError extends Error {}
@@ -331,12 +333,14 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): M
       }
     }
     nmap = iso.size ? iso : keepWhole(P, B, matchNodes(P, B, forced), forced);
-  } else {
+  } else if (tooManyToPair(P, B)) nmap = forced;
+  else {
     // Four ways to pair, kept as candidates: position over the whole structure, position per
     // drawn fragment, connectivity grown along the bonds, and connectivity per fragment.
     // Whichever carries the most bonds wins.
+    // (position over structures too large for it is the pairing along the bonds, found once)
     let cands = [
-      matchNodes(P, B, forced),
+      ...(tooManyToPlace(P, B) ? [] : [matchNodes(P, B, forced)]),
       matchConnectivity(P, B, forced),
       matchFragments(P, B, forced),
       matchFragments(P, B, forced, matchConnectivity),
@@ -370,7 +374,8 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): M
     nmap = unlessMoved(found, notCrossed(P, B, found, forced));
   }
   if (!(cfg.exact && cfg.pairs)) nmap = withTurned(P, B, nmap);
-  return withMoves(cfg, A, B, nmap);
+  const large = !(cfg.exact && cfg.pairs) && (!equiv || !nmap.size) && tooManyToPair(P, B);
+  return large ? { ...withMoves(cfg, A, B, nmap), large } : withMoves(cfg, A, B, nmap);
 }
 
 export interface StepSummary {
@@ -395,8 +400,8 @@ export interface StepSummary {
   mirroredRings: string[][];
 }
 
-/** What a pairing does: what carries over, what breaks and what forms. */
-export function summary(A: MScene, B: MScene, m: Mapping, kekule?: Set<string>): StepSummary {
+/** What a pairing does: what carries over, what breaks and what forms. `came`: product atoms that come in with the step as a new reagent, whose own bonds it doesn't form. */
+export function summary(A: MScene, B: MScene, m: Mapping, kekule?: Set<string>, came: ReadonlySet<string> = new Set()): StepSummary {
   const inv = new Set(m.nmap.values());
   // (a by-product standing beside what the step uses is neither paired nor broken up)
   const beside = standsBeside(A, usedAtoms(A, m));
@@ -418,7 +423,7 @@ export function summary(A: MScene, B: MScene, m: Mapping, kekule?: Set<string>):
     paired: m.nmap.size, startAtoms: A.nodes.size - beside.size, productAtoms: B.nodes.size,
     carried: m.bmap.size, startBonds: [...A.bonds.values()].filter((b) => !beside.has(b.b)).length, productBonds: B.bonds.size,
     breaking: [...A.bonds].filter(([k, b]) => !m.bmap.has(k) && !m.shifts.has(k) && !beside.has(b.b)).map(([, b]) => [b.b, b.e]),
-    forming: [...B.bonds].filter(([k]) => !carriedB.has(k)).map(([, b]) => [b.b, b.e]),
+    forming: [...B.bonds].filter(([k, b]) => !carriedB.has(k) && !(came.has(b.b) && came.has(b.e))).map(([, b]) => [b.b, b.e]),
     unpairedStart: [...A.nodes.keys()].filter((k) => !m.nmap.has(k) && !beside.has(k)),
     unpairedProduct: [...B.nodes.keys()].filter((k) => !inv.has(k)),
     mirroredRings: mirroredRings(A, B, m.nmap),

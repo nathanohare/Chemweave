@@ -59,7 +59,8 @@ describe('Lock Structures', () => {
     ed.lockAnew();
     expect(ed.reactionHoldsStructures()).toBe(true);
     const more = step(doc, 400);
-    expect(ed.reactionHoldsStructures()).toBe(true);
+    // (with nothing selected, the new one is what is laid out)
+    expect(ed.reactionHoldsStructures()).toBe(false);
     ed.sel.arrows.clear();
     ed.sel.arrows.add(more);
     expect(ed.reactionHoldsStructures()).toBe(false);
