@@ -15,7 +15,7 @@ import { bracketsAround } from '../src/objects';
 import { chemWord } from '../src/recognise/scheme-extras';
 import { italicSpans } from '../src/si/chem-names';
 import { findIds, idBase } from '../src/si/ms-parse';
-import { analyse, bareId, capitalSeries, compoundHeading, type Para } from '../src/si/si-import';
+import { analyse, bareId, capitalSeries, compoundHeading } from '../src/si/si-import';
 import { resolver } from '../src/si/ms-check';
 import { oneBondSmiles } from '../src/chem/expand';
 import { toMolfile } from '../src/chem/molfile';
@@ -203,6 +203,7 @@ describe('compounds that differ by their stereo prefix only', () => {
   it.each([['(R)-3a', '3a'], ['(1R)-3a', '(R)-3a'], ['(1R,2S)-5', '(R,S)-5'], ['(1R,2S)-5', '(2S,1R)-5'], ['(1R,2S)-5', 'cis-5'], ['(1R,2S)-5', '(R)-5'], ['(3R*)-5', '(3R)-5'], ['(R)-3a', 'rac-3a']])('Check Manuscript: the SI’s %s is %s still', (si, ms) => {
     expect(resolver([si])(ms)).toBe(si);
   });
+  type Para = Parameters<typeof analyse>[0][number];
   const para = (text: string): Para => ({ runs: [{ text }], page: 1, size: 10, objects: [] } as unknown as Para);
   const ids = (...heads: string[]) => analyse(heads.flatMap((h) => [para(h), para('White solid.')])).compounds.map((c) => c.cid);
   it('Import SI: two headings that differ in it keep it', () => {

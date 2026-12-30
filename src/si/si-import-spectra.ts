@@ -32,7 +32,7 @@ import { twoD } from './spectrum-2d';
 // a nucleus or another spectrum type named in a header or title
 // (the mass number in plain or superscript digits: "1H NMR" or "¹H NMR"; decoupled nuclei and dashes as si-import.ts NMR_HEAD)
 const NUCLEUS_SRC = String.raw`(?<mass>[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\s*(?<el>[A-Z][a-z]?)(?:\s*\{\s*(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*)?[A-Z][a-z]?(?:\s*,\s*(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*)?[A-Z][a-z]?)*\s*\})?(?:\s*(?:[-‐‑−]\s*)?|[–—]\s?|\s[–—]\s?(?=(?:NMR|nmr|Nmr)\s?[(:]))(?:NMR|nmr|Nmr)\b`;
-const TWO_D_SRC = String.raw`\b(?:2D\s+NMR|COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY)\b`;
+const TWO_D_SRC = String.raw`\b(?:2D\s+NMR|COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY|HOESY)\b`;
 const HPLC_SRC = String.raw`\b(?:HPLC|SFC|chromatogram)\b`;
 const IR_SRC = String.raw`\bIR\s+spectrum\b|\bFT-?IR\b`;
 // (a nucleus does not start inside a word or a brace)
@@ -449,12 +449,12 @@ function isNucleus(text: string, at: number, end: number): boolean {
   return !!last && NUMBER_THEN_NUCLEUS.test(last[1]) && !SPACED_DASH.test(last[2]) && (last[1] !== cid || DASH.test(last[2]));
 }
 /** After "2D", what says that it is two-dimensional: an experiment's name; and, where "of 3A" comes after it too, a comma, two nuclei or DEPT, which a compound 2D has as well ("2D, NMR (400 MHz)", "2D DEPT-135"). */
-const DIMENSIONS_AFTER = /^[\s-](?:NMR|[Ss]pectr|(?:[a-z]{1,3}|DQF-?)?(?:COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY|DOSY|INADEQUATE|NOE)(?![A-Za-z]))|^\s(?:\d{1,3}[A-Z][^.;]{0,30}|[a-z]{4,14}\s)(?:NMR|COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY|DOSY|INADEQUATE)[^.;]{0,20}\s(?:of|for)\s/;
+const DIMENSIONS_AFTER = /^[\s-](?:NMR|[Ss]pectr|(?:[a-z]{1,3}|DQF-?)?(?:COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY|HOESY|DOSY|INADEQUATE|NOE)(?![A-Za-z]))|^\s(?:\d{1,3}[A-Z][^.;]{0,30}|[a-z]{4,14}\s)(?:NMR|COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY|HOESY|DOSY|INADEQUATE)[^.;]{0,20}\s(?:of|for)\s/;
 const DIMENSIONS_OF = /^,?[\s-]\s?(?:[([]\s?)?(?:(?:\d{1,3}|[¹³⁵⁹]{1,2})?\s?[HCNFP][\s]?[-‐‑–−,\/]\s?(?:\d{1,3}|[¹³⁵⁹]{1,2})?\s?[HCNFP]\s?[)\]]?[\s-])?(?:NMR|[Ss]pectr|(?:[a-z]{1,3}|DQF-?)?(?:DEPT|COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY|DOSY|INADEQUATE|NOE|HETCOR|HOESY|EXSY)(?![A-Za-z]))[^.;]{0,30}\s(?:of|for)\s(?:compounds?\s)?\(?\d/;
 // (each starts past a decoupling in braces, 13C{1H})
 const NMR_AFTER = /^(?:\s*\{[^}]*\})?[\s\-‐‑–—−]*(?:NMR|nmr|Nmr)\b/;
 const SPECTRUM_AFTER = /^(?:\s*\{[^}]*\})?(?:\s*[-‐‑−]\s*|\s+)[Ss]pectr(?:um|a)\b/;
-const EXPERIMENT_AFTER = /^(?:\s*\{[^}]*\})?(?:[-‐‑–−]|\s+)?(?:[a-z]{1,3}|DQF-?)?(?:COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY|DOSY|INADEQUATE|NOE|DEPT|APT)(?![A-Za-z])/;
+const EXPERIMENT_AFTER = /^(?:\s*\{[^}]*\})?(?:[-‐‑–−]|\s+)?(?:[a-z]{1,3}|DQF-?)?(?:COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY|HOESY|DOSY|INADEQUATE|NOE|DEPT|APT)(?![A-Za-z])/;
 const PAIR_AFTER = /^(?:\{[^}]*\})?(\s*(?:[-‐‑–—−,/×&]|\band\b)\s*)(\d{1,3}[A-Z][a-z]?)(?!\w)/;
 const PAIR_BEFORE = /(?:^|[^\w])(\d{1,3}[A-Z][a-z]?)(?:\{[^}]*\})?(\s*(?:[-‐‑–—−,/×&]|\band\b)\s*)$/;
 const DASH = /[-‐‑–—−×]/;
