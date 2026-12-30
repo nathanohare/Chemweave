@@ -3,6 +3,7 @@
 // pass through, and so on). The chemistry functions (MW, FORMULA, HRMS…) ask the sheet for the
 // properties of a structure cell, or of SMILES text.
 
+import { minOf } from '../io/min-max';
 import { tokenize, type Node, type RefToken } from './formula';
 import { MAX_COLS, MAX_ROWS, cellName, colOf, keyOf, rowOf, type Range } from './refs';
 import { CellError, ERR, Value, compareValues, isError, maxOf, sigFigs15, toBool, toNumber, toText } from './values';
@@ -448,7 +449,34 @@ const text1 = (f: (s: string) => Value): Fn => (args) => {
 const is = (test: (v: Value) => boolean): Fn => (args) => test(scalar(args[0]));
 
 /** Straight-line statistics of known y's against known x's (SLOPE, INTERCEPT, RSQ, CORREL, STEYX, FORECAST). */
-const lineStat = (f: (p: { n: number; slope: number; intercept: number; sxx: number; syy: number; sxy: number; past: (x: number) => number; my: number; near: (x: number) => number }) => Value, yArg = 0, xArg = 1): Fn => (args) => {
+/** Numbers as whole ones times one power of two, with none of their digits lost. */
+function wholes(vs: number[]): { m: bigint[]; e: number } {
+  const view = new DataView(new ArrayBuffer(8));
+  const parts = vs.map((v) => {
+    view.setFloat64(0, v);
+    const bits = view.getBigUint64(0), e = Number((bits >> 52n) & 0x7ffn), low = bits & 0xfffffffffffffn, m = e ? low | 0x10000000000000n : low;
+    return { m: v < 0 ? -m : m, e: Math.max(e, 1) - 1075 };
+  });
+  const e = minOf(parts.filter((p) => p.m).map((p) => p.e));
+  return { m: parts.map((p) => (p.m ? p.m << BigInt(p.e - e) : 0n)), e };
+}
+
+/** The least squares line's value at x in whole numbers, for one lost beside far larger known ones; null for too many points, or a value past the largest number. */
+function exactLine(xs: number[], ys: number[], ns: number[], x: number): number | null {
+  if (xs.length > 2000 || !Number.isFinite(x) || !ns.every(Number.isInteger)) return null;
+  const { m: X } = wholes([...xs, x]), { m: Y, e } = wholes(ys), at = X[xs.length];
+  let n = 0n, sx = 0n, sy = 0n, xx = 0n, xy = 0n;
+  ns.forEach((k, i) => { const w = BigInt(k); n += w; sx += w * X[i]; sy += w * Y[i]; xx += w * X[i] * X[i]; xy += w * X[i] * Y[i]; });
+  const across = n * xx - sx * sx, top = sy * across + (n * xy - sx * sy) * (n * at - sx), under = n * across;
+  if (!under || !top) return under ? 0 : null;
+  // (70 digits in base two and more of the quotient, and then the power of two)
+  const size = (v: bigint) => (v < 0n ? -v : v).toString(16).length * 4, up = Math.max(0, 70 - size(top) + size(under));
+  let v = Number((top << BigInt(up)) / under);
+  for (let left = e - up; left; ) { const step = Math.max(-1000, Math.min(1000, left)); v *= 2 ** step; left -= step; } // bounded: by the exponents, a few thousand
+  return Number.isFinite(v) ? v : null;
+}
+
+const lineStat = (f: (p: { n: number; slope: number; intercept: number; sxx: number; syy: number; sxy: number; past: (x: number) => number; my: number; exact: (x: number) => number | null }) => Value, yArg = 0, xArg = 1): Fn => (args) => {
   const p = pairs(args[yArg], args[xArg]);
   if (isError(p)) return p;
   const { xs: ys, ys: xs, ns, n } = p;
@@ -463,13 +491,7 @@ const lineStat = (f: (p: { n: number; slope: number; intercept: number; sxx: num
   // (values near 1E200: their squares are past the largest number, and 0 would pass for a slope)
   if (!Number.isFinite(sxx) || !Number.isFinite(sxy)) return ERR.num();
   const slope = sxy / sxx;
-  // (the line's value at x, from the known point next to it: from the means, a value far smaller than they are is lost)
-  const near = (x: number): number => {
-    let k = 0;
-    for (let i = 1; i < xs.length; i++) if (Math.abs(xs[i] - x) < Math.abs(xs[k] - x)) k = i;
-    return ys[k] - (Y[k] - slope * X[k]) + slope * (x - xs[k]);
-  };
-  return f({ n, slope, intercept: my - slope * mx, sxx, syy, sxy, past, my, near });
+  return f({ n, slope, intercept: my - slope * mx, sxx, syy, sxy, past, my, exact: (x) => exactLine(xs, ys, ns, x) });
 };
 
 /** AND (any = false) or OR (any = true) over the arguments: an error if any value is one, else whether none (AND) or some (OR) of them is as asked. */
@@ -503,7 +525,7 @@ const FUNCTIONS: Record<string, FnDef> = {
     fn: (args, host) => {
       const x = numArg(args, 0);
       if (isError(x)) return x;
-      return lineStat((p) => { const v = p.my + p.slope * p.past(x); return Math.abs(v) < 1e-9 * Math.abs(p.my) ? p.near(x) : v; })([args[1], args[2]], host);
+      return lineStat((p) => { const v = p.my + p.slope * p.past(x); return Math.abs(v) < 1e-9 * Math.abs(p.my) ? p.exact(x) ?? v : v; })([args[1], args[2]], host);
     },
   },
   SUM: { min: 1, max: 255, fn: tally((s, x, n) => s + x * n, 0, (s) => s) },

@@ -48,6 +48,8 @@ describe('a rule whose reference goes round the sheet’s edge', () => {
     // (the cell to the left becomes the cell above)
     expect(transposeFormula('=XFD1>0', { row: 0, col: 0 }, { row: 2, col: 2 }, true)).toBe('=C2>0');
     expect(transposeFormula('=A1>0', { row: 0, col: 0 }, { row: 2, col: 2 }, true)).toBe('=C3>0');
+    // (one far to the right that goes round no edge stays the one it is: MGE is 8,974 columns after A)
+    expect(transposeFormula('=MGE1>0', { row: 0, col: 0 }, { row: 2, col: 2 }, true)).toBe('=C8977>0');
     expect(MAX_COLS).toBe(16384);
   });
 });
@@ -100,11 +102,13 @@ describe('Fit Width on a very long column', () => {
 
 describe('two groups of a box chart that read the same on one line', () => {
   const water = [{ text: 'H', pos: 'base' as const }, { text: '2', pos: 'sub' as const }, { text: 'O', pos: 'base' as const }];
-  it.each([[['H2O', 'A H2O'], ['Run A', 'Run']], [['A H2O', 'H2O'], ['Run', 'Run A']]])('are each drawn as their own cells show them (%j)', (cats, level) => {
-    const d = [one({ cats, xs: [1, 2], ys: [5, 9], levels: [level], looks: new Map([['H2O', water]]) })];
-    const all = texts(base({ kind: 'box', series: [{ x: 'B1:B2', y: 'C1:C2' }], boxes: {} }), d);
-    expect(all.filter((x, i) => x.t === '2' && x.size < (all[i - 1]?.size ?? 0))).toHaveLength(1);
-    expect(all.map((x) => x.t).join('').split('Run A H2O')).toHaveLength(3);
+  it('are each drawn as their own cells show them', () => {
+    for (const [cats, level] of [[['H2O', 'A H2O'], ['Run A', 'Run']], [['A H2O', 'H2O'], ['Run', 'Run A']]]) {
+      const d = [one({ cats, xs: [1, 2], ys: [5, 9], levels: [level], looks: new Map([['H2O', water]]) })];
+      const all = texts(base({ kind: 'box', series: [{ x: 'B1:B2', y: 'C1:C2' }], boxes: {} }), d);
+      expect(all.filter((x, i) => x.t === '2' && x.size < (all[i - 1]?.size ?? 0))).toHaveLength(1);
+      expect(all.map((x) => x.t).join('').split('Run A H2O')).toHaveLength(3);
+    }
   });
 });
 
@@ -149,6 +153,20 @@ describe('sorting', () => {
     await o.mode.paste(null);
     expect([s.cell(0, 1)?.input, s.cell(0, 3)?.input]).toEqual([undefined, 'x']);
   });
+  it('leaves one between two rows that change places, and ends one that moves', async () => {
+    for (const [row, left] of [[1, undefined], [0, 'c']] as const) {
+      let board = { own: '', text: '' };
+      const o = rig(['Sheet1'], { writeCells: async (own: string, text: string) => { board = { own, text }; }, readCells: async () => board });
+      const s = o.wb.sheet;
+      fill(s, [[3, 'a'], [2, 'b'], [1, 'c']]);
+      o.mode.view.select(R(row, 1), { r: row, c: 1 });
+      await o.mode.copy(true);
+      o.wb.edit('Sort', () => s.sort(R(0, 0, 2, 1), [{ col: 0 }]));
+      o.mode.view.select(R(0, 3), { r: 0, c: 3 });
+      await o.mode.paste(null);
+      expect(s.cell(row, 1)?.input).toBe(left);
+    }
+  });
   it('very often keeps nothing of the sorts before the last but one', () => {
     const wb = new Workbook(), s = wb.sheet;
     fill(s, [[1], [2]]);
@@ -181,6 +199,9 @@ describe('formulas', () => {
   it('FORECAST keeps a value far smaller than the known ones', () => {
     // (no source needed: the line y = x)
     expect(calc('=FORECAST(1,{1E20,0},{1E20,0})')).toBe(1);
+    // (a value that no known point is near, and one whose nearest point is off the line: 2.5 = 5/2 from the exact sums, below)
+    expect(calc('=FORECAST(1,{1E20,3E20},{1E20,3E20})')).toBe(1);
+    expect(calc('=FORECAST(1,{1E20,3,0},{1E20,0,0})')).toBeCloseTo(2.5, 12);
     expect(calc('=FORECAST(30,{6,7,9,15,21},{20,28,31,38,40})')).toBeCloseTo(10.607253, 6); // Microsoft Support, FORECAST function, its example
   });
   it('@ gives a value, which SUM adds as one typed in it', () => {
@@ -204,6 +225,11 @@ describe('Ctrl+Enter from a time left as it was', () => {
     view.editCell();
     view.input.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }));
     expect(s.value(0, 1)).toBe(0.500001);
+    o.wb.edit('Fill', () => s.setInput(0, 0, '0.000000001'));
+    view.select(R(0, 0, 0, 1), { r: 0, c: 0 });
+    view.editCell();
+    view.input.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }));
+    expect(s.value(0, 1)).toBe(1e-9);
   });
 });
 
@@ -250,7 +276,7 @@ describe('a group beside a filter', () => {
   it('opened, shows a row changed since it was filtered', () => {
     const wb = new Workbook(), s = wb.sheet;
     fill(s, [['x'], [3], [4], [5]]);
-    wb.edit('Filter', () => s.setFilter({ range: R(0, 0, 3, 0), conditions: { 0: { kind: 'number', op: '>=', value: 3 } as never } }));
+    wb.edit('Filter', () => s.setFilter({ range: R(0, 0, 3, 0), conditions: { 0: { kind: 'compare', op: '>=', value: 3 } } }));
     wb.edit('Type', () => s.setInput(2, 0, '1'));
     wb.edit('Group', () => group(s, 'row', 1, 3));
     const g = outlineGroups(s, 'row')[0];

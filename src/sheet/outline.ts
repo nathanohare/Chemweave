@@ -36,7 +36,7 @@ function setFolded(s: Sheet, axis: Axis, g: { button: number; level: number }, o
 
 /**
  * The hidden rows a filter leaves out: they stay hidden when the outline shows its rows, as only the filter has a way back for
- * them. Rows a filter hides are marked so, and those of a file as it opens (filterMarks in xlsx.ts, xls.ts and ods.ts): asking its
+ * them. Rows a filter hides are marked so, and those of a file as it opens (filterMarks in xlsx.ts, readFilters in ods.ts, the filter's range in xls.ts): asking its
  * conditions here would hide a row changed since it was filtered.
  */
 const leftOut = (s: Sheet, axis: Axis) => (i: number): boolean => axis === 'row' && s.hiddenRows.get(i) === 'filter';

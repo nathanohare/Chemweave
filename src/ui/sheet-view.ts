@@ -12,7 +12,7 @@ import { Workbook, Sheet, Structure, CellStyle, Side, growToMerges, shownBorders
 import { fillOnSpill, spillText } from '../sheet/spill-guard';
 import { Range, MAX_ROWS, MAX_COLS, colName, rangeName, parseRange, normRange, inRange, rangeMinus, keyOf, rowOf, colOf, cellName, sheetNameProblem } from '../sheet/refs';
 import { dateKind, formatValue, TOO_LARGE, numberFitting, numberWrapping, turnedNumber, turnedPlace, wrapWords, type TurnedCell } from '../sheet/numfmt';
-import { readTyped, isError, CellError, percentEntry, isPercent, type Value } from '../sheet/values';
+import { percentToEdit, readTyped, isError, CellError, percentEntry, isPercent, type Value } from '../sheet/values';
 import { cutPieces, chemPieces, oneBreaks, showsChem, turnedLine } from '../sheet/cell-text';
 import { type RunLook, type TextRun, type ToggleLook, looksOf, lookPieces, runsOf, runsForInput, looksForInput, sameRuns } from '../sheet/rich-text';
 import { freeForText, runsAs, textSpan } from '../sheet/text-run';
@@ -3716,7 +3716,7 @@ export class SheetView {
                 // (a date into a percent or text cell as the box shows it: its day number would be 100 times too small, or a text)
                 // (and that date's number as a percentage, with the part of a second the box leaves out)
                 const number = raw.trim() && Number.isFinite(Number(raw)) ? Number(raw) : undefined, percent = !!own && own !== '@' && isPercent(own, number);
-                const whole = percent && number !== undefined && held !== text ? `${Number((number * 100).toPrecision(15))}%` : text;
+                const whole = percent && number !== undefined && held !== text ? percentToEdit(raw, own) ?? raw : text;
                 s.typeInput(r, c, own === '@' || percent ? whole : raw, runs);
                 // (the format of the cell it comes from, not the one the typing alone suggests: 95.0%, not 95%)
                 // (95% goes in as 95 under a heading that says %: no percentage any more)

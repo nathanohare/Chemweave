@@ -971,8 +971,8 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     const xs = xy ? pairedXs(data[i]) : data[i].ys.map((_, j) => j + 1);
     const a = least(xs) - (s.fit.backward ?? 0), b = most(xs) + (s.fit.forward ?? 0);
     if (xy) { growX(a); growX(b); }
-    // (a log x axis has no place for the line at 0 or less: from the power of ten under the points on it)
-    const from = xy && chart.x.log && !(a > 0) ? Math.pow(10, Math.floor(Math.log10(least(xs.filter((x) => x > 0))))) : a;
+    // (a log x axis has no place for the line at 0 or less: from the power of ten under the points on it, or its minimum set by hand)
+    const from = xy && chart.x.log && !(a > 0) ? Math.min(...(chart.x.min! > 0 ? [chart.x.min!] : []), Math.pow(10, Math.floor(Math.log10(least(xs.filter((x) => x > 0)))))) : a;
     if (!(from <= b)) return;
     const side = onRight(i) ? 'r' : 'l';
     // (a curve that only touches 0 is no more than rounding above it: no power of ten for a log axis to reach; an exponential or a power only comes near 0)

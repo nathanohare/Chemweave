@@ -1002,6 +1002,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
       if (sh.hidden) warnings.push(`The sheet "${names[si]}" was hidden; it shows here.`);
     });
     longCells = longLeft;
+    let shared: Set<string> | undefined;
     for (const [i, n] of nameRecs.entries()) {
       if (!world.names[i]) continue;
       try {
@@ -1015,7 +1016,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         longNames++;
         // (a sheet's own name left out: its cells would read the workbook's name of the same words, another value, without a word)
         const local = n.itab ? tabs[n.itab - 1] : undefined, name = world.names[i].toLowerCase();
-        if (local !== undefined && nameRecs.some((x, j) => !x.itab && world.names[j]?.toLowerCase() === name)) defined.push({ name: world.names[i], formula: '=#N/A', sheet: book.sheets[local] });
+        if (local !== undefined && (shared ??= new Set(nameRecs.flatMap((x, j) => (!x.itab && world.names[j] ? [world.names[j].toLowerCase()] : [])))).has(name)) defined.push({ name: world.names[i], formula: '=#N/A', sheet: book.sheets[local] });
       }
     }
     if (defined.length) book.setNames(defined);

@@ -1682,7 +1682,13 @@ export class SheetMode {
     // one of these rows doesn't)
     const now = c.sheet.lastSort, was = c.sort;
     const moved = now?.id === was?.id ? [] : now && now.before === (was?.id ?? 0) ? [now] : was && was.before === (now?.id ?? 0) ? [was] : [now, was];
-    const sorted = moved.some((x) => !!x && rangesOverlap(x, c.range));
+    const sorted = moved.some((x) => {
+      if (!x || !rangesOverlap(x, c.range)) return false;
+      const [from, to] = x.across ? [c.range.c1, c.range.c2] : [c.range.r1, c.range.r2];
+      if (to - from > x.lines.size) return [...x.lines].some((i) => i >= from && i <= to);
+      for (let i = from; i <= to; i++) if (x.lines.has(i)) return true; // bounded: the lines that moved
+      return false;
+    });
     c.sort = now;
     if (!sorted && c.sheet.wb.sheets.includes(c.sheet) && sameCells(c.cells, cellsIn(c.sheet, c.range))) return;
     this.endCut();
