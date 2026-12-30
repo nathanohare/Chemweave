@@ -12,3 +12,4 @@ Fixed: Canvas: phosphines with brackets of their own typed before their metal, (
 Fixed: Canvas: a ligand typed ring first, as in Cu(4-ClC6H4NH), Ti(4-MeC6H4O)4 or Pd(4-MeC6H4PPh2)2Cl2, is on the metal by its nitrogen, oxygen or phosphorus, not by the group on the ring.
 Fixed: Canvas: 4-MeO2C-C6H4-Br and 4-HO2CC6H4Br are read as the ester and the acid, not as peroxides.
 Fixed: Electron Count: a sulfate's ester or a bicarbonate typed as SO4Me or CO3H, in Al(SO4Me)3, (PPh3)2Pd(SO4Me)2 or (CO3H)2Cu, counts as an anion.
+Fixed: Canvas: a ligand with two donors typed with the groups of its first one before it, such as Pd(Cy2PCH2CH2PPh2)Cl2 or (Me2NCH2CH2PPh2)PdCl2, has both groups on that donor, not a chain, and Electron Count counts both donors.

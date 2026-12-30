@@ -176,4 +176,24 @@ describe('donors at a ring\'s end and alkylidenes on 18-electron metals', () => 
   });
   // no source needed: 18 electrons with the halide on the metal, 6 + 5 + 4 + 2 + 1
   it.each(['CpMo(CO)2(CHPh)Cl', 'CpW(CO)2(CHPh)I'])('%s has its halide on the metal', (label) => { expect(saved(label)).toMatch(/\]=\[CH\]|=\[CH\]/); expect(count(label)).toMatch(/^(?:Mo|W)\(4\) 18 /); expect(warned(label)).toBe(''); });
+  // no source needed: a count after a carbene in brackets counts the carbenes, not the ligand typed before them
+  it.each([['W(CO)4(=C(OMe)Ph)2', 'W(=C(OMe)Ph)2(CO)4'], ['(CO)4W(=C(OMe)Ph)2', 'W(=C(OMe)Ph)2(CO)4'], ['RuCl2(PCy3)2(=C(OMe)Ph)2', 'Ru(=C(OMe)Ph)2Cl2(PCy3)2'], ['W(CO)(PPh3)(=C(OMe)Ph)2', 'W(=C(OMe)Ph)2(CO)(PPh3)'], ['RuCl2(PCy3)(=CPh2)2', 'Ru(=CPh2)2Cl2(PCy3)'], ['W(CO)4(=CPh2)2', 'W(=CPh2)2(CO)4']])('%s has two carbenes', (label, full) => {
+    same(label, full);
+    expect(count(label)).toMatch(/2xC(?:\(OMe\)Ph|Ph2):/);
+  });
+  // no source needed: HCO3− with its letters in other orders, a hydrogen carbonate and no peroxy acid
+  it.each(['CO3H', 'HO3C'])('%s with a − is hydrogen carbonate', (label) => { reads(label, 'OC(=O)[O-]', -1); });
+  it('CO3tBu with a − is the carbonate\'s half ester', () => { reads('CO3tBu', 'CC(C)(C)OC(=O)[O-]', -1); });
+  // no source needed: a P with two tert-butyls and an ethylene to its other donor is a diphosphine, never a platinum with butyls
+  it.each([['Pd(PtBu2(C2H4)PPh2)Cl2', 'Pd(P(tBu)2CH2CH2PPh2)Cl2'], ['SnCl2(PtBu2(C2H4)PtBu2)', 'SnCl2(P(tBu)2CH2CH2PtBu2)'], ['Pd(PtBu2C2H4PPh2)Cl2', 'Pd(P(tBu)2CH2CH2PPh2)Cl2'], ['Pd(PtBu2(C3H6)PPh2)Cl2', 'Pd(P(tBu)2CH2CH2CH2PPh2)Cl2']])('%s is %s', (label, full) => {
+    expect(saved(label)).toBe(saved(full));
+    expect(saved(label)).not.toContain('Pt');
+  });
+  // no source needed: each group is on its own phosphorus, nitrogen or sulfur, and both of these give the metal their pair
+  it.each([['Pd(Cy2PCH2CH2PPh2)Cl2', 'C1CCCCC1P(C1CCCCC1)CCP(c1ccccc1)c1ccccc1.[Cl][Pd][Cl]'], ['(Cy2PCH2CH2PPh2)PdCl2', 'C1CCCCC1P(C1CCCCC1)CCP(c1ccccc1)c1ccccc1.[Cl][Pd][Cl]'], ['Pd(Me2NCH2CH2PPh2)Cl2', 'CN(C)CCP(c1ccccc1)c1ccccc1.[Cl][Pd][Cl]'],
+    ['Pd(Ph2PCH2CH2NMe2)Cl2', 'CN(C)CCP(c1ccccc1)c1ccccc1.[Cl][Pd][Cl]'], ['Pd(Me2NCH2CH2NMe2)Cl2', 'CN(C)CCN(C)C.[Cl][Pd][Cl]'], ['Pd(Ph2PCH2CH2SMe)Cl2', 'CSCCP(c1ccccc1)c1ccccc1.[Cl][Pd][Cl]'], ['Pd(tBu2P(CH2)3PPh2)Cl2', 'CC(C)(C)P(C(C)(C)C)CCCP(c1ccccc1)c1ccccc1.[Cl][Pd][Cl]']])('%s has both groups on its first donor', (label, smiles) => {
+    reads(label, smiles);
+    expect(count(label)).toMatch(/^Pd\(2\) 16 1x\S+:L2 2xCl:X$/);
+  });
+  it('an aminoalkoxide is on aluminum by its oxygen still', () => { expect(count('Al(Me2NCH2CH2O)3')).toContain(':X'); expect(saved('Al(Me2NCH2CH2O)3')).toBe(canonical('CN(C)CC[O][Al]([O]CCN(C)C)[O]CCN(C)C')); });
 });

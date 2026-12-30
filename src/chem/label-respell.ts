@@ -48,10 +48,10 @@ export function solvateDot(label: string): string {
 /** Groups typed in an order or with brackets the label reader does not follow, as it does read them: a peroxy acid CO3H, C(OMe)(=O), a carboxylate OOCMe. Null for any other label. */
 export function respelledGroup(label: string, ext: number): string | null {
   if (label.length > 60) return null;
-  // (a peroxy acid and its tert-butyl ester, MeCO3H, CO3H or PhCO3tBu: C(=O)–O–O–, not a carbon with three oxygens. A carbonate's metal is not a carbon: NaHCO3)
+  // (a peroxy acid and its tert-butyl ester, MeCO3H, CO3H or PhCO3tBu: C(=O)–O–O–, not a carbon with three oxygens. A carbonate's metal is not a carbon: NaHCO3; and CO3H with nothing before it and no bond is a hydrogen carbonate)
   const peroxy = /^((?:Me|Et|Ph|Bn|CH3|C2H5|C6H5|CF3|CCl3|tBu|iPr|nPr|(?:[2-4omp]-)?[A-Za-z\d()]{0,30}(?:CH2|CH|C6H4(?:Cl|NO2)?))?)CO3(H|tBu|t-Bu|\(tBu\))$/.exec(label);
-  if (peroxy) return `${peroxy[1].replace(/^(\w-)?O2N/, '$1NO2')}C(O)OO${peroxy[2].replace(/[()]/g, '')}`;
-  if (label === 'HO3C') return 'C(O)OOH';
+  if (peroxy && (ext || peroxy[1])) return `${peroxy[1].replace(/^(\w-)?O2N/, '$1NO2')}C(O)OO${peroxy[2].replace(/[()]/g, '')}`;
+  if (label === 'HO3C') return ext ? 'C(O)OOH' : 'CO3H';
   // (the O of a C=O, S=O or the like after the other group, C(OMe)(=O) or P(OEt)2(=O))
   const oxo = /^(C|S|P)((?:\([A-Za-z\d]{1,12}\)[23]?){1,2})(\(=(?:O|S|NH)\)2?)$/.exec(label);
   if (oxo) return oxo[1] + oxo[3] + oxo[2];
