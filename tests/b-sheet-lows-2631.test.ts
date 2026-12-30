@@ -259,8 +259,8 @@ describe('Sorting a long block with little in it', () => {
 
 describe('Time', () => {
   it('deleting many rows a name starts in is quick', () => {
-    const wb = new Workbook(['Sheet1']), s = wb.sheet, n = 400_000;
-    wb.edit('names', () => { wb.setNames(Array.from({ length: 60 }, (_, i) => ({ name: `Run_${i}`, formula: '=Sheet1!$A$1:$A1' }))); s.setInput(n + 5, 0, '1'); });
+    const wb = new Workbook(['Sheet1']), s = wb.sheet, n = 1_000_000;
+    wb.edit('names', () => { wb.setNames(Array.from({ length: 150 }, (_, i) => ({ name: `Run_${i}`, formula: '=Sheet1!$A$1:$A1' }))); s.setInput(n + 5, 0, '1'); });
     const from = performance.now();
     wb.edit('delete', () => { s.deleteRows(0, n); });
     expect(performance.now() - from).toBeLessThan(2000);
