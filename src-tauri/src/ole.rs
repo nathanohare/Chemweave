@@ -110,8 +110,27 @@ pub fn ole_object_folder_remove(dir: String) -> Result<(), String> {
     std::fs::remove_dir_all(dir).map_err(|e| e.to_string())
 }
 
+/// Kept in an object's folder whose file has changes the document could not take: tidying leaves it for longer.
+const KEEP: &str = ".chemweave-keep";
+
+/// The document could not take what was saved in the object's file, and the person was told it is in
+/// this folder: it stays long enough to be fetched (KEPT_OBJECT).
+#[tauri::command(async)]
+pub fn ole_object_folder_keep(dir: String) -> Result<(), String> {
+    keep_object_folder(&std::env::temp_dir(), &objects_name(), std::path::Path::new(&dir))
+}
+
+fn keep_object_folder(temp: &std::path::Path, name: &str, dir: &std::path::Path) -> Result<(), String> {
+    if !is_object_folder(temp, name, dir) || !std::fs::symlink_metadata(dir).map_err(|e| e.to_string())?.file_type().is_dir() {
+        return Err("Not a folder of an embedded object".into());
+    }
+    std::fs::write(dir.join(KEEP), b"").map_err(|e| e.to_string())
+}
+
 /// How long a copy of an embedded object's file that was left behind is kept once nothing has written to it.
 const OLD_OBJECT: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 3600);
+/// How long one with changes the document could not take is (the file may be private, so not for ever).
+const KEPT_OBJECT: std::time::Duration = std::time::Duration::from_secs(90 * 24 * 3600);
 
 /// Remove the copies of embedded objects' files that were left when the app was quit with one still open:
 /// they may be private. One written to in the last week stays, as its program may still have it open.
@@ -139,8 +158,9 @@ fn remove_old_objects(temp: &std::path::Path, name: &str, now: std::time::System
         if !is_object_folder(temp, name, &dir) || !real_folder(&dir) || !mine(&dir) {
             continue;
         }
+        let keep = if std::fs::symlink_metadata(dir.join(KEEP)).is_ok() { KEPT_OBJECT } else { OLD_OBJECT };
         // (one that can't be looked at stays)
-        if last_written(&dir, 8).is_ok_and(|t| now.duration_since(t).is_ok_and(|age| age > OLD_OBJECT)) {
+        if last_written(&dir, 8).is_ok_and(|t| now.duration_since(t).is_ok_and(|age| age > keep)) {
             let _ = std::fs::remove_dir_all(&dir);
         }
     }
@@ -297,11 +317,21 @@ mod private_dir_tests {
         let now = std::time::SystemTime::now();
         super::remove_old_objects(&temp, "Objects", now + 6 * day);
         assert!(left("Objects/1a2b"));
+        // (one whose changes the document couldn't take, and the person was told are there)
+        std::fs::create_dir_all(temp.join("Objects/9c0d")).unwrap();
+        std::fs::write(temp.join("Objects/9c0d/notes.txt"), "x").unwrap();
+        super::keep_object_folder(&temp, "Objects", &temp.join("Objects/9c0d")).unwrap();
+        assert!(super::keep_object_folder(&temp, "Objects", &temp.join("Other/1a2b")).is_err());
         super::remove_old_objects(&temp, "Objects", now + 8 * day);
+        assert!(left("Objects/9c0d"));
         assert!(!temp.join("Objects/1a2b").exists());
         assert!(!temp.join(format!("Objects {}", "0f".repeat(16))).exists());
         assert!(temp.join("Objects/7a8b/parts/notes.txt").exists());
         assert!(left("Objects/not one") && left("Other/1a2b"));
+        super::remove_old_objects(&temp, "Objects", now + 89 * day);
+        assert!(left("Objects/9c0d"));
+        super::remove_old_objects(&temp, "Objects", now + 92 * day);
+        assert!(!temp.join("Objects/9c0d").exists());
         // (a folder of that name that is a link is not looked in)
         std::fs::create_dir_all(temp.join("Far/5e6f")).unwrap();
         std::os::unix::fs::symlink(temp.join("Far"), temp.join("Linked")).unwrap();
