@@ -190,6 +190,8 @@ export class SiAttachmentPage {
         if (this.s.data[key] === value) { if (had) this.s.data[key] = before; else delete this.s.data[key]; }
         // (refused over another program's text: saved again only once it is typed in again)
         if (e instanceof ChangedOutsideError) this.refused.add(key); else unsaved();
+        // (what a save of the project made now lacks)
+        this.host.project.refusals++;
         this.host.flash(`Could not save: ${e instanceof Error ? e.message : String(e)}`, 6000);
       }
       // (never run, the project read again meanwhile: the same text can be asked for again)
