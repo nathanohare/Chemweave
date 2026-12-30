@@ -58,11 +58,6 @@ export type Mode = 'drawing' | 'slides' | 'sheet' | 'document' | 'design' | 'si'
 
 /** How long opening a file waits for the same file's earlier open to finish before opening it anyway. */
 const OPEN_WAIT_MS = 30_000;
-/** Whether an opening of a file ended, waited for at most OPEN_WAIT_MS. */
-async function openEnded(run: Promise<boolean>): Promise<boolean> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<boolean>((r) => { timer = setTimeout(() => r(false), OPEN_WAIT_MS); });
-  try { return await Promise.race([run.then(() => true, () => true), late]); } finally { clearTimeout(timer); }
 }
 /** Why a file isn't saved over: another save to it doesn't end, and would put its own contents there once it did. */
 const STILL_SAVED = 'Another save to this file has not finished. Try again in a moment, or choose another name.';
@@ -1176,7 +1171,7 @@ export class Workspace {
     for (const [path, run] of this.opening) {
       if (!samePath(path, ref.path)) continue;
       // (waited for at most OPEN_WAIT_MS: an open that never ends doesn't hold every later one)
-      return await openEnded(run) ? this.openBytes(bytes, name, ref, file, stamp, o) : this.openBytesNow(bytes, name, ref, file, stamp, at());
+      return await within(run.then(() => {}, () => {}), OPEN_WAIT_MS) ? this.openBytes(bytes, name, ref, file, stamp, o) : this.openBytesNow(bytes, name, ref, file, stamp, at());
     }
     const earlier = [...this.opening];
     const run = this.openedAs(ref.path, earlier).then((path) => this.openBytesNow(bytes, name, path === null ? ref : { kind: 'path', path }, file, stamp, at()));
@@ -1192,7 +1187,7 @@ export class Workspace {
     const [to, ...real] = await Promise.all([path, ...others].map((p) => realPath(p)));
     if (to === null) return null;
     const same = others.filter((_, i) => real[i] !== null && samePath(real[i]!, to));
-    for (const [p, run] of earlier) if (same.includes(p)) await openEnded(run);
+    for (const [p, run] of earlier) if (same.includes(p)) await within(run.then(() => {}, () => {}), OPEN_WAIT_MS);
     return tabs().find((t) => same.some((p) => samePath(p, t))) ?? null;
   }
 
