@@ -635,7 +635,10 @@ function joinCutParas(paras: ParaStyle[], text: string, gone: Cut[], heads: Retu
     const last = text[y - 1] === '\n' ? after : bare(after);
     const whole = last && (x === 0 || text[x - 1] === '\n') && text[y - 1] === '\n';
     const marked = whole && (put || b - a === y - x) ? ps.slice(a, b).map(bare).flatMap((p) => (p && (p.marks || p.xe || p.ta) ? [withoutMarks(p, stay())] : [])) : [];
-    ps[a] = whole ? withMarksOf(paraAfterDeleted(base, last), ...marked) : withMarksOf(base, last);
+    // (the marks of paragraphs of a cut cell are of a cut one still when a step of the cut joins them)
+    const lists = ps.slice(a, b + 1).flatMap((p) => [p?.marks, p?.xe, p?.ta].filter((l) => !!l));
+    const one = whole ? withMarksOf(paraAfterDeleted(base, last), ...marked) : withMarksOf(base, last);
+    ps[a] = lists.length && lists.every((l) => cutLists.has(l!)) ? noteCut([one])[0] : one;
     for (let q = a + 1; q <= b; q++) ps[q] = null;
   }
   if (all) {

@@ -106,27 +106,34 @@ export function rowsLeftOutNote(rows: PastedRows): string {
 }
 
 /** The properties of its text a cell has from its row, its section or its table where it says none itself, and the others that set them too. */
-const FROM_ROW: readonly (readonly string[])[] = [['font-weight'], ['font-style'], ['text-transform'], ['font-variant', 'font-variant-caps']];
+const FROM_ROW: readonly (readonly string[])[] = [['font-weight'], ['font-style'], ['text-transform'], ['font-variant', 'font-variant-caps'], ['color']];
+/** In a style that a browser wrote whole as it copied a page: its color is the page's, not one the row was given. */
+const COPIED = '-webkit-text-stroke-width';
+/** The lines a style draws through or under text. */
+const linesOf = (e: Element): string[] => (styleDecl(e, 'text-decoration', 'text-decoration-line') ?? '').toLowerCase().match(/\b(?:underline|line-through)\b/g) ?? [];
 
 /**
  * What a cell holds, in the bold, italic, underline, capitals and color set on the cell itself (Google Sheets
- * puts them there); bold, italic and capitals from its row, section or table where it says none.
+ * puts them there), or on its row, section or table where it says none; a line under or through a row is drawn
+ * in its cells whatever they say (CSS Text Decoration 3 §2).
  */
-function cellHtml(td: Element, over: Map<Element, (string | null)[]>): string {
+function cellHtml(td: Element, over: Map<Element, { says: (string | null)[]; lines: string[] }>): string {
   const box = td.ownerDocument.createElement('span');
-  for (const prop of ['text-decoration', 'text-decoration-line', 'color']) {
+  for (const prop of ['text-decoration', 'text-decoration-line']) {
     const v = styleDecl(td, prop);
     if (v) box.style.setProperty(prop, v);
   }
   // (said once for a row, a section and a table, whose style a browser writes in full)
-  const saysOf = (e: Element): (string | null)[] => FROM_ROW.map((props) => { const v = styleDecl(e, ...props); return v && !AS_AROUND.test(v) && !/^var\(/i.test(v) ? v : null; });
-  const own = saysOf(td);
-  for (let e = td.tagName === 'TABLE' ? null : td.parentElement; e && own.includes(null); e = e.tagName === 'TABLE' ? null : e.parentElement) {
+  const saysOf = (e: Element): (string | null)[] => FROM_ROW.map((props) => { if (e !== td && props[0] === 'color' && e.getAttribute('style')?.toLowerCase().includes(COPIED)) return null; const v = styleDecl(e, ...props); return v && !AS_AROUND.test(v) && !/^var\(/i.test(v) ? v : null; });
+  const own = saysOf(td), lines = linesOf(td), mine = lines.length;
+  for (let e = td.tagName === 'TABLE' ? null : td.parentElement; e; e = e.tagName === 'TABLE' ? null : e.parentElement) {
     let says = over.get(e);
-    if (!says) over.set(e, (says = saysOf(e)));
-    own.forEach((v, k) => { own[k] = v ?? says[k]; });
+    if (!says) over.set(e, (says = { says: saysOf(e), lines: linesOf(e) }));
+    own.forEach((v, k) => { own[k] = v ?? says!.says[k]; });
+    for (const l of says.lines) if (!lines.includes(l)) lines.push(l);
   }
   own.forEach((v, k) => { if (v) box.style.setProperty(FROM_ROW[k][0], v); });
+  if (lines.length > mine) box.style.setProperty('text-decoration', lines.join(' '));
   box.innerHTML = td.innerHTML;
   return box.outerHTML;
 }
@@ -170,7 +177,7 @@ export function parseHtmlTable(html: string): PastedRows | null {
   const rows: PastedRows = [];
   const cols = columnsOf(table);
   // (what each row, section and the table say of the text in their cells: cellHtml)
-  const over = new Map<Element, (string | null)[]>();
+  const over: Parameters<typeof cellHtml>[1] = new Map();
   // (the nearest fill round the table is the one behind it)
   let behind: 'dark' | 'pale' | null = null;
   for (let e = table.parentElement; e && !behind; e = e.parentElement) behind = fillOf(e);

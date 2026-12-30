@@ -8,3 +8,5 @@ Fixed: SI Project: previews of pictures whose resolution across and down differ 
 Fixed: SI Project: Undo takes back all of Fix All in one step.
 Fixed: Canvas: Check NMR Data reads a list of shifts in square brackets with whole numbers or decimal commas, "δ [170, 128, 21]".
 Fixed: Knowledge Base: a flash point with a dash for its minus after "=", "Flash point = –18 °C", is read as below zero.
+Fixed: SI Project: a formula with its adduct beside it before "calcd", "[M+H]+ C10H13O calcd", is read from an HRMS line. It was left out with no message.
+Fixed: Knowledge Base: "120 °C (loses water and melts at 180 °C)" is read as a melting point of 180 °C.
