@@ -75,6 +75,15 @@ export function withJoinedLabels(text: string): string {
     .replace(/(^\s*|[,;:=)\]]\s{0,3}|δ[CH]?\s{0,3})([CH]-?\d{1,2}[a-z'′″]{0,2})(?:\s?(?:[/&]\s?|and\s|,\s?(?=[CH])|,(?=\d)|[–—-](?=[CH\d]))[CH]?-?\d{1,2}[a-z'′″]{0,2}){1,4}(?=\s{0,3}\(\s{0,3}[−-]?\d{1,3}[.,]\d{1,3}\s{0,3}(?:ppm\s{0,3})?[,)‒–—−-])(?!\d{1,2}[a-z'′″]{0,2}\s{0,3}\([^()J]{0,40}Hz)/g, (w: string, pre: string, first: string, at: number, all: string) => (inGroup(all, at + pre.length) ? pre + first : w));
 }
 
+/** A bracket with shifts or ranges of them and nothing else, whole numbers and decimal commas too: "170, 128, 21", "170,5, 128,4", "7,40–7,28 (m, 5H), 3,10 (s, 3H)". */
+const ONLY_SHIFTS = /^\s{0,3}[-−]?\d{1,3}(?:[.,]\d{1,3})?(?:\s?[-–]\s?\d{1,3}(?:[.,]\d{1,3})?)?(?:\s{0,3}\([^()]{0,120}\))?(?:\s{0,3}(?:;|,(?=\s))\s{0,3}[-−]?\d{1,3}(?:[.,]\d{1,3})?(?:\s?[-–]\s?\d{1,3}(?:[.,]\d{1,3})?)?(?:\s{0,3}\([^()]{0,120}\))?)+\s{0,3}$/;
+/** Whether a bracket after `before` is a list of shifts. Right after a frequency with no δ or colon, "(400 MHz) [3, 5]", whole numbers are references cited: each shift has decimals there. */
+export const isShiftList = (before: string, inside: string): boolean => ONLY_SHIFTS.test(inside)
+  && (!/MHz[^()]{0,40}\)\s{0,3}$/.test(before.slice(-60)) || inside.replace(/\([^()]{0,120}\)/g, '').split(/;|,(?=\s)/).every((x) => /\d[.,]\d/.test(x)));
+/** `text` with a list written in square brackets, "δ [170, 128, 21]", without them, where no shift follows the bracket (it is then a reference's). */
+export const withBracketedLists = (text: string): string => text.replace(/((?:δ\s{0,3}[HC]?\s{0,3}(?:\(\s?ppm\s?\)|\/?\s?ppm)?\s{0,3}[:=]?|MHz[^()]{0,40}\)\s{0,3}:?)\s{0,3})\[([^[\]]{1,8000})\](?![^\dA-Za-z]{0,6}\d)/g,
+  (all, before: string, inside: string) => (isShiftList(before, inside) ? `${before} ${inside} ` : all));
+
 /** A report with an atom's or group's label whose shift is in square brackets, "H-2 [7.26, 2H, d]", "C1 [170.5 (C=O)]", "NH [8.10, s]", as with round
  *  ones: "H-2 (7.26, 2H, d)", "C1 (170.5, C=O)". Not a proton's with a carbon's shift, "HMBC: H2 [128.4]", nor one in a peak's own details. */
 export function withRoundBrackets(text: string): string {
@@ -133,11 +142,11 @@ export function withoutGroupLabels(list: string, element: 'H' | 'C'): string {
     : list.replace(/(^\s{0,3}(?:[:=]\s{0,3})?(?:C\s{1,3})?|[,;]\s{0,3})((?:[nit]-?)?[A-Z][A-Za-z₂₃23=]{0,8}(?:[-‐‑–=≡][A-Za-z]{1,6})?)\s{0,3}\(\s{0,3}([−-]?\d{2,3}\.\d{1,3})\s{0,3}(?:ppm\s{0,3})?(?:,(?!\s{0,3}[−-]?\d{1,3}(?:\.\d|,\d{1,2}\s{0,3}[,;)]))((?:[^()]|\([^()]{0,40}\)){1,120}))?\)/g, item);
 }
 
-/** A range of carbon shifts with the same label after each end, "14.1 C to 14.3 C", as one with none, "14.1–14.3": as an item of the list, with ends at
+/** A range of carbon shifts with the same label after each end, "14.1 C to 14.3 C" or "14.1 (C) to 14.3 (C)", as one with none, "14.1–14.3": as an item of the list, with ends at
  *  most 1 ppm apart, as a range of temperatures is wider. A minus glued to the second number, "1.2 CH3 −0.5 CH3", joins none. */
-export const withoutRangeLabels = (list: string): string => (!/\dC|\d\s{1,3}C/.test(list) ? list : list.replace(/(\d{1,3}\.\d{1,3})\s{0,3}C(q|H[23]?)?(?:\s{0,3}(?:[‐‑‒–—]\s{0,3}|to\s{1,3})|\s{1,3}[-−]\s{1,3}|[-−])(\d{1,3}\.\d{1,3})\s{0,3}C(q|H[23]?)?(?=\s{0,3}(?:[,;(]|\.?\s{0,3}$|\.\s)|\s{1,3}\d)/g,
-  (w: string, a: string, one: string | undefined, b: string, two: string | undefined, at: number, all: string) =>
-    (one === two && Math.abs(Number(a) - Number(b)) <= 1 && /(?:^\s{0,3}(?:δ\s{0,3})?(?:C(?=[\s:=]))?\s{0,3}[:=]?|\d[^\d,;]{0,80}[,;])\s{0,3}(?:and\s{1,3})?$/.test(all.slice(Math.max(0, at - 90), at)) ? `${a}–${b}` : w)));
+export const withoutRangeLabels = (list: string): string => (!/\d\s{0,3}\(?\s?C/.test(list) ? list : list.replace(/(\d{1,3}\.\d{1,3})\s{0,3}(?:C(q|H[23₂₃]?)?|\(\s?C(q|H[23₂₃]?)?\s?\))(?:\s{0,3}(?:[‐‑‒–—]\s{0,3}|to\s{1,3})|\s{1,3}[-−]\s{1,3}|[-−])(\d{1,3}\.\d{1,3})\s{0,3}(?:C(q|H[23₂₃]?)?|\(\s?C(q|H[23₂₃]?)?\s?\))(?=\s{0,3}(?:ppm\b\s{0,3})?(?:[,;(]|\.?\s{0,3}$|\.\s)|\s{1,3}\d)/g,
+  (w: string, a: string, one: string | undefined, oneIn: string | undefined, b: string, two: string | undefined, twoIn: string | undefined, at: number, all: string) =>
+    ((one ?? oneIn) === (two ?? twoIn) && Math.abs(Number(a) - Number(b)) <= 1 && /(?:^\s{0,3}(?:δ\s{0,3})?(?:C(?=[\s:=]))?\s{0,3}(?:\(\s?ppm\s?\)|ppm(?=[\s:=]))?\s{0,3}[:=]?|\d[^\d,;]{0,80}[,;])\s{0,3}(?:and\s{1,3})?$/.test(all.slice(Math.max(0, at - 90), at)) ? `${a}–${b}` : w)));
 
 /** Whether what stands in the square brackets after a carbon's shift is bare numbers, "170.5 [9.8]": taken for its protons' shifts, as in "[H-2, 3.4]", they may
  *  as well be a carbon's, so a reader says that it read none of them. */

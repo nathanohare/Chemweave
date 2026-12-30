@@ -158,7 +158,7 @@ import { drawnAtomIds } from './editor/frames';
 import { counterionPartner, unbalancedIons, unbalancedText } from './chem/counterion';
 import { AutoSaveClock } from './keep/autosave';
 import { sameStamp, holderText, savedOverCheck } from './keep/shared';
-import { PerDrawing, replaceTargetKey, newmanMethodOf, webSavedOverCheck, readWebStamp, newmanBasis, newmanAfterWait, continueAfter, takenBefore, analysisCurrent, analysisRunKey, oneBySalt, OpenedWindows, PerBookWalk } from './ui/shell-guards';
+import { PerDrawing, replaceTargetKey, newmanMethodOf, webSavedOverCheck, readWebStamp, stillWritten, newmanBasis, newmanAfterWait, continueAfter, takenBefore, analysisCurrent, analysisRunKey, oneBySalt, OpenedWindows, PerBookWalk } from './ui/shell-guards';
 import type { FileStamp } from './keep/recovery';
 import { NEW_ITEMS } from './ui/new-items';
 import { pageFills, Deck, shownSlides, LayoutId, WIDE, STANDARD, Image as SlideImage, sizeName, SlideSize, slideBackground, slideColours, type SlideSource, contentArea, deckLayouts, type SizeFit, isBuiltinLayout, hasItems, refsBoxRect, placeholderRect, textStyles, frameFields, isEmptyText, firstSlideNumber } from './deck/deck';
@@ -7465,6 +7465,9 @@ const ws: Workspace = new Workspace(doc, {
       // (an AutoSave packing now is stopped before it replaces the file)
       const file = t.si ? siFileStates.get(t.si) : undefined;
       if (file) stopSiAutoSave(file);
+      // (its recovery copy goes at once: a save that never ends would keep the closing from taking it away)
+      const web = t.si ? siWebStates.get(t.si) : undefined;
+      if (web) void siWebKept().then((k) => k.remove(`si-recovery/${web.recoveryId}`)).catch(() => {});
     },
     saving: (t) => (t.si ? siWebStates.get(t.si)?.saving : null) ?? null,
     released: (t) => {
@@ -7485,6 +7488,7 @@ const ws: Workspace = new Workspace(doc, {
       return (await stillSaving([{ name: t.name, done: siTyped(t.si, (typed) => typed).then((got) => { all = got; if (!got) siLacks(t.si!); }) }])).length > 0 || !all;
     },
     asking: (t) => !!t.si && !!siMode?.isAskingOf(t.si),
+    slowNote: (t) => (t.si && siWebStates.has(t.si) ? webSlowNote(siWebStates.get(t.si)!.savingName ?? t.name) : siSlowNote(t.name)),
     stuck: (t) => !!t.si && isStuck(siFileStates.get(t.si) ?? siWebStates.get(t.si)),
   },
   rememberHandle: (handle) => { if (canKeepHandles()) void keepHandle(handle, recentFiles).then(rememberFile, () => {}); },
@@ -15134,6 +15138,12 @@ interface SiWebState {
   /** The file as it was when opened or last saved here (to tell when it was changed elsewhere). */
   stamp: FileStamp | null;
   saving: Promise<boolean> | null;
+  /** AutoSave is looking whether its file's drive answers. */
+  isLooking?: boolean;
+  /** When that drive last didn't answer AutoSave, which has said so. */
+  silentAt?: number;
+  /** The save that wrote its file last. */
+  lastWrite?: object;
   /** The name the save under way writes. */
   savingName?: string;
   /** A file is being chosen, or was and isn't written yet: the browser empties it as it is chosen, so no other save begins until it is. */
@@ -15276,11 +15286,13 @@ function siWebSaveName(tab: Tab, st: SiWebState): string {
 
 /** How long Save As in the browser waits for a save under way before its window: within the few seconds that a click lets a page show one. */
 const PICK_WAIT_MS = 2000;
+/** How long AutoSave in the browser leaves a drive that didn't answer alone (each look that isn't answered stays with the browser). */
+const LOOK_AGAIN_MS = 60_000;
 /** Said of a web SI project whose save hasn't ended. */
 const webSlowNote = (name: string): string => `${name} is still being saved. If the drive it is on has stopped answering, your changes stay in this tab until it answers.`;
 
 /** readWebStamp for a drive that may have stopped answering: a file that can't be looked at, not one known to be gone. */
-const webStampSoon = (handle: Parameters<typeof readWebStamp>[0]): ReturnType<typeof readWebStamp> => inTime(readWebStamp(handle), ANSWER_MS, '').catch(() => ({ now: null, missing: false }));
+const webStampSoon = (handle: Parameters<typeof readWebStamp>[0]): Promise<Awaited<ReturnType<typeof readWebStamp>> & { isSilent?: boolean }> => inTime(readWebStamp(handle), ANSWER_MS, '').catch(() => ({ now: null, missing: false, isSilent: true }));
 
 /** Save an SI project the web version holds (`as`: File ▸ Save As, asking where first, `another`: offering another name than its own). */
 async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): Promise<boolean> {
@@ -15331,11 +15343,24 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
     } else flash(`The browser didn’t allow saving to ${name}. File ▸ Save As saves it elsewhere.`, 8000);
     return false;
   }
+  // (AutoSave looks first whether the drive answers, with no save counted as under way, so that Save and Save As don't wait for it. While it doesn't, AutoSave tries again by itself)
+  if (how === 'autosaved' && ref.kind === 'handle') {
+    if (st.isLooking || (st.silentAt !== undefined && Date.now() - st.silentAt < LOOK_AGAIN_MS)) return false;
+    st.isLooking = true;
+    const { isSilent } = await webStampSoon(ref.handle).finally(() => { st.isLooking = false; });
+    // (saved, saved elsewhere or closed meanwhile)
+    if (st.ref !== ref || !st.counter.dirty || siWebStates.get(p) !== st || st.discarded) return !st.counter.dirty;
+    if (isSilent && st.silentAt === undefined) flash(`AutoSave is waiting for ${name}: the drive it is on isn’t answering. File ▸ Save As keeps your work somewhere else.`, 10000);
+    st.silentAt = isSilent ? Date.now() : undefined;
+    if (isSilent) return false;
+  }
   while (st.saving) if (await unlessStuck(st.saving.catch(() => false), () => isStuck(st)) === null) {
     end?.(); if (asked) st.isPicking = false; flash(webSlowNote(st.savingName ?? name), 12000); if (replaced.length) await ws.askReplaced(replaced); return false;
   }
   // (a file was chosen while the browser asked about this one: that save goes first, as its file is empty by now)
   if (!asked && st.isPicking) return false;
+  // (saved, or closed, by the save waited for)
+  if (how === 'autosaved' && (!st.counter.dirty || siWebStates.get(p) !== st)) return !st.counter.dirty;
   // (AutoSave paused while the browser was asked, by Reload Project's question say: nothing is saved)
   if (how === 'autosaved' && st.autoPaused) return !st.counter.dirty;
   if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
@@ -15358,7 +15383,8 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
     // program's, and is not written over either)
     let wasMissing = false;
     if (!fresh && ref.kind === 'handle') {
-      const { now, missing } = await webStampSoon(ref.handle);
+      const { now, missing, isSilent } = await webStampSoon(ref.handle);
+      if (isSilent && how === 'autosaved') return false;
       checked = now;
       wasMissing = missing === true;
       // (a stamp that couldn't be read at open, after the last save or now: the file may have changed since, so asked, as the desktop app does)
@@ -15391,6 +15417,7 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
       // (a file that was not there before the pack is looked at again as well: one that appeared
       // meanwhile belongs to whoever wrote it)
       const look = (checked || wasMissing) && ref.kind === 'handle' ? await webStampSoon(ref.handle) : null, since = look?.now ?? null;
+      if (look?.isSilent && how === 'autosaved') return false;
       // (exactly as it was, time and size: two files of one size written within a second of each
       // other are not the same file, and the one found now is not this save's to replace)
       const same = checked && since ? checked.size === since.size && checked.modified === since.modified : !checked && !since && look?.missing !== false;
@@ -15420,6 +15447,8 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
       else await showError(`${msg}. Your changes are kept: try again, or File ▸ Save As to save them elsewhere.`);
       return false;
     }
+    const written = st.lastWrite = {};
+    st.silentAt = undefined;
     st.autoPaused = st.untilSaved = false;
     // (a read-only project's copy is the person's own: this tab stays as it is)
     // (what was changed before it was made read-only is in the copy: closing the tab no longer asks to save it)
@@ -15447,7 +15476,10 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
       p.fileName = name;
       if (ref.kind === 'handle' && canKeepHandles()) void keepHandle(ref.handle, recentFiles).then(rememberFile, () => {});
     }
-    st.stamp = await inTime(stampOf(ref), ANSWER_MS, '').catch(() => null);
+    let isLate = false;
+    st.stamp = await inTime(stampOf(ref), ANSWER_MS, '').catch(() => { isLate = true; return null; });
+    // (a drive that answers later is asked whether the file is still what this save wrote: without that the next save asks whether it was changed, and AutoSave stops)
+    if (isLate && ref.kind === 'handle') void stillWritten(ref.handle, data).then((s) => { if (s && st.ref === ref && !st.stamp && st.lastWrite === written) st.stamp = s; }, () => {});
     tab.savedAt = Date.now();
     tab.savedHow = how;
     if (!all) siNotAll(p, st, name, how);
@@ -15519,9 +15551,10 @@ if (!isTauri()) setInterval(() => {
   // (and one made read-only while open, stopSaving: its recovery copy kept up to date, to be offered back)
   const tabs = ws.tabs.filter((t) => t.si && siWebStates.has(t.si) && (!t.si.readOnly || t.si.stoppedSaving));
   if (!tabs.length) return;
+  // (not while one is saved, which makes the copy needless; one whose drive has stopped answering may never be)
   const due = siWebCopyClock.due(tabs.map((t) => {
     const st = siWebStates.get(t.si!)!;
-    return { id: t.id, token: st.counter.changes, dirty: st.counter.dirty, on: !st.saving };
+    return { id: t.id, token: st.counter.changes, dirty: st.counter.dirty, on: !st.saving || isStuck(st) };
   }), Date.now(), 8000);
   for (const id of due) {
     const t = ws.tabs.find((x) => x.id === id);
