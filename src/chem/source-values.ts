@@ -172,7 +172,8 @@ const LESS = /(?:<|≤|<=|=<|<\/=|\b(?:(?:less than|below|lower than)(?:,? or eq
 export function qualifier(before: string): string {
   const b = before.slice(-32).toLowerCase();
   const hit = MORE.exec(b) ?? LESS.exec(b);
-  if (hit) return MORE.test(b) !== /\b(?:not?(?: to)?|never|without|avoid(?:ing)?|from)\s*$/.test(b.slice(0, hit.index)) ? '>' : '<';
+  // (kept from exceeding 5 is up to 5; from above 5 is above it)
+  if (hit) return MORE.test(b) !== (/\b(?:not?(?: to)?|never|without|avoid(?:ing)?)\s*$/.test(b.slice(0, hit.index)) || (/^exceed/.test(hit[0]) && /\bfrom\s*$/.test(b.slice(0, hit.index)))) ? '>' : '<';
   return /(?:~|≈|\b(?:approx\.?|approximately|about|ca\.?|circa|around|roughly))\s*$/.test(b) ? '~' : '';
 }
 

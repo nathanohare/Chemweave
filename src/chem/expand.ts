@@ -135,7 +135,9 @@ export function labelSmiles(a: Atom, ext: number, bonds?: number, single = true)
   const nick = NICKNAMES[a.label];
   if (nick !== '*') {
     // (a + beside an N or O with one bond more than it has room for without it, NMe3 or OEt2 on one bond, written in: no engine reads N(C)(C)C there)
-    const onium = a.charge === 1 && (ext === 0 || (ext === 1 && single)) ? oniumGraph(a.label, atomLabelGraph(a, ext, bonds), ext) : null;
+    // (on a double bond a later atom's only, the P of CHPPh3 in CH2=CHPPh3)
+    const lines = ext === 1 && !single ? 2 : ext;
+    const onium = a.charge === 1 && ext < 2 ? oniumGraph(a.label, atomLabelGraph(a, lines, bonds), lines) : null;
     if (onium) return miniSmiles(onium);
     if (nick) return nick;
   }

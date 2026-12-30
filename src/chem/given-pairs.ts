@@ -144,8 +144,6 @@ export function labelGivesPair(doc: Doc, drawn: Atom, b: Bond, opts: { files?: b
   if (bridge) return bridge.gives === b.id;
   if ((!a.group && noPairWithBond(a.label, b.order)) || carboxylateOnMetal(doc, a)) return false;
   if (opts.files && !isCarbonylLabel(a.label) && stereoSense(opts.look ?? b)) return false;
-  // (a hydroxy acid's anion on two metals or more, OCH2CO2−, by its carboxylate)
-  if (!a.group && acidAtFarEnd(a.label) && bridgesMetal(doc, a)) return true;
   const others = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!)
     .filter((o) => !outsideValence(o) && !otherIsMetal(doc, o, a.id)).reduce((s, o) => s + (opts.kekule?.get(o.id) ?? o.order), 0);
   return labelDonates(a.label, others, a.group ? atomLabelGraph(a, 0) : undefined);
@@ -222,7 +220,8 @@ export function bridgingPairs(doc: Doc, a: Atom, lines: readonly Bond[], look: (
   const metal = (b: Bond) => doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!;
   const wanted = new Map(lines.map((b) => [b, pairsWanted(doc, metal(b), took)]));
   // (the ones the engine would fill with hydrogens; F and H, which it refuses; and beside such an aluminum, the rest)
-  const filled = HIGHER_VALENCE.has(head.z) || ((head.z === 7 || head.z === 8) && !!head.hCount);
+  // (and the first O of a hydroxy acid's anion, OCH2CO2−, which the engine leaves with three bonds)
+  const filled = HIGHER_VALENCE.has(head.z) || ((head.z === 7 || head.z === 8) && !!head.hCount) || (!a.group && acidAtFarEnd(a.label ?? ''));
   const beside = engine && (head.z === 7 || head.z === 8 || HALOGENS.has(head.z)) && lines.some((b) => wanted.get(b) !== null);
   if (!filled && head.z !== 9 && head.z !== 1 && !beside) return [];
   // (N, O, Cl and Br, whose pair the engine gives itself to an aluminum with a − drawn, AlMe2−; an I it would fill with hydrogens)

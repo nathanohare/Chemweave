@@ -353,7 +353,9 @@ export function wholeLabel(label: string, ext: 0 | 1, nitro = false): MiniGraph 
 export function openGroup(label: string): boolean {
   if (NICKNAMES[label]) return !labelDonates(label) && !!parseSmiles(NICKNAMES[label]) && !isMetalLabelled(label);
   const g = labelGraph(label, 0);
-  return !!g && !g.atoms.some((a) => isMetal(a.z) || a.dummy) && !wholeLabel(label, 0, true) && !!wholeLabel(label, 1, true);
+  // (an aryl with its bond in the ring, the tolyl C6H4Me or 4-MeC6H4, is not read alone at all)
+  if (!g) return !!wholeLabel(label, 1, true)?.atoms.every((a) => !isMetal(a.z));
+  return !g.atoms.some((a) => isMetal(a.z) || a.dummy) && !wholeLabel(label, 0, true) && !!wholeLabel(label, 1, true);
 }
 const isMetalLabelled = (label: string): boolean => !!parseSmiles(NICKNAMES[label])?.atoms.some((a) => isMetal(a.z));
 
@@ -578,11 +580,13 @@ NICK_NAMES = nickNames();
 
 /** The built-in nicknames, which one of the person's own can't replace. */
 const BUILT_IN = new Set(Object.keys(NICKNAMES));
+/** Those with another common meaning, TMP the trimethoxyphenyl too: the person's own replaces the built-in one, which is back once theirs is deleted. */
+const MAY_REPLACE: ReadonlyMap<string, string> = new Map([['TMP', NICKNAMES.TMP]]);
 /** Formulas that are no one's to name: a nickname NC would replace the isocyano group in every label, and one named N or O that element (those past bismuth aside: Th or Fm can be a group). */
 const RESERVED = new Set(['NC', 'D', 'T', ...SYMBOLS.filter((x, z) => z > 0 && z < 84 && !GROUP_LIKE.has(x))]);
 
 /** Is this one of the program's own nicknames (Boc, Ph, TBS…)? */
-export const isBuiltInNickname = (name: string): boolean => BUILT_IN.has(name);
+export const isBuiltInNickname = (name: string): boolean => BUILT_IN.has(name) && !MAY_REPLACE.has(name);
 /** Is a name a formula or an element's symbol, which no one may give their own group (NC, the isocyano group; N)? */
 export const isReservedNickname = (name: string): boolean => RESERVED.has(name) && !BUILT_IN.has(name);
 
@@ -604,7 +608,7 @@ export function isElementName(name: string): boolean {
 
 /**
  * Add nicknames of the person's own (or ones a drawing brings with it): name → SMILES, the
- * first atom being where it joins. Built-in names are left as they are. Returns the names added.
+ * first atom being where it joins. Built-in names are left as they are (but MAY_REPLACE). Returns the names added.
  */
 export function addNicknames(more: Record<string, string>): string[] {
   return putNicknames(more, false).added;
@@ -671,17 +675,17 @@ export function groupBeyondText(a: { label?: string | null; group?: string }): s
 function putNicknames(more: Record<string, string>, fromFile: boolean): { added: string[]; kept: string[] } {
   const added: string[] = [], kept: string[] = [];
   for (const [name, smi] of Object.entries(more)) {
-    if (!name || BUILT_IN.has(name) || RESERVED.has(name) || typeof smi !== 'string' || !smi) continue;
+    if (!name || (BUILT_IN.has(name) && !MAY_REPLACE.has(name)) || RESERVED.has(name) || typeof smi !== 'string' || !smi) continue;
     if (fromFile && onlyThisGroup(name, smi)) continue;
     // (nor a formula's text over the group it says, CH3CH2NH, a file's or the person's own from Contract Label: as a name, none of its characters would tell an atom any more; labelAtomAt)
     if (!(name in NICKNAMES) && !/[@/\\]/.test(smi) && readsAsFormula(name, false) && saysGroup(labelGraph(name), atomLabelGraph({ group: smi }))) continue;
     if (fromFile && name in NICKNAMES && !FROM_FILE.has(name)) {
-      if (!sameNicknameSmiles(NICKNAMES[name], smi)) kept.push(name);
+      if (!BUILT_IN.has(name) && !sameNicknameSmiles(NICKNAMES[name], smi)) kept.push(name);
       continue;
     }
     // (the same name, group and source again, as a file gives on every atom that carries it: nothing changes)
     if (NICKNAMES[name] === smi && FROM_FILE.has(name) === fromFile) continue;
-    if (fromFile) FROM_FILE.add(name); else { FROM_FILE.delete(name); ownName(name, true); }
+    if (fromFile) FROM_FILE.add(name); else { FROM_FILE.delete(name); ownName(name, true); BUILT_IN.delete(name); }
     NICKNAMES[name] = smi;
     nickCache.delete(name);
     added.push(name);
@@ -695,7 +699,8 @@ export function removeNickname(name: string): void {
   if (BUILT_IN.has(name) || !(name in NICKNAMES)) return;
   FROM_FILE.delete(name);
   ownName(name, false);
-  delete NICKNAMES[name];
+  const usual = MAY_REPLACE.get(name);
+  if (usual) { NICKNAMES[name] = usual; BUILT_IN.add(name); } else delete NICKNAMES[name];
   nickCache.delete(name);
   NICK_NAMES = nickNames();
   graphCache.clear();
@@ -7104,7 +7109,9 @@ const COUNTED: readonly [RegExp, number][] = [
 ];
 /** The metal's electrons with a complex's CHR as an alkylidene, 2 each; 0 where one of its ligands isn't in the list, or it writes a charge. */
 function electronsWith(label: string, ylidene: RegExpExecArray): number {
-  const whole = label.slice(0, ylidene.index) + label.slice(ylidene.index + ylidene[0].length);
+  const typed = label.slice(0, ylidene.index) + label.slice(ylidene.index + ylidene[0].length);
+  // (its ligands before the metal, Cp(CO)2FeBr: from the metal)
+  const whole = /^\(|^(?:Cp\*?|C5H5|C5Me5)\(/.test(typed) ? metalFormula(typed) : typed;
   const rings = /^((?:Cp\*?|C5H5|C5Me5|Tp\*?)?)(\d?)([A-Z][a-z]?)/.exec(whole), own = rings && groupNumber(elementNumber(rings[3]) ?? 0);
   if (!rings || !own) return 0;
   let sum = own + (rings[1] ? 5 * (Number(rings[2]) || 1) : 0) + 2 * (Number(ylidene[3]) || 1), rest = whole.slice(rings[0].length);
@@ -7152,7 +7159,7 @@ function withYlidenes(g: MiniGraph | null, count: number): MiniGraph | null {
  * one alone on a metal that has a tetramesitylporphyrin of that name, Zn(TMP), Fe(TMP)Cl or Ru(CO)(TMP), which no list has.
  */
 function otherTmp(label: string): boolean {
-  if (!label.includes('TMP') || NICKNAMES[label]) return false;
+  if (!label.includes('TMP') || NICKNAMES[label] || !BUILT_IN.has('TMP')) return false;
   if (/[PT]TMP|TMP(?:[ADPSOTEVNRFGW](?![a-z])|Y)/.test(label)) return true;
   // (its salts, and those with two or written first, are amides)
   if (/^\(?TMP|TMP\)?[2-4]|(?:Bu|Et|Me|Pr)2Al\(?TMP/.test(label)) return false;

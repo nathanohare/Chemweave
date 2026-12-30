@@ -8,3 +8,4 @@ Fixed: Canvas: PdOSO3CF3, PdOSO3Na and PdOSO3K have the sulfate's oxygen on the 
 Fixed: Canvas: Al(Et)3Cl, Al(C6F5)3Cl, SnMe3Cl2 and TlMe3Cl, with more groups than the metal can hold, have a warning.
 Fixed: Canvas: the sulfite ion written oxygen first, O3S²⁻, is read.
 Fixed: Analysis: a temperature given as in excess of, exceeding, not to exceed, or greater than or equal to a value keeps its limit.
+Fixed: Canvas: a label with its carbonyls written before its cyclopentadienyl and its metal, (CO)2CpFeBr or (CO)3CpMoH, is saved as that complex, not as a chain of two carbonyls.
