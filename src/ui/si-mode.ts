@@ -6232,11 +6232,14 @@ export class SiMode {
       if (fin && document.activeElement !== fin) this.showSaved(fin, partText(value.found));
       const tol = hrmsTolerance(p.settings);
       let text = '';
-      if (foundIsFromReport(value)) text = `Found m/z from the report ${String((value[FOUND_FROM_KEY] as Json).file)}; type over it to use a different value.`;
+      if (foundIsFromReport(value) && m?.unsure) text = `Found m/z from the report ${m.file}, which doesn’t say that it was measured: it may be the calculated value.`;
+      else if (foundIsFromReport(value)) text = `Found m/z from the report ${String((value[FOUND_FROM_KEY] as Json).file)}; type over it to use a different value.`;
       else if (!m) text = `No m/z within ±${tol} ppm of the expected ion was found in the report files.`;
       else {
         const found = parseNumber(partText(value.found));
-        if (found === null) text = `The reports give ${m.mz.toFixed(4)} (${m.file}).`;
+        if (found === null && m.unsure) text = `The report ${m.file} gives ${m.mz.toFixed(4)}, but it may be the calculated value: nothing there says that it was measured. Type the measured value.`;
+        else if (found === null) text = `The reports give ${m.mz.toFixed(4)} (${m.file}).`;
+        else if (m.unsure) text = `Your value; the report ${m.file} gives ${m.mz.toFixed(4)}, which may be the calculated value.`;
         else text = Math.abs(((found - m.mz) / m.mz) * 1e6) > tol ? `Your value is kept; the report ${m.file} gives ${m.mz.toFixed(4)}.` : `Your value; the report ${m.file} gives ${m.mz.toFixed(4)}.`;
       }
       note.textContent = text;
