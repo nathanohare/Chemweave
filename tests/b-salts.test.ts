@@ -119,3 +119,21 @@ describe('a molecular formula on its own', () => {
   // no source needed: these have the hydrogens they write
   it.each(['C2H6', 'C6H14', 'C6H6', 'C6H5Cl', 'C2H4', 'C5H5N', 'C4H9OH', 'C4H9'])('%s has none', (label) => { expect(warned(label)).toBe(''); });
 });
+
+describe('labels that must not be read as something else', () => {
+  // no source needed: a group with an open bond is no compound to crystallize with another
+  it.each(['NMe2.HCl', 'NHMe.HCl', 'tBu.HCl', 'OEt.HCl', 'C6H5.H2O', 'CO2Me.H2O', 'PPh2.HCl'])('%s stays unread', (label) => { expect(formula(label)).toBe('none'); expect(warned(label)).not.toBe(''); });
+  // no source needed: whole molecules, by their names or formulas
+  it.each(['py.HCl', 'DMAP.HCl', 'Me2NH.HCl', 'NH2OH.HCl', 'B(OH)3.H2O', 'TsOH.H2O', 'PCy3.HBF4'])('%s is read', (label) => { expect(warned(label)).toBe(''); expect(formula(label)).not.toBe('none'); });
+  // no source needed: an acid's hydrogen is on its oxygen or a proton, no hydride
+  it.each(['HMnO4', 'HReO4', 'HCrO4-', 'HVO3', 'HFeCl4', 'HCuCl2'])('%s has no hydride', (label) => { expect(count(label)).not.toContain('H:X'); });
+  // no source needed: hydrides, as each formula says
+  it.each(['HCo(CO)4', 'HRh(CO)(PPh3)3', 'HRuCl(CO)(PPh3)3'])('%s has one', (label) => { expect(count(label)).toContain('1xH:X'); });
+  // 18 electrons, the most a carbonyl complex of these metals has: M. L. H. Green, J. Organomet. Chem. 1995, 500, 127
+  it.each(['CpMo(CO)3(CHPh)OMe', 'Mn(CO)5(CHPh)OMe', 'CpFe(CO)2(CHMe)Br', 'CpFe(CO)2(CHPh)Ph'])('%s is an alkyl, not a 20-electron alkylidene', (label) => { expect(saved(label)).not.toMatch(/=\[(?:Mo|Mn|Fe)|\[(?:Mo|Mn|Fe)\]\(?=/); });
+  it.each(['CpMn(CO)2(CHPh)', 'W(CO)5(CHPh)', 'RuCl2(PCy3)2(CHPh)', 'Cp2Ta(CHPh)Me'])('%s is an alkylidene', (label) => { expect(saved(label)).toMatch(/=\[(?:Mn|W|Ru|Ta)|\[(?:Mn|W|Ru|Ta)\](?:\([^=]*\))*\(?=/); });
+  // no source needed: one phosphine and one chloride on gold
+  it.each(['P(tBu)2Me', 'P(Ph)2Me', 'P(Cy)2Ph', 'P(Ph)Me2'])('ClAu%s has one phosphine', (ligand) => { expect(count(`ClAu${ligand}`)).toBe(`Au(1) 14 1xCl:X 1x${ligand}:L`); });
+  // no source needed: azide is N=N=N with a − at its end, and the salt is neutral
+  it.each(['KTpCu(N3)', 'KTp*Cu(N3)', 'KTpZn(N3)2'])('%s keeps its azide', (label) => { expect(saved(label)).toContain('[N-]=[N+]='); expect(saved(label)).not.toContain('N=[N+]=N'); expect(formula(label)).not.toMatch(/[+−]$/); });
+});

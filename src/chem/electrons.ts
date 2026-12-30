@@ -369,8 +369,12 @@ function groupsFirst(label: string): [string, string] | null {
   const m = /^((?:(?:Cl|Br|I|F|H|Me|Et|Ph|Bn|Mes)\d?|\((?:Cl|Br|I|F|H|Me|Et|Ph|Bn|Mes)\)\d?){1,6})([A-Z][a-z]?\(.+)$/.exec(label)
     // (one halide or hydride, whatever comes after the metal, ClAuPPh3 or HPtMe(PCy3)2)
     ?? /^(Cl|Br|I|F|H)([A-Z][a-z]?(?![a-z]).+)$/.exec(label);
-  // (a phosphine at the end with its groups in brackets, ClAuP(tBu)3, is one ligand)
-  return m && leadingMetal(m[2]) !== null ? [m[1], m[2].replace(/^([A-Z][a-z]?)(P\((?:Me|Et|Ph|Cy|[int]-?(?:Pr|Bu))\)3)$/, '$1($2)')] : null;
+  // (an acid's hydrogen is no hydride: HMnO4, HFeCl4)
+  if (/^H[A-Z][a-z]?(?:(?:O|F|Cl|Br|I)[2-6])+(?:\d?[+\-−⁻])?$/.test(label)) return null;
+  // (a phosphine at the end with its groups in brackets, ClAuP(tBu)3 or ClAuP(tBu)2Me, is one ligand)
+  const phosphine = m && /^([A-Z][a-z]?)(P((?:\((?:Me|Et|Ph|Cy|[int]-?(?:Pr|Bu))\)[23]?|(?:Me|Et|Ph|Cy|[int]-?(?:Pr|Bu))[23]?){1,3}))$/.exec(m[2]);
+  const whole = !!phosphine && phosphine[3].includes('(') && (phosphine[3].match(/[A-Z][a-z]?\)?[23]?/g) ?? []).reduce((t, x) => t + (Number(/[23]$/.exec(x)?.[0]) || 1), 0) === 3;
+  return m && leadingMetal(m[2]) !== null ? [m[1], whole ? `${phosphine[1]}(${phosphine[2]})` : m[2]] : null;
 }
 
 /**
@@ -580,7 +584,7 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
       // as in Pd(CH2)4, may be the chain of a ring closed on the metal: left one bond each)
       const chain = chainGroupAt(name);
       if (chain?.name === name) order = chain.order;
-    } else if (n === 2 && /^CH(?:Ph|C6H5|Cy|Mes|t-?Bu|CMe3|CMe2Ph|SiMe3)$/.test(name)) order = 2; // (two alkylidenes, Os(CHtBu)2(CH2tBu)2)
+    } else if (n === 2 && /^CH(?:Me|CH3|Et|Ph|C6H5|Cy|Mes|t-?Bu|CMe3|CMe2Ph|SiMe3)$/.test(name)) order = 2; // (two alkylidenes, Os(CHtBu)2(CH2tBu)2)
     // (no real complex holds more than a few dozen ligands: a label that says so isn't read for them, rather
     // than one entry each for a typed count of millions; a count of 0, as in PdCl0, is no formula either,
     // as a formula is read elsewhere, and isn't taken as the ligand left out)
