@@ -71,7 +71,7 @@ function goneParas(runs: TextRun[], gone: Gone | undefined): Set<number> {
     if (!r.text) continue;
     if (!gone(r)) close();
     else if (from < 0) { from = p; whole = ended; }
-    if (r.obj === undefined) for (const ch of r.text) if (ch === '\n') p++;
+    if (r.obj === undefined) p += paraCount(r.text) - 1;
     ended = r.obj === undefined && r.text.endsWith('\n');
   }
   close();
@@ -115,7 +115,7 @@ function eachMarked(t: MarkedText, gone: Gone | undefined, see: (m: MarkPlace) =
   if (body(0)) return;
   for (const r of t.runs) {
     if (r.obj !== undefined) { if (!gone?.(r) && inside(r.obj, { para: p })) return; }
-    else for (const ch of r.text) if (ch === '\n' && body(++p)) return;
+    else for (let n = paraCount(r.text); n > 1; n--) if (body(++p)) return;
   }
 }
 

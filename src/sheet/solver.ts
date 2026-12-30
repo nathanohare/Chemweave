@@ -148,9 +148,10 @@ export function modelFromNames(names: readonly DefinedName[], sheet: Sheet): Sol
   const typ = numOf('solver_typ', 1);
   const eng = numOf('solver_eng', numOf('solver_lin', 2) === 1 ? 2 : 1);
   const constraints: SolverConstraint[] = [];
-  // (never more than there are names: the number is the file's own, and may say anything)
-  const count = Math.min(numOf('solver_num', 0), own.size);
-  for (let i = 1; i <= count; i++) {
+  // (those there are names for, as some numbers can be missing: the count is the file's own, and may say anything)
+  const count = numOf('solver_num', 0);
+  const numbers = [...own.keys()].flatMap((n) => { const m = /^solver_lhs([1-9]\d{0,8})$/.exec(n); return m && Number(m[1]) <= count ? [Number(m[1])] : []; }).sort((a, b) => a - b);
+  for (const i of numbers) {
     const lhs = get(`solver_lhs${i}`);
     const rel = CODE_REL[numOf(`solver_rel${i}`, 1)];
     if (!lhs || !rel) continue;

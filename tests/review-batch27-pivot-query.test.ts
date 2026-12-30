@@ -23,11 +23,12 @@ import { writeXlsx } from '../src/io/xlsx';
 import { ToolWindow } from '../src/ui/tool-window';
 import type { Query } from '../src/sheet/query';
 
-const files = vi.hoisted(() => ({ next: [] as { name: string; bytes: Uint8Array }[] }));
+const files = vi.hoisted(() => ({ next: [] as { name: string; bytes: Uint8Array; after?: Promise<void> }[] }));
 vi.mock('../src/io/files', async (orig) => ({
   ...(await orig<typeof import('../src/io/files')>()),
   openBytesDialog: async () => {
     const f = files.next.shift();
+    await f?.after;
     return f ? { name: f.name, bytes: f.bytes, ref: { kind: 'none' } } : null;
   },
 }));
@@ -330,6 +331,27 @@ describe('F1059: Change Source… keeps the settings chosen since', () => {
     await wait(10);
     await submit(ToolWindow.open!.d);
     expect(wb.queries[0].source).toMatchObject({ kind: 'text', file: 'b.csv', delimiter: ';' });
+  });
+});
+
+describe('Change Source… used again while the file before is still being read', () => {
+  it('shows the file chosen last, and the one before when the second is cancelled', async () => {
+    for (const [second, want] of [['fast.csv', 'fast.csv'], [null, 'slow.csv']] as const) {
+      const { wb, ui } = queryBook();
+      files.next.push({ name: 'a.csv', bytes: bytesOf(CSV_A) });
+      await ui.fromText();
+      const d = ToolWindow.open!.d;
+      let read = () => {};
+      files.next.push({ name: 'slow.csv', bytes: bytesOf(CSV_A), after: new Promise<void>((done) => { read = done; }) });
+      buttonOf(d, 'Change Source…').click();
+      if (second) files.next.push({ name: second, bytes: bytesOf(CSV_A_GROWN) });
+      buttonOf(d, 'Change Source…').click();
+      await wait(10);
+      read();
+      await wait(10);
+      await submit(ToolWindow.open!.d);
+      expect(wb.queries[0].source, want).toMatchObject({ kind: 'text', file: want });
+    }
   });
 });
 
