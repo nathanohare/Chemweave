@@ -1145,6 +1145,8 @@ function innerCharges(frag: Element): [number, number, boolean][] {
   const readTable = (tbl: Element, outer: Element | null, parts: TableParts) => {
     const read: ReadCell[] = [];
     const figs: Element[] = [];
+    /** The colors of the borders that show ('' for black), for the table's line color. */
+    const lineColors = new Set<string>();
     /** Add a text's runs to a cell (after any it has, on a new line). */
     const addText = (cell: ReadCell['cell'], t: Element) => {
       const c = captionOf(t);
@@ -1165,11 +1167,15 @@ function innerCharges(frag: Element): [number, number, boolean][] {
       const [x1, y1, x2, y2] = bb;
       // ChemDraw leaves out a border as wide as the drawing's lines (and keeps the ones it hides, at 0)
       const borders = { left: st.lineWidth, top: st.lineWidth, bottom: st.lineWidth, right: st.lineWidth };
-      const cell: ReadCell['cell'] = { runs: [] };
+      const cell: ReadCell['cell'] = { runs: [] }, listed = new Set<string>();
       for (const ch of kids(pg)) {
         if (ch.nodeName === 'border') {
           const side = ch.getAttribute('Side') as keyof typeof borders | null;
-          if (side && side in borders) borders[side] = num(ch, 'LineWidth', st.lineWidth);
+          if (side && side in borders) {
+            borders[side] = num(ch, 'LineWidth', st.lineWidth);
+            listed.add(side);
+            if (borders[side] > 0) lineColors.add(color(ch) ?? '');
+          }
         } else if (ch.nodeName === 't') addText(cell, ch);
         else if (ch.nodeName === 'fragment') {
           // ChemDraw turns text it can read as chemistry (Pd(OAc)2, THF) into a label; its text stays
@@ -1191,6 +1197,8 @@ function innerCharges(frag: Element): [number, number, boolean][] {
           }
         } else if (ch.nodeName !== 'objecttag' && ch.nodeName !== CDX_OBJECT) skip(`${ch.nodeName} in a table cell`);
       }
+      // (one left out is the drawing's plain line)
+      if (listed.size < 4) lineColors.add('');
       read.push({ x1, y1, x2, y2, cell, borders });
     }
     const grid = gridOf(read);
@@ -1260,7 +1268,9 @@ function innerCharges(frag: Element): [number, number, boolean][] {
     // the table's corner: its first cell, less the room its title takes
     const lay = layoutTable(table, st.captionSize, (t, size, _f, style) => arialWidth(t, size, /bold/.test(style)));
     const x1 = grid.rows[0][0].x1, y1 = grid.rows[0][0].y1 - lay.ys[0];
-    const sh = doc.addShape({ id: idFor(outer ?? tbl), kind: 'table', x1, y1, x2: x1 + lay.width, y2: y1 + lay.height, table, ...(tag?.color ? { color: tag.color } : {}), ...(tag?.alt ? { alt: tag.alt } : {}), z: tbl.hasAttribute('Z') ? num(tbl, 'Z') : undefined });
+    // (its lines are one color here: the one its tag says, or the one all its borders are in)
+    const lineColor = tag?.color ?? (lineColors.size === 1 ? [...lineColors][0] : undefined);
+    const sh = doc.addShape({ id: idFor(outer ?? tbl), kind: 'table', x1, y1, x2: x1 + lay.width, y2: y1 + lay.height, table, ...(lineColor ? { color: lineColor } : {}), ...(tag?.alt ? { alt: tag.alt } : {}), z: tbl.hasAttribute('Z') ? num(tbl, 'Z') : undefined });
     from('s', sh.id, outer ?? tbl);
     stats.shapes++;
     for (const f of figs) readFragment(f);
