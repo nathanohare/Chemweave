@@ -22,7 +22,7 @@ import { bracketCloses, bracketStop, peakCount, peakMultiplicity, plainDelta, pl
 import { J_LABEL, J_SPACE, J_VALUE, withoutUncertainties } from '../chem/nmr/j-label';
 import { gluedCarbon, labeledCarbon, listAfterHeading, LABEL_JUST_BEFORE, LITERATURE_SQUARE, MAX_CARBON, plainHeading, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, conditionsToColon, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, isCarbonCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, carbonCountAt, labelNumberAt, isCitedPeak, shiftsAfter, temperatureTwice, withoutDecimalRatios, withoutRatios, withoutDelays, isAcidity } from '../chem/nmr/frequency';
 import { leftOutAt, longNumberNote, standsAsShift, shortenLongNumbers, tooManyDigits, type LongNumber } from '../chem/nmr/long-numbers';
-import { bareNumbers, withoutRangeLabels, holdsAnotherShift, unreadGroups, outsideBrackets, withJoinedLabels, withoutGroupLabels, withoutShiftLabels, plainReport, withRoundBrackets } from '../chem/nmr/shift-labels';
+import { bareNumbers, withoutRangeLabels, holdsAnotherShift, ONLY_SHIFTS, unreadGroups, outsideBrackets, withJoinedLabels, withoutGroupLabels, withoutShiftLabels, plainReport, withRoundBrackets } from '../chem/nmr/shift-labels';
 import { namesProtiated, nmrSolventOf, reportSolvent, samplesOf, withoutEarlyReference, withoutExchange, withoutLock, withoutLockParts, withoutLocks } from '../chem/nmr/known-peaks';
 import { ALIASES, SOLVENT_NAMES, plainChars, findSolvent, plainSolvent, preferredSolvent } from '../chem/nmr/solvents';
 
@@ -330,8 +330,6 @@ export const solventAssumption = (text: string): string | null => headerSolvent(
 const REFERENCE_NOTE = /(?:^|[^A-Za-z])(?:ref(?![a-df-rt-z])|TMS|DSS|TSP|solvent|residual|H[OD]D|D2O|CDCl3|CHCl3|DMSO|(?:1,4-)?dioxane|C6D6|CD[23]|lit(?![a-df-z]))/i;
 /** What stands in round brackets after a peak, with its hydrogens: "(s, 9H, TMS)" names a group there, no reference. */
 const PEAK_NOTE = /\((?=[^()]{0,80}\d\s?H\b)[^()]{0,120}\)/g;
-/** A bracket with shifts and nothing else, whole numbers and decimal commas too: "170, 128, 21", "170,5, 128,4", "7,26 (m, 5H), 3,10 (s, 3H)". */
-const ONLY_SHIFTS = /^\s{0,3}[-−]?\d{1,3}(?:[.,]\d{1,3})?(?:\s{0,3}\([^()]{0,120}\))?(?:\s{0,3}(?:;|,(?=\s))\s{0,3}[-−]?\d{1,3}(?:[.,]\d{1,3})?(?:\s{0,3}\([^()]{0,120}\))?)+\s{0,3}$/;
 /** A shift or a range of them with a decimal, as an item of a list. */
 const LIST_ITEM = /(?:^|[,;]|\band)\s{0,3}[-−]?\d{1,3}\.\d{1,3}(?:\s{0,3}[-–−]\s{0,3}\d{1,3}\.\d{1,3})?(?=\s{0,3}(?:[,;(]|and\b|$))/g;
 /**

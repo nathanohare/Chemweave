@@ -75,6 +75,12 @@ export function withJoinedLabels(text: string): string {
     .replace(/(^\s*|[,;:=)\]]\s{0,3}|δ[CH]?\s{0,3})([CH]-?\d{1,2}[a-z'′″]{0,2})(?:\s?(?:[/&]\s?|and\s|,\s?(?=[CH])|,(?=\d)|[–—-](?=[CH\d]))[CH]?-?\d{1,2}[a-z'′″]{0,2}){1,4}(?=\s{0,3}\(\s{0,3}[−-]?\d{1,3}[.,]\d{1,3}\s{0,3}(?:ppm\s{0,3})?[,)‒–—−-])(?!\d{1,2}[a-z'′″]{0,2}\s{0,3}\([^()J]{0,40}Hz)/g, (w: string, pre: string, first: string, at: number, all: string) => (inGroup(all, at + pre.length) ? pre + first : w));
 }
 
+/** A bracket with shifts or ranges of them and nothing else, whole numbers and decimal commas too: "170, 128, 21", "170,5, 128,4", "7,40–7,28 (m, 5H), 3,10 (s, 3H)". */
+export const ONLY_SHIFTS = /^\s{0,3}[-−]?\d{1,3}(?:[.,]\d{1,3})?(?:\s?[-–]\s?\d{1,3}(?:[.,]\d{1,3})?)?(?:\s{0,3}\([^()]{0,120}\))?(?:\s{0,3}(?:;|,(?=\s))\s{0,3}[-−]?\d{1,3}(?:[.,]\d{1,3})?(?:\s?[-–]\s?\d{1,3}(?:[.,]\d{1,3})?)?(?:\s{0,3}\([^()]{0,120}\))?)+\s{0,3}$/;
+/** `text` with a list written in square brackets, "δ [170, 128, 21]", without them, where no shift follows the bracket (it is then a reference's). */
+export const withBracketedLists = (text: string): string => text.replace(/((?:δ\s{0,3}[HC]?\s{0,3}(?:\(\s?ppm\s?\)|\/?\s?ppm)?\s{0,3}[:=]?|MHz[^()]{0,40}\)\s{0,3}:?)\s{0,3})\[([^[\]]{1,8000})\](?![^\dA-Za-z]{0,6}\d)/g,
+  (all, before: string, inside: string) => (ONLY_SHIFTS.test(inside) ? `${before} ${inside} ` : all));
+
 /** A report with an atom's or group's label whose shift is in square brackets, "H-2 [7.26, 2H, d]", "C1 [170.5 (C=O)]", "NH [8.10, s]", as with round
  *  ones: "H-2 (7.26, 2H, d)", "C1 (170.5, C=O)". Not a proton's with a carbon's shift, "HMBC: H2 [128.4]", nor one in a peak's own details. */
 export function withRoundBrackets(text: string): string {
