@@ -152,15 +152,16 @@ const GLASS_AFTER = /^\)? ?(?:\([^()]{1,20}° ?[CFK]\) ?)?[,(/]? ?Tg(?=\)|, ?(?:
 const AS_IT_MELTS = /(?:^|[^a-z])(not )?(?:on|upon|while|when|during|with|and|as it|at|at its|at the) (?:it )?(?:melt(?![a-z]{0,3}[ -]?quench)|fusion|m\.? ?p\b)/i;
 /** And in the next words of its brackets: "(loses water, melts)". */
 const THEN_MELTS = /^, ?(?:and )?(?:melts|melting|m\.? ?p\.?) ?\)/i;
-const meltsToo = (a: RegExpExecArray): boolean => { const m = AS_IT_MELTS.exec(a[1]); return !!m && !m[1] && !/glass|Tg\b/i.test(a[0]) && !/^[a-z]{0,3},? (?:(?:much |shortly )?(?:later|after(?:wards?)?)|subsequently|then|only|at (?:about |ca\.? |~ ?)?\d|at (?:a )?higher|above|not|never|(?:is|was) not)(?![a-z])/i.test(a[1].slice(m.index + m[0].length)); };
+const thenMelts = (a: RegExpExecArray, after: string): boolean => !/glass|Tg\b/i.test(a[0]) && THEN_MELTS.test(after.slice(a[0].length));
+const meltsToo = (a: RegExpExecArray): boolean => { const m = AS_IT_MELTS.exec(a[1]); return !!m && !m[1] && !/glass|Tg\b/i.test(a[0]) && !/^[a-z]{0,3},? (?:(?:much |shortly |soon |immediately )?(?:later|after(?:wards?)?)|subsequently|thereafter|eventually|on further|then|only|at (?:about |ca\.? |~ ?)?\d|at (?:a )?higher|above|not|never|(?:is|was) not)(?![a-z])/i.test(a[1].slice(m.index + m[0].length)); };
 /** Whether a remark after a temperature says that water is lost as it melts there. */
-export const losesWaterMelting = (after: string): boolean => { const a = NOT_MELTING_AFTER.exec(after); return !!a && meltsToo(a); };
+export const losesWaterMelting = (after: string): boolean => { const a = NOT_MELTING_AFTER.exec(after); return !!a && (meltsToo(a) || thenMelts(a, after)); };
 /** Whether what a source says happens at a temperature is the loss of water or a glass transition, not melting, from the text `before` it in its
  *  own clause ("loses 2H2O at", "Glass transition temperature:") and `after` it; never where it is said to melt or decompose there. */
 export function meltsNot(before: string, after: string): boolean {
   if (/melt|\bm\.? ?p\b|fusion/i.test(before) || changeAt(before, after)) return false;
   const a = NOT_MELTING_AFTER.exec(after) ?? GLASS_AFTER.exec(after);
-  if (a && THEN_MELTS.test(after.slice(a[0].length))) return false;
+  if (a && thenMelts(a, after)) return false;
   return NOT_MELTING.test(before) || GLASS.test(before) || (!!a && !ITS_OWN.test(a[1]) && !meltsToo(a) && !/dec|^[\s:=]{0,3}(?:(?:is|was) )?(?:not (?:observed|seen|detected|found)|none|absent)\b/i.test(a[1]));
 }
 

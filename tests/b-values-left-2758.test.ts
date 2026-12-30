@@ -17,13 +17,18 @@ describe('physical data', () => {
     for (const t of ['120 °C (loses water, melts)', '120 °C (loses H2O, and melts)']) expect(readMeltingPoint([t]), t).toEqual({ c: 120 });
     expect(readMeltingPoint(['120 °C (loses water)'])).toBeNull();
     expect(readMeltingPoint(['120 °C (loses water, melts at 200 °C)'])).toEqual({ c: 200 });
+    expect(readMeltingPoint(['120 °C (glass transition, melts)'])).toBeNull();
+    // (nor is it the solvent of a melting point in an SI)
+    const c = parseCompound('1', 'Example', []);
+    parseData('mp 120 °C (loses water, melts) (hexane).', c);
+    expect(c.values.mp).toMatchObject({ value: '120', solvent: 'hexane' });
   });
   it('water lost before a melting said to come later is none', () => {
-    for (const t of ['melts afterwards', 'melts afterward', 'melts subsequently', 'melts much later', 'melts shortly after']) expect(readMeltingPoint([`120 °C loses water and ${t}`]), t).toBeNull();
+    for (const t of ['melts afterwards', 'melts afterward', 'melts subsequently', 'melts much later', 'melts shortly after', 'melts thereafter', 'melts on further heating']) expect(readMeltingPoint([`120 °C loses water and ${t}`]), t).toBeNull();
     expect(readMeltingPoint(['120 °C loses water and melts'])).toEqual({ c: 120 });
   });
   it('a pressure is the boiling point’s own where another one after it is said to be the vapor pressure', () => {
-    for (const t of ['; VP 1 mm Hg', '. VP 1 mm Hg', ' with VP 1 mm Hg', ', P = 1 mm Hg', ' -- VP 1 mm Hg', ' ⇒ VP 1 mm Hg']) expect(readBoilingPoint([`100 °C, 10 mm Hg, at 25 °C${t}`]), t).toMatchObject({ estimate: true, from: { c: 100 } });
+    for (const t of ['; VP 1 mm Hg', '. VP 1 mm Hg', ' with VP 1 mm Hg', ', P = 1 mm Hg', ' -- VP 1 mm Hg', ' ⇒ VP 1 mm Hg', ' and VP 1 mm Hg', ', P 1 mm Hg']) expect(readBoilingPoint([`100 °C, 10 mm Hg, at 25 °C${t}`]), t).toMatchObject({ estimate: true, from: { c: 100 } });
     expect(readBoilingPoint(['100 °C, 10 mm Hg, at 25 °C'])).toEqual({ c: 100, estimate: false });
     expect(readBoilingPoint(['100 °C, 10 mm Hg, at 25 °C; VP 1 mm Hg at 0 °C'])).toEqual({ c: 100, estimate: false });
   });
@@ -32,7 +37,7 @@ describe('physical data', () => {
 describe('spectra', () => {
   it('a range with the carbon after each end is one signal after “ppm” or with the carbon in brackets', () => {
     const count = (t: string): number[] => [parsePeakReport(t).lists.flatMap((l) => l.peaks).length, readPeaks(t).peaks.length];
-    for (const t of ['(ppm) 14.1 C to 14.3 C, 21.0.', 'ppm 14.1 C–14.3 C, 21.0.', '14.1 (C) to 14.3 (C), 21.0.', '29.3 (CH2)–29.7 (CH2), 21.0.']) expect(count(`13C NMR (101 MHz, CDCl3) δ ${t}`), t).toEqual([2, 2]);
+    for (const t of ['(ppm) 14.1 C to 14.3 C, 21.0.', 'ppm 14.1 C–14.3 C, 21.0.', '14.1 (C) to 14.3 (C), 21.0.', '29.3 (CH2)–29.7 (CH2), 21.0.', '29.3 (CH₂)–29.7 (CH₂), 21.0.', '14.1 ( C ) to 14.3 ( C ), 21.0.']) expect(count(`13C NMR (101 MHz, CDCl3) δ ${t}`), t).toEqual([2, 2]);
     expect(count('13C NMR (101 MHz, CDCl3) δ 14.1 (C), 14.3 (C), 21.0.')).toEqual([3, 3]);
   });
   const hrms = (t: string) => { const c = parseCompound('1', 'Example', []); parseData(t, c); return { calcd: c.hrms_calcd, formula: (c.values.hrms as { formula?: string }).formula, said: c.warnings.join() }; };
@@ -40,10 +45,13 @@ describe('spectra', () => {
   it('“calc.” in an HRMS line is read as “calcd”', () => {
     expect(hrms('HRMS (EI) m/z calc. for C10H12O 148.0883, found 148.0885.')).toMatchObject({ calcd: '148.0883', formula: 'C10H12O' });
     expect(hrms('HRMS (ESI): calc. [M+H]+ 149.0961, found 149.0960.').calcd).toBe('149.0961');
+    for (const calc of ['calc.:', 'calc. =', 'calc for C10H12O']) expect(hrms(`HRMS (EI): m/z ${calc} 148.0883; found: 148.0885.`).calcd, calc).toBe('148.0883');
+    expect(hrms('HRMS (EI): m/z calc. found 148.0885.').calcd).toBe('');
   });
   it('a formula without a charge before “calcd” is read', () => {
     expect(hrms('HRMS (EI): C10H12O calcd 148.0883, found 148.0885.')).toMatchObject({ calcd: '148.0883', formula: 'C10H12O' });
     expect(hrms('HRMS (ESI) m/z: C10H12O calcd 148.0883, found 148.0885.').said).toContain('no adduct is printed');
+    expect(hrms('HRMS (EI) in CH2Cl2: calcd 148.0883, found 148.0885.').said).toBe('');
   });
 });
 
@@ -58,18 +66,22 @@ describe('previews of SI pictures', () => {
     return b;
   };
   it('have the proportions they are printed with', async () => {
-    const shown = async (file: Uint8Array): Promise<CSSStyleDeclaration> => {
+    const sizes: number[][] = [], g = globalThis as unknown as Record<string, unknown>;
+    g.createImageBitmap = async () => ({ close: () => {} });
+    HTMLCanvasElement.prototype.getContext = (() => ({ drawImage: (_b: unknown, _x: number, _y: number, w: number, h: number) => { sizes.push([w, h]); } })) as never;
+    HTMLCanvasElement.prototype.toBlob = (f: (b: unknown) => void) => { f({ arrayBuffer: async () => new ArrayBuffer(1) }); };
+    URL.createObjectURL = () => 'blob:example';
+    const shown = async (file: Uint8Array): Promise<void> => {
       const pictures = Object.create(SiPictures.prototype) as SiPictures;
       Object.defineProperty(pictures, 'host', { value: { section: null, project: { readSectionFile: async () => file } } });
-      URL.createObjectURL = () => 'blob:example';
       const box = pictures.preview('files/example.png', []);
       await vi.waitFor(() => expect(box.querySelector('img')).not.toBeNull());
-      return box.querySelector('img')!.style;
     };
     // (twice as many pixels across as down for the same length: 200 × 100 pixels print as a square)
-    const [w, h] = (await shown(png(200, 100, 7874, 3937))).aspectRatio.split('/').map(Number);
-    expect(w / h).toBeCloseTo(1, 3);
-    expect((await shown(png(200, 100, 3937, 3937))).aspectRatio).toBeFalsy();
+    await shown(png(200, 100, 7874, 3937));
+    expect(sizes).toEqual([[100, 100]]);
+    await shown(png(200, 100, 3937, 3937));
+    expect(sizes).toHaveLength(1);
   });
 });
 
@@ -121,6 +133,11 @@ describe('Fix All in SI text', () => {
         await Promise.resolve();
         expect(box.innerHTML).toBe(after);
       }
+      // (Undo of a letter typed and deleted since is only that)
+      for (const text of ['x', '']) { undone.push(box.innerHTML); box.innerHTML = after + text; box.dispatchEvent(new InputEvent('input', { inputType: text ? 'insertText' : 'deleteContentBackward' })); }
+      document.execCommand('undo');
+      await Promise.resolve();
+      expect(box.innerHTML).toBe(`${after}x`);
     } finally { typingPrefs.spelling = was; box.remove(); }
   });
 });

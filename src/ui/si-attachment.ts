@@ -10,6 +10,7 @@ import { ChangedOutsideError, isSectionAttachment, SiProjectError, type SiProjec
 import { fileFingerprint, type PdfPageReader } from '../render/pdf-page';
 import { sniffPicture } from '../io/picture-parts';
 import { addInfo } from './info-tip';
+import { asPrinted } from '../render/images';
 
 /**
  * The pages of the PDFs shown last (picture URLs by page, drawn when first scrolled to), so
@@ -329,7 +330,7 @@ export class SiAttachmentPage {
     // (its kind by what is in it, whatever its name)
     const own = sniffPicture(bytes), tiff = own === 'image/tiff', type = own && SHOWN.has(own) ? own : MIME[ext];
     if (type && !tiff) {
-      const u = URL.createObjectURL(new Blob([bytes as BlobPart], { type }));
+      const shown = await asPrinted(bytes, type), u = URL.createObjectURL(new Blob([shown.bytes as BlobPart], { type: shown.mime }));
       this.urls.push(u);
       pages = [{ src: u }];
     }

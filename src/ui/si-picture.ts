@@ -5,7 +5,7 @@
 // the project. Each gives the picture's path in the section's folder (images/…).
 
 import type { Contents, Doc } from '../model';
-import { pictureMime, printedAspect } from '../render/images';
+import { asPrinted, pictureMime } from '../render/images';
 import type { Pasted } from '../io/clipboard';
 import type { DocStyle } from '../style';
 import type { Made, SiProject, SiSection } from '../si/project';
@@ -32,10 +32,6 @@ export interface SiPictureHost {
 }
 
 const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
-/** A picture shown with the proportions it is printed with (printedAspect); '' leaves it as its pixels are. */
-export function showAspect(img: HTMLImageElement, aspect: string): void {
-  if (aspect) { img.style.aspectRatio = aspect; img.style.objectFit = 'fill'; }
-}
 export const PICTURE_MIME: Record<string, string> = { svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp', webp: 'image/webp' };
 const extOf = (name: string): string => name.slice(name.lastIndexOf('.') + 1).toLowerCase();
 
@@ -187,6 +183,7 @@ export class SiPictures {
         const got = await (await import('./si-crop')).editedPicture(rel, bytes, edit, Math.max(maxPx?.w ?? 0, maxPx?.h ?? 0, 400) * 2).catch(() => null);
         if (got) { data = got.bytes; type = got.mime; }
       }
+      ({ bytes: data, mime: type } = await asPrinted(data, pictureMime(name, data) ?? type));
       // (the editor repainted or left the page while the file was read: no URL is made to be forgotten)
       if (Object.isFrozen(urls)) return;
       const url = URL.createObjectURL(new Blob([data as BlobPart], { type }));
@@ -194,9 +191,9 @@ export class SiPictures {
       const img = document.createElement('img');
       img.src = url;
       img.alt = name;
-      showAspect(img, printedAspect(data, pictureMime(name, data) ?? type));
       if (maxPx) { img.style.maxWidth = `${maxPx.w}px`; img.style.maxHeight = `${maxPx.h}px`; }
       // (about the printed size, at half of it in a table's grid)
+      if (widthCm > 0) img.style.objectFit = 'contain';
       if (widthCm > 0) img.style.width = `${Math.round((widthCm / 2.54) * 96 * (maxPx ? 1 : 0.5))}px`;
       box.append(img);
     });
