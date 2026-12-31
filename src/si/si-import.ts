@@ -1441,12 +1441,15 @@ export function parseEe(textIn: string): Values {
       value.value = v.endsWith('%') ? `${v} ee` : `${v} er${erOrder(said, m.index, m.end)}`;
     }
   }
-  const method = search(rx('\\b(HPLC|SFC|GC)\\b'), text);
+  const method = search(rx('\\b(U?HPLC|UPLC|SFC|GC)\\b'), text);
   if (method) value.method = method.group(1);
   const col = columnIn(text);
+  // (without its maker's word right after the method, "(HPLC, AD-H)")
+  const short = col ? null : /\b(?:HPLC|UPLC|SFC|GC)(?:\sanalysis)?,\s?((?:A[DSYZ]|O[DJXZ]|I[A-N])(?:-(?:3R?|R?H|R))?)(?:\scolumn)?\s?[),]/.exec(text);
   if (col) value.column = rstrip(cleanSpace(col.name), ' ,;.');
+  else if (short) value.column = short[1];
   // (a percentage of ee, de or yield is no eluent's: "99% ee, er (97:3)")
-  const elu = search(ELUENT, (col ? text.slice(col.end) : text).replace(/\d{1,3}(?:\.\d{1,3})?\s?%\s?(?:[ed][er]|rr|yield|purity|pure|conversion|before|prior|after|and)(?![\w-])/gi, (p) => ' '.repeat(p.length)));
+  const elu = search(ELUENT, (col ? text.slice(col.end) : text).replace(/\d{1,3}(?:\.\d{1,3})?\s?%\s?(?:[ed][er]|rr|yield|isolated|overall|crude|recover(?:y|ed)|major|minor|purity|pure|conversion|before|prior|after|and)(?![\w-])/gi, (p) => ' '.repeat(p.length)));
   if (elu) value.eluent = strip(elu[0]);
   const flow = search(rx('(\\d+(?:\\.\\d+)?)\\s*mL\\s*/\\s*min'), text);
   if (flow) value.flow = flow.group(1);

@@ -271,8 +271,8 @@ const AFTER_NOTE = /((?:^|[^A-Za-z.])(?:e\.\s?e\.|ee|[ed]\.\s?r\.|[ed]r|enantiom
 const EE_INSIDE = /((?:^|[^A-Za-z.])(?:e\.\s?e\.|ee|enantiomeric\sexcess)(?![A-Za-z]))\s?\(\s?((?:(?:by|via|chiral)\s){0,2}(?:HPLC|UPLC|SFC|GC|LC|NMR)(?:[\s-]MS)?(?:\sanalysis)?)\s?:\s?((?:[<>≥≤]\s?)?\d{1,3}(?:[.,]\d{1,3})?\s?%)\s?\)/gi;
 /** Brackets that say how a value was measured, and nothing else: "(HPLC)", "(by chiral HPLC analysis)", "(from crude 1H NMR)". */
 export const METHOD_NOTE = /^\(\s?(?:(?:by|via|from|using)\s)?(?:the\s)?(?:(?:chiral|crude)\s){0,2}(?:[\d¹³⁹]{1,2}[HCFP]\s)?(?:HPLC|UPLC|SFC|GC|LC|NMR)(?:[\s-]MS)?(?:\sanalysis)?\s{0,12}\)$/i;
-/** The same with the column after it, "(HPLC, AD-H)", "(chiral HPLC, Chiralpak IA)". */
-const METHOD_COLUMN = /^\(\s?(?:(?:by|via)\s)?(?:chiral\s)?(?:HPLC|UPLC|SFC|GC)(?:\sanalysis)?,\s?(?:(?:Daicel|Phenomenex|Lux|Regis|Chiral(?:pak|cel|art))\s){0,2}(?!(?:isolated|crude|yield|racemic|major|minor|after|before)\b)[A-Za-z][A-Za-z\d-]{0,20}(?:\scolumn)?\s{0,12}\)$/i;
+/** The same with the column after it, "(HPLC, AD-H)", "(chiral HPLC, Chiralpak IA)": a maker's with any name, or one of Daicel's short names. */
+const METHOD_COLUMN = /^\(\s?(?:(?:by|via)\s)?(?:chiral\s)?(?:HPLC|UPLC|SFC|GC)(?:\sanalysis)?,\s?(?:(?:(?:Daicel|Phenomenex|Lux|Regis|Chiral(?:pak|cel|art))\s){1,2}[A-Za-z][A-Za-z\d-]{0,20}|(?:A[DSYZ]|O[DJXZ]|I[A-N])(?:-(?:3R?|R?H|R))?)(?:\scolumn)?\s{0,12}\)$/i;
 /** Brackets that give another material's value with its label, and nothing else: "(starting material 95% ee)", "(from 95% ee alcohol)", "(SM: 90:10 er)". */
 const MATERIAL_NOTE = /^\(\s?(?:from|SM|(?:the\s)?(?:starting\smaterial|precursor))(?:\s?[:=]|\s(?:had|was|of))?\s(?:[<>≥≤]\s?)?(?:[-−–]\s?)?\d{1,3}(?:[.,]\d{1,3})?(?:\s?%|(?:\s?:\s?\d{1,3}(?:[.,]\d{1,3})?){1,6})\s?(e\.\s?e\.|ee|[ed]\.\s?r\.|[ed]r|enantiomeric\s(?:excess|ratio)|diastereomeric\sratio)(?:\s[A-Za-z][\w-]{0,30}){0,2}\s{0,12}\)$/i;
 /** A label with its value, how it was measured in brackets, and brackets after them: "ee = 99% (HPLC) (starting material 95% ee)". */

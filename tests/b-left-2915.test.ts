@@ -1,31 +1,19 @@
 // @vitest-environment jsdom
 //
-// What an earlier pull request left: a LAMBDA in IFERROR, an ee after how it was measured
+// What an earlier pull request left: an ee after how it was measured
 // and pastes while another project is opened. The compounds are placeholders.
 import { describe, expect, it } from 'vitest';
-import { Workbook } from '../src/sheet/workbook';
 import { parseValues } from '../src/si/ms-parse';
 import { parseCompound, parseData } from '../src/si/si-import';
 import { SiMode } from '../src/ui/si-mode';
 import { SiTableEditor } from '../src/ui/si-table';
-
-
-it('IFERROR gives a LAMBDA back, as it is no error', () => {
-  const wb = new Workbook(['Sheet1']), s = wb.sheets[0];
-  const of = (f: string): unknown => { wb.edit('x', () => s.setInput(0, 0, f)); return s.value(0, 0); };
-  expect(of('=LET(g,IFERROR(LAMBDA(x,x),LAMBDA(x,0)),g(3))')).toBe(3);
-  expect(of('=LET(g,IFERROR(NA(),LAMBDA(x,x*2)),g(3))')).toBe(6);
-  expect(of('=IFERROR(LAMBDA(x,x)(4),5)')).toBe(4);
-  // (one in a sum is an error still)
-  expect(of('=IFERROR(LAMBDA(x,x)+1,0)')).toBe(0);
-  expect(wb.formulaUnknown('=LET(g,IFERROR(LAMBDA(x,x),LAMBDA(x,0)),g(A1))>0', wb.sheet)).toBeNull();
-});
 
 // (no source needed: every ratio and percentage is a made-up number that is read as typed)
 describe('ee, rr and E/Z', () => {
   it('Manuscript Check reads an ee below zero after its method with a hyphen, a dash or square brackets', () => {
     for (const t of ['ee (HPLC), -94%', 'ee (HPLC), –94%', 'ee (HPLC),  −94%', 'ee [HPLC], −94%', 'ee [HPLC], −94% (S)', 'ee (HPLC), -94% (S)', 'ee [HPLC, AD-H], −94% (major)']) expect(parseValues(`3a, 92%, ${t}`), t).toMatchObject({ yield: '92', ee: '−94' });
     expect(parseValues('3a, 92%, ee (HPLC), >−94%')).toMatchObject({ ee: '>−94' });
+    expect(parseValues('3a, ee [HPLC, Chiralpak AD-H, 254 nm], −94%')).toEqual({ ee: '−94' });
     // (a yield there is one still)
     expect(parseValues('94% ee (HPLC), 85% yield')).toEqual({ ee: '94', yield: '85' });
     expect(parseValues('ee (HPLC), -94% yield')).not.toHaveProperty('ee');
@@ -35,6 +23,11 @@ describe('ee, rr and E/Z', () => {
     expect(read('ee (HPLC, AD-H), −94%')).toEqual(['−94% ee', []]);
     expect(read('ee (HPLC, Daicel Chiralpak AD-H), −94%')).toEqual(['−94% ee', []]);
     expect(read('ee (HPLC, AD-H): 94%')).toEqual(['94% ee', []]);
+    // (with the method and the column, and no yield in the eluent)
+    const ee = (t: string) => { const c = parseCompound('1', 'Example', []); parseData(t, c); return c.values.ee; };
+    expect(ee('ee (UPLC, Chiralpak IA), −94%')).toEqual({ value: '−94% ee', method: 'UPLC', column: 'Chiralpak IA' });
+    expect(ee('ee (HPLC, AD-H), −94%')).toEqual({ value: '−94% ee', method: 'HPLC', column: 'AD-H' });
+    expect(ee('ee (HPLC, Chiralpak AD-H), −94%, 85% isolated yield.')).toEqual({ value: '−94% ee', method: 'HPLC', column: 'Chiralpak AD-H' });
   });
   it('reads "E/Z ratio was 10:1", and no eluent after "rr"', () => {
     expect(parseValues('3a, 92%, E/Z ratio was 10:1').ez).toBe('10:1');

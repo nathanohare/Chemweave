@@ -378,8 +378,8 @@ function lambdaValue(f: LambdaValue, args: Arg[], refs: Given[] | undefined, cal
 }
 
 function binary(op: string, a: Value, b: Value): Value {
-  if (isError(a)) return a instanceof LambdaValue ? ERR.calc(a.detail) : a;
-  if (isError(b)) return b instanceof LambdaValue ? ERR.calc(b.detail) : b;
+  if (isError(a)) return a;
+  if (isError(b)) return b;
   if (op === '&') {
     const x = toText(a), y = toText(b);
     return isError(x) ? x : isError(y) ? y : x + y;
@@ -964,8 +964,6 @@ const LAZY: Record<string, (argNodes: Node[], host: EvalHost) => Arg> = {
   IFERROR: (argNodes, host) => {
     if (argNodes.length !== 2) return plain(ERR.value('IFERROR needs 2 arguments'));
     const a = evalNode(argNodes[0], host), one = oneOfArray(a);
-    // (a LAMBDA is no error, as for IFNA: LET(g, IFERROR(LAMBDA(x, x), 0), g(3)) is 3)
-    if (a instanceof LambdaValue) return a;
     if (isMulti(a)) return plain(lift([a, slotValue(argNodes[1], host)], ([x, y]) => {
       const tx = tidyValue(x);
       return isError(tx) && tx.code !== '#BUSY!' ? y : tx;
