@@ -75,6 +75,7 @@ describe('HRMS report files in a project', () => {
       // (a peak list is no spectrum file: its value is for the chemist to choose)
       expect(updateFound(v, match)).toBe('');
       expect(v.found).toBe('');
+      // (no source needed: made-up values)
       expect(match!.candidates!.map((k) => [k.mz, k.line])).toEqual([[179.02329, { row: '2,179.02329,12500000', head: 'Peak,m/z,Intensity' }]]);
       pickFound(v, match!.candidates![0]);
     });

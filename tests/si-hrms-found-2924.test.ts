@@ -158,6 +158,7 @@ describe('a value the report itself calls calculated is never filled in, however
     }
   });
   it('but the measured one beside it, or in another part of the report, still is', async () => {
+    // (no source needed: made-up values)
     for (const t of ['Calc. m/z\tFound m/z\n166.0865\t166.0871\n', 'Calculated spectrum\nm/z\tIntensity\n166.0865\t100\n\nMeasured spectrum\nm/z\tIntensity\n166.0871\t900\n', 'Calculated m/z: 166.0865\nFound m/z: 166.0871\n']) expect(await filled(t), JSON.stringify(t)).toBe('166.0871');
   });
 });
@@ -175,6 +176,7 @@ describe('only a spectrum fills the Found box; a report\'s values are for the ch
     }
     for (const [text, name] of [[mgf('Calculated spectrum'), 'a.mgf'], [jdx('Theoretical isotope pattern'), 'a.jdx']]) {
       const v = empty(), m = await read(text, name);
+      // (no source needed: made-up values)
       expect([updateFound(v, m), v.found, m!.candidates!.map((k) => formatMz(k.mz))]).toEqual(['', '', ['166.0869']]);
     }
   });
@@ -196,6 +198,7 @@ describe('only a spectrum fills the Found box; a report\'s values are for the ch
   it('lists each value with its line and heading, the likeliest first, and none the report only calls calculated', async () => {
     const m = await read(`Sample 3a\nIon\tCalc. m/z\tFound m/z\n[M+H]+\t166.0862\t${f}\n\nm/z\tIntensity\n166.0874\t12\n`, 'a.txt');
     expect(m!.ask).toBe(true);
+    // (no source needed: made-up values)
     expect(m!.candidates!.map((k) => [formatMz(k.mz), k.line])).toEqual([[f, { row: `[M+H]+ | 166.0862 | ${f}`, head: 'Ion | Calc. m/z | Found m/z' }], ['166.0874', { row: '166.0874 | 12', head: 'm/z | Intensity' }]]);
     // (equal values, one of them measured: still listed, with the line that says so)
     expect((await read(`Calculated m/z: ${c}\nFound m/z: ${c}\n`, 'a.txt'))!.candidates!.map((k) => k.line)).toEqual([{ row: `Found m/z: ${c}` }]);
@@ -204,6 +207,7 @@ describe('only a spectrum fills the Found box; a report\'s values are for the ch
   it('a value chosen stays, whatever the reports say later, until one is typed', async () => {
     const v = empty(), m = await read(`Found m/z: ${f}\n`, 'a.txt');
     pickFound(v, m!.candidates![0]);
+    // (no source needed: made-up values)
     expect([v.found, v.found_from, foundIsPicked(v)]).toEqual([f, { file: 'a.txt', mz: 166.0871, measured: true, picked: true }, true]);
     for (const other of [null, m, await read(mgf('scan 1'), 'b.mgf')]) { expect(updateFound(v, other)).toBe(''); expect(v.found).toBe(f); }
     v.found = '166.0880';

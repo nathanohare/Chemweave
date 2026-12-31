@@ -394,6 +394,7 @@ describe('the values of an HRMS report under the Found box', () => {
     expect([...picks.children].map((r) => r.textContent)).toEqual(['Use 123.0445+3.3 ppm \u00b7 \u201cm/z | Intensity: 123.0445 | 900\u201d \u00b7 a.csv', 'Use 123.0441\u22120.4 ppm \u00b7 may be the calculated value \u00b7 a.csv']);
     picks.querySelector('button')!.click();
     await tick(60);
+    // (no source needed: made-up values)
     expect(valuesOf(c).hrms).toMatchObject({ found: '123.0445', found_from: { file: 'a.csv', mz: 123.0445, picked: true } });
     const saved = async (): Promise<Json> => JSON.parse(await p.folder.readText(`${c.folder}/compound.json`)).values.hrms;
     expect((await saved()).found).toBe('123.0445');
