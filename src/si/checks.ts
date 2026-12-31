@@ -456,7 +456,7 @@ const AMOUNT_TO_MMOL: Record<string, number> = { mmol: 1, mol: 1000, 'µmol': 0.
 /** A unit as the tables above spell it: the Greek mu typed (μ, U+03BC) as the micro sign (µ, U+00B5), as Import SI reads it. */
 const unitKey = (u: string): string => u.trim().replace(/\u03bc/g, '\u00b5');
 
-/** A report's text by paragraph, joined by spaces for a warning's fingerprint (as it always was, so a dismissed
+/** The lines of a report's text, one a paragraph: joined by spaces for a warning's fingerprint (as it always was, so a dismissed
  *  warning stays dismissed), line breaks for the readers, which read a solvent on the line after the frequency. */
 const reportLines = (r: Json): string[] => parseMarkup(partText(r.text)).map((p) => p.runs.map((x) => x.text).join(''));
 

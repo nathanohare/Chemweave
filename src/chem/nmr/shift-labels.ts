@@ -63,9 +63,11 @@ function isRange(list: string, w: string, spaced: boolean, n: number, shift: str
   return (n > 30 || !shift.includes('.') || Number(shift) - n <= 5);
 }
 
-/** Whether a report has a bracket that starts with a number, other than its header's, "NMR (400 MHz": without one, no label or group has its shift
- *  in a bracket, and the many rewrites of those, of which most reports need none, are left out. */
-const NUMBER_IN_BRACKET = /[([]\s{0,3}(?:(?:~|≈|∼|ca\.\s|br\.?,?\s)\s{0,3})?[−-]?\d/, OWN_FREQUENCY = /NMR\s{0,3}\(\s{0,3}\d{2,4}(?:[.,]\d{1,6})?\s{0,3}MHz/g;
+/** Whether a report has a bracket that starts with a number, other than that of the header it starts with, "13C NMR (101 MHz": without one, no label or
+ *  group has its shift in a bracket, and the many rewrites of those, of which most reports need none, are left out. It must hold for every text one of
+ *  those rewrites changes: as many spaces as any of them allows after the bracket, and a header after other text, "2-NMR (400 MHz", counts, as a label's may. */
+const NUMBER_IN_BRACKET = /[([]\s{0,3}(?:~|≈|∼|ca\.\s|br\.?,?\s)?\s{0,3}[−-]?\d/;
+const OWN_FREQUENCY = /^\s{0,3}(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})[A-Z][a-z]?(?:\{[^\s{}]{1,6}\})?[\s-]{0,3}NMR\s{0,3}\(\s{0,3}\d{2,4}(?:[.,]\d{1,6})?\s{0,3}MHz/;
 const hasNumberInBracket = (text: string): boolean => NUMBER_IN_BRACKET.test(text) && NUMBER_IN_BRACKET.test(text.replace(OWN_FREQUENCY, 'NMR'));
 
 // A necessary start for the joined labels, group labels and LABELS rewrites below.
@@ -588,6 +590,7 @@ export function plainReport(textIn: string, /** Whether a text with no heading i
   if (inBrackets) text = text.replace(OTHERS_IN_BRACKET, (w: string, pre: string, label: string, at: number, all: string) => (outside(all, at + pre.length) && (!pre.startsWith('δ') || /^\s{0,3}[,;]/.test(all.slice(at + w.length, at + w.length + 4))) && (NO_ATOM.test(label) || NOT_A_GROUP.test(label) || findSolvent(label) || (isSolventName(label) && /^\s{0,3}(?:$|[.;\n])/.test(all.slice(at + w.length, at + w.length + 4)))) ? pre : w));
   // (the isomers' ratio, "rotamers (60.0/40.0)", is no shift)
   text = text.replace(/[,;]\s{0,3}(?:[Rr]ota|[Dd]iastereo|[Ii]so|[Cc]onfor)mers\s{0,3}\(\s{0,3}(\d{1,2}(?:\.\d{1,2})?)\s{0,3}[/:]\s{0,3}(\d{1,2}(?:\.\d{1,2})?)\s{0,3}\)(?=\s{0,3}(?:[,;\n]|\.(?!\d)|$))/g, (w: string, a: string, b: string, at: number, all: string) => (Math.abs(Number(a) + Number(b) - 100) < 0.6 && outside(all, at) ? '' : w));
+  // (no rewrite above puts a number after a bracket that had none)
   if (!inBrackets) return text;
   const unwrap = (w: string, pre: string, group: string, inside: string, at: number): string | null => {
     const from = at + pre.length, formula = FORMULA_NAME.test(group) || LABELED_CARBON.test(group);
