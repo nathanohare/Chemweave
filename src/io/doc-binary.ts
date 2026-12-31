@@ -12,7 +12,7 @@ import { cfbStreams, isCfb } from './cfb';
 import { DocBuilder, symbolSign, wordsLevel, LONG_MARK_NOTE, MAX_NOTE_MARK, SIGN_FONT, shortMark, fromCp1252, headingId } from './doc-build';
 import { maxOf, pushAll } from './min-max';
 import { eqLook, eqPos, type EqLook } from './eq-field';
-import { equationText, eqWithin, isEq, plainOfEq, type Overlaid } from './phonetic';
+import { equationText, eqWithin, isEqCode, plainOfEq, type Overlaid } from './phonetic';
 import { hyperlinkParts } from './field-link';
 import { parseTa, parseXe } from '../document/index-toa';
 import { linkFromTarget } from '../links';
@@ -297,7 +297,7 @@ type CodeAt = 'slash' | 'switch' | 'quotes' | 'escaped' | 'text';
  * What a field met in an outer field's instruction shows is part of that instruction, not text.
  */
 class FieldStack {
-  private all: { inCode: boolean; code: string; seen: string; /** The instruction of an index entry or a marked citation, as it shows (entryChar). */ entry?: string; /** How its text looks (eqLook). */ looks?: EqLook[]; link?: string; /** Where its result starts. */ from?: number; /** How what is read of its instruction stands to a switch: see codeChar. */ sw?: CodeAt; /** The brackets open in what its switches hold: whether each was put in with Insert > Symbol. */ open?: boolean[] }[] = [];
+  private all: { inCode: boolean; code: string; seen: string; /** The instruction of an index entry or a marked citation, as it shows (entryChar). */ entry?: string; /** How its text looks (eqLook). */ looks?: EqLook[]; /** It is an EQ field's (isEqCode). */ eqCode?: boolean; link?: string; /** Where its result starts. */ from?: number; /** How what is read of its instruction stands to a switch: see codeChar. */ sw?: CodeAt; /** The brackets open in what its switches hold: whether each was put in with Insert > Symbol. */ open?: boolean[] }[] = [];
   /** The fields still in their instruction, and those that are links, in the order of the nesting. */
   private codes: FieldStack['all'] = [];
   private links: { inCode: boolean; code: string; seen: string; link?: string }[] = [];
@@ -369,6 +369,7 @@ class FieldStack {
     const f = this.codes[this.codes.length - 1];
     if (f || !this.goneInCode) return f;
     this.sink.code = this.sink.seen = '';
+    this.sink.eqCode = false;
     return this.sink;
   }
 
@@ -1159,7 +1160,7 @@ class DocReader {
   private overlaid(fields: FieldStack, c: Chp, at: number): Overlaid | null {
     const code = fields.end(at), got = code !== undefined ? equationText(code.seen, code.looks) : null, outer = fields.code();
     if (code === undefined || c.deleted || c.hidden) return null;
-    if (outer && isEq(outer.seen)) {
+    if (outer && isEqCode(outer, outer.seen)) {
       const sign = symbolSign(code.seen, this.shownChar(c, ' ').look.font ?? '');
       const text = sign && !sign.sign ? (rt.isSymbolFont(sign.font ?? '') ? rt.fromSymbolFont(sign.ch) : sign.ch) : undefined;
       const as = { inst: outer.seen, looks: (outer.looks ??= []) };
