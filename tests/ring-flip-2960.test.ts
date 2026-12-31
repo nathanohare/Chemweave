@@ -53,6 +53,30 @@ describe('the conformers of a six-membered ring', () => {
     expect(many.length).toBe(2);
     many.forEach((p, i) => expect(p).toBeCloseTo(few[i], 3));
   });
+  it('have the same shares from a short search as from a long one, however its rings happened to be numbered', { timeout: 60000 }, () => {
+    // (no source needed: one structure's own shares compared: two rings on each other, and a ring beside many like ions)
+    for (const smiles of ['C1CCCCC1C1CCCCC1', 'CC1CCCCC1.[Na+].[Na+].[Na+].[Na+].[Na+].[Na+].[Na+].[Na+]']) {
+      const shares = (starts: number, seed: number) => searchModel(block(smiles), { ...DEFAULT_SEARCH, starts }, seed)!.conformers.map((c) => c.population!).filter((p) => p > 0.02);
+      const long = shares(40, 1);
+      for (const seed of [1, 2, 3]) shares(6, seed).forEach((p, i) => expect(p, `${smiles} ${seed}`).toBeCloseTo(long[i], 2));
+    }
+  });
+  it('keep their shares when a bond is turned to its other rotamers', { timeout: 60000 }, async () => {
+    // (no source needed: aminomethylcyclohexane's own shares before and after)
+    const mol = block('C1CCCCC1CN'), m = searchModel(mol, { ...DEFAULT_SEARCH, starts: 40 }, 1)!;
+    const list = (x: Model3d) => x.conformers.map((c) => [c.population!.toFixed(2), c.degeneracy ?? 1]);
+    expect(list(await withBondRotamers(m, mol, 5, 6, async (b, starts, t) => bondRotamers(b, starts, t)))).toEqual(list(m));
+  });
+  it('have their rings numbered alike, so one chair is one view down a ring bond', { timeout: 60000 }, () => {
+    // (no source needed: which way round the ring of aminomethylcyclohexane turns, for its equatorial chairs)
+    const m = searchModel(block('C1CCCCC1CN'), { ...DEFAULT_SEARCH, starts: 40 }, 1)!;
+    const turns = m.conformers.filter((c) => axial(m, c.xyz) === 0).map((c) => {
+      const at = [4, 5, 0, 1].map((i) => c.xyz.slice(3 * i, 3 * i + 3)), [u, v, w] = [0, 1, 2].map((k) => at[k + 1].map((x, j) => x - at[k][j]));
+      return Math.sign(u[0] * (v[1] * w[2] - v[2] * w[1]) - u[1] * (v[0] * w[2] - v[2] * w[0]) + u[2] * (v[0] * w[1] - v[1] * w[0]));
+    });
+    expect(turns.length).toBeGreaterThan(1);
+    expect(new Set(turns).size).toBe(1);
+  });
   it('list a shape once beside a lone ion or a water, also after a bond is turned to its other rotamers', { timeout: 60000 }, async () => {
     // (no source needed: methylcyclohexane's own list compared with the one beside another molecule)
     const list = (m: Model3d) => m.conformers.map((c) => [c.population!.toFixed(2), c.degeneracy ?? 1]);

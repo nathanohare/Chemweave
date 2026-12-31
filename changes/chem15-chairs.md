@@ -1,0 +1,3 @@
+Fixed: 3-D Model: The shares of a molecule with two rings on each other, such as bicyclohexyl, no longer depend on how long the search was. A ring built with its atoms numbered the other way round was counted by the wrong symmetry.
+Fixed: Newman Projection: The conformers of a ring with one group, such as aminomethylcyclohexane, keep the shares that 3-D Model gives them. A shape found again when the bond was turned was counted as one more form.
+Fixed: Newman Projection: Down a bond of a ring with one group, the same chair is listed once. It could be listed as two mirror images with a share each.

@@ -21,7 +21,8 @@ export function flipRings(mol: Molecule): FlipRing[] {
     const ring = [...set.getRingAtoms(r)];
     if (ring.length !== 6 || set.isAromatic(r)) continue;
     const place = new Map(ring.map((a, i) => [a, i])), seen = new Set(ring), sides: Side[] = [];
-    const beside = (a: number) => Array.from({ length: mol.getAllConnAtoms(a) }, (_, j) => mol.getConnAtom(a, j));
+    // (a metal's dative bonds too: a chelate ring's bonds hold it)
+    const beside = (a: number) => Array.from({ length: mol.getAllConnAtomsPlusMetalBonds(a) }, (_, j) => mol.getConnAtom(a, j));
     // (a bond across the ring makes two smaller rings of it: a bicyclo[3.1.0]hexane's six outer atoms are no ring that flips)
     let alone = ring.every((a, i) => beside(a).every((b) => { const k = place.get(b); return k === undefined || (k - i + 6) % 6 === 1 || (k - i + 6) % 6 === 5; }));
     for (const first of alone ? ring.flatMap(beside) : []) {

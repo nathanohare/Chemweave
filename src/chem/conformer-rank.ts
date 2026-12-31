@@ -194,27 +194,27 @@ function sameAxes(mol: Graph, x: number[], y: number[]): boolean {
 /** More ways than this and a molecule's forms are not all worked out (the ones found are counted instead). */
 const MAX_OPS = 200;
 
-/**
- * Every way equivalent atoms can change places (with or without a mirror) by turning bonds alone: the
- * bonds, every stereocentre as its atoms are numbered, every double bond's sides and every chiral axis stay as they are in `xyz`. So
- * the ortho carbons of a phenyl change places, the methyls of an isopropyl only in the mirror image. Null when there are too
- * many. It is the same list for all of a molecule's conformers.
- */
-export function symmetryOps(mol: Graph, xyz: number[]): SymmetryOp[] | null {
-  const { atoms, bonds = [] } = mol, cls = atomClasses(mol);
+/** Each atom's neighbors, and its heavy ones. */
+function neighborLists({ atoms, bonds = [] }: Graph): { all: number[][]; nb: number[][] } {
   const all: number[][] = atoms.map(() => []);
   for (const b of bonds) { all[b.a].push(b.b); all[b.b].push(b.a); }
-  const isHeavy = (i: number) => atoms[i].z !== 1, nb = all.map((ns) => ns.filter(isHeavy));
+  return { all, nb: all.map((ns) => ns.filter((i) => atoms[i].z !== 1)) };
+}
+
+/** Every way the heavy atoms can change places without breaking a bond, each atom i to where atom [i] stood; a lone ion stays. Null when there are too many. */
+export function renumberings(mol: Graph): number[][] | null {
+  const { atoms } = mol, cls = atomClasses(mol), { all, nb } = neighborLists(mol);
+  const isHeavy = (i: number) => atoms[i].z !== 1, alone = (i: number) => mol.bonds !== undefined && !all[i].length;
   // the heavy atoms in an order that walks along the bonds, so a wrong start is found at once
   const order: number[] = [], seen = new Set<number>();
   atoms.forEach((_, i) => {
-    if (!isHeavy(i) || seen.has(i)) return;
+    if (!isHeavy(i) || alone(i) || seen.has(i)) return;
     seen.add(i); order.push(i);
     for (let k = order.length - 1; k < order.length; k++) for (const n of nb[order[k]]) if (!seen.has(n)) { seen.add(n); order.push(n); } // bounded: each atom joins the list once
   });
   // (a bond's kind goes with it: cyclooctatetraene turned by one atom puts its double bonds where its single ones are)
   const kinds = bondKinds(mol).nb, kind = (i: number, j: number) => kinds[i].find((n) => n.to === j)?.kind;
-  const perm: number[] = atoms.map(() => -1), used = new Set<number>(), perms: number[][] = [];
+  const perm: number[] = atoms.map((_, i) => (isHeavy(i) && alone(i) ? i : -1)), used = new Set<number>(), perms: number[][] = [];
   let steps = 0, over = false;
   const place = (k: number): void => {
     if (over) return;
@@ -229,14 +229,23 @@ export function symmetryOps(mol: Graph, xyz: number[]): SymmetryOp[] | null {
     }
   };
   place(0);
-  if (over) return null;
+  return over ? null : perms;
+}
 
-  const at = (i: number): V3 => [xyz[3 * i], xyz[3 * i + 1], xyz[3 * i + 2]];
+/**
+ * The test of a renumbering of shape `from`: whether it leaves every stereocentre as its atoms are numbered, every double bond's
+ * sides and every chiral axis as they are in shape `xyz`. A ring atom with two equal arms is held like a stereocentre: its arms, once
+ * numbered, can't change places by turning bonds.
+ */
+function keepsHands(mol: Graph, xyz: number[]): (op: SymmetryOp, from: number[]) => boolean {
+  const { atoms, bonds = [] } = mol, { all, nb } = neighborLists(mol);
+  let now = xyz;
+  const at = (i: number): V3 => [now[3 * i], now[3 * i + 1], now[3 * i + 2]];
   const sub = (p: V3, q: V3): V3 => [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
   const dot = (p: number[], q: number[]) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
   // the hand of three neighbours round a centre, and which side of a double bond (or, across an allene, which hand) two groups are
   const hand = (c: number, n: number[]) => { const [p, q, r] = n.map((x) => sub(at(x), at(c))); return det3([p, q, r]); };
-  const centres = atoms.map((_, i) => i).filter((i) => isHeavy(i) && nb[i].length >= 3 && nb[i].length <= 4
+  const centres = atoms.map((_, i) => i).filter((i) => atoms[i].z !== 1 && nb[i].length >= 3 && nb[i].length <= 4
     && (all[i].length === 4 || [15, 16, 33, 34].includes(atoms[i].z)) && Math.abs(hand(i, nb[i].slice(0, 3))) > 0.5);
   const doubles: [number, number, number, number][] = [], allenes: [number, number, number, number][] = [];
   const isDouble = (i: number, j: number) => bonds.some((b) => !b.aromatic && b.order === 2 && ((b.a === i && b.b === j) || (b.a === j && b.b === i)));
@@ -255,18 +264,43 @@ export function symmetryOps(mol: Graph, xyz: number[]): SymmetryOp[] | null {
   allenes.push(...axisEnds(mol));
   const side = ([p, i, j, q]: number[]) => { const u = sub(at(j), at(i)), v = sub(at(p), at(i)), w = sub(at(q), at(j)); return dot(u, u) * dot(v, w) - dot(u, w) * dot(v, u); };
   const turn = ([p, i, j, q]: number[]) => det3([sub(at(p), at(i)), sub(at(j), at(i)), sub(at(q), at(j))]);
-  const ops: SymmetryOp[] = [];
-  for (const pm of perms) {
-    const to = (x: number[]) => x.map((i) => pm[i]);
-    if (!doubles.every((d) => side(to(d)) * side(d) > 0)) continue;
-    for (const mirror of [false, true]) {
-      const s = mirror ? -1 : 1;
-      if (centres.every((c) => { const n = nb[c].slice(0, 3); return s * hand(pm[c], to(n)) * hand(c, n) > 0; })
-        && allenes.every((a) => s * turn(to(a)) * turn(a) > 0)) ops.push({ perm: pm, mirror });
-      if (ops.length > MAX_OPS) return null;
-    }
+  // (as they are in `xyz`)
+  const hands = centres.map((c) => hand(c, nb[c].slice(0, 3))), sides = doubles.map(side), turns = allenes.map(turn);
+  return ({ perm, mirror }, from) => {
+    now = from;
+    const to = (x: number[]) => x.map((i) => perm[i]), s = mirror ? -1 : 1;
+    return doubles.every((d, k) => side(to(d)) * sides[k] > 0) && centres.every((c, k) => s * hand(perm[c], to(nb[c].slice(0, 3))) * hands[k] > 0)
+      && allenes.every((a, k) => s * turn(to(a)) * turns[k] > 0);
+  };
+}
+
+/**
+ * Every way equivalent atoms can change places (with or without a mirror) by turning bonds alone (keepsHands): the ortho
+ * carbons of a phenyl change places, the methyls of an isopropyl only in the mirror image. Null when there are too many. It is
+ * the same list for all of a molecule's conformers that are numbered alike (numberedLike).
+ */
+export function symmetryOps(mol: Graph, xyz: number[], perms = renumberings(mol)): SymmetryOp[] | null {
+  if (!perms) return null;
+  const keeps = keepsHands(mol, xyz), ops: SymmetryOp[] = [];
+  for (const perm of perms) for (const mirror of [false, true]) {
+    if (keeps({ perm, mirror }, xyz)) ops.push({ perm, mirror });
+    if (ops.length > MAX_OPS) return null;
   }
   return ops;
+}
+
+/**
+ * Puts a shape in the numbering of shape `ref`: a search builds a ring with one group with its two equal arms numbered either way round, which
+ * is the same shape, but only one of them can be compared atom by atom, or counted as a form, with the others. As it is where
+ * no renumbering does it (the other stereoisomer).
+ */
+export function numberedLike(mol: Graph, ref: number[], perms: number[][] | null): (xyz: number[]) => number[] {
+  const keeps = keepsHands(mol, ref), same = { perm: mol.atoms.map((_, i) => i), mirror: false };
+  return (xyz) => {
+    if (!perms || keeps(same, xyz)) return xyz;
+    const perm = perms.find((p) => keeps({ perm: p, mirror: false }, xyz));
+    return perm ? moved(mol, xyz, { perm, mirror: false }) : xyz;
+  };
 }
 
 /**

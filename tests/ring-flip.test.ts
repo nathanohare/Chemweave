@@ -27,6 +27,14 @@ describe('a ring flipped', () => {
     const flat = Molecule.fromSmiles('O=C1C=CC(=O)C=C1');
     expect(flipped(flat, flipRings(flat)[0])).toBeNull();
   });
+  it('leaves a ring that a metal is bonded to twice', () => {
+    // (no source needed: the ring of trans-1,2-diaminocyclohexane, alone and with a metal on both nitrogens)
+    const m = Molecule.fromSmiles('N[C@@H]1CCCC[C@H]1N');
+    expect(flipRings(m).length).toBe(1);
+    const metal = m.addAtom(12);
+    for (let i = 0; i < metal; i++) if (m.getAtomicNo(i) === 7) m.setBondType(m.addBond(i, metal), Molecule.cBondTypeMetalLigand);
+    expect(flipRings(m)).toEqual([]);
+  });
 });
 
 /** The sense of the first three neighbors round each atom of four, seen from the fourth: the sign of their volume. */
