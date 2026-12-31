@@ -451,7 +451,7 @@ describe('F336: a descriptor text box whose structure can\'t be weighed is not s
 describe('F338: Check Structure steps through the problems the Warnings box lists', () => {
   it('both read one list, text boxes included', () => {
     expect(body('checkStructure')).toContain("canvasWarned.list('list')");
-    expect(body('updateWarnings')).toContain("canvasWarnings.items('list')");
+    expect(body('updateWarnings')).toContain("canvasWarned.list('list')");
     expect(main).toContain('[...labelFound(place), ...captionsShown(doc, textFindings(doc,');
     expect(main).toMatch(/const labelFound = .*labelWarnings/);
     expect(readFileSync(join(__dirname, '..', 'src/chem/text-warnings.ts'), 'utf8')).toContain('const own = captionChemFinding(');
