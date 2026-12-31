@@ -84,7 +84,7 @@ describe('the Found m/z filled from a report', () => {
     // (shown rounded the other way: still the same value)
     // (no source needed: made-up peaks)
     const halfway = { found: '100.0937', [FOUND_FROM_KEY]: { file: 'a.csv', mz: 100.09375 } } as Record<string, unknown>;
-    const report = (name: string, mz: number, more: Partial<ReportData> = {}): ReportData => ({ name, kind: 'CSV', mz: [mz], intensity: [1], measured: new Set(), calculated: [], message: '', readable: true, profile: false, scans: 0, ...more });
+    const report = (name: string, mz: number, more: Partial<ReportData> = {}): ReportData => ({ name, kind: 'CSV', mz: [mz], intensity: [1], measured: new Set(), calculated: [], message: '', readable: true, spectrum: true, profile: false, scans: 0, ...more });
     const peaks = [{ mz: 100.0937, mono: true }] as never;
     const locked = report('a.csv', 0, { mz: [], readable: false });
     expect(updateFound(halfway, chooseMatch(withFilledFrom([locked], halfway), peaks, 20))).toBe('');

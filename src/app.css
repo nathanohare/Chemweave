@@ -6114,6 +6114,8 @@ body.floating-drawing #si-pane { opacity: 0.55; pointer-events: none; }
 .si-calc { font-size: var(--fs-sm); line-height: 18px; }
 .si-calc b { color: var(--text); font-variant-numeric: tabular-nums; }
 .si-found-note { font-size: var(--fs-sm); line-height: 18px; }
+.si-found-pick { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px; align-items: baseline; font-size: var(--fs-sm); line-height: 18px; }
+.si-found-pick .si-link { margin: 0; font-size: inherit; font-variant-numeric: tabular-nums; }
 /* HRMS report files under the HRMS boxes: name, what was read, ✕ */
 .si-reports { margin-top: 4px; padding: 3px 6px; border: 1px dashed var(--line); border-radius: var(--r-control); font-size: var(--fs-sm); outline: none; }
 .si-reports:focus-visible, .si-reports.si-drop { outline: 2px solid transparent; border-color: var(--accent); background: var(--accent-soft); }

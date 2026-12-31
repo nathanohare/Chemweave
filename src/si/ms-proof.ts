@@ -27,7 +27,7 @@ const NOT_OF_SAMPLE = /calc|theo|simul|\bsim\b|predic|\bpred\b|expect|comput(?:e
 /** A setting or a sample's data, "Method: ESI_standard": only these words in it say something of the masses. */
 const SETTING = /^[^:]{1,40}:\s*\S/, IN_SETTING = /calc|theo|simul|predic|expect|isotop|pattern|formula/i;
 /** A title (not a longer remark) that surely says the masses under it are calculated. */
-const TITLE_CALC = /^\W*(?:calculated|theoretical|simulated|predicted)\b[^:]{0,60}$/i;
+const TITLE_CALC = /^(?!.*(?:found|meas|observ|exper|detect))\W*(?:calculated|theoretical|simulated|predicted)\b[^:]{0,60}$/i;
 /** A line that is only an ion's formula, "C9H12NO2+". */
 const ONLY_FORMULA = /^\W*C\d{0,3}H\d{1,3}[A-Za-z\d]{0,30}\W*$/;
 /** A row of units, "(Da),(Da),%". */
@@ -127,9 +127,11 @@ function inText(line: string, open: boolean, begun: boolean, calc: (v: number) =
   }).map(({ v }) => v);
 }
 
-/** The values (rounded as ReportData.measured) of a report's text that were surely measured, and those it calls calculated. `comma`: its numbers have decimal commas. */
-export function surelyMeasured(text: string, comma = false): { sure: Set<number>; calc: Set<number> } {
-  const lines = (comma ? text.replace(/(\d),(\d{3,17})(?![\d,.])/g, '$1.$2') : text.replace(/([\t"])(\d),(\d{3}\.\d)/g, '$1$2$3')).split(/\r\n?|\n/), out = new Set<number>(), calc = new Set<number>();
+/** The values (rounded as ReportData.measured) of a report's text that were surely measured, and those it calls calculated with the numbers of the lines that do. `comma`: its numbers have decimal commas. */
+export function surelyMeasured(text: string, comma = false): { sure: Set<number>; calc: Map<number, Set<number>> } {
+  const lines = (comma ? text.replace(/(\d),(\d{3,17})(?![\d,.])/g, '$1.$2') : text.replace(/([\t"])(\d),(\d{3}\.\d)/g, '$1$2$3')).split(/\r\n?|\n/), out = new Set<number>(), calc = new Map<number, Set<number>>();
+  let n = 0;
+  const isCalc = (v: number): void => { const at = calc.get(r6(v)); if (at) at.add(n); else calc.set(r6(v), new Set([n])); };
   const add = (of: number[]): void => { for (const v of of) out.add(r6(v)); };
   /** The lines of words since the last row of numbers, not yet known to be titles or a header. */
   let words: string[] = [], gap = false, suspect = false, calculated = false;
@@ -142,10 +144,10 @@ export function surelyMeasured(text: string, comma = false): { sure: Set<number>
   const end = (): void => { table = null; spaced = null; single = false; };
   const masses = (line: string): boolean => ONE_MASS.test(line.length > 20_000 ? line.slice(0, 20_000) : line);
   /** The mass a row of a list begins with, under a title that says it is calculated. */
-  const first = (line: string): void => { const v = calculated && line.length < 1000 ? ONE_MASS.exec(line)?.[1] : undefined; if (v && isMass(Number(v))) calc.add(r6(Number(v))); };
+  const first = (line: string): void => { const v = calculated && line.length < 1000 ? ONE_MASS.exec(line)?.[1] : undefined; if (v && isMass(Number(v))) isCalc(Number(v)); };
   const isName = (cell: string): boolean => /[a-z]/i.test(cell) && columnKind(cell) !== null;
   const textBy = (n: number, by: 1 | -1): string => { for (let k = 1; k < 5; k++) if (lines[n + by * k]?.trim()) return lines[n + by * k]; return ''; };
-  for (let n = 0; n < lines.length; n++) {
+  for (; n < lines.length; n++) { // bounded: by the lines
     const line = lines[n];
     if (!/[^\s,;]/.test(line)) { if (!words.length) end(); gap = true; continue; }
     if (!masses(line)) {
@@ -187,7 +189,7 @@ export function surelyMeasured(text: string, comma = false): { sure: Set<number>
       if (cells.length === columns.length && !cells.some(isName)) {
         // ("Target" over names of compounds: the masses beside them may be the targets')
         const named = cells.some((c, k) => columns[k].kind === 'calc' && massOf(c) === null) || columns.some((c, k) => c.kind === 'plain' && columns[k - 1]?.names) || columns.some((c) => c.names && !c.known);
-        for (const [k, c] of cells.entries()) { const v = columns[k].kind === 'calc' ? massOf(c) : null; if (v !== null) calc.add(r6(v)); }
+        for (const [k, c] of cells.entries()) { const v = columns[k].kind === 'calc' ? massOf(c) : null; if (v !== null) isCalc(v); }
         const number = (is: (c: Column) => boolean): boolean => cells.some((c, k) => is(columns[k]) && cellNumber(c, false) !== null);
         add(ofRow(cells.flatMap((c, k) => { const v = massOf(c); return v === null || columns[k].intensity || columns[k].error ? [] : [{ v, of: columns[k] }]; }), !suspect && !named && cells.some((c, k) => columns[k].intensity && (cellNumber(c, false) ?? 0) > 0), !suspect && number((c) => c.error)));
         continue;
@@ -195,13 +197,13 @@ export function surelyMeasured(text: string, comma = false): { sure: Set<number>
       // (as the text of a PDF has it, with wide gaps in its header only)
       end();
     }
-    if (spaced !== null && !(letters && line.trim().split(/\s+/).some(isName))) { add(inOrder(spaced, line, suspect, (v) => calc.add(r6(v)))); continue; }
+    if (spaced !== null && !(letters && line.trim().split(/\s+/).some(isName))) { add(inOrder(spaced, line, suspect, isCalc)); continue; }
     if (letters) {
       end();
       const next = textBy(n, 1), last = textBy(n, -1);
       // ("Calculated spectrum of 166.0863")
       if (/spectr|\blist|peaks/i.test(line)) titles([line]);
-      add(inText(line, masses(next), !masses(last) && headingWords(last.slice(-200)).slice(-4).some((w) => SAYS_CALC.has(w)), (v) => calc.add(r6(v))));
+      add(inText(line, masses(next), !masses(last) && headingWords(last.slice(-200)).slice(-4).some((w) => SAYS_CALC.has(w)), isCalc));
       continue;
     }
     const numbers = [...line.matchAll(MASS)];
@@ -219,6 +221,5 @@ export function surelyMeasured(text: string, comma = false): { sure: Set<number>
     const second = rows.map((r) => cellNumber(r[1], false) ?? -1), most = second.reduce((a, b) => Math.max(a, b), 0);
     if (!suspect && second.every((v) => v >= 0) && (most >= 50 || (most === 1 && rows.length > 2))) for (const [k, r] of rows.entries()) { const v = massOf(r[0]); if (v !== null && second[k] > 0 && !r.slice(1).some((c) => near(v, massOf(c) ?? 0))) out.add(r6(v)); }
   }
-  for (const v of out) calc.delete(v);
   return { sure: out, calc };
 }

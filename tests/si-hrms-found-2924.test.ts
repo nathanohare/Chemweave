@@ -7,12 +7,18 @@
 // O 15.99491462) less one electron, 0.00054858 (CODATA 2018): benzocaine C9H11NO2 [M+H]+ = 166.0863. The measured value is made up.
 import { describe, expect, it } from 'vitest';
 import type { Peak } from '../src/si/chem';
-import { chooseMatch, readReport, updateFound, type ReportData } from '../src/si/ms-reports';
+import { chooseMatch, formatMz, foundIsPicked, pickFound, readReport, updateFound, type ReportData } from '../src/si/ms-reports';
 
 const c = '166.0863', f = '166.0871';
 const bytes = (t: string) => new TextEncoder().encode(t);
 const peaks: Peak[] = [{ mz: 166.08626, abundance: 100, formula: 'C9H12NO2', mono: true }];
-const fill = (reports: ReportData[], of = peaks): string => { const value: Record<string, unknown> = { found: '' }; updateFound(value, chooseMatch(reports, of, 10)); return String(value.found); };
+/** The value offered first for the Found box and not said to be perhaps the calculated one ('' for none). A report's text never fills the box itself. */
+const fill = (reports: ReportData[], of = peaks): string => {
+  const value: Record<string, unknown> = { found: '' }, m = chooseMatch(reports, of, 10);
+  expect(updateFound(value, m)).toBe('');
+  expect(value.found).toBe('');
+  return m && !m.unsure ? formatMz(m.mz) : '';
+};
 const filled = async (text: string, name = 'a.txt', of = peaks): Promise<string> => fill([await readReport(bytes(text), name)], of);
 
 const CALC = ['Calculated', 'Calcd', 'Calc.', 'Theoretical', 'Theor.', 'Theo.', 'Expected', 'Predicted', 'Pred.', 'Computed', 'Required', 'Target', 'Tgt', 'Simulated', 'Sim.', 'Reference', 'Ref.'];
@@ -153,6 +159,62 @@ describe('a value the report itself calls calculated is never filled in, however
   });
   it('but the measured one beside it, or in another part of the report, still is', async () => {
     for (const t of ['Calc. m/z\tFound m/z\n166.0865\t166.0871\n', 'Calculated spectrum\nm/z\tIntensity\n166.0865\t100\n\nMeasured spectrum\nm/z\tIntensity\n166.0871\t900\n', 'Calculated m/z: 166.0865\nFound m/z: 166.0871\n']) expect(await filled(t), JSON.stringify(t)).toBe('166.0871');
+  });
+});
+
+describe('only a spectrum fills the Found box; a report\'s values are for the chemist to choose', () => {
+  const read = async (text: string, name: string) => chooseMatch([await readReport(bytes(text), name)], peaks, 10);
+  const empty = (): Record<string, unknown> => ({ found: '' });
+  const mgf = (title: string, more = ''): string => `BEGIN IONS\nTITLE=${title}\nMSLEVEL=1\n${more}166.0869 900\n167.0902 90\n170.1000 5\nEND IONS\n`;
+  const jdx = (title: string): string => `##TITLE= ${title}\n##JCAMP-DX= 4.24\n##DATA TYPE= MASS SPECTRUM\n##PEAK TABLE= (XY..XY)\n166.0869, 900\n167.0902, 90\n##END=\n`;
+  it('fills from the peaks of a data file, unless its title calls it calculated', async () => {
+    for (const [text, name] of [[mgf('scan 1'), 'a.mgf'], [jdx('sample'), 'a.jdx']]) {
+      const v = empty(), m = await read(text, name);
+      expect([updateFound(v, m), v.found]).toEqual(['filled', '166.0869']);
+      expect(m!.candidates).toBeUndefined();
+    }
+    for (const [text, name] of [[mgf('Calculated spectrum'), 'a.mgf'], [jdx('Theoretical isotope pattern'), 'a.jdx']]) {
+      const v = empty(), m = await read(text, name);
+      expect([updateFound(v, m), v.found, m!.candidates!.map((k) => formatMz(k.mz))]).toEqual(['', '', ['166.0869']]);
+    }
+  });
+  it('and not from the m/z an instrument was set to', async () => {
+    const v = empty(), m = await read(`BEGIN IONS\nTITLE=scan 2\nPEPMASS=${c}\nMSLEVEL=2\n120.0444 900\n94.0651 90\nEND IONS\n`, 'a.mgf');
+    expect([updateFound(v, m), v.found]).toEqual(['', '']);
+    expect(m!.candidates).toMatchObject([{ unsure: true }]);
+  });
+  it('never fills from any other report, whatever its words say', async () => {
+    const texts: [string, string][] = [
+      [`(calcd): ${c} (found): 166.0870\n`, 'a.txt'], ['No. m/z Intensity (%)\n1 166.0865 0\n2 166.0870 100\n3 167.0902 10\n', 'a.txt'],
+      [`Status,Expected m/z,Observed m/z\nFound,${c},166.0869\n`, 'a.csv'], [`\u8ba1\u7b97\u503c m/z,\u5b9e\u6d4b\u503c m/z\n${c},166.0870\n`, 'a.csv'],
+      [`Computed spectrum: Benzocaine\nm/z,Intensity\n${c},100\n`, 'a.csv'], [`Found m/z: ${f}\n`, 'a.txt'], ['m/z\tIntensity\n(Da)\t(cps)\n166.0869\t900\n', 'a.txt'], ['166.086\n', 'a.txt'],
+    ];
+    for (const [t, name] of texts) { const v = empty(); expect([updateFound(v, await read(t, name)), v.found], JSON.stringify(t)).toEqual(['', '']); }
+    // (and the measured one is among those listed)
+    for (const [i, want] of [[0, '166.0870'], [1, '166.0870'], [2, '166.0869'], [3, '166.0870'], [5, f], [6, '166.0869']] as const) expect((await read(...texts[i]))!.candidates!.map((k) => formatMz(k.mz)), texts[i][0]).toContain(want);
+  });
+  it('lists each value with its line and heading, the likeliest first, and none the report only calls calculated', async () => {
+    const m = await read(`Sample 3a\nIon\tCalc. m/z\tFound m/z\n[M+H]+\t166.0862\t${f}\n\nm/z\tIntensity\n166.0874\t12\n`, 'a.txt');
+    expect(m!.ask).toBe(true);
+    expect(m!.candidates!.map((k) => [formatMz(k.mz), k.line])).toEqual([[f, { row: `[M+H]+ | 166.0862 | ${f}`, head: 'Ion | Calc. m/z | Found m/z' }], ['166.0874', { row: '166.0874 | 12', head: 'm/z | Intensity' }]]);
+    // (equal values, one of them measured: still listed, with the line that says so)
+    expect((await read(`Calculated m/z: ${c}\nFound m/z: ${c}\n`, 'a.txt'))!.candidates!.map((k) => k.line)).toEqual([{ row: `Found m/z: ${c}` }]);
+    expect((await read(`calcd ${c}, found ${c}\n`, 'a.txt'))!.candidates).toHaveLength(1);
+  });
+  it('a value chosen stays, whatever the reports say later, until one is typed', async () => {
+    const v = empty(), m = await read(`Found m/z: ${f}\n`, 'a.txt');
+    pickFound(v, m!.candidates![0]);
+    expect([v.found, v.found_from, foundIsPicked(v)]).toEqual([f, { file: 'a.txt', mz: 166.0871, measured: true, picked: true }, true]);
+    for (const other of [null, m, await read(mgf('scan 1'), 'b.mgf')]) { expect(updateFound(v, other)).toBe(''); expect(v.found).toBe(f); }
+    v.found = '166.0880';
+    expect([updateFound(v, m), v.found, 'found_from' in v]).toEqual(['', '166.0880', false]);
+  });
+  it('a value filled from a report by an earlier version stays while the report gives it', async () => {
+    const report = await readReport(bytes(`Found m/z: ${f}\n`), 'a.txt'), spectrum = await readReport(bytes(mgf('scan 1')), 'b.mgf');
+    const v: Record<string, unknown> = { found: f, found_from: { file: 'a.txt', mz: 166.0871, measured: true } };
+    expect([updateFound(v, chooseMatch([report], peaks, 10)), v.found]).toEqual(['', f]);
+    expect([updateFound(v, chooseMatch([spectrum, report], peaks, 10)), v.found]).toEqual(['', f]);
+    expect([updateFound(v, null), v.found]).toEqual(['cleared', '']);
   });
 });
 

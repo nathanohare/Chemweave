@@ -107,7 +107,7 @@ import { ask, askChoice } from './ask';
 import { askStructureFromName, type ToStructure } from './structure-from-name';
 import type { LinkPlace } from './links-ui';
 import { allWarnings, chargeCountHint, compoundHrms, hrmsCalc, hrmsSpecies, hrmsTolerance, isDismissed, monoisotopic, outOfTolerance, parseNumber, ppmText, ID_KEY, ION_LABEL_KEY, printedIonLabel, suggestedSaltAdduct, type SiWarning } from '../si/checks';
-import { FOUND_FROM_KEY, HRMS_DIR, MAX_FILE_BYTES as MAX_REPORT_BYTES, PRINT_KEY, chooseMatch, foundIsFromReport, updateFound, withFilledFrom, vendorRawKind, type Match, type ReportData } from '../si/ms-reports';
+import { FOUND_FROM_KEY, HRMS_DIR, MAX_FILE_BYTES as MAX_REPORT_BYTES, PRINT_KEY, chooseMatch, formatMz, foundIsFromReport, foundIsPicked, pickFound, updateFound, withFilledFrom, vendorRawKind, type Candidate, type Match, type ReportData } from '../si/ms-reports';
 import { readReportFile } from '../si/report-files';
 import { adductDisplay, parseAdduct, sameFormula, speciesLabel, ChemError, unreadableFacts, type MolFacts, type Peak } from '../si/chem';
 import { POLYMER_NAME } from '../chem/polymer';
@@ -4919,7 +4919,9 @@ export class SiMode {
     const calc = el('div', 'si-calc muted');
     const note = el('div', 'si-found-note muted');
     note.hidden = true;
-    body.append(line, calc, note, this.reportsBox(c));
+    const picks = el('div', 'si-found-picks');
+    picks.hidden = true;
+    body.append(line, calc, note, picks, this.reportsBox(c));
   }
 
   /** The species choice and the calculated line, from the compound as it is now. */
@@ -6026,6 +6028,8 @@ export class SiMode {
     if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
     const value = v as Json;
     if (!reportItems(c).length && !(FOUND_FROM_KEY in value)) return false;
+    // (a value chosen from a report stays when the report goes, as a typed one)
+    if (foundIsPicked(value) && !reportItems(c).some((i) => String(i.file) === String((value[FOUND_FROM_KEY] as Json).file))) { delete value[FOUND_FROM_KEY]; return true; }
     const m = await this.reportMatch(c, p);
     if (m === undefined) {
       // (nothing can be checked now, but a value whose report was removed goes with it)
@@ -6062,7 +6066,7 @@ export class SiMode {
     const items = reportItems(c);
     const head = el('div', 'si-reports-head');
     head.append(el('span', 'si-plabel', 'Report files'));
-    addInfo(head, 'The files the instrument software made: a PDF report, CSV/TXT or Excel peak list, mzML/mzXML/mzData, MGF, JCAMP-DX, netCDF, a picture, or the raw data. A copy is kept in the compound’s hrms folder. The found m/z is read from PDF, text, table and data files: it fills the Found box when that is empty (a value you type is never changed).');
+    addInfo(head, 'The files the instrument software made: a PDF report, CSV/TXT or Excel peak list, mzML/mzXML/mzData, MGF, JCAMP-DX, netCDF, a picture, or the raw data. A copy is kept in the compound’s hrms folder. An instrument’s data file (mzML, mzXML, mzData, MGF, JCAMP-DX or netCDF) fills the Found box from its peaks when that is empty. The values a PDF, text or table report gives are listed under the boxes, with the line each one is from: click Use to put one in the Found box. A value you type or choose is never changed.');
     box.append(head);
     if (!items.length) box.append(el('div', 'muted si-reports-empty', 'None yet: Insert ▸ HRMS Report, or drag files here.'));
     for (const it of items) {
@@ -6228,6 +6232,7 @@ export class SiMode {
     const said = [
       ...(failed.length ? [notAdded(failed)] : []),
       ...(now && now !== before ? [`Found m/z ${now}.`] : []),
+      ...(!partText((valuesOf(c).hrms as Json | undefined)?.found).trim() && this.kept(p).reportMatches.get(c.id)?.candidates?.length ? ['Choose the found m/z from the values listed under the HRMS boxes.'] : []),
     ];
     if (said.length) this.host.flash(said.join(' '), failed.length ? 10000 : undefined);
   }
@@ -6238,9 +6243,9 @@ export class SiMode {
   /** The found-m/z note and the "differs" warning, once the reports are read; fills Found when it should be. */
   private paintReports(c: SiCompound): void {
     const p = this.project!;
-    const note = this.page.querySelector<HTMLElement>('.si-found-note');
+    const note = this.page.querySelector<HTMLElement>('.si-found-note'), picks = this.page.querySelector<HTMLElement>('.si-found-picks');
     if (!note) return;
-    if (!reportItems(c).length) { note.hidden = true; this.reportMatches.delete(c.id); return; }
+    if (!reportItems(c).length) { note.hidden = true; if (picks) picks.hidden = true; this.reportMatches.delete(c.id); return; }
     const shownFor = this.pick;
     void this.reportMatch(c, p).then(async (m) => {
       if (m === undefined || this.project !== p || this.pick !== shownFor) return;
@@ -6274,19 +6279,41 @@ export class SiMode {
       if (fin && document.activeElement !== fin) this.showSaved(fin, partText(value.found));
       const tol = hrmsTolerance(p.settings);
       let text = '';
-      if (foundIsFromReport(value) && m?.unsure) text = `Found m/z from the report ${m.file}, which doesn’t say that it was measured: it may be the calculated value.`;
-      else if (foundIsFromReport(value)) text = `Found m/z from the report ${String((value[FOUND_FROM_KEY] as Json).file)}; type over it to use a different value.`;
+      const from = foundIsFromReport(value) ? value[FOUND_FROM_KEY] as Json : null, listed = m?.candidates ?? [];
+      if (from && !foundIsPicked(value) && listed.some((k) => k.unsure && k.file === from.file && formatMz(k.mz) === partText(value.found).trim())) text = `Found m/z from the report ${String(from.file)}, which doesn’t say that it was measured: it may be the calculated value.`;
+      else if (from) text = `Found m/z from the report ${String((value[FOUND_FROM_KEY] as Json).file)}; type over it to use a different value.`;
       else if (!m) text = `No m/z within ±${tol} ppm of the expected ion was found in the report files.`;
       else {
         const found = parseNumber(partText(value.found));
-        if (found === null && m.unsure) text = `The report ${m.file} gives ${m.mz.toFixed(4)}, but it may be the calculated value: nothing there says that it was measured. Type the measured value.`;
-        else if (found === null) text = `The reports give ${m.mz.toFixed(4)} (${m.file}).`;
+        if (found === null) text = listed.length ? '' : `The reports give ${m.mz.toFixed(4)} (${m.file}).`;
         else if (m.unsure) text = `Your value; the report ${m.file} gives ${m.mz.toFixed(4)}, which may be the calculated value.`;
         else text = Math.abs(((found - m.mz) / m.mz) * 1e6) > tol ? `Your value is kept; the report ${m.file} gives ${m.mz.toFixed(4)}.` : `Your value; the report ${m.file} gives ${m.mz.toFixed(4)}.`;
       }
       note.textContent = text;
       note.hidden = !text;
+      if (picks) this.paintPicks(c, picks, listed.filter((k) => formatMz(k.mz) !== partText(value.found).trim()));
     });
+  }
+
+  /** The values the reports give for the ion, each with a button that puts it in the Found box, its error, and the line and file it is from. */
+  private paintPicks(c: SiCompound, box: HTMLElement, list: readonly Candidate[]): void {
+    const p = this.project!;
+    box.hidden = !list.length;
+    box.replaceChildren(...list.map((k) => {
+      const row = el('div', 'si-found-pick'), mz = formatMz(k.mz), use = el('button', 'si-link', `Use ${mz}`);
+      use.type = 'button';
+      use.disabled = p.readOnly;
+      use.addEventListener('click', () => void this.act(async () => {
+        const v = structuredClone((valuesOf(c).hrms ?? {}) as Json);
+        pickFound(v, k);
+        await p.setValue(c, 'hrms', v);
+      }, false, c));
+      const ppm = `${k.ppm < 0 ? '\u2212' : '+'}${Math.abs(k.ppm).toFixed(1)} ppm`, line = k.line ? `${k.line.head ? `${k.line.head}: ` : ''}${k.line.row}` : '';
+      const what = el('span', 'si-report-what muted', [ppm, ...(k.unsure ? ['may be the calculated value'] : []), ...(line ? [`\u201c${line}\u201d`] : []), k.file].join(' \u00b7 '));
+      what.title = `${line ? `${line}\n` : ''}${k.file}`;
+      row.append(use, what);
+      return row;
+    }));
   }
 
   // ---------------------------------------------------------------- the Warnings page

@@ -6,7 +6,7 @@
 // N 14.00307400, O 15.99491462) less one electron, 0.00054858 (CODATA 2018): benzocaine C9H11NO2 [M+H]+ = 166.0863.
 import { describe, expect, it } from 'vitest';
 import type { Peak } from '../src/si/chem';
-import { chooseMatch, decodeAsdfLine, differsMessage, readJcamp, readNetcdf, readReport, updateFound } from '../src/si/ms-reports';
+import { chooseMatch, decodeAsdfLine, differsMessage, formatMz, readJcamp, readNetcdf, readReport, updateFound } from '../src/si/ms-reports';
 import * as I from '../src/si/si-import';
 import { matchingBlocks } from '../src/si/py';
 import { rowFields } from '../src/si/ms-parse';
@@ -18,11 +18,12 @@ const CALC = 166.0863, FOUND = 166.0871;
 const c = CALC.toFixed(4), f = FOUND.toFixed(4);
 const bytes = (t: string) => new TextEncoder().encode(t);
 const peaks: Peak[] = [{ mz: 166.08626, abundance: 100, formula: 'C9H12NO2', mono: true }];
-/** What the Found box holds after a report is added. */
+/** The value offered first for the Found box and not said to be perhaps the calculated one ('' for none): a report's text never fills the box itself. */
 const filled = async (text: string, name = 'a.txt'): Promise<string> => {
   const value: Record<string, unknown> = { found: '' };
-  updateFound(value, chooseMatch([await readReport(bytes(text), name)], peaks, 10));
-  return String(value.found);
+  const m = chooseMatch([await readReport(bytes(text), name)], peaks, 10);
+  expect(updateFound(value, m)).toBe('');
+  return m && !m.unsure ? formatMz(m.mz) : '';
 };
 /** A header and a row, in each layout a report has. */
 const layouts = (head: string[], row: string[]): [string, string][] => [[',', 'a.csv'], [';', 'a.csv'], ['\t', 'a.txt'], ['    ', 'a.txt']].map(([sep, name]) => [`${head.join(sep)}\n${row.join(sep)}\n`, name]);
