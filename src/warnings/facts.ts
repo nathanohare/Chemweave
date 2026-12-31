@@ -8,7 +8,7 @@ import type { Atom, Bond, Doc } from '../model';
 import { SYMBOLS, elementNumber } from '../chem/elements';
 import { labelWithoutCharge } from '../chem/hydrogen-count';
 import { chargeBeside, labelCharge } from '../label-charge';
-import { plainText } from '../richtext';
+import { chemText } from '../chem/species';
 import { hashOf } from '../text/hash';
 import type { Finding } from './control';
 
@@ -52,7 +52,7 @@ export function factsCode(doc: Doc, kind: 'atom' | 'bond' | 'caption' | 'shape',
     if (b) parts.push(bond(b), [around(doc, doc.atoms.get(b.a1)), around(doc, doc.atoms.get(b.a2))].sort().join(';'));
   } else if (kind === 'caption') {
     const c = doc.captions.get(id);
-    if (c && f.facts === undefined) parts.push(plainText(c.runs).trim());
+    if (c && f.facts === undefined) parts.push(chemText(c.runs).trim());
   } else parts.push((doc.shapes.get(id)?.repeat ?? '').trim());
   return hashOf(parts.join('\n'));
 }

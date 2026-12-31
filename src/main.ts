@@ -22723,7 +22723,8 @@ function updateWarnings(): void {
   if (off !== warnOff) { if (warnOff !== null) { renderer.repaintAll(); editor.requestScene(); } warnOff = off; }
   const n = canvasWarnings.items('list').length;
   $('#warnings-count').textContent = n ? String(n) : '';
-  warningsBox.set(n, doc.atoms.size > 0 || [...doc.shapes.values()].some((s) => s.plate?.kind === 'mo' && !!s.plate.mo?.dsplit));
+  // (one with only text can still have an ignored warning, or a type off, to bring back)
+  warningsBox.set(n, doc.atoms.size > 0 || [...doc.shapes.values()].some((s) => s.plate?.kind === 'mo' && !!s.plate.mo?.dsplit) || !!warningsOffHere()?.length || canvasWarnings.ignored().length > 0);
   canvasList.draw($('#warnings-body'));
   reviewAgain();
 }

@@ -11,6 +11,7 @@ import { projectWarnings } from '../src/si/project-warnings';
 import { itemsOf } from '../src/si/merge/items';
 import { IGNORED, projectIgnores, siShown, siTypesOff, siWarningType, storeSiTypesOff, TYPES_OFF } from '../src/si/warning-types';
 import { siWarnings, type AnyWarning } from '../src/ui/si-warnings';
+import { offTypes } from '../src/ui/warnings-view';
 import type { SiWarning } from '../src/si/checks';
 
 async function project() {
@@ -134,6 +135,16 @@ describe('the shared choices on an SI project', () => {
     expect(siTypesOff(back.settings)).toEqual(['si.hrms-mass']);
     expect(Object.keys(back.settings[IGNORED] as object)).toHaveLength(2);
     expect(p.compounds).toHaveLength(1);
+  });
+
+  it('show a type turned off while a structure of the project was drawn, and turn it on again', async () => {
+    const { host, done } = await rig();
+    host.setOffHere('structure.too-many-bonds', true);
+    await done();
+    expect(offTypes(host).here).toEqual(['structure.too-many-bonds']);
+    host.restoreAll();
+    await done();
+    expect(host.fileOff()).toBeUndefined();
   });
 
   it('keeps the reason given', async () => {

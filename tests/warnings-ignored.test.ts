@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
 import { Editor } from '../src/editor/editor';
 import { factsCode } from '../src/warnings/facts';
+import { stereoKey } from '../src/chem/stereo';
 import { StructureChecks } from '../src/chem/warnings';
 import { fixWarning, ignoreWarnings, restoreWarnings, type Found } from '../src/warnings/drawing';
 import { structureFound } from '../src/ui/mode-problems';
@@ -111,6 +112,34 @@ describe('an ignored warning', () => {
     expect(seen()).toBe(true);
     doc.edit('Restore', () => restoreWarnings(doc, [{ kind: 'bond', id: b, f }], () => []));
     expect(seen()).toBe(false);
+  });
+
+  it("on any bond of a ring by another program counts for the ring's warning, until it is restored", () => {
+    const doc = new Doc(), bonds: number[] = [];
+    doc.edit('Draw', () => { const at = [0, 1, 2].map((i) => doc.addAtom(100 + 14.4 * i, 100).id); at.forEach((a, i) => bonds.push(doc.addBond(a, at[(i + 1) % 3]).id)); });
+    const checks = new StructureChecks(doc), f = { type: 'structure.not-aromatic', text: 'x', ring: bonds } as const;
+    const seen = () => (checks as unknown as { ignoredHere(k: string, x: unknown, f: unknown): boolean }).ignoredHere('bond', doc.bonds.get(bonds[0]), f);
+    expect(seen()).toBe(false);
+    doc.edit('Mark', () => doc.updateBond(bonds[2], { ignoreWarnings: true }));
+    expect(seen()).toBe(true);
+    doc.edit('Restore', () => restoreWarnings(doc, [{ kind: 'bond', id: bonds[0], f: { ...f, ring: [...bonds] } }], () => []));
+    expect(seen()).toBe(false);
+  });
+
+  it('is kept for what a stereo label says, however Settings shows it', () => {
+    expect(['(R)', 'R'].map(stereoKey)).toEqual(['R', 'R']);
+    expect(['(Ra)', 'M', '(M)'].map(stereoKey)).toEqual(['Ra', 'Ra', 'Ra']);
+    expect(stereoKey('(R*)')).toBe('(R*)');
+  });
+
+  it('in a text box comes back when a digit is raised instead of lowered', () => {
+    const doc = new Doc();
+    let id = 0;
+    const code = () => factsCode(doc, 'caption', id, { type: 'structure.ion-charge', text: 'x' });
+    doc.edit('Type', () => { id = doc.addCaption({ x: 100, y: 100, runs: [{ text: 'SO' }, { text: '4', sub: true }, { text: '2+', sup: true }] } as never).id; });
+    const was = code();
+    doc.edit('Raise', () => doc.updateCaption(id, { runs: [{ text: 'SO' }, { text: '42+', sup: true }] } as never));
+    expect(code()).not.toBe(was);
   });
 
   it('is not taken along by something elsewhere in the drawing', () => {

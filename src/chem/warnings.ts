@@ -9,7 +9,7 @@ import { isMetalAtom, isOxideBond, joinValence, LONG_BOND, otherIsMetal, outside
 import { metalCarbonyl, ringAround } from './hapto';
 import { aromaticAsSingle, aromaticBondInRing, drawnAsSingle, ringDoubles } from './aromatic';
 import { lineLigands } from './hapto-kekule';
-import { onContactsOnly, stereoDisagrees } from './stereo';
+import { onContactsOnly, stereoDisagrees, stereoKey } from './stereo';
 import { outerSphere } from './outer-sphere';
 import { bracketedSalt, carbeneHydrogens, holdsMetal, isMetal, leadingMetal, LONE_PAIR_DONORS, SYMBOLS, elementNumber, hypervalentAnionMax, maxValence, minValence, statedH, valenceOfBonds } from './elements';
 import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
@@ -259,7 +259,7 @@ const readWrongly = (label: string, doubt: LabelDoubt | 'carbon'): string =>
 
 /** A stereo label from the file that the rules don't agree with (the file's stays). */
 const stereoFinding = (what: string, d: { file: string; rules: string }): Finding => ({
-  type: 'structure.stereo-label', text: `${what} says ${d.file}, but the structure is ${d.rules}. A group label may be read differently.`, facts: `${d.file}>${d.rules}`, fix: 'stereo',
+  type: 'structure.stereo-label', text: `${what} says ${d.file}, but the structure is ${d.rules}. A group label may be read differently.`, facts: `${stereoKey(d.file)}>${stereoKey(d.rules)}`, fix: 'stereo',
 });
 
 /** Whether an N is the one of an isocyanide drawn without its charges on a metal, M–C≡N–R: the usual way to draw one, though its N then has four bonds. */
@@ -1077,7 +1077,7 @@ export class StructureChecks {
     // (a double bond's E or Z was ignored on its first atom before each warning was ignored on its own)
     if (kind === 'bond' && f.type === 'structure.stereo-label') { const a = this.doc.atoms.get(this.doc.bonds.get(x.id)!.a1); return a?.ignoreWarnings && !a.ignored ? [x, a] : [x]; }
     if (!f.ring) return [x];
-    return [x, ...f.ring.map((id) => this.doc.bonds.get(id)).filter((b): b is Bond => !!b?.ignored)];
+    return [x, ...f.ring.map((id) => this.doc.bonds.get(id)).filter((b): b is Bond => !!(b?.ignored || b?.ignoreWarnings))];
   }
 
   private ignoredHere(kind: ProblemKind, x: Ignores & { id: number }, f: Finding): boolean {

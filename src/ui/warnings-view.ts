@@ -72,10 +72,10 @@ export function hiddenText(ignored: number, off: number): string {
   return [...(ignored ? [`${ignored} ignored`] : []), ...(off ? [`${plural(off, 'type')} off`] : [])].join(', ');
 }
 
-/** The types off for the file, and those off everywhere (each once). */
+/** The types off for the file, and those off everywhere (each once). An SI project's own page has those turned off while one of its structures was drawn too. */
 export function offTypes(host: Pick<WarningsHost, 'area' | 'fileOff'>): { here: string[]; everywhere: string[] } {
   const everywhere = typesOff(host.area).map((t) => t.id);
-  const here = [...new Set((host.fileOff() ?? []).map(currentId))].filter((id) => !everywhere.includes(id) && (warningType(id)?.area ?? host.area) === host.area);
+  const here = [...new Set((host.fileOff() ?? []).map(currentId))].filter((id) => !everywhere.includes(id) && (host.area === 'si' || (warningType(id)?.area ?? host.area) === host.area));
   return { here, everywhere };
 }
 

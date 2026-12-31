@@ -64,6 +64,7 @@ export function restoreWarnings(doc: Doc, list: readonly Found[], all: (kind: On
       for (const b of f.ring ?? []) {
         const other = b === id ? undefined : doc.bonds.get(b);
         if (other?.ignored) put(doc, 'bond', b, { ignored: withIgnored(other.ignored, f.type, null) });
+        else if (other?.ignoreWarnings) put(doc, 'bond', b, { ignored: withIgnored(allOf('bond', b), f.type, null) });
       }
     }
     // (a double bond's, ignored by an older version on its first atom: what else is found there stays so)
