@@ -12,7 +12,6 @@ import { lobeRects, lobesOn } from '../src/chem/lobe-room';
 import { labelRects } from '../src/chem/orbitals';
 import { chargeInk, labelBonds, labelSpec, layoutLabel } from '../src/chem/labels';
 import { shapeOrder } from '../src/objects';
-import { stackItems } from '../src/editor/stacking';
 import { arialWidth } from '../src/text-metrics';
 import type { V3 } from '../src/chem/perspective';
 import type { Rect } from '../src/geom';
@@ -325,26 +324,6 @@ it('numbers on a two-atom system flipped with it are not taken as moved by hand'
     pick(ed, atoms, piParts(doc).map((s) => s.id));
     ed.flip(way);
     expect(marks(doc).map(movedByHand)).toEqual([false, false]);
-  }
-});
-
-/** The lobes to see, from the back to the front, with how near the reader each one's atom is and whether it is on the near side. */
-const stacked = (doc: Doc) => { const at = new Map(stackItems(doc).flatMap((i) => (i.kind === 'structure' ? [] : i.ids)).map((id, k) => [id, k])); return piParts(doc).filter((s) => shows(s)).sort((p, q) => at.get(p.id)! - at.get(q.id)!).map((s) => ({ z: doc.atoms.get(s.pin!.ref[0])!.depth ?? 0, near: s.orb!.up![2] * (s.orb!.part % 2 ? -1 : 1) > 0 })); };
-
-it('stacks the lobes by depth, also after a tilted molecule is rotated in its own plane', () => {
-  for (const patch of [{}, SIZED, { side: undefined }, { style: 'matte' }] as PiPatch[]) {
-    const { doc, atoms } = sixRing();
-    start(doc, atoms, 0, patch);
-    turn(doc, [1, 0, 0], 65);
-    const up = piParts(doc)[0].orb!.up as [number, number, number];
-    for (let k = 0; k < 4; k++) {
-      const l = stacked(doc);
-      expect(l).toHaveLength(12);
-      // (the far side of the ring's plane behind the near one, and on each side the farther atoms first)
-      expect(l.map((x) => x.near)).toEqual([...Array(6).fill(false), ...Array(6).fill(true)]);
-      for (const side of [l.slice(0, 6), l.slice(6)]) for (let i = 1; i < 6; i++) expect(side[i].z).toBeGreaterThan(side[i - 1].z - 0.06);
-      turn(doc, up, 75);
-    }
   }
 });
 

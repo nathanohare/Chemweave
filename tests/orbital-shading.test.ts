@@ -8,6 +8,7 @@ import { ORBITAL_LOBE } from '../src/design/geo';
 import { putOrbital, readOrbital, redrawOrbital, type OrbitalLook, type OrbitalSpec } from '../src/chem/orbitals';
 import { clearTurn, readPi, redrawPi, shows, type PiLook } from '../src/chem/pi-orbitals';
 import { shapeAxis } from '../src/chem/pins';
+import { stackItems } from '../src/editor/stacking';
 import { fillShade, shadedPieces, shadeStops } from '../src/render/fills';
 import { pictureSvg, recordPicture } from '../src/render/picture';
 import { readCdxml } from '../src/io/cdxml';
@@ -244,4 +245,33 @@ describe('Tilt Molecule', () => {
     expect(clearTurn([line, line.map((p) => ({ x: p.x, y: p.y + 80 }))], 7.2)).toBe(0);
     expect(clearTurn([], 7.2)).toBe(0);
   });
+});
+
+/** The lobes to see, from the back to the front, with how near the reader each one's atom is and whether it is on the near side. */
+const stacked = (doc: Doc) => { const at = new Map(stackItems(doc).flatMap((i) => (i.kind === 'structure' ? [] : i.ids)).map((id, k) => [id, k])); return piParts(doc).filter((s) => shows(s)).sort((p, q) => at.get(p.id)! - at.get(q.id)!).map((s) => ({ z: doc.atoms.get(s.pin!.ref[0])!.depth ?? 0, near: s.orb!.up![2] * (s.orb!.part % 2 ? -1 : 1) > 0 })); };
+
+it('stacks the lobes by depth, also after a tilted molecule is rotated in its own plane', () => {
+  for (const patch of [{}, { equal: undefined }, { side: undefined }, { style: 'matte' }] as Partial<PiLook>[]) {
+    const { doc, atoms } = sixRing();
+    addPi(doc, atoms, { side: true, equal: true, ...patch });
+    turn(doc, [1, 0, 0], 65);
+    const up = piParts(doc)[0].orb!.up as [number, number, number];
+    for (let k = 0; k < 4; k++) {
+      const l = stacked(doc);
+      expect(l).toHaveLength(12);
+      // (the far side of the ring's plane behind the near one, and on each side the farther atoms first)
+      expect(l.map((x) => x.near)).toEqual([...Array(6).fill(false), ...Array(6).fill(true)]);
+      for (const side of [l.slice(0, 6), l.slice(6)]) for (let i = 1; i < 6; i++) expect(side[i].z).toBeGreaterThan(side[i - 1].z - 0.06);
+      turn(doc, up, 75);
+    }
+  }
+});
+
+it('has the near lobes of a tilted phenoxide over its bonds, also where they lie over the O', () => {
+  const { doc, atoms } = build([{}, {}, {}, {}, {}, {}, { z: 8, charge: -1 }], [[0, 1, 2], [1, 2, 1], [2, 3, 2], [3, 4, 1], [4, 5, 2], [5, 0, 1], [0, 6, 1]], 6);
+  addPi(doc, atoms, { side: true, equal: true, level: -1 });
+  for (const deg of [65, 15]) {
+    turn(doc, [1, 0, 0], deg);
+    for (const s of seen(doc)) expect(over(doc, s)).toBe(s.orb!.up![2] * (s.orb!.part % 2 ? -1 : 1) > 0);
+  }
 });
