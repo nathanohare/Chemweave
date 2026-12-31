@@ -291,10 +291,13 @@ export class WarningsBox extends DropBox {
 
   private show(n: number): void {
     const hidden = this.button.disabled ? '' : this.hidden(!!this.file);
+    const ok = this.text ? 'No structure problems' : hidden ? 'No problems listed' : 'No problems';
     this.button.classList.toggle('has', n > 0);
     this.button.innerHTML = n
       ? `${WARN_ICON}<span>${n} warning${n === 1 ? '' : 's'}</span><span class="cr-chev" aria-hidden="true">▾</span>`
-      : `<span class="cr-ok" aria-hidden="true">✓</span><span>${this.text ? 'No structure problems' : hidden ? 'No problems listed' : 'No problems'}</span>`;
+      : `<span class="cr-ok" aria-hidden="true">✓</span><span>${ok}</span>`;
+    // (a narrow row shows the ✓ alone: app.css, row-tight)
+    if (!n && !this.button.disabled) this.button.title = `${ok}. ${this.button.title}`;
     if (hidden) this.button.title += ` (${hidden})`;
     this.button.setAttribute('aria-label', n ? `${n} warning${n === 1 ? '' : 's'}: show the list` : this.button.disabled ? 'No problems: nothing to check' : this.text ? `No structure problems${hidden ? `, ${hidden}` : ''}: show the list, with those of the text` : hidden ? `No problems listed, ${hidden}: show the list` : 'No problems found');
   }

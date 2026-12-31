@@ -1,0 +1,1 @@
+Fixed: Presentation, in the desktop app with Touch Mode on: in a window 1366 pixels wide, the open files’ tabs are back on the one row with the ribbon’s tabs. Where that row is short of room, the warnings box shows its ✓ alone while there are no problems, and its tooltip says the rest.
