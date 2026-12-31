@@ -37,6 +37,12 @@ const ACIDS: [string, number][] = [
   // 82, 3928
   ['CC(=NO)c1ccccc1', 11.48], ['CC(=O)C=NO', 8.3], ['O=C(C=NO)c1ccccc1', 8.3],
   ['C[n+]1ccccc1C=NO', 8.0], ['C[n+]1ccc(C=NO)cc1', 8.5], ['C[n+]1cccc(C=NO)c1', 9.2],
+  // pyridone-type N–H: 2- and 4-pyridone, Brown, McDaniel and Häfliger, in Braude and Nachod,
+  // Determination of Organic Structures by Physical Methods, Academic Press, 1955; pyridazin-3-one,
+  // pyrazin-2-one and pyrimidin-2-one, Albert and Phillips, J. Chem. Soc. 1956, 1294; cytosine,
+  // Dawson et al., Data for Biochemical Research, Clarendon Press
+  ['O=c1cccc[nH]1', 11.62], ['O=c1cc[nH]cc1', 11.09], ['O=c1cccn[nH]1', 10.46], ['O=c1cncc[nH]1', 8.23],
+  ['O=c1nccc[nH]1', 9.17], ['Nc1cc[nH]c(=O)n1', 12.2],
 ];
 
 // [SMILES, measured pKa of the conjugate acid of the most basic atom]

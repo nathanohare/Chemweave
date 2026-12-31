@@ -491,7 +491,31 @@ export function estimatePka(json: string, extras?: PkaExtras): PkaSite[] {
         add(a, 'acid', v, k === 3 ? 'tetrazole NH' : 'azole NH');
       } else if (r6) {
         const co = heavy(a).filter((b) => oxo(b).length || nb[b].some(([c, bo]) => bo === 2 && z[c] === 8)).length;
-        if (co) add(a, 'acid', co >= 2 ? 9.4 : 11.6, co >= 2 ? 'uracil-type NH' : 'pyridone NH');
+        // a pyridine-type N elsewhere in the ring pulls the charge of the anion as a Hammett aza
+        // group does (ρ about 3.6, fitted to measured 2-pyridone, pyridazinone, pyrimidinone,
+        // pyrazinone, quinazolinone and quinoxalinone values in water, a quarter held back)
+        const azaSum = (): number => {
+          const dist = new Map<number, number>([[a, 0]]);
+          const queue = [a];
+          while (queue.length) { const x = queue.shift()!; for (const b of heavy(x)) if (r6.includes(b) && !dist.has(b)) { dist.set(b, dist.get(x)! + 1); queue.push(b); } }
+          let sum = 0;
+          for (const b of r6) {
+            if (b === a) continue;
+            const d = dist.get(b)!;
+            if (z[b] === 7 && !hs[b] && deg(b) === 2 && chg[b] === 0) sum += d === 1 ? 0.5 : d === 2 ? SIGMA.aza[0] : SIGMA.aza[1];
+            // and the groups on the ring carbons (an amino group pushes back: cytosine)
+            if (z[b] !== 6) continue;
+            for (const x of heavy(b)) {
+              if (r6.includes(x) || oxo(b).includes(x) || ringsOf(x).some((r) => ringsOf(b).includes(r))) continue;
+              const sg = SIGMA[key(x, b)];
+              if (sg) sum += d === 2 ? sg[0] : d === 3 ? sg[1] : Math.max(sg[0], sg[1]);
+            }
+          }
+          return sum;
+        };
+        if (co === 1) add(a, 'acid', 11.6 - 3.6 * azaSum(), 'pyridone NH');
+        else if (co >= 2) add(a, 'acid', 9.4, 'uracil-type NH');
+        else if (r6.some((b) => oxo(b).length && !heavy(a).includes(b))) add(a, 'acid', 11.1, 'pyridone NH'); // a 4-pyridone
       }
     }
     if (z[a] === 6 && hs[a] && sp3C(a)) {
