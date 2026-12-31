@@ -225,10 +225,11 @@ class EqReader {
       case 's':
         if (args.length > 1) return `\\begin{matrix}${args.join(' \\\\ ')}\\end{matrix}`;
         return !all ? '' : has('up') ? `^{${all}}` : has('do') ? `_{${all}}` : all;
-      // a border: a line over or under it as a bar, one beside it as an upright bracket; a whole box is left out, what is in it kept
+      // a border: a line over or under it as a bar, one beside it as an upright bracket; none given, a whole box
       default: {
         const top = !!has('to'), bottom = !!has('bo'), left = !!has('le'), right = !!has('ri');
-        const barred = top && !(bottom && left && right) ? `\\overline{${one}}` : one, under = bottom && !(top && left && right) ? `\\underline{${barred}}` : barred;
+        if (top === bottom && bottom === left && left === right) return one && `\\boxed{${one}}`;
+        const barred = top ? `\\overline{${one}}` : one, under = bottom ? `\\underline{${barred}}` : barred;
         return left !== right || (left && !top && !bottom) ? `\\left${left ? '|' : '.'}${under}\\right${right ? '|' : '.'}` : under;
       }
     }

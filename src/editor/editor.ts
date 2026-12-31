@@ -93,7 +93,7 @@ import {
   sproutDir, sprout, bondTo, bondLength, straightenAt, linearDir, atomAt, freeRing, fusedRing, fuseSide, ringOnAtom, ringDir,
   placeRing, ringAtomsAt, ringDoubles, chainPoints, chainFrom, MERGE_FRACTION,
 } from '../chem/chemgeom';
-import { isChiralFlag } from '../chem/chiral-flag';
+import { carryFlag, isChiralFlag, looseFlagMoves } from '../chem/chiral-flag';
 import { displayForOrder, dropSecondLine } from './bond-styles';
 import { keymap, chordOf, parseAction, KeyContext } from './keymap';
 import { boxKeepsKey } from './field-keys';
@@ -4049,7 +4049,8 @@ export class Editor {
         const to = end.atom ?? bondTo(doc, a, end.pt, t.order, t.display, 6, false, this.pickableAtom);
         if (end.atom) {
           const ex = doc.bondBetween(a.id, end.atom.id);
-          if (!ex) doc.addBond(a.id, end.atom.id, t.order, t.display);
+          // (a ring's bond drawn again bold, hashed or dashed says what the chair's wavy bond left open, as one given that look does)
+          if (!ex) doc.setsWavy(doc.addBond(a.id, end.atom.id, t.order, t.display));
           // (drawn from one end to the other of a bond it would change, a double, triple or aromatic bond tool changes it as
           // a click on it does: clickBond. One that is already as the tool makes it is left as it is: a click
           // would turn its second line to another side)
@@ -8618,7 +8619,9 @@ export class Editor {
     this.bracketsHeld = fit.left > 0;
     const moves = fit.layouts.flatMap((l) => l.atoms), looks = fit.layouts.flatMap((l) => l.bonds);
     if (!moves.length && !looks.length) return false;
+    const flags = looseFlagMoves(doc, new Map(moves));
     doc.edit('Clean Up Structure', () => {
+      for (const { flag, atom, by } of flags) carryFlag(doc, flag, atom, by);
       for (const [id, p] of moves) doc.updateAtom(id, p);
       for (const [id, d] of looks) doc.updateBond(id, d);
       for (const [id, at] of fit.brackets) doc.updateShape(id, at);
