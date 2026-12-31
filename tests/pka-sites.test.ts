@@ -87,6 +87,33 @@ describe('weak acids in the same list', () => {
     expect(pkaMarks(s, at)).toEqual({ atoms: [0, 3], numbers: [{ atom: 5, text: '1' }, { atom: 0, text: '2' }, { atom: 3, text: '2' }] });
     expect(htmlOf('CC(=O)CCO')).toContain('(2 positions)');
   });
+  // no source needed from here on: which reasons are told and how, not a value
+  it("does not tell one site's own group as a substituent on the other", () => {
+    const all = (smiles: string) => acids(smiles).flatMap((s) => [...(s.next?.reasons ?? []), ...(s.next?.against ?? [])].map((f) => f.text)).join(' ');
+    for (const smiles of ['C#CCN', 'NCCS(C)(=O)=O', 'NC(Cc1ccccc1)C(=O)O']) expect(all(smiles), smiles).not.toMatch(/has an? .*doesn't/);
+    // an alkyne against an amine: the orbital outweighs the atom (the usual exception to the ARIO order)
+    expect(acids('C#CCN')[0].next).toMatchObject({ verdict: 'explained', classes: ['orbital'], against: [{ cls: 'atom' }] });
+  });
+  it('says site 1 has lost its H⁺ only where water would take it', () => {
+    expect(acids('CC(=O)c1ccc(O)cc1')[1].note).toMatch(/Assumes site 1/);
+    for (const smiles of ['NCCS(C)(=O)=O', 'CC(=O)Nc1ccc(C)cc1', 'COC(=O)CCC(C)=O']) for (const s of acids(smiles)) expect(s.note ?? '', smiles).not.toMatch(/Assumes/);
+  });
+  it('knows a parent compound beside its counterion, but not mixed with another of its class', () => {
+    expect(acids('Cn1cc[n+](C)c1.[I-]')[0].weak?.measured).toBe(true);
+    expect(acids('CC(C)=O.CCC(C)=O')[0].weak?.measured).toBeUndefined();
+  });
+  it('names the parent of a weak site in a molecule too large to explain', () => {
+    expect(acids(`${'C'.repeat(125)}C(C)=O`)[0].note).toContain('Estimated from acetone');
+  });
+  it('tells the pull of a sulfonyl group and the polarizability of sulfur, not a C=S bond', () => {
+    expect(acids('CS(C)(=O)=O')[0].known!.classes).toEqual(['induction']);
+    expect(acids('CS(C)=O')[0].known!.classes).toEqual(['induction']);
+    expect(acids('C1CSCSC1')[0].known!.reasons[0].text).toMatch(/large and polarizable/);
+  });
+  it('names a parent as it is written inside a sentence', () => {
+    expect(acids('CCn1cc[n+](C)c1')[0].note).toContain('from 1,3-dimethylimidazolium');
+    expect(acids('CCNC(C)=O').find((s) => s.weak?.solvent === 'DMSO')!.note).toContain('from N-methylacetamide');
+  });
   it('gives no order to two sites whose estimates overlap', () => {
     // 5-hydroxy-2-pentanone: no source needed, the wording for overlapping ranges only
     const first = acids('CC(=O)CCCCCO')[0];

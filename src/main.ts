@@ -97,6 +97,7 @@ import { analysisPrefs, setAnalysisPrefs, onAnalysisPrefs, parseAnalysisPrefs, c
 import { newCalc } from './chem/bench';
 import { dragRow } from './ui/row-drag';
 import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type AnalysisSettingsHost } from './ui/analysis-settings';
+import type { ExplainedSite } from './chem/pka-sites';
 import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, withNotes, countedRow, descriptorRuns, tiedDescriptorRuns, newDescriptors, nameHtml, pkaMarks, pkaDrawingAtoms, pkaPreview, pkaPreviewLabel, openSections, reopenSections, type NameState } from './ui/analysis-panel';
 import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, placeUnderText, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
@@ -21742,13 +21743,14 @@ renderer.overlay.addEventListener('pointermove', (e) => {
   const s = !e.buttons && pkaMarked && editor.hasMarks && editor.tool.kind === 'select' ? pkaSiteOf(pkaSiteAt(pkaMarked)) : null;
   const box = s && renderer.overlay.getBoundingClientRect(), h = box && editor.hitTest(renderer.toDoc(e.clientX - box.left, e.clientY - box.top));
   const atom = h?.kind === 'atom' ? h.id : -1, kind = s?.sites[s.at].kind;
-  const own = s && atom >= 0 ? s.ids.indexOf(atom) : -1;
-  const at = s && own >= 0 ? s.sites.findIndex((x) => x.kind === kind && (x.weak?.alike ?? [x.atom]).includes(own)) : -1;
-  const over = at < 0 ? -1 : own;
-  if (over === pkaOver) return;
+  // (an abbreviation holds several of the counted atoms: the one that is a site is meant)
+  const meant = (x: ExplainedSite) => (x.weak?.alike ?? [x.atom]).find((k) => s!.ids[k] === atom);
+  const at = s && atom >= 0 ? s.sites.findIndex((x) => x.kind === kind && meant(x) !== undefined) : -1;
+  const own = at < 0 ? -1 : meant(s!.sites[at])!;
+  if (own === pkaOver) return;
   window.clearTimeout(pkaRest);
   if (pkaOver >= 0) endPkaShow();
-  pkaOver = over;
+  pkaOver = own;
   const site = at >= 0 && pkaSiteAt(`${s!.i}:${at}`);
   if (site) pkaRest = window.setTimeout(() => void showPka(site, undefined, own), 150);
 });

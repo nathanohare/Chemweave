@@ -143,6 +143,12 @@ async function openSite(doc: Doc, id: number, z: number, form: SiteForm, layOut:
   if (!a.label || ONE_ATOM.test(a.label.trim())) return a.label || a.z === z ? id : null;
   const made = await openLabel(doc, id, layOut);
   const fits = made.filter((x) => { const m = doc.atoms.get(x)!; return !m.label && m.z === z && (form !== 'base' || m.charge < 0 || undrawnHydrogens(doc, x) > 0); });
+  if (fits.length > 1 && z === 6) {
+    // (an acidic C–H is beside what stabilizes its anion: the CH₂ of an Et on a C=O, not its CH₃)
+    const pulls = (x: number) => doc.neighbors(x).some((n) => n.z === 15 || n.z === 16 || doc.bondOrderSum(n.id) !== doc.degree(n.id));
+    const beside = fits.filter(pulls);
+    if (beside.length === 1) return beside[0];
+  }
   // (two that could be meant: better none than the wrong one)
   return fits.length === 1 ? fits[0] : null;
 }

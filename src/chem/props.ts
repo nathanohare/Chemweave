@@ -278,10 +278,12 @@ export function panelProps(RDKit: any, mol: any): PanelProps {
       pka = listedSites(rules, detail);
       pkaLeftOut = detail.leftOut.length;
     } catch { /* the rules' own sites, without the weak ones */ }
-    pka = explainAllSites(RDKit, json, () => mol.get_smiles() as string, pka);
   } catch {
     pka = [];
   }
+  try {
+    pka = explainAllSites(RDKit, json, () => mol.get_smiles() as string, pka);
+  } catch { /* the sites without their reasons */ }
   let density: number | null = null;
   try {
     if (one) density = girolamiDensity(counts, d.amw, densityGroups(RDKit, mol, json));
