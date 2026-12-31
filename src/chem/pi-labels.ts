@@ -4,13 +4,14 @@
 
 import type { Doc, OrbitalTag, Pin, Shape } from '../model';
 import type { Rect, Vec } from '../geom';
-import { numberSize } from '../render/atom-marks';
 import { arialWidth } from '../text-metrics';
 import { ringsAmong } from './aromatic';
 import { hasLabel, labelGap, shapeCentre } from './orbitals';
 
 /** The gray of the numbers. */
 export const COEF_INK = '#555555';
+/** Their size for a label size: 5.5 pt beside 10 pt labels, smaller than an atom number, so that they stay in the background. */
+export const coefSize = (labelSize: number): number => Math.round(0.55 * labelSize * 100) / 100;
 
 /** A coefficient as it is written: two decimals, with a real minus sign, and no sign on a zero. */
 export const coefText = (c: number): string => { const t = Math.abs(c).toFixed(2); return c < 0 && Number(t) ? `−${t}` : t; };
@@ -28,7 +29,7 @@ export const putThere = (orb: OrbitalTag, pin: Pin): OrbitalTag => ({ ...orb, pi
 
 /** What a number is made of, for its text: in the font, size and color of `like`, another one, where given. */
 export const coefShape = (doc: Doc, text: string, like?: Pick<Shape, 'text'>): CoefShape => {
-  const { text: _, ...own } = like?.text?.runs.find((r) => r.text) ?? { text, size: Math.round(numberSize(doc.style.labelSize) * 100) / 100, color: COEF_INK };
+  const { text: _, ...own } = like?.text?.runs.find((r) => r.text) ?? { text, size: coefSize(doc.style.labelSize), color: COEF_INK };
   return coefBox(doc, { runs: [{ ...own, text }], ...(like?.text?.paras ? { paras: like.text.paras } : {}) });
 };
 type CoefShape = Omit<Shape, 'id'> & { text: NonNullable<Shape['text']> };

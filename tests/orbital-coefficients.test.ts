@@ -49,6 +49,8 @@ it('sized by coefficient, leaves out the lobes under the cutoff and writes their
   expect(withLobes(doc, atoms)).toEqual([0, 6, 7, 8]);
   const o = readPi(piParts(doc))!, at = written(doc, atoms);
   expect(Object.keys(at).map(Number)).toEqual([1, 2, 3, 4, 5]);
+  // (5.5 pt beside labels of 10 pt)
+  expect(new Set(marks(doc).map((s) => s.text!.runs[0].size))).toEqual(new Set([5.5]));
   for (const [i, t] of Object.entries(at)) expect(Number(t)).toBeCloseTo(o.c[o.atoms.indexOf(atoms[Number(i)])], 2);
   // (beside its own atom: nearer it than any other, on no bond, and no farther than about a bond and a half)
   for (const s of marks(doc)) {
