@@ -291,7 +291,7 @@ export const passwordMessage = (shown: string): string =>
   `${shown} can't be read: it is protected with a password. Open it in the program that made it, take the password off, save it again and add it again.`;
 
 /** Words of a calculated spectrum's title, also joined to others: "calc_benzocaine", "Calculation for …"; not "Calcitriol". */
-const CALC_TITLE = /calcd|calcul|calc(?![a-z])|theor(?:y|et)|simul|predict|expected|comput|in.?silico|isotop(?:e|ic)(?![a-z])|pattern/i;
+const CALC_TITLE = /calcd|calcul|calc(?![a-z])|theor(?:y|et|(?![a-z]))|simul|predict|expected|comput|in.?silico|isotop(?:e|ic)(?![a-z])|pattern/i;
 /** The titles in a file of peaks (MGF, JCAMP-DX), and in an XML one those of its spectra, its run's name and the names of the files it was made from. */
 const TITLES = /^[ \t]*(?:##)?TITLE=(.{0,200})/gim, XML_TITLES = /(?:\bname="spectrum title"[^<>]{0,300}?\bvalue="|<run\b[^<>]{0,300}?\bid="|<sourceFile\b[^<>]{0,300}?\bname="|<parentFile\b[^<>]{0,300}?\bfileName="|<nameOfFile>|<sampleName>)([^"<>]{0,200})/gi;
 /** Whether one of a data file's titles calls its spectrum calculated. */

@@ -186,7 +186,7 @@ describe('only a spectrum fills the Found box; a report\'s values are for the ch
     // (no source needed: a made-up peak)
     const mzml = (title: string, run = 'run1', file = 'run1.raw'): string => `<mzML><sourceFileList><sourceFile id="f" name="${file}" location="x"/></sourceFileList><run id="${run}"><spectrumList><spectrum id="scan=1"><cvParam accession="MS:1000511" value="1"/><cvParam accession="MS:1000127"/><cvParam cvRef="MS" accession="MS:1000796" name="spectrum title" value="${title}"/><binaryDataArrayList>${array('MS:1000514', 166.0869)}${array('MS:1000515', 100)}</binaryDataArrayList></spectrum></spectrumList></run></mzML>`;
     const after = async (text: string, name: string): Promise<unknown> => { const v = empty(); updateFound(v, await read(text, name)); return v.found; };
-    for (const x of ['calc_benzocaine', 'Calculation for C9H12NO2', 'benzocaine-calcd', 'Benzocaine (calc.)', 'theory_1', 'Simulation 3', 'predictedMS', 'Isotope_pattern', 'Computational']) {
+    for (const x of ['calc_benzocaine', 'Calculation for C9H12NO2', 'benzocaine-calcd', 'Benzocaine (calc.)', 'theory_1', 'benzocaine_theor', 'Simulation 3', 'predictedMS', 'Isotope_pattern', 'Computational']) {
       for (const [text, name] of [[mgf(x), 'a.mgf'], [jdx(x), 'a.jdx'], [mzml(x), 'a.mzML'], [mzml('scan 1', x), 'a.mzML'], [mzml('scan 1', 'run1', `${x}.txt`), 'a.mzML']]) expect(await after(text, name), text.slice(0, 400)).toBe('');
     }
     for (const x of ['Calcitriol standard', 'scan 12', 'calcium salt']) for (const [text, name] of [[mgf(x), 'a.mgf'], [jdx(x), 'a.jdx'], [mzml(x), 'a.mzML']]) expect(await after(text, name), `${name} ${x}`).toBe('166.0869');
