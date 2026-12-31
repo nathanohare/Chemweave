@@ -334,6 +334,26 @@ describe('lobes that face the viewer on a flat drawing', () => {
     }
   });
 
+  it('that are sideways on a C=O drawn before its other bonds are slanted once the orbitals are changed; ones turned with the molecule stay', () => {
+    const { doc, atoms } = acetone(90, false), L = doc.style.bondLength;
+    addPi(doc, atoms, { side: true });
+    for (const v of angles(doc, atoms)) expect(v.page).toBeCloseTo(90, 1);
+    redraw(doc, { near: true });
+    for (const v of angles(doc, atoms)) expect(v.page).toBeCloseTo(90, 1);
+    doc.edit('Draw', () => { for (const dx of [-0.87, 0.87]) doc.addBond(atoms[0], doc.addAtom(200 + dx * L, 200 + L / 2, 6).id, 1); });
+    redraw(doc, { near: undefined });
+    slanted(doc, atoms, 30);
+
+    // a level ketone turned by 40° and grown into an enone
+    const k = acetone(0), two = k.atoms.slice(0, 2);
+    addPi(k.doc, two, { side: true });
+    const c = Math.cos((40 * Math.PI) / 180), n = Math.sin((40 * Math.PI) / 180);
+    k.doc.edit('Rotate', () => k.atoms.map((id) => k.doc.atoms.get(id)!).forEach((a) => k.doc.updateAtom(a.id, { x: 200 + (a.x - 200) * c - (a.y - 200) * n, y: 200 + (a.x - 200) * n + (a.y - 200) * c })));
+    k.doc.edit('Draw', () => { const m = k.doc.atoms.get(k.atoms[2])!; k.doc.addBond(m.id, k.doc.addAtom(m.x, m.y - L, 6).id, 2); });
+    expect(readPi(piParts(k.doc))!.atoms.length).toBe(4);
+    for (const v of angles(k.doc, two)) expect(v.page).toBeCloseTo(40, 0);
+  });
+
   it('of a ketone stay turned with it through an edit beside it, and stand up again once View is changed and back', () => {
     const { doc, atoms } = acetone(0), two = atoms.slice(0, 2);
     addPi(doc, two, { side: true });
@@ -369,12 +389,10 @@ describe('lobes that face the viewer on a flat drawing', () => {
     }
     for (const n of [4, 6]) for (const by of [85, 90, 95, -90]) {
       const { doc, atoms } = made(n, by, flat);
-      const page = angles(doc, atoms)[0].page;
-      expect(page).toBeGreaterThan(29.9);
-      expect(page).toBeLessThan(60.1);
-      slanted(doc, atoms, page, 24.9);
+      // (a zigzag up the page: 30° off the bonds nearest to level; the angle from its two ends, checked here, is less exact)
+      slanted(doc, atoms, 60, 24.9);
       redraw(doc, { near: true });
-      slanted(doc, atoms, page, 24.9);
+      slanted(doc, atoms, 60, 24.9);
     }
   });
 

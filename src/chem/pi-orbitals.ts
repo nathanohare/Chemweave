@@ -597,9 +597,11 @@ function facing(up: V3[]): V3[] {
 function upNow(doc: Doc, o: PiObject, atoms: number[]): V3[] {
   if (o.look.side && noPlaneOwn(doc, atoms)) {
     // (never turned: as they start on the atoms the system has now)
-    // (a double bond grown into a chain started at right angles to itself, before it had other bonds beside it)
-    const side = sideOf(doc, o), was = o.atoms.filter((a) => a !== undefined), asStarted = [upright(doc, was), upright(doc, was, true)].some((u) => dot(side, u) > 1 - 1e-4);
-    const now = asStarted && (atoms.length !== o.atoms.length || atoms.some((id) => !o.atoms.includes(id))) ? upright(doc, atoms) : side;
+    const side = sideOf(doc, o), grown = atoms.length !== o.atoms.length || atoms.some((id) => !o.atoms.includes(id));
+    // (nor left within 15° of level, as a C=O drawn before its other bonds has them, or a file from before they were slanted: they would
+    // be read as in the plane of the molecule. A double bond on its own that runs up the page has them so, and keeps them)
+    const start = upright(doc, atoms), sideways = Math.abs(side[1]) < 0.26 && Math.abs(dot(side, start)) < 1 - 1e-4;
+    const now = sideways || (grown && dot(side, upright(doc, o.atoms.filter((a) => a !== undefined))) > 1 - 1e-4) ? start : side;
     return atoms.map(() => now);
   }
   const at = new Map(atoms.map((id, i) => [id, i])), pins = new Map(o.parts.flatMap((s) => (isLobe(s) && s.pin?.on === 'atom' ? [[s.pin.ref[0], s.pin]] : [])));

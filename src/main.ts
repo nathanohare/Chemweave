@@ -2829,7 +2829,7 @@ function insertPiOrbitals(): void {
   const next = got.filter((s) => { const has = there.get(s.atoms.map((a) => a.id).sort((a, b) => a - b).join()); if (has) pushAll(made, has.map((x) => x.id)); return !has; });
   if (next.length) doc.edit('π Molecular Orbitals', () => {
     // (not a locked structure, nor one with orbitals on it: it stays as it was when they were drawn)
-    if (piTiltPrefs.on) { const drawn = new Set([...there.keys()].flatMap((key) => key.split(',').flatMap((id) => (doc.atoms.has(+id) ? [...doc.fragmentOf(+id)] : [])))); tiltForPi(doc, next.map((s) => editor.notHeld(s.atoms.map((a) => a.id))).filter((ids) => ids.length && !drawn.has(ids[0]))); }
+    if (piTiltPrefs.on) { const drawn = new Set([...there.keys()].flatMap((key) => key.split(',').flatMap((id) => (doc.atoms.has(+id) ? [...doc.fragmentOf(+id)] : [])))); tiltForPi(doc, next.filter((s) => solvePi(s)).map((s) => editor.notHeld(s.atoms.map((a) => a.id))).filter((ids) => ids.length && !drawn.has(ids[0]))); }
     for (const system of next) {
       const whole = piSystems(doc, system.atoms.map((a) => a.id)), part = typeof whole !== 'string' && whole.some((s) => s.atoms.length > system.atoms.length && s.atoms.some((a) => a.id === system.atoms[0].id));
       const r = solvePi(system)?.result;
@@ -20091,7 +20091,7 @@ async function drawingPreferences(): Promise<void> {
       help: 'Fades back bonds on structures rotated in 3-D or placed from the 3-D Model window (Format ▸ Rotate and Flip ▸ Depth Shading Settings customizes colors and fade).' },
     { name: 'bondRoom', label: 'Keep bonds between atom labels visible in 3-D rotations', type: 'checkbox', value: String(bondRoomPrefs.on),
       help: 'Moves two bonded labels, such as the N and O of a nitro group, slightly apart where a rotated structure would hide the bond between them. The 3-D shape is kept, so rotating the structure back restores it. Off: atoms stay in exact perspective. Applies the next time a structure is rotated.' },
-    { name: 'piTilt', label: 'Tilt flat molecules when adding π molecular orbitals', type: 'checkbox', value: String(piTiltPrefs.on),
+    { name: 'piTilt', label: 'Tilt flat molecules when adding π orbitals', type: 'checkbox', value: String(piTiltPrefs.on),
       help: 'π Molecular Orbitals leans a flat molecule back by 30° in perspective, rotating it a little on the page where needed, so that the lobes are seen standing on its plane. Off: the molecule stays flat, and Tilt Molecule in the Style panel tilts it.' },
 
     { name: 'pasting', label: 'Pasting and inserting', type: 'heading', value: '', sec: 'pasting' },
