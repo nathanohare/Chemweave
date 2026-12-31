@@ -473,7 +473,7 @@ const BOTH_STATES = /\bliquid ?(?:\/|or|and) ?(?:gas|vapou?r)\b|\b(?:gas|vapou?r
 const AIR_LABEL = /(?:\bto|\bthan|\bvs\.?|\bagainst|\bcompared with) ?air\b(?!-free)|[([] ?air ?[)\]:,]|\bair ?=/i;
 
 /** What says that a density is against a gas, up to its number: "(NO2 = 1): ", "(H2, 0 °C = 1, 1 atm): "; not one of a gas against water, "liquid ammonia (water = 1): ". */
-export const AGAINST_GAS = /(?:^|[^\w-])(?:(?:[cns]o|n|o|h|cl|f)[2₂]|n[2₂]o|co|no|ch[4₄]|nh[3₃]|h[2₂]s|hcl|hbr|hf|so[23₂₃]|sf[6₆]|he|ne|ar|kr|xe|air|hydrogen|nitrogen|oxygen|chlorine|helium|argon|methane|ammonia|(?:carbon|nitrogen|sulfur) (?:di|mon)oxide|nitrous oxide|sulfur (?:trioxide|hexafluoride)|hydrogen (?:sulfide|chloride|bromide|fluoride))(?:\s?\([a-z]{1,8}\)|,?\s(?:gas|vapou?r))?(?:,? ?(?:and |at |@ ?)?(?:[-−]?\d{1,4}(?:\.\d{1,2})? ?(?:° ?[cf]|k|atm|bar|[hkm]?pa|torr|mm ?hg)|[sn]tp)){0,2}\s?=\s?1(?:\.0+)?(?!\d)(?:,? ?(?:and |at |@ ?)?(?:[-−]?\d{1,4}(?:\.\d{1,2})? ?(?:° ?[cf]|k|atm|bar|[hkm]?pa|torr|mm ?hg)|[sn]tp)){0,2}\s?\)?\s?:?\s?$/i;
+export const AGAINST_GAS = /(?:^|[^\w-])(?:(?:[cns]o|n|o|h|cl|f)[2₂]|n[2₂]o|co|no|ch[4₄]|nh[3₃]|h[2₂]s|hcl|hbr|hf|so[23₂₃]|sf[6₆]|he|ne|ar|kr|xe|air|hydrogen|nitrogen|oxygen|chlorine|helium|argon|methane|ammonia|(?:carbon|nitrogen|sulfur) (?:di|mon)oxide|nitrous oxide|sulfur (?:trioxide|hexafluoride)|hydrogen (?:sulfide|chloride|bromide|fluoride))(?:\s?\([a-z]{1,8}\)|,?\s(?:gas|vapou?r))?(?:,? ?(?:and |at |@ ?)?(?:[-−]?\d{1,4}(?:\.\d{1,2})? ?(?:° ?[cf]|k|atm|m?bar|[hkm]?pa|torr|mm ?hg)|[sn]tp)){0,2}\s?=\s?1(?:\.0+)?(?!\d)(?:,? ?(?:and |at |@ ?)?(?:[-−]?\d{1,4}(?:\.\d{1,2})? ?(?:° ?[cf]|k|atm|m?bar|[hkm]?pa|torr|mm ?hg)|[sn]tp)){0,2}\s?\)?\s?:?\s?$/i;
 
 /**
  * Whether a density is a gas's or a vapor's, from the text before it and after it in its clause: named
@@ -497,7 +497,7 @@ export function isGasDensity(before: string, after: string, unit = false): boole
   // (a liquefied gas is a liquid)
   if (/\b(?:gas|vapou?r)[ ,(]{1,3}(?:liquefied|liquid)\b/i.test(own)) return false;
   // ("1.5, 20 °C (NO2 = 1)", "(1.5, NO2 = 1)")
-  return gasFollows(own) || GAS_TAGGED.test(own) || AGAINST_GAS.test(` ${/^[\s,(]{0,6}([^\s();,]{1,10}(?: (?:gas|vapou?r|(?:di|mon|tri)?oxide|sulfide|chloride|bromide|fluoride|hexafluoride))?(?:,? ?(?:gas|vapou?r)| ?\((?:g|gas)\))?(?:,? ?(?:and |at |@ ?)?(?:[-−]?\d{1,4}(?:\.\d{1,2})? ?(?:° ?[cf]|k|atm|bar|[hkm]?pa|torr|mm ?hg)|[sn]tp)){0,2}\s?=\s?1(?:\.0+)?(?=\s?(?:$|[)\];,]|\.(?!\d)|at\s|@|STP\b|[([](?!\s?(?:atm|m?bars?|[hkm]?Pa|torr|mm(?: ?Hg)?|psi[ag]?)\b)))\)?)/i.exec(besideValue(near))?.[1] ?? ''}`);
+  return gasFollows(own) || GAS_TAGGED.test(own) || AGAINST_GAS.test(` ${/^[\s,(]{0,6}([^\s();,]{1,10}(?: (?:gas|vapou?r|(?:di|mon|tri)?oxide|sulfide|chloride|bromide|fluoride|hexafluoride))?(?:,? ?(?:gas|vapou?r)| ?\((?:g|gas)\))?(?:,? ?(?:and |at |@ ?)?(?:[-−]?\d{1,4}(?:\.\d{1,2})? ?(?:° ?[cf]|k|atm|m?bar|[hkm]?pa|torr|mm ?hg)|[sn]tp)){0,2}\s?=\s?1(?:\.0+)?(?=\s?(?:$|[)\];,]|\.(?!\d)|at\s|@|STP\b|[([](?!\s?(?:atm|m?bars?|[hkm]?Pa|torr|mm(?: ?Hg)?|psi[ag]?)\b)))\)?)/i.exec(besideValue(near))?.[1] ?? ''}`);
 }
 
 /** Whether the number after `before` is the power of a power of ten, or its 10: the "10-3" of "1.2X10-3 g/cu cm", which is no range from 10 to 3; or the 3 of "1.2e-3". */
@@ -525,7 +525,7 @@ export function distillsWith(before: string): boolean {
 /** The same said after its temperature: "distills at 98 °C with steam". */
 export const WITH_STEAM = /^ ?(?:\([^()]{1,30}\) ?)?(?:\(?with |as an? |in |\()(?:steam|water|azeotrop)/i;
 /** Right after a temperature, what makes it how fast something was heated, no temperature of its own: "10 °C/min", "10 K min-1", "2 °C per minute". */
-export const HEATING_RATE = /^ {0,3}(?:(?:\/|per) {0,3}(?:(?:[Mm]in(?:ute)?|MIN(?:UTE)?|[Ss]ec(?:ond)?|SEC(?:OND)?|[Hh](?:ou)?r|H(?:OU)?R)[Ss]?|h|s)(?![A-Za-z\d]|-(?!1\b)|\.[A-Za-z])|(?:[·⋅] ?|\.(?=min))?(?:[Mm]in|MIN|s|h) ?(?:\^? ?[-−–] ?1(?!\d)|⁻¹))/;
+export const HEATING_RATE = /^ {0,3}(?:(?:\/|per) {0,3}(?:(?:[Mm]in(?:ute)?|MIN(?:UTE)?|[Ss]ec(?:ond)?|SEC(?:OND)?|[Hh](?:ou)?r|H(?:OU)?R)[Ss]?|[hsHS])(?![A-Za-z\d₀-₉]|-(?!1\b)|\.[A-Za-z])|(?:[·⋅] ?|\.(?=min))?(?:[Mm]in|MIN|s|h) ?(?:\^? ?[-−–] ?1(?!\d)|⁻¹))/;
 
 /**
  * A density's text as both readers take it apart: degrees written plainly, a

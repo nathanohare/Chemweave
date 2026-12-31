@@ -2432,7 +2432,9 @@ export class DocumentMode {
     }
     // a link here
     // (the one the character clicked is of: on the right half of a link's last character the nearest place in the text is the start of the link after it)
-    const links = linkSpans(ed.t.runs), under = (point && offset >= 0 ? linkAtPoint(ed.layout(), ed.t.runs, point.x, point.y) : null) ?? links.find((s) => s.start <= offset && s.end > offset) ?? links.find((s) => s.end === offset);
+    const links = linkSpans(ed.t.runs), under = (point && offset >= 0 ? linkAtPoint(ed.layout(), ed.t.runs, point.x, point.y) : null)
+      // (a right-click on the space beside a link, in its line or past the line's end, is on no link, though the nearest place is the link's end)
+      ?? (point && offset >= 0 ? undefined : links.find((s) => s.start <= offset && s.end > offset) ?? links.find((s) => s.end === offset));
     const linkHere = under?.link;
     if (under) {
       if (word || issue) line();

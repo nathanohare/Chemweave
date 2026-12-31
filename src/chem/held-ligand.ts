@@ -128,7 +128,8 @@ function metalsAtGroups(doc: Doc, ids: ReadonlySet<number>): number[] {
   if (!beside.size || ![...doc.shapes.values()].some((s) => s.kind === 'bracket' && s.repeat)) return [];
   const out = new Set<number>();
   for (const g of keptRepeatGroups(doc)) {
-    const across = g.crossing.map((c) => far(doc.bonds.get(c.bond)!, c.inner)), taken = across.filter((id) => ids.has(id)).length;
+    // (a chelate's two bonds to one metal are no two ends of a chain)
+    const across = [...new Set(g.crossing.map((c) => far(doc.bonds.get(c.bond)!, c.inner)))], taken = across.filter((id) => ids.has(id)).length;
     // (and one that the brackets have beside its ligand, whose count is the complex's: withoutAcceptors takes them off)
     // (and one across brackets round the ligand alone, but not at an end of a chain's: Me–[OCH2CH2]3–Pd copied without either end is the group, as with a carbon there)
     if (!taken && g.inner.some((id) => ids.has(id))) for (const id of across.length > 1 ? g.inner : [...g.inner, ...across]) if (beside.has(id)) out.add(id);
@@ -143,6 +144,12 @@ function metalsAtGroups(doc: Doc, ids: ReadonlySet<number>): number[] {
     }
   }
   return [...out];
+}
+
+/** The metals of `outside` that a repeat group's chain ends at, one of its two bonds across the brackets going there. Not one a label's hand is read by, which takes its place as if it were gone. */
+function chainEnds(doc: Doc, { outside, held }: { outside: ReadonlySet<number>; held: Held }): number[] {
+  const far = (c: { bond: number; inner: number }) => { const b = doc.bonds.get(c.bond)!; return b.a1 === c.inner ? b.a2 : b.a1; };
+  return keptRepeatGroups(doc).flatMap((g) => (new Set(g.crossing.map(far)).size < 2 ? [] : g.crossing.filter((c) => outside.has(far(c)) && !(held.has(c.inner) && doc.atoms.get(c.inner)!.label)).map(far)));
 }
 
 /**
@@ -162,7 +169,9 @@ export function bracketsAlone(doc: Doc, alone: Doc): Set<number> {
  */
 export function withoutAcceptors(doc: Doc, ids: ReadonlySet<number>, given?: ReadonlyMap<number, Shape>): { doc: Doc; ids: number[]; held: Held; owners: Map<number, Shape> } | null {
   const pairs = acceptorsOf(doc, ids), lines = metalsAtGroups(doc, pairs?.ids ?? ids);
-  if (!pairs && !lines.length) return null;
+  // (the metal at an end of a repeat group's chain stays, for the group to be read, whether an O, an S or a P is there: it isn't written)
+  if (pairs) for (const m of chainEnds(doc, pairs)) pairs.outside.delete(m);
+  if (!pairs?.outside.size && !pairs?.held.size && !lines.length) return null;
   const found = { ids: pairs?.ids ?? ids, held: pairs?.held ?? new Map<number, HeldAt>(), outside: new Set([...(pairs?.outside ?? []), ...lines]) };
   ids = found.ids;
   const out = new Doc();
