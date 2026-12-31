@@ -7,8 +7,8 @@
  * The pages of Edit ▸ Settings, as the Settings window names them: the titles of SETTINGS_PAGES in
  * src/main.ts (kept in step by hand; a test checks).
  */
-export const SETTINGS_PAGE_NAMES = ['General', 'Typing and Proofing', 'Keyboard Shortcuts', 'Appearance and Colors', 'Ribbon, Toolboxes and Bars',
-  'Canvas Page and Navigation', 'Structure Drawing', 'Drawing Style', 'Schemes and Reactions', 'Newman Projections', 'Analysis', 'Warnings', 'NMR Prediction',
+export const SETTINGS_PAGE_NAMES = ['General', 'Typing and Proofing', 'Warnings', 'Keyboard Shortcuts', 'Appearance and Colors', 'Ribbon, Toolboxes and Bars',
+  'Canvas Page and Navigation', 'Structure Drawing', 'Drawing Style', 'Schemes and Reactions', 'Newman Projections', 'Analysis', 'NMR Prediction',
   'Documents, Sheets and Export', 'AutoSave and Recovery', 'AI and Online'];
 export const SETTINGS_PAGE_USE = 'the name of a real page of Edit ▸ Settings';
 
