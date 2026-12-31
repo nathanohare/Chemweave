@@ -16,6 +16,7 @@ import { CORE_FIELDS, LIBRARY_FIELDS, NUCLEI, SPECTRUM_TYPES, DEFAULT_NMR_NUCLEI
 import { parseMarkup } from './markup';
 import { pushAll } from '../io/min-max';
 import { ppmText } from './checks';
+import { labelTwoD } from './spectrum-2d';
 
 export type CellState = 'filled' | 'empty' | 'missing' | 'not_used';
 export type Status = CellState | 'flagged' | 'warning';
@@ -367,8 +368,8 @@ function splitCell(c: SiCompound, key: string, defs: Map<string, FieldDef>, requ
   }
   const files = items(valuesOf(c).spectra).filter((i) => partText(i.type) === sub);
   if (files.length) return { state: 'filled', summary: files.length > 1 ? `${files.length} files` : '', flag, warnings };
-  // (an NMR report for this nucleus: a spectrum is expected)
-  if (reports.length) return { state: required.has('spectra') ? 'missing' : 'empty', summary: '', flag, warnings };
+  // (an NMR report for this nucleus: a spectrum is expected; not for one whose label names a 2-D or another such experiment)
+  if (reports.some((r) => !labelTwoD(r.label))) return { state: required.has('spectra') ? 'missing' : 'empty', summary: '', flag, warnings };
   return { state: 'not_used', summary: '', flag, warnings };
 }
 
