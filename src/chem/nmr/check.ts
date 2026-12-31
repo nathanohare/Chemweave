@@ -7,7 +7,7 @@ import { charBefore, guarded } from '../../regex-behind';
 import { LIST_END, decimalCommas } from './decimal-comma';
 import { bracketCloses, bracketStop, multParts, plainDelta, plainDigits, plainMinus, plainSpaces, peakCount, peakMultiplicity, plainJSpaces } from './peak-details';
 import { J_ASSIGNED, J_READ, J_VALUE, withoutSigns, withoutUncertainties } from './j-label';
-import { reportSolvent, samplesOf, withoutEarlyReference } from './known-peaks';
+import { reportSolvent, samplesOf, withoutEarlyReference, withoutHeadReference } from './known-peaks';
 import { mostlyWater, ratioAsOrder } from './exchange';
 import { preferredSolvent, plainChars } from './solvents';
 import { leftOutAt, longNumberNote, shortenLongNumbers, standsAsShift, type LongNumber } from './long-numbers';
@@ -186,7 +186,8 @@ export function parsePeakReport(text: string): { lists: MeasuredList[]; leftOut:
   // (and a literature's shifts after the measured ones, "; lit. δH 7.30", are left out)
   // (and a label with a space before its number, "C 1 (170.5)", is read as "C1 (170.5)")
   // (and a list in square brackets, "δ [170, 128, 21]", without them)
-  const t = withJoinedLabels(withRoundBrackets(withBracketedLists(withoutLiteratureShifts(withoutRatios(withoutDecimalRatios(ratioAsOrder(plainReport(plainHeading(plainDigits(plainMinus(plainSpaces(plainDelta(text)))))))))
+  // (and the shift the heading says it was referenced to, before "ref. δC 77.16; δC 170.5" is taken for two lists)
+  const t = withoutHeadReference(withJoinedLabels(withRoundBrackets(withBracketedLists(withoutLiteratureShifts(withoutRatios(withoutDecimalRatios(ratioAsOrder(plainReport(plainHeading(plainDigits(plainMinus(plainSpaces(plainDelta(text)))))))))
     // (a heading joined by hyphens or dashes, "1H-NMR", "13C–NMR", "13C{1H}-NMR", "13C-{1H} NMR", with a space
     // instead, as Import SI reads it, so every pattern below knows it)
     // (a line may break at the hyphen, "1H-\nNMR", and APT come between, "13C APT-NMR": it shows every carbon,
@@ -200,7 +201,7 @@ export function parsePeakReport(text: string): { lists: MeasuredList[]; leftOut:
     .replace(/(\d[A-Z][a-z]?(?:\s?\{[^{}]{0,40}\})?)\s{0,3}[-\u2012-\u2014]\s{0,3}(?=NMR\b)/g, '$1 ')
     // (nor are a literature's shifts in square brackets, "171.4 [lit. δ 171.5]", as the SI Project leaves out every square bracket)
     .replace(LITERATURE_SQUARE, ' ')))))
-    .replace(DEPTQ_LIST, (all, at: number, whole: string) => (HEADS_ITS_LIST.test(whole.slice(Math.max(0, at - 4), at)) && !GOES_ON.test(whole.slice(Math.max(0, at - 9), at)) ? '13C NMR' : all));
+    .replace(DEPTQ_LIST, (all, at: number, whole: string) => (HEADS_ITS_LIST.test(whole.slice(Math.max(0, at - 4), at)) && !GOES_ON.test(whole.slice(Math.max(0, at - 9), at)) ? '13C NMR' : all)));
   const marks: { at: number; nuc: CheckNucleus; head: boolean }[] = [];
   // (a δH or δC glued to its first shift or label, "δH7.26", "δC1 (14.1)", "δH−0.05", is a mark too,
   // though not a solvent, "δ H2O 4.79", nor a δC or δH inside a peak's brackets, "7.26 (s, 1H, δC128.4)")
