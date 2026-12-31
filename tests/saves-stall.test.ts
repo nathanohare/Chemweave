@@ -44,8 +44,12 @@ import { Workspace, type Tab, type WorkspaceHooks } from '../src/workspace';
 
 const measure = (t: string, s: number) => t.length * s * 0.5;
 const drawing = (n: number): string => { const d = new Doc(); d.bulk(() => { for (let i = 0; i < n; i++) d.addAtom(i * 14, 0, 6); }); return writeCdxml(d, { name: 'x.cdxml', textMeasure: measure }); };
-beforeEach(() => { vi.useFakeTimers(); });
-afterEach(() => { vi.useRealTimers(); document.body.innerHTML = ''; });
+beforeEach(() => {
+  vi.useFakeTimers();
+  // (the real one ends outside the pretend time: its file would then be looked at in the next run, whose calls are counted)
+  vi.spyOn(crypto.subtle, 'digest').mockImplementation(async (_, x) => new Uint8Array(x as Uint8Array<ArrayBuffer>).buffer);
+});
+afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); document.body.innerHTML = ''; });
 
 /** A drawing open from a share, with a change not saved, its workspace and a real keeper. */
 async function setUp() {
@@ -227,6 +231,32 @@ describe('what a tab is told of a save that a slow drive held', () => {
     go!('ends');
     await vi.advanceTimersByTimeAsync(1000);
     expect([got(), disk.get('/share/a.cdxml')!.data === was, w.tab.dirty]).toEqual([false, true, true]);
+  });
+  it('closed with Don’t Save while its save by hand still looks at the drive, leaves the file as it was', async () => {
+    const w = await setUp(), was = disk.get('/share/a.cdxml')!.data, got = await holdNext(w, 'file_stamp', () => w.ws.save(w.tab));
+    const closed = w.ws.close(w.tab);
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(await closed).toBe(true);
+    go!('ends');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect([got(), disk.get('/share/a.cdxml')!.data === was]).toEqual([false, true]);
+  });
+  it('saved by hand after Don’t Save was chosen for it as the window closes, is saved', async () => {
+    const w = await setUp(), was = disk.get('/share/a.cdxml')!.data;
+    (w.ws as unknown as { discardedTabs: Set<Tab> }).discardedTabs.add(w.tab);
+    expect([await w.ws.save(w.tab), disk.get('/share/a.cdxml')!.data === was]).toEqual([true, false]);
+  });
+  for (const isOther of [false, true]) it(`knows its file ${isOther ? 'only when it holds what was saved' : 'once a drive that was slow after the save answers'}`, async () => {
+    const w = await setUp();
+    await holdNext(w, 'write_', () => w.ws.save(w.tab));
+    stall = calls.length;
+    go!('ends');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(calls[stall]).toBe('file_stamp /share/a.cdxml');
+    if (isOther) disk.set('/share/a.cdxml', { data: drawing(9), modified: ++clock });
+    await vi.advanceTimersByTimeAsync(31_000);
+    const { modified, data } = disk.get('/share/a.cdxml')!;
+    expect([w.tab.dirty, w.tab.stampUnknown, w.tab.stamp]).toEqual([false, isOther, isOther ? null : { modified, size: data.length }]);
   });
 });
 

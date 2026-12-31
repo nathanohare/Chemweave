@@ -158,6 +158,10 @@ export interface SiModeHost {
   hint(text: string): void;
   /** The tab's name or marks changed. */
   changed(): void;
+  /** A change to a project could not be written to its folder, and its tab was left: the project is unsaved until it is. */
+  notAll?(p: SiProject): void;
+  /** Something the person must read: it stays until it is closed. */
+  tell?(message: string): void;
   /** A molfile as a drawing (null when it can't be read). */
   contentsOf(molfile: string): Contents | null;
   /** A drawing as one molfile, or why it can't be. */
@@ -254,6 +258,16 @@ interface Kept {
   queue: Promise<void>;
   /** How many changes could not be written to its folder (each said as it failed). */
   failed: number;
+  /**
+   * Changes that could not be written, typed in a box that is gone since (another tab, another page). They go before every later change: tried
+   * again before each of those, before each save and as the tab shows. One still refused when a later change is written is given back to
+   * the person instead (it could put older text over newer).
+   */
+  held: Held[];
+  /** How many of the failures counted (`failed`, the project's `refusals`) are of changes kept to be written later. */
+  heldCount: number;
+  /** A change made on a page with saves of its own could not be written as its tab was left, and is on no page now: said once its tab shows. */
+  isLacking: boolean;
   /** Its figure, table and scheme labels as last worked out (null: not yet), for mentions of ones that are gone. */
   labels: SiLabels | null;
   /** The typed found m/z values that are the calculated ones, when they are too many for chance (null: not). */
@@ -270,6 +284,9 @@ interface Kept {
    */
   undone: Map<string, number>;
 }
+
+/** A change that could not be written, as `act` was given it. */
+interface Held { f: () => Promise<unknown>; rev: number; redraw: boolean; only?: SiCompound; typed?: () => SiRichBox; label: string; foldOnto?: string; from: { input: HTMLInputElement; value: string } | null }
 
 /** How long after the last key others' changes to a shared project still wait. */
 const TYPING_REST_MS = 1500;
@@ -1062,7 +1079,7 @@ export class SiMode {
   private kept(p: SiProject): Kept {
     let k = this.keptOf.get(p);
     if (!k) {
-      k = { mols: new Map(), warnings: new Map(), reportData: new Map(), reportMatches: new Map(), loading: false, thumbs: new Map(), urls: [], queue: Promise.resolve(), failed: 0, labels: null, typedHrms: null, projectWarnings: [], stale: true, busy: false, timer: 0, undone: new Map() };
+      k = { mols: new Map(), warnings: new Map(), reportData: new Map(), reportMatches: new Map(), loading: false, thumbs: new Map(), urls: [], queue: Promise.resolve(), failed: 0, held: [], heldCount: 0, isLacking: false, labels: null, typedHrms: null, projectWarnings: [], stale: true, busy: false, timer: 0, undone: new Map() };
       this.keptOf.set(p, k);
       // pages of an attached PDF found to be undrawable (or drawable again) when it was compiled or
       // previewed: the compounds' warnings again, once the compile is done with them (a section's
@@ -2572,7 +2589,7 @@ export class SiMode {
   /** Show this tab's project (null: another kind of tab shows). */
   show(tab: Tab | null): void {
     // (what was being typed in the tab left is saved to its own project, in the background)
-    if (this.tab && this.tab !== tab) void this.commitAll();
+    if (this.tab && this.tab !== tab) void this.leaving(this.tab.si!);
     // (the Live Preview's Paragraph and Font boxes are for the tab left: closed, as Document mode's are)
     if (this.tab !== tab) { this.paraBox?.box.close(); this.fontBox?.close(); }
     this.tab = tab && tab.si ? tab : null;
@@ -2594,7 +2611,49 @@ export class SiMode {
     this.shownKey = '';
     this.refresh();
     void this.loadDictionary();
+    // (what could not be written as this tab was left)
+    const p = this.tab.si!, k = this.kept(p);
+    if (k.held.length) {
+      this.tryHeld(p);
+      void k.queue.then(() => { if (this.project === p && k.held.length) this.host.flash(`${this.heldTexts(k.held)} could not be saved yet, and is not on the page. Chemweave tries again at each save.`, 12000); });
+    }
+    if (k.isLacking) this.sayLacking(p);
   }
+  private sayLacking(p: SiProject): void {
+    this.kept(p).isLacking = false;
+    this.host.flash(`The last change to ${this.tab?.name ?? 'the project'} could not be written when its tab was left. Check it, and make the change again.`, 12000);
+  }
+
+  /** The tab of a project is left: what is typed is saved, and what can't be stays with the project, which is unsaved until it is. */
+  private async leaving(p: SiProject): Promise<void> {
+    const k = this.kept(p), lost = (): number => k.failed + p.refusals - k.heldCount, was = lost();
+    await this.saved(p);
+    if (!this.keptOf.has(p)) return;
+    if (lost() > was) k.isLacking = true;
+    if (k.isLacking || k.held.length) this.host.notAll?.(p);
+    // (its tab shows again already)
+    if (k.isLacking && this.project === p) this.sayLacking(p);
+  }
+
+  /** The changes of a project that could not be written before are tried again, in the order they were made. */
+  private tryHeld(p: SiProject): void {
+    for (const h of [...this.kept(p).held]) void this.actOn(p, h, true);
+  }
+  /** Kept changes that aren't written any more, as something newer, or another program's, is in the project: never put over that, but given back to the person. */
+  private passHeld(p: SiProject, before: Held[], isTheirs = false): void {
+    const k = this.kept(p), left = k.held.filter((h) => before.includes(h));
+    k.held = k.held.filter((h) => !left.includes(h));
+    this.giveBack(left, isTheirs);
+  }
+  /** `isTheirs`: another program's version of it is in the project. */
+  private giveBack(left: Held[], isTheirs: boolean): void {
+    if (left.length) this.host.tell?.(`${this.heldTexts(left)} ${isTheirs ? 'was not saved, because another program changed the same thing in the project, and its version was kept' : 'could not be saved in the project'}. Make this change again if you still want it.`);
+  }
+  private heldTexts(held: Held[]): string {
+    return held.map((h) => { const t = (h.typed ? h.typed().text : h.from?.value ?? '').trim(); return t ? `“${t.length > 2000 ? `${t.slice(0, 2000)}…` : t}”` : 'A text you emptied'; }).join(', ');
+  }
+  /** The project's tab closed with Don't Save: what could not be written goes too. */
+  dropHeld(p: SiProject): void { const k = this.kept(p); k.held = []; k.isLacking = false; }
 
   private dictFor: SiProject | null = null;
   /** The project's dictionary.txt, for the spelling and formatting checks (read again after a change, or Undo). */
@@ -2668,14 +2727,16 @@ export class SiMode {
   /** Done when every change made to a project so far is in its folder (the project shown: what is being typed too). */
   saved(p: SiProject | null = this.project): Promise<void> {
     if (!p) return Promise.resolve();
+    // (before what is typed now, which is newer)
+    this.tryHeld(p);
     return p === this.project ? this.commitAll() : this.kept(p).queue;
   }
 
   /** How many changes made to a project could not be written to its folder: more after `saved` than before it, and a save made then lacks one. */
   failures(p: SiProject): number { return this.kept(p).failed; }
 
-  /** Whether something typed in a project's Live Preview could not be written to its folder, and is only on the page. */
-  unwritten(p: SiProject): boolean { return !!this.preview?.unwritten(p); }
+  /** Whether something typed in a project's Live Preview could not be written to its folder, and is only on the page; or was typed on a page that is gone since. */
+  unwritten(p: SiProject): boolean { return !!this.preview?.unwritten(p) || this.kept(p).held.length > 0 || this.kept(p).isLacking; }
 
   /** A project's tab closed: what was kept for it goes. */
   closed(p: SiProject): void {
@@ -7118,18 +7179,37 @@ export class SiMode {
   private act(f: () => Promise<unknown>, redraw = true, only?: SiCompound, typed?: () => SiRichBox, label = 'Edit', foldOnto?: string): Promise<void> {
     const p = this.project;
     if (!p) return Promise.resolve();
-    const k = this.kept(p);
-    const rev = p.revision;
     const from = this.boxSaving;
     this.boxSaving = null;
+    // (what could not be written before goes first)
+    this.tryHeld(p);
+    return this.actOn(p, { f, rev: p.revision, redraw, only, typed, label, foldOnto, from });
+  }
+  /** `isHeld`: a change kept from before, tried again. */
+  private actOn(p: SiProject, change: Held, isHeld = false): Promise<void> {
+    const { f, rev, redraw, only, typed, label, foldOnto, from } = change;
+    const k = this.kept(p);
     const run = k.queue.then(async () => {
+      // (written, or given back, meanwhile)
+      if (isHeld && !k.held.includes(change)) return;
+      const refused = p.refusals, before = [...k.held], drop = (): void => { k.held = k.held.filter((h) => h !== change); };
       const j = journalOf(p.folder);
       let failed = false;
       try {
         if (p.revision !== rev) throw new SiProjectError(READ_AGAIN);
-        await (j ? (foldOnto ? j.foldStep(label, foldOnto, f) : j.step(label, f)) : f());
+        const write = (): Promise<unknown> => (j ? (foldOnto ? j.foldStep(label, foldOnto, f) : j.step(label, f)) : f());
+        await (isHeld ? p.writingKept(write) : write());
         this.sayLeftUndone(p);
         if (from) this.drawnAs.set(from.input, from.value);
+        if (isHeld) {
+          this.passHeld(p, before.slice(0, before.indexOf(change)));
+          drop();
+          k.stale = true;
+          // (once what is typed now is written too)
+          this.showOutside(p);
+          return;
+        }
+        this.passHeld(p, before);
       } catch (e) {
         failed = true;
         p.leftUndone.length = 0;   // (of a step that failed: nothing to say with a later one)
@@ -7137,16 +7217,28 @@ export class SiMode {
         // typed in a box of it that can't be saved now either)
         if (this.triedAgain.has(f)) {
           const later = stillToSave(e);
-          if (later instanceof NotSavedYet) { this.triedAgain.set(f, later); k.stale = true; k.failed++; return; }
+          if (later instanceof NotSavedYet) { this.triedAgain.set(f, later); k.stale = true; k.failed++; k.heldCount++; return; }
         }
+        if (isHeld) {
+          k.heldCount += p.refusals - refused;
+          // (the project was read again, or is read-only now, or another program changed the same thing: it isn't written any more. No
+          // question whose version stays: what is typed or saved under that could be newer than this)
+          // (another kept one, or one just typed, of the same thing is refused too)
+          if (e instanceof ChangedOutsideError) p.asking(e);
+          if (p.revision !== rev || p.readOnly || e instanceof ChangedOutsideError) { this.passHeld(p, [change], e instanceof ChangedOutsideError); k.stale = true; this.showOutside(p); }
+          return;
+        }
+        const isGone = typed ? !typed().el.isConnected : !!from && !from.input.isConnected;
         // (typed in a box, and changed by another program too: the person says whose stays, the page showing what is saved)
         if (e instanceof ChangedOutsideError && this.project === p && p.revision === rev && !p.readOnly && (typed || from || isStructureFile(e.path))) {
           k.stale = true;
           // (the page shows the other structure now, and its formula and warnings go by it)
           if (isStructureFile(e.path)) this.forgetStructure(p.compounds.find((c) => e.path.startsWith(`${c.folder}/`)), p);
-          if (typed) this.whoseBox(p, e, typed());
+          const cancelled = isGone ? (): void => { p.takeTheirs(e); this.giveBack([change], true); } : undefined;
+          if (isGone && this.asked) { p.asking(e); this.giveBack([change], true); return; }
+          if (typed) this.whoseBox(p, e, typed(), cancelled);
           else {
-            this.whose(p, e, () => void this.act(f, redraw, only, typed, label, foldOnto), () => {}, false);
+            this.whose(p, e, () => void this.actOn(p, isGone ? change : { ...change, from: null }), () => {}, false, cancelled);
             this.redrawFailed = from;
             this.shownKey = '';
             try { this.refresh(); } finally { this.redrawFailed = null; }
@@ -7154,6 +7246,15 @@ export class SiMode {
           return;
         }
         k.failed++;
+        // (typed in a box that is gone: what was typed stays here, to be written later)
+        if ((typed || from) && (this.project !== p || isGone) && p.revision === rev && !p.readOnly) {
+          k.heldCount += 1 + p.refusals - refused;
+          k.stale = true;
+          this.host.notAll?.(p);
+          // (never over another program's change)
+          if (e instanceof ChangedOutsideError) { p.asking(e); this.giveBack([change], true); return; }
+          k.held.push(change);
+        }
         this.host.flash(e instanceof SiProjectError ? e.message : `Could not save the change: ${e instanceof Error ? e.message : String(e)}`, 8000);
         // (a text box's save: the page is not drawn again from the folder, which would take away what was typed;
         // the text stays in its box, to be saved again when the box is left, or copied when the project is read-only now)
@@ -7183,12 +7284,15 @@ export class SiMode {
    */
   change<T>(p: SiProject, label: string, f: () => Promise<T>): Promise<T> {
     const rev = p.revision;
+    this.tryHeld(p);
     return this.queued(p, async () => {
       if (p.revision !== rev) throw new SiProjectError(READ_AGAIN);
+      const before = [...this.kept(p).held];
       const j = journalOf(p.folder);
       let got: T;
       // (what a step that failed left undone isn't said with a later one)
       try { got = await (j ? j.step(label, f) : f()); } catch (e) { p.leftUndone.length = 0; this.kept(p).failed++; throw e; }
+      this.passHeld(p, before);
       this.sayLeftUndone(p);
       // (once the caller has shown its own change)
       if (p.tookOutside()) setTimeout(() => this.showOutside(p));
@@ -7219,7 +7323,7 @@ export class SiMode {
   /** Whether the person is being asked whose version of something in the project stays. */
   isAskingOf(p: SiProject): boolean { return this.asked === p; }
   /** Something typed here was changed by another program too, and not saved: whose version stays is the person's to say. Cancel: what was typed in a text stays in its box, unsaved (`isText`); a field shows what is saved. */
-  private whose(p: SiProject, e: ChangedOutsideError, mine: () => void, theirs: () => void, isText = true): void {
+  private whose(p: SiProject, e: ChangedOutsideError, mine: () => void, theirs: () => void, isText = true, cancelled?: () => void): void {
     // (said, not answered: the next save of it is refused again, and asks)
     if (this.asked) {
       p.asking(e);
@@ -7228,7 +7332,7 @@ export class SiMode {
     }
     this.asked = p;
     p.asking(e);
-    const cancel = isText ? 'Cancel saves nothing for now; you are asked again at the next save.' : 'Cancel leaves the other version.';
+    const cancel = cancelled ? 'Cancel leaves the other version, and shows your text for you to copy.' : isText ? 'Cancel saves nothing for now; you are asked again at the next save.' : 'Cancel leaves the other version.';
     void (e.unreadable
       ? askChoice<'cancel' | 'theirs' | 'mine'>('File Can’t Be Read', 'Another program changed the file this is saved in, and it can’t be read now. It may be partly synced: wait a moment, then try again.', [
         { value: 'mine', label: 'Replace the File', careful: true }, { value: 'cancel', label: 'Cancel', primary: true },
@@ -7238,13 +7342,16 @@ export class SiMode {
       ], 'cancel', `File: ${e.path}. Keep Mine replaces the other version (Undo brings it back). Use the Other Version drops ${isText ? 'what you typed' : 'your change'}. ${cancel}`)).finally(() => { this.asked = null; }).then((pick) => {
       // (Cancel in a field leaves the other version too)
       if (pick === 'theirs' || (pick === 'cancel' && !isText)) p.takeTheirs(e);
+      // (another tab shows by now: nothing can be written from here)
+      if (pick === 'cancel' || (pick === 'mine' && this.project !== p)) cancelled?.();
       if (this.project !== p || pick === 'cancel') return;
       if (pick === 'mine') { p.keepMine(e); mine(); } else theirs();
     });
   }
-  private whoseBox(p: SiProject, e: ChangedOutsideError, box: SiRichBox): void {
+  /** `cancelled`: the box is gone from the page, so Cancel can't leave the text in it. */
+  private whoseBox(p: SiProject, e: ChangedOutsideError, box: SiRichBox, cancelled?: () => void): void {
     box.unsaved();
-    this.whose(p, e, () => box.commit(), () => { box.giveUp(); this.kept(p).stale = true; this.shownKey = ''; this.refresh(); });
+    this.whose(p, e, () => box.commit(), () => { box.giveUp(); this.kept(p).stale = true; this.shownKey = ''; this.refresh(); }, true, cancelled);
   }
 
   /** What a change that was made left undone, until it is said: with the command's own message, or alone when it has none. */

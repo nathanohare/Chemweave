@@ -504,19 +504,25 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
 
 /**
  * The bonds a plain carbon on a metal has after these arrows: those by their order (a line of a η ligand is
- * none of them) and its hydrogens; and its hydrogens. Zeros where they can't
+ * none of them, but for its carbanion's) and its hydrogens; and its hydrogens. Zeros where they can't
  * be counted (a label, a partial, dative or other bond outside its valence).
  */
 function bondsOnMetalCarbon(doc: Doc, id: number, de: ReadonlyMap<string, number>, slipped: ReadonlySet<string>): [number, number] {
   const a = doc.atoms.get(id)!;
   if (a.z !== 6 || a.label || a.multi || a.attach) return [0, 0];
-  const lines = doc.haptoWritten(id)?.spokes;
+  const hapto = doc.haptoWritten(id), lines = hapto?.spokes;
   const order = new Map<number, number>();
+  let held = false;
   for (const bid of doc.adj.get(id) ?? []) {
     const b = doc.bonds.get(bid)!;
     if (outsideValence(b)) return [0, 0];
-    if (lines?.has(bid)) continue;
-    order.set(b.a1 === id ? b.a2 : b.a1, b.order);
+    if (lines?.has(bid)) {
+      // (the end of an allyl with no double bond has a pair in the ligand, which counts as one bond to the metal)
+      if (hapto!.anions.has(id) && !held) { order.set(b.a1 === id ? b.a2 : b.a1, 1); held = true; }
+      continue;
+    }
+    // (a ligand's bonds as its Kekulé form has them, as its hydrogens are counted)
+    order.set(b.a1 === id ? b.a2 : b.a1, hapto?.kekule.get(bid) ?? b.order);
   }
   for (const kk of slipped) { const [p, q] = unkey(kk), to = p === id ? q : q === id ? p : null; if (to !== null && order.has(to)) order.set(to, order.get(to)! - 1); }
   for (const [kk, d] of de) { const [p, q] = unkey(kk), to = p === id ? q : q === id ? p : null; if (to !== null) order.set(to, (order.get(to) ?? 0) + d / 2); }

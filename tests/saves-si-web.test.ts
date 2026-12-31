@@ -246,6 +246,18 @@ describe('an SI project in the browser saved through the one place that decides 
       expect(e.said.at(-1)).toBe(`Saved ${target}`);
     }
   });
+  it('one that can’t be written after its tab closed doesn’t say that the changes are kept', async () => {
+    let fail = (): void => {};
+    const e = siWebEnv({ drive: async (what) => { if (what === 'write') await new Promise<void>((_, no) => { fail = () => { no(new Error('gone')); }; }); } });
+    edit(e);
+    const as = e.saveSiWeb(e.tab, 'saved', true);
+    await settle();
+    e.it.isGivenUp = e.st.discarded = true;
+    e.ws.tabs = [];
+    fail();
+    await after(as);
+    expect(e.said.at(-1)).toBe('Two.chemsi could not be saved: gone. Its tab is closed, so the project was not saved there.');
+  });
   it('a Save As that lands while what was typed is written says nothing of the project’s own file', async () => {
     let land = (): void => {}, typed = (): void => {};
     const e = siWebEnv({ drive: async (what, at) => { if (what === 'write' && at === 'Two.chemsi') await new Promise<void>((r) => { land = r; }); } });

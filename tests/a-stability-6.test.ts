@@ -23,7 +23,8 @@ import { Doc } from '../src/model';
 import { ChangedOutsideError } from '../src/si/project';
 import { frontSrc } from '../src/si/source-map';
 import type { SiMode } from '../src/ui/si-mode';
-import { readWebStamp, stillWritten, webSavedOverCheck } from '../src/ui/shell-guards';
+import { readWebStamp, webSavedOverCheck } from '../src/ui/shell-guards';
+import { stillWritten } from '../src/keep/late-stamp';
 import { Workspace, type WorkspaceHooks } from '../src/workspace';
 import { makeMode, openProject, show, tabOf } from './review-batch06-helpers';
 
