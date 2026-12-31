@@ -62,9 +62,10 @@ describe('the conformers of a six-membered ring', () => {
     shares(`NCC1CCCCC1${'.[Na+]'.repeat(8)}`, 40, 1).forEach((p, i) => expect(p).toBeCloseTo(alone[i], 2));
   });
   it('keep the shapes of a larger ring apart that lie near each other, and the side a deuterium is on', { timeout: 60000 }, () => {
-    // (no source needed: methoxycycloheptane's shapes compared with one another, and a made-up label read back)
-    const m = searchModel(block('COC1CCCCCC1'), { ...DEFAULT_SEARCH, starts: 60, window: 1 }, 1)!;
-    expect(m.conformers.length).toBeGreaterThan(4);
+    // (no source needed: isopropylcycloheptane's shapes from two searches compared, and a made-up label read back)
+    const [one, two] = [1, 2].map((seed) => searchModel(block('CC(C)C1CCCCCC1'), { ...DEFAULT_SEARCH, starts: 40, window: 1 }, seed)!.conformers.map((c) => c.population!.toFixed(2)));
+    expect(one.length).toBe(4);
+    expect(one).toEqual(two);
     const trans = block('[2H][C@H]1CC[C@H](CN)CC1'), d = searchModel(trans, { ...DEFAULT_SEARCH, starts: 40 }, 1)!;
     // (which side of the ring each is on: the hand of C4 and of C1, by the same way round the ring)
     const sides = d.conformers.map(({ xyz }) => {
