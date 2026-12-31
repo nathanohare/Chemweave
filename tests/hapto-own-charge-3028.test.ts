@@ -44,7 +44,7 @@ function next(doc: Doc, arrows: [PushEnd, PushEnd][]): Doc {
 }
 
 describe('a charge on an atom of a metal\'s ligand', () => {
-  it('ferrocene that loses a proton or a bromide stays iron(II) with 18 electrons, however it is drawn', () => {
+  it('ferrocene that loses a proton or a bromide in Draw Next Intermediate stays iron(II) with 18 electrons', () => {
     for (const pi of Object.keys(PI)) for (const hold of HOLDS) for (const at of [0, 2, 4]) for (const z of [1, 35]) {
       const doc = new Doc();
       let fe = 0, c = 0, x = 0;
@@ -55,12 +55,25 @@ describe('a charge on an atom of a metal\'s ligand', () => {
       expect(reads(out, fe), what).toBe(z === 35 ? 'C10H9Fe+ d6 18e 1' : 'C10H9Fe− d6 18e -1');
     }
   });
-  it('an anion drawn on a ring that the metal holds is still the ring\'s own', () => {
-    for (const pi of Object.keys(PI)) for (const hold of HOLDS) for (const label of [undefined, 'CH']) for (const charge of [0, 1]) {
+  it('an anion drawn on any atom of a ring that the metal holds is still the ring\'s own', () => {
+    for (const pi of Object.keys(PI)) for (const hold of HOLDS) for (const label of [undefined, 'CH']) for (const at of hold === 'middle' ? [0, 1, 2, 3, 4] : [4]) for (const charge of [0, 1, 2]) {
       const doc = new Doc();
       let fe = 0;
-      doc.edit('Draw', () => { fe = doc.addAtom(100, 60, 26, { charge } as Partial<Atom>).id; const r = ring(doc, fe, 5, 100, pi, hold); ring(doc, fe, 5, 20, pi, hold); doc.updateAtom(r[4], { charge: -1, ...(label ? { label } : {}) }); });
-      expect(reads(doc, fe), `${pi}, ${hold}, ${label}, Fe ${charge}`).toBe(charge ? 'C10H10Fe d6 18e 0' : 'C10H10Fe− d7 19e -1');
+      doc.edit('Draw', () => {
+        fe = doc.addAtom(100, 60, 26, { charge } as Partial<Atom>).id;
+        const a = ring(doc, fe, 5, 100, pi, hold), b = ring(doc, fe, 5, 20, pi, hold);
+        for (const r of charge === 2 ? [a, b] : [a]) doc.updateAtom(r[at], { charge: -1, ...(label ? { label } : {}) });
+      });
+      expect(reads(doc, fe), `${pi}, ${hold}, ${label}, atom ${at}, Fe ${charge}`).toBe(charge ? 'C10H10Fe d6 18e 0' : 'C10H10Fe− d7 19e -1');
+    }
+  });
+  it('the dianion of cyclooctatetraene, drawn with 1½ bonds, still gives its two electrons more', () => {
+    // C8H8²⁻ has ten π electrons (Miessler, section 13.5.2, uranocene): twelve with the two of titanium(II).
+    for (const hold of ['middle', 'lines'] as const) {
+      const doc = new Doc();
+      let ti = 0;
+      doc.edit('Draw', () => { ti = doc.addAtom(100, 60, 22, { charge: 2 } as Partial<Atom>).id; const r = ring(doc, ti, 8, 100, '1½', hold); for (const i of [0, 4]) doc.updateAtom(r[i], { charge: -1 }); });
+      expect(countElectrons(doc, ti)[0].electrons, hold).toBe(12);
     }
   });
   it('benzene on chromium that loses a proton keeps chromium(0)', () => {
@@ -74,7 +87,7 @@ describe('a charge on an atom of a metal\'s ligand', () => {
     }
   });
   it('an allyl on palladium that loses a proton keeps the hydrogens of its other atoms', () => {
-    // (C3H5Pd without H⁺: C3H4Pd⁻, counted from the atoms)
+    // (C3H5Pd without H⁺: C3H4Pd⁻, counted from the atoms; palladium's ten electrons and the three of a neutral allyl, 13.3.1)
     for (const [p, q] of [[2, 1], [1, 2], [1.5, 1.5]]) for (const hold of HOLDS) {
       const doc = new Doc();
       let pd = 0, c = 0, h = 0;
@@ -85,9 +98,9 @@ describe('a charge on an atom of a metal\'s ligand', () => {
         if (hold === 'middle') bondHapto(doc, pd, a); else for (const x of a) doc.addBond(x, pd, hold === 'lines' ? 1 : 0.5);
         c = a[0]; h = doc.addAtom(86, 93, 1).id; doc.addBond(c, h, 1);
       });
-      const before = reads(doc, pd), out = next(doc, [[{ kind: 'bond', id: doc.bondBetween(c, h)!.id }, { kind: 'atom', id: c }]]);
+      const out = next(doc, [[{ kind: 'bond', id: doc.bondBetween(c, h)!.id }, { kind: 'atom', id: c }]]);
       out.edit('Leave', () => out.removeAtom(h));
-      expect(reads(out, pd), `${p} ${q}, ${hold}`).toBe(before.replace('C3H5Pd', 'C3H4Pd−').replace(/ 0$/, ' -1'));
+      expect(reads(out, pd), `${p} ${q}, ${hold}`).toBe('C3H4Pd− d9 13e -1');
     }
   });
   it('an allyl on partial bonds, attacked with its double bond left in place, has five bonds and is not drawn', () => {

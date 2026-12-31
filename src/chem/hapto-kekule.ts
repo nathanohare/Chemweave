@@ -131,12 +131,12 @@ export function lineLigands(doc: Doc, metals: Iterable<number>, inSet: { has(id:
 
 /**
  * Whether an atom of an η-bonded ligand has a charge of its own beside the ligand's: one in the plane of the ring or chain, left where a proton or a
- * bromide went (the C⁻ of a ferrocene that lost a proton), and not the anion that the metal holds, a Cp⁻'s, drawn on one of its atoms. It is
- * in the atom's bonds: one that has a double bond, or a label that leaves it two short of its valence (a bare C⁻ between
- * two ring bonds), has its p orbital in the π system, so its charge is not in that. `uses`: the bonds its label takes; `bonds`: those to other atoms than the metal.
+ * bromide went (the C⁻ of a ferrocene that lost a proton), and not the anion that the metal holds, a Cp⁻'s, drawn on one of its atoms. Its label says
+ * so, one that leaves it two short of its valence (a bare C⁻ between two ring bonds). With no label it could be either, whatever its bonds (a Cp⁻
+ * may have its − on any of its atoms), and is the ligand's. `uses`: the bonds its label takes; `bonds`: those to other atoms than the metal.
  */
-const ownCharge = (x: { z: number; charge: number; label?: string | null }, uses: number | null, bonds: readonly Bond[]): boolean =>
-  Math.abs(x.charge) === 1 && x.z === 6 && (bonds.some((b) => b.order === 2) || (!!x.label && uses !== null && bonds.length + uses === 2));
+const ownCharge = (x: Atom, uses: number | null, bonds: readonly Bond[]): boolean =>
+  Math.abs(x.charge) === 1 && x.z === 6 && !!x.label && !(x.fileLabel && x.hByRule) && uses !== null && bonds.length + uses === 2;
 
 /**
  * Work out the odd η-bonded ligands whose middles are `centres`, and those `drawnOn` a metal with a
@@ -286,11 +286,16 @@ export function haptoKekule(doc: Doc, centres: Iterable<number>, inSet: { has(id
     const metals = (doc.adj.get(id) ?? []).map((bid) => { const b = doc.bonds.get(bid)!; return b.a1 === id ? b.a2 : b.a1; }).filter((m) => inSet.has(m) && (!metalsOnly || isMetalAtom(doc.atoms.get(m))));
     if (metals.length) ligands.push({ multi: c.multi, metals });
   }
-  // (one of an even number of atoms, an arene or a diene, is neutral: a charge on a carbon that has a double or two 1½ bonds is its own)
-  const even = [...centres].map((id) => doc.atoms.get(id)).filter((c) => c?.multi && !c.variable).map((c) => c!.multi!).concat(drawnOn.map((l) => l.atoms)).filter((atoms) => atoms.length > 2 && atoms.length % 2 === 0);
-  for (const m of even.flat()) {
-    const x = doc.atoms.get(m)!, bonds = (doc.adj.get(m) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !lineBonds.has(b.id));
-    if (x.charge && inSet.has(m) && (ownCharge(x, null, bonds) || (Math.abs(x.charge) === 1 && x.z === 6 && !x.label && bonds.filter((b) => b.order === 1.5).length === 2))) beside.add(m);
+  // (one of an even number of atoms, an arene or a diene, is neutral: a charge on a carbon that has a double bond is its own, and so is the only one
+  // on 1½ bonds; two on those are a dianion's, C8H8²⁻)
+  for (const atoms of [...centres].map((id) => doc.atoms.get(id)).filter((c) => c?.multi && !c.variable).map((c) => c!.multi!).concat(drawnOn.map((l) => l.atoms))) {
+    if (atoms.length < 3 || atoms.length % 2) continue;
+    const charged = atoms.filter((m) => doc.atoms.get(m)!.charge);
+    for (const m of charged) {
+      const x = ligandAtom(m), bonds = (doc.adj.get(m) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !lineBonds.has(b.id));
+      const bare = Math.abs(x.charge) === 1 && x.z === 6 && !x.label && (bonds.some((b) => b.order === 2) || (charged.length === 1 && bonds.filter((b) => b.order === 1.5).length === 2));
+      if (inSet.has(m) && (bare || ownCharge(x, labelUses(x), bonds))) beside.add(m);
+    }
   }
   // (a ligand between two metals is one ligand, whichever of its bonds to them are lines)
   const key = (ids: number[]) => [...ids].sort((a, b) => a - b).join(' ');
@@ -322,7 +327,7 @@ export function haptoKekule(doc: Doc, centres: Iterable<number>, inSet: { has(id
     // (a ring or chain drawn with a charge already, a pyrrolide's N⁻, is left as drawn: it is the
     // anion already, and a second charge on one of its carbons would make it a dianion)
     // (a warning or tooltip asks for that ligand's bonds too: they are worked out round that atom)
-    for (const m of c.multi) { const x = ligandAtom(m); if (ownCharge(x, x.label && x.fileLabel && x.hByRule ? null : labelUses(x), all(m))) beside.add(m); }
+    for (const m of c.multi) { const x = ligandAtom(m); if (ownCharge(x, labelUses(x), all(m))) beside.add(m); }
     const drawnAnion = c.multi.filter((m) => doc.atoms.get(m)!.charge && !beside.has(m));
     if (drawnAnion.length && (!drawnToo || drawnAnion.length > 1 || doc.atoms.get(drawnAnion[0])!.charge !== -1)) continue;
     // The π-system written out: the bonds among the listed atoms (rewritten whatever their drawn

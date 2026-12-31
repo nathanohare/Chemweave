@@ -900,8 +900,9 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       for (const [id, had] of hydrogens) {
         if (reading.issues.some((i) => i.level === 'error' && i.atoms.includes(id))) { hydrogens.delete(id); continue; }
         const a = out.atoms.get(id)!;
-        // (a charge on a 1½ bond of a ligand's chain says nothing of its hydrogens: CH2⁻ is the ligand's own, CH⁻ one more)
-        const unsaid = !a.label && !!a.charge && ligand.has(id) && out.neighbors(id).filter((n) => out.bondBetween(id, n.id)!.order === 1.5).length === 1;
+        // (a charge on a ligand's carbon that has a double bond, or ends a chain on a 1½ one, may be the ligand's own or one more: its hydrogens say which)
+        const orders = out.neighbors(id).map((n) => out.bondBetween(id, n.id)!.order);
+        const unsaid = !a.label && !!a.charge && ligand.has(id) && (orders.includes(2) || orders.filter((o) => o === 1.5).length === 1);
         if (!hasImplicitH(a.z) || (!unsaid && implicitHydrogens(a.z, out.valenceSum(id), a.charge) === had)) continue;
         out.updateAtom(id, { label: (SYMBOLS[a.z] ?? '') + (had ? 'H' + (had > 1 ? had : '') : ''), fileLabel: false });
         hydrogens.delete(id);
