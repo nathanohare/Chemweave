@@ -408,10 +408,10 @@ function paint(look: Pick<PiLook, 'look' | 'colours' | 'flip' | 'style' | 'clear
 const toneOf = (pi: PiTag): number => (pi.tone ? Math.min(1, Math.abs(pi.c) / pi.tone) : 1);
 /** The gray that is as light as a color. */
 const grayOf = (c: string): string => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)), v = Math.round(0.299 * r + 0.587 * g + 0.114 * b).toString(16).padStart(2, '0'); return `#${v}${v}${v}`; };
-/** How see-through a lobe is: the more so the smaller a coefficient its color shows, and where it is over the atoms' labels. */
+/** How see-through a lobe is: the more so the smaller a coefficient its color shows, and where it is over the atoms' labels (on both sides where the color says how large the coefficient is, so that the two look alike). */
 export function seeThrough(orb: OrbitalTag): number | undefined {
   if (!orb.pi) return undefined;
-  const t = 1 - (1 - 0.7 * (1 - toneOf(orb.pi))) * (orb.pi.center && orb.front ? 0.6 : 1);
+  const t = 1 - (1 - 0.7 * (1 - toneOf(orb.pi))) * (orb.pi.center && (orb.front || orb.pi.tone) ? 0.6 : 1);
   return round(t, 1e3) || undefined;
 }
 
