@@ -89,6 +89,16 @@ describe('citation numbers Zotero sets while a change is still to be decided', (
     await w.run(['Document.insertField', ['Http', 0]], ['Field.setCode', ['4', code('z')]], ['Field.setText', ['4', '<sup>3</sup>', true]]);
     expect(decided(w).accept.map((x) => x.slice(-1))).toEqual(['1', '2']);
   });
+  it('are right after a change from a style without numbers, and Unlink Citations leaves the one struck through', async () => {
+    const old = (id: string): DocObject => ({ kind: 'cite', refs: [id], live: { app: 'zotero', text: `(${id} 2001)`, for: id } });
+    const w = await open(base([{ text: 'x' }, objectRun(1, del), { text: 'y' }, objectRun(2), { text: 'z' }, objectRun(3)], { 1: old('a'), 2: old('b'), 3: old('a') }));
+    await w.run(['Document.setDocumentData', [acs]]);
+    await refresh(w);
+    expect(decided(w)).toEqual({ accept: ['b1', 'a2'], reject: ['a1', 'b2', 'a1'] });
+    await w.run(...zoteroFields(w.t()).map((x): Step => ['Field.removeCode', [x.id]]));
+    expect(decideEverywhere(w.t(), true).runs.map((r) => r.text).join('')).toBe('xy2z1');
+    expect(shows(decideEverywhere(w.t(), false))).toEqual(['a1', 'b2', 'a1']);
+  });
   it('make no step of Undo when Zotero changes nothing', async () => {
     const w = await open(base([{ text: 'x' }, objectRun(1, ins), objectRun(2)], { 1: cite('a'), 2: cite('b') })), start = w.t();
     await w.run();
@@ -141,6 +151,16 @@ describe('Zotero in a document restricted to tracked changes', () => {
     expect(shows(decideEverywhere(w.t(), true))).toHaveLength(1);
     w.f.ed.undo(); w.f.ed.undo(); w.f.ed.undo();
     expect(w.t().runs[0].text).toBe('x');
+  });
+  it('is undone after typing in a footnote was', async () => {
+    const w = await open(base([{ text: 'x' }, objectRun(1), objectRun(3, { sup: true })], { 1: cite('a'), 3: { kind: 'note', runs: [{ text: 'Note' }] } }, restricted)), start = w.t();
+    w.f.ed.select(0, 0); w.f.ed.type('T');
+    await w.run(['Document.setDocumentData', [acs]], ['Field.setText', ['1', '<sup>1</sup>', true]]);
+    w.f.editNote(3); w.f.textEd.type('n');
+    w.f.endBox();
+    for (let i = 0; i < 3; i++) w.f.ed.undo();
+    expect(w.t().runs).toEqual(start.runs);
+    expect(w.t().citeStyle).toBeUndefined();
   });
   it('is told when it can’t: another paper in a citation already there, or one in a footnote taken out or unlinked', async () => {
     const w = await open(base([{ text: 'x' }, objectRun(1), objectRun(3, { sup: true })], { 1: cite('a'), 2: cite('b'), 3: { kind: 'note', runs: [objectRun(2)] } }, restricted)), start = w.t();

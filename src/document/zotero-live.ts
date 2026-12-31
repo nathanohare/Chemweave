@@ -259,8 +259,10 @@ const isNumber = (text: string): boolean => /^[\s\d()[\],–-]*\d[\s\d()[\],–-
  */
 function leftBehind(t: DocText): Set<number> {
   const out = new Set<number>(), live = new Set(fieldOrder(t, isDeleted));
-  const order = [...new Set(fieldOrder(t))].flatMap((id) => { const o = t.objects[id]; return o?.kind === 'cite' ? [{ id, refs: o.refs, key: refsKey(o.refs), zotero: o.live?.id, numbered: isNumber(o.live?.text ?? '1') }] : []; });
+  const order = [...new Set(fieldOrder(t))].flatMap((id) => { const o = t.objects[id]; return o?.kind === 'cite' ? [{ id, refs: o.refs, key: refsKey(o.refs), zotero: o.live?.id, text: o.live?.text ?? '1' }] : []; });
   if (order.every((c) => live.has(c.id))) return out;
+  // (the styles known here are all numbered; in another, the citations left show it)
+  const numbered = !!styleFromCsl(zoteroStyleOf(t.zoteroPrefs ?? '') ?? '') || order.every((c) => !live.has(c.id) || isNumber(c.text));
   const cited = new Set<string>(), codes = new Set<string>(), first = new Map<string, number>();
   order.forEach((c, i) => {
     for (const r of c.refs) if (!first.has(r)) first.set(r, i);
@@ -275,7 +277,7 @@ function leftBehind(t: DocText): Set<number> {
       // (one that cites something else since it was moved)
       if (!again && c.zotero && codes.has(c.zotero)) { out.add(c.id); continue; }
       const after = own.length ? next.filter((r) => first.get(r)! >= i).slice(-own.length).reverse() : [];
-      if (again && (!c.numbered || own.every((r, k) => after[k] === r))) { out.add(c.id); continue; }
+      if (again && (!numbered || own.every((r, k) => after[k] === r))) { out.add(c.id); continue; }
     }
     const here = new Set(c.refs);
     next = next.filter((r) => !here.has(r));
@@ -419,7 +421,7 @@ export function writtenCode(refs: Reference[], live: CiteLive | undefined, shown
 export const ZOTERO_PLACEHOLDER = PLACEHOLDER;
 export const ZOTERO_BIBL = BIBL;
 
-const REFUSED = 'This document is protected, so Zotero could not make this change. Stop Protection in Review > Restrict Editing allows it.';
+const REFUSED = 'This document is protected, so Zotero could not make this change. To allow it, choose Review ▸ Restrict Editing ▸ Stop Protection.';
 
 /** A document (doc-mode.ts gives its host) as Zotero's fields: citation and bibliography objects in the text. */
 class DocStore implements ZoteroStore {
@@ -709,6 +711,8 @@ class DocStore implements ZoteroStore {
 
   unlink(fieldId: string): void {
     const { id, o } = this.field(fieldId);
+    // (one struck through goes with Accept, and comes back as it was with Reject)
+    if (struckCites(this.t).has(id)) return;
     const run = objectRunOf(this.t, id)!;
     const look = { ...run, obj: undefined };
     this.beforeUnlink ??= { cites: citationTexts(this.t), bib: bibliographies(this.t) };

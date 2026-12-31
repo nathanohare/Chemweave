@@ -131,8 +131,8 @@ export class DocFile {
     this.ed.isAnchor = (r) => r.obj !== undefined && isInkObject(this.t.objects[r.obj]);
     this.ed.alone = () => ownParagraph(this.t);
     // Review > Restrict Editing: only the changes the protection allows
-    // (`back`: Undo or Redo)
-    this.ed.guard = (before, after, back) => allowedEdit(before as DocText, after as DocText, this.zoteros || (!!back && (this.byZotero.has(before) || this.byZotero.has(after))));
+    // (`back`: Undo or Redo of a step with Zotero's changes)
+    this.ed.guard = (before, after, back) => allowedEdit(before as DocText, after as DocText, this.zoteros || back);
     this.ed.refused = () => this.onRefused();
     this.ed.onChange = (kind) => {
       // (a cell, box or note typed into may have moved, whatever changed)
@@ -340,16 +340,14 @@ export class DocFile {
 
   /** While set: the changes are Zotero's (asZotero). */
   private zoteros = false;
-  /** The documents as Zotero left them: Undo and Redo may take its changes back and make them again. */
-  private byZotero = new WeakSet<object>();
 
-  /** Make a change that is Zotero's: a protected document also lets through what only Zotero keeps in it. */
+  /** Make a change that is Zotero's: a protected document also lets through what only Zotero keeps in it, and Undo and Redo of it. */
   asZotero<T>(fn: () => T): T {
     const was = this.t;
     this.zoteros = true;
     try { return fn(); } finally {
       this.zoteros = false;
-      if (this.t !== was) this.byZotero.add(this.t);
+      if (this.t !== was) this.ed.markStep();
     }
   }
 
