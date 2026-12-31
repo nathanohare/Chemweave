@@ -18,7 +18,7 @@
 // calculated values, then one marked measured beats an unmarked one, then the monoisotopic peak
 // beats the others, then the nearest wins. The Found box is filled from a data file's spectrum while it is
 // empty; a value it holds is never changed or cleared by reading a report again (hrms.found_from = {file, mz, and measured, aside or picked}),
-// and a warning says when one typed by hand differs from the reports', or when it is the calculated m/z itself (isCalculatedMz):
+// and a warning says when one typed by hand differs from the reports', or when it is the calculated m/z itself (isCalculatedMz; typed ones are judged together, checks.ts typedAsCalculated):
 // whether a data file holds a measured or a calculated spectrum is for the chemist to say, never guessed from its title.
 //
 // Headings differ between programs, so the words for "calculated" are never all known, and a calculated mass
@@ -2194,15 +2194,19 @@ export function reportRemoved(value: Record<string, unknown>, file: string): voi
   delete value[FOUND_FROM_KEY];
 }
 
+/** Whether the Found box has a value with four decimals or more: with fewer, it says too little to compare with the calculated one. */
+export const hasFourDecimals = (value: Record<string, unknown>): boolean => /[.,]\d{4}/.test(String(value.found));
+
 /**
  * Whether the found m/z (`found`, the number in the Found box) is the calculated one, `calc`, itself. One from a file is compared as the file gives
- * it, where that has more than the four decimals the box shows: two real values are too often equal to four. One typed with fewer than four says too little.
+ * it, where that has more than the four decimals the box shows: two real values are too often equal to four. A typed one is compared at the four
+ * that are printed; with fewer, it says too little.
  */
 export function isCalculatedMz(value: Record<string, unknown>, found: number, calc: number): boolean {
-  const mz = foundIsFromReport(value) ? Number((value[FOUND_FROM_KEY] as Record<string, unknown>).mz) : found;
-  if (mz === found && !/[.,]\d{4}/.test(String(value.found))) return false;
+  const fromFile = foundIsFromReport(value), mz = fromFile ? Number((value[FOUND_FROM_KEY] as Record<string, unknown>).mz) : found;
+  if (mz === found && !hasFourDecimals(value)) return false;
   // (programs' atomic masses differ a little in the fifth decimal, and a file may keep its values as 32-bit numbers, of about 7 digits)
-  return mz === Number(formatMz(mz)) ? formatMz(mz) === formatMz(calc) : Math.abs(mz - calc) < Math.max(2e-5, calc * 6e-8);
+  return !fromFile || mz === Number(formatMz(mz)) ? formatMz(mz) === formatMz(calc) : Math.abs(mz - calc) < Math.max(2e-5, calc * 6e-8);
 }
 
 /** When the found m/z was typed and differs from the reports' value by more than the tolerance: the warning ('' otherwise). */
