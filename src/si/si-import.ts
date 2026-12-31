@@ -1271,7 +1271,8 @@ function readMp(textIn: string): { value: Values; left: string } {
     else if (strip(inside)) left.push(strip(tail.slice(0, end)));
     tail = lstrip(tail.slice(end), ' .,;');
   }
-  if (/^lit\b/i.test(tail)) left.push(strip(tail));
+  // (whatever else is said after it, "dec." or a sentence: no box holds it)
+  if (tail) left.push(strip(tail, ' ,;'));
   return { value, left: left.join(passed ? '; ' : ' ') };
 }
 
@@ -1582,6 +1583,8 @@ function unreadSelectivity(textIn: string, values: Values, inYield: boolean): st
       let own = strip(part, ' ,;.');
       if (/^[<≤>≥]?\s?\d/.test(rest)) own = strip(part.slice(left.length - left.trimStart().length, left.trimEnd().length), ' ,;.');
       if ((own.match(/\(/g)?.length ?? 0) < (own.match(/\)/g)?.length ?? 0)) own = own.replace(/\)$/, '');
+      // (cut in a bracket, "ee (HPLC, AD-H), −94% (S,S) major": kept to the end, not to lose the value after it)
+      if ((own.match(/\(/g)?.length ?? 0) > (own.match(/\)/g)?.length ?? 0)) { out.push(strip(text.slice(text.indexOf(own, from)), ' ,;.')); return out; }
       if (listed.includes(own) && from < listedAt + listed.length && at > listedAt) continue;
       // ("99% de" is in the yield's note already)
       if (!String(values.yield?.note ?? '').includes(own) || !search(OTHER_SELECTIVITY, own)) out.push(own);
@@ -1651,6 +1654,13 @@ function sentencesOf(piece: string): string[] {
     else out.push(part);
   }
   return out;
+}
+/** The sentences at a value's end that hold no number, so nothing its boxes take: "The sample was dried before analysis." */
+function saidAfter(piece: string): string {
+  const parts = sentencesOf(piece);
+  let k = parts.length;
+  while (k > 1 && !/\d/.test(parts[k - 1])) k--; // bounded: the sentences
+  return parts.slice(k).join('. ');
 }
 /** Whether a sentence, or a part of one up to a semicolon, gives the compound's purity, "Purity 98% by GC", not the ee by another name ("enantiomeric purity") nor retention times. */
 const isPurity = (t: string): boolean => /\bpurity\b/i.test(t) && !/\b(?:enantio\w*|optical|chiral|peak)\s+purity\b|\b(?:ee|er)\b|\bt\s?_?\{?R(?![aeiou])/i.test(t);
@@ -1895,6 +1905,7 @@ export function parseData(textIn: string, into: ImportedCompound): void {
     if (lm && kind !== 'references') { nextLabel = lm.group('label')!; piece = rstrip(piece.slice(0, lm.index)); }
     piece = rstrip(piece, ' ;,');
     if (!parseItem(kind, piece, into, labelNext)) into.unrecognised.push(piece);
+    else if (kind === 'hrms' || kind === 'ea' || kind === 'xray') { const said = saidAfter(piece); if (said) into.unrecognised.push(said); }
     labelNext = nextLabel;
   }
   // (kept as printed: "5,5:1", not as it was read, 5.5:1)
