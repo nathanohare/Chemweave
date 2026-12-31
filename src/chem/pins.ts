@@ -14,10 +14,11 @@ import { intoFrame } from './atom-frame';
 import { followOrbitals } from './orbital-follow';
 import { isOrbitalPart } from './orbitals';
 import type { V3 } from './perspective';
+import { movedByHand, putThere } from './pi-labels';
 
 /** How far (in bond lengths) from what it is stuck to a pinned point may be moved by hand and stay stuck. */
 const REACH = 0.9;
-/** A charge sign may sit further off its atom (in the middle of its ring, as on tropylium), and so may an orbital's coefficient, a number wider than a bond is long. */
+/** A charge sign may sit further off its atom (in the middle of its ring, as on tropylium). */
 const CHARGE_REACH = 1.6;
 /** Symbols that show a charge of one: circled, or a + or − moved off a label. */
 export const CHARGE_SIGNS = ['CirclePlus', 'CircleMinus', 'Plus', 'Minus'];
@@ -479,7 +480,7 @@ export function followPins(doc: Doc, before?: ReadonlyMap<string, Entity | null>
         continue;
       }
     }
-    const o = settle(doc, s.pin, c, flag ? FLAG_REACH : CHARGES.has(s.symbol ?? '') || s.orb?.pi?.mark ? CHARGE_REACH : REACH, flag ? null : shapeAxis(s), before);
+    const o = settle(doc, s.pin, c, flag ? FLAG_REACH : s.orb?.pi?.mark ? Infinity : CHARGES.has(s.symbol ?? '') ? CHARGE_REACH : REACH, flag ? null : shapeAxis(s), before);
     // a charge sign moved by hand further off than that stays its atom's, beside it without turning round it
     if (!o.pin) { const home = chargeShownBy(doc, s); if (home !== undefined) o.pin = atomPin(doc, home, o.at ?? c); }
     // (a chiral flag moved by hand is stuck again to its one atom, so it never turns round it)
@@ -494,7 +495,8 @@ export function followPins(doc: Doc, before?: ReadonlyMap<string, Entity | null>
       if (dir3) o.pin = { ...o.pin, dir3, ...(right3 ? { right3 } : {}) };
     }
     if (o.pin === s.pin) continue;
-    const patch: Partial<Shape> = { pin: o.pin };
+    // (a coefficient whose pin was framed afresh, not moved by hand, is still where it was put)
+    const patch: Partial<Shape> = { pin: o.pin, ...(s.orb?.pi?.mark && o.pin && o.pin.at !== s.pin.at && dist(c, s.pin.was) <= EPS && !movedByHand(s) ? { orb: putThere(s.orb, o.pin) } : {}) };
     if (o.at) {
       const dx = o.at.x - c.x, dy = o.at.y - c.y;
       Object.assign(patch, { x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy, ...(s.poly ? { poly: s.poly.map((q) => ({ x: q.x + dx, y: q.y + dy })) } : {}) });

@@ -22,7 +22,7 @@ import type { ParameterSet } from './huckel';
 import { lobeAlong, lobeLength, lobeStart } from './lobe-3d';
 import { angleOfDir, facingViewer, isUpper, labelGap, LOBE_PAINT, lobeByHand, lobeLine, lobeStyle, NEARER, newOrbitalId, offLabels, PHASE_COLOURS, phase, phaseInks, pinIn3d, shapeCentre, sharedLook, type OrbitalLook, type OrbitalStyle } from './orbitals';
 import type { V3 } from './perspective';
-import { coefShape, coefText, placeCoefs, type CoefLabel } from './pi-labels';
+import { coefBox, coefShape, coefText, markText, movedByHand, placeCoefs, putThere, type CoefLabel } from './pi-labels';
 import { MOST_SHEETS, piSurface, surfaceCovers, type SurfaceAtom, SHEET_EDGES } from './pi-surface';
 import { bondKey, piSystems, solvePi, type PiSettings, type PiSolution, type PiSystem } from './pi-system';
 import { makePin, shapeAxis } from './pins';
@@ -35,7 +35,7 @@ export const isPiPart = (s: Pick<Shape, 'orb'>): boolean => s.orb?.kind === PI_K
 export const isSheet = (s: Pick<Shape, 'orb'>): boolean => s.orb!.style === 'mo' && s.orb!.pi!.sheet !== undefined;
 
 /** Whether a part is a coefficient written beside its atom, not a lobe. */
-const isMark = (s: Pick<Shape, 'orb'>): boolean => !!s.orb!.pi!.mark;
+export const isMark = (s: Pick<Shape, 'orb'>): boolean => !!s.orb!.pi!.mark;
 const isLobe = (s: Pick<Shape, 'orb'>): boolean => !isSheet(s) && !isMark(s);
 
 /** The place in the system of the atom a lobe is on. */
@@ -302,7 +302,7 @@ function surfaceOf(atoms: SurfaceAtom[], size: number, ends: readonly (0 | 1)[])
 }
 
 /** What a π system's object is made of. */
-interface Made { /** The coefficients written until now, by atom. */ marks?: ReadonlyMap<number, Shape>; /** Parts deleted by hand, as `atom|end`, `s|sheet` or `m|atom`. */ off?: ReadonlySet<string>; atoms: number[]; c: number[]; look: PiLook; up: V3[]; settings: PiSettings; part: boolean; id: number }
+interface Made { /** The coefficients written until now, by atom, and those of them typed over by hand. */ marks?: ReadonlyMap<number, Shape>; typed?: ReadonlySet<number>; /** Parts deleted by hand, as `atom|end`, `s|sheet` or `m|atom`. */ off?: ReadonlySet<string>; atoms: number[]; c: number[]; look: PiLook; up: V3[]; settings: PiSettings; part: boolean; id: number }
 
 /** The parts, from the back to the front, each with its atom. */
 function partsOf(doc: Doc, m: Made): { atom: number; shape: Omit<Shape, 'id'> }[] {
@@ -347,27 +347,32 @@ function partsOf(doc: Doc, m: Made): { atom: number; shape: Omit<Shape, 'id'> }[
     });
   }
   // (the numbers over everything, so that they can be read)
-  for (const { atom, i, shape } of coefParts(doc, m, blended ? surfaceCovers(sites, round(look.size, 1e3)) : null, out.map((p) => p.shape))) {
-    const { behind: _, ...orb } = orbOf(2 * m.atoms.length + MOST_SHEETS + i, m.up[i], true, tag({ mark: true, ...(shape.text ? {} : { off: true }) }, m.c[i]));
+  for (const { atom, i, shape, at } of coefParts(doc, m, blended ? surfaceCovers(sites, round(look.size, 1e3)) : null, out.map((p) => p.shape))) {
+    const { behind: _, ...orb } = orbOf(2 * m.atoms.length + MOST_SHEETS + i, m.up[i], true, tag({ mark: true, ...(at ? { at } : {}), ...(shape.text ? {} : { off: true }) }, m.c[i]));
     out.push({ atom, depth: 2e6 + i, shape: { ...shape, orb: { ...orb, front: true } } });
   }
   return out.sort((p, q) => p.depth - q.depth || p.shape.orb!.part - q.shape.orb!.part);
 }
 
 /** The coefficients to write beside the atoms: of those with nothing drawn for theirs, or all. `covered`: whether a blended surface is over each. One deleted by hand keeps its place, with nothing to see. */
-function coefParts(doc: Doc, m: Made, covered: boolean[] | null, drawn: Omit<Shape, 'id'>[]): { atom: number; i: number; shape: Omit<Shape, 'id'> }[] {
-  const top = Math.max(...m.c.map(Math.abs)) || 1, { look } = m, labels: (CoefLabel & { i: number })[] = [], none: { atom: number; i: number; shape: Omit<Shape, 'id'> }[] = [];
+function coefParts(doc: Doc, m: Made, covered: boolean[] | null, drawn: Omit<Shape, 'id'>[]): { atom: number; i: number; shape: Omit<Shape, 'id'>; at?: PiTag['at'] }[] {
+  // (a number there wasn't before is written as the others are, where they are all alike)
+  const format = (s: Shape) => JSON.stringify({ ...s.text!.runs[0], text: '' }), others = [...m.marks?.values() ?? []], like = others.length && others.every((s) => format(s) === format(others[0])) ? others[0] : undefined;
+  const top = Math.max(...m.c.map(Math.abs)) || 1, { look } = m, labels: (CoefLabel & { i: number; shape: Omit<Shape, 'id'>; tag?: PiTag['at'] })[] = [], none: { atom: number; i: number; shape: Omit<Shape, 'id'> }[] = [];
   m.atoms.forEach((atom, i) => {
     const a = doc.atoms.get(atom)!;
     if (m.off?.has(`m|${atom}`)) { none.push({ atom, i, shape: { ...nothing(a), geo: 'rect' } }); return; }
-    // (the p orbitals before they mix have none; an atom whose lobes were deleted by hand is to have nothing)
-    if (look.level < 0 || (!covered && m.off?.has(`${atom}|0`) && m.off.has(`${atom}|1`))) return;
+    // (the p orbitals before they mix have none; an atom whose lobes were deleted by hand is left out for that, not for its coefficient)
+    if (look.level < 0 || (look.coef !== 'all' && !covered && m.off?.has(`${atom}|0`) && m.off.has(`${atom}|1`))) return;
     if (look.coef !== 'all' && !(look.coef === 'left' && (covered ? !covered[i] : !look.equal && tooSmall(m.c[i], top, look)))) return;
     const was = m.marks?.get(atom), c = was && shapeCentre(was);
-    labels.push({ atom, i, shape: coefShape(doc, coefText(look.flip ? -m.c[i] : m.c[i]), was), ...(c ? { was: { x: c.x - a.x, y: c.y - a.y } } : {}) });
+    const text = coefText(look.flip ? -m.c[i] : m.c[i]), fixed = !!was && movedByHand(was);
+    // (what was typed over it by hand stays, and so does the format of a number that is still the same)
+    const shape = was?.text && (m.typed?.has(atom) || markText(was) === text) ? coefBox(doc, was.text) : coefShape(doc, text, was ?? like);
+    labels.push({ atom, i, shape, fixed, ...(c ? { was: { x: c.x - a.x, y: c.y - a.y } } : {}), ...(fixed ? { tag: was.orb!.pi!.at } : {}) });
   });
-  const at = placeCoefs(doc, labels, m.atoms, covered ? [] : drawn.filter(shows));
-  return [...labels.map(({ atom, i, shape: s }, k) => ({ atom, i, shape: { ...s, x1: at[k].x + s.x1, y1: at[k].y + s.y1, x2: at[k].x + s.x2, y2: at[k].y + s.y2 } })), ...none];
+  const place = placeCoefs(doc, labels, m.atoms, covered ? [] : drawn.filter(shows));
+  return [...labels.map(({ atom, i, shape: s, tag }, k) => ({ atom, i, at: tag, shape: { ...s, x1: place[k].x + s.x1, y1: place[k].y + s.y1, x2: place[k].x + s.x2, y2: place[k].y + s.y2 } })), ...none];
 }
 const round = (v: number, k: number): number => Math.round(v * k) / k || 0;
 
@@ -400,7 +405,7 @@ function put(doc: Doc, m: Made, was: Shape[] = [], repaint: { paint?: boolean; c
   const slots = [...was].sort((a, b) => (a.z ?? 0) - (b.z ?? 0) || a.id - b.id), first = slots[0];
   const newGrp = first ? undefined : newGroupNumber(doc);
   // what was changed by hand stays on its lobe; a lobe that wasn't there to see gets what all the others have
-  const old = was.length ? readPi(was) : null, drawnAs = old && { ...old.look, line: lobeLine(doc) }, hand = new Map<string, Partial<Shape>>(), there = new Map<string, Shape>(), off = new Set<string>(), marks = new Map<number, Shape>();
+  const old = was.length ? readPi(was) : null, drawnAs = old && { ...old.look, line: lobeLine(doc) }, hand = new Map<string, Partial<Shape>>(), there = new Map<string, Shape>(), off = new Set<string>(), marks = new Map<number, Shape>(), typed = new Set<number>();
   // (lobes and a surface have nothing alike to keep; lobes shaded another way are the same lobes)
   const restyle = !!old && old.look.style !== m.look.style && (old.look.style === 'mo' || m.look.style === 'mo');
   const lobe = (s: Pick<Shape, 'orb'>, atom: number) => (isMark(s) ? `m|${atom}` : isSheet(s) ? `s|${s.orb!.pi!.sheet}` : `${atom}|${s.orb!.part % 2}`);
@@ -411,7 +416,11 @@ function put(doc: Doc, m: Made, was: Shape[] = [], repaint: { paint?: boolean; c
     // (another orbital's surface has other pieces)
     // (and other coefficients are written for it, or once they are asked for another way)
     if (s.orb!.pi!.off && !(!isLobe(s) && old.look.level !== m.look.level) && !(isMark(s) && old.look.coef !== m.look.coef)) off.add(lobe(s, atom));
-    if (isMark(s) && s.text && !s.orb!.pi!.off) marks.set(atom, s);
+    if (isMark(s) && !s.orb!.pi!.off) {
+      // (one emptied by hand is deleted; one typed over is kept for this orbital, not for another)
+      if (markText(s)) { marks.set(atom, s); if (old.look.level === m.look.level && markText(s) !== coefText(old.look.flip ? -s.orb!.pi!.c : s.orb!.pi!.c)) typed.add(atom); }
+      else if (old.look.level === m.look.level && old.look.coef === m.look.coef) off.add(lobe(s, atom));
+    }
     // (in another style the lobes are other things, or there are none)
     if (!shows(s) || restyle) continue;
     const h = lobeByHand(s, paint(drawnAs!, s.orb!));
@@ -424,7 +433,7 @@ function put(doc: Doc, m: Made, was: Shape[] = [], repaint: { paint?: boolean; c
   const common = sharedLook([...hand].flatMap(([k, h]) => (k[0] === 's' || k[0] === 'm' ? [] : [h])));
   // (a lobe deleted by hand stays deleted; one missing beside its other half was taken off in another program)
   for (const k of there.keys()) if (k[0] !== 's' && k[0] !== 'm') { const other = `${k.slice(0, -1)}${1 - Number(k.slice(-1))}`; if (!there.has(other)) off.add(other); }
-  const wanted = partsOf(doc, { ...m, off, marks });
+  const wanted = partsOf(doc, { ...m, off, marks, typed });
   // (a link goes with its lobe, or with the whole object where every part had it)
   const links = new Set(was.map((s) => s.link)), linkAll = links.size === 1 ? was[0].link : undefined;
   // the place in the stack each was given (a file gives every object one) says which side of the structure it is on: once that changes, its depth does
@@ -433,7 +442,7 @@ function put(doc: Doc, m: Made, was: Shape[] = [], repaint: { paint?: boolean; c
   wanted.forEach(({ atom, shape }, i) => {
     const flat = makePin(doc, 'atom', [atom], shapeCentre(shape), shapeAxis(shape)) ?? undefined;
     const pin = isMark(shape) ? flat : flat && pinIn3d(doc, flat, { up: shape.orb!.up as V3 }), home = there.get(lobe(shape, atom)) ?? first, grp = home ? home.grp : newGrp;
-    const whole: Omit<Shape, 'id'> = { ...shape, ...(shows(shape) ? hand.get(lobe(shape, atom)) ?? (isSheet(shape) ? {} : common) : {}), ...(grp !== undefined ? { grp } : {}), ...(home?.grpName ? { grpName: home.grpName } : {}), ...(home?.grpPath ? { grpPath: [...home.grpPath] } : {}), ...linkOf(linkAll ?? there.get(lobe(shape, atom))?.link), ...(pin ? { pin } : {}), ...(restack ? { stack: undefined } : {}) };
+    const whole: Omit<Shape, 'id'> = { ...shape, ...(shows(shape) ? hand.get(lobe(shape, atom)) ?? (isSheet(shape) ? {} : common) : {}), ...(grp !== undefined ? { grp } : {}), ...(home?.grpName ? { grpName: home.grpName } : {}), ...(home?.grpPath ? { grpPath: [...home.grpPath] } : {}), ...linkOf(linkAll ?? there.get(lobe(shape, atom))?.link), ...(pin ? { pin, ...(isMark(shape) && shape.text && !shape.orb!.pi!.at ? { orb: putThere(shape.orb!, pin) } : {}) } : {}), ...(restack ? { stack: undefined } : {}) };
     const s = slots[i];
     if (!s) { ids.push(doc.addShape({ ...whole, ...(first?.z !== undefined ? { z: slots[slots.length - 1].z } : {}), ...(first?.stack !== undefined && !restack ? { stack: first.stack } : {}) }).id); return; }
     // (what the part before had and this one hasn't is taken off it)
@@ -519,7 +528,7 @@ export function redrawPi(doc: Doc, parts: Shape[], asked: PiPatch = {}, settings
   // (no more than a file is read with, or it would be another size when it is opened again)
   const within = (v: number) => Math.max(LOBE_SCALES[0], Math.min(LOBE_SCALES[1], v || 1));
   // (lobes of one size, or a drawing made before there was a cutoff, sized by coefficient or blended from now on: as a new one is)
-  if ((('equal' in asked && !asked.equal && o.look.equal) || (blended && o.look.style !== 'mo')) && o.look.cut === undefined && !o.look.coef) { next.cut ??= PI_START.cut; next.coef ??= PI_START.coef; }
+  if ((('equal' in asked && !asked.equal && o.look.equal) || (blended && o.look.style !== 'mo')) && o.look.cut === undefined) { next.cut ??= PI_START.cut; next.coef ??= PI_START.coef; }
   if (next.cut !== undefined) next.cut = Math.max(0, Math.min(MOST_CUT, next.cut || 0));
   if (next.all !== undefined) next.all = within(next.all);
   if (next.scale) { const [a, b] = next.scale.map(within); next.scale = [Math.min(a, b), Math.max(a, b)]; }
@@ -545,15 +554,15 @@ export function refitPi(doc: Doc, parts: Shape[], changed: boolean): void {
 
 /** Move the coefficients that a bond, a label or a lobe came under as the atoms moved: they stay upright, so one below its atom would lie on it once the molecule is rotated. */
 function clearCoefs(doc: Doc, parts: Shape[]): void {
-  const marks = parts.filter((s) => isPiPart(s) && isMark(s) && s.text && s.pin && doc.atoms.has(s.pin.ref[0])), lobes = parts.filter((s) => isPiPart(s) && isLobe(s));
+  const marks = parts.filter((s) => isPiPart(s) && isMark(s) && markText(s) && s.pin && doc.atoms.has(s.pin.ref[0])), lobes = parts.filter((s) => isPiPart(s) && isLobe(s));
   if (!marks.length) return;
   const atoms = [...new Set(lobes.flatMap((s) => (s.pin && doc.atoms.has(s.pin.ref[0]) ? [s.pin.ref[0]] : [])))];
-  const at = placeCoefs(doc, marks.map((s) => { const a = doc.atoms.get(s.pin!.ref[0])!, c = shapeCentre(s); return { atom: a.id, shape: s, was: { x: c.x - a.x, y: c.y - a.y } }; }), atoms, lobes.filter(shows));
+  const at = placeCoefs(doc, marks.map((s) => { const a = doc.atoms.get(s.pin!.ref[0])!, c = shapeCentre(s); return { atom: a.id, shape: s, was: { x: c.x - a.x, y: c.y - a.y }, fixed: movedByHand(s) }; }), atoms, lobes.filter(shows));
   marks.forEach((s, i) => {
     const c = shapeCentre(s), x = at[i].x - c.x, y = at[i].y - c.y;
     if (Math.hypot(x, y) < 1e-3) return;
     const pin = makePin(doc, 'atom', [s.pin!.ref[0]], at[i]);
-    doc.updateShape(s.id, { x1: s.x1 + x, y1: s.y1 + y, x2: s.x2 + x, y2: s.y2 + y, ...(pin ? { pin } : {}) });
+    doc.updateShape(s.id, { x1: s.x1 + x, y1: s.y1 + y, x2: s.x2 + x, y2: s.y2 + y, ...(pin ? { pin, orb: putThere(s.orb!, pin) } : {}) });
   });
 }
 

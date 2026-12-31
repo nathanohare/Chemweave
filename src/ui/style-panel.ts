@@ -684,10 +684,8 @@ export class StylePanel {
   /** Which atoms have their coefficient written beside them. */
   private coefLabels(look: PiLook, lobes: boolean, on: (v: NonNullable<PiLook['coef']>) => void): void {
     if (look.level < 0) return;
-    // (lobes of one size leave out only nodes, which are not numbered: None there keeps the numbers for when they are sized again)
-    const one = lobes && !!look.equal, opts: Opt<NonNullable<PiLook['coef']>>[] = one ? [['left', 'None'], ['all', 'All Atoms']] : [['none', 'None'], ['left', 'Atoms Left Out'], ['all', 'All Atoms']];
-    this.select('Coefficients', opts, one && look.coef !== 'all' ? 'left' : look.coef ?? 'none', on);
-    this.tipOnLast(`${one ? '' : lobes ? 'Atoms Left Out writes the coefficient beside each atom whose lobes are below the cutoff, so a small one is not taken for none. ' : 'Atoms Left Out writes the coefficient beside each atom the surface does not cover in its own phase, so a small one is not taken for none. '}All Atoms writes every one. The square of a coefficient is the share of the orbital on that atom. The signs follow the phases, and Swap Phases changes them all. Drag a number to move it.`);
+    this.select('Coefficients', [['none', 'None'], ['left', 'Atoms Left Out'], ['all', 'All Atoms']], look.coef ?? 'none', on);
+    this.tipOnLast(`Atoms Left Out writes the coefficient beside each atom ${lobes ? 'whose lobes are below the cutoff; with lobes of one size there are none' : 'the surface does not cover in its own phase'}. All Atoms writes every one. The square of a coefficient is the share of the orbital on that atom. The signs follow the phases, and Swap Phases changes them all. A number you move or type over stays as you leave it.`);
   }
 
   /** Whether the π bonds under the orbitals are drawn as single bonds. */

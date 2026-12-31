@@ -1605,6 +1605,8 @@ export interface PiTag {
   coef?: 'none' | 'left' | 'all';
   /** One of those numbers, not a lobe. */
   mark?: boolean;
+  /** Where that number was put, as its pin has it (Pin.at): one that is elsewhere was moved by hand, and stays. */
+  at?: [number, number];
   /** Only these atoms of a longer π system, picked by hand. */
   part?: boolean;
   /** Deleted by hand: a part with nothing to see, so the object still knows the atom. */

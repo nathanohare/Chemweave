@@ -6,6 +6,7 @@ import { expect, it } from 'vitest';
 import { nextStart, PI_START, readPi, redrawPi, shows, type PiPatch } from '../src/chem/pi-orbitals';
 import { lobeLength } from '../src/chem/lobe-3d';
 import { piSurface } from '../src/chem/pi-surface';
+import { followPins } from '../src/chem/pins';
 import { coefText } from '../src/chem/pi-labels';
 import type { Doc, Shape } from '../src/model';
 import { addPi, build, editorOn, pick, piParts, polyene, snapshot, turn } from './orbital-kit';
@@ -137,7 +138,7 @@ it('keeps the numbers upright and beside their atoms as the molecule is rotated,
   clear();
 });
 
-it('works the numbers out again when a bond is added, and drops them with their atoms', () => {
+it('calculates the numbers again when an atom is deleted, and drops them with their atoms', () => {
   const { doc, atoms } = nitrobenzene();
   start(doc, atoms, 0, SIZED);
   doc.edit('Delete', () => doc.removeAtom(atoms[8]));
@@ -199,4 +200,54 @@ it('covers a weak atom in a blended surface only with the help of neighbors of i
 it('starts the next orbital like the last one changed; one from before there was a cutoff does not take it away', () => {
   expect(nextStart(PI_START, { look: 'colour', size: 14.4, level: 2 }, 14.4)).toEqual({ look: 'colour', size: 1, cut: 0.3, coef: 'left' });
   expect(nextStart(PI_START, { look: 'colour', size: 14.4, level: 2, cut: 0, coef: 'none' }, 14.4)).toMatchObject({ cut: 0, coef: 'none' });
+});
+
+it('keeps a number dragged onto a bond, a lobe or far off, through later changes', () => {
+  const { doc, atoms } = nitrobenzene(), L = doc.style.bondLength;
+  start(doc, atoms, 0, SIZED);
+  const [a, b, c] = marks(doc), goes: [Shape, { x: number; y: number }][] = [[a, { x: 0.5 * L, y: 0 }], [b, { x: 0, y: 0 }], [c, { x: 3 * L, y: 2 * L }]];
+  doc.edit('Move', () => { for (const [s, to] of goes) {
+    // (in steps, as the pointer drags it: what is stuck to atoms follows at each)
+    const o = off(doc, s);
+    for (let k = 1; k <= 4; k++) { const now = doc.shapes.get(s.id)!, dx = (to.x - o.x) / 4, dy = (to.y - o.y) / 4; doc.updateShape(s.id, { x1: now.x1 + dx, x2: now.x2 + dx, y1: now.y1 + dy, y2: now.y2 + dy }); followPins(doc); }
+  } });
+  const check = () => { for (const [s, to] of goes) { const now = marks(doc).find((x) => x.pin!.ref[0] === s.pin!.ref[0])!; expect(off(doc, now).x).toBeCloseTo(to.x, 1); expect(off(doc, now).y).toBeCloseTo(to.y, 1); } };
+  check();
+  set(doc, { size: 13 });
+  check();
+  doc.edit('Move', () => { for (const id of atoms) { const p = doc.atoms.get(id)!; doc.updateAtom(id, { x: p.x + 5, y: p.y + 5 }); } });
+  check();
+});
+
+it('keeps what was typed over a number, for that orbital', () => {
+  const { doc, atoms } = nitrobenzene();
+  start(doc, atoms, 0, SIZED);
+  const [a, b] = marks(doc), at = a.pin!.ref[0];
+  doc.edit('Type', () => { doc.updateShape(a.id, { text: { runs: [{ text: 'c = ', italic: true }, { text: '0.1' }] } }); doc.updateShape(b.id, { text: { runs: [] } }); });
+  set(doc, { size: 13 });
+  expect(written(doc, atoms)[atoms.indexOf(at)]).toBe('c = 0.1');
+  expect(marks(doc)).toHaveLength(4);
+  set(doc, { level: 2 });
+  expect(Object.values(written(doc, atoms))).not.toContain('c = 0.1');
+});
+
+it('takes its numbers along when the orbital is dragged off its molecule', () => {
+  const { doc, atoms } = nitrobenzene(), L = doc.style.bondLength;
+  start(doc, atoms, 0, SIZED);
+  doc.edit('Move', () => { for (const s of piParts(doc)) doc.updateShape(s.id, { x1: s.x1 + 1.2 * L, x2: s.x2 + 1.2 * L }); });
+  const all = piParts(doc).filter((s) => shows(s) || s.orb!.pi!.mark);
+  expect(all).toHaveLength(13);
+  expect(all.filter((s) => s.pin)).toEqual([]);
+});
+
+it('an old orbital gets the cutoff once it is sized, whatever was chosen for its numbers', () => {
+  const { doc, atoms } = nitrobenzene();
+  addPi(doc, atoms, { side: true, equal: true });
+  set(doc, { coef: 'all' });
+  set(doc, SIZED);
+  expect(withLobes(doc, atoms)).toEqual([0, 6, 7, 8]);
+  set(doc, { coef: 'none' });
+  set(doc, { equal: true });
+  set(doc, SIZED);
+  expect(marks(doc)).toEqual([]);
 });

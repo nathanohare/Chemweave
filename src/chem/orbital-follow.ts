@@ -12,13 +12,14 @@ import { atomNormal, awayFromBonds, inPerspective, intoFrame, outOfFrame } from 
 import { angleOfDir, belongsOver, labelGap, offLabels, orbitalAtom, orbitalDepths, orbitalPartsOf, orbitalShapes, pinIn3d, readOrbital, shapeCentre, startNow, turnedOnPage, type OrbitalKind, type OrbitalSpec } from './orbitals';
 import { apply, type M3, type V3 } from './perspective';
 import { asHybrid } from './hybrid';
-import { atomsKey, clearNodes, isPiPart, keepPlace, pageAngle, refitPi, shows } from './pi-orbitals';
+import { atomsKey, clearNodes, isMark, isPiPart, keepPlace, pageAngle, refitPi, shows } from './pi-orbitals';
 import { pinHeld, shapeAxis } from './pins';
 
 type Before = ReadonlyMap<string, Entity | null>;
 
 /** Draw every orbital the change touched (all of them, with no list of what it did) for the angle it is seen at now. */
 export function followOrbitals(doc: Doc, before?: Before): void {
+  looseMarks(doc);
   if (before) { keepObjects(doc, before); sigmaBonds(doc); }
   let of: ReturnType<typeof orbitalPartsOf> | null = null;
   const seen = new Set<number>(), todo: Shape[][] = [];
@@ -78,6 +79,17 @@ export function sigmaBonds(doc: Doc): void {
   }
   if (!want.size && !doc.hasSigmaBonds) return;
   for (const b of doc.bonds.values()) if (!!b.sigma !== want.has(b.id)) doc.updateBond(b.id, { sigma: want.has(b.id) || undefined });
+}
+
+/** The coefficients of an orbital that was dragged off its structure go with it: they come loose as its lobes do (chem/pins.ts), however near an atom they are. */
+function looseMarks(doc: Doc): void {
+  const marks: Shape[] = [], held = new Set<number>();
+  for (const s of doc.shapes.values()) {
+    const id = s.orb?.id;
+    if (id === undefined || !s.pin || !isPiPart(s)) continue;
+    if (isMark(s)) marks.push(s); else if (shows(s)) held.add(id);
+  }
+  for (const s of marks) if (!held.has(s.orb!.id!)) doc.updateShape(s.id, { pin: undefined });
 }
 
 /** Put every lobe over its structure or behind it as it now belongs: the page rotated, or a label come, gone or moved. One that changes sides leaves the place in the stack it had. */
