@@ -23,6 +23,7 @@ import { fp, pyF, pyG, pyRepr, PyTuple, pySigned1 } from './pyrepr';
 import { sha } from '../sha';
 import { isFloat } from './pyjson';
 import { type IdReport } from './compound-ids';
+import { labelTwoD } from './spectrum-2d';
 import { type SiCompound, type SiProject, fieldKeys, fieldsOf, valuesOf } from './project';
 import { differsMessage, r6, type Match } from './ms-reports';
 import { reportItems, isProtiatedReport, leadingIsotope } from './spectra';
@@ -723,19 +724,21 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
   const nmrRead = lines.map((t, i) => nmrReading(t, String(reports[i].nucleus ?? '')));
 
   // (a 1D spectrum's nucleus, 13C for "13C{1H}", "13C (1H decoupled)", "13C-NMR" and "13C (101 MHz)"; none for a DEPT's or a 2D spectrum's, which lists some of the signals or other ones; the "2O" of "13C (D2O)" and "298K" are no nucleus)
-  const oneD = (nucleus: unknown): string => {
+  const oneD = ({ nucleus, label }: Json): string => {
+    // (nor for one whose label says that it is such a spectrum: 1H with "HSQC")
+    if (labelTwoD(label)) return '';
     const written = plainDigits(String(nucleus ?? '')).replace(/\{[^{}]{0,20}\}|[([]\s?1H\s?[)\]]|(?:(?:broadband|BB)[\s-])?(?:1H|19F|31P)[\s-](?:(?:broadband|BB)[\s-])?dec(?:oupled|oupling|\.)/gi, ''), iso = leadingIsotope(written);
     return /DEPT|COSY|TOCSY|HSQC|HMQC|HMBC|NOE|ROE|DOSY|INADEQUATE|EXSY|H2BC|J-?RES/i.test(written) || /\d[A-Z][a-z]?(?![A-Za-z]).*[^\dA-Za-z.](?:[12]H|7Li|1[01]B|13C|1[45]N|17O|19F|29Si|31P|77Se|119Sn|195Pt)(?![A-Za-z])/.test(written) ? '' : iso;
   };
   // (the nucleus whose shifts and frequency a report lists: a DEPT's too, never one of a 2D spectrum's two, "1H-13C HSQC" or "1H-13C HSQC-DEPT")
-  const listed = (nucleus: string): string => oneD(nucleus) || (/DEPT/i.test(nucleus) && !/COSY|HSQC|HMQC|HMBC|H2BC/i.test(nucleus) ? leadingIsotope(nucleus) : '');
+  const listed = (nucleus: string): string => oneD({ nucleus }) || (/DEPT/i.test(nucleus) && !/COSY|HSQC|HMQC|HMBC|H2BC/i.test(nucleus) ? leadingIsotope(nucleus) : '');
   // 2. ¹³C signal count, 3. ¹H integration (approximate by design)
   if (facts?.info) {
     reports.forEach((r, i) => {
       const rid = idOf(r, i), text = textOf(r, i);
       if (!text.trim()) return;
       const label = r.label ? ` (${r.label})` : '';
-      if (oneD(r.nucleus) === '13C') {
+      if (oneD(r) === '13C') {
         const n = nmrRead[i].signals;
         // (from the count without stereochemistry, SI Assistant's, to the count with diastereotopic
         // carbons told apart, which often overlap: any number in between is right)
@@ -745,7 +748,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
           out.push(w('c13', 'nmr', `¹³C NMR${label} lists ${n} signal${n === 1 ? '' : 's'}; the structure has ${has}. (Approximate: C–F coupling, rotamers and overlapping signals can make these differ.)`, `c13:${rid}`, later(text, smiles)));
         }
       }
-      if (oneD(r.nucleus) === '1H') {
+      if (oneD(r) === '1H') {
         const total = nmrRead[i].protons;
         // (a peak with no integral counts as 0 H, and is said, as Check NMR Data says it; in a list with none at all there is no total)
         const bare = total ? nmr.noIntegral(nmrRead[i].peaks) : [];
@@ -795,7 +798,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
   // 4b. large ¹H coupling constants (H–F and H–P can be that large)
   const fpAtoms = info ? (['F', 'P'] as const).filter((a) => hasNucleus(info, a, a === 'F' ? 19 : 31)) : [];
   reports.forEach((r, i) => {
-    if (oneD(r.nucleus) !== '1H') return;
+    if (oneD(r) !== '1H') return;
     const large = nmrRead[i].couplings.filter((x) => x.value > LARGE_J_HZ);
     if (large.length) out.push(w('coupling', 'nmr', largeJMessage(r, large, fpAtoms), `coupling:${idOf(r, i)}`, later(large.map((x) => x.written))));
   });
@@ -828,7 +831,8 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
   }
 
   // (a report's 1D nucleus, "13C{1H}" and "¹³C" as 13C, but not "1H-13C HSQC" or "13C DEPT-135" (reportNucleus), for checks 6 and 8)
-  const nucleusOf = (r: { nucleus?: unknown }): string | undefined => (typeof r.nucleus === 'string' ? reportNucleus(r.nucleus) : r.nucleus as undefined);
+  // (nor one whose label says it is another experiment)
+  const nucleusOf = (r: { nucleus?: unknown; label?: unknown }): string | undefined => (labelTwoD(r.label) ? undefined : typeof r.nucleus === 'string' ? reportNucleus(r.nucleus) : r.nucleus as undefined);
 
   // 6. spectra present
   if (keys.has('nmr') && keys.has('spectra')) {

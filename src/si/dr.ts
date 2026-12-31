@@ -266,11 +266,13 @@ const BRACKETS_FIRST = /[([]\s?((?:[<>≥≤]\s?)?\d{1,3}(?:[.,]\d{1,3})?(?:\s?:
 const NOT_NOW = /\b(?:before|prior|crude|from|starting)\b/i;
 
 /** A label of an ee, er or dr with a bracket after it, what joins that to what comes next, and a value: "ee (HPLC) = 99%", "ee (starting material 95% ee) => 99% ee". */
-const AFTER_NOTE = /((?:^|[^A-Za-z.])(?:e\.\s?e\.|ee|[ed]\.\s?r\.|[ed]r|enantiomeric\s(?:excess|ratio)|diastereomeric\sratio)(?![A-Za-z]))\s?(?:[:=]\s?)?(\([^()]{1,120}\))(\s?(?:=>|[-–—=]{0,2}>|→|[=:≥≤<]|(?:of|is|was)\s)?\s?)((?:[<>≥≤]\s?)?(?:[-−–]\s?)?\d{1,3}(?:[.,]\d{1,3})?(?:\s?%|(?:\s?:\s?\d{1,3}(?:[.,]\d{1,3})?){1,6}))(?!\.?\d|[A-Za-z])(\s?(?:e\.\s?e\.|ee(?![A-Za-z])|[ed]\.\s?r\.|[ed]r(?![A-Za-z])))?/gi;
+const AFTER_NOTE = /((?:^|[^A-Za-z.])(?:e\.\s?e\.|ee|[ed]\.\s?r\.|[ed]r|enantiomeric\s(?:excess|ratio)|diastereomeric\sratio)(?![A-Za-z]))\s?(?:[:=]\s?)?(\([^()]{1,120}\)|\[[^()[\]]{1,60}\])(\s?(?:=>|[-–—=]{0,2}>|→|[=:≥≤<,;]|(?:of|is|was)\s)?\s?)((?:[<>≥≤]\s?)?(?:[-−–]\s?)?\d{1,3}(?:[.,]\d{1,3})?(?:\s?%|(?:\s?:\s?\d{1,3}(?:[.,]\d{1,3})?){1,6}))(?!\.?\d|[A-Za-z])(\s?(?:e\.\s?e\.|ee(?![A-Za-z])|[ed]\.\s?r\.|[ed]r(?![A-Za-z])))?/gi;
 /** A label with how an ee was measured before it in its brackets: "ee (HPLC: 99%)". (HOW_INSIDE is that of a ratio.) */
 const EE_INSIDE = /((?:^|[^A-Za-z.])(?:e\.\s?e\.|ee|enantiomeric\sexcess)(?![A-Za-z]))\s?\(\s?((?:(?:by|via|chiral)\s){0,2}(?:HPLC|UPLC|SFC|GC|LC|NMR)(?:[\s-]MS)?(?:\sanalysis)?)\s?:\s?((?:[<>≥≤]\s?)?\d{1,3}(?:[.,]\d{1,3})?\s?%)\s?\)/gi;
 /** Brackets that say how a value was measured, and nothing else: "(HPLC)", "(by chiral HPLC analysis)", "(from crude 1H NMR)". */
 export const METHOD_NOTE = /^\(\s?(?:(?:by|via|from|using)\s)?(?:the\s)?(?:(?:chiral|crude)\s){0,2}(?:[\d¹³⁹]{1,2}[HCFP]\s)?(?:HPLC|UPLC|SFC|GC|LC|NMR)(?:[\s-]MS)?(?:\sanalysis)?\s{0,12}\)$/i;
+/** The same with the column after it, "(HPLC, AD-H)", "(chiral HPLC, Chiralpak IA)": a maker's with any name, or one of Daicel's short names. */
+const METHOD_COLUMN = /^\(\s?(?:(?:by|via)\s)?(?:chiral\s)?(?:HPLC|UPLC|SFC|GC)(?:\sanalysis)?,\s?(?:(?:(?:Daicel|Phenomenex|Lux|Regis|Chiral(?:pak|cel|art))\s){1,2}[A-Za-z][A-Za-z\d-]{0,20}|(?:A[DSYZ]|O[DJXZ]|I[A-N])(?:-(?:3R?|R?H|R))?)(?:\scolumn)?\s{0,12}\)$/i;
 /** Brackets that give another material's value with its label, and nothing else: "(starting material 95% ee)", "(from 95% ee alcohol)", "(SM: 90:10 er)". */
 const MATERIAL_NOTE = /^\(\s?(?:from|SM|(?:the\s)?(?:starting\smaterial|precursor))(?:\s?[:=]|\s(?:had|was|of))?\s(?:[<>≥≤]\s?)?(?:[-−–]\s?)?\d{1,3}(?:[.,]\d{1,3})?(?:\s?%|(?:\s?:\s?\d{1,3}(?:[.,]\d{1,3})?){1,6})\s?(e\.\s?e\.|ee|[ed]\.\s?r\.|[ed]r|enantiomeric\s(?:excess|ratio)|diastereomeric\sratio)(?:\s[A-Za-z][\w-]{0,30}){0,2}\s{0,12}\)$/i;
 /** A label with its value, how it was measured in brackets, and brackets after them: "ee = 99% (HPLC) (starting material 95% ee)". */
@@ -290,11 +292,11 @@ export const ofMaterial = (note: string, label: string): boolean => { const m = 
  * as it is. For Manuscript Check, another material's value is left out (`alone`).
  */
 export function valuesFirst(text: string, alone = false): string {
-  if (!text.includes('(')) return text;
+  if (!/[([]/.test(text)) return text;
   const first = text
-    .replace(AFTER_NOTE, (m, label: string, note: string, joint: string, value: string, own: string | undefined, at: number, all: string) => {
-      const kind = kindOf(label), another = ofMaterial(note, label);
-      if ((!another && !METHOD_NOTE.test(note)) || value.includes('%') !== (kind === 'ee') || (own && kindOf(own) !== kind)) return m;
+    .replace(AFTER_NOTE, (m, label: string, typed: string, joint: string, value: string, own: string | undefined, at: number, all: string) => {
+      const note = typed.startsWith('[') ? `(${typed.slice(1, -1)})` : typed, kind = kindOf(label), another = ofMaterial(note, label);
+      if ((!another && !METHOD_NOTE.test(note) && !(kind === 'ee' && METHOD_COLUMN.test(note))) || value.includes('%') !== (kind === 'ee') || (own && kindOf(own) !== kind)) return m;
       // (a value with its own label after how it was measured, "ee (HPLC) 99% ee", is read as it is)
       if (own && !another) return m;
       // (nor is it the label's where the label has one before it, "94% ee (HPLC) 10%", or where another comes after it, "80%, 99% after recrystallization")
@@ -304,8 +306,10 @@ export function valuesFirst(text: string, alone = false): string {
       const told = /^\s?(\([^()]{1,120}\))/.exec(after), noted = told?.[1] ?? '';
       const then = told && METHOD_NOTE.test(noted) ? after.slice(told[0].length) : after;
       if ((!VALUE_ENDS.test(then) || (kind === 'dr' && /^\s?,[\s\d.:<>≥≤]{1,24}d\.?r(?![A-Za-z])/.test(then))) && !ofMaterial(noted, label)) return m;
-      // (a hyphen or a dash is a minus only after "=" or ":"; else it can be either, and a true minus always is one)
-      if (/^(?:[<>≥≤]\s?)?[-–]/.test(value) && !/[=:]/.test(joint)) return m;
+      // (after a comma only an ee with its minus is the label's, "ee (HPLC), −94%": other numbers there are read as before)
+      if (/[,;]/.test(joint) && (kind !== 'ee' || !(/[-−–]/.test(value) || METHOD_COLUMN.test(note)))) return m;
+      // (a hyphen or a dash is a minus only after "=" or ":", or against its number after a comma; else it can be either, and a true minus always is one)
+      if (/^(?:[<>≥≤]\s?)?[-–]/.test(value) && !/[=:]/.test(joint) && !(/[,;]/.test(joint) && /^(?:[<>≥≤]\s?)?[-–]\d/.test(value))) return m;
       // (a ratio has no minus)
       if (kind !== 'ee' && /[-−–]/.test(value)) return m;
       // (typed with no space, "=>" is "at least" or "more than" after how it was measured, and an arrow after another material's value)
