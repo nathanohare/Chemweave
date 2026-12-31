@@ -623,8 +623,16 @@ export function estimatePka(json: string, extras?: PkaExtras): PkaSite[] {
       const r6 = ringsOf(a).find((r) => r.length === 6 && r.every((b) => arom.has(b)));
       const r5 = ringsOf(a).find((r) => r.length === 5 && r.every((b) => arom.has(b)));
       if (r6) {
-        // a pyridone's ring N is an amide, not a base
-        if (r6.some((b) => oxo(b).length)) continue;
+        // A pyridone's ring N–H is an amide, not a base; another ring N of such a ring (a
+        // pyrimidinone's or cytosine's N3) takes a proton weakly: about 2.0, and 2.4 more with an
+        // amino group on a carbon beside it, as in cytosine (both fitted to measured values in
+        // water: 2- and 4-pyrimidinones and their N-methyls, cytosine and its nucleosides; a
+        // quarter held back)
+        if (r6.some((b) => oxo(b).length)) {
+          const amino = heavy(a).some((c) => r6.includes(c) && heavy(c).some((x) => !r6.includes(x) && z[x] === 7 && !arom.has(x) && ['NH2', 'NHR', 'NR2'].includes(key(x, c))));
+          add(a, 'base', 2.0 + (amino ? 2.4 : 0), 'pyrimidinone N');
+          continue;
+        }
         const h = hammett(a, -1, { ortho: 'twice-meta' });
         if (h) add(a, 'base', 5.25 - 5.9 * h.sum, ringsOf(a).length > 1 || r6.some((b) => ringsOf(b).length > 1) ? 'aza-arene N' : 'pyridine N');
       } else if (r5) {

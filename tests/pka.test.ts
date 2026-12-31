@@ -60,6 +60,9 @@ const BASES: [string, number][] = [
   ['c1c[nH]cn1', 6.95], ['Cn1ccnc1', 7.06], ['Cc1ncc[nH]1', 7.86], ['c1ccc2[nH]cnc2c1', 5.53], ['c1cscn1', 2.5],
   ['Nc1nccs1', 5.36], ['Cn1cnc2c1c(=O)n(C)c(=O)n2C', 0.6], ['c1ncc2nc[nH]c2n1', 2.4], ['CN1CCC[C@H]1c1cccnc1', 8.0], ['CC(=N)N', 12.4], ['NC(=N)N', 13.6], ['C1CCC2=NCCCN2CC1', 13.5], ['NC(=N)c1ccccc1', 11.6],
   ['ON', 5.9], ['NN', 8.1], ['NCC(=O)O', 9.6],
+  // a pyrimidinone's ring N: pyrimidin-2-one and -4-one, Albert and Phillips, J. Chem. Soc. 1956,
+  // 1294; cytosine, Dawson et al., Data for Biochemical Research, Clarendon Press
+  ['O=c1nccc[nH]1', 2.24], ['O=c1ccnc[nH]1', 1.85], ['Nc1cc[nH]c(=O)n1', 4.45],
 ];
 
 describe('estimated pKa', () => {
