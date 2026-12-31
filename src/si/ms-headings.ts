@@ -25,7 +25,7 @@ export function headingWords(text: string): string[] {
 /** The kind of mass a heading names; null when it names none, has a word not known here, or says two things. */
 export function headingKind(text: string): HeadingKind | null {
   // (a wide gap may be one between two columns)
-  if (/\S(?:\t|\s{2,})\S/.test(text)) return null;
+  if (/\S(?:\t|\s\s)/.test(text.trimEnd())) return null;
   const all = headingWords(text), nouns = all.filter((w) => w === 'mz' || w === 'mass');
   if (!nouns.length || nouns.length > 2 || all.length > 10) return null;
   // ("Calculated mass, m/z", "Mass (m/z)": the unit after it; "m/z calcd m/z found" is two)
