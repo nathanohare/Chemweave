@@ -1,1 +1,1 @@
-Changed: SI Project: compiling a large project into a document is about a sixth faster.
+Changed: SI Project: compiling a large project into a document takes less time.

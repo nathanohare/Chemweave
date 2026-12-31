@@ -47,4 +47,11 @@ describe('deuterated solvents', () => {
     expect(subs(t)).toEqual(['6']);
     expect(formatChemistry([R(t)]).filter((r) => r.italic).map((r) => r.text)).toEqual(['d']);
   });
+  it('a name without digits, one of two words, and one in a sentence', () => {
+    const italic = (t: string): string[] => formatChemistry([R(t)]).filter((r) => r.italic).map((r) => r.text);
+    expect(italic('chloroform-d')).toEqual(['d']);
+    expect(italic('d4-acetic acid')).toEqual(['d']);
+    expect(italic('taken up in acetone-d6 and left')).toEqual(['d']);
+    expect(italic('a two-day run, then well-dried')).toEqual([]);
+  });
 });

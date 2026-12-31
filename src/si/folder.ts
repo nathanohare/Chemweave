@@ -231,7 +231,7 @@ export class MemoryFolder implements SiFolder {
     const r = inside(rel);
     if (r === null) return [];
     const out = new Map<string, boolean>();
-    // (every file of the project is looked at for each folder listed: the least possible for each)
+    // (every file of the project is looked at for each folder listed, so as little as possible is done for each)
     const under = r && r + '/';
     for (const k of this.files.keys()) {
       if (!k.startsWith(under)) continue;
