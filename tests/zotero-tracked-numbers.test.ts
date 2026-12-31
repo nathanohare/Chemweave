@@ -57,6 +57,11 @@ describe('citation numbers Zotero sets while a change is still to be decided', (
     await refresh(w);
     expect(decided(w)).toEqual({ accept: ['b1', 'a2'], reject: ['a1', 'b2', 'a1'] });
   });
+  it('leave a citation of a paper cited again out of a style without numbers when it is struck through', () => {
+    const old = (id: string): DocObject => ({ kind: 'cite', refs: [id], live: { app: 'zotero', text: 'Doe, On acids', for: id } });
+    const t = { ...base([{ text: 'x' }, objectRun(1, del), objectRun(2), objectRun(3)], { 1: old('a'), 2: old('b'), 3: old('a') }) } as DocText;
+    expect(zoteroFields(t).map((x) => x.id)).toEqual(['2', '3']);
+  });
   it('are right with a citation put in before the others', async () => {
     const w = await open(base([{ text: 'x' }, objectRun(1, ins), { text: 'y' }, objectRun(2)], { 1: cite('a'), 2: cite('b') }));
     await refresh(w);
@@ -68,6 +73,26 @@ describe('citation numbers Zotero sets while a change is still to be decided', (
     const w = await open(base([{ text: 'x' }, objectRun(1, ins), { text: 'y' }, objectRun(2)], { 1: cite('a'), 2: cite('b') }));
     await w.run(['Field.setText', ['1', '(Doe 2001)', true]], ['Field.setText', ['2', '(Roe 2002)', true]]);
     expect(decided(w)).toEqual({ accept: ['a(Doe 2001)', 'b(Roe 2002)'], reject: ['b(Roe 2002)'] });
+  });
+  it('are right beside a citation with a page number, which stays as Zotero wrote it', async () => {
+    const w = await open(base([{ text: 'x' }, objectRun(1, ins), objectRun(2), objectRun(3)], { 1: cite('a'), 2: cite('b'), 3: cite('b') }));
+    await w.run(['Document.setDocumentData', [acs]], ['Field.setText', ['1', '1', true]], ['Field.setText', ['2', '2', true]], ['Field.setText', ['3', '2 (p 5)', true]]);
+    expect(decided(w)).toEqual({ accept: ['a1', 'b2', 'b2 (p 5)'], reject: ['b1', 'b2 (p 5)'] });
+  });
+  it('are right when Zotero leaves alone those worked out here since', async () => {
+    const w = await open(base([{ text: 'x' }, objectRun(1, ins), objectRun(2), objectRun(3)], { 1: cite('a'), 2: cite('b'), 3: cite('c') }, { references: [...refs, ref('c', 'Poe, P.', 'On salts', '2003')] }));
+    await refresh(w);
+    w.f.ed.update(decideEverywhere(w.t(), false));
+    expect(shows(w.t())).toEqual(['b1', 'c2']);
+    w.f.ed.replace(1, 2, []);
+    w.f.ed.select(3, 3);
+    await w.run(['Document.insertField', ['Http', 0]], ['Field.setCode', ['4', code('z')]], ['Field.setText', ['4', '<sup>3</sup>', true]]);
+    expect(decided(w).accept.map((x) => x.slice(-1))).toEqual(['1', '2']);
+  });
+  it('make no step of Undo when Zotero changes nothing', async () => {
+    const w = await open(base([{ text: 'x' }, objectRun(1, ins), objectRun(2)], { 1: cite('a'), 2: cite('b') })), start = w.t();
+    await w.run();
+    expect(w.t()).toBe(start);
   });
   it('leave out the old places of citations Zotero moved, several of them and beside one struck through', async () => {
     const w = await open(base([{ text: 'x' }, objectRun(1), objectRun(2), { text: 'y' }, objectRun(3, del), objectRun(4)], { 1: cite('a'), 2: cite('b'), 3: cite('c'), 4: cite('a') }, { references: [...refs, ref('c', 'Poe, P.', 'On salts', '2003')] }));
@@ -100,11 +125,36 @@ describe('Zotero in a document restricted to tracked changes', () => {
     await w.run(['Field.setCode', ['2', code('z', 'On z, corrected')]]);
     expect(w.t().references!.find((r) => r.id === z.id)?.title).toBe('On z, corrected');
   });
-  it('is told when a citation already in the text can’t cite another paper', async () => {
-    const w = await open(base([{ text: 'x' }, objectRun(1)], { 1: cite('a') }, restricted)), start = w.t();
-    await w.run(['Field.setCode', ['1', code('z')]]);
-    expect(w.t()).toBe(start);
-    expect(JSON.stringify(w.answers)).toContain('protected');
+  it('is undone in one step, with the typing before it, and done again', async () => {
+    const w = await open(base([{ text: 'x' }, objectRun(1)], { 1: cite('a') }, restricted));
+    w.f.ed.select(0, 0); w.f.ed.type('Typed ');
+    const typed = w.t();
+    w.f.ed.select(7, 7);
+    await w.run(['Document.setDocumentData', [acs]], ['Document.insertField', ['Http', 0]], ['Field.setCode', ['2', code('z')]], ['Field.setText', ['2', '<sup>1</sup>', true]], ['Field.setText', ['1', '<sup>2</sup>', true]]);
+    const done = w.t();
+    w.f.ed.undo();
+    expect(w.t()).toBe(typed);
+    w.f.ed.redo();
+    expect(w.t()).toBe(done);
+    // (a raised citation can still be deleted, tracked)
+    w.f.ed.replace(8, 9, []);
+    expect(shows(decideEverywhere(w.t(), true))).toHaveLength(1);
+    w.f.ed.undo(); w.f.ed.undo(); w.f.ed.undo();
+    expect(w.t().runs[0].text).toBe('x');
+  });
+  it('is told when it can’t: another paper in a citation already there, or one in a footnote taken out or unlinked', async () => {
+    const w = await open(base([{ text: 'x' }, objectRun(1), objectRun(3, { sup: true })], { 1: cite('a'), 2: cite('b'), 3: { kind: 'note', runs: [objectRun(2)] } }, restricted)), start = w.t();
+    for (const step of [['Field.setCode', ['1', code('z')]], ['Field.delete', ['2']], ['Field.removeCode', ['2']]] as Step[]) {
+      w.answers.length = 0;
+      await w.run(step);
+      expect(w.t()).toBe(start);
+      expect(JSON.stringify(w.answers)).toContain('protected');
+    }
+  });
+  it('sets its style again after another was chosen here', async () => {
+    const w = await open(base([{ text: 'x' }, objectRun(1)], { 1: cite('a') }, { ...restricted, zoteroPrefs: acs, citeStyle: 'rsc' }));
+    await w.run(['Document.setDocumentData', [acs]]);
+    expect(w.t().citeStyle).toBe('acs');
   });
   it('lets no more through by hand than before', () => {
     const t = { zoteroPrefs: '', hf: {}, comments: [], ...base([{ text: 'x' }, objectRun(1)], { 1: cite('a') }, restricted) } as DocText;
@@ -114,6 +164,8 @@ describe('Zotero in a document restricted to tracked changes', () => {
     expect(put({ objects: { 1: cite('b') } })).toBe(false);
     expect(put({ references: [{ ...refs[0], title: 'Another' }, refs[1]] })).toBe(false);
     expect(put({ references: [refs[1]] })).toBe(false);
+    expect(put({ references: [...refs, ref('c', 'Poe, P.', 'On salts', '2003')] })).toBe(false);
+    expect(put({ zoteroPrefs: acs })).toBe(false);
     expect(put({ zoteroPrefs: acs, runs: [{ text: 'xy' }, objectRun(1)] })).toBe(false);
   });
 });

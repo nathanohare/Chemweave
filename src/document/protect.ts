@@ -51,8 +51,11 @@ export const ALG_SIDS: Record<string, number> = { 'SHA-1': 4, 'SHA-256': 12, 'SH
 
 // ---------------------------------------------------------------- the rule
 
-/** Is the change from `before` to `after` one the document's protection allows? Always, when it isn't protected. */
-export function allowedEdit(before: DocText, after: DocText): boolean {
+/**
+ * Is the change from `before` to `after` one the document's protection allows? Always, when it isn't protected.
+ * `zotero`: it is Zotero's (or takes one of Zotero's back), which may also set what Zotero keeps in the document.
+ */
+export function allowedEdit(before: DocText, after: DocText, zotero = false): boolean {
   const p = before.protect;
   if (!p) return true;
   if (!sameProtection(p, after.protect)) return false;
@@ -62,45 +65,30 @@ export function allowedEdit(before: DocText, after: DocText): boolean {
   switch (p.edit) {
     case 'readOnly': return canon(before, {}) === canon(after, {});
     case 'comments': return canon(before, { comments: true }) === canon(after, { comments: true });
-    case 'trackedChanges': return !!after.track && canon(withZoteroOf(before, after), { comments: true, rejected: true }) === canon(after, { comments: true, rejected: true }) && othersKept(before, after);
+    case 'trackedChanges': return !!after.track && canon(zotero ? withZoteroOf(before, after) : before, { comments: true, rejected: true }) === canon(after, { comments: true, rejected: true }) && othersKept(before, after);
     case 'forms': return canon(before, { forms: true }) === canon(after, { forms: true });
   }
 }
 
 /**
  * `t` with what Zotero keeps in the document as `after` has it, which no change is tracked for (as a page number that changes isn't):
- * its settings and style, what its citations and bibliographies show (also whether raised), and the details of the references it cites.
- * Which references a citation cites is the text's own: that change must be tracked.
+ * its settings and style, the papers' details, and what the citations and bibliographies show, also whether raised.
+ * Which papers a citation cites is the text's own: that change must be tracked.
  */
 function withZoteroOf(t: DocText, after: DocText): DocText {
-  const styled = after.zoteroPrefs !== t.zoteroPrefs, set = new Set<number>();
-  let out = styled ? { ...t, zoteroPrefs: after.zoteroPrefs, citeManager: after.citeManager, citeStyle: after.citeStyle } : t, coded = false;
-  if (after.objects !== t.objects) {
-    const objects = { ...t.objects };
-    for (const k in after.objects) {
-      const a = after.objects[k], b = t.objects[k];
-      if (a === b) continue;
-      if (a.kind === 'bib' && b?.kind === 'bib') { objects[k] = { ...b, live: a.live }; set.add(+k); }
-      if (a.kind !== 'cite' || b?.kind !== 'cite' || a.live?.app !== 'zotero') continue;
-      coded ||= a.live.code !== b.live?.code;
-      if (a.refs.join(' ') === b.refs.join(' ')) { objects[k] = a; set.add(+k); }
-    }
-    if (set.size) out = { ...out, objects };
+  const objects = { ...t.objects };
+  for (const k in after.objects) {
+    const a = after.objects[k], b = t.objects[k];
+    if (a === b) continue;
+    if ((a.kind === 'bib' && b?.kind === 'bib') || (a.kind === 'cite' && b?.kind === 'cite' && a.refs.join(' ') === b.refs.join(' '))) objects[k] = a;
   }
-  if (after.references !== t.references) {
-    // (a reference added is seen only where it is cited; one changed is Zotero's when it comes with a citation's code)
-    const now = new Map((after.references ?? []).map((r) => [r.id, r]));
-    const kept = (t.references ?? []).every((r) => { const n = now.get(r.id); return !!n && (n === r || (coded && n.live?.app === 'zotero') || JSON.stringify(n) === JSON.stringify(r)); });
-    if (kept) out = { ...out, references: after.references };
-  }
-  if (!styled && !set.size) return out;
   const look = new Map<number, TextRun>();
   for (const x of allTexts(after)) for (const r of x.runs) if (r.obj !== undefined && after.objects[r.obj]?.kind === 'cite') look.set(r.obj, r);
   const raised = <X extends { runs: TextRun[] }>(x: X): X => ({ ...x, runs: x.runs.map((r) => {
-    const a = r.obj !== undefined && (styled || set.has(r.obj)) ? look.get(r.obj) : undefined;
-    return a && !!a.sup !== !!r.sup ? { ...r, sup: a.sup, sub: a.sub } : r;
+    const a = r.obj === undefined ? undefined : look.get(r.obj);
+    return a && !!a.sup !== !!r.sup ? rt.raisedRun(r, a.sup || undefined) : r;
   }) });
-  return raised(innerMapped(out, raised));
+  return raised(innerMapped({ ...t, objects, zoteroPrefs: after.zoteroPrefs, citeManager: after.citeManager, citeStyle: after.citeStyle, references: after.references }, raised));
 }
 
 /**
@@ -183,8 +171,7 @@ function canonOf(t: DocText, how: { comments?: boolean; rejected?: boolean; form
   let x = how.rejected ? decideEverywhere(t, false) : t;
   // comments' marks off the text, and the runs they split joined up again
   if (how.comments) {
-    // (all made again, so runs that say the same are written the same, whichever way each was made)
-    const bare = (runs: TextRun[]) => rt.normalizeRuns(runs.map(({ cmt: _c, ...r }) => r));
+    const bare = (runs: TextRun[]) => (runs.some((r) => r.cmt) ? rt.normalizeRuns(runs.map(({ cmt: _c, ...r }) => r)) : runs);
     const objects: DocText['objects'] = {};
     for (const [k, o] of Object.entries(x.objects)) {
       objects[+k] = o.kind === 'textbox' || o.kind === 'note' ? { ...o, runs: bare(o.runs) }

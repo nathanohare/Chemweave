@@ -7797,7 +7797,7 @@ export class DocumentMode {
     let step: object | undefined | false = false;
     const kind = (): string | null => (step !== false && f.ed.lastStep === step ? null : 'Zotero');
     // (a change the document's protection turned away leaves the step before, which can be the user's typing)
-    const did = <T>(fn: () => T): T => { const was = f.ed.lastStep, got = fn(); if (f.ed.lastStep !== was) step = f.ed.lastStep; return got; };
+    const did = <T>(fn: () => T): T => { const was = f.ed.lastStep, got = f.asZotero(fn); if (f.ed.lastStep !== was) step = f.ed.lastStep; return got; };
     // (a table cell typed into holds a copy of its text: it starts again from the text as Zotero left it)
     const again = () => {
       const now = f.box?.ed.collapsed ? f.box.ed.typingStyle() : null;

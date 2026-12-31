@@ -130,9 +130,9 @@ export class TextEditing {
   /**
    * Documents under Review > Restrict Editing: whether a change may be made, from the text as it
    * is to the text after it. A change turned away is not made (nor undone or redone), and
-   * `refused` is told.
+   * `refused` is told. `back`: Undo or Redo asks.
    */
-  guard: ((before: RichText, after: RichText) => boolean) | null = null;
+  guard: ((before: RichText, after: RichText, back?: boolean) => boolean) | null = null;
   refused: () => void = () => {};
   /** Whether the last change made was turned away. */
   turnedAway = false;
@@ -1137,7 +1137,7 @@ export class TextEditing {
     this.held = null;
     const s = from.pop();
     if (!s) return;
-    if (this.guard && !this.guard(this.t, s.t)) { from.push(s); this.refused(); return; }
+    if (this.guard && !this.guard(this.t, s.t, true)) { from.push(s); this.refused(); return; }
     to.push(this.snap());
     this.t = s.t;
     this.anchor = s.anchor;
