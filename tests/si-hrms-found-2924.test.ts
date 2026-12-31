@@ -180,6 +180,17 @@ describe('only a spectrum fills the Found box; a report\'s values are for the ch
       expect([updateFound(v, m), v.found, m!.candidates!.map((k) => formatMz(k.mz))]).toEqual(['', '', ['166.0869']]);
     }
   });
+  it('nor when a title of any data file has a word for calculated joined to others', async () => {
+    const packed = (v: number): string => btoa(String.fromCharCode(...new Uint8Array(new Float64Array([v]).buffer)));
+    const array = (kind: string, v: number): string => `<binaryDataArray><cvParam accession="MS:1000523"/><cvParam accession="${kind}"/><binary>${packed(v)}</binary></binaryDataArray>`;
+    // (no source needed: a made-up peak)
+    const mzml = (title: string, run = 'run1', file = 'run1.raw'): string => `<mzML><sourceFileList><sourceFile id="f" name="${file}" location="x"/></sourceFileList><run id="${run}"><spectrumList><spectrum id="scan=1"><cvParam accession="MS:1000511" value="1"/><cvParam accession="MS:1000127"/><cvParam cvRef="MS" accession="MS:1000796" name="spectrum title" value="${title}"/><binaryDataArrayList>${array('MS:1000514', 166.0869)}${array('MS:1000515', 100)}</binaryDataArrayList></spectrum></spectrumList></run></mzML>`;
+    const after = async (text: string, name: string): Promise<unknown> => { const v = empty(); updateFound(v, await read(text, name)); return v.found; };
+    for (const x of ['calc_benzocaine', 'Calculation for C9H12NO2', 'benzocaine-calcd', 'Benzocaine (calc.)', 'theory_1', 'Simulation 3', 'predictedMS', 'Isotope_pattern', 'Computational']) {
+      for (const [text, name] of [[mgf(x), 'a.mgf'], [jdx(x), 'a.jdx'], [mzml(x), 'a.mzML'], [mzml('scan 1', x), 'a.mzML'], [mzml('scan 1', 'run1', `${x}.txt`), 'a.mzML']]) expect(await after(text, name), text.slice(0, 400)).toBe('');
+    }
+    for (const x of ['Calcitriol standard', 'scan 12', 'calcium salt']) for (const [text, name] of [[mgf(x), 'a.mgf'], [jdx(x), 'a.jdx'], [mzml(x), 'a.mzML']]) expect(await after(text, name), `${name} ${x}`).toBe('166.0869');
+  });
   it('and not from the m/z an instrument was set to', async () => {
     const v = empty(), m = await read(`BEGIN IONS\nTITLE=scan 2\nPEPMASS=${c}\nMSLEVEL=2\n120.0444 900\n94.0651 90\nEND IONS\n`, 'a.mgf');
     expect([updateFound(v, m), v.found]).toEqual(['', '']);

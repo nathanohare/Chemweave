@@ -290,8 +290,15 @@ const isZip = (b: Uint8Array): boolean => b.length > 4 && b[0] === 0x50 && b[1] 
 export const passwordMessage = (shown: string): string =>
   `${shown} can't be read: it is protected with a password. Open it in the program that made it, take the password off, save it again and add it again.`;
 
-/** The title of a calculated spectrum in a file of peaks: "##TITLE= Calculated spectrum", "TITLE=theoretical pattern". */
-const CALC_SPECTRUM = /^[ \t]*(?:##)?TITLE=.{0,200}\b(?:calc(?:d|ulated)?|theor(?:y|etical)?|simulat(?:ed|ion)|predicted|expected|computed|in.?silico|isotop(?:e|ic)|pattern)\b/im;
+/** Words of a calculated spectrum's title, also joined to others: "calc_benzocaine", "Calculation for …"; not "Calcitriol". */
+const CALC_TITLE = /calcd|calcul|calc(?![a-z])|theor(?:y|et)|simul|predict|expected|comput|in.?silico|isotop(?:e|ic)(?![a-z])|pattern/i;
+/** The titles in a file of peaks (MGF, JCAMP-DX), and in an XML one those of its spectra, its run's name and the names of the files it was made from. */
+const TITLES = /^[ \t]*(?:##)?TITLE=(.{0,200})/gim, XML_TITLES = /(?:\bname="spectrum title"[^<>]{0,300}?\bvalue="|<run\b[^<>]{0,300}?\bid="|<sourceFile\b[^<>]{0,300}?\bname="|<parentFile\b[^<>]{0,300}?\bfileName="|<nameOfFile>|<sampleName>)([^"<>]{0,200})/gi;
+/** Whether one of a data file's titles calls its spectrum calculated. */
+function calledCalculated(text: string, titles: RegExp): boolean {
+  for (const m of text.matchAll(titles)) if (CALC_TITLE.test(m[1])) return true;
+  return false;
+}
 /** A report from its bytes, by its name's extension (and its first bytes). Throws ReportReadError (or anything, for a damaged file). */
 export function readBytes(content: Uint8Array, name = ''): ReportData {
   const lower = name.toLowerCase();
@@ -307,13 +314,14 @@ export function readBytes(content: Uint8Array, name = ''): ReportData {
     const root = xmlRootName(text);
     // a file cut short (or not XML at all) is damaged, as an XML reader finds it
     if (['mzML', 'indexedmzML', 'mzXML', 'msRun', 'mzData'].includes(root) && !new RegExp(`</(?:[\\w.-]+:)?${root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*>\\s*$`).test(text)) throw new XmlParseError(`${root} is not closed`);
-    if (root === 'mzML' || root === 'indexedmzML') return { ...readMzml(text), spectrum: true };
-    if (root === 'mzXML' || root === 'msRun') return { ...readMzxml(text), spectrum: true };
-    if (root === 'mzData') return { ...readMzdata(text), spectrum: true };
+    const spectrum = !calledCalculated(text.slice(0, 1_000_000), XML_TITLES);
+    if (root === 'mzML' || root === 'indexedmzML') return { ...readMzml(text), spectrum };
+    if (root === 'mzXML' || root === 'msRun') return { ...readMzxml(text), spectrum };
+    if (root === 'mzData') return { ...readMzdata(text), spectrum };
     if (['.mzml', '.mzxml', '.mzdata'].includes(ext)) throw new ReportReadError(`${name} is not a readable ${ext.slice(1)} file.`);
   }
-  if (ext === '.mgf' || /^[ \t]*BEGIN IONS/m.test(text)) return { ...readMgf(text), spectrum: !CALC_SPECTRUM.test(text) };
-  if (JCAMP_EXTENSIONS.includes(ext) || /^\s*##TITLE=/.test(text)) return { ...readJcamp(text), spectrum: !CALC_SPECTRUM.test(text) };
+  if (ext === '.mgf' || /^[ \t]*BEGIN IONS/m.test(text)) return { ...readMgf(text), spectrum: !calledCalculated(text, TITLES) };
+  if (JCAMP_EXTENSIONS.includes(ext) || /^\s*##TITLE=/.test(text)) return { ...readJcamp(text), spectrum: !calledCalculated(text, TITLES) };
   return onlySure(readTableText(text), joinedCells(text), splitRows(text)[1]);
 }
 
