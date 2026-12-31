@@ -2,7 +2,77 @@
 
 <!-- Made by scripts/changelog.mjs from changes/ each time a version is published. Edit the files in changes/, not this one. -->
 
-Every version of Chemweave, newest first: 196 versions and 1855 pull requests so far. Each version's installers are on the [Releases](https://github.com/nathanohare/Chemweave/releases) page, and the app shows what's new in **Help ▸ What's New**. Found a problem? **Help ▸ Send Feedback**, or [open an issue](https://github.com/nathanohare/Chemweave/issues); the fix's entry here names the issue it fixes.
+Every version of Chemweave, newest first: 197 versions and 1866 pull requests so far. Each version's installers are on the [Releases](https://github.com/nathanohare/Chemweave/releases) page, and the app shows what's new in **Help ▸ What's New**. Found a problem? **Help ▸ Send Feedback**, or [open an issue](https://github.com/nathanohare/Chemweave/issues); the fix's entry here names the issue it fixes.
+
+## 0.1.402 (2026-12-31)
+
+### Highlights
+
+- Canvas: a chair's bond drawn again as a bold bond or a wedge keeps its stereocenter's configuration.
+- Canvas: Cl⁺, Br⁺, I⁺ and F⁺ pasted as SMILES or opened from a file no longer gain hydrogens.
+- Files: Save Workspace no longer waits without end when a drive stops answering.
+- SI Project: compiling an SI from a drive that stops answering leaves out the picture or spectrum with a note, instead of waiting without end.
+- Canvas: Draw Next Intermediate chooses the right end of a double bond more often, and keeps the rest of an allyl or diene on the metal.
+- Animate Reaction: very tangled drawings no longer freeze it.
+
+### Added
+
+- SI Project: a warning when the found m/z from a file is identical to the calculated one, as from a calculated spectrum. Typed values get it when more of a project's compounds have an identical one than chance explains. Dismiss… hides it. ([#2243](https://github.com/nathanohare/Chemweave/pull/2243))
+
+### Changed
+
+- SI Project: any mass spectrum file fills an empty Found box, whatever its title says; one whose title had a word such as “calculated” or “simulated” was left for you to choose from. ([#2238](https://github.com/nathanohare/Chemweave/pull/2238))
+
+### Fixed
+
+- Spreadsheet: SORTBY by many whole columns of a sheet with a value far down no longer runs out of memory. ([#2242](https://github.com/nathanohare/Chemweave/pull/2242))
+- Spreadsheet: A column of formulas with a LAMBDA that calls itself without end stops soon when its name reads a cell beside the formula. Each cell took seconds, so a long column stopped Chemweave responding. Formulas after them that do end give their value instead of #NUM!. ([#2242](https://github.com/nathanohare/Chemweave/pull/2242))
+- Spreadsheet: Tab and Enter in a selected block go past a tall merged cell beside hidden columns or rows at once. It took seconds. ([#2242](https://github.com/nathanohare/Chemweave/pull/2242))
+- SI Project: Compiling an SI from a drive that stops answering no longer waits without end. A picture or spectrum that doesn't open is left out with a note, and the compile ends with a message when a text or structure doesn't. ([#2242](https://github.com/nathanohare/Chemweave/pull/2242))
+- Animate Reaction: very tangled drawings, with atoms that have hundreds of bonds or tens of thousands of crossing lines, no longer freeze it. ([#2244](https://github.com/nathanohare/Chemweave/pull/2244))
+- Animate Reaction: in a step with structures of over 1,000 atoms, pairing one atom by hand pairs the rest outward from it, where every bond was marked as changed. ([#2244](https://github.com/nathanohare/Chemweave/pull/2244))
+- Canvas: Cl⁺, Br⁺, I⁺ and F⁺ pasted as SMILES or opened from a file stay as they are, where they were saved as H₂Cl⁺ and the like. ([#2244](https://github.com/nathanohare/Chemweave/pull/2244))
+- Canvas: a chair's ring bond that is deleted and drawn again as a bold bond or a wedge takes the place of the wavy bond the chair drew, so the stereocenter keeps its configuration. ([#2244](https://github.com/nathanohare/Chemweave/pull/2244))
+- Physical Constants: vapor pressures written "10^2 Pa to 500 Pa", "10^2 to <500 Pa" or "10^2 Pa" are read. ([#2244](https://github.com/nathanohare/Chemweave/pull/2244))
+- Physical Constants: a density given for "37% HCl" after a comma, or for "30% w/w H2O2", is no longer taken as the pure compound's, and densities in g/cubic cm are read. ([#2244](https://github.com/nathanohare/Chemweave/pull/2244))
+- Draw Next Intermediate: it takes a double bond's pair to a metal from the carbon that the other arrows leave room at, also beside a leaving group, an allene's or alkyne's second pair, and with fishhook arrows. ([#2244](https://github.com/nathanohare/Chemweave/pull/2244))
+- Draw Next Intermediate: it keeps the rest of an allyl or a diene on the metal, and no longer the whole of it, once one of its double bonds gives its pair. ([#2244](https://github.com/nathanohare/Chemweave/pull/2244))
+- Draw Next Intermediate: it bonds an alkene that attacks bromine, or a group that moves to the next atom, from the end with room for it instead of the nearer one, which was refused as five bonds. ([#2244](https://github.com/nathanohare/Chemweave/pull/2244))
+- Draw Next Intermediate: the product no longer depends on the order the arrows were drawn in, where several start at bonds and end at atoms beyond them. ([#2248](https://github.com/nathanohare/Chemweave/pull/2248))
+- Draw Next Intermediate: a bond from a carbon to a metal breaks when an arrow of its own takes it, also where that carbon's double bond goes to the metal. ([#2248](https://github.com/nathanohare/Chemweave/pull/2248))
+- Draw Next Intermediate: a carbon of an allyl drawn with a line to each atom is refused four bonds beside a lone pair, as on an allyl bonded by its middle. ([#2248](https://github.com/nathanohare/Chemweave/pull/2248))
+- Draw Next Intermediate: an alkyne held by two metals through its middle stays on the second when it gives a pair to the first. ([#2248](https://github.com/nathanohare/Chemweave/pull/2248))
+- Draw Next Intermediate: an allene that leaves a metal keeps the hydrogens of its far end. ([#2248](https://github.com/nathanohare/Chemweave/pull/2248))
+- Draw Next Intermediate: a carbene between two metals that are bonded to each other keeps that bond when its double bond moves from one metal to the other. ([#2248](https://github.com/nathanohare/Chemweave/pull/2248))
+- Draw Next Intermediate: it warns about an alkene drawn with a line from each carbon to its metal, whose carbons show too few H, also when its pair goes to another metal. ([#2248](https://github.com/nathanohare/Chemweave/pull/2248))
+- Draw Next Intermediate: a carbon group moves to the cation beside it when the arrow ends at that atom, as in a 1,2-methyl shift. The product showed the group come off and a double bond. ([#2248](https://github.com/nathanohare/Chemweave/pull/2248))
+- Canvas: Cl⁺, Br⁺ or I⁺ typed as a label, or drawn with an ionic bond to its counterion or a dative bond from a ligand, has no hydrogens in a molfile or SMILES. It was written as H₂Cl⁺. ([#2248](https://github.com/nathanohare/Chemweave/pull/2248))
+- Physical Constants: a density with its temperature and then a solution's strength, "1.19 g/mL, 20 °C, 37% HCl", is read as the solution's, not the pure compound's. ([#2248](https://github.com/nathanohare/Chemweave/pull/2248))
+- Physical Constants: "1.45 g/mL at 20 °C, for 30% H2O2: 1.11 g/mL" is read as 1.45, not as the solution's value after it. ([#2248](https://github.com/nathanohare/Chemweave/pull/2248))
+- Physical Constants: a vapor pressure range with commas in its thousands, "1,000 Pa to 2,000 Pa", is read whole. ([#2248](https://github.com/nathanohare/Chemweave/pull/2248))
+- Physical Constants: a vapor pressure with a decimal comma after a zero, "0,133 kPa", is read as 0.133 kPa, not 133 kPa. ([#2248](https://github.com/nathanohare/Chemweave/pull/2248))
+- Document: a crafted .rtf file whose equation field holds thousands of other fields no longer takes many seconds to open. ([#2237](https://github.com/nathanohare/Chemweave/pull/2237))
+- Files: Save Workspace no longer waits without end when the drive the workspace is on doesn't answer, and says that it is still being saved. ([#2209](https://github.com/nathanohare/Chemweave/pull/2209))
+- SI Project: a Save As that a slow drive finishes while a newer Save As is still asking something no longer takes the project over beside the newer one, which could leave the tab on one file and its work with others on the other. ([#2255](https://github.com/nathanohare/Chemweave/pull/2255))
+- SI Project: Save Without Them, offered in Save As while the drive of a shared project doesn't answer, no longer saves where a folder of earlier changes would bring old edits back into the project. ([#2255](https://github.com/nathanohare/Chemweave/pull/2255))
+- SI Project: Save a Copy Without History takes in no changes from others while the copy is being made, so the copy is never a mix of before and after them. ([#2255](https://github.com/nathanohare/Chemweave/pull/2255))
+- SI Project: Save saves a shared project again once its drive answers, even while a Save As or a copy still waits for another drive that doesn't. ([#2255](https://github.com/nathanohare/Chemweave/pull/2255))
+- SI Project: Save As saves the project elsewhere while the drive its own file is on doesn't answer, instead of only saying that it is still being saved. A shared project asks first, as its earlier versions stay with the old file until that drive answers. ([#2247](https://github.com/nathanohare/Chemweave/pull/2247))
+- SI Project: a drive that stops answering while a project is saved to it no longer holds up moving, renaming or deleting items in the other projects open. ([#2247](https://github.com/nathanohare/Chemweave/pull/2247))
+- SI Project: Reload Project and Save a Copy Without History no longer wait without end for a drive that doesn't answer: the project is left as it is, with a message, and the copy is made. ([#2247](https://github.com/nathanohare/Chemweave/pull/2247))
+- Presentation: A layout's title set to run down or up in Slide Master view stays on the slide and keeps its direction when a design with a band behind the title is applied. It went off the top of the slide. ([#2249](https://github.com/nathanohare/Chemweave/pull/2249))
+- Presentation: A layout's title that runs another way than the slide master's stays on the slide when the master's title is moved. It went off the top. ([#2249](https://github.com/nathanohare/Chemweave/pull/2249))
+- Presentation: Text Direction on a title or another placeholder runs its text down or up in the box where it stands, as in PowerPoint. The box was rotated too, so a title's went off the slide. ([#2249](https://github.com/nathanohare/Chemweave/pull/2249))
+- Presentation: A title or text box given its own direction on a slide keeps it, in the new place, when the slide's layout changes. It went off the slide or took the layout's direction. ([#2249](https://github.com/nathanohare/Chemweave/pull/2249))
+- Presentation: A title or text box given its own direction on a slide follows its layout's box when that is moved in Slide Master view, and goes to the right place in a presentation it is pasted into. It stayed behind. ([#2249](https://github.com/nathanohare/Chemweave/pull/2249))
+- Presentation: Two text boxes whose text runs different ways keep their directions when the slide size changes. ([#2249](https://github.com/nathanohare/Chemweave/pull/2249))
+- Presentation: Text Direction on a slightly rotated title keeps it on the slide, at the same angle. ([#2249](https://github.com/nathanohare/Chemweave/pull/2249))
+- Presentation: A word too long for a title that runs down or up goes on in the next line, as in PowerPoint. It ran off the slide, so CuCl2 showed as CuCl. ([#2257](https://github.com/nathanohare/Chemweave/pull/2257))
+- Presentation: Changing the slide size no longer swaps two text boxes, one above the other, when the text of one runs down or up. Outline View takes the upper one's text too. ([#2257](https://github.com/nathanohare/Chemweave/pull/2257))
+
+### Under the hood
+
+- Insert References Placeholder shortens a text box whose text runs down or up so that it ends above the references. ([#2249](https://github.com/nathanohare/Chemweave/pull/2249))
 
 ## 0.1.398 (2026-12-30)
 
