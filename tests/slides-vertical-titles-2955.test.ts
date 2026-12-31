@@ -3,7 +3,9 @@
 // Titles that run down or up: they stay on the slide, in their box, when a design with a band behind the title comes or goes, and when the
 // slide master's title, which runs another way, is moved.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { Doc, type Caption } from '../src/model';
+import { applyBase, Doc, type Caption } from '../src/model';
+import { slideOutline } from '../src/deck/outline';
+import { layoutText, PPT_SINGLE } from '../src/text/layout';
 import { turnAbout } from '../src/geom';
 import { Deck, decorShapes, placeholderRect, turnedRect } from '../src/deck/deck';
 import { Editor } from '../src/editor/editor';
@@ -221,5 +223,51 @@ describe('a title that runs down or up', () => {
     turn(host, undefined);
     expect(title(host).rot).toBe(5);
     expect(title(host).x).toBeCloseTo(c.x, 3);
+  });
+  for (const dir of ['vert', 'vert270'] as const) for (const design of [plain, steel]) it(`with a word longer than its box is high (${dir}, ${design.id}), is cut to its lines and stays on the slide`, () => {
+    const { host, d } = start();
+    d.setLayout('title-content');
+    host.edit('Type', () => host.updateCaption(title(host).id, { runs: [{ text: 'CuCl' }, { text: '2', sub: true }, { text: ' synthesis' }] }));
+    turn(host, dir);
+    d.setMaster(applyTemplate(d.master, design));
+    const c = title(host), base = host.textStyles!.title!, wide = (t: string, s: number) => t.length * 0.5 * s;
+    const lay = layoutText({ ...c, runs: applyBase(c.runs, base), single: PPT_SINGLE }, base.size!, wide);
+    expect(lay.lines.map((l) => l.pieces.map((p) => p.text).join('')).join('')).toBe('CuCl2 synthesis');
+    for (const l of lay.lines) expect(l.pieces.reduce((n, p) => n + p.w, 0)).toBeLessThanOrEqual(c.wrap! + 0.01);
+    for (const l of lay.lines) for (const p of l.pieces) for (const x of [p.x, p.x + p.w]) {
+      const at = turnAbout({ x: c.x + x, y: c.y + l.y }, c, c.rot ?? 0);
+      expect(at.y).toBeGreaterThanOrEqual(0);
+      expect(at.y).toBeLessThanOrEqual(d.size.h);
+      expect(at.x).toBeGreaterThanOrEqual(0);
+      expect(at.x).toBeLessThanOrEqual(d.size.w);
+    }
+  });
+  it('a word too long for a text box that runs across is left whole, as before', () => {
+    const lay = layoutText({ runs: [{ text: 'synthesis' }], justify: 'left', wrap: 20, ph: 'title' }, 10, (t, s) => t.length * 0.5 * s);
+    expect(lay.lines).toHaveLength(1);
+  });
+  for (const tilt of [0, 5, 180]) it(`two text boxes one over the other keep their places on another slide size when one runs up${tilt ? `, tilted ${tilt}°` : ''}`, () => {
+    const { host, d } = start();
+    d.setLayout('two-content');
+    const bodies = () => [...host.captions.values()].filter((c) => c.ph === 'body');
+    // (one over the other in the layout, and on the slide)
+    d.openMasterView('two-content');
+    const [a, b] = bodies(), w = a.wrap!;
+    host.edit('Stack', () => {
+      host.updateCaption(a.id, { x: 60, y: 130, wrap: w, boxH: 150 });
+      host.updateCaption(b.id, { x: 60, y: 330, wrap: w, boxH: 150 });
+    });
+    d.closeMasterView();
+    const [top, low] = bodies().sort((p, q) => p.y - q.y);
+    host.edit('Type', () => { host.updateCaption(top.id, { runs: [{ text: 'Upper' }] }); host.updateCaption(low.id, { runs: [{ text: 'Lower' }] }); });
+    turn(host, 'vert270', host.captions.get(top.id)!);
+    if (tilt) {
+      const c = host.captions.get(top.id)!, r = turnedRect(c, host.textStyles?.body), mid = { x: (r.x1 + r.x2) / 2, y: (r.y1 + r.y2) / 2 };
+      host.edit('Rotate', () => host.updateCaption(c.id, { ...turnAbout(c, mid, tilt), rot: (c.rot ?? 0) + tilt }));
+    }
+    expect(slideOutline(host).body?.[0].text).toBe('Upper');
+    d.setSize({ w: 720, h: 540 });
+    const at = (t: string) => { const c = bodies().find((x) => x.runs[0]?.text === t)!; return turnedRect(c, host.textStyles?.body).y1; };
+    expect(at('Upper')).toBeLessThan(at('Lower'));
   });
 });
