@@ -89,7 +89,7 @@ export function grammarIssues(text: string): GrammarIssue[] {
     const word = m[3];
     if (/^(?:n|i|s|t|o|m|p|d|l|cis|trans|syn|anti|endo|exo|tert|sec|iso|neo|rac|meso|ipso|erythro|threo|mCPBA|pH|pKa|mL|mg|mmol|μ)$/.test(word) || /^[a-z][A-Z]/.test(word)) continue;
     // (a symbol: "λ is the wavelength", "δH 7.26")
-    if (/^\p{Script=Greek}/u.test(word)) continue;
+    if (/^[\p{Script=Greek}\u00b5]/u.test(word)) continue;
     const first = Array.from(word)[0];
     const upper = first.toUpperCase();
     if (upper === first) continue;
