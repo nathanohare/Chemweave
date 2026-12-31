@@ -6,6 +6,7 @@ import { Molecule, Resources } from 'openchemlib';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { withBondRotamers } from '../src/chem/bond-rotamers';
 import { buildModel, DEFAULT_SEARCH, searchModel, type Model3d } from '../src/chem/model3d-build';
+import { newmanConformers } from '../src/chem/newman';
 import { bondRotamers } from '../src/chem/torsion-scan';
 
 beforeAll(() => { Resources.registerFromNodejs(join(dirname(createRequire(import.meta.url).resolve('openchemlib')), 'resources.json')); });
@@ -54,12 +55,27 @@ describe('the conformers of a six-membered ring', () => {
     many.forEach((p, i) => expect(p).toBeCloseTo(few[i], 3));
   });
   it('have the same shares from a short search as from a long one, however its rings happened to be numbered', { timeout: 60000 }, () => {
-    // (no source needed: one structure's own shares compared: two rings on each other, and a ring beside many like ions)
-    for (const smiles of ['C1CCCCC1C1CCCCC1', 'CC1CCCCC1.[Na+].[Na+].[Na+].[Na+].[Na+].[Na+].[Na+].[Na+]']) {
-      const shares = (starts: number, seed: number) => searchModel(block(smiles), { ...DEFAULT_SEARCH, starts }, seed)!.conformers.map((c) => c.population!).filter((p) => p > 0.02);
-      const long = shares(40, 1);
-      for (const seed of [1, 2, 3]) shares(6, seed).forEach((p, i) => expect(p, `${smiles} ${seed}`).toBeCloseTo(long[i], 2));
-    }
+    // (no source needed: one structure's own shares compared: two rings on each other, and a ring alone and beside many like ions or waters)
+    const shares = (smiles: string, starts: number, seed: number) => searchModel(block(smiles), { ...DEFAULT_SEARCH, starts }, seed)!.conformers.map((c) => c.population!).filter((p) => p > 0.02);
+    const long = shares('C1CCCCC1C1CCCCC1', 40, 1), alone = shares('NCC1CCCCC1', 40, 1);
+    for (const seed of [1, 2, 3]) shares('C1CCCCC1C1CCCCC1', 6, seed).forEach((p, i) => expect(p, `${seed}`).toBeCloseTo(long[i], 2));
+    shares(`NCC1CCCCC1${'.[Na+]'.repeat(8)}`, 40, 1).forEach((p, i) => expect(p).toBeCloseTo(alone[i], 2));
+  });
+  it('keep the shapes of a larger ring apart that lie near each other, and the side a deuterium is on', { timeout: 60000 }, () => {
+    // (no source needed: methoxycycloheptane's shapes compared with one another, and a made-up label read back)
+    const m = searchModel(block('COC1CCCCCC1'), { ...DEFAULT_SEARCH, starts: 60, window: 1 }, 1)!;
+    expect(m.conformers.length).toBeGreaterThan(4);
+    const trans = block('[2H][C@H]1CC[C@H](CN)CC1'), d = searchModel(trans, { ...DEFAULT_SEARCH, starts: 40 }, 1)!;
+    // (which side of the ring each is on: the hand of C4 and of C1, by the same way round the ring)
+    const sides = d.conformers.map(({ xyz }) => {
+      const next = (i: number) => d.bonds.flatMap((b) => (b.a === i ? [b.b] : b.b === i ? [b.a] : [])), at = (i: number) => [0, 1, 2].map((k) => xyz[3 * i + k]);
+      const isD = d.atoms.findIndex((a) => a.mass === 2), c4 = next(isD)[0], n = d.atoms.findIndex((a) => a.z === 7), ch2 = next(n).find((i) => d.atoms[i].z === 6)!, c1 = next(ch2).find((i) => d.atoms[i].z === 6)!;
+      const arm = next(c4).filter((i) => d.atoms[i].z === 6);
+      const hand = (c: number, x: number, p: number, q: number) => { const [u, v, w] = [x, p, q].map((i) => at(i).map((t, k) => t - at(c)[k])); return Math.sign(u[0] * (v[1] * w[2] - v[2] * w[1]) - u[1] * (v[0] * w[2] - v[2] * w[0]) + u[2] * (v[0] * w[1] - v[1] * w[0])); };
+      return hand(c4, isD, arm[0], arm[1]) * hand(c1, ch2, next(c1).find((j) => next(j).includes(arm[0]))!, next(c1).find((j) => next(j).includes(arm[1]))!);
+    });
+    expect(sides.length).toBeGreaterThan(4);
+    expect(new Set(sides).size).toBe(1);
   });
   it('keep their shares when a bond is turned to its other rotamers', { timeout: 60000 }, async () => {
     // (no source needed: aminomethylcyclohexane's own shares before and after)
@@ -74,6 +90,12 @@ describe('the conformers of a six-membered ring', () => {
       const at = [4, 5, 0, 1].map((i) => c.xyz.slice(3 * i, 3 * i + 3)), [u, v, w] = [0, 1, 2].map((k) => at[k + 1].map((x, j) => x - at[k][j]));
       return Math.sign(u[0] * (v[1] * w[2] - v[2] * w[1]) - u[1] * (v[0] * w[2] - v[2] * w[0]) + u[2] * (v[0] * w[1] - v[1] * w[0]));
     });
+    // (and the two pictures down that bond, one for each chair)
+    expect(newmanConformers(m, m.conformers, 5, 0).length).toBe(2);
+    // (nor is one listed twice that lies a degree off, as cyclohexanecarboxylic acid's)
+    const acid = searchModel(block('OC(=O)C1CCCCC1'), { ...DEFAULT_SEARCH, starts: 30 }, 1)!, pictures = newmanConformers(acid, acid.conformers, 3, 4).map((x) => x.view.front.flatMap((f) => x.view.back.map((b) => `${f.label}${b.label}${Math.round((b.angle - f.angle + 720) % 360 / 10)}`)).sort().join());
+    expect(new Set(pictures).size).toBe(pictures.length);
+    expect(pictures.length).toBeLessThan(4);
     expect(turns.length).toBeGreaterThan(1);
     expect(new Set(turns).size).toBe(1);
   });

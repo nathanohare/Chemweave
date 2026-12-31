@@ -11,7 +11,7 @@ import { axisSenses, keepsHand, readMol, type AxisRanks, type AxisSense } from '
 import { pushAll } from '../io/min-max';
 import { doubleBonds } from './matching';
 import { flipped, flipRings } from './ring-flip';
-import { DEFAULT_SEARCH, allForms, finiteEnergies, heavyByMolecule, NOT_RELAXED, numberedLike, renumberings, symmetryOps, withPopulations, worstRmsd, type SearchOptions } from './conformer-rank';
+import { DEFAULT_SEARCH, allForms, finiteEnergies, heavyByMolecule, NOT_RELAXED, numberedLike, renumberings, sameShape, symmetryOps, withPopulations, type SearchOptions } from './conformer-rank';
 
 export { DEFAULT_SEARCH, fittedRmsd, withPopulations, type SearchOptions } from './conformer-rank';
 
@@ -451,12 +451,12 @@ function distinct(found: Conformer[], model: Omit<Model3d, 'conformers'>, shape:
   const e0 = found[0].energy;
   const kept: (Conformer & { profile: number[][]; forms: number[][] })[] = [];
   // (a search tells shapes apart molecule by molecule: where a lone ion was put, or a water happened to lie, makes no other shape of the compound)
-  const each = heavyByMolecule(model), apart = refined ? [heavy] : each;
+  const each = heavyByMolecule(model), alikeEach = sameShape(model, each, rmsd), alikeAll = refined ? sameShape(model, [heavy], rmsd) : alikeEach;
   // (all numbered like the lowest, so its symmetry is the others' too)
   const perms = refined ? null : renumberings(model), alike = refined ? null : numberedLike(model, found[0].xyz, perms), ops = refined ? null : symmetryOps(model, found[0].xyz, perms);
   // each different equivalent form counts once (finding the same form again doesn't)
   const addForms = (k: { forms: number[][] }, c: Conformer) => {
-    for (const x of c.forms ?? [c.xyz]) if (!k.forms.some((f) => worstRmsd(f, x, each) < opts.rmsd)) k.forms.push(x);
+    for (const x of c.forms ?? [c.xyz]) if (!k.forms.some((f) => alikeEach(f, x))) k.forms.push(x);
   };
   for (const as of found) {
     if (e0 !== null && as.energy !== null && as.energy - e0 > opts.window) break;
@@ -466,12 +466,12 @@ function distinct(found: Conformer[], model: Omit<Model3d, 'conformers'>, shape:
     // (`refined`: conformers optimized again (xTB) that come out as one shape keep the most equivalent
     // forms any of them was found in: each one's degeneracy may already count the others' forms,
     // so they aren't added)
-    const same = kept.find((k) => close(k) && worstRmsd(k.xyz, c.xyz, apart) < opts.rmsd);
+    const same = kept.find((k) => close(k) && alikeAll(k.xyz, c.xyz));
     if (same) { if (refined) { addForms(same, c); same.degeneracy = Math.max(same.degeneracy ?? 1, c.degeneracy ?? 1, same.forms.length); } continue; }
     // the same shape with equivalent atoms swapped, or its mirror image: counted, not listed again
     // (its forms are looked through too: the ranks tell a meso compound's R center from its S one, so its mirror image has another profile)
-    const profile = apart.flatMap((m) => distanceProfile(c.xyz, m, m.map((i) => shape.getSymmetryRank(i))));
-    const twin = kept.find((k) => close(k) && (sameProfile(k.profile, profile, opts.rmsd) || (!refined && k.forms.some((f) => worstRmsd(f, c.xyz, each) < opts.rmsd))));
+    const profile = (refined ? [heavy] : each).flatMap((m) => distanceProfile(c.xyz, m, m.map((i) => shape.getSymmetryRank(i))));
+    const twin = kept.find((k) => close(k) && (sameProfile(k.profile, profile, opts.rmsd) || (!refined && k.forms.some((f) => alikeEach(f, c.xyz)))));
     if (twin) {
       // (its forms are all worked out already, where they are not too many. One that is none of them has two equal arms of a ring or chain numbered the other way round
       // at a carbon that is no stereocenter, as the search happened to build it: the same shape, not another form. Counted, it would double that conformer's share)

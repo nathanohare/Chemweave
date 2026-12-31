@@ -5,7 +5,7 @@
 import data from './compounds-data.json';
 import type { Cell, KbSource, KbTable } from './tables';
 import { unitAfterNumber, otherQuantity } from '../chem/bench';
-import { ESTIMATE_NOTE, GAUGE_AFTER, boilingAtOneAtm, carriedToOneAtm, onePressureEach, nearestNormal, nearNormal, pressureAtStart, pressureBefore, withoutLengths } from '../chem/boiling-point';
+import { ESTIMATE_NOTE, GAUGE_AFTER, OF_VAPOR, boilingAtOneAtm, carriedToOneAtm, onePressureEach, nearestNormal, nearNormal, pressureAtStart, pressureBefore, withoutLengths } from '../chem/boiling-point';
 import { AGAINST_GAS, distillsWith, HEATING_RATE, WITH_STEAM, withoutVaporLines, SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherDensity, changeAt, closedCup, WITH_DENIED, deniedAt, losesWaterAt, startsValue, densityText, PER_AMOUNT, hasPowerOfTen, inPowerOfTen, isBulk, isGasDensity, num, ownFlash, ownPart, ownPressure, saysItBreaksDown, saysItSublimes, qualifier, readVaporPressure, toCelsius, waterBoils, solutionDensity, waterVapor, withoutSolutions, gasAlone, gasInUnit, meltsNot, plainDegrees, joinedMinus, pressureUnits } from '../chem/source-values';
 import { oneSpace } from '../text/space-runs';
 
@@ -116,7 +116,7 @@ function pressureAfter(rest: string, ranged: boolean | 'end' = false, c = NaN): 
     // (after a comma only, "100 °C, 5 mm pressure", where no other temperature comes that it could be of: "100 °C, 10 mm Hg: 120 °C")
     // (nor after a bracket, "78 °C (172 °F), 44 mm Hg (vapor pressure)"; the same temperature in another unit is no other, "100 °C, 10 mm Hg (212 °F)")
     const past = at && other ? rest.slice(at[0].length + other.length).replace(ANY_TEMP, (m, v: string, u1?: string, u2?: string, u3?: string) => (Math.abs(toCelsius(v, (u1 ?? u2 ?? u3)!.toUpperCase()) - c) <= 1.5 ? '' : m)) : '';
-    if (at && /,$/.test(at[0].trim()) && other && (/^ ?,? ?\(?(?:sat(?:urated|\.)? )?(?:P_?)?vapou?r\b/i.test(rest.slice(at[0].length + other.length)) || /\d ?(?:°|deg|[CFK](?![A-Za-z]))/.test(past.split(';')[0]))) return null;
+    if (at && /,$/.test(at[0].trim()) && other && (OF_VAPOR.test(rest.slice(at[0].length + other.length)) || /\d ?(?:°|deg|[CFK](?![A-Za-z]))/.test(past.split(/;|vapou?r/i)[0]))) return null;
     return at && other && !Number.isNaN(other.mmHg) ? { mmHg: other.mmHg, length: at[0].length + other.length } : null;
   }
   // (a gauge pressure, "at 1 atm gauge", isn't the one it boiled at)
