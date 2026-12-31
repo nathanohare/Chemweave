@@ -8,7 +8,7 @@ import { ChangedOutsideError, type Json, type SiProject, type SiSection } from '
 import { copyFloats } from '../si/pyjson';
 import type { CifBlock } from '../chem/cif';
 import type { CrystalSpec } from '../design/xray';
-import { SiRichBox } from './si-rich';
+import { RefusedTexts, SiRichBox, savedWhenTypedIn, type LostText } from './si-rich';
 import { addInfo } from './info-tip';
 import { fitStem } from '../si/ids';
 import { marksHtml, marksPlain } from '../chem/crystal';
@@ -30,7 +30,7 @@ export interface SiXrayHost {
   /** Put text on the clipboard as plain text and HTML (the crystal data table); false when the clipboard couldn't be used (the app has said so). */
   copyRich(text: string, html: string): Promise<boolean | void>;
   /** What was typed at `at` could not be saved (`e`: why; `name`: its box's, for a plain one): given back to the person when its page is gone. */
-  lost?(at: Element, text: string, e?: unknown, name?: string): void;
+  lost?: LostText;
   /** A change to the project's files, run with the project's other changes in order (when the host keeps them in order). */
   change?<T>(f: () => Promise<T>, label?: string): Promise<T>;
 }
@@ -52,9 +52,9 @@ export class SiXrayPage {
 
   /** Inputs saved on 'change', and saved too when the page's typing is saved (commit): Save, Undo, another page chosen. */
   private flushers = new Map<HTMLInputElement, () => void>();
-  private onChange(input: HTMLInputElement, save: () => Promise<boolean>): void {
+  private onChange(input: HTMLInputElement, save: () => Promise<boolean>, isSaved?: () => boolean): void {
     let last = input.value;
-    const run = (): void => { if (input.value === last) return; const now = last = input.value; void save().then((ok) => { if (!ok) this.host.lost?.(this.el, now, this.why, input.getAttribute('aria-label') ?? ''); }); };
+    const run = (): void => { if (input.value === last) return; const now = last = input.value; void save().then((ok) => { if (!ok) this.host.lost?.(input, now, this.why, input.getAttribute('aria-label') ?? '', isSaved); }); };
     input.addEventListener('change', run);
     this.flushers.set(input, run);
   }
@@ -63,6 +63,25 @@ export class SiXrayPage {
   commit(): void {
     for (const b of this.boxes) b.commit();
     for (const [input, run] of [...this.flushers]) { if (input.isConnected) run(); else this.flushers.delete(input); }
+    this.refusedTexts.handOver();
+  }
+  private refusedTexts = new RefusedTexts(() => this.host.lost);
+  /** The box of a caption typed; `show` draws its place again. */
+  private captionBox(typed: string, key: 'caption' | 'table_caption', name: string, show: () => void): SiRichBox {
+    const box = new SiRichBox(typed, {
+      label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m),
+      changed: (v) => void this.save({ [key]: v.trim() || undefined }, 'kept').then((ok) => {
+        if (ok) { emptied(); return; }
+        this.host.lost?.(box.el, v, this.why, '', () => str(this.data[key]) === v.trim());
+        if (!box.el.isConnected) { show(); return; }
+        if (!(this.why instanceof ChangedOutsideError)) { box.unsaved(); return; }
+        savedWhenTypedIn(box);
+        this.refusedTexts.add(box.el, v, this.why, '', () => box.text === v);
+      }),
+    }, false, name);
+    const emptied = this.whenEmptied(box, key, show);
+    this.boxes.push(box);
+    return box;
   }
   /** Why the last save failed. */
   private why: unknown = null;
@@ -245,10 +264,7 @@ export class SiXrayPage {
       if (typed && this.typingIn(capBox)) return;
       this.emptySlot(capBox);
       if (!typed) { capBox.append(this.automaticCaption(autoText)); return; }
-      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.save({ caption: v.trim() || undefined }, 'kept').then((ok) => { if (ok) { emptied(); return; } this.host.lost?.(box.el, v, this.why); if (box.el.isConnected) box.unsaved(); else showCaption(); }) }, false, 'The figure caption');
-      const emptied = this.whenEmptied(box, 'caption', showCaption);
-      this.boxes.push(box);
-      capBox.append(box.el);
+      capBox.append(this.captionBox(typed, 'caption', 'The figure caption', showCaption).el);
     };
     auto.addEventListener('change', () => void this.setCaption('caption', auto.checked ? undefined : autoText()).then(showCaption));
     showCaption();
@@ -304,10 +320,7 @@ export class SiXrayPage {
       if (typed && this.typingIn(tcapBox)) return;
       this.emptySlot(tcapBox);
       if (!typed) { tcapBox.append(this.automaticCaption(() => tAutoText)); return; }
-      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.save({ table_caption: v.trim() || undefined }, 'kept').then((ok) => { if (ok) { emptied(); return; } this.host.lost?.(box.el, v, this.why); if (box.el.isConnected) box.unsaved(); else showTableCaption(); }) }, false, 'The table caption');
-      const emptied = this.whenEmptied(box, 'table_caption', showTableCaption);
-      this.boxes.push(box);
-      tcapBox.append(box.el);
+      tcapBox.append(this.captionBox(typed, 'table_caption', 'The table caption', showTableCaption).el);
     };
     tcapAuto.addEventListener('change', () => void this.setCaption('table_caption', tcapAuto.checked ? undefined : tAutoText).then(showTableCaption));
     showTableCaption();
@@ -344,7 +357,7 @@ export class SiXrayPage {
         // (the automatic figure caption names the CCDC number)
         if (key === 'ccdc' && !str(this.data.caption).trim()) showCaption();
         return saved;
-      });
+      }, () => value.value.trim() === str(dict(this.data.table_values)[key]));
       r.append(tick, name, value);
       grid.append(r);
     }

@@ -23,7 +23,7 @@ import { putSelection, selectionIn } from './si-spell';
 import * as E from '../si/scheme-edit';
 import { journalOf } from '../si/journal';
 import { pictureStep } from './si-picture';
-import { SiRichBox } from './si-rich';
+import { RefusedTexts, SiRichBox, savedWhenTypedIn, type LostText } from './si-rich';
 import { addInfo } from './info-tip';
 import { ask, askChoice, type Field } from './ask';
 
@@ -49,7 +49,7 @@ export interface SiSchemeHost {
   /** A structure drawn here was changed by another program too: ask whose stays (`mine`: save this one again). */
   whose?(e: ChangedOutsideError, mine: () => void): void;
   /** What was typed at `at` could not be saved (`e`: why; `name`: its box's, for a plain one): given back to the person when its page is gone. */
-  lost?(at: Element, text: string, e?: unknown, name?: string): void;
+  lost?: LostText;
   /** The tree and the page are drawn again (the scheme's compounds changed). */
   redraw(): void;
   /** The scheme has another name: the tree shows it (the page stays, as a command may be about to act on it). */
@@ -81,12 +81,6 @@ type Saved = 'saved' | 'failed' | 'refused';
 
 export type SchemePick = { kind: 'box'; id: string; where: string } | { kind: 'step'; id: string; which: 'top' | 'bottom' } | null;
 
-/** What is in the box is not saved over another program's change: only once something more is typed in it. */
-function savedWhenTypedIn(box: SiRichBox): void {
-  box.giveUp();
-  box.el.addEventListener('input', () => box.unsaved(), { once: true });
-}
-
 export class SiSchemePage {
   readonly el = el('div', 'si-scheme-page');
   readonly boxes: SiRichBox[] = [];
@@ -94,13 +88,19 @@ export class SiSchemePage {
 
   /** Inputs saved on 'change', and saved too when the page's typing is saved (commit): Save, Undo, another page chosen. */
   private flushers = new Map<HTMLInputElement, () => void>();
-  private onChange(input: HTMLInputElement, save: () => Promise<Saved>): void {
+  private refusedTexts = new RefusedTexts(() => this.host.lost);
+  /** What was typed in this box could not be saved. */
+  private lost(box: HTMLElement, text: string, e: unknown, holds: () => boolean, name = ''): void {
+    this.host.lost?.(box, text, e, name);
+    if (e instanceof ChangedOutsideError) this.refusedTexts.add(box, text, e, name, holds);
+  }
+  private onChange(input: HTMLInputElement, save: (lost: (e: unknown) => void) => Promise<Saved>): void {
     let last: string | null = input.value;
     const run = (): void => {
       if (input.value === last) return;
       const now = last = input.value;
       // (what could not be saved is saved the next time the page's typing is; what was refused over another program's change only once it is typed in again)
-      this.typed(save().then((got) => { const again = (): void => { if (last === now) last = null; }; if (got !== 'saved') this.host.lost?.(input, now, got === 'refused' ? this.why : null, input.getAttribute('aria-label') ?? ''); if (got === 'failed') again(); else if (got === 'refused') input.addEventListener('input', again, { once: true }); return got; }));
+      this.typed(save((e) => this.lost(input, now, e, () => input.value === now, input.getAttribute('aria-label') ?? '')).then((got) => { const again = (): void => { if (last === now) last = null; }; if (got === 'failed') again(); else if (got === 'refused') input.addEventListener('input', again, { once: true }); return got; }));
     };
     input.addEventListener('change', run);
     this.flushers.set(input, run);
@@ -136,6 +136,7 @@ export class SiSchemePage {
   commit(): void {
     for (const b of this.boxes) b.commit();
     for (const [input, run] of [...this.flushers]) { if (input.isConnected) run(); else this.flushers.delete(input); }
+    this.refusedTexts.handOver();
   }
   private preview = el('div', 'si-scheme-preview');
   private strip = el('div', 'si-scheme-strip');
@@ -184,7 +185,7 @@ export class SiSchemePage {
     name.value = str(this.k.data.name);
     name.setAttribute('aria-label', 'Scheme name');
     name.title = 'The scheme’s name (in the tree; printed as “Scheme S1. Name” when its Layout shows a label)';
-    this.onChange(name, () => this.tried('Rename Scheme', () => E.renameScheme(this.p, this.k, name.value), true).then((got) => { if (got === 'saved') this.host.renamed?.(); return got; }));
+    this.onChange(name, (lost) => this.tried('Rename Scheme', () => E.renameScheme(this.p, this.k, name.value), true, false, lost).then((got) => { if (got === 'saved') this.host.renamed?.(); return got; }));
     const top = el('div', 'si-scheme-head');
     top.append(h, name);
     head.append(top, this.preview);
@@ -285,7 +286,7 @@ export class SiSchemePage {
       lab.setAttribute('aria-label', 'ID label');
       lab.title = 'The ID printed under the structure (bold). Mark as Compound gives it an ID from the ID table and a data page instead.';
       // (only the preview is drawn again: the strip, with the box the person went on to, stays as it is)
-      this.onChange(lab, () => this.tried('Edit Label', () => E.setBoxValues(this.p, this.k, id, { label: lab.value }), true));
+      this.onChange(lab, (lost) => this.tried('Edit Label', () => E.setBoxValues(this.p, this.k, id, { label: lab.value }), true, false, lost));
       idRow.append(lab);
     }
     const yl = el('input', 'si-scheme-yield');
@@ -294,7 +295,7 @@ export class SiSchemePage {
     yl.placeholder = auto ? `auto: ${percentText(auto)}` : 'yield';
     yl.setAttribute('aria-label', 'Yield');
     yl.title = c ? 'The yield printed under it: empty uses the compound’s Yield field; type to print something else' : 'The yield printed under it (empty: none)';
-    this.onChange(yl, () => this.tried('Edit Yield', () => E.setBoxValues(this.p, this.k, id, { yield: yl.value.trim() ? yl.value : c ? null : '' }), true));
+    this.onChange(yl, (lost) => this.tried('Edit Yield', () => E.setBoxValues(this.p, this.k, id, { yield: yl.value.trim() ? yl.value : c ? null : '' }), true, false, lost));
     idRow.append(yl);
     wrap.append(pic, idRow);
     const pick = (): void => { this.picked = { kind: 'box', id, where }; this.mark(); this.host.chosen(this); };
@@ -314,7 +315,7 @@ export class SiSchemePage {
         picture: (ref) => this.inlinePics.get(ref.slice(STRUCT.length)) ?? null,
         // (a structure of this scheme's own: one copied from another scheme lives in that one's folder)
         hasStructure: (ref) => Object.hasOwn(E.editorData(this.k).inline, ref.slice(STRUCT.length)),
-        changed: (t) => this.typed(this.tried('Edit Conditions', () => E.setConditions(this.p, this.k, st.id, which, t), true).then((got) => { if (got !== 'saved') this.host.lost?.(rb.el, t, got === 'refused' ? this.why : null); if (got === 'failed') rb.unsaved(); else if (got === 'refused') rb.el.addEventListener('input', () => rb.unsaved(), { once: true }); return got; })),
+        changed: (t) => this.typed(this.tried('Edit Conditions', () => E.setConditions(this.p, this.k, st.id, which, t), true, false, (e) => this.lost(rb.el, t, e, () => rb.text === t)).then((got) => { if (got === 'failed') rb.unsaved(); else if (got === 'refused') rb.el.addEventListener('input', () => rb.unsaved(), { once: true }); return got; })),
       }, true, which === 'top' ? 'Conditions above' : 'Conditions below');
       rb.el.classList.add('si-scheme-cond', `si-cond-${which}`);
       const align = st[`${which}_align`] || this.layout[`${which}_align`];
@@ -418,8 +419,6 @@ export class SiSchemePage {
   private shownMols = new Map<string, string>();
   /** A refusal the person is being asked about: not said as well. */
   private asked: unknown = null;
-  /** Why the last change failed. */
-  private why: unknown = null;
   /** Save a box's structure drawn or pasted here over `was`, the one it showed (another program's by now: whose stays is asked), then say the `notes` on it. */
   private async putStructure(label: string, id: string, mol: string, was: string | undefined, linked: boolean, notes: string[]): Promise<void> {
     const ok = await this.act(label, async () => {
@@ -438,11 +437,12 @@ export class SiSchemePage {
   /** A change to the scheme, as one step of Undo called `label`. */
   private async act(label: string, f: () => Promise<unknown>, redraw = false): Promise<boolean> { return await this.tried(label, f, false, redraw) === 'saved'; }
   /** The same, giving how it went. `quiet`: only the preview is drawn again. */
-  private async tried(label: string, f: () => Promise<unknown>, quiet: boolean, redraw = false): Promise<Saved> {
+  private async tried(label: string, f: () => Promise<unknown>, quiet: boolean, redraw = false, lost?: (e: unknown) => void): Promise<Saved> {
     let got: Saved = 'saved';
-    try { await this.step(label, f); } catch (e) { got = e instanceof ChangedOutsideError ? 'refused' : 'failed'; this.why = e; if (e !== this.asked) this.host.flash(`The scheme could not be changed: ${e instanceof Error ? e.message : String(e)}`, 8000); }
+    try { await this.step(label, f); } catch (e) { got = e instanceof ChangedOutsideError ? 'refused' : 'failed'; lost?.(e); if (e !== this.asked) this.host.flash(`The scheme could not be changed: ${e instanceof Error ? e.message : String(e)}`, 8000); }
     if (redraw) { this.host.redraw(); return got; }
-    if (quiet) await this.drawPreview(); else await this.paint();
+    // (a preview that can't be drawn, its files unreadable say, changes nothing about how the save went)
+    if (quiet) await this.drawPreview().catch(() => {}); else await this.paint();
     this.host.chosen(this);
     return got;
   }

@@ -9,7 +9,7 @@ import { savingField } from '../editor/field-keys';
 import { ChangedOutsideError, putBackKey, type Json, type SiProject } from '../si/project';
 import { COVER_HEADINGS } from '../si/compile-doc';
 import { COVER_GAP_KEYS, COVER_GAP_LABELS, TOC_LIST_LABELS, TOC_TREE, coverGaps, textBlockName, storeCoverGaps, storeTocLists, tocLists, type TocLists } from '../si/front-layout';
-import { SiRichBox } from './si-rich';
+import { SiRichBox, type LostText } from './si-rich';
 import { frontSrc } from '../si/source-map';
 import { takeOutside } from '../si/outside-change';
 import { cloneJson } from '../si/pyjson';
@@ -27,7 +27,7 @@ export interface SiFrontHost {
   /** Another program changed what `box` could not save: the person is asked whose version stays. */
   whose?(e: ChangedOutsideError, box: SiRichBox): void;
   /** What was typed at `at` could not be saved (`e`: why; `name`: its box's, for a plain one): given back to the person when its page is gone. */
-  lost?(at: Element, text: string, e?: unknown, name?: string): void;
+  lost?: LostText;
   /** A save of the page went in: what it has to say is said. */
   saved?(): void;
 }
@@ -43,8 +43,10 @@ const dict = (v: unknown): Json => (v && typeof v === 'object' && !Array.isArray
 const rows = (v: unknown): Json[] => (Array.isArray(v) ? v.filter((x): x is Json => !!x && typeof x === 'object' && !Array.isArray(x)) : []);
 
 /** What was typed in a box: its name, and the box it is (`slot`: a row's goes by the row, wherever that is). */
-interface BoxText { label: string; text: string; slot: string }
-interface Typed extends BoxText { key: string; was: string }
+/** `value`: what its setting holds now, as the box shows it. */
+interface BoxText { label: string; text: string; slot: string; value: () => string }
+/** `made`: what its setting held once this was put in it. */
+interface Typed extends BoxText { key: string; was: string; made: string }
 /** A list's rows as last seen, each with a number of its own that stays with it (they have no IDs in the file). */
 interface RowIds { ids: number[]; rows: Json[] }
 /** A project's front page saves: shared by its pages, as one drawn again has the saves of the one before it to wait for. */
@@ -118,9 +120,6 @@ function setRows(q: FrontSaves, key: ListKey, now: RowIds): void {
   q.rows.set(key, now);
   for (const id of now.ids) q.removed.delete(id);
 }
-
-/** Whether a setting, or anything in it, is this text. */
-const holds = (v: unknown, text: string): boolean => (v && typeof v === 'object' ? Object.values(v).some((x) => holds(x, text)) : String(v ?? '') === text);
 
 export class SiFrontPage {
   readonly el = el('div', 'si-front');
@@ -280,7 +279,7 @@ export class SiFrontPage {
     // (text not saved yet for another part of the same setting is still for it)
     const follow = (k: string, from: string): void => { for (const x of q.failed.values()) if (x.key === k && x.was === from) x.was = now(k); };
     for (const [k, was] of before) follow(k, was);
-    if (typed) { q.typed.set(typed.slot, { ...typed, key: keys[0], was: '' }); q.failed.delete(typed.slot); }
+    if (typed) { q.typed.set(typed.slot, { ...typed, key: keys[0], was: '', made: typed.value() }); q.failed.delete(typed.slot); }
     q.waiting++;
     if (!q.pages.includes(this)) q.pages.push(this);
     const clear = (): void => { q.stored.clear(); q.made.clear(); q.typed.clear(); q.rowsWas.clear(); q.pages = q.page ? [q.page] : []; q.redraw = false; };
@@ -337,7 +336,7 @@ export class SiFrontPage {
             follow(k, made);
           }
           for (const [slot, x] of q.typed) { x.was = now(x.key); q.failed.set(slot, x); }
-          for (const x of q.typed.values()) this.host.lost?.((q.page ?? this).el, x.text, e, x.label);
+          for (const x of q.typed.values()) this.host.lost?.(() => (q.page ?? this).el, x.text, e, x.label);
         }
         // (a change made while this one was being refused is still there, and goes in with the next save)
         if (outside) {
@@ -345,7 +344,12 @@ export class SiFrontPage {
           let waiting = q.waiting;
           // (what else this save had, and that program did not change, is saved without the refused one)
           if (refused && !e.unreadable) this.saveOthers(refused, e.clashes);
-          for (const x of sent) if (!holds(s[x.key], x.text.trim())) this.host.lost?.((q.page ?? this).el, x.text, e, x.label);
+          const others = q.waiting > waiting;
+          for (const x of sent) {
+            // (typed in again since: that is what counts)
+            if (q.typed.has(x.slot)) continue;
+            if (x.value() !== x.made) this.host.lost?.(null, x.text, e, x.label); else if (others) q.typed.set(x.slot, x);
+          }
           // (nor is what is typed right now, which the page drawn again would save)
           const before = q.waiting;
           for (const x of q.pages) x.flush();
@@ -415,7 +419,7 @@ export class SiFrontPage {
       if (text === last && this.unsaved(slot) !== text) { this.saves.failed.delete(slot); return; }
       last = text;
       savingField(i);
-      save(text.trim(), { label, text, slot });
+      save(text.trim(), { label, text, slot, value: () => value() ?? '' });
     };
     i.addEventListener('input', () => { clearTimeout(timer); this.pending.add(flush); timer = window.setTimeout(flush, 700); });
     i.addEventListener('change', flush);
@@ -449,7 +453,7 @@ export class SiFrontPage {
       i.value = String(Math.min(400, v));
       last = i.value;
       savingField(i);
-      save(Math.min(400, v), { label, text: last, slot: label });
+      save(Math.min(400, v), { label, text: last, slot: label, value: () => String(value()) });
     };
     i.addEventListener('input', () => { clearTimeout(timer); this.pending.add(flush); timer = window.setTimeout(flush, 700); });
     i.addEventListener('change', flush);

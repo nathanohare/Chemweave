@@ -2029,9 +2029,10 @@ export class SiProject {
    * the table as the file had it, which `table` is now an edit of, whether or not it can be written.
    * `on.replacedCaption`: the caption given took the place of another one the file had got meanwhile (none of
    * `on.captionWas`, the captions its box knows it by).
+   * `on.writing`: `table` is taken as it is now, to be written.
    * `on.room`: how many cells the table may have, with the other tables on its page.
    */
-  saveTableEdits(s: SiSection, id: string, table: Json, caption?: string, base?: Json, on: { before?: () => void; changed?: (told: Told, file: Json) => void; captionWas?: readonly string[]; replacedCaption?: () => void; room?: number } = {}): Promise<Json> {
+  saveTableEdits(s: SiSection, id: string, table: Json, caption?: string, base?: Json, on: { before?: () => void; changed?: (told: Told, file: Json) => void; captionWas?: readonly string[]; replacedCaption?: () => void; room?: number; writing?: () => void } = {}): Promise<Json> {
     return this.exclusive(async () => {
       this.checkWritable();
       const current = await this.readTable(s, id);
@@ -2070,6 +2071,7 @@ export class SiProject {
       markIds(next);
       // (a copy as written: the editor's cells can change while the file is written)
       const written = cloneJson(next);
+      on.writing?.();
       tell();
       await this.writeJson(await tableFile(this.folder, s.folder, id), written);
       if (replaced) on.replacedCaption?.();

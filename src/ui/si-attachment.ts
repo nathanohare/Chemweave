@@ -5,6 +5,7 @@
 // preview shows the pages as they print: a PDF's pages fill the text width, a picture prints at
 // its own size, shrunk to fit.
 
+import type { LostText } from './si-rich';
 import { dropFailureMessage, dropFailureReason, markFilesTaken } from './window-drop';
 import { ChangedOutsideError, isSectionAttachment, SiProjectError, type SiProject, type SiSection } from '../si/project';
 import { fileFingerprint, type PdfPageReader } from '../render/pdf-page';
@@ -53,7 +54,7 @@ export interface SiAttachmentHost {
   /** A change to the project as one named step of Undo, after the project's changes on their way. */
   change?<T>(label: string, f: () => Promise<T>): Promise<T>;
   /** What was typed at `at` could not be saved (`e`: why; `name`: its box's, for a plain one): given back to the person when its page is gone. */
-  lost?(at: Element, text: string, e?: unknown, name?: string): void;
+  lost?: LostText;
   /** The page is drawn again (after a new file). */
   redraw(): void;
 }
@@ -115,6 +116,9 @@ export class SiAttachmentPage {
 
   /** Done when every save of this page so far has been written. */
   settled(): Promise<void> { return this.saving; }
+  /** Whether the text of this box was refused over another program's change: the page drawn again shows that program's. */
+  wasRefused(x: Element, text: string): boolean { return [...this.refused].some((key) => this.inputs.get(key) === x && this.held.get(key) === text); }
+  private inputs = new Map<string, HTMLInputElement>();
   /** Whether a file of this name can be printed as the section (said when not). */
   private usable(name: string): boolean {
     if (ATTACHMENT_EXTS.includes((/\.([^.]+)$/.exec(name)?.[1] ?? '').toLowerCase())) return true;
@@ -178,7 +182,7 @@ export class SiAttachmentPage {
     this.asked.set(key, value);
     this.held.set(key, value);
     const unsaved = (): void => { if (this.held.get(key) === value) this.held.set(key, null); };
-    const lost = (e?: unknown): void => this.host.lost?.(this.el, value, e, key === 'heading' ? 'Heading' : 'Caption');
+    const lost = (e?: unknown): void => this.host.lost?.(this.inputs.get(key) ?? this.el, value, e, key === 'heading' ? 'Heading' : 'Caption', () => str(this.s.data[key]) === value);
     const done = (): void => { if (this.asked.get(key) === value) this.asked.delete(key); };
     return this.queued('Edit', async () => {
       done();
@@ -206,6 +210,8 @@ export class SiAttachmentPage {
   /** Save the heading and caption still being typed (Save, Undo, another page chosen); done when their saves are written. */
   commit(): Promise<void> {
     for (const f of this.flushers) f();
+    // (refused, and saved no more: given back once its box is gone)
+    for (const key of this.refused) { const x = this.inputs.get(key)!; if (x.value === this.held.get(key)) this.host.lost?.(x, x.value, this.why, key === 'heading' ? 'Heading' : 'Caption'); }
     return this.saving;
   }
 
@@ -296,6 +302,7 @@ export class SiAttachmentPage {
       input.readOnly = p.readOnly;
       input.addEventListener('change', () => void this.save(key, input.value));
       this.held.set(key, input.value);
+      this.inputs.set(key, input);
       input.addEventListener('input', () => { if (this.refused.delete(key)) this.held.set(key, null); });
       this.flushers.push(() => { if (this.held.get(key) !== input.value) void this.save(key, input.value); });
       lab.append(el('span', 'si-attach-name', label), input);

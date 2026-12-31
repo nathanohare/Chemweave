@@ -83,7 +83,7 @@ import { LiveSiError, READ_ONLY_LIVE, changeLabel, pastedDrawingRefusal, pastedM
 import { capitalizeName } from '../si/chem-names';
 import { putHtml } from './si-insert';
 import { lookAround } from './si-look';
-import { KEEP_TAGS, SiRichBox, htmlFor, keysNow, selectIn, selectionHasTag, selectionIn, typeInto, type FigureCopy, type PastedFigures } from './si-rich';
+import { KEEP_TAGS, SiRichBox, htmlFor, keysNow, selectIn, selectionHasTag, selectionIn, typeInto, type FigureCopy, type PastedFigures, type LostText } from './si-rich';
 import { SiTableEditor } from './si-table';
 import { SiFigureEditor } from './si-figure';
 import { asPrinted, pictureMime } from '../render/images';
@@ -244,6 +244,10 @@ export interface SiCard {
 }
 
 /** What is kept for one open project: its structures as read, its warnings, its report files as read, its thumbnails, and its saves in order. */
+/** The most of a text shown in a message. */
+const LONG_TEXT = 2000;
+const heldText = (h: Held): string => (h.typed ? h.typed().text : h.from?.value ?? '');
+
 interface Kept {
   mols: Map<string, string>;
   warnings: Map<string, SiWarning[]>;
@@ -269,7 +273,7 @@ interface Kept {
   /** A change made on a page with saves of its own could not be written as its tab was left, and is on no page now: said once its tab shows. */
   isLacking: boolean;
   /** Texts typed on pages with saves of their own that could not be saved as their page was left: given back together, once the saves on their way are over. */
-  lost: Map<string, boolean>;
+  lost: { at: Parameters<LostText>[0]; text: string; name: string; isTheirs: boolean; isSaved?: () => boolean }[];
   /** Its tab is being closed with Don't Save: nothing of it is given back. */
   isDropped: boolean;
   /** Its figure, table and scheme labels as last worked out (null: not yet), for mentions of ones that are gone. */
@@ -1083,7 +1087,7 @@ export class SiMode {
   private kept(p: SiProject): Kept {
     let k = this.keptOf.get(p);
     if (!k) {
-      k = { mols: new Map(), warnings: new Map(), reportData: new Map(), reportMatches: new Map(), loading: false, thumbs: new Map(), urls: [], queue: Promise.resolve(), failed: 0, held: [], heldCount: 0, isLacking: false, lost: new Map(), isDropped: false, labels: null, typedHrms: null, projectWarnings: [], stale: true, busy: false, timer: 0, undone: new Map() };
+      k = { mols: new Map(), warnings: new Map(), reportData: new Map(), reportMatches: new Map(), loading: false, thumbs: new Map(), urls: [], queue: Promise.resolve(), failed: 0, held: [], heldCount: 0, isLacking: false, lost: [], isDropped: false, labels: null, typedHrms: null, projectWarnings: [], stale: true, busy: false, timer: 0, undone: new Map() };
       this.keptOf.set(p, k);
       // pages of an attached PDF found to be undrawable (or drawable again) when it was compiled or
       // previewed: the compounds' warnings again, once the compile is done with them (a section's
@@ -2652,36 +2656,57 @@ export class SiMode {
     this.giveBack(left, isTheirs);
   }
   /** `isTheirs`: another program's version of it is in the project. */
-  private giveBack(left: Held[], isTheirs: boolean): void { if (left.length) this.giveBackTexts(this.heldTexts(left), isTheirs); }
-  private giveBackTexts(texts: string, isTheirs: boolean): void {
-    this.host.tell?.(`${texts} ${isTheirs ? 'was not saved, because another program changed the same thing in the project, and its version was kept' : 'could not be saved in the project'}. Make this change again if you still want it.`);
+  private giveBack(left: Held[], isTheirs: boolean): void { this.giveBackTexts(left.map((h) => ({ text: heldText(h), name: '', isTheirs }))); }
+  /** In one message; a text too long for one is given with a button that copies it whole. */
+  private giveBackTexts(texts: readonly { text: string; name: string; isTheirs: boolean }[]): void {
+    if (!texts.length) return;
+    const said = (most: number): string => {
+      const parts = [false, true].flatMap((theirs) => {
+        const these = [...new Set(texts.filter((x) => x.isTheirs === theirs).map((x) => `${x.name ? `${x.name}: ` : ''}${this.quoted(x.text, most)}`))].join(', ');
+        return these ? [`${these} ${theirs ? 'was not saved, because another program changed the same thing in the project, and its version was kept' : 'could not be saved in the project'}.`] : [];
+      });
+      return `${parts.join(' ')} Make this change again if you still want it.`;
+    };
+    if (!texts.some((x) => x.text.trim().length > LONG_TEXT)) { this.host.tell?.(said(LONG_TEXT)); return; }
+    void askChoice<'copy' | 'close'>('Text Not Saved', said(200), [{ value: 'close', label: 'Close' }, { value: 'copy', label: 'Copy Text', primary: true }], 'close', 'Copy Text copies what you typed in full, to paste it again.').then((pick) => {
+      if (pick === 'copy') void this.host.copyRich(texts.map((x) => x.text.trim()).filter(Boolean).join('\n\n'), '');
+    });
   }
-  private heldTexts(held: Held[]): string {
-    return held.map((h) => this.quoted(h.typed ? h.typed().text : h.from?.value ?? '')).join(', ');
-  }
-  private quoted(text: string): string {
+  private heldTexts(held: Held[]): string { return held.map((h) => this.quoted(heldText(h))).join(', '); }
+  private quoted(text: string, most = LONG_TEXT): string {
     const t = text.trim();
-    return t ? `“${t.length > 2000 ? `${t.slice(0, 2000)}…` : t}”` : 'A text you emptied';
+    return t ? `“${t.length > most ? `${t.slice(0, most)}…` : t}”` : 'A text you emptied';
   }
   /**
-   * What was typed at `at`, on a page with saves of its own (the front matter, a table, a figure, an attachment, a scheme, a crystal structure, spectra),
-   * could not be saved: still in its box while the page is there, else given back.
+   * What was typed on a page with saves of its own (the front matter, a table, a figure, an attachment, a scheme, a crystal structure, spectra)
+   * could not be saved (LostText). Looked at once the saves on their way are over: one of them may have taken it along, or the page may be gone by then.
    */
-  private lostText(p: SiProject, at: Element, text: string, e?: unknown, name = ''): void {
+  private lostText(p: SiProject, ...[at, text, e, name = '', isSaved]: Parameters<LostText>): void {
     const k = this.keptOf.get(p);
-    if (!k || k.isDropped || (this.project === p && at.isConnected)) return;
-    if (!k.lost.size) void k.queue.then(() => {
-      const lost = [...k.lost];
-      k.lost.clear();
-      if (k.isDropped || this.keptOf.get(p) !== k) return;
-      this.host.notAll?.(p);
-      for (const isTheirs of [false, true]) {
-        const texts = lost.filter(([, theirs]) => theirs === isTheirs).map(([t]) => t);
-        if (texts.length) this.giveBackTexts(texts.join(', '), isTheirs);
-      }
-    });
-    k.lost.set(`${name ? `${name}: ` : ''}${this.quoted(text)}`, e instanceof ChangedOutsideError);
+    if (!k || k.isDropped) return;
+    k.lost.push({ at, text, name, isTheirs: e instanceof ChangedOutsideError, isSaved });
+    if (k.lost.length === 1) void this.giveBackLost(p, k);
   }
+  private async giveBackLost(p: SiProject, k: Kept): Promise<void> {
+    // (a save that ends can start another; not waited for without end while someone types on)
+    for (let n = 0, q: Promise<void> | null = null; n < 5 && q !== k.queue; n++) { q = k.queue; await q; await new Promise((r) => { setTimeout(r, 0); }); }
+    const lost = k.lost.splice(0);
+    if (k.isDropped || this.keptOf.get(p) !== k) return;
+    const gone = lost.filter((x) => {
+      const at = typeof x.at === 'function' ? x.at() : x.at;
+      if (at && this.project === p && at.isConnected || x.isSaved?.()) return false;
+      if (!at) return true;
+      // (a page left is saved once more as the next one is drawn: said once)
+      const told = this.toldOf.get(at) ?? new Set(), words = `${x.name}\n${x.text}`;
+      this.toldOf.set(at, told);
+      return !told.has(words) && !!told.add(words);
+    });
+    if (!gone.length) return;
+    this.host.notAll?.(p);
+    this.giveBackTexts(gone);
+  }
+  /** The texts given back of each page or box that is gone. */
+  private toldOf = new WeakMap<Element, Set<string>>();
   /** The project's tab closed with Don't Save: what could not be written goes too. */
   dropHeld(p: SiProject): void { const k = this.kept(p); k.held = []; k.isLacking = false; k.isDropped = true; }
 
@@ -3585,6 +3610,7 @@ export class SiMode {
     this.tableChosen(null);
     this.figureChosen(null);
     this.xrayShown(null);
+    const attachWas = this.attachPage;
     this.attachShown(null);
     this.schemeShown(null);
     this.spectraShown(null);
@@ -3650,7 +3676,7 @@ export class SiMode {
           try {
             // (characters typed before the page was drawn again are not lost)
             // (not in the box whose save just failed, with the text that failed: it shows what is saved, rather than saving the same text again and again)
-            const failedHere = this.redrawFailed?.input === was && this.redrawFailed.value === wasText?.value || (!!was && !!wasText && !!frontWas?.wasRefused(was, wasText.value));
+            const failedHere = this.redrawFailed?.input === was && this.redrawFailed.value === wasText?.value || (!!was && !!wasText && !!(frontWas?.wasRefused(was, wasText.value) || attachWas?.wasRefused(was, wasText.value)));
             // (nor in one only clicked in: it shows what is saved now, which another program or person may have changed)
             const isTyped = !!was && this.drawnAs.get(was) !== wasText?.value;
             if (wasText && isTyped && back.value !== wasText.value && !failedHere) { back.value = wasText.value; back.dispatchEvent(new Event('input', { bubbles: true })); }
@@ -7357,7 +7383,7 @@ export class SiMode {
   /** Whether the person is being asked whose version of something in the project stays. */
   isAskingOf(p: SiProject): boolean { return this.asked === p; }
   /** Something typed here was changed by another program too, and not saved: whose version stays is the person's to say. Cancel: what was typed in a text stays in its box, unsaved (`isText`); a field shows what is saved. */
-  private whose(p: SiProject, e: ChangedOutsideError, mine: () => void, theirs: () => void, isText = true, cancelled?: () => void): void {
+  private whose(p: SiProject, e: ChangedOutsideError, mine: () => void, theirs: () => void, isText = true, cancelled?: () => void, unkept?: () => void): void {
     // (said, not answered: the next save of it is refused again, and asks)
     if (this.asked) {
       p.asking(e);
@@ -7377,7 +7403,7 @@ export class SiMode {
       // (Cancel in a field leaves the other version too)
       if (pick === 'theirs' || (pick === 'cancel' && !isText)) p.takeTheirs(e);
       // (another tab shows by now: nothing can be written from here)
-      if (pick === 'cancel' || (pick === 'mine' && this.project !== p)) cancelled?.();
+      if (pick === 'cancel' || (pick === 'mine' && this.project !== p)) (cancelled ?? unkept)?.();
       if (this.project !== p || pick === 'cancel') return;
       if (pick === 'mine') { p.keepMine(e); mine(); } else theirs();
     });
@@ -7385,13 +7411,19 @@ export class SiMode {
   /** `cancelled`: the box is gone from the page, so Cancel can't leave the text in it. */
   private whoseBox(p: SiProject, e: ChangedOutsideError, box: SiRichBox, cancelled?: () => void): void {
     box.unsaved();
+    const isGone = (): boolean => this.project !== p || !box.el.isConnected, what = `${e.path}\n${box.text}`;
+    const back = (): void => { if (isGone()) { p.takeTheirs(e); this.lostText(p, box.el, box.text, e); } };
     // (typed on a page that is gone since)
-    if (!cancelled && (this.project !== p || !box.el.isConnected)) {
-      if (this.asked) { p.asking(e); this.lostText(p, box.el, box.text, e); return; }
-      cancelled = () => { p.takeTheirs(e); this.lostText(p, box.el, box.text, e); };
+    if (!cancelled && isGone()) {
+      // (the question that is open is about this very text: what is picked there goes)
+      if (this.asked) { p.asking(e); if (this.askedText !== what) this.lostText(p, box.el, box.text, e); return; }
+      cancelled = back;
     }
-    this.whose(p, e, () => box.commit(), () => { box.giveUp(); this.kept(p).stale = true; this.shownKey = ''; this.refresh(); }, true, cancelled);
+    if (!this.asked) this.askedText = what;
+    this.whose(p, e, () => box.commit(), () => { box.giveUp(); this.kept(p).stale = true; this.shownKey = ''; this.refresh(); }, true, cancelled, back);
   }
+  /** The file and text of the box last asked about. */
+  private askedText = '';
 
   /** What a change that was made left undone, until it is said: with the command's own message, or alone when it has none. */
   private leftToSay = '';

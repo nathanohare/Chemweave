@@ -370,6 +370,35 @@ export function selectIn(box: HTMLElement, [from, to]: BoxSelection): void {
 /** Figures pasted in a box: their IDs, and what puts those that `text` still shows in the project (the files it makes go in `made`). */
 export interface PastedFigures { ids: readonly string[]; add: (text: string, made: Made) => Promise<void> }
 
+/**
+ * What was typed at `at` could not be saved: given back to the person, once the saves on their way are over, when `at` is on the page no more
+ * (null: its box shows something else already). `e`: why; `name`: its box's, for a plain one; `isSaved`: whether a later save took it along after all.
+ */
+export type LostText = (at: Element | null | (() => Element | null), text: string, e?: unknown, name?: string, isSaved?: () => boolean) => void;
+
+/** What is in the box is not saved over another program's change: only once something more is typed in it. */
+export function savedWhenTypedIn(box: SiRichBox): void {
+  box.giveUp();
+  box.el.addEventListener('input', () => box.unsaved(), { once: true });
+}
+
+/** Texts refused over another program's change, still in their boxes and saved again only once typed in again: handed over at each save, so one whose box goes is given back. */
+export class RefusedTexts {
+  private at = new Map<Element, { text: string; e: unknown; name: string; holds: () => boolean }>();
+  constructor(private lost: () => LostText | undefined) {}
+  /** `holds`: whether the box still has that text. */
+  add(box: Element, text: string, e: unknown, name: string, holds: () => boolean): void {
+    this.at.set(box, { text, e, name, holds });
+    box.addEventListener('input', () => this.at.delete(box), { once: true });
+  }
+  handOver(): void {
+    for (const [box, x] of [...this.at]) {
+      if (x.holds()) this.lost()?.(box, x.text, x.e, x.name);
+      if (!x.holds() || !box.isConnected) this.at.delete(box);
+    }
+  }
+}
+
 /** A rich text box over SI text. `multiline` false keeps it to one paragraph (an NMR report). */
 export class SiRichBox {
   readonly el: HTMLDivElement;

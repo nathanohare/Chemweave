@@ -11,6 +11,7 @@
 // of the file ("layout"), as the ribbon's Spectrum tab says. The order the files print in is kept
 // in "spectra_order" (the ribbon's Move Up, Move Down and Automatic Order).
 
+import type { LostText } from './si-rich';
 import { ChangedOutsideError, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from '../si/project';
 import { copyFloats } from '../si/pyjson';
 import type { Contents } from '../model';
@@ -48,7 +49,7 @@ export interface SiSpectraHost {
   /** Save a change (and say so when it can't be saved). */
   act(f: () => Promise<unknown>): Promise<void>;
   /** What was typed at `at` could not be saved (`e`: why; `name`: its box's, for a plain one): given back to the person when its page is gone. */
-  lost?(at: Element, text: string, e?: unknown, name?: string): void;
+  lost?: LostText;
   /** What can be done now changed (the Spectrum tab's buttons). */
   chosen(x: SiSpectraPage): void;
   /** Open the Spectra section's page. */
@@ -317,9 +318,12 @@ export class SiSpectraPage {
    * own data) and save it, in its turn after the saves on their way. One that can't be saved is taken
    * back: it would show as saved, and go in with the next change of something else.
    */
-  private save(of: Json, change: () => void): Promise<void> {
+  private async save(of: Json, change: () => void): Promise<void> {
     const from = this.typedIn, text = from?.value ?? '';
-    return this.host.act(async () => {
+    const lost = (e?: unknown): void => { if (from) this.host.lost?.(from, text, e, from.closest('label')?.querySelector('.si-plabel')?.textContent ?? ''); };
+    let isRun = false;
+    await this.host.act(async () => {
+      isRun = true;
       const was = { ...of };
       copyFloats(of, was);
       change();
@@ -330,10 +334,12 @@ export class SiSpectraPage {
           Object.assign(of, was);
           copyFloats(was, of);
         }
-        if (from) this.host.lost?.(this.el, text, err, from.closest('label')?.querySelector('.si-plabel')?.textContent ?? '');
+        lost(err);
         throw err;
       }
     });
+    // (never run, the project read again meanwhile)
+    if (!isRun) lost();
   }
 
   /** Change a scope's own settings on the spectrum's entry (left with none, they are taken off), and save the compound. `everyPage`: a dragged place goes from every page too. */

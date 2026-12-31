@@ -10,7 +10,7 @@ import type { ChangedOutsideError, Json } from '../si/project';
 import { cloneJson } from '../si/pyjson';
 import { blockAround, cellAt, colCount, deleteColumn, deleteRow, footnotesOf, insertColumn, insertRow, merge, ownerOf, pasteCells, pastedCells, rowsOf, setPicture, spans, split, squareUp, tableFileName, tableIds, type Align, type Span } from '../si/tables';
 import { TooManyCells, mergeWhole, type Told } from '../si/table-merge';
-import { SiRichBox, keysNow, refKeeper, selectIn, selectionIn, type BoxSelection } from './si-rich';
+import { SiRichBox, keysNow, refKeeper, selectIn, selectionIn, type BoxSelection, type LostText } from './si-rich';
 import { SiPictures, pictureStep, type SiPictureHost } from './si-picture';
 import { cleanPastedHtml, hasFormatting } from './si-paste-html';
 import { putHtml } from './si-insert';
@@ -63,7 +63,7 @@ export interface SiTableHost extends SiPictureHost {
   /** Another program changed what a caption's box could not save: the person is asked whose version stays. */
   whose?(e: ChangedOutsideError, box: SiRichBox): void;
   /** What was typed at `at` could not be saved (`e`: why; `name`: its box's, for a plain one): given back to the person when its page is gone. */
-  lost?(at: Element, text: string, e?: unknown, name?: string): void;
+  lost?: LostText;
   /** Its caption was typed. */
   captionChanged?(id: string, caption: string): void;
   /** Show where the table is in the text (Go To Text). */
@@ -588,17 +588,22 @@ export class SiTableEditor {
 
   // ------------------------------------------------------------------ changes
 
+  /** How many saves have not begun. */
+  private waiting = 0;
   /** Save the table; false when it could not be (said to the person). */
   private save(caption?: string, captionWas?: readonly string[]): Promise<boolean> {
-    let ok = true, ids: TableIds | null = null, typing: Typing | null = null, sent: Json[] = [];
+    let ok = true, ids: TableIds | null = null, typing: Typing | null = null, sent = new Map<Json, string>();
     this.saves++;
+    this.waiting++;
     this.pending = this.pending.then(async () => {
+      this.waiting--;
       try {
         const was = this.base;
         // (what this editor didn't change is taken from the file: a change made in the Live Preview meanwhile stays)
         const saved = await this.host.project.saveTableEdits(this.host.section, this.id, this.t!, caption, this.base ?? undefined, {
           room: MAX_EDITED_CELLS - this.beside(),
-          before: () => { for (const b of this.boxes) b.commit(); ids = idsNow(this.t!); typing = this.typingNow(); sent = [...this.cellsTyped.keys()]; },
+          before: () => { for (const b of this.boxes) b.commit(); ids = idsNow(this.t!); typing = this.typingNow(); },
+          writing: () => { sent = new Map(this.cellsTyped); },
           // (from here on the table is an edit of what the file has now, also when it can't be written)
           changed: (told, file) => { this.base = cloneJson(file); this.merged(ids, told, typing); this.showNotes(was); },
           captionWas,
@@ -608,7 +613,7 @@ export class SiTableEditor {
         squareUp(saved);
         this.base = saved;
         this.failed = false;
-        for (const c of sent) this.cellsTyped.delete(c);
+        for (const [c, v] of sent) if (this.cellsTyped.get(c) === v) this.cellsTyped.delete(c);
         this.showNotes(was);
         // (the look of the whole table may be the file's)
         if (JSON.stringify(was?.[FORMAT_KEY]) !== JSON.stringify(saved[FORMAT_KEY])) this.cache = null;
@@ -616,7 +621,8 @@ export class SiTableEditor {
         ok = false;
         this.failed = true;
         this.why = e;
-        for (const v of this.cellsTyped.values()) this.host.lost?.(this.el, v, e);
+        // (the save that comes next has them too)
+        if (!this.waiting) for (const v of this.cellsTyped.values()) this.host.lost?.(this.el, v, e);
         // (what a save of the project made now lacks: it may have failed before anything was written)
         this.host.project.refusals++;
         this.host.flash(`The table could not be saved: ${e instanceof Error ? e.message : String(e)}`);
@@ -715,7 +721,7 @@ export class SiTableEditor {
   private async tryChange(f: () => void, repaint = true, label = '', seen?: Seen, first?: () => Promise<void>): Promise<boolean> {
     if (!this.t) return false;
     // (nothing changes in a project open read-only: not the table shown either)
-    if (this.host.project.readOnly) { this.host.flash('This SI project is open read-only.'); return false; }
+    if (this.host.project.readOnly) { this.why = null; this.host.flash('This SI project is open read-only.'); return false; }
     for (const b of this.boxes) b.commit();
     let ok = true;
     if (label) seen ??= this.seen();

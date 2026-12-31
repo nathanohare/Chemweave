@@ -88,8 +88,8 @@ describe('text typed on a page with saves of its own, that can’t be saved as t
     type(w, TYPED);
     w.disk.isFull = true;
     await w.mode.saved(w.p); await settle();
-    // (a crystal structure's value: its page is drawn again with what is saved, so the text is on the page no more)
-    const isDrawnAgain = name.endsWith('’s value');
+    // (a crystal structure's value, a spectrum's settings: drawn again with what is saved, so the text is on the page no more)
+    const isDrawnAgain = /’s value$|spectrum/.test(name);
     expect(alerts.splice(0).map((m) => m.includes(`“${TYPED}”`))).toEqual(isDrawnAgain ? [true] : []);
     expect(flashes.join()).toContain('The disk is full.');
     w.disk.isFull = false;
@@ -143,5 +143,90 @@ describe('text typed on a page with saves of its own, that can’t be saved as t
     await settle();
     const isSaved = [...w.one.f.files.keys()].some((k) => k.startsWith('front/') && decode(w.one.f, k).includes(TYPED));
     expect([alerts.length, alerts.join().includes(`“${TYPED}”`), isSaved]).toEqual(pick === 'Cancel' ? [1, true, false] : [0, false, true]);
+  });
+
+  const isInFile = (w: World, text: string): boolean => [...w.one.f.files.keys()].some((k) => /\.(json|txt|md)$/.test(k) && !k.includes('history') && decode(w.one.f, k).includes(text));
+  const press = async (label: string): Promise<void> => { [...document.querySelectorAll<HTMLButtonElement>('dialog[open] button')].find((b) => b.textContent === label)!.click(); await settle(); };
+
+  it('says nothing of the cells of a table saved before', async () => {
+    const w = await world();
+    await w.go({ kind: 'section', id: w.ids.text });
+    const cells = w.inside.tables[0].boxes;
+    for (const x of ['Saved cell', 'Saved again']) { rich(cells[0], x); await w.mode.saved(w.p); await settle(); }
+    rich(cells[1], TYPED);
+    w.disk.isFull = true;
+    show(w.mode, w.tabs[1]); await settle();
+    expect([alerts.length, alerts.join().includes(TYPED), alerts.join().includes('Saved')]).toEqual([1, true, false]);
+  });
+  it('says nothing of a cell that the next save took along', async () => {
+    const w = await world();
+    await w.go({ kind: 'section', id: w.ids.text });
+    const cells = w.inside.tables[0].boxes, folder = w.p.folder as unknown as { writeText: (...a: unknown[]) => Promise<void> }, real = folder.writeText;
+    let fails = 1;
+    folder.writeText = async (...a) => { if (String(a[0]).includes('T1') && fails-- > 0) throw new Error('The file is busy.'); await real(...a); };
+    rich(cells[0], 'First cell'); cells[0].commit(); rich(cells[1], 'Second cell');
+    show(w.mode, w.tabs[1]); await settle();
+    expect([alerts, isInFile(w, 'First cell'), isInFile(w, 'Second cell'), fails < 0]).toEqual([[], true, true, true]);
+  });
+  it('is given back once, when it could not be saved before its page was left either', async () => {
+    const w = await world();
+    await w.go({ kind: 'section', id: w.ids.text });
+    rich(w.inside.tables[0].boxes[0], TYPED);
+    w.disk.isFull = true;
+    await w.mode.saved(w.p); await settle();
+    show(w.mode, w.tabs[1]); await settle();
+    expect(alerts.length).toBe(1);
+  });
+  it('is given back in one message: a scheme’s name and conditions, its structures not readable either', async () => {
+    const w = await world();
+    await w.go({ kind: 'scheme', id: w.ids.scheme });
+    plain('[aria-label="Scheme name"]', 'A name'); rich(w.inside.schemePage.boxes[0], 'Some conditions');
+    vi.spyOn(w.inside.schemePage as never, 'drawPreview' as never).mockImplementation((async () => { await tick(); throw new Error('The drive is away.'); }) as never);
+    w.disk.isFull = true;
+    show(w.mode, w.tabs[1]); await settle();
+    expect([alerts.length, alerts[0]?.includes('“A name”'), alerts[0]?.includes('“Some conditions”')]).toEqual([1, true, true]);
+  });
+  for (const name of ['the project title', 'a figure’s label', 'an attachment’s heading', 'a scheme’s name', 'a scheme’s conditions', 'a crystal structure’s caption', 'a spectrum’s header line']) it(`is given back, when refused before its page was left, and ${/attachment|crystal/.test(name) ? 'never saved over the other program’s' : 'not saved'}: ${name}`, async () => {
+    const w = await world(), [, page, type] = box(name);
+    await w.go(page(w));
+    type(w, 'As first saved');
+    await w.mode.saved(w.p); await settle();
+    await w.go(page(w));
+    type(w, TYPED); changed(w, 'As first saved');
+    await w.mode.saved(w.p); await settle();
+    show(w.mode, w.tabs[1]); await settle();
+    expect([alerts.filter((m) => m.includes(`“${TYPED}” was not saved, because another program`)).length, alerts.length, isInFile(w, 'Theirs')]).toEqual([1, 1, true]);
+  });
+  for (const pick of ['Cancel', 'Keep Mine']) it(`is given back only once answered, its page drawn again while it is asked about: ${pick}`, async () => {
+    const w = await world(), [, page, type] = box('a figure’s caption');
+    await w.go(page(w));
+    type(w, 'As first saved');
+    await w.mode.saved(w.p); await settle();
+    type(w, TYPED); changed(w, 'As first saved');
+    await w.mode.saved(w.p); await settle();
+    await w.go(page(w));
+    expect(alerts).toEqual([]);
+    await press(pick);
+    expect([alerts.length, isInFile(w, TYPED)]).toEqual(pick === 'Cancel' ? [1, false] : [0, true]);
+  });
+  it('says nothing of the boxes saved beside the one refused, though kept in another form', async () => {
+    const w = await world(), s = w.p.settings as Record<string, unknown>;
+    s.title = 'As first saved'; s.authors = [{ name: 'Researcher', affiliations: [] }];
+    await w.p.saveSettings();
+    await w.go({ kind: 'project' });
+    plain('.si-front-title', TYPED); plain('.si-front-marks', 'a, b'); changed(w, 'As first saved');
+    await w.go({ kind: 'references' });
+    expect([alerts.length, alerts.join().includes(TYPED), alerts.join().includes('a, b'), (w.p.settings as { authors: { affiliations: unknown }[] }).authors[0].affiliations]).toEqual([1, true, false, ['a', 'b']]);
+  });
+  it('is given back whole, however long', async () => {
+    const w = await world(), copied: string[] = [];
+    (w.mode as unknown as { host: { copyRich: (t: string) => Promise<void> } }).host.copyRich = async (t) => { copied.push(t); };
+    await w.go({ kind: 'section', id: w.ids.text });
+    const long = `${'word '.repeat(700)}the end`;
+    rich(w.inside.tables[0].noteBox, long);
+    w.disk.isFull = true;
+    show(w.mode, w.tabs[1]); await settle();
+    await press('Copy Text');
+    expect([alerts, copied]).toEqual([[], [long]]);
   });
 });

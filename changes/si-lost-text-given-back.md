@@ -1,1 +1,2 @@
-Fixed: SI Project: when a change on the cover page, a table, a figure, an attachment, a scheme, a crystal structure or a spectrum could not be saved as you left its page or tab, the message did not include what you had typed. It now shows the text, so you can copy it and add it again.
+Fixed: SI Project: when a change on the cover page, a table, a figure, an attachment, a scheme, a crystal structure or a spectrum could not be saved as you left its page or tab, the message did not include what you had typed. It now gives the text back, so you can add it again.
+Fixed: SI Project: an attachment’s heading or caption, or a crystal structure’s caption, that was not saved because another program had changed it too was saved over that program’s version once you left the page.
