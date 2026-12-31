@@ -55,12 +55,17 @@ describe('Draw Next Intermediate of an attack on an alkene that a metal holds', 
   it('is an error when both carbons are attacked, as neither can take the pair to the metal', () => {
     for (const hapto of [true, false]) for (const y of [102, 107, 112]) expect(step(hapto, 'both', 'metal', y).said, `${hapto} ${y}`).toEqual(expect.arrayContaining([expect.stringContaining('both ends of this double bond')]));
   });
+  it('and when the arrow to the metal ends in the gap beside either carbon', () => {
+    for (const hapto of [true, false]) for (const goal of ['gap a', 'gap b'] as const) for (const y of [102, 107, 112]) expect(step(hapto, 'both', goal, y).said.filter((x) => x.includes('both ends of this double bond')), `${hapto} ${goal} ${y}`).toHaveLength(1);
+  });
   it('is an error when both pairs go to the same carbon', () => {
     for (const hapto of [true, false]) for (const attack of ['atom', 'gap', 'bond'] as const) for (const y of [102, 107, 112]) expect([hapto, attack, y, step(hapto, attack, 'gap a', y).errors]).toEqual([hapto, attack, y, 1]);
   });
   it('says that an alkene drawn with a line from each carbon shows one hydrogen too few', () => {
     for (const goal of ['metal', 'gap b'] as const) {
       expect(step(false, 'atom', goal, 107).warnings, goal).toEqual([expect.stringContaining('too few H')]);
+      // (its two bonds deleted first: Add Hapto Bond with them there reads a metallacyclopropene, and makes an alkyne)
+      expect(step(false, 'atom', goal, 107).warnings[0], goal).toMatch(/Delete those two bonds, then .*Add Hapto Bond/);
       expect(step(true, 'atom', goal, 107).warnings, goal).toEqual([]);
       // (nor one with no hydrogens to count)
       expect(step(false, 'atom', goal, 107, true).warnings, goal).toEqual([]);

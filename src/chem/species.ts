@@ -15,7 +15,7 @@ import { atomCharge, MAX_CHARGE } from '../label-charge';
 import type { Atom, Caption, Doc, StepRoles } from '../model';
 import { plainText } from '../richtext';
 import { hasSixPlaces, outerSphere } from './outer-sphere';
-import { GROUP_LIKE, SYMBOLS, boxedLabel, bracketedSalt, elementNumber, groupNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, leadingMetal, maxValence, metalFormula, valenceOfBonds } from './elements';
+import { amineInIon, GROUP_LIKE, SYMBOLS, boxedLabel, bracketedSalt, elementNumber, groupNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, leadingMetal, maxValence, metalFormula, valenceOfBonds } from './elements';
 import { chargeText } from './formula';
 import { onContactsOnly } from './stereo';
 import { takesTriiodide } from './electrons';
@@ -769,6 +769,9 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
   const split = splitCharge(raw);
   if (!split) return null;
   const { body, charge: written } = split;
+  // (the amine of a complex ion that ends with it, K[PtCl3PhNH2] or [Pd(PPh3)2PhNH2]2+, by the ion's charge, as the label reader has it)
+  const ionic = NICKNAMES[raw] ? null : amineInIon(raw);
+  if (ionic) { const own = readSpecies(ionic, opts); return own && { ...own, body }; }
   if (!body || /\s/.test(body) || !/^[A-Za-z0-9()[\]·•.*'′,\-]+$/.test(body) || /^\d/.test(body.replace(/^\d,\d-|^\d-/, 'x'))) return null;
   // (read again from `body` itself, with its charge written as splitCharge reads it back: `body` is not always
   // part of `raw` (subscripts typed, brackets round it), so patching `raw` could leave it as it was and read on
@@ -1358,6 +1361,8 @@ function loneIonSpecies(label: string, charge: number): Pick<Species, 'graph' | 
   if (!charge) label = chargeOnTheLine(label).trim().replace(/–/g, '-');
   const q = charge || labelCharge(label);
   if (!q || Math.abs(q) > 6 || (charge && labelCharge(label))) return null;
+  // (the amine of [Pd(PPh3)2PhNH2] with a 2+ beside it, by that charge)
+  if (charge) label = amineInIon(`${label.trim()}${Math.abs(q) > 1 ? Math.abs(q) : ''}${q > 0 ? '+' : '-'}`)?.replace(/\d?[+-]$/, '') ?? label;
   const ion = readSpecies(charge ? label.trim() + (q > 0 ? '+' : '-').repeat(Math.abs(q)) : label, { fragments: true });
   // (a salt's ions, Fe2(C2O4)3 −, are read as they are)
   if (ion && readMetalSalt(ion.body, q)) return ion;

@@ -572,6 +572,20 @@ const onOneMetal = (ligands: string, after: string): boolean => /\((?:Cp|C5|C6|p
 /** What saturatedCarbene asks of a name in brackets: whether it is a neutral ligand's. */
 const LIGAND_NAMES: LigandNames = { neutral: (name) => neutralLigand(name) || NAMED_LIGAND.test(name) || MOLECULE_LIGAND.test(name) || THIOETHER.test(name) || SULFOXIDE.test(name) || AMINE_FIRST.test(name) || smallMolecule(name) !== null };
 
+/**
+ * metalFormula for a label with a `charge` set beside it. An amine with its group first, PtCl3PhNH2 with a −, is one or a phenyl and an amide by the
+ * metal's charge, so that label is spelled with it, wherever it is read: for its structure, its formula and its electron count.
+ */
+export function chargedMetalFormula(label: string, charge = 0): string {
+  const signs = charge && Math.abs(charge) <= 3 && /N(?:H2|H?(?:Me|Et)2?)$/.test(label) ? `${['', '', '²', '³'][Math.abs(charge)]}${charge > 0 ? '+' : '-'}` : '';
+  return signs ? metalFormula(label + signs).slice(0, -signs.length) : metalFormula(label);
+}
+/** An ion in square brackets that ends with an amine with no brackets, [Pd(PPh3)2PhNH2]2+ or K[PtCl3PhNH2], with that amine in its own; null for any other label. */
+export function amineInIon(label: string): string | null {
+  if (label.length >= 80 || !/N(?:H2|H?(?:Me|Et)2?)\]/.test(label)) return null;
+  const spelled = lastApart(label);
+  return spelled === label ? null : spelled;
+}
 /** Equivalent spellings of coordination formulas for the chemistry reader. Keep the drawn text. */
 export function metalFormula(label: string): string {
   // (asked several times for every label each time a drawing is read: kept, of the very long ones only the last)
@@ -984,6 +998,8 @@ const USUAL_CHARGE: Record<string, readonly number[]> = { Ti: [4], Zr: [4], Cr: 
 /** An alkyl with its CH2 and CH3 written out: a chain with what ends it, or a methyl or ethyl. */
 const ALKYL_WHOLE = /(?:\(CH2\)[1-9]\d?|(?:CH2){1,20})(?:CH3|CF3|C6H5|Me(?!s)|Et|Ph|[in]?Pr|[int]?Bu|OH|OMe|OEt|OPh|SiMe3|NMe2|CO2Me|CO2Et)|CH3|C2H5/y;
 
+/** A complex ion in square brackets ([3]) with alkali metals before it ([1], how many in [2]) or simple anions after it (how many in [5]), and not both. */
+const SIMPLE_SALT = /^(?:(Li|Na|K|Rb|Cs)([23]?)(?=\[[^[\]]*\]$)|(?=\[[^[\]]*\]\(?[A-Z]))\[([^[\]]+)\](\(?(?:BF4|PF6|SbF6|AsF6|ClO4|OTf|NO3|Cl|Br|I|BArF|BPh4)\)?([23]?))?$/;
 /**
  * A transition metal's label whose last ligand has no brackets, nor the carbene or phosphine before it, with each in its own: AuIPrOMs as Au(IPr)(OMs),
  * not a sulfonyl beside an oxo, and PdCl2IMesH2NPh as PdCl2(IMes)(H2NPh), not two hydrides and an amide. So is an alkyl before a neutral ligand in
@@ -991,14 +1007,20 @@ const ALKYL_WHOLE = /(?:\(CH2\)[1-9]\d?|(?:CH2){1,20})(?:CH3|CF3|C6H5|Me(?!s)|Et
  */
 function lastApart(typed: string): string {
   if (typed.length >= 80) return typed;
-  const [, open, ring, metal, rest, end] = /^(\[?)((?:Cp\*?[23]?)?)([A-Z][a-z]?)(?![a-z])(.*?)((?:[²³]?[+\-−⁺⁻])?\]?(?:[²³]?[+\-−⁺⁻])?)$/.exec(typed) ?? [];
+  // (a complex ion with its counterions, K[PtCl3PhNH2] or [Pd(PPh3)2PhNH2](BF4)2: read with the charge they leave on it)
+  const salt = SIMPLE_SALT.exec(typed);
+  if (salt) {
+    const n = Number(salt[2] || salt[5] || 1), signs = `${n > 1 ? n : ''}${salt[1] ? '-' : '+'}`, own = lastApart(`[${salt[3]}]${signs}`);
+    return `${salt[1] ?? ''}${salt[2] ?? ''}${own.slice(0, -signs.length)}${typed.slice(typed.lastIndexOf(']') + 1)}`;
+  }
+  const [, open, ring, metal, rest, end] = /^(\[?)((?:Cp\*?[23]?)?)([A-Z][a-z]?)(?![a-z])(.*?)((?:[²³]?[+\-−⁺⁻])?(?:\][23](?=[+\-−⁺⁻])|\])?(?:[²³]?[+\-−⁺⁻])?)$/.exec(typed) ?? [];
   const column = metal && !GROUP_LIKE.has(metal) ? groupNumber(elementNumber(metal) ?? 0) ?? 0 : 0;
   if (!metal || column < 3 || column > 12) return typed;
   let at = 0, out = '', charge = ring ? Number(/\d$/.exec(ring)?.[0] ?? 1) : 0, neutral = false, any = !!ring, known = true;
   while (at < rest.length) { // bounded: each turn moves on by a ligand
     const tail = rest.slice(at);
     if (any) {
-      const signs = /[+⁺]/.test(end) ? 1 : /[-−⁻]/.test(end) ? -1 : 0, total = charge + signs * (end.includes('²') ? 2 : end.includes('³') ? 3 : 1);
+      const signs = /[+⁺]/.test(end) ? 1 : /[-−⁻]/.test(end) ? -1 : 0, total = charge + signs * (/[²2]/.test(end) ? 2 : /[³3]/.test(end) ? 3 : 1);
       const amine = AMINE_WHOLE.test(tail) || (GROUP_AMINE.test(tail) && known && USUAL_CHARGE[metal]?.includes(total));
       if (amine || (neutral && (ACID_WHOLE.test(tail) || ALKYL_LAST.test(tail) || (!/^(?:NO|N2|en|CO)$/.test(tail) && NEUTRAL_LIGAND.test(tail))))) return `${open}${ring}${metal}${out}(${tail})${end}`;
       const rings = neutral ? /^(py)([2-5])$/.exec(tail) : null;
