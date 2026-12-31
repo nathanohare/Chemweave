@@ -1,1 +1,1 @@
-Added: SI Project: a warning when the found m/z from a file is identical to the calculated one, as from a calculated spectrum. Typed values get it when more of a project's compounds have an identical one than chance explains. Dismiss… hides it.
+Added: SI Project: a warning when the found m/z from a file is identical to the calculated one, as from a calculated spectrum. Typed values get it when more of a project's compounds have an identical one than chance explains. Ignore hides it.

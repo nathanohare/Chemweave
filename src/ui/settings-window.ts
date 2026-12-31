@@ -213,6 +213,12 @@ export class SettingsWindow {
         this.search.dispatchEvent(new Event('input', { bubbles: true }));
         return;
       }
+      // (and so does Esc in a page's own search box, such as Find a warning)
+      if (t instanceof HTMLInputElement && t.type === 'search' && t.value) {
+        t.value = '';
+        t.dispatchEvent(new Event('input', { bubbles: true }));
+        return;
+      }
       void this.close();
     }, true);
     this.search.addEventListener('input', () => {

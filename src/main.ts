@@ -120,7 +120,7 @@ import { forgetMenuCommandModes, menuCommandModes, onlyForOtherModes } from './u
 import { gridColumns, splitRoomOf } from './ui/split-room';
 import { cappedScale } from './ui/picture-scale';
 import { TEXT_OBJECT_FILE, WATCH_EVERY_MS, ZIPPED_OFFICE, bringInObjectSaves, downloadObjectFile, lastSave, objectFile, watchObjectFile, wholeObjectFile } from './ui/watch-object-file';
-import { allSpecies, captionChemWarning, captionReading, captionSpecies, chargeSign, groupedIons, placeSpecies, saltFragment, speciesSmiles, stepMembers, type PlacedSpecies, chargedWithRepeats, groupedIonFragments } from './chem/species';
+import { allSpecies, captionReading, captionSpecies, chargeSign, groupedIons, placeSpecies, saltFragment, speciesSmiles, stepMembers, type PlacedSpecies, chargedWithRepeats, groupedIonFragments } from './chem/species';
 import { bestFit, fitMove, fitMatters } from './chem/orient';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -150,12 +150,13 @@ import { itemsToEps } from './render/eps';
 import { GLOW_TRANSPARENCY } from './render/shape-fx';
 import { Workspace, Tab, masterLabelsReady, MODE_NAMES, counted, drawingCounts, type SaveHow } from './workspace';
 import { LiveLink, siTabProblem, tabNamed, frontProblem, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
-import { isHidden, shownFragments, shownProblems, withoutHidden } from './live/visible';
+import { isHidden, shownFragments, withoutHidden } from './live/visible';
 import { assistantIonsEach, structuresSmiles } from './chem/assistant-smiles';
 import { hasStereoGroups, isPolymer, joinSmiles, polymerForm, polymerNote, polymersInOneUnit, polymerSmiles, smilesOfPolymer, type PolymerForm, type PolymerSmiles } from './chem/polymer-smiles';
 import { edgeTargets, paintedObjects, rightOfEverything } from './live/painted';
 import { drawnAtomIds } from './editor/frames';
-import { counterionPartner, unbalancedIons, unbalancedText } from './chem/counterion';
+import { counterionPartner } from './chem/counterion';
+import { captionFinding as captionFindingIn, textFindings } from './chem/text-warnings';
 import { AutoSaveClock } from './keep/autosave';
 import { sameStamp, holderText, savedOverCheck } from './keep/shared';
 import { PerDrawing, replaceTargetKey, newmanMethodOf, webSavedOverCheck, readWebStamp, newmanBasis, newmanAfterWait, continueAfter, takenBefore, analysisCurrent, analysisRunKey, oneBySalt, OpenedWindows, PerBookWalk } from './ui/shell-guards';
@@ -249,7 +250,7 @@ import { newDSplitPlate, newPlate, type PlateData, type PlateKind } from './desi
 import { fitWidth, fromMolecule, moleculeHeight, moNameToEdit, toRich, withLevel } from './design/mo';
 import { editMoName } from './ui/mo-name-pop';
 import { askDSplit, askMo } from './ui/mo-dialog';
-import { dSplitChemWarning, withTitle } from './design/dsplit';
+import { withTitle } from './design/dsplit';
 import { DiagramPane } from './ui/diagram-pane';
 import { floatingToolboxes } from './ui/beside';
 import { popupHost } from './ui/popup-host';
@@ -301,7 +302,11 @@ import { addNicknames, removeNickname, chargePrefs, isBuiltInNickname, isReserve
 import { restyleAlkyl } from './text/alkyl-restyle';
 import { groupStereoLoss, selectedGroup } from './chem/group-smiles';
 import { templateIcon } from './ui/template-icons';
-import { nearWarnings, onlyPlace, partAromatic, StructureChecks } from './chem/warnings';
+import { ignoresBracket, onlyPlace, partAromatic, StructureChecks } from './chem/warnings';
+import { hasText, readySpeller, textListed } from './warnings/text';
+import { setWarningSwitches, typeShown, typesOff, warningPrefs, withOffEverywhere, type FileChoices, type Finding } from './warnings/control';
+import { warningGroups } from './warnings/types';
+import { captionIgnores, type Found as FoundWarning } from './warnings/drawing';
 import { askedConflicts, labelClashes, newIds, parseIdStart, partsKey, saltParts, startText, pastedLabelClashes, structureKeys as structureKeysOf, wholeKey, type AnalyzeMols, type IdStyle } from './chem/compound-numbers';
 import { arrowKind, schemeItems, isStepArrow, reactionSteps, plainMeasure, type Item as SchemeItem, type Role } from './chem/reaction';
 import { canShowGuides, guidesOn as arrowGuidesOn, plainReactionArrow } from './chem/arrow-text';
@@ -312,7 +317,7 @@ import { showBalance } from './ui/balance-dialog';
 import { formulaCharacters, hasWildcard, withoutCharge } from './chem/formula';
 import { NO_PI, piSystems, solvePi, type PiSettings } from './chem/pi-system';
 import { pushAll } from './io/min-max';
-import { pageAngle, clearTurn, atomsKey, isPiPart, putPi, readPi, redrawPi, type PiLook, type PiPatch } from './chem/pi-orbitals';
+import { pageAngle, clearTurn, atomsKey, isPiPart, nextStart, PI_START, putPi, readPi, redrawPi, type PiLook, type PiPatch } from './chem/pi-orbitals';
 import { inPerspective } from './chem/atom-frame';
 import { HYBRIDS, ORBITAL_KINDS, ORBITAL_LOOKS, ORBITAL_STYLES, angleOfDir, labelGap, lobeLine, lobeStyle, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
 import { flatten3D, flattenEach, flattenNote, flattenNoteFor, flattenPart, flattenProgressNote, is3D } from './io/molfile-3d';
@@ -374,7 +379,10 @@ import { installTouchUi, keypadShowing, setTouchMode, showKeypad, touchMode, tou
 import { FeedbackDialog } from './ui/feedback-dialog';
 import { addRecent, removeRecent, recentLabel } from './recent';
 import { canKeepHandles, forgetHandles, handleFor, isHandleEntry, keepHandle, mayWrite } from './recent-handles';
-import { groupWarnings, type WarningItem } from './ui/warning-groups';
+import { hiddenIn, typeName, WarningsView, type WarningsHost } from './ui/warnings-view';
+import { ReviewWarnings } from './ui/review-warnings';
+import { structureWarnings, type FileWarnings, type WarnedDrawing } from './ui/structure-warnings';
+import { warningsSettingsPage } from './ui/warnings-settings';
 import { NameReader, captionName, attachmentAtoms, cxNotes } from './chem/names';
 import { Model3dBuilder } from './chem/model3d';
 import { StructureNamer, confirmedName, nameRuns, namedWithStereoGroups, type NameTools } from './chem/namer';
@@ -432,8 +440,9 @@ import { addMolfile, addQueryCounts, countQueries, drawnLeftOut, drawingMolfileT
 import { askLabelClash, askStereoGroups, groupAnswer, labelsWarned, pasteQuestions } from './ui/stereo-group-ask';
 import { askNumberConflicts } from './ui/number-conflicts';
 import { cellName, colOf, rowOf } from './sheet/refs';
-import { checkDrawings, type PlacedDrawing } from './ui/mode-problems';
-import { ProblemsPlace } from './ui/problems-place';
+import { captionsShown, structureFound, type TextPlace, type CheckedDrawing, checkDrawings, type PlacedDrawing } from './ui/mode-problems';
+import { ProblemsPlace, PROBLEMS_RIBBON } from './ui/problems-place';
+import { siTypesOff } from './si/warning-types';
 import { fileRowHeights, picturesFor } from './ui/structure-pictures';
 import { LabelTooltip } from './ui/label-tooltip';
 import { closeResonanceCard, ResonanceTip, resonanceCardOpen, showPracticeCard, showResonanceCard } from './ui/resonance-card';
@@ -490,7 +499,7 @@ import { type OrientPrefs, DEFAULT_ORIENT } from './orientation-prefs';
 import { type PageLook, type Side, DEFAULT_PAGE_LOOK, SIDES, SIDE_NAMES, pageExtent, extentRect, pageCount, pageKey, scrollBox, wallRect, wallsOf, setWall, usedPages, pagesToPrint, printedPages, fixedCount, crossesWalls, clampMove, insetWalls, ontoOnePage, PASTE_MARGIN, wrapPieces } from './page-grid';
 import { paintPages, GRAY_ROOM_EXTRA } from './ui/page-grid-view';
 import { addRecent as addRecentSymbol } from './text/symbols';
-import type { CellBlock } from './sheet/workbook';
+import { makeStructure, type CellBlock } from './sheet/workbook';
 import { aiReady, DEFAULT_AI, type AiPrefs } from './ai/link';
 import type { InkLine } from './ai/ink-read';
 import type { AssistantAction, AssistantMode, SendItem } from './ai/assistant';
@@ -621,6 +630,8 @@ setSmilesMaker((molblock, asDrawn) => (chem.ready ? chem.molToSmiles(molblock, f
 chem.onRestart = (message) => flash(message, 8000);
 const checks = new StructureChecks(doc);
 renderer.checks = checks;
+// (the types of warnings off in the file it is in: a presentation's, or the document's or workbook's whose structure is being drawn)
+checks.fileOff = () => warningsOffHere();
 // R/S and E/Z for every structure, worked out in the background after each change
 // and, when they are drawn, for the slides not showing, figures in documents and structures in sheets
 setStereoEngine((jobs) => chem.stereo(jobs));
@@ -2832,7 +2843,7 @@ function insertPiOrbitals(): void {
 /** The most π systems given orbitals at once. */
 const MOST_PI = 12;
 /** How the last π system's orbitals were drawn, so the next starts the same way (the size in bond lengths). */
-let piChoice: Omit<PiLook, 'level'> = { look: 'shaded', size: 0.8, equal: true, side: true };
+let piChoice: Omit<PiLook, 'level'> = PI_START;
 
 /** Draw the selected π systems' orbitals again with some of their look, or the values of the calculation, changed. */
 function restylePi(ids: number[], look: PiPatch, settings?: PiSettings): void {
@@ -2843,7 +2854,7 @@ function restylePi(ids: number[], look: PiPatch, settings?: PiSettings): void {
     for (const parts of list) pushAll(made, redrawPi(doc, parts, next, settings) ?? parts.map((p) => p.id));
   });
   const o = readPi(made.flatMap((id) => doc.shapes.get(id) ?? []));
-  if (o && !settings && look.level === undefined) { const { level: _, ...rest } = o.look; piChoice = { ...rest, size: rest.size / doc.style.bondLength }; }
+  if (o && !settings && look.level === undefined) { piChoice = nextStart(piChoice, o.look, doc.style.bondLength); }
   const was = editor.sel;
   editor.sel = { ...was, shapes: new Set([...[...was.shapes].filter((id) => doc.shapes.has(id)), ...made]) };
   editor.keepMarks(was);
@@ -5830,6 +5841,29 @@ function setFileAnswers(own: PasteAnswers | undefined): void {
   } else { doc.edit(ANSWERS_STEP, () => doc.setStyle(keepAnswers(style, { ...style, pasteAnswers: own }))); editor.changed(); }
 }
 
+/** The types of warnings turned off in the file worked in. */
+const warningsOffHere = (): readonly string[] | undefined => warningChoices().warningsOff;
+/** What the file worked in keeps of the choices about its warnings (a structure of an SI project: the project the types off, the drawing its text's ignored slips). */
+function warningChoices(): FileChoices {
+  const si = focusTab().si, style = answersStyle() ?? doc.style;
+  return si ? { warningsOff: siTypesOff(si.settings), textIgnored: doc.style.textIgnored } : style;
+}
+CaptionEditor.fileChoices = warningChoices;
+
+/** Keep choices about the warnings in the file worked in, as one step of its own. */
+function setWarningChoices(own: FileChoices, label: string): void {
+  const style = answersStyle(), tab = focusTab(), si = tab.si;
+  // (a compound's structure being drawn: the project keeps them, not the drawing)
+  if (si && 'textIgnored' in own) { doc.edit(label, () => doc.setStyle({ ...doc.style, textIgnored: own.textIgnored })); editor.changed(); }
+  if (si && !('warningsOff' in own)) return;
+  if (si && siMode) void siMode.change(si, label, () => si.setWarningsOff(own.warningsOff)).then(refreshWarnings, (e: unknown) => flash(e instanceof Error ? e.message : String(e), 8000));
+  else if (style && tab.deck) tab.deck.setWarningChoices(own, label);
+  else if (style && tab.book) tab.book.setWarningChoices(own, label);
+  else if (style && tab.document) {
+    if (tab.document.ed.update({ ...tab.document.t, drawingStyle: { ...style, ...own } } as DocText, label) && tab.document.box) tab.document.box.recorded = false;
+  } else { doc.edit(label, () => doc.setStyle({ ...doc.style, ...own })); editor.changed(); }
+}
+
 pasteQuestions.mode = () => { const m = focusTab().mode; return m === 'si' ? 'drawing' : m; };
 pasteQuestions.at = () => focusTab();
 pasteQuestions.file = () => { const st = answersStyle(); return st && (cleanAnswers(st.pasteAnswers) ?? {}); };
@@ -6228,21 +6262,14 @@ const chosenLeft = (): Set<number>[] => (editor.sel.atoms.size ? chemistryLeft(c
 /** Each text box read as chemistry, and whether it has a problem (for the marks on screen). */
 let chemMarkKey = '';
 function chemMark(c: Caption): 'chem' | 'warn' | null {
-  if (!c.ignoreWarnings && captionWarning(c)) return 'warn';
+  if (captionWarnings(c).length) return 'warn';
   return captionSpecies(doc, c, editor.measure()) ? 'chem' : null;
 }
-/** The salts whose typed ions leave a charge (unbalancedIons), found once for each change of the drawing. */
-let saltsLeft: { doc: Doc; version: number; found: Map<number, number> } | null = null;
-/** The chemistry warning of a text box: its own (captionChemWarning), or that it leaves its salt with a charge. */
-function captionWarning(c: Caption): string | null {
-  const m = editor.measure();
-  const own = captionChemWarning(doc, c, m);
-  if (own) return own;
-  if (saltsLeft?.doc !== doc || saltsLeft.version !== doc.version) {
-    saltsLeft = { doc, version: doc.version, found: unbalancedIons(doc, (n) => renderer.captionBox(doc.captions.get(n)!), (n) => captionSpecies(doc, doc.captions.get(n)!, m)?.charge ?? null) };
-  }
-  const q = saltsLeft.found.get(c.id);
-  return q ? unbalancedText(q) : null;
+const captionFinding = (c: Caption): Finding | null => captionFindingIn(doc, c, editor.measure());
+/** The words of that warning, where it is listed (neither ignored nor turned off). */
+function captionWarnings(c: Caption): string[] {
+  const f = captionFinding(c);
+  return f && typeShown(f.type, 'list', warningsOffHere()) && !captionIgnores(doc, c, f) ? [f.text] : [];
 }
 renderer.chemMarks = chemMark;
 renderer.holderHints = true;
@@ -6308,8 +6335,8 @@ function setCaptionChem(how: 'auto' | 'on' | 'off'): boolean {
 
 // ---------------------------------------------------------------- labels that clash
 
-/** Captions whose compound label is also used for a different structure, with the warning to show. */
-let labelWarnings = new Map<number, string>();
+/** Captions whose compound label is also used for a different structure. `alone`: only because of one whose warning is ignored, so it is not listed. */
+let labelWarnings = new Map<number, { f: Finding; alone: boolean }>();
 let labelWarnVersion = 0, labelCheckTimer = 0, labelCheckedAt = -1;
 
 /** Look for one ID used under different structures (shortly after each change). */
@@ -6324,7 +6351,7 @@ async function checkLabels(): Promise<void> {
   refreshChemMarks();
   const items = schemeItems(doc, editor.measure());
   const labels = compoundLabels(items, doc, doc.style.bondLength);
-  let found = new Map<number, string>();
+  let found: typeof labelWarnings = new Map();
   if (labels.size > 1) {
     // (no structure can be told from another before the engine is ready: looked at again then, not taken as all clear)
     if (!chem.ready) return;
@@ -6337,13 +6364,20 @@ async function checkLabels(): Promise<void> {
     for (const [it, caps] of labels) {
       for (const c of caps) {
         const cap = doc.captions.get(c.caption!);
-        if (cap && !cap.ignoreWarnings) list.push({ caption: cap.id, text: plainText(cap.runs), key: partsKey(keys, parts.get(it)) });
+        if (cap) list.push({ caption: cap.id, text: plainText(cap.runs), key: partsKey(keys, parts.get(it)) });
       }
     }
-    found = labelClashes(list);
+    const words = labelClashes(list), keyOf = new Map(list.map((l) => [l.caption, `${l.text.trim()}|${l.key ?? ''}`]));
+    found = new Map([...words].map(([id, text]) => [id, { f: { type: 'structure.label-reused', text, facts: keyOf.get(id) }, alone: false }]));
+    // (a label whose warning is ignored is not compared with the others, so they are not flagged because of it)
+    const ignored = new Set([...found].filter(([id, x]) => captionIgnores(doc, doc.captions.get(id)!, x.f)).map(([id]) => id));
+    if (ignored.size) {
+      const left = labelClashes(list.filter((l) => !ignored.has(l.caption)));
+      for (const [id, x] of found) { const text = left.get(id); if (text) x.f.text = text; else if (!ignored.has(id)) x.alone = true; }
+    }
   }
   labelCheckedAt = version;
-  const same = found.size === labelWarnings.size && [...found].every(([k, v]) => labelWarnings.get(k) === v);
+  const same = found.size === labelWarnings.size && JSON.stringify([...found]) === JSON.stringify([...labelWarnings]);
   if (!same) { labelWarnings = found; labelWarnVersion++; updateWarnings(); }
 }
 
@@ -6858,7 +6892,7 @@ async function copySmiles(): Promise<void> {
   const smiles = await smilesForCopy(molblock, polymerForm(from, [...atoms], species, undefined, undefined, { mapped: true }), {
     problem: () => {
       const ids = new Set(atoms);
-      const bad = checks.list().find((w) => w.kind === 'atom' && ids.has(w.id) && !onlyPlace(w.text));
+      const bad = checks.list('any').find((w) => w.kind === 'atom' && ids.has(w.id) && !onlyPlace(w.text));
       if (!bad) return null;
       editor.reveal('atom', bad.id);
       return bad.text;
@@ -11469,7 +11503,7 @@ async function drawingStyleDialog(): Promise<void> {
     : file ? Object.values(file.t.objects).some((o) => o.kind === 'drawing' && o.contents.atoms.length > 0)
     : book ? book.sheets.some((s) => [...s.cells.values()].some((c) => !!c.structure)) : doc.atoms.size > 0 || doc.captions.size > 0;
   const isDefault = isNewTabStyle(current, modeStyleFor(mode), ownStyles);
-  const { pasteAnswers: _file, ...look } = current;
+  const { pasteAnswers: _file, warningsOff: _off, textIgnored: _slips, ...look } = current;
   const got = await editDrawingStyle({
     current: look, own: ownStyles, kindPlural: STYLE_KINDS[mode].plural, where: STYLE_KINDS[mode].where,
     isDefault, hasStructures,
@@ -12089,8 +12123,8 @@ const MOST_ZIP = 1024 * 2 ** 20;
 
 /** File > Export > Batch Convert: many structure files to one format, in a zip or a folder. */
 async function batchConvert(): Promise<void> {
-  // (the drawing it was asked in, whichever is showing once it is answered)
-  const style = { ...doc.style };
+  // (the drawing it was asked in, whichever is showing once it is answered; what was answered and turned off for this file is not the others')
+  const { pasteAnswers: _answers, warningsOff: _off, textIgnored: _slips, ...style } = doc.style;
   const files = await openManyBytesDialog('Drawings and structure files', BATCH_INPUTS).catch(async (e) => { await showError(String(e)); return []; });
   if (!files.length) return;
   const desktopApp = isTauri() && !iPadApp;
@@ -13756,6 +13790,7 @@ function loadSiMode(): Promise<SiMode> {
         return form ? polymerFrom(form) : undefined;
       },
       editStructure: (contents, title, done, style, place) => editCellStructure(contents, title, done, style ?? siStyleNow(), undefined, undefined, undefined, place),
+      warnings: () => ({ setOffEverywhere: warningsApp.setOffEverywhere, settings: warningsApp.settings, review: () => reviewWarnings(), changed: reviewAgain }),
       chooseDrawingStyle: async (current, note) => {
         const got = await editDrawingStyle({
           current, own: ownStyles, kindPlural: 'SI projects', where: 'this SI project', isDefault: false, hasStructures: false, noForNew: true, note,
@@ -16600,7 +16635,7 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
       problem: () => {
         const c = new StructureChecks(d);
         c.update();
-        return c.list().find((w) => w.kind === 'atom' && !onlyPlace(w.text))?.text ?? null;
+        return c.list('any').find((w) => w.kind === 'atom' && !onlyPlace(w.text))?.text ?? null;
       },
       left: () => {
         if (ws.active === tab && docMode?.pickedObject() === picked) return false;
@@ -16680,7 +16715,7 @@ window.addEventListener('keydown', (e) => {
 });
 
 /** Menu commands that work the same whatever shows. */
-const ANY_TAB = new Set(['menu-bar', 'tabs-in-menu', 'references', 'compound-library', 'knowledge-base', 'ligand-library', 'toolbox-text', 'toolbox-guides', 'toolbox-ink', 'insert-compound', 'add-to-compound-library', 'library-location', 'check-library', 'find-structure-files', 'new-from-template', 'check-accessibility', 'format-painter', 'insert-symbol', 'edit-palettes', 'preferences', 'export-settings', 'import-settings', 'customize-ribbon', 'toolbox-main', 'toolbox-structure', 'toolbox-arrange', 'toolbox-templates', 'toolbox-colours', 'toolbox-highlight', 'toolbox-custom', 'toolbox-schemes', 'toolbox-diagrams', 'toolbox-tables', 'toolbox-biopolymers', 'toolbox-perspective', 'fold-side', 'customize-toolbox', 'customize-quick-bar', 'lock-toolboxes', 'reset-toolboxes', 'new', 'new-slides', 'new-design', 'new-sheet', 'new-document', 'new-si-project', 'open', 'open-si-project', 'open-si-folder', 'open-workspace', 'save-workspace', 'save-workspace-as', 'batch-convert', 'save', 'save-as', 'autosave', 'version-history', 'recover-work', 'keep-options', 'close-tab', 'next-tab', 'prev-tab', 'undo', 'redo',
+const ANY_TAB = new Set(['review-warnings', 'menu-bar', 'tabs-in-menu', 'references', 'compound-library', 'knowledge-base', 'ligand-library', 'toolbox-text', 'toolbox-guides', 'toolbox-ink', 'insert-compound', 'add-to-compound-library', 'library-location', 'check-library', 'find-structure-files', 'new-from-template', 'check-accessibility', 'format-painter', 'insert-symbol', 'edit-palettes', 'preferences', 'export-settings', 'import-settings', 'customize-ribbon', 'toolbox-main', 'toolbox-structure', 'toolbox-arrange', 'toolbox-templates', 'toolbox-colours', 'toolbox-highlight', 'toolbox-custom', 'toolbox-schemes', 'toolbox-diagrams', 'toolbox-tables', 'toolbox-biopolymers', 'toolbox-perspective', 'fold-side', 'customize-toolbox', 'customize-quick-bar', 'lock-toolboxes', 'reset-toolboxes', 'new', 'new-slides', 'new-design', 'new-sheet', 'new-document', 'new-si-project', 'open', 'open-si-project', 'open-si-folder', 'open-workspace', 'save-workspace', 'save-workspace-as', 'batch-convert', 'save', 'save-as', 'autosave', 'version-history', 'recover-work', 'keep-options', 'close-tab', 'next-tab', 'prev-tab', 'undo', 'redo',
   'drawing-style', 'navigation-settings', 'dark-page', 'dark-colours', 'hotkeys', 'typing-spelling', 'mode-colours', 'dev-tools', 'inspect-element', 'annotate-window', 'style-check', 'round-trip-check', 'command-log', 'window-size', ...STRESS_SIZES.map((n) => `stress-${n}`), 'scroll-bars', 'ribbon-auto-fold', 'title-bar-in-menu', 'collapse-ribbon', 'ui-scale-in', 'ui-scale-out', 'ui-scale-reset', ...UI_SCALES.map((v) => `ui-scale-${Math.round(v * 100)}`), 'text-bar-docked', 'text-bar-floating', 'text-bar-hidden', 'theme-system', 'theme-light', 'theme-dark', 'theme-darkgray', 'density-snug', 'density-cozy', 'density-normal', 'density-standard', 'density-large', 'shadows-light', 'shadows-strong', 'shadows-off', 'icons-mode', 'icons-kind', 'shape-ink-accent', 'focus-view', 'one-column-tools', 'group-tips', 'tool-tips', 'touch-mode-auto', 'touch-mode-on', 'touch-mode-off', 'atom-keypad', 'show-stereo', 'clipboard-formats', 'close-split', 'command-search', 'next-region', 'prev-region', 'print',
   'assistant', 'help', 'about', 'user-guide', 'help-here', 'send-feedback', 'report-problem', 'support-project', 'copy-diagnostics', 'copy-ai-guide', 'save-ai-guide', 'open-log-folder', 'open-inspector', 'check-updates', 'whats-new']);
 
@@ -18038,6 +18073,7 @@ const COMMANDS: Record<string, () => unknown> = {
   'show-roles': () => { showAllRoles(!editor.showAllRoles); storeSettings(); },
   'link-steps': () => linkSteps(),
   'check-structure': () => checkStructure(),
+  'review-warnings': () => reviewWarnings(),
   'stereo-labels': () => toggleStereoLabels(),
   'enhanced-stereo': () => { void setStereoGroup(); },
   'chiral-flag': () => { void setChiralFlag(); },
@@ -20043,8 +20079,6 @@ async function drawingPreferences(): Promise<void> {
         { value: 'box', label: 'A thin red box' }, { value: 'soft', label: 'A soft red disc' }, { value: 'circle', label: 'A red circle' },
         { value: 'dashed', label: 'A dashed red circle' }, { value: 'corners', label: 'Red corner marks' }],
       help: 'Highlights valence errors, unreadable labels, isolated bonds and other issues listed in the Warnings box.' },
-    { name: 'nearWarnings', label: 'Mark atoms very close to another structure or loose in a ring', type: 'checkbox', value: String(nearWarnings.on),
-      help: 'Structures closer than 0.8 of a bond length that are not joined, and single atoms inside a ring of up to 8 atoms. Ions, metals and anything drawn in color are left out.' },
     { name: 'groupTips', label: 'Show expanded structure tooltips when hovering abbreviations', type: 'checkbox', value: String(labelTips.enabled),
       help: 'Hovering an abbreviated group label (such as Boc, Ts or OTBS) previews its full chemical structure.' },
     { name: 'mapLook', label: 'Default atom-map number style', value: mapLookPrefs.look, short: true, options: MAP_LOOKS,
@@ -20126,7 +20160,6 @@ async function drawingPreferences(): Promise<void> {
   pasteQuestions.allSlides = r.pasteLabelsAllSlides === 'true';
   // (the file the window was opened over: not another one showing by now)
   if (fileOwn && answersStyle() === fileStyle) setFileAnswers(cleanAnswers({ groups: r.fileGroups, labels: r.fileLabels === 'true' ? undefined : false }));
-  setNearWarnings(r.nearWarnings === 'true');
   showGroupTips(r.groupTips === 'true');
   if (MAP_LOOKS.some((m) => m.value === r.mapLook) && mapLookPrefs.look !== r.mapLook) {
     mapLookPrefs.look = r.mapLook as MapLook;
@@ -20494,14 +20527,6 @@ function setWarnLook(look: Settings['warnLook']): void {
   editor.requestScene?.();
 }
 
-/** Mark atoms very close to another structure, and loose atoms in rings, or not (Settings ▸ Structure Drawing). */
-function setNearWarnings(on: boolean): void {
-  if (on === nearWarnings.on) return;
-  nearWarnings.on = on;
-  doc.allDirty = true;
-  editor.requestScene?.();
-}
-
 /** Settings ▸ NMR Prediction (desktop app only). */
 /** Settings ▸ NMR Prediction's preview (G5-11): a sample ¹H spectrum labeled as the boxes say, at the
  *  chosen frequency, and the same list as a pasted report in the chosen comparison layout. */
@@ -20778,7 +20803,7 @@ function currentSettings(): Settings {
     pasteGroups: pasteQuestions.groups,
     pasteLabels: { ...pasteQuestions.labels },
     pasteLabelsAllSlides: pasteQuestions.allSlides,
-    nearWarnings: nearWarnings.on,
+    warningTypes: warningPrefs.switches,
     bondEnds: bondEndPrefs.round,
     mapLook: mapLookPrefs.look,
     mapBox: { ...mapLookPrefs.custom },
@@ -20929,7 +20954,13 @@ function refreshKeys(): void {
 }
 
 keymap.onChange(() => { refreshKeys(); storeSettings(); });
-onTypingPrefs(() => { storeSettings(); editor.requestOverlay(); });
+onTypingPrefs(() => { storeSettings(); editor.requestOverlay(); wordsChanged(); });
+/** The dictionary, or which text checks are on, changed: the warnings again in a moment (each letter typed in the dictionary's box is a change). */
+let wordsTimer = 0;
+function wordsChanged(): void {
+  clearTimeout(wordsTimer);
+  wordsTimer = window.setTimeout(() => { siMode?.wordsChanged(); wordsVersion++; refreshWarnings(); }, 200);
+}
 
 const typingDialog = new TypingDialog({
   get: () => ({ ...typingPrefs }),
@@ -21053,6 +21084,8 @@ function applySettings(s: Settings): void {
   modeColours = s.modeColours;
   applyModeColours(ws.active.mode, modeColours);
   keymap.setOverrides(s.hotkeys);
+  // (before the typing choices, which hold the List boxes of spelling and chemical formatting)
+  setWarningSwitches(s.warningTypes);
   setTypingPrefs({
     chemistry: s.chemTyping,
     autoChemRules: { ...s.autoChemRules },
@@ -21113,7 +21146,6 @@ function applySettings(s: Settings): void {
   pasteQuestions.groups = s.pasteGroups;
   pasteQuestions.labels = { ...s.pasteLabels };
   pasteQuestions.allSlides = s.pasteLabelsAllSlides;
-  setNearWarnings(s.nearWarnings);
   bondEndPrefs.round = s.bondEnds;
   mapLookPrefs.look = s.mapLook;
   mapLookPrefs.custom = { ...s.mapBox };
@@ -22253,7 +22285,7 @@ async function runAnalysis(force: boolean): Promise<void> {
     const pic = usable ? fragmentPicture(frags[firstAt], exports[firstAt]?.molblock) : undefined;
     labCalcPane.setStructure(usable ? { mw: first.mw, label: first.formula, ...(pic ? { picture: pic } : {}), ...(first.smiles ? { key: first.smiles } : {}) } : null);
   }
-  const lone = unpairedRepeats(doc).filter((s) => !s.ignoreWarnings && !isHidden(s)).map((s) => ({ atoms: unpairedRepeatAtoms(doc, s), text: unpairedRepeatText(s) }));
+  const lone = unpairedRepeats(doc).filter((s) => !ignoresBracket(s) && !isHidden(s)).map((s) => ({ atoms: unpairedRepeatAtoms(doc, s), text: unpairedRepeatText(s) }));
   panel.innerHTML = results.map((r, i) => {
     const p = polymers[i], ex = exports[i], ids = frags[i];
     // (a repeat label with no partner is left out of what is shown, so the panel says so)
@@ -22729,31 +22761,94 @@ warnBox.addEventListener('change', () => {
 const warnTip = $<HTMLDivElement>('#warn-tip');
 let warnKey = '';
 
-/** Every problem in the drawing, as the Warnings panel lists them and Check Structure steps through them: atoms, bonds and repeat brackets, then text boxes. */
-function drawingProblems(): WarningItem[] {
-  const list: WarningItem[] = checks.list();
-  for (const [id, text] of labelWarnings) if (doc.captions.has(id)) list.push({ kind: 'caption', id, text: [text] });
-  // text boxes read as chemistry: an ion without its charge or that leaves its salt with one, text set to Chemical that can't be read
-  for (const c of doc.captions.values()) {
-    if (c.ignoreWarnings) continue;
-    const w = captionWarning(c);
-    if (w) list.push({ kind: 'caption', id: c.id, text: [w] });
-  }
-  for (const s of doc.shapes.values()) {
-    if (s.plate?.kind !== 'mo' || !s.plate.mo?.dsplit) continue;
-    const capId = s.frame?.captions[0];
-    const cap = capId !== undefined ? doc.captions.get(capId) : undefined;
-    if (!cap || cap.ignoreWarnings) continue;
-    const w = dSplitChemWarning(s.plate.mo);
-    if (w) list.push({ kind: 'caption', id: cap.id, text: [w.message] });
-  }
-  // (not what is hidden: the person can't see it, so it isn't counted or gone to)
-  return shownProblems(doc, list);
+/** Labels that clash. (They are found with the chemistry engine, for the drawing being worked in only.) */
+const labelFound = (place: TextPlace): FoundWarning[] => captionsShown(doc, [...labelWarnings].filter(([id, x]) => doc.captions.has(id) && !(x.alone && (place === 'list' || place === 'review'))).map(([id, x]) => ({ kind: 'caption', id, f: x.f })), place, warningsOffHere());
+/** All that is found in the text boxes: those, and what a text says of itself (text-warnings.ts). */
+const textWarnings = (place: TextPlace): FoundWarning[] => [...labelFound(place), ...captionsShown(doc, textFindings(doc, () => editor.measure()), place, warningsOffHere())];
+
+/** The drawing on the Canvas (or the slide showing), as the Warnings list, Review Warnings and Check Structure have it. */
+const canvasWarned: WarnedDrawing = {
+  doc,
+  list: (place) => [...structureFound(doc, checks.list(place)), ...textWarnings(place)],
+  ignored: () => [...structureFound(doc, checks.ignored()), ...textWarnings('ignored')],
+  on: (kind, id) => (kind === 'caption' ? textWarnings('any').filter((x) => x.id === id).map((x) => x.f) : checks.foundOn(kind, id)),
+};
+
+/** Everything that shows warnings, after a setting or a file changed other than on the drawing. */
+function refreshWarnings(): void {
+  warnKey = '';
+  problemsPlace.check();
+  updateWarnings();
+  siMode?.warningsChanged();
+  reviewAgain();
 }
-/** The problems chosen to be ignored (not those on what is hidden, as drawingProblems leaves them out). */
-const ignoredShown = () => shownProblems(doc, [...checks.ignored(), ...[...doc.captions.values()].filter((c) => c.ignoreWarnings).map((c) => ({ kind: 'caption' as const, id: c.id }))]);
-/** How many problems were chosen to be ignored (not counting those on what is hidden). */
-const ignoredProblems = (): number => ignoredShown().length;
+
+/** What every warnings list can do whatever it is of. */
+const warningsApp: Pick<WarningsHost, 'setOffEverywhere' | 'settings'> = {
+  setOffEverywhere: (type, off) => {
+    setWarningSwitches(withOffEverywhere(warningPrefs.switches, type, off));
+    storeSettings();
+    refreshWarnings();
+    // (it is a setting, so Undo doesn't bring it back)
+    if (off) flash(`“${typeName(type)}” warnings are off in every file. Turn them on again in Edit ▸ Settings ▸ Warnings.`, 7000);
+  },
+  settings: () => settingsWindow.open('warnings'),
+};
+
+/** Add to Dictionary, from a warning. */
+const addWord = (word: string): void => setTypingPrefs({ dictionary: [...typingPrefs.dictionary, word] });
+
+const slipGone = (): void => { flash('The text has changed since it was found.'); };
+
+const canvasFile: FileWarnings<WarnedDrawing> = {
+  settle: () => finishTyping(),
+  gone: slipGone,
+  drawings: () => [canvasWarned],
+  choices: warningChoices,
+  addWord,
+  change: (label, changes, choices) => {
+    const all = () => { for (const change of changes.values()) change(doc); };
+    const deck = deckNow(), own = answersStyle() === doc.style;
+    if (!choices) doc.edit(label, all);
+    else if (own) doc.edit(label, () => { all(); doc.setStyle({ ...doc.style, ...choices }); });
+    else if (deck && changes.size) deck.group(label, () => { deck.editSlides(label, [deck.index], all); deck.setWarningChoices(choices, label); });
+    else { if (changes.size) doc.edit(label, all); setWarningChoices(choices, label); }
+    editor.changed();
+    refreshWarnings();
+  },
+  goTo: (_d, on) => editor.reveal(on.kind, on.id),
+  measure: () => editor.measure(),
+  fixed: (_d, made) => { if (made) editor.selectThese({ atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set([made.shape]) }); },
+};
+const canvasOwn = structureWarnings(canvasFile, { ...warningsApp, review: () => reviewWarnings() });
+/** The side panel's list is of the slide showing in a presentation or design too; what is ignored, Restore All and Review are of the whole file there. */
+const canvasWarnings: WarningsHost = {
+  ...canvasOwn,
+  ignored: () => (warningsNow() === fileWarnings ? fileWarnings : canvasOwn).ignored(),
+  restore: (list) => (warningsNow() === fileWarnings ? fileWarnings : canvasOwn).restore(list),
+  restoreAll: () => (warningsNow() === fileWarnings ? fileWarnings : canvasOwn).restoreAll(),
+};
+const canvasList = new WarningsView(canvasWarnings, { went: (k, n, text) => flash(`${k} of ${n}: ${text}`) });
+$('#warnings-filter').addEventListener('click', () => settingsWindow.open('warnings'));
+
+/** Review Warnings: the pane that goes through them one at a time, and the tab it was opened on. */
+const reviewing = new ReviewWarnings();
+let reviewed: { tab: Tab; host: WarningsHost } | null = null;
+/** The warnings of what is worked in: a structure being drawn (or the Canvas), an SI project, or a file's drawings. */
+const warningsNow = (): WarningsHost => (drawingOnTop() ? canvasWarnings : siActive() && siMode ? siMode.warningsHost : PROBLEMS_RIBBON[focusTab().mode] ? fileWarnings : canvasWarnings);
+function reviewWarnings(host = warningsNow()): void {
+  finishTyping();
+  readWords();
+  reviewed = { tab: focusTab(), host };
+  if (host === fileWarnings) problemsPlace.check();
+  // (the list would lie over the review's pane)
+  warningsBox.close();
+  reviewing.start(host);
+}
+/** The warnings may have changed: the review goes on with them, or closes when something else is worked in now. */
+function reviewAgain(): void {
+  if (reviewed && (reviewed.tab !== focusTab() || reviewed.host !== warningsNow())) reviewing.close(); else reviewing.refresh();
+}
 
 /** The Warnings panel and the tip shown when pointing at a problem. Runs after each paint. */
 function updateWarnings(): void {
@@ -22773,8 +22868,8 @@ function updateWarnings(): void {
     }
   } else if (h?.kind === 'caption') {
     const c = doc.captions.get(h.id);
-    const w = c && !c.ignoreWarnings ? captionWarning(c) : null;
-    if (c && w) { tip = [w]; const b = renderer.captionBox(c); at = { x: b.x1, y: b.y2 }; }
+    const w = c ? captionWarnings(c) : [];
+    if (c && w.length) { tip = w; const b = renderer.captionBox(c); at = { x: b.x1, y: b.y2 }; }
   } else if (h?.kind === 'bond') {
     const b = doc.bonds.get(h.id);
     if (b) {
@@ -22798,63 +22893,33 @@ function updateWarnings(): void {
   } else warnTip.hidden = true;
 
   // the list, redone only when the warnings or the drawing changed
-  const key = checks.version + ':' + doc.version + ':' + labelWarnVersion;
+  const off = `${warningPrefs.version}:${warningsOffHere()?.join() ?? ''}`;
+  const key = checks.version + ':' + doc.version + ':' + labelWarnVersion + ':' + off + ':' + slipsState();
   if (key === warnKey) return;
   warnKey = key;
-  const list = drawingProblems();
-  const ignored = ignoredProblems();
-  $('#warnings-count').textContent = list.length ? String(list.length) : '';
-  warningsBox.set(list.length, doc.atoms.size > 0 || [...doc.shapes.values()].some((s) => s.plate?.kind === 'mo' && !!s.plate.mo?.dsplit));
-  const MAX = 100;
-  // the same problem in many places is one row, with how many
-  const groups = groupWarnings(list);
-  const rows = groups.slice(0, MAX).map((g, i) => {
-    const n = g.items.length;
-    return `<li><button class="w-text" data-i="${i}" title="${n > 1 ? 'Show them on the drawing, one by one' : 'Show it on the drawing'}">${n > 1 ? `<b class="w-count">${n}×</b> ` : ''}${escapeHtml(g.text)}</button>` +
-      `<button class="w-ignore" data-i="${i}" title="Stop flagging ${n > 1 ? 'these' : 'this one'} (saved with the file)">${n > 1 ? 'Ignore All' : 'Ignore'}</button></li>`;
-  }).join('');
-  $('#warnings-body').innerHTML =
-    (list.length ? `<ul class="warn-list">${rows}</ul>${groups.length > MAX ? `<p class="muted small">and ${groups.length - MAX} more</p>` : ''}` : '<p class="muted">No problems found.</p>') +
-    (ignored ? `<p class="muted small">${ignored} ignored. <button id="w-unignore">Show them again</button></p>` : '');
-  const shown = groups.slice(0, MAX);
-  const next = new Map<number, number>();
-  for (const b of document.querySelectorAll<HTMLButtonElement>('#warnings-body .w-text')) {
-    b.addEventListener('click', () => {
-      const i = Number(b.dataset.i), g = shown[i], k = next.get(i) ?? 0;
-      const w = g.items[k % g.items.length];
-      next.set(i, k + 1);
-      editor.reveal(w.kind, w.id);
-      if (g.items.length > 1) flash(`${k % g.items.length + 1} of ${g.items.length}: ${g.text}`);
-    });
-  }
-  for (const b of document.querySelectorAll<HTMLButtonElement>('#warnings-body .w-ignore')) {
-    b.addEventListener('click', () => {
-      const g = shown[Number(b.dataset.i)];
-      doc.edit(g.items.length > 1 ? 'Ignore Warnings' : 'Ignore Warning', () => {
-        for (const w of g.items) {
-          if (w.kind === 'atom') doc.updateAtom(w.id, { ignoreWarnings: true });
-          else if (w.kind === 'bond') doc.updateBond(w.id, { ignoreWarnings: true });
-          else if (w.kind === 'shape') doc.updateShape(w.id, { ignoreWarnings: true });
-          else doc.updateCaption(w.id, { ignoreWarnings: true });
-        }
-      });
-      editor.changed();
-    });
-  }
-  $('#w-unignore')?.addEventListener('click', () => {
-    // (only those counted: what is hidden keeps being ignored, as it is left out of the count)
-    const which = ignoredShown();
-    doc.edit('Show Ignored Warnings', () => {
-      for (const w of which) {
-        if (w.kind === 'atom') doc.updateAtom(w.id, { ignoreWarnings: false });
-        else if (w.kind === 'bond') doc.updateBond(w.id, { ignoreWarnings: false });
-        else if (w.kind === 'shape') doc.updateShape(w.id, { ignoreWarnings: undefined });
-        else doc.updateCaption(w.id, { ignoreWarnings: undefined });
-      }
-    });
-    editor.changed();
-  });
+  // (a type turned off or on: its marks go or come)
+  if (off !== warnOff) { if (warnOff !== null) { renderer.repaintAll(); editor.requestScene(); } warnOff = off; }
+  // (the structures' own: the text's are in the list)
+  const n = canvasWarned.list('list').length, words = hasText(doc), text = words && textListed(warningChoices());
+  if (words && listShown) readWords();
+  $('#warnings-count').textContent = n ? String(n) : '';
+  // (one with only text can still have an ignored warning, or a type off, to bring back)
+  warningsBox.set(n, words || doc.atoms.size > 0 || [...doc.shapes.values()].some((s) => s.plate?.kind === 'mo' && !!s.plate.mo?.dsplit) || !!warningsOffHere()?.length || canvasWarnings.ignored().length > 0, text);
+  canvasList.draw($('#warnings-body'));
+  reviewAgain();
 }
+/** What the slips listed depend on, besides the text itself: those ignored in the file, the dictionary, and the word lists being there. */
+const slipsState = (): string => `${wordsVersion}|${warningChoices().textIgnored?.join('\n') ?? ''}`;
+let wordsVersion = 0;
+/** Text is about to be listed or reviewed: its word lists are read the first time. */
+const readWords = (): void => readySpeller(() => { wordsVersion++; refreshWarnings(); reviewing.ready(); });
+warningsBox.opening = readWords;
+/** The list is showing in the side panel. */
+let listShown = false;
+if (typeof IntersectionObserver !== 'undefined') new IntersectionObserver((seen) => { listShown = seen[seen.length - 1].isIntersecting; if (listShown && hasText(doc)) readWords(); }).observe($('#warnings-section'));
+
+/** The types off when the list was last drawn. */
+let warnOff: string | null = null;
 
 /** A drawing made from a document's or a cell's structure, kept while that structure is (they are never changed in place). */
 const checkedDocs = new WeakMap<object, Doc>();
@@ -22877,7 +22942,7 @@ function placedDrawings(tab: Tab): PlacedDrawing[] {
     for (const id of usedObjects(t.document.t)) {
       const o = t.document.t.objects[id];
       // (not a drawing hidden in the Selection Pane: the person can't see it; the others keep their numbers)
-      if (o?.kind !== 'drawing' || !o.contents.atoms.length) continue;
+      if (o?.kind !== 'drawing' || !(o.contents.atoms.length || o.contents.captions?.length || o.contents.shapes?.some((s) => s.text || s.table))) continue;
       const k = ++n;
       if (!hidden.has(id)) out.push({ where: `Drawing ${k}`, id, doc: docFor(o.contents, t.document.t.drawingStyle) });
     }
@@ -22886,15 +22951,105 @@ function placedDrawings(tab: Tab): PlacedDrawing[] {
     const book = t.book;
     return bookDrawings.get(book, () => {
       const found: PlacedDrawing[] = [];
-      for (const sh of book.sheets) for (const [key, c] of sh.cells) if (c.structure) found.push({ where: `${sh.name}!${cellName(rowOf(key), colOf(key))}`, doc: docFor(c.structure.contents, book.drawingStyle) });
+      for (const sh of book.sheets) for (const [key, c] of sh.cells) if (c.structure) found.push({ where: `${sh.name}!${cellName(rowOf(key), colOf(key))}`, doc: docFor(c.structure.contents, book.drawingStyle), cell: { sheet: book.sheets.indexOf(sh), row: rowOf(key), col: colOf(key) } });
       return found;
     });
   }
   return out;
 }
 
+/** What the checks last found in the file whose ribbon shows, outside the Canvas. */
+let fileChecked: CheckedDrawing[] = [];
+const fileOfWarnings: FileWarnings<CheckedDrawing> = {
+  // (checked again first where something changed: with another slide showing, each slide's drawing is in another place)
+  drawings: () => { problemsPlace.check(); return fileChecked; },
+  choices: warningChoices,
+  settle: () => finishTyping(),
+  gone: slipGone,
+  addWord,
+  // (a document's own words; its headers, notes and text boxes are underlined, and not listed)
+  words: () => (ws.mainOf(focusTab()).document ? { slips: docMode.slips(), goTo: (x) => docMode.goToSlip(x), fix: (x, edits) => { docMode.fixSlip(x, edits); refreshWarnings(); } } : null),
+  change: (label, changes, own) => {
+    const t = ws.mainOf(focusTab());
+    finishTyping();
+    if (t.deck) {
+      const deck = t.deck, by = new Map([...changes].map(([d, change]) => [d.slide!, change]));
+      closeMasterView();
+      deck.group(label, () => {
+        if (by.size) deck.editSlides(label, [...by.keys()], (d, i) => by.get(i)!(d));
+        if (own) deck.setWarningChoices(own, label);
+      });
+      editor.changed();
+    } else if (t.document) {
+      const f = t.document, objects = { ...f.t.objects };
+      for (const [d, change] of changes) {
+        const o = objects[d.id!];
+        if (o?.kind !== 'drawing') continue;
+        const made = structureDoc(o.contents, f.t.drawingStyle);
+        made.bulk(() => change(made));
+        objects[d.id!] = { ...o, contents: made.contents() };
+      }
+      if (f.ed.update({ ...f.t, objects, ...(own ? { drawingStyle: { ...f.t.drawingStyle, ...own } } : {}) } as DocText, label) && f.box) f.box.recorded = false;
+    } else if (t.book) {
+      const book = t.book;
+      book.edit(label, () => {
+        for (const [d, change] of changes) {
+          const { sheet, row, col } = d.cell!, sh = book.sheets[sheet], c = sh?.cell(row, col);
+          if (!c?.structure) continue;
+          const made = structureDoc(c.structure.contents, book.drawingStyle);
+          made.bulk(() => change(made));
+          sh.setCell(row, col, { ...c, structure: makeStructure(made.contents(), c.structure.source) });
+        }
+        if (own) book.setWarningChoices(own, label);
+      });
+    }
+    refreshWarnings();
+  },
+  // (a structure in a document or a cell is fixed in the drawing tools, where the change is seen)
+  measure: (d) => (d.slide === undefined ? undefined : measureOf(d.doc)),
+  goTo: (d, on) => {
+    if (d.slide !== undefined) {
+      leaveSlideBox();
+      finishTyping();
+      closeMasterView();
+      ws.mainOf(focusTab()).deck?.go(d.slide);
+      editor.reveal(on.kind, on.id);
+    } else if (d.cell) sheetMode.goToIssue({ kind: 'cell', ...d.cell });
+    else if (d.id !== undefined) docMode.goToObject(d.id);
+  },
+};
+const fileWarnings = structureWarnings(fileOfWarnings, { ...warningsApp, review: () => reviewWarnings(fileWarnings) });
+const fileList = new WarningsView(fileWarnings, { went: (k, n, text) => flash(`${k} of ${n}: ${text}`) });
+warningsBox.fileList = (body, hint) => fileList.draw(body, hint);
+warningsBox.hidden = (inFile) => hiddenIn(inFile ? fileWarnings : canvasWarnings);
+
+/** Whether a document has words of its own. */
+const documentHasWords = (t: DocText): boolean => t.runs.some((r) => r.obj === undefined && /\S/.test(r.text)) || Object.values(t.objects).some((o) => o.kind === 'table');
+/** A number for each text a document has had (every edit makes a new one). */
+const textNumbers = new WeakMap<DocText, number>();
+let lastText = 0;
+function textNumber(t: DocText): number {
+  let n = textNumbers.get(t);
+  if (n === undefined) textNumbers.set(t, (n = ++lastText));
+  return n;
+}
+
 /** Where the Problems box goes and what it counts: the side of a split screen with the keys, as the ribbon showing is that side's. */
-const problemsPlace = new ProblemsPlace<Tab>({ tab: () => focusTab(), canvasEnd: canvasRibbon.tabEnd, box: warningsBox, drawings: placedDrawings, check: checkDrawings });
+const problemsPlace = new ProblemsPlace<Tab>({ tab: () => focusTab(),
+  canvasEnd: canvasRibbon.tabEnd, box: warningsBox, drawings: placedDrawings, off: () => warningsOffHere(),
+  // (a document's words count while a list or review of them is open)
+  state: () => { const t = ws.mainOf(focusTab()).document?.t; return `${labelWarnVersion}|${slipsState()}|${t ? `${documentHasWords(t)}|${reviewing.open || !warningsBox.pop.hidden ? textNumber(t) : ''}` : ''}`; },
+  check: (list, off) => {
+    const got = checkDrawings(list, off, { measure: measureOf, labels: (d, place) => (d === doc ? labelFound(place) : []) });
+    fileChecked = got.drawings;
+    const t = ws.mainOf(focusTab()).document?.t;
+    if (t && documentHasWords(t)) got.text = true;
+    got.any ||= got.text;
+    got.text &&= textListed(warningChoices());
+    reviewAgain();
+    return got;
+  },
+});
 // (a few seconds after a change is soon enough: a slide, cell or document gives no word of its own)
 setInterval(() => { if (!document.hidden) problemsPlace.check(); }, 2500);
 
@@ -23021,15 +23176,16 @@ function checkArrows(): void {
 function checkStructure(): void {
   // the problems the Warnings panel lists, text boxes too (review F338); a text box with two
   // problems is one stop, so a press always moves on
-  const list: ReturnType<typeof drawingProblems> = [];
+  const list: { kind: FoundWarning['kind']; id: number; text: string[] }[] = [];
   const at = new Map<string, (typeof list)[number]>();
-  for (const w of drawingProblems()) {
-    const same = at.get(`${w.kind}:${w.id}`);
-    if (same) same.text = [...same.text, ...w.text];
-    else { const x = { ...w, text: [...w.text] }; list.push(x); at.set(`${w.kind}:${w.id}`, x); }
+  for (const { kind, id, f } of canvasWarned.list('list')) {
+    const same = at.get(`${kind}:${id}`);
+    if (same) same.text.push(f.text);
+    else { const x = { kind, id, text: [f.text] }; list.push(x); at.set(`${kind}:${id}`, x); }
   }
   if (!list.length) {
-    flash(ignoredProblems() ? 'No problems found (apart from the ones you chose to ignore).' : 'No problems found.');
+    const off = warningsOffHere()?.length || typesOff('structure').length;
+    flash(canvasWarned.ignored().length || off ? 'No problems found (apart from the ones ignored or turned off).' : 'No problems found.');
     return;
   }
   const cur = list.findIndex((w) => (w.kind === 'atom' ? editor.sel.atoms : w.kind === 'bond' ? editor.sel.bonds : w.kind === 'shape' ? editor.sel.shapes : editor.sel.captions).has(w.id));
@@ -25124,6 +25280,12 @@ const SETTINGS_PAGES: SettingsPage[] = [
     reset: () => resetSettingsKeys(['chemTyping', 'autoChemRules', 'stereoItalic', 'boldNumbers', 'autoLinks', 'linkCtrlClick', 'spellCheck', 'chemCheck', 'chemCheckRules', 'replacements', 'dictionary', 'enterFinishesText', 'superscriptR', 'superscriptRText']),
   },
   {
+    id: 'warnings', group: 'General and Typing', title: 'Warnings',
+    words: `warnings problems errors flags list review ignore turn off everywhere restore check structure ${warningGroups().flatMap((g) => [g.name, ...g.categories.flatMap((c) => [c.name, ...c.types.map((t) => t.name)])]).join(' ').toLowerCase()}`,
+    open: () => warningsSettingsPage({ switches: () => warningPrefs.switches, apply: (s) => { setWarningSwitches(s); storeSettings(); refreshWarnings(); } }),
+    reset: () => { resetSettingsKeys(['warningTypes', 'spellCheck', 'chemCheck', 'chemCheckRules']); refreshWarnings(); },
+  },
+  {
     id: 'hotkeys', group: 'General and Typing', wide: true, title: 'Keyboard Shortcuts',
     words: 'keys keyboard shortcuts bindings import export reset hotspot sticky',
     open: () => hotkeysDialog.open(),
@@ -25155,7 +25317,7 @@ const SETTINGS_PAGES: SettingsPage[] = [
     id: 'drawing', group: 'Chemistry and Drawing', title: 'Structure Drawing',
     words: 'paste pasting insert duplicate compound label already used compare every slide presentation design stereo group number renumber keep ask again fixed bond length angle snap increment 10 15 30 match structure straighten linear alkynes allenes pointer cursor angle length readout hints shift alt ctrl groups selecting click outline linked text focal point target diamond align largest ring methyl me ch3 alkyl isomer prefix tbu ipr charges circled out of the way of bonds outside rings pyridinium counterions ions salt bf4 nbu4 bond ends round square miter eta hapto delocalized axial chirality ra sa helicity coordinated donor phosphine ligand metal dative stereochemistry stereo labels parentheses brackets label size wedges chiral flag racemic enantiomer warnings problems marks abbreviation tooltips atom map numbers 3d depth shading perspective rotation hidden bonds between labels mechanism arrows curved reroute gap tail head minus charge lone pair intermediate check arrows around ring inside outside resonance structures hover',
     open: drawingPreferences,
-    reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'methylStyle', 'alkylLook', 'circledCharges', 'chargesClear', 'chargesOutside', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'donorStereo', 'stereoParens', 'stereoSize', 'unflaggedWedges', 'warnLook', 'pasteGroups', 'pasteLabels', 'pasteLabelsAllSlides', 'nearWarnings', 'groupTips', 'mapLook', 'rerouteArrows', 'arrowProducts', 'arrowFromMinus', 'ringArrows', 'resonanceTips', 'arrowStartGap', 'arrowEndGap', 'bondRoom'],
+    reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'methylStyle', 'alkylLook', 'circledCharges', 'chargesClear', 'chargesOutside', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'donorStereo', 'stereoParens', 'stereoSize', 'unflaggedWedges', 'warnLook', 'pasteGroups', 'pasteLabels', 'pasteLabelsAllSlides', 'groupTips', 'mapLook', 'rerouteArrows', 'arrowProducts', 'arrowFromMinus', 'ringArrows', 'resonanceTips', 'arrowStartGap', 'arrowEndGap', 'bondRoom'],
       // (the page shows only these: the depth shading colors are set in their own dialog, and the Distribute choice on its button)
       { focal: ['look', 'dflt'], depthShade: ['on'] }),
   },

@@ -12,8 +12,8 @@ import { Deck } from '../src/deck/deck';
 import { recordSlide } from '../src/deck/slide-view';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
-import * as warnings from '../src/chem/warnings';
-import { StructureChecks } from '../src/chem/warnings';
+import { setWarningSwitches, switchOn, withOffEverywhere } from '../src/warnings/control';
+import { onlyPlace, StructureChecks } from '../src/chem/warnings';
 import { DEFAULT_SETTINGS, parseSettings, settingsText } from '../src/settings';
 import { TEMPLATES, freePlacement, placeTemplate } from '../src/chem/templates';
 
@@ -33,7 +33,7 @@ const ctx: unknown = new Proxy({}, {
 const NEAR = /very close to another structure/, LOOSE = /inside a ring and not joined/;
 const L = new Doc().style.bondLength;
 
-afterEach(() => { if (warnings.nearWarnings) warnings.nearWarnings.on = true; vi.restoreAllMocks(); });
+afterEach(() => { setWarningSwitches({}); vi.restoreAllMocks(); });
 
 function setup(doc: Doc) {
   document.body.innerHTML = '';
@@ -75,8 +75,8 @@ function ring(doc: Doc, n: number, x = 200, y = 200): number[] {
 }
 
 it('a warning about where an atom is drawn is never given as why it could not be copied', () => {
-  expect(warnings.onlyPlace(['This atom is inside a ring and not joined to it.'])).toBe(true);
-  expect(warnings.onlyPlace(['This atom is inside a ring and not joined to it.', 'Too many bonds'])).toBe(false);
+  expect(onlyPlace(['This atom is inside a ring and not joined to it.'])).toBe(true);
+  expect(onlyPlace(['This atom is inside a ring and not joined to it.', 'Too many bonds'])).toBe(false);
 });
 
 describe('Structures that nearly touch', () => {
@@ -204,10 +204,17 @@ describe('A loose atom inside a ring', () => {
 });
 
 describe('The setting', () => {
-  it('is on from the start, and is kept when turned off', () => {
-    expect(DEFAULT_SETTINGS.nearWarnings).toBe(true);
-    expect(parseSettings('{}').nearWarnings).toBe(true);
-    expect(parseSettings(settingsText({ ...DEFAULT_SETTINGS, nearWarnings: false })).nearWarnings).toBe(false);
+  const TYPES = ['structure.near-structure', 'structure.inside-ring'];
+  it('is on from the start, and is kept when turned off, also by a version that had one setting for both', () => {
+    for (const id of TYPES) expect(switchOn(id, 'list', DEFAULT_SETTINGS.warningTypes)).toBe(true);
+    expect(parseSettings('{}').warningTypes).toEqual({});
+    const off = withOffEverywhere({}, TYPES[0], true);
+    expect(parseSettings(settingsText({ ...DEFAULT_SETTINGS, warningTypes: off })).warningTypes).toEqual(off);
+    const old = parseSettings('{"nearWarnings":false}').warningTypes;
+    for (const id of TYPES) for (const place of ['list', 'review'] as const) expect(switchOn(id, place, old)).toBe(false);
+    expect(parseSettings('{"nearWarnings":true}').warningTypes).toEqual({});
+    // (saved again by this version: what was turned on since stays on)
+    expect(parseSettings(settingsText({ ...parseSettings('{"nearWarnings":false}'), warningTypes: {} })).warningTypes).toEqual({});
   });
 
   it('turned off, takes both marks away and leaves the others', () => {
@@ -224,10 +231,10 @@ describe('The setting', () => {
     });
     const checks = new StructureChecks(doc);
     expect(found(checks)).toEqual({ near: 2, loose: 1 });
-    warnings.nearWarnings.on = false;
+    setWarningSwitches(TYPES.reduce((x, id) => withOffEverywhere(x, id, true), {}));
     expect(found(checks)).toEqual({ near: 0, loose: 0 });
     expect(checks.list()).toHaveLength(1);
-    warnings.nearWarnings.on = true;
+    setWarningSwitches({});
     expect(found(checks)).toEqual({ near: 2, loose: 1 });
   });
 });

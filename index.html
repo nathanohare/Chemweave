@@ -672,6 +672,7 @@
     <button role="menuitem" data-cmd="clean-up-reaction">Clean Up Reaction</button>
     <button role="menuitem" data-cmd="orient-like" title="Rotate each selected structure so its shared substructure matches the first (top-left) one; flipped structures get swapped wedges, keeping configuration">Match Orientation of First</button>
     <button role="menuitem" data-cmd="check-structure" title="Go to the next structure warning (valence, charge, stereo)">Check Structure</button>
+    <button data-modes="slides design document sheet" role="menuitem" data-cmd="review-warnings" title="Go through the warnings one at a time: fix it, ignore it, or turn that type off">Review Warnings</button>
     <button role="menuitem" data-cmd="join">Join</button>
     <hr />
     <div class="submenu">
@@ -2815,6 +2816,9 @@
             <button class="rb-labelled" data-cmd="check-arrows" title="Check that curved arrows start at electrons, end where electrons can go, and leave no five-bond carbon or one-electron bond. Choose it again for the next problem"><span class="rb-lead"></span>Check Arrows</button>
             <button class="rb-labelled" data-cmd="check-balance" title="Check Balance: count every element and the charge on each side of the selected reaction step and say what is missing, such as water or HCl"><span class="rb-lead"></span>Check Balance</button>
           </div>
+          <div class="rb-col">
+            <button class="rb-labelled" data-cmd="review-warnings" title="Review Warnings: go through the warnings one at a time: fix it, ignore it, or turn that type off"><span class="rb-lead"></span>Review Warnings</button>
+          </div>
         </div>
         <div class="rb-label">Chemistry</div>
       </div>
@@ -3306,6 +3310,7 @@
     <section id="layers-section" hidden></section>
     <section id="warnings-section">
       <h2>Warnings <span id="warnings-count" class="count"></span>
+        <button type="button" id="warnings-filter" title="Warnings to List: choose which types are listed and which a review includes (Settings ▸ Warnings)" aria-label="Warnings to List"><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M2 3h12l-4.7 5.6v4.2l-2.6 1.3V8.6z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg></button>
         <label class="check small" title="Red boxes around problems on the drawing (never printed, saved or copied)"><input id="show-warnings" type="checkbox" checked /> Show on Drawing</label></h2>
       <div id="warnings-body"><p class="muted">No problems found.</p></div>
     </section>

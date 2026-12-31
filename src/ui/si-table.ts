@@ -6,6 +6,7 @@
 // (Draw Structure…) or from a compound of the project. Cells copied from Excel or Word paste in
 // as cells. Every change is saved to the table's file at once.
 
+import { markField, whyNot, type SaveTyped } from './si-typed';
 import type { ChangedOutsideError, Json } from '../si/project';
 import { cloneJson } from '../si/pyjson';
 import { blockAround, cellAt, colCount, deleteColumn, deleteRow, footnotesOf, insertColumn, insertRow, merge, ownerOf, pasteCells, pastedCells, rowsOf, setPicture, spans, split, squareUp, tableFileName, tableIds, type Align, type Span } from '../si/tables';
@@ -62,6 +63,8 @@ export interface SiTableHost extends SiPictureHost {
   captionStep?(save: () => Promise<void>): Promise<void>;
   /** Another program changed what a caption's box could not save: the person is asked whose version stays. */
   whose?(e: ChangedOutsideError, box: SiRichBox): void;
+  /** What is typed in the page's boxes, as its save starts: given back to the person when it can't be saved and its box is gone. */
+  saveTyped?: SaveTyped;
   /** Its caption was typed. */
   captionChanged?(id: string, caption: string): void;
   /** Show where the table is in the text (Go To Text). */
@@ -168,6 +171,8 @@ export class SiTableEditor {
   /** How many saves were begun, and whether the last one failed. */
   private saves = 0;
   private failed = false;
+  /** Why the last one failed. */
+  private why: unknown = null;
 
   /** Done when every save of this table so far has been written. */
   settled(): Promise<void> { return this.pending; }
@@ -333,11 +338,28 @@ export class SiTableEditor {
     return this.change(() => setPicture(this.t!, r, c, String(cell.image), Math.max(0, cm || 0)), true, 'Picture Width');
   }
 
+  /** What is typed in a box, as its save starts. */
+  private field(what: string): string { return `${this.host.section.id}/table ${this.id}/${what}`; }
+  private typed(what: string, box: HTMLElement, text: string, save: Promise<boolean>, saved: () => unknown, name = '', now?: () => HTMLElement | undefined): void {
+    this.host.saveTyped?.({ field: this.field(what), box, text, name, saved, now }, whyNot(save, () => this.why));
+  }
+  /** The same for a cell, which can be on another row or in another column by the time it is saved. */
+  private typedCell(box: SiRichBox, text: string, ids: TableIds | null, r: number, c: number, save: Promise<boolean>): void {
+    const saved = (): unknown => {
+      if (!this.base) return undefined;
+      const now = idsNow({ ...this.base }), [i, j] = ids && now ? [now.rows.indexOf(ids.rows[r]), now.cols.indexOf(ids.cols[c])] : [r, c];
+      return cellAt(this.base, i, j)?.text;
+    };
+    this.typed(`cell ${ids?.rows[r] ?? r} ${ids?.cols[c] ?? c}`, box.el, text, save, saved, '', () => this.boxNow(ids, r, c)?.el);
+  }
+
   /** Save the label typed. One that could not be saved is not the table's yet: it is saved again when the page's typing next is. */
   private async saveLabel(): Promise<void> {
     if (!this.t) return;
     const now = this.labelBox.value.trim();
-    if (await this.tryChange(() => { this.t!.label = now; }, false)) { this.host.labelChanged?.(); return; }
+    const save = this.tryChange(() => { this.t!.label = now; }, false);
+    this.typed('label', this.labelBox, now, save, () => this.base?.label, 'Label');
+    if (await save) { this.host.labelChanged?.(); return; }
     if (this.t.label !== now) return;
     // (as the file has it, and not another label that could not be saved)
     if (this.base && 'label' in this.base) this.t.label = this.base.label; else delete this.t.label;
@@ -348,7 +370,9 @@ export class SiTableEditor {
     if (!this.t) return;
     const now = v.split('\n').filter((x) => x.trim());
     this.notesShown = v;
-    if (await this.tryChange(() => { this.t!.footnotes = now; }, false)) return;
+    const save = this.tryChange(() => { this.t!.footnotes = now; }, false);
+    if (this.noteBox) this.typed('footnotes', this.noteBox.el, v, save, () => this.base && footnotesOf(this.base).join('\n'));
+    if (await save) return;
     this.noteBox?.unsaved();
     // (what the box shows is not the table's: another program's footnotes are not put over it)
     // (the file's own: two typed one after the other may both have failed)
@@ -364,6 +388,7 @@ export class SiTableEditor {
     const lab = el('label', 'si-part');
     this.labelBox.value = String(this.t!.label ?? '');
     this.labelBox.placeholder = this.autoLabel ? `${this.autoLabel} (automatic)` : 'Automatic';
+    markField(this.labelBox, this.field('label'));
     this.labelBox.addEventListener('change', () => void this.saveLabel());
     lab.append('Label', this.labelBox);
     lab.title = 'The table’s label, typed over the automatic one (Table S1, S2…)';
@@ -378,15 +403,18 @@ export class SiTableEditor {
         changed: (v, knew) => {
           if (this.host.project.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
           for (const b of this.boxes) b.commit();
-          const done = (ok: boolean): void => { if (ok) changed(this.id, v); else this.captionBox?.unsaved(); };
-          if (!this.host.captionStep) { void this.save(v, knew).then(done); return; }
+          const done = (ok: boolean): boolean => { if (ok) changed(this.id, v); else this.captionBox?.unsaved(); return ok; };
+          const typed = (save: Promise<boolean>): void => this.typed('caption', this.captionBox!.el, v, save, () => this.host.caption!(this.id));
+          if (!this.host.captionStep) { typed(this.save(v, knew).then(done)); return; }
           let ok = false;
-          void this.host.captionStep(async () => { ok = await this.save(v, knew); }).then(() => done(ok), (e: unknown) => {
+          typed(this.host.captionStep(async () => { ok = await this.save(v, knew); }).then(() => done(ok), (e: unknown) => {
+            this.why = e;
             this.host.flash(`The table could not be saved: ${e instanceof Error ? e.message : String(e)}`);
-            done(false);
-          });
+            return done(false);
+          }));
         },
       }, false, 'Caption of the table');
+      markField(this.captionBox.el, this.field('caption'));
       if (this.host.captionSrc) this.captionBox.el.dataset.src = this.host.captionSrc(this.id);
       row.append(captionPart(this.captionBox, 'table'));
     }
@@ -438,7 +466,7 @@ export class SiTableEditor {
           label: this.host.label,
           mentionable: this.host.mentionable,
           refused: (m) => this.host.flash(m),
-          changed: (v) => { const c = cellAt(this.t!, s.r, s.c); if (c) { c.text = v; const ids = idsNow(this.t!); void this.save().then((ok) => { if (!ok) { box.unsaved(); if (!this.boxes.includes(box)) this.boxNow(ids, s.r, s.c)?.unsaved(); } }); } },
+          changed: (v) => { const c = cellAt(this.t!, s.r, s.c); if (c) { c.text = v; const ids = idsNow(this.t!), save = this.save(); this.typedCell(box, v, ids, s.r, s.c, save); void save.then((ok) => { if (!ok) { box.unsaved(); if (!this.boxes.includes(box)) this.boxNow(ids, s.r, s.c)?.unsaved(); } }); } },
         }, true);
         box.el.addEventListener('focus', () => { if (!this.shift && !this.refocusing) this.pick(s.r, s.c, false); });
         td.addEventListener('mousedown', (e) => {
@@ -605,6 +633,7 @@ export class SiTableEditor {
       } catch (e) {
         ok = false;
         this.failed = true;
+        this.why = e;
         // (what a save of the project made now lacks: it may have failed before anything was written)
         this.host.project.refusals++;
         this.host.flash(`The table could not be saved: ${e instanceof Error ? e.message : String(e)}`);
@@ -703,7 +732,7 @@ export class SiTableEditor {
   private async tryChange(f: () => void, repaint = true, label = '', seen?: Seen, first?: () => Promise<void>): Promise<boolean> {
     if (!this.t) return false;
     // (nothing changes in a project open read-only: not the table shown either)
-    if (this.host.project.readOnly) { this.host.flash('This SI project is open read-only.'); return false; }
+    if (this.host.project.readOnly) { this.why = null; this.host.flash('This SI project is open read-only.'); return false; }
     for (const b of this.boxes) b.commit();
     let ok = true;
     if (label) seen ??= this.seen();
