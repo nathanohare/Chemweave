@@ -75,7 +75,7 @@ export function placeCoefs(doc: Doc, labels: CoefLabel[], atoms: readonly number
     for (let k = 0; k < 24; k++) {
       const t = (bonds[0] ?? away) + (k * Math.PI) / 12, cos = Math.cos(t), sin = Math.sin(t), open = Math.min(Math.PI, ...bonds.map((u) => Math.abs(Math.atan2(Math.sin(t - u), Math.cos(t - u)))));
       const reach = Math.min(Math.abs(cos) > 1e-6 ? zero.x2 / Math.abs(cos) : Infinity, Math.abs(sin) > 1e-6 ? zero.y2 / Math.abs(sin) : Infinity);
-      [0.2, 0.45, 0.75, 1.1, 1.5].forEach((room, far) => {
+      [0.2, 0.45, 0.75, 1.1, 1.5].forEach((room) => {
         const d = gap({ x: cos, y: sin }) + room * L + reach, at = { x: a.x + cos * d, y: a.y + sin * d };
         const cost = 10 * under(boxAt(l, at)) + (rings.some((r) => inside(at, r)) ? 4 : 0) + (atoms.some((id) => { const o = doc.atoms.get(id)!; return id !== l.atom && Math.hypot(at.x - o.x, at.y - o.y) < Math.hypot(at.x - a.x, at.y - a.y); }) ? 8 : 0) + 3 * room + 0.5 * (1 - Math.cos(t - away)) + 1.5 * Math.max(0, 1 - open / (Math.PI / 3));
         if (cost < least - 1e-6) { least = cost; best = at; }

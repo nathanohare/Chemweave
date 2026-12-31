@@ -136,7 +136,7 @@ describe('what a damaged file says', () => {
   });
 
   it('values that aren’t sound are left off, and the rest kept', () => {
-    expect(soundPiTag({ level: 0, c: 0.5, e: 9, h: 'x', k: [[0, 1, 1e9], [0, 1], 'k', [0, 1, 0.8], [-1, 1, 1]], electrons: -3, set: '__proto__', side: 'yes', equal: 1, part: {} })).toEqual({ level: 0, c: 0.5, k: [[0, 1, 0.8]] });
+    expect(soundPiTag({ level: 0, c: 0.5, e: 9, h: 'x', k: [[0, 1, 1e9], [0, 1], 'k', [0, 1, 0.8], [-1, 1, 1]], electrons: -3, set: '__proto__', side: 'yes', equal: 1, part: {}, cut: 1e9, coef: '__proto__', mark: 1 })).toEqual({ level: 0, c: 0.5, k: [[0, 1, 0.8]] });
     const k = Array.from({ length: 1e5 }, () => [0, 1, 1]);
     expect(soundPiTag({ level: 0, c: 0.5, k })!.k!.length).toBeLessThanOrEqual(4 * MAX_PI_ATOMS);
   });

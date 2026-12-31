@@ -346,14 +346,16 @@ function partsOf(doc: Doc, m: Made): { atom: number; shape: Omit<Shape, 'id'> }[
       out.push({ atom: m.atoms[0], shape: { ...shape, orb }, depth: (dir > 0 ? 1e6 : -1e6) + sheet });
     });
   }
-  out.push(...marksOf(doc, m, blended ? surfaceCovers(sites, round(look.size, 1e3)) : null, out.map((p) => p.shape)).map(({ atom, i, shape }) => ({
-    atom, depth: 2e6 + i, shape: { ...shape, orb: { ...orbOf(2 * m.atoms.length + MOST_SHEETS + i, m.up[i], false, tag({ mark: true, ...(shape.text ? {} : { off: true }) }, m.c[i])), behind: undefined, front: true as const } },
-  })));
+  // (the numbers over everything, so that they can be read)
+  for (const { atom, i, shape } of coefParts(doc, m, blended ? surfaceCovers(sites, round(look.size, 1e3)) : null, out.map((p) => p.shape))) {
+    const { behind: _, ...orb } = orbOf(2 * m.atoms.length + MOST_SHEETS + i, m.up[i], true, tag({ mark: true, ...(shape.text ? {} : { off: true }) }, m.c[i]));
+    out.push({ atom, depth: 2e6 + i, shape: { ...shape, orb: { ...orb, front: true } } });
+  }
   return out.sort((p, q) => p.depth - q.depth || p.shape.orb!.part - q.shape.orb!.part);
 }
 
 /** The coefficients to write beside the atoms: of those with nothing drawn for theirs, or all. `covered`: whether a blended surface is over each. One deleted by hand keeps its place, with nothing to see. */
-function marksOf(doc: Doc, m: Made, covered: boolean[] | null, drawn: Omit<Shape, 'id'>[]): { atom: number; i: number; shape: Omit<Shape, 'id'> }[] {
+function coefParts(doc: Doc, m: Made, covered: boolean[] | null, drawn: Omit<Shape, 'id'>[]): { atom: number; i: number; shape: Omit<Shape, 'id'> }[] {
   const top = Math.max(...m.c.map(Math.abs)) || 1, { look } = m, labels: (CoefLabel & { i: number })[] = [], none: { atom: number; i: number; shape: Omit<Shape, 'id'> }[] = [];
   m.atoms.forEach((atom, i) => {
     const a = doc.atoms.get(atom)!;
