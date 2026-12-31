@@ -55,9 +55,9 @@ async function setUp() {
   const ws = new Workspace(host, {
     leave: () => {}, enter: () => {}, changed: () => {}, flash: (m: string) => { flashes.push(m); }, measure,
     beforeWrite: (t: Tab, r: FileRef, n: string, h: 'saved' | 'autosaved') => keeper.beforeWrite(t, r, n, h), written: (t: Tab, r?: FileRef) => keeper.written(t, r),
-    saved: (t: Tab, d: Uint8Array, h: 'saved' | 'autosaved', was: FileRef) => keeper.saved(t, d, h, was), autoSaveFailed: (t: Tab, m: string) => keeper.autoSaveFailed(t, m),
+    saved: (t: Tab, d: Uint8Array, h: 'saved' | 'autosaved', was: FileRef) => keeper.saved(t, d, h, was), autoSaveFailed: (t: Tab, m: string) => keeper.autoSaveFailed(t, m), autoSaves: (t: Tab) => keeper.autoSaveWanted(t),
   } as unknown as WorkspaceHooks);
-  keeper = new Keeper({ ws, prefs: () => ({ ...DEFAULT_KEEP, recoveryMinutes: 0 }), setPrefs: () => {}, flash: () => {}, refresh: () => {} } as never, memoryStore());
+  keeper = new Keeper({ ws, prefs: () => ({ ...DEFAULT_KEEP, autoSave: true, recoveryMinutes: 0 }), setPrefs: () => {}, flash: () => {}, refresh: () => {} } as never, memoryStore());
   disk.set('/share/a.cdxml', { data: drawing(1), modified: 5 });
   await ws.openBytes(new TextEncoder().encode(drawing(1)), 'a.cdxml', { kind: 'path', path: '/share/a.cdxml' }, 'a.cdxml', { modified: 5, size: drawing(1).length });
   const change = (x: number) => { host.edit('draw', () => { host.addAtom(x, 0); }); ws.noteChange(); };
@@ -220,6 +220,13 @@ describe('what a tab is told of a save that a slow drive held', () => {
     void w.to('/home/b.cdxml');
     await vi.advanceTimersByTimeAsync(40_000);
     expect([w.tab.name, w.tab.dirty, w.flashes.join().includes('copy was made')]).toEqual(['b.cdxml', false, false]);
+  });
+  it('AutoSave switched off while it waits for the drive writes nothing', async () => {
+    const w = await setUp(), was = disk.get('/share/a.cdxml')!.data, got = await holdNext(w, 'file_stamp', () => w.ws.save(w.tab, 'autosaved'));
+    w.tab.autoSave = false;
+    go!('ends');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect([got(), disk.get('/share/a.cdxml')!.data === was, w.tab.dirty]).toEqual([false, true, true]);
   });
 });
 

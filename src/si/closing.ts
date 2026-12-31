@@ -1,24 +1,4 @@
-import { ANSWER_MS, KEPT_CLOSE_MS, within } from '../keep/store';
-
-/** A project whose file, or its drive, is being asked for something: since when. */
-export interface Busy { busySince?: number }
-
-/** `work`, on a project file's drive (nothing a person is asked meanwhile), so that what waits behind it can tell a drive that has stopped answering; `slow` is called once if it goes on too long. */
-export async function onDrive<T>(st: Busy, work: Promise<T>, slow?: () => void): Promise<T> {
-  st.busySince = Date.now();
-  const timer = slow && setTimeout(slow, ANSWER_MS);
-  try { return await work; } finally { clearTimeout(timer); delete st.busySince; }
-}
-
-/** Whether the project's drive has not answered for so long that nothing should wait behind it. */
-export const isStuck = (st: Busy | undefined): boolean => st?.busySince !== undefined && Date.now() - st.busySince >= ANSWER_MS;
-
-/** Wait for `p`, or until `stuck` says what it waits for has stopped answering: null then. */
-export async function unlessStuck<T>(p: Promise<T>, stuck: () => boolean): Promise<T | null> {
-  let timer: ReturnType<typeof setInterval> | undefined;
-  const late = new Promise<null>((r) => { if (stuck()) r(null); else timer = setInterval(() => { if (stuck()) r(null); }, 1000); });
-  try { return await Promise.race([p, late]); } finally { clearInterval(timer); }
-}
+import { KEPT_CLOSE_MS, within } from '../keep/store';
 
 /** Said of a project whose save hasn't ended. */
 export const siSlowNote = (name: string): string => `${name} is still being saved. If its drive has stopped answering, your changes are safe in Chemweave’s own copy of the project, which is offered when Chemweave next starts.`;

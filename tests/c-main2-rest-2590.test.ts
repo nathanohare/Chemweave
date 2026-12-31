@@ -179,7 +179,7 @@ describe('an SI project kept in the browser', () => {
     // (a save says so, and no recovery copy is kept of a project that could not be offered back)
     // (a save the person asked for says so; an AutoSave doesn't say it again and again)
     const save = body('async function saveSiWeb(');
-    expect(save).toContain("if (how === 'saved') { const tooBig = await webTooBig(st, data); if (tooBig) flash(tooBig.warning, 15000); }");
+    expect(save).toContain("if (!auto) { const tooBig = await webTooBig(st, data); if (tooBig) flash(tooBig.warning, 15000); }");
     expect(save.match(/await webTooBig\(/g)).toHaveLength(2);
     const copy = body('async function copySiWebNow(');
     // (what is being typed is in the project before it is measured)
