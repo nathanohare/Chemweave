@@ -6,7 +6,7 @@
 
 import { bundledVersions, readNotes, versionsSince } from '../whats-new';
 import { WhatsNewWindow } from './whats-new-window';
-import { appVersion, compareVersions, findRelease, shortNotes, worthOffering, RELEASES_PAGE, type Release, type UpdateChannel } from '../updates';
+import { appVersion, compareVersions, InstalledNotRestarted, findRelease, shortNotes, worthOffering, RELEASES_PAGE, type Release, type UpdateChannel } from '../updates';
 import { onFootChange, windowFoot } from './float-box';
 import { ask, askChoice } from './ask';
 
@@ -232,16 +232,19 @@ export class UpdateUI {
       });
     } catch (e) {
       const why = e instanceof Error ? e.message : String(e);
+      const installed = e instanceof InstalledNotRestarted;
+      const said = installed ? why : `The update didn’t install: ${why}`;
       const wait = at.wait;
       if (at.stage === 'closed' && wait) {
         // the app can't go on safely as it is (AutoSave and recovery copies stopped): start again, the tabs as they were
         const w = wait;
-        restartText(w, `The update didn’t install: ${why}. Chemweave restarts, and your tabs will be restored.`);
-        if (!(await this.host.notInstalled?.(why).catch(() => false))) {
+        if (!installed) restartText(w, `${said}. Chemweave restarts, and your tabs will be restored.`);
+        // (installed, but the restart itself failed: closing by hand is what is left)
+        if (installed || !(await this.host.notInstalled?.(why).catch(() => false))) {
           // (no going on working here: AutoSave, recovery copies and the SI projects' locks are put away,
           // and closing would ask about nothing, so what was typed now would be lost; what was kept
           // comes back at the next start)
-          restartText(w, `The update didn’t install: ${why}. Close Chemweave and start it again to carry on: your tabs, unsaved changes included, will be restored.`);
+          restartText(w, `${said}. Close Chemweave and start it again to carry on: your tabs, unsaved changes included, will be restored.`);
           const quit = this.host.quit;
           if (quit) {
             const go = document.createElement('button');
@@ -255,7 +258,7 @@ export class UpdateUI {
       }
       if (wait) endWindow(wait);
       if (at.stage === 'closing') this.host.keepFailed?.();
-      bar.textContent = `The update didn’t install: ${why}`;
+      bar.textContent = said;
       this.failed = true;
       row.hidden = false;
       // (taller now, with its reason and its buttons back. It stays over an open What's New window, so the failure is seen)

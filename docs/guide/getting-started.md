@@ -57,8 +57,8 @@ Draw with an Apple Pencil or your finger: see [Pen and touch](keyboard-and-mouse
 
 Three file types are offered:
 
-- **`.AppImage`**: runs on most distributions. Make it executable (in your file manager's Properties, or `chmod +x` on the file), then double-click it. The AppImage keeps itself up to date.
-- **`.deb`** (Ubuntu, Debian) and **`.rpm`** (Fedora): install them like any other package. To update, download and install the newer one.
+- **`.AppImage`**: runs on most distributions. Make it executable (in your file manager's Properties, or `chmod +x` on the file), then double-click it. It updates itself.
+- **`.deb`** (Ubuntu, Debian) and **`.rpm`** (Fedora): install them like any other package. They update from the app too: your system asks for your password before it installs the new version. If an older copy says **invalid updater binary format**, or can't install the package, download the newer one and install it by hand once.
 
 ### Updates
 

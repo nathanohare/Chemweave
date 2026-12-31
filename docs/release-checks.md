@@ -51,7 +51,8 @@ Run on at least one KDE Plasma desktop under Wayland, and the GNOME one if there
 - [ ] **Files open in the app.** After installing the `.rpm` or `.deb`, the file manager offers
   Chemweave for `.cdxml`, `.mol` and `.chemsi`, and double-clicking one opens it. Chemweave is in
   the applications menu under Education. (#872)
-- [ ] **Update.** An installed copy of the previous version finds and installs this one.
+- [ ] **Update.** An installed copy of the previous version finds and installs this one: once from
+  the AppImage and once from the `.rpm` or `.deb` (the system asks for the password once).
 
 ## Graphics drivers
 
