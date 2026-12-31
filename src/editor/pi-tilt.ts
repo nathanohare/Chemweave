@@ -6,6 +6,7 @@ import { spaceOf } from '../chem/atom-place';
 import { inPerspective } from '../chem/atom-frame';
 import { clearTurn } from '../chem/pi-orbitals';
 import { times, turnX, turnZ } from '../chem/perspective';
+import { pushAll } from '../io/min-max';
 import { sheetTurn } from './perspective';
 
 /** Settings ▸ Structure Drawing: tilt a flat molecule as it is given π orbitals. */
@@ -23,7 +24,7 @@ export function tiltForPi(doc: Doc, systems: readonly (readonly number[])[]): nu
   const under = new Map<number, { all: Set<number>; own: number[] }>();
   for (const ids of systems) {
     const all = doc.fragmentOf(ids[0]), key = Math.min(...all), s = under.get(key);
-    if (s) s.own.push(...ids); else under.set(key, { all, own: [...ids] });
+    if (s) pushAll(s.own, ids); else under.set(key, { all, own: [...ids] });
   }
   let n = 0;
   for (const { all, own } of under.values()) {
