@@ -8,6 +8,7 @@
 
 import { Molecule, ConformerGenerator, ForceFieldMMFF94 } from 'openchemlib';
 import { axisSenses, keepsHand, readMol, type AxisRanks, type AxisSense } from './axial';
+import { pushAll } from '../io/min-max';
 import { doubleBonds } from './matching';
 import { flipped, flipRings } from './ring-flip';
 import { DEFAULT_SEARCH, allForms, finiteEnergies, fittedRmsd, heavyByMolecule, NOT_RELAXED, symmetryOps, withPopulations, worstRmsd, type SearchOptions } from './conformer-rank';
@@ -397,7 +398,7 @@ function otherChairs(found: Conformer[], cores: Cores, most: number, different: 
       }
     }
     if (!added.length) break;
-    found.push(...added);
+    pushAll(found, added);
   }
 }
 
