@@ -112,6 +112,21 @@ describe('citation numbers Zotero sets while a change is still to be decided', (
     for (const t of [w.t(), decideEverywhere(w.t(), true)]) expect(both(t)).toEqual([['a2', 'b1'], ['a2', 'b1']]);
     expect(both(decideEverywhere(w.t(), false))).toEqual([['a1', 'b2'], ['a1', 'b2']]);
   });
+  it('stay as they are while one deleted after Refresh is still to be decided, in the text and the bibliography, and are right or said to need Refresh after', async () => {
+    const w = await open(base([{ text: 'x' }, objectRun(1), { text: 'y' }, objectRun(2), objectRun(3), objectRun(4)], { 1: cite('a'), 2: cite('b'), 3: cite('a'), 4: { kind: 'bib' } as DocObject }));
+    await w.run(['Document.setDocumentData', [acs]], ['Field.setText', ['1', '1', true]], ['Field.setText', ['2', '2 (p 5)', true]], ['Field.setText', ['3', '1', true]]);
+    w.f.ed.replace(1, 2, []);
+    expect(shows(w.t())).toEqual(['a1', 'b2 (p 5)', 'a1']);
+    expect(bibliography(w.t()).map((e) => e.ref.id)).toEqual(['a', 'b']);
+    w.dm.decideAll(true);
+    expect(w.said.join()).toContain('Refresh');
+  });
+  it('are those of the text before the changes in the Original view', async () => {
+    const w = await open(base([objectRun(1, del), { text: 'x' }, objectRun(2), objectRun(3, ins)], { 1: cite('a'), 2: cite('b'), 3: cite('a') }));
+    await refresh(w);
+    const text = citationTexts(w.t(), (r) => !!r.rev?.startsWith('ins'));
+    expect([text.get(1), text.get(2)]).toEqual(['1', '2']);
+  });
   it('are said to need Refresh after Reject in a numbered style not known here, and stay right after Accept', async () => {
     const ieee = acs.replace('american-chemical-society', 'ieee');
     const w = await open(base([objectRun(1, del), { text: 'x' }, objectRun(2), { text: 'y' }, objectRun(3), objectRun(4)], { 1: numbered('a', '[1]'), 2: cite('b'), 3: cite('a'), 4: cite('a') }));
@@ -229,6 +244,9 @@ describe('Zotero in a document restricted to tracked changes', () => {
   });
   it('can change and delete one’s own citation in a footnote they put in', async () => {
     const w = await open(base([{ text: 'x' }, objectRun(2, { sup: true, rev: 'ins|Coauthor|2026-01-01T00:00:00Z' })], { 1: cite('a'), 2: { kind: 'note', runs: [{ text: 'See ' }, objectRun(1, ins)] } }, restricted));
+    // (theirs can be struck through)
+    const theirs = { ...w.t(), objects: { ...w.t().objects, 2: { kind: 'note', runs: [{ text: 'See ' }, objectRun(1)] } as DocObject } };
+    expect(allowedEdit(theirs, { ...theirs, objects: { ...theirs.objects, 2: { kind: 'note', runs: [{ text: 'See ' }, objectRun(1, del)] } as DocObject } })).toBe(true);
     await w.run(['Field.setCode', ['1', code('z')]]);
     expect(JSON.stringify(w.answers)).not.toContain('protected');
     expect(w.t().objects[1]).not.toMatchObject({ refs: ['a'] });

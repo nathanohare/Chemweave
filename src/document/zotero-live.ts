@@ -28,7 +28,7 @@ import { pushAll } from '../io/min-max';
 import type { TextRun } from '../model';
 import { parseRev, trackedReplace } from './revisions';
 import { nextObjectId, OBJECT_CHAR, type DocObject, type DocText, type HfKey } from './document';
-import { bibliographies, citationNumbers, citationTexts, citeSuper, citeText, fieldOrder, formatOf, leftBehind, piecesText, withCitesRaised, type Piece, type Reference } from './references';
+import { bibliographies, citationNumbers, citationTexts, citeSuper, citeText, fieldOrder, formatOf, piecesText, withCitesRaised, type Piece, type Reference } from './references';
 import { citeFormat } from './cite-styles';
 import { hasDetails, placeRef, readCiteField, styleFromCsl, writeCite, zoteroStyleOf, type CiteLive } from './live-cites';
 
@@ -254,6 +254,27 @@ const isKnownStyle = (t: DocText): boolean => { const id = zoteroStyleOf(t.zoter
 const isNumber = (text: string): boolean => /^[\s\d()[\],–-]*\d[\s\d()[\],–-]*$/.test(text);
 /** Whether a citation begins with a number of a numbered style's, not a year. */
 const startsNumbered = (text: string): boolean => /^[\s([]*\d{1,3}(?!\d)/.test(text);
+
+/**
+ * The citations struck through that Zotero isn't given: those the text still cites, and the old place of one moved with
+ * changes tracked (it would number and shorten the others by them). finish() notes them, and the numbers and the
+ * bibliography made here leave them out too: both must count the same citations.
+ */
+function leftBehind(t: DocText): Set<number> {
+  const out = new Set<number>();
+  const live = new Set(fieldOrder(t, isDeleted));
+  const cited = new Set<string>(), codes = new Set<string>(), struck = new Set<number>();
+  for (const id of fieldOrder(t)) {
+    const o = t.objects[id];
+    if (o?.kind !== 'cite') continue;
+    if (!live.has(id)) { struck.add(id); continue; }
+    cited.add(refsKey(o.refs));
+    if (o.live?.id) codes.add(o.live.id);
+  }
+  // (one with the code of one in the text cites something else since it was moved)
+  for (const id of struck) { const o = t.objects[id]; if (o.kind === 'cite' && (cited.has(refsKey(o.refs)) || (o.live?.id && codes.has(o.live.id)))) out.add(id); }
+  return out;
+}
 
 /** Each footnote's and endnote's number (as Zotero counts notes: each kind on its own, in order; one with a mark of its own isn't counted, and has the number of the one before). */
 function noteNumbers(t: DocText): Map<number, number> {
@@ -715,14 +736,16 @@ class DocStore implements ZoteroStore {
    * worked out here until Zotero's Refresh.
    */
   finish(): void {
-    const t = this.t;
-    if (t === this.start) return;
+    if (this.t === this.start) return;
+    const listed = new Set(this.fields().map((f) => this.moved.get(Number(f.id)) ?? Number(f.id)));
+    // (which ones Zotero wasn't given, for the numbers here: they follow from it)
+    const { zoteroUnlisted: had, ...rest } = this.t;
+    const unlisted = [...new Set(fieldOrder(rest))].filter((id) => rest.objects[id]?.kind === 'cite' && !listed.has(id));
+    const objects = { ...rest.objects }, t: DocText = { ...rest, objects, ...(unlisted.length ? { zoteroUnlisted: unlisted } : {}) };
+    let changed = this.bibs.size > 0 || (had ?? []).join() !== unlisted.join();
     const key = citedKey(t);
-    const objects = { ...t.objects };
-    let changed = this.bibs.size > 0;
     // (one with a page number or words of its own stays as Zotero wrote it)
     const numbers = citationNumbers(t), format = formatOf(t), shown = citationTexts(t);
-    const listed = new Set(this.fields().map((f) => this.moved.get(Number(f.id)) ?? Number(f.id)));
     const numbered = [...new Set(fieldOrder(t))].flatMap((id) => {
       const o = objects[id], was = shown.get(id);
       return o?.kind === 'cite' && o.live?.app === 'zotero' && o.live.text !== undefined && o.refs.length && was && (isNumber(was) || (!listed.has(id) && !startsNumbered(was)))
@@ -737,7 +760,7 @@ class DocStore implements ZoteroStore {
       const o = objects[id];
       if (o?.kind === 'bib' && o.live?.entries) objects[id] = { ...o, live: { ...o.live, for: key } };
     }
-    this.host.change({ ...t, objects });
+    this.host.change(t);
   }
 }
 
