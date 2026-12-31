@@ -573,7 +573,7 @@ const onOneMetal = (ligands: string, after: string): boolean => /\((?:Cp|C5|C6|p
 const LIGAND_NAMES: LigandNames = { neutral: (name) => neutralLigand(name) || NAMED_LIGAND.test(name) || MOLECULE_LIGAND.test(name) || THIOETHER.test(name) || SULFOXIDE.test(name) || AMINE_FIRST.test(name) || smallMolecule(name) !== null };
 
 /** carbeneReading for a label as it is typed: how its H2 beside IPr or IMes is read, where it could be read another way. */
-export const carbeneHydrogens = (label: string): ReturnType<typeof carbeneReading> => (/H2I|I(?:Mes|Pr)H2/.test(label) && (/^[[(]/.test(label) || leadingMetal(label) !== null) ? carbeneReading(label, LIGAND_NAMES) : null);
+export const carbeneHydrogens = (label: string, charge = 0): ReturnType<typeof carbeneReading> => (/H2I|I(?:Mes|Pr)H2/.test(label) && (/^[[(]/.test(label) || leadingMetal(label) !== null) ? carbeneReading(charge === 2 || charge === 3 ? `${label}${charge === 2 ? '²' : '³'}⁺` : label, LIGAND_NAMES) : null);
 
 /**
  * metalFormula for a label with a `charge` set beside it. An amine with its group first, PtCl3PhNH2 with a −, is one or a phenyl and an amide by the
@@ -585,7 +585,7 @@ export function chargedMetalFormula(label: string, charge = 0): string {
 }
 /** An ion in square brackets that ends with an amine with no brackets, [Pd(PPh3)2PhNH2]2+ or K[PtCl3PhNH2], with that amine in its own, or with two hydrides beside IPr by its charge, [Ru(bpy)2IPrH2]2+; null for any other label. */
 export function amineInIon(label: string): string | null {
-  if (label.length < 80 && /H2I(?:Mes|Pr)|I(?:Mes|Pr)H2/.test(label)) return hydrideIon(label, LIGAND_NAMES);
+  if (label.length < 80 && /H2I(?:Mes|Pr)|I(?:Mes|Pr)H2/.test(label)) { const ion = hydrideIon(label, LIGAND_NAMES); if (ion) return ion; }
   if (label.length >= 80 || !/N(?:H2|H?(?:Me|Et)2?)\]/.test(label)) return null;
   const spelled = lastApart(label);
   return spelled === label ? null : spelled;
