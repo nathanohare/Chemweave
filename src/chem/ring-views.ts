@@ -1474,8 +1474,8 @@ export function hydrogensReadBy(doc: Doc, atoms: ReadonlySet<number>, leftOut?: 
   return [...out];
 }
 
-/** A copy of the structures these atoms are in, with a layout applied. */
-function laidOut(doc: Doc, atoms: Set<number>, lay: RingLayout): Doc {
+/** A copy of the structures these atoms are in, their ids kept. */
+export function structuresCopy(doc: Doc, atoms: Iterable<number>): Doc {
   const copy = new Doc();
   copy.style = { ...doc.style };
   const keep = new Set<number>();
@@ -1483,8 +1483,14 @@ function laidOut(doc: Doc, atoms: Set<number>, lay: RingLayout): Doc {
   copy.bulk(() => {
     for (const id of keep) { const a = doc.atoms.get(id)!; copy.addAtom(a.x, a.y, a.z, structuredClone(a)); }
     for (const b of doc.bonds.values()) if (keep.has(b.a1) && keep.has(b.a2)) copy.addBond(b.a1, b.a2, b.order, b.display, structuredClone(b));
-    applyLayout(copy, lay);
   });
+  return copy;
+}
+
+/** A copy of the structures these atoms are in, with a layout applied. */
+function laidOut(doc: Doc, atoms: Set<number>, lay: RingLayout): Doc {
+  const copy = structuresCopy(doc, atoms);
+  copy.bulk(() => applyLayout(copy, lay));
   return copy;
 }
 

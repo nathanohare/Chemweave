@@ -3,6 +3,7 @@
 // Canvas and other screens: coordinators #2634. One describe for each line of changes/b-screens-2634.md, in its order.
 // (Plumbing tests with invented drawings: which atoms, pictures and settings each command is given, no chemistry value worked out.)
 
+import { structuresOf } from '../src/editor/perspective';
 import { spaceOf } from '../src/chem/atom-place';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -308,9 +309,10 @@ describe('an angle typed for a hybrid orbital on a tilted molecule', () => {
 describe('Tilt Molecule for orbitals on a slide with Lock Structures on', () => {
   it('leaves the structure as it is and says that structures are locked', () => {
     const { doc, atoms } = polyene(4), editor = editorOn(doc), said: string[] = [];
+    let crowded = false;
     const turned = { apply: (d: Doc) => { d.updateAtom(atoms[0], { depth: 5 }); } };
     const tilt = made<(ids: number[]) => void>(part('function tiltForOrbitals(', '\n}\n'), 'tiltForOrbitals', {
-      doc, editor, flash: (t: string) => said.push(t), LOCKED_WHY: 'locked', sheetTurn: () => turned, clearTurn: () => 0, spaceOf, times: () => null, turnX: () => null, turnZ: () => null,
+      doc, editor, flash: (t: string) => said.push(t), LOCKED_WHY: 'locked', sheetTurn: () => turned, structuresOf, turnKeepsStereo: () => !crowded, clearTurn: () => 0, spaceOf, times: () => null, turnX: () => null, turnZ: () => null,
     });
     const was = snapshot(doc);
     editor.structuresLocked = true;
@@ -318,6 +320,11 @@ describe('Tilt Molecule for orbitals on a slide with Lock Structures on', () => 
     expect(snapshot(doc)).toBe(was);
     expect(said).toEqual(['locked']);
     editor.structuresLocked = false;
+    crowded = true;
+    tilt(atoms);
+    expect(snapshot(doc)).toBe(was);
+    expect(said[1]).toMatch(/not tilted: a stereocenter/);
+    crowded = false;
     tilt(atoms);
     expect(snapshot(doc)).not.toBe(was);
   });
