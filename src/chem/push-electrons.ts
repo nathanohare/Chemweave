@@ -7,6 +7,7 @@
 // the usual electron bookkeeping (formal charge = valence electrons − non-bonding electrons −
 // bonds), so they don't depend on how the arrows look.
 
+import { nudgeOver } from './atom-place';
 import type { Arrow, Atom, Bond, Doc, Shape } from '../model';
 import { PARTIAL, Doc as Drawing, isMetalAtom, isWedge, outsideValence, turnedOverWedge } from '../model';
 import { doubleBondGap } from '../style';
@@ -1107,7 +1108,7 @@ export function fitAlongside(doc: Drawing, links: [number, number][], moving: Se
         const depth = a.depth === undefined ? undefined : -a.depth;
         if (depth !== undefined) deep.push(id);
         // (no 3-D place, xyz, to turn over: productDrawing leaves it off every atom it copies)
-        doc.updateAtom(id, { x: q.x, y: q.y, ...(h ? { hDot: h === 'dot' ? 'dash' : 'dot' } : {}), ...(depth !== undefined ? { depth } : {}) });
+        doc.updateAtom(id, { x: q.x, y: q.y, ...nudgeOver(a, (p) => apply(flip, turn(p, ang))), ...(h ? { hDot: h === 'dot' ? 'dash' : 'dot' } : {}), ...(depth !== undefined ? { depth } : {}) });
       }
       for (const b of marked) doc.updateBond(b.id, { display: turnedOverWedge(b.display) });
       if (deep.length) layerByDepth(doc, deep);
@@ -1115,7 +1116,7 @@ export function fitAlongside(doc: Drawing, links: [number, number][], moving: Se
     }
   }
   if (plain !== null) {
-    for (const id of moving) { const q = placed(id); doc.updateAtom(id, { x: q.x, y: q.y }); }
+    for (const id of moving) { const q = placed(id); doc.updateAtom(id, { x: q.x, y: q.y, ...nudgeOver(doc.atoms.get(id)!, (p) => turn(p, ang)) }); }
     return turnLin(ang);
   }
   return null;
@@ -1175,7 +1176,7 @@ function capAlongside(doc: Drawing, anchors: number[], mover: number, moving: Se
     const other = place(mul(n, -1));
     if (overlap(other.pts, hard, 1.15) === 0 && (hardHere > 0 || overlap(other.pts, soft) < softHere)) put = other;
   }
-  for (const { id, q } of put.pts) doc.updateAtom(id, { x: q.x, y: q.y });
+  for (const { id, q } of put.pts) doc.updateAtom(id, { x: q.x, y: q.y, ...nudgeOver(doc.atoms.get(id)!, (p) => turn(p, put.ang)) });
   return turnLin(put.ang);
 }
 

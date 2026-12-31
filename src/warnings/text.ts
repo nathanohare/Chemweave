@@ -14,7 +14,10 @@ import { shownProblems } from '../live/visible';
 import { proofedPlace, proofedRuns } from '../document/revisions';
 import { splitParagraphs } from '../text/paragraphs';
 import { slipKey, typeShown, type FileChoices, type WarningPlace } from './control';
+import { drawingTexts, type TextOn } from './drawing-texts';
 import type { WarningId } from './types';
+
+export type { TextOn };
 
 export const SPELLING: WarningId = 'text.misspelled';
 export const GRAMMAR_TYPE: Record<GrammarKind, WarningId> = { repeated: 'text.repeated-word', spaces: 'text.extra-space', 'space-before': 'text.space-before', article: 'text.article', 'small-letter': 'text.small-letter' };
@@ -121,9 +124,6 @@ export const corrections = (word: string): string[] => spellerNow()?.suggestions
 
 // ---------------------------------------------------------------- a drawing's texts
 
-/** Where a text of a drawing is: a text box, a shape's text, a cell of a table, or the table's title or footnotes. */
-export interface TextOn { kind: 'caption' | 'shape'; id: number; cell?: { r: number; c: number }; table?: 'title' | 'notes' }
-
 const checked = new WeakMap<readonly TextRun[], { key: string; slips: Slip[] }>();
 
 /** What slips found before depend on: they are kept while this is the same. */
@@ -143,26 +143,16 @@ function runSlips(runs: readonly TextRun[]): Slip[] {
   return slips;
 }
 
-/** The texts a person wrote in a drawing: not a structure's own ID label or the masses worked out for it. */
-function* texts(doc: Doc): Generator<{ on: TextOn; runs: TextRun[] }> {
-  for (const c of doc.captions.values()) if (c.attach?.role !== 'label' && c.attach?.role !== 'descriptors') yield { on: { kind: 'caption', id: c.id }, runs: c.runs };
-  for (const s of doc.shapes.values()) {
-    if (s.text?.runs.length) yield { on: { kind: 'shape', id: s.id }, runs: s.text.runs };
-    if (s.table) for (const [r, row] of s.table.rows.entries()) for (const [c, cell] of row.entries()) if (cell.runs.length) yield { on: { kind: 'shape', id: s.id, cell: { r, c } }, runs: cell.runs };
-    for (const table of ['title', 'notes'] as const) if (s.table?.[table]?.length) yield { on: { kind: 'shape', id: s.id, table }, runs: s.table[table]! };
-  }
-}
-
 /** Whether any check of text is listed in a file with these choices. */
 export const textListed = (file: FileChoices | undefined): boolean => [SPELLING, ...Object.values(GRAMMAR_TYPE), ...Object.values(FORMAT_TYPE)].some((t) => slipTypeShown(t, 'list', file));
 
 /** Whether a drawing has text to check. */
-export const hasText = (doc: Doc): boolean => !texts(doc).next().done;
+export const hasText = (doc: Doc): boolean => !drawingTexts(doc).next().done;
 
 /** Every slip in a drawing's texts that can be seen, whatever is on, off or ignored. */
 export function drawingSlips(doc: Doc): { on: TextOn; slip: Slip }[] {
   const out: { on: TextOn; slip: Slip }[] = [];
-  for (const { on, runs } of texts(doc)) for (const slip of runSlips(runs)) out.push({ on, slip });
+  for (const { on, runs } of drawingTexts(doc)) for (const slip of runSlips(runs)) out.push({ on, slip });
   if (!out.length) return out;
   const shown = new Set(shownProblems(doc, [...new Map(out.map(({ on }) => [`${on.kind}${on.id}`, { kind: on.kind, id: on.id }])).values()]).map((x) => `${x.kind}${x.id}`));
   return out.filter(({ on }) => shown.has(`${on.kind}${on.id}`));

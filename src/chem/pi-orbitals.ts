@@ -472,6 +472,9 @@ function sheetPaint(look: Pick<PiLook, 'look' | 'colours' | 'flip' | 'clear' | '
 
 const linkOf = (link: string | undefined): { link?: string } => (link ? { link } : {});
 
+/** The place in the stack of the structure an atom is in, if it has one: as editor/stacking.ts (placeOf) reads it. */
+export const stackOf = (doc: Doc, atom: number): number | undefined => [...doc.fragmentOf(atom)].reduce<number | undefined>((top, id) => { const v = doc.atoms.get(id)?.stack; return v !== undefined && (top === undefined || v > top) ? v : top; }, undefined);
+
 /** Put the parts in the drawing (inside an edit), in the place of `was` where given: the same shapes, group and layer as far as they go. */
 function put(doc: Doc, m: Made, was: Shape[] = [], repaint: { paint?: boolean; clear?: boolean } = {}): number[] {
   const slots = [...was].sort((a, b) => (a.z ?? 0) - (b.z ?? 0) || a.id - b.id), first = slots[0];
@@ -505,18 +508,22 @@ function put(doc: Doc, m: Made, was: Shape[] = [], repaint: { paint?: boolean; c
   const common = sharedLook([...hand].flatMap(([k, h]) => (k[0] === 's' || k[0] === 'm' ? [] : [h])));
   // (a lobe deleted by hand stays deleted; one missing beside its other half was taken off in another program)
   for (const k of there.keys()) if (k[0] !== 's' && k[0] !== 'm') { const other = `${k.slice(0, -1)}${1 - Number(k.slice(-1))}`; if (!there.has(other)) off.add(other); }
-  const wanted = partsOf(doc, { ...m, off, marks, typed });
+  const parts = partsOf(doc, { ...m, off, marks, typed });
   // (a link goes with its lobe, or with the whole object where every part had it)
   const links = new Set(was.map((s) => s.link)), linkAll = links.size === 1 ? was[0].link : undefined;
-  // the place in the stack each was given (a file gives every object one) says which side of the structure it is on: once that changes, its depth does
-  const side = (o: OrbitalTag | undefined) => `${!!o?.front}${!!o?.behind}`, restack = slots.some((s) => s.stack !== undefined) && wanted.some(({ atom, shape }) => side(there.get(lobe(shape, atom))?.orb) !== side(shape.orb));
-  const ids: number[] = [];
+  // the place in the stack each was given (a file gives every object one) says which side of the structure it is on: the parts
+  // behind it take the places behind it, each side in order of depth. Once one changes sides, all of them leave their places
+  const side = (o: OrbitalTag | undefined) => `${!!o?.front}${!!o?.behind}`, mine = (p: Part) => there.get(lobe(p.shape, p.atom)), given = slots.some((s) => s.stack !== undefined);
+  const base = given ? stackOf(doc, m.atoms[0]) : undefined, over = (stack: number | undefined, p: Part) => (stack === undefined || base === undefined ? !!p.shape.orb!.front : stack > base), above = (p: Part) => { const s = mine(p); return over(s && (shows(s) || !shows(p.shape)) ? s.stack : undefined, p); };
+  const wanted = given ? [...parts.filter((p) => !above(p)), ...parts.filter(above)] : parts;
+  const restack = given && wanted.some((p, i) => shows(p.shape) && ((!!mine(p) && shows(mine(p)!) && side(mine(p)!.orb) !== side(p.shape.orb)) || (i < slots.length && over(slots[i].stack, p) !== above(p))));
+  const ids: number[] = [], topmost = slots[slots.length - 1]?.stack;
   wanted.forEach(({ atom, shape }, i) => {
     const flat = makePin(doc, 'atom', [atom], shapeCentre(shape), shapeAxis(shape)) ?? undefined;
     const pin = isMark(shape) ? flat : flat && pinIn3d(doc, flat, { up: shape.orb!.up as V3 }), home = there.get(lobe(shape, atom)) ?? first, grp = home ? home.grp : newGrp;
     const whole: Omit<Shape, 'id'> = { ...shape, ...(shows(shape) ? hand.get(lobe(shape, atom)) ?? (isSheet(shape) ? {} : common) : {}), ...(grp !== undefined ? { grp } : {}), ...(home?.grpName ? { grpName: home.grpName } : {}), ...(home?.grpPath ? { grpPath: [...home.grpPath] } : {}), ...linkOf(linkAll ?? there.get(lobe(shape, atom))?.link), ...(pin ? { pin, ...(isMark(shape) && shape.text && !shape.orb!.pi!.at ? { orb: putThere(shape.orb!, pin) } : {}) } : {}), ...(restack ? { stack: undefined } : {}) };
     const s = slots[i];
-    if (!s) { ids.push(doc.addShape({ ...whole, ...(first?.z !== undefined ? { z: slots[slots.length - 1].z } : {}), ...(first?.stack !== undefined && !restack ? { stack: first.stack } : {}) }).id); return; }
+    if (!s) { ids.push(doc.addShape({ ...whole, ...(first?.z !== undefined ? { z: slots[slots.length - 1].z } : {}), ...(topmost !== undefined && !restack && over(topmost, wanted[i]) === above(wanted[i]) ? { stack: topmost } : {}) }).id); return; }
     // (what the part before had and this one hasn't is taken off it)
     const gone = Object.fromEntries(Object.keys(s).filter((key) => !(key in whole) && !['id', 'z', 'stack', 'name', 'alt', 'locked', 'hidden', 'piece'].includes(key)).map((key) => [key, undefined]));
     doc.updateShape(s.id, { ...gone, ...whole });

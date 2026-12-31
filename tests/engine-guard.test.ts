@@ -114,6 +114,14 @@ describe('the worker on very big structures', () => {
     expect(r.results[1]!.info!.formula).toBe('C998H1500');
     stillWorks();
   }, 30000);
+  it('a 700-carbon acid: its pKa sites are listed without asking for its SMILES', () => {
+    const xy = chainXY(700), acid = v3000([...xy, [-1, 1], [-1, -1]], [...Array.from({ length: 699 }, (_, i): [number, number] => [i, i + 1]), [0, 700], [0, 701]])
+      .replace(/(M  V30 70[12]) C/g, '$1 O').replace('M  V30 700 1 1 701', 'M  V30 700 2 1 701');
+    const a = ask({ type: 'analyze', id: 7, mols: [{ molblock: acid, map: [] }] });
+    // Ref: a saturated fatty acid is CnH2nO2 (IUPAC, Compendium of Lipid Nomenclature 1976, Lip-1)
+    expect(a).toMatchObject({ results: [{ formula: 'C700H1400O2', props: { pka: [{ group: 'carboxylic acid' }] } }] });
+    stillWorks();
+  });
   it('says why instead of writing SMILES for a long run, and keeps working', () => {
     expect(ask({ type: 'molToSmiles', id: 4, molblock: chain(700) })).toEqual({ type: 'error', id: 4, message: TOO_DEEP });
     expect(ask({ type: 'smilesToMol', id: 5, smiles: 'C'.repeat(1000) })).toEqual({ type: 'error', id: 5, message: TOO_DEEP });

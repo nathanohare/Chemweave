@@ -174,6 +174,7 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
     marginWidth: { v: 2.5, with: { label: 'OMe' } },
     xyz: { v: [1.5, -2.25, 3] },
     depth: { v: 4.5 },
+    nudge: { v: { dx: 1.5, dy: -2.25 }, with: { depth: 4.5 } },
     group: { v: 'OC', with: { label: 'OMe' } },
     // (ChemDraw's own fragment comes back with the file's new ids in it)
     // (only kept while it still fits the atom; this made-up one is rebuilt from the label, so only what it is for is checked)

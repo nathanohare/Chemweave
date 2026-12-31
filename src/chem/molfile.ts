@@ -20,6 +20,7 @@ import { aromaticAsSingle, kekuleDoubles } from './aromatic';
 import { ringsThroughBond } from './rings-through-bond';
 import { flatStandIn, puckeredSixRing, hydrogensOfGroups, hydrogensReadBy } from './ring-views';
 import { IN_LINE_SINE, cisTrans3d, type V3 } from './perspective';
+import { spaceOf } from './atom-place';
 import { abbreviatedCation, contactAtom, loneIon, loneIonAsFiled, readSpecies, takesContact, type Species } from './species';
 import { labelBridge, laterCentre, type LabelBridge } from './diatomic-bridge';
 import { carboxylateEnds, ordinaryBridge } from './bridge-net';
@@ -2665,7 +2666,7 @@ function keepDepthDoubles(doc: Doc, inSet: Set<number>, atoms: MAtom[], bonds: M
   let deep = false;
   for (const id of inSet) if (doc.atoms.get(id)?.depth !== undefined) { deep = true; break; }
   if (!deep) return;
-  const at3 = (id: number): V3 | null => { const a = doc.atoms.get(id); return a && a.depth !== undefined ? [a.x, a.y, a.depth] : null; };
+  const at3 = (id: number): V3 | null => { const a = doc.atoms.get(id); return a && a.depth !== undefined ? spaceOf(a) : null; };
   // the double bonds written with no stereo mark (read from the picture), by their atoms
   const pairKey = (a: number, b: number) => (a < b ? `${a},${b}` : `${b},${a}`);
   const plainDoubles = new Set<string>();

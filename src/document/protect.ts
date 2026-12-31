@@ -62,9 +62,14 @@ export function allowedEdit(before: DocText, after: DocText): boolean {
   switch (p.edit) {
     case 'readOnly': return canon(before, {}) === canon(after, {});
     case 'comments': return canon(before, { comments: true }) === canon(after, { comments: true });
-    case 'trackedChanges': return !!after.track && canon(before, { comments: true, rejected: true }) === canon(after, { comments: true, rejected: true }) && othersKept(before, after);
+    case 'trackedChanges': return !!after.track && canon(withZoteroOf(before, after), { comments: true, rejected: true }) === canon(after, { comments: true, rejected: true }) && othersKept(before, after);
     case 'forms': return canon(before, { forms: true }) === canon(after, { forms: true });
   }
+}
+
+/** `t` with the Zotero settings of `after`, where they differ: Zotero keeps its style there when it moves the citations, which is tracked. */
+function withZoteroOf(t: DocText, after: DocText): DocText {
+  return after.zoteroPrefs === t.zoteroPrefs ? t : { ...t, zoteroPrefs: after.zoteroPrefs, citeManager: after.citeManager, citeStyle: after.citeStyle };
 }
 
 /**

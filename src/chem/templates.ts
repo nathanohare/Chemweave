@@ -624,7 +624,7 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
     const es = m.enhStereo && m.enhStereo.type !== 'abs' ? { type: m.enhStereo.type, group: groupFor(m.enhStereo.type, m.enhStereo.group ?? 1) } : m.enhStereo;
     if (id !== undefined) {
       shared.add(id);
-      if (opts.move?.has(i)) doc.updateAtom(id, { x: pts[i].x, y: pts[i].y, ...(depth ? { depth: depth[i] } : {}) });
+      if (opts.move?.has(i)) doc.updateAtom(id, { x: pts[i].x, y: pts[i].y, ...(depth ? { depth: depth[i], nudge: undefined } : {}) });
       else if (depth && doc.atoms.get(id)!.depth === undefined) doc.updateAtom(id, { depth: depth[i] });
       // (a shared atom keeps its own H mark and enhanced stereo; one with none takes the
       // template's, as placed: a saved trans-decalin fused onto a drawn ring keeps its fusion H's;
