@@ -117,7 +117,6 @@ describe('detailed pKa sites', () => {
     left('CC(=O)SCC', 0); // S-ethyl thioacetate, not a ketone
     left('CC(=O)OC(C)=O', 0); // acetic anhydride, not an ester
     left('CS(=O)(=O)OC', 0); // methyl mesylate, not a sulfone
-    left('OC(=O)CC(=O)O', 3); // malonic acid's CH₂, which no rule covers
     left('Cn1cn[n+](C)c1', 6); // a 1,2,4-triazolium C–H, not imidazolium
     expect(det('Cn1cn[n+](C)c1').leftOut).toEqual([6]); // and not its N-methyls
     left('C[P+](C)(C)C', 0); // a tetraalkylphosphonium, not Ph₃P⁺CH₃
@@ -143,6 +142,30 @@ describe('detailed pKa sites', () => {
     const r = det('CC([OH2+])CCO');
     expect(r.sites.some((s) => s.atom === 2)).toBe(false);
     expect(r.leftOut).toContain(2);
+  });
+
+  it('leaves out an N–H whose substituents move it far from its parent', () => {
+    // 4-nitroaniline's N–H is 20.9 in DMSO (Bordwell, Algrim and Vanier, J. Org. Chem. 1977, 42, 1817)
+    // and trifluoroacetamide's 17.2 (Bordwell, Acc. Chem. Res. 1988, 21, 456), against aniline's 30.6
+    // and acetamide's 25.5: no parent stands for them
+    expect(det('Nc1ccc(cc1)[N+](=O)[O-]').sites.some((s) => s.rule.endsWith('N–H'))).toBe(false);
+    const tfa = det('NC(=O)C(F)(F)F');
+    expect(tfa.sites.some((s) => s.atom === 0)).toBe(false);
+    expect(tfa.leftOut).toContain(0);
+  });
+
+  it('gives guanine no pyrimidinone N base value', () => {
+    // guanine takes its first proton at N7 of the five-membered ring, pKa 3.3 (Dawson, Elliott,
+    // Elliott and Jones, Data for Biochemical Research, Clarendon Press, 1959): the fused ring's N3
+    // gets no fitted value
+    const r = det('Nc1nc2[nH]cnc2c(=O)[nH]1');
+    expect(r.sites.find((s) => s.kind === 'base')!.atom).toBe(6);
+    expect(r.sites.some((s) => s.rule === 'pyrimidinone N')).toBe(false);
+  });
+
+  it('says nothing is left out for glycine, phosphoric acid or malonic acid', () => {
+    // no source needed: checks that later protons and the C–H beside a carboxylic acid are not counted
+    for (const smi of ['NCC(=O)O', 'OP(=O)(O)O', 'OC(=O)CC(=O)O']) expect(det(smi).leftOut).toEqual([]);
   });
 
   it('lists an amide N–H as a weak acid in DMSO', () => {

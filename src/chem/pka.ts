@@ -648,6 +648,9 @@ export function estimatePka(json: string, extras?: PkaExtras): PkaSite[] {
         // water: 2- and 4-pyrimidinones and their N-methyls, cytosine and its nucleosides; a
         // quarter held back)
         if (r6.some((b) => oxo(b).length)) {
+          // (only in a ring of its own: in a fused one, as in guanine, the other ring's N may be the
+          // basic site, and the fitted value does not cover it)
+          if (r6.some((b) => ringsOf(b).length > 1)) continue;
           const amino = heavy(a).some((c) => r6.includes(c) && heavy(c).some((x) => !r6.includes(x) && z[x] === 7 && !arom.has(x) && ['NH2', 'NHR', 'NR2'].includes(key(x, c))));
           add(a, 'base', 2.0 + (amino ? 2.4 : 0), 'pyrimidinone N');
           continue;
@@ -700,6 +703,10 @@ export function estimatePka(json: string, extras?: PkaExtras): PkaSite[] {
       if (c) extras.weakCH.push({ atom: a, value: CH_PARENTS[c.cls].value, solvent: CH_PARENTS[c.cls].solvent, cls: c.cls, parent: CH_PARENTS[c.cls], features: c.features, bond: 'N–H' });
     }
     for (let a = 0; a < n; a++) {
+      // (a second or third O–H on the same P, S or C as an acid site is a later proton, which is
+      // never calculated, not a site left out)
+      const later = (z[a] === 8 || z[a] === 16) && heavy(a).length === 1 && heavy(heavy(a)[0]).some((o) => o !== a && z[o] === z[a] && withAcid.has(o));
+      if (later) continue;
       if ((z[a] === 8 || z[a] === 16 || z[a] === 34 || z[a] === 7) && hs[a]) extras.candidates.push(a);
       else if (z[a] === 7 && !hs[a] && chg[a] === 0 && (amineN(a) || (arom.has(a) && deg(a) === 2))) extras.candidates.push(a);
     }
@@ -749,6 +756,9 @@ export function estimatePka(json: string, extras?: PkaExtras): PkaSite[] {
     const activating = (b: number) => (arom.has(b) ? z[b] === 6 : nb[b].some(([, bo]) => bo > 1)) || [5, 14, 15, 16, 34].includes(z[b]) || key(b, a) === 'CF3';
     if (!heavy(a).some(activating)) return null;
     const ks = heavy(a).map((b) => key(b, a));
+    // (a carboxylic acid's C–H comes off only after the O–H, from the carboxylate, so it is not
+    // listed, whatever else is on the carbon)
+    if (ks.includes('CO2H')) return null;
     // duplicate-ok: the groups that hold a carbanion's charge, sulfinyl included; pka-why's ACCEPTOR is the ring resonance acceptors and leaves it out
     const STRONG = ['COR', 'CHO', 'CO2R', 'CO2H', 'CONR2', 'CN', 'SO2R', 'SOR', 'NO2'];
     const strong = ks.filter((k) => STRONG.includes(k));
@@ -829,10 +839,17 @@ export function estimatePka(json: string, extras?: PkaExtras): PkaSite[] {
   /** The class of an N–H the rules give no value for (an amide's, an amine's, a pyrrole's): these
    *  are weak acids measured in DMSO. Anything else (a hydrazide, a sulfinamide...) gets none. */
   function weakNHClass(a: number): { cls: string; features: string[] } | null {
+    // Only plain groups keep the parent's value: an alkyl with carbons only on it (and no halogen or
+    // charge one bond further), an unsubstituted phenyl. Anything else (4-nitroaniline's N–H is
+    // ten units below aniline's, trifluoroacetamide's eight below acetamide's) is left out.
+    const plainAlkyl = (b: number, from: number) => sp3C(b) && heavy(b).every((e) => e === from || (z[e] === 6 && chg[e] === 0 && heavy(e).every((x) => ![9, 17, 35, 53].includes(z[x]) && chg[x] === 0)));
+    const plainGroup = (b: number, from: number) => plainAlkyl(b, from) || (arom.has(b) && plainPhenyl(b, from));
     if (arom.has(a)) {
       const r5 = ringsOf(a).find((r) => r.length === 5 && r.every((b) => arom.has(b)));
       if (!r5 || r5.some((b) => b !== a && z[b] !== 6)) return null; // an azole: its own rule
-      // (an indole or carbazole has a rule value; only a pyrrole falls through to here)
+      // (an indole or carbazole has a rule value; only a pyrrole falls through to here, and only
+      // with alkyls at most on its carbons)
+      if (!r5.every((b) => b === a || heavy(b).every((d) => r5.includes(d) || plainAlkyl(d, b)))) return null;
       return { cls: 'pyrrole N–H', features: ['aromatic ring'] };
     }
     if (!nb[a].every(([, bo]) => bo === 1)) return null;
@@ -841,19 +858,23 @@ export function estimatePka(json: string, extras?: PkaExtras): PkaSite[] {
     if (acyl.length === 1) {
       const c = acyl[0];
       const rest = hv.filter((b) => b !== c);
-      if (!rest.every((b) => sp3C(b) || (arom.has(b) && z[b] === 6))) return null;
+      if (!rest.every((b) => plainGroup(b, a))) return null;
       const far = heavy(c).filter((b) => b !== a && !oxo(c).includes(b));
-      if (far.some((b) => z[b] === 8)) return { cls: 'carbamate N–H', features: ['carbonyl'] };
-      if (far.some((b) => z[b] === 7)) return { cls: 'urea N–H', features: ['carbonyl'] };
-      if (!far.every((b) => z[b] === 6)) return null;
+      if (far.length !== 1) return null;
+      const g = far[0];
+      const outer = heavy(g).filter((d) => d !== c);
+      if (z[g] === 8) return outer.every((d) => plainAlkyl(d, g)) ? { cls: 'carbamate N–H', features: ['carbonyl'] } : null;
+      if (z[g] === 7) return !arom.has(g) && nb[g].every(([, bo]) => bo === 1) && outer.every((d) => plainAlkyl(d, g)) ? { cls: 'urea N–H', features: ['carbonyl'] } : null;
+      if (!plainGroup(g, c)) return null;
       if (rest.some((b) => arom.has(b))) return { cls: 'anilide N–H', features: ['carbonyl', 'aryl'] };
       if (rest.length) return { cls: 'N-alkyl amide N–H', features: ['carbonyl'] };
-      return far.some((b) => arom.has(b)) ? { cls: 'aryl amide N–H', features: ['carbonyl', 'aryl'] } : { cls: 'amide N–H', features: ['carbonyl'] };
+      return arom.has(g) ? { cls: 'aryl amide N–H', features: ['carbonyl', 'aryl'] } : { cls: 'amide N–H', features: ['carbonyl'] };
     }
-    if (acyl.length || !hv.every((b) => sp3C(b) || (arom.has(b) && z[b] === 6))) return null;
+    if (acyl.length || !hv.every((b) => plainGroup(b, a))) return null;
     const ar = hv.filter((b) => arom.has(b)).length;
     return ar >= 2 ? { cls: 'diaryl amine N–H', features: ['aryl', 'aryl'] } : ar === 1 ? { cls: 'aryl amine N–H', features: ['aryl'] } : { cls: 'amine N–H', features: [] };
   }
+
 
   /** A carbonyl whose other group is the plain one its class's parent has: a carbon or H for a
    *  ketone or aldehyde, an O–alkyl or O–aryl for an ester, an N with only carbons and hydrogens on
