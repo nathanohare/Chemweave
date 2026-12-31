@@ -38,7 +38,7 @@ describe('the measured compound each site is compared with', () => {
 
   it('gives resonance for phenol against ethanol, and for the nitro group of 4-nitrophenol', () => {
     expect(known('Oc1ccccc1', 'phenol OH')?.reasons.map((f) => f.cls)).toContain('resonance');
-    expect(known('O=[N+]([O-])c1ccc(O)cc1', 'phenol OH')?.reasons.find((f) => f.cls === 'resonance')?.text).toMatch(/lone pair/);
+    expect(known('O=[N+]([O-])c1ccc(O)cc1', 'phenol OH')?.reasons.find((f) => f.cls === 'resonance')?.text).toMatch(/oxygens of the para nitro group/);
   });
 });
 
@@ -55,7 +55,7 @@ describe('sites of one molecule in order', () => {
   // no source needed: these check which effects are told and how, not a value
   it('tells groups along a chain together, near and far', () => {
     const e = sitesOf('OCC(O)CO').find((x) => x.known)!.known!;
-    expect(e.reasons.filter((f) => f.cls === 'induction').map((f) => f.text)).toEqual([expect.stringMatching(/^The two OH groups pull/)]);
+    expect(e.reasons.filter((f) => f.cls === 'induction').map((f) => f.text)).toEqual([expect.stringMatching(/the two OH groups withdraw/)]);
   });
   it('does not call one charge near both sites a gain and a loss', () => {
     // no source needed: the wording only (cysteine's COOH against its SH)
@@ -66,7 +66,7 @@ describe('sites of one molecule in order', () => {
     // no source needed: the wording only (4-methylcatechol's two OH groups)
     const e = sitesOf('Cc1ccc(O)c(O)c1')[0].next!;
     expect([...e.reasons, ...e.against].some((f) => f.cls === 'resonance' && /methyl/.test(f.text))).toBe(false);
-    expect(e.reasons[0].text).toMatch(/methyl group is (meta|para) instead of (meta|para), and pushes less/);
+    expect(e.reasons[0].text).toMatch(/methyl group is (meta|para) instead of (meta|para), where it donates less/);
   });
   it('calls the acid beside an amine a carboxylate, since it has lost its hydrogen by then', () => {
     // no source needed: the wording only (alanine)

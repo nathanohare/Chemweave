@@ -201,15 +201,24 @@ interface Group {
 }
 
 const GROUP_NAME: Record<string, [string, string]> = {
-  NO2: ['nitro group', 'nitro groups'], CN: ['cyano group', 'cyano groups'], CF3: ['CF₃ group', 'CF₃ groups'], CHO: ['aldehyde C=O', 'aldehyde C=O groups'],
-  COR: ['ketone C=O', 'ketone C=O groups'], CO2R: ['ester group', 'ester groups'], CO2H: ['COOH group', 'COOH groups'], CONR2: ['amide group', 'amide groups'],
+  NO2: ['nitro group', 'nitro groups'], CN: ['cyano group', 'cyano groups'], CF3: ['CF₃ group', 'CF₃ groups'], CHO: ['aldehyde group', 'aldehyde groups'],
+  COR: ['ketone carbonyl group', 'ketone carbonyl groups'], CO2R: ['ester group', 'ester groups'], CO2H: ['COOH group', 'COOH groups'], CONR2: ['amide group', 'amide groups'],
   SO2R: ['sulfonyl group', 'sulfonyl groups'], SOR: ['sulfinyl group', 'sulfinyl groups'], CCl3: ['CCl₃ group', 'CCl₃ groups'],
-  CHF2: ['CHF₂ group', 'CHF₂ groups'], CH2F: ['CH₂F group', 'CH₂F groups'], CH2Cl: ['CH₂Cl group', 'CH₂Cl groups'], CH2Br: ['CH₂Br group', 'CH₂Br groups'], CH2I: ['CH₂I group', 'CH₂I groups'], F: ['fluorine', 'fluorines'], Cl: ['chlorine', 'chlorines'], Br: ['bromine', 'bromines'], I: ['iodine', 'iodines'],
-  OH: ['OH group', 'OH groups'], OR: ['ether oxygen', 'ether oxygens'], OCOR: ['ester oxygen', 'ester oxygens'], NH2: ['NH₂ group', 'NH₂ groups'], NR2: ['amino group', 'amino groups'],
-  NHCOR: ['amide nitrogen', 'amide nitrogens'], SR: ['sulfur', 'sulfurs'], Me: ['methyl group', 'methyl groups'], alkyl: ['alkyl group', 'alkyl groups'],
-  aryl: ['aromatic ring', 'aromatic rings'], vinyl: ['C=C', 'C=C bonds'], alkynyl: ['C≡C', 'C≡C bonds'], aza: ['other ring nitrogen', 'other ring nitrogens'],
-  NH3: ['NH₃⁺ group', 'NH₃⁺ groups'], NMe3: ['quaternary N⁺', 'quaternary N⁺ groups'], P: ['P⁺', 'P⁺ groups'], 'O-': ['CO₂⁻ group', 'CO₂⁻ groups'],
+  CHF2: ['CHF₂ group', 'CHF₂ groups'], CH2F: ['CH₂F group', 'CH₂F groups'], CH2Cl: ['CH₂Cl group', 'CH₂Cl groups'], CH2Br: ['CH₂Br group', 'CH₂Br groups'], CH2I: ['CH₂I group', 'CH₂I groups'],
+  F: ['fluorine atom', 'fluorine atoms'], Cl: ['chlorine atom', 'chlorine atoms'], Br: ['bromine atom', 'bromine atoms'], I: ['iodine atom', 'iodine atoms'],
+  OH: ['OH group', 'OH groups'], OR: ['alkoxy group', 'alkoxy groups'], OCOR: ['acyloxy group', 'acyloxy groups'], NH2: ['NH₂ group', 'NH₂ groups'], NR2: ['amino group', 'amino groups'],
+  NHCOR: ['amido group', 'amido groups'], SR: ['sulfide group', 'sulfide groups'], Me: ['methyl group', 'methyl groups'], alkyl: ['alkyl group', 'alkyl groups'],
+  aryl: ['heteroaryl ring', 'heteroaryl rings'], vinyl: ['C=C', 'C=C bonds'], alkynyl: ['alkynyl group', 'alkynyl groups'], aza: ['other ring nitrogen', 'other ring nitrogens'],
+  NH3: ['NH₃⁺ group', 'NH₃⁺ groups'], NMe3: ['quaternary ammonium group', 'quaternary ammonium groups'], P: ['phosphonium group', 'phosphonium groups'], 'O-': ['CO₂⁻ group', 'CO₂⁻ groups'],
 };
+/** Methoxy and aryloxy by their own names, any other ether oxygen (or a mix) as alkoxy. */
+function oxyName(g: Graph, same: Group[]): [string, string] {
+  const all = (fits: (c: number) => boolean) => same.every((q) => to(g, q.atoms[0]).some((c) => c !== q.on && fits(c)));
+  const name = all((c) => sp3Carbon(g, c) && g.hs[c] === 3) ? 'methoxy' : all((c) => g.arom.has(c)) ? 'aryloxy' : 'alkoxy';
+  return [`${name} group`, `${name} groups`];
+}
+/** The electronegative element a group withdraws electron density with, where one atom of it says why. */
+const PULLS_BY: Record<string, string> = { F: 'fluorine', Cl: 'chlorine', Br: 'bromine', I: 'iodine', OH: 'oxygen', OR: 'oxygen', OCOR: 'oxygen', aza: 'nitrogen' };
 const CHARGED = new Set(['NH3', 'NMe3', 'P', 'O-']);
 /** Groups that take a ring's electrons into themselves by resonance, and those that give a lone pair. */
 const ACCEPTOR = new Set(['NO2', 'CN', 'CHO', 'COR', 'CO2R', 'CO2H', 'CONR2', 'SO2R']);
@@ -455,14 +464,17 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
   const acid = kind === 'acid';
   const zr = r.g.z[r.a], zt = t.g.z[t.a];
 
+  /** The conjugate base of what the target is compared with, by name: of one site, where both are in one molecule. */
+  const ion = (x: PkaSubject) => (within ? `the conjugate base formed at ${x.name}` : `the conjugate base of ${x.name}`);
+
   // ---- the atom
   if (zr !== zt) {
     const row = period(zt) - period(zr);
     if (acid) {
-      if (row) add('atom', row > 0 ? -6 : 6, `The negative charge is on ${element(zt)} instead of ${element(zr)}. ${cap(element(row > 0 ? zt : zr))} is larger, so it spreads the charge over more space, and its bond to hydrogen is weaker.`, [t.a]);
-      else add('atom', (EN[zr] - EN[zt]) * 18, `The negative charge is on ${element(zt)} instead of ${element(zr)}. ${cap(element(EN[zt] > EN[zr] ? zt : zr))} is more electronegative, so it holds the charge better.`, [t.a]);
-    } else if (row) add('atom', row > 0 ? -4 : 4, `The lone pair is on ${element(zt)} instead of ${element(zr)}. ${cap(element(row > 0 ? zt : zr))} is larger and its lone pair more spread out, so it bonds to H⁺ less strongly.`, [t.a]);
-    else add('atom', (EN[zr] - EN[zt]) * 18, `The lone pair is on ${element(zt)} instead of ${element(zr)}. ${cap(element(EN[zt] > EN[zr] ? zt : zr))} is more electronegative and holds its lone pair more tightly.`, [t.a]);
+      if (row) add('atom', row > 0 ? -6 : 6, `The conjugate base has its negative charge on ${element(zt)} instead of ${element(zr)}. ${cap(element(row > 0 ? zt : zr))} is larger and more polarizable, so it stabilizes a negative charge better by dispersing it over a larger volume.`, [t.a]);
+      else add('atom', (EN[zr] - EN[zt]) * 18, `The conjugate base has its negative charge on ${element(zt)} instead of ${element(zr)}. ${cap(element(EN[zt] > EN[zr] ? zt : zr))} is more electronegative, so it stabilizes a negative charge better.`, [t.a]);
+    } else if (row) add('atom', row > 0 ? -4 : 4, `The lone pair is on ${element(zt)} instead of ${element(zr)}. ${cap(element(row > 0 ? zt : zr))} is larger and its lone pair more diffuse, so it bonds to H⁺ less strongly.`, [t.a]);
+    else add('atom', (EN[zr] - EN[zt]) * 18, `The lone pair is on ${element(zt)} instead of ${element(zr)}. ${cap(element(EN[zt] > EN[zr] ? zt : zr))} is more electronegative and holds its lone pair more tightly, so the lone pair is less available for protonation.`, [t.a]);
   }
 
   // ---- aromaticity
@@ -479,9 +491,9 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
   if (Math.sign(ra) !== Math.sign(ta)) {
     if (acid) {
       const [who, sign, val, atoms] = ta ? [target.name, -1, ta, t.g.rings.find((q) => q.includes(t.a)) ?? []] as const : [ref.name, 1, ra, []] as const;
-      if (val > 0) add('aromaticity', sign * 16, `Losing H⁺ from ${who} puts a lone pair into the ring, which then has ${val} π electrons all the way around (4n + 2): the conjugate base is aromatic.`, [...atoms]);
-      else add('aromaticity', -sign * 10, `Losing H⁺ from ${who} would give a fully conjugated ring with ${-val} π electrons (4n), which is antiaromatic, so it holds on to its hydrogen.`, [...atoms]);
-    } else add('aromaticity', ta ? -10 : 10, `The nitrogen lone pair of ${ta ? target.name : ref.name} is part of the ring's six aromatic π electrons. Taking a proton there would end the aromaticity.`, ta ? t.g.rings.find((q) => q.includes(t.a)) ?? [] : []);
+      if (val > 0) add('aromaticity', sign * 16, `Deprotonation of ${who} gives a planar, cyclic, fully conjugated conjugate base with ${val} π electrons (4n + 2). It is aromatic, which makes it unusually stable.`, [...atoms]);
+      else add('aromaticity', -sign * 10, `Deprotonation of ${who} would give a cyclic, fully conjugated conjugate base with ${-val} π electrons (4n), which is antiaromatic and unstable.`, [...atoms]);
+    } else add('aromaticity', ta ? -10 : 10, `The nitrogen lone pair of ${ta ? target.name : ref.name} is part of the ring's aromatic sextet. Protonation there would destroy the aromaticity.`, ta ? t.g.rings.find((q) => q.includes(t.a)) ?? [] : []);
   }
 
   // ---- resonance at the site
@@ -493,23 +505,23 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
     const spread = (s: Site) => atomsInWords(s.g, [s.a, ...s.core]);
     const atoms = t.core;
     if (acid) {
-      const text = !has(r) ? `The negative charge does not stay on the ${element(zt)}: resonance spreads it over ${spread(t)}. In ${ref.name} it stays on one ${element(zr)}.`
-        : !has(t) ? `The negative charge stays on one ${element(zt)}. In ${ref.name}, resonance spreads it over ${spread(r)}, which is more stable.`
-          : `Resonance spreads the negative charge over ${spread(t)}, compared with ${spread(r)} in ${ref.name}. ${why(t.g, [t.a, ...t.core], r.g, [r.a, ...r.core], better > 0)}`.trim();
+      const text = !has(r) ? `In the conjugate base, the negative charge is delocalized over ${spread(t)}, which stabilizes it. In ${ion(ref)}, it is localized on one ${element(zr)}.`
+        : !has(t) ? `In the conjugate base, the negative charge is localized on one ${element(zt)}. In ${ion(ref)}, it is delocalized over ${spread(r)}, which is more stable.`
+          : `The negative charge of the conjugate base is delocalized over ${spread(t)}, compared with ${spread(r)} in ${ion(ref)}. ${why(t.g, [t.a, ...t.core], r.g, [r.a, ...r.core], better > 0)}`.trim();
       const rings = (s: Site) => s.g.rings.filter((q) => q.length === 6 && q.every((x) => s.g.arom.has(x)) && to(s.g, s.a).some((x) => q.includes(x))).length;
-      const flat = Math.max(rings(t), rings(r)) > 2 && rings(t) !== rings(r) ? ' Three rings are too crowded to lie flat at once, so the third helps less than the second did.' : '';
+      const flat = Math.max(rings(t), rings(r)) > 2 && rings(t) !== rings(r) ? ' Three rings are too sterically hindered to be coplanar, so the third adds less delocalization than the second.' : '';
       add('resonance', -better * 1.7, text + flat, atoms, has(t) ? { show: 'spread' } : {});
-      // the sp2 carbon the site is on pulls as well, beside the resonance
-      const pull = (s: Site) => (s.family === 'COOH' ? 3 : s.ring?.direct && zt !== 6 ? 1.5 : 0);
+      // the C=O pulls as well, beside the resonance (a phenol's ring carbon is only a carbon: not called induction)
+      const pull = (s: Site) => (s.family === 'COOH' ? 3 : 0);
       if (zt === zr && has(t) !== has(r) && pull(t) + pull(r)) {
         const s = pull(t) ? t : r;
-        add('induction', pull(r) - pull(t), `The ${s.family === 'COOH' ? 'C=O carbon' : 'ring carbon'} next to the ${element(zt)}${s === r ? ` in ${ref.name}` : ''} also pulls electron density away through the σ bond (induction), which stabilizes the negative charge.${s === r ? ` ${cap(target.name)} has no such carbon.` : ''}`, s === t || within ? to(s.g, s.a) : [],
+        add('induction', pull(r) - pull(t), `The adjacent carbonyl group${s === r ? ` of ${ref.name}` : ''} also withdraws electron density inductively, which further stabilizes ${s === r ? 'its' : 'the'} conjugate base.${s === r ? ` ${cap(target.name)} has no such group.` : ''}`, s === t || within ? to(s.g, s.a) : [],
           s.family === 'COOH' && (s === t || within) ? { dipoles: to(s.g, s.a).filter((c) => isCarbonyl(s.g, c)).map((c) => [c, s.g.nb[c].find((b) => b.bo === 2)!.to] as [number, number]) } : {});
       }
     } else {
-      const text = !has(r) ? `The free base is stabilized: resonance spreads the nitrogen lone pair into ${into(t)}, so it is less available to take a proton. Protonation ends that resonance. The lone pair in ${ref.name} stays on nitrogen.`
-        : !has(t) ? `The lone pair stays on nitrogen, ready to take a proton. In ${ref.name}, resonance spreads it into ${into(r)}, which stabilizes that free base.`
-          : `Resonance spreads the lone pair into ${into(t)}${into(t) === into(r) ? `, ${better > 0 ? 'over more atoms' : 'over fewer atoms'} than in ${ref.name}` : ` (in ${ref.name}, into ${into(r)})`}, so it is ${better > 0 ? 'less' : 'more'} available to take a proton.`;
+      const text = !has(r) ? `The nitrogen lone pair is delocalized into ${into(t)}, which stabilizes the free base. This stabilization is lost in the conjugate acid. In ${ref.name}, it is localized on nitrogen.`
+        : !has(t) ? `The lone pair is localized on nitrogen and available for protonation. In ${ref.name}, it is delocalized into ${into(r)}, which stabilizes that free base.`
+          : `The lone pair is delocalized into ${into(t)}${into(t) === into(r) ? `, ${better > 0 ? 'over more atoms' : 'over fewer atoms'} than in ${ref.name}` : ` (in ${ref.name}, into ${into(r)})`}, so it is ${better > 0 ? 'less' : 'more'} available for protonation.`;
       add('resonance', -better * 2, text, atoms, has(t) ? { show: 'spread' } : {});
     }
   }
@@ -520,7 +532,7 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
       // (on a pyridine an O or a halogen gives much less than an amino group: what its constants say it does)
       const given = (s: Site, d: number[]) => { const q = s.family === 'pyridine' ? s.groups.filter((x) => typeof x.place === 'string' && LONE_PAIR.has(x.key) && x.atoms.some((y) => d.includes(y))) : []; return q.length === d.length ? q.reduce((sum, x) => sum + pullOf(s, x).pi, 0) : d.length * 4; };
       const [s, d, name] = dt.length > dr.length ? [t, dt, target.name] as const : [r, dr, ref.name] as const;
-      add('resonance', given(t, dt) - given(r, dr), `Once ${name} is protonated, resonance shares the positive charge with ${d.length === 1 ? `the lone pair on the ${s.g.z[d[0]] === zt ? 'other ' : ''}${element(s.g.z[d[0]])}` : `the lone pairs on ${atomsInWords(s.g, d).replace(/^(\w+) (\w+)$/, (w, n, e) => (e.startsWith(element(zt)) ? `${n} other ${e}` : w))}`}. That stabilizes the protonated form, which alone would make it a stronger base.`, dt.length > dr.length ? dt : [], dt.length > dr.length ? { show: 'protonated' } : {});
+      add('resonance', given(t, dt) - given(r, dr), `In the conjugate acid of ${name}${s.family === 'pyridine' ? ' (protonated at the ring nitrogen)' : ''}, the positive charge is delocalized onto ${d.length === 1 ? `the ${s.g.z[d[0]] === zt ? 'other ' : ''}${element(s.g.z[d[0]])}` : `${atomsInWords(s.g, d).replace(/^(\w+) (\w+)$/, (w, n, e) => (e.startsWith(element(zt)) ? `${n} other ${e}` : w))}`}, which stabilizes it.`, dt.length > dr.length ? dt : [], dt.length > dr.length ? { show: 'protonated' } : {});
     }
   }
   // a carbonyl already fed by an O or N next to it is a poorer place for a new charge (ester or amide against ketone)
@@ -531,7 +543,7 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
     if (carbonyls(t) === carbonyls(r) && ft.length !== fr.length) {
       const [s, c, name] = ft.length > fr.length ? [t, ft[0], target.name] as const : [r, fr[0], ref.name] as const;
       const giver = to(s.g, c).find((x) => order(s.g, x, c) === 1 && [7, 8].includes(s.g.z[x]))!;
-      add('resonance', (ft.length - fr.length) * 5, `In ${name}, the ${element(s.g.z[giver])} next to the C=O already gives it a lone pair by resonance. That stabilizes the starting compound, and leaves the C=O less able to accept the new negative charge.`, ft.length > fr.length ? [c, giver] : []);
+      add('resonance', (ft.length - fr.length) * 5, `In ${name}, the ${element(s.g.z[giver])} bonded to the carbonyl carbon already donates a lone pair to the carbonyl group by resonance. That stabilizes the neutral compound, and leaves the carbonyl group less able to stabilize the negative charge of the conjugate base.`, ft.length > fr.length ? [c, giver] : []);
     }
   }
 
@@ -539,12 +551,12 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
   const ht = hybrid(t.g, t.a), hr = hybrid(r.g, r.a);
   if (zt === zr && ht !== hr && !has(t) && !has(r) && ta === ra) {
     const sp = ['', 'sp', 'sp²', 'sp³'], s = ['', '50%', '33%', '25%'];
-    const text = `The ${acid ? 'negative charge' : 'lone pair'} is in an ${sp[ht]} orbital (${s[ht]} s character) instead of an ${sp[hr]} orbital (${s[hr]}). More s character holds the electrons closer to the nucleus, which ${acid ? 'stabilizes the charge' : 'makes them less available to take a proton'}.`;
+    const text = `${acid ? 'In the conjugate base, the' : 'The'} lone pair occupies an ${sp[ht]} orbital (${s[ht]} s character) instead of an ${sp[hr]} orbital (${s[hr]}). More s character holds the electrons closer to the nucleus, which ${acid ? 'stabilizes the conjugate base' : 'makes them less available for protonation'}.`;
     add('orbital', (ht - hr) * (acid ? 9 : 5.5), text, [t.a]);
   }
   if (!acid) {
     const small = (s: Site) => hybrid(s.g, s.a) === 3 && s.g.rings.some((q) => q.length === 3 && q.includes(s.a));
-    if (small(t) !== small(r)) add('orbital', small(t) ? -3 : 3, `The three-membered ring of ${small(t) ? target.name : ref.name} squeezes its bond angles, which puts more s character in the nitrogen lone pair and holds it closer to the nucleus.`, small(t) ? [t.a] : []);
+    if (small(t) !== small(r)) add('orbital', small(t) ? -3 : 3, `The small bond angles in the three-membered ring of ${small(t) ? target.name : ref.name} give the nitrogen lone pair more s character. It is held closer to the nucleus, which makes it less available for protonation.`, small(t) ? [t.a] : []);
   }
 
   // ---- groups that push or pull
@@ -560,7 +572,7 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
       const pull = (s: Site, l: Group[]) => l.reduce((sum, q) => sum + pullOf(s, q).sigma, 0), pq = pull(t, mine), po = pull(r, theirs), nearer = Math.abs(pq) > Math.abs(po);
       more = more.filter((q) => !mine.includes(q));
       fewer = fewer.filter((q) => !theirs.includes(q));
-      add(CHARGED.has(key) ? 'charge' : 'induction', pq - po, `${cap(many(mine.length, words))} are ${nearer ? 'closer to' : 'farther from'} the ${acid ? 'acidic hydrogen' : 'nitrogen'} than in ${ref.name}. Their effect fades with each bond in between, so here it is ${nearer ? 'stronger' : 'weaker'}.`, mine.flatMap((q) => q.atoms), CHARGED.has(key) ? {} : { dipoles: dipoles(mine, pq < 0) });
+      add(CHARGED.has(key) ? 'charge' : 'induction', pq - po, `${cap(many(mine.length, words))} are ${nearer ? 'closer to' : 'farther from'} the ${acid ? 'acidic hydrogen' : 'nitrogen'} than in ${ref.name}. ${CHARGED.has(key) ? 'Their effect' : 'The inductive effect'} weakens with distance, so it is ${nearer ? 'stronger' : 'weaker'} here.`, mine.flatMap((q) => q.atoms), CHARGED.has(key) ? {} : { dipoles: dipoles(mine, pq < 0) });
     }
     for (const q of [...more]) {
       const o = r.family === t.family || CHARGED.has(q.key) ? fewer.find((x) => x.key === q.key && x.place !== q.place && typeof x.place === typeof q.place) : undefined;
@@ -573,13 +585,13 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
       const diff = pq.sigma + pq.pi - po.sigma - po.pi;
       if (typeof q.place === 'number' && typeof o.place === 'number') {
         const nearer = q.place < o.place;
-        add(CHARGED.has(q.key) ? 'charge' : 'induction', diff, `The ${name} is ${nearer ? 'closer to' : 'farther from'} the ${acid ? 'acidic hydrogen' : 'nitrogen'} than in ${ref.name}. Its effect fades with each bond in between, so here it is ${nearer ? 'stronger' : 'weaker'}.`, q.atoms, CHARGED.has(q.key) ? {} : { dipoles: dipoles([q], pq.sigma < 0) });
+        add(CHARGED.has(q.key) ? 'charge' : 'induction', diff, `The ${name} is ${nearer ? 'closer to' : 'farther from'} the ${acid ? 'acidic hydrogen' : 'nitrogen'} than in ${ref.name}. ${CHARGED.has(q.key) ? 'Its effect' : 'The inductive effect'} weakens with distance, so it is ${nearer ? 'stronger' : 'weaker'} here.`, q.atoms, CHARGED.has(q.key) ? {} : { dipoles: dipoles([q], pq.sigma < 0) });
       } else if (q.key === 'Me' || q.key === 'alkyl') {
-        add('induction', diff, `The ${name} is ${q.place} instead of ${o.place}, and pushes ${diff > 0 ? 'more' : 'less'} electron density toward the ${acid ? 'negative charge' : 'nitrogen'} from there.`, q.atoms, { dipoles: dipoles([q], false) });
+        add('induction', diff, `The ${name} is ${q.place} instead of ${o.place}, where it donates ${diff > 0 ? 'more' : 'less'} electron density to the ${acid ? 'negatively charged' : 'basic'} ${element(zt)}.`, q.atoms, { dipoles: dipoles([q], false) });
       } else {
-        add('induction', pq.sigma - po.sigma, `The ${name} acts through the σ bonds from the ${q.place} position instead of ${o.place}.`, q.atoms, { dipoles: dipoles([q], pq.sigma < 0) });
-        if (q.shares !== o.shares && Math.abs(pq.pi - po.pi) > 0.1) add('resonance', pq.pi - po.pi, q.shares ? `From the ${q.place} position the ${name} shares the ${acid ? 'negative charge' : 'lone pair'} by resonance. From ${o.place} it can't.` : `From the ${q.place} position the ${name} can't share the ${acid ? 'negative charge' : 'lone pair'}: no resonance structure puts it on that ring carbon. From ${o.place} it can.`, q.atoms, q.shares ? { show: 'spread' } : {});
-        else if (Math.abs(pq.pi - po.pi) > 0.1) add('resonance', pq.pi - po.pi, `The ${name} is ${q.place} instead of ${o.place}, so its resonance with the ring ${q.place === 'meta' ? 'does not reach' : 'reaches'} the ring carbon next to the reacting group.`, q.atoms);
+        add('induction', pq.sigma - po.sigma, `The ${name} ${pq.sigma < 0 ? 'withdraws' : 'donates'} electron density inductively from the ${q.place} position instead of ${o.place}.`, q.atoms, { dipoles: dipoles([q], pq.sigma < 0) });
+        if (q.shares !== o.shares && Math.abs(pq.pi - po.pi) > 0.1) add('resonance', pq.pi - po.pi, q.shares ? `With the ${name} ${q.place}, resonance delocalizes the ${acid ? 'negative charge' : 'lone pair'} onto it. With it ${o.place}, no resonance structure does.` : `With the ${name} ${q.place}, no resonance structure delocalizes the ${acid ? 'negative charge' : 'lone pair'} onto it. With it ${o.place}, one does.`, q.atoms, q.shares ? { show: 'spread' } : {});
+        else if (Math.abs(pq.pi - po.pi) > 0.1) add('resonance', pq.pi - po.pi, `The ${name} is ${q.place} instead of ${o.place}, so its resonance effect ${q.place === 'meta' ? 'does not reach' : 'reaches'} the ring carbon bonded to the ${acid ? 'acidic' : 'basic'} group.`, q.atoms);
       }
     }
   }
@@ -590,7 +602,7 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
     more = more.filter((x) => x !== q);
     fewer = fewer.filter((x) => x !== o);
     const name = GROUP_NAME[q.key]?.[0] ?? 'group';
-    add('resonance', pullOf(t, q).pi - pullOf(r, o).pi, `In ${q.twisted ? target.name : ref.name}, the groups on both sides of the ${name} crowd it out of the plane of the ring. Resonance needs the two to be flat, so the ${name} shares less of the ${acid ? 'negative charge' : 'lone pair'}${q.twisted ? '' : ' there than it does here'}.`, q.atoms);
+    add('resonance', pullOf(t, q).pi - pullOf(r, o).pi, `In ${q.twisted ? target.name : ref.name}, the groups on both sides of the ${name} twist it out of the plane of the ring. Resonance requires the two to be coplanar, so the ${name} delocalizes less of the ${acid ? 'negative charge' : 'lone pair'}${q.twisted ? '' : ' there than it does here'}.`, q.atoms);
   }
   const byKind = (groups: Group[]) => { const m = new Map<string, Group[]>(); for (const q of groups) { const k = `${q.key}|${typeof q.place === 'number' ? 'chain' : q.place}|${q.twisted}`; m.set(k, [...(m.get(k) ?? []), q]); } return [...m.values()]; };
   const describe = (s: Site, same: Group[], sign: 1 | -1, resonanceTold = false) => {
@@ -598,7 +610,8 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
     const lostH = !acid && same[0].key === 'CO2H' && s.family === 'amine' && target.pka > 6;
     const q = same[0], n = same.length, words = lostH ? GROUP_NAME['O-']
       : q.key === 'aza' && !s.g.arom.has(s.a) ? ['ring nitrogen', 'ring nitrogens'] as [string, string]
-        : q.key === 'NH3' && same.some((x) => s.g.nb[x.atoms[0]].length > 1) ? ['protonated amine', 'protonated amines'] as [string, string] : GROUP_NAME[q.key];
+        : q.key === 'NH3' && same.some((x) => s.g.nb[x.atoms[0]].length > 1) ? ['protonated amine', 'protonated amines'] as [string, string]
+          : q.key === 'OR' ? oxyName(s.g, same) : GROUP_NAME[q.key];
     if (!words) return;
     // an alkyl group for a hydrogen along a chain is counted under solvation, below
     if ((q.key === 'Me' || q.key === 'alkyl') && typeof q.place === 'number') return;
@@ -610,41 +623,46 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
     // (along a chain, near and far ones together, each counting for as much as it pulls)
     const sigma = same.reduce((sum, x) => sum + pullOf(s, x).sigma, 0) / n, { pi } = pullOf(s, q);
     const damp = (1 - 0.85 ** n) / 0.15;
-    const it = sign > 0 ? cap(many(n, words)) : `${cap(ref.name)} has ${many(n, words).replace(/^the /, n === 1 ? (words[0].startsWith('other ') ? 'an' : /^([aeiou]|NH|OH)/.test(words[0]) ? 'an ' : 'a ') : '')} that`;
     const s1 = n === 1 ? 's' : '';
+    // where the group is: "the para nitro group" on a ring, "on the α-carbon" beside a COOH (with two sites on the drawing, of which one)
+    const onRing = typeof q.place === 'string', toWhat = acid ? (s.family === 'COOH' ? 'COOH' : `${SYMBOL[s.g.z[s.a]]}–H`) : s.family === 'pyridine' ? 'basic ring nitrogen' : 'nitrogen';
+    const before = onRing && !within && q.key !== 'aza' ? `${q.place} ` : '', greek = s.family === 'COOH' && !onRing && same.every((x) => x.place === q.place) ? ['', 'α', 'β', 'γ', 'δ'][q.place as number] : '';
+    const after = greek ? ` on the ${greek}-carbon` : onRing && !before ? ` ${q.place} to the ${toWhat}` : '';
+    const placed = (a: 'the' | 'a') => `${n > 1 ? `${a === 'the' ? 'the ' : ''}${NUMBER[n] ?? n} ${before}${words[1]}` : a === 'the' ? `the ${before}${words[0]}` : !before && words[0].startsWith('other ') ? `an${words[0]}` : `${/^([aeiou]|NH|OH)/.test(before || words[0]) ? 'an' : 'a'} ${before}${words[0]}`}${after}`;
+    const it = sign > 0 ? cap(placed('the')) : `${cap(ref.name)} has ${placed('a')} that`;
     // (another site of the same molecule has its groups on the drawing too)
     const drawnHere = sign > 0 || within, atoms = drawnHere ? same.flatMap((x) => x.atoms) : [];
     const lost = sign < 0 ? ` ${cap(target.name)} doesn't.` : '';
-    const place = typeof q.place === 'string' ? `, ${q.place} to the ${acid ? (s.family === 'COOH' ? 'COOH' : `${SYMBOL[s.g.z[s.a]]}–H`) : s.family === 'pyridine' ? 'ring nitrogen' : 'nitrogen'},` : '';
     if (CHARGED.has(q.key)) {
       const plus = q.key !== 'O-';
       const drawn = q.key === 'NH3' && !same.some((x) => s.g.chg[x.atoms[0]] > 0) ? ' (the amine is protonated at this pH)' : '';
       add('charge', sign * sigma * damp, acid
-        ? `${it}${sign > 0 ? drawn : ''} ${plus ? `put${s1} a positive charge near the new negative one. Opposite charges attract, which stabilizes the conjugate base.` : `already carr${n === 1 ? 'ies' : 'y'} a negative charge. Putting a second one nearby costs energy, because like charges repel.`}${lost}`
-        : `${it}${sign > 0 ? drawn : ''} ${plus ? `already carr${n === 1 ? 'ies' : 'y'} a positive charge, which makes adding a second one nearby harder.` : `carr${n === 1 ? 'ies' : 'y'} a negative charge that attracts the positive one, which stabilizes the protonated form.`}${lost}`, atoms);
+        ? `${it}${sign > 0 ? drawn : ''} ${plus ? `withdraw${s1} electron density inductively and electrostatically stabilize${s1} the negative charge of the conjugate base.` : `already carr${n === 1 ? 'ies' : 'y'} a negative charge. Electrostatic repulsion makes a second negative charge nearby less stable.`}${lost}`
+        : `${it}${sign > 0 ? drawn : ''} ${plus ? `already carr${n === 1 ? 'ies' : 'y'} a positive charge. Electrostatic repulsion makes a second positive charge nearby less stable.` : `electrostatically stabilize${s1} the positive charge of the conjugate acid.`}${lost}`, atoms);
       return;
     }
     const pulls = sigma < 0;
     if (Math.abs(sigma) >= 0.03) {
-      const text = q.key === 'Me' || q.key === 'alkyl'
-        ? `${it}${place} push${s1 ? 'es' : ''} electron density toward the ${acid ? 'negative charge, which destabilizes the conjugate base' : 'nitrogen, which stabilizes the protonated form'}.`
-        : pulls ? `${it}${lostH && sign > 0 ? ' (the acid has lost its H⁺ at this pH)' : ''}${place} pull${s1} electron density away through the σ bonds (induction${q.key === 'alkynyl' ? ': its sp carbon has more s character than an sp³ carbon, so it holds electrons more tightly' : hetero ? `: its ${element(hetero)} is electronegative` : ''}), which ${acid ? `stabilizes the negative charge` : 'destabilizes the positive charge of the protonated form'}.`
-          : `${it}${place} push${s1 ? 'es' : ''} electron density toward the site.`;
-      const cant = q.place === 'meta' && ACCEPTOR.has(q.key) && s.ring?.direct && s.family !== 'pyridine' ? ` From the meta position it can't share the ${acid ? 'charge' : 'lone pair'} by resonance.` : '';
+      const by = q.key === 'alkynyl' ? 'its sp carbon is more electronegative than an sp³ carbon' : hetero ? `its ${element(hetero)} is electronegative` : '', because = sign > 0 && PULLS_BY[q.key] ? `Because ${PULLS_BY[q.key]} is electronegative, ${placed('the')}` : it;
+      const text = !pulls ? `${it} donate${s1} electron density inductively, which ${acid ? 'destabilizes the conjugate base' : 'stabilizes the conjugate acid'}.`
+        : `${because}${lostH && sign > 0 ? ' (the acid has lost its H⁺ at this pH)' : ''} withdraw${s1} electron density inductively${by ? ` (${by})` : ''}, which ${acid ? 'stabilizes the conjugate base' : 'destabilizes the conjugate acid'}.`;
+      const cant = q.place === 'meta' && ACCEPTOR.has(q.key) && s.ring?.direct && s.family !== 'pyridine' ? ` From the meta position, no resonance structure delocalizes the ${acid ? 'negative charge' : 'lone pair'} onto ${n === 1 ? 'it' : 'them'}.` : '';
       add('induction', sign * sigma * damp, text + cant + lost, atoms, drawnHere ? { dipoles: dipoles(same, pulls) } : {});
     }
     if (resonanceTold || Math.abs(pi) < 0.03 || typeof q.place === 'number') return;
-    const meantime = q.twisted ? ' Groups on both sides crowd it out of the plane of the ring, so this effect is weaker than usual.' : '';
+    const meantime = q.twisted ? ` Groups on both sides twist the ${words[0]} out of the plane of the ring, which weakens this effect.` : '';
     if (pi < 0 && (ACCEPTOR.has(q.key) || (q.key === 'aza' && s.family === 'COOH'))) {
-      const oxygens = q.key === 'NO2' ? 'its oxygens' : q.key === 'CN' ? 'its nitrogen' : q.key === 'SO2R' ? 'the sulfonyl oxygens' : 'its C=O oxygen';
-      add('resonance', sign * pi * damp, (q.shares && s.ring?.direct
-        ? acid ? `${it}, being ${q.place}, sit${s1} where resonance puts the negative charge. The conjugate base's lone pair spreads onto ${oxygens} too, which stabilizes it.` : `${it}, being ${q.place}, take${s1} the nitrogen lone pair onto ${oxygens} by resonance. That stabilizes the free base, and protonation ends it.`
-        : acid ? `${it} also draw${s1} π electrons out of the ring from the ${q.place} position, which leaves the ring carbon beside the CO₂⁻ more positive. The charge itself stays on the two carboxylate oxygens.`
-          : `${it} also draw${s1} π electrons out of the ring from the ${q.place} position, which destabilizes the positive charge on the ring nitrogen.`) + meantime + lost, atoms, sign > 0 && q.shares && s.ring?.direct ? { show: 'spread' } : {});
+      const oxygens = `${q.key === 'NO2' || q.key === 'SO2R' ? 'oxygens' : q.key === 'CN' ? `nitrogen${n > 1 ? 's' : ''}` : `carbonyl oxygen${n > 1 ? 's' : ''}`} of ${placed('the')}`;
+      const where = sign > 0 ? 'The' : `In ${ref.name}, the`, none = sign < 0 ? ` ${cap(target.name)} has no such group.` : '';
+      add('resonance', sign * pi * damp, q.shares && s.ring?.direct
+        ? `${where} ${acid ? 'negative charge of the conjugate base is also' : 'nitrogen lone pair is'} delocalized onto the ${oxygens}, which stabilizes ${acid ? 'the conjugate base' : 'the free base. This stabilization is lost in the conjugate acid'}.${meantime}${none}`
+        : `${it} also withdraw${s1} electron density from the ring by resonance, which ${acid ? 'further stabilizes the conjugate base. The negative charge itself is delocalized only over the two carboxylate oxygens' : 'further destabilizes the conjugate acid'}.${meantime}${lost}`, atoms, sign > 0 && q.shares && s.ring?.direct ? { show: 'spread' } : {});
     } else if (pi > 0 && LONE_PAIR.has(q.key)) {
-      add('resonance', sign * pi * damp, `${it}${place} give${s1} a lone pair to the ring by resonance. ${acid ? `That adds electron density ${s.ring?.direct ? 'where the negative charge would spread' : q.place === 'meta' ? 'to the ring that holds the CO₂⁻' : 'next to the negative charge'}, which destabilizes the conjugate base.` : `That ${s.family === 'pyridine' ? q.place === 'meta' ? 'adds electron density to the ring, which stabilizes the positive charge of the protonated form' : 'shares the positive charge of the protonated form, which stabilizes it' : 'pushes electron density back toward the nitrogen, so its lone pair is more available'}.`}${meantime}${lost}`, atoms);
+      // (from ortho or para, a donor's pair goes to the carbon that holds the group, not to where a phenoxide's charge goes)
+      const at = q.place === 'meta' ? 'in the ring' : `at the ring carbon bonded to the ${s.family === 'COOH' ? 'CO₂⁻' : acid ? `${SYMBOL[s.g.z[s.a]]}⁻` : 'nitrogen'}`;
+      add('resonance', sign * pi * damp, `${it} donate${s1} a lone pair into the ring by resonance, which ${acid ? `increases the electron density ${at} and destabilizes the conjugate base` : s.family !== 'pyridine' ? `increases the electron density ${at} and makes the lone pair more available for protonation` : q.place === 'meta' ? 'increases the electron density in the ring and stabilizes the conjugate acid' : 'delocalizes the positive charge of the conjugate acid and stabilizes it'}.${meantime}${lost}`, atoms);
     } else if (q.key === 'aza') {
-      if (Math.abs(pi) >= 0.1) add('resonance', sign * pi * damp, `${it}${place} also accept${s1} ${acid ? 'part of the negative charge' : 'electron density'} by resonance.${lost}`, atoms, sign > 0 && q.shares ? { show: 'spread' } : {});
+      if (Math.abs(pi) >= 0.1) add('resonance', sign * pi * damp, `${it} also ${acid ? `help${s1} delocalize the negative charge` : `withdraw${s1} electron density`} by resonance.${lost}`, atoms, sign > 0 && q.shares ? { show: 'spread' } : {});
     } else if (q.key === 'Me' || q.key === 'alkyl') {
       const f = all[all.length - 1];
       if (f && f.cls === 'induction' && f.atoms.join() === atoms.join()) f.size += Math.abs(pi);
@@ -673,11 +691,11 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
   };
   // (catechol: the same for a phenolate, whose neighbor OH holds the charge)
   const cat = (s: Site) => acid && s.family === 'phenol' && s.groups.some((q) => q.place === 'ortho' && q.key === 'OH');
-  if (cat(t) !== cat(r)) add('hydrogen bond', cat(t) ? -1.3 : 1.3, `In ${cat(t) ? target.name : ref.name}, the neighboring O–H forms a hydrogen bond to the negative oxygen, which stabilizes the conjugate base.`, cat(t) ? t.groups.filter((q) => q.place === 'ortho' && q.key === 'OH').flatMap((q) => q.atoms) : []);
+  if (cat(t) !== cat(r)) add('hydrogen bond', cat(t) ? -1.3 : 1.3, `In ${cat(t) ? 'the conjugate base' : ion(ref)}, the ortho OH group forms an intramolecular hydrogen bond to the negatively charged oxygen, which stabilizes it.`, cat(t) ? t.groups.filter((q) => q.place === 'ortho' && q.key === 'OH').flatMap((q) => q.atoms) : []);
   const ht2 = hb(t), hr2 = hb(r);
-  if (!!ht2 !== !!hr2) add('hydrogen bond', ht2 ? -1.6 : 1.6, `In ${ht2 ? target.name : ref.name}, the ${SYMBOL[(ht2 ? t : r).g.z[(ht2 ?? hr2)!.donor]]}–H beside the carboxylate forms a hydrogen bond to its negative oxygen, which stabilizes the conjugate base.`, ht2 ? [ht2.donor] : []);
+  if (!!ht2 !== !!hr2) add('hydrogen bond', ht2 ? -1.6 : 1.6, `In ${ht2 ? 'the conjugate base' : ion(ref)}, the ortho ${SYMBOL[(ht2 ? t : r).g.z[(ht2 ?? hr2)!.donor]]}–H forms an intramolecular hydrogen bond to a carboxylate oxygen, which stabilizes it.`, ht2 ? [ht2.donor] : []);
   const held = (s: Site) => acid && s.family === 'phenol' && s.groups.some((q) => q.place === 'ortho' && ['NO2', 'CHO', 'COR', 'CO2R', 'CO2H', 'CONR2'].includes(q.key));
-  if (held(t) !== held(r) && !(within && r.family !== t.family)) add('hydrogen bond', held(t) ? 0.5 : -0.5, `The acidic O–H of ${held(t) ? target.name : ref.name} is already hydrogen-bonded to the group beside it, which holds the hydrogen a little more tightly.`, held(t) ? [t.a] : []);
+  if (held(t) !== held(r) && !(within && r.family !== t.family)) add('hydrogen bond', held(t) ? 0.5 : -0.5, `The acidic O–H of ${held(t) ? target.name : ref.name} forms an intramolecular hydrogen bond to the ortho group, which stabilizes the neutral acid.`, held(t) ? [t.a] : []);
 
   // ---- solvation and size
   if (r.family === t.family && (acid ? t.family === 'alcohol' || t.family === 'COOH' : t.family === 'amine' || t.family === 'aniline')) {
@@ -687,21 +705,21 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
     const onN = (s: Site) => to(s.g, s.a).filter((x) => sp3Carbon(s.g, x)).length + (s.family === 'aniline' ? 1 : 0);
     const ct = acid ? carbons(t) : onN(t), cr = acid ? carbons(r) : onN(r);
     if (acid && ct !== cr && t.family === 'COOH') {
-      add('induction', ct - cr, `${cap(ct > cr ? target.name : ref.name)} has a carbon group where ${ct > cr ? ref.name : target.name} has only a hydrogen. A carbon group pushes a little electron density toward the carboxylate, which makes its negative charge slightly less stable.`, ct > cr ? to(t.g, base(t)).filter((x) => !t.own.has(x)) : []);
+      add('induction', ct - cr, `${cap(ct > cr ? target.name : ref.name)} has a carbon group on the carboxylate where ${ct > cr ? ref.name : target.name} has only a hydrogen. The carbon group donates a little electron density, which slightly destabilizes the conjugate base.`, ct > cr ? to(t.g, base(t)).filter((x) => !t.own.has(x)) : []);
     } else if (acid && ct !== cr) {
-      add('solvation', ct - cr, `${cap(ct > cr ? target.name : ref.name)} is more sterically hindered around its negative oxygen, so solvent molecules can't get as close to stabilize the charge.`, ct > cr ? to(t.g, base(t)).filter((x) => x !== t.a) : []);
+      add('solvation', ct - cr, `${ct > cr ? 'The conjugate base' : cap(ion(ref))} is more sterically hindered around its negatively charged oxygen, so the solvent stabilizes it less effectively.`, ct > cr ? to(t.g, base(t)).filter((x) => x !== t.a) : []);
     } else if (acid && t.family === 'COOH') {
       // longer or branched chains beside the carboxylate: a small effect, and only when nothing else differs
       const chain = (s: Site) => { const c = to(s.g, base(s)).find((x) => !s.own.has(x) && sp3Carbon(s.g, x)); return c === undefined ? 0 : to(s.g, c).filter((x) => sp3Carbon(s.g, x)).length; };
       const d = chain(t) - chain(r);
-      if (d && !all.length) add('solvation', d * 0.15, `${cap(d > 0 ? target.name : ref.name)} has a bulkier carbon chain beside the carboxylate, so solvent molecules stabilize its charge a little less well.`);
+      if (d && !all.length) add('solvation', d * 0.15, `${cap(d > 0 ? target.name : ref.name)} has a bulkier carbon chain on the carboxylate, so the solvent stabilizes its conjugate base slightly less effectively.`);
     } else if (!acid && ct !== cr) {
       const d = ct - cr;
       const weak = t.family === 'aniline' ? 0.3 : 1, alkyls = (s: Site | null) => (s ? to(s.g, s.a).filter((x) => sp3Carbon(s.g, x)) : []);
-      add('induction', d * 1.1 * weak, `${cap(d > 0 ? target.name : ref.name)} has more alkyl groups on nitrogen. They push electron density toward it, which stabilizes the positive charge of the protonated form.`, alkyls(d > 0 ? t : within ? r : null), { dipoles: alkyls(d > 0 ? t : within ? r : null).map((x) => [x, (d > 0 ? t : r).a] as [number, number]) });
+      add('induction', d * 1.1 * weak, `${cap(d > 0 ? target.name : ref.name)} has more alkyl groups on nitrogen. They donate electron density inductively, which stabilizes the conjugate acid.`, alkyls(d > 0 ? t : within ? r : null), { dipoles: alkyls(d > 0 ? t : within ? r : null).map((x) => [x, (d > 0 ? t : r).a] as [number, number]) });
       // each N–H lost is a hydrogen bond to water lost by the ammonium ion; it tells most on the last
       const loss = [0, 0.1, 1.1, 3.2];
-      add('solvation', -(loss[ct - (weak < 1 ? 1 : 0)] - loss[cr - (weak < 1 ? 1 : 0)]) * weak, `The protonated form of ${d > 0 ? target.name : ref.name} has fewer N–H bonds, so the solvent stabilizes it less through hydrogen bonds.`, d > 0 ? [t.a] : []);
+      add('solvation', -(loss[ct - (weak < 1 ? 1 : 0)] - loss[cr - (weak < 1 ? 1 : 0)]) * weak, `The conjugate acid of ${d > 0 ? target.name : ref.name} has fewer N–H bonds, so it forms fewer hydrogen bonds to water and is stabilized less by solvation.`, d > 0 ? [t.a] : []);
     }
   }
 
@@ -712,13 +730,13 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
 const cap = (s: string) => s.replace(/^((?:tert|sec|cis|trans|n|o|m|p|[EZRSN,]+)-)?([a-z])/, (_, pre: string | undefined, c: string) => (pre ?? '') + c.toUpperCase());
 
 const CLASS_WORDS: Record<FactorClass, string> = {
-  atom: 'the atom that bears the charge', resonance: 'resonance', induction: 'induction', orbital: 'the type of orbital', aromaticity: 'aromaticity',
-  charge: 'a charge nearby', 'hydrogen bond': 'an internal hydrogen bond', solvation: 'solvation',
+  atom: 'the atom that bears the charge', resonance: 'resonance', induction: 'induction', orbital: 'orbital (hybridization)', aromaticity: 'aromaticity',
+  charge: 'a nearby charge', 'hydrogen bond': 'an intramolecular hydrogen bond', solvation: 'solvation',
 };
 
 function into(s: Site): string {
   const z = new Set(s.core.map((x) => s.g.z[x]));
-  if (z.has(8)) return s.core.some((x) => isCarbonyl(s.g, x) || (s.g.z[x] === 8 && to(s.g, x).some((c) => isCarbonyl(s.g, c)))) ? 'the C=O' : 'the neighboring oxygens';
+  if (z.has(8)) return s.core.some((x) => isCarbonyl(s.g, x) || (s.g.z[x] === 8 && to(s.g, x).some((c) => isCarbonyl(s.g, c)))) ? 'the carbonyl group' : 'the neighboring oxygens';
   return s.core.some((x) => s.g.arom.has(x)) ? 'the aromatic ring' : 'the neighboring π bond';
 }
 
@@ -726,14 +744,14 @@ function into(s: Site): string {
 function why(tg: Graph, ta: number[], rg: Graph, ra: number[], better: boolean): string {
   const count = (g: Graph, l: number[], z: number) => l.filter((x) => g.z[x] === z).length;
   const [wg, wl] = better ? [rg, ra] : [tg, ta], [bg, bl] = better ? [tg, ta] : [rg, ra];
-  const end = `so this is ${better ? 'more' : 'less'} stable.`;
+  const end = `so this conjugate base is ${better ? 'more' : 'less'} stable.`;
   for (const z of [8, 7]) {
     // (an element there is more of in the better one holds the charge better than what the other has instead)
     const instead = [7, 6].filter((x) => x < z && count(wg, wl, x) > count(bg, bl, x));
-    if (count(bg, bl, z) > count(wg, wl, z) && instead.length) return `${cap(element(z))} holds negative charge better than ${list(instead.map(element))}, ${end}`;
+    if (count(bg, bl, z) > count(wg, wl, z) && instead.length) return `${cap(element(z))} is more electronegative than ${list(instead.map(element))}, ${end}`;
     if (count(bg, bl, z) !== count(wg, wl, z)) break;
   }
-  return bl.length > wl.length ? `Spreading it over ${better ? 'more' : 'fewer'} atoms makes it ${better ? 'more' : 'less'} stable.` : '';
+  return bl.length > wl.length ? `Delocalization over ${better ? 'more' : 'fewer'} atoms makes it ${better ? 'more' : 'less'} stable.` : '';
 }
 
 /** Closer than this, no cause is named for the difference: the effects at play are only listed. */

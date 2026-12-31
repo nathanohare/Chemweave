@@ -106,9 +106,9 @@ describe('what the words say', () => {
   it('para nitro shares the phenolate charge, meta nitro only pulls', () => {
     const p = acid(phenol, pNO2), m = acid(phenol, mNO2);
     expect(p.classes).toEqual(['resonance', 'induction']);
-    expect(says(p)).toMatch(/lone pair spreads onto its oxygens too, which stabilizes it/);
+    expect(says(p)).toMatch(/The negative charge of the conjugate base is also delocalized onto the oxygens of the para nitro group, which stabilizes/);
     expect(m.classes).toEqual(['induction']);
-    expect(says(m)).toMatch(/From the meta position it can't share the charge by resonance/);
+    expect(says(m)).toMatch(/From the meta position, no resonance structure delocalizes the negative charge onto it/);
   });
   it('marks the nitro oxygens as sharing the charge only from para', () => {
     // atoms of the SMILES: the nitro oxygens are 6 and 7 in the para compound, 6 and 7 in the meta one
@@ -121,14 +121,14 @@ describe('what the words say', () => {
   it('keeps the charge of 4-nitrobenzoate on the carboxylate', () => {
     const e = acid(benzoic, ['4-nitrobenzoic acid', 'OC(=O)c1ccc([N+](=O)[O-])cc1', 3.44]); // Ref: BMH
     expect([...e.shared].sort((a, b) => a - b)).toEqual([0, 2]);
-    expect(says(e)).toMatch(/stays on the two carboxylate oxygens/);
+    expect(says(e)).toMatch(/is delocalized only over the two carboxylate oxygens/);
   });
   it('puts the aniline lone pair, not a charge, at the center of the reason', () => {
-    expect(says(base(cyclohexylamine, aniline))).toMatch(/free base is stabilized: resonance spreads the nitrogen lone pair into the aromatic ring/);
+    expect(says(base(cyclohexylamine, aniline))).toMatch(/The nitrogen lone pair is delocalized into the aromatic ring, which stabilizes the free base/);
   });
   it('counts identical groups once', () => {
     const e = acid(['chloroacetic acid', 'OC(=O)CCl', 2.86], ['trichloroacetic acid', 'OC(=O)C(Cl)(Cl)Cl', 0.65]); // Ref: DHR, KEY
-    expect(says(e)).toMatch(/^The two chlorines pull /);
+    expect(says(e)).toMatch(/the two chlorine atoms on the α-carbon withdraw /);
   });
 });
 
@@ -204,11 +204,11 @@ describe('groups that are easy to mistake', () => {
     // a carboxylate against an imidazolide and a tetrazolide: fewer atoms, but oxygen instead of nitrogen
     const e = acid(['imidazole', '[nH]1cncc1', 14.4], acetic);
     const spread = e.reasons.find((f) => f.cls === 'resonance')!.text;
-    expect(spread).toMatch(/Oxygen holds negative charge better than nitrogen and carbon, so this is more stable/);
+    expect(spread).toMatch(/Oxygen is more electronegative than nitrogen and carbon, so this conjugate base is more stable/);
     expect(spread).not.toMatch(/fewer atoms/);
   });
   it('a ring nitrogen is not where a benzoate-type charge goes', () => {
-    expect(says(acid(benzoic, ['', 'OC(=O)c1ccncc1', 3.3]))).toMatch(/The charge itself stays on the two carboxylate oxygens/);
+    expect(says(acid(benzoic, ['', 'OC(=O)c1ccncc1', 3.3]))).toMatch(/The negative charge itself is delocalized only over the two carboxylate oxygens/);
   });
   it('counts only alkyl carbons as pushing on nitrogen', () => {
     const e = base(aniline, ['', 'CN(C)c1ccccc1', 5.1, 1]);
@@ -216,7 +216,7 @@ describe('groups that are easy to mistake', () => {
   });
   it('reads the amino group of 4-aminopyrimidine through the ring, past the other ring nitrogen', () => {
     const e = base(pyridine, ['', 'n1cnccc1N', 5.7]);
-    expect([...e.reasons, ...e.against].find((f) => f.cls === 'resonance')?.text).toMatch(/shares the positive charge with the lone pair on the other nitrogen/);
+    expect([...e.reasons, ...e.against].find((f) => f.cls === 'resonance')?.text).toMatch(/positive charge is delocalized onto the other nitrogen/);
   });
   it('gives phthalic acid its internal hydrogen bond, from the O–H of the other COOH', () => {
     const e = acid(benzoic, ['', 'OC(=O)c1ccccc1C(=O)O', 3]);
@@ -252,6 +252,14 @@ describe('two sites of one molecule', () => {
 });
 
 describe('groups read for what they are', () => {
+  it('a para donor adds electron density where the oxygen is, not where its charge goes', () => {
+    // Ref: Gawron 1952, as above
+    const e = acid(phenol, ['', 'Oc1ccc(OC)cc1', 10.16]);
+    expect([...e.reasons, ...e.against].find((f) => f.cls === 'resonance')!.text).toBe('The para methoxy group donates a lone pair into the ring by resonance, which increases the electron density at the ring carbon bonded to the O⁻ and destabilizes the conjugate base.');
+  });
+  it('a ring carbon is not called an inductive effect', () => {
+    expect(acid(ethanol, phenol).reasons.map((f) => f.cls)).toEqual(['resonance']);
+  });
   const all = (e: Explanation) => [...e.reasons, ...e.against];
   it('a sulfoxide pulls, and gives no lone pair to the ring', () => {
     // Ref: methylsulfinyl, σm 0.52 and σp 0.49 (Hansch, Leo and Taft, Chem. Rev. 1991, 91, 165, Table I no. 144); the pKa only sets the order
@@ -267,7 +275,7 @@ describe('groups read for what they are', () => {
     for (const g of ['C(Cl)(Cl)Cl', 'C(F)F', 'CCl']) {
       const e = acid(benzoic, ['', `OC(=O)c1cccc(${g})c1`, 3.9]);
       expect(e.reasons.map((f) => f.cls)).toEqual(['induction']);
-      expect(says(e)).toMatch(/pulls electron density away/);
+      expect(says(e)).toMatch(/withdraws electron density inductively/);
     }
     // no source needed: an ether carbon has no constant here, so nothing is claimed
     expect(all(acid(benzoic, ['', 'OC(=O)c1cccc(COC)c1', 4.1]))).toEqual([]);
@@ -291,7 +299,7 @@ describe('groups read for what they are', () => {
   it('two groups that the other compound has take a plural verb, and one ring nitrogen is "another"', () => {
     // no source needed: the wording, not a value
     const e = acid(['', 'OC(=O)c1cc(Cl)cc(Cl)c1', 3.5], benzoic);
-    expect(says(e)).toMatch(/two chlorines that, meta to the COOH, pull electron density/);
+    expect(says(e)).toMatch(/two meta chlorine atoms that withdraw electron density/);
     expect(says(base(['pyrimidine', 'n1cnccc1', 1.3], pyridine))).toMatch(/has another ring nitrogen/);
   });
 });
@@ -312,11 +320,11 @@ describe('two kinds of site in one molecule', () => {
   });
   it('the two nitrogens of a diamine are not each other’s substituent', () => {
     const e = between('CN(C)CCN', [1, 9, 'tertiary amine'], [5, 10, 'primary amine'], 'base');
-    expect([...e.reasons, ...e.against].map((f) => f.text).join(' ')).not.toMatch(/group that pulls|amino group pulls/);
+    expect([...e.reasons, ...e.against].map((f) => f.text).join(' ')).not.toMatch(/group that withdraws|(amino|NH₂) group withdraws/);
   });
   it('two chlorines nearer one acid than the other are told once', () => {
     const e = between('OC(=O)CCC(Cl)(Cl)C(=O)O', [0, 4, 'carboxylic acid'], [10, 1.5, 'carboxylic acid']);
-    expect(says(e)).toMatch(/The two chlorines are closer to the acidic hydrogen/);
+    expect(says(e)).toMatch(/The two chlorine atoms are closer to the acidic hydrogen/);
     expect(e.against).toEqual([]);
   });
   it('a place on a ring is not compared with a distance along a chain', () => {
@@ -328,7 +336,7 @@ describe('two kinds of site in one molecule', () => {
 it('a meta amino group does not share the charge of a pyridinium', () => {
   // no source needed: resonance from C3 never puts the charge on the ring nitrogen's side; the pKa only sets the order
   const e = base(pyridine, ['', 'n1cccc(N)c1', 6]);
-  expect(says(e)).toMatch(/adds electron density to the ring/);
+  expect(says(e)).toMatch(/increases the electron density in the ring/);
 });
 it('a second ring on nitrogen is not called an alkyl group', () => {
   // no source needed: diphenylamine is a weaker base than aniline by resonance; the pKa only sets the order
