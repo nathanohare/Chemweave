@@ -14376,7 +14376,7 @@ function siSharedAsWay(tab: Tab, p: SiProjectT, st: SiFileState, live: LiveProje
           { value: 'save', label: 'Save Without Them' },
           { value: 'cancel', label: 'Cancel', primary: true },
         ], 'cancel', 'Your changes are safe in Chemweave’s own copy of the project either way. Cancel and try again once the drive answers to keep the earlier versions in the new file too.');
-        if (pick !== 'save' || !isCurrent() || siGone(tab, st)) return false;
+        if (pick !== 'save' || !isCurrent() || siGone(tab, st) || !(await siMayBePlain(file))) return false;
       }
       all = await siTyped(p, (typed) => drive(typed));
       changes = st.counter.changes;
@@ -14442,6 +14442,15 @@ async function isLinkTo(a: string, b: string): Promise<boolean> {
   return x !== null && x === y;
 }
 
+/** Whether a project can be saved at a place without its history, else said why: what others changed is in a folder beside a shared project, so opened there again it would have that, and the history, back. */
+async function siMayBePlain(file: string): Promise<boolean> {
+  const { hasChangesBeside } = await import('./ui/si-share');
+  let why = '';
+  try { if (await inTime(hasChangesBeside(file, siCall), ANSWER_MS, '')) why = 'has a folder of changes beside it, from a shared project of that name, which would bring its earlier versions back'; } catch { why = 'may have a folder of changes beside it, which could not be read and might bring its earlier versions back'; }
+  if (why) await showError(`${baseName(file)} ${why}: choose another name or folder.`);
+  return !why;
+}
+
 /** Project ▸ Save a Copy Without History…: a shared project as it is now in another file, which has none of its earlier versions. The project stays with its own file. */
 async function saveSiWithoutHistory(p: SiProjectT): Promise<void> {
   const tab = siTabOf(p), st = siFileStates.get(p);
@@ -14464,16 +14473,10 @@ async function saveSiWithoutHistory(p: SiProjectT): Promise<void> {
     return true;
   };
   if (await isItself()) return;
-  const { saveSharedTo, savePlainTo, hasChangesBeside } = await import('./ui/si-share');
-  // (what others changed is in a folder beside a shared project: opened there again, the copy would have it, and the history, back)
-  const mayBe = async (): Promise<boolean> => {
-    let why = '';
-    try { if (await inTime(hasChangesBeside(file, siCall), ANSWER_MS, '')) why = 'has a folder of changes beside it, from a shared project of that name, which would bring its earlier versions back'; } catch { why = 'may have a folder of changes beside it, which could not be read and might bring its earlier versions back'; }
-    if (why) await showError(`${baseName(file)} ${why}: choose another name or folder for the copy.`);
-    return !why;
-  };
+  const { saveSharedTo, savePlainTo } = await import('./ui/si-share');
+  const mayBe = (): Promise<boolean> => siMayBePlain(file);
   if (!(await mayBe())) return;
-  let all = true;
+  let all = true, isStopped = false, letGo: (() => void) | null = null;
   const got = await ws.saves.save({
     // (the project stays with its own file)
     owner: tab, isAside: true, ref: { kind: 'path', path: file },
@@ -14489,15 +14492,25 @@ async function saveSiWithoutHistory(p: SiProjectT): Promise<void> {
       const files = await siFiles();
       // (the session does one thing at a time, and would wait here for the drive of the project's own file too: the project as it is now, which the copy is of, needs none)
       const live = ws.saves.hasLate(tab) && (st.live?.isWorking || st.live?.isHeld) ? null : st.live;
-      if (!(await (live ? saveSharedTo(live, file, siCall, true, over) : savePlainTo(st.working, st.counter, file, siCall, (root, to, skip, was) => files.pack(root, to, skip, undefined, was), over)))) throw new SiTaken();
+      if (live) { if (!(await saveSharedTo(live, file, siCall, true, over))) throw new SiTaken(); return; }
+      // (what others changed goes into the project's copy again once that is packed. No longer than this is waited for: the
+      // project's own save may need that copy as soon as its drive answers, and would wait for this one's drive)
+      const end = st.live?.hold();
+      if (end) (st.stops ??= new Map()).set(letGo = () => { isStopped = true; end(); }, file);
+      try {
+        if (!(await savePlainTo(st.working, st.counter, file, siCall, async (root, to, skip, was) => { if (isStopped) throw new Error(PACK_STOPPED); await siPackAs(st, files, root, to, skip, was); }, over))) throw new SiTaken();
+      } finally { if (letGo) st.stops?.delete(letGo); letGo = null; end?.(); }
     },
     apply: () => {
       rememberFile(file);
       if (all) flash(`Saved a copy without its history as ${baseName(file)}.`, 5000); else void showError(siNotAllNote(baseName(file)));
     },
-    failed: (e) => showError(e instanceof SiTaken ? siTakenNote(file) : `${baseName(file)} could not be saved: ${(e instanceof Error ? e.message : String(e)).replace(/\.$/, '')}.`),
+    failed: (e) => (isStopped && siIsStopped(e) ? undefined : showError(e instanceof SiTaken ? siTakenNote(file) : `${baseName(file)} could not be saved: ${(e instanceof Error ? e.message : String(e)).replace(/\.$/, '')}.`)),
   });
-  if (got === 'late') flash(`${baseName(file)} is still being saved. If its drive has stopped answering, the project itself is safe where it is.`, 12000);
+  if (got === 'late' && letGo) {
+    stopSiSaves(st, [...st.stops?.values() ?? []].filter((x) => x !== file));
+    await showError(`${baseName(file)} was not saved, as its drive did not answer in time. The project itself is safe where it is.`);
+  } else if (got === 'late') flash(`${baseName(file)} is still being saved. If its drive has stopped answering, the project itself is safe where it is.`, 12000);
   if (got === 'busy') flash(`${baseName(file)} is still being written by another save: try again in a moment.`, 7000);
 }
 
@@ -14550,7 +14563,9 @@ async function shareSiSaved(tab: Tab, as: SiSavedAsT | null = null): Promise<voi
     return !!live && (live.first.isChanged || !!live.first.brought.length);
   };
   await (siMode?.takeIn(p, share) ?? Promise.resolve()).catch((e: unknown) => { why = e instanceof Error ? e.message : String(e); });
-  if (!live) { p.stopSaving(`${baseName(file)} was saved, but it could not be opened for working on with others${why ? ` (${why})` : ''}. Close it and open it again to go on editing.`); return; }
+  if (!live) { if (p.file === file) p.stopSaving(`${baseName(file)} was saved, but it could not be opened for working on with others${why ? ` (${why})` : ''}. Close it and open it again to go on editing.`); return; }
+  // (saved as another file meanwhile: that one is shared by its own save)
+  if (p.file !== file) { (live as LiveProjectT).leave(); return; }
   st.live = live;
   p.isShared = true;
   showSiShared(p, st, live);
@@ -14746,6 +14761,12 @@ async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string, th
   const auto = how === 'autosaved', isOff = (): boolean => auto && (!!st.discarded || ws.discardChosen(tab) || saveQuestionOpen());
   // (AutoSave has its turn again: nothing waits behind a save under way for it)
   if (auto && ws.saves.isSaving(tab)) return false;
+  // (an earlier save to the project's own file, whose drive answers again, waits only for a Save As without the history that
+  // still writes elsewhere: what is asked for last counts, so that one is given up and the earlier one ends first)
+  if (!auto && !isCopy && p.file && (!to || samePath(to, p.file)) && st.live?.isWaitingForHold) {
+    siGiveUp(tab, p, st, p.file);
+    await inTime(ws.saves.freed({ kind: 'path', path: p.file }), ANSWER_MS, '').catch(() => {});
+  }
   const r = { ok: false, instead: false, isMoved: false };
   let way: SiWay | null = null, file = '', isOwn = false, isBack = false, why = Promise.resolve();
   // (Save As can go first and give the project another file, a slow one as it lands: a save of the file it had is then no save of the project)
