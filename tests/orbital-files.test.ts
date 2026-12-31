@@ -190,3 +190,12 @@ describe('lobes in no group, put into one group in PowerPoint', () => {
     expect([...ids.values()]).toEqual([8, 8]);
   });
 });
+
+it('a coefficient is written for PowerPoint as one line, never wrapped in its small box', async () => {
+  const { doc, atoms } = polyene(4), deck = Deck.blank(new Doc());
+  addPi(doc, atoms, { level: 1, coef: 'all' });
+  const x = strFromU8(unzipSync(await writePptx({ size: deck.size, master: deck.master, slides: [{ layout: 'blank', doc, notes: '' }] }, pptxOpts))['ppt/slides/slide1.xml']);
+  const numbers = x.match(/<p:sp>.*?<\/p:sp>/gs)!.filter((s) => /<a:t>−?0\.\d\d<\/a:t>/.test(s));
+  expect(numbers).toHaveLength(4);
+  for (const s of numbers) expect(s).toMatch(/<a:bodyPr wrap="none" lIns="0" tIns="0" rIns="0" bIns="0"/);
+});

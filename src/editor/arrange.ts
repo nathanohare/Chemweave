@@ -7,6 +7,7 @@ import { Doc, Atom, Caption, Bond, Arrow, Shape, flipsFreely, turnsFreely } from
 import { Vec, Rect, add, sub, normDegrees } from '../geom';
 import { isOrbitalPart } from '../chem/orbitals';
 import { maxOf, minOf } from '../io/min-max';
+import { movedByHand, putThere } from '../chem/pi-labels';
 import { mapArrowPins, mapCurve, mapPin, pointShape, shapeAxis, shiftArrowPins, shiftPin } from '../chem/pins';
 import { arrowPoints, boxOf, shapeBox, unionRect, turnsIn } from '../objects';
 import { frameMembers } from './frames';
@@ -602,7 +603,12 @@ export function transform(doc: Doc, snap: Snapshot, f: (p: Vec) => Vec, mirror: 
   const orbitals = new Set(snap.shapes.filter((s) => s.grp !== undefined && isOrbitalPart(s)).map((s) => s.grp));
   const orbital = (s: Shape) => isOrbitalPart(s) || (s.kind === 'oval' && s.grp !== undefined && orbitals.has(s.grp));
   // (what is stuck to atoms that went with it goes where it was put too: see mapPin)
-  const pinned = (s: Shape): Partial<Shape> => (s.pin ? { pin: mapPin(s.pin, f, moved) } : {});
+  const pinned = (s: Shape): Partial<Shape> => {
+    if (!s.pin) return {};
+    const pin = mapPin(s.pin, f, moved);
+    // (a coefficient that is where it was put still is)
+    return { pin, ...(s.orb?.pi?.mark && !movedByHand(s) ? { orb: putThere(s.orb, pin) } : {}) };
+  };
   for (const s of snap.shapes) {
     // a lone pair's two dots (a bar, a radical ion's dot and sign) go where they are taken, each
     if (s.kind === 'symbol' && shapeAxis(s)) {

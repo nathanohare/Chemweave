@@ -638,7 +638,7 @@ export class StylePanel {
     // (a surface too small or large to be worked out is drawn as lobes, with their settings)
     const lobes = !blended || !objects.some((o) => o.parts.some(isSheet));
     if (lobes) this.check('Size by Coefficient', !look.equal, (v) => set({ equal: !v }), 'Make each lobe as long as its coefficient is large: more of the orbital is on that atom. It does not show distance. Turned off, all lobes are one size and show only the phases, even on atoms with very little of the orbital. Atoms at or very near a node have no lobe either way.');
-    if (lobes && !look.equal) this.number('Cutoff (%)', Math.round((look.cut ?? 0) * 100), 5, 0, MOST_CUT * 100, (v) => set({ cut: v / 100 }), 'Leave out lobes shorter than this percentage of the largest one. 0 draws them all. Coefficients can write a number beside the atoms left out.');
+    if (lobes && !look.equal) this.number('Cutoff (%)', Math.round((look.cut ?? 0) * 100), 5, 0, MOST_CUT * 100, (v) => set({ cut: v / 100 }), 'Leave out lobes shorter than this percentage of the largest one. 0 leaves out only those at nodes. Coefficients can write a number beside the atoms left out.');
     this.coefLabels(look, lobes, (v) => set({ coef: v }));
     if (lobes) {
       this.check('Perspective', !!look.near, (v) => set({ near: v }), 'Draw the lobes nearer to you larger and the farther ones smaller');

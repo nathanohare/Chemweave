@@ -305,7 +305,9 @@ function surfaceOf(atoms: SurfaceAtom[], size: number, ends: readonly (0 | 1)[])
 interface Made { /** The coefficients written until now, by atom, and those of them typed over by hand. */ marks?: ReadonlyMap<number, Shape>; typed?: ReadonlySet<number>; /** Parts deleted by hand, as `atom|end`, `s|sheet` or `m|atom`. */ off?: ReadonlySet<string>; atoms: number[]; c: number[]; look: PiLook; up: V3[]; settings: PiSettings; part: boolean; id: number }
 
 /** The parts, from the back to the front, each with its atom. */
-function partsOf(doc: Doc, m: Made): { atom: number; shape: Omit<Shape, 'id'> }[] {
+function partsOf(doc: Doc, made: Made): { atom: number; shape: Omit<Shape, 'id'> }[] {
+  // (drawn, cut off and written from the values the tags keep, or a later look at those could come out the other way)
+  const m: Made = { ...made, c: made.c.map((v) => round(v, 1e4)) };
   const top = Math.max(...m.c.map(Math.abs)) || 1, look = { ...m.look, line: lobeLine(doc) }, place = new Map(m.atoms.map((a, i) => [a, i]));
   const k = [...(m.settings.bonds ?? [])].flatMap(([key, v]) => { const [a, b] = key.split('-').map(Number); const i = place.get(a), j = place.get(b); return i === undefined || j === undefined ? [] : [[i, j, v]]; });
   // (seen from straight above on a flat drawing they stay behind it, so its labels can be read)
@@ -484,7 +486,7 @@ function upNow(doc: Doc, o: PiObject, atoms: number[]): V3[] {
     const side = sideOf(doc, o), start = upright(doc, o.atoms.filter((a) => a !== undefined)), now = (atoms.length !== o.atoms.length || atoms.some((id) => !o.atoms.includes(id))) && dot(side, start) > 1 - 1e-4 ? upright(doc, atoms) : side;
     return atoms.map(() => now);
   }
-  const at = new Map(atoms.map((id, i) => [id, i])), pins = new Map(o.parts.flatMap((s) => (s.pin?.on === 'atom' ? [[s.pin.ref[0], s.pin]] : [])));
+  const at = new Map(atoms.map((id, i) => [id, i])), pins = new Map(o.parts.flatMap((s) => (isLobe(s) && s.pin?.on === 'atom' ? [[s.pin.ref[0], s.pin]] : [])));
   const up = normalsOf(doc, atoms, (id) => { const p = pins.get(id); return p?.dir3 ? outOfFrame(doc, p, p.dir3) : null; });
   let vote = 0;
   for (const s of o.parts) {
@@ -529,7 +531,7 @@ export function redrawPi(doc: Doc, parts: Shape[], asked: PiPatch = {}, settings
   const within = (v: number) => Math.max(LOBE_SCALES[0], Math.min(LOBE_SCALES[1], v || 1));
   // (lobes of one size, or a drawing made before there was a cutoff, sized by coefficient or blended from now on: as a new one is)
   if ((('equal' in asked && !asked.equal && o.look.equal) || (blended && o.look.style !== 'mo')) && o.look.cut === undefined) { next.cut ??= PI_START.cut; next.coef ??= PI_START.coef; }
-  if (next.cut !== undefined) next.cut = Math.max(0, Math.min(MOST_CUT, next.cut || 0));
+  if (next.cut !== undefined) next.cut = round(Math.max(0, Math.min(MOST_CUT, next.cut || 0)), 1e4);
   if (next.all !== undefined) next.all = within(next.all);
   if (next.scale) { const [a, b] = next.scale.map(within); next.scale = [Math.min(a, b), Math.max(a, b)]; }
   next.level = Math.max(-1, Math.min(sol.result.orbitals.length - 1, Math.round(next.level)));

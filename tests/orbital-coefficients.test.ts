@@ -7,7 +7,7 @@ import { nextStart, PI_START, readPi, redrawPi, shows, type PiPatch } from '../s
 import { lobeLength } from '../src/chem/lobe-3d';
 import { piSurface } from '../src/chem/pi-surface';
 import { followPins } from '../src/chem/pins';
-import { coefText } from '../src/chem/pi-labels';
+import { coefText, movedByHand } from '../src/chem/pi-labels';
 import type { Doc, Shape } from '../src/model';
 import { addPi, build, editorOn, pick, piParts, polyene, snapshot, turn } from './orbital-kit';
 
@@ -250,4 +250,70 @@ it('an old orbital gets the cutoff once it is sized, whatever was chosen for its
   set(doc, { equal: true });
   set(doc, SIZED);
   expect(marks(doc)).toEqual([]);
+});
+
+/** Phenanthrene, as a graph (its orbitals need only the bonds): rings 0-5, 4-5-6-7-8-9 and 8-13. */
+const phenanthrene = () => build(Array.from({ length: 14 }, () => ({})), [[0, 1, 2], [1, 2, 1], [2, 3, 2], [3, 4, 1], [4, 5, 2], [5, 0, 1], [5, 6, 1], [6, 7, 2], [7, 8, 1], [8, 9, 2], [9, 4, 1], [9, 10, 1], [10, 11, 2], [11, 12, 1], [12, 13, 2], [13, 8, 1]]);
+
+it('Swap Phases changes the sign of every number, whatever its next decimals', () => {
+  const { doc, atoms } = phenanthrene();
+  start(doc, atoms, 0, { equal: undefined, coef: 'all' });
+  for (let level = 0; level < 14; level++) {
+    set(doc, { level, flip: false });
+    const was = written(doc, atoms);
+    set(doc, { flip: true });
+    const now = written(doc, atoms);
+    for (const [i, t] of Object.entries(was)) expect(now[Number(i)], `level ${level}, atom ${i}`).toBe(t === '0.00' ? t : t[0] === '−' ? t.slice(1) : `−${t}`);
+  }
+});
+
+it('an atom right at the cutoff has either its lobes or its number, also once the object is outlined', () => {
+  const { doc, atoms } = phenanthrene();
+  start(doc, atoms, 0, SIZED);
+  for (let level = 0; level < 14; level += 3) {
+    set(doc, { level, cut: 0 });
+    const c = readPi(piParts(doc))!.c.map(Math.abs), top = Math.max(...c);
+    for (const cut of new Set(c.map((v) => v / top).filter((v) => v < 0.9))) {
+      set(doc, { cut });
+      doc.edit('Outline', () => { for (const s of piParts(doc)) doc.updateShape(s.id, { lineWidth: 2 }); });
+      expect([...withLobes(doc, atoms), ...Object.keys(written(doc, atoms)).map(Number)].sort((p, q) => p - q), `level ${level}, ${cut}`).toEqual([...atoms.keys()]);
+    }
+  }
+});
+
+it('numbers leave the lobes of a tilted ethylene pointing where they did', () => {
+  const { doc, atoms } = polyene(2);
+  start(doc, atoms, 0, { side: undefined });
+  turn(doc, [1, 0, 0], 60);
+  const ups = () => piParts(doc).filter((s) => !s.orb!.pi!.mark).map((s) => s.orb!.up!.map((v) => Math.round(v * 1e3) / 1e3 || 0)).sort();
+  const was = ups();
+  expect(was.some((u) => Math.abs(u[2]) < 0.9)).toBe(true);
+  set(doc, { coef: 'all' });
+  expect(ups()).toEqual(was);
+  set(doc, { size: 11 });
+  expect(ups()).toEqual(was);
+  // (and turned further, they turn as they do without numbers)
+  const plain = polyene(2);
+  start(plain.doc, plain.atoms, 0, { side: undefined });
+  for (const d of [plain.doc, doc]) { if (d !== doc) turn(d, [1, 0, 0], 60); turn(d, [1, 0, 0], 20); }
+  expect(ups()).toEqual(piParts(plain.doc).map((s) => s.orb!.up!.map((v) => Math.round(v * 1e3) / 1e3 || 0)).sort());
+});
+
+it('the numbers go with the last of the lobes deleted by hand', () => {
+  const { doc, atoms } = nitrobenzene();
+  start(doc, atoms, 0, SIZED);
+  doc.edit('Delete', () => { for (const s of piParts(doc)) if (shows(s)) doc.removeShape(s.id); });
+  expect([...doc.shapes.values()]).toEqual([]);
+});
+
+it('numbers on a two-atom system flipped with it are not taken as moved by hand', () => {
+  HTMLCanvasElement.prototype.getContext = (() => new Proxy<Record<string, unknown>>({}, { get: (_, k) => (k === 'measureText' ? (t: string) => ({ width: 6 * t.length }) : () => undefined), set: () => true })) as never;
+  const { doc, atoms } = polyene(2);
+  start(doc, atoms, 0, { coef: 'all' });
+  const ed = editorOn(doc);
+  for (const way of ['h', 'v'] as const) {
+    pick(ed, atoms, piParts(doc).map((s) => s.id));
+    ed.flip(way);
+    expect(marks(doc).map(movedByHand)).toEqual([false, false]);
+  }
 });

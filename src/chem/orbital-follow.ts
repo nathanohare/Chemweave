@@ -83,13 +83,14 @@ export function sigmaBonds(doc: Doc): void {
 
 /** The coefficients of an orbital that was dragged off its structure go with it: they come loose as its lobes do (chem/pins.ts), however near an atom they are. */
 function looseMarks(doc: Doc): void {
-  const marks: Shape[] = [], held = new Set<number>();
+  const marks: Shape[] = [], held = new Set<number>(), loose = new Set<number>();
   for (const s of doc.shapes.values()) {
     const id = s.orb?.id;
-    if (id === undefined || !s.pin || !isPiPart(s)) continue;
-    if (isMark(s)) marks.push(s); else if (shows(s)) held.add(id);
+    if (id === undefined || !isPiPart(s)) continue;
+    if (isMark(s)) { if (s.pin) marks.push(s); } else if (shows(s)) (s.pin ? held : loose).add(id);
   }
-  for (const s of marks) if (!held.has(s.orb!.id!)) doc.updateShape(s.id, { pin: undefined });
+  // (with no lobe left at all, they were deleted: the numbers go too, see keepObjects)
+  for (const s of marks) if (loose.has(s.orb!.id!) && !held.has(s.orb!.id!)) doc.updateShape(s.id, { pin: undefined });
 }
 
 /** Put every lobe over its structure or behind it as it now belongs: the page rotated, or a label come, gone or moved. One that changes sides leaves the place in the stack it had. */
@@ -163,7 +164,7 @@ export function axesToCarry(doc: Doc, pieces: readonly Iterable<number>[]): Held
   pieces.forEach((ids, k) => { for (const id of ids) pieceOf.set(id, k); });
   const of = orbitalPartsOf(doc);
   for (const s of doc.shapes.values()) {
-    if (!s.orb || s.orb.kind === 's' || s.pin?.on !== 'atom' || s.pin.ref.length > 2) continue;
+    if (!s.orb || s.orb.kind === 's' || s.orb.pi?.mark || s.pin?.on !== 'atom' || s.pin.ref.length > 2) continue;
     const mine = out[pieceOf.get(s.pin.ref[0]) ?? -1];
     if (!mine || mine.has(heldKey(s))) continue;
     // (a flat drawing's p orbital stands up the page for one square to it)
@@ -179,7 +180,7 @@ export function carryAxes(doc: Doc, turned: readonly { held: readonly HeldAxes[]
   const by = new Map(turned.flatMap(({ held, R }) => held.map((h) => [h.key, { h, R }] as const)));
   if (!by.size) return;
   for (const s of doc.shapes.values()) {
-    const got = s.orb && s.pin?.on === 'atom' ? by.get(heldKey(s)) : undefined;
+    const got = s.orb && !s.orb.pi?.mark && s.pin?.on === 'atom' ? by.get(heldKey(s)) : undefined;
     if (!got) continue;
     const { h, R } = got, dir3 = intoFrame(doc, s.pin!, apply(R, h.up)), right3 = h.right && intoFrame(doc, s.pin!, apply(R, h.right));
     if (dir3) doc.updateShape(s.id, { pin: { ...s.pin!, dir3, ...(right3 ? { right3 } : {}) } });
