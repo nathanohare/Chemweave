@@ -24,6 +24,7 @@ import { linkOfRecord } from '../src/io/xls-links';
 import { hasFormatting, htmlToRich } from '../src/text/html';
 import { checkCompounds, type CheckDeps } from '../src/library/check';
 import { cleanCompound } from '../src/library/library';
+import { notTilted } from '../src/editor/pi-tilt';
 import { Doc, type Contents, type ParaStyle } from '../src/model';
 import { resolve } from '../src/morph/mapping';
 import { sceneOf } from '../src/morph/scene';
@@ -312,7 +313,7 @@ describe('Tilt Molecule for orbitals on a slide with Lock Structures on', () => 
     let crowded = false;
     const turned = { apply: (d: Doc) => { d.updateAtom(atoms[0], { depth: 5 }); } };
     const tilt = made<(ids: number[]) => Promise<void>>(part('async function tiltForOrbitals(', '\n}\n'), 'tiltForOrbitals', {
-      doc, editor, flash: (t: string) => said.push(t), LOCKED_WHY: 'locked', sheetTurn: () => turned, structuresOf, turnKeepsStereo: async () => !crowded, whileStill: (_: string, get: () => unknown) => get(), chemSmiles: null, clearTurn: () => 0, spaceOf, times: () => null, turnX: () => null, turnZ: () => null,
+      doc, editor, flash: (t: string) => said.push(t), LOCKED_WHY: 'locked', sheetTurn: () => turned, structuresOf, turnKeepsStereo: async () => (crowded ? 'changed' : 'same'), notTilted, whileStill: (_: string, _atoms: number[], get: () => unknown) => get(), chemSmiles: null, clearTurn: () => 0, spaceOf, times: () => null, turnX: () => null, turnZ: () => null,
     });
     const was = snapshot(doc);
     editor.structuresLocked = true;

@@ -463,7 +463,7 @@ import { newArrowSizes, ACS_1996, ANSWERS_STEP, BOND_END_CHOICES, bondEndPrefs, 
 import { depthShadePrefs, type DepthShade } from './render/depth-shade';
 import { depthShadeFields } from './ui/depth-shade-fields';
 import { bondRoomPrefs } from './chem/bond-room';
-import { applyTilt, piTiltPrefs, tiltForPi, turnKeepsStereo } from './editor/pi-tilt';
+import { applyTilt, notTilted, piTiltPrefs, tiltForPi, turnKeepsStereo } from './editor/pi-tilt';
 import { spaceOf } from './chem/atom-place';
 import { emptyTable, tableFromCells } from './table';
 import type { ArrowKind, OleMark, TableData } from './model';
@@ -2830,7 +2830,7 @@ async function insertPiOrbitals(): Promise<void> {
   // (not a locked structure, nor one with orbitals on it: it stays as it was when they were drawn)
   const drawn = new Set([...there.keys()].flatMap((key) => key.split(',').flatMap((id) => (doc.atoms.has(+id) ? [...doc.fragmentOf(+id)] : []))));
   const under = piTiltPrefs.on ? next.filter((s) => solvePi(s)).map((s) => editor.notHeld(s.atoms.map((a) => a.id))).filter((ids) => ids.length && !drawn.has(ids[0])) : [];
-  const tilt = under.length ? await whileStill('The orbitals were not added', () => tiltForPi(doc, under, chemSmiles)) : null;
+  const tilt = under.length ? await whileStill('The orbitals were not added', under.flat(), () => tiltForPi(doc, under, chemSmiles)) : null;
   if (under.length && !tilt) return;
   if (next.length) doc.edit('π Molecular Orbitals', () => {
     if (tilt) applyTilt(doc, tilt);
@@ -2847,24 +2847,24 @@ async function insertPiOrbitals(): Promise<void> {
   editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set(made) };
   editor.changed();
   revealStylePanel();
-  const left = tilt?.left ?? 0;
-  if (left) flash(`${left > 1 ? `${left} molecules were` : 'The molecule was'} not tilted: a stereocenter or double bond can't be drawn clearly once it is tilted.`, 6000);
+  const flat = tilt && notTilted(tilt.checks);
+  if (flat) flash(flat, 6000);
 }
 /** The chemistry engine's reading of a molfile, by which a tilt must leave the compound as it is. */
 const chemSmiles = (molblock: string): Promise<string | null> => chem.molToSmiles(molblock);
-/** Whether a tilt is being checked: the command pressed again meanwhile waits for nothing more. */
+/** Whether a tilt is being checked. */
 let tiltAsked = false;
-/** Wait for what a tilt is to be; null, with the reason said (`not`: what didn't happen), if the drawing was changed or left meanwhile. */
-async function whileStill<T>(not: string, get: () => Promise<T>): Promise<T | null> {
-  if (tiltAsked) return null;
-  const key = doc.contentsKey, stamp = doc.stamp;
+/** Wait for what a tilt of these atoms is to be; null, with the reason said (`not`: what didn't happen), if the drawing was changed or left, or they were locked, meanwhile. */
+async function whileStill<T>(not: string, atoms: number[], get: () => Promise<T>): Promise<T | null> {
+  if (tiltAsked) { flash('The last molecule is still being read. Try again in a moment.'); return null; }
+  const stamp = doc.stamp, slow = setTimeout(() => flash('Reading the molecule, to tilt it…'), 600);
   tiltAsked = true;
   try {
     const got = await get();
-    if (doc.contentsKey === key && doc.stamp === stamp) return got;
+    if (doc.stamp === stamp && editor.notHeld(atoms).length === atoms.length) return got;
     flash(`${not}: the drawing changed meanwhile. Try again.`, 6000);
     return null;
-  } finally { tiltAsked = false; }
+  } finally { tiltAsked = false; clearTimeout(slow); }
 }
 /** The most π systems given orbitals at once. */
 const MOST_PI = 12;
@@ -2897,10 +2897,10 @@ async function tiltForOrbitals(under: number[]): Promise<void> {
   const z = clearTurn(structures.map((ids) => ids.filter((a) => on.has(a)).map((a) => { const [x, y] = spaceOf(doc.atoms.get(a)!); return { x, y }; })), 0.5 * doc.style.bondLength);
   const R = times(turnX((-68 * Math.PI) / 180), turnZ((z * Math.PI) / 180));
   // (a Haworth projection's groups can come to lie one over another)
-  const keeps = await whileStill('The molecule was not tilted', () => Promise.all(structures.map((ids) => turnKeepsStereo(doc, ids, R, chemSmiles))));
+  const keeps = await whileStill('The molecule was not tilted', atomIds, () => Promise.all(structures.map((ids) => turnKeepsStereo(doc, ids, R, chemSmiles))));
   if (!keeps) return;
-  const kept = structures.filter((_, i) => keeps[i]);
-  if (kept.length < structures.length) flash(`${kept.length ? 'Some molecules were' : 'The molecule was'} not tilted: a stereocenter or double bond can't be drawn clearly from that angle. Use the Perspective tool to choose another.`, 6000);
+  const kept = structures.filter((_, i) => keeps[i] === 'same'), flat = notTilted(keeps);
+  if (flat) flash(`${flat} Use the Perspective tool to choose another angle.`, 6000);
   if (!kept.length) return;
   doc.edit('Tilt Molecule', () => { sheetTurn(doc, kept.flat()).apply(doc, R, true); });
   editor.changed();
@@ -17980,7 +17980,7 @@ const COMMANDS: Record<string, () => unknown> = {
   'mo-diagram': () => void plateFigure('mo', null),
   'd-orbital-splitting': () => void dSplitDiagram(null),
   'p-orbitals': () => void insertOrbital(true),
-  'pi-orbitals': () => void insertPiOrbitals(),
+  'pi-orbitals': () => insertPiOrbitals(),
   orbital: () => void insertOrbital(false),
   gel: () => void plateFigure('gel', null),
   'crystal-structure': () => void plateFigure('crystal', null),

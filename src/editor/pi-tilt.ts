@@ -20,8 +20,11 @@ export const piTiltPrefs = { on: true };
 /** How far it leans back, in degrees: enough for the lobes to be read as standing on it, with the drawing still easy to read. */
 export const PI_TILT = 30;
 
-/** Structures to tilt, and how far each turns; `left`: how many stay flat, as tilted they would no longer show each stereocenter and double bond as drawn. */
-export interface PiTilt { turns: { ids: Set<number>; R: M3 }[]; left: number }
+/** Whether a structure can be turned: it stays the same compound, or it would not, or nobody can tell, as the chemistry engine can't read it (or isn't running). */
+export type TurnCheck = 'same' | 'changed' | 'unread';
+
+/** Structures to tilt, and how far each turns; `checks`: what was found of each that could be, those that stay flat too. */
+export interface PiTilt { turns: { ids: Set<number>; R: M3 }[]; checks: TurnCheck[] }
 
 /**
  * How the structures that these π systems (the atoms of each) are in are to be tilted (applyTilt): each rotated on the page only as far
@@ -41,8 +44,8 @@ export async function tiltForPi(doc: Doc, systems: readonly (readonly number[])[
     const z = clearTurn([at], 0.5 * doc.style.bondLength, 0.002);
     turns.push({ ids: all, R: times(turnX((-PI_TILT * Math.PI) / 180), turnZ((z * Math.PI) / 180)) });
   }
-  const kept = await Promise.all(turns.map(({ ids, R }) => turnKeepsStereo(doc, ids, R, smiles)));
-  return { turns: turns.filter((_, i) => kept[i]), left: kept.filter((k) => !k).length };
+  const checks = await Promise.all(turns.map(({ ids, R }) => turnKeepsStereo(doc, ids, R, smiles)));
+  return { turns: turns.filter((_, i) => checks[i] === 'same'), checks };
 }
 
 /** Tilt them, inside an edit. */
@@ -57,16 +60,26 @@ type Smiles = PerspectiveHost['smiles'];
  * E and Z, names and saved files go by, reads both drawings, so that no configuration changes, goes or appears. One that it
  * still reads but that is no longer drawn clearly doesn't count as kept (sameConfigurations).
  */
-export async function turnKeepsStereo(doc: Doc, atoms: Iterable<number>, R: M3, smiles: Smiles): Promise<boolean> {
+export async function turnKeepsStereo(doc: Doc, atoms: Iterable<number>, R: M3, smiles: Smiles): Promise<TurnCheck> {
   const was = structuresCopy(doc, atoms), copy = structuresCopy(doc, atoms), ids = [...copy.atoms.keys()];
   let unshown = 0;
   copy.edit('Turn', () => { unshown = sheetTurn(copy, ids).apply(copy, R, true); });
-  if (unshown || !sameConfigurations(was, copy, ids)) return false;
+  if (unshown || !sameConfigurations(was, copy, ids)) return 'changed';
   // (with the hydrogens the turn drew to carry a wedge)
   const read = (d: Doc) => smiles(toMolfile(d, [...d.atoms.keys()]).molblock).catch(() => null);
   const [before, after] = await Promise.all([read(was), read(copy)]);
-  // (a drawing the engine can't read has no configuration to lose)
-  return !before || (!!after && sameCompound(before, after, smiles));
+  if (!before || !after) return 'unread';
+  return await sameCompound(before, after, smiles) ? 'same' : 'changed';
+}
+
+/** Why some molecules were not tilted, to tell the person, or null when all were. */
+export function notTilted(checks: readonly TurnCheck[]): string | null {
+  const flat = checks.filter((c) => c !== 'same');
+  if (!flat.length) return null;
+  const why = !flat.includes('unread') ? "a stereocenter or double bond can't be drawn clearly once tilted"
+    : !flat.includes('changed') ? "the chemistry engine can't read the drawing, to check that it stays the same compound"
+      : "they may not stay the same compounds";
+  return `${checks.length === 1 ? 'The molecule was' : `${flat.length} of ${checks.length} molecules were`} not tilted: ${why}.`;
 }
 
 /** Whether a structure is drawn as a projection, which means what it does only as it lies on the page: a Haworth, Fischer or Newman projection. */

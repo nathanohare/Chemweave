@@ -17,7 +17,8 @@ import { toMolfile } from '../src/chem/molfile';
 import { spaceOf } from '../src/chem/atom-place';
 import { times, turnX, turnZ } from '../src/chem/perspective';
 import { sheetTurn, structuresOf } from '../src/editor/perspective';
-import { applyTilt, piTiltPrefs, tiltForPi, turnKeepsStereo } from '../src/editor/pi-tilt';
+import { applyTilt, notTilted, piTiltPrefs, tiltForPi, turnKeepsStereo } from '../src/editor/pi-tilt';
+import type { Editor } from '../src/editor/editor';
 import { Doc } from '../src/model';
 import { ACS_1996 } from '../src/style';
 import { freePlacement, placeTemplate, templateById } from '../src/chem/templates';
@@ -30,18 +31,19 @@ const code = ['function insertPiOrbitals(', 'function tiltForOrbitals(', 'functi
 let RDKit: any;
 beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
 /** The chemistry engine's SMILES of a molfile, or of a drawing. */
-const canon = (text: string): string | null => { const m = RDKit.get_mol(text); if (!m) return null; try { return m.get_smiles(); } finally { m.delete(); } };
+const canon = (text: string): string | null => { const m = RDKit.get_mol(text); if (!m) return null; try { return m.is_valid() ? m.get_smiles() : null; } finally { m.delete(); } };
 const read = (doc: Doc) => canon(toMolfile(doc, [...doc.atoms.keys()]).molblock)!;
 
 /** π Molecular Orbitals, or Tilt Molecule, as the app runs it, with these atoms selected; `during`: what happens while the engine reads. */
-async function insert(doc: Doc, atoms: number[], lock = false, { command = 'insertPiOrbitals', during = () => {} } = {}): Promise<string[]> {
+async function insert(doc: Doc, atoms: number[], lock = false, { command = 'insertPiOrbitals', during = (_: Editor) => {}, twice = false } = {}): Promise<string[]> {
   const editor = editorOn(doc), said: string[] = [];
   editor.structuresLocked = lock;
   editor.sel = { atoms: new Set(atoms), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
-  const chemSmiles = async (text: string) => { during(); return canon(text); };
-  const deps = { doc, editor, finishTyping: () => {}, flash: (t: string) => said.push(t), WHY: {}, NO_PI: {}, MOST_PI: 12, piChoice: PI_START, piSystems, solvePi, orbitalsAmong, isPiPart, atomsKey, pushAll, putPi, piTiltPrefs, tiltForPi, applyTilt, chemSmiles, revealStylePanel: () => {}, structuresOf, clearTurn, spaceOf, times, turnX, turnZ, turnKeepsStereo, sheetTurn };
+  const chemSmiles = async (text: string) => { await Promise.resolve(); during(editor); return canon(text); };
+  const deps = { doc, editor, finishTyping: () => {}, flash: (t: string) => said.push(t), WHY: {}, NO_PI: new Proxy({}, { get: (_, k) => `no π system: ${String(k)}` }), MOST_PI: 12, piChoice: PI_START, piSystems, solvePi, orbitalsAmong, isPiPart, atomsKey, pushAll, putPi, piTiltPrefs, tiltForPi, applyTilt, notTilted, chemSmiles, revealStylePanel: () => {}, structuresOf, clearTurn, spaceOf, times, turnX, turnZ, turnKeepsStereo, sheetTurn };
   const js = ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-  await (new Function(...Object.keys(deps), `${js}\nreturn ${command};`)(...Object.values(deps)) as (ids: number[]) => unknown)(atoms);
+  const run = new Function(...Object.keys(deps), `${js}\nreturn ${command};`)(...Object.values(deps)) as (ids: number[]) => unknown;
+  await Promise.all(twice ? [run(atoms), run(atoms)] : [run(atoms)]);
   return said;
 }
 
@@ -209,12 +211,40 @@ describe('Tilting a molecule for its orbitals', () => {
     expect(piParts(doc).filter(shows).length).toBeGreaterThan(3);
   });
 
-  it('changes nothing, and says so, when the drawing is changed while the engine reads it', async () => {
+  it('leaves a molecule flat, and says why, that the engine can\'t read or when it isn\'t running', async () => {
+    // (π Molecular Orbitals draws nothing on a molecule with a wrong valence)
+    for (const [command, how] of [['insertPiOrbitals', 'engine'], ['tiltForOrbitals', 'engine'], ['tiltForOrbitals', 'valence']]) {
+      const { doc, atoms } = acetone(90);
+      // (a carbon with five bonds, away from the C=O)
+      if (how === 'valence') doc.edit('Draw', () => { const c = doc.addAtom(180, 230, 6).id; doc.addBond(atoms[2], c, 1); for (const [x, y] of [[0, 9], [-9, 5], [-9, -5], [9, 5]]) { const a = doc.atoms.get(c)!; doc.addBond(a.id, doc.addAtom(a.x + x, a.y + y, 6).id, 1); } });
+      const said = await insert(doc, [atoms[0]], false, { command, during: () => { if (how === 'engine') throw new Error('not running'); } });
+      expect(atoms.some((id) => inPerspective(doc, id)), `${command} ${how}`).toBe(false);
+      expect(said.join(), `${command} ${how}`).toMatch(/can't read the drawing/);
+      if (command === 'insertPiOrbitals') expect(piParts(doc).filter(shows).length).toBe(4);
+    }
+  });
+
+  it('changes nothing, and says so, when the drawing is changed, locked or cleared while the engine reads it', async () => {
+    const meanwhile: Record<string, (doc: Doc, editor: Editor) => void> = {
+      changed: (doc) => { doc.edit('Draw', () => { doc.addAtom(300, 300, 6); }); },
+      locked: (_, editor) => { editor.structuresLocked = true; },
+      cleared: (doc) => { doc.edit('Delete', () => { for (const id of [...doc.atoms.keys()]) doc.removeAtom(id); }); },
+    };
+    for (const command of ['insertPiOrbitals', 'tiltForOrbitals']) for (const [how, change] of Object.entries(meanwhile)) {
+      const { doc, atoms } = acetone(90);
+      let done = false;
+      const said = await insert(doc, atoms, false, { command, during: (editor) => { if (!done) { done = true; change(doc, editor); } } });
+      expect(done).toBe(true);
+      expect(piParts(doc), `${command} ${how}`).toEqual([]);
+      expect(atoms.some((id) => doc.atoms.has(id) && inPerspective(doc, id)), `${command} ${how}`).toBe(false);
+      expect(said.join(), `${command} ${how}`).toMatch(/changed meanwhile/);
+    }
+  });
+
+  it('is done once when asked twice, and says that the first is still at work', async () => {
     const { doc, atoms } = acetone(90);
-    let typed = 0;
-    const said = await insert(doc, [atoms[0]], false, { during: () => { if (!typed++) doc.edit('Draw', () => { doc.addAtom(300, 300, 6); }); } });
-    expect(piParts(doc)).toEqual([]);
-    expect(atoms.some((id) => inPerspective(doc, id))).toBe(false);
-    expect(said.join()).toMatch(/changed meanwhile/);
+    const said = await insert(doc, atoms, false, { twice: true });
+    expect(piParts(doc).filter(shows).length).toBe(4);
+    expect(said.join()).toMatch(/still being read/);
   });
 });
