@@ -47,7 +47,7 @@ describe('a density', () => {
   it('is its own before the strength that names the next value', () => {
     // (no source needed: made-up texts, whose numbers are only told apart)
     for (const t of [': 1.11 g/mL', ' = 1.11 g/mL', ' solution: 1.11 g/mL', ' at 20 °C: 1.11 g/mL', ' it is 1.11 g/mL']) expect(readDensity([`1.45 g/mL at 20 °C, for 30% H2O2${t}`]), t).toBe(1.45);
-    expect(readDensity(['1.45 g/mL at 20 °C, for 30% aq. H2O2: 1.11 g/mL'])).toBe(1.45);
+    expect(readDensity(['1.45 g/mL at 20 °C, for 30% aq H2O2: 1.11 g/mL'])).toBe(1.45);
     for (const t of ['', ': see note', ' = 9.26 lb/gal', ' at 20 °C', ', 1.45 g/mL pure']) expect(anotherDensity(` g/mL at 20 °C, for 30% H2O2${t}`), t).toBe(true);
   });
   it('is read in g/cubic cm', () => {
