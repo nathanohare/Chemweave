@@ -467,6 +467,8 @@ function control(key: string, on: boolean, name: string): string {
 export interface PanelExtras {
   ions?: readonly string[];
   stereo?: string;
+  /** How the more stable chair of its cyclohexane ring stands, as HTML. */
+  chair?: string;
   /** An R or S among them counts a metal the atom is on: the row says what that means. */
   metalCounted?: boolean;
   unknown?: string[];
@@ -532,6 +534,7 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
         eaPlaced = true;
         return row('Elemental', reported(ea).map((x) => `${x.el}, ${x.pct.toFixed(prefs.dp.ea)}`).join('; '), eaBtn);
       case 'stereo': return extras.stereo ? row(extras.metalCounted ? `<span data-info="${esc(METAL_COUNTED_INFO)}">Stereo</span>` : 'Stereo', esc(extras.stereo)) : '';
+      case 'chair': return extras.chair ? row('Chair', `${extras.chair} <button type="button" class="an-chairs" data-chairs title="Show both chairs and what each one costs">Chairs</button>`) : '';
       case 'cas': return extras.cas && !core ? extras.cas.row.replace(/<tr( class="([^"]*)")?/, (_m, _c, cls = '') => `<tr data-row="cas" class="${cls}${on.get('cas') === false ? ' an-off' : ''}"`).replace(/<th([^>]*)>/, (m) => (edit ? m + control('cas', on.get('cas') !== false, 'CAS RN') : m)) : '';
       case 'density': case 'bp': case 'mp': case 'vp': case 'flash': case 'ri': {
         if (core) return '';

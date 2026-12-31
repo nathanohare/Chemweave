@@ -5596,6 +5596,17 @@ export class Editor {
     return { doc: tmp, box: box! };
   }
 
+  /** Something drawn on a page of its own, with this drawing's style, for a picture beside the drawing; and its box. */
+  drawnAside(draw: (page: Doc, m: Measure) => void): { doc: Doc; box: Rect } {
+    const tmp = new Doc();
+    tmp.style = { ...this.doc.style };
+    tmp.textStyles = this.doc.textStyles;
+    tmp.edit('Preview', () => draw(tmp, this.pageMeasure(tmp)));
+    const m = this.pageMeasure(tmp), box = { ...(tmp.bounds() ?? { x1: 0, y1: 0, x2: 1, y2: 1 }) };
+    for (const c of tmp.captions.values()) { const b = m.captionBox(c); box.x1 = Math.min(box.x1, b.x1); box.y1 = Math.min(box.y1, b.y1); box.x2 = Math.max(box.x2, b.x2); box.y2 = Math.max(box.y2, b.y2); }
+    return { doc: tmp, box };
+  }
+
   /**
    * Draw a Newman projection beside its structure (or draw projection `id` again where it is),
    * with its viewing mark when `mark` gives a colour (null: none; left out: as it was), and
