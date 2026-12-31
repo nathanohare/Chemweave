@@ -58,6 +58,37 @@ describe('one place for every save', () => {
     await settle();
     expect([tab, d.saves.isSaving(tab)]).toEqual([{ file: '/share/a', holds: 1 }, false]);
   });
+  for (const goes of [true, false]) it(`leaves a tab to a later save still asking when an earlier one lands, which takes it only if that is called off (${goes ? 'it goes on' : 'called off'})`, async () => {
+    const d = drive(), tab = { file: '', holds: 0 };
+    let say = (_: number | null): void => {};
+    void d.save(tab, '/share/a', 1);
+    await past();
+    const later = d.saves.save({ owner: tab, ref: at('/b'), ms: MS, prepare: async () => { const got = await new Promise<number | null>((r) => { say = r; }); if (got !== null) d.saves.giveUp(tab, [at('/b')]); return got; }, write: async (w) => w, apply: (w) => { tab.file = '/b'; tab.holds = w; }, failed: () => {} });
+    await settle();
+    d.going[0].end();
+    await settle();
+    expect(tab.file).toBe('');
+    say(goes ? 2 : null);
+    expect(await later).toBe(goes ? 'saved' : 'stopped');
+    await settle();
+    expect([tab, d.saves.isSaving(tab)]).toEqual([goes ? { file: '/b', holds: 2 } : { file: '/share/a', holds: 1 }, false]);
+  });
+  it('gives a tab the file that landed when a later save waits too long for its own drive', async () => {
+    const d = drive(), tab = { file: '', holds: 0 };
+    let answer = (): void => {};
+    void d.save(tab, '/share/a', 1);
+    await past();
+    const later = d.saves.save({ owner: tab, ref: at('/b'), ms: MS, prepare: ({ drive: ask }) => ask(new Promise<number>((r) => { answer = () => r(2); })), write: async (w) => w, apply: (w) => { tab.file = '/b'; tab.holds = w; }, failed: () => {} });
+    await settle();
+    d.going[0].end();
+    await settle();
+    expect(tab.file).toBe('');
+    await past();
+    expect([await later, tab]).toEqual(['late', { file: '/share/a', holds: 1 }]);
+    answer();
+    await settle();
+    expect([tab, d.saves.isSaving(tab)]).toEqual([{ file: '/b', holds: 2 }, false]);
+  });
   it('starts no second write to a file whose write has not ended, and says so at once', async () => {
     const d = drive(), tab = { file: '', holds: 0 };
     void d.save(tab, '/share/a', 1);
@@ -199,13 +230,14 @@ describe('any order of saves, slow drives and files given up', () => {
       const r = numbers(seed), pick = (n: number) => Math.floor(r() * n), d = drive(), log: string[] = [];
       const by = new Map<number, Tab>(), given = new Set<number>(), tabs = [0, 1].map(() => ({ file: '', holds: 0, newest: 0 })), ends: Promise<SaveEnd>[] = [];
       let n = 0;
+      const written = new Set<number>();
       const landed = (what: number) => { for (const t of tabs) if (t.holds === what) { expect(given.has(what), `seed ${seed}: ${log.join(' ')}`).toBe(false); expect(what, `seed ${seed}: ${log.join(' ')}`).toBeGreaterThanOrEqual(t.newest); t.newest = what; } };
       for (let step = 0; step < 25; step++) {
         const t = tabs[pick(2)], path = `/${'ab'[pick(2)]}`, was = JSON.stringify(tabs.map((x) => [x.file, x.holds]));
         switch (pick(6)) {
           case 0: case 1: by.set(++n, t); ends.push(d.save(t, path, n)); log.push(`save${n}${path}`); break;
-          case 2: if (d.going.length) { const g = d.going[pick(d.going.length)]; log.push(`land${g.what}`); g.end(); await settle(); landed(g.what); } break;
-          case 3: if (d.going.length) { const g = d.going[pick(d.going.length)]; log.push(`fail${g.what}`); g.fail(); await settle(); expect(JSON.stringify(tabs.map((x) => [x.file, x.holds]))).toBe(was); } break;
+          case 2: if (d.going.length) { const g = d.going[pick(d.going.length)]; log.push(`land${g.what}`); written.add(g.what); g.end(); await settle(); landed(g.what); } break;
+          case 3: if (d.going.length) { const g = d.going[pick(d.going.length)]; log.push(`fail${g.what}`); g.fail(); await settle(); /* (one that landed under a later save still in its turn is taken once that is over) */ tabs.forEach((x, i) => { if (JSON.stringify([x.file, x.holds]) !== JSON.stringify(JSON.parse(was)[i])) { expect(written.has(x.holds) && x.holds !== g.what, `seed ${seed}: ${log.join(' ')}`).toBe(true); landed(x.holds); } }); } break;
           case 4: log.push('wait'); await past(); break;
           default: if (r() < 0.5) { log.push(`giveup${path}`); d.saves.letGo(t, at(path)); d.going.filter((g) => g.path === path && by.get(g.what) === t).forEach((g) => given.add(g.what)); } break;
         }
