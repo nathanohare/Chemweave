@@ -225,7 +225,7 @@ function chooseEnds(doc: Doc, open: readonly OpenPush[], round: ReadonlyMap<numb
   const less = (p: readonly number[], q: readonly number[]): number => { const n = p.findIndex((v, i) => Math.abs(v - q[i]) > 1e-6); return n < 0 ? 0 : p[n] - q[n]; };
   const order = open.map((_, i) => i).sort((i, j) => less(name(open[i]), name(open[j])));
   const gets = new Map(round), out = new Array<number>(open.length);
-  for (let from = 0; from < order.length; from += TOGETHER) {
+  for (let from = 0; from < order.length; from += TOGETHER) { // bounded: TOGETHER more each time
     const now = order.slice(from, from + TOGETHER);
     let best: number[] | null = null, ends: number[] = [];
     for (let way = 0; way < 2 ** now.length; way++) { // bounded: 2^TOGETHER ways
