@@ -63,7 +63,7 @@ for (const [k, row] of Object.entries(UNSAT_N_ROWS)) {
 const UNSAT_N = new Set(['unsatN', ...Object.keys(UNSAT_N_ROWS)]);
 
 /** Taft σ* of a group X as felt through one CH2 (σ*(CH2X) = 0.4·g). */
-const G: Record<string, number> = {
+export const G: Record<string, number> = {
   F: 2.75, Cl: 2.63, Br: 2.5, I: 2.13, OH: 1.39, OR: 1.3, OAr: 1.6, OCOR: 1.7, NH2: 0.62, NHR: 0.62, NR2: 0.62,
   NH3: 4.0, NMe3: 4.0, NHCOR: 1.4, NHSO2R: 1.6, NO2: 4.0, CN: 3.3, CHO: 2.15, COR: 1.65, CO2R: 2.0, CO2H: 2.08, CONR2: 1.68,
   SO2R: 3.3, SO2NR2: 3.0, SO3H: 3.5, SOR: 2.9, SR: 1.3, SH: 1.3, aryl: 0.6, vinyl: 0.4, alkynyl: 1.74,
@@ -71,7 +71,7 @@ const G: Record<string, number> = {
 };
 
 /** Change in an amine's pKaH from a group on the carbon next to N (2) or the one beyond (3). */
-const AMINE_INC: Record<string, [number, number]> = {
+export const AMINE_INC: Record<string, [number, number]> = {
   F: [-4.0, -1.7], Cl: [-4.0, -1.5], Br: [-4.0, -1.5], I: [-3.5, -1.3], OH: [-2.0, -1.1], OR: [-2.0, -1.2],
   OAr: [-2.3, -1.5], OCOR: [-2.5, -1.6], NH2: [-1.5, -0.9], NHR: [-1.5, -0.9], NR2: [-1.5, -0.9],
   NHCOR: [-2.0, -1.0], NHSO2R: [-2.2, -1.1], NO2: [-6.0, -2.8], CN: [-5.3, -2.9], CHO: [-2.9, -1.6],
