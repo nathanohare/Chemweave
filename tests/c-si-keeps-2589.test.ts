@@ -98,12 +98,12 @@ describe('Reload Project while the project file is read', () => {
     // settles the saves and asks about anything committed while it waited)
     const settled = fn('async function reloadSettled(');
     expect(settled).toContain('await siMode?.saved(p).catch(() => {});');
-    expect(settled).toContain('if (!(await dropChangesSince(name))) return null;');
-    expect(file).toContain('if ((await reloadSettled(st, p, made, baseName(file), settle, isLeft)) === null) { st.autoPaused = paused; await files.discard(w).catch(() => {}); return; }');
+    expect(settled).toContain('if (!(await dropChangesSince(name))) return false;');
+    expect(file).toContain('const isStill = await reloadSettled(st, p, made, baseName(file), settle, isLeft, tab, async () => {');
     // (the live project, whose file is only looked for)
-    expect(file).toContain('if ((await reloadSettled(st, p, made, baseName(file), settle, isLeft)) === null) { st.autoPaused = paused; return; }');
+    expect(file).toContain('if (!(await reloadSettled(st, p, made, baseName(file), settle, isLeft))) { st.autoPaused = paused; return; }');
     // (and the browser, which reads the bytes)
-    expect(fn('async function reloadSiWeb(')).toContain('if ((await reloadSettled(st, p, made, st.name, () => siSavesDone(st), () => st.ref !== ref)) === null) return;');
+    expect(fn('async function reloadSiWeb(')).toContain('const isStill = await reloadSettled(st, p, made, st.name, settle, () => isSlow() || st.ref !== ref ||');
     // (the question itself: Reload goes on, anything else keeps the changes)
     let asked = '';
     const ask = run<(n: string) => Promise<boolean>>('dropChangesSince', fn('async function dropChangesSince('), {
@@ -130,12 +130,12 @@ describe('a change that reaches the project file while a save packs it', () => {
     // (the browser looks at the file again itself, between packing it and writing it)
     const web = fn('async function saveSiWeb(');
     expect(web).toContain('let checked: FileStamp | null | undefined;');
-    expect(web).toContain("const look = (checked || wasMissing) && ref.kind === 'handle' ? await webStampSoon(ref.handle) : null, since = look?.now ?? null;");
+    expect(web).toContain("const then = (checked || wasMissing) && ref.kind === 'handle' ? await look(ref.handle) : null, since = then?.now ?? null;");
     expect(web).toContain("if ((checked || wasMissing) && ref.kind === 'handle' && !same) {");
     expect(web).toContain('was changed somewhere else while it was being saved, so nothing was saved over it.');
     // (and what was changed here is kept: the save stops before it writes)
     const at = web.indexOf("ref.kind === 'handle' && !same");
-    expect(web.slice(at, web.indexOf('await writeFile(', at))).toContain('return false;');
+    expect(web.slice(at, web.indexOf('await writeFile(', at))).toContain('return null;');
   });
 });
 

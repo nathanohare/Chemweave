@@ -4,6 +4,7 @@
 // tool works the same everywhere; the other tabs wait in documents of their own (Doc.swap).
 // New, Open, Save, Save As, Close and the unsaved-changes questions go through here.
 
+import { stampOnceWritten, sumOf, type Sum } from './keep/late-stamp';
 import { flippedContents } from './document/shown-figure';
 import { startsAsCdxml } from './io/cdxml-sniff';
 import { isPictureNote, isPivotLostNote } from './io/picture-note';
@@ -36,7 +37,6 @@ import { PASSWORD_NOTE, odfWithPassword, passwordKind, zipHas } from './io/ooxml
 import { pathKey, samePath, sameRef } from './io/same-path';
 import { Saves } from './keep/saves';
 import { inTime } from './keep/store';
-import { siSlowNote, unlessStuck } from './si/closing';
 import { askOpen, shownPath } from './ui/confirm';
 import { onOtherComputerThan } from './io/network-place';
 import { isOwnWorkspace, rememberOwnWorkspace } from './io/own-workspaces';
@@ -244,6 +244,8 @@ export interface WorkspaceHooks {
   excelLimit?(name: string): Promise<boolean>;
   /** AutoSave couldn't write a file (no window is shown for it). */
   autoSaveFailed?(tab: Tab, message: string): void;
+  /** Whether AutoSave is switched on for a tab. */
+  autoSaves?(tab: Tab): boolean;
   /**
    * Settings ▸ General ▸ Save structures in Word / PowerPoint files as: true when `program`'s files
    * hold the structures as ChemDraw objects rather than pictures (so the save message doesn't say they are pictures).
@@ -281,18 +283,12 @@ export interface WorkspaceHooks {
     isProjectZip?(bytes: Uint8Array): Promise<boolean>;
     /** Write what is being typed in the project to its working copy (before asking whether to save it); true when that has still not ended after a while. */
     flush(tab: Tab): Promise<boolean | void>;
-    /** Whether a save of the project waits for a drive that has not answered for a long time. */
-    stuck?(tab: Tab): boolean;
-    /** What to say of a save of it that hasn't ended: where its changes are meanwhile. */
-    slowNote?(tab: Tab): string;
     /** Whether the person is being asked whose version of something in the project stays (another program changed it too). */
     asking?(tab: Tab): boolean;
     /** The person chose not to save a project's changes as it closes (so they aren't offered for recovery). */
     discarded(tab: Tab): void;
     /** Don't Save was chosen for it as the window closes (the other tabs still to be asked about): an AutoSave under way stops before it replaces the file. */
     stopAutoSave?(tab: Tab): void;
-    /** The save of the project under way, if there is one. */
-    saving?(tab: Tab): Promise<unknown> | null;
     /** The project's file was replaced by something else (releaseHandle): it has no file now, and all of it is unsaved. */
     released?(tab: Tab): void;
     /** How many changes the project has had (it goes up with each one), to tell a change made since a question was answered. */
@@ -1294,7 +1290,7 @@ export class Workspace {
       if (!(await has())) continue;
       // (a save of it under way ends first, never after what is written now; a Save As may have moved it to another file)
       // (looked for again after asking whose file it is: AutoSave may have begun one meanwhile, to the file it had)
-      const under = () => this.saves.end(main) ?? (main.mode === 'si' ? this.hooks.si?.saving?.(main) : null);
+      const under = () => this.saves.end(main);
       let still: boolean;
       do {
         for (let w = under(); w; w = under()) if (!(await within(w.then(() => {}, () => {}), OPEN_WAIT_MS))) {
@@ -1859,6 +1855,8 @@ export class Workspace {
   private closingAll: Promise<boolean> | null = null;
   /** Tabs whose changes were answered Don't Save while closing: an AutoSave in flight does not write over their files. */
   private discardedTabs = new Set<Tab>();
+  /** Closed with Don't Save: a save asked for before that, still waiting for its drive, does not write over their files either. */
+  private thrownAway = new WeakSet<Tab>();
   /** Don't Save was chosen for the tab as it (or the window) closes, and not taken back: AutoSave leaves it alone. */
   discardChosen(tab: Tab): boolean { return this.discardedTabs.has(tab); }
 
@@ -1919,7 +1917,7 @@ export class Workspace {
       if (tab !== this.active && tab !== this.pane) this.activate(tab);
       const answer = await askSaveChanges(tab.name);
       if (answer === 'cancel') return false;
-      if (answer === 'save' && !(await this.saveToClose(tab))) return false;
+      if (answer === 'save' && !(await this.save(tab))) return false;
       if (answer === 'discard') { this.discardedTabs.add(tab); this.hooks.si?.discarded(tab); break; }
       // (what was half done or typed while it saved is counted: only in this tab, when it shows; never another tab's figure)
       if (tab === this.active) this.hooks.closing?.(tab);
@@ -1955,7 +1953,7 @@ export class Workspace {
     if (heir) this.heirs.set(tab, heir);
     const i = this.tabs.indexOf(tab);
     if (i < 0) return;
-    this.discardedTabs.delete(tab);
+    if (this.discardedTabs.delete(tab)) this.thrownAway.add(tab);
     // a tab in the split screen: the split closes
     if (tab === this.pane) this.paneOut();
     if (this.besideOf(tab)) this.split = null;
@@ -2040,7 +2038,7 @@ export class Workspace {
           const answer = await askSaveChanges(t.name);
           asked = true;
           if (answer === 'cancel') return false;
-          if (answer === 'save' && !(await this.saveToClose(t))) return false;
+          if (answer === 'save' && !(await this.save(t))) return false;
           // (a question that came up in that save is answered first, with its tab in front: no other tab's goes over it)
           if (answer === 'save' && this.hooks.si?.asking?.(t)) return false;
           if (answer === 'discard') { discard.push(t); this.discardedTabs.add(t); marks.set(t, mark(t)); if (t.mode === 'si') this.hooks.si?.stopAutoSave?.(t); }
@@ -2138,18 +2136,6 @@ export class Workspace {
     if (!this.savesInPlace(tab)) return how === 'autosaved' ? false : this.saveAs(tab);
     // (to the tab's file as it is when this save's turn comes: a Save As before it may change it)
     return this.writeTo(tab, null, null, how);
-  }
-
-  /**
-   * Save asked for as the tab or the window closes. An SI project's save to a drive that has stopped answering
-   * never ends: the tab stays open then, said so, instead of the window waiting for ever (other tabs' saves
-   * say so themselves: writeTo). The person's own time, in the Save As window or at a question, doesn't count.
-   */
-  private async saveToClose(tab: Tab): Promise<boolean> {
-    if (tab.mode !== 'si') return this.save(tab);
-    const saved = await unlessStuck(this.save(tab), () => !!this.hooks.si?.stuck?.(tab));
-    if (saved === null) this.hooks.flash(this.hooks.si?.slowNote?.(tab) ?? siSlowNote(tab.name), 12000);
-    return !!saved;
   }
 
   /** Whether the save writing `ref` has gone on for too long (a drive that stopped answering). */
@@ -2365,7 +2351,7 @@ export class Workspace {
       await showError(`${target.name} is open in another tab: close it first, or choose another name.`);
       return this.tellUnsaved(said);
     }
-    let end: (() => void) | undefined;
+    let end: (() => void) | undefined, isEmptied = false;
     if (target.ref.kind === 'handle') {
       const { handle } = target.ref;
       const taken = await this.takeHandle(handle, tab).catch(async (e) => { await showError(`Could not save ${target.name}: ${e instanceof Error ? e.message : String(e)}`); return null; });
@@ -2375,8 +2361,10 @@ export class Workspace {
       // (its own file, emptied by now: what the tab holds is unsaved if this save fails or is canceled)
       if (tab.ref.kind === 'handle' && await sameFile(tab.ref.handle, handle)) {
         this.countUnsaved(tab);
-        tab.stamp = await inTime(stampOf(tab.ref), this.slowAfter, '').catch(() => null);
-        tab.stampUnknown = !tab.stamp;
+        // (its stamp is taken in this save's turn: a wait for it here would put this save behind one asked for later)
+        isEmptied = true;
+        tab.stamp = null;
+        tab.stampUnknown = true;
         this.syncWindows(tab);
         this.hooks.changed();
         this.hooks.secure?.([tab]);
@@ -2385,7 +2373,7 @@ export class Workspace {
     const more = (await this.hooks.beforeSaveAs?.(tab, target.name)) ?? [];
     // (another format chosen in the Save window than the one asked about is asked about on its own)
     const kind = (e: string) => (e === 'sd' ? 'sdf' : e);
-    return this.writeTo(tab, target.ref, target.name, 'saved', [...said, ...more], asked && kind(extensionOf(target.name)) === kind(ext), false, end, showing);
+    return this.writeTo(tab, target.ref, target.name, 'saved', [...said, ...more], asked && kind(extensionOf(target.name)) === kind(ext), false, end, showing, false, isEmptied);
   }
 
   /** The picture note AutoSave last said for each tab (said once for each note, again when a different one comes). */
@@ -2403,8 +2391,8 @@ export class Workspace {
     return this.saves.isSaving(tab) || this.savingAs.has(tab);
   }
 
-  /** Write the tab to `ref` as `name`; null for both: to the tab's own file, as it is when this save's turn comes. `asked`: keeping its CSV or SD format was asked about already. `own`: the app made the name up (io/files.ts writeFile); 'new': only as a new file too, and the failure for one there already (fileThereAlready) is thrown on, for the caller to choose another name. `end`: lets go of the file this save took (takeHandle), when another place is asked for instead. */
-  private async writeTo(tab: Tab, ref: FileRef | null, name: string | null, how: SaveHow = 'saved', said: string[] = [], asked = false, own: boolean | 'new' = false, end?: () => void, showing = tab.book?.sheet, keepKind = false): Promise<boolean> {
+  /** Write the tab to `ref` as `name`; null for both: to the tab's own file, as it is when this save's turn comes. `asked`: keeping its CSV or SD format was asked about already. `own`: the app made the name up (io/files.ts writeFile); 'new': only as a new file too, and the failure for one there already (fileThereAlready) is thrown on, for the caller to choose another name. `end`: lets go of the file this save took (takeHandle), when another place is asked for instead. `isEmptied`: it is the tab's own file, which the browser emptied as it was chosen. */
+  private async writeTo(tab: Tab, ref: FileRef | null, name: string | null, how: SaveHow = 'saved', said: string[] = [], asked = false, own: boolean | 'new' = false, end?: () => void, showing = tab.book?.sheet, keepKind = false, isEmptied = false): Promise<boolean> {
     const auto = how === 'autosaved';
     let as = name ?? tab.name, was = tab.ref, instead = false, isMoved = false, kept: unknown, begun: FileRef | undefined;
     // what the tab holds as the file is made ready: changes made while it is being written stay unsaved
@@ -2415,8 +2403,14 @@ export class Workspace {
     const editsNow = (): number => tab.deck?.edits ?? tab.book?.edits ?? tab.document?.edits ?? 0;
     /** The file went where the tab doesn't save any more: a copy was made of it meanwhile, which is said to need saving itself. */
     const saidMoved = (): void => { this.hooks.flash(`${as} was already being saved when the copy was made, so your last changes are in it too. ${this.heirOf(tab).name} is still to be saved.`, 9000); };
-    /** AutoSave writes nothing for a tab that is closed or given up on, or under a question about saving. */
-    const isOff = (): boolean => auto && (!this.tabs.includes(tab) || this.discardedTabs.has(tab) || saveQuestionOpen());
+    /** AutoSave writes nothing once it is switched off, for a tab that is closed or given up on, or under a question about saving. */
+    const isThrown = (): boolean => { const t = this.heirOf(tab); return this.discardedTabs.has(t) || this.thrownAway.has(t); };
+    // (Don't Save chosen after this save was asked for counts for a save by hand too, as long as nothing is written yet; a file chosen
+    // in the browser's Save window was emptied there, so it gets what it was chosen for)
+    const wasThrown = isThrown(), emptied = isEmptied ? tab.ref : null, isChosen = name !== null && ref?.kind === 'handle';
+    const isOff = (): boolean => (auto
+      ? this.hooks.autoSaves?.(this.heirOf(tab)) === false || !this.tabs.includes(tab) || this.discardedTabs.has(tab) || saveQuestionOpen()
+      : !isChosen && !wasThrown && isThrown());
     const got = await this.saves.save({
       owner: tab, ms: this.slowAfter,
       ref: () => {
@@ -2435,9 +2429,16 @@ export class Workspace {
         as = tab.name;
         return tab.ref;
       },
-      prepare: async ({ ref: to }) => {
+      prepare: async ({ ref: to, isCurrent, drive }) => {
         edits = editsNow();
         if (isOff()) return null;
+        // (the file as the browser left it, which is what this save may write over)
+        // (the Save window gives another handle to the same file: the tab's own is what its stamp is for)
+        if (emptied && tab.stampUnknown) {
+          const stamp = await drive(stampOf(to)).catch(() => null);
+          if (!isCurrent()) return null;
+          if (stamp && tab.stampUnknown && tab.ref === emptied) { tab.stamp = stamp; tab.stampUnknown = false; }
+        }
         // a CSV or SD file that would leave something out (another sheet, formulas, formatting) is
         // asked about first, as Excel asks whether to keep using that format; and a CSV or SD tab
         // saved as a workbook whose long text an Excel cell can't hold, which it would shorten
@@ -2520,7 +2521,8 @@ export class Workspace {
         const at = tab.savedAt = Date.now();
         tab.savedHow = how;
         // (the file is written: a drive that stops answering now leaves it unchecked, as one that can't tell)
-        const stamp = await inTime(stampOf(to), this.slowAfter, '').catch(() => null);
+        let isSilent = false;
+        const stamp = await inTime(stampOf(to), this.slowAfter, '').catch(() => { isSilent = true; return null; });
         // (another save gave the tab its file meanwhile)
         if (!isCurrent() && !isGivenUp()) { isMoved = true; return; }
         if (!isCurrent()) {
@@ -2534,6 +2536,8 @@ export class Workspace {
         tab.stamp = stamp;
         // (one that couldn't be taken leaves the file unchecked: the next save asks, as an SI project's does)
         tab.stampUnknown = !tab.stamp && (to.kind === 'path' || to.kind === 'handle');
+        // (a drive that answers later is asked whether the file is still what this save wrote)
+        if (isSilent) void this.stampLater(tab, to, sumOf(enc.data), at);
         // (typed in while its stamp was read, in another window too: that is unsaved)
         if (!drawing) tab.dirty = editsNow() !== edits;
         const of = this.savedFor(tab, was);
@@ -2566,9 +2570,19 @@ export class Workspace {
       return false;
     }
     // (Save As, asked once this save is over: that Save As may choose the same file)
+    if (got === 'stopped' && !auto && !instead && isOff() && this.tabs.includes(this.heirOf(tab))) this.hooks.flash(`${as} was not saved: Don’t Save was chosen for it meanwhile.`, 7000);
     if (instead) end?.();
     if (instead) return said.length ? this.saveAsTelling(tab, said, this.workbookChosen.delete(tab)) : this.saveAs(tab);
     return (got === 'saved' && !isMoved) || this.tellUnsaved(said);
+  }
+
+  /** The stamp of a file saved at `at`, once its drive says it: taken while the tab has nothing newer. */
+  private async stampLater(tab: Tab, to: FileRef, sum: Promise<Sum>, at: number): Promise<void> {
+    const stamp = await stampOnceWritten(to, sum).catch(() => null), t = this.heirOf(tab);
+    if (!stamp || !this.tabs.includes(t) || !sameRef(t.ref, to) || !t.stampUnknown || t.savedAt !== at || this.saves.isSaving(t)) return;
+    t.stamp = stamp;
+    t.stampUnknown = false;
+    this.syncWindows(t);
   }
 
   /** How long a file may take to be written before the person is told that it is still being saved. */
