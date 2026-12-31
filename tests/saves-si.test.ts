@@ -199,6 +199,24 @@ describe('SI projects saved through the one place that decides saves', () => {
     expect(e.calls.filter((c) => c === 'discard')).toHaveLength(!live && nth > 1 ? 1 : 0);
   });
 
+  it('Reload Project of a shared project says so when its drive stops answering after the tab closed', async () => {
+    let back = (): void => {};
+    const held = new Promise<void>((r) => { back = r; }), e = siEnv({ live: true, opening: () => held });
+    let isOver = false;
+    void e.reloadSiFile(e.p).then(() => { isOver = true; });
+    await vi.advanceTimersByTimeAsync(ANSWER_MS + 1000);
+    expect([isOver, e.said]).toEqual([false, [expect.stringContaining('What was saved is still in the file')]]);
+    back();
+    await settle();
+    await vi.advanceTimersByTimeAsync(ANSWER_MS * 2);
+    expect([isOver, e.said.length]).toEqual([true, 1]);
+    // (nothing is said of one that opens at once)
+    const quick = siEnv({ live: true, opening: async () => {} });
+    await after(quick.reloadSiFile(quick.p));
+    await vi.advanceTimersByTimeAsync(ANSWER_MS * 2);
+    expect([quick.said, quick.calls.includes('open')]).toEqual([[], true]);
+  });
+
   it('a drive asked where a project file goes holds up no other project (its own test is in si_file.rs)', () => {
     const rust = readFileSync('src-tauri/src/si_file.rs', 'utf8'), at = (name: string): string => rust.slice(rust.indexOf(`fn ${name}(`), rust.indexOf('\n}\n', rust.indexOf(`fn ${name}(`)));
     const one = at('pack_working_once');
@@ -574,4 +592,39 @@ describe('SI projects saved through the one place that decides saves', () => {
       expect([e.disk.get(e.p.file!), e.st.counter.dirty], say).toEqual([e.st.counter.changes, false]);
     }
   }, 60_000);
+  for (const live of [false, true]) it(`a save by hand of a ${live ? 'shared ' : ''}project writes nothing once Don’t Save is chosen while what was typed is written`, async () => {
+    let go = (): void => {};
+    const e = siEnv({ live });
+    e.siMode.saved = () => new Promise<void>((r) => { go = r; });
+    edit(e);
+    const save = e.saveSiFile(e.tab, 'saved');
+    await settle();
+    e.ws.discardChosen = () => true;
+    go();
+    expect([await after(save), e.disk.get('/d/One.chemsi'), e.asked]).toEqual([false, 0, []]);
+    // (asked for after that, it is saved)
+    e.siMode.saved = async () => {};
+    expect([await after(e.saveSiFile(e.tab, 'saved')), e.disk.get('/d/One.chemsi')]).toEqual([true, 1]);
+  });
+  it('a shared project’s save by hand still waiting in its session writes nothing once Don’t Save is chosen', async () => {
+    let go = (): void => {};
+    const e = siEnv({ live: true });
+    e.st.live!.busy = new Promise<void>((r) => { go = r; });
+    edit(e);
+    const save = e.saveSiFile(e.tab, 'saved');
+    await settle();
+    e.ws.discardChosen = () => true;
+    go();
+    expect([await after(save), e.disk.get('/d/One.chemsi')]).toEqual([false, 0]);
+  });
+  it('AutoSave switched off while it waits for the drive writes nothing', async () => {
+    let answer = (): void => {};
+    const held = new Promise<void>((r) => { answer = r; }), e = siEnv({ drive: async (name) => { if (name === 'stamp before') await held; } });
+    e.st.counter.changes++;
+    const auto = e.saveSiFile(e.tab, 'autosaved');
+    await vi.waitFor(() => { expect(e.calls).toContain('stamp before'); });
+    e.it.autoSave = false;
+    answer();
+    expect([await auto, e.calls.includes('pack'), e.disk.get('/d/One.chemsi'), e.st.counter.dirty]).toEqual([false, false, 0, true]);
+  });
 });
