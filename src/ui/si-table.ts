@@ -859,6 +859,8 @@ export class SiTableEditor {
       const rel = await this.pics.fromPasted(p);
       if (rel) await this.put(at, seen, rel, 'Paste');
       else if (text && !refused) {
+        // (with no box of its own, never into one of the page opened meanwhile)
+        if (!box && this.gone) { this.host.flash('The table was drawn again or another page was opened while the clipboard was read, so nothing was pasted. Paste it again.'); return; }
         // (into the cell it was given for, also when another box has the keys by now)
         let back = (): void => {};
         if (box && document.activeElement !== box) {

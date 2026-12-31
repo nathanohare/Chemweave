@@ -29,7 +29,7 @@ import { C4W_NS, c4wBondLook, cmlBondOrder, cmlLabel, MAX_CML_LABEL, saidLabel, 
 import { Doc, PARTIAL, pairsToGive, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, keepOnPage, shiftDrawing, type Arrow, type BondDisplay, type Caption, type EnhancedStereo, type StepRoles, type UsedStereoGroups } from '../model';
 import type { DocStyle } from '../style';
 import { graphSmilesOf } from '../chem/group-smiles';
-import { ETA_LIGAND_VALENCE, elementNumber, hasImplicitH, implicitHydrogens, isMetal, spinOneIsSinglet, SYMBOLS, v2000LineMass } from '../chem/elements';
+import { ETA_LIGAND_VALENCE, elementNumber, groupNumber, hasImplicitH, implicitHydrogens, isMetal, spinOneIsSinglet, SYMBOLS, v2000LineMass } from '../chem/elements';
 import { hLabel, statedHLabel } from '../chem/hydrogen-count';
 import { inCisRing } from '../chem/stereo-ring';
 import { ADDUCT_MOST, bondsByAtomIndex, eitherDoubles, type MRepeat, molProgramLine, needsV3000, numberedRGroup, repeatsToWrite, savedMolfile, toMolfile, v2000Molfile, v3000Ctab, v3000Molfile, type CtabExtra, type MAtom, type MBond, type MolExport, type MolfileOptions, type MSgroup, type RepeatToWrite } from '../chem/molfile';
@@ -341,6 +341,8 @@ function statedLabel(m: FMol, i: number, z: number | undefined, sums: Map<number
   const a = m.atoms[i];
   if (a.hCount === undefined || a.label || z === undefined) return null;
   if (a.showH && a.hCount > 0) return hLabel(z, a.hCount);
+  // (a transition metal on its own with four hydrogens or more is a hydride ion, ReH9 2− or FeH6 4−: a program that only guesses gives a metal fewer)
+  if (a.hCount >= 4 && isMetal(z) && ((groupNumber(z) ?? 0) >= 3 && (groupNumber(z) ?? 0) <= 12) && !m.bonds.some((b) => b.a === i || b.b === i)) return hLabel(z, a.hCount);
   return statedHLabel(z, a.hCount, sums.get(i) ?? 0, a.charge ?? 0, RADICAL_OF(a.rad));
 }
 

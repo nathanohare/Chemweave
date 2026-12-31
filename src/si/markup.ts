@@ -99,6 +99,8 @@ function parseLine(line: string): Paragraph {
       if (line.startsWith(prefix)) { p.heading = level; line = line.slice(prefix.length); break; }
     }
   }
+  // (most lines have no marker in them)
+  if (!/[\\@_*^]/.test(line)) { append(p.runs, { text: line }); return p; }
   let buf = '';
   let bold = false, italic = false, underline = false;
   let valign: VAlign = 'normal';

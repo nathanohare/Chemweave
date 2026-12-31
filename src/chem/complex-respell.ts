@@ -23,18 +23,30 @@ const CHELATE_FIRST = /^(\[?(?:Cp\*?)?)(\((?:dpp[mepb]|dcpe|dmpe|depe|dippe|dtbp
 /** Each spelling, and what it stands for; the first group is all before the metal and the second the metal, a transition metal. */
 const TRANSITION: readonly [RegExp, string | ((...m: string[]) => string)][] = [
   // (a nitride with a halide after it and no brackets, MoNCl3 or ReNCl2(PPh3)2: no nitrogen chloride beside the metal)
-  [/^()(V|Nb|Ta|Cr|Mo|W|Tc|Re|Ru|Os)N(?=(?:Cl|Br|I|F)\d)/, '$2(N)'],
+  // (with a ring before it, Cp*MoNCl2, or one halide and other ligands, ReNCl(PPh3)2, too)
+  [/^(Cp\*?2?|)(V|Nb|Ta|Cr|Mo|W|Tc|Re|Ru|Os)N(?=(?:Cl|Br|I|F)(?:\d|\(|$))/, '$1$2(N)'],
   // (alkoxides before an imide, (tBuO)3VNtBu: after it, on the metal by their oxygens)
   [/^()\((?:tBu|iPr|Me|Et|Ph)O\)[2-4](V|Nb|Ta|Cr|Mo|W|Re)N(?:[inst]-?Bu|[in]-?Pr|Ar|Ph|Ad|Mes|Cy|Dipp)$/, (all) => { const [, r, n, metal, imide] = /^\((\w+)O\)(\d)([A-Z][a-z]?)N(.+)$/.exec(all)!; return `${metal}(N${imide})(O${r})${n}`; }],
   // (an imide on a metal with no H of its own: before one with a ring, (tBuN)IrCp*, or with no brackets, (Et2N)3TaNtBu and TaNtBu(NEt2)3)
   [/^\(([inst]-?Bu|[in]-?Pr|Ar|Ph|Ad|Mes|Cy|Dipp)N\)(Co|Rh|Ir)(Cp\*?)$/, '$3$2(N$1)'],
   [/^((?:Cp\*?2?)?|(?:\((?:[^()]|\([^()]{1,8}\)){1,16}\)\d?){1,2})(Ti|Zr|Hf|V|Nb|Ta|Cr|Mo|W|Re|Fe|Ru|Os|Co|Rh|Ir)((?:Cl|Br|I)\d?|)N([inst]-?Bu|[in]-?Pr|Ar|Ph|Ad|Mes|Cy|Dipp)(?=$|\(|Cl|Br|I(?![a-z]))/, '$1$2(N$4)$3'],
+  // (with oxides, OsO3NtBu, on a metal that has them)
+  [/^()(V|Cr|Mo|W|Re|Ru|Os)(O[23])N([inst]-?Bu|[in]-?Pr|Ar|Ph|Ad|Mes|Cy|Dipp)$/, '$2(N$4)$3'],
+  // (nickel's, after its phosphines, (PMe3)2NiNPh, or before them, where a chelate is moved to)
+  [/^((?:\((?:P[^()]{2,8}|dtbpe|dippe|dcpe|bpy|phen)\)2?)|)(Ni)((?:\((?:dtbpe|dippe|dcpe)\))?)N(Me|tBu|Ar|Ph|Ad|Mes|Dipp)$/, (_all, before, metal, after, group) => (before || after ? `${before}${metal}${after}(N${group})` : _all)],
   // (an acyl with no brackets before a ligand in them, PdCOMe(PPh3)Cl: the ligand is the metal's)
-  [/^()(Pd|Pt|Ni|Rh|Ir|Co|Mn|Re|Fe|Ru|Os)CO(Me|CH3|Et|Ph)(?=\((?:P[A-Z(]|PCy|dpp[a-z]|dmpe|bpy|py|phen|CO))/, '$2(CO$3)'],
+  [/^()(Pd|Pt|Ni|Rh|Ir|Co|Mn|Re|Fe|Ru|Os)CO(Me|CH3|Et|Ph|tBu|iPr)(?=\((?:P[A-Z(]|PCy|dpp[a-z]|dmpe|bpy|py|phen|CO))/, '$2(CO$3)'],
+  // (and before a phosphine and a halide with none, PdCOMePPh3Cl)
+  [/^()(Pd|Pt|Ni|Rh|Ir)CO(Me|CH3|Et|Ph|tBu|iPr)(P(?:Ph|Me|Et|Cy|tBu|iPr)3)(Cl|Br|I|OAc|OTf)$/, '$2(CO$3)($4)$5'],
+  // (two acetates after an alkyl, a silyl or an amine with no brackets, PdNEt3OAc2: no ethyl acetate or acetic anhydride)
+  [/^()(Pd|Pt|Ni|Rh|Ir|Ru|Cu|Zn|Hg)(CH2Ph|N(?:Me|Et)3|Si(?:Me|Et|Ph)3)OAc2$/, '$2($3)(OAc)2'],
   // (an acetate, a phosphine and a halide with no brackets, PdOAcPPh3Cl: the halide is no phosphorus's)
   [/^()(Pd|Pt|Ni|Rh|Ir|Ru|Cu|Ag|Au)(OAc|OCOMe)(P(?:Ph|Me|Et|Cy|tBu|iPr)3)(Cl|Br|I)$/, '$2(OAc)($4)$5'],
   // (a hydrogen cyanide after a halide or before its metal, PdCl2NCH and HCNPd)
-  [/^()(Pd|Pt|Ni|Rh|Cu|Ag|Au)((?:Cl|Br|I)\d?)NCH$/, '$2$3(NCH)'],
+  // (the same halide on both sides counted together, Cl2PdCl2NCMe: PdCl4(NCMe))
+  [/^((?:Cl|Br|I)2?|)(Pd|Pt|Ni|Rh|Ir|Ru|Cu|Ag|Au)((?:Cl|Br|I)\d?|)NC(H|Me|CH3|Ph|Et|tBu)$/, (_all, before, metal, after, group) => `${metal}${before && before.replace(/\d/, '') === after.replace(/\d/, '') ? `${before.replace(/\d/, '')}${Number(/\d/.exec(before)?.[0] ?? 1) + Number(/\d/.exec(after)?.[0] ?? 1)}` : before && after ? `(${before})(${after})` : before + after}(NC${group})`],
+  // (acetophenone before its metal's halide, (OC(Me)Ph)PdCl2)
+  [/^\(OC\((Me|Et|CH3)\)Ph\)([A-Z][a-z]?)((?:Cl|Br|I)\d?)$/, '$2$3(O=C($1)Ph)'],
   [/^HCN()(Pd|Pt|Ni|Rh|Ir|Cu|Ag|Au)((?:Cl|Br|I)\d?|)$/, '$2(NCH)$3'],
   [/^(?:NC|CN)()(Pd|Pt|Ni)CN$/, '$2(CN)2'],
   // (alkyls after a dioxide, CpMoO2Me2: on the metal, not an ether)
@@ -73,11 +85,11 @@ const TRANSITION: readonly [RegExp, string | ((...m: string[]) => string)][] = [
 ];
 
 /** A metal's carboxylate with no brackets: what is before the metal ([1]), the metal ([2]), one or two groups of one place ([3]), the acid's group ([4]) and what is after it ([5]). */
-const CARBOXYLATE_INSIDE = /^(\[?(?:Cp\*?2?|(?:\([A-Za-z\d-]{2,8}\)\d?){1,2})?)([A-Z][a-z]?)((?:Cl|Br|I|H|CH3|Me|Et|Ph|Bn|Np|i-?Pr|[nt]-?Bu){0,2})O2C(Me|CH3|Et|Ph|CF3|t-?Bu|i-?Pr|H)(|Cl|Br|I|\(P.{1,40}|P(?:(?:Ph|Me|Et|Cy|Bu|i-?Pr|[nt]-?Bu)3|Ph2Me|Me2Ph)(?:Cl|Br|I)?|NC(?:Me|Ph)|CN|PPh2Cl|O\((?:Me|SiMe3)\))$/;
+const CARBOXYLATE_INSIDE = /^(\[?(?:Cp\*?2?|(?:\([A-Za-z\d-]{2,8}\)\d?){1,2})?)([A-Z][a-z]?)((?:Cl|Br|I|H|CH3|Me|Et|Ph|Bn|Np|i-?Pr|[nt]-?Bu){0,2})O2C(Me|CH3|Et|Ph|CF3|t-?Bu|i-?Pr|H)(|Cl|Br|I|py|bpy|phen|\(P.{1,40}|P(?:(?:Ph|Me|Et|Cy|Bu|i-?Pr|[nt]-?Bu)3|Ph2Me|Me2Ph)(?:Cl|Br|I)?|NC(?:Me|Ph)|CN|PPh2Cl|O\((?:Me|SiMe3)\))$/;
 
 /** What is after such a carboxylate, each ligand in brackets of its own. */
 const apart = (rest: string): string => {
-  const donor = /^(P(?:(?:Ph|Me|Et|Cy|Bu|i-?Pr|[nt]-?Bu)3|Ph2Me|Me2Ph|Ph2Cl)|NC(?:Me|Ph)|CN)(Cl|Br|I|)$/.exec(rest);
+  const donor = /^(P(?:(?:Ph|Me|Et|Cy|Bu|i-?Pr|[nt]-?Bu)3|Ph2Me|Me2Ph|Ph2Cl)|NC(?:Me|Ph)|CN|py|bpy|phen)(Cl|Br|I|)$/.exec(rest);
   return donor ? `(${donor[1]})${donor[2]}` : rest.replace(/^O\((Me|SiMe3)\)$/, '(O$1)');
 };
 
@@ -96,10 +108,15 @@ const outsideBrackets = (label: string): string => {
 /** Whether a place in a label is inside another pair of brackets. */
 const inBrackets = (label: string, at: number): boolean => { let depth = 0; for (let i = 0; i < at; i++) depth += label[i] === '(' ? 1 : label[i] === ')' ? -1 : 0; return depth > 0; };
 
+/** An arene on a metal by the name both readers know. */
+const areneName = (name: string): string => (/^(?:C6H6|PhH|benzene)$/.test(name) ? 'η6-benzene' : /^(?:C6H3Me3|mesitylene)$/.test(name) ? 'η6-mesitylene' : name === 'C6Me6' ? 'η6-hexamethylbenzene' : 'η6-toluene');
+
 /** The complex as both readers read it; any other label as it is. `transition`: whether a symbol is a transition metal's. */
 export function clearerComplex(label: string, transition: (symbol: string) => boolean): string {
   // (Rf is a perfluoroalkyl group, not rutherfordium)
   if (label.length > 60 || label.includes('Rf')) return label;
+  // (glyme in capitals, a ligand, NiCl2(GLYME): no yttrium)
+  label = label.replace('(GLYME)', '(glyme)').replace('(Glyme)', '(glyme)');
   // (the same anions already in brackets, Cu(SO4Me)2, (CO3H)2Cu or (PPh3)2Pd(SO4Me)2, on a metal with nothing else but halides and rings outside its brackets)
   const outside = label.includes('(') ? outsideBrackets(label) : '', boxed = /^(?:Cp\*?2?)?([A-Z][a-z]?)(?:(?:Cl|Br|I|F)\d?)?$/.exec(outside);
   if (boxed && (transition(boxed[1]) || MAIN.test(boxed[1]))) label = label.replace(/\((CO3H|SO4(?:Me|Et|Ph|Bn|tBu|iPr|nBu)|SO3N(?:H2|H(?:Me|Et|Ph)|Me2|Et2))\)/g, (all, acid: string, at: number) => (inBrackets(label, at) ? all : `(${anionLast(acid)})`));
@@ -127,6 +144,27 @@ export function clearerComplex(label: string, transition: (symbol: string) => bo
   // (a carbene with two groups after the metal's other ligands, RuCl2(PCy3)2(=CPh2), read beside its metal, and so are two, W(CO)4(=C(OMe)Ph)2)
   const carbene = /^(Cp\*?|(?:\([A-Za-z\d]{1,8}\)\d?){1,3}|)([A-Z][a-z]?)([A-Z(].{1,40}?|)\(=(C(?:(?:Ph|Me|Et)2|\(O(?:Me|Et)\)(?:Me|Ph|Et|nBu)|\((?:Me|Ph)\)O(?:Me|Et)))\)([2-4]?)(.{0,30})$/.exec(label);
   if (carbene && (carbene[1] || carbene[3]) && transition(carbene[2]) && !carbene[3].includes('=')) return `${carbene[2]}(=${carbene[4]})${carbene[5]}${carbene[1].startsWith('Cp') ? `(${carbene[1]})` : carbene[1]}${carbene[3]}${carbene[6]}`;
+  // (pyridine after a zinc halide with no brackets, ClZnpy)
+  const pyridine = /^(Cl|Br|I)(Zn|Mg|Cd|Hg)py$/.exec(label);
+  if (pyridine) return `${pyridine[2]}${pyridine[1]}(py)`;
+  // (an alkylidene before a metal's ring, (CHMe)CpFe(CO)2: after it, on the metal)
+  const ylidene = /^\((CH2|CHMe|CHPh|CHEt|CMe2|CPh2)\)(Cp\*?(?:Fe|Ru|Os|Mn|Re|Mo|W))(?=\()/.exec(label);
+  if (ylidene) return `${ylidene[2]}(=${ylidene[1]})${label.slice(ylidene[0].length)}`;
+  // (two halves of a dimer, [RuCl2(C6H6)]2: each as it is read)
+  const halves = /^(?:\[(.{8,40})\]|\((.{8,40})\))2$/.exec(label), half = halves && (halves[1] ?? halves[2]);
+  if (half && /C6|benzene|toluene|mesitylene|Ph/.test(half)) { const read = clearerComplex(half, transition); if (read !== half && read.includes('η6')) return `[${read}]2`; }
+  // (and with round brackets as with square ones, (RuCl2(p-cymene))2, not two metals bonded to each other)
+  if (half && label[0] === '(' && /^(?:(?:Ru|Os)(?:Cl|Br|I)2\(p-cymene\)|\(p-cymene\)(?:Ru|Os)(?:Cl|Br|I)2)$/.test(half)) return `[${half}]2`;
+  // (an arene by its name or its formula in brackets, Cr(C6H6)(CO)3 or (C6H5Me)Cr(CO)3, by the name both readers know, after the metal)
+  const arene = /^((?:\(CO\)3)?)\((C6H6|PhH|benzene|C6Me6|C6H5(?:Me|CH3)|PhMe|toluene|C6H3Me3|mesitylene)\)((?:\(CO\)3)?)(Cr|Mo|W|Mn|Re|Ru|Fe)(.*)$/.exec(label)
+    ?? /^()()((?:\(CO\)3)?)(Cr|Mo|W|Mn|Re|Ru|Os|Fe|Rh|Ir)((?:\(CO\)3|(?:Cl|Br|I)2|\(P(?:Ph|Me|Cy)3\))?\((?:C6H6|PhH|benzene|C6H5(?:Me|CH3)|PhMe|toluene|C6H3Me3|mesitylene|C6Me6)\).*)$/.exec(label);
+  if (arene) {
+    const rest = arene[5].replace(/\((C6H6|PhH|benzene|C6H5(?:Me|CH3)|PhMe|toluene|C6H3Me3|mesitylene|C6Me6)\)/g, (_all, name: string) => `(${areneName(name)})`);
+    return `${arene[4]}${arene[2] ? `(${areneName(arene[2])})` : ''}${arene[1]}${arene[3]}${rest}`;
+  }
+  // (and two arenes before it, (C6H6)2Cr)
+  const sandwich = /^\((C6H6|PhH|benzene|C6H5(?:Me|CH3)|PhMe|toluene|C6H3Me3|mesitylene|C6Me6)\)2(Cr|Mo|W)$/.exec(label);
+  if (sandwich) return `${sandwich[2]}(${areneName(sandwich[1])})2`;
   for (const [form, to] of TRANSITION) {
     const m = form.exec(label);
     if (m && transition(m[2])) return typeof to === 'string' ? label.replace(form, to) : label.replace(form, to as (...a: string[]) => string);

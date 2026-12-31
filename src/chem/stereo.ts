@@ -1103,10 +1103,13 @@ export function fileStereoText(l: StereoLabel): string {
 
 /** How far right a label with a place of its own starts for `text`: one drawn with parentheses it was placed without, or the other way round, keeps its middle. A label with no text of its own has the place of its descriptor in parentheses. */
 function placedShift(l: StereoLabel, text: string, measure: Measure): number {
-  const d = plainDescriptor(text), placed = l.text || `(${d})`;
+  const d = plainDescriptor(text), placed = placedStereoText(l, text);
   if (l.manual || d === null || plainDescriptor(placed) === null || inParens(placed) === inParens(text)) return 0;
   return (measure(placed, l.size) - measure(text, l.size)) / 2;
 }
+
+/** The text that a stereo label's place is the start of, where `text` is shown: its own, or the worked-out descriptor in parentheses. */
+export const placedStereoText = (l: StereoLabel, text: string | null): string => l.text || (plainDescriptor(text ?? '') === null ? text ?? '' : `(${plainDescriptor(text ?? '')})`);
 
 /** Ra and Sa as helicity, M and P; any other descriptor as it is. */
 const asHelicity = (d: string): string => (d === 'Ra' ? 'M' : d === 'Sa' ? 'P' : d);

@@ -377,6 +377,32 @@ describe('the ribbon’s commands', () => {
   });
 });
 
+describe('the values of an HRMS report under the Found box', () => {
+  it('are listed with their lines, and Use puts one in the box, undone in one step', async () => {
+    const { mode, p, j } = await onPage((x) => ({ kind: 'compound', id: x.compounds[0].id }));
+    const c = p.compounds[0], note = Object.assign(document.createElement('p'), { className: 'si-found-note' }), picks = Object.assign(document.createElement('div'), { className: 'si-found-picks' });
+    (inside(mode).page as unknown as HTMLElement).replaceChildren(note, picks);
+    await p.setValue(c, 'hrms', { found: '', reports: [{ file: 'a.csv' }] });
+    // (no source needed: made-up values)
+    const of = { file: 'a.csv', peak: { mz: 123.0441, mono: true }, measured: false }, first = { ...of, mz: 123.0445, ppm: 3.25, line: { head: 'm/z | Intensity', row: '123.0445 | 900' } }, second = { ...of, mz: 123.0441, ppm: -0.4, unsure: true };
+    const match = { ...first, ask: true, candidates: [first, second] };
+    (inside(mode).reportMatches as unknown as Map<string, unknown>).set(c.id, match);
+    inside(mode).reportMatch = async () => match;
+    inside(mode).paintReports(c);
+    await tick(20);
+    expect([note.hidden, picks.hidden, (valuesOf(c).hrms as Json).found]).toEqual([true, false, '']);
+    expect([...picks.children].map((r) => r.textContent)).toEqual(['Use 123.0445+3.3 ppm \u00b7 a.csv \u00b7 \u201cm/z | Intensity: 123.0445 | 900\u201d', 'Use 123.0441\u22120.4 ppm \u00b7 a.csv \u00b7 may be the calculated value']);
+    picks.querySelector('button')!.click();
+    await tick(60);
+    // (no source needed: made-up values)
+    expect(valuesOf(c).hrms).toMatchObject({ found: '123.0445', found_from: { file: 'a.csv', mz: 123.0445, picked: true } });
+    const saved = async (): Promise<Json> => JSON.parse(await p.folder.readText(`${c.folder}/compound.json`)).values.hrms;
+    expect((await saved()).found).toBe('123.0445');
+    await j.undo();
+    expect([(await saved()).found, 'found_from' in await saved()]).toEqual(['', false]);
+  });
+});
+
 describe('something read while the page changes', () => {
   it('puts no figure in a text that has gone from the page', async () => {
     const { mode, p } = await onPage(() => ({ kind: 'project' }));

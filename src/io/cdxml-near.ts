@@ -3,7 +3,7 @@
 // far structure on one spot. Here each such object is moved near the page whole first, so it keeps its shape.
 
 import { MAX_PLACE, middle } from './far-places';
-import { withoutDoctype } from './xml';
+import { parseNoDoctype } from './xml';
 import { maxOf, minOf } from './min-max';
 
 /** The attributes that hold places, x and y in turn; those of three numbers a point end in 3D, and xyz. */
@@ -68,7 +68,7 @@ function objectsIn(top: Element): Held[][] {
  * as a place may be; then any still past the limit by itself.
  */
 export function broughtNear(text: string): { text: string; moved: number } | null {
-  const xml = new DOMParser().parseFromString(withoutDoctype(text), 'application/xml'), root = xml.documentElement;
+  const xml = parseNoDoctype(text), root = xml.documentElement;
   if (!root || xml.getElementsByTagName('parsererror').length) return null;
   const pages = [root, ...Array.from(root.children).filter((c) => c.nodeName === 'page')];
   let moved = 0;

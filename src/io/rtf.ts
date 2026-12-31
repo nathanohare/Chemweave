@@ -1089,7 +1089,8 @@ class RtfReader {
       const was = this.st;
       for (const p of got.parts) { this.st = { ...was, sup: p.at === 'up', sub: p.at === 'do' }; this.chars(p.text); }
       this.st = was;
-    } else if (text) this.chars(entry ? text.replace(/:/g, '\\:') : text);
+    // (a backslash of its own stays as it is: only one before a colon means anything in an entry's text, indexMark)
+    } else if (text) this.chars(entry ? text.split(':').join('\\:') : text);
   }
 
   /** The font of the text being read, as the font table names it. */
@@ -3935,7 +3936,7 @@ class RtfWriter {
     if (o.kind === 'bib') {
       const base: TextRun = { ...r, obj: undefined, link: undefined };
       const entries: string[] = [];
-      for (const e of bibliography(this.t, this.deps.gone)) {
+      for (const e of bibliography(this.t, this.deps.gone, r.obj)) {
         entries.push(await this.runs([{ ...base, text: `${e.label}\t` }, ...e.pieces.map((p): TextRun => ({ ...base, bold: p.bold, italic: p.italic, underline: p.underline, smallCaps: p.smallCaps, sup: p.sup, sub: p.sub, link: p.link, text: p.text }))]));
       }
       // (plain text, every one: Word's BIBLIOGRAPHY field would be redone from Word's own source list, empty

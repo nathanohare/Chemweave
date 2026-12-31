@@ -39,10 +39,10 @@ export function columnEdgeAt(lay: DocLayout, objects: DocText['objects'], p: { x
   return best && { id: best.id, c: best.c, x: best.x };
 }
 
-/** How far a border can be dragged left and right: the columns beside it keep a least width, and the table's right edge stays within `room`, its left one (`indent` from the margin) at the margin or after it. */
-export function columnReach(t: TableData, c: number, room: number, indent = 0): [number, number] {
+/** How far a border can be dragged left and right: the columns beside it keep a least width, and the table's right edge stays within `room`, its left one (`indent` from the margin) no more than `out` past the margin, as a table can stand in it. */
+export function columnReach(t: TableData, c: number, room: number, indent = 0, out = 0): [number, number] {
   const least = (w: number) => Math.max(0, w - Math.min(w, NARROWEST));
-  if (c < 0) return [-Math.max(0, indent), least(t.cols[0])];
+  if (c < 0) return [-Math.max(0, indent + out), least(t.cols[0])];
   const last = c + 1 >= t.cols.length;
   return [-least(t.cols[c]), last ? Math.max(0, room - t.cols.reduce((a, b) => a + b, 0)) : least(t.cols[c + 1])];
 }

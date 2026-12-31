@@ -407,6 +407,9 @@ export function linkAtPoint(lay: TextLayout, runs: TextRun[], x: number, y: numb
   return null;
 }
 
+/** Whether a point is on a character of laid-out text, not past the end of its line. */
+export const onText = (lay: TextLayout, x: number, y: number): boolean => lay.lines.some((l) => y >= l.y - l.ascent && y <= l.y + l.descent && l.pieces.some((g) => !g.decor && x >= g.x && x <= g.x + g.w));
+
 /** The link of shown text that is not in the text under a point (a contents line), or null. */
 export function shownLinkAt(lay: TextLayout, x: number, y: number): string | null {
   for (const l of lay.lines) {

@@ -4,7 +4,7 @@
 // shows (the mass and volume of 0.5 mmol, say).
 
 import { oneSpace } from '../text/space-runs';
-import { SAME_IN_BRACKETS, SLASH_REMARK, WITH_DENIED, deniedAt, anotherDensity, changeAt, startsValue, closedCup, densityText, hasPowerOfTen, PER_AMOUNT, inPowerOfTen, isBulk, isGasDensity, joinedMinus, ownPart, ownPressure, pastConditions, readVaporPressure, solutionDensity, toCelsius, waterBoils, waterVapor, withLeadingZero, withoutSolutions, gasAlone, gasInUnit, meltsNot, HEATING_RATE, plainDegrees, type Change } from './source-values';
+import { SAME_IN_BRACKETS, SLASH_REMARK, WITH_DENIED, deniedAt, anotherDensity, changeAt, startsValue, closedCup, densityText, hasPowerOfTen, PER_AMOUNT, inPowerOfTen, isBulk, isGasDensity, joinedMinus, ownPart, ownPressure, pastConditions, readVaporPressure, solutionDensity, toCelsius, waterBoils, waterVapor, withLeadingZero, withoutSolutions, gasAlone, gasInUnit, meltsNot, HEATING_RATE, plainDegrees, qualifier, type Change } from './source-values';
 
 // A number, with its sign; a number written right after a digit, or after a decimal point, is
 // never one (in "0.86-0.88 g/cm3" or "10-12 mm Hg" the hyphen joins a range, it is not a minus
@@ -231,8 +231,8 @@ function celsiusOf(m: RegExpExecArray): number {
  * 375 °C" is 375), and `how` says what happens there; it also marks a compound that decomposes as it
  * melts, "250 °C (decomposes)".
  */
-export function readMeltingPoint(texts: string[]): { c: number; how?: Change } | null {
-  let other: { c: number; how: Change } | null = null;
+export function readMeltingPoint(texts: string[]): { c: number; how?: Change; q?: '<' | '>' } | null {
+  let other: { c: number; how: Change; q?: '<' | '>' } | null = null;
   for (const raw of texts) {
     const t = joinedMinus(plainDegrees(withLeadingZero(oneSpace(raw))));
     let last = 0, denied = false, kept = 0, skipped: { c: number; f: boolean } | null = null;
@@ -258,9 +258,11 @@ export function readMeltingPoint(texts: string[]): { c: number; how?: Change } |
       if (skipped && skipped.f !== here.f && /^\s*\($/.test(before) && Math.abs(skipped.c - here.c) <= 1.5) continue;
       kept++;
       const change = changeAt(before, t.slice(end, end + 80)), { c } = here;
+      // (">300 °C": it had not melted there)
+      const sign = qualifier(before), q = sign === '<' || sign === '>' ? { q: sign } as const : {};
       // (nor is "100 °C (sublimes)" taken before one another source gives)
-      if (!change?.only && change?.how !== 'sublimes') return change ? { c, how: change.how } : { c };
-      other ??= { c, how: change.how };
+      if (!change?.only && change?.how !== 'sublimes') return { c, ...(change ? { how: change.how } : {}), ...q };
+      other ??= { c, how: change.how, ...q };
     }
   }
   return other;
@@ -278,7 +280,7 @@ export function readDensity(texts: string[], name = ''): number | null {
   for (const raw of texts) {
     const text = densityText(withLeadingZero(oneSpace(raw)));
     // ("Density (liquid): 0.98", "Density (liquid, 20 °C) 0.98" as "liquid density: 0.98")
-    const clauses = text.split(/;|\.\s+(?=[A-Z])/).map((c) => c.replace(/^\s?(?:density ?)?\( ?(liquid|solid)(?:, ?(?:(?:at |@ ?)?[-−]?\d{1,3}(?:\.\d{1,2})?(?: ?(?:°|deg(?:rees?)?\.?)? ?[CFK]?)? ?(?:\/ ?\d{1,2}(?:\.\d{1,2})? ?)?(?:°|deg(?:rees?)?\.?)? ?[CFK]|[-−]?\d{1,3}(?:\.\d{1,2})? ?(?:° ?[CF]|K)? ?\/ ?\d{1,2}(?:\.\d{1,2})?|(?:at )?(?:RT|room temp[a-z]{0,8}\.?))(?:, ?(?:at )?\d{1,4}(?:\.\d{1,3})? ?(?:atm|bar|[hkM]?Pa|torr|mbar|mm ?Hg))?)?\) ?:? ?/i, '$1 density '));
+    const clauses = text.split(/;|\.\s+(?=[A-Z])/).map((c) => c.replace(/^\s?(?:density ?)?\( ?(liquid|solid)(?:, ?(?:(?:at |@ ?)?[-−]?\d{1,3}(?:\.\d{1,2})?(?: ?(?:°|deg(?:rees?)?\.?)? ?[CFK]?)? ?(?:\/ ?\d{1,2}(?:\.\d{1,2})? ?)?(?:°|deg(?:rees?)?\.?)? ?[CFK]|[-−]?\d{1,3}(?:\.\d{1,2})? ?(?:° ?[CF]|K)? ?\/ ?[-−]?\d{1,2}(?:\.\d{1,2})?|(?:at )?(?:RT|room temp[a-z]{0,8}\.?))(?:, ?(?:at )?\d{1,4}(?:\.\d{1,3})? ?(?:atm|bar|[hkM]?Pa|torr|mbar|mm ?Hg))?)?\) ?:? ?/i, '$1 density '));
     // (after a value in g/L, a gas's, a number with nothing at all said of it is the gas's too, against air: "1.25 g/L; 1.5")
     let gas = false;
     for (const [i, t] of clauses.entries()) {
@@ -313,7 +315,7 @@ export function readDensity(texts: string[], name = ''): number | null {
       // percentage or a number with another unit
       // (and a number with a decimal point straight before a comma and a temperature, "0.98,20 °C", whose comma is no
       // decimal comma; a comma and another number that is no temperature, "1.5,3.0 g/mL", is none; outside review of PR #1250)
-      const bare = /^\s*(?:(?:liquid |solid )?density ?(?:[:=] ?)?)?(\d+(?:\.\d+)?)(?=\s*(?:(?:to|-|–)\s*\d+(?:\.\d+)?\s*)?(?:$|\(|at\b|@|,(?!\d)|\/|deg\b))/i.exec(t) ?? /^\s*(?:(?:liquid |solid )?density ?(?:[:=] ?)?)(\d+(?:\.\d+)?)(?= ?°)/i.exec(t) ?? /^\s*(?:(?:liquid |solid )?density ?(?:[:=] ?)?)?(\d+\.\d+)(?=,\s*[−-]?\d+(?:\.\d+)?\s*(?:°|[Dd]eg|K(?:elvin)?\b))/i.exec(t);
+      const bare = /^\s*(?:liquid |solid )?density (?:at|@) ?(\d{1,2})(?=(?: ?° ?[CF])?(?: ?[:=]| about| approx[a-z]{0,8}\.?| ca\.?| circa)? ?[~≈]? ?\d\.\d)/i.exec(t) ?? /^\s*(?:liquid |solid )?density (?:about|approx[a-z]{0,8}\.?|ca\.?|circa|[~≈]) ?(\d{1,2}\.\d{1,4})(?=\s?(?:$|\(|at\b|@))/i.exec(t) ?? /^\s*(?:(?:liquid |solid )?density ?(?:[:=] ?)?)?(\d+(?:\.\d+)?)(?=\s*(?:(?:to|-|–)\s*\d+(?:\.\d+)?\s*)?(?:$|\(|at\b|@|,(?!\d)|\/|deg\b))/i.exec(t) ?? /^\s*(?:(?:liquid |solid )?density ?(?:[:=] ?)?)(\d+(?:\.\d+)?)(?= ?°)/i.exec(t) ?? /^\s*(?:(?:liquid |solid )?density ?(?:[:=] ?)?)?(\d+\.\d+)(?=,\s*[−-]?\d+(?:\.\d+)?\s*(?:°|[Dd]eg|K(?:elvin)?\b))/i.exec(t);
       // (nor a number with a unit of mass per volume after it that the reading above doesn't take,
       // "1.2 (g/L)", "1.2/L", "1.2, mg/mL": that is the number's unit, not g/mL; kg/m³ is divided by 1000)
       if (!bare || /mm|(?:^|[^a-z])[kmh]?Pa\b|atm|bar\b/i.test(t) || PRESSURE.test(t.slice(bare[0].length)) || isGasDensity('', t.slice(bare[0].length))) continue;
