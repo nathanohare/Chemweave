@@ -216,7 +216,7 @@ function readRoot(root: Element, notes: ReadNotes = { ids: new Map(), wedges: ne
       const at = (a.getAttributeNS(C4W_NS, 'xyz') ?? a.getAttribute('c4w:xyz') ?? '').trim().split(/\s+/).map(Number);
       // (how far along the page it is drawn from there, for a bond between labels to show: Atom.nudge)
       const by = (a.getAttributeNS(C4W_NS, 'nudge') ?? a.getAttribute('c4w:nudge') ?? '').trim().split(/\s+/).map(Number);
-      places.set(id, { depth: Number(dz), ...(at.length === 3 && at.every(Number.isFinite) ? { xyz: at as [number, number, number] } : {}), ...(by.length === 2 && by.every(Number.isFinite) ? { nudge: { dx: by[0], dy: by[1] } } : {}) });
+      places.set(id, { depth: Number(dz), ...(at.length === 3 && at.every(Number.isFinite) ? { xyz: at as [number, number, number] } : {}), ...(by.length === 2 && by.every((v) => Math.abs(v) <= MAX_PLACE) ? { nudge: { dx: by[0], dy: by[1] } } : {}) });
     }
     const hc = parseInt(a.getAttribute('hydrogenCount') ?? '', 10);
     if (z !== undefined && hc >= 0) hTotal.set(id, hc);

@@ -15,7 +15,7 @@
 // wedges; a chair or boat is read back by fitting the template to it.
 
 import { haworthRings } from './haworth';
-import { Doc, isWedge, outsideValence, type Bond, type BondDisplay } from '../model';
+import { Doc, isWedge, outsideValence, type Atom, type Bond, type BondDisplay } from '../model';
 import type { Vec } from '../geom';
 import { bracketedCopy, followBrackets } from './bracket-refit';
 import { templateById } from './templates';
@@ -630,6 +630,9 @@ function facelessThere(doc: Doc, id: number, from: number): boolean {
   return false;
 }
 
+/** An atom where it is in space: a ring's groups are laid out from there, as applyLayout forgets how far one was drawn from it. */
+const inSpace = (a: Atom): Atom => { if (!a.nudge) return a; const [x, y] = spaceOf(a); return { ...a, x, y, nudge: undefined }; };
+
 /**
  * Where everything goes to draw the ring as `view`, with ring atom i at shape place pos[i],
  * keeping each substituent on its face. The ring keeps its middle; substituents move as a piece.
@@ -805,15 +808,15 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
   let turned: ReturnType<typeof mirrorRule> | null = null;
   // each substituent moves as a piece: its first atom onto the new bond, the rest turned with it
   for (const x of vr.subs) {
-    const ring = doc.atoms.get(x.at)!, first = doc.atoms.get(x.first)!;
+    const ring = inSpace(doc.atoms.get(x.at)!), first = inSpace(doc.atoms.get(x.first)!);
     const i = vr.ring.indexOf(x.at);
     // An exocyclic alkene (or oxime, or imine) lies in the plane of its two ring bonds. Carry the whole branch
     // in a frame whose second axis points toward the same ring neighbour in both views.
     if (ring.z === 6 && doc.bonds.get(x.bond)!.order === 2 && x.branch.length > 1) {
       // (a branch drawn on a ring already a chair or boat has no depths: it lies in the page, and so does the ring as it is read beside it,
       // whose next atom is on the side of the line from the one before, though a chair can show both on one side of the double bond)
-      const point = (a: Vec & { depth?: number }): V3 => [a.x, a.y, a.depth ?? 0], deep = x.branch.some((id) => doc.atoms.get(id)!.depth !== undefined);
-      const was = (a: Vec & { depth?: number }): V3 => (deep ? point(a) : [a.x, a.y, 0]);
+      const point = (a: Vec & { depth?: number; nudge?: { dx: number; dy: number } }): V3 => spaceOf(a), deep = x.branch.some((id) => doc.atoms.get(id)!.depth !== undefined);
+      const was = (a: Vec & { depth?: number; nudge?: { dx: number; dy: number } }): V3 => (deep ? point(a) : [a.x, a.y, 0]);
       const unit = (v: V3): V3 => { const l = Math.hypot(...v) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
       const frame = (u: V3, toward: V3): V3[] | null => {
         const w = cross(u, toward);
@@ -836,7 +839,7 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
       if (from && to && (said.length || marks.length)) {
         const about = ([u, v, w]: V3[], t: number): V3[] => [u, v.map((c, j) => c * Math.cos(t) - w[j] * Math.sin(t)) as V3, w.map((c, j) => c * Math.cos(t) + v[j] * Math.sin(t)) as V3];
         // (by the group on the double bond, or, where that is in line with it, an allene's, by the atom of the branch farthest from the line)
-        const off = (a: Vec & { depth?: number }) => { const d = sub3(was(a), was(first)); return Math.hypot(dot3(d, from[1]), dot3(d, from[2])); };
+        const off = (a: Vec & { depth?: number; nudge?: { dx: number; dy: number } }) => { const d = sub3(was(a), was(first)); return Math.hypot(dot3(d, from[1]), dot3(d, from[2])); };
         const placed = x.branch.map((id) => doc.atoms.get(id)!).filter((a) => !deep || a.depth !== undefined);
         const near = doc.neighbors(x.first).find((n) => n.id !== x.at && placed.includes(n) && off(n) > 0.2 * L);
         const beside = near ?? placed.reduce<(typeof placed)[number] | null>((m, a) => (off(a) > (m ? off(m) : 0.2 * L) ? a : m), null);
@@ -886,12 +889,12 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
         const mirrored = (id: number): boolean => {
           const known = seen.get(id);
           if (known !== undefined) return known;
-          const c = doc.atoms.get(id)!, m = moves.get(id)!, met = new Set([id]);
+          const c = inSpace(doc.atoms.get(id)!), m = moves.get(id)!, met = new Set([id]);
           let xx = 0, xy = 0, yy = 0, a = 0, b = 0, e = 0, f = 0;
           for (let edge = [id]; edge.length && xx * yy - xy * xy <= 1e-4 * (xx + yy) ** 2;) { // bounded: each round takes atoms of the branch not met before
             edge = edge.flatMap((k) => doc.neighbors(k).flatMap((n) => (piece.has(n.id) && !met.has(n.id) ? (met.add(n.id), [n.id]) : [])));
             for (const k of edge) {
-              const n = doc.atoms.get(k)!, to = moves.get(k)!, [u, v, mu, mv] = [n.x - c.x, n.y - c.y, to.x - m.x, to.y - m.y];
+              const n = inSpace(doc.atoms.get(k)!), to = moves.get(k)!, [u, v, mu, mv] = [n.x - c.x, n.y - c.y, to.x - m.x, to.y - m.y];
               xx += u * u; xy += u * v; yy += v * v;
               a += u * mu; b += u * mv; e += v * mu; f += v * mv;
             }
@@ -914,7 +917,7 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
     const to = { x: ringAt[i].x + t.dir.x * t.len * L, y: ringAt[i].y + t.dir.y * t.len * L };
     const turn = Math.atan2(t.dir.y, t.dir.x) - Math.atan2(old.y, old.x);
     for (const id of x.branch) {
-      const a = doc.atoms.get(id)!;
+      const a = inSpace(doc.atoms.get(id)!);
       const r = rot({ x: a.x - first.x, y: a.y - first.y }, turn);
       // the whole branch moves in depth with its first atom (in the flat view the first atom has
       // none, and the rest keep their depths relative to it: another ring drawn as a chair

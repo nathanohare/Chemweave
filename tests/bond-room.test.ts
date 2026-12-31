@@ -18,6 +18,7 @@ import { writeCdxml } from '../src/io/cdxml-write';
 import { readCdxml } from '../src/io/cdxml';
 import { readCml, writeCml } from '../src/io/cml';
 import { freePlacement, placeTemplate, templateById } from '../src/chem/templates';
+import { stepRing, viewRingOf, type RingStep } from '../src/chem/ring-views';
 import { scalePasted } from '../src/io/fit-drawing';
 import { mergeDrawing } from '../src/io/ole-kept';
 import { moveRigid } from '../src/chem/join';
@@ -241,6 +242,39 @@ describe('room for a bond between two labels', () => {
     const back = readCml(writeCml(doc.contents(), 'g'))!.atoms.filter((a) => a.nudge);
     expect(back).toHaveLength(1);
     expect(back[0].nudge!.dx / back[0].nudge!.dy).toBeCloseTo(-1.5, 2);
+  });
+
+  it.each(['flip', 'flat'] as RingStep[])('leaves a group its true shape when its tilted chair takes the step %s', (step) => {
+    const made = [true, false].map((on) => {
+      bondRoomPrefs.on = on;
+      // nitrocyclohexane
+      const doc = draw([[6, 0, -1], [6, H, -0.5], [6, H, 0.5], [6, 0, 1], [6, -H, 0.5], [6, -H, -0.5], [7, 2 * H, 1, { charge: 1 }], [8, 3 * H, 0.5], [8, 2 * H, 2, { charge: -1 }]],
+        [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 0], [2, 6], [6, 7, 2], [6, 8]]);
+      const go = (s: RingStep) => { const got = viewRingOf(doc, ids(doc).slice(0, 6)); if (!('ring' in got)) throw new Error(got.why); doc.edit(s, () => { stepRing(doc, got.ring, s); }); };
+      go('chair' as RingStep);
+      turn(doc, anglesTurn(0, 68, 0));
+      if (on) expect([...doc.atoms.values()].some((a) => a.nudge)).toBe(true);
+      go(step);
+      return space(doc);
+    });
+    near(made[0], made[1], 4);
+  });
+
+  it('moves a ring bonded to a metal through its middle, or a ring with a variable bond, with its side', () => {
+    // (cyclopentadienyl)Fe(Cl)(PMe3), and benzene with NH–O–CH2CH2CH3 on a variable bond
+    const five = [0, 1, 2, 3, 4].map((k): At => [6, 0.85 * Math.sin((2 * Math.PI * k) / 5), -1.6 - 0.85 * Math.cos((2 * Math.PI * k) / 5)]);
+    const metal = () => { const d = draw([...five, [26, 0, 0], [17, -H, 0.5], [15, H, 0.5], [6, 2 * H, 0], [6, H + 0.5, 0.5 + H], [6, H - 0.5, 0.5 + H]], [[0, 1], [1, 2, 2], [2, 3], [3, 4, 2], [4, 0], [5, 6], [5, 7], [7, 8], [7, 9], [7, 10]]); d.edit('Ring', () => { const m = d.addAtom(0, 0, 0, { multi: ids(d).slice(0, 5) }); d.addBond(m.id, ids(d)[5], 1); }); return d; };
+    const variable = () => { const d = draw([[6, 0, -1], [6, H, -0.5], [6, H, 0.5], [6, 0, 1], [6, -H, 0.5], [6, -H, -0.5], [7, 2, 0], [8, 3, 0], [6, 3.5, H], [6, 4.5, H]], [[0, 1, 2], [1, 2], [2, 3, 2], [3, 4], [4, 5, 2], [5, 0], [6, 7], [7, 8], [8, 9]]); d.edit('Ring', () => { const r = ids(d).slice(0, 6), m = d.addAtom(0, 0, 0, { multi: r, variable: true, ringOf: r }); d.addBond(m.id, ids(d)[6], 1); }); return d; };
+    for (const make of [metal, variable]) {
+      const [doc, plain] = [make(), make()];
+      turn(doc, anglesTurn(0, 68, 0));
+      expect([...doc.atoms.values()].some((a) => a.nudge)).toBe(true);
+      bondRoomPrefs.on = false;
+      turn(plain, anglesTurn(0, 68, 0));
+      bondRoomPrefs.on = true;
+      const ways = (d: Doc) => [...d.bonds.values()].map((b) => { const p = d.atoms.get(b.a1)!, q = d.atoms.get(b.a2)!, l = Math.hypot(q.x - p.x, q.y - p.y); return [(q.x - p.x) / l, (q.y - p.y) / l]; });
+      near(ways(doc), ways(plain), 4);
+    }
   });
 
   it('gives a hydrogen added to a moved atom its true bond length', () => {

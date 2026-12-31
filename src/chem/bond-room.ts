@@ -47,9 +47,13 @@ function lettersOf(doc: Doc, a: Atom, memo: RoomMemo): Ink[] {
 /** The atoms on b's side of the bond a–b; null when a ring joins the two sides. */
 function sideOf(doc: Doc, a: number, b: number): Set<number> | null {
   const seen = new Set([b]);
-  for (const id of seen) for (const n of doc.neighbors(id)) {
-    if (n.id === a) { if (id === b) continue; return null; }
-    seen.add(n.id);
+  for (const id of seen) {
+    // (a metal bonded to a ring through its middle, or a group on a variable bond, is one structure with the ring: Doc.fragmentOf)
+    const by = [...doc.neighbors(id).map((n) => n.id), ...(doc.atoms.get(id)?.multi ?? []), ...(doc.centresOf.get(id) ?? [])];
+    for (const n of by) {
+      if (n === a) { if (id === b) continue; return null; }
+      if (doc.atoms.has(n)) seen.add(n);
+    }
   }
   return seen;
 }

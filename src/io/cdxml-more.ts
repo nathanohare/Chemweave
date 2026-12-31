@@ -16,6 +16,7 @@ import { chemDrawSafeText } from '../richtext';
 import { colorChannels } from '../render/css-color';
 import { pinAxes } from './orbital-tag';
 import { minOf } from './min-max';
+import { MAX_PLACE } from './far-places';
 
 /** The tag's name. */
 export const MORE_TAG = 'Chem Illustrator settings';
@@ -267,7 +268,7 @@ export function fragMoreIn(v: Record<string, unknown>, f: Element, atomOf: (n: E
     if (!n || (!whole && atomPrint(n, ends) !== e[2])) continue;
     const a = atomOf(n);
     if (a) a.depth = e[3];
-    if (a && num(e[4]) && num(e[5])) a.nudge = { dx: e[4], dy: e[5] };
+    if (a && [e[4], e[5]].every((v) => num(v) && Math.abs(v) <= MAX_PLACE)) a.nudge = { dx: e[4], dy: e[5] };
   }
   if (Array.isArray(v.z)) for (const e of v.z) {
     if (!Array.isArray(e) || !Number.isInteger(e[0]) || typeof e[1] !== 'string' || !num(e[2])) continue;
