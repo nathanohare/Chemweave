@@ -3,7 +3,7 @@
 // Matte lobes, lobes that face the viewer or are true to the angle they are seen at, and which lobes are
 // drawn over the structure.
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ORBITAL_LOBE } from '../src/design/geo';
 import { putOrbital, readOrbital, redrawOrbital, type OrbitalLook, type OrbitalSpec } from '../src/chem/orbitals';
 import { chargePrefs, labelBonds, labelSpec, layoutLabel } from '../src/chem/labels';
@@ -16,7 +16,8 @@ import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { arialWidth } from '../src/text-metrics';
 import { inPolygon } from '../src/geom';
-import type { Doc, Shape } from '../src/model';
+import { carbonCharge } from '../src/render/carbon-charge';
+import type { Atom, Doc, Shape } from '../src/model';
 import { addPi, build, drawnOrder, editorOn, pick, piParts, polyene, shapesOf, sixRing, snapshot, turn } from './orbital-kit';
 
 const seen = (doc: Doc) => piParts(doc).filter(shows);
@@ -304,6 +305,23 @@ describe('a tilted orbital whose drawing has places in the stack (Format ▸ Ord
     right();
     const up = piParts(doc)[0].orb!.up as [number, number, number];
     for (let k = 0; k < 4; k++) { turn(doc, up, 75); right(); }
+    // (also once another lobe is deleted, or numbers are written)
+    doc.edit('Delete', () => doc.removeShape(seen(doc).find(near)!.id));
+    expect(seen(doc)).toHaveLength(11);
+    for (let k = 0; k < 2; k++) { turn(doc, up, 75); right(); }
+    redraw(doc, { coef: 'all' });
+    right();
+  });
+
+  it('keeps a lobe of a d orbital that was brought to the front by hand there', () => {
+    const { doc, atoms } = sixRing();
+    turn(doc, [1, 0, 0], 65);
+    const a = doc.atoms.get(atoms[0])!, ids = doc.edit('d', () => putOrbital(doc, spec({ kind: 'd', up: [0, -0.8, 0.6], right: [1, 0, 0], fixed: true }), a, a.id)), d = () => shapesOf(doc, ids);
+    doc.edit('Order', () => restack(doc, all(doc), 'front'));
+    const behind = d().filter((s) => !over(doc, s)).map((s) => s.orb!.part);
+    expect(behind).toHaveLength(2);
+    doc.edit('Order', () => doc.updateShape(d().find((s) => s.orb!.part === behind[0])!.id, { stack: 100, z: 100 }));
+    for (let k = 0; k < 4; k++) { turn(doc, [0, 0, 1], 75); expect(d().filter((s) => !over(doc, s)).map((s) => s.orb!.part)).toEqual([behind[1]]); }
   });
 });
 
@@ -340,17 +358,40 @@ it('has the near lobe of a single orbital on a tilted molecule over its bonds, s
   }
 });
 
-it('a charge that moves off the lobes stays outside its ring where charges are kept outside rings', () => {
-  chargePrefs.outside = true;
-  try {
-    for (const deg of [20, 35, 50, 65, 80]) for (const way of [1, -1]) for (const page of [0, 60, 90, 120, 180, 240, 270, 300]) {
-      const { doc, atoms } = sixRing([{ z: 7, charge: 1 }, {}, {}, {}, {}, {}]);
+describe('a charge that moves off the lobes stays outside its rings where charges are kept outside rings', () => {
+  beforeEach(() => { chargePrefs.outside = true; });
+  afterEach(() => { chargePrefs.outside = false; });
+  const C = {}, ring = (n: number): [number, number, 1 | 2 | 3][] => Array.from({ length: n }, (_, i) => [i, (i + 1) % n, i % 2 ? 1 : 2]);
+  /** Two rings that share the bond from atom 0 to atom 5, atom 0 as given. */
+  const fused = (z: number) => {
+    const got = build([{ z, charge: 1 }, C, C, C, C, C, C, C, C, C], [...ring(6), [0, 6, 1], [6, 7, 2], [7, 8, 1], [8, 9, 2], [9, 5, 1]], 6), { doc, atoms } = got, at = (i: number) => doc.atoms.get(atoms[i])!;
+    // (the second ring is the first one's mirror image across the bond they share)
+    const p = at(0), q = at(5), dx = q.x - p.x, dy = q.y - p.y, n = dx * dx + dy * dy;
+    doc.edit('Place', () => [1, 2, 3, 4].forEach((i, k) => { const o = at(i), t = ((o.x - p.x) * dx + (o.y - p.y) * dy) / n; doc.updateAtom(atoms[6 + k], { x: 2 * (p.x + t * dx) - o.x, y: 2 * (p.y + t * dy) - o.y }); }));
+    return { ...got, rings: [[0, 1, 2, 3, 4, 5], [0, 6, 7, 8, 9, 5]] };
+  };
+  it.each([
+    ['N⁺ in one ring', () => ({ ...sixRing([{ z: 7, charge: 1 }, C, C, C, C, C]), rings: [[0, 1, 2, 3, 4, 5]] })],
+    ['N⁺ in two rings', () => fused(7)],
+    ['C⁺ in one ring', () => ({ ...sixRing([{ charge: 1 }, C, C, C, C, C]), rings: [[0, 1, 2, 3, 4, 5]] })],
+  ] as const)('%s', (_, make) => {
+    for (const deg of [0, 20, 35, 50, 65, 80]) for (const way of [1, -1]) for (let page = 0; page < 360; page += 30) {
+      const { doc, atoms, rings } = make();
+      // (there the atom's own lobe fills the only place outside both rings)
+      if (rings.length > 1 && deg && page === 210) continue;
       addPi(doc, atoms, { side: true, equal: true, level: -1 });
-      turn(doc, [0, 0, 1], page);
-      turn(doc, [1, 0, 0], way * deg);
-      const a = doc.atoms.get(atoms[0])!, lay = layoutLabel(labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id))!, labelBonds(doc, a), doc.style.labelSize, (t, s) => arialWidth(t, s)), r = lay.runs[lay.charge!];
-      const middle = { x: a.x + r.dx + arialWidth(r.text, r.size) / 2, y: a.y + r.dy - 0.35 * r.size };
-      expect(inPolygon(middle, atoms.map((id) => doc.atoms.get(id)!)), `${way * deg} ${page}`).toBe(false);
+      if (page) turn(doc, [0, 0, 1], page);
+      if (deg) turn(doc, [1, 0, 0], way * deg);
+      const a = doc.atoms.get(atoms[0])!, m = middleOfCharge(doc, a);
+      for (const r of rings) expect(inPolygon(m, r.map((i) => doc.atoms.get(atoms[i])!)), `${way * deg} ${page}`).toBe(false);
     }
-  } finally { chargePrefs.outside = false; }
+  });
 });
+
+/** The middle of an atom's charge on the page. */
+function middleOfCharge(doc: Doc, a: Atom) {
+  const measure = (t: string, s: number) => arialWidth(t, s), spec = labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id));
+  if (!spec) return carbonCharge(doc, a).at;
+  const lay = layoutLabel(spec, labelBonds(doc, a), doc.style.labelSize, measure), r = lay.runs[lay.charge!];
+  return { x: a.x + r.dx + measure(r.text, r.size) / 2, y: a.y + r.dy - 0.35 * r.size };
+}

@@ -1780,9 +1780,10 @@ function chargeSpot(text: string, end: number, boxes: Rect[], dir: string, bonds
   const signs = bonds.flatMap((b) => b.sign ?? []), past = bonds.flatMap((b) => b.beyond ?? []);
   const onSign = (p: Spot) => near(p, 0.15 * size).some((r) => signs.some((o) => rectsOverlap(r, o)));
   const onPast = (p: Spot) => near(p, 0).some((r) => past.some((o) => o.letters.some((l) => rectsOverlap(r, l)) || o.bonds.some((l) => passParam(l.from, l.to, { x1: r.x1 - l.half, y1: r.y1 - l.half, x2: r.x2 + l.half, y2: r.y2 + l.half }) > 0)));
-  // (off as much of the rest as there is a place for: a bond is cut short for a charge, a lobe is not; inside a ring it is kept out of only where no place outside is)
+  // (off as much of the rest as there is a place for: a bond is cut short for a charge, a lobe is not; inside a ring only to get off a lobe of its own atom, where no place outside is)
   const rings = bonds.flatMap((b) => b.rings ?? []), offs = [[onLobe, onOther, onSign, onPast, onBond], [onLobe, onOther, onSign, onPast], [onLobe, onOther, onSign], ...(onLobe(spot) ? [[onLobe, onSign, onPast], [onLobe, onSign]] : [])];
-  for (const out of rings.length ? [rings, []] : [[]]) for (const off of offs) {
+  const w = measure(text, size * SUB_SCALE), inside = rings.some((r) => inPolygon({ x: spot.x + w / 2, y: spot.dy - 0.35 * size * SUB_SCALE }, r));
+  for (const out of !rings.length ? [[]] : inside || onLobe(spot) ? [rings, []] : [rings]) for (const off of offs) {
     const at = chargeAround(text, spot, boxes, size, measure, (p) => off.some((on) => on(p)), out);
     if (at) return at;
   }
