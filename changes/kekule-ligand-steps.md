@@ -1,0 +1,1 @@
+Fixed: Canvas: Draw Next Intermediate draws the step where arrows leave a charge on a ring or an allyl that a metal holds, such as cyclopentadienyl losing a proton. It had refused some of these and said that the ligand's hydrogens would change.
