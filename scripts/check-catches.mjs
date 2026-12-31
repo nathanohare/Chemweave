@@ -151,6 +151,16 @@ async function readJobs(api, repo, jobs) {
   return { failed, steps };
 }
 
+/** `fn` of each item, five at a time, the answers in the items' order. */
+async function fiveAtATime(items, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: 5 }, async () => {
+    while (next < items.length) { const i = next++; out[i] = await fn(items[i]); }
+  }));
+  return out;
+}
+
 /**
  * Every finished Checks run on a pull request from `since` to now, as RunInfo (earlier attempts
  * of a re-run included). Jobs are read only for runs that failed in some attempt, plus the most
@@ -172,36 +182,38 @@ export async function collect(api, repo, since, now = new Date(), testFiles = []
     }
     if (got >= 1000) notes.push(`more than 1000 runs between ${range}: the oldest are missing`);
   }
-  const out = [];
   const labelOf = new Map();
-  let lastPass = true;
   const byRecent = [...runs.values()].sort((a, b) => b.run_started_at.localeCompare(a.run_started_at));
-  for (const run of byRecent) {
+  const lastPass = byRecent.find((r) => r.conclusion === 'success');
+  // (about a thousand requests for a month of runs: one after another they took 15 min on 2026-12-30)
+  const out = (await fiveAtATime(byRecent, async (run) => {
+    const out = [];
     const pr = `${run.head_repository?.full_name ?? ''}:${run.head_branch}`;
     const attempt = run.run_attempt ?? 1;
     const at = run.run_started_at ?? run.created_at;
     const wasRerun = attempt > 1;
-    const needJobs = run.conclusion === 'failure' || wasRerun || (run.conclusion === 'success' && lastPass);
-    if (run.conclusion !== 'success' && run.conclusion !== 'failure' && !wasRerun) continue;
+    const needJobs = run.conclusion === 'failure' || wasRerun || run === lastPass;
+    if (run.conclusion !== 'success' && run.conclusion !== 'failure' && !wasRerun) return out;
     if (!needJobs) {
       out.push({ id: run.id, attempt, pr, at, conclusion: run.conclusion, failed: [], steps: [] });
-      continue;
+      return out;
     }
-    if (run.conclusion === 'success') lastPass = false;
     // earlier attempts first: a flaky failure that a re-run cleared still counts
     for (let n = 1; n < attempt; n++) {
       const jobs = (await api(`/repos/${repo}/actions/runs/${run.id}/attempts/${n}/jobs?per_page=100`)).jobs;
       const r = await readJobs(api, repo, jobs);
       if (r.failed.length) out.push({ id: run.id, attempt: n, pr, at, conclusion: 'failure', failed: r.failed, steps: r.steps });
     }
-    if (run.conclusion === 'cancelled') continue;
+    if (run.conclusion === 'cancelled') return out;
     const jobs = (await api(`/repos/${repo}/actions/runs/${run.id}/jobs?filter=latest&per_page=100`)).jobs;
     const r = await readJobs(api, repo, jobs);
     out.push({ id: run.id, attempt, pr, at, conclusion: run.conclusion, failed: r.failed, steps: r.steps });
-    if (r.failed.length && !labelOf.has(pr)) labelOf.set(pr, run.head_sha);
-  }
+    return out;
+  })).flat();
+  // (a branch's newest failed run, as byRecent has them)
+  for (const r of out) if (r.failed.length && r.attempt === (runs.get(r.id).run_attempt ?? 1) && !labelOf.has(r.pr)) labelOf.set(r.pr, runs.get(r.id).head_sha);
   // show a failed branch as its pull request number
-  for (const [pr, sha] of labelOf) {
+  await fiveAtATime([...labelOf], async ([pr, sha]) => {
     let label = pr.split(':').slice(1).join(':');
     try {
       const pulls = await api(`/repos/${repo}/commits/${sha}/pulls?per_page=10`);
@@ -209,7 +221,7 @@ export async function collect(api, repo, since, now = new Date(), testFiles = []
       if (mine) label = `#${mine.number}`;
     } catch { /* keep the branch name */ }
     for (const r of out) if (r.pr === pr) r.label = label;
-  }
+  });
   // every test file counts as a check that ran, so the ones that never fail can be counted
   for (const r of out) if (r.steps.length) for (const f of testFiles) r.steps.push(`tests: ${f}`);
   return { runs: out, notes };
