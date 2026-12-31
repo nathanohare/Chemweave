@@ -31,7 +31,7 @@ export function nextShown(s: Shown, w: Way, i: number, dir: 1 | -1): number {
   const pastShut = (a: number): number => {
     if (!past) {
       past = new Int32Array(n);
-      for (let k = dir > 0 ? n - 1 : 0, to = dir > 0 ? n : -1; k >= 0 && k < n; k -= dir) { if (!alongShut(k)) to = k; past[k] = to; }
+      for (let k = dir > 0 ? n - 1 : 0, to = dir > 0 ? n : -1; k >= 0 && k < n; k -= dir) { if (!alongShut(k)) to = k; past[k] = to; } // bounded: one step for each place of a line, at most as many as a sheet has rows
     }
     return past[a];
   };
