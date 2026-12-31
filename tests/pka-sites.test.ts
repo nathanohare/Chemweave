@@ -147,6 +147,7 @@ describe('the panel', () => {
     const html = analysisHtml(r, 0, '[M+H]+', {});
     expect(html).toContain('Compared with site 2');
     expect(html).toContain('Compared with phenol');
+    expect(html).toContain('Lower p<i>K</i><sub>a</sub> (more acidic) than the phenol OH.');
     expect(html).toContain('data-pka-reason="known:reasons:0"');
     const plain = analysisHtml({ ...r, props: { ...props, pka: props.pka.map(({ next: _n, known: _k, ...s }) => s) } }, 0, '[M+H]+', {});
     // (still something to point at, to see its conjugate base)

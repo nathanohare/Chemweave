@@ -247,7 +247,7 @@ const WHY_TIP = 'The usual textbook effects (atom, resonance, induction, orbital
 function reasonsHtml(e: Explanation, of: 'next' | 'known'): string {
   // (a tab stop each, so the keyboard can mark a reason's atoms too)
   const list = (l: Factor[], part: string) => `<ul>${l.map((f, i) => `<li tabindex="0" data-pka-reason="${of}:${part}:${i}"${part === 'against' && e.verdict !== 'close' ? ' class="against"' : ''}><b>${CLASS_NAMES[f.cls]} <span role="img" aria-label="${f.effect} the pKa">${f.effect === 'lowers' ? '↓' : '↑'}</span></b> ${esc(f.text)}</li>`).join('')}</ul>`;
-  return `<p class="pka-sum">${esc(e.summary)}</p>${e.reasons.length ? list(e.reasons, 'reasons') : ''}${e.against.length ? `${e.reasons.length && e.verdict !== 'close' ? '<p class="muted">Works the other way:</p>' : ''}${list(e.against, 'against')}` : ''}`;
+  return `<p class="pka-sum">${esc(e.summary).replace(/pKa(H?)/g, 'p<i>K</i><sub>a$1</sub>')}</p>${e.reasons.length ? list(e.reasons, 'reasons') : ''}${e.against.length ? `${e.reasons.length && e.verdict !== 'close' ? '<p class="muted">Works the other way:</p>' : ''}${list(e.against, 'against')}` : ''}`;
 }
 
 /** The sites in order, each opening to why it comes where it does. */

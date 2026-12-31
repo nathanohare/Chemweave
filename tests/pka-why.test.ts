@@ -142,7 +142,7 @@ describe('when the rules do not settle it', () => {
     const e = acid(phenol, ['4-nitrophenol', pNO2[1], 11.2]);
     expect(e.verdict).toBe('unexplained');
     expect(e.reasons).toEqual([]);
-    expect(e.summary).toMatch(/^Higher than phenol \(a weaker acid\)\. .*point the other way/);
+    expect(e.summary).toMatch(/^Higher pKa \(less acidic\) than phenol\. .*point the other way/);
   });
   it('gives no one-sided reasons for two values that are about the same', () => {
     // no source needed: a made-up value close to phenol's (4-hydroxy-4′-nitrobiphenyl), to see what is told
@@ -153,7 +153,7 @@ describe('when the rules do not settle it', () => {
     const e = base(pyridine, ['quinoline', 'n1cccc2ccccc12', 4.69]); // Ref: BMH
     expect(e).toMatchObject({ verdict: 'close', reasons: [], against: [] });
     // no source needed: the wording only, at a made-up value further off
-    expect(base(pyridine, ['', 'n1cccc2ccccc12', 3]).summary).toMatch(/common effects don't account for the difference/);
+    expect(base(pyridine, ['', 'n1cccc2ccccc12', 3]).summary).toBe("Lower pKaH (less basic) than pyridine. The common effects don't account for the difference.");
   });
   it('does not explain a difference smaller than the estimate can tell', () => {
     const t = { ...subject(['4-chlorophenol', 'Oc1ccc(Cl)cc1', 9.38]), range: { low: 8.4, high: 10.4 } };
@@ -164,14 +164,14 @@ describe('when the rules do not settle it', () => {
 });
 
 describe('a ring or C=C of carbons beside the site', () => {
-  it('calls benzoic and acetic acid similar, with no cause named', () => {
+  it('names no cause for the small difference between benzoic and acetic acid', () => {
     for (const e of [acid(acetic, benzoic), acid(benzoic, acetic)]) expect(e).toMatchObject({ verdict: 'close', classes: [], reasons: [], against: [] });
-    expect(acid(acetic, benzoic).summary).toBe('Similar to acetic acid: less than 1 unit lower, too close to give one cause.');
+    expect(acid(acetic, benzoic).summary).toBe('Slightly lower pKa (slightly more acidic) than acetic acid.');
   });
   it('lists the effects at play below 1 unit without saying which one wins', () => {
     const e = acid(phenol, ['4-methoxyphenol', 'Oc1ccc(OC)cc1', 10.16]); // Ref: Gawron 1952
     expect(e.verdict).toBe('close');
-    expect(e.summary).toMatch(/too close to give one cause\. Effects at play:$/);
+    expect(e.summary).toMatch(/^Slightly higher pKa \(slightly less acidic\) than phenol\. Effects at play:$/);
     expect([...e.reasons, ...e.against].map((f) => f.cls).sort()).toEqual(['induction', 'resonance']);
   });
   it('gives benzylamine none either, and a ring nitrogen one', () => {
@@ -238,7 +238,7 @@ describe('two sites of one molecule', () => {
     const acidSite = { atom: 0, pka: 3, group: 'carboxylic acid' }, phenolSite = { atom: 9, pka: 10, group: 'phenol OH' }, alcoholSite = { atom: 4, pka: 13, group: 'alcohol OH' };
     const a = explainSites(json, phenolSite, acidSite, 'acid'), b = explainSites(json, alcoholSite, phenolSite, 'acid');
     expect(a.reasons.map((f) => f.cls)).toEqual(['resonance']);
-    expect(a.summary).toBe('Lower than the phenol OH (a stronger acid). Main factor: resonance.');
+    expect(a.summary).toBe('Lower pKa (more acidic) than the phenol OH. Main factor: resonance.');
     expect(a.against).toEqual([]);
     expect(b.reasons[0].cls).toBe('resonance');
   });

@@ -676,7 +676,7 @@ function why(tg: Graph, ta: number[], rg: Graph, ra: number[], better: boolean):
   return bl.length > wl.length ? `Spreading it over ${better ? 'more' : 'fewer'} atoms makes it ${better ? 'more' : 'less'} stable.` : '';
 }
 
-/** Closer than this, two values are called similar and no cause is named. */
+/** Closer than this, no cause is named for the difference: the effects at play are only listed. */
 const CLOSE = 1;
 
 function verdictOf(ref: PkaSubject, target: PkaSubject, kind: Kind, all: Factor[], shared: number[]): Explanation {
@@ -696,14 +696,15 @@ function verdictOf(ref: PkaSubject, target: PkaSubject, kind: Kind, all: Factor[
     const both = reasons.length > 0 && against.length > 0;
     return { verdict: 'same', classes: both ? classes(sorted) : [], reasons: both ? reasons : [], against: both ? against : [], shared, summary: `${unsure && Math.abs(d) >= 0.1 ? `This estimate can't tell the two apart: ${ref.name}'s value is inside its range.` : `About the same as ${ref.name}.`}${both ? ' These effects work against each other:' : ''}` };
   }
+  // (a lower pKa is a stronger acid, which is easily mixed up, so both are said)
+  const than = (much: string) => `${kind === 'acid' ? 'pKa' : 'pKaH'} (${much}${(kind === 'acid') === (d < 0) ? 'more' : 'less'} ${kind === 'acid' ? 'acidic' : 'basic'}) than ${ref.name}.`, far = `${cap(word)} ${than('')}`;
   // (what an estimate is typically off by, and too little to put down to one of several effects)
-  if (Math.abs(d) < CLOSE) return { verdict: 'close', classes: classes(sorted), reasons, against, shared, summary: `Similar to ${ref.name}: less than 1 unit ${word}, too close to give one cause.${all.length ? ' Effects at play:' : ''}` };
-  const than = `${cap(word)} than ${ref.name} (a ${(kind === 'acid') === (d < 0) ? 'stronger' : 'weaker'} ${kind}).`;
-  if (!reasons.length) return { verdict: 'unexplained', classes: [], reasons, against, shared, summary: `${than} ${against.length ? 'The effects covered here point the other way, so something else matters more, or the estimate is off.' : "The common effects don't account for the difference."}` };
+  if (Math.abs(d) < CLOSE) return { verdict: 'close', classes: classes(sorted), reasons, against, shared, summary: `Slightly ${word} ${than('slightly ')}${all.length ? ' Effects at play:' : ''}` };
+  if (!reasons.length) return { verdict: 'unexplained', classes: [], reasons, against, shared, summary: `${far} ${against.length ? 'The effects covered here point the other way, so something else matters more, or the estimate is off.' : "The common effects don't account for the difference."}` };
   const net = sum(reasons) - sum(against);
   const cls = classes(reasons.filter((f) => f.size >= 0.15 * reasons[0].size));
-  if (against.length && net < 0.25 * sum(reasons)) return { verdict: 'competing', classes: cls, reasons, against, shared, summary: `${than} Effects compete here, with ${factors(cls)} on the side of the ${word} value.` };
-  const main = `${than} Main factor${cls.length === 1 ? '' : 's'}: ${factors(cls)}.`;
+  if (against.length && net < 0.25 * sum(reasons)) return { verdict: 'competing', classes: cls, reasons, against, shared, summary: `${far} Effects compete here, with ${factors(cls)} on the side of the ${word} value.` };
+  const main = `${far} Main factor${cls.length === 1 ? '' : 's'}: ${factors(cls)}.`;
   if (net < Math.abs(d) / 3) return { verdict: 'partly', classes: cls, reasons, against, shared, summary: `${main} Other effects probably add to a difference this large.` };
   return { verdict: 'explained', classes: cls, reasons, against, shared, summary: main };
 }

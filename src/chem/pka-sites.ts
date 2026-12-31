@@ -122,7 +122,7 @@ export function explainAllSites(RDKit: any, drawn: string, smilesOf: () => strin
     if (LEWIS.has(s.group)) return { ...out, note: 'This acid takes OH⁻ from water at its boron instead of losing an H⁺, so its conjugate base is a borate with four bonds to boron.' };
     // (in the order they are listed: the first is the strongest)
     const first = mates[0];
-    if (s.kind === 'acid' && s.pka - first.pka > 0.5 && !LEWIS.has(first.group)) out.note = 'Assumes site 1 still has its H⁺. In water it has lost it by this pH, and a second negative charge is harder to make, so the real value is higher.';
+    if (s.kind === 'acid' && s.pka - first.pka > 0.5 && !LEWIS.has(first.group)) out.note = 'Assumes site 1 still has its H⁺. In water it has lost it by this pH, and a second negative charge is harder to make, so the real value is higher (less acidic).';
     try {
       const after: RankedSite | undefined = mates[at + 1];
       if (after && !LEWIS.has(after.group)) out.next = explainSites(json, after, s, s.kind);
