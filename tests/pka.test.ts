@@ -31,6 +31,12 @@ const ACIDS: [string, number][] = [
   ['c1nn[nH]n1', 4.9], ['c1c[nH]cn1', 14.5], ['c1ccc2[nH]cnc2c1', 12.8], ['c1ccc2[nH]nnc2c1', 8.4],
   ['O=c1cc[nH]c(=O)[nH]1', 9.4], ['CC(=O)NO', 9.0], ['CC(C)=NO', 12.4], ['OB(O)c1ccccc1', 8.8], ['OP(O)(O)=O', 2.15],
   ['NCC(=O)O', 2.34], ['OC(=O)CC(=O)O', 2.83], ['O=C(O)CN(CC(=O)O)CC(=O)O', 1.9],
+  // oximes: acetophenone oxime, Bell and Higginson, Proc. R. Soc. London, Ser. A 1949, 197, 141;
+  // pyruvaldehyde 1-oxime, Jencks and Carriuolo, J. Am. Chem. Soc. 1960, 82, 1778; the
+  // pyridinium aldoximes and phenylglyoxal aldoxime, Cohen and Erlanger, J. Am. Chem. Soc. 1960,
+  // 82, 3928
+  ['CC(=NO)c1ccccc1', 11.48], ['CC(=O)C=NO', 8.3], ['O=C(C=NO)c1ccccc1', 8.3],
+  ['C[n+]1ccccc1C=NO', 8.0], ['C[n+]1ccc(C=NO)cc1', 8.5], ['C[n+]1cccc(C=NO)c1', 9.2],
 ];
 
 // [SMILES, measured pKa of the conjugate acid of the most basic atom]

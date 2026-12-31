@@ -432,7 +432,26 @@ export function estimatePka(json: string, extras?: PkaExtras): PkaSite[] {
         else if (acyl === 1) add(a, 'acid', 9.0, 'hydroxamic acid');
         else if (nb[c].some(([b, bo]) => bo === 2 && z[b] === 6)) {
           const cn = nb[c].find(([b, bo]) => bo === 2 && z[b] === 6)![0];
-          add(a, 'acid', heavy(cn).some((b) => arom.has(b)) ? 10.7 : 11.9, 'oxime OH');
+          // an aryl aldoxime (benzaldoxime) 10.7, an aryl ketoxime (acetophenone oxime) about 0.7
+          // higher, an alkyl oxime 11.9; a carbonyl on the oxime carbon (an α-oximino ketone or
+          // aldehyde) conjugates with C=N–O⁻ and lowers it by about 3.6 (fitted to measured values
+          // in water; a quarter of them held back to check it)
+          // A pyridinium ring (pralidoxime and its relatives) pulls harder: on the oxime carbon,
+          // about 2.5 lower with N⁺ at the 2- or 4-position and 1.5 at the 3-position; through
+          // the carbonyl of an α-oximino ketone, about 1.1 more (fitted the same way).
+          const aryl = heavy(cn).some((b) => arom.has(b));
+          const acyl = heavy(cn).filter(isCarbonyl);
+          const nPlus = (r: number): number => {
+            const ring = ringsOf(r).find((rg) => rg.length === 6 && rg.every((x) => arom.has(x)));
+            const np = ring?.find((x) => z[x] === 7 && chg[x] > 0);
+            if (np === undefined) return -1;
+            const d1 = heavy(r).includes(np), d2 = heavy(r).some((x) => heavy(x).includes(np));
+            return d1 ? 1 : d2 ? 2 : 3;
+          };
+          let v = (aryl ? (hs[cn] ? 10.7 : 11.4) : 11.9) - (acyl.length ? 3.6 : 0);
+          for (const b of heavy(cn)) if (arom.has(b)) { const d = nPlus(b); if (d > 0) v -= d === 2 ? 1.5 : 2.5; }
+          if (acyl.some((k) => heavy(k).some((b) => arom.has(b) && nPlus(b) > 0))) v -= 1.1;
+          add(a, 'acid', v, 'oxime OH');
         }
         continue;
       }
