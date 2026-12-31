@@ -137,6 +137,25 @@ describe('a value equal to the calculated one is filled in only where the report
   });
 });
 
+describe('a value the report itself calls calculated is never filled in, however far it is from the one calculated here', () => {
+  // no source needed: made-up values, near 166.0863 but not equal to it, and that of the ion's 13C peak
+  const values = ['166.0860', '166.0865', '166.0868', '166.0871', '166.086', '167.0891'];
+  it('in running text, also with its word on the line before', async () => {
+    for (const v of values) for (const t of [`HRMS (ESI) calcd for C9H12NO2\n${v}.\n`, `300.1239 found, ${v} calcd\n`, `300.1239 (found), ${v} (calculated)\n`, `C9H12NO2 requires ${v}\n`, `Calculated m/z: ${v}\n`, `Theoretical mass ${v}, found 300.1239\n`]) expect(await filled(t), JSON.stringify(t)).toBe('');
+    expect(await filled(`HRMS (ESI) calcd for C9H12NO2\n166.0865, found 166.0871.\n`)).toBe('166.0871');
+    expect(await filled(`HRMS (ESI) calcd for C9H12NO2\n166.0865, found\n166.0871.\n`)).not.toBe('166.0865');
+  });
+  it('in a column that says so, or a list under such a title', async () => {
+    for (const v of values) for (const [sep, name] of [[',', 'a.csv'], ['\t', 'a.txt'], ['    ', 'a.txt'], [' ', 'a.txt']]) {
+      for (const [x, y] of [['Calc. m/z', 'm/z'], ['Theoretical m/z', 'Found m/z'], ['Calcd mass', 'Measured mass']]) for (const rows of [1, 3]) { const t = `${x}${sep}${y}\n${`${v}${sep}300.1239\n`.repeat(rows)}`; expect(await filled(t, name), JSON.stringify(t)).toBe(''); }
+      for (const x of ['Calculated spectrum', 'Theoretical isotope pattern', 'Simulated spectrum of C9H12NO2']) for (const head of ['', `m/z${sep}Intensity\n`]) { const t = `${x}\n${head}${v}${sep}100\n170.0957${sep}10\n`; expect(await filled(t, name), JSON.stringify(t)).toBe(''); }
+    }
+  });
+  it('but the measured one beside it, or in another part of the report, still is', async () => {
+    for (const t of ['Calc. m/z\tFound m/z\n166.0865\t166.0871\n', 'Calculated spectrum\nm/z\tIntensity\n166.0865\t100\n\nMeasured spectrum\nm/z\tIntensity\n166.0871\t900\n', 'Calculated m/z: 166.0865\nFound m/z: 166.0871\n']) expect(await filled(t), JSON.stringify(t)).toBe('166.0871');
+  });
+});
+
 describe('ordinary reports still give a measured value', () => {
   it('under names with no m/z in them, beside other columns, and in a header of single spaces', async () => {
     const texts: [string, string[]][] = [

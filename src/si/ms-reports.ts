@@ -1734,11 +1734,18 @@ function hasMassHeader(rows: string[][]): boolean {
 /** A report's values with those in doubt that its text does not surely say were measured (surelyMeasured), in whatever way they were found. */
 function onlySure(d: ReportData, text: string, comma = false): ReportData {
   if (!d.mz.length) return d;
-  const sure = surelyMeasured(text, comma), unnamed = new Map(d.unnamed);
+  const { sure, calc } = surelyMeasured(text, comma), unnamed = new Map(d.unnamed), unsure = new Set(d.unsure);
   // (the peaks of a profile are none of its points)
   if (d.profile && sure.size) return d;
-  for (const v of d.mz) if (!sure.has(r6(v)) && !unnamed.has(r6(v))) unnamed.set(r6(v), { places: 4 });
-  return unnamed.size ? { ...d, unnamed } : d;
+  // (166.0860 is written with four places, 166.086 with three)
+  const places = (v: number): number => (text.includes(comma ? v.toFixed(4).replace('.', ',') : v.toFixed(4)) ? 4 : decimals(String(v)));
+  let asked = 0;
+  for (const v of d.mz) {
+    if (sure.has(r6(v))) continue;
+    if (calc.has(r6(v))) unsure.add(r6(v));
+    else if (!unnamed.has(r6(v))) unnamed.set(r6(v), { places: decimals(String(v)) > 3 || ++asked > 50 ? 4 : places(v) });
+  }
+  return { ...d, ...doubtsOf(unnamed, unsure) };
 }
 /** A sheet as lines of cells with a tab between them. */
 const sheetText = (rows: string[][]): string => rows.map((r) => r.map((c) => c.replace(/\s+/g, ' ')).join('\t')).join('\n');
