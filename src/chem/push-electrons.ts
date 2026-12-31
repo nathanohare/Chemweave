@@ -878,22 +878,33 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
     }
     if (bracketsUnsettled(out)) reading.issues.push({ level: 'warning', text: BRACKETS_UNSETTLED, arrows: [], atoms: [...touched], bonds: [] });
 
-    // arrows move no hydrogens: where an atom of a ligand that a metal holds by three atoms or more would have others than it had, there is no
-    // product (the two carbons of an alkene drawn with a line to each are read as a metallacycle's, so theirs say nothing; one that is written out below has its own)
-    const ligand = new Set(lineLigands(doc, [...doc.atoms.values()].filter(isMetalAtom).map((a) => a.id), doc.atoms).flatMap((l) => l.atoms));
+    // arrows move no hydrogens: where the arrows change how an atom of a ligand that a metal holds by three atoms or more is bonded in the ligand or to the metal, and it would
+    // have others than it had, there is no product (the two carbons of an alkene drawn with a line to each are read as a metallacycle's, so theirs say nothing)
+    const metalAtoms = [...doc.atoms.values()].filter(isMetalAtom).map((a) => a.id), ligand = new Set(lineLigands(doc, metalAtoms, doc.atoms).flatMap((l) => l.atoms));
     for (const a of doc.atoms.values()) if ((a.multi?.length ?? 0) > 2 && doc.neighbors(a.id).some(isMetalAtom)) for (const id of a.multi!) ligand.add(id);
-    const undrawn = [...ligand].filter((id) => (reading.after.get(id)?.h ?? null) === null && out.atoms.has(id) && plainH(out, id) !== plainH(doc, id));
+    const inLigand = new Set([...ligand, ...metalAtoms]);
+    const bonding = (d: Doc, id: number) => d.neighbors(id).filter((n) => inLigand.has(n.id)).map((n) => `${n.id}:${d.bondBetween(id, n.id)!.order}`).sort().join(' ');
+    // hydrogens are kept as they were: where the usual valences would now give another number (a
+    // carbene, an odd ion, an atom of a ligand whose charge is now drawn on another), the atom is written out with them
+    const hydrogens = new Map([...reading.after].flatMap(([id, x]) => (x.h === null ? [] : [[id, x.h] as const])));
+    const undrawn: number[] = [];
+    for (const id of ligand) {
+      if (hydrogens.has(id) || !out.atoms.has(id) || out.atoms.get(id)!.label) continue;
+      if (bonding(out, id) === bonding(doc, id)) hydrogens.set(id, plainH(doc, id)); else if (plainH(out, id) !== plainH(doc, id)) undrawn.push(id);
+    }
     if (unclear.length) reading.issues.push({ level: 'error', text: LIGAND_UNCLEAR, arrows: [], atoms: [...new Set(unclear)], bonds: [] });
     else if (undrawn.length) reading.issues.push({ level: 'error', text: LIGAND_UNDRAWN, arrows: [], atoms: undrawn, bonds: [] });
-
-    // hydrogens are kept as they were: where the usual valences would now give another number (a
-    // carbene, an odd ion), the atom is written out with them
-    for (const [id, x] of reading.after) {
-      if (x.h === null || reading.issues.some((i) => i.level === 'error' && i.atoms.includes(id))) continue;
-      const a = out.atoms.get(id)!;
-      if (!hasImplicitH(a.z)) continue;
-      const h = implicitHydrogens(a.z, out.valenceSum(id), a.charge);
-      if (h !== x.h) out.updateAtom(id, { label: (SYMBOLS[a.z] ?? '') + (x.h ? 'H' + (x.h > 1 ? x.h : '') : ''), fileLabel: false });
+    // (one written out can change how the rest of its ligand is read, so again until none is)
+    for (let more = true; more;) { // bounded: each round writes out an atom that was not yet
+      more = false;
+      for (const [id, had] of hydrogens) {
+        if (reading.issues.some((i) => i.level === 'error' && i.atoms.includes(id))) { hydrogens.delete(id); continue; }
+        const a = out.atoms.get(id)!;
+        if (!hasImplicitH(a.z) || implicitHydrogens(a.z, out.valenceSum(id), a.charge) === had) continue;
+        out.updateAtom(id, { label: (SYMBOLS[a.z] ?? '') + (had ? 'H' + (had > 1 ? had : '') : ''), fileLabel: false });
+        hydrogens.delete(id);
+        more = true;
+      }
     }
 
     // lone pairs, radical dots and circled charges, as the starting drawing showed them
