@@ -165,7 +165,7 @@ describe('A shared SI project', () => {
     order.push('shared'); share();
     await vi.waitFor(() => { expect(order).toEqual(['shared', 'closed']); });
     const main = readFileSync('src/main.ts', 'utf8');
-    for (const [name, wait] of [['closeSiProject', 'await ws.saves.over(st.tab)'], ['saveSiWithoutHistory', 'await ws.saves.finish(ANSWER_MS, tab)'], ['reloadSiFile', 'await settle()']]) { const from = main.indexOf(`async function ${name}(`); expect(main.slice(from, main.indexOf('\n}\n', from)), name).toContain(wait); }
+    for (const [name, wait] of [['closeSiProject', 'await ws.saves.over(tab)'], ['saveSiWithoutHistory', 'await ws.saves.finish(ANSWER_MS, tab)'], ['reloadSiFile', 'await settle()']]) { const from = main.indexOf(`async function ${name}(`); expect(main.slice(from, main.indexOf('\n}\n', from)), name).toContain(wait); }
   });
 });
 

@@ -2,6 +2,8 @@
 // App shell medium fixes from the outside review, second batch. main.ts runs the whole app when
 // imported, so its checks read its source (the pattern of triage-app-shell.test.ts); the rest are
 // tested for real.
+import { ANSWER_MS, inTime } from '../src/keep/store';
+import { webSaving } from './si-web-saves-helpers';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -238,7 +240,7 @@ describe('Save of a web SI project with no file yet', () => {
 describe('a web SI project keeps its file name when its title is edited', () => {
   it('Save writes to the file name kept for the project, not the tab\'s title', () => {
     const b = body('async function saveSiWeb(');
-    expect(b).toContain('let name = siWebSaveName(tab, st);');
+    expect(b).toContain('let ref = st.ref, name = siWebSaveName(tab, st)');
     expect(b).toContain('name = siWebSaveName(tab, st); }');
     expect(b).not.toMatch(/name = tab\.name/);
   });
@@ -475,12 +477,12 @@ describe('high-severity app fixes (set app)', () => {
 
   it('Reload Project (web) holds AutoSave off while it asks whether to discard the changes', async () => {
     const p = {}, tab = { id: 1 };
-    const st: { ref: { kind: string }; counter: { dirty: boolean; saved: number; changes: number }; saving: Promise<boolean> | null; autoPaused: boolean; discarded: boolean; name: string } = { ref: { kind: 'handle' }, counter: { dirty: true, saved: 0, changes: 2 }, saving: null, autoPaused: false, discarded: false, name: 'Example.chemsi' };
+    const st: { ref: { kind: string }; counter: { dirty: boolean; saved: number; changes: number }; autoPaused: boolean; discarded: boolean; name: string } = { ref: { kind: 'handle' }, counter: { dirty: true, saved: 0, changes: 2 }, autoPaused: false, discarded: false, name: 'Example.chemsi' };
     let pausedWhileAsked: boolean | null = null;
     const reload = run<(p: unknown) => Promise<void>>(body('async function reloadSiWeb('), {
       siTabOf: () => tab, siWebStates: new Map([[p, st]]), flash: () => {}, siMode: { saved: async () => {} },
       askChoice: async () => { pausedWhileAsked = st.autoPaused; return 'cancel'; },
-      siSavesDone: async () => {}, stampOf: async () => null, readRef: async () => null, showError: async () => {}, ws: { noteChange: () => {}, close: async () => true }, openSiWeb: async () => {},
+      inTime, ANSWER_MS, SHARE_MS: 1000, webSlowNote: () => '', stampOf: async () => null, readRef: async () => null, showError: async () => {}, ws: { ...webSaving(tab), noteChange: () => {}, close: async () => true }, openSiWeb: async () => {},
       siWebReloading: new WeakSet(),
     });
     await reload(p);
@@ -491,13 +493,13 @@ describe('high-severity app fixes (set app)', () => {
 
   it('Reload Project (web) puts AutoSave back however it ends, and a second Reload while one is open does nothing', async () => {
     const p = {}, tab = { id: 1 };
-    const st = { ref: { kind: 'handle' }, counter: { dirty: true, saved: 0, changes: 2 }, saving: null, autoPaused: false, discarded: false, name: 'Example.chemsi' };
+    const st = { ref: { kind: 'handle' }, counter: { dirty: true, saved: 0, changes: 2 }, autoPaused: false, discarded: false, name: 'Example.chemsi' };
     let answer!: (v: string) => void;
-    const asked: number[] = [];
+    const asked: number[] = [], said: string[] = [];
     const reload = run<(p: unknown) => Promise<void>>(body('async function reloadSiWeb('), {
       siTabOf: () => tab, siWebStates: new Map([[p, st]]), flash: () => {}, siMode: { saved: async () => {} },
       askChoice: () => { asked.push(1); if (asked.length > 1) throw new Error('asked twice'); return new Promise<string>((r) => { answer = r; }); },
-      siSavesDone: async () => {}, stampOf: async () => null, readRef: async () => { throw new Error('the file is gone'); }, showError: async () => {}, ws: { noteChange: () => {}, close: async () => true }, openSiWeb: async () => {},
+      inTime, ANSWER_MS, SHARE_MS: 1000, webSlowNote: () => '', stampOf: async () => null, readRef: async () => { throw new Error('the file is gone'); }, showError: async (m: string) => { said.push(m); }, ws: { ...webSaving(tab), noteChange: () => {}, close: async () => true }, openSiWeb: async () => {},
       siWebReloading: new WeakSet(),
     });
     const first = reload(p);
@@ -507,19 +509,21 @@ describe('high-severity app fixes (set app)', () => {
     expect(asked).toHaveLength(1);
     expect(st.autoPaused).toBe(true);
     answer('reload');
-    await expect(first).rejects.toThrow('the file is gone');
+    await first;
+    expect(said).toEqual(['Example.chemsi could not be read again, so the project was left as it is: the file is gone']);
     expect(st.autoPaused).toBe(false);
   });
 
   it('an AutoSave waiting on the browser\'s permission when Reload Project pauses it saves nothing', async () => {
     const p = {}, tab = { si: p };
-    const st = { ref: { kind: 'handle', handle: {} }, counter: { dirty: true, saved: 0, changes: 2 }, saving: null, autoPaused: false, stamp: null, name: 'Example.chemsi' };
+    const st = { ref: { kind: 'handle', handle: {} }, counter: { dirty: true, saved: 0, changes: 2 }, autoPaused: false, stamp: null, name: 'Example.chemsi' };
     let allow!: (v: boolean) => void;
+    const saving = webSaving(tab);
     const wrote = vi.fn();
     const save = run<(tab: unknown, how: string, as: boolean) => Promise<boolean>>(body('async function saveSiWeb('), {
       siWebStates: new Map([[p, st]]), flash: () => {}, siWebSaveName: () => st.name, canSaveBack: () => true,
       webStampSoon: async () => ({ now: null, missing: false }), mayWrite: () => new Promise<boolean>((r) => { allow = r; }),
-      siMode: { saved: async () => { wrote(); } }, stampOf: async () => { wrote(); return null; },
+      ws: { ...saving, discardChosen: () => false }, siAutoSaveOn: () => true, saveQuestionOpen: () => false, siMode: { saved: async () => { wrote(); } }, stampOf: async () => { wrote(); return null; }, packWeb: async () => { wrote(); return 1; },
     });
     const autosave = save(tab, 'autosaved', false);
     await new Promise((r) => setTimeout(r, 0));
@@ -528,6 +532,6 @@ describe('high-severity app fixes (set app)', () => {
     allow(true);
     expect(await autosave).toBe(false);
     expect(wrote).not.toHaveBeenCalled();
-    expect(st.saving).toBeNull();
+    expect(saving.saves.isSaving(tab)).toBe(false);
   });
 });

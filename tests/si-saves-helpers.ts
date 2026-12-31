@@ -64,12 +64,12 @@ export function siEnv(o: { file?: string | null; live?: boolean; readOnly?: bool
   };
   const tab = { name: file ? file.split('/').pop()! : 'One.chemsi', mode: 'si', si: p, ref: file ? { kind: 'path', path: file } : { kind: 'none' } } as { name: string; si: typeof p; ref: { kind: string; path?: string }; savedHow?: string };
   st.tab = tab;
-  const it = { answer: 'replace' as string, target: '/e/Two.chemsi', questionOpen: false };
+  const it = { answer: 'replace' as string, target: '/e/Two.chemsi', questionOpen: false, autoSave: true };
   const ws = { saves: new Saves(), tabs: [tab] as unknown[], discardChosen: () => false, noteChange() {}, close: async () => { calls.push('close'); return false; } };
   const deps: Record<string, unknown> = {
     ws, inTime, ANSWER_MS, ...closing, siFileStates: new Map([[p, st]]), siWebStates: new Map(), CHEMSI: {}, SAVE_TRIES: 5, SAVE_WAIT_MS: 100,
     flash: (x: string) => { said.push(x); }, showError: async (x: string) => { said.push(x); },
-    askChoice: async (title: string) => { asked.push(title); return it.answer; }, saveQuestionOpen: () => it.questionOpen, siNoSaveWhy: () => 'no', saveSiWeb: async () => false,
+    askChoice: async (title: string) => { asked.push(title); return it.answer; }, saveQuestionOpen: () => it.questionOpen, siAutoSaveOn: () => it.autoSave, siNoSaveWhy: () => 'no', saveSiWeb: async () => false,
     siMode: { failures: () => 0, saved: async () => {}, unwritten: () => false, isAskingOf: () => false, warningsNow() {}, showShared: async () => {}, takeIn: async (_: unknown, put: () => Promise<boolean>) => { await put(); } },
     baseName: (x: string) => x.split('/').pop(), samePath: (a: string, b: string) => a === b, dirOfPath: () => '/d',
     stampOf: async (r: { path: string }) => { const s = stampAt(r.path); await drive('stamp after', r.path); return s; }, sameStamp: (a: unknown, b: unknown) => a === b,

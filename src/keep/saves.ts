@@ -205,7 +205,7 @@ export class Saves {
 /** How long the browser has to say whether two of its handles are one file: every save waits for it. */
 const SAME_MS = 3000;
 /** Whether two handles are one file. No answer in time: they may be if their names are the same, and are then taken as one, as a write to one file while another goes on could put older work over newer. */
-async function maybeSame(a: FileHandle, b: FileHandle): Promise<boolean> {
+export async function maybeSame(a: FileHandle, b: FileHandle): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try { return await Promise.race([sameFile(a, b), new Promise<boolean>((r) => { timer = setTimeout(() => r(a.name.toLowerCase() === b.name.toLowerCase()), SAME_MS); })]); } finally { clearTimeout(timer); }
 }

@@ -4,6 +4,7 @@
 // can't be listed for a moment, SI import's Crossref lookup, a workspace listed in a workspace, and
 // Save As over a file open in another tab. All files here are made up in the tests.
 
+import { webSaving } from './si-web-saves-helpers';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import ts from 'typescript';
@@ -271,13 +272,13 @@ describe('a linked SI project with a folder that can’t be listed for a moment'
 describe('Save As of a web SI project that became read-only while open', () => {
   it('counts the copy as saved, so closing doesn’t ask again', async () => {
     const p = { readOnly: true, stoppedSaving: true }, tab = { si: p, name: 'Example.chemsi' };
-    const st = { ref: { kind: 'none' }, counter: { saved: 0, changes: 3, get dirty() { return this.saved !== this.changes; } }, folder: { files: new Map() }, saving: null, autoPaused: true, name: 'Example.chemsi', recoveryId: 'r' };
+    const st = { ref: { kind: 'none' }, counter: { saved: 0, changes: 3, get dirty() { return this.saved !== this.changes; } }, folder: { files: new Map() }, autoPaused: true, name: 'Example.chemsi', recoveryId: 'r' };
     const removed: string[] = [];
     const said: string[] = [], wrote = vi.fn(async () => {});
     const save = run<(tab: unknown, how: string, as: boolean) => Promise<boolean>>(body('async function saveSiWeb('), {
       ...closing, siWebStates: new Map([[p, st]]), flash: (m: string) => said.push(m), siWebSaveName: () => st.name, canSaveBack: () => true, CHEMSI: { extension: 'chemsi' },
       saveFileDialog: async () => ({ name: 'Copy.chemsi', ref: { kind: 'none' } }), siTyped: async () => true, siMode: { saved: async () => {} }, packWeb: async () => new Uint8Array(1), webTooBig: async () => null, writeFile: wrote,
-      PICK_WAIT_MS: 2000, ws: { noteChange: () => {} }, renderTabs: () => {}, updateTitle: () => {}, siWebKept: async () => ({ remove: async (k: string) => { removed.push(k); } }),
+      inTime, ANSWER_MS, webSlowNote: () => '', ws: { ...webSaving(tab), discardChosen: () => false, noteChange: () => {} }, renderTabs: () => {}, updateTitle: () => {}, siWebKept: async () => ({ remove: async (k: string) => { removed.push(k); } }),
     });
     expect(await save(tab, 'saved', true)).toBe(true);
     expect(wrote).toHaveBeenCalledTimes(1);
