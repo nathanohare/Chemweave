@@ -50,8 +50,8 @@ function withMarksBelow(t: RichText, start: number, caret: number): RichText {
 /** Indent added by each press of Tab in a paragraph that isn't in a list (points). */
 export const INDENT_STEP = 18;
 
-/** A step of Undo: the text, the selection, and whether the caret was at the end of its line (TextEditing.upstream). */
-interface Snap { t: RichText; anchor: number; focus: number; upstream?: boolean; typedTo?: number }
+/** A step of Undo: the text, the selection, and whether the caret was at the end of its line (TextEditing.upstream); `special`: see markStep. */
+interface Snap { t: RichText; anchor: number; focus: number; upstream?: boolean; typedTo?: number; special?: boolean }
 
 /** What TextEditing.mark keeps, for goBack. */
 export interface EditMark extends Snap { upstream: boolean; pending: Partial<rt.RunStyle> | null; held: Snap | null; lastKind: { kind: string; time: number; at: number }; joined: boolean; undo: Snap[]; redo: Snap[] }
@@ -130,9 +130,9 @@ export class TextEditing {
   /**
    * Documents under Review > Restrict Editing: whether a change may be made, from the text as it
    * is to the text after it. A change turned away is not made (nor undone or redone), and
-   * `refused` is told.
+   * `refused` is told. `back`: Undo or Redo of a step marked with markStep asks.
    */
-  guard: ((before: RichText, after: RichText) => boolean) | null = null;
+  guard: ((before: RichText, after: RichText, back?: boolean) => boolean) | null = null;
   refused: () => void = () => {};
   /** Whether the last change made was turned away. */
   turnedAway = false;
@@ -1077,6 +1077,8 @@ export class TextEditing {
 
   /** The last step of Undo, to know it again later (dropStep). */
   get lastStep(): object | undefined { return this.undoStack[this.undoStack.length - 1]; }
+  /** Mark the last step of Undo: the guard is told when it is undone or redone. */
+  markStep(): void { const s = this.undoStack[this.undoStack.length - 1]; if (s) s.special = true; }
   /** The step Redo would bring back next, to know it again later. */
   get nextRedo(): object | undefined { return this.redoStack[this.redoStack.length - 1]; }
 
@@ -1137,8 +1139,8 @@ export class TextEditing {
     this.held = null;
     const s = from.pop();
     if (!s) return;
-    if (this.guard && !this.guard(this.t, s.t)) { from.push(s); this.refused(); return; }
-    to.push(this.snap());
+    if (this.guard && !this.guard(this.t, s.t, s.special)) { from.push(s); this.refused(); return; }
+    to.push({ ...this.snap(), special: s.special });
     this.t = s.t;
     this.anchor = s.anchor;
     this.focus = s.focus;

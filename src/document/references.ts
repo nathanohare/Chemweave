@@ -19,6 +19,7 @@ import { charOfNumber } from '../text/char-number';
 import { withoutBom } from '../text/bom';
 import { trimEndChars, trimEndWhere } from '../text/space-runs';
 import { pushAll } from '../io/min-max';
+import { raisedRun } from '../richtext';
 
 export type RefType = 'article' | 'book' | 'chapter' | 'thesis' | 'web' | 'misc';
 
@@ -1159,7 +1160,7 @@ export function withCitesRaised<T extends Raisable>(t: T, sup: boolean, except?:
     const out = runs.map((r) => {
       if (r.obj === undefined || (t.objects[r.obj] as RaiseObj | undefined)?.kind !== 'cite' || !!r.sup === sup || except?.has(r.obj)) return r;
       any = true;
-      return { ...r, sup: sup || undefined, sub: undefined };
+      return raisedRun(r, sup || undefined);
     });
     if (!any) return runs;
     changed = true;
