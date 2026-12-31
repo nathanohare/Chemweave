@@ -298,15 +298,48 @@ export function caretIn(box: HTMLElement): Place | null {
   return from === null || to === null ? null : { block, from, to };
 }
 
-export function putCaret(box: HTMLElement, { block, from, to }: Place): void {
-  const b = blocksOf(box)[block], sel = getSelection();
-  if (!b || !sel) return;
-  const { at } = textOf(b);
-  // (beside a mention or a structure with no text next to it: before or after it in what holds it)
+/** The node and offset of a place in a paragraph's text (beside a mention or a structure with no text next to it: before or after it in what holds it). */
+function spotAt(b: Block | undefined, k: number): [Node, number] | null {
+  if (!b) return null;
+  const { at } = textOf(b), p = at[k - 1], q = at[k];
   const byNode = (n: Node | undefined, after: number): [Node, number] | null => (n?.parentNode ? [n.parentNode, [...n.parentNode.childNodes].indexOf(n as ChildNode) + after] : null);
-  const place = (k: number): [Node, number] | null => { const p = at[k - 1], q = at[k]; return p?.[0] ? [p[0], p[1] + 1] : q?.[0] ? [q[0], q[1]] : byNode(p?.[2], 1) ?? byNode(q?.[2], 0); };
-  const a = place(from), z = place(to);
-  if (a && z) sel.setBaseAndExtent(...a, ...z);
+  return p?.[0] ? [p[0], p[1] + 1] : q?.[0] ? [q[0], q[1]] : byNode(p?.[2], 1) ?? byNode(q?.[2], 0);
+}
+
+export function putCaret(box: HTMLElement, { block, from, to }: Place): void {
+  const b = blocksOf(box)[block], a = spotAt(b, from), z = spotAt(b, to);
+  if (a && z) getSelection()?.setBaseAndExtent(...a, ...z);
+}
+
+/** One end of a selection: a line of a box, the place in its text, and the way down to it from the box where the line has no text. */
+interface End { block: number; at: number | null; way: number[] }
+
+/** The selection in a box, over any number of its lines, for the same box drawn again; null when it isn't all in the box. */
+export function selectionIn(box: HTMLElement): { anchor: End; focus: End } | null {
+  const sel = getSelection(), blocks = blocksOf(box);
+  const end = (node: Node | null | undefined, offset: number): End | null => {
+    if (!node || !box.contains(node)) return null;
+    const way = [offset];
+    for (let x = node; x !== box; x = x.parentNode!) way.unshift([...x.parentNode!.childNodes].indexOf(x as ChildNode)); // bounded: up to the box
+    const block = blocks.findIndex((b) => b.nodes().some((n) => n.contains(node))), at = block < 0 ? [] : textOf(blocks[block]).at;
+    return { block, at: at.length ? indexOf(at, node, offset) : null, way };
+  };
+  const anchor = end(sel?.anchorNode, sel?.anchorOffset ?? 0), focus = end(sel?.focusNode, sel?.focusOffset ?? 0);
+  return anchor && focus ? { anchor, focus } : null;
+}
+
+/** Select in a box what selectionIn found. */
+export function putSelection(box: HTMLElement, { anchor, focus }: { anchor: End; focus: End }): void {
+  const blocks = blocksOf(box);
+  const spot = ({ block, at, way }: End): [Node, number] | null => {
+    if (at !== null) return spotAt(blocks[block], at);
+    let n: Node | undefined = box;
+    for (const i of way.slice(0, -1)) n = n?.childNodes[i];
+    const to = way[way.length - 1];
+    return n && to <= (n instanceof Text ? n.data.length : n.childNodes.length) ? [n, to] : null;
+  };
+  const a = spot(anchor), z = spot(focus);
+  if (a && z) getSelection()?.setBaseAndExtent(...a, ...z);
 }
 
 /** One change made here: the box before and after it, where the caret was, and the text after it, with its ordinary and non-breaking spaces. */

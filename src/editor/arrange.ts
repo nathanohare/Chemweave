@@ -10,6 +10,7 @@ import { maxOf, minOf } from '../io/min-max';
 import { mapArrowPins, mapCurve, mapPin, pointShape, shapeAxis, shiftArrowPins, shiftPin } from '../chem/pins';
 import { arrowPoints, boxOf, shapeBox, unionRect, turnsIn } from '../objects';
 import { frameMembers } from './frames';
+import { atomStereoText, bondStereoText, placedStereoText } from '../chem/stereo';
 import { alignPoint, focalDefault, focalPoint, type AlignBy } from '../chem/focal';
 // (design/diagrams imports this file too: only its functions are used here, when called, so the
 // cycle is harmless)
@@ -510,7 +511,10 @@ export function snapshot(doc: Doc, sel: Selection, m: Measure, bracketsOf = repe
 /** The chairs of a snapshot whose configuration only their shape on the page shows (shapedChairs), found at its first turn. */
 const chairsOf = new WeakMap<Snapshot, ShapedChairs[]>();
 
-/** A stereo label or atom number with a place of its own (its text's start, from its atom or the middle of its bond, `at`) where a mirror `f` takes its middle: the text stays upright, on the other side. */
+/** The texts that the stereo labels of a snapshot are placed by ("a" or "b" and the id), as they are before its first turn. */
+const labelsOf = new WeakMap<Snapshot, Map<string, string>>();
+
+/** A stereo label or atom number with a place of its own (its text's start, from its atom or the middle of its bond, `at`) where a turn or a mirror `f` takes its middle: the text stays upright, on the same side of the structure. */
 function labelOver<L extends { dx: number; dy: number; size: number }>(l: L, text: string, at: Vec, f: (p: Vec) => Vec): L {
   // (its middle: half its width along, and half a capital's height above its baseline)
   const w = arialWidth(text, l.size) / 2, h = 0.358 * l.size;
@@ -531,23 +535,30 @@ export function transform(doc: Doc, snap: Snapshot, f: (p: Vec) => Vec, mirror: 
   let chairs = chairsOf.get(snap);
   if (!chairs) chairsOf.set(snap, (chairs = shapedChairs(doc, new Set(snap.atoms.map((a) => a.id)))));
   giveChairDepths(doc, chairs);
+  // (a label with a size of its own keeps no text: the worked-out one shown is what is centered there)
+  let labels = labelsOf.get(snap);
+  if (!labels) {
+    labelsOf.set(snap, (labels = new Map()));
+    for (const a of snap.atoms) if (a.stereoLabel) labels.set(`a${a.id}`, placedStereoText(a.stereoLabel, atomStereoText(a, doc.stereo)));
+    for (const b of snap.bonds) if (b.stereoLabel) labels.set(`b${b.id}`, placedStereoText(b.stereoLabel, bondStereoText(b, doc.stereo)));
+  }
   for (const a of snap.atoms) {
     const p = f(a);
     // a 3-D place kept from a file or a 3-D turn is turned (or mirrored) in the page's plane with
     // it, its depth kept, so it doesn't stay where the atom was
     const q = a.xyz && f({ x: a.xyz[0], y: a.xyz[1] });
     doc.updateAtom(a.id, { x: p.x, y: p.y, ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2]] as [number, number, number] } : {}),
-      ...(mirror && a.stereoLabel ? { stereoLabel: labelOver(a.stereoLabel, a.stereoLabel.text, a, f) } : {}), ...(mirror && a.numberLabel ? { numberLabel: labelOver(a.numberLabel, a.atomNumber ?? '', a, f) } : {}) });
+      ...(a.stereoLabel ? { stereoLabel: labelOver(a.stereoLabel, labels.get(`a${a.id}`) ?? '', a, f) } : {}), ...(a.numberLabel ? { numberLabel: labelOver(a.numberLabel, a.atomNumber ?? '', a, f) } : {}) });
   }
   if (!mirror) dropChairDepths(doc, chairs);
+  const at = new Map(snap.atoms.map((a) => [a.id, a]));
+  for (const b of snap.bonds) {
+    const p = at.get(b.a1), q = at.get(b.a2);
+    if (b.stereoLabel && p && q) doc.updateBond(b.id, { stereoLabel: labelOver(b.stereoLabel, labels.get(`b${b.id}`) ?? '', { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }, f) });
+  }
   if (mirror) {
     const side: Record<Bond['dpos'], Bond['dpos']> = { auto: 'auto', center: 'center', left: 'right', right: 'left' };
     // (the dashed line of a triple bond is on the left unless it says otherwise)
-    const at = new Map(snap.atoms.map((a) => [a.id, a]));
-    for (const b of snap.bonds) {
-      const p = at.get(b.a1), q = at.get(b.a2);
-      if (b.stereoLabel && p && q) doc.updateBond(b.id, { stereoLabel: labelOver(b.stereoLabel, b.stereoLabel.text, { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }, f) });
-    }
     for (const b of snap.bonds) if (b.dpos === 'left' || b.dpos === 'right') doc.updateBond(b.id, { dpos: side[b.dpos] }); else if (b.order === 3 && b.line2) doc.updateBond(b.id, { dpos: 'right' });
   }
   for (const { c, box, mirroredBox } of snap.captions) {

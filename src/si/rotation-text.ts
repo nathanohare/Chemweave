@@ -96,7 +96,12 @@ const CONC = /(?:(?:^|\s)c\s?[=:]?|^C(?=[\s=:])\s?[=:]?)\s?([([][^()[\]]{3,14}[)
 const LOCANTS = /^\d{1,3}(?:,\d{1,3}){1,5}-[A-Za-z]/;
 
 /** A unit on its own between two commas. */
-const UNIT_ALONE = /^\(?(?:(?:ng|[µμu]g|mg|g|[mµμun]?mol)\s?(?:\/|per\s|\s).{1,12}|[mµμun]?M|N|wt\s?%|%)\)?$/;
+const UNIT_ALONE = /^[([]?\s?(?:(?:ng|[µμu]g|mg|MG|kg|g|G|[mµμun]?mol)\s?(?:[/·∙⋅•*.×]|per\s|in\s|\s).{1,12}|[mµμun]?M|N|(?:wt\s?)?%(?:\s?\(?w\/[vw]\)?)?)\s?[)\]]?$/;
+/** A concentration with no "c" before it, by its unit: "10 mg/mL". */
+const BARE = /^()(\d{1,9}(?:\.\d{1,9})?)(?=\s?(?:ng|[µμu]g|mg|MG|g)\s?(?:[/·∙⋅•*.×]|per\s|in\s\d|[mdµμu]?[lL]|[cd]?m))/;
+const bareC = (p: string): string | undefined => { const m = BARE.exec(p); return m ? per100ml(m[2], p.slice(m[0].length))?.c : undefined; };
+/** Another value of a rotation, "+14.2 at 25 °C in EtOH". */
+const OTHER_VALUE = /(?:^|[\s:=(])[+\-−–]\s?\d{1,4}(?:\.\d{1,3})?(?:\s?°)?(?=$|[,;]|\s(?:at|in|\())/;
 
 /**
  * The text with the decimal commas of its concentration and its amounts as points: "c 1,5 MeOH", "23,5 °C". Those of a name stay,
@@ -109,8 +114,11 @@ function decimalPoints(text: string): string {
     const run = /\d/.test(text[i]) && !/[\d.]$|\d,$/.test(text.slice(Math.max(0, i - 2), i)) ? /^\d{1,9}(?:,\d{1,9})+/.exec(text.slice(i, i + 80)) : null;
     if (!run) { out += text[i++]; continue; }
     const parts = run[0].split(','), named = LOCANTS.test(text.slice(i, i + 80));
+    // ("c 1,95% EtOH": 1 in ethanol of 95%, as it is sold; any other is a decimal comma, "c 0,95% EtOH", "c 1,50% MeOH")
+    const isOf = parts.length === 2 && parts[0] !== '0' && /^9[569]$/.test(parts[1]) && /^\s?%\s?(?:aq(?:ueous|\.)?\s)?(?:EtOH|ethanol)(?![A-Za-z])/i.test(text.slice(i + run[0].length, i + run[0].length + 20));
     const isC = /(?:^|[\s;,])c\s?[=:]?\s?$|^C\s?[=:]?\s?$/.test(out.slice(-12));
-    if (isC && (named || parts.length > 2)) {
+    if (isC && isOf) out += `${parts[0]}; ${parts[1]}`;
+    else if (isC && (named || parts.length > 2)) {
       const name = /^[^\s;,()]{0,60}/.exec(text.slice(i + run[0].length, i + run[0].length + 60))![0];
       const one = SOLVENT.has(`${parts.slice(1).join(',')}${name}`.toLowerCase()), two = SOLVENT.has(`${parts.slice(2).join(',')}${name}`.toLowerCase());
       out += one === two || SOLVENT.has(`${run[0]}${name}`.toLowerCase()) ? run[0] : one ? `${parts[0]}; ${parts.slice(1).join(',')}` : `${parts[0]}.${parts[1]}; ${parts.slice(2).join(',')}`;
@@ -121,9 +129,11 @@ function decimalPoints(text: string): string {
 }
 
 /** The pieces between the commas and semicolons that are in no brackets, between no two numbers ("entries 1,2"), and in no name ("1,2-dichloroethane", "N,N-dimethylformamide", also with a space after the comma). */
-function pieces(text: string): string[] {
-  const out: string[] = [];
-  let depth = 0, from = 0;
+const pieces = (text: string): string[] => piecesAfter(text).map((p) => p.text);
+/** The pieces, with whether each comes after a semicolon. */
+function piecesAfter(text: string): { text: string; semi: boolean }[] {
+  const out: { text: string; semi: boolean }[] = [];
+  let depth = 0, from = 0, semi = false;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (ch === '(' || ch === '[') depth++;
@@ -131,13 +141,20 @@ function pieces(text: string): string[] {
     else if ((ch === ';' || ch === ',') && !depth) {
       if (ch === ',' && /\d/.test(text[i + 1] ?? '') && /(?:^|\s)\d{1,9}$/.test(text.slice(Math.max(from, i - 11), i))) continue;
       if (ch === ',' && /(?:^|[\s;,(])(?:\d{1,2}|N|O)[′']?$/.test(text.slice(Math.max(from, i - 5), i)) && !(/[NO]/.test(text[i + 1] ?? '') && /(?:^|[\s;,])[cC]\s?[=:]?\s?\d+$/.test(text.slice(Math.max(from - 1, i - 12, 0), i))) && (/^(?:\d{1,2}|N|O)[′']?(?:,(?:\d{1,2}|N|O)[′']?){0,4}-/.test(text.slice(i + 1, i + 30)) || (text[i - 1] === 'N' && /^\sN-/.test(text.slice(i + 1, i + 4))))) continue;
-      out.push(text.slice(from, i));
+      out.push({ text: text.slice(from, i).trim(), semi });
+      semi = ch === ';' || (semi && !text.slice(from, i).trim());
       from = i + 1;
     }
   }
-  out.push(text.slice(from));
-  return out.map((p) => p.trim()).filter(Boolean);
+  out.push({ text: text.slice(from).trim(), semi });
+  return out.filter((p) => p.text);
 }
+
+/** Whether the piece with a concentration names its solvent too: "c 1.0 in CHCl3", "c 1.0 CHCl3". */
+const hasSolvent = (p: string): boolean => {
+  for (let i = p.indexOf(' '); i >= 0; i = p.indexOf(' ', i + 1)) if (solventStart(p.slice(i + 1))) return true;
+  return false;
+};
 
 /** Reads what is in the brackets. `known`: what [α] itself says. */
 export function readRotationBrackets(text: string, known: { isD: boolean; temperature?: string; wavelength?: string }): RotationBrackets {
@@ -150,32 +167,48 @@ export function readRotationBrackets(text: string, known: { isD: boolean; temper
   // (a literature value has a concentration, a solvent and a temperature of its own)
   const lit = LITERATURE.exec(plain);
   if (lit) { const from = lit.index + (/^[A-Za-z]/.test(lit[0]) ? 0 : 1); rest.unshift(plain.slice(from)); plain = trimEndChars(plain.slice(0, from), ' ;,(['); }
-  const list = pieces(plain);
+  const parted = piecesAfter(plain), list = parted.map((p) => p.text), semis = parted.map((p) => p.semi);
   // (a unit after a comma, "c 1.0, mg/mL, CHCl3", is still the number's)
-  for (let i = list.length - 1; i > 0; i--) if (UNIT_ALONE.test(list[i]) && CONC.exec(list[i - 1])?.[0].length === list[i - 1].length) list.splice(i - 1, 2, `${list[i - 1]} ${list[i]}`);
-  // (and so has a second measurement: another c, or another value, "+14.2 at 25 °C in EtOH")
-  const firstC = list.findIndex((p) => CONC.test(p));
-  const second = list.findIndex((p, i) => i > 0 && ((i > firstC && firstC >= 0 && CONC.test(p)) || (/(?:^|[\s:=])[+\-−–]\s?\d{1,4}(?:\.\d{1,3})?(?:\s?°)?(?=$|\s(?:at|in|\())/.test(p) && !CELSIUS.test(p))));
-  // ("CHCl3, c 1.0; MeOH, 25 °C, c 0.5": each has its solvent first)
-  const cut = second > 0 && firstC > 0 && second > firstC && list.slice(0, firstC).some((p) => isSolventText(p)) ? firstC + 1 : second;
+  for (let i = list.length - 1; i > 0; i--) if (UNIT_ALONE.test(list[i]) && CONC.exec(list[i - 1])?.[0].length === list[i - 1].length) { list.splice(i - 1, 2, `${list[i - 1]} ${list[i]}`); semis.splice(i, 1); }
+  // (and so has a second measurement: another c, or another value, "+14.2 at 25 °C in EtOH"; the same c in another unit is none, "10 mg/mL, c 1.0")
+  const cOf = (p: string): string | undefined => { const m = CONC.exec(p); return m ? per100ml(m[2], m[1] || p.slice(m.index + m[0].length))?.c ?? m[2] : bareC(p); };
+  const firstC = list.findIndex((p) => CONC.test(p) || bareC(p) !== undefined);
+  const again = (p: string, i: number): boolean => !CONC.test(list[firstC]) && Number(cOf(p)) === Number(cOf(list[firstC])) && !list.slice(firstC, i).some((x) => isSolventText(x) || hasSolvent(x));
+  // ("5 mg/mL" after "c 1.0" is another one's; "10 mg/mL" is the same again)
+  const isOther = (p: string): boolean => bareC(p) !== undefined && Number(bareC(p)) !== Number(cOf(list[firstC]));
+  const second = list.findIndex((p, i) => i > 0 && ((i > firstC && firstC >= 0 && (CONC.test(p) ? !again(p, i) : isOther(p))) || (OTHER_VALUE.test(p) && !CELSIUS.test(p) && !solventStart(p))));
+  // (its solvent and temperature can stand before its c: "CHCl3, c 1.0; MeOH, 25 °C, c 0.5", "c 1.0, CHCl3; MeOH, 25 °C, c 0.5". It
+  // begins after the last semicolon, or with its solvent, where the first has a c and a solvent of its own by then)
+  const cut = ((): number => {
+    if (second <= 0 || firstC < 0 || second <= firstC) return second;
+    const isSolvent = list.slice(0, second).map((p, i) => !!solventStart(p) || (i === firstC && !!hasSolvent(p)));
+    const whole = (to: number): boolean => to > firstC && isSolvent.slice(0, to).includes(true);
+    for (let i = second; i > firstC; i--) if (semis[i] && whole(i)) return i;
+    for (let i = firstC + 1; i < second; i++) if (isSolvent[i] && whole(i)) return i;
+    return second;
+  })();
   if (cut > 0) rest.unshift(list.splice(cut).join('; '));
 
   const solvent = (p: string, at: number, beside: boolean): void => {
     const known = solventStart(p);
     solvents.push({ text: known?.[0] ?? p, known: !!known, beside, at });
-    if (known?.[1]) for (const x of pieces(known[1])) piece(x, -1);
+    // (another measurement's brackets, "CHCl3 (+14.2, MeOH, 25 °C)", say nothing of this one)
+    if (known?.[1] && OTHER_VALUE.test(known[1]) && !CELSIUS.test(known[1])) out.left.push(known[1]);
+    else if (known?.[1]) for (const x of pieces(known[1])) piece(x, -1);
   };
   /** The c and what is said with it; false when the number is not read. */
   const concentration = (p: string, at: number): boolean => {
-    const conc = CONC.exec(p), number = conc ?? /^()(\d{1,9}(?:\.\d{1,9})?)(?=\s?(?:ng|[µμu]g|mg|MG|g)\s?(?:[/·∙⋅•*.×]|per\s|in\s\d|[mdµμu]?[lL]|[cd]?m))/.exec(p);
+    const conc = CONC.exec(p), number = conc ?? BARE.exec(p);
     if (!number || (!conc && cAt >= 0)) return false;
+    // (one is read already, "10 mg/mL": what another says is not put over it)
+    if (cAt >= 0 && Number(cOf(p)) !== Number(out.c)) { out.left.push(p); return true; }
     const n = number[2], after = p.slice(number.index + number[0].length), got = per100ml(n, number[1] || after);
     if (!conc && !got) return false;
     const used = got ? (number[1] ? 0 : got.used) : /^\s?%(?:\s?\(?w\/v\)?)?(?![A-Za-z/])/.exec(after)?.[0].length ?? 0;
     // ("c 1.0 in CHCl3", "c 1.0 CHCl3", "c 1.0/CHCl3", "c 1.0 (CHCl3)", "c 1.0 at 20 °C"; whatever else follows is part of the number)
     const said = after.slice(used).trim(), open = said.replace(/^\(([^()]*)\)$/, '$1').trim(), isIn = /^(?:in|of)\s(?:[^\d\s]|\d+(?:\.\d+)?\s?(?:%|[mn]?M\s)|\d{1,2}(?:,\d{1,2}){0,4}-[A-Za-z])/i.test(open), more = open.replace(/^(?:(?:in|of)\s|[:/]\s?)/i, '').replace(/^\(([^()]*)\)$/, '$1').trim();
     const [first, ...others] = isIn ? [more] : pieces(more), aside = /^(?:at|for)\s/i.test(said);
-    if (!(Number(n) > 0) || (number[1] && !got) || (said && !isIn && !aside && !(first && solventStart(first) && !/^[mµμun]?[MN]\s/.test(open)))) {
+    if (!(Number(n) > 0) || /^\s?[-−–]\s?\d(?!(?:,\d){0,4}-[A-Za-z])/.test(after) || (number[1] && !got) || (said && !isIn && !aside && !(first && solventStart(first) && !/^[mµμun]?[MN]\s/.test(open)))) {
       // (in moles, a range, a power of ten: kept as it is, with its solvent read)
       const inAt = /^[^()]*?\sin\s(?=[^\d\s])/.exec(after);
       out.left.push(p.slice(0, inAt ? number.index + number[0].length + inAt[0].length - 4 : p.length).trim());

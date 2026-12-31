@@ -371,7 +371,19 @@ export class DocPanel {
       const f = this.host.file();
       if (!f) return;
       const cur = styleOf(f.t, f.ed.currentPara());
-      if (indentsFit(this.columnRoom(this.section(f.t).page), cur, { ...cur, ...patch })) set(patch);
+      // (in the section the caret is in, and in every other that the style is used in, or one based on it that changes too)
+      const secs = sectionsOf(f.t), next = { ...cur, ...patch };
+      let ok = indentsFit(this.columnRoom(this.section(f.t, secs).page), cur, next);
+      if (ok && secs.length > 1) {
+        const then = changeStyle(f.t, next), seen = new Set<string>();
+        ok = f.t.paras.every((p, i) => {
+          const sec = sectionAt(secs, i), was = styleOf(f.t, p), now = styleOf(then, p), key = `${secs.indexOf(sec)} ${was.id}`;
+          if (seen.has(key)) return true;
+          seen.add(key);
+          return (was.indent === now.indent && was.firstLine === now.firstLine) || indentsFit(this.columnRoom(sec.page), was, now);
+        });
+      }
+      if (ok) set(patch);
     };
     this.row(s, 'Font', this.input('s-font', (v) => { if (v.trim()) set({ font: v.trim() }); }, { list: 'ci-fonts' }));
     this.row(s, 'Size (pt)', this.input('s-size', (v) => {

@@ -179,6 +179,8 @@ describe('An index entry with a phonetic guide or an equation in it', () => {
     expect(xe((await readDocx(wordFile(`<w:p>${run('a ')}${code(' XE "b ', code(GUIDE), '" ')}${run('c')}</w:p>`))).doc)).toEqual(['a c', [{ main: 'b BASE' }]]);
     // (a colon in it starts no entry under it)
     expect(xe(rtf(`a {\\xe {b ${field('EQ \\f(1:2,3)')}}}c\\par`).doc)[1]).toEqual([{ main: 'b (1:2)/(3)' }]);
+    // (nor does one after a backslash, which stays)
+    expect(xe(rtf(`a {\\xe {b ${field('EQ \\f(1\\\\:2,3)')}}}c\\par`).doc)[1]).toEqual([{ main: 'b (1\\:2)/(3)' }]);
     expect(xe((await readDocx(wordFile(`<w:p>${code(' XE "b ', code('EQ \\f(1:2,3)'), '" ')}</w:p>`))).doc)[1]).toEqual([{ main: 'b (1:2)/(3)' }]);
   });
 });

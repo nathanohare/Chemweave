@@ -22,7 +22,7 @@ import { bracketCloses, bracketStop, peakCount, peakMultiplicity, plainDelta, pl
 import { J_LABEL, J_SPACE, J_VALUE, withoutUncertainties } from '../chem/nmr/j-label';
 import { gluedCarbon, labeledCarbon, listAfterHeading, LABEL_JUST_BEFORE, LITERATURE_SQUARE, MAX_CARBON, plainHeading, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, conditionsToColon, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, isCarbonCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, carbonCountAt, labelNumberAt, isCitedPeak, shiftsAfter, temperatureTwice, withoutDecimalRatios, withoutRatios, withoutDelays, isAcidity } from '../chem/nmr/frequency';
 import { leftOutAt, longNumberNote, standsAsShift, shortenLongNumbers, tooManyDigits, type LongNumber } from '../chem/nmr/long-numbers';
-import { bareNumbers, withoutRangeLabels, holdsAnotherShift, isShiftList, unreadGroups, outsideBrackets, withJoinedLabels, withoutGroupLabels, withoutShiftLabels, plainReport, withRoundBrackets } from '../chem/nmr/shift-labels';
+import { bareNumbers, withoutRangeLabels, withoutRangeNotes, holdsAnotherShift, isShiftList, unreadGroups, outsideBrackets, withJoinedLabels, withoutGroupLabels, withoutShiftLabels, plainReport, withRoundBrackets } from '../chem/nmr/shift-labels';
 import { namesProtiated, nmrSolventOf, reportSolvent, samplesOf, withoutEarlyReference, withoutExchange, withoutLock, withoutLockParts, withoutLocks } from '../chem/nmr/known-peaks';
 import { ALIASES, SOLVENT_NAMES, plainChars, findSolvent, plainSolvent, preferredSolvent } from '../chem/nmr/solvents';
 
@@ -349,7 +349,7 @@ function withoutLongNotes(text: string): string {
     // (only the outermost)
     if (open < past) continue;
     past = end;
-    const inside = text.slice(open + 1, end), long = inside.length > 1000, after = /(?:δ\s{0,3}[HC]?\s{0,3}(?:\(\s?ppm\s?\)|\/?\s?ppm)?\s{0,3}[:=]?|MHz[^()]{0,40}\)\s{0,3}:?)\s{0,3}$/.test(text.slice(Math.max(0, open - 60), open));
+    const inside = text.slice(open + 1, end), long = inside.length > 1000, after = /(?:δ\s{0,3}[HC]?\s{0,3}(?:\(\s?ppm\s?\)|\/?\s?ppm)?\s{0,3}[:=]?|MHz[^()]{0,40}\)\s{0,3}:?|\[[^()]{0,30}MHz[^()]{0,40}\]\s{0,3}:?)\s{0,3}$/.test(text.slice(Math.max(0, open - 60), open));
     // ("δ [170.5, 128.4]" at any length, not "δ [25 °C]" or a reference's shift, "δ [4.79, HOD]")
     // (with no shift right after the bracket, it is the list whatever its notes say, "δ [170.5, 0.1 (TMS)]", and with whole numbers or decimal commas)
     const alone = after && !/^[^\dA-Za-z]{0,6}\d/.test(text.slice(end + 1, end + 9));
@@ -374,7 +374,7 @@ export function dataPart(text: string, /** Gets the shifts with too many digits,
   if (!text.includes('δ')) text = text.replace(/(NMR\s{0,3}\([^()]{0,40}MHz[^()]{0,40}\)\s{0,3}:?\s{0,3})(?=[A-Z][A-Za-z\d=]{0,8}\s{0,3}\(\s{0,3}\d{1,3}\.\d)/, '$1δ ');
   // (square-bracketed notes, such as "[MISSING: 13C NMR peak list]", are never peaks)
   // (first a temperature given in both units, "δ 298 [25 °C]: 171.4", blanked while its bracket still says it is one)
-  text = text.replace(/(^|[^\w.])([-−]?\d{1,3}(?:\.\d{1,2})?)(?=\s{0,3}\[)/g, (all, before: string, n: string, at: number) => (temperatureTwice(text, at + before.length, at + all.length) ? before + ' '.repeat(n.length) : all));
+  if (text.includes('[')) text = text.replace(/(^|[^\w.])([-−]?\d{1,3}(?:\.\d{1,2})?)(?=\s{0,3}\[)/g, (all, before: string, n: string, at: number) => (temperatureTwice(text, at + before.length, at + all.length) ? before + ' '.repeat(n.length) : all));
   // (and a mass spectrum's ion, "298.2 [M+H]+", as "[M+]": largeShift ends the list there)
   // (but an optical rotation's [α] or [a]D stays, never a footnote's [a], so that its number ends the list: withoutOtherData)
   // (a longer one is no ion's, "[note … 99.9, 88.8]"; one after the list's δ is the list)
@@ -559,7 +559,7 @@ function unlabelled(data: string, afterDelta: boolean, element = ''): string {
   // (another nucleus glued to its shift, "δF-62.1", "δ31P5.3", or "ppm", "δ ppm-62.1", so the shift is read with its sign)
   if (afterDelta) data = data.replace(/^\s*ppm(?=[−-]?\d)/, '').replace(OTHER_NUCLEUS, '');
   data = data.replace(LATER_NUCLEUS, ' ');
-  if (element === 'C') data = withoutRangeLabels(data);
+  if (element === 'C') data = withoutRangeNotes(withoutRangeLabels(data));
   if (element === 'H' || element === 'C') data = withoutGroupLabels(data, element);
   // (δF and δP too, whose shifts are often negative: "δF-63 (s, 3F)", "δP–12"; not a label's number, "δF-1 -63.2", "δF-1 (-63.2)")
   if (afterDelta) data = data.replace(/^\s*[FP][−–-](?=\d+(?:\.\d+)?\s{0,3}(?:$|[,;]|ppm|\((?!\s{0,3}[−-]?\d+\.\d)))/, '-');
@@ -747,7 +747,7 @@ export function couplings(text: string): Coupling[] {
     text = read.split(/(?=NMR)/).map((list) => { const at = list.indexOf('δ') + 1; return at ? list.slice(0, at) + withoutLaterLiterature(list.slice(at)) : list; }).join('');
   }
   text = withoutUncertainties(text);
-  const out: Coupling[] = [];
+  const found: [number, Coupling][] = [];
   // (read as Check NMR Data reads it: thin and narrow no-break spaces are spaces, and every hyphen and minus a "-")
   // (the label is given as typed: the plain text has the same length, so its place is the text's)
   for (const m of plainJSpaces(text).matchAll(COUPLING)) {
@@ -767,12 +767,17 @@ export function couplings(text: string): Coupling[] {
     if (m[1] !== undefined && /^(?:19|20)\d\d(?![\d.])(?!\s{0,3}Hz)/i.test(m[4]) && !m[1].trim() && !inDetails(text.slice(Math.max(0, m.index - 200), m.index))) continue;
     // (a number with no Hz after ones that have it is a shift after a bracket never closed, "J = 245.3, 8.1 Hz, 128.9", as in Check NMR Data)
     const lastHz = /^[^()]{0,200}\)/.test(text.slice(m.index + m[0].length, m.index + m[0].length + 201)) ? -1 : m[4].toLowerCase().lastIndexOf('hz');
-    // (one in Hz with no J of its own just before it, "(dd, 7.5 Hz, J = 2.0 Hz)", as Check NMR Data reads it)
-    const bareJ = /\(\s{0,3}(?:\d{1,2}\s?H\s{0,3},\s{0,3})?(?:(?:br|app)\.?\s)?(?:[dtqsh]{1,5}|quint|sext|sept),\s{0,3}(?:\d{1,2}\s?H\s{0,3},\s{0,3})?(\d{1,3}(?:[.,]\d{1,2})?)\s{0,3}Hz\s{0,3}[,;]\s{0,3}$/.exec(text.slice(Math.max(0, m.index - 50), m.index));
-    if (bareJ) out.push({ value: Number(bareJ[1].replace(',', '.')), written: bareJ[1], which: '' });
-    for (const v of m[4].matchAll(J_VALUE)) if (lastHz < 0 || v.index < lastHz) out.push({ value: Number(v[0].replace(',', '.')), written: v[0], which });
+    // (one in Hz with no J of its own just before it, "(dd, 7.5 Hz, J = 2.0 Hz)", or two, as Check NMR Data reads it)
+    const bareJ = /\(\s{0,3}(?:\d{1,2}\s?H\s{0,3},\s{0,3})?(?:(?:br|app)\.?\s)?(?:[dtqsh]{1,5}|quint|sext|sept),\s{0,3}(?:\d{1,2}\s?H\s{0,3},\s{0,3})?((?:\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:Hz\s{0,3})?[,;]\s{1,3}){0,3}\d{1,3}(?:[.,]\d{1,2})?\s{0,3}Hz\s{0,3}(?:[,;]|and\s)\s{0,3})$/.exec(text.slice(Math.max(0, m.index - 90), m.index));
+    for (const [, v] of bareJ?.[1].matchAll(/(\d{1,3}(?:[.,]\d{1,2})?)(?=\s{0,3}(?:Hz|[,;]\s))/g) ?? []) found.push([m.index, { value: Number(v.replace(',', '.')), written: v, which: '' }]);
+    for (const v of m[4].matchAll(J_VALUE)) if (lastHz < 0 || v.index < lastHz) found.push([m.index, { value: Number(v[0].replace(',', '.')), written: v[0], which }]);
   }
-  return out;
+  // (a peak whose values have no J at all, "7.20 (ddd, 10.2 Hz, 7.5 Hz, 2.0 Hz, 1H)": as many as its multiplicity says)
+  for (const m of text.matchAll(/\(\s{0,3}(?:\d{1,2}\s?H\s{0,3},\s{0,3})?(?:(?:br|app)\.?\s)?([dtqh]{1,5}|quint|sext|sept)\s{0,3},\s{0,3}(?:\d{1,2}\s?H\s{0,3},\s{0,3})?((?:\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:Hz\s{0,3})?(?:[,;]|and\s)\s{0,3}){0,4}\d{1,3}(?:[.,]\d{1,2})?\s{0,3}Hz)(?=\s{0,3}[,;)])(?=[^()J]{0,80}\))/g)) {
+    const values = [...m[2].matchAll(/\d{1,3}(?:[.,]\d{1,2})?(?=\s{0,3}(?:Hz|[,;]\s|and\s))/g)].map((v) => v[0]);
+    if (values.length <= (/^[dtqh]+$/.test(m[1]) ? m[1].length : 1)) for (const v of values) found.push([m.index, { value: Number(v.replace(',', '.')), written: v, which: '' }]);
+  }
+  return found.sort((a, b) => a[0] - b[0]).map(([, c]) => c);
 }
 
 /** Listed ¹³C signals (a "(2C)" note still counts as one). */
@@ -821,10 +826,13 @@ export function defaultImpurityTable(): ImpurityRow[] {
   return rows;
 }
 
+/** The built-in rows, made once and never changed: every compound's check asks for them. */
+const BUILT_IN: readonly Readonly<ImpurityRow>[] = Object.freeze(defaultImpurityTable().map((r) => Object.freeze(r)));
+
 /** The project's own table if it was edited (Project settings ▸ NMR impurities in SI Assistant), else the built-in one. */
-export function projectImpurityTable(settings: Record<string, unknown>): ImpurityRow[] {
+export function projectImpurityTable(settings: Record<string, unknown>): readonly Readonly<ImpurityRow>[] {
   const t = settings.impurity_table;
-  if (!Array.isArray(t)) return defaultImpurityTable();
+  if (!Array.isArray(t)) return BUILT_IN;
   return t.filter((r): r is ImpurityRow => !!r && typeof r === 'object' && !Array.isArray(r))
     // (a row the built-in table had wrong, copied into the project's own when that was first saved: see CARBON_PEAKS)
     .map((r) => (r.solvent === 'CD3CN' && r.nucleus === '13C' && Number(r.shift) === 54.24 && r.what === 'CH₂Cl₂' ? { ...r, shift: 55.32 } : r));
@@ -853,7 +861,7 @@ export function impurityTolerances(settings: Record<string, unknown>): [number, 
 }
 
 /** What an observed peak may be ('' when it matches no known impurity). ¹H peaks match only as singlets. */
-export function impurityMatch(solvent: string, nucleus: string, shift: number, singlet: boolean, table: ImpurityRow[], tolH = PROTON_TOLERANCE, tolC = CARBON_TOLERANCE): string {
+export function impurityMatch(solvent: string, nucleus: string, shift: number, singlet: boolean, table: readonly Readonly<ImpurityRow>[], tolH = PROTON_TOLERANCE, tolC = CARBON_TOLERANCE): string {
   let tol: number;
   if (nucleus === '1H') { if (!singlet) return ''; tol = tolH; } else if (nucleus === '13C') tol = tolC;
   else return '';

@@ -117,14 +117,14 @@ const SUPER_DIGITS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
 /** Superscript and subscript digits as plain ones: "¹³C NMR (101 MHz, CDCl₃)" → "13C NMR (101 MHz,
  *  CDCl3)", as Copy as SI Text in the NMR pane writes it (src/si/nmr.ts plainChars reads
  *  subscripts the same way). */
-export const plainDigits = (t: string): string => t
+export const plainDigits = (t: string): string => (!/[⁰¹²³⁴-⁹₀-₉]/.test(t) ? t : t
   // (only a mass number before an element (¹³C, ³¹P, ²H) and a count after a letter or a bracket
   // (CDCl₃, d₆, (CD₃)₂SO, [D₆]DMSO): a superscript footnote mark after a shift, as in "7.26¹", must not run
   // into the number)
   // (each run matched once and the character after it looked at here, not by a lookahead tried again from every
   // digit of a long run that no capital follows; outside review of PR #1244)
   .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+/g, (r: string, at: number, all: string) => (/[A-Z]/.test(all[at + r.length] ?? '') ? [...r].map((c) => String(SUPER_DIGITS.indexOf(c))).join('') : r))
-  .replace(/([A-Za-z)\]-])([₀-₉]+)/g, (_match, prefix: string, digits: string) => prefix + [...digits].map((c) => String(c.charCodeAt(0) - 0x2080)).join(''));
+  .replace(/([A-Za-z)\]-])([₀-₉]+)/g, (_match, prefix: string, digits: string) => prefix + [...digits].map((c) => String(c.charCodeAt(0) - 0x2080)).join('')));
 
 /**
  * A peak's brackets with the spaces and hyphens of a J label as plain ones, so the label is read the

@@ -989,12 +989,12 @@ function formulaValue(cell: Element): FileValue | undefined {
 
 /**
  * What to type into the cell for an OpenDocument cell, and the number format its value needs. A formula that is no array formula takes one
- * value where a block stands for one, as Excel's did before arrays spilled: the cell in its own row or column (`blocks`: the names of blocks).
+ * value where a block stands for one: the cell in its own row or column (`blocks`: the names of blocks), but for the arguments Calc works out as arrays.
  */
 function cellInput(cell: Element, renamed?: ReadonlyMap<string, string>, home?: string, blocks?: ReadonlySet<string>): { text: string; numFmt?: string } | undefined {
   const f = tAttr(cell, 'formula');
   const type = oAttr(cell, 'value-type');
-  if (f) { const text = excelFromOpenFormula(f, renamed, { home }); return { text: normalizeFormula(matrixSpan(cell) ? text : legacyFormula(text, blocks)), numFmt: formulaFormat(cell, type) }; }
+  if (f) { const text = excelFromOpenFormula(f, renamed, { home }); return { text: normalizeFormula(matrixSpan(cell) ? text : legacyFormula(text, blocks, 'calc')), numFmt: formulaFormat(cell, type) }; }
   switch (type) {
     case 'float': case 'currency': {
       const v = oAttr(cell, 'value');

@@ -1,5 +1,7 @@
 // Whether a spectrum's file name or title names a 2-D NMR experiment: one list for the SI screens'
-// file-name guess (src/ui/si-mode.ts guessSpectrum) and Import SI's titles (si-import-spectra.ts typeFromText).
+// file-name guess (src/ui/si-mode.ts guessSpectrum) and Import SI's titles (si-import-spectra.ts typeFromText);
+// and whether an NMR report's label is the name of one (checks.ts, dashboard.ts).
+import { plainDigits } from '../chem/nmr/peak-details';
 
 /**
  * Whether a file name names a 2-D NMR experiment: COSY, HSQC, HMBC, HMQC, NOESY, ROESY, TOCSY,
@@ -27,4 +29,18 @@ export function twoD(name: string): boolean {
     if (!oneD) return true;
   }
   return false;
+}
+
+/** The name of an experiment that lists some of a nucleus's signals, or other ones (DEPT-Q lists them all, so it is none), at the start of a label, after a 1D or 2D, NMR, nuclei, and the usual prefixes, in any order: "gHMBC", "DQF-COSY", "selective 1D NOE", "¹H–¹³C HSQC", "2D NMR (HSQC)". */
+const EXPERIMENT_LABEL = /^\W{0,3}((?:(?:[12]D|NMR|\{?\d{1,3}[A-Z][a-z]?\}?|[HCNFP]|selective|sel|(?:multiplicity\W?)?(?:edited|ed)|gradient|phase\W?sensitive|gs|g|ps|me|(?:dq|tq)f?)\W{0,3}){0,7})(DEPT|TOCSY|COSY|HSQC(?:AD)?|HMQC|HMBC|HSQMBC|NOESY|ROESY|HOESY|NOE|ROE|HOE|DOSY|INADEQUATE|HETCOR|EXSY)(?![A-Za-z])/i;
+/** What may come after it, in a label that is the experiment's name and no longer phrase ("HSQC-assisted assignments"): numbers, a solvent, brackets, another experiment. */
+const AFTER_NAME = /^(?:\W{0,3}$|\s{0,2}[,;:([]|\W{0,3}(?:\d|[A-Za-z]{1,6}\d|(?:(?:and|or)\s)?(?:[12]D\W{1,3})?(?:g|ed|dqf)?(?:DEPT|TOCSY|COSY|HSQC(?:AD)?|HMQC|HMBC|HSQMBC|NOESY|ROESY|HOESY|NOE|ROE|HOE|DOSY|INADEQUATE|HETCOR|EXSY|NMR|spectr(?:um|a)|experiments?|data|correlations?|cross\W?peaks?|peaks|signals|difference|diff|enhancements?|edited|ed|DQF|LR|in|at|DMSO|acetone|methanol|MeOD|THF|benzene|toluene|pyridine)(?![A-Za-z])))/i;
+
+/** Whether an NMR report's label is the name of a 2-D, NOE or DEPT experiment, so its list isn't the nucleus's own ("assigned by HSQC" says no such thing, and "inadequate" is a word). */
+export function labelTwoD(label: unknown): boolean {
+  const t = plainDigits(typeof label === 'string' ? label.trim() : ''), m = EXPERIMENT_LABEL.exec(t);
+  if (m) return AFTER_NAME.test(t.slice(m[0].length)) && (m[2] !== m[2].toLowerCase() || !/^inadequate$/i.test(m[2]) || /[12]D/i.test(m[1]));
+  // (2d alone is a compound's number)
+  const two = /^2(?:D(?:\W{0,3}NMR(?![A-Za-z]))?|d\W{0,3}[Nn][Mm][Rr](?![A-Za-z]))/.exec(t);
+  return !!two && AFTER_NAME.test(t.slice(two[0].length));
 }

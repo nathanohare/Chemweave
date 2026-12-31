@@ -363,7 +363,7 @@ async function impurities(p: SiProject, host: SiSettingsHost): Promise<void> {
     show.value = names.includes(now) ? now : '';
     filter();
   }
-  const load = (list: ImpurityRow[]): void => { tbody.replaceChildren(); for (const r of list) row(r); choices(); };
+  const load = (list: readonly Readonly<ImpurityRow>[]): void => { tbody.replaceChildren(); for (const r of list) row(r); choices(); };
   show.addEventListener('change', filter);
   add.addEventListener('click', () => { row({ solvent: show.value, nucleus: '1H', shift: '', what: '', on: true }); const last = rows().at(-1); last?.scrollIntoView({ block: 'nearest' }); (last?.cells[1].firstElementChild as HTMLElement | null)?.focus(); });
   reset.addEventListener('click', () => void askChoice('Reset to Built-in Table', 'Replace this table with the built-in one? Your changes to it are lost (when you save).', [{ value: 'keep', label: 'Cancel' }, { value: 'reset', label: 'Reset', primary: true }], 'keep').then((go) => {
