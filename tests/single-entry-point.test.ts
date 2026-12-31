@@ -183,7 +183,6 @@ export const RAW_FORMS: RawForm[] = [
   {
     use: 'Saves (src/keep/saves.ts)',
     what: 'writeFile() outside the `write` step of a save of it',
-    // (the SI project saves of src/main.ts come with the next part, coordinators #2880)
     scope: ['src/workspace.ts'],
     isRaw: (n) => {
       if (!ts.isCallExpression(n) || !ts.isIdentifier(n.expression) || n.expression.text !== 'writeFile') return false;
@@ -192,6 +191,23 @@ export const RAW_FORMS: RawForm[] = [
     },
     known: {},
     why: 'each way of saving had its own guards for a drive that stops answering, and each fix left the same gap in the others (coordinators #2877, #2878, #2880)',
+  },
+  {
+    use: 'Saves (src/keep/saves.ts) for SI projects',
+    what: "a call that writes a project file (writeFile(…, CHEMSI), files.pack, siPackAs, a shared session's save or sync, saveSharedTo, savePlainTo) outside the `write` step of a save of it",
+    scope: ['src/main.ts'],
+    isRaw: (n) => {
+      if (!ts.isCallExpression(n)) return false;
+      const on = ts.isPropertyAccessExpression(n.expression) ? n.expression.expression.getText() : '', name = ts.isPropertyAccessExpression(n.expression) ? n.expression.name.text : n.expression.getText();
+      const isSave = on ? (name === 'pack' && /files\b|siFiles\(\)/i.test(on)) || (/^(?:save|sync)$/.test(name) && /(?:^|\.)live!?$/.test(on))
+        : ['siPackAs', 'saveSharedTo', 'savePlainTo'].includes(name) || (name === 'writeFile' && n.arguments[3]?.getText() === 'CHEMSI');
+      if (!isSave) return false;
+      // (siPackAs is the pack of a `write` step, with a way to stop it: counted where it is called)
+      for (let p: ts.Node = n.parent; p; p = p.parent) if ((ts.isPropertyAssignment(p) && p.name.getText() === 'write') || (ts.isFunctionDeclaration(p) && p.name?.text === 'siPackAs')) return false;
+      return true;
+    },
+    known: {},
+    why: 'a save of a project that goes round ws.saves can write over a newer one, or wait for a silent drive for ever (coordinators #2880)',
   },
   {
     use: 'structureMover (src/chem/move-structure.ts; repeatBracketsOf for a mover of its own)',
@@ -462,6 +478,12 @@ describe('one way in (single entry points)', () => {
     expect(rawFormCounts(docx, [{ path: 'src/a.ts', code: "writeDocx(t, deps); (await import('./x')).writeDocx(t, { ...d, warn }); writeDocx(t, { ...d, warn: (n) => n }); writeDocx(t, { warn: undefined });" }])).toEqual({ 'src/a.ts': 2 });
     const sums = RAW_FORMS.find((f) => f.use.startsWith('ionCharge'))!;
     expect(rawFormCounts(sums, [{ path: 'src/a.ts', code: 'const q = atoms.reduce((t, a) => t + (a.charge ?? 0), 0); let n = 0; for (const a of atoms) n += a.charge ?? 0; const w2 = xs.reduce((t, x) => t + (x?.charge ?? 0) + x.atom.charge, 0); const w = xs.reduce((t, x) => t + x.width, 0); const f = ps.reduce((t, p) => t + p.info.charge, 0);' }, { path: 'src/chem/species.ts', code: 'atoms.reduce((t, a) => t + a.charge, 0);' }])).toEqual({ 'src/a.ts': 3 });
+  });
+
+  it('counts a project file written round the one place that decides saves', () => {
+    const form = RAW_FORMS.find((f) => f.use.endsWith('for SI projects'))!;
+    const code = "async function siPackAs() { await files.pack(a, b); } async function f() { await files.pack(a, b); (await siFiles()).pack(a, b); siPackAs(st); st.live!.save(); live.sync(f); writeFile(r, n, d, CHEMSI); writeFile(r, n, d, PDF); siMode.saved(p); ctx.save(); savePlainTo(x); } ws.saves.save({ write: () => files.pack(a, b), apply: () => live.save() });";
+    expect(rawFormCounts(form, [{ path: 'src/main.ts', code }])).toEqual({ 'src/main.ts': 8 });
   });
 
   it('counts a hand-stripped byte order mark and a hand-read on/off setting, once per comparison', () => {
