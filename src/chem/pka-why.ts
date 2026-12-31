@@ -478,7 +478,7 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
     const dt = donorsToProtonated(t.g, t.a), dr = donorsToProtonated(r.g, r.a);
     if (dt.length !== dr.length) {
       const [s, d, name] = dt.length > dr.length ? [t, dt, target.name] as const : [r, dr, ref.name] as const;
-      add('resonance', (dt.length - dr.length) * 4, `Once ${name} is protonated, resonance shares the positive charge with ${d.length === 1 ? `the lone pair on the ${s.g.z[d[0]] === zt ? 'other ' : ''}${element(s.g.z[d[0]])}` : `the lone pairs on ${atomsInWords(s.g, d).replace(/^(\w+) (\w+)$/, (w, n, e) => (e.startsWith(element(zt)) ? `${n} other ${e}` : w))}`}. That stabilizes the protonated form, which by itself makes it a stronger base.`, dt.length > dr.length ? dt : [], dt.length > dr.length ? { show: 'protonated' } : {});
+      add('resonance', (dt.length - dr.length) * 4, `Once ${name} is protonated, resonance shares the positive charge with ${d.length === 1 ? `the lone pair on the ${s.g.z[d[0]] === zt ? 'other ' : ''}${element(s.g.z[d[0]])}` : `the lone pairs on ${atomsInWords(s.g, d).replace(/^(\w+) (\w+)$/, (w, n, e) => (e.startsWith(element(zt)) ? `${n} other ${e}` : w))}`}. That stabilizes the protonated form, which alone would make it a stronger base.`, dt.length > dr.length ? dt : [], dt.length > dr.length ? { show: 'protonated' } : {});
     }
   }
   // a carbonyl already fed by an O or N next to it is a poorer place for a new charge (ester or amide against ketone)

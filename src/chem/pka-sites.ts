@@ -61,13 +61,16 @@ export type ExplainedSite = PkaSite & PkaWhy;
 /** Acids that take a hydroxide ion rather than losing a proton: nothing about an O–H's conjugate base is said of them. */
 const LEWIS = new Set(['boronic acid', 'boric acid']);
 
+/** The atoms bonded to one, in RDKit's JSON. */
+const bondedTo = (m: { bonds: { atoms: [number, number] }[] }, a: number): number[] => m.bonds.flatMap((b) => (b.atoms[0] === a ? [b.atoms[1]] : b.atoms[1] === a ? [b.atoms[0]] : []));
+
 /** The molecule with its drawn ions made neutral, as the estimates are of it: an amino acid is explained alike however it is drawn. */
 function neutralJson(json: string): string {
   const j = JSON.parse(json), m = j.molecules[0], d = j.defaults?.atom ?? {};
   if (!m.atoms.some((a: { chg?: number }) => a.chg)) return json;
   const of = (k: 'z' | 'impHs' | 'chg', none: number): number[] => m.atoms.map((a: Record<string, number | undefined>) => a[k] ?? d[k] ?? none);
   const z = of('z', 6), hs = of('impHs', 0), chg = of('chg', 0);
-  neutralParent(z, hs, chg, (a) => m.bonds.flatMap((b: { atoms: [number, number] }) => (b.atoms[0] === a ? [b.atoms[1]] : b.atoms[1] === a ? [b.atoms[0]] : [])));
+  neutralParent(z, hs, chg, (a) => bondedTo(m, a));
   m.atoms.forEach((a: Record<string, number>, i: number) => { a.impHs = hs[i]; a.chg = chg[i]; });
   return JSON.stringify(j);
 }
@@ -81,7 +84,7 @@ function knownFor(site: PkaSite, json: string): readonly Known[] {
   if (group === 'carboxylic acid' || group === 'secondary amine') {
     const j = JSON.parse(json), m = j.molecules[0];
     const ext = (m.extensions ?? []).find((e: { name: string }) => e.name === 'rdkitRepresentation');
-    const next = (a: number): number[] => m.bonds.flatMap((b: { atoms: [number, number] }) => (b.atoms[0] === a ? [b.atoms[1]] : b.atoms[1] === a ? [b.atoms[0]] : []));
+    const next = (a: number): number[] => bondedTo(m, a);
     if (group === 'secondary amine') { if ((ext?.atomRings ?? []).some((r: number[]) => r.includes(site.atom))) group = 'secondary amine in a ring'; }
     else if (next(site.atom).flatMap(next).some((x) => (ext?.aromaticAtoms ?? []).includes(x))) group = 'aromatic carboxylic acid';
   }
