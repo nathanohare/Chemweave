@@ -25,7 +25,7 @@ import { isFloat } from './pyjson';
 import { type IdReport } from './compound-ids';
 import { labelTwoD } from './spectrum-2d';
 import { type SiCompound, type SiProject, fieldKeys, fieldsOf, valuesOf } from './project';
-import { differsMessage, r6, type Match } from './ms-reports';
+import { differsMessage, FOUND_FROM_KEY, foundIsFromReport, formatMz, isCalculatedMz, r6, type Match } from './ms-reports';
 import { reportItems, isProtiatedReport, leadingIsotope } from './spectra';
 import { plainDigits } from '../chem/nmr/peak-details';
 import type { SiLabels } from './labels';
@@ -692,6 +692,8 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
     const eiHint = hrms && outOfTolerance(hrms) && byIon !== '[M+H]+' && partText(value.adduct).trim() === '[M+H]+'
       ? ` The ionization is ${eiIonization(partText(value.ionization)) ? 'EI' : 'negative ESI'}, which gives ${chem.adductDisplay(byIon)}: clear the Adduct box to use it.` : '';
     if (problem && !problem.startsWith('HRMS formula') && problem !== facts?.error) out.push(w('hrms', 'hrms', problem + eiHint, problem.startsWith(`${TYPED_CATION} (`) && problem.includes('Clear the M formula box') ? 'hrms:typed-cation' : 'hrms:ppm', f, old));
+    // (the calculated m/z typed or read as the found one, or a calculated spectrum's file added: a real measurement is seldom equal to it)
+    if (hrms?.matched && isCalculatedMz(value, hrms.matched.mz)) out.push(w('hrms', 'hrms', `The found m/z is identical to the calculated one (${formatMz(hrms.matched.mz)}). Check that it is the measured value${foundIsFromReport(value) ? `, and that ${partText(obj(value[FOUND_FROM_KEY]).file)} is not a calculated spectrum` : ''}.`, 'hrms:identical', f));
     const missing = partText(value.formula).trim() ? '' : counterIonMissing(facts, hrmsAdduct(value));
     if (missing) out.push(w('hrms', 'hrms', `The adduct ${chem.adductDisplay(hrmsAdduct(value))} takes away a ${missing} counter-ion, but the structure has none drawn as a separate piece, so the atoms are taken from the compound itself. If it is a salt, draw the counter-ion in the structure (or choose another adduct).`, 'hrms:counter-ion', f, old));
     if (sp) {
