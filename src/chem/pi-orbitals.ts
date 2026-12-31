@@ -71,6 +71,15 @@ export interface PiLook {
  */
 export const PI_START: Omit<PiLook, 'level'> = { look: 'shaded', size: 0.8, side: true };
 
+/**
+ * How the next π system's orbitals start, after one was changed to `look` by `asked`: the same way. But lobes of one
+ * size only once they were asked for: an older drawing's, changed in another way, don't bring them back.
+ */
+export function nextStart(was: Omit<PiLook, 'level'>, look: PiLook, asked: PiPatch, bondLength: number): Omit<PiLook, 'level'> {
+  const { level: _, equal, ...rest } = look, one = 'equal' in asked ? equal : was.equal;
+  return { ...rest, ...(one ? { equal: true } : {}), size: look.size / bondLength };
+}
+
 /** Changes to how one is shown: lobes or one blended surface, and one limit of the perspective without the other. */
 export type PiPatch = Partial<PiLook> & { blended?: boolean; far?: number; nearest?: number };
 

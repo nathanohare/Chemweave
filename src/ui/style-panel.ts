@@ -625,7 +625,7 @@ export class StylePanel {
     this.subheading('Format');
     const blended = look.style === 'mo';
     this.select<'lobes' | 'mo'>('Style', [['lobes', 'Lobes'], ['mo', 'Blended Surface']], blended ? 'mo' : 'lobes', (v) => set({ blended: v === 'mo' }));
-    this.tipOnLast('Lobes puts a pair of lobes on each atom. Blended Surface runs neighboring lobes of the same phase together, with a node where the phase changes. It leaves out atoms whose coefficient is less than about a third of the largest one: little of the orbital is there. It is a picture of the Hückel orbital, not a computed one.');
+    this.tipOnLast('Lobes puts a pair of lobes on each atom. Blended Surface runs neighboring lobes of the same phase together, with a node where the phase changes. It covers only where the orbital is large, so an atom with a small coefficient can be left out. Neighbors of the same phase add to the orbital there, and ones of the opposite phase take from it. It is a picture of the Hückel orbital, not a computed one.');
     if (!blended) this.shading(lobeStyle(look.style), look.look, (patch) => set(patch));
     this.select('Phases', PHASE_LOOKS, look.look, (v) => set({ look: v }));
     if (look.look === 'colour') {
@@ -637,7 +637,7 @@ export class StylePanel {
     this.number(blended ? 'Orbital Size' : 'Lobe Length', round(look.size / L, 100), 0.1, 0.2, 5, (v) => set({ size: v * L }), blended ? 'The length of a lobe before they run together, in bond lengths' : 'The length of the largest lobe at 100% scale, in bond lengths');
     // (a surface too small or large to be worked out is drawn as lobes, with their settings)
     const lobes = !blended || !objects.some((o) => o.parts.some(isSheet));
-    if (lobes) this.check('Size by Coefficient', !look.equal, (v) => set({ equal: !v }), 'Make each lobe as long as its coefficient is large: more of the orbital is on that atom. It does not show distance. Turned off, all lobes are one size and show only the phases, even on atoms with very little of the orbital. Atoms at a node have no lobe either way.');
+    if (lobes) this.check('Size by Coefficient', !look.equal, (v) => set({ equal: !v }), 'Make each lobe as long as its coefficient is large: more of the orbital is on that atom. It does not show distance. Turned off, all lobes are one size and show only the phases, even on atoms with very little of the orbital. Atoms at or very near a node have no lobe either way.');
     if (lobes) {
       this.check('Perspective', !!look.near, (v) => set({ near: v }), 'Draw the lobes nearer to you larger and the farther ones smaller');
       const pc = (v: number) => Math.round(v * 100), [least, most] = LOBE_SCALES.map(pc);

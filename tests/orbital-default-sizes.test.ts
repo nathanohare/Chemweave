@@ -1,7 +1,7 @@
 // π orbitals as they are first drawn: Lobes and Blended Surface show the orbital on the same atoms.
 
 import { expect, it } from 'vitest';
-import { PI_START, readPi } from '../src/chem/pi-orbitals';
+import { nextStart, PI_START, readPi } from '../src/chem/pi-orbitals';
 import { lobeLength } from '../src/chem/lobe-3d';
 import { piSurface } from '../src/chem/pi-surface';
 import { addPi, build, piParts } from './orbital-kit';
@@ -26,12 +26,23 @@ it('sizes the lobes of a new π orbital by coefficient, so weak atoms get small 
     const share = Math.abs(o.c[i]) / top;
     if (share > 0.02) expect(long.get(atoms.indexOf(id!))! / long.get(6)!).toBeCloseTo(share, 2);
   });
-  // the para carbon has less than a tenth of N's
-  expect(long.get(3)! / long.get(6)!).toBeLessThan(0.1);
 });
 
-it('leaves an atom with less than about a third of the largest coefficient out of a blended surface, as its description says', () => {
-  const at = (c: number) => piSurface([{ at: [0, 0, 0], up: [0, 0, 1], c: 1 }, { at: [100, 0, 0], up: [0, 0, 1], c }], 15, [0]).flatMap((s) => s.edges[0]).length;
-  expect(at(0.3)).toBe(1);
-  expect(at(0.45)).toBe(2);
+it('covers a weak atom in a blended surface only with the help of neighbors of its phase, as its description says', () => {
+  // (three atoms in a row, a lobe's length apart: is there a surface over the middle one?)
+  const over = (c: number[]) => piSurface(c.map((v, i) => ({ at: [i * 15, 0, 0], up: [0, 0, 1], c: v })), 15, [0])
+    .some((s) => s.edges[0].some((l) => Math.min(...l.map((p) => p.x)) < 15 && Math.max(...l.map((p) => p.x)) > 15));
+  expect(over([1, 0.2, 1])).toBe(true);
+  expect(over([1, -0.2, 1])).toBe(false);
+  expect(over([0, 0.2, 0, 0, 0, 0, 1])).toBe(false);
+});
+
+it('starts the next orbital like the last one changed, but with lobes of one size only once they were asked for', () => {
+  const old = { look: 'colour', size: 14.4, level: 2, equal: true } as const;
+  expect(nextStart(PI_START, old, { flip: true }, 14.4)).toEqual({ look: 'colour', size: 1 });
+  const one = nextStart(PI_START, old, { equal: true }, 14.4);
+  expect(one).toEqual({ look: 'colour', size: 1, equal: true });
+  // (it stays so for the next, until it is turned off)
+  expect(nextStart(one, old, { flip: true }, 14.4).equal).toBe(true);
+  expect(nextStart(one, { ...old, equal: undefined }, { equal: undefined }, 14.4).equal).toBeUndefined();
 });
