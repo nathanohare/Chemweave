@@ -4,6 +4,7 @@
 // at once, until they are saved under another name or discarded.
 // All files here are made up in the tests.
 
+import { webSaving } from './si-web-saves-helpers';
 import { holdSave } from './saves-helpers';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -38,6 +39,7 @@ import * as closing from '../src/si/closing';
 import { ANSWER_MS, inTime } from '../src/keep/store';
 import { Doc } from '../src/model';
 import { Workspace, type WorkspaceHooks } from '../src/workspace';
+import { maybeSame } from '../src/keep/saves';
 
 const main = readFileSync(join(__dirname, '../src/main.ts'), 'utf8');
 function body(start: string): string {
@@ -237,12 +239,12 @@ describe('Save As in a browser onto a file open in another tab', () => {
   });
   it('and so for an SI project, saved over another tab’s file or having its own replaced', async () => {
     const p = { readOnly: false }, tab = { si: p, name: 'Example.chemsi' };
-    const st = { ref: { kind: 'none' } as unknown, stamp: null as unknown, counter: { saved: 0, changes: 3, get dirty() { return this.saved !== this.changes; } }, folder: { files: new Map() }, saving: null, name: 'Example.chemsi', recoveryId: 'r' };
+    const st = { ref: { kind: 'none' } as unknown, stamp: null as unknown, counter: { saved: 0, changes: 3, get dirty() { return this.saved !== this.changes; } }, folder: { files: new Map() }, name: 'Example.chemsi', recoveryId: 'r' }, saving = webSaving(tab);
     const said: string[] = [], released: unknown[] = [], asked: unknown[] = [], offered: string[] = [];
     const save = run<(tab: unknown, how: string, as: boolean, another?: boolean) => Promise<boolean>>(body('async function saveSiWeb('), {
       siWebStates: new Map([[p, st]]), flash: (m: string) => said.push(m), siWebSaveName: () => st.name, canSaveBack: () => true, canKeepHandles: () => false, mayWrite: async () => true, saveQuestionOpen: () => false, CHEMSI: { extension: 'chemsi' },
-      freeName, PICK_WAIT_MS: 2000, saveFileDialog: async (n: string) => { offered.push(n); return { name: 'Other.chemsi', ref: { kind: 'handle', handle: 'h' } }; }, siTyped: async () => true, siMode: { saved: async () => {} }, packWeb: async () => new Uint8Array(1), webTooBig: async () => null, writeFile: async () => {}, stampOf: async () => null, webStampSoon: async () => ({ now: null }), webSlowNote: () => '', ...closing, inTime, ANSWER_MS,
-      ws: { namesOpen: ['Example.chemsi', 'example (2).chemsi'], noteChange: () => {}, takeHandle: async (...a: unknown[]) => { released.push(a); return { replaced: ['the other tab'], end: () => { asked.push('over'); } }; }, askReplaced: async (t: unknown) => { asked.push(t, st.counter.dirty); } }, sameFile: async (x: unknown, y: unknown) => x === y, keepPrefs: { recoveryMinutes: 0 }, renderTabs: () => {}, updateTitle: () => {}, siWebKept: async () => ({ remove: async () => {} }),
+      freeName, siAutoSaveOn: () => true, saveFileDialog: async (n: string) => { offered.push(n); return { name: 'Other.chemsi', ref: { kind: 'handle', handle: 'h' } }; }, siTyped: async () => true, siMode: { saved: async () => {} }, packWeb: async () => new Uint8Array(1), webTooBig: async () => null, writeFile: async () => {}, stampOf: async () => null, webStampSoon: async () => ({ now: null }), webSlowNote: () => '', ...closing, inTime, ANSWER_MS,
+      ws: { ...saving, namesOpen: ['Example.chemsi', 'example (2).chemsi'], discardChosen: () => false, noteChange: () => {}, takeHandle: async (...a: unknown[]) => { released.push(a); return { replaced: ['the other tab'], end: () => { asked.push('over'); } }; }, askReplaced: async (t: unknown) => { asked.push(t, st.counter.dirty); } }, maybeSame, sameFile: async (x: unknown, y: unknown) => x === y, keepPrefs: { recoveryMinutes: 0 }, renderTabs: () => {}, updateTitle: () => {}, siWebKept: async () => ({ remove: async () => {} }),
     });
     expect(await save(tab, 'saved', true)).toBe(true);
     // (whatever kind of tab has it, this one apart)
@@ -255,8 +257,9 @@ describe('Save As in a browser onto a file open in another tab', () => {
     // (an AutoSave that waited while its file was replaced downloads nothing, and leaves it unsaved)
     st.ref = { kind: 'handle', handle: 'h' };
     st.counter.changes++;
-    st.saving = Promise.resolve().then(() => { st.ref = { kind: 'none' }; st.saving = null; }) as never;
-    expect(await save(tab, 'autosaved', false)).toBe(false);
+    const auto = save(tab, 'autosaved', false);
+    st.ref = { kind: 'none' };
+    expect(await auto).toBe(false);
     expect(st.counter.dirty).toBe(true);
     // its own replaced: no file, and all of it unsaved, though it was open read-only
     const from = main.indexOf('    released: (t) => {'), release = main.slice(from, main.indexOf('\n    },\n', from) + 6).replace('released: ', '');

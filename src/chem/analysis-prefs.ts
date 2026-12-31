@@ -9,7 +9,7 @@ import { newCalc, type LabCalc, type CalcUnit } from './bench';
 
 /** A row of the panel. Rows of the table and the sections under it (isotope pattern, properties…) share one order. */
 export type RowKey =
-  | 'name' | 'exact' | 'mw' | 'mz' | 'ea' | 'stereo' | 'cas'
+  | 'name' | 'exact' | 'mw' | 'mz' | 'ea' | 'stereo' | 'chair' | 'cas'
   | 'density' | 'bp' | 'mp' | 'vp' | 'flash' | 'ri'
   | 'clogp' | 'molref' | 'tpsa' | 'hbd' | 'hba' | 'rotb' | 'heavy' | 'fsp3' | 'logs' | 'pka' | 'pkah'
   | 'iso' | 'electrons' | 'props' | 'pubchem' | 'nmr'
@@ -19,7 +19,7 @@ export type RowKey =
 export const SECTION_ROWS: RowKey[] = ['iso', 'electrons', 'props', 'pubchem', 'nmr'];
 
 export const ROW_NAMES: Record<string, string> = {
-  name: 'Systematic name', exact: 'Exact mass', mw: 'Mol. wt.', mz: 'm/z', ea: 'Elemental analysis', stereo: 'Stereo', cas: 'CAS RN',
+  name: 'Systematic name', exact: 'Exact mass', mw: 'Mol. wt.', mz: 'm/z', ea: 'Elemental analysis', stereo: 'Stereo', chair: 'Chair', cas: 'CAS RN',
   density: 'Density', bp: 'Boiling point', mp: 'Melting point', vp: 'Vapor pressure', flash: 'Flash point', ri: 'Refractive index',
   clogp: 'cLogP', molref: 'Molar refractivity', tpsa: 'tPSA', hbd: 'H-bond donors', hba: 'H-bond acceptors', rotb: 'Rotatable bonds', heavy: 'Heavy atoms', fsp3: 'Fsp3', logs: 'Water solubility (logS)', pka: 'pKa (most acidic)', pkah: 'pKaH (most basic)',
   iso: 'Isotope pattern', electrons: 'Electron count', props: 'Properties', pubchem: 'PubChem', nmr: 'NMR (predicted)',
@@ -56,7 +56,7 @@ export interface AnalysisPrefs {
 
 export const DEFAULT_ROWS: AnalysisPrefs['rows'] = [
   { key: 'name', on: true }, { key: 'exact', on: true }, { key: 'mw', on: true }, { key: 'mz', on: true }, { key: 'ea', on: true },
-  { key: 'stereo', on: true }, { key: 'cas', on: true },
+  { key: 'stereo', on: true }, { key: 'chair', on: true }, { key: 'cas', on: true },
   { key: 'density', on: true }, { key: 'bp', on: true }, { key: 'mp', on: true }, { key: 'vp', on: false }, { key: 'flash', on: false }, { key: 'ri', on: false },
   { key: 'clogp', on: false }, { key: 'molref', on: false }, { key: 'tpsa', on: false }, { key: 'hbd', on: false }, { key: 'hba', on: false }, { key: 'rotb', on: false },
   { key: 'heavy', on: false }, { key: 'fsp3', on: false }, { key: 'logs', on: false }, { key: 'pka', on: false }, { key: 'pkah', on: false },

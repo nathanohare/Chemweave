@@ -751,6 +751,7 @@
     <button role="menuitem" data-cmd="find-cas" title="Show the selected structure's CAS RN in the Analysis panel, from your Compound Library, earlier lookups or PubChem (sends the SMILES)">Find CAS RN</button>
     <button role="menuitem" data-cmd="model-3d" title="Build a 3-D model of the selected structure (MMFF94 conformers): rotate it, browse conformers, and match the drawing to a view">3-D Model…</button>
     <button role="menuitem" data-cmd="newman-projection" title="Draw the selected single bond as a Newman or sawhorse projection of its most stable conformers, colored by group size and linked to the structure">Newman Projection…</button>
+    <button role="menuitem" data-cmd="chair-conformations" title="Show both chairs of the selected cyclohexane ring in the Side Panel, with what each one costs and which is more stable">Chair Conformations</button>
     <button role="menuitem" data-cmd="torsion-chart" title="Scan rotation about the selected single bond (MMFF94s or xTB) and chart the torsional energy, with Newman projections at each minimum and maximum">Torsional Energy Chart…</button>
     <button role="menuitem" data-cmd="pubchem-lookup" title="Look up the selected structure on PubChem (sends the SMILES) and show its name, CAS RN, hazards and measured properties in the Analysis panel">Look Up on PubChem</button>
     <button role="menuitem" data-cmd="periodic-table">Periodic Table…</button>
@@ -3293,6 +3294,7 @@
     <div id="side-content">
     <section id="anim-section" hidden></section>
     <section id="cmt-section" hidden></section>
+    <section id="chair-section" hidden></section>
     <section id="style-section" hidden>
       <h2>Style</h2>
       <div id="style-body"></div>

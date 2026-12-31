@@ -8,6 +8,7 @@ import type { Measure, Selection } from './arrange';
 import { freeSpace } from './free-space';
 import { addFlows, extent, layOutResonance, occupied, pour, shiftAll, type LayoutOptions } from '../chem/resonance-draw';
 import { chargesByAtoms } from '../chem/charge-signs';
+import { canOpen, openGroups } from '../chem/resonance-groups';
 import { structureCopy, type Contributor, type Flow, type Resonance } from '../chem/resonance';
 
 type MeasureOf = (doc: Doc) => Measure;
@@ -24,10 +25,10 @@ function writeKekule(doc: Doc, r: Resonance): void {
  */
 export function drawResonance(doc: Doc, r: Resonance, picks: readonly Contributor[], o: LayoutOptions, measure: MeasureOf): Selection {
   const sel: Selection = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
-  const own = new Set(r.base.atoms.keys());
+  const own = new Set(r.base.atoms.keys()), was = ownAtoms(r), room = openedRoom(doc, r);
   let set = layOutResonance(r, picks, o, measure);
   // (a drawn hybrid is no resonance structure: the set beside it has the structure itself first)
-  const apart = [...own].some((id) => doc.atoms.get(id)?.hybrid || doc.adj.get(id)?.some((b) => doc.bonds.get(b)?.hybrid)) || set.needs.some((b) => occupied(doc, b, own));
+  const apart = [...own].some((id) => doc.atoms.get(id)?.hybrid || doc.adj.get(id)?.some((b) => doc.bonds.get(b)?.hybrid)) || !canOpen(doc, r) || (room && occupied(doc, room, was)) || set.needs.some((b) => occupied(doc, b, was));
   if (apart) {
     set = layOutResonance(r, picks, { ...o, first: true }, measure);
     const w = set.box.x2 - set.box.x1, h = set.box.y2 - set.box.y1, x = (set.box.x1 + set.box.x2) / 2, y = (set.box.y1 + set.box.y2) / 2;
@@ -36,6 +37,7 @@ export function drawResonance(doc: Doc, r: Resonance, picks: readonly Contributo
   }
   doc.edit('Draw Resonance Structures', () => {
     if (!apart) {
+      openGroups(doc, r);
       writeKekule(doc, r);
       for (const id of addFlows(doc, set.onDrawn, measure)) sel.arrows.add(id);
       for (const id of own) sel.atoms.add(id);
@@ -48,13 +50,25 @@ export function drawResonance(doc: Doc, r: Resonance, picks: readonly Contributo
   return sel;
 }
 
+/** The structure's atoms as they are in the drawing: those there now, with the labels of the groups still to be drawn out. */
+const ownAtoms = (r: Resonance): Set<number> => new Set([...r.base.atoms.keys(), ...r.opened?.list.map((x) => x.id) ?? []]);
+
+/** The box round the atoms that are new, or in a new place, once groups are drawn out in the structure, or null where none are. */
+function openedRoom(doc: Doc, r: Resonance): Rect | null {
+  if (!r.opened) return null;
+  const pad = 0.3 * doc.style.bondLength, news = [...r.base.atoms.values()].filter((a) => { const was = doc.atoms.get(a.id); return !was || Math.hypot(was.x - a.x, was.y - a.y) > 0.01; });
+  if (!news.length) return null;
+  const xs = news.map((a) => a.x), ys = news.map((a) => a.y);
+  return { x1: Math.min(...xs) - pad, y1: Math.min(...ys) - pad, x2: Math.max(...xs) + pad, y2: Math.max(...ys) + pad };
+}
+
 /** A copy of the drawn structure for a student to change, after a double-headed arrow. */
 export interface PracticeCopy { map: Map<number, number>; arrow: number }
 
 /** Place a copy beside the structure (or the copies already there), in the first place of its rows of four that is free. */
 export function placePracticeCopy(doc: Doc, r: Resonance, measure: MeasureOf): PracticeCopy {
   const L = doc.style.bondLength;
-  const own = new Set(r.base.atoms.keys());
+  const own = new Set(r.base.atoms.keys()), was = ownAtoms(r);
   const d = structureCopy(r.base, own);
   const cell = extent(d, measure(d));
   const gap = 0.7 * L, len = 1.6 * L;
@@ -63,10 +77,11 @@ export function placePracticeCopy(doc: Doc, r: Resonance, measure: MeasureOf): P
   for (let k = 1; k < 200; k++) {
     dx = (k % 4) * w; dy = Math.floor(k / 4) * h;
     const spot: Rect = { x1: cell.x1 + dx - (k % 4 ? 2 * gap + len : 0) + 0.2 * L, y1: cell.y1 + dy, x2: cell.x2 + dx, y2: cell.y2 + dy };
-    if (!occupied(doc, spot, own)) break;
+    if (!occupied(doc, spot, was)) break;
   }
   let out: PracticeCopy = { map: new Map(), arrow: 0 };
   doc.edit('Practice Resonance Structures', () => {
+    openGroups(doc, r);
     writeKekule(doc, r);
     d.bulk(() => shiftAll(d, dx, dy));
     const made = pour(doc, d);

@@ -70,7 +70,7 @@ export class Model3dBuilder {
     this.worker?.postMessage(m);
   }
 
-  /** Up to `count` conformers of a molecule (a molfile), lowest energy first. Rejects with a readable reason. */
+  /** The conformers of a molecule (a molfile) from up to `count` starting shapes, and the other chairs of its rings, lowest energy first. Rejects with a readable reason. */
   async build(molblock: string, count = 10, seed = 1): Promise<Model3d> {
     await this.start();
     const id = this.nextId++;

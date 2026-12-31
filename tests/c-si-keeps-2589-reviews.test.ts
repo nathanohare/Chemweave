@@ -114,13 +114,14 @@ describe('Reload Project waiting for the saves around it', () => {
       // (a change committed while the saves settle: asked about in its turn, not dropped with the rest)
       if (settles === 1) st.counter.changes = 2;
     };
-    const settled = run<(st: unknown, p: unknown, made: number, name: string, settle: () => Promise<void>, left: () => boolean) => Promise<number | null>>(
+    const settled = run<(st: unknown, p: unknown, made: number, name: string, settle: () => Promise<void>, left: () => boolean) => Promise<boolean>>(
       'reloadSettled', fn('async function reloadSettled('), {
         siMode: { saved: async () => {} },
         dropChangesSince: async () => { asked += 1; return true; },
         showError: async (t: string) => { said = t; },
       });
-    expect(await settled(st, p, 1, 'Example.chemsi', settle, () => false)).toBe(2);
+    expect(await settled(st, p, 1, 'Example.chemsi', settle, () => false)).toBe(true);
+    expect(st.counter.changes).toBe(2);
     expect(asked).toBe(1);
     expect(settles).toBe(2);
     expect(said).toBe('');
@@ -128,34 +129,34 @@ describe('Reload Project waiting for the saves around it', () => {
 
   it('leaves the project as it is when the person says no, when the tab closed, or when it never settles', async () => {
     const deps = (drop: boolean) => ({ siMode: { saved: async () => {} }, dropChangesSince: async () => drop, showError: async () => {} });
-    const settled = (drop: boolean) => run<(st: unknown, p: unknown, made: number, name: string, settle: () => Promise<void>, left: () => boolean) => Promise<number | null>>(
+    const settled = (drop: boolean) => run<(st: unknown, p: unknown, made: number, name: string, settle: () => Promise<void>, left: () => boolean) => Promise<boolean>>(
       'reloadSettled', fn('async function reloadSettled('), deps(drop));
     // (Cancel on the question about the changes made meanwhile)
-    expect(await settled(false)({ counter: { changes: 2 } }, {}, 1, 'Example.chemsi', async () => {}, () => false)).toBeNull();
+    expect(await settled(false)({ counter: { changes: 2 } }, {}, 1, 'Example.chemsi', async () => {}, () => false)).toBe(false);
     // (the tab closed, or another file opened in it, while the saves settled)
-    expect(await settled(true)({ counter: { changes: 1 }, closed: true }, {}, 1, 'Example.chemsi', async () => {}, () => false)).toBeNull();
-    expect(await settled(true)({ counter: { changes: 1 } }, {}, 1, 'Example.chemsi', async () => {}, () => true)).toBeNull();
+    expect(await settled(true)({ counter: { changes: 1 }, closed: true }, {}, 1, 'Example.chemsi', async () => {}, () => false)).toBe(false);
+    expect(await settled(true)({ counter: { changes: 1 } }, {}, 1, 'Example.chemsi', async () => {}, () => true)).toBe(false);
     // (and a project being typed in without a pause is told, rather than kept waiting for ever)
     let said = '';
-    const forever = run<(st: unknown, p: unknown, made: number, name: string, settle: () => Promise<void>, left: () => boolean) => Promise<number | null>>(
+    const forever = run<(st: unknown, p: unknown, made: number, name: string, settle: () => Promise<void>, left: () => boolean) => Promise<boolean>>(
       'reloadSettled', fn('async function reloadSettled('), {
         siMode: { saved: async () => {} },
         dropChangesSince: async () => true,
         showError: async (t: string) => { said = t; },
       });
     const busy = { counter: { changes: 1 } };
-    expect(await forever(busy, {}, 1, 'Example.chemsi', async () => { busy.counter.changes += 1; }, () => false)).toBeNull();
+    expect(await forever(busy, {}, 1, 'Example.chemsi', async () => { busy.counter.changes += 1; }, () => false)).toBe(false);
     expect(said).toContain('is being changed as it is reloaded, so the project was left as it is.');
   });
 
   it('does not put back a version the project file was saved past while it was read', () => {
     const file = fn('async function reloadSiFile(');
     expect(file).toContain("const after = await inTime(stampOf({ kind: 'path', path: file }), ANSWER_MS, noAnswer).catch(() => undefined);");
-    expect(file).toContain('if (after === undefined || !sameStamp(stamp, after)) {');
+    expect(file).toContain('if (after !== undefined && sameStamp(stamp, after)) return true;');
     expect(file).toContain('was saved again while it was being reloaded, so the project was left as it is.');
     // (the browser reads the file's stamp again in the same way)
     const web = fn('async function reloadSiWeb(');
-    expect(web).toContain('if (!sameStamp(stamp, await stampOf(ref))) {');
+    expect(web).toContain('if (after !== undefined && sameStamp(stamp, after)) return true;');
     expect(web).toContain('was saved again while it was being reloaded, so the project was left as it is.');
   });
 });

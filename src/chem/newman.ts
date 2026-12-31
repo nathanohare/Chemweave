@@ -279,6 +279,9 @@ function shapeKey(mol: NewmanMol, a: number, from: number, nb: { atom: number; o
   return el + (h ? 'H' + (h > 1 ? h : '') : '') + q + (kids.length ? '(' + kids.join(',') + ')' : '');
 }
 
+/** What group this is, whatever its label: the same text for the same atoms and bonds ('c' for phenyl, 'CH3', 'O(CH3)'). */
+export const groupKey = (mol: NewmanMol, a: number, from: number, nb = neighbours(mol)): string => (isPhenyl(mol, a, from, nb) ? 'c' : shapeKey(mol, a, from, nb));
+
 /** Common groups by their shape key: how they are written and their A-value (kcal/mol). */
 const KNOWN: Record<string, [string, number]> = {
   H: ['H', 0], F: ['F', 0.25], Cl: ['Cl', 0.43], Br: ['Br', 0.38], I: ['I', 0.43],

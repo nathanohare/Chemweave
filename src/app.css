@@ -7883,3 +7883,101 @@ dialog.print-screen[open] { display: grid; grid-template-columns: minmax(270px, 
   dialog.print-screen[open] { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
   .print-screen .ps-side { border-right: 0; border-bottom: 1px solid var(--line); }
 }
+
+/* The Chairs tab of the Side Panel, and its wide window (chair-panel.ts). The chairs stand on white paper in every theme. */
+.chairs { font-size: var(--fs-sm); --ax: #b3261e; --eq: #1f5fae; }
+.chairs p { margin: 4px 0; }
+.chairs-bar, .chairs-says, .chairs-flag { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; }
+.chairs-bar button[aria-pressed='true'] { border-color: var(--accent); background: var(--accent-soft); }
+.chairs-bar { margin-bottom: 5px; }
+.chairs-bar :is(button, select), .chairs-says button { height: 24px; padding: 1px 5px; font-size: var(--fs-xs); }
+.chairs-bar label { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-xs); white-space: nowrap; }
+.chairs-bar .chairs-out { margin-left: auto; padding: 1px 5px; }
+.chairs-cards { display: grid; gap: 5px; margin-bottom: 5px; }
+.chairs-card { position: relative; display: block; width: 100%; height: auto; padding: 0; box-sizing: border-box; background: #fff; border: 1px solid var(--line); border-radius: var(--r-control); color: #111; }
+.chairs-card.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+button.chairs-card:hover { border-color: var(--accent); background: #fff; }
+.chairs-card svg { display: block; width: 100%; height: 128px; }
+.chairs-cap, .chairs-pct { position: absolute; top: 3px; color: #5f687b; }
+.chairs-cap { left: 6px; font-size: var(--fs-xs); }
+.chairs-pct { right: 6px; font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
+.chairs-pct.on { color: #0d7287; font-weight: 600; }
+.chairs .cc-bond { stroke: #111; stroke-width: 1.7; stroke-linecap: round; }
+.chairs .cc-bond.cc-ax { stroke: var(--ax); }
+.chairs .cc-bond.cc-eq { stroke: var(--eq); }
+.chairs .cc-hbond { stroke: #a3abb8; stroke-width: 1.2; stroke-linecap: round; }
+.chairs .cc-lab { font: 15px Arial, 'Liberation Sans', sans-serif; paint-order: stroke; stroke: #fff; stroke-width: 4px; stroke-linejoin: round; }
+.chairs .cc-lab.cc-ax { fill: var(--ax); }
+.chairs .cc-lab.cc-eq { fill: var(--eq); }
+.chairs .cc-lab.lit { font-weight: 700; }
+.chairs .cc-h { font: 12px Arial, 'Liberation Sans', sans-serif; fill: #6b7484; }
+.chairs .cc-n { font: 11px Arial, 'Liberation Sans', sans-serif; fill: #5f687b; pointer-events: none; }
+.chairs .cc-n rect { fill: #0d7287; }
+.chairs .cc-n:not(.lit) :is(rect, .cc-c), .chairs .cc-n.off:not(.lit) { display: none; }
+.chairs .cc-n.lit { fill: #fff; font-weight: 700; }
+/* a carbon's number in a table: a tag, filled in while its row or the tag is pointed at, as the one on the chair */
+.chairs-c { display: inline-block; padding: 0 3px; border-radius: 3px; background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+:root[data-theme='dark'] .chairs-c:not(.lit) { color: #7cc7d6; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) .chairs-c:not(.lit) { color: #7cc7d6; } }
+.chairs-c.lit { background: #0d7287; color: #fff; }
+.chairs .cc-cost { font-size: var(--fs-xs); font-weight: 600; fill: var(--ax); }
+.chairs .cc-hit { fill: none; stroke: var(--ax); stroke-width: 1.2; stroke-dasharray: 2.5 2.5; opacity: 0.6; }
+.chairs .cc-hit.lit { stroke-width: 2.4; opacity: 1; }
+/* the bond looked down, the Newman tool's eye, and the halves of the bonds that can be clicked */
+.chairs .cc-bond.cc-seen { stroke: #1a56db; stroke-width: 3; }
+.chairs .cc-eye { fill: none; stroke: #1a56db; stroke-width: 1.4; stroke-linejoin: round; pointer-events: none; }
+.chairs .cc-eye-way { stroke-dasharray: 2.5 2; }
+.chairs .cc-eye-in { fill: #1a56db; stroke: none; }
+.chairs .cc-pick { fill: none; stroke: #1a56db; stroke-width: 12; stroke-linecap: butt; opacity: 0; cursor: pointer; pointer-events: stroke; }
+.chairs .cc-pick:hover { opacity: 0.25; }
+.chairs-newman { margin-bottom: 6px; }
+.chairs-pics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+.chairs-pics figure { margin: 0; text-align: center; font-size: var(--fs-xs); }
+.chairs-pics canvas { display: block; width: 100%; height: 124px; box-sizing: border-box; border: 1px solid var(--line); border-radius: var(--r-control); background: #fff; }
+.chairs-pics figcaption { padding-top: 2px; }
+.chairs-pics button { height: 20px; padding: 0 6px; font-size: var(--fs-xs); }
+.chair-float .chairs-pics { gap: 26px; }
+.chair-float .chairs-pics canvas { height: 170px; }
+.chairs .chairs-see { height: auto; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.chairs .chairs-see:hover { color: var(--accent); text-decoration: underline; }
+.chairs-says, .chairs-flag { margin-bottom: 5px; }
+.chairs-says b { font-weight: 600; }
+.chairs-says .muted { font-size: var(--fs-xs); }
+.chairs-flag { flex-wrap: nowrap; padding-left: 6px; border-left: 3px solid #c8423b; }
+.chairs-chip { --c: #2e9d5b; padding: 0 5px; border: 1px solid var(--c); border-radius: var(--r-control); background: color-mix(in srgb, var(--c) 16%, transparent); font-size: var(--fs-xs); font-weight: 600; line-height: 15px; white-space: nowrap; }
+.chairs-chip.medium { --c: #d99a1e; }
+.chairs-chip.low { --c: #c8423b; }
+.chairs-chip.m { --c: var(--accent); }
+:is(#side-content, .chair-float) .chairs-t { width: 100%; border-collapse: collapse; }
+:is(#side-content, .chair-float) .chairs-t :is(th, td) { padding: 1px 3px; font-family: var(--ui-font); font-size: var(--fs-xs); font-weight: 400; text-align: left; }
+:is(#side-content, .chair-float) .chairs-t th { font-weight: 600; color: var(--text); white-space: nowrap; }
+:is(#side-content, .chair-float) .chairs-t td { height: 21px; border-bottom: 1px solid var(--line); }
+:is(#side-content, .chair-float) .chairs-t .num { width: 50px; padding-right: 5px; text-align: right; font-variant-numeric: tabular-nums; }
+:is(#side-content, .chair-float) .chairs-t tr[data-hl]:hover td { background: var(--accent-soft); }
+:is(#side-content, .chair-float) .chairs-t .ax { color: var(--ax); }
+:is(#side-content, .chair-float) .chairs-t .eq { color: var(--eq); }
+:is(#side-content, .chair-float) .chairs-t :is(.chairs-sum, .chairs-m) td { font-weight: 600; }
+:is(#side-content, .chair-float) .chairs-t .chairs-m td { color: var(--accent); }
+.chairs-t input { width: 44px; height: 18px; padding: 0 2px; box-sizing: border-box; border: 1px solid transparent; border-radius: var(--r-control); background: transparent; color: var(--text); font: inherit; text-align: right; }
+.chairs-t td.num:has(input) { padding-right: 2px; }
+.chairs-t input:is(:hover, :focus) { border-color: var(--line); background: var(--panel); }
+.chairs-t input.own { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.chairs-t input.none { border-color: #c8423b; }
+:root[data-theme='dark'] .chairs-t { --ax: #ff9d94; --eq: #8fbcf5; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) .chairs-t { --ax: #ff9d94; --eq: #8fbcf5; } }
+.chairs-options { position: fixed; z-index: 110; display: grid; gap: 5px; padding: 8px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-control); box-shadow: 0 4px 14px rgb(0 0 0 / 0.18); font-size: var(--fs-sm); }
+.chairs-options label { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
+.chairs-options input[type='number'] { width: 58px; }
+.float-box.chair-float { width: 720px; }
+.chair-float .chairs-cards { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; }
+.chair-float .chairs-card svg { height: 178px; }
+.chair-float .chairs-flip { font-size: var(--fs-xl); }
+.chair-float .chairs-tables { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+@media (max-width: 640px) { .chair-float .chairs-tables { grid-template-columns: minmax(0, 1fr); } }
+#chair-section h2 { display: flex; align-items: center; }
+#chair-section .an-close { margin-left: auto; padding: 0 6px; border: 0; background: transparent; font-size: var(--fs-lg); line-height: 1; color: var(--muted); }
+.an-chairs { height: auto; padding: 0 5px; font-size: var(--fs-xs); }
+html.touch-ui :is(.chairs-bar :is(button, select), .chairs-says button, .chairs-pics button, .an-chairs) { min-width: 32px; height: 32px; }
+html.touch-ui .chairs-t input { height: 28px; }
+html.touch-ui .chairs .chairs-see { min-height: 28px; }
+html.touch-ui .chairs .cc-pick { stroke-width: 20; }
