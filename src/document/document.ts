@@ -1316,7 +1316,20 @@ function modifyCharStyles(t: DocText, all: CharStyle[]): DocText {
   const had = charStylesOf(t), charStyles = { ...(t.charStyles ?? {}), ...Object.fromEntries(all.map((s) => [s.id, s])) };
   const changed = new Map(all.flatMap((s) => (had[s.id] ? [[s.id, { old: had[s.id], s }] as const] : [])));
   if (!changed.size) return { ...t, charStyles };
+  /** How many cells of each table have each size and font, and how many have text, by its cells' text. */
+  const tables = new Map<TextRun[], { size: Map<unknown, number>; font: Map<unknown, number>; cells: number }>();
+  for (const o of Object.values(t.objects)) {
+    if (o.kind !== 'table') continue;
+    const got = { size: new Map<unknown, number>(), font: new Map<unknown, number>(), cells: 0 };
+    for (const c of o.table.rows.flat()) {
+      const text = c.runs.filter((x) => x.text.trim() && x.obj === undefined);
+      if (text.length) got.cells++;
+      for (const k of ['size', 'font'] as const) for (const v of new Set(text.map((x) => x[k]))) got[k].set(v, (got[k].get(v) ?? 0) + 1);
+      tables.set(c.runs, got);
+    }
+  }
   const styled = (runs: TextRun[], paras: ParaStyle[] | undefined, where?: InnerPlace): TextRun[] => {
+    const inTable = tables.get(runs);
     /** The sizes and fonts of a cell's text that isn't in a style. */
     const cells = new Map<string, { size: Set<unknown>; font: Set<unknown> }>();
     const cellOf = (id: string) => {
@@ -1337,8 +1350,8 @@ function modifyCharStyles(t: DocText, all: CharStyle[]): DocText {
         // what the style gave changes, or, where it gave nothing, what the paragraph's style gives; what was changed by hand stays
         // (a color, and a font's name, is the same in either case)
         const same = (v: unknown): unknown => ((k === 'color' || k === 'font') && typeof v === 'string' ? v.toLowerCase() : v) ?? undefined, had = same(r[k]);
-        // (a cell's size and font can be the table style's, which its runs say as if set by hand: they are by hand where the cell's other text has another)
-        const table = !!cell && (k === 'size' || k === 'font') && [...cell[k]].every((v) => same(v) === had);
+        // (a cell's size and font can be the table style's, which its runs say as if set by hand: they are by hand where the cell's other text has another, or, with none, where no other cell of its table has the same)
+        const table = !!cell && (k === 'size' || k === 'font') && (cell[k].size ? [...cell[k]].every((v) => same(v) === had) : !inTable || inTable.cells < 2 || (inTable[k].get(r[k]) ?? 0) > 1);
         if (had === same(old[k] || undefined) || (old[k] === undefined && (table || had === same(para[k as keyof typeof para] || undefined)))) out[k] = s[k] === false ? undefined : s[k];
       }
       return out as unknown as TextRun;
