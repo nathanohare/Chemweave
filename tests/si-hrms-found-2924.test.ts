@@ -161,3 +161,34 @@ describe('ordinary reports still give a measured value', () => {
     for (const [text, name] of [[`m/z,Intensity\n${c},900\n167.0896,90\n`, 'a.csv'], [`m/z    Intensity\n${c}    900\n167.0896    90\n`, 'a.txt'], [`${c}\t1.2E6\n167.0896\t1.2E5\n168.0921\t9.0E3\n`, 'a.txt'], [`Calcd ${c}, found ${c}\n`, 'a.txt'], [`Calc. m/z,Found m/z\n${c},${c}\n`, 'a.csv'], [`Peak List\nm/z\tz\tAbund\n${c}\t1\t1204233\n167.0896\t1\t120423\n`, 'a.txt'], [`Mass    Calc. Mass    mDa    PPM    DBE    Formula\n${c}    ${c}    0.0    0.0    4.5    C9 H12 N O2\n`, 'a.txt'], [`Accurate Mass Report\n${c}  900\n167.0896  90\n`, 'a.txt'], [`Lock mass: on\nMass Calibration: passed\nm/z    Intensity\n${c}    900\n`, 'a.txt'], [`Meas. m/z    #    Ion Formula    m/z    err [ppm]\n${c}    1    C9H12NO2    ${c}    0.0\n`, 'a.txt']]) expect(await filled(text, name), text).toBe(c);
   });
 });
+
+describe('a value is filled in only from a shape that surely says it was measured, however it was found', () => {
+  const g = '166.0867';
+  it('never the calculated one, in tables that go on, titles, wraps and names of one space', async () => {
+    const texts: [string, string][] = [
+      [`HRMS calcd for\nC9H12NO2 ${c} found\n${g}\n`, 'a.txt'], [`166.0870 found, ${c} calcd\n`, 'a.txt'], [`Target,Formula,m/z\nA,C9H12NO2,${c}\n`, 'a.csv'], [`Predicted,m/z\nA,${c}\n`, 'a.csv'], [`Target,Formula,m/z,Intensity\nA,C9H12NO2,${c},900\n`, 'a.csv'],
+      [`Measured m/z,Intensity\n300.1234,900\n\nCalculated spectrum\nCompound 3\nm/z,Intensity\n${c},100\n167.0896,10\n`, 'a.csv'], [`Calc. m/z,m/z,Calibrated m/z\n${c},${c},${f}\n`, 'a.csv'], [`Exact mass,m/z,Result\n165.0790,${c},${f}\n`, 'a.csv'],
+      [`Target: 3a\nExp. m/z: ${c}\n`, 'a.txt'], [`Calcd for C20H20: 260.1560\nExp. m/z: ${c}\n`, 'a.txt'], [`Calcd 260.1560\nExp. m/z,Intensity\n${c},900\n`, 'a.csv'],
+      ...['m/z,Other', 'Mass A,Mass B', 'Lab,Result'].flatMap((h) => ['', '\n', 'Compound 2\n'].map((gap): [string, string] => [`Found m/z,Calc. m/z\n300.1239,300.1234\n${gap}${h}\n${c},${f}\n`, 'a.csv'])),
+      [`Found\nMass A,Mass B\n${c},${f}\n`, 'a.csv'], [`Found\nA    B\n${c}    ${f}\n`, 'a.txt'], [`Parent m/z Calculated\n${c} ${c}\n`, 'a.txt'], [`Parent m/z Calculated\n${`${f} ${c}\n`.repeat(4)}`, 'a.txt'], [`Calculated spectrum of aspirin\n${c}  100\n167.0896  10\n`, 'a.txt'],
+    ];
+    for (const [t, name] of texts) expect(await filled(t, name), JSON.stringify(t)).not.toBe(c);
+  });
+  it('under a word, a title or a name not known here, in every layout', async () => {
+    const bad: string[] = [];
+    for (const x of ['Predicted', 'Library', 'Standard', 'Reference', 'Theoretical', 'Berechnet', 'Hypothetical', 'Parent', 'Result', 'Compound', 'Database']) for (const [sep, name] of [[',', 'a.csv'], [';', 'a.csv'], ['\t', 'a.txt'], ['    ', 'a.txt'], [' ', 'a.txt']]) for (const n of [1, 4]) {
+      const two = `${c}${sep}${f}\n`.repeat(n);
+      for (const t of [`${x}${sep}Model\n${two}`, `${x} m/z${sep}Other m/z\n${two}`, ...(CALC.includes(x) ? [] : [`m/z${sep}${x}\n${two}`]), `Found\n${x}${sep}Model\n${two}`, `${x} m/z${sep}m/z${sep}Second${sep}Intensity\n${`${c}${sep}${c}${sep}${f}${sep}900\n`.repeat(n)}`]) { const got = await filled(t, name); if (got === c) bad.push(`${name} ${JSON.stringify(t)}`); }
+    }
+    none(bad);
+  }, 60_000);
+  it('the peak of a profile under "m/z Intensity (%)", not a point beside it', async () => {
+    // (a made-up peak at 166.0875, with points of no intensity around it)
+    const points = Array.from({ length: 40 }, (_, i) => `${(166.0765 + i * 0.0005).toFixed(4)} ${Math.round(1000 * Math.exp(-(((i - 22) / 2) ** 2)))}`).join('\n');
+    expect(await filled(`m/z Intensity (%)\n${points}\n`)).toBe('166.0875');
+  });
+  it('and ordinary tables that go on over a page or a compound still give theirs', async () => {
+    for (const [t, want] of [[`m/z,Intensity\n150.1000,900\nPage 2\n${c},90\n`, c], [`m/z,Intensity\n150.1000,900\nCompound 3a\n${c},90\n`, c], [`Found m/z,Calc. m/z\n300.1239,300.1234\nPage 2\n${c},${c}\n`, c], [`Exp.,Calc. m/z,Found m/z\n1,${c},${f}\n`, f], [`Exp.,m/z,Calc. m/z\n1,${c},${c}\n`, c], [`Calcd,Found\nm/z,m/z\n${c},${c}\n`, c]]) expect(await filled(t, 'a.csv'), JSON.stringify(t)).toBe(want);
+    for (const t of [`Found (ESI, positive) ${c}`, `Calc'd ${c}; found ${c}`, `[M]+ calcd ${c}, found ${c}`]) expect(await filled(t), t).toBe(c);
+  });
+});

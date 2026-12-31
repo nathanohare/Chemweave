@@ -6,8 +6,8 @@
 export type HeadingKind = 'calc' | 'meas' | 'soft' | 'accurate' | 'exact' | 'plain';
 
 const words = (s: string): Set<string> => new Set(s.split(' '));
-const CALC = words('calc calcd calculated theor theo theory theoretical expected pred predicted computed required requires target tgt simulated sim reference ref');
-const MEAS = words('found meas measured obs obsd observed experimental exptl detected act actual');
+export const CALC = words('calc calcd calculated theor theo theory theoretical expected pred predicted computed required requires target tgt simulated sim reference ref');
+export const MEAS = words('found meas measured obs obsd observed experimental exptl detected act actual');
 const EXP = words('exp expt');
 /** Words that say nothing of which mass it is: of the ion, its unit, and the instrument. */
 const BESIDE = words('ion ions value values da amu u th esi apci appi ei ci fab fd fi ldi maldi dart tof q qtof qqq orbitrap ft fticr icr ltq trap uplc uhplc hplc hr lr hrms lrms hresi ms lc gc nesi hesi dci asap pos neg positive negative mode peak base centroid precursor for of');
@@ -47,8 +47,8 @@ export function headingKind(text: string): HeadingKind | null {
 }
 
 /** Words of a table's other columns, and those between a label and its number. */
-const OTHER = words('df iso fit i equiv conf rule msigma mmu difference intensity intens int inten abund abundance rel relative ra height area counts ppm mda error err diff delta dev deviation formula composition dbe rdb score no nr id compound sample entry name z charge adduct species rt min');
-const knownWord = (w: string): boolean => w === 'mz' || w === 'mass' || w === 'exact' || w === 'monoisotopic' || w === 'accurate' || CALC.has(w) || MEAS.has(w) || EXP.has(w) || BESIDE.has(w) || OTHER.has(w) || /^\d+$/.test(w);
+export const OTHER = words('df n iso fit i equiv conf rule msigma mmu difference intensity intens int inten abund abundance rel relative ra height area counts ppm mda error err diff delta dev deviation formula composition dbe rdb score no nr id compound sample entry name z charge adduct species rt min');
+export const knownWord = (w: string): boolean => w === 'mz' || w === 'mass' || w === 'exact' || w === 'monoisotopic' || w === 'accurate' || CALC.has(w) || MEAS.has(w) || EXP.has(w) || BESIDE.has(w) || OTHER.has(w) || /^\d+$/.test(w);
 /** Whether every word of a header line of single spaces is known, but for those not beside a mass's name: only then does the order of its names say which number is which. */
 export function allKnown(line: string): boolean {
   const all = line.length <= 300 ? headingWords(line) : [], names = (w: string | undefined): boolean => w !== undefined && knownWord(w) && !OTHER.has(w) && !/^\d+$/.test(w);
@@ -99,6 +99,8 @@ export function provenLabel(before: string, after: string): 'meas' | 'soft' | nu
 }
 
 const LIST_WORDS = words('spectrum spectra peak peaks list lists value values data pattern isotope isotopic distribution ms profile table masses the of compound');
+/** Whether a word says nothing of masses but that they are a list of peaks. */
+export const listWord = (w: string): boolean => LIST_WORDS.has(w) || BESIDE.has(w);
 /** A title that says the masses under it are calculated ("Calculated spectrum", "Theoretical peaks"), or measured; null for any other line. */
 export function titleKind(line: string): 'calc' | 'meas' | null {
   if (line.length > 80 || !/calc|theo|expected|pred|computed|simul|model|reference|library|found|meas|obs|experimental|detected/i.test(line)) return null;

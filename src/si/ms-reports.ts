@@ -35,6 +35,7 @@ import { withoutBom } from '../text/bom';
 import { pushAll } from '../io/min-max';
 import { decodeUnmarked } from '../text/code-page';
 import { allKnown, columnKind, headingKind, headingWords, provenColumns, provenLabel, titleKind } from './ms-headings';
+import { surelyMeasured } from './ms-proof';
 
 export const HRMS_DIR = 'hrms';
 export const REPORTS_KEY = 'reports';
@@ -185,7 +186,7 @@ export async function readReport(bytes: Uint8Array | null, name: string, pdfText
     try { text = pdfText ? await pdfText(bytes) : ''; } catch { throw new ReportReadError(`${name} could not be opened as a PDF (it may be damaged).`); }
     if (!pdfText) throw new ReportReadError(`${name} is a PDF; its text can't be read here.`);
     if (!text.trim()) throw new ReportReadError('This PDF has no text in it (probably a scanned picture), so no m/z can be read from it. Type the found m/z yourself.');
-    d = parseReportText(text, 'PDF report');
+    d = onlySure(parseReportText(text, 'PDF report'), text);
   } catch (e) {
     return failed(name, e);
   }
@@ -296,7 +297,7 @@ export function readBytes(content: Uint8Array, name = ''): ReportData {
   }
   if (ext === '.mgf' || /^[ \t]*BEGIN IONS/m.test(text)) return readMgf(text);
   if (JCAMP_EXTENSIONS.includes(ext) || /^\s*##TITLE=/.test(text)) return readJcamp(text);
-  return readTableText(text);
+  return onlySure(readTableText(text), joinedCells(text), splitRows(text)[1]);
 }
 
 function readZip(content: Uint8Array, name: string): ReportData {
@@ -1071,7 +1072,7 @@ function oneEach(names: [number, number, string][], text: string): [number, numb
 }
 
 /** The mass column names in a header line (or in one that is only a heading, `lone`): each cell on its own where tabs or wide spaces set them apart, or where every m/z has its word after it. */
-function massNames(text: string, lone = false): [number, number, string][] {
+export function massNames(text: string, lone = false): [number, number, string][] {
   // (every name has a letter: a row of numbers, most of a long report, is not looked through)
   if (!/[a-z]/i.test(text)) return [];
   if (lone && headingKind(text)) return cellNames(text);
@@ -1409,7 +1410,7 @@ export function parseReportText(text: string, kind = 'text report'): ReportData 
 // ---------------------------------------------------------------- tables (CSV, XLSX)
 
 
-function cellNumber(text: string, comma: boolean): number | null {
+export function cellNumber(text: string, comma: boolean): number | null {
   let s = String(text).trim().replace(/^"|"$/g, '').replace(/−/g, '-');
   if (!s) return null;
   if (comma) { if ((s.match(/,/g) ?? []).length === 1) s = s.replace(/\./g, '').replace(',', '.'); }
@@ -1422,7 +1423,7 @@ function cellNumber(text: string, comma: boolean): number | null {
 const decimals = (text: string): number => { const m = /[.,](\d+)\s*$/.exec(String(text).trim()); return m ? m[1].length : 0; };
 
 /** A line's cells: a cell in quotes, with its delimiters ("benzoic acid, methyl ester") and doubled quotes, is one. */
-function splitCells(line: string, d: string): string[] {
+export function splitCells(line: string, d: string): string[] {
   if (!line.includes('"')) return line.split(d);
   const out: string[] = [];
   let i = 0;
@@ -1474,10 +1475,10 @@ function spacedRows(lines: string[]): string[][] {
     return cells.length > 1 && (widths.includes(cells.length) || narrow(l).length !== widths[1]) ? cells : narrow(l);
   });
 }
-/** Whether a header of spaces has another number of cells than the row of numbers under it: its names can't be told by their place. */
+/** Whether a header of spaces has another number of cells than the row of numbers under it: its names can't be told by their place (but for one mass at its start, "m/z Intensity (%)"). */
 const misfits = (rows: string[][], comma: boolean): boolean => rows.slice(0, 200).some((row, k) => {
   const next = rows[k + 1];
-  return !!next && next.length !== row.length && next.every((cell) => cellNumber(cell, comma) !== null) && row.some((cell) => /m\/z|mass|m\.z\./i.test(cell)) && row.every((cell) => cellNumber(cell, comma) === null) && allKnown(row.join(' '));
+  return !!next && next.length !== row.length && next.every((cell) => cellNumber(cell, comma) !== null) && row.some((cell) => /m\/z|mass|m\.z\./i.test(cell)) && row.every((cell) => cellNumber(cell, comma) === null) && allKnown(row.join(' ')) && !(/^(?:m\/z|mass|m\.z\.)$/i.test(row[0]) && massNames(row.join(' ')).length === 1);
 });
 
 /** Rows of a delimited text, whether it uses decimal commas, and whether it has a delimiter (tab, semicolon, comma) rather than spaces. */
@@ -1628,7 +1629,8 @@ export function tableValues(rows: string[][], comma = false, kind = 'peak list')
     namedMeasured = new Set(kinds.map((k, c) => (k === 'meas' ? c : -1)).filter((c) => c >= 0));
     massCols = kinds.map((k, c) => [c, k] as [number, string | null]).filter((x): x is [number, string] => !!x[1]).map(([c, k]) => [c, k === 'plain' ? (hasMeas ? 'calc' : 'meas') : k]);
     paired = massCols.some(([, k]) => k === 'calc');
-    proven = provenColumns(row.map((cell) => columnKind(String(cell))), row);
+    // ("Exp." over an experiment's number, and "Target" over names, are no masses)
+    proven = provenColumns(row.map((cell, c) => (below(c) === 'exact' ? columnKind(String(cell)) : null)), row);
     lost = false;
     // (one that names intensities before one that may, "%": and a score or an isotope fit is none)
     const column = (is: (cell: string) => boolean): number => row.findIndex((cell, c) => kinds[c] === null && INTENSITY_HEADER.test(String(cell)) && !ERROR_HEADER.test(String(cell)) && !/fit|score|match|purity|confid|prob/i.test(String(cell)) && is(String(cell)));
@@ -1728,6 +1730,18 @@ const EDGE_HEADER = /\b(?:start|end|begin|stop|min|max|minimum|maximum|low|lower
 function hasMassHeader(rows: string[][]): boolean {
   return rows.slice(0, 50).some((row) => expColumns(cellKinds(row, false)).some(Boolean));
 }
+
+/** A report's values with those in doubt that its text does not surely say were measured (surelyMeasured), in whatever way they were found. */
+function onlySure(d: ReportData, text: string, comma = false): ReportData {
+  if (!d.mz.length) return d;
+  const sure = surelyMeasured(text, comma), unnamed = new Map(d.unnamed);
+  // (the peaks of a profile are none of its points)
+  if (d.profile && sure.size) return d;
+  for (const v of d.mz) if (!sure.has(r6(v)) && !unnamed.has(r6(v))) unnamed.set(r6(v), { places: 4 });
+  return unnamed.size ? { ...d, unnamed } : d;
+}
+/** A sheet as lines of cells with a tab between them. */
+const sheetText = (rows: string[][]): string => rows.map((r) => r.map((c) => c.replace(/\s+/g, ' ')).join('\t')).join('\n');
 
 /** What a table's columns give. `errors`: its intensities may be errors in ppm, so a 0 among them leaves nothing out. */
 function tableResult(kind: string, measured: number[], calculated: number[], plain: number[], intensity: Map<number, number>, errors = false): ReportData {
@@ -1994,7 +2008,7 @@ export function readXlsx(content: Uint8Array): ReportData {
   if (sheets.length > 1) try { names = xlsxSheetNames(content); } catch { /* (read without their names) */ }
   const numbers = names.size ? xlsxSheetNumbers(content) : [];
   for (const [i, rows] of sheets.entries()) {
-    const d = tableValues(rows, false, 'Excel file');
+    const table = tableValues(rows, false, 'Excel file'), d = table && onlySure(table, sheetText(rows));
     const says = d && (d.mz.length || d.noIntensity) && sheets.length > 1 ? sheetKind(names.get(numbers[i]) ?? '', rows, d) : '';
     if (d && says) (says === 'simulated' ? simulated : aside).add(d);
     if (d?.noIntensity) { silent.set(i, d); if (says !== 'simulated') quiet = d; }
@@ -2024,7 +2038,7 @@ export function readXlsx(content: Uint8Array): ReportData {
   }
   // (each sheet read on its own: a header on one sheet says nothing of the values on the next)
   if (silent.size && silent.size === sheets.length) return calcOnly ? { ...calcOnly, noIntensity: true } : silent.get(0)!;
-  const each = sheets.filter((_rows, i) => !silent.has(i)).map((rows) => parseReportText(rows.map((r) => r.join('  ')).join('\n'), 'Excel file'));
+  const each = sheets.filter((_rows, i) => !silent.has(i)).map((rows) => onlySure(parseReportText(rows.map((r) => r.join('  ')).join('\n'), 'Excel file'), sheetText(rows)));
   const prose = each.length === 1 ? each[0] : mergedText(each, 'Excel file');
   // (a table of calculated values only, under its header, gives no found m/z, and read as running text its
   // lone header would not count as one, so the calculated value would be taken for a found one: the table
