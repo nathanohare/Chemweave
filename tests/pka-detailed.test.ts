@@ -73,6 +73,7 @@ describe('detailed pKa sites', () => {
     const sites = det('CC(=O)c1ccc(O)cc1').sites.filter((s) => s.kind === 'acid');
     expect(sites.map((s) => s.rule)).toEqual(['phenol OH', 'ketone C–H']);
     expect(sites[1].value).toBeNull();
+    // acetone, PubChem CID 180, the parent in the Key pKa Values
     expect(sites[1].parent?.smiles).toBe('CC(C)=O');
   });
 
