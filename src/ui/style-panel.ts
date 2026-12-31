@@ -718,7 +718,7 @@ export class StylePanel {
   private coefLabels(look: PiLook, lobes: boolean, on: (v: NonNullable<PiLook['coef']>) => void): void {
     if (look.level < 0) return;
     this.select('Coefficients', [['none', 'None'], ['left', 'Atoms Left Out'], ['all', 'All Atoms']], look.coef ?? 'none', on);
-    this.tipOnLast(`Atoms Left Out writes the coefficient beside each atom ${lobes ? 'whose lobes are below the cutoff; with lobes of one size there are none' : 'the surface does not cover in its own phase'}. All Atoms writes every one. The square of a coefficient is the share of the orbital on that atom. The signs follow the phases, and Swap Phases changes them all. A number you move or type over stays as you leave it.`);
+    this.tipOnLast(`Atoms Left Out writes the coefficient beside each atom ${lobes ? 'that has no lobes, being below the cutoff or at a node (none where Size by Coefficient and Saturation by Coefficient are both off)' : 'the surface does not cover in its own phase'}. All Atoms writes every one. The square of a coefficient is the share of the orbital on that atom. The signs follow the phases, and Swap Phases changes them all. A number you move or type over stays as you leave it.`);
   }
 
   /** Whether the π bonds under the orbitals are drawn as single bonds. */

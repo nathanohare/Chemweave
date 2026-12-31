@@ -40,8 +40,8 @@ export function carbonCharge(doc: Doc, a: Atom): { text: string; size: number; a
   if (bonds.length && !clear(at, rings, [...own, ...near])) {
     // the nearest way round that is clear, a little further out where the bonds are close together
     const from = Math.atan2(away.y, away.x);
-    // (with rings on every side, off the bonds is all there is)
-    search: for (const lobes of near.length ? [[...own, ...near], own] : [own]) for (const out of rings.length ? [rings, []] : [[]]) for (const r of [0.8, 1, 1.2]) for (let i = 1; i <= 36; i++) for (const side of [i, -i]) {
+    // (with rings on every side, off the bonds is all there is; never into a ring to get off another atom's lobe)
+    search: for (const out of rings.length ? [rings, []] : [[]]) for (const lobes of near.length ? [[...own, ...near], own] : [own]) for (const r of [0.8, 1, 1.2]) for (let i = 1; i <= 36; i++) for (const side of [i, -i]) {
       const t = from + (side * Math.PI) / 36, p = spot({ x: Math.cos(t), y: Math.sin(t) }, r);
       if (clear(p, out, lobes)) { at = p; break search; }
     }
