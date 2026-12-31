@@ -225,23 +225,23 @@ describe('an SI project file reloaded or closed while it is being saved', () => 
     expect(body('siSavesDone')).toMatch(/while \(st\.saving\) await st\.saving/);
     // (once at the start, and again after the question, when an AutoSave may have started)
     const ask = reload.indexOf("askChoice('Reload Project'");
-    expect(reload.indexOf('await siSettled(st)')).toBeGreaterThan(-1);
-    expect(reload.indexOf('await siSettled(st)')).toBeLessThan(ask);
+    expect(reload.indexOf('await settle()')).toBeGreaterThan(-1);
+    expect(reload.indexOf('await settle()')).toBeLessThan(ask);
     // (and once more after the second question, when a save may have been asked for while it was
     // up, through the helper that settles and asks again: tests/c-si-keeps-2589.test.ts)
     const between = reload.slice(ask, reload.indexOf('files.unpack(file)'));
-    expect(between).toContain('await siSettled(st)');
-    expect(reload.lastIndexOf('() => siSettled(st)')).toBeGreaterThan(reload.indexOf('files.unpack(file)'));
+    expect(between).toContain('await settle()');
+    expect(reload.lastIndexOf('settle, isLeft')).toBeGreaterThan(reload.indexOf('files.unpack(file)'));
     const close = body('closeSiProject');
-    // (siSettled waits for the saves, and for sharing again)
-    expect(body('siSettled')).toContain('while (st.saving ||');
-    expect(close.indexOf('await siSettled(st)')).toBeGreaterThan(-1);
-    expect(close.indexOf('await siSettled(st)')).toBeLessThan(close.indexOf('.discard(st.working)'));
+    // (what waits for the saves, and for sharing again, is in keep/saves.ts: tests/saves-si.test.ts)
+    expect(reload).toContain('ws.saves.finish(ANSWER_MS, tab)');
+    expect(close.indexOf('await ws.saves.over(st.tab)')).toBeGreaterThan(-1);
+    expect(close.indexOf('await ws.saves.over(st.tab)')).toBeLessThan(close.indexOf('.discard(st.working)'));
   });
   it('closing waits for the saves before the project is let go, and Reload pauses AutoSave before it asks', () => {
     // a save still being written uses the lock and the journal: neither goes until it is done
     const close = body('closeSiProject');
-    const waited = close.indexOf('await siSettled(st)');
+    const waited = close.indexOf('await ws.saves.over(st.tab)');
     expect(waited).toBeGreaterThan(-1);
     expect(waited).toBeLessThan(close.indexOf('si.release()'));
     expect(waited).toBeLessThan(close.indexOf('.clear()'));
@@ -253,7 +253,7 @@ describe('an SI project file reloaded or closed while it is being saved', () => 
     expect(paused).toBeGreaterThan(-1);
     expect(paused).toBeLessThan(reload.indexOf("askChoice('Reload Project'"));
     // (after the save being written is done: a save that ends well takes the pause off)
-    expect(paused).toBeGreaterThan(reload.indexOf('await siSettled(st)'));
+    expect(paused).toBeGreaterThan(reload.indexOf('await settle()'));
     expect(paused).toBeLessThan(reload.indexOf('siMode?.saved(p)'));
     // and it is put back when the person cancels
     expect(reload).toMatch(/if \(pick !== 'reload'\) \{ st\.autoPaused = paused; return; \}/);

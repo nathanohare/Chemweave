@@ -64,9 +64,9 @@ function makeMode(flashes: string[] = [], extra: Record<string, unknown> = {}): 
 describe('Desktop SI save: a project file gone or unreadable', () => {
   it('tells a missing file from one that cannot be looked at, and pauses AutoSave for a missing one', () => {
     const main = readFileSync(join(__dirname, '..', 'src', 'main.ts'), 'utf8');
-    const start = main.indexOf('async function saveSiFile(');
+    const start = main.indexOf('function siPackWay(');
     const body = main.slice(start, main.indexOf('\n}\n', start));
-    expect(body).toContain('const missing = now ? undefined : await onDrive(st, fileMissing(file), slow);');
+    expect(body).toContain('const missing = now ? undefined : await drive(fileMissing(file));');
     expect(body).toMatch(/savedOverCheck\(st\.stamp, !!st\.stampUnknown, now, missing\)/);
     expect(body).toMatch(/seen === 'missing'[\s\S]{0,120}if \(how === 'autosaved'\)/);
     // (and a stamp that couldn't be read as it was opened makes the first save ask too)

@@ -119,7 +119,9 @@ describe('losing nothing across an await', () => {
 describe('saving and opening', () => {
   it('an SI save queued behind another waits first, then reads the file to write', () => {
     const b = fn('async function saveSiFile(');
-    expect(b.indexOf('while (st.saving)')).toBeLessThan(b.indexOf('const file = to ?? p.file'));
+    // (keep/saves.ts asks `ref` once the saves before it are over: tests/saves-si.test.ts)
+    expect(b.indexOf('ref: () => {')).toBeGreaterThan(0);
+    expect(b.indexOf('ref: () => {')).toBeLessThan(b.indexOf('file = to ?? p.file!'));
   });
   it('Save Workspace, Open Workspace and leaving the page put a structure being drawn in a cell or figure in place', () => {
     expect(fn('async function saveWorkspace(')).toContain('finishTab();');

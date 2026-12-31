@@ -154,7 +154,9 @@ describe('In-flight AutoSave and Word snapshot ▸ stopped after Don’t Save', 
     const main = readFileSync(join(__dirname, '..', 'src', 'main.ts'), 'utf8');
     const save = main.slice(main.indexOf('async function saveSiFile('), main.indexOf('async function saveSiFileAs('));
     // (the stamp of the file it may replace goes with it: tests/c-si-keeps-2589.test.ts)
-    expect(save).toMatch(/\.pack\(st\.working\.root, file, skip, token, onlyOver\)/);
+    expect(save).toContain("siPackAs(st, await siFiles(), st.working.root, file, skip, onlyOver, how === 'autosaved')");
+    expect(save).toContain('if (isAuto) st.autoPack = token;');
+    expect(save).toContain('await files.pack(root, file, skip, token, over);');
     expect(main).toMatch(/discarded: \(t\) => \{[\s\S]{0,400}stopSiAutoSave\(file\)/);
     expect(main).toMatch(/function stopSiAutoSave[\s\S]{0,200}cancelPack\(packing\)/);
     // (and a pack stopped is said nowhere: AutoSave isn't paused for it)
