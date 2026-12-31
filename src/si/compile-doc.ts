@@ -27,7 +27,7 @@ import { displayId, type IdReport } from './compound-ids';
 import { fieldDef, hrmsAdduct, partText, percentText } from './fields';
 import { hrmsCalc, hrmsSpecies, hrmsTolerance, mentionKind } from './checks';
 import { formatMz, listingFailed, peaksNear, reportListing, summary, type ReportData } from './ms-reports';
-import { readInTime, readReportFile } from './report-files';
+import { NoAnswer, answersOwed, askInTime, readInTime, readReportFile } from './report-files';
 import { parseAdduct, type MolFacts } from './chem';
 import type { SiFolder } from './folder';
 import { R, formatChemistry, scriptCharacters, spectrumRuns, type Leave } from './format';
@@ -267,6 +267,13 @@ interface Owner { key: string; name: string; folder: string; figures: Json }
 /** A PDF whose undrawable pages are a warning: its owner's id (a compound's, a section's or 'general'), the field ('figure', 'table', 'file' for sections) and the file as stored there. */
 interface UndrawnPlace { owner: string; field: string; file: string }
 
+/** A text or structure of the SI: where its drive never answers the compile ends saying so, as an SI without it would be missing it unseen. */
+async function needed<T>(folder: SiFolder, what: string, ask: () => Promise<T>): Promise<T> {
+  try { return await askInTime(folder, ask); } catch (e) {
+    throw e instanceof NoAnswer ? new Error(`${what} did not open: ${e.message}. Try again when the drive can be reached.`) : e;
+  }
+}
+
 class Compiler {
   readonly b = new DocBuilder();
   /** The SI's tables that fit their text (AutoFit to Contents): their objects, the widths typed for their columns (points) and the text's width they are set in. */
@@ -422,11 +429,13 @@ class Compiler {
    * anything is written.
    */
   async prepare(printed: SiCompound[] = []): Promise<void> {
-    this.texts.set('general', (await this.p.folder.readText('front/general_information.txt')) ?? '');
-    this.texts.set('cover', (await this.p.folder.readText('front/cover_text.txt')) ?? '');
-    for (const s of this.p.sections) if (s.type === 'text') this.texts.set(s.id, await this.p.readSectionText(s));
+    this.texts.set('general', (await this.needed('General Information', () => this.p.folder.readText('front/general_information.txt'))) ?? '');
+    this.texts.set('cover', (await this.needed('The cover page', () => this.p.folder.readText('front/cover_text.txt'))) ?? '');
+    for (const s of this.p.sections) if (s.type === 'text') this.texts.set(s.id, await this.needed(`The text of “${s.name}”`, () => this.p.readSectionText(s)));
     const compounds = [...new Set(printed)];
-    const mols = await Promise.all(compounds.map((c) => (this.p.hasStructure(c) ? this.p.readStructure(c) : Promise.resolve(''))));
+    // (a few at a time: each has a time to answer in, which hundreds asked for at once on a slow drive would run past)
+    let mols: string[] = [];
+    for (let i = 0; i < compounds.length; i += 16) mols = mols.concat(await Promise.all(compounds.slice(i, i + 16).map((c) => (this.p.hasStructure(c) ? this.needed(`The structure of ${displayId(this.report, c.id)}`, () => this.p.readStructure(c)) : Promise.resolve('')))));
     const facts = compounds.length ? await this.host.facts(mols.map((m) => m || '')) : [];
     compounds.forEach((c, i) => this.facts.set(c.id, mols[i] ? facts[i] ?? null : null));
     // labels, in the order SI Assistant numbers them
@@ -435,7 +444,7 @@ class Compiler {
       for (let index = 0; index < objs.length; index++) {
         const o = objs[index];
         if (o.kind === 'table') {
-          const t = dict(await this.readJson(await tableFile(this.p.folder, owner.folder, o.id)));
+          const t = dict(await this.readJson(await this.needed('A table', () => tableFile(this.p.folder, owner.folder, o.id))));
           this.labels.add('table', o.id, owner.key, index, str(t.label));
         } else this.labels.add('figure', o.id, owner.key, index, str(dict(ownValue(owner.figures, o.id)).label));
       }
@@ -478,8 +487,34 @@ class Compiler {
     return schemeLayout(dict(this.p.settings.schemes), dict(dict(k.data.editor).layout));
   }
 
+  /** What the project's folders hold, each listed once for a compile. */
+  private listed = new Map<string, Promise<Awaited<ReturnType<SiProject['folder']['entries']>> | null>>();
+  /** What a folder holds (nothing when it can't be read); null when its drive gave no answer. */
+  private entriesIn(dir: string): Promise<Awaited<ReturnType<SiProject['folder']['entries']>> | null> {
+    let got = this.listed.get(dir);
+    if (!got) this.listed.set(dir, got = askInTime(this.p.folder, () => this.p.folder.entries(dir)).catch((e: unknown) => (e instanceof NoAnswer ? null : [])));
+    return got;
+  }
+  /** Several answers in a row never came: the drive isn't asked for each of hundreds of files, unless one of those comes after all. */
+  private driveIsGone(): boolean { return answersOwed(this.p.folder) >= 3; }
+  /** A picture's or spectrum's file, or why there is none (said in the notes): one whose drive never answers doesn't hold up the rest. */
+  private async fileOf(rel: string): Promise<{ bytes: Uint8Array | null; why: string }> {
+    const at = rel.lastIndexOf('/'), dir = rel.slice(0, Math.max(0, at));
+    try {
+      // (a large file on a slow drive has longer)
+      const listed = this.driveIsGone() ? null : await this.entriesIn(dir);
+      if (!listed || this.driveIsGone()) throw new NoAnswer();
+      return { bytes: await readInTime(this.p.folder, rel, listed.find((e) => e.name === rel.slice(at + 1))?.size), why: 'is no longer in the project' };
+    } catch (e) {
+      if (!(e instanceof NoAnswer)) throw e;
+      return { bytes: null, why: 'did not open, as the drive it is on gave no answer' };
+    }
+  }
+
+  private needed<T>(what: string, ask: () => Promise<T>): Promise<T> { return needed(this.p.folder, what, ask); }
+
   private async readJson(rel: string): Promise<unknown> {
-    const t = await this.p.folder.readText(rel);
+    const t = await this.needed(`The project’s file ${rel.slice(rel.lastIndexOf('/') + 1)}`, () => this.p.folder.readText(rel));
     if (t === null) return null;
     try { return JSON.parse(t); } catch { return null; }
   }
@@ -738,11 +773,12 @@ class Compiler {
    * be drawn is a warning on `undrawn`'s owner (the compound, the section or General Information).
    */
   private async pictureBlock(rel: string, room: { w: number; h: number }, where: string, widthPt?: number, align?: Justify, figure?: { place: Placement; key: string }, structure?: { key: string; compound: string }, undrawn?: UndrawnPlace, edit?: PictureEdit | null): Promise<boolean | { frame?: ParaFramePlace }> {
-    let bytes = await this.p.folder.readBytes(rel);
+    const file = await this.fileOf(rel);
+    let bytes = file.bytes;
     let name = rel.slice(rel.lastIndexOf('/') + 1);
     // (what becomes of a picture that can't be used: a text's figure keeps its place and caption, any other is left out)
     const left = undrawn?.field === 'figure' ? missingSaid : 'omitted';
-    if (!bytes) { this.notes.push(`${where}: ${name} is no longer in the project; ${left}.`); return false; }
+    if (!bytes) { this.notes.push(`${where}: ${name} ${file.why}; ${left}.`); return false; }
     const cut = pngCutShort(bytes);
     // (a figure cropped or turned: drawn so from its picture, which stays as it is)
     if (edit && !/\.pdf$/i.test(name)) {
@@ -850,7 +886,7 @@ class Compiler {
   }
 
   private async table(owner: Owner | null, id: string, label: string, caption: Run[], where: string, align?: Justify): Promise<void> {
-    const data = owner ? dict(await this.readJson(await tableFile(this.p.folder, owner.folder, id))) : {};
+    const data = owner ? dict(await this.readJson(await this.needed('A table', () => tableFile(this.p.folder, owner.folder, id)))) : {};
     const rows = list(data.rows).filter(Array.isArray) as unknown[][];
     const nCols = Math.max(0, maxOf(rows.map((r) => r.length)));
     if (!rows.length || !nCols) { this.notes.push(`${where}: a table could not be found or is empty (${owner ? await tableFileName(this.p.folder, owner.folder, id) : `tables/${id}.json`}); omitted.`); return; }
@@ -871,9 +907,9 @@ class Compiler {
       const cd = c && typeof c === 'object' ? dict(c) : {};
       const image = str(cd.image);
       if (!image || !owner) continue;
-      const bytes = await this.p.folder.readBytes(joinPath(owner.folder, image));
+      const { bytes, why } = await this.fileOf(joinPath(owner.folder, image));
       const name = image.slice(image.lastIndexOf('/') + 1);
-      if (!bytes) { this.notes.push(`${where}: the picture ${name} in a table cell is no longer in the project; omitted.`); continue; }
+      if (!bytes) { this.notes.push(`${where}: the picture ${name} in a table cell ${why}; omitted.`); continue; }
       const widthCm = Number(cd.image_width) || 0;
       const pic = /\.pdf$/i.test(name) ? (await this.pdfPictures(bytes, name, where, { w: this.textW, h: this.tallest(FIGURE_MAX_H) }, widthCm ? (widthCm / 2.54) * PT : undefined, 1))[0] : pictureObject(name, bytes, { w: this.textW, h: this.tallest(FIGURE_MAX_H) }, widthCm ? Math.min(this.textW, (widthCm / 2.54) * PT) : undefined);
       if (/\.pdf$/i.test(name)) this.noteUndrawnAt({ owner: owner.key, field: 'table', file: image });
@@ -1056,7 +1092,7 @@ class Compiler {
       const name = str(gp.name).trim() || 'General Procedure';
       const title = str(gp.title).trim();
       this.para(this.chemistry([R(name + (title ? `: ${title}` : ''))]), { style: this.headingStyle(level + 1, this.lists.procedures) }, `${s.name} ▸ ${name}`);
-      const text = await this.p.readGpText(s, str(gp.id));
+      const text = await this.needed(`A procedure of “${s.name}”`, () => this.p.readGpText(s, str(gp.id)));
       if (!text.trim()) this.notes.push(`“${name}” in “${s.name}” has no text yet.`);
       await this.richText(text, `${s.name} ▸ ${name}`, null, level + 1, 0, false, false, gpSrc(s.id, str(gp.id)));
     }
@@ -1140,7 +1176,7 @@ class Compiler {
     const where = `X-ray structure “${s.name}”`;
     const file = str(s.data.file);
     if (!file) { this.notes.push(`${where}: no CIF file has been chosen yet; omitted.`); return; }
-    const cif = await this.p.folder.readText(joinPath(s.folder, file));
+    const cif = await this.needed(`${where}: ${file}`, () => this.p.folder.readText(joinPath(s.folder, file)));
     if (cif === null) { this.notes.push(`${where}: ${file} is no longer in the project; omitted.`); return; }
     const { block, error } = xrayBlock(cif, str(s.data.block));
     if (!block) { this.notes.push(`${where}: ${error}. It was omitted.`); return; }
@@ -1196,7 +1232,7 @@ class Compiler {
     const structures = async (t: unknown): Promise<Contents[]> => {
       const out: Contents[] = [];
       for (const sid of inlineIds(str(t))) {
-        const mol = await inlineMol(this.p, k, sid);
+        const mol = await this.needed(`${where}: a structure on the arrow`, () => inlineMol(this.p, k, sid));
         const c = mol ? this.host.contentsOf(mol) : null;
         if (c) out.push(c);
         else this.notes.push(`${where}: a structure in the conditions ${mol ? 'could not be drawn' : 'is only a picture (no structure file), which isn’t drawn in the scheme yet'}; omitted.`);
@@ -1208,9 +1244,9 @@ class Compiler {
       const linked = cid ? k.children.find((c) => c.id === cid) : undefined;
       if (cid && !linked) this.notes.push(`${where}: a box shows a compound that is no longer on the scheme page; its own copy of the structure is drawn.`);
       let mol = '';
-      if (linked && this.p.hasStructure(linked)) mol = await this.p.readStructure(linked);
+      if (linked && this.p.hasStructure(linked)) mol = await this.needed(`The structure of ${displayId(this.report, linked.id)}`, () => this.p.readStructure(linked));
       // (a linked compound shown by a picture of its own: the box's earlier copy of a structure is not it)
-      else if (str(b.structure) && !(linked && str(dict(valuesOf(linked).structure).image_override))) mol = (await this.p.folder.readText(joinPath(k.folder, str(b.structure)))) ?? '';
+      else if (str(b.structure) && !(linked && str(dict(valuesOf(linked).structure).image_override))) mol = (await this.needed(`${where}: ${str(b.structure)}`, () => this.p.folder.readText(joinPath(k.folder, str(b.structure))))) ?? '';
       const contents = mol ? this.host.contentsOf(mol) : null;
       if (!contents) {
         if (str(b.picture) || (linked && str(dict(valuesOf(linked).structure).image_override))) this.notes.push(`${where}: a structure that is only a picture (no structure file) isn’t drawn in the scheme yet; omitted.`);
@@ -1262,7 +1298,7 @@ class Compiler {
    */
   private async structure(c: SiCompound, where: string): Promise<{ o: DocObject; float: boolean; top: 'title' | 'below' } | { file: string } | null> {
     // ({ file }: the structure's picture, from the compound's folder, to print in the line)
-    const mol = this.p.hasStructure(c) ? await this.p.readStructure(c) : '';
+    const mol = this.p.hasStructure(c) ? await this.needed(`The structure of ${displayId(this.report, c.id)}`, () => this.p.readStructure(c)) : '';
     const contents = mol ? this.host.contentsOf(mol) : null;
     const pl = placementOf(this.p.settings, structureKey(c.id));
     let o: DocObject | null = null, w = 0;
@@ -1288,9 +1324,9 @@ class Compiler {
 
   /** A picture file's first picture (a PDF's first page) fitted to `room`; null when it can't be used (said in the notes). */
   private async firstPicture(rel: string, room: { w: number; h: number }, where: string, undrawn?: UndrawnPlace, onlyFirst = 'floats beside the text (In Line with Text prints them all)'): Promise<Extract<DocObject, { kind: 'picture' }> | null> {
-    const bytes = await this.p.folder.readBytes(rel);
+    const { bytes, why } = await this.fileOf(rel);
     const name = rel.slice(rel.lastIndexOf('/') + 1);
-    if (!bytes) { this.notes.push(`${where}: ${name} is no longer in the project; omitted.`); return null; }
+    if (!bytes) { this.notes.push(`${where}: ${name} ${why}; omitted.`); return null; }
     this.pdfPageCount = null;
     const pic = /\.pdf$/i.test(name) ? (await this.pdfPictures(bytes, name, where, room, undefined, 1))[0] ?? null : pictureObject(name, bytes, room);
     if (/\.pdf$/i.test(name)) this.noteUndrawnAt(undrawn);
@@ -1365,9 +1401,7 @@ class Compiler {
     const defaults = sectionDefaults(s, this.p.settings);
     let pages = await this.headingPages(s, first);
     let last: { orientation: SpectrumLayout['orientation']; per: number; n: number } | null = null;
-    // (each compound's folder listed once)
-    const listed = new Map<string, Promise<Awaited<ReturnType<SiProject['folder']['entries']>>>>();
-    const entriesOf = (dir: string) => { let got = listed.get(dir); if (!got) listed.set(dir, got = this.p.folder.entries(dir).catch(() => [])); return got; };
+    const entriesOf = async (dir: string) => (await this.entriesIn(dir)) ?? [];
     for (const c of this.includedCompounds(this.p.top)) {
       if (c.id === id) return pages;
       for (const [key, item] of spectrumItems(c)) {
@@ -1412,7 +1446,7 @@ class Compiler {
     const key = when !== undefined && entry?.size !== undefined ? `${joinPath(dir, file)}\n${entry.size}\n${when}` : null;
     let counts = spectrumPageCounts.get(folder);
     if (key && counts?.has(key)) return counts.get(key)!;
-    const bytes = await folder.readBytes(joinPath(dir, file));
+    const { bytes } = await this.fileOf(joinPath(dir, file));
     if (!bytes) return null;
     let n: number | null;
     if (/\.pdf$/i.test(file)) {
@@ -1465,8 +1499,8 @@ class Compiler {
         if (entries.length >= cap) { skipped = true; continue; }
         if (files) await this.host.progress!(read++, files, `Spectra: ${read} of ${files}`);
         const where = `${displayId(this.report, c.id)} ▸ ${key === 'spectra' ? 'Spectra' : 'Additional files'}`;
-        const bytes = await this.p.folder.readBytes(joinPath(c.folder, attachmentDir(c, key), file));
-        if (!bytes) { this.notes.push(`${where}: ${file} is no longer in the project; omitted.`); continue; }
+        const { bytes, why } = await this.fileOf(joinPath(c.folder, attachmentDir(c, key), file));
+        if (!bytes) { this.notes.push(`${where}: ${file} ${why}; omitted.`); continue; }
         let pages: PagePicture[] = [];
         if (/\.pdf$/i.test(file)) {
           if (!this.host.pdfPages) { this.notes.push(`${where}: ${file} is a PDF; PDFs are placed only in the desktop app and the web app (omitted).`); continue; }
@@ -1588,7 +1622,7 @@ class Compiler {
 
   /** What goes on a spectrum's structure box: the compound's drawing (and its own size), its ID and the caption. */
   private async boxParts(c: SiCompound, item: Json, eff: SpectrumLayout): Promise<BoxParts> {
-    const mol = this.p.hasStructure(c) ? await this.p.readStructure(c) : '';
+    const mol = this.p.hasStructure(c) ? await this.needed(`The structure of ${displayId(this.report, c.id)}`, () => this.p.readStructure(c)) : '';
     const contents = mol ? this.host.contentsOf(mol) : null;
     const caption = eff.caption ? captionText(c, item) : '';
     // a compound with only a picture for its structure (pasted, or from a PDF import) shows that picture on the box
@@ -1687,8 +1721,8 @@ class Compiler {
       if (data.kind === 'missing') { this.notes.push(`${where}: the HRMS report ${file} is missing; omitted.`); return; }
       start(); title(); this.peaksTable(c, file, data, where); return;
     }
-    const bytes = await readInTime(this.p.folder, joinPath(c.folder, 'hrms', file));
-    if (!bytes) { this.notes.push(`${where}: the HRMS report ${file} is missing; omitted.`); return; }
+    const { bytes, why } = await this.fileOf(joinPath(c.folder, 'hrms', file));
+    if (!bytes) { this.notes.push(`${where}: the HRMS report ${file} ${why.startsWith('did') ? why : 'is missing'}; omitted.`); return; }
     if (kind === 'pdf') {
       const pics = await this.pdfPictures(bytes, file, where, room);
       this.noteUndrawnAt({ owner: c.id, field: 'hrms', file });
@@ -2065,7 +2099,7 @@ export async function rekeyCaptionFormats(p: SiProject, s: SiSection, moved: rea
   // (a PDF figure is taken as drawn, as the Live Preview the formats were made on draws it: else it
   // and its caption would be left out here, and the caption's formats not moved)
   const host: CompileHost = { contentsOf: () => null, sizeOf: () => null, facts: async (mols) => mols.map(() => null), pdfPages: async () => [{ src: '', w: 100, h: 100 }] };
-  const c = new Compiler(p, host, await leaveWords(p), {}, to);
+  const c = new Compiler(p, host, await needed(p.folder, 'The project’s dictionary', () => leaveWords(p)), {}, to);
   const doc = await c.build({ kind: 'section', id: s.id });
   return rekeyPreviewFormats(plainText(doc.runs), c.sources, items, from, to);
 }
@@ -2077,7 +2111,7 @@ export type SiPreviewTarget = { kind: 'front' } | { kind: 'whole'; /** only what
 
 /** How many pages the Spectra section prints before compound `id`'s spectra (`first`: nothing prints before the section; see Compiler.spectraPagesBefore). */
 export async function spectraPagesBefore(p: SiProject, host: CompileHost, id: string, pagesOf: (file: string, bytes: Uint8Array) => Promise<number | null>, first = false): Promise<number> {
-  return new Compiler(p, host, new Set(), await readStyleLooks(p.folder)).spectraPagesBefore(id, pagesOf, first);
+  return new Compiler(p, host, new Set(), await needed(p.folder, 'The project’s text styles', () => readStyleLooks(p.folder))).spectraPagesBefore(id, pagesOf, first);
 }
 
 /** How the SI is compiled beyond what is in it: `flagComments`, the flags on the SI page as Word comments on the text of their fields. */
@@ -2085,20 +2119,20 @@ export interface CompileOptions { flagComments?: boolean }
 
 /** Compile the project (or, with `only`, one page of it for the live preview) into a document. */
 export async function compileSi(p: SiProject, host: CompileHost, only?: SiPreviewTarget, options: CompileOptions = {}): Promise<CompiledSi> {
-  const styleLooks = await readStyleLooks(p.folder);
-  const c = new Compiler(p, host, await leaveWords(p), styleLooks);
+  const styleLooks = await needed(p.folder, 'The project’s text styles', () => readStyleLooks(p.folder));
+  const c = new Compiler(p, host, await needed(p.folder, 'The project’s dictionary', () => leaveWords(p)), styleLooks);
   const doc = await c.build(only);
   applyStyleLooks(doc.styles, styleLooks);
   // the text typed in the Live Preview where no field is, back in its places (custom-text.ts)
   const whole = !only || only.kind === 'whole';
-  const own = only?.kind === 'spectra' ? { items: [], newer: false } : await readCustomTextForCompile(p.folder);
+  const own = only?.kind === 'spectra' ? { items: [], newer: false } : await needed(p.folder, 'The custom text typed in the Live Preview', () => readCustomTextForCompile(p.folder));
   // (a file a newer Chemweave wrote isn't used, and is never written over: said, so the text isn't thought lost)
   if (own.newer) c.notes.push(`The custom text typed in the Live Preview (${CUSTOM_TEXT_FILE}) was saved by a newer Chemweave and isn’t shown. Update Chemweave to see it.`);
   const items = own.items.filter((x) => whole || c.blocks.some((b) => b.node === x.node));
   for (const x of items) c.stored.set(customSrc(x.id), customKey(x));
   const put = items.length ? placeCustomText(doc, c.sources, c.blocks, items) : { doc, sources: c.sources, blocks: c.blocks, placed: [] };
   // the formatting done in the Live Preview that the fields can't hold, put back (preview-format.ts)
-  const fmt = only?.kind === 'spectra' ? { items: [], newer: false } : await readPreviewFormatsForCompile(p.folder);
+  const fmt = only?.kind === 'spectra' ? { items: [], newer: false } : await needed(p.folder, 'The formatting done in the Live Preview', () => readPreviewFormatsForCompile(p.folder));
   if (fmt.newer) c.notes.push(`Your formatting and links from the Live Preview (${PREVIEW_FORMAT_FILE}) were saved by a newer Chemweave and aren’t shown. Update Chemweave to see them.`);
   const looks = fmt.items;
   const formatted = looks.length ? applyPreviewFormats(put.doc, put.sources, put.blocks, looks) : put.doc;
