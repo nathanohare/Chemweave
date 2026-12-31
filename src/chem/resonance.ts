@@ -22,6 +22,7 @@ import { atomLabelGraph } from './labels';
 import { isAtomSymbol, symbolAtom, type PushEnd } from './mechanism';
 import { productDrawing, type PushReading } from './push-electrons';
 import { pushAll } from '../io/min-max';
+import type { OpenedGroups } from './resonance-groups';
 
 /** An atom that can take part. Its charge follows from its electrons: v − nb − bonds − hydrogens. */
 interface Site {
@@ -65,6 +66,12 @@ export interface Resonance {
   notes: string[];
   /** The atoms it was asked for. */
   picked: number[];
+  /** The atoms whose charge or lone pairs differ from the drawn ones in some structure (one that only writes S⁺–O⁻ for S=O aside). */
+  moved: ReadonlySet<number>;
+  /** The atoms anything differs at, their double bonds too. */
+  changed: ReadonlySet<number>;
+  /** The abbreviated groups drawn out in `base` that are still labels in the drawing (resonance-groups.ts). */
+  opened?: OpenedGroups;
 }
 
 /** Some of a frame's sites and links, by their numbers. */
@@ -705,7 +712,12 @@ export function resonanceOf(doc: Doc, atoms: Iterable<number>, /** Nothing for a
   const kept = rest.slice(0, MAX_SHOWN - 1), left = rest.length - kept.length;
   if (left) notes.push(`${left} more structure${left > 1 ? 's are' : ' is'} not shown.${parts.length > 1 ? ' Select a part of the structure to see its own.' : ''}`);
   if (folded.length) notes.push(`Expand ${list([...new Set(folded.map((a) => a.label!.replace(/([A-Za-z)])(\d)/g, (_, c: string, d: string) => c + String.fromCharCode(0x2080 + +d))))])} to let ${folded.length > 1 ? 'them' : 'it'} take part.`);
-  return { base, frame: f, list: inOrder(f, drawn, kept), notes, picked: [...picked] };
+  const moved = new Set<number>(), changed = new Set<number>();
+  for (const c of parts.flat()) {
+    f.sites.forEach((x, i) => { if (c.nb[i] !== f.drawn.nb[i] || chargeOf(f, c, i) !== chargeOf(f, f.drawn, i)) { changed.add(x.id); if (c.grade !== 'either') moved.add(x.id); } });
+    f.links.forEach((l, k) => { if (c.pi[k] !== f.drawn.pi[k]) changed.add(f.sites[l.i].id).add(f.sites[l.j].id); });
+  }
+  return { base, frame: f, list: inOrder(f, drawn, kept), notes, picked: [...picked], moved, changed };
 }
 
 /** Is one of these sites, or an atom next to one, on a metal (a bond to it, or a face it sits on)? A salt written with a bond counts. */

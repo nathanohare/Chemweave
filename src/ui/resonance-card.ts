@@ -304,7 +304,7 @@ export class ResonanceTip {
   private timer = 0;
   private key = '';
 
-  constructor(private find: (atom: number) => Resonance | null, private host: Pick<CardHost, 'measure' | 'paint'>) {
+  constructor(private find: (atom: number) => Promise<Resonance | null>, private host: Pick<CardHost, 'measure' | 'paint'>) {
     this.el = el('div', 'label-tip reso-tip');
     this.el.hidden = true;
     this.el.setAttribute('role', 'tooltip');
@@ -317,7 +317,7 @@ export class ResonanceTip {
     if (at.key === this.key) return;
     this.hide();
     this.key = at.key;
-    this.timer = window.setTimeout(() => this.show(at), 700);
+    this.timer = window.setTimeout(() => void this.show(at), 700);
   }
 
   hide(): void {
@@ -326,8 +326,10 @@ export class ResonanceTip {
     this.el.hidden = true;
   }
 
-  private show(at: { atom: number; x: number; y: number }): void {
-    const r = this.find(at.atom);
+  private async show(at: { atom: number; key: string; x: number; y: number }): Promise<void> {
+    const r = await this.find(at.atom).catch(() => null);
+    // (the pointer has moved on, or a card has opened, while the engine worked)
+    if (this.key !== at.key || open) return;
     if (!r) { this.el.hidden = true; return; }
     const most = 8, more = r.list.length - most;
     const set = layOutResonance(r, r.list.slice(0, most), { first: true, labels: true, plain: true }, this.host.measure);

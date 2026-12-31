@@ -14,7 +14,8 @@ import { chargesByAtoms } from './charge-signs';
 import { chainSide } from './double-bond-side';
 import { implicitHydrogens } from './elements';
 import { asDrawn, hybridsOnPage } from './hybrid';
-import { isAtomSymbol, pairBox, pushArrow, pushPins, smallHead, symbolAtom, symbolPin } from './mechanism';
+import { isAtomSymbol, pairBox, pushArrow, pushPins, smallHead, symbolAtom, symbolPin, type PushArrow } from './mechanism';
+import { ringArrows, ringLoops } from './ring-arrows';
 import { boxOf } from './push-electrons';
 import { plainMeasure } from './reaction';
 import { pushAll } from '../io/min-max';
@@ -27,9 +28,10 @@ type MeasureOf = (doc: Doc) => Measure;
 /** Draw curved arrows on a structure, each clear of the ones before, with the lone pair it starts from. */
 export function addFlows(doc: Doc, flows: readonly Flow[], measure: MeasureOf = plainMeasure): number[] {
   const m = measure(doc), st = doc.style, lw = st.arrowWidth ?? st.lineWidth, made: number[] = [];
-  for (const f of flows) {
-    const push = pushArrow(doc, m, f.from, f.to, { addPair: true, fishhook: f.k === 1, lineWidth: lw });
-    if (!push) continue;
+  // (those round a ring first, all alike: the others then keep clear of them)
+  const { loops, rest } = ringLoops(doc, flows);
+  const put = (f: Flow, push: PushArrow | null): void => {
+    if (!push) return;
     if (push.pair) {
       const pair = doc.addShape({ kind: 'symbol', symbol: 'LonePair', ...pairBox(push.pair.at, push.pair.dir) });
       const on = symbolPin(doc, pair);
@@ -45,7 +47,9 @@ export function addFlows(doc: Doc, flows: readonly Flow[], measure: MeasureOf = 
     // (a fishhook's one barb is on the outside of its curve)
     if (f.k === 1 && headBend(arrow) < 0) arrow.headStyle = 'halfRight';
     made.push(doc.addArrow(arrow).id);
-  }
+  };
+  for (const loop of loops) for (const push of ringArrows(doc, m, loop)) put({ from: push.start!, to: push.end!, k: 2 }, push);
+  for (const f of rest) put(f, pushArrow(doc, m, f.from, f.to, { addPair: true, fishhook: f.k === 1, lineWidth: lw }));
   return made;
 }
 

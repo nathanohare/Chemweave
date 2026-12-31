@@ -242,18 +242,18 @@ describe('the card, Draw and the tooltip', () => {
   });
 
   // no source needed: 8 structures are drawn and the rest counted
-  it('the tooltip says how many structures it leaves out', () => {
+  it('the tooltip says how many structures it leaves out', async () => {
     vi.useFakeTimers();
-    const shown = (d: Doc): [string, number] => {
-      const r = res(d), tip = new ResonanceTip(() => r, { measure: plainMeasure, paint: () => undefined });
+    const shown = async (d: Doc): Promise<[string, number]> => {
+      const r = res(d), tip = new ResonanceTip(async () => r, { measure: plainMeasure, paint: () => undefined });
       tip.enabled = true;
       tip.over({ atom: 1, key: 'a', x: 10, y: 10 });
-      vi.advanceTimersByTime(1000);
+      await vi.advanceTimersByTimeAsync(1000);
       return [[...document.querySelectorAll('.reso-tip')].pop()!.textContent!, r.list.length];
     };
-    expect(shown(acetate().doc)).toEqual(['', 2]);
+    expect(await shown(acetate().doc)).toEqual(['', 2]);
     const dinitro = build([...ring, [0, 2, 7, plus], [C30, 2.5, 8], [-C30, 2.5, 8, minus], [0, -2, 7, plus], [C30, -2.5, 8], [-C30, -2.5, 8, minus]], [...kekule, [1, 6], [6, 7, 2], [6, 8], [4, 9], [9, 10, 2], [9, 11]]).doc;
-    const [text, n] = shown(dinitro);
+    const [text, n] = await shown(dinitro);
     expect(n).toBeGreaterThan(8);
     expect(text.startsWith(`${n - 8} more structure`)).toBe(true);
   });
