@@ -542,6 +542,7 @@ function labelZ(g: MiniGraph, z: number | undefined): number | undefined {
 }
 
 const STATED_H = statedH;
+const HALOGEN: ReadonlySet<number> = new Set([9, 17, 35, 53, 85]);
 /** Elements a label can show with two bonds and no hydrogens: a carbene's C, the Si and Ge of SiF2 and GeCl2, the Bi of BiO. */
 const DIVALENT: ReadonlySet<number> = new Set([6, 14, 32, 83]);
 
@@ -1715,7 +1716,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // (not one given the charge of an ate complex here, the Al⁻ of a chloride bridge, which is left as it was)
       // (the Al⁺ or Mg⁺ of a Cp's anion, whose bond to the ring is left out: its own bonds, and no hydrogens)
       const cation = !a.label ? cationBonds(id, a) : undefined;
-      const bare = cation !== undefined ? cation : !a.label && !hapticValence.has(id) && !charged.has(id) && STATED_H(a.z) && !hasImplicitH(a.z)
+      // (a halogen's cation alone, drawn Cl⁺: no hydrogens, where the engine gives it two)
+      const bare = cation !== undefined ? cation : !a.label && a.charge > 0 && HALOGEN.has(a.z) && !doc.degree(id) ? 0 : !a.label && !hapticValence.has(id) && !charged.has(id) && STATED_H(a.z) && !hasImplicitH(a.z)
         ? shownValence(doc, id, SYMBOLS[a.z], a.z, a.charge, dative, hapticKekule, kekule, oxides)
           // (one bonded only to a bridging SPh that gives it its pair: no bond of its own, and no hydrogens)
           ?? ((doc.adj.get(id) ?? []).every((b) => bridging.has(b)) && doc.degree(id) ? 0 : undefined)

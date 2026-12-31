@@ -486,7 +486,7 @@ export class AnimateDialog {
       }
       row.append(head, facts);
       if (s.error) row.append(el('div', 'animate-error', s.flat && !s.turn ? unmeasured(s.error, false, ', so the atoms move across the page instead') : s.kept ? keptText(s) : `The saved pairing no longer fits (${s.error}), so this step is paired automatically.`));
-      if (s.large) row.append(el('div', 'animate-error', 'These structures have too many atoms to be paired automatically. Only the pairs you choose in Edit Pairing move; the other atoms fade.'));
+      if (s.large) row.append(el('div', 'animate-error', 'These structures have too many atoms to be paired automatically. Pair one atom in Edit Pairing, and the atoms bonded to it are paired outward from there; the others fade.'));
       this.stepsList.append(row);
     });
   }
@@ -537,7 +537,7 @@ export class AnimateDialog {
     const facts = el('p', 'animate-step-facts');
     const err = el('p', 'animate-error');
     // (shown as the pairing now is: with only the pairs chosen, nothing is left to be paired automatically)
-    const tooMany = el('p', 'animate-error', 'These structures have too many atoms to be paired automatically. Only the pairs you choose here move; the other atoms fade.');
+    const tooMany = el('p', 'animate-error', 'These structures have too many atoms to be paired automatically. Pair one atom here, and the atoms bonded to it are paired outward from there; the others fade.');
     let large = !!base.large;
     const actions = el('div', 'ask-buttons');
     const clear = button('Clear My Pairs');

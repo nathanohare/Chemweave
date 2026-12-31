@@ -3484,6 +3484,8 @@ export class Doc {
     // (a second line's style given for an order that has none is not kept, as updateBond has it)
     if (!line2Fits(b.order, b.line2)) delete b.line2;
     this.rawSet('b', id, b);
+    // (a ring bond taken off and drawn again bold or as a wedge, as one given that look; not one of a file being read, whose bonds come one by one)
+    if (!this.tx?.bulk) this.setsWavy(b);
     return b;
   }
 

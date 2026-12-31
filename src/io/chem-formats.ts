@@ -339,6 +339,8 @@ function hFromValence(atoms: FAtom[], bonds: FBond[], vals: Map<number, number>)
 /** The label that shows the hydrogens a file states for atom i (OH, CH, N), or null when the valence rule gives the same number. */
 function statedLabel(m: FMol, i: number, z: number | undefined, sums: Map<number, number>): string | null {
   const a = m.atoms[i];
+  // (a halogen's cation alone with no valence stated has the two hydrogens of its default one, H2Cl⁺; one with none is written so, and is Cl⁺)
+  if (a.hCount === undefined && !a.label && z !== undefined && [9, 17, 35, 53, 85].includes(z) && a.charge === 1 && !a.rad && !sums.get(i)) return hLabel(z, 2);
   if (a.hCount === undefined || a.label || z === undefined) return null;
   if (a.showH && a.hCount > 0) return hLabel(z, a.hCount);
   // (a transition metal on its own with four hydrogens or more is a hydride ion, ReH9 2− or FeH6 4−: a program that only guesses gives a metal fewer)

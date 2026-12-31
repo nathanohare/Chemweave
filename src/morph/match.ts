@@ -19,7 +19,7 @@ const attachOf = (n: MNode): string => (n.label ? n.label.attach : '');
 /** The element and mass an atom is, or a group label's bonds meet ("8^18"), for holding isotopes apart. */
 export const massOf = (n: MNode): string => n.at ?? n.el;
 /** The element alone, without its mass and deuterium ("6" of 13CD3, "6^13+2,2,2"). */
-const elementOf = (n: MNode): string => massOf(n).split(/[\^+]/)[0];
+const elementOf = (n: MNode): string => { const s = massOf(n), at = s.search(/[\^+]/); return at < 0 ? s : s.slice(0, at); };
 /** Two atoms of one element with different masses (¹⁸O and O, D and H, an ¹⁸OMe label and a plain O). */
 const otherIsotope = (x: MNode, y: MNode): boolean => { const p = elementOf(x), q = elementOf(y); return p === q && isotopeClash(massOf(x), massOf(y)); };
 /** Two atoms of different elements, both of them known (not an R or a label that names no atom). */
@@ -187,6 +187,30 @@ export function matchBranch(A: MScene, B: MScene, at: [string, string], join: [s
 
 /** Seed pairs matchConnectivity grows a pairing from, at most (each both ways round). */
 export const SEEDS = 1000;
+/** The same for a tangle, where an atom has more bonds than any real one: each pairing grown there takes as long as dozens of a molecule's. */
+const TANGLE_SEEDS = 60;
+const MOST_BONDS = 16;
+
+/** Whether two atoms of the drawings can be the same one by their labels and bonds: one label or group, one isotope, and at most one bond more or fewer. */
+const alikeIn = (A: MScene, B: MScene) => (x: string, y: string): boolean => {
+  const X = A.nodes.get(x)!, Y = B.nodes.get(y)!;
+  const ea = attachOf(X), eb = attachOf(Y);
+  const same = (lab(X) === lab(Y) || (!!ea && ea === eb)) && !otherIsotope(X, Y) && !isotopeAway(X, Y);
+  return same && Math.abs(A.nbr.get(x)!.length - B.nbr.get(y)!.length) <= 1;
+};
+
+/** The pairing that pairs chosen by hand give, grown from each along the bonds: for structures too large to look for one (tooManyToPair). */
+export function matchFrom(A: MScene, B: MScene, forced: NodeMap): NodeMap {
+  const compat = alikeIn(A, B), taken = new Set(forced.values()), out: NodeMap = new Map(forced);
+  for (const [a0, b0] of forced) {
+    if (!A.nodes.has(a0) || !B.nodes.has(b0)) continue;
+    // (what an earlier pair reached is its own; of the two ways round, the one that carries more bonds, or moves the atoms less)
+    const free = (x: string, y: string) => compat(x, y) && !out.has(x) && !taken.has(y);
+    const [one, other] = [false, true].map((flip) => growEmbedding(A, B, a0, b0, flip, free)), n = matchBonds(A, B, other).size - matchBonds(A, B, one).size;
+    for (const [x, y] of n > 0 || (n === 0 && motion(A, B, other) < motion(A, B, one) - 1e-6) ? other : one) { out.set(x, y); taken.add(y); }
+  }
+  return out;
+}
 
 /**
  * Pair two drawings by their connectivity, not their positions: seeded at every compatible
@@ -195,12 +219,7 @@ export const SEEDS = 1000;
  */
 export function matchConnectivity(A: MScene, B: MScene, forced: NodeMap = new Map()): NodeMap {
   const nA = A.nbr, nB = B.nbr;
-  const compat = (x: string, y: string) => {
-    const X = A.nodes.get(x)!, Y = B.nodes.get(y)!;
-    const ea = attachOf(X), eb = attachOf(Y);
-    const same = (lab(X) === lab(Y) || (!!ea && ea === eb)) && !otherIsotope(X, Y) && !isotopeAway(X, Y);
-    return same && Math.abs(nA.get(x)!.length - nB.get(y)!.length) <= 1;
-  };
+  const compat = alikeIn(A, B);
   const byA = new Map<string, string[]>();
   let count = 0;
   for (const a of A.nodes.keys()) {
@@ -212,13 +231,14 @@ export function matchConnectivity(A: MScene, B: MScene, forced: NodeMap = new Ma
   // then its most bonded atoms), each with every partner it has, up to SEEDS pairs: a shared
   // skeleton holding any of them is still found from it (review F141)
   let seeds: [string, string][] = [];
-  if (count <= SEEDS) for (const [a, bs] of byA) for (const b of bs) seeds.push([a, b]);
+  const most = [nA, nB].some((nbr) => [...nbr.values()].some((n) => n.length > MOST_BONDS)) ? TANGLE_SEEDS : SEEDS;
+  if (count <= most) for (const [a, bs] of byA) for (const b of bs) seeds.push([a, b]);
   else {
     const order = [...byA.keys()].sort((x, y) => byA.get(x)!.length - byA.get(y)!.length || nA.get(y)!.length - nA.get(x)!.length);
     for (const a of order) {
       const bs = byA.get(a)!;
-      if (seeds.length && seeds.length + bs.length > SEEDS) break;
-      seeds = seeds.concat(bs.map((b): [string, string] => [a, b]));
+      if (seeds.length && seeds.length + bs.length > most) break;
+      seeds = seeds.concat((most < SEEDS ? bs.slice(0, most) : bs).map((b): [string, string] => [a, b]));
     }
   }
   let best: NodeMap = new Map(), bestN = -1, bestMove = Infinity;
