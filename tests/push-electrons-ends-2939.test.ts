@@ -71,6 +71,8 @@ describe('Draw Next Intermediate of a double bond on a metal', () => {
       for (const arrows of [['N>c'], ['e-f>c'], ['N>a', 'a-b>M', 'e-f>c']]) expect(step(four, ['ab2', 'bc', 'ef2', ...lines], arrows).said.join(), `${lines} ${arrows}`).toMatch(/more than an octet/);
       // (its bond to the metal taken by an arrow, there is room)
       if (lines.length > 1) expect(step(four, ['ab2', 'bc', 'ef2', ...lines], ['e-f>c', 'c-M>M']).said).toEqual([]);
+      // (drawn with single bonds, it is counted by its Kekulé form)
+      expect(step(four, ['ab', 'bc', 'ef2', ...lines], ['N>c']).said.join(), `${lines}`).toMatch(/more than an octet/);
     }
   });
   it('keeps the other end of an allyl on the second of two metals that share it', () => {

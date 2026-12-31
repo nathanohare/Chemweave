@@ -521,7 +521,8 @@ function bondsOnMetalCarbon(doc: Doc, id: number, de: ReadonlyMap<string, number
       if (hapto!.anions.has(id) && !held) { order.set(b.a1 === id ? b.a2 : b.a1, 1); held = true; }
       continue;
     }
-    order.set(b.a1 === id ? b.a2 : b.a1, b.order);
+    // (a ligand's bonds as its Kekulé form has them, as its hydrogens are counted)
+    order.set(b.a1 === id ? b.a2 : b.a1, hapto?.kekule.get(bid) ?? b.order);
   }
   for (const kk of slipped) { const [p, q] = unkey(kk), to = p === id ? q : q === id ? p : null; if (to !== null && order.has(to)) order.set(to, order.get(to)! - 1); }
   for (const [kk, d] of de) { const [p, q] = unkey(kk), to = p === id ? q : q === id ? p : null; if (to !== null) order.set(to, (order.get(to) ?? 0) + d / 2); }

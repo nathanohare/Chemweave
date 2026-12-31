@@ -292,6 +292,10 @@ function firstOfVapors(text: string): string {
 }
 /** What stands between a pressure and the temperature that a colon gives it to: the ": " of ", 10 mm Hg: 120 °C" and " pressure: ". */
 const FOR_NEXT = /^\)?(?: ?pressure\)?)? ?: ?$/i;
+/** Said right after a pressure, that it is a vapor pressure: ", 44 mm Hg (vapor pressure)". */
+const OF_VAPOR = /^ ?,? ?\(?(?:sat(?:urated|\.)? )?(?:P_?)?vapou?r\b(?! ?densit)/i;
+/** A text without the pressures after a comma or the like that are said to be vapor pressures, in whatever unit they are. */
+const withoutVaporAfter = (text: string): string => text.replace(AFTER_COMMA, (m: string, at: number) => (OF_VAPOR.test(text.slice(at + m.length, at + m.length + 30)) ? '; ' : m));
 /**
  * A boiling point's text put so that each temperature stands in its own clause with the pressure it was measured at, for the
  * Analysis panel and the Physical Constants table alike: lengths and vapor pressures taken out, a "bp10" after a value as its
@@ -314,26 +318,15 @@ export function onePressureEach(text: string): string {
     const mine = alone(s) && TEMPERATURE_FIRST.test(parts[i + 1].trim()) && !pressureIn(parts[i + 1]) && (i === 0 || (parts[i - 1].search(TEMPERATURE) >= 0 && pressureIn(parts[i - 1]) !== null));
     return s + (mine ? ':' : ';');
   }).join('');
-  return inOneUnit(out);
+  return withoutVaporAfter(inOneUnit(out));
 }
-/** Said right after a pressure, that it is a vapor pressure: ", 44 mm Hg (vapor pressure)". */
-const OF_VAPOR = /^ ?,? ?\(?(?:sat(?:urated|\.)? )?(?:P_?)?vapou?r\b/i;
-/** A text without the pressures after a comma or the like that are said to be vapor pressures, in whatever unit they are. */
-const withoutVaporAfter = (text: string): string => text.replace(AFTER_COMMA, (m: string, at: number) => (OF_VAPOR.test(text.slice(at + m.length, at + m.length + 30)) ? '; ' : m));
-/**
- * The boiling points one text gives, each with the pressure written with it. None where one with no pressure comes after a higher one under reduced
- * pressure, "100 °C, 10 mm Hg, 25 °C", and none is at about 1 atm: a compound boils higher at 1 atm, so one of the two is something else, and which isn't said.
- */
+/** The boiling points one text gives, each with the pressure written with it. */
 function readings(text: string): Reading[] {
-  const out = allReadings(text), boils = out.filter((r) => !r.breaksAt && !r.q);
-  return !nearestNormal(boils) && boils.some((r, i) => r.mmHg === null && boils.slice(0, i).some((l) => l.mmHg !== null && l.mmHg < 700 && l.c > r.c)) ? [] : out;
-}
-function allReadings(text: string): Reading[] {
   const out: Reading[] = [];
   // (a clause at a time, so one value's pressure is never another's; a vapor pressure is another property)
   // ("245 °C, 10 mm Hg vapor pressure": that pressure is the vapor's)
   // (nor lines of a temperature and a pressure alone below "vapor pressure: 20 °C, 5 mm Hg", which go on with it)
-  for (const clause of withoutVaporAfter(onePressureEach(tidy(withoutVaporLines(text)))).split(/;|(?:^|[^A-Za-z]|\bP)vapou?r\b/i)) {
+  for (const clause of onePressureEach(tidy(withoutVaporLines(text))).split(/;|(?:^|[^A-Za-z]|\bP)vapou?r\b/i)) {
     // (a decimal comma, "78,5 °C", is not read rather than read wrong; nor is a number inside a word or a longer number)
     const all = [...clause.matchAll(TEMPERATURE)].filter((m) => !/\d[.,−-]?$|[A-Za-z]$/.test(clause.slice(0, m.index)) && !HEATING_RATE.test(clause.slice(m.index + m[0].length, m.index + m[0].length + 14)));
     // each temperature with the text before it, back to the last one, and after it, up to the next

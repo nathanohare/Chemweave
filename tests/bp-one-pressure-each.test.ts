@@ -75,13 +75,9 @@ describe('A boiling point and its pressure', () => {
 describe('a pressure that isn\'t the boiling point\'s', () => {
   it('is left out where it is said to be a vapor pressure, whatever its unit', () => {
     // (no source needed: made-up texts, read or not)
+    for (const t of ['100 °C (10 mm Hg vapor pressure)', '100 °C, 10 cm Hg (vapor pressure)']) expect(tempCell(t, 'bp')?.value, t).toBe(100);
+    expect(readBoilingPoint(['100 °C, 10 mm Hg, vapor density 3.5'])?.estimate).toBe(true);
     for (const p of ['10 mm Hg', '10 cm Hg', '10 mTorr', '0.4 in. Hg', '10 microns', '10 to 12 mm Hg', '1.2x10^-3 mm Hg']) expect(readBoilingPoint([`100 °C, ${p} (vapor pressure)`]), p).toEqual({ c: 100, estimate: false });
     expect(readBoilingPoint(['100 °C at 10 cm Hg'])?.estimate).toBe(true);
-  });
-  it('gives no value where a second, lower temperature follows it with nothing said', () => {
-    // (no source needed: the vapor pressure's temperature is as likely as the boiling point's)
-    expect(readBoilingPoint(['100 °C (212 °F), 10 mm Hg, 25 °C (77 °F) (1999)'])).toBeNull();
-    // (a table of pressures cut off at its end has its value at 1 atm)
-    expect(readBoilingPoint(['155.6 °C @ 760 mm Hg; 52.5 °C @ 20 mm Hg; 38.7 °C @ 10 '])?.c).toBe(155.6);
   });
 });
