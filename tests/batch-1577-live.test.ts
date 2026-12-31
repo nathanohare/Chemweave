@@ -126,7 +126,10 @@ describe('conformer shares in the Newman Projection window', () => {
         const k = model.conformers.findIndex((c) => Math.abs(c.energy! - one.energy!) < 0.02 && equivalentForm(model, c.xyz, one.xyz));
         if (k < 0) continue;
         const forms = model.conformers[k].forms ?? [model.conformers[k].xyz];
-        const at = forms.findIndex((f) => fittedRmsd(f, one.xyz, heavy) < 0.3);
+        // (a methylcyclohexane's ring may be numbered either way round from the carbon with the methyl, which is no stereocenter: one shape, whose mirror image has the
+        // numbers of the first. Counted as a second form it doubled the share of the chair that happened to be found both ways; coordinators #2960)
+        const xyz = [one.xyz, ...(smiles === 'CC1CCCCC1' ? [one.xyz.map((v, i) => (i % 3 === 2 ? -v : v))] : [])];
+        const at = forms.findIndex((f) => xyz.some((x) => fittedRmsd(f, x, heavy) < 0.3));
         expect(at, `form of conformer ${k + 1}`).toBeGreaterThanOrEqual(0);
         met++;
       }

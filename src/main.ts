@@ -431,6 +431,7 @@ import { fileRowHeights, picturesFor } from './ui/structure-pictures';
 import { LabelTooltip } from './ui/label-tooltip';
 import { closeResonanceCard, ResonanceTip, resonanceCardOpen, showPracticeCard, showResonanceCard } from './ui/resonance-card';
 import { resonanceOf, type NoResonance, type Resonance } from './chem/resonance';
+import { resonanceWithGroups } from './chem/resonance-groups';
 import { extent } from './chem/resonance-draw';
 import { drawHint, drawResonance, placePracticeCopy, type Hint } from './editor/resonance-place';
 import { ToolTip } from './ui/tool-tip';
@@ -17728,9 +17729,9 @@ const COMMANDS: Record<string, () => unknown> = {
     else flash(warnings.length ? `Drawn. ${warnings[0].text}` : 'Next intermediate drawn from the arrows.', warnings.length ? 7000 : 3000);
   },
   'check-arrows': () => checkArrows(),
-  'resonance-structures': () => { if (resonanceCardOpen()) closeResonanceCard(); else previewResonance(); },
-  'draw-resonance': () => { const r = pickedResonance(); if (r) placeResonance(r); },
-  'practice-resonance': () => { const r = pickedResonance(); if (r) practiceResonance(r); },
+  'resonance-structures': () => (resonanceCardOpen() ? closeResonanceCard() : pickedResonance().then((r) => { if (r) previewResonance(r); })),
+  'draw-resonance': () => pickedResonance().then((r) => { if (r) placeResonance(r); }),
+  'practice-resonance': () => pickedResonance().then((r) => { if (r) practiceResonance(r); }),
   'attach-arrow': () => {
     const n = editor.attachArrows();
     flash(n ? `${n === 1 ? 'Attached to' : `${n} objects attached to`} the structure.` : WHY.attach);
@@ -19935,6 +19936,8 @@ async function drawingPreferences(): Promise<void> {
       help: 'Off: a curved arrow started at an atom with no lone pair drawn adds the lone pair and starts from it. On: it starts from the minus charge. A lone pair that is already drawn is always used.' },
     { name: 'resonanceTips', label: 'Show resonance structures when pointing at a structure', type: 'checkbox', value: String(resonanceTips.enabled),
       help: 'Rest the pointer on a structure to see its resonance structures in a tooltip. Chemistry ▸ Resonance Structures shows them at any time.' },
+    { name: 'ringArrows', label: 'Arrows around a ring', value: arrowRules.ring, short: true, options: [{ value: 'inside', label: 'Inside' }, { value: 'outside', label: 'Outside' }],
+      help: 'Where Resonance Structures draws the curved arrows that shift a ring’s double bonds. They go on the other side where something is in the way.' },
     { name: 'startGap', label: 'Gap between arrow tail and origin', value: arrowGaps.start === null ? '' : String(arrowGaps.start), type: 'number', unit: 'pt', placeholder: 'Automatic', auto: Math.round(autoArrowGap(doc.style.bondLength) * 10) / 10, min: 0, max: ARROW_GAP_MAX, step: 0.2 },
     { name: 'endGap', label: 'Gap between arrowhead and target', value: arrowGaps.end === null ? '' : String(arrowGaps.end), type: 'number', unit: 'pt', placeholder: 'Automatic', auto: Math.round(autoArrowGap(doc.style.bondLength) * 10) / 10, min: 0, max: ARROW_GAP_MAX, step: 0.2,
       help: 'The same for every arrowhead, measured from the letters, bond line or carbon corner it points at. Leave blank to scale automatically with bond length.' },
@@ -20002,6 +20005,7 @@ async function drawingPreferences(): Promise<void> {
   editor.options.arrowProducts = r.arrowProducts === 'true';
   showArrowProducts();
   arrowRules.fromMinus = r.fromMinus === 'true';
+  arrowRules.ring = r.ringArrows === 'outside' ? 'outside' : 'inside';
   resonanceTips.enabled = r.resonanceTips === 'true';
   arrowGaps.start = arrowGap(r.startGap);
   arrowGaps.end = arrowGap(r.endGap);
@@ -20620,6 +20624,7 @@ function currentSettings(): Settings {
     rerouteArrows: editor.options.rerouteArrows,
     arrowProducts: editor.options.arrowProducts,
     arrowFromMinus: arrowRules.fromMinus,
+    ringArrows: arrowRules.ring,
     resonanceTips: resonanceTips.enabled,
     arrowStartGap: arrowGaps.start,
     arrowEndGap: arrowGaps.end,
@@ -20952,6 +20957,7 @@ function applySettings(s: Settings): void {
   editor.options.arrowProducts = s.arrowProducts;
   showArrowProducts();
   arrowRules.fromMinus = s.arrowFromMinus;
+  arrowRules.ring = s.ringArrows;
   resonanceTips.enabled = s.resonanceTips;
   arrowGaps.start = s.arrowStartGap;
   arrowGaps.end = s.arrowEndGap;
@@ -22762,8 +22768,13 @@ const NO_RESONANCE: Record<NoResonance, string> = {
   valence: 'An atom here has more than eight electrons. Fix it first (Chemistry ▸ Check Structure).',
 };
 
-/** The resonance structures of the picked structure (or the only one drawn), or null with the reason said. */
-function pickedResonance(): Resonance | null {
+/** The engine's molfile for an abbreviated group, for resonance structures. Not waited for while it is still loading. */
+const layOutGroup = async (smiles: string): Promise<string | null> => (chem.ready ? chem.smilesToMol(smiles) : null);
+/** Which look for resonance structures is the latest: an earlier one still waiting for the engine shows nothing. */
+let resonanceAsked = 0;
+
+/** The resonance structures of the picked structure (or the only one drawn), the abbreviated groups that take part drawn out, or null with the reason said. */
+async function pickedResonance(): Promise<Resonance | null> {
   const atoms = new Set(editor.sel.atoms);
   for (const id of editor.sel.bonds) { const b = doc.bonds.get(id); if (b) atoms.add(b.a1).add(b.a2); }
   // (one drawn since Lock Structures was turned on, else the only one there: showing them moves nothing)
@@ -22774,7 +22785,10 @@ function pickedResonance(): Resonance | null {
   if (more.length && more.length < atoms.size) { atoms.clear(); for (const id of more) atoms.add(id); }
   const first = [...atoms][0], own = doc.fragmentOf(first);
   if ([...atoms].some((id) => !own.has(id))) { flash('Select one structure at a time to see its resonance structures.'); return null; }
-  const r = resonanceOf(doc, atoms);
+  const at = doc.contentsKey, version = doc.version, asked = ++resonanceAsked;
+  const r = await resonanceWithGroups(doc, atoms, layOutGroup);
+  // (drawn on, or another drawing showing, while the engine worked)
+  if (doc.contentsKey !== at || doc.version !== version || asked !== resonanceAsked) return null;
   if (typeof r === 'string') { flash(NO_RESONANCE[r], 6000); return null; }
   return r;
 }
@@ -22788,9 +22802,7 @@ function placeResonance(r: Resonance, picks = r.list, o: { hybrid?: boolean; lab
 }
 
 /** The resonance card beside the structure. It goes when the drawing changes. */
-function previewResonance(given?: Resonance): void {
-  const r = given ?? pickedResonance();
-  if (!r) return;
+function previewResonance(r: Resonance): void {
   const room = canvasRoom(), box = { x1: Infinity, y1: Infinity, x2: -Infinity, y2: -Infinity };
   const e = extent(r.base, measureOf(r.base));
   for (const c of [{ x: e.x1, y: e.y1 }, { x: e.x2, y: e.y1 }, { x: e.x1, y: e.y2 }, { x: e.x2, y: e.y2 }]) {
@@ -22817,10 +22829,12 @@ function practiceResonance(r: Resonance): void {
   const at = doc;
   const room = canvasRoom(), ids = [...r.base.atoms.keys()], picked = r.picked;
   // The starting structure as it is now: it may have been moved since. Null once it is no longer the same one.
+  // (the structure practice started from, read from the drawing once its groups are drawn out there)
+  let start = r;
   const fresh = (): Resonance | null => {
     if (ids.some((id) => !at.atoms.has(id))) return null;
     const now = resonanceOf(at, picked), same = (x: Resonance) => JSON.stringify([[...x.base.atoms.values()].map((a) => [a.id, a.z, a.label, a.charge]), x.list.map((c) => [c.nb, c.pi])]);
-    return typeof now !== 'string' && same(now) === same(r) ? now : null;
+    return typeof now !== 'string' && same(now) === same(start) ? now : null;
   };
   // (every hint's: Undo brings back the one before)
   const hinted: Hint[] = [];
@@ -22829,6 +22843,7 @@ function practiceResonance(r: Resonance): void {
     changed: () => flash('The structure you started from has changed, so practice has ended. Choose Practice Resonance Structures to start again.', 6000),
     addCopy: (now) => {
       const c = placePracticeCopy(at, now, measureOf);
+      if (now.opened) { const read = resonanceOf(at, picked); if (typeof read !== 'string') start = read; }
       editor.selectThese({ atoms: new Set(c.map.values()), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
       editor.changed();
       return c.map;
@@ -23557,7 +23572,7 @@ function groupTipTarget(e: PointerEvent) {
   return { label, ext: labelTipBonds(d, a), ...(a.group ? { group: a.group } : {}), ...(joins.some((j) => j > 0) ? { joins } : {}), ...(charge ? { charge } : {}), ...(label !== a.label ? { typed: a.label } : {}), x: e.clientX, y: e.clientY };
 }
 // resonance structures on hover (Settings ▸ Structure Drawing; off at first)
-const resonanceTips = new ResonanceTip((atom) => { const r = resonanceOf(doc, [atom], true); return typeof r === 'string' ? null : r; }, { measure: measureOf, paint: drawDrawing });
+const resonanceTips = new ResonanceTip(async (atom) => { const r = await resonanceWithGroups(doc, [atom], layOutGroup, true); return typeof r === 'string' ? null : r; }, { measure: measureOf, paint: drawDrawing });
 function resonanceTipTarget(e: PointerEvent) {
   if (!resonanceTips.enabled || e.buttons || editor.tool.kind !== 'select') return null;
   const rect = renderer.overlay.getBoundingClientRect();
@@ -24993,9 +25008,9 @@ const SETTINGS_PAGES: SettingsPage[] = [
   // Group 3: Chemistry and Drawing
   {
     id: 'drawing', group: 'Chemistry and Drawing', title: 'Structure Drawing',
-    words: 'paste pasting insert duplicate compound label already used compare every slide presentation design stereo group number renumber keep ask again fixed bond length angle snap increment 10 15 30 match structure straighten linear alkynes allenes pointer cursor angle length readout hints shift alt ctrl groups selecting click outline linked text focal point target diamond align largest ring methyl me ch3 alkyl isomer prefix tbu ipr charges circled out of the way of bonds outside rings pyridinium counterions ions salt bf4 nbu4 bond ends round square miter eta hapto delocalized axial chirality ra sa helicity coordinated donor phosphine ligand metal dative stereochemistry stereo labels parentheses brackets label size wedges chiral flag racemic enantiomer warnings problems marks abbreviation tooltips atom map numbers 3d depth shading mechanism arrows curved reroute gap tail head minus charge lone pair intermediate check arrows resonance structures hover',
+    words: 'paste pasting insert duplicate compound label already used compare every slide presentation design stereo group number renumber keep ask again fixed bond length angle snap increment 10 15 30 match structure straighten linear alkynes allenes pointer cursor angle length readout hints shift alt ctrl groups selecting click outline linked text focal point target diamond align largest ring methyl me ch3 alkyl isomer prefix tbu ipr charges circled out of the way of bonds outside rings pyridinium counterions ions salt bf4 nbu4 bond ends round square miter eta hapto delocalized axial chirality ra sa helicity coordinated donor phosphine ligand metal dative stereochemistry stereo labels parentheses brackets label size wedges chiral flag racemic enantiomer warnings problems marks abbreviation tooltips atom map numbers 3d depth shading mechanism arrows curved reroute gap tail head minus charge lone pair intermediate check arrows around ring inside outside resonance structures hover',
     open: drawingPreferences,
-    reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'methylStyle', 'alkylLook', 'circledCharges', 'chargesClear', 'chargesOutside', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'donorStereo', 'stereoParens', 'stereoSize', 'unflaggedWedges', 'warnLook', 'pasteGroups', 'pasteLabels', 'pasteLabelsAllSlides', 'nearWarnings', 'groupTips', 'mapLook', 'rerouteArrows', 'arrowProducts', 'arrowFromMinus', 'resonanceTips', 'arrowStartGap', 'arrowEndGap'],
+    reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'methylStyle', 'alkylLook', 'circledCharges', 'chargesClear', 'chargesOutside', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'donorStereo', 'stereoParens', 'stereoSize', 'unflaggedWedges', 'warnLook', 'pasteGroups', 'pasteLabels', 'pasteLabelsAllSlides', 'nearWarnings', 'groupTips', 'mapLook', 'rerouteArrows', 'arrowProducts', 'arrowFromMinus', 'ringArrows', 'resonanceTips', 'arrowStartGap', 'arrowEndGap'],
       // (the page shows only these: the depth shading colors are set in their own dialog, and the Distribute choice on its button)
       { focal: ['look', 'dflt'], depthShade: ['on'] }),
   },
