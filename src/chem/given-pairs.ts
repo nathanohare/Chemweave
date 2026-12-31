@@ -5,7 +5,7 @@
 import { numberFirst } from './typed-charge';
 import { isMetalAtom, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { carboxylateBeside, oneCharge } from '../label-charge';
-import { GROUP_13, groupNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, lowestValence, maxValence, metalFormula, nickelBeside, oniumSite, valenceOfBonds } from './elements';
+import { GROUP_13, groupNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, lowestValence, maxValence, chargedMetalFormula, nickelBeside, oniumSite, valenceOfBonds } from './elements';
 import { labelBridge } from './diatomic-bridge';
 import { groupFormula } from './group-formula';
 import { acidAtFarEnd, bracketsUnbalanced, L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelDonates, labelJoinAt, noPairWithBond, parseSmiles, formulaGroups, tokenize, type MiniGraph, halfOfDimer } from './labels';
@@ -326,7 +326,7 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
   // (most labels have no metal: nothing to give, and no Kekulé pass to pay for)
   if (!g.atoms.some((a) => isMetal(a.z) && !a.dummy)) return null;
   // (a dimer in brackets, [Rh(CO)2Cl]2: the ligands of each half on its own metal)
-  const whole = NICKNAMES[body] ? body : metalFormula(body);
+  const whole = NICKNAMES[body] ? body : chargedMetalFormula(body, opts.charge);
   const half = whole === '(RhCl(COD))2' || g.atoms.length % 2 ? null : halfOfDimer(body) ?? halfOfDimer(whole), n = g.atoms.length / 2;
   if (half && g.bonds.every((b) => b.a < n === b.b < n)) {
     const [a, b] = [0, n].map((from) => { const own = { atoms: g.atoms.slice(from, from + n), bonds: g.bonds.filter((x) => x.a < n === !from).map((x) => ({ ...x, a: x.a - from, b: x.b - from })) }; return givenPairs(own, half, opts) ?? own; });

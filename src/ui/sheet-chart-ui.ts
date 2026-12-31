@@ -2,6 +2,7 @@
 // and the panel on the right where every setting can be changed by hand, down to each series'
 // cell references, axis limits and fitted-line options.
 
+import { fitStem } from '../si/ids';
 import { addInfo, withInfo } from './info-tip';
 import { askAltText } from './accessibility-pane';
 import { popupMenu } from './sheet-view';
@@ -409,7 +410,7 @@ export class SheetCharts {
     if (!got) return;
     const svg = got.format === 'svg';
     const type = svg ? SVG : PICTURE;
-    const name = `${(plainTitle(c.title) || 'Chart').replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Chart'}.${type.extension}`;
+    const name = `${fitStem((plainTitle(c.title) || 'Chart').replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Chart', `.${type.extension}`)}.${type.extension}`;
     // (made before the file is asked for: a browser empties the file as it is chosen, and a picture that can't be made would leave it so)
     const asked = Math.max(72, Math.min(1200, Number(got.dpi) || 300));
     let data: string | Uint8Array, dpi = asked;

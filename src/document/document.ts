@@ -946,7 +946,8 @@ export function restylePara(p: ParaStyle, from: NamedStyle, to: NamedStyle): Par
 /** A run after its paragraph's style changed: each setting that matched the old style takes the new one. */
 export function restyleRun(r: TextRun, from: NamedStyle, to: NamedStyle): TextRun {
   const out: TextRun = { ...r };
-  if ((r.font ?? from.font) === from.font) out.font = to.font;
+  // (a font's name, too)
+  if ((r.font ?? from.font).toLowerCase() === from.font.toLowerCase()) out.font = to.font;
   if ((r.size ?? from.size) === from.size) out.size = to.size;
   if (!!r.bold === from.bold) out.bold = to.bold || undefined;
   if (!!r.italic === from.italic) out.italic = to.italic || undefined;
@@ -1091,7 +1092,7 @@ export function changeStyle(t: DocText, s: NamedStyle): DocText {
   if (!old) return modifyStyle(t, s);
   const value = (x: NamedStyle, k: keyof NamedStyle): unknown => {
     if (k === 'border') return JSON.stringify(cleanBorders(x.border) ?? null);
-    if (k === 'shade' || k === 'color') return x[k]?.toLowerCase();
+    if (k === 'shade' || k === 'color' || k === 'font') return x[k]?.toLowerCase();
     return k === 'keepLines' || k === 'noWidow' || k === 'rtl' ? !!x[k] : x[k];
   };
   const baseOf = (x: NamedStyle) => (x.id === 'Normal' ? undefined : x.basedOn && t.styles[x.basedOn] ? x.basedOn : STANDARD_STYLES.has(x.id) ? undefined : 'Normal');
@@ -1334,10 +1335,10 @@ function modifyCharStyles(t: DocText, all: CharStyle[]): DocText {
       for (const k of CHAR_KEYS) {
         if (s[k] === old[k]) continue;
         // what the style gave changes, or, where it gave nothing, what the paragraph's style gives; what was changed by hand stays
-        // (a color is the same in either case)
-        const same = (v: unknown): unknown => (k === 'color' && typeof v === 'string' ? v.toLowerCase() : v) ?? undefined, had = same(r[k]);
+        // (a color, and a font's name, is the same in either case)
+        const same = (v: unknown): unknown => ((k === 'color' || k === 'font') && typeof v === 'string' ? v.toLowerCase() : v) ?? undefined, had = same(r[k]);
         // (a cell's size and font can be the table style's, which its runs say as if set by hand: they are by hand where the cell's other text has another)
-        const table = !!cell && (k === 'size' || k === 'font') && [...cell[k]].every((v) => v === r[k]);
+        const table = !!cell && (k === 'size' || k === 'font') && [...cell[k]].every((v) => same(v) === had);
         if (had === same(old[k] || undefined) || (old[k] === undefined && (table || had === same(para[k as keyof typeof para] || undefined)))) out[k] = s[k] === false ? undefined : s[k];
       }
       return out as unknown as TextRun;
@@ -1354,7 +1355,7 @@ export function changeCharStyle(t: DocText, s: CharStyle): DocText {
   s = settled(s, old);
   if (!old) return modifyCharStyle(t, s);
   // (a color is the same in either case)
-  return modifyCharStyles(t, [s, ...passedOn(all, s, old, (y) => y.basedOn, (y, from, to) => inherited(y, from, to, CHAR_KEYS, (z, k) => (k === 'color' ? z.color?.toLowerCase() : z[k]))).map((x) => (!x.underline && x.ukind ? { ...x, ukind: undefined } : x))]);
+  return modifyCharStyles(t, [s, ...passedOn(all, s, old, (y) => y.basedOn, (y, from, to) => inherited(y, from, to, CHAR_KEYS, (z, k) => (k === 'color' || k === 'font' ? z[k]?.toLowerCase() : z[k]))).map((x) => (!x.underline && x.ukind ? { ...x, ukind: undefined } : x))]);
 }
 
 /** Styles pane > New Style (character): a character style with the look of the selected text, given to it. */
@@ -1863,6 +1864,8 @@ const MOST_IN_LABEL = 5000;
 const MOST_LABEL_WORDS = 2_000_000;
 /** The letters before a caption's number that a reference shows all the same: a label such as "Supplementary Figure S12". */
 const LEAST_IN_LABEL = 100;
+/** How much the references to captions show in all (fieldTexts). */
+interface LabelLimit { most: number; again?: ReadonlyMap<number, number>; reached?: boolean }
 
 /**
  * What each field shows: a caption's number counts the captions of its name before it (the
@@ -1872,10 +1875,11 @@ const LEAST_IN_LABEL = 100;
  * references it cites (in the order references are first cited).
  * Text the markup view leaves out (`gone`: deleted text in No Markup) takes no number, and is given none here;
  * a reference still shown to a caption left out keeps the text it has with everything counted, until the deletion is accepted.
- * `mostShown`: how many letters the references to captions show in all before those with a long text before their number are cut short.
+ * `limit`: how many letters the references to captions show in all before those with a long text before their number are cut short (`most`), and
+ * whether some are, or would be in another order (`reached`, set here); `again` = how many more references there are to the caption of one.
  * `numbers`, if given, is filled with the count each caption number reached (a hidden one shows nothing, but a file writes the number it counts to).
  */
-export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<DocText, 'references' | 'citeStyle' | 'citeOptions' | 'notes' | 'paras' | 'props' | 'styles' | 'hf'>>, pages?: PageOf, pageCount?: number, gone?: (r: TextRun) => boolean, numbers?: Map<number, number>, mostShown = MOST_LABEL_WORDS): Map<number, string> {
+export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<DocText, 'references' | 'citeStyle' | 'citeOptions' | 'notes' | 'paras' | 'props' | 'styles' | 'hf'>>, pages?: PageOf, pageCount?: number, gone?: (r: TextRun) => boolean, numbers?: Map<number, number>, limit: LabelLimit = { most: MOST_LABEL_WORDS }): Map<number, string> {
   const shown = new Map<number, string>();
   const counts = new Map<string, number>();
   const top = t.runs, whole = t;
@@ -1926,7 +1930,7 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
     const labels = new Map<number, string>(), shorts = new Map<number, string>(), lineAt = new Map<number, number>();
     // (each caption number's place, and the one before it)
     const before = new Map<number, number>();
-    let last = -1, line = 0, toShow = mostShown;
+    let last = -1, line = 0, toShow = limit.most, longest = LEAST_IN_LABEL;
     for (const i of places) {
       const x = objAt.get(i);
       if (x === undefined || t.objects[x]?.kind !== 'seq') continue;
@@ -1954,6 +1958,8 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
       if (start === undefined) lineAt.set(target, (start = text.lastIndexOf('\n', target - 1) + 1));
       // (a short one is whole, however many there are)
       const short = target - start > Math.max(toShow, LEAST_IN_LABEL), known = short ? shorts : labels;
+      longest = Math.max(longest, target - start);
+      if (short) limit.reached = true;
       let label = known.get(target);
       if (label === undefined) {
         let again = false, room = short || toShow <= 0 ? LEAST_IN_LABEL : MOST_IN_LABEL, from = start;
@@ -1977,9 +1983,10 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
         // (gone through, whatever it shows)
         toShow -= Math.max(0, target - from - label.length);
       }
-      toShow -= label.length;
+      toShow -= label.length * (1 + (limit.again?.get(id) ?? 0));
       shown.set(id, label);
     }
+    if (toShow < longest) limit.reached = true;
   }
   // (citations in footnotes too, as note styles put them)
   if (Object.values(t.objects).some((o) => o.kind === 'cite')) for (const [id, s] of citationTexts({ ...t, runs: top }, gone)) shown.set(id, s);
@@ -2003,8 +2010,16 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
   return shown;
 }
 
-/** What each field shows, with every reference to a caption far into a long paragraph as it is past the limit, cut short: what a file saved here may say. */
-export const shortLabels = (t: Parameters<typeof fieldTexts>[0]): Map<number, string> => fieldTexts(t, undefined, undefined, undefined, undefined, 0);
+/**
+ * What each field shows, with every reference to a caption far into a long paragraph as it is past the limit, cut short: what a file saved
+ * here may say. Empty where the text does not reach the limit: nothing is cut then, and "Figure 1" is no label of a caption with
+ * a passage before it. `again`: as fieldTexts' limit has it.
+ */
+export function shortLabels(t: Parameters<typeof fieldTexts>[0], again?: ReadonlyMap<number, number>): Map<number, string> {
+  const limit: LabelLimit = { most: MOST_LABEL_WORDS, again };
+  fieldTexts(t, undefined, undefined, undefined, undefined, limit);
+  return limit.reached ? fieldTexts(t, undefined, undefined, undefined, undefined, { most: 0 }) : new Map();
+}
 
 /**
  * What each field shows in a saved file: as fieldTexts in the view shown (`gone`), and for the fields

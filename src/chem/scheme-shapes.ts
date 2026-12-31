@@ -9,7 +9,7 @@ import { isHidden } from '../live/visible';
 import { arrowMid, boxOf, shapeMid, shapeTurn, turnsIn } from '../objects';
 import { inkLine, isHighlighterInk } from '../design/ink';
 import { bracketRegions } from './polymer';
-import { moveItemShape, reactionSteps, ROLE_LIMITS, ROLES, STACK_BONDS, schemeItems, type Item } from './reaction';
+import { itemFinder, moveItemShape, reactionSteps, ROLE_LIMITS, ROLES, STACK_BONDS, schemeItems, type Item } from './reaction';
 import type { Measure } from '../editor/arrange';
 import { arrowTextRefs, labelsOf } from './scheme-layout';
 import { captionSpecies } from './species';
@@ -121,6 +121,158 @@ export function shapesRound(doc: Doc, items: readonly Item[]): Map<string, numbe
     if (counted.has(id) || [s, ...pairOf.get(id)!].some((x) => x.grp !== undefined && stays.has(x.grp))) continue;
     const list = out.get(it.ref);
     if (list) list.push(id); else out.set(it.ref, [id]);
+  }
+  return out;
+}
+
+const middleOf = (b: Item['box']): Vec => ({ x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 });
+/** The boxes, ovals and the like, with their corners, that can be round one of `its`: their rectangle holds the middle of one. */
+const aroundAny = (doc: Doc, its: readonly Item[]): { s: Shape; poly: Vec[]; box: Item['box'] }[] => {
+  const mids = its.map((it) => middleOf(it.box)), out: { s: Shape; poly: Vec[]; box: Item['box'] }[] = [];
+  if (mids.length) for (const s of doc.shapes.values()) if (outlines(s)) {
+    const poly = turnedCorners(s, shapeMid(s), shapeTurn(s)), box = boxOf(poly);
+    if (mids.some((p) => rectContains(box, p))) out.push({ s, poly, box });
+  }
+  return out;
+};
+/** Whether something can be drawn round one of `its`. */
+export const maybeBoxed = (doc: Doc, its: readonly Item[]): boolean => aroundAny(doc, its).length > 0;
+
+/** A box round what a step has over or under its arrow: the refs of what it holds, and the texts (its name, a + between two reagents) and lines that go with it. */
+export interface StepBox { id: number; holds: string[]; texts: number[]; lines: number[] }
+
+/**
+ * The boxes drawn round what a step's arrow has over or under it (`going`, of the drawing's `items`): round a typed reagent, one
+ * of several pieces, or several with a short arrow of theirs (`arrows`), with nothing else inside, and not much larger than what
+ * they hold: each with the refs of what it holds, and the texts grouped with it (a name) or a + in it that are no part of the scheme (`own`, by ref),
+ * which go with it, as a line drawn inside it does. Not a locked or hidden one, nor one grouped with something that stays.
+ */
+export function boxesRoundStep(doc: Doc, items: readonly Item[], going: readonly Item[], arrows: ReadonlySet<number>, own: ReadonlySet<string>): StepBox[] {
+  const around = aroundAny(doc, going).filter(({ s }) => !inkLine(s) && !s.locked && !isHidden(s));
+  if (!around.length) return [];
+  const refs = new Set(going.map((it) => it.ref)), atoms = new Set(going.flatMap((it) => it.atoms)), holders = new Set(items.map((it) => it.shape)), drawn = new Set<number>();
+  for (const s of doc.shapes.values()) if (s.frame && !s.smart && DATA_FRAME_KINDS.some((k) => s[k] !== undefined)) for (const id of s.frame.shapes) drawn.add(id);
+  const tied = (c: { attach?: { atoms: number[] } } | undefined): boolean => !!c?.attach?.atoms.some((id) => atoms.has(id));
+  // (a name grouped with the box: no reagent, species or number of the scheme)
+  const named = (id: number | undefined, grp: number | undefined): boolean => { const c = id === undefined ? undefined : doc.captions.get(id); return !!c && grp !== undefined && c.grp === grp && !c.attach && !own.has('c' + c.id); };
+  // (a + between two reagents, which no step reads as its own)
+  const joins = (it: Item, grp: number | undefined): boolean => { const c = it.plus && !own.has(it.ref) ? doc.captions.get(it.caption!) : undefined; return !!c && !c.attach && (c.grp === undefined || c.grp === grp); };
+  const mids = items.map((it) => middleOf(it.box)), turns = turnsIn(doc.shapes);
+  const out = new Map<number, string[]>(), within = new Map<number, number>(), plusIn = new Map<number, number[]>();
+  for (const { s, poly, box } of around) {
+    if (holders.has(s.id) || drawn.has(s.id)) continue;
+    const has = (p: Vec): boolean => rectContains(box, p) && inPolygon(p, poly);
+    const inside = items.filter((_, i) => has(mids[i]));
+    if (!inside.some((it) => refs.has(it.ref)) || inside.some((it) => !refs.has(it.ref) && !(it.caption !== undefined && (tied(doc.captions.get(it.caption)) || named(it.caption, s.grp) || joins(it, s.grp))))) continue;
+    const b = boxOf(inside.flatMap((it) => [{ x: it.box.x1, y: it.box.y1 }, { x: it.box.x2, y: it.box.y2 }])), reach = REACH_BONDS * doc.style.bondLength + REACH_PART * Math.max(b.x2 - b.x1, b.y2 - b.y1);
+    if (box.x1 < b.x1 - reach || box.y1 < b.y1 - reach || box.x2 > b.x2 + reach || box.y2 > b.y2 + reach) continue;
+    if ([...doc.atoms.values()].some((a) => !atoms.has(a.id) && has(a)) || [...doc.arrows.values()].some((r) => !arrows.has(r.id) && !r.pin?.tail && !r.pin?.head && has(arrowMid(r, turns)))) continue;
+    out.set(s.id, inside.flatMap((it) => (refs.has(it.ref) ? [it.ref] : [])));
+    plusIn.set(s.id, inside.flatMap((it) => (!refs.has(it.ref) && joins(it, s.grp) ? [it.caption!] : [])));
+    // (an underline or a mark drawn in it, not a divider that runs on past it)
+    const over = doc.style.bondLength / 2, spans = (x: Shape): boolean => { const l = boxOf([{ x: x.x1, y: x.y1 }, { x: x.x2, y: x.y2 }]); return l.x1 >= box.x1 - over && l.y1 >= box.y1 - over && l.x2 <= box.x2 + over && l.y2 <= box.y2 + over; };
+    for (const x of doc.shapes.values()) if (x.kind === 'line' && !within.has(x.id) && !x.frame && !x.pin && !x.locked && !isHidden(x) && spans(x) && (x.grp === undefined || x.grp === s.grp) && !drawn.has(x.id) && !holders.has(x.id) && has(shapeMid(x))) within.set(x.id, s.id);
+  }
+  // (a group is not pulled apart: all of it goes, or none)
+  const stays = new Set<number>(), left = (grp: number | undefined, goes: boolean): void => { if (grp !== undefined && !goes) stays.add(grp); };
+  if ([...out.keys()].some((id) => doc.shapes.get(id)!.grp !== undefined)) {
+    for (const a of doc.atoms.values()) left(a.grp, atoms.has(a.id));
+    for (const c of doc.captions.values()) left(c.grp, refs.has('c' + c.id) || tied(c) || named(c.id, c.grp));
+    for (const r of doc.arrows.values()) left(r.grp, arrows.has(r.id));
+    for (const s of doc.shapes.values()) left(s.grp, out.has(s.id) || within.has(s.id) || refs.has('s' + s.id));
+  }
+  const taken = new Set<number>();
+  return [...out].flatMap(([id, holds]) => {
+    const g = doc.shapes.get(id)!.grp, lines = [...within].flatMap(([x, of]) => (of === id ? [x] : [])), plus = plusIn.get(id)!;
+    if (g === undefined) return [{ id, holds, texts: plus, lines }];
+    if (stays.has(g)) return [];
+    // (two boxes of a group: its names go with the first)
+    const texts = taken.has(g) ? [] : [...doc.captions.values()].flatMap((c) => (named(c.id, g) ? [c.id] : []));
+    taken.add(g);
+    return [{ id, holds, texts: [...new Set([...texts, ...plus])], lines }];
+  });
+}
+
+/**
+ * Move a step's box (boxesRoundStep) as what it holds went: those of `items`, with their boxes as they were, each by `went`, its texts and lines by the
+ * same on the whole, but nothing this change (`before`) moved already. When they went apart (side by side before, one over the other now) a box
+ * that isn't turned goes round them as they are now, as far from them as it was.
+ */
+export function carryStepBox(doc: Doc, { id, holds, texts, lines }: StepBox, items: readonly Item[], went: (ref: string) => Vec | undefined, together: Set<number>, before?: { has(key: string): boolean }): void {
+  const its = items.filter((it) => holds.includes(it.ref)), by = its.map((it) => went(it.ref) ?? { x: 0, y: 0 });
+  if (!by.length || by.every((v) => Math.hypot(v.x, v.y) < 1e-9)) return;
+  const d = { x: by.reduce((t, v) => t + v.x, 0) / by.length, y: by.reduce((t, v) => t + v.y, 0) / by.length };
+  const s = doc.shapes.get(id);
+  if (s && !before?.has('s' + id)) {
+    // (with its texts, a number the layout moved with its structure among them)
+    const all = [...its.map((it, i) => ({ box: it.box, v: by[i] })), ...items.flatMap((it) => (texts.includes(it.caption ?? -1) ? [{ box: it.box, v: before?.has(it.ref) ? went(it.ref) ?? d : d }] : []))];
+    const ends = (shift: boolean): Item['box'] => boxOf(all.flatMap(({ box: b, v: to }) => { const v = shift ? to : { x: 0, y: 0 }; return [{ x: b.x1 + v.x, y: b.y1 + v.y }, { x: b.x2 + v.x, y: b.y2 + v.y }]; }));
+    const was = ends(false), now = ends(true), b = boxOf([{ x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 }]);
+    const to = { x1: now.x1 + b.x1 - was.x1, y1: now.y1 + b.y1 - was.y1, x2: now.x2 + b.x2 - was.x2, y2: now.y2 + b.y2 - was.y2 };
+    if (by.some((v) => Math.hypot(v.x - d.x, v.y - d.y) > 0.01) && !shapeTurn(s) && !s.pin && b.x2 > b.x1 && b.y2 > b.y1 && to.x2 - to.x1 > 1 && to.y2 - to.y1 > 1) {
+      const at = (p: Vec): Vec => ({ x: to.x1 + ((p.x - b.x1) * (to.x2 - to.x1)) / (b.x2 - b.x1), y: to.y1 + ((p.y - b.y1) * (to.y2 - to.y1)) / (b.y2 - b.y1) });
+      const p = at({ x: s.x1, y: s.y1 }), q = at({ x: s.x2, y: s.y2 });
+      doc.updateShape(id, { x1: p.x, y1: p.y, x2: q.x, y2: q.y, ...(s.poly ? { poly: s.poly.map(at) } : {}) });
+    } else moveItemShape(doc, id, d, together);
+  }
+  for (const x of lines) if (!before?.has('s' + x)) moveItemShape(doc, x, d, together);
+  for (const t of texts) { const c = doc.captions.get(t); if (c && !before?.has('c' + t)) doc.updateCaption(t, { x: c.x + d.x, y: c.y + d.y }); }
+}
+
+/** The boxes round the reagents of every step of the drawing that go with no structure (`round`, from shapesRound). */
+export function allStepBoxes(doc: Doc, items: Item[], round: ReadonlyMap<string, readonly number[]>): StepBox[] {
+  if (!maybeBoxed(doc, items.filter((it) => !it.plus))) return [];
+  const steps = reactionSteps(doc, items), find = itemFinder(items), seen = new Set([...round.values()].flat());
+  const own = new Set(steps.flatMap(({ roles }) => [...ROLES.flatMap((k) => roles[k]), ...(roles.plusses ?? [])]));
+  return steps.flatMap(({ arrow, roles }) => {
+    const going = [...roles.above, ...roles.below, ...(roles.inside ?? [])].flatMap((ref) => find(ref) ?? []);
+    return boxesRoundStep(doc, items, going, new Set([arrow.id, ...[...doc.arrows.values()].filter((x) => x.reagentFor === arrow.id).map((x) => x.id)]), own);
+  }).filter(({ id }) => !seen.has(id) && !!seen.add(id)); // (one that two arrows share goes once)
+}
+
+/**
+ * allStepBoxes, found before a layout moves anything; the function given back moves each as what it holds went (`shifts`, by the ref
+ * of any part of it), but none that holds something that stays whatever the layout says (`held`). Call both inside an edit.
+ */
+export function stepBoxMover(doc: Doc, items: Item[], round: ReadonlyMap<string, readonly number[]>): (shifts: ReadonlyMap<string, Vec>, held?: (it: Item) => boolean) => void {
+  const find = itemFinder(items), boxes = allStepBoxes(doc, items, round);
+  return (shifts, held) => {
+    if (!boxes.length) return;
+    // (by the item's own ref too: a shift can name a structure by any of its atoms)
+    const went = new Map(shifts);
+    for (const [ref, d] of shifts) { const it = find(ref); if (it) went.set(it.ref, d); }
+    // (a name or a number the layout moved itself is not moved again)
+    const before = { has: (key: string) => { const d = went.get(key); return !!d && Math.hypot(d.x, d.y) > 1e-9; } };
+    for (const b of boxes) {
+      const its = b.holds.flatMap((ref) => find(ref) ?? []);
+      if (!held || !its.some(held)) carryStepBox(doc, b, items, (ref) => went.get(ref), new Set(its.flatMap((it) => it.atoms)), before);
+    }
+  };
+}
+
+/** Add to `reach` (from reachRound) how far the box round a step's reagents (allStepBoxes) reaches past them: the room to leave for it. */
+export function reachBoxes(doc: Doc, items: Item[], boxes: readonly StepBox[], reach: Map<string, { l: number; t: number; r: number; b: number }>): void {
+  const find = itemFinder(items), room = (v: number): number => Math.max(0, v);
+  for (const { id, holds } of boxes) {
+    const its = holds.flatMap((ref) => find(ref) ?? []), s = doc.shapes.get(id)!, b = boxOf(turnedCorners(s, shapeMid(s), shapeTurn(s)));
+    const u = boxOf(its.flatMap(({ box }) => [{ x: box.x1, y: box.y1 }, { x: box.x2, y: box.y2 }]));
+    for (const { ref } of its) {
+      const had = reach.get(ref);
+      reach.set(ref, { l: Math.max(had?.l ?? 0, room(u.x1 - b.x1)), t: Math.max(had?.t ?? 0, room(u.y1 - b.y1)), r: Math.max(had?.r ?? 0, room(b.x2 - u.x2)), b: Math.max(had?.b ?? 0, room(b.y2 - u.y2)) });
+    }
+  }
+}
+
+/** The things a step has on one side of its arrow (`its`), those written on one line with a + between them (`plusses`, that no step reads as its own) together with it, so they are stacked as one. */
+export function joinedByPlus(its: readonly Item[], plusses: readonly Item[], bond: number): Item[][] {
+  let out = its.map((it) => [it]);
+  if (its.length < 2) return out;
+  for (const p of plusses) {
+    const m = middleOf(p.box), level = its.filter((it) => m.y > it.box.y1 && m.y < it.box.y2);
+    const beside = (gap: (it: Item) => number): Item | undefined => level.filter((it) => gap(it) > -bond / 4 && gap(it) < 1.5 * bond).sort((a, b) => gap(a) - gap(b))[0];
+    const l = beside((it) => p.box.x1 - it.box.x2), r = beside((it) => it.box.x1 - p.box.x2);
+    const a = l && out.find((g) => g.includes(l)), b = r && out.find((g) => g.includes(r));
+    if (a && b && a !== b) out = out.flatMap((g) => (g === a ? [[...a, p, ...b]] : g === b ? [] : [g]));
   }
   return out;
 }

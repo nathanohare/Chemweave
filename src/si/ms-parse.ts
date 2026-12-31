@@ -60,19 +60,23 @@ const TRUE_MINUS_BEFORE = /−[^\S\n\r]+(?=\d{1,3}(?:[.,]\d+)?\s*%\s*(?:ee\b|e\.
 // (it ends with NOT_NAMED)
 const TRUE_MINUS_AFTER = /(\b(?:ee|e\.\s?e\.|enantiomeric\s+excess)\s*(?:[<>≥≤]\s*)?)−[^\S\n\r]+(?=\d{1,3}(?:[.,]\d+)?\s*%(?!\s*(?:(?:isolated|(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s?[A-Z][a-z]?(?:\s?\{[^{}]{0,20}\})?[\s-]{0,2})?q?NMR|GC|HPLC)\s+)?(?:yield|conv|pur(?:e|ity)|[de]e\b)))/gi;
 /** An ee's label, its brackets and a true minus, "ee (HPLC) −94%", "ee (by HPLC) of −94%": as a hyphen it could be taken for a dash, but not after "=". Not where the brackets name another material, "ee (starting material) = −94%": that ee is not the compound's. */
-const MINUS_AFTER_NOTE = /(\b(?:ee|e\.\s?e\.|enantiomeric\sexcess)\s?(?:[:=]\s?)?\((?!\s?(?:of\s)?(?:the\s)?(?:starting\s(?:material|alcohol|ketone|ester|amine)|SM|substrate|precursor|reactant|recovered)\b[^%()]{0,60}\))(?:[^()]|\([^()]{0,40}\)){1,160}\)(?:\s?\[[a-h]\])?)(?:[,;](?=\s?−\s?\d{1,3}(?:[.,]\d+)?\s?%(?!\s?(?:isolated|yield|conv|pur|[de]e\b))))?\s?(?:of\s|is\s|was\s|[=:]\s?)?([<>≥≤]?)\s?−\s?(?=\d{1,3}(?:[.,]\d+)?\s?%)/gi;
+const MINUS_AFTER_NOTE = /(\b(?:ee|e\.\s?e\.|enantiomeric\sexcess)\s?(?:[:=]\s?)?(?:\((?!\s?(?:of\s)?(?:the\s)?(?:starting\s(?:material|alcohol|ketone|ester|amine)|SM|substrate|precursor|reactant|recovered)\b[^%()]{0,60}\))(?:[^()]|\([^()]{0,40}\)){1,160}\)|\[(?:chiral\s)?(?:HPLC|UPLC|SFC|GC)\b[^()[\]]{0,60}\])(?:\s?\[[a-h]\])?)(?:[,;](?=\s?−\s?\d{1,3}(?:[.,]\d+)?\s?%(?!\s?(?:isolated|yield|conv|pur|[de]e\b))))?\s?(?:of\s|is\s|was\s|[=:]\s?)?([<>≥≤]?)\s?−\s?(?=\d{1,3}(?:[.,]\d+)?\s?%)/gi;
 /** Such an ee, as MINUS_AFTER_NOTE leaves it, with the major enantiomer's hand after it, "ee (HPLC)=-94% (R)", "(1R,2S)", "(major)" or "(S) enantiomer"; not of a compound's name, "(R)-3a". */
-const HAND_AFTER = /(\)(?:\s?\[[a-h]\])?=[<>≥≤]?-\d{1,3}(?:[.,]\d+)?\s?%)\s?(?:\((?:\d{0,2}[a-z]?[RS](?:,\s?\d{0,2}[a-z]?[RS]){0,9}|major|minor)\)(?:[\s-](?:enantiomer|isomer)\b|(?!-))|(?:major|minor)\s(?:enantiomer|isomer)\b)/g;
-const normalizeValues = (text: unknown): string => normalize(String(text ?? '').replace(TRUE_MINUS_BEFORE, '-').replace(TRUE_MINUS_AFTER, '$1-').replace(MINUS_AFTER_NOTE, '$1=$2-')).replace(HAND_AFTER, '$1');
+const HAND_AFTER = /([)\]](?:\s?\[[a-h]\])?=[<>≥≤]?-\d{1,3}(?:[.,]\d+)?\s?%)\s?(?:\((?:\d{0,2}[a-z]?[RS](?:,\s?\d{0,2}[a-z]?[RS]){0,9}|major|minor)\)(?:[\s-](?:enantiomer|isomer)\b|(?!-))|(?:major|minor)\s(?:enantiomer|isomer)\b)/g;
+/** A hyphen or a dash against the number after how the ee was measured and a comma, "ee (HPLC), -94%": a minus. */
+const HYPHEN_AFTER_NOTE = /(\b(?:ee|e\.\s?e\.)\s?[([](?:chiral\s)?(?:HPLC|UPLC|SFC|GC)\b[^()[\]]{0,40}[)\]][,;]\s?)[-–](?=\d{1,3}(?:[.,]\d+)?\s?%)/gi;
+const normalizeValues = (text: unknown): string => normalize(String(text ?? '').replace(TRUE_MINUS_BEFORE, '-').replace(HYPHEN_AFTER_NOTE, '$1−').replace(TRUE_MINUS_AFTER, '$1-').replace(MINUS_AFTER_NOTE, '$1=$2-')).replace(HAND_AFTER, '$1');
 
 // Order matters: specific patterns first, then the generic bare percentage. Units that collide
 // with compound labels (3h, 8g, 1d) need a space before the unit: "24 h" is a time, "3h" a compound.
+/** After a ratio, no two solvents: "rr 90:10 hexanes/iPrOH" gives an eluent's. */
+const NOT_ELUENT = String.raw`(?!\.?\d)(?!\s*\(?(?:n-?|iso-?|cyclo)?(?:hexanes?|hex|heptanes?|pentanes?|pet(?:roleum)?\.?\s?ether|PE|toluene|PhMe|CO2|CH2Cl2|DCM|EtOAc|MeCN|H2O|water)\s?\/)`;
 const EE = String.raw`(?:ee|e\.\s?e\.)`;
 const PATTERNS: [string, string, true?][] = [
   ['ee', String.raw`(?<v>[<>≥≤]?\s*${NUM})\s*%\s*(?:ee\b|e\.\s?e\.)`],
   ['ee', String.raw`\b${EE}\s*(?:[=:]|of)?\s*(?<v>[<>≥≤]?\s*-?${NUM})\s*%`],
   // ("ee (HPLC, AD-H), −94% (S,S) major", as MINUS_AFTER_NOTE leaves it: whatever its brackets and what comes after it say)
-  ['ee', String.raw`(?:\b${EE}|enantiomeric\s+excess)\s?\((?!\s?(?:of\s)?(?:the\s)?(?:starting\s(?:material|alcohol|ketone|ester|amine)|SM|substrate|precursor|reactant|recovered)\b[^%()]{0,60}\))(?:[^()]|\([^()]{0,40}\)){1,160}\)(?:\s?\[[a-h]\])?=(?<v>[<>≥≤]?-${NUM})\s*%${NOT_NAMED}`],
+  ['ee', String.raw`(?:\b${EE}|enantiomeric\s+excess)\s?(?:\((?!\s?(?:of\s)?(?:the\s)?(?:starting\s(?:material|alcohol|ketone|ester|amine)|SM|substrate|precursor|reactant|recovered)\b[^%()]{0,60}\))(?:[^()]|\([^()]{0,40}\)){1,160}\)|\[(?:chiral\s)?(?:HPLC|UPLC|SFC|GC)\b[^()[\]]{0,60}\])(?:\s?\[[a-h]\])?=(?<v>[<>≥≤]?-${NUM})\s*%${NOT_NAMED}`],
   ['ee', String.raw`enantiomeric\s+excess(?:\s+of|=)?\s*(?<v>[<>≥≤]?\s*-?${NUM})\s*%`],
   // (a minus with a space after it, "ee = − 94%", only after "=", ":" or "of": in "ee – 94%" it can be a dash)
   ['ee', String.raw`(?:\b${EE}\s*(?:[=:]|of)|enantiomeric\s+excess\s+of)\s*(?<v>[<>≥≤]?\s*-\s${NUM})\s*%`],
@@ -86,9 +90,9 @@ const PATTERNS: [string, string, true?][] = [
   ['dr', String.raw`(?<v>${DR})\s*(?:d\.\s?r|dr)\.?\b`],
   ['dr', String.raw`\b(?:d\.\s?r|dr)\.?\s*(?:[=:]|of\b)?\s*\(?(?<v>${DR})`],
   ['rr', String.raw`(?<v>${RATIO})\s*(?:r\.?r\.?|rr)\b`],
-  ['rr', String.raw`\b(?:r\.?r\.?|rr)\s*(?:[=:]|of\b)?\s*(?<v>${RATIO})`],
+  ['rr', String.raw`\b(?:r\.?r\.?|rr)\s*(?:[=:]|of\b|was\b|is\b)?\s*(?<v>${RATIO})${NOT_ELUENT}`],
   ['ez', String.raw`(?<v>${RATIO})\s*(?:E\s*/\s*Z|Z\s*/\s*E)\b`],
-  ['ez', String.raw`\b(?:E\s*/\s*Z|Z\s*/\s*E)(?:\s+ratios?)?\s*(?:[=:]|of\b)?\s*(?<v>${RATIO})`],
+  ['ez', String.raw`\b(?:E\s*/\s*Z|Z\s*/\s*E)(?:\s+ratios?)?\s*(?:[=:]|of\b|was\b|is\b)?\s*(?<v>${RATIO})${NOT_ELUENT}`],
   ['conversion', String.raw`(?<v>${NUM})\s*%\s*conv(?:ersion|\.)?`],
   ['conversion', String.raw`\bconv(?:ersion|\.)?\s*(?:\(%\))?\s*[=:]?\s*(?<v>${NUM})\s*%`],
   // ("85% yield by NMR", "85% yield (19F NMR)": the yield of the reaction mixture, not the isolated one. "By HPLC" alone

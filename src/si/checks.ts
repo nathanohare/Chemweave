@@ -23,6 +23,7 @@ import { fp, pyF, pyG, pyRepr, PyTuple, pySigned1 } from './pyrepr';
 import { sha } from '../sha';
 import { isFloat } from './pyjson';
 import { type IdReport } from './compound-ids';
+import { labelTwoD } from './spectrum-2d';
 import { type SiCompound, type SiProject, fieldKeys, fieldsOf, valuesOf } from './project';
 import { differsMessage, r6, type Match } from './ms-reports';
 import { reportItems, isProtiatedReport, leadingIsotope } from './spectra';
@@ -57,11 +58,23 @@ type Fp = string | (() => string);
  * fp(...parts) for later: the text it hashes (Python's repr of the parts) is made now, from the
  * data as it is, and hashed only when the fingerprint is read — most warnings are never
  * dismissed, so most are never hashed (the hashing was a third of a check of every compound).
+ * (Texts never change, so of texts alone the repr too is left until then.)
  */
 function later(...parts: unknown[]): () => string {
-  const repr = pyRepr(new PyTuple(parts));
+  const repr = parts.every((p) => typeof p === 'string') ? null : pyRepr(new PyTuple(parts));
   let got: string | null = null;
-  return () => (got ??= [...sha('SHA-1', new TextEncoder().encode(repr))].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 12));
+  return () => (got ??= repr === null ? fp(...parts) : hashOf(repr));
+}
+const hashOf = (repr: string): string => [...sha('SHA-1', new TextEncoder().encode(repr))].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 12);
+/** fp of an ID's message, which is in the warning's key and so needed at once: kept for the next check, which nearly always has the same ones. */
+const messageFps = new Map<string, string>();
+function messageFp(message: string): string {
+  let got = messageFps.get(message);
+  if (got === undefined) {
+    if (messageFps.size >= 5000) messageFps.clear();
+    messageFps.set(message, got = fp(message));
+  }
+  return got;
 }
 /** sortedFp(...parts) for later (sets sorted now; '' when a set mixes text and None, as sortedFp). */
 function sortedLater(...parts: unknown[]): Fp {
@@ -443,9 +456,9 @@ const AMOUNT_TO_MMOL: Record<string, number> = { mmol: 1, mol: 1000, 'µmol': 0.
 /** A unit as the tables above spell it: the Greek mu typed (μ, U+03BC) as the micro sign (µ, U+00B5), as Import SI reads it. */
 const unitKey = (u: string): string => u.trim().replace(/\u03bc/g, '\u00b5');
 
-/** A report's text, its paragraphs joined by `between`: spaces for a warning's fingerprint (as it always was, so a dismissed
+/** The lines of a report's text, one a paragraph: joined by spaces for a warning's fingerprint (as it always was, so a dismissed
  *  warning stays dismissed), line breaks for the readers, which read a solvent on the line after the frequency. */
-const reportText = (r: Json, between: ' ' | '\n'): string => parseMarkup(partText(r.text)).map((p) => p.runs.map((x) => x.text).join('')).join(between);
+const reportLines = (r: Json): string[] => parseMarkup(partText(r.text)).map((p) => p.runs.map((x) => x.text).join(''));
 
 /** One NMR report (or spectrum entry) as the checks read it: odd values read as text, a missing id as its position. */
 function cleanReport(r: unknown, i = 0): Json {
@@ -647,7 +660,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
   const smiles = info?.smiles ?? '';
 
   // IDs
-  for (const msg of ids.compoundWarnings.get(c.id) ?? []) { const f = fp(msg); out.push(w('id', ID_KEY, msg, `id:${f}`, f)); }
+  for (const msg of ids.compoundWarnings.get(c.id) ?? []) { const f = messageFp(msg); out.push(w('id', ID_KEY, msg, `id:${f}`, f)); }
 
   // a generic atom (R, X…): kept, but no formula or masses
   if (facts && !facts.info && keys.has('structure') && facts.generic.length) out.push(w('structure', 'structure', genericStructureMessage(facts.generic), GENERIC_STRUCTURE_KEY, later(facts.generic)));
@@ -717,23 +730,33 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
     return k;
   });
   const idOf = (_r: Json, i: number): string => reportKeys[i];
-  const texts = reports.map((r) => reportText(r, ' '));
-  const lines = reports.map((r) => reportText(r, '\n'));
+  const paragraphs = reports.map(reportLines);
+  const texts = paragraphs.map((p) => p.join(' ')), lines = paragraphs.map((p) => p.join('\n'));
   const textOf = (_r: Json, i: number): string => texts[i] ?? '';
   const nmrRead = lines.map((t, i) => nmrReading(t, String(reports[i].nucleus ?? '')));
 
   // (a 1D spectrum's nucleus, 13C for "13C{1H}", "13C (1H decoupled)", "13C-NMR" and "13C (101 MHz)"; none for a DEPT's or a 2D spectrum's, which lists some of the signals or other ones; the "2O" of "13C (D2O)" and "298K" are no nucleus)
-  const oneD = (nucleus: unknown): string => {
-    const written = plainDigits(String(nucleus ?? '')).replace(/\{[^{}]{0,20}\}|[([]\s?1H\s?[)\]]|(?:(?:broadband|BB)[\s-])?(?:1H|19F|31P)[\s-](?:(?:broadband|BB)[\s-])?dec(?:oupled|oupling|\.)/gi, ''), iso = leadingIsotope(written);
-    return /DEPT|COSY|TOCSY|HSQC|HMQC|HMBC|NOE|ROE|DOSY|INADEQUATE/i.test(written) || /\d[A-Z][a-z]?(?![A-Za-z]).*[^\dA-Za-z.](?:[12]H|7Li|1[01]B|13C|1[45]N|17O|19F|29Si|31P|77Se|119Sn|195Pt)(?![A-Za-z])/.test(written) ? '' : iso;
+  const oneDs = new Map<Json, string>();
+  const oneD = (r: Json): string => {
+    let got = oneDs.get(r);
+    if (got === undefined) oneDs.set(r, got = readOneD(r));
+    return got;
   };
+  const readOneD = ({ nucleus, label }: Json): string => {
+    // (nor for one whose label says that it is such a spectrum: 1H with "HSQC")
+    if (labelTwoD(label)) return '';
+    const written = plainDigits(String(nucleus ?? '')).replace(/\{[^{}]{0,20}\}|[([]\s?1H\s?[)\]]|(?:(?:broadband|BB)[\s-])?(?:1H|19F|31P)[\s-](?:(?:broadband|BB)[\s-])?dec(?:oupled|oupling|\.)/gi, ''), iso = leadingIsotope(written);
+    return /DEPT|COSY|TOCSY|HSQC|HMQC|HMBC|NOE|ROE|DOSY|INADEQUATE|EXSY|H2BC|J-?RES/i.test(written) || /\d[A-Z][a-z]?(?![A-Za-z]).*[^\dA-Za-z.](?:[12]H|7Li|1[01]B|13C|1[45]N|17O|19F|29Si|31P|77Se|119Sn|195Pt)(?![A-Za-z])/.test(written) ? '' : iso;
+  };
+  // (the nucleus whose shifts and frequency a report lists: a DEPT's too, never one of a 2D spectrum's two, "1H-13C HSQC" or "1H-13C HSQC-DEPT")
+  const listed = (nucleus: string): string => readOneD({ nucleus }) || (/DEPT/i.test(nucleus) && !/COSY|HSQC|HMQC|HMBC|H2BC/i.test(nucleus) ? leadingIsotope(nucleus) : '');
   // 2. ¹³C signal count, 3. ¹H integration (approximate by design)
   if (facts?.info) {
     reports.forEach((r, i) => {
       const rid = idOf(r, i), text = textOf(r, i);
       if (!text.trim()) return;
       const label = r.label ? ` (${r.label})` : '';
-      if (oneD(r.nucleus) === '13C') {
+      if (oneD(r) === '13C') {
         const n = nmrRead[i].signals;
         // (from the count without stereochemistry, SI Assistant's, to the count with diastereotopic
         // carbons told apart, which often overlap: any number in between is right)
@@ -743,7 +766,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
           out.push(w('c13', 'nmr', `¹³C NMR${label} lists ${n} signal${n === 1 ? '' : 's'}; the structure has ${has}. (Approximate: C–F coupling, rotamers and overlapping signals can make these differ.)`, `c13:${rid}`, later(text, smiles)));
         }
       }
-      if (oneD(r.nucleus) === '1H') {
+      if (oneD(r) === '1H') {
         const total = nmrRead[i].protons;
         // (a peak with no integral counts as 0 H, and is said, as Check NMR Data says it; in a list with none at all there is no total)
         const bare = total ? nmr.noIntegral(nmrRead[i].peaks) : [];
@@ -760,7 +783,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
   // 4. solvent and impurity peaks ("NMR Chemical Shifts of Trace Impurities: Common Laboratory
   // Solvents, Organics, and Gases in Deuterated Solvents Relevant to the Organometallic Chemist",
   // Organometallics 2010, 29, 2176, doi:10.1021/om100106e)
-  let table: nmr.ImpurityRow[] | null = null;
+  let table: ReturnType<typeof nmr.projectImpurityTable> | null = null;
   const [tolH, tolC] = nmr.impurityTolerances(project.settings);
   reports.forEach((r, i) => {
     const rid = idOf(r, i), text = textOf(r, i);
@@ -772,7 +795,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
     const assumed = isProtiatedReport(nucleus, text) ? null : reading.header?.note ?? null;
     const isNuc = (NUCLEI as readonly string[]).includes(nucleus) || /^\d+[A-Z][a-z]?(?=$|[^A-Za-z\s])/.test(plainDigits(nucleus));
     if (assumed) out.push(w('impurity', 'nmr', isNuc ? `${nucleusLabel(nucleus)} NMR: ${assumed}` : assumed, `solvent:${rid}`, later(text)));
-    const iso = leadingIsotope(nucleus);
+    const iso = listed(nucleus);
     if (!solvent || (iso !== '1H' && iso !== '13C')) return;
     table ??= nmr.projectImpurityTable(project.settings);
     for (const p of reading.peaks) {
@@ -793,7 +816,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
   // 4b. large ¹H coupling constants (H–F and H–P can be that large)
   const fpAtoms = info ? (['F', 'P'] as const).filter((a) => hasNucleus(info, a, a === 'F' ? 19 : 31)) : [];
   reports.forEach((r, i) => {
-    if (oneD(r.nucleus) !== '1H') return;
+    if (oneD(r) !== '1H') return;
     const large = nmrRead[i].couplings.filter((x) => x.value > LARGE_J_HZ);
     if (large.length) out.push(w('coupling', 'nmr', largeJMessage(r, large, fpAtoms), `coupling:${idOf(r, i)}`, later(large.map((x) => x.written))));
   });
@@ -826,7 +849,8 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
   }
 
   // (a report's 1D nucleus, "13C{1H}" and "¹³C" as 13C, but not "1H-13C HSQC" or "13C DEPT-135" (reportNucleus), for checks 6 and 8)
-  const nucleusOf = (r: { nucleus?: unknown }): string | undefined => (typeof r.nucleus === 'string' ? reportNucleus(r.nucleus) : r.nucleus as undefined);
+  // (nor one whose label says it is another experiment)
+  const nucleusOf = (r: { nucleus?: unknown; label?: unknown }): string | undefined => (labelTwoD(r.label) ? undefined : typeof r.nucleus === 'string' ? reportNucleus(r.nucleus) : r.nucleus as undefined);
 
   // 6. spectra present
   if (keys.has('nmr') && keys.has('spectra')) {
@@ -847,13 +871,13 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
   }
 
   // 7. NMR frequencies (¹³C ≈ ¹H × 0.2515: 400 → 101 MHz)
-  const hFreqs = reports.flatMap((r, i) => (leadingIsotope(String(r.nucleus ?? '')) === '1H' ? [nmrRead[i].frequency] : [])).filter((x): x is number => !!x);
+  const hFreqs = reports.flatMap((r, i) => (listed(String(r.nucleus ?? '')) === '1H' ? [nmrRead[i].frequency] : [])).filter((x): x is number => !!x);
   if (hFreqs.length) {
     reports.forEach((r, i) => {
       const n = String(r.nucleus ?? ''), text = textOf(r, i);
       const f = nmrRead[i].frequency;
       // (the leading isotope: 13C{1H} is 13C)
-      const iso = leadingIsotope(n) in NMR_RATIOS ? leadingIsotope(n) : n;
+      const iso = listed(n) in NMR_RATIOS ? listed(n) : n;
       if (!(iso in NMR_RATIOS) || !f) return;
       const expected = hFreqs.map((h) => h * NMR_RATIOS[iso]);
       if (expected.every((e) => Math.abs(f - e) / e > 0.03)) {

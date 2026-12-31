@@ -47,12 +47,15 @@ const change = (localName: string, val: number): Pick<Element, 'localName' | 'ge
  * mapping, unless `clrMap` is the slide's own: a dark variant's): series without a colour of their own take its accents, as Office gives them, and a
  * series in a theme colour (accent2 made darker) shows that colour (office sampler F-V-05). Those
  * are saved as the theme's colours (schemeClr), so the file still follows its theme.
+ * `own`: the chart's own color map where its colors are named as the theme has them already (withMappedColors): only the series it leaves automatic go through it. (Not the palette, which is worked out again without it when the file is saved or its theme changed.)
  */
-export function themeLook(chart: Chart, theme: Record<string, string>, clrMap?: Record<string, string>, keep = false): void {
-  const accents = [1, 2, 3, 4, 5, 6].map((i) => theme[`accent${i}`]).filter((c): c is string => !!c && /^[0-9a-f]{6}$/i.test(c));
+export function themeLook(chart: Chart, theme: Record<string, string>, clrMap?: Record<string, string>, keep = false, own?: Record<string, string>): void {
+  // (through the chart's own color map, or its slide's, as an accent it names goes)
+  const mapped = (name: string, map = clrMap): string => (map && Object.hasOwn(map, name) && /^\w+$/.test(map[name]) ? map[name] : name);
+  const accents = [1, 2, 3, 4, 5, 6].map((i) => theme[mapped(`accent${i}`)]).filter((c): c is string => !!c && /^[0-9a-f]{6}$/i.test(c));
   if (accents.length === 6) chart.themePalette = COLOR_TURNS.flatMap(([mod, off]) => accents.map((c) => applyColorMods(c, [...(mod ? [change('lumMod', mod)] : []), ...(off ? [change('lumOff', off)] : [])])));
   // (an automatic series of the first six: the accent Office gives it, saved as that accent; not a pie's, whose slices take them)
-  if (chart.themePalette && chart.kind !== 'pie') chart.series.forEach((s, i) => { if (!s.color && !s.scheme && i < 6) s.scheme = `<a:schemeClr val="accent${i + 1}"/>`; });
+  if (chart.themePalette && chart.kind !== 'pie') chart.series.forEach((s, i) => { if (!s.color && !s.scheme && i < 6) s.scheme = `<a:schemeClr val="${mapped(`accent${i + 1}`, own ?? {})}"/>`; });
   shownColors(chart, theme, clrMap, keep);
 }
 
