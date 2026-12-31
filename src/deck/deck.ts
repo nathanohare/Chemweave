@@ -1004,6 +1004,14 @@ export function turnedRect(c: Caption, base: TextBase | undefined): Rect {
   return { x1: mid.x - hw, y1: mid.y - hh, x2: mid.x + hw, y2: mid.y + hh };
 }
 
+/** Text Direction for a placeholder: its text runs the other way in the box where it stands, as in PowerPoint. Null for one with no fixed box, or turned otherwise. */
+export function runTextIn(c: Caption, dir: Caption['dir'], styles: Doc['textStyles']): Partial<Caption> | null {
+  if (!c.ph || c.boxH === undefined || !c.wrap || (c.rot ?? 0) !== quarterOf(c.dir)) return null;
+  const base = styles?.[c.ph] ?? {}, r = turnedRect(c, base);
+  const f: Frame = { ph: c.ph, x: r.x1, y: r.y1, w: r.x2 - r.x1, h: r.y2 - r.y1, justify: c.justify, text: boxTextOf(c), vert: dir };
+  return { rot: undefined, dir: undefined, ...frameFields(f, { [c.ph]: base } as Record<Placeholder, TextBase>), fit: c.fit };
+}
+
 export const isEmptyText = (c: Caption): boolean => !c.runs.some((r) => r.text.trim());
 
 export interface Slide {
@@ -2726,11 +2734,10 @@ export class Deck {
     for (const [k, f] of frames.entries()) {
       const c = filled.get(k);
       const own = c && was ? boxTextOf(c) : undefined;
-      const fields = frameFields(own && !texts.some((x) => x.ph === c!.ph && sameData(x.text, own)) ? { ...f, text: own } : f, styles);
+      // (its text runs as the new layout has it, or, where the slide gave it another direction than the old one's, as it did)
+      const as = c && texts.find((x) => x.ph === c.ph && dirOf(x.vert) === c.dir), vert = !c || as || (!was && !c.dir) ? f.vert : c.dir;
+      const fields = { ...(c?.dir ? { rot: undefined, dir: undefined } : {}), ...frameFields({ ...f, vert, ...(own && !texts.some((x) => x.ph === c!.ph && sameData(x.text, own)) ? { text: own } : {}) }, styles) };
       if (c) {
-        // (out of the direction the old layout gave it)
-        const old = texts.find((x) => x.ph === c.ph && dirOf(x.vert) === c.dir && c.dir);
-        if (old) Object.assign(fields, { rot: undefined, dir: undefined, ...fields });
         if (c.ph !== f.ph && isEmptyText(c)) { d.updateCaption(c.id, { ...fields, ...startFields(master, layout, f.ph) }); continue; }
         // its paragraphs follow the layout's look where they had the old one's
         const look = was ? refitParas(c, phFmt(was.master, was.layout, c.ph!), phFmt(master, layout, f.ph)) : {};
@@ -2773,8 +2780,8 @@ export class Deck {
   /**
    * A slide's title after a design template with a band behind titles came or went: on the band
    * (moved there when it stood anywhere else, as its color can't be read off the band) and made
-   * smaller when it is too long for it; back at its own size without one. A title its layout has run
-   * down or up stays so: the band is behind the layout's title box, whichever way its text runs.
+   * smaller when it is too long for it; back at its own size without one. A title that runs down or
+   * up stays so: the band is behind the layout's title box, whichever way its text runs.
    */
   private titlesOnBand(d: Doc, layout: LayoutId, m: Master): void {
     const on = titleOnBand(m);
@@ -2792,9 +2799,9 @@ export class Deck {
       }
       if (!first || band?.kind !== 'rect') continue;
       first = false;
-      const r = turnedRect(c, styles.title), dir = dirOf(f.vert);
-      const there = (!c.rot || (c.dir === dir && c.rot === quarterOf(dir))) && c.boxH !== undefined && r.y1 >= band.y1 - 1 && r.y2 <= band.y2 + 1;
-      d.updateCaption(c.id, there ? { fit: 'shrink', inBox: c.inBox ?? { ...NO_MARGINS, dy: c.y - placeholderRect(c, styles.title).y1 } } : { rot: undefined, dir: undefined, ...frameFields({ ...f, justify: c.justify }, styles) });
+      const r = turnedRect(c, styles.title);
+      const there = (c.rot ?? 0) === quarterOf(c.dir) && c.boxH !== undefined && r.y1 >= band.y1 - 1 && r.y2 <= band.y2 + 1;
+      d.updateCaption(c.id, there ? { fit: 'shrink', inBox: c.inBox ?? { ...NO_MARGINS, dy: c.y - placeholderRect(c, styles.title).y1 } } : { rot: undefined, dir: undefined, ...frameFields({ ...f, justify: c.justify, vert: c.dir ?? f.vert }, styles) });
     }
   }
 
