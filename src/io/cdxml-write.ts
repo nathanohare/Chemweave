@@ -63,6 +63,7 @@ import { repeatGroups, repeatCount, repeatLabelPlace, withoutStrays } from '../c
 import { circleIn, circledRingsThroughBond, ellipseAxes, ringBonds, ringCircle } from '../chem/aromatic';
 import { newmanForFile } from '../design/newman';
 import { cleanIgnoredText, cleanTypesOff, ignoredTag, type Ignores } from '../warnings/control';
+import { slipsIn } from '../warnings/drawing-texts';
 import { bondWidths, cleanAnswers, docMapLook, labelBold, type DocStyle } from '../style';
 import { isMapNumber } from '../render/atom-marks';
 import { minOf, maxOf, pushAll } from './min-max';
@@ -580,7 +581,7 @@ class CdxmlWriter {
     const d = this.pageTag(ANSWERS_TAG, answers ? JSON.stringify(answers) : null);
     const off = cleanTypesOff(st.warningsOff);
     const e = this.pageTag(WARNINGS_OFF_TAG, off ? JSON.stringify(off) : null);
-    const slips = cleanIgnoredText(st.textIgnored);
+    const slips = slipsIn(this.doc, cleanIgnoredText(st.textIgnored));
     const f = this.pageTag(TEXT_IGNORED_TAG, slips ? JSON.stringify(slips) : null);
     return a || b || c || d || e || f;
   }
