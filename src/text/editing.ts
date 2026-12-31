@@ -80,6 +80,18 @@ const backspaceTo = (text: string, at: number): number => {
 };
 const isLow = (ch: string | undefined) => !!ch && ch.charCodeAt(0) >= 0xdc00 && ch.charCodeAt(0) <= 0xdfff;
 
+/** How each character of some runs looks: its position, formula style worked out, and italics. */
+export function charLooks(runs: TextRun[]): CharLook[] {
+  const looks: CharLook[] = [], partsOf = rt.formulaReader(runs);
+  for (const [k, r] of runs.entries()) {
+    const italic = !!r.italic;
+    if (r.sub || r.sup) for (let i = 0; i < r.text.length; i++) looks.push({ pos: r.sub ? 'sub' : 'sup', italic });
+    else if (r.formula) for (const p of partsOf(k)) for (let i = 0; i < p.text.length; i++) looks.push({ pos: p.pos, italic, derived: true });
+    else for (let i = 0; i < r.text.length; i++) looks.push({ pos: 'base', italic });
+  }
+  return looks;
+}
+
 export class TextEditing {
   t: RichText;
   anchor = 0;
@@ -967,13 +979,7 @@ export class TextEditing {
 
   looks(): CharLook[] {
     if (this.lookCache?.t === this.t) return this.lookCache.looks;
-    const looks: CharLook[] = [], partsOf = rt.formulaReader(this.t.runs);
-    for (const [k, r] of this.t.runs.entries()) {
-      const italic = !!r.italic;
-      if (r.sub || r.sup) for (let i = 0; i < r.text.length; i++) looks.push({ pos: r.sub ? 'sub' : 'sup', italic });
-      else if (r.formula) for (const p of partsOf(k)) for (let i = 0; i < p.text.length; i++) looks.push({ pos: p.pos, italic, derived: true });
-      else for (let i = 0; i < r.text.length; i++) looks.push({ pos: 'base', italic });
-    }
+    const looks = charLooks(this.t.runs);
     this.lookCache = { t: this.t, looks };
     return looks;
   }

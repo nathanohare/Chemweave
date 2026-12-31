@@ -182,7 +182,10 @@ describe('mentions of figures, tables and schemes, and warnings about the projec
     const s = p.dataSections[0];
     (s.data.general_procedures as Record<string, unknown>[]).push({ id: 'gp-2', name: 'general procedure  a', sentence: 'Made by {GP} as in @{t-deadbeef}.' });
     p.references.push({ id: 'r-x', type: 'article', authors: ['Smith, A.; Jones, B.'], year: '2010' });
-    const got = await projectWarnings(p);
+    const list = await projectWarnings(p);
+    // (each can be ignored by its own key)
+    expect(new Set(list.map((w) => w.key)).size).toBe(list.length);
+    const got = list.map(({ check, message, place, field }) => ({ check, message, place, field }));
     const opt: [string, string] = ['section', 's-c1aa3466'];
     expect(got).toEqual([
       { check: 'label', message: '“Table S1” (Reaction Optimization) has the same label as Reaction Optimization. Give one of them its own label, or let both be numbered automatically.', place: opt, field: '' },

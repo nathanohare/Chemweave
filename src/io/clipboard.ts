@@ -595,7 +595,7 @@ export function withoutBooks(c: Contents): Contents {
 /** A drawing as the NATIVE_FORMAT's text. */
 export function nativeDrawingText(part: Doc): string {
   const { kept, ...contents } = withoutBooks(part.contents());
-  return JSON.stringify({ app: 'Chemweave', v: NATIVE_VERSION, style: part.style, background: part.background, ...(part.textStyles?.body?.size !== undefined ? { shapeText: part.textStyles.body.size } : {}), contents, ...(kept ? { kept } : {}) });
+  return JSON.stringify({ app: 'Chemweave', v: NATIVE_VERSION, style: { ...part.style, pasteAnswers: undefined, warningsOff: undefined, textIgnored: undefined }, background: part.background, ...(part.textStyles?.body?.size !== undefined ? { shapeText: part.textStyles.body.size } : {}), contents, ...(kept ? { kept } : {}) });
 }
 
 /**
@@ -617,8 +617,8 @@ export function nativeDrawing(text: string): Doc | null {
     const contents = withoutBooks(sound);
     type Obj = Record<string, unknown>;
     const d = new Doc();
-    // (style settings only where they have the type and range a fresh drawing's have)
-    if (j.style && typeof j.style === 'object' && !Array.isArray(j.style)) Object.assign(d.style, soundStyle(j.style as Obj, d.style as unknown as Obj));
+    // (style settings only where they have the type and range a fresh drawing's have, and not what was answered or turned off for the file it was copied from)
+    if (j.style && typeof j.style === 'object' && !Array.isArray(j.style)) Object.assign(d.style, soundStyle({ ...j.style, pasteAnswers: undefined, warningsOff: undefined, textIgnored: undefined }, d.style as unknown as Obj));
     if (typeof j.background === 'string') d.background = j.background;
     // (copied from a slide: the size its shape text without one of its own had)
     if (typeof j.shapeText === 'number' && j.shapeText >= 0.01 && j.shapeText <= 4000) d.textStyles = { body: { size: j.shapeText } };

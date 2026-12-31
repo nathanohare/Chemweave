@@ -230,11 +230,15 @@ export class Speller {
   }
 
   setPersonal(words: Iterable<string>): void {
-    this.personal = new Set([...words].map(lookupKey));
+    const next = new Set([...words].map(lookupKey));
+    // (the same words again, from another editor: what each has checked stays good)
+    if (next.size === this.personal.size && [...next].every((w) => this.personal.has(w))) return;
+    this.personal = next;
     this.cache.clear();
   }
 
   ignore(word: string): void {
+    if (this.ignored.has(lookupKey(word))) return;
     this.ignored.add(lookupKey(word));
     this.cache.clear();
   }
