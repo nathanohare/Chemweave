@@ -2388,8 +2388,9 @@ class Writer {
       ? this.paras({ id: 0, x: 0, y: 0, runs: s.text!.runs, paras: s.text!.paras, justify }, { size: textSize, font: doc.style.captionFont || 'Arial' }, textSize, this.measure, this.hlink, this.clr)
       : `<a:p><a:pPr algn="${algn}"/><a:endParaRPr ${lang} sz="${szOf(textSize)}" dirty="0"/></a:p>`;
     const anchor = s.textValign === 'top' ? 't' : s.textValign === 'bottom' ? 'b' : 'ctr';
-    const ins = def.prst ? 3.6 : 0;
-    const bodyPr = `<a:bodyPr wrap="square" lIns="${emu(ins)}" tIns="${emu(ins)}" rIns="${emu(ins)}" bIns="${emu(ins)}" rtlCol="0" anchor="${anchor}"><a:noAutofit/></a:bodyPr>`;
+    // (a coefficient of a π orbital is one short line in a box that just fits it: never wrapped)
+    const line = !!s.orb?.pi?.mark, ins = def.prst && !line ? 3.6 : 0;
+    const bodyPr = `<a:bodyPr wrap="${line ? 'none' : 'square'}" lIns="${emu(ins)}" tIns="${emu(ins)}" rIns="${emu(ins)}" bIns="${emu(ins)}" rtlCol="0" anchor="${anchor}"><a:noAutofit/></a:bodyPr>`;
     const { id: _, x1: _a, y1: _b, x2: _c, y2: _d, ...look } = s;
     if (look.picFill) look.picFill = { ...look.picFill, src: '' };
     const plain = s.text?.runs.map((r) => r.text).join('') ?? '';

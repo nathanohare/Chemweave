@@ -1585,6 +1585,8 @@ export interface OrbitalTag {
   fixed?: boolean;
   /** This part is nearer the reader than the structure, and is drawn over it. */
   front?: boolean;
+  /** Seen in perspective: see-through, for the label it lies over (or, of a π system, as its other lobes are where their saturation is compared). */
+  veil?: boolean;
   /** All of it is drawn behind the structure, wherever its lobes are in space. */
   behind?: boolean;
   /** A p orbital seen in perspective whose lobes are drawn at their full length, facing the viewer, whatever the angle they are seen at (a π system's: PiTag.side). */
@@ -1605,6 +1607,26 @@ export interface PiTag {
   side?: boolean;
   /** Every lobe the same size, whatever its coefficient. */
   equal?: boolean;
+  /** The lobes are the more saturated the larger their coefficient is: the coefficients at the low and the high end of the gradient. */
+  tone?: [number, number];
+  /** Those are the orbital's own smallest and largest, whichever orbital is shown. */
+  rel?: boolean;
+  /** The coefficient that was at the high end before, for when they aren't any more. */
+  top?: number;
+  /** How saturated and how see-through the lobes are at the low end, then at the high one (0 to 1), where it isn't the usual. */
+  ends?: number[];
+  /** The lobes start at the middle of their atom, over its label, the near ones see-through; else clear of the label. */
+  center?: boolean;
+  /** Its place among the object's lobes from the back to the front, as they were drawn: they are put in order again once another is right, and not for one moved by hand. */
+  rank?: number;
+  /** Lobes sized by coefficient: those shorter than this share of the largest are left out. */
+  cut?: number;
+  /** Which atoms have their coefficient written beside them: those with no lobe for their coefficient (or that the blended surface leaves out), or all. Not set in a drawing made before there were any. */
+  coef?: 'none' | 'left' | 'all';
+  /** One of those numbers, not a lobe. */
+  mark?: boolean;
+  /** Where that number was put, as its pin has it (Pin.at): one that is elsewhere was moved by hand, and stays. */
+  at?: [number, number];
   /** Only these atoms of a longer π system, picked by hand. */
   part?: boolean;
   /** Deleted by hand: a part with nothing to see, so the object still knows the atom. */
@@ -1929,7 +1951,9 @@ export const takesAction = (s: Shape): boolean => (s.kind === 'geo' || ((s.kind 
  * Can this shape be turned to any angle (Slides and Design, and an orbital's lobes anywhere),
  * keeping its box and turning it as a whole? (An orbital's lobe stuck to its atom turns too.)
  */
-export function turnsFreely(s: Pick<Shape, 'kind' | 'chart' | 'table' | 'ring' | 'frame'>): boolean {
+export function turnsFreely(s: Pick<Shape, 'kind' | 'chart' | 'table' | 'ring' | 'frame'> & { orb?: OrbitalTag }): boolean {
+  // (a coefficient written beside an atom stays upright, as the atoms' labels do)
+  if (s.orb?.pi?.mark) return false;
   return (s.kind === 'rect' || s.kind === 'oval' || s.kind === 'geo' || s.kind === 'picture') && !s.chart && !s.frame;
 }
 
@@ -3138,6 +3162,13 @@ export class Doc {
       }
     } else {
       const m = this.mapOf(kind);
+      // (a charge is written beside the lobes on its atom: chem/lobe-room.ts)
+      if (kind === 's' && !this.allDirty) for (const s of [m.get(id), e] as (Shape | null | undefined)[]) {
+        if (!s?.orb || s.pin?.on !== 'atom' || s.orb.pi?.mark) continue;
+        // (or those of other atoms, which can reach over it)
+        const reach = Math.hypot(s.x2 - s.x1, s.y2 - s.y1) / 2 + 4 * this.style.labelSize;
+        for (const at of this.atomsNear({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }, reach)) if (at.charge || at.label) this.dirtyAtoms.add(at.id);
+      }
       if (e) m.set(id, e);
       else m.delete(id);
     }

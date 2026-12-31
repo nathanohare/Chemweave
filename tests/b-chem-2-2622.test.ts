@@ -239,13 +239,15 @@ describe('orbitals', () => {
     doc.edit('Hydrogen bond', () => doc.updateBond(bonds[1], { display: 'hydrogen' }));
     expect(on()).toEqual(new Set(atoms.slice(0, 2)));
   });
-  it('seen end-on go behind the label of their own atom', () => {
+  it('seen end-on are see-through over the label of their own atom', () => {
     const { doc, atoms } = build([{}, { z: 7 }, {}], [[0, 1, 1], [1, 2, 1]]), ids = orbital(doc, atoms[1]);
     turn(doc, [1, 0, 0], 1);
     turn(doc, [1, 0, 0], -1);
     const near = shapesOf(doc, ids).filter((s) => s.orb!.up && Math.abs(s.orb!.up[2]) > 0.9);
     expect(near.length).toBe(2);
-    expect(near.map((s) => belongsOver(doc, s, true))).toEqual([false, false]);
+    // (the one toward the reader is over the structure, where it is, and the N can be read through it)
+    expect(near.map((s) => belongsOver(doc, s, true)).sort()).toEqual([false, true]);
+    expect(near.map((s) => [!!s.orb!.front, s.transparency ?? 0]).sort()).toEqual([[false, 0], [true, 0.4]]);
     // (a carbon with no label has nothing to cover)
     const plain = build([{}, {}, {}], [[0, 1, 1], [1, 2, 1]]), on = orbital(plain.doc, plain.atoms[1]);
     turn(plain.doc, [1, 0, 0], 1);

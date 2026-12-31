@@ -75,6 +75,22 @@ function told(doc: Doc) {
 }
 
 describe.each(Object.keys(TRIPS))('saved in %s', (format) => {
+  it('the coefficients beside a π system’s atoms are the same numbers in the same places, still the orbital’s', async () => {
+    const { doc, atoms } = build([{}, {}, {}, {}, {}, {}, { z: 8 }], [[0, 1, 2], [1, 2, 1], [2, 3, 2], [3, 4, 1], [4, 5, 2], [5, 0, 1], [0, 6, 1]], 6);
+    addPi(doc, atoms, { level: 1, cut: 0.75, coef: 'left', size: 11 });
+    const numbers = (d: Doc) => { const x0 = Math.min(...[...d.atoms.values()].map((a) => a.x)), y0 = Math.min(...[...d.atoms.values()].map((a) => a.y)); return piParts(d).filter((s) => s.orb!.pi!.mark).map((s) => [s.text!.runs.map((r) => r.text).join(''), s.text!.runs[0].color, s.text!.runs[0].size, Math.round((s.x1 + s.x2) / 2 - x0), Math.round((s.y1 + s.y2) / 2 - y0), s.rot ?? 0, !!s.pin]).sort(); };
+    const was = numbers(doc);
+    expect(was.length).toBeGreaterThan(1);
+    const back = await TRIPS[format](doc);
+    expect(numbers(back)).toEqual(was);
+    // (and once opened, they rotate about their atoms and stay upright)
+    turn(back, [0, 0, 1], 90);
+    expect(numbers(back).every((n) => n[5] === 0 && n[6])).toBe(true);
+    expect(numbers(back)).toHaveLength(was.length);
+    back.edit('All', () => redrawPi(back, piParts(back), { coef: 'all' }));
+    expect(numbers(back)).toHaveLength(7);
+  });
+
   it('a π system’s orbital is the same object, and is redrawn with its hand-painted lobe', async () => {
     const doc = allyl(), back = await TRIPS[format](doc);
     expect(told(back)).toEqual(told(doc));
@@ -120,7 +136,7 @@ describe('what a damaged file says', () => {
   });
 
   it('values that aren’t sound are left off, and the rest kept', () => {
-    expect(soundPiTag({ level: 0, c: 0.5, e: 9, h: 'x', k: [[0, 1, 1e9], [0, 1], 'k', [0, 1, 0.8], [-1, 1, 1]], electrons: -3, set: '__proto__', side: 'yes', equal: 1, part: {} })).toEqual({ level: 0, c: 0.5, k: [[0, 1, 0.8]] });
+    expect(soundPiTag({ level: 0, c: 0.5, e: 9, h: 'x', k: [[0, 1, 1e9], [0, 1], 'k', [0, 1, 0.8], [-1, 1, 1]], electrons: -3, set: '__proto__', side: 'yes', equal: 1, part: {}, cut: 1e9, coef: '__proto__', mark: 1 })).toEqual({ level: 0, c: 0.5, k: [[0, 1, 0.8]] });
     const k = Array.from({ length: 1e5 }, () => [0, 1, 1]);
     expect(soundPiTag({ level: 0, c: 0.5, k })!.k!.length).toBeLessThanOrEqual(4 * MAX_PI_ATOMS);
   });
@@ -173,4 +189,13 @@ describe('lobes in no group, put into one group in PowerPoint', () => {
     for (const s of piParts(two)) ids.set(s.orb!.id, (ids.get(s.orb!.id) ?? 0) + 1);
     expect([...ids.values()]).toEqual([8, 8]);
   });
+});
+
+it('a coefficient is written for PowerPoint as one line, never wrapped in its small box', async () => {
+  const { doc, atoms } = polyene(4), deck = Deck.blank(new Doc());
+  addPi(doc, atoms, { level: 1, coef: 'all' });
+  const x = strFromU8(unzipSync(await writePptx({ size: deck.size, master: deck.master, slides: [{ layout: 'blank', doc, notes: '' }] }, pptxOpts))['ppt/slides/slide1.xml']);
+  const numbers = x.match(/<p:sp>.*?<\/p:sp>/gs)!.filter((s) => /<a:t>−?0\.\d\d<\/a:t>/.test(s));
+  expect(numbers).toHaveLength(4);
+  for (const s of numbers) expect(s).toMatch(/<a:bodyPr wrap="none" lIns="0" tIns="0" rIns="0" bIns="0"/);
 });
