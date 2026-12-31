@@ -28,7 +28,7 @@ import { coveringCell, isCovered, rowSpanOf, spanOf, tableColumnLimit, wideTable
 import { dataUrl, fromDataUrl, imageSize, pictureMime, turnedSize } from '../render/images';
 import { bytesHash, sameBytes } from './ooxml';
 import { eqLook, eqPos, type EqLook } from './eq-field';
-import { equationText, eqWithin, isEq, plainOfEq } from './phonetic';
+import { equationText, eqWithin, isEq, isEqCode, plainOfEq } from './phonetic';
 import { MOST_UNPACKED_IN_ALL, unpackBudget } from './inflate-capped';
 import { bmpOfDib, dibInWmf, emfInWmf } from '../render/wmf-read';
 import { uprightPicture } from '../render/upright';
@@ -331,12 +331,36 @@ interface ListLines { at: number; o: Extract<DocObject, { kind: 'toc' | 'tof' | 
 /** The most list fields looked at to be made live (each is worked out from the whole text); the rest keep their lines. */
 const MAX_LISTS = 100;
 
+/** Spaces a field's result starts with, and the look they were read in, with those of fields in it that ended, each field's as its own list (Field.lead): joined
+ *  without a copy, so that many fields, side by side or one in another, are read in step with their number. */
+interface LeadPiece { text: string; st: CharState }
+type Lead = (LeadPiece | Lead)[];
+/** The pieces of such spaces in order. */
+function leadPieces(lead: Lead): LeadPiece[] {
+  const out: LeadPiece[] = [], open: { of: Lead; at: number }[] = [{ of: lead, at: 0 }];
+  // bounded: each list is gone through once
+  while (open.length) {
+    const top = open[open.length - 1];
+    if (top.at >= top.of.length) { open.pop(); continue; }
+    const x = top.of[top.at++];
+    if (Array.isArray(x)) open.push({ of: x, at: 0 }); else out.push(x);
+  }
+  return out;
+}
+/** Whether blank text of a field that begins in `outer` waits after spaces there, or in a field round that (Field.lead). */
+const leadWaits = (outer: Field | null): boolean => !!outer && !outer.shown && (!!outer.lead || !!outer.waits);
+
 interface Field {
   inst: string; depth: number; link?: string; outer: Field | null;
   /** Its result showed something (text or an object). */
   shown?: boolean;
   /** Whether it is an EQ field (found once), and the spaces its result starts with, shown once something follows them. */
-  eq?: boolean; lead?: { text: string; st: CharState }[];
+  eq?: boolean; lead?: Lead;
+  /** Whether a field round it that has shown nothing yet had such spaces (lead) when this one began: they change only once something is shown (outerLead), so
+   *  the fields round it, thousands in a crafted file, are not gone through for every space. */
+  waits?: boolean;
+  /** Its instruction is an EQ field's (isEqCode). */
+  eqCode?: boolean;
   /** Its result has hidden text. */
   hidden?: boolean;
   /** Its instruction, read so far, is inside a quoted argument. */
@@ -979,7 +1003,7 @@ class RtfReader {
       // (one with hidden text in its result, and nothing else, shows nothing)
       if (!this.field.shown && !this.field.hidden) { this.symbolField(this.field.inst); this.overlaidField(this.field.inst); }
       // (blank all through: its spaces wait with those round it)
-      if (!this.field.shown && !this.field.entry && this.field.lead && this.field.outer && !this.field.outer.shown) this.field.outer.lead = [...(this.field.outer.lead ?? []), ...this.field.lead];
+      if (!this.field.shown && !this.field.entry && this.field.lead && this.field.outer && !this.field.outer.shown) { (this.field.outer.lead ??= []).push(this.field.lead); this.field.waits = true; }
       if (this.field.shown && this.field.outer && !this.field.entry) this.field.outer.shown = true;
       if (this.field.hidden && this.field.outer) this.field.outer.hidden = true;
       // (a contents or an index with no result text)
@@ -1018,18 +1042,16 @@ class RtfReader {
     }
   }
 
-  /** Whether a field round `inner` holds spaces that wait for text (Field.lead): blank text of `inner` waits after them. */
-  private leadWaits(inner: Field): boolean {
-    for (let f = inner.outer; f && !f.shown; f = f.outer) if (f.lead) return true;
-    return false;
-  }
-
   /** The spaces that this field's result and those of the fields round it start with (Field.lead), now that something follows them: before it. */
   private outerLead(): void {
-    const inner = this.field, st = this.st, waits: { of: Field; lead: NonNullable<Field['lead']> }[] = [];
-    for (let f = inner; f && !f.shown; f = f.outer) if (f.lead) { waits.push({ of: f, lead: f.lead }); f.lead = undefined; }
+    const inner = this.field, st = this.st, waits: { of: Field; lead: Lead }[] = [];
+    for (let f = inner, more = true; f && more && !f.shown; f = f.outer) {
+      if (f.lead) { waits.push({ of: f, lead: f.lead }); f.lead = undefined; }
+      more = !!f.waits;
+      f.waits = false;
+    }
     // (each with the look and the tracked change it was read with)
-    for (const { of, lead } of waits.reverse()) for (const x of lead) {
+    for (const { of, lead } of waits.reverse()) for (const x of leadPieces(lead)) {
       of.shown = true;
       this.field = of;
       this.st = x.st;
@@ -1052,7 +1074,7 @@ class RtfReader {
    * a citation's own instruction, the character is part of that.
    */
   private symbolField(inst: string): void {
-    const within = this.st.dest === 'fldinst' && this.field?.outer && MARK_FIELD.test(this.field.outer.inst) ? this.field.outer : null;
+    const within = this.st.dest === 'fldinst' && this.field?.outer && !isEqCode(this.field.outer, this.field.outer.inst) && MARK_FIELD.test(this.field.outer.inst) ? this.field.outer : null;
     const got = this.st.dest === 'text' || within ? symbolSign(inst, this.fontName()) : null;
     if (!got) return;
     this.signFont = got.font;
@@ -1067,7 +1089,7 @@ class RtfReader {
   /** An EQ field with no result: the text it is on where it lays characters over one another (Word's phonetic guides and enclosed characters), else its equation; one that can't be read is said to be left out (equationText). */
   private overlaidField(inst: string): void {
     const outer = this.st.dest === 'fldinst' ? this.field?.outer : null;
-    if (outer && isEq(outer.inst)) {
+    if (outer && isEqCode(outer, outer.inst)) {
       if (this.field?.gone && !outer.gone) return;
       const sign = symbolSign(inst, this.fontName());
       eqWithin({ get inst() { return outer.inst; }, set inst(v) { outer.inst = v; }, looks: (outer.looks ??= []) }, { inst, looks: this.field?.looks ?? [] }, equationText(inst, this.field?.looks), sign && !sign.sign ? (rt.isSymbolFont(sign.font ?? this.fontName()) ? rt.fromSymbolFont(sign.ch) : sign.ch) : undefined);
@@ -1102,7 +1124,7 @@ class RtfReader {
   private instruction(f: Field, t: string): void {
     if (!f.inst) f.gone = this.st.deleted;
     // (its first words too, which say what the whole field looks like)
-    if (isEq(f.inst) || (f.inst.length < 4 && isEq(f.inst + t))) {
+    if (isEqCode(f, f.inst) || (f.inst.length < 4 && isEq(f.inst + t))) {
       // (a part of it deleted with Track Changes is no part of it now)
       if (this.st.deleted && !f.gone) return;
       eqLook((f.looks ??= []), f.inst.length, eqPos(this.st.sup, this.st.sub, this.st.raise), rt.isSymbolFont(this.fontName()));
@@ -1279,10 +1301,10 @@ class RtfReader {
     if (!t.trim() && !this.ownSign && this.field && !this.field.shown && symbolSign(this.field.inst, '')) return;
     // (an EQ field's too, overlaidField; before other text they are text)
     if (this.field && !this.field.shown) {
-      if (!t.trim() && ((this.field.eq ??= !!equationText(this.field.inst)) || this.field.lead || this.leadWaits(this.field))) {
-        const lead = (this.field.lead ??= []);
+      if (!t.trim() && ((this.field.eq ??= !!equationText(this.field.inst)) || this.field.lead || this.field.waits)) {
+        const lead = (this.field.lead ??= []), last = lead[lead.length - 1];
         // (past a thousand pieces, which no program writes, the rest have the look of the last)
-        if (lead.length < 1000) lead.push({ text: t, st: { ...this.st } }); else lead[lead.length - 1].text += t;
+        if (lead.length < 1000 || Array.isArray(last)) lead.push({ text: t, st: { ...this.st } }); else last.text += t;
         return;
       }
     }
@@ -1736,7 +1758,7 @@ class RtfReader {
     if (st.dest === 'xe' || st.dest === 'txe') {
       if (w === 'txe') st.dest = 'txe';
       // (a field in the entry's text, a phonetic guide's: what it shows is part of it)
-      else if (w === 'field') this.field = { inst: '', at: this.i, depth: this.stack.length, outer: this.field, entry: true };
+      else if (w === 'field') this.field = { inst: '', at: this.i, depth: this.stack.length, outer: this.field, waits: leadWaits(this.field), entry: true };
       else if (w === 'fldinst' && this.field?.entry) st.dest = 'fldinst';
       else if (w === 'bxe') this.entry.bold = on;
       else if (w === 'ixe') this.entry.italic = on;
@@ -1817,7 +1839,7 @@ class RtfReader {
       case 'stylesheet': st.dest = 'stylesheet'; this.sheetDepth = this.stack.length; return;
       case 'pict': st.dest = 'pict'; this.pict = { hex: '', bins: [] }; return;
       case 'xe': if (st.dest === 'text') { st.dest = 'xe'; this.entry = { text: '', see: '' }; } return;
-      case 'field': this.field = { inst: '', at: this.i, depth: this.stack.length, outer: this.field, ...(st.dest === 'fldinst' || this.field?.inCode ? { inCode: true } : {}) }; return;
+      case 'field': this.field = { inst: '', at: this.i, depth: this.stack.length, outer: this.field, waits: leadWaits(this.field), ...(st.dest === 'fldinst' || this.field?.inCode ? { inCode: true } : {}) }; return;
       case 'fldinst': st.dest = 'fldinst'; return;
       // a HYPERLINK field's result is the text of a link (RTF 1.9.1, Fields: \fldrslt); another field in it is in the link too
       case 'fldrslt': {
