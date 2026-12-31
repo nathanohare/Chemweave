@@ -231,12 +231,13 @@ export class MemoryFolder implements SiFolder {
     const r = inside(rel);
     if (r === null) return [];
     const out = new Map<string, boolean>();
+    // (every file of the project is looked at for each folder listed: the least possible for each)
+    const under = r && r + '/';
     for (const k of this.files.keys()) {
-      if (r && !k.startsWith(r + '/')) continue;
-      const rest = r ? k.slice(r.length + 1) : k;
-      const [first, ...more] = rest.split('/');
+      if (!k.startsWith(under)) continue;
+      const cut = k.indexOf('/', under.length), first = k.slice(under.length, cut < 0 ? undefined : cut);
       if (!opts?.hidden && first.startsWith('.')) continue;
-      out.set(first, (out.get(first) ?? false) || more.length > 0);
+      out.set(first, cut >= 0 || (out.get(first) ?? false));
     }
     return [...out].map(([name, folder]): FolderEntry => (folder ? { name, folder } : { name, folder, size: this.files.get(r ? `${r}/${name}` : name)!.length, change: this.changedAt(r ? `${r}/${name}` : name) }))
       .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
