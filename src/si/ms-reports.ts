@@ -2195,17 +2195,14 @@ export function reportRemoved(value: Record<string, unknown>, file: string): voi
 }
 
 /**
- * Whether the found m/z is the calculated one, `calc`, itself. One from a file is compared as the file gives it, with more decimals than the box shows
- * where it has them, as two real values are often equal to four; one with fewer than four says too little.
+ * Whether the found m/z (`found`, the number in the Found box) is the calculated one, `calc`, itself. One from a file is compared as the file gives
+ * it, where that has more than the four decimals the box shows: two real values are too often equal to four. One typed with fewer than four says too little.
  */
-export function isCalculatedMz(value: Record<string, unknown>, calc: number): boolean {
-  const kept = foundIsFromReport(value) ? Number((value[FOUND_FROM_KEY] as Record<string, unknown>).mz) : null;
-  // (only the digits: a box may hold "166,0863")
-  const text = kept !== null && r6(kept) !== Number(formatMz(kept)) ? String(kept) : String(value.found ?? '').trim().replace(',', '.');
-  const places = /^\d+\.(\d+)$/.exec(text)?.[1].length ?? 0;
-  if (places < 4) return false;
-  // (programs' atomic masses differ a little in the fifth decimal)
-  return places === 4 ? text === formatMz(calc) : Math.abs(Number(text) - calc) < 2e-5;
+export function isCalculatedMz(value: Record<string, unknown>, found: number, calc: number): boolean {
+  const mz = foundIsFromReport(value) ? Number((value[FOUND_FROM_KEY] as Record<string, unknown>).mz) : found;
+  if (mz === found && !/[.,]\d{4}/.test(String(value.found))) return false;
+  // (programs' atomic masses differ a little in the fifth decimal, and a file may keep its values as 32-bit numbers, of about 7 digits)
+  return mz === Number(formatMz(mz)) ? formatMz(mz) === formatMz(calc) : Math.abs(mz - calc) < Math.max(2e-5, calc * 6e-8);
 }
 
 /** When the found m/z was typed and differs from the reports' value by more than the tolerance: the warning ('' otherwise). */
