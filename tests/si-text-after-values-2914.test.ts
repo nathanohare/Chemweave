@@ -1,5 +1,5 @@
 // Import SI: what is said after a melting point and other values is kept as text, not dropped.
-// no source needed: made-up values; only the words after them are checked
+// no source needed: the values are only typed in; what is checked is the words after them
 import { describe, expect, it } from 'vitest';
 import { newCompound, parseData } from '../src/si/si-import';
 
@@ -13,7 +13,13 @@ describe('text after a value in Import SI', () => {
     ['mp 120–122 °C dec.', '120–122', ['dec.']],
     ['mp 120 °C (EtOAc) with decomposition', '120', ['with decomposition']],
     ['mp 120 °C (EtOAc), lit. 119 °C.', '120', ['lit. 119 °C.']],
-    // (nothing after it, nothing kept)
+    // (nothing after it, nothing kept: its unit in another writing, a citation's number and the next value's first words are none)
+    ['mp 120–122 oC.', '120–122', []],
+    ['mp 120–122 ºC.', '120–122', []],
+    ['mp 120–122 deg C; Rf 0.3 (EtOAc).', '120–122', []],
+    ['mp 120 °C.5', '120', []],
+    ['mp 120 °C. The enantiomeric excess was determined to be 94%.', '120', []],
+    ['mp 120 °C. Specific rotation [α]D20 +12.3 (c 1.0, CHCl3).', '120', []],
     ['mp 120–122 °C.', '120–122', []],
     ['mp 120 °C; Rf 0.3 (EtOAc).', '120', []],
   ])('is kept after a melting point: %s', (text, mp, left) => {
@@ -36,5 +42,24 @@ describe('text after a value in Import SI', () => {
     const c = read('Yield 90%, ee (HPLC, AD-H), −94% (S,S) major');
     expect(c.values.yield?.percent).toBe('90');
     expect(c.unrecognised).toEqual(['ee (HPLC, AD-H), −94% (S,S) major']);
+  });
+  it('sentences with a number are kept too, not those that give its values', () => {
+    const hrms = 'HRMS (ESI) calcd for C7H7O2 123.0441, found 123.0440.';
+    expect(read(`${hrms} The compound is unstable. Stored at 4 °C.`).unrecognised).toEqual(['The compound is unstable', 'Stored at 4 °C.']);
+    const c = read(`${hrms} Adduct: [M+H]+.`);
+    expect([c.values.hrms?.adduct, c.unrecognised]).toEqual(['[M+H]+', []]);
+  });
+  it('a sentence after the IR bands is not one of them', () => {
+    const c = read('IR (neat) 3300, 1700 cm−1. The compound is unstable.');
+    expect(c.values.ir?.bands).toBe('3300, 1700');
+    expect(c.unrecognised).toEqual(['The compound is unstable']);
+  });
+  it.each([
+    ['White solid (45 mg, 90%, 5:1 rr (determined by 1H NMR, crude), 10:1 dr).', ['5:1 rr (determined by 1H NMR, crude)']],
+    ['Yield 90%, ee (HPLC, AD-H), −94% (S,S) major, 10:1 dr.', ['ee (HPLC, AD-H), −94% (S,S) major']],
+  ])('lists what is read once: %s', (text, left) => {
+    const c = read(text);
+    expect(c.values.dr?.value).toBe('10:1');
+    expect(c.unrecognised).toEqual(left);
   });
 });

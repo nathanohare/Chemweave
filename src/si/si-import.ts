@@ -1261,7 +1261,8 @@ function readMp(textIn: string): { value: Values; left: string } {
   const closes = inBracket ? /^[^()]{0,120}\)/.exec(text.slice(m.end))?.[0] : undefined;
   if (closes && strip(closes.slice(0, -1), ' ,;')) left.push(strip(closes.slice(0, -1), ' ,;'));
   const rest = text.slice(m.end + (closes?.length ?? 0));
-  let tail = lstrip(scale && !closes ? rest.replace(/^\s?[FK]/, '') : rest, ' .,;');
+  // (its unit in another writing, "120 oC", "120 ºC" or "120 deg C", says no more)
+  let tail = lstrip(scale && !closes ? rest.replace(/^\s?[FK]/, '') : rest.replace(/^\s?(?:[°º˚◦∘]\s?C?|℃|[o0]\s?C|deg(?:rees?)?\.?(?:\s?C)?)(?![A-Za-z])/, ''), ' .,;');
   while (/^[([]/.test(tail)) {
     const square = tail[0] === '[' ? /^\[([^\]]*)\]?/.exec(tail)! : null;
     const [inside, end] = square ? [square[1], square[0].length] : paren(tail, 0);
@@ -1272,7 +1273,8 @@ function readMp(textIn: string): { value: Values; left: string } {
     tail = lstrip(tail.slice(end), ' .,;');
   }
   // (whatever else is said after it, "dec." or a sentence: no box holds it)
-  if (tail) left.push(strip(tail, ' ,;'));
+  // (but for a citation's number, "120 °C.5")
+  if (tail && !/^\d{1,3}(?:\s?[-–,]\s?\d{1,3}){0,5}\.?$/.test(tail)) left.push(strip(tail, ' ,;'));
   return { value, left: left.join(passed ? '; ' : ' ') };
 }
 
@@ -1571,20 +1573,31 @@ function unreadSelectivity(textIn: string, values: Values, inYield: boolean): st
   const text = selectivityText(withoutAnother(textIn).text), dr = drSpans(text, String(values.dr?.value ?? ''));
   const read = blanked(text, [...eeSpans(text), ...dr.value, ...dr.method]);
   const out: string[] = [];
+  let past = 0;
   // (split at commas and semicolons, but not in a number, "5,5:1", or in brackets that hold none, "20:1 dr (isolated)", and at the ends of sentences)
   for (const m of text.matchAll(/(?:\([^(),;]{0,60}\)|\d,(?=\d)|[^,;])+/g)) {
     let at = m.index;
     for (const part of m[0].split(/(?=\. [A-Z\d<>])/)) {
       const left = read.slice(at, at + part.length), from = at;
       at += part.length;
+      if (from < past) continue;
       if (!search(inYield ? SELECTIVITY : OTHER_SELECTIVITY, left) && !(inYield && /\d\s?:\s?\d/.test(left))) continue;
       // (only what was not read, where that is a value of its own: the "5:1 rr" of "10:1 dr 5:1 rr")
       const rest = strip(left, ' ,;.)(');
       let own = strip(part, ' ,;.');
       if (/^[<≤>≥]?\s?\d/.test(rest)) own = strip(part.slice(left.length - left.trimStart().length, left.trimEnd().length), ' ,;.');
       if ((own.match(/\(/g)?.length ?? 0) < (own.match(/\)/g)?.length ?? 0)) own = own.replace(/\)$/, '');
-      // (cut in a bracket, "ee (HPLC, AD-H), −94% (S,S) major": kept to the end, not to lose the value after it)
-      if ((own.match(/\(/g)?.length ?? 0) > (own.match(/\)/g)?.length ?? 0)) { out.push(strip(text.slice(text.indexOf(own, from)), ' ,;.')); return out; }
+      // (cut in a bracket: kept to the bracket's end, and with the value after it where the label has none yet, "ee (HPLC, AD-H), −94% (S,S) major")
+      const start = text.indexOf(own, from), open = own.indexOf('(');
+      if (open >= 0 && start >= from && (own.match(/\(/g)?.length ?? 0) > (own.match(/\)/g)?.length ?? 0)) {
+        const [inside, end] = paren(text.slice(start + open), 0);
+        if (inside && !/\s{3}/.test(inside)) {
+          let to = start + open + end;
+          if (!/\d/.test(own.slice(0, open))) to += /^\s?,?\s?[<≤>≥]?\s?[-−–]?\s?\d{1,3}(?:\.\d{1,3})?\s?%(?:\s?\([^()]{0,20}\))?[^,;.()%]{0,40}/.exec(read.slice(to))?.[0].length ?? 0;
+          own = strip(text.slice(start, to), ' ,;.');
+          past = to;
+        }
+      }
       if (listed.includes(own) && from < listedAt + listed.length && at > listedAt) continue;
       // ("99% de" is in the yield's note already)
       if (!String(values.yield?.note ?? '').includes(own) || !search(OTHER_SELECTIVITY, own)) out.push(own);
@@ -1655,13 +1668,10 @@ function sentencesOf(piece: string): string[] {
   }
   return out;
 }
-/** The sentences at a value's end that hold no number, so nothing its boxes take: "The sample was dried before analysis." */
-function saidAfter(piece: string): string {
-  const parts = sentencesOf(piece);
-  let k = parts.length;
-  while (k > 1 && !/\d/.test(parts[k - 1])) k--; // bounded: the sentences
-  return parts.slice(k).join('. ');
-}
+/** The sentences after a mass, analysis or CCDC number that give none of its values, "The sample was dried before analysis." */
+const saidAfter = (piece: string): string[] => sentencesOf(piece).slice(1).filter((t) => /[a-z]{3}/.test(t) && !/calc|\bfound(?!\sto\b)|m\/z|requires|[[(]M\b|CCDC|\badduct|\bion\b|\banal\b/i.test(t));
+/** The first words of the next value, left at the end of this one: "The" of "The enantiomeric excess was", "Specific" of "Specific rotation". */
+const LEADS_ON = /([.;]\s?)(?:(?:(?:The|All|Its|Chiral|Specific|Optical|rotation|Analytical|TLC|NMR|HPLC|SFC|GC)\s?){1,4}|\{1H\})$/i;
 /** Whether a sentence, or a part of one up to a semicolon, gives the compound's purity, "Purity 98% by GC", not the ee by another name ("enantiomeric purity") nor retention times. */
 const isPurity = (t: string): boolean => /\bpurity\b/i.test(t) && !/\b(?:enantio\w*|optical|chiral|peak)\s+purity\b|\b(?:ee|er)\b|\bt\s?_?\{?R(?![aeiou])/i.test(t);
 /** The sentences after an ee's own, each in its parts that give a purity and the rest. */
@@ -1897,15 +1907,17 @@ export function parseData(textIn: string, into: ImportedCompound): void {
       else if (strip(rest, ' .;,')) into.unrecognised.push(strip(rest));
     }
   }
-  for (const [kind, start, end] of spans) {
+  for (const [k, [kind, start, end]] of spans.entries()) {
     let piece = strip(text.slice(start, end));
+    const alone = kind === 'hrms' || kind === 'ea' || kind === 'xray';
+    if (k + 1 < spans.length && (alone || kind === 'mp')) piece = piece.replace(LEADS_ON, '$1');
     // A label for the next value written at the end of this one ("…; minor isomer:")
     let nextLabel = '';
     const lm = search(LABEL_BEFORE, piece);
     if (lm && kind !== 'references') { nextLabel = lm.group('label')!; piece = rstrip(piece.slice(0, lm.index)); }
     piece = rstrip(piece, ' ;,');
     if (!parseItem(kind, piece, into, labelNext)) into.unrecognised.push(piece);
-    else if (kind === 'hrms' || kind === 'ea' || kind === 'xray') { const said = saidAfter(piece); if (said) into.unrecognised.push(said); }
+    else if (alone) pushAll(into.unrecognised, saidAfter(piece));
     labelNext = nextLabel;
   }
   // (kept as printed: "5,5:1", not as it was read, 5.5:1)
@@ -2161,6 +2173,9 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     }
     if (!Object.keys(value).length) return false;
     if (kind in values) return false;
+    // ("1700. The band moved on standing": a sentence after the bands is none)
+    const bands = kind === 'ir' ? String(value.bands ?? '') : '', ends = bands.search(/\.\s[A-Z][a-z]/);
+    if (ends > 0) { value.bands = bands.slice(0, ends); into.unrecognised.push(strip(bands.slice(ends + 1))); }
     values[kind] = value;
     // (what was read of it is kept; what no box holds is shown with the unrecognized text)
     if (own && dr) pushAll(into.unrecognised, dr.left ? [...own.parts, dr.left] : own.parts);

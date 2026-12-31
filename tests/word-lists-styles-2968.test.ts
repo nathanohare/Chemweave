@@ -38,5 +38,7 @@ describe('a character style given a size', () => {
     // (the table's own size is still changed, and in a table with no other words)
     expect(sizes([[[10, true]], [[10, false]]])).toEqual([[16], [10]]);
     expect(sizes([[[10, true]]])).toEqual([[16]]);
+    // (a heading row of its own size, and every other cell in the style)
+    expect(sizes([[[12, false]], [[10, true]], [[10, true]]])).toEqual([[12], [16], [16]]);
   });
 });
