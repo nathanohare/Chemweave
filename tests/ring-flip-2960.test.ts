@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { Molecule, Resources } from 'openchemlib';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { numberedLike, renumberings } from '../src/chem/conformer-rank';
 import { withBondRotamers } from '../src/chem/bond-rotamers';
 import { buildModel, DEFAULT_SEARCH, searchModel, type Model3d } from '../src/chem/model3d-build';
 import { newmanConformers } from '../src/chem/newman';
@@ -68,15 +69,20 @@ describe('the conformers of a six-membered ring', () => {
     expect(one).toEqual(two);
     const trans = block('[2H][C@H]1CC[C@H](CN)CC1'), d = searchModel(trans, { ...DEFAULT_SEARCH, starts: 40 }, 1)!;
     // (which side of the ring each is on: the hand of C4 and of C1, by the same way round the ring)
-    const sides = d.conformers.map(({ xyz }) => {
+    const side = (xyz: number[]) => {
       const next = (i: number) => d.bonds.flatMap((b) => (b.a === i ? [b.b] : b.b === i ? [b.a] : [])), at = (i: number) => [0, 1, 2].map((k) => xyz[3 * i + k]);
       const isD = d.atoms.findIndex((a) => a.mass === 2), c4 = next(isD)[0], n = d.atoms.findIndex((a) => a.z === 7), ch2 = next(n).find((i) => d.atoms[i].z === 6)!, c1 = next(ch2).find((i) => d.atoms[i].z === 6)!;
       const arm = next(c4).filter((i) => d.atoms[i].z === 6);
       const hand = (c: number, x: number, p: number, q: number) => { const [u, v, w] = [x, p, q].map((i) => at(i).map((t, k) => t - at(c)[k])); return Math.sign(u[0] * (v[1] * w[2] - v[2] * w[1]) - u[1] * (v[0] * w[2] - v[2] * w[0]) + u[2] * (v[0] * w[1] - v[1] * w[0])); };
       return hand(c4, isD, arm[0], arm[1]) * hand(c1, ch2, next(c1).find((j) => next(j).includes(arm[0]))!, next(c1).find((j) => next(j).includes(arm[1]))!);
-    });
-    expect(sides.length).toBeGreaterThan(4);
-    expect(new Set(sides).size).toBe(1);
+    };
+    // (the shapes numbered the other way round the ring, like the lowest one's mirror image)
+    const other = numberedLike(d, d.conformers[0].xyz.map((v, i) => (i % 3 === 2 ? -v : v)), renumberings(d));
+    expect(d.conformers.length).toBeGreaterThan(4);
+    for (const { xyz } of d.conformers) {
+      expect(other(xyz)).not.toEqual(xyz);
+      expect(side(other(xyz))).toBe(side(xyz));
+    }
   });
   it('keep their shares when a bond is turned to its other rotamers', { timeout: 60000 }, async () => {
     // (no source needed: aminomethylcyclohexane's own shares before and after)
