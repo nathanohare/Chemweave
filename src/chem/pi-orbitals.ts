@@ -21,7 +21,7 @@ import { newGroupNumber } from '../group-numbers';
 import { atomNormal, facingBond, inPerspective, outOfFrame } from './atom-frame';
 import type { ParameterSet } from './huckel';
 import { lobeAlong, lobeLength, lobeStart } from './lobe-3d';
-import { angleOfDir, facingViewer, isUpper, labelGap, LOBE_PAINT, lobeByHand, lobeLine, lobeStyle, NEARER, newOrbitalId, offLabels, PHASE_COLOURS, phase, phaseInks, pinIn3d, shapeCentre, sharedLook, type OrbitalLook, type OrbitalStyle } from './orbitals';
+import { angleOfDir, coversLabel, facingViewer, hasLabel, isUpper, labelGap, LOBE_PAINT, lobeByHand, lobeLine, lobeStyle, NEARER, newOrbitalId, offLabels, PHASE_COLOURS, phase, phaseInks, pinIn3d, shapeCentre, sharedLook, type OrbitalLook, type OrbitalStyle } from './orbitals';
 import type { V3 } from './perspective';
 import { coefBox, coefShape, coefText, markText, movedByHand, placeCoefs, putThere, type CoefLabel } from './pi-labels';
 import { MOST_SHEETS, piSurface, surfaceCovers, type SurfaceAtom, SHEET_EDGES } from './pi-surface';
@@ -332,6 +332,8 @@ function partsOf(doc: Doc, made: Made): Part[] {
   });
   const orbOf = (part: number, up: V3, front: boolean, pi: PiTag): OrbitalTag => ({ kind: PI_KIND, look: look.look, ...(look.style ? { style: look.style } : {}), ...(look.flip ? { flip: true } : {}), ...(look.colours ? { colours: look.colours } : {}), part, id: m.id, up: up.map((v) => round(v, 1e6)), ...(look.behind ? { behind: true } : front ? { front: true } : {}), pi });
   const out: Part[] = [], outlines: Vec[][] = [];
+  // (where the colors say how large the coefficients are, all are see-through alike)
+  const allVeiled = !!look.tone && m.atoms.some((id) => hasLabel(doc, doc.atoms.get(id)!));
   m.atoms.forEach((atom, i) => {
     const a = doc.atoms.get(atom)!, up = m.up[i], full = look.size * share(m.c[i], top, look.equal), gap = look.center ? () => doc.style.lineWidth : labelGap(doc, atom);
     for (const end of [0, 1] as const) {
@@ -340,8 +342,10 @@ function partsOf(doc: Doc, made: Made): Part[] {
       const way = end ? neg(up) : up, dir = laid(way), near = deep ? Math.max(-1, Math.min(1, round(d[i] + (way[2] * full) / 2 / deepness, 100))) : d[i], len = full * scaleOf(look, near), off = !!m.off?.has(`${atom}|${end}`), seen = !blended && !off && !tooSmall(m.c[i], top, look);
       const orb = orbOf(2 * i + end, up, deep ? way[2] > NEARER : level && isUpper(up[1], !end), tag({ ...(off ? { off: true } : {}), ...(solid || look.near ? { d: near } : {}) }, m.c[i], m.settings.atoms?.get(atom)));
       if (seen) orb.gap = round(lobeStart(dir, gap), 1e6);
-      const shape = seen ? { ...lobeAlong(a, dir, len, gap), ...paint(look, orb) } : { ...nothing(a), ...(blended && look.side ? { rot: lobeAlong(a, way, 1).rot } : {}) };
-      out.push({ atom, shape: { ...shape, orb: seen && !look.center ? offLabels(doc, atom, { ...shape, orb }) : orb }, depth: z[i] + (way[2] * look.size) / 2 });
+      const at = seen && lobeAlong(a, dir, len, gap);
+      if (at && !look.center && !look.behind && deep && (allVeiled || (orb.front && coversLabel(doc, atom, at)))) orb.pi!.veil = true;
+      const shape = at ? { ...at, ...paint(look, orb) } : { ...nothing(a), ...(blended && look.side ? { rot: lobeAlong(a, way, 1).rot } : {}) };
+      out.push({ atom, shape: { ...shape, orb: seen && !look.center && !deep ? offLabels(doc, atom, { ...shape, orb }) : orb }, depth: lobeDepth(z[i], way, look.size) });
     }
   });
   if (blended) {
@@ -363,7 +367,9 @@ function partsOf(doc: Doc, made: Made): Part[] {
     const { behind: _, ...orb } = orbOf(2 * m.atoms.length + MOST_SHEETS + i, m.up[i], true, tag({ mark: true, ...(at ? { at } : {}), ...(shape.text ? {} : { off: true }) }, m.c[i]));
     out.push({ atom, depth: 2e6 + i, shape: { ...shape, orb: { ...orb, front: true } } });
   }
-  return out.sort((p, q) => p.depth - q.depth || p.shape.orb!.part - q.shape.orb!.part);
+  out.sort((p, q) => p.depth - q.depth || p.shape.orb!.part - q.shape.orb!.part);
+  if (deep && !blended) out.filter(({ shape }) => isLobe(shape) && shows(shape)).forEach(({ shape }, i) => { shape.orb!.pi!.rank = i; });
+  return out;
 }
 
 /** The lobes to see, each with its atom. */
@@ -386,7 +392,7 @@ function coefParts(doc: Doc, m: Made, covered: boolean[] | null, drawn: Part[], 
     const shape = was?.text && (m.typed?.has(atom) || markText(was) === text) ? coefBox(doc, was.text) : coefShape(doc, text, was ?? like);
     labels.push({ atom, i, shape, fixed, ...(c ? { was: { x: c.x - a.x, y: c.y - a.y } } : {}), ...(fixed ? { tag: was.orb!.pi!.at } : {}) });
   });
-  const place = placeCoefs(doc, labels, m.atoms, covered ? [] : seenLobes(drawn), outlines);
+  const place = placeCoefs(doc, labels, m.atoms, covered ? [] : seenLobes(drawn), outlines, m.id);
   return [...labels.map(({ atom, i, shape: s, tag }, k) => ({ atom, i, at: tag, shape: { ...s, x1: place[k].x + s.x1, y1: place[k].y + s.y1, x2: place[k].x + s.x2, y2: place[k].y + s.y2 } })), ...none];
 }
 const round = (v: number, k: number): number => Math.round(v * k) / k || 0;
@@ -411,7 +417,7 @@ const grayOf = (c: string): string => { const [r, g, b] = [1, 3, 5].map((i) => p
 /** How see-through a lobe is: the more so the smaller a coefficient its color shows, and where it is over the atoms' labels (on both sides where the color says how large the coefficient is, so that the two look alike). */
 export function seeThrough(orb: OrbitalTag): number | undefined {
   if (!orb.pi) return undefined;
-  const t = 1 - (1 - 0.7 * (1 - toneOf(orb.pi))) * (orb.pi.center && (orb.front || orb.pi.tone) ? 0.6 : 1);
+  const t = 1 - (1 - 0.7 * (1 - toneOf(orb.pi))) * (orb.pi.veil || (orb.pi.center && (orb.front || orb.pi.tone)) ? 0.6 : 1);
   return round(t, 1e3) || undefined;
 }
 
@@ -582,11 +588,11 @@ export function refitPi(doc: Doc, parts: Shape[], changed: boolean): void {
 }
 
 /** Move the coefficients that a bond, a label or a lobe came under as the atoms moved: they stay upright, so one below its atom would lie on it once the molecule is rotated. */
-function clearCoefs(doc: Doc, parts: Shape[]): void {
+export function clearCoefs(doc: Doc, parts: Shape[]): void {
   const marks = parts.filter((s) => isPiPart(s) && isMark(s) && markText(s) && s.pin && doc.atoms.has(s.pin.ref[0])), lobes = parts.filter((s) => isPiPart(s) && isLobe(s));
   if (!marks.length) return;
   const atoms = [...new Set(lobes.flatMap((s) => (s.pin && doc.atoms.has(s.pin.ref[0]) ? [s.pin.ref[0]] : [])))];
-  const at = placeCoefs(doc, marks.map((s) => { const a = doc.atoms.get(s.pin!.ref[0])!, c = shapeCentre(s); return { atom: a.id, shape: s, was: { x: c.x - a.x, y: c.y - a.y }, fixed: movedByHand(s) }; }), atoms, seenLobes(lobes.map((s) => ({ atom: s.pin?.ref[0], shape: s }))));
+  const at = placeCoefs(doc, marks.map((s) => { const a = doc.atoms.get(s.pin!.ref[0])!, c = shapeCentre(s); return { atom: a.id, shape: s, was: { x: c.x - a.x, y: c.y - a.y }, fixed: movedByHand(s) }; }), atoms, seenLobes(lobes.map((s) => ({ atom: s.pin?.ref[0], shape: s }))), [], parts[0].orb!.id);
   marks.forEach((s, i) => {
     const c = shapeCentre(s), x = at[i].x - c.x, y = at[i].y - c.y;
     if (Math.hypot(x, y) < 1e-3) return;
@@ -641,6 +647,8 @@ function refitLobes(doc: Doc, parts: Shape[], changed: boolean): void {
     const turned = dot(up, sideOf(doc, o)) < 1 - 1e-9;
     // (an atom moved up or down the page is farther or nearer than it was, and so are the others beside it)
     if (o.look.near) { const d = depths(doc, ids, turned ? up : sideOf(doc, o)).d; if (o.parts.some((x) => isLobe(x) && Math.abs((x.orb!.pi!.d ?? 0) - d[half(x)]) > 0.02)) { put(doc, { atoms: ids, c: o.c, look: o.look, up: ids.map(() => (turned ? up : sideOf(doc, o))), settings: o.settings, part: o.part, id: s.orb!.id ?? newOrbitalId(doc) }, parts); return; } }
+    const now: Made = { atoms: ids, c: o.c, look: o.look, up: ids.map(() => (turned ? up : sideOf(doc, o))), settings: o.settings, part: o.part, id: s.orb!.id ?? newOrbitalId(doc) };
+    if (!inOrderOfDepth(doc, now, o.parts)) { put(doc, now, parts); return; }
     if (turned) for (const x of o.parts) doc.updateShape(x.id, { orb: { ...x.orb!, up: up.map((v) => round(v, 1e6)) } });
     return;
   }
@@ -654,12 +662,17 @@ function refitLobes(doc: Doc, parts: Shape[], changed: boolean): void {
   put(doc, next, parts);
 }
 
-/** Whether the lobes are drawn from the back to the front, as they are in space now. */
+/** How near the reader a lobe is, for what is drawn over what: its atom's place, and the way it points from there (a long lobe is no nearer than a short one beside it). */
+const lobeDepth = (z: number, way: V3, size: number): number => z + (way[2] * size) / 2;
+
+/** Whether the order the lobes were put in, from the back to the front, is still right as they are in space now. One moved to the front or back by hand since then stays there. */
 function inOrderOfDepth(doc: Doc, m: Made, parts: Shape[]): boolean {
-  const depth = new Map(partsOf(doc, m).map((p) => [p.shape.orb!.part, p.depth]));
+  if (!m.atoms.some((id) => inPerspective(doc, id))) return true;
+  const { z } = depths(doc, m.atoms, false), lobes = parts.filter((x) => isLobe(x) && shows(x));
+  const inTurn = lobes.every((s) => s.orb!.pi!.rank !== undefined) ? lobes.sort((p, q) => p.orb!.pi!.rank! - q.orb!.pi!.rank!) : shapeOrder(lobes);
   let most = -Infinity;
-  for (const s of shapeOrder(parts.filter((x) => isLobe(x) && shows(x)))) {
-    const d = depth.get(s.orb!.part) ?? most;
+  for (const s of inTurn) {
+    const i = half(s), up = m.up[i], d = up ? lobeDepth(z[i], s.orb!.part % 2 ? neg(up) : up, m.look.size) : most;
     if (d < most - 0.05) return false;
     most = Math.max(most, d);
   }

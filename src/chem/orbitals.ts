@@ -19,6 +19,7 @@ import { newGroupNumber } from '../group-numbers';
 import { mix } from '../render/fills';
 import { arialWidth } from '../text-metrics';
 import { labelBonds, labelSpec, layoutLabel } from './labels';
+import type { LobeRoom } from './lobe-room';
 
 export type OrbitalKind = 's' | 'p' | 'd' | 'dz2' | 'sp' | 'sp2' | 'sp3' | 'lobe';
 export type OrbitalLook = 'shaded' | 'solid' | 'colour' | 'outline';
@@ -151,7 +152,7 @@ export function labelGap(doc: Doc, id: number): (dir: Vec) => number {
   if (!spec) { const off = doc.degree(id) ? doc.style.lineWidth : 0; return () => off; }
   const size = doc.style.labelSize * (a.s ?? 1), room = 0.12 * size;
   // (its letters: a charge moves out of a lobe's way, see chem/lobe-room.ts)
-  const lay = layoutLabel(spec, labelBonds(doc, a, false, []), size, (t, s) => arialWidth(t, s), a.just), boxes = lay.boxes.filter((_, i) => i !== (lay.charge ?? lay.typedCharge));
+  const lay = layoutLabel(spec, labelBonds(doc, a, false, { own: [], near: [] }), size, (t, s) => arialWidth(t, s), a.just), boxes = lay.boxes.filter((_, i) => i !== (lay.charge ?? lay.typedCharge));
   return ({ x, y }) => {
     let far = 0;
     // (the letters it comes to one after another: an H above an N, not one across the page)
@@ -165,7 +166,7 @@ export function labelGap(doc: Doc, id: number): (dir: Vec) => number {
 }
 
 /** The boxes of an atom's label and charge on the page, the charge clear of these lobes on it (lobeRects). */
-export function labelRects(doc: Doc, a: Atom, lobes: Rect[]): Rect[] {
+export function labelRects(doc: Doc, a: Atom, lobes: LobeRoom): Rect[] {
   const spec = a.attach || a.multi ? null : labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), !a.hideCharge, !!a.showCarbon);
   return spec ? layoutLabel(spec, labelBonds(doc, a, true, lobes), doc.style.labelSize * (a.s ?? 1), (t, s) => arialWidth(t, s), a.just).boxes.map((b) => ({ x1: a.x + b.x1, y1: a.y + b.y1, x2: a.x + b.x2, y2: a.y + b.y2 })) : [];
 }
@@ -173,7 +174,7 @@ export function labelRects(doc: Doc, a: Atom, lobes: Rect[]): Rect[] {
 /** Whether an atom has a label drawn. */
 export const hasLabel = (doc: Doc, a: NonNullable<ReturnType<Doc['atoms']['get']>>): boolean => !a.attach && !a.multi && !!labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), !a.hideCharge, !!a.showCarbon);
 
-/** Whether a lobe reaches over the label of another atom, or lies on its own atom's (seen end-on): it is then drawn behind the structure, so the label can be read. */
+/** Whether a lobe reaches over the label of another atom, or lies on its own atom's (seen end-on): it is then drawn behind the structure, or see-through, so the label can be read. */
 export function coversLabel(doc: Doc, own: number, s: Pick<Shape, 'x1' | 'y1' | 'x2' | 'y2' | 'rot' | 'kind'>): boolean {
   const c = shapeCentre(s), r = ((s.rot ?? 0) * Math.PI) / 180, half = Math.abs(s.y2 - s.y1) / 2, wide = Math.abs(s.x2 - s.x1) / 2, size = doc.style.labelSize;
   for (const a of doc.atomsNear(c, Math.max(half, wide) + size)) {
@@ -236,8 +237,8 @@ export function belongsOver(doc: Doc, s: Shape, deep: boolean): boolean | undefi
     const first = o.kind === 'pi' ? o.part % 2 === 0 : o.part === 1, axis = shapeAxis(s);
     near = (o.kind === 'p' || !!o.pi?.side) && !!axis && isUpper(first ? axis.y : -axis.y, first);
   }
-  // (see-through, with the labels to be read under it)
-  return near && (!!o.pi?.center || !coversLabel(doc, atom, s));
+  // (a π system's in perspective is where it is in space, see-through over a label: PiTag.veil)
+  return near && (!!o.pi?.center || (deep && !!o.pi) || !coversLabel(doc, atom, s));
 }
 /** How far out of the page a lobe must point (the sine of the angle) to be drawn over its structure. */
 export const NEARER = 0.03;

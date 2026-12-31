@@ -8,7 +8,7 @@ import { carbonCharge } from '../render/carbon-charge';
 import { arialWidth } from '../text-metrics';
 import { ringsAmong } from './aromatic';
 import { labelGap, labelRects, shapeCentre } from './orbitals';
-import { lobeRects } from './lobe-room';
+import { lobeRects, roomOf } from './lobe-room';
 
 /** The gray of the numbers. */
 export const COEF_INK = '#555555';
@@ -59,15 +59,19 @@ const ROOMS = [0.2, 0.45, 0.75, 1.1, 1.5, 2, 2.6, 3.3];
 /**
  * Where each number's middle goes: where it was, unless a bond, a label or a lobe is there now that wasn't put under it by hand; else beside its
  * atom, in the widest space round it, outside its rings and away from the middle of the system. `surfaces`: the outlines of a blended one.
+ * The lobes and numbers of the drawing's other orbitals are kept clear of too; `own`: this one's number.
  */
-export function placeCoefs(doc: Doc, labels: CoefLabel[], atoms: readonly number[], lobes: readonly (Pick<Shape, 'x1' | 'y1' | 'x2' | 'y2' | 'rot'> & { on?: number })[], surfaces: readonly Vec[][] = []): Vec[] {
+export function placeCoefs(doc: Doc, labels: CoefLabel[], atoms: readonly number[], lobes: readonly (Pick<Shape, 'x1' | 'y1' | 'x2' | 'y2' | 'rot'> & { on?: number })[], surfaces: readonly Vec[][] = [], own?: number): Vec[] {
   if (!labels.length) return [];
+  const others = [...doc.shapes.values()].filter((s) => s.orb && s.orb.id !== own && s.kind === 'geo' && !s.hidden && s.orb.pi?.sheet === undefined);
+  lobes = [...lobes, ...others.filter((s) => !s.orb!.pi?.mark && (s.filled || s.lineWidth !== 0)).map((s) => ({ ...s, on: s.pin?.on === 'atom' ? s.pin.ref[0] : undefined }))];
   const L = doc.style.bondLength, pad = 1.2 * Math.max(1, doc.style.lineWidth), taken: Rect[] = [];
   const mid = atoms.map((id) => doc.atoms.get(id)!).reduce((t, a) => ({ x: t.x + a.x / atoms.length, y: t.y + a.y / atoms.length }), { x: 0, y: 0 });
-  const label = new Map<number, Rect[]>(), labelOf = (a: Atom) => { let l = label.get(a.id); if (!l) label.set(a.id, (l = [...labelRects(doc, a, lobes.filter((s) => s.on === a.id).flatMap((s) => lobeRects(s, a))), ...(a.charge && !a.hideCharge && a.z === 6 && !a.label ? [signBox(carbonCharge(doc, a))] : [])])); return l; };
+  const label = new Map<number, Rect[]>(), labelOf = (a: Atom) => { let l = label.get(a.id); if (!l) label.set(a.id, (l = [...labelRects(doc, a, roomOf(doc, a, lobes)), ...(a.charge && !a.hideCharge && a.z === 6 && !a.label ? [signBox(carbonCharge(doc, a))] : [])])); return l; };
   const over = surfaces.map((l) => ({ l, x1: Math.min(...l.map((p) => p.x)), y1: Math.min(...l.map((p) => p.y)), x2: Math.max(...l.map((p) => p.x)), y2: Math.max(...l.map((p) => p.y)) }));
   const signs = [...doc.shapes.values()].filter((s) => s.kind === 'symbol').map(shapeCentre);
   const solid = lobes.flatMap((s) => { const a = (s.on === undefined ? undefined : doc.atoms.get(s.on)) ?? shapeCentre(s); return lobeRects(s, a).map((r): Rect => ({ x1: r.x1 + a.x - 1, y1: r.y1 + a.y - 1, x2: r.x2 + a.x + 1, y2: r.y2 + a.y + 1 })).reduce<{ all: Rect; parts: Rect[] }[]>((l, r, i) => { if (!i) return [{ all: { ...r }, parts: [r] }]; const { all, parts } = l[0]; all.x1 = Math.min(all.x1, r.x1); all.y1 = Math.min(all.y1, r.y1); all.x2 = Math.max(all.x2, r.x2); all.y2 = Math.max(all.y2, r.y2); parts.push(r); return l; }, []); });
+  for (const s of others) if (s.orb!.pi?.mark && markText(s)) { const c = shapeCentre(s), { w, h } = textSize(doc, s.text!); taken.push({ x1: c.x - w / 2, y1: c.y - h / 2, x2: c.x + w / 2, y2: c.y + h / 2 }); }
   const boxOf = (l: CoefLabel): ((at: Vec) => Rect) => { const { w, h } = textSize(doc, l.shape.text!); return (at) => ({ x1: at.x - w / 2, y1: at.y - h / 2, x2: at.x + w / 2, y2: at.y + h / 2 }); };
   /** What there is within `far` of a point, and how much of it is under a number there: each thing counts once. */
   const near = (c0: Vec, far: number): { atoms: Vec[]; under: (b: Rect) => number } => {

@@ -2,7 +2,7 @@
 //
 // How a π orbital starts, which lobes are left out for their coefficients, and the coefficients written beside the atoms.
 
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { nextStart, PI_START, readPi, redrawPi, shows, type PiPatch } from '../src/chem/pi-orbitals';
 import { lobeLength } from '../src/chem/lobe-3d';
 import { piSurface } from '../src/chem/pi-surface';
@@ -11,6 +11,7 @@ import { coefLeader, coefText, markText, movedByHand } from '../src/chem/pi-labe
 import { lobeRects, lobesOn } from '../src/chem/lobe-room';
 import { labelRects } from '../src/chem/orbitals';
 import { chargeInk, labelBonds, labelSpec, layoutLabel } from '../src/chem/labels';
+import { shapeOrder } from '../src/objects';
 import { stackItems } from '../src/editor/stacking';
 import { arialWidth } from '../src/text-metrics';
 import type { V3 } from '../src/chem/perspective';
@@ -391,8 +392,8 @@ it('a charge moves beside the lobes, which start where they do without it', () =
     turn(doc, axis, deg);
     for (const id of [atoms[6], atoms[8]]) {
       const a = doc.atoms.get(id)!, on = lobesOn(doc, a), size = doc.style.labelSize, lay = layoutLabel(labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(id), doc.degree(id))!, labelBonds(doc, a), size, (t, s) => arialWidth(t, s)), r = lay.runs[lay.charge!];
-      expect(on.length).toBeGreaterThan(0);
-      for (const ink of chargeInk(r.text, r.dx, r.dy, r.size, (t, s) => arialWidth(t, s))) for (const o of on) expect(meet(ink, o)).toBe(false);
+      expect(on.own.length).toBeGreaterThan(0);
+      for (const ink of chargeInk(r.text, r.dx, r.dy, r.size, (t, s) => arialWidth(t, s))) for (const o of [...on.own, ...on.near]) expect(meet(ink, o)).toBe(false);
     }
   }
 });
@@ -430,6 +431,81 @@ it('starts the lobes at the atom center when asked, the near ones see-through ov
       expect(s.transparency ?? 0).toBe(s.orb!.front ? 0.4 : 0);
     }
   }
+  // (from the edge of the labels again, only those over a label are)
   set(doc, { center: undefined });
-  expect(piParts(doc).filter(shows).every((s) => !s.transparency)).toBe(true);
+  expect(piParts(doc).filter(shows).every((s) => !s.transparency === !s.orb!.pi!.veil)).toBe(true);
+});
+
+describe('a tilted molecule with labels', () => {
+  const near = (s: Shape) => s.orb!.up![2] * (s.orb!.part % 2 ? -1 : 1) > 0.05;
+
+  it('has every near lobe over the structure, see-through where a label is under it', () => {
+    for (const deg of [35, 65, 75]) {
+      const { doc, atoms } = nitrobenzene();
+      start(doc, atoms);
+      turn(doc, [1, 0, 0], deg);
+      const lobes = piParts(doc).filter(shows), clear = lobes.filter((s) => s.transparency);
+      expect(lobes.filter(near).every((s) => s.orb!.front)).toBe(true);
+      expect(lobes.filter((s) => !near(s)).some((s) => s.orb!.front)).toBe(false);
+      expect(clear.length).toBeGreaterThan(0);
+      expect(clear.length).toBeLessThan(lobes.length / 2);
+      expect(clear.every((s) => near(s) && s.orb!.pi!.veil && Math.abs(s.transparency! - 0.4) < 1e-6)).toBe(true);
+      // (the labels gone, there is nothing to read under them)
+      doc.edit('Carbon', () => { for (const i of [6, 7, 8]) doc.updateAtom(atoms[i], { z: 6, charge: 0 }); });
+      const after = piParts(doc).filter(shows);
+      expect(after.some((s) => s.transparency || s.orb!.pi!.veil)).toBe(false);
+      expect(after.filter(near).every((s) => s.orb!.front)).toBe(true);
+    }
+  });
+
+  it('has all its lobes see-through alike where their saturation is compared', () => {
+    const { doc, atoms } = nitrobenzene();
+    start(doc, atoms, 0, { tone: 'largest', equal: true });
+    turn(doc, [1, 0, 0], 65);
+    for (const a of atoms) expect(new Set(piParts(doc).filter((s) => shows(s) && s.pin!.ref[0] === a).map((s) => s.transparency)).size).toBe(1);
+  });
+
+  it('writes a charge beside the lobes of the other atoms too', () => {
+    let on = 0;
+    for (let k = 0; k < 24; k++) {
+      const { doc, atoms } = nitrobenzene();
+      start(doc, atoms);
+      turn(doc, [0, 0, 1], 15 * k);
+      turn(doc, [1, 0, 0], 30 + 5 * (k % 7));
+      for (const id of [atoms[6], atoms[8]]) {
+        const a = doc.atoms.get(id)!, room = lobesOn(doc, a), m = (t: string, s: number) => arialWidth(t, s), lay = layoutLabel(labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(id), doc.degree(id))!, labelBonds(doc, a), doc.style.labelSize, m), r = lay.runs[lay.charge!], ink = chargeInk(r.text, r.dx, r.dy, r.size, m);
+        expect(ink.some((i) => room.own.some((o) => meet(i, o)))).toBe(false);
+        if (ink.some((i) => room.near.some((o) => meet(i, o)))) on++;
+      }
+    }
+    expect(on).toBeLessThanOrEqual(2);
+  });
+});
+
+it('a lobe brought to the front by hand stays there when the molecule is moved', () => {
+  const { doc, atoms } = sixRing();
+  start(doc, atoms);
+  turn(doc, [1, 0, 0], 65);
+  const lobes = () => shapeOrder(piParts(doc).filter(shows)), back = lobes()[0], top = Math.max(...lobes().map((s) => s.z ?? 0));
+  doc.edit('Bring to Front', () => doc.updateShape(back.id, { z: top + 1 }));
+  doc.edit('Move', () => { for (const id of atoms) { const a = doc.atoms.get(id)!; doc.updateAtom(id, { x: a.x + 5, y: a.y + 5 }); } });
+  expect(lobes().at(-1)!.id).toBe(back.id);
+});
+
+it('keeps the numbers off those and the lobes of another orbital', () => {
+  // (two dienes one under the other, as in a drawing of a cycloaddition)
+  const { doc, atoms } = build([{}, {}, {}, {}], [[0, 1, 2], [1, 2, 1], [2, 3, 2]]), L = doc.style.bondLength;
+  const more = doc.edit('Second', () => { const ids = atoms.map((id) => { const a = doc.atoms.get(id)!; return doc.addAtom(a.x, a.y + 1.4 * L, 6).id; }); for (const [i, order] of [[0, 2], [1, 1], [2, 2]] as [number, 1 | 2][]) doc.addBond(ids[i], ids[i + 1], order); return ids; });
+  start(doc, atoms, 0, { coef: 'all' });
+  addPi(doc, more, { side: true, level: 1, coef: 'all' });
+  const check = () => {
+    const boxes = marks(doc).map((s) => ({ s, b: boxOf(s) }));
+    expect(boxes).toHaveLength(8);
+    boxes.forEach(({ s, b }, i) => {
+      for (const o of boxes.slice(i + 1)) expect(meet(b, o.b)).toBe(false);
+      for (const l of piParts(doc).filter(shows)) { const a = doc.atoms.get(l.pin!.ref[0])!; for (const r of lobeRects(l, a)) expect(meet(b, { x1: r.x1 + a.x, y1: r.y1 + a.y, x2: r.x2 + a.x, y2: r.y2 + a.y }), markText(s)).toBe(false); }
+    });
+  };
+  check();
+  for (const [axis, deg] of TILTS) { turn(doc, axis, deg); check(); }
 });

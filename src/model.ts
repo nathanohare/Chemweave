@@ -1603,6 +1603,10 @@ export interface PiTag {
   tone?: number;
   /** The lobes start at the middle of their atom, over its label, the near ones see-through; else clear of the label. */
   center?: boolean;
+  /** In perspective: a lobe that is see-through, for the label it lies over (or as the others are, where their saturation is compared). */
+  veil?: boolean;
+  /** Its place among the object's lobes from the back to the front, as they were drawn: they are put in order again once another is right, and not for one moved by hand. */
+  rank?: number;
   /** Lobes sized by coefficient: those shorter than this share of the largest are left out. */
   cut?: number;
   /** Which atoms have their coefficient written beside them: those with no lobe for their coefficient (or that the blended surface leaves out), or all. Not set in a drawing made before there were any. */
@@ -3146,8 +3150,10 @@ export class Doc {
       const m = this.mapOf(kind);
       // (a charge is written beside the lobes on its atom: chem/lobe-room.ts)
       if (kind === 's' && !this.allDirty) for (const s of [m.get(id), e] as (Shape | null | undefined)[]) {
-        const at = s?.orb && s.pin?.on === 'atom' ? this.atoms.get(s.pin.ref[0]) : undefined;
-        if (at && (at.charge || at.label)) this.dirtyAtoms.add(at.id);
+        if (!s?.orb || s.pin?.on !== 'atom' || s.orb.pi?.mark) continue;
+        // (or those of other atoms, which can reach over it)
+        const reach = Math.hypot(s.x2 - s.x1, s.y2 - s.y1) / 2 + 4 * this.style.labelSize;
+        for (const at of this.atomsNear({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }, reach)) if (at.charge || at.label) this.dirtyAtoms.add(at.id);
       }
       if (e) m.set(id, e);
       else m.delete(id);

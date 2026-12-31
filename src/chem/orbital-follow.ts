@@ -7,12 +7,12 @@
 // pointed by hand; the others, and those, keep the direction they have on their atom. On a flat
 // drawing nothing here applies: a p orbital stands up the page, as it is drawn in books.
 
-import { outsideValence, type Atom, type Bond, type Doc, type Entity, type Shape } from '../model';
+import { outsideValence, type Atom, type Bond, type Doc, type Entity, type OrbitalTag, type PiTag, type Shape } from '../model';
 import { atomNormal, awayFromBonds, inPerspective, intoFrame, outOfFrame } from './atom-frame';
-import { angleOfDir, belongsOver, labelGap, offLabels, orbitalAtom, orbitalDepths, orbitalPartsOf, orbitalShapes, pinIn3d, readOrbital, shapeCentre, startNow, turnedOnPage, type OrbitalKind, type OrbitalSpec } from './orbitals';
+import { angleOfDir, belongsOver, coversLabel, hasLabel, labelGap, offLabels, orbitalAtom, orbitalDepths, orbitalPartsOf, orbitalShapes, pinIn3d, readOrbital, shapeCentre, startNow, turnedOnPage, type OrbitalKind, type OrbitalSpec } from './orbitals';
 import { apply, type M3, type V3 } from './perspective';
 import { asHybrid } from './hybrid';
-import { atomsKey, clearNodes, isMark, isPiPart, keepPlace, pageAngle, refitPi, seeThrough, shows } from './pi-orbitals';
+import { atomsKey, clearCoefs, clearNodes, isMark, isPiPart, keepPlace, pageAngle, refitPi, seeThrough, shows } from './pi-orbitals';
 import { pinHeld, shapeAxis } from './pins';
 
 type Before = ReadonlyMap<string, Entity | null>;
@@ -57,7 +57,7 @@ export function followOrbitals(doc: Doc, before?: Before): void {
       }
     } else refit(doc, parts, before, changed?.moved);
   }
-  if (before) { keepClear(doc); keepOver(doc); sigmaBonds(doc); }
+  if (before) { keepClear(doc); keepOver(doc); clearOthers(doc, before); sigmaBonds(doc); }
 }
 
 /** Draw the π bonds under the orbitals that ask for it (PiTag.sigma) as single bonds, and all others as they are. */
@@ -93,15 +93,32 @@ function looseMarks(doc: Doc): void {
   for (const s of marks) if (loose.has(s.orb!.id!) && !held.has(s.orb!.id!)) doc.updateShape(s.id, { pin: undefined });
 }
 
+/** Move the coefficients that another orbital, put or drawn again in this change, came to lie over. */
+function clearOthers(doc: Doc, before: Before): void {
+  const touched = new Set<number | undefined>(), objects = new Map<number, Shape[]>();
+  for (const key of before.keys()) { const s = key[0] === 's' ? doc.shapes.get(Number(key.slice(1))) : undefined; if (s?.orb) touched.add(s.orb.id); }
+  if (!touched.size) return;
+  for (const s of doc.shapes.values()) { const id = s.orb?.id; if (id === undefined || !isPiPart(s)) continue; const l = objects.get(id); if (l) l.push(s); else objects.set(id, [s]); }
+  for (const [id, parts] of objects) if (touched.size > Number(touched.has(id)) && parts.some(isMark)) clearCoefs(doc, parts);
+}
+
 /** Put every lobe over its structure or behind it as it now belongs: the page rotated, or a label come, gone or moved. One that changes sides leaves the place in the stack it had. */
 function keepOver(doc: Doc): void {
+  let objects: Map<number | undefined, boolean> | null = null;
+  // (whether an atom of the object has a label: all its lobes are see-through then, where their colors are compared)
+  const labeled = (s: Shape): boolean => {
+    if (!objects) { objects = new Map(); for (const x of doc.shapes.values()) if (isPiPart(x) && !isMark(x) && x.pin?.on === 'atom') { const a = doc.atoms.get(x.pin.ref[0]); if (a && !objects.get(x.orb!.id)) objects.set(x.orb!.id, hasLabel(doc, a)); } }
+    return !!objects.get(s.orb!.id);
+  };
   for (const s of [...doc.shapes.values()]) {
     if (!s.orb || s.pin?.on !== 'atom' || !doc.atoms.has(s.pin.ref[0]) || !shows(s)) continue;
     const over = belongsOver(doc, s, inPerspective(doc, s.pin.ref[0]));
-    if (over === undefined || over === !!s.orb.front) continue;
-    const { front: _, ...orb } = s.orb;
+    if (over === undefined) continue;
+    const deep = inPerspective(doc, s.pin.ref[0]), pi = s.orb.pi, veil = !!pi && !pi.center && deep && (pi.tone ? labeled(s) : over && coversLabel(doc, s.pin.ref[0], s));
+    if (over === !!s.orb.front && veil === !!pi?.veil) continue;
+    const { front: _, ...rest } = s.orb, { veil: __, ...own } = pi ?? {}, orb: OrbitalTag = pi ? { ...rest, pi: { ...own, ...(veil ? { veil } : {}) } as PiTag } : rest;
     const now = over ? { ...orb, front: true } : orb, same = Math.abs((s.transparency ?? 0) - (seeThrough(s.orb) ?? 0)) < 1e-6;
-    doc.updateShape(s.id, { orb: now, stack: undefined, ...(s.orb.pi?.center && same ? { transparency: seeThrough(now), ...(s.lineTransparency === s.transparency ? { lineTransparency: seeThrough(now) } : {}) } : {}) });
+    doc.updateShape(s.id, { orb: now, ...(over === !!s.orb.front ? {} : { stack: undefined }), ...(pi && same ? { transparency: seeThrough(now), ...(s.lineTransparency === s.transparency ? { lineTransparency: seeThrough(now) } : {}) } : {}) });
   }
 }
 

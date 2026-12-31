@@ -8,7 +8,7 @@ import { strangeMetalSalt } from './metal-charges';
 import { hLabel, labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { boxInk, inkCut, inPolygon, passParam, rectsOverlap, type Rect, type Vec } from '../geom';
 import { arialWidth } from '../text-metrics';
-import { lobesOn } from './lobe-room';
+import { lobesOn, type LobeRoom } from './lobe-room';
 import { lineOffsets } from './double-bond-side';
 import { ringsThroughBond } from './rings-through-bond';
 import type { Atom, Doc } from '../model';
@@ -1330,6 +1330,8 @@ export interface LabelBond {
   beyond?: { bonds: { from: Vec; to: Vec; half: number }[]; letters: Rect[] };
   /** The lobes of the orbitals on this atom, which its charge keeps off (on its first bond). */
   lobes?: Rect[];
+  /** The lobes of other atoms that lie over this one: its charge keeps off them where there is a place. */
+  lobesNear?: Rect[];
 }
 
 /** Whether an atom shows a charge in its label: its own, or one typed at the end of its label (O-, CO2-, NMe3+). */
@@ -1375,7 +1377,7 @@ function beyondOf(doc: Doc, a: Atom, n: Atom, own: LabelLayout | null, gap: numb
 }
 
 /** The bonds round an atom, for laying out its label. */
-export function labelBonds(doc: Doc, a: Atom, signs = true, lobes?: Rect[]): LabelBond[] {
+export function labelBonds(doc: Doc, a: Atom, signs = true, lobes?: LobeRoom): LabelBond[] {
   const out: LabelBond[] = [];
   const k = a.s ?? 1, shown = showsSign(a);
   const gap = doubleBondGap(doc.style) * k;
@@ -1394,7 +1396,7 @@ export function labelBonds(doc: Doc, a: Atom, signs = true, lobes?: Rect[]): Lab
     // (of two charged atoms the later one gives way, so they don't both move)
     const theirs = signs && shown ? plainLayout(doc, n) : null;
     if (signs && shown) out[out.length - 1].beyond = beyondOf(doc, a, n, theirs, gap);
-    if (shown && out.length === 1) { const on = lobes ?? lobesOn(doc, a); if (on.length) out[0].lobes = on; }
+    if (shown && out.length === 1) { const { own, near } = lobes ?? lobesOn(doc, a); if (own.length) out[0].lobes = own; if (near.length) out[0].lobesNear = near; }
     if (theirs && showsSign(n) && n.id < a.id) {
       const sign = signOf(n, theirs);
       if (sign) out[out.length - 1].sign = sign.map((r) => ({ x1: r.x1 + n.x - a.x, y1: r.y1 + n.y - a.y, x2: r.x2 + n.x - a.x, y2: r.y2 + n.y - a.y }));
@@ -1763,22 +1765,23 @@ export function chargeInk(text: string, x: number, dy: number, s: number, measur
  * before it that no bond runs under, else to wherever leaves the most of the bonds; never onto the
  * sign of a neighbor drawn before it. With
  * `chargePrefs` it also moves off any bond that would run into it, or out of the atom's rings (chargeAround).
- * It moves off the lobes of an orbital on its atom too: those stay in their place.
+ * It moves off the lobes of orbitals too, those on its atom first: they stay in their place.
  * Bond lengths (`len`) are needed for the move; without them the charge stays in its place.
  */
 function chargeSpot(text: string, end: number, boxes: Rect[], dir: string, bonds: LabelBond[], size: number, measure: Measure): { x: number; dy: number } {
-  const spot = chargeOffBonds(text, end, boxes, dir, bonds, size, measure), lobes = bonds.flatMap((b) => b.lobes ?? []);
-  if (!lobes.length) return spot;
+  const spot = chargeOffBonds(text, end, boxes, dir, bonds, size, measure), lobes = bonds.flatMap((b) => b.lobes ?? []), others = bonds.flatMap((b) => b.lobesNear ?? []);
+  if (!lobes.length && !others.length) return spot;
   type Spot = { x: number; dy: number };
   const near = (p: Spot, room: number) => chargeInk(text, p.x, p.dy, size * SUB_SCALE, measure).map((r) => ({ x1: r.x1 - room, y1: r.y1 - room, x2: r.x2 + room, y2: r.y2 + room }));
   const onLobe = (p: Spot) => near(p, 0.04 * size).some((r) => lobes.some((o) => rectsOverlap(r, o)));
-  if (!onLobe(spot)) return spot;
+  const onOther = (p: Spot) => near(p, 0.04 * size).some((r) => others.some((o) => rectsOverlap(r, o)));
+  if (!onLobe(spot) && !onOther(spot)) return spot;
   const onBond = (p: Spot) => bonds.some((b) => !!b.len && near(p, CHARGE_ROOM * size + (b.spread ?? 0)).some((r) => passParam({ x: 0, y: 0 }, { x: b.x * b.len!, y: b.y * b.len! }, r) > 0));
   const signs = bonds.flatMap((b) => b.sign ?? []), past = bonds.flatMap((b) => b.beyond ?? []);
   const onSign = (p: Spot) => near(p, 0.15 * size).some((r) => signs.some((o) => rectsOverlap(r, o)));
   const onPast = (p: Spot) => near(p, 0).some((r) => past.some((o) => o.letters.some((l) => rectsOverlap(r, l)) || o.bonds.some((l) => passParam(l.from, l.to, { x1: r.x1 - l.half, y1: r.y1 - l.half, x2: r.x2 + l.half, y2: r.y2 + l.half }) > 0)));
   // (off as much of the rest as there is a place for: a bond is cut short for a charge, a lobe is not)
-  for (const off of [[onLobe, onSign, onPast, onBond], [onLobe, onSign, onPast], [onLobe, onSign]]) {
+  for (const off of [[onLobe, onOther, onSign, onPast, onBond], [onLobe, onOther, onSign, onPast], [onLobe, onOther, onSign], ...(onLobe(spot) ? [[onLobe, onSign, onPast], [onLobe, onSign]] : [])]) {
     const at = chargeAround(text, spot, boxes, size, measure, (p) => off.some((on) => on(p)));
     if (at) return at;
   }

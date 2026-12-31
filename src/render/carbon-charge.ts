@@ -1,7 +1,7 @@
 // The charge of a carbon drawn without a label, kept apart from the renderer so arrows can be drawn clear of it.
 
 import type { Atom, Doc } from '../model';
-import type { Vec } from '../geom';
+import type { Rect, Vec } from '../geom';
 import { distToSegment, inPolygon, len, norm, passParam, sub } from '../geom';
 import { arialWidth } from '../text-metrics';
 import { chargePrefs, labelBonds } from '../chem/labels';
@@ -21,12 +21,12 @@ export function carbonCharge(doc: Doc, a: Atom): { text: string; size: number; a
   const size = doc.style.labelSize * 0.8 * (a.s ?? 1);
   const text = (Math.abs(a.charge) > 1 ? String(Math.abs(a.charge)) : '') + (a.charge > 0 ? '+' : '−');
   const spot = (u: Vec, r = 0.8) => ({ x: a.x + u.x * size * r, y: a.y + u.y * size * r });
-  // (nor on a lobe of an orbital on it, which stays where it is)
-  const lobes = lobesOn(doc, a), bonds = cancel || lobes.length || chargePrefs.clear || chargePrefs.outside ? labelBonds(doc, a) : [];
+  // (nor on a lobe, which stays where it is: one on it, and any other as far as there is a place)
+  const { own, near } = lobesOn(doc, a), bonds = cancel || own.length || near.length || chargePrefs.clear || chargePrefs.outside ? labelBonds(doc, a) : [];
   const rings = chargePrefs.outside ? bonds.flatMap((b) => b.rings ?? []) : [];
   // (a number with its sign, 2+, is a box; a sign alone is small and round)
   const w = text.length > 1 ? arialWidth(text, size) / 2 : 0, h = 0.36 * size;
-  const clear = (p: Vec, rings: Vec[][]) => {
+  const clear = (p: Vec, rings: Vec[][], lobes: Rect[]) => {
     const m = { x: p.x - a.x, y: p.y - a.y };
     const on = 0.3 * size;
     return !lobes.some((r) => m.x > r.x1 - on - w && m.x < r.x2 + on + w && m.y > r.y1 - on && m.y < r.y2 + on) && !rings.some((r) => inPolygon(m, r)) && bonds.every((b) => {
@@ -37,13 +37,13 @@ export function carbonCharge(doc: Doc, a: Atom): { text: string; size: number; a
     });
   };
   let at = spot(away);
-  if (bonds.length && !clear(at, rings)) {
+  if (bonds.length && !clear(at, rings, [...own, ...near])) {
     // the nearest way round that is clear, a little further out where the bonds are close together
     const from = Math.atan2(away.y, away.x);
     // (with rings on every side, off the bonds is all there is)
-    search: for (const out of rings.length ? [rings, []] : [[]]) for (const r of [0.8, 1, 1.2]) for (let i = 1; i <= 36; i++) for (const side of [i, -i]) {
+    search: for (const lobes of near.length ? [[...own, ...near], own] : [own]) for (const out of rings.length ? [rings, []] : [[]]) for (const r of [0.8, 1, 1.2]) for (let i = 1; i <= 36; i++) for (const side of [i, -i]) {
       const t = from + (side * Math.PI) / 36, p = spot({ x: Math.cos(t), y: Math.sin(t) }, r);
-      if (clear(p, out)) { at = p; break search; }
+      if (clear(p, out, lobes)) { at = p; break search; }
     }
   }
   return { text, size, at };
