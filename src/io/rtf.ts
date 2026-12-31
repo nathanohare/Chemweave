@@ -1569,7 +1569,7 @@ class RtfReader {
     this.maybe = null;
     // (the sections of these cells begin below, each where its break was: until then it is the section before them)
     if (m.was) { this.sec = m.was.sec; this.laterSect = m.was.later; }
-    if (m.cells > 0 && this.rowEver) { this.rowDefined = true; return false; }
+    if (m.cells > 0 && this.rowEver) { this.rowDefined = true; this.cellsCounted(m); return false; }
     // (the cells' text, in the order it was read, as the paragraphs it is)
     // (a last cell with text and no \\cell ends its paragraph too where a \\row or the end of the input follows it, or it would run into the paragraph after it; where other text goes on in it, it is the same paragraph)
     const raw: NonNullable<RtfReader['maybe']>['raw'] = [...m.raw, closing && this.cell.runs.length ? { ...this.cell, tail: this.cellParaStyle() } : this.cell];
@@ -1628,6 +1628,22 @@ class RtfReader {
     const at = this.listOf.get(ps);
     this.numbered(ps, at?.lv ?? null, at?.ls, this.body);
     return ps;
+  }
+
+  /** Paragraphs read as cells' that are a row's after all: their list numbers counted from cell to cell, as those of a row set out first are. */
+  private cellsCounted(m: NonNullable<RtfReader['maybe']>): void {
+    const words = (this.note ? this.countIn(this.note) : this.body).words, from = this.row.length - m.raw.length;
+    if (from < 0) return;
+    const count = (c: RtfReader['cell'], tail?: ParaStyle) => {
+      const shown = (c.shown ??= new ListCounter());
+      for (const p of tail ? [...c.paras, tail] : c.paras) { const at = this.listOf.get(p); this.numbered(p, at?.lv ?? null, at?.ls, { shown, words }); }
+    };
+    m.raw.forEach((c, i) => {
+      const end = c.runs[c.runs.length - 1], over = !!end && endsPara(c.runs, end.text);
+      count(c, over ? undefined : c.tail);
+      this.row[from + i] = finishCell(c, c.tail ?? {});
+    });
+    count(this.cell);
   }
 
   /** A stray \\intbl with no cell ended yet is settled; cells already ended may still be a row's, so they are left (its \\trowd can follow). */
@@ -2103,6 +2119,7 @@ class RtfReader {
         }
         // (cells that are this row's: a \\sect in them began no section)
         if (this.maybe?.was) { this.sec = this.maybe.was.sec; this.laterSect = this.maybe.was.later; }
+        if (this.maybe) this.cellsCounted(this.maybe);
         this.maybe = null;
         this.rowDefined = true;
         if (!this.note) this.rowEver = true;
