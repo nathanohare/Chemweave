@@ -1,0 +1,2 @@
+Fixed: Canvas: A carbanion or cation left on a cyclopentadienyl, allyl or arene ligand, as when ferrocene loses a proton or a bromide, is read as the ligand's own charge: the metal keeps its oxidation state and electron count, and the formula keeps the right number of hydrogens.
+Fixed: Canvas: Draw Next Intermediate refuses a step that gives an allyl carbon held by partial bonds to a metal five bonds.

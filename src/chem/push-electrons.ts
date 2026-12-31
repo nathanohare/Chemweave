@@ -507,7 +507,7 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
 /**
  * The bonds a plain carbon on a metal has after these arrows: those by their order (a line of a η ligand is
  * none of them, but for its carbanion's) and its hydrogens; and its hydrogens. Zeros where they can't
- * be counted (a label, a partial, dative or other bond outside its valence).
+ * be counted (a label, or a partial, dative or other bond outside its valence that is no line of a η ligand).
  */
 function bondsOnMetalCarbon(doc: Doc, id: number, de: ReadonlyMap<string, number>, slipped: ReadonlySet<string>): [number, number] {
   const a = doc.atoms.get(id)!;
@@ -517,7 +517,7 @@ function bondsOnMetalCarbon(doc: Doc, id: number, de: ReadonlyMap<string, number
   let held = false;
   for (const bid of doc.adj.get(id) ?? []) {
     const b = doc.bonds.get(bid)!;
-    if (outsideValence(b)) return [0, 0];
+    if (outsideValence(b) && !lines?.has(bid)) return [0, 0];
     if (lines?.has(bid)) {
       // (the end of an allyl with no double bond has a pair in the ligand, which counts as one bond to the metal)
       if (hapto!.anions.has(id) && !held) { order.set(b.a1 === id ? b.a2 : b.a1, 1); held = true; }
@@ -900,7 +900,9 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       for (const [id, had] of hydrogens) {
         if (reading.issues.some((i) => i.level === 'error' && i.atoms.includes(id))) { hydrogens.delete(id); continue; }
         const a = out.atoms.get(id)!;
-        if (!hasImplicitH(a.z) || implicitHydrogens(a.z, out.valenceSum(id), a.charge) === had) continue;
+        // (a charge on a 1½ bond of a ligand's chain says nothing of its hydrogens: CH2⁻ is the ligand's own, CH⁻ one more)
+        const unsaid = !a.label && !!a.charge && ligand.has(id) && out.neighbors(id).filter((n) => out.bondBetween(id, n.id)!.order === 1.5).length === 1;
+        if (!hasImplicitH(a.z) || (!unsaid && implicitHydrogens(a.z, out.valenceSum(id), a.charge) === had)) continue;
         out.updateAtom(id, { label: (SYMBOLS[a.z] ?? '') + (had ? 'H' + (had > 1 ? had : '') : ''), fileLabel: false });
         hydrogens.delete(id);
         more = true;
