@@ -1,0 +1,2 @@
+Fixed: Canvas: An acetate or another carboxylate typed as a label between two metals, such as the OAc groups of Pd₃(OAc)₆ or of a dialkylaluminum acetate, has one metal on each oxygen in saved files, SMILES and Copy As. The structure no longer depends on which line was drawn first, or gains hydrogens.
+Fixed: Analysis: Electron Count gives the metals of a complex with bridging carboxylates the same oxidation states in whatever order its lines were drawn, and the ones its saved structure has.

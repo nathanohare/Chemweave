@@ -2,10 +2,11 @@
 // a contracted group always one piece, the picture reader's wedge check run when its atoms and
 // its SMILES are written in different orders, and the template choices' drawing signature.
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+// (first: it has the givenPairs made up below only when it is loaded before what given-pairs.ts itself loads)
+import { selectedGroup } from '../src/chem/group-smiles';
 import { Doc } from '../src/model';
 import { labelReadAsGroup, possibleStereocentres } from '../src/chem/stereo';
 import { addNicknames, removeNickname } from '../src/chem/labels';
-import { selectedGroup } from '../src/chem/group-smiles';
 import { addReadAt, readPlaced } from '../src/recognise/to-drawing';
 import { parseSequence, type ReadGraph, type Vocab } from '../src/recognise/molscribe';
 

@@ -23,6 +23,7 @@ import { IN_LINE_SINE, cisTrans3d, type V3 } from './perspective';
 import { spaceOf } from './atom-place';
 import { abbreviatedCation, contactAtom, loneIon, loneIonAsFiled, readSpecies, takesContact, type Species } from './species';
 import { labelBridge, laterCentre, type LabelBridge } from './diatomic-bridge';
+import { carboxylateEnds, ordinaryBridge } from './bridge-net';
 import { bridgingPairs, pairsWanted, givenPairs, ionOnMetal, oxyanionOnMetal, labelGivesPair, labelOnMetal, metalZ } from './given-pairs';
 import { chiralPrefs, flagOwners, flagsByAtom, type ChiralFlag } from './chiral-flag';
 import type { Vec } from '../geom';
@@ -1213,9 +1214,11 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const whole = aloneAt.get(id);
     if (whole) return attach.get(id)! + contactAtom(doc.atoms.get(id)!.label!, whole, id === b.a1 ? b.beginAttach : b.endAttach);
     const L = labelAt.get(id);
-    const e = L && !isMetalAtom(doc.atoms.get(id)) && ends.get(b.id);
+    const e = !isMetalAtom(doc.atoms.get(id)) && ends.get(b.id);
     // (of the label that gives, not of a BF3 label at the bond's other end)
-    if (e && e.of === id && e.k < L.n) return L.base + e.k;
+    if (e && e.of === id && L && e.k < L.n) return L.base + e.k;
+    // (a contracted OAc between two metals, read by the group it keeps: the oxygen of that group)
+    if (e && e.of === id && !L && carboxylateEnds(doc.atoms.get(id)!)) return attach.get(id)! + e.k;
     // (an oxide's arrow attached to no letter, from the N of Me2NCH2: oxideStart)
     if (L && id === b.a1 && !b.beginAttach && isOxideBond(doc, b)) return L.base + Math.min(oxideStart(doc, b), L.n - 1);
     const i = !L ? 0 : id === b.a1 ? b.beginAttach : id === b.a2 ? b.endAttach : 0;
@@ -1411,15 +1414,21 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   const fileDonor = new Set<number>();
   // (those of them written as an ordinary bond with the charges of an ate complex: N⁺–Al⁻)
   const ateLater = new Map<number, number>();
+  /** The pairs labels bridging two metals give (bridgingPairs, and a carboxylate's: metalEnds), the carboxylates' in `between`. */
+  const bridging = new Set<number>(), between: number[] = [];
   for (const id of ids) {
     const a = doc.atoms.get(id)!;
-    if (!a.label || groupBeyondText(a) || isMetalAtom(a)) continue;
-    const own = metalEnds(doc, id), mb = metalBonds(id).filter((b) => !spokes.has(b.id));
+    if (!a.label || isMetalAtom(a)) continue;
+    const own = metalEnds(doc, id);
+    if (groupBeyondText(a) && !own.size) continue;
+    const mb = metalBonds(id).filter((b) => !spokes.has(b.id));
     if (!mb.length && ![...own.keys()].some((bid) => !spokes.has(bid))) continue;
     // (a group with a bond at each end, NHCO: each line is its end's own bond, whatever character it is drawn to)
     if (labelBridge(doc, a)) continue;
     if (own.size) {
-      for (const [bid, e] of own) { ends.set(bid, { ...e, of: id }); joinedLater.add(bid); if (e.gives && !outsideValence(doc.bonds.get(bid)!)) { dative.add(bid); if (files) fileDonor.add(bid); } } // (one drawn as a dative bond is written as any other is: only its end changes)
+      // (the pair of a carboxylate between two metals: one to an aluminum with three bonds or fewer, this one counted, is no ate complex's)
+      const bridge = own.size === 2 && !!carboxylateEnds(a);
+      for (const [bid, e] of own) { ends.set(bid, { ...e, of: id }); joinedLater.add(bid); if (e.gives && !outsideValence(doc.bonds.get(bid)!)) { dative.add(bid); if (bridge) { bridging.add(bid); between.push(bid); } if (files) fileDonor.add(bid); } } // (one drawn as a dative bond is written as any other is: only its end changes)
       continue;
     }
     const ext = valenceOfBonds((doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b)).map((b) => kekule.get(b.id) ?? b.order), ...headOf(a));
@@ -1447,8 +1456,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       took.set(b.a2, (took.get(b.a2) ?? 0) + 1);
     }
   }
-  /** The pairs labels bridging two metals give (bridgingPairs). */
-  const bridging = new Set<number>();
+  // (a carboxylate's pair counts for what else bridges its metal: [Me2Al]2(OAc)(OMe) has one pair for each aluminum)
+  for (const bid of between) { const b = doc.bonds.get(bid)!, m = ends.get(bid)!.of === b.a1 ? b.a2 : b.a1; took.set(m, (took.get(m) ?? 0) + 1); }
   // (a label with a wedged line to a metal first: it can give along its other lines only, so the rest go by it)
   const wedged = (id: number) => !!doc.atoms.get(id)!.label && metalBonds(id).some((b) => stereoSense({ ...b, ...stand?.bonds.get(b.id) }));
   const wedgedFirst = new Set([...ids].filter(wedged));
@@ -1483,7 +1492,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
         bridging.add(bid);
         if (!drawnPairs.has(bid)) took.set(b.a2, (took.get(b.a2) ?? 0) + 1);
       }
-      for (const b of bridgingPairs(doc, a, lines, (x) => ({ ...x, ...stand?.bonds.get(x.id) }), took, !files)) {
+      for (const b of bridgingPairs(doc, a, lines, (x) => ({ ...x, ...stand?.bonds.get(x.id) }), took, !files, ordinaryBridge(doc, a))) {
         const m = b.a1 === id ? b.a2 : b.a1;
         dative.add(b.id);
         bridging.add(b.id);
@@ -1495,7 +1504,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     if (files) {
       // (an S or P drawn without a label that bridges two metals, CH3–S between two Pd: the same as a label's, so the
       // file gives it no hydrogen the drawing doesn't have; every other atom's bonds go to a file as drawn)
-      for (const b of bridgingPairs(doc, a, mb, (x) => ({ ...x, ...stand?.bonds.get(x.id) }), took)) {
+      for (const b of bridgingPairs(doc, a, mb, (x) => ({ ...x, ...stand?.bonds.get(x.id) }), took, false, ordinaryBridge(doc, a))) {
         const m = b.a1 === id ? b.a2 : b.a1;
         dative.add(b.id);
         bridging.add(b.id);
@@ -1524,7 +1533,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (not one with four bonds that has its pair already: from another bridge, or by its own − charge)
     const ate = (b: Bond) => ATE.has(metalZ(other(b))) && pairsWanted(doc, other(b), took) !== 0;
     const given = (b: Bond) => took.get(other(b).id) ?? 0;
-    const order = [...mb].sort((x, y) => Number(ate(x)) - Number(ate(y)) || y.order - x.order || given(y) - given(x) || metalZ(other(x)) - metalZ(other(y)));
+    // (first of all the one settled with the carboxylates that bridge the same metals)
+    const settled = ordinaryBridge(doc, a);
+    const order = [...mb].sort((x, y) => Number(y === settled) - Number(x === settled) || Number(ate(x)) - Number(ate(y)) || y.order - x.order || given(y) - given(x) || metalZ(other(x)) - metalZ(other(y)));
     for (const b of order) {
       if (keep >= b.order) keep -= b.order;
       else { dative.add(b.id); took.set(other(b).id, given(b) + 1); }
@@ -1533,7 +1544,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // Boron, aluminum, gallium and indium take no dative bond past their three bonds in the
   // engine: a pair given to one (the chloride bridging to the aluminum of the Tebbe reagent) is
   // written as an ordinary bond with the charges of an ate complex, Cl⁺–Al⁻
-  for (const bid of [...dative]) {
+  // (a carboxylate's pair after the others: an aluminum with a THF and three more bonds has the THF's. Of two, by the kind of
+  // metal the acetate has its bond to, not by which was drawn first)
+  const acetates = new Set(between), kindOfOther = (bid: number) => { const own = ordinaryBridge(doc, doc.atoms.get(ends.get(bid)!.of)!); return own ? metalZ(doc.atoms.get(own.a1 === ends.get(bid)!.of ? own.a2 : own.a1)!) : 0; };
+  for (const bid of [...[...dative].filter((x) => !acetates.has(x)), ...between.filter((x) => dative.has(x)).sort((p, q) => kindOfOther(p) - kindOfOther(q))]) {
     const b = doc.bonds.get(bid)!;
     if (spokes.has(bid)) continue; // (an η-bonded ligand's, left out for the engine)
     const donor = isMetalAtom(doc.atoms.get(b.a1)) ? b.a2 : b.a1;
@@ -1961,6 +1975,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       deg[k >= 0 && k < g.atoms.length ? k : 0]++;
     }
     const either = eitherDoubles(g, deg);
+    // (nor has a carboxylate's C=O whose O is bonded to an aluminum as an ate complex's, C=O⁺–Al⁻, two sides)
+    if (!files && (doc.adj.get(id) ?? []).some((bid) => between.includes(bid))) g.bonds.forEach((gb, i) => { if (gb.order === 2 && [[gb.a, gb.b], [gb.b, gb.a]].some(([o, c]) => g.atoms[o].z === 8 && deg[o] && g.atoms[c].z === 6)) either[i] = true; });
     g.bonds.forEach((gb, i) => bonds.push({ a: base + gb.a, b: base + gb.b, order: gb.order === 1.5 ? 4 : gb.order, stereo: either[i] ? 3 : 0 }));
   }
   // For a file, each multicentre point whose atoms are all written (a ring's middle for a hapto

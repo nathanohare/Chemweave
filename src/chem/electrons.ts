@@ -24,12 +24,15 @@ import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, isOxideBond,
 import { amineInIon, chargedMetalFormula, negativeChargeSite, CYANAMIDES, namedBipyridine, isImido, CARBOXYLATE, CHAIN_END, silylEnd, GROUP_LIKE, bracketedSalt, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, nickelBeside, startsAsGroup, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, metalLigand, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds, porphyrinAt, OXO_METALS, NITRIDO_METALS, peroxideAfter } from './elements';
 import { looseLigands, paddlewheelHalves } from './loose-ligands';
 import { isDiimine, outerSphere } from './outer-sphere';
+import { ordinaryBridge } from './bridge-net';
+import { fischerCarbon, heteroCarbene, nhcCarbon } from './carbene';
 import { labelBridge } from './diatomic-bridge';
 import { ylideneBehind, groupBeyondText, countedInBrackets, oxygenIsNext, DIOXO, countedChainAt, startsWithChain, isCarbonylLabel, isYlidene, metalYlidenes, NICKNAMES, atomLabelGraph, labelAsRead, joinsByLaterAtom, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize, type MiniGraph } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
 import { hapticAllene, metalCarbonyl } from './hapto';
 import { lineLigands, neutralHeteroring } from './hapto-kekule';
 import { ionCharge, typedIonCharge } from './species';
+import { givesRingPair, ringRoom } from './ring-pair';
 import { carboxylateOnMetal, ionOnMetal, isOxyanion } from './given-pairs';
 import { labelCharge, netCharge } from '../label-charge';
 import { FIXED_CATIONS } from './metal-charges';
@@ -232,28 +235,6 @@ function neighbours(doc: Doc, id: number): number[] {
   const a = doc.atoms.get(id);
   for (const m of [...(a?.multi ?? []), ...(doc.centresOf.get(id) ?? [])]) out.push(m);
   return out;
-}
-
-/** An N-heterocyclic carbene's carbon: two single bonds to N and one to the metal (it gives a lone pair). */
-function nhcCarbon(doc: Doc, a: Atom, metalBonds: Bond[]): boolean {
-  if (a.z !== 6 || a.label || a.charge || a.radical || metalBonds.length !== 1) return false;
-  const rest = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b !== metalBonds[0]);
-  return rest.length === 2 && rest.every((b) => b.order === 1 && doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)?.z === 7);
-}
-
-/** The same carbon of a Fischer carbene drawn out, M=C(OMe)Ph: a double bond to one metal, and an O, N or S on it (heteroCarbene is that of a label). */
-function fischerCarbon(doc: Doc, a: Atom, metalBonds: Bond[]): boolean {
-  if (a.z !== 6 || a.charge || a.radical || metalBonds.length !== 1 || metalBonds[0].order !== 2) return false;
-  const rest = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b !== metalBonds[0]);
-  if (a.label && !rest.length) return heteroCarbene(a.label);
-  // (what its label writes on it, the Me of a CMe with its OMe drawn or the OMe of a C(OMe) with its Ph drawn)
-  const g = a.label && a.label.trim() !== 'C' ? atomLabelGraph(a, 2 + rest.length) : null, inside = g ? g.bonds.filter((b) => b.a === 0 || b.b === 0) : [];
-  if (a.label && a.label.trim() !== 'C' && (!g || g.atoms[0]?.z !== 6 || g.atoms[0].charge || inside.some((b) => b.order !== 1) || inside.length + rest.length > 2)) return false;
-  const gives = (x: Atom): boolean => {
-    if (x.label) { const g = atomLabelGraph(x); return !!g?.atoms.length && (x.charge ?? 0) <= 0 && givesPair(g, 0, 1); }
-    return (x.charge ?? 0) <= 0 && (doc.adj.get(x.id) ?? []).reduce((t, bid) => t + doc.bonds.get(bid)!.order, 0) <= (CARBENE_HETERO[x.z] ?? -1);
-  };
-  return rest.length > 0 && rest.length <= 2 && rest.every((b) => b.order === 1 && !outsideValence(b)) && (rest.some((b) => gives(doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!)) || inside.some((b) => givesPair(g!, b.a || b.b)));
 }
 
 /** Subscript digits (and n) for the classification and the names. */
@@ -1177,20 +1158,6 @@ function variableRingKind(doc: Doc, ring: number[]): 'aryl' | 'alkenyl' | 'alkyl
   return 'alkenyl';
 }
 
-/** How many bonds an O, S or N has at most with a pair left to give the carbon it is on, which makes that a Fischer carbene's (below): not a nitro's N or a sulfonyl's S. */
-const CARBENE_HETERO: Record<number, number | undefined> = { 7: 3, 8: 2, 16: 2 };
-/** Whether atom `i` of a label has such a pair, with `more` bonds to what the label is on. */
-const givesPair = (g: MiniGraph, i: number, more = 0): boolean => g.atoms[i].charge <= 0 && g.bonds.reduce((t, b) => t + (b.a === i || b.b === i ? b.order : 0), more) <= (CARBENE_HETERO[g.atoms[i].z] ?? -1);
-/**
- * Whether a label joined by a double bond is a Fischer carbene, whose carbon has an O, N or S on it, C(OMe)Ph, C(NMe2)H or C(OMe)2: it gives the metal
- * a pair and leaves its oxidation state, Cr(0) with 18 electrons in Cr(CO)5[C(OCH3)C6H5] (Miessler, Fischer and Tarr, 5th ed., ch. 13.6.2, table 13.7).
- */
-const heteroCarbene = (label: string): boolean => {
-  if (!/^C(?!l|H\d|=|≡)/.test(label) || !/[NOS]/.test(label)) return false;
-  const g = labelGraph(label, 2), on = g?.bonds.filter((b) => b.a === 0 || b.b === 0) ?? [];
-  return g?.atoms[0]?.z === 6 && !g.atoms[0].charge && on.length + (g.atoms[0].hCount ?? 0) === 2 && on.every((b) => b.order === 1) && on.some((b) => givesPair(g, b.a || b.b));
-};
-
 /** The class of a ligand written as a label, bonded to the metal by one bond of `order`. */
 function labelClass(label: string, order: number, others: number): { l: number; x: number; hapto?: number } {
   // (ethylene with deuterium or fluorine, held by its double bond as ethylene is)
@@ -1556,39 +1523,6 @@ function asUnsaturated(p: MiniGraph | null, q: MiniGraph): boolean {
   return !!p && heavy(p).length === heavy(q).length && Math.abs(flat(p) - flat(q)) <= 1;
 }
 
-/**
- * Whether a neutral ring N or P on a metal, drawn with two aromatic bonds, shares an electron with it, X, as pyrrolide's and
- * indolide's do, not gives pyridine's lone pair: its aromatic system has an odd number of atoms with room for a double
- * bond, so one goes without, and that is the first such N or P on a metal (an imidazolide between two is X on one, L on the other).
- */
-function givesRingPair(doc: Doc, id: number): boolean {
-  const { room, first } = ringRoom(doc, id);
-  return room % 2 === 1 && first === id;
-}
-
-/** The atoms of the aromatic system `id` is in, drawn with aromatic bonds, that have room for a double bond, and the first N or P among them on a metal, by where it is drawn. */
-function ringRoom(doc: Doc, id: number): { room: number; first?: number } {
-  const queue = [id], seen = new Set(queue), at = (k: number) => doc.atoms.get(k)!;
-  let room = 0, first: number | undefined;
-  for (const k of queue) {
-    const a = at(k), isDonor = a.z === 7 || a.z === 15;
-    // (a charged ring says itself which atoms have a pair)
-    if (a.charge || a.radical || (a.label && ionCharge(a, doc))) return { room: 0 };
-    // (bonds and groups it has besides: N-methylimidazole's NMe and pyrrole's NH have no room, nor has a C=O, nor the N two rings share)
-    let outside = isDonor && a.label && !/^[NP]$/.test(a.label.trim()) ? 1 : 0, onMetal = false, inRing = 0;
-    for (const bid of doc.adj.get(k) ?? []) {
-      const b = doc.bonds.get(bid)!, n = b.a1 === k ? b.a2 : b.a1;
-      if (b.order === 1.5 && !outsideValence(b)) { inRing++; if (!seen.has(n)) { seen.add(n); queue.push(n); } continue; }
-      if (outsideValence(b)) continue;
-      if (isMetalAtom(at(n))) onMetal = true; else outside += b.order;
-    }
-    if (a.z === 6 ? outside >= 2 : !isDonor || outside || inRing > 2) continue;
-    room++;
-    if (isDonor && onMetal && (first === undefined || a.x < at(first).x || (a.x === at(first).x && (a.y < at(first).y || (a.y === at(first).y && k < first))))) first = k;
-  }
-  return { room, first };
-}
-
 /** Whether a kept group is a cyclopentadienide, one of its five ring carbons with the charge and two C=C or an aromatic ring, whatever is on the ring. */
 function ringAnion(g: MiniGraph): boolean {
   // (each neighbor once, however many bonds a damaged file draws between two atoms, and no carbon with more than four:
@@ -1896,7 +1830,9 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       && (/^(?:NO|N=O)$/.test(a.label ?? '') || (!a.label && doc.neighbors(id).some((n) => n.z === 8 && doc.bondBetween(id, n.id)?.order === 2)));
   };
   const nonMetals = [...frag].filter((id) => !isMetalId.has(id)).sort((a, b) => a - b), caps = new Set(nonMetals.filter(capping));
-  const donors = caps.size ? [...nonMetals.filter((id) => !caps.has(id)), ...caps] : nonMetals;
+  // (and after the bridges settled with a carboxylate: an O in the middle of Zn4O(OAc)6 makes up what those leave)
+  const first = new Set(nonMetals.filter((id) => ordinaryBridge(doc, doc.atoms.get(id)!)));
+  const donors = caps.size || first.size ? [...first, ...nonMetals.filter((id) => !caps.has(id) && !first.has(id)), ...caps] : nonMetals;
   for (const id of donors) {
     const a = doc.atoms.get(id)!;
     const all = (doc.adj.get(id) ?? []).filter((bid) => !onLines.has(bid)).map((bid) => doc.bonds.get(bid)!);
@@ -1966,7 +1902,9 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     // X as far as the atom has room for bonds, then L (a bridging Cl: X to one metal, L to the other);
     // the metals with fewest X so far get the X first
     const share1 = (name: string, room: number, bonds: Bond[]) => {
-      const order = [...bonds].sort((p, q) => xSoFar.get(metalOf(p))! - xSoFar.get(metalOf(q))! || metalOf(p) - metalOf(q));
+      // (a bridge among carboxylates between metals first to the metal that has its bond in a saved structure)
+      const own = bonds.length > 1 ? ordinaryBridge(doc, doc.atoms.get(id)!) : undefined;
+      const order = [...bonds].sort((p, q) => Number(q === own) - Number(p === own) || xSoFar.get(metalOf(p))! - xSoFar.get(metalOf(q))! || metalOf(p) - metalOf(q));
       let left = room;
       for (const b of order) {
         const m = metalOf(b);
