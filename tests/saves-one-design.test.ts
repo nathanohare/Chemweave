@@ -104,13 +104,30 @@ describe('one place for every save', () => {
     await settle();
     expect([d.said, tab.file]).toEqual([['/a'], '/b']);
   });
-  it('asks the browser whether two handles are one file with a limit', async () => {
-    const saves = new Saves(), dead = () => ({ name: 'a', isSameEntry: () => new Promise(() => {}) }) as unknown as FileHandle;
-    const save = (ref: FileRef, write: () => Promise<void>) => saves.save({ owner: {}, ref, ms: MS, prepare: () => 1, write, apply: () => {}, failed: () => {} });
-    void save({ kind: 'handle', handle: dead() }, () => new Promise(() => {}));
-    const second = save({ kind: 'handle', handle: dead() }, async () => {}), other = save(at('/a'), async () => {});
-    await vi.advanceTimersByTimeAsync(5000);
-    expect(await Promise.all([second, other])).toEqual(['saved', 'saved']);
+  it('asks the browser whether two handles are one file with a limit, and takes no answer as one file when they have one name', async () => {
+    const saves = new Saves(), dead = (name: string) => ({ name, isSameEntry: () => new Promise(() => {}) }) as unknown as FileHandle, disk: number[] = [];
+    let land = (): void => {};
+    const save = (ref: FileRef, n: number, wait?: Promise<void>) => saves.save({ owner: {}, ref, ms: MS, prepare: () => n, write: async () => { await wait; disk.push(n); }, apply: () => {}, failed: () => {} });
+    void save({ kind: 'handle', handle: dead('a') }, 1, new Promise<void>((r) => { land = r; }));
+    const same = save({ kind: 'handle', handle: dead('a') }, 2), another = save({ kind: 'handle', handle: dead('b') }, 3), path = save(at('/a'), 4);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect([await another, await path, disk]).toEqual(['saved', 'saved', [3, 4]]);
+    // (the older one lands before the newer one is written, never after)
+    land();
+    expect([await same, disk]).toEqual(['saved', [3, 4, 1, 2]]);
+  });
+  it('writes nothing to a file given up while the browser is asked whether another save has it', async () => {
+    const saves = new Saves(), wrote: number[] = [], tab = {};
+    let answer = (_: boolean): void => {};
+    const handle = () => ({ name: 'a', isSameEntry: () => new Promise<boolean>((r) => { answer = r; }) }) as unknown as FileHandle, own: FileRef = { kind: 'handle', handle: handle() };
+    const save = (owner: object, ref: FileRef, n: number) => saves.save({ owner, ref, ms: MS, prepare: () => n, write: async (w) => { if (w === 1) await new Promise(() => {}); wrote.push(w); }, apply: () => {}, failed: () => {} });
+    void save({}, { kind: 'handle', handle: handle() }, 1);
+    await settle();
+    const mine = save(tab, own, 2);
+    await settle();
+    saves.letGo(tab, own);
+    answer(false);
+    expect([await mine, wrote]).toEqual(['stopped', []]);
   });
   it('goes on for another window that took over from the tab', async () => {
     const d = drive(), tab = { file: '', holds: 0 }, next = { file: '', holds: 0 };

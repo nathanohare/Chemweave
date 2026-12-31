@@ -45,7 +45,7 @@ export interface Save<W, R> {
   ms?: number;
 }
 
-interface Going { owner: object; ref?: FileRef; turn: number; /** The tab gave its file up meanwhile. */ isGivenUp?: boolean; state: 'waiting' | 'preparing' | 'writing' | 'late'; /** Resolves when it has ended, however long that takes. */ over: Promise<void>; /** Resolves when it is no longer waited for. */ slow: Promise<void> }
+interface Going { owner: object; ref?: FileRef; /** The file it waits for, not held yet. */ next?: FileRef; turn: number; /** The tab gave its file up meanwhile. */ isGivenUp?: boolean; state: 'waiting' | 'preparing' | 'writing' | 'late'; /** Resolves when it has ended, however long that takes. */ over: Promise<void>; /** Resolves when it is no longer waited for. */ slow: Promise<void> }
 
 export class Saves {
   private turns = 0;
@@ -59,7 +59,7 @@ export class Saves {
 
   /** The file `ref` is no longer the tab's (Work on a Copy): what is still being written to it changes the tab no more. Its saves to other files go on. */
   letGo(owner: object, ref: FileRef): void {
-    for (const g of this.of(owner)) if (g.ref && (g.ref === ref || isOne(g.ref, ref))) g.isGivenUp = true;
+    for (const g of this.of(owner)) { const its = g.ref ?? g.next; if (its && (its === ref || isOne(its, ref))) g.isGivenUp = true; }
   }
 
   /** Another window of the same document takes over from a tab. */
@@ -159,9 +159,10 @@ export class Saves {
 
   /** Hold the file for a save, once what holds it has ended; false when that doesn't end in time. */
   private async take(mine: Going, ref: FileRef): Promise<boolean> {
+    mine.next = ref;
     const asked = this.taking.then(async () => {
       const before: Going[] = [];
-      for (const g of [...this.going]) if (g.ref && (isOne(g.ref, ref) || (g.ref.kind === 'handle' && ref.kind === 'handle' && await isSameHandle(g.ref.handle, ref.handle)))) before.push(g);
+      for (const g of [...this.going]) if (g.ref && (isOne(g.ref, ref) || (g.ref.kind === 'handle' && ref.kind === 'handle' && await maybeSame(g.ref.handle, ref.handle)))) before.push(g);
       mine.ref = ref;
       return before;
     });
@@ -177,9 +178,10 @@ export class Saves {
 
 /** How long the browser has to say whether two of its handles are one file: every save waits for it. */
 const SAME_MS = 3000;
-async function isSameHandle(a: FileHandle, b: FileHandle): Promise<boolean> {
+/** Whether two handles are one file. No answer in time: they may be if their names are the same, and are then taken as one, as a write to one file while another goes on could put older work over newer. */
+async function maybeSame(a: FileHandle, b: FileHandle): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  try { return await Promise.race([sameFile(a, b), new Promise<boolean>((r) => { timer = setTimeout(() => r(false), SAME_MS); })]); } finally { clearTimeout(timer); }
+  try { return await Promise.race([sameFile(a, b), new Promise<boolean>((r) => { timer = setTimeout(() => r(a.name.toLowerCase() === b.name.toLowerCase()), SAME_MS); })]); } finally { clearTimeout(timer); }
 }
 
 /** Whether two places are one file, as far as can be told at once. */

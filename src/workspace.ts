@@ -2671,19 +2671,20 @@ export class Workspace {
       const sp = this.split, p = sp && sp.left === t && index.has(sp.right) ? index.get(sp.right)! : undefined;
       return { file: relativeTo(folder, (t.ref as { path: string }).path), ...(p !== undefined ? { beside: p } : {}) };
     });
-    const text = workspaceText({ tabs, active: Math.max(0, listed.indexOf(this.mainOf(this.active))) }), name = baseName(path);
+    const text = workspaceText({ tabs, active: Math.max(0, listed.indexOf(this.mainOf(this.active))) }), name = baseName(path), had = this.workspacePath;
     const got = await this.saves.save({
       owner: this, ref: { kind: 'path', path }, ms: this.slowAfter, prepare: () => text,
-      write: async (t, to) => { await writeFile(to, name, t, WORKSPACE); },
+      // (known as this app's own whenever it is written, also when a later save has taken its place)
+      write: async (t, to) => { await writeFile(to, name, t, WORKSPACE); rememberOwnWorkspace(path, t); },
       apply: () => {
-        rememberOwnWorkspace(path, text);
-        this.workspacePath = path;
+        // (another workspace opened while the drive didn't answer stays the one saved to)
+        if (this.workspacePath === had) this.workspacePath = path;
         this.hooks.remember?.(path);
         this.hooks.flash(`Saved workspace ${name} with ${tabs.length} tab${tabs.length === 1 ? '' : 's'}.`);
       },
       failed: (e) => showError(`Could not save the workspace: ${e instanceof Error ? e.message : String(e)}`),
     });
-    if (got === 'late' || got === 'busy') this.hooks.flash(stillSavingNote(name), 12000);
+    if (got === 'late' || got === 'busy') this.hooks.flash(`${name} is still being saved. If the drive it is on has stopped answering, File ▸ Workspace ▸ Save Workspace As puts the list of your tabs somewhere else.`, 12000);
     return got === 'saved';
   }
 

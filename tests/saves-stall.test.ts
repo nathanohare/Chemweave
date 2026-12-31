@@ -221,3 +221,22 @@ describe('what a tab is told of a save that a slow drive held', () => {
     expect([w.tab.name, w.tab.dirty, w.flashes.join().includes('copy was made')]).toEqual(['b.cdxml', false, false]);
   });
 });
+
+describe('Save Workspace to a drive that stops answering', () => {
+  it('leaves the workspace opened meanwhile the one saved to, and says where else the list can go', async () => {
+    let w = await setUp();
+    void ways['Save Workspace'](w);
+    await vi.advanceTimersByTimeAsync(LONG);
+    // (the last write is the workspace's own)
+    const at = calls.length - 1 - [...calls].reverse().findIndex((c) => c.startsWith('write_') && c.includes('all.chemwork'));
+    w = await setUp();
+    stall = at;
+    const got = w.ws.saveWorkspace('/share/all.chemwork', { copyIn: false, saveChanges: true });
+    await vi.advanceTimersByTimeAsync(LONG);
+    expect([await got, w.flashes.join().includes('Save Workspace As')]).toEqual([false, true]);
+    w.ws.workspacePath = '/home/other.chemwork';
+    go?.('ends');
+    await vi.advanceTimersByTimeAsync(LONG);
+    expect([w.ws.workspacePath, disk.has('/share/all.chemwork')]).toEqual(['/home/other.chemwork', true]);
+  });
+});
