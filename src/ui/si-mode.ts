@@ -6299,8 +6299,7 @@ export class SiMode {
         await p.setValue(c, 'hrms', v);
       }, false, c));
       const ppm = `${k.ppm < 0 ? '\u2212' : '+'}${Math.abs(k.ppm).toFixed(1)} ppm`, line = k.line ? `${k.line.head ? `${k.line.head}: ` : ''}${k.line.row}` : '';
-      const what = el('span', 'si-report-what muted', [ppm, ...(k.calls ? ['the report seems to call it calculated'] : k.unsure ? ['may be the calculated value'] : []), ...(line ? [`\u201c${line}\u201d`] : []), k.file].join(' \u00b7 '));
-      what.title = `${line ? `${line}\n` : ''}${k.file}`;
+      const what = el('span', 'si-report-what muted', [ppm, k.file, ...(k.calls ? ['the report seems to call it calculated'] : k.unsure ? ['may be the calculated value'] : []), ...(line ? [`\u201c${line}\u201d`] : [])].join(' \u00b7 '));
       row.append(use, what);
       return row;
     }));

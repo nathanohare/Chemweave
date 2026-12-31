@@ -244,6 +244,7 @@ describe('only a spectrum fills the Found box; a report\'s values are for the ch
     expect(await head(`Calc. m/z\tMeas. m/z\n(Da)\t(Da)\n${c}\t${f}\n`)).toBe('Calc. m/z | Meas. m/z');
     expect(await head(`Calculated\tMeasured\nm/z\tm/z\n${c}\t${f}\n`)).toBe('Calculated | Measured / m/z | m/z');
     for (const between of ['Page 2 of 3', 'Operator: jdoe', 'Printed by Example Lab']) expect(await head(`m/z\tIntensity\n120.0444\t5\n${between}\n${f}\t1000\n`), between).toBe('m/z | Intensity');
+    expect((await read(`m/z,Intensity\n${f},100\n`, 'a.csv'))!.candidates![0].line).toEqual({ row: `${f},100`, head: 'm/z,Intensity' });
     expect((await read(`${c} (calcd); found\n${f}.\n`, 'a.txt'))!.candidates![0].line!.row).toBe(`${c} (calcd); found ${f}.`);
   });
 });

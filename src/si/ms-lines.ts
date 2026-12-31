@@ -1,6 +1,6 @@
 // Where in an HRMS report's text each of its masses stands: its line and the heading over that. The Found box is not filled in from
 // a report's text (ms-reports.ts); the values it gives are listed under the box, each with this, for the chemist to choose from.
-import { MEAS, headingWords } from './ms-headings';
+import { CALC, MEAS, headingWords } from './ms-headings';
 import { onlyUnits } from './ms-proof';
 
 /** A line of a report, its cells set apart by a bar, and the heading over it when it is a row of a table or list. */
@@ -15,13 +15,14 @@ const MOST = 120, BEFORE = 70;
 /** The most values a report's lines are kept for. */
 const MOST_VALUES = 20_000;
 
-const cellsOf = (line: string): string[] => line.trim().split(/\s*\t\s*|\s{2,}|\s*;\s*|\s*,(?=\D|\d+\.\d|$)\s*/);
+const cellsOf = (line: string): string[] => line.trim().split(/\s*\t\s*|\s{2,}|\s*;\s*|\s*,\s*/);
 const shown = (line: string, at = 0): string => {
   const cut = line.length > MOST * 3 ? line.slice(Math.max(0, at - BEFORE), at + MOST) : line, text = cut.replace(/\t/g, ' | ').replace(/\s+/g, ' ').trim();
   if (text.length <= MOST && cut === line) return text;
   const from = cut === line ? Math.max(0, Math.min(at - BEFORE, text.length - MOST)) : 0;
   return `${from || (cut !== line && at > BEFORE) ? '\u2026' : ''}${text.slice(from, from + MOST).trim()}\u2026`;
 };
+const told: ReadonlySet<string> = new Set([...CALC, ...MEAS]);
 const saysMeasured = (text: string): boolean => headingWords(text).some((w) => MEAS.has(w));
 
 /**
@@ -51,7 +52,7 @@ export function linesOf(text: string, values: readonly number[], round: (v: numb
     if (!numbers.length) { before = raw; continue; }
     const cells = cellsOf(line).length;
     // ("… 166.0863; found" on the line before)
-    const lead = !letters && cells < 2 && /\p{L}/u.test(before.slice(-60)) ? before.trim().slice(-60) : '', under = head && !lead && (!letters || (columns > 1 && cells > 1)) ? head : '';
+    const lead = !letters && cells < 2 && /\p{L}/u.test(before.slice(-60)) && (/\d\.\d{3}/.test(before) || told.has(headingWords(before.slice(-60)).at(-1) ?? '')) ? before.trim().slice(-60) : '', under = head && !lead && (!letters || (columns > 1 && cells > 1)) ? head : '';
     const measured = [line.slice(0, 1000), lead, under].some(saysMeasured) ? 1 : 0;
     for (const { v, at } of numbers) {
       const isCalc = !!calc.get(v)?.has(n);
