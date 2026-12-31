@@ -647,6 +647,8 @@ export interface DocText extends RichText {
   citeManager?: CiteManager;
   /** Zotero's document preferences as the file had them (its style and settings), saved back with it. */
   zoteroPrefs?: string;
+  /** The citations struck through when Zotero last set the others, and not given to it: not counted in the numbers while struck through. */
+  zoteroUnlisted?: number[];
   /** Changes are being tracked (Review > Track Changes): edits are marked, not made outright. */
   track?: boolean;
   /** Don't Ask for This File on the Convert to Figures offer: opening this document doesn't offer to make its structures figures. */

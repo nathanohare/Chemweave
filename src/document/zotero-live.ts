@@ -248,41 +248,31 @@ function struckCites(t: DocText): Set<number> {
 
 const isDeleted = (r: TextRun): boolean => parseRev(r.rev)?.kind === 'del';
 
-/** Whether a citation shows only numbers (in brackets or not), as a numbered style has it. */
+/** Whether the document's style is one of the numbered ones known here. */
+const isKnownStyle = (t: DocText): boolean => { const id = zoteroStyleOf(t.zoteroPrefs ?? '') ?? ''; return !!styleFromCsl(id) && !/harvard/.test(id); };
+/** Whether a citation shows only numbers (in brackets or not). */
 const isNumber = (text: string): boolean => /^[\s\d()[\],–-]*\d[\s\d()[\],–-]*$/.test(text);
+/** Whether a citation begins with a number of a numbered style's, not a year. */
+const startsNumbered = (text: string): boolean => /^[\s([]*\d{1,3}(?!\d)/.test(text);
 
 /**
- * The citations struck through that aren't Zotero's to number or move: one moved with changes tracked leaves its
- * old place behind, for Reject to bring back. In a numbered style any other struck
- * through is counted, as everywhere here: left out, the references would be numbered in another order, and
- * Reject would bring back a wrong number. In another style one the text still cites isn't.
+ * The citations struck through that Zotero isn't given: those the text still cites, and the old place of one moved with
+ * changes tracked (it would number and shorten the others by them). finish() notes them, and the numbers and the
+ * bibliography made here leave them out too: both must count the same citations.
  */
 function leftBehind(t: DocText): Set<number> {
-  const out = new Set<number>(), live = new Set(fieldOrder(t, isDeleted));
-  const order = [...new Set(fieldOrder(t))].flatMap((id) => { const o = t.objects[id]; return o?.kind === 'cite' ? [{ id, refs: o.refs, key: refsKey(o.refs), zotero: o.live?.id, text: o.live?.text ?? '1' }] : []; });
-  if (order.every((c) => live.has(c.id))) return out;
-  // (the styles known here are all numbered; in another, the citations left show it)
-  const numbered = !!styleFromCsl(zoteroStyleOf(t.zoteroPrefs ?? '') ?? '') || order.every((c) => !live.has(c.id) || isNumber(c.text));
-  const cited = new Set<string>(), codes = new Set<string>(), first = new Map<string, number>();
-  order.forEach((c, i) => {
-    for (const r of c.refs) if (!first.has(r)) first.set(r, i);
-    if (live.has(c.id)) { cited.add(c.key); if (c.zotero) codes.add(c.zotero); }
-  });
-  /** The references of the citations after this one that are counted, each where it comes first, the nearest last. */
-  let next: string[] = [];
-  for (let i = order.length - 1; i >= 0; i--) {
-    const c = order[i], own = c.refs.filter((r) => first.get(r) === i);
-    if (!live.has(c.id)) {
-      const again = cited.has(c.key);
-      // (one that cites something else since it was moved)
-      if (!again && c.zotero && codes.has(c.zotero)) { out.add(c.id); continue; }
-      const after = own.length ? next.filter((r) => first.get(r)! >= i).slice(-own.length).reverse() : [];
-      if (again && (!numbered || own.every((r, k) => after[k] === r))) { out.add(c.id); continue; }
-    }
-    const here = new Set(c.refs);
-    next = next.filter((r) => !here.has(r));
-    pushAll(next, [...here].reverse());
+  const out = new Set<number>();
+  const live = new Set(fieldOrder(t, isDeleted));
+  const cited = new Set<string>(), codes = new Set<string>(), struck = new Set<number>();
+  for (const id of fieldOrder(t)) {
+    const o = t.objects[id];
+    if (o?.kind !== 'cite') continue;
+    if (!live.has(id)) { struck.add(id); continue; }
+    cited.add(refsKey(o.refs));
+    if (o.live?.id) codes.add(o.live.id);
   }
+  // (one with the code of one in the text cites something else since it was moved)
+  for (const id of struck) { const o = t.objects[id]; if (o.kind === 'cite' && (cited.has(refsKey(o.refs)) || (o.live?.id && codes.has(o.live.id)))) out.add(id); }
   return out;
 }
 
@@ -301,25 +291,18 @@ function noteNumbers(t: DocText): Map<number, number> {
 
 export const refsKey = (refs: string[]): string => refs.join(' ');
 /** The references cited, in order (what a bibliography's entries are for). */
-const citedKey = (t: DocText): string => {
-  const known = new Set((t.references ?? []).map((r) => r.id));
-  const out: string[] = [];
-  for (const id of fieldOrder(t)) {
-    const o = t.objects[id];
-    if (o?.kind === 'cite') for (const r of o.refs) if (known.has(r) && !out.includes(r)) out.push(r);
-  }
-  return out.join(' ');
-};
+const citedKey = (t: DocText): string => refsKey([...citationNumbers(t).keys()]);
 
 /**
  * Whether the document has numbers of Zotero's that `after` (`before` with changes decided) may have made wrong: what is cited
- * changed, and some citations keep Zotero's text (one with a page number, or in a style not known here).
+ * changed, and some citations keep the text Zotero gave them for what was cited then.
  */
 export function numbersLeft(before: DocText, after: DocText): boolean {
-  if (citedKey(before) === citedKey(after)) return false;
-  const lives = (t: DocText) => fieldOrder(t).flatMap((id) => { const o = t.objects[id]; return o?.kind === 'cite' && o.live?.app === 'zotero' && o.live.text !== undefined && o.live.for === refsKey(o.refs) ? [o.live] : []; });
-  // (a numbered style: the document's own numbers, or Zotero's, which years aren't)
-  return lives(after).some((l) => l.all === undefined) && lives(before).some((l) => l.all !== undefined || (isNumber(l.text!) && !/\d{4}/.test(l.text!)));
+  const left = (t: DocText) => fieldOrder(t, isDeleted).flatMap((id) => { const o = t.objects[id]; return o?.kind === 'cite' ? [refsKey(o.refs)] : []; }).join('|');
+  if (citedKey(before) === citedKey(after) && left(before) === left(after)) return false;
+  // (in a numbered style known here, any words with the number too: "see 2")
+  const known = isKnownStyle(after);
+  return fieldOrder(after).some((id) => { const o = after.objects[id]; return o?.kind === 'cite' && o.live?.app === 'zotero' && o.live.all === undefined && o.live.for === refsKey(o.refs) && o.live.text !== undefined && (known || startsNumbered(o.live.text)); });
 }
 
 /** A citation's code for Zotero: Zotero's own while it is up to date, else written from its references. */
@@ -753,18 +736,23 @@ class DocStore implements ZoteroStore {
    * worked out here until Zotero's Refresh.
    */
   finish(): void {
-    const t = this.t;
-    if (t === this.start) return;
+    if (this.t === this.start) return;
+    const listed = new Set(this.fields().map((f) => this.moved.get(Number(f.id)) ?? Number(f.id)));
+    // (which ones Zotero wasn't given, for the numbers here: they follow from it)
+    const { zoteroUnlisted: had, ...rest } = this.t;
+    const unlisted = [...new Set(fieldOrder(rest))].filter((id) => rest.objects[id]?.kind === 'cite' && !listed.has(id));
+    const objects = { ...rest.objects }, t: DocText = { ...rest, objects, ...(unlisted.length ? { zoteroUnlisted: unlisted } : {}) };
+    let changed = this.bibs.size > 0 || (had ?? []).join() !== unlisted.join();
     const key = citedKey(t);
-    const objects = { ...t.objects };
-    let changed = this.bibs.size > 0;
-    const numbers = citationNumbers(t), format = formatOf(t), shown = citationTexts(t);
-    const numbered = this.fields().flatMap((f) => {
-      const id = this.moved.get(Number(f.id)) ?? Number(f.id), o = objects[id], text = shown.get(id);
-      return o?.kind === 'cite' && o.live?.app === 'zotero' && o.live.text !== undefined && o.refs.length && text && isNumber(text) ? [{ id, o, live: o.live, text }] : [];
-    });
     // (one with a page number or words of its own stays as Zotero wrote it)
-    if (numbered.every(({ o, text }) => text === citeText(o.refs.map((r) => numbers.get(r)).filter((n): n is number => n !== undefined), format))) {
+    const numbers = citationNumbers(t), format = formatOf(t), shown = citationTexts(t);
+    const numbered = [...new Set(fieldOrder(t))].flatMap((id) => {
+      const o = objects[id], was = shown.get(id);
+      return o?.kind === 'cite' && o.live?.app === 'zotero' && o.live.text !== undefined && o.refs.length && was && (isNumber(was) || (!listed.has(id) && !startsNumbered(was)))
+        ? [{ id, o, live: o.live, was, text: citeText(o.refs.map((r) => numbers.get(r)).filter((n): n is number => n !== undefined), format) }] : [];
+    });
+    // (one struck through that Zotero wasn't given has its number of before, or its text of another style: it gets today's number, as the others)
+    if (numbered.some(({ id }) => listed.has(id)) && numbered.every(({ id, was, text }) => was === text || !listed.has(id))) {
       for (const { id, o, live, text } of numbered) if (live.all !== key || live.text !== text) { objects[id] = { ...o, live: { ...live, text, for: refsKey(o.refs), all: key } }; changed = true; }
     }
     if (!changed) return;
@@ -772,7 +760,7 @@ class DocStore implements ZoteroStore {
       const o = objects[id];
       if (o?.kind === 'bib' && o.live?.entries) objects[id] = { ...o, live: { ...o.live, for: key } };
     }
-    this.host.change({ ...t, objects });
+    this.host.change(t);
   }
 }
 
