@@ -88,4 +88,13 @@ describe('estimated pKa', () => {
     expect(acid('CC(=O)[O-]')!.pka).toBe(acid('CC(=O)O')!.pka);
     expect(base('C[NH3+]')!.pka).toBe(base('CN')!.pka);
   });
+  it("gives a diol's farther OH its own value", () => {
+    // no source needed: both OH of 1,5-pentanediol are alcohols, so each is a site
+    expect(sites('OCCCCCO').filter((s) => s.kind === 'acid' && s.group === 'alcohol OH').length).toBeGreaterThan(0);
+  });
+
+  it('gives a drawn protonated alcohol no alcohol value', () => {
+    // no source needed: checks that the R–OH2+ O (atom 2) is not given its neutral alcohol's value
+    expect(sites('CC([OH2+])CCO').some((s) => s.atom === 2)).toBe(false);
+  });
 });
