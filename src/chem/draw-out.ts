@@ -8,6 +8,7 @@ import { expandInPlace, expandLigand, expandWithMolblock, freeLigandFor, inPlace
 import { nameStandsForGroup } from './labels';
 import { wedgeEnd } from './stereo';
 import { othersBrackets } from './bracket-refit';
+import { signsOf } from './pins';
 
 /** A label that can be drawn out: a ligand on a metal or a label with a bond at each end without the engine (`template`), another from its SMILES (null: it can't be read). */
 export interface DrawnOut { id: number; template: boolean; smiles: string | null }
@@ -39,6 +40,7 @@ export function drawOut(doc: Doc, list: readonly { id: number; template: boolean
   const settled = othersBrackets(doc, new Set(list.map((l) => l.id)));
   for (const { id, template } of list) {
     if (!doc.atoms.has(id)) continue;
+    const signs = signsOf(doc, new Set([id])), charge = Math.sign(doc.atoms.get(id)!.charge);
     const mb = molblocks.get(id), between = template && expandsBetween(doc, doc.atoms.get(id));
     // (a ligand's drawing keeps its bond as it was)
     const wedges = template && !between ? 0 : unsaidWedges(doc, doc.atoms.get(id)).length;
@@ -46,6 +48,8 @@ export function drawOut(doc: Doc, list: readonly { id: number; template: boolean
     const drawn = [...(doc.adj.get(id) ?? [])].filter((b) => wedgeEnd(doc, doc.bonds.get(b)!)?.at === id);
     const ids = template ? (between ? expandBetween(doc, id) : expandLigand(doc, id, full)) : mb ? (doc.degree(id) >= 2 ? expandInPlace(doc, id, mb) : expandWithMolblock(doc, id, mb)) : null;
     // (none added: not expanded, a molfile the reader couldn't read)
+    // (a sign that showed the label's charge goes: the new atom that has the charge shows it)
+    if (signs.length && ids?.some((x) => { const a = doc.atoms.get(x); return !!a && Math.sign(a.charge) === charge && !a.hideCharge; })) for (const s of signs) doc.removeShape(s);
     if (ids?.length) { made.set(id, ids); plain += template ? wedges : Math.max(wedges, drawn.filter((b) => doc.bonds.get(b)?.display === 'solid').length); }
   }
   settled();

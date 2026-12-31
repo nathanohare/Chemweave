@@ -10,6 +10,8 @@
 import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { Doc } from '../src/model';
+import { makePin } from '../src/chem/pins';
+import { ruleHydrogens } from '../src/chem/hydrogen-count';
 import { add, dist, type Vec } from '../src/geom';
 import { arrowPath, arrowRules, crossings } from '../src/chem/mechanism';
 import { plainMeasure } from '../src/chem/reaction';
@@ -118,6 +120,51 @@ describe('abbreviated groups that take part', () => {
     drawResonance(doc, r, r.list, {}, plainMeasure);
     expect(labels(doc)).toEqual(['NO2']);
     expect(doc.fragments().length).toBe(8);
+  });
+  it('Draw draws the group out in place beside the structure’s own ring fill, ID label and brackets', async () => {
+    const { doc, ids } = onRing('NO2');
+    doc.edit('own', () => {
+      doc.addShape({ kind: 'bracket', bracket: 'square', x1: 200 - 2.5 * L, y1: 200 - 3.5 * L, x2: 200 - 2.5 * L, y2: 200 + 1.5 * L } as never);
+      doc.addCaption({ x: 200, y: 200 + 1.5 * L, runs: [{ text: '1' }], justify: 'left' });
+    });
+    const r = await look(doc, ids);
+    drawResonance(doc, r, r.list, {}, plainMeasure);
+    expect(labels(doc)).toEqual([]);
+  });
+  // (an amide's and an ester's two forms: Clayden ch. 7)
+  it.each(['NHCO', 'OCO', 'CONH'])('draws out %s between two carbons', async (label) => {
+    const { doc, ids } = build([[-1, 0], [0, 0.5, 6, { label }], [1, 0]], [[0, 1], [1, 2]]);
+    const r = await look(doc, ids);
+    expect(labels(r.base)).toEqual([]);
+    expect(r.list.length).toBeGreaterThan(1);
+  });
+  it('still says a carbon with five bonds beside a group is wrong', async () => {
+    const { doc, ids } = build([[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1, 6, { label: 'NO2' }]], [[0, 1, 2], [0, 2], [0, 3], [0, 4], [1, 5]]);
+    expect(await resonanceWithGroups(doc, ids, layOut)).toBe('valence');
+  });
+  // (nitrogen dioxide has no hydrogen and one unpaired electron: Clayden ch. 7 for the nitro group's two forms)
+  it('gives NO2 on its own no hydrogen', async () => {
+    const { doc, ids } = build([[0, 0, 7, { label: 'NO2' }]], []);
+    const r = await resonanceWithGroups(doc, ids, layOut);
+    if (typeof r === 'string') throw new Error(r);
+    const n = [...r.base.atoms.values()].map((a) => [a.z, a.radical, ruleHydrogens(a.z, r.base.bondOrderSum(a.id), a.charge, a.radical)]);
+    expect(n).toEqual([[7, 'doublet', 0], [8, undefined, 0], [8, undefined, 0]]);
+  });
+  it('takes a label’s circled charge off once the new atom shows it', async () => {
+    const { doc, ids } = build([[0, 0], [1, 0, 6, { label: 'CO2', charge: -1, hideCharge: true }]], [[0, 1]]);
+    const at = doc.atoms.get(ids[1])!;
+    doc.edit('sign', () => doc.addShape({ kind: 'symbol', symbol: 'CircleMinus', x1: at.x + 6, y1: at.y - 10, x2: at.x + 10, y2: at.y - 6, pin: makePin(doc, 'atom', [at.id], { x: at.x + 8, y: at.y - 8 }) } as never));
+    const r = await look(doc, ids);
+    expect(r.base.shapes.size).toBe(0);
+    expect([...r.base.atoms.values()].filter((a) => a.charge && !a.hideCharge).map((a) => [a.z, a.charge])).toEqual([[8, -1]]);
+  });
+  it('takes a side’s signs along where it moves to make room', async () => {
+    const { doc, ids } = build([...hexagon, [0, 2, 6, { label: 'CONH' }], [1, 2.5], [2, 2, 8, { charge: -1, hideCharge: true }]], [...kekule, [1, 6], [6, 7], [7, 8]]);
+    const o = doc.atoms.get(ids[8])!;
+    doc.edit('sign', () => doc.addShape({ kind: 'symbol', symbol: 'Minus', x1: o.x + 6, y1: o.y - 10, x2: o.x + 10, y2: o.y - 6, pin: makePin(doc, 'atom', [o.id], { x: o.x + 8, y: o.y - 8 }) } as never));
+    const r = await look(doc, ids), now = r.base.atoms.get(ids[8])!, [sign] = [...r.base.shapes.values()];
+    expect(dist(now, o)).toBeGreaterThan(0.5 * L);
+    expect(dist({ x: (sign.x1 + sign.x2) / 2, y: (sign.y1 + sign.y2) / 2 }, now)).toBeCloseTo(8 * Math.SQRT2, 0);
   });
   it('Practice draws the group out in the start and in the copy, as one undo step', async () => {
     const { doc, ids } = onRing('NO2'), before = content(doc);

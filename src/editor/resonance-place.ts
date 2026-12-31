@@ -25,7 +25,7 @@ function writeKekule(doc: Doc, r: Resonance): void {
  */
 export function drawResonance(doc: Doc, r: Resonance, picks: readonly Contributor[], o: LayoutOptions, measure: MeasureOf): Selection {
   const sel: Selection = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
-  const own = new Set(r.base.atoms.keys()), was = ownAtoms(r), room = openedRoom(r, measure);
+  const own = new Set(r.base.atoms.keys()), was = ownAtoms(r), room = openedRoom(doc, r);
   let set = layOutResonance(r, picks, o, measure);
   // (a drawn hybrid is no resonance structure: the set beside it has the structure itself first)
   const apart = [...own].some((id) => doc.atoms.get(id)?.hybrid || doc.adj.get(id)?.some((b) => doc.bonds.get(b)?.hybrid)) || !canOpen(doc, r) || (room && occupied(doc, room, was)) || set.needs.some((b) => occupied(doc, b, was));
@@ -53,8 +53,14 @@ export function drawResonance(doc: Doc, r: Resonance, picks: readonly Contributo
 /** The structure's atoms as they are in the drawing: those there now, with the labels of the groups still to be drawn out. */
 const ownAtoms = (r: Resonance): Set<number> => new Set([...r.base.atoms.keys(), ...r.opened?.list.map((x) => x.id) ?? []]);
 
-/** The box round the structure where groups are to be drawn out in it, or null where none are. */
-const openedRoom = (r: Resonance, measure: MeasureOf): Rect | null => (r.opened ? extent(r.base, measure(r.base)) : null);
+/** The box round the atoms that are new, or in a new place, once groups are drawn out in the structure, or null where none are. */
+function openedRoom(doc: Doc, r: Resonance): Rect | null {
+  if (!r.opened) return null;
+  const pad = 0.3 * doc.style.bondLength, news = [...r.base.atoms.values()].filter((a) => { const was = doc.atoms.get(a.id); return !was || Math.hypot(was.x - a.x, was.y - a.y) > 0.01; });
+  if (!news.length) return null;
+  const xs = news.map((a) => a.x), ys = news.map((a) => a.y);
+  return { x1: Math.min(...xs) - pad, y1: Math.min(...ys) - pad, x2: Math.max(...xs) + pad, y2: Math.max(...ys) + pad };
+}
 
 /** A copy of the drawn structure for a student to change, after a double-headed arrow. */
 export interface PracticeCopy { map: Map<number, number>; arrow: number }

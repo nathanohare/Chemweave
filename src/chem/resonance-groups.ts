@@ -40,7 +40,8 @@ function group(doc: Doc, a: Atom): boolean {
 export async function resonanceWithGroups(doc: Doc, atoms: Iterable<number>, layOut: (smiles: string) => Promise<string | null>, strict = false): Promise<Resonance | NoResonance> {
   const picked = new Set([...atoms].filter((id) => doc.atoms.has(id)));
   const plain = resonanceOf(doc, picked, strict);
-  if (plain === 'aromatic' || plain === 'valence') return plain;
+  // (a label between two bonds, NHCO, can read as an atom with too many until it is drawn out)
+  if (plain === 'aromatic') return plain;
   const all = new Set<number>();
   for (const id of picked) if (!all.has(id)) for (const x of doc.fragmentOf(id)) all.add(x);
   const ways = [...all].map((id) => doc.atoms.get(id)!).filter((a) => group(doc, a))
@@ -63,7 +64,8 @@ export async function resonanceWithGroups(doc: Doc, atoms: Iterable<number>, lay
     const d = new Doc();
     d.loadFrom(now);
     let made = new Map<number, number[]>();
-    d.bulk(() => { made = drawOut(d, list, molblocks).made; });
+    // (as an edit, so the signs and lone pairs on a side of the structure that makes room go with it)
+    d.edit('open', () => { made = drawOut(d, list, molblocks).made; });
     const ids = [...picked].flatMap((id) => made.get(id) ?? [id]);
     return { r: resonanceOf(d, ids, strict), made };
   };
@@ -84,8 +86,9 @@ export async function resonanceWithGroups(doc: Doc, atoms: Iterable<number>, lay
   let list = can.filter((w) => takes(w.id, moved));
   // (with nothing else to show, a phenyl's two forms are)
   if (!list.length) { if (typeof plain !== 'string') return told(plain); list = can.filter((w) => takes(w.id, changed)); }
-  if (!list.length) return plain;
-  const r = list.length === can.length ? whole.r : open(list).r;
+  if (!list.length && plain !== 'valence') return plain;
+  let r = list.length === can.length ? whole.r : open(list).r;
+  if (r === 'valence') { r = whole.r; list = can; }
   return typeof r === 'string' ? plain : { ...told(r), opened: { list, molblocks, mark } };
 }
 
