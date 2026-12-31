@@ -4,7 +4,9 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { Molecule, Resources } from 'openchemlib';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { withBondRotamers } from '../src/chem/bond-rotamers';
 import { buildModel, DEFAULT_SEARCH, searchModel, type Model3d } from '../src/chem/model3d-build';
+import { bondRotamers } from '../src/chem/torsion-scan';
 
 beforeAll(() => { Resources.registerFromNodejs(join(dirname(createRequire(import.meta.url).resolve('openchemlib')), 'resources.json')); });
 
@@ -51,10 +53,29 @@ describe('the conformers of a six-membered ring', () => {
     expect(many.length).toBe(2);
     many.forEach((p, i) => expect(p).toBeCloseTo(few[i], 3));
   });
-  it('have each mix of chairs of two rings, and no shape twice beside lone ions', { timeout: 60000 }, () => {
-    // (no source needed: bicyclohexyl and a cyclohexanol beside sodium chloride, counted)
+  it('list a shape once beside a lone ion or a water, also after a bond is turned to its other rotamers', { timeout: 60000 }, async () => {
+    // (no source needed: methylcyclohexane's own list compared with the one beside another molecule)
+    const list = (m: Model3d) => m.conformers.map((c) => [c.population!.toFixed(2), c.degeneracy ?? 1]);
+    const alone = list(buildModel(block('CC1CCCCC1'), 6, 1)!);
+    for (const beside of ['[Na+].[Cl-]', 'O']) {
+      const mol = block(`CC1CCCCC1.${beside}`), m = buildModel(mol, 6, 1)!;
+      expect(list(m), beside).toEqual(alone);
+      expect(list(await withBondRotamers(m, mol, 1, 0, async (b, starts, t) => bondRotamers(b, starts, t))), beside).toEqual(alone);
+    }
+  });
+  it('list the two mirror-image chairs of a meso ring once', { timeout: 60000 }, () => {
+    // (no source needed: the two chairs of cis-1,2-dimethylcyclohexane are mirror images, each with one methyl axial)
+    const m = buildModel(block('C[C@H]1CCCC[C@H]1C'), 12, 1)!;
+    expect(m.conformers.map((c) => c.degeneracy)).toEqual([2]);
+  });
+  it('have both half-chairs of a ring fused to a benzene, and only the stereoisomer drawn of one fused to a cyclopropane', { timeout: 60000 }, () => {
+    // (no source needed: 2-methyltetralin's two half-chairs, its methyl equatorial or axial; and trans-like and cis-like 2-methylbicyclo[3.1.0]hexane, told apart by their energies)
+    expect(buildModel(block('CC1CCc2ccccc2C1'), 6, 1)!.conformers.length).toBe(2);
+    const [one, other] = ['C[C@@H]1CC[C@@H]2C[C@H]12', 'C[C@@H]1CC[C@H]2C[C@@H]12'].map((s) => buildModel(block(s), 12, 1)!.conformers.map((c) => c.energy!.toFixed(1)));
+    expect(one.filter((e) => other.includes(e))).toEqual([]);
+  });
+  it('have each mix of chairs of two rings', { timeout: 60000 }, () => {
+    // (no source needed: bicyclohexyl, counted)
     expect(buildModel(block('C1CCCCC1C1CCCCC1'), 6, 1)!.conformers.length).toBeGreaterThan(3);
-    const E = (s: string) => buildModel(block(s), 6, 1)!.conformers.map((c) => [c.energy!.toFixed(1), c.degeneracy ?? 1]);
-    expect(E('CC1CCCCC1.[Na+].[Cl-]')).toEqual(E('CC1CCCCC1'));
   });
 });

@@ -10,9 +10,9 @@ import { flipped, flipRings } from '../src/chem/ring-flip';
 beforeAll(() => { Resources.registerFromNodejs(join(dirname(createRequire(import.meta.url).resolve('openchemlib')), 'resources.json')); });
 
 describe('a ring flipped', () => {
-  it('keeps every stereocenter, and does not take a fused, bridged or aromatic ring', { timeout: 60000 }, () => {
+  it('keeps every stereocenter, and does not take one that can not flip alone', { timeout: 60000 }, () => {
     // (no source needed: made-up patterns of groups, each read before and after)
-    for (const smiles of ['C[C@H]1CCCC[C@@H]1O', 'C[C@H]1CN(C)C[C@@H](F)[C@@H]1Cl', 'O=C1C[C@@H](C)O[C@H](Cl)C1', 'C[C@@H]1CCC2(CC1)OCCO2']) {
+    for (const smiles of ['C[C@H]1CCCC[C@@H]1O', 'C[C@H]1CN(C)C[C@@H](F)[C@@H]1Cl', 'O=C1C[C@@H](C)O[C@H](Cl)C1', 'C[C@@H]1CCC2(CC1)OCCO2', 'C[C@@H]1CCc2cc([C@H](C)O)ccc2C1']) {
       const m = Molecule.fromSmiles(smiles), { conformers, atoms, bonds } = buildModel(m.toMolfile(), 1, 1)!;
       const solid = new Molecule(atoms.length, bonds.length), xyz = conformers[0].xyz;
       atoms.forEach((a, i) => { solid.addAtom(a.z); solid.setAtomX(i, xyz[3 * i]); solid.setAtomY(i, -xyz[3 * i + 1]); solid.setAtomZ(i, -xyz[3 * i + 2]); });
@@ -22,7 +22,10 @@ describe('a ring flipped', () => {
       expect(rings.length, smiles).toBe(1);
       expect(hands(flipped(solid, rings[0])!), smiles).toEqual(hands(solid));
     }
-    for (const smiles of ['C1CCC2CCCCC2C1', 'C1CC2CCC1C2', 'c1ccccc1']) expect(flipRings(Molecule.fromSmiles(smiles)), smiles).toEqual([]);
+    for (const smiles of ['C1CCC2CCCCC2C1', 'C1CC2CCC1C2', 'c1ccccc1', 'C1CC2CC2C1', 'C1CC2CCC12', 'C1CCC2OC2C1']) expect(flipRings(Molecule.fromSmiles(smiles)), smiles).toEqual([]);
+    // (benzoquinone is flat: its mirror image is itself)
+    const flat = Molecule.fromSmiles('O=C1C=CC(=O)C=C1');
+    expect(flipped(flat, flipRings(flat)[0])).toBeNull();
   });
 });
 

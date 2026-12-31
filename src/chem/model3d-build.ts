@@ -11,7 +11,7 @@ import { axisSenses, keepsHand, readMol, type AxisRanks, type AxisSense } from '
 import { pushAll } from '../io/min-max';
 import { doubleBonds } from './matching';
 import { flipped, flipRings } from './ring-flip';
-import { DEFAULT_SEARCH, allForms, finiteEnergies, fittedRmsd, heavyByMolecule, NOT_RELAXED, symmetryOps, withPopulations, worstRmsd, type SearchOptions } from './conformer-rank';
+import { DEFAULT_SEARCH, allForms, finiteEnergies, heavyByMolecule, NOT_RELAXED, symmetryOps, withPopulations, worstRmsd, type SearchOptions } from './conformer-rank';
 
 export { DEFAULT_SEARCH, fittedRmsd, withPopulations, type SearchOptions } from './conformer-rank';
 
@@ -415,7 +415,7 @@ export function searchModel(molblock: string, opts: SearchOptions, seed = 1): Mo
   const next = shapesOf(core, seed, { strategy: ConformerGenerator.STRATEGY_ADAPTIVE_RANDOM, maxTorsionSets: Math.max(1000, opts.starts * 10) });
   if (!next) return null;
   const found: Conformer[] = [], hands = handsOf(mol), cores: Cores = new Map(), its = { maxIts: 6000 };
-  let shape: Molecule | null = null, tried = 0, relaxed = false;
+  let shape: Molecule | null = null, tried = 0, relaxed = false, turned = 0;
   for (; oneMore(hands, found, tried, opts.starts); tried++) {
     const g = next();
     if (!g) break;
@@ -427,7 +427,10 @@ export function searchModel(molblock: string, opts: SearchOptions, seed = 1): Mo
   }
   if (!shape || !found.length) return null;
   const model = { ...describe(shape), ...chiralAxes(mol) };
-  otherChairs(found, cores, opts.starts, (all) => distinct(all, model, shape, opts.rmsd, opts.window), (g) => relax(g, mol, ions, cores, its).conformer);
+  otherChairs(found, cores, opts.starts, (all) => distinct(all, model, shape, opts.rmsd, opts.window), (g) => {
+    if (opts.progress && ++turned % 10 === 0) opts.progress(tried + turned, tried + turned);
+    return relax(g, mol, ions, cores, its).conformer;
+  });
   const { shapes, ...hand } = drawnHands(hands, found);
   return { ...model, ...drawnMultiplicity(mol), ...hand, conformers: distinct(shapes, model, shape, opts.rmsd, opts.window), method: relaxed ? 'MMFF94s+' : NOT_RELAXED, starts: tried };
 }
@@ -440,17 +443,15 @@ export function searchModel(molblock: string, opts: SearchOptions, seed = 1): Mo
  */
 function distinct(found: Conformer[], model: Omit<Model3d, 'conformers'>, shape: Molecule, rmsd: number, window: number, refined = false): Conformer[] {
   const opts = { rmsd, window };
-  // (not the lone ions of a search, which are put where there is room for them: they would tell one shape found twice apart)
-  const all = model.atoms.map((a, i) => (a.z === 1 ? -1 : i)).filter((i) => i >= 0), bonded = new Set(model.bonds.flatMap((b) => [b.a, b.b]));
-  const heavy = !refined && bonded.size ? all.filter((i) => bonded.has(i)) : all;
+  const heavy = model.atoms.map((a, i) => (a.z === 1 ? -1 : i)).filter((i) => i >= 0);
   shape.ensureHelperArrays(Molecule.cHelperSymmetrySimple);
-  const classes = heavy.map((i) => shape.getSymmetryRank(i));
   found = finiteEnergies(found);
   if (!found.length) return [];
   found.sort((p, q) => (p.energy ?? 0) - (q.energy ?? 0));
   const e0 = found[0].energy;
   const kept: (Conformer & { profile: number[][]; forms: number[][] })[] = [];
-  const each = heavyByMolecule(model);
+  // (a search tells shapes apart molecule by molecule: where a lone ion was put, or a water happened to lie, makes no other shape of the compound)
+  const each = heavyByMolecule(model), apart = refined ? [heavy] : each;
   let ops: ReturnType<typeof symmetryOps> | undefined;
   // each different equivalent form counts once (finding the same form again doesn't)
   const addForms = (k: { forms: number[][] }, c: Conformer) => {
@@ -462,11 +463,12 @@ function distinct(found: Conformer[], model: Omit<Model3d, 'conformers'>, shape:
     // (`refined`: conformers optimized again (xTB) that come out as one shape keep the most equivalent
     // forms any of them was found in: each one's degeneracy may already count the others' forms,
     // so they aren't added)
-    const same = kept.find((k) => close(k) && fittedRmsd(k.xyz, c.xyz, heavy) < opts.rmsd);
+    const same = kept.find((k) => close(k) && worstRmsd(k.xyz, c.xyz, apart) < opts.rmsd);
     if (same) { if (refined) { addForms(same, c); same.degeneracy = Math.max(same.degeneracy ?? 1, c.degeneracy ?? 1, same.forms.length); } continue; }
     // the same shape with equivalent atoms swapped, or its mirror image: counted, not listed again
-    const profile = distanceProfile(c.xyz, heavy, classes);
-    const twin = kept.find((k) => close(k) && sameProfile(k.profile, profile, opts.rmsd));
+    // (its forms are looked through too: the ranks tell a meso compound's R center from its S one, so its mirror image has another profile)
+    const profile = apart.flatMap((m) => distanceProfile(c.xyz, m, m.map((i) => shape.getSymmetryRank(i))));
+    const twin = kept.find((k) => close(k) && (sameProfile(k.profile, profile, opts.rmsd) || (!refined && k.forms.some((f) => worstRmsd(f, c.xyz, each) < opts.rmsd))));
     if (twin) {
       // (its forms are all worked out already, where they are not too many. One that is none of them has two equal arms of a ring or chain numbered the other way round
       // at a carbon that is no stereocenter, as the search happened to build it: the same shape, not another form. Counted, it would double that conformer's share)
