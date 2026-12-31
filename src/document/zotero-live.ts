@@ -239,6 +239,12 @@ function noteHolding(t: DocText, id: number): number | undefined {
   return undefined;
 }
 
+/** The citations struck through, or in a note struck through: they stay as they were, for Reject. */
+function struckCites(t: DocText): Set<number> {
+  const live = new Set(fieldOrder(t, isDeleted));
+  return new Set(fieldOrder(t).filter((id) => !live.has(id)));
+}
+
 const isDeleted = (r: TextRun): boolean => parseRev(r.rev)?.kind === 'del';
 
 /** Each footnote's and endnote's number (as Zotero counts notes: each kind on its own, in order; one with a mark of its own isn't counted, and has the number of the one before). */
@@ -282,7 +288,7 @@ export function zoteroFields(t: DocText): FieldJson[] {
   // (a tracked deletion of references the text still cites isn't Zotero's to number or move: a citation
   // moved with changes tracked leaves its old place behind, struck through, for Reject to bring back)
   const live = new Set(fieldOrder(t, isDeleted)), cited = new Set<string>();
-  for (const id of live) { const o = t.objects[id]; if (o?.kind === 'cite') cited.add(refsKey(o.refs)); }
+  for (const id of live) { const o = t.objects[id]; if (o?.kind === 'cite') { cited.add(refsKey(o.refs)); if (o.live?.id) cited.add(`#${o.live.id}`); } }
   const seen = new Set<number>();
   let bibs: ReturnType<typeof bibliographies> | undefined;
   for (const id of fieldOrder(t)) {
@@ -290,7 +296,7 @@ export function zoteroFields(t: DocText): FieldJson[] {
     seen.add(id);
     const o = t.objects[id];
     if (o?.kind === 'cite') {
-      if (!live.has(id) && cited.has(refsKey(o.refs))) continue;
+      if (!live.has(id) && (cited.has(refsKey(o.refs)) || cited.has(`#${o.live?.id}`))) continue;
       const text = shown.get(id) ?? '';
       out.push({ id: String(id), code: citeCode(t, o, text), text, noteIndex: noteOf(id) });
     } else if (o?.kind === 'bib') {
@@ -510,10 +516,12 @@ class DocStore implements ZoteroStore {
   /**
    * The same with changes tracked, as one change (so a protected document takes all of it or none). The old
    * place is struck through and keeps the citation it had, and the new one gets a citation of its own: Reject
-   * All gives the text back as it was, and Accept All leaves each citation once. What is struck through stays.
+   * All gives the text back as it was, and Accept All leaves each citation once. A footnote made an endnote (or
+   * the other way) is moved so too. What is struck through stays, and what was put in with changes tracked stays
+   * its author's insertion.
    */
   private convertTracked(ids: string[], notes: number[], who: { author: string; date: string }): void {
-    let t = this.t;
+    const t = this.t;
     /** The citations in the text or a note of it, not struck through, each with the note it is in. */
     const places = new Map<number, number | undefined>();
     for (const r of t.runs) {
@@ -522,8 +530,7 @@ class DocStore implements ZoteroStore {
       if (o?.kind === 'cite') places.set(r.obj, undefined);
       else if (o?.kind === 'note') for (const x of o.runs) if (x.obj !== undefined && !isDeleted(x) && t.objects[x.obj]?.kind === 'cite') places.set(x.obj, r.obj);
     }
-    const into = new Map<number, number>(), out = new Map<number, Set<number>>();
-    const kinds: DocText['objects'] = {};
+    const into = new Map<number, number>(), out = new Map<number, Set<number>>(), kinds = new Set<number>();
     ids.forEach((fid, i) => {
       const id = this.moved.get(Number(fid)) ?? Number(fid), want = notes[i] ?? notes[0] ?? 0;
       if (!places.has(id)) return;
@@ -531,36 +538,48 @@ class DocStore implements ZoteroStore {
       if (holder === undefined) { if (want > 0) into.set(id, want); return; }
       if (!want) { out.set(holder, (out.get(holder) ?? new Set()).add(id)); return; }
       const n = t.objects[holder];
-      if (n?.kind !== 'note' || !!n.end === (want === 2)) return;
-      const { end: _e, ...rest } = n;
-      kinds[holder] = want === 2 ? { ...rest, end: true } : rest;
+      if (n?.kind === 'note' && !!n.end !== (want === 2)) kinds.add(holder);
     });
-    if (Object.keys(kinds).length) { this.host.change({ ...t, objects: { ...t.objects, ...kinds } }); t = this.t; }
-    if (!into.size && !out.size) return;
+    if (!into.size && !out.size && !kinds.size) return;
     const objects = { ...t.objects };
     let next = nextObjectId(t);
-    const copies = new Map<number, number>();
+    const copies = new Map<number, number>(), rest: number[] = [];
     const copyOf = (id: number): number => { objects[next] = t.objects[id]; copies.set(id, next); return next++; };
-    const tracked = (was: TextRun[], put: TextRun[]): TextRun[] => trackedReplace({ runs: was, paras: [{}] }, 0, rt.plainText(was).length, put, undefined, who).t.runs;
+    const isInserted = (r: TextRun): boolean => parseRev(r.rev)?.kind === 'ins';
+    /** `put` in place of a run (or, with none, put in). */
+    const tracked = (was: TextRun | null, put: TextRun[]): TextRun[] => (was && isInserted(was) ? put.map((x) => ({ ...x, rev: was.rev }))
+      : trackedReplace({ runs: was ? [was] : [], paras: [{}] }, 0, was?.text.length ?? 0, put, undefined, who).t.runs);
     const clean = (r: TextRun): TextRun => ({ ...r, rev: undefined, fmt: undefined });
     const runs: TextRun[] = [], shifts: { at: number; by: number }[] = [];
     let at = 0;
     for (const r of t.runs) {
       const got: TextRun[] = [];
       const want = r.obj === undefined || isDeleted(r) ? undefined : into.get(r.obj), taken = r.obj === undefined || isDeleted(r) ? undefined : out.get(r.obj);
-      const n = taken ? t.objects[r.obj!] : undefined;
+      const n = taken || (r.obj !== undefined && !isDeleted(r) && kinds.has(r.obj)) ? t.objects[r.obj!] : undefined;
       if (want) {
         const id = copyOf(r.obj!), note = next++;
         objects[note] = { kind: 'note', ...(want === 2 ? { end: true } : {}), runs: [{ ...clean(r), obj: id, sup: undefined }] };
-        got.push(...tracked([r], [{ ...clean(r), obj: note, sup: true }]));
+        got.push(...tracked(r, [{ ...clean(r), obj: note, sup: true }]));
+      } else if (n?.kind === 'note' && !taken) {
+        // (with changes in it still to be decided, and all it holds)
+        const held = n.runs.map((x): TextRun => {
+          if (x.obj === undefined) return x;
+          if (t.objects[x.obj]?.kind === 'cite' && !isDeleted(x)) return { ...x, obj: copyOf(x.obj) };
+          objects[next] = t.objects[x.obj];
+          rest.push(x.obj);
+          return { ...x, obj: next++ };
+        });
+        const { end, ...same } = n, note = next++;
+        objects[note] = { ...same, ...(end ? {} : { end: true }), runs: held };
+        got.push(...tracked(r, [{ ...clean(r), obj: note }]));
       } else if (n?.kind === 'note') {
-        const cites = n.runs.filter((x) => x.obj !== undefined && !isDeleted(x) && taken!.has(x.obj)).map((x): TextRun => ({ ...clean(r), obj: copyOf(x.obj!), sup: undefined }));
+        const cites = n.runs.filter((x) => x.obj !== undefined && !isDeleted(x) && taken!.has(x.obj)).map((x): TextRun => ({ ...clean(r), obj: copyOf(x.obj!), sup: undefined, ...(isInserted(x) ? { rev: x.rev } : {}) }));
         // (the note's number goes too when nothing else is left in it)
         const holds = n.runs.some((x) => !isDeleted(x) && (x.obj !== undefined ? !taken!.has(x.obj) : !!x.text.trim()));
         if (holds) {
-          objects[r.obj!] = { ...n, runs: n.runs.flatMap((x) => (x.obj !== undefined && !isDeleted(x) && taken!.has(x.obj) ? tracked([x], []) : [x])) };
-          got.push(r, ...tracked([], cites));
-        } else got.push(...tracked([r], cites));
+          objects[r.obj!] = { ...n, runs: n.runs.flatMap((x) => (x.obj !== undefined && !isDeleted(x) && taken!.has(x.obj) ? tracked(x, []) : [x])) };
+          got.push(r, ...cites.flatMap((c) => (c.rev || isInserted(r) ? [{ ...c, rev: c.rev ?? r.rev }] : tracked(null, [c]))));
+        } else got.push(...tracked(r, cites.map(clean)));
       } else got.push(r);
       runs.push(...got);
       at += r.text.length;
@@ -569,11 +588,11 @@ class DocStore implements ZoteroStore {
     }
     // (one that was itself put in with changes tracked is gone from its old place, and so is what it held)
     const left = new Set(fieldOrder({ runs, objects }));
-    for (const id of [...copies.keys(), ...out.keys()]) if (!left.has(id)) delete objects[id];
+    for (const id of [...copies.keys(), ...out.keys(), ...kinds, ...rest]) if (!left.has(id)) delete objects[id];
     const changed = { ...t, runs, objects };
     this.host.change(changed, (x) => shifts.reduce((n, s) => (x >= s.at ? n + s.by : n), x));
-    // (a protected document can turn it away)
-    if (!this.t.objects[[...copies.values()][0]]) return;
+    // (a protected document can turn it away: Zotero stops there, not to set the text of a note style in the text)
+    if (!this.t.objects[[...copies.values()][0]]) throw new Error('This document is protected, so the citations could not be moved.');
     const first = new Map([...this.moved].map(([was, now]) => [now, was]));
     for (const [id, copy] of copies) this.moved.set(first.get(id) ?? id, copy);
   }
@@ -585,7 +604,7 @@ class DocStore implements ZoteroStore {
     const style = styleFromCsl(zoteroStyleOf(data) ?? '');
     // a new style moves every citation between superscript and the line as it has them (headers'
     // and footers' too, which Zotero doesn't list: those it lists it sets again itself, setText)
-    const raised = style && style !== t.citeStyle ? withCitesRaised(t, citeSuper(citeFormat(style, t.citeOptions ?? {}))) : t;
+    const raised = style && style !== t.citeStyle ? withCitesRaised(t, citeSuper(citeFormat(style, t.citeOptions ?? {})), struckCites(t)) : t;
     this.host.change({ ...raised, zoteroPrefs: data, citeManager: 'zotero', ...(style ? { citeStyle: style } : {}) });
   }
 

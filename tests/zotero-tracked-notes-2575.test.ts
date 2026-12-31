@@ -117,4 +117,58 @@ describe('citations Zotero moves with changes tracked', () => {
     await w.move(['1'], 1);
     expect(w.f.ed.text.slice(0, w.f.ed.focus).replace(/\uFFFC/g, '')).toBe('One t');
   });
+
+  for (const more of [{}, restricted]) it(`footnotes made endnotes with a citation in the text${'protect' in more ? ', restricted to tracked changes' : ''}: Reject All makes them footnotes again`, async () => {
+    const w = await open(base([{ text: 'A' }, objectRun(2, { sup: true }), { text: 'B' }, objectRun(3), { text: '.' }], { 1: cite('a'), 2: { kind: 'note', runs: [{ text: 'See ' }, objectRun(1), ...('protect' in more ? [] : [{ text: ' too', rev: 'ins|Coauthor|2026-01-01T00:00:00Z' }])] }, 3: cite('b') }, more));
+    const start = w.t(), too = 'protect' in more ? '' : ' too';
+    await w.move(['1', '3'], 2);
+    expect([back(w.t()), kept(w.t())]).toEqual(['A{See <a>}B<b>.', `A{end:See <a>${too}}B{end:<b>}.`]);
+    expect(zoteroFields(w.t()).map((x) => x.noteIndex)).toEqual([1, 2]);
+    await w.move(zoteroFields(w.t()).map((x) => x.id), 1);
+    expect([back(w.t()), kept(w.t())]).toEqual(['A{See <a>}B<b>.', `A{See <a>${too}}B{<b>}.`]);
+    w.f.ed.undo(); w.f.ed.undo();
+    expect(w.t().runs).toEqual(start.runs);
+    expect(w.t().objects).toEqual(start.objects);
+  });
+  it('leaves another author’s insertion theirs', async () => {
+    const theirs = { rev: 'ins|Coauthor|2026-01-01T00:00:00Z' };
+    let w = await open(base([{ text: 'One' }, { ...objectRun(1), ...theirs }], { 1: cite('a') }));
+    await w.move(['1'], 1);
+    expect(w.t().runs.map((r) => r.rev)).toEqual([undefined, theirs.rev]);
+    expect([back(w.t()), kept(w.t())]).toEqual(['One', 'One{<a>}']);
+    w = await open(noted([{ text: 'See ' }, { ...objectRun(1), ...theirs }]));
+    await w.move(['1'], 0);
+    expect([back(w.t()), kept(w.t())]).toEqual(['Text{See }.', 'Text{See }<a>.']);
+    // (which a document restricted to tracked changes doesn't let go: Zotero is told, and nothing is changed)
+    w = await open(base([{ text: 'One' }, { ...objectRun(1), ...theirs }, objectRun(3)], { 1: cite('a'), 3: cite('b') }, restricted));
+    const start = w.t();
+    await w.move(['1', '3'], 1);
+    expect(w.t()).toBe(start);
+    expect(JSON.stringify(w.answers)).toContain('protected');
+  });
+  const acs = '<data data-version="3"><style id="http://www.zotero.org/styles/american-chemical-society" hasBibliography="1"/></data>';
+  for (const more of [{}, restricted]) it(`takes Zotero’s new style with the move${'protect' in more ? ', restricted to tracked changes' : ''}, and leaves what is struck through as it was`, async () => {
+    const w = await open(noted([{ text: 'See ' }, objectRun(1)], {}, more)), start = w.t();
+    await w.run(['Document.convert', [['1'], 'Http', [0]]], ['Document.setDocumentData', [acs]]);
+    expect([w.t().zoteroPrefs, w.t().citeStyle]).toEqual([acs, 'acs']);
+    const note = decideEverywhere(w.t(), false).objects[2];
+    expect(note).toEqual(start.objects[2]);
+  });
+  it('lists a moved citation once after it cites something else too', async () => {
+    const code = (...ids: string[]) => `ITEM CSL_CITATION ${JSON.stringify({ citationID: 'abc', citationItems: ids.map((id) => ({ id, itemData: { id, type: 'article-journal', title: `On ${id}` } })) })}`;
+    const w = await open(noted([objectRun(1)]));
+    await w.run(['Field.setCode', ['1', code('x')]]);
+    await w.move(['1'], 0);
+    const [now] = zoteroFields(w.t());
+    await w.run(['Field.setCode', [now.id, code('x', 'y')]]);
+    expect(zoteroFields(w.t()).map((x) => x.id)).toEqual([now.id]);
+  });
+  it('leaves typing before a move that is turned away a step of its own', async () => {
+    const theirs = { rev: 'ins|Coauthor|2026-01-01T00:00:00Z' };
+    const w = await open(base([{ text: 'One' }, { ...objectRun(1), ...theirs }], { 1: cite('a') }, restricted));
+    w.f.ed.select(0, 0); w.f.ed.type('Typed ');
+    await w.run(['Document.convert', [['1'], 'Http', [1]]], ['Document.setDocumentData', [acs]]);
+    w.f.ed.undo();
+    expect(says(w.t())).toBe('Typed One<a>');
+  });
 });

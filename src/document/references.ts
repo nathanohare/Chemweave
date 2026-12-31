@@ -1150,14 +1150,14 @@ type Raisable = { runs: TextRun[]; objects: Record<number, unknown>; hf?: RaiseH
 /**
  * The text with every citation raised into superscript (`sup`) or put on the line, wherever it
  * is: the body, table cells, footnotes and endnotes, text boxes, and the headers and footers (the
- * document's and each section's). Gives the same object when no citation changes.
+ * document's and each section's), but for those of `except`. Gives the same object when no citation changes.
  */
-export function withCitesRaised<T extends Raisable>(t: T, sup: boolean): T {
+export function withCitesRaised<T extends Raisable>(t: T, sup: boolean, except?: ReadonlySet<number>): T {
   let changed = false;
   const fix = (runs: TextRun[]): TextRun[] => {
     let any = false;
     const out = runs.map((r) => {
-      if (r.obj === undefined || (t.objects[r.obj] as RaiseObj | undefined)?.kind !== 'cite' || !!r.sup === sup) return r;
+      if (r.obj === undefined || (t.objects[r.obj] as RaiseObj | undefined)?.kind !== 'cite' || !!r.sup === sup || except?.has(r.obj)) return r;
       any = true;
       return { ...r, sup: sup || undefined, sub: undefined };
     });

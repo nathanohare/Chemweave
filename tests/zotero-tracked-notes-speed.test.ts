@@ -30,7 +30,7 @@ async function open(t: Partial<DocText>) {
   return { f, run, move, answers, t: () => f.t as DocText };
 }
 
-it('moves a thousand in step with their number', async () => {
+it('moves two thousand citations in step with their number', async () => {
   const time = async (n: number): Promise<number> => {
     const runs: TextRun[] = [], objects: DocText['objects'] = {};
     for (let i = 1; i <= n; i++) { runs.push({ text: 'word ' }, objectRun(i)); objects[i] = cite(i % 2 ? 'a' : 'b'); }

@@ -7780,7 +7780,8 @@ export class DocumentMode {
     // command's own, so typing done while Zotero waits keeps a step of its own)
     let step: object | undefined | false = false;
     const kind = (): string | null => (step !== false && f.ed.lastStep === step ? null : 'Zotero');
-    const did = <T>(fn: () => T): T => { const got = fn(); step = f.ed.lastStep; return got; };
+    // (a change the document's protection turned away leaves the step before, which can be the user's typing)
+    const did = <T>(fn: () => T): T => { const was = f.ed.lastStep, got = fn(); if (f.ed.lastStep !== was) step = f.ed.lastStep; return got; };
     // (a table cell typed into holds a copy of its text: it starts again from the text as Zotero left it)
     const again = () => {
       const now = f.box?.ed.collapsed ? f.box.ed.typingStyle() : null;
