@@ -1,2 +1,1 @@
 Changed: SI Project: any mass spectrum file fills an empty Found box, whatever its title says; one whose title had a word such as “calculated” or “simulated” was left for you to choose from.
-Added: SI Project: a warning when the found m/z from a file is identical to the calculated one, as from a calculated spectrum. Typed values get it when more of a project's compounds have an identical one than chance explains. Dismiss… hides it.
