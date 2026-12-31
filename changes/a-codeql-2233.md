@@ -1,1 +1,1 @@
-Under the hood: three lines that the code scan of the release asked about are written more plainly: a far-off drawing is read by the parser every other file goes through. Nothing works differently.
+Under the hood: lines that the code scan of the release asked about are written more plainly, in the readers of drawings, .rtf documents and melting points. Nothing works differently.

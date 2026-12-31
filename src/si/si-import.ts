@@ -1222,7 +1222,7 @@ function readMp(textIn: string): { value: Values; left: string } {
   const value: Values = { value: (m.group('limit') ?? '').replace('>=', '≥').replace('<=', '≤') + inC(m.group('s1'), m.group('lo')!) + (m.group('hi') ? '–' + inC(m.group('s2'), m.group('hi')!) : '') };
   // (the first brackets that hold no other temperature are the solvent: "(CH2Cl2/hexane)")
   const left: string[] = passed ? [passed] : [];
-  let tail = lstrip(text.slice(m.end).replace(scale ? /^\s?[FK]/ : /^(?!)/, ''), ' .,;');
+  let tail = lstrip(scale ? text.slice(m.end).replace(/^\s?[FK]/, '') : text.slice(m.end), ' .,;');
   while (/^[([]/.test(tail)) {
     const square = tail[0] === '[' ? /^\[([^\]]*)\]?/.exec(tail)! : null;
     const [inside, end] = square ? [square[1], square[0].length] : paren(tail, 0);
