@@ -3495,7 +3495,8 @@ export class Doc {
    */
   setsWavy(now: Bond): void {
     if (now.order !== 1 || now.display === 'solid' || now.display === 'wavy') return;
-    const wavy = [now.a1, now.a2].flatMap((at) => (this.adj.get(at) ?? []).map((bid) => this.bonds.get(bid)!).filter((w) => w.id !== now.id && w.a1 === at && w.shapeWavy && w.display === 'wavy'));
+    // (no atom of a chair's ring has more than a few bonds: a metal with thousands isn't looked through for each one drawn to it)
+    const wavy = [now.a1, now.a2].filter((at) => this.degree(at) <= 8).flatMap((at) => (this.adj.get(at) ?? []).map((bid) => this.bonds.get(bid)!).filter((w) => w.id !== now.id && w.a1 === at && w.shapeWavy && w.display === 'wavy'));
     const at = wavy.length && this.ringThroughBond(now.id) && stereoSense(now) !== 'either' ? stereoAnchor(this, now) : null;
     for (const w of wavy) if (w.a1 === at) this.updateBond(w.id, { display: 'solid', faceGuessed: true });
   }
