@@ -248,8 +248,8 @@ function struckCites(t: DocText): Set<number> {
 
 const isDeleted = (r: TextRun): boolean => parseRev(r.rev)?.kind === 'del';
 
-/** Whether the document's style is one of the numbered ones known here (all of them are), whose numbers can be worked out here. */
-const isKnownStyle = (t: DocText): boolean => !!styleFromCsl(zoteroStyleOf(t.zoteroPrefs ?? '') ?? '');
+/** Whether the document's style is one of the numbered ones known here. */
+const isKnownStyle = (t: DocText): boolean => { const id = zoteroStyleOf(t.zoteroPrefs ?? '') ?? ''; return !!styleFromCsl(id) && !/harvard/.test(id); };
 /** Whether a citation shows only numbers (in brackets or not). */
 const isNumber = (text: string): boolean => /^[\s\d()[\],–-]*\d[\s\d()[\],–-]*$/.test(text);
 /** Whether a citation begins with a number of a numbered style's, not a year. */
@@ -321,7 +321,9 @@ const citedKey = (t: DocText): string => {
 export function numbersLeft(before: DocText, after: DocText): boolean {
   const left = (t: DocText) => fieldOrder(t, isDeleted).flatMap((id) => { const o = t.objects[id]; return o?.kind === 'cite' ? [refsKey(o.refs)] : []; }).join('|');
   if (citedKey(before) === citedKey(after) && left(before) === left(after)) return false;
-  return fieldOrder(after).some((id) => { const o = after.objects[id]; return o?.kind === 'cite' && o.live?.app === 'zotero' && o.live.all === undefined && o.live.for === refsKey(o.refs) && startsNumbered(o.live.text ?? ''); });
+  // (in a numbered style known here, any words with the number too: "see 2")
+  const known = isKnownStyle(after);
+  return fieldOrder(after).some((id) => { const o = after.objects[id]; return o?.kind === 'cite' && o.live?.app === 'zotero' && o.live.all === undefined && o.live.for === refsKey(o.refs) && o.live.text !== undefined && (known || startsNumbered(o.live.text)); });
 }
 
 /** A citation's code for Zotero: Zotero's own while it is up to date, else written from its references. */
@@ -760,19 +762,17 @@ class DocStore implements ZoteroStore {
     const key = citedKey(t);
     const objects = { ...t.objects };
     let changed = this.bibs.size > 0;
-    // (only in a style known here; one with a page number or words of its own stays as Zotero wrote it)
-    if (isKnownStyle(t)) {
-      const numbers = citationNumbers(t), format = formatOf(t), shown = citationTexts(t);
-      const listed = new Set(this.fields().map((f) => this.moved.get(Number(f.id)) ?? Number(f.id)));
-      const numbered = [...new Set(fieldOrder(t))].flatMap((id) => {
-        const o = objects[id], was = shown.get(id);
-        return o?.kind === 'cite' && o.live?.app === 'zotero' && o.live.text !== undefined && o.refs.length && was && isNumber(was)
-          ? [{ id, o, live: o.live, was, text: citeText(o.refs.map((r) => numbers.get(r)).filter((n): n is number => n !== undefined), format) }] : [];
-      });
-      // (one struck through that Zotero wasn't given has its number of before: it gets today's, as the others)
-      if (numbered.every(({ id, was, text }) => was === text || !listed.has(id))) {
-        for (const { id, o, live, text } of numbered) if (live.all !== key || live.text !== text) { objects[id] = { ...o, live: { ...live, text, for: refsKey(o.refs), all: key } }; changed = true; }
-      }
+    // (one with a page number or words of its own stays as Zotero wrote it)
+    const numbers = citationNumbers(t), format = formatOf(t), shown = citationTexts(t);
+    const listed = new Set(this.fields().map((f) => this.moved.get(Number(f.id)) ?? Number(f.id)));
+    const numbered = [...new Set(fieldOrder(t))].flatMap((id) => {
+      const o = objects[id], was = shown.get(id);
+      return o?.kind === 'cite' && o.live?.app === 'zotero' && o.live.text !== undefined && o.refs.length && was && isNumber(was)
+        ? [{ id, o, live: o.live, was, text: citeText(o.refs.map((r) => numbers.get(r)).filter((n): n is number => n !== undefined), format) }] : [];
+    });
+    // (one struck through that Zotero wasn't given has its number of before: it gets today's, as the others)
+    if (numbered.some(({ id }) => listed.has(id)) && numbered.every(({ id, was, text }) => was === text || !listed.has(id))) {
+      for (const { id, o, live, text } of numbered) if (live.all !== key || live.text !== text) { objects[id] = { ...o, live: { ...live, text, for: refsKey(o.refs), all: key } }; changed = true; }
     }
     if (!changed) return;
     for (const id of this.bibs) {

@@ -13,6 +13,7 @@
 import type { DocText } from './document';
 import { allTexts, decideEverywhere, innerMapped, parseFmt, parseRev, reviewAuthor } from './revisions';
 import { allHf } from './hf-bodies';
+import { fieldOrder } from './references';
 import { sha } from '../sha';
 import type { TextRun } from '../model';
 import * as rt from '../richtext';
@@ -114,10 +115,10 @@ function othersKept(before: DocText, after: DocText): boolean {
       for (const r of runs ?? []) {
         const chunk = r.obj !== undefined ? `${r.obj}:${r.text}` : r.text;
         if (r.rev) {
-          const v = parseRev(r.rev), o = r.obj === undefined ? undefined : t.objects[r.obj];
+          const v = parseRev(r.rev);
           if (v && v.author !== me) put(`${scope}|r${r.rev}`, chunk);
-          // (a citation is theirs with the papers it cites)
-          if (v && v.author !== me && o?.kind === 'cite') put(`${scope}|c${r.obj}|${o.refs.join(' ')}`, '1');
+          // (a citation is theirs with the papers it cites, also in a note, box or table they put in)
+          if (v && v.author !== me && r.obj !== undefined) for (const id of fieldOrder({ runs: [r], objects: t.objects })) { const o = t.objects[id]; if (o?.kind === 'cite') put(`${scope}|c${id}|${o.refs.join(' ')}`, '1'); }
         }
         if (r.fmt) { const f = parseFmt(r.fmt); if (f && f.author !== me) put(`${scope}|f${r.fmt}`, chunk); }
       }

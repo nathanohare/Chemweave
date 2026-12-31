@@ -87,6 +87,11 @@ describe('citation numbers Zotero sets while a change is still to be decided', (
     w.f.ed.replace(1, 2, []);
     expect(decided(w)).toEqual({ accept: ['b1'], reject: ['a1', 'b2'] });
   });
+  it('leave a year alone on a citation struck through, in an author-date style', async () => {
+    const w = await open(base([objectRun(1, del), { text: 'x' }, objectRun(2)], { 1: numbered('a', '(2001)'), 2: cite('a') }));
+    await w.run(['Document.setDocumentData', [acs.replace('american-chemical-society', 'elsevier-harvard')]], ['Field.setText', ['2', '(Doe, 2001)', true]]);
+    expect(decided(w).reject).toEqual(['a(2001)', 'a(Doe, 2001)']);
+  });
   const more = [...refs, ref('c', 'Poe, P.', 'On salts', '2003')];
   /** Accept or reject the change at one citation. */
   const decideOne = (w: Window, id: number, accept: boolean): void => { let at = 0; for (const r of w.t().runs) { if (r.obj === id) break; at += r.text.length; } w.f.ed.select(at, at); w.dm.decideChange(accept); };
@@ -112,13 +117,14 @@ describe('citation numbers Zotero sets while a change is still to be decided', (
     expect(w.said.join()).toContain('Refresh');
   });
   it('are said to need Refresh when some stay as Zotero wrote them, and only then', async () => {
-    const say = async (b: string): Promise<boolean> => {
+    const say = async (b: string, style = acs): Promise<boolean> => {
       const w = await open(base([{ text: 'x' }, objectRun(1, ins), objectRun(2)], { 1: cite('a'), 2: cite('b') }));
-      await w.run(['Document.setDocumentData', [acs]], ['Field.setText', ['1', b.startsWith('(') ? '(Doe 2001)' : '1', true]], ['Field.setText', ['2', b, true]]);
+      await w.run(['Document.setDocumentData', [style]], ['Field.setText', ['1', b.startsWith('(') ? '(Doe 2001)' : '1', true]], ['Field.setText', ['2', b, true]]);
       w.dm.decideAll(false);
       return w.said.some((m) => m.includes('Refresh'));
     };
-    expect([await say('2 (p 5)'), await say('2'), await say('(Roe 2002)')]).toEqual([true, false, false]);
+    expect([await say('2 (p 5)'), await say('see 2'), await say('2')]).toEqual([true, true, false]);
+    expect(await say('(Roe 2002)', acs.replace('american-chemical-society', 'apa'))).toBe(false);
   });
   it('are right when Zotero leaves alone those worked out here since', async () => {
     const w = await open(base([{ text: 'x' }, objectRun(1, ins), objectRun(2), objectRun(3)], { 1: cite('a'), 2: cite('b'), 3: cite('c') }, { references: [...refs, ref('c', 'Poe, P.', 'On salts', '2003')] }));
@@ -211,6 +217,12 @@ describe('Zotero in a document restricted to tracked changes', () => {
       expect(w.t()).toBe(start);
       expect(JSON.stringify(w.answers)).toContain('protected');
     }
+  });
+  it('can’t change it in a footnote they put in either', async () => {
+    const w = await open(base([{ text: 'x' }, objectRun(2, { sup: true, rev: 'ins|Coauthor|2026-01-01T00:00:00Z' })], { 1: cite('a'), 2: { kind: 'note', runs: [objectRun(1)] } }, restricted));
+    await w.run(['Field.setCode', ['1', code('z')]]);
+    expect(w.t().objects[1]).toMatchObject({ refs: ['a'] });
+    expect(JSON.stringify(w.answers)).toContain('protected');
   });
   it('can’t change which paper another author’s pending citation cites', async () => {
     const theirs = { rev: 'ins|Coauthor|2026-01-01T00:00:00Z' };
