@@ -84,6 +84,12 @@ describe('the conformers of a six-membered ring', () => {
       expect(side(other(xyz))).toBe(side(xyz));
     }
   });
+  it('count a twist-chair and its mirror image as two, also where they lie close together', { timeout: 60000 }, () => {
+    // (no source needed: methylcycloheptane's twist-chairs have no mirror plane, so each has a mirror image of the same energy, and the shares are Boltzmann's)
+    const m = searchModel(block('CC1CCCCCC1'), { ...DEFAULT_SEARCH, starts: 40 }, 1)!, [low, next] = m.conformers;
+    expect(m.conformers.map((c) => c.forms?.length)).toEqual(m.conformers.map(() => 2));
+    expect(next.population! / low.population!).toBeCloseTo(Math.exp(-(next.energy! - low.energy!) / (0.0019872 * 298.15)), 2);
+  });
   it('keep their shares when a bond is turned to its other rotamers', { timeout: 60000 }, async () => {
     // (no source needed: aminomethylcyclohexane's own shares before and after)
     const mol = block('C1CCCCC1CN'), m = searchModel(mol, { ...DEFAULT_SEARCH, starts: 40 }, 1)!;

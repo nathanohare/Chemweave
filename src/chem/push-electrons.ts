@@ -561,6 +561,18 @@ function besideLeft(out: Doc, metal: number, atoms: readonly number[]): void {
 }
 
 /**
+ * An allyl or a longer chain drawn with 1½ bonds, `was`, that a metal holds by `rest` alone now: its bonds to the atoms that came away are
+ * single, and two atoms left beside each other are an alkene.
+ */
+function chainLeft(out: Doc, was: readonly number[], rest: readonly number[]): void {
+  const among = new Set(was), still = new Set(rest);
+  const half = new Set(was.flatMap((x) => out.adj.get(x) ?? []).filter((id) => { const b = out.bonds.get(id)!; return b.order === 1.5 && among.has(b.a1) && among.has(b.a2); }));
+  // (a ring's are its own: written out by its Kekulé form)
+  if (half.size !== was.length - 1) return;
+  for (const id of half) { const b = out.bonds.get(id)!; if (!still.has(b.a1) || !still.has(b.a2)) out.updateBond(id, { order: 1 }); else if (still.size === 2) out.updateBond(id, { order: 2 }); }
+}
+
+/**
  * Take atoms from those a metal is bonded to the middle of. An alkene has none left, and the bond goes. A diene has its other
  * double bond, which is on the metal with the carbon that is now bonded to it, an allyl drawn with a line to each carbon. An allyl has its other end, which is on the metal by a single bond of its own, with the charge or the
  * unpaired electron it was drawn with in that bond.
@@ -801,7 +813,12 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
     // (and what is left of one drawn with a line to each atom, whether a line went with the bond that slipped or an arrow took it)
     const off = (id: number, m: number) => reading.slipped.has(key(id, m)) || !out.bondBetween(id, m);
     const metals = new Set([...[...reading.slipped].map(unkey), ...broken].flat().filter((id) => isMetalAtom(doc.atoms.get(id)!)));
-    for (const l of lineLigands(doc, metals, doc.atoms)) if (l.atoms.some((id) => off(id, l.metal))) besideLeft(out, l.metal, l.atoms.filter((id) => !off(id, l.metal)));
+    for (const l of lineLigands(doc, metals, doc.atoms)) {
+      const rest = l.atoms.filter((id) => !off(id, l.metal));
+      if (rest.length === l.atoms.length) continue;
+      chainLeft(out, l.atoms, rest);
+      besideLeft(out, l.metal, rest);
+    }
     // a structure that came away moves off a little, so it looks apart
     const away: { moving: Set<number>; d: Vec }[] = [];
     const shift = ({ moving, d }: (typeof away)[number]) => { for (const id of moving) { const a = out.atoms.get(id)!; out.updateAtom(id, { x: a.x + d.x, y: a.y + d.y }); } };
