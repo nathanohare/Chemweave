@@ -39,6 +39,7 @@ import { firstBend, shapeBez, shapeOf } from '../arrow-path';
 import { GEOS, geoDef } from '../design/geo';
 import { drawGeoIcon } from './design-panel';
 import { nextNumber } from '../chem/sprouts';
+import { numberByHand } from '../render/atom-marks';
 import { ringFillsOn } from '../chem/ring-fill';
 import { frameMembers, holdsNothing } from '../editor/frames';
 import { canMarkH, methylState, writeTerminalMethyls, type MethylStyle } from '../chem/hydrogens';
@@ -1861,9 +1862,9 @@ export class StylePanel {
       this.check('Show C and its H', !!a.showCarbon, (v) => set(v ? 'Show Carbon' : 'Hide Carbon', { showCarbon: v || undefined }));
     }
     this.check('Show atom number', !!a.showNumber, (v) => set(v ? 'Show Atom Number' : 'Hide Atom Number',
-      v ? { showNumber: true, atomNumber: a.atomNumber || String(nextNumber(this.doc, a.id, (x) => x.atomNumber)) } : { showNumber: false }));
+      v ? { showNumber: true, ...(a.atomNumber ? {} : numberByHand(a, String(nextNumber(this.doc, a.id, (x) => x.atomNumber)))) } : { showNumber: false }));
     if (a.showNumber || a.atomNumber) {
-      this.text('Atom number', a.atomNumber ?? '', 'number', (v) => set('Atom Number', { atomNumber: v.trim() || undefined, showNumber: !!v.trim() && a.showNumber }),
+      this.text('Atom number', a.atomNumber ?? '', 'number', (v) => set('Atom Number', { ...numberByHand(a, v.trim() || undefined), showNumber: !!v.trim() && a.showNumber }),
         'Any text: 1, 2a, C-7…');
     }
   }

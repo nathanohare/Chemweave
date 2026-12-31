@@ -97,6 +97,7 @@ import { displayForOrder, dropSecondLine } from './bond-styles';
 import { keymap, chordOf, parseAction, KeyContext } from './keymap';
 import { boxKeepsKey } from './field-keys';
 import { sproutGroup, roomForRing, fuseChair, SPROUT_KINDS, SproutKind, nextNumber } from '../chem/sprouts';
+import { numberByHand } from '../render/atom-marks';
 import { joinAtoms, joinBonds, mergeAtom } from '../chem/join';
 import { NO_TEXT_IN_DRAWING, copiedDrawing, copyWasRefused, insertDrawing, nativeText, pasteLacksText } from '../io/clipboard';
 import { arrowKind, chartArrow, drawnKind, interpretArrow, isReactionArrow, isSequenceArrow, isStepArrow, itemFinder, neighborsOf, reactionSteps, ROLE_LIMITS, rolesOf, ROLES, schemeItems, type Item, type Role, isShownStep } from '../chem/reaction';
@@ -10461,7 +10462,7 @@ export class Editor {
       case 'number':
         doc.edit('Atom Number', () => doc.updateAtom(id, a.showNumber
           ? { showNumber: false }
-          : { showNumber: true, atomNumber: a.atomNumber || String(nextNumber(doc, id, (x) => x.atomNumber)) }));
+          : { showNumber: true, ...(a.atomNumber ? {} : numberByHand(a, String(nextNumber(doc, id, (x) => x.atomNumber)))) }));
         break;
       case 'attach': {
         // as Attachment Point ▸ Numbered: a ring atom (more than one bond) gets a new bond out to

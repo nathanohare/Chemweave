@@ -22,7 +22,7 @@ const step = (atoms: Record<string, [number, number, number, (number | 'dot')?]>
   const pair = (t: string) => [id[t[0]], id[t[1]]] as const;
   doc.edit('Draw', () => {
     for (const [n, [z, x, y, c]] of Object.entries(atoms)) id[n] = doc.addAtom(100 + x * 14.4, 100 - y * 14.4, z, c === 'dot' ? { radical: 'doublet' } : { charge: c ?? 0 } as Partial<Atom>).id;
-    for (const b of bonds) if (b[1] === ':') bondHapto(doc, id[b[0]], [...b.slice(2)].map((n) => id[n])); else doc.addBond(...pair(b), Number(b[2] ?? 1));
+    for (const b of bonds) if (b[1] === ':') bondHapto(doc, id[b[0]], [...b.slice(2)].map((n) => id[n])); else doc.addBond(...pair(b), Number(b.slice(2) || 1));
   });
   const end = (t: string): PushEnd => { const [p, q] = [id[t[0]], id[t[2]]]; return t.length === 1 ? { kind: 'atom', id: p } : t[1] === '-' ? { kind: 'bond', id: doc.bondBetween(p, q)!.id } : { kind: 'gap', a1: p, a2: q }; };
   doc.edit('Arrows', () => {
@@ -64,6 +64,27 @@ describe('Draw Next Intermediate of a double bond on a metal', () => {
     expect(step({ ...four, d: [6, 2.6, 0.5] }, ['ab2', 'bc', 'cd2', 'M:abcd'], arrows)).toEqual(fine('Mb Mc Md Na ab bc cd2', 'M-'));
     // (an attack on the diene's inner carbon leaves its other double bond apart from the new bond: partial bonds to it, which take the place of no hydrogen)
     for (const lines of [['M:abcd'], ['Ma', 'Mb', 'Mc', 'Md']]) expect(step({ ...four, d: [6, 2.6, 0.5] }, ['ab2', 'bc', 'cd2', ...lines], ['N>b', 'a-b>M']), `${lines}`).toEqual(fine('Ma Mc0.5 Md0.5 Nb ab bc cd2', 'M-'));
+  });
+  it('leaves an alkene of an allyl drawn with a bond and a half to each side', () => {
+    const three: Record<string, Place> = { a: [6, 0, 0], b: [6, 0.87, 0.5], c: [6, 1.73, 0], M: [46, 0.87, 2], N: [8, -1.4, 0, -1] };
+    // (two carbons are left, held by partial bonds, which take the place of no hydrogen)
+    expect(step(three, ['ab1.5', 'bc1.5', 'Ma', 'Mb', 'Mc'], ['N>a', 'a-M>M'])).toEqual(fine('Mb0.5 Mc0.5 Na ab bc2', 'M-'));
+    expect(step({ ...three, d: [6, 2.6, 0.5] }, ['ab1.5', 'bc1.5', 'cd1.5', 'Ma', 'Mb', 'Mc', 'Md'], ['N>a', 'a-M>M'])).toEqual(fine('Mb Mc Md Na ab bc1.5 cd1.5', 'M-'));
+    // (the metal drawn on the two ends alone)
+    expect(step(three, ['ab1.5', 'bc1.5', 'Ma', 'Mc'], ['N>a', 'a-M>M'])).toEqual(fine('Mb0.5 Mc0.5 Na ab bc2', 'M-'));
+    expect(step(three, ['ab1.5', 'bc1.5', 'Ma', 'Mc'], ['N>c', 'c-M>M'])).toEqual(fine('Ma0.5 Mb0.5 Nc ab2 bc', 'M-'));
+  });
+  it('leaves two double bonds of five carbons drawn with a bond and a half between them', () => {
+    const five: Record<string, Place> = { a: [6, 0, 0], b: [6, 0.87, 0.5], c: [6, 1.73, 0], d: [6, 2.6, 0.5], e: [6, 3.46, 0], M: [26, 1.73, 2], N: [8, -1.4, 0, -1] }, bonds = ['ab1.5', 'bc1.5', 'cd1.5', 'de1.5', 'Ma', 'Mb', 'Mc', 'Md', 'Me'];
+    expect(step(five, bonds, ['N>a', 'a-M>M'])).toEqual(fine('Mb Mc Md Me Na ab bc2 cd de2', 'M-'));
+    expect(step(five, bonds, ['N>c', 'c-M>M'])).toEqual(fine('Ma0.5 Mb0.5 Md0.5 Me0.5 Nc ab2 bc cd de2', 'M-'));
+    // (in a ring of six, its sixth atom outside the chain)
+    expect(step({ ...five, f: [6, 1.73, -1.5] }, [...bonds, 'ef', 'af'], ['N>a', 'a-M>M'])).toEqual(fine('Mb Mc Md Me Na ab af bc2 cd de2 ef', 'M-'));
+  });
+  it('leaves a ring with a circle, and a carboxylate drawn with a bond and a half to each O, as drawn when the metal goes', () => {
+    const ring: Record<string, Place> = { a: [6, 0, 0], b: [6, 0.87, 0.5], c: [6, 1.73, 0], d: [6, 1.73, -1], e: [6, 0.87, -1.5], f: [6, 0, -1], M: [46, -1, 0.5] };
+    expect(step(ring, ['ab1.5', 'bc1.5', 'cd1.5', 'de1.5', 'ef1.5', 'af1.5', 'Ma'], ['a-M>M']).bonds).toBe('ab1.5 af1.5 bc1.5 cd1.5 de1.5 ef1.5');
+    expect(step({ a: [8, 0, 0], b: [6, 0.87, 0.5], c: [8, 1.73, 0], M: [46, 0.87, -1] }, ['ab1.5', 'bc1.5', 'Ma', 'Mc'], ['a-M>a']).bonds).toBe('Mc ab1.5 bc1.5');
   });
   it('refuses a fifth bond at the far end of an allyl, however the metal is drawn on it', () => {
     const four: Record<string, Place> = { a: [6, 0, 0], b: [6, 0.87, 0.5], c: [6, 1.73, 0], M: [46, 0.87, 2], N: [8, -1.4, 0, -1], e: [6, 3, 0], f: [6, 4, 0] };

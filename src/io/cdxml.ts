@@ -736,7 +736,12 @@ function innerCharges(frag: Element): [number, number, boolean][] {
       const altTag = kids(n).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === ALT_TAG)?.getAttribute('Value');
       if (altTag) extra.alt = altTag;
       const mapTag = Number(kids(n).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === MAP_TAG)?.getAttribute('Value'));
-      if (Number.isInteger(mapTag) && mapTag > 0) extra.mapNo = mapTag;
+      if (Number.isInteger(mapTag) && mapTag > 0) {
+        extra.mapNo = mapTag;
+        const own = kids(n).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === OWN_NUMBER_TAG)?.getAttribute('Value') ?? '';
+        if (own === 'shown') extra.ownNumber = true;
+        else if (own.startsWith('hidden ') && own.length > 7) extra.ownNumber = own.slice(7);
+      }
       if (kids(n).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === FOCAL_TAG)) extra.focal = true;
       const ecount = readEcount(kids(n).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === ECOUNT_TAG)?.getAttribute('Value'));
       if (ecount) extra.ecount = ecount;
@@ -2648,7 +2653,11 @@ function readSteps(all: Element[], refs: () => Map<Element, string>, doc: Doc): 
     const atoms = g.map((id) => doc.atoms.get(id)!);
     const n = (atoms.find((a) => a.mapNo && !asProduct.has(a.id)) ?? atoms.find((a) => a.mapNo))?.mapNo
       ?? (() => { while (taken.has(next)) next++; taken.add(next); return next; })();
-    for (const a of atoms) a.mapNo = n;
+    for (const a of atoms) {
+      // (a number the file gives the atom is its own, also when it equals the one its map gets here)
+      if (!a.mapNo && a.atomNumber === String(n)) a.ownNumber = true;
+      a.mapNo = n;
+    }
   }
 }
 
@@ -3033,6 +3042,8 @@ export function readEcount(text: string | null | undefined): import('../model').
 }
 /** An atom's atom-atom map number across a reaction (Atom.mapNo). */
 export const MAP_TAG = 'Chem Illustrator map';
+/** The atom's own number beside its map number (Atom.ownNumber): `shown`, or `hidden ` and the number the map's was written over. */
+export const OWN_NUMBER_TAG = 'Chem Illustrator own number';
 /** Auto-Animate Steps: the piece a thing moves with in the slide show (Atom.piece, Caption.piece and so on). */
 export const PIECE_TAG = 'Chem Illustrator piece';
 /** Brackets drawn as a pair with the bracket tool: the number both halves share (Shape.bracketPair). */

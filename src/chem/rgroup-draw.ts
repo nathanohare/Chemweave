@@ -11,7 +11,7 @@ import { addChiralFlag, flagOwners, isChiralFlag, structureFlag, type ChiralFlag
 import { labelBridge } from './diatomic-bridge';
 import { hasImplicitH, implicitHydrogens } from './elements';
 import { configurationShown } from './shown-configuration';
-import { bracketRegions } from './polymer';
+import { bracketRegions, PLACE_FIELDS } from './polymer';
 import { stereocentresWithLabels } from './stereo';
 import { maxOf } from '../io/min-max';
 
@@ -100,7 +100,7 @@ export function groupFlag(group: DrawnGroup): ChiralFlag | undefined {
 }
 
 /** Fields that tie an atom to one place (its group, alt text, map number…): left off copies. */
-export const OWN_FIELDS = ['grp', 'grpPath', 'grpName', 'piece', 'ole', 'cdxInner', 'alt', 'mapNo', 'atomNumber', 'showNumber', 'numberLabel', 'focal', 'stack', 'turnMorph'] as const;
+export const OWN_FIELDS = [...PLACE_FIELDS, 'piece', 'ole', 'cdxInner', 'focal', 'stack', 'turnMorph'] as const;
 
 /** A double bond with a group on both ends whose E or Z nobody drew: crossed (drawn wavy), either one. */
 function eitherWay(doc: Doc, b: Bond | undefined): void {
