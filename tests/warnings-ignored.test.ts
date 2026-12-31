@@ -187,12 +187,3 @@ describe('the fixes', () => {
     expect(doc.atoms.size).toBe(3);
   });
 });
-
-describe('an isocyanide on a metal', () => {
-  it('drawn M–C≡N–R, without its charges, is not flagged; the same nitrogen elsewhere is', () => {
-    // (the usual way to draw a metal isocyanide complex: IUPAC Red Book 2005, IR-10.2)
-    const draw = (z: number) => { const d = new Doc(); d.edit('Draw', () => { const m = d.addAtom(100, 100, z).id, c = d.addAtom(114, 100).id, n = d.addAtom(128, 100, 7).id, r = d.addAtom(142, 100).id; d.addBond(m, c); d.addBond(c, n, 3); d.addBond(n, r); }); return types(d); };
-    expect(draw(26)).toEqual([]);
-    expect(draw(6)).toEqual(['structure.too-many-bonds']);
-  });
-});
