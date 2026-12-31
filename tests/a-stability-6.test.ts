@@ -4,6 +4,8 @@
 // stayed off after a stall, or that was said to be safe in a copy there may not be; and the Save window's own look at a
 // file that never answers. No chemistry values.
 
+import { siSlowNote } from '../src/si/closing';
+import { siWebEnv, webSaving } from './si-web-saves-helpers';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
@@ -21,7 +23,6 @@ import { Doc } from '../src/model';
 import { ChangedOutsideError } from '../src/si/project';
 import { frontSrc } from '../src/si/source-map';
 import type { SiMode } from '../src/ui/si-mode';
-import { isStuck, onDrive, siSlowNote, unlessStuck } from '../src/si/closing';
 import { readWebStamp, stillWritten, webSavedOverCheck } from '../src/ui/shell-guards';
 import { Workspace, type WorkspaceHooks } from '../src/workspace';
 import { makeMode, openProject, show, tabOf } from './review-batch06-helpers';
@@ -36,27 +37,28 @@ describe('an SI project in the browser whose drive stops answering', () => {
     const wrote: string[] = [], flashed: string[] = [];
     const handle = { name: 'Example.chemsi', getFile: () => { asked++; return isAway ? new Promise((r) => { answer = r; }) : Promise.resolve({ lastModified: 1, size: 2 }); } };
     const p = { readOnly: false, fileName: 'Example.chemsi' }, tab = { si: p, name: 'Example.chemsi' };
-    const st: Record<string, unknown> & { saving: Promise<boolean> | null; autoPaused: boolean; counter: { saved: number; changes: number; dirty: boolean } } = {
-      ref: { kind: 'handle', handle }, stamp: { modified: 1, size: 2 }, saving: null, autoPaused: false, name: 'Example.chemsi', folder: { files: new Map() }, copied: -1, recoveryId: 'x',
+    const st: Record<string, unknown> & { autoPaused: boolean; counter: { saved: number; changes: number; dirty: boolean } } = {
+      ref: { kind: 'handle', handle }, stamp: { modified: 1, size: 2 }, autoPaused: false, name: 'Example.chemsi', folder: { files: new Map() }, copied: -1, recoveryId: 'x',
       counter: { saved: 0, changes: 1, get dirty() { return this.saved !== this.changes; } },
     };
+    const ws = { ...webSaving(tab), discardChosen: () => false, noteChange: () => {} };
     const deps: Record<string, unknown> = {
-      inTime, within, ANSWER_MS, unlessStuck, isStuck, onDrive, readWebStamp, stillWritten: later, webSavedOverCheck, siWebStates: new Map([[p, st]]), siWebSaveName: () => 'Example.chemsi', canSaveBack: () => true, mayWrite: async () => true, saveQuestionOpen: () => false, CHEMSI,
-      stampOf: () => stamped(), ws: { discardChosen: () => false, noteChange: () => {} }, siTyped: async () => true, siNotAll: () => {}, siWebKept: async () => ({ remove: async () => {} }), canKeepHandles: () => false, renderTabs: () => {}, updateTitle: () => {},
+      inTime, within, ANSWER_MS, siAutoSaveOn: () => true, readWebStamp, stillWritten: later, webSavedOverCheck, siWebStates: new Map([[p, st]]), siWebSaveName: () => 'Example.chemsi', canSaveBack: () => true, mayWrite: async () => true, saveQuestionOpen: () => false, CHEMSI,
+      stampOf: () => stamped(), ws, siTyped: async () => true, siNotAll: () => {}, siWebKept: async () => ({ remove: async () => {} }), canKeepHandles: () => false, renderTabs: () => {}, updateTitle: () => {},
       packWeb: async () => 'v1', writeFile: async (_: unknown, name: string) => { wrote.push(name); }, flash: (m: string) => { flashed.push(m); }, showError: async (m: string) => { flashed.push(m); }, webTooBig: async () => null,
     };
-    const at = main.indexOf('async function saveSiWeb('), consts = (main.match(/^const (?:webStampSoon|webSlowNote|PICK_WAIT_MS|LOOK_AGAIN_MS) = .*$/gm) ?? []).join('\n');
+    const at = main.indexOf('async function saveSiWeb('), consts = (main.match(/^const (?:webStampSoon|webSlowNote|LOOK_AGAIN_MS) = .*$/gm) ?? []).join('\n');
     const save = new Function(...Object.keys(deps), `${js(`${consts}\n${main.slice(at, main.indexOf('\n}\n', at) + 2)}`)}; return saveSiWeb;`)(...Object.values(deps)) as (t: unknown, how: string, as: boolean) => Promise<boolean>;
-    return { save, tab, st, wrote, flashed, back: () => { isAway = false; answer({ lastModified: 1, size: 2 }); }, looks: () => asked, states: deps.siWebStates as Map<unknown, unknown> };
+    return { ws, save, tab, st, wrote, flashed, back: () => { isAway = false; answer({ lastModified: 1, size: 2 }); }, looks: () => asked, states: deps.siWebStates as Map<unknown, unknown> };
   }
   it('is saved by AutoSave again once the drive answers', async () => {
     vi.useFakeTimers();
-    const { save, tab, st, wrote, flashed, back, looks } = browser();
+    const { ws, save, tab, st, wrote, flashed, back, looks } = browser();
     for (let n = 0; n < 2; n++) {
       const auto = save(tab, 'autosaved', false);
       await vi.advanceTimersByTimeAsync(1000);
       // (Save and Save As don't wait for the look)
-      expect(st.saving).toBeNull();
+      expect(ws.saves.isSaving(tab)).toBe(false);
       await vi.advanceTimersByTimeAsync(ANSWER_MS);
       expect(await auto).toBe(false);
       // (and it isn't asked again at once)
@@ -105,30 +107,28 @@ describe('an SI project in the browser whose drive stops answering', () => {
     expect(await stillWritten(file('mine 2'), of('mine 1'))).toBeNull();
     expect(await stillWritten(file('mine 12'), of('mine 1'))).toBeNull();
   });
-  it('is copied for recovery while its save doesn’t end', () => {
+  it('is copied for recovery while its save doesn’t end', async () => {
     const at = main.indexOf('const siWebCopyClock'), end = main.indexOf('}, 2000);', at) + 9;
-    const copied: number[] = [], si = {}, st = { counter: { changes: 1, dirty: true }, saving: never(), busySince: Date.now() };
+    const copied: number[] = [], si = {}, tab = { id: 1, si }, st = { counter: { changes: 1, dirty: true } }, ws = webSaving(tab);
     vi.useFakeTimers();
-    new Function('AutoSaveClock', 'isTauri', 'keepPrefs', 'ws', 'siWebStates', 'copySiWeb', 'isStuck', js(main.slice(at, end)))(AutoSaveClock, () => false, { recoveryMinutes: 1 }, { tabs: [{ id: 1, si }] }, new Map([[si, st]]), async () => { copied.push(1); }, isStuck);
-    vi.advanceTimersByTime(ANSWER_MS - 4000);
+    void ws.saves.save({ owner: tab, ref: { kind: 'path', path: 'a' }, prepare: () => true, write: never, apply: () => {}, failed: () => {} });
+    new Function('AutoSaveClock', 'isTauri', 'keepPrefs', 'ws', 'siWebStates', 'copySiWeb', js(main.slice(at, end)))(AutoSaveClock, () => false, { recoveryMinutes: 1 }, ws, new Map([[si, st]]), async () => { copied.push(1); });
+    await vi.advanceTimersByTimeAsync(ANSWER_MS - 4000);
     // (a save that may end any moment makes the copy needless)
     expect(copied).toHaveLength(0);
-    vi.advanceTimersByTime(20_000);
+    await vi.advanceTimersByTimeAsync(20_000);
     expect(copied.length).toBeGreaterThan(0);
   });
-  it('is not said to be safe in a copy as it closes', async () => {
+  it('is not said to be safe in a copy, as nothing says one was made', async () => {
     vi.useFakeTimers();
-    const flashed: string[] = [], started = Date.now();
-    const ws = new Workspace(new Doc(), { leave: () => {}, enter: () => {}, changed: () => {}, flash: (m: string) => { flashed.push(m); }, measure: () => 1, si: { save: never, stuck: () => Date.now() - started >= ANSWER_MS, slowNote: () => 'It stays in this tab.' } } as unknown as WorkspaceHooks);
-    ws.active.mode = 'si';
-    const saved = (ws as unknown as { saveToClose(t: unknown): Promise<boolean> }).saveToClose(ws.active);
+    const e = siWebEnv({ drive: async (what) => { if (what === 'write') await never(); } });
+    e.st.counter.changes++;
+    const saved = e.saveSiWeb(e.tab, 'saved', false);
     await vi.advanceTimersByTimeAsync(ANSWER_MS + 2000);
     expect(await saved).toBe(false);
-    expect(flashed).toEqual(['It stays in this tab.']);
-    const note = main.match(/^ {4}slowNote: (.*),$/m)![1], web = {}, desktop = {};
-    const say = new Function('siWebStates', 'webSlowNote', 'siSlowNote', `${js(`const say = ${note};`)}; return say;`)(new Map([[web, {}]]), () => 'web', siSlowNote) as (t: unknown) => string;
-    expect(say({ si: web, name: 'A' })).toBe('web');
-    expect(say({ si: desktop, name: 'A' })).toBe(siSlowNote('A'));
+    expect(e.said).toEqual(['One.chemsi is still being saved. If the drive it is on has stopped answering, your changes stay in this tab until it answers.']);
+    // (the desktop app has a working copy on the disk, and says so)
+    expect(siSlowNote('A')).not.toBe(e.said[0]);
   });
 });
 

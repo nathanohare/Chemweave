@@ -574,4 +574,14 @@ describe('SI projects saved through the one place that decides saves', () => {
       expect([e.disk.get(e.p.file!), e.st.counter.dirty], say).toEqual([e.st.counter.changes, false]);
     }
   }, 60_000);
+  it('AutoSave switched off while it waits for the drive writes nothing', async () => {
+    let answer = (): void => {};
+    const held = new Promise<void>((r) => { answer = r; }), e = siEnv({ drive: async (name) => { if (name === 'stamp before') await held; } });
+    e.st.counter.changes++;
+    const auto = e.saveSiFile(e.tab, 'autosaved');
+    await vi.waitFor(() => { expect(e.calls).toContain('stamp before'); });
+    e.it.autoSave = false;
+    answer();
+    expect([await auto, e.calls.includes('pack'), e.disk.get('/d/One.chemsi'), e.st.counter.dirty]).toEqual([false, false, 0, true]);
+  });
 });

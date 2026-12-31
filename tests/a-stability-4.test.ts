@@ -3,6 +3,7 @@
 // A drive that stops answering while a file is saved, part 2: what AutoSave and a second Save As do while a slow
 // Save As is still going on, and what is asked of the drive before and after an SI project is saved to it.
 
+import { webSaving } from './si-web-saves-helpers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
@@ -248,11 +249,11 @@ describe('a file in the browser on a drive that stops answering', () => {
     expect(inside.paused.has(tab.id)).toBe(false);
   });
   it('nor is an SI project’s', async () => {
-    const handle = { getFile: never }, said: string[] = [], p = { readOnly: false }, tab = { si: p, name: 'Example.chemsi' };
-    const st = { ref: { kind: 'handle', handle }, stamp: { modified: 1, size: 1 }, counter: { saved: 0, changes: 3, dirty: true }, folder: { files: new Map() }, saving: null, name: 'Example.chemsi' };
+    const handle = { getFile: never }, said: string[] = [], p = { readOnly: false }, tab = { si: p, name: 'Example.chemsi' }, flashed: string[] = [];
+    const st = { ref: { kind: 'handle', handle }, stamp: { modified: 1, size: 1 }, counter: { saved: 0, changes: 3, dirty: true }, folder: { files: new Map() }, name: 'Example.chemsi' };
     const save = command<(t: unknown, how: string, as: boolean) => Promise<unknown>>('saveSiWeb', {
       siWebStates: new Map([[p, st]]), siWebSaveName: () => st.name, canSaveBack: () => true, mayWrite: async () => true, saveQuestionOpen: () => false, CHEMSI: { extension: 'chemsi' }, siTyped: async () => true, webSavedOverCheck,
-      webStampSoon: soon(), askChoice: async (title: string) => { said.push(title); return 'cancel'; }, ws: { discardChosen: () => false },
+      webStampSoon: soon(), askChoice: async (title: string) => { said.push(title); return 'cancel'; }, ws: { ...webSaving(tab), discardChosen: () => false }, within: async () => {}, flash: (m: string) => { flashed.push(m); }, webSlowNote: () => 'slow',
     });
     vi.useFakeTimers();
     expect(await after(save(tab, 'saved', false), ANSWER_MS + 1000)).toBe(false);
