@@ -158,6 +158,8 @@ const thenMelts = (a: RegExpExecArray, after: string): boolean => !/glass|Tg\b/i
 const meltsToo = (a: RegExpExecArray): boolean => { const m = AS_IT_MELTS.exec(a[1]); return !!m && !m[1] && !/glass|Tg\b/i.test(a[0]) && !/^[a-z]{0,3},? (?:(?:much |shortly |soon |immediately )?(?:later|after(?:wards?)?)|subsequently|thereafter|eventually|on further|then|only|at (?:about |ca\.? |~ ?)?\d|at (?:a )?higher|above|not|never|(?:is|was) not)(?![a-z])/i.test(a[1].slice(m.index + m[0].length)); };
 /** Whether a remark after a temperature says that water is lost as it melts there. */
 export const losesWaterMelting = (after: string): boolean => { const a = NOT_MELTING_AFTER.exec(after); return !!a && (meltsToo(a) || thenMelts(a, after)); };
+/** Whether a remark after a temperature says that water is lost there and it does not boil: "120 °C (loses H2O)", no boiling point. */
+export const losesWaterAt = (before: string, after: string): boolean => { const a = NOT_MELTING_AFTER.exec(after); return !!a && !/glass/i.test(a[0]) && !ITS_OWN.test(a[1]) && !/boil|distil|\bb\.? ?p\b/i.test(before + a[1]) && !/dec|subl|expl/i.test(`${before} ${after.slice(0, 60)}`); };
 /** Whether what a source says happens at a temperature is the loss of water or a glass transition, not melting, from the text `before` it in its
  *  own clause ("loses 2H2O at", "Glass transition temperature:") and `after` it; never where it is said to melt or decompose there. */
 export function meltsNot(before: string, after: string): boolean {
@@ -535,6 +537,8 @@ export const HEATING_RATE = /^ {0,3}(?:(?:\/|per) {0,3}(?:(?:[Mm]in(?:ute)?|MIN(
  */
 export const densityText = (text: string): string => plainDegrees(text)
   .replace(/[⁄∕]/g, '/')
+  // (a value with a dash before the temperature it was measured at, "0.98 – 20 °C"; not a range of temperatures before a value, "20.0 – 25 °C: 1.08")
+  .replace(/^(\s?(?:(?:(?:relative )?density|specific gravity) ?[:=]? ?)?\d{1,2}\.\d{1,4})(?: [-–—] |[–—])(?=\d{2} ?° ?[CF](?![A-Za-z])(?! ?\)? ?[:=,]? ?[~≈]? ?\d{1,2}\.\d))/i, '$1 at ')
   // ("(water (4 °C) = 1)" as "(water, 4 °C = 1)")
   .replace(/\(([^()]{0,60}?) ?\((?!g\)|steam|gas|vap)([^()]{0,40})\)( ?= ?1(?:\.0{1,3})?)\)/g, '($1, $2$3)')
   .replace(/\([^()]{0,200}\)/g, (m) => m.replaceAll(';', ','))

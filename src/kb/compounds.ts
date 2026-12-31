@@ -6,7 +6,7 @@ import data from './compounds-data.json';
 import type { Cell, KbSource, KbTable } from './tables';
 import { unitAfterNumber, otherQuantity } from '../chem/bench';
 import { ESTIMATE_NOTE, GAUGE_AFTER, boilingAtOneAtm, carriedToOneAtm, onePressureEach, nearNormal, pressureAtStart, pressureBefore, withoutLengths } from '../chem/boiling-point';
-import { AGAINST_GAS, distillsWith, HEATING_RATE, WITH_STEAM, SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherDensity, changeAt, closedCup, WITH_DENIED, deniedAt, startsValue, densityText, PER_AMOUNT, hasPowerOfTen, inPowerOfTen, isBulk, isGasDensity, num, ownFlash, ownPart, ownPressure, saysItBreaksDown, saysItSublimes, qualifier, readVaporPressure, toCelsius, waterBoils, solutionDensity, waterVapor, withoutSolutions, gasAlone, gasInUnit, meltsNot, plainDegrees, joinedMinus, pressureUnits } from '../chem/source-values';
+import { AGAINST_GAS, distillsWith, HEATING_RATE, WITH_STEAM, SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherDensity, changeAt, closedCup, WITH_DENIED, deniedAt, losesWaterAt, startsValue, densityText, PER_AMOUNT, hasPowerOfTen, inPowerOfTen, isBulk, isGasDensity, num, ownFlash, ownPart, ownPressure, saysItBreaksDown, saysItSublimes, qualifier, readVaporPressure, toCelsius, waterBoils, solutionDensity, waterVapor, withoutSolutions, gasAlone, gasInUnit, meltsNot, plainDegrees, joinedMinus, pressureUnits } from '../chem/source-values';
 import { oneSpace } from '../text/space-runs';
 
 export { BP_ENTROPY_SLOPE, ESTIMATE_NOTE, boilingAtOneAtm } from '../chem/boiling-point';
@@ -228,6 +228,7 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
     // (nor the same temperature in its other unit, "steam distills at 99 °C (210 °F)")
     if (isCondition(p, at, end, unit, boiling) || (boiling && passed && unit && passed.unit !== unit && /^\s?[(/=,]\s?$/.test(p.slice(passed.end, at)) && Math.abs(passed.c - toCelsius(m[1], unit)) <= 1.5)) { passed = { end, unit, c: toCelsius(m[1], unit || 'C') }; continue; }
     // a temperature it loses its water at, or a glass transition, is no melting point
+    if (boiling && losesWaterAt(p.slice(Math.max(p.lastIndexOf(';', at) + 1, at - 60), at), p.slice(end, end + 80))) continue;
     if (kind === 'mp') {
       const lead = p.slice(Math.max(hits.length ? hits[hits.length - 1].end : 0, notMelting, p.lastIndexOf(';', at) + 1, p.lastIndexOf('. ', at) + 1), at);
       // (nor the same in its other unit, "120 °C (248 °F)")
