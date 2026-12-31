@@ -550,8 +550,10 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
     if (!words) return;
     // an alkyl group for a hydrogen along a chain is counted under solvation, below
     if ((q.key === 'Me' || q.key === 'alkyl') && typeof q.place === 'number') return;
-    // (benzyl and allyl alcohol are within about half a unit of ethanol: too little to teach as an effect)
-    if (acid && s.family === 'alcohol' && (q.key === 'aryl' || q.key === 'vinyl')) return;
+    // (a C=C or a ring of carbons beside the site: the difference is small, no more electronegative atom makes it, and
+    // the charge can't reach it, so none of the usual factors is a fair name for it; a ring's nitrogen or oxygen does pull)
+    const hetero = q.key === 'aryl' && q.place !== 0 && s.family !== 'alcohol' ? q.atoms.map((x) => s.g.z[x]).find((z) => z === 7 || z === 8 || z === 16) : undefined;
+    if (q.key === 'vinyl' || (q.key === 'aryl' && hetero === undefined)) return;
     // (the ring at the end of a phenol or an aniline is its resonance; only where the site has none is it a pull)
     // (along a chain, near and far ones together, each counting for as much as it pulls)
     const sigma = same.reduce((sum, x) => sum + pullOf(s, x).sigma, 0) / n, { pi } = pullOf(s, q);
@@ -571,11 +573,10 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
       return;
     }
     const pulls = sigma < 0;
-    const sBonds = q.key === 'vinyl' || q.key === 'alkynyl' || q.key === 'aryl';
     if (Math.abs(sigma) >= 0.03) {
       const text = q.key === 'Me' || q.key === 'alkyl'
         ? `${it}${place} push${s1 ? 'es' : ''} electron density toward the ${acid ? 'negative charge, which destabilizes the conjugate base' : 'nitrogen, which stabilizes the protonated form'}.`
-        : pulls ? `${it}${lostH && sign > 0 ? ' (the acid has lost its H⁺ at this pH)' : ''}${place} pull${s1} electron density away through the σ bonds (induction${sBonds ? `: its ${q.key === 'alkynyl' ? 'sp' : 'sp²'} carbon has more s character than an sp³ carbon, so it holds electrons more tightly` : ''}), which ${acid ? `stabilizes the negative charge` : 'destabilizes the positive charge of the protonated form'}.`
+        : pulls ? `${it}${lostH && sign > 0 ? ' (the acid has lost its H⁺ at this pH)' : ''}${place} pull${s1} electron density away through the σ bonds (induction${q.key === 'alkynyl' ? ': its sp carbon has more s character than an sp³ carbon, so it holds electrons more tightly' : hetero ? `: its ${element(hetero)} is electronegative` : ''}), which ${acid ? `stabilizes the negative charge` : 'destabilizes the positive charge of the protonated form'}.`
           : `${it}${place} push${s1 ? 'es' : ''} electron density toward the site.`;
       const cant = q.place === 'meta' && ACCEPTOR.has(q.key) && s.ring?.direct && s.family !== 'pyridine' ? ` From the meta position it can't share the ${acid ? 'charge' : 'lone pair'} by resonance.` : '';
       add('induction', sign * sigma * damp, text + cant + lost, atoms, drawnHere ? { dipoles: dipoles(same, pulls) } : {});
@@ -644,7 +645,10 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
     }
   }
 
-  return verdictOf(ref, target, kind, all, [t.a, ...t.reach]);
+  // (benzoic or acrylic acid against acetic acid: what is beside the one carboxylate and not the other)
+  const flat = (s: Site) => (acid && s.family === 'COOH' ? s.groups.find((q) => q.place === 0 && (q.key === 'aryl' || q.key === 'vinyl'))?.key : undefined);
+  const beside = r.family === 'COOH' && t.family === 'COOH' && !flat(r) !== !flat(t) ? ((flat(t) ?? flat(r)) === 'aryl' ? 'ring' : 'C=C') : '';
+  return verdictOf(ref, target, kind, all, [t.a, ...t.reach], beside);
 }
 
 /** With a capital to start a sentence: "tert-Butanol", not "Tert-butanol". */
@@ -675,7 +679,7 @@ function why(tg: Graph, ta: number[], rg: Graph, ra: number[], better: boolean):
   return bl.length > wl.length ? `Spreading it over ${better ? 'more' : 'fewer'} atoms makes it ${better ? 'more' : 'less'} stable.` : '';
 }
 
-function verdictOf(ref: PkaSubject, target: PkaSubject, kind: Kind, all: Factor[], shared: number[]): Explanation {
+function verdictOf(ref: PkaSubject, target: PkaSubject, kind: Kind, all: Factor[], shared: number[], beside: string): Explanation {
   const d = target.pka - ref.pka;
   const sum = (l: Factor[]) => l.reduce((s, f) => s + f.size, 0);
   // (where one group works both ways, resonance is what sets its position apart, so it is told first)
@@ -693,9 +697,13 @@ function verdictOf(ref: PkaSubject, target: PkaSubject, kind: Kind, all: Factor[
     return { verdict: 'same', classes: both ? classes(sorted) : [], reasons: both ? reasons : [], against: both ? against : [], shared, summary: `${unsure && Math.abs(d) >= 0.1 ? `This estimate can't tell the two apart: ${ref.name}'s value is inside its range.` : `About the same as ${ref.name}.`}${both ? ' These effects work against each other:' : ''}` };
   }
   if (!reasons.length) {
+    const besideFlat = Math.abs(d) < 1 ? beside : '';
     return { verdict: 'unexplained', classes: [], reasons, against, shared, summary: against.length
       ? `The effects covered here point to a ${d < 0 ? 'higher' : 'lower'} pKa than ${ref.name}, not a ${word} one. Something not covered here must matter more, or the estimate is off.`
-      : `No common effect clearly explains why this is ${word} than ${ref.name}.` };
+      : besideFlat
+        ? `Only slightly ${word} than ${ref.name}. Both conjugate bases share the negative charge between two carboxylate oxygens. It can't move onto the ${besideFlat}, so resonance does not set the two apart.`
+        : Math.abs(d) < 0.7 ? `Only slightly ${word} than ${ref.name}. No common effect clearly explains a difference this small.`
+          : `No common effect clearly explains why this is ${word} than ${ref.name}.` };
   }
   const net = sum(reasons) - sum(against);
   const cls = classes(reasons.filter((f) => f.size >= 0.15 * reasons[0].size));

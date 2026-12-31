@@ -241,7 +241,7 @@ const CLASS_NAMES: Record<FactorClass, string> = {
   atom: 'Atom Bearing the Charge', resonance: 'Resonance', induction: 'Induction', orbital: 'Orbital', aromaticity: 'Aromaticity',
   charge: 'Nearby Charge', 'hydrogen bond': 'Hydrogen Bond', solvation: 'Solvation',
 };
-const WHY_TIP = 'The usual textbook effects, found from the structure. Point at a site to see it without its H⁺ on the drawing, and at a reason to see what it is about: resonance structures one after another (click to step, or use the arrow keys), or arrows along the bond dipoles.';
+const WHY_TIP = 'The usual textbook effects (atom, resonance, induction, orbital and a few others), found from the structure, the largest first. Point at a site to see it without its H⁺ on the drawing, and at a reason to see what it is about: resonance structures one after another (click to step, or use the arrow keys), or arrows along the bond dipoles.';
 
 /** The reasons for one comparison. `of` names it for the marks on the drawing (pkaMarks). */
 function reasonsHtml(e: Explanation, of: 'next' | 'known'): string {

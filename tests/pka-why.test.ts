@@ -53,7 +53,6 @@ describe('the main reason, acids', () => {
     [ethanol, ['propargyl alcohol', 'OCC#C', 13.55], 'induction'], // Ref: BL
     [acetic, ['chloroacetic acid', 'OC(=O)CCl', 2.86], 'induction'], // Ref: DHR
     [acetic, ['glycine', 'OC(=O)CN', 2.31], 'charge'], // Ref: DHR
-    [acetic, benzoic, 'induction'],
     [benzoic, ['4-nitrobenzoic acid', 'OC(=O)c1ccc([N+](=O)[O-])cc1', 3.44], 'induction'], // Ref: BMH
     [benzoic, ['4-methoxybenzoic acid', 'OC(=O)c1ccc(OC)cc1', 4.47], 'resonance'], // Ref: BMH
     [benzoic, ['3-methoxybenzoic acid', 'OC(=O)c1cccc(OC)c1', 4.09], 'induction'], // Ref: BMH
@@ -92,7 +91,6 @@ describe('the main reason, bases (pKa of the conjugate acid)', () => {
     [pyridine, ['imidazole', 'n1c[nH]cc1', 6.95], 'resonance'], // Ref: Bruice and Schmir, J. Am. Chem. Soc. 1958, 80, 148
     [cyclohexylamine, ['guanidine', 'N=C(N)N', 13.71], 'resonance'], // Ref: Albert, Goldacre and Phillips, J. Chem. Soc. 1948, 2240
     [ethylamine, ['2,2,2-trifluoroethylamine', 'NCC(F)(F)F', 5.7], 'induction'], // Ref: Bissell and Finger, J. Org. Chem. 1959, 24, 1256
-    [ethylamine, ['benzylamine', 'NCc1ccccc1', 9.34], 'induction'], // Ref: H
     [['dimethylamine', 'N(C)C', 10.64], ['trimethylamine', 'N(C)(C)C', 9.76], 'solvation'], // Ref: H
     [['ammonia', 'N', 9.21], ['methylamine', 'NC', 10.62], 'induction'], // Ref: H
   ];
@@ -161,6 +159,23 @@ describe('when the rules do not settle it', () => {
     const e = explainPka(subject(phenol), t, 'acid');
     expect(e.verdict).toBe('same');
     expect(e.summary).toMatch(/can't tell the two apart/);
+  });
+});
+
+describe('a ring or C=C of carbons beside the site', () => {
+  it('gives benzoic acid against acetic acid no factor, and says the charge stays off the ring', () => {
+    // Ref: the values as above. The carboxylate's charge is on its two oxygens: no resonance structure puts it on the ring (Clayden, ch. 8)
+    for (const e of [acid(acetic, benzoic), acid(benzoic, acetic)]) {
+      expect(e).toMatchObject({ verdict: 'unexplained', reasons: [], against: [] });
+      expect(e.summary).toMatch(/^Only slightly (lower|higher) .*can't move onto the ring, so resonance does not set the two apart\.$/);
+    }
+    // Ref: Dippy, Hughes and Rozanski 1959 (acrylic acid 4.25)
+    expect(acid(acetic, ['acrylic acid', 'OC(=O)C=C', 4.25]).summary).toMatch(/can't move onto the C=C/);
+  });
+  it('gives benzylamine none either, and a ring nitrogen one', () => {
+    expect(base(ethylamine, ['benzylamine', 'NCc1ccccc1', 9.34]).reasons).toEqual([]); // Ref: H
+    // no source needed: the wording only
+    expect(says(base(ethylamine, ['', 'NCc1cccnc1', 8.7]))).toMatch(/its nitrogen is electronegative/);
   });
 });
 
