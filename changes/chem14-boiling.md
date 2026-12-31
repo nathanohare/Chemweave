@@ -1,0 +1,2 @@
+Fixed: Analysis: a vapor pressure in cm Hg, mTorr or microns, or as a range, after a boiling point ("100 °C, 10 cm Hg (vapor pressure)") is no longer taken for the pressure it boiled at, which made the panel estimate a far higher boiling point.
+Fixed: Analysis: no boiling point is given where a text has two and does not say which is which ("100 °C, 10 mm Hg, 25 °C"). The second was shown, though a compound boils higher at 1 atm.

@@ -224,8 +224,6 @@ export function inOneUnit(text: string): string {
 
 interface Reading { c: number; /** null: none given; NaN: under vacuum, or a pressure that couldn't be read. */ mmHg: number | null; pressure: string; /** The temperature it decomposes or explodes at, not one it is said to boil at; or the one it is said to sublime at. */ breaksAt: boolean; how?: Change; /** Said to be under or over it. */ q?: '<' | '>' }
 
-/** A pressure after a comma that is said to be a vapor pressure: ", 44 mm Hg (vapor pressure)". */
-const VAPOR_AFTER = /, ?\d{1,6}(?:\.\d{1,4})?(?: ?[-–] ?\d{1,6}(?:\.\d{1,4})?)? ?(?:mm(?: ?Hg)?|torr|mbar|[hkM]?Pa|atm|bar|psi) ?,? ?\(?(?=(?:sat(?:urated|\.)? )?(?:P_?)?vapou?r\b)/gi;
 /** A pressure after a comma, a period, an opening bracket or "and", however it is written: ", 10 mm Hg", ", 10-12 Torr", ", 1.5×10⁻³ mbar", ", about 0.4 in. Hg", " and 10 microns", ", <10 mm Hg", ", 1,013 hPa", ", 1 333 Pa", ". 40 mm Hg", " (40 mm Hg"; not after a slash, "150 °C/0.5 mm Hg (rt)", which is how a boiling point's own is written. */
 const AFTER_COMMA = /(?:(?:, ?(?:and )?| and |\. )\(?| ?\()(?:(?:at|@|about|approx[a-z]{0,8}\.?|ca?\.?|[~≈<>≤≥]) ?)?(?:(?:\d{1,4}(?:\.\d{1,8})? ?[x×*·] ?)?10 ?(?:\^ ?[-−–+]?\d{1,2}|[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2}|[-−–]\d{1,2})|(?:\d{1,3}(?:[, ]\d{3}){1,4}|\d{1,6})(?:\.\d{1,8})?(?:e[-+]?\d{1,3})?(?: ?(?:to|[-–−]) ?\d{1,6}(?:\.\d{1,8})?)?) ?\[?(?:mm(?: ?| of )(?:Hg|mercury)|mm|cm ?Hg|in\.? ?Hg|[uµμ]m ?(?:Hg|mercury)|microns?(?: ?Hg)?|m?torr|mbar|[hkM]?Pa|atmospheres?|atm|bar|psia?)(?![a-z])\]?/gi;
 /** The pressures a text has after a comma or the like, none after the period of "ca. 10 mm Hg" and not the "013 hPa" of "1,013 hPa"; the "10 mm Hg" of "sample 2, 10 mm Hg" is one. */
@@ -318,13 +316,24 @@ export function onePressureEach(text: string): string {
   }).join('');
   return inOneUnit(out);
 }
-/** The boiling points one text gives, each with the pressure written with it. */
+/** Said right after a pressure, that it is a vapor pressure: ", 44 mm Hg (vapor pressure)". */
+const OF_VAPOR = /^ ?,? ?\(?(?:sat(?:urated|\.)? )?(?:P_?)?vapou?r\b/i;
+/** A text without the pressures after a comma or the like that are said to be vapor pressures, in whatever unit they are. */
+const withoutVaporAfter = (text: string): string => text.replace(AFTER_COMMA, (m: string, at: number) => (OF_VAPOR.test(text.slice(at + m.length, at + m.length + 30)) ? '; ' : m));
+/**
+ * The boiling points one text gives, each with the pressure written with it. None where one with no pressure comes after a higher one under reduced
+ * pressure, "100 °C, 10 mm Hg, 25 °C", and none is at about 1 atm: a compound boils higher at 1 atm, so one of the two is something else, and which isn't said.
+ */
 function readings(text: string): Reading[] {
+  const out = allReadings(text), boils = out.filter((r) => !r.breaksAt && !r.q);
+  return !nearestNormal(boils) && boils.some((r, i) => r.mmHg === null && boils.slice(0, i).some((l) => l.mmHg !== null && l.mmHg < 700 && l.c > r.c)) ? [] : out;
+}
+function allReadings(text: string): Reading[] {
   const out: Reading[] = [];
   // (a clause at a time, so one value's pressure is never another's; a vapor pressure is another property)
   // ("245 °C, 10 mm Hg vapor pressure": that pressure is the vapor's)
   // (nor lines of a temperature and a pressure alone below "vapor pressure: 20 °C, 5 mm Hg", which go on with it)
-  for (const clause of onePressureEach(tidy(withoutVaporLines(text))).replace(VAPOR_AFTER, '; ').split(/;|(?:^|[^A-Za-z]|\bP)vapou?r\b/i)) {
+  for (const clause of withoutVaporAfter(onePressureEach(tidy(withoutVaporLines(text)))).split(/;|(?:^|[^A-Za-z]|\bP)vapou?r\b/i)) {
     // (a decimal comma, "78,5 °C", is not read rather than read wrong; nor is a number inside a word or a longer number)
     const all = [...clause.matchAll(TEMPERATURE)].filter((m) => !/\d[.,−-]?$|[A-Za-z]$/.test(clause.slice(0, m.index)) && !HEATING_RATE.test(clause.slice(m.index + m[0].length, m.index + m[0].length + 14)));
     // each temperature with the text before it, back to the last one, and after it, up to the next
