@@ -625,6 +625,8 @@ export class Workspace {
   aside: Doc | null = null;
   /** The workspace file last saved or opened, so File > Workspace > Save Workspace saves there again. */
   workspacePath: string | null = null;
+  /** How many were opened so far. */
+  private workspacesOpened = 0;
   /** The workspace file opened last with some of what it lists not opened: not written back to, and Save Workspace offers another name. */
   private partWorkspace: string | null = null;
   /** The name Save Workspace As offers: the workspace's own, or, when not all its files opened, a copy's, so accepting it never writes over the full list. */
@@ -2671,14 +2673,14 @@ export class Workspace {
       const sp = this.split, p = sp && sp.left === t && index.has(sp.right) ? index.get(sp.right)! : undefined;
       return { file: relativeTo(folder, (t.ref as { path: string }).path), ...(p !== undefined ? { beside: p } : {}) };
     });
-    const text = workspaceText({ tabs, active: Math.max(0, listed.indexOf(this.mainOf(this.active))) }), name = baseName(path), had = this.workspacePath;
+    const text = workspaceText({ tabs, active: Math.max(0, listed.indexOf(this.mainOf(this.active))) }), name = baseName(path), opened = this.workspacesOpened;
     const got = await this.saves.save({
       owner: this, ref: { kind: 'path', path }, ms: this.slowAfter, prepare: () => text,
       // (known as this app's own whenever it is written, also when a later save has taken its place)
       write: async (t, to) => { await writeFile(to, name, t, WORKSPACE); rememberOwnWorkspace(path, t); },
       apply: () => {
         // (another workspace opened while the drive didn't answer stays the one saved to)
-        if (this.workspacePath === had) this.workspacePath = path;
+        if (this.workspacesOpened === opened) this.workspacePath = path;
         this.hooks.remember?.(path);
         this.hooks.flash(`Saved workspace ${name} with ${tabs.length} tab${tabs.length === 1 ? '' : 's'}.`);
       },
@@ -2824,6 +2826,7 @@ export class Workspace {
     // (with files it lists not opened, here or in a workspace it lists, it is not the one Save Workspace
     // writes back to: that would take them off its list. Save Workspace asks for a place instead)
     if (leftClosed.length || missing.length || failed.length || copies.length) this.listedNotOpened = true;
+    this.workspacesOpened++;
     this.workspacePath = this.listedNotOpened ? null : path;
     this.partWorkspace = this.listedNotOpened ? path : null;
     this.hooks.remember?.(path);

@@ -39,6 +39,7 @@ import { Keeper } from '../src/keep/keeper';
 import { DEFAULT_KEEP } from '../src/keep/prefs';
 import { memoryStore } from '../src/keep/store';
 import { Doc } from '../src/model';
+import { workspaceText } from '../src/io/workspace-file';
 import { Workspace, type Tab, type WorkspaceHooks } from '../src/workspace';
 
 const measure = (t: string, s: number) => t.length * s * 0.5;
@@ -234,9 +235,26 @@ describe('Save Workspace to a drive that stops answering', () => {
     const got = w.ws.saveWorkspace('/share/all.chemwork', { copyIn: false, saveChanges: true });
     await vi.advanceTimersByTimeAsync(LONG);
     expect([await got, w.flashes.join().includes('Save Workspace As')]).toEqual([false, true]);
-    w.ws.workspacePath = '/home/other.chemwork';
-    go?.('ends');
+    const ends = go;
+    await w.ws.openWorkspace(workspaceText({ tabs: [{ file: '/share/a.cdxml' }], active: 0 }), '/home/other.chemwork');
+    ends?.('ends');
     await vi.advanceTimersByTimeAsync(LONG);
     expect([w.ws.workspacePath, disk.has('/share/all.chemwork')]).toEqual(['/home/other.chemwork', true]);
+  });
+  for (const isLate of [false, true]) it(`saves to the place chosen last when the one before it is slow${isLate ? ', and lands while that is written' : ''}`, async () => {
+    const w = await setUp(), as = (path: string) => { stall = calls.length; return w.ws.saveWorkspace(path, { copyIn: false, saveChanges: false }); };
+    const first = as('/share/one.chemwork');
+    await vi.advanceTimersByTimeAsync(10);
+    const ends = go!;
+    if (isLate) await vi.advanceTimersByTimeAsync(31_000);
+    const second = as('/home/two.chemwork');
+    if (!isLate) stall = -1;
+    await vi.advanceTimersByTimeAsync(10);
+    const last = go!;
+    ends('ends');
+    await vi.advanceTimersByTimeAsync(10);
+    last('ends');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect([await first, await second, w.ws.workspacePath]).toEqual([!isLate, true, '/home/two.chemwork']);
   });
 });
