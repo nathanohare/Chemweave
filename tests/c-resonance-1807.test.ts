@@ -12,7 +12,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import ts from 'typescript';
+import { dist, type Vec } from '../src/geom';
 import { Doc } from '../src/model';
+import { arrowPath } from '../src/chem/mechanism';
 import { plainMeasure } from '../src/chem/reaction';
 import { addChiralFlag, isChiralFlag } from '../src/chem/chiral-flag';
 import { arrowsBetween, chargeOf, drawLewis, resonanceOf, type Lewis, type Resonance } from '../src/chem/resonance';
@@ -239,6 +241,20 @@ describe('the card, Draw and the tooltip', () => {
     const words = [...doc.captions.values()].filter((c) => c.id !== cap.id);
     expect(words).toHaveLength(2);
     for (const c of words) { const b = m.captionBox(c); expect(a.x2 > b.x1 && a.x1 < b.x2 && a.y2 > b.y1 && a.y1 < b.y2).toBe(false); }
+  });
+
+  // no source needed: the ring is symmetric, so its arrows are too
+  it('the three arrows round a benzene ring are one arrow turned, and don’t touch', () => {
+    const { doc } = build([...ring, [0, 2]], [...kekule, [1, 6]]), r = res(doc);
+    place.drawResonance(doc, r, r.list, {}, plainMeasure);
+    const lines = [...doc.arrows.values()].filter((a) => a.tailStyle === 'none').map((a) => arrowPath(a, 40));
+    expect(lines).toHaveLength(3);
+    // (the ring the arrows are on: their middle is its middle)
+    const mean = (n: number[]) => n.reduce((t, x) => t + x, 0) / n.length;
+    const c = { x: mean(lines.map((l) => l[20].x)), y: mean(lines.map((l) => l[20].y)) };
+    const turned = (p: Vec, sin: number): Vec => ({ x: c.x - (p.x - c.x) / 2 - (p.y - c.y) * sin, y: c.y + (p.x - c.x) * sin - (p.y - c.y) / 2 });
+    for (const sin of [C30, -C30]) expect(lines.some((l) => l.every((p, i) => dist(p, turned(lines[0][i], sin)) < 0.01 * L))).toBe(true);
+    for (let i = 0; i < 3; i++) for (let j = 0; j < i; j++) expect(Math.min(...lines[i].flatMap((p) => lines[j].map((q) => dist(p, q))))).toBeGreaterThan(0.2 * L);
   });
 
   // no source needed: 8 structures are drawn and the rest counted
