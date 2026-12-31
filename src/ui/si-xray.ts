@@ -298,10 +298,10 @@ export class SiXrayPage {
     widthSel.value = !w ? 'fit' : w >= 100 ? 'full' : 'pct';
     pct.value = w && w < 100 ? String(w) : '70';
     pct.hidden = widthSel.value !== 'pct';
-    const saveWidth = (): Promise<boolean> => {
+    const saveWidth = (typedIn?: HTMLElement): Promise<boolean> => {
       pct.hidden = widthSel.value !== 'pct';
       const n = Math.max(20, Math.min(100, Number(pct.value) || 70));
-      return this.save({ table_width: widthSel.value === 'fit' ? undefined : widthSel.value === 'full' ? 100 : n });
+      return this.save({ table_width: widthSel.value === 'fit' ? undefined : widthSel.value === 'full' ? 100 : n }, false, undefined, typedIn);
     };
     widthSel.addEventListener('change', () => void saveWidth());
     this.onChange(pct, 'width', saveWidth, () => this.data.table_width);

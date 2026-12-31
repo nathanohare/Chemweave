@@ -354,6 +354,35 @@ describe('text typed on a page with saves of its own, that can’t be saved as t
     await settle();
     expect([isInFile(w, 'Theirs'), isInFile(w, more), alerts.length, alerts.join().includes(`“${more}” was not saved, because another program`)]).toEqual([true, false, 1, true]);
   });
+  it('the width of a crystal structure’s table typed while the one before it was being refused is not saved over the other program’s', async () => {
+    const w = await world(), at = '[data-si-typed$="/width"]';
+    w.p.sections.find((x) => x.id === w.ids.xray)!.data.table_width = 41;
+    await w.p.saveSection(w.p.sections.find((x) => x.id === w.ids.xray)!);
+    await w.go({ kind: 'section', id: w.ids.xray });
+    const file = [...w.one.f.files.keys()].find((k) => k.endsWith('section.json') && /"table_width": 41/.test(decode(w.one.f, k)))!;
+    w.one.f.files.set(file, new TextEncoder().encode(decode(w.one.f, file).replace('"table_width": 41', '"table_width": 33')));
+    const release = held(w); await tick();
+    plain(at, '50'); paused(w); plain(at, '60');
+    release(); await settle();
+    show(w.mode, w.tabs[1]); await settle();
+    expect([/"table_width": (\d+)/.exec(decode(w.one.f, file))?.[1], alerts.length, alerts.join().includes('“60” was not saved, because another program')]).toEqual(['33', 1, true]);
+  });
+  it('an attachment’s heading typed on its page shown again, while the one before it was being refused, is given back', async () => {
+    const w = await world(), [, page, type] = box('an attachment’s heading');
+    await w.go(page(w));
+    type(w, 'As first saved');
+    await w.mode.saved(w.p); await settle();
+    await w.go(page(w));
+    changed(w, 'As first saved');
+    const release = held(w); await tick();
+    type(w, 'Second one'); paused(w);
+    await w.go({ kind: 'references' });
+    await w.go(page(w));
+    type(w, 'Third one');
+    release(); await settle();
+    show(w.mode, w.tabs[1]); await settle();
+    expect([isInFile(w, 'Theirs'), isInFile(w, 'Third one'), alerts.length, alerts.join().includes('“Third one” was not saved')]).toEqual([true, false, 1, true]);
+  });
   it('says “were” of two texts another program changed too', async () => {
     const w = await world();
     (w.mode as unknown as { giveBackTexts(t: { text: string; name: string; isTheirs: boolean }[]): void }).giveBackTexts([{ text: 'One', name: '', isTheirs: true }, { text: 'Two', name: '', isTheirs: true }]);
