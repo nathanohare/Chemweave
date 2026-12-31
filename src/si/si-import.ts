@@ -1667,7 +1667,9 @@ function eeOf(piece: string): Values {
 /** The sentences after an ee that no box took ("Purity 98% by GC.", "Stored at −20 °C."): a purity always, as no box holds it. */
 function eeOthers(piece: string, value: Values): string[] {
   const taken = Object.entries(value).filter(([k]) => k !== 'value').map(([, v]) => String(v));
-  return afterEe(piece).flatMap(({ purity, rest }) => [...purity, ...(saysHow(rest) || taken.some((v) => ratioPoints(oneSpace(rest)).includes(v)) ? [] : [rest])])
+  // (a yield in the ee's own sentence, "94% ee, 85% isolated yield": no box holds it; one in a sentence after it is in `afterEe`)
+  const after = afterEe(piece), yields = [...(sentencesOf(piece)[0] ?? '').matchAll(/(?:^|[,;]\s?|\band\s|\bin\s)((?:[<≤>≥~≈]\s?)?\d{1,3}(?:\.\d{1,3})?\s?%\s(?:(?:isolated|overall|crude|combined)\s)?yield)\b/gi)].map((m) => m[1]);
+  return [...yields.filter((y) => !after.some((t) => t.rest.includes(y) || t.purity.some((p) => p.includes(y)))), ...after.flatMap(({ purity, rest }) => [...purity, ...(saysHow(rest) || taken.some((v) => ratioPoints(oneSpace(rest)).includes(v)) ? [] : [rest])])]
     .filter((t) => /[\p{L}\d]/u.test(t))
     .map((t) => (/[.;]$/.test(t) ? t : t + '.'));
 }

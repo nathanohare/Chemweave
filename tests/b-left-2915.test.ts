@@ -29,6 +29,11 @@ describe('ee, rr and E/Z', () => {
     expect(ee('ee (HPLC, AD-H), −94%')).toEqual({ value: '−94% ee', method: 'HPLC', column: 'AD-H' });
     expect(ee('ee (HPLC, Chiralpak AD-H), −94%, 85% isolated yield.')).toEqual({ value: '−94% ee', method: 'HPLC', column: 'Chiralpak AD-H' });
   });
+  it('Import SI keeps a yield after an ee with what was not recognized', () => {
+    const read = (t: string) => { const c = parseCompound('1', 'Example', []); parseData(t, c); return [c.values.ee?.value, c.unrecognised]; };
+    expect(read('94% ee, 85% yield')).toEqual(['94% ee', ['85% yield.']]);
+    expect(read('ee (HPLC, Chiralpak AD-H), −94%, 85% isolated yield.')).toEqual(['−94% ee', ['85% isolated yield.']]);
+  });
   it('reads "E/Z ratio was 10:1", and no eluent after "rr"', () => {
     expect(parseValues('3a, 92%, E/Z ratio was 10:1').ez).toBe('10:1');
     for (const t of ['rr of 90:10 hexanes/iPrOH', 'rr 90:10 (petroleum ether/EtOAc)', 'E/Z ratio was 90:10 hexanes/EtOAc']) expect(parseValues(t), t).not.toMatchObject({ [t.startsWith('rr') ? 'rr' : 'ez']: expect.anything() });
