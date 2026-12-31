@@ -11,13 +11,13 @@ import { aromaticAsSingle, aromaticBondInRing, drawnAsSingle, ringDoubles } from
 import { lineLigands } from './hapto-kekule';
 import { onContactsOnly, stereoDisagrees } from './stereo';
 import { outerSphere } from './outer-sphere';
-import { bracketedSalt, holdsMetal, isMetal, leadingMetal, LONE_PAIR_DONORS, SYMBOLS, elementNumber, hypervalentAnionMax, maxValence, minValence, statedH, valenceOfBonds } from './elements';
+import { bracketedSalt, carbeneHydrogens, holdsMetal, isMetal, leadingMetal, LONE_PAIR_DONORS, SYMBOLS, elementNumber, hypervalentAnionMax, maxValence, minValence, statedH, valenceOfBonds } from './elements';
 import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { electronsOf } from './atom-electrons';
 import { pairCount } from './lone-pairs';
 import { isLonePair, pairOwner, symbolShown } from './mechanism';
 import { chargedBridge, labelBridge } from './diatomic-bridge';
-import { isMetalIonBeside, acylHead, atomLabelGraph, chargedDiatomic, unreadIon, bracketsUnbalanced, isGenericLabel, isocyanideLabel, labelDonates, labelGraph, labelJoinAt, givesFromCarbon, labelDoubt, type LabelDoubt, labelOverValent, linkRetyped, noPairWithBond, saltAnionAt, tokenize, type OverValent } from './labels';
+import { NICKNAMES, isMetalIonBeside, acylHead, atomLabelGraph, chargedDiatomic, unreadIon, bracketsUnbalanced, isGenericLabel, isocyanideLabel, labelDonates, labelGraph, labelJoinAt, givesFromCarbon, labelDoubt, type LabelDoubt, labelOverValent, linkRetyped, noPairWithBond, saltAnionAt, tokenize, type OverValent } from './labels';
 import { hapticReading } from './molfile';
 import { labelMarksGoTo } from './label-own-marks';
 import { arrowStart, wedgeNote } from './label-sides';
@@ -321,6 +321,8 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
   const own = a.group ? atomLabelGraph(a, 0) : undefined;
   // (a double bond to a metal is no lone pair given it: COPh on Pd=)
   const ext = a.label && toMetal && !carboxylateOnMetal(doc, a) && !(!a.group && realBonds.some((x) => x.order === 2 || x.order === 3) && (/^C(?!N|O$)/.test(a.label) || acylHead(a.label) || noPairWithBond(a.label, 2) || (head?.z === 6 && !head.aromatic && /[=≡]/.test(a.label) && !isocyanideLabel(a.label)))) && labelDonates(a.label, Math.max(0, bonds - toMetal), own) ? Math.max(0, bonds - toMetal) : bonds;
+  const h2 = a.label && !a.group && !NICKNAMES[a.label] ? carbeneHydrogens(onTheLine(a.label)) : null;
+  if (h2) out.push(`The H₂ in “${given.label}” is read as ${h2 === 'hydrides' ? "two hydrides on the metal, but could be the carbene's own. For that, write SIPr or SIMes" : "the carbene's own, but could be water's. For that, write (IPr)(H₂O) or (IMes)(H₂O)"}.`);
   if (a.label) {
     // (more ligands than the metal has places for, which its text can't place: saved bonded to it. With a hydrate's water, too)
     const spheres = !a.group && !a.charge && onContactsOnly(doc, a.id) ? a.label.split(/[·•]/).map(outerSphere) : [];

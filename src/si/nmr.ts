@@ -349,7 +349,7 @@ function withoutLongNotes(text: string): string {
     // (only the outermost)
     if (open < past) continue;
     past = end;
-    const inside = text.slice(open + 1, end), long = inside.length > 1000, after = /(?:δ\s{0,3}[HC]?\s{0,3}(?:\(\s?ppm\s?\)|\/?\s?ppm)?\s{0,3}[:=]?|MHz[^()]{0,40}\)\s{0,3}:?)\s{0,3}$/.test(text.slice(Math.max(0, open - 60), open));
+    const inside = text.slice(open + 1, end), long = inside.length > 1000, after = /(?:δ\s{0,3}[HC]?\s{0,3}(?:\(\s?ppm\s?\)|\/?\s?ppm)?\s{0,3}[:=]?|MHz[^()]{0,40}\)\s{0,3}:?|\[[^()]{0,30}MHz[^()]{0,40}\]\s{0,3}:?)\s{0,3}$/.test(text.slice(Math.max(0, open - 60), open));
     // ("δ [170.5, 128.4]" at any length, not "δ [25 °C]" or a reference's shift, "δ [4.79, HOD]")
     // (with no shift right after the bracket, it is the list whatever its notes say, "δ [170.5, 0.1 (TMS)]", and with whole numbers or decimal commas)
     const alone = after && !/^[^\dA-Za-z]{0,6}\d/.test(text.slice(end + 1, end + 9));
@@ -821,10 +821,13 @@ export function defaultImpurityTable(): ImpurityRow[] {
   return rows;
 }
 
+/** The built-in rows, made once and never changed: every compound's check asks for them. */
+const BUILT_IN: readonly Readonly<ImpurityRow>[] = Object.freeze(defaultImpurityTable().map((r) => Object.freeze(r)));
+
 /** The project's own table if it was edited (Project settings ▸ NMR impurities in SI Assistant), else the built-in one. */
-export function projectImpurityTable(settings: Record<string, unknown>): ImpurityRow[] {
+export function projectImpurityTable(settings: Record<string, unknown>): readonly Readonly<ImpurityRow>[] {
   const t = settings.impurity_table;
-  if (!Array.isArray(t)) return defaultImpurityTable();
+  if (!Array.isArray(t)) return BUILT_IN;
   return t.filter((r): r is ImpurityRow => !!r && typeof r === 'object' && !Array.isArray(r))
     // (a row the built-in table had wrong, copied into the project's own when that was first saved: see CARBON_PEAKS)
     .map((r) => (r.solvent === 'CD3CN' && r.nucleus === '13C' && Number(r.shift) === 54.24 && r.what === 'CH₂Cl₂' ? { ...r, shift: 55.32 } : r));
@@ -853,7 +856,7 @@ export function impurityTolerances(settings: Record<string, unknown>): [number, 
 }
 
 /** What an observed peak may be ('' when it matches no known impurity). ¹H peaks match only as singlets. */
-export function impurityMatch(solvent: string, nucleus: string, shift: number, singlet: boolean, table: ImpurityRow[], tolH = PROTON_TOLERANCE, tolC = CARBON_TOLERANCE): string {
+export function impurityMatch(solvent: string, nucleus: string, shift: number, singlet: boolean, table: readonly Readonly<ImpurityRow>[], tolH = PROTON_TOLERANCE, tolC = CARBON_TOLERANCE): string {
   let tol: number;
   if (nucleus === '1H') { if (!singlet) return ''; tol = tolH; } else if (nucleus === '13C') tol = tolC;
   else return '';

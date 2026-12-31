@@ -448,7 +448,9 @@ function sameTexts(was: Contents, now: Contents): (number | undefined)[] {
 }
 
 /** The groups made by hand that a diagram's own labels (by their words, those with the same words in order), lines and arrows (by their place among them) are in. */
-interface OwnGroups { labels: Map<string, (InGroup | null)[]>; /** Of the same labels, in the order they are drawn. */ inTurn: { text: string; group: InGroup | null }[]; lines: (InGroup | null)[]; arrows: (InGroup | null)[]; /** Its species as they were (speciesOrder), for lines and arrows known by their order alone. */ order: SpeciesOrder }
+interface OwnGroups { labels: Map<string, (InGroup | null)[]>; /** Of the same labels, in the order they are drawn. */ inTurn: { text: string; group: InGroup | null }[]; lines: (InGroup | null)[]; arrows: (InGroup | null)[]; /** Its species as they were (speciesOrder), for lines and arrows known by their order alone. */ order: SpeciesOrder; /** Which species' energy each of the same labels is (valuesOf). */ values: Map<string, number>; /** Its pathways, each by its name and color. */ paths: string[] }
+
+const pathsOf = (d: EnergyData | undefined): string[] => (d?.paths ?? []).map((p) => JSON.stringify([p.name, p.color]));
 
 /** Which species a diagram's lines are of, in the order they are drawn: a line is known by its place only while this is the same. */
 type SpeciesOrder = { label: string; drawn: boolean }[][];
@@ -466,6 +468,23 @@ function renamedSpecies(was: SpeciesOrder, now: SpeciesOrder): Map<string, strin
   return out;
 }
 
+/** Where the energies are among a diagram's own labels `texts`, in the order drawn: the place of each by its pathway and species. A level that pathways share is written once, by the first of them. Empty where one isn't there as its number is written (a label reworded by hand), or where another label, a species called 1, is written the same. */
+function valuesOf(d: EnergyData | undefined, texts: readonly string[]): Map<string, number> {
+  const out = new Map<string, number>();
+  if (!d?.values) return out;
+  let at = 0;
+  const wrote = new Map<string, number>();
+  for (const [pi, p] of d.paths.entries()) for (const [k, q] of p.points.entries()) {
+    if (q.g === null || !isFinite(q.g) || d.paths.slice(0, pi).some((o) => o.points[k]?.g === q.g)) continue;
+    const text = fixedText(q.g, d.digits), i = texts.indexOf(text, at);
+    if (i < 0) return new Map();
+    wrote.set(text, (wrote.get(text) ?? 0) + 1);
+    out.set(`${pi}|${k}`, i);
+    at = i + 1;
+  }
+  return texts.some((t) => wrote.has(t) && wrote.set(t, wrote.get(t)! - 1).get(t)! < 0) ? new Map() : out;
+}
+
 function groupsOfOwn(doc: Doc, f: Frame, before: EnergyData | undefined): OwnGroups | undefined {
   const of = (x: InGroup | undefined): InGroup | null => (x?.grp === undefined ? null : inGroup(x));
   const labels = new Map<string, (InGroup | null)[]>();
@@ -479,13 +498,13 @@ function groupsOfOwn(doc: Doc, f: Frame, before: EnergyData | undefined): OwnGro
   const lines = f.shapes.flatMap((id) => { const s = doc.shapes.get(id); return s && energyDrawn(s) ? [of(s)] : []; });
   lines.length = Math.max(0, lines.length - theirs.reduce((n, c) => n + c.shapes.filter(energyDrawn).length, 0));
   const arrows = f.arrows.map((id) => of(doc.arrows.get(id)));
-  return [...labels.values()].some((l) => l.some(Boolean)) || lines.some(Boolean) || arrows.some(Boolean) ? { labels, inTurn, lines, arrows, order: speciesOrder(before) } : undefined;
+  return [...labels.values()].some((l) => l.some(Boolean)) || lines.some(Boolean) || arrows.some(Boolean) ? { labels, inTurn, lines, arrows, order: speciesOrder(before), values: valuesOf(before, inTurn.map((t) => t.text)), paths: pathsOf(before) } : undefined;
 }
 
 /**
  * Put a diagram's own labels and lines, drawn again, back in the groups they were in with something else: a label by its
- * place where nothing but numbers and names changed in a diagram of one pathway (a value that changed stays its species': with
- * several, a level two of them share is written once, so a place can be another's), else by its words, or those it had before its species was renamed (and its place among those with the same words, while there are as many), the lines and arrows by their order while the species are the same and there are as many as before. A group with nothing else left in it goes.
+ * place where nothing but numbers and names changed in a diagram of one pathway (a value that changed stays its species'; with
+ * several, where a level two of them share is written once, a value by its pathway and species), else by its words, or those it had before its species was renamed (and its place among those with the same words, while there are as many), the lines and arrows by their order while the species are the same and there are as many as before. A group with nothing else left in it goes.
  */
 function regroupOwn(doc: Doc, parts: EnergyParts, had: OwnGroups, d: EnergyData): void {
   const ofSpecies = new Set((parts.copies ?? []).flatMap(({ made }) => made.captions)), shapesOf = new Set((parts.copies ?? []).flatMap(({ made }) => made.shapes));
@@ -500,9 +519,18 @@ function regroupOwn(doc: Doc, parts: EnergyParts, had: OwnGroups, d: EnergyData)
   const inPlace = !!renamed && speciesOrder(d).filter((p) => p.some((q) => q.drawn)).length === 1 && own.length === had.inTurn.length
     && own.every((id, i) => { const t = plainText(doc.captions.get(id)!.runs); return words(renamed.get(t) ?? t) === words(had.inTurn[i].text); });
   if (inPlace) had.inTurn.forEach(({ group }, i) => { if (group) put.push({ group, set: (g) => doc.updateCaption(own[i], g) }); });
-  else for (const [text, ids] of labels) {
-    const was = had.labels.get(text) ?? had.labels.get(renamed?.get(text) ?? text);
-    if (was?.length === ids.length) was.forEach((group, i) => { if (group) put.push({ group, set: (g) => doc.updateCaption(ids[i], g) }); });
+  else {
+    // (with several pathways a value is known by its species, and only the other labels by their words)
+    // (not where a pathway is now where another was: its values went with it)
+    const paths = pathsOf(d), swapped = paths.some((p, i) => p !== had.paths[i] && had.paths.includes(p));
+    const now = renamed && !swapped ? valuesOf(d, own.map((id) => plainText(doc.captions.get(id)!.runs))) : new Map<string, number>(), known = now.size > 0 && had.values.size > 0;
+    const theirs = new Set(known ? had.values.values() : []), ours = new Set(known ? [...now.values()].map((i) => own[i]) : []), hadOf = new Map<string, (InGroup | null)[]>();
+    if (known) for (const [key, i] of now) { const group = had.inTurn[had.values.get(key) ?? -1]?.group; if (group) put.push({ group, set: (g) => doc.updateCaption(own[i], g) }); }
+    had.inTurn.forEach(({ text, group }, i) => { if (theirs.has(i)) return; const l = hadOf.get(text); if (l) l.push(group); else hadOf.set(text, [group]); });
+    for (const [text, all] of labels) {
+      const ids = all.filter((id) => !ours.has(id)), was = hadOf.get(text) ?? hadOf.get(renamed?.get(text) ?? text);
+      if (was?.length === ids.length) was.forEach((group, i) => { if (group) put.push({ group, set: (g) => doc.updateCaption(ids[i], g) }); });
+    }
   }
   const inOrder = renamed !== null;
   if (inOrder && lines.length === had.lines.length) had.lines.forEach((group, i) => { if (group) put.push({ group, set: (g) => doc.updateShape(lines[i], g) }); });

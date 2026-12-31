@@ -4653,7 +4653,7 @@ class DocxReader {
       const fillClr = this.solidFillOf(spPr);
       const grad = gradOf(kid(spPr, 'gradFill'));
       // (its own solid fill with no color that can be read: none, as a freeform's has it, rather than white over what is behind it; said, fillUnread)
-      const fill = fillClr ?? (kid(spPr, 'noFill') || kid(spPr, 'solidFill') ? undefined : grad?.fill) ?? st.fill ?? undefined;
+      const fill = whollyClear(spPr) ? undefined : fillClr ?? (kid(spPr, 'noFill') || kid(spPr, 'solidFill') ? undefined : grad?.fill) ?? st.fill ?? undefined;
       // (a fill it asks for that can't be read here, its own or its style's: the box comes in unfilled, and that is said)
       if (this.fillUnread(spPr, st, fill, fillClr)) this.warn('fills');
       const float = place(look);
@@ -4695,7 +4695,7 @@ class DocxReader {
       // a box in a group (a diagram's, opened as Word has it): its height kept, and its text in
       // the middle when Word has it there, rather than the box shrinking to its text
       if (!geo && inGroup && kid(wsp, 'bodyPr')?.getAttribute('anchor') === 'ctr') geo = 'rect';
-      const o: DocObject = { kind: 'textbox', runs, w: round(shown.w), float, ...(geo ? { geo, h: round(shown.h) } : inGroup ? { h: round(shown.h) } : {}), ...(paras.some((q) => Object.keys(q).length) ? { paras } : {}), ...(grad ? { wfill: grad.xml } : {}), ...(fill ? { fill } : {}), ...(look ? { look } : {}) };
+      const o: DocObject = { kind: 'textbox', runs, w: round(shown.w), float, ...(geo ? { geo, h: round(shown.h) } : inGroup ? { h: round(shown.h) } : {}), ...(paras.some((q) => Object.keys(q).length) ? { paras } : {}), ...(grad && !whollyClear(spPr) ? { wfill: grad.xml } : {}), ...(fill ? { fill } : {}), ...(look ? { look } : {}) };
       this.emitObject(ctx, o, r);
       for (const id of ends) if (this.cmtOpen.delete(id)) this.cmtSide.delete(id); else this.cmtEnds?.add(id);
       // (one that begins in it and ends further on goes on over the text up to there)
@@ -4716,7 +4716,7 @@ class DocxReader {
     const fillClr = this.solidFillOf(spPr);
     const grad = gradOf(kid(spPr, 'gradFill'));
     // (its own solid fill with no color that can be read: none, as in a text box)
-    const fill = fillClr ?? (kid(spPr, 'noFill') || kid(spPr, 'solidFill') ? undefined : grad?.fill) ?? st.fill ?? undefined;
+    const fill = whollyClear(spPr) ? undefined : fillClr ?? (kid(spPr, 'noFill') || kid(spPr, 'solidFill') ? undefined : grad?.fill) ?? st.fill ?? undefined;
     if (this.fillUnread(spPr, st, fill, fillClr)) this.warn('fills');
     const float = place(look);
     // (a box in a group turned other than by half turns stays upright, and one that points a way stays as it was: said)
@@ -4724,7 +4724,7 @@ class DocxReader {
       const flipped = groupTurn ? bareGeo : flippedArrow(bareGeo, own);
       if (flipped === bareGeo) this.warn('upright'); else bareGeo = flipped;
     }
-    this.emitObject(ctx, { kind: 'textbox', geo: bareGeo, runs: [], w: round(shown.w), h: round(shown.h), float, ...(grad ? { wfill: grad.xml } : {}), ...(fill ? { fill } : {}), ...(look ? { look } : {}) }, r);
+    this.emitObject(ctx, { kind: 'textbox', geo: bareGeo, runs: [], w: round(shown.w), h: round(shown.h), float, ...(grad && !whollyClear(spPr) ? { wfill: grad.xml } : {}), ...(fill ? { fill } : {}), ...(look ? { look } : {}) }, r);
     return true;
   }
 
@@ -4779,6 +4779,8 @@ class DocxReader {
 
   /** Whether a shape that is kept came in without the fill it asks for (asksFill): its own solid fill whose color could not be read included. */
   private fillUnread(spPr: Element | null, st: { fillLost: boolean }, fill: string | null | undefined, fillClr: string | null): boolean {
+    // (one that is wholly see-through is none)
+    if (whollyClear(spPr)) return false;
     return (!fill && this.asksFill(spPr, st)) || (!fillClr && !kid(spPr, 'noFill') && !!kid(spPr, 'solidFill'));
   }
 

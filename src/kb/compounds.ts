@@ -325,7 +325,7 @@ const LABEL_ALONE = /^[\s([]*(?:(?:density|specific gravity|sp\.? ?gr\.?|relativ
 const QUALIFIER_ALONE = /^(?:[<>~≈≤≥]|about|approx\w*\.?|ca\.?|circa|greater than|less than)?$/i;
 /** A temperature, a range or a pair of them ("20.5 to 21.5 °C", "15.6-16.6", "20/4 °C", "20.5 ± 0.5 °C"), the bracket that closes round it and the colon, comma or equals sign after it. */
 // redos-ok: looks at 90 characters
-const MEASURED_AT = /^(\d+(?:\.\d+)?)(\s*(?:to|and|[-−–±])\s*\d+(?:\.\d+)?|,\s*\d+(?:\.\d+)?(?=\s*(?:°|deg|[CFK]\b)))?\s*(°\s?[CFK]?|deg(?:rees?)?\.?\s?[CFK]?|[CFK]\b)?(\s*\/\s*\d+(?:\.\d+)?\s*(?:°\s?[CFK]?|deg(?:rees?)?\.?\s?[CFK]?|[CFK]\b)?)?(\s*[)\]])?\s*([:=]|,(?=\s))?\s*/;
+const MEASURED_AT = /^([-−]?\d+(?:\.\d+)?)(\s*(?:to|and|[-−–±])\s*\d+(?:\.\d+)?|,\s*\d+(?:\.\d+)?(?=\s*(?:°|deg|[CFK]\b)))?\s*(°\s?[CFK]?|deg(?:rees?)?\.?\s?[CFK]?|[CFK]\b)?(\s*\/\s*[-−]?\d+(?:\.\d+)?\s*(?:°\s?[CFK]?|deg(?:rees?)?\.?\s?[CFK]?|[CFK]\b)?)?(\s*[)\]])?\s*([:=]|,(?=\s))?\s*/;
 /**
  * The length of a temperature at the start of a text that has a number which can be a density straight after it, 0 where
  * there is none: "20/4 °C) 0.98", "20.5 to 21.5 °C = 0.98"; not "0.98: 20 °C", "13.6 at 20 °C" or "13.6, 0.98".
@@ -335,7 +335,8 @@ function measuredAt(text: string): number {
   if (!m) return 0;
   const [all, first, range, degrees, over, closed, sign] = m;
   // (one under 4 is a density, "0.98,20 °C, 1.5 (GAS)", unless it is over another)
-  if (Number(first) < 4 && !over) return 0;
+  if (Number(first) < 4 && !over && !(/^[-−]/.test(first) && degrees)) return 0;
+  // ("-20 °C: 1.05": below zero it is no density)
   // (one without degrees starts at 10 at least; over 23 nothing is a density)
   if (!degrees && Number(first) <= 23 && !over?.match(/[°CFK]|deg/) && (Number(first) < 10 || !(range || over || closed || sign === ':'))) return 0;
   const next = /^(?:[<>~≈≤≥]|(?:about|approx\w*\.?|ca\.?|circa|greater than|less than)\s)?\s*(\d+(?:\.\d+)?)(?![\d.]|\s*(?:°|deg|[CFK]\b|%|\/\s*\d))/i.exec(text.slice(all.length));

@@ -13,7 +13,7 @@ import { ringsThroughBond } from './rings-through-bond';
 import type { Atom, Doc } from '../model';
 import { bondEndHalf, doubleBondGap } from '../style';
 import { arylPlaces, borateSalt, plainSalt, respelled, respelledGroup } from './label-respell';
-import { alkaliLast as porphyrinSalt, GROUP_13, ownName, AMINE_FIRST, PLATINUM_HYDRIDE, BRACKETED_GROUP, NICKELATE, nickelBeside, GROUP_LIKE, CYANAMIDES, SYMBOLS, boxedLabel, elementNumber, groupNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, isPhosphine, leadingMetal, loosePhosphinite, metalFormula, lewisAdduct, isLewisAdduct, isImido, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, bracketedComplex, valenceOfBonds, tertiaryGroup, tablePosition, NITRIDO_METALS, porphyrinAt, CARBOXYLATE, CHAIN_END, besideOxides } from './elements';
+import { amineInIon, chargedMetalFormula, alkaliLast as porphyrinSalt, GROUP_13, ownName, AMINE_FIRST, PLATINUM_HYDRIDE, BRACKETED_GROUP, NICKELATE, nickelBeside, GROUP_LIKE, CYANAMIDES, SYMBOLS, boxedLabel, elementNumber, groupNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, isPhosphine, leadingMetal, loosePhosphinite, metalFormula, lewisAdduct, isLewisAdduct, isImido, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, bracketedComplex, valenceOfBonds, tertiaryGroup, tablePosition, NITRIDO_METALS, porphyrinAt, CARBOXYLATE, CHAIN_END, besideOxides } from './elements';
 import { LIGANDS } from './ligands';
 import { HIGHEST_STATE, metalCompound } from './metal-oxides';
 import { lacksCharge, paddlewheelHalves, BONDED_PAIRS, raisedCount, twoCompounds } from './loose-ligands';
@@ -7513,6 +7513,9 @@ function alkylidenes(label: string, ext: number, charge: number, link: boolean):
 function readLabel(label: string, ext: number, charge: number, mass = 0, link = false): LabelRead {
   const r: LabelRead = { g: null, over: [] };
   if (label.length > MAX_LABEL_TEXT) return r;
+  // (the amine of a complex ion that ends with it, K[PtCl3PhNH2] or [Pd(PPh3)2PhNH2]2+, by the ion's charge)
+  const ionic = NICKNAMES[label] ? null : amineInIon(label);
+  if (ionic) return { ...readLabel(ionic, ext, charge, mass, link), pos: undefined };
   // (a hydrogen, a deuterium too, has one bond: C(=H)3, C(=D)3, C(=HHH) and C(#H) are mistyped, and not read as a CH3 or CH)
   if (/[=#≡][HDT]\d*(?=$|[()[\]]|[HDT](?![a-z]))/.test(label) && !NICKNAMES[label]) return r;
   // (an acyl group with its double bond written last, CH3C=O or PhC=O, joined by its C as CH3C(=O) is; not a chain that has its bond's place at its start, CH2C=O)
@@ -8792,6 +8795,11 @@ export function atomLabelGraph(a: { label?: string | null; group?: string; charg
   if (nickel && !NICKNAMES[a.label!.trim()]) {
     const g = labelGraph(nickel, ext, bonds);
     if (g) return { ...g, atoms: g.atoms.map((x) => (x.charge ? { ...x, charge: 0 } : x)) };
+  }
+  // (an amine with its group first and the complex's charge beside it, PtCl3PhNH2 with a −: that charge says whether it is one, or a phenyl and an amide)
+  if (a.label && a.charge && !NICKNAMES[a.label]) {
+    const complex = a.label.trim().replace(/^\[([^[\]]{1,80})\]$/, '$1'), spelled = chargedMetalFormula(complex, a.charge);
+    if (spelled !== metalFormula(complex)) return labelGraph(spelled, ext, bonds);
   }
   // (an ion in square brackets with its charge beside it, [PF6] or [NH4], by what is in them, as a ChemDraw file opens [PF6]−)
   const inner = a.charge && !NICKNAMES[a.label ?? ''] ? /^\[([^[\]]{1,80})\]$/.exec(a.label?.trim() ?? '')?.[1] : undefined;
