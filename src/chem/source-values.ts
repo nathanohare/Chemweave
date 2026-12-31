@@ -145,24 +145,34 @@ const NOT_MELTING = /\b(?:los(?:es?|t|ing|s of) (?:(?:about|all|its|of|the) ){0,
 /** Its symbol, "Tg 105 °C"; not TG, thermogravimetry. */
 const GLASS = /(?:^|[^-\w])Tg(?!\w)/;
 /** The same said right after a temperature: "(loses H2O)", "(−2H2O)", "(glass transition)", "(Tg)"; "(anhydrous)" only names the form that melts. */
-const NOT_MELTING_AFTER = /^\)? ?(?:\([^()]{1,20}° ?[CFK]\) ?)?[,(/]? ?(?:[-−–] ?\d{0,2}(?:\.5)? ?H[2₂]O|loses [^;.(),]{0,20}(?:H[2₂]O|water)|dehydrat(?:es|ion)|glass[ -]transition)([^();,]{0,60})/i;
+const NOT_MELTING_AFTER = /^\)? ?(?:\([^()]{1,20}° ?[CFK]\) ?)?[,(/]? ?(?:[-−–] ?\d{0,2}(?:\.5)? ?H[2₂]O|loses (?:\d{0,2}\.\d ?)?[^;.(),]{0,20}(?:H[2₂]O|water)|dehydrat(?:es|ion)|glass[ -]transition)([^();,]{0,60})/i;
 /** And its symbol in brackets, "(Tg)" or "(Tg, DSC)", again not "(TG)". */
 const GLASS_AFTER = /^\)? ?(?:\([^()]{1,20}° ?[CFK]\) ?)?[,(/]? ?Tg(?=\)|, ?(?:DSC|DTA|DMA|TMA|onset|midpoint)\b)([^();,]{0,60})/;
 /** What says that it melts there as well: "(loses water on melting)", "(dehydration with melting)"; not "before melting", nor a glass from a melt. */
-const AS_IT_MELTS = /(?:^|[^a-z])(not )?(?:on|upon|while|when|during|with|and|as it|at|at its|at the) (?:it )?(?:melt(?![a-z]{0,3}[ -]?quench)|fusion|m\.? ?p\b)/i;
+const AS_IT_MELTS = /(?:^|[^a-z])(not )?(?:on|upon|while|when|during|with|and|as it|at|at its|at the) (?:it )?(?:(?:re-?)?melt(?![a-z]{0,3}[ -]?quench)|fusion|m\.? ?p\b)/i;
 /** And in the next words of its brackets: "(loses water, melts)". */
 const THEN_MELTS = /^, ?(?:and )?(?:melts|melting|m\.? ?p\.?) ?\)/i;
 /** Or at another temperature: "(loses water and melts at 180 °C)". */
-const MELTS_ELSEWHERE = /^[^\d]{0,20}\b(?:melts|melting|m\.? ?p\.?) (?:at |of )?(?:about |ca\.? ?|[~≈<>≤≥] ?)?\d/i;
+const MELTS_ELSEWHERE = /^[^\d]{0,20}\b(?:(?:re-?)?melts|(?:re-?)?melting|m\.? ?p\.?) (?:at |of )?(?:about |ca\.? ?|[~≈<>≤≥] ?)?\d/i;
 const thenMelts = (a: RegExpExecArray, after: string): boolean => !/glass|Tg\b/i.test(a[0]) && THEN_MELTS.test(after.slice(a[0].length));
 const meltsToo = (a: RegExpExecArray): boolean => { const m = AS_IT_MELTS.exec(a[1]); return !!m && !m[1] && !/glass|Tg\b/i.test(a[0]) && !/^[a-z]{0,3},? (?:(?:much |shortly |soon |immediately )?(?:later|after(?:wards?)?)|subsequently|thereafter|eventually|on further|then|only|at (?:about |ca\.? |~ ?)?\d|at (?:a )?higher|above|not|never|(?:is|was) not)(?![a-z])/i.test(a[1].slice(m.index + m[0].length)); };
 /** Whether a remark after a temperature says that water is lost as it melts there. */
 export const losesWaterMelting = (after: string): boolean => { const a = NOT_MELTING_AFTER.exec(after); return !!a && (meltsToo(a) || thenMelts(a, after)); };
 /** Whether a remark after a temperature says that water is lost there and it does not boil: "120 °C (loses H2O)", no boiling point. */
-export const losesWaterAt = (before: string, after: string): boolean => { const a = NOT_MELTING_AFTER.exec(after); return !!a && !/glass/i.test(a[0]) && !ITS_OWN.test(a[1]) && !/boil|distil|\bb\.? ?p\b/i.test(before + a[1]) && !/dec|subl|expl/i.test(`${before} ${after.slice(0, 60)}`); };
+export const losesWaterAt = (before: string, afterIn: string): boolean => {
+  // (nor one it melts at then, "(loses 0.5 H2O; remelts at 200 °C)")
+  if (/(?:^|[^a-z])re-?melts(?: again)?(?: at)? ?[~<>≈]? ?$/i.test(before)) return true;
+  // (or as "(with loss of water)")
+  const after = besideOther(afterIn).replace(/^( ?[,(]? ?)(?:with (?:the )?)?loss of (?=[^;.(),]{0,20}(?:H[2₂]O|water))/i, '$1loses ');
+  const a = NOT_MELTING_AFTER.exec(after);
+  return !!a && !/glass/i.test(a[0]) && !ITS_OWN.test(a[1]) && !/boil|distil|\bb\.? ?p\b/i.test(before + a[1]) && !/dec|subl|expl/i.test(`${before} ${after.slice(0, 60)}`);
+};
+/** What follows a temperature, past the same one in another unit or a word on its source: "/ 248 °F (loses H2O)", "(lit.) (loses H2O)". */
+const besideOther = (after: string): string => after.replace(/^ ?\/ ?[-−]?\d{1,4}(?:\.\d{1,2})?(?: ?(?:to|[-–−]) ?\d{1,4}(?:\.\d{1,2})?)? ?(?:° ?[CFK]|K)(?![A-Za-z])/, '').replace(/^ ?\((?:lit|literature|reported)\.?\)/i, '');
 /** Whether what a source says happens at a temperature is the loss of water or a glass transition, not melting, from the text `before` it in its
  *  own clause ("loses 2H2O at", "Glass transition temperature:") and `after` it; never where it is said to melt or decompose there. */
-export function meltsNot(before: string, after: string): boolean {
+export function meltsNot(before: string, afterIn: string): boolean {
+  const after = besideOther(afterIn);
   if (/melt|\bm\.? ?p\b|fusion/i.test(before)) return false;
   const a = NOT_MELTING_AFTER.exec(after) ?? GLASS_AFTER.exec(after);
   // (it melts at a temperature of its own: "(loses water and melts at 180 °C)")
@@ -191,6 +201,24 @@ export function qualifier(before: string): string {
 }
 
 // ---------------------------------------------------------------- vapor pressure
+
+/** A temperature with its pressure, "25 °C, 10 mm Hg" or "25 °C (10 mm Hg)", or the other way round: the pressure in [1] or [2]. */
+const TEMPERATURE_PRESSURE = /[-−]?\d{1,4}(?:\.\d{1,3})? ?°? ?[CFK] ?[,:=;(] ?(\d{1,5}(?:\.\d{1,4})? ?(?:mm ?Hg|[Tt]orr|[hkm]?Pa|m?bar|atm))\)?|(\d{1,5}(?:\.\d{1,4})? ?(?:mm ?Hg|[Tt]orr|[hkm]?Pa|m?bar|atm)) ?(?:at|@|[,:=;]) ?[-−]?\d{1,4}(?:\.\d{1,3})? ?°? ?[CFK](?![A-Za-z])/g;
+/** About 1 atm, at which a temperature is the normal boiling point as well. */
+const ONE_ATM = /^(?:7\d\d(?:\.\d{1,4})? ?(?:mm|[Tt]orr)|1(?:\.0{1,4})? ?(?:atm|bar)|10[01](?:\.\d{1,4})? ?kPa|101[0-9](?:\.\d{1,4})? ?(?:hPa|mbar))/;
+/** A text without the lines of temperatures and pressures alone under one that starts with "vapor pressure", which go on with it: "vapor pressure: 20 °C, 5 mm Hg" and "25 °C, 10 mm Hg" below it. */
+export function withoutVaporLines(text: string): string {
+  if (!text.includes('\n') || !/vapou?r|VP/i.test(text)) return text;
+  let below = false;
+  return text.split(/\r?\n/).filter((line) => {
+    if (/^\s{0,9}(?:vapou?r pressures?|VP)(?![A-Za-z])/i.test(line)) { below = true; return true; }
+    if (!below || !line.trim()) return true;
+    const pressures: string[] = [];
+    const rest = line.slice(0, 2000).replace(/[^\S\n]{1,9}/g, ' ').replace(TEMPERATURE_PRESSURE, (_m, a?: string, b?: string) => { pressures.push(a ?? b ?? ''); return ''; });
+    below = pressures.length > 0 && /^[\s;,.]*$/.test(rest) && line.length <= 2000 && !pressures.some((p) => ONE_ATM.test(p));
+    return !below;
+  }).join('\n');
+}
 
 /** The start of a unit's written-out multiple as its symbol has it. */
 const MULTIPLES: Record<string, string> = { micro: 'µ', milli: 'm', hecto: 'h', kilo: 'k', mega: 'M' };
@@ -542,7 +570,9 @@ export const HEATING_RATE = /^ {0,3}(?:(?:\/|per|PER) {0,3}(?:(?:[Mm]in(?:ute)?|
 export const densityText = (text: string): string => plainDegrees(text)
   .replace(/[⁄∕]/g, '/')
   // (a value with a dash before the temperature it was measured at, "0.98 – 20 °C"; not a range of temperatures before a value, "20.0 – 25 °C: 1.08")
-  .replace(/^(\s?(?:(?:(?:relative )?density|specific gravity) ?[:=]? ?)?\d{1,2}\.\d{1,4})(?: [-–—] |[–—])(?=\d{2} ?° ?[CF](?![A-Za-z])(?! ?\)? ?[:=,]? ?[~≈]? ?\d{1,2}\.\d))/i, '$1 at ')
+  .replace(/^(\s?(?:(?:(?:relative )?density|specific gravity) ?[:=]? ?)?\d{1,2}\.\d{1,4})(?: [-–—] |[–—])(?=(?:\d{1,2} ?° ?[CF]|[23]\d\d(?:\.\d{1,2})? ?K)(?![A-Za-z])(?! ?\)? ?[:=,]? ?[~≈]? ?\d{1,2}\.\d))/i, '$1 at ')
+  // (a temperature with no unit before the value, "Density at 20 1.08", "Density at 100 about 1.08")
+  .replace(/^(\s?(?:(?:liquid|solid|relative) )?density) (?:at|@) ?(\d{1,3}),? ((?:about|approx[a-z]{0,8}\.?|ca\.?|circa|[~≈]) ?)?(\d{1,2}\.\d{1,4})(?= ?(?:$|[;(]|g ?(?:\/|cm)))/i, '$1 $3$4 at $2 °C')
   // ("(water (4 °C) = 1)" as "(water, 4 °C = 1)")
   .replace(/\(([^()]{0,60}?) ?\((?!g\)|steam|gas|vap)([^()]{0,40})\)( ?= ?1(?:\.0{1,3})?)\)/g, '($1, $2$3)')
   .replace(/\([^()]{0,200}\)/g, (m) => m.replaceAll(';', ','))

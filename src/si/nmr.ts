@@ -374,7 +374,7 @@ export function dataPart(text: string, /** Gets the shifts with too many digits,
   if (!text.includes('δ')) text = text.replace(/(NMR\s{0,3}\([^()]{0,40}MHz[^()]{0,40}\)\s{0,3}:?\s{0,3})(?=[A-Z][A-Za-z\d=]{0,8}\s{0,3}\(\s{0,3}\d{1,3}\.\d)/, '$1δ ');
   // (square-bracketed notes, such as "[MISSING: 13C NMR peak list]", are never peaks)
   // (first a temperature given in both units, "δ 298 [25 °C]: 171.4", blanked while its bracket still says it is one)
-  text = text.replace(/(^|[^\w.])([-−]?\d{1,3}(?:\.\d{1,2})?)(?=\s{0,3}\[)/g, (all, before: string, n: string, at: number) => (temperatureTwice(text, at + before.length, at + all.length) ? before + ' '.repeat(n.length) : all));
+  if (text.includes('[')) text = text.replace(/(^|[^\w.])([-−]?\d{1,3}(?:\.\d{1,2})?)(?=\s{0,3}\[)/g, (all, before: string, n: string, at: number) => (temperatureTwice(text, at + before.length, at + all.length) ? before + ' '.repeat(n.length) : all));
   // (and a mass spectrum's ion, "298.2 [M+H]+", as "[M+]": largeShift ends the list there)
   // (but an optical rotation's [α] or [a]D stays, never a footnote's [a], so that its number ends the list: withoutOtherData)
   // (a longer one is no ion's, "[note … 99.9, 88.8]"; one after the list's δ is the list)
@@ -747,7 +747,7 @@ export function couplings(text: string): Coupling[] {
     text = read.split(/(?=NMR)/).map((list) => { const at = list.indexOf('δ') + 1; return at ? list.slice(0, at) + withoutLaterLiterature(list.slice(at)) : list; }).join('');
   }
   text = withoutUncertainties(text);
-  const out: Coupling[] = [];
+  const found: [number, Coupling][] = [];
   // (read as Check NMR Data reads it: thin and narrow no-break spaces are spaces, and every hyphen and minus a "-")
   // (the label is given as typed: the plain text has the same length, so its place is the text's)
   for (const m of plainJSpaces(text).matchAll(COUPLING)) {
@@ -769,10 +769,15 @@ export function couplings(text: string): Coupling[] {
     const lastHz = /^[^()]{0,200}\)/.test(text.slice(m.index + m[0].length, m.index + m[0].length + 201)) ? -1 : m[4].toLowerCase().lastIndexOf('hz');
     // (one in Hz with no J of its own just before it, "(dd, 7.5 Hz, J = 2.0 Hz)", or two, as Check NMR Data reads it)
     const bareJ = /\(\s{0,3}(?:\d{1,2}\s?H\s{0,3},\s{0,3})?(?:(?:br|app)\.?\s)?(?:[dtqsh]{1,5}|quint|sext|sept),\s{0,3}(?:\d{1,2}\s?H\s{0,3},\s{0,3})?((?:\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:Hz\s{0,3})?[,;]\s{1,3}){0,3}\d{1,3}(?:[.,]\d{1,2})?\s{0,3}Hz\s{0,3}(?:[,;]|and\s)\s{0,3})$/.exec(text.slice(Math.max(0, m.index - 90), m.index));
-    for (const [, v] of bareJ?.[1].matchAll(/(\d{1,3}(?:[.,]\d{1,2})?)(?=\s{0,3}(?:Hz|[,;]\s))/g) ?? []) out.push({ value: Number(v.replace(',', '.')), written: v, which: '' });
-    for (const v of m[4].matchAll(J_VALUE)) if (lastHz < 0 || v.index < lastHz) out.push({ value: Number(v[0].replace(',', '.')), written: v[0], which });
+    for (const [, v] of bareJ?.[1].matchAll(/(\d{1,3}(?:[.,]\d{1,2})?)(?=\s{0,3}(?:Hz|[,;]\s))/g) ?? []) found.push([m.index, { value: Number(v.replace(',', '.')), written: v, which: '' }]);
+    for (const v of m[4].matchAll(J_VALUE)) if (lastHz < 0 || v.index < lastHz) found.push([m.index, { value: Number(v[0].replace(',', '.')), written: v[0], which }]);
   }
-  return out;
+  // (a peak whose values have no J at all, "7.20 (ddd, 10.2 Hz, 7.5 Hz, 2.0 Hz, 1H)": as many as its multiplicity says)
+  for (const m of text.matchAll(/\(\s{0,3}(?:\d{1,2}\s?H\s{0,3},\s{0,3})?(?:(?:br|app)\.?\s)?([dtqh]{1,5}|quint|sext|sept)\s{0,3},\s{0,3}(?:\d{1,2}\s?H\s{0,3},\s{0,3})?((?:\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:Hz\s{0,3})?(?:[,;]|and\s)\s{0,3}){0,4}\d{1,3}(?:[.,]\d{1,2})?\s{0,3}Hz)(?=\s{0,3}[,;)])(?=[^()J]{0,80}\))/g)) {
+    const values = [...m[2].matchAll(/\d{1,3}(?:[.,]\d{1,2})?(?=\s{0,3}(?:Hz|[,;]\s|and\s))/g)].map((v) => v[0]);
+    if (values.length <= (/^[dtqh]+$/.test(m[1]) ? m[1].length : 1)) for (const v of values) found.push([m.index, { value: Number(v.replace(',', '.')), written: v, which: '' }]);
+  }
+  return found.sort((a, b) => a[0] - b[0]).map(([, c]) => c);
 }
 
 /** Listed ¹³C signals (a "(2C)" note still counts as one). */
