@@ -14,20 +14,20 @@ export const cutMain = (name: string): string => {
   const line = main.slice(at, main.indexOf('\n', at) + 1);
   return line.trimEnd().endsWith('}') ? line : main.slice(at, main.indexOf('\n}\n', at) + 3);
 };
-const CONSTS = ['notRead', 'siNotAllNote', 'siTakenNote', 'siLeftNote', 'siCopyNote', 'siIsStopped', 'siGone', 'PACK_STOPPED', 'SHARE_MS', 'siStampOf'];
+const CONSTS = ['notRead', 'siNotAllNote', 'siTakenNote', 'siLeftNote', 'siThrownNote', 'siCopyNote', 'siIsStopped', 'siGone', 'PACK_STOPPED', 'SHARE_MS', 'siStampOf'];
 const PARTS = ['siTyped', 'siNotAll', 'SiTaken', 'saveSiFile', 'siPackAs', 'stopSiSaves', 'siGiveUp', 'siPackWay', 'siSharedWay', 'siSharedAsWay', 'saveSiFileAs', 'siSavedAs', 'shareSiSaved', 'saveSiWithoutHistory', 'bringSiShared', 'isLinkTo', 'reloadSettled', 'reloadSiFile'];
 /** Cut out of the others since: not in the code the Fix tests run on. */
-const SINCE = ['siMayBePlain'];
+const SINCE = ['siMayBePlain', 'siThrownNote'];
 
 /** What the code before these saves were in one place has too, for the tests to run on it (Fix tests). */
 const BEFORE = ['saveSiShared', 'saveSiSharedAs', 'siSettled', 'siSavesDone'];
 const has = (name: string): boolean => { try { return !!cutMain(name); } catch { return false; } };
-const isBefore = !has('siPackWay'), parts = isBefore ? [...PARTS, ...BEFORE].filter(has) : [...PARTS, ...SINCE.filter(has)];
-const cutConst = (name: string): string => { const line = main.split('\n').find((l) => l.startsWith(`const ${name} `) || l.startsWith(`const ${name}:`)); if (line === undefined && !isBefore) throw new Error(`main.ts has no ${name}`); return line ?? ''; };
+const isBefore = !has('siPackWay'), parts = isBefore ? [...PARTS, ...BEFORE].filter(has) : [...PARTS, ...SINCE.filter((x) => !CONSTS.includes(x) && has(x))];
+const cutConst = (name: string): string => { const line = main.split('\n').find((l) => l.startsWith(`const ${name} `) || l.startsWith(`const ${name}:`)); if (line === undefined && !isBefore && !SINCE.includes(name)) throw new Error(`main.ts has no ${name}`); return line ?? ''; };
 const src = `${CONSTS.map(cutConst).join('\n')}\n${parts.map(cutMain).join('\n')}`.replaceAll('import(', 'load(');
 const js = ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 /** One project open in a tab, and the drive it is on. `disk`: what each file holds, as the number of changes that were in it. */
-export function siEnv(o: { file?: string | null; live?: boolean; readOnly?: boolean; drive?: (name: string, at?: string) => Promise<void> } = {}) {
+export function siEnv(o: { file?: string | null; live?: boolean; readOnly?: boolean; /** The project opened again (its tab then closes). */ opening?: () => Promise<void>; drive?: (name: string, at?: string) => Promise<void> } = {}) {
   const file = o.file === undefined ? '/d/One.chemsi' : o.file;
   const said: string[] = [], asked: string[] = [], calls: string[] = [], disk = new Map<string, number>(), writing = new Map<string, number>(), twice: string[] = [], leaks: string[] = [], stopped = new Set<string>(), rolled = { n: 0 };
   if (file) disk.set(file, 0);
@@ -67,12 +67,14 @@ export function siEnv(o: { file?: string | null; live?: boolean; readOnly?: bool
   const tab = { name: file ? file.split('/').pop()! : 'One.chemsi', mode: 'si', si: p, ref: file ? { kind: 'path', path: file } : { kind: 'none' } } as { name: string; si: typeof p; ref: { kind: string; path?: string }; savedHow?: string };
   st.tab = tab;
   const it = { answer: 'replace' as string | Promise<string>, /** Project files with a folder of changes beside them. */ beside: new Set<string>(), target: '/e/Two.chemsi', questionOpen: false, autoSave: true };
-  const ws = { saves: new Saves(), tabs: [tab] as unknown[], discardChosen: () => false, noteChange() {}, close: async () => { calls.push('close'); return false; } };
+  const ws = { saves: new Saves(), tabs: [tab] as unknown[], discardChosen: (): boolean => false, noteChange() {}, close: async () => { calls.push('close'); return !!o.opening; } };
+  const siMode = { failures: () => 0, saved: async (): Promise<void> => {}, unwritten: () => false, isAskingOf: () => false, warningsNow() {}, showShared: async () => {}, takeIn: async (_: unknown, put: () => Promise<boolean>) => { await put(); } };
   const deps: Record<string, unknown> = {
+    openSiProject: async () => { calls.push('open'); await o.opening?.(); return null; }, keepAutoSave() {},
     ws, inTime, ANSWER_MS, ...closing, siFileStates: new Map([[p, st]]), siWebStates: new Map(), CHEMSI: {}, SAVE_TRIES: 5, SAVE_WAIT_MS: 100,
     flash: (x: string) => { said.push(x); }, showError: async (x: string) => { said.push(x); },
     askChoice: async (title: string) => { asked.push(title); return it.answer; }, saveQuestionOpen: () => it.questionOpen, siAutoSaveOn: () => it.autoSave, siNoSaveWhy: () => 'no', saveSiWeb: async () => false,
-    siMode: { failures: () => 0, saved: async () => {}, unwritten: () => false, isAskingOf: () => false, warningsNow() {}, showShared: async () => {}, takeIn: async (_: unknown, put: () => Promise<boolean>) => { await put(); } },
+    siMode,
     baseName: (x: string) => x.split('/').pop(), samePath: (a: string, b: string) => a === b, dirOfPath: () => '/d',
     stampOf: async (r: { path: string }) => { const s = stampAt(r.path); await drive('stamp after', r.path); return s; }, sameStamp: (a: unknown, b: unknown) => a === b,
     fileMissing: async (x: string) => { await drive('is missing', x); return !disk.has(x); }, savedOverCheck: (was: unknown, unknown: boolean, now: unknown, missing: unknown) => (unknown ? 'unknown' : !now ? (missing ? 'missing' : null) : was !== now ? 'changed' : null),
@@ -94,7 +96,7 @@ export function siEnv(o: { file?: string | null; live?: boolean; readOnly?: bool
     saveSiFile(t: unknown, how: 'saved' | 'autosaved', fresh?: boolean, to?: string, there?: string | null): Promise<boolean>;
     saveSiFileAs(t: unknown): Promise<boolean>; saveSiWithoutHistory(p: unknown): Promise<void>; reloadSiFile(p: unknown): Promise<void>; bringSiShared(t: unknown, p: unknown, st: unknown, live: unknown): Promise<void>;
   };
-  return { ...fns, p, st, tab, ws, disk, said, asked, calls, twice, leaks, it, stopped, get rolledBack() { return rolled.n; } };
+  return { ...fns, siMode, p, st, tab, ws, disk, said, asked, calls, twice, leaks, it, stopped, get rolledBack() { return rolled.n; } };
 }
 
 /** Let everything that can go on do so, without any time passing. */

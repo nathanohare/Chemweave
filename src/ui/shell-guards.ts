@@ -175,15 +175,3 @@ export class PerBookWalk<T> {
   }
 }
 
-interface WebFile { getFile(): Promise<{ lastModified: number; size: number; arrayBuffer(): Promise<ArrayBuffer> }> }
-/** The stamp of a file in the browser that holds just `data`, whenever its drive says so; null when it holds something else by then. */
-export async function stillWritten(handle: WebFile, data: Uint8Array): Promise<FileStamp | null> {
-  const sum = async (x: BufferSource): Promise<string> => String(new Uint8Array(await crypto.subtle.digest('SHA-256', x)));
-  // (its size and sum are kept, not a project's bytes for as long as the drive is silent)
-  const { length } = data, wrote = await sum(data as Uint8Array<ArrayBuffer>);
-  return sameFileAs(handle, length, wrote, sum);
-}
-async function sameFileAs(handle: WebFile, length: number, wrote: string, sum: (x: BufferSource) => Promise<string>): Promise<FileStamp | null> {
-  const f = await handle.getFile();
-  return f.size === length && await sum(await f.arrayBuffer()) === wrote ? { modified: f.lastModified, size: f.size } : null;
-}

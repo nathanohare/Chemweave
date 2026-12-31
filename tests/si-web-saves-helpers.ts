@@ -4,13 +4,14 @@ import ts from 'typescript';
 import { maybeSame, Saves } from '../src/keep/saves';
 import { ANSWER_MS, inTime, within } from '../src/keep/store';
 import * as closing from '../src/si/closing';
-import { readWebStamp, stillWritten, webSavedOverCheck } from '../src/ui/shell-guards';
+import { readWebStamp, webSavedOverCheck } from '../src/ui/shell-guards';
+import { stillWritten } from '../src/keep/late-stamp';
 
 const main = readFileSync('src/main.ts', 'utf8');
 const cut = (name: string): string => { const at = main.indexOf(`\nasync function ${name}(`) + 1; return at ? main.slice(at, main.indexOf('\n}\n', at) + 3) : ''; };
 const line = (name: string): string => main.split('\n').find((l) => l.startsWith(`const ${name} `)) ?? '';
 // (siSavesDone and PICK_WAIT_MS: what the code before these saves were in one place has, for the tests to run on it, Fix tests)
-const src = `${['webStampSoon', 'webSlowNote', 'LOOK_AGAIN_MS', 'PICK_WAIT_MS', 'SHARE_MS'].map(line).join('\n')}\n${['siSavesDone', 'saveSiWeb', 'reloadSettled', 'reloadSiWeb'].map(cut).join('\n')}`;
+const src = `${['webStampSoon', 'siThrownNote', 'webSlowNote', 'LOOK_AGAIN_MS', 'PICK_WAIT_MS', 'SHARE_MS'].map(line).join('\n')}\n${['siSavesDone', 'saveSiWeb', 'reloadSettled', 'reloadSiWeb'].map(cut).join('\n')}`;
 const js = ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 
 /** What main.ts's saveSiWeb needs of the app to be run by itself: one tab, AutoSave on. */

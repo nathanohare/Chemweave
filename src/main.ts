@@ -158,7 +158,8 @@ import { drawnAtomIds } from './editor/frames';
 import { counterionPartner, unbalancedIons, unbalancedText } from './chem/counterion';
 import { AutoSaveClock } from './keep/autosave';
 import { sameStamp, holderText, savedOverCheck } from './keep/shared';
-import { PerDrawing, replaceTargetKey, newmanMethodOf, webSavedOverCheck, readWebStamp, stillWritten, newmanBasis, newmanAfterWait, continueAfter, takenBefore, analysisCurrent, analysisRunKey, oneBySalt, OpenedWindows, PerBookWalk } from './ui/shell-guards';
+import { PerDrawing, replaceTargetKey, newmanMethodOf, webSavedOverCheck, readWebStamp, newmanBasis, newmanAfterWait, continueAfter, takenBefore, analysisCurrent, analysisRunKey, oneBySalt, OpenedWindows, PerBookWalk } from './ui/shell-guards';
+import { stillWritten } from './keep/late-stamp';
 import type { FileStamp } from './keep/recovery';
 import { NEW_ITEMS } from './ui/new-items';
 import { pageFills, Deck, shownSlides, LayoutId, WIDE, STANDARD, Image as SlideImage, sizeName, SlideSize, slideBackground, slideColours, type SlideSource, contentArea, deckLayouts, type SizeFit, isBuiltinLayout, hasItems, refsBoxRect, turnedRect, textStyles, frameFields, isEmptyText, firstSlideNumber, quarterOf } from './deck/deck';
@@ -7617,7 +7618,7 @@ const ws: Workspace = new Workspace(doc, {
       const si = tab.si;
       const st = siFileStates.get(si) ?? siWebStates.get(si);
       const keep = !st?.discarded;
-      void (async () => { await siMode?.saved(si).catch(() => {}); await siSnapshots?.closing(si, keep).catch(() => {}); siMode?.closed(si); await closeSiProject(si); siClosed(si, st); })();
+      void (async () => { if (!keep) siMode?.dropHeld(si); await siMode?.saved(si).catch(() => {}); await siSnapshots?.closing(si, keep).catch(() => {}); siMode?.closed(si); await closeSiProject(si); siClosed(si, st); })();
     }
     // a drawing being edited for Word: Word hears that the editing is over
     const id = embeddedTabs.get(tab);
@@ -13716,6 +13717,9 @@ function loadSiMode(): Promise<SiMode> {
       flash,
       hint: (t) => { if (ws.active.mode === 'si' && !cellEdit) setHint(t); },
       changed: () => { renderTabs(); updateTitle(); siChanged(ws.active.si?.key ?? null); },
+      tell: (m) => void showError(m),
+      // (nor does a save under way, which began without that change, make it saved)
+      notAll: (p) => { const t = siTabOf(p); siLacks(p, !!t && ws.saves.isSaving(t)); if (t) { ws.noteChange(t); renderTabs(); updateTitle(); } },
       // (a kept molfile: crossed double bonds as drawn or as another program's file has them, not the engine's)
       contentsOf: (mol) => keptMolfileDoc(mol, siStyleNow())?.contents() ?? null,
       // (what is kept as structure.mol and read back as the drawing: the molfile written for files, with
@@ -14360,17 +14364,17 @@ interface SiNow { isCurrent: () => boolean; drive: <T>(work: Promise<T>) => Prom
 function siSharedWay(tab: Tab, p: SiProjectT, st: SiFileState, live: LiveProjectT, how: SaveHow, isOff: () => boolean): SiWay {
   const file = p.file!;
   let changes = 0, all = true, got: SiSavedT | null = null, isCurrent = (): boolean => true;
-  const once = async (): Promise<SiSavedT | null> => {
-    // what is being typed is written to the working copy first
-    all = (await siTyped(p, (typed) => typed)) && all;
-    if (isOff()) return null;
-    changes = st.counter.changes;
-    // (once the project is saved as another file, the session refuses what it hasn't read yet: share/live.ts)
-    return how === 'autosaved' ? live.sync(isOff) : live.save();
-  };
   return {
     prepare: async (now) => { ({ isCurrent } = now); return !isOff(); },
     write: async () => {
+      const once = async (): Promise<SiSavedT | null> => {
+        // what is being typed is written to the working copy first
+        all = (await siTyped(p, (typed) => typed)) && all;
+        if (isOff()) return null;
+        changes = st.counter.changes;
+        // (once the project is saved as another file, the session refuses what it hasn't read yet: share/live.ts)
+        return how === 'autosaved' ? live.sync(isOff) : live.save(isOff);
+      };
       if (how === 'saved') st.asked = (st.asked ?? 0) + 1;
       try {
         got = await once();
@@ -14449,7 +14453,7 @@ function siSharedAsWay(tab: Tab, p: SiProjectT, st: SiFileState, live: LiveProje
       }
       all = await siTyped(p, (typed) => drive(typed));
       changes = st.counter.changes;
-      return !siGone(tab, st);
+      return !siGone(tab, st) && !ws.discardChosen(tab);
     },
     write: async () => {
       // (what still waits for the old drive changes nothing in the project's copy while that is packed, and goes on with it once this is given up or fails)
@@ -14765,7 +14769,11 @@ async function convertSiFolder(dir: string): Promise<SiProjectT | null> {
       if (go !== 'go') return null;
     }
     const skip = packed.packSkips((await disk.entries('')).map((e) => e.name));
-    await files.pack(folder, file, skip, undefined, over);
+    // (no tab has it yet: opened once it is written, and not at all when its drive doesn't answer in time)
+    let why: { e: unknown } | null = null;
+    const got = await ws.saves.save({ owner: {}, ref: { kind: 'path', path: file }, prepare: () => true, write: () => files.pack(folder, file, skip, undefined, over), ms: SHARE_MS, apply: (_, { isLate }) => { if (isLate) flash(`${name} is saved as ${baseName(file)} now: open it from there.`, 12000); }, failed: (e, { isLate }) => { if (isLate) flash(`${name} could not be saved as a file: ${e instanceof Error ? e.message : String(e)}`, 12000); else why = { e }; } });
+    if (why) throw (why as { e: unknown }).e;
+    if (got !== 'saved') { await showError(got === 'busy' ? `${baseName(file)} is still being written by an earlier save, so nothing was saved there. Choose another name.` : `${baseName(file)} is still being written. The folder is as it was: open the file once it is there.`); return null; }
   } catch (e) {
     if (packed.isPackTaken(e)) { await showError(`${baseName(file)} was changed by another program just now, so nothing was saved over it. Try again, or choose another name.`); return null; }
     await showError(`${name} could not be saved as a file: ${e instanceof Error ? e.message : String(e)}`);
@@ -14801,14 +14809,15 @@ async function siTyped(p: SiProjectT, wait: (typed: Promise<void>) => Promise<vo
 }
 const siNotAllNote = (name: string): string => `${name} was saved without your latest change, which could not be written (another program may have changed the same thing, or the drive may be full). Look at what you changed last, and save again.`;
 /** A change of a project's could not be written, found with no save going on: the project is unsaved until one has it. One unsaved already stays as it is (a Don't Save answered for it still holds), and one asked about says so itself. */
-function siLacks(p: SiProjectT): void {
+function siLacks(p: SiProjectT, isAgain = false): void {
   const c = (siFileStates.get(p) ?? siWebStates.get(p))?.counter;
-  if (c && !c.dirty && !siMode?.isAskingOf(p)) c.touch();
+  if (c && (!c.dirty || isAgain) && (!siMode?.isAskingOf(p) || siMode.unwritten(p))) c.touch();
 }
 /** A project was saved without a change (siTyped): its tab stays unsaved, so that closing it asks, and AutoSave stops for it. */
 function siNotAll(p: SiProjectT, st: { counter: { touch(): void }; autoPaused: boolean }, name: string, how: SaveHow): void {
   // (another program's change stands in its way: whose stays is being asked, and the answer is saved as a change of its own)
-  if (siMode?.isAskingOf(p)) return;
+  // (one kept from a page that was left stays out whatever is answered)
+  if (siMode?.isAskingOf(p) && !siMode.unwritten(p)) return;
   st.counter.touch();
   if (how === 'saved') { void showError(siNotAllNote(name)); return; }
   flash(`${siNotAllNote(name)} AutoSave stopped for it until then.`, 12000);
@@ -14827,7 +14836,9 @@ async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string, th
   if (p && siWebStates.has(p)) return saveSiWeb(tab, how, false);
   const st = p ? siFileStates.get(p) : undefined;
   if (!p || !st) { if (how === 'saved') flash(siNoSaveWhy(), 6000); return false; }
-  const auto = how === 'autosaved', isOff = (): boolean => auto && (!siAutoSaveOn(tab) || !!st.autoPaused || !!st.discarded || ws.discardChosen(tab) || saveQuestionOpen());
+  const auto = how === 'autosaved', isThrown = (): boolean => !!st.discarded || ws.discardChosen(tab), wasThrown = isThrown();
+  // (Don't Save chosen after a save by hand was asked for counts for that too, as long as nothing is written yet)
+  const isOff = (): boolean => (auto ? !siAutoSaveOn(tab) || !!st.autoPaused || isThrown() || saveQuestionOpen() : !wasThrown && isThrown());
   // (AutoSave has its turn again: nothing waits behind a save under way for it)
   if (auto && ws.saves.isSaving(tab)) return false;
   // (an earlier save to the project's own file, whose drive answers again, waits only for a Save As without the history that
@@ -14879,6 +14890,7 @@ async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string, th
   await why;
   isBack = true;
   if (r.isMoved && got === 'stopped' && !auto) return saveSiFile(tab, how);
+  if (got === 'stopped' && !auto && isOff() && ws.tabs.includes(tab)) flash(siThrownNote(tab.name), 7000);
   if (!auto && (got === 'late' || got === 'busy')) flash(siSlowNote(file ? baseName(file) : tab.name), 12000);
   // (Save As chosen for a file changed elsewhere: asked once this save is over)
   return r.instead ? saveSiFileAs(tab) : r.ok;
@@ -14897,6 +14909,8 @@ function stopSiSaves(st: SiFileState, but: string[] = []): void {
   for (const [stop, file] of [...st.stops ?? []]) if (!but.some((x) => samePath(x, file))) stop();
 }
 const siIsStopped = (e: unknown): boolean => String(e instanceof Error ? e.message : e).startsWith(PACK_STOPPED);
+/** Said of a save by hand that Don't Save stopped, when its tab stays open after all. */
+const siThrownNote = (name: string): string => `${name} was not saved: Don’t Save was chosen for it meanwhile.`;
 /** Said of a save given up for a later one: the file it was to write is as it was. */
 const siLeftNote = (tab: Tab, file: string): string => `${baseName(file)} was left as it was: the project is saved as ${tab.name}.`;
 /** Said of a Save As that ended only after the project was saved to its own file again. */
@@ -15080,7 +15094,9 @@ async function reloadSiFile(p: SiProjectT): Promise<void> {
     st.counter.saved = st.counter.changes;
     ws.noteChange(tab);
     if (!(await ws.close(tab))) { st.discarded = false; st.counter.saved = had; st.autoPaused = paused; ws.noteChange(tab); return; }
-    keepAutoSave(await openSiProject(false, file), autoSave);
+    // (its tab is closed by now, as a shared project can't be open twice here: said when the drive stopped answering since, for a missing tab not to look like a lost project)
+    const slow = setTimeout(() => void showError(`${baseName(file)} is closed but could not be opened again yet, as the drive it is on isn’t answering. What was saved is still in the file: the project opens automatically once the drive answers, or open it again later.`), ANSWER_MS);
+    keepAutoSave(await openSiProject(false, file).finally(() => clearTimeout(slow)), autoSave);
     return;
   }
   // the file is read first: if it can't be (gone, offline, damaged), the tab stays as it is
@@ -15557,7 +15573,8 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
   if (st.isPicking) { flash(`A file is being chosen for ${siWebSaveName(tab, st)}: save again once it is.`, 7000); return false; }
   const isClosed = (): boolean => siWebStates.get(p) !== st || !ws.tabs.includes(tab);
   /** Nothing is written for a project closed or given up on (but to a file chosen for it, which the browser has emptied); nor by AutoSave once it was switched off or paused, or under a question about saving. */
-  const isOff = (): boolean => !chosen && (!!st.discarded || isClosed() || ws.discardChosen(tab) || (auto && (!siAutoSaveOn(tab) || st.autoPaused || saveQuestionOpen())));
+  const isThrown = (): boolean => !!st.discarded || ws.discardChosen(tab), wasThrown = isThrown() && !auto;
+  const isOff = (): boolean => !chosen && (isClosed() || (!wasThrown && isThrown()) || (auto && (!siAutoSaveOn(tab) || st.autoPaused || saveQuestionOpen())));
   const isOwnFile = async (handle: FileHandle): Promise<boolean> => st.ref.kind === 'handle' && maybeSame(st.ref.handle, handle);
   /** Whether the project's own file was chosen for a Save As since this save was asked for: emptied by that, not changed by another program, and that Save As writes it. */
   const picks = st.ownPicks ?? 0, isChosenOver = async (): Promise<boolean> => { await st.picked; return (st.ownPicks ?? 0) !== picks; };
@@ -15768,7 +15785,8 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
     failed: async (e, { isCurrent }) => {
       const msg = `${name} could not be saved: ${e instanceof Error ? e.message : String(e)}`;
       if (auto) { if (!isCurrent) return; if (!st.autoPaused) flash(`${msg}. AutoSave stopped for it; your changes are kept, and Save (Ctrl+S) tries again.`, 10000); st.autoPaused = true; }
-      else await showError(`${msg}. Your changes are kept: try again, or File ▸ Save As to save them elsewhere.`);
+      // (closed with Don't Save while the file chosen waited for its drive: nothing has them any more)
+      else await showError(isClosed() ? `${msg}. Its tab is closed, so the project was not saved there.` : `${msg}. Your changes are kept: try again, or File ▸ Save As to save them elsewhere.`);
     },
     over: () => { letGo(); },
   });
@@ -15779,6 +15797,7 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
   // (the browser emptied it as it was chosen, and what holds it may never end)
   if (got === 'busy' && chosen) await showError(`${name} was emptied as it was chosen, and nothing was written to it: an earlier save to it still waits for the drive. Your changes stay in this tab: File ▸ Save As keeps them under another name.`);
   else if (!auto && (got === 'late' || got === 'busy')) flash(webSlowNote(name), 12000);
+  else if (!auto && got === 'stopped' && isOff() && !isClosed()) flash(siThrownNote(name), 7000);
   if (replaced.length) await ws.askReplaced(replaced);
   return instead ? saveSiWeb(tab, 'saved', true) : ok;
 }
