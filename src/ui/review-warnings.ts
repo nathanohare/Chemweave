@@ -1,0 +1,96 @@
+// Review Warnings: goes through a file's warnings one at a time, as Word's spelling and grammar review does,
+// with the same choices as in the Warnings list. Which types it stops on is chosen in Settings ▸ Warnings
+// (the Review boxes), apart from which are listed.
+
+import { warningType } from '../warnings/types';
+import { FloatBox } from './float-box';
+import type { WarningItem, WarningsHost } from './warnings-view';
+
+const esc = (s: string): string => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+const AREA = { structure: 'Structure', si: 'SI' };
+
+export class ReviewWarnings {
+  private box: FloatBox | null = null;
+  private host: WarningsHost | null = null;
+  private at = 0;
+  private key = '';
+  /** The item last drawn, so a refresh with nothing new leaves the pane (and the keys in it) alone. */
+  private drawn = '';
+
+  get open(): boolean {
+    return !!this.box?.open;
+  }
+
+  /** Start at the first warning (or where `near` says), or say there is none. */
+  start(host: WarningsHost, near?: string): void {
+    this.host = host;
+    if (!this.box) {
+      this.box = new FloatBox('Review Warnings', () => this.box!.dock(!this.box!.docked), () => { this.host = null; });
+      this.box.el.classList.add('review-warnings');
+      this.box.el.setAttribute('aria-label', 'Review Warnings');
+    }
+    const list = host.items('review');
+    this.at = Math.max(0, near ? list.findIndex((x) => x.key === near) : 0);
+    this.key = '';
+    this.drawn = '';
+    this.draw(list, true);
+    this.box.show();
+    this.focusFirst();
+  }
+
+  close(): void {
+    this.box?.close();
+  }
+
+  /** The file or the settings changed: the same warning if it is still there, else the one now in its place. */
+  refresh(): void {
+    if (!this.open || !this.host) return;
+    const list = this.host.items('review'), same = list.findIndex((x) => x.key === this.key);
+    if (same >= 0) this.at = same;
+    this.draw(list, false);
+  }
+
+  private draw(list: WarningItem[], go: boolean): void {
+    const box = this.box!, host = this.host!;
+    if (this.at >= list.length) this.at = 0;
+    const x = list[this.at] as WarningItem | undefined, t = x && warningType(x.type);
+    const drawn = x ? `${this.at}/${list.length}\n${x.key}\n${x.text}\n${x.fix?.label ?? ''}` : 'none';
+    if (drawn === this.drawn) return;
+    const moved = !!x && x.key !== this.key, first = !this.drawn, inside = box.el.contains(document.activeElement);
+    this.drawn = drawn;
+    this.key = x?.key ?? '';
+    box.title = x ? `Review Warnings (${this.at + 1} of ${list.length})` : 'Review Warnings';
+    box.body.innerHTML = x
+      ? `<p class="rw-cat">${esc([x.where ?? '', t ? `${AREA[t.area]}: ${t.category}` : ''].filter(Boolean).join(' · '))}</p><p class="rw-text" aria-live="polite">${esc(x.text)}</p><p class="rw-why">${esc(t?.why ?? '')}</p>`
+        + `<div class="rw-acts">${x.fix ? `<button type="button" class="primary rw-wide" data-a="fix">${esc(x.fix.label)}</button>` : ''}`
+        + '<button type="button" data-a="ignore" title="Stop flagging this one until it changes (saved with the file)">Ignore</button><button type="button" data-a="all" title="Ignore every warning of this type here now (saved with the file)">Ignore All Like This</button>'
+        + '<button type="button" class="rw-wide" data-a="here" title="Stop showing this type of warning in this file (saved with it)">Turn Off for This Document</button><button type="button" class="rw-wide" data-a="everywhere" title="Stop showing this type of warning in every file">Turn Off Everywhere</button></div>'
+        + `<div class="rw-foot"><button type="button" data-a="prev"${list.length < 2 ? ' disabled' : ''}>‹ Previous</button><button type="button" data-a="next"${list.length < 2 ? ' disabled' : ''}>Next ›</button><button type="button" class="link" data-a="types" title="Settings ▸ Warnings: which types a review includes">Choose Types</button></div>`
+      : `<p class="rw-text">${first ? 'No warnings to review.' : 'Review complete. There are no more warnings.'}</p><div class="rw-foot"><button type="button" data-a="close">Close</button><button type="button" class="link" data-a="types" title="Settings ▸ Warnings: which types a review includes">Choose Types</button></div>`;
+    for (const b of box.body.querySelectorAll<HTMLButtonElement>('[data-a]')) b.addEventListener('click', () => {
+      const a = b.dataset.a!;
+      if (a === 'close') this.close();
+      else if (a === 'types') host.settings();
+      else if (a === 'prev' || a === 'next') this.step(a === 'next' ? 1 : -1);
+      else if (!x) return;
+      else if (a === 'fix') x.fix?.run();
+      else if (a === 'ignore') host.ignore([x]);
+      else if (a === 'all') host.ignore(host.items('review').filter((y) => y.type === x.type));
+      else if (a === 'here') host.setOffHere(x.type, true);
+      else host.setOffEverywhere(x.type, true);
+    });
+    if (inside) this.focusFirst();
+    // (gone to when the review reaches it, not when something else on the page changes)
+    if (x && (go || moved)) x.goTo();
+  }
+
+  private step(by: number): void {
+    const list = this.host!.items('review');
+    if (list.length) this.at = (this.at + by + list.length) % list.length;
+    this.draw(list, true);
+  }
+
+  private focusFirst(): void {
+    this.box!.body.querySelector<HTMLButtonElement>('[data-a="fix"], [data-a="ignore"], [data-a="close"]')?.focus({ preventScroll: true });
+  }
+}

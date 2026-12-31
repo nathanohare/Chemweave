@@ -1,6 +1,8 @@
 // Document drawing style: the handful of numbers that set the look of every drawing
 // (ChemDraw User Guide pp. 40–42, 59). Values are in points.
 
+import { cleanTypesOff } from './warnings/control';
+
 export interface DocStyle {
   name: string;
   bondLength: number;
@@ -62,6 +64,8 @@ export interface DocStyle {
    * change of drawing style keeps it (keepAnswers).
    */
   pasteAnswers?: PasteAnswers;
+  /** The types of warnings turned off for this file (warnings/types.ts), kept as the paste answers are. */
+  warningsOff?: string[];
 }
 
 /** What to do when a pasted and/or stereo group has a number the drawing already uses: ask, or one answer always. */
@@ -82,11 +86,11 @@ export function cleanAnswers(raw: unknown): PasteAnswers | undefined {
   return Object.keys(out).length ? out : undefined;
 }
 
-/** `next` with the file's own answers as `old` has them, whatever `next` came with (a style of one's own, another file's). */
+/** `next` with the file's own answers and the warnings turned off in it as `old` has them, whatever `next` came with (a style of one's own, another file's). */
 export function keepAnswers(next: DocStyle, old: DocStyle): DocStyle {
-  const { pasteAnswers: _other, ...style } = next;
-  const own = cleanAnswers(old.pasteAnswers);
-  return own ? { ...style, pasteAnswers: own } : style;
+  const { pasteAnswers: _other, warningsOff: _others, ...style } = next;
+  const own = cleanAnswers(old.pasteAnswers), off = cleanTypesOff(old.warningsOff);
+  return { ...style, ...(own ? { pasteAnswers: own } : {}), ...(off ? { warningsOff: off } : {}) };
 }
 
 /** Where linked text sits and how it looks; every field is optional (absent: the usual). */

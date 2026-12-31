@@ -278,6 +278,8 @@ export interface Atom {
   stereoLabel?: StereoLabel;
   /** The person chose to ignore this atom's chemistry warnings (ChemDraw's IgnoreWarnings). */
   ignoreWarnings?: boolean;
+  /** Which of its warnings are ignored, where Chemweave was told which (warnings/control.ts); ignoreWarnings then only says so to other programs. */
+  ignored?: Record<string, string>;
   /** A highlight drawn behind the atom (a disc of this colour), to pick out part of a structure. */
   highlight?: string;
   /** How the highlight is drawn (its shape, size, shadow…); the usual look when not set. */
@@ -752,6 +754,8 @@ export interface Bond {
   endAttach?: number;
   /** The person chose to ignore this bond's chemistry warnings. */
   ignoreWarnings?: boolean;
+  /** Which of its warnings are ignored (as an atom's `ignored`). */
+  ignored?: Record<string, string>;
   /**
    * In a drawn resonance hybrid: the order its lines are drawn with (1.5 with a dashed second line, 2, or 3 with a
    * dashed third line), where `order` is the best resonance structure's (chem/hybrid.ts). Goes when the bond is given an order.
@@ -1194,6 +1198,8 @@ export interface Caption {
   attach?: Attachment;
   /** Don't warn about this compound label (shared with a different structure on purpose). */
   ignoreWarnings?: boolean;
+  /** Which of its warnings are ignored (as an atom's `ignored`). */
+  ignored?: Record<string, string>;
   /** The Results line under the text below a reaction arrow (yield, ee, dr): its own place and look. */
   results?: boolean;
   /**
@@ -1783,6 +1789,8 @@ export interface Shape {
   repeatLook?: { color?: string; face?: number; size?: number };
   /** Brackets: the warning on this one (a repeat label with no partner facing it) was ignored by the person. */
   ignoreWarnings?: boolean;
+  /** Which of its warnings are ignored (as an atom's `ignored`). */
+  ignored?: Record<string, string>;
   /** Stands in for a picture in a ChemDraw file, which is kept as it was when saving. */
   picture?: boolean;
   /**
