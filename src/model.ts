@@ -1601,8 +1601,12 @@ export interface PiTag {
   side?: boolean;
   /** Every lobe the same size, whatever its coefficient. */
   equal?: boolean;
-  /** The lobes are the more saturated the larger their coefficient is: the coefficient that has the full color (1, or the orbital's largest). */
-  tone?: number;
+  /** The lobes are the more saturated the larger their coefficient is: the coefficients at the low and the high end of the gradient. */
+  tone?: [number, number];
+  /** Those are the orbital's own smallest and largest, whichever orbital is shown. */
+  rel?: boolean;
+  /** How saturated and how see-through the lobes are at the low end, then at the high one (0 to 1), where it isn't the usual. */
+  ends?: number[];
   /** The lobes start at the middle of their atom, over its label, the near ones see-through; else clear of the label. */
   center?: boolean;
   /** Its place among the object's lobes from the back to the front, as they were drawn: they are put in order again once another is right, and not for one moved by hand. */

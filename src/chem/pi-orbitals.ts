@@ -21,7 +21,7 @@ import { newGroupNumber } from '../group-numbers';
 import { atomNormal, facingBond, inPerspective, outOfFrame } from './atom-frame';
 import type { ParameterSet } from './huckel';
 import { lobeAlong, lobeLength, lobeStart } from './lobe-3d';
-import { angleOfDir, coversLabel, facingViewer, hasLabel, isUpper, labelGap, LOBE_PAINT, lobeByHand, lobeLine, lobeStyle, NEARER, newOrbitalId, offLabels, PHASE_COLOURS, phase, phaseInks, pinIn3d, shapeCentre, VEIL, sharedLook, type OrbitalLook, type OrbitalStyle } from './orbitals';
+import { angleOfDir, coversLabel, facingViewer, isUpper, labelGap, LOBE_PAINT, lobeByHand, lobeLine, lobeStyle, NEARER, newOrbitalId, offLabels, PHASE_COLOURS, phase, phaseInks, pinIn3d, shapeCentre, VEIL, sharedLook, type OrbitalLook, type OrbitalStyle } from './orbitals';
 import type { V3 } from './perspective';
 import { coefBox, coefShape, coefText, markText, movedByHand, placeCoefs, putThere, type CoefLabel } from './pi-labels';
 import { MOST_SHEETS, piSurface, surfaceCovers, type SurfaceAtom, SHEET_EDGES } from './pi-surface';
@@ -66,8 +66,8 @@ export interface PiLook {
   /** The lobes face the viewer at their full length (PiTag.side); else they are drawn for the angle they are seen at. */
   side?: boolean;
   equal?: boolean;
-  /** The more saturated a lobe the larger its coefficient: full color at a coefficient of 1, or at the largest of the orbital. */
-  tone?: 'one' | 'largest';
+  /** The gradient that shows each lobe's coefficient by its color; not set for lobes that all have the full one. */
+  tone?: PiTone;
   /** The lobes start at the middle of the atoms, over their labels (PiTag.center). */
   center?: boolean;
   /** Lobes sized by coefficient: those shorter than this share of the largest are left out (PiTag.cut). */
@@ -79,12 +79,34 @@ export interface PiLook {
   line?: number;
 }
 
+/** A gradient over the lobes' coefficients: gray and see-through at its low end, the phases' full color at its high end. */
+export interface PiTone {
+  /** From the orbital's smallest coefficient to its largest; else from 0 to `at`. */
+  relative?: boolean;
+  /** The coefficient at the high end of one that is the same for every orbital. */
+  at: number;
+  /** How saturated and how see-through (0 to 1) the lobes are at each end. */
+  lowSaturation: number;
+  lowClear: number;
+  highSaturation: number;
+  highClear: number;
+}
+/** The gradient as it starts: the full color at a coefficient of 0.74 (maintainer, 2026-12-31), since few π orbitals have one near 1. */
+export const PI_TONE: PiTone = { at: 0.74, lowSaturation: 0, lowClear: 0.7, highSaturation: 1, highClear: 0 };
+/** The most see-through a lobe of the gradient can be, and the smallest coefficient its high end can be at. */
+export const MOST_CLEAR = 0.95, LEAST_TOP = 0.05;
+const soundTone = (t: PiTone): PiTone => {
+  const at = (v: number, usual: number, lo: number, hi: number) => round(Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : usual, 1e4);
+  return { ...(t.relative ? { relative: true } : {}), at: at(t.at, PI_TONE.at, LEAST_TOP, 1), lowSaturation: at(t.lowSaturation, 0, 0, 1), highSaturation: at(t.highSaturation, 1, 0, 1), lowClear: at(t.lowClear, 0.7, 0, MOST_CLEAR), highClear: at(t.highClear, 0, 0, MOST_CLEAR) };
+};
+
 /**
- * How the first π system's orbitals of a session are drawn (the size in bond lengths). Its lobes are of one size. Sized by
+ * How the first π system's orbitals of a session are drawn (the size in bond lengths). Its lobes are of one size and show
+ * their coefficients by how saturated they are. Sized by
  * coefficient, those under 30% of the largest are left out, and their coefficients written instead: about where a blended
  * surface ends too, and the end carbons of the linear polyenes up to octatetraene (35% in their lowest orbital) keep their lobes.
  */
-export const PI_START: Omit<PiLook, 'level'> = { look: 'shaded', size: 0.8, equal: true, side: true, cut: 0.3, coef: 'left' };
+export const PI_START: Omit<PiLook, 'level'> = { look: 'colour', style: 'matte', tone: PI_TONE, size: 0.8, equal: true, side: true, cut: 0.3, coef: 'left' };
 /** The largest cutoff. */
 export const MOST_CUT = 0.9;
 
@@ -95,7 +117,7 @@ export function nextStart(was: Omit<PiLook, 'level'>, look: PiLook, bondLength: 
 }
 
 /** Changes to how one is shown: lobes or one blended surface, and one limit of the perspective without the other. */
-export type PiPatch = Partial<PiLook> & { blended?: boolean; far?: number; nearest?: number };
+export type PiPatch = Omit<Partial<PiLook>, 'tone'> & { /** What changes of the gradient (undefined: none any more). */ tone?: Partial<PiTone>; blended?: boolean; far?: number; nearest?: number };
 
 /** A π system's object read back from its parts. */
 export interface PiObject {
@@ -136,7 +158,7 @@ export function readPi(parts: Shape[]): PiObject | null {
   for (const [i, j, k] of p0.k ?? []) { const a = atoms[i], b = atoms[j]; if (a !== undefined && b !== undefined) bonds.set(bondKey(a, b), k); }
   return {
     parts: own, atoms, c, part: !!p0.part,
-    look: { look: (['shaded', 'solid', 'colour', 'outline'].includes(t.look) ? t.look : 'shaded') as OrbitalLook, ...(t.style ? { style: t.style } : {}), ...(p0.near ? { near: true } : {}), ...(p0.scale ? { scale: p0.scale } : {}), ...(p0.all !== undefined ? { all: p0.all } : {}), ...(p0.sigma ? { sigma: true } : {}), ...(p0.clear !== undefined ? { clear: p0.clear } : {}), ...(t.colours ? { colours: t.colours } : {}), ...(t.flip ? { flip: true } : {}), size: size || 20, level: p0.level, ...(p0.side ? { side: true } : {}), ...(p0.equal ? { equal: true } : {}), ...(p0.tone !== undefined ? { tone: p0.tone === 1 ? 'one' as const : 'largest' as const } : {}), ...(p0.center ? { center: true } : {}), ...(p0.cut !== undefined ? { cut: p0.cut } : {}), ...(p0.coef ? { coef: p0.coef } : {}), ...(t.behind ? { behind: true } : {}) },
+    look: { look: (['shaded', 'solid', 'colour', 'outline'].includes(t.look) ? t.look : 'shaded') as OrbitalLook, ...(t.style ? { style: t.style } : {}), ...(p0.near ? { near: true } : {}), ...(p0.scale ? { scale: p0.scale } : {}), ...(p0.all !== undefined ? { all: p0.all } : {}), ...(p0.sigma ? { sigma: true } : {}), ...(p0.clear !== undefined ? { clear: p0.clear } : {}), ...(t.colours ? { colours: t.colours } : {}), ...(t.flip ? { flip: true } : {}), size: size || 20, level: p0.level, ...(p0.side ? { side: true } : {}), ...(p0.equal ? { equal: true } : {}), ...(p0.tone !== undefined ? { tone: toneRead(p0) } : {}), ...(p0.center ? { center: true } : {}), ...(p0.cut !== undefined ? { cut: p0.cut } : {}), ...(p0.coef ? { coef: p0.coef } : {}), ...(t.behind ? { behind: true } : {}) },
     settings: { ...(set.size ? { atoms: set } : {}), ...(bonds.size ? { bonds } : {}), ...(p0.electrons !== undefined ? { electrons: p0.electrons } : {}), ...(p0.set ? { set: p0.set as ParameterSet } : {}) },
   };
 }
@@ -326,14 +348,13 @@ function partsOf(doc: Doc, made: Made): Part[] {
   const sites = look.style === 'mo' ? m.atoms.map((id, i): SurfaceAtom => { const a = doc.atoms.get(id)!; return { at: [round(a.x - o.x, 1e3), round(a.y - o.y, 1e3), round(z[i] - z[0], 1e3)], up: laid(m.up[i]).map((v) => round(v, 1e6)) as V3, c: round(m.c[i], 1e4) }; }) : [], sheets = sites.length ? surfaceOf(sites, round(look.size, 1e3), ends) : [];
   // (lobes in its place where it is too small or large to be worked out)
   const blended = sheets.length > 0;
+  const toned = look.tone && toneTags(look.tone, m.c);
   const tag = (extra: Partial<PiTag>, c: number, mine?: { e?: number; h?: number }): PiTag => ({
-    level: look.level, c: round(c, 1e4), ...(look.side ? { side: true } : {}), ...(look.equal ? { equal: true } : {}), ...(look.tone ? { tone: look.tone === 'one' ? 1 : top } : {}), ...(look.center ? { center: true } : {}), ...(look.cut !== undefined ? { cut: round(look.cut, 1e4) } : {}), ...(look.coef ? { coef: look.coef } : {}), ...(look.near ? { near: true } : {}), ...(look.scale ? { scale: look.scale } : {}), ...(look.all !== undefined && look.all !== 1 ? { all: look.all } : {}), ...(look.sigma ? { sigma: true } : {}), ...(look.clear !== undefined ? { clear: round(look.clear, 100) } : {}), ...(m.part ? { part: true } : {}), ...extra,
+    level: look.level, c: round(c, 1e4), ...(look.side ? { side: true } : {}), ...(look.equal ? { equal: true } : {}), ...(look.tone ? toned : {}), ...(look.center ? { center: true } : {}), ...(look.cut !== undefined ? { cut: round(look.cut, 1e4) } : {}), ...(look.coef ? { coef: look.coef } : {}), ...(look.near ? { near: true } : {}), ...(look.scale ? { scale: look.scale } : {}), ...(look.all !== undefined && look.all !== 1 ? { all: look.all } : {}), ...(look.sigma ? { sigma: true } : {}), ...(look.clear !== undefined ? { clear: round(look.clear, 100) } : {}), ...(m.part ? { part: true } : {}), ...extra,
     ...(mine?.e !== undefined ? { e: mine.e } : {}), ...(mine?.h !== undefined ? { h: mine.h } : {}), ...(k.length ? { k } : {}), ...(m.settings.electrons !== undefined ? { electrons: m.settings.electrons } : {}), ...(m.settings.set ? { set: m.settings.set } : {}),
   });
   const orbOf = (part: number, up: V3, front: boolean, pi: PiTag): OrbitalTag => ({ kind: PI_KIND, look: look.look, ...(look.style ? { style: look.style } : {}), ...(look.flip ? { flip: true } : {}), ...(look.colours ? { colours: look.colours } : {}), part, id: m.id, up: up.map((v) => round(v, 1e6)), ...(look.behind ? { behind: true } : front ? { front: true } : {}), pi });
   const out: Part[] = [], outlines: Vec[][] = [];
-  // (where the colors say how large the coefficients are, all are see-through alike)
-  const allVeiled = !!look.tone && m.atoms.some((id) => hasLabel(doc, doc.atoms.get(id)!));
   m.atoms.forEach((atom, i) => {
     const a = doc.atoms.get(atom)!, up = m.up[i], full = look.size * share(m.c[i], top, look.equal), gap = look.center ? () => doc.style.lineWidth : labelGap(doc, atom);
     for (const end of [0, 1] as const) {
@@ -343,7 +364,7 @@ function partsOf(doc: Doc, made: Made): Part[] {
       const orb = orbOf(2 * i + end, up, deep ? way[2] > NEARER : level && isUpper(up[1], !end), tag({ ...(off ? { off: true } : {}), ...(solid || look.near ? { d: near } : {}) }, m.c[i], m.settings.atoms?.get(atom)));
       if (seen) orb.gap = round(lobeStart(dir, gap), 1e6);
       const at = seen && lobeAlong(a, dir, len, gap);
-      if (at && !look.center && !look.behind && deep && (allVeiled || (orb.front && coversLabel(doc, atom, at)))) orb.veil = true;
+      if (at && !look.center && !look.behind && deep && orb.front && coversLabel(doc, atom, at)) orb.veil = true;
       const shape = at ? { ...at, ...paint(look, orb) } : { ...nothing(a), ...(blended && look.side ? { rot: lobeAlong(a, way, 1).rot } : {}) };
       out.push({ atom, shape: { ...shape, orb: seen && !look.center && !deep ? offLabels(doc, atom, { ...shape, orb }).orb! : orb }, depth: lobeDepth(z[i], way, look.size) });
     }
@@ -406,26 +427,35 @@ function paint(look: Pick<PiLook, 'look' | 'colours' | 'flip' | 'style' | 'clear
   if (orb.style === 'mo' && pi.sheet !== undefined) return sheetPaint(look, pi.sheet, !!orb.front);
   const p = phase({ ...look, style: lobeStyle(look.style) }, (pi.c > 0) === (orb.part % 2 === 0) ? 0 : 1);
   // (the farther a solid lobe, the paler)
-  const far = orb.style === '3d' && pi.d !== undefined && pi.d < 0 && p.fillColor ? { ...p, fillColor: tint(p.fillColor, -0.3 * pi.d), color: tint(p.color!, -0.3 * pi.d) } : p, gray = 1 - toneOf(pi), clear = seeThrough(orb);
+  const far = orb.style === '3d' && pi.d !== undefined && pi.d < 0 && p.fillColor ? { ...p, fillColor: tint(p.fillColor, -0.3 * pi.d), color: tint(p.color!, -0.3 * pi.d) } : p, gray = 1 - toneOf(pi).saturation, clear = seeThrough(orb);
   return { ...far, ...(gray && look.look === 'colour' ? { fillColor: mix(far.fillColor!, grayOf(far.fillColor!), gray), color: mix(far.color!, grayOf(far.color!), gray) } : {}), ...(clear ? { transparency: clear, lineTransparency: Math.max(far.lineTransparency ?? 0, clear) } : {}) };
 }
 
-/** How much of the full color a lobe has, by its coefficient (PiTag.tone). */
-const toneOf = (pi: PiTag): number => (pi.tone ? Math.min(1, Math.abs(pi.c) / pi.tone) : 1);
+/** The gradient as the tag keeps it, and back. */
+const toneRead = (p: PiTag): PiTone => { const [lowSaturation, lowClear, highSaturation, highClear] = p.ends ?? []; return { ...PI_TONE, ...(p.rel ? { relative: true } : { at: p.tone![1] }), ...(p.ends ? { lowSaturation, lowClear, highSaturation, highClear } : {}) }; };
+function toneTags(t: PiTone, c: number[]): Pick<PiTag, 'tone' | 'rel' | 'ends'> {
+  const all = c.map(Math.abs), ends = [t.lowSaturation, t.lowClear, t.highSaturation, t.highClear], usual = [PI_TONE.lowSaturation, PI_TONE.lowClear, PI_TONE.highSaturation, PI_TONE.highClear];
+  return { tone: t.relative ? [round(Math.min(...all), 1e4), round(Math.max(...all), 1e4)] : [0, t.at], ...(t.relative ? { rel: true } : {}), ...(ends.some((v, i) => v !== usual[i]) ? { ends } : {}) };
+}
+/** How saturated and how see-through a lobe is, by where its coefficient is on the gradient (all of one size are at its high end). */
+function toneOf(pi: PiTag): { saturation: number; clear: number } {
+  if (!pi.tone) return { saturation: 1, clear: 0 };
+  const [low, high] = pi.tone, k = high - low < 1e-4 ? 1 : Math.max(0, Math.min(1, (Math.abs(pi.c) - low) / (high - low))), t = toneRead(pi), at = (a: number, b: number) => a + (b - a) * k;
+  return { saturation: at(t.lowSaturation, t.highSaturation), clear: at(t.lowClear, t.highClear) };
+}
 /** The gray that is as light as a color. */
 const grayOf = (c: string): string => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)), v = Math.round(0.299 * r + 0.587 * g + 0.114 * b).toString(16).padStart(2, '0'); return `#${v}${v}${v}`; };
 /** How see-through a lobe is: the more so the smaller a coefficient its color shows, and where it is over the atoms' labels (on both sides where the color says how large the coefficient is, so that the two look alike). */
 export function seeThrough(orb: OrbitalTag): number | undefined {
   if (!orb.pi) return orb.veil ? VEIL : undefined;
-  const t = 1 - (1 - 0.7 * (1 - toneOf(orb.pi))) * (orb.veil || (orb.pi.center && (orb.front || orb.pi.tone)) ? 1 - VEIL : 1);
-  return round(t, 1e3) || undefined;
+  return round(Math.max(toneOf(orb.pi).clear, orb.veil || (orb.pi.center && (orb.front || orb.pi.tone)) ? VEIL : 0), 1e3) || undefined;
 }
 
 /** What changes in how see-through a lobe is as its tag becomes `now`; nothing where that was set by hand. */
 export function seeThroughNow(was: Shape, now: OrbitalTag): Partial<Shape> {
   const from = seeThrough(was.orb!) ?? 0, to = seeThrough(now);
-  if (Math.abs((was.transparency ?? 0) - from) > 1e-6 || from === (to ?? 0)) return {};
-  return { transparency: to, ...((was.lineTransparency ?? 0) === (was.transparency ?? 0) ? { lineTransparency: to } : {}) };
+  if (from === (to ?? 0)) return {};
+  return Object.fromEntries((['transparency', 'lineTransparency'] as const).filter((k) => Math.abs((was[k] ?? 0) - from) < 1e-6).map((k) => [k, to]));
 }
 
 /** A blended surface's silhouette in its phase's color, darkest at the rim, and over it the light, each edge a little brighter. */
@@ -560,7 +590,7 @@ export function redrawPi(doc: Doc, parts: Shape[], asked: PiPatch = {}, settings
   const o = readPi(parts);
   if (!o) return null;
   // (one limit of the perspective changed: each object keeps its other one)
-  const { blended, far, nearest, ...rest } = asked, limits = o.look.scale ?? NEAR_SCALE, given: Partial<PiLook> = far === undefined && nearest === undefined ? { ...rest } : { ...rest, scale: [far ?? Math.min(limits[0], nearest!), nearest ?? Math.max(limits[1], far!)] }, look: Partial<PiLook> = blended === undefined || blended === (o.look.style === 'mo') ? given : { ...given, ...restyled(o.look, blended) };
+  const { blended, far, nearest, tone, ...others } = asked, rest: Partial<PiLook> = 'tone' in asked ? { ...others, tone: tone && soundTone({ ...PI_TONE, ...o.look.tone, ...tone }) } : others, limits = o.look.scale ?? NEAR_SCALE, given: Partial<PiLook> = far === undefined && nearest === undefined ? { ...rest } : { ...rest, scale: [far ?? Math.min(limits[0], nearest!), nearest ?? Math.max(limits[1], far!)] }, look: Partial<PiLook> = blended === undefined || blended === (o.look.style === 'mo') ? given : { ...given, ...restyled(o.look, blended) };
   const sol = solutionOf(doc, settings ? { ...o, settings } : o);
   // (its atoms are no π system any more: the lobes stay, but the bonds under them can still be drawn as they are, never as single bonds alone)
   if (!sol) { if ('sigma' in asked && !asked.sigma) for (const s of o.parts) { const { sigma: _, ...pi } = s.orb!.pi!; doc.updateShape(s.id, { orb: { ...s.orb!, pi } }); } return null; }

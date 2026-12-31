@@ -3,13 +3,13 @@
 // How a π orbital starts, which lobes are left out for their coefficients, and the coefficients written beside the atoms.
 
 import { describe, expect, it } from 'vitest';
-import { nextStart, PI_START, readPi, redrawPi, shows, type PiPatch } from '../src/chem/pi-orbitals';
+import { nextStart, PI_START, PI_TONE, readPi, redrawPi, shows, type PiPatch } from '../src/chem/pi-orbitals';
 import { lobeLength } from '../src/chem/lobe-3d';
 import { piSurface } from '../src/chem/pi-surface';
 import { followPins } from '../src/chem/pins';
 import { coefLeader, coefText, markText, movedByHand } from '../src/chem/pi-labels';
 import { lobeRects, lobesOn } from '../src/chem/lobe-room';
-import { labelRects } from '../src/chem/orbitals';
+import { labelRects, PHASE_COLOURS } from '../src/chem/orbitals';
 import { chargeInk, labelBonds, labelSpec, layoutLabel } from '../src/chem/labels';
 import { shapeOrder } from '../src/objects';
 import { arialWidth } from '../src/text-metrics';
@@ -377,19 +377,33 @@ it('a charge moves beside the lobes, which start where they do without it', () =
   }
 });
 
-it('shows the coefficient by saturation: gray and see-through near 0, full color at 1 or at the largest', () => {
+it('shows the coefficient by saturation, on a scale the same for every orbital or on its own', () => {
   const { doc, atoms } = nitrobenzene();
-  const color = (i: number) => { const s = piParts(doc).find((x) => shows(x) && x.pin!.ref[0] === atoms[i])!, v = [1, 3, 5].map((k) => parseInt(s.fillColor!.slice(k, k + 2), 16)); return { spread: Math.max(...v) - Math.min(...v), clear: s.transparency ?? 0 }; };
-  start(doc, atoms, 0, { tone: 'one', equal: true });
+  const color = (i: number) => { const s = piParts(doc).find((x) => shows(x) && x.pin!.ref[0] === atoms[i])!, v = [1, 3, 5].map((k) => parseInt(s.fillColor!.slice(k, k + 2), 16)); return { spread: Math.max(...v) - Math.min(...v), clear: Math.round((s.transparency ?? 0) * 100) }; };
+  const full = Math.max(...[1, 3, 5].map((k) => parseInt(PHASE_COLOURS[0].slice(k, k + 2), 16))) - Math.min(...[1, 3, 5].map((k) => parseInt(PHASE_COLOURS[0].slice(k, k + 2), 16)));
+  start(doc, atoms);
   expect(withLobes(doc, atoms)).toHaveLength(9);
   expect(new Set(piParts(doc).filter(shows).map((s) => lobeLength(s).toFixed(2))).size).toBe(1);
-  // (N 0.74, O 0.41, para C 0.03)
+  // (written as N 0.74, O 0.41 and para C 0.03: from 0.7 see-through at 0 to none at 0.74)
+  expect(written(doc, atoms)).toEqual({});
+  expect(color(6).clear).toBeLessThanOrEqual(1);
+  expect(color(7).clear).toBeCloseTo(70 * (1 - 0.41 / 0.74), -0.5);
+  expect(color(3).clear).toBeGreaterThan(65);
   expect(color(6).spread).toBeGreaterThan(color(7).spread + 20);
-  expect(color(3).spread).toBeLessThan(8);
-  expect([color(6).clear, color(7).clear, color(3).clear].map((v) => v.toFixed(1))).toEqual(['0.2', '0.4', '0.7']);
-  set(doc, { tone: 'largest' });
-  expect(color(6).clear).toBe(0);
-  expect(readPi(piParts(doc))!.look).toMatchObject({ tone: 'largest', look: 'colour' });
+  expect(color(3).spread).toBeLessThan(10);
+  // (its own smallest and largest at the ends)
+  set(doc, { tone: { relative: true } });
+  expect([color(6), color(3).spread, color(3).clear]).toEqual([{ spread: full, clear: 0 }, 0, 70]);
+  // (each end as it is chosen, the others kept, also for another orbital)
+  set(doc, { tone: { lowSaturation: 0.5, lowClear: 0.2, highClear: 0.1 } });
+  expect([color(6).clear, color(3).clear]).toEqual([10, 20]);
+  expect(color(3).spread).toBeGreaterThan(full * 0.4);
+  set(doc, { level: 1 });
+  expect(readPi(piParts(doc))!.look.tone).toEqual({ ...PI_TONE, relative: true, lowSaturation: 0.5, lowClear: 0.2, highClear: 0.1 });
+  const all = piParts(doc).filter(shows).map((s) => s.transparency ?? 0);
+  expect([Math.min(...all), Math.max(...all)].map((v) => Math.round(v * 100))).toEqual([10, 20]);
+  set(doc, { tone: { relative: false, at: 7 } });
+  expect(readPi(piParts(doc))!.look.tone).toMatchObject({ at: 1, lowClear: 0.2 });
   // (a color given by hand to one lobe stays through a change)
   const s = piParts(doc).find(shows)!;
   doc.edit('Fill', () => doc.updateShape(s.id, { fillColor: '#00aa00' }));
@@ -399,9 +413,15 @@ it('shows the coefficient by saturation: gray and see-through near 0, full color
   expect(piParts(doc).filter(shows).every((x) => !x.transparency)).toBe(true);
 });
 
+it('has lobes with coefficients that are all alike in the full color on its own scale', () => {
+  const { doc, atoms } = sixRing();
+  start(doc, atoms, 0, { tone: { relative: true } });
+  expect(piParts(doc).filter(shows).every((s) => !s.transparency)).toBe(true);
+});
+
 it('starts the lobes at the atom center when asked, the near ones see-through over the labels', () => {
   const { doc, atoms } = nitrobenzene();
-  start(doc, atoms, 0, { center: true });
+  start(doc, atoms, 0, { center: true, tone: undefined });
   for (const [axis, deg] of [[[1, 0, 0], 0], ...TILTS] as [V3, number][]) {
     if (deg) turn(doc, axis, deg);
     for (const s of piParts(doc).filter(shows)) {
@@ -421,7 +441,7 @@ describe('a tilted molecule with labels', () => {
   it('has every near lobe over the structure, see-through where a label is under it', () => {
     for (const deg of [35, 65, 75]) {
       const { doc, atoms } = nitrobenzene();
-      start(doc, atoms);
+      start(doc, atoms, 0, { tone: undefined });
       turn(doc, [1, 0, 0], deg);
       const lobes = piParts(doc).filter(shows), clear = lobes.filter((s) => s.transparency);
       expect(lobes.filter(near).every((s) => s.orb!.front)).toBe(true);
@@ -437,11 +457,13 @@ describe('a tilted molecule with labels', () => {
     }
   });
 
-  it('has all its lobes see-through alike where their saturation is compared', () => {
+  it('is as see-through over a label as it is without the gradient, or as the gradient has it', () => {
     const { doc, atoms } = nitrobenzene();
-    start(doc, atoms, 0, { tone: 'largest', equal: true });
+    start(doc, atoms);
     turn(doc, [1, 0, 0], 65);
-    for (const a of atoms) expect(new Set(piParts(doc).filter((s) => shows(s) && s.pin!.ref[0] === a).map((s) => s.transparency)).size).toBe(1);
+    const over = piParts(doc).filter((s) => shows(s) && s.orb!.veil);
+    expect(over.length).toBeGreaterThan(0);
+    for (const s of over) { const other = piParts(doc).find((x) => x.orb!.part === (s.orb!.part ^ 1))!; expect(s.transparency).toBeCloseTo(Math.max(0.4, other.transparency ?? 0)); }
   });
 
   it('writes a charge beside the lobes of the other atoms too', () => {

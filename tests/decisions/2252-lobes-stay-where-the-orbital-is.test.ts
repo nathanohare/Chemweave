@@ -1,5 +1,6 @@
 // Decision (Chemweave #2252, maintainer 2026-12-31): the lobes of a π molecular orbital are where the orbital
-// is. A formal charge never moves them: it is written beside them. A new orbital has lobes of one size; sized by
+// is. A formal charge never moves them: it is written beside them. A new orbital has lobes of one size, from the edge
+// of the labels, that show their coefficients by saturation, in full color at 0.74; sized by
 // coefficient, those under the cutoff are left out and their coefficient is written, 2 pt smaller than an atom
 // number, instead of a lobe too small to see.
 import { describe, expect, it } from 'vitest';
@@ -18,8 +19,10 @@ describe('decision: lobes stay where the orbital is (Chemweave #2252)', () => {
     expect(box(1)).toEqual(hidden);
   });
 
-  it('one size to start with, and small lobes left out for their coefficient', () => {
+  it('one size and a color gradient to start with, and small lobes left out for their coefficient', () => {
     expect(PI_START.equal).toBe(true);
+    expect(PI_START.center).toBeUndefined();
+    expect([PI_START.look, PI_START.tone]).toEqual(['colour', { at: 0.74, lowSaturation: 0, lowClear: 0.7, highSaturation: 1, highClear: 0 }]);
     expect(PI_START.cut).toBe(0.3);
     expect(coefSize(10)).toBe(5.5);
     const { doc, atoms } = sixRing();

@@ -9,7 +9,7 @@
 
 import { outsideValence, type Atom, type Bond, type Doc, type Entity, type OrbitalTag, type Shape } from '../model';
 import { atomNormal, awayFromBonds, inPerspective, intoFrame, outOfFrame } from './atom-frame';
-import { angleOfDir, belongsOver, coversLabel, hasLabel, labelGap, offLabels, orbitalAtom, orbitalDepths, orbitalPartsOf, orbitalShapes, pinIn3d, readOrbital, shapeCentre, startNow, turnedOnPage, type OrbitalKind, type OrbitalSpec } from './orbitals';
+import { angleOfDir, belongsOver, coversLabel, labelGap, offLabels, orbitalAtom, orbitalDepths, orbitalPartsOf, orbitalShapes, pinIn3d, readOrbital, shapeCentre, startNow, turnedOnPage, type OrbitalKind, type OrbitalSpec } from './orbitals';
 import { apply, type M3, type V3 } from './perspective';
 import { asHybrid } from './hybrid';
 import { atomsKey, clearCoefs, clearNodes, isMark, isPiPart, keepPlace, pageAngle, refitPi, seeThroughNow, shows } from './pi-orbitals';
@@ -104,17 +104,11 @@ function clearOthers(doc: Doc, before: Before): void {
 
 /** Put every lobe over its structure or behind it as it now belongs: the page rotated, or a label come, gone or moved. One that changes sides leaves the place in the stack it had. */
 function keepOver(doc: Doc): void {
-  let objects: Map<number | undefined, boolean> | null = null;
-  // (whether an atom of the object has a label: all its lobes are see-through then, where their colors are compared)
-  const labeled = (s: Shape): boolean => {
-    if (!objects) { objects = new Map(); for (const x of doc.shapes.values()) if (isPiPart(x) && !isMark(x) && x.pin?.on === 'atom') { const a = doc.atoms.get(x.pin.ref[0]); if (a && !objects.get(x.orb!.id)) objects.set(x.orb!.id, hasLabel(doc, a)); } }
-    return !!objects.get(s.orb!.id);
-  };
   for (const s of [...doc.shapes.values()]) {
     if (!s.orb || s.pin?.on !== 'atom' || !doc.atoms.has(s.pin.ref[0]) || !shows(s)) continue;
     const over = belongsOver(doc, s, inPerspective(doc, s.pin.ref[0]));
     if (over === undefined) continue;
-    const deep = inPerspective(doc, s.pin.ref[0]), pi = s.orb.pi, veil = deep && !pi?.center && (pi?.tone ? labeled(s) : over && coversLabel(doc, s.pin.ref[0], s));
+    const deep = inPerspective(doc, s.pin.ref[0]), veil = deep && over && !s.orb.pi?.center && coversLabel(doc, s.pin.ref[0], s);
     if (over === !!s.orb.front && veil === !!s.orb.veil) continue;
     const { front: _, veil: __, ...orb } = s.orb, now: OrbitalTag = { ...orb, ...(over ? { front: true } : {}), ...(veil ? { veil } : {}) };
     doc.updateShape(s.id, { orb: now, ...(over === !!s.orb.front ? {} : { stack: undefined }), ...seeThroughNow(s, now) });
@@ -329,5 +323,5 @@ function turnedByHand(doc: Doc, parts: Shape[], spec: OrbitalSpec): void {
   const next = { ...spec, up: turnedOnPage(spec.up, by), ...(spec.right ? { right: turnedOnPage(spec.right, by) } : {}), fixed: true };
   const tags = orbitalShapes(next, { x: 0, y: 0 }, lobe.orb!.id);
   // (a part a file numbers past those this kind of orbital has stays as it is)
-  for (const p of parts) if (tags[p.orb!.part]) doc.updateShape(p.id, { orb: { ...tags[p.orb!.part].orb!, ...(p.orb!.veil ? { veil: true } : {}) }, ...(p.pin ? { pin: pinIn3d(doc, p.pin, next) } : {}) });
+  for (const p of parts) if (tags[p.orb!.part]) doc.updateShape(p.id, { orb: { ...tags[p.orb!.part].orb!, ...(p.orb!.veil ? { veil: true } : {}), ...(p.orb!.gap !== undefined ? { gap: p.orb!.gap } : {}) }, ...(p.pin ? { pin: pinIn3d(doc, p.pin, next) } : {}) });
 }

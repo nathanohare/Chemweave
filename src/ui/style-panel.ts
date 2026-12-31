@@ -28,7 +28,7 @@ import { D_GEOMETRIES, deltaMarkup, dGeometry, dReadout, ionD, lfseMarkup, reset
 import { lobeStyle, ORBITAL_KIND_NAMES, ORBITAL_LOOK_NAMES, ORBITAL_STYLES, orbitalsAmong, readOrbital, type OrbitalKind, type OrbitalLook, type OrbitalSpec, type OrbitalStyle } from '../chem/orbitals';
 import { borrowedWords, NO_PI, piAtomName, piSystems, piValuesOf, type PiSettings, type PiSolution } from '../chem/pi-system';
 import { SHEET_EDGES } from '../chem/pi-surface';
-import { isSheet, isPiPart, LOBE_SCALES, MOST_CUT, NEAR_SCALE, piColours, readPi, shows, solutionOf, twistOf, type PiLook, type PiObject, type PiPatch } from '../chem/pi-orbitals';
+import { isSheet, isPiPart, LOBE_SCALES, MOST_CUT, NEAR_SCALE, piColours, readPi, shows, solutionOf, twistOf, type PiLook, type PiObject, type PiPatch, LEAST_TOP, MOST_CLEAR, type PiTone } from '../chem/pi-orbitals';
 import { energyText, PARAMETER_SETS, type ParameterSet } from '../chem/huckel';
 import { inPerspective } from '../chem/atom-frame';
 import { levelDiagram, levelTitle, MOST_LEVELS, psi } from './pi-levels';
@@ -584,7 +584,7 @@ export class StylePanel {
   /** Whether the lobes nearer the reader are drawn over the structure. */
   private layering(behind: boolean, on: (behind: boolean) => void): void {
     this.select<'depth' | 'behind'>('Layering', [['depth', 'By Depth'], ['behind', 'Behind Molecule']], behind ? 'behind' : 'depth', (v) => on(v === 'behind'));
-    this.tipOnLast('By Depth draws the lobes nearer to you over the molecule and the others behind it. A lobe that would cover another atom\'s label goes behind it too. Behind Molecule keeps every bond and label clear of them.');
+    this.tipOnLast('By Depth draws the lobes nearer to you over the molecule and the others behind it. A lobe over a label is see-through on a tilted molecule, and goes behind the label on a flat drawing. Behind Molecule keeps every bond and label clear of them.');
   }
 
   /** A warning in a box of its own. */
@@ -599,6 +599,31 @@ export class StylePanel {
     t.textContent = text;
     w.append(mark, t);
     this.body.appendChild(w);
+  }
+
+  /** The ends of the gradient that shows the lobes' coefficients. */
+  private piGradient(tone: PiTone, colored: boolean, on: (change: Partial<PiTone>) => void): void {
+    const pc = (v: number) => Math.round(v * 100), most = pc(MOST_CLEAR);
+    this.select<'absolute' | 'relative'>('Gradient Scale', [['absolute', 'Absolute'], ['relative', 'Relative']], tone.relative ? 'relative' : 'absolute', (v) => on({ relative: v === 'relative' }));
+    this.tipOnLast('Absolute runs from a coefficient of 0 to the one you set, the same for every orbital, so that you can compare orbitals. Relative runs from the smallest to the largest coefficient of the orbital shown, so that its own lobes are told apart best.');
+    const line = (label: string, low: HTMLElement, high: HTMLElement, help?: string) => {
+      const row = document.createElement('div'), name = document.createElement('span'), pair = document.createElement('div');
+      row.className = 'style-row';
+      pair.className = 'style-ends';
+      name.textContent = label;
+      if (help) row.title = help;
+      for (const [el, end] of [[low, 'Low End'], [high, 'High End']] as const) if (label) el.setAttribute('aria-label', `${label}, ${end}`);
+      pair.append(low, high);
+      row.append(name, pair);
+      this.body.appendChild(row);
+    };
+    const head = (text: string) => { const s = document.createElement('span'); s.textContent = text; return s; };
+    line('', head('Low End'), head('High End'));
+    if (!tone.relative) {
+      line('Coefficient', head('0'), this.numberBox(tone.at, 0.05, LEAST_TOP, 1, (v) => on({ at: v })), 'The coefficient at each end of the gradient. Larger ones than at the high end look the same as that. The largest possible is 1.');
+    }
+    if (colored) line('Saturation (%)', this.numberBox(pc(tone.lowSaturation), 5, 0, 100, (v) => on({ lowSaturation: v / 100 })), this.numberBox(pc(tone.highSaturation), 5, 0, 100, (v) => on({ highSaturation: v / 100 })), 'How strong the color of the lobes is at each end: 100% is the color of the phase, 0% gray');
+    line('Transparency (%)', this.numberBox(pc(tone.lowClear), 5, 0, most, (v) => on({ lowClear: v / 100 })), this.numberBox(pc(tone.highClear), 5, 0, most, (v) => on({ highClear: v / 100 })), 'How see-through the lobes are at each end');
   }
 
   /** The orbitals of π systems: which energy level is shown, what is known of it, how it is drawn and the values it is calculated with. */
@@ -640,9 +665,8 @@ export class StylePanel {
     if (lobes) this.check('Size by Coefficient', !look.equal, (v) => set({ equal: !v }), 'Make each lobe as long as its coefficient is large: more of the orbital is on that atom. It does not show distance. Turned off, all lobes are one size and show only the phases, even on atoms with very little of the orbital. Atoms at or very near a node have no lobe either way.');
     if (lobes && !look.equal) this.number('Cutoff (%)', Math.round((look.cut ?? 0) * 100), 5, 0, MOST_CUT * 100, (v) => set({ cut: v / 100 }), 'Leave out lobes shorter than this percentage of the largest one. 0 leaves out only those at nodes. Coefficients can write a number beside the atoms left out.');
     if (lobes && look.level >= 0) {
-      this.check('Saturation by Coefficient', !!look.tone, (v) => set(v ? { tone: 'one', equal: true } : { tone: undefined }), 'Color each lobe more strongly the larger its coefficient is: gray and see-through near 0, full color at 1. With the phases in black and white, only how see-through they are changes. Turning it on makes the lobes one size; Size by Coefficient can be turned on as well.');
-      if (look.tone) this.select<'one' | 'largest'>('Full Color At', [['one', 'Coefficient of 1'], ['largest', 'Largest Coefficient']], look.tone, (v) => set({ tone: v }));
-      if (look.tone) this.tipOnLast('Coefficient of 1 lets you compare orbitals with each other, but the colors are pale in a large molecule, whose coefficients are all small. Largest Coefficient gives the strongest lobe of this orbital the full color.');
+      this.check('Saturation by Coefficient', !!look.tone, (v) => set(v ? { tone: {}, equal: true } : { tone: undefined }), 'Color each lobe by how large its coefficient is: gray and see-through where it is small, in full color where it is large. With the phases in black and white, only how see-through the lobes are changes. Turning it on makes the lobes one size; Size by Coefficient can be turned on as well.');
+      if (look.tone) this.piGradient(look.tone, look.look === 'colour', (tone) => set({ tone }));
     }
     this.coefLabels(look, lobes, (v) => set({ coef: v }));
     if (lobes) {
@@ -2593,6 +2617,11 @@ export class StylePanel {
   }
 
   private number(label: string, value: number, step: number, min: number, max: number, on: (v: number) => void, help?: string): void {
+    this.row(label, this.numberBox(value, step, min, max, on), help);
+  }
+
+  /** The box of a number row. */
+  private numberBox(value: number, step: number, min: number, max: number, on: (v: number) => void): HTMLInputElement {
     const inp = document.createElement('input');
     inp.type = 'number';
     inp.step = String(step);
@@ -2605,7 +2634,7 @@ export class StylePanel {
     };
     inp.addEventListener('change', apply);
     inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { apply(); inp.blur(); } e.stopPropagation(); });
-    this.row(label, inp, help);
+    return inp;
   }
 
   /** A number row for a count (a charge, a number): what is typed is rounded to a whole number. */
