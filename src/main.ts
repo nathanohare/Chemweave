@@ -253,6 +253,12 @@ import { DiagramPane } from './ui/diagram-pane';
 import { floatingToolboxes } from './ui/beside';
 import { popupHost } from './ui/popup-host';
 import { implicitHydrogens, valenceOfBonds } from './chem/elements';
+import { chairsDrawing } from './chem/chair-insert';
+import { percent, shareOf, type ChairRing, type ChairWork } from './chem/chair-energy';
+import { parseChairPrefs, type ChairPrefs } from './chem/chair-prefs';
+import { chairsWithNewman, drawDownBond, drawWholeRing } from './design/chair-newman';
+import { ChairPanel, type ChairInsert, type ChairSeen } from './ui/chair-panel';
+import { conformerEnergyUnit, fromKcal } from './energy-unit';
 import { NEWMAN_PRESETS, newmanPreset } from './chem/newman-presets';
 import { refreshZooms, summaryParts, zoomedSlides, zoomGrid, zoomShape, zoomsReady } from './deck/zoom';
 import { AUDIO_TYPES, VIDEO_TYPES, mediaMime, probeAudio, probeVideo, speakerPng, filmPng } from './deck/media';
@@ -631,6 +637,7 @@ live.onChange = (atoms, bonds) => {
   }
   editor.requestScene();
   tellStereo();
+  chairPanel?.refreshSoon();
   scheduleAnalysis();
   // the style panel shows R/S and E/Z of what is selected
   stylePanel.refresh();
@@ -3597,6 +3604,9 @@ async function show3dModel(): Promise<void> {
 
 // ------------------------------------------------------------------ Newman projections
 
+/** What the Chairs tab shows (one object for as long as the program runs: the panel holds it). */
+const chairPrefs: ChairPrefs = parseChairPrefs(null);
+let chairPanel: ChairPanel | null = null;
 /** Settings ▸ Newman Projections: how projections and torsion charts look. */
 let newmanPrefs: NewmanPrefs = parseNewmanPrefs(null);
 
@@ -4268,6 +4278,7 @@ async function newmanSettingsPage(): Promise<void> {
     (p, restyle) => {
       newmanPrefs = structuredClone(p);
       storeSettings();
+      chairPanel?.repaint();
       if (restyle) editor.restyleNewman(newmanPrefs.look);
     },
     count,
@@ -7776,6 +7787,7 @@ function enterTab(tab: Tab, opened: boolean): void {
   const onDrawingCanvas = !deck && !sheet && !words && !design && !siTab;
   canvasRibbon.show(onDrawingCanvas);
   if (!onDrawingCanvas) { labCalcPane?.close(); diagramPane?.hide(); }
+  chairPanel?.refreshSoon();
   problemsPlace.place();
   // another tab: back to Normal view
   if (sorterOn) {
@@ -8357,6 +8369,62 @@ slideCmts = new SlideComments($('#cmt-section'), $('#canvas-host'), {
   // the Comments pane is in the side panel: a new comment's card needs it unfolded
   reveal: () => { if (sideIsFolded()) command('fold-side'); },
 });
+
+chairPanel = new ChairPanel($('#chair-section'), {
+  // (a structure being drawn in a document or a cell is a drawing too)
+  doc: () => (['sheet', 'document', 'si'].includes(ws.active.mode) && !drawingOnTop() ? null : doc),
+  drawing: () => !['sheet', 'document', 'si'].includes(ws.active.mode) || drawingOnTop() || !!ws.pane,
+  // (a selected Newman projection stands for the bond it looks down)
+  selected: () => { const id = editor.selectedNewman(), link = id === null ? undefined : doc.shapes.get(id)?.newman?.link; return link ? new Set([link.front, link.back]) : editor.sel.bonds.size ? bondEnds(editor.sel) : editor.sel.atoms; },
+  prefs: chairPrefs,
+  last: () => editor.lastEdited,
+  save: () => { storeSettings(); scheduleAnalysis(true); },
+  told: () => scheduleAnalysis(true),
+  rs: (atom) => live.atom(atom) ?? undefined,
+  insert: insertChairs,
+  paint: (canvas, ring, chair, seen, mark) => paintDocBox(editor.drawnAside((page, m) => (seen.whole ? drawWholeRing(page, m, ring, chair, seen, newmanPrefs.look) : drawDownBond(page, m, ring, chair, seen, newmanPrefs.look, mark))), canvas, 140, 116, 5, 2.2),
+  bond: () => {
+    const link = editor.selectedNewman() !== null ? doc.shapes.get(editor.selectedNewman()!)?.newman?.link : undefined;
+    if (link) return [link.front, link.back];
+    const b = editor.sel.bonds.size === 1 && editor.sel.atoms.size <= 2 ? doc.bonds.get([...editor.sel.bonds][0]) : undefined;
+    return b ? [b.a1, b.a2] : null;
+  },
+  newman: (front, back) => { const b = [...doc.bonds.values()].find((x) => (x.a1 === front && x.a2 === back) || (x.a1 === back && x.a2 === front)); if (b) void newmanProjection(b.id, front); },
+  front: () => { if (sideIsFolded() || sideHiddenEmpty()) command('fold-side'); sideSections.show('chair-section'); },
+});
+
+/** The atoms selected, with the ends of the bonds selected. */
+function bondEnds(sel: { atoms: ReadonlySet<number>; bonds: ReadonlySet<number> }): Set<number> {
+  const out = new Set(sel.atoms);
+  for (const id of sel.bonds) { const b = doc.bonds.get(id); if (b) out.add(b.a1).add(b.a2); }
+  return out;
+}
+
+/** The chairs of a ring added to the drawing beside its structure, as structures of their own (one step to undo). */
+function insertChairs(ring: ChairRing, what: ChairInsert, of: { order: [number, number]; work: ChairWork; celsius: number; seen: ChairSeen }): void {
+  if (editor.structuresLocked) { flash(LOCKED_WHY, 6000); return; }
+  finishTyping();
+  const { order, work } = of, unit = conformerEnergyUnit(), diff = work.diff ?? 0;
+  const share = (c: number): string => percent(shareOf(c === 1 ? diff : -diff, of.celsius));
+  // (the change from the chair on the left to the one on the right)
+  const change = fromKcal(order[1] === 1 ? -diff : diff, unit), size = change.toFixed(unit === 'kcal/mol' ? 1 : 0);
+  // (a sum of low confidence says about how much, and no percentages)
+  const vague = work.confidence === 'low' && !work.measured;
+  const under = (c: number): TextRun[] => (vague ? [] : [{ text: share(c) }]);
+  const text = what === 'energies' ? {
+    under: [under(order[0]), under(order[1])] as [TextRun[], TextRun[]],
+    over: [{ text: 'Δ' }, { text: 'G', italic: true }, { text: `° ${vague ? '≈' : '='} ${Number(size) === 0 ? '0' : size.replace('-', '−')} ${unit}` }],
+  } : undefined;
+  const part = what === 'newman'
+    ? chairsWithNewman(doc, ring, order, of.seen, newmanPrefs, editor.fullMeasure(), (atom) => live.atom(atom) ?? undefined)
+    : chairsDrawing(doc, ring, what === 'stable' ? [diff > 0 ? 1 : 0] : order, editor.fullMeasure(), text)?.doc;
+  if (!part) { flash('These chairs can’t be drawn from this structure.', 6000); return; }
+  doc.edit('Insert Chair Conformations', () => {
+    editor.sel = insertDrawing(doc, part, pasteCentre(), 'Insert Chair Conformations', true);
+    editor.placeClear(placingPage(), true);
+  });
+  editor.changed();
+}
 
 // ---------------------------------------------------------------- Design mode
 
@@ -13193,6 +13261,7 @@ function editCellStructure(contents: Contents | null, title: string, done: (c: C
   // (what it is drawn from, a handwritten structure's ink, stays in view at its left)
   $('#structure-beside').replaceChildren(...(beside ? [beside] : []));
   $('#structure-beside').hidden = !beside;
+  chairPanel?.refreshSoon();
   document.body.classList.toggle('drawing-beside', !!beside);
   $('#structure-bar').hidden = false;
   if (ws.active.mode === 'sheet' || ws.active.mode === 'si' || boxed) setStructureSize(0);
@@ -13314,6 +13383,7 @@ function finishCellStructure(keep: boolean): void {
   if (ws.pane) { resize(); renderer.repaintAll(); }
   showSheetParts();
   refreshKeys();
+  chairPanel?.refreshSoon();
   if (sheet) setHint(SHEET_HINT);
   if (words) setHint(DOC_HINT);
   e.done(result);
@@ -17824,6 +17894,7 @@ const COMMANDS: Record<string, () => unknown> = {
     if (b === null) startBondPick(false);
     else void newmanProjection(b, null);
   },
+  'chair-conformations': () => chairPanel!.open(),
   'torsion-chart': () => {
     const selBond = editor.sel.bonds.size === 1 ? [...editor.sel.bonds][0] : null;
     const b = contextBond ?? (selBond !== null && doc.bonds.get(selBond)?.order === 1 ? selBond : null);
@@ -18710,6 +18781,7 @@ function setSplitSide(drawing: boolean): void {
   tickAutoSave();
   showSheetParts();
   refreshKeys();
+  chairPanel?.refreshSoon();
   analysisKey = '';
   scheduleAnalysis(true);
   if (drawing) editor.onToolChange(editor.toolName);
@@ -20700,6 +20772,7 @@ function currentSettings(): Settings {
     scheme: { ...schemePrefs },
     analysis: structuredClone(analysisPrefs()),
     newman: structuredClone(newmanPrefs),
+    chairs: structuredClone(chairPrefs),
     keep: keepPrefs,
     highlightLooks: ownLooks,
     formatFavorites: favorites,
@@ -20864,6 +20937,8 @@ function applySettings(s: Settings): void {
   setSchemePrefs(s.scheme);
   setAnalysisPrefs(s.analysis);
   newmanPrefs = structuredClone(s.newman);
+  Object.assign(chairPrefs, structuredClone(s.chairs));
+  chairPanel?.settingsRead();
   showDevTools(s.devTools);
   showScrollBars(s.scrollBars);
   setOrient(s.orient, false);
@@ -21367,6 +21442,7 @@ $('#analysis-body').addEventListener('change', (e) => {
   adductSel.value = t.value;
   scheduleAnalysis(true);
 });
+$('#analysis-body').addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-chairs]'); if (b) chairPanel!.show(lastAnalysis?.frags[Number(b.dataset.chairs)] ?? new Set()); });
 /** A structure's bench values: PubChem's measured ones if it has been looked up, else estimates. */
 function benchOf(r: LookedUp) {
   const st = r.smiles ? pubchemStates.get(lookupOf(r)) : undefined;
@@ -21392,7 +21468,7 @@ function changeAnalysisPrefs(edit: (p: AnalysisPrefs) => void): void {
   storeSettings();
 }
 // whatever changes them, the panel and the ribbon box show them
-onAnalysisPrefs(() => { labCalcPane?.setLook(analysisPrefs().labCalcLook); scheduleAnalysis(true); });
+onAnalysisPrefs(() => { labCalcPane?.setLook(analysisPrefs().labCalcLook); chairPanel?.refreshSoon(); scheduleAnalysis(true); });
 // (and charts, whose Arrhenius and Eyring fits give energies in the unit set there)
 let chartEnergy = fitEnergyUnit();
 onAnalysisPrefs(() => {
@@ -22123,6 +22199,7 @@ async function runAnalysis(force: boolean): Promise<void> {
       electrons: ids.size ? electronsHtml(countSaltElectrons(doc, ids, (extras[i] ?? []).filter((c) => (captionSpecies(doc, c, editor.measure())?.charge ?? 0) < 0).length), genericMetalNotes(doc, ids)) : '',
       name: lookup && nameKey(r) ? nameHtml(nameStates.get(nameKey(r)) ?? { kind: 'idle' }) : '',
       pubchem: lookup && lookupOf(r) ? pubchemHtml(pubchemStates.get(lookupOf(r)) ?? { kind: 'idle' }, i) : '',
+      chair: ids.size && !r.error && prefs.rows.some((x) => x.key === 'chair' && x.on) ? chairPanel?.summary(ids) ?? '' : '',
       cas: lookup && lookupOf(r) ? casHtml(casStateOf(lookupOf(r), lastAnalysis?.isomers?.[i]), i) : undefined,
     }), notes);
   }).join('') + (more ? `<p class="muted small">and ${more} more selected (the first ${ANALYZED_AT_ONCE} are analyzed)</p>` : '');
@@ -24380,7 +24457,7 @@ function ringShapeMenu(): MenuItem[] {
   const walks = got.ring.subs.length > 0;
   return [{ label: 'Ring Shape', items: [
     shape('ring-flat', 'flat'), shape('ring-chair', 'chair'), shape('ring-chair-flip', 'chair-flip'), shape('ring-boat', 'boat'), null,
-    { cmd: 'ring-flip' }, ...(walks ? [{ cmd: 'ring-walk-cw' }, { cmd: 'ring-walk-ccw' }] : []),
+    { cmd: 'ring-flip' }, { cmd: 'chair-conformations' }, ...(walks ? [{ cmd: 'ring-walk-cw' }, { cmd: 'ring-walk-ccw' }] : []),
   ] }];
 }
 
@@ -26034,7 +26111,7 @@ editor.onOverlay = () => { smartPane.place(); diagramPane?.place(); buildHint.pl
 editor.onSmartAdded = (frame, cap) => smartPane.focusCaption(frame, cap);
 // (a Smart Scheme change that Lock Structures holds back says why)
 editor.onSmartLocked = () => flash(LOCKED_WHY, 6000);
-editor.onChange = () => { welcomeWatch?.(); resonanceWatch?.(); showInk(); refreshCanRun(); showToolStatus(); ($('#go-sel') as HTMLButtonElement).disabled = !editor.hasSelection(); showRibbonContext(); smartPane.refresh(); diagramPane?.refresh(); buildHint.refresh(); if (ws.active.mode === 'slides' || ws.active.mode === 'design') { textRibbonNow()?.refresh(); showContextTabs(); masterPanel?.refresh(); } textToolbox?.refresh(); canvasFont?.refresh(); animUi?.selectionChanged(); updateStereo(); scheduleAnalysis(); updatePanels(); ws.noteChange(); stylePanel.refresh(); void refreshDescriptors(); scheduleLabelCheck(); };
+editor.onChange = () => { welcomeWatch?.(); chairPanel?.refreshSoon(); resonanceWatch?.(); showInk(); refreshCanRun(); showToolStatus(); ($('#go-sel') as HTMLButtonElement).disabled = !editor.hasSelection(); showRibbonContext(); smartPane.refresh(); diagramPane?.refresh(); buildHint.refresh(); if (ws.active.mode === 'slides' || ws.active.mode === 'design') { textRibbonNow()?.refresh(); showContextTabs(); masterPanel?.refresh(); } textToolbox?.refresh(); canvasFont?.refresh(); animUi?.selectionChanged(); updateStereo(); scheduleAnalysis(); updatePanels(); ws.noteChange(); stylePanel.refresh(); void refreshDescriptors(); scheduleLabelCheck(); };
 chem.onReady = () => {
   (window as any).__chemReadyMs = performance.now() - startMs;
   // (an SI project's checks read before the engine was ready, or while it restarted, are read again)
