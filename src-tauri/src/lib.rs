@@ -617,6 +617,9 @@ async fn portable_download_update(app: tauri::AppHandle, channel: Option<String>
     if !package && (!cfg!(windows) || portable::get().is_none()) {
         return Err("Only portable copies on Windows and copies installed from a Linux package update this way.".into());
     }
+    if package {
+        package_update::can_install()?;
+    }
     let update = updater_for(&app, channel.as_deref().unwrap_or("latest"), if package { None } else { Some(portable::UPDATE_TARGET) })?
         .check()
         .await

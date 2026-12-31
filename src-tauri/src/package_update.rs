@@ -47,7 +47,21 @@ fn kind() -> Option<&'static Kind> {
     if !cfg!(target_os = "linux") {
         return None;
     }
-    kind_of(tauri::utils::platform::bundle_type()).filter(|k| Path::new(k.program).exists() && Path::new(PKEXEC).exists())
+    kind_of(tauri::utils::platform::bundle_type()).filter(|k| image_based() || (Path::new(k.program).exists() && Path::new(PKEXEC).exists()))
+}
+
+/// Fedora Silverblue and the like, where the system can't be changed while it runs.
+fn image_based() -> bool {
+    Path::new("/run/ostree-booted").exists()
+}
+
+/// Said before anything is downloaded, where the package could not be installed from here.
+#[cfg_attr(mobile, allow(dead_code))]
+pub fn can_install() -> Result<(), String> {
+    if image_based() {
+        return Err("this system installs packages with rpm-ostree. Download the new .rpm and install it that way".into());
+    }
+    Ok(())
 }
 
 /// Whether this copy updates through the system's package manager.
@@ -64,10 +78,7 @@ pub fn install(package: &[u8]) -> Result<(), String> {
     if !package.starts_with(kind.start) {
         return Err(format!("the download is not a .{} package", kind.ending));
     }
-    // (Fedora Silverblue and the like: the system can't be changed while it runs)
-    if Path::new("/run/ostree-booted").exists() {
-        return Err("this system installs packages with rpm-ostree. Download the new .rpm and install it that way".into());
-    }
+    can_install()?;
     let folder = save(package, &format!("chemweave-update.{}", kind.ending)).map_err(|e| format!("the download could not be saved ({e})"))?;
     let result = run(kind, &folder, package);
     let _ = std::fs::remove_dir_all(&folder);
@@ -126,7 +137,7 @@ fn save(package: &[u8], name: &str) -> std::io::Result<PathBuf> {
     let cache = std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache"));
     let mut failed = std::io::Error::from(std::io::ErrorKind::NotFound);
     // (absolute only: pkexec starts in another folder)
-    for base in [Some(std::env::temp_dir()), cache].into_iter().flatten().filter(|b| b.is_absolute()) {
+    for base in [Some(std::env::temp_dir()), cache].into_iter().flatten().filter(|b| b.is_absolute() && safe_parent(b)) {
         match private_folder(&base) {
             Ok(folder) => match std::fs::write(folder.join(name), package) {
                 Ok(()) => return Ok(folder),
@@ -139,6 +150,22 @@ fn save(package: &[u8], name: &str) -> std::io::Result<PathBuf> {
         }
     }
     Err(failed)
+}
+
+/// Whether other people on the computer can't move or replace a folder made in `base`: it is this
+/// person's or the system's, and either nobody else can write there or, as in /tmp, each can only
+/// change their own (the sticky bit). TMPDIR can name any folder.
+#[cfg(unix)]
+fn safe_parent(base: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: only asks for this program's user number, which can't fail
+    let me = unsafe { libc::geteuid() };
+    std::fs::metadata(base).is_ok_and(|m| (m.uid() == 0 || m.uid() == me) && (m.mode() & 0o022 == 0 || m.mode() & 0o1000 != 0))
+}
+
+#[cfg(not(unix))]
+fn safe_parent(_: &Path) -> bool {
+    true
 }
 
 fn private_folder(base: &Path) -> std::io::Result<PathBuf> {
@@ -215,6 +242,19 @@ mod tests {
         assert!(matches!(install(), Some(98 | 99)));
         assert!(!seen.exists());
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_others_can_change_is_not_used() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = private_folder(&std::env::temp_dir()).unwrap();
+        for (mode, safe) in [(0o700, true), (0o755, true), (0o1777, true), (0o777, false), (0o775, false)] {
+            std::fs::set_permissions(&base, std::fs::Permissions::from_mode(mode)).unwrap();
+            assert_eq!(safe_parent(&base), safe, "{mode:o}");
+        }
+        std::fs::remove_dir(&base).unwrap();
+        assert!(!safe_parent(&base));
     }
 
     #[cfg(unix)]

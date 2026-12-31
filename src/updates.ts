@@ -108,11 +108,11 @@ export async function findRelease(channel: UpdateChannel = 'latest'): Promise<Re
           await invoke('portable_install_update');
           try {
             await closing?.();
+            const { relaunch } = await import('@tauri-apps/plugin-process');
+            await relaunch();
           } catch (e) {
             throw new InstalledNotRestarted(e instanceof Error ? e.message : String(e));
           }
-          const { relaunch } = await import('@tauri-apps/plugin-process');
-          await relaunch();
           return;
         }
         try {

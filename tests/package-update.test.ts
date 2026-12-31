@@ -5,7 +5,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const steps = vi.hoisted(() => [] as string[]);
-const shell = vi.hoisted(() => ({ package: true, refuse: false }));
+const shell = vi.hoisted(() => ({ package: true, refuse: false, stuck: false }));
 vi.mock('@tauri-apps/api/core', () => ({
   isTauri: () => true,
   Channel: class { onmessage: (n: number) => void = () => {}; },
@@ -30,11 +30,11 @@ vi.mock('@tauri-apps/plugin-updater', () => ({
     async install() { steps.push('updater install'); }
   },
 }));
-vi.mock('@tauri-apps/plugin-process', () => ({ relaunch: async () => { steps.push('relaunch'); } }));
+vi.mock('@tauri-apps/plugin-process', () => ({ relaunch: async () => { if (shell.stuck) throw new Error('no restart'); steps.push('relaunch'); } }));
 
 import { findRelease, InstalledNotRestarted } from '../src/updates';
 
-beforeEach(() => { steps.length = 0; shell.package = true; shell.refuse = false; });
+beforeEach(() => { steps.length = 0; shell.package = true; shell.refuse = false; shell.stuck = false; });
 
 describe('updating a copy installed from a Linux package', () => {
   it('installs the package first, then closes the tabs and starts the new version', async () => {
@@ -53,6 +53,12 @@ describe('updating a copy installed from a Linux package', () => {
     await expect(stopped).rejects.toThrow(InstalledNotRestarted);
     await expect(stopped).rejects.toThrow(/is installed and starts the next time .*a tab could not be kept/);
     expect(steps).toEqual(['download', 'package manager']);
+  });
+
+  it('says the same when the restart itself fails', async () => {
+    shell.stuck = true;
+    await expect((await findRelease('latest'))!.install(() => {}, async () => { steps.push('closing'); })).rejects.toThrow(InstalledNotRestarted);
+    expect(steps).toEqual(['download', 'package manager', 'closing']);
   });
 
   it('every other copy keeps the updater’s own way', async () => {
