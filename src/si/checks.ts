@@ -921,7 +921,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
     const toMg = Object.hasOwn(MASS_TO_MG, mk) ? MASS_TO_MG[mk] : null, toMmol = Object.hasOwn(AMOUNT_TO_MMOL, sk) ? AMOUNT_TO_MMOL[sk] : null;
     if (pct !== null && mass && scale && toMg !== null && toMmol !== null) {
       const expected = ((mass * toMg) / (scale * toMmol * info.mw)) * 100;
-      if (Math.abs(expected - pct) > 1) out.push(w('yield', 'yield', `${partText(y.mass)} ${massUnit} of this compound (MW ${info.mw.toFixed(2)}) from ${partText(s.value)} ${scaleUnit} is ${expected.toFixed(1)}%, not ${pyG(pct)}%. (If the yield is based on a different reagent or stoichiometry, dismiss this warning.)`, 'yield', later(y, s, smiles)));
+      if (Math.abs(expected - pct) > 1) out.push(w('yield', 'yield', `${partText(y.mass)} ${massUnit} of this compound (MW ${info.mw.toFixed(2)}) from ${partText(s.value)} ${scaleUnit} is ${expected.toFixed(1)}%, not ${pyG(pct)}%.`, 'yield', later(y, s, smiles)));
     }
   }
 

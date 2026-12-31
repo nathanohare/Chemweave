@@ -188,6 +188,7 @@ function utf8(b: Uint8Array): string | null {
 
 /** Objects taken apart further than their file's top level. */
 const DEEP: Record<string, readonly string[]> = {
+  'project.json': ['warnings_off', 'dismissed_warnings'],
   'compound.json': ['values', 'flags', 'dismissed'],
   'section.json': ['figures'],
   'front.json': ['figures'],

@@ -165,6 +165,7 @@ const NOT_FILE_READERS: Record<string, string[]> = {
     'src/si/chem.ts#parseFormula', 'src/si/chem.ts#parseMFormulaAndCharge', 'src/si/chem.ts#parseAdduct', 'src/si/source-map.ts#parseSrc', 'src/si/markup.ts#parseMarkup',
   ],
   'one attribute, field code, tag or setting value from a file': [
+    'src/warnings/control.ts#readIgnored',
     'src/sheet/page-setup.ts#readHeaderFooter', 'src/sheet/array-formulas.ts#readFileFormula', 'src/chem/label-marks.ts#readMark', 'src/chem/orbitals.ts#readAngle',
     'src/chem/ecount-settings.ts#parseType', 'src/io/cdxml.ts#readEcount', 'src/io/ole-kept.ts#readOleIds', 'src/io/xlsx-view.ts#readTextRotation',
     'src/io/xlsx-relocate.ts#readGridName', 'src/io/xlsx-print.ts#readBlock', 'src/page-grid.ts#readPageTag', 'src/deck/canvas.ts#readCanvasTag',

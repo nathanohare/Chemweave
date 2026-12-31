@@ -426,8 +426,8 @@ describe('Settings that change how labels are drawn', () => {
   const PREF_STAND_INS = [
     'GROUP_ANSWERS', 'GROUP_CHOICES', 'PASTE_MODES', 'answersStyle', 'cleanAnswers', 'pasteQuestions', 'setFileAnswers',
     'ALKYL_LOOK_CHOICES', 'ARROW_GAP_MAX', 'STEREO_SIZE_MAX', 'STEREO_SIZE_MIN', 'showStereoLook', 'stereoLook', 'BOND_END_CHOICES', 'FOCAL_LOOKS', 'LENGTH_UNITS', 'alkylPrefs', 'arrowGap',
-    'arrowGaps', 'arrowRules', 'autoArrowGap', 'axialStyle', 'chiralPrefs', 'donorStereo', 'labelTips', 'linkLook', 'matchStructure', 'nearWarnings', 'parseAlkylLook', 'resonanceTips',
-    'refreshKeys', 'setFocalDefault', 'setNearWarnings', 'setWarnLook', 'showArrowProducts', 'showDonorStereo', 'showGroupTips', 'showHelicity',
+    'arrowGaps', 'arrowRules', 'autoArrowGap', 'axialStyle', 'chiralPrefs', 'donorStereo', 'labelTips', 'linkLook', 'matchStructure', 'parseAlkylLook', 'resonanceTips',
+    'refreshKeys', 'setFocalDefault', 'setWarnLook', 'showArrowProducts', 'showDonorStereo', 'showGroupTips', 'showHelicity',
     'storeSettings', 'straightenLinear'
   ];
   const APPLY_STAND_INS = [
@@ -442,7 +442,7 @@ describe('Settings that change how labels are drawn', () => {
     'modeStyles', 'ownNicknames', 'ownStyles', 'parseDocPins', 'placeSidePanel', 'placeTabs', 'placeTextBar',
     'placeTitleBar', 'quickBar', 'refreshAlignTips', 'refreshDistributeTips', 'refreshKeys', 'renderRecent', 'ribbonChosen', 'rulerPrefs',
     'setAnalysisPrefs', 'setAppTheme', 'setDensity', 'setFocalDefault', 'setIconLook', 'setIconSet', 'setMenusInFile',
-    'setMotion', 'setNearWarnings', 'setNewDocDesign', 'setOneColumnTools', 'setOrient', 'setPageLook', 'setPalettes',
+    'setMotion', 'setWarningSwitches', 'refreshWarnings', 'setNewDocDesign', 'setOneColumnTools', 'setOrient', 'setPageLook', 'setPalettes',
     'setPreferredStyle', 'setReviewAuthor', 'setRibbonCollapsed', 'setRibbonLook', 'setSchemePrefs', 'setShadows',
     'setShapesInk', 'setToolCells', 'setToolboxScale', 'setTouchMode', 'setTypingPrefs', 'setUiScale', 'setWarnLook',
     'contextBoxes', 'sheetMode', 'showAllRoles', 'showArrowProducts', 'showAssistantMenu', 'showChemPanes', 'showDark', 'showDevTools',

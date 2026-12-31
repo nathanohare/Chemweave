@@ -1274,7 +1274,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   const printOf = new Map<number, string>();
   const drawingPrint = (st: Structure): string => {
     let print = printOf.get(st.id);
-    if (print === undefined) printOf.set(st.id, print = structurePrint(st.contents));
+    if (print === undefined) printOf.set(st.id, print = structurePrint(st.contents, true));
     return print;
   };
   // the pictures of structures, by drawing and size: one on several sheets is drawn once and saved once

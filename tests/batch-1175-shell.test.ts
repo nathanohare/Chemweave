@@ -70,6 +70,22 @@ describe('the Problems box in a split screen', () => {
     expect(main).toContain('new ProblemsPlace<Tab>({ tab: () => focusTab(),');
     expect(main).toContain('if (ribbonChanged) problemsPlace.place();');
   });
+  it('checks again when a slide\'s drawing holds another slide, which can have the same version, and a review reads the file as it is then', () => {
+    const one = new Doc();
+    one.edit('Draw', () => { one.addAtom(0, 0); });
+    let checked = 0;
+    document.body.innerHTML = '<div id="ribbon"><div class="rb-tabs"><button class="rb-gear"></button></div></div>';
+    const p = new ProblemsPlace({ tab: () => ({ mode: 'slides' }), canvasEnd: document.body, box: { button: document.createElement('div'), setFile: () => {} }, drawings: () => [{ where: 'Slide 1', doc: one }], check: (l) => { checked++; return checkDrawings(l); } });
+    p.place();
+    p.check();
+    expect(checked).toBe(1);
+    const version = one.version;
+    one.restores++;
+    expect(one.version).toBe(version);
+    p.check();
+    expect(checked).toBe(2);
+    expect(readFileSync('src/main.ts', 'utf8')).toContain('drawings: () => { problemsPlace.check(); return fileChecked; },');
+  });
 });
 
 describe('Export Picture: the resolution Check Figure for Journal found', () => {
