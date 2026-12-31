@@ -1,0 +1,1 @@
+Changed: Analysis: the pKa estimate for an oxime now counts a carbonyl or a pyridinium ring on the oxime carbon, so pralidoxime comes out near its measured 8.0 instead of 10.7, and an aryl ketoxime such as acetophenone oxime sits a little above an aryl aldoxime.
