@@ -7794,7 +7794,8 @@ export class DocumentMode {
     const host: ZoteroHost = {
       docId,
       text: () => f.t,
-      change: (t) => did(() => { f.ed.update(t, kind()); again(); }),
+      change: (t, moved) => did(() => { f.ed.update(t, kind(), ...(moved ? [moved(f.ed.anchor), moved(f.ed.focus)] as const : [])); again(); }),
+      tracking: () => (f.t.track ? f.ed.track?.() ?? null : null),
       replaceObject: (id, runs) => {
         const i = at(id);
         if (i === undefined) { const t = replaceInCells(f.t, id, runs); if (t) did(() => { f.ed.update(t, kind()); again(); }); return; }
