@@ -91,6 +91,7 @@ let speller: Speller | null = null;
 let asked = false;
 let seen: { dictionary: readonly string[]; given: ReadonlySet<string> } | null = null;
 let lists = 0;
+let dictionary: readonly string[] = [];
 
 /** The speller as it is now, with the person's own words; null until the word lists have been read. */
 function spellerNow(): Speller | null {
@@ -120,14 +121,21 @@ export const corrections = (word: string): string[] => spellerNow()?.suggestions
 
 // ---------------------------------------------------------------- a drawing's texts
 
-/** Where a text of a drawing is: a text box, a shape's text, or a cell of a table. */
-export interface TextOn { kind: 'caption' | 'shape'; id: number; cell?: { r: number; c: number } }
+/** Where a text of a drawing is: a text box, a shape's text, a cell of a table, or the table's title or footnotes. */
+export interface TextOn { kind: 'caption' | 'shape'; id: number; cell?: { r: number; c: number }; table?: 'title' | 'notes' }
 
 const checked = new WeakMap<readonly TextRun[], { key: string; slips: Slip[] }>();
 
+/** What slips found before depend on: they are kept while this is the same. */
+function wordsKey(): string {
+  const words = spellerNow();
+  if (dictionary !== typingPrefs.dictionary) { dictionary = typingPrefs.dictionary; lists++; }
+  return `${lists}|${leftAsWritten.size}|${words ? 1 : 0}`;
+}
+
 /** The slips in some runs, kept while they and the dictionaries are the same (runs are never changed in place). */
 function runSlips(runs: readonly TextRun[]): Slip[] {
-  const words = spellerNow(), key = `${lists}|${leftAsWritten.size}|${words ? 1 : 0}`, was = checked.get(runs);
+  const key = wordsKey(), words = speller, was = checked.get(runs);
   if (was?.key === key) return was.slips;
   const looks = charLooks(runs as TextRun[]);
   const slips = textSlips(runs.map((r) => r.text).join(''), (i) => looks[i] ?? { pos: 'base', italic: false }, words, undefined, true);
@@ -141,8 +149,12 @@ function* texts(doc: Doc): Generator<{ on: TextOn; runs: TextRun[] }> {
   for (const s of doc.shapes.values()) {
     if (s.text?.runs.length) yield { on: { kind: 'shape', id: s.id }, runs: s.text.runs };
     if (s.table) for (const [r, row] of s.table.rows.entries()) for (const [c, cell] of row.entries()) if (cell.runs.length) yield { on: { kind: 'shape', id: s.id, cell: { r, c } }, runs: cell.runs };
+    for (const table of ['title', 'notes'] as const) if (s.table?.[table]?.length) yield { on: { kind: 'shape', id: s.id, table }, runs: s.table[table]! };
   }
 }
+
+/** Whether any check of text is listed in a file with these choices. */
+export const textListed = (file: FileChoices | undefined): boolean => [SPELLING, ...Object.values(GRAMMAR_TYPE), ...Object.values(FORMAT_TYPE)].some((t) => slipTypeShown(t, 'list', file));
 
 /** Whether a drawing has text to check. */
 export const hasText = (doc: Doc): boolean => !texts(doc).next().done;
@@ -171,7 +183,8 @@ export function fixDrawingText(doc: Doc, on: TextOn, edits: FixEdit[]): void {
     return;
   }
   const s = doc.shapes.get(on.id);
-  if (on.cell && s?.table) {
+  if (on.table && s?.table) doc.updateShape(on.id, { table: { ...s.table, [on.table]: fixedRuns(s.table[on.table] ?? [], edits) } });
+  else if (on.cell && s?.table) {
     const { r, c } = on.cell;
     doc.updateShape(on.id, { table: { ...s.table, rows: s.table.rows.map((row, i) => (i === r ? row.map((cell, k) => (k === c ? { ...cell, runs: fixedRuns(cell.runs, edits) } : cell)) : row)) } });
   } else if (s?.text) doc.updateShape(on.id, { text: { ...s.text, runs: fixedRuns(s.text.runs, edits) } });
@@ -189,7 +202,7 @@ let document: { t: object; key: string; slips: Slip[] } | null = null;
  * same), whatever is on, off or ignored, but not in text tracked as deleted. `isAnchor`: runs that are no part of the text.
  */
 export function documentSlips(t: object, runs: TextRun[], isAnchor?: ((r: TextRun) => boolean) | null): Slip[] {
-  const words = spellerNow(), key = `${lists}|${leftAsWritten.size}|${words ? 1 : 0}`;
+  const key = wordsKey(), words = speller;
   if (document?.t === t && document.key === key) return document.slips;
   if (paragraphsOf !== key) { paragraphs = new Map(); paragraphsOf = key; }
   const leave = left(), slips: Slip[] = [], used = new Map<string, Slip[]>();

@@ -31,6 +31,10 @@ export interface FileWarnings<D extends WarnedDrawing> {
   choices(): FileChoices | undefined;
   /** A document's own words. */
   words?(): { where?: string; slips: readonly Slip[]; goTo(x: Slip): void; fix(x: Slip, edits: FixEdit[]): void } | null;
+  /** What is being typed is put in the file, before a place in its text is used. */
+  settle?(): void;
+  /** Said when what a warning was about has changed since it was listed. */
+  gone?(): void;
   /** Add a word to the person's dictionary. */
   addWord(word: string): void;
   goTo(d: D, on: Pick<Found, 'kind' | 'id'>): void;
@@ -42,7 +46,7 @@ export interface FileWarnings<D extends WarnedDrawing> {
 
 interface Item<D> extends WarningItem { on: Found; d: D }
 /** One in a text: a file remembers it as ignored by its words (slipKey), wherever they are in it. */
-interface TextItem extends WarningItem { slip: string }
+interface TextItem extends WarningItem { slip: string; x: Slip; go: () => void; change?: (label: string, edits: FixEdit[]) => void }
 const isText = (x: WarningItem): x is TextItem => 'slip' in x;
 
 const NOUN: Record<OnKind, string> = { atom: 'atom', bond: 'bond', caption: 'text box', shape: 'bracket' };
@@ -85,22 +89,28 @@ export function structureWarnings<D extends WarnedDrawing>(file: FileWarnings<D>
       met.set(like, n);
       const { fix } = x;
       out.push({
-        key: `${like}|${n}`, type, text: x.text, where, slip, goTo,
-        ...(fix && change ? { fix: { label: fix.label, run: () => change(fix.label, fix.edits) } } : {}),
+        key: `${like}|${n}`, type, text: x.text, where, slip, x, go: goTo, change, goTo: () => asNow(`${like}|${n}`, (y) => y.go()),
+        ...(fix && change ? { fix: { label: fix.label, run: () => asNow(`${like}|${n}`, (y) => { if (y.x.fix) y.change?.(y.x.fix.label, y.x.fix.edits); }) } } : {}),
         ...(type === SPELLING ? { choices: () => [
-          ...(change ? corrections(x.words).map((word) => ({ label: word, title: `Change it to “${word}”`, run: () => change('Correct Spelling', [{ start: x.start, end: x.end, text: word }]) })) : []),
+          ...(change ? corrections(x.words).map((word) => ({ label: word, title: `Change it to “${word}”`, run: () => asNow(`${like}|${n}`, (y) => y.change?.('Correct Spelling', [{ start: y.x.start, end: y.x.end, text: word }])) })) : []),
           { label: 'Add to Dictionary', title: `Accept “${x.words}” from now on, in every file`, all: true, run: () => file.addWord(x.words) },
         ] } : {}),
       });
     };
     file.drawings().forEach((d, i) => {
       const can = file.measure(d) !== undefined;
-      for (const { on, slip } of drawingSlips(d.doc)) add(`${i}|${on.kind}${on.id}${on.cell ? `.${on.cell.r}.${on.cell.c}` : ''}`, d.where, slip, () => file.goTo(d, { kind: on.kind, id: on.id }),
+      for (const { on, slip } of drawingSlips(d.doc)) add(`${i}|${on.kind}${on.id}${on.cell ? `.${on.cell.r}.${on.cell.c}` : on.table ? `.${on.table}` : ''}`, d.where, slip, () => file.goTo(d, { kind: on.kind, id: on.id }),
         can ? (label, edits) => file.change(label, new Map([[d, (doc: Doc) => fixDrawingText(doc, on, edits)]])) : undefined);
     });
     const own = file.words?.();
     if (own) for (const x of own.slips) add('text', own.where, x, () => own.goTo(x), (_label, edits) => own.fix(x, edits));
     return out;
+  };
+  /** The same slip where it is now: the text may have been typed in since it was listed, and a change made at its old place would garble it. */
+  const asNow = (key: string, run: (y: TextItem) => void) => {
+    file.settle?.();
+    const y = textItems(() => true, false).find((z) => z.key === key);
+    if (y) run(y); else file.gone?.();
   };
   const structures = () => file.drawings().flatMap((d, i) => d.ignored().map((on) => itemOf(d, i, on)));
   const ignored = () => [...structures(), ...textItems(() => true, true)];

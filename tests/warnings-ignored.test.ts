@@ -194,6 +194,9 @@ describe('a type turned off for a file', () => {
     expect(writeCdxml(doc)).not.toMatch(/warnings off|ignored text|warnings ignored|IgnoreWarnings/);
     doc.edit('Turn Off Warning', () => doc.setStyle({ ...doc.style, warningsOff: OFF, textIgnored: SLIPS }));
     expect(types(doc)).toEqual([]);
+    // (the tags of the page are kept on its first text, as other programs drop the page's own)
+    const page = new DOMParser().parseFromString(writeCdxml(doc), 'text/xml').querySelector('page')!;
+    expect([...page.children].filter((e) => /warnings off|ignored text/.test(e.getAttribute('Name') ?? ''))).toEqual([]);
     const back = saved(saved(doc));
     expect(back.style.warningsOff).toEqual(OFF);
     expect(back.style.textIgnored).toEqual(SLIPS);

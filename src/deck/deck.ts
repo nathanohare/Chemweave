@@ -3017,11 +3017,6 @@ export class Deck {
     this.setOwn(ANSWERS_STEP, { pasteAnswers: own });
   }
 
-  /** The types of warnings turned off in the deck, as one step. */
-  setWarningsOff(off: string[] | undefined, label: string): void {
-    this.setOwn(label, { warningsOff: off });
-  }
-
   /** What is kept of the person's choices about the deck's warnings, as one step. */
   setWarningChoices(own: FileChoices, label: string): void {
     this.setOwn(label, own);

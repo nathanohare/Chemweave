@@ -308,8 +308,11 @@ export const FORMAT_TYPE: Record<IssueKind, WarningId> = { formula: 'text.formul
 const ruleOn = (k: IssueKind): boolean => typingPrefs.chemCheck !== false && typingPrefs.chemCheckRules?.[k] !== false;
 
 function toSwitches(): void {
-  let next = withSwitch(warningPrefs.switches, 'text.misspelled', { list: typingPrefs.spelling });
-  for (const k of ISSUE_KINDS) next = withSwitch(next, FORMAT_TYPE[k], { list: ruleOn(k) });
+  let next = warningPrefs.switches;
+  // (one turned off or on here goes out of a review, or back in it, too, as Spelling & Grammar always followed it)
+  const put = (id: WarningId, on: boolean) => { if (switchOn(id, 'list') !== on) next = withSwitch(next, id, { list: on, review: on }); };
+  put('text.misspelled', typingPrefs.spelling);
+  for (const k of ISSUE_KINDS) put(FORMAT_TYPE[k], ruleOn(k));
   if (JSON.stringify(next) !== JSON.stringify(warningPrefs.switches)) setWarningSwitches(next);
 }
 

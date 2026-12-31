@@ -303,7 +303,7 @@ import { restyleAlkyl } from './text/alkyl-restyle';
 import { groupStereoLoss, selectedGroup } from './chem/group-smiles';
 import { templateIcon } from './ui/template-icons';
 import { ignoresBracket, onlyPlace, partAromatic, StructureChecks } from './chem/warnings';
-import { hasText, readySpeller } from './warnings/text';
+import { hasText, readySpeller, textListed } from './warnings/text';
 import { setWarningSwitches, typeShown, typesOff, warningPrefs, withOffEverywhere, type FileChoices, type Finding } from './warnings/control';
 import { warningGroups } from './warnings/types';
 import { captionIgnores, type Found as FoundWarning } from './warnings/drawing';
@@ -22791,7 +22791,11 @@ const warningsApp: Pick<WarningsHost, 'setOffEverywhere' | 'settings'> = {
 /** Add to Dictionary, from a warning. */
 const addWord = (word: string): void => setTypingPrefs({ dictionary: [...typingPrefs.dictionary, word] });
 
+const slipGone = (): void => { flash('The text has changed since it was found.'); };
+
 const canvasFile: FileWarnings<WarnedDrawing> = {
+  settle: () => finishTyping(),
+  gone: slipGone,
   drawings: () => [canvasWarned],
   choices: warningChoices,
   addWord,
@@ -22889,10 +22893,11 @@ function updateWarnings(): void {
   // (a type turned off or on: its marks go or come)
   if (off !== warnOff) { if (warnOff !== null) { renderer.repaintAll(); editor.requestScene(); } warnOff = off; }
   // (the structures' own: the text's are in the list)
-  const n = canvasWarned.list('list').length, text = hasText(doc);
+  const n = canvasWarned.list('list').length, words = hasText(doc), text = words && textListed(warningChoices());
+  if (words && listShown) readWords();
   $('#warnings-count').textContent = n ? String(n) : '';
   // (one with only text can still have an ignored warning, or a type off, to bring back)
-  warningsBox.set(n, text || doc.atoms.size > 0 || [...doc.shapes.values()].some((s) => s.plate?.kind === 'mo' && !!s.plate.mo?.dsplit) || !!warningsOffHere()?.length || canvasWarnings.ignored().length > 0, text);
+  warningsBox.set(n, words || doc.atoms.size > 0 || [...doc.shapes.values()].some((s) => s.plate?.kind === 'mo' && !!s.plate.mo?.dsplit) || !!warningsOffHere()?.length || canvasWarnings.ignored().length > 0, text);
   canvasList.draw($('#warnings-body'));
   reviewAgain();
 }
@@ -22900,8 +22905,11 @@ function updateWarnings(): void {
 const slipsState = (): string => `${wordsVersion}|${warningChoices().textIgnored?.join('\n') ?? ''}`;
 let wordsVersion = 0;
 /** Text is about to be listed or reviewed: its word lists are read the first time. */
-const readWords = (): void => readySpeller(() => { wordsVersion++; refreshWarnings(); });
+const readWords = (): void => readySpeller(() => { wordsVersion++; refreshWarnings(); reviewing.ready(); });
 warningsBox.opening = readWords;
+/** The list is showing in the side panel. */
+let listShown = false;
+if (typeof IntersectionObserver !== 'undefined') new IntersectionObserver((seen) => { listShown = seen[seen.length - 1].isIntersecting; if (listShown && hasText(doc)) readWords(); }).observe($('#warnings-section'));
 
 /** The types off when the list was last drawn. */
 let warnOff: string | null = null;
@@ -22927,7 +22935,7 @@ function placedDrawings(tab: Tab): PlacedDrawing[] {
     for (const id of usedObjects(t.document.t)) {
       const o = t.document.t.objects[id];
       // (not a drawing hidden in the Selection Pane: the person can't see it; the others keep their numbers)
-      if (o?.kind !== 'drawing' || !o.contents.atoms.length) continue;
+      if (o?.kind !== 'drawing' || !(o.contents.atoms.length || o.contents.captions?.length || o.contents.shapes?.some((s) => s.text || s.table))) continue;
       const k = ++n;
       if (!hidden.has(id)) out.push({ where: `Drawing ${k}`, id, doc: docFor(o.contents, t.document.t.drawingStyle) });
     }
@@ -22949,6 +22957,8 @@ const fileOfWarnings: FileWarnings<CheckedDrawing> = {
   // (checked again first where something changed: with another slide showing, each slide's drawing is in another place)
   drawings: () => { problemsPlace.check(); return fileChecked; },
   choices: warningChoices,
+  settle: () => finishTyping(),
+  gone: slipGone,
   addWord,
   // (a document's own words; its headers, notes and text boxes are underlined, and not listed)
   words: () => (ws.mainOf(focusTab()).document ? { slips: docMode.slips(), goTo: (x) => docMode.goToSlip(x), fix: (x, edits) => { docMode.fixSlip(x, edits); refreshWarnings(); } } : null),
@@ -23027,6 +23037,8 @@ const problemsPlace = new ProblemsPlace<Tab>({ tab: () => focusTab(),
     fileChecked = got.drawings;
     const t = ws.mainOf(focusTab()).document?.t;
     if (t && documentHasWords(t)) got.text = true;
+    got.any ||= got.text;
+    got.text &&= textListed(warningChoices());
     reviewAgain();
     return got;
   },

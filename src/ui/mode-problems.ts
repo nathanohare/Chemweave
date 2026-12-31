@@ -46,6 +46,8 @@ export interface FileProblems {
   drawings: CheckedDrawing[];
   /** There is text to check for spelling, grammar and chemical formatting (which the problems leave out: warnings/text.ts). */
   text: boolean;
+  /** There is something to check, whatever is on or off. */
+  any?: boolean;
 }
 
 /** Each drawing's checks, kept while the drawing is (a slide's, so a second look only redoes what changed). */

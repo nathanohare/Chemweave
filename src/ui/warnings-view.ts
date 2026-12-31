@@ -129,7 +129,7 @@ export class WarningsView {
     // (the keys stay where they were in the list: on the row that took the place of one ignored)
     if (back?.a) {
       const same = [...body.querySelectorAll<HTMLElement>(`[data-a="${back.a}"]`)];
-      (same[Math.min(back.i || 0, same.length - 1)] ?? body.querySelector<HTMLElement>('button'))?.focus({ preventScroll: true });
+      (same.find((b) => Number(b.dataset.i) === back.i) ?? same[Math.min(back.i || 0, same.length - 1)] ?? body.querySelector<HTMLElement>('button'))?.focus({ preventScroll: true });
     }
   }
 

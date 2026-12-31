@@ -4440,11 +4440,6 @@ export class Workbook {
     this.setOwn(ANSWERS_STEP, { pasteAnswers: own });
   }
 
-  /** The types of warnings turned off in the workbook, as one step. */
-  setWarningsOff(off: string[] | undefined, label: string): void {
-    this.setOwn(label, { warningsOff: off });
-  }
-
   /** What is kept of the person's choices about the workbook's warnings, as one step. */
   setWarningChoices(own: FileChoices, label: string): void {
     this.setOwn(label, own);

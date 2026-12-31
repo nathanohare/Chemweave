@@ -30,7 +30,7 @@ const EITHER = /^(?:(?:MOF|HOF|MIL|HOMO|LUMO|SOMO|SUMO|NASA|NATO|HATU|HEPES|MIDA
  * Others said either way: capitals with a vowel after a letter whose name starts with one ("a FASTA", "an MRI"), small letters
  * without a vowel ("an sp³", "a mL"), and formulas and symbols with a capital inside ("an SiMe₂", "a NaCl").
  */
-const READ_EITHER_WAY = /^(?:[FHLMNRSX][B-DF-HJ-NP-TV-Z]*[AEIOU][A-Z]*(?![\p{Ll}])|[b-df-hj-np-tv-xz]+(?!\p{Ll})|\p{Lu}\p{Ll}+\p{Lu})/u;
+const READ_EITHER_WAY = /^(?:[FHLMNRSX][B-DF-HJ-NP-TV-Z]*[AEIOU][A-Z]*(?![\p{Ll}])|[b-df-hj-np-tv-xz]+(?!\p{Ll})|(?![AEIO])\p{Lu}\p{Ll}+\p{Lu})/u;
 /** Vowel sounds at the start of a word (ASCII, accented Latin including Å, Angstrom sign, and Greek vowel letters). */
 const VOWEL_START = /^[aeiouàáâãäåæèéêëìíîïòóôõöøùúûüαεηιουω\u212b]/iu;
 /** Words after a full stop that don't start a sentence. */

@@ -18,6 +18,8 @@ export class ReviewWarnings {
   private timer = 0;
   /** One of the pane's own buttons changed something: the review goes on to the warning that comes next. */
   private acted = false;
+  /** How many there were when it was drawn. */
+  private count = 0;
 
   get open(): boolean {
     return !!this.box?.open;
@@ -50,18 +52,25 @@ export class ReviewWarnings {
     if (this.open && !this.timer) this.timer = window.setTimeout(() => this.again(), 0);
   }
 
+  /** What the warnings are made from has been read since the review started: the first one is gone to, if it had none. */
+  ready(): void {
+    if (this.open && this.host && !this.key) this.draw(this.host.items('review'), true);
+  }
+
   private again(): void {
     this.timer = 0;
     if (!this.open || !this.host) return;
-    const list = this.host.items('review'), same = list.findIndex((x) => x.key === this.key);
+    const list = this.host.items('review'), same = list.findIndex((x) => x.key === this.key), fewer = list.length < this.count;
     if (same >= 0) this.at = same;
     // (the change can come later than its button: a project is written first)
-    const go = this.acted && same < 0;
+    // (of two of the same words in a text, the second is the first once that one is put right)
+    const go = this.acted && (same < 0 || fewer);
     this.draw(list, go);
   }
 
   private draw(list: WarningItem[], go: boolean): void {
     const box = this.box!, host = this.host!;
+    this.count = list.length;
     if (go) this.acted = false;
     if (this.at >= list.length) this.at = 0;
     const x = list[this.at] as WarningItem | undefined, t = x && warningType(x.type);

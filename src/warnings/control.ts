@@ -117,7 +117,7 @@ export function withoutArea(off: readonly string[] | undefined, area: 'structure
 
 /** A slip in text as a file's list of ignored ones names it: its type and its words, so it is the same wherever it is written in the file. */
 export const slipKey = (type: string, words: string): string => `${currentId(type)}|${words.replace(/\s+/g, ' ').trim().slice(0, 120)}`;
-const MOST_SLIPS = 1000;
+const MOST_SLIPS = 5000;
 
 /** A file's list of ignored slips in its text, as read from it (anything else left out; the newest where there are too many); undefined when there is none. */
 export function cleanIgnoredText(raw: unknown): string[] | undefined {
