@@ -12398,14 +12398,36 @@ export class Editor {
     ctx.restore();
   }
 
-  private marked: { atoms: number[]; sel: Selection } | null = null;
-  /** Ring these atoms on the drawing (never saved or printed) until something else is selected. */
-  markAtoms(ids: number[]): void {
-    this.marked = ids.length ? { atoms: ids, sel: this.sel } : null;
+  private marked: { atoms: number[]; sel: Selection; numbers?: { id: number; text: string }[] } | null = null;
+  /** Ring these atoms on the drawing, and number some (never saved or printed), until something else is selected. */
+  markAtoms(ids: number[], numbers?: { id: number; text: string }[]): void {
+    this.marked = ids.length || numbers?.length ? { atoms: ids, sel: this.sel, numbers } : null;
     this.requestOverlay();
   }
   /** Go on ringing them for the same things selected again (their orbital drawn anew). */
   keepMarks(was: Selection): void { if (this.marked?.sel === was) this.marked.sel = this.sel; }
+
+  /** Each number in a small disk beside its atom, on the side away from its bonds. */
+  private drawMarkNumbers(ctx: CanvasRenderingContext2D, px: number, color: string): void {
+    const doc = this.doc, L = doc.style.bondLength;
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const { id, text } of this.marked?.numbers ?? []) {
+      const a = doc.atoms.get(id);
+      if (!a) continue;
+      let dx = 0, dy = 0;
+      for (const b of doc.neighbors(id)) { const d = Math.hypot(a.x - b.x, a.y - b.y) || 1; dx += (a.x - b.x) / d; dy += (a.y - b.y) / d; }
+      // (up or down, clear of a label that runs sideways)
+      const y = a.y + (dy > 0.2 ? 1 : -1) * L * 0.62, x = a.x + Math.sign(dx) * L * 0.12, r = Math.max(L * 0.2, 7 * px);
+      ctx.fillStyle = color;
+      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `600 ${r * 1.35}px "IBM Plex Sans", sans-serif`;
+      ctx.fillText(text, x, y + r * 0.08);
+    }
+    ctx.restore();
+  }
 
   private drawOverlay(): void {
     this.captionEd?.place();
@@ -12478,9 +12500,11 @@ export class Editor {
       // (ringed only while what they were ringed for is still selected)
       if (this.marked.sel !== this.sel) this.marked = null;
       else {
-        ctx.strokeStyle = mk.hot;
+        // (bolder with numbers, to stand out from the highlight of a selected structure)
+        ctx.strokeStyle = this.marked.numbers ? mk.hover : mk.hot;
         ctx.lineWidth = 2 * px;
         for (const id of this.marked.atoms) { const a = doc.atoms.get(id); if (a) { ctx.beginPath(); ctx.arc(a.x, a.y, doc.style.bondLength * 0.3, 0, Math.PI * 2); ctx.stroke(); } }
+        this.drawMarkNumbers(ctx, px, this.dark ? mk.hover : PREVIEW);
       }
     }
     this.roleTags = [];

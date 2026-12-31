@@ -7,6 +7,8 @@ import type { DescriptorKey, TextRun } from '../model';
 import { parseAdduct, ionMz, MAX_ADDUCT_LENGTH, type Adduct } from '../chem/hrms';
 import { elementalAnalysis, ionCounts, isotopePattern, peakWindow, labeledCounts, labeledElementalAnalysis, labeledHill, labeledIon, nuclideMass, jobackTb, type IsotopePeak, type JobackResult } from '../chem/analysis';
 import type { PkaSite } from '../chem/pka';
+import type { ExplainedSite } from '../chem/pka-sites';
+import type { Explanation, Factor, FactorClass } from '../chem/pka-why';
 import { chargeAtEnd, chargeText, hasWildcard, hillFormula, withoutCharge } from '../chem/formula';
 import { electronPrefs, roman, sup, type MetalCount } from '../chem/electrons';
 import { nameRuns } from '../chem/namer';
@@ -234,13 +236,71 @@ function pkaRows(sites: PkaSite[]): string {
 
 const fmtPka = (x: number) => x.toFixed(1).replace('-', '−');
 
-/** Every site, when there are more than the two rows show. */
-function pkaSitesHtml(sites: PkaSite[]): string {
-  // (only when the rows above leave a site out: they show the most acidic and the most basic, so two
-  // acid sites, or two base sites, need the list too)
-  if (sites.length <= new Set(sites.map((s) => s.kind)).size) return '';
-  const rows = sites.map((s) => `<tr><td>${s.kind === 'acid' ? 'Acid' : 'Base'}</td><td>${esc(s.group)}</td><td>${fmtPka(s.pka)}</td></tr>`);
-  return `<details class="pka-sites"><summary title="${esc(PKA_TIP + ' Each value is for that group alone; later protons of a polyprotic compound are not calculated.')}">All p<i>K</i><sub>a</sub> sites</summary><table>${rows.join('')}</table></details>`;
+const CLASS_NAMES: Record<FactorClass, string> = {
+  atom: 'Atom Bearing the Charge', resonance: 'Resonance', induction: 'Induction', orbital: 'Orbital', aromaticity: 'Aromaticity',
+  charge: 'Nearby Charge', 'hydrogen bond': 'Hydrogen Bond', solvation: 'Solvation',
+};
+const WHY_TIP = 'The usual textbook effects, found from the structure. Point at a reason to mark the atoms it is about on the drawing.';
+
+/** The reasons for one comparison. `of` names it for the marks on the drawing (pkaMarks). */
+function reasonsHtml(e: Explanation, of: 'next' | 'known'): string {
+  // (a tab stop each, so the keyboard can mark a reason's atoms too)
+  const list = (l: Factor[], part: string) => `<ul>${l.map((f, i) => `<li tabindex="0" data-pka-reason="${of}:${part}:${i}"${part === 'against' ? ' class="against"' : ''}><b>${CLASS_NAMES[f.cls]} <span aria-label="${f.effect} the pKa">${f.effect === 'lowers' ? '↓' : '↑'}</span></b> ${esc(f.text)}</li>`).join('')}</ul>`;
+  return `<p class="pka-sum">${esc(e.summary)}</p>${e.reasons.length ? list(e.reasons, 'reasons') : ''}${e.against.length ? `${e.reasons.length ? '<p class="muted">Works the other way:</p>' : ''}${list(e.against, 'against')}` : ''}`;
+}
+
+/** The sites in order, each opening to why it comes where it does. */
+function pkaSitesHtml(sites: ExplainedSite[], i: number): string {
+  const part = (kind: 'acid' | 'base') => {
+    const l = sites.filter((s) => s.kind === kind);
+    // (a lone site with nothing to say is in the rows above already)
+    if (!l.length || (l.length === 1 && !l[0].known)) return '';
+    const rows = l.map((s, n) => {
+      const head = `${l.length > 1 ? `<span class="pka-n">${n + 1}</span>` : ''}<span class="pka-g">${esc(s.group)}</span><span class="pka-v">${fmtPka(s.pka)}</span>`;
+      if (!s.next && !s.known) return `<div class="pka-site">${head}</div>`;
+      const next = s.next ? `<h4>Compared with site ${n + 2}</h4>${reasonsHtml(s.next, 'next')}` : '';
+      const known = s.known ? `<h4>Compared with ${esc(s.known.name)} <span title="${esc(`Measured in water: ${s.known.paper}`)}">(${fmtPka(s.known.pka)}, measured)</span></h4>${reasonsHtml(s.known, 'known')}` : '';
+      return `<details class="pka-site" data-pka-site="${i}:${sites.indexOf(s)}" data-keep-open="${i}:site:${sites.indexOf(s)}"><summary>${head}</summary>${next}${known}</details>`;
+    });
+    return `<details class="pka-sites" open data-keep-open="${i}:${kind}"><summary title="${esc(`${WHY_TIP} ${PKA_TIP} Each value is for that group alone; later protons of a polyprotic compound are not calculated.`)}">${kind === 'acid' ? 'Acidic Sites, p<i>K</i><sub>a</sub>' : 'Basic Sites, p<i>K</i><sub>aH</sub>'} (est.)</summary>${rows.join('')}</details>`;
+  };
+  return part('acid') + part('base');
+}
+
+/**
+ * What to mark on the drawing for an open site, or for one of its reasons ("known:reasons:0"): the
+ * atoms (RDKit's numbers) and the numbered sites of the same kind.
+ */
+export function pkaMarks(sites: readonly ExplainedSite[], at: number, reason?: string): { atoms: number[]; numbers: { atom: number; text: string }[] } {
+  const s = sites[at];
+  if (!s) return { atoms: [], numbers: [] };
+  const l = sites.filter((x) => x.kind === s.kind);
+  const numbers = l.length > 1 ? l.map((x, n) => ({ atom: x.atom, text: String(n + 1) })) : [];
+  const [of, part, n] = reason?.split(':') ?? [];
+  const f = of ? (of === 'next' ? s.next : s.known)?.[part as 'reasons' | 'against']?.[Number(n)] : undefined;
+  return { atoms: f?.atoms.length ? f.atoms : (s.known ?? s.next)?.shared ?? [s.atom], numbers };
+}
+
+/**
+ * The drawing's atom for each atom the pKa sites count, from the molfile that was analyzed: RDKit
+ * leaves drawn hydrogens out of its count. Empty when the counts can't be matched, so nothing wrong is marked.
+ */
+export function pkaDrawingAtoms(atoms: readonly { sym: string; iso?: number }[], map: readonly number[], counted: number | undefined): number[] {
+  if (map.length === counted) return [...map];
+  const heavy = map.filter((_, k) => !(atoms[k]?.sym === 'H' && !atoms[k].iso));
+  return heavy.length === counted ? heavy : [];
+}
+
+/** Which of the panel's sections are open, to open them again when the panel is written anew. */
+export function openSections(panel: ParentNode): Map<string, boolean> {
+  return new Map([...panel.querySelectorAll<HTMLDetailsElement>('details[data-keep-open]')].map((d) => [d.dataset.keepOpen!, d.open]));
+}
+export function reopenSections(panel: ParentNode, was: ReadonlyMap<string, boolean>, sameStructures: boolean): void {
+  for (const d of panel.querySelectorAll<HTMLDetailsElement>('details[data-keep-open]')) {
+    const open = was.get(d.dataset.keepOpen!);
+    // (a site is one structure's own; Properties and the lists stay as they were for the next structure too)
+    if (open !== undefined && (sameStructures || !d.dataset.pkaSite)) d.open = open;
+  }
 }
 
 /** Joback's critical constants and thermochemistry, and the volatility worked out from them. */
@@ -578,7 +638,7 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
       ${patternSvg(top)}
       <table class="iso-table">${top.map((q) => `<tr><td>${q.mz.toFixed(4)}</td><td>${q.rel.toFixed(1)}%</td></tr>`).join('')}</table></details>`);
       }
-      case 'props': return !core && p ? wrap(p.countsOnly ? `<p class="muted small">${esc(COUNTS_ONLY_WHY)}</p>` : propsHtml(r, p, prefs)) : '';
+      case 'props': return !core && p ? wrap(p.countsOnly ? `<p class="muted small">${esc(COUNTS_ONLY_WHY)}</p>` : propsHtml(r, i, p, prefs)) : '';
       case 'pubchem': return !core && extras.pubchem ? wrap(extras.pubchem) : '';
       // (the NMR section is put here when it is made)
       case 'nmr': return wrap('<div class="an-nmr-slot"></div>');
@@ -632,11 +692,11 @@ export function jobackGroupList(groups: Record<string, number>): string {
 }
 
 /** The Properties section: Crippen, Lipinski, Joback, ESOL and pKa estimates. */
-function propsHtml(r: FragmentResult, p: NonNullable<FragmentResult['props']>, prefs: AnalysisPrefs): string {
+function propsHtml(r: FragmentResult, i: number, p: NonNullable<FragmentResult['props']>, prefs: AnalysisPrefs): string {
   const jb = p.joback;
   const groups = jobackGroupList(jb.groups);
   const tip = `Joback–Reid group contributions (Chem. Eng. Commun. 1987, 57, 233). Rough: typical errors are 10–25 °C, more for large molecules.${groups ? ' Groups: ' + groups + '.' : ''}`;
-  return `<details class="props"><summary>Properties</summary><table>
+  return `<details class="props" data-keep-open="${i}:props"><summary>Properties</summary><table>
       <tr><th title="Wildman–Crippen logP">cLogP</th><td>${p.clogp === null ? '<span class="muted">—</span>' : p.clogp.toFixed(2).replace('-', '−')}</td></tr>
       <tr><th title="Wildman–Crippen molar refractivity">Molar refractivity</th><td>${p.mr === null ? '<span class="muted">—</span>' : p.mr.toFixed(2)}</td></tr>
       <tr><th title="Topological polar surface area (Ertl), Å²">tPSA</th><td>${p.tpsa.toFixed(1)} Å²</td></tr>
@@ -650,7 +710,7 @@ function propsHtml(r: FragmentResult, p: NonNullable<FragmentResult['props']>, p
       ${p.density === null || p.density === undefined ? '' : `<tr><th title="${esc(BENCH_TIPS.density)}">Density (est.)</th><td>${p.density.toFixed(2)} g/mL</td></tr>`}
       <tr><th title="Water solubility at 25 °C by Delaney's ESOL equation (J. Chem. Inf. Comput. Sci. 2004, 44, 1000), log mol/L. Typical error 0.8 log units.">logS (est.)</th><td>${p.logS === null ? '<span class="muted">—</span>' : `${p.logS.toFixed(2).replace('-', '−')} <span class="muted">(${solubility(p.logS, r.mw)})</span>`}</td></tr>
       ${pkaRows(p.pka)}
-      </table>${jb.missing ? `<p class="muted small">${esc(jb.missing)}</p>` : ''}${thermoHtml(jb, p.vp, p.henry, tip, prefs)}${pkaSitesHtml(p.pka)}</details>`;
+      </table>${jb.missing ? `<p class="muted small">${esc(jb.missing)}</p>` : ''}${pkaSitesHtml(p.pka, i)}${thermoHtml(jb, p.vp, p.henry, tip, prefs)}</details>`;
 }
 
 /** Runs for a formula in formula style (digits lowered). */

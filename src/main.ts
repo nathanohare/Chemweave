@@ -97,7 +97,7 @@ import { analysisPrefs, setAnalysisPrefs, onAnalysisPrefs, parseAnalysisPrefs, c
 import { newCalc } from './chem/bench';
 import { dragRow } from './ui/row-drag';
 import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type AnalysisSettingsHost } from './ui/analysis-settings';
-import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, withNotes, countedRow, descriptorRuns, tiedDescriptorRuns, newDescriptors, nameHtml, type NameState } from './ui/analysis-panel';
+import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, withNotes, countedRow, descriptorRuns, tiedDescriptorRuns, newDescriptors, nameHtml, pkaMarks, pkaDrawingAtoms, openSections, reopenSections, type NameState } from './ui/analysis-panel';
 import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, placeUnderText, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
 import { keptRepeatGroups as everyRepeatGroup, visibleRepeatGroups as repeatGroups, expandNumbered, leftNumbered, withoutStrays, withoutIons as withoutIonBrackets, REPEAT_FILE_CAP, speciesDrawnOut, hasNumbered, unitMissText, movedCuts, labelBrackets, pairsOf, unpairedRepeats, unpairedRepeatAtoms, unpairedRepeatText, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, POLYMER_NAME, REPEAT_LEFT_SMILES, unitOf, type RepeatGroup, repeatLoss } from './chem/polymer';
@@ -21352,7 +21352,7 @@ async function fragmentAt(p: { x: number; y: number }, q: { x: number; y: number
 
 let analysisTimer = 0;
 /** The structures last analysed, for the panel's buttons. */
-let lastAnalysis: { results: LookedUp[]; frags: Set<number>[]; /** The text boxes counted with each: a structure's ions, or, with no structure (an empty set of atoms), the text itself. */ texts: number[][]; molblocks: string[]; /** Each structure's molfile with its dative bonds kept, which says the isomer a SMILES doesn't (casKey). */ isomers?: string[]; /** The drawing it was made in. */ shown: object; /** The drawing's version it was worked out for. */ version: number; /** And its count of restored versions (a restore can set the version back). */ restores: number } | null = null;
+let lastAnalysis: { results: LookedUp[]; frags: Set<number>[]; /** Each structure's drawing atom for each of its molfile's. */ maps: number[][]; /** The text boxes counted with each: a structure's ions, or, with no structure (an empty set of atoms), the text itself. */ texts: number[][]; molblocks: string[]; /** Each structure's molfile with its dative bonds kept, which says the isomer a SMILES doesn't (casKey). */ isomers?: string[]; /** The drawing it was made in. */ shown: object; /** The drawing's version it was worked out for. */ version: number; /** And its count of restored versions (a restore can set the version back). */ restores: number } | null = null;
 /** The ion for m/z, the isotope pattern and the HRMS text: picked in the m/z row of the Analysis panel. */
 const adductSel = { value: COMMON_ADDUCTS[0] };
 $('#analysis-body').addEventListener('change', (e) => {
@@ -21436,6 +21436,32 @@ $('#analysis-body').addEventListener('click', (e) => {
   if (settings) { analysisSettingsAt(settings.dataset.analysisSettings === 'descriptors' ? 'descriptors' : 'rows'); settingsWindow.open('analysis'); return; }
   const calc = t.closest<HTMLElement>('[data-analysis-calc]');
   if (calc) { void editLabCalc(calc.dataset.analysisCalc === 'new' ? null : calc.dataset.analysisCalc!); }
+});
+
+/** Mark a pKa site (and number its fellows), or one of its reasons' atoms, on the drawing; or, with no site, nothing. */
+function markPka(site: HTMLElement | null, reason?: string): void {
+  if (!site?.isConnected) { editor.markAtoms([]); return; }
+  const [i, at] = site.dataset.pkaSite!.split(':').map(Number);
+  const last = lastAnalysis, r = last?.results[i];
+  // (a drawing changed since: the panel is about to be written anew)
+  if (!last || !r?.props || last.shown !== doc.contentsKey || last.version !== doc.version) return;
+  const ids = pkaDrawingAtoms(readMolfile(last.molblocks[i])?.atoms ?? [], last.maps[i], r.props.atoms);
+  const { atoms, numbers } = pkaMarks(r.props.pka, at, reason);
+  const drawn = (k: number) => (ids[k] >= 0 ? [ids[k]] : []);
+  editor.markAtoms(atoms.flatMap(drawn), numbers.flatMap((n) => drawn(n.atom).map((id) => ({ id, text: n.text }))));
+}
+for (const [over, out] of [['pointerover', 'pointerout'], ['focusin', 'focusout']]) {
+  const at = (t: EventTarget | null) => (t instanceof Element ? t.closest<HTMLElement>('[data-pka-reason]') : null);
+  $('#analysis-body').addEventListener(over, (e) => { const li = at(e.target); if (li) markPka(li.closest('[data-pka-site]'), li.dataset.pkaReason); });
+  $('#analysis-body').addEventListener(out, (e) => {
+    const li = at(e.target);
+    if (li && at((e as MouseEvent).relatedTarget) !== li) markPka(li.closest('[data-pka-site]'));
+  });
+}
+$('#analysis-body').addEventListener('click', (e) => {
+  const site = (e.target as HTMLElement).closest('summary')?.parentElement;
+  // (the click comes before the section opens or closes)
+  if (site instanceof HTMLDetailsElement && site.dataset.pkaSite) markPka(site.open ? null : site);
 });
 
 /** Add Lab Calculation… (or edit one): its amount and what to show, then it is a row of the panel. */
@@ -22074,7 +22100,8 @@ async function runAnalysis(force: boolean): Promise<void> {
   const lookupsFailed = results.some((r) => (r as LookedUp).lookupFailed);
   if (lookupsFailed && !lookupsTriedAgain) setTimeout(() => scheduleAnalysis(true), 1500);
   lookupsTriedAgain = lookupsFailed;
-  lastAnalysis = { results, frags, texts: extras.map((l) => l.map((c) => c.id)), molblocks: exports.map((e) => e.molblock), isomers: frags.map((ids) => (ids.size ? drawnOutMolfile(doc, ids, { coordination: true }).molblock : '')), shown: shownKey, version: shownVersion, restores: shownRestores };
+  const wasOpen = openSections(panel), sameAsShown = !!lastAnalysis && lastAnalysis.results.length === results.length && results.every((r, i) => r.smiles === lastAnalysis!.results[i].smiles);
+  lastAnalysis = { results, frags, maps: exports.map((e) => e.map), texts: extras.map((l) => l.map((c) => c.id)), molblocks: exports.map((e) => e.molblock), isomers: frags.map((ids) => (ids.size ? drawnOutMolfile(doc, ids, { coordination: true }).molblock : '')), shown: shownKey, version: shownVersion, restores: shownRestores };
   // once the namer is running, every structure analysed gets its name without asking
   const prefs = analysisPrefs();
   const nameShown = prefs.autoName && prefs.rows.some((x) => x.key === 'name' && x.on);
@@ -22120,6 +22147,7 @@ async function runAnalysis(force: boolean): Promise<void> {
       cas: lookup && lookupOf(r) ? casHtml(casStateOf(lookupOf(r), lastAnalysis?.isomers?.[i]), i) : undefined,
     }), notes);
   }).join('') + (more ? `<p class="muted small">and ${more} more selected (the first ${ANALYZED_AT_ONCE} are analyzed)</p>` : '');
+  reopenSections(panel, wasOpen, sameAsShown);
   if (analysisCustomize) { panel.insertAdjacentHTML('afterbegin', CUSTOMIZE_BAR); upgradeInfoIcons(panel); }
   infoFromAttrs(panel);
   const nmrOn = prefs.rows.some((x) => x.key === 'nmr' && x.on);

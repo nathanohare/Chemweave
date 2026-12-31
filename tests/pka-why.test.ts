@@ -108,7 +108,7 @@ describe('what the words say', () => {
   it('para nitro shares the phenolate charge, meta nitro only pulls', () => {
     const p = acid(phenol, pNO2), m = acid(phenol, mNO2);
     expect(p.classes).toEqual(['resonance', 'induction']);
-    expect(says(p)).toMatch(/spreads onto its oxygens/);
+    expect(says(p)).toMatch(/lone pair spreads onto its oxygens too, which stabilizes it/);
     expect(m.classes).toEqual(['induction']);
     expect(says(m)).toMatch(/From the meta position it can't share the charge by resonance/);
   });

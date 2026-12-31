@@ -220,6 +220,8 @@ function groupAt(g: Graph, x: number, from: number, kind: Kind): { key: string; 
     if (rest.some((b) => isCarbonyl(g, b) || g.z[b] === 16)) return { key: 'NHCOR', atoms: [x] };
     if (g.chg[x] > 0) return { key: g.hs[x] ? 'NH3' : 'NMe3', atoms: [x] };
     // an amine on sp3 carbon next to an acid is protonated at the pH where the acid loses its hydrogen
+    // (one in a guanidine or amidine is no amine, and has no constant of its own here)
+    if (!g.arom.has(from) && rest.some((b) => g.nb[b].some((c) => c.bo === 2 && g.z[c.to] === 7))) return null;
     const alkylAmine = !g.arom.has(from) && to(g, x).every((b) => sp3Carbon(g, b));
     if (kind === 'acid' && alkylAmine) return { key: 'NH3', atoms: [x] };
     return { key: g.hs[x] === 2 ? 'NH2' : 'NR2', atoms: [x] };
@@ -343,9 +345,9 @@ function atomsInWords(g: Graph, atoms: number[]): string {
 }
 
 /** How good a set of atoms is at sharing charge: electronegative atoms far ahead of carbon, each further one adding less. */
-function sharing(g: Graph, atoms: number[]): number {
+function sharing(g: Graph, atoms: number[], more = 0): number {
   const hetero = atoms.filter((x) => g.z[x] !== 6).map((x) => (g.z[x] === 7 ? 3.5 : 6)).sort((p, q) => q - p);
-  const carbons = atoms.length - hetero.length;
+  const carbons = atoms.length - hetero.length + more;
   return hetero.reduce((s, w, i) => s + w * 0.55 ** i, 0) + (1.2 * 0.55 ** hetero.length * (1 - 0.8 ** carbons)) / 0.2;
 }
 
@@ -423,7 +425,9 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
 
   // ---- resonance at the site
   const has = (s: Site) => s.core.length > 0;
-  const better = sharing(t.g, t.core) - sharing(r.g, r.core);
+  // (a nitrogen in the ring is told as a group of its own, below: here it counts as the ring atom it replaces)
+  const aza = (s: Site) => s.groups.filter((q) => q.key === 'aza' && q.shares).length;
+  const better = sharing(t.g, t.core, aza(t)) - sharing(r.g, r.core, aza(r));
   if (Math.abs(better) > 0.4 && !(ra !== ta && Math.abs(better) < 6)) {
     const spread = (s: Site) => atomsInWords(s.g, [s.a, ...s.core]);
     const atoms = t.core;
@@ -483,9 +487,9 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
   const left = (mine: Group[], theirs: Group[]) => { const rest = [...theirs]; return mine.filter((q) => { const i = rest.findIndex((o) => o.key === q.key && o.place === q.place && !!o.twisted === !!q.twisted); if (i < 0) return true; rest.splice(i, 1); return false; }); };
   let more = left(t.groups, r.groups), fewer = left(r.groups, t.groups);
   // the same group in another place: one reason about the distance or the position, not a gain and a loss
-  if (r.family === t.family) {
+  {
     for (const q of [...more]) {
-      const o = fewer.find((x) => x.key === q.key && x.place !== q.place);
+      const o = r.family === t.family || CHARGED.has(q.key) ? fewer.find((x) => x.key === q.key && x.place !== q.place) : undefined;
       if (!o || more.filter((x) => x.key === q.key).length > 1) continue;
       const pq = pullOf(t, q), po = pullOf(r, o);
       const name = GROUP_NAME[q.key]?.[0];
@@ -496,6 +500,8 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
       if (typeof q.place === 'number' && typeof o.place === 'number') {
         const nearer = q.place < o.place;
         add(CHARGED.has(q.key) ? 'charge' : 'induction', diff, `The ${name} is ${nearer ? 'closer to' : 'farther from'} the ${acid ? 'acidic hydrogen' : 'nitrogen'} than in ${ref.name}. Its effect fades with each bond in between, so here it is ${nearer ? 'stronger' : 'weaker'}.`, q.atoms);
+      } else if (q.key === 'Me' || q.key === 'alkyl') {
+        add('induction', diff, `The ${name} is ${q.place} instead of ${o.place}, and pushes ${diff > 0 ? 'more' : 'less'} electron density toward the ${acid ? 'negative charge' : 'nitrogen'} from there.`, q.atoms);
       } else {
         add('induction', pq.sigma - po.sigma, `The ${name} acts through the σ bonds from the ${q.place} position instead of ${o.place}.`, q.atoms);
         if (q.shares !== o.shares && Math.abs(pq.pi - po.pi) > 0.1) add('resonance', pq.pi - po.pi, q.shares ? `From the ${q.place} position the ${name} shares the ${acid ? 'negative charge' : 'lone pair'} by resonance. From ${o.place} it can't.` : `From the ${q.place} position the ${name} can't share the ${acid ? 'negative charge' : 'lone pair'}: no resonance structure puts it on that ring carbon. From ${o.place} it can.`, q.atoms);
@@ -512,14 +518,17 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
     const name = GROUP_NAME[q.key]?.[0] ?? 'group';
     add('resonance', pullOf(t, q).pi - pullOf(r, o).pi, `In ${q.twisted ? target.name : ref.name}, the groups on both sides of the ${name} crowd it out of the plane of the ring. Resonance needs the two to be flat, so the ${name} shares less of the ${acid ? 'negative charge' : 'lone pair'}${q.twisted ? '' : ' there than it does here'}.`, q.atoms);
   }
-  const byKind = (groups: Group[]) => { const m = new Map<string, Group[]>(); for (const q of groups) { const k = `${q.key}|${q.place}|${q.twisted}`; m.set(k, [...(m.get(k) ?? []), q]); } return [...m.values()]; };
+  const byKind = (groups: Group[]) => { const m = new Map<string, Group[]>(); for (const q of groups) { const k = `${q.key}|${typeof q.place === 'number' ? 'chain' : q.place}|${q.twisted}`; m.set(k, [...(m.get(k) ?? []), q]); } return [...m.values()]; };
   const describe = (s: Site, same: Group[], sign: 1 | -1) => {
-    const q = same[0], n = same.length, words = GROUP_NAME[q.key];
+    // (an acid beside an amine has lost its H⁺ long before the amine loses the one it took)
+    const lostH = !acid && same[0].key === 'CO2H' && s.family === 'amine' && target.pka > 6;
+    const q = same[0], n = same.length, words = lostH ? GROUP_NAME['O-'] : GROUP_NAME[q.key];
     if (!words) return;
     // an alkyl group for a hydrogen along a chain is counted under solvation, below
     if ((q.key === 'Me' || q.key === 'alkyl') && typeof q.place === 'number') return;
     // (the ring at the end of a phenol or an aniline is its resonance; only where the site has none is it a pull)
-    const { sigma, pi } = pullOf(s, q);
+    // (along a chain, near and far ones together, each counting for as much as it pulls)
+    const sigma = same.reduce((sum, x) => sum + pullOf(s, x).sigma, 0) / n, { pi } = pullOf(s, q);
     const damp = (1 - 0.85 ** n) / 0.15;
     const it = sign > 0 ? cap(many(n, words)) : `${cap(ref.name)} has ${many(n, words).replace(/^the /, n === 1 ? (/^([aeiou]|NH|OH)/.test(words[0]) ? 'an ' : 'a ') : '')} that`;
     const s1 = n === 1 || sign < 0 ? 's' : '';
@@ -539,7 +548,7 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
     if (Math.abs(sigma) >= 0.03) {
       const text = q.key === 'Me' || q.key === 'alkyl'
         ? `${it}${place} push${s1 ? 'es' : ''} electron density toward the ${acid ? 'negative charge, which destabilizes the conjugate base' : 'nitrogen, which stabilizes the protonated form'}.`
-        : pulls ? `${it}${place} pull${s1} electron density away through the σ bonds (induction${sBonds ? `: its ${q.key === 'alkynyl' ? 'sp' : 'sp²'} carbon is more electronegative than an sp³ carbon` : ''}), which ${acid ? `stabilizes the negative charge` : 'destabilizes the positive charge of the protonated form'}.`
+        : pulls ? `${it}${lostH ? ' (the acid has lost its H⁺ at this pH)' : ''}${place} pull${s1} electron density away through the σ bonds (induction${sBonds ? `: its ${q.key === 'alkynyl' ? 'sp' : 'sp²'} carbon is more electronegative than an sp³ carbon` : ''}), which ${acid ? `stabilizes the negative charge` : 'destabilizes the positive charge of the protonated form'}.`
           : `${it}${place} push${s1 ? 'es' : ''} electron density toward the site.`;
       const cant = q.place === 'meta' && ACCEPTOR.has(q.key) && s.ring?.direct && s.family !== 'pyridine' ? ` From the meta position it can't share the ${acid ? 'charge' : 'lone pair'} by resonance.` : '';
       add('induction', sign * sigma * damp, text + cant + lost, atoms);
@@ -549,7 +558,7 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
     if (pi < 0 && ACCEPTOR.has(q.key)) {
       const oxygens = q.key === 'NO2' ? 'its oxygens' : q.key === 'CN' ? 'its nitrogen' : q.key === 'SO2R' ? 'the sulfonyl oxygens' : 'its C=O oxygen';
       add('resonance', sign * pi * damp, (q.shares && s.ring?.direct
-        ? acid ? `${it}, being ${q.place}, sit${s1} where resonance puts the negative charge, so the charge spreads onto ${oxygens} too.` : `${it}, being ${q.place}, take${s1} the nitrogen lone pair onto ${oxygens} by resonance. That stabilizes the free base, and protonation ends it.`
+        ? acid ? `${it}, being ${q.place}, sit${s1} where resonance puts the negative charge. The conjugate base's lone pair spreads onto ${oxygens} too, which stabilizes it.` : `${it}, being ${q.place}, take${s1} the nitrogen lone pair onto ${oxygens} by resonance. That stabilizes the free base, and protonation ends it.`
         : acid ? `${it} also draw${s1} π electrons out of the ring from the ${q.place} position, which leaves the ring carbon beside the CO₂⁻ more positive. The charge itself stays on the two carboxylate oxygens.`
           : `${it} also draw${s1} π electrons out of the ring from the ${q.place} position, which destabilizes the positive charge on the ring nitrogen.`) + meantime + lost, atoms);
     } else if (pi > 0 && LONE_PAIR.has(q.key)) {
@@ -643,7 +652,8 @@ function verdictOf(ref: PkaSubject, target: PkaSubject, kind: Kind, all: Factor[
   const classes = (l: Factor[]) => [...new Set(l.map((f) => f.cls))];
   const word = d < 0 ? 'lower' : 'higher';
   const unsure = target.range ? target.range.low <= ref.pka && target.range.high >= ref.pka : false;
-  if (Math.abs(d) < 0.1 || unsure) {
+  // (a quarter of a unit with nothing to explain it is within what an estimate can be off by)
+  if (Math.abs(d) < 0.1 || unsure || (Math.abs(d) < 0.25 && !all.length)) {
     const both = reasons.length && against.length;
     return { verdict: 'same', classes: classes(sorted), reasons, against, shared, summary: `${unsure && Math.abs(d) >= 0.1 ? `This estimate can't tell the two apart: ${ref.name}'s value is inside its range.` : `About the same as ${ref.name}.`}${both ? ' These effects work against each other:' : ''}` };
   }

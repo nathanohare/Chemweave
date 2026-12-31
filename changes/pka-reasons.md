@@ -1,1 +1,1 @@
-Under the hood: Analysis: the reasons behind a pKa difference (resonance, induction and the other textbook effects) are worked from the two structures, ready for the panel to show.
+Added: Analysis: Properties ranks a molecule's acidic and basic sites, the strongest first, and explains each one: why it is more acidic or basic than the next site, and why its pKa differs from a simple compound's measured value (resonance, induction, a nearby charge and the other textbook effects). The sites are numbered on the drawing, and pointing at a reason marks its atoms.
