@@ -88,8 +88,8 @@ export function grammarIssues(text: string): GrammarIssue[] {
     if (m[1] === '.' && /\d$|\.\p{L}$|\b\p{L}$/u.test(text.slice(Math.max(0, m.index! - 4), m.index!))) continue;
     const word = m[3];
     if (/^(?:n|i|s|t|o|m|p|d|l|cis|trans|syn|anti|endo|exo|tert|sec|iso|neo|rac|meso|ipso|erythro|threo|mCPBA|pH|pKa|mL|mg|mmol|μ)$/.test(word) || /^[a-z][A-Z]/.test(word)) continue;
-    // (a symbol: "λ is the wavelength")
-    if (/^\p{Script=Greek}$/u.test(word)) continue;
+    // (a symbol: "λ is the wavelength", "δH 7.26")
+    if (/^\p{Script=Greek}/u.test(word)) continue;
     const first = Array.from(word)[0];
     const upper = first.toUpperCase();
     if (upper === first) continue;

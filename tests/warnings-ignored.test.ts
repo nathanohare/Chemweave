@@ -20,6 +20,8 @@ import { newDocument, objectRun, runStyleOf } from '../src/document/document';
 import { Workbook } from '../src/sheet/workbook';
 import { writeXlsx, readXlsx } from '../src/io/xlsx';
 import { extractDrawing, insertDrawing } from '../src/io/clipboard';
+import { copiedDrawing } from '../src/io/extract-drawing';
+import { embedDrawingOf } from '../src/io/picture-embed';
 import { plainMeasure } from '../src/chem/reaction';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 30]);
@@ -192,6 +194,7 @@ describe('a type turned off for a file', () => {
     const doc = new Doc();
     crowded(doc);
     expect(writeCdxml(doc)).not.toMatch(/warnings off|ignored text|warnings ignored|IgnoreWarnings/);
+    doc.edit('texts', () => { for (const text of ['A stirrd solution of PdCl2', 'for a\u00a0\n“hour” & <more>']) doc.addCaption({ x: 300, y: 300, runs: [{ text }] } as never); });
     doc.edit('Turn Off Warning', () => doc.setStyle({ ...doc.style, warningsOff: OFF, textIgnored: SLIPS }));
     expect(types(doc)).toEqual([]);
     // (the tags of the page are kept on its first text, as other programs drop the page's own)
@@ -203,6 +206,28 @@ describe('a type turned off for a file', () => {
     expect(types(back)).toEqual([]);
     doc.undo();
     expect(types(doc)).toEqual(['structure.too-many-bonds']);
+  });
+
+  it('ignored words go with a copy or a picture only when what is copied has them', () => {
+    const doc = new Doc(), KEY = 'text.extra-space|Project Example';
+    let atom = 0, words = 0, cell = 0;
+    doc.edit('Draw', () => {
+      atom = doc.addAtom(100, 100).id;
+      words = doc.addCaption({ x: 300, y: 300, runs: [{ text: 'Project  ' }, { text: 'Example is new' }] } as never).id;
+      cell = doc.addShape({ kind: 'rect', x1: 0, y1: 0, x2: 50, y2: 50, table: { cols: [10], head: 0, notes: [{ text: 'stirrd' }], rows: [[{ runs: [] }]] } } as never).id;
+      doc.setStyle({ ...doc.style, textIgnored: [KEY, 'text.misspelled|stirrd', 'text.misspelled|goneword'] });
+    });
+    const sel = (more: object) => ({ atoms: new Set<number>(), bonds: new Set<number>(), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>(), ...more });
+    const ignoredIn = (cdxml: string) => readCdxml(cdxml).doc.style.textIgnored;
+    const written = (more: object) => writeCdxml(copiedDrawing(doc, sel(more)));
+    expect(written({ atoms: new Set([atom]) })).not.toMatch(/Example|stirrd|goneword|ignored text/);
+    expect(ignoredIn(written({ captions: new Set([words]) }))).toEqual([KEY]);
+    expect(ignoredIn(written({ shapes: new Set([cell]) }))).toEqual(['text.misspelled|stirrd']);
+    // (the whole drawing: not the words of text deleted since, or of what is hidden)
+    expect(ignoredIn(writeCdxml(doc))).toEqual([KEY, 'text.misspelled|stirrd']);
+    doc.edit('Hide', () => doc.updateCaption(words, { hidden: true }));
+    expect(writeCdxml(embedDrawingOf(doc))).not.toMatch(/Example/);
+    expect(doc.style.textIgnored).toHaveLength(3);
   });
 
   it('is not carried into another file with a copy', () => {
