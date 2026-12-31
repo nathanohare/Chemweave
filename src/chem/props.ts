@@ -8,7 +8,8 @@ import { SYMBOLS } from './elements';
 import { leftOutStereo } from './left-out-stereo';
 import { cxForEngine } from './reaction-io';
 import { joback, esolLogS, vapourPressure, fishtine, henryConstant, oneCompound, jobackTb, type JobackResult } from './analysis';
-import { estimatePka, type PkaSite } from './pka';
+import { estimatePka, type PkaSite, type PkaExtras } from './pka';
+import { detailedFrom, type PkaResult } from './pka-estimate';
 import type { MolProps } from '../sheet/properties';
 
 /**
@@ -209,6 +210,9 @@ export interface PanelProps {
   henry: number | null;
   /** Estimated acidic and basic sites. */
   pka: PkaSite[];
+  /** Every site with its range and solvent, the weak C–H the rules give no number for, and the
+   *  sites left out. */
+  pkaDetail?: PkaResult;
   /** Estimated density as a liquid or solid, g/mL (Girolami); null when it can't be estimated. */
   density: number | null;
   /** The structure has a wildcard (*) or other atom of no known element: no ion, isotope pattern or elemental analysis. */
@@ -260,8 +264,11 @@ export function panelProps(RDKit: any, mol: any): PanelProps {
   const tb = jobackTb(jb);
   const vp = tb === null ? null : vapourPressure(tb, fishtine(jb.groups), jb.tm);
   let pka: PkaSite[];
+  let pkaDetail: PkaResult | undefined;
   try {
-    pka = estimatePka(json);
+    const extras: PkaExtras = { weakCH: [], candidates: [] };
+    pka = estimatePka(json, extras);
+    pkaDetail = detailedFrom(pka, extras);
   } catch {
     pka = [];
   }
@@ -277,6 +284,7 @@ export function panelProps(RDKit: any, mol: any): PanelProps {
     counts, weights, clogp: one ? d.CrippenClogP : null, mr: one ? d.CrippenMR : null, tpsa: d.tpsa, hbd: d.lipinskiHBD, hba: d.lipinskiHBA,
     rotb: d.NumRotatableBonds, heavy: d.NumHeavyAtoms, fsp3: d.FractionCSP3, joback: jb,
     logS, vp, henry: vp === null || logS === null ? null : henryConstant(vp, logS), pka,
+    ...(pkaDetail ? { pkaDetail } : {}),
   };
 }
 

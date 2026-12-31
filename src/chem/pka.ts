@@ -82,8 +82,58 @@ const AMINE_INC: Record<string, [number, number]> = {
 
 const r1 = (x: number) => Math.round(x * 10) / 10;
 
+/** A compound whose measured value stands for a class of weak carbon acids: its name, SMILES, the atom
+ *  (RDKit's index in that SMILES) whose hydrogen comes off, the value, its solvent and its paper. */
+export interface PkaParent { name: string; smiles: string; atom: number; value: number; solvent: 'water' | 'DMSO'; reference: string }
+
+/** A C–H whose class is known but whose own value is not: weaker acids (most above 16 in water)
+ *  that the rules above give no number for. `value` is the class parent's measured value, good
+ *  for putting sites in order and not for showing as this molecule's pKa. */
+export interface WeakCHSite { atom: number; value: number; solvent: 'water' | 'DMSO'; cls: string; parent: PkaParent; features: string[] }
+
+/** What `estimatePka` can also report when asked: the weak C–H sites, and every atom that could
+ *  give up or take a proton (O, S, Se or N with a hydrogen; an amine or a pyridine-type N), so a
+ *  caller can tell which of them got no estimate. */
+export interface PkaExtras { weakCH: WeakCHSite[]; candidates: number[] }
+
+// The class parents and their papers, as the Knowledge Base's Key pKa Values give them
+// (src/kb/pka-key.json), except the carboxylic acid and amide C–H, from Bell, The Proton in
+// Chemistry; tests/pka-detailed.test.ts checks every one against src/kb/pka-key.json. Water
+// where the table has a water value, otherwise DMSO, never converted from one to the other.
+/** A C–H that is activated by something no class covers: reported as left out. */
+const UNCLASSIFIED = { cls: '', features: [] as string[] };
+
+export const CH_PARENTS: Record<string, PkaParent> = {
+  aldehyde: { name: 'Acetaldehyde', smiles: 'CC=O', atom: 0, value: 16.7, solvent: 'water', reference: 'Chiang et al., J. Am. Chem. Soc. 1987, 109, 4000' },
+  ketone: { name: 'Acetone', smiles: 'CC(C)=O', atom: 0, value: 19.16, solvent: 'water', reference: 'Chiang, Kresge, Tang and Wirz, J. Am. Chem. Soc. 1984, 106, 460' },
+  ester: { name: 'Ethyl acetate', smiles: 'CCOC(C)=O', atom: 4, value: 25.6, solvent: 'water', reference: 'Amyes and Richard, J. Am. Chem. Soc. 1996, 118, 3129' },
+  'carboxylic acid': { name: 'Acetic acid', smiles: 'CC(=O)O', atom: 0, value: 24, solvent: 'water', reference: 'Bell, The Proton in Chemistry, Cornell University Press' },
+  amide: { name: 'Acetamide', smiles: 'CC(N)=O', atom: 0, value: 25, solvent: 'water', reference: 'Bell, The Proton in Chemistry, Cornell University Press' },
+  nitrile: { name: 'Acetonitrile', smiles: 'CC#N', atom: 0, value: 28.9, solvent: 'water', reference: 'Richard, Williams and Gao, J. Am. Chem. Soc. 1999, 121, 715' },
+  'benzylic nitrile': { name: 'Phenylacetonitrile', smiles: 'N#CCc1ccccc1', atom: 2, value: 21.9, solvent: 'DMSO', reference: 'Bordwell et al., J. Org. Chem. 1977, 42, 321' },
+  sulfone: { name: 'Dimethyl sulfone', smiles: 'CS(C)(=O)=O', atom: 0, value: 31.1, solvent: 'DMSO', reference: 'Bordwell, Acc. Chem. Res. 1988, 21, 456' },
+  'aryl sulfone': { name: 'Methyl phenyl sulfone', smiles: 'CS(=O)(=O)c1ccccc1', atom: 0, value: 29.0, solvent: 'DMSO', reference: 'Matthews et al., J. Am. Chem. Soc. 1975, 97, 7006' },
+  sulfoxide: { name: 'Dimethyl sulfoxide', smiles: 'CS(C)=O', atom: 0, value: 35.1, solvent: 'DMSO', reference: 'Matthews et al., J. Am. Chem. Soc. 1975, 97, 7006' },
+  cyclopentadiene: { name: 'Cyclopentadiene', smiles: 'C1=CCC=C1', atom: 2, value: 18.0, solvent: 'DMSO', reference: 'Bordwell et al., J. Org. Chem. 1981, 46, 632' },
+  indene: { name: 'Indene', smiles: 'C1=Cc2ccccc2C1', atom: 8, value: 20.1, solvent: 'DMSO', reference: 'Bordwell and Drucker, J. Org. Chem. 1980, 45, 3325' },
+  fluorene: { name: 'Fluorene', smiles: 'c1ccc2c(c1)Cc1ccccc1-2', atom: 6, value: 22.6, solvent: 'DMSO', reference: 'Matthews et al., J. Am. Chem. Soc. 1975, 97, 7006' },
+  'terminal alkyne': { name: 'Phenylacetylene', smiles: 'C#Cc1ccccc1', atom: 0, value: 28.8, solvent: 'DMSO', reference: 'Matthews et al., J. Am. Chem. Soc. 1975, 97, 7006' },
+  'one aryl': { name: 'Toluene', smiles: 'Cc1ccccc1', atom: 0, value: 43, solvent: 'DMSO', reference: 'Bordwell et al., J. Org. Chem. 1977, 42, 1817' },
+  'two aryls': { name: 'Diphenylmethane', smiles: 'c1ccc(Cc2ccccc2)cc1', atom: 4, value: 32.3, solvent: 'DMSO', reference: 'Bordwell et al., J. Am. Chem. Soc. 1975, 97, 442' },
+  'three aryls': { name: 'Triphenylmethane', smiles: 'c1ccc(C(c2ccccc2)c2ccccc2)cc1', atom: 4, value: 30.6, solvent: 'DMSO', reference: 'Matthews et al., J. Am. Chem. Soc. 1975, 97, 7006' },
+  allylic: { name: 'Propene', smiles: 'C=CC', atom: 2, value: 44, solvent: 'DMSO', reference: 'Bordwell, Acc. Chem. Res. 1988, 21, 456' },
+  'aryl dithiane': { name: '2-Phenyl-1,3-dithiane', smiles: 'c1ccc(C2SCCCS2)cc1', atom: 4, value: 30.7, solvent: 'DMSO', reference: 'Bordwell et al., J. Org. Chem. 1977, 42, 326' },
+  dithiane: { name: '1,3-Dithiane', smiles: 'C1CSCSC1', atom: 3, value: 39, solvent: 'DMSO', reference: 'Bordwell et al., J. Am. Chem. Soc. 1986, 108, 7310' },
+  'phosphonium ylide': { name: 'Methyltriphenylphosphonium', smiles: 'C[P+](c1ccccc1)(c1ccccc1)c1ccccc1', atom: 0, value: 22.4, solvent: 'DMSO', reference: 'Zhang and Bordwell, J. Am. Chem. Soc. 1994, 116, 968' },
+  'benzylic phosphonium ylide': { name: 'Benzyltriphenylphosphonium', smiles: 'c1ccc(C[P+](c2ccccc2)(c2ccccc2)c2ccccc2)cc1', atom: 4, value: 17.4, solvent: 'DMSO', reference: 'Zhang and Bordwell, J. Am. Chem. Soc. 1994, 116, 968' },
+  'acyl phosphonium ylide': { name: 'Phenacyltriphenylphosphonium', smiles: 'O=C(C[P+](c1ccccc1)(c1ccccc1)c1ccccc1)c1ccccc1', atom: 2, value: 6.0, solvent: 'DMSO', reference: 'Zhang and Bordwell, J. Am. Chem. Soc. 1994, 116, 968' },
+  'ester phosphonium ylide': { name: '(Ethoxycarbonylmethyl)triphenylphosphonium', smiles: 'CCOC(=O)C[P+](c1ccccc1)(c1ccccc1)c1ccccc1', atom: 5, value: 8.5, solvent: 'DMSO', reference: 'Zhang and Bordwell, J. Am. Chem. Soc. 1994, 116, 968' },
+  thiazolium: { name: '3,4-Dimethylthiazolium (C2–H)', smiles: 'Cc1csc[n+]1C', atom: 4, value: 16.5, solvent: 'DMSO', reference: 'Bordwell and Satish, J. Am. Chem. Soc. 1991, 113, 985' },
+  imidazolium: { name: '1,3-Dimethylimidazolium (C2–H)', smiles: 'Cn1cc[n+](C)c1', atom: 6, value: 23.0, solvent: 'water', reference: 'Amyes et al., J. Am. Chem. Soc. 2004, 126, 4366' },
+};
+
 /** Estimated pKa values of a molecule given as RDKit JSON: acids first (most acidic first), then bases. */
-export function estimatePka(json: string): PkaSite[] {
+export function estimatePka(json: string, extras?: PkaExtras): PkaSite[] {
   const j = JSON.parse(json);
   const defs = j.defaults ?? {};
   const mol: JsonMol = j.molecules[0];
@@ -558,7 +608,113 @@ export function estimatePka(json: string): PkaSite[] {
       }
     }
   }
+  if (extras) {
+    const withAcid = new Set(sites.filter((s) => s.kind === 'acid').map((s) => s.atom));
+    for (let a = 0; a < n; a++) {
+      if (z[a] !== 6 || !hs[a] || withAcid.has(a)) continue;
+      const c = weakCHClass(a);
+      if (c === UNCLASSIFIED) extras.candidates.push(a);
+      else if (c) extras.weakCH.push({ atom: a, value: CH_PARENTS[c.cls].value, solvent: CH_PARENTS[c.cls].solvent, cls: c.cls, parent: CH_PARENTS[c.cls], features: c.features });
+    }
+    for (let a = 0; a < n; a++) {
+      if ((z[a] === 8 || z[a] === 16 || z[a] === 34 || z[a] === 7) && hs[a]) extras.candidates.push(a);
+      else if (z[a] === 7 && !hs[a] && chg[a] === 0 && (amineN(a) || (arom.has(a) && deg(a) === 2))) extras.candidates.push(a);
+    }
+  }
   const acids = sites.filter((s) => s.kind === 'acid').sort((p, q) => p.pka - q.pka);
   const bases = sites.filter((s) => s.kind === 'base').sort((p, q) => q.pka - p.pka);
   return [...acids, ...bases];
+
+  /** A benzene ring with nothing but hydrogens and alkyl carbons on it, not fused to another. */
+  function plainPhenyl(b: number, from: number): boolean {
+    const r = ringsOf(b).find((x) => x.length === 6);
+    if (!r || !r.every((c) => z[c] === 6 && arom.has(c) && ringsOf(c).length === 1)) return false;
+    return r.every((c) => heavy(c).every((d) => d === from || r.includes(d) || (sp3C(d) && heavy(d).every((e) => z[e] === 6))));
+  }
+  /** A C=C with only carbons and hydrogens on it. */
+  function plainVinyl(b: number, from: number): boolean {
+    const o = nb[b].find(([d, bo]) => bo === 2 && z[d] === 6)?.[0];
+    return o !== undefined && [b, o].every((c) => heavy(c).every((d) => d === from || z[d] === 6));
+  }
+
+  /** The class of a C–H the rules give no value for, by what is on the carbon, and the features
+   *  that make it acidic (the ones an explanation names). Classes are tried from the most specific. */
+  function weakCHClass(a: number): { cls: string; features: string[] } | typeof UNCLASSIFIED | null {
+    // a terminal alkyne C–H (sp carbon)
+    if (nb[a].some(([b, bo]) => bo === 3 && z[b] === 6) && deg(a) === 1) return { cls: 'terminal alkyne', features: ['sp carbon'] };
+    // C2–H between N+ and S or N of an azolium ring (thiazolium, imidazolium): an ylide or carbene
+    if (arom.has(a)) {
+      const r5 = ringsOf(a).find((r) => r.length === 5);
+      if (!r5) return null;
+      const ns = heavy(a).filter((b) => r5.includes(b));
+      if (ns.length === 2 && ns.some((b) => z[b] === 7 && chg[b] > 0)) {
+        if (ns.some((b) => z[b] === 16)) return { cls: 'thiazolium', features: ['positive charge next to the carbon'] };
+        if (ns.every((b) => z[b] === 7)) return { cls: 'imidazolium', features: ['positive charge next to the carbon'] };
+      }
+      return null;
+    }
+    if (!sp3C(a)) return null;
+    const ks = heavy(a).map((b) => key(b, a));
+    const strong = ks.filter((k) => ['COR', 'CHO', 'CO2R', 'CO2H', 'CONR2', 'CN', 'SO2R', 'SOR', 'NO2'].includes(k));
+    const aryls = ks.filter((k) => k === 'aryl').length;
+    // a phosphonium next to the carbon: the ylide, moved further by what else is on the carbon
+    const pPlus = heavy(a).find((b) => z[b] === 15 && chg[b] > 0);
+    if (pPlus !== undefined) {
+      const others = heavy(a).filter((b) => b !== pPlus);
+      const ok = others.every((b) => { const k = key(b, a); return k === 'Me' || k === 'alkyl' || k === 'COR' || k === 'CO2R' || (k === 'aryl' && plainPhenyl(b, a)); });
+      if (!ok || strong.length > 1) return UNCLASSIFIED;
+      if (strong.includes('COR')) return { cls: 'acyl phosphonium ylide', features: ['positive charge next to the carbon', 'carbonyl'] };
+      if (strong.includes('CO2R')) return { cls: 'ester phosphonium ylide', features: ['positive charge next to the carbon', 'carbonyl'] };
+      return aryls ? { cls: 'benzylic phosphonium ylide', features: ['positive charge next to the carbon', 'aryl'] } : { cls: 'phosphonium ylide', features: ['positive charge next to the carbon'] };
+    }
+    // a ring whose anion is aromatic: all-carbon five-membered ring, every other ring atom sp2
+    for (const r of ringsOf(a)) {
+      if (r.length !== 5 || !r.every((b) => z[b] === 6)) continue;
+      const others = r.filter((b) => b !== a);
+      if (!others.every((b) => arom.has(b) || nb[b].some(([d, bo]) => bo === 2 && r.includes(d)))) continue;
+      const benzo = rings.filter((fr) => fr.length === 6 && fr.filter((b) => r.includes(b)).length === 2 && fr.every((b) => arom.has(b))).length;
+      const features = ['aromatic conjugate base', ...(benzo ? ['fused benzene ring'] : [])];
+      return { cls: benzo === 0 ? 'cyclopentadiene' : benzo === 1 ? 'indene' : 'fluorene', features };
+    }
+    if (strong.length >= 2 || strong.includes('NO2')) return null; // the rules above cover these
+    // between the two sulfurs of a 1,3-dithiane (in one six-membered ring), with at most a phenyl
+    const ss = heavy(a).filter((b) => key(b, a) === 'SR');
+    if (ss.length === 2 && !strong.length && ringsOf(a).some((r) => r.length === 6 && ss.every((b) => r.includes(b)))
+      && heavy(a).every((b) => ss.includes(b) || (key(b, a) === 'aryl' && plainPhenyl(b, a)))) {
+      return aryls ? { cls: 'aryl dithiane', features: ['two sulfurs', 'aryl'] } : { cls: 'dithiane', features: ['two sulfurs'] };
+    }
+    // Anything else on the carbon (a sulfide, an onium, a thiocarbonyl, a halogen, a phosphorus)
+    // or a substituted or fused aryl moves the value too far for one parent to stand for it: the
+    // site is left out rather than given a parent that could be ten or more units off.
+    const plain = new Set(['Me', 'alkyl', 'aryl', 'vinyl', ...strong]);
+    if (ks.some((k) => !plain.has(k))) return UNCLASSIFIED;
+    // two π groups that are not a single class (a doubly allylic or an allylic and benzylic C–H)
+    if (!strong.length && ks.includes('vinyl') && (aryls || ks.filter((k) => k === 'vinyl').length > 1)) return UNCLASSIFIED;
+    if (heavy(a).some((b) => key(b, a) === 'aryl' && !plainPhenyl(b, a))) return UNCLASSIFIED;
+    if (heavy(a).some((b) => key(b, a) === 'vinyl' && !plainVinyl(b, a))) return UNCLASSIFIED;
+    if (strong.length === 1) {
+      const k = strong[0];
+      const f = (x: string) => [x, ...(aryls ? ['aryl'] : [])];
+      if (k === 'CHO') return { cls: 'aldehyde', features: f('carbonyl') };
+      if (k === 'COR') return { cls: 'ketone', features: f('carbonyl') };
+      if (k === 'CO2R') return { cls: 'ester', features: f('carbonyl') };
+      if (k === 'CO2H') return { cls: 'carboxylic acid', features: f('carbonyl') };
+      if (k === 'CONR2') return { cls: 'amide', features: f('carbonyl') };
+      if (k === 'CN') return { cls: aryls ? 'benzylic nitrile' : 'nitrile', features: f('nitrile') };
+      if (k === 'SO2R' || k === 'SOR') {
+        // the group on the far side of S: a plain alkyl or phenyl only (a CF3 makes a triflone)
+        const s = heavy(a).find((b) => z[b] === 16)!;
+        if (chg[s] !== 0) return UNCLASSIFIED; // a sulfoxonium or sulfonium: an ylide, not a sulfoxide
+        const far = heavy(s).filter((b) => b !== a && z[b] !== 8);
+        if (!far.every((b) => (sp3C(b) && heavy(b).every((c) => c === s || z[c] === 6)) || (arom.has(b) && plainPhenyl(b, s)))) return UNCLASSIFIED;
+        if (k === 'SOR') return { cls: 'sulfoxide', features: f('sulfinyl') };
+        return { cls: far.some((b) => arom.has(b)) ? 'aryl sulfone' : 'sulfone', features: f('sulfonyl') };
+      }
+    }
+    if (aryls === 1) return { cls: 'one aryl', features: ['aryl'] };
+    if (aryls === 2) return { cls: 'two aryls', features: ['aryl', 'aryl'] };
+    if (aryls >= 3) return { cls: 'three aryls', features: ['aryl', 'aryl', 'aryl'] };
+    if (ks.includes('vinyl')) return { cls: 'allylic', features: ['vinyl'] };
+    return null;
+  }
 }

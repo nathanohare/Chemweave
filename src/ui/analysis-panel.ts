@@ -7,6 +7,7 @@ import type { DescriptorKey, TextRun } from '../model';
 import { parseAdduct, ionMz, MAX_ADDUCT_LENGTH, type Adduct } from '../chem/hrms';
 import { elementalAnalysis, ionCounts, isotopePattern, peakWindow, labeledCounts, labeledElementalAnalysis, labeledHill, labeledIon, nuclideMass, jobackTb, type IsotopePeak, type JobackResult } from '../chem/analysis';
 import type { PkaSite } from '../chem/pka';
+import type { PkaResult } from '../chem/pka-estimate';
 import { chargeAtEnd, chargeText, hasWildcard, hillFormula, withoutCharge } from '../chem/formula';
 import { electronPrefs, roman, sup, type MetalCount } from '../chem/electrons';
 import { nameRuns } from '../chem/namer';
@@ -235,13 +236,24 @@ function pkaRows(sites: PkaSite[]): string {
 const fmtPka = (x: number) => x.toFixed(1).replace('-', '−');
 
 /** Every site, when there are more than the two rows show. */
-function pkaSitesHtml(sites: PkaSite[]): string {
+function pkaSitesHtml(sites: PkaSite[], detail?: PkaResult): string {
+  // weak C–H sites (a class, no number of their own) and the sites no rule covers
+  const weak = detail?.sites.filter((s) => s.source === 'C-H class') ?? [];
+  const left = detail?.leftOut.length ?? 0;
   // (only when the rows above leave a site out: they show the most acidic and the most basic, so two
   // acid sites, or two base sites, need the list too)
-  if (sites.length <= new Set(sites.map((s) => s.kind)).size) return '';
+  if (sites.length <= new Set(sites.map((s) => s.kind)).size && !weak.length && !left) return '';
   const rows = sites.map((s) => `<tr><td>${s.kind === 'acid' ? 'Acid' : 'Base'}</td><td>${esc(s.group)}</td><td>${fmtPka(s.pka)}</td></tr>`);
-  return `<details class="pka-sites"><summary title="${esc(PKA_TIP + ' Each value is for that group alone; later protons of a polyprotic compound are not calculated.')}">All p<i>K</i><sub>a</sub> sites</summary><table>${rows.join('')}</table></details>`;
+  for (const s of weak) {
+    const p = s.parent;
+    const tip = p ? `Weak C–H acid: no value of its own. Its class starts from ${p.name}, measured ${p.value} in ${p.solvent} (${p.reference}).` : 'Weak C–H acid: no value of its own.';
+    const shown = s.approx ? `~${Math.round(s.orderValue)}` : `${fmtPka(s.range[0])}–${fmtPka(s.range[1])}`;
+    rows.push(`<tr><td>Acid</td><td title="${esc(tip)}">${esc(s.rule)}</td><td>${shown}${s.solvent === 'DMSO' ? ' <span class="muted">(DMSO)</span>' : ''}</td></tr>`);
+  }
+  const note = left ? `<p class="muted small" title="${esc('These atoms could lose or gain a proton, but no rule covers them, so the list may not be complete.')}">${left === 1 ? '1 site' : `${left} sites`} not estimated</p>` : '';
+  return `<details class="pka-sites"><summary title="${esc(PKA_TIP + ' Each value is for that group alone; later protons of a polyprotic compound are not calculated. Weak C–H acids show a range, or ~ for a rough value above 25; values in DMSO are never converted to water.')}">All p<i>K</i><sub>a</sub> sites</summary><table>${rows.join('')}</table>${note}</details>`;
 }
+
 
 /** Joback's critical constants and thermochemistry, and the volatility worked out from them. */
 function thermoHtml(jb: JobackResult, vp: number | null, henry: number | null, tip: string, prefs: AnalysisPrefs): string {
@@ -653,7 +665,7 @@ function propsHtml(r: FragmentResult, p: NonNullable<FragmentResult['props']>, p
       ${p.density === null || p.density === undefined ? '' : `<tr><th title="${esc(BENCH_TIPS.density)}">Density (est.)</th><td>${p.density.toFixed(2)} g/mL</td></tr>`}
       <tr><th title="Water solubility at 25 °C by Delaney's ESOL equation (J. Chem. Inf. Comput. Sci. 2004, 44, 1000), log mol/L. Typical error 0.8 log units.">logS (est.)</th><td>${p.logS === null ? '<span class="muted">—</span>' : `${p.logS.toFixed(2).replace('-', '−')} <span class="muted">(${solubility(p.logS, r.mw)})</span>`}</td></tr>
       ${pkaRows(p.pka)}
-      </table>${jb.missing ? `<p class="muted small">${esc(jb.missing)}</p>` : ''}${thermoHtml(jb, p.vp, p.henry, tip, prefs)}${pkaSitesHtml(p.pka)}</details>`;
+      </table>${jb.missing ? `<p class="muted small">${esc(jb.missing)}</p>` : ''}${thermoHtml(jb, p.vp, p.henry, tip, prefs)}${pkaSitesHtml(p.pka, p.pkaDetail)}</details>`;
 }
 
 /** Runs for a formula in formula style (digits lowered). */
