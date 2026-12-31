@@ -197,6 +197,8 @@ function organicUnit(formula: string): boolean {
   return ![...formula.matchAll(/[A-Z][a-z]?/g)].some((m) => isMetal(SYMBOLS.indexOf(m[0])));
 }
 
+/** Molecules of a solvent that end the bracket round an ion: "(H2O)]", "(H2O)2]". */
+const SOLVATE = /^\((?:[HD]2O|HOD|NH3|CH3OH|CD3OD|MeOH|EtOH|CH3CN|MeCN)\)\d{0,2}\]/;
 /**
  * The places of the digits and signs of the charges in `text` that are raised without being asked for
  * (labels of schemes and diagrams, converted ink): what Raise Charge Digits raises, less what is as
@@ -224,8 +226,8 @@ export function sureCharges(text: string): Set<number> {
     // (a plus is never a bond)
     const next = t.slice(i + 1, i + 3);
     if (t[i] !== '+' && (/^(?:>|\(?[\u0370-\u03ff\u00b5])/.test(next) || (count.length === 1 && !formula.endsWith(']') && /^(?:\[|\([A-Z[])/.test(next)))) continue;
-    // (nor inside a bracket that goes on after it, [Rh2-(cod)2], but with its state, [SO42-(aq)])
-    if (t[i] !== '+' && t[word - 1] === '[' && /^[([]/.test(next) && !STATE.test(t.slice(i + 1, i + 40))) continue;
+    // (nor inside a bracket that goes on after it, [Rh2-(cod)2], but with its state, [SO42-(aq)], or the solvent that ends a whole ion with no metal, [SO42-(H2O)]; not [CH3O(CH2CH2O)24-(CH2)3NH2])
+    if (t[i] !== '+' && t[word - 1] === '[' && /^[([]/.test(next) && !STATE.test(t.slice(i + 1, i + 40)) && (count.length < 2 || formula.endsWith(')') || !SOLVATE.test(t.slice(i + 1, i + 20)) || symbols.length < 2 || symbols.some((x) => isMetal(elementNumber(x) ?? 0)))) continue;
     // (nor is the 2 of a metal dimer with a dash after it, [Rh(cod)Cl]2-(BINAP), as in the text over arrows)
     if (t[i] !== '+' && /^[24]$/.test(count) && t[from - 1] === ']' && dimerUnit(bracketBefore(t, from))) continue;
     if (count.length >= 2 && !formula.endsWith(']')) {

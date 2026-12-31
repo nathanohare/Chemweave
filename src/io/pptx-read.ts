@@ -964,9 +964,9 @@ class Reader {
     }
     const rels = this.r.rels(main);
     // (each slide read, with its entry in the list: one left out, as a slide listed too many times is, has no place in a section either)
-    const listed = kids(kid(root, 'sldIdLst'), 'sldId').flatMap((s) => {
+    const listed = kids(kid(root, 'sldIdLst'), 'sldId').flatMap((s, k) => {
       const r = rels.get(rAttr(s, 'id') ?? '');
-      return r?.target && !r.external && this.r.has(r.target) && this.mayReadAgain(r.target) ? [{ path: r.target, id: s.getAttribute('id') ?? '' }] : [];
+      return r?.target && !r.external && this.r.has(r.target) && this.mayReadAgain(r.target) ? [{ path: r.target, id: s.getAttribute('id') ?? '', nth: k + 1 }] : [];
     });
     const slidePaths = listed.map((x) => x.path);
     const missing = kids(kid(root, 'sldIdLst'), 'sldId').map((s) => rels.get(rAttr(s, 'id') ?? '')).filter((r) => !r?.external && (!r?.target || !this.r.has(r.target))).length;
@@ -1039,6 +1039,14 @@ class Reader {
     const propsRoot = this.sidePart(props, SHOW_WARNING)?.documentElement ?? null;
     let show = readShowPr(propsRoot);
     const print = readPrintPr(propsRoot);
+    // (From and To count the slides left out too: here they are the first and the last of those read between them, or none with none read)
+    const inFile = kids(kid(root, 'sldIdLst'), 'sldId').length;
+    if (show && inFile > listed.length && listed.length) {
+      const { from, to, ...rest } = show, upTo = (v: number) => (v > inFile ? listed.length + (v - inFile) : listed.filter((x) => x.nth <= v).length);
+      const first = from === undefined || from < 1 ? from : upTo(from - 1) + 1, last = to === undefined || to < 1 ? to : upTo(to);
+      const none = (last !== undefined && last < (first ?? 1) && to! >= (from ?? 1)) || (last === undefined && first !== undefined && first > listed.length && from! <= inFile);
+      show = none ? rest : { ...rest, ...(first !== undefined ? { from: first } : {}), ...(last !== undefined ? { to: last } : {}) };
+    }
     // (From/To count the file's slides: a canvas's keyframe slides are one slide here; coordinators #232)
     if (show && joined.joined && (show.from !== undefined || show.to !== undefined)) {
       const last = slidePaths.length, count = slides.length;
