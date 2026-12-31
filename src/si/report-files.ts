@@ -90,6 +90,8 @@ const MOST_READ = 60_000, SLOWEST = 500, MOST_FOR_SIZE = 600_000;
 /** The same while the folder's drive still owes an answer that was given up on: each of a hundred reports doesn't wait a minute. */
 const MOST_AFTER = 5_000;
 const owed = new WeakMap<SiFolder, number>();
+/** How many answers the folder's drive still owes: those given up on that have not come since. */
+export const answersOwed = (folder: SiFolder): number => owed.get(folder) ?? 0;
 /** It did not answer in time. */
 export class NoAnswer extends Error {}
 

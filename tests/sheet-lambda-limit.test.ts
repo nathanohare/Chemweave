@@ -17,6 +17,11 @@ describe('a LAMBDA that calls itself twice at each step', () => {
     // (another one is worked out as before)
     expect(got[2000]).toBe(2 ** 20);
   }, 120_000);
+  it('does not stop a formula that ends, after a column of those that never do', () => {
+    const got = book({ Twice: 'LAMBDA(n,IF(n<1,1,Twice(n-1)+Twice(n-1)))' }, [...Array.from({ length: 100 }, () => '=Twice(60)'), '=Twice(12)']);
+    expect(got[99]).toBe('#NUM!');
+    expect(got[100]).toBe(2 ** 12);
+  }, 120_000);
   it('is not given a wrong number by an IFERROR inside it', () => {
     expect(book({ Fib: 'LAMBDA(n,IF(n<2,n,IFERROR(Fib(n-1),0)+IFERROR(Fib(n-2),0)))' }, ['=Fib(60)', '=IFERROR(Fib(60),"none")', '=Fib(12)'])).toEqual(['#NUM!', 'none', 144]);
   }, 120_000);

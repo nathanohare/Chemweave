@@ -27,7 +27,7 @@ import { displayId, type IdReport } from './compound-ids';
 import { fieldDef, hrmsAdduct, partText, percentText } from './fields';
 import { hrmsCalc, hrmsSpecies, hrmsTolerance, mentionKind } from './checks';
 import { formatMz, listingFailed, peaksNear, reportListing, summary, type ReportData } from './ms-reports';
-import { NoAnswer, askInTime, readInTime, readReportFile } from './report-files';
+import { NoAnswer, answersOwed, askInTime, readInTime, readReportFile } from './report-files';
 import { parseAdduct, type MolFacts } from './chem';
 import type { SiFolder } from './folder';
 import { R, formatChemistry, scriptCharacters, spectrumRuns, type Leave } from './format';
@@ -433,7 +433,9 @@ class Compiler {
     this.texts.set('cover', (await this.needed('The cover page', () => this.p.folder.readText('front/cover_text.txt'))) ?? '');
     for (const s of this.p.sections) if (s.type === 'text') this.texts.set(s.id, await this.needed(`The text of “${s.name}”`, () => this.p.readSectionText(s)));
     const compounds = [...new Set(printed)];
-    const mols = await Promise.all(compounds.map((c) => (this.p.hasStructure(c) ? this.needed(`The structure of ${displayId(this.report, c.id)}`, () => this.p.readStructure(c)) : Promise.resolve(''))));
+    // (a few at a time: each has a time to answer in, which hundreds asked for at once on a slow drive would run past)
+    let mols: string[] = [];
+    for (let i = 0; i < compounds.length; i += 16) mols = mols.concat(await Promise.all(compounds.slice(i, i + 16).map((c) => (this.p.hasStructure(c) ? this.needed(`The structure of ${displayId(this.report, c.id)}`, () => this.p.readStructure(c)) : Promise.resolve('')))));
     const facts = compounds.length ? await this.host.facts(mols.map((m) => m || '')) : [];
     compounds.forEach((c, i) => this.facts.set(c.id, mols[i] ? facts[i] ?? null : null));
     // labels, in the order SI Assistant numbers them
@@ -493,13 +495,15 @@ class Compiler {
     if (!got) this.listed.set(dir, got = askInTime(this.p.folder, () => this.p.folder.entries(dir)).catch((e: unknown) => (e instanceof NoAnswer ? null : [])));
     return got;
   }
+  /** Several answers in a row never came: the drive isn't asked for each of hundreds of files, unless one of those comes after all. */
+  private driveIsGone(): boolean { return answersOwed(this.p.folder) >= 3; }
   /** A picture's or spectrum's file, or why there is none (said in the notes): one whose drive never answers doesn't hold up the rest. */
   private async fileOf(rel: string): Promise<{ bytes: Uint8Array | null; why: string }> {
     const at = rel.lastIndexOf('/'), dir = rel.slice(0, Math.max(0, at));
     try {
       // (a large file on a slow drive has longer)
-      const listed = await this.entriesIn(dir);
-      if (!listed) throw new NoAnswer();
+      const listed = this.driveIsGone() ? null : await this.entriesIn(dir);
+      if (!listed || this.driveIsGone()) throw new NoAnswer();
       return { bytes: await readInTime(this.p.folder, rel, listed.find((e) => e.name === rel.slice(at + 1))?.size), why: 'is no longer in the project' };
     } catch (e) {
       if (!(e instanceof NoAnswer)) throw e;
@@ -510,7 +514,7 @@ class Compiler {
   private needed<T>(what: string, ask: () => Promise<T>): Promise<T> { return needed(this.p.folder, what, ask); }
 
   private async readJson(rel: string): Promise<unknown> {
-    const t = await this.needed(rel, () => this.p.folder.readText(rel));
+    const t = await this.needed(`The project’s file ${rel.slice(rel.lastIndexOf('/') + 1)}`, () => this.p.folder.readText(rel));
     if (t === null) return null;
     try { return JSON.parse(t); } catch { return null; }
   }
@@ -1717,8 +1721,8 @@ class Compiler {
       if (data.kind === 'missing') { this.notes.push(`${where}: the HRMS report ${file} is missing; omitted.`); return; }
       start(); title(); this.peaksTable(c, file, data, where); return;
     }
-    const bytes = await readInTime(this.p.folder, joinPath(c.folder, 'hrms', file));
-    if (!bytes) { this.notes.push(`${where}: the HRMS report ${file} is missing; omitted.`); return; }
+    const { bytes, why } = await this.fileOf(joinPath(c.folder, 'hrms', file));
+    if (!bytes) { this.notes.push(`${where}: the HRMS report ${file} ${why.startsWith('did') ? why : 'is missing'}; omitted.`); return; }
     if (kind === 'pdf') {
       const pics = await this.pdfPictures(bytes, file, where, room);
       this.noteUndrawnAt({ owner: c.id, field: 'hrms', file });
@@ -2095,7 +2099,7 @@ export async function rekeyCaptionFormats(p: SiProject, s: SiSection, moved: rea
   // (a PDF figure is taken as drawn, as the Live Preview the formats were made on draws it: else it
   // and its caption would be left out here, and the caption's formats not moved)
   const host: CompileHost = { contentsOf: () => null, sizeOf: () => null, facts: async (mols) => mols.map(() => null), pdfPages: async () => [{ src: '', w: 100, h: 100 }] };
-  const c = new Compiler(p, host, await leaveWords(p), {}, to);
+  const c = new Compiler(p, host, await needed(p.folder, 'The project’s dictionary', () => leaveWords(p)), {}, to);
   const doc = await c.build({ kind: 'section', id: s.id });
   return rekeyPreviewFormats(plainText(doc.runs), c.sources, items, from, to);
 }
@@ -2107,7 +2111,7 @@ export type SiPreviewTarget = { kind: 'front' } | { kind: 'whole'; /** only what
 
 /** How many pages the Spectra section prints before compound `id`'s spectra (`first`: nothing prints before the section; see Compiler.spectraPagesBefore). */
 export async function spectraPagesBefore(p: SiProject, host: CompileHost, id: string, pagesOf: (file: string, bytes: Uint8Array) => Promise<number | null>, first = false): Promise<number> {
-  return new Compiler(p, host, new Set(), await readStyleLooks(p.folder)).spectraPagesBefore(id, pagesOf, first);
+  return new Compiler(p, host, new Set(), await needed(p.folder, 'The project’s text styles', () => readStyleLooks(p.folder))).spectraPagesBefore(id, pagesOf, first);
 }
 
 /** How the SI is compiled beyond what is in it: `flagComments`, the flags on the SI page as Word comments on the text of their fields. */
@@ -2121,14 +2125,14 @@ export async function compileSi(p: SiProject, host: CompileHost, only?: SiPrevie
   applyStyleLooks(doc.styles, styleLooks);
   // the text typed in the Live Preview where no field is, back in its places (custom-text.ts)
   const whole = !only || only.kind === 'whole';
-  const own = only?.kind === 'spectra' ? { items: [], newer: false } : await needed(p.folder, CUSTOM_TEXT_FILE, () => readCustomTextForCompile(p.folder));
+  const own = only?.kind === 'spectra' ? { items: [], newer: false } : await needed(p.folder, 'The custom text typed in the Live Preview', () => readCustomTextForCompile(p.folder));
   // (a file a newer Chemweave wrote isn't used, and is never written over: said, so the text isn't thought lost)
   if (own.newer) c.notes.push(`The custom text typed in the Live Preview (${CUSTOM_TEXT_FILE}) was saved by a newer Chemweave and isn’t shown. Update Chemweave to see it.`);
   const items = own.items.filter((x) => whole || c.blocks.some((b) => b.node === x.node));
   for (const x of items) c.stored.set(customSrc(x.id), customKey(x));
   const put = items.length ? placeCustomText(doc, c.sources, c.blocks, items) : { doc, sources: c.sources, blocks: c.blocks, placed: [] };
   // the formatting done in the Live Preview that the fields can't hold, put back (preview-format.ts)
-  const fmt = only?.kind === 'spectra' ? { items: [], newer: false } : await needed(p.folder, PREVIEW_FORMAT_FILE, () => readPreviewFormatsForCompile(p.folder));
+  const fmt = only?.kind === 'spectra' ? { items: [], newer: false } : await needed(p.folder, 'The formatting done in the Live Preview', () => readPreviewFormatsForCompile(p.folder));
   if (fmt.newer) c.notes.push(`Your formatting and links from the Live Preview (${PREVIEW_FORMAT_FILE}) were saved by a newer Chemweave and aren’t shown. Update Chemweave to see them.`);
   const looks = fmt.items;
   const formatted = looks.length ? applyPreviewFormats(put.doc, put.sources, put.blocks, looks) : put.doc;
