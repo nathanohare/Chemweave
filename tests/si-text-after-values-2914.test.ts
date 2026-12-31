@@ -21,6 +21,7 @@ describe('text after a value in Import SI', () => {
     expect(c.values.mp?.value).toBe(mp);
     expect(c.unrecognised).toEqual(left);
   });
+  // no source needed: the numbers are only typed in, and none is checked
   it.each([
     'HRMS (ESI) m/z: [M+H]+ calcd for C7H7O2 123.0441, found 123.0440.',
     'Anal. Calcd for C7H6O2: C, 68.85; H, 4.95. Found: C, 68.80; H, 5.00.',
