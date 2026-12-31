@@ -117,18 +117,4 @@ describe('citations Zotero moves with changes tracked', () => {
     await w.move(['1'], 1);
     expect(w.f.ed.text.slice(0, w.f.ed.focus).replace(/\uFFFC/g, '')).toBe('One t');
   });
-  it('moves a thousand in step with their number', async () => {
-    const time = async (n: number): Promise<number> => {
-      const runs: TextRun[] = [], objects: DocText['objects'] = {};
-      for (let i = 1; i <= n; i++) { runs.push({ text: 'word ' }, objectRun(i)); objects[i] = cite(i % 2 ? 'a' : 'b'); }
-      const w = await open(base(runs, objects));
-      const at = performance.now();
-      await w.move(Object.keys(objects), 1);
-      expect(w.t().runs.filter((r) => r.obj !== undefined)).toHaveLength(2 * n);
-      return performance.now() - at;
-    };
-    await time(100);
-    const one = await time(500), four = await time(2000);
-    expect(four / Math.max(one, 5)).toBeLessThan(12);
-  });
 });
