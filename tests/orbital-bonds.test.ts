@@ -346,6 +346,10 @@ describe('lobes that face the viewer on a flat drawing', () => {
     // 3-buten-2-one, then divinyl ketone, with the C=O straight up
     expect(page(at(build([{}, { z: 8 }, {}, {}, {}], [[0, 1, 2], [0, 2, 1], [0, 3, 1], [3, 4, 2]]), [[0, 0], [0, 1], [-0.87, -0.5], [0.87, -0.5], [1.73, 0]]), 0, 4)).toEqual([30]);
     expect(page(at(build([{}, { z: 8 }, {}, {}, {}, {}], [[0, 1, 2], [0, 2, 1], [2, 5, 2], [0, 3, 1], [3, 4, 2]]), [[0, 0], [0, 1], [-0.87, -0.5], [0.87, -0.5], [1.73, 0], [-1.73, 0]]), 1, 5)).toEqual([30]);
+    // 3-methoxy-1,3,5-hexatriene's level chain with its O straight up: a single bond, up the page as without it
+    const ome = polyene(6), top = ome.doc.atoms.get(ome.atoms[3])!, L6 = ome.doc.style.bondLength, high = top.y < ome.doc.atoms.get(ome.atoms[2])!.y ? -1 : 1;
+    ome.doc.edit('Draw', () => { const o = ome.doc.addAtom(top.x, top.y + high * L6, 8); ome.doc.addBond(top.id, o.id, 1); ome.doc.addBond(o.id, ome.doc.addAtom(o.x + 0.87 * L6, o.y + high * 0.5 * L6, 6).id, 1); });
+    expect(page(ome, 0, 5)).toEqual([0]);
     // benzene and phenol up the page; benzaldehyde with its C=O straight up off it
     const ring: [number, number, 1 | 2][] = [[0, 1, 2], [1, 2, 1], [2, 3, 2], [3, 4, 1], [4, 5, 2], [5, 0, 1]], six = Array.from({ length: 6 }, () => ({}));
     expect(page(sixRing(), 0, 1)).toEqual([0]);

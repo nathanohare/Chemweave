@@ -1,2 +1,2 @@
-Fixed: Canvas: π Molecular Orbitals leaves a Haworth projection as it is drawn, where tilting it could lose a stereocenter, and tilts no molecule whose stereocenters or double bonds couldn't be drawn clearly afterwards. Tilt Molecule checks this too.
+Fixed: Canvas: π Molecular Orbitals leaves Haworth, Fischer and Newman projections as they are drawn; tilting a Haworth projection could lose a stereocenter. It and Tilt Molecule leave any other molecule untilted, and say so, if a stereocenter or double bond couldn't be drawn clearly afterwards.
 Fixed: Canvas: on a drawing kept flat, the orbitals of an enone, an aldehyde on a ring or another wide conjugated molecule are slanted off a C=O that runs up the page, instead of lying along it.

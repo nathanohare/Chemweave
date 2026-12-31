@@ -399,7 +399,7 @@ import { torsionCsv, type TorsionData } from './design/torsion';
 import type { ChartChoice, ScanRan } from './ui/newman-chart-tab';
 import { NOT_RELAXED } from './chem/conformer-rank';
 import { newmanCentres, newmanTextSize, heldNewman, parseNewmanPrefs, staleNewman, staleStep, structureKey, fragmentKey, type StaleStep, type NewmanCentre, type NewmanData, type NewmanLook, type NewmanPrefs } from './design/newman';
-import { depthCues, sheetTurn } from './editor/perspective';
+import { depthCues, sheetTurn, structuresOf } from './editor/perspective';
 import { times, turnX, turnZ } from './chem/perspective';
 import type { NewmanChoice } from './ui/newman-dialog';
 import type { QmOptions } from './chem/qm-input';
@@ -2844,7 +2844,7 @@ function insertPiOrbitals(): void {
   editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set(made) };
   editor.changed();
   revealStylePanel();
-  if (left) flash(`${left > 1 ? `${left} molecules were` : 'The molecule was'} not tilted: a stereocenter or double bond can’t be drawn clearly from that angle.`, 6000);
+  if (left) flash(`${left > 1 ? `${left} molecules were` : 'The molecule was'} not tilted: a stereocenter or double bond can't be drawn clearly once it is tilted.`, 6000);
 }
 /** The most π systems given orbitals at once. */
 const MOST_PI = 12;
@@ -2873,11 +2873,14 @@ function tiltForOrbitals(under: number[]): void {
   const atomIds = editor.notHeld(under);
   if (atomIds.length < under.length) flash(atomIds.length ? 'The locked structures were left as they are.' : editor.structuresLocked ? LOCKED_WHY : 'The structure is in a locked figure: unlock the figure to tilt it.', 6000);
   if (!atomIds.length) return;
-  const on = new Set(atomIds), z = clearTurn([...new Set(atomIds.map((id) => Math.min(...doc.fragmentOf(id))))].map((id) => [...doc.fragmentOf(id)].filter((a) => on.has(a)).map((a) => { const [x, y] = spaceOf(doc.atoms.get(a)!); return { x, y }; })), 0.5 * doc.style.bondLength);
+  const on = new Set(atomIds), structures = structuresOf(doc, atomIds);
+  const z = clearTurn(structures.map((ids) => ids.filter((a) => on.has(a)).map((a) => { const [x, y] = spaceOf(doc.atoms.get(a)!); return { x, y }; })), 0.5 * doc.style.bondLength);
   const R = times(turnX((-68 * Math.PI) / 180), turnZ((z * Math.PI) / 180));
   // (a Haworth projection's groups can come to lie one over another)
-  if (!turnKeepsStereo(doc, atomIds, R)) { flash('A stereocenter or double bond can’t be drawn clearly from that angle. Use the Perspective tool to choose another.', 6000); return; }
-  doc.edit('Tilt Molecule', () => { sheetTurn(doc, atomIds).apply(doc, R, true); });
+  const kept = structures.filter((ids) => turnKeepsStereo(doc, ids, R));
+  if (kept.length < structures.length) flash(`${kept.length ? 'Some molecules were' : 'The molecule was'} not tilted: a stereocenter or double bond can't be drawn clearly from that angle. Use the Perspective tool to choose another.`, 6000);
+  if (!kept.length) return;
+  doc.edit('Tilt Molecule', () => { sheetTurn(doc, kept.flat()).apply(doc, R, true); });
   editor.changed();
 }
 
@@ -20097,7 +20100,7 @@ async function drawingPreferences(): Promise<void> {
     { name: 'bondRoom', label: 'Keep bonds between atom labels visible in 3-D rotations', type: 'checkbox', value: String(bondRoomPrefs.on),
       help: 'Moves two bonded labels, such as the N and O of a nitro group, slightly apart where a rotated structure would hide the bond between them. The 3-D shape is kept, so rotating the structure back restores it. Off: atoms stay in exact perspective. Applies the next time a structure is rotated.' },
     { name: 'piTilt', label: 'Tilt flat molecules when adding π orbitals', type: 'checkbox', value: String(piTiltPrefs.on),
-      help: 'π Molecular Orbitals leans a flat molecule back by 30° in perspective, rotating it a little on the page where needed, so that the lobes are seen standing on its plane. Off: the molecule stays flat, and Tilt Molecule in the Style panel tilts it.' },
+      help: 'π Molecular Orbitals leans a flat molecule back by 30° in perspective, rotating it a little on the page where needed, so that the lobes are seen standing on its plane. A Haworth, Fischer or Newman projection stays as drawn, as does a molecule whose stereocenters cannot be drawn clearly once tilted. Off: the molecule stays flat, and Tilt Molecule in the Style panel tilts it.' },
 
     { name: 'pasting', label: 'Pasting and inserting', type: 'heading', value: '', sec: 'pasting' },
     { name: 'pasteGroups', label: 'When a pasted stereo group number (&1, or1) is already used', value: pasteQuestions.groups, options: GROUP_CHOICES,

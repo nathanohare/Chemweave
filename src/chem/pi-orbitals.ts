@@ -288,7 +288,7 @@ function upright(doc: Doc, atoms: readonly number[], bare = false): V3 {
     const d = { x: q.x - p.x, y: q.y - p.y };
     lines.push(d);
     // (an enone's or an aldehyde's upright C=O: a ring's own bonds are seen for what they are with its lobes up the page, as textbooks draw benzene)
-    along ||= Math.abs(d.x) < Math.sin(((CLEAR - 0.5) * Math.PI) / 180) * Math.hypot(d.x, d.y) && (!ring || b.order > 1) && !doc.ringThroughBond(bid);
+    along ||= b.order > 1 && Math.abs(d.x) < Math.sin(((CLEAR - 0.5) * Math.PI) / 180) * Math.hypot(d.x, d.y) && !doc.ringThroughBond(bid);
   }
   // (squared, an s-cis diene is 0.3 as wide as it is long; one that runs up the page is slanted off the line it runs along too: up
   // that, each lobe would lie over the next atom's)
