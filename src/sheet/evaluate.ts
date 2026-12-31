@@ -4,7 +4,7 @@
 // properties of a structure cell, or of SMILES text.
 
 import { minOf } from '../io/min-max';
-import { tokenize, type Node, type RefToken } from './formula';
+import { tokenize, writtenBody, type Node, type RefToken } from './formula';
 import { MAX_COLS, MAX_ROWS, cellName, colOf, keyOf, rowOf, type Range } from './refs';
 import { CellError, ERR, Value, compareValues, isError, maxOf, sigFigs15, toBool, toNumber, toText } from './values';
 import { Arg, Block, FnDef, MAX_ARRAY, TooManyCells, Fn, LambdaValue, argsFrom, argsLike, array, at, eachNumber, firstError, isBlock, isMulti, lift, markEmptySlots, numArg, numbers, omitted, optNumber, offMean, pairs, pastHeld, rowSize, rowsOf, scalar } from './args';
@@ -314,13 +314,13 @@ let lambdaDepth = 0;
 
 /** The most times LAMBDAs may call themselves for one answer (the 28th Fibonacci number, worked out the longest way, takes 830,000). */
 const RECURSIONS = 1_500_000;
-/** The least of those left to a LAMBDA that has already gone past them in other formulas: each time leaves it a tenth, so a column of formulas that never end ends too. */
-const RECURSIONS_LEFT = 1000;
+/** The least of those left to a LAMBDA that has already gone past them in other formulas: each time leaves it a tenth, so a column of formulas that never end ends too. A formula that does end has enough of them, until those that don't have taken RECURSIONS_LOST in all: then each has the last number only. */
+const RECURSIONS_LEFT = 20_000, RECURSIONS_LOST = 5_000_000, RECURSIONS_LAST = 1000;
 /** How often each LAMBDA is being called now (by its calculation), and how many calls inside themselves the answer has taken so far. */
 const lambdasIn = new Map<Node, number>();
 let recursions = 0;
-/** How often each LAMBDA has gone past RECURSIONS since the sheets were last worked out. */
-let ranOn = new Map<Node, number>();
+/** How often each LAMBDA has gone past RECURSIONS, and the calls that took, since the sheets were last worked out, in whichever cell (writtenBody). */
+let ranOn = new Map<Node, { times: number; calls: number }>();
 /** The sheets are worked out again: their formulas may call as often as before. */
 export function resetLambdaCalls(): void { ranOn = new Map(); }
 /** Thrown where a LAMBDA goes past RECURSIONS, to end the whole call (IFERROR inside it would take an error for an answer, and give a wrong one). */
@@ -344,8 +344,9 @@ function applyLambda(f: LambdaValue, args: Arg[], refs: Given[] | undefined, cal
   const inside1 = lambdasIn.get(f.body) ?? 0;
   if (!lambdaDepth) recursions = 0;
   if (inside1) {
-    const times = ranOn.get(f.body) ?? 0;
-    if (++recursions > (times ? Math.max(RECURSIONS_LEFT, RECURSIONS / 10 ** times) : RECURSIONS)) { ranOn.set(f.body, times + 1); throw new RanOn(); }
+    const written = writtenBody(f.body);
+    const { times, calls } = ranOn.get(written) ?? { times: 0, calls: 0 };
+    if (++recursions > (calls >= RECURSIONS_LOST ? RECURSIONS_LAST : Math.max(RECURSIONS_LEFT, RECURSIONS / 10 ** times))) { ranOn.set(written, { times: times + 1, calls: calls + recursions }); throw new RanOn(); }
   }
   const here = caller.sheetName, there = f.host.sheetName, across = here !== undefined && there !== undefined && here !== there;
   if (across) { args = args.map((a) => blockOnSheet(a, here)); refs = refs?.map((r) => refOnSheet(r, here)); }

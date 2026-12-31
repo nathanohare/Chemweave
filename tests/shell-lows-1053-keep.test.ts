@@ -3,6 +3,7 @@
 // Batch 1053: Restore Version when another tab is brought to the front while it works, and closing
 // the window while a save is being written. Tabs, stores and files are built in the test.
 
+import { holdSave } from './saves-helpers';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => false, invoke: async () => { throw new Error('no desktop'); } }));
@@ -53,7 +54,7 @@ describe('Closing the window ▸ while a save is being written', () => {
     const ws = new Workspace(new Doc(), hooks);
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
-    (ws as unknown as { writing: Map<unknown, Promise<unknown>> }).writing.set(ws.active, gate);
+    holdSave(ws, ws.active, gate);
     let done = false;
     const closing = ws.closeAll().then((ok) => { done = true; return ok; });
     await new Promise((r) => setTimeout(r, 20));
@@ -64,12 +65,10 @@ describe('Closing the window ▸ while a save is being written', () => {
 
   it('waits too for a save started while it waits', { timeout: 3000 }, async () => {
     const ws = new Workspace(new Doc(), hooks);
-    const writing = (ws as unknown as { writing: Map<unknown, Promise<unknown>> }).writing;
     let releaseFirst!: () => void, releaseNext!: () => void;
-    writing.set(ws.active, new Promise<void>((r) => { releaseFirst = r; }).then(() => {
+    holdSave(ws, ws.active, new Promise<void>((r) => { releaseFirst = r; }).then(() => {
       // (the first save over, another starts: AutoSave's, say)
-      writing.delete(ws.active);
-      writing.set('another tab', new Promise<void>((r) => { releaseNext = r; }));
+      holdSave(ws, {}, new Promise<void>((r) => { releaseNext = r; }));
     }));
     let done = false;
     const closing = ws.closeAll().then((ok) => { done = true; return ok; });
@@ -83,7 +82,7 @@ describe('Closing the window ▸ while a save is being written', () => {
   it('closes anyway once the wait for a save that never ends runs out', { timeout: 3000 }, async () => {
     const ws = new Workspace(new Doc(), hooks);
     (ws as unknown as { closeWait: number }).closeWait = 20;
-    (ws as unknown as { writing: Map<unknown, Promise<unknown>> }).writing.set(ws.active, new Promise(() => {}));
+    holdSave(ws, ws.active, new Promise(() => {}));
     expect(await ws.closeAll()).toBe(true);
   });
 });

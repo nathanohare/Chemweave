@@ -43,7 +43,7 @@ if (!missing && !process.env.REVVITY_ORACLE && !isCurrent()) {
   throw new Error(`${ORACLE} was built from older files in scripts/revvity-oracle/: run \`node scripts/revvity-oracle/build.mjs\` again`);
 }
 if (missing) {
-  const msg = `ChemDraw library check skipped: ${ORACLE} is not built. Run \`node scripts/revvity-oracle/build.mjs\` (Linux or macOS; see its header) to check CDX and CDXML with it.`;
+  const msg = `ChemDraw library check skipped: ${ORACLE} is not built. Run \`node scripts/revvity-oracle/build.mjs\` (Linux or macOS; see its header) to check CDX and CDXML with it.${process.env.CI && !process.env.REVVITY_ORACLE_REQUIRED ? ' On GitHub this is expected here: the ChemDraw library check workflow builds it and runs these tests, on a pull request that changes the readers or writers and every Monday.' : ''}`;
   if (process.env.REVVITY_ORACLE_REQUIRED) throw new Error(msg);
   console.log(msg);
 }

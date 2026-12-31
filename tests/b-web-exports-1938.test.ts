@@ -4,6 +4,7 @@
 // then, so the tab keeps its contents, unsaved, and is asked about; the desktop app refuses the file.
 // All files here are made up in the tests.
 
+import { holdSave } from './saves-helpers';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -190,8 +191,7 @@ describe('Save As in a browser, when something else happens meanwhile', () => {
     const { ws, a, b, asked, answers } = await setUp();
     await ws.openBytes(sys.disk.get('/w/b.cdxml')!, 'c.cdxml', { kind: 'none' });
     const c = ws.active;
-    const writing = (ws as unknown as { writing: Map<unknown, Promise<unknown>> }).writing;
-    writing.set(a, new Promise<void>((r) => setTimeout(r, 20)).then(() => { writing.delete(a); }));
+    holdSave(ws, a, new Promise<void>((r) => setTimeout(r, 20)));
     sys.next = [picked(), picked()];
     answers.push('discard', 'discard');
     expect(await Promise.all([ws.saveAs(b), ws.saveAs(c)])).toEqual([true, true]);

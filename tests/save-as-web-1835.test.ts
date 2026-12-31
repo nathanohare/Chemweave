@@ -4,6 +4,7 @@
 // at once, until they are saved under another name or discarded.
 // All files here are made up in the tests.
 
+import { holdSave } from './saves-helpers';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import ts from 'typescript';
@@ -170,13 +171,12 @@ describe('Save As in a browser onto a file open in another tab', () => {
   });
   it('waits for a save of the other tab that begins while its file is looked up', async () => {
     const { ws, a, asked, answers } = await setUp();
-    const writing = (ws as unknown as { writing: Map<unknown, Promise<unknown>> }).writing;
     let looks = 0;
     // (the save writes to the file it had, and leaves the tab on it, as a save does)
     const own = { ...handle(), isSameEntry: async (o: { of?: string }) => {
       if (++looks === 2) {
-        const save = Promise.resolve().then(() => new Promise((r) => setTimeout(r, 5))).then(() => { sys.wrote.push('AutoSave'); a.ref = { kind: 'handle', handle: own } as never; writing.delete(a); });
-        writing.set(a, save);
+        const save = Promise.resolve().then(() => new Promise((r) => setTimeout(r, 5))).then(() => { sys.wrote.push('AutoSave'); a.ref = { kind: 'handle', handle: own } as never; });
+        holdSave(ws, a, save);
       }
       return o.of === 'a';
     } };
@@ -195,8 +195,7 @@ describe('Save As in a browser onto a file open in another tab', () => {
   it('leaves alone a tab whose own Save As moves it to another file first', async () => {
     const { ws, a } = await setUp();
     const moving = Promise.resolve().then(() => { a.ref = { kind: 'path', path: '/w/moved.cdxml' }; });
-    (ws as unknown as { writing: Map<unknown, Promise<unknown>> }).writing.set(a, moving);
-    void moving.then(() => (ws as unknown as { writing: Map<unknown, unknown> }).writing.delete(a));
+    holdSave(ws, a, moving);
     expect(await ws.saveAs(ws.active)).toBe(true);
     expect(a.ref).toEqual({ kind: 'path', path: '/w/moved.cdxml' });
     expect(a.dirty).toBe(false);

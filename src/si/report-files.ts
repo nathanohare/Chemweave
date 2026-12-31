@@ -90,6 +90,8 @@ const MOST_READ = 60_000, SLOWEST = 500, MOST_FOR_SIZE = 600_000;
 /** The same while the folder's drive still owes an answer that was given up on: each of a hundred reports doesn't wait a minute. */
 const MOST_AFTER = 5_000;
 const owed = new WeakMap<SiFolder, number>();
+/** How many answers the folder's drive still owes: those given up on that have not come since. */
+export const answersOwed = (folder: SiFolder): number => owed.get(folder) ?? 0;
 /** It did not answer in time. */
 export class NoAnswer extends Error {}
 
@@ -99,15 +101,17 @@ async function answered<T>(folder: SiFolder, ask: () => Promise<T>, size = 0, la
   let isLate = false;
   // (a damaged folder can give any size: a timer takes no number past 2^31, nor NaN)
   const limit = (left() ? MOST_AFTER : MOST_READ) + Math.min(MOST_FOR_SIZE, (size >= 0 ? size : UNKNOWN_SIZE) / SLOWEST);
-  try { return await inTime(p, limit, 'late').catch((e: unknown) => { if (e instanceof Error && e.message === 'late') { isLate = true; throw new NoAnswer('no answer'); } throw e; }); } finally {
+  try { return await inTime(p, limit, 'late').catch((e: unknown) => { if (e instanceof Error && e.message === 'late') { isLate = true; throw new NoAnswer('the drive it is on gave no answer'); } throw e; }); } finally {
     if (isLate) {
       owed.set(folder, left() + 1);
       p.then((got) => late?.(got), () => undefined).finally(() => owed.set(folder, left() - 1)).catch(() => undefined);
     }
   }
 }
+/** What `ask` reads from the project's folder, or NoAnswer. */
+export const askInTime = <T>(folder: SiFolder, ask: () => Promise<T>): Promise<T> => answered(folder, ask, UNKNOWN_SIZE);
 /** The bytes of a file of the project's folder, or NoAnswer. */
-export const readInTime = (folder: SiFolder, path: string): Promise<Uint8Array | null> => answered(folder, () => folder.readBytes(path), UNKNOWN_SIZE);
+export const readInTime = (folder: SiFolder, path: string, size = UNKNOWN_SIZE): Promise<Uint8Array | null> => answered(folder, () => folder.readBytes(path), size);
 let taken = 0;
 const inLine: { size: number; go: () => void }[] = [];
 

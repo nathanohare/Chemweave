@@ -479,7 +479,7 @@ describe('the ECMA-376 schemas come from the cache before Ecma (ci.yml, ooxml-sc
     const fetchAt = src.indexOf('node scripts/retry.mjs -- node scripts/fetch-ooxml-schemas.mjs');
     expect(src.indexOf('actions/cache/restore@')).toBeLessThan(fetchAt);
     expect(src.indexOf('actions/cache/save@')).toBeGreaterThan(fetchAt);
-    expect(src.indexOf('actions/cache/save@')).toBeLessThan(src.indexOf('npx vitest run --shard='));
+    expect(src.indexOf('actions/cache/save@')).toBeLessThan(src.indexOf('npx vitest run --exclude '));
   });
 });
 
@@ -568,7 +568,7 @@ describe('draft pull requests', () => {
     return out;
   }
 
-  type Ctx = { event: string; draft: boolean | null; base: string; head: string; action: string; matrix: Record<string, unknown>; slow?: { speed?: string; essentials?: string } };
+  type Ctx = { event: string; draft: boolean | null; base: string; head: string; action: string; matrix: Record<string, unknown>; slow?: { speed?: string; essentials?: string; growth?: string } };
   /** A GitHub Actions expression of the kinds these workflows use, worked out for one event. */
   function evaluate(expr: string, c: Ctx): unknown {
     const js = expr
@@ -639,7 +639,7 @@ describe('draft pull requests', () => {
 
   it('still runs the tests and build when started by hand on a draft\'s branch', () => {
     const ran = checks('ci.yml', { event: 'workflow_dispatch', draft: null, base: '', head: '', action: '' }).filter((x) => x.runs).map((x) => x.name);
-    expect(ran).toEqual(expect.arrayContaining(['tests (1/6)', 'tests (6/6)', 'tests (1/2)', 'tests (2/2)', 'build']));
+    expect(ran).toEqual(expect.arrayContaining(['tests (1/10)', 'tests (10/10)', 'growth', 'tests (1/2)', 'tests (2/2)', 'build']));
     // (commit identities needs a pull request's commits: by hand it is skipped under another name,
     // so a run by hand never stands in for it)
     expect(ran).not.toContain('commit identities');
@@ -659,7 +659,7 @@ describe('draft pull requests', () => {
       writeFileSync(out, '');
       const r = spawnSync('bash', ['-e', '-c', `gh() { echo "$CHANGED"; }\n${step}`], { cwd: dir, encoding: 'utf8', env: { ...process.env, CHANGED: files.join('\n'), BASE: base, PR: '1', GITHUB_REPOSITORY: 'o/r', GITHUB_OUTPUT: out } });
       expect(r.status, r.stderr).toBe(0);
-      return Object.fromEntries(readFileSync(out, 'utf8').trim().split('\n').map((l) => l.split('='))) as { speed: string; essentials: string };
+      return Object.fromEntries(readFileSync(out, 'utf8').trim().split('\n').map((l) => l.split('='))) as { speed: string; essentials: string; growth: string };
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -683,6 +683,32 @@ describe('draft pull requests', () => {
       expect(slowRun('staging', slowChecks('staging', ['src/main.ts', f])), f).toEqual(['essentials']);
     }
     for (const f of ['.github/workflows/ci.yml', 'bench/browser.mjs']) expect(slowRun('staging', slowChecks('staging', [f])), f).toEqual(SLOW);
+  });
+
+  // The growth check took a quarter of the unit tests' time (2026-12-30).
+  const growthRuns = (base: string, files: string[]) =>
+    checks('ci.yml', { ...pr(false), base, head: base === 'main' ? 'staging' : 'claude/some-fix', slow: slowChecks(base, files) }).some((x) => x.name === 'growth' && x.runs);
+
+  it.skipIf(process.platform === 'win32')('runs the growth check on a change to the code that reads files, and on everything into main', () => {
+    // every file the check opens files with: a read…, …To… or checked… function it imports
+    const readers = [...readFileSync('tests/growth-files.ts', 'utf8').matchAll(/^import (?!type)\{([^}]*)\} from '\.\.\/(src\/[^']+)'/gm)].filter((m) => /\b(read[A-Z]|checked[A-Z]|\w+To[A-Z])/.test(m[1])).map((m) => `${m[2]}.ts`);
+    expect(readers.length).toBeGreaterThan(11);
+    for (const f of [...readers, 'src/io/zip-read.ts', 'src/si/ms-parse.ts', 'src/si/cdxml-brackets.ts', 'src/sheet/workbook.ts', 'src/sheet/sheet-objects.ts', 'src/document/math.ts', 'src/render/emf-read.ts', 'src/render/wmf-read.ts', 'src/chem/molfile.ts', 'tests/setup/timed-sequencer.ts', 'package.json', 'vite.config.ts', 'tests/growth-samples.ts', 'package-lock.json', '.github/workflows/ci.yml']) expect(growthRuns('staging', ['docs/a.md', f]), f).toBe(true);
+    for (const f of ['src/ui/ribbon.ts', 'src/text/layout.ts', 'src/app.css', 'tests/a.test.ts', 'docs/developers.md']) expect(growthRuns('staging', [f]), f).toBe(false);
+    for (const f of ['src/ui/ribbon.ts', 'tests/a.test.ts']) expect(growthRuns('main', [f]), f).toBe(true);
+    // each of its files is in that job and in no part of the others; the file that tries the check itself stays with them
+    expect(text('ci.yml')).toContain("npx vitest run --exclude 'tests/growth-*' --shard=");
+    expect(text('ci.yml')).toContain('npx vitest run tests/growth- --shard=');
+  });
+
+  it.skipIf(process.platform === 'win32')('passes the required checks only when the parts passed, and the growth check too unless it was not needed', () => {
+    const step = /- name: 'Gate: every part of the tests passed'[^]*?run: \|\n([^]*?)\n\n/.exec(text('ci.yml'))![1].replace(/^ {10}/gm, '');
+    const passes = (RESULT: string, GROWTH: string, GROWTH_NEEDED: string) => spawnSync('bash', ['-e', '-c', step], { encoding: 'utf8', env: { ...process.env, RESULT, GROWTH, GROWTH_NEEDED } }).status === 0;
+    expect(passes('success', 'success', 'true')).toBe(true);
+    expect(passes('success', 'skipped', 'false')).toBe(true);
+    for (const [r, g, needed] of [['failure', 'success', 'true'], ['cancelled', 'skipped', 'false'], ['success', 'failure', 'true'], ['success', 'failure', 'false'], ['success', 'cancelled', 'true'], ['success', 'skipped', 'true'], ['success', 'skipped', '']]) {
+      expect(passes(r, g, needed), `${r}, ${g}, ${needed}`).toBe(false);
+    }
   });
 
   it('runs them all when the job that decides failed, and passes none of them on a draft, by hand or after a merge', () => {

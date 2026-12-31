@@ -19558,6 +19558,7 @@ function embeddedClosed(id: number): void {
   embeddedTabs.delete(t);
   if (t.ref.kind === 'embedded') {
     flash(`${t.ref.doc || t.ref.app} was closed, so this drawing can't go back into it. It stays here; save it as a file to keep it.`, 9000);
+    ws.letGoOfFile(t);
     t.ref = { kind: 'none' };
     t.name = withExtension(t.name, 'cdxml');
     renderTabs();
