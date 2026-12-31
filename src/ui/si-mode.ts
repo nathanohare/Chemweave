@@ -107,7 +107,7 @@ import { ask, askChoice } from './ask';
 import { askStructureFromName, type ToStructure } from './structure-from-name';
 import type { LinkPlace } from './links-ui';
 import { allWarnings, chargeCountHint, compoundHrms, hrmsCalc, hrmsSpecies, hrmsTolerance, isDismissed, monoisotopic, outOfTolerance, parseNumber, ppmText, ID_KEY, ION_LABEL_KEY, printedIonLabel, suggestedSaltAdduct, type SiWarning } from '../si/checks';
-import { FOUND_FROM_KEY, HRMS_DIR, MAX_FILE_BYTES as MAX_REPORT_BYTES, PRINT_KEY, chooseMatch, formatMz, foundIsFromReport, foundIsPicked, pickFound, updateFound, withFilledFrom, vendorRawKind, type Candidate, type Match, type ReportData } from '../si/ms-reports';
+import { FOUND_FROM_KEY, HRMS_DIR, MAX_FILE_BYTES as MAX_REPORT_BYTES, PRINT_KEY, chooseMatch, formatMz, foundIsFromReport, foundIsPicked, keptCandidate, pickFound, reportRemoved, updateFound, withFilledFrom, vendorRawKind, type Candidate, type Match, type ReportData } from '../si/ms-reports';
 import { readReportFile } from '../si/report-files';
 import { adductDisplay, parseAdduct, sameFormula, speciesLabel, ChemError, unreadableFacts, type MolFacts, type Peak } from '../si/chem';
 import { POLYMER_NAME } from '../chem/polymer';
@@ -6018,32 +6018,21 @@ export class SiMode {
     return chooseMatch(withFilledFrom(reports, value), peaks, hrmsTolerance(p.settings), charge);
   }
 
-  /**
-   * Fill the Found box from the reports when it is empty or still holds the value filled from a
-   * report before, or clear such a value that no longer fits (in the stored value, not saved). A
-   * typed value is never changed. Whether the value changed.
-   */
+  /** Fill the Found box from the reports when it is empty (updateFound; in the stored value, not saved). Whether the value changed. */
   private async syncFound(c: SiCompound, p: SiProject): Promise<boolean> {
     const v = valuesOf(c).hrms;
     if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
     const value = v as Json;
     if (!reportItems(c).length && !(FOUND_FROM_KEY in value)) return false;
-    // (a value chosen from a report stays when the report goes, as a typed one)
-    if (foundIsPicked(value) && !reportItems(c).some((i) => String(i.file) === String((value[FOUND_FROM_KEY] as Json).file))) { delete value[FOUND_FROM_KEY]; return true; }
     const m = await this.reportMatch(c, p);
-    if (m === undefined) {
-      // (nothing can be checked now, but a value whose report was removed goes with it)
-      const from = foundIsFromReport(value) ? String((value[FOUND_FROM_KEY] as Json).file) : null;
-      if (from === null || reportItems(c).some((i) => String(i.file) === from)) return false;
-      return updateFound(value, null) !== '';
-    }
+    if (m === undefined) return false;
     this.kept(p).reportMatches.set(c.id, m);
     const before = JSON.stringify(value);
     updateFound(value, m);
     return JSON.stringify(value) !== before;
   }
 
-  /** The Found box filled from the reports or cleared (syncFound), and saved; put back as it was when that can't be saved. */
+  /** The Found box filled from the reports (syncFound), and saved; put back as it was when that can't be saved. */
   private async saveFound(c: SiCompound, p: SiProject): Promise<void> {
     const keys = ['found', FOUND_FROM_KEY], value = (): Json => (valuesOf(c).hrms ?? {}) as Json;
     const was = { ...value() };
@@ -6087,7 +6076,7 @@ export class SiMode {
       rm.disabled = p.readOnly;
       rm.addEventListener('click', () => {
         this.reportData.delete([c.folder, HRMS_DIR, file].filter(Boolean).join('/'));
-        void this.act(() => p.removeHrmsReport(c, file, async () => { await this.syncFound(c, p); }));
+        void this.act(() => p.removeHrmsReport(c, file, async () => { reportRemoved((valuesOf(c).hrms ?? {}) as Json, file); await this.syncFound(c, p); }));
       });
       row.append(name, what, rm);
       box.append(row);
@@ -6279,19 +6268,20 @@ export class SiMode {
       if (fin && document.activeElement !== fin) this.showSaved(fin, partText(value.found));
       const tol = hrmsTolerance(p.settings);
       let text = '';
-      const from = foundIsFromReport(value) ? value[FOUND_FROM_KEY] as Json : null, listed = m?.candidates ?? [];
-      if (from && !foundIsPicked(value) && listed.some((k) => k.unsure && k.file === from.file && formatMz(k.mz) === partText(value.found).trim())) text = `Found m/z from the report ${String(from.file)}, which doesn’t say that it was measured: it may be the calculated value.`;
-      else if (from) text = `Found m/z from the report ${String((value[FOUND_FROM_KEY] as Json).file)}; type over it to use a different value.`;
+      const from = foundIsFromReport(value) ? String((value[FOUND_FROM_KEY] as Json).file) : null, kept = keptCandidate(value, m), picked = foundIsPicked(value);
+      if (from !== null && !kept) text = `Found m/z ${picked ? 'chosen ' : ''}from the report ${from}, which doesn’t give it for this ion as it is now read. The value is kept: check it.`;
+      else if (from !== null && kept?.unsure && !picked) text = `Found m/z from the report ${from}, which doesn’t say that it was measured: it may be the calculated value.`;
+      else if (from !== null) text = `Found m/z ${picked ? 'chosen ' : ''}from the report ${from}; type over it to use a different value.`;
       else if (!m) text = `No m/z within ±${tol} ppm of the expected ion was found in the report files.`;
       else {
         const found = parseNumber(partText(value.found));
-        if (found === null) text = listed.length ? '' : `The reports give ${m.mz.toFixed(4)} (${m.file}).`;
+        if (found === null) text = m.candidates?.length ? '' : `The reports give ${m.mz.toFixed(4)} (${m.file}).`;
         else if (m.unsure) text = `Your value; the report ${m.file} gives ${m.mz.toFixed(4)}, which may be the calculated value.`;
         else text = Math.abs(((found - m.mz) / m.mz) * 1e6) > tol ? `Your value is kept; the report ${m.file} gives ${m.mz.toFixed(4)}.` : `Your value; the report ${m.file} gives ${m.mz.toFixed(4)}.`;
       }
       note.textContent = text;
       note.hidden = !text;
-      if (picks) this.paintPicks(c, picks, listed.filter((k) => formatMz(k.mz) !== partText(value.found).trim()));
+      if (picks) this.paintPicks(c, picks, [...(m && !m.ask && !m.unsure ? [m] : []), ...m?.candidates ?? []].filter((k, i, all) => formatMz(k.mz) !== partText(value.found).trim() && all.findIndex((x) => x.file === k.file && x.mz === k.mz) === i));
     });
   }
 
@@ -6309,7 +6299,7 @@ export class SiMode {
         await p.setValue(c, 'hrms', v);
       }, false, c));
       const ppm = `${k.ppm < 0 ? '\u2212' : '+'}${Math.abs(k.ppm).toFixed(1)} ppm`, line = k.line ? `${k.line.head ? `${k.line.head}: ` : ''}${k.line.row}` : '';
-      const what = el('span', 'si-report-what muted', [ppm, ...(k.unsure ? ['may be the calculated value'] : []), ...(line ? [`\u201c${line}\u201d`] : []), k.file].join(' \u00b7 '));
+      const what = el('span', 'si-report-what muted', [ppm, ...(k.calls ? ['the report seems to call it calculated'] : k.unsure ? ['may be the calculated value'] : []), ...(line ? [`\u201c${line}\u201d`] : []), k.file].join(' \u00b7 '));
       what.title = `${line ? `${line}\n` : ''}${k.file}`;
       row.append(use, what);
       return row;

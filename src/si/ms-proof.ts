@@ -27,12 +27,12 @@ const NOT_OF_SAMPLE = /calc|theo|simul|\bsim\b|predic|\bpred\b|expect|comput(?:e
 /** A setting or a sample's data, "Method: ESI_standard": only these words in it say something of the masses. */
 const SETTING = /^[^:]{1,40}:\s*\S/, IN_SETTING = /calc|theo|simul|predic|expect|isotop|pattern|formula/i;
 /** A title (not a longer remark) that surely says the masses under it are calculated. */
-const TITLE_CALC = /^(?!.*(?:found|meas|observ|exper|detect))\W*(?:calculated|theoretical|simulated|predicted)\b[^:]{0,60}$/i;
+const TITLE_CALC = /^(?!.*(?:found|meas|observ|exper|detect|using|toleranc|formula))\W*(?:calculated|theoretical|simulated|predicted)\b[^:]{0,60}$/i;
 /** A line that is only an ion's formula, "C9H12NO2+". */
 const ONLY_FORMULA = /^\W*C\d{0,3}H\d{1,3}[A-Za-z\d]{0,30}\W*$/;
 /** A row of units, "(Da),(Da),%". */
 const UNITS = new Set(['da', 'amu', 'u', 'th', 'ppm', 'mda', 'cps', 'counts', 'min', 's']);
-const onlyUnits = (line: string): boolean => { const w = line.length < 200 ? headingWords(line) : []; return w.length > 0 && w.every((x) => UNITS.has(x)); };
+export const onlyUnits = (line: string): boolean => { const w = line.length < 200 ? headingWords(line) : []; return w.length > 0 && w.every((x) => UNITS.has(x)); };
 /** A line between the rows of one table: a page's or a compound's number. */
 const BETWEEN = /^\W*(?:page|compound|sample|entry)\s(?:no\.?\s?)?[\w.-]{1,8}(?:\s?(?:of|\/)\s?\d{1,4})?\W*$/i;
 const INTENSITY = /^\W*(?:I|RA|%)\W*$|intens|abund|\bint\b|counts|height|area/i, ERROR = /^(?!.*toleran).*(?:err|diff|\bdev|delta|ppm|\bmda\b)/i;
@@ -118,7 +118,7 @@ function inText(line: string, open: boolean, begun: boolean, calc: (v: number) =
     const others = numbers.filter((x, j) => j !== k && near(x.v, v));
     // ("calcd, found: 166.0863, 166.0871": the words name the numbers after them in turn)
     const heads = headingWords(before), told = heads.filter((w) => MEAS.has(w) || SAYS_CALC.has(w));
-    if (CALC_AFTER.test(after) || (told.length ? told.every((w) => SAYS_CALC.has(w)) : begun && !k)) { calc(v); return false; }
+    if (CALC_AFTER.test(after) || (told.length ? told.every((w) => SAYS_CALC.has(w)) : begun && !k && !/^\s?\(\s?(?:found|meas|obs|exp)/i.test(after))) { calc(v); return false; }
     if (heads.some((w) => MEAS.has(w)) && (heads.some((w) => CALC.has(w)) || /\b(?:exact|monoisotopic)\s(?:mass|m\/z)\s?[,;|(&/]/i.test(before))) return false;
     const last = Math.max(...[...before.matchAll(/found|meas|obs|exp|det|act/gi)].map((m) => m.index), -1);
     if (last >= 0 && FORMULA.test(before.slice(last))) return false;
@@ -138,6 +138,8 @@ export function surelyMeasured(text: string, comma = false): { sure: Set<number>
   let table: Table | null = null, spaced: string | null = null, single = false;
   /** The titles over a table or list: a word for calculated in any of them counts, and one for measured only with none. */
   const titles = (of: string[]): void => {
+    // ("Peak list", after a calculated spectrum)
+    if (of.length) calculated = false;
     if (of.some((line) => (SETTING.test(line) ? IN_SETTING : NOT_OF_SAMPLE).test(line) || ONLY_FORMULA.test(line))) { suspect = true; if (of.some((line) => titleKind(line.trim()) === 'calc' || TITLE_CALC.test(line))) calculated = true; }
     else if (of.some((line) => !SETTING.test(line) && titleKind(line.trim()) === 'meas')) suspect = calculated = false;
   };
@@ -174,6 +176,8 @@ export function surelyMeasured(text: string, comma = false): { sure: Set<number>
       const names = !found && !kind && massNames(head).length > 0, order = names && allKnown(head);
       titles(named || order || kind ? words.slice(0, -1) : words);
       if (kind && kind !== 'meas' && kind !== 'plain' && kind !== 'accurate') { suspect = true; if (kind === 'calc' && line.match(MASS)?.length === 1) calculated = true; }
+      // (running text: "calcd for C9H12NO2:", with its value on the next line)
+      if (letters && !table || kind === 'meas') calculated = false;
       words = [];
       // (names of single spaces, or of another number than the row has, that are not known: what is under them can be anything)
       const cells = line.trim().split(/\s+/).length;
@@ -203,7 +207,7 @@ export function surelyMeasured(text: string, comma = false): { sure: Set<number>
       const next = textBy(n, 1), last = textBy(n, -1);
       // ("Calculated spectrum of 166.0863")
       if (/spectr|\blist|peaks/i.test(line)) titles([line]);
-      add(inText(line, masses(next), !masses(last) && headingWords(last.slice(-200)).slice(-4).some((w) => SAYS_CALC.has(w)), isCalc));
+      add(inText(line, masses(next), !masses(last) && SAYS_CALC.has(headingWords(last.slice(-200)).slice(-4).filter((w) => MEAS.has(w) || SAYS_CALC.has(w)).at(-1) ?? ''), isCalc));
       continue;
     }
     const numbers = [...line.matchAll(MASS)];

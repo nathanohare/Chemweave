@@ -7,7 +7,7 @@
 // O 15.99491462) less one electron, 0.00054858 (CODATA 2018): benzocaine C9H11NO2 [M+H]+ = 166.0863. The measured value is made up.
 import { describe, expect, it } from 'vitest';
 import type { Peak } from '../src/si/chem';
-import { chooseMatch, formatMz, foundIsPicked, pickFound, readReport, updateFound, type ReportData } from '../src/si/ms-reports';
+import { chooseMatch, formatMz, foundIsPicked, keptCandidate, pickFound, readReport, reportRemoved, updateFound, withFilledFrom, type ReportData } from '../src/si/ms-reports';
 
 const c = '166.0863', f = '166.0871';
 const bytes = (t: string) => new TextEncoder().encode(t);
@@ -213,12 +213,38 @@ describe('only a spectrum fills the Found box; a report\'s values are for the ch
     v.found = '166.0880';
     expect([updateFound(v, m), v.found, 'found_from' in v]).toEqual(['', '166.0880', false]);
   });
-  it('a value filled from a report by an earlier version stays while the report gives it', async () => {
-    const report = await readReport(bytes(`Found m/z: ${f}\n`), 'a.txt'), spectrum = await readReport(bytes(mgf('scan 1')), 'b.mgf');
-    const v: Record<string, unknown> = { found: f, found_from: { file: 'a.txt', mz: 166.0871, measured: true } };
-    expect([updateFound(v, chooseMatch([report], peaks, 10)), v.found]).toEqual(['', f]);
-    expect([updateFound(v, chooseMatch([spectrum, report], peaks, 10)), v.found]).toEqual(['', f]);
-    expect([updateFound(v, null), v.found]).toEqual(['cleared', '']);
+  it('a value the box holds is never changed or cleared by reading a report again', async () => {
+    const spectrum = await readReport(bytes(mgf('scan 1')), 'b.mgf');
+    // (no source needed: made-up values)
+    const texts = [`Found m/z: ${f}\n`, `Calculated spectrum\nm/z    Intensity\n${c}  100\n\nPeak list\nm/z    Intensity\n${f}  1000\n`, `Predicted formula C9H12NO2: m/z ${f}\n`, 'No masses\n', `Calculated m/z: ${f}\n`];
+    for (const t of texts) for (const from of [{ file: 'a.txt', mz: 166.0871, measured: true }, { file: 'a.txt', mz: 166.0871 }, { file: 'gone.txt', mz: 166.0871 }]) {
+      const v: Record<string, unknown> = { found: f, found_from: { ...from } }, was = structuredClone(v), report = await readReport(bytes(t), 'a.txt');
+      for (const reports of [[report], [spectrum, report], [spectrum], []]) for (const of of [peaks, [{ ...peaks[0], mz: 300.1 }]]) { expect(updateFound(v, chooseMatch(withFilledFrom(reports, v), of, 10)), t).toBe(''); expect(v, t).toEqual(was); }
+    }
+    // (also one beyond the most that are listed)
+    const many = await readReport(bytes(`m/z,Intensity\n${Array.from({ length: 12 }, (_, i) => `${(166.0866 + i / 10000).toFixed(4)},9`).join('\n')}\n`), 'a.csv'), v = { found: '166.0877', found_from: { file: 'a.csv', mz: 166.0877 } };
+    expect(keptCandidate(v, chooseMatch(withFilledFrom([many], v), peaks, 10))?.mz).toBe(166.0877);
+  });
+  it('a value filled from a report goes with it when that is removed, and one chosen or typed stays', () => {
+    const from = { file: 'a.mgf', mz: 166.0871 };
+    const after = (v: Record<string, unknown>, file: string): unknown => { reportRemoved(v, file); return v; };
+    expect(after({ found: f, found_from: { ...from } }, 'a.mgf')).toEqual({ found: '' });
+    expect(after({ found: f, found_from: { ...from } }, 'b.mgf')).toEqual({ found: f, found_from: from });
+    expect(after({ found: f, found_from: { ...from, picked: true } }, 'a.mgf')).toEqual({ found: f });
+    expect(after({ found: '166.0880', found_from: { ...from } }, 'a.mgf')).toEqual({ found: '166.0880' });
+  });
+  it('lists a measured value under a calculated spectrum or a line that wraps after "found"', async () => {
+    // (no source needed: made-up values)
+    const list = `m/z    Intensity\n${f}    1000\n167.0903    99\n`, first = async (t: string) => { const [k] = (await read(t, 'a.txt'))?.candidates ?? []; return k && !k.unsure ? formatMz(k.mz) : ''; };
+    for (const over of ['Peak list', 'Sample 3', 'Mass spectrum', 'Results', 'Acquired 12 March']) expect(await first(`Theoretical isotope pattern\nm/z    Intensity\n${c}    100\n167.0896    10\n\n${over}\n${list}`), over).toBe(f);
+    for (const t of [`Calculated using 5 ppm tolerance\n${list}`, `Calculated m/z\n${c}\n\nPeak List\n${list}`, `HRMS (ESI+) m/z calcd for C9H12NO2 [M+H]+, found:\n${f}.\n`, `Calcd for C9H12NO2 [M+H]+:\n${f} (found), ${c} (calcd)\n`, `calcd for C9H12NO2 [M+H]+:\n${c}; found:\n${f}\n`, `calcd for\nC9H12NO2 ${c} found\n${f}.\n`, `Predicted formula C9H12NO2: m/z ${f}\n`]) expect(((await read(t, 'a.txt'))?.candidates ?? []).map((k) => formatMz(k.mz)), t).toContain(f);
+  });
+  it('shows the heading over a value, not a line between or over it that is none', async () => {
+    const head = async (t: string) => (await read(t, 'a.txt'))!.candidates!.find((k) => formatMz(k.mz) === f)!.line!.head;
+    expect(await head(`Calc. m/z\tMeas. m/z\n(Da)\t(Da)\n${c}\t${f}\n`)).toBe('Calc. m/z | Meas. m/z');
+    expect(await head(`Calculated\tMeasured\nm/z\tm/z\n${c}\t${f}\n`)).toBe('Calculated | Measured / m/z | m/z');
+    for (const between of ['Page 2 of 3', 'Operator: jdoe', 'Printed by Example Lab']) expect(await head(`m/z\tIntensity\n120.0444\t5\n${between}\n${f}\t1000\n`), between).toBe('m/z | Intensity');
+    expect((await read(`${c} (calcd); found\n${f}.\n`, 'a.txt'))!.candidates![0].line!.row).toBe(`${c} (calcd); found ${f}.`);
   });
 });
 

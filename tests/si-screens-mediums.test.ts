@@ -163,18 +163,18 @@ describe('HRMS: the found m/z filled from a report, and Undo', () => {
     const c = p.compounds.find((x) => fieldKeysOf(x).includes('hrms'))!;
     // (a report file's value, as the instrument's report gives it: placeholders, no chemistry is worked out)
     const hrms = valuesOf(c).hrms as Json;
-    Object.assign(hrms, { found: '123.0801', found_from: { file: 'report.csv', mz: 123.0801 }, reports: [{ file: 'report.csv' }] });
+    Object.assign(hrms, { found: '', reports: [{ file: 'report.csv' }] });
     await p.saveCompound(c);
     const mode = makeMode();
     const inner = mode as unknown as Any;
     const match = (mz: number) => ({ mz, file: 'report.csv', peak: { mz, intensity: 100 }, ppm: 0, measured: true });
-    let now = match(123.0801);
+    let now: ReturnType<typeof match> | null = null;
     inner.reportMatch = async () => now;
     show(mode, p, { kind: 'compound', id: c.id });
     await tick(50);
     await mode.saved();
     const name = (valuesOf(c).name as Json).text;
-    // a change (as a new structure would) after which the reports give another value
+    // a change (as a new structure would) after which the reports give a value
     await (inner.act as (f: () => Promise<unknown>) => Promise<void>).call(mode, async () => { await p.setPart(c, 'name', 'text', 'Changed'); now = match(123.0900); });
     await tick(100);
     await mode.saved();
@@ -184,7 +184,7 @@ describe('HRMS: the found m/z filled from a report, and Undo', () => {
     await mode.undo();
     await tick(100);
     await mode.saved();
-    expect((valuesOf(cur()).hrms as Json).found).toBe('123.0801');
+    expect((valuesOf(cur()).hrms as Json).found).toBe('');
     expect((valuesOf(cur()).name as Json).text).toBe(name);
   }, 20000);
 });
@@ -195,13 +195,13 @@ describe('HRMS: the fill held back after an Undo', () => {
     const [c, d] = p.compounds.filter((x) => fieldKeysOf(x).includes('hrms'));
     // (report values, as the instrument's report gives them: placeholders, no chemistry is worked out)
     for (const x of [c, d]) {
-      Object.assign(valuesOf(x).hrms as Json, { found: '123.0801', found_from: { file: 'report.csv', mz: 123.0801 }, reports: [{ file: 'report.csv' }] });
+      Object.assign(valuesOf(x).hrms as Json, { found: '', reports: [{ file: 'report.csv' }] });
       await p.saveCompound(x);
     }
     const mode = makeMode();
     const inner = mode as unknown as Any;
     const match = (mz: number) => ({ mz, file: 'report.csv', peak: { mz, intensity: 100 }, ppm: 0, measured: true });
-    let now = match(123.0801);
+    let now: ReturnType<typeof match> | null = null;
     inner.reportMatch = async () => now;
     show(mode, p, { kind: 'compound', id: c.id });
     await tick(50);
@@ -213,7 +213,7 @@ describe('HRMS: the fill held back after an Undo', () => {
     await tick(100);
     await mode.saved();
     const cur = (id: string): SiCompound => p.compounds.find((x) => x.id === id)!;
-    expect((valuesOf(cur(c.id)).hrms as Json).found).toBe('123.0801');
+    expect((valuesOf(cur(c.id)).hrms as Json).found).toBe('');
     // another compound, whose reports now give another value, is filled when its page shows
     show(mode, p, { kind: 'compound', id: d.id });
     await tick(100);

@@ -1,12 +1,15 @@
 // Where in an HRMS report's text each of its masses stands: its line and the heading over that. The Found box is not filled in from
 // a report's text (ms-reports.ts); the values it gives are listed under the box, each with this, for the chemist to choose from.
 import { MEAS, headingWords } from './ms-headings';
+import { onlyUnits } from './ms-proof';
 
 /** A line of a report, its cells set apart by a bar, and the heading over it when it is a row of a table or list. */
 export interface ReportLine { row: string; head?: string }
 
 // ("1,137.0590" with a comma for the thousands stands in a cell of its own; "2,179.0233" is two cells of a CSV row)
 const NUMBER = /([\t"])(\d{1,3}(?:,\d{3})+\.\d+)|\d+\.\d+/g;
+/** Lines that are no heading: a setting ("Operator: jdoe"), and a page's or a compound's number between the rows of a table. */
+const NO_HEADING = /^[^:\t]{1,40}:\s*\S|^\W*(?:page|compound|sample|entry)\s(?:no\.?\s?)?[\w.-]{1,8}(?:\s?(?:of|\/)\s?\d{1,4})?\W*$/i;
 /** The longest line shown, and how much of a longer one stands before the number. */
 const MOST = 120, BEFORE = 70;
 /** The most values a report's lines are kept for. */
@@ -27,24 +30,39 @@ const saysMeasured = (text: string): boolean => headingWords(text).some((w) => M
  */
 export function linesOf(text: string, values: readonly number[], round: (v: number) => number, comma: boolean, calc: ReadonlyMap<number, ReadonlySet<number>>): { lines: Map<number, ReportLine>; onlyCalculated: Set<number> } {
   const wanted = new Set(values.slice(0, MOST_VALUES).map(round)), best = new Map<number, { line: ReportLine; rank: number }>(), elsewhere = new Set<number>();
-  let head = '', columns = 0;
+  // the heading over the rows; the lines of words since the last row, which may have the next one; and the line before
+  let head = '', columns = 0, block: string[] = [], gap = false, before = '';
+  const settle = (): void => {
+    const names = block.filter((line) => !NO_HEADING.test(line) && !onlyUnits(line)), low = names.at(-1);
+    block = [];
+    // ("Printed by …" between the rows of a table)
+    if (!low || (!gap && columns > 1 && cellsOf(low).length < 2)) return;
+    const top = names.at(-2), two = top !== undefined && cellsOf(top).length > 1 && cellsOf(top).length === cellsOf(low).length;
+    head = two ? `${shown(top)} / ${shown(low)}` : shown(low);
+    columns = cellsOf(low).length;
+  };
   for (const [n, raw] of text.split(/\r\n?|\n/).entries()) {
-    const line = comma ? raw.replace(/(\d),(\d{1,17})(?![\d,.])/g, '$1.$2') : raw, here = new Set<number>(), letters = /\p{L}/u.test(line);
-    let numbers = 0;
-    for (const m of line.matchAll(NUMBER)) {
-      const v = round(Number((m[2] ?? m[0]).replace(/,/g, '')));
-      numbers++;
-      if (!wanted.has(v)) continue;
+    if (!raw.trim()) { gap = true; continue; }
+    const line = comma ? raw.replace(/(\d),(\d{1,17})(?![\d,.])/g, '$1.$2') : raw, letters = /\p{L}/u.test(line);
+    if (letters && !/\d\.\d{3}/.test(line)) { block.push(raw); if (block.length > 5) block.shift(); before = raw; continue; }
+    if (block.length) settle();
+    gap = false;
+    const here = new Set<number>(), numbers = [...line.matchAll(NUMBER)].map((m) => ({ at: m.index, v: round(Number((m[2] ?? m[0]).replace(/,/g, ''))) })).filter(({ v }) => wanted.has(v));
+    if (!numbers.length) { before = raw; continue; }
+    const cells = cellsOf(line).length;
+    // ("… 166.0863; found" on the line before)
+    const lead = !letters && cells < 2 && /\p{L}/u.test(before.slice(-60)) ? before.trim().slice(-60) : '', under = head && !lead && (!letters || (columns > 1 && cells > 1)) ? head : '';
+    const measured = [line.slice(0, 1000), lead, under].some(saysMeasured) ? 1 : 0;
+    for (const { v, at } of numbers) {
       const isCalc = !!calc.get(v)?.has(n);
       // (twice in one line: once as the calculated one, and once not)
       if (!isCalc || here.has(v)) elsewhere.add(v);
       if (here.has(v)) continue;
       here.add(v);
-      const under = head && (!letters || (columns > 1 && cellsOf(line).length > 1)) ? head : '';
-      const rank = (isCalc ? 0 : 2) + (saysMeasured(line.slice(0, 1000)) || (under && saysMeasured(under)) ? 1 : 0), old = best.get(v);
-      if (!old || rank > old.rank) best.set(v, { line: { row: shown(raw, m.index), ...(under ? { head: under } : {}) }, rank });
+      const rank = (isCalc ? 0 : 2) + measured, old = best.get(v);
+      if (!old || rank > old.rank) best.set(v, { line: { row: `${lead ? `${lead.length === 60 ? '\u2026' : ''}${lead} ` : ''}${shown(raw, at)}`, ...(under ? { head: under } : {}) }, rank });
     }
-    if (letters && !numbers) { head = shown(raw); columns = cellsOf(raw).length; }
+    before = raw;
   }
   return { lines: new Map([...best].map(([v, { line }]) => [v, line])), onlyCalculated: new Set([...calc.keys()].filter((v) => best.has(v) && !elsewhere.has(v))) };
 }

@@ -148,7 +148,7 @@ describe('reading report files as SI Assistant does', () => {
 describe('the found m/z from the reports', () => {
   const match = { mz: 222.11293, file: 'r.csv', peak: PEAKS[0], ppm: 1.2, measured: true };
 
-  it('fills an empty Found box, with where it came from, and follows the reports', () => {
+  it('fills an empty Found box, with where it came from, and never changes or clears what it holds', () => {
     const v: Record<string, unknown> = { found: '' };
     expect(updateFound(v, match)).toBe('filled');
     expect(v.found).toBe('222.1129');
@@ -156,11 +156,10 @@ describe('the found m/z from the reports', () => {
     expect(v.found_from).toEqual({ file: 'r.csv', mz: 222.11293, measured: true });
     expect(foundIsFromReport(v)).toBe(true);
     expect(updateFound(v, match)).toBe('');
-    expect(updateFound(v, { ...match, mz: 222.1131 })).toBe('filled');
-    expect(v.found).toBe('222.1131');
-    expect(updateFound(v, null)).toBe('cleared');
-    expect(v.found).toBe('');
-    expect('found_from' in v).toBe(false);
+    for (const other of [{ ...match, mz: 222.1131 }, null]) {
+      expect(updateFound(v, other)).toBe('');
+      expect([v.found, foundIsFromReport(v)]).toEqual(['222.1129', true]);
+    }
   });
 
   it('never changes a typed value, and warns when it is far from the reports', () => {

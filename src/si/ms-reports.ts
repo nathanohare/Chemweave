@@ -17,8 +17,8 @@
 // isotope peak, one from the sample's own sheets beats one from a sheet of calibration or
 // calculated values, then one marked measured beats an unmarked one, then the monoisotopic peak
 // beats the others, then the nearest wins. The Found box is filled from a data file's spectrum while it is
-// empty or still holds the value filled before (hrms.found_from = {file, mz, and measured or aside}); a value typed
-// by hand is never changed, and a warning says when it differs from the reports'.
+// empty; a value it holds is never changed or cleared by reading a report again (hrms.found_from = {file, mz, and measured, aside or picked}),
+// and a warning says when one typed by hand differs from the reports'.
 //
 // Headings differ between programs, so the words for "calculated" are never all known, and a calculated mass
 // given as found is a false result. So nothing is filled in from a text, table, Excel or PDF report (Match.ask):
@@ -85,6 +85,12 @@ export interface ReportData {
   unnamed?: Map<number, Unnamed>;
   /** Values (rounded as `measured`) beside a nearly equal one, with nothing that says which of the two is calculated. */
   unsure?: Set<number>;
+  /** Values (rounded as `measured`) of `mz` that a second reading of its text finds to be called calculated. */
+  calls?: Set<number>;
+  /** Those of `calculated` that the second reading does not find to be. */
+  doubted?: number[];
+  /** The value the Found box was filled with from this report before (withFilledFrom). */
+  before?: number;
   /** Where in its text each value (rounded as `measured`) stands. */
   lines?: Map<number, ReportLine>;
   /** The peaks of an instrument's data file, not numbers a report gives: only from these is the Found box filled in. */
@@ -125,7 +131,7 @@ interface Unnamed { places: number; other?: boolean }
 export const isMeasured = (d: ReportData, mz: number): boolean => d.measured.has(r6(mz));
 
 /** A value a report gives for the ion. */
-export interface Candidate { mz: number; file: string; peak: Peak; ppm: number; measured: boolean; /** From a sheet that may not be of the sample (ReportData.aside). */ aside?: boolean; /** It may be the report's calculated value: never filled in. */ unsure?: boolean; line?: ReportLine }
+export interface Candidate { mz: number; file: string; peak: Peak; ppm: number; measured: boolean; /** From a sheet that may not be of the sample (ReportData.aside). */ aside?: boolean; /** It may be the report's calculated value: never filled in. */ unsure?: boolean; /** The report calls it calculated, by one reading of it. */ calls?: boolean; line?: ReportLine }
 /** The value picked as the found m/z. `ask`: a report's and no spectrum's, so it is for the chemist to choose; `candidates`: all such, the likeliest first. */
 export interface Match extends Candidate { ask?: boolean; candidates?: Candidate[] }
 
@@ -285,7 +291,7 @@ export const passwordMessage = (shown: string): string =>
   `${shown} can't be read: it is protected with a password. Open it in the program that made it, take the password off, save it again and add it again.`;
 
 /** The title of a calculated spectrum in a file of peaks: "##TITLE= Calculated spectrum", "TITLE=theoretical pattern". */
-const CALC_SPECTRUM = /^\s*(?:##)?TITLE=.{0,200}(?:calc|theor|simul|predict|expected|in.?silico)/im;
+const CALC_SPECTRUM = /^[ \t]*(?:##)?TITLE=.{0,200}\b(?:calc(?:d|ulated)?|theor(?:y|etical)?|simulat(?:ed|ion)|predicted|expected|computed|in.?silico|isotop(?:e|ic)|pattern)\b/im;
 /** A report from its bytes, by its name's extension (and its first bytes). Throws ReportReadError (or anything, for a damaged file). */
 export function readBytes(content: Uint8Array, name = ''): ReportData {
   const lower = name.toLowerCase();
@@ -472,6 +478,9 @@ function spectraResult(kind: string, scans: [number[], number[]][], profiles: bo
   }
   return data(kind, { mz, intensity: inten, ...(polarity.some(Boolean) ? { polarity } : {}), scans: scans.length, profile: profiles.some(Boolean), ...(scans.length && scans.every(([m]) => m === NO_INTENSITY) ? { noIntensity: true } : {}) });
 }
+
+/** Those of the m/z an instrument was set to that are no peak of its spectra. */
+function withoutPeaks(set: number[], peaks: number[]): Set<number> { const of = new Set(peaks.map(r6)); return new Set(set.map(r6).filter((v) => !of.has(v))); }
 
 function base64Bytes(text: string): Uint8Array {
   const clean = text.replace(/\s+/g, '');
@@ -727,7 +736,7 @@ export function readMgf(text: string): ReportData {
   }
   const d = spectraResult('MGF', scans, flags, signs);
   if (d.polarity || extraSigns.some(Boolean)) d.polarity = [...(d.polarity ?? d.mz.map(() => 0)), ...extra.map((_x, i) => extraSigns[i] ?? 0)];
-  if (extra.length) d.unsure = new Set(extra.map(r6).filter((v) => !d.mz.some((m) => r6(m) === v)));
+  if (extra.length) d.unsure = withoutPeaks(extra, d.mz);
   append(d.mz, extra);
   append(d.intensity, extra.map(() => NaN));
   return d;
@@ -870,7 +879,7 @@ export function readJcamp(text: string): ReportData {
   if (!scans.length && !extra.length) throw new ReportReadError(fragmentsOnly ? 'This JCAMP-DX file holds only MS/MS spectra (fragment peaks), with no precursor m/z to read.' : 'No mass spectrum (peak table or XYDATA) was found in this JCAMP-DX file.');
   const d = spectraResult('JCAMP-DX', scans, flags);
   // (the m/z an instrument was set to is as often the calculated one)
-  if (extra.length) d.unsure = new Set(extra.map(r6).filter((v) => !d.mz.some((m) => r6(m) === v)));
+  if (extra.length) d.unsure = withoutPeaks(extra, d.mz);
   append(d.mz, extra);
   append(d.intensity, extra.map(() => NaN));
   return d;
@@ -1745,19 +1754,20 @@ function hasMassHeader(rows: string[][]): boolean {
   return rows.slice(0, 50).some((row) => expColumns(cellKinds(row, false)).some(Boolean));
 }
 
-/** A report's values with their lines, those in doubt that its text does not surely say were measured (surelyMeasured), and without those it only calls calculated. */
+/** A report's values with their lines, those in doubt that its text does not surely say were measured (surelyMeasured). */
 function onlySure(d: ReportData, text: string, comma = false): ReportData {
-  if (!d.mz.length) return d;
-  const { sure, calc } = surelyMeasured(text, comma), { lines, onlyCalculated } = linesOf(text, d.mz, r6, comma, calc);
+  if (!d.mz.length && !d.calculated.length) return d;
+  const { sure, calc } = surelyMeasured(text, comma), { lines, onlyCalculated } = linesOf(text, [...d.mz, ...d.calculated], r6, comma, calc);
   // (the peaks of a profile are none of its points)
   if (d.profile && sure.size) return d;
-  const unnamed = new Map(d.unnamed), unsure = new Set(d.unsure), left = d.mz.map((v) => !onlyCalculated.has(r6(v)) || sure.has(r6(v)));
+  const unnamed = new Map(d.unnamed);
   // (166.0860 is written with four places, 166.086 with three)
   const places = (v: number): number => (text.includes(comma ? v.toFixed(4).replace('.', ',') : v.toFixed(4)) ? 4 : decimals(String(v)));
   let asked = 0;
-  for (const [i, v] of d.mz.entries()) if (left[i] && !sure.has(r6(v)) && !unnamed.has(r6(v))) unnamed.set(r6(v), { places: decimals(String(v)) > 3 || ++asked > 50 ? 4 : places(v) });
-  const all = left.every(Boolean), kept = <T>(of: T[]): T[] => (all ? of : of.filter((_v, i) => left[i]));
-  return { ...d, mz: kept(d.mz), intensity: kept(d.intensity), ...(d.polarity ? { polarity: kept(d.polarity) } : {}), ...(all ? {} : { calculated: [...new Set([...d.calculated, ...d.mz.filter((_v, i) => !left[i])])] }), lines, ...doubtsOf(unnamed, unsure) };
+  for (const v of d.mz) if (!sure.has(r6(v)) && !unnamed.has(r6(v))) unnamed.set(r6(v), { places: decimals(String(v)) > 3 || ++asked > 50 ? 4 : places(v) });
+  // (both readings call it calculated: left out. Only one does: listed, last, with that said)
+  const calls = new Set(d.mz.map(r6).filter((v) => onlyCalculated.has(v) && !sure.has(v))), doubted = d.calculated.filter((v) => !onlyCalculated.has(r6(v)) && lines.has(r6(v)));
+  return { ...d, lines, ...(calls.size ? { calls } : {}), ...(doubted.length ? { doubted } : {}), ...doubtsOf(unnamed, new Set(d.unsure)) };
 }
 /** A sheet as lines of cells with a tab between them. */
 const sheetText = (rows: string[][]): string => rows.map((r) => r.map((c) => c.replace(/\s+/g, ' ')).join('\t')).join('\n');
@@ -1833,8 +1843,8 @@ function mergedText(reports: ReportData[], kind: string): ReportData {
   }
   // (each report already left out its own calculated values: one sheet's calculated mass says nothing of another sheet's peaks)
   const values = [...new Set([...measured, ...plain])];
-  const lines = new Map([...reports].reverse().flatMap((r) => [...r.lines ?? []]));
-  return data(kind, { mz: values, intensity: values.map((v) => intensity.get(v) ?? NaN), measured: new Set(measured.map(r6)), calculated: [...new Set(calculated)], ...(lines.size ? { lines } : {}), ...doubtsOf(new Map(reports.flatMap((r) => [...r.unnamed ?? []]).filter(([v]) => !isNamed.has(v))), new Set(reports.flatMap((r) => [...r.unsure ?? []]).filter((v) => !isSure.has(v)))) });
+  const lines = new Map([...reports].reverse().flatMap((r) => [...r.lines ?? []])), calls = reports.flatMap((r) => [...r.calls ?? []]).filter((v) => !reports.some((r) => !r.calls?.has(v) && r.mz.some((m) => r6(m) === v))), doubted = reports.flatMap((r) => r.doubted ?? []);
+  return data(kind, { mz: values, intensity: values.map((v) => intensity.get(v) ?? NaN), measured: new Set(measured.map(r6)), calculated: [...new Set(calculated)], ...(lines.size ? { lines } : {}), ...(calls.length ? { calls: new Set(calls) } : {}), ...(doubted.length ? { doubted } : {}), ...doubtsOf(new Map(reports.flatMap((r) => [...r.unnamed ?? []]).filter(([v]) => !isNamed.has(v))), new Set(reports.flatMap((r) => [...r.unsure ?? []]).filter((v) => !isSure.has(v)))) });
 }
 
 /**
@@ -2086,34 +2096,36 @@ const MOST_CANDIDATES = 8;
 export function chooseMatch(reports: ReportData[], peaks: Peak[], tolerance: number, charge = 0): Match | null {
   const less = (a: number[], b: number[]): number => { const at = a.findIndex((k, i) => k !== b[i]); return at < 0 ? 0 : a[at] - b[at]; };
   let bestKey: number[] | null = null, best: Match | null = null;
-  const listed = new Map<string, { key: number[]; of: Candidate }>();
+  const listed = new Map<string, { key: number[]; of: Candidate; before: boolean }>();
   for (const rep of reports) {
-    if (!rep.readable || !rep.mz.length) continue;
-    const ask = !rep.spectrum;
+    if (!rep.readable) continue;
+    const ask = !rep.spectrum, { before } = rep, more = ask ? [...rep.doubted ?? [], ...(before !== undefined && rep.calculated.some((v) => r6(v) === before) ? [before] : [])] : [], values = more.length ? [...rep.mz, ...more] : rep.mz;
     for (const peak of peaks) {
       const window = peak.mz * tolerance * 1e-6;
-      for (const [i, value] of rep.mz.entries()) {
+      for (const [i, value] of values.entries()) {
         if (Math.abs(value - peak.mz) > window + 1e-12 || !ofCharge(rep, i, charge)) continue;
         const ppm = ((value - peak.mz) / peak.mz) * 1e6;
         const measured = isMeasured(rep, value);
         const aside = !!rep.aside?.has(r6(value));
-        const unsure = !!rep.unsure?.has(r6(value)) || (!!rep.unnamed?.has(r6(value)) && peaks.some((p) => isCalculated(value, p.mz, rep.unnamed!.get(r6(value))!)));
-        const key = [unsure ? 1 : 0, aside ? 1 : 0, measured ? 0 : 1, peak.mono ? 0 : 1, Math.abs(ppm)], line = rep.lines?.get(r6(value));
-        const found: Candidate = { mz: value, file: rep.name, peak, ppm, measured, ...(aside ? { aside } : {}), ...(unsure ? { unsure } : {}), ...(line ? { line } : {}) };
-        if (ask || unsure) {
+        const calls = !!rep.calls?.has(r6(value)) || i >= rep.mz.length;
+        const unsure = calls || !!rep.unsure?.has(r6(value)) || (!!rep.unnamed?.has(r6(value)) && peaks.some((p) => isCalculated(value, p.mz, rep.unnamed!.get(r6(value))!)));
+        const key = [calls ? 2 : unsure ? 1 : 0, aside ? 1 : 0, measured ? 0 : 1, peak.mono ? 0 : 1, Math.abs(ppm)], line = rep.lines?.get(r6(value));
+        const found: Candidate = { mz: value, file: rep.name, peak, ppm, measured, ...(aside ? { aside } : {}), ...(unsure ? { unsure } : {}), ...(calls ? { calls } : {}), ...(line ? { line } : {}) };
+        const was = before === r6(value);
+        if (ask || unsure || was) {
           const id = `${rep.name}\n${formatMz(value)}`, old = listed.get(id);
-          if (!old || less(key, old.key) < 0) listed.set(id, { key, of: found });
+          if (!old || was || (!old.before && less(key, old.key) < 0)) listed.set(id, { key, of: found, before: was });
         }
         // (a spectrum's own peak before what a report says)
-        const whole = [unsure ? 1 : 0, ask ? 1 : 0, ...key.slice(1)];
+        const whole = [unsure ? 1 : 0, ask ? 1 : 0, ...key];
         if (!bestKey || less(whole, bestKey) < 0) { bestKey = whole; best = { ...found, ...(ask ? { ask } : {}) }; }
       }
     }
   }
   const all = [...listed.values()].sort((a, b) => less(a.key, b.key));
   // (another isotope's peak only when the report says more for it than for the monoisotopic one)
-  const mono = all.find(({ of }) => of.peak.mono), kept = all.filter(({ key, of }) => of.peak.mono || !mono || less(key.slice(0, 3), mono.key.slice(0, 3)) < 0);
-  const candidates = kept.slice(0, MOST_CANDIDATES).map(({ of }) => of);
+  const mono = all.find(({ of }) => of.peak.mono), kept = all.filter(({ key, of, before }) => before || of.peak.mono || !mono || less(key.slice(0, 3), mono.key.slice(0, 3)) < 0);
+  const candidates = kept.filter(({ before }, k) => before || k < MOST_CANDIDATES).map(({ of }) => of);
   return best && candidates.length ? { ...best, candidates } : best;
 }
 
@@ -2135,17 +2147,18 @@ export function foundIsFromReport(value: Record<string, unknown>): boolean {
  * The reports as chooseMatch takes them, when the one that filled the Found box can't be read now (an
  * online-only file while offline, one open in another program, one not synced yet): the m/z read from it
  * before stands for it, with what the report said of it (`measured`, `aside`: see updateFound; a project saved before
- * that was kept doesn't say, and its value counts as measured, so no unmarked peak takes its place), so the value
- * goes only when it no longer fits the compound or a report that can be read has a better one.
+ * that was kept doesn't say, and its value counts as measured, so no unmarked peak takes its place), so the page
+ * doesn't say that its report no longer gives it. One that can be read has that
+ * value among its candidates (`before`), so a value filled in by an earlier version is not lost to another reading of it.
  */
 export function withFilledFrom(reports: readonly ReportData[], value: Record<string, unknown>): ReportData[] {
   if (!foundIsFromReport(value)) return [...reports];
   const { file, mz: kept, measured, aside } = value[FOUND_FROM_KEY] as Record<string, unknown>, mz = Number(kept), one = new Set([r6(mz)]);
-  return reports.map((d) => (d.readable || d.name !== file ? d : { ...d, readable: true, spectrum: true, mz: [mz], intensity: [NaN], measured: measured !== false ? one : new Set<number>(), calculated: [], aside: aside === true ? one : undefined }));
+  return reports.map((d) => (d.name !== file ? d : d.readable ? { ...d, before: r6(mz) } : { ...d, readable: true, spectrum: true, mz: [mz], intensity: [NaN], measured: measured !== false ? one : new Set<number>(), calculated: [], aside: aside === true ? one : undefined }));
 }
 
 /** The value the Found box was filled with or that was chosen for it, among those the reports give now. */
-function keptCandidate(value: Record<string, unknown>, match: Match | null): Candidate | null {
+export function keptCandidate(value: Record<string, unknown>, match: Match | null): Candidate | null {
   if (!match || !foundIsFromReport(value)) return null;
   const from = value[FOUND_FROM_KEY] as Record<string, unknown>;
   return [match, ...match.candidates ?? []].find((c) => c.file === from.file && r6(c.mz) === Number(from.mz)) ?? null;
@@ -2161,42 +2174,25 @@ export function pickFound(value: Record<string, unknown>, of: Candidate): void {
 }
 
 /**
- * Fill the Found box from the reports' match (in `value`; nothing saved) when it is empty or
- * still holds the value filled from a report before. A typed value is never changed (its
- * found_from goes), nor one the chemist chose (pickFound). Only a spectrum's peak is filled in, never a report's number
- * (Match.ask) or one that may be the calculated m/z (Match.unsure). One filled from a report before that was so stays while the
- * report still gives it, with a warning when it may be the calculated one (differsMessage). "filled", "cleared" (the
- * report value no longer fits) or "".
+ * Fill the Found box from the reports' match (in `value`; nothing saved) when it is empty. Only a spectrum's peak is filled in,
+ * never a report's number (Match.ask) or one that may be the calculated m/z (Match.unsure). A value it holds is never changed or
+ * cleared, however it got there: a report can be read another way, replaced or changed by another program, and the page says when the
+ * value is not among what the reports give (the found_from of one typed over goes). "filled" or "".
  */
-export function updateFound(value: Record<string, unknown>, match: Match | null): 'filled' | 'cleared' | '' {
-  const fromReport = foundIsFromReport(value);
-  const found = String(value.found ?? '').trim();
-  if (!fromReport) {
-    delete value[FOUND_FROM_KEY];
-    if (found) return '';
-  }
-  if (foundIsPicked(value)) return '';
-  const fills = !!match && !match.ask && !match.unsure, kept = keptCandidate(value, match);
-  if (kept && kept !== match && !(kept.unsure && fills)) return '';
-  if (!match || !fills) {
-    if (kept) return '';
-    if (fromReport) { value.found = ''; delete value[FOUND_FROM_KEY]; return 'cleared'; }
-    return '';
-  }
-  const next = formatMz(match.mz);
-  // (what chooseMatch goes by goes with it, for when the report can't be read: withFilledFrom)
-  const source = { file: match.file, mz: r6(match.mz), measured: !!match.measured, ...(match.aside ? { aside: true } : {}) };
-  const old = value[FOUND_FROM_KEY] as Record<string, unknown> | undefined;
-  // (the same m/z may be shown rounded the other way: foundIsFromReport)
-  if (fromReport && old && old.file === source.file && Number(old.mz) === source.mz) {
-    // (what the report says of it can have changed. A project saved before that was kept is not saved again for it alone)
-    if ((old.measured ?? source.measured) === source.measured && (old.aside === true) === !!source.aside) return '';
-    value[FOUND_FROM_KEY] = source;
-    return 'filled';
-  }
-  value.found = next;
-  value[FOUND_FROM_KEY] = source;
+export function updateFound(value: Record<string, unknown>, match: Match | null): 'filled' | '' {
+  if (!foundIsFromReport(value)) delete value[FOUND_FROM_KEY];
+  if (String(value.found ?? '').trim() || !match || match.ask || match.unsure) return '';
+  value.found = formatMz(match.mz);
+  value[FOUND_FROM_KEY] = { file: match.file, mz: r6(match.mz), measured: !!match.measured, ...(match.aside ? { aside: true } : {}) };
   return 'filled';
+}
+
+/** Take out the value the Found box was filled with from a report that the chemist removes (in `value`; nothing saved): not one chosen from it or typed, which stays. */
+export function reportRemoved(value: Record<string, unknown>, file: string): void {
+  const from = value[FOUND_FROM_KEY] as Record<string, unknown> | undefined;
+  if (from?.file !== file) return;
+  if (foundIsFromReport(value) && !foundIsPicked(value)) value.found = '';
+  delete value[FOUND_FROM_KEY];
 }
 
 /** When the found m/z was typed and differs from the reports' value by more than the tolerance: the warning ('' otherwise). */
