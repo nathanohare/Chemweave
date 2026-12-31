@@ -45,6 +45,13 @@ describe('the conformers of a six-membered ring', () => {
       }
     }
   });
+  it('have shares that do not depend on how long the search was', { timeout: 60000 }, () => {
+    // (no source needed: one structure's own shares compared)
+    const share = (starts: number) => searchModel(block('CC1CCCCC1'), { ...DEFAULT_SEARCH, starts }, 1)!.conformers.map((c) => c.population!);
+    const [few, many] = [share(6), share(100)];
+    expect(many.length).toBe(2);
+    many.forEach((p, i) => expect(p).toBeCloseTo(few[i], 3));
+  });
   it('have each mix of chairs of two rings, and no shape twice beside lone ions', { timeout: 60000 }, () => {
     // (no source needed: bicyclohexyl and a cyclohexanol beside sodium chloride, counted)
     expect(buildModel(block('C1CCCCC1C1CCCCC1'), 6, 1)!.conformers.length).toBeGreaterThan(3);

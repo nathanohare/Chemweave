@@ -467,7 +467,9 @@ function distinct(found: Conformer[], model: Omit<Model3d, 'conformers'>, shape:
     const profile = distanceProfile(c.xyz, heavy, classes);
     const twin = kept.find((k) => close(k) && sameProfile(k.profile, profile, opts.rmsd));
     if (twin) {
-      addForms(twin, c);
+      // (its forms are all worked out already, where they are not too many. One that is none of them has two equal arms of a ring or chain numbered the other way round
+      // at a carbon that is no stereocenter, as the search happened to build it: the same shape, not another form. Counted, it would double that conformer's share)
+      if (refined || !ops) addForms(twin, c);
       twin.degeneracy = refined ? Math.max(twin.degeneracy ?? 1, c.degeneracy ?? 1, twin.forms.length) : twin.forms.length;
       continue;
     }
