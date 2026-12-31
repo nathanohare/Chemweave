@@ -965,11 +965,13 @@ export function frameFields(f: Frame, styles: Record<Placeholder, TextBase>): Pi
 /** A text box's own margins and alignment in its box, without where its text is. */
 const boxTextOf = (c: Caption): BoxText | undefined => c.inBox && (({ dy: _d, ...rest }) => rest)(c.inBox);
 
+/** Which way a placeholder's text runs in its new box: as its layout has it now, or, where it was given another direction than its layout's, its own (its box is then turned with it). */
+const wayIn = (c: Caption, was: string | undefined, now: string | undefined): string | undefined => (c.dir === dirOf(was) ? now : c.dir);
+
 /** The frame a placeholder standing in `from` goes to, with what it was given on its slide: text lined up otherwise, and its own margins and alignment in the box. */
 function frameFor(c: Caption, from: Frame, to: Frame): Frame {
   const own = boxTextOf(c);
-  // (one whose text was given another direction than its layout's keeps it)
-  return { ...to, justify: c.justify === from.justify ? to.justify : c.justify, text: own && !sameData(own, from.text) ? own : to.text, vert: c.dir === dirOf(from.vert) ? to.vert : undefined };
+  return { ...to, justify: c.justify === from.justify ? to.justify : c.justify, text: own && !sameData(own, from.text) ? own : to.text, vert: wayIn(c, from.vert, to.vert) };
 }
 
 /** The fields that take a placeholder out of the direction its old layout gave it, where the new one has text run across. */
@@ -2771,7 +2773,8 @@ export class Deck {
   /**
    * A slide's title after a design template with a band behind titles came or went: on the band
    * (moved there when it stood anywhere else, as its color can't be read off the band) and made
-   * smaller when it is too long for it; back at its own size without one.
+   * smaller when it is too long for it; back at its own size without one. A title its layout has run
+   * down or up stays so: the band is behind the layout's title box, whichever way its text runs.
    */
   private titlesOnBand(d: Doc, layout: LayoutId, m: Master): void {
     const on = titleOnBand(m);
@@ -2784,14 +2787,14 @@ export class Deck {
       if (c.ph !== 'title') continue;
       if (!on) {
         const r = placeholderRect(c, styles.title), own = !sameData(boxTextOf(c), NO_MARGINS);
-        if (c.fit) d.updateCaption(c.id, { fit: undefined, ...(own ? {} : { inBox: undefined, y: r.y1 + ASCENT * (styles.title.size ?? 18) }) });
+        if (c.fit) d.updateCaption(c.id, { fit: undefined, ...(own ? {} : { inBox: undefined, ...turnAbout({ x: c.x, y: r.y1 + ASCENT * (styles.title.size ?? 18) }, c, c.rot ?? 0) }) });
         continue;
       }
       if (!first || band?.kind !== 'rect') continue;
       first = false;
-      const r = placeholderRect(c, styles.title);
-      const there = !c.rot && c.boxH !== undefined && r.y1 >= band.y1 - 1 && r.y2 <= band.y2 + 1;
-      d.updateCaption(c.id, there ? { fit: 'shrink', inBox: c.inBox ?? { ...NO_MARGINS, dy: c.y - r.y1 } } : { ...frameFields({ ...f, justify: c.justify }, styles), rot: undefined, dir: undefined });
+      const r = turnedRect(c, styles.title), dir = dirOf(f.vert);
+      const there = (!c.rot || (c.dir === dir && c.rot === quarterOf(dir))) && c.boxH !== undefined && r.y1 >= band.y1 - 1 && r.y2 <= band.y2 + 1;
+      d.updateCaption(c.id, there ? { fit: 'shrink', inBox: c.inBox ?? { ...NO_MARGINS, dy: c.y - placeholderRect(c, styles.title).y1 } } : { rot: undefined, dir: undefined, ...frameFields({ ...f, justify: c.justify }, styles) });
     }
   }
 
@@ -4077,7 +4080,7 @@ export class Deck {
             if (ob && nb) {
               const o = at(ob);
               if (Math.abs(r.x1 - o.x1) + Math.abs(r.y1 - o.y1) + Math.abs(r.x2 - o.x2) + Math.abs(r.y2 - o.y2) < 0.5) {
-                Object.assign(patch, straight(c, ob.vert, nb.vert), frameFields({ ...nf!, justify: c.justify, vert: c.dir === dirOf(ob.vert) ? nf!.vert : undefined }, newBase));
+                Object.assign(patch, straight(c, ob.vert, nb.vert), frameFields({ ...nf!, justify: c.justify, vert: wayIn(c, ob.vert, nb.vert) }, newBase));
                 delete patch.justify;
               }
             }
