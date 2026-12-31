@@ -44,7 +44,7 @@ const tabAt = (id: number, path: string, more: Partial<Tab> = {}): Tab => ({ id,
 function keeperOf(tabs: Tab[], prefs: Partial<KeepPrefs> = {}, ws: Partial<Record<keyof Workspace, unknown>> = {}, store = memoryStore()) {
   const said: string[] = [];
   const p = { ...DEFAULT_KEEP, versionsKeep: 0, autoSave: false, recoveryMinutes: 0, ...prefs };
-  const w = { tabs, fileTabs: tabs, token: (t: Tab) => t.changes, copyOf: async (t: Tab) => ({ name: 'x.cdxml', data: text(`${t.name} ${t.changes}`) }), canAutoSave: () => false, openAs: async () => null, saveAs: async () => true, ...ws } as unknown as Workspace;
+  const w = { tabs, fileTabs: tabs, token: (t: Tab) => t.changes, copyOf: async (t: Tab) => ({ name: 'x.cdxml', data: text(`${t.name} ${t.changes}`) }), canAutoSave: () => false, openAs: async () => null, saveAs: async () => true, letGoOfFile: () => {}, ...ws } as unknown as Workspace;
   const keeper = new Keeper({ ws: w, prefs: () => p, setPrefs: () => {}, flash: (m: string) => { said.push(m); }, refresh: () => {} }, store);
   return { keeper, k: inside(keeper), said, store, prefs: p, ws: w };
 }

@@ -6,6 +6,7 @@
 // closeAll re-entrancy, hung-write skip, SI re-check on edit during wait,
 // single-tab closeNow wait, and script-aware Search Commands.
 
+import { holdSave } from './saves-helpers';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -341,7 +342,7 @@ describe('Closing the window ▸ input guard, re-entrancy, hung saves, SI re-che
     const { ws, host } = workspace();
     ws.closeWait = 80;
     const hung = new Promise<void>(() => {});
-    (ws as unknown as { writing: Map<unknown, Promise<unknown>> }).writing.set('hung', hung);
+    holdSave(ws, {}, hung);
     let round2AskedAt = 0;
     mocks.onAsk = () => { round2AskedAt = Date.now(); };
     mocks.answers.push('discard');
@@ -375,7 +376,7 @@ describe('Closing the window ▸ input guard, re-entrancy, hung saves, SI re-che
     docTab.name = 'notes.docx';
     docTab.dirty = true;
     let release!: () => void;
-    (ws as unknown as { writing: Map<unknown, Promise<unknown>> }).writing.set(docTab, new Promise<void>((r) => { release = r; }));
+    holdSave(ws, docTab, new Promise<void>((r) => { release = r; }));
     mocks.answers.push('discard', 'discard', 'cancel');
     const closing = ws.closeAll();
     await new Promise((r) => setTimeout(r, 15));
@@ -419,7 +420,7 @@ describe('Closing the window ▸ input guard, re-entrancy, hung saves, SI re-che
     const { ws } = workspace();
     const tab = ws.active;
     let release!: () => void;
-    (ws as unknown as { writing: Map<unknown, Promise<unknown>> }).writing.set(tab, new Promise<void>((r) => { release = r; }));
+    holdSave(ws, tab, new Promise<void>((r) => { release = r; }));
     let done = false;
     const closing = ws.close(tab).then((ok) => { done = true; return ok; });
     await new Promise((r) => setTimeout(r, 15));

@@ -4,6 +4,7 @@
 // while it is being saved, a file reloaded behind the tab showing, and the message after opening a
 // drawing. Every file here is built in the test; the disk is a map.
 
+import { holdSave } from './saves-helpers';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const disk = new Map<string, { data: Uint8Array; modified: number }>();
@@ -99,7 +100,7 @@ describe('Close ▸ a save that never ends, and closing twice', () => {
     const other = ws.newWindow()!;
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
-    (ws as unknown as { writing: Map<unknown, Promise<unknown>> }).writing.set(main, gate);
+    holdSave(ws, main, gate);
     const a = ws.close(main), b = ws.close(main);
     release();
     expect(await a).toBe(true);

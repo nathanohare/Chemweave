@@ -131,7 +131,7 @@ export const KNOWN: Record<string, number> = {
   'src/ui/slide-comments.ts': 1,
   'src/ui/slide-list.ts': 2,
   'src/ui/toolboxes.ts': 3,
-  'src/workspace.ts': 3,
+  'src/workspace.ts': 2,
 };
 
 /** The variable a step changes by an amount it was given (x += e, x -= e, x = x + e, x = x - e; e not a whole-number literal), or null. */
