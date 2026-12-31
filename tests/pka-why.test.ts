@@ -70,7 +70,7 @@ describe('the main reason, acids', () => {
     for (const [r, t, cls] of cases) {
       const e = acid(r, t), label = `${t[0]} from ${r[0]}: ${e.summary}`;
       expect(e.reasons[0]?.cls, label).toBe(cls);
-      expect(e.verdict, label).toMatch(/explained|partly/);
+      expect(e.verdict, label).toMatch(/explained|partly|close/);
       expect(e.verdict, label).not.toBe('unexplained');
       expect(e.reasons.every((f) => f.effect === (t[2] < r[2] ? 'lowers' : 'raises')), label).toBe(true);
       // the pair the other way round has the same main reason
@@ -142,7 +142,7 @@ describe('when the rules do not settle it', () => {
     const e = acid(phenol, ['4-nitrophenol', pNO2[1], 11.2]);
     expect(e.verdict).toBe('unexplained');
     expect(e.reasons).toEqual([]);
-    expect(e.summary).toMatch(/point to a lower pKa than phenol, not a higher one/);
+    expect(e.summary).toMatch(/^Higher than phenol \(a weaker acid\)\. .*point the other way/);
   });
   it('gives no one-sided reasons for two values that are about the same', () => {
     // no source needed: a made-up value close to phenol's (4-hydroxy-4′-nitrobiphenyl), to see what is told
@@ -151,8 +151,9 @@ describe('when the rules do not settle it', () => {
   });
   it('gives no reason when it has none', () => {
     const e = base(pyridine, ['quinoline', 'n1cccc2ccccc12', 4.69]); // Ref: BMH
-    expect(e.verdict).toBe('unexplained');
-    expect(e.summary).toMatch(/No common effect/);
+    expect(e).toMatchObject({ verdict: 'close', reasons: [], against: [] });
+    // no source needed: the wording only, at a made-up value further off
+    expect(base(pyridine, ['', 'n1cccc2ccccc12', 3]).summary).toMatch(/common effects don't account for the difference/);
   });
   it('does not explain a difference smaller than the estimate can tell', () => {
     const t = { ...subject(['4-chlorophenol', 'Oc1ccc(Cl)cc1', 9.38]), range: { low: 8.4, high: 10.4 } };
@@ -163,14 +164,15 @@ describe('when the rules do not settle it', () => {
 });
 
 describe('a ring or C=C of carbons beside the site', () => {
-  it('gives benzoic acid against acetic acid no factor, and says the charge stays off the ring', () => {
-    // Ref: the values as above. The carboxylate's charge is on its two oxygens: no resonance structure puts it on the ring (Clayden, ch. 8)
-    for (const e of [acid(acetic, benzoic), acid(benzoic, acetic)]) {
-      expect(e).toMatchObject({ verdict: 'unexplained', reasons: [], against: [] });
-      expect(e.summary).toMatch(/^Only slightly (lower|higher) .*can't move onto the ring, so resonance does not set the two apart\.$/);
-    }
-    // Ref: Dippy, Hughes and Rozanski 1959 (acrylic acid 4.25)
-    expect(acid(acetic, ['acrylic acid', 'OC(=O)C=C', 4.25]).summary).toMatch(/can't move onto the C=C/);
+  it('calls benzoic and acetic acid similar, with no cause named', () => {
+    for (const e of [acid(acetic, benzoic), acid(benzoic, acetic)]) expect(e).toMatchObject({ verdict: 'close', classes: [], reasons: [], against: [] });
+    expect(acid(acetic, benzoic).summary).toBe('Similar to acetic acid: less than 1 unit lower, too close to give one cause.');
+  });
+  it('lists the effects at play below 1 unit without saying which one wins', () => {
+    const e = acid(phenol, ['4-methoxyphenol', 'Oc1ccc(OC)cc1', 10.16]); // Ref: Gawron 1952
+    expect(e.verdict).toBe('close');
+    expect(e.summary).toMatch(/too close to give one cause\. Effects at play:$/);
+    expect([...e.reasons, ...e.against].map((f) => f.cls).sort()).toEqual(['induction', 'resonance']);
   });
   it('gives benzylamine none either, and a ring nitrogen one', () => {
     expect(base(ethylamine, ['benzylamine', 'NCc1ccccc1', 9.34]).reasons).toEqual([]); // Ref: H
@@ -236,7 +238,7 @@ describe('two sites of one molecule', () => {
     const acidSite = { atom: 0, pka: 3, group: 'carboxylic acid' }, phenolSite = { atom: 9, pka: 10, group: 'phenol OH' }, alcoholSite = { atom: 4, pka: 13, group: 'alcohol OH' };
     const a = explainSites(json, phenolSite, acidSite, 'acid'), b = explainSites(json, alcoholSite, phenolSite, 'acid');
     expect(a.reasons.map((f) => f.cls)).toEqual(['resonance']);
-    expect(a.summary).toBe('Lower than the phenol OH (a stronger acid) because of resonance.');
+    expect(a.summary).toBe('Lower than the phenol OH (a stronger acid). Main factor: resonance.');
     expect(a.against).toEqual([]);
     expect(b.reasons[0].cls).toBe('resonance');
   });

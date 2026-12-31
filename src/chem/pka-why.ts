@@ -43,7 +43,7 @@ export interface Factor {
 }
 
 export interface Explanation {
-  verdict: 'explained' | 'partly' | 'competing' | 'same' | 'unexplained';
+  verdict: 'explained' | 'partly' | 'competing' | 'close' | 'same' | 'unexplained';
   /** The classes at work, strongest first. */
   classes: FactorClass[];
   summary: string;
@@ -645,10 +645,7 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
     }
   }
 
-  // (benzoic or acrylic acid against acetic acid: what is beside the one carboxylate and not the other)
-  const flat = (s: Site) => (acid && s.family === 'COOH' ? s.groups.find((q) => q.place === 0 && (q.key === 'aryl' || q.key === 'vinyl'))?.key : undefined);
-  const beside = r.family === 'COOH' && t.family === 'COOH' && !flat(r) !== !flat(t) ? ((flat(t) ?? flat(r)) === 'aryl' ? 'ring' : 'C=C') : '';
-  return verdictOf(ref, target, kind, all, [t.a, ...t.reach], beside);
+  return verdictOf(ref, target, kind, all, [t.a, ...t.reach]);
 }
 
 /** With a capital to start a sentence: "tert-Butanol", not "Tert-butanol". */
@@ -679,7 +676,10 @@ function why(tg: Graph, ta: number[], rg: Graph, ra: number[], better: boolean):
   return bl.length > wl.length ? `Spreading it over ${better ? 'more' : 'fewer'} atoms makes it ${better ? 'more' : 'less'} stable.` : '';
 }
 
-function verdictOf(ref: PkaSubject, target: PkaSubject, kind: Kind, all: Factor[], shared: number[], beside: string): Explanation {
+/** Closer than this, two values are called similar and no cause is named. */
+const CLOSE = 1;
+
+function verdictOf(ref: PkaSubject, target: PkaSubject, kind: Kind, all: Factor[], shared: number[]): Explanation {
   const d = target.pka - ref.pka;
   const sum = (l: Factor[]) => l.reduce((s, f) => s + f.size, 0);
   // (where one group works both ways, resonance is what sets its position apart, so it is told first)
@@ -690,24 +690,20 @@ function verdictOf(ref: PkaSubject, target: PkaSubject, kind: Kind, all: Factor[
   const classes = (l: Factor[]) => [...new Set(l.map((f) => f.cls))];
   const word = d < 0 ? 'lower' : 'higher';
   const unsure = target.range ? target.range.low <= ref.pka && target.range.high >= ref.pka : false;
-  // (a quarter of a unit with nothing to explain it is within what an estimate can be off by)
-  if (Math.abs(d) < 0.1 || unsure || (Math.abs(d) < 0.25 && !all.length)) {
+  const factors = (l: FactorClass[]) => list(l.map((c) => CLASS_WORDS[c]));
+  if (Math.abs(d) < 0.1 || unsure) {
     // (reasons all one way would explain a difference that isn't there)
     const both = reasons.length > 0 && against.length > 0;
     return { verdict: 'same', classes: both ? classes(sorted) : [], reasons: both ? reasons : [], against: both ? against : [], shared, summary: `${unsure && Math.abs(d) >= 0.1 ? `This estimate can't tell the two apart: ${ref.name}'s value is inside its range.` : `About the same as ${ref.name}.`}${both ? ' These effects work against each other:' : ''}` };
   }
-  if (!reasons.length) {
-    const besideFlat = Math.abs(d) < 1 ? beside : '';
-    return { verdict: 'unexplained', classes: [], reasons, against, shared, summary: against.length
-      ? `The effects covered here point to a ${d < 0 ? 'higher' : 'lower'} pKa than ${ref.name}, not a ${word} one. Something not covered here must matter more, or the estimate is off.`
-      : besideFlat
-        ? `Only slightly ${word} than ${ref.name}. Both conjugate bases share the negative charge between two carboxylate oxygens. It can't move onto the ${besideFlat}, so resonance does not set the two apart.`
-        : Math.abs(d) < 0.7 ? `Only slightly ${word} than ${ref.name}. No common effect clearly explains a difference this small.`
-          : `No common effect clearly explains why this is ${word} than ${ref.name}.` };
-  }
+  // (what an estimate is typically off by, and too little to put down to one of several effects)
+  if (Math.abs(d) < CLOSE) return { verdict: 'close', classes: classes(sorted), reasons, against, shared, summary: `Similar to ${ref.name}: less than 1 unit ${word}, too close to give one cause.${all.length ? ' Effects at play:' : ''}` };
+  const than = `${cap(word)} than ${ref.name} (a ${(kind === 'acid') === (d < 0) ? 'stronger' : 'weaker'} ${kind}).`;
+  if (!reasons.length) return { verdict: 'unexplained', classes: [], reasons, against, shared, summary: `${than} ${against.length ? 'The effects covered here point the other way, so something else matters more, or the estimate is off.' : "The common effects don't account for the difference."}` };
   const net = sum(reasons) - sum(against);
   const cls = classes(reasons.filter((f) => f.size >= 0.15 * reasons[0].size));
-  if (against.length && net < 0.25 * sum(reasons)) return { verdict: 'competing', classes: cls, reasons, against, shared, summary: `Effects compete here. The value shows that ${list(cls.map((c) => CLASS_WORDS[c]))} win${cls.length === 1 ? 's' : ''}, but the rules alone would not settle it.` };
-  if (Math.abs(d) > 1 && net < Math.abs(d) / 3) return { verdict: 'partly', classes: cls, reasons, against, shared, summary: `${cap(list(cls.map((c) => CLASS_WORDS[c])))} explain${cls.length === 1 ? 's' : ''} the direction, but not all of a difference this large.` };
-  return { verdict: 'explained', classes: cls, reasons, against, shared, summary: `${cap(word)} than ${ref.name} (a ${(kind === 'acid') === (d < 0) ? 'stronger' : 'weaker'} ${kind}) because of ${list(cls.map((c) => CLASS_WORDS[c]))}.` };
+  if (against.length && net < 0.25 * sum(reasons)) return { verdict: 'competing', classes: cls, reasons, against, shared, summary: `${than} Effects compete here, with ${factors(cls)} on the side of the ${word} value.` };
+  const main = `${than} Main factor${cls.length === 1 ? '' : 's'}: ${factors(cls)}.`;
+  if (net < Math.abs(d) / 3) return { verdict: 'partly', classes: cls, reasons, against, shared, summary: `${main} Other effects probably add to a difference this large.` };
+  return { verdict: 'explained', classes: cls, reasons, against, shared, summary: main };
 }
