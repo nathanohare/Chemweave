@@ -5,7 +5,7 @@
 import data from './compounds-data.json';
 import type { Cell, KbSource, KbTable } from './tables';
 import { unitAfterNumber, otherQuantity } from '../chem/bench';
-import { ESTIMATE_NOTE, GAUGE_AFTER, boilingAtOneAtm, carriedToOneAtm, onePressureEach, nearNormal, pressureAtStart, pressureBefore, withoutLengths } from '../chem/boiling-point';
+import { ESTIMATE_NOTE, GAUGE_AFTER, boilingAtOneAtm, carriedToOneAtm, onePressureEach, nearestNormal, nearNormal, pressureAtStart, pressureBefore, withoutLengths } from '../chem/boiling-point';
 import { AGAINST_GAS, distillsWith, HEATING_RATE, WITH_STEAM, SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherDensity, changeAt, closedCup, WITH_DENIED, deniedAt, losesWaterAt, startsValue, densityText, PER_AMOUNT, hasPowerOfTen, inPowerOfTen, isBulk, isGasDensity, num, ownFlash, ownPart, ownPressure, saysItBreaksDown, saysItSublimes, qualifier, readVaporPressure, toCelsius, waterBoils, solutionDensity, waterVapor, withoutSolutions, gasAlone, gasInUnit, meltsNot, plainDegrees, joinedMinus, pressureUnits } from '../chem/source-values';
 import { oneSpace } from '../text/space-runs';
 
@@ -184,7 +184,7 @@ function saysMore(t: string, start: number, end: number, o: { density?: boolean;
 const isCondition = (t: string, at: number, end: number, unit: string, boiling = false): boolean =>
   // (what it melts at is no boiling point: "100 °C at 10 mm Hg [melts at 20 °C]")
   boiling && /melts(?: with(?:out)? (?:[a-z]{1,12} )?decomposition)?\s(?:at|@)\s?$/i.test(t.slice(Math.max(0, at - 50), at))
-  || /(?:^|[^a-z])(?:at|@)\s*$/i.test(t.slice(Math.max(0, at - 6), at)) && !(boiling && /\bdistill?s\s(?:at|@)\s?$/i.test(t.slice(Math.max(0, at - 50), at)) && !distillsWith(t.slice(Math.max(0, at - 120), at)) && !WITH_STEAM.test(t.slice(end))) && !/(?:decomp(?:oses)?|sublimes|melts|boils|explodes|ignites|volatilizes|(?:melts|boils|distill?s|sublimes) with(?:out)? (?:[a-z]{1,12} )?decomposition)\s+(?:at|@)\s*$/i.test(t.slice(Math.max(0, at - 50), at))
+  || /(?:^|[^a-z])(?:at|@)\s*$/i.test(t.slice(Math.max(0, at - 6), at)) && !(boiling && /\bdistill?s\s(?:at|@)\s?$/i.test(t.slice(Math.max(0, at - 50), at)) && !distillsWith(t.slice(Math.max(0, at - 120), at)) && !WITH_STEAM.test(t.slice(end))) && !/(?:decomp(?:oses)?|sublimes|melts|boils|explodes|ignites|volatilizes|(?:melts|boils|distill?s|sublimes) with(?:out)? (?:[a-z]{1,12} )?decomposition)(?:\s(?:afterwards?|then|again|finally|later|only|sharply|completely))?\s+(?:at|@)\s*$/i.test(t.slice(Math.max(0, at - 50), at))
   || unit === 'C' && /^\s*\/\s*-?\d+(?:\.\d+)?\s*°\s*C/.test(t.slice(end));
 
 /**
@@ -206,6 +206,9 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
   // (the end of the last temperature that is no melting point: water lost, a glass transition)
   let notMelting = 0, notMeltingAt = NaN, notMeltingUnit = '';
   let deniedTo = 0;
+  // (the last ";" before a place, the places asked in order, so that a long text is gone through once)
+  let semi = -1, nextSemi = p.indexOf(';');
+  const clauseStart = (at: number): number => { while (nextSemi >= 0 && nextSemi < at) { semi = nextSemi; nextSemi = p.indexOf(';', semi + 1); } return semi + 1; }; // bounded: once for each ";"
   /** The last temperature that is a condition, not a value. */
   let passed: { end: number; unit: string; c: number } | null = null;
   for (const m of p.matchAll(TEMP)) {
@@ -224,20 +227,20 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
     if (!unit && !/^(?:[<>~≈≤≥=/]\s*)*$/.test(p.slice(0, at).replace(/^(?:mp|bp|fp|melting point|boiling point|flash point)\s*[:=]?\s*/i, ''))) continue;
     if (!unit && (!/^\s*(?:$|[;,(]|@|at\b)/i.test(p.slice(end)) || /^,\d/.test(p.slice(end)))) continue;
     // (nor one it is said not to decompose at, "no decomposition below 150 °C")
-    if (deniedAt(p.slice(Math.max(hits.length ? hits[hits.length - 1].end : 0, deniedTo, p.lastIndexOf(';', at) + 1, at - 200), at)) || (deniedTo && WITH_DENIED.test(p.slice(deniedTo, at)))) { deniedTo = end; continue; }
+    if (deniedAt(p.slice(Math.max(hits.length ? hits[hits.length - 1].end : 0, deniedTo, clauseStart(at), at - 200), at)) || (deniedTo && WITH_DENIED.test(p.slice(deniedTo, at)))) { deniedTo = end; continue; }
     // (nor the same temperature in its other unit, "steam distills at 99 °C (210 °F)")
     if (isCondition(p, at, end, unit, boiling) || (boiling && passed && unit && passed.unit !== unit && /^\s?[(/=,]\s?$/.test(p.slice(passed.end, at)) && Math.abs(passed.c - toCelsius(m[1], unit)) <= 1.5)) { passed = { end, unit, c: toCelsius(m[1], unit || 'C') }; continue; }
     // a temperature it loses its water at, or a glass transition, is no melting point
-    if (boiling && losesWaterAt(p.slice(Math.max(p.lastIndexOf(';', at) + 1, at - 60), at), p.slice(end, end + 80))) continue;
+    if (boiling && losesWaterAt(p.slice(Math.max(clauseStart(at), at - 60), at), p.slice(end, end + 80))) continue;
     if (kind === 'mp') {
-      const lead = p.slice(Math.max(hits.length ? hits[hits.length - 1].end : 0, notMelting, p.lastIndexOf(';', at) + 1, p.lastIndexOf('. ', at) + 1), at);
+      const lead = p.slice(Math.max(hits.length ? hits[hits.length - 1].end : 0, notMelting, clauseStart(at), p.lastIndexOf('. ', at) + 1), at);
       // (nor the same in its other unit, "120 °C (248 °F)")
       if (meltsNot(lead, p.slice(end, end + 80)) || (notMelting && lead.trim() === '(' && /^\)/.test(p.slice(end)) && unit !== notMeltingUnit && (p.slice(notMelting, at).trim() === '(' || Math.abs(toCelsius(m[1], unit) - notMeltingAt) <= 1.5))) { notMelting = end; notMeltingAt = toCelsius(m[1], unit); notMeltingUnit = unit; continue; }
     }
     // a boiling point's pressure is part of the value read ("at 760 mm Hg" needs no note)
     // ("243.5 °C, decomp (760 mm Hg)")
     const said = boiling ? /^,? ?\(?decomp[a-z]{0,8}\.?\)?(?= ?\()/i.exec(p.slice(end, end + 24))?.[0].length ?? 0 : 0;
-    const since = p.slice(Math.max(hits.length ? hits[hits.length - 1].end : 0, p.lastIndexOf(';', at) + 1), at);
+    const since = p.slice(Math.max(hits.length ? hits[hits.length - 1].end : 0, clauseStart(at)), at);
     // (or written before it, "bp10 118 °C", "at 10 mm Hg: 119 °C")
     const lead = boiling ? pressureBefore(since, hits.length > 0, m[2] !== undefined) : null, after = boiling ? pressureAfter(p.slice(end + said), m[2] !== undefined, toCelsius(m[1], unit || 'C')) : null;
     // (the same temperature again in another unit, "bp10 248 °F (120 °C)": at the same pressure)
@@ -261,7 +264,7 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
   const boils = hits.some((x) => !x.breaks) ? hits.filter((x) => !x.breaks) : hits;
   const off = (x: Hit) => (x.mmHg && carriedToOneAtm(x.mmHg) ? Math.abs(Math.log(x.mmHg / 760)) : Infinity);
   let h = boiling
-    ? boils.find((x) => x.mmHg !== null && nearNormal(x.mmHg)) ?? boils.find((x) => x.mmHg === null && !x.unread)
+    ? nearestNormal(boils.filter((x) => !/[<>]/.test(qualifier(p.slice(Math.max(0, x.at - 32), x.at))))) ?? nearestNormal(boils) ?? boils.find((x) => x.mmHg === null && !x.unread)
       ?? boils.reduce((x, y) => (off(y) < off(x) ? y : x))
     : kind === 'flash' ? hits.find((x) => x.closed) ?? hits[0]
       // (one it melts at before one it only decomposes or sublimes at, as readMeltingPoint takes it)
