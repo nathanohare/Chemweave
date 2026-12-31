@@ -1924,8 +1924,6 @@ export class SiMode {
   private coverShown(on: boolean): void {
     const tab = this.ribbon.querySelector<HTMLElement>('[data-si-tab="cover"]')!;
     tab.hidden = !on;
-    // (its spacing boxes go with the page they are of)
-    if (!on) this.ribbon.querySelector<HTMLElement>('[data-si-cover-spacing]')?.replaceChildren();
     if (!on && tab.getAttribute('aria-selected') === 'true') this.showRibbonTab('home');
   }
 
@@ -3609,6 +3607,8 @@ export class SiMode {
     this.spectraShown(null);
     const frontWas = this.front;
     this.front = null;
+    // (its spacing boxes, on the ribbon, go with it)
+    this.ribbon.querySelector<HTMLElement>('[data-si-cover-spacing]')?.replaceChildren();
     this.coverShown(keep === 'cover' && this.pick.kind === 'project');
     // (the reference list's Edit and Delete act on the reference picked on the References page)
     for (const b of this.ribbon.querySelectorAll<HTMLButtonElement>('[data-si="ref-edit"], [data-si="ref-delete"]')) b.disabled = this.pick.kind !== 'references';
@@ -3672,7 +3672,7 @@ export class SiMode {
             const failedHere = this.redrawFailed?.input === was && this.redrawFailed.value === wasText?.value || (!!was && !!wasText && !!(frontWas?.wasRefused(was, wasText.value) || attachWas?.wasRefused(was, wasText.value)));
             // (nor in one only clicked in: it shows what is saved now, which another program or person may have changed)
             const isTyped = !!was && this.drawnAs.get(was) !== wasText?.value;
-            if (wasText && isTyped && back.value !== wasText.value && !failedHere) { const field = (was as HTMLElement).dataset.siField; if (field) markField(back, field); back.value = wasText.value; back.dispatchEvent(new Event('input', { bubbles: true })); }
+            if (wasText && isTyped && back.value !== wasText.value && !failedHere) { const field = (was as HTMLElement).dataset.siTyped; if (field) markField(back, field); back.value = wasText.value; back.dispatchEvent(new Event('input', { bubbles: true })); }
             // (the caret where it was in the same text, else at its end)
             const at = wasText && wasText.value === back.value && wasText.from !== null && wasText.to !== null ? [wasText.from, wasText.to] : [back.value.length, back.value.length];
             back.setSelectionRange(at[0], at[1]);
@@ -7407,7 +7407,7 @@ export class SiMode {
   /** `cancelled`: the box is gone from the page, so Cancel can't leave the text in it. */
   private whoseBox(p: SiProject, e: ChangedOutsideError, box: SiRichBox, cancelled?: () => void): void {
     box.unsaved();
-    const field = box.el.dataset.siField;
+    const field = box.el.dataset.siTyped;
     const isGone = (): boolean => this.project !== p || !box.el.isConnected;
     // (its text is in the record of what is typed: given back once nothing is asked)
     const back = (): void => { if (isGone()) p.takeTheirs(e); };
@@ -7415,7 +7415,7 @@ export class SiMode {
       if (this.asked) { p.asking(e); return; }
       cancelled = back;
     }
-    this.whose(p, e, () => box.commit(), () => { box.giveUp(); this.kept(p).stale = true; this.shownKey = ''; this.refresh(); }, true, cancelled, back, () => { if (field) this.kept(p).typed.forget(field); });
+    this.whose(p, e, () => box.commit(), () => { box.giveUp(); this.kept(p).stale = true; this.shownKey = ''; this.refresh(); }, true, cancelled, back, () => { box.giveUp(); if (field) this.kept(p).typed.forget(field); });
   }
 
   /** What a change that was made left undone, until it is said: with the command's own message, or alone when it has none. */

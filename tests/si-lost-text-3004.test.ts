@@ -323,7 +323,7 @@ describe('text typed on a page with saves of its own, that can’t be saved as t
   });
   /** As a person types on in the box with the text `was` in it. */
   const typeOn = (was: string, text: string): void => {
-    for (const x of document.querySelectorAll<HTMLInputElement>('[data-si-field]')) {
+    for (const x of document.querySelectorAll<HTMLInputElement>('[data-si-typed]')) {
       if (x.value === was) keyed(x, text);
       else if (x.classList.contains('si-rich') && x.textContent === was) { x.textContent = text; x.dispatchEvent(new Event('input', { bubbles: true })); }
     }
@@ -367,5 +367,32 @@ describe('text typed on a page with saves of its own, that can’t be saved as t
     w.disk.isFull = true;
     show(w.mode, w.tabs[1]); await settle();
     expect(alerts.join()).toContain('“H2O and more”');
+  });
+
+  for (const pick of ['Cancel', 'Use the Other Version', 'Keep Mine']) it(`asked about as its tab was left, the answer stays when the tab shows again: ${pick}`, async () => {
+    const w = await world(), [, page, type] = box('a figure’s caption');
+    await w.go(page(w));
+    type(w, 'As first saved');
+    await w.mode.saved(w.p); await settle();
+    type(w, TYPED); changed(w, 'As first saved');
+    w.mode.show(null); await settle();
+    await press(pick);
+    show(w.mode, w.tabs[0]); await settle(); await w.go({ kind: 'references' });
+    expect([alerts.length, isInFile(w, 'Theirs'), isInFile(w, TYPED), document.querySelector('dialog[open]')]).toEqual([pick === 'Use the Other Version' ? 0 : 1, true, false, null]);
+  });
+  it('a click in a Label box keeps the keys there', async () => {
+    const w = await world();
+    await w.go({ kind: 'section', id: w.ids.text });
+    for (const x of [w.inside.tables[0], w.inside.figures[0], w.inside.tables[0]] as unknown as { labelBox: HTMLInputElement }[]) {
+      x.labelBox.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); x.labelBox.focus();
+      expect(document.activeElement).toBe(x.labelBox);
+    }
+  });
+  it('the spacing boxes stay on the ribbon while another card of the page is used', async () => {
+    const w = await world();
+    await w.go({ kind: 'project' });
+    const n = (): number => document.querySelectorAll('.si-cover-spacing input').length, first = n();
+    for (const x of document.querySelectorAll<HTMLElement>('.si-front .si-card')) x.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    expect([first > 0, n()]).toEqual([true, first]);
   });
 });

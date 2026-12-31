@@ -27,8 +27,8 @@ const TYPED_ON = new WeakSet<Element>();
 
 /** A page's box marked as the one of `field`, so the record finds it when the page is drawn again. */
 export function markField(box: HTMLElement, field: string): void {
-  if (!box.dataset.siField) box.addEventListener('input', () => TYPED_ON.add(box));
-  box.dataset.siField = field;
+  if (!box.dataset.siTyped) box.addEventListener('input', () => TYPED_ON.add(box));
+  box.dataset.siTyped = field;
 }
 const textIn = (box: HTMLElement): string => (box instanceof HTMLInputElement ? box.value : richBoxAt(box)?.text ?? '').trim();
 /** A save's outcome as SaveTyped takes it, from whether it was saved and why not. */
@@ -79,6 +79,8 @@ export class TypedTexts {
         // (a page that is gone can try its boxes once more: said once)
         if (this.told.get(x.box) === x.text) continue;
         this.told.set(x.box, x.text);
+        // (the editors of a tab left are kept until it shows again: what was given back is not saved from there then)
+        if (!this.host.isShown() || !x.box.isConnected) richBoxAt(x.box)?.giveUp();
         back.push({ text: x.shown?.plain ?? (richBoxAt(x.box) ? plainMarkup(x.text) : x.text), html: x.shown?.html, name: x.name ?? '', isTheirs: x.why instanceof ChangedOutsideError });
       }
       if (back.length) this.host.giveBack(back);
@@ -86,7 +88,7 @@ export class TypedTexts {
   }
   private boxOf(field: string, x: TypedText): HTMLElement | undefined {
     if (!this.host.isShown()) return undefined;
-    const box = x.box.isConnected ? x.box : x.now?.() ?? [...document.querySelectorAll<HTMLElement>('[data-si-field]')].find((b) => b.dataset.siField === field);
+    const box = x.box.isConnected ? x.box : x.now?.() ?? [...document.querySelectorAll<HTMLElement>('[data-si-typed]')].find((b) => b.dataset.siTyped === field);
     return box?.isConnected ? box : undefined;
   }
 }
