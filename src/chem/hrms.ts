@@ -110,8 +110,9 @@ export interface Adduct {
   label: string;
 }
 
-/** An adduct's charge written as its signs, [M+2H]++ or [M−2H]−−, as a number and one sign, [M+2H]2+. Nothing else changes. */
-export function countedSigns(text: string): string {
+/** An adduct's charge written as its signs, [M+2H]++ or [M−2H]−−, as a number and one sign, [M+2H]2+, and a sign typed full width as the plain one. Nothing else changes. */
+export function countedSigns(typed: string): string {
+  const text = typed.replace(/[＋－]/g, (c) => (c === '＋' ? '+' : '-'));
   const close = text.lastIndexOf(']') + 1, tail = text.slice(close).trim();
   if (!close || tail.length < 2 || tail.length > 4 || !(/^[+⁺]+$/.test(tail) || /^[-−–⁻]+$/.test(tail))) return text;
   return `${text.slice(0, close)}${tail.length}${tail[0]}`;

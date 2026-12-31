@@ -45,6 +45,9 @@ export function labelWithoutCharge(label: string, z: number): string {
   return sign.replace(/^([A-Z][a-z]?)\d$/, '$1');
 }
 
+/** A hydride ion's label without its square brackets, [ReH9] or [FeH6]: ReH9, FeH6. Any other label is as it was. */
+export const unboxedHydride = (label: string): string => label.replace(/^\[([A-Z][a-z]?H\d*)\]$/, '$1');
+
 /** The p-block elements of groups 13 to 16 from boron to polonium (IUPAC periodic table). */
 const P_BLOCK = new Set([5, 6, 7, 8, 13, 14, 15, 16, 31, 32, 33, 34, 49, 50, 51, 52, 81, 82, 83, 84]);
 

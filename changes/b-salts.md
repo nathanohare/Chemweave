@@ -1,5 +1,5 @@
 Fixed: Canvas: a charge typed before its group, ⁻O2C, ⁺H3N or ⁺Ph3P, and an ion's charge with its sign first, Ca+2, are read as when the charge is typed last.
-Fixed: Canvas: a hydrate or solvate typed with a full stop, CuSO4.5H2O, Et3N.HCl or Pd2(dba)3.CHCl3, is read as with a raised dot.
+Fixed: Canvas: a hydrate or solvate typed with a period, CuSO4.5H2O, Et3N.HCl or Pd2(dba)3.CHCl3, is read as with a raised dot.
 Fixed: Canvas: glyme is read as dimethoxyethane, and NiCl2·glyme and NiBr2·diglyme have it on the nickel.
 Fixed: Canvas: salts of trityl, nitrosonium, nitronium, trialkyloxonium and dimethylanilinium, Ph3CBF4, NOBF4 or [Ph3C][B(C6F5)4], and a complex with B(C6F5)4 beside it, [Cu(MeCN)4][B(C6F5)4], are read as their ions.
 Fixed: Canvas: peracids and peresters, MeCO3H and PhCO3tBu, are read, not taken for a carbonate.

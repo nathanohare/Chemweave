@@ -173,6 +173,11 @@ const REAGENTS: SpeciesEntry[] = [
   // (small molecules typed by their formulas: named here, a hydrogen bond to one meets the atom that takes it: contactAtom)
   { names: ['CH3NO2', 'MeNO2'], smiles: 'C[N+](=O)[O-]', name: 'nitromethane', kind: 'reagent' },
   { names: ['CD3NO2'], smiles: '[2H]C([2H])([2H])[N+](=O)[O-]', name: 'nitromethane-d3', kind: 'reagent' },
+  { names: ['CD3COCD3', '(CD3)2CO', 'acetone-d6', 'd6-acetone'], smiles: '[2H]C([2H])([2H])C(=O)C([2H])([2H])[2H]', name: 'acetone-d6', kind: 'reagent' },
+  { names: ['CD3OH'], smiles: 'OC([2H])([2H])[2H]', name: 'methanol-d3', kind: 'reagent' },
+  { names: ['C5D5N', 'pyridine-d5', 'd5-pyridine'], smiles: '[2H]c1nc([2H])c([2H])c([2H])c1[2H]', name: 'pyridine-d5', kind: 'reagent' },
+  { names: ['DCON(CD3)2', '(CD3)2NCDO', 'DMF-d7', 'd7-DMF'], smiles: '[2H]C(=O)N(C([2H])([2H])[2H])C([2H])([2H])[2H]', name: 'N,N-dimethylformamide-d7', kind: 'reagent' },
+  { names: ['THF-d8', 'd8-THF'], smiles: '[2H]C1([2H])OC([2H])([2H])C([2H])([2H])C1([2H])[2H]', name: 'tetrahydrofuran-d8', kind: 'reagent' },
   { names: ['PhNO2', 'C6H5NO2'], smiles: 'c1ccccc1[N+](=O)[O-]', name: 'nitrobenzene', kind: 'reagent' },
   { names: ['HCHO', 'CH2O'], smiles: 'C=O', name: 'formaldehyde', kind: 'reagent' },
   { names: ['EtCHO', 'CH3CH2CHO'], smiles: 'CCC=O', name: 'propanal', kind: 'reagent' },

@@ -61,7 +61,7 @@ import { changeCells, flatText, type OwnText, type CellPlace, type TextPlace } f
 import { askLink, followLink, linkMenuLines, linkTip } from './links-ui';
 import { DocSiPanel, DocSiUI, whyNotInHeader, type SiAccess } from './doc-si';
 import { paintCanRun } from './can-run';
-import { bookmarkName, linkAtPoint, shownLinkAt, linkSpans } from '../links';
+import { bookmarkName, linkAtPoint, onText, shownLinkAt, linkSpans } from '../links';
 import { compareMessage, compareTitle, titlesKeptMessage } from '../document/compare-names';
 import { addBookmark, bareMarks, bookmarkInner, bookmarkPara, bookmarksOf, docPlaces, ownEntries, pastedInnerMarks, pastedMarks, placeLink, placeName, removeBookmark, takenParas, withoutTaken } from '../document/bookmarks';
 import { DocComments } from './doc-comments';
@@ -95,7 +95,7 @@ import { traceImage } from './trace';
 import { OriginalNotes } from './doc-original-notes';
 import { openMakeEditableWindow } from './make-editable-dialog';
 import type { StyleChoice } from '../recognise/editable';
-import { docCellAlign, floatTop, shownSize, type DocLayout, type PlacedObject } from '../document/doc-layout';
+import { boxTextTop, movedLayout, docCellAlign, floatTop, shownSize, type DocLayout, type PlacedObject } from '../document/doc-layout';
 import { openChartPane, chartPoints } from './chart-editor';
 import { checkChartPaneNow, flushChartPaneNow, reloadChartPaneNow } from './chart-pane-hub';
 import { aspectCrop, pictureFormat } from './picture-dialog';
@@ -125,7 +125,7 @@ import { DocNav } from './doc-nav';
 import { DocInsertUI } from './doc-insert-ui';
 import { DocParagraphUI } from './doc-paragraph-ui';
 import { DocArrangeUI } from './doc-arrange-ui';
-import { defaultTabOf, drawingOwnSize, type DocDesign, type SiLink } from '../document/document';
+import { BOX_PAD, defaultTabOf, drawingOwnSize, type DocDesign, type SiLink } from '../document/document';
 import { setParaSpacing, setStyleSet, setTheme, setThemeColors, setThemeFonts, PARA_SPACINGS, STYLE_SETS, THEMES, THEME_COLORS, THEME_FONTS } from '../document/themes';
 import { groupOf, inLine, inTurned, sameStack, staysInLine, turnOf, unaligned, withFloats } from '../document/arrange';
 import { PLACE_MARGIN, type InPlace } from './in-place';
@@ -2347,6 +2347,17 @@ export class DocumentMode {
     return !all && b && !b.cell && !b.hf && b.id === id ? this.typedOut(got, b.ed) : got;
   }
 
+  /** Whether a point is on a word of a text box or shape that has a wavy underline. */
+  private slipAt(id: number, p: { x: number; y: number }): boolean {
+    const f = this.file!, all = f.layout(), bl = all.boxes.get(id), o = f.t.objects[id], at = all.objects.find((x) => x.id === id);
+    // (a turned one's words are not under the pointer where they are laid out)
+    if (!bl || !at || o?.kind !== 'textbox' || turnOf(o)?.rot) return false;
+    const lay = movedLayout(bl, at.x + BOX_PAD.x, boxTextTop(o, at, bl));
+    if (!onText(lay, p.x, p.y)) return false;
+    const off = offsetAt(lay, p.x, p.y), { spell, issues } = this.boxChecks(id), on = (a: number, b: number) => off >= a && off <= b;
+    return (typingPrefs.spelling && spell.some(([a, b]) => on(a, b))) || (typingPrefs.chemCheck !== false && issues.some((i) => on(i.start, i.end)));
+  }
+
   /** The wavy underlines of the text, of the tables' cells, and of text boxes and notes. */
   private squiggles(f: DocFile): Pick<Overlay, 'squiggles' | 'cellSquiggles' | 'boxSquiggles'> {
     const squiggles: Overlay['squiggles'] = [], cellSquiggles: NonNullable<Overlay['cellSquiggles']> = [];
@@ -2432,7 +2443,9 @@ export class DocumentMode {
     }
     // a link here
     // (the one the character clicked is of: on the right half of a link's last character the nearest place in the text is the start of the link after it)
-    const links = linkSpans(ed.t.runs), under = (point && offset >= 0 ? linkAtPoint(ed.layout(), ed.t.runs, point.x, point.y) : null) ?? links.find((s) => s.start <= offset && s.end > offset) ?? links.find((s) => s.end === offset);
+    const links = linkSpans(ed.t.runs), under = (point && offset >= 0 ? linkAtPoint(ed.layout(), ed.t.runs, point.x, point.y) : null)
+      // (a right-click on the space beside a link, in its line or past the line's end, is on no link, though the nearest place is the link's end)
+      ?? (point && offset >= 0 ? undefined : links.find((s) => s.start <= offset && s.end > offset) ?? links.find((s) => s.end === offset));
     const linkHere = under?.link;
     if (under) {
       if (word || issue) line();
@@ -4357,8 +4370,8 @@ export class DocumentMode {
       if (cell && !(b?.cell && b.id === cell.id && b.cell.r === cell.r && b.cell.c === cell.c)) this.startCell(cell.id, cell.r, cell.c, p);
       // in a footnote: typing there, so the menu is about it
       const over = hit !== null ? this.file.t.objects[hit] : undefined;
-      // (a text box's too, as a click in it does; one already picked stays picked)
-      if (hit !== null && hit !== b?.id && (over?.kind === 'note' || (over?.kind === 'textbox' && !over.geo && !this.nearEdge(hit, p) && this.pickedObject() !== hit))) this.startBox(hit, p);
+      // (a text box's too, as a click in it does, and one already picked stays picked; a shape's where the word clicked is underlined, picked or not, as a click only picks it)
+      if (hit !== null && hit !== b?.id && (over?.kind === 'note' || (over?.kind === 'textbox' && !this.nearEdge(hit, p) && (over.geo ? this.slipAt(hit, p) : this.pickedObject() !== hit)))) this.startBox(hit, p);
       // a box typed in stays only when the pointer is in it: on the body's text, the menu is about the body (as a click there leaves the box)
       const box = this.file.box;
       if (box) {
@@ -4752,7 +4765,10 @@ export class DocumentMode {
     const edged = edge ? f.t.objects[edge.id] : undefined;
     if (edge && edged?.kind === 'table') {
       const last = edge.c + 1 >= edged.table.cols.length, by = last && this.tableAlign(f, edge.id) === 'center' ? 2 : 1;
-      const [a, b] = columnReach(edged.table, edge.c, this.tableRoom(f, edge.id), f.layout().tables.get(edge.id)?.indent);
+      const pages = f.layout().pages, page = pages.find((g) => p.y < g.top + g.h) ?? pages[pages.length - 1], placed = f.layout().tables.get(edge.id), indent = placed?.indent ?? 0;
+      // (a table of the text can go out into the margin, as far as the page's edge, as in Word; one in a cell, a text box or a column with another before it, or that goes on in one, keeps to that)
+      const out = edge.c < 0 && page && objectOffsets(f.t.runs).has(edge.id) && placed?.rows.every((r) => { const g = pages[r.page]; return !!g && Math.abs(r.x - indent - g.x - g.setup.left) < 1; }) ? Math.max(0, edge.x - page.x - indent) : 0;
+      const [a, b] = columnReach(edged.table, edge.c, this.tableRoom(f, edge.id), indent, out);
       this.dragging = { kind: 'column', edge, press: e, from: p.x, dx: 0, reach: [a / by, b / by], by, moved: false };
       s.setPointerCapture(e.pointerId);
       return;

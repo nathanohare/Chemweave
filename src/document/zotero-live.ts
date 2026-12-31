@@ -26,7 +26,7 @@
 import * as rt from '../richtext';
 import type { TextRun } from '../model';
 import { nextObjectId, OBJECT_CHAR, type DocObject, type DocText, type HfKey } from './document';
-import { bibliography, citationTexts, citeSuper, fieldOrder, piecesText, withCitesRaised, type Piece, type Reference } from './references';
+import { bibliographies, citationTexts, citeSuper, fieldOrder, piecesText, withCitesRaised, type Piece, type Reference } from './references';
 import { citeFormat } from './cite-styles';
 import { hasDetails, placeRef, readCiteField, styleFromCsl, writeCite, zoteroStyleOf, type CiteLive } from './live-cites';
 
@@ -275,7 +275,7 @@ export function zoteroFields(t: DocText): FieldJson[] {
   const noteOf = (id: number): number => { const n = notes ? noteHolding(t, id) : undefined; return n !== undefined ? notes!.get(n) ?? 0 : 0; };
   const out: FieldJson[] = [];
   const seen = new Set<number>();
-  let bibText: string | null = null;
+  let bibs: ReturnType<typeof bibliographies> | undefined;
   for (const id of fieldOrder(t)) {
     if (seen.has(id)) continue;
     seen.add(id);
@@ -284,8 +284,8 @@ export function zoteroFields(t: DocText): FieldJson[] {
       const text = shown.get(id) ?? '';
       out.push({ id: String(id), code: citeCode(t, o, text), text, noteIndex: noteOf(id) });
     } else if (o?.kind === 'bib') {
-      bibText ??= bibliography(t).map((e) => (e.label ? `${e.label}\t` : '') + piecesText(e.pieces)).join('\n');
-      out.push({ id: String(id), code: o.live?.code ?? BIBL, text: bibText, noteIndex: 0 });
+      const text = (bibs ??= bibliographies(t))(id).map((e) => (e.label ? `${e.label}\t` : '') + piecesText(e.pieces)).join('\n');
+      out.push({ id: String(id), code: o.live?.code ?? BIBL, text, noteIndex: 0 });
     }
   }
   return out;
@@ -542,19 +542,19 @@ class DocStore implements ZoteroStore {
   }
 
   /** The citations' text and the bibliography as they were when Zotero began unlinking (each field unlinked takes a citation out of the document, which would renumber the rest and empty the bibliography). */
-  private beforeUnlink: { cites: Map<number, string>; bib: ReturnType<typeof bibliography> } | null = null;
+  private beforeUnlink: { cites: Map<number, string>; bib: ReturnType<typeof bibliographies> } | null = null;
 
   unlink(fieldId: string): void {
     const { id, o } = this.field(fieldId);
     const run = objectRunOf(this.t, id)!;
     const look = { ...run, obj: undefined };
-    this.beforeUnlink ??= { cites: citationTexts(this.t), bib: bibliography(this.t) };
+    this.beforeUnlink ??= { cites: citationTexts(this.t), bib: bibliographies(this.t) };
     if (o.kind === 'cite') {
       const text = this.beforeUnlink.cites.get(id) ?? '';
       this.host.replaceObject(id, text ? [{ ...look, text }] : []);
       return;
     }
-    const entries = this.beforeUnlink.bib;
+    const entries = this.beforeUnlink.bib(id);
     const runs: TextRun[] = [];
     entries.forEach((e, i) => {
       if (i) runs.push({ ...look, text: '\n' });

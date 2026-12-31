@@ -15,7 +15,7 @@ import { atomCharge, MAX_CHARGE } from '../label-charge';
 import type { Atom, Caption, Doc, StepRoles } from '../model';
 import { plainText } from '../richtext';
 import { hasSixPlaces, outerSphere } from './outer-sphere';
-import { GROUP_LIKE, SYMBOLS, boxedLabel, bracketedSalt, elementNumber, groupNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, leadingMetal, maxValence, metalFormula, valenceOfBonds } from './elements';
+import { amineInIon, GROUP_LIKE, SYMBOLS, boxedLabel, bracketedSalt, elementNumber, groupNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, leadingMetal, maxValence, metalFormula, valenceOfBonds } from './elements';
 import { chargeText } from './formula';
 import { onContactsOnly } from './stereo';
 import { takesTriiodide } from './electrons';
@@ -758,7 +758,8 @@ function plainYlidene(text: string): string {
  */
 export function readSpecies(text: string, opts: ReadOptions = {}): Species | null {
   // (a trade name's ® or ™ says nothing about the compound: Oxone®)
-  const own = plainYlidene(text.trim().replace(/[®™]$/, ''));
+  // (a ketone with its double bond typed, Me2C=O: as Me2CO)
+  const own = plainYlidene(text.trim().replace(/[®™]$/, '')).replace(/^((?:H|D|Me|Et|Ph|[in]?Pr|[int]?Bu|Cy|Bn|Ar|\(C[HDF][3₃]\)|\(C6H5\))[2₂]C)=O$/, '$1O');
   // (its charge typed first, ⁻NO3)
   const read = signLast(own) ?? own;
   // (only its sign raised after the bracket's digit or one set apart, [S2]2⁻ and Fe(CN)6 3⁻: the same as [S2]2− and Fe(CN)6 3−)
@@ -768,6 +769,9 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
   const split = splitCharge(raw);
   if (!split) return null;
   const { body, charge: written } = split;
+  // (the amine of a complex ion that ends with it, K[PtCl3PhNH2] or [Pd(PPh3)2PhNH2]2+, by the ion's charge, as the label reader has it)
+  const ionic = NICKNAMES[raw] ? null : amineInIon(raw);
+  if (ionic) { const own = readSpecies(ionic, opts); return own && { ...own, body }; }
   if (!body || /\s/.test(body) || !/^[A-Za-z0-9()[\]·•.*'′,\-]+$/.test(body) || /^\d/.test(body.replace(/^\d,\d-|^\d-/, 'x'))) return null;
   // (read again from `body` itself, with its charge written as splitCharge reads it back: `body` is not always
   // part of `raw` (subscripts typed, brackets round it), so patching `raw` could leave it as it was and read on
@@ -1357,6 +1361,8 @@ function loneIonSpecies(label: string, charge: number): Pick<Species, 'graph' | 
   if (!charge) label = chargeOnTheLine(label).trim().replace(/–/g, '-');
   const q = charge || labelCharge(label);
   if (!q || Math.abs(q) > 6 || (charge && labelCharge(label))) return null;
+  // (the amine of [Pd(PPh3)2PhNH2] with a 2+ beside it, by that charge)
+  if (charge) label = amineInIon(`${label.trim()}${Math.abs(q) > 1 ? Math.abs(q) : ''}${q > 0 ? '+' : '-'}`)?.replace(/\d?[+-]$/, '') ?? label;
   const ion = readSpecies(charge ? label.trim() + (q > 0 ? '+' : '-').repeat(Math.abs(q)) : label, { fragments: true });
   // (a salt's ions, Fe2(C2O4)3 −, are read as they are)
   if (ion && readMetalSalt(ion.body, q)) return ion;
@@ -1439,8 +1445,8 @@ function acceptorOf(g: MiniGraph): number {
   const first = (is: (x: MiniAtom, k: number) => boolean) => Math.max(0, atoms.findIndex((x, k) => k > 0 && is(x, k)));
   // (an oxide's O drawn O− beside the + of its S, N or P is its double-bonded O)
   const oxo = (k: number) => atoms[k].z === 8 && next[k].length === 1 && (next[k][0].order === 2 || (atoms[k].charge === -1 && atoms[next[k][0].to].charge === 1));
-  // (a sulfoxide's, a sulfone's or a phosphine oxide's S or P read first, Me2SO: by its oxygen; not an acid's, whose own H the bond may be)
-  const oxide = (head.z === 15 || head.z === 16 || head.z === 34) && next[lead].some((n) => oxo(n.to)) && !atoms.some((x) => x.z === 8 && x.hCount);
+  // (a sulfoxide's, a sulfone's or a phosphine oxide's S or P read first, Me2SO: by its oxygen; an acid's too, MeSO3H, as AcOH by its C=O)
+  const oxide = (head.z === 15 || head.z === 16 || head.z === 34) && next[lead].some((n) => oxo(n.to));
   if (!oxide && (head.z !== 6 ? head.z !== 8 || next[lead].length !== 2 : head.charge || head.rad || (head.hCount === 0 && next[lead].reduce((t, n) => t + n.order, 0) <= 3))) return 0;
   const nitro = (k: number) => atoms[k].z === 7 && next[k].filter((n) => oxo(n.to)).length > 1;
   const amine = (x: MiniAtom, k: number) => x.z === 7 && !x.charge && !next[k].some((n) => next[n.to].some((m) => oxo(m.to)));

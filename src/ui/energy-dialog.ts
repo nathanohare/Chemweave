@@ -2261,12 +2261,19 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       norm = norm.slice(0, cut);
       if (!norm.includes('\n') && !norm.includes('\t')) return false;
       const all = norm.split('\n');
+      if (all.every((l) => !l.trim() && !l.includes('\t'))) return false;
+      // one value with stray line breaks around it (copied from a document) is a plain paste
+      if (!norm.includes('\t') && all.filter((l) => l.trim()).length <= 1) return false;
       // (the empty lines before a value pasted in the last row don't take its place)
       while (startRow >= MOST_ROWS - 1 && all.length > 1 && !all[0].trim() && !all[0].includes('\t')) all.shift(); // bounded: each round takes a line
       const lines = all.slice(0, Math.max(1, MOST_ROWS - startRow));
-      if (!lines.length || lines.every((l) => !l.trim() && !l.includes('\t'))) return false;
-      // one value with stray line breaks around it (copied from a document) is a plain paste
-      if (!norm.includes('\t') && all.filter((l) => l.trim()).length <= 1) return false;
+      // (above it only the empty lines before the values may fit: nothing is put in, and what is there stays)
+      if (all.length > lines.length && lines.every((l) => !l.trim() && !l.includes('\t'))) {
+        const said = $<HTMLParagraphElement>('.energy-import-note');
+        said.hidden = false;
+        said.textContent = `Nothing was put in: the lines you pasted start with empty ones, and the table has up to ${MOST_ROWS} species.`;
+        return true;
+      }
       read();
       const grid = lines.map(splitPasteLine);
       while (rows.length < startRow + grid.length) {
@@ -2314,7 +2321,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       } else if (words > wanted || spared.size) {
         note.hidden = false;
         note.textContent = 'Text with no energies beside it was left out of what you pasted: a pathway needs an energy.';
-      } else if (all.length <= lines.length && /^(?:A diagram has up to|Text with no energies beside it|Only the first \d+ of the)/.test(note.textContent ?? '')) note.hidden = true;
+      } else if (all.length <= lines.length && /^(?:A diagram has up to|Text with no energies beside it|Only the first \d+ of the|Nothing was put in)/.test(note.textContent ?? '')) note.hidden = true;
       if (all.length > lines.length) {
         const cut = `Only the first ${lines.length} of the ${all.length} lines you pasted were put in: the table has up to ${MOST_ROWS} species.`;
         note.textContent = wanted > paths.length || words > wanted || spared.size ? `${cut} ${note.textContent}` : cut;
