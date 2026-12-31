@@ -2,7 +2,7 @@
 
 import { clearerComplex } from './complex-respell';
 import { looseLigands } from './loose-ligands';
-import { saturatedCarbene, type LigandNames } from './carbene-hydrogens';
+import { carbeneReading, saturatedCarbene, type LigandNames } from './carbene-hydrogens';
 
 export const SYMBOLS = [
   '', 'H', 'He', 'Li', 'Be', 'B', 'C', 'N', 'O', 'F', 'Ne', 'Na', 'Mg', 'Al', 'Si', 'P', 'S', 'Cl', 'Ar',
@@ -571,6 +571,9 @@ const CARBONYLS_THEN = /^((?:\((?:CO|OC|PPh3|PMe3|PEt3|PCy3|Ph3P|Me3P|NO|py|THF|
 const onOneMetal = (ligands: string, after: string): boolean => /\((?:Cp|C5|C6|p-c|Ind|Tp|acac|hfac|Cl|Br|I\)|H\)|Me\)|Et\)|Ph\)|OAc|O2C|NO)/.test(ligands) && (/\((?:CO|OC)\)[2-6]/.test(ligands) || (/\((?:CO|OC)\)/.test(ligands) && !/\((?:Me|Et|Ph)\)|\)[2-6]/.test(ligands.replace(/\((?:PPh3|PMe3|PEt3|PCy3|Ph3P|Me3P)\)[2-6]/g, '')) && !/^(?:Me|Et|Ph)|^\((?:Me|Et|Ph)\)/.test(after)));
 /** What saturatedCarbene asks of a name in brackets: whether it is a neutral ligand's. */
 const LIGAND_NAMES: LigandNames = { neutral: (name) => neutralLigand(name) || NAMED_LIGAND.test(name) || MOLECULE_LIGAND.test(name) || THIOETHER.test(name) || SULFOXIDE.test(name) || AMINE_FIRST.test(name) || smallMolecule(name) !== null };
+
+/** carbeneReading for a label as it is typed: how its H2 beside IPr or IMes is read, where it could be read another way. */
+export const carbeneHydrogens = (label: string): ReturnType<typeof carbeneReading> => (/H2I|I(?:Mes|Pr)H2/.test(label) && (/^[[(]/.test(label) || leadingMetal(label) !== null) ? carbeneReading(label, LIGAND_NAMES) : null);
 
 /**
  * metalFormula for a label with a `charge` set beside it. An amine with its group first, PtCl3PhNH2 with a −, is one or a phenyl and an amide by the

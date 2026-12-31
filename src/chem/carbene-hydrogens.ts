@@ -118,6 +118,17 @@ function isDihydride(label: string, names: LigandNames): boolean {
   return carbene;
 }
 
+/**
+ * Which likelier reading was taken where the H2 beside IMes or IPr has another that fits too, for Check Structure to say: two hydrides,
+ * RuIPrH2(CO)3, or the ring's before an alkoxide, AuIPrH2O(tBu), which could be water beside an alkyl. Null where the text settles it.
+ */
+export function carbeneReading(label: string, names: LigandNames): 'hydrides' | 'alkoxide' | null {
+  if (!/H2I(?:Mes|Pr)|I(?:Mes|Pr)H2/.test(label) || label.length > 1000) return null;
+  if (isDihydride(label, names)) return 'hydrides';
+  for (const m of label.matchAll(/I(?:Mes|Pr)H2(?=O\()/g)) if (hydrogensOf(label.slice(m.index + m[0].length), names)?.on === 'ring') return 'alkoxide';
+  return null;
+}
+
 /** The mark between a carbene and an H2 that could be its own or the next ligand's: no reader knows a label with it, so it is reported as not read. */
 const UNSURE = '?';
 

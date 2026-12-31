@@ -10,6 +10,7 @@ import { countElectrons, countSummary } from '../src/chem/electrons';
 import { metalFormula } from '../src/chem/elements';
 import { LIGANDS } from '../src/chem/ligands';
 import { smilesMolfile } from '../src/chem/molfile';
+import { atomWarnings } from '../src/chem/warnings';
 import { Doc } from '../src/model';
 
 type RDKitMol = { get_smiles(): string; delete(): void };
@@ -64,5 +65,22 @@ describe('the H2 beside IMes or IPr', () => {
       doc.edit('Draw', () => { id = doc.addAtom(0, 0, 6, { label }).id; });
       expect(JSON.stringify(countElectrons(doc, id)), label).toContain('isn’t read'.replace('’', "'"));
     }
+  });
+  it('is another atom\'s, or left as typed, where the text settles it', () => {
+    for (const [a, b] of [['Pd(IPr)(H2O)Cl2', 'PdCl2(IPr)(H2O)'], ['Ru(IPr)H2(CO)3', 'RuH2(IPr)(CO)3'], ['Pd(H2IPr)Cl2', 'PdCl2(SIPr)'], ['PdCl2(IPrH2)', 'PdCl2(SIPr)'], ['PdCl2(IMesH2O)', 'PdCl2(IMes)(H2O)']]) same(a, b);
+    // (a CH2, an amine or a phosphine before the carbene keeps its hydrogens)
+    for (const label of ['PdCl2CH2IMes', 'PdCl2NH2IPr', 'PdCl2PH2IMes', 'PdCl2SiH2IPr']) expect(metalFormula(label), label).not.toMatch(/SI(?:Mes|Pr)/);
+  });
+  it('reads a label it has already spelled as it is', () => {
+    for (const [typed] of CARBENES) for (const m of ['Au', 'PdCl2', 'RuCl2', '[IrCl']) for (const rest of ['O', 'O(tBu)', 'O(PPh3)', 'OAc', 'OClO3', 'NPh', 'NMe2', 'NHPh', 'Cl', '(CO)3', '(py)', 'O(tBu)(PPh3)', 'OCl', 'OBF4', 'O(BF4)']) {
+      const label = `${m}${typed}${rest}${m[0] === '[' ? ']+' : ''}`, once = metalFormula(label);
+      expect(metalFormula(once), label).toBe(once);
+    }
+  });
+  it('is told in Check Structure where another reading fits too, and not where the text settles it', () => {
+    const said = (label: string): string[] => { const doc = new Doc(); let id = 0; doc.edit('Draw', () => { id = doc.addAtom(0, 0, 6, { label }).id; }); return atomWarnings(doc, doc.atoms.get(id)!).filter((x) => x.includes('The H₂ in')); };
+    for (const label of ['RuIPrH2(CO)3', '(CO)3RuH2IPr', '[IrIPrH2(CO)2(thf)]+']) expect(said(label), label).toEqual([expect.stringContaining('two hydrides on the metal')]);
+    for (const label of ['AuIPrH2O(tBu)', 'PdIMesH2O(CMe3)Cl']) expect(said(label), label).toEqual([expect.stringContaining("could be water's")]);
+    for (const label of ['Ru(IPr)H2(CO)3', 'Ru(SIPr)(CO)3', 'AuIPrH2Cl', 'PdCl2IPrH2O', 'RuCl2IPrH2O(PPh3)', 'Pd(IPr)(H2O)(tBu)', 'AuSIPrOtBu']) expect(said(label), label).toEqual([]);
   });
 });
