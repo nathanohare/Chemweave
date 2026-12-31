@@ -202,7 +202,36 @@ describe('Tilting a molecule for its orbitals', () => {
       // (a center drawn out, with its bonds clear of a straight line, is tilted for its orbitals)
       if (command === 'insertPiOrbitals' && !label && Math.abs(off) > 14) expect(said, what).toBe('');
     }
-    expect(tilted).toBeGreaterThan(3);
+    // (the center drawn out, 30° off either way with each command and 15° off for its orbitals)
+    expect(tilted).toBeGreaterThanOrEqual(6);
+  });
+
+  it('tilts a stereocenter with four bonds drawn, two of them in a straight line, as in a steroid', async () => {
+    // 4-methyl-4-fluorohex-1-ene, the fluorine wedged and hashed
+    for (const command of ['insertPiOrbitals', 'tiltForOrbitals']) for (const display of ['wedge', 'hashWedge'] as const) for (const off of [-10, -3, -1, 0, 1, 3, 10]) {
+      const { doc, atoms, bonds } = build([{}, {}, {}, {}, {}, { z: 9 }, {}, {}], [[0, 1, 2], [1, 2, 1], [2, 3, 1], [3, 4, 1], [3, 5, 1], [3, 6, 1], [6, 7, 1]]), L = doc.style.bondLength;
+      const from = (p: { x: number; y: number }, d: number) => ({ x: p.x + L * Math.cos((d * Math.PI) / 180), y: p.y - L * Math.sin((d * Math.PI) / 180) });
+      const c4 = { x: 200, y: 200 }, c3 = from(c4, 210), c2 = from(c3, 150), c5 = from(c4, 330);
+      doc.edit('Place', () => { [from(c2, 210), c2, c3, c4, from(c4, 120), from(c4, 30 + off), c5, from(c5, 30)].forEach((p, i) => doc.updateAtom(atoms[i], p)); doc.updateBond(bonds[4], { display }); });
+      const told = await letters(doc), what = `${command} ${display} ${off}°`;
+      expect(told.length, what).toBe(1);
+      expect(await insert(doc, [atoms[0]], false, { command }), what).toEqual([]);
+      expect(inPerspective(doc, atoms[0]), what).toBe(true);
+      expect(await letters(doc), what).toEqual(told);
+    }
+  });
+
+  it('keeps the Ra or Sa of an allene', async () => {
+    // 1-phenyl-3-chlorobuta-1,2-diene with a wedged Cl, its middle carbon a little off the line
+    for (const display of ['wedge', 'hashWedge'] as const) for (const off of [-0.02, 0, 0.02]) for (const up of [1, -1]) {
+      const { doc, atoms, bonds } = build([...Array.from({ length: 6 }, () => ({})), {}, {}, {}, {}, { z: 17 }], [[0, 1, 2], [1, 2, 1], [2, 3, 2], [3, 4, 1], [4, 5, 2], [5, 0, 1], [2, 6, 1], [6, 7, 2], [7, 8, 2], [8, 9, 1], [8, 10, 1]], 6), L = doc.style.bondLength;
+      const c = doc.atoms.get(atoms[2])!, x = c.x + 0.87 * L, y = c.y + 0.5 * L;
+      doc.edit('Place', () => { [[x, y], [x + L, y + off * L], [x + 2 * L, y], [x + 2.5 * L, y + 0.87 * up * L], [x + 2.5 * L, y - 0.87 * up * L]].forEach(([px, py], i) => doc.updateAtom(atoms[6 + i], { x: px, y: py })); doc.updateBond(bonds[10], { display }); });
+      const told = await letters(doc);
+      expect(told.length).toBe(1);
+      expect((await insert(doc, atoms, false, { command: 'tiltForOrbitals' })).join()).toMatch(/not tilted/);
+      expect(await letters(doc)).toEqual(told);
+    }
   });
 
   it('gives no E or Z to a double bond drawn nearly in a line with its groups', async () => {

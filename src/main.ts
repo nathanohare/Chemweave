@@ -2900,7 +2900,7 @@ async function tiltForOrbitals(under: number[]): Promise<void> {
   const keeps = await whileStill('The molecule was not tilted', atomIds, () => Promise.all(structures.map((ids) => turnKeepsStereo(doc, ids, R, chemSmiles))));
   if (!keeps) return;
   const kept = structures.filter((_, i) => keeps[i] === 'same'), flat = notTilted(keeps);
-  if (flat) flash(`${flat} Use the Perspective tool to choose another angle.`, 6000);
+  if (flat) flash(`${flat} The Perspective tool can still rotate it.`, 6000);
   if (!kept.length) return;
   doc.edit('Tilt Molecule', () => { sheetTurn(doc, kept.flat()).apply(doc, R, true); });
   editor.changed();

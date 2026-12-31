@@ -8,7 +8,7 @@ import { toMolfile } from '../chem/molfile';
 import { clearTurn } from '../chem/pi-orbitals';
 import { haworthFaces } from '../chem/haworth';
 import { structuresCopy } from '../chem/ring-views';
-import { possibleStereocentres, stereoAnchor } from '../chem/stereo';
+import { contactBond, endsAllene, possibleStereocentres, stereoAnchor } from '../chem/stereo';
 import { sameConfigurations } from '../chem/shown-molecule';
 import { times, turnX, turnZ, type M3 } from '../chem/perspective';
 import { pushAll } from '../io/min-max';
@@ -55,33 +55,29 @@ export function applyTilt(doc: Doc, tilt: PiTilt): void {
 
 type Smiles = PerspectiveHost['smiles'];
 
-/** The cosine of 14°: two bonds of a stereocenter or a double bond nearer than that to a straight line leave it no clear sides (a bond at 165°, a step of the bond tool's, does). */
+/** The cosine of 14°: two bonds nearer than that to a straight line are too near for a stereocenter's or a double bond's sides to be clear. A bond at 165°, a step of the bond tool's, is clear. */
 const STRAIGHT = Math.cos((14 * Math.PI) / 180);
 
 /**
- * Whether a drawing's configurations are clear enough to tilt it at all: each stereo bond is on a drawn atom, not one inside a
- * label, and no stereocenter or double bond has two bonds nearly in a straight line. Those can read one way before a tilt and
- * another after it, in the saved file or the R/S and E/Z labels, so a structure with one is left as it is drawn.
+ * Whether a drawing's configurations are clear enough to tilt it at all. What the saved file and the R/S and E/Z labels say of
+ * one that isn't can differ before a tilt and after it, so a structure stays as it is drawn with a stereo bond on a label
+ * (CHMe) or on the end of an allene, or two bonds nearly in a straight line at a stereocenter with three drawn (with four, which
+ * way round they go doesn't hang on it) or at a double bond with sides.
  */
 export function clearlyDrawn(doc: Doc, atoms: Iterable<number>): boolean {
-  const joined = (id: number, but: number) => (doc.adj.get(id) ?? []).some((bid) => bid !== but);
-  const sided = new Set<number>();
   for (const id of atoms) {
-    if (doc.atoms.get(id)!.hDot) sided.add(id);
-    for (const bid of doc.adj.get(id) ?? []) {
-      const b = doc.bonds.get(bid)!, anchor = stereoAnchor(doc, b);
-      if (anchor === id) { if (doc.atoms.get(id)!.label) return false; sided.add(id); }
-      if (b.order === 2 && joined(b.a1, bid) && joined(b.a2, bid)) sided.add(id);
-    }
-  }
-  return ![...sided].some((id) => {
-    const a = doc.atoms.get(id)!, ways = (doc.adj.get(id) ?? []).map((bid) => {
-      const b = doc.bonds.get(bid)!, n = doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!, x = n.x - a.x, y = n.y - a.y, l = Math.hypot(x, y) || 1;
-      return { x: x / l, y: y / l, order: b.order };
+    const a = doc.atoms.get(id)!, bonds = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !contactBond(b));
+    const cumulated = bonds.filter((b) => b.order === 2).length > 1, stereo = bonds.some((b) => stereoAnchor(doc, b) === id);
+    if (stereo && (a.label || endsAllene(doc, id))) return false;
+    const center = bonds.length === 3 && (stereo || !!a.hDot);
+    const ways = bonds.map((b) => {
+      const far = b.a1 === id ? b.a2 : b.a1, n = doc.atoms.get(far)!, x = n.x - a.x, y = n.y - a.y, l = Math.hypot(x, y) || 1;
+      // (a double bond with something on its other end too, and no allene's)
+      return { x: x / l, y: y / l, sides: b.order === 2 && !cumulated && !endsAllene(doc, id) && (doc.adj.get(far) ?? []).length > 1 };
     });
-    // (the middle of an allene is straight, and has no sides)
-    return ways.some((p, i) => ways.some((q, j) => j < i && !(p.order === 2 && q.order === 2) && p.x * q.x + p.y * q.y < -STRAIGHT));
-  });
+    if (ways.some((p, i) => ways.some((q, j) => j < i && (center || p.sides || q.sides) && p.x * q.x + p.y * q.y < -STRAIGHT))) return false;
+  }
+  return true;
 }
 
 /**
@@ -106,7 +102,7 @@ export async function turnKeepsStereo(doc: Doc, atoms: readonly number[] | Reado
 export function notTilted(checks: readonly TurnCheck[]): string | null {
   const flat = checks.filter((c) => c !== 'same');
   if (!flat.length) return null;
-  const why = !flat.includes('unread') ? "a stereocenter or double bond wouldn't be drawn clearly enough"
+  const why = !flat.includes('unread') ? "a stereocenter or double bond might not read the same once tilted"
     : !flat.includes('changed') ? "the chemistry engine can't read the drawing, to check that it stays the same compound"
       : "they may not stay the same compounds";
   return `${checks.length === 1 ? 'The molecule was' : `${flat.length} of ${checks.length} molecules were`} not tilted: ${why}.`;

@@ -24,9 +24,11 @@ it('says whether a turn keeps what the drawing shows, and leaves the drawing alo
   expect(snapshot(doc)).toBe(was);
 });
 
-it('leaves a Haworth sugar, whose groups stand up and down in a line, as it is drawn', async () => {
+it('turns a Haworth sugar only as far as its groups stay clear of each other', async () => {
   const doc = new Doc();
   doc.style = { ...ACS_1996 };
   doc.edit('Draw', () => placeTemplate(doc, templateById('b-fru')!, freePlacement({ x: 200, y: 200 }, doc.style.bondLength)));
-  expect(await turnKeepsStereo(doc, [...doc.atoms.keys()], by(30), alike)).toBe('changed');
+  const ids = [...doc.atoms.keys()], kept = await Promise.all([0, 30, 60, 90].map((x) => turnKeepsStereo(doc, ids, by(x), alike)));
+  expect(kept[0]).toBe('same');
+  expect(kept).toContain('changed');
 });
