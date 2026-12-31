@@ -117,8 +117,8 @@ function othersKept(before: DocText, after: DocText): boolean {
         if (r.rev) {
           const v = parseRev(r.rev);
           if (v && v.author !== me) put(`${scope}|r${r.rev}`, chunk);
-          // (a citation is theirs with the papers it cites, also in a note, box or table they put in)
-          if (v && v.author !== me && r.obj !== undefined) for (const id of fieldOrder({ runs: [r], objects: t.objects })) { const o = t.objects[id]; if (o?.kind === 'cite') put(`${scope}|c${id}|${o.refs.join(' ')}`, '1'); }
+          // (a citation is theirs with the papers it cites, also in a note, box or table they put in, where one of one's own is one's own)
+          if (v && v.author !== me && r.obj !== undefined) for (const id of fieldOrder({ runs: [r], objects: t.objects }, (x) => parseRev(x.rev)?.author === me)) { const o = t.objects[id]; if (o?.kind === 'cite') put(`${scope}|c${id}|${o.refs.join(' ')}`, '1'); }
         }
         if (r.fmt) { const f = parseFmt(r.fmt); if (f && f.author !== me) put(`${scope}|f${r.fmt}`, chunk); }
       }

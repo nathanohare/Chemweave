@@ -38,8 +38,8 @@ const numbered = (id: string, text: string): DocObject => ({ kind: 'cite', refs:
 const code = (id: string, title = `On ${id}`) => `ITEM CSL_CITATION ${JSON.stringify({ citationID: `c${id}`, citationItems: [{ id, uris: [`http://zotero.org/users/1/items/${id}`], itemData: { id, type: 'article-journal', title } }] })}`;
 type Window = Awaited<ReturnType<typeof open>>;
 /** Zotero's Refresh in a numbered style: it lists the citations, numbers the ones it got, and sets each one's text. */
-const refresh = async (w: Window): Promise<void> => {
-  await w.run(['Document.setDocumentData', [acs]]);
+const refresh = async (w: Window, style = 'american-chemical-society'): Promise<void> => {
+  await w.run(['Document.setDocumentData', [acs.replace('american-chemical-society', style)]]);
   const fields = zoteroFields(w.t()).filter((x) => x.code.startsWith('ITEM')), order: string[] = [];
   const of = (id: string): string => { const o = w.t().objects[Number(id)]; return o.kind === 'cite' ? o.refs[0] : ''; };
   for (const x of fields) if (!order.includes(of(x.id))) order.push(of(x.id));
@@ -105,6 +105,13 @@ describe('citation numbers Zotero sets while a change is still to be decided', (
     decideOne(w, 1, true); decideOne(w, 3, false);
     expect(shows(w.t())).toEqual(['b1', 'b1', 'c2']);
   });
+  for (const style of ['ieee', 'american-chemical-society']) it(`are the same in the text and in the bibliography made here, before and after each change is decided (${style})`, async () => {
+    const w = await open(base([objectRun(1, del), { text: 'x' }, objectRun(2), { text: 'y' }, objectRun(3), objectRun(4)], { 1: numbered('a', '1'), 2: cite('b'), 3: cite('a'), 4: { kind: 'bib' } as DocObject }));
+    const both = (t: DocText) => [[...new Set(shows(t))].sort(), bibliography(t).map((e) => `${e.ref.id}${e.n}`).sort()];
+    await refresh(w, style);
+    for (const t of [w.t(), decideEverywhere(w.t(), true)]) expect(both(t)).toEqual([['a2', 'b1'], ['a2', 'b1']]);
+    expect(both(decideEverywhere(w.t(), false))).toEqual([['a1', 'b2'], ['a1', 'b2']]);
+  });
   it('are said to need Refresh after Reject in a numbered style not known here, and stay right after Accept', async () => {
     const ieee = acs.replace('american-chemical-society', 'ieee');
     const w = await open(base([objectRun(1, del), { text: 'x' }, objectRun(2), { text: 'y' }, objectRun(3), objectRun(4)], { 1: numbered('a', '[1]'), 2: cite('b'), 3: cite('a'), 4: cite('a') }));
@@ -116,15 +123,11 @@ describe('citation numbers Zotero sets while a change is still to be decided', (
     w.dm.decideAll(false);
     expect(w.said.join()).toContain('Refresh');
   });
-  it('are said to need Refresh when some stay as Zotero wrote them, and only then', async () => {
-    const say = async (b: string, style = acs): Promise<boolean> => {
-      const w = await open(base([{ text: 'x' }, objectRun(1, ins), objectRun(2)], { 1: cite('a'), 2: cite('b') }));
-      await w.run(['Document.setDocumentData', [style]], ['Field.setText', ['1', b.startsWith('(') ? '(Doe 2001)' : '1', true]], ['Field.setText', ['2', b, true]]);
-      w.dm.decideAll(false);
-      return w.said.some((m) => m.includes('Refresh'));
-    };
-    expect([await say('2 (p 5)'), await say('see 2'), await say('2')]).toEqual([true, true, false]);
-    expect(await say('(Roe 2002)', acs.replace('american-chemical-society', 'apa'))).toBe(false);
+  for (const [text, style, said] of [['2 (p 5)', 'american-chemical-society', true], ['see 2', 'american-chemical-society', true], ['2', 'american-chemical-society', false], ['(Roe 2002)', 'apa', false]] as const) it(`are${said ? '' : 'n’t'} said to need Refresh after Reject All beside “${text}”`, async () => {
+    const w = await open(base([{ text: 'x' }, objectRun(1, ins), objectRun(2)], { 1: cite('a'), 2: cite('b') }));
+    await w.run(['Document.setDocumentData', [acs.replace('american-chemical-society', style)]], ['Field.setText', ['1', style === 'apa' ? '(Doe 2001)' : '1', true]], ['Field.setText', ['2', text, true]]);
+    w.dm.decideAll(false);
+    expect(w.said.some((m) => m.includes('Refresh'))).toBe(said);
   });
   it('are right when Zotero leaves alone those worked out here since', async () => {
     const w = await open(base([{ text: 'x' }, objectRun(1, ins), objectRun(2), objectRun(3)], { 1: cite('a'), 2: cite('b'), 3: cite('c') }, { references: [...refs, ref('c', 'Poe, P.', 'On salts', '2003')] }));
@@ -143,7 +146,7 @@ describe('citation numbers Zotero sets while a change is still to be decided', (
     await refresh(w);
     expect(decided(w)).toEqual({ accept: ['b1', 'a2'], reject: ['a1', 'b2', 'a1'] });
     await w.run(...zoteroFields(w.t()).map((x): Step => ['Field.removeCode', [x.id]]));
-    expect(decideEverywhere(w.t(), true).runs.map((r) => r.text).join('')).toBe('xy2z1');
+    expect(decideEverywhere(w.t(), true).runs.map((r) => r.text).join('')).toBe('xy1z2');
     expect(shows(decideEverywhere(w.t(), false))).toEqual(['a1', 'b2', 'a1']);
   });
   it('make no step of Undo when Zotero changes nothing', async () => {
@@ -223,6 +226,14 @@ describe('Zotero in a document restricted to tracked changes', () => {
     await w.run(['Field.setCode', ['1', code('z')]]);
     expect(w.t().objects[1]).toMatchObject({ refs: ['a'] });
     expect(JSON.stringify(w.answers)).toContain('protected');
+  });
+  it('can change and delete one’s own citation in a footnote they put in', async () => {
+    const w = await open(base([{ text: 'x' }, objectRun(2, { sup: true, rev: 'ins|Coauthor|2026-01-01T00:00:00Z' })], { 1: cite('a'), 2: { kind: 'note', runs: [{ text: 'See ' }, objectRun(1, ins)] } }, restricted));
+    await w.run(['Field.setCode', ['1', code('z')]]);
+    expect(JSON.stringify(w.answers)).not.toContain('protected');
+    expect(w.t().objects[1]).not.toMatchObject({ refs: ['a'] });
+    const start = w.t(), note = { ...start.objects[2], runs: [{ text: 'See ' }] } as DocObject;
+    expect(allowedEdit(start, { ...start, objects: { ...start.objects, 2: note } })).toBe(true);
   });
   it('can’t change which paper another author’s pending citation cites', async () => {
     const theirs = { rev: 'ins|Coauthor|2026-01-01T00:00:00Z' };

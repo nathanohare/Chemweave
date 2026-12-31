@@ -1050,7 +1050,7 @@ export interface ShownByManager {
 /** What the text has that counts for citations: its runs, its fields and its references. */
 export interface Citing {
   runs: TextRun[];
-  objects: Record<number, { kind: string; refs?: string[]; live?: ShownByManager & Pick<CiteLive, 'items'> }>;
+  objects: Record<number, { kind: string; refs?: string[]; live?: ShownByManager & Pick<CiteLive, 'items'> & Partial<Pick<CiteLive, 'app' | 'id'>> }>;
   references?: Reference[];
   citeStyle?: CiteStyle;
   /** The style's details changed for this document. */
@@ -1085,17 +1085,40 @@ export function fieldOrder(t: Pick<Citing, 'runs' | 'objects'>, gone?: (r: TextR
 }
 
 /**
+ * The citations struck through that don't count in a document Zotero cites in: those the text still cites, and the old place of one
+ * moved with changes tracked. Zotero isn't given them (it would number and shorten the others by them), so the numbers
+ * and the bibliography made here leave them out too: both must take the same citations in the same order.
+ */
+export function leftBehind(t: Pick<Citing, 'runs' | 'objects'>): Set<number> {
+  const out = new Set<number>();
+  const live = new Set(fieldOrder(t, (r) => parseRev(r.rev)?.kind === 'del'));
+  const cited = new Set<string>(), codes = new Set<string>(), struck = new Set<number>();
+  for (const id of fieldOrder(t)) {
+    const o = t.objects[id];
+    if (o?.kind !== 'cite') continue;
+    if (!live.has(id)) { struck.add(id); continue; }
+    cited.add((o.refs ?? []).join(' '));
+    if (o.live?.id) codes.add(o.live.id);
+  }
+  // (one with the code of one in the text cites something else since it was moved)
+  for (const id of struck) { const o = t.objects[id]; if (cited.has((o.refs ?? []).join(' ')) || (o.live?.id && codes.has(o.live.id))) out.add(id); }
+  return out;
+}
+
+/**
  * The number each cited reference gets: 1 for the first cited, and so on in order of first
  * citation (within one citation, in the order its references were chosen). References that
  * are not cited, and citations of references that were deleted, get none. Nor do those cited
  * only in text the markup view leaves out (`gone`), except while a reference manager's own text
- * is shown in that view: it counted every citation, so its numbers and the list must both.
+ * is shown in that view: it counted them, so its numbers and the list must both. One cited only by a
+ * citation left behind (leftBehind) comes after the others.
  */
 export function citationNumbers(t: Citing, gone?: (r: TextRun) => boolean): Map<string, number> {
   const known = new Set((t.references ?? []).map((r) => r.id));
   const out = new Map<string, number>();
   const managed = !!gone && fieldOrder(t, gone).some((id) => { const o = t.objects[id]; return o?.kind === 'cite' && !!o.refs?.length && o.live?.text !== undefined && o.live.all === undefined && o.live.for === o.refs.join(' '); });
-  for (const id of fieldOrder(t, managed ? undefined : gone)) {
+  const order = fieldOrder(t, managed ? undefined : gone), behind = Object.values(t.objects).some((o) => o.kind === 'cite' && o.live?.app === 'zotero') ? leftBehind(t) : new Set<number>();
+  for (const id of behind.size ? [...order.filter((x) => !behind.has(x)), ...order.filter((x) => behind.has(x))] : order) {
     const o = t.objects[id];
     if (o?.kind !== 'cite') continue;
     for (const r of o.refs ?? []) if (known.has(r) && !out.has(r)) out.set(r, out.size + 1);
