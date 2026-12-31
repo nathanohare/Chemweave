@@ -1,0 +1,1 @@
+Fixed: Canvas: the orbitals of a ketone or another double bond on a flat drawing stand up the page, as they do once the molecule is tilted, instead of lying across the double bond as if they were in the plane of the molecule.

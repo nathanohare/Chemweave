@@ -240,18 +240,26 @@ function normalsOf(doc: Doc, atoms: number[], held?: (id: number) => V3 | null):
 const dot = (a: readonly number[], b: readonly number[]): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const neg = (a: V3): V3 => [-a[0] || 0, -a[1] || 0, -a[2] || 0];
 
+/** The sine of the steepest angle (70°) a double bond may run at on the page with its lobes still up the page, and not along it. */
+const STEEP = 0.94;
+
 /**
  * The way lobes that face the viewer start on a flat drawing: up the page, as textbooks draw them. Atoms on one line
- * have theirs at right angles to it, and a chain that runs up the page has them level: along the bonds they would be read as σ orbitals.
+ * with nothing drawn beside them (ethylene) have theirs at right angles to it, and a chain or a bond that runs up the page has them
+ * level: along the bonds they would be read as σ orbitals. `bare`: as for atoms on one line, whatever is bonded to them.
  */
-function upright(doc: Doc, atoms: readonly number[]): V3 {
+function upright(doc: Doc, atoms: readonly number[], bare = false): V3 {
   const at = atoms.flatMap((id) => doc.atoms.get(id) ?? []), mx = at.reduce((t, a) => t + a.x, 0) / at.length, my = at.reduce((t, a) => t + a.y, 0) / at.length;
   let xx = 0, yy = 0, xy = 0;
   for (const a of at) { const x = a.x - mx, y = a.y - my; xx += x * x; yy += y * y; xy += x * y; }
   // (how far the atoms reach along their longest way and across it, squared)
   const spread = Math.hypot(xx - yy, 2 * xy), long = (xx + yy + spread) / 2, across = (xx + yy - spread) / 2;
   if (across < 1e-4 * long) {
-    const way = Math.atan2(2 * xy, xx - yy) / 2, x = round(Math.sin(way), 1e6), y = round(-Math.cos(way), 1e6);
+    const way = Math.atan2(2 * xy, xx - yy) / 2, c = Math.cos(way), s = Math.sin(way);
+    // (a ketone's other bonds show the plane it is in: across its C=O the lobes would seem to lie in that plane, not to stand on it)
+    const bent = !bare && at.some((a) => doc.neighbors(a.id).some((n) => Math.abs((n.x - a.x) * s - (n.y - a.y) * c) > 0.1 * Math.hypot(n.x - a.x, n.y - a.y)));
+    if (bent) return Math.abs(s) > STEEP ? [1, 0, 0] : [0, -1, 0];
+    const x = round(Math.sin(way), 1e6), y = round(-Math.cos(way), 1e6);
     return y > 0.01 || (y > -0.01 && x < 0) ? [-x || 0, -y || 0, 0] : [x, y, 0];
   }
   const own = new Set(atoms), ring = atoms.reduce((t, id) => t + doc.neighbors(id).filter((n) => own.has(n.id)).length, 0) / 2 >= atoms.length;
@@ -557,10 +565,13 @@ function facing(up: V3[]): V3[] {
 }
 
 /** Which way the lobes point now, on the side the structure's turning took them to. */
-function upNow(doc: Doc, o: PiObject, atoms: number[]): V3[] {
+function upNow(doc: Doc, o: PiObject, atoms: number[], redrawn = false): V3[] {
   if (o.look.side && noPlaneOwn(doc, atoms)) {
     // (never turned: as they start on the atoms the system has now)
     const side = sideOf(doc, o), start = upright(doc, o.atoms.filter((a) => a !== undefined)), now = (atoms.length !== o.atoms.length || atoms.some((id) => !o.atoms.includes(id))) && dot(side, start) > 1 - 1e-4 ? upright(doc, atoms) : side;
+    // (a bond that had nothing beside it when its lobes were drawn across it, and has now)
+    const was = o.atoms.filter((a) => a !== undefined && doc.atoms.has(a)), across = redrawn && was.length > 1 && Math.abs(dot(side, upright(doc, was, true))) > 1 - 1e-4;
+    if (across) { const next = upright(doc, atoms), at = dot(side, next) < 0 ? neg(next) : next; return atoms.map(() => at); }
     return atoms.map(() => now);
   }
   const at = new Map(atoms.map((id, i) => [id, i])), pins = new Map(o.parts.flatMap((s) => (isLobe(s) && s.pin?.on === 'atom' ? [[s.pin.ref[0], s.pin]] : [])));
@@ -674,7 +685,7 @@ function refitLobes(doc: Doc, parts: Shape[], changed: boolean): void {
     // the same way round as it was, where enough of it is left to say
     const was = new Map(o.atoms.map((a, i) => [a, o.c[i]]));
     if (atoms.reduce((t, a, i) => t + c[i] * (was.get(a) ?? 0), 0) < -1e-6) c = c.map((v) => -v || 0);
-    put(doc, { atoms, c, look: { ...o.look, level }, up: upNow(doc, o, atoms), settings, part: o.part, id: o.parts[0].orb!.id ?? newOrbitalId(doc) }, parts);
+    put(doc, { atoms, c, look: { ...o.look, level }, up: upNow(doc, o, atoms, true), settings, part: o.part, id: o.parts[0].orb!.id ?? newOrbitalId(doc) }, parts);
     return;
   }
   // (a system whose atoms are a line and no plane, an ethylene or a C=O tilted on the page, has no

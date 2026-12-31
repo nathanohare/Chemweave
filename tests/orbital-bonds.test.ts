@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { asDrawn } from '../src/chem/hybrid';
-import { NEAR_SCALE, readPi, redrawPi, shows, type PiPatch } from '../src/chem/pi-orbitals';
+import { pageAngle, NEAR_SCALE, readPi, redrawPi, shows, type PiPatch } from '../src/chem/pi-orbitals';
 import { lobeLength } from '../src/chem/lobe-3d';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
@@ -302,6 +302,43 @@ describe('lobes that face the viewer on a flat drawing', () => {
     right();
     rotate(doc, 20, flat);
     right();
+  });
+
+  /** Acetone with its C=O at this angle on the page (degrees up from the right): C, O, then the two CH₃. */
+  const acetone = (by: number, methyls = true) => {
+    const m = build(methyls ? [{}, { z: 8 }, {}, {}] : [{}, { z: 8 }], methyls ? [[0, 1, 2], [0, 2, 1], [0, 3, 1]] : [[0, 1, 2]]), L = m.doc.style.bondLength;
+    m.doc.edit('Place', () => m.atoms.forEach((id, i) => { const t = ((by + (i === 2 ? 120 : i === 3 ? -120 : 0)) * Math.PI) / 180; m.doc.updateAtom(id, i ? { x: 200 + L * Math.cos(t), y: 200 - L * Math.sin(t) } : { x: 200, y: 200 }); }));
+    return m;
+  };
+
+  it('stand up the page on a ketone, as they do once it is tilted, and level where its C=O runs up the page', () => {
+    for (const by of [0, 30, 60, -60, 120, 180]) {
+      const { doc, atoms } = acetone(by), two = atoms.slice(0, 2);
+      addPi(doc, two, { side: true });
+      const up = () => { for (const v of angles(doc, two)) expect(v.page, `${by}°`).toBeCloseTo(0, 1); };
+      up();
+      expect(pageAngle(doc, atoms[0])).toBe(0);
+      turn(doc, [1, 0, 0], 2);
+      up();
+    }
+    for (const by of [90, -90, 80]) {
+      const { doc, atoms } = acetone(by), two = atoms.slice(0, 2);
+      addPi(doc, two, { side: true });
+      for (const v of angles(doc, two)) expect(v.page, `${by}°`).toBeCloseTo(90, 1);
+    }
+  });
+
+  it('stand up the page once a double bond drawn alone gets other bonds', () => {
+    const { doc, atoms } = acetone(60, false), L = doc.style.bondLength;
+    addPi(doc, atoms, { side: true });
+    for (const v of angles(doc, atoms)) expect(v.bond).toBeCloseTo(90, 0);
+    doc.edit('Draw', () => { const c = doc.addAtom(200 - L, 200, 6); doc.addBond(atoms[0], c.id, 1); });
+    for (const v of angles(doc, atoms)) expect(v.page).toBeCloseTo(0, 1);
+    // (a straight neighbor, as at propyne, shows no plane)
+    const yne = build([{}, {}, {}], [[0, 1, 3], [1, 2, 1]]);
+    yne.doc.edit('Move', () => yne.atoms.forEach((id, i) => yne.doc.updateAtom(id, { x: 200 + i * 7, y: 200 - i * 12 })));
+    addPi(yne.doc, yne.atoms.slice(0, 2), { side: true });
+    for (const v of angles(yne.doc, yne.atoms.slice(0, 2))) expect(v.bond).toBeCloseTo(90, 0);
   });
 
   it.each([true, false])('stand up the page on a level chain and a ring, and level across a chain that runs up it (flat: %s)', (flat) => {
