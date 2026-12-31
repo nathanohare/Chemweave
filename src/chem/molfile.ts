@@ -628,7 +628,7 @@ export function shownValence(doc: Doc, id: number, label: string, z: number, cha
   // (a single or double bond of an η-bonded ligand written out Kekulé counts as written, not as
   // drawn: `written`. One drawn 1½ gives the label no valence of its own, as before)
   const orders = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => (!outsideValence(b) || oxides?.has(b.id)) && !dative.has(b.id))
-    .map((b) => (b.order === 1.5 ? b.order : written?.get(b.id) ?? b.order));
+    .map((b) => (b.order === 1.5 && !lone?.charge ? b.order : written?.get(b.id) ?? b.order));
   if (!orders.length || orders.some((o) => o !== 1 && o !== 2 && o !== 3)) return undefined;
   const own = orders.reduce((t, o) => t + o, 0);
   const a = doc.atoms.get(id);
