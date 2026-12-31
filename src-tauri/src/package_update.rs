@@ -23,6 +23,7 @@ const PKEXEC: &str = "/usr/bin/pkexec";
 /// What runs as the administrator: copy the package to a folder only the administrator can open,
 /// check that the copy is the package whose signature was checked (another program of this person's
 /// could have changed the file while the password window was open), and install the copy.
+/// (umask 022: what the package's own scripts make is for everyone to read, as usual.)
 /// $1 the package, $2 its size, $3 its SHA-256, $4 the package manager, $5 the file ending.
 const INSTALL: &str = r#"umask 077
 folder=$(mktemp -d /var/tmp/chemweave-update.XXXXXXXX) || exit 98
@@ -30,6 +31,7 @@ trap 'rm -rf "$folder"' EXIT
 copy="$folder/chemweave-update.$5"
 head -c "$2" -- "$1" > "$copy" || exit 98
 [ "$(sha256sum < "$copy" | cut -d ' ' -f 1)" = "$3" ] || exit 99
+umask 022
 "$4" install -y "$copy""#;
 const RPM: Kind = Kind { ending: "rpm", start: &[0xed, 0xab, 0xee, 0xdb], program: "/usr/bin/dnf", name: "dnf" };
 const DEB: Kind = Kind { ending: "deb", start: b"!<arch>\n", program: "/usr/bin/apt-get", name: "apt" };
@@ -225,7 +227,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let folder = save(b"the package", "p.rpm").unwrap();
         let (file, seen, manager) = (folder.join("p.rpm"), folder.join("seen"), folder.join("manager"));
-        std::fs::write(&manager, format!("#!/bin/sh\n[ \"$1 $2\" = 'install -y' ] && cat \"$3\" > '{}'\nexit 7\n", seen.display())).unwrap();
+        std::fs::write(&manager, format!("#!/bin/sh\n[ \"$1 $2\" = 'install -y' ] && [ \"$(umask)\" = 0022 ] && cat \"$3\" > '{}'\nexit 7\n", seen.display())).unwrap();
         std::fs::set_permissions(&manager, std::fs::Permissions::from_mode(0o700)).unwrap();
         let install = || {
             let mut sh = std::process::Command::new("/bin/sh");
