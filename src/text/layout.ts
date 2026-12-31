@@ -101,6 +101,9 @@ export interface TextFrame {
   inBox?: { t: number; b: number };
   /** AutoFit: 'shrink' makes the text smaller until it fits in boxH; otherwise it doesn't change size. */
   fit?: 'shrink' | 'fixed';
+  /** A slide's placeholder, and which way its text runs. One that runs down or up has lines as long as its box is high, which can be too short for a word: it is cut there, as PowerPoint cuts it, and doesn't run off the slide. */
+  ph?: string;
+  dir?: string;
   /** Automatic hyphenation (documents): words that don't fit are broken where the hyphenation patterns allow. */
   hyphenate?: Hyphenation;
   /** How far apart the default tab stops are (points): DEFAULT_TAB when not given (a document's own, from Paragraph > Tabs). */
@@ -849,6 +852,7 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
     // a document's justified line may take one more word by narrowing its spaces, as Word (2013 on)
     // does, down to SQUEEZE of their width; and spaces at the end of a document's line hang past
     // the margin, as in Word, so they don't push the last word onto the next line
+    const cuts = !!f.boxes || !!(f.ph && f.dir);
     const squeeze = f.boxes && (ps.align ?? f.justify) === 'justify' ? 1 - SQUEEZE : 0;
     const trailing = (w: Word) => (f.boxes ? 0 : w.spaces);
     // (a line begun at word `k`, or the rest of it, `w`)
@@ -939,7 +943,7 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
     // (no line of the paragraph is wider than this)
     const widest = room + Math.max(0, -firstLine) + 1;
     /**
-     * In a document, where a word wider than the whole line is cut to go on on the next one, as Word cuts it: after the
+     * In a document (and a placeholder that runs down or up), where a word wider than the whole line is cut to go on on the next one, as Word cuts it: after the
      * last character that fits, one at least, and with no hyphen. Undefined where it isn't cut: a figure, a field or a tab.
      */
     const cutWord = (w: Word, room: number): number | undefined => {
@@ -1028,7 +1032,7 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
         // paragraph, or a word moved whole to a new line): broken at the last soft hyphen or
         // hyphenation point that fits there, so it doesn't run past the edge
         // (the rest of a word cut before has no hyphenation points of its own, only its writer's hyphens)
-        const at = f.boxes ? cutWord(w, lineRoom) : undefined;
+        const at = cuts ? cutWord(w, lineRoom) : undefined;
         const hb = w.end !== cutEnd || at === undefined ? hyphenBreak(w, lineRoom) : pText.slice(w.start, at).includes(SHY) ? softBreak({ ...w, end: at }, lineRoom) ?? null : null;
         if (hb) {
           cur = { start: w.start, end: hb.at, width: hb.width, full: hb.width, spc: 0 };
