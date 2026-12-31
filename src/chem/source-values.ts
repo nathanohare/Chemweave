@@ -256,12 +256,18 @@ function saneCelsius(m: RegExpExecArray | null): number | null {
 /** A vapor pressure as a source writes it: the number (a range's last, with `low` its first), its unit, the < > ~ before it, and the temperature (°C) written with it. */
 export interface VaporPressure { v: number; low: number; unit: string; q: string; atC: number | null }
 
-/** A power of ten with no number before it, 10^3 or 10^+3, and one written 8.10^2, with the number and × that the readings below look for. */
-const BARE_TENS = /(^|[^\d.,^xX× ]|(?:^|[^xX×\d]) )(?:(\d)\.)?10\^ ?\+?(?=\d{1,3}(?!\d))/g;
+/** A × written another way between a number and a power of ten: "1.5·10^3", "3 * 10^2", "3 times 10^2". */
+const TIMES_TENS = /(\d) ?(?:[·*⋅∙•✕✖]|times\b|(?:multiplied )?by\b) ?(?=10 ?\^)/gi;
+/** A power of ten with no number before it, 10^3 or 10^+3, or one written 8.10^2: given the number and × that the readings below look for. */
+const BARE_TENS = /(?:([1-9])\.)?10\^ ?\+?(?=\d{1,3}(?!\d))/g;
+const plainTens = (text: string): string => text.replace(TIMES_TENS, '$1x').replace(BARE_TENS, (all: string, n: string | undefined, at: number, whole: string) => {
+  const before = whole.slice(Math.max(0, at - 6), at);
+  return /(?:^|[\s([:=<>≤≥~≈–—−-])$/.test(before) && !/(?:[\d.,xX×·*⋅∙•✕✖]|by|times) ?$/i.test(before) ? `${n ?? 1}x10^` : all;
+});
 /** A range's first number with the unit of its last, "100 Pa to 500 Pa". */
 const UNIT_TWICE = /(\d) ?(mm ?Hg|torr|kPa|hPa|MPa|Pa|atm|mbar|bar|psi) ?(to|[-−–—]) ?((?:[<>~≈≤≥] ?|(?:ca|approx)\.? ?|about )?\d[\d.,]{0,12}(?: ?[xX×] ?10 ?\^? ?[-+−]?\d{1,3}|e[-+−]?\d{1,3})? ?\2(?![A-Za-z]))/gi;
 /** A vapor pressure's text with its ranges written one way: "10^2 to <500 Pa", "10^2 Pa to 500 Pa" and "10^2 — 500 Pa" as "1x10^2 to 500 Pa". */
-const plainRange = (text: string): string => text.replace(BARE_TENS, (_all, before: string, n: string | undefined) => `${before}${n ?? 1}x10^`)
+const plainRange = (text: string): string => plainTens(text)
   .replace(UNIT_TWICE, '$1 $3 $4').replace(/(\d) ?— ?(?=\d)/g, '$1 - ').replace(/(\d) ?(to|[-−–]) ?(?:[<~≈≤] ?|(?:ca|approx)\.? ?|about )(?=\d)/gi, '$1 $2 ');
 
 /**
@@ -570,7 +576,7 @@ const FOR_STRENGTH = /^(?:(?!\band (?:[<>~≈] ?)?\d{1,2}\.\d{1,4} ?k?g ?\/)[^;:
 /** The same with "solution of" before the strength, "1.23 for solution of 70%", or with nothing but w/w or a temperature after a strength under 90%, "1.23 for 70%", "for 70-72% w/w at 20 °C"; "0.95 for 92%" is how pure it is. */
 const FOR_SOLUTION_OF = /^(?:(?!\band (?:[<>~≈] ?)?\d{1,2}\.\d{1,4} ?k?g ?\/)[^;:,]){0,60}?\bfor (?:an? )?(?:(?:aq(?:ueous)?\.? )?(?:solutions?|solns?\.?) of (?!(?:9[5-9]|100)(?:\.\d{1,3})? ?(?:(?:wt|vol)\.? ?)?(?:%|per ?cent))\d|[1-8]?\d(?:\.\d{1,3})?(?: ?(?:to|[-–−]) ?[1-8]?\d(?:\.\d{1,3})?)? ?(?:(?:wt|vol)\.? ?)?(?:%|per ?cent)(?: ?\(?(?:w\/[wv]|v\/v|wt\/vol|by (?:weight|volume))\)?)?(?: (?:at|@) ?\d{1,3}(?:\.\d{1,2})? ?(?:°|deg\.?)? ?[CFK])? ?\.?$)/;
 /** A dissolved acid or base after a comma with its strength: "1.18 g/mL, 37% HCl", "1.18 at 20 °C, 37% w/w HCl"; not "1.84, 98% H2SO4". */
-const COMMA_STRENGTH = /^(?:(?!\band (?:[<>~≈] ?)?\d{1,2}\.\d{1,4} ?k?g ?\/)[^;:,]){0,60}?, ?(?!(?:9[5-9]|100)(?:\.\d{1,3})? ?(?:(?:wt|vol)\.? ?)?(?:%|per ?cent))\d{1,3}(?:\.\d{1,3})? ?(?:(?:wt|vol)\.? ?)?(?:%|per ?cent) ?(?:\(?(?:w\/[wv]|v\/v|wt\/(?:wt|vol)|by (?:weight|volume))\)?,? )?(?:HCl|HBr|HI|HF|HNO3|HNO₃|H2SO4|H₂SO₄|H3PO4|H₃PO₄|HClO4|HClO₄|H2O2|H₂O₂|NaOH|KOH|NH3|NH₃)(?![A-Za-z\d])(?! ?[:=])/;
+const COMMA_STRENGTH = /^(?:(?!\band (?:[<>~≈] ?)?\d{1,2}\.\d{1,4} ?k?g ?\/)[^;:,]){0,60}?, ?(?!(?:9[5-9]|100)(?:\.\d{1,3})? ?(?:(?:wt|vol)\.? ?)?(?:%|per ?cent))\d{1,3}(?:\.\d{1,3})? ?(?:(?:wt|vol)\.? ?)?(?:%|per ?cent) ?(?:\(?(?:w\/[wv]|v\/v|wt\/(?:wt|vol)|by (?:weight|volume))\)?,? )?(?:HCl|HBr|HI|HF|HNO3|HNO₃|H2SO4|H₂SO₄|H3PO4|H₃PO₄|HClO4|HClO₄|H2O2|H₂O₂|NaOH|KOH|NH3|NH₃)(?=\.?$| ?[;,()]| (?:at|aq|solutions?|solns?|in (?:water|H2O|H₂O)|by weight|w\/[wv])\b)/;
 const IN_BRACKETS = /\([^()]{0,100}\)|\[[^[\]]{0,100}\]/g;
 /** Words with a salt's ending that name none: "/estimate/", "/approximate value/". */
 const NO_SALT = /^(?:(?:under|over)?estimate|(?:in)?adequate|approximate|intermediate|immediate|moderate|(?:in)?accurate|separate|appropriate|alternate|ultimate|calculate|evaluate|extrapolate|interpolate|saturate|evaporate|indicate|(?:du|tri)plicate|replicate|certificate|composite|opposite|(?:in)?definite|(?:in)?finite|website|despite|inside|outside|beside|provide|guide)$/;

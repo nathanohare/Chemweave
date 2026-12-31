@@ -343,7 +343,10 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
     const more = brought.get(end) ?? 0;
     if (!chosen && step.k === 2 && more > 0 && (brought.get(other) ?? 0) + step.k > 0) say('error', BOTH_ENDS, { arrows: [r.id], atoms: [end, other, t] });
     if (!chosen && more > 0 && more > (brought.get(other) ?? 0) + step.k) continue;
+    // (another metal keeps a triple bond that has a pair left for it)
+    const left = (doc.bondBetween(end, other)!.order + (de.get(key(end, other)) ?? 0) / 2) >= 2;
     for (const c of doc.neighbors(t).concat(doc.neighbors(end)).map((x) => x.id)) {
+      if (left && c !== t) continue;
       // (the metal it goes to, or another that held it: the pair is that one's no more)
       if (isMetalAtom(doc.atoms.get(c)!) && lineTo(end, c) && lineTo(other, c)) { slipped.add(key(end, c)); slipped.add(key(other, c)); }
     }
@@ -355,7 +358,7 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
       const text = 'The single bonds from this alkene to the metal leave its carbons too few H, which the product adds. Delete those two bonds, then bond the metal to the middle of the double bond with Add Hapto Bond.';
       if (short.length && !issues.some((x) => x.text === text && x.atoms.includes(short[0].id))) say('warning', text, { arrows: [r.id], atoms: short.map((a) => a.id) });
     }
-    for (const c of doc.atoms.values()) if (c.multi && !c.variable && c.multi.includes(end) && c.multi.includes(other) && doc.neighbors(c.id).some(isMetalAtom)) unheld.set(c.id, new Set([...(unheld.get(c.id) ?? []), end, other]));
+    for (const c of doc.atoms.values()) if (c.multi && !c.variable && c.multi.includes(end) && c.multi.includes(other) && doc.neighbors(c.id).some((m) => isMetalAtom(m) && (!left || m.id === t))) unheld.set(c.id, new Set([...(unheld.get(c.id) ?? []), end, other]));
   }
 
   // bonds: whole numbers of pairs, none below nothing, none past a triple bond
@@ -517,9 +520,14 @@ function leaveMiddle(out: Doc, id: number, gone: ReadonlySet<number>): void {
   }
   out.removeAtom(id);
   const last = rest.length ? out.atoms.get(rest[0])! : null;
-  if (!last || metals.length !== 1 || out.bondBetween(last.id, metals[0].id)) return;
-  out.addBond(last.id, metals[0].id, 1);
-  if (last.charge === -1) { out.updateAtom(last.id, { charge: 0 }); out.updateAtom(metals[0].id, { charge: metals[0].charge - 1 }); }
+  if (!last) return;
+  // (between two metals, the one that has none of the other atoms has this one; any more that had it are left with a partial bond, which takes the place of no hydrogen)
+  const without = metals.filter((m) => !out.neighbors(m.id).some((n) => gone.has(n.id)));
+  const [metal, ...more] = (without.length ? without : metals).filter((m) => !out.bondBetween(last.id, m.id));
+  if (!metal) return;
+  out.addBond(last.id, metal.id, 1);
+  for (const m of more) out.addBond(last.id, m.id, PARTIAL);
+  if (last.charge === -1) { out.updateAtom(last.id, { charge: 0 }); out.updateAtom(metal.id, { charge: metal.charge - 1 }); }
   if (last.radical === 'doublet') out.updateAtom(last.id, { radical: undefined });
 }
 

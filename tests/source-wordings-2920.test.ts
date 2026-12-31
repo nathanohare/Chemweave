@@ -14,6 +14,12 @@ describe('a vapor pressure', () => {
     expect(read('10^2 to 10^3 Pa')).toEqual([100, 1000, 'Pa']);
     expect(read('10^+2 to 10^+3 Pa')).toEqual([100, 1000, 'Pa']);
   });
+  it('has the number before its power of ten, whatever sign joins the two', () => {
+    for (const t of ['1.5·10^3 Pa', '1.5*10^3 Pa', '1.5 ⋅ 10^3 Pa', '1.5 • 10^3 Pa', '1.5 times 10^3 Pa', '1.5 x 10^3 Pa', '1.5 × 10^3 Pa']) expect(read(t), t).toEqual([1500, 1500, 'Pa']);
+    expect(read('3 multiplied by 10^2 Pa')).toEqual([300, 300, 'Pa']);
+    expect(read('1.5·10^3 to 2·10^3 Pa')).toEqual([1500, 2000, 'Pa']);
+    for (const t of ['log10^2 Pa', '0.10^2 Pa', 'A10^3 Pa']) expect(read(t)?.[1], t).not.toBe(t.startsWith('A') ? 1000 : t.startsWith('l') ? 100 : 0);
+  });
   it('keeps the readings it had', () => {
     expect(read('1.5 mm Hg at 20 °C to 3 mm Hg at 30 °C')).toEqual([1.5, 1.5, 'mm Hg']);
     expect(read('5x10^2 Pa')).toEqual([500, 500, 'Pa']);
@@ -25,7 +31,7 @@ describe('a vapor pressure', () => {
 describe('a density', () => {
   it('is a solution’s where a dissolved acid and its strength follow a comma', () => {
     for (const t of [' g/mL, 37% HCl', ', 37% HCl', ' g/mL at 20 °C, 37% w/w HCl', ', 30% NaOH']) expect(anotherDensity(t), t).toBe(true);
-    for (const t of [' g/mL, 98% H2SO4', ' g/mL, 99% pure', ' g/mL at 20 °C, 101 kPa']) expect(anotherDensity(t), t).toBe(false);
+    for (const t of [' g/mL, 98% H2SO4', ' g/mL, 99% pure', ' g/mL at 20 °C, 101 kPa', ' g/mL, 10% NaOH soluble', ' g/mL, 0.5% HF impurity']) expect(anotherDensity(t), t).toBe(false);
   });
   it('is read in g/cubic cm', () => {
     expect(readDensity(['0.98 g/cubic cm at 20 °C'])).toBe(0.98);

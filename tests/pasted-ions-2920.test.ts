@@ -33,6 +33,17 @@ describe('a halogen’s cation on its own', () => {
   });
 });
 
+describe('a halogen’s cation alone in a molfile that states no valence', () => {
+  const block = (program: string, sym: string) => ['', `  ${program.padEnd(8)}          2D`, '', '  1  0  0  0  0  0  0  0  0  0999 V2000', `    0.0000    0.0000    0.0000 ${sym.padEnd(3)} 0  0  0  0  0  0  0  0  0  0  0  0`, 'M  CHG  1   1   1', 'M  END', ''].join('\n');
+  it('is Cl⁺ as another program drew it, and H₂Cl⁺ as the chemistry engine means it', () => {
+    for (const sym of ['F', 'Cl', 'Br', 'I']) {
+      const drawn = opened(block('Example', sym)), engine = opened(block('RDKit', sym));
+      expect([[...drawn.atoms.values()][0].label ?? null, smiles(drawn), smiles(again(drawn))], sym).toEqual([null, `[${sym}+]`, `[${sym}+]`]);
+      expect([smiles(engine), smiles(again(engine))], sym).toEqual([`[${sym}H2+]`, `[${sym}H2+]`]);
+    }
+  });
+});
+
 describe('a ring bond of a chair taken off and drawn again', () => {
   it('takes the place of the wavy bond the chair drew at that atom, bold or as a wedge', () => {
     for (const given of ['CC1CCCCC1=O', 'C[C@H]1CCCP(=O)(C)C1']) for (const display of ['bold', 'wedge', 'solid'] as BondDisplay[]) for (const which of [0, 1]) {

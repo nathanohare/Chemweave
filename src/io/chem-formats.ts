@@ -339,8 +339,6 @@ function hFromValence(atoms: FAtom[], bonds: FBond[], vals: Map<number, number>)
 /** The label that shows the hydrogens a file states for atom i (OH, CH, N), or null when the valence rule gives the same number. */
 function statedLabel(m: FMol, i: number, z: number | undefined, sums: Map<number, number>): string | null {
   const a = m.atoms[i];
-  // (a halogen's cation alone with no valence stated has the two hydrogens of its default one, H2Cl⁺; one with none is written so, and is Cl⁺)
-  if (a.hCount === undefined && !a.label && z !== undefined && [9, 17, 35, 53, 85].includes(z) && a.charge === 1 && !a.rad && !sums.get(i)) return hLabel(z, 2);
   if (a.hCount === undefined || a.label || z === undefined) return null;
   if (a.showH && a.hCount > 0) return hLabel(z, a.hCount);
   // (a transition metal on its own with four hydrogens or more is a hydride ion, ReH9 2− or FeH6 4−: a program that only guesses gives a metal fewer)
@@ -386,8 +384,20 @@ export function readMolfile(text: string, o: { keepSup?: boolean; allUnits?: boo
   return molAt(lines, 0, !!o.keepSup, !!o.allUnits)?.mol ?? null;
 }
 
+const ENGINE_LINE = (line = ''): boolean => line.slice(2, 10).trim() === 'RDKit';
+
 /** The molecule starting at `start` (its name line) and the line after its M  END. */
 function molAt(lines: string[], start: number, keepSup = false, allUnits = false): { mol: FMol; end: number } | null {
+  const got = readMolAt(lines, start, keepSup, allUnits);
+  // (the engine writes a halogen's cation alone, Cl⁺, with no valence, so one it leaves unstated is H2Cl⁺; other programs leave a drawn Cl⁺ unstated)
+  if (got && ENGINE_LINE(lines[start + 1]) && got.mol.atoms.some((a) => a.charge === 1 && a.hCount === undefined)) {
+    const sums = bondSums(got.mol.bonds);
+    for (const [i, a] of got.mol.atoms.entries()) if (a.charge === 1 && a.hCount === undefined && !a.label && !a.rad && !sums.get(i) && ['F', 'Cl', 'Br', 'I', 'At'].includes(a.sym)) { a.hCount = 2; a.showH = true; }
+  }
+  return got;
+}
+
+function readMolAt(lines: string[], start: number, keepSup = false, allUnits = false): { mol: FMol; end: number } | null {
   const counts = lines[start + 3] ?? '';
   // written here (the header's program field): every abbreviation group in it is a label drawn here
   const ours = OUR_HEADER.test(lines[start + 1] ?? '');
@@ -3010,8 +3020,7 @@ function bondOrderOf(b: FBond, centres: Map<number, unknown>): number {
  * a SMILES left open, not ones someone drew crossed.
  */
 export function engineMolfile(mol: string): boolean {
-  const line = mol.replace(/\r\n?/g, '\n').split('\n')[1] ?? '';
-  return line.slice(2, 10).trim() === 'RDKit';
+  return ENGINE_LINE(mol.replace(/\r\n?/g, '\n').split('\n')[1]);
 }
 
 /**

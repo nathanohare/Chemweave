@@ -1900,6 +1900,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
         if (missing > 0) fixed.set(k, { val: Math.round(v) + ga.hCount, rad: files ? 0 : missing === 1 ? 2 : missing === 2 ? 1 : 0 });
       });
     }
+    // (H2Cl⁺ alone: its hydrogens written as a valence, as a file's Cl⁺ with none stated is taken as drawn, without hydrogens)
+    if (g.atoms.length === 1 && HALOGEN.has(g.atoms[0].z) && g.atoms[0].hCount === 2 && g.atoms[0].charge + a.charge === 1 && !doc.degree(id)) fixed.set(0, { val: 2, rad: 0 });
     // (the + of an ate complex's donor on the later atom of this label that its bond meets, N⁺ of CH2NH2 on AlCl3)
     const laterPlus = new Map<number, number>();
     for (const bid of doc.adj.get(id) ?? []) {

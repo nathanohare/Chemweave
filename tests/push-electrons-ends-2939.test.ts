@@ -62,6 +62,15 @@ describe('Draw Next Intermediate of a double bond on a metal', () => {
     // (an attack on the diene's inner carbon leaves its other double bond apart from the new bond: partial bonds to it, which take the place of no hydrogen)
     for (const lines of [['M:abcd'], ['Ma', 'Mb', 'Mc', 'Md']]) expect(step({ ...four, d: [6, 2.6, 0.5] }, ['ab2', 'bc', 'cd2', ...lines], ['N>b', 'a-b>M']), `${lines}`).toEqual(fine('Ma Mc0.5 Md0.5 Nb ab bc cd2', 'M-'));
   });
+  it('keeps the other end of an allyl on the second of two metals that share it', () => {
+    const got = step({ a: [6, 0, 0], b: [6, 0.87, 0.5], c: [6, 1.73, 0], M: [46, 0.3, 2], P: [46, 1.6, 2], N: [8, -1.4, 0, -1] }, ['ab2', 'bc', 'M:abc', 'P:abc'], ['N>a', 'a-b>M']);
+    expect(got.bonds).toBe('Mb Na Pc ab bc');
+  });
+  it('keeps an alkyne on its metal by the pair it has left when the other goes to a second metal', () => {
+    const at: Record<string, Place> = { a: [6, 0, 0], b: [6, 0, 1], M: [46, 2, 0.5], P: [78, -2, 0.9] };
+    expect(step(at, ['ab3', 'Ma', 'Mb'], ['a-b>P']).bonds).toBe('Ma Mb Pb ab2');
+    expect(step(at, ['ab3', 'M:ab'], ['a-b>P']).bonds).toMatch(/M/);
+  });
   it('gives each of two pairs that go to the metal a carbon of its own', () => {
     expect(step({ a: [6, 0, 0], b: [6, 0, 1], M: [46, 2, 0.9] }, ['ab3', 'Ma', 'Mb'], ['a-b>M', 'a-b>M'])).toEqual(fine('Ma Mb ab', 'a+ b+ M-2'));
     for (const lines of [['Ma', 'Mb', 'Mc'], ['M:abc']]) expect(step({ a: [6, 0, 0], b: [6, 0.87, 0.5], c: [6, 1.73, 0], M: [46, 0.87, 2] }, ['ab2', 'bc2', ...lines], ['a-b>M', 'b-c>M']), `${lines}`).toEqual(fine('Mb Mc ab bc', 'a+ b+ M-2'));
