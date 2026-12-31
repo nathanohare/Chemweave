@@ -63,6 +63,11 @@ function isRange(list: string, w: string, spaced: boolean, n: number, shift: str
   return (n > 30 || !shift.includes('.') || Number(shift) - n <= 5);
 }
 
+/** Whether a report has a bracket that starts with a number, other than its header's, "NMR (400 MHz": without one, no label or group has its shift
+ *  in a bracket, and the many rewrites of those, of which most reports need none, are left out. */
+const NUMBER_IN_BRACKET = /[([]\s{0,3}(?:(?:~|≈|∼|ca\.\s|br\.?,?\s)\s{0,3})?[−-]?\d/, OWN_FREQUENCY = /NMR\s{0,3}\(\s{0,3}\d{2,4}(?:[.,]\d{1,6})?\s{0,3}MHz/g;
+const hasNumberInBracket = (text: string): boolean => NUMBER_IN_BRACKET.test(text) && NUMBER_IN_BRACKET.test(text.replace(OWN_FREQUENCY, 'NMR'));
+
 // A necessary start for the joined labels, group labels and LABELS rewrites below.
 const BRACKETED_SHIFT_START = /[([]\s{0,3}[−-]?\d{1,3}[.,]\d/;
 
@@ -519,31 +524,32 @@ export function plainReport(textIn: string, /** Whether a text with no heading i
       return items.some((m) => !m[2]) && items.every((m, k) => Number(m[1]) === Number(items[0][1]) + k) ? pre + items.map((m) => `C${m[1]} (${m[3]})`).join(', ') : w;
     });
   // (one number compared with the shift before it or a reference's, "170.0, cf. 14.2, Boc (80.1, 28.3)", "170.0, lit. 12, Boc (…)", before a group: never the first of a literature's list)
-  text = text.replace(/(\d{1,3}(?:[.,]\d{1,3})?)(\s{0,3}(?:\([^()]{0,60}\)\s{0,3})?),\s{0,3}(cf\.?|lit(?:erature|\.)?)\s{1,3}(\d{1,3}(?:[.,]\d{1,3})?)(?=\s{0,3},\s{0,3}[A-Za-z][^\s,;()]{0,18}\s?\(\s{0,3}\d)/gi, (w: string, shift: string, details: string, word: string, n: string) => (/^cf/i.test(word) || /^(?:[12]?\d|30)$/.test(n) || (!/[.,]/.test(n) && Math.abs(Number(shift.replace(',', '.')) - Number(n)) <= 4) ? shift + details : w))
-    // (how many isomers or signals there are, "reported as 2 rotamers")
-    .replace(/([a-z]\s)\d{1,2}\s(?=(?:(?:rota|diastereo|iso|confor)mers|signals|peaks|carbons|species)(?![A-Za-z]))/g, '$1')
-    // (the shift the list is referenced to, after it, "14.1; referenced to 77.16 ppm")
-    .replace(/(\d[.,]\d{1,3}\s{0,3}(?:ppm\s{0,3})?(?:\([^()]{0,60}\)\s{0,3})?)[,;.]\s{0,3}(?:(?:(?:chemical\s)?shifts|spectra|spectrum|all)\s(?:were\s|was\s|are\s|is\s)?)?(?:referenced|calibrated|relative)\s(?:to|at|against)\s(?:[^\s,;()]{1,20}\s){0,4}\(?(?:δ\s{0,3}[HC]?\s{0,3}=?\s{0,3})?\d{1,3}[.,]\d{1,3}(?!\d)(?:\s{0,3}ppm)?\)?(?=\s{0,3}(?:[.;,)\n]|$))/gi, '$1');
+  if (/cf|lit/i.test(text)) text = text.replace(/(\d{1,3}(?:[.,]\d{1,3})?)(\s{0,3}(?:\([^()]{0,60}\)\s{0,3})?),\s{0,3}(cf\.?|lit(?:erature|\.)?)\s{1,3}(\d{1,3}(?:[.,]\d{1,3})?)(?=\s{0,3},\s{0,3}[A-Za-z][^\s,;()]{0,18}\s?\(\s{0,3}\d)/gi, (w: string, shift: string, details: string, word: string, n: string) => (/^cf/i.test(word) || /^(?:[12]?\d|30)$/.test(n) || (!/[.,]/.test(n) && Math.abs(Number(shift.replace(',', '.')) - Number(n)) <= 4) ? shift + details : w));
+  // (how many isomers or signals there are, "reported as 2 rotamers")
+  text = text.replace(/([a-z]\s)\d{1,2}\s(?=(?:(?:rota|diastereo|iso|confor)mers|signals|peaks|carbons|species)(?![A-Za-z]))/g, '$1');
+  // (the shift the list is referenced to, after it, "14.1; referenced to 77.16 ppm")
+  if (/referenced|calibrated|relative/i.test(text)) text = text.replace(/(\d[.,]\d{1,3}\s{0,3}(?:ppm\s{0,3})?(?:\([^()]{0,60}\)\s{0,3})?)[,;.]\s{0,3}(?:(?:(?:chemical\s)?shifts|spectra|spectrum|all)\s(?:were\s|was\s|are\s|is\s)?)?(?:referenced|calibrated|relative)\s(?:to|at|against)\s(?:[^\s,;()]{1,20}\s){0,4}\(?(?:δ\s{0,3}[HC]?\s{0,3}=?\s{0,3})?\d{1,3}[.,]\d{1,3}(?!\d)(?:\s{0,3}ppm)?\)?(?=\s{0,3}(?:[.;,)\n]|$))/gi, '$1');
   text = withoutLiteratureReport(text);
   // (a group's formula with brackets of its own before its shift, "C(CH3)3 (28.3)", "Si(CH3)3 (-1.1)", as its symbol, so that its 3 is no shift)
   // (a phosphonate's, "P(O)(OEt)2 (62.1)", as the phosphite's group, and a chain's, "(CH2)3 (28.3)", as one CH2)
-  text = text.replace(/P\(=?O\)(?=\((?:[nist]-?)?[A-Z][A-Za-z\d₂₃]{0,8}\)[2₂]\s{0,3}[([]\s{0,3}[−-]?\d)/g, 'P')
+  const inBrackets = hasNumberInBracket(text);
+  if (inBrackets) text = text.replace(/P\(=?O\)(?=\((?:[nist]-?)?[A-Z][A-Za-z\d₂₃]{0,8}\)[2₂]\s{0,3}[([]\s{0,3}[−-]?\d)/g, 'P')
     .replace(/([,;:=]\s{0,3}|δC?\s{0,3})\(CH[2₂]\)(?:\d{1,2}|[₂-₉n])(?=\s{0,3}[([]\s{0,3}[−-]?\d)/g, '$1CH2');
   // (and the ones written from their methyls, "(CH3)3C (28.3)", "(CH3)3Si (-1.1)")
-  text = text.replace(/(^\s{0,3}|[,;:]\s{0,3}(?:and\s{1,3})?|δ[CH]?\s{0,3})\(CH[3₃]\)([23₂₃])(CH?|Si|N)(-?O)?(?=\s{0,3}[([]\s{0,3}[−-]?\d)/g, (_w: string, pre: string, count: string, atom: string, o?: string) => `${pre}${o ? 'O' : ''}${symbolOf(atom, 'CH3', count)}`);
-  text = text.replace(FORMULA_GROUP, (_w: string, pre: string, o: string, atom: string, on: string, count: string) => `${pre}${o.replace('-', '').replace('NH', 'N')}${symbolOf(atom, on, count)} `)
-    .replace(FORMULA_COUNT, (_w: string, before: string, n: string) => before + String.fromCharCode(0x2080 + Number(n)));
+  if (inBrackets) text = text.replace(/(^\s{0,3}|[,;:]\s{0,3}(?:and\s{1,3})?|δ[CH]?\s{0,3})\(CH[3₃]\)([23₂₃])(CH?|Si|N)(-?O)?(?=\s{0,3}[([]\s{0,3}[−-]?\d)/g, (_w: string, pre: string, count: string, atom: string, o?: string) => `${pre}${o ? 'O' : ''}${symbolOf(atom, 'CH3', count)}`);
+  if (inBrackets) text = text.replace(FORMULA_GROUP, (_w: string, pre: string, o: string, atom: string, on: string, count: string) => `${pre}${o.replace('-', '').replace('NH', 'N')}${symbolOf(atom, on, count)} `);
+  text = text.replace(FORMULA_COUNT, (_w: string, before: string, n: string) => before + String.fromCharCode(0x2080 + Number(n)));
   // (an isomer's number before its bracket, "Rotamer 1 (80.1)", as a circled one, so that it is no shift: unreadGroups gives it back as typed)
-  text = text.replace(/([Mm]ajor|[Mm]inor|[Rr]otamer|[Dd]iastereomer|[Ii]somer|[Cc]onformer)\s{1,3}(1\d|20|[1-9])\s{0,3}(?=[([]\s{0,3}[−-]?\d)/g, (_w: string, name: string, n: string) => `${name} ${String.fromCharCode(0x245f + Number(n))} `);
+  if (inBrackets) text = text.replace(/([Mm]ajor|[Mm]inor|[Rr]otamer|[Dd]iastereomer|[Ii]somer|[Cc]onformer)\s{1,3}(1\d|20|[1-9])\s{0,3}(?=[([]\s{0,3}[−-]?\d)/g, (_w: string, name: string, n: string) => `${name} ${String.fromCharCode(0x245f + Number(n))} `);
   // (the count before a group's name with its shift after it is no shift, "2×Boc 28.4")
   text = text.replace(/(^\s{0,3}|[,;:=]\s{0,3}(?:and\s{1,3})?|δ[CH]?\s{0,3}|\sand\s{1,3}|\)\s{0,3})\d{1,2}\s?[x×]\s?(?!C(?:H[\d₂₃]?|q)\s)(?=[A-Z][A-Za-z][A-Za-z\d₂₃]{0,8}\s{1,3}[−-]?\d{1,3}\.\d)/g, '$1');
   // (a whole shift too, "2×Boc (28)": the count before a group is no shift)
-  if (/[([]\s{0,3}[−-]?\d/.test(text)) {
+  if (inBrackets) {
     for (const [re, to] of LABELS) text = text.replace(re, to);
   }
   // (a range with no details from its higher end, "7.20 to 7.80" too: the readers take one written so)
-  text = text.replace(RANGE_IN_WORDS, (w: string, pre: string, a: string, b: string, multiplet?: string, bare?: string) => (Math.abs(Number(a.replace(',', '.')) - Number(b.replace(',', '.'))) <= (multiplet ? 5 : bare !== undefined ? 1 : 3) ? (bare !== undefined && Number(a.replace(',', '.')) < Number(b.replace(',', '.')) ? `${pre}${b}–${a}` : `${pre}${a}–${b}`) : w))
-    .replace(LETTER_BEFORE_BRACKET, '$1$2 ($3, ')
+  if (/[Tt]o\s/.test(text)) text = text.replace(RANGE_IN_WORDS, (w: string, pre: string, a: string, b: string, multiplet?: string, bare?: string) => (Math.abs(Number(a.replace(',', '.')) - Number(b.replace(',', '.'))) <= (multiplet ? 5 : bare !== undefined ? 1 : 3) ? (bare !== undefined && Number(a.replace(',', '.')) < Number(b.replace(',', '.')) ? `${pre}${b}–${a}` : `${pre}${a}–${b}`) : w));
+  text = text.replace(LETTER_BEFORE_BRACKET, '$1$2 ($3, ')
     .replace(BARE_RANGE, (w: string, pre: string, range: string, letter: string, at: number, all: string) => (besideBarePeak(all, at) ? w : `${pre}${range} (${letter})`))
     // (labels with a comma after them, then one with its bracket, "δ C1, 14, C2 (21.0)")
     .replace(/(δC?\s{0,3}|[,;]\s{0,3})C-?(\d{1,2}),\s{0,3}(\d{1,3}(?:\.\d{1,3})?)(?=\s{0,3}[,;]\s{0,3}C-?(\d{1,2})\s{0,3}\(\s{0,3}\d{1,3}[.,]\d)/g, (w: string, pre: string, n: string, shift: string, next: string) => (Number(next) === Number(n) + 1 ? pre + shift : w));
@@ -579,9 +585,10 @@ export function plainReport(textIn: string, /** Whether a text with no heading i
   text = text.replace(/([,;]\s{0,3}|δ[CH]?\s{0,3})(\d{1,2}(?:,\d{1,2}){1,2}-[A-Z][a-z]{3,20})\((\d{1,3}(?:\.\d{1,3})?)\)/g, (w: string, pre: string, name: string, shift: string, at: number, all: string) => (Number(shift) >= 10 && inCarbonList(all, at + pre.length) ? `${pre}${name} ${shift}` : w));
   // (a solvent's full name, "Acetone (206.3)", only at the end of the list: elsewhere it may be the compound's group, "Pyridine (150.1, 124.0), 21.0")
   const outside = outsideBrackets();
-  text = text.replace(OTHERS_IN_BRACKET, (w: string, pre: string, label: string, at: number, all: string) => (outside(all, at + pre.length) && (!pre.startsWith('δ') || /^\s{0,3}[,;]/.test(all.slice(at + w.length, at + w.length + 4))) && (NO_ATOM.test(label) || NOT_A_GROUP.test(label) || findSolvent(label) || (isSolventName(label) && /^\s{0,3}(?:$|[.;\n])/.test(all.slice(at + w.length, at + w.length + 4)))) ? pre : w));
+  if (inBrackets) text = text.replace(OTHERS_IN_BRACKET, (w: string, pre: string, label: string, at: number, all: string) => (outside(all, at + pre.length) && (!pre.startsWith('δ') || /^\s{0,3}[,;]/.test(all.slice(at + w.length, at + w.length + 4))) && (NO_ATOM.test(label) || NOT_A_GROUP.test(label) || findSolvent(label) || (isSolventName(label) && /^\s{0,3}(?:$|[.;\n])/.test(all.slice(at + w.length, at + w.length + 4)))) ? pre : w));
   // (the isomers' ratio, "rotamers (60.0/40.0)", is no shift)
   text = text.replace(/[,;]\s{0,3}(?:[Rr]ota|[Dd]iastereo|[Ii]so|[Cc]onfor)mers\s{0,3}\(\s{0,3}(\d{1,2}(?:\.\d{1,2})?)\s{0,3}[/:]\s{0,3}(\d{1,2}(?:\.\d{1,2})?)\s{0,3}\)(?=\s{0,3}(?:[,;\n]|\.(?!\d)|$))/g, (w: string, a: string, b: string, at: number, all: string) => (Math.abs(Number(a) + Number(b) - 100) < 0.6 && outside(all, at) ? '' : w));
+  if (!inBrackets) return text;
   const unwrap = (w: string, pre: string, group: string, inside: string, at: number): string | null => {
     const from = at + pre.length, formula = FORMULA_NAME.test(group) || LABELED_CARBON.test(group);
     if (!(formula || isGroup(group)) || !inCarbonList(text, from, carbon)) return null;
@@ -668,6 +675,7 @@ function asTyped(typed: string, item: string): string | null {
 /** The groups of a list with a number that a reader took for no shift, as typed, so it can say so: up to the end of the list's sentence. `read`: where in the
  *  list each shift it read, or range, starts and ends, in order, so that a number that stands elsewhere in the list too is no reason to say nothing. */
 export function unreadGroups(list: string, read: readonly (readonly [number, number])[], /** The report as typed. */ typed = ''): string[] {
+  if (!hasNumberInBracket(list)) return [];
   const outside = outsideBrackets(), out: string[] = [], end = list.search(/\.\s{1,3}[A-Z][a-z]{2}|\n\s{0,3}\n/);
   const part = end < 0 ? list : list.slice(0, end);
   let next = 0;

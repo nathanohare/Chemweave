@@ -1304,14 +1304,16 @@ function enclosing(text: string): Map<number, number> {
   return out;
 }
 
-let lastHeaders: { text: string; out: ReportHeader[] } | null = null;
+/** The last texts read, the last one first. */
+const lastHeaders: { text: string; out: ReportHeader[] }[] = [];
 /** Every bracket of the report that holds a frequency and is no literature comparison ("(cf. lit. 300 MHz)",
  *  "cf. lit. (300 MHz)", "(cf. lit. (300 MHz, acetone))"), in order. `late`: the shifts stand before it ("1H NMR δ
  *  7.26 (s, 1H) (400 MHz, CDCl3)"): a decimal or a number with a peak's details in brackets, a number after a δ, a
  *  bracketed decimal ("C1 (170.5)"), or, when no number follows the bracket, a whole number with a bracket ("7 (ArH),
- *  2 (CH3) (400 MHz, CDCl3)"). In one pass, and remembered for the last text (a report's readers each ask). */
+ *  2 (CH3) (400 MHz, CDCl3)"). In one pass, and remembered for the last few texts (the readers of a compound's reports each ask). */
 export function reportHeaders(text: string): ReportHeader[] {
-  if (lastHeaders?.text === text) return lastHeaders.out;
+  const known = lastHeaders.find((h) => h.text === text);
+  if (known) return known.out;
   let out: ReportHeader[] = [];
   const s = scan(text);
   let around: Map<number, number> | null = null;
@@ -1365,7 +1367,8 @@ export function reportHeaders(text: string): ReportHeader[] {
     const kept = out.filter((h) => !(compared(h) && besideOwn(text, own, h.index, h.index + h.length)) && !(noun(h) && besideOwn(text, any, h.index, h.index + h.length)));
     if (kept.length) out = kept;
   }
-  lastHeaders = { text, out };
+  lastHeaders.unshift({ text, out });
+  if (lastHeaders.length > 8) lastHeaders.pop();
   return out;
 }
 
