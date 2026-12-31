@@ -2199,13 +2199,14 @@ export const hasFourDecimals = (value: Record<string, unknown>): boolean => /[.,
 
 /**
  * Whether the found m/z (`found`, the number in the Found box) is the calculated one, `calc`, itself. One from a file is compared as the file gives
- * it, where that has more than the four decimals the box shows: two real values are too often equal to four. One typed with fewer than four says too little.
+ * it, where that has more than the four decimals the box shows: two real values are too often equal to four. A typed one is compared at the four
+ * that are printed; with fewer, it says too little.
  */
 export function isCalculatedMz(value: Record<string, unknown>, found: number, calc: number): boolean {
-  const mz = foundIsFromReport(value) ? Number((value[FOUND_FROM_KEY] as Record<string, unknown>).mz) : found;
+  const fromFile = foundIsFromReport(value), mz = fromFile ? Number((value[FOUND_FROM_KEY] as Record<string, unknown>).mz) : found;
   if (mz === found && !hasFourDecimals(value)) return false;
   // (programs' atomic masses differ a little in the fifth decimal, and a file may keep its values as 32-bit numbers, of about 7 digits)
-  return mz === Number(formatMz(mz)) ? formatMz(mz) === formatMz(calc) : Math.abs(mz - calc) < Math.max(2e-5, calc * 6e-8);
+  return !fromFile || mz === Number(formatMz(mz)) ? formatMz(mz) === formatMz(calc) : Math.abs(mz - calc) < Math.max(2e-5, calc * 6e-8);
 }
 
 /** When the found m/z was typed and differs from the reports' value by more than the tolerance: the warning ('' otherwise). */

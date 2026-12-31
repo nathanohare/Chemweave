@@ -2856,7 +2856,7 @@ export class SiMode {
     const k = this.kept(p), before = k.typedHrms;
     k.typedHrms = typedAsCalculated(p, (c) => this.factsOf(c));
     // (typed found m/z values are judged together: one more or less can change what the others' pages say)
-    const alike = before?.of === k.typedHrms?.of && [...before?.ids ?? []].join() === [...k.typedHrms?.ids ?? []].join();
+    const alike = [...before ?? []].join() === [...k.typedHrms ?? []].join();
     const one = !!only && alike && p.compounds.includes(only) && p.compounds.every((c) => this.warnings.has(c.id));
     for (const c of one ? [only!] : p.compounds) {
       seen.add(c.id);
@@ -2956,23 +2956,24 @@ export class SiMode {
       if (!p) continue;
       await this.readFacts(p);
       let report: IdReport | null = null;
+      const typed = typedAsCalculated(p, (c) => this.factsOf(c, p));
       for (const c of p.compounds) {
         const f = this.factsOf(c, p);
         const smi = f?.info?.smiles;
         if (!smi || !want.has(smi)) continue;
         report ??= p.idReport();
-        out.set(smi, [...(out.get(smi) ?? []), this.card(t, c, report, f)]);
+        out.set(smi, [...(out.get(smi) ?? []), this.card(t, c, report, f, typed)]);
       }
     }
     return out;
   }
 
   /** What the Canvas's SI card says about a compound. */
-  private card(tab: Tab, c: SiCompound, report: IdReport, facts: MolFacts | null): SiCard {
+  private card(tab: Tab, c: SiCompound, report: IdReport, facts: MolFacts | null, typed: TypedHrms | null): SiCard {
     const p = tab.si!;
     const k = p.completion(c);
     let warnings: SiWarning[] = [];
-    try { warnings = allWarnings(p, c, report, facts, this.kept(p).reportMatches.get(c.id) ?? null, this.kept(p).labels, this.kept(p).typedHrms).filter((w) => !isDismissed(c, w)); } catch { /* (shown as none) */ }
+    try { warnings = allWarnings(p, c, report, facts, this.kept(p).reportMatches.get(c.id) ?? null, this.kept(p).labels, typed).filter((w) => !isDismissed(c, w)); } catch { /* (shown as none) */ }
     const v = valuesOf(c);
     // (only fields on the compound's page: a removed one isn't in the SI)
     const on = new Set(fieldKeys(c));

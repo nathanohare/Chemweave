@@ -25,6 +25,7 @@ import { isFloat } from './pyjson';
 import { type IdReport } from './compound-ids';
 import { labelTwoD } from './spectrum-2d';
 import { type SiCompound, type SiProject, fieldKeys, fieldsOf, valuesOf } from './project';
+import { normCdf, normPdf } from '../sheet/stats';
 import { differsMessage, FOUND_FROM_KEY, foundIsFromReport, foundIsPicked, formatMz, hasFourDecimals, isCalculatedMz, r6, type Match } from './ms-reports';
 import { reportItems, isProtiatedReport, leadingIsotope } from './spectra';
 import { plainDigits } from '../chem/nmr/peak-details';
@@ -448,41 +449,59 @@ export function compoundHrms(project: SiProject, c: SiCompound, facts: MolFacts 
   return [r, ''];
 }
 
-/** The compounds whose typed found m/z is the calculated one (`ids`), of how many with a typed one to four decimals (`of`). */
-export interface TypedHrms { ids: ReadonlySet<string>; of: number }
+/** The compounds whose typed found m/z is the calculated one, when there are too many of them for chance. */
+export type TypedHrms = ReadonlySet<string>;
 
-/** The least error of a found m/z taken for an ordinary good measurement (standard deviation, ppm): most are larger, and match less often. */
-const GOOD_PPM = 0.5;
+/** The least error of a found m/z (standard deviation, ppm): the best instruments with a lock mass. A larger one makes chance matches rarer. */
+const LEAST_PPM = 0.2;
 /** How seldom chance may give as many matches before they are said. */
 const CHANCE = 0.01;
-/** What each compound's HRMS boxes said last, by what they were read from (a check runs at every change of any compound). */
-const typedRead = new WeakMap<SiCompound, { facts: MolFacts | null; key: string; same: boolean; odds: number } | { facts: MolFacts | null; key: string; odds: null }>();
+/** A compound's typed found m/z against the calculated one, by what it was read from (a check runs at every change of any compound). `step`: how
+ *  many steps of 0.0001 apart the two are (NaN: nothing to compare). `pair`: the two, as one compound entered twice has one measurement. */
+interface TypedRead { facts: MolFacts | null; key: string; step: number; mz: number; pair: string }
+const typedRead = new WeakMap<SiCompound, TypedRead>();
+
+function readTyped(project: SiProject, c: SiCompound, value: Json, facts: MolFacts | null): TypedRead {
+  const key = JSON.stringify([value, hrmsTolerance(project.settings)]), was = typedRead.get(c);
+  if (was && was.facts === facts && was.key === key) return was;
+  let r: HrmsResult | null = null;
+  try { if (hasFourDecimals(value)) [r] = compoundHrms(project, c, facts); } catch { /* (said by the compound's own checks) */ }
+  const mz = r?.matched?.mz ?? NaN, found = r?.found ?? NaN;
+  const read = { facts, key, mz, step: Math.round((Number(formatMz(found)) - Number(formatMz(mz))) * 1e4), pair: `${formatMz(mz)} ${formatMz(found)}` };
+  typedRead.set(c, read);
+  return read;
+}
 
 /**
- * The typed found m/z values that are the calculated ones, when more of the project's are than good measurements would be by chance (null
- * otherwise). One alone says nothing: near m/z 300 a value right to 0.5 ppm is equal to four decimals about one time in four. So each typed
- * value's own chance at its m/z is counted (at most: the four-decimal step times the height of the normal curve of the error), and the
- * chance of as many matches or more has to be below 1%.
+ * The compounds whose typed found m/z is the calculated one, when the project has more of them than measurements give by chance (null
+ * otherwise). One alone says nothing: near m/z 300 a good value is equal to four decimals about one time in four. Copied values stand out as a
+ * peak at a difference of exactly 0: real errors spread evenly around it, so of the values within 0.0001 of the calculated one, about as
+ * many or more differ by 0.0001. So only those are counted, each with the chance of no difference that the best instrument gives at its
+ * m/z, and the chance of as many matches or more has to be below 1%. Values farther off, good or wrong, change nothing.
  */
 export function typedAsCalculated(project: SiProject, factsOf: (c: SiCompound) => MolFacts | null): TypedHrms | null {
-  const ids = new Set<string>(), odds: number[] = [];
+  const ids = new Set<string>(), seen = new Set<string>(), odds: number[] = [];
+  let same = 0;
   for (const c of project.compounds) {
     const value = obj(valuesOf(c).hrms);
     if (!partText(value.found).trim() || foundIsFromReport(value) || !fieldKeys(c).includes('hrms')) continue;
-    const facts = factsOf(c), key = JSON.stringify([value, hrmsTolerance(project.settings)]);
-    let read = typedRead.get(c);
-    if (!read || read.facts !== facts || read.key !== key) {
-      let r: HrmsResult | null = null;
-      try { [r] = compoundHrms(project, c, facts); } catch { /* (said by the compound's own checks) */ }
-      const mz = r?.matched?.mz;
-      read = mz && hasFourDecimals(value) ? { facts, key, same: isCalculatedMz(value, r!.found!, mz), odds: Math.min(1, 1e-4 / (Math.sqrt(2 * Math.PI) * GOOD_PPM * 1e-6 * mz)) } : { facts, key, odds: null };
-      typedRead.set(c, read);
-    }
-    if (read.odds === null) continue;
-    odds.push(read.odds);
-    if (read.same) ids.add(c.id);
+    const { step, mz, pair } = readTyped(project, c, value, factsOf(c));
+    if (!(Math.abs(step) <= 1)) continue;
+    if (!step) ids.add(c.id);
+    if (seen.has(pair)) continue;
+    seen.add(pair);
+    odds.push(sameOdds(mz));
+    if (!step) same++;
   }
-  return ids.size && chanceOf(ids.size, odds) < CHANCE ? { ids, of: odds.length } : null;
+  return same && chanceOf(same, odds) < CHANCE ? ids : null;
+}
+
+/** The chance that a found m/z is the calculated one to four decimals, of those that differ by 0.0001 at most, for the best instrument. */
+function sameOdds(mz: number): number {
+  // (both numbers are rounded, so a difference of k steps comes from an error of k steps, less often the farther from it, up to one step off)
+  const sd = LEAST_PPM * 1e-6 * mz / 1e-4, g = (x: number): number => x * normCdf(x / sd) + sd * normPdf(x / sd);
+  const at = (k: number): number => g(k + 1) - 2 * g(k) + g(k - 1);
+  return at(0) / (at(0) + 2 * at(1));
 }
 
 /** The chance that at least `n` of the events with these odds happen. */
@@ -741,13 +760,13 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
     if (problem && !problem.startsWith('HRMS formula') && problem !== facts?.error) out.push(w('hrms', 'hrms', problem + eiHint, problem.startsWith(`${TYPED_CATION} (`) && problem.includes('Clear the M formula box') ? 'hrms:typed-cation' : 'hrms:ppm', f, old));
     // (the calculated m/z read as the found one, as from a calculated spectrum's file, or typed: a typed one has too few decimals to tell alone)
     const from = foundIsFromReport(value) ? obj(value[FOUND_FROM_KEY]) : null;
-    if (hrms?.matched && (from || typed?.ids.has(c.id)) && isCalculatedMz(value, hrms.found!, hrms.matched.mz)) {
+    if (hrms?.matched && (from || typed?.has(c.id)) && isCalculatedMz(value, hrms.found!, hrms.matched.mz)) {
       const file = from ? partText(from.file) : '', calc = hrms.matched.mz;
       // (as many decimals as were compared, so that the two numbers said are the same or nearly so)
       const shown = from && Number(from.mz) !== Number(formatMz(Number(from.mz))) ? 5 : 4;
       const same = shown === 5 ? `The found m/z, ${Number(from!.mz).toFixed(5)} in ${file}, matches the calculated one, ${calc.toFixed(5)}, to within rounding.` : `The found m/z is identical to the calculated one (${formatMz(calc)}).`;
       // (one chosen from a report's list is a number the report gives; one filled in is a spectrum's peak)
-      const check = !from ? `${typed!.ids.size} of the project’s ${typed!.of} typed values are, more than chance explains. Check that it is the measured value.` : foundIsPicked(value) ? `Check in ${file} that it is the measured value.` : `Check that ${file} is a measured spectrum, not a calculated one.`;
+      const check = !from ? `So are the typed values of ${typed!.size - 1} other compounds, more than chance explains. Check that it is the measured value.` : foundIsPicked(value) ? `Check in ${file} that it is the measured value.` : `Check that ${file} is a measured spectrum, not a calculated one.`;
       out.push(w('hrms', 'hrms', `${same} ${check}`, 'hrms:identical', from ? () => fp(read(f), file, pyF(Number(from.mz))) : f));
     }
     const missing = partText(value.formula).trim() ? '' : counterIonMissing(facts, hrmsAdduct(value));
