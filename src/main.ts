@@ -2831,7 +2831,7 @@ function restylePi(ids: number[], look: PiPatch, settings?: PiSettings): void {
     for (const parts of list) pushAll(made, redrawPi(doc, parts, next, settings) ?? parts.map((p) => p.id));
   });
   const o = readPi(made.flatMap((id) => doc.shapes.get(id) ?? []));
-  if (o && !settings && look.level === undefined) { piChoice = nextStart(piChoice, o.look, look, doc.style.bondLength); }
+  if (o && !settings && look.level === undefined) { piChoice = nextStart(piChoice, o.look, doc.style.bondLength); }
   const was = editor.sel;
   editor.sel = { ...was, shapes: new Set([...[...was.shapes].filter((id) => doc.shapes.has(id)), ...made]) };
   editor.keepMarks(was);

@@ -28,7 +28,7 @@ import { D_GEOMETRIES, deltaMarkup, dGeometry, dReadout, ionD, lfseMarkup, reset
 import { lobeStyle, ORBITAL_KIND_NAMES, ORBITAL_LOOK_NAMES, ORBITAL_STYLES, orbitalsAmong, readOrbital, type OrbitalKind, type OrbitalLook, type OrbitalSpec, type OrbitalStyle } from '../chem/orbitals';
 import { borrowedWords, NO_PI, piAtomName, piSystems, piValuesOf, type PiSettings, type PiSolution } from '../chem/pi-system';
 import { SHEET_EDGES } from '../chem/pi-surface';
-import { isSheet, isPiPart, LOBE_SCALES, NEAR_SCALE, piColours, readPi, shows, solutionOf, twistOf, type PiObject, type PiPatch } from '../chem/pi-orbitals';
+import { isSheet, isPiPart, LOBE_SCALES, MOST_CUT, NEAR_SCALE, piColours, readPi, shows, solutionOf, twistOf, type PiLook, type PiObject, type PiPatch } from '../chem/pi-orbitals';
 import { energyText, PARAMETER_SETS, type ParameterSet } from '../chem/huckel';
 import { inPerspective } from '../chem/atom-frame';
 import { levelDiagram, levelTitle, MOST_LEVELS, psi } from './pi-levels';
@@ -638,6 +638,8 @@ export class StylePanel {
     // (a surface too small or large to be worked out is drawn as lobes, with their settings)
     const lobes = !blended || !objects.some((o) => o.parts.some(isSheet));
     if (lobes) this.check('Size by Coefficient', !look.equal, (v) => set({ equal: !v }), 'Make each lobe as long as its coefficient is large: more of the orbital is on that atom. It does not show distance. Turned off, all lobes are one size and show only the phases, even on atoms with very little of the orbital. Atoms at or very near a node have no lobe either way.');
+    if (lobes && !look.equal) this.number('Cutoff (%)', Math.round((look.cut ?? 0) * 100), 5, 0, MOST_CUT * 100, (v) => set({ cut: v / 100 }), 'Leave out lobes shorter than this percentage of the largest one. 0 draws them all. Coefficients can write a number beside the atoms left out.');
+    this.coefLabels(look, lobes, (v) => set({ coef: v }));
     if (lobes) {
       this.check('Perspective', !!look.near, (v) => set({ near: v }), 'Draw the lobes nearer to you larger and the farther ones smaller');
       const pc = (v: number) => Math.round(v * 100), [least, most] = LOBE_SCALES.map(pc);
@@ -677,6 +679,15 @@ export class StylePanel {
     }
     this.subheading(all ? 'Outline and Transparency' : 'Outline and Fill');
     this.shapeControls(drawn, null, all);
+  }
+
+  /** Which atoms have their coefficient written beside them. */
+  private coefLabels(look: PiLook, lobes: boolean, on: (v: NonNullable<PiLook['coef']>) => void): void {
+    if (look.level < 0) return;
+    // (lobes of one size leave out only nodes, which are not numbered: None there keeps the numbers for when they are sized again)
+    const one = lobes && !!look.equal, opts: Opt<NonNullable<PiLook['coef']>>[] = one ? [['left', 'None'], ['all', 'All Atoms']] : [['none', 'None'], ['left', 'Atoms Left Out'], ['all', 'All Atoms']];
+    this.select('Coefficients', opts, one && look.coef !== 'all' ? 'left' : look.coef ?? 'none', on);
+    this.tipOnLast(`${one ? '' : lobes ? 'Atoms Left Out writes the coefficient beside each atom whose lobes are below the cutoff, so a small one is not taken for none. ' : 'Atoms Left Out writes the coefficient beside each atom the surface does not cover in its own phase, so a small one is not taken for none. '}All Atoms writes every one. The square of a coefficient is the share of the orbital on that atom. The signs follow the phases, and Swap Phases changes them all. Drag a number to move it.`);
   }
 
   /** Whether the π bonds under the orbitals are drawn as single bonds. */

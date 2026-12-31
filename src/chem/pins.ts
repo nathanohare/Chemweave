@@ -17,7 +17,7 @@ import type { V3 } from './perspective';
 
 /** How far (in bond lengths) from what it is stuck to a pinned point may be moved by hand and stay stuck. */
 const REACH = 0.9;
-/** A charge sign may sit further off its atom (in the middle of its ring, as on tropylium). */
+/** A charge sign may sit further off its atom (in the middle of its ring, as on tropylium), and so may an orbital's coefficient, a number wider than a bond is long. */
 const CHARGE_REACH = 1.6;
 /** Symbols that show a charge of one: circled, or a + or − moved off a label. */
 export const CHARGE_SIGNS = ['CirclePlus', 'CircleMinus', 'Plus', 'Minus'];
@@ -159,7 +159,9 @@ export const TWO_POINT = new Set(['LonePair', 'LonePairBar', 'RadicalCation', 'R
  * a lone pair (or bar, or radical ion), or where a turned shape's top faces (an orbital's lobe,
  * pointing away from its atom). Null for shapes that point no way (a dot, a circled charge).
  */
-export function shapeAxis(s: Pick<Shape, 'kind' | 'symbol' | 'x1' | 'y1' | 'x2' | 'y2' | 'rot'>): Vec | null {
+export function shapeAxis(s: Pick<Shape, 'kind' | 'symbol' | 'x1' | 'y1' | 'x2' | 'y2' | 'rot' | 'orb'>): Vec | null {
+  // (an orbital's coefficient stays upright beside its atom)
+  if (s.orb?.pi?.mark) return null;
   if (s.kind === 'symbol') {
     if (!TWO_POINT.has(s.symbol ?? '')) return null;
     const d = { x: s.x2 - s.x1, y: s.y2 - s.y1 }, l = len(d);
@@ -477,7 +479,7 @@ export function followPins(doc: Doc, before?: ReadonlyMap<string, Entity | null>
         continue;
       }
     }
-    const o = settle(doc, s.pin, c, flag ? FLAG_REACH : CHARGES.has(s.symbol ?? '') ? CHARGE_REACH : REACH, flag ? null : shapeAxis(s), before);
+    const o = settle(doc, s.pin, c, flag ? FLAG_REACH : CHARGES.has(s.symbol ?? '') || s.orb?.pi?.mark ? CHARGE_REACH : REACH, flag ? null : shapeAxis(s), before);
     // a charge sign moved by hand further off than that stays its atom's, beside it without turning round it
     if (!o.pin) { const home = chargeShownBy(doc, s); if (home !== undefined) o.pin = atomPin(doc, home, o.at ?? c); }
     // (a chiral flag moved by hand is stuck again to its one atom, so it never turns round it)

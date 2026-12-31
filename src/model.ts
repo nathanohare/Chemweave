@@ -1599,6 +1599,12 @@ export interface PiTag {
   side?: boolean;
   /** Every lobe the same size, whatever its coefficient. */
   equal?: boolean;
+  /** Lobes sized by coefficient: those shorter than this share of the largest are left out. */
+  cut?: number;
+  /** Which atoms have their coefficient written beside them: those with no lobe for their coefficient (or that the blended surface leaves out), or all. Not set in a drawing made before there were any. */
+  coef?: 'none' | 'left' | 'all';
+  /** One of those numbers, not a lobe. */
+  mark?: boolean;
   /** Only these atoms of a longer π system, picked by hand. */
   part?: boolean;
   /** Deleted by hand: a part with nothing to see, so the object still knows the atom. */
@@ -1921,7 +1927,9 @@ export const takesAction = (s: Shape): boolean => (s.kind === 'geo' || ((s.kind 
  * Can this shape be turned to any angle (Slides and Design, and an orbital's lobes anywhere),
  * keeping its box and turning it as a whole? (An orbital's lobe stuck to its atom turns too.)
  */
-export function turnsFreely(s: Pick<Shape, 'kind' | 'chart' | 'table' | 'ring' | 'frame'>): boolean {
+export function turnsFreely(s: Pick<Shape, 'kind' | 'chart' | 'table' | 'ring' | 'frame'> & { orb?: OrbitalTag }): boolean {
+  // (a coefficient written beside an atom stays upright, as the atoms' labels do)
+  if (s.orb?.pi?.mark) return false;
   return (s.kind === 'rect' || s.kind === 'oval' || s.kind === 'geo' || s.kind === 'picture') && !s.chart && !s.frame;
 }
 

@@ -75,6 +75,22 @@ function told(doc: Doc) {
 }
 
 describe.each(Object.keys(TRIPS))('saved in %s', (format) => {
+  it('the coefficients beside a π system’s atoms are the same numbers in the same places, still the orbital’s', async () => {
+    const { doc, atoms } = build([{}, {}, {}, {}, {}, {}, { z: 8 }], [[0, 1, 2], [1, 2, 1], [2, 3, 2], [3, 4, 1], [4, 5, 2], [5, 0, 1], [0, 6, 1]], 6);
+    addPi(doc, atoms, { level: 1, cut: 0.75, coef: 'left', size: 11 });
+    const numbers = (d: Doc) => { const x0 = Math.min(...[...d.atoms.values()].map((a) => a.x)), y0 = Math.min(...[...d.atoms.values()].map((a) => a.y)); return piParts(d).filter((s) => s.orb!.pi!.mark).map((s) => [s.text!.runs.map((r) => r.text).join(''), s.text!.runs[0].color, s.text!.runs[0].size, Math.round((s.x1 + s.x2) / 2 - x0), Math.round((s.y1 + s.y2) / 2 - y0), s.rot ?? 0, !!s.pin]).sort(); };
+    const was = numbers(doc);
+    expect(was.length).toBeGreaterThan(1);
+    const back = await TRIPS[format](doc);
+    expect(numbers(back)).toEqual(was);
+    // (and once opened, they rotate about their atoms and stay upright)
+    turn(back, [0, 0, 1], 90);
+    expect(numbers(back).every((n) => n[5] === 0 && n[6])).toBe(true);
+    expect(numbers(back)).toHaveLength(was.length);
+    back.edit('All', () => redrawPi(back, piParts(back), { coef: 'all' }));
+    expect(numbers(back)).toHaveLength(7);
+  });
+
   it('a π system’s orbital is the same object, and is redrawn with its hand-painted lobe', async () => {
     const doc = allyl(), back = await TRIPS[format](doc);
     expect(told(back)).toEqual(told(doc));

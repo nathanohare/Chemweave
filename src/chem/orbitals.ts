@@ -163,11 +163,14 @@ export function labelGap(doc: Doc, id: number): (dir: Vec) => number {
   };
 }
 
+/** Whether an atom has a label drawn. */
+export const hasLabel = (doc: Doc, a: NonNullable<ReturnType<Doc['atoms']['get']>>): boolean => !a.attach && !a.multi && !!labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), !a.hideCharge, !!a.showCarbon);
+
 /** Whether a lobe reaches over the label of another atom, or lies on its own atom's (seen end-on): it is then drawn behind the structure, so the label can be read. */
 export function coversLabel(doc: Doc, own: number, s: Pick<Shape, 'x1' | 'y1' | 'x2' | 'y2' | 'rot' | 'kind'>): boolean {
   const c = shapeCentre(s), r = ((s.rot ?? 0) * Math.PI) / 180, half = Math.abs(s.y2 - s.y1) / 2, wide = Math.abs(s.x2 - s.x1) / 2, size = doc.style.labelSize;
   for (const a of doc.atomsNear(c, Math.max(half, wide) + size)) {
-    if (a.attach || a.multi || !labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), !a.hideCharge, !!a.showCarbon)) continue;
+    if (!hasLabel(doc, a)) continue;
     const dx = a.x - c.x, dy = a.y - c.y, x = dx * Math.cos(r) + dy * Math.sin(r), y = -dx * Math.sin(r) + dy * Math.cos(r), room = a.id === own ? 0 : 0.4 * size;
     if ((x / (wide + room)) ** 2 + (y / (half + room)) ** 2 < 1) return true;
   }

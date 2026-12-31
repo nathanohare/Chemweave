@@ -63,7 +63,7 @@ export function followOrbitals(doc: Doc, before?: Before): void {
 export function sigmaBonds(doc: Doc): void {
   const on = new Map<number | string, Set<number>>(), want = new Set<number>(), visible = new Set<number | string>();
   for (const s of doc.shapes.values()) {
-    if (!s.orb?.pi?.sigma || !isPiPart(s) || s.pin?.on !== 'atom') continue;
+    if (!s.orb?.pi?.sigma || s.orb.pi.mark || !isPiPart(s) || s.pin?.on !== 'atom') continue;
     const key = s.orb.id ?? `g${s.grp ?? ''}`, atoms = on.get(key);
     // (a line of no width shows nothing, whatever its transparency, nor does the fill of a lobe that has none)
     if (shows(s) && !s.hidden && ((!!s.filled && (s.transparency ?? 0) < 1) || ((s.lineTransparency ?? 0) < 1 && s.lineWidth !== 0))) visible.add(key);
@@ -131,9 +131,9 @@ function keepObjects(doc: Doc, before: Before): void {
     if (mine.length && !still.some(shows)) continue;
     if (!left.some(shows)) { for (const s of left) doc.removeShape(s.id); continue; }
     for (const s of mine) doc.updateShape(s.id, { orb: undefined, ...(s.fill === 'shaded' ? { gradRadial: true } : {}) });
-    // (a blended surface drawn again, all its parts changed, has as many as it needs now: none was deleted)
+    // (a blended surface or the coefficients drawn again, all the object's parts changed, has as many as it needs now: none was deleted)
     const has = new Set(left.map((s) => s.orb!.part)), again = left.every((s) => before.has('s' + s.id));
-    for (const s of gone) if (!has.has(s.orb!.part) && !(again && s.orb!.pi!.sheet !== undefined)) { has.add(s.orb!.part); keepPlace(doc, s, left[0]); }
+    for (const s of gone) if (!has.has(s.orb!.part) && !(again && (s.orb!.pi!.sheet !== undefined || s.orb!.pi!.mark))) { has.add(s.orb!.part); keepPlace(doc, s, left[0]); }
   }
 }
 

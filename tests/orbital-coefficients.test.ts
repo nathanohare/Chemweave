@@ -1,0 +1,202 @@
+// @vitest-environment jsdom
+//
+// How a π orbital starts, which lobes are left out for their coefficients, and the coefficients written beside the atoms.
+
+import { expect, it } from 'vitest';
+import { nextStart, PI_START, readPi, redrawPi, shows, type PiPatch } from '../src/chem/pi-orbitals';
+import { lobeLength } from '../src/chem/lobe-3d';
+import { piSurface } from '../src/chem/pi-surface';
+import { coefText } from '../src/chem/pi-labels';
+import type { Doc, Shape } from '../src/model';
+import { addPi, build, editorOn, pick, piParts, polyene, snapshot, turn } from './orbital-kit';
+
+/** Nitrobenzene: atoms 0 to 5 are the ring (the nitro group is on 0), then N and the two O. */
+function nitrobenzene() {
+  const got = build([...Array.from({ length: 6 }, () => ({})), { z: 7, charge: 1 }, { z: 8 }, { z: 8, charge: -1 }],
+    [[0, 1, 2], [1, 2, 1], [2, 3, 2], [3, 4, 1], [4, 5, 2], [5, 0, 1], [0, 6, 1], [6, 7, 2], [6, 8, 1]], 6);
+  const { doc, atoms } = got, L = doc.style.bondLength, n = doc.atoms.get(atoms[6])!;
+  doc.edit('Place', () => [7, 8].forEach((k, i) => Object.assign(doc.atoms.get(atoms[k])!, { x: n.x + (i ? -1 : 1) * L * Math.cos(Math.PI / 6), y: n.y - L / 2 })));
+  return got;
+}
+
+/** A new orbital as the command puts it, and then as the Style panel changes it. */
+const start = (doc: Doc, atoms: number[], level = 0, patch?: PiPatch) => {
+  addPi(doc, atoms, { ...PI_START, size: PI_START.size * doc.style.bondLength, level });
+  if (patch) set(doc, patch);
+};
+const set = (doc: Doc, patch: PiPatch) => doc.edit('Change Orbitals', () => redrawPi(doc, piParts(doc), patch));
+const SIZED: PiPatch = { equal: undefined };
+const marks = (doc: Doc): Shape[] => piParts(doc).filter((s) => s.orb!.pi!.mark && s.text);
+/** The numbers written, by the atom each is on (its place in `atoms`). */
+const written = (doc: Doc, atoms: number[]): Record<number, string> => Object.fromEntries(marks(doc).map((s) => [atoms.indexOf(s.pin!.ref[0]), s.text!.runs.map((r) => r.text).join('')]));
+/** The atoms that have lobes to see. */
+const withLobes = (doc: Doc, atoms: number[]): number[] => [...new Set(piParts(doc).filter(shows).map((s) => atoms.indexOf(s.pin!.ref[0])))].sort((x, y) => x - y);
+const middle = (s: Shape) => ({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 });
+const off = (doc: Doc, s: Shape) => { const a = doc.atoms.get(s.pin!.ref[0])!, m = middle(s); return { x: m.x - a.x, y: m.y - a.y }; };
+
+it('starts with lobes of one size on every atom, and no numbers', () => {
+  const { doc, atoms } = nitrobenzene();
+  start(doc, atoms);
+  expect(new Set(piParts(doc).filter(shows).map((s) => lobeLength(s).toFixed(3))).size).toBe(1);
+  expect(withLobes(doc, atoms)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+  expect(marks(doc)).toEqual([]);
+});
+
+it('sized by coefficient, leaves out the lobes under the cutoff and writes their coefficients', () => {
+  const { doc, atoms } = nitrobenzene(), L = doc.style.bondLength;
+  start(doc, atoms, 0, SIZED);
+  expect(withLobes(doc, atoms)).toEqual([0, 6, 7, 8]);
+  const o = readPi(piParts(doc))!, at = written(doc, atoms);
+  expect(Object.keys(at).map(Number)).toEqual([1, 2, 3, 4, 5]);
+  for (const [i, t] of Object.entries(at)) expect(Number(t)).toBeCloseTo(o.c[o.atoms.indexOf(atoms[Number(i)])], 2);
+  // (beside its own atom: nearer it than any other, on no bond, and no farther than about a bond and a half)
+  for (const s of marks(doc)) {
+    const m = middle(s), near = [...doc.atoms.values()].sort((p, q) => Math.hypot(p.x - m.x, p.y - m.y) - Math.hypot(q.x - m.x, q.y - m.y))[0];
+    expect(near.id).toBe(s.pin!.ref[0]);
+    expect(Math.hypot(off(doc, s).x, off(doc, s).y)).toBeLessThan(1.5 * L);
+    expect(s.lineWidth).toBe(0);
+    expect(s.filled).toBe(false);
+  }
+  const before = snapshot(doc);
+  set(doc, { equal: true });
+  expect(marks(doc)).toEqual([]);
+  doc.undo();
+  expect(snapshot(doc)).toBe(before);
+  set(doc, { cut: 0 });
+  expect([withLobes(doc, atoms).length, marks(doc).length]).toEqual([9, 0]);
+  set(doc, { cut: 0.6 });
+  expect(withLobes(doc, atoms)).toEqual([6]);
+  set(doc, { coef: 'none' });
+  expect(marks(doc)).toEqual([]);
+});
+
+// Linear polyenes of n carbons: c = sqrt(2/(n + 1)) sin(jkπ/(n + 1)) (Streitwieser, Molecular Orbital Theory for Organic
+// Chemists, Wiley, 1961, section 2.4); butadiene's 0.37 and 0.60 are in every organic textbook.
+it('writes the coefficients of a polyene as textbooks have them, and keeps octatetraene’s end lobes', () => {
+  const { doc, atoms } = polyene(4);
+  start(doc, atoms, 0, { coef: 'all' });
+  expect(written(doc, atoms)).toEqual({ 0: '0.37', 1: '0.60', 2: '0.60', 3: '0.37' });
+  const abs = (t: string) => t.replace('−', '');
+  set(doc, { level: 1 });
+  const homo = written(doc, atoms);
+  expect(Object.values(homo).map(abs)).toEqual(['0.60', '0.37', '0.37', '0.60']);
+  expect(Object.values(homo).filter((t) => t[0] === '−')).toHaveLength(2);
+  // (the signs go with the phases)
+  set(doc, { flip: true });
+  expect(written(doc, atoms)).toEqual(Object.fromEntries(Object.entries(homo).map(([i, t]) => [i, t[0] === '−' ? abs(t) : `−${t}`])));
+  set(doc, { level: -1 });
+  expect(marks(doc)).toEqual([]);
+  const octa = polyene(8);
+  start(octa.doc, octa.atoms, 0, SIZED);
+  expect(withLobes(octa.doc, octa.atoms)).toHaveLength(8);
+});
+
+it('writes 0.00 at a node when lobes are sized, and never minus zero', () => {
+  const { doc, atoms } = build([{}, {}, { charge: 1 }], [[0, 1, 2], [1, 2, 1]]);
+  start(doc, atoms, 1, SIZED);
+  expect(written(doc, atoms)).toEqual({ 1: '0.00' });
+  expect([coefText(-0.004), coefText(-0.006), coefText(0)]).toEqual(['0.00', '−0.01', '0.00']);
+});
+
+it('writes the coefficients a blended surface leaves out, and only those', () => {
+  const { doc, atoms } = nitrobenzene();
+  start(doc, atoms, 0, { blended: true });
+  expect(Object.keys(written(doc, atoms)).map(Number)).toEqual([1, 2, 3, 4, 5]);
+  turn(doc, [1, 0.25, 0], -65);
+  expect(Object.keys(written(doc, atoms)).map(Number)).toEqual([1, 2, 3, 4, 5]);
+  set(doc, { blended: false, equal: true });
+  expect(marks(doc)).toEqual([]);
+});
+
+it('keeps the numbers upright and beside their atoms as the molecule is rotated, mirrored or tilted', () => {
+  HTMLCanvasElement.prototype.getContext = (() => new Proxy<Record<string, unknown>>({}, { get: (_, k) => (k === 'measureText' ? (t: string) => ({ width: 6 * t.length }) : () => undefined), set: () => true })) as never;
+  const { doc, atoms } = nitrobenzene();
+  start(doc, atoms, 0, SIZED);
+  const was = new Map(marks(doc).map((s) => [s.pin!.ref[0], off(doc, s)])), ed = editorOn(doc);
+  pick(ed, atoms, piParts(doc).map((s) => s.id));
+  ed.rotateBy(90);
+  expect(marks(doc)).toHaveLength(5);
+  // (one whose place a bond now crosses, as it stays upright, is moved off it; the others go with their atoms)
+  const clear = () => marks(doc).forEach((s) => {
+    const m = middle(s), w = 8, h = 2.4;
+    expect(s.rot).toBeUndefined();
+    for (const b of doc.bonds.values()) {
+      const p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!;
+      for (let i = 0; i <= 20; i++) expect(Math.abs(p.x + ((q.x - p.x) * i) / 20 - m.x) < w && Math.abs(p.y + ((q.y - p.y) * i) / 20 - m.y) < h, 'a bond through a number').toBe(false);
+    }
+  });
+  clear();
+  const kept = marks(doc).filter((s) => { const p = was.get(s.pin!.ref[0])!, q = off(doc, s); return Math.hypot(q.x + p.y, q.y - p.x) < 0.1; });
+  expect(kept.length).toBeGreaterThan(0);
+  expect(kept.length).toBeLessThan(5);
+  ed.flip('h');
+  clear();
+  expect(marks(doc).every((s) => !s.flipH)).toBe(true);
+  turn(doc, [0, 1, 0], 50);
+  expect(marks(doc)).toHaveLength(5);
+  clear();
+});
+
+it('works the numbers out again when a bond is added, and drops them with their atoms', () => {
+  const { doc, atoms } = nitrobenzene();
+  start(doc, atoms, 0, SIZED);
+  doc.edit('Delete', () => doc.removeAtom(atoms[8]));
+  const o = readPi(piParts(doc))!;
+  expect(o.atoms).toHaveLength(8);
+  for (const [i, t] of Object.entries(written(doc, atoms))) expect(Number(t.replace('−', '-'))).toBeCloseTo(o.c[o.atoms.indexOf(atoms[Number(i)])], 2);
+  doc.edit('Delete', () => { for (const a of atoms) if (doc.atoms.has(a)) doc.removeAtom(a); });
+  expect(piParts(doc)).toEqual([]);
+});
+
+it('keeps a number moved, restyled or deleted by hand', () => {
+  const { doc, atoms } = nitrobenzene();
+  start(doc, atoms, 0, SIZED);
+  const [a, b, c] = marks(doc), to = off(doc, a);
+  doc.edit('Move', () => doc.updateShape(a.id, { x1: a.x1 + to.x * 0.3, x2: a.x2 + to.x * 0.3, y1: a.y1 + to.y * 0.3, y2: a.y2 + to.y * 0.3 }));
+  doc.edit('Font', () => doc.updateShape(b.id, { text: { runs: b.text!.runs.map((r) => ({ ...r, color: '#cc0000', size: 9 })) } }));
+  const gone = c.pin!.ref[0], moved = a.pin!.ref[0], red = b.pin!.ref[0];
+  doc.edit('Delete', () => doc.removeShape(c.id));
+  expect(marks(doc)).toHaveLength(4);
+  expect(piParts(doc).filter(shows).length).toBe(8);
+  set(doc, { size: 13 });
+  const now = new Map(marks(doc).map((s) => [s.pin!.ref[0], s]));
+  expect(now.has(gone)).toBe(false);
+  expect(off(doc, now.get(moved)!).x).toBeCloseTo(to.x * 1.3, 2);
+  expect(now.get(red)!.text!.runs[0]).toMatchObject({ color: '#cc0000', size: 9 });
+  // (asked for another way, they are all there again)
+  set(doc, { coef: 'all' });
+  expect(marks(doc)).toHaveLength(9);
+});
+
+it('an outline given to the whole object puts no box round its numbers', () => {
+  const { doc, atoms } = nitrobenzene();
+  start(doc, atoms, 0, SIZED);
+  doc.edit('Outline', () => { for (const s of piParts(doc)) doc.updateShape(s.id, { lineWidth: 2, filled: true }); });
+  expect(marks(doc).filter(shows)).toEqual([]);
+  expect(withLobes(doc, atoms)).toEqual([0, 6, 7, 8]);
+});
+
+it('leaves an orbital drawn before there was a cutoff as it was, until its lobes are sized or blended', () => {
+  const { doc, atoms } = nitrobenzene();
+  addPi(doc, atoms, { side: true });
+  expect(piParts(doc).some((s) => 'cut' in s.orb!.pi! || 'coef' in s.orb!.pi!)).toBe(false);
+  set(doc, { flip: true });
+  expect([withLobes(doc, atoms).length, marks(doc).length]).toEqual([9, 0]);
+  set(doc, { equal: true });
+  set(doc, SIZED);
+  expect([withLobes(doc, atoms).length, marks(doc).length]).toEqual([4, 5]);
+});
+
+it('covers a weak atom in a blended surface only with the help of neighbors of its phase, as its description says', () => {
+  // (three atoms in a row, a lobe's length apart: is there a surface over the middle one?)
+  const over = (c: number[]) => piSurface(c.map((v, i) => ({ at: [i * 15, 0, 0], up: [0, 0, 1], c: v })), 15, [0])
+    .some((s) => s.edges[0].some((l) => Math.min(...l.map((p) => p.x)) < 15 && Math.max(...l.map((p) => p.x)) > 15));
+  expect(over([1, 0.2, 1])).toBe(true);
+  expect(over([1, -0.2, 1])).toBe(false);
+  expect(over([0, 0.2, 0, 0, 0, 0, 1])).toBe(false);
+});
+
+it('starts the next orbital like the last one changed; one from before there was a cutoff does not take it away', () => {
+  expect(nextStart(PI_START, { look: 'colour', size: 14.4, level: 2 }, 14.4)).toEqual({ look: 'colour', size: 1, cut: 0.3, coef: 'left' });
+  expect(nextStart(PI_START, { look: 'colour', size: 14.4, level: 2, cut: 0, coef: 'none' }, 14.4)).toMatchObject({ cut: 0, coef: 'none' });
+});
