@@ -20,6 +20,17 @@ struct Kind {
 
 /// Runs a program as the administrator, once the system's own window has asked for the password.
 const PKEXEC: &str = "/usr/bin/pkexec";
+/// What runs as the administrator: copy the package to a folder only the administrator can open,
+/// check that the copy is the package whose signature was checked (another program of this person's
+/// could have changed the file while the password window was open), and install the copy.
+/// $1 the package, $2 its size, $3 its SHA-256, $4 the package manager, $5 the file ending.
+const INSTALL: &str = r#"umask 077
+folder=$(mktemp -d /var/tmp/chemweave-update.XXXXXXXX) || exit 98
+trap 'rm -rf "$folder"' EXIT
+copy="$folder/chemweave-update.$5"
+head -c "$2" -- "$1" > "$copy" || exit 98
+[ "$(sha256sum < "$copy" | cut -d ' ' -f 1)" = "$3" ] || exit 99
+"$4" install -y "$copy""#;
 const RPM: Kind = Kind { ending: "rpm", start: &[0xed, 0xab, 0xee, 0xdb], program: "/usr/bin/dnf", name: "dnf" };
 const DEB: Kind = Kind { ending: "deb", start: b"!<arch>\n", program: "/usr/bin/apt-get", name: "apt" };
 
@@ -58,18 +69,19 @@ pub fn install(package: &[u8]) -> Result<(), String> {
         return Err("this system installs packages with rpm-ostree. Download the new .rpm and install it that way".into());
     }
     let folder = save(package, &format!("chemweave-update.{}", kind.ending)).map_err(|e| format!("the download could not be saved ({e})"))?;
-    let result = run(kind, &folder);
+    let result = run(kind, &folder, package);
     let _ = std::fs::remove_dir_all(&folder);
     result
 }
 
-fn run(kind: &Kind, folder: &Path) -> Result<(), String> {
+fn run(kind: &Kind, folder: &Path, package: &[u8]) -> Result<(), String> {
     // (into a file, not a pipe: closing the app meanwhile must not break the installation off)
     let said = folder.join("messages.txt");
     let messages = std::fs::File::create(&said).map_err(|e| format!("the download could not be saved ({e})"))?;
     let status = std::process::Command::new(PKEXEC)
-        .args([kind.program, "install", "-y"])
+        .args(["/bin/sh", "-c", INSTALL, "chemweave-update"])
         .arg(folder.join(format!("chemweave-update.{}", kind.ending)))
+        .args([&package.len().to_string(), &sha256(package), kind.program, kind.ending])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(messages)
@@ -78,12 +90,19 @@ fn run(kind: &Kind, folder: &Path) -> Result<(), String> {
     outcome(kind.name, status.code(), &String::from_utf8_lossy(&std::fs::read(&said).unwrap_or_default()))
 }
 
-/// What pkexec's exit code means: 126 when the person closed the password window, 127 when they
+fn sha256(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// What the exit code means (98 and 99 are INSTALL's own). From pkexec: 126 when the person closed the password window, 127 when they
 /// were not allowed (or no window could be shown), and otherwise the package manager's own.
 fn outcome(name: &str, code: Option<i32>, said: &str) -> Result<(), String> {
     match code {
         Some(0) => Ok(()),
         Some(126) => Err("the password window was closed".into()),
+        Some(98) => Err("the package could not be copied for installing. Is the disk full?".into()),
+        Some(99) => Err("the downloaded package was changed before it was installed, so it was not used".into()),
         Some(127) => Err("the system did not give permission, or could not show its password window".into()),
         _ => Err(format!("{name} could not install it ({})", reason(said))),
     }
@@ -170,6 +189,32 @@ mod tests {
         let apt = "debconf: falling back\nE: Unable to correct problems, you have held broken packages.\nE: The following information may provide additional context:\n      [no choices]\n";
         assert_eq!(reason(apt), "E: Unable to correct problems, you have held broken packages");
         assert_eq!(reason("Repositories loaded.\nsomething else.\n"), "something else");
+    }
+
+    // (the script as it is given to pkexec, run without it, with a stand-in for the package manager)
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn installs_only_the_package_that_was_checked() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = save(b"the package", "p.rpm").unwrap();
+        let (file, seen, manager) = (folder.join("p.rpm"), folder.join("seen"), folder.join("manager"));
+        std::fs::write(&manager, format!("#!/bin/sh\n[ \"$1 $2\" = 'install -y' ] && cat \"$3\" > '{}'\nexit 7\n", seen.display())).unwrap();
+        std::fs::set_permissions(&manager, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let install = || {
+            let mut sh = std::process::Command::new("/bin/sh");
+            sh.args(["-c", INSTALL, "x"]).arg(&file).args(["11", &sha256(b"the package")]).arg(&manager).arg("rpm");
+            sh.status().unwrap().code()
+        };
+        assert_eq!(install(), Some(7));
+        assert_eq!(std::fs::read(&seen).unwrap(), b"the package");
+        std::fs::remove_file(&seen).unwrap();
+        std::fs::write(&file, b"another one").unwrap();
+        assert_eq!(install(), Some(99));
+        assert!(!seen.exists());
+        std::fs::remove_file(&file).unwrap();
+        assert!(matches!(install(), Some(98 | 99)));
+        assert!(!seen.exists());
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[cfg(unix)]
