@@ -48,6 +48,8 @@ export interface SiSchemeHost {
   step?<T>(label: string, f: () => Promise<T>): Promise<T>;
   /** A structure drawn here was changed by another program too: ask whose stays (`mine`: save this one again). */
   whose?(e: ChangedOutsideError, mine: () => void): void;
+  /** What was typed at `at` could not be saved (`e`: why; `name`: its box's, for a plain one): given back to the person when its page is gone. */
+  lost?(at: Element, text: string, e?: unknown, name?: string): void;
   /** The tree and the page are drawn again (the scheme's compounds changed). */
   redraw(): void;
   /** The scheme has another name: the tree shows it (the page stays, as a command may be about to act on it). */
@@ -98,7 +100,7 @@ export class SiSchemePage {
       if (input.value === last) return;
       const now = last = input.value;
       // (what could not be saved is saved the next time the page's typing is; what was refused over another program's change only once it is typed in again)
-      this.typed(save().then((got) => { const again = (): void => { if (last === now) last = null; }; if (got === 'failed') again(); else if (got === 'refused') input.addEventListener('input', again, { once: true }); return got; }));
+      this.typed(save().then((got) => { const again = (): void => { if (last === now) last = null; }; if (got !== 'saved') this.host.lost?.(input, now, got === 'refused' ? this.why : null, input.getAttribute('aria-label') ?? ''); if (got === 'failed') again(); else if (got === 'refused') input.addEventListener('input', again, { once: true }); return got; }));
     };
     input.addEventListener('change', run);
     this.flushers.set(input, run);
@@ -312,7 +314,7 @@ export class SiSchemePage {
         picture: (ref) => this.inlinePics.get(ref.slice(STRUCT.length)) ?? null,
         // (a structure of this scheme's own: one copied from another scheme lives in that one's folder)
         hasStructure: (ref) => Object.hasOwn(E.editorData(this.k).inline, ref.slice(STRUCT.length)),
-        changed: (t) => this.typed(this.tried('Edit Conditions', () => E.setConditions(this.p, this.k, st.id, which, t), true).then((got) => { if (got === 'failed') rb.unsaved(); else if (got === 'refused') rb.el.addEventListener('input', () => rb.unsaved(), { once: true }); return got; })),
+        changed: (t) => this.typed(this.tried('Edit Conditions', () => E.setConditions(this.p, this.k, st.id, which, t), true).then((got) => { if (got !== 'saved') this.host.lost?.(rb.el, t, got === 'refused' ? this.why : null); if (got === 'failed') rb.unsaved(); else if (got === 'refused') rb.el.addEventListener('input', () => rb.unsaved(), { once: true }); return got; })),
       }, true, which === 'top' ? 'Conditions above' : 'Conditions below');
       rb.el.classList.add('si-scheme-cond', `si-cond-${which}`);
       const align = st[`${which}_align`] || this.layout[`${which}_align`];
@@ -416,6 +418,8 @@ export class SiSchemePage {
   private shownMols = new Map<string, string>();
   /** A refusal the person is being asked about: not said as well. */
   private asked: unknown = null;
+  /** Why the last change failed. */
+  private why: unknown = null;
   /** Save a box's structure drawn or pasted here over `was`, the one it showed (another program's by now: whose stays is asked), then say the `notes` on it. */
   private async putStructure(label: string, id: string, mol: string, was: string | undefined, linked: boolean, notes: string[]): Promise<void> {
     const ok = await this.act(label, async () => {
@@ -436,7 +440,7 @@ export class SiSchemePage {
   /** The same, giving how it went. `quiet`: only the preview is drawn again. */
   private async tried(label: string, f: () => Promise<unknown>, quiet: boolean, redraw = false): Promise<Saved> {
     let got: Saved = 'saved';
-    try { await this.step(label, f); } catch (e) { got = e instanceof ChangedOutsideError ? 'refused' : 'failed'; if (e !== this.asked) this.host.flash(`The scheme could not be changed: ${e instanceof Error ? e.message : String(e)}`, 8000); }
+    try { await this.step(label, f); } catch (e) { got = e instanceof ChangedOutsideError ? 'refused' : 'failed'; this.why = e; if (e !== this.asked) this.host.flash(`The scheme could not be changed: ${e instanceof Error ? e.message : String(e)}`, 8000); }
     if (redraw) { this.host.redraw(); return got; }
     if (quiet) await this.drawPreview(); else await this.paint();
     this.host.chosen(this);

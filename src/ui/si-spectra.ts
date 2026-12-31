@@ -47,6 +47,8 @@ export interface SiSpectraHost {
   inkMap(src: string): Promise<InkMap | null>;
   /** Save a change (and say so when it can't be saved). */
   act(f: () => Promise<unknown>): Promise<void>;
+  /** What was typed at `at` could not be saved (`e`: why; `name`: its box's, for a plain one): given back to the person when its page is gone. */
+  lost?(at: Element, text: string, e?: unknown, name?: string): void;
   /** What can be done now changed (the Spectrum tab's buttons). */
   chosen(x: SiSpectraPage): void;
   /** Open the Spectra section's page. */
@@ -316,6 +318,7 @@ export class SiSpectraPage {
    * back: it would show as saved, and go in with the next change of something else.
    */
   private save(of: Json, change: () => void): Promise<void> {
+    const from = this.typedIn, text = from?.value ?? '';
     return this.host.act(async () => {
       const was = { ...of };
       copyFloats(of, was);
@@ -327,6 +330,7 @@ export class SiSpectraPage {
           Object.assign(of, was);
           copyFloats(was, of);
         }
+        if (from) this.host.lost?.(this.el, text, err, from.closest('label')?.querySelector('.si-plabel')?.textContent ?? '');
         throw err;
       }
     });
@@ -720,6 +724,8 @@ export class SiSpectraPage {
   /** Goes up each time the settings are drawn: a box of an earlier drawing saves nothing more. */
   private drawn = 0;
   private drawnFor = '';
+  /** The box whose text is being given to be saved. */
+  private typedIn: HTMLInputElement | null = null;
 
   /** Save what is being typed in the settings (Save, Undo, closing): the saves join the project's queue. `left`: its boxes go too (another page chosen), so a number cleared is set back. */
   commit(left = false): void { for (const f of [...this.flushers]) f(left); }
@@ -737,7 +743,8 @@ export class SiSpectraPage {
       }
       if (box.value === box.defaultValue) return;
       box.defaultValue = box.value;
-      save();
+      this.typedIn = box;
+      try { save(); } finally { this.typedIn = null; }
     };
     box.addEventListener('change', () => flush(true));
     // (one drawn again while it was typed in has its text put back, which the browser reports no change for;

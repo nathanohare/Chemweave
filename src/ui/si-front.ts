@@ -26,6 +26,8 @@ export interface SiFrontHost {
   redraw(): void;
   /** Another program changed what `box` could not save: the person is asked whose version stays. */
   whose?(e: ChangedOutsideError, box: SiRichBox): void;
+  /** What was typed at `at` could not be saved (`e`: why; `name`: its box's, for a plain one): given back to the person when its page is gone. */
+  lost?(at: Element, text: string, e?: unknown, name?: string): void;
   /** A save of the page went in: what it has to say is said. */
   saved?(): void;
 }
@@ -116,6 +118,9 @@ function setRows(q: FrontSaves, key: ListKey, now: RowIds): void {
   q.rows.set(key, now);
   for (const id of now.ids) q.removed.delete(id);
 }
+
+/** Whether a setting, or anything in it, is this text. */
+const holds = (v: unknown, text: string): boolean => (v && typeof v === 'object' ? Object.values(v).some((x) => holds(x, text)) : String(v ?? '') === text);
 
 export class SiFrontPage {
   readonly el = el('div', 'si-front');
@@ -253,6 +258,7 @@ export class SiFrontPage {
     if (e instanceof ChangedOutsideError && this.host.whose) { this.host.whose(e, box); return; }
     // (what a save of the project made now lacks)
     this.p.refusals++;
+    this.host.lost?.(box.el, box.text, e);
     this.host.flash(`Not saved: ${e instanceof Error ? e.message : String(e)}`);
   }
 
@@ -331,6 +337,7 @@ export class SiFrontPage {
             follow(k, made);
           }
           for (const [slot, x] of q.typed) { x.was = now(x.key); q.failed.set(slot, x); }
+          for (const x of q.typed.values()) this.host.lost?.((q.page ?? this).el, x.text, e, x.label);
         }
         // (a change made while this one was being refused is still there, and goes in with the next save)
         if (outside) {
@@ -338,6 +345,7 @@ export class SiFrontPage {
           let waiting = q.waiting;
           // (what else this save had, and that program did not change, is saved without the refused one)
           if (refused && !e.unreadable) this.saveOthers(refused, e.clashes);
+          for (const x of sent) if (!holds(s[x.key], x.text.trim())) this.host.lost?.((q.page ?? this).el, x.text, e, x.label);
           // (nor is what is typed right now, which the page drawn again would save)
           const before = q.waiting;
           for (const x of q.pages) x.flush();

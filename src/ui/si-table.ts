@@ -62,6 +62,8 @@ export interface SiTableHost extends SiPictureHost {
   captionStep?(save: () => Promise<void>): Promise<void>;
   /** Another program changed what a caption's box could not save: the person is asked whose version stays. */
   whose?(e: ChangedOutsideError, box: SiRichBox): void;
+  /** What was typed at `at` could not be saved (`e`: why; `name`: its box's, for a plain one): given back to the person when its page is gone. */
+  lost?(at: Element, text: string, e?: unknown, name?: string): void;
   /** Its caption was typed. */
   captionChanged?(id: string, caption: string): void;
   /** Show where the table is in the text (Go To Text). */
@@ -168,6 +170,10 @@ export class SiTableEditor {
   /** How many saves were begun, and whether the last one failed. */
   private saves = 0;
   private failed = false;
+  /** Why the last one failed. */
+  private why: unknown = null;
+  /** The cells typed in and not saved yet → what was typed. */
+  private cellsTyped = new Map<Json, string>();
 
   /** Done when every save of this table so far has been written. */
   settled(): Promise<void> { return this.pending; }
@@ -338,6 +344,7 @@ export class SiTableEditor {
     if (!this.t) return;
     const now = this.labelBox.value.trim();
     if (await this.tryChange(() => { this.t!.label = now; }, false)) { this.host.labelChanged?.(); return; }
+    this.host.lost?.(this.el, now, this.why, 'Label');
     if (this.t.label !== now) return;
     // (as the file has it, and not another label that could not be saved)
     if (this.base && 'label' in this.base) this.t.label = this.base.label; else delete this.t.label;
@@ -350,6 +357,7 @@ export class SiTableEditor {
     this.notesShown = v;
     if (await this.tryChange(() => { this.t!.footnotes = now; }, false)) return;
     this.noteBox?.unsaved();
+    this.host.lost?.(this.el, v, this.why);
     // (what the box shows is not the table's: another program's footnotes are not put over it)
     // (the file's own: two typed one after the other may both have failed)
     if (this.notesShown === v) this.notesShown = this.base ? footnotesOf(this.base).join('\n') : '';
@@ -378,10 +386,11 @@ export class SiTableEditor {
         changed: (v, knew) => {
           if (this.host.project.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
           for (const b of this.boxes) b.commit();
-          const done = (ok: boolean): void => { if (ok) changed(this.id, v); else this.captionBox?.unsaved(); };
+          const done = (ok: boolean): void => { if (ok) changed(this.id, v); else { this.captionBox?.unsaved(); this.host.lost?.(this.el, v, this.why); } };
           if (!this.host.captionStep) { void this.save(v, knew).then(done); return; }
           let ok = false;
           void this.host.captionStep(async () => { ok = await this.save(v, knew); }).then(() => done(ok), (e: unknown) => {
+            this.why = e;
             this.host.flash(`The table could not be saved: ${e instanceof Error ? e.message : String(e)}`);
             done(false);
           });
@@ -438,7 +447,7 @@ export class SiTableEditor {
           label: this.host.label,
           mentionable: this.host.mentionable,
           refused: (m) => this.host.flash(m),
-          changed: (v) => { const c = cellAt(this.t!, s.r, s.c); if (c) { c.text = v; const ids = idsNow(this.t!); void this.save().then((ok) => { if (!ok) { box.unsaved(); if (!this.boxes.includes(box)) this.boxNow(ids, s.r, s.c)?.unsaved(); } }); } },
+          changed: (v) => { const c = cellAt(this.t!, s.r, s.c); if (c) { c.text = v; const ids = idsNow(this.t!); this.cellsTyped.set(c, v); void this.save().then((ok) => { if (!ok) { box.unsaved(); if (!this.boxes.includes(box)) this.boxNow(ids, s.r, s.c)?.unsaved(); } }); } },
         }, true);
         box.el.addEventListener('focus', () => { if (!this.shift && !this.refocusing) this.pick(s.r, s.c, false); });
         td.addEventListener('mousedown', (e) => {
@@ -581,7 +590,7 @@ export class SiTableEditor {
 
   /** Save the table; false when it could not be (said to the person). */
   private save(caption?: string, captionWas?: readonly string[]): Promise<boolean> {
-    let ok = true, ids: TableIds | null = null, typing: Typing | null = null;
+    let ok = true, ids: TableIds | null = null, typing: Typing | null = null, sent: Json[] = [];
     this.saves++;
     this.pending = this.pending.then(async () => {
       try {
@@ -589,7 +598,7 @@ export class SiTableEditor {
         // (what this editor didn't change is taken from the file: a change made in the Live Preview meanwhile stays)
         const saved = await this.host.project.saveTableEdits(this.host.section, this.id, this.t!, caption, this.base ?? undefined, {
           room: MAX_EDITED_CELLS - this.beside(),
-          before: () => { for (const b of this.boxes) b.commit(); ids = idsNow(this.t!); typing = this.typingNow(); },
+          before: () => { for (const b of this.boxes) b.commit(); ids = idsNow(this.t!); typing = this.typingNow(); sent = [...this.cellsTyped.keys()]; },
           // (from here on the table is an edit of what the file has now, also when it can't be written)
           changed: (told, file) => { this.base = cloneJson(file); this.merged(ids, told, typing); this.showNotes(was); },
           captionWas,
@@ -599,12 +608,15 @@ export class SiTableEditor {
         squareUp(saved);
         this.base = saved;
         this.failed = false;
+        for (const c of sent) this.cellsTyped.delete(c);
         this.showNotes(was);
         // (the look of the whole table may be the file's)
         if (JSON.stringify(was?.[FORMAT_KEY]) !== JSON.stringify(saved[FORMAT_KEY])) this.cache = null;
       } catch (e) {
         ok = false;
         this.failed = true;
+        this.why = e;
+        for (const v of this.cellsTyped.values()) this.host.lost?.(this.el, v, e);
         // (what a save of the project made now lacks: it may have failed before anything was written)
         this.host.project.refusals++;
         this.host.flash(`The table could not be saved: ${e instanceof Error ? e.message : String(e)}`);

@@ -29,6 +29,8 @@ export interface SiXrayHost {
   redraw(): void;
   /** Put text on the clipboard as plain text and HTML (the crystal data table); false when the clipboard couldn't be used (the app has said so). */
   copyRich(text: string, html: string): Promise<boolean | void>;
+  /** What was typed at `at` could not be saved (`e`: why; `name`: its box's, for a plain one): given back to the person when its page is gone. */
+  lost?(at: Element, text: string, e?: unknown, name?: string): void;
   /** A change to the project's files, run with the project's other changes in order (when the host keeps them in order). */
   change?<T>(f: () => Promise<T>, label?: string): Promise<T>;
 }
@@ -50,9 +52,9 @@ export class SiXrayPage {
 
   /** Inputs saved on 'change', and saved too when the page's typing is saved (commit): Save, Undo, another page chosen. */
   private flushers = new Map<HTMLInputElement, () => void>();
-  private onChange(input: HTMLInputElement, save: () => void): void {
+  private onChange(input: HTMLInputElement, save: () => Promise<boolean>): void {
     let last = input.value;
-    const run = (): void => { if (input.value === last) return; last = input.value; save(); };
+    const run = (): void => { if (input.value === last) return; const now = last = input.value; void save().then((ok) => { if (!ok) this.host.lost?.(this.el, now, this.why, input.getAttribute('aria-label') ?? ''); }); };
     input.addEventListener('change', run);
     this.flushers.set(input, run);
   }
@@ -62,6 +64,8 @@ export class SiXrayPage {
     for (const b of this.boxes) b.commit();
     for (const [input, run] of [...this.flushers]) { if (input.isConnected) run(); else this.flushers.delete(input); }
   }
+  /** Why the last save failed. */
+  private why: unknown = null;
   private block: CifBlock | null = null;
   private drawn: { spec: CrystalSpec; w: number; h: number } | null = null;
 
@@ -137,6 +141,7 @@ export class SiXrayPage {
     let ok = true;
     try { await (this.host.change ? this.host.change(write, first ? 'Choose CIF' : undefined) : write()); } catch (e) {
       ok = false;
+      this.why = e;
       // (as it is saved, so the page shows that; a key changed again since, by a later change
       // still being saved, keeps that one)
       set(Object.fromEntries(keys.filter((k) => data[k] === change[k]).map((k) => [k, this.saved.get(k)])));
@@ -240,7 +245,7 @@ export class SiXrayPage {
       if (typed && this.typingIn(capBox)) return;
       this.emptySlot(capBox);
       if (!typed) { capBox.append(this.automaticCaption(autoText)); return; }
-      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.save({ caption: v.trim() || undefined }, 'kept').then((ok) => { if (ok) emptied(); else if (box.el.isConnected) box.unsaved(); else showCaption(); }) }, false, 'The figure caption');
+      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.save({ caption: v.trim() || undefined }, 'kept').then((ok) => { if (ok) { emptied(); return; } this.host.lost?.(box.el, v, this.why); if (box.el.isConnected) box.unsaved(); else showCaption(); }) }, false, 'The figure caption');
       const emptied = this.whenEmptied(box, 'caption', showCaption);
       this.boxes.push(box);
       capBox.append(box.el);
@@ -274,12 +279,12 @@ export class SiXrayPage {
     widthSel.value = !w ? 'fit' : w >= 100 ? 'full' : 'pct';
     pct.value = w && w < 100 ? String(w) : '70';
     pct.hidden = widthSel.value !== 'pct';
-    const saveWidth = (): void => {
+    const saveWidth = (): Promise<boolean> => {
       pct.hidden = widthSel.value !== 'pct';
       const n = Math.max(20, Math.min(100, Number(pct.value) || 70));
-      void this.save({ table_width: widthSel.value === 'fit' ? undefined : widthSel.value === 'full' ? 100 : n });
+      return this.save({ table_width: widthSel.value === 'fit' ? undefined : widthSel.value === 'full' ? 100 : n });
     };
-    widthSel.addEventListener('change', saveWidth);
+    widthSel.addEventListener('change', () => void saveWidth());
     this.onChange(pct, saveWidth);
     const widthLab = el('label', 'si-part');
     widthLab.title = 'How wide the table prints';
@@ -299,7 +304,7 @@ export class SiXrayPage {
       if (typed && this.typingIn(tcapBox)) return;
       this.emptySlot(tcapBox);
       if (!typed) { tcapBox.append(this.automaticCaption(() => tAutoText)); return; }
-      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.save({ table_caption: v.trim() || undefined }, 'kept').then((ok) => { if (ok) emptied(); else if (box.el.isConnected) box.unsaved(); else showTableCaption(); }) }, false, 'The table caption');
+      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.save({ table_caption: v.trim() || undefined }, 'kept').then((ok) => { if (ok) { emptied(); return; } this.host.lost?.(box.el, v, this.why); if (box.el.isConnected) box.unsaved(); else showTableCaption(); }) }, false, 'The table caption');
       const emptied = this.whenEmptied(box, 'table_caption', showTableCaption);
       this.boxes.push(box);
       tcapBox.append(box.el);
@@ -335,9 +340,10 @@ export class SiXrayPage {
         // (typing the CIF's own value back stores nothing)
         if (v && v !== cifValue && v !== marksPlain(cifValue)) typed[key] = v; else delete typed[key];
         value.classList.toggle('si-typed', key in typed);
-        void this.save({ table_values: typed });
+        const saved = this.save({ table_values: typed });
         // (the automatic figure caption names the CCDC number)
         if (key === 'ccdc' && !str(this.data.caption).trim()) showCaption();
+        return saved;
       });
       r.append(tick, name, value);
       grid.append(r);

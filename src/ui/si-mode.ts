@@ -268,6 +268,10 @@ interface Kept {
   heldCount: number;
   /** A change made on a page with saves of its own could not be written as its tab was left, and is on no page now: said once its tab shows. */
   isLacking: boolean;
+  /** Texts typed on pages with saves of their own that could not be saved as their page was left: given back together, once the saves on their way are over. */
+  lost: Map<string, boolean>;
+  /** Its tab is being closed with Don't Save: nothing of it is given back. */
+  isDropped: boolean;
   /** Its figure, table and scheme labels as last worked out (null: not yet), for mentions of ones that are gone. */
   labels: SiLabels | null;
   /** The typed found m/z values that are the calculated ones, when they are too many for chance (null: not). */
@@ -1079,7 +1083,7 @@ export class SiMode {
   private kept(p: SiProject): Kept {
     let k = this.keptOf.get(p);
     if (!k) {
-      k = { mols: new Map(), warnings: new Map(), reportData: new Map(), reportMatches: new Map(), loading: false, thumbs: new Map(), urls: [], queue: Promise.resolve(), failed: 0, held: [], heldCount: 0, isLacking: false, labels: null, typedHrms: null, projectWarnings: [], stale: true, busy: false, timer: 0, undone: new Map() };
+      k = { mols: new Map(), warnings: new Map(), reportData: new Map(), reportMatches: new Map(), loading: false, thumbs: new Map(), urls: [], queue: Promise.resolve(), failed: 0, held: [], heldCount: 0, isLacking: false, lost: new Map(), isDropped: false, labels: null, typedHrms: null, projectWarnings: [], stale: true, busy: false, timer: 0, undone: new Map() };
       this.keptOf.set(p, k);
       // pages of an attached PDF found to be undrawable (or drawable again) when it was compiled or
       // previewed: the compounds' warnings again, once the compile is done with them (a section's
@@ -1827,6 +1831,7 @@ export class SiMode {
       contentBox: (src) => import('../render/pdf-page').then((m) => m.pictureContentBox(src)),
       inkMap: (src) => import('../render/pdf-page').then((m) => m.pictureInkMap(src)),
       act: (f) => this.act(f, false),
+      lost: (...x) => this.lostText(p, ...x),
       chosen: (x) => { if (x === this.spectraPage) this.spectraShown(x); },
       openSection: () => this.go({ kind: 'section', id: sectionId }),
       openData: () => this.go({ kind: 'compound', id: c.id }),
@@ -1854,6 +1859,7 @@ export class SiMode {
       chosen: (x) => { if (x === this.schemePage) this.schemeShown(x); },
       // (a scheme page's action as one named step of Undo, after the saves on their way)
       step: (label, f) => this.change(p, label, f),
+      lost: (...x) => this.lostText(p, ...x),
       whose: (e, mine) => this.whose(p, e, mine, () => {}, false),
       redraw: () => { for (const c of k.children) this.forgetStructure(c); this.shownKey = ''; this.refresh(); },
       renamed: () => { if (this.project === p) this.renderTree(); },
@@ -2646,14 +2652,38 @@ export class SiMode {
     this.giveBack(left, isTheirs);
   }
   /** `isTheirs`: another program's version of it is in the project. */
-  private giveBack(left: Held[], isTheirs: boolean): void {
-    if (left.length) this.host.tell?.(`${this.heldTexts(left)} ${isTheirs ? 'was not saved, because another program changed the same thing in the project, and its version was kept' : 'could not be saved in the project'}. Make this change again if you still want it.`);
+  private giveBack(left: Held[], isTheirs: boolean): void { if (left.length) this.giveBackTexts(this.heldTexts(left), isTheirs); }
+  private giveBackTexts(texts: string, isTheirs: boolean): void {
+    this.host.tell?.(`${texts} ${isTheirs ? 'was not saved, because another program changed the same thing in the project, and its version was kept' : 'could not be saved in the project'}. Make this change again if you still want it.`);
   }
   private heldTexts(held: Held[]): string {
-    return held.map((h) => { const t = (h.typed ? h.typed().text : h.from?.value ?? '').trim(); return t ? `“${t.length > 2000 ? `${t.slice(0, 2000)}…` : t}”` : 'A text you emptied'; }).join(', ');
+    return held.map((h) => this.quoted(h.typed ? h.typed().text : h.from?.value ?? '')).join(', ');
+  }
+  private quoted(text: string): string {
+    const t = text.trim();
+    return t ? `“${t.length > 2000 ? `${t.slice(0, 2000)}…` : t}”` : 'A text you emptied';
+  }
+  /**
+   * What was typed at `at`, on a page with saves of its own (the front matter, a table, a figure, an attachment, a scheme, a crystal structure, spectra),
+   * could not be saved: still in its box while the page is there, else given back.
+   */
+  private lostText(p: SiProject, at: Element, text: string, e?: unknown, name = ''): void {
+    const k = this.keptOf.get(p);
+    if (!k || k.isDropped || (this.project === p && at.isConnected)) return;
+    if (!k.lost.size) void k.queue.then(() => {
+      const lost = [...k.lost];
+      k.lost.clear();
+      if (k.isDropped || this.keptOf.get(p) !== k) return;
+      this.host.notAll?.(p);
+      for (const isTheirs of [false, true]) {
+        const texts = lost.filter(([, theirs]) => theirs === isTheirs).map(([t]) => t);
+        if (texts.length) this.giveBackTexts(texts.join(', '), isTheirs);
+      }
+    });
+    k.lost.set(`${name ? `${name}: ` : ''}${this.quoted(text)}`, e instanceof ChangedOutsideError);
   }
   /** The project's tab closed with Don't Save: what could not be written goes too. */
-  dropHeld(p: SiProject): void { const k = this.kept(p); k.held = []; k.isLacking = false; }
+  dropHeld(p: SiProject): void { const k = this.kept(p); k.held = []; k.isLacking = false; k.isDropped = true; }
 
   private dictFor: SiProject | null = null;
   /** The project's dictionary.txt, for the spelling and formatting checks (read again after a change, or Undo). */
@@ -3674,6 +3704,7 @@ export class SiMode {
       },
       redraw: () => { this.shownKey = ''; this.refresh(); },
       whose: (e, box) => this.whoseBox(p, e, box),
+      lost: (...x) => this.lostText(p, ...x),
       saved: () => { this.sayLeftUndone(p); if (p.tookOutside()) this.showOutside(p); },
     });
     this.front = front;
@@ -3849,6 +3880,7 @@ export class SiMode {
       const page = new SiAttachmentPage({
         project: p, section: s, flash: (m, ms) => this.host.flash(m, ms), pickFiles: (l, x) => this.host.pickFiles(l, x),
         change: (label, f) => this.change(p, label, f),
+        lost: (...x) => this.lostText(p, ...x),
         pdfPages: (b) => import('../render/pdf-page').then((m) => m.pdfPages(b)),
         redraw: () => { this.shownKey = ''; this.refresh(); },
       });
@@ -4097,6 +4129,7 @@ export class SiMode {
       cellsBeside: (t) => this.tables.reduce((n, e) => n + (e === t ? 0 : e.size), 0),
       flash: (m) => this.host.flash(m),
       whose: (e, box) => this.whoseBox(p, e, box),
+      lost: (...x) => this.lostText(p, ...x),
       label: this.label,
       mentionable: this.mentionable,
       pickFiles: (l, x) => this.host.pickFiles(l, x),
@@ -4442,6 +4475,7 @@ export class SiMode {
       redraw: () => { this.shownKey = ''; this.refresh(); },
       copyRich: (t, h) => this.host.copyRich(t, h),
       change: (f, label = 'Edit') => this.change(p, label, f),
+      lost: (...x) => this.lostText(p, ...x),
     });
     this.xrayPage = page;
     out.append(page.el);
@@ -7351,6 +7385,11 @@ export class SiMode {
   /** `cancelled`: the box is gone from the page, so Cancel can't leave the text in it. */
   private whoseBox(p: SiProject, e: ChangedOutsideError, box: SiRichBox, cancelled?: () => void): void {
     box.unsaved();
+    // (typed on a page that is gone since)
+    if (!cancelled && (this.project !== p || !box.el.isConnected)) {
+      if (this.asked) { p.asking(e); this.lostText(p, box.el, box.text, e); return; }
+      cancelled = () => { p.takeTheirs(e); this.lostText(p, box.el, box.text, e); };
+    }
     this.whose(p, e, () => box.commit(), () => { box.giveUp(); this.kept(p).stale = true; this.shownKey = ''; this.refresh(); }, true, cancelled);
   }
 

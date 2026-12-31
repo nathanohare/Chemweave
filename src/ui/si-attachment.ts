@@ -52,6 +52,8 @@ export interface SiAttachmentHost {
   openPdf?(bytes: Uint8Array): Promise<PdfPageReader | null>;
   /** A change to the project as one named step of Undo, after the project's changes on their way. */
   change?<T>(label: string, f: () => Promise<T>): Promise<T>;
+  /** What was typed at `at` could not be saved (`e`: why; `name`: its box's, for a plain one): given back to the person when its page is gone. */
+  lost?(at: Element, text: string, e?: unknown, name?: string): void;
   /** The page is drawn again (after a new file). */
   redraw(): void;
 }
@@ -85,6 +87,7 @@ export class SiAttachmentPage {
 
   /** The boxes whose text was refused over another program's change. */
   private refused = new Set<string>();
+  private why: unknown = null;
 
   constructor(private host: SiAttachmentHost) {
     void this.draw();
@@ -102,11 +105,11 @@ export class SiAttachmentPage {
    * `f` after this page's saves on their way (and before those that come after it): one save of
    * section.json at a time, each one step of Undo called `label`. `refused`: when it was never run.
    */
-  private queued(label: string, f: () => Promise<void>, refused?: () => void): Promise<void> {
+  private queued(label: string, f: () => Promise<void>, refused?: (e: unknown) => void): Promise<void> {
     const change = this.host.change;
     // (the project's queue is asked at once: waiting for this page's own saves first, a change asked for meanwhile would go before it)
     const run = change ? Promise.all([this.saving, change(label, f)]) : this.saving.then(f);
-    this.saving = run.then(() => {}, (e: unknown) => { refused?.(); this.host.flash(e instanceof SiProjectError ? e.message : `Could not save: ${e instanceof Error ? e.message : String(e)}`, 8000); });
+    this.saving = run.then(() => {}, (e: unknown) => { refused?.(e); this.host.flash(e instanceof SiProjectError ? e.message : `Could not save: ${e instanceof Error ? e.message : String(e)}`, 8000); });
     return this.saving;
   }
 
@@ -175,11 +178,12 @@ export class SiAttachmentPage {
     this.asked.set(key, value);
     this.held.set(key, value);
     const unsaved = (): void => { if (this.held.get(key) === value) this.held.set(key, null); };
+    const lost = (e?: unknown): void => this.host.lost?.(this.el, value, e, key === 'heading' ? 'Heading' : 'Caption');
     const done = (): void => { if (this.asked.get(key) === value) this.asked.delete(key); };
     return this.queued('Edit', async () => {
       done();
       // (asked for before the one ahead of it was refused)
-      if (this.refused.has(key)) return;
+      if (this.refused.has(key)) { lost(this.why); return; }
       if (str(this.s.data[key]) === value) return;
       const had = key in this.s.data, before = this.s.data[key];
       this.s.data[key] = value;
@@ -189,13 +193,14 @@ export class SiAttachmentPage {
         // (refused over another program's change: what is in memory may be that program's now)
         if (this.s.data[key] === value) { if (had) this.s.data[key] = before; else delete this.s.data[key]; }
         // (refused over another program's text: saved again only once it is typed in again)
-        if (e instanceof ChangedOutsideError) this.refused.add(key); else unsaved();
+        if (e instanceof ChangedOutsideError) { this.refused.add(key); this.why = e; } else unsaved();
+        lost(e);
         // (what a save of the project made now lacks)
         this.host.project.refusals++;
         this.host.flash(`Could not save: ${e instanceof Error ? e.message : String(e)}`, 6000);
       }
       // (never run, the project read again meanwhile: the same text can be asked for again)
-    }, () => { done(); unsaved(); });
+    }, (e) => { done(); unsaved(); lost(e); });
   }
 
   /** Save the heading and caption still being typed (Save, Undo, another page chosen); done when their saves are written. */

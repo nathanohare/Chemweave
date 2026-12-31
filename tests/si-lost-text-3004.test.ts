@@ -1,0 +1,147 @@
+// @vitest-environment jsdom
+//
+// Text typed on an SI page with saves of its own (front matter, a table, a figure, an attachment, a scheme, a crystal structure, spectra) that
+// can't be saved as its tab, or only its page, is left: the message has the text (coordinators #3004). Text only: no chemistry values.
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { SiProject } from '../src/si/project';
+import { spectrumItems } from '../src/si/spectra';
+import type { SiMode } from '../src/ui/si-mode';
+import type { SiRichBox } from '../src/ui/si-rich';
+import { decode, flashes, makeMode, modalWindows, openProject, show, tabOf, tick } from './review-batch06-helpers';
+import './doc-mode-harness';
+
+beforeAll(modalWindows);
+const alerts: string[] = [];
+beforeEach(() => { document.body.innerHTML = ''; flashes.length = 0; alerts.length = 0; });
+const settle = async (): Promise<void> => { for (let i = 0; i < 12; i++) await tick(); };
+
+type Boxed = { boxes: SiRichBox[] };
+type Inside = Boxed & { pick: { kind: string; id?: string; section?: string }; shownKey: string; refresh(): void; front: Boxed; tables: (Boxed & { captionBox: SiRichBox; noteBox: SiRichBox })[]; figures: { captionBox: SiRichBox }[]; schemePage: Boxed; xrayPage: Boxed };
+type World = Awaited<ReturnType<typeof world>>;
+
+const CIF = 'data_example\n_cell_length_a 5\n_cell_length_b 6\n_cell_length_c 7\n_cell_angle_alpha 90\n_cell_angle_beta 90\n_cell_angle_gamma 90\n_symmetry_space_group_name_H-M \'P 1\'\nloop_\n_atom_site_label\n_atom_site_type_symbol\n_atom_site_fract_x\n_atom_site_fract_y\n_atom_site_fract_z\nC1 C 0.1 0.1 0.1\nC2 C 0.3 0.1 0.1\n';
+
+async function world() {
+  const one = await openProject('Example'), two = await openProject('Other'), told: SiProject[] = [];
+  const { p } = one, text = await p.addSection('text', 'Methods'), file = await p.addSection('file', 'Report'), xray = await p.addSection('xray', 'Crystal'), data = await p.addSection('data', 'Products');
+  const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='), (c) => c.charCodeAt(0));
+  await p.addTextTable(text, { id: 'T1', header_rows: 0, columns: [], rows: [[{ text: 'A' }, { text: 'B' }]], footnotes: [] });
+  await p.writeSectionText(text, `Words.\n!table{T1}\n!figure{${await p.addTextFigure(text, png, 'png')}}`);
+  const scheme = await p.addScheme(data.id);
+  await p.attachSectionFile(xray, 'example.cif', new TextEncoder().encode(CIF));
+  xray.data.caption = 'As it was.';
+  await p.saveSection(xray);
+  const c = p.compounds.find((x) => spectrumItems(x).length)!;
+  const mode = makeMode({ notAll: (x: SiProject) => { told.push(x); }, tell: (m: string) => { alerts.push(m); } }) as SiMode, tabs = [tabOf(p, 1), tabOf(two.p, 2)];
+  const disk = { isFull: false };
+  for (const f of ['writeText', 'writeBytes'] as const) {
+    const real = (p.folder as unknown as Record<string, (...a: unknown[]) => Promise<void>>)[f].bind(p.folder);
+    vi.spyOn(p.folder as never, f as never).mockImplementation((async (...a: unknown[]) => { if (disk.isFull) throw new Error('The disk is full.'); await real(...a); }) as never);
+  }
+  const inside = mode as unknown as Inside;
+  const go = async (pick: Inside['pick']): Promise<void> => { inside.pick = pick; inside.shownKey = ''; inside.refresh(); await settle();
+    if (pick.id === text.id) await vi.waitFor(() => { if (!inside.figures[0]?.captionBox || !inside.tables[0]?.boxes.length) throw new Error('not drawn yet'); });
+    if (pick.id === xray.id) await vi.waitFor(() => { if (!inside.xrayPage?.boxes.length || !document.querySelector('.si-xray-value')) throw new Error('not drawn yet'); });
+  };
+  show(mode, tabs[0]);
+  await settle();
+  return { one, p, mode, inside, tabs, told, disk, go, c, ids: { text: text.id, file: file.id, xray: xray.id, scheme: scheme.id, spectra: data.id } };
+}
+
+const rich = (box: SiRichBox, text: string): void => { const knew = [...box.knew]; box.set(text); box.knew = knew; box.unsaved(); };
+const plain = (at: string, text: string): void => {
+  const input = [...document.querySelectorAll<HTMLInputElement>('input')].find((x) => x.matches(at) || x.closest('label')?.textContent?.trim().startsWith(at))!;
+  input.focus(); input.value = text; input.dispatchEvent(new Event('input', { bubbles: true }));
+};
+/** Each box: the page it is on, and how it is typed in. */
+const BOXES: [string, (w: World) => Inside['pick'], (w: World, text: string) => void][] = [
+  ['the project title', () => ({ kind: 'project' }), (_, t) => plain('.si-front-title, [aria-label="Title"]', t)],
+  ['the cover page’s extra text', () => ({ kind: 'project' }), (w, t) => rich(w.inside.front.boxes[0], t)],
+  ['a table’s cell', (w) => ({ kind: 'section', id: w.ids.text }), (w, t) => rich(w.inside.tables[0].boxes[1], t)],
+  ['a table’s caption', (w) => ({ kind: 'section', id: w.ids.text }), (w, t) => rich(w.inside.tables[0].captionBox, t)],
+  ['a table’s footnotes', (w) => ({ kind: 'section', id: w.ids.text }), (w, t) => rich(w.inside.tables[0].noteBox, t)],
+  ['a table’s label', (w) => ({ kind: 'section', id: w.ids.text }), (w, t) => { (w.inside.tables[0] as unknown as { labelBox: HTMLInputElement }).labelBox.value = t; }],
+  ['a figure’s caption', (w) => ({ kind: 'section', id: w.ids.text }), (w, t) => rich(w.inside.figures[0].captionBox, t)],
+  ['a figure’s label', (w) => ({ kind: 'section', id: w.ids.text }), (w, t) => { (w.inside.figures[0] as unknown as { labelBox: HTMLInputElement }).labelBox.value = t; }],
+  ['an attachment’s heading', (w) => ({ kind: 'section', id: w.ids.file }), (_, t) => plain('.si-attach-fields input', t)],
+  ['a scheme’s name', (w) => ({ kind: 'scheme', id: w.ids.scheme }), (_, t) => plain('[aria-label="Scheme name"]', t)],
+  ['a scheme’s conditions', (w) => ({ kind: 'scheme', id: w.ids.scheme }), (w, t) => rich(w.inside.schemePage.boxes[0], t)],
+  ['a crystal structure’s caption', (w) => ({ kind: 'section', id: w.ids.xray }), (w, t) => rich(w.inside.xrayPage.boxes[0], t)],
+  ['a crystal structure’s value', (w) => ({ kind: 'section', id: w.ids.xray }), (_, t) => plain('.si-xray-value', t)],
+  ['a spectrum’s header line', (w) => ({ kind: 'spectra', id: w.c.id, section: w.ids.spectra }), (_, t) => plain('.si-spectra-text input', t)],
+];
+const TYPED = 'Typed just now';
+
+describe('text typed on a page with saves of its own, that can’t be saved as the page is left', () => {
+  for (const [name, page, type] of BOXES) for (const how of ['its tab', 'only its page'] as const) it(`is given back: ${name}, ${how} left`, async () => {
+    const w = await world();
+    await w.go(page(w));
+    type(w, TYPED);
+    w.disk.isFull = true;
+    if (how === 'its tab') show(w.mode, w.tabs[1]); else await w.go({ kind: 'references' });
+    await settle();
+    expect([alerts.length, alerts.join().includes(`“${TYPED}” could not be saved in the project`), w.told.includes(w.p)]).toEqual([1, true, true]);
+  });
+  for (const [name, page, type] of BOXES) it(`says nothing while its page is there, nor once it is saved: ${name}`, async () => {
+    const w = await world();
+    await w.go(page(w));
+    type(w, TYPED);
+    w.disk.isFull = true;
+    await w.mode.saved(w.p); await settle();
+    // (a crystal structure's value: its page is drawn again with what is saved, so the text is on the page no more)
+    const isDrawnAgain = name.endsWith('’s value');
+    expect(alerts.splice(0).map((m) => m.includes(`“${TYPED}”`))).toEqual(isDrawnAgain ? [true] : []);
+    expect(flashes.join()).toContain('The disk is full.');
+    w.disk.isFull = false;
+    type(w, TYPED);
+    await w.mode.saved(w.p); await settle();
+    show(w.mode, w.tabs[1]); await settle();
+    expect([alerts, [...w.one.f.files.keys()].some((k) => /\.(json|txt|md)$/.test(k) && decode(w.one.f, k).includes(TYPED))]).toEqual([[], true]);
+  });
+  it('is given back in one message, when several were typed', async () => {
+    const w = await world();
+    await w.go({ kind: 'section', id: w.ids.text });
+    const [t] = w.inside.tables;
+    rich(t.boxes[0], 'First cell'); rich(t.boxes[1], 'Second cell'); rich(w.inside.figures[0].captionBox, 'A caption');
+    w.disk.isFull = true;
+    show(w.mode, w.tabs[1]); await settle();
+    expect([alerts.length, ...['First cell', 'Second cell', 'A caption'].map((x) => alerts[0]?.includes(`“${x}”`))]).toEqual([1, true, true, true]);
+  });
+  it('goes with Don’t Save', async () => {
+    const w = await world();
+    await w.go({ kind: 'section', id: w.ids.text });
+    rich(w.inside.tables[0].boxes[0], TYPED);
+    w.disk.isFull = true;
+    w.mode.dropHeld(w.p);
+    show(w.mode, w.tabs[1]); await settle();
+    expect(alerts).toEqual([]);
+  });
+  /** Another program puts its own text where `text` is, in whichever file holds it. */
+  const changed = (w: World, text: string): void => {
+    const key = [...w.one.f.files.keys()].find((k) => /\.(json|txt|md)$/.test(k) && decode(w.one.f, k).includes(text))!;
+    w.one.f.files.set(key, new TextEncoder().encode(decode(w.one.f, key).replace(text, 'Theirs')));
+  };
+  const box = (name: string): (typeof BOXES)[number] => BOXES.find(([n]) => n === name)!;
+  for (const name of ['the project title', 'a figure’s label', 'an attachment’s heading', 'a scheme’s name', 'a crystal structure’s caption', 'a spectrum’s header line']) it(`is given back when another program changed it as its page was left: ${name}`, async () => {
+    const w = await world(), [, page, type] = box(name);
+    await w.go(page(w));
+    type(w, 'As first saved');
+    await w.mode.saved(w.p); await settle();
+    await w.go(page(w));
+    type(w, TYPED); changed(w, 'As first saved');
+    show(w.mode, w.tabs[1]); await settle();
+    expect([alerts.length, alerts.join().includes(`“${TYPED}” was not saved, because another program changed the same thing`)]).toEqual([1, true]);
+  });
+  for (const pick of ['Cancel', 'Keep Mine']) it(`asked about as its page was left, is given back or saved: ${pick}`, async () => {
+    const w = await world(), [, page, type] = box('the cover page’s extra text');
+    await w.go(page(w));
+    type(w, 'As first saved');
+    await w.mode.saved(w.p); await settle();
+    type(w, TYPED); changed(w, 'As first saved');
+    await w.go({ kind: 'references' });
+    [...document.querySelectorAll<HTMLButtonElement>('dialog[open] button')].find((b) => b.textContent === pick)!.click();
+    await settle();
+    const isSaved = [...w.one.f.files.keys()].some((k) => k.startsWith('front/') && decode(w.one.f, k).includes(TYPED));
+    expect([alerts.length, alerts.join().includes(`“${TYPED}”`), isSaved]).toEqual(pick === 'Cancel' ? [1, true, false] : [0, false, true]);
+  });
+});
