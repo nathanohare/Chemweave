@@ -7,9 +7,16 @@ import { nextStart, PI_START, readPi, redrawPi, shows, type PiPatch } from '../s
 import { lobeLength } from '../src/chem/lobe-3d';
 import { piSurface } from '../src/chem/pi-surface';
 import { followPins } from '../src/chem/pins';
-import { coefText, movedByHand } from '../src/chem/pi-labels';
+import { coefLeader, coefText, markText, movedByHand } from '../src/chem/pi-labels';
+import { lobeRects, lobesOn } from '../src/chem/lobe-room';
+import { labelRects } from '../src/chem/orbitals';
+import { chargeInk, labelBonds, labelSpec, layoutLabel } from '../src/chem/labels';
+import { stackItems } from '../src/editor/stacking';
+import { arialWidth } from '../src/text-metrics';
+import type { V3 } from '../src/chem/perspective';
+import type { Rect } from '../src/geom';
 import type { Doc, Shape } from '../src/model';
-import { addPi, build, editorOn, pick, piParts, polyene, snapshot, turn } from './orbital-kit';
+import { addPi, build, editorOn, pick, piParts, polyene, sixRing, snapshot, turn } from './orbital-kit';
 
 /** Nitrobenzene: atoms 0 to 5 are the ring (the nitro group is on 0), then N and the two O. */
 function nitrobenzene() {
@@ -318,4 +325,111 @@ it('numbers on a two-atom system flipped with it are not taken as moved by hand'
     ed.flip(way);
     expect(marks(doc).map(movedByHand)).toEqual([false, false]);
   }
+});
+
+/** The lobes to see, from the back to the front, with how near the reader each one's atom is and whether it is on the near side. */
+const stacked = (doc: Doc) => { const at = new Map(stackItems(doc).flatMap((i) => (i.kind === 'structure' ? [] : i.ids)).map((id, k) => [id, k])); return piParts(doc).filter((s) => shows(s)).sort((p, q) => at.get(p.id)! - at.get(q.id)!).map((s) => ({ z: doc.atoms.get(s.pin!.ref[0])!.depth ?? 0, near: s.orb!.up![2] * (s.orb!.part % 2 ? -1 : 1) > 0 })); };
+
+it('stacks the lobes by depth, also after a tilted molecule is rotated in its own plane', () => {
+  for (const patch of [{}, SIZED, { side: undefined }, { style: 'matte' }] as PiPatch[]) {
+    const { doc, atoms } = sixRing();
+    start(doc, atoms, 0, patch);
+    turn(doc, [1, 0, 0], 65);
+    const up = piParts(doc)[0].orb!.up as [number, number, number];
+    for (let k = 0; k < 4; k++) {
+      const l = stacked(doc);
+      expect(l).toHaveLength(12);
+      // (the far side of the ring's plane behind the near one, and on each side the farther atoms first)
+      expect(l.map((x) => x.near)).toEqual([...Array(6).fill(false), ...Array(6).fill(true)]);
+      for (const side of [l.slice(0, 6), l.slice(6)]) for (let i = 1; i < 6; i++) expect(side[i].z).toBeGreaterThan(side[i - 1].z - 0.06);
+      turn(doc, up, 75);
+    }
+  }
+});
+
+const TILTS: [V3, number][] = [[[1, 0, 0], 62], [[0, 0, 1], 100], [[1, 0.25, 0], -110], [[0, 1, 0], 35]];
+const boxOf = (s: Shape) => { const t = s.text!.runs[0], w = arialWidth(t.text, t.size!) / 2, h = 0.36 * t.size!, m = middle(s); return { x1: m.x - w, y1: m.y - h, x2: m.x + w, y2: m.y + h }; };
+const meet = (p: Rect, q: Rect) => p.x1 < q.x2 && p.x2 > q.x1 && p.y1 < q.y2 && p.y2 > q.y1;
+
+it('keeps the numbers off the lobes, the labels and each other, however the molecule is turned', () => {
+  for (const patch of [{ equal: undefined, coef: 'all' }, { coef: 'all' }, { blended: true }] as PiPatch[]) {
+    const { doc, atoms } = nitrobenzene();
+    start(doc, atoms, 0, patch);
+    for (const [axis, deg] of TILTS) {
+      turn(doc, axis, deg);
+      const boxes = marks(doc).map(boxOf);
+      boxes.forEach((b, i) => {
+        for (const o of boxes.slice(i + 1)) expect(meet(b, o)).toBe(false);
+        for (const s of piParts(doc).filter((x) => shows(x) && x.orb!.pi!.sheet === undefined)) { const a = doc.atoms.get(s.pin!.ref[0])!; for (const r of lobeRects(s, a)) expect(meet(b, { x1: r.x1 + a.x, y1: r.y1 + a.y, x2: r.x2 + a.x, y2: r.y2 + a.y }), `${JSON.stringify(patch)} ${axis} ${markText(marks(doc)[i])} ${atoms.indexOf(s.pin!.ref[0])} ${s.orb!.part}`).toBe(false); }
+        for (const id of atoms) for (const r of labelRects(doc, doc.atoms.get(id)!, lobesOn(doc, doc.atoms.get(id)!))) expect(meet(b, r)).toBe(false);
+      });
+    }
+  }
+});
+
+it('a number away from its atom has a line to it, and one beside it has none', () => {
+  const { doc, atoms } = nitrobenzene(), L = doc.style.bondLength;
+  start(doc, atoms, 0, SIZED);
+  const s = marks(doc)[0], a = doc.atoms.get(s.pin!.ref[0])!, to = off(doc, s), d = Math.hypot(to.x, to.y);
+  expect(coefLeader(doc, s)).toBeNull();
+  doc.edit('Move', () => doc.updateShape(s.id, { x1: s.x1 + (2 * L * to.x) / d, x2: s.x2 + (2 * L * to.x) / d, y1: s.y1 + (2 * L * to.y) / d, y2: s.y2 + (2 * L * to.y) / d }));
+  const [p, q] = coefLeader(doc, doc.shapes.get(s.id)!)!;
+  expect(Math.hypot(q.x - a.x, q.y - a.y)).toBeLessThan(2);
+  expect(Math.hypot(p.x - a.x, p.y - a.y)).toBeGreaterThan(L);
+});
+
+it('a charge moves beside the lobes, which start where they do without it', () => {
+  const lobeOf = (charged: boolean) => {
+    const got = nitrobenzene();
+    if (!charged) got.doc.edit('Hide', () => { for (const id of got.atoms) got.doc.updateAtom(id, { hideCharge: true }); });
+    start(got.doc, got.atoms);
+    return { ...got, gaps: piParts(got.doc).filter(shows).map((s) => s.orb!.gap) };
+  };
+  const { doc, atoms, gaps } = lobeOf(true);
+  expect(gaps).toEqual(lobeOf(false).gaps);
+  for (const [axis, deg] of TILTS) {
+    turn(doc, axis, deg);
+    for (const id of [atoms[6], atoms[8]]) {
+      const a = doc.atoms.get(id)!, on = lobesOn(doc, a), size = doc.style.labelSize, lay = layoutLabel(labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(id), doc.degree(id))!, labelBonds(doc, a), size, (t, s) => arialWidth(t, s)), r = lay.runs[lay.charge!];
+      expect(on.length).toBeGreaterThan(0);
+      for (const ink of chargeInk(r.text, r.dx, r.dy, r.size, (t, s) => arialWidth(t, s))) for (const o of on) expect(meet(ink, o)).toBe(false);
+    }
+  }
+});
+
+it('shows the coefficient by saturation: gray and see-through near 0, full color at 1 or at the largest', () => {
+  const { doc, atoms } = nitrobenzene();
+  const color = (i: number) => { const s = piParts(doc).find((x) => shows(x) && x.pin!.ref[0] === atoms[i])!, v = [1, 3, 5].map((k) => parseInt(s.fillColor!.slice(k, k + 2), 16)); return { spread: Math.max(...v) - Math.min(...v), clear: s.transparency ?? 0 }; };
+  start(doc, atoms, 0, { tone: 'one', equal: true });
+  expect(withLobes(doc, atoms)).toHaveLength(9);
+  expect(new Set(piParts(doc).filter(shows).map((s) => lobeLength(s).toFixed(2))).size).toBe(1);
+  // (N 0.74, O 0.41, para C 0.03)
+  expect(color(6).spread).toBeGreaterThan(color(7).spread + 20);
+  expect(color(3).spread).toBeLessThan(8);
+  expect([color(6).clear, color(7).clear, color(3).clear].map((v) => v.toFixed(1))).toEqual(['0.2', '0.4', '0.7']);
+  set(doc, { tone: 'largest' });
+  expect(color(6).clear).toBe(0);
+  expect(readPi(piParts(doc))!.look).toMatchObject({ tone: 'largest', look: 'colour' });
+  // (a color given by hand to one lobe stays through a change)
+  const s = piParts(doc).find(shows)!;
+  doc.edit('Fill', () => doc.updateShape(s.id, { fillColor: '#00aa00' }));
+  set(doc, { size: 11 });
+  expect(piParts(doc).filter((x) => x.fillColor === '#00aa00')).toHaveLength(1);
+  set(doc, { tone: undefined });
+  expect(piParts(doc).filter(shows).every((x) => !x.transparency)).toBe(true);
+});
+
+it('starts the lobes at the atom center when asked, the near ones see-through over the labels', () => {
+  const { doc, atoms } = nitrobenzene();
+  start(doc, atoms, 0, { center: true });
+  for (const [axis, deg] of [[[1, 0, 0], 0], ...TILTS] as [V3, number][]) {
+    if (deg) turn(doc, axis, deg);
+    for (const s of piParts(doc).filter(shows)) {
+      const m = off(doc, s);
+      expect(Math.hypot(m.x, m.y) - lobeLength(s) / 2).toBeLessThan(1);
+      expect(s.transparency ?? 0).toBe(s.orb!.front ? 0.4 : 0);
+    }
+  }
+  set(doc, { center: undefined });
+  expect(piParts(doc).filter(shows).every((s) => !s.transparency)).toBe(true);
 });

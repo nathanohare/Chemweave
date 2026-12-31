@@ -1,1 +1,4 @@
 Added: Canvas: π Molecular Orbitals with Size by Coefficient turned on leave out lobes shorter than a Cutoff (30% of the largest to start with) and write the coefficient beside each atom left out, as Blended Surface now does too. Choose Coefficients in the Style panel for numbers on all atoms or none; orbitals already in a drawing stay as they are.
+Added: Canvas: Saturation by Coefficient colors each lobe of a π molecular orbital more strongly the larger its coefficient is, and Lobe Origin starts the lobes of N, O and other labeled atoms at the atom's center.
+Changed: Canvas: The charge of an atom moves beside its orbital's lobes and no longer pushes them away from the atom.
+Fixed: Canvas: The lobes of a π molecular orbital are stacked by depth again after a tilted molecule is rotated in its own plane.

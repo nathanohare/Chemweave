@@ -1599,6 +1599,10 @@ export interface PiTag {
   side?: boolean;
   /** Every lobe the same size, whatever its coefficient. */
   equal?: boolean;
+  /** The lobes are the more saturated the larger their coefficient is: the coefficient that has the full color (1, or the orbital's largest). */
+  tone?: number;
+  /** The lobes start at the middle of their atom, over its label, the near ones see-through; else clear of the label. */
+  center?: boolean;
   /** Lobes sized by coefficient: those shorter than this share of the largest are left out. */
   cut?: number;
   /** Which atoms have their coefficient written beside them: those with no lobe for their coefficient (or that the blended surface leaves out), or all. Not set in a drawing made before there were any. */
@@ -3140,6 +3144,11 @@ export class Doc {
       }
     } else {
       const m = this.mapOf(kind);
+      // (a charge is written beside the lobes on its atom: chem/lobe-room.ts)
+      if (kind === 's' && !this.allDirty) for (const s of [m.get(id), e] as (Shape | null | undefined)[]) {
+        const at = s?.orb && s.pin?.on === 'atom' ? this.atoms.get(s.pin.ref[0]) : undefined;
+        if (at && (at.charge || at.label)) this.dirtyAtoms.add(at.id);
+      }
       if (e) m.set(id, e);
       else m.delete(id);
     }

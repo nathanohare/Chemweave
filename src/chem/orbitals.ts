@@ -6,8 +6,8 @@
 // on an atom, its lobes are stuck to the atom (chem/pins.ts) and go and turn where it goes. Each
 // part remembers how its orbital was asked for (Shape.orb), so the orbital can be changed later.
 
-import type { Doc, OrbitalTag, Pin, Shape } from '../model';
-import type { Vec } from '../geom';
+import type { Atom, Doc, OrbitalTag, Pin, Shape } from '../model';
+import type { Rect, Vec } from '../geom';
 import { isPathId, ORBITAL_LOBE } from '../design/geo';
 import { lobeAlong, lobeLength, lobeStart, LOBE_WIDTH } from './lobe-3d';
 import type { V3 } from './perspective';
@@ -150,7 +150,8 @@ export function labelGap(doc: Doc, id: number): (dir: Vec) => number {
   if (!a) return () => 0;
   if (!spec) { const off = doc.degree(id) ? doc.style.lineWidth : 0; return () => off; }
   const size = doc.style.labelSize * (a.s ?? 1), room = 0.12 * size;
-  const { boxes } = layoutLabel(spec, labelBonds(doc, a), size, (t, s) => arialWidth(t, s), a.just);
+  // (its letters: a charge moves out of a lobe's way, see chem/lobe-room.ts)
+  const lay = layoutLabel(spec, labelBonds(doc, a, false, []), size, (t, s) => arialWidth(t, s), a.just), boxes = lay.boxes.filter((_, i) => i !== (lay.charge ?? lay.typedCharge));
   return ({ x, y }) => {
     let far = 0;
     // (the letters it comes to one after another: an H above an N, not one across the page)
@@ -161,6 +162,12 @@ export function labelGap(doc: Doc, id: number): (dir: Vec) => number {
     }
     return far;
   };
+}
+
+/** The boxes of an atom's label and charge on the page, the charge clear of these lobes on it (lobeRects). */
+export function labelRects(doc: Doc, a: Atom, lobes: Rect[]): Rect[] {
+  const spec = a.attach || a.multi ? null : labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), !a.hideCharge, !!a.showCarbon);
+  return spec ? layoutLabel(spec, labelBonds(doc, a, true, lobes), doc.style.labelSize * (a.s ?? 1), (t, s) => arialWidth(t, s), a.just).boxes.map((b) => ({ x1: a.x + b.x1, y1: a.y + b.y1, x2: a.x + b.x2, y2: a.y + b.y2 })) : [];
 }
 
 /** Whether an atom has a label drawn. */
@@ -219,7 +226,7 @@ export const isUpper = (y: number, first: boolean): boolean => (Math.abs(y) < 1e
  */
 export function belongsOver(doc: Doc, s: Shape, deep: boolean): boolean | undefined {
   const o = s.orb!, atom = s.pin!.ref[0], up = o.up?.length === 3 ? o.up as V3 : undefined;
-  if (o.behind || o.gap === undefined || o.pi?.sheet !== undefined) return undefined;
+  if (o.behind || (o.gap === undefined && !o.pi?.center) || o.pi?.sheet !== undefined) return undefined;
   let near: boolean;
   if (deep) {
     if (!up) return undefined;
@@ -229,7 +236,8 @@ export function belongsOver(doc: Doc, s: Shape, deep: boolean): boolean | undefi
     const first = o.kind === 'pi' ? o.part % 2 === 0 : o.part === 1, axis = shapeAxis(s);
     near = (o.kind === 'p' || !!o.pi?.side) && !!axis && isUpper(first ? axis.y : -axis.y, first);
   }
-  return near && !coversLabel(doc, atom, s);
+  // (see-through, with the labels to be read under it)
+  return near && (!!o.pi?.center || !coversLabel(doc, atom, s));
 }
 /** How far out of the page a lobe must point (the sine of the angle) to be drawn over its structure. */
 export const NEARER = 0.03;

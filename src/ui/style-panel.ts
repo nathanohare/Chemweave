@@ -639,6 +639,11 @@ export class StylePanel {
     const lobes = !blended || !objects.some((o) => o.parts.some(isSheet));
     if (lobes) this.check('Size by Coefficient', !look.equal, (v) => set({ equal: !v }), 'Make each lobe as long as its coefficient is large: more of the orbital is on that atom. It does not show distance. Turned off, all lobes are one size and show only the phases, even on atoms with very little of the orbital. Atoms at or very near a node have no lobe either way.');
     if (lobes && !look.equal) this.number('Cutoff (%)', Math.round((look.cut ?? 0) * 100), 5, 0, MOST_CUT * 100, (v) => set({ cut: v / 100 }), 'Leave out lobes shorter than this percentage of the largest one. 0 leaves out only those at nodes. Coefficients can write a number beside the atoms left out.');
+    if (lobes && look.level >= 0) {
+      this.check('Saturation by Coefficient', !!look.tone, (v) => set(v ? { tone: 'one', equal: true } : { tone: undefined }), 'Color each lobe more strongly the larger its coefficient is: gray and see-through near 0, full color at 1. Turning it on makes the lobes one size; Size by Coefficient can be turned on as well.');
+      if (look.tone) this.select<'one' | 'largest'>('Full Color At', [['one', 'Coefficient of 1'], ['largest', 'Largest Coefficient']], look.tone, (v) => set({ tone: v }));
+      if (look.tone) this.tipOnLast('Coefficient of 1 lets you compare orbitals with each other, but the colors are pale in a large molecule, whose coefficients are all small. Largest Coefficient gives the strongest lobe of this orbital the full color.');
+    }
     this.coefLabels(look, lobes, (v) => set({ coef: v }));
     if (lobes) {
       this.check('Perspective', !!look.near, (v) => set({ near: v }), 'Draw the lobes nearer to you larger and the farther ones smaller');
@@ -648,6 +653,10 @@ export class StylePanel {
         this.number('Farthest Lobes (%)', pc(far), 5, least, most, (v) => set({ far: v / 100 }), 'The size of the lobes farthest from you, as a percentage of Lobe Length. In a molecule less than two bonds deep the difference is smaller.');
         this.number('Nearest Lobes (%)', pc(near), 5, least, most, (v) => set({ nearest: v / 100 }), 'The size of the lobes nearest to you, as a percentage of Lobe Length. In a molecule less than two bonds deep the difference is smaller.');
       } else this.number('Lobe Scale (%)', pc(look.all ?? 1), 5, least, most, (v) => set({ all: v / 100 }), 'The size of all the lobes, as a percentage of Lobe Length');
+    }
+    if (lobes) {
+      this.select<'label' | 'center'>('Lobe Origin', [['label', 'Label Edge'], ['center', 'Atom Center']], look.center ? 'center' : 'label', (v) => set({ center: v === 'center' || undefined }));
+      this.tipOnLast('Where the lobes on an atom with a label start. Label Edge keeps them clear of the label. Atom Center has both lobes meet at the atom, as they do on a carbon, and makes the nearer lobes see-through so that the labels and bonds under them can be read.');
     }
     const atoms = objects.flatMap((o) => o.atoms.filter((a): a is number => a !== undefined)), flat = !atoms.some((id) => inPerspective(this.doc, id));
     // (a surface is always true to the angle a tilted molecule is seen at: its parts are where the atoms are in space)

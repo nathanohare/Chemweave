@@ -2,11 +2,13 @@
 // a small coefficient is not taken for none, or on every atom. They look like the predicted NMR shifts on
 // the drawing (ui/nmr-panel.ts), but are parts of the orbital's object, saved and printed with it.
 
-import type { Doc, OrbitalTag, Pin, Shape } from '../model';
+import type { Atom, Doc, OrbitalTag, Pin, Shape } from '../model';
 import type { Rect, Vec } from '../geom';
+import { carbonCharge } from '../render/carbon-charge';
 import { arialWidth } from '../text-metrics';
 import { ringsAmong } from './aromatic';
-import { hasLabel, labelGap, shapeCentre } from './orbitals';
+import { labelGap, labelRects, shapeCentre } from './orbitals';
+import { lobeRects } from './lobe-room';
 
 /** The gray of the numbers. */
 export const COEF_INK = '#555555';
@@ -52,35 +54,33 @@ function textSize(doc: Doc, text: NonNullable<Shape['text']>): { w: number; h: n
 export interface CoefLabel { atom: number; shape: Pick<Shape, 'text'>; was?: Vec; fixed?: boolean }
 
 /** How far off its atom a number may start, clear of the atom's label, in bond lengths. */
-const ROOMS = [0.2, 0.45, 0.75, 1.1, 1.5];
+const ROOMS = [0.2, 0.45, 0.75, 1.1, 1.5, 2, 2.6, 3.3];
 
 /**
  * Where each number's middle goes: where it was, unless a bond, a label or a lobe is there now that wasn't put under it by hand; else beside its
- * atom, in the widest space round it, outside its rings and away from the middle of the system.
+ * atom, in the widest space round it, outside its rings and away from the middle of the system. `surfaces`: the outlines of a blended one.
  */
-export function placeCoefs(doc: Doc, labels: CoefLabel[], atoms: readonly number[], lobes: readonly Pick<Shape, 'x1' | 'y1' | 'x2' | 'y2' | 'rot'>[]): Vec[] {
+export function placeCoefs(doc: Doc, labels: CoefLabel[], atoms: readonly number[], lobes: readonly (Pick<Shape, 'x1' | 'y1' | 'x2' | 'y2' | 'rot'> & { on?: number })[], surfaces: readonly Vec[][] = []): Vec[] {
   if (!labels.length) return [];
   const L = doc.style.bondLength, pad = 1.2 * Math.max(1, doc.style.lineWidth), taken: Rect[] = [];
   const mid = atoms.map((id) => doc.atoms.get(id)!).reduce((t, a) => ({ x: t.x + a.x / atoms.length, y: t.y + a.y / atoms.length }), { x: 0, y: 0 });
+  const label = new Map<number, Rect[]>(), labelOf = (a: Atom) => { let l = label.get(a.id); if (!l) label.set(a.id, (l = [...labelRects(doc, a, lobes.filter((s) => s.on === a.id).flatMap((s) => lobeRects(s, a))), ...(a.charge && !a.hideCharge && a.z === 6 && !a.label ? [signBox(carbonCharge(doc, a))] : [])])); return l; };
+  const over = surfaces.map((l) => ({ l, x1: Math.min(...l.map((p) => p.x)), y1: Math.min(...l.map((p) => p.y)), x2: Math.max(...l.map((p) => p.x)), y2: Math.max(...l.map((p) => p.y)) }));
   const signs = [...doc.shapes.values()].filter((s) => s.kind === 'symbol').map(shapeCentre);
-  const solid = lobes.map((s) => { const r = ((s.rot ?? 0) * Math.PI) / 180, wide = Math.abs(s.x2 - s.x1) / 2 + 1, long = Math.abs(s.y2 - s.y1) / 2 + 1; return { m: shapeCentre(s), cos: Math.cos(r), sin: Math.sin(r), wide, long, reach: Math.max(wide, long) }; });
+  const solid = lobes.flatMap((s) => { const a = (s.on === undefined ? undefined : doc.atoms.get(s.on)) ?? shapeCentre(s); return lobeRects(s, a).map((r): Rect => ({ x1: r.x1 + a.x - 1, y1: r.y1 + a.y - 1, x2: r.x2 + a.x + 1, y2: r.y2 + a.y + 1 })).reduce<{ all: Rect; parts: Rect[] }[]>((l, r, i) => { if (!i) return [{ all: { ...r }, parts: [r] }]; const { all, parts } = l[0]; all.x1 = Math.min(all.x1, r.x1); all.y1 = Math.min(all.y1, r.y1); all.x2 = Math.max(all.x2, r.x2); all.y2 = Math.max(all.y2, r.y2); parts.push(r); return l; }, []); });
   const boxOf = (l: CoefLabel): ((at: Vec) => Rect) => { const { w, h } = textSize(doc, l.shape.text!); return (at) => ({ x1: at.x - w / 2, y1: at.y - h / 2, x2: at.x + w / 2, y2: at.y + h / 2 }); };
-  /** What there is within `far` of a point, and how much of it is under a number there: a line or another number makes it unreadable, a lobe less so. */
+  /** What there is within `far` of a point, and how much of it is under a number there: each thing counts once. */
   const near = (c0: Vec, far: number): { atoms: Vec[]; under: (b: Rect) => number } => {
     const close = doc.atomsNear(c0, far + 2 * L), lines = [...new Set(close.flatMap((a) => doc.adj.get(a.id) ?? []))].map((id) => { const b = doc.bonds.get(id)!; return [doc.atoms.get(b.a1)!, doc.atoms.get(b.a2)!] as const; });
-    const labelled = close.filter((a) => hasLabel(doc, a)), round = solid.filter((s) => Math.hypot(s.m.x - c0.x, s.m.y - c0.y) < far + s.reach);
+    const labels = close.flatMap(labelOf), round = solid.filter(({ all }) => all.x1 < c0.x + far && all.x2 > c0.x - far && all.y1 < c0.y + far && all.y2 > c0.y - far);
     return { atoms: close, under: (b) => {
       const within = (p: Vec, room: number) => p.x > b.x1 - room && p.x < b.x2 + room && p.y > b.y1 - room && p.y < b.y2 + room;
       let n = taken.filter((t) => t.x1 < b.x2 + 1 && t.x2 > b.x1 - 1 && t.y1 < b.y2 + 1 && t.y2 > b.y1 - 1).length + signs.filter((p) => within(p, 2)).length;
-      for (const a of labelled) if (within(a, 0.45 * doc.style.labelSize)) n++;
+      for (const r of labels) if (r.x1 < b.x2 + 1 && r.x2 > b.x1 - 1 && r.y1 < b.y2 + 1 && r.y2 > b.y1 - 1) n++;
       for (const [p, q] of lines) if (crosses(p, q, b, pad)) n++;
-      const cy = (b.y1 + b.y2) / 2;
-      for (const s of round) {
-        if (s.m.x + s.reach < b.x1 || s.m.x - s.reach > b.x2 || s.m.y + s.reach < b.y1 || s.m.y - s.reach > b.y2) continue;
-        let on = false;
-        for (let k = 0; k <= 6 && !on; k++) for (const y of [b.y1, cy, b.y2]) { const dx = b.x1 + ((b.x2 - b.x1) * k) / 6 - s.m.x, dy = y - s.m.y; if (((dx * s.cos + dy * s.sin) / s.wide) ** 2 + ((-dx * s.sin + dy * s.cos) / s.long) ** 2 < 1) { on = true; break; } }
-        if (on) n += 0.5;
-      }
+      const hits = (r: Rect) => r.x1 < b.x2 && r.x2 > b.x1 && r.y1 < b.y2 && r.y2 > b.y1;
+      for (const s of round) if (hits(s.all) && s.parts.some(hits)) n++;
+      for (const s of over) if (s.x1 < b.x2 && s.x2 > b.x1 && s.y1 < b.y2 && s.y2 > b.y1 && [b.x1, (b.x1 + b.x2) / 2, b.x2].some((x) => [b.y1, b.y2].some((y) => inside({ x, y }, s.l)))) { n++; break; }
       return n;
     } };
   };
@@ -96,7 +96,7 @@ export function placeCoefs(doc: Doc, labels: CoefLabel[], atoms: readonly number
   const around = [...new Set(todo.flatMap((i) => doc.adj.get(labels[i].atom) ?? []))], rings = around.length ? ringsAmong(doc, around).map((r) => r.map((id) => doc.atoms.get(id)!)) : [];
   for (const i of todo) {
     const l = labels[i], a = doc.atoms.get(l.atom)!, gap = labelGap(doc, l.atom), bonds = doc.neighbors(l.atom).map((n) => Math.atan2(n.y - a.y, n.x - a.x));
-    const away = Math.hypot(a.x - mid.x, a.y - mid.y) > 0.05 * L ? Math.atan2(a.y - mid.y, a.x - mid.x) : -Math.PI / 2, box = boxOf(l), zero = box({ x: 0, y: 0 }), here = near(a, 2.5 * L + 2 * zero.x2);
+    const away = Math.hypot(a.x - mid.x, a.y - mid.y) > 0.05 * L ? Math.atan2(a.y - mid.y, a.x - mid.x) : -Math.PI / 2, box = boxOf(l), zero = box({ x: 0, y: 0 }), here = near(a, 4 * L + 2 * zero.x2);
     let best = a as Vec, least = Infinity;
     // (nearer its own atom than any other, or it would be read as that one's; from its first bond on, so that the same drawing rotated has them in the same places)
     for (let k = 0; k < 24; k++) {
@@ -110,7 +110,7 @@ export function placeCoefs(doc: Doc, labels: CoefLabel[], atoms: readonly number
         if (cost >= least - 1e-6) break;
         if (rings.some((r) => inside(at, r))) cost += 4;
         if (here.atoms.some((o) => o !== a && Math.hypot(at.x - o.x, at.y - o.y) < own)) cost += 8;
-        if (cost < least - 1e-6) cost += 10 * here.under(box(at));
+        if (cost < least - 1e-6) cost += 30 * here.under(box(at));
         if (cost < least - 1e-6) { least = cost; best = at; }
       }
     }
@@ -118,6 +118,20 @@ export function placeCoefs(doc: Doc, labels: CoefLabel[], atoms: readonly number
     taken.push(box(best));
   }
   return out;
+}
+
+const signBox = ({ at, size }: { at: Vec; size: number }): Rect => ({ x1: at.x - 0.35 * size, y1: at.y - 0.35 * size, x2: at.x + 0.35 * size, y2: at.y + 0.35 * size });
+
+/**
+ * The line from a number to its atom, for one that is not right beside it: moved by hand, or put where there was room.
+ * From the edge of the number to the atom's bonds or label; null where the number is beside its atom.
+ */
+export function coefLeader(doc: Doc, s: Shape): [Vec, Vec] | null {
+  const a = s.orb?.pi?.mark && s.text && s.pin?.on === 'atom' ? doc.atoms.get(s.pin.ref[0]) : undefined;
+  if (!a) return null;
+  const c = shapeCentre(s), d = Math.hypot(c.x - a.x, c.y - a.y), u = { x: (c.x - a.x) / (d || 1), y: (c.y - a.y) / (d || 1) }, { w, h } = textSize(doc, s.text!);
+  const from = labelGap(doc, a.id)(u), to = d - Math.min(Math.abs(u.x) > 1e-6 ? w / 2 / Math.abs(u.x) : Infinity, Math.abs(u.y) > 1e-6 ? h / 2 / Math.abs(u.y) : Infinity) - 1;
+  return to - from > 0.35 * doc.style.bondLength ? [{ x: a.x + u.x * to, y: a.y + u.y * to }, { x: a.x + u.x * from, y: a.y + u.y * from }] : null;
 }
 
 /** Whether a line comes within `pad` of a box (the part of it inside the box's sides: Liang and Barsky's clipping). */

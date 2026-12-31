@@ -12,7 +12,7 @@ import { atomNormal, awayFromBonds, inPerspective, intoFrame, outOfFrame } from 
 import { angleOfDir, belongsOver, labelGap, offLabels, orbitalAtom, orbitalDepths, orbitalPartsOf, orbitalShapes, pinIn3d, readOrbital, shapeCentre, startNow, turnedOnPage, type OrbitalKind, type OrbitalSpec } from './orbitals';
 import { apply, type M3, type V3 } from './perspective';
 import { asHybrid } from './hybrid';
-import { atomsKey, clearNodes, isMark, isPiPart, keepPlace, pageAngle, refitPi, shows } from './pi-orbitals';
+import { atomsKey, clearNodes, isMark, isPiPart, keepPlace, pageAngle, refitPi, seeThrough, shows } from './pi-orbitals';
 import { pinHeld, shapeAxis } from './pins';
 
 type Before = ReadonlyMap<string, Entity | null>;
@@ -100,7 +100,8 @@ function keepOver(doc: Doc): void {
     const over = belongsOver(doc, s, inPerspective(doc, s.pin.ref[0]));
     if (over === undefined || over === !!s.orb.front) continue;
     const { front: _, ...orb } = s.orb;
-    doc.updateShape(s.id, { orb: over ? { ...orb, front: true } : orb, stack: undefined });
+    const now = over ? { ...orb, front: true } : orb, same = Math.abs((s.transparency ?? 0) - (seeThrough(s.orb) ?? 0)) < 1e-6;
+    doc.updateShape(s.id, { orb: now, stack: undefined, ...(s.orb.pi?.center && same ? { transparency: seeThrough(now), ...(s.lineTransparency === s.transparency ? { lineTransparency: seeThrough(now) } : {}) } : {}) });
   }
 }
 
@@ -108,7 +109,7 @@ function keepOver(doc: Doc): void {
 function keepClear(doc: Doc): void {
   const gaps = new Map<number, ReturnType<typeof labelGap>>();
   for (const s of [...doc.shapes.values()]) {
-    if (s.kind !== 'geo' || s.orb?.gap === undefined || s.pin?.on !== 'atom' || !doc.atoms.has(s.pin.ref[0])) continue;
+    if (s.kind !== 'geo' || s.orb?.gap === undefined || s.orb.pi?.center || s.pin?.on !== 'atom' || !doc.atoms.has(s.pin.ref[0])) continue;
     const id = s.pin.ref[0], gap = gaps.get(id) ?? labelGap(doc, id), axis = shapeAxis(s)!;
     gaps.set(id, gap);
     const to = startNow(s, gap), by = to - s.orb.gap;
