@@ -1,4 +1,4 @@
 Fixed: Animate Reaction: a group that replaces another on a ring also stays on the same ring carbon where the two share an atom. Phenylboronic acid to phenol, with the ring drawn turned, put the OH on a different carbon.
 Fixed: Canvas: Draw Next Intermediate keeps the hydrogens of every carbon of an allyl, a dienyl or a longer ligand on a metal. An attack on the middle carbon of an allyl drawn with 1½ bonds had added a hydrogen to each end.
-Fixed: Canvas: Draw Next Intermediate says so, and draws nothing, where the arrows would change the hydrogens on a metal's ligand. An attack on a carbon of an allyl's double bond, with the double bond left in place, had lost that carbon a hydrogen.
-Fixed: Canvas: Expand Label on a mapped label such as CONH moves its atom number with its map number, so Clear Atom Map gives back the number it had.
+Fixed: Canvas: Draw Next Intermediate says so, and draws nothing, where the arrows would change the hydrogens on a metal's ligand. An attack on a carbon of an allyl's double bond, with the double bond left in place, had cost that carbon a hydrogen. It also asks for a line to each carbon where the metal is drawn on the ends of an allyl alone.
+Fixed: Canvas: Expand Label on a label between two bonds, such as CONH, moves its atom number to its first atom with the map number, so Clear Atom Map gives back the number it had.

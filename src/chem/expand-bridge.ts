@@ -146,9 +146,9 @@ export function expandBetween(doc: Doc, id: number): number[] {
   let from = here;
   for (const to of chain) { grow(from, to, next[from].find((x) => x.to === to)!.order, from === here ? turned(here, kept, sub(a, start)) : undefined); from = to; }
   // then the side of the structure past it, turned to carry on from its last atom
-  // (the atom map the label carries, with the number that shows it, is its first atom's, the C of CONH, as a file writes it: it goes
+  // (the atom map and number the label carries are its first atom's, the C of CONH, as a file writes it: it goes
   // there, not to whichever end the chain was grown from)
-  if (a.mapNo !== undefined && here !== 0 && ids[0] !== undefined && ids[0] !== id) {
+  if (here !== 0 && ids[0] !== undefined && ids[0] !== id) {
     const { mapNo, ownNumber, atomNumber, showNumber, numberLabel } = a;
     doc.updateAtom(id, { mapNo: undefined, ownNumber: undefined, atomNumber: undefined, showNumber: undefined, numberLabel: undefined });
     doc.updateAtom(ids[0], { mapNo, ownNumber, atomNumber, showNumber, numberLabel });

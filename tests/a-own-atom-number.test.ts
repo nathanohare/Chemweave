@@ -74,4 +74,16 @@ describe('an atom\'s own number and the atom map', () => {
       expect([...doc.atoms.values()].filter((a) => a.atomNumber !== undefined).map((a) => [a.z, a.atomNumber, !!a.showNumber]), `${left} ${right}`).toEqual([[6, '7', false]]);
     }
   });
+  it('Expand Label takes a number of a label that is not mapped to its first atom too', () => {
+    for (const [left, right] of [[1, 3], [3, 1]]) {
+      const doc = new Doc();
+      const id = doc.edit('Draw', () => {
+        const row = Array.from({ length: left + 1 + right }, (_, i) => doc.addAtom(20 + 12 * i, 20 + 7 * (i % 2), 6, i === left ? { label: 'CONH', atomNumber: '7', showNumber: true } : {}).id);
+        row.slice(1).forEach((x, i) => doc.addBond(row[i], x));
+        return row[left];
+      });
+      doc.edit('Expand Label', () => { expandBetween(doc, id); });
+      expect([...doc.atoms.values()].filter((a) => a.atomNumber !== undefined || a.showNumber).map((a) => [a.z, a.atomNumber, a.showNumber]), `${left} ${right}`).toEqual([[6, '7', true]]);
+    }
+  });
 });

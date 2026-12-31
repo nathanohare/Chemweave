@@ -76,7 +76,7 @@ const CASES: [string, string[], Groups, Groups][] = [
   ['3-bromotoluene to 3-methylphenol', C6, { 0: ['Br'], 2: ['C'] }, { 0: ['O'], 2: ['C'] }],
   ['3-bromopyridine to nicotinonitrile', ['C', 'C', 'N', 'C', 'C', 'C'], { 0: ['Br'] }, { 0: ['C', '#N'] }],
   ['1-bromo-4-chlorobenzene to 4-chlorobenzonitrile', C6, { 0: ['Br'], 3: ['Cl'] }, { 0: ['C', '#N'], 3: ['Cl'] }],
-  // (a boronic acid is oxidized where its boron was: ibid., ch. 19; one of its two O is laid over the phenol's)
+  // (a boronic acid is oxidized where its boron was: Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., 2012, ch. 19; one of its two O is laid over the phenol's)
   ['phenylboronic acid to phenol', C6, { 0: ['B', '(O', 'O'] }, { 0: ['O'] }],
   ['4-methylphenylboronic acid to 4-methylphenol', C6, { 0: ['B', '(O', 'O'], 3: ['C'] }, { 0: ['O'], 3: ['C'] }],
   ['3-methylphenylboronic acid to 3-methylphenol', C6, { 0: ['B', '(O', 'O'], 2: ['C'] }, { 0: ['O'], 2: ['C'] }],

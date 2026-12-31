@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { bondHapto } from '../src/chem/hapto';
 import { pushArrow, pushPins, type PushEnd } from '../src/chem/mechanism';
-import { LIGAND_UNDRAWN, productDrawing, pushArrowsOf, readPushes } from '../src/chem/push-electrons';
+import { LIGAND_UNCLEAR, LIGAND_UNDRAWN, productDrawing, pushArrowsOf, readPushes } from '../src/chem/push-electrons';
 import { plainMeasure } from '../src/chem/reaction';
 import { implicitHydrogens } from '../src/chem/elements';
 import { Doc, type Arrow, type Atom } from '../src/model';
@@ -76,7 +76,7 @@ describe('Draw Next Intermediate of a double bond on a metal', () => {
     expect(step(three, ['ab1.5', 'bc1.5', 'Ma', 'Mb', 'Mc'], ['N>a', 'a-M>M'])).toEqual(fine('Mb0.5 Mc0.5 Na ab bc2', 'M-'));
     expect(step({ ...three, d: [6, 2.6, 0.5] }, ['ab1.5', 'bc1.5', 'cd1.5', 'Ma', 'Mb', 'Mc', 'Md'], ['N>a', 'a-M>M'])).toEqual(fine('Mb Mc Md Na ab bc1.5 cd1.5', 'M-'));
     // (the metal drawn on the two ends alone: an allyl, or a carbon chain with two bonds to the metal. Nothing is drawn)
-    for (const x of ['a', 'c']) expect(step(three, ['ab1.5', 'bc1.5', 'Ma', 'Mc'], [`N>${x}`, `${x}-M>M`]).said, x).toEqual([LIGAND_UNDRAWN]);
+    for (const x of ['a', 'c']) expect(step(three, ['ab1.5', 'bc1.5', 'Ma', 'Mc'], [`N>${x}`, `${x}-M>M`]).said, x).toEqual([LIGAND_UNCLEAR]);
   });
   it('keeps the hydrogens of the carbons that no arrow touches, whichever carbon of the ligand is attacked', () => {
     const at: Record<string, Place> = { a: [6, 0, 0], b: [6, 0.87, 0.5], c: [6, 1.73, 0], d: [6, 2.6, 0.5], e: [6, 3.46, 0], f: [6, 4.33, 0.5], g: [6, 5.2, 0], M: [46, 1.73, 2], N: [8, -1.4, 0, -1] };
@@ -92,6 +92,23 @@ describe('Draw Next Intermediate of a double bond on a metal', () => {
         expect(changed, `${chain} at ${x}: ${got.bonds}`).toEqual([]);
       }
     }
+  });
+  it('holds both carbons of the alkene that is left alike, whatever groups are on them', () => {
+    // (the skeletons of 2-methylallyl, 1,1-dimethylallyl and isoprene: made up, so no source is needed)
+    const at: Record<string, Place> = { a: [6, 0, 0], b: [6, 0.87, 0.5], c: [6, 1.73, 0], d: [6, 2.6, 0.5], m: [6, 0.87, -1], n: [6, -0.87, -0.5], o: [6, -0.87, 0.5], M: [46, 0.87, 2], N: [8, 3, 0, -1] };
+    const { a, b, c, m, n, o, M, N } = at, lines = ['Ma', 'Mb', 'Mc'];
+    for (const pi of [['ab2', 'bc'], ['ab1.5', 'bc1.5']]) {
+      expect(step({ a, b, c, m, M, N }, [...pi, 'bm', ...lines], ['N>c', 'c-M>M']), `${pi}`).toEqual(fine('Ma0.5 Mb0.5 Nc ab2 bc bm', 'M-'));
+      expect(step({ a, b, c, n, o, M, N }, [...pi, 'an', 'ao', ...lines], ['N>c', 'c-M>M']), `${pi}`).toEqual(fine('Ma0.5 Mb0.5 Nc ab2 an ao bc', 'M-'));
+      // (attacked in the middle, both ends keep a single bond)
+      if (pi[0] === 'ab1.5') expect(step({ a, b, c, m, M, N }, [...pi, 'bm', ...lines], ['N>b', 'b-M>M'])).toEqual(fine('Ma Mc Nb ab bc bm', 'M-'));
+    }
+    expect(step(at, ['ab2', 'bc', 'cd2', 'bm', 'M:abcd'], ['N>d', 'c-d>M']).bonds).toMatch(/^Ma Mb Mc /);
+  });
+  it('writes a carbene out beside a ring that a metal holds by its middle', () => {
+    const R = [0, 1, 2, 3, 4].map((i): Place => [6, Math.cos(1.2566 * i), Math.sin(1.2566 * i)]), [a, b, c, d, e] = R;
+    const got = step({ a, b, c, d, e, M: [44, 0, 3], x: [6, 2, 0, -1], y: [7, 3, 0, 1], z: [7, 4, 0], w: [6, 2, 1.2] }, ['ab2', 'bc', 'cd2', 'de', 'ae', 'M:abcde', 'ax', 'xy', 'xw', 'yz3'], ['x-y>y']);
+    expect(got.said).toEqual([]);
   });
   it('says so where an attack leaves a double bond in place that would have to give way', () => {
     // (four bonds and the hydrogen it had: the arrow belongs at the double bond)
