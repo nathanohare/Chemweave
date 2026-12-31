@@ -9,6 +9,8 @@ import { toMolfile, type MolExport } from '../chem/molfile';
 import { bracketedCopy, followBrackets } from '../chem/bracket-refit';
 import { layerByDepth } from '../chem/crossing';
 import { axesToCarry, carryAxes, type HeldAxes } from '../chem/orbital-follow';
+import { spaceOf } from '../chem/atom-place';
+import { bondRoom } from '../chem/bond-room';
 import { axesDiffer, drawnAxes } from '../chem/axis-keep';
 import { onlyAxesShown, redrawWedges, wedgeCentres } from '../chem/place3d';
 import { mirrorRule, stereoAnchor, turnedHDot } from '../chem/stereo';
@@ -73,7 +75,7 @@ export function structureKey(doc: Doc, ids: Iterable<number>): string {
  * '' when it can't be told (an end with no other neighbour, or one in line with the bond).
  */
 function cisTrans(doc: Doc, set: Set<number>, a1: number, a2: number): string {
-  const at = (id: number): V3 | null => { const a = doc.atoms.get(id); return a ? [a.x, a.y, a.depth ?? 0] : null; };
+  const at = (id: number): V3 | null => { const a = doc.atoms.get(id); return a ? spaceOf(a) : null; };
   const other = (end: number, partner: number): number | undefined => {
     let best: number | undefined;
     for (const bid of doc.adj.get(end) ?? []) {
@@ -159,7 +161,7 @@ function keepsWedges(pose: Pose, cues: DepthCues, ex: MolExport, L: number): boo
   return keepsStereo(M, cues, neighbours(pose.pts.length, pose.bonds), L);
 }
 
-const posOf = (doc: Doc, id: number): V3 => { const a = doc.atoms.get(id)!; return [a.x, a.y, a.depth ?? 0]; };
+const posOf = (doc: Doc, id: number): V3 => { return spaceOf(doc.atoms.get(id)!); };
 const median = (xs: number[]): number => { const s = [...xs].sort((p, q) => p - q); return s.length ? s[s.length >> 1] : 0; };
 
 /**
@@ -392,22 +394,23 @@ export class PerspectiveTurn {
     let unshown = 0;
     if (this.bracketed === undefined) this.bracketed = bracketedCopy(doc, new Set(this.atomIds));
     this.orbitals ??= axesToCarry(doc, this.pieces.map((p) => p.ids));
-    const axes: { held: HeldAxes[]; R: M3 }[] = [];
+    const axes: { held: HeldAxes[]; R: M3 }[] = [], upright = new Set<number>();
     for (const [k, piece] of this.pieces.entries()) {
       // (a sheet is never left exactly edge-on, where its wedges would be for neither face)
       let R = piece.solid || !piece.normal ? turn : clearOfEdge(turn, piece.normal, piece.width ?? 0);
       for (const n of piece.flats?.values() ?? []) R = clearOfEdge(R, n, doc.style.bondLength || 14.4);
       const pts = turnAbout(R, this.centre, piece.start);
       // (a Haworth projection only turned round on the page, or not at all, is still one)
-      const upright = !!piece.asDrawn && R[8] > 1 - 1e-9;
+      const asWas = !!piece.asDrawn && R[8] > 1 - 1e-9;
+      if (asWas) upright.add(k);
       piece.ids.forEach((id, i) => {
         if (!doc.atoms.has(id)) return;
-        const [x, y] = pts[i], depth = upright ? piece.depths?.get(id) : pts[i][2];
+        const [x, y] = pts[i], depth = asWas ? piece.depths?.get(id) : pts[i][2];
         // (ChemDraw's xyz has the reader at −z)
-        doc.updateAtom(id, { x, y, depth, xyz: depth === undefined ? undefined : [x, y, -depth] });
+        doc.updateAtom(id, { x, y, depth, nudge: undefined, xyz: depth === undefined ? undefined : [x, y, -depth] });
       });
       if (this.orbitals![k].length && piece.ids.some((id) => doc.atoms.get(id)?.depth !== undefined)) axes.push({ held: this.orbitals![k], R });
-      if (upright) {
+      if (asWas) {
         for (const [bid, was] of piece.asDrawn!) if (doc.bonds.has(bid)) doc.updateBond(bid, was);
         continue;
       }
@@ -438,6 +441,8 @@ export class PerspectiveTurn {
         }
       }
     }
+    // (atoms moved apart only once the wedges have been read from the true shape)
+    for (const [k, piece] of this.pieces.entries()) if (!upright.has(k)) for (const [id, p] of bondRoom(doc, piece.ids)) doc.updateAtom(id, p);
     // (once every structure is in its place: the drawing's shapes are gone through once, not for each)
     carryAxes(doc, axes);
     followBrackets(doc, this.bracketed, { turned: true, quick: !final });

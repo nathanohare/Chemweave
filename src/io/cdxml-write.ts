@@ -55,7 +55,7 @@ import { fillInk, fillShade, mix, shadeAt, ringShadowGroups, ringShadowSize, sha
 import { shapeShadow } from '../render/highlight-fx';
 import { parseColor } from '../render/vector';
 import { layoutTable, cellAlign, isCovered, spanOf, partAt, NOTE_SCALE } from '../table';
-import { MORE_TAG, atomMore, bondMore, captionMore, arrowMore, shapeMore, labelSeen, captionAt, textSeen, fragMore, fragPrint, fragParts, type BondZ, zPrint, type RefKind, type RefOut, type StereoSeen } from './cdxml-more';
+import { MORE_TAG, atomMore, bondMore, captionMore, arrowMore, shapeMore, labelSeen, captionAt, textSeen, fragMore, fragPrint, fragParts, type BondZ, type FragDepth, zPrint, type RefKind, type RefOut, type StereoSeen } from './cdxml-more';
 import { TABLE_TAG, TABLE_PART_TAG, cellLabelText, cellPageBox, gridOf, isTableGroup, savedBorders, tableMarks, type ReadCell, type TableTag } from './cdxml-table';
 import { bondLayer, crossingBondsCached, listedNearMisses } from '../chem/crossing';
 import { chargeShown } from '../chem/pins';
@@ -4475,7 +4475,7 @@ class CdxmlWriter {
     const named = (v: Record<string, unknown> | null, x: { grp?: number; grpName?: string }) => (x.grp !== undefined && typeof x.grpName === 'string' && x.grpName ? { ...(v ?? {}), gn: x.grpName } : v);
     // a structure's depths and bond places go in one tag on its <fragment> (fragMore), each atom's and bond's other settings on its own element
     const frags = new Set<Element>();
-    const atomAt = new Map<Element, { depth?: number }>();
+    const atomAt = new Map<Element, Atom>();
     const bondAt = new Map<Element, BondZ>();
     const fragOf = (e: Element): Element | null => { const f = e.parentNode as Element | null; return f && f.nodeName === 'fragment' ? f : null; };
     for (const a of doc.atoms.values()) {
@@ -4514,9 +4514,9 @@ class CdxmlWriter {
       if (shaped.get(b.a1)) { wedgedShape.add(f); frags.add(f); }
     }
     for (const f of frags) {
-      const depths: (number | null)[] = [], zs: BondZ[] = [];
+      const depths: (FragDepth | null)[] = [], zs: BondZ[] = [];
       for (let k = f.firstElementChild; k; k = k.nextElementSibling) {
-        if (k.nodeName === 'n') { const d = atomAt.get(k)?.depth; depths.push(d !== undefined && Number.isFinite(d) ? d : null); }
+        if (k.nodeName === 'n') { const a = atomAt.get(k), d = a?.depth; depths.push(d !== undefined && Number.isFinite(d) ? { depth: d, nudge: a!.nudge } : null); }
         else if (k.nodeName === 'b') zs.push(bondAt.get(k) ?? null);
       }
       put(f, fragMore(f, depths, zs, wedgedShape.has(f)));

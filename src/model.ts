@@ -217,6 +217,12 @@ export interface Atom {
    * cross, it decides which is in front (crossing.ts layerByDepth).
    */
   depth?: number;
+  /**
+   * How far along the page the atom is drawn from its place in space, in a structure turned in 3-D: moved
+   * so the bond between two labels shows (chem/bond-room.ts). x and y are where it is drawn; the next
+   * turn starts from its place in space (chem/atom-place.ts). Only with a depth.
+   */
+  nudge?: { dx: number; dy: number };
   /** A contracted label: the group it stands for, as SMILES from the atom where it joins (Chemistry > Contract Label). */
   group?: string;
   /**
@@ -3334,6 +3340,7 @@ export class Doc {
     if (!a) return;
     this.touch('a', id);
     const n = { ...a, ...patch, id };
+    if (n.nudge && n.depth === undefined) delete n.nudge;
     if (n.label !== a.label && !('ringH' in patch)) delete n.ringH;
     if (n.hybrid && !('hybrid' in patch) && (n.charge !== a.charge || n.radical !== a.radical)) { delete n.hybrid; if (!('hideCharge' in patch)) delete n.hideCharge; }
     // a contracted label's group belongs to the label it was made with: new label text (typed,

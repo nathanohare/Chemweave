@@ -31,6 +31,7 @@ import { compoundId, isCamera, keyRect, timedCamera, viewBetween, type CanvasDat
 export { compoundId };
 import { canvasBackgroundPicture, hasLook } from './canvas-look';
 import type { NotesLook } from './notes-look';
+import { nudgeOver } from '../chem/atom-place';
 
 /** One slide of a deck being saved (DeckData's), as far as a canvas slide's split needs it. */
 export interface SplitSlide {
@@ -201,7 +202,7 @@ function scaleToSlide(d: Doc, k: number, from: { x: number; y: number }): void {
     const q = a.xyz && at(a.xyz[0], a.xyz[1]);
     d.updateAtom(a.id, {
       ...at(a.x, a.y), ...(scaled && a.marginWidth !== undefined ? { marginWidth: a.marginWidth * k } : {}),
-      ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2] * k] as [number, number, number] } : {}), ...(scaled && a.depth !== undefined ? { depth: a.depth * k } : {}),
+      ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2] * k] as [number, number, number] } : {}), ...(scaled && a.depth !== undefined ? { depth: a.depth * k } : {}), ...nudgeOver(a, (p) => at(p.x, p.y)),
       ...(scaled ? scaleOwnLabels(a, k) : {}),
     });
   }

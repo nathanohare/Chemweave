@@ -129,13 +129,13 @@ function inMacrocycle(doc: Doc, bond: number): boolean {
  * (coordinators #1815), and a drawing seen edge-on shows nothing (#2098). False: it keeps them. Call inside an edit.
  */
 export function flatUnlessChanged(doc: Doc, atoms: readonly number[], flat: () => void): boolean {
-  const depths = atoms.map((id) => { const a = doc.atoms.get(id); return { id, depth: a?.depth, xyz: a?.xyz }; });
+  const depths = atoms.map((id) => { const a = doc.atoms.get(id); return { id, depth: a?.depth, xyz: a?.xyz, nudge: a?.nudge }; });
   if (depths.every((d) => d.depth === undefined && !d.xyz)) { flat(); return true; }
   const was = configurations(doc, atoms);
   flat();
   const now = configurations(doc, atoms);
   // (one written just as it was reads as it did, however unclear)
   if ([...was].every(([key, a]) => { const b = now.get(key); return b?.way === a.way && (b.sure || b.picture === a.picture); })) return true;
-  for (const { id, depth, xyz } of depths) if (doc.atoms.has(id)) doc.updateAtom(id, { depth, xyz });
+  for (const { id, depth, xyz, nudge } of depths) if (doc.atoms.has(id)) doc.updateAtom(id, { depth, xyz, nudge });
   return false;
 }

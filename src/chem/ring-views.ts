@@ -25,6 +25,7 @@ import { hasImplicitH, implicitHydrogens } from './elements';
 import { atomLabelGraph } from './labels';
 import { centreRank, mayHaveStereo, mirrorRule, stereoAnchor, stereoSense, MOST_GROUP_ATOMS, possibleStereocentres, turnedHDot } from './stereo';
 import { apply, centroid, cross3 as cross, faceTold, facingNormal, fitTurn, mostlyPlane, offPlane, sheetWidth, type M3 } from './perspective';
+import { spaceOf } from './atom-place';
 
 export type RingView = 'flat' | 'chair' | 'chair-flip' | 'boat';
 export const RING_VIEWS: RingView[] = ['flat', 'chair', 'chair-flip', 'boat'];
@@ -1108,7 +1109,7 @@ export function applyLayout(doc: Doc, lay: RingLayout): void {
     // atoms forget their 3-D places; its groups, still as turned, take theirs along, the reader at −z)
     const turned = doc.atoms.get(id)?.xyz !== undefined;
     const xyz: [number, number, number] | undefined = m.ring || m.depth === undefined ? undefined : [m.x, m.y, -m.depth];
-    doc.updateAtom(id, { x: m.x, y: m.y, depth: m.depth, ...(turned ? { xyz } : {}) });
+    doc.updateAtom(id, { x: m.x, y: m.y, depth: m.depth, nudge: undefined, ...(turned ? { xyz } : {}) });
   }
   followBrackets(doc, bracketed);
   // (a wavy bond the shape drew is marked on the bond, so undo, copy and a save keep it: drawn flat
@@ -1237,8 +1238,10 @@ export function sheetOf(doc: Doc, ids: number[], xy?: Vec[]): Sheet | null {
   const L = doc.style.bondLength || 14.4, tol = 1.5e-3 * L;
   const at: (V3 | null)[] = ids.map((id, i) => {
     const a = doc.atoms.get(id);
-    const p = xy?.[i] ?? a;
-    return a && p && a.depth !== undefined ? [p.x, p.y, a.depth] : null;
+    if (!a || a.depth === undefined) return null;
+    // (an atom moved along the page to show a bond lies in the sheet where it is in space)
+    const p = xy?.[i] ?? a, [x, y] = spaceOf({ x: p.x, y: p.y, depth: a.depth, nudge: a.nudge });
+    return [x, y, a.depth];
   });
   const deep = at.filter((p): p is V3 => !!p);
   if (deep.length < 3) return null;

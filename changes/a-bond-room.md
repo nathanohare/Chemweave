@@ -1,0 +1,1 @@
+Added: Canvas: when a structure is rotated in 3-D, two bonded atom labels, such as the N and O of a nitro group, are drawn slightly further apart so the bond between them stays visible. Rotating the structure back restores its shape. Settings ▸ Structure Drawing has a checkbox to turn this off.
