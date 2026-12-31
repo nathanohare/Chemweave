@@ -463,7 +463,7 @@ import { newArrowSizes, ACS_1996, ANSWERS_STEP, BOND_END_CHOICES, bondEndPrefs, 
 import { depthShadePrefs, type DepthShade } from './render/depth-shade';
 import { depthShadeFields } from './ui/depth-shade-fields';
 import { bondRoomPrefs } from './chem/bond-room';
-import { piTiltPrefs, tiltForPi, turnKeepsStereo } from './editor/pi-tilt';
+import { applyTilt, piTiltPrefs, tiltForPi, turnKeepsStereo } from './editor/pi-tilt';
 import { spaceOf } from './chem/atom-place';
 import { emptyTable, tableFromCells } from './table';
 import type { ArrowKind, OleMark, TableData } from './model';
@@ -2815,7 +2815,7 @@ function restyleOrbitals(list: Shape[][], patch: Partial<OrbitalSpec>, autoAngle
 }
 
 /** Chemistry ▸ Orbitals ▸ π Molecular Orbitals: the Hückel orbitals of each π system the selected atoms are in, starting with the HOMO. */
-function insertPiOrbitals(): void {
+async function insertPiOrbitals(): Promise<void> {
   finishTyping();
   const picked = new Set(editor.sel.atoms);
   for (const id of editor.sel.bonds) { const b = doc.bonds.get(id); if (b) picked.add(b.a1).add(b.a2); }
@@ -2825,12 +2825,15 @@ function insertPiOrbitals(): void {
   if (typeof got === 'string') { flash(NO_PI[got]); return; }
   if (got.length > MOST_PI) { flash(`The selection has ${got.length} separate π systems. Select up to ${MOST_PI}.`); return; }
   // one that has its orbitals already is selected, to change them, not drawn over
-  let left = 0;
   const made: number[] = [], there = new Map(orbitalsAmong(doc, doc.shapes.keys()).filter((parts) => isPiPart(parts[0])).map((parts) => [atomsKey(parts), parts]));
   const next = got.filter((s) => { const has = there.get(s.atoms.map((a) => a.id).sort((a, b) => a - b).join()); if (has) pushAll(made, has.map((x) => x.id)); return !has; });
+  // (not a locked structure, nor one with orbitals on it: it stays as it was when they were drawn)
+  const drawn = new Set([...there.keys()].flatMap((key) => key.split(',').flatMap((id) => (doc.atoms.has(+id) ? [...doc.fragmentOf(+id)] : []))));
+  const under = piTiltPrefs.on ? next.filter((s) => solvePi(s)).map((s) => editor.notHeld(s.atoms.map((a) => a.id))).filter((ids) => ids.length && !drawn.has(ids[0])) : [];
+  const tilt = under.length ? await whileStill('The orbitals were not added', () => tiltForPi(doc, under, chemSmiles)) : null;
+  if (under.length && !tilt) return;
   if (next.length) doc.edit('π Molecular Orbitals', () => {
-    // (not a locked structure, nor one with orbitals on it: it stays as it was when they were drawn)
-    if (piTiltPrefs.on) { const drawn = new Set([...there.keys()].flatMap((key) => key.split(',').flatMap((id) => (doc.atoms.has(+id) ? [...doc.fragmentOf(+id)] : [])))); left = tiltForPi(doc, next.filter((s) => solvePi(s)).map((s) => editor.notHeld(s.atoms.map((a) => a.id))).filter((ids) => ids.length && !drawn.has(ids[0]))); }
+    if (tilt) applyTilt(doc, tilt);
     for (const system of next) {
       const whole = piSystems(doc, system.atoms.map((a) => a.id)), part = typeof whole !== 'string' && whole.some((s) => s.atoms.length > system.atoms.length && s.atoms.some((a) => a.id === system.atoms[0].id));
       const r = solvePi(system)?.result;
@@ -2844,7 +2847,24 @@ function insertPiOrbitals(): void {
   editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set(made) };
   editor.changed();
   revealStylePanel();
+  const left = tilt?.left ?? 0;
   if (left) flash(`${left > 1 ? `${left} molecules were` : 'The molecule was'} not tilted: a stereocenter or double bond can't be drawn clearly once it is tilted.`, 6000);
+}
+/** The chemistry engine's reading of a molfile, by which a tilt must leave the compound as it is. */
+const chemSmiles = (molblock: string): Promise<string | null> => chem.molToSmiles(molblock);
+/** Whether a tilt is being checked: the command pressed again meanwhile waits for nothing more. */
+let tiltAsked = false;
+/** Wait for what a tilt is to be; null, with the reason said (`not`: what didn't happen), if the drawing was changed or left meanwhile. */
+async function whileStill<T>(not: string, get: () => Promise<T>): Promise<T | null> {
+  if (tiltAsked) return null;
+  const key = doc.contentsKey, stamp = doc.stamp;
+  tiltAsked = true;
+  try {
+    const got = await get();
+    if (doc.contentsKey === key && doc.stamp === stamp) return got;
+    flash(`${not}: the drawing changed meanwhile. Try again.`, 6000);
+    return null;
+  } finally { tiltAsked = false; }
 }
 /** The most π systems given orbitals at once. */
 const MOST_PI = 12;
@@ -2868,7 +2888,7 @@ function restylePi(ids: number[], look: PiPatch, settings?: PiSettings): void {
 }
 
 /** Tilt Molecule: the structures under some orbitals leaned back from the page, so the lobes above and below them show. */
-function tiltForOrbitals(under: number[]): void {
+async function tiltForOrbitals(under: number[]): Promise<void> {
   // (orbitals can be selected while Lock Structures holds the structure they are on)
   const atomIds = editor.notHeld(under);
   if (atomIds.length < under.length) flash(atomIds.length ? 'The locked structures were left as they are.' : editor.structuresLocked ? LOCKED_WHY : 'The structure is in a locked figure: unlock the figure to tilt it.', 6000);
@@ -2877,7 +2897,9 @@ function tiltForOrbitals(under: number[]): void {
   const z = clearTurn(structures.map((ids) => ids.filter((a) => on.has(a)).map((a) => { const [x, y] = spaceOf(doc.atoms.get(a)!); return { x, y }; })), 0.5 * doc.style.bondLength);
   const R = times(turnX((-68 * Math.PI) / 180), turnZ((z * Math.PI) / 180));
   // (a Haworth projection's groups can come to lie one over another)
-  const kept = structures.filter((ids) => turnKeepsStereo(doc, ids, R));
+  const keeps = await whileStill('The molecule was not tilted', () => Promise.all(structures.map((ids) => turnKeepsStereo(doc, ids, R, chemSmiles))));
+  if (!keeps) return;
+  const kept = structures.filter((_, i) => keeps[i]);
   if (kept.length < structures.length) flash(`${kept.length ? 'Some molecules were' : 'The molecule was'} not tilted: a stereocenter or double bond can't be drawn clearly from that angle. Use the Perspective tool to choose another.`, 6000);
   if (!kept.length) return;
   doc.edit('Tilt Molecule', () => { sheetTurn(doc, kept.flat()).apply(doc, R, true); });
@@ -17958,7 +17980,7 @@ const COMMANDS: Record<string, () => unknown> = {
   'mo-diagram': () => void plateFigure('mo', null),
   'd-orbital-splitting': () => void dSplitDiagram(null),
   'p-orbitals': () => void insertOrbital(true),
-  'pi-orbitals': () => insertPiOrbitals(),
+  'pi-orbitals': () => void insertPiOrbitals(),
   orbital: () => void insertOrbital(false),
   gel: () => void plateFigure('gel', null),
   'crystal-structure': () => void plateFigure('crystal', null),
@@ -24125,7 +24147,7 @@ stylePanel.orbital = {
   edit: () => void editOrbital(),
   restyle: (ids, patch) => restyleOrbitals(orbitalsAmong(doc, ids), patch),
 };
-stylePanel.pi = { restyle: restylePi, tilt: tiltForOrbitals, mark: (ids) => editor.markAtoms(ids) };
+stylePanel.pi = { restyle: restylePi, tilt: (ids) => void tiltForOrbitals(ids), mark: (ids) => editor.markAtoms(ids) };
 stylePanel.energy = {
   edit: (id) => void energyDiagram(id),
   restyle: (id, patch, onto) => { const d = doc.shapes.get(id)?.energy; if (d) editor.putEnergyDiagram({ ...d, ...patch }, pasteCentre(), id, undefined, onto); },

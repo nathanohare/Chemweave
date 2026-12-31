@@ -1,0 +1,1 @@
+Fixed: Canvas: tilting a molecule for its π orbitals, automatically or with Tilt Molecule, no longer changes or loses a stereocenter whose bonds are drawn nearly in a straight line, or one in a label such as CHMe, and gives no E or Z to a double bond drawn without one. Where that would happen, the molecule stays flat and a message says so.

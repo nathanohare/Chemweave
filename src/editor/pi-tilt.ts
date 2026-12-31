@@ -4,6 +4,7 @@
 import type { Doc } from '../model';
 import { spaceOf } from '../chem/atom-place';
 import { inPerspective } from '../chem/atom-frame';
+import { toMolfile } from '../chem/molfile';
 import { clearTurn } from '../chem/pi-orbitals';
 import { haworthFaces } from '../chem/haworth';
 import { structuresCopy } from '../chem/ring-views';
@@ -11,7 +12,7 @@ import { possibleStereocentres } from '../chem/stereo';
 import { sameConfigurations } from '../chem/shown-molecule';
 import { times, turnX, turnZ, type M3 } from '../chem/perspective';
 import { pushAll } from '../io/min-max';
-import { sheetTurn } from './perspective';
+import { sameCompound, sheetTurn, type PerspectiveHost } from './perspective';
 
 /** Settings ▸ Structure Drawing: tilt a flat molecule as it is given π orbitals. */
 export const piTiltPrefs = { on: true };
@@ -19,35 +20,53 @@ export const piTiltPrefs = { on: true };
 /** How far it leans back, in degrees: enough for the lobes to be read as standing on it, with the drawing still easy to read. */
 export const PI_TILT = 30;
 
+/** Structures to tilt, and how far each turns; `left`: how many stay flat, as tilted they would no longer show each stereocenter and double bond as drawn. */
+export interface PiTilt { turns: { ids: Set<number>; R: M3 }[]; left: number }
+
 /**
- * Tilt the structures that these π systems (the atoms of each) are in, inside an edit: each rotated on the page only as far
+ * How the structures that these π systems (the atoms of each) are in are to be tilted (applyTilt): each rotated on the page only as far
  * as its π atoms need to stand clear of each other's lobes, then leaned back. One that is in perspective already keeps
  * the view it was given, as a Haworth, Fischer or Newman projection does, and one that is all on a line (ethylene, an alkyne) has no plane to lean.
- * Returns how many had to stay flat: leaned back, they would no longer show each stereocenter and double bond as drawn.
  */
-export function tiltForPi(doc: Doc, systems: readonly (readonly number[])[]): number {
+export async function tiltForPi(doc: Doc, systems: readonly (readonly number[])[], smiles: Smiles): Promise<PiTilt> {
   const under = new Map<number, { all: Set<number>; own: number[] }>();
   for (const ids of systems) {
     const all = doc.fragmentOf(ids[0]), key = Math.min(...all), s = under.get(key);
     if (s) pushAll(s.own, ids); else under.set(key, { all, own: [...ids] });
   }
-  let left = 0;
+  const turns: PiTilt['turns'] = [];
   for (const { all, own } of under.values()) {
     if ([...all].some((id) => inPerspective(doc, id)) || own.every((id) => onLine(doc, id)) || isProjection(doc, all)) continue;
     const at = own.map((id) => { const [x, y] = spaceOf(doc.atoms.get(id)!); return { x, y }; });
     const z = clearTurn([at], 0.5 * doc.style.bondLength, 0.002);
-    const R = times(turnX((-PI_TILT * Math.PI) / 180), turnZ((z * Math.PI) / 180));
-    if (turnKeepsStereo(doc, all, R)) sheetTurn(doc, all).apply(doc, R, true); else left++;
+    turns.push({ ids: all, R: times(turnX((-PI_TILT * Math.PI) / 180), turnZ((z * Math.PI) / 180)) });
   }
-  return left;
+  const kept = await Promise.all(turns.map(({ ids, R }) => turnKeepsStereo(doc, ids, R, smiles)));
+  return { turns: turns.filter((_, i) => kept[i]), left: kept.filter((k) => !k).length };
 }
 
-/** Whether this structure, turned so, would still show each stereocenter and double bond as it does now: tried on a copy. */
-export function turnKeepsStereo(doc: Doc, atoms: Iterable<number>, R: M3): boolean {
-  const copy = structuresCopy(doc, atoms), ids = [...copy.atoms.keys()];
+/** Tilt them, inside an edit. */
+export function applyTilt(doc: Doc, tilt: PiTilt): void {
+  for (const { ids, R } of tilt.turns) sheetTurn(doc, ids).apply(doc, R, true);
+}
+
+type Smiles = PerspectiveHost['smiles'];
+
+/**
+ * Whether this structure, turned so, would still be the same compound, tried on a copy: the chemistry engine, which R and S,
+ * E and Z, names and saved files go by, reads both drawings, so that no configuration changes, goes or appears. One that it
+ * still reads but that is no longer drawn clearly doesn't count as kept (sameConfigurations).
+ */
+export async function turnKeepsStereo(doc: Doc, atoms: Iterable<number>, R: M3, smiles: Smiles): Promise<boolean> {
+  const was = structuresCopy(doc, atoms), copy = structuresCopy(doc, atoms), ids = [...copy.atoms.keys()];
   let unshown = 0;
   copy.edit('Turn', () => { unshown = sheetTurn(copy, ids).apply(copy, R, true); });
-  return !unshown && sameConfigurations(doc, copy, ids);
+  if (unshown || !sameConfigurations(was, copy, ids)) return false;
+  // (with the hydrogens the turn drew to carry a wedge)
+  const read = (d: Doc) => smiles(toMolfile(d, [...d.atoms.keys()]).molblock).catch(() => null);
+  const [before, after] = await Promise.all([read(was), read(copy)]);
+  // (a drawing the engine can't read has no configuration to lose)
+  return !before || (!!after && sameCompound(before, after, smiles));
 }
 
 /** Whether a structure is drawn as a projection, which means what it does only as it lies on the page: a Haworth, Fischer or Newman projection. */
