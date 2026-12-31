@@ -145,6 +145,46 @@ describe('where resonance puts the charge', () => {
   });
 });
 
+// no source needed: which form is shown for a site drawn as an ion
+describe('a site drawn as its ion', () => {
+  it('highlights the minus itself where it sits between two lone pairs', async () => {
+    // an imide nitrogen in a five-membered ring, as if succinimide
+    const five = Array.from({ length: 5 }, (_, k): A => [0.85 * Math.cos(k * 72 * Math.PI / 180), 0.85 * Math.sin(k * 72 * Math.PI / 180), k ? 6 : 7]);
+    const { doc, ids } = build([...five, [0.6, 1.75, 8], [0.6, -1.75, 8]], [[0, 1], [1, 2], [2, 3], [3, 4], [4, 0], [1, 5, 2], [4, 6, 2]]);
+    const v = (await look(doc, { atom: ids[0], z: 7, form: 'base' })).views[0], minus = [...v.doc.shapes.values()].find((s) => s.symbol === 'Minus')!;
+    expect(v.glow.some((g) => Math.hypot((g.x1 + g.x2 - minus.x1 - minus.x2) / 2, (g.y1 + g.y2 - minus.y1 - minus.y2) / 2) < 0.01)).toBe(true);
+  });
+  it('an anion is its own conjugate base, and an ammonium has a neutral free base', async () => {
+    const o = ring([[0, 2, 8, { charge: -1 }]], [[1, 6]]), n = build([[0, 0], [0.87, 0.5, 7, { charge: 1 }]], [[0, 1]]);
+    expect((await look(o.doc, { atom: o.ids[6], z: 8, form: 'base' })).views[0].doc.atoms.get(o.ids[6])!.charge).toBe(-1);
+    const free = (await look(n.doc, { atom: n.ids[1], z: 7, form: 'free' })).views[0].doc;
+    expect([free.atoms.get(n.ids[1])!.charge, hydrogens(free, n.ids[1])]).toEqual([0, 2]);
+    expect((await look(n.doc, { atom: n.ids[1], z: 7, form: 'acid' })).views[0].doc.atoms.get(n.ids[1])!.charge).toBe(1);
+  });
+  it('no conjugate base of a boronic acid is made up', async () => {
+    const { doc, ids } = build([[0, 0], [0.87, 0.5, 5], [0.87, 1.5, 8], [1.73, 0, 8]], [[0, 1], [1, 2], [1, 3]]);
+    expect(await sitePreview(doc, { atom: ids[2], z: 8, form: 'base' }, layOut)).toBeNull();
+  });
+});
+
+it('4-hydroxy-4′-nitrobiphenyl: the charge is shown on the far nitro oxygen, though more ring carbons come first', async () => {
+  // Ref: the same text, ch. 8: a para nitro group takes the charge onto its oxygens, here through both rings
+  const far: A[] = hexagon.map(([x, y]) => [x, y - 3]);
+  const { doc, ids } = build([...hexagon, up, ...far, [0, -5, 7, { charge: 1 }], [-0.87, -5.5, 8], [0.87, -5.5, 8, { charge: -1 }]],
+    [...kekule, [1, 6], [4, 8], ...kekule.map(([a, b, o]): B => [a + 7, b + 7, o]), [11, 13], [13, 14, 2], [13, 15]]);
+  const v = (await look(doc, { atom: ids[6], z: 8, form: 'base', spread: true })).views;
+  expect(v.length).toBeLessThanOrEqual(6);
+  expect(v.map((x) => x.at)).toContain(ids[14]);
+});
+
+it('draws out a CF₃ label for the dipoles inside it', async () => {
+  // trifluoroacetic acid with its CF3 typed as a label: three C–F dipoles
+  const { doc, ids } = build([[0, 0, 6, { label: 'CF3' }], [0.87, 0.5], [0.87, 1.5, 8], [1.73, 0, 8]], [[0, 1], [1, 2, 2], [1, 3]]);
+  const d: [number, number, number, number] = [ids[0], ids[0], 6, 9], v = (await look(doc, { atom: ids[3], z: 8, form: 'base', dipoles: [d, d, d] })).views[0];
+  expect(v.dipoles).toHaveLength(3);
+  expect(doc.atoms.get(ids[0])!.label).toBe('CF3');
+});
+
 it('draws a dipole beside its bond, the plus end by the positive atom', async () => {
   // fluoroacetic acid: F pulls on the carbon next to the acid
   const { doc, ids } = build([[0, 0, 9], [0.87, 0.5], [1.73, 0], [1.73, -1, 8], [2.6, 0.5, 8]], [[0, 1], [1, 2], [2, 3, 2], [2, 4]]);

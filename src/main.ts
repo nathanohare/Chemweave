@@ -439,7 +439,7 @@ import { closeResonanceCard, ResonanceTip, resonanceCardOpen, showPracticeCard, 
 import { resonanceOf, type NoResonance, type Resonance } from './chem/resonance';
 import { resonanceWithGroups } from './chem/resonance-groups';
 import { extent } from './chem/resonance-draw';
-import { sitePreview, type SitePreview } from './chem/conjugate-base';
+import { sitePreview, type Dipole, type SitePreview } from './chem/conjugate-base';
 import { drawHint, drawResonance, placePracticeCopy, type Hint } from './editor/resonance-place';
 import { ToolTip } from './ui/tool-tip';
 import { toolHelp, allKeys, statusHint, arrowHandleHelp, shapeHandleHelp, splitTitle, withoutKeys } from './ui/tool-help';
@@ -21587,10 +21587,10 @@ function markPka(site: HTMLElement | null, reason?: string): void {
 }
 
 /** The conjugate base (or the like) now shown in place of the structure, and the ones already worked out for this analysis. */
-const pkaShow = { key: '', step: 0, timer: 0, /** The line of the panel it is for. */ spot: null as Element | null, go: null as ((by: number) => void) | null, made: new WeakMap<object, Map<string, Promise<SitePreview | null>>>() };
+const pkaShow = { key: '', last: null as object | null, step: 0, timer: 0, /** The line of the panel it is for. */ spot: null as Element | null, go: null as ((by: number) => void) | null, made: new WeakMap<object, Map<string, Promise<SitePreview | null>>>() };
 function endPkaShow(): void {
   window.clearTimeout(pkaShow.timer);
-  pkaShow.key = ''; pkaShow.go = null; pkaShow.spot = null;
+  pkaShow.key = ''; pkaShow.go = null; pkaShow.spot = null; pkaShow.last = null;
   editor.showInPlace(null);
 }
 /** Show what a site, or one of its reasons, is about in place of the structure, stepping through resonance structures. */
@@ -21598,16 +21598,17 @@ async function showPka(site: HTMLElement, reason?: string): Promise<void> {
   const s = pkaSiteOf(site);
   if (!s || s.ids[s.sites[s.at].atom] === undefined || s.ids[s.sites[s.at].atom] < 0) return;
   const key = `${s.i}:${s.at}:${reason ?? ''}`;
-  if (pkaShow.key === key) return;
+  if (pkaShow.key === key && pkaShow.last === s.last && editor.hasInPlace) return;
   endPkaShow();
   pkaShow.key = key;
+  pkaShow.last = s.last;
   const p = pkaPreview(s.sites[s.at], reason), n = s.sites[s.at].atom;
   let made = pkaShow.made.get(s.last);
   if (!made) pkaShow.made.set(s.last, made = new Map());
   if (!made.has(key)) {
     made.set(key, sitePreview(doc, {
       atom: s.ids[n], z: elementNumber(s.symbols[n]) ?? 0, form: p.form, spread: p.spread,
-      dipoles: p.dipoles.flatMap(([a, b]) => s.drawn(a).flatMap((x) => s.drawn(b).map((y): [number, number] => [x, y]))), ions: p.ions.flatMap(s.drawn),
+      dipoles: p.dipoles.flatMap(([a, b]) => s.drawn(a).flatMap((x) => s.drawn(b).map((y): Dipole => [x, y, elementNumber(s.symbols[a]), elementNumber(s.symbols[b])]))), ions: p.ions.flatMap(s.drawn),
     }, layOutGroup, measureOf, '#0d7287').catch(() => null));
   }
   const v = await made.get(key)!;
@@ -21618,18 +21619,21 @@ async function showPka(site: HTMLElement, reason?: string): Promise<void> {
     const at = pkaShow.step;
     editor.showInPlace({ doc: v.views[at].doc, atoms: v.atoms, shapes: v.shapes, glow: v.views[at].glow, ring, box: v.box, label: pkaPreviewLabel(v.form, at, of), paint: drawDrawing });
   };
-  const step = (by: number) => { pkaShow.step = (pkaShow.step + by + of) % of; show(); };
+  const step = (by: number) => {
+    // (the drawing, the selection or the analysis changed since: what was shown is of a structure that may be gone)
+    if (!editor.hasInPlace || lastAnalysis !== s.last) { endPkaShow(); return; }
+    pkaShow.step = (pkaShow.step + by + of) % of; show(); };
   pkaShow.step = 0;
   show();
   if (of < 2) return;
   // (a step taken by hand stops it going on by itself)
   pkaShow.go = (by) => { window.clearTimeout(pkaShow.timer); step(by); };
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const next = () => { pkaShow.timer = window.setTimeout(() => { if (pkaShow.key !== key) return; step(1); next(); }, 1800); };
+  const next = () => { pkaShow.timer = window.setTimeout(() => { if (pkaShow.key !== key || pkaShow.last !== s.last) return; step(1); if (pkaShow.go) next(); }, 1800); };
   next();
 }
 /** What of the panel shows something on the drawing while it is pointed at: a site's line, or a reason. */
-const pkaSpot = (t: EventTarget | null) => (t instanceof Element ? t.closest<HTMLElement>('[data-pka-reason], [data-pka-site] > summary') : null);
+const pkaSpot = (t: EventTarget | null) => (t instanceof Element ? t.closest<HTMLElement>('[data-pka-reason], [data-pka-site] > summary, div[data-pka-site]') : null);
 for (const [over, out] of [['pointerover', 'pointerout'], ['focusin', 'focusout']]) {
   $('#analysis-body').addEventListener(over, (e) => {
     const spot = pkaSpot(e.target), site = spot?.closest<HTMLElement>('[data-pka-site]');
@@ -21648,16 +21652,19 @@ for (const [over, out] of [['pointerover', 'pointerout'], ['focusin', 'focusout'
 }
 $('#analysis-body').addEventListener('click', (e) => {
   if ((e.target as HTMLElement).closest('[data-pka-reason]')) { pkaShow.go?.(1); return; }
+  const line = (e.target as HTMLElement).closest<HTMLElement>('div[data-pka-site]');
+  if (line) { markPka(pkaMarked === line.dataset.pkaSite ? null : line); return; }
   const site = (e.target as HTMLElement).closest('summary')?.parentElement;
   // (the click comes before the section opens or closes)
   if (site instanceof HTMLDetailsElement && site.dataset.pkaSite) markPka(site.open ? null : site);
 });
 $('#analysis-body').addEventListener('keydown', (e) => {
   const by = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
-  if (!by || !pkaShow.go || !(e.target as HTMLElement).closest('[data-pka-reason]')) return;
+  // (kept from the drawing, which they would move, whether or not there is anything to step through)
+  if (!by || !(e.target as HTMLElement).closest('[data-pka-reason]')) return;
   e.preventDefault();
   e.stopPropagation();
-  pkaShow.go(by);
+  pkaShow.go?.(by);
 });
 // the same from the drawing: a marked site pointed at there, once the pointer rests on it
 let pkaRest = 0, pkaOver = -1;
@@ -22360,6 +22367,9 @@ async function runAnalysis(force: boolean): Promise<void> {
     }), notes);
   }).join('') + (more ? `<p class="muted small">and ${more} more selected (the first ${ANALYZED_AT_ONCE} are analyzed)</p>` : '');
   reopenSections(panel, wasOpen, sameAsShown);
+  // (the marks are of the atoms as they were; the site is marked again if it is still the open one)
+  endPkaShow();
+  if (pkaMarked) { const site = sameAsShown ? pkaSiteAt(pkaMarked) : null; markPka(site instanceof HTMLDetailsElement && !site.open ? null : site); }
   if (analysisCustomize) { panel.insertAdjacentHTML('afterbegin', CUSTOMIZE_BAR); upgradeInfoIcons(panel); }
   infoFromAttrs(panel);
   const nmrOn = prefs.rows.some((x) => x.key === 'nmr' && x.on);

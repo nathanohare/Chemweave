@@ -82,6 +82,14 @@ export const AMINE_INC: Record<string, [number, number]> = {
 
 const r1 = (x: number) => Math.round(x * 10) / 10;
 
+/** Give a drawn anion its proton back and take an ammonium's extra one off, in place (a nitro group or N-oxide keeps its charges). */
+export function neutralParent(z: readonly number[], hs: number[], chg: number[], next: (a: number) => readonly number[]): void {
+  for (let a = 0; a < z.length; a++) {
+    if (chg[a] === -1 && (z[a] === 8 || z[a] === 16 || z[a] === 7) && !next(a).some((b) => chg[b] > 0)) { chg[a] = 0; hs[a]++; }
+    else if (chg[a] === 1 && z[a] === 7 && hs[a] > 0 && !next(a).some((b) => chg[b] < 0)) { chg[a] = 0; hs[a]--; }
+  }
+}
+
 /** Estimated pKa values of a molecule given as RDKit JSON: acids first (most acidic first), then bases. */
 export function estimatePka(json: string): PkaSite[] {
   const j = JSON.parse(json);
@@ -105,10 +113,7 @@ export function estimatePka(json: string): PkaSite[] {
   }
   // the neutral parent: a drawn anion gets its proton back, an ammonium loses its extra one
   // (a nitro group or N-oxide keeps its charges)
-  for (let a = 0; a < n; a++) {
-    if (chg[a] === -1 && (z[a] === 8 || z[a] === 16 || z[a] === 7) && !nb[a].some(([b]) => chg[b] > 0)) { chg[a] = 0; hs[a]++; }
-    else if (chg[a] === 1 && z[a] === 7 && hs[a] > 0 && !nb[a].some(([b]) => chg[b] < 0)) { chg[a] = 0; hs[a]--; }
-  }
+  neutralParent(z, hs, chg, (a) => nb[a].map(([b]) => b));
 
   const heavy = (a: number) => nb[a].map(([b]) => b);
   const deg = (a: number) => nb[a].length;

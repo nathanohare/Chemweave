@@ -264,7 +264,7 @@ export function panelProps(RDKit: any, mol: any): PanelProps {
   const vp = tb === null ? null : vapourPressure(tb, fishtine(jb.groups), jb.tm);
   let pka: ExplainedSite[];
   try {
-    pka = explainAllSites(RDKit, json, mol.get_smiles(), estimatePka(json));
+    pka = explainAllSites(RDKit, json, () => mol.get_smiles() as string, estimatePka(json));
   } catch {
     pka = [];
   }

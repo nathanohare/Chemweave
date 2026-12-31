@@ -47,6 +47,9 @@ export interface SitePreview {
   shapes: Set<number>;
 }
 
+/** From the positive end to the negative one, by the drawing's atoms, and what elements those ends are (for a bond inside a label, CF3). */
+export type Dipole = readonly [from: number, to: number, zFrom?: number, zTo?: number];
+
 export interface SiteAsk {
   /** The drawn atom the site is on (its group's label, where it is part of one), and its element. */
   atom: number;
@@ -55,7 +58,7 @@ export interface SiteAsk {
   /** Step through its resonance structures. */
   spread?: boolean;
   /** Bonds to show the dipole of, from the positive end to the negative one. */
-  dipoles?: readonly (readonly [number, number])[];
+  dipoles?: readonly Dipole[];
   /** Other groups to show charged as they are in water: an amine as its ammonium ion, an acid as its anion. */
   ions?: readonly number[];
 }
@@ -63,7 +66,7 @@ export interface SiteAsk {
 /** The most resonance structures stepped through: a student won't watch more. */
 export const MOST_VIEWS = 6;
 
-const drawnHydrogen = (doc: Doc, id: number) => doc.neighbors(id).find((n) => n.z === 1 && !n.label && !n.isotope && doc.degree(n.id) === 1);
+const drawnHydrogen = (doc: Doc, id: number) => doc.neighbors(id).find((n) => n.z === 1 && !n.label && doc.degree(n.id) === 1);
 const undrawnHydrogens = (doc: Doc, id: number): number => {
   const a = doc.atoms.get(id)!;
   return a.label ? 0 : implicitHydrogens(a.z, doc.bondOrderSum(id), a.charge);
@@ -90,21 +93,41 @@ function shiftProton(doc: Doc, id: number, by: 1 | -1): { way?: Vec } | null {
   return way ? { way } : {};
 }
 
-/** The group a site is in, drawn out where it is an abbreviation (CO2H, CH2OH): the site's own atom, or null. */
-async function openSite(doc: Doc, id: number, z: number, form: SiteForm, layOut: LayOut): Promise<number | null> {
-  const a = doc.atoms.get(id);
-  if (!a) return null;
-  if (!a.label || ONE_ATOM.test(a.label.trim())) return a.label || a.z === z ? id : null;
-  const way = drawsOut(doc, a);
-  if (!way) return null;
+/** Draw a label out in full: the atoms it became, none where it can't be. */
+async function openLabel(doc: Doc, id: number, layOut: LayOut): Promise<number[]> {
+  const way = drawsOut(doc, doc.atoms.get(id));
+  if (!way) return [];
   const blocks = new Map<number, string>();
   if (way.smiles) {
     const mb = await layOut(expandSmiles(doc, id, way.smiles)).catch(() => null);
     if (mb) blocks.set(id, mb);
   }
-  if (!way.template && !blocks.has(id)) return null;
+  if (!way.template && !blocks.has(id)) return [];
   let made: number[] = [];
   doc.edit('open', () => { made = drawOut(doc, [way], blocks).made.get(id) ?? []; });
+  return made;
+}
+
+/** The dipoles by the atoms of the copy: a label with one inside it (CF3) is drawn out, so its bonds are there to put them by. */
+async function openDipoles(doc: Doc, dipoles: readonly Dipole[], layOut: LayOut): Promise<[number, number][]> {
+  const out: [number, number][] = [], opened = new Map<number, number[]>();
+  for (const [p, q, zp, zq] of dipoles) {
+    if (p !== q) { out.push([p, q]); continue; }
+    if (!opened.has(p)) opened.set(p, doc.atoms.get(p)?.label ? await openLabel(doc, p, layOut) : [...doc.atoms.keys()]);
+    const made = new Set(opened.get(p));
+    const bond = [...doc.bonds.values()].flatMap((b): [number, number][] => [[b.a1, b.a2], [b.a2, b.a1]])
+      .find(([x, y]) => made.has(x) && made.has(y) && doc.atoms.get(x)!.z === zp && doc.atoms.get(y)!.z === zq && !out.some(([i, j]) => i === x && j === y));
+    if (bond) out.push(bond);
+  }
+  return out;
+}
+
+/** The group a site is in, drawn out where it is an abbreviation (CO2H, CH2OH): the site's own atom, or null. */
+async function openSite(doc: Doc, id: number, z: number, form: SiteForm, layOut: LayOut): Promise<number | null> {
+  const a = doc.atoms.get(id);
+  if (!a) return null;
+  if (!a.label || ONE_ATOM.test(a.label.trim())) return a.label || a.z === z ? id : null;
+  const made = await openLabel(doc, id, layOut);
   const fits = made.filter((x) => { const m = doc.atoms.get(x)!; return !m.label && m.z === z && (form !== 'base' || undrawnHydrogens(doc, x) > 0); });
   // (two that could be meant: better none than the wrong one)
   return fits.length === 1 ? fits[0] : null;
@@ -121,7 +144,8 @@ function showElectrons(doc: Doc, measure: MeasureOf, id: number, form: SiteForm,
     if (more) drawPairs(doc, m, id, more);
     if (a.charge) chargesByAtoms(doc, m, [id]);
   });
-  const signs = [...doc.shapes.values()].filter((s) => !isLonePair(s) && placedSign(doc, m, s) === id).map(boxOf);
+  // (a sign squeezed in between two pairs is off its usual places, so by what it is fastened to)
+  const signs = [...doc.shapes.values()].filter((s) => /^(Circle)?(Plus|Minus)$/.test(s.symbol ?? '') && ((s.pin?.on === 'atom' && s.pin.ref[0] === id) || placedSign(doc, m, s) === id)).map(boxOf);
   // (or it is written beside a carbon, or last in the atom's label)
   if (a.charge && !signs.length && (a.z !== 6 || a.label)) { const b = m.atomBoxes(a).pop(); if (b) signs.push(b); }
   else if (a.charge && !signs.length) { const { at, size } = carbonCharge(doc, a), h = 0.3 * size; signs.push({ x1: at.x - h, y1: at.y - h, x2: at.x + h, y2: at.y + h }); }
@@ -184,7 +208,7 @@ export function placesOf(r: Resonance, site: number, form: SiteForm): { c: Contr
   });
   const out = [found.find((x) => x.c === first)!], used = new Set([start]);
   const steps = (a: Contributor, b: Contributor) => flowsTo(r, a, b)?.length ?? 20 + a.pi.reduce((t, p, k) => t + Math.abs(p - b.pi[k]), 0);
-  while (out.length < MOST_VIEWS) {
+  while (out.length < found.length) {
     const now = out[out.length - 1].c;
     const left = found.filter((x) => !used.has(x.i));
     if (!left.length) break;
@@ -192,6 +216,9 @@ export function placesOf(r: Resonance, site: number, form: SiteForm): { c: Contr
     used.add(next.i);
     out.push(next);
   }
+  // (past the most a student will watch, ring carbons go first: what the charge reaches beyond them is the point)
+  for (let k = out.length - 1; k > 0 && out.length > MOST_VIEWS; k--) if (f.sites[out[k].i].z === 6) out.splice(k, 1);
+  out.splice(MOST_VIEWS);
   return out.map(({ c, i }) => ({ c, at: f.sites[i].id }));
 }
 
@@ -202,10 +229,15 @@ export async function sitePreview(drawing: Doc, ask: SiteAsk, layOut: LayOut, me
   const doc = structureCopy(drawing, atoms), shapes = new Set(doc.shapes.keys());
   const site = await openSite(doc, ask.atom, ask.z, ask.form, layOut);
   if (site === null) return null;
+  const dipolesHere = await openDipoles(doc, ask.dipoles ?? [], layOut);
   let shift: { way?: Vec } | null = {};
   doc.bulk(() => {
     plainAtom(doc, site);
-    if (ask.form !== 'free') shift = shiftProton(doc, site, ask.form === 'base' ? -1 : 1);
+    // (a site drawn as its ion is in that form already; an ammonium's free base has one H⁺ less)
+    const q = doc.atoms.get(site)!.charge;
+    if (ask.form === 'free' ? q > 0 : ask.form === 'base' ? q >= 0 : q <= 0) shift = shiftProton(doc, site, ask.form === 'acid' ? 1 : -1);
+    // (a boronic acid takes OH⁻ instead)
+    if (ask.form === 'base' && doc.neighbors(site).some((n) => n.z === 5)) shift = null;
     for (const id of ask.ions ?? []) {
       plainAtom(doc, id);
       const a = doc.atoms.get(id);
@@ -220,7 +252,7 @@ export async function sitePreview(drawing: Doc, ask: SiteAsk, layOut: LayOut, me
   const done = (d: Doc, at: number, from?: Vec): SiteView => {
     const glow = showElectrons(d, measure, at, ask.form, from);
     let dipoles: number[] = [];
-    if (ask.dipoles?.length) d.bulk(() => { dipoles = drawDipoles(d, ask.dipoles!, color); });
+    if (dipolesHere.length) d.bulk(() => { dipoles = drawDipoles(d, dipolesHere, color); });
     return { doc: d, glow, dipoles, at };
   };
   const all = (views: SiteView[]): SitePreview => ({ form: ask.form, views, box: views.map((v) => extent(v.doc, measure(v.doc))).reduce(unionRect), atoms, shapes });

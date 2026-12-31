@@ -144,7 +144,12 @@ describe('when the rules do not settle it', () => {
     const e = acid(phenol, ['4-nitrophenol', pNO2[1], 11.2]);
     expect(e.verdict).toBe('unexplained');
     expect(e.reasons).toEqual([]);
-    expect(e.summary).toMatch(/check this value/);
+    expect(e.summary).toMatch(/point to a lower pKa than phenol, not a higher one/);
+  });
+  it('gives no one-sided reasons for two values that are about the same', () => {
+    // no source needed: a made-up value close to phenol's (4-hydroxy-4′-nitrobiphenyl), to see what is told
+    const e = acid(phenol, ['', 'Oc1ccc(-c2ccc([N+](=O)[O-])cc2)cc1', 9.9]);
+    expect(e).toMatchObject({ verdict: 'same', reasons: [], against: [], classes: [] });
   });
   it('gives no reason when it has none', () => {
     const e = base(pyridine, ['quinoline', 'n1cccc2ccccc12', 4.69]); // Ref: BMH
@@ -156,6 +161,51 @@ describe('when the rules do not settle it', () => {
     const e = explainPka(subject(phenol), t, 'acid');
     expect(e.verdict).toBe('same');
     expect(e.summary).toMatch(/can't tell the two apart/);
+  });
+});
+
+describe('groups that are easy to mistake', () => {
+  // no source needed: these check which effect is named and what is marked; the values only set the direction
+  it('an amino group gives its lone pair even from the meta position; it never pushes through the σ bonds', () => {
+    // Ref: Hansch, Leo and Taft, Chem. Rev. 1991, 91, 165 (NH2: field +0.08, resonance −0.74, so its negative σm is resonance)
+    for (const s of ['Oc1cccc(N)c1', 'Oc1cccc(N(C)C)c1']) {
+      const e = acid(phenol, ['', s, 10.3]);
+      expect(e.reasons.map((f) => f.cls)).toEqual(['resonance']);
+      expect(e.reasons.flatMap((f) => f.dipoles ?? [])).toEqual([]);
+    }
+  });
+  it('a C=N or C=S is not called a C=C', () => {
+    expect(says(acid(ethanol, ['', 'OCC(C)=N', 15]))).not.toMatch(/C=C/);
+    expect(says(acid(acetic, ['', 'OC(=O)CC(C)=S', 4]))).not.toMatch(/C=C/);
+  });
+  it('weighs what holds the charge before counting atoms', () => {
+    // a carboxylate against an imidazolide and a tetrazolide: fewer atoms, but oxygen instead of nitrogen
+    const e = acid(['imidazole', '[nH]1cncc1', 14.4], acetic);
+    const spread = e.reasons.find((f) => f.cls === 'resonance')!.text;
+    expect(spread).toMatch(/Oxygen holds negative charge better than nitrogen and carbon, so this is more stable/);
+    expect(spread).not.toMatch(/fewer atoms/);
+  });
+  it('a ring nitrogen is not where a benzoate-type charge goes', () => {
+    expect(says(acid(benzoic, ['', 'OC(=O)c1ccncc1', 3.3]))).toMatch(/The charge itself stays on the two carboxylate oxygens/);
+  });
+  it('counts only alkyl carbons as pushing on nitrogen', () => {
+    const e = base(aniline, ['', 'CN(C)c1ccccc1', 5.1, 1]);
+    expect(e.reasons[0]).toMatchObject({ cls: 'induction', atoms: [0, 2], dipoles: [[0, 1], [2, 1]] });
+  });
+  it('reads the amino group of 4-aminopyrimidine through the ring, past the other ring nitrogen', () => {
+    const e = base(pyridine, ['', 'n1cnccc1N', 5.7]);
+    expect([...e.reasons, ...e.against].find((f) => f.cls === 'resonance')?.text).toMatch(/shares the positive charge with the lone pair on the other nitrogen/);
+  });
+  it('gives phthalic acid its internal hydrogen bond, from the O–H of the other COOH', () => {
+    const e = acid(benzoic, ['', 'OC(=O)c1ccccc1C(=O)O', 3]);
+    expect(e.reasons.find((f) => f.cls === 'hydrogen bond')?.atoms).toEqual([11]);
+  });
+  it('an amine is not protonated any more where the alcohol beside it loses its H⁺', () => {
+    const e = acid(ethanol, ['', 'OCCN', 13.7]);
+    expect(e.reasons.map((f) => f.cls)).toEqual(['induction']);
+    expect(says(e)).not.toMatch(/NH₃⁺/);
+    // N,N-dimethylglycine: a protonated amine, but no NH₃⁺
+    expect(says(acid(acetic, ['', 'OC(=O)CN(C)C', 2]))).toMatch(/^The protonated amine /);
   });
 });
 

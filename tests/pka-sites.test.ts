@@ -117,6 +117,23 @@ describe('sites of one molecule in order', () => {
     expect(sitesOf('C'.repeat(130) + 'C(=O)O')[0].known).toBeUndefined();
   });
 
+  // no source needed: these check what is told of a site, not a value
+  it('tells the same story however an amino acid is drawn', () => {
+    const told = (s: string) => sitesOf(s).map((x) => [x.group, x.known?.reasons.map((f) => f.text)]);
+    expect(told('[NH3+]C(C)C(=O)[O-]')).toEqual(told('NC(C)C(=O)O'));
+    expect(sitesOf('[O-]c1ccccc1')[0].known?.name).toBe('ethanol');
+  });
+  it('says of a second acid that the first still has its H⁺ in the estimate', () => {
+    const acids = sitesOf('O=C(O)c1ccccc1O').filter((x) => x.kind === 'acid');
+    expect(acids.map((x) => /^Assumes site 1 still has its H⁺/.test(x.note ?? ''))).toEqual([false, true]);
+    expect(sitesOf('OCC(O)CO').some((x) => x.note)).toBe(false);
+  });
+  it('says how a boronic acid works instead of explaining an O–H', () => {
+    const b = sitesOf('OB(O)c1ccccc1')[0];
+    expect(b.note).toMatch(/takes OH⁻ from water at its boron/);
+    expect([b.known, b.next]).toEqual([undefined, undefined]);
+  });
+
   it('reads a salt and a structure with no site', () => {
     expect(() => sitesOf('[Na+].[O-]C(=O)c1ccccc1')).not.toThrow();
     expect(sitesOf('CCCC')).toEqual([]);
@@ -132,7 +149,11 @@ describe('the panel', () => {
     expect(html).toContain('Compared with phenol');
     expect(html).toContain('data-pka-reason="known:reasons:0"');
     const plain = analysisHtml({ ...r, props: { ...props, pka: props.pka.map(({ next: _n, known: _k, ...s }) => s) } }, 0, '[M+H]+', {});
-    expect(plain).toContain('<div class="pka-site">');
+    // (still something to point at, to see its conjugate base)
+    expect(plain).toMatch(/<div class="pka-site" tabindex="0" data-pka-site="0:0">/);
+    // no source needed: phthalimide's one site has nothing to compare it with, and is listed all the same
+    const lone = propsOf('O=C1NC(=O)c2ccccc12');
+    expect(analysisHtml({ ...r, props: lone }, 0, '[M+H]+', {})).toContain('data-pka-site="0:0"');
   });
 
   it('finds the drawing atoms when hydrogens are drawn, and gives none when the counts differ', () => {

@@ -246,7 +246,7 @@ const WHY_TIP = 'The usual textbook effects, found from the structure. Point at 
 /** The reasons for one comparison. `of` names it for the marks on the drawing (pkaMarks). */
 function reasonsHtml(e: Explanation, of: 'next' | 'known'): string {
   // (a tab stop each, so the keyboard can mark a reason's atoms too)
-  const list = (l: Factor[], part: string) => `<ul>${l.map((f, i) => `<li tabindex="0" data-pka-reason="${of}:${part}:${i}"${part === 'against' ? ' class="against"' : ''}><b>${CLASS_NAMES[f.cls]} <span aria-label="${f.effect} the pKa">${f.effect === 'lowers' ? '↓' : '↑'}</span></b> ${esc(f.text)}</li>`).join('')}</ul>`;
+  const list = (l: Factor[], part: string) => `<ul>${l.map((f, i) => `<li tabindex="0" data-pka-reason="${of}:${part}:${i}"${part === 'against' ? ' class="against"' : ''}><b>${CLASS_NAMES[f.cls]} <span role="img" aria-label="${f.effect} the pKa">${f.effect === 'lowers' ? '↓' : '↑'}</span></b> ${esc(f.text)}</li>`).join('')}</ul>`;
   return `<p class="pka-sum">${esc(e.summary)}</p>${e.reasons.length ? list(e.reasons, 'reasons') : ''}${e.against.length ? `${e.reasons.length ? '<p class="muted">Works the other way:</p>' : ''}${list(e.against, 'against')}` : ''}`;
 }
 
@@ -254,14 +254,15 @@ function reasonsHtml(e: Explanation, of: 'next' | 'known'): string {
 function pkaSitesHtml(sites: ExplainedSite[], i: number): string {
   const part = (kind: 'acid' | 'base') => {
     const l = sites.filter((s) => s.kind === kind);
-    // (a lone site with nothing to say is in the rows above already)
-    if (!l.length || (l.length === 1 && !l[0].known)) return '';
+    if (!l.length) return '';
     const rows = l.map((s, n) => {
       const head = `${l.length > 1 ? `<span class="pka-n">${n + 1}</span>` : ''}<span class="pka-g">${esc(s.group)}</span><span class="pka-v">${fmtPka(s.pka)}</span>`;
-      if (!s.next && !s.known) return `<div class="pka-site">${head}</div>`;
+      // (nothing to open, but it can still be pointed at to see its conjugate base)
+      if (!s.next && !s.known && !s.note) return `<div class="pka-site" tabindex="0" data-pka-site="${i}:${sites.indexOf(s)}">${head}</div>`;
+      const note = s.note ? `<p class="muted">${esc(s.note)}</p>` : '';
       const next = s.next ? `<h4>Compared with site ${n + 2}</h4>${reasonsHtml(s.next, 'next')}` : '';
       const known = s.known ? `<h4>Compared with ${esc(s.known.name)} <span title="${esc(`Measured in water: ${s.known.paper}`)}">(${fmtPka(s.known.pka)}, measured)</span></h4>${reasonsHtml(s.known, 'known')}` : '';
-      return `<details class="pka-site" data-pka-site="${i}:${sites.indexOf(s)}" data-keep-open="${i}:site:${sites.indexOf(s)}"><summary>${head}</summary>${next}${known}</details>`;
+      return `<details class="pka-site" data-pka-site="${i}:${sites.indexOf(s)}" data-keep-open="${i}:site:${sites.indexOf(s)}"><summary>${head}</summary>${note}${next}${known}</details>`;
     });
     return `<details class="pka-sites" open data-keep-open="${i}:${kind}"><summary title="${esc(`${WHY_TIP} ${PKA_TIP} Each value is for that group alone; later protons of a polyprotic compound are not calculated.`)}">${kind === 'acid' ? 'Acidic Sites, p<i>K</i><sub>a</sub>' : 'Basic Sites, p<i>K</i><sub>aH</sub>'} (est.)</summary>${rows.join('')}</details>`;
   };

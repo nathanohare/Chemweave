@@ -12409,6 +12409,8 @@ export class Editor {
     this.marked = ids.length || numbers?.length ? { atoms: ids, sel: this.sel, numbers } : null;
     this.requestOverlay();
   }
+  /** Is something shown in place of a structure now (showInPlace)? */
+  get hasInPlace(): boolean { return this.inPlaceCurrent(); }
   /** Are atoms ringed or numbered now (markAtoms)? */
   get hasMarks(): boolean { return this.marked?.sel === this.sel; }
 
@@ -12502,7 +12504,7 @@ export class Editor {
     }
     // selection (left out while a layout command's preview shows, so the copies read clearly)
     const s = this.sel;
-    if (this.inPlace) { if (this.inPlaceCurrent()) { this.drawInPlace(ctx, px, mk); ctx.restore(); return; } this.showInPlace(null); }
+    if (this.inPlace) { if (this.inPlaceCurrent()) { this.roleTags = []; this.drawInPlace(ctx, px, mk); ctx.restore(); return; } this.showInPlace(null); }
     if (!this.layoutPreview && (s.atoms.size || s.bonds.size || s.captions.size || s.arrows.size || s.shapes.size)) {
       ctx.fillStyle = mk.selFill;
       ctx.strokeStyle = mk.selLine;

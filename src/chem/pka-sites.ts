@@ -3,7 +3,7 @@
 // The values and sites are given (src/chem/pka.ts works them out today; any other source with the same
 // atoms, values and group names will do); the reasons come from src/chem/pka-why.ts.
 
-import type { PkaSite } from './pka';
+import { neutralParent, type PkaSite } from './pka';
 import { explainPka, explainSites, type Explanation, type RankedSite } from './pka-why';
 
 /** A simple compound with a measured value in water, its site the SMILES's first atom. */
@@ -53,8 +53,24 @@ export interface PkaWhy {
   next?: Explanation;
   /** Against the closest simple compound measured. */
   known?: Explanation & { name: string; pka: number; paper: string };
+  /** What the value leaves out. */
+  note?: string;
 }
 export type ExplainedSite = PkaSite & PkaWhy;
+
+/** Acids that take a hydroxide ion rather than losing a proton: nothing about an O–H's conjugate base is said of them. */
+const LEWIS = new Set(['boronic acid', 'boric acid']);
+
+/** The molecule with its drawn ions made neutral, as the estimates are of it: an amino acid is explained alike however it is drawn. */
+function neutralJson(json: string): string {
+  const j = JSON.parse(json), m = j.molecules[0], d = j.defaults?.atom ?? {};
+  if (!m.atoms.some((a: { chg?: number }) => a.chg)) return json;
+  const of = (k: 'z' | 'impHs' | 'chg', none: number): number[] => m.atoms.map((a: Record<string, number | undefined>) => a[k] ?? d[k] ?? none);
+  const z = of('z', 6), hs = of('impHs', 0), chg = of('chg', 0);
+  neutralParent(z, hs, chg, (a) => m.bonds.flatMap((b: { atoms: [number, number] }) => (b.atoms[0] === a ? [b.atoms[1]] : b.atoms[1] === a ? [b.atoms[0]] : [])));
+  m.atoms.forEach((a: Record<string, number>, i: number) => { a.impHs = hs[i]; a.chg = chg[i]; });
+  return JSON.stringify(j);
+}
 
 /** More sites than this (a peptide, a polymer) are listed without reasons, and past this size none has one: nobody reads them, and the panel must keep up. */
 const MOST_SITES = 12, MOST_ATOMS = 120;
@@ -88,16 +104,25 @@ function read(RDKit: any, smiles: string): { json: string; key: string } | null 
 
 /** The sites with their reasons; as given, without any, for a structure too big or that can't be read. `smiles` is the structure's own canonical SMILES. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function explainAllSites(RDKit: any, json: string, smiles: string, sites: readonly PkaSite[]): ExplainedSite[] {
-  if (!sites.length || JSON.parse(json).molecules[0].atoms.length > MOST_ATOMS) return [...sites];
+export function explainAllSites(RDKit: any, drawn: string, smilesOf: () => string, sites: readonly PkaSite[]): ExplainedSite[] {
+  if (!sites.length || JSON.parse(drawn).molecules[0].atoms.length > MOST_ATOMS) return [...sites];
+  // (its SMILES only now: writing one for a very long chain stops the engine, engine-guard.ts)
+  const json = neutralJson(drawn);
+  let smiles = '';
+  if (json === drawn) smiles = smilesOf();
+  else { const m = RDKit.get_mol(json); if (m) { smiles = m.get_smiles(); m.delete(); } }
   const kinds = { acid: sites.filter((s) => s.kind === 'acid'), base: sites.filter((s) => s.kind === 'base') };
   return sites.map((s): ExplainedSite => {
     const mates = kinds[s.kind], at = mates.indexOf(s);
     if (at >= MOST_SITES) return s;
     const out: ExplainedSite = { ...s };
+    if (LEWIS.has(s.group)) return { ...out, note: 'This acid takes OH⁻ from water at its boron instead of losing an H⁺, so its conjugate base is a borate with four bonds to boron.' };
+    // (in the order they are listed: the first is the strongest)
+    const first = mates[0];
+    if (s.kind === 'acid' && s.pka - first.pka > 0.5 && !LEWIS.has(first.group)) out.note = 'Assumes site 1 still has its H⁺. In water it has lost it by this pH, and a second negative charge is harder to make, so the real value is higher.';
     try {
       const after: RankedSite | undefined = mates[at + 1];
-      if (after) out.next = explainSites(json, after, s, s.kind);
+      if (after && !LEWIS.has(after.group)) out.next = explainSites(json, after, s, s.kind);
       for (const c of knownFor(s, json)) {
         const ref = read(RDKit, c.smiles);
         if (!ref || ref.key === smiles) continue;
