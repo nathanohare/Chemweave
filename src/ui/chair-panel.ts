@@ -5,7 +5,7 @@
 import type { Doc } from '../model';
 import { DEFAULT_CHAIR_PREFS, COLDEST, HOTTEST, MOST_COST, type ChairPrefs } from '../chem/chair-prefs';
 import { chairRings, chairWork, cite, isAxial, labelPieces, percent, plusMinus, readChair, ringId, shareOf, type ChairRing, type ChairWork, type CostRow } from '../chem/chair-energy';
-import { firstBond, pairsDown, seenDown, viewOf, type RingBond, type SeenPair, type ViewSub } from '../chem/chair-view';
+import { across, firstBond, pairsDown, viewOf, type RingBond, type SeenPair, type ViewSub } from '../chem/chair-view';
 import { chairSvg, esc, firstChair, type ChairLook } from './chair-svg';
 import { subscriptFormula } from '../chem/lab-calc';
 import { conformerEnergyUnit, fromKcal } from '../energy-unit';
@@ -262,6 +262,15 @@ export class ChairPanel {
     return pairs.find(has) ?? pairs[0];
   }
 
+  /** With Whole Ring: the axial groups (none for a hydrogen) on the two front carbons or the two back ones: the end that has the groups asked for, else the one with more axial groups, else the front. */
+  private axialPair(r: ChairRing, chair: number, v: RingBond): { on: (ChairRing['groups'][number] | undefined)[]; back: boolean } {
+    const w = across(v), ends = [[v.f, w.f], [v.b, w.b]];
+    const on = ends.map((end) => end.map((pos) => r.groups.find((g) => g.pos === pos && isAxial(chair, pos, g.up))));
+    const asked = this.mark.length ? ends.findIndex((end) => this.mark.every((g) => end.includes(r.groups[g].pos))) : -1;
+    const at = asked >= 0 ? asked : on[1].filter(Boolean).length > on[0].filter(Boolean).length ? 1 : 0;
+    return { on: on[at], back: at === 1 };
+  }
+
   private paint(): void {
     if (!this.now || !this.newman || !this.seen) return;
     const { chair, order } = this.now;
@@ -278,9 +287,8 @@ export class ChairPanel {
     const says = (k: number): string => {
       if (v.whole) {
         if (this.practice && this.guess === null) return 'What is 1,3-diaxial here?';
-        const { front } = seenDown(r, order[k], v), g = front.find((s) => s.kind === 'ax')!, across = r.groups.findIndex((x) => x.pos === (2 * front.find((s) => s.kind === 'ring')!.to! - v.f + 6) % 6 && isAxial(order[k], x.pos, x.up));
-        const two = [name(g), across < 0 ? 'H' : html(r.groups[across].label)];
-        return two.every((x) => x === 'H') ? 'H/H axial in front' : `${two.join('/')} 1,3-diaxial`;
+        const { on, back } = this.axialPair(r, order[k], v), two = on.map((g) => (g ? html(g.label) : 'H')).join('/');
+        return on.some(Boolean) ? `${two} 1,3-diaxial` : `H/H axial in ${back ? 'back' : 'front'}`;
       }
       const pair = this.pairOf(r, order[k]);
       if (!pair) return 'No groups here';
@@ -445,14 +453,14 @@ export class ChairPanel {
     else if (at === 'options') this.options(b);
     else if (at === 'insert') this.insertMenu(b);
     else if (at === 'newman') { this.newman = !this.newman; this.refresh(true); }
-    else if (at === 'swap' && this.seen) { this.look({ f: this.seen.b, b: this.seen.f, whole: this.seen.whole }, this.mark); this.refresh(true); }
+    else if (at === 'swap' && this.seen) { this.seen = { f: this.seen.b, b: this.seen.f, whole: this.seen.whole }; this.refresh(true); }
     else if (at === 'newman-window' && this.now && this.seen) this.hooks.newman(this.now.chair.atoms[this.seen.f], this.now.chair.atoms[this.seen.b]);
     else if (at.startsWith('say')) { this.said[Number(at[3])] = at.slice(4); this.refresh(true); }
     else if (at.startsWith('see') && this.now) {
-      const r = this.now.chair, row = this.now.work.rows[Number(at.slice(3))], first = viewOf(r, row), s = this.seen;
+      const r = this.now.chair, row = this.now.work.rows[Number(at.slice(3))], s = this.seen, same = (v: ChairSeen) => this.newman && !!s && this.mark.join() === row.of.join() && s.whole === v.whole && ((s.f === v.f && s.b === v.b) || (s.f === v.b && s.b === v.f));
       // (clicked again, an axial group is shown down the bond on its other side)
-      const there = this.newman && !!s && s.f === first.f && s.b === first.b && s.whole === first.whole && this.mark.join() === row.of.join();
-      this.look(viewOf(r, row, there), row.of);
+      const next = viewOf(r, row, same(viewOf(r, row)));
+      if (!same(next)) this.look(next, row.of);
       this.refresh(true);
     }
     else if (at === 'cis' || at === 'trans') {

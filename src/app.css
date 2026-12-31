@@ -7899,6 +7899,7 @@ button.chairs-card:hover { border-color: var(--accent); background: #fff; }
 .chairs .cc-n.lit { fill: #fff; font-weight: 700; }
 /* a carbon's number in a table: a tag, filled in while its row or the tag is pointed at, as the one on the chair */
 .chairs-c { display: inline-block; padding: 0 3px; border-radius: 3px; background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+:root[data-theme='dark'] .chairs-c:not(.lit) { color: #7cc7d6; }
 .chairs-c.lit { background: #0d7287; color: #fff; }
 .chairs .cc-cost { font-size: var(--fs-xs); font-weight: 600; fill: var(--ax); }
 .chairs .cc-hit { fill: none; stroke: var(--ax); stroke-width: 1.2; stroke-dasharray: 2.5 2.5; opacity: 0.6; }
@@ -7957,7 +7958,7 @@ button.chairs-card:hover { border-color: var(--accent); background: #fff; }
 #chair-section h2 { display: flex; align-items: center; }
 #chair-section .an-close { margin-left: auto; padding: 0 6px; border: 0; background: transparent; font-size: var(--fs-lg); line-height: 1; color: var(--muted); }
 .an-chairs { height: auto; padding: 0 5px; font-size: var(--fs-xs); }
-html.touch-ui :is(.chairs-bar :is(button, select), .chairs-says button, .chairs-pics button, .an-chairs) { height: 32px; }
+html.touch-ui :is(.chairs-bar :is(button, select), .chairs-says button, .chairs-pics button, .an-chairs) { min-width: 32px; height: 32px; }
 html.touch-ui .chairs-t input { height: 28px; }
 html.touch-ui .chairs .chairs-see { min-height: 28px; }
 html.touch-ui .chairs .cc-pick { stroke-width: 20; }

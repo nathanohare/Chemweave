@@ -13,7 +13,7 @@ import { addMolfile } from '../src/io/chem-formats';
 import { toMolfile } from '../src/chem/molfile';
 import { chairRings, chairWork, isAxial, readChair, type ChairRing } from '../src/chem/chair-energy';
 import { structureAsChair, chairsDrawing } from '../src/chem/chair-insert';
-import { parseChairPrefs } from '../src/chem/chair-prefs';
+import { parseChairPrefs, type ChairPrefs } from '../src/chem/chair-prefs';
 import { stepRing, viewRingOf } from '../src/chem/ring-views';
 import { ChairPanel, type ChairPanelHooks } from '../src/ui/chair-panel';
 import type { Measure } from '../src/editor/arrange';
@@ -138,9 +138,9 @@ describe('what the ring is read as', () => {
 });
 
 /** A panel on a drawing, with what it told the program. */
-function panel(first: Doc) {
+function panel(first: Doc, own: Partial<ChairPrefs> = {}) {
   const h = { doc: first as Doc, sel: new Set<number>(), last: null as number | null, bond: null as [number, number] | null, told: 0, put: [] as string[] };
-  const prefs = parseChairPrefs({ open: true }), el = document.createElement('section');
+  const prefs = parseChairPrefs({ open: true, ...own }), el = document.createElement('section');
   document.body.replaceChildren(el);
   const hooks: ChairPanelHooks = {
     doc: () => h.doc, selected: () => h.sel, last: () => h.last, prefs, save: () => undefined, told: () => { h.told++; }, rs: () => undefined,
@@ -238,8 +238,45 @@ it('Reverse Direction looks down the same bond from its other end, with the same
   expect(way()).toBe('C1 → C2');
 });
 
-it('pointing at a row, or at one carbon in it, shows those carbons’ numbers on both chairs, numbers on or off', () => {
-  const t = panel(drawn('C[C@@H]1CCCC[C@H]1C'));
+describe('Reverse Direction', () => {
+  it('keeps a 1,3-diaxial pair with Whole Ring', () => {
+    // (cis-1,3: both methyls axial in one chair; the two gem-dimethyls 1,3 to each other: a pair in both)
+    for (const [smi, pairs] of [['C[C@H]1C[C@@H](Cl)CCC1', 1], ['CC1(C)CC(C)(C)CCC1', 2]] as const) {
+      const t = panel(drawn(smi)), row = [...t.el.querySelectorAll('tr')].findIndex((x) => /diaxial/.test(x.textContent!)) - 1;
+      t.at(`see${row}`)!.click();
+      const was = t.captions();
+      expect(was.filter((x) => /1,3-diaxial/.test(x!)).length, smi).toBe(pairs);
+      t.at('swap')!.click();
+      expect(t.captions().map((x) => x!.replace('back', 'front')), smi).toEqual(was);
+    }
+  });
+  it('with Whole Ring ticked by hand, finds the pair at whichever end it is', () => {
+    const t = panel(drawn('C[C@H]1C[C@@H](Cl)CCC1')), r = chair(t.h.doc!), at = (n: number) => r.loc.indexOf(n);
+    t.at('newman')!.click();
+    const bond = t.at<HTMLSelectElement>('bond')!;
+    bond.value = `${at(6)},${at(1)}`;
+    bond.dispatchEvent(new Event('change', { bubbles: true }));
+    t.set('whole', true);
+    expect(t.captions().join()).toMatch(/1,3-diaxial/);
+  });
+  it('keeps the answers in Practice, and the next click of an axial cost still shows its other bond', () => {
+    const t = panel(drawn('C[C@@H]1CCCC[C@H]1C')), way = () => t.at<HTMLSelectElement>('bond')!.selectedOptions[0].textContent;
+    t.at('see0')!.click();
+    t.at('swap')!.click();
+    expect(way()).toBe('C6 → C1');
+    t.at('see0')!.click();
+    expect(way()).toBe('C1 → C2');
+    t.set('practice', true);
+    t.at('say0gauche')!.click();
+    const says = t.captions()[0]!;
+    expect(says).toMatch(/Correct|Not quite/);
+    t.at('swap')!.click();
+    expect(t.captions()[0]).toMatch(/Correct|Not quite/);
+  });
+});
+
+it.each([true, false])('pointing at a row, or at one carbon in it, shows those carbons’ numbers on both chairs (Atom Numbers: %s)', (numbers) => {
+  const t = panel(drawn('C[C@@H]1CCCC[C@H]1C'), { numbers });
   const point = (el: Element, on: boolean) => el.dispatchEvent(new Event(on ? 'pointerover' : 'pointerout', { bubbles: true }));
   const lit = () => [...t.el.querySelectorAll('.cc-n.lit')].map((x) => x.textContent);
   const both = t.at('see2')!.closest('tr')!, one = both.querySelectorAll('.chairs-c')[1];
