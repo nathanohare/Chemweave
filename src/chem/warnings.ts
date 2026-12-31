@@ -60,8 +60,6 @@ export const TOO_CLOSE_BOND = 0.1;
  * marked like any other likely slip (the maintainer's choice, 2026-12-23).
  */
 export const NEAR_OTHER = 0.8;
-/** Settings ▸ Structure Drawing: whether structures that nearly touch and loose atoms in rings are marked. */
-export const nearWarnings = { on: true };
 /** The largest ring a loose atom is marked in: a crown ether or another macrocycle holds a guest on purpose. */
 const LOOSE_IN_RING = 8;
 
@@ -638,7 +636,7 @@ const ON_BOND = 'This atom sits on a bond it is not part of.';
 const BY_OTHER = 'This atom is very close to another structure, and the two are not joined.';
 const IN_RING = 'This atom is inside a ring and not joined to it.';
 
-/** Whether an atom's warnings are only about where it is drawn (nearWarnings), which never stops it from being read or copied. */
+/** Whether an atom's warnings are only about where it is drawn beside another structure or in a ring, which never stops it from being read or copied. */
 export const onlyPlace = (text: readonly string[]): boolean => text.every((t) => t === BY_OTHER || t === IN_RING);
 
 /** Black, or the drawing's own color: a structure in another color may be a note drawn over it. */
@@ -707,8 +705,6 @@ export class StructureChecks {
   private held: ReadonlySet<number> = new Set();
   /** The structures walked by sameStructure in this update. */
   private walked = new Map<number, Set<number>>();
-  /** nearWarnings at the last update: turning it on or off looks at every atom again. */
-  private near = nearWarnings.on;
   /** The bonds at each atom when last looked at (joinedTo). */
   private joined = new Map<number, number>();
   /** The atoms each multicenter point stood for when last looked at. */
@@ -779,7 +775,6 @@ export class StructureChecks {
     const held = figureHeld(doc).hidden.atoms;
     for (const [from, other] of [[held, this.held], [this.held, held]]) for (const id of from) if (!other.has(id)) w.ids.add(id);
     this.held = held;
-    if (this.near !== nearWarnings.on) { this.near = nearWarnings.on; w.all = true; }
     this.countPairs();
     this.checkBrackets();
     if (w.all) {
@@ -811,7 +806,7 @@ export class StructureChecks {
     });
     // Each entry in joined is now an atom with at least one bond.
     const loosed = new Set<number>();
-    const lookForLoose = this.near && this.joined.size !== doc.atoms.size;
+    const lookForLoose = this.joined.size !== doc.atoms.size;
     for (let k = 0; k < dirty; k++) {
       const id = queue[k];
       // atoms that were close to a changed atom need looking at again
@@ -863,7 +858,7 @@ export class StructureChecks {
       }
       front = next;
     }
-    if (this.near && rejoined.length) this.nearAgain(rejoined, seen, add, loosed);
+    if (rejoined.length) this.nearAgain(rejoined, seen, add, loosed);
     // A distant bond or donor can change the valence at a ring atom. Follow 1½ bonds
     // from the edited atoms and their neighbors even if an edit has opened the ring.
     // (The whole system joined by 1½ bonds is looked at again, not only the rings through the
@@ -1008,7 +1003,7 @@ export class StructureChecks {
     }
     const onBond = crossed.length > 0;
     if (onBond && !onAtom) list.push({ type: 'structure.atom-on-bond', text: ON_BOND, with: crossed });
-    if (this.near && !onAtom && !onBond && atomDrawn(doc, a.id) && placed(doc, a)) {
+    if (!onAtom && !onBond && atomDrawn(doc, a.id) && placed(doc, a)) {
       const loose = !doc.adj.get(a.id)?.length, ring = loose ? this.ringOf(a) : null;
       if (ring) {
         list.push({ type: 'structure.inside-ring', text: IN_RING, with: ring });
@@ -1028,7 +1023,7 @@ export class StructureChecks {
         if (by.length) list.push({ type: 'structure.near-structure', text: BY_OTHER, with: by });
       }
     }
-    else if (this.near && found && (onAtom || onBond)) {
+    else if (found && (onAtom || onBond)) {
       // (it has the other warning alone, but an atom beside it may have this one now)
       for (const o of doc.atomsNear(a, NEAR_OTHER * L)) if (o.id !== a.id && !doc.bondBetween(a.id, o.id)) { this.link(a.id, o.id); found(o.id); }
     }
@@ -1130,12 +1125,11 @@ export class StructureChecks {
     return this.ignored().length;
   }
 
-  /** The atoms, bonds and brackets with warnings the person has chosen to ignore, and those warnings (not of a type that is off: it wouldn't show anyway). */
+  /** The atoms, bonds and brackets with warnings the person has chosen to ignore, and those warnings (of a type that is off too: turned on again, they are still ignored). */
   ignored(): { kind: ProblemKind; id: number; found: Finding[] }[] {
     const out: { kind: ProblemKind; id: number; found: Finding[] }[] = [];
-    const off = this.fileOff();
     for (const { kind, on, found } of this.everything()) {
-      const hidden = found.filter((f) => (typeShown(f.type, 'list', off) || typeShown(f.type, 'review', off)) && this.ignoredHere(kind, on, f));
+      const hidden = found.filter((f) => this.ignoredHere(kind, on, f));
       if (hidden.length) out.push({ kind, id: on.id, found: hidden });
     }
     return out;

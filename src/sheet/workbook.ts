@@ -4434,9 +4434,18 @@ export class Workbook {
 
   /** The workbook's own answers when a structure is inserted (Settings, or "don't ask again" in the window that asks), as one step. */
   setPasteAnswers(own: PasteAnswers | undefined): void {
+    this.setOwn(ANSWERS_STEP, { pasteAnswers: own });
+  }
+
+  /** The types of warnings turned off in the workbook, as one step. */
+  setWarningsOff(off: string[] | undefined, label: string): void {
+    this.setOwn(label, { warningsOff: off });
+  }
+
+  private setOwn(label: string, own: Pick<DocStyle, 'pasteAnswers' | 'warningsOff'>): void {
     const before = this.drawingStyle;
-    this.edit(ANSWERS_STEP, () => {
-      this.drawingStyle = keepAnswers(before, { ...before, pasteAnswers: own });
+    this.edit(label, () => {
+      this.drawingStyle = keepAnswers(before, { ...before, ...own });
       this.record({ sheet: null, field: 'drawingStyle', key: 0, before, after: this.drawingStyle });
     });
   }

@@ -94,10 +94,13 @@ export class WarningsView {
   /** Groups gone to, and the item gone to last in each. */
   private at = new Map<string, number>();
   private about = new Set<string>();
+  private hint = '';
 
-  constructor(private host: WarningsHost, private o: { none?: string; hint?: string; went?(k: number, n: number, text: string): void } = {}) {}
+  constructor(private host: WarningsHost, private o: { none?: string; went?(k: number, n: number, text: string): void } = {}) {}
 
-  draw(body: HTMLElement): void {
+  /** `hint`: said under the list. */
+  draw(body: HTMLElement, hint = this.hint): void {
+    this.hint = hint;
     const focused = body.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset : null;
     const back = focused && { a: focused.a, i: Number(focused.i) };
     if (this.hidden) this.drawHidden(body); else this.drawList(body);
@@ -121,7 +124,7 @@ export class WarningsView {
         + (open ? `<p class="w-about">${esc(warningType(g.type)?.why ?? '')}</p>` : '') + '</li>';
     }).join('');
     body.innerHTML = (rows ? `<ul class="warn-list">${rows}</ul>${groups.length > MOST ? `<p class="muted small">and ${groups.length - MOST} more</p>` : ''}` : `<p class="muted">${esc(this.o.none ?? 'No problems found.')}</p>`)
-      + (this.o.hint ? `<p class="muted small">${esc(this.o.hint)}</p>` : '')
+      + (this.hint && rows ? `<p class="muted small">${esc(this.hint)}</p>` : '')
       + (hidden || review ? `<div class="w-foot">${hidden ? `<button class="link" data-a="hidden" title="See them, and bring them back">${hidden}</button>` : ''}`
         + (review ? `<button class="primary" data-a="review" title="Go through the ${plural(review, 'warning')} a review includes, one at a time">Review${review !== list.length ? ` (${review})` : ''}</button>` : '') + '</div>' : '');
     this.wire(body, (a, i, b) => {

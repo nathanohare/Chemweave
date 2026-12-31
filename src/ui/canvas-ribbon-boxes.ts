@@ -71,7 +71,8 @@ class DropBox {
     document.addEventListener('pointerdown', (e) => {
       if (this.pop.hidden) return;
       const at = e.target as Node;
-      if (!this.pop.contains(at) && !this.inside(at)) this.close();
+      // (nor for a menu opened from the list: its choices are the list's)
+      if (!this.pop.contains(at) && !this.inside(at) && !(at instanceof Element && at.closest('.context-menu'))) this.close();
     }, true);
     window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !this.pop.hidden && !keyForWindowOver(e, this.pop)) this.close(); });
     window.addEventListener('resize', () => { if (!this.pop.hidden) this.place(); });
@@ -240,6 +241,8 @@ export class WarningsBox extends DropBox {
   private canvasAny = true;
   /** Under the list outside the Canvas: how to see each problem marked. */
   private hint = '';
+  /** Draws that list (main.ts gives it, with what its buttons do). */
+  fileList: ((body: HTMLElement, hint: string) => void) | null = null;
 
   constructor(section: HTMLElement) {
     super(section, 'cr-warnings', 'Warnings: problems found in the drawing. Click for the list');
@@ -294,10 +297,11 @@ export class WarningsBox extends DropBox {
 
   /** The list outside the Canvas: each problem with where it is. */
   private fill(): void {
-    const p = this.file!;
-    const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
-    const rows = p.problems.map((x) => `<li><span class="w-where">${esc(x.where)}</span><span>${x.count > 1 ? `<b class="w-count">${x.count}×</b> ` : ''}${esc(x.text)}</span></li>`).join('');
-    this.pop.innerHTML = `<section class="cr-file-warnings"><h2>Warnings</h2>${rows ? `<ul class="warn-list">${rows}</ul>` : '<p class="muted">No problems found.</p>'}`
-      + (this.hint ? `<p class="muted small">${esc(this.hint)}</p>` : '') + '</section>';
+    let body = this.pop.querySelector<HTMLElement>(':scope > .cr-file-warnings > div');
+    if (!body) {
+      this.pop.innerHTML = '<section class="cr-file-warnings"><h2>Warnings</h2><div></div></section>';
+      body = this.pop.querySelector<HTMLElement>('div')!;
+    }
+    this.fileList?.(body, this.hint);
   }
 }

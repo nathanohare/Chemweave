@@ -16,6 +16,7 @@ export class ReviewWarnings {
   private key = '';
   /** The item last drawn, so a refresh with nothing new leaves the pane (and the keys in it) alone. */
   private drawn = '';
+  private timer = 0;
 
   get open(): boolean {
     return !!this.box?.open;
@@ -44,6 +45,12 @@ export class ReviewWarnings {
 
   /** The file or the settings changed: the same warning if it is still there, else the one now in its place. */
   refresh(): void {
+    // (in a moment: going to a warning can turn to another slide, whose drawing is not there yet)
+    if (this.open && !this.timer) this.timer = window.setTimeout(() => this.again(), 0);
+  }
+
+  private again(): void {
+    this.timer = 0;
     if (!this.open || !this.host) return;
     const list = this.host.items('review'), same = list.findIndex((x) => x.key === this.key);
     if (same >= 0) this.at = same;

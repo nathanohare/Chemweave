@@ -51,6 +51,22 @@ export function withSwitch(switches: WarningSwitches, id: string, change: { list
   return Object.keys(one).length ? { ...rest, [now]: one } : rest;
 }
 
+/** The switches as read from saved settings (anything else left out; a type this version doesn't know is kept for the one that does). */
+export function cleanSwitches(raw: unknown): WarningSwitches {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  let out: WarningSwitches = {};
+  for (const [id, v] of Object.entries(raw).slice(0, MOST)) {
+    if (!soundId(id) || !v || typeof v !== 'object') continue;
+    const { list, review } = v as { list?: unknown; review?: unknown };
+    out = withSwitch(out, id, { ...(typeof list === 'boolean' ? { list } : {}), ...(typeof review === 'boolean' ? { review } : {}) });
+  }
+  return out;
+}
+
+/** The switches with a type turned off everywhere, or on again as it usually is. */
+export const withOffEverywhere = (switches: WarningSwitches, id: string, off: boolean): WarningSwitches =>
+  withSwitch(switches, id, off ? { list: false, review: false } : { list: usual(warningType(currentId(id)), 'list'), review: usual(warningType(currentId(id)), 'review') });
+
 /** Turned off everywhere: neither listed nor reviewed. */
 export const offEverywhere = (id: string): boolean => !switchOn(id, 'list') && !switchOn(id, 'review');
 
