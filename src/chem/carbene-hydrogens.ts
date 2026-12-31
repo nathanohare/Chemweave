@@ -62,6 +62,8 @@ function groupsOn(text: string, at: number, names: LigandNames): { groups: numbe
 const OXYGEN_LIGAND = /^O(?:[s]|Ac|T[A-Z]|Tf|Ts|Ms|Ns|Bz|Piv|Bs|SO[23]|S\(?=?O|NO2?(?![a-z])|ClO[23]?(?!\d)|BF3|BH|P(?:O|=O|\(=?O\))|H(?![a-z\d])|H2|Me|Et|Ph|Bn|Cy|Ar|Ad|Mes|Dipp|Xyl|Tol|Np|Si|2C(?![a-z])|C(?![a-z])|R(?![a-z])|[inst]?-?(?:Pr|Bu))/;
 /** An O with a ligand after it that takes an oxygen as well: OPPh3 and OSMe2 are ligands too. */
 const OXIDE_OR_WATER = /^O(?:P(?![a-z])|PR3|[A-Z][A-Za-z\d]*Phos|As|Sb|S(?![a-z])|(?:Ph|Me|Et|Cy|Bu)3P|(?:Me|Et)2S)/;
+/** What a neutral ligand written with its groups first ends with: the P, As, Sb or S of Ph3P and Me2S, the N or O of Et3N and Et2O. */
+const AFTER_GROUPS = /^(?:P|As|Sb|S|Se|Te|N|O)(?![a-z])/;
 /** An N that starts a nitrile, an isocyanate, a nitrosyl, an azide, an imide with no group, an amide with a hydrogen, or a metal (Ni, Nb, Np, Na, Nd, Ne). */
 const NITROGEN_LIGAND = /^N(?:[abdep](?![a-z])|i(?!-?(?:Pr|Bu))|C(?![a-z]|[26][HF]|H[23]|F3|D3)|O(?![a-z])|3|H|\(?=)/;
 
@@ -90,6 +92,9 @@ function hydrogensOf(rest: string, names: LigandNames): Hydrogens | null {
       return group ? { on: 'ring', text: `(${sulfonate[0].replace(/\(=?O\)2|\(=?O\)\(=?O\)/, 'O2')}${group})`, to: sulfonate[0].length + group.length } : null;
     }
     if (OXIDE_OR_WATER.test(rest) && !OXYGEN_LIGAND.test(rest)) return null;
+    // (water and a phosphine or sulfide with its groups first, OPh3P, or an alkoxide for each group: not told)
+    const first = groupsOn(rest, 1, names);
+    if (first.groups > 1 && AFTER_GROUPS.test(rest.slice(first.end))) return null;
     return OXYGEN_LIGAND.test(rest) ? { on: 'ring' } : { on: 'next' };
   }
   if (rest[0] === 'N') {
@@ -101,13 +106,22 @@ function hydrogensOf(rest: string, names: LigandNames): Hydrogens | null {
     // (an amine with one group, H2NPh)
     return groups && /^(?:$|[()[\]+\-−⁺⁻·•.]|Cl|Br|I|F)/.test(rest.slice(end)) ? { on: 'next', text: `(H2${rest.slice(0, end)})`, to: end } : { on: 'next' };
   }
-  // (a thiolate or thioether with its groups in brackets, S(Ph) and S(Me)2; and what else starts so is not told)
+  // (a thiolate or thioether with its groups in brackets, S(Ph) and S(Me)2; what else starts so is not told, a chain too, S(CH2)2OMe)
   if (rest.startsWith('S(')) {
     const to = close(rest, 1), n = to < 0 ? '' : /^\d?/.exec(rest.slice(to + 1))![0];
-    return to > 0 && (n === '' || n === '2') && sortOf(rest.slice(2, to), names) === 'group' ? { on: 'ring', text: `(${rest.slice(0, to + 1 + n.length)})`, to: to + 1 + n.length } : null;
+    return to > 0 && rest.slice(2, to) !== 'CH2' && (n === '' || n === '2') && sortOf(rest.slice(2, to), names) === 'group' ? { on: 'ring', text: `(${rest.slice(0, to + 1 + n.length)})`, to: to + 1 + n.length } : null;
   }
   if (/^S(?:$|[^A-Za-z(])/.test(rest)) return { on: 'next' };
   return { on: 'ring' };
+}
+
+/** The ligand that starts at `at`, right after a carbene with its own hydrogens, in brackets of its own where one of its own would be read as the metal's: O(tBu), S(Ph), OS(O)2CF3. A thiolate or sulfonate that can't be told is marked as not read. */
+function bracketed(label: string, at: number, names: LigandNames): { text: string; to: number } | null {
+  const rest = label.slice(at);
+  if (!/^(?:[ONS]|OS)\(/.test(rest)) return null;
+  const next = hydrogensOf(rest, names);
+  if (next?.on === 'ring' && next.text) return { text: next.text, to: next.to! };
+  return !next && /^O?S/.test(rest) ? { text: UNSURE, to: 0 } : null;
 }
 
 /** What may stand right before a carbene's name with no bracket between: a halide, or a metal that seldom has two hydrides, whose H2 is the carbene's: AuClH2IMes and PdH2IMes, but not CH2IMes or RuH2IPr. */
@@ -117,16 +131,22 @@ const ALKYL_ON_LATE = /^\[?(?:Ni|Pd|Cu|Ag|Au)(?:Cl|Br|I|F)?(?:Me|Et|Ph|Bn)$/;
 
 /** The valence electrons of the metals that take two hydrides and a carbene. */
 const HYDRIDE_METALS: Readonly<Record<string, number>> = { Mn: 7, Re: 7, Fe: 8, Ru: 8, Os: 8, Co: 9, Rh: 9, Ir: 9, Pt: 10 };
+/** The positive charge typed after a complex, or that of the simple anions after its square brackets, [Ru(bpy)2IPrH2]2+ or [Ru(bpy)2IPrH2](PF6)2; 1 or less is not told apart. */
+function chargeTyped(label: string): number {
+  const typed = /(?:^|[^)])([2-4²³])[+⁺]$/.exec(label)?.[1] ?? (ANIONS_END.test(label) ? /[23]$/.exec(label)?.[0] : undefined);
+  return typed === undefined ? /\+\+$/.test(label) ? 2 : 1 : Number(typed.replace('²', '2').replace('³', '3'));
+}
 /** The charge typed after a complex, or the simple anions after its square brackets. */
-const CHARGE_END = /\]?(?:[2-4]?[+\-−⁺⁻]|[²³][⁺⁻])$/, ANIONS_END = /\][[(]?(?:BF4|PF6|SbF6|AsF6|ClO4|OTf|NO3|Cl|Br|I|BArF|BPh4)[\])]?[23]?$/;
+const CHARGE_END = /\]?(?:[2-4]?[+\-−⁺⁻]|[²³][+⁺⁻]|\+\+)$/, ANIONS_END = /\][[(]?(?:BF4|PF6|SbF6|AsF6|ClO4|OTf|NO3|Cl|Br|I|BArF|BPh4)[\])]?[23]?$/;
 
 /**
  * What the H2 is in a label of one metal of groups 7 to 10 with one IPr or IMes, H2 beside it, and only neutral ligands in brackets: two hydrides,
  * RuIPrH2(CO)3 or (CO)3RuH2IPr; or the carbene's own (`crowded`) where the metal would have more than 18 electrons with them, as (CO)4FeH2IMes,
  * which is Fe(CO)4(SIMes). One more is let be, a cation's: its charge is often beside the label, and the reading is the same with it typed.
+ * With a charge of 2 or more typed, those electrons are gone, and the hydrides are told from it (`ion`), [Ru(bpy)2IPrH2]2+.
  * Null for any other label.
  */
-function onlyNeutral(label: string, names: LigandNames): 'hydrides' | 'crowded' | null {
+function onlyNeutral(label: string, names: LigandNames): 'hydrides' | 'ion' | 'crowded' | null {
   const text = label.replace(ANIONS_END, '').replace(CHARGE_END, '').replace(/^\[/, '').replace(/\]$/, '');
   // (the carbene's pair and the two hydrides)
   let at = 0, electrons = 4, metal = false, carbene = false;
@@ -144,7 +164,7 @@ function onlyNeutral(label: string, names: LigandNames): 'hydrides' | 'crowded' 
     if (metal) carbene = true; else { metal = true; electrons += HYDRIDE_METALS[m[0]]; }
     at += m[0].length;
   }
-  return !carbene ? null : electrons <= 19 ? 'hydrides' : 'crowded';
+  return !carbene ? null : electrons <= 19 ? 'hydrides' : electrons <= 18 + chargeTyped(label) ? 'ion' : 'crowded';
 }
 
 /**
@@ -154,7 +174,7 @@ function onlyNeutral(label: string, names: LigandNames): 'hydrides' | 'crowded' 
 export function carbeneReading(label: string, names: LigandNames): 'hydrides' | 'alkoxide' | null {
   if (!/H2I(?:Mes|Pr)|I(?:Mes|Pr)H2/.test(label) || label.length > 1000) return null;
   const neutral = onlyNeutral(label, names);
-  if (neutral) return neutral === 'hydrides' ? neutral : null;
+  if (neutral) return neutral === 'crowded' ? null : 'hydrides';
   for (const m of label.matchAll(/I(?:Mes|Pr)H2(?=O\()/g)) if (hydrogensOf(label.slice(m.index + m[0].length), names)?.on === 'ring') return 'alkoxide';
   return null;
 }
@@ -168,19 +188,21 @@ const UNSURE = '?';
  * CH2IMes, NH2IPr, IMesH2O; nor two hydrides, RuH2IPr. `again` is a second look at a label already respelled, for IPrH2 only.
  */
 export function saturatedCarbene(label: string, names: LigandNames, again = false): string {
-  if (!/H2I(?:Mes|Pr)|I(?:Mes|Pr)H2|SI(?:Mes|Pr)[ON]/.test(label) || label.length > 1000) return label;
+  if (!/H2I(?:Mes|Pr)|I(?:Mes|Pr)H2|SI(?:Mes|Pr)[ONS]/.test(label) || label.length > 1000) return label;
   const neutral = onlyNeutral(label, names);
+  // (in brackets of its own, so that it is read so where its charge is not beside it)
+  if (neutral === 'ion') return label.replace(/H2(I(?:Mes|Pr))|(I(?:Mes|Pr))H2/, (_, a: string, b: string) => (a ? `H2(${a})` : `(${b})H2`));
   if (neutral) return neutral === 'hydrides' ? label : label.replace(/H2I(Mes|Pr)|I(Mes|Pr)H2/, (_, a: string, b: string) => `SI${a ?? b}`);
   let out = '', from = 0;
-  for (const m of label.matchAll(/H2I(Mes|Pr)(?![a-z*])|I(Mes|Pr)H2|SI(?:Mes|Pr)(?=[ON])/g)) {
+  for (const m of label.matchAll(/H2I(Mes|Pr)(?![a-z*])|I(Mes|Pr)H2|SI(?:Mes|Pr)(?=[ONS])/g)) {
     const at = m.index, all = m[0], end = at + all.length;
     if (at < from) continue;
     // (a carbene and its water in one pair of brackets, (IMesH2O), are two ligands)
     if (m[2] && label[at - 1] === '(' && label.startsWith('O)', end) && !/^\d/.test(label.slice(end + 2))) { out += `${label.slice(from, at)}I${m[2]})(H2O)`; from = end + 2; continue; }
     if (all[0] === 'S') {
-      // (typed as SIPr: the alkoxide or amide right after it in brackets of its own, as after IPrH2)
-      const next = label[end + 1] === '(' ? hydrogensOf(label.slice(end), names) : null;
-      if (next?.on === 'ring' && next.text) { out += label.slice(from, end) + next.text; from = end + next.to!; }
+      // (typed as SIPr: the alkoxide, amide, thiolate or sulfonate right after it in brackets of its own, as after IPrH2)
+      const next = bracketed(label, end, names);
+      if (next) { out += label.slice(from, end) + next.text; from = end + next.to; }
       continue;
     }
     const beside = /[A-Za-z]{1,2}$/.exec(label.slice(Math.max(0, at - 2), at))?.[0], atom = beside && (/[A-Z][a-z]?$/.exec(beside)?.[0] ?? beside);
@@ -188,6 +210,9 @@ export function saturatedCarbene(label: string, names: LigandNames, again = fals
       // (H2IPr: the hydrogens of the atom before it, or a metal's two hydrides)
       const others = atom && !BEFORE_CARBENE.has(atom) && !ALKYL_ON_LATE.test(label.slice(0, at)) && !/I(?:Mes|Pr)$/.test(label.slice(Math.max(0, at - 4), at));
       if (!others && !again) { out += `${label.slice(from, at)}SI${m[1]}`; from = end; }
+      // (the thiolate or sulfonate after it as after IPrH2, H2IPrS(Ph))
+      const next = !others || again ? bracketed(label, end, names) : null;
+      if (next) { out += label.slice(from, end) + next.text; from = end + next.to; continue; }
       // (and a water or amine after it, H2IMesH2O)
       const water = label.startsWith('H2', end) ? hydrogensOf(label.slice(end + 2), names) : null;
       if (water?.on === 'next' && water.text) { out += label.slice(from, end) + water.text; from = end + 2 + water.to!; }
@@ -201,3 +226,6 @@ export function saturatedCarbene(label: string, names: LigandNames, again = fals
   }
   return out + label.slice(from);
 }
+
+/** A complex ion whose two hydrides beside IPr or IMes are told by its charge, [Ru(bpy)2IPrH2]2+, with the carbene in brackets of its own; null for any other label. */
+export const hydrideIon = (label: string, names: LigandNames): string | null => (onlyNeutral(label, names) === 'ion' ? saturatedCarbene(label, names) : null);

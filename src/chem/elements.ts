@@ -2,7 +2,7 @@
 
 import { clearerComplex } from './complex-respell';
 import { looseLigands } from './loose-ligands';
-import { carbeneReading, saturatedCarbene, type LigandNames } from './carbene-hydrogens';
+import { carbeneReading, hydrideIon, saturatedCarbene, type LigandNames } from './carbene-hydrogens';
 
 export const SYMBOLS = [
   '', 'H', 'He', 'Li', 'Be', 'B', 'C', 'N', 'O', 'F', 'Ne', 'Na', 'Mg', 'Al', 'Si', 'P', 'S', 'Cl', 'Ar',
@@ -577,14 +577,15 @@ export const carbeneHydrogens = (label: string): ReturnType<typeof carbeneReadin
 
 /**
  * metalFormula for a label with a `charge` set beside it. An amine with its group first, PtCl3PhNH2 with a −, is one or a phenyl and an amide by the
- * metal's charge, so that label is spelled with it, wherever it is read: for its structure, its formula and its electron count.
+ * metal's charge, and Ru(bpy)2IPrH2 with 2+ has two hydrides by it, so that label is spelled with it, wherever it is read: for its structure, its formula and its electron count.
  */
 export function chargedMetalFormula(label: string, charge = 0): string {
-  const signs = charge && Math.abs(charge) <= 3 && /N(?:H2|H?(?:Me|Et)2?)$/.test(label) ? `${['', '', '²', '³'][Math.abs(charge)]}${charge > 0 ? '+' : '-'}` : '';
+  const signs = charge && Math.abs(charge) <= 3 && (/N(?:H2|H?(?:Me|Et)2?)$/.test(label) || (charge > 1 && /H2I(?:Mes|Pr)|I(?:Mes|Pr)H2/.test(label))) ? `${['', '', '²', '³'][Math.abs(charge)]}${charge > 0 ? '+' : '-'}` : '';
   return signs ? metalFormula(label + signs).slice(0, -signs.length) : metalFormula(label);
 }
-/** An ion in square brackets that ends with an amine with no brackets, [Pd(PPh3)2PhNH2]2+ or K[PtCl3PhNH2], with that amine in its own; null for any other label. */
+/** An ion in square brackets that ends with an amine with no brackets, [Pd(PPh3)2PhNH2]2+ or K[PtCl3PhNH2], with that amine in its own, or with two hydrides beside IPr by its charge, [Ru(bpy)2IPrH2]2+; null for any other label. */
 export function amineInIon(label: string): string | null {
+  if (label.length < 80 && /H2I(?:Mes|Pr)|I(?:Mes|Pr)H2/.test(label)) return hydrideIon(label, LIGAND_NAMES);
   if (label.length >= 80 || !/N(?:H2|H?(?:Me|Et)2?)\]/.test(label)) return null;
   const spelled = lastApart(label);
   return spelled === label ? null : spelled;
