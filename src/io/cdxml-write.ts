@@ -1685,12 +1685,12 @@ class CdxmlWriter {
     // later atom full with the label's own bonds, the N of CH2CH2NH2 or the Cl of CH2Cl on Pt, is
     // that atom's lone pair, a dative bond (labelJoinAt), which takes none of the label's valence;
     // coordinators #1346)
-    const joins = new Map<number, { k: number; dative: boolean }>(), ends = a.group ? new Map<number, { k: number; gives: boolean }>() : metalEnds(this.doc, a.id);
+    const joins = new Map<number, { k: number; dative: boolean }>(), ends = metalEnds(this.doc, a.id);
     // (a contracted label too, where its group is its text read as written: the N of a contracted CH2CH2NH2)
     const own = (this.doc.adj.get(a.id) ?? []).map((bid) => this.doc.bonds.get(bid)!).filter((b) => !outsideValence(b));
     const all = valenceOfBonds(own.map((b) => b.order)), group = a.group ? atomLabelGraph(a, all, this.doc.degree(a.id)) : null;
     const kept = group && group.atoms.length > 1 && readAsWritten(labelGraph(label, all, this.doc.degree(a.id)), group) ? group : null;
-    if (!a.group || kept) {
+    if (!a.group || kept || ends.size) {
       for (const b of own) {
         const at = b.a1 === a.id ? b.beginAttach : b.endAttach;
         if (!at || donations.has(b.id)) continue;

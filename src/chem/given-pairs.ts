@@ -223,9 +223,9 @@ export function bridgingPairs(doc: Doc, a: Atom, lines: readonly Bond[], look: (
   // (and the first O of a hydroxy acid's anion, OCH2CO2−, which the engine leaves with three bonds)
   const filled = HIGHER_VALENCE.has(head.z) || ((head.z === 7 || head.z === 8) && !!head.hCount) || (!a.group && acidAtFarEnd(a.label ?? ''));
   const beside = engine && (head.z === 7 || head.z === 8 || HALOGENS.has(head.z)) && lines.some((b) => wanted.get(b) !== null);
-  if (!filled && head.z !== 9 && head.z !== 1 && !beside) return [];
+  if (!filled && head.z !== 9 && head.z !== 1 && !beside && !own) return [];
   // (N, O, Cl and Br, whose pair the engine gives itself to an aluminum with a − drawn, AlMe2−; an I it would fill with hydrogens)
-  const engineGives = beside && !filled && head.z !== 53;
+  const engineGives = beside && !filled && head.z !== 53 && !own;
   const used = g.bonds.reduce((s, b) => s + (b.a === 0 || b.b === 0 ? b.order : 0), drawn + (head.hCount ?? 0));
   const room = (lowestValence(head.z) ?? 0) - used;
   // (a drawn Me2S or PMe3 bridging two gives a pair to each, as the engine has it)

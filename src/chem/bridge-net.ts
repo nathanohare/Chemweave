@@ -6,8 +6,10 @@
 import { isMetalAtom, isWedge, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { GROUP_13, groupNumber, lowestValence, valenceOfBonds } from './elements';
 import { bondsAt, labelBondsAt, labelGivesPair, metalZ } from './given-pairs';
+import { fischerCarbon, nhcCarbon } from './carbene';
 import { labelBridge } from './diatomic-bridge';
-import { atomLabelGraph, groupBeyondText, nicknameVersion, type MiniGraph } from './labels';
+import { metalCarbonyl } from './hapto';
+import { atomLabelGraph, nicknameVersion, type MiniGraph } from './labels';
 import { givesLonePair } from './ligand-bonding';
 
 /** The most bridges, and atoms round them, settled together: a larger net of them is read a line at a time, as drawn. */
@@ -37,42 +39,50 @@ const across = (b: Bond, id: number): number => (b.a1 === id ? b.a2 : b.a1);
 /** An atom's plain lines to two metals and no other metal; null for any other atom. */
 function twoMetals(doc: Doc, a: Atom): [Bond, Bond] | null {
   const on = doc.adj.get(a.id) ?? [];
-  if (on.length < 2 || on.length > 8 || a.charge || a.radical || a.multi || isMetalAtom(a)) return null;
+  if (on.length < 2 || on.length > 8 || a.radical || a.multi || isMetalAtom(a)) return null;
   const lines = on.map((bid) => doc.bonds.get(bid)!).filter((b) => otherIsMetal(doc, b, a.id));
   if (lines.length !== 2 || across(lines[0], a.id) === across(lines[1], a.id)) return null;
   if (lines.some((b) => outsideValence(b) || b.order !== 1 || isWedge(b.display) || b.display === 'wavy')) return null;
   return [lines[0], lines[1]];
 }
 
-/** Is this uncharged label a carboxylate whose only lines, drawn at none of its characters, are to two metals? */
+/** The lines of a carboxylate label, typed or contracted, that has two, drawn at none of its characters, each to a metal; null for any other atom. */
 function carboxylateBridge(doc: Doc, a: Atom): [Bond, Bond] | null {
-  if (!a.label || doc.adj.get(a.id)?.length !== 2) return null;
-  const lines = twoMetals(doc, a);
-  if (!lines || lines.some((b) => (b.a1 === a.id ? b.beginAttach : b.endAttach)) || groupBeyondText(a)) return null;
+  const lines = a.label ? twoMetals(doc, a) : null;
+  if (!lines || lines.some((b) => (b.a1 === a.id ? b.beginAttach : b.endAttach))) return null;
+  // (one that only touches it, a hydrogen or ionic bond, is no line of its own)
+  if (doc.adj.get(a.id)!.some((bid) => { const b = doc.bonds.get(bid)!; return !lines.includes(b) && b.display !== 'hydrogen' && b.display !== 'ionic'; })) return null;
   return carboxylateEnds(a) ? lines : null;
 }
 
-/** Another bridge with one bond to make and a pair to give, the Cl, OMe, NMe2, SPh or PPh2 between two metals. */
+/** Another bridge with one bond to make and a pair to give, the Cl, OMe, NMe2, SPh, PPh2 or CN between two metals. */
 function otherBridge(doc: Doc, a: Atom): [Bond, Bond] | null {
-  const lines = twoMetals(doc, a);
-  if (!lines || labelBridge(doc, a)) return null;
+  const lines = a.charge ? null : twoMetals(doc, a);
+  if (!lines || labelBridge(doc, a) || (a.label && carboxylateEnds(a))) return null;
   const others = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) && !lines.includes(b)).map((b) => b.order);
   const g: MiniGraph | null = a.label ? atomLabelGraph(a, others.length + 1) : null, head = g?.atoms[0];
   if (a.label && (!g || !head || head.dummy || head.charge)) return null;
   const z = head?.z ?? a.z, inner = g ? g.bonds.filter((b) => b.a === 0 || b.b === 0).map((b) => b.order) : [], low = lowestValence(z);
-  return z !== 6 && low !== undefined && low - valenceOfBonds([...others, ...inner], z) - (head?.hCount ?? 0) === 1 ? lines : null;
+  // (a carbon has no pair: only a cyanide's, whose N gives it)
+  if (z === 6 && !(g && g.atoms.length === 2 && g.atoms[1].z === 7 && inner[0] === 3)) return null;
+  return low !== undefined && low - valenceOfBonds([...others, ...inner], z) - (head?.hCount ?? 0) === 1 ? lines : null;
 }
 
-/** How many ordinary bonds a metal has besides those to the bridges: its other lines but the pairs given to it, the groups its label names, and its charge. */
+/**
+ * How many ordinary bonds a metal has besides those to the bridges: its other lines but the pairs given to it, the groups its label names, and its charge. An
+ * atom on three metals or more, the O in the middle of Zn4O(OAc)6, is left out: it makes up what the bridges leave.
+ */
 function heldBy(doc: Doc, m: Atom, bridges: ReadonlyMap<number, unknown>): number {
   let n = m.charge + labelBondsAt(m);
   for (const bid of doc.adj.get(m.id) ?? []) {
     const b = doc.bonds.get(bid)!, id = across(b, m.id), a = doc.atoms.get(id)!;
-    if (bridges.has(id) || outsideValence(b) || isMetalAtom(a)) continue;
+    if (bridges.has(id) || outsideValence(b) || isMetalAtom(a) || (doc.adj.get(id)!.length > 2 && doc.adj.get(id)!.filter((x) => otherIsMetal(doc, doc.bonds.get(x)!, id)).length > 2)) continue;
+    if (nhcCarbon(doc, a, [b]) || fischerCarbon(doc, a, [b])) continue;
     if (a.label) { if (!labelGivesPair(doc, a, b)) n += b.order; continue; }
-    // (an ether's O, a phosphine's P or a pyridine's N has all its bonds without this one; so has a CO's carbon)
+    // (an ether's O, a phosphine's P or a pyridine's N has all its bonds without this one; so has the carbon of a CO or an isocyanide)
     const rest = (doc.adj.get(id) ?? []).map((x) => doc.bonds.get(x)!).filter((x) => x !== b && !outsideValence(x)), sum = valenceOfBonds(rest.map((x) => x.order), a.z, a.charge);
-    const pair = a.z === 6 ? rest.length === 1 && rest[0].order === 3 : sum >= (lowestValence(a.z, a.charge) ?? Infinity) && givesLonePair(a.z, a.charge, sum, 0);
+    const end = a.z === 6 && rest.length === 1 && rest[0].order === 3 ? doc.atoms.get(across(rest[0], id))! : null;
+    const pair = a.z === 6 ? !!end && (metalCarbonyl(doc, end) !== null || (end.z === 7 && doc.adj.get(end.id)!.length > 1)) : sum >= (lowestValence(a.z, a.charge) ?? Infinity) && givesLonePair(a.z, a.charge, sum, 0);
     if (!pair) n += b.order;
   }
   return n;
@@ -158,12 +168,14 @@ function settle(doc: Doc, start: number): Map<number, [number, number]> | null {
     }
   }
   if ([...near.keys()].some((m) => GROUP_13.has(metalZ(doc.atoms.get(m)!)) && held.get(m)! > 3)) return null;
-  // of the ways equally good, one by what is round each atom: ranks that start from the element, label and lines, and take in the neighbors' in turn
+  // Of the ways equally good, one by what is round each atom: ranks that start from the element, label and lines, and take in the neighbors' in turn
   const at = new Map(atoms.map((id, i) => [id, i]));
   const round = atoms.map((id) => doc.adj.get(id)!.map((bid) => { const b = doc.bonds.get(bid)!; return { to: at.get(across(b, id))!, line: `${b.order}${b.display}` }; }));
   const rankOf = (keys: string[]): number[] => { const order = new Map([...new Set(keys)].sort().map((k, i) => [k, i])); return keys.map((k) => order.get(k)!); };
   const digits = (n: number) => String(n).padStart(5, '0');
-  let ranks = rankOf(atoms.map((id) => { const a = doc.atoms.get(id)!; return JSON.stringify([a.z, a.label ?? '', a.group ?? '', a.charge, a.isotope ?? 0, a.radical ?? 0]); }));
+  let ranks = rankOf(atoms.map((id) => { const a = doc.atoms.get(id)!; const typed = a.label ? atomLabelGraph(a, 1) : null, bare = typed?.atoms.length === 1 && !typed.atoms[0].hCount && !typed.atoms[0].charge && !typed.atoms[0].dummy;
+    // (Cl typed is the Cl drawn)
+    return JSON.stringify([bare ? typed.atoms[0].z : a.z, bare ? '' : a.label ?? '', bare ? '' : a.group ?? '', a.charge, a.isotope ?? 0, a.radical ?? 0]); }));
   /** Which atoms' ranks can still change: all of them first, then those of the net alone. */
   let still = (_: number) => true;
   const refine = () => {
@@ -207,7 +219,7 @@ function settle(doc: Doc, start: number): Map<number, [number, number]> | null {
 const nets = new WeakMap<Doc, { stamp: string; of: Map<number, [number, number] | null> }>();
 
 /**
- * The line of a bridge between two metals that is its ordinary bond, where an uncharged carboxylate label is among the bridges that share those
+ * The line of a bridge between two metals that is its ordinary bond, where a carboxylate label is among the bridges that share those
  * metals; the other line gives a lone pair. Undefined for any other atom, and where the net is too large or can't be settled: each line is
  * then read by itself.
  */

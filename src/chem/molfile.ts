@@ -1213,9 +1213,11 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const whole = aloneAt.get(id);
     if (whole) return attach.get(id)! + contactAtom(doc.atoms.get(id)!.label!, whole, id === b.a1 ? b.beginAttach : b.endAttach);
     const L = labelAt.get(id);
-    const e = L && !isMetalAtom(doc.atoms.get(id)) && ends.get(b.id);
+    const e = !isMetalAtom(doc.atoms.get(id)) && ends.get(b.id);
     // (of the label that gives, not of a BF3 label at the bond's other end)
-    if (e && e.of === id && e.k < L.n) return L.base + e.k;
+    if (e && e.of === id && L && e.k < L.n) return L.base + e.k;
+    // (a contracted OAc between two metals, read by the group it keeps: the oxygen of that group)
+    if (e && e.of === id && !L && carboxylateEnds(doc.atoms.get(id)!)) return attach.get(id)! + e.k;
     // (an oxide's arrow attached to no letter, from the N of Me2NCH2: oxideStart)
     if (L && id === b.a1 && !b.beginAttach && isOxideBond(doc, b)) return L.base + Math.min(oxideStart(doc, b), L.n - 1);
     const i = !L ? 0 : id === b.a1 ? b.beginAttach : id === b.a2 ? b.endAttach : 0;
@@ -1415,8 +1417,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   const bridging = new Set<number>(), between: number[] = [];
   for (const id of ids) {
     const a = doc.atoms.get(id)!;
-    if (!a.label || groupBeyondText(a) || isMetalAtom(a)) continue;
-    const own = metalEnds(doc, id), mb = metalBonds(id).filter((b) => !spokes.has(b.id));
+    if (!a.label || isMetalAtom(a)) continue;
+    const own = metalEnds(doc, id);
+    if (groupBeyondText(a) && !own.size) continue;
+    const mb = metalBonds(id).filter((b) => !spokes.has(b.id));
     if (!mb.length && ![...own.keys()].some((bid) => !spokes.has(bid))) continue;
     // (a group with a bond at each end, NHCO: each line is its end's own bond, whatever character it is drawn to)
     if (labelBridge(doc, a)) continue;
@@ -1539,8 +1543,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // Boron, aluminum, gallium and indium take no dative bond past their three bonds in the
   // engine: a pair given to one (the chloride bridging to the aluminum of the Tebbe reagent) is
   // written as an ordinary bond with the charges of an ate complex, Cl⁺–Al⁻
-  // (a bridge's pair after the others: an aluminum with a THF and three more bonds has the THF's)
-  for (const bid of [...dative].sort((p, q) => Number(bridging.has(p)) - Number(bridging.has(q)))) {
+  // (a carboxylate's pair after the others: an aluminum with a THF and three more bonds has the THF's. Of two, by the kind of
+  // metal the acetate has its bond to, not by which was drawn first)
+  const acetates = new Set(between), kindOfOther = (bid: number) => { const own = ordinaryBridge(doc, doc.atoms.get(ends.get(bid)!.of)!); return own ? metalZ(doc.atoms.get(own.a1 === ends.get(bid)!.of ? own.a2 : own.a1)!) : 0; };
+  for (const bid of [...[...dative].filter((x) => !acetates.has(x)), ...between.filter((x) => dative.has(x)).sort((p, q) => kindOfOther(p) - kindOfOther(q))]) {
     const b = doc.bonds.get(bid)!;
     if (spokes.has(bid)) continue; // (an η-bonded ligand's, left out for the engine)
     const donor = isMetalAtom(doc.atoms.get(b.a1)) ? b.a2 : b.a1;
@@ -1969,7 +1975,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     }
     const either = eitherDoubles(g, deg);
     // (nor has a carboxylate's C=O whose O is bonded to an aluminum as an ate complex's, C=O⁺–Al⁻, two sides)
-    if (!files && ends.size) g.bonds.forEach((gb, i) => { if (gb.order === 2 && [[gb.a, gb.b], [gb.b, gb.a]].some(([o, c]) => g.atoms[o].z === 8 && deg[o] && g.atoms[c].z === 6)) either[i] = true; });
+    if (!files && (doc.adj.get(id) ?? []).some((bid) => between.includes(bid))) g.bonds.forEach((gb, i) => { if (gb.order === 2 && [[gb.a, gb.b], [gb.b, gb.a]].some(([o, c]) => g.atoms[o].z === 8 && deg[o] && g.atoms[c].z === 6)) either[i] = true; });
     g.bonds.forEach((gb, i) => bonds.push({ a: base + gb.a, b: base + gb.b, order: gb.order === 1.5 ? 4 : gb.order, stereo: either[i] ? 3 : 0 }));
   }
   // For a file, each multicentre point whose atoms are all written (a ring's middle for a hapto

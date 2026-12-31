@@ -167,7 +167,9 @@ export function pairAfterFirst(g: MiniGraph, taken: ReadonlyMap<number, number>,
 export function metalEnds(doc: Doc, id: number, /** Told when several different atoms could give the pair: none is chosen, or the first of those that differ only farther away. */ say?: { several?: boolean }): Map<number, { k: number; gives: boolean }> {
   const out = new Map<number, { k: number; gives: boolean }>();
   const a = doc.atoms.get(id);
-  if (!a?.label || groupBeyondText(a) || (a.charge && !carboxylateEnds(a)) || isMetalAtom(a) || isCarbonylLabel(a.label)) return out;
+  // (a contracted OAc, or one with a charge, only as a bridge between two metals)
+  const kept = !!a?.label && !!(a.charge || groupBeyondText(a));
+  if (!a?.label || (kept && !carboxylateEnds(a)) || isMetalAtom(a) || isCarbonylLabel(a.label)) return out;
   // (a diazo compound's anion, EtO2CCN2−, holds a metal by its carbon: diazoOnMetal in given-pairs.ts)
   if (isDiazoAnion(a.label)) return out;
   const label = a.label;
@@ -181,7 +183,7 @@ export function metalEnds(doc: Doc, id: number, /** Told when several different 
   const charAt = (b: Bond) => (b.a1 === id ? b.beginAttach : b.endAttach);
   const metal = (b: Bond) => (b.a1 === id ? b.a2 : b.a1);
   // (CH3O, CH3NMe or CH3CHCH3, one bond to make and that not its first atom's: the first line is that bond, and a second metal has the O's or N's pair)
-  const own = !given && !NICKNAMES[label] && !lines.some(charAt) ? fullFirst(label) : null;
+  const own = !given && !kept && !NICKNAMES[label] && !lines.some(charAt) ? fullFirst(label) : null;
   if (own) {
     if (lines.length > 1 && !own.donor) return out;
     lines.forEach((b, i) => out.set(b.id, { k: own.k, gives: i > 0 }));
@@ -190,13 +192,13 @@ export function metalEnds(doc: Doc, id: number, /** Told when several different 
   // (a carboxylate between two metals, O2CMe or OAc: one on each oxygen, the C=O's by its pair, as the acetates of [Pd(OAc)2]3 are:
   // Crabtree, The Organometallic Chemistry of the Transition Metals, 6th ed., section 2.1; with a − both give a pair)
   if (!given && lines.length === 2 && !lines.some(charAt) && metal(lines[0]) !== metal(lines[1])) {
-    const ends = carboxylateEnds(a), x = ends && (a.charge ? lines[0] : ordinaryBridge(doc, a));
+    const ends = carboxylateEnds(a), x = ends && ordinaryBridge(doc, a);
     if (ends && x) {
       for (const b of lines) out.set(b.id, b === x ? { k: ends.one, gives: !!a.charge } : { k: ends.two, gives: true });
       return out;
     }
   }
-  if (a.charge) return out;
+  if (kept) return out;
   if (lines.length === 1 || given) {
     // (never a group, CH3CO2, PhCO or HOCH2C#C, whose own bond the line is)
     // (an acid, ester, amide or aldehyde written from its O, HO2CMe, is a whole molecule too; not HO2CCH2, whose CH2 has a bond to make)
@@ -293,7 +295,9 @@ export function metalEnds(doc: Doc, id: number, /** Told when several different 
   const cn = c.a === n ? c.b : c.a;
   // (the C of a nitrile written first, NCCH2, has no room for a bond, so labelJoinAt gives none there)
   const on = lines.map((b) => { const at = charAt(b); return !at ? 0 : NICKNAMES[label] ? (label[at] === 'N' ? n : 0) : labelJoinAt(label, 1, at, 0, true).k ?? (at === 1 && label.startsWith('NC') ? cn : 0); });
-  const pick = [n, cn].map((k) => (k ? on.filter((x) => x === k).length === 1 ? on.indexOf(k) : -1 : -1)).find((i) => i >= 0) ?? (metal(lines[0]) > metal(lines[1]) ? 0 : 1);
+  // (beside a carboxylate, as settled with it)
+  const settled = on.some((k) => k) ? undefined : ordinaryBridge(doc, a);
+  const pick = [n, cn].map((k) => (k ? on.filter((x) => x === k).length === 1 ? on.indexOf(k) : -1 : -1)).find((i) => i >= 0) ?? (settled ? 1 - lines.indexOf(settled) : metal(lines[0]) > metal(lines[1]) ? 0 : 1);
   out.set(lines[pick].id, { k: n, gives: true });
   out.set(lines[1 - pick].id, { k: 0, gives: false });
   return out;
