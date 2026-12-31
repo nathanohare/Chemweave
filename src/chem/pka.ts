@@ -749,6 +749,7 @@ export function estimatePka(json: string, extras?: PkaExtras): PkaSite[] {
     const activating = (b: number) => (arom.has(b) ? z[b] === 6 : nb[b].some(([, bo]) => bo > 1)) || [5, 14, 15, 16, 34].includes(z[b]) || key(b, a) === 'CF3';
     if (!heavy(a).some(activating)) return null;
     const ks = heavy(a).map((b) => key(b, a));
+    // duplicate-ok: the groups that hold a carbanion's charge, sulfinyl included; pka-why's ACCEPTOR is the ring resonance acceptors and leaves it out
     const STRONG = ['COR', 'CHO', 'CO2R', 'CO2H', 'CONR2', 'CN', 'SO2R', 'SOR', 'NO2'];
     const strong = ks.filter((k) => STRONG.includes(k));
     const aryls = ks.filter((k) => k === 'aryl').length;
