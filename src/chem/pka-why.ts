@@ -547,6 +547,13 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
     }
   }
 
+  // a ring nitrogen with a positive charge beside the carbanion (the C2–H of a thiazolium or imidazolium)
+  if (acid) {
+    const plus = (s: Site) => (s.g.arom.has(s.a) && s.g.z[s.a] === 6 ? to(s.g, s.a).filter((x) => s.g.z[x] === 7 && s.g.chg[x] > 0 && !terminalO(s.g, x).length) : []);
+    const pt = plus(t), pr = plus(r);
+    if (!!pt.length !== !!pr.length) add('charge', pt.length ? -12 : 12, `The positively charged ring nitrogen bonded to the carbanion carbon of ${pt.length ? 'the conjugate base' : ion(ref)} stabilizes its negative charge electrostatically.`, pt);
+  }
+
   // ---- the orbital
   const ht = hybrid(t.g, t.a), hr = hybrid(r.g, r.a);
   if (zt === zr && ht !== hr && !has(t) && !has(r) && ta === ra) {
@@ -767,12 +774,13 @@ function verdictOf(ref: PkaSubject, target: PkaSubject, kind: Kind, all: Factor[
   const reasons = sorted.filter((f) => f.effect === wanted), against = sorted.filter((f) => f.effect !== wanted);
   const classes = (l: Factor[]) => [...new Set(l.map((f) => f.cls))];
   const word = d < 0 ? 'lower' : 'higher';
-  const unsure = target.range ? target.range.low <= ref.pka && target.range.high >= ref.pka : false;
+  const holds = (x: PkaSubject, v: number) => !!x.range && x.range.low <= v && x.range.high >= v;
+  const unsure = holds(target, ref.pka) || holds(ref, target.pka);
   const factors = (l: FactorClass[]) => list(l.map((c) => CLASS_WORDS[c]));
   if (Math.abs(d) < 0.1 || unsure) {
     // (reasons all one way would explain a difference that isn't there)
     const both = reasons.length > 0 && against.length > 0;
-    return { verdict: 'same', classes: both ? classes(sorted) : [], reasons: both ? reasons : [], against: both ? against : [], shared, summary: `${unsure && Math.abs(d) >= 0.1 ? `This estimate can't tell the two apart: ${ref.name}'s value is inside its range.` : `About the same as ${ref.name}.`}${both ? ' These effects work against each other:' : ''}` };
+    return { verdict: 'same', classes: both ? classes(sorted) : [], reasons: both ? reasons : [], against: both ? against : [], shared, summary: `${unsure && Math.abs(d) >= 0.1 ? `These estimates are too rough to tell which is more ${kind === 'acid' ? 'acidic' : 'basic'}, this site or ${ref.name}.` : `About the same as ${ref.name}.`}${both ? ' These effects work against each other:' : ''}` };
   }
   // (a lower pKa is a stronger acid, which is easily mixed up, so both are said)
   const than = (much: string) => `${kind === 'acid' ? 'pKa' : 'pKaH'} (${much}${(kind === 'acid') === (d < 0) ? 'more' : 'less'} ${kind === 'acid' ? 'acidic' : 'basic'}) than ${ref.name}.`, far = `${cap(word)} ${than('')}`;

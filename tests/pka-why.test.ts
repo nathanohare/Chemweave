@@ -159,7 +159,7 @@ describe('when the rules do not settle it', () => {
     const t = { ...subject(['4-chlorophenol', 'Oc1ccc(Cl)cc1', 9.38]), range: { low: 8.4, high: 10.4 } };
     const e = explainPka(subject(phenol), t, 'acid');
     expect(e.verdict).toBe('same');
-    expect(e.summary).toMatch(/can't tell the two apart/);
+    expect(e.summary).toMatch(/too rough to tell which is more acidic/);
   });
 });
 

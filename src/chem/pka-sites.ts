@@ -3,7 +3,8 @@
 // The values and sites are given (src/chem/pka.ts works them out today; any other source with the same
 // atoms, values and group names will do); the reasons come from src/chem/pka-why.ts.
 
-import { neutralParent, type PkaSite } from './pka';
+import { CH_PARENTS, neutralParent, type PkaParent, type PkaSite } from './pka';
+import type { PkaResult } from './pka-estimate';
 import { explainPka, explainSites, type Explanation, type RankedSite } from './pka-why';
 
 /** A simple compound with a measured value in water, its site the SMILES's first atom. */
@@ -48,15 +49,70 @@ const KNOWN: Record<string, readonly Known[]> = {
   'amidine N': [GUANIDINE],
 };
 
+/**
+ * What a weak acid (a ketone's C–H, an amide's N–H) is compared with: the C–H or N–H with nothing to
+ * stabilize its conjugate base. Methane's value is approximate, and in water it is too weak an acid
+ * to have one, so it has no number there. Its place in the order holds in either solvent.
+ */
+const METHANE = { ...k('methane', 'C', 56, 'Bordwell, Acc. Chem. Res. 1988, 21, 456'), approx: true };
+const AMMONIA_NH = { ...k('ammonia', 'N', CH_PARENTS['amine N–H'].value, CH_PARENTS['amine N–H'].reference), approx: true };
+
+/** What is known of a site that only its class has a value for; its `pka` is then the class's, to sort by. */
+export interface WeakSite {
+  /** Values in one solvent are never compared with those in the other. */
+  solvent: 'water' | 'DMSO';
+  range: [number, number];
+  /** Too rough for a range: shown as "~35". */
+  approx: boolean;
+  /** The structure is itself the compound the class starts from, so its value is a measured one. */
+  measured?: boolean;
+  /** Every atom of the class in the molecule, the site's own among them: they have one value, so one line. */
+  alike: number[];
+  parent?: PkaParent;
+}
+
 export interface PkaWhy {
+  weak?: WeakSite;
+  /** Where the value probably lies, for a site with a value of its own. */
+  likely?: [number, number];
   /** Against the next site of the same kind in this molecule. */
   next?: Explanation;
   /** Against the closest simple compound measured. */
-  known?: Explanation & { name: string; pka: number; paper: string };
+  known?: Explanation & { name: string; /** None where it is too weak an acid to have one in the solvent. */ pka: number | null; approx?: boolean; solvent: 'water' | 'DMSO'; paper: string };
   /** What the value leaves out. */
   note?: string;
 }
 export type ExplainedSite = PkaSite & PkaWhy;
+
+/** What a class is called in the list, where that isn't its own name: which hydrogen it is, as a textbook says it. */
+const LISTED_AS: Record<string, string> = {
+  ...Object.fromEntries(['aldehyde', 'ketone', 'ester', 'amide', 'nitrile', 'sulfone', 'aryl sulfone', 'sulfoxide'].map((c) => [`${c} C–H`, `${c} α C–H`])),
+  'one aryl C–H': 'benzylic C–H', 'two aryls C–H': 'diarylmethane C–H', 'three aryls C–H': 'triarylmethane C–H',
+  'phosphonium ylide C–H': 'phosphonium α C–H', 'benzylic phosphonium ylide C–H': 'benzylic phosphonium C–H',
+  'acyl phosphonium ylide C–H': 'acyl phosphonium C–H', 'ester phosphonium ylide C–H': 'ester phosphonium C–H',
+};
+
+/** Every site in the order it is listed: acids in water, then acids in DMSO, then bases. */
+export function listedSites(rules: readonly PkaSite[], detail: PkaResult): ExplainedSite[] {
+  const out: ExplainedSite[] = [];
+  for (const s of detail.sites) {
+    if (s.source === 'rule') {
+      const own = rules.find((r) => r.atom === s.atom && r.kind === s.kind);
+      if (own) out.push({ ...own, likely: s.range });
+      continue;
+    }
+    const group = LISTED_AS[s.rule] ?? s.rule;
+    const same = out.find((o) => o.weak && o.group === group && o.weak.solvent === s.solvent);
+    if (same) same.weak!.alike.push(s.atom);
+    else out.push({ atom: s.atom, kind: s.kind, pka: s.orderValue, group, weak: { solvent: s.solvent, range: s.range, approx: s.approx, alike: [s.atom], ...(s.parent ? { parent: s.parent } : {}) } });
+  }
+  return out;
+}
+
+const solventOf = (s: ExplainedSite) => s.weak?.solvent ?? 'water';
+
+/** A compound's name inside a sentence, without what the table adds to it: "aniline" for "Aniline (N–H)". */
+const inSentence = (name: string) => name.replace(/ \(.*\)$/, '').replace(/^\(?[A-Z](?=[a-z])/, (c) => c.toLowerCase());
 
 /** Acids that take a hydroxide ion rather than losing a proton: nothing about an O–H's conjugate base is said of them. */
 const LEWIS = new Set(['boronic acid', 'boric acid']);
@@ -107,29 +163,44 @@ function read(RDKit: any, smiles: string): { json: string; key: string } | null 
 
 /** The sites with their reasons; as given, without any, for a structure too big or that can't be read. `smiles` is the structure's own canonical SMILES. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function explainAllSites(RDKit: any, drawn: string, smilesOf: () => string, sites: readonly PkaSite[]): ExplainedSite[] {
+export function explainAllSites(RDKit: any, drawn: string, smilesOf: () => string, sites: readonly ExplainedSite[]): ExplainedSite[] {
   if (!sites.length || JSON.parse(drawn).molecules[0].atoms.length > MOST_ATOMS) return [...sites];
   // (its SMILES only now: writing one for a very long chain stops the engine, engine-guard.ts)
   const json = neutralJson(drawn);
   let smiles = '';
   if (json === drawn) smiles = smilesOf();
   else { const m = RDKit.get_mol(json); if (m) { smiles = m.get_smiles(); m.delete(); } }
-  const kinds = { acid: sites.filter((s) => s.kind === 'acid'), base: sites.filter((s) => s.kind === 'base') };
+  const matesOf = (s: ExplainedSite) => sites.filter((x) => x.kind === s.kind && solventOf(x) === solventOf(s));
   return sites.map((s): ExplainedSite => {
-    const mates = kinds[s.kind], at = mates.indexOf(s);
+    const mates = matesOf(s), at = mates.indexOf(s);
     if (at >= MOST_SITES) return s;
     const out: ExplainedSite = { ...s };
     if (LEWIS.has(s.group)) return { ...out, note: 'This acid takes OH⁻ from water at its boron instead of losing an H⁺, so its conjugate base is a borate with four bonds to boron.' };
     // (in the order they are listed: the first is the strongest)
     const first = mates[0];
     if (s.kind === 'acid' && s.pka - first.pka > 0.5 && !LEWIS.has(first.group)) out.note = 'Assumes site 1 still has its H⁺. In water it has lost it by this pH, and a second negative charge is harder to make, so the real value is higher (less acidic).';
+    const w = s.weak, range = (x: ExplainedSite) => (x.weak ? { range: { low: x.weak.range[0], high: x.weak.range[1] } } : {});
     try {
-      const after: RankedSite | undefined = mates[at + 1];
-      if (after && !LEWIS.has(after.group)) out.next = explainSites(json, after, s, s.kind);
+      if (w?.parent) {
+        const own = read(RDKit, w.parent.smiles)?.key === smiles, from = `${w.parent.approx ? 'about ' : ''}${w.parent.value} in ${w.solvent}`;
+        const said = own ? `Measured: ${from}.` : `Estimated from ${inSentence(w.parent.name)} (measured: ${from}), without counting what else is on this molecule.`;
+        out.weak = { ...w, ...(own ? { measured: true } : {}) };
+        out.note = out.note ? `${said} ${out.note}` : said;
+      }
+      const after = mates[at + 1];
+      const ranked = (x: ExplainedSite): RankedSite => ({ atom: x.atom, pka: x.pka, group: x.group, ...range(x) });
+      if (after && !LEWIS.has(after.group)) out.next = explainSites(json, ranked(after), ranked(s), s.kind);
+      if (w) {
+        // (an amine's N–H is ammonia's own class: nothing to tell)
+        const c = s.group === 'amine N–H' ? null : s.group.endsWith('N–H') ? AMMONIA_NH : METHANE;
+        const ref = c && read(RDKit, c.smiles);
+        if (ref) out.known = { ...explainPka({ name: c.name, json: ref.json, atom: 0, pka: c.pka }, { name: 'this compound', json, atom: s.atom, pka: s.pka }, 'acid'), name: c.name, pka: w.solvent === 'DMSO' ? c.pka : null, approx: true, solvent: w.solvent, paper: c.paper };
+        return out;
+      }
       for (const c of knownFor(s, json)) {
         const ref = read(RDKit, c.smiles);
         if (!ref || ref.key === smiles) continue;
-        out.known = { ...explainPka({ name: c.name, json: ref.json, atom: 0, pka: c.pka }, { name: 'this compound', json, atom: s.atom, pka: s.pka }, s.kind), name: c.name, pka: c.pka, paper: c.paper };
+        out.known = { ...explainPka({ name: c.name, json: ref.json, atom: 0, pka: c.pka }, { name: 'this compound', json, atom: s.atom, pka: s.pka }, s.kind), name: c.name, pka: c.pka, solvent: 'water', paper: c.paper };
         break;
       }
     } catch { return s; }

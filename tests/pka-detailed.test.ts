@@ -184,14 +184,13 @@ describe('detailed pKa sites', () => {
     };
     // 4-hydroxyacetophenone: the ketone C–H shows a range around acetone's 19.16, no number of its own
     const a = html('CC(=O)c1ccc(O)cc1', 'C8H8O2');
-    expect(a).toContain('ketone C–H');
-    expect(a).toContain('Acetone, measured 19.16 in water');
+    expect(a).toContain('ketone α C–H');
+    expect(a).toContain('acetone (measured: 19.16 in water)');
     expect(a).not.toContain('not estimated');
     // indene in DMSO, labeled so; benzyl phenyl sulfide: one site left out
     expect(html('C1=Cc2ccccc2C1', 'C9H8')).toContain('In DMSO');
-    // the weak acids get their own list; acetone's two methyls give one row
-    const g = html('CC(C)=O', 'C3H6O').split('Weak Acids, p<i>K</i><sub>a</sub>')[1];
-    expect(g.split('ketone C–H').length).toBe(2);
+    // acetone's two methyls give one row
+    expect(html('CC(C)=O', 'C3H6O').split('ketone α C–H').length).toBe(2);
     expect(html('c1ccc(CSc2ccccc2)cc1', 'C13H12S')).toContain('1 site not estimated');
   });
 });

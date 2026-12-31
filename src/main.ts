@@ -21652,15 +21652,17 @@ function endPkaShow(): void {
   editor.showInPlace(null);
 }
 /** Show what a site, or one of its reasons, is about in place of the structure, stepping through resonance structures. */
-async function showPka(site: HTMLElement, reason?: string): Promise<void> {
+async function showPka(site: HTMLElement, reason?: string, own?: number): Promise<void> {
   const s = pkaSiteOf(site);
-  if (!s || s.ids[s.sites[s.at].atom] === undefined || s.ids[s.sites[s.at].atom] < 0) return;
-  const key = `${s.i}:${s.at}:${reason ?? ''}`;
+  // (`own`: which of several atoms listed on one line, when it is pointed at on the drawing)
+  const n = own ?? s?.sites[s.at].atom ?? -1;
+  if (!s || s.ids[n] === undefined || s.ids[n] < 0) return;
+  const key = `${s.i}:${s.at}:${reason ?? ''}:${n}`;
   if (pkaShow.key === key && pkaShow.last === s.last && editor.hasInPlace) return;
   endPkaShow();
   pkaShow.key = key;
   pkaShow.last = s.last;
-  const p = pkaPreview(s.sites[s.at], reason), n = s.sites[s.at].atom;
+  const p = pkaPreview(s.sites[s.at], reason);
   let made = pkaShow.made.get(s.last);
   if (!made) pkaShow.made.set(s.last, made = new Map());
   if (!made.has(key)) {
@@ -21735,18 +21737,20 @@ $('#analysis-body').addEventListener('toggle', (e) => {
   if (site && d instanceof HTMLDetailsElement && !d.open && d.contains(site)) markPka(null);
 }, true);
 // the same from the drawing: a marked site pointed at there, once the pointer rests on it
-let pkaRest = 0, pkaOver = -1;
+let pkaRest = 0, pkaOver = -1; // the timer, and RDKit's number of the atom pointed at
 renderer.overlay.addEventListener('pointermove', (e) => {
   const s = !e.buttons && pkaMarked && editor.hasMarks && editor.tool.kind === 'select' ? pkaSiteOf(pkaSiteAt(pkaMarked)) : null;
   const box = s && renderer.overlay.getBoundingClientRect(), h = box && editor.hitTest(renderer.toDoc(e.clientX - box.left, e.clientY - box.top));
   const atom = h?.kind === 'atom' ? h.id : -1, kind = s?.sites[s.at].kind;
-  const at = s && atom >= 0 ? s.sites.findIndex((x) => x.kind === kind && s.ids[x.atom] === atom) : -1;
-  if (at === pkaOver) return;
+  const own = s && atom >= 0 ? s.ids.indexOf(atom) : -1;
+  const at = s && own >= 0 ? s.sites.findIndex((x) => x.kind === kind && (x.weak?.alike ?? [x.atom]).includes(own)) : -1;
+  const over = at < 0 ? -1 : own;
+  if (over === pkaOver) return;
   window.clearTimeout(pkaRest);
   if (pkaOver >= 0) endPkaShow();
-  pkaOver = at;
+  pkaOver = over;
   const site = at >= 0 && pkaSiteAt(`${s!.i}:${at}`);
-  if (site) pkaRest = window.setTimeout(() => void showPka(site), 150);
+  if (site) pkaRest = window.setTimeout(() => void showPka(site, undefined, own), 150);
 });
 for (const gone of ['pointerleave', 'pointerdown']) renderer.overlay.addEventListener(gone, () => { window.clearTimeout(pkaRest); if (pkaOver >= 0) endPkaShow(); pkaOver = -1; });
 
