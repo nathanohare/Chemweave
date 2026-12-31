@@ -463,7 +463,7 @@ import { newArrowSizes, ACS_1996, ANSWERS_STEP, BOND_END_CHOICES, bondEndPrefs, 
 import { depthShadePrefs, type DepthShade } from './render/depth-shade';
 import { depthShadeFields } from './ui/depth-shade-fields';
 import { bondRoomPrefs } from './chem/bond-room';
-import { piTiltPrefs, tiltForPi } from './editor/pi-tilt';
+import { piTiltPrefs, tiltForPi, turnKeepsStereo } from './editor/pi-tilt';
 import { spaceOf } from './chem/atom-place';
 import { emptyTable, tableFromCells } from './table';
 import type { ArrowKind, OleMark, TableData } from './model';
@@ -2825,11 +2825,12 @@ function insertPiOrbitals(): void {
   if (typeof got === 'string') { flash(NO_PI[got]); return; }
   if (got.length > MOST_PI) { flash(`The selection has ${got.length} separate π systems. Select up to ${MOST_PI}.`); return; }
   // one that has its orbitals already is selected, to change them, not drawn over
+  let left = 0;
   const made: number[] = [], there = new Map(orbitalsAmong(doc, doc.shapes.keys()).filter((parts) => isPiPart(parts[0])).map((parts) => [atomsKey(parts), parts]));
   const next = got.filter((s) => { const has = there.get(s.atoms.map((a) => a.id).sort((a, b) => a - b).join()); if (has) pushAll(made, has.map((x) => x.id)); return !has; });
   if (next.length) doc.edit('π Molecular Orbitals', () => {
     // (not a locked structure, nor one with orbitals on it: it stays as it was when they were drawn)
-    if (piTiltPrefs.on) { const drawn = new Set([...there.keys()].flatMap((key) => key.split(',').flatMap((id) => (doc.atoms.has(+id) ? [...doc.fragmentOf(+id)] : [])))); tiltForPi(doc, next.filter((s) => solvePi(s)).map((s) => editor.notHeld(s.atoms.map((a) => a.id))).filter((ids) => ids.length && !drawn.has(ids[0]))); }
+    if (piTiltPrefs.on) { const drawn = new Set([...there.keys()].flatMap((key) => key.split(',').flatMap((id) => (doc.atoms.has(+id) ? [...doc.fragmentOf(+id)] : [])))); left = tiltForPi(doc, next.filter((s) => solvePi(s)).map((s) => editor.notHeld(s.atoms.map((a) => a.id))).filter((ids) => ids.length && !drawn.has(ids[0]))); }
     for (const system of next) {
       const whole = piSystems(doc, system.atoms.map((a) => a.id)), part = typeof whole !== 'string' && whole.some((s) => s.atoms.length > system.atoms.length && s.atoms.some((a) => a.id === system.atoms[0].id));
       const r = solvePi(system)?.result;
@@ -2843,6 +2844,7 @@ function insertPiOrbitals(): void {
   editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set(made) };
   editor.changed();
   revealStylePanel();
+  if (left) flash(`${left > 1 ? `${left} molecules were` : 'The molecule was'} not tilted: a stereocenter or double bond can’t be drawn clearly from that angle.`, 6000);
 }
 /** The most π systems given orbitals at once. */
 const MOST_PI = 12;
@@ -2871,8 +2873,11 @@ function tiltForOrbitals(under: number[]): void {
   const atomIds = editor.notHeld(under);
   if (atomIds.length < under.length) flash(atomIds.length ? 'The locked structures were left as they are.' : editor.structuresLocked ? LOCKED_WHY : 'The structure is in a locked figure: unlock the figure to tilt it.', 6000);
   if (!atomIds.length) return;
-  const turn = sheetTurn(doc, atomIds), on = new Set(atomIds), z = clearTurn([...new Set(atomIds.map((id) => Math.min(...doc.fragmentOf(id))))].map((id) => [...doc.fragmentOf(id)].filter((a) => on.has(a)).map((a) => { const [x, y] = spaceOf(doc.atoms.get(a)!); return { x, y }; })), 0.5 * doc.style.bondLength);
-  doc.edit('Tilt Molecule', () => { turn.apply(doc, times(turnX((-68 * Math.PI) / 180), turnZ((z * Math.PI) / 180)), true); });
+  const on = new Set(atomIds), z = clearTurn([...new Set(atomIds.map((id) => Math.min(...doc.fragmentOf(id))))].map((id) => [...doc.fragmentOf(id)].filter((a) => on.has(a)).map((a) => { const [x, y] = spaceOf(doc.atoms.get(a)!); return { x, y }; })), 0.5 * doc.style.bondLength);
+  const R = times(turnX((-68 * Math.PI) / 180), turnZ((z * Math.PI) / 180));
+  // (a Haworth projection's groups can come to lie one over another)
+  if (!turnKeepsStereo(doc, atomIds, R)) { flash('A stereocenter or double bond can’t be drawn clearly from that angle. Use the Perspective tool to choose another.', 6000); return; }
+  doc.edit('Tilt Molecule', () => { sheetTurn(doc, atomIds).apply(doc, R, true); });
   editor.changed();
 }
 

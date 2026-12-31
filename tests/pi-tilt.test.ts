@@ -13,18 +13,20 @@ import { atomsKey, isPiPart, PI_START, putPi, shows } from '../src/chem/pi-orbit
 import { orbitalsAmong } from '../src/chem/orbitals';
 import { pushAll } from '../src/io/min-max';
 import { piTiltPrefs, tiltForPi } from '../src/editor/pi-tilt';
-import type { Doc } from '../src/model';
+import { Doc } from '../src/model';
+import { ACS_1996 } from '../src/style';
+import { freePlacement, placeTemplate, templateById } from '../src/chem/templates';
 import { build, editorOn, piParts, polyene, sixRing, snapshot, turn } from './orbital-kit';
 
 const main = readFileSync('src/main.ts', 'utf8');
 const code = (() => { const at = main.indexOf('function insertPiOrbitals('); return main.slice(at, main.indexOf('\n}\n', at) + 3); })();
 
 /** The command as the app runs it, with these atoms selected. */
-function insert(doc: Doc, atoms: number[], lock = false): string[] {
+function insert(doc: Doc, atoms: number[], lock = false, tilt = tiltForPi): string[] {
   const editor = editorOn(doc), said: string[] = [];
   editor.structuresLocked = lock;
   editor.sel = { atoms: new Set(atoms), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
-  const deps = { doc, editor, finishTyping: () => {}, flash: (t: string) => said.push(t), WHY: {}, NO_PI: {}, MOST_PI: 12, piChoice: PI_START, piSystems, solvePi, orbitalsAmong, isPiPart, atomsKey, pushAll, putPi, piTiltPrefs, tiltForPi, revealStylePanel: () => {} };
+  const deps = { doc, editor, finishTyping: () => {}, flash: (t: string) => said.push(t), WHY: {}, NO_PI: {}, MOST_PI: 12, piChoice: PI_START, piSystems, solvePi, orbitalsAmong, isPiPart, atomsKey, pushAll, putPi, piTiltPrefs, tiltForPi: tilt, revealStylePanel: () => {} };
   const js = ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   (new Function(...Object.keys(deps), `${js}\nreturn insertPiOrbitals;`)(...Object.values(deps)) as () => void)();
   return said;
@@ -82,6 +84,30 @@ describe('π Molecular Orbitals on a flat molecule', () => {
     insert(doc, [atoms[4]]);
     expect(piParts(doc).filter(shows).length).toBe(8);
     expect(place(doc)).toEqual(was);
+  });
+
+  it('keeps a Haworth projection as it is drawn, with its stereocenters', () => {
+    // β-D-fructofuranose with an acetyl on the O of its anomeric carbon
+    const doc = new Doc();
+    doc.style = { ...ACS_1996 };
+    const c = doc.edit('Draw', () => {
+      placeTemplate(doc, templateById('b-fru')!, freePlacement({ x: 200, y: 200 }, doc.style.bondLength));
+      const acetal = [...doc.atoms.values()].find((a) => a.z === 6 && doc.neighbors(a.id).filter((n) => n.z === 8).length === 2)!;
+      const o = doc.neighbors(acetal.id).find((n) => n.z === 8 && doc.neighbors(n.id).length === 1)!, L = doc.style.bondLength;
+      const [co, oxo, me] = [[0.87, 0.5, 6], [0.87, 1.5, 8], [1.73, 0, 6]].map(([x, y, z]) => doc.addAtom(o.x + x * L, o.y - y * L, z).id);
+      doc.addBond(o.id, co, 1); doc.addBond(co, oxo, 2); doc.addBond(co, me, 1);
+      return co;
+    });
+    const look = () => [[...doc.atoms.values()].map((a) => [a.x, a.y, a.depth]), [...doc.bonds.values()].map((b) => [b.a1, b.a2, b.display])], was = structuredClone(look());
+    insert(doc, [c]);
+    expect(piParts(doc).filter(shows).length).toBeGreaterThan(3);
+    expect(look()).toEqual(was);
+  });
+
+  it('says so when a molecule had to stay flat', () => {
+    const { doc, atoms } = acetone(0);
+    expect(insert(doc, [atoms[0]], false, () => 1).join()).toMatch(/not tilted: a stereocenter/);
+    expect(insert(acetone(0).doc, [atoms[0]])).toEqual([]);
   });
 
   it('leaves ethylene and an alkyne as they are drawn, with no plane to tilt', () => {

@@ -310,7 +310,7 @@ describe('Tilt Molecule for orbitals on a slide with Lock Structures on', () => 
     const { doc, atoms } = polyene(4), editor = editorOn(doc), said: string[] = [];
     const turned = { apply: (d: Doc) => { d.updateAtom(atoms[0], { depth: 5 }); } };
     const tilt = made<(ids: number[]) => void>(part('function tiltForOrbitals(', '\n}\n'), 'tiltForOrbitals', {
-      doc, editor, flash: (t: string) => said.push(t), LOCKED_WHY: 'locked', sheetTurn: () => turned, clearTurn: () => 0, spaceOf, times: () => null, turnX: () => null, turnZ: () => null,
+      doc, editor, flash: (t: string) => said.push(t), LOCKED_WHY: 'locked', sheetTurn: () => turned, turnKeepsStereo: () => true, clearTurn: () => 0, spaceOf, times: () => null, turnX: () => null, turnZ: () => null,
     });
     const was = snapshot(doc);
     editor.structuresLocked = true;
