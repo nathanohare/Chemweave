@@ -17,7 +17,7 @@ import type { Made } from '../si/project';
 import { WORD_ENDS } from '../text/chemtext';
 import { cssLook } from './si-look';
 import { onOneLine } from '../text/one-line';
-import { MENTION, STRUCT, isWritableRef, parseMarkup, writeMarkup, type Paragraph, type Run, type VAlign } from '../si/markup';
+import { MENTION, STRUCT, isWritableRef, parseMarkup, writeMarkup, type Paragraph, type Run, type VAlign, plainMarkup } from '../si/markup';
 
 export interface SiRichHost {
   /** How a link shows: a mention as its compound's ID ("2b"), citations as numbers. */
@@ -927,6 +927,9 @@ export class SiRichBox {
   /** What was typed is given up (the person chose the other version): nothing of it is saved. */
   private dropPasted(): void { this.pasted = []; this.withPasted = null; }
   giveUp(): void { this.dropPasted(); if (this.timer) { clearTimeout(this.timer); this.timer = null; } this.last = this.text; }
+
+  /** Its text as a message or a plain text can show it (mentions by their labels), and as HTML with its formatting. */
+  shown(): { plain: string; html: string } { return { plain: plainMarkup(this.text, (ref) => this.host.label(ref)), html: this.el.innerHTML }; }
 
   /** What was typed could not be saved: it is saved again when the box is next left (or the page goes). */
   unsaved(): void { this.last = null; }

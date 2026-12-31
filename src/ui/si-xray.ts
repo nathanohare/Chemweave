@@ -4,7 +4,7 @@
 // (printed or not, its width, its caption, each row's value typed over or left out). The ribbon's
 // Crystal Structure tab chooses the CIF, opens the window, and copies or saves the picture.
 
-import { Refusals, whyNot, type SaveTyped } from './si-typed';
+import { markField, refusalsOf, whyNot, type SaveTyped } from './si-typed';
 import { ChangedOutsideError, type Json, type SiProject, type SiSection } from '../si/project';
 import { copyFloats } from '../si/pyjson';
 import type { CifBlock } from '../chem/cif';
@@ -53,10 +53,10 @@ export class SiXrayPage {
 
   /** Inputs saved on 'change', and saved too when the page's typing is saved (commit): Save, Undo, another page chosen. */
   private flushers = new Map<HTMLInputElement, () => void>();
-  private refusals = new Refusals();
   private onChange(input: HTMLInputElement, field: string, save: () => Promise<boolean>, saved?: () => unknown): void {
     let last = input.value;
     const run = (): void => { if (input.value === last) return; const now = last = input.value, done = whyNot(save(), () => this.why); this.host.saveTyped?.({ field: `${this.s.id}/${field}`, box: input, text: now, name: input.getAttribute('aria-label') ?? '', saved }, done); };
+    markField(input, `${this.s.id}/${field}`);
     input.addEventListener('change', run);
     this.flushers.set(input, run);
   }
@@ -82,6 +82,7 @@ export class SiXrayPage {
     }, false, name);
     const emptied = this.whenEmptied(box, key, show);
     this.boxes.push(box);
+    markField(box.el, `${this.s.id}/${key}`);
     return box;
   }
   /** Why the last save failed. */
@@ -158,7 +159,7 @@ export class SiXrayPage {
       }
       for (const k of keys) this.saved.set(k, change[k]);
     };
-    const guarded = this.refusals.guard(keys, write);
+    const guarded = refusalsOf(this.host.project).guard(keys.map((k) => `${this.s.id}/${k}`), write);
     let ok = true;
     try { await (this.host.change ? this.host.change(guarded, first ? 'Choose CIF' : undefined) : guarded()); } catch (e) {
       ok = false;

@@ -300,4 +300,72 @@ describe('text typed on a page with saves of its own, that can’t be saved as t
     const input = document.querySelector<HTMLInputElement>('.si-attach-fields input')!;
     expect(alerts.length).toBe(input.value === TYPED ? 0 : 1);
   });
+
+  /** The project's changes wait until this is called. */
+  const held = (w: World): (() => void) => { let go = (): void => {}; void (w.mode as unknown as { change(p: SiProject, l: string, f: () => Promise<void>): Promise<void> }).change(w.p, 'Edit', () => new Promise<void>((r) => { go = r; })); return () => go(); };
+  /** The boxes that save in the project's queue: a save of one can be on its way while its page is drawn again. */
+  const QUEUED = ['an attachment’s heading', 'a scheme’s name', 'a scheme’s conditions', 'a crystal structure’s caption', 'a crystal structure’s value', 'a spectrum’s header line'];
+  for (const name of QUEUED) it(`a save on its way as its page was left, and one from that page shown again, both leave another program’s change: ${name}`, async () => {
+    const w = await world(), [, page, type] = box(name);
+    await w.go(page(w));
+    type(w, 'As first saved');
+    await w.mode.saved(w.p); await settle();
+    await w.go(page(w));
+    changed(w, 'As first saved');
+    const release = held(w); await tick();
+    type(w, 'Second one'); paused(w);
+    await w.go({ kind: 'references' });
+    await w.go(page(w));
+    type(w, 'Third one'); paused(w);
+    release(); await settle();
+    show(w.mode, w.tabs[1]); await settle();
+    expect([isInFile(w, 'Theirs'), isInFile(w, 'Third one'), alerts.filter((m) => m.includes('“Third one” was not saved')).length]).toEqual([true, false, 1]);
+  });
+  /** As a person types on in the box with the text `was` in it. */
+  const typeOn = (was: string, text: string): void => {
+    for (const x of document.querySelectorAll<HTMLInputElement>('[data-si-field]')) {
+      if (x.value === was) keyed(x, text);
+      else if (x.classList.contains('si-rich') && x.textContent === was) { x.textContent = text; x.dispatchEvent(new Event('input', { bubbles: true })); }
+    }
+  };
+  for (const name of QUEUED) it(`is given back when a key was typed and deleted while it was being saved: ${name}`, async () => {
+    const w = await world(), [, page, type] = box(name);
+    await w.go(page(w));
+    const release = held(w); await tick();
+    type(w, TYPED); paused(w);
+    typeOn(TYPED, `${TYPED}x`); typeOn(`${TYPED}x`, TYPED);
+    w.disk.isFull = true;
+    show(w.mode, w.tabs[1]);
+    release(); await settle();
+    expect([alerts.length, alerts.join().includes(`“${TYPED}”`)]).toEqual([1, true]);
+  });
+  it('the spacing of the cover page, on the ribbon: says nothing while it is in its box, and is given back once', async () => {
+    const w = await world();
+    await w.go({ kind: 'project' });
+    const input = (): HTMLInputElement => document.querySelector<HTMLInputElement>('.si-cover-spacing input')!;
+    w.disk.isFull = true;
+    keyed(input(), '41'); paused(w); await settle();
+    for (let i = 0; i < 3; i++) await w.go({ kind: 'project' });
+    expect([alerts, input().value]).toEqual([[], '41']);
+    await w.go({ kind: 'references' });
+    expect([alerts.length, alerts.join().includes('“41”')]).toEqual([1, true]);
+  });
+  it('is given back for a table and a figure that share an ID', async () => {
+    const w = await world();
+    await w.go({ kind: 'section', id: w.ids.text });
+    const [table] = w.inside.tables as unknown as { labelBox: HTMLInputElement }[], [figure] = w.inside.figures as unknown as { id: string; labelBox: HTMLInputElement }[];
+    figure.id = 'T1';
+    w.disk.isFull = true;
+    keyed(table.labelBox, 'Of the table'); keyed(figure.labelBox, 'Of the figure');
+    show(w.mode, w.tabs[1]); await settle();
+    expect([alerts.length, alerts.join().includes('“Of the table”'), alerts.join().includes('“Of the figure”')]).toEqual([1, true, true]);
+  });
+  it('is shown as it was typed, without the markup it is kept in', async () => {
+    const w = await world();
+    await w.go({ kind: 'section', id: w.ids.text });
+    rich(w.inside.tables[0].boxes[0], 'H_{2}O and *more*');
+    w.disk.isFull = true;
+    show(w.mode, w.tabs[1]); await settle();
+    expect(alerts.join()).toContain('“H2O and more”');
+  });
 });

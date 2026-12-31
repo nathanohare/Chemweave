@@ -244,11 +244,11 @@ export interface SiCard {
   hrms: string;
 }
 
-/** What is kept for one open project: its structures as read, its warnings, its report files as read, its thumbnails, and its saves in order. */
 /** The most of a text shown in a message. */
 const LONG_TEXT = 2000;
-const heldText = (h: Held): string => (h.typed ? h.typed().text : h.from?.value ?? '');
+const heldText = (h: Held): string => (h.typed ? h.typed().shown().plain : h.from?.value ?? '');
 
+/** What is kept for one open project: its structures as read, its warnings, its report files as read, its thumbnails, and its saves in order. */
 interface Kept {
   mols: Map<string, string>;
   warnings: Map<string, SiWarning[]>;
@@ -1924,6 +1924,8 @@ export class SiMode {
   private coverShown(on: boolean): void {
     const tab = this.ribbon.querySelector<HTMLElement>('[data-si-tab="cover"]')!;
     tab.hidden = !on;
+    // (its spacing boxes go with the page they are of)
+    if (!on) this.ribbon.querySelector<HTMLElement>('[data-si-cover-spacing]')?.replaceChildren();
     if (!on && tab.getAttribute('aria-selected') === 'true') this.showRibbonTab('home');
   }
 
@@ -2658,7 +2660,7 @@ export class SiMode {
     this.giveBack(left, isTheirs);
   }
   /** `isTheirs`: another program's version of it is in the project. */
-  private giveBack(left: Held[], isTheirs: boolean): void { this.giveBackTexts(left.map((h) => ({ text: heldText(h), name: '', isTheirs }))); }
+  private giveBack(left: Held[], isTheirs: boolean): void { this.giveBackTexts(left.map((h) => ({ text: heldText(h), html: h.typed?.().shown().html, name: '', isTheirs }))); }
   /** In one message; a text too long for one is given with a button that copies it whole. */
   private giveBackTexts(texts: readonly GivenBack[]): void {
     if (!texts.length) return;
@@ -2670,20 +2672,22 @@ export class SiMode {
       return `${parts.join(' ')} Make this change again if you still want it.`;
     };
     if (!texts.some((x) => x.text.trim().length > LONG_TEXT)) { this.host.tell?.(said(LONG_TEXT)); return; }
-    void askChoice<'copy' | 'close'>('Text Not Saved', said(200), [{ value: 'close', label: 'Close' }, { value: 'copy', label: 'Copy Text', primary: true }], 'close', 'Copy Text copies what you typed in full, to paste it again.').then((pick) => {
-      if (pick === 'copy') void this.host.copyRich(texts.map((x) => x.text.trim()).filter(Boolean).join('\n\n'), '');
+    void askChoice<'copy' | 'close'>('Text Not Saved', said(200), [{ value: 'close', label: 'Close' }, { value: 'copy', label: 'Copy Text', primary: true }], 'close', 'Copy Text copies what you typed in full, to paste it again.').then(async (pick) => {
+      if (pick !== 'copy') return;
+      const html = texts.map((x) => x.html ?? Object.assign(document.createElement('div'), { textContent: x.text }).outerHTML).join('');
+      // (the clipboard could not be used, which was said: the text is still here)
+      if (await this.host.copyRich(texts.map((x) => x.text.trim()).filter(Boolean).join('\n\n'), html) === false) this.giveBackTexts(texts);
     });
   }
   private heldTexts(held: Held[]): string { return held.map((h) => this.quoted(heldText(h))).join(', '); }
   private quoted(text: string, most = LONG_TEXT): string {
     const t = text.trim();
-    return t ? `“${t.length > most ? `${t.slice(0, most)}…` : t}”` : 'A text you emptied';
+    return t ? `“${t.length > most ? `${t.slice(0, most).replace(/[\uD800-\uDBFF]$/, '')}…` : t}”` : 'A text you emptied';
   }
   /** The record of what is typed on the pages of a project with saves of their own. */
   private typedOf(p: SiProject): TypedTexts {
     const here = (): Kept | undefined => this.keptOf.get(p);
     return new TypedTexts({
-      page: this.page,
       isShown: () => this.project === p,
       isAsking: () => this.asked === p,
       // (a save that ends can start another; not waited for without end while someone types on)

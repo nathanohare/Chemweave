@@ -6,7 +6,7 @@
 // (Draw Structure…) or from a compound of the project. Cells copied from Excel or Word paste in
 // as cells. Every change is saved to the table's file at once.
 
-import { whyNot, type SaveTyped } from './si-typed';
+import { markField, whyNot, type SaveTyped } from './si-typed';
 import type { ChangedOutsideError, Json } from '../si/project';
 import { cloneJson } from '../si/pyjson';
 import { blockAround, cellAt, colCount, deleteColumn, deleteRow, footnotesOf, insertColumn, insertRow, merge, ownerOf, pasteCells, pastedCells, rowsOf, setPicture, spans, split, squareUp, tableFileName, tableIds, type Align, type Span } from '../si/tables';
@@ -339,8 +339,9 @@ export class SiTableEditor {
   }
 
   /** What is typed in a box, as its save starts. */
+  private field(what: string): string { return `${this.host.section.id}/table ${this.id}/${what}`; }
   private typed(what: string, box: HTMLElement, text: string, save: Promise<boolean>, saved: () => unknown, name = '', now?: () => HTMLElement | undefined): void {
-    this.host.saveTyped?.({ field: `${this.host.section.id}/${this.id}/${what}`, box, text, name, saved, now }, whyNot(save, () => this.why));
+    this.host.saveTyped?.({ field: this.field(what), box, text, name, saved, now }, whyNot(save, () => this.why));
   }
   /** The same for a cell, which can be on another row or in another column by the time it is saved. */
   private typedCell(box: SiRichBox, text: string, ids: TableIds | null, r: number, c: number, save: Promise<boolean>): void {
@@ -387,6 +388,7 @@ export class SiTableEditor {
     const lab = el('label', 'si-part');
     this.labelBox.value = String(this.t!.label ?? '');
     this.labelBox.placeholder = this.autoLabel ? `${this.autoLabel} (automatic)` : 'Automatic';
+    markField(this.labelBox, this.field('label'));
     this.labelBox.addEventListener('change', () => void this.saveLabel());
     lab.append('Label', this.labelBox);
     lab.title = 'The table’s label, typed over the automatic one (Table S1, S2…)';
@@ -412,6 +414,7 @@ export class SiTableEditor {
           }));
         },
       }, false, 'Caption of the table');
+      markField(this.captionBox.el, this.field('caption'));
       if (this.host.captionSrc) this.captionBox.el.dataset.src = this.host.captionSrc(this.id);
       row.append(captionPart(this.captionBox, 'table'));
     }

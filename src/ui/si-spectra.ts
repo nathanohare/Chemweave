@@ -11,7 +11,7 @@
 // of the file ("layout"), as the ribbon's Spectrum tab says. The order the files print in is kept
 // in "spectra_order" (the ribbon's Move Up, Move Down and Automatic Order).
 
-import { Refusals, type SaveTyped } from './si-typed';
+import { refusalsOf, type SaveTyped } from './si-typed';
 import { ChangedOutsideError, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from '../si/project';
 import { copyFloats } from '../si/pyjson';
 import type { Contents } from '../model';
@@ -322,7 +322,7 @@ export class SiSpectraPage {
     const from = this.typedIn, text = from?.value ?? '', c = this.host.compound;
     // (never run: the project read again meanwhile)
     let why: unknown = 'not saved';
-    const guarded = this.refusals.guard(['compound'], async () => {
+    const guarded = refusalsOf(this.p).guard([c.id], async () => {
       const was = { ...of };
       copyFloats(of, was);
       change();
@@ -340,8 +340,6 @@ export class SiSpectraPage {
     if (from) this.host.saveTyped?.({ field: `${c.id}/${this.drawnFor}/${from.dataset.key ?? ''}`, box: from, text, name: from.closest('label')?.querySelector('.si-plabel')?.textContent ?? '' }, save.then(() => why));
     return save;
   }
-  private refusals = new Refusals();
-
   /** Change a scope's own settings on the spectrum's entry (left with none, they are taken off), and save the compound. `everyPage`: a dragged place goes from every page too. */
   private async write(change: (own: Json) => void, scope = this.scope, everyPage = false): Promise<void> {
     const e = this.current;

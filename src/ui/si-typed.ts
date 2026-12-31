@@ -1,7 +1,8 @@
 // What is typed on the pages of an SI project with saves of their own (the front matter, a table, a figure, an attachment, a scheme, a crystal
 // structure, spectra), from the moment its save starts until it is in the project's folder: one record for a project, by the field typed in. The newest
 // text of a field takes the place of the one before it, so only that one can be given back; a page says how its save went and nothing else.
-import { ChangedOutsideError } from '../si/project';
+import { plainMarkup } from '../si/markup';
+import { ChangedOutsideError, type SiProject } from '../si/project';
 import { richBoxAt } from './si-rich';
 
 export interface TypedText {
@@ -18,34 +19,41 @@ export interface TypedText {
 }
 /** A page's save of a text typed there; the promise gives why it could not be saved, or undefined once it is. */
 export type SaveTyped = (x: TypedText, save: Promise<unknown>) => void;
-export interface GivenBack { text: string; name: string; isTheirs: boolean }
+/** `text`: as a message shows it; `html`: with its formatting, when it has any. */
+export interface GivenBack { text: string; html?: string; name: string; isTheirs: boolean }
+interface Typed extends TypedText { why?: unknown; shown?: { plain: string; html: string } }
+/** The boxes typed in since their last save started: what they hold now has a save of its own, or was put back. */
+const TYPED_ON = new WeakSet<Element>();
 
-/** A page's box marked as the one of `field`, when drawn with what could not be saved in it. */
-export function markField(box: HTMLElement, field: string): void { box.dataset.siField = field; }
+/** A page's box marked as the one of `field`, so the record finds it when the page is drawn again. */
+export function markField(box: HTMLElement, field: string): void {
+  if (!box.dataset.siField) box.addEventListener('input', () => TYPED_ON.add(box));
+  box.dataset.siField = field;
+}
 const textIn = (box: HTMLElement): string => (box instanceof HTMLInputElement ? box.value : richBoxAt(box)?.text ?? '').trim();
 /** A save's outcome as SaveTyped takes it, from whether it was saved and why not. */
 export const whyNot = (save: Promise<boolean>, why: () => unknown): Promise<unknown> => save.then((ok) => (ok ? undefined : why() ?? 'not saved'));
 
 export class TypedTexts {
-  private all = new Map<string, TypedText & { why?: unknown }>();
+  private all = new Map<string, Typed>();
   /** How many saves are not over. */
   private under = 0;
   private looking: Promise<void> | null = null;
   private told = new WeakMap<Element, string>();
 
   /** `quiet`: done once the project's changes on their way are written; `isAsking`: the person is asked whose version of something stays, which settles it. */
-  constructor(private host: { page: HTMLElement; isShown: () => boolean; isAsking: () => boolean; quiet: () => Promise<void>; giveBack: (texts: GivenBack[]) => void }) {}
+  constructor(private host: { isShown: () => boolean; isAsking: () => boolean; quiet: () => Promise<void>; giveBack: (texts: GivenBack[]) => void }) {}
 
   save: SaveTyped = (x, save) => {
-    const mine: TypedText & { why?: unknown } = { ...x };
+    const mine: Typed = { ...x };
     this.all.set(x.field, mine);
     markField(x.box, x.field);
-    // (typed on: the box has something newer, with a save of its own)
-    x.box.addEventListener('input', () => this.forget(x.field, mine), { once: true });
+    TYPED_ON.delete(x.box);
     this.under++;
     void save.catch((e: unknown) => e ?? 'not saved').then((why) => {
       this.under--;
-      if (why === undefined) this.forget(x.field, mine); else mine.why = why;
+      if (why === undefined) this.forget(x.field, mine);
+      else { mine.why = why; if (textIn(x.box) === x.text.trim()) mine.shown = richBoxAt(x.box)?.shown(); }
       this.look();
     });
   };
@@ -66,23 +74,25 @@ export class TypedTexts {
         const box = this.boxOf(field, x);
         if (box && textIn(box) === x.text.trim()) continue;
         this.all.delete(field);
+        // (typed on since: that has a save of its own, or is what was saved before)
+        if ([box, x.box].some((b) => b && TYPED_ON.has(b) && textIn(b) !== x.text.trim())) continue;
         // (a page that is gone can try its boxes once more: said once)
         if (this.told.get(x.box) === x.text) continue;
         this.told.set(x.box, x.text);
-        back.push({ text: x.text, name: x.name ?? '', isTheirs: x.why instanceof ChangedOutsideError });
+        back.push({ text: x.shown?.plain ?? (richBoxAt(x.box) ? plainMarkup(x.text) : x.text), html: x.shown?.html, name: x.name ?? '', isTheirs: x.why instanceof ChangedOutsideError });
       }
       if (back.length) this.host.giveBack(back);
     });
   }
   private boxOf(field: string, x: TypedText): HTMLElement | undefined {
     if (!this.host.isShown()) return undefined;
-    const box = x.box.isConnected ? x.box : x.now?.() ?? [...this.host.page.querySelectorAll<HTMLElement>('[data-si-field]')].find((b) => b.dataset.siField === field);
+    const box = x.box.isConnected ? x.box : x.now?.() ?? [...document.querySelectorAll<HTMLElement>('[data-si-field]')].find((b) => b.dataset.siField === field);
     return box?.isConnected ? box : undefined;
   }
 }
 
 /** Saves of one thing asked for before another program's change to it was found: refused with the one that found it, so none of them goes over that change. */
-export class Refusals {
+class Refusals {
   private count = 0;
   private last = new Map<string, { e: ChangedOutsideError; at: number }>();
   /** Called as the save is asked for; what it gives is run in its turn. */
@@ -96,4 +106,12 @@ export class Refusals {
       }
     };
   }
+}
+
+const REFUSALS = new WeakMap<SiProject, Refusals>();
+/** The refusals of a project: its pages share them, as one drawn again has the saves of the one before it on their way. */
+export function refusalsOf(p: SiProject): Refusals {
+  let r = REFUSALS.get(p);
+  if (!r) REFUSALS.set(p, r = new Refusals());
+  return r;
 }

@@ -5,7 +5,7 @@
 // preview shows the pages as they print: a PDF's pages fill the text width, a picture prints at
 // its own size, shrunk to fit.
 
-import type { SaveTyped } from './si-typed';
+import { markField, refusalsOf, type SaveTyped } from './si-typed';
 import { dropFailureMessage, dropFailureReason, markFilesTaken } from './window-drop';
 import { ChangedOutsideError, isSectionAttachment, SiProjectError, type SiProject, type SiSection } from '../si/project';
 import { fileFingerprint, type PdfPageReader } from '../render/pdf-page';
@@ -184,6 +184,7 @@ export class SiAttachmentPage {
     const unsaved = (): void => { if (this.held.get(key) === value) this.held.set(key, null); };
     let why: unknown;
     const done = (): void => { if (this.asked.get(key) === value) this.asked.delete(key); };
+    const write = refusalsOf(this.host.project).guard([`${this.s.id}/${key}`], () => this.host.project.saveSection(this.s));
     const saving = this.queued('Edit', async () => {
       done();
       // (asked for before the one ahead of it was refused)
@@ -192,7 +193,7 @@ export class SiAttachmentPage {
       const had = key in this.s.data, before = this.s.data[key];
       this.s.data[key] = value;
       try {
-        await this.host.project.saveSection(this.s);
+        await write();
       } catch (e) {
         // (refused over another program's change: what is in memory may be that program's now)
         if (this.s.data[key] === value) { if (had) this.s.data[key] = before; else delete this.s.data[key]; }
@@ -304,6 +305,7 @@ export class SiAttachmentPage {
       input.addEventListener('change', () => void this.save(key, input.value));
       this.held.set(key, input.value);
       this.inputs.set(key, input);
+      markField(input, `${this.s.id}/${key}`);
       input.addEventListener('input', () => { if (this.refused.delete(key)) this.held.set(key, null); });
       this.flushers.push(() => { if (this.held.get(key) !== input.value) void this.save(key, input.value); });
       lab.append(el('span', 'si-attach-name', label), input);

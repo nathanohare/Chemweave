@@ -4,7 +4,7 @@
 // printed size and its label; the ribbon's Figure tab changes its picture (a file, the
 // clipboard, the drawing tools or a compound), its width, or removes it.
 
-import { whyNot, type SaveTyped } from './si-typed';
+import { markField, refusalsOf, whyNot, type SaveTyped } from './si-typed';
 import { EDIT_KEY, isPlain, pictureEditOf, showsCopy, shownEdit } from '../si/picture-edit';
 import { ChangedOutsideError, type Json } from '../si/project';
 import { SiPictures, pictureStep, type SiPictureHost } from './si-picture';
@@ -79,6 +79,7 @@ export class SiFigureEditor {
     // (refused over another program's label: saved again only once it is typed in again)
     this.labelBox.addEventListener('input', () => { if (this.labelRefused) { this.labelRefused = false; this.labelHeld = null; } });
     this.labelBox.addEventListener('change', () => void this.saveLabel().then((ok) => { if (ok) this.host.labelChanged?.(); }));
+    markField(this.labelBox, this.field('label'));
     lab.append('Label', this.labelBox);
     lab.title = 'The figure’s label, typed over the automatic one (Figure S1, S2…)';
     const row = el('div', 'si-objrow');
@@ -100,6 +101,7 @@ export class SiFigureEditor {
           this.typed('caption', this.captionBox!.el, v, saved.then(() => ok), () => this.entry[CAPTION_KEY]);
         },
       }, false, 'Caption of the figure');
+      markField(this.captionBox.el, this.field('caption'));
       if (host.captionSrc) this.captionBox.el.dataset.src = host.captionSrc(id);
       row.append(captionPart(this.captionBox, 'figure'));
     }
@@ -150,8 +152,9 @@ export class SiFigureEditor {
   /** Why the last save failed. */
   private why: unknown = null;
   /** What is typed in a box, as its save starts. */
+  private field(what: string): string { return `${this.host.section.id}/figure ${this.id}/${what}`; }
   private typed(what: string, box: HTMLElement, text: string, save: Promise<boolean>, saved: () => unknown, name = ''): void {
-    this.host.saveTyped?.({ field: `${this.host.section.id}/${this.id}/${what}`, box, text, name, saved }, whyNot(save, () => this.why));
+    this.host.saveTyped?.({ field: this.field(what), box, text, name, saved }, whyNot(save, () => this.why));
   }
   private async saveLabel(): Promise<boolean> {
     const label = this.labelHeld = this.labelBox.value.trim();
@@ -197,13 +200,16 @@ export class SiFigureEditor {
   /** Change the figure's entry in section.json (a value of undefined takes it out). */
   // (whether it was saved: a failed save has said so in a flash already)
   private save(change: Json): Promise<boolean> {
-    const done = this.pending.then(() => this.saveNow(change));
+    // (a label asked for before another program's was found is refused with the one that found it)
+    let write = (): Promise<void> => Promise.resolve();
+    const guarded = refusalsOf(this.host.project).guard('label' in change ? [this.field('label')] : [], () => write());
+    const done = this.pending.then(() => this.saveNow(change, '', '', (f) => { write = f; return guarded(); }));
     this.pending = done.then(() => {}, () => {});
     return done.catch(() => false);
   }
 
   /** `picture`: one chosen, to be written first, in the same step of Undo (called `label`), as the entry's file. */
-  private async saveNow(change: Json, picture = '', label = ''): Promise<boolean> {
+  private async saveNow(change: Json, picture = '', label = '', guarded = (f: () => Promise<void>): Promise<void> => f()): Promise<boolean> {
     const s = this.host.section;
     const caption = change[CAPTION_KEY];
     // (asked for before the one ahead of it was refused)
@@ -224,7 +230,7 @@ export class SiFigureEditor {
     };
     try {
       if (picture) await pictureStep(this.host.project.folder, (f) => (this.host.step ? this.host.step(label, f) : f()), write);
-      else await write();
+      else await guarded(write);
     } catch (err) {
       this.why = err;
       if (typeof caption === 'string' && err instanceof ChangedOutsideError && this.captionBox && this.host.whose) { this.host.whose(err, this.captionBox); return false; }

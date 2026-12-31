@@ -7,7 +7,7 @@
 // as a compound (a page with an ID and data), puts a structure in the conditions and opens the
 // scheme's Layout.
 
-import { Refusals, type SaveTyped } from './si-typed';
+import { markField, refusalsOf, type SaveTyped } from './si-typed';
 import type { Contents, TextRun } from '../model';
 import { pastedElementLists, type Pasted } from '../io/clipboard';
 import { pastedDrawingRefusal } from '../si/live-si';
@@ -89,11 +89,10 @@ export class SiSchemePage {
 
   /** Inputs saved on 'change', and saved too when the page's typing is saved (commit): Save, Undo, another page chosen. */
   private flushers = new Map<HTMLInputElement, () => void>();
-  private refusals = new Refusals();
   /** `f` saves what was typed in `box`; `again`: it is to be saved the next time the page's typing is. */
   private saveTyped(field: string, label: string, box: HTMLElement, text: string, f: () => Promise<unknown>, saved: () => unknown, again: () => void): Promise<Saved> {
     let why: unknown;
-    const save = this.tried(label, this.refusals.guard([field], f), true, false, (e) => { why = e; }).then((got) => {
+    const save = this.tried(label, refusalsOf(this.p).guard([`${this.k.id}/${field}`], f), true, false, (e) => { why = e; }).then((got) => {
       // (what was refused over another program's change only once it is typed in again)
       if (got === 'failed') again(); else if (got === 'refused') box.addEventListener('input', again, { once: true });
       return got;
@@ -109,6 +108,7 @@ export class SiSchemePage {
       const now = last = input.value;
       void this.saveTyped(field, label, input, now, f, saved, () => { if (last === now) last = null; });
     };
+    markField(input, `${this.k.id}/${field}`);
     input.addEventListener('change', run);
     this.flushers.set(input, run);
   }
@@ -328,6 +328,7 @@ export class SiSchemePage {
       rb.el.style.textAlign = align;
       rb.el.addEventListener('focus', () => { this.picked = { kind: 'step', id: st.id, which }; this.mark(); this.host.chosen(this); });
       this.boxes.push(rb);
+      markField(rb.el, `${this.k.id}/${st.id}/${which}`);
       this.conds.set(`${st.id}:${which}`, rb);
       return rb.el;
     };
