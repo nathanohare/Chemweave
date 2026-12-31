@@ -6,7 +6,7 @@
 // N 14.00307400, O 15.99491462) less one electron, 0.00054858 (CODATA 2018): benzocaine C9H11NO2 [M+H]+ = 166.0863.
 import { describe, expect, it } from 'vitest';
 import type { Peak } from '../src/si/chem';
-import { chooseMatch, decodeAsdfLine, differsMessage, readJcamp, readNetcdf, readReport, updateFound } from '../src/si/ms-reports';
+import { chooseMatch, decodeAsdfLine, differsMessage, formatMz, readJcamp, readNetcdf, readReport, updateFound } from '../src/si/ms-reports';
 import * as I from '../src/si/si-import';
 import { matchingBlocks } from '../src/si/py';
 import { rowFields } from '../src/si/ms-parse';
@@ -18,11 +18,12 @@ const CALC = 166.0863, FOUND = 166.0871;
 const c = CALC.toFixed(4), f = FOUND.toFixed(4);
 const bytes = (t: string) => new TextEncoder().encode(t);
 const peaks: Peak[] = [{ mz: 166.08626, abundance: 100, formula: 'C9H12NO2', mono: true }];
-/** What the Found box holds after a report is added. */
+/** The value offered first for the Found box and not said to be perhaps the calculated one ('' for none): a report's text never fills the box itself. */
 const filled = async (text: string, name = 'a.txt'): Promise<string> => {
   const value: Record<string, unknown> = { found: '' };
-  updateFound(value, chooseMatch([await readReport(bytes(text), name)], peaks, 10));
-  return String(value.found);
+  const m = chooseMatch([await readReport(bytes(text), name)], peaks, 10);
+  expect(updateFound(value, m)).toBe('');
+  return m && !m.unsure ? formatMz(m.mz) : '';
 };
 /** A header and a row, in each layout a report has. */
 const layouts = (head: string[], row: string[]): [string, string][] => [[',', 'a.csv'], [';', 'a.csv'], ['\t', 'a.txt'], ['    ', 'a.txt']].map(([sep, name]) => [`${head.join(sep)}\n${row.join(sep)}\n`, name]);
@@ -73,14 +74,16 @@ describe('HRMS reports: the calculated m/z is never the Found value', () => {
     for (const head of ['Simulated m/z', 'Ref. m/z']) expect(await filled(`${head},Rel. Intensity\n${c},100\n167.0896,10.2\n`, 'a.csv'), head).toBe('');
   });
   it('names that no word list has, "Exp." for the expected one, and a mass without the electron', async () => {
-    for (const [a, b] of [['Exp. m/z', 'Act. m/z'], ['Exp. m/z', 'm/z']]) for (const [text, name] of layouts([a, b, 'Abund'], [c, f, '900'])) expect(await filled(text, name), JSON.stringify(text)).toBe(f);
+    for (const [a, b, want] of [['Exp. m/z', 'Act. m/z', f], ['Exp. m/z', 'm/z', '']]) for (const [text, name] of layouts([a, b, 'Abund'], [c, f, '900'])) expect(await filled(text, name), JSON.stringify(text)).toBe(want);
     expect(await filled(`Exp. m/z: ${c}\nObs. m/z: ${f}\n`)).toBe(f);
     expect(await filled(`Exp. m/z: ${f}\n`)).toBe(f);
     for (const head of ['Monoisotopic m/z', 'Formula m/z', 'Library m/z', 'Exact m/z']) for (const v of [c, '166.0868']) for (const [text, name] of layouts([head, 'Abund'], [v, '900'])) expect(await filled(text, name), JSON.stringify(text)).toBe('');
     for (const head of ['Exact m/z', 'Peak m/z', 'Precursor m/z']) for (const [text, name] of layouts([head, 'Abund'], [f, '900'])) expect(await filled(text, name), JSON.stringify(text)).toBe(f);
   });
   it('ordinary peak lists fill in a value equal to the calculated one', async () => {
-    for (const [text, name] of [[`${c}    900\n167.0896    90\n`, 'a.txt'], [`${c},1.2E6\n167.0896,1.2E5\n`, 'a.csv'], [`m/z;I\n${c};900\n`, 'a.csv'], [`Mass    RA\n${c}    100\n`, 'a.txt'], [`m/z    Rel. Int.\n${c}    100\n`, 'a.txt'], [`m/z    %\n${c}    100\n`, 'a.txt'], [`m/z,Formula,ppm\n${c},C9H12NO2,0.2\n`, 'a.csv'], [`${c},1.00\n167.0896,0.10\n168.0921,0.01\n`, 'a.csv'], [`m/z ${c} (100%)\n`, 'a.txt']]) expect(await filled(text, name), JSON.stringify(text)).toBe(c);
+    for (const [text, name] of [[`${c}    900\n167.0896    90\n`, 'a.txt'], [`${c},1.2E6\n167.0896,1.2E5\n`, 'a.csv'], [`m/z;I\n${c};900\n`, 'a.csv'], [`Mass    RA\n${c}    100\n`, 'a.txt'], [`m/z    Rel. Int.\n${c}    100\n`, 'a.txt'], [`m/z    %\n${c}    100\n`, 'a.txt'], [`m/z,Formula,ppm\n${c},C9H12NO2,0.2\n`, 'a.csv'], [`${c},1.00\n167.0896,0.10\n168.0921,0.01\n`, 'a.csv']]) expect(await filled(text, name), JSON.stringify(text)).toBe(c);
+    // (ChemDraw and other programs write a calculated pattern so, "m/z: 166.0863 (100.0%)": it says nothing of a measurement)
+    expect(await filled(`m/z ${c} (100%)\n`)).toBe('');
     // (a value written with a 0 at its end is not one with fewer decimals; no source needed: a made-up measured value, 2 ppm below the calculated one)
     expect(await filled('[M+H]+ 166.0860\n')).toBe('166.0860');
   });
