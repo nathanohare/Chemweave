@@ -25273,6 +25273,12 @@ const SETTINGS_PAGES: SettingsPage[] = [
     reset: () => resetSettingsKeys(['chemTyping', 'autoChemRules', 'stereoItalic', 'boldNumbers', 'autoLinks', 'linkCtrlClick', 'spellCheck', 'chemCheck', 'chemCheckRules', 'replacements', 'dictionary', 'enterFinishesText', 'superscriptR', 'superscriptRText']),
   },
   {
+    id: 'warnings', group: 'General and Typing', title: 'Warnings',
+    words: `warnings problems errors flags list review ignore turn off everywhere restore check structure ${warningGroups().flatMap((g) => [g.name, ...g.categories.flatMap((c) => [c.name, ...c.types.map((t) => t.name)])]).join(' ').toLowerCase()}`,
+    open: () => warningsSettingsPage({ switches: () => warningPrefs.switches, apply: (s) => { setWarningSwitches(s); storeSettings(); refreshWarnings(); } }),
+    reset: () => { resetSettingsKeys(['warningTypes', 'spellCheck', 'chemCheck', 'chemCheckRules']); refreshWarnings(); },
+  },
+  {
     id: 'hotkeys', group: 'General and Typing', wide: true, title: 'Keyboard Shortcuts',
     words: 'keys keyboard shortcuts bindings import export reset hotspot sticky',
     open: () => hotkeysDialog.open(),
@@ -25330,12 +25336,6 @@ const SETTINGS_PAGES: SettingsPage[] = [
     words: 'analysis panel rows reorder hide show bench properties density boiling melting point vapor pressure flash refractive index electron counting neutral ligand donor pair ionic energy unit kcal kj arrhenius eyring conformers lab calculator calculation layout guided two-column mmol mass volume solution molarity dilution ribbon box attached descriptors decimal places units celsius fahrenheit kelvin pubchem name hrms elemental',
     open: () => analysisSettingsPage(analysisHost),
     reset: () => resetSettingsKeys(['analysis', 'electronMethod']),
-  },
-  {
-    id: 'warnings', group: 'Chemistry and Drawing', title: 'Warnings',
-    words: `warnings problems errors flags list review ignore turn off everywhere restore check structure ${warningGroups().flatMap((g) => [g.name, ...g.categories.flatMap((c) => [c.name, ...c.types.map((t) => t.name)])]).join(' ').toLowerCase()}`,
-    open: () => warningsSettingsPage({ switches: () => warningPrefs.switches, apply: (s) => { setWarningSwitches(s); storeSettings(); refreshWarnings(); } }),
-    reset: () => { resetSettingsKeys(['warningTypes', 'spellCheck', 'chemCheck', 'chemCheckRules']); refreshWarnings(); },
   },
   ...nmrHere ? [{
     id: 'nmr', group: 'Chemistry and Drawing', title: 'NMR Prediction',
