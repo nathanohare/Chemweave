@@ -183,7 +183,7 @@ describe('a value is filled in only from a shape that surely says it was measure
     none(bad);
   }, 60_000);
   it('the peak of a profile under "m/z Intensity (%)", not a point beside it', async () => {
-    // (a made-up peak at 166.0875, with points of no intensity around it)
+    // (no source needed: a made-up peak at 166.0875, with points of no intensity around it)
     const points = Array.from({ length: 40 }, (_, i) => `${(166.0765 + i * 0.0005).toFixed(4)} ${Math.round(1000 * Math.exp(-(((i - 22) / 2) ** 2)))}`).join('\n');
     expect(await filled(`m/z Intensity (%)\n${points}\n`)).toBe('166.0875');
   });
