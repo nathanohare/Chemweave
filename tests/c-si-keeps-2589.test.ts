@@ -93,15 +93,15 @@ describe('Reload Project while the project file is read', () => {
     // (what was committed when the question was asked, looked at again after the read)
     expect(file).toContain('const made = st.counter.changes;');
     // (taken before the file is settled and read, so nothing committed in between is dropped unasked)
-    expect(file.slice(file.indexOf('const made = st.counter.changes;'), file.indexOf('await files.unpack(file)'))).toContain('await siSettled(st);');
+    expect(file.slice(file.indexOf('const made = st.counter.changes;'), file.indexOf('await files.unpack(file)'))).toContain('await settle();');
     // (and what is being typed goes into the project before they are counted, in the helper that
     // settles the saves and asks about anything committed while it waited)
     const settled = fn('async function reloadSettled(');
     expect(settled).toContain('await siMode?.saved(p).catch(() => {});');
     expect(settled).toContain('if (!(await dropChangesSince(name))) return null;');
-    expect(file).toContain('if ((await reloadSettled(st, p, made, baseName(file), () => siSettled(st), () => p.file !== file)) === null) { st.autoPaused = paused; await files.discard(w).catch(() => {}); return; }');
+    expect(file).toContain('if ((await reloadSettled(st, p, made, baseName(file), settle, isLeft)) === null) { st.autoPaused = paused; await files.discard(w).catch(() => {}); return; }');
     // (the live project, whose file is only looked for)
-    expect(file).toContain('if ((await reloadSettled(st, p, made, baseName(file), () => siSettled(st), () => p.file !== file)) === null) { st.autoPaused = paused; return; }');
+    expect(file).toContain('if ((await reloadSettled(st, p, made, baseName(file), settle, isLeft)) === null) { st.autoPaused = paused; return; }');
     // (and the browser, which reads the bytes)
     expect(fn('async function reloadSiWeb(')).toContain('if ((await reloadSettled(st, p, made, st.name, () => siSavesDone(st), () => st.ref !== ref)) === null) return;');
     // (the question itself: Reload goes on, anything else keeps the changes)
@@ -119,13 +119,14 @@ describe('Reload Project while the project file is read', () => {
 describe('a change that reaches the project file while a save packs it', () => {
   it('is not written over, in the desktop app or in the browser', () => {
     // (the desktop app tells the save which version of the file it may replace: si_file.rs put_packed)
-    const save = fn('async function saveSiFile(');
-    expect(save).toContain("? await onDrive(st, siCall<string | null>('si_share_stamp', { project: packed.asSiFile(file) }), slow).catch(() => { stampFailed = true; return undefined; })");
+    const save = fn('function siPackWay(');
+    expect(save).toContain("onlyOver = await drive(siCall<string | null>('si_share_stamp', { project: packed.asSiFile(file) })).catch(() => { stampFailed = true; return undefined; });");
     // (null, which says nothing was there, is passed as it is: a file that comes meanwhile is not replaced)
     expect(save).not.toContain("si_share_stamp', { project: packed.asSiFile(file) }).then((x) => x ?? undefined)");
     // (and a save stopped because the file changed meanwhile stops AutoSave rather than opening a window)
     expect(save).toContain('if (how === \'autosaved\') { if (!st.autoPaused) flash(`${taken} AutoSave stopped for it;');
-    expect(save).toContain('await onDrive(st, (await siFiles()).pack(st.working.root, file, skip, token, onlyOver), slow);');
+    expect(save).toContain("await siPackAs(st, await siFiles(), st.working.root, file, skip, onlyOver, how === 'autosaved');");
+    expect(fn('async function siPackAs(')).toContain('await files.pack(root, file, skip, token, over);');
     // (the browser looks at the file again itself, between packing it and writing it)
     const web = fn('async function saveSiWeb(');
     expect(web).toContain('let checked: FileStamp | null | undefined;');

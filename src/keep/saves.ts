@@ -29,8 +29,8 @@ export interface Save<W, R> {
   owner: object;
   /** The file, or what tells it once the tab's earlier saves are over (they may give it another); null then writes nothing. */
   ref: FileRef | (() => FileRef | null);
-  /** What comes before the write, with the file held: checks, questions, making the data. Null writes nothing. Its own reads of a drive have limits. */
-  prepare: (now: { ref: FileRef; isCurrent: () => boolean }) => Promise<W | null> | W | null;
+  /** What comes before the write, with the file held: checks, questions, making the data. Null writes nothing. What it asks of a drive goes through `drive`, which times it as the write is (a question isn't timed). */
+  prepare: (now: { ref: FileRef; isCurrent: () => boolean; drive: <T>(work: Promise<T>) => Promise<T> }) => Promise<W | null> | W | null;
   /** The write itself: the one step that may never end. */
   write: (what: W, ref: FileRef) => Promise<R>;
   /** What the tab takes from it. After a wait of its own (which has a limit) it looks at `isCurrent` again (and `isGivenUp`: which of the two it was). */
@@ -39,13 +39,15 @@ export interface Save<W, R> {
   failed: (e: unknown, how: { isLate: boolean; isCurrent: boolean }) => Promise<void> | void;
   /** It was written, but changes the tab no more: `isGivenUp`, the tab gave the file up; else a later save gave it another. */
   passed?: (how: { isLate: boolean; isGivenUp: boolean }) => void;
+  /** It leaves the tab with the file it has (a copy, a look at the file): the tab's other saves are not passed over for it. */
+  isAside?: boolean;
   /** The file is let go of, whatever came of the save (not called for one that never had it). */
   over?: () => void;
-  /** How long the write may take before it is no longer waited for. */
+  /** How long the write, or one wait in `prepare`, may take before it is no longer waited for. */
   ms?: number;
 }
 
-interface Going { owner: object; ref?: FileRef; /** The file it waits for, not held yet. */ next?: FileRef; turn: number; /** The tab gave its file up meanwhile. */ isGivenUp?: boolean; state: 'waiting' | 'preparing' | 'writing' | 'late'; /** Resolves when it has ended, however long that takes. */ over: Promise<void>; /** Resolves when it is no longer waited for. */ slow: Promise<void> }
+interface Going { owner: object; isAside: boolean; ref?: FileRef; /** The file it waits for, not held yet. */ next?: FileRef; turn: number; /** The tab gave its file up meanwhile. */ isGivenUp?: boolean; state: 'waiting' | 'preparing' | 'writing' | 'late' | /** Written after it was late: the tab is taking it. */ 'landed'; /** Resolves when it has ended, however long that takes. */ over: Promise<void>; /** Resolves when it is no longer waited for. */ slow: Promise<void> }
 
 export class Saves {
   private turns = 0;
@@ -80,14 +82,31 @@ export class Saves {
 
   /** Whether a write to a file has not ended in time. */
   isLate(ref: FileRef): boolean { return this.going.some((g) => g.state === 'late' && isOne(g.ref!, ref)); }
+  /** Until every save of the tab has really ended, however long that takes: those that change it no more too. */
+  async over(owner: object): Promise<void> {
+    for (let all = this.of(owner); all.length; all = this.of(owner)) await all[0].over; // bounded: until none is left
+  }
+  /** Whether something of the tab's, a copy or a look too, still waits for a drive that didn't answer in time. */
+  hasLate(owner: object): boolean { return this.of(owner).some((g) => g.state === 'late'); }
+  /** What is asked for last counts: saves of the tab that didn't end in time, to files other than these, change it no more. */
+  giveUp(owner: object, but: FileRef[]): void {
+    for (const g of this.of(owner)) if (this.isAwaited(g) && !but.some((x) => isOne(g.ref!, x))) g.isGivenUp = true;
+  }
+  /** `g` over, or no longer waited for; one that landed after that is waited for again: the tab is just taking its file from it. */
+  private async ended(g: Going): Promise<void> {
+    await Promise.race([g.over, g.slow]);
+    if (g.state === 'landed') await g.over;
+  }
+  /** Whether the tab may yet have its file from a save that didn't end in time. */
+  private isAwaited(g: Going): boolean { return g.state === 'late' && !g.isAside && this.isCurrent(g); }
   /** The tab's saves under way: one that didn't end in time only while the tab may yet have its file from it. */
-  private under(owner: object): Going[] { return this.of(owner).filter((g) => g.state !== 'late' || this.isCurrent(g)); }
+  private under(owner: object): Going[] { return this.of(owner).filter((g) => g.state !== 'late' || this.isAwaited(g)); }
   /** Whether a save of the tab is under way, its questions and one that didn't end in time included. */
   isSaving(owner: object): boolean { return this.under(owner).length > 0; }
   /** The end of a save of the tab under way; null when there is none. */
   end(owner: object): Promise<void> | null { return this.under(owner)[0]?.over ?? null; }
   /** The file the tab gets when a save that didn't end in time lands. */
-  awaited(owner: object): FileRef | undefined { return this.of(owner).filter((g) => g.state === 'late' && this.isCurrent(g)).pop()?.ref; }
+  awaited(owner: object): FileRef | undefined { return this.of(owner).filter((g) => this.isAwaited(g)).pop()?.ref; }
 
   /**
    * Wait for the saves under way (of `owner` only), those begun meanwhile too, no longer than `ms`. One that is late
@@ -97,17 +116,17 @@ export class Saves {
     let timer: ReturnType<typeof setTimeout> | undefined, isOver = false;
     const end = new Promise<void>((r) => { timer = setTimeout(() => { isOver = true; r(); }, ms); });
     const left = (): Going[] => (owner ? this.of(owner) : this.going).filter((g) => g.state !== 'late' && !skip.has(g));
-    try { for (let all = left(); all.length && !isOver; all = left()) await Promise.race([Promise.all(all.map((g) => Promise.race([g.over, g.slow]))), end]); } finally { clearTimeout(timer); }
+    try { for (let all = left(); all.length && !isOver; all = left()) await Promise.race([Promise.all(all.map((g) => this.ended(g))), end]); } finally { clearTimeout(timer); }
     if (isOver) for (const g of left()) skip.add(g);
   }
 
   private isCurrent(g: Going): boolean {
-    return !g.isGivenUp && g.turn > (this.settled.get(this.now(g.owner)) ?? 0);
+    return g.isAside || !g.isGivenUp && g.turn > (this.settled.get(this.now(g.owner)) ?? 0);
   }
 
   async save<W, R>(s: Save<W, R>): Promise<SaveEnd> {
-    let over = (): void => {}, slow = (): void => {};
-    const mine: Going = { owner: s.owner, turn: 0, state: 'waiting', over: new Promise((r) => { over = r; }), slow: new Promise((r) => { slow = r; }) };
+    let over = (): void => {}, slow = (): void => {}, late = (): void => {};
+    const mine: Going = { owner: s.owner, isAside: !!s.isAside, turn: 0, state: 'waiting', over: new Promise((r) => { over = r; }), slow: new Promise((r) => { slow = r; }) };
     // (one save of a tab at a time, in the order they were asked for: an earlier one ending last would put older contents back)
     const before = this.of(s.owner);
     this.going.push(mine);
@@ -116,45 +135,52 @@ export class Saves {
       this.going = this.going.filter((g) => g !== mine);
       try { if (mine.state !== 'waiting') s.over?.(); } finally { over(); }
     };
-    const isCurrent = (): boolean => this.isCurrent(mine);
-    let what: W | null, ref: FileRef | null;
-    // (what fails here has written nothing)
-    try {
-      for (const g of before) await Promise.race([g.over, g.slow]);
-      mine.turn = ++this.turns;
-      ref = typeof s.ref === 'function' ? s.ref() : s.ref;
-      if (!ref) { release(); return 'stopped'; }
-      if (!(await this.take(mine, ref))) { release(); return 'busy'; }
-      mine.state = 'preparing';
-      what = isCurrent() ? await s.prepare({ ref, isCurrent }) : null;
-    } catch (e) {
-      release();
-      await s.failed(e, { isLate: false, isCurrent: isCurrent() });
-      return 'failed';
-    }
-    if (what === null || !isCurrent()) { release(); return 'stopped'; }
-    mine.state = 'writing';
-    const isLate = (): boolean => mine.state === 'late';
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<'late'>((r) => { timer = setTimeout(() => { mine.state = 'late'; slow(); r('late'); }, s.ms ?? ANSWER_MS); });
+    const isCurrent = (): boolean => this.isCurrent(mine), isLate = (): boolean => mine.state === 'late', isGivenUp = (): boolean => !!mine.isGivenUp;
+    const isLateNow = new Promise<'late'>((r) => { late = () => { mine.state = 'late'; slow(); r('late'); }; });
+    /** Only what a drive is asked for is timed; what goes on too long is no longer waited for, but goes on. */
+    const drive = <T>(work: Promise<T>): Promise<T> => {
+      const timer = setTimeout(late, s.ms ?? ANSWER_MS);
+      return work.finally(() => clearTimeout(timer));
+    };
     const ended = (async (): Promise<SaveEnd> => {
+      let what: W | null, ref: FileRef | null;
+      // (what fails here has written nothing)
       try {
-        // (only the write is timed: what the tab takes from it has limits of its own)
-        const got = await s.write(what, ref).finally(() => clearTimeout(timer));
-        const isGivenUp = (): boolean => !!mine.isGivenUp;
+        for (const g of before) await this.ended(g);
+        // (one of them may have landed while a later one was waited for)
+        for (let g = before.find((x) => x.state === 'landed' && this.going.includes(x)); g; g = before.find((x) => x.state === 'landed' && this.going.includes(x))) await g.over; // bounded: each is over once
+        mine.turn = ++this.turns;
+        ref = typeof s.ref === 'function' ? s.ref() : s.ref;
+        if (!ref) { release(); return 'stopped'; }
+        if (!(await this.take(mine, ref))) { release(); return 'busy'; }
+        mine.state = 'preparing';
+        what = isCurrent() ? await s.prepare({ ref, isCurrent, drive }) : null;
+      } catch (e) {
+        release();
+        await s.failed(e, { isLate: isLate(), isCurrent: isCurrent() });
+        return 'failed';
+      }
+      if (what === null || !isCurrent()) { release(); return 'stopped'; }
+      if (!isLate()) mine.state = 'writing';
+      /** Whether the tab still has its file from this save: only a later one, or giving the file up, takes it away. */
+      const isIts = (): boolean => mine.isAside || !isGivenUp() && this.settled.get(this.now(s.owner)) === mine.turn;
+      try {
+        // (what the tab takes from it has limits of its own)
+        const got = await drive(s.write(what, ref));
         if (!isCurrent()) { s.passed?.({ isLate: isLate(), isGivenUp: isGivenUp() }); return 'passed over'; }
-        this.settled.set(this.now(s.owner), mine.turn);
-        // (from here on only a later one, or giving the file up, takes the tab from it)
-        await s.apply(got, { isLate: isLate(), isGivenUp, isCurrent: () => !isGivenUp() && this.settled.get(this.now(s.owner)) === mine.turn });
+        const wasLate = isLate();
+        if (wasLate) mine.state = 'landed';
+        if (!mine.isAside) this.settled.set(this.now(s.owner), mine.turn);
+        await s.apply(got, { isLate: wasLate, isGivenUp, isCurrent: isIts });
         return 'saved';
       } catch (e) {
-        await s.failed(e, { isLate: isLate(), isCurrent: isCurrent() || (!mine.isGivenUp && this.settled.get(this.now(s.owner)) === mine.turn) });
+        await s.failed(e, { isLate: isLate() || mine.state === 'landed', isCurrent: isCurrent() || isIts() });
         return 'failed';
       } finally { release(); }
     })();
     // (what comes of it later is said by apply and failed)
     ended.catch(() => {});
-    return Promise.race([ended, late]);
+    return Promise.race([ended, isLateNow]);
   }
 
   /** Hold the file for a save, once what holds it has ended; false when that doesn't end in time. */
@@ -169,7 +195,7 @@ export class Saves {
     this.taking = asked.catch(() => {});
     // (each before it, in the order they came)
     for (const g of await asked) {
-      await Promise.race([g.over, g.slow]);
+      await this.ended(g);
       if (this.going.includes(g)) return false;
     }
     return true;

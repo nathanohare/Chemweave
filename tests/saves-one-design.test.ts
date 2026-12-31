@@ -30,6 +30,26 @@ const settle = () => vi.advanceTimersByTimeAsync(0);
 const past = () => vi.advanceTimersByTimeAsync(MS);
 
 describe('one place for every save', () => {
+  it('waits for a tab taking its file from a save that landed late, without holding up the page', async () => {
+    const saves = new Saves(), tab = {};
+    let land = (): void => {}, taken = (): void => {};
+    void saves.save({ owner: tab, ref: at('/share/a'), ms: MS, prepare: () => 1, write: () => new Promise<void>((r) => { land = r; }), apply: () => new Promise<void>((r) => { taken = r; }), failed: () => {} });
+    await past();
+    land();
+    await settle();
+    // (a wait that goes round and round never lets the page do anything else: stopped here, as this run would never end)
+    let rounds = 0, isOver = false;
+    const { race } = Promise;
+    const counted = vi.spyOn(Promise, 'race').mockImplementation(((x: Promise<unknown>[]) => { if (++rounds > 5000) throw new Error('waits without end'); return race.call(Promise, x); }) as never);
+    const waits = saves.finish(MS, tab).then(() => { isOver = true; });
+    await settle();
+    const was = isOver;
+    taken();
+    await settle();
+    counted.mockRestore();
+    await waits;
+    expect([was, isOver]).toEqual([false, true]);
+  });
   it('marks a tab saved by a write that lands late when nothing newer was asked for', async () => {
     const d = drive(), tab = { file: '', holds: 0 }, first = d.save(tab, '/share/a', 1);
     await past();

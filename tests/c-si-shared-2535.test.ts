@@ -1,5 +1,7 @@
+// @vitest-environment jsdom
 // Shared SI projects (coordinators #2535, #2536, #2537): Save As while something is typed, Don't Save, a value
 // that is NaN, a project file that arrives while a broken one is read, and a copy without the history.
+import { Saves } from '../src/keep/saves';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import ts from 'typescript';
@@ -295,12 +297,12 @@ describe('Save a Copy Without History', () => {
   /** The command as it is in main.ts, with the disk and the questions made here. */
   const command = (o: Record<string, unknown>) => {
     const main = readFileSync('src/main.ts', 'utf8'), cut = (name: string): string => { const at = main.indexOf(`async function ${name}(`); return main.slice(at, main.indexOf('\n}\n', at) + 3); };
-    const js = ts.transpileModule((main.match(/^const (?:siStampOf|siGone|noAnswerFrom|notRead) = .*$/gm)!.join('\n') + '\n' + cut('siThere') + cut('isLinkTo') + cut('saveSiWithoutHistory')).replaceAll('import(', 'load('), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+    const js = ts.transpileModule((main.match(/^const (?:siStampOf|siGone|noAnswerFrom|notRead|siTakenNote) = .*$/gm)!.join('\n') + '\n' + cut('siThere') + cut('isLinkTo') + cut('saveSiWithoutHistory') + main.match(/^class SiTaken .*$/m)![0]).replaceAll('import(', 'load('), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
     const said: string[] = [], packed: string[] = [], tab = { name: 'Example SI.zip' };
-    const st = { counter: { entries: async () => [] }, working: { root: '/w' }, saving: null };
+    const st = { counter: { entries: async () => [] }, working: { root: '/w' } };
     const deps = {
       siTabOf: () => tab, siFileStates: { get: () => st }, siWebStates: new Map(), CHEMSI: [], flash: (t: string) => said.push(t), showError: async (t: string) => { said.push(t); }, siTyped: async () => true, siMode: null, rememberFile: () => {},
-      ws: { tabs: [tab] }, baseName: (x: string) => x.split('/').pop(), samePath: (a: string, b: string) => a === b, siTarget: async (x: string) => x, siSavesDone: async () => {}, siSettled: async () => {}, ...closing, inTime, ANSWER_MS, siCall: async () => null,
+      ws: { tabs: [tab], saves: new Saves() }, baseName: (x: string) => x.split('/').pop(), samePath: (a: string, b: string) => a === b, siTarget: async (x: string) => x, ...closing, inTime, ANSWER_MS, siCall: async () => null,
       saveFileDialog: async (name: string) => { said.push(name); return { ref: { kind: 'path', path: '/d/Copy.chemsi' } }; }, siFiles: async () => ({ pack: async () => {} }),
       load: async (m: string) => (m.endsWith('merge/items') ? { HISTORY_FILE } : m.endsWith('merge/history') ? { isEarlier, isHistory } : { asSiFile: (x: string) => x, saveSharedTo: async () => true, hasChangesBeside: async () => false, savePlainTo: async (_w: unknown, _f: unknown, file: string) => { packed.push(file); return true; } }),
       ...o,
