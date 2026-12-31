@@ -24,6 +24,7 @@
 // define the commands, their arguments and the answers they expect.
 
 import * as rt from '../richtext';
+import { pushAll } from '../io/min-max';
 import type { TextRun } from '../model';
 import { parseRev, trackedReplace } from './revisions';
 import { nextObjectId, OBJECT_CHAR, type DocObject, type DocText, type HfKey } from './document';
@@ -559,7 +560,7 @@ class DocStore implements ZoteroStore {
       if (want) {
         const id = copyOf(r.obj!), note = next++;
         objects[note] = { kind: 'note', ...(want === 2 ? { end: true } : {}), runs: [{ ...clean(r), obj: id, sup: undefined }] };
-        got.push(...tracked(r, [{ ...clean(r), obj: note, sup: true }]));
+        pushAll(got, tracked(r, [{ ...clean(r), obj: note, sup: true }]));
       } else if (n?.kind === 'note' && !taken) {
         // (with changes in it still to be decided, and all it holds)
         const held = n.runs.map((x): TextRun => {
@@ -571,17 +572,18 @@ class DocStore implements ZoteroStore {
         });
         const { end, ...same } = n, note = next++;
         objects[note] = { ...same, ...(end ? {} : { end: true }), runs: held };
-        got.push(...tracked(r, [{ ...clean(r), obj: note }]));
+        pushAll(got, tracked(r, [{ ...clean(r), obj: note }]));
       } else if (n?.kind === 'note') {
         const cites = n.runs.filter((x) => x.obj !== undefined && !isDeleted(x) && taken!.has(x.obj)).map((x): TextRun => ({ ...clean(r), obj: copyOf(x.obj!), sup: undefined, ...(isInserted(x) ? { rev: x.rev } : {}) }));
         // (the note's number goes too when nothing else is left in it)
         const holds = n.runs.some((x) => !isDeleted(x) && (x.obj !== undefined ? !taken!.has(x.obj) : !!x.text.trim()));
         if (holds) {
           objects[r.obj!] = { ...n, runs: n.runs.flatMap((x) => (x.obj !== undefined && !isDeleted(x) && taken!.has(x.obj) ? tracked(x, []) : [x])) };
-          got.push(r, ...cites.flatMap((c) => (c.rev || isInserted(r) ? [{ ...c, rev: c.rev ?? r.rev }] : tracked(null, [c]))));
-        } else got.push(...tracked(r, cites.map(clean)));
+          got.push(r);
+          pushAll(got, cites.flatMap((c) => (c.rev || isInserted(r) ? [{ ...c, rev: c.rev ?? r.rev }] : tracked(null, [c]))));
+        } else pushAll(got, tracked(r, cites.map(clean)));
       } else got.push(r);
-      runs.push(...got);
+      pushAll(runs, got);
       at += r.text.length;
       const by = rt.plainText(got).length - r.text.length;
       if (by) shifts.push({ at, by });

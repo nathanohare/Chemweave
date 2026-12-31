@@ -163,9 +163,14 @@ describe('citations Zotero moves with changes tracked', () => {
     await w.run(['Field.setCode', [now.id, code('x', 'y')]]);
     expect(zoteroFields(w.t()).map((x) => x.id)).toEqual([now.id]);
   });
-  it('leaves typing before a move that is turned away a step of its own', async () => {
+  it('leaves typing before Zotero’s changes a step of its own, also when one is turned away', async () => {
+    let w = await open(base([{ text: 'One' }, objectRun(1)], { 1: cite('a') }, restricted));
+    w.f.ed.select(0, 0); w.f.ed.type('Typed ');
+    await w.run(['Document.setDocumentData', [acs]], ['Document.convert', [['1'], 'Http', [1]]]);
+    w.f.ed.undo();
+    expect(says(w.t())).toBe('Typed One<a>');
     const theirs = { rev: 'ins|Coauthor|2026-01-01T00:00:00Z' };
-    const w = await open(base([{ text: 'One' }, { ...objectRun(1), ...theirs }], { 1: cite('a') }, restricted));
+    w = await open(base([{ text: 'One' }, { ...objectRun(1), ...theirs }], { 1: cite('a') }, restricted));
     w.f.ed.select(0, 0); w.f.ed.type('Typed ');
     await w.run(['Document.convert', [['1'], 'Http', [1]]], ['Document.setDocumentData', [acs]]);
     w.f.ed.undo();
