@@ -542,7 +542,10 @@ function labelZ(g: MiniGraph, z: number | undefined): number | undefined {
 }
 
 const STATED_H = statedH;
+/** A halogen: its cation on its own is Cl⁺ where it is drawn so. */
 const HALOGEN: ReadonlySet<number> = new Set([9, 17, 35, 53, 85]);
+/** The valence to write for a halogen's cation with no bonds: the hydrogens it is written with, H2Cl⁺, or none, Cl⁺, as other programs take one with nothing stated either way. */
+const haloniumValence = (ga: { z: number; hCount?: number; dummy?: boolean }, charge: number): number | undefined => (HALOGEN.has(ga.z) && !ga.dummy && charge > 0 ? ga.hCount ?? 0 : undefined);
 /** Elements a label can show with two bonds and no hydrogens: a carbene's C, the Si and Ge of SiF2 and GeCl2, the Bi of BiO. */
 const DIVALENT: ReadonlySet<number> = new Set([6, 14, 32, 83]);
 
@@ -1172,6 +1175,8 @@ function partialContacts(doc: Doc, metal: number, written: { has(id: number): bo
 }
 
 export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: MolfileOptions = {}): MolExport {
+  /** Whether an atom has no bonds that take its valence: none but ionic, hydrogen, dative and partial ones. */
+  const onItsOwn = (id: number): boolean => (doc.adj.get(id) ?? []).every((b) => outsideValence(doc.bonds.get(b)!));
   if (!opts.held) {
     const given = new Set(atomIds), alone = withoutAcceptors(doc, given, opts.flagOwners);
     if (alone) return toMolfile(alone.doc, alone.ids, name, { ...opts, held: alone.held, flagOwners: alone.owners, drawing: opts.drawing ?? doc });
@@ -1581,7 +1586,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     g.atoms.forEach((ga, k) => {
       const missing = ga.hCount !== undefined && hasImplicitH(ga.z) ? implicitHydrogens(ga.z, used[k], ga.charge) - ga.hCount : 0;
       // (hydrogens written on an element the engine counts otherwise, PbH4 or SnH4: kept by its valence)
-      const stated = missing <= 0 && !ga.dummy ? statedValence(ga, used[k], ga.charge, kb.some((b) => b.order === 2 && (b.a === k || b.b === k)), isocyanides[k])
+      const stated = missing <= 0 && !ga.dummy ? (used[k] ? undefined : haloniumValence(ga, ga.charge)) ?? statedValence(ga, used[k], ga.charge, kb.some((b) => b.order === 2 && (b.a === k || b.b === k)), isocyanides[k])
         // (an oxide's metal in a low state, Al2O or Mg2O, or the aluminum of CpAl+, which the engine fills with hydrogens; metalOxide)
         ?? (ga.hCount === 0 && (used[k] > 0 || (!ga.charge && g.atoms.length > 1)) && isMetal(ga.z) && !hasImplicitH(ga.z) ? Math.round(used[k]) : undefined) : undefined;
       const ang = k * 2.4, r = k === 0 ? 0 : 0.35 + 0.05 * k;
@@ -1716,8 +1721,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // (not one given the charge of an ate complex here, the Al⁻ of a chloride bridge, which is left as it was)
       // (the Al⁺ or Mg⁺ of a Cp's anion, whose bond to the ring is left out: its own bonds, and no hydrogens)
       const cation = !a.label ? cationBonds(id, a) : undefined;
-      // (a halogen's cation alone, drawn Cl⁺: no hydrogens, where the engine gives it two)
-      const bare = cation !== undefined ? cation : !a.label && a.charge > 0 && HALOGEN.has(a.z) && !doc.degree(id) ? 0 : !a.label && !hapticValence.has(id) && !charged.has(id) && STATED_H(a.z) && !hasImplicitH(a.z)
+      // (a halogen's cation alone, drawn Cl⁺: the hydrogens the drawing shows, none, where the engine gives it two)
+      const bare = cation !== undefined ? cation : !a.label && a.charge > 0 && HALOGEN.has(a.z) && onItsOwn(id) ? ruleHydrogens(a.z, 0, a.charge, a.radical) : !a.label && !hapticValence.has(id) && !charged.has(id) && STATED_H(a.z) && !hasImplicitH(a.z)
         ? shownValence(doc, id, SYMBOLS[a.z], a.z, a.charge, dative, hapticKekule, kekule, oxides)
           // (one bonded only to a bridging SPh that gives it its pair: no bond of its own, and no hydrogens)
           ?? ((doc.adj.get(id) ?? []).every((b) => bridging.has(b)) && doc.degree(id) ? 0 : undefined)
@@ -1900,8 +1905,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
         if (missing > 0) fixed.set(k, { val: Math.round(v) + ga.hCount, rad: files ? 0 : missing === 1 ? 2 : missing === 2 ? 1 : 0 });
       });
     }
-    // (H2Cl⁺ alone: its hydrogens written as a valence, as a file's Cl⁺ with none stated is taken as drawn, without hydrogens)
-    if (g.atoms.length === 1 && HALOGEN.has(g.atoms[0].z) && g.atoms[0].hCount === 2 && g.atoms[0].charge + a.charge === 1 && !doc.degree(id)) fixed.set(0, { val: 2, rad: 0 });
+    // (H2Cl⁺ or Cl⁺ alone)
+    const halonium = g.atoms.length === 1 && onItsOwn(id) ? haloniumValence(g.atoms[0], g.atoms[0].charge + given(0)) : undefined;
+    if (halonium !== undefined && !fixed.has(0)) fixed.set(0, { val: halonium, rad: 0 });
     // (the + of an ate complex's donor on the later atom of this label that its bond meets, N⁺ of CH2NH2 on AlCl3)
     const laterPlus = new Map<number, number>();
     for (const bid of doc.adj.get(id) ?? []) {
