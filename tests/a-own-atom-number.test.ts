@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { Doc, type Atom } from '../src/model';
 import { applyAtomMap, clearAtomMap, type AtomMap } from '../src/morph/atom-map';
+import { expandBetween } from '../src/chem/expand-bridge';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 
@@ -54,5 +55,35 @@ describe('an atom\'s own number and the atom map', () => {
     expect(numbers(doc)).toEqual(were);
     doc.edit('Clear Atom Map', () => { clearAtomMap(doc); });
     expect(numbers(doc)).toEqual(were);
+  });
+  it('Expand Label takes the map number, the number that shows it and the hidden one to the same atom', () => {
+    // CONH between a carbon and a longer chain, whichever side the chain is on: all of them belong to the C, the label's first atom
+    for (const [left, right] of [[1, 3], [3, 1]]) {
+      const doc = new Doc();
+      const id = doc.edit('Draw', () => {
+        const row = Array.from({ length: left + 1 + right }, (_, i) => doc.addAtom(20 + 12 * i, 20 + 7 * (i % 2), 6, i === left ? { label: 'CONH', atomNumber: '7' } : {}).id);
+        row.slice(1).forEach((x, i) => doc.addBond(row[i], x));
+        return row[left];
+      });
+      doc.edit('Map Atoms', () => { applyAtomMap(doc, { numbers: new Map([...doc.atoms.keys()].map((x, i) => [x, i + 1])), made: [], broken: [], steps: 1, unmatched: 0, errors: [] } as unknown as AtomMap, LOOK); });
+      const no = doc.atoms.get(id)!.mapNo;
+      doc.edit('Expand Label', () => { expect(expandBetween(doc, id).length).toBeGreaterThan(2); });
+      const has = (d: Doc) => [...d.atoms.values()].filter((a) => a.atomNumber === String(no) || a.mapNo === no).map((a) => [a.z, a.atomNumber, a.mapNo]);
+      expect(has(doc), `${left} ${right}`).toEqual([[6, String(no), no]]);
+      doc.edit('Clear Atom Map', () => { clearAtomMap(doc); });
+      expect([...doc.atoms.values()].filter((a) => a.atomNumber !== undefined).map((a) => [a.z, a.atomNumber, !!a.showNumber]), `${left} ${right}`).toEqual([[6, '7', false]]);
+    }
+  });
+  it('Expand Label takes a number of a label that is not mapped to its first atom too', () => {
+    for (const [left, right] of [[1, 3], [3, 1]]) {
+      const doc = new Doc();
+      const id = doc.edit('Draw', () => {
+        const row = Array.from({ length: left + 1 + right }, (_, i) => doc.addAtom(20 + 12 * i, 20 + 7 * (i % 2), 6, i === left ? { label: 'CONH', atomNumber: '7', showNumber: true } : {}).id);
+        row.slice(1).forEach((x, i) => doc.addBond(row[i], x));
+        return row[left];
+      });
+      doc.edit('Expand Label', () => { expandBetween(doc, id); });
+      expect([...doc.atoms.values()].filter((a) => a.atomNumber !== undefined || a.showNumber).map((a) => [a.z, a.atomNumber, a.showNumber]), `${left} ${right}`).toEqual([[6, '7', true]]);
+    }
   });
 });
