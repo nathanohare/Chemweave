@@ -6,6 +6,7 @@ import { structures } from '../src/cli/ops';
 import { countElectrons } from '../src/chem/electrons';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
+import { readScene, sceneToDoc, writeKetFile, writeMolFile, writeSdfFile } from '../src/io/chem-formats';
 import { Doc } from '../src/model';
 
 /** A metal: its element, and what it holds besides the bridges (an element or a label, each by a plain line). */
@@ -119,6 +120,48 @@ describe('a carboxylate between two metals', () => {
     const [, metals, bridges] = CASES.find((c) => c[0] === name)!, { doc } = draw(metals, bridges, 3), again = readCdxml(writeCdxml(doc)).doc;
     expect(await smiles(again)).toBe(await smiles(doc));
     expect([...again.bonds.values()].every((b) => b.display === 'solid')).toBe(true);
+  });
+  // (no source needed: pyridine, phosphines and THF give a pair, however they are drawn; pyrrolide counts one, so Pd(OAc)2PdCl(pyrrolide) has two of the same state)
+  const ring = (doc: Doc, metal: number, size: 5 | 6, order: number, typed = false): void => {
+    const at = Array.from({ length: size }, (_, i) => doc.addAtom(-60 + 14 * Math.cos((2 * Math.PI * i) / size), 14 * Math.sin((2 * Math.PI * i) / size), i ? 6 : 7, !i && typed ? { label: 'N' } : {}).id);
+    at.forEach((a, i) => doc.addBond(a, at[(i + 1) % size], order === 1.5 ? 1.5 : size === 6 ? (i % 2 ? 2 : 1) : i % 2 ? 2 : 1));
+    doc.addBond(metal, at[0]);
+  };
+  it.each([['drawn with double bonds', 2, false], ['drawn with a circle', 1.5, false], ['drawn with a circle, its N typed', 1.5, true]] as const)('a pyridine %s gives a pair, and a pyrrolide shares an electron', async (_, order, typed) => {
+    for (let seed = 0; seed < 6; seed++) {
+      const py = draw([[46], [46, 17, 17]], [['OAc', 0, 1], ['OAc', 0, 1]], seed);
+      py.doc.edit('Pyridines', () => { ring(py.doc, py.metals[0], 6, order, typed); ring(py.doc, py.metals[0], 6, order, typed); });
+      expect(countElectrons(py.doc, py.metals[0]).map((c) => c.oxidation)).toEqual([2, 2]);
+      const al = [order, 2].map((o) => { const made = draw([[13, 6, 6], [13, 6, 6]], [['OAc', 0, 1], ['OAc', 0, 1]], seed); made.doc.edit('Pyridine', () => ring(made.doc, made.metals[0], 6, o, typed)); return made.doc; });
+      expect(await smiles(al[0])).toBe(await smiles(al[1]));
+      expect(await smiles(al[0])).toMatch(/^CC1=\[O\+\]/);
+      const pyrrolide = draw([[46], [46, 17]], [['OAc', 0, 1], ['OAc', 0, 1]], seed);
+      pyrrolide.doc.edit('Pyrrolide', () => ring(pyrrolide.doc, pyrrolide.metals[0], 5, order, typed));
+      expect(countElectrons(pyrrolide.doc, pyrrolide.metals[0]).map((c) => c.oxidation)).toEqual([2, 2]);
+    }
+  });
+  it('a neutral ligand typed in the metal\'s label takes no part in the sum', () => {
+    for (let seed = 0; seed < 6; seed++) for (const [label, z, held, ox] of [['Pd(PPh3)2', 46, [17, 17], 2], ['ZnCl(THF)', 30, [17, 'THF'], 2], ['AlMe2(THF)', 13, [6, 6], 3], ['Pd(PPh3)Cl', 46, [17], 2]] as const) {
+      const { doc, metals } = draw([[z], [z, ...held]], [['OAc', 0, 1], ['OAc', 0, 1]], seed);
+      doc.edit('Label', () => doc.updateAtom(metals[0], { label }));
+      expect(countElectrons(doc, metals[1]).map((c) => c.oxidation), label).toEqual([ox, ox]);
+    }
+  });
+  it('one with a − on aluminum or gallium gives the metal no hydrogen', async () => {
+    for (const z of [13, 31, 49]) for (const other of [[z, 6, 6], [46]] as Metal[]) for (let seed = 0; seed < 4; seed++) {
+      const got = await smiles(draw([[z, 6, 6], other], [['OAc−', 0, 1]], seed).doc);
+      expect(got).not.toBe('');
+      expect(got).not.toMatch(/\[(?:Al|Ga|In)H/);
+    }
+  });
+  it.each(['[Me2Al(OAc)]2', 'Pd2(OAc)2', 'Pd2(OAc−)2', 'Me2Al(OAc)Pd', 'ClZn(OAc)Al(OAc)Ga'])('%s is the same after it is saved as MOL, SDF or KET and opened', async (name) => {
+    const [, metals, bridges] = CASES.find((c) => c[0] === name)!, { doc } = draw(metals, bridges, 3), want = await smiles(doc);
+    const files = { mol: writeMolFile, sdf: writeSdfFile, ket: writeKetFile };
+    for (const kind of ['mol', 'sdf', 'ket'] as const) {
+      const again = sceneToDoc(readScene(kind, files[kind](doc).text)!, doc.style, null, { fromFile: true }).doc;
+      expect([...again.atoms.values()].filter((a) => a.label === 'OAc' || a.label === 'O2CMe'), kind).toHaveLength(bridges.length);
+      expect(await smiles(again), kind).toBe(want);
+    }
   });
   it('a long chain of them is still written, in good time', async () => {
     const { doc } = draw(Array.from({ length: 151 }, (): Metal => [46]), Array.from({ length: 150 }, (_, i): Bridge => ['OAc', i, i + 1]), 2);

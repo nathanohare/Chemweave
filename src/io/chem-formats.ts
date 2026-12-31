@@ -47,6 +47,7 @@ import { isPolymer } from '../chem/polymer-smiles';
 import { v2000Counts, v2000Lines } from '../chem/engine-guard';
 import { FLAT_Z, is3D, type Flattened } from './molfile-3d';
 import { parseNoDoctype, xmlChars } from './xml';
+import { carboxylateEnds } from '../chem/bridge-net';
 import { labelJoinAt, atomLabelGraph, CARBONYL_AS_DRAWN, chargedDiatomic, countedInBrackets, diatomicOrder, isCarbonylLabel, isGenericLabel, kekuleForms, kekulize, labelGraph, linkRead, MAX_LABEL_ATOMS, sameGroupGraph, type MiniGraph } from '../chem/labels';
 import { labelCharge } from '../label-charge';
 import { plainText } from '../richtext';
@@ -1104,6 +1105,15 @@ function contract(mol: FMol, groups: SupGroup[], ours = false, placed = true): F
           for (const k of g.atoms) { headOf.set(k, p); if (k !== p) { drop.add(k); moved.set(k, p); } }
           // (the bond at the right end says so, where the ends differ: by the page alone it could be read the other way round)
           if (link.differ) { const x = link.last, i = bondIndicesAt(byAtom, g.atoms).find((k) => mol.bonds[k] === x)!, ch = g.label.length - 1; mol.bonds[i] = inG.has(x.a) ? { ...x, atA: ch } : { ...x, atB: ch }; }
+        } else {
+          const at = bridgingCarboxylate(g.label, mol, g.atoms, crossing, near, inG);
+          if (at !== null) {
+            // (its lines plain again, as they were drawn: which one is the pair is worked out, not kept)
+            const minus = g.atoms.reduce((t, k) => t + (mol.atoms[k].charge ?? 0), 0), was = mol.atoms[at];
+            mol.atoms[at] = { sym: g.label, x: was.x, y: was.y, label: true, ...(minus ? { charge: minus } : {}), ...(was.map ? { map: was.map } : {}) };
+            for (const i of bondIndicesAt(byAtom, g.atoms)) if (crossing.includes(mol.bonds[i])) { const { dative: _, ...plainLine } = mol.bonds[i]; mol.bonds[i] = plainLine; }
+            for (const k of g.atoms) { headOf.set(k, at); if (k !== at) { drop.add(k); moved.set(k, at); } }
+          }
         }
       }
       continue;
@@ -1245,6 +1255,20 @@ function linkedAsWritten(label: string, mol: FMol, atoms: number[], inside: read
     return { left: atoms[link.left], right: atoms[link.right], last: r, differ: from(link.left) !== from(link.right) };
   }
   return null;
+}
+
+/**
+ * The atom by which a file's group is its label, OAc or O2CMe, when it is a carboxylate between two metals as the writers here write
+ * it: a bond from one oxygen and the pair of the C=O's to the other metal, or with a − a pair from each. Null when it is no such group.
+ */
+function bridgingCarboxylate(label: string, mol: FMol, atoms: number[], crossing: readonly FBond[], near: FBond[], inG: ReadonlySet<number>): number | null {
+  const end = (x: FBond) => (inG.has(x.a) ? x.a : x.b), out = (x: FBond) => mol.atoms[inG.has(x.a) ? x.b : x.a];
+  if (crossing.length !== 2 || crossing.some((x) => x.order !== 1 || x.hbond || x.endpts || x.stereo || !isMetal(elementNumber(out(x)?.sym ?? '') ?? 0) || mol.atoms[end(x)]?.sym !== 'O')) return null;
+  const charge = atoms.reduce((t, k) => t + (mol.atoms[k]?.charge ?? 0), 0), plain = crossing.filter((x) => !x.dative);
+  if (plain.length !== (charge ? 0 : 1)) return null;
+  const at = charge ? crossing.map(end).find((k) => mol.atoms[k].charge === -1) : end(plain[0]);
+  const reading = at === undefined || !carboxylateEnds({ label, charge }) ? null : atomLabelGraph({ label, charge }, charge ? 0 : 1);
+  return reading && sameAsLabel(label, reading, mol, atoms, charge ? 0 : 1, at, near) ? at! : null;
 }
 
 /** The graph with atom `k` first. */

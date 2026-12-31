@@ -5,12 +5,13 @@
 // settled together, once, and every reader asks the same answer (ordinaryBridge).
 import { isMetalAtom, isWedge, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { GROUP_13, groupNumber, lowestValence, valenceOfBonds } from './elements';
-import { bondsAt, labelBondsAt, labelGivesPair, metalZ } from './given-pairs';
+import { bondsAt, givenPairs, labelBondsAt, labelGivesPair, metalZ } from './given-pairs';
 import { fischerCarbon, nhcCarbon } from './carbene';
 import { labelBridge } from './diatomic-bridge';
 import { metalCarbonyl } from './hapto';
 import { atomLabelGraph, nicknameVersion, type MiniGraph } from './labels';
 import { givesLonePair } from './ligand-bonding';
+import { givesRingPair } from './ring-pair';
 
 /** The most bridges, and atoms round them, settled together: a larger net of them is read a line at a time, as drawn. */
 const MOST_BRIDGES = 40, MOST_ATOMS = 1500;
@@ -22,7 +23,7 @@ const MOST_ROUNDS = 60;
  * joins, and `two`, the C=O's; the 0 and 2 of O2CMe, 0 and 3 of OAc. Null for anything else, for a − that could be another oxygen's, O2CCO2 or
  * OCO2, and for a − beside a label written from its carbon, CH3COO, which is read by its first atom.
  */
-export function carboxylateEnds(a: Atom): { one: number; two: number } | null {
+export function carboxylateEnds(a: Pick<Atom, 'label' | 'charge' | 'group'>): { one: number; two: number } | null {
   if (a.charge && a.charge !== -1) return null;
   const g = atomLabelGraph(a.charge ? a : { label: a.label, group: a.group }, a.charge ? 0 : 1);
   if (!g) return null;
@@ -68,19 +69,28 @@ function otherBridge(doc: Doc, a: Atom): [Bond, Bond] | null {
   return low !== undefined && low - valenceOfBonds([...others, ...inner], z) - (head?.hCount ?? 0) === 1 ? lines : null;
 }
 
+/** The ordinary bonds in a metal's label at its first atom: the two of AlMe2 and of AlMe2(THF), whose THF gives a pair, and none in Pd(PPh3)2. */
+function labelShares(m: Atom): number {
+  const g = m.label ? atomLabelGraph(m, 1) : null, less = g && givenPairs(g, m.label!, { ext: 1, charge: m.charge });
+  return !g ? 0 : !less ? labelBondsAt(m) : less.bonds.reduce((t, b) => t + (b.a === 0 || b.b === 0 ? b.order : 0), less.atoms[0]?.hCount ?? 0);
+}
+
 /**
  * How many ordinary bonds a metal has besides those to the bridges: its other lines but the pairs given to it, the groups its label names, and its charge. An
  * atom on three metals or more, the O in the middle of Zn4O(OAc)6, is left out: it makes up what the bridges leave.
  */
 function heldBy(doc: Doc, m: Atom, bridges: ReadonlyMap<number, unknown>): number {
-  let n = m.charge + labelBondsAt(m);
+  let n = m.charge + labelShares(m);
   for (const bid of doc.adj.get(m.id) ?? []) {
     const b = doc.bonds.get(bid)!, id = across(b, m.id), a = doc.atoms.get(id)!;
     if (bridges.has(id) || outsideValence(b) || isMetalAtom(a) || (doc.adj.get(id)!.length > 2 && doc.adj.get(id)!.filter((x) => otherIsMetal(doc, doc.bonds.get(x)!, id)).length > 2)) continue;
     if (nhcCarbon(doc, a, [b]) || fischerCarbon(doc, a, [b])) continue;
+    const rest = (doc.adj.get(id) ?? []).map((x) => doc.bonds.get(x)!).filter((x) => x !== b && !outsideValence(x));
+    // (the N of a ring drawn with a circle, typed or not: pyridine's gives a pair, pyrrolide's shares an electron, as Electron Count has it)
+    if ((a.z === 7 || a.z === 15) && !a.charge && !a.radical && (!a.label || /^[NP]$/.test(a.label.trim())) && rest.length === 2 && rest.every((x) => x.order === 1.5)) { if (givesRingPair(doc, id)) n += b.order; continue; }
     if (a.label) { if (!labelGivesPair(doc, a, b)) n += b.order; continue; }
     // (an ether's O, a phosphine's P or a pyridine's N has all its bonds without this one; so has the carbon of a CO or an isocyanide)
-    const rest = (doc.adj.get(id) ?? []).map((x) => doc.bonds.get(x)!).filter((x) => x !== b && !outsideValence(x)), sum = valenceOfBonds(rest.map((x) => x.order), a.z, a.charge);
+    const sum = valenceOfBonds(rest.map((x) => x.order), a.z, a.charge);
     const end = a.z === 6 && rest.length === 1 && rest[0].order === 3 ? doc.atoms.get(across(rest[0], id))! : null;
     const pair = a.z === 6 ? !!end && (metalCarbonyl(doc, end) !== null || (end.z === 7 && doc.adj.get(end.id)!.length > 1)) : sum >= (lowestValence(a.z, a.charge) ?? Infinity) && givesLonePair(a.z, a.charge, sum, 0);
     if (!pair) n += b.order;

@@ -1427,7 +1427,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     if (labelBridge(doc, a)) continue;
     if (own.size) {
       // (the pair of a carboxylate between two metals: one to an aluminum with three bonds or fewer, this one counted, is no ate complex's)
-      const bridge = own.size === 2 && !a.charge && !!carboxylateEnds(a);
+      const bridge = own.size === 2 && !!carboxylateEnds(a);
       for (const [bid, e] of own) { ends.set(bid, { ...e, of: id }); joinedLater.add(bid); if (e.gives && !outsideValence(doc.bonds.get(bid)!)) { dative.add(bid); if (bridge) { bridging.add(bid); between.push(bid); } if (files) fileDonor.add(bid); } } // (one drawn as a dative bond is written as any other is: only its end changes)
       continue;
     }
