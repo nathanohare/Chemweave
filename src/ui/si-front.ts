@@ -5,11 +5,12 @@
 // lists) and the text block (General Information unless its heading is changed). Kept in project.json
 // and front/*.txt as SI Assistant keeps them.
 
+import { markField, type SaveTyped } from './si-typed';
 import { savingField } from '../editor/field-keys';
 import { ChangedOutsideError, putBackKey, type Json, type SiProject } from '../si/project';
 import { COVER_HEADINGS } from '../si/compile-doc';
 import { COVER_GAP_KEYS, COVER_GAP_LABELS, TOC_LIST_LABELS, TOC_TREE, coverGaps, textBlockName, storeCoverGaps, storeTocLists, tocLists, type TocLists } from '../si/front-layout';
-import { SiRichBox, type LostText } from './si-rich';
+import { SiRichBox } from './si-rich';
 import { frontSrc } from '../si/source-map';
 import { takeOutside } from '../si/outside-change';
 import { cloneJson } from '../si/pyjson';
@@ -26,8 +27,8 @@ export interface SiFrontHost {
   redraw(): void;
   /** Another program changed what `box` could not save: the person is asked whose version stays. */
   whose?(e: ChangedOutsideError, box: SiRichBox): void;
-  /** What was typed at `at` could not be saved (`e`: why; `name`: its box's, for a plain one): given back to the person when its page is gone. */
-  lost?: LostText;
+  /** What is typed in the page's boxes, as its save starts: given back to the person when it can't be saved and its box is gone. */
+  saveTyped?: SaveTyped;
   /** A save of the page went in: what it has to say is said. */
   saved?(): void;
 }
@@ -44,7 +45,7 @@ const rows = (v: unknown): Json[] => (Array.isArray(v) ? v.filter((x): x is Json
 
 /** What was typed in a box: its name, and the box it is (`slot`: a row's goes by the row, wherever that is). */
 /** `value`: what its setting holds now, as the box shows it. */
-interface BoxText { label: string; text: string; slot: string; value: () => string }
+interface BoxText { label: string; text: string; slot: string; value: () => string; box: HTMLElement }
 /** `made`: what its setting held once this was put in it. */
 interface Typed extends BoxText { key: string; was: string; made: string }
 /** A list's rows as last seen, each with a number of its own that stays with it (they have no IDs in the file). */
@@ -60,6 +61,8 @@ interface FrontSaves {
   made: Map<string, string>;
   /** Boxes (by slot) typed in since then, and those whose text could not be saved, with the setting it is for as it was then. */
   typed: Map<string, Typed>;
+  /** Why what was typed last in a box could not be saved, by its slot. */
+  why: Map<string, unknown>;
   failed: Map<string, Typed>;
   /** Texts just refused over another program's change, while the page is drawn again. */
   refused: Typed[];
@@ -149,7 +152,7 @@ export class SiFrontPage {
 
   private get saves(): FrontSaves {
     let q = SAVES.get(this.p);
-    if (!q) SAVES.set(this.p, q = { pending: Promise.resolve(), waiting: 0, stored: new Map(), made: new Map(), typed: new Map(), failed: new Map(), refused: [], rows: new Map(), rowsWas: new Map(), past: new Map(), removed: new Set(), next: 1, pages: [], page: null, redraw: false });
+    if (!q) SAVES.set(this.p, q = { pending: Promise.resolve(), waiting: 0, stored: new Map(), made: new Map(), typed: new Map(), why: new Map(), failed: new Map(), refused: [], rows: new Map(), rowsWas: new Map(), past: new Map(), removed: new Set(), next: 1, pages: [], page: null, redraw: false });
     return q;
   }
   private flushers: (() => void)[] = [];
@@ -250,6 +253,13 @@ export class SiFrontPage {
   /** Whether the text of this box was just refused over another program's change: the page drawn again shows that program's. */
   wasRefused(x: Element, text: string): boolean { return this.el.contains(x) && this.saves.refused.some((r) => r.label === x.getAttribute('aria-label') && r.text === text); }
 
+  /** The texts of the front matter as saved from here. */
+  private written = new Map<SiRichBox, string>();
+  private saveText(which: 'cover' | 'general', box: SiRichBox, v: string, was: readonly string[]): void {
+    let why: unknown;
+    const save = this.track(() => this.p.writeFrontText(which, v, was).then(() => { this.written.set(box, v); }, (e: unknown) => { why = e; this.notSaved(box, e); }));
+    this.host.saveTyped?.({ field: `front/${which} text`, box: box.el, text: v, saved: () => this.written.get(box) ?? box.knew[0] }, save.then(() => why));
+  }
   private notSaved(box: SiRichBox, e: unknown): void {
     box.unsaved();
     // (nothing was written: what it would have written again isn't said)
@@ -257,7 +267,6 @@ export class SiFrontPage {
     if (e instanceof ChangedOutsideError && this.host.whose) { this.host.whose(e, box); return; }
     // (what a save of the project made now lacks)
     this.p.refusals++;
-    this.host.lost?.(box.el, box.text, e);
     this.host.flash(`Not saved: ${e instanceof Error ? e.message : String(e)}`);
   }
 
@@ -279,11 +288,11 @@ export class SiFrontPage {
     // (text not saved yet for another part of the same setting is still for it)
     const follow = (k: string, from: string): void => { for (const x of q.failed.values()) if (x.key === k && x.was === from) x.was = now(k); };
     for (const [k, was] of before) follow(k, was);
-    if (typed) { q.typed.set(typed.slot, { ...typed, key: keys[0], was: '', made: typed.value() }); q.failed.delete(typed.slot); }
+    if (typed) { q.why.delete(typed.slot); q.typed.set(typed.slot, { ...typed, key: keys[0], was: '', made: typed.value() }); q.failed.delete(typed.slot); }
     q.waiting++;
     if (!q.pages.includes(this)) q.pages.push(this);
     const clear = (): void => { q.stored.clear(); q.made.clear(); q.typed.clear(); q.rowsWas.clear(); q.pages = q.page ? [q.page] : []; q.redraw = false; };
-    return this.track(async () => {
+    const saved = this.track(async () => {
       q.waiting--;
       let going: [string, Json[string][]][] = [], sent = new Set(q.typed.values()), over: string[] = [], refused: { prior: Json; mine: Json } | null = null;
       let sentRows = new Map(q.rows);
@@ -336,7 +345,7 @@ export class SiFrontPage {
             follow(k, made);
           }
           for (const [slot, x] of q.typed) { x.was = now(x.key); q.failed.set(slot, x); }
-          for (const x of q.typed.values()) this.host.lost?.(() => (q.page ?? this).el, x.text, e, x.label);
+          for (const x of q.typed.values()) if (x.value() !== x.made) q.why.set(x.slot, e);
         }
         // (a change made while this one was being refused is still there, and goes in with the next save)
         if (outside) {
@@ -348,7 +357,7 @@ export class SiFrontPage {
           for (const x of sent) {
             // (typed in again since: that is what counts)
             if (q.typed.has(x.slot)) continue;
-            if (x.value() !== x.made) this.host.lost?.(null, x.text, e, x.label); else if (others) q.typed.set(x.slot, x);
+            if (x.value() !== x.made) q.why.set(x.slot, e); else if (others) q.typed.set(x.slot, x);
           }
           // (nor is what is typed right now, which the page drawn again would save)
           const before = q.waiting;
@@ -367,6 +376,9 @@ export class SiFrontPage {
       }
       if (redraw) try { this.host.redraw(); } finally { q.refused = []; }
     });
+    // (one that fails can go in with the next: known once none is left)
+    if (typed) this.host.saveTyped?.({ field: `front/${typed.slot}`, box: typed.box, text: typed.text, name: typed.label }, saved.then(async () => { while (q.waiting) await q.pending; await q.pending; return q.why.get(typed.slot); }));
+    return saved;
   }
 
   /** A save was refused over one value: what was changed here in the others since they were saved (`prior`) is put back in and saved. */
@@ -408,6 +420,7 @@ export class SiFrontPage {
     i.placeholder = placeholder;
     i.setAttribute('aria-label', label);
     let last = i.value;
+    markField(i, `front/${slot}`);
     if (kept !== null) i.value = kept;
     let timer = 0;
     const flush = (): void => {
@@ -419,7 +432,7 @@ export class SiFrontPage {
       if (text === last && this.unsaved(slot) !== text) { this.saves.failed.delete(slot); return; }
       last = text;
       savingField(i);
-      save(text.trim(), { label, text, slot, value: () => value() ?? '' });
+      save(text.trim(), { label, text, slot, value: () => value() ?? '', box: i });
     };
     i.addEventListener('input', () => { clearTimeout(timer); this.pending.add(flush); timer = window.setTimeout(flush, 700); });
     i.addEventListener('change', flush);
@@ -440,6 +453,7 @@ export class SiFrontPage {
     i.setAttribute('aria-label', `${label} (points)`);
     let last = i.value;
     const kept = this.unsaved(label);
+    markField(i, `front/${label}`);
     if (kept !== null) i.value = kept;
     let timer = 0;
     const flush = (): void => {
@@ -453,7 +467,7 @@ export class SiFrontPage {
       i.value = String(Math.min(400, v));
       last = i.value;
       savingField(i);
-      save(Math.min(400, v), { label, text: last, slot: label, value: () => String(value()) });
+      save(Math.min(400, v), { label, text: last, slot: label, value: () => String(value()), box: i });
     };
     i.addEventListener('input', () => { clearTimeout(timer); this.pending.add(flush); timer = window.setTimeout(flush, 700); });
     i.addEventListener('change', flush);
@@ -554,7 +568,7 @@ export class SiFrontPage {
     const extraHead = el('div', 'si-front-head', 'Extra text');
     addInfo(extraHead, 'Printed under the emails on the cover page (a note, a list of contents…).');
     cover.append(extraHead);
-    const extra = new SiRichBox('', { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v, was) => void this.track(() => p.writeFrontText('cover', v, was).catch((e: unknown) => this.notSaved(extra, e))) }, true, 'Anything else for the cover page (optional)');
+    const extra = new SiRichBox('', { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v, was) => this.saveText('cover', extra, v, was) }, true, 'Anything else for the cover page (optional)');
     this.boxes.push(extra);
     extra.el.dataset.src = frontSrc('cover');
     extra.load(p.readFrontText('cover'));
@@ -652,7 +666,7 @@ export class SiFrontPage {
       });
     }));
     gi.append(gg);
-    const text = new SiRichBox('', { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v, was) => void this.track(() => p.writeFrontText('general', v, was).catch((e: unknown) => this.notSaved(text, e))) }, true, 'Materials, instruments and general methods…');
+    const text = new SiRichBox('', { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v, was) => this.saveText('general', text, v, was) }, true, 'Materials, instruments and general methods…');
     this.boxes.push(text);
     text.el.dataset.src = frontSrc('general');
     text.load(p.readFrontText('general'));

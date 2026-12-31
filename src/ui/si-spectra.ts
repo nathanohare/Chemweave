@@ -11,7 +11,7 @@
 // of the file ("layout"), as the ribbon's Spectrum tab says. The order the files print in is kept
 // in "spectra_order" (the ribbon's Move Up, Move Down and Automatic Order).
 
-import type { LostText } from './si-rich';
+import { Refusals, type SaveTyped } from './si-typed';
 import { ChangedOutsideError, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from '../si/project';
 import { copyFloats } from '../si/pyjson';
 import type { Contents } from '../model';
@@ -48,8 +48,8 @@ export interface SiSpectraHost {
   inkMap(src: string): Promise<InkMap | null>;
   /** Save a change (and say so when it can't be saved). */
   act(f: () => Promise<unknown>): Promise<void>;
-  /** What was typed at `at` could not be saved (`e`: why; `name`: its box's, for a plain one): given back to the person when its page is gone. */
-  lost?: LostText;
+  /** What is typed in the page's boxes, as its save starts: given back to the person when it can't be saved and its box is gone. */
+  saveTyped?: SaveTyped;
   /** What can be done now changed (the Spectrum tab's buttons). */
   chosen(x: SiSpectraPage): void;
   /** Open the Spectra section's page. */
@@ -318,29 +318,29 @@ export class SiSpectraPage {
    * own data) and save it, in its turn after the saves on their way. One that can't be saved is taken
    * back: it would show as saved, and go in with the next change of something else.
    */
-  private async save(of: Json, change: () => void): Promise<void> {
-    const from = this.typedIn, text = from?.value ?? '';
-    const lost = (e?: unknown): void => { if (from) this.host.lost?.(from, text, e, from.closest('label')?.querySelector('.si-plabel')?.textContent ?? ''); };
-    let isRun = false;
-    await this.host.act(async () => {
-      isRun = true;
+  private save(of: Json, change: () => void): Promise<void> {
+    const from = this.typedIn, text = from?.value ?? '', c = this.host.compound;
+    // (never run: the project read again meanwhile)
+    let why: unknown = 'not saved';
+    const guarded = this.refusals.guard(['compound'], async () => {
       const was = { ...of };
       copyFloats(of, was);
       change();
-      try { await this.p.saveCompound(this.host.compound); } catch (err) {
+      try { await this.p.saveCompound(c); } catch (err) {
         // (what another program changed too has the file's values already)
         if (!(err instanceof ChangedOutsideError)) {
           for (const k of Object.keys(of)) if (!Object.hasOwn(was, k)) delete of[k];
           Object.assign(of, was);
           copyFloats(was, of);
         }
-        lost(err);
         throw err;
       }
     });
-    // (never run, the project read again meanwhile)
-    if (!isRun) lost();
+    const save = this.host.act(async () => { try { await guarded(); why = undefined; } catch (e) { why = e; throw e; } });
+    if (from) this.host.saveTyped?.({ field: `${c.id}/${this.drawnFor}/${from.dataset.key ?? ''}`, box: from, text, name: from.closest('label')?.querySelector('.si-plabel')?.textContent ?? '' }, save.then(() => why));
+    return save;
   }
+  private refusals = new Refusals();
 
   /** Change a scope's own settings on the spectrum's entry (left with none, they are taken off), and save the compound. `everyPage`: a dragged place goes from every page too. */
   private async write(change: (own: Json) => void, scope = this.scope, everyPage = false): Promise<void> {

@@ -1,0 +1,99 @@
+// What is typed on the pages of an SI project with saves of their own (the front matter, a table, a figure, an attachment, a scheme, a crystal
+// structure, spectra), from the moment its save starts until it is in the project's folder: one record for a project, by the field typed in. The newest
+// text of a field takes the place of the one before it, so only that one can be given back; a page says how its save went and nothing else.
+import { ChangedOutsideError } from '../si/project';
+import { richBoxAt } from './si-rich';
+
+export interface TypedText {
+  /** The field, called the same when its box is drawn again ("t-1/label"). */
+  field: string;
+  box: HTMLElement;
+  text: string;
+  /** What a message calls it; a text box with formatting needs none. */
+  name?: string;
+  /** What the project holds for it now, as last saved: a text that is there already is not lost. */
+  saved?: () => unknown;
+  /** Its box as the page is now, when the page can draw it again by itself. */
+  now?: () => HTMLElement | undefined;
+}
+/** A page's save of a text typed there; the promise gives why it could not be saved, or undefined once it is. */
+export type SaveTyped = (x: TypedText, save: Promise<unknown>) => void;
+export interface GivenBack { text: string; name: string; isTheirs: boolean }
+
+/** A page's box marked as the one of `field`, when drawn with what could not be saved in it. */
+export function markField(box: HTMLElement, field: string): void { box.dataset.siField = field; }
+const textIn = (box: HTMLElement): string => (box instanceof HTMLInputElement ? box.value : richBoxAt(box)?.text ?? '').trim();
+/** A save's outcome as SaveTyped takes it, from whether it was saved and why not. */
+export const whyNot = (save: Promise<boolean>, why: () => unknown): Promise<unknown> => save.then((ok) => (ok ? undefined : why() ?? 'not saved'));
+
+export class TypedTexts {
+  private all = new Map<string, TypedText & { why?: unknown }>();
+  /** How many saves are not over. */
+  private under = 0;
+  private looking: Promise<void> | null = null;
+  private told = new WeakMap<Element, string>();
+
+  /** `quiet`: done once the project's changes on their way are written; `isAsking`: the person is asked whose version of something stays, which settles it. */
+  constructor(private host: { page: HTMLElement; isShown: () => boolean; isAsking: () => boolean; quiet: () => Promise<void>; giveBack: (texts: GivenBack[]) => void }) {}
+
+  save: SaveTyped = (x, save) => {
+    const mine: TypedText & { why?: unknown } = { ...x };
+    this.all.set(x.field, mine);
+    markField(x.box, x.field);
+    // (typed on: the box has something newer, with a save of its own)
+    x.box.addEventListener('input', () => this.forget(x.field, mine), { once: true });
+    this.under++;
+    void save.catch((e: unknown) => e ?? 'not saved').then((why) => {
+      this.under--;
+      if (why === undefined) this.forget(x.field, mine); else mine.why = why;
+      this.look();
+    });
+  };
+
+  /** What was typed there is given up (`only`: unless something newer was typed). */
+  forget(field: string | undefined, only?: TypedText): void { if (field && (!only || this.all.get(field) === only)) this.all.delete(field); }
+
+  /** Once every save is over: what could not be saved and is in its box no more is given back, in one message. */
+  look(): void {
+    if (!this.all.size || this.looking) return;
+    this.looking = this.host.quiet().then(() => {
+      this.looking = null;
+      // (looked at again as that ends)
+      if (this.under || this.host.isAsking()) return;
+      const back: GivenBack[] = [];
+      for (const [field, x] of [...this.all]) {
+        if (x.saved && String(x.saved() ?? '').trim() === x.text.trim()) { this.all.delete(field); continue; }
+        const box = this.boxOf(field, x);
+        if (box && textIn(box) === x.text.trim()) continue;
+        this.all.delete(field);
+        // (a page that is gone can try its boxes once more: said once)
+        if (this.told.get(x.box) === x.text) continue;
+        this.told.set(x.box, x.text);
+        back.push({ text: x.text, name: x.name ?? '', isTheirs: x.why instanceof ChangedOutsideError });
+      }
+      if (back.length) this.host.giveBack(back);
+    });
+  }
+  private boxOf(field: string, x: TypedText): HTMLElement | undefined {
+    if (!this.host.isShown()) return undefined;
+    const box = x.box.isConnected ? x.box : x.now?.() ?? [...this.host.page.querySelectorAll<HTMLElement>('[data-si-field]')].find((b) => b.dataset.siField === field);
+    return box?.isConnected ? box : undefined;
+  }
+}
+
+/** Saves of one thing asked for before another program's change to it was found: refused with the one that found it, so none of them goes over that change. */
+export class Refusals {
+  private count = 0;
+  private last = new Map<string, { e: ChangedOutsideError; at: number }>();
+  /** Called as the save is asked for; what it gives is run in its turn. */
+  guard<T>(keys: readonly string[], save: () => Promise<T>): () => Promise<T> {
+    const asked = ++this.count;
+    return async () => {
+      for (const k of keys) { const r = this.last.get(k); if (r && r.at > asked) throw r.e; }
+      try { return await save(); } catch (e) {
+        if (e instanceof ChangedOutsideError) for (const k of keys) this.last.set(k, { e, at: ++this.count });
+        throw e;
+      }
+    };
+  }
+}

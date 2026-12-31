@@ -49,9 +49,10 @@ async function world() {
 }
 
 const rich = (box: SiRichBox, text: string): void => { const knew = [...box.knew]; box.set(text); box.knew = knew; box.unsaved(); };
+const keyed = (input: HTMLInputElement, text: string): void => { input.value = text; input.dispatchEvent(new Event('input', { bubbles: true })); };
 const plain = (at: string, text: string): void => {
   const input = [...document.querySelectorAll<HTMLInputElement>('input')].find((x) => x.matches(at) || x.closest('label')?.textContent?.trim().startsWith(at))!;
-  input.focus(); input.value = text; input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.focus(); keyed(input, text);
 };
 /** Each box: the page it is on, and how it is typed in. */
 const BOXES: [string, (w: World) => Inside['pick'], (w: World, text: string) => void][] = [
@@ -60,9 +61,9 @@ const BOXES: [string, (w: World) => Inside['pick'], (w: World, text: string) => 
   ['a table’s cell', (w) => ({ kind: 'section', id: w.ids.text }), (w, t) => rich(w.inside.tables[0].boxes[1], t)],
   ['a table’s caption', (w) => ({ kind: 'section', id: w.ids.text }), (w, t) => rich(w.inside.tables[0].captionBox, t)],
   ['a table’s footnotes', (w) => ({ kind: 'section', id: w.ids.text }), (w, t) => rich(w.inside.tables[0].noteBox, t)],
-  ['a table’s label', (w) => ({ kind: 'section', id: w.ids.text }), (w, t) => { (w.inside.tables[0] as unknown as { labelBox: HTMLInputElement }).labelBox.value = t; }],
+  ['a table’s label', (w) => ({ kind: 'section', id: w.ids.text }), (w, t) => keyed((w.inside.tables[0] as unknown as { labelBox: HTMLInputElement }).labelBox, t)],
   ['a figure’s caption', (w) => ({ kind: 'section', id: w.ids.text }), (w, t) => rich(w.inside.figures[0].captionBox, t)],
-  ['a figure’s label', (w) => ({ kind: 'section', id: w.ids.text }), (w, t) => { (w.inside.figures[0] as unknown as { labelBox: HTMLInputElement }).labelBox.value = t; }],
+  ['a figure’s label', (w) => ({ kind: 'section', id: w.ids.text }), (w, t) => keyed((w.inside.figures[0] as unknown as { labelBox: HTMLInputElement }).labelBox, t)],
   ['an attachment’s heading', (w) => ({ kind: 'section', id: w.ids.file }), (_, t) => plain('.si-attach-fields input', t)],
   ['a scheme’s name', (w) => ({ kind: 'scheme', id: w.ids.scheme }), (_, t) => plain('[aria-label="Scheme name"]', t)],
   ['a scheme’s conditions', (w) => ({ kind: 'scheme', id: w.ids.scheme }), (w, t) => rich(w.inside.schemePage.boxes[0], t)],
@@ -228,5 +229,75 @@ describe('text typed on a page with saves of its own, that can’t be saved as t
     show(w.mode, w.tabs[1]); await settle();
     await press('Copy Text');
     expect([alerts, copied]).toEqual([[], [long]]);
+  });
+
+  /** The next `n` writes of a file with `part` in its path fail. */
+  const failing = (w: World, part: string, n: number): void => {
+    const folder = w.p.folder as unknown as { writeText: (...a: unknown[]) => Promise<void> }, real = folder.writeText;
+    folder.writeText = async (...a) => { if (String(a[0]).includes(part) && n-- > 0) throw new Error('The file is busy.'); await real(...a); };
+  };
+  /** The box typed in saves what it holds, as after a pause in the typing. */
+  const paused = (w: World): void => { void w.mode.commitAll(); };
+  const TEXTS = BOXES.filter(([n]) => !/’s value$|spectrum/.test(n));
+  for (const [name, page, type] of TEXTS) it(`says nothing of a text that a newer one took the place of: ${name}`, async () => {
+    const w = await world();
+    await w.go(page(w));
+    failing(w, '', 1);
+    type(w, 'First one'); paused(w); await tick();
+    type(w, 'Second one');
+    show(w.mode, w.tabs[1]); await settle();
+    expect([alerts, isInFile(w, 'Second one')]).toEqual([[], true]);
+  });
+  for (const [name, page, type] of BOXES) it(`gives back only the newest of what was typed there: ${name}`, async () => {
+    const w = await world();
+    await w.go(page(w));
+    w.disk.isFull = true;
+    for (const x of ['Yie', 'Yield', TYPED]) { type(w, x); paused(w); }
+    show(w.mode, w.tabs[1]); await settle();
+    expect([alerts.length, alerts.join().includes(`“${TYPED}”`), alerts.join().includes('“Yie')]).toEqual([1, true, false]);
+  });
+  for (const [name, page, type] of TEXTS) it(`says nothing of a box put back to what is saved: ${name}`, async () => {
+    const w = await world();
+    await w.go(page(w));
+    type(w, 'As first saved');
+    await w.mode.saved(w.p); await settle();
+    w.disk.isFull = true;
+    type(w, TYPED); await w.mode.saved(w.p); await settle();
+    type(w, 'As first saved');
+    show(w.mode, w.tabs[1]); await settle();
+    expect(alerts).toEqual([]);
+  });
+  for (const name of ['a figure’s label', 'an attachment’s heading', 'a scheme’s name', 'a scheme’s conditions', 'a crystal structure’s caption', 'a crystal structure’s value', 'a spectrum’s header line']) it(`two saves on their way both leave another program’s change, and the newest text is given back: ${name}`, async () => {
+    const w = await world(), [, page, type] = box(name);
+    await w.go(page(w));
+    type(w, 'As first saved');
+    await w.mode.saved(w.p); await settle();
+    await w.go(page(w));
+    changed(w, 'As first saved');
+    type(w, 'Second one'); paused(w);
+    type(w, 'Third one');
+    show(w.mode, w.tabs[1]); await settle();
+    expect([alerts.length, alerts.join().includes('“Third one” was not saved, because another program'), isInFile(w, 'Theirs'), isInFile(w, 'Third one')]).toEqual([1, true, true, false]);
+  });
+  it('is given back when its figure was drawn again after it was refused', async () => {
+    const w = await world(), [, page, type] = box('a figure’s label');
+    await w.go(page(w));
+    type(w, 'As first saved');
+    await w.mode.saved(w.p); await settle();
+    type(w, TYPED); changed(w, 'As first saved');
+    await w.mode.saved(w.p); await settle();
+    (w.inside.figures[0] as unknown as { refresh(): void }).refresh();
+    show(w.mode, w.tabs[1]); await settle();
+    expect([alerts.length, alerts.join().includes(`“${TYPED}” was not saved`)]).toEqual([1, true]);
+  });
+  it('says nothing while the page drawn again has it in its box', async () => {
+    const w = await world(), [, page, type] = box('an attachment’s heading');
+    await w.go(page(w));
+    type(w, TYPED);
+    w.disk.isFull = true;
+    await w.mode.saved(w.p);
+    await w.go(page(w));
+    const input = document.querySelector<HTMLInputElement>('.si-attach-fields input')!;
+    expect(alerts.length).toBe(input.value === TYPED ? 0 : 1);
   });
 });

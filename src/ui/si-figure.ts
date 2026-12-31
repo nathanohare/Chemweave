@@ -4,11 +4,12 @@
 // printed size and its label; the ribbon's Figure tab changes its picture (a file, the
 // clipboard, the drawing tools or a compound), its width, or removes it.
 
+import { whyNot, type SaveTyped } from './si-typed';
 import { EDIT_KEY, isPlain, pictureEditOf, showsCopy, shownEdit } from '../si/picture-edit';
 import { ChangedOutsideError, type Json } from '../si/project';
 import { SiPictures, pictureStep, type SiPictureHost } from './si-picture';
 import { addInfo } from './info-tip';
-import { RefusedTexts, SiRichBox, type LostText } from './si-rich';
+import { SiRichBox } from './si-rich';
 import { CAPTION_KEY } from '../si/object-captions';
 import { captionPart, goToTextButton } from './si-object-parts';
 import { scrollToItem } from './motion';
@@ -34,8 +35,8 @@ export interface SiFigureHost extends SiPictureHost {
   captionStep?(save: () => Promise<void>): Promise<void>;
   /** Another program changed what a caption's box could not save: the person is asked whose version stays. */
   whose?(e: ChangedOutsideError, box: SiRichBox): void;
-  /** What was typed at `at` could not be saved (`e`: why; `name`: its box's, for a plain one): given back to the person when its page is gone. */
-  lost?: LostText;
+  /** What is typed in the page's boxes, as its save starts: given back to the person when it can't be saved and its box is gone. */
+  saveTyped?: SaveTyped;
   /** Its caption was typed. */
   captionChanged?(id: string, caption: string): void;
   /** Its label was typed and saved. */
@@ -89,12 +90,14 @@ export class SiFigureEditor {
         refused: (m) => host.flash(m),
         changed: (v) => {
           if (host.project.readOnly) { host.flash('This SI project is open read-only.'); return; }
-          if (!host.captionStep) { void this.save({ [CAPTION_KEY]: v }); return; }
-          void host.captionStep(() => this.save({ [CAPTION_KEY]: v }).then(() => {})).catch((err: unknown) => {
+          let ok = false;
+          const save = (): Promise<void> => this.save({ [CAPTION_KEY]: v }).then((done) => { ok = done; });
+          const saved = (host.captionStep ? host.captionStep(save) : save()).catch((err: unknown) => {
             host.flash(`The figure could not be saved: ${err instanceof Error ? err.message : String(err)}`);
             this.captionBox?.unsaved();
-            host.lost?.(this.el, v, err);
+            this.why = err;
           });
+          this.typed('caption', this.captionBox!.el, v, saved.then(() => ok), () => this.entry[CAPTION_KEY]);
         },
       }, false, 'Caption of the figure');
       if (host.captionSrc) this.captionBox.el.dataset.src = host.captionSrc(id);
@@ -138,21 +141,23 @@ export class SiFigureEditor {
     this.captionBox?.commit();
     // (a label typed and not left yet)
     if (!this.gone && this.labelBox.value.trim() !== this.labelHeld) void this.saveLabel();
-    this.refusedTexts.handOver();
     return this.pending;
   }
   /** What the Label box held when painted or last saved (null: that save failed): a box still holding it was not typed in, and another program's label may be in the section by now. */
   private labelHeld: string | null = '';
   private labelRefused = false;
   private labelWhy: unknown = null;
-  private refusedTexts = new RefusedTexts(() => this.host.lost);
-  private labelLost(text: string, e: unknown): void {
-    this.host.lost?.(this.labelBox, text, e, 'Label');
-    if (e instanceof ChangedOutsideError) this.refusedTexts.add(this.labelBox, text, e, 'Label', () => this.labelRefused && this.labelBox.value.trim() === text);
+  /** Why the last save failed. */
+  private why: unknown = null;
+  /** What is typed in a box, as its save starts. */
+  private typed(what: string, box: HTMLElement, text: string, save: Promise<boolean>, saved: () => unknown, name = ''): void {
+    this.host.saveTyped?.({ field: `${this.host.section.id}/${this.id}/${what}`, box, text, name, saved }, whyNot(save, () => this.why));
   }
   private async saveLabel(): Promise<boolean> {
     const label = this.labelHeld = this.labelBox.value.trim();
-    const ok = await this.save({ label });
+    const save = this.save({ label });
+    this.typed('label', this.labelBox, label, save, () => this.entry.label, 'Label');
+    const ok = await save;
     if (!ok && this.labelHeld === label && !this.labelRefused) this.labelHeld = null;
     return ok;
   }
@@ -202,7 +207,7 @@ export class SiFigureEditor {
     const s = this.host.section;
     const caption = change[CAPTION_KEY];
     // (asked for before the one ahead of it was refused)
-    if ('label' in change && this.labelRefused) { this.labelLost(String(change.label ?? ''), this.labelWhy); return false; }
+    if ('label' in change && this.labelRefused) { this.why = this.labelWhy; return false; }
     const write = async (): Promise<void> => {
       if (picture) change = { ...change, file: await this.pics.writePending(picture) };
       await this.host.project.setFigureEntry(s, this.id, (current) => {
@@ -221,13 +226,13 @@ export class SiFigureEditor {
       if (picture) await pictureStep(this.host.project.folder, (f) => (this.host.step ? this.host.step(label, f) : f()), write);
       else await write();
     } catch (err) {
+      this.why = err;
       if (typeof caption === 'string' && err instanceof ChangedOutsideError && this.captionBox && this.host.whose) { this.host.whose(err, this.captionBox); return false; }
       if ('label' in change && err instanceof ChangedOutsideError) { this.labelRefused = true; this.labelWhy = err; }
       // (what a save of the project made now lacks: it may have failed before anything was written)
       this.host.project.refusals++;
       this.host.flash(`The figure could not be saved: ${err instanceof Error ? err.message : String(err)}`);
-      if (typeof caption === 'string') { this.captionBox?.unsaved(); this.host.lost?.(this.el, caption, err); }
-      if (typeof change.label === 'string') this.labelLost(change.label, err);
+      if (typeof caption === 'string') this.captionBox?.unsaved();
       return false;
     }
     if (typeof caption === 'string') { this.host.captionChanged?.(this.id, caption); return true; }

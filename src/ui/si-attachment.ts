@@ -5,7 +5,7 @@
 // preview shows the pages as they print: a PDF's pages fill the text width, a picture prints at
 // its own size, shrunk to fit.
 
-import type { LostText } from './si-rich';
+import type { SaveTyped } from './si-typed';
 import { dropFailureMessage, dropFailureReason, markFilesTaken } from './window-drop';
 import { ChangedOutsideError, isSectionAttachment, SiProjectError, type SiProject, type SiSection } from '../si/project';
 import { fileFingerprint, type PdfPageReader } from '../render/pdf-page';
@@ -53,8 +53,8 @@ export interface SiAttachmentHost {
   openPdf?(bytes: Uint8Array): Promise<PdfPageReader | null>;
   /** A change to the project as one named step of Undo, after the project's changes on their way. */
   change?<T>(label: string, f: () => Promise<T>): Promise<T>;
-  /** What was typed at `at` could not be saved (`e`: why; `name`: its box's, for a plain one): given back to the person when its page is gone. */
-  lost?: LostText;
+  /** What is typed in the page's boxes, as its save starts: given back to the person when it can't be saved and its box is gone. */
+  saveTyped?: SaveTyped;
   /** The page is drawn again (after a new file). */
   redraw(): void;
 }
@@ -182,12 +182,12 @@ export class SiAttachmentPage {
     this.asked.set(key, value);
     this.held.set(key, value);
     const unsaved = (): void => { if (this.held.get(key) === value) this.held.set(key, null); };
-    const lost = (e?: unknown): void => this.host.lost?.(this.inputs.get(key) ?? this.el, value, e, key === 'heading' ? 'Heading' : 'Caption', () => str(this.s.data[key]) === value);
+    let why: unknown;
     const done = (): void => { if (this.asked.get(key) === value) this.asked.delete(key); };
-    return this.queued('Edit', async () => {
+    const saving = this.queued('Edit', async () => {
       done();
       // (asked for before the one ahead of it was refused)
-      if (this.refused.has(key)) { lost(this.why); return; }
+      if (this.refused.has(key)) { why = this.why; return; }
       if (str(this.s.data[key]) === value) return;
       const had = key in this.s.data, before = this.s.data[key];
       this.s.data[key] = value;
@@ -198,20 +198,21 @@ export class SiAttachmentPage {
         if (this.s.data[key] === value) { if (had) this.s.data[key] = before; else delete this.s.data[key]; }
         // (refused over another program's text: saved again only once it is typed in again)
         if (e instanceof ChangedOutsideError) { this.refused.add(key); this.why = e; } else unsaved();
-        lost(e);
+        why = e;
         // (what a save of the project made now lacks)
         this.host.project.refusals++;
         this.host.flash(`Could not save: ${e instanceof Error ? e.message : String(e)}`, 6000);
       }
       // (never run, the project read again meanwhile: the same text can be asked for again)
-    }, (e) => { done(); unsaved(); lost(e); });
+    }, (e) => { done(); unsaved(); why = e; });
+    const box = this.inputs.get(key);
+    if (box) this.host.saveTyped?.({ field: `${this.s.id}/${key}`, box, text: value, name: key === 'heading' ? 'Heading' : 'Caption', saved: () => this.s.data[key] }, saving.then(() => why));
+    return saving;
   }
 
   /** Save the heading and caption still being typed (Save, Undo, another page chosen); done when their saves are written. */
   commit(): Promise<void> {
     for (const f of this.flushers) f();
-    // (refused, and saved no more: given back once its box is gone)
-    for (const key of this.refused) { const x = this.inputs.get(key)!; if (x.value === this.held.get(key)) this.host.lost?.(x, x.value, this.why, key === 'heading' ? 'Heading' : 'Caption'); }
     return this.saving;
   }
 
