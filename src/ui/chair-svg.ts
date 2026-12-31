@@ -177,7 +177,7 @@ function numbersSvg(r: ChairRing, R: Corner[], ends: P[], arcs: readonly [number
   });
   for (const [i, j, , b] of arcs) if (j === null) along([b[0], b[1] + (r.groups[i].up ? 30 : -30)], b);
   return [...new Set(r.groups.map((g) => g.pos))].map((pos) => {
-    const a = pt(R[placeOf(r, pos)]), rs = o.rs?.get(pos), wideBy = rs ? 1.4 : 1;
+    const a = pt(R[placeOf(r, pos)]), rs = o.rs?.get(pos), wideBy = rs ? 1.7 : 1;
     let best: [number, number, number] | null = null;
     for (let k = 0; k < 24; k++) for (const d of [11, 14]) {
       const x = a[0] + Math.cos(k * Math.PI / 12) * d * wideBy, y = a[1] + Math.sin(k * Math.PI / 12) * d;
@@ -187,7 +187,7 @@ function numbersSvg(r: ChairRing, R: Corner[], ends: P[], arcs: readonly [number
       if (!best || near > best[0]) best = [near, x, y];
     }
     busy.push([best![1], best![2]]);
-    const w = rs ? 30 : 20;
-    return `<g class="cc-n${o.numbers ? '' : ' off'}" data-g="${r.groups.flatMap((g, i) => (g.pos === pos ? [i] : [])).join(' ')}"><rect x="${f(best![1] - w / 2)}" y="${f(best![2] - 7.5)}" width="${w}" height="15" rx="3"/><text x="${f(best![1])}" y="${f(best![2] + 3.5)}" text-anchor="middle"><tspan class="cc-c">C</tspan>${r.loc[pos]}${rs ? `<tspan font-style="italic" dx="1.5">${esc(rs)}</tspan>` : ''}</text></g>`;
+    const w = rs ? 41 : 20;
+    return `<g class="cc-n${o.numbers ? '' : ' off'}" data-g="${r.groups.flatMap((g, i) => (g.pos === pos ? [i] : [])).join(' ')}"><rect x="${f(best![1] - w / 2)}" y="${f(best![2] - 7.5)}" width="${w}" height="15" rx="3"/><text x="${f(best![1])}" y="${f(best![2] + 3.5)}" text-anchor="middle"><tspan class="cc-c">C</tspan>${r.loc[pos]}${rs ? `<tspan dx="2.5">(</tspan><tspan font-style="italic">${esc(rs)}</tspan><tspan>)</tspan>` : ''}</text></g>`;
   });
 }

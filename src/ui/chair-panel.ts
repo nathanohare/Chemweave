@@ -412,7 +412,7 @@ export class ChairPanel {
 
   private ringFlip(r: ChairRing, rs: ReadonlyMap<number, string>, order: readonly [number, number]): string {
     return `<table class="chairs-t"><thead><tr><th>Ring Flip ${tip('A ring flip swaps axial and equatorial. A group that points up still points up, so cis stays cis, trans stays trans, and R and S do not change.')}</th><th>A</th><th>B</th><th>Both</th></tr></thead><tbody>`
-      + r.groups.map((g, i) => `<tr data-hl="${i}"><td>${this.carbon(r, i)} ${html(g.label)}</td>${order.map((c) => (isAxial(c, g.pos, g.up) ? '<td class="ax">Axial</td>' : '<td class="eq">Equatorial</td>')).join('')}<td>${g.up ? 'Up' : 'Down'}${rs.get(g.pos) ? `, <i>${esc(rs.get(g.pos)!)}</i>` : ''}</td></tr>`).join('')
+      + r.groups.map((g, i) => `<tr data-hl="${i}"><td>${this.carbon(r, i)} ${html(g.label)}</td>${order.map((c) => (isAxial(c, g.pos, g.up) ? '<td class="ax">Axial</td>' : '<td class="eq">Equatorial</td>')).join('')}<td>${g.up ? 'Up' : 'Down'}${rs.get(g.pos) ? ` (<i>${esc(rs.get(g.pos)!)}</i>)` : ''}</td></tr>`).join('')
       + '</tbody></table>';
   }
 
