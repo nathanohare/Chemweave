@@ -297,7 +297,7 @@ export class WarningsBox extends DropBox {
       ? `${WARN_ICON}<span>${n} warning${n === 1 ? '' : 's'}</span><span class="cr-chev" aria-hidden="true">▾</span>`
       : `<span class="cr-ok" aria-hidden="true">✓</span><span>${ok}</span>`;
     // (a narrow row shows the ✓ alone: app.css, row-tight)
-    if (!n && !this.button.disabled) this.button.title = `${ok}. ${this.button.title}`;
+    if (!n && !this.button.disabled) this.button.title = `Warnings: ${ok[0]!.toLowerCase()}${ok.slice(1)}. Click for the list${TEXT_TOO(this.text)}`;
     if (hidden) this.button.title += ` (${hidden})`;
     this.button.setAttribute('aria-label', n ? `${n} warning${n === 1 ? '' : 's'}: show the list` : this.button.disabled ? 'No problems: nothing to check' : this.text ? `No structure problems${hidden ? `, ${hidden}` : ''}: show the list, with those of the text` : hidden ? `No problems listed, ${hidden}: show the list` : 'No problems found');
   }
