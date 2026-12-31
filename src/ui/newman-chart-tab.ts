@@ -3,6 +3,7 @@
 // of butane, with which groups the torsion is between, the step, the projections, names, units
 // and barrier arrows. Copy Data puts the scan on the clipboard for a spreadsheet.
 
+import type { EnergyMethod } from '../chem/energy-method';
 import { infoIcon, setInfo } from './info-tip';
 import { bindSizeInputs } from './size-units';
 
@@ -18,7 +19,7 @@ export interface ChartChoice {
   barriers: boolean;
   /** The boxed sawhorse with the eye above the plot. */
   sawhorse: boolean;
-  method: 'mmff' | 'xtb';
+  method: EnergyMethod;
   /** Where the maxima's projections go: in a row above the plot, or each above its own peak. */
   layout: 'rows' | 'follow';
   /** Plot width and height in points (defaults to 26 × 14.4 = 374 by 8 × 14.4 = 115 pt). */
@@ -55,14 +56,23 @@ export function scanNote(step: number, ran: ScanRan): string {
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
+/** Methods this copy of the app can't run stay in the menu, dimmed, saying what they need. */
+export function offerMethods(menu: HTMLSelectElement, canUse: Record<EnergyMethod, boolean>): void {
+  const needs: Partial<Record<EnergyMethod, string>> = { engine: '3-D engine (desktop app)', xtb: 'GFN2-xTB (desktop app with xtb installed)' };
+  for (const o of menu.options) {
+    const m = o.value as EnergyMethod;
+    if (!canUse[m] && needs[m]) { o.disabled = true; o.textContent = needs[m]!; }
+  }
+}
+
 /** Fill the tab's page and run it; returns what the window needs to show, scan and insert it. */
-export function chartTab<S>(page: HTMLElement, host: ChartHost<S>, start: Omit<ChartChoice, 'a' | 'd'>, reversed: () => boolean, xtb: boolean, changed: () => void, reverse: () => void = () => {}) {
+export function chartTab<S>(page: HTMLElement, host: ChartHost<S>, start: Omit<ChartChoice, 'a' | 'd'>, reversed: () => boolean, canUse: Record<EnergyMethod, boolean>, changed: () => void, reverse: () => void = () => {}) {
   const defaultW = Math.round(26 * 14.4);
   const defaultH = Math.round(8 * 14.4);
   page.innerHTML = `<div class="dlg-periph-bar np-chart-periph">
       <label class="ask-row"><span>Torsion between</span><select name="pair"></select></label>
       <label class="ask-row"><span>Step</span><select name="step"><option value="5">5°</option><option value="10">10°</option><option value="15">15°</option><option value="30">30° (quick)</option></select></label>
-      <label class="ask-row"><span>Energies</span><select name="cmethod"><option value="mmff">MMFF94s+ (relaxed scan)</option><option value="xtb">GFN2-xTB single-point (local xtb)</option></select></label>
+      <label class="ask-row"><span>Energies</span><select name="cmethod"><option value="mmff">MMFF94s+ (relaxed scan)</option><option value="engine">3-D engine single-point (built in)</option><option value="xtb">GFN2-xTB single-point (local xtb)</option></select></label>
       <button type="button" data-act="swap" title="Look down the bond from the other end (swap front and back carbons)">Reverse Direction</button>
       <label class="ask-row"><span>Size</span><span class="energy-pair"><input name="w" type="number" min="120" step="any" aria-label="Width" /> × <input name="h" type="number" min="50" step="any" aria-label="Height" /> <select name="size-unit" aria-label="Size unit"></select></span></label>
     </div>
@@ -86,7 +96,7 @@ export function chartTab<S>(page: HTMLElement, host: ChartHost<S>, start: Omit<C
   const status = $<HTMLParagraphElement>('.np-chart-status');
   const pairSel = $<HTMLSelectElement>('select[name=pair]');
   const methodSel = $<HTMLSelectElement>('select[name=cmethod]');
-  if (!xtb) { methodSel.options[1].disabled = true; methodSel.options[1].textContent = 'GFN2-xTB (desktop app with xtb installed)'; }
+  offerMethods(methodSel, canUse);
   let pairs: { label: string; a: number; d: number }[] = [];
   let scan: S | null = null;
   let asked = 0;
@@ -94,7 +104,7 @@ export function chartTab<S>(page: HTMLElement, host: ChartHost<S>, start: Omit<C
     ...start,
     a: -1,
     d: -1,
-    method: start.method === 'xtb' && xtb ? 'xtb' : 'mmff',
+    method: canUse[start.method] ? start.method : 'mmff',
     w: start.w ?? defaultW,
     h: start.h ?? defaultH,
   };
@@ -168,7 +178,7 @@ export function chartTab<S>(page: HTMLElement, host: ChartHost<S>, start: Omit<C
   };
   pairSel.addEventListener('change', () => { const p = pairs[Number(pairSel.value)]; if (p) { c.a = p.a; c.d = p.d; void run(); } });
   $<HTMLSelectElement>('select[name=step]').addEventListener('change', (e) => { c.step = Number((e.target as HTMLSelectElement).value) || 10; void run(); });
-  methodSel.addEventListener('change', () => { c.method = methodSel.value === 'xtb' ? 'xtb' : 'mmff'; void run(); });
+  methodSel.addEventListener('change', () => { c.method = methodSel.value as EnergyMethod; void run(); });
   for (const [name, key] of [['insets', 'insets'], ['names', 'names'], ['unit', 'unit'], ['layout', 'layout']] as const) {
     $<HTMLSelectElement>(`select[name=${name}]`).addEventListener('change', (e) => { (c as unknown as Record<string, string>)[key] = (e.target as HTMLSelectElement).value; paint(); });
   }

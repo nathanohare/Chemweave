@@ -4517,6 +4517,7 @@ body.mode-window header .tab-close, body.mode-window header .tab-ctl { color: rg
 .v3d-seg button + button { border-left: 1px solid var(--line); }
 .v3d-seg button[aria-pressed='true'] { background: var(--accent-soft); font-weight: 600; }
 .v3d-note { color: var(--muted); font-size: 0.88em; line-height: 1.3; }
+.v3d-measured { color: var(--text, inherit); }
 .v3d-note button.link { border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; }
 .v3d-list { max-height: 8.6em; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--r-control); font-size: 0.9em; flex: none; }
 .v3d-list:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }

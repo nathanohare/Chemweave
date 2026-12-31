@@ -3,6 +3,7 @@
 // and torsional energy chart defaults — with live staggered, sawhorse, eclipsed and ring
 // previews on the right and a full-width torsional energy chart preview at the bottom.
 
+import type { EnergyMethod } from '../chem/energy-method';
 import { previewSlot, showDialog } from './dialog-host';
 import { infoFromAttrs } from './info-tip';
 import { bindNumericStep, setAutoNumber, stepButtons } from './num-range';
@@ -175,8 +176,8 @@ export function newmanSettings(
         <span class="ns-ctl"><select name="kind"><option value="newman">Newman projection</option><option value="sawhorse">Sawhorse projection</option></select></span>
       </div>
       <div class="ns-row">
-        <span class="ns-lbl" data-info="Controls how conformer relative energies and torsional rotation curves are calculated (Chemistry ▸ Look Up ▸ Newman Projection…). MMFF94s+ runs instantly in Chemweave; GFN2-xTB uses a local xtb installation in the desktop app. Substituent steric ranks on each carbon always use cyclohexane A-values.">Conformer energy source</span>
-        <span class="ns-ctl"><select name="method"><option value="mmff">MMFF94s+ force field (built-in, fast)</option><option value="xtb">GFN2-xTB semiempirical (desktop app with xtb)</option></select></span>
+        <span class="ns-lbl" data-info="Controls how conformer relative energies and torsional rotation curves are calculated (Chemistry ▸ Look Up ▸ Newman Projection…). MMFF94s+ runs instantly in Chemweave; the 3-D engine, closer to DFT, takes seconds in the desktop app; GFN2-xTB uses a local xtb installation in the desktop app. Substituent steric ranks on each carbon always use cyclohexane A-values.">Conformer energy source</span>
+        <span class="ns-ctl"><select name="method"><option value="mmff">MMFF94s+ force field (built-in, fast)</option><option value="engine">3-D engine v1 (built-in, desktop app)</option><option value="xtb">GFN2-xTB semiempirical (desktop app with xtb)</option></select></span>
       </div>
 
       <h3 data-sec="labels">Substituent labels and rank colors</h3>
@@ -451,7 +452,7 @@ export function newmanSettings(
       p.look.eye = $<HTMLSelectElement>('select[name=eye]').value as EyeStyle;
       p.mark = $<HTMLInputElement>('input[name=mark]').checked;
       p.markColor = $<HTMLInputElement>('input[name=markColor]').value;
-      p.method = $<HTMLSelectElement>('select[name=method]').value === 'xtb' ? 'xtb' : 'mmff';
+      p.method = $<HTMLSelectElement>('select[name=method]').value as EnergyMethod;
       p.chart.unit = $<HTMLSelectElement>('select[name=unit]').value === 'kJ/mol' ? 'kJ/mol' : 'kcal/mol';
       p.chart.insets = $<HTMLSelectElement>('select[name=insets]').value as NewmanPrefs['chart']['insets'];
       p.chart.names = $<HTMLSelectElement>('select[name=names]').value as NewmanPrefs['chart']['names'];

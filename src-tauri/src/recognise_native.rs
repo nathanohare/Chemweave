@@ -103,6 +103,12 @@ fn without_verbatim(p: &str) -> String {
     if plain.len() < MAX_PATH { plain } else { p.to_string() }
 }
 
+/// ONNX Runtime itself, for the 3-D engine too (src/engine3d.rs): loaded once for the whole app.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(crate) use desktop::runtime;
+#[cfg(all(test, not(any(target_os = "android", target_os = "ios"))))]
+pub(crate) use desktop::load_from;
+
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod desktop {
     use crate::recognise_model::Model;
@@ -122,7 +128,7 @@ mod desktop {
     /// The model of the pack last used. One picture at a time: the page's worker reads one at a time anyway.
     static MODEL: Mutex<Option<(String, Model)>> = Mutex::new(None);
 
-    fn runtime(app: &tauri::AppHandle) -> Result<ort::environment::Environment, String> {
+    pub fn runtime(app: &tauri::AppHandle) -> Result<ort::environment::Environment, String> {
         let mut rt = RUNTIME.lock().unwrap_or_else(|p| p.into_inner());
         if rt.is_none() {
             *rt = Some(load(app));
@@ -136,7 +142,7 @@ mod desktop {
     }
 
     /// ONNX Runtime from the folder `ort` (the library, and on Windows the C++ runtime it needs beside it).
-    pub(super) fn load_from(ort: &Path) -> Result<ort::environment::Environment, String> {
+    pub fn load_from(ort: &Path) -> Result<ort::environment::Environment, String> {
         let lib = ort.join(LIB);
         if !lib.is_file() {
             return Err(format!("This copy of the app has no {} (in {}).", LIB, lib.display()));

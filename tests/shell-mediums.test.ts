@@ -142,7 +142,7 @@ describe('a torsion scan is kept under the energy method it was asked with', () 
       pairs: async () => [{ label: 'CH3 (front) and CH3 (back)', a: 0, d: 3 }],
       scan: (_rev, c) => { asked.push(c); return new Promise((r) => { finish = r; }); },
       paint: () => {}, copy: () => {},
-    }, { step: 10, insets: 'all', names: 'textbook', unit: 'kcal/mol', barriers: true, sawhorse: true, method: 'xtb', layout: 'rows' }, () => false, true, () => {}).open();
+    }, { step: 10, insets: 'all', names: 'textbook', unit: 'kcal/mol', barriers: true, sawhorse: true, method: 'xtb', layout: 'rows' }, () => false, { mmff: true, engine: true, xtb: true }, () => {}).open();
     await tick(); await tick();
     expect(asked).toHaveLength(1);
     const method = page.querySelector<HTMLSelectElement>('select[name=cmethod]')!;

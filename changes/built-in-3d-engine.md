@@ -1,0 +1,2 @@
+Added: Canvas: the 3-D Model window's Refine button re-optimizes the lowest conformers with a built-in 3-D engine, a small neural network trained on DFT calculations. It takes seconds, needs nothing installed and runs in the desktop app. The Newman Projection window and its Energy Chart can use its energies too. xTB stays available for solvents, salts and other elements.
+Added: Canvas: for a cyclohexane with one group, the 3-D Model and Newman Projection windows show the measured preference for equatorial, with its source, beside the calculated one.

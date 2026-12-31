@@ -23,6 +23,9 @@ import { ask } from './ask';
 import { infoIcon, setInfo } from './info-tip';
 import { DEFAULT_SEARCH, NOT_RELAXED, type SearchOptions } from '../chem/conformer-rank';
 import { KCAL_PER_HARTREE, refineWithXtb, XTB_SOLVENTS, xtbMultiplicity, type XtbOptions, type XtbRunner } from '../chem/xtb';
+import { ENGINE_COUNT, engineCaution, engineProblem, refineWithEngine, type EngineRunner } from '../chem/engine3d';
+import { ENGINE_NAME } from '../chem/energy-method';
+import { measuredChair, measuredSource, measuredText } from '../chem/measured-chair';
 import { chargeAndMultiplicity, chargeProblem, qmInput, qmCharge, qmMultiplicity, qmUnwrittenIsotopes, xyzFile, QM_METHODS, methodFor, type QmOptions, type QmProgram } from '../chem/qm-input';
 import { keyForWindowOver } from './window-drop';
 import { conformerEnergyUnit, fromKcal } from '../energy-unit';
@@ -38,12 +41,14 @@ export interface ConformerTools {
   search(opts: Omit<SearchOptions, 'progress'>, progress: (done: number, total: number) => void): Promise<Model3d>;
   /** Stop a search. */
   stop(): void;
+  /** Runs the built-in 3-D engine (desktop app only), and says why it can't run in this copy (null: it can). */
+  engine?: { run: EngineRunner; problem(): Promise<string | null> };
   /** Runs xtb on one conformer (desktop app only). */
   xtb?: XtbRunner;
   /** The version line of an xtb program, to check it. */
   xtbVersion?(exe: string): Promise<string>;
   /** Settings kept between sessions. */
-  prefs: { xtb: XtbOptions; qm: Partial<QmOptions>; save(): void };
+  prefs: { xtb: XtbOptions; engineCount: number; qm: Partial<QmOptions>; save(): void };
   /** Save these input files (one file, or several in a zip). */
   /** Saves the files (one, or several in a zip); the name saved as, or null when nothing was saved. */
   saveFiles(files: { name: string; text: string }[], ext: string): Promise<string | null>;
@@ -51,13 +56,14 @@ export interface ConformerTools {
 
 export type Style3d = 'ball-stick' | 'sticks' | 'wire' | 'spacefill';
 
-/** The three ways to get conformers, from fastest to most reliable. */
-type Tier = 'quick' | 'search' | 'xtb';
-const TIERS: Tier[] = ['quick', 'search', 'xtb'];
-const TIER_NAMES: Record<Tier, string> = { quick: 'Quick', search: 'Full Search', xtb: 'xTB Refine' };
+/** The ways to get conformers: two searches, and two ways to refine what they find. */
+type Tier = 'quick' | 'search' | 'engine' | 'xtb';
+const TIERS: Tier[] = ['quick', 'search', 'engine', 'xtb'];
+const TIER_NAMES: Record<Tier, string> = { quick: 'Quick', search: 'Full Search', engine: 'Refine', xtb: 'xTB Refine' };
 export const TIER_TIPS: Record<Tier, string> = {
   quick: 'About a dozen likely shapes, each relaxed with the MMFF94s+ force field. Takes seconds.',
   search: 'Hundreds of starting shapes, each relaxed with MMFF94s+, duplicates removed. Finds shapes Quick misses; under a minute for most molecules.',
+  engine: 'Re-optimizes the lowest conformers with the built-in 3-D engine, a small neural network trained on DFT calculations, and ranks them again. Takes seconds; desktop app, nothing to install.',
   xtb: 'Ranks the lowest conformers by GFN2-xTB, a fast quantum-chemical method more reliable than a force field: each is re-optimized, or, with "Optimize each conformer" cleared, only its energy is calculated. Takes minutes; desktop app with xtb installed.',
 };
 
@@ -130,7 +136,7 @@ export class Viewer3d {
     onAnalysisPrefs(() => {
       if (unit === conformerEnergyUnit()) return;
       unit = conformerEnergyUnit();
-      if (this.model) { this.fillList(); this.pick(this.conf); }
+      if (this.model) { this.showTier(); this.fillList(); this.pick(this.conf); }
     });
     this.box.el.querySelector<HTMLElement>('.fb-pin')!.hidden = true;
     const b = this.box.body;
@@ -347,7 +353,7 @@ export class Viewer3d {
     this.conf = Math.max(0, Math.min(k, m.conformers.length - 1));
     const n = m.conformers.length, c = m.conformers[this.conf], e = c.energy;
     const method = m.method ?? 'MMFF94s+';
-    this.info.textContent = `${n} conformer${n === 1 ? '' : 's'} · ${method}${m.starts ? ` · from ${m.starts} starts` : ''}`;
+    this.info.textContent = `${n} conformer${n === 1 ? '' : 's'} · calculated with ${method}${m.starts ? ` · from ${m.starts} starts` : ''}`;
     this.info.title = conformerTip(method, e, m.conformers[0]?.energy ?? null);
     for (const [i, row] of [...this.list.querySelectorAll('tbody tr')].entries()) {
       row.classList.toggle('sel', i === this.conf);
@@ -389,8 +395,10 @@ export class Viewer3d {
     // what the method does is help, behind the "i"; the line under the switch only says what it found
     setInfo(this.tierInfo, this.tier === 'quick' ? 'Quick: about a dozen likely shapes, each relaxed with the MMFF94s+ force field. Fast, but it can miss shapes: try Full Search.'
       : this.tier === 'search' ? 'Full Search: hundreds of starting shapes, each relaxed with MMFF94s+, duplicates removed.'
+      : this.tier === 'engine' ? 'Refine: re-optimizes the lowest conformers with the built-in 3-D engine, a small neural network trained on DFT calculations (wB97M-D3BJ/def2-TZVPPD), and ranks them again. It is for one molecule without solvent; for solvents, salts and other elements use xTB Refine.'
       : 'xTB Refine: re-optimizes the lowest few with GFN2-xTB, a fast quantum-chemical method (or, with "Optimize each conformer" cleared, only calculates their energies), using the xtb program on this computer (desktop app only), and ranks them again.');
     const text = this.tier === 'search' ? (m ? `${n} distinct conformer${n === 1 ? '' : 's'} from ${m.starts} starting shapes.` : '')
+      : this.tier === 'engine' ? (m ? [`The lowest ${n} re-optimized with the ${m.method ?? ENGINE_NAME}.`, engineCaution(m)].filter(Boolean).join(' ') : '')
       : this.tier === 'xtb' ? (m ? xtbFoundText(n, m.method ?? 'GFN2-xTB') : this.tools?.xtb ? '' : 'xTB Refine needs the desktop app.')
       : '';
     // (the generator knows no metal's geometry: cis- and trans-PtCl2(NH3)2 come out alike)
@@ -398,6 +406,14 @@ export class Viewer3d {
     const hand = m?.otherHand ? OTHER_HAND : '';
     this.note.textContent = [text, rough, hand].filter(Boolean).map((t) => t + ' ').join('');
     if (m && this.tier !== 'quick') this.note.append(this.again);
+    // (a cyclohexane with one group whose A-value is published: the measured value, beside what these conformers say)
+    const known = m && m.method !== NOT_RELAXED ? measuredChair(m) : null;
+    if (known) {
+      const line = document.createElement('div');
+      line.className = 'v3d-measured';
+      line.append(measuredText(known, conformerEnergyUnit(), m!.method ?? 'MMFF94s+'), ' ', infoIcon(measuredSource(known, conformerEnergyUnit())));
+      this.note.append(line);
+    }
     this.note.hidden = !this.note.childNodes.length;
   }
 
@@ -720,6 +736,7 @@ export class Viewer3d {
   private async runTier(t: Tier): Promise<void> {
     if (this.busy) return;
     if (t === 'search') await this.searchConformers();
+    else if (t === 'engine') await this.refineEngine();
     else if (t === 'xtb') await this.refineXtb();
   }
 
@@ -800,10 +817,49 @@ export class Viewer3d {
     }
   }
 
+  /** Refine: the lowest conformers through the built-in 3-D engine; Run Again… asks how many. */
+  private async refineEngine(): Promise<void> {
+    // (from the force-field conformers, Full Search's if it has run, never from another refinement's)
+    const t = this.tools, m = this.results.search ?? this.results.quick ?? this.model;
+    if (!t || !m) return;
+    if (!t.engine) { this.flash('The 3-D engine runs in the desktop app.'); return; }
+    const why = engineProblem(m);
+    if (why) { this.flash(why); return; }
+    let count = t.prefs.engineCount;
+    if (this.results.engine) {
+      const got = await ask('Refine', [
+        { name: 'count', label: 'Lowest conformers to refine', value: String(count), type: 'number', help: `Of the ${m.conformers.length} found by the force field.` },
+      ], { ok: 'Refine', note: 'Runs on this computer: nothing is sent anywhere.' });
+      if (!got) return;
+      const typed = parseFloat(got.count);
+      count = Number.isFinite(typed) ? Math.max(1, Math.min(200, Math.round(typed))) : ENGINE_COUNT;
+      t.prefs.engineCount = count;
+      t.prefs.save();
+    }
+    this.setBusy(true, 'Starting the 3-D engine…');
+    const run = this.run;
+    try {
+      const problem = await t.engine.problem();
+      if (run !== this.run) return;
+      if (problem) { this.flash(problem); return; }
+      const refined = await refineWithEngine(m, count, t.engine.run, (done, total) => { if (run === this.run) this.info.textContent = `Refining… ${done} of ${total}`; }, () => this.stopped || run !== this.run);
+      if (run !== this.run) return;
+      if (refined !== m) {
+        this.replaceModel(refined, 'engine');
+        const n = refined.conformers.length;
+        this.flash(`${this.stopped ? 'Refine stopped. Kept' : 'Refined'} ${n} conformer${n === 1 ? '' : 's'}${this.stopped ? ' refined so far' : ` with the ${ENGINE_NAME}`}.`);
+      } else if (this.stopped) this.flash('Refine stopped.');
+    } catch (e) {
+      if (run === this.run) this.flash(this.stopped ? 'Refine stopped.' : String((e as Error)?.message ?? e));
+    } finally {
+      if (run === this.run) this.setBusy(false);
+    }
+  }
+
   /** Refine with xTB…: the program, solvent and how many, then each conformer through xtb. */
   private async refineXtb(): Promise<void> {
     // refined from the force-field conformers (Full Search's if it has run), not from xTB's own
-    const t = this.tools, m = this.tier === 'xtb' ? (this.results.search ?? this.results.quick ?? this.model) : this.model;
+    const t = this.tools, m = this.tier === 'xtb' || this.tier === 'engine' ? (this.results.search ?? this.results.quick ?? this.model) : this.model;
     if (!t || !m) return;
     if (!t.xtb) {
       this.flash('xTB runs in the desktop app, which starts the xtb program installed on your computer. Use Export ▸ Gaussian/ORCA Input… here instead.');
@@ -986,6 +1042,8 @@ export function conformerTip(method: string, energy: number | null, least: numbe
   const xtb = method.startsWith('GFN2');
   const de = e !== null && lowest !== null ? e - lowest : null;
   const unit = conformerEnergyUnit(), shown = (kcal: number) => `${fromKcal(kcal, unit).toFixed(2)} ${unit}`;
+  // (the engine's own zero means nothing, so only the difference is given)
+  if (method === ENGINE_NAME) return `ΔE: calculated energy above the lowest (${method})${de !== null ? `; this one ${de > 0 ? '+' : ''}${shown(de)}` : ''}. Population: Boltzmann population at 25 °C among the conformers listed.`;
   const own = e === null ? '' : xtb ? `${(e / KCAL_PER_HARTREE).toFixed(6)} Eh` : shown(e);
   const one = de !== null ? `; this one ${de > 0 ? '+' : ''}${shown(de)} (its own energy ${own})` : own ? `; this one's own energy ${own}` : '';
   return `ΔE: energy above the lowest (${method})${one}. Population: Boltzmann population at 25 °C among the conformers listed.`;

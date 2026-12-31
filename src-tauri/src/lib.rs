@@ -5,6 +5,9 @@
 mod address;
 mod ai;
 mod clipboard;
+mod engine3d;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod engine3d_model;
 mod file_types;
 mod folders;
 mod keep;
@@ -1517,6 +1520,8 @@ pub fn run() {
             recognise_native::recognise_decode,
             recognise_native::recognise_native_runtime,
             recognise_native::recognise_native_release,
+            engine3d::engine3d_ready,
+            engine3d::engine3d_run,
             print::printers,
             print::print_page,
             xtb::xtb_version,

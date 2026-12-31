@@ -2,6 +2,8 @@
 // middle and smallest group on each atom are written) and the defaults for torsion energy charts.
 // Kept apart from the drawing code so the settings file can read them.
 
+import { ENERGY_METHODS, type EnergyMethod } from '../chem/energy-method';
+
 /** How one rank of group (largest, middle, smallest on its atom) is written. */
 export interface RankLook {
   color: string;
@@ -94,7 +96,7 @@ export interface NewmanPrefs {
   mark: boolean;
   markColor: string;
   /** Where conformer energies come from: MMFF94s+ in the app, or GFN2-xTB (the desktop app runs the person's xtb). */
-  method: 'mmff' | 'xtb';
+  method: EnergyMethod;
   chart: { unit: 'kcal/mol' | 'kJ/mol'; insets: 'all' | 'minima' | 'none'; names: 'textbook' | 'klyne' | 'none'; barriers: boolean; barrierColor: string; layout: 'rows' | 'follow' };
 }
 
@@ -135,7 +137,7 @@ export function parseNewmanPrefs(raw: unknown): NewmanPrefs {
     kind: pick(r.kind, ['newman', 'sawhorse'], D.kind),
     mark: typeof r.mark === 'boolean' ? r.mark : D.mark,
     markColor: isColour(r.markColor) ? r.markColor : D.markColor,
-    method: pick(r.method, ['mmff', 'xtb'], D.method),
+    method: pick(r.method, ENERGY_METHODS, D.method),
     chart: {
       unit: pick(c.unit, ['kcal/mol', 'kJ/mol'], D.chart.unit),
       insets: pick(c.insets, ['all', 'minima', 'none'], D.chart.insets),

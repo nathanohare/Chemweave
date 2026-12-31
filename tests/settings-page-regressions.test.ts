@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { METHOD_NAMES } from '../src/chem/energy-method';
 import { sampleButane } from '../src/chem/torsion-sample';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
@@ -276,7 +277,7 @@ it('marks the butane torsion preview\'s minima and maxima where they are', async
   const open = shell<() => Promise<void>>(`${shellFunction('linkRs')}\n${shellFunction('newmanSettingsPage')}`,
     'newmanSettingsPage', {
       finishTyping: () => {}, doc: { shapes: new Map(), style: STYLE_PRESETS[0].style }, editor: { torsionPreview }, paintDocBox: () => {},
-      newmanTextSize, newmanPrefs: DEFAULT_NEWMAN_PREFS, newmanSettings: show, sampleButane,
+      newmanTextSize, newmanPrefs: DEFAULT_NEWMAN_PREFS, newmanSettings: show, sampleButane, METHOD_NAMES,
     });
   await open();
   expect(torsionPreview).toHaveBeenCalledTimes(2);

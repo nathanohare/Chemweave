@@ -7,6 +7,7 @@
 // main.ts runs the whole app when imported, so the parts of it tested here are taken from its source and run
 // with what they use passed in.
 
+import { methodNamed } from '../src/chem/energy-method';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, readFile, writeFile, readdir, chmod, link, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -67,7 +68,7 @@ describe('Newman Projection: two recalculations overlap and a group is added mea
     };
     const redoNewman = runnable<(id: number) => Promise<void>>(mainFunction('redoNewman'), 'redoNewman', {
       doc, structureKey, fragmentKey, newmanStep: new PerDrawing(), newmanRedo: new PerDrawing(), newmanRuns: new PerDrawing(),
-      newmanBasis, newmanAfterWait, newmanWork, conformerTools: () => ({}), newmanWhenShown: () => {}, lookChoice: () => ({}), flash: () => {}, editor,
+      newmanBasis, newmanAfterWait, newmanWork, conformerTools: () => ({}), methodNamed, newmanWhenShown: () => {}, lookChoice: () => ({}), flash: () => {}, editor,
       newmanData: (w: { ids: number[] }) => ({ kind: 'newman', link: { atoms: w.ids, front: a, back: b, key: structureKey(doc, w.ids) }, method: 'as drawn', source: 'drawn', turn: 0, look: 'plain' }),
     });
     // the structure is edited, and its recalculation begins (it takes a while)

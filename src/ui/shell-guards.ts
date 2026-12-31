@@ -1,5 +1,6 @@
 // Small checks the app shell makes around a wait: what was true before it, and whether it still is.
 
+import { methodNamed, type EnergyMethod } from '../chem/energy-method';
 import { savedOverCheck } from '../keep/shared';
 import { NOT_RELAXED } from '../chem/conformer-rank';
 import type { FileStamp } from '../keep/recovery';
@@ -37,11 +38,12 @@ export function replaceTargetKey(selected: Iterable<number>, structures: Iterabl
  * The method a Newman projection is worked out with when its dialog opens: the one it was made with
  * (editing a projection made with GFN2-xTB doesn't switch it to the default), else the default.
  */
-export function newmanMethodOf(made: unknown, preferred: 'mmff' | 'xtb'): 'mmff' | 'xtb' {
+export function newmanMethodOf(made: unknown, preferred: EnergyMethod): EnergyMethod {
   // (a method that is not text, from a damaged file, is no method)
-  if (made === 'GFN2-xTB') return 'xtb';
+  const named = methodNamed(made);
+  if (named) return named;
   // (NOT_RELAXED is what the MMFF94s+ search gives a molecule it has no parameters for)
-  if (typeof made === 'string' && (made.startsWith('MMFF') || made === NOT_RELAXED)) return 'mmff';
+  if (made === NOT_RELAXED) return 'mmff';
   return preferred;
 }
 

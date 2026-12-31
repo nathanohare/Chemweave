@@ -388,6 +388,9 @@ import { Model3dBuilder } from './chem/model3d';
 import { StructureNamer, confirmedName, nameRuns, namedWithStereoGroups, type NameTools } from './chem/namer';
 import { placeView, unclearStereoMessage } from './chem/place3d';
 import type { ConformerTools, Viewer3d } from './ui/viewer3d';
+import { ENGINE_NAME, METHOD_NAMES, methodNamed, type EnergyMethod } from './chem/energy-method';
+import { ENGINE_COUNT, engineScanEnergies, refineWithEngine, type EngineRunner } from './chem/engine3d';
+import { measuredChair, measuredSource, measuredText } from './chem/measured-chair';
 import { DEFAULT_XTB, refineWithXtb, xtbScanEnergies, type XtbOptions } from './chem/xtb';
 import { KeptRuns, WantedRuns } from './chem/wanted-runs';
 import { sampleButane } from './chem/torsion-sample';
@@ -3480,12 +3483,13 @@ function depthShadingChanged(): void {
 /** The 3-D Model window's settings for xTB and Gaussian/ORCA input, kept in this browser or app between sessions. */
 const conformerPrefs = (() => {
   const KEY = 'ci.conformerTools';
-  let saved: { xtb?: Partial<XtbOptions>; qm?: Partial<QmOptions> } = {};
+  let saved: { xtb?: Partial<XtbOptions>; engineCount?: unknown; qm?: Partial<QmOptions> } = {};
   try { saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') ?? {}; } catch { saved = {}; }
   const prefs = {
     xtb: { ...DEFAULT_XTB, ...(saved.xtb ?? {}) } as XtbOptions,
+    engineCount: Number.isInteger(saved.engineCount) && (saved.engineCount as number) > 0 ? Math.min(200, saved.engineCount as number) : ENGINE_COUNT,
     qm: { ...(saved.qm ?? {}) } as Partial<QmOptions>,
-    save() { try { localStorage.setItem(KEY, JSON.stringify({ xtb: prefs.xtb, qm: prefs.qm })); } catch { /* not kept */ } },
+    save() { try { localStorage.setItem(KEY, JSON.stringify({ xtb: prefs.xtb, engineCount: prefs.engineCount, qm: prefs.qm })); } catch { /* not kept */ } },
   };
   return prefs;
 })();
@@ -3495,6 +3499,9 @@ function stopXtb(): void {
   if (isTauri()) void invoke('xtb_stop').catch(() => {});
 }
 
+/** The built-in 3-D engine (desktop app). */
+const runEngine: EngineRunner = (job) => invoke('engine3d_run', { job });
+
 /** The conformer tiers of the 3-D Model window, for the structure `molblock`. */
 function conformerTools(molblock: string): ConformerTools {
   return {
@@ -3502,6 +3509,7 @@ function conformerTools(molblock: string): ConformerTools {
     // (Stop ends the xtb running now too, rather than leaving it to finish its conformer)
     stop: () => { model3d.stop(); stopXtb(); },
     ...(isTauri() ? {
+      engine: { run: runEngine, problem: () => invoke('engine3d_ready').then(() => null, (e: unknown) => String((e as Error)?.message ?? e)) },
       xtb: (job) => invoke<{ xyz: string; energy: number }>('xtb_run', { job }),
       xtbVersion: (exe: string) => invoke<string>('xtb_version', { exe }),
     } : {}),
@@ -3660,13 +3668,17 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
   const models = new KeptRuns<Model3d>();
   // (the xtb runs still waited for: those of a method or scan left for another are not gone on with)
   const conformerRuns = new WantedRuns(), scanRuns = new WantedRuns();
-  const modelFor = (method: 'mmff' | 'xtb', progress: (t: string) => void): Promise<Model3d> => models.get(method, () => conformerRuns.run(method), (stopped) => {
+  const modelFor = (method: EnergyMethod, progress: (t: string) => void): Promise<Model3d> => models.get(method, () => conformerRuns.run(method), (stopped) => {
     const opts = { starts: 120, window: 6, rmsd: 0.3 };
     return method === 'mmff'
       ? model3d.search(ex.molblock, opts, (done, total) => progress(`Searching conformers… ${done} of ${total}`)).then(checked).then((m) => withBondRotamers(m, ex.molblock, fi, bi, (mb, starts, t) => model3d.rotamers(mb, starts, t), progress))
       // (a failure of the MMFF94s+ search it starts from is marked so: searching with MMFF94s+ instead would only fail again)
       : modelFor('mmff', progress).catch((e: unknown) => { throw Object.assign(e instanceof Error ? e : new Error(String(e)), { stage: 'mmff' }); }).then((m) => {
         const t = conformerTools(ex.molblock);
+        if (method === 'engine') {
+          if (!t.engine) throw new Error('The 3-D engine runs in the desktop app.');
+          return refineWithEngine(m, conformerPrefs.engineCount, t.engine.run, (done, total) => progress(`Refining… ${done} of ${total}`), stopped);
+        }
         if (!t.xtb) throw new Error('xTB runs in the desktop app, with the xtb program installed.');
         return refineWithXtb(m, { ...conformerPrefs.xtb, count: Math.min(m.conformers.length, Math.max(conformerPrefs.xtb.count, 8)) }, t.xtb, (done, total) => progress(`xTB: ${done} of ${total} conformers done…`), stopped);
       });
@@ -3732,6 +3744,15 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
           points = points.map((q, i) => ({ phi: q.phi, energy: es[i] - e0 }));
           ran.energies = `GFN2-xTB${xtb.solvent ? ` (ALPB ${xtb.solvent})` : ''}`;
           method = `${ran.energies} at MMFF94s+ ${r.relaxed ? 'relaxed' : 'rigid'} scan shapes`;
+        } else if (c.method === 'engine') {
+          const engine = conformerTools(ex.molblock).engine;
+          if (!engine) throw new Error('The 3-D engine runs in the desktop app.');
+          progress('Calculating energies…');
+          const es = await engineScanEnergies({ ...m, conformers: r.points.map((q) => ({ xyz: q.xyz, energy: q.energy })) }, engine.run, stopped);
+          const e0 = Math.min(...es);
+          points = points.map((q, i) => ({ phi: q.phi, energy: es[i] - e0 }));
+          ran.energies = ENGINE_NAME;
+          method = `${ENGINE_NAME} at MMFF94s+ ${r.relaxed ? 'relaxed' : 'rigid'} scan shapes`;
         }
         const profile = fitProfile(points);
         const view = newmanView(m, xyz0, f, b, { drawn });
@@ -3751,7 +3772,13 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
       const cap = (t: string) => t[0].toUpperCase() + t.slice(1);
       return [`${cap(end(fi, bi))} in front`, `${cap(end(bi, fi))} in front`];
     },
-    async list(rev: boolean, method: 'mmff' | 'xtb', progress: (t: string) => void): Promise<NewmanConformer[]> {
+    /** The measured value of the molecule's chairs, where there is one, to show with the conformers. */
+    async measured(method: EnergyMethod): Promise<{ text: string; source: string } | null> {
+      const m = await modelFor(method, () => {});
+      const v = m.method === NOT_RELAXED ? null : measuredChair(m), unit = conformerEnergyUnit();
+      return v && { text: measuredText(v, unit, m.method ?? METHOD_NAMES.mmff), source: measuredSource(v, unit) };
+    },
+    async list(rev: boolean, method: EnergyMethod, progress: (t: string) => void): Promise<NewmanConformer[]> {
       conformerRuns.want(method);
       const [m] = await Promise.all([modelFor(method, progress), stereoReady]);
       const [f, b] = ends(rev);
@@ -3829,7 +3856,7 @@ function newmanData(w: ReturnType<typeof newmanWork>, choice: NewmanChoice, conf
     kind, front: conf.view.front, back: conf.view.back, turn: choice.turn,
     conformer: choice.source === 'drawn' ? 0 : choice.index,
     ...(conf.energy !== null ? { energy: conf.energy } : {}),
-    method: choice.source === 'drawn' ? 'as drawn' : conf.unrelaxed ? NOT_RELAXED : choice.method === 'xtb' ? 'GFN2-xTB' : 'MMFF94s+',
+    method: choice.source === 'drawn' ? 'as drawn' : conf.unrelaxed ? NOT_RELAXED : METHOD_NAMES[choice.method],
     source: choice.source,
     look: structuredClone(look),
     ...(srcDoc === doc ? { link: { atoms: w.ids, front: f, back: b, key: structureKey(doc, w.ids) } } : {}),
@@ -3910,6 +3937,8 @@ async function newmanProjection(bondId: number | null, frontId: number | null, e
   const here = sameDrawing(old ? 'The projection' : 'The projection or chart', old ? 'redrawn' : 'added');
   const got = await askNewman(start, {
     xtb: !!conformerTools(w.ex.molblock).xtb,
+    engine: !!conformerTools(w.ex.molblock).engine,
+    measured: (method) => w.measured(method),
     autoTextSize: newmanTextSize({ ...newmanPrefs.look, text: undefined }, doc.style.captionSize),
     hasStereo: () => w.hasStereo(),
     list: (rev, method, progress) => w.list(rev, method, progress),
@@ -4153,7 +4182,8 @@ async function redoNewman(id: number): Promise<void> {
     const w = newmanWork(front, back);
     // (the conformer is for the structure as it is now: the link is stamped with this key, never one read after the wait)
     const worked = fragmentKey(doc, front);
-    const method = d.method === 'GFN2-xTB' && conformerTools(w.ex.molblock).xtb ? 'xtb' : 'mmff';
+    const made = methodNamed(d.method), tools = conformerTools(w.ex.molblock);
+    const method = made && made !== 'mmff' && tools[made] ? made : 'mmff';
     const conf = d.source === 'drawn' ? await w.drawn(false) : (await w.list(false, method, () => {}))[0];
     if (!conf || typeof conf === 'string') throw new Error(typeof conf === 'string' ? conf : 'No conformer was found.');
     if (doc.contentsKey !== key) { newmanWhenShown(key, id); return; }
@@ -4281,7 +4311,7 @@ async function newmanSettingsPage(): Promise<void> {
           digits: 1,
           w: 220,
           h: 76,
-          method: xtb ? 'GFN2-xTB' : 'MMFF94s+',
+          method: METHOD_NAMES[prefs.method],
           look: prefs.look,
           layout: prefs.chart.layout,
         };
