@@ -2,20 +2,20 @@
 // following the arrows of a scheme (starting materials before products), else left to right
 // and top to bottom. Structures drawn as reagents over an arrow get none.
 
-import { polymerForm, polymerKeyMols } from './polymer-smiles';
+import { polymerForm, polymerKeyMols, steadyOrder, type PolymerForm } from './polymer-smiles';
 import type { Doc } from '../model';
 import type { Vec } from '../geom';
 import type { Measure } from '../editor/arrange';
-import { isStepArrow, itemFinder, reactionSteps, schemeItems, type Item } from './reaction';
+import { isStepArrow, itemFinder, plainMeasure, reactionSteps, schemeItems, type Item } from './reaction';
 import { compoundLabels, textsUnder, type TextsUnder } from './scheme-layout';
 import { readingOrder } from './scheme-arrange';
 import { plainText } from '../richtext';
 import { drawnOutMolfile, toMolfile, type MolfileOptions } from './molfile';
-import { visibleRepeatGroups, type RepeatGroup } from './polymer';
+import { REPEAT_ATOM_CAP, timesIn, visibleRepeatGroups, withoutIons, type RepeatGroup } from './polymer';
 import { flagOwners } from './chiral-flag';
 import { SMALL_FORMULAS } from './small-formulas';
 import { isFormula } from '../text/chemtext';
-import { captionSpecies, groupedIonFragments, groupedIons, ionCharge, speciesSmiles, type Species } from './species';
+import { captionSpecies, groupedIonFragments, groupedIons, chargeWithRepeats, speciesSmiles, type Species } from './species';
 import { differentIsomers, leftOutStereo } from './left-out-stereo';
 
 /** How compound IDs count: 1, 2, 3; 1a, 1b, 1c; a, b, c; A, B, C; i, ii, iii; I, II, III. */
@@ -218,11 +218,14 @@ function saltLeaders(doc: Doc, structures: Item[]): Map<Item, Item[]> {
   const byGroup = new Map<number, Item[]>();
   const charge = new Map<Item, number>();
   const paths = new Map<Item, number[]>();
+  let found: RepeatGroup[] | undefined;
+  const repeats = () => (found ??= withoutIons(visibleRepeatGroups(doc)));
   for (const it of structures) {
-    let q = 0, path: number[] = [];
+    // (a numbered repeat group's charges as many times as it says)
+    const q = chargeWithRepeats(doc, it.atoms, repeats);
+    let path: number[] = [];
     for (const id of it.atoms) {
       const a = doc.atoms.get(id)!;
-      q += ionCharge(a, doc);
       if (a.grp !== undefined && !path.length) path = a.grpPath?.length ? a.grpPath : [a.grp];
     }
     charge.set(it, q);
@@ -238,8 +241,9 @@ function saltLeaders(doc: Doc, structures: Item[]): Map<Item, Item[]> {
     if (charge.get(it)) for (const g of [...paths.get(it)!].reverse()) {
       const ions = byGroup.get(g)!;
       if (ions.length < 2 || schemes.has(g) || ions.some((x) => seen.has(x))) continue;
-      const plus = ions.filter((x) => charge.get(x)! > 0).length;
-      if (ions.reduce((q, x) => q + charge.get(x)!, 0) !== 0 || (plus !== 1 && ions.length - plus !== 1)) continue;
+      const drawn = ions.map((x) => charge.get(x)!), one = (qs: number[]) => { const plus = qs.filter((q) => q > 0).length; return qs.reduce((t, q) => t + q, 0) === 0 && (plus === 1 || qs.length - plus === 1); };
+      // (with the ions typed beside them, where the drawn ones alone don't add up: a dication with one chloride drawn and one typed)
+      if (!one(drawn) && !one([...drawn, ...typedIons(doc, ions.flatMap((x) => x.atoms), repeats()).filter((x) => x.path.includes(g)).map((x) => x.q)])) continue;
       salt = [...ions].sort((p, q) => q.atoms.length - p.atoms.length);
       break;
     }
@@ -480,6 +484,31 @@ export function partsKey(keys: ReadonlyMap<number, string>, parts: readonly numb
   return joinKeys((parts ?? []).flatMap((p) => keys.get(p[0]) ?? [])) || undefined;
 }
 
+/** The most keys of which every set is looked at. */
+const EXACT_KEYS = 14;
+/** The keys in groups of which none can be one with a key of another group (mayBeOne). */
+function keyGroups(keys: readonly string[]): string[][] {
+  const left = new Set(keys), out: string[][] = [];
+  for (const first of left) {
+    left.delete(first);
+    const group = [first];
+    for (const k of group) for (const x of left) if (mayBeOne(k, x)) { group.push(x); left.delete(x); }
+    out.push(group);
+  }
+  return out;
+}
+/** The size of the largest set of these keys that all differ from each other (labelClashes). */
+function mostApart(keys: readonly string[]): number {
+  let most = 0;
+  const go = (rest: readonly string[], got: number): void => {
+    most = Math.max(most, got);
+    // bounded: at most EXACT_KEYS keys, each with it or without it, and no further than could beat the best
+    for (let i = 0; i < rest.length && got + rest.length - i > most; i++) go(rest.slice(i + 1).filter((x) => !mayBeOne(rest[i], x)), got + 1);
+  };
+  go(keys, 0);
+  return most;
+}
+
 /**
  * Labels that clash: the same ID under structures that are not the same compound. Takes each
  * label's caption, text and the key of its structure (canonical SMILES; none when it couldn't be read), and
@@ -500,16 +529,18 @@ export function labelClashes(labels: { caption: number; text: string; key?: stri
     const keys = new Set(all.filter((k) => all.some((x) => !mayBeOne(k, x))));
     if (keys.size < 2) continue;
     // (an ion drawn alone and a salt that holds it are one of the structures counted, and so are two drawings of which only one shows the isomer)
-    const told = (k: string) => (k.includes(ION_JOIN) ? 2 : 0) + (k.includes(ISOMER) ? 1 : 0), counted: string[] = [];
-    for (const k of [...all].sort((x, y) => told(y) - told(x))) if (!counted.some((x) => mayBeOne(k, x))) counted.push(k);
-    const count = Math.max(2, counted.length);
+    const told = (k: string) => (k.includes(ION_JOIN) ? 2 : 0) + (k.includes(ISOMER) ? 1 : 0), byTold = (keys: string[]) => [...keys].sort((x, y) => told(y) - told(x));
+    // (as many as all differ from each other, counted from either end: Na+, Cl− and K+ are three, and still are beside a NaCl)
+    const apart = (keys: string[]) => keys.reduce<string[]>((got, k) => (got.some((x) => mayBeOne(k, x)) ? got : [...got, k]), []).length;
+    // (every set looked at where few can be one with each other; no more than a sentence's number hangs on it where many can)
+    const count = Math.max(2, keyGroups(all).reduce((t, g) => t + (g.length <= EXACT_KEYS ? mostApart(g) : Math.max(apart(byTold(g)), apart(byTold(g).reverse()))), 0));
     for (const l of known) out.set(l.caption, `The label “${t}” is used for ${count} different structures.`);
   }
   return out;
 }
 
 /** The chemistry engine's analysis of molfiles (ChemClient.analyze), as far as structure keys need it. */
-export type AnalyzeMols = (mols: { molblock: string; map: number[] }[]) => Promise<{ results: { smiles?: string; error?: string }[] }>;
+export type AnalyzeMols = (mols: { molblock: string; map: number[] }[]) => Promise<{ results: { smiles?: string; error?: string; engineFailed?: true }[] }>;
 
 /** What a structure's drawing says of its isomer that its SMILES leaves out, '' for nothing. */
 function isomerDrawn(doc: Doc, f: Set<number>, flagOwners: MolfileOptions['flagOwners'], groups: RepeatGroup[]): string {
@@ -541,7 +572,7 @@ export async function structureKeys(doc: Doc, frags: Iterable<Set<number>>, anal
   const list: Set<number>[] = [];
   const mols: { molblock: string; map: number[] }[] = [];
   // (where each structure's molfiles start in `mols`, and for a polymer what each one's key says besides its SMILES)
-  const mine: { from: number; groups?: string[]; isomer: string }[] = [];
+  const mine: { from: number; groups?: string[]; isomer: string; form?: PolymerForm | null }[] = [];
   for (const f of frags) {
     if (!f.size) continue;
     const ex = drawnOutMolfile(doc, f, { genericKeys, enhanced: true, flagOwners: owners }, groups);
@@ -549,16 +580,28 @@ export async function structureKeys(doc: Doc, frags: Iterable<Set<number>>, anal
     list.push(f);
     // (a polymer is keyed with the atoms that repeat, so CH3–[CH2CH2]n–CH3 isn't butane)
     const form = polymerForm(doc, [...f], [], groups, owners, { genericKeys }), poly = form && polymerKeyMols(form);
-    mine.push({ from: mols.length, ...(poly ? { groups: poly.map((p) => p.groups) } : {}), isomer: poly ? '' : isomerDrawn(doc, f, owners, groups) });
+    mine.push({ from: mols.length, ...(poly ? { groups: poly.map((p) => p.groups) } : {}), isomer: poly ? '' : isomerDrawn(doc, f, owners, groups), form });
     if (poly) for (const p of poly) mols.push({ molblock: p.mol, map: [] });
     else mols.push({ molblock: ex.molblock, map: ex.map });
   }
   if (!mols.length) return out;
   // (the counterions written as text beside them, read by the engine too: an acetate typed OAc− has
   // the key of one that is drawn, whatever order its atoms are in here)
-  const schemes = schemeGroups(doc), end = mols.length, typed = new Map<Species, number>();
-  const ionsBeside = list.map((f) => textIons(doc, f, schemes));
+  const repeats = withoutIons(groups), schemes = schemeGroups(doc), end = mols.length, typed = new Map<Species, number>();
+  const ionsBeside = list.map((f) => textIons(doc, f, schemes, repeats));
   for (const sp of ionsBeside.flat()) if (!typed.has(sp)) { typed.set(sp, mols.length); mols.push({ molblock: toMolfile(doc, [], '', { species: [{ graph: sp.graph, x: 0, y: 0 }] }).molblock, map: [] }); }
+  // (one with many repeat groups has them numbered the same way whatever order they were drawn in; the drawing is read above, before the wait)
+  // (no answer from the engine is no key, as below: never one that goes by how it was drawn)
+  const many = mine.filter((x) => x.form);
+  try {
+    const steady = await Promise.all(many.map((x) => steadyOrder(x.form!, async (list) => (await analyze(list.map((molblock) => ({ molblock, map: [] })))).results.map((r) => { if (r.engineFailed) throw new Error(r.error); return r.error ? null : r.smiles ?? null; }))));
+    many.forEach((x, i) => {
+      if (!steady[i]) return;
+      const [its] = polymerKeyMols(x.form!, steady[i]);
+      mols[x.from] = { molblock: its.mol, map: [] };
+      x.groups = [its.groups];
+    });
+  } catch { return out; }
   const res = await analyze(mols).catch(() => null);
   // (an ion with a number before it, 2 Cl−, is as many ions; one the engine can't read is as it is written)
   const ionKeys = (sp: Species): string[] => { const r = res?.results[typed.get(sp)!]; return r?.smiles && !r.error ? (/[|*]/.test(r.smiles) ? [r.smiles] : r.smiles.split('.')) : [speciesSmiles(sp)]; };
@@ -595,6 +638,17 @@ function schemeGroups(doc: Doc): Set<number> {
   return out;
 }
 
+/** An ion typed as a text box in a group: the groups it is in, its charge with each unit of the numbered repeat groups it stands in, and how many of it that is. */
+interface TypedIon { path: number[]; q: number; times: number; sp: Species }
+function typedIons(doc: Doc, atoms: Iterable<number>, repeats: readonly RepeatGroup[]): TypedIon[] {
+  return groupedIons(doc, atoms).flatMap((c) => {
+    const sp = captionSpecies(doc, c);
+    if (!sp?.charge) return [];
+    const times = repeats.length ? timesIn(repeats, plainMeasure(doc).captionBox(c)) : 1;
+    return [{ path: groupsOf(c), q: sp.charge * times, times, sp }];
+  });
+}
+
 /**
  * The counterions of a structure that are written as text boxes grouped with it, by the same rule as
  * drawn ones (saltLeaders): those of the innermost group that holds an ion of the other sign, never of
@@ -603,22 +657,24 @@ function schemeGroups(doc: Doc): Set<number> {
  * None for a structure with no charge of its own: a neutral compound grouped with a scheme or a
  * figure keeps its own number, as a drawn ion beside one does (species.ts groupedIonFragments).
  */
-function textIons(doc: Doc, atoms: ReadonlySet<number>, schemes: ReadonlySet<number>): Species[] {
-  const chargeOf = (ids: Iterable<number>): number => { let n = 0; for (const id of ids) { const a = doc.atoms.get(id); if (a) n += ionCharge(a, doc); } return n; };
+function textIons(doc: Doc, atoms: ReadonlySet<number>, schemes: ReadonlySet<number>, repeats: readonly RepeatGroup[]): Species[] {
+  const chargeOf = (ids: Iterable<number>): number => chargeWithRepeats(doc, ids, repeats);
   const pathOf = (ids: Iterable<number>): number[] => { for (const id of ids) { const a = doc.atoms.get(id); if (a?.grp !== undefined) return groupsOf(a); } return []; };
   const q = chargeOf(atoms);
   if (!q) return [];
-  const typed = groupedIons(doc, atoms).flatMap((c) => { const sp = captionSpecies(doc, c); return sp?.charge ? [{ path: groupsOf(c), q: sp.charge, sp }] : []; });
+  const typed = typedIons(doc, atoms, repeats);
   if (!typed.length) return [];
+  // (one inside a numbered repeat group's brackets is there for each unit: 2 Cl− in a group labeled 2)
+  const each = (texts: TypedIon[]): Species[] => texts.flatMap((x) => Array.from({ length: Math.min(x.times, REPEAT_ATOM_CAP) }, () => x.sp));
   const drawn = groupedIonFragments(doc, new Set(atoms)).map((f) => ({ path: pathOf(f), q: chargeOf(f) }));
   for (const g of [...pathOf(atoms)].reverse()) {
     if (schemes.has(g)) return [];
     const texts = typed.filter((x) => x.path.includes(g)), all = [{ q }, ...drawn.filter((x) => x.path.includes(g)), ...texts];
     const like = all.filter((x) => Math.sign(x.q) === Math.sign(q)).length, others = all.length - like;
     if (!others) continue;
-    if (all.reduce((n, x) => n + x.q, 0) === 0 && (like === 1 || others === 1)) return texts.map((x) => x.sp);
+    if (all.reduce((n, x) => n + x.q, 0) === 0 && (like === 1 || others === 1)) return each(texts);
     // (one structure whose ions don't add up, a dication with one chloride written: they are its own all the same)
-    return like === 1 ? texts.map((x) => x.sp) : [];
+    return like === 1 ? each(texts) : [];
   }
   return [];
 }
@@ -699,6 +755,8 @@ export async function pastedLabelClashes(doc: Doc, src: Doc, m: Measure, mSrc: M
   const [hereKeys, pastedKeys] = await Promise.all([structureKeys(doc, frags(here), analyze, generic, true), structureKeys(src, frags(pasted), analyze, generic, true)]);
   return shared.filter((t) => {
     const a = here.get(t)!.flatMap((s) => partsKey(hereKeys, s) ?? []), b = pasted.get(t)!.flatMap((s) => partsKey(pastedKeys, s) ?? []);
-    return a.length > 0 && b.some((k) => !a.some((x) => mayBeOne(x, k)));
+    // (an ion drawn alone beside a salt may be NaBr's, and the salt is NaCl all the same: a salt is compared with the salts there are)
+    const like = (k: string) => { const salts = a.filter((x) => x.includes(ION_JOIN)); return k.includes(ION_JOIN) && salts.length ? salts : a; };
+    return a.length > 0 && b.some((k) => !like(k).some((x) => mayBeOne(x, k)));
   });
 }

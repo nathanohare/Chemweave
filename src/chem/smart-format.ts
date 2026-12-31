@@ -40,7 +40,13 @@ export interface SmartFormat {
   headGap?: number;
   /** Size of the Results text, when a resize kept it apart from the conditions' size (else as textSize). */
   resultsSize?: number;
+  /** The sizes a resize wrote out: for what is added later, so one set by hand since then is kept. */
+  byResize?: ResizedSize[];
 }
+
+/** The sizes a resized scheme writes out (scaled), so what is added later matches what was resized. */
+export const SIZE_FORMAT = ['speciesSize', 'textSize', 'resultsSize', 'arrowWidth', 'headLength'] as const;
+export type ResizedSize = (typeof SIZE_FORMAT)[number];
 
 // duplicate-ok: the numbers kept in a scheme's format, where settings-previews.ts lists the parts a preview points out
 const NUMS = ['speciesSize', 'textSize', 'resultsSize', 'arrowWidth', 'headLength', 'arrowLength', 'structGap', 'textGap', 'textGapBelow', 'plusGap', 'resultsGap', 'lead', 'headGap'] as const;
@@ -63,6 +69,8 @@ export function cleanFormat(raw: unknown): SmartFormat | undefined {
   if (typeof r.headType === 'string' && HEADS.has(r.headType)) out.headType = r.headType as Arrow['headType'];
   // (it only says how the Results text differs from the conditions)
   if (out.textSize === undefined) delete out.resultsSize;
+  const by = Array.isArray(r.byResize) ? SIZE_FORMAT.filter((k) => out[k] !== undefined && (r.byResize as unknown[]).includes(k)) : [];
+  if (by.length) out.byResize = by;
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -103,23 +111,29 @@ export function restyleSmart(
   if (!f) return;
   const fr = doc.shapes.get(frameId)?.frame;
   if (!fr) return;
-  const text = (ids: number[], size: number | undefined, sizeForResults = size) => {
+  // (a size that a resize wrote out is for what is still at the drawing's own size, added since: any other was set by hand)
+  const d = f.byResize ? formatDefaults(doc) : null;
+  const near = (a: number, b: number): boolean => Math.abs(a - b) <= 0.005 * Math.max(a, b);
+  const plain = { headLength: newArrowSizes(doc.style).headLength, arrowWidth: doc.style.lineWidth, speciesSize: doc.style.captionSize, textSize: doc.style.captionSize, resultsSize: doc.style.captionSize };
+  const kept = (key: ResizedSize, now: number): boolean => !!d && f.byResize!.includes(key) && !near(now, d[key]) && !near(now, plain[key]) && !near(now, f[key]!);
+  const text = (ids: number[], key: 'speciesSize' | 'textSize', size: number | undefined, sizeForResults = size) => {
     for (const id of ids) {
       const c = doc.captions.get(id);
       if (!c) continue;
-      const runs = styledRuns(c.runs, f.font, c.results ? sizeForResults : size);
+      const own: ResizedSize = c.results && f.resultsSize !== undefined ? 'resultsSize' : key;
+      const runs = c.runs.flatMap((r) => styledRuns([r], f.font, kept(own, r.size ?? doc.style.captionSize) ? undefined : c.results ? sizeForResults : size));
       if (!same(runs, c.runs)) doc.updateCaption(id, { runs });
     }
   };
-  text(parts.species, f.speciesSize);
-  text(parts.conditions, f.textSize, resultsSize);
+  text(parts.species, 'speciesSize', f.speciesSize);
+  text(parts.conditions, 'textSize', f.textSize, resultsSize);
   for (const id of fr.arrows) {
     const r = doc.arrows.get(id);
     if (!r) continue;
     const patch: Partial<Arrow> = {};
-    if (f.arrowWidth !== undefined && r.lineWidth !== f.arrowWidth) patch.lineWidth = f.arrowWidth;
+    if (f.arrowWidth !== undefined && r.lineWidth !== f.arrowWidth && !kept('arrowWidth', r.lineWidth ?? doc.style.lineWidth)) patch.lineWidth = f.arrowWidth;
     if (f.headType && r.headType !== f.headType) patch.headType = f.headType;
-    if (f.headLength !== undefined && r.headLength !== f.headLength) {
+    if (f.headLength !== undefined && r.headLength !== f.headLength && !kept('headLength', r.headLength)) {
       // the head keeps its shape: its width goes with its length
       patch.headLength = f.headLength;
       patch.headWidth = r.headLength > 0 ? r.headWidth * (f.headLength / r.headLength) : f.headLength / 4;
@@ -129,7 +143,7 @@ export function restyleSmart(
 }
 
 /** What the format window shows when nothing is set: the drawing's own values. */
-export function formatDefaults(doc: Doc): Required<SmartFormat> {
+export function formatDefaults(doc: Doc): Required<Omit<SmartFormat, 'byResize'>> {
   const st = doc.style;
   const p = prefsOf(doc);
   const L = st.bondLength;

@@ -10,6 +10,8 @@ export interface MapSummary {
   broken: readonly unknown[];
   unmatched: number;
   errors: readonly string[];
+  /** Steps too large to pair by how the bonds are made. */
+  byBonds?: number;
 }
 
 /** The sentences of the message: what was mapped, bonds made and broken, and what the person had added that was kept. */
@@ -19,6 +21,7 @@ export function mapNotes(res: MapSummary, kept: { keptNumbers: number; keptColou
     `Mapped ${top} atom${top === 1 ? '' : 's'} across ${res.steps} step${res.steps === 1 ? '' : 's'}`,
     `${res.made.length} bond${res.made.length === 1 ? '' : 's'} made, ${res.broken.length} broken`,
     res.unmatched ? `${res.unmatched} product atom${res.unmatched === 1 ? ' has' : 's have'} no starting-material atom (from a reagent?)` : '',
+    res.byBonds ? `${res.steps === 1 ? 'The step was' : res.byBonds === 1 ? '1 step was' : `${res.byBonds} steps were`} too large to compare by reaction type, so check the atoms of any ester, amide or acetal formed` : '',
     kept.keptNumbers ? `${kept.keptNumbers} atom number${kept.keptNumbers === 1 ? ' you added was' : 's you added were'} kept` : '',
     kept.keptColours ? `${kept.keptColours} highlight${kept.keptColours === 1 ? ' you added was' : 's you added were'} kept` : '',
     ...res.errors.map((e) => `Pairs saved in Animate Reaction omitted: ${e}`),

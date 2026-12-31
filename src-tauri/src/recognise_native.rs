@@ -23,16 +23,14 @@ pub async fn recognise_native_ready(app: tauri::AppHandle, pack: String) -> Resu
 /// square); the "pack" header names the model pack.
 #[tauri::command]
 pub async fn recognise_decode(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) -> Result<tauri::ipc::Response, String> {
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return Err("The picture was not sent as bytes.".into());
-    };
+    let bytes = crate::payload::bytes(request.body(), "The picture was not sent as bytes.")?.into_owned();
     let pack = request
         .headers()
         .get("pack")
         .and_then(|v| v.to_str().ok())
         .ok_or("No model pack named.")?
         .to_string();
-    let rgba = bytes.clone();
+    let rgba = bytes;
     let out = tauri::async_runtime::spawn_blocking(move || desktop::decode(&app, &pack, &rgba))
         .await
         .map_err(|e| format!("The native reader stopped: {e}"))??;

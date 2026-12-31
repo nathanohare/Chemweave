@@ -23,6 +23,13 @@ updates:
       # jsdom 30 and later need a newer Node than the command line asks for (scripts/package-cli.mjs)
       - dependency-name: jsdom
         versions: ['>=30']
+      # Held back by kind of update, which leaves security updates coming (the maintainer, 2026-12-29):
+      # @fontsource 6 leaves out the .woff files the app and its tests read; moving to it is a task of its own
+      - dependency-name: '@fontsource/*'
+        update-types: ['version-update:semver-major']
+      # Tauri's JavaScript packages keep the minor version of their Rust halves in src-tauri/Cargo.toml: both move together, by hand
+      - dependency-name: '@tauri-apps/*'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
 
   - package-ecosystem: cargo
     directory: /src-tauri
@@ -37,6 +44,11 @@ updates:
       - dependency-name: windows
       - dependency-name: windows-core
       - dependency-name: webview2-com
+      # (Tauri's own minor versions too: both of its halves move together, by hand; see npm above)
+      - dependency-name: tauri
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+      - dependency-name: 'tauri-*'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
     groups:
       cargo-minor-and-patch:
         update-types: [minor, patch]

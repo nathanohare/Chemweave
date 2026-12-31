@@ -138,7 +138,10 @@ describe('Save Pairing on a turn step, in the Animate Reaction window', () => {
     dlg.open();
     const edit = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Edit Pairing…')!;
     expect(edit).toBeTruthy();
+    // (a structure too large to pair is told so here too)
+    (dlg as unknown as { steps: { large?: boolean }[] }).steps[0].large = true;
     edit.click();
+    expect((dlg as unknown as { pairPane: HTMLElement }).pairPane.textContent).toContain('too many atoms to be paired automatically');
     const save = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Save Pairing')!;
     expect(save).toBeTruthy();
     const exact = [...document.querySelectorAll('label')].find((l) => l.textContent?.startsWith('Use only my pairs'))!.querySelector('input')!;

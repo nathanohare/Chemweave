@@ -240,7 +240,8 @@ describe('a hydrogen bond to a solvent or reagent written as a label', () => {
     // (a carbene's by its carbon, and an amide's by the letter it is drawn to, its N as the donor)
     expect(smiles('IMes')?.slice(0, 3)).toBe('[C]');
     const { doc, ids } = draw([[0, 0], [17, 10, 8], [50, 10, 6, { label: 'CH3CONH2' }]], [[0, 1], [1, 2, 1, 'hydrogen', { endAttach: 6 }]]);
-    expect(oneBondSmiles(doc, doc.atoms.get(ids[2])!)?.slice(0, 5)).toBe('[NH2]');
+    // (from its N, with the two hydrogens that a plain N has there: acetamide, PubChem CID 178)
+    expect(oneBondSmiles(doc, doc.atoms.get(ids[2])!)).toBe('NC(C)=O');
   });
   it('meets the letter it is drawn to, and an atom map or a group that is no listed compound stays at its atom', () => {
     // (the methyl of CH3CN)

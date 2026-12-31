@@ -1188,7 +1188,9 @@ function readObject(r: Reader, name: string, id: number, ctx: ReadContext = { ch
   if (depth > MAX_CDX_DEPTH) throw new Error('This ChemDraw file cannot be read: it has objects nested too deeply.');
   const node: Node = { name, attrs: id ? [['id', String(id)]] : [], children: [] };
   // a property given twice is one attribute (the later one), as XML allows each name once
-  const set = (k: string, v: string) => { const i = node.attrs.findIndex(([n]) => n === k); if (i >= 0) node.attrs[i] = [k, v]; else node.attrs.push([k, v]); };
+  // (each found by its name: an object can have tens of thousands of kinds not known here)
+  const places = new Map<string, number>(node.attrs.map(([k], i) => [k, i]));
+  const set = (k: string, v: string) => { const i = places.get(k); if (i !== undefined) node.attrs[i] = [k, v]; else { places.set(k, node.attrs.length); node.attrs.push([k, v]); } };
   // an object tag's value is read once its type is known, whichever order the two come in
   let tagValue: { prop: Prop; d: Uint8Array } | null = null;
   // an object of a kind not known here: its properties as they are
@@ -1279,9 +1281,7 @@ function readObject(r: Reader, name: string, id: number, ctx: ReadContext = { ch
     const known = BY_TAG.get(tag);
     if (!known) {
       // kept as it is, to be written back to CDX (G1-08)
-      let hex = '';
-      for (const x of d) hex += (x < 16 ? '0' : '') + x.toString(16);
-      set(CDX_KEEP + tag.toString(16).toUpperCase().padStart(4, '0'), hex.toUpperCase());
+      set(CDX_KEEP + tag.toString(16).toUpperCase().padStart(4, '0'), hexText(d));
       continue;
     }
     const prop = kindFor(name, known[0], known[1]);

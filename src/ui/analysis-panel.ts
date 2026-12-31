@@ -1,6 +1,7 @@
 // The Analysis panel's contents for one structure, and the journal-style text it can put in the
 // drawing (HRMS and elemental analysis lines, as ACS journals write them).
 
+import { METAL_COUNTED_INFO } from '../chem/held-ligand';
 import type { FragmentResult } from '../worker/chem-worker';
 import type { DescriptorKey, TextRun } from '../model';
 import { parseAdduct, ionMz, MAX_ADDUCT_LENGTH, type Adduct } from '../chem/hrms';
@@ -316,7 +317,7 @@ export function benchValues(r: FragmentResult, c?: Compound | null): Bench {
     const bp = readBoilingPoint(c.boilingPoint.map((t) => ownBoiling(t, r.smiles)));
     if (bp && isFinite(bp.c)) out.bp = { v: bp.c, measured: !bp.estimate, ...(bp.how ? { how: bp.how } : {}), ...(bp.q ? { q: bp.q } : {}), ...(bp.from ? { from: bp.from } : {}) };
     const mp = readMeltingPoint(c.meltingPoint.map(ownTemperature));
-    if (mp && isFinite(mp.c)) out.mp = { v: mp.c, measured: true, ...(mp.how ? { how: mp.how } : {}) };
+    if (mp && isFinite(mp.c)) out.mp = { v: mp.c, measured: true, ...(mp.how ? { how: mp.how } : {}), ...(mp.q ? { q: mp.q } : {}) };
     const vp = readPressureAt(c.vaporPressure ?? [], r.smiles);
     // (just 1 atm, with no temperature, for a compound that boils below room temperature only says it is a gas)
     const gas = vp && vp.at === null && Math.abs(vp.kPa - 101.325) < 0.01 && out.bp && out.bp.v < 20 && out.bp.q !== '>';
@@ -337,9 +338,10 @@ export function benchValues(r: FragmentResult, c?: Compound | null): Bench {
 
 /** Liquid at room temperature (25 °C), as far as the melting and boiling points tell; null when unknown. */
 export function isLiquid(b: Bench): boolean | null {
-  if (b.mp && b.mp.v > 25) return false;
+  // ("<50 °C" and ">-20 °C" don't say on which side of 25 °C it melts)
+  if (b.mp && b.mp.v > 25 && b.mp.q !== '<') return false;
   if (b.bp && b.bp.v < 25 && b.bp.q !== '>') return false;
-  return b.mp ? true : null;
+  return b.mp && (b.mp.v > 25 ? false : b.mp.q !== '>') ? true : null;
 }
 
 /** A lab calculation's parts for a structure ("39.6 mg", "40.3 µL"). */
@@ -465,6 +467,8 @@ function control(key: string, on: boolean, name: string): string {
 export interface PanelExtras {
   ions?: readonly string[];
   stereo?: string;
+  /** An R or S among them counts a metal the atom is on: the row says what that means. */
+  metalCounted?: boolean;
   unknown?: string[];
   pubchem?: string;
   electrons?: string;
@@ -527,7 +531,7 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
         if (!ea) return '';
         eaPlaced = true;
         return row('Elemental', reported(ea).map((x) => `${x.el}, ${x.pct.toFixed(prefs.dp.ea)}`).join('; '), eaBtn);
-      case 'stereo': return extras.stereo ? row('Stereo', esc(extras.stereo)) : '';
+      case 'stereo': return extras.stereo ? row(extras.metalCounted ? `<span data-info="${esc(METAL_COUNTED_INFO)}">Stereo</span>` : 'Stereo', esc(extras.stereo)) : '';
       case 'cas': return extras.cas && !core ? extras.cas.row.replace(/<tr( class="([^"]*)")?/, (_m, _c, cls = '') => `<tr data-row="cas" class="${cls}${on.get('cas') === false ? ' an-off' : ''}"`).replace(/<th([^>]*)>/, (m) => (edit ? m + control('cas', on.get('cas') !== false, 'CAS RN') : m)) : '';
       case 'density': case 'bp': case 'mp': case 'vp': case 'flash': case 'ri': {
         if (core) return '';
@@ -713,7 +717,8 @@ export function descriptorRuns(r: FragmentResult, show: DescriptorKey[], adductT
   const dpOf = (k: DescriptorKey, d: number) => fmt(k)?.dp ?? d;
   const label = (k: DescriptorKey) => fmt(k)?.label ?? DESC_LABELS[k] ?? '';
   for (const k of keys) {
-    if (r.partial && k !== 'formula') continue;
+    // (nor has a polymer a mass: one unit's, with its ends, is another compound's)
+    if ((r.partial || r.polymer) && k !== 'formula') continue;
     // (a polymer's formula has each part's charge in it: none for the whole at its end)
     if (k === 'formula') line([...labelRuns(label(k)), ...fc(r.formula, r.polymer ? 0 : r.charge)]);
     else if (k === 'name') { if (name) line([...labelRuns(label(k)), ...nameRuns(name)]); }
@@ -738,18 +743,15 @@ export function descriptorRuns(r: FragmentResult, show: DescriptorKey[], adductT
 }
 
 /**
- * A tied descriptor text box's text for a structure as it is now: as `descriptorRuns` gives it,
- * but for a structure with a group that could be anything (an R), whose masses and the rest can't
- * be worked out, its formula when nothing that is shown is left: the old masses would be wrong for
- * it, and the box keeps what it shows (`show`) for when the structure is whole again. `wasFallback`:
- * the box's text is that stand-in formula (Attachment.formulaFallback), so once the structure is
- * whole a box that still has nothing of its own to show (its name not found) shows the whole
- * structure's formula, rather than keeping the formula with the R.
+ * A tied descriptor text box's text for a structure as it is now: as `descriptorRuns` gives it, but its formula where nothing that
+ * is shown is left, since the text of the structure as it was would be wrong for it: a name after an edit to one that can't be named
+ * (a polymer), or masses after one to a group that could be anything (an R). The box keeps what it shows (`show`) for when there is
+ * something again.
  */
-export function tiedDescriptorRuns(r: FragmentResult, show: DescriptorKey[], adductText: string, prefs: AnalysisPrefs = analysisPrefs(), bench?: Bench, name?: string | null, wasFallback = false): TextRun[] {
+export function tiedDescriptorRuns(r: FragmentResult, show: DescriptorKey[], adductText: string, prefs: AnalysisPrefs = analysisPrefs(), bench?: Bench, name?: string | null): TextRun[] {
   const runs = descriptorRuns(r, show, adductText, prefs, bench, name);
   // (only when something is chosen to show: a box set to show nothing stays empty)
-  return (r.partial || wasFallback) && show.length && !runs.some((x) => x.text.trim()) ? descriptorRuns(r, ['formula'], adductText, prefs, bench, name) : runs;
+  return show.length && !runs.some((x) => x.text.trim()) ? descriptorRuns(r, ['formula'], adductText, prefs, bench, name) : runs;
 }
 
 /** A repeat group's unit, as the chemistry engine weighed it. */
@@ -832,7 +834,7 @@ export async function withLeftUnits(
   ex = { ...ex, left: withoutIons(ex.left) };
   groups = withoutIons(groups);
   if (!ex.left.length) return { r: wild ? { ...r, partial: true } : r };
-  const problem = leftUnitsProblem(groups, ex.left, new Set(ex.map.filter((id) => id >= 0)), !!r.props);
+  const problem = leftUnitsProblem(groups, ex.left, new Set(ex.map.filter((id) => id >= 0)), !!r.props, doc);
   if (problem) return { r: { ...r, formula: '', smiles: '', error: problem } };
   const misses: (UnitMiss | null)[] = [];
   const weighed = await weighLeftUnits(doc, ex, ex.left, fragments, stale, misses);

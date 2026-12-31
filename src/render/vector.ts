@@ -19,9 +19,10 @@ export interface StrokeStyle { color: string; width: number; cap: CanvasLineCap;
 
 /**
  * A rectangle that cuts off what is drawn outside it (what a canvas's clip() to a rectangle does,
- * as a table row of exact height cuts off its text), in the recorded coordinates.
+ * as a table row of exact height cuts off its text), in the recorded coordinates. `turned`: its corners in turn, of one
+ * turned with its figure to neither upright nor flat; the box is then the one round them.
  */
-export interface ClipBox { x1: number; y1: number; x2: number; y2: number }
+export interface ClipBox { x1: number; y1: number; x2: number; y2: number; turned?: { x: number; y: number }[] }
 
 /** A picture: its image data, where it shows (x, y, w, h), and the part of it cut off on each side. */
 export interface ImageItem {

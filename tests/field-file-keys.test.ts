@@ -5,7 +5,9 @@
 // text typed on the drawing, through one handler (editor/field-keys.ts).
 
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_KEYS } from '../src/editor/keymap';
 import { FIELD_FILE_KEYS, fieldFileCommand, fieldKeyHandler, fileKeyAction, isTypingField, type FieldKeyMode } from '../src/editor/field-keys';
+import * as fieldKeys from '../src/editor/field-keys';
 import { threadCard, type ThreadActions } from '../src/ui/comment-cards';
 import { OutlineView } from '../src/ui/outline-view';
 import { Doc } from '../src/model';
@@ -19,6 +21,9 @@ function field(html: string, pick: string): HTMLElement {
   document.body.innerHTML = html;
   return document.querySelector<HTMLElement>(pick)!;
 }
+
+/** (nothing here before the fix: what the File view ran then) */
+const fileViewKey: typeof fieldKeys.fileViewKey = (c, mode, look) => { if (fieldKeys.fileViewKey) return fieldKeys.fileViewKey(c, mode, look); const a = fileKeyAction(c, mode, look); return a ? { run: a.slice(8) } : null; };
 
 describe('file keys from a text box', () => {
   it('Save, Save As, Open, Print and Close are sent from Outline View, a Smart Scheme row, the notes and the Find box', () => {
@@ -164,5 +169,21 @@ describe('the window\'s handler for the file keys (what is typed goes in first)'
     expect(fileKeyAction('Ctrl+N', null, look)).toBe('command new');
     expect(fileKeyAction('Ctrl+S', 'sheet', look)).toBe('command save');
     expect(fileKeyAction('Ctrl+D', 'sheet', look)).toBeNull();
+  });
+
+  it('in the File view, the keys that paste into, edit or zoom what is behind it do nothing', () => {
+    const look = (ctx: FieldKeyMode | 'command', c: string) => DEFAULT_KEYS[ctx][c];
+    for (const mode of [null, 'slides', 'sheet', 'document'] as const) {
+      const does = (chords: string[]) => chords.map((c) => fileViewKey(c, mode, look));
+      // (the browser copies text marked there, and the paste event refuses a paste)
+      expect(does(['Ctrl+V', 'Ctrl+X', 'Ctrl+C', 'Ctrl+Shift+F9'])).toEqual(Array(4).fill(null));
+      expect(does(['Ctrl+Z', 'Ctrl+Y', 'Ctrl+A', 'Ctrl+Alt+P', 'Ctrl+J', 'Ctrl+=', 'Ctrl+ArrowLeft', 'Alt+ArrowLeft'])).toEqual(Array(8).fill('held'));
+      expect(does(['Ctrl+S', 'Ctrl+P', 'Ctrl+W', 'Ctrl+,', 'Ctrl+Alt+='])).toEqual(['save', 'print', 'close-tab', 'preferences', 'ui-scale-in'].map((run) => ({ run })));
+    }
+  });
+
+  it('in the File view, a key the person set for a command that edits what is behind it does nothing either', () => {
+    const mine: Record<string, string> = { 'Ctrl+Alt+K': 'command import-paste', 'Ctrl+Alt+J': 'command paste-slides', 'Ctrl+Alt+D': 'command delete', 'Ctrl+Alt+U': 'command user-guide' };
+    expect(Object.keys(mine).map((c) => fileViewKey(c, null, (ctx, k) => (ctx === 'command' ? mine[k] : undefined)))).toEqual(['held', 'held', 'held', { run: 'user-guide' }]);
   });
 });

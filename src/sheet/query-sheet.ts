@@ -8,6 +8,7 @@ import type { ColumnDef, Sheet, Workbook } from './workbook';
 import { valueInput } from './workbook';
 import { type Range, MAX_ROWS, MAX_COLS, inRange, rangesOverlap, within, rangeName, sameRange, rowOf, colOf } from './refs';
 import { isError, type Value } from './values';
+import { numberWithUnit } from './units';
 import { mapRefs, shiftFormula, type RefToken } from './formula';
 import { copyNote } from './notes';
 import { cellHoldsContent } from './cell-holds';
@@ -81,6 +82,9 @@ export function addedColumns(s: Sheet, own: TableDef, t: QTable, q: Query): { co
   }
   return out;
 }
+
+/** What puts a heading in its cell: its words, in a column of milligrams too, where "5 g" is not 5000. */
+const headingInput = (v: Value): string => (typeof v === 'string' && numberWithUnit(v) ? `'${v}` : valueInput(v));
 
 /** A table's first record row: the one under its headers, or its first where the header row was deleted. */
 const firstRecord = (t: TableDef): number => t.range.r1 + (t.header ? 1 : 0);
@@ -291,7 +295,7 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
   for (const k of kept) {
     if (k.from !== k.to || !own!.header) s.clear({ r1: R.r1, c1: k.to, r2: R.r2, c2: k.to }, 'all', true);
     s.paste({ row: own!.range.r1 + down, col: k.to }, { ...k.block, origin: null, moved: true, from: k.block.from });
-    if (!own!.header) s.setInput(R.r1, k.to, valueInput(k.head));
+    if (!own!.header) s.setInput(R.r1, k.to, headingInput(k.head));
     if (k.from !== k.to && k.width !== undefined) s.setColWidth(k.to, k.width);
   }
   for (const k of kept) if (k.def) s.setColDef(k.to, { ...k.def, firstRow: k.def.firstRow + down });
@@ -305,9 +309,9 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
     let n = 2;
     while (heads.has(headKey(`${name}${n}`))) n++;
     heads.add(headKey(`${name}${n}`));
-    s.setInput(R.r1, k.to, valueInput(`${name}${n}`));
+    s.setInput(R.r1, k.to, headingInput(`${name}${n}`));
   }
-  cols.forEach((name, j) => s.setInput(R.r1, place[j], valueInput(name)));
+  cols.forEach((name, j) => s.setInput(R.r1, place[j], headingInput(name)));
   t.rows.forEach((row, i) => {
     for (let j = 0; j < cols.length; j++) {
       let v: Value = row[j] ?? null;

@@ -8,7 +8,7 @@ import { MENTION, parseMarkup, type Run } from '../si/markup';
 import type { SiProject } from '../si/project';
 import type { LiveProject } from '../si/share/live';
 import { isSameComputer, type Reviewed, type ReviewStep } from '../si/share/session';
-import { markSeen, mergeSeen, readSeen, Reviewer, seenAll, takenOff, undoSteps, type ConflictCard, type DoneCard, type Remark, type ReviewCard, type Said, type Seen, type UpdateCard } from '../si/share/review';
+import { markSeen, mergeSeen, readSeen, Reviewer, foldSeen, seenAll, takenOff, undoSteps, type ConflictCard, type DoneCard, type Remark, type ReviewCard, type Said, type Seen, type UpdateCard } from '../si/share/review';
 import { ActGone, type Act } from '../si/journal';
 import { authorColour } from './comment-cards';
 import { paneEdge } from './pane-edge';
@@ -100,8 +100,12 @@ class Shared {
   constructor(readonly p: SiProject, readonly live: LiveProject, private readonly host: ReviewHost, before?: Seen) {
     this.seen = loadSeen(live, before);
     // (all of it seen: what was noted card by card is one count for each person again)
-    if (!this.cards.open.some((c) => c.type === 'update')) this.seen = seenAll(live.session.state);
-    this.keep();
+    if (!this.cards.open.some((c) => c.type === 'update')) {
+      this.seen = foldSeen(this.seen, live.session.state);
+      this.seenAt++;
+      // (written as it is: what is stored has just been read, and merged with it the cards would be back)
+      keepSeen(seenKey(live.session.historyId), this.seen);
+    } else this.keep();
   }
 
   /** What another window of the same project has marked as seen since, taken in here as well. */
@@ -449,7 +453,7 @@ export class SiReview {
     e.addEventListener('click', (ev) => { if (!(ev.target as HTMLElement).closest('button:not(.si-review-at), textarea') && !String(getSelection() ?? '')) this.goTo(s, c); });
     if (c.type === 'conflict') {
       if (c.kind === 'check') e.append(this.said(s, c.here));
-      else for (const [who, v] of [[c.hereBy ? `On your page (${c.hereBy})` : 'Yours', c.here], [c.otherBy || 'Your other version', c.other]] as const) { const row = el('div', 'si-review-v'); row.append(el('span', 'muted', `${who}: `), this.said(s, v)); e.append(row); }
+      else for (const [who, v] of [[c.isHereTheirs ? c.hereBy : c.hereBy ? `On your page (${c.hereBy})` : 'Yours', c.here], [c.otherBy || 'Your other version', c.other]] as const) { const row = el('div', 'si-review-v'); row.append(el('span', 'muted', `${who}: `), this.said(s, v)); e.append(row); }
     } else if (c.type === 'update') e.append(...this.changes(s, c));
     else {
       if (c.now) e.append(this.said(s, c.now));
@@ -529,7 +533,9 @@ export class SiReview {
     const btn = (text: string, title: string, key: string, f: () => void): HTMLButtonElement => { const b = el('button', 'si-btn', text); b.type = 'button'; b.title = title; b.disabled = isFixed; b.dataset.key = `${key} ${c.id}`; b.addEventListener('click', f); return b; };
     const say = (): string => s.asked?.text ?? '';
     if (asks) row.append(this.whyBox(s, c, isFixed, by));
-    const [yes, no] = c.type === 'conflict' ? [isCheck ? 'Mark as checked: it belongs together' : `Use ${c.otherBy ? `${c.otherBy}’s` : 'your other'} version`, c.hereBy ? `Keep the version on your page (${c.hereBy}’s)` : 'Keep your version'] : c.reject.length ? ['Mark as seen', c.did === 'added' ? 'Take it out again' : 'Put the old version back'] : ['Mark as seen', ''];
+    // (a row or column is there or not: a cell of it that two typed in has a card of its own, so no one's version of it is promised here)
+    const line = c.type === 'conflict' ? c.line : undefined, kept = 'with what everyone typed in it', whose = c.type === 'conflict' && c.hereBy ? `${c.hereBy}’s` : 'your';
+    const [yes, no] = line ? (line.isHere ? [line.hasMore ? `Let ${whose} text in it go: the ${line.what} is deleted when no one keeps it` : `Delete the ${line.what}`, `Keep the ${line.what}, ${kept}`] : [`Put the ${line.what} back, ${kept}`, `Leave the ${line.what} deleted`]) : c.type === 'conflict' ? [isCheck ? 'Mark as checked: it belongs together' : `Use ${c.otherBy ? `${c.otherBy}’s` : 'your other'} version`, c.isHereTheirs ? `Keep ${c.hereBy}’s version` : c.hereBy ? `Keep the version on your page (${c.hereBy}’s)` : 'Keep your version'] : c.reject.length ? ['Mark as seen', c.did === 'added' ? 'Take it out again' : 'Put the old version back'] : ['Mark as seen', ''];
     const more = asks ? ' with Comment' : '';
     row.append(btn(`Accept${more}`, yes, 'accept', () => void this.decide(s, [c], true, asks ? say() : '')));
     if (this.canReject(c)) row.append(btn(`Reject${more}`, no, 'reject', () => void this.decide(s, [c], false, asks ? say() : '')));

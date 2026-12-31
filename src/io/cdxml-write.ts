@@ -20,7 +20,7 @@ import { Vec, DEG, arcCenter, norm, sub, Rect, turnedCorners, turnAbout } from '
 import { arrowEllipse, bezPoints, boxOf, elbowRoute, isElbow, shapeTurn, shapeMid, turnsIn, type TurnOf } from '../objects';
 import { kids, descendants, wellFormed, withoutDoctype, MAX_OBJECT_ID } from './xml';
 import { CD_OBJECTS, type CdObject } from './chemdraw-objects';
-import { fitObjectIds, renameObjectRefs, withoutCdxOnly } from './cdx';
+import { fitObjectIds, hexText, renameObjectRefs, withoutCdxOnly } from './cdx';
 import { CDX_OBJECT } from './chemdraw-names';
 import { arialWidth } from '../text-metrics';
 import { chemDrawSafeText, toSymbolPieces, isSymbolFont, faceFromStyle } from '../richtext';
@@ -34,14 +34,14 @@ import { runsForChemDraw, TEXT_TAG } from '../text/chemdraw-text';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachTag } from '../editor/attached';
 import { chargeBeside, oneCharge } from '../label-charge';
 import { chargeAsUsual, severalAtoms } from '../chem/typed-charge';
-import { aloneGraph, captionSpecies, ionOfOneMass, isListedCation, isLoneCompound, loneIonAsFiled, readSpecies, contactAtom } from '../chem/species';
+import { aloneGraph, captionSpecies, ionOfOneMass, isListedCation, isLoneCompound, loneIonAsFiled, readSpecies, contactAtom, takesContact } from '../chem/species';
 import { mayHaveShapedRing } from '../chem/ring-views';
 import { onContactsOnly, atomStereoText, bareLabel, bondStereoText, fileStereoText, StereoPlacer, PlacedLabel, wedgeEnd } from '../chem/stereo';
 import { flagOwners } from '../chem/chiral-flag';
 import { dataUrl, fromDataUrl, rasterPng } from '../render/images';
 import { itemsToEmf } from '../render/emf';
 import { crystalItems } from '../design/xray';
-import { TORSION_NAMED, BOND_LOOK_TAG, RING_TAG, PAGE_TAG, GUIDES_TAG, ARROW_TEXT_TAG, MAP_LOOK_TAG, ANSWERS_TAG, KEKULE_TAG, HYBRID_TAG, ALT_TAG, FOCAL_TAG, ECOUNT_TAG, CHART_TAG, MATH_TAG, PLATE_TAG, PICTURE_FX_TAG, PICTURE_TAG, PICTURE_TAG_FIELDS, pictureSeen, OWN_PICTURE, OWN_CROP, CIRCLE_TAG, FILL_TAG, FRAME_TAG, ORBITAL_TAG, INSIDE_TAG, STEP_TAG, MAX_STEP_ARROWS, GROUP_TAG, GEO_TAG, MORPH_TAG, TURN_MORPH_TAG, MAP_TAG, PIECE_TAG, FRAME_DATA, frameTexts, BRACKET_PAIR_TAG, PIN_TAG, GLUE_TAG, CURVE_ARROW_TAG, ARROW_LOOK_TAG, DASH_TAG, TURN_TAG, FROM_P_TAG, OLD_ARROW_SIZES, GEO_BOX_ATTR, DOTTED_ATTR, DOTTED_TAG, HIGHLIGHT_TAG, HIGHLIGHT_LOOK_TAG, isOwnFile, SPOKES_TAG, FACE_GUESSED_TAG, SHAPE_WAVY_TAG, STACK_TAG, decodeTags, encodeTags, hoistOwnTags, lowerOwnTags, labelLookOfText, withoutCharge, chargelessSpan, POSITION_ATTRS } from './cdxml';
+import { TORSION_NAMED, BOND_LOOK_TAG, RING_TAG, PAGE_TAG, GUIDES_TAG, ARROW_TEXT_TAG, MAP_LOOK_TAG, ANSWERS_TAG, KEKULE_TAG, HYBRID_TAG, ALT_TAG, FOCAL_TAG, ECOUNT_TAG, CHART_TAG, MATH_TAG, PLATE_TAG, PICTURE_FX_TAG, PICTURE_TAG, PICTURE_TAG_FIELDS, pictureSeen, KEPT_PICTURE_TAG, PICTURE_DATA, OWN_PICTURE, OWN_CROP, CIRCLE_TAG, FILL_TAG, FRAME_TAG, ORBITAL_TAG, INSIDE_TAG, STEP_TAG, MAX_STEP_ARROWS, GROUP_TAG, GEO_TAG, MORPH_TAG, TURN_MORPH_TAG, MAP_TAG, PIECE_TAG, FRAME_DATA, frameTexts, BRACKET_PAIR_TAG, PIN_TAG, GLUE_TAG, CURVE_ARROW_TAG, ARROW_LOOK_TAG, DASH_TAG, TURN_TAG, FROM_P_TAG, OLD_ARROW_SIZES, GEO_BOX_ATTR, DOTTED_ATTR, DOTTED_TAG, HIGHLIGHT_TAG, HIGHLIGHT_LOOK_TAG, isOwnFile, SPOKES_TAG, FACE_GUESSED_TAG, SHAPE_WAVY_TAG, STACK_TAG, decodeTags, encodeTags, hoistOwnTags, lowerOwnTags, labelLookOfText, withoutCharge, chargelessSpan, POSITION_ATTRS } from './cdxml';
 import { stackItems, usesStacking } from '../editor/stacking';
 import { atomDrawn, frameTag } from '../editor/frames';
 import { structuresOver, tableContents } from '../editor/table-figs';
@@ -59,7 +59,7 @@ import { MORE_TAG, atomMore, bondMore, captionMore, arrowMore, shapeMore, labelS
 import { TABLE_TAG, TABLE_PART_TAG, cellLabelText, cellPageBox, gridOf, isTableGroup, savedBorders, tableMarks, type ReadCell, type TableTag } from './cdxml-table';
 import { bondLayer, crossingBondsCached, listedNearMisses } from '../chem/crossing';
 import { chargeShown } from '../chem/pins';
-import { repeatGroups, repeatCount, repeatLabelPlace } from '../chem/polymer';
+import { repeatGroups, repeatCount, repeatLabelPlace, withoutStrays } from '../chem/polymer';
 import { circleIn, circledRingsThroughBond, ellipseAxes, ringBonds, ringCircle } from '../chem/aromatic';
 import { newmanForFile } from '../design/newman';
 import { bondWidths, cleanAnswers, docMapLook, labelBold, type DocStyle } from '../style';
@@ -83,7 +83,7 @@ function mapLookText(doc: Doc): string | null {
 }
 
 /** Numbers in an attribute such as "12.5 30 0". */
-const pts = (v: string | null): number[] => (v ?? '').trim().split(/\s+/).filter(Boolean).map(Number);
+const pts = (v: string | null): number[] => (v ?? '').trim().split(/[\s,]+/).filter(Boolean).map(Number);
 
 
 export interface WriteOptions {
@@ -191,11 +191,20 @@ function stepOwners(steps: Element[], arrowAt: (id: string) => Element | null): 
 }
 
 
+/** Said of a CDXML or CDX file's pictures that ChemDraw shows as gray boxes (fillPicture). */
+export const grayBoxNote = (n: number): string => `ChemDraw shows ${n} picture${n === 1 ? ' as a gray box' : 's as gray boxes'}, since it can't hold ${n === 1 ? 'its' : 'their'} kind of picture; Chemweave keeps the original${n === 1 ? '' : 's'}`;
+
+/** How many pictures a CDXML text has as gray boxes, their own data beside them. */
+export const grayBoxes = (cdxml: string): number => cdxml.split(`"${KEPT_PICTURE_TAG}"`).length - 1;
+
 export function writeCdxml(doc: Doc, opts: WriteOptions = {}): string {
   const w = new CdxmlWriter(doc, opts);
   const text = w.write();
   // (the CDX properties kept from a CDX file go on to CDX and our own clipboard only)
   const out = opts.cdx || opts.own ? text : withoutCdxOnly(text, opts.notes);
+  const boxes = opts.notes ? grayBoxes(out) : 0;
+  if (boxes) opts.notes!.push(grayBoxNote(boxes));
+  if (w.picturesLost) opts.notes?.push(`${w.picturesLost} picture${w.picturesLost === 1 ? ' is' : 's are'} a gray box in the file, since ${w.picturesLost === 1 ? 'its' : 'their'} data couldn't be read`);
   // (a file saved, not a copy: only that is adopted. A kept element the clean-up took out after it
   // was written, its atoms gone, is not in the file)
   if (!opts.own && !opts.cdx) lastKept.set(doc, { text: out, els: writtenEls(out, w.keptEls), kept: doc.kept });
@@ -225,6 +234,9 @@ export function keptWritten(doc: Doc, text: string): (string | null | undefined)
 }
 const lastKept = new WeakMap<Doc, { text: string; els: (string | null | undefined)[]; kept: Doc['kept'] }>();
 
+/** The tag with a picture's own data, on an element that holds a gray box for it (fillPicture). */
+const keptPicture = (e: Element): Element | undefined => kids(e).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === KEPT_PICTURE_TAG);
+
 /** Whether `e` is where the CDXML reader keeps a ChemDraw object it doesn't show (Doc.kept): on a page (any of the file's), or in a group on one. */
 function keptPlace(e: Element, root: Element): boolean {
   for (let p = e.parentElement; p; p = p.parentElement) {
@@ -236,9 +248,13 @@ function keptPlace(e: Element, root: Element): boolean {
 
 /** The attributes of an embedded object that hold a picture Chemweave can show, and all that can hold one. */
 const SHOWN_FORMATS = ['PNG', 'JPEG', 'GIF', 'BMP', 'EnhancedMetafile', 'WindowsMetafile', 'CompressedEnhancedMetafile', 'CompressedWindowsMetafile'];
+/** A gray box, 16 pixels square, for a picture no PNG can be made of (fillPicture). */
+const GRAY_BOX = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAAAAAA6mKC9AAAAFUlEQVR42mOYhQYYZj1FAcNdAA0AAFkA020bspkhAAAAAElFTkSuQmCC';
 const PICTURE_FORMATS = [...SHOWN_FORMATS, 'TIFF', 'OLEObject', 'MacPICT', 'CompressedOLEObject'];
 
 class CdxmlWriter {
+  /** Pictures whose data is of no kind a file can keep (an address, not data): a gray box alone. */
+  picturesLost = 0;
   private x!: XMLDocument;
   private root!: Element;
   private page!: Element;
@@ -530,11 +546,16 @@ class CdxmlWriter {
     const W = p?.w ?? 540, H = p?.h ?? 720;
     if (p?.poster) {
       // ChemDraw's poster: one sheet of its own size (Width, Height); WidthPages and HeightPages only
-      // say how many sheets of paper it prints on (the file's own, else US Letter's)
-      const own = (k: string) => Number(this.page.getAttribute(k)) || 0;
+      // say how many sheets of paper it prints on (the file's own while the poster is the size it was, else as many of the paper it names as it takes, with half-inch margins; US Letter when it names none)
+      const attr = (k: string) => Number(this.page.getAttribute(k)) || 0;
+      const box = nums(this.page.getAttribute('BoundingBox'));
+      const same = (k: string, i: number, v: number) => Math.abs((attr(k) > 10 ? attr(k) : (box[i + 2] ?? 0) - (box[i] ?? 0)) - v) <= 0.5;
+      const kept = same('Width', 0, W) && same('Height', 1, H);
+      const own = (k: string) => (kept ? attr(k) : 0);
+      const paper = paperOf(this.root.getAttribute('MacPrintInfo')), sheet = paper && paper.w > 144 && paper.h > 144 ? { w: paper.w - 72, h: paper.h - 72 } : { w: 540, h: 720 };
       return {
         BoundingBox: `0 0 ${f2(W)} ${f2(H)}`, Width: f2(W), Height: f2(H), DrawingSpace: 'poster', HeaderPosition: '36', FooterPosition: '36',
-        WidthPages: String(own('WidthPages') || Math.max(1, Math.ceil(W / 540))), HeightPages: String(own('HeightPages') || Math.max(1, Math.ceil(H / 720))),
+        WidthPages: String(own('WidthPages') || Math.max(1, Math.ceil((W - 0.5) / sheet.w))), HeightPages: String(own('HeightPages') || Math.max(1, Math.ceil((H - 0.5) / sheet.h))),
       };
     }
     let wp: number, hp: number;
@@ -577,7 +598,7 @@ class CdxmlWriter {
   private pageNeeds(b: Rect | null): boolean {
     const p = this.doc.page;
     if (!p) return false;
-    const bb = (this.page.getAttribute('BoundingBox') ?? '').trim().split(/\s+/).map(Number);
+    const bb = nums(this.page.getAttribute('BoundingBox'));
     if (bb.length !== 4 || !bb.every(isFinite)) return true;
     // a poster (or a page that was one): its own size, three ways
     const poster = this.page.getAttribute('DrawingSpace') === 'poster';
@@ -602,7 +623,7 @@ class CdxmlWriter {
   /** Size the page to the drawing's page, grown to hold the drawing. */
   private sizePage(b: Rect | null): void {
     // (the page as the file had it, before it is sized here)
-    const bb = (this.page.getAttribute('BoundingBox') ?? '').trim().split(/\s+/).map(Number);
+    const bb = nums(this.page.getAttribute('BoundingBox'));
     const wp = Math.max(1, Number(this.page.getAttribute('WidthPages')) || 1), hp = Math.max(1, Number(this.page.getAttribute('HeightPages')) || 1);
     const was = this.doc.source && bb.length === 4 && bb.every(isFinite) ? { w: (bb[2] - bb[0]) / wp, h: (bb[3] - bb[1]) / hp } : null;
     if (!this.page.getAttribute('id')) this.page.setAttribute('id', this.id());
@@ -631,7 +652,7 @@ class CdxmlWriter {
     // the file's own print settings stay while its page is the size it was (a scaled page setup
     // has margins and a print record that don't add up to the page, and they are the user's)
     if (was && Math.abs(was.w - p.w) < 0.5 && Math.abs(was.h - p.h) < 0.5 && this.root.hasAttribute('MacPrintInfo')) return;
-    const m = (this.root.getAttribute('PrintMargins') ?? '').trim().split(/\s+/).map(Number);
+    const m = nums(this.root.getAttribute('PrintMargins'));
     if (paper && m.length === 4 && m.every(isFinite) && Math.abs(paper.w - m[0] - m[2] - p.w) < 1 && Math.abs(paper.h - m[1] - m[3] - p.h) < 1) return;
     // a named paper at its true size (A4 is not a whole number of points), turned to the page
     const sheet = p.name ? SHEETS[p.name] : undefined;
@@ -1723,7 +1744,7 @@ class CdxmlWriter {
     const toLetter = () => !isListedCation(label) && (this.doc.adj.get(a.id) ?? []).some((bid) => { const b = this.doc.bonds.get(bid)!; return !!(b.a1 === a.id ? b.beginAttach : b.endAttach); });
     if (lone && !(g && (readAsWritten(lone, g) || sameMolecule(lone, g) || (elements(lone) === elements(g) && toLetter()))) && this.typedChain(n, a, label, donations, lone)) return;
     // (a hydrogen or ionic bond drawn to no letter of a solvent or reagent, CH3OH or AcCl, is to the atom that takes it: contactAtom)
-    if (lone && g) for (const [bid, j] of this.contactJoins(a, label, g)) joins.set(bid, j);
+    if (g && (lone || (!a.charge && onContactsOnly(this.doc, a.id) && takesContact(a)))) for (const [bid, j] of this.contactJoins(a, label, g)) joins.set(bid, j);
     // (one typed with a raised charge that the label reader reads too, NH4⁺ and Pr³⁺: one atom, not a fragment or a propyl's nickname)
     if ((!g || (g.atoms.length === 1 && /[⁺⁻]/.test(label))) && !severalAtoms(label) && !unreadIon(label, 0, 0) && this.raisedIon(n, a, label)) return;
     // (a complex in square brackets with its counterions, K2[PtCl4] or [Co(NH3)6]Cl3, which reads only as a whole compound: with every atom, not as text)
@@ -1736,8 +1757,8 @@ class CdxmlWriter {
     const heavy = (!a.group || readAsWritten(diatomic ?? labelGraph(label, bonds), g)) && g.atoms.length === 1 && !g.atoms[0].dummy && toks.every((t) => t.kind === 'el') && !donations.size && ![...joins.values()].some((j) => j.dative);
     // (O2, O3 or N2 typed with its − on it, with no bonds: every atom of the ion, as with the charge beside it)
     if (heavy && this.typedChain(n, a, label, donations)) return;
-    // (H2+, H2− and H3+ are more than one atom: not one hydrogen with that charge)
-    if (heavy && /^[HDT]\d[+\-−]$/.test(label.trim())) { n.removeAttribute('Element'); n.setAttribute('NodeType', 'Unspecified'); return; }
+    // (H2+, H2− and H3+ are more than one atom: not one hydrogen with that charge, as H1+ is)
+    if (heavy && /^[HDT][02-9][+\-−]$/.test(label.trim())) { n.removeAttribute('Element'); n.setAttribute('NodeType', 'Unspecified'); return; }
     if (heavy) {
       // e.g. "NH" typed as a label: an element with its hydrogens
       n.setAttribute('Element', String(g.atoms[0].z));
@@ -1754,6 +1775,8 @@ class CdxmlWriter {
       // (not an O−, C− or N+ on its own with no hydrogens written: with its charge beside it, it is read as hydroxide, methanide or ammonium)
       const bare = !(this.doc.adj.get(a.id) ?? []).length && gainsHydrogens(g.atoms[0]);
       if (!a.charge && g.atoms[0].charge && !bare) n.setAttribute('Charge', String(g.atoms[0].charge));
+      // (D and T by their mass, for a program that goes by the element and not the text; not an atom of either all alone, which with a mass beside it reads as HD)
+      if (g.atoms[0].iso && !a.isotope && (g.atoms[0].charge || a.charge || (this.doc.adj.get(a.id) ?? []).length)) n.setAttribute('Isotope', String(g.atoms[0].iso));
       return;
     }
     // (a CO on a metal is carbon monoxide giving its lone pair, C⁻≡O⁺ with no hydrogen, as the molfile
@@ -2124,7 +2147,8 @@ class CdxmlWriter {
     const ours = (g: Element) => ['SRU', 'MultipleGroup'].includes(g.getAttribute('BracketUsage') ?? '');
     const old = [...this.page.getElementsByTagName('bracketedgroup')].filter(ours);
     const elId = (kind: Kind, id: number, names: string[]) => this.source(kind, id, names)?.getAttribute('id') ?? String(id);
-    const made = repeatGroups(this.doc).filter((g) => g.inner.length).map((g) => {
+    const groups = repeatGroups(this.doc).filter((g) => g.inner.length);
+    const made = withoutStrays(this.doc, groups).map((g) => {
       // (a count of 0, which no Multiple Group has, is kept as the label it is)
       const count = g.count || null;
       const e = this.el('bracketedgroup', {
@@ -2134,26 +2158,31 @@ class CdxmlWriter {
       const shapes = g.other.id === g.label.id ? [g.label] : [g.label, g.other];
       shapes.forEach((sh) => {
         const att = this.el('bracketattachment', { id: '', GraphicID: elId('s', sh.id, ['graphic']) });
-        for (const c of g.crossing.filter((x) => x.spine === (sh.id === g.label.id ? 0 : 1) || shapes.length === 1)) {
+        // (a hydrogen bond only touches another structure: not listed, also where nothing else crosses the brackets)
+        for (const c of g.crossing.filter((x) => this.doc.bonds.get(x.bond)?.display !== 'hydrogen').filter((x) => x.spine === (sh.id === g.label.id ? 0 : 1) || shapes.length === 1)) {
           att.appendChild(this.el('crossingbond', { id: '', BondID: elId('b', c.bond, ['b']), InnerAtomID: this.nodeId(c.inner) }));
         }
         e.appendChild(att);
       });
       return e;
     });
+    const objects = (e: Element) => (e.getAttribute('BracketedObjectIDs') ?? '').trim().split(/\s+/).sort().join(' ');
     // the same groups as before: leave the file as it was. Compared in any order (ChemDraw often
     // lists the closing bracket first), with the bonds crossing the brackets taken together, and a
     // file's group that lists only some of the crossing bonds counted as the same
-    const attrs = (e: Element) => [e.getAttribute('BracketUsage'), e.getAttribute('SRULabel'), e.getAttribute('RepeatCount'),
-      (e.getAttribute('BracketedObjectIDs') ?? '').trim().split(/\s+/).sort().join(' ')].join('|');
+    // (with a hydrogen that is bonded to nothing or a hydrogen bond listed too, which is no part of the group: that says the same)
+    const extra = made.map((e, i) => ({ e, ids: new Set(groups[i].inner.map((id) => this.nodeId(id))), bonds: groups[i].crossing.map((c) => `${elId('b', c.bond, ['b'])}:${this.nodeId(c.inner)}`) }));
+    const attrs = (e: Element, m?: Element) => {
+      const all = m && extra.find((x) => x.e === m)!.ids, own = new Set(m ? objects(m).split(' ') : []);
+      return [e.getAttribute('BracketUsage'), e.getAttribute('SRULabel'), e.getAttribute('RepeatCount'), objects(e).split(' ').filter((id) => own.has(id) || !all?.has(id)).join(' ')].join('|');
+    };
     const graphics = (e: Element) => [...e.getElementsByTagName('bracketattachment')].map((x) => x.getAttribute('GraphicID')).sort().join(' ');
     const crossings = (e: Element) => new Set([...e.getElementsByTagName('crossingbond')].map((x) => `${x.getAttribute('BondID')}:${x.getAttribute('InnerAtomID')}`));
-    const same = (o: Element, m: Element) => attrs(o) === attrs(m) && graphics(o) === graphics(m) && [...crossings(o)].every((c) => crossings(m).has(c));
+    const same = (o: Element, m: Element) => attrs(o, m) === attrs(m) && graphics(o) === graphics(m) && [...crossings(o)].every((c) => crossings(m).has(c) || extra.find((x) => x.e === m)!.bonds.includes(c));
     const left = [...made];
     if (old.length === made.length && old.every((o) => { const i = left.findIndex((m) => same(o, m)); if (i < 0) return false; left.splice(i, 1); return true; })) return;
     // (what ChemDraw keeps on a group that isn't edited here, its head-to-tail or head-to-head pattern
     // and flip type, carried over from the file's group with the same brackets or the same atoms)
-    const objects = (e: Element) => (e.getAttribute('BracketedObjectIDs') ?? '').trim().split(/\s+/).sort().join(' ');
     const sharesGraphic = (o: Element, m: Element) => { const g = new Set(graphics(o).split(' ').filter(Boolean)); return graphics(m).split(' ').some((x) => g.has(x)); };
     // (a file's group with the same atoms first; one sharing a bracket only while it also shares an
     // atom, so a bracket moved onto another chain doesn't take its old group's pattern there; each
@@ -2654,7 +2683,7 @@ class CdxmlWriter {
       const dx = p[0] - o.tail.x, dy = p[1] - o.tail.y;
       return { x: r.tail.x + dx * kx - dy * ky, y: r.tail.y + dx * ky + dy * kx };
     };
-    const xyz = (k: string) => (e.getAttribute(k) ?? '').trim().split(/\s+/).map(Number);
+    const xyz = (k: string) => nums(e.getAttribute(k));
     const [c, ma, mi] = ['Center3D', 'MajorAxisEnd3D', 'MinorAxisEnd3D'].map(xyz);
     if ([c, ma, mi].some((p) => p.length < 2 || p.some((v) => !Number.isFinite(v)))) return false;
     // (half an ellipse an earlier version of this program saved gets the sign of its side: savedHalfWay)
@@ -2892,8 +2921,14 @@ class CdxmlWriter {
     if (e && o) {
       // (a lone pair's pin is worked out again when the file is opened)
       // (a picture the file holds only in this program's own form: a CDX file, which can't, gets a PNG of it)
-      if (this.opts.cdx && s.kind === 'picture' && s.src && !PICTURE_FORMATS.some((k) => e.hasAttribute(k)) && this.fillPicture(e, s, true)) { this.changed = true; return; }
+      if (this.opts.cdx && s.kind === 'picture' && s.src && !PICTURE_FORMATS.some((k) => e.hasAttribute(k))) { this.fillPicture(e, s, true); this.changed = true; return; }
       if (s.kind === 'oval') this.mendBox(e, o);
+      // (the data of a picture that another program has put its own in the place of goes: left, it would say a gray box is
+      // there, and the old picture would come back once this one is moved)
+      let data = s.kind === 'picture' && o.src ? keptPicture(e) : undefined;
+      if (data && data.getAttribute('Value') !== o.src) { e.removeChild(data); data = undefined; this.changed = true; }
+      // (a picture saved as a gray box while it was still loading: its PNG goes in once there is one)
+      if (s.kind === 'picture' && s.src && s.src === o.src && data && this.pngOf(s)) { this.fillPicture(e, s, true); this.changed = true; return; }
       if (sameExcept(s, o, ['pin'])) return;
       const dx = s.x1 - o.x1, dy = s.y1 - o.y1;
       if (sameExcept(s, { ...o, x1: o.x1 + dx, y1: o.y1 + dy, x2: o.x2 + dx, y2: o.y2 + dy }, ['pin'])) shift(e, dx, dy);
@@ -2903,7 +2938,7 @@ class CdxmlWriter {
       // a copied stand-in for a picture this program can't show has no picture to write
       if (s.picture || !s.src) return;
       const g = this.el('embeddedobject', { id: s.id });
-      if (!this.fillPicture(g, s, true)) return;
+      this.fillPicture(g, s, true);
       this.page.appendChild(g);
     } else {
       const g = this.el('graphic', { id: s.id });
@@ -3426,12 +3461,24 @@ class CdxmlWriter {
   }
 
   /**
+   * An SVG or WebP picture as a PNG at about 300 dpi, or null: one of a kind the browser can't show
+   * (a TIFF), a damaged one, or one still loading.
+   */
+  private pngOf(s: Shape): string | null {
+    if (!s.src || !/^data:image\//i.test(s.src)) return null;
+    const w = Math.abs(s.x2 - s.x1), h = Math.abs(s.y2 - s.y1), k = Math.min(300 / 72, 4000 / Math.max(w, h, 1));
+    // (on white: ChemDraw shows a PNG's see-through parts as black)
+    return (this.opts.raster ?? ((src, pw, ph) => rasterPng(src, pw, ph, '#ffffff')))(s.src, Math.max(1, w * k), Math.max(1, h * k));
+  }
+
+  /**
    * A picture as ChemDraw keeps it: its place, and the picture itself (PNG, JPEG, GIF, BMP or a
    * Windows metafile; when the picture changed, the copies ChemDraw kept beside the old one go).
-   * ChemDraw has no cropping, so files show the whole picture. False when there is nothing
-   * ChemDraw could show.
+   * ChemDraw has no cropping, so files show the whole picture. One no PNG can be made of (a TIFF, or
+   * an SVG still loading) is never left out: ChemDraw gets a gray box in its place, and the picture's own
+   * data goes in a tag beside it, so it opens here as it was.
    */
-  private fillPicture(e: Element, s: Shape, replace: boolean): boolean {
+  private fillPicture(e: Element, s: Shape, replace: boolean): void {
     // the unturned frame, and the turn as ChemDraw keeps it (degrees × 65536)
     this.set(e, 'BoundingBox', box({ x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) }));
     const turn = (((s.rot ?? 0) % 360) + 360) % 360;
@@ -3445,9 +3492,7 @@ class CdxmlWriter {
           const { mime, bytes } = fromDataUrl(src);
           const attr = types[mime];
           if (!attr) return false;
-          const hex: string[] = [];
-          for (const b of bytes) hex.push((b < 16 ? '0' : '') + b.toString(16));
-          this.set(e, attr, hex.join('').toUpperCase());
+          this.set(e, attr, hexText(bytes));
           return true;
         } catch {
           // not a picture this program made; nothing to write
@@ -3465,20 +3510,29 @@ class CdxmlWriter {
       }
       // an equation or SVG or WebP picture: ChemDraw gets a PNG of it, at about 300 dpi (the
       // equation itself rides along in its tag, and our own clipboard keeps the original)
-      if (!png && /^data:image\//.test(s.src)) {
-        const w = Math.abs(s.x2 - s.x1), h = Math.abs(s.y2 - s.y1), k = Math.min(300 / 72, 4000 / Math.max(w, h, 1));
-        // (on white: ChemDraw shows a PNG's see-through parts as black)
-        const made = (this.opts.raster ?? ((src, pw, ph) => rasterPng(src, pw, ph, '#ffffff')))(s.src, Math.max(1, w * k), Math.max(1, h * k));
+      if (!png) {
+        const made = this.pngOf(s);
         png = !!made && put(made);
       }
       png ||= emf;
+      const old = keptPicture(e);
+      if (old) e.removeChild(old);
+      // (our own clipboard has the picture itself, below)
+      if (!png && !this.opts.own) {
+        put(GRAY_BOX);
+        if (!PICTURE_DATA.test(s.src)) this.picturesLost++;
+        else e.appendChild(this.el('objecttag', { TagType: 'String', Name: KEPT_PICTURE_TAG, Value: s.src, Visible: 'no' }));
+      }
     } else png = exact = SHOWN_FORMATS.some((k) => e.hasAttribute(k));
     for (const c of kids(e)) if (c.nodeName === 'objecttag' && [CHART_TAG, MATH_TAG, PICTURE_FX_TAG, ALT_TAG, PLATE_TAG, PICTURE_TAG].includes(c.getAttribute('Name') ?? '')) e.removeChild(c);
     // its frame look, see-through amount, name, hidden, locked and link, and what picture was
     // written (G1-10, G1-14)
     const settings: Record<string, unknown> = {};
     for (const k of PICTURE_TAG_FIELDS) if (s[k] !== undefined && s[k] !== false) settings[k] = s[k];
-    if (Object.keys(settings).length || s.chart || s.math || s.plate) {
+    // (and the size in pixels of one kept as its own data, which a gray box doesn't say)
+    const boxed = !!keptPicture(e);
+    if (boxed && s.px) settings.px = { w: s.px.w, h: s.px.h };
+    if (Object.keys(settings).length || s.chart || s.math || s.plate || boxed) {
       const seen = pictureSeen(e);
       e.appendChild(this.el('objecttag', { TagType: 'String', Name: PICTURE_TAG, Value: JSON.stringify(seen ? { ...settings, seen } : settings), Visible: 'no' }));
     }
@@ -3492,7 +3546,6 @@ class CdxmlWriter {
       const c = s.crop;
       this.set(e, OWN_CROP, c && (c.l || c.t || c.r || c.b) ? [c.l, c.t, c.r, c.b].map((v) => +v.toFixed(5)).join(' ') : null);
     }
-    return png || (!!this.opts.own && !!s.src);
   }
 
   /** ChemDraw's FadePercent for a box or oval filled with a white tint of its own colour, or null. */
@@ -4387,7 +4440,7 @@ class CdxmlWriter {
         if (k.nodeName !== 'objecttag') continue;
         const name = k.getAttribute('Name');
         if (name === MORE_TAG) old = k;
-        else if (name === 'stereo') { const t = this.child(k, 't'); const [x, y] = (t?.getAttribute('p') ?? '').trim().split(/\s+/).map(Number); stereo = t && { text: t.textContent ?? '', size: Number(this.child(t, 's')?.getAttribute('size') ?? NaN), dx: x - from.x, dy: y - from.y }; }
+        else if (name === 'stereo') { const t = this.child(k, 't'); const [x, y] = nums(t?.getAttribute('p') ?? null); stereo = t && { text: t.textContent ?? '', size: Number(this.child(t, 's')?.getAttribute('size') ?? NaN), dx: x - from.x, dy: y - from.y }; }
       }
       return { stereo, old };
     };
@@ -4405,7 +4458,7 @@ class CdxmlWriter {
       if (Number(e.getAttribute('WordWrapWidth')) > 0) return undefined;
       const j = e.getAttribute('Justification') ?? e.getAttribute('CaptionJustification');
       if (j !== 'Center' && j !== 'Right' && j !== 'Full') return undefined;
-      const bb = (e.getAttribute('BoundingBox') ?? '').trim().split(/\s+/).map(Number);
+      const bb = nums(e.getAttribute('BoundingBox'));
       return bb.length === 4 && bb.every(Number.isFinite) ? Math.abs(bb[2] - bb[0]) : undefined;
     };
     // a bond's order among the bonds it crosses as written (zPrint)
@@ -4742,8 +4795,9 @@ function pagesByGridPlace(pages: Element[]): { places: Map<string, Element>; row
   return out.size === pages.length ? { places: out, rows: grid.rows.length, cols: grid.cols.length } : null;
 }
 
+/** The numbers of a place or box as the file has them, split as placesOf splits them ("100 200" or "100,200"). */
 function nums(v: string | null): number[] {
-  return v ? v.trim().split(/\s+/).map(Number) : [];
+  return v?.trim() ? v.trim().split(/[\s,]+/).map(Number) : [];
 }
 
 function rgbHex(c: Element): string {

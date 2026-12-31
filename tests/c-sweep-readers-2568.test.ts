@@ -100,7 +100,8 @@ describe('A page of a PDF that does not start at 0', () => {
     const cuts: number[][] = [];
     const pdf = { spans: async () => [span('2a 1H NMR (500 MHz, CDCl3)', 700, 900, 40), span('8 7 6 5 4 3 2 1 0', 650, 1150, 770)], size: async () => [600, 800, 612], cut: async (_n: number, box: number[]) => { cuts.push(box); return { data: new Uint8Array([1]), ext: '.png' }; } } as unknown as PdfPages;
     await pdfSpectra(pdf, { ...newPlan(), compounds: [newCompound('2a', '')] }, [1]);
-    expect(cuts.map((b) => [b[0], b[2]])).toEqual([[644, 1156]]);
+    // (its whole width, from its left edge: trimmed to the ink when it is cut)
+    expect(cuts.map((b) => [b[0], b[2]])).toEqual([[612, 1212]]);
   });
 });
 

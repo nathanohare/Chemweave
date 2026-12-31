@@ -4,6 +4,8 @@
 // by a part of a structure drawn as a query. The panel on the right shows what the selected
 // cell holds and how its value was worked out.
 
+import { focusWhenShown } from './focus-shown';
+import { commandRun } from '../last-commands';
 import { cssEscape, tickMenuItems } from './escape';
 import { buttonFor, under } from './command-button';
 import { copyTurnNow } from '../io/clipboard';
@@ -34,6 +36,7 @@ import { PROPERTIES, MolProps, propertyValue } from '../sheet/properties';
 import { FORMATS, changeDecimals, describeFormat, formatValue, TOO_LARGE } from '../sheet/numfmt';
 import { filterText, filterTest } from '../sheet/filter-value';
 import { UNITS, unitFormat } from '../sheet/units';
+import { isEngineMessage } from '../chem/client';
 import { isError, CellError, ChemistryEngineError, Value, readTyped } from '../sheet/values';
 import { readDateTime } from '../sheet/dates';
 import { anyElement, holdsCompound, isotopeCell, listedPeaks, noAtoms, readsAsFormula, type IsotopeSource } from '../sheet/isotopes';
@@ -66,7 +69,7 @@ import { nameProblem } from '../sheet/names';
 import { cellMarks, type SparkLimitsKept } from '../sheet/print-marks';
 import { blockHasStructure, fillsOnSpill, spillText, structureOnSpill, type SpillHit } from '../sheet/spill-guard';
 import { blockExtras, pasteExtras } from '../sheet/paste-extras';
-import { blockHolds, coveredMerges, pasteSpecial, goToSpecial, underMergeText, type PasteSpecialOptions, type SpecialKind } from '../sheet/data-tools';
+import { blockHolds, coveredMerges, pasteSpecial, goToSpecial, SORT_MERGED, underMergeText, type PasteSpecialOptions, type SpecialKind } from '../sheet/data-tools';
 import { SheetFormulas } from './sheet-formulas-ui';
 import { SheetAnalysis } from './sheet-analysis-ui';
 import { SheetPivots } from './sheet-pivot-ui';
@@ -153,7 +156,8 @@ export interface SheetModeHost {
   /** The Draw tab's pens. */
   ink?: InkPens;
   /** Open the drawing tools on a structure (null to draw a new one). `done` gets the drawing, or null when cancelled. */
-  editStructure(contents: Contents | null, title: string, done: (c: Contents | null) => void): void;
+  /** `search`: a structure to look for, which goes in no cell. */
+  editStructure(contents: Contents | null, title: string, done: (c: Contents | null) => void, search?: boolean): void;
   /** A key the sheet doesn't use itself (menu commands, hotkeys). True when it did something. */
   key(e: KeyboardEvent): boolean;
   /** A ribbon command the sheet doesn't run itself (Format Painter, Insert Symbol: the same in every mode). */
@@ -162,7 +166,9 @@ export interface SheetModeHost {
   changed(book?: Workbook): void;
   /** Whether the workbook is still open in a tab (for work that finishes after an await). */
   isOpen(book: Workbook): boolean;
-  /** A polymer's SMILES, which says which atoms repeat; undefined for a structure that isn't one, null for one that can't be written. */
+  /** Bring a tab to the front; the answer brings back the one that showed (null: it was closed). */
+  showTab?(tab: Tab): (() => void) | null;
+  /** A polymer's SMILES, which says which atoms repeat; undefined for a structure that isn't one, null for one that can't be written. Rejects when the chemistry engine gives no answer. */
   polymerSmiles?(c: Contents, style: DocStyle): Promise<string | null | undefined>;
   /** A name or SMILES as a drawing in this style (`smilesOnly`: SMILES or a molfile, never read as a name). */
   /** `query`: the atom lists and query bonds the reading found, with their note (one of `notes`), for a column to add up. */
@@ -319,6 +325,7 @@ export class SheetMode {
       drawn: () => this.notes.layout(),
       dropDown: (r, c, at) => this.validation.dropDown(r, c, at),
       invalid: (rule, text) => this.validation.alert(rule, text),
+      holdTab: () => { const t = this.tab; return () => (t && this.host.showTab?.(t)) ?? null; },
       typed: (r, c, text) => void this.typedStructure(r, c, text),
       cancelCopy: (cutOnly) => { if (!cutOnly || this.clip?.cut) this.clip = null; },
     });
@@ -528,7 +535,8 @@ export class SheetMode {
     this.view.show(wb, (tab?.sheetState as ReturnType<SheetView['state']>) ?? null);
     if (wb) {
       this.selectionChanged();
-      requestAnimationFrame(() => this.view.focus());
+      // (a box someone went to while the sheet was first drawn, as in the window of templates, keeps the keyboard)
+      focusWhenShown(() => { if (this.tab === tab) this.view.focus(); });
     }
   }
 
@@ -554,7 +562,7 @@ export class SheetMode {
 
   /** Whether typing is still held out of its cell by a data validation alert. */
   typingHeld(): boolean {
-    return !!this.tab?.book && this.view.typingHeld;
+    return this.view.typingHeld;
   }
 
   /** Whether a cell is being typed in (in the cell or the formula bar). */
@@ -966,6 +974,7 @@ export class SheetMode {
 
   /** Sheet commands (from the ribbon, the menus and keys). False when the name isn't one. */
   run(name: string): boolean {
+    commandRun(name);
     const v = this.view;
     if (!this.book || !v.sheet) return false;
     const a = v.sheet.styleAt(v.sel.active.r, v.sel.active.c) ?? {};
@@ -1675,8 +1684,14 @@ export class SheetMode {
     // (a sort of these rows, or its Undo or Redo, moves them even where equal values change places; a sort elsewhere after
     // one of these rows doesn't)
     const now = c.sheet.lastSort, was = c.sort;
-    const moved = now === was ? [] : now && now.before === was ? [now] : was && was.before === now ? [was] : [now, was];
-    const sorted = moved.some((x) => !!x && rangesOverlap(x, c.range));
+    const moved = now?.id === was?.id ? [] : now && now.before === (was?.id ?? 0) ? [now] : was && was.before === (now?.id ?? 0) ? [was] : [now, was];
+    const sorted = moved.some((x) => {
+      if (!x || !rangesOverlap(x, c.range)) return false;
+      const [from, to] = x.across ? [c.range.c1, c.range.c2] : [c.range.r1, c.range.r2];
+      if (to - from > x.lines.size) return [...x.lines].some((i) => i >= from && i <= to);
+      for (let i = from; i <= to; i++) if (x.lines.has(i)) return true; // bounded: the lines that moved
+      return false;
+    });
     c.sort = now;
     if (!sorted && c.sheet.wb.sheets.includes(c.sheet) && sameCells(c.cells, cellsIn(c.sheet, c.range))) return;
     this.endCut();
@@ -1721,7 +1736,7 @@ export class SheetMode {
     // (above or left of each block selected, as many as it has)
     const lines = selectedLines(lineAreas(v.areas(), kind), kind, (a) => (kind === 'row' ? a.r2 - a.r1 : a.c2 - a.c1) + 1);
     // as Excel does, nothing is inserted (and nothing is undone) when it would push something off the sheet
-    if (v.sheet?.insertLosesData(kind, lines[lines.length - 1].at, lines.reduce((a, x) => a + x.n, 0))) {
+    if (v.sheet?.insertsLoseData(kind, [...lines].reverse())) {
       this.host.flash(SHIFT_OFF_SHEET, 8000);
       return;
     }
@@ -1977,6 +1992,7 @@ export class SheetMode {
     const t = this.tableAt();
     if (t && t.data.r2 < t.data.r1) { this.host.flash('There are no rows of data to sort.'); return; }
     if (!t || t.data.r2 <= t.data.r1) { this.host.flash('Click in a table (or select the rows) to sort it.'); return; }
+    if (s.sortStopped(t.data)) { this.host.flash(SORT_MERGED, 6000); return; }
     const col = Math.min(Math.max(v.sel.active.c, t.data.c1), t.data.c2);
     const ready = this.sortReady(s, [{ ...t.data, c1: col, c2: col }]);
     if (ready !== true && !(await ready)) return;
@@ -2124,7 +2140,7 @@ export class SheetMode {
       if (now === undefined) { this.host.flash('The column was deleted meanwhile, so nothing was filtered.', 6000); return; }
       if (!c.atoms.length) { if (old) void this.setCondition(now, null); return; }
       void this.setCondition(now, { kind: 'substructure', query: c }, start);
-    });
+    }, true);
   }
 
   private freezeHeader(): void {
@@ -2223,7 +2239,9 @@ export class SheetMode {
       list.className = 'fm-values';
       const allowed = cond?.kind === 'values' ? new Set(cond.allowed) : null;
       const boxes: HTMLInputElement[] = [];
-      const everyValue = [...seen.keys()].sort((a, b) => (a === '' ? 1 : b === '' ? -1 : a.localeCompare(b, undefined, { numeric: true })));
+      // (one collator for them all: localeCompare makes its own for each pair, 16 s for 200,000 texts)
+      const order = new Intl.Collator(undefined, { numeric: true });
+      const everyValue = [...seen.keys()].sort((a, b) => (a === '' ? 1 : b === '' ? -1 : order.compare(a, b)));
       // a long list shows its first values; the others have no box: they follow (Select All)
       const sorted = everyValue.slice(0, FILTER_LIST_MAX);
       const listed = new Set(sorted);
@@ -2333,8 +2351,7 @@ export class SheetMode {
     const stop = () => { unwatch(); for (const p of [place, ...copies]) p.stop(); };
     this.host.editStructure(cell?.structure?.contents ?? null, `Structure in ${cellName(r, c)}${wb.sheets.length > 1 ? ` (${s.name})` : ''}`, (contents) => {
       // (nor on a sheet deleted while the drawing window was open)
-      if (!contents) stop();
-      if (!contents || this.book !== wb || !wb.sheets.includes(s)) return;
+      if (!contents || this.book !== wb || !wb.sheets.includes(s)) { stop(); return; }
       // (OK with the drawing unchanged changes nothing: a structure read from a file keeps the
       // record it was read from, one that couldn't be drawn included)
       // (rows or columns put in or taken out while it was open: the drawing goes back to the structure it came from, wherever that is now)
@@ -2513,12 +2530,14 @@ export class SheetMode {
       const d = s.colDefs.get(c);
       return !!d && r >= d.firstRow && r <= (last ??= lastRowBesides(s, R, skip));
     };
+    // (the cells unseen under a merged block hold what they held before)
+    const under = s.underMerge(R);
     scan: for (let r = R.r1; r <= Math.min(R.r2, s.lastRow); r++) {
       // (nothing was pasted in the rows a filter hides)
       if (skip(r)) continue;
       for (let c = R.c1; c <= Math.min(R.c2, s.lastCol); c++) {
         const cell = s.cell(r, c);
-        if (cell?.structure || !cell?.input || calculated(r, c)) continue;
+        if (cell?.structure || !cell?.input || under(r, c) || calculated(r, c)) continue;
         if (!smilesCandidate(cell.input)) continue;
         // (only the first 500 are drawn: the others stay as text)
         if (texts.length >= PASTED_SMILES_MAX) { more = true; break scan; }
@@ -2836,7 +2855,9 @@ export class SheetMode {
       const v = s.values.get(keyOf(r, col));
       if (s.cell(r, col)?.structure || (typeof v === 'string' && r > region.r1)) { first = r; break; }
       // (without a header, the first row's SMILES is the first compound)
-      if (typeof v === 'string' && v && r === region.r1 && !this.hasHeader(s, region) && (region.r2 === region.r1 || writtenAsSmiles(v))) { first = r; break; }
+      // (NO over more SMILES is hydroxylamine: a heading for numbers, No., would stand over numbers)
+      const under = r === region.r1 ? s.values.get(keyOf(r + 1, col)) : undefined;
+      if (typeof v === 'string' && v && r === region.r1 && !this.hasHeader(s, region) && (region.r2 === region.r1 || writtenAsSmiles(v, v.trim() === 'NO' && typeof under === 'string' && writtenAsSmiles(under)))) { first = r; break; }
     }
     if (first < 0) first = region.r1 + (this.hasHeader(s, region) ? 1 : 0);
     // (no title over the cells above when the compounds start where the block does)
@@ -3207,6 +3228,8 @@ export class SheetMode {
     // (moved in from the side it is set to, as in the grid; wrapped text keeps that room on both sides, so its lines break where the grid's do)
     const side = st?.align ?? formatValue(v ?? null, st?.numFmt).align;
     const pad = fit && st?.indent && !st.rotate && side !== 'center' && drawn === null && text ? Math.min(textPad(st, side), Math.floor(fit.w / (st.wrap && !num ? 2 : 1))) : 0;
+    // (copied: as Excel's own HTML says it, in characters and as room)
+    if (!fit && st?.indent && st.indent > 0 && st.indent <= 250 && !st.rotate && side !== 'center') css.push(`padding-${side === 'right' ? 'right' : 'left'}:${textPad(st, side) - 3}px`, `mso-char-indent-count:${Math.round(st.indent)}`);
     if (pad) css.push(st?.wrap && !num ? `padding:0 ${pad}px` : `padding-${side === 'right' ? 'right' : 'left'}:${pad}px`);
     if (fit && st?.rotate && drawn === null && text) {
       // turned text, where the grid has it: its middle placed in the cell, then turned about it
@@ -3217,7 +3240,7 @@ export class SheetMode {
       shown = `<span class="sp-turned" style="${own.join(';')}">${stacked ? [...line].map(esc).join('<br>') : esc(line)}</span>`;
     }
     // (printing: the text's own look, without the cell's fill, marks and borders, for the part of it over another cell)
-    const own = fit ? { look: quoted(css.filter((x) => !/^(?:background|border|padding)/.test(x))), ...(pad ? { indent: Math.max(0, pad - 3) } : {}), paint: quoted(css.filter((x) => /^(?:background:|border-)/.test(x))) } : {};
+    const own = fit ? { look: quoted(css.filter((x) => !/^(?:background|border|padding)/.test(x))), ...(pad ? { indent: Math.max(0, pad - 3) } : {}), paint: quoted(css.filter((x) => /^(?:background(?:-[a-z]+)?:|border-)/.test(x))) } : {};
     return { ...own, attrs: `${num ? ` x:num="${v}"` : ''}${css.length ? ` style="${quoted(css)}"` : ''}`, body: drawn ?? shown };
   }
 
@@ -3458,12 +3481,12 @@ export class SheetMode {
     const s = v.sheet;
     const wb = this.book;
     if (!s || !wb || !this.finishTyping()) return;
-    const ink = what === 'all' ? this.pageInk?.paste(e) ?? false : false;
-    if (ink === true || (ink && await ink)) { if (!this.canInk()) this.host.flash('Ink is drawn on a sheet, not on a dashboard.'); return; }
-    if (v.sheet !== s) return;
     // (the cell and range asked for: reading the clipboard can take a while, and another sheet be showing by then)
     const at = { ...v.sel.active };
     const R = { ...v.sel.range };
+    const ink = what === 'all' ? this.pageInk?.paste(e) ?? false : false;
+    if (ink === true || (ink && await ink)) { if (!this.canInk()) this.host.flash('Ink is drawn on a sheet, not on a dashboard.'); return; }
+    if (v.sheet !== s) return;
     const read = await this.readBlock(e, wb);
     if (!read) return;
     const { got, fromClip, block } = read;
@@ -3497,8 +3520,12 @@ export class SheetMode {
       const merge = block.rows * block.cols > 1 ? s.mergeAt(R.r1, R.c1) : null;
       const oneCell = !!merge && merge.r1 === R.r1 && merge.c1 === R.c1 && merge.r2 === R.r2 && merge.c2 === R.c2;
       const selRows = oneCell ? 1 : R.r2 - R.r1 + 1, selCols = oneCell ? 1 : R.c2 - R.c1 + 1;
-      const timesR = !once && selRows % block.rows === 0 && selRows < MAX_ROWS ? selRows / block.rows : 1;
-      const timesC = !once && selCols % block.cols === 0 && selCols < MAX_COLS ? selCols / block.cols : 1;
+      let timesR = !once && selRows % block.rows === 0 && selRows < MAX_ROWS ? selRows / block.rows : 1;
+      let timesC = !once && selCols % block.cols === 0 && selCols < MAX_COLS ? selCols / block.cols : 1;
+      // (whole columns are read as far as the cells in use: pasted on as many whole columns, they go in once)
+      const F = block.extras?.full;
+      if (F && F.r1 === 0 && F.r2 >= MAX_ROWS - 1 && selRows >= MAX_ROWS && selCols === F.c2 - F.c1 + 1) timesC = 1;
+      if (F && F.c1 === 0 && F.c2 >= MAX_COLS - 1 && selCols >= MAX_COLS && selRows === F.r2 - F.r1 + 1) timesR = 1;
       // (as many cells as a copy takes at most, a block alone or repeated: more would keep the sheet busy for minutes)
       if (timesR * timesC * block.rows * block.cols > MAX_BLOCK_CELLS) { this.host.flash('That is too many cells to paste at once. Copy fewer cells, or select fewer to fill.'); return null; }
       const top = R.r1, left = R.c1;
@@ -3522,6 +3549,8 @@ export class SheetMode {
       if (split) { this.host.flash(`The cut cells would cover part of the data table in ${rangeName(split)}, and part of a data table can’t be changed. Paste them somewhere else.`, 6000); return null; }
       const input = cut && cut.sheet.dataTableInputLeft(cut.range, s);
       if (input) { this.host.flash(`The cut data table tries its values in ${rangeName(input)}, which is not among the cells cut. Cut that cell too, or paste on the same sheet.`, 7000); return null; }
+      const hidden = cut && cut.sheet.dataTableInputUnder(cut.range, s, top - cut.range.r1, left - cut.range.c1);
+      if (hidden) { this.host.flash(`The cut data table tries its values in ${rangeName(hidden)}, which it would cover there. Paste it somewhere else.`, 6000); return null; }
       // copied cells that would run off the sheet aren't pasted at all either (as in Excel), rather than only the part that fits
       if (target.r2 >= MAX_ROWS || target.c2 >= MAX_COLS) {
         this.host.flash('The copied cells don\'t fit there: they would run past the edge of the sheet. Select a cell further up or to the left.', 6000);
@@ -3551,12 +3580,13 @@ export class SheetMode {
     const held = this.clip;
     // (asked about its labels once nothing else is in the way, and looked at again after the answer, as cells may have changed meanwhile)
     if (what !== 'formats' && blockHasStructure(to.b)) {
-      const { target: T, out: hidden, under: below } = to;
+      const { target: T, out: hidden, under: below } = to, ended = cutClip && cutClip !== held ? cutClip : null, was = ended && cellsIn(ended.sheet, ended.range);
       if (!(await this.blockLabelsFree(to.b, fromClip, wb, s, (r, c) => inRange(T, r, c) && !hidden(r) && !below(r, c)))) return;
       // (cut cells changed while the question was open are copied, not moved, as when changed before the paste)
       this.endStaleCut();
       // (and so are those of a cut given up, or followed by another copy, meanwhile)
-      if (cutClip && this.clip !== held) cutClip = null;
+      // (or, where typing had ended the cut before the question, those that are others now)
+      if (cutClip && (this.clip !== held || (ended && was && !sameCells(was, cellsIn(ended.sheet, ended.range))))) cutClip = null;
       to = plan();
       if (!to) return;
     }
@@ -3638,7 +3668,14 @@ export class SheetMode {
       if (st !== whole && !st.contents.atoms.length) { allHidden = true; continue; }
       // (a polymer's SMILES says which atoms repeat: one unit with its ends would be another compound; one with a label that can't
       // be read is refused below as any structure is)
-      const polymer = await this.host.polymerSmiles?.(st.contents, s.wb.drawingStyle ?? ACS_1996);
+      let polymer: string | null | undefined;
+      try { polymer = await this.host.polymerSmiles?.(st.contents, s.wb.drawingStyle ?? ACS_1996); } catch (e) {
+        // (the engine stopped, and nothing is copied, as for any structure; or it can't take one this size, which is left out)
+        const text = e instanceof Error ? e.message : String(e);
+        if (isEngineMessage(text)) { failure ??= new ChemistryEngineError('#N/A', text); continue; }
+        other ??= new CellError('#N/A', text); refused++; why.add(text.replace(/\.$/, ''));
+        continue;
+      }
       if (polymer && !structureMolfile(st.contents, s.wb.drawingStyle ?? ACS_1996).unknown) { out.push(polymer); continue; }
       const p = this.chem.structure(st, s.wb.drawingStyle);
       if (isError(p)) {
@@ -3910,6 +3947,8 @@ export class SheetMode {
     this.schedulePanel();
   }
 
+  /** The panel's parts are being put in: what leaves it then isn't left by the person. */
+  private panelBuilding = false;
   private schedulePanel(): void {
     if (this.panelQueued) return;
     this.panelQueued = true;
@@ -4209,7 +4248,7 @@ export class SheetMode {
     fmtRow.className = 'cp-row';
     const fmt = document.createElement('input');
     fmt.className = 'cp-format';
-    fmt.value = st?.numFmt ?? 'General';
+    fmt.defaultValue = fmt.value = st?.numFmt ?? 'General';
     fmt.spellcheck = false;
     fmt.title = 'An Excel number format: 0.00, 0.0%, 0.00E+00, #,##0, or a number with a unit such as 0.0" mg/mL" (General for none)';
     // (for the cells selected when it was built: a click on another cell may select that one before the box hears it was left)
@@ -4230,10 +4269,23 @@ export class SheetMode {
     parts.push(fmtRow, para(describeFormat(st?.numFmt), 'muted small'));
     // (Tab from the Format box puts the format in and goes to the next control: that one keeps the focus)
     const controls = () => [...p.querySelectorAll<HTMLElement>('button, input, select, textarea, [tabindex]')];
-    const at = shown === String(k) ? controls().indexOf(document.activeElement as HTMLElement) : -1;
+    // (found again by what it is, as answers that come in put more buttons above it)
+    const same = (x: HTMLElement) => `${x.tagName} ${x.className} ${x.textContent} ${x.title}`;
+    const old = shown === String(k) ? controls() : [], at = old.indexOf(document.activeElement as HTMLElement);
+    // (what is being typed in the Format box stays in it: put in when the box is left, as before)
+    const typing = document.activeElement;
+    if (at >= 0 && typing instanceof HTMLInputElement && typing.className === 'cp-format' && typing.value !== typing.defaultValue) {
+      const { value, selectionStart, selectionEnd } = typing;
+      fmt.value = value;
+      fmt.setSelectionRange(selectionStart, selectionEnd);
+      fmt.addEventListener('blur', () => { if (fmt.isConnected && !this.panelBuilding && fmt.value !== was) apply(); });
+    }
+    const kind = at >= 0 ? same(old[at]) : '', nth = at >= 0 ? old.slice(0, at).filter((x) => same(x) === kind).length : 0;
     p.dataset.cell = String(k);
+    this.panelBuilding = true;
     p.replaceChildren(...parts);
-    if (at >= 0) controls()[at]?.focus({ preventScroll: true });
+    this.panelBuilding = false;
+    if (at >= 0) (controls().filter((x) => same(x) === kind)[nth] ?? controls()[at])?.focus({ preventScroll: true });
   }
 
   /** A structure's properties, each with a button to add it as a column. */

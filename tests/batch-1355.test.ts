@@ -547,7 +547,7 @@ describe('a molfile typed or pasted into a spreadsheet cell or a structure box',
     expect(body('async function textToStructure(')).toContain('fromFile: own }');
     expect(main).toMatch(/const own = ownMolfile\(name, mb\);[\s\S]{0,400}fromFile: own \}/);
     // and what draws a molfile on its own passes it on
-    expect(body('function molContents(')).toMatch(/addNamed\(\{ mb, attach, fromFile \}/);
+    expect(body('function molContents(')).toMatch(/addNamed\(\{ mb, attach, fromFile, keepGroups \}/);
     expect(body('function addNamed(')).toMatch(/fromFile: true/);
   });
 });
@@ -610,6 +610,6 @@ describe('tied descriptors of a structure made generic', () => {
     expect(text(tied!(ethane, ['mw'], '[M+H]+'))).toBe('Mol. Wt.: 30.07');
     const main = readFileSync('src/main.ts', 'utf8');
     const i = main.indexOf('async function refreshDescriptors(');
-    expect(main.slice(i, main.indexOf('\n}\n', i))).toContain('tiedDescriptorRuns(r, now.attach.show');
+    expect(main.slice(i, main.indexOf('\n}\n', i))).toContain('tiedDescriptorRuns(whole ?? r, now.attach.show');
   });
 });

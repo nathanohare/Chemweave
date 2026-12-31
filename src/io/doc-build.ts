@@ -5,7 +5,7 @@
 import { outsideQuotes } from '../document/index-toa';
 import * as rt from '../richtext';
 import type { ParaStyle, TextRun } from '../model';
-import { OBJECT_CHAR, fieldTexts, newDocument, styleOf, usedObjects, type DocObject, type DocText, type NamedStyle, type SectionBreak } from '../document/document';
+import { OBJECT_CHAR, fieldTexts, shortLabels, newDocument, styleOf, usedObjects, type DocObject, type DocText, type NamedStyle, type SectionBreak } from '../document/document';
 
 /** The longest custom mark a note can have (Word takes ten characters at most). */
 export const MAX_NOTE_MARK = 10;
@@ -19,7 +19,7 @@ export function shortMark(mark: string): string {
 export const LONG_MARK_NOTE = `Note marks longer than ${MAX_NOTE_MARK} characters were shortened.`;
 
 /** The fonts of signs rather than letters: a character of one is kept at U+F020 to U+F0FF, as Word keeps it. */
-export const SIGN_FONT = /^(wingdings|webdings|marlett|(?:itc )?zapf ?dingbats|monotype sorts|mt extra|ms outlook|ms reference (?:specialty|[12]\b)|bookshelf symbol)/i;
+export const SIGN_FONT = /^(wingdings|webdings|marlett|(?:itc )?zapf ?dingbats|monotype sorts|mt extra|ms outlook|ms reference (?:specialty|[12]\b)|bookshelf symbol)(?!(?!(?:itc|bt|std|mt|ps|regular)+(?![a-z]))[a-z])/i;
 /** The character at a Shift-JIS code of one or two bytes, or '' for none. */
 function shiftJis(code: number): string {
   if (code > 0xffff) return '';
@@ -30,6 +30,9 @@ function shiftJis(code: number): string {
 const MOST_SIZE = 1638;
 /** The longest SYMBOL field instruction read. */
 const MOST_SIGN_CODE = 1000;
+/** Whether a byte is the first of a character of two in Shift-JIS (JIS X 0208, Annex 1). */
+const isLead = (b: number): boolean => (b >= 0x81 && b <= 0x9f) || (b >= 0xe0 && b <= 0xfc);
+
 /**
  * The character a SYMBOL field's instruction gives (its code, decimal or 0x hex, in the font after \\f, else `font`, at the size after \\s; the
  * code is the font's own, Unicode with \\u, or Shift-JIS with \\j), as its font has it (one of the Symbol font by that font's code), or null for any other field.
@@ -47,7 +50,9 @@ export function symbolSign(inst: string, font: string): { ch: string; font?: str
   // (a character of a font of signs can be given from U+F020 too, as Word keeps it)
   if (code >= 0xf020 && code <= 0xf0ff && (SIGN_FONT.test(used) || rt.isSymbolFont(used))) code -= 0xf000;
   const sign = SIGN_FONT.test(used) && code <= 0xff;
-  const kana = code > 0x7f && !sign && !rt.isSymbolFont(used) && /\\j\b/i.test(outsideQuotes(inst)) ? shiftJis(code) : '';
+  const kana = code > 0x7f && !sign && !rt.isSymbolFont(used) && /\\j\b/i.test(outsideQuotes(inst)) ? shiftJis(code) || (code <= 0xffff && isLead(code >> 8) ? null : '') : '';
+  // (two bytes of Shift-JIS that are no character there are not one by their number; 0x0141, which can't be two such bytes, is)
+  if (kana === null) return null;
   if (kana) return { ch: kana, ...(named ? { font: named } : {}), ...(size > 0 ? { size: Math.min(MOST_SIZE, size) } : {}), sign: false };
   const own = code > 0xff || rt.isSymbolFont(used) || /\\u\b/i.test(inst);
   return { ch: sign ? String.fromCharCode(0xf000 + code) : own ? String.fromCodePoint(code) : fromCp1252(code), ...(named ? { font: named } : {}), ...(size > 0 ? { size: Math.min(MOST_SIZE, size) } : {}), sign };
@@ -86,6 +91,13 @@ const refWords = (s: string): string => s.replace(/\s+/g, ' ').trim();
 /** What a cross-reference showed in the file. */
 interface RefText { name: string; runs: TextRun[]; split?: boolean }
 
+/** A list level of a .doc or .rtf file with no number (nfc 255) but with words or a sign in front of its items ("Part"): a numbered level whose text has no number of its own in it. Any other level as it is. */
+export function wordsLevel(nfc: number, text: string, level: number): { nfc: number; text: string } {
+  // (its own number shows nothing; those of the levels above do)
+  const words = nfc === 255 ? text.replaceAll(`%${level + 1}`, '') : '';
+  return /[^\s\p{Cc}\p{Cf}\p{Co}]/u.test(words) ? { nfc: 0, text: words } : { nfc, text };
+}
+
 /**
  * The cross-references to caption numbers met in an RTF or OpenDocument file. One can come before the caption it names, so each is
  * put in the text as an object, with the name it goes to and the text it showed, and settled once the whole text is read: a live
@@ -96,9 +108,9 @@ export class CaptionRefs {
   private numbers = new Map<string, DocObject>();
   private refs = new Map<DocObject, RefText>();
 
-  /** A caption number with a name references give (the first of a name counts). */
-  number(name: string, seq: DocObject): void {
-    if (!this.numbers.has(name)) this.numbers.set(name, seq);
+  /** A caption number with a name references give (the first of a name counts, but for one the name ends right after: `last`). */
+  number(name: string, seq: DocObject, last = false): void {
+    if (last || !this.numbers.has(name)) this.numbers.set(name, seq);
   }
 
   /** A reference to a name: the object to put in the text for it, and where the text it shows is gathered, each piece in its own look. */
@@ -145,6 +157,9 @@ export class CaptionRefs {
       if (w === undefined) found.set(label, (w = refWords(label)));
       return w;
     };
+    // (past a limit a label is shown, and saved, cut short)
+    let short: Map<number, string> | undefined;
+    const says = (id: number, words: string): boolean => nowWords(now.get(id) ?? '') === words || ((short ??= shortLabels(doc)).has(id) && nowWords(short.get(id)!) === words);
     const plain = new Map<number, TextRun[]>();
     // the spaces a live one's text had round it in the file, kept as text before and after it
     const round = new Map<number, [string, string]>();
@@ -152,7 +167,7 @@ export class CaptionRefs {
       const o = doc.objects[id];
       // (one with a tracked change in a part of it can't be one object)
       const whole = !ref.split && ref.runs.every((r) => r.rev === ref.runs[0].rev);
-      if (whole && o.kind === 'ref' && o.target >= 0 && nowWords(now.get(id) ?? '') === refWords(ref.runs.map((r) => r.text).join(''))) {
+      if (whole && o.kind === 'ref' && o.target >= 0 && says(id, refWords(ref.runs.map((r) => r.text).join('')))) {
         const text = ref.runs.map((r) => r.text).join(''), a = text.length - text.trimStart().length, b = text.trimEnd().length;
         if (a || b < text.length) round.set(id, [text.slice(0, a), text.slice(b)]);
         continue;
@@ -166,7 +181,7 @@ export class CaptionRefs {
       // (the first piece in the object's own look, with its link)
       const { obj, ...look } = r;
       if (!plain.has(r.obj)) return (round.get(r.obj) ?? ['', '']).flatMap((s, i): TextRun[] => [...(s ? [{ ...look, text: s }] : []), ...(i ? [] : [r])]);
-      return plain.get(obj!)!.map((x, i) => (i ? x : { ...look, ...x }));
+      return plain.get(obj!)!.map((x, i) => { const { link, ...rest } = i ? x : { ...look, ...x }; return link ? { ...rest, link } : rest; });
     }) : runs);
     doc.runs = words(doc.runs);
     for (const o of Object.values(doc.objects)) {
@@ -263,6 +278,13 @@ export class DocBuilder {
   addMarks(at: number, marks: string[]): void {
     const p = this.paras[at];
     if (p && marks.length) p.marks = [...(p.marks ?? []), ...marks];
+  }
+
+  /** Index entries and marked citations of `from` (ParaStyle.xe and ta) added to the paragraph at `at`. */
+  addListed(at: number, from: ParaStyle): void {
+    const p = this.paras[at];
+    if (p && from.xe) p.xe = [...(p.xe ?? []), ...from.xe];
+    if (p && from.ta) p.ta = [...(p.ta ?? []), ...from.ta];
   }
 
   /** A table as a paragraph of its own. */

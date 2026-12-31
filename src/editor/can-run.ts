@@ -44,6 +44,7 @@ export const LOCKED_WHY = 'Structures are locked: click Lock Structures again to
 export const LOCKED_FIG_WHY = 'The steps with a structure, arrow or text in a locked figure were left as they are: unlock the figure to tidy them.';
 
 /** Said when Clean Up or Clean Up Reaction left the scheme as it is because a structure would have landed inside repeat brackets. */
+export const TURN_BRACKETS_WHY = 'A structure was not rotated: its repeat brackets would no longer go round the same atoms.';
 export const SCHEME_BRACKETS_WHY = 'The scheme was left as drawn: tidying it would put a structure inside repeat brackets that are not its own.';
 
 /**

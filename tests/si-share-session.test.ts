@@ -931,9 +931,10 @@ describe('a shared SI project', () => {
     expect((await new User(a.pc, 'C').open()).session.state.entries.map((e) => e.by)).toEqual(['A']);
     }
   });
-  it('an older copy takes back nothing when a field was changed since and changed back', async () => {
+  // (each a test of its own: together they take half of a test's time limit)
+  it.each(['71 N 70', '71 N 72 70', '71 72 N 70 M', '71 N 70 M 71 70', 'N 71 M 70'])('an older copy takes back nothing when a field was changed since and changed back (%s)', async (steps) => {
     const name = (u: User, t: string): User => { u.edit((p) => p.compound(C2, (o) => { o.values.name = { text: t }; })); return u; };
-    for (const steps of ['71 N 70', '71 N 72 70', '71 72 N 70 M', '71 N 70 M 71 70', 'N 71 M 70']) for (const from of [0, 1]) {
+    for (const from of [0, 1]) {
       const { cloud, a, b } = await two();
       await a.yield(C, '70').save(); settle(cloud); await b.keep();
       const old = [inFile(a.pc)]; let last = '';

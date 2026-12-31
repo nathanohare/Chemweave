@@ -32,7 +32,7 @@ const AFTER_J = /J(?:\([^()\n]{0,15}\))?[^()J]{0,100}$/;
 const withOwnHz = (t: string): string => (/J/.test(t) && /[Hh][Zz]/.test(t) ? t
   .replace(/(J(?:\([^()\n]{0,15}\)|[^=;()\n]{0,8})\s?=\s{0,3}\d{1,4}(?:[.,]\d{1,3})?)(?:\(\d{1,2}\))?(?=\s{0,3}[,;]\s{0,3}(?:\d|[²³⁴])?J(?:\([^()\n]{0,15}\)|[^=;()\n]{0,8})\s?=\s{0,3}\d{1,4}(?:[.,]\d{1,3})?(?:\(\d{1,2}\))?\s{0,3}(?:[Hh][Zz]|[,;]\s{0,3}(?:\d|[²³⁴])?J))/g, '$1 Hz')
   // (each value with its own Hz, "J = 8.0 Hz, 2.0 Hz; 1.0 Hz" or "J = 13.1 Hz, 13.1 Hz": one Hz at the end of the list does)
-  .replace(/(\d(?:[.,]\d{1,3})?)\s{0,3}[Hh][Zz]\s{0,3}(,|(?:,\s{1,3})?[Aa][Nn][Dd]\s|&)\s{0,3}(?=\d{1,4}(?:[.,]\d{1,3})?\s{0,3}[Hh][Zz])/g, (all, value: string, by: string, at: number, whole: string) => (by === ',' || AFTER_J.test(whole.slice(Math.max(0, at - 120), at)) ? `${value}, ` : all))
+  .replace(/(\d(?:[.,]\d{1,3})?)\s{0,3}[Hh][Zz]\s{0,3}(,|(?:,\s{1,3})?[Aa][Nn][Dd]\s|&)\s{0,3}(?=\d{1,4}(?:[.,]\d{1,3})?\s{0,3}[Hh][Zz])/g, (all, value: string, _by: string, at: number, whole: string) => (AFTER_J.test(whole.slice(Math.max(0, at - 120), at)) ? `${value}, ` : all))
   .replace(/(\d(?:[.,]\d{1,3})?)(?:\(\d{1,2}\))?\s{0,3}(?:[Hh][Zz]\s{0,3})?;(?=\s{0,3}\d{1,3}(?:[.,]\d{1,3})?(?:\(\d{1,2}\))?\s{0,3}(?:[;,]\s{0,3}\d{1,3}(?:[.,]\d{1,3})?(?:\(\d{1,2}\))?\s{0,3}){0,7}[Hh][Zz])/g, '$1, ') : t);
 
 /** A text with a space for the sign of each negative coupling, "J = −12.5, 7.0 Hz", "J(C,F) = −245.0 Hz": reports give a J's size, and it is what lines are apart by. */

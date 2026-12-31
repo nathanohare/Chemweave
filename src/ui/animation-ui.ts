@@ -201,10 +201,10 @@ function paintedMarkerBox(doc: Doc, p: Part): Rect | null {
 
 export class AnimationUI {
   /** The animation picked in the pane (its place in the slide's list), or null. */
-  private get picked(): number | null { return this.pick0 && this.pick0.deck === this.hooks.deck() && this.pick0.slide === this.hooks.deck()?.current?.id ? this.pick0.n : null; }
-  private set picked(n: number | null) { const deck = this.hooks.deck(); this.pick0 = n === null || !deck ? null : { deck, slide: deck.current?.id, n }; }
-  /** The pick with the presentation and slide it was made on: another tab's animation can have the same number. */
-  private pick0: { deck: Deck; slide: number | undefined; n: number } | null = null;
+  private get picked(): number | null { return this.pick0 && this.pick0.deck.deref() === this.hooks.deck() && this.pick0.slide === this.hooks.deck()?.current?.id ? this.pick0.n : null; }
+  private set picked(n: number | null) { const deck = this.hooks.deck(); this.pick0 = n === null || !deck ? null : { deck: new WeakRef(deck), slide: deck.current?.id, n }; }
+  /** The pick with the presentation and slide it was made on: another tab's animation can have the same number. (Held weakly, so a presentation closed with a pick in it is let go.) */
+  private pick0: { deck: WeakRef<Deck>; slide: number | undefined; n: number } | null = null;
   private paneOn = false;
   private list: HTMLDivElement;
   private paneKey = '';
@@ -1074,12 +1074,18 @@ export class AnimationUI {
     ctx.font = `${11 * k}px system-ui, sans-serif`;
     // (beside all the object paints: its glow, shadow and reflection too)
     const tags = [...labels].flatMap(([p, l]) => { const b = paintedMarkerBox(doc, p); return b ? [{ p, l, b }] : []; });
+    // (by text box, those that can be one of such a pair: every tag isn't looked at again for each)
+    const ofText = new Map<number, number[]>();
+    tags.forEach(({ p }, j) => {
+      if (!(p.para === 0 || (p.para === undefined && p.sel.captions.size === 1))) return;
+      for (const id of p.sel.captions) { const l = ofText.get(id); if (l) l.push(j); else ofText.set(id, [j]); }
+    });
     for (let i = 0; i < tags.length; i++) {
       const { p, b } = tags[i];
       // (a text box and its first paragraph, each with animations of its own, have one corner: one tag there says both)
       const near = (o: Rect) => Math.abs(o.x1 - b.x1) * scale < 8 && Math.abs(o.y1 - b.y1) * scale < 8;
       const pair = (whole: Part, para: Part) => whole.para === undefined && para.para === 0 && whole.sel.captions.size === 1 && [...para.sel.captions].every((id) => whole.sel.captions.has(id));
-      const twin = tags.findIndex((o, j) => j > i && (pair(o.p, p) || pair(p, o.p)) && near(o.b));
+      const twin = [...p.sel.captions].flatMap((id) => ofText.get(id) ?? []).find((j) => j > i && (pair(tags[j].p, p) || pair(p, tags[j].p)) && near(tags[j].b)) ?? -1;
       if (twin >= 0) { const o = tags[twin]; tags[twin] = { ...o, l: [...new Set([...tags[i].l, ...o.l])], b: { ...o.b, x1: Math.min(b.x1, o.b.x1), y1: Math.min(b.y1, o.b.y1) } }; continue; }
       const text = markerText(tags[i].l);
       const w = ctx.measureText(text).width + 8 * k, h = 15 * k;

@@ -3,6 +3,7 @@
 // grid. Slicer buttons filter every tile fed by the same table, and so does a click on a chart's
 // bar, slice, Sankey node or band, or treemap box (the chart clicked keeps it lit, the rest faded).
 
+import { paleColor } from '../text/html';
 import type { Sheet, Workbook, Structure } from '../sheet/workbook';
 import {
   Dashboard, Tile, KpiTile, TableTile, SlicerTile, GalleryTile, TextTile, ChartTile,
@@ -13,7 +14,7 @@ import { drawChart, hitPart, picksEqual, type ChartHits, type ClickPart } from '
 import { formatValue } from '../sheet/numfmt';
 import { isError } from '../sheet/values';
 import { safeColor } from '../render/css-string';
-import { cardWidth, textSize, tileGrid } from '../sheet/tile-sizes';
+import { cardWidth, textSize, tileGrid, tileRows } from '../sheet/tile-sizes';
 import { dragPress } from './drag-press';
 
 /** Shown when a bar or slice of a chart with no label column is clicked. */
@@ -350,9 +351,10 @@ export class DashboardView {
           td.textContent = res.sheet.shownText(r, c);
           const v = res.sheet.value(r, c);
           if (typeof v === 'number') td.className = 'num';
-          // (a color its number format gives, [Red] for a negative number)
-          const color = formatValue(v, res.sheet.shownStyleAt(r, c)?.numFmt).color;
-          if (color) td.style.color = safeColor(color) ?? '';
+          // (a color its number format gives, [Red] for a negative number, before the cell's own font color, as on the sheet)
+          const look = res.sheet.shownStyleAt(r, c), own = formatValue(v, look?.numFmt).color, color = safeColor(own ?? look?.color), fill = safeColor(look?.fill);
+          // (white words with the dark fill they were chosen for. White on none is left to the tile's own color, as nothing would show)
+          if (color && (own || fill || !paleColor(color))) { td.style.color = color; if (fill && paleColor(color)) td.style.background = fill; }
         }
       }
     }
@@ -516,8 +518,8 @@ export class DashboardView {
     const g = this.grid(dash);
     const dx = Math.round((e.clientX - d.x0) / (g.colW + g.gap)), dy = Math.round((e.clientY - d.y0) / (g.rowH + g.gap));
     const o = d.orig;
-    if (d.how === 'move') return { ...o, x: Math.max(0, Math.min(dash.cols - o.w, o.x + dx)), y: Math.max(0, o.y + dy) };
-    return { ...o, w: Math.max(1, Math.min(dash.cols - o.x, o.w + dx)), h: Math.max(1, o.h + dy) };
+    if (d.how === 'move') return { ...o, x: Math.max(0, Math.min(dash.cols - o.w, o.x + dx)), y: tileRows(o.y + dy, 0) };
+    return { ...o, w: Math.max(1, Math.min(dash.cols - o.x, o.w + dx)), h: tileRows(o.h + dy, 1) };
   }
 
   private onMove(e: PointerEvent): void {
@@ -570,8 +572,8 @@ export class DashboardView {
       e.preventDefault();
       const [dx, dy] = arrows[k];
       const dash = this.dashboard!;
-      if (e.shiftKey) this.update(t.id, { w: Math.max(1, Math.min(dash.cols - t.x, t.w + dx)), h: Math.max(1, t.h + dy) }, 'Resize Tile');
-      else this.update(t.id, { x: Math.max(0, Math.min(dash.cols - t.w, t.x + dx)), y: Math.max(0, t.y + dy) }, 'Move Tile');
+      if (e.shiftKey) this.update(t.id, { w: Math.max(1, Math.min(dash.cols - t.x, t.w + dx)), h: tileRows(t.h + dy, 1) }, 'Resize Tile');
+      else this.update(t.id, { x: Math.max(0, Math.min(dash.cols - t.w, t.x + dx)), y: tileRows(t.y + dy, 0) }, 'Move Tile');
     }
   }
 }

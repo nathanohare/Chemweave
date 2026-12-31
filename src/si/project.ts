@@ -306,6 +306,11 @@ const byAnchorOrder = (a: SiSection, b: SiSection): number => anchorOrder(a) - a
 /** Files written for a change that could not be saved yet: each with what was written, as another program can write one meanwhile. */
 export type Made = [path: string, bytes: Uint8Array][];
 
+/** Take a change of a scheme page's boxes (`from` → `to`, the page as it was before) out of it again; what another program changed there, taken in by a save meanwhile, stays. */
+function undoEditor(k: SiScheme, to: Json[string], from: Json[string]): void {
+  takeOutside({ editor: to }, k.data, { ...k.data, editor: from });
+}
+
 export class SiProject {
   settings: Json = {};
   /** The top level of the section tree. */
@@ -358,6 +363,8 @@ export class SiProject {
   warnings: string[] = [];
   /** What a change left undone that did not stop it (a file that would not go to the Trash), to say once: the SI page takes them after each change. */
   leftUndone: string[] = [];
+  /** How many changes were not saved: over another program's (ChangedOutsideError), or by a page with saves of its own (Cover Page, tables, figures, attachments). */
+  refusals = 0;
   /** Warnings attached when the project was opened (such as files renamed on unpack) that stay across reload(). */
   private stickyWarnings: string[] = [];
 
@@ -956,6 +963,7 @@ export class SiProject {
       this.outside = true;
       took?.(was, was);
       this.told.set(rel, told.set('', text));
+      this.refusals++;
       throw new ChangedOutsideError(rel, `${rel} was changed by another program and can’t be read now (it may be partly synced), so your change was not saved. Try again in a moment. Making the change once more replaces the file.`, null, new Map(told), true);
     }
     if (JSON.stringify(now) === known) return;
@@ -969,6 +977,7 @@ export class SiProject {
     this.refused.set(rel, { data, now: JSON.stringify(now), known });
     for (const c of got.clashes) told.set(c.name, JSON.stringify(c.theirs) ?? '');
     this.told.set(rel, told);
+    this.refusals++;
     throw new ChangedOutsideError(rel, `Another program changed the same thing in the project’s folder since it was read here (${rel}: ${got.clashes[0].name || 'its contents'}), so your change was not saved over it. Make the change again to replace the other version (Undo brings that one back).`, null, new Map(told), false, got.clashes.map((c) => c.name));
   }
 
@@ -1039,7 +1048,8 @@ export class SiProject {
     const told = this.told.get(rel);
     this.told.delete(rel);
     try { await save(); return true; } catch (e) {
-      if (e instanceof ChangedOutsideError) this.asking(e);
+      // (no change of the person's: nothing of theirs is missing from a save)
+      if (e instanceof ChangedOutsideError) { this.refusals--; this.asking(e); }
       if (told) this.told.set(rel, told); else this.told.delete(rel);
       return false;
     }
@@ -1076,6 +1086,7 @@ export class SiProject {
     if (sameText(now, text) || (!putBack && was.some((x) => sameText(now, x))) || this.agreed.get(path) === now) return;
     // (a compound's texts are kept in memory)
     if (path.startsWith(`${SECTIONS_DIR}/`) && path.includes(`/${COMPOUNDS_DIR}/`)) { this.texts.set(path, now); this.present.add(path); }
+    this.refusals++;
     throw new ChangedOutsideError(path, `Another program changed this text in the project’s folder since it was read here (${path}), so yours was not saved over it.`, now);
   }
 
@@ -1520,14 +1531,24 @@ export class SiProject {
    * Put a file just sent to the Trash (`entry`, from trashFiles) back at `path`, and drop the entry
    * when that leaves it empty: for a change that could not finish after the file went. Whether it went back.
    */
-  async untrash(entry: string, path: string, beside: readonly string[] = []): Promise<boolean> {
+  async untrash(entry: string, path: string, beside: readonly string[] = [], isPage = false): Promise<boolean> {
     const move = (x: string): Promise<boolean> => this.folder.move(join(entry, nameOf(x)), x).then(() => true, () => false);
     const back = await move(path);
+    // (a page's sub-sections and compounds stay with it: Restore brings them all)
+    if (!back && isPage && (await this.folder.exists(join(entry, nameOf(path))))) return false;
     // (what went with it, a pasted picture's original, also when the file itself was missing; the entry stays while it still holds one)
     let whole = back || beside.length > 0;
     for (const x of beside) if (await this.folder.exists(join(entry, nameOf(x))) && !(await move(x))) whole = false;
     if (whole && !(await this.folder.exists(join(entry, nameOf(path))))) await this.dropEntry(entry);
     return back;
+  }
+
+  /** The same for a change whose save failed with `e`, which then names what could not go back and is still in the Trash (the file itself by `name`). */
+  async untrashOrSay(entry: string, path: string, beside: readonly string[], e: unknown, name = nameOf(path)): Promise<void> {
+    await this.untrash(entry, path, beside).catch(() => false);
+    const left: string[] = [];
+    for (const x of new Set([path, ...beside])) if (await this.folder.exists(join(entry, nameOf(x))).catch(() => false)) left.push(x === path ? name : nameOf(x));
+    this.stillInTrash(left, e);
   }
 
   async saveReferences(): Promise<void> {
@@ -1641,7 +1662,10 @@ export class SiProject {
       from.splice(at, 0, s);
       s.parentId = wasIn;
       if (under) this.anchored.set(under, from);
-      if (wasAnchored) { s.data.anchored = true; await this.sectionSavedQuietly(s); }
+      if (wasAnchored) {
+        s.data.anchored = true;
+        if (!(await this.sectionSavedQuietly(s)) && e instanceof Error) e.message += ` “${s.name}” could not be saved again under its compound: it is saved with the next change to it, so make one before you close the project.`;
+      }
       throw e;
     }
   }
@@ -1739,11 +1763,15 @@ export class SiProject {
     if (anchoredTo && !list.length) this.anchored.delete(anchoredTo);
     try { await this.saveSettings(); } catch (e) {
       // (the saved tree still has it: it comes back out of the Trash)
-      if (!entry || await this.untrash(entry, s.folder, all.slice(1).map((x) => x.folder))) {
+      if (!entry || await this.untrash(entry, s.folder, all.slice(1).map((x) => x.folder), true)) {
         if (index >= 0) list.splice(index, 0, s);
         if (anchoredTo) this.anchored.set(anchoredTo, list);
-        await this.backFromTrash(pages, e);
-      } else this.stillInTrash([s.name], e);
+        await this.backFromTrash(pages, e, s);
+      } else {
+        this.stillInTrash([s.name], e);
+        // (as below: they aren't in the Trash with it)
+        await this.freeAnchored(all.filter((x) => x.type === 'data').flatMap((x) => compoundsOf(x).map((c) => c.id)), null).catch(() => {});
+      }
       throw e;
     }
     // X-ray structures under the compounds of a deleted Data section stay in the project, in the tree
@@ -1773,13 +1801,16 @@ export class SiProject {
   }
 
   /** Pages that came back out of the Trash can be saved again; one whose folder is still there (a file in it is open) can't, or it would be made anew without its files. The error `e` then says that it is still in the Trash. */
-  private async backFromTrash(pages: readonly (SiSection | SiScheme | SiCompound)[], e: unknown): Promise<void> {
-    const left: string[] = [];
+  private async backFromTrash(pages: readonly (SiSection | SiScheme | SiCompound)[], e: unknown, after: SiSection): Promise<void> {
+    const left: string[] = [], stuck: string[] = [];
     for (const x of pages) {
-      if (await this.folder.exists(x.folder)) this.gone.delete(x);
+      if (await this.folder.exists(x.folder)) { this.gone.delete(x); continue; }
+      if ('kind' in x && x.kind === 'compound') stuck.push(x.id);
       // (one with a folder of its own beside the main one's: a compound inside a section's stayed with it)
-      else if (!pages.some((y) => y !== x && x.folder.startsWith(`${y.folder}/`))) left.push('type' in x ? x.name : x.kind === 'compound' ? compoundName(x) || 'unnamed compound' : str(x.data.name) || 'Scheme');
+      if (!pages.some((y) => y !== x && x.folder.startsWith(`${y.folder}/`))) left.push('type' in x ? x.name : x.kind === 'compound' ? compoundName(x) || 'unnamed compound' : str(x.data.name) || 'Scheme');
     }
+    // (an X-ray structure under a compound that stayed there is in the tree, as after a deletion)
+    await this.freeAnchored(stuck, after).catch(() => {});
     this.stillInTrash(left, e);
   }
 
@@ -1819,10 +1850,14 @@ export class SiProject {
     for (const c of k.children) this.gone.add(c);
     try { await this.saveSection(s); } catch (e) {
       // (the saved section still has it: it comes back out of the Trash)
-      if (!entry || await this.untrash(entry, k.folder, folders)) {
+      if (!entry || await this.untrash(entry, k.folder, folders, true)) {
         this.pagesBack(s, had, order, e);
-        await this.backFromTrash([k, ...k.children], e);
-      } else this.stillInTrash([str(k.data.name) || 'Scheme'], e);
+        await this.backFromTrash([k, ...k.children], e, s);
+      } else {
+        this.stillInTrash([str(k.data.name) || 'Scheme'], e);
+        // (the X-ray structures under its compounds aren't in the Trash with them)
+        await this.freeAnchored(k.children.map((c) => c.id), s).catch(() => {});
+      }
       throw e;
     }
     await this.freeAnchored(k.children.map((c) => c.id), s);
@@ -2407,7 +2442,7 @@ export class SiProject {
     const entry = await this.moveToTrash([path], 'gp', str(gp.name) || 'General procedure', { section_id: s.id, section_name: s.name, gp: cloneJson(gp), index: list.indexOf(gp), siblings: list.map((x) => str(x.id)) });
     try { await this.savedOr([[s.data, ['general_procedures']]], () => { list.splice(list.indexOf(gp), 1); }, () => this.saveSection(s)); } catch (e) {
       // (still listed: its text comes back out of the Trash)
-      if (entry && this.generalProcedure(gpId)) await this.untrash(entry, path);
+      if (entry && this.generalProcedure(gpId)) await this.untrashOrSay(entry, path, [], e, str(gp.name) || 'General procedure');
       throw e;
     }
   }
@@ -2551,7 +2586,7 @@ export class SiProject {
       // (the old file comes back from the Trash, so the section still has the file it names)
       if (entry) {
         const back = await this.folder.move(join(entry, nameOf(old)), join(s.folder, old)).then(() => true, () => false);
-        if (back) await this.dropEntry(entry);
+        if (back) await this.dropEntry(entry); else this.stillInTrash([nameOf(old)], e);
       }
       await this.setAside(passing).catch(() => {});
       throw e;
@@ -2564,7 +2599,7 @@ export class SiProject {
     } catch (e) {
       // (the saved section names the old file, which comes back out of the Trash)
       await this.setAside(join(s.folder, pick)).catch(() => {});
-      if (entry) await this.untrash(entry, join(s.folder, old));
+      if (entry) await this.untrashOrSay(entry, join(s.folder, old), [], e);
       throw e;
     }
     return pick;
@@ -2777,7 +2812,7 @@ export class SiProject {
     await this.savedOr([[flags, [key]]], () => {
       if (flagged) {
         const old = isObj(flags[key]) ? flags[key] : {};
-        flags[key] = stamp ? { comment, by: stamp.by, at: stamp.at } : { comment, by: str(old.by) || this.byName, at: str(old.at) || localIso(new Date()) };
+        flags[key] = stamp ? { ...old, comment, by: stamp.by, at: stamp.at } : { ...old, comment, by: str(old.by) || this.byName, at: str(old.at) || localIso(new Date()) };
       } else delete flags[key];
     }, () => this.saveCompound(c)).catch(async (e: unknown) => {
       // (flagged by another program meanwhile: the resolved one is not that flag's)
@@ -2876,7 +2911,9 @@ export class SiProject {
     if (at.kind !== 'compound') return this.flagFile.notes[anchor] ?? null;
     const c = this.compoundById(at.id);
     const r = c && isObj(c.data.flags) ? flagRecord(c.data.flags[at.field]) : null;
-    return r ? { comment: r.comment, by: r.by, at: r.at } : null;
+    if (!r) return null;
+    const { flag: _flag, ...open } = r;
+    return open;
   }
 
   /**
@@ -2974,7 +3011,7 @@ export class SiProject {
       const c = this.compoundById(at.id);
       if (!c) throw new SiProjectError('Its compound is gone, so the flag can’t be reopened.');
       const flags = flagsOf(c), before = cloneJson(flags);
-      await this.savedOr([[flags, [at.field]]], () => { flags[at.field] = { comment: was.flag.comment, by: was.flag.by, at: was.flag.at }; }, () => this.saveCompound(c));
+      await this.savedOr([[flags, [at.field]]], () => { const { flag: _flag, ...open } = was.flag; flags[at.field] = open; }, () => this.saveCompound(c));
       await this.flagFileOr(c, at.field, before, (f) => { delete threadOf(f, anchor).resolved; });
     } else {
       if (at.kind === 'section') this.section(at.id); else this.compound(at.id);
@@ -3111,6 +3148,7 @@ export class SiProject {
     if ([molblock, was].some((x) => sameText(now.trimEnd(), x.trimEnd())) || this.agreed.get(path) === now) return;
     // (a page that had none has one now)
     this.present.add(path);
+    this.refusals++;
     throw new ChangedOutsideError(path, `Another program changed this structure in the project’s folder since it was read here (${path}), so yours was not saved over it.`, now);
   }
 
@@ -3119,6 +3157,7 @@ export class SiProject {
 
   private pictureCame(c: SiCompound): never {
     const path = join(c.folder, COMPOUND_FILE);
+    this.refusals++;
     throw new ChangedOutsideError(path, `Another program gave this compound a picture as its structure since it was read here (${path}), so yours was not saved over it. Make the change again to replace that picture.`);
   }
   /** Refuse a structure, before anything of it is saved, for a compound that another program gave a ChemDraw picture since it was read here: the picture is taken in. */
@@ -3194,8 +3233,11 @@ export class SiProject {
    * Without `save` its compound.json is not touched: one that refused the structure (partly synced) still has them.
    */
   async dropStructure(c: SiCompound, was: Json | undefined, save = true): Promise<void> {
-    await this.folder.remove(join(c.folder, STRUCTURE_FILE));
-    this.present.delete(join(c.folder, STRUCTURE_FILE));
+    // (refused, setStructure has put the folder back already: a file there now is another program's)
+    if (save) {
+      await this.folder.remove(join(c.folder, STRUCTURE_FILE));
+      this.present.delete(join(c.folder, STRUCTURE_FILE));
+    }
     const values = valuesOf(c);
     if (was) values.structure = was; else delete values.structure;
     if (save) await this.saveCompound(c);
@@ -3216,14 +3258,14 @@ export class SiProject {
   /**
    * Save the compound after a change to its list of files `key`; when that fails the list is put back as it was (`had`),
    * or it would go in with the next save of something else. (After another program's change to it, the list is that program's already.)
-   * `after`: what to do with the file `file` then, told whether the list names it.
+   * `after`: what to do with the file `file` then, told whether the list names it, and the error (it may say more).
    */
-  private async saveFiles(c: SiCompound, key: string, had: unknown, file = '', after?: (listed: boolean) => Promise<unknown>): Promise<void> {
+  private async saveFiles(c: SiCompound, key: string, had: unknown, file = '', after?: (listed: boolean, e: unknown) => Promise<unknown>): Promise<void> {
     try { await this.saveCompound(c); } catch (e) {
       const values = valuesOf(c);
       if (!(e instanceof ChangedOutsideError)) { if (had === undefined) delete values[key]; else values[key] = had as Json[]; }
       const now = values[key];
-      await after?.(Array.isArray(now) && (now as unknown[]).some((i) => isObj(i) && i.file === file));
+      await after?.(Array.isArray(now) && (now as unknown[]).some((i) => isObj(i) && i.file === file), e);
       throw e;
     }
   }
@@ -3268,7 +3310,7 @@ export class SiProject {
     const entry = await this.moveToTrash([path, ...originals], 'compound_file', file, { compound_id: c.id, field_key: def.key, item: nameOf(path), item_values: cloneJson(item), compound_name: compoundName(c) });
     (items as Json[]).splice((items as Json[]).indexOf(item), 1);
     // (not saved: still listed, so its file comes back out of the Trash)
-    await this.saveFiles(c, def.key, had, file, async (listed) => { if (listed && entry) await this.untrash(entry, path, originals); });
+    await this.saveFiles(c, def.key, had, file, async (listed, e) => { if (listed && entry) await this.untrashOrSay(entry, path, originals, e); });
     this.forgetUndrawnPages(c.id, { field: def.key, file });
   }
 
@@ -3280,7 +3322,10 @@ export class SiProject {
     const values = valuesOf(c), had = cloneJson(values.private_files);
     const items = Array.isArray(values.private_files) ? (values.private_files as Json[]) : (values.private_files = []) as Json[];
     items.push({ file: pick, kind: 'file', note: '' });
-    await this.saveFiles(c, 'private_files', had, pick, async (listed) => { if (!listed) await this.folder.remove(join(c.folder, PRIVATE_DIR, pick)).catch(() => {}); });
+    await this.saveFiles(c, 'private_files', had, pick, async (listed) => {
+      // (only the one written here: another program can have put its own there since)
+      if (!listed) await this.removeMade([[join(c.folder, PRIVATE_DIR, pick), bytes]]);
+    });
     return pick;
   }
 
@@ -3307,7 +3352,7 @@ export class SiProject {
     const path = join(c.folder, PRIVATE_DIR, name), had = cloneJson(items);
     const entry = !(await this.folder.exists(path)) ? null : await this.moveToTrash([path], 'compound_file', name, { compound_id: c.id, field_key: 'private_files', item: name, item_values: cloneJson(item), compound_name: compoundName(c) });
     (items as Json[]).splice((items as Json[]).indexOf(item), 1);
-    await this.saveFiles(c, 'private_files', had, name, async (listed) => { if (listed && entry) await this.untrash(entry, path); });
+    await this.saveFiles(c, 'private_files', had, name, async (listed, e) => { if (listed && entry) await this.untrashOrSay(entry, path, [], e); });
   }
 
   /**
@@ -3367,7 +3412,7 @@ export class SiProject {
     } catch (e) {
       // (not saved: neither listed nor filled in, and no file is left that nothing names)
       this.putHrmsBack(c, had, e);
-      if (!this.hrmsListed(c, pick)) await this.folder.remove(join(c.folder, 'hrms', pick)).catch(() => {});
+      if (!this.hrmsListed(c, pick)) await this.removeMade([[join(c.folder, 'hrms', pick), bytes]]);
       throw e;
     }
     return pick;
@@ -3391,7 +3436,7 @@ export class SiProject {
     } catch (e) {
       // (not saved: still listed, so its file comes back out of the Trash)
       this.putHrmsBack(c, had, e);
-      if (entry && this.hrmsListed(c, name)) await this.untrash(entry, path);
+      if (entry && this.hrmsListed(c, name)) await this.untrashOrSay(entry, path, [], e);
       throw e;
     }
     this.forgetUndrawnPages(c.id, { field: 'hrms', file: name });
@@ -3509,11 +3554,12 @@ export class SiProject {
     }
     // (the boxes' own files from before go to the Trash only once all is saved: `after`)
     const after: (() => Promise<void>)[] = [];
-    let srcSaved = false, listed: (SiCompound | SiScheme)[] = srcList;
+    let srcSaved = false, listed: (SiCompound | SiScheme)[] = srcList, editorNow = editorWas;
     try {
       if (src.scheme && src.scheme !== dst.scheme) copies.push(...await E.compoundLeaving(this, src.scheme, c.id, false, after));
       if (src.list === dst.list && index > at) index--;
       place();
+      if (src.scheme) editorNow = cloneJson(src.scheme.data.editor);
       if (src.list !== dst.list) {
         listed = await this.orderInFile(this.containerFile(src), src.scheme ? 'children' : 'compound_order', srcList);
         await this.saveContainer(src);
@@ -3547,7 +3593,8 @@ export class SiProject {
       for (const [list, had] of [[src.list, kept], [dst.list, dstList]] as const) { const to = [...had]; list.length = 0; for (const x of to) list.push(x); }
       if (srcSaved) putAfter(src.list, listed, c);
       this.isHere(c);
-      if (src.scheme) { if (editorWas === undefined) delete src.scheme.data.editor; else src.scheme.data.editor = editorWas; }
+      // (a page whose save was refused is as the other program has it, and stays that)
+      if (src.scheme && (srcSaved || !(e instanceof ChangedOutsideError))) undoEditor(src.scheme, editorNow, editorWas);
       if (srcSaved && !(await saved(src))) {
         // (the file of the page it left still names the copies made for its box: they stay there)
         throw new SiProjectError(`${who} was not moved (${why}): it is still in ${pageOf(src)}. That page could not be saved again with it, though: it is saved with the next change to that page, so make one before you close the project.`);
@@ -3701,20 +3748,26 @@ export class SiProject {
     // (the box's own files from before go to the Trash only once the compound has: `after`)
     const after: (() => Promise<void>)[] = [];
     const copies = k ? await (await import('./scheme-edit')).compoundLeaving(this, k, c.id, false, after) : [];
+    const editorNow = k ? cloneJson(k.data.editor) : undefined;
     // (after a save refused for another program's change the scheme is the file's, and stays that)
+    // (the order another program gave the page is taken in with the save: it goes back beside those it stood between there)
+    const listed = await this.orderInFile(this.containerFile(where), k ? 'children' : 'compound_order', [...where.list]);
+    let isOut = false;
     const putBack = async (e: unknown): Promise<void> => {
-      if (!where.list.includes(c)) where.list.splice(Math.min(index, where.list.length), 0, c);
+      if (!where.list.includes(c)) { if (isOut) putAfter(where.list, listed, c); else where.list.splice(Math.min(index, where.list.length), 0, c); }
       this.isHere(c);
       if (!k) return;
-      if (!(e instanceof ChangedOutsideError)) k.data.editor = editorBefore;
-      for (const f of copies) await this.setAside(f).catch(() => {});
+      if (!(e instanceof ChangedOutsideError)) undoEditor(k, editorNow, editorBefore);
     };
+    const dropCopies = async (): Promise<void> => { for (const f of copies) await this.setAside(f).catch(() => {}); };
     // the order without it is saved first: if that can't be written, nothing has changed, and nothing is written over the file
     where.list.splice(index, 1);
     try {
       await this.saveContainer(where);
+      isOut = true;
     } catch (e) {
       await putBack(e);
+      await dropCopies();
       throw e;
     }
     const inTrash = join(entry, nameOf(c.folder));
@@ -3727,8 +3780,10 @@ export class SiProject {
       if (await this.folder.exists(inTrash).catch(() => false)) await this.folder.move(inTrash, c.folder).catch(() => {});
       await this.dropEntry(entry);
       await putBack(e);
-      await this.savedQuietly(this.containerFile(where), () => this.saveContainer(where));
-      throw new SiProjectError(`“${info.name}” could not be moved to the Trash, so nothing was deleted. A file in it is probably open in another program or being synced: close it and try again. (${e instanceof Error ? e.message : String(e)})`);
+      // (a page that can't be saved again names the copies: they stay)
+      const isSaved = await this.savedQuietly(this.containerFile(where), () => this.saveContainer(where));
+      if (isSaved) await dropCopies();
+      throw new SiProjectError(`“${info.name}” could not be moved to the Trash, so nothing was deleted. A file in it is probably open in another program or being synced: close it and try again. (${e instanceof Error ? e.message : String(e)})${isSaved ? '' : ' The page it is on could not be saved again with it, though: it is saved with the next change to that page, so make one before you close the project.'}`);
     }
     this.renameKnown(c.folder, inTrash);
     this.gone.add(c);

@@ -9,6 +9,7 @@ import { fillLabels, rGroupsOf } from './rgroup';
 import { graftGroup, isDrawnGroup, OWN_FIELDS, settleGroupFlags, type DrawnGroup, type GroupValue, type PutGroup } from './rgroup-draw';
 import { toMolfile, type MolExport } from './molfile';
 import { anyGroupNames, isElementList } from './labels';
+import { wholeByText } from './label-respell';
 import { readSpecies } from './species';
 import { elementNumber, hasImplicitH, implicitHydrogens, isMetal, statedH } from './elements';
 import { structureBox } from '../editor/attached';
@@ -52,6 +53,8 @@ export function genericNamesOf(doc: Doc, atomIds: Iterable<number>): string[] {
     if (!a) continue;
     const names = anyGroupNames(a);
     if (names.length && a.label && !a.group && !(doc.adj.get(id)?.length) && readSpecies(a.label)) continue;
+    // (nor a salt or a solvent read whole by its text, TBA2PdCl4 or GLYME: its letters A, E, G, L and M are no groups; an R or an X in it still is)
+    if (names.length && a.label && !a.group && !doc.adj.get(id)?.length && names.every((t) => /^[AEGLMQ]$/.test(t)) && (/^glyme$/i.test(a.label) || wholeByText(a.label))) continue;
     for (const t of names) groups.add(t);
   }
   // (one spelling for each list: [Cl,Br], [Cl, Br] and [Br, Cl] are the same choice, named once,
@@ -474,7 +477,7 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
     const own = (s: GenericSite) => (s.kind === 'rgroup' ? s.atoms.filter((id) => tmp.atoms.get(id)?.label === s.label) : []);
     const whole = sites.map(own), made = fillLabels(tmp, new Set(sites.flatMap((s, i) => (s.kind === 'rgroup' ? s.atoms.filter((id) => !whole[i].includes(id)) : []))), values, L, failed);
     const rAtoms = sites.map((s, i) => [...whole[i], ...(s.kind === 'rgroup' ? made.filter((id) => tmp.atoms.get(id)?.label === s.label) : [])]);
-    const put: PutGroup[] = [];
+    const put: PutGroup[] = [], typed: [id: number, label: string][] = [];
     sites.forEach((s, i) => {
       const v = pick[i];
       if (v === undefined || v === '' || s.kind === 'position') return;
@@ -486,7 +489,7 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
         const t = String(v).trim();
         for (const id of rAtoms[i]) {
           if (!tmp.atoms.has(id)) continue;
-          if (t !== 'H') { relabel(id, t); continue; }
+          if (t !== 'H') { relabel(id, t); typed.push([id, s.label]); continue; }
           const a = tmp.atoms.get(id)!;
           // (a mass number the R group has, when it is one of hydrogen's: D or T)
           const isotope = a.isotope === 2 || a.isotope === 3 ? a.isotope : 0;
@@ -529,6 +532,13 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
         if (e) tmp.updateAtom(s.atom, { z: e.z, isotope: e.isotope, label: null, ...fresh });
       }
     });
+    // (a group typed with another R group in it, R1 = OR2, has that one's choice written in, or its drawing put on, as in the R-Group Table)
+    for (const [at, own] of typed) for (const id of fillLabels(tmp, [at], Object.fromEntries(Object.entries(values).filter(([l]) => l !== own)), L, failed)) {
+      const label = tmp.atoms.get(id)?.label, v = label ? values[label] : undefined;
+      if (isDrawnGroup(v)) { if (!graftGroup(tmp, id, v, L, put)) failed?.add(label!); }
+      else if (v === 'H') tmp.updateAtom(id, { z: 1, isotope: 0, label: null, ...fresh });
+      else if (v) relabel(id, v);
+    }
     settleGroupFlags(tmp, put, flagsByAtom(src, ids));
     // a variable attachment whose group was left out (R = H) has nothing to place
     for (const [id, a] of [...tmp.atoms]) if (a.multi && a.variable && !tmp.degree(id)) tmp.removeAtom(id);

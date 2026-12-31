@@ -9,7 +9,7 @@ import { haptoJoins, toMolfile, type MolExport, type MolfileOptions } from './mo
 import { flagsByAtom, flagsOfSource, putSourceFlags } from './chiral-flag';
 import { hasWildcard } from './formula';
 import { isHidden } from '../live/visible';
-import { bracketRegions, expandNumbered, keptRepeatGroups, movedCuts, visibleRepeatGroups, cutBondAtoms, unpairedRepeatAtoms, unpairedRepeats, type RepeatGroup } from './polymer';
+import { bracketRegions, expandNumbered, keptRepeatGroups, movedCuts, visibleRepeatGroups, cutBondAtoms, ionLabel, unpairedRepeatAtoms, unpairedRepeats, withoutStrays, type RepeatGroup } from './polymer';
 import { inPolygon } from '../geom';
 import { graftGroup, groupGiven, groupText, isDrawnGroup, openLabel, settleGroupFlags, type GroupValue, type PutGroup } from './rgroup-draw';
 import type { CopiedDrawing } from '../io/table-clip';
@@ -171,10 +171,11 @@ export function rowStructure(doc: Doc, atomIds: Iterable<number>, values: Record
   const out = withGroups(doc, atomIds, values);
   const inside = new Set(atomIds);
   out.bulk(() => {
-    for (const s of new Set(keptRepeatGroups(doc).filter((g) => g.inner.some((id) => inside.has(id))).flatMap((g) => [g.label, g.other]))) out.addShape(structuredClone(s));
+    for (const s of new Set(withoutStrays(doc, keptRepeatGroups(doc)).filter((g) => g.inner.some((id) => inside.has(id))).flatMap((g) => [g.label, g.other]))) out.addShape(structuredClone(s));
     for (const a of [...out.atoms.values()]) {
       const was = doc.atoms.get(a.id)?.label, bonds = out.adj.get(a.id) ?? [];
-      if (a.z !== 1 || a.label || !was || valueIn(values, was) !== 'H' || bonds.length !== 1) continue;
+      // (a deuterium, an ion or a radical there is no plain hydrogen: it stays to be seen)
+      if (a.z !== 1 || a.isotope === 2 || a.isotope === 3 || a.charge || a.radical || a.label || !was || valueIn(values, was) !== 'H' || bonds.length !== 1) continue;
       const b = out.bonds.get(bonds[0])!, on = out.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!;
       if (b.display === 'solid' && b.order === 1 && on.z === 6 && !on.label && !on.multi) out.removeAtom(a.id);
     }
@@ -346,13 +347,13 @@ export type RowExport = MolExport & { left: RepeatGroup[]; groups: RepeatGroup[]
 
 /**
  * Whether brackets that say nothing of how often they repeat are drawn on this structure: a pair with no label
- * that cuts through its bonds, or a labeled half with no partner (not one hidden, nor one beside the structure whose warning the person ignores: it is only drawn there). (A pair round a whole ion or transition state repeats nothing.)
+ * that cuts through its bonds, or a labeled half with no partner (not one hidden, nor one beside the structure whose warning the person ignores: it is only drawn there). (A pair round a whole ion or transition state repeats nothing, nor does a lone half labeled ‡, • or 2+.)
  */
 function unknownRepeat(doc: Doc, ids: ReadonlySet<number>): boolean {
   const inside = (id: number, poly: readonly { x: number; y: number }[]) => inPolygon(doc.atoms.get(id)!, [...poly]);
   const cut = (poly: readonly { x: number; y: number }[]) => [...doc.bonds.values()].some((b) => ids.has(b.a1) && inside(b.a1, poly) !== inside(b.a2, poly));
   return bracketRegions(doc).some((r) => !r.shapes.some((s) => s.repeat?.trim()) && !r.shapes.every(isHidden) && cut(r.poly))
-    || unpairedRepeats(doc).some((s) => !isHidden(s) && (s.ignoreWarnings ? cutBondAtoms(doc, s) : unpairedRepeatAtoms(doc, s)).some((at) => ids.has(at)));
+    || unpairedRepeats(doc).some((s) => !isHidden(s) && !ionLabel(s.repeat!) && (s.ignoreWarnings ? cutBondAtoms(doc, s) : unpairedRepeatAtoms(doc, s)).some((at) => ids.has(at)));
 }
 
 /**
@@ -367,7 +368,7 @@ export function rowMolfiles(doc: Doc, atomIds: readonly number[], labels: readon
   // Expand the core once, including any R labels inside a repeated unit.
   const ids = new Set(atomIds);
   if (unknownRepeat(doc, ids)) return rows.map(() => null);
-  const groups = visibleRepeatGroups(doc).filter((g) => g.inner.some((id) => ids.has(id)));
+  const groups = withoutStrays(doc, visibleRepeatGroups(doc)).filter((g) => g.inner.some((id) => ids.has(id)));
   const expanded = expandNumbered(doc, ids, groups);
   const left = (expanded?.left ?? groups).filter((g) => g.count !== 1);
   return rows.map((r) => {

@@ -10,7 +10,7 @@ import { isTauri } from '@tauri-apps/api/core';
 import { firstSlideNumber, type Deck } from '../deck/deck';
 import { Player } from '../deck/playback';
 import { paintSlide } from '../deck/slide-view';
-import { ShowLink, AUDIENCE, deckData, newLabels, clockText, type ShowMessage } from '../deck/show-link';
+import { ShowLink, AUDIENCE, deckData, newLabels, newLabelsBehind, clockText, type ShowMessage } from '../deck/show-link';
 import { onImageReady } from '../render/images';
 import { onStereoWorkedOut } from '../chem/off-screen-stereo';
 import { labelledPaint, repaintWhenLabels, type LabelledPaint } from './labelled-paint';
@@ -289,12 +289,14 @@ export class PresenterView {
 
   /** The labels each slide was last sent to the audience's window with (its stereo.version); null: no presentation sent yet. */
   private sentLabels: Map<number, number> | null = null;
+  /** The same of what is drawn behind the slides. */
+  private sentBehind = new Map<string, number>();
   private labelsTimer: ReturnType<typeof setTimeout> | null = null;
   /** The labels that came after the presentation was sent, to the audience's window: it has no chemistry engine of its own. */
   private sendLabels(): void {
     if (!this.root || !this.deck || !this.sentLabels) return;
-    const slides = newLabels(this.deck, this.sentLabels);
-    if (slides.length) this.link?.send({ kind: 'labels', slides });
+    const slides = newLabels(this.deck, this.sentLabels), behind = newLabelsBehind(this.deck, this.sentBehind);
+    if (slides.length || behind.length) this.link?.send({ kind: 'labels', slides, ...(behind.length ? { behind } : {}) });
   }
 
   /** A message from the audience's window. */
@@ -308,6 +310,7 @@ export class PresenterView {
       // (it opens with nothing moving, so this one stops moving too: one click then does the same in both)
       this.player.settle();
       newLabels(this.deck, (this.sentLabels = new Map()));
+      newLabelsBehind(this.deck, (this.sentBehind = new Map()));
       this.link?.send({ kind: 'deck', deck: deckData(this.deck, { order: this.player.order, noAnimation: this.player.noAnimation, useTimings: this.player.useTimings, noNarration: this.player.noNarration }), i: this.player.i, done: this.player.reached, ...(this.player.showPos >= 0 ? { pos: this.player.showPos } : {}) });
       if (this.blank) this.link?.send({ kind: 'blank', how: this.blank });
       if (this.player.lookingRound) this.link?.send({ kind: 'look', view: { ...this.player.freeView! } });

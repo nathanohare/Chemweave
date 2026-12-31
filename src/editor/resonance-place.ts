@@ -1,7 +1,7 @@
 // Putting resonance structures on the canvas: the set Draw makes, and the copy practice mode gives
 // a student to change. Each is one undo step.
 
-import type { Arrow, Doc, Shape } from '../model';
+import type { Arrow, Doc, Pin, Shape } from '../model';
 import type { Rect } from '../geom';
 import type { Measure, Selection } from './arrange';
 
@@ -78,12 +78,18 @@ export function placePracticeCopy(doc: Doc, r: Resonance, measure: MeasureOf): P
   return out;
 }
 
-/** An arrow's look, its curve and length and what it is stuck to: the same once it has moved or turned with its structure. */
-function arrowAsMade(a: Arrow | undefined): string {
-  if (!a) return '';
-  // (a curve's points are measured from its tail to its head)
-  const { tail, head, pin, bez, ...rest } = a, round = (n: number) => Math.round(100 * n);
-  return JSON.stringify([rest, bez?.map((p) => [round(p.x), round(p.y)]), Math.round(Math.hypot(head.x - tail.x, head.y - tail.y)), pin?.tail?.ref, pin?.head?.ref]);
+/** The parts of an arrow that Scale makes larger or smaller with its structure. */
+const SCALED = ['headLength', 'headWidth', 'lineWidth', 'boldWidth', 'hashSpacing', 'shaftSpacing'] as const;
+const lengthOf = (a: Arrow): number => Math.hypot(a.head.x - a.tail.x, a.head.y - a.tail.y) || 1;
+
+/** Is an arrow as it was made, in its look, its curve and what it is stuck to? Yes once it has moved or turned with its structure, or was made larger or smaller with it. */
+function arrowAsMade(now: Arrow, made: Arrow): boolean {
+  // (a curve's points are parts of its length)
+  const look = ({ tail: _tail, head: _head, pin, bez, ...rest }: Arrow) => JSON.stringify([{ ...rest, ...Object.fromEntries(SCALED.map((k) => [k, undefined])) }, bez?.map((p) => [Math.round(100 * p.x), Math.round(100 * p.y)]), pin?.tail?.ref, pin?.head?.ref]);
+  const by = lengthOf(now) / lengthOf(made);
+  // (its atoms alone may have been resized, and the arrow between them kept its own head)
+  const sized = (k: number) => SCALED.every((x) => Math.abs((now[x] ?? 0) - (made[x] ?? 0) * k) <= 0.02 * (made[x] ?? 0) * k);
+  return look(now) === look(made) && (sized(1) || sized(by));
 }
 
 /** A lone pair's look and the atom it is on: the same wherever its structure has gone. */
@@ -93,17 +99,33 @@ function pairAsMade(x: Shape | undefined): string {
   return JSON.stringify([rest, pin?.ref]);
 }
 
+/** Is a lone pair, or an arrow's end, where it was put on its atoms, wherever they have gone or turned? Not once it was dragged, or turned by hand. */
+function inPlace(p: Pin | undefined, q: Pin | undefined, length: number, /** How much larger its structure was made. */ by = 1): boolean {
+  if (!p || !q) return !p === !q;
+  // (on a bond, a part of its length)
+  const u = p.len ?? length, v = q.len ?? length;
+  const near = (k: number) => Math.hypot(p.at.x * u - q.at.x * v * k, p.at.y * u - q.at.y * v * k) < 0.05 * k;
+  return (near(1) || near(by)) && (!p.dir || !q.dir || Math.abs(p.dir.x * q.dir.y - p.dir.y * q.dir.x) < 0.1);
+}
+
 /** What a hint drew: its curved arrows, and the lone pairs they start at where none was drawn. */
 export interface Hint { arrows: Arrow[]; pairs: Shape[] }
 
 /** Draw a hint's curved arrows on the starting structure, in place of the hints before's (`old`), but for any changed by hand since. */
 export function drawHint(doc: Doc, flows: readonly Flow[], measure: MeasureOf, old: readonly Hint[] = []): Hint {
   let made: number[] = [], pairs: number[] = [];
+  const L = doc.style.bondLength;
   doc.edit('Show Hint', () => {
     for (const h of old) {
-      for (const a of h.arrows) if (arrowAsMade(doc.arrows.get(a.id)) === arrowAsMade(a)) doc.removeArrow(a.id);
+      let by = 1;
+      for (const a of h.arrows) {
+        const now = doc.arrows.get(a.id);
+        if (!now) continue;
+        by = lengthOf(now) / lengthOf(a);
+        if (arrowAsMade(now, a) && (['tail', 'head'] as const).every((k) => inPlace(now.pin?.[k], a.pin?.[k], L, by))) doc.removeArrow(a.id);
+      }
       // (an arrow kept keeps the pair it starts at)
-      if (!h.arrows.some((a) => doc.arrows.has(a.id))) for (const x of h.pairs) if (pairAsMade(doc.shapes.get(x.id)) === pairAsMade(x)) doc.removeShape(x.id);
+      if (!h.arrows.some((a) => doc.arrows.has(a.id))) for (const x of h.pairs) if (pairAsMade(doc.shapes.get(x.id)) === pairAsMade(x) && inPlace(doc.shapes.get(x.id)?.pin, x.pin, L, by)) doc.removeShape(x.id);
     }
     const before = new Set(doc.shapes.keys());
     made = addFlows(doc, flows, measure);

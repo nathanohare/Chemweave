@@ -2,6 +2,7 @@
 // paragraphs: one walk, in the order of the text, shared by links (bookmarks.ts) and fields (fields.ts), so both find the same place.
 
 import type { ParaStyle, TextRun } from '../model';
+import { paraCount } from '../text/paragraphs';
 import type { DocObject } from './document';
 import type { PageText } from './pages-left';
 import { pushAll } from '../io/min-max';
@@ -87,7 +88,7 @@ export const pageOfPlace = (pages: readonly string[], inner?: InnerPages): PageO
 export function placeInside(objects: Record<number, DocObject>, id: number): InnerPlace | null {
   const paraOf = (runs: TextRun[]): number => {
     let para = 0;
-    for (const r of runs) { if (r.obj === id) return para; for (const ch of r.text) if (ch === '\n') para++; }
+    for (const r of runs) { if (r.obj === id) return para; para += paraCount(r.text) - 1; }
     return -1;
   };
   for (const [k, o] of Object.entries(objects)) {
@@ -123,12 +124,13 @@ export function innerPlaces(t: { runs: TextRun[]; objects: Record<number, DocObj
 export function innerMarks(t: { runs: TextRun[]; objects: Record<number, DocObject> }, gone?: (r: TextRun) => boolean, shown?: Map<number, string>): InnerMark[] {
   const out: InnerMark[] = [];
   const seen = new Set<number>();
-  const body = (runs: TextRun[], paras: (ParaStyle | undefined)[] | undefined, at: number, id: number, outer: InnerPlace | undefined, note: number | undefined, cell?: { r: number; c: number }) => {
+  const body = (runs: TextRun[], paras: (ParaStyle | undefined)[] | undefined, at: number, id: number, outer: InnerPlace | undefined, note: number | undefined, off: boolean, cell?: { r: number; c: number }) => {
     const here: InnerPlace = { id, ...(cell ? { cell } : {}), para: 0, ...(outer ? { outer } : {}), ...(note !== undefined && note !== id ? { note } : {}) };
     // (each paragraph's words, worked out only for a cell with marks; its marks as the walk reaches each paragraph, with any object in it after them)
     let texts: string[] | undefined;
     const words = (): string[] => {
-      if (texts) return texts;
+      // (none in a table, text box or note that is left out itself)
+      if (texts || off) return texts ?? [];
       texts = [''];
       for (const r of runs) {
         if (r.obj !== undefined) { if (!gone?.(r) && texts[texts.length - 1].length < MOST_WORDS) texts[texts.length - 1] += shownInText(t.objects[r.obj], shown?.get(r.obj)); continue; }
@@ -143,22 +145,22 @@ export function innerMarks(t: { runs: TextRun[]; objects: Record<number, DocObje
     let k = 0;
     marks(0);
     for (const r of runs) {
-      if (r.obj !== undefined) { visit(r.obj, at, outer ?? { ...here, para: k }, note); continue; }
-      for (const ch of r.text) if (ch === '\n') marks(++k);
+      if (r.obj !== undefined) { visit(r.obj, at, off || !!gone?.(r), outer ?? { ...here, para: k }, note); continue; }
+      for (let n = paraCount(r.text); n > 1; n--) marks(++k);
     }
     for (let i = k + 1; i < (paras?.length ?? 0); i++) marks(i);
   };
-  const visit = (id: number, at: number, outer?: InnerPlace, note?: number) => {
+  const visit = (id: number, at: number, off: boolean, outer?: InnerPlace, note?: number) => {
     const o = t.objects[id];
     if (seen.has(id) || (o?.kind !== 'table' && o?.kind !== 'textbox' && o?.kind !== 'note')) return;
     seen.add(id);
-    if (o.kind === 'table') o.table.rows.forEach((row, r) => row.forEach((cell, c) => body(cell.runs, cell.paras, at, id, outer, note, { r, c })));
-    else body(o.runs, o.paras, at, id, outer, o.kind === 'note' && o.end ? id : note);
+    if (o.kind === 'table') o.table.rows.forEach((row, r) => row.forEach((cell, c) => body(cell.runs, cell.paras, at, id, outer, note, off, { r, c })));
+    else body(o.runs, o.paras, at, id, outer, o.kind === 'note' && o.end ? id : note, off);
   };
   let para = 0;
   for (const r of t.runs) {
-    if (r.obj !== undefined) visit(r.obj, para);
-    else for (const ch of r.text) if (ch === '\n') para++;
+    if (r.obj !== undefined) visit(r.obj, para, !!gone?.(r));
+    else para += paraCount(r.text) - 1;
   }
   return out;
 }

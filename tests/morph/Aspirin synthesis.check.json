@@ -1,0 +1,49 @@
+{
+ "structures": 2,
+ "stages": [
+  {
+   "kind": "morph",
+   "from": "Aspirin synthesis #1",
+   "to": "Aspirin synthesis #2",
+   "atoms": "10 paired of 10 -> 13",
+   "bonds": "10 carried of 10 -> 13",
+   "shifts": 0,
+   "breaking": [],
+   "forming": [
+    "10-11",
+    "11-12",
+    "11-13"
+   ],
+   "unpaired_start": [],
+   "unpaired_product": [
+    "11",
+    "12",
+    "13"
+   ],
+   "mirrored_rings": [
+    [
+     "17",
+     "22",
+     "21",
+     "20",
+     "19",
+     "18"
+    ]
+   ]
+  }
+ ],
+ "crossings": {
+  "Aspirin synthesis #1": {
+   "drawn": 0,
+   "declared_by_chemdraw": 0,
+   "drawn_but_not_declared": 0,
+   "declared_but_not_drawn": 0
+  },
+  "Aspirin synthesis #2": {
+   "drawn": 0,
+   "declared_by_chemdraw": 0,
+   "drawn_but_not_declared": 0,
+   "declared_but_not_drawn": 0
+  }
+ }
+}

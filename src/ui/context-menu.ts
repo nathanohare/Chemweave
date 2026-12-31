@@ -18,8 +18,8 @@ export interface MenuRowButton { cmd: string; label?: string }
  * a row of buttons, or a line.
  */
 export type MenuItem =
-  | { cmd: string; label?: string; checked?: boolean; key?: string; title?: string; disabled?: boolean }
-  | { label: string; run: (row: DOMRect) => void; cmd?: string; checked?: boolean; key?: string; title?: string; disabled?: boolean; opens?: boolean }
+  | { cmd: string; label?: string; checked?: boolean; key?: string; title?: string; /** Its tip has a file name in it, shown as it is (mac-keys.ts). */ ownNames?: boolean; disabled?: boolean }
+  | { label: string; run: (row: DOMRect) => void; cmd?: string; checked?: boolean; key?: string; title?: string; /** Its tip has a file name in it, shown as it is (mac-keys.ts). */ ownNames?: boolean; disabled?: boolean; opens?: boolean }
   | { label: string; items: MenuItem[] }
   | { row: MenuRowButton[] }
   | null;
@@ -174,6 +174,7 @@ function build(items: MenuItem[], hooks: MenuHooks, depth: number): HTMLDivEleme
         b.setAttribute('aria-checked', String(checked));
       } else b.setAttribute('role', 'menuitem');
       if (it.title) b.title = it.title;
+      if (it.ownNames) b.dataset.ownNames = '';
       // (what the command is, for previews shown while pointing at it: not data-cmd, which runs it)
       if (it.cmd) b.dataset.hoverCmd = it.cmd;
       b.disabled = !!it.disabled;

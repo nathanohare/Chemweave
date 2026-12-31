@@ -162,12 +162,17 @@ export function isSequenceArrow(r: Arrow): boolean {
   return arrowKind(r) === 'plain';
 }
 
+/** How far below a row the next one can be to go on from the structure, `h` high, at its end (linkRows). */
+export const rowBelow = (h: number, bond: number): number => Math.max(6 * bond, 2.5 * h + 3 * bond);
+
 /**
  * How far from an arrow a structure can be and still count as its starting material or product,
  * in bond lengths: `reach` past its head or before its tail, and `lane` either side of the line
  * it points along (Settings > Schemes).
  */
 export const ROLE_LIMITS = { reach: 3, lane: 1 };
+/** How far from an arrow, or from what is next to it, a structure or text over or under it can be and still count as one of its conditions, in bond lengths. */
+export const STACK_BONDS = 1.5;
 export function setRoleLimits(p: { reach?: number | null; lane?: number | null }): void {
   ROLE_LIMITS.reach = p.reach && p.reach > 0 ? p.reach : 3;
   ROLE_LIMITS.lane = p.lane && p.lane > 0 ? p.lane : 1;
@@ -217,7 +222,7 @@ export function interpretArrow(r: Arrow, items: Item[], bond: number): StepRoles
   const f = arrowFrame(r);
   const L = f.length;
   if (L < 1) return out;
-  const reach = ROLE_LIMITS.reach * bond, lane = ROLE_LIMITS.lane * bond, stack = 1.5 * bond, touch = 0.6 * bond;
+  const reach = ROLE_LIMITS.reach * bond, lane = ROLE_LIMITS.lane * bond, stack = STACK_BONDS * bond, touch = 0.6 * bond;
   // two structures about as near as each other (and neither against the arrow): no guessing
   const tie = 0.3 * bond, against = 0.1 * bond;
   const seen = items.map((it) => ({ it, ...inFrame(f, it.box) }));
@@ -340,18 +345,31 @@ function rolesAsStored(r: Arrow, st: StepRoles, items: Item[], find: (ref: strin
   if (open) {
     // (nothing this step or another names already: the next step's product, in line past an empty place, is not this one's)
     // (a hidden arrow takes nothing from a shown one, as in otherStepsSpecies)
-    const named = new Set<Item | string>(), shown = !!within && !arrowHidden(within, r);
-    for (const s of [st, ...[...(within?.arrows.values() ?? [])].flatMap((a) => (a.id !== r.id && a.step && !(shown && arrowHidden(within!, a)) ? [a.step] : []))]) {
-      for (const ref of [...s.reactants, ...s.products, ...s.above, ...s.below, ...(s.inside ?? [])]) named.add(find(ref) ?? ref);
-    }
+    const shown = !!within && !arrowHidden(within, r);
+    const others = [...(within?.arrows.values() ?? [])].flatMap((a) => (a.id !== r.id && a.step && !(shown && arrowHidden(within!, a)) ? [a.step] : []));
+    const thingsOf = (steps: StepRoles[], lists: readonly ('reactants' | 'products' | 'above' | 'below' | 'inside')[]) => new Set(steps.flatMap((s) => lists.flatMap((k) => s[k] ?? [])).map((ref) => find(ref) ?? ref));
+    const plusses: string[] = [];
     const at = (side: 'reactants' | 'products') => {
       if (st[side].length) return st[side];
-      const free = (refs: string[]) => refs.filter((ref) => !named.has(find(ref) ?? ref));
+      // (the ones nearest the arrow may be another step's at its other end: the B of A → B → C is made by one and used by the next)
+      const far = side === 'products' ? 'reactants' : 'products';
+      const named = thingsOf([st, ...others], [side, 'above', 'below', 'inside']), shared = thingsOf(others, [far]), own = thingsOf([st], [far]);
+      // (nearest first, as interpretArrow gives them)
+      const free = (got: StepRoles) => { let near = true; return got[side].filter((ref) => { const it = find(ref) ?? ref; near &&= shared.has(it); return !named.has(it) && !own.has(it) && (near || !shared.has(it)); }); };
       // (in line with the arrow's two ends, or the way its curve runs at that end)
-      const straightOn = free(now[side]);
-      return straightOn.length ? straightOn : free(interpretArrow(endTangent(r, side === 'products'), items, bond)[side]);
+      let got = now, refs = free(now);
+      if (!refs.length) refs = free(got = interpretArrow(endTangent(r, side === 'products'), items, bond));
+      // (with the + signs between those taken: interpretArrow gives one for each after the first, in their order)
+      if (refs.length > 1) {
+        const f = arrowFrame(got === now ? r : endTangent(r, side === 'products')), taken = refs.flatMap((ref) => find(ref) ?? []);
+        const mid = (it: Item) => { const q = inFrame(f, it.box); return (q.t1 + q.t2) / 2; };
+        const places = taken.map(mid), lo = Math.min(...places), hi = Math.max(...places);
+        for (const ref of got.plusses ?? []) { const it = find(ref); if (it && mid(it) > lo && mid(it) < hi) plusses.push(ref); }
+      }
+      return refs;
     };
-    out = { ...st, reactants: at('reactants'), products: at('products') };
+    const reactants = at('reactants'), products = at('products'), had = st.plusses ?? [], more = plusses.filter((ref) => !had.includes(ref));
+    out = { ...st, reactants, products, ...(more.length ? { plusses: [...had, ...more] } : {}) };
   }
   if (straight) {
     // (an arrow is never a role; a thing that can't be found, such as an empty caption, is left as it is)
@@ -607,7 +625,7 @@ export function linkRows(steps: { arrow: Arrow; roles: StepRoles }[], items: Ite
     }
     if (!best) continue;
     // directly above (a row's height or so), and ending to the right of where this arrow starts
-    if (best.dy > Math.max(6 * bond, 2.5 * best.h + 3 * bond)) continue;
+    if (best.dy > rowBelow(best.h, bond)) continue;
     if (best.x <= Math.min(arrow.tail.x, arrow.head.x)) continue;
     st.roles = { ...roles, reactants: [best.ref] };
     startsOf.add(find(best.ref) ?? best.ref);

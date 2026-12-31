@@ -138,7 +138,7 @@ export function respond(RDKit: any, m: Exclude<ChemRequest, { type: 'init' }>, b
     return { type: 'smiles', id: m.id, results, ms: performance.now() - t0 };
   } else if (m.type === 'stereo') {
     const t0 = performance.now();
-    const results = mapBeating(m.mols, (x) => stereoTags(RDKit, x.molblock, x.skip, undefined, x.generic));
+    const results = mapBeating(m.mols, (x) => stereoTags(RDKit, x.molblock, x.skip, undefined, x.generic, beat));
     return { type: 'stereo', id: m.id, results, ms: performance.now() - t0 };
   } else if (m.type === 'smilesToMol') {
     if (deep(m.smiles)) return { type: 'error', id: m.id, message: TOO_DEEP };
@@ -282,6 +282,15 @@ export function flatMolblock(RDKit: any, molblock: string, keepHs = false): stri
 }
 
 const H_ISOTOPES = new Set(['H', 'D', 'T']);
+/** Which lines of a V2000 molfile are its M  RAD ones: among its properties, after the atoms and bonds (not in its title), where an atom's alias or a group's text (A and G, CTfile Formats) is on the line after and may say anything. */
+function radicalLines(lines: readonly string[]): number[] {
+  const count = (from: number) => Number(lines[3]?.slice(from, from + 3)) || 0, out: number[] = [];
+  for (let i = 4 + count(0) + count(3); i < lines.length && !lines[i].startsWith('M  END'); i++) {
+    if (/^[AG] {2}/.test(lines[i])) i++;
+    else if (lines[i].startsWith('M  RAD')) out.push(i);
+  }
+  return out;
+}
 /** A molfile's atoms in order: whether each is a hydrogen, and its radical (CTfile Formats, M  RAD and RAD=: 1 singlet, 2 doublet, 3 triplet), V2000 or V3000. */
 function radicalsOf(molblock: string): { h: boolean; rad: number }[] {
   const lines = molblock.split(/\r\n?|\n/);
@@ -292,9 +301,8 @@ function radicalsOf(molblock: string): { h: boolean; rad: number }[] {
   }
   const n = Number(lines[3]?.slice(0, 3)) || 0;
   const atoms = lines.slice(4, 4 + n).map((l) => ({ h: H_ISOTOPES.has(l.slice(31, 34).trim()), rad: 0 }));
-  for (const l of lines) {
-    if (!l.startsWith('M  RAD')) continue;
-    const f = l.slice(9).trim().split(/\s+/).map(Number);
+  for (const i of radicalLines(lines)) {
+    const l = lines[i], f = l.slice(9).trim().split(/\s+/).map(Number);
     for (let i = 0; i + 1 < f.length; i += 2) if (atoms[f[i] - 1]) atoms[f[i] - 1].rad = f[i + 1];
   }
   return atoms;
@@ -313,10 +321,11 @@ function withSinglets(out: string, original: string): string {
   if (heavy.length !== was.length) return out;
   const singlet = new Set(heavy.filter((_, k) => was[k].rad === 1).map((i) => i + 1));
   let inAtoms = false;
-  return out.split('\n').map((l) => {
+  const rows = out.split('\n'), rad = new Set(/V3000/.test(rows[3] ?? '') ? [] : radicalLines(rows));
+  return rows.map((l, k) => {
     if (/^M {2}V30 (BEGIN|END) /.test(l)) { inAtoms = l.startsWith('M  V30 BEGIN ATOM'); return l; }
     if (inAtoms) return singlet.has(Number(l.split(/\s+/)[2])) ? l.replace(' RAD=3', ' RAD=1') : l;
-    if (!l.startsWith('M  RAD')) return l;
+    if (!rad.has(k)) return l;
     const f = l.slice(9).trim().split(/\s+/).map(Number);
     return l.slice(0, 9) + f.map((v, i) => String(i % 2 && v === 3 && singlet.has(f[i - 1]) ? 1 : v).padStart(4)).join('');
   }).join('\n');

@@ -2,6 +2,10 @@
 // Chinese), as Word's Phonetic Guide makes them. Documents here have none, so a file's text is read without its guides:
 // the characters under them are text like any other.
 
+import { mathText } from '../document/math';
+import { fromSymbolFont, isSymbolFont } from '../richtext';
+import { eqFieldTex, eqLook, eqPos, ownLooks, type EqLook } from './eq-field';
+import { symbolSign } from './doc-build';
 import { pushAll } from './min-max';
 
 /** Said when phonetic guides are left out of a file opened. */
@@ -126,7 +130,15 @@ function splitRun(run: Element, room: { left: number }): Node[] {
 }
 
 /** What an EQ field that lays characters over one another shows: the text under a guide, what a sign is drawn round, or all of it. */
-export interface Overlaid { text: string; note: string }
+export interface Overlaid {
+  text: string;
+  /** Said when it is read; '' where nothing of the field is lost. */
+  note: string;
+  /** The text in its parts, where it is an index under a charge: each lowered or raised. */
+  parts?: { text: string; at: 'do' | 'up' }[];
+  /** The equation it shows, as LaTeX, where it is more than text. */
+  tex?: string;
+}
 
 /** The signs Word's Enclose Characters draws round a character: circles, squares, triangles and diamonds. */
 const ENCLOSING = /^[○〇◯□△▲◇]$/u;
@@ -169,12 +181,70 @@ export function overlaidText(inst: string): Overlaid | null {
   const all = read as { text: string; at: string }[], last = all[all.length - 1];
   if (all.length === 2 && ENCLOSING.test(all[0].text.trim())) return { text: last.text, note: ENCLOSED_NOTE };
   if (guided && all.length === 2 && all[0].at === 'up') return { text: last.text, note: GUIDES_NOTE };
-  return { text: ['', 'do', 'up'].flatMap((at) => all.filter((x) => x.at === at)).map((x) => x.text).join(''), note: LAID_OVER_NOTE };
+  const inOrder = ['', 'do', 'up'].flatMap((at) => all.filter((x) => x.at === at)), text = inOrder.map((x) => x.text).join('');
+  // (a raised and a lowered part and nothing else: a subscript and a superscript)
+  const scripts = all.every((x) => x.at) && inOrder[0].at !== inOrder[inOrder.length - 1].at;
+  return { text, note: scripts ? '' : LAID_OVER_NOTE, ...(scripts ? { parts: inOrder.map((x) => ({ text: x.text, at: x.at as 'do' | 'up' })) } : {}) };
 }
 
-/** What a field with this instruction and no result shows instead (overlaidText), or for any other EQ field nothing but a note that it was left out; null for other fields. */
-export function equationText(inst: string): Overlaid | null {
-  return overlaidText(inst) ?? (/^\s*EQ\s/i.test(inst) ? { text: '', note: EQUATION_NOTE } : null);
+/** Is this an EQ field? */
+export const isEq = (inst: string): boolean => /^\s*EQ\s/i.test(inst);
+/** LaTeX of nothing but raised and lowered text. */
+const ONLY_SCRIPTS = /^\{\}(?:[\^_]\{\\text\{[^\\{}]*\}\}){1,2}$/;
+
+/** What a field with this instruction (`looks`: how its text looks) and no result shows instead: text (overlaidText), or for any other EQ field its equation, or nothing but a note that it was left out where it can't be read; null for other fields. */
+export function equationText(inst: string, looks: readonly EqLook[] = []): Overlaid | null {
+  const over = overlaidText(inst);
+  if (over || !isEq(inst)) return over;
+  const tex = eqFieldTex(inst, looks);
+  // (one that only raises and lowers text, EQ \s\do2(2) in H2O: subscripts and superscripts)
+  if (ONLY_SCRIPTS.test(tex)) {
+    const parts = Array.from(tex.matchAll(/([\^_])\{\\text\{([^\\{}]*)\}\}/g), (m) => ({ text: m[2], at: m[1] === '^' ? 'up' as const : 'do' as const })).sort((a, b) => Number(a.at === 'up') - Number(b.at === 'up'));
+    return { text: parts.map((p) => p.text).join(''), note: '', parts };
+  }
+  return { text: '', note: tex ? '' : EQUATION_NOTE, ...(tex ? { tex } : {}) };
+}
+
+/** The raised and the lowered characters Unicode has of its own, and the ordinary ones they are. */
+const RAISED = ['0123456789+-−=()n', '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻⁼⁽⁾ⁿ'], LOWERED = ['0123456789+-−=()', '₀₁₂₃₄₅₆₇₈₉₊₋₋₌₍₎'];
+/** Raised or lowered text as plain text: in Unicode's own characters (10³, SO₄²⁻), or where one has none as an equation in one line has it (x^(n+1)). */
+function scriptText(p: { text: string; at: 'do' | 'up' }): string {
+  const [from, to] = p.at === 'up' ? RAISED : LOWERED, chars = [...p.text];
+  return chars.every((c) => from.includes(c)) ? chars.map((c) => to[from.indexOf(c)]).join('') : mathText(`{}${p.at === 'up' ? '^' : '_'}{\\text{${p.text}}}`);
+}
+
+/** What an EQ field shows where it can be plain text only: overlaidText's, its raised and lowered text, or its equation in one line. */
+export const plainOfEq = (got: Overlaid): string => (got.tex !== undefined ? mathText(got.tex) : got.parts ? got.parts.map(scriptText).join('') : got.text);
+
+/** The text an EQ field shows where it can be shown as text only (plainOfEq). */
+export function shownOfEq(inst: string, looks: readonly EqLook[] = []): Overlaid | null {
+  const got = equationText(inst, looks);
+  return got?.tex !== undefined ? { text: plainOfEq(got), note: '' } : got?.text ? { ...got, text: plainOfEq(got) } : null;
+}
+
+/** An instruction read so far, with the looks of its text. */
+export interface EqCode { inst: string; looks: EqLook[] }
+
+/**
+ * A field in an EQ field's instruction, onto that one's: another EQ field is a part of the equation (its own switches), one that lays characters over
+ * one another or gives a sign (`sign`: a SYMBOL field's) is text, whose brackets, commas and backslashes are ordinary characters. Any other field without
+ * a result (no `got`) or that can't be read makes the whole equation one that can't, rather than one with a part missing.
+ */
+export function eqWithin(outer: EqCode, inner: EqCode, got: Overlaid | null, sign?: string): void {
+  const start = outer.inst.length;
+  const was = outer.looks[outer.looks.length - 1];
+  if (sign !== undefined || (got && got.tex === undefined && got.note !== EQUATION_NOTE && !got.parts)) {
+    eqLook(outer.looks, start, was?.pos);
+    outer.inst += (sign ?? got!.text).replace(/[\\(),;]/g, '\\$&');
+  } else if (!got || got.note === EQUATION_NOTE) outer.inst += '\\q()';
+  else {
+    const from = /^\s*EQ\s+/i.exec(inner.inst)?.[0].length ?? 0;
+    eqLook(outer.looks, start, undefined);
+    // (in order: each one's place in the outer instruction)
+    for (const l of ownLooks(inner.looks)) eqLook(outer.looks, start + Math.max(0, l.at - from), l.pos, l.symbol);
+    outer.inst += inner.inst.slice(from).trimEnd();
+  }
+  // (what comes next says its own look)
 }
 
 /** Where a field's instruction goes on after white space and the switches any field can have (\* MERGEFORMAT, \* "Font:MS Mincho"). */
@@ -205,44 +275,100 @@ function overlaidPart(part: string): { text: string; at: string } | null {
 }
 
 /** What a field's result can show without text. */
-const SHOWS = ['sym', 'drawing', 'pict', 'object'];
+const SHOWS = ['sym', 'drawing', 'pict', 'object', 'noBreakHyphen', 'softHyphen'];
+
+/** Whether an element is in text deleted, or moved from there, with Track Changes (in its paragraph). */
+function takenOut(el: Element): boolean {
+  // bounded: each pass goes up one element
+  for (let up = el.parentElement; up && up.localName !== 'p'; up = up.parentElement) if (up.localName === 'del' || up.localName === 'moveFrom') return true;
+  return false;
+}
+
+/** Text in place of an element of a run, `at`: raised and lowered parts as runs of their own after its run, or plain. */
+function putText(at: Element, got: Overlaid): void {
+  const doc = at.ownerDocument, ns = at.namespaceURI, run = at.parentElement;
+  const text = (s: string): Element => { const t = doc.createElementNS(ns, 'w:t'); t.textContent = s; return t; };
+  if (!got.parts || run?.localName !== 'r') { at.replaceWith(text(got.text)); return; }
+  const look = Array.from(run.children).find((c) => c.localName === 'rPr');
+  let after: Element = run;
+  for (const p of got.parts) {
+    const r = doc.createElementNS(ns, 'w:r'), its = (look?.cloneNode(true) ?? doc.createElementNS(ns, 'w:rPr')) as Element, v = doc.createElementNS(ns, 'w:vertAlign');
+    for (const c of Array.from(its.children)) if (c.localName === 'vertAlign' || c.localName === 'position') c.remove();
+    v.setAttributeNS(ns, 'w:val', p.at === 'up' ? 'superscript' : 'subscript');
+    its.appendChild(v);
+    r.append(its, text(p.text));
+    after.after(r);
+    after = r;
+  }
+  at.remove();
+}
 
 /**
- * A Word part whose EQ fields that lay characters over one another, with no result of their own, have as text what overlaidText gives: for the readers
+ * A Word part whose EQ fields with no result of their own have as text what they show (shownOfEq): for the readers
  * that read a part's text and no fields.
  */
 export function withOverlaidText(doc: Document): void {
   for (const el of elementsNamed(doc, 'fldSimple')) {
-    const got = overlaidText(el.getAttributeNS(el.namespaceURI, 'instr') ?? '');
+    const got = shownOfEq(el.getAttributeNS(el.namespaceURI, 'instr') ?? '');
     // (a result of nothing but spaces is none, as docx-read has it; one with a field in it is that field's)
     if (!got || ['fldSimple', 'tab', 'br', ...SHOWS].some((n) => el.getElementsByTagNameNS('*', n).length) || (el.textContent ?? '').trim()) continue;
     for (const blank of Array.from(el.getElementsByTagNameNS('*', 't'))) blank.textContent = '';
     const r = doc.createElementNS(el.namespaceURI, 'w:r'), t = doc.createElementNS(el.namespaceURI, 'w:t');
-    t.textContent = got.text;
     r.appendChild(t);
     el.appendChild(r);
+    putText(t, got);
   }
   if (!elementsNamed(doc, 'instrText').length) return;
-  const open: { code: Element[]; blank: Element[]; inCode: boolean; shown: boolean }[] = [];
+  const attr = (el: Element | undefined, name: string): string => el?.getAttributeNS(el.namespaceURI, name) ?? '';
+  /** The look of the run an element is in: raised or lowered, and its font. */
+  const lookOf = (el: Element): { pos: EqLook['pos']; font: string } => {
+    const props = Array.from(Array.from(el.parentElement?.children ?? []).find((c) => c.localName === 'rPr')?.children ?? []);
+    const of = (name: string, at: string): string => attr(props.find((c) => c.localName === name), at), v = of('vertAlign', 'val');
+    return { pos: eqPos(v === 'superscript', v === 'subscript', v ? 0 : Number(of('position', 'val')) / 2 || 0), font: of('rFonts', 'ascii') };
+  };
+  // (`first`: the instruction's first element, whose place the text takes)
+  const open: { code: EqCode; first: Element | null; font: string; blank: Element[]; inCode: boolean; shown: boolean }[] = [];
   for (const el of elementsNamed(doc, '*')) {
     const top = open[open.length - 1];
-    if (el.localName === 'instrText') { if (top?.inCode) top.code.push(el); continue; }
+    if (el.localName === 'instrText') {
+      if (!top?.inCode || takenOut(el)) continue;
+      const { pos, font } = lookOf(el);
+      if (!top.first) { top.first = el; top.font = font; }
+      eqLook(top.code.looks, top.code.inst.length, pos, isSymbolFont(font));
+      top.code.inst += el.textContent ?? '';
+      continue;
+    }
+    if (el.localName === 'sym' && top?.inCode && isEq(top.code.inst)) {
+      // (a sign put in an equation's instruction is a letter of it; one of a font such as Wingdings has none, and the equation can't be read)
+      if (!takenOut(el)) {
+        const n = parseInt(attr(el, 'char'), 16), font = attr(el, 'font'), symbol = !font || isSymbolFont(font);
+        const ch = Number.isFinite(n) && (symbol || n < 0xe000) ? String.fromCharCode(n >= 0xf000 ? n - 0xf000 : n) : '';
+        eqLook(top.code.looks, top.code.inst.length, lookOf(el).pos);
+        top.code.inst += ch ? (isSymbolFont(font) ? fromSymbolFont(ch) : ch).replace(/[\\(),;]/g, '\\$&') : '\\q()';
+      }
+      el.remove();
+      continue;
+    }
     if (el.localName === 't' && !(el.textContent ?? '').trim()) { if (top && !top.inCode) top.blank.push(el); continue; }
     if (el.localName === 't' || SHOWS.includes(el.localName)) { if (top) top.shown = true; continue; }
     if (el.localName !== 'fldChar') continue;
     const type = el.getAttributeNS(el.namespaceURI, 'fldCharType') ?? el.getAttribute('w:fldCharType');
-    if (type === 'begin') open.push({ code: [], blank: [], inCode: true, shown: false });
+    if (type === 'begin') open.push({ code: { inst: '', looks: [] }, first: null, font: '', blank: [], inCode: true, shown: false });
     else if (type === 'separate') { if (top) top.inCode = false; } else if (type === 'end' && top) {
       open.pop();
-      const outer = open[open.length - 1];
-      const got = !top.shown && !outer?.inCode && top.code.length ? overlaidText(top.code.map((c) => c.textContent ?? '').join('')) : null;
-      if (got) {
-        const t = doc.createElementNS(top.code[0].namespaceURI, 'w:t');
-        t.textContent = got.text;
-        top.code[0].replaceWith(t);
+      const outer = open[open.length - 1], code = top.code;
+      // (in another equation it is a part of that one: its switches, or the sign it gives, in its place in that one's instruction)
+      if (outer?.inCode && isEq(outer.code.inst)) {
+        if (takenOut(el) || !top.first) continue;
+        const sign = top.shown ? null : symbolSign(code.inst, top.font);
+        eqWithin(outer.code, code, top.shown ? null : equationText(code.inst, code.looks), sign && !sign.sign ? (isSymbolFont(sign.font ?? top.font) ? fromSymbolFont(sign.ch) : sign.ch) : undefined);
+        continue;
+      }
+      const got = !outer?.inCode && !top.shown && top.first ? shownOfEq(code.inst, code.looks) : null;
+      if (got && top.first) {
+        putText(top.first, got);
         for (const blank of top.blank) blank.textContent = '';
       }
-      if (outer && (got || top.shown)) outer.shown = true;
     }
   }
 }

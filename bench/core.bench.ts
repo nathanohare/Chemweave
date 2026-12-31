@@ -38,6 +38,8 @@ import { JSDOM } from 'jsdom';
 // Vitest 5 runs a benchmark from inside a test; Vitest 4 had a bench function of its own. The speed check times the branch a
 // pull request merges into with this file too, so it runs on both (the 4 half goes once main has Vitest 5).
 type Bench = (name: string, fn: () => unknown, options?: { iterations?: number; warmupIterations?: number }) => void;
+// (a group is one test under 5, so -t chooses a group; BENCH_ONLY="save CDXML" times only the measures with that in their names)
+const only = process.env.BENCH_ONLY;
 function group(name: string, setup: (bench: Bench) => void | Promise<void>): void {
   const four = (vitest as unknown as { bench?: Bench }).bench;
   vitest.describe(name, () => {
@@ -50,7 +52,7 @@ function group(name: string, setup: (bench: Bench) => void | Promise<void>): voi
         const { bench: register5 } = context as unknown as { bench: (n: string, fn: () => unknown) => { run(options: object): Promise<unknown> } };
         // (Vitest 4's time and warm-up: 5 would give each twice the time and three times the warm-up)
         const failed: string[] = [];
-        for (const [n, fn, options] of listed) {
+        for (const [n, fn, options] of listed.filter(([n]) => !only || n.includes(only))) {
           // (one that throws doesn't stop the others being timed, but fails the run once they are)
           try { await register5(n, fn).run({ time: 500, warmupTime: 100, warmupIterations: 5, ...options }); }
           catch (e) { console.error(`${name} / ${n}:`, e); failed.push(n); }

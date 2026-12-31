@@ -10,12 +10,13 @@ import { startsAsCdxml } from '../io/cdxml-sniff';
 import { NO_TEXT_IN_DRAWING, copyWasRefused, countCopy, nativeText, pasteLacksText } from '../io/clipboard';
 import { popTop, popupHost } from './popup-host';
 import { cleanPastedHtml, hasFormatting } from './si-paste-html';
-import { checkSpelling, formatTyped, spellingMenu } from './si-spell';
+import { boxRedrawn, checkSpelling, formatTyped, spellingMenu } from './si-spell';
 import { putHtml } from './si-insert';
 import { newId } from '../si/ids';
 import type { Made } from '../si/project';
 import { WORD_ENDS } from '../text/chemtext';
 import { cssLook } from './si-look';
+import { onOneLine } from '../text/one-line';
 import { MENTION, STRUCT, isWritableRef, parseMarkup, writeMarkup, type Paragraph, type Run, type VAlign } from '../si/markup';
 
 export interface SiRichHost {
@@ -304,7 +305,7 @@ export function typeInto(box: HTMLElement, text: string, flash: (m: string) => v
   const t = text.replace(/\uFFFC/g, '');
   // (a table's cell takes a paste as one line too: si-table.ts)
   const oneLine = box.classList.contains('si-rich') && (!box.classList.contains('si-multi') || !!box.closest('.si-table-card .si-tgrid'));
-  document.execCommand('insertText', false, oneLine ? t.replace(/\s*\n\s*/g, ' ') : t);
+  document.execCommand('insertText', false, oneLine ? onOneLine(t) : t);
 }
 
 /** Where the selection in a box starts and ends, as [line, characters into it] (null: not in the box). */
@@ -454,11 +455,11 @@ export class SiRichBox {
           // (into the box it was given for, also when another has the keys by now)
           if (!el.contains(document.activeElement)) el.focus({ preventScroll: true });
           if (at?.startContainer.isConnected) { const now = getSelection(); now?.removeAllRanges(); now?.addRange(at); }
-          document.execCommand('insertText', false, multiline ? s : s.replace(/\s*\n\s*/g, ' '));
+          document.execCommand('insertText', false, multiline ? s : onOneLine(s));
         });
         return;
       }
-      document.execCommand('insertText', false, multiline ? plain : plain.replace(/\s*\n\s*/g, ' '));
+      document.execCommand('insertText', false, multiline ? plain : onOneLine(plain));
     });
   }
 
@@ -801,6 +802,7 @@ export class SiRichBox {
     const ps = parseMarkup(text);
     this.rest = this.multiline ? [] : ps.slice(1);
     render(this.el, ps, this.host, this.multiline);
+    boxRedrawn(this.el);
   }
 
   /** Show text still being read: the box can't be typed into until it is there (typing would be replaced by it); */
@@ -820,6 +822,7 @@ export class SiRichBox {
     this.knew = [text];
     this.dropPasted();
     this.show(text);
+    boxRedrawn(this.el, true);
     this.last = this.text;
     this.empty();
     setTimeout(() => checkSpelling(this.el), 0);
@@ -834,6 +837,7 @@ export class SiRichBox {
   /** Mentions show their compounds' IDs as they are now. */
   relabel(): void {
     for (const s of this.el.querySelectorAll<HTMLElement>('[data-ref]')) if (isLink(s) && !s.dataset.ref!.startsWith(STRUCT)) s.textContent = this.host.label(s.dataset.ref!);
+    boxRedrawn(this.el);
   }
 
   /**

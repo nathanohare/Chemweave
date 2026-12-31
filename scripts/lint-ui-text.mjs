@@ -31,7 +31,7 @@
 //
 // No packages beyond TypeScript's parser, which the repository already has.
 
-import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
@@ -489,6 +489,7 @@ export const ALLOWED = [
   { file: 'src/render/css-color.ts', text: 'greenyellow adff2f grey 808080', why: "CSS's own color names (CSS Color 4 has grey beside gray), read from colors written in a file; never shown" },
   { file: 'src/chem/undrawn-hydrogens.ts', text: 'O2C', exact: true, why: 'an atom label as it is typed; the drawing subscripts it' },
   { file: 'src/chem/undrawn-hydrogens.ts', text: 'OSO2', exact: true, why: 'an atom label as it is typed; the drawing subscripts it' },
+  { file: 'src/chem/carbene-hydrogens.ts', text: '(H2O)', exact: true, why: 'a ligand as the label reader spells it; never shown' },
   { file: 'src/chem/given-pairs.ts', text: 'O3H−', exact: true, why: 'an atom label as the label reader reads it; never shown' },
   { file: 'src/chem/labels.ts', text: 'NO2', exact: true, why: 'an abbreviation as the label reader looks it up; never shown' },
   { file: 'src/editor/editor.ts', text: 'Hotkey', exact: true, why: 'the Undo step for a ChemDraw-style atom or bond key, which S82 calls a hotkey' },
@@ -557,9 +558,9 @@ function writeKnown(list) {
   return rows.length;
 }
 
-/** The User Guide's pages (docs/guide/*.md), whose paths into Edit ▸ Settings are checked too. */
+/** The User Guide's pages (docs/guide/*.md) and the README, whose paths into Edit ▸ Settings are checked too. */
 export function guideFiles(root = ROOT) {
-  return readdirSync(join(root, 'docs/guide')).filter((f) => f.endsWith('.md')).map((f) => `docs/guide/${f}`);
+  return readdirSync(join(root, 'docs/guide')).filter((f) => f.endsWith('.md')).map((f) => `docs/guide/${f}`).concat(['README.md', 'docs/README.md'].filter((f) => existsSync(join(root, f))));
 }
 
 /**

@@ -4,10 +4,12 @@
 // when it changed and each structure's SMILES and place; a file that hasn't changed since is not
 // read again. It is kept on this computer only (in the app's data folder), never in a shared one.
 
+import { pageTurn } from '../page-turn';
 import { PASSWORD_NOTE } from '../io/ooxml';
 import type { PolymerForm, PolymerSmiles } from '../chem/polymer-smiles';
 import type { Found, Spot } from './structures';
 import { ENGINE_BROKE, ENGINE_SKIPPED } from '../chem/client';
+import { differentIsomers, leftOutStereo } from '../chem/left-out-stereo';
 import { addQueryCounts, type QueryCounts } from '../io/chem-formats';
 
 export interface IndexedStructure {
@@ -17,6 +19,8 @@ export interface IndexedStructure {
   label?: string;
   /** Null when the chemistry engine couldn't read it (a valence it doesn't allow). */
   smiles: string | null;
+  /** Which isomer it is drawn as, where its SMILES doesn't say (leftOutStereo): cis or trans on platinum. */
+  isomer?: string;
   /** A polymer's repeat unit, *CC* (polymer-smiles.ts): searched in place of its SMILES, which has one unit with its ends. */
   unit?: string;
   /** That unit and its end groups, apart: what a search for a structure inside it reads. */
@@ -31,8 +35,8 @@ export interface IndexedFile {
   read: number;
   /** Why it couldn't be read. */
   error?: string;
-  /** How many of its structures the chemistry engine stops on, and at how many readings in a row it did. */
-  broke?: { structures: number; times: number };
+  /** How many of its structures the chemistry engine stops on, at how many readings it did (of the one it did at fewest), and at how many for each it ever did, by its place (not kept by earlier versions). */
+  broke?: { structures: number; times: number; each?: Record<number, number> };
   /** Atom lists, query atoms and query bonds narrowed while reading this file. */
   query?: QueryCounts;
 }
@@ -48,9 +52,10 @@ export interface IndexedFile {
  * is asked again (an earlier build kept it as one that can't be read) and a slide's compound numbers
  * are found at the slide's own scale, 9 since a polymer is kept as one, with its repeat unit (an
  * earlier build kept CH3-[CH2CH2]n-CH3 as butane), 10 since a figure flipped in a document is read as it is shown,
- * 11 since a presentation's slides are named by their own numbers when it starts at another one.
+ * 11 since a presentation's slides are named by their own numbers when it starts at another one,
+ * 12 since a structure keeps which isomer it is drawn as where its SMILES doesn't say.
  */
-export const INDEX_VERSION = 11;
+export const INDEX_VERSION = 12;
 
 /**
  * The files a search couldn't read, for its status line: each name, with "has a password" for a
@@ -75,14 +80,31 @@ const CONTAINS_BATCH = 500;
 /** Atoms remembered for each structure (enough to select it; a polymer drawn huge is cut). */
 const MAX_ATOMS = 400;
 
+/** Is this a place in a file as the index keeps them? */
+function soundSpot(s: Spot | null | undefined): boolean {
+  const whole = (...n: unknown[]) => n.every((x) => Number.isSafeInteger(x) && Number(x) >= 0);
+  switch (s?.kind) {
+    case 'drawing': return true;
+    case 'slide': return whole(s.slide) && (s.first === undefined || whole(s.first));
+    case 'figure': return whole(s.object, s.n);
+    case 'cell': return whole(s.sheet, s.row, s.col) && typeof s.sheetName === 'string';
+    default: return false;
+  }
+}
+
+/** Is this a structure as the index keeps them, not one of a damaged index? */
+const soundStructure = (s: IndexedStructure | null | undefined): boolean => !!s && soundSpot(s.spot) && Array.isArray(s.atoms) && s.atoms.length <= MAX_ATOMS && s.atoms.every((x) => Number.isSafeInteger(x) && x >= 0) && (s.smiles === null || typeof s.smiles === 'string')
+  && [s.label, s.isomer, s.unit, s.parts].every((t) => t === undefined || typeof t === 'string');
+
 export function parseIndex(text: string | null): FileIndex {
   if (!text) return emptyIndex();
   try {
     const raw = JSON.parse(text) as FileIndex;
     if (!raw || typeof raw !== 'object' || !raw.files || typeof raw.files !== 'object' || raw.version !== INDEX_VERSION) return emptyIndex();
-    const files: Record<string, IndexedFile> = {};
+    // (with no prototype, so that a file or a damaged entry named __proto__ or constructor is only a name)
+    const files = Object.create(null) as Record<string, IndexedFile>;
     for (const [p, f] of Object.entries(raw.files)) {
-      if (f && typeof f.size === 'number' && typeof f.modified === 'number' && Array.isArray(f.structures)) files[p] = f;
+      if (f && typeof f.size === 'number' && typeof f.modified === 'number' && Array.isArray(f.structures) && f.structures.every(soundStructure) && (f.read === undefined || typeof f.read === 'number') && (f.error === undefined || typeof f.error === 'string')) files[p] = f;
     }
     return { version: INDEX_VERSION, files };
   } catch {
@@ -107,11 +129,14 @@ export function freshEntry(ix: FileIndex, f: { path: string; size: number; modif
   return e && !e.error && e.size === f.size && Math.abs(e.modified - f.modified) < 2000 ? e : null;
 }
 
+/** Its isomer by the molfile that keeps its dative bonds (isomerMolfile). */
+const isomerOf = (s: Found): { isomer?: string } => { const isomer = leftOutStereo(s.kept ?? s.molblock); return isomer ? { isomer } : {}; };
+
 /** What the index keeps for the structures found in a file, given their SMILES. */
 export function indexEntry(f: { size: number; modified: number }, found: Found[], smiles: EngineSmiles[], now = Date.now(), polymers: readonly (PolymerSmiles | null | undefined)[] = []): IndexedFile {
   return {
     size: f.size, modified: f.modified, read: now,
-    structures: found.map((s, i) => ({ spot: s.spot, atoms: s.atoms.slice(0, MAX_ATOMS), ...(s.label ? { label: s.label } : {}), ...(s.polymer ? { smiles: polymers[i]?.smiles ?? null, ...(polymers[i] ? { unit: polymers[i]!.unit, parts: polymers[i]!.parts } : {}) } : { smiles: smiles[i] || null }) })),
+    structures: found.map((s, i) => ({ spot: s.spot, atoms: s.atoms.slice(0, MAX_ATOMS), ...(s.label ? { label: s.label } : {}), ...(s.polymer ? { smiles: polymers[i]?.smiles ?? null, ...(polymers[i] ? { unit: polymers[i]!.unit, parts: polymers[i]!.parts } : {}) } : { smiles: smiles[i] || null, ...(smiles[i] ? isomerOf(s) : {}) }) })),
   };
 }
 
@@ -182,9 +207,11 @@ export interface SearchResult {
  * Search the files for a structure (`query`: its SMILES, as RDKit writes it). Files that
  * haven't changed since they were last read come from the index; the others are read and
  * put in it. `unit`: the repeat unit of a polymer searched for: "contains" then finds the polymers
- * with the same unit, whatever their ends.
+ * with the same unit, whatever their ends. `isomer`: its leftOutStereo, for a structure whose SMILES leaves
+ * its isomer out: another isomer is then not the same structure, only one that contains it.
  */
-export async function searchFiles(files: { path: string; size: number; modified: number }[], query: string, mode: SearchMode, ix: FileIndex, deps: SearchDeps, unit?: string): Promise<SearchResult> {
+export async function searchFiles(files: { path: string; size: number; modified: number }[], query: string, mode: SearchMode, ix: FileIndex, deps: SearchDeps, unit?: string, isomer?: string): Promise<SearchResult> {
+  const same = (s: IndexedStructure): boolean => s.smiles === query && !differentIsomers(isomer, s.isomer);
   const out: SearchResult = { hits: [], read: 0, failed: [], stopped: false };
   let done = 0;
   // structures waiting for the 'contains' check: many files' at once, in one call to the engine
@@ -196,7 +223,7 @@ export async function searchFiles(files: { path: string; size: number; modified:
     // (a polymer is searched by its repeat unit and its end groups, each on its own: one unit with its ends would be found for butane)
     const inside = unit ? list.map((w) => w.s.unit === unit) : await deps.contains(query, list.map((w) => w.s.parts ?? w.s.smiles!));
     list.forEach((w, i) => {
-      const exact = w.s.smiles === query;
+      const exact = same(w.s);
       // (null: the engine gave no answer for it, so it may hold the query: the file is listed as not searched in full)
       if (!exact && inside[i] == null && !out.failed.some((x) => x.path === w.path)) out.failed.push({ path: w.path, why: 'The chemistry engine gave no answer for one or more of its structures.' });
       if (!(exact || inside[i])) return;
@@ -205,7 +232,10 @@ export async function searchFiles(files: { path: string; size: number; modified:
       deps.hit?.(h);
     });
   };
+  let rested = performance.now();
   for (const f of files) {
+    // (files that were read before take no time each, but there may be thousands: the window goes on, and Stop is heard)
+    if (performance.now() - rested > 50) { await pageTurn(); rested = performance.now(); }
     if (deps.stopped?.()) { out.stopped = true; break; }
     let entry = freshEntry(ix, f);
     // (used now: kept in the index ahead of files not searched lately)
@@ -228,10 +258,14 @@ export async function searchFiles(files: { path: string; size: number; modified:
         // (one it stopped on may be read another time, but one it stops on twice in a row does so each
         // time: asked at every search, it would restart the engine at every search)
         // (one kept back was counted already when this file was read since the program started: one stop counts once)
-        const structures = smiles.filter((s) => s === false || s === 0).length;
+        const broken = smiles.flatMap((s, i) => (s === false || s === 0 ? [i] : [])), structures = broken.length;
         const was = ix.files[f.path], known = was && was.size === f.size && was.modified === f.modified ? was.broke : undefined;
-        const again = smiles.includes(false) || !known || was.read < (deps.since ?? 0);
-        if (structures) entry.broke = { structures, times: (known?.times ?? 0) + (again ? 1 : 0) };
+        // (the same structure twice in the file: it stopped on the first, and the other was kept back for that)
+        const stoppedOn = new Set(found.flatMap((x, i) => (smiles[i] === false ? [x.molblock] : [])));
+        const again = (i: number) => stoppedOn.has(found[i].molblock) || !known || was.read < (deps.since ?? 0);
+        // (each counted for itself: another one it stops on may still be read)
+        const each = Object.fromEntries(broken.map((i) => [i, (known ? (known.each ? known.each[i] ?? 0 : known.times) : 0) + (again(i) ? 1 : 0) || 1]));
+        if (structures) entry.broke = { structures, times: Math.min(...Object.values(each)), each: { ...known?.each, ...each } };
         else if (missed && known) entry.broke = known;
         if (missed || entry.broke?.times === 1) entry.error = `The chemistry engine gave no answer for ${ofIts(missed + structures, found.length)}.`;
       } catch (e) {
@@ -249,7 +283,7 @@ export async function searchFiles(files: { path: string; size: number; modified:
       if (waiting.length >= CONTAINS_BATCH) await check();
     } else {
       for (const s of withSmiles) {
-        if (s.smiles !== query) continue;
+        if (!same(s)) continue;
         const h: Hit = { path: f.path, structure: s, exact: true };
         out.hits.push(h);
         deps.hit?.(h);

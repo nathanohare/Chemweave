@@ -166,7 +166,7 @@ export async function itemsToEps(items: Item[], box: EmfBox, image: (src: string
     // cut off by a rectangle (a table row of exact height)
     const c = it.clip;
     if (c && body.length > at) {
-      body.splice(at, 0, `gsave ${num(c.x1)} ${num(c.y1)} ${num(c.x2 - c.x1)} ${num(c.y2 - c.y1)} rectclip`);
+      body.splice(at, 0, c.turned ? `gsave newpath ${c.turned.map((p, i) => `${num(p.x)} ${num(p.y)} ${i ? 'lineto' : 'moveto'}`).join(' ')} closepath clip newpath` : `gsave ${num(c.x1)} ${num(c.y1)} ${num(c.x2 - c.x1)} ${num(c.y2 - c.y1)} rectclip`);
       body.push('grestore');
     }
   }

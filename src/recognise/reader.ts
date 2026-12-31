@@ -3,6 +3,7 @@
 // in the desktop app), and the person's own AI model when they linked one (Edit ▸ Settings ▸ AI
 // and Online). Nothing leaves the computer unless they chose the AI model for this read.
 
+import { rawBytes } from '../io/raw-bytes';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { RecogniseRequest, RecogniseResponse } from '../worker/recognise-worker';
 import type { ReadGraph, Vocab } from './molscribe';
@@ -48,6 +49,9 @@ export type ReadResult =
 /** Where the model runs: native ONNX Runtime in the desktop app, or WebAssembly in the worker. */
 export type Engine = 'native' | 'wasm';
 
+/** An answer's bytes: a list of numbers once Tauri has fallen back to JSON (src/io/raw-bytes.ts). */
+const bufferOf = (answer: ArrayBuffer | number[]): ArrayBuffer => (Array.isArray(answer) ? new Uint8Array(answer).buffer : answer);
+
 /** The native reader failed: read again with the WebAssembly one. */
 class NativeFailure extends Error {}
 
@@ -79,7 +83,7 @@ export class LocalReader {
     const check = () => { if (mine !== this.loads) throw new Error('The structure reader was closed while it was starting.'); };
     const loading = this.loading = (async () => {
       const native = this.tryNative && (await invoke('recognise_native_ready', { pack: PACK }).then(() => true, (e) => { this.nativeProblem = String(e); return false; }));
-      const file = async (name: string) => invoke<ArrayBuffer>('pack_read', { pack: PACK, name });
+      const file = async (name: string) => bufferOf(await invoke<ArrayBuffer>('pack_read', { pack: PACK, name }));
       // the encoder and decoder are most of the pack (135 MB): not read into the worker when they run natively
       const [encoder, step, edges, wasm, vocabBytes] = await Promise.all([native ? null : 'encoder.onnx', native ? null : 'step.onnx', 'edges.onnx', 'ort-wasm-simd-threaded.wasm', 'vocab.json'].map((n) => (n ? file(n) : null)));
       check();
@@ -145,7 +149,7 @@ export class LocalReader {
   private async decodeNatively(w: Worker, req: number, rgba: Uint8ClampedArray): Promise<void> {
     let answer: RecogniseRequest;
     try {
-      const d = parseDecoded(await invoke<ArrayBuffer>('recognise_decode', new Uint8Array(rgba.buffer, rgba.byteOffset, rgba.byteLength), { headers: { pack: PACK } }));
+      const d = parseDecoded(bufferOf(await invoke<ArrayBuffer>('recognise_decode', rawBytes(new Uint8Array(rgba.buffer, rgba.byteOffset, rgba.byteLength)), { headers: { pack: PACK } })));
       answer = { type: 'decoded', req, ...d };
     } catch (e) {
       answer = { type: 'decoded', req, error: e instanceof Error ? e.message : String(e) };

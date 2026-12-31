@@ -236,7 +236,7 @@ export interface DocxModel {
   /** The reference manager citations are saved for (Zotero, Mendeley, EndNote), when chosen. */
   citeManager?: CiteManager;
   /** Each bibliography by its id: the text written (to tell whether Word changed it) and its paragraph's settings. */
-  bibliographies?: Record<number, { text: string; ps: ParaStyle }>;
+  bibliographies?: Record<number, { text: string; ps: ParaStyle; /** The tracked change it is in, where it has no entries to hold it. */ rev?: string; /** The id of Mendeley Cite's content control it is in, which it is known by then. */ sdt?: number }>;
   /** Each chart by its id, as made here (used when Word's copy charts the same numbers). */
   charts?: Record<number, ChartBox>;
   /** Each chart's print as written (native-print.ts): Word's copy is still ours while it has the same type and look. */

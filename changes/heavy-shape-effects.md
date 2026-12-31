@@ -1,0 +1,1 @@
+Fixed: Canvas: Glow, soft edges, bevels, reflections and shadows on a long pen stroke, a line that crosses itself many times, a star of many thin spikes or a large sheet of fused rings are drawn in a moment. They could hold the window for minutes.

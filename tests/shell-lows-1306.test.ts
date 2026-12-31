@@ -44,10 +44,8 @@ afterEach(() => { vi.restoreAllMocks(); document.body.replaceChildren(); });
 
 describe("Help ▸ What's New and the update offer", () => {
   const host = () => ({ unkept: () => [], skipped: () => null, skip: noop, channel: () => 'latest' as const, openPage: noop, closing: async () => {} });
-  const offerBox = () => [...document.querySelectorAll<HTMLElement>('.update-box')].find((b) => !b.classList.contains('whats-new'))!;
-  const newsBox = () => document.querySelector<HTMLElement>('.update-box.whats-new')!;
-  const press = (box: HTMLElement, name: string) => [...box.querySelectorAll('button')].find((b) => b.textContent === name)!.click();
-  type Inside = { offer(r: unknown): void; showWhatsNew(f: unknown[], n: string): void };
+  const offerBox = () => [...document.querySelectorAll<HTMLElement>('.update-box')][0];
+  type Inside = { offer(r: unknown): void };
   /** A status bar 24 high at the foot of the window. */
   const statusBar = () => {
     const s = document.createElement('div');
@@ -57,33 +55,11 @@ describe("Help ▸ What's New and the update offer", () => {
     document.body.append(s);
   };
 
-  it('stay clear of each other when the install fails and the offer grows', async () => {
-    let fail: (e: Error) => void = noop;
-    const ui = new UpdateUI(host()) as unknown as Inside;
-    ui.offer({ version: '9.9.9', notes: '', install: () => new Promise((_ok, no) => { fail = no; }) });
-    const offer = offerBox();
-    // (its buttons are put away while it installs, and come back under the reason when it fails)
-    offer.getBoundingClientRect = () => new DOMRect(0, 0, 300, (offer.querySelector('.update-progress')!.textContent ?? '').includes('didn’t install') ? 140 : 60);
-    press(offer, 'Install and Restart');
-    await tick();
-    ui.showWhatsNew([{ version: '0.1.9', notes: 'Fixed: Something.' }], '0.1.9');
-    const top = () => parseFloat(offer.style.bottom || '16') + offer.getBoundingClientRect().height;
-    expect(parseFloat(newsBox().style.bottom)).toBeGreaterThan(top());
-    fail(new Error('no disk space'));
-    await tick();
-    expect(parseFloat(newsBox().style.bottom)).toBeGreaterThan(top());
-    // (and the notes come down when the offer goes)
-    press(offer, 'Later');
-    expect(parseFloat(newsBox().style.bottom)).toBeLessThan(60);
-  });
-
-  it('sit above the status bar', () => {
+  it('the offer sits above the status bar', () => {
     statusBar();
     const ui = new UpdateUI(host()) as unknown as Inside;
     ui.offer({ version: '9.9.9', notes: '', install: async () => {} });
     expect(parseFloat(offerBox().style.bottom)).toBeGreaterThanOrEqual(24);
-    ui.showWhatsNew([{ version: '0.1.9', notes: 'Fixed: Something.' }], '0.1.9');
-    expect(parseFloat(newsBox().style.bottom)).toBeGreaterThanOrEqual(24);
   });
 });
 

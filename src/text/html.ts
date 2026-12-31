@@ -8,7 +8,7 @@ import * as rt from '../richtext';
 import { colorChannels, isCssColor } from '../render/css-color';
 import { cssFamily, safeColor } from '../render/css-string';
 import { allowedLink, ownCopy } from './own-copy';
-import { fitParas, formatNumber, lineGroups, listInfo, listMarkers, LIST_SCHEMES, ownSchemeId, paraCount, splitParagraphs, type NumFormat, type SchemeLevel } from './paragraphs';
+import { bulletIn, defaultBullet, fitParas, formatNumber, lineGroups, listInfo, listMarkers, LIST_SCHEMES, ownSchemeId, paraCount, splitParagraphs, type NumFormat, type SchemeLevel } from './paragraphs';
 import { trimEndSpaces } from './space-runs';
 
 /** The attribute that carries our own copy of the text. */
@@ -112,13 +112,14 @@ function runSpan(r: TextRun, t: string, pos: rt.Part['pos'], opts: RunHtmlOpts):
 
 /**
  * Runs (one paragraph's, or a table cell's) as HTML. A run in formula style shows its digits
- * lowered and its charges raised as the drawing does (rt.formulaRunParts, reading across the runs
+ * lowered and its charges raised as the drawing does (rt.formulaReader, reading across the runs
  * round it), so "2H2O" stays 2H₂O and "SO42-" SO₄²⁻.
  */
 export function runsHtml(runs: readonly TextRun[], opts: RunHtmlOpts = {}): string {
   let out = '';
+  const partsOf = rt.formulaReader(runs);
   for (const [k, r] of runs.entries()) {
-    if (r.formula && !r.sub && !r.sup) for (const p of rt.formulaRunParts(runs, k)) out += runSpan(r, p.text, p.pos, opts);
+    if (r.formula && !r.sub && !r.sup) for (const p of partsOf(k)) out += runSpan(r, p.text, p.pos, opts);
     else out += runSpan(r, r.text, r.sub ? 'sub' : r.sup ? 'sup' : 'base', opts);
   }
   return out;
@@ -277,6 +278,8 @@ function cssSize(v: string): number | null {
 
 /** Values that CSS takes for any property (CSS Cascade 5 §7.3). */
 const CSS_WIDE = /^(?:inherit|initial|unset|revert|revert-layer)$/i;
+/** The ones of them that leave a property of the text as it is around the element. */
+export const AS_AROUND = /^(?:inherit|unset|revert|revert-layer)$/i;
 const LENGTH = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:%|r?em|ex|ch|cap|ic|r?lh|px|pt|pc|in|cm|mm|q|(?:[sld]?v|cq)(?:w|h|i|b|min|max))?$|^(?:calc|min|max|clamp|var)\(/i;
 /** The values each property can have, as far as pasted text uses them: a browser passes over any other. */
 const CSS_VALUES: Record<string, RegExp> = {
@@ -284,9 +287,12 @@ const CSS_VALUES: Record<string, RegExp> = {
   'font-style': /^(?:normal|italic|oblique(?:\s.*)?)$/i,
   'text-decoration': /(?:^|\s)(?:none|underline|overline|line-through|blink)(?:\s|$)/i,
   'text-decoration-line': /^(?:none|(?:(?:underline|overline|line-through|blink)\s*)+)$/i,
+  'text-transform': /^(?:none|capitalize|uppercase|lowercase|full-width|full-size-kana|math-auto)(?:\s.*)?$/i,
   'white-space': /^(?:normal|nowrap|pre|pre-wrap|pre-line|break-spaces|collapse|preserve)(?:\s.*)?$/i,
   'text-align': /^(?:left|right|center|justify|start|end|match-parent|justify-all|-webkit-[a-z]+|-moz-[a-z]+)$/i,
 };
+/** The words font-variant and its longhand for capitals take (CSS Fonts 4 §6.11 and §6.6), those with a list in brackets by their name. */
+const VARIANT = /^(?:normal|none|unicase|(?:all-)?(?:small|petite)-caps|titling-caps|(?:no-)?(?:common|discretionary|historical)-ligatures|(?:no-)?contextual|historical-forms|(?:lining|oldstyle|proportional|tabular)-nums|(?:diagonal|stacked)-fractions|ordinal|slashed-zero|jis(?:78|83|90|04)|simplified|traditional|full-width|proportional-width|ruby|sub|super|text|emoji|unicode|(?:stylistic|styleset|character-variant|swash|ornaments|annotation)\(.*\))$/i;
 /** The values display has in one word (CSS Display 3 §2), and the older ones browsers still take. */
 const DISPLAY = /^(?:none|contents|block|inline|run-in|flow|flow-root|table|flex|grid|grid-lanes|ruby|math|list-item|inline-(?:block|table|flex|grid|grid-lanes)|table-(?:row|header|footer|column)-group|table-(?:row|cell|column|caption)|ruby-(?:base|text)(?:-container)?|-webkit-(?:inline-)?(?:box|flex))$/i;
 /** Whether display can have a value: one of its words, or one for the outside and one for the inside, and list-item beside them. */
@@ -297,6 +303,12 @@ function displayTakes(v: string): boolean {
   return listed < 2 && words.length > 1 && rest.length - inside.length < 2 && inside.length < 2
     && inside.every((w) => (listed ? /^flow(?:-root)?$/ : /^(?:flow|flow-root|table|flex|grid|grid-lanes|ruby|math)$/).test(w));
 }
+/** A property's name or a word it has as value with its escapes as the characters they stand for (CSS Syntax 3 §4.3.7: \69 is an i); one with a string or a function is left. */
+const plainWord = (v: string): string => (!v.includes('\\') || /["'(]/.test(v) ? v : v.replace(/\\(?:([0-9a-f]{1,6})(?:\r\n|\s)?|([^\n]))/gi, (_m, hex: string | undefined, c: string | undefined) => {
+  if (hex === undefined) return c!;
+  const n = parseInt(hex, 16);
+  return n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : '\ufffd';
+}));
 const VERTICAL = /^(?:baseline|sub|super|top|text-top|middle|bottom|text-bottom)$/i;
 const SIZE_WORD = /^(?:(?:xx?-|xxx-)?(?:small|large)|medium|larger|smaller)$/i;
 
@@ -309,6 +321,7 @@ function cssTakes(prop: string, v: string): boolean {
   if (CSS_WIDE.test(v) || /^var\(/i.test(v)) return true;
   if (prop === 'color' || prop === 'background-color') return isCssColor(v);
   if (prop === 'display') return displayTakes(v);
+  if (prop === 'font-variant' || prop === 'font-variant-caps') return v.length < 1000 && cssWords(v).every((w) => VARIANT.test(w));
   if (prop === 'vertical-align') return VERTICAL.test(v) || LENGTH.test(v);
   if (prop === 'font-size') return SIZE_WORD.test(v) || (LENGTH.test(v) && !v.startsWith('-'));
   if (prop === 'margin-top' || prop === 'margin-bottom') return v.toLowerCase() === 'auto' || LENGTH.test(v);
@@ -349,25 +362,62 @@ function declarations(style: string): string[] {
   return out;
 }
 
+/** The properties `font` sets with the rest of the text's font (CSS Fonts 4 §2.7). */
+const FONT_PARTS = new Set(['font-style', 'font-variant', 'font-variant-caps', 'font-weight', 'font-size', 'font-family']);
+
+/** The words of a value, one with spaces inside its brackets, calc(1em + 2px), a single word. */
+function cssWords(v: string): string[] {
+  const out: string[] = [];
+  let deep = 0, word = '';
+  for (const c of v) {
+    if (c === '(') deep++; else if (c === ')') deep = Math.max(0, deep - 1);
+    if (/\s/.test(c) && !deep) { if (word) out.push(word); word = ''; } else word += c;
+  }
+  return word ? [...out, word] : out;
+}
+
+/** What `font: <v>` says of one of its parts ("italic small-caps bold 12pt/1.2 'Times New Roman', serif"); null where it can't be read, or is a system font's name. */
+function fontPart(v: string, prop: string): string | null {
+  if (CSS_WIDE.test(v)) return v;
+  const isSize = (w: string): boolean => { const s = w.split('/')[0]; return SIZE_WORD.test(s) || (LENGTH.test(s) && /[^\d.+]/.test(s)); };
+  const words = cssWords(v.slice(0, 1000)), at = words.findIndex(isSize);
+  // (a size below nothing can't be one; nor is a variable with a size after it: what it stands for isn't known)
+  if (at < 0 || words[at].startsWith('-') || (/^var\(/i.test(words[at]) && words.slice(at + 1).some(isSize))) return null;
+  const [size, ...high] = words[at].split('/');
+  // (the line height, with spaces about its slash or none: "12pt / 1.2 Arial")
+  let from = at + 1;
+  if (high.length ? !high[0] : words[from]?.startsWith('/')) from += !high.length && words[from] === '/' ? 2 : 1;
+  const family = words.slice(from).join(' ');
+  if (!family) return null;
+  if (prop === 'font-size') return size;
+  if (prop === 'font-family') return family.includes('(') ? null : family;
+  const front = words.slice(0, at);
+  if (prop === 'font-weight') return front.find((w) => w.toLowerCase() !== 'normal' && CSS_VALUES['font-weight'].test(w)) ?? 'normal';
+  if (prop === 'font-style') return front.find((w) => /^(?:italic|oblique)$/i.test(w)) ?? 'normal';
+  return front.find((w) => /^small-caps$/i.test(w)) ?? 'normal';
+}
+
 /**
  * One property of a tag's own style, without an "!important" at its end (CSS Cascade 4 §8.1: it is
  * no part of the value). Of two, the later one, or the one marked important (§6.1); one the
  * property can't have is passed over, as CSS passes over a declaration it can't read. Several `props`: the one of them that
- * counts, where one sets another's value too (background sets background-color).
+ * counts, where one sets another's value too (background sets background-color). A part of the font is read from `font` too.
  */
 export function styleDecl(el: Element, ...props: string[]): string | null {
   const s = el.getAttribute('style');
   if (!s) return null;
   let got: string | null = null, strong = false;
+  const isFont = FONT_PARTS.has(props[0]);
   for (const part of declarations(s)) {
     const i = part.indexOf(':');
-    const prop = i > 0 ? part.slice(0, i).trim().toLowerCase() : '';
-    if (prop && props.includes(prop)) {
+    const prop = i > 0 ? plainWord(part.slice(0, i).trim()).toLowerCase() : '';
+    if (prop && (props.includes(prop) || (isFont && prop === 'font'))) {
       const v = part.slice(i + 1).trim();
       const mark = v.lastIndexOf('!');
       const important = mark >= 0 && v.slice(mark + 1).trim().toLowerCase() === 'important';
-      const value = important ? v.slice(0, mark).trim() : v;
-      if ((strong && !important) || !cssTakes(prop, value)) continue;
+      const said = important ? v.slice(0, mark).trim() : v, one = isFont && prop === 'font' ? fontPart(said, props[0]) : said;
+      const value = one === null ? null : plainWord(one);
+      if (value === null || (strong && !important) || !cssTakes(isFont ? props[0] : prop, value)) continue;
       got = value;
       strong = important;
     }
@@ -437,12 +487,12 @@ function layers(value: string): string[] {
   let deep = 0, now = '';
   // bounded: one pass over the value
   for (const ch of value) {
-    if (ch === ',' && !deep) { out.push(cut(now)); now = ''; continue; }
+    if (ch === ',' && !deep) { out.push(cut(now)); now = ''; if (out.length >= 50) return out; continue; }
     deep += ch === '(' ? 1 : ch === ')' && deep ? -1 : 0;
     if (now.length < 600) now += ch;
   }
   out.push(cut(now));
-  return out.slice(0, 50);
+  return out;
 }
 
 /** An address in a CSS value, in quotes or not. */
@@ -502,10 +552,10 @@ const unkept = (s: string): string => s.replace(/\ufdd0/g, ' ').replace(/\ufdd1/
 /** An element its page or Word hides (display: none, or Word's mso-hide: all, in its own style; the hidden attribute): nobody saw its text when it was copied. */
 const notShown = (el: Element, word: boolean): boolean => {
   const style = el.getAttribute('style') ?? '';
-  const display = /display/i.test(style) ? styleDecl(el, 'display') : null;
+  const display = /display|\\/i.test(style) ? styleDecl(el, 'display') : null;
   if (display ? /^none$/i.test(display) : el.hasAttribute('hidden')) return true;
   // (beside a display that shows it, only in Word's own HTML: an e-mail's button has the two so that Outlook alone leaves it out)
-  return (word || !display) && (/mso-hide/i.test(style) && /^all$/i.test(styleDecl(el, 'mso-hide') ?? ''));
+  return (word || !display) && (/mso-hide|\\/i.test(style) && /^all$/i.test(styleDecl(el, 'mso-hide') ?? ''));
 };
 /** Take what isn't shown out of pasted HTML, before any of it is read. A table's hidden rows and cells stay, as Excel pastes those of the cells copied, so its columns stay in line. */
 export function dropHidden(dom: Document): void {
@@ -556,6 +606,52 @@ function plainTextOf(root: Node, pre = false): string {
     for (let c = n.lastChild; c; c = c.previousSibling) todo.push(c);
   }
   return out;
+}
+
+/** The mark of a style a browser writes on what it copies from a page: all the computed properties at once, this one among them. */
+const COPIED = '-webkit-text-stroke-width';
+
+/**
+ * Whether an element's style is only what a browser writes on any text copied from a page (COPIED), or is
+ * inside one with such a style (inCopied), here with nothing bold, slanted, underlined, raised
+ * highlighted or colored. The font, size and shade of gray are the page's own,
+ * and so are the colors a page gives the parts of its code (`isCode`).
+ */
+function asCopiedByBrowser(el: Element, isCode: boolean): boolean {
+  const st = new Map((el.getAttribute('style') ?? '').split(';').map((d) => { const k = d.indexOf(':'); return [d.slice(0, Math.max(0, k)).trim().toLowerCase(), d.slice(k + 1).replace(/!important/i, '').trim().toLowerCase()]; }));
+  const font = st.get('font'), isBold = (v: string): boolean => Number(v) >= 600 || /^bold/.test(v);
+  const said = (k: string, ...plain: string[]) => { const v = st.get(k)?.split(' ')[0]; return v !== undefined && v !== '' && !['initial', 'inherit', 'unset', 'revert', 'revert-layer', 'none', 'normal', ...plain].includes(v); };
+  // (Chrome gives a color as the page wrote it where that is oklch, its second number the chroma; a color in another form is one)
+  const colored = (k: string) => {
+    const v = st.get(k) ?? '', n = v.slice(v.indexOf('(') + 1).split(/[\s,/)]+/).map(Number);
+    if (!v || v === 'transparent' || v === 'currentcolor' || CSS_WIDE.test(v) || (v.startsWith('oklch(') && n[1] < 0.06)) return false;
+    return !/^rgba?\(/.test(v) || Math.max(n[0], n[1], n[2]) - Math.min(n[0], n[1], n[2]) > 48;
+  };
+  return !said('font-style') && !said('text-decoration') && !said('text-decoration-line') && !said('vertical-align', 'baseline') && !said('text-transform') && !said('font-variant-caps') && !said('font-variant') 
+    && !isBold(st.get('font-weight') ?? '') && (!font || ['font-style', 'font-variant', 'font-weight'].every((k) => { const v = fontPart(font, k); return !v || CSS_WIDE.test(v) || v === 'normal' || (k === 'font-weight' && !isBold(v)); }))
+    && (isCode || (!colored('color') && !colored('background-color')));
+}
+
+/** The elements a browser copied from a page with their computed style, and those inside one: each with whether it is in the page's code (<pre>, <code>). */
+function inCopied(dom: Document): Map<Element, boolean> {
+  const out = new Map<Element, boolean>();
+  // (in the order of the page: what an element is in comes before it)
+  for (const el of dom.body.querySelectorAll('*')) {
+    const over = el.parentElement ? out.get(el.parentElement) : undefined;
+    if (over !== undefined || (el.getAttribute('style') ?? '').toLowerCase().includes(COPIED)) out.set(el, over || el.tagName === 'PRE' || el.tagName === 'CODE');
+  }
+  return out;
+}
+
+/**
+ * Whether copied HTML has any formatting of its own: a tag that isn't only a wrapper (b, li, td), or a style, class or alignment on one
+ * (not the style a browser writes on all it copies: asCopiedByBrowser, nor the classes, <pre> and <code> of the page the text stood in).
+ */
+export function hasFormatting(html: string): boolean {
+  const dom = new DOMParser().parseFromString(html, 'text/html'), copied = inCopied(dom);
+  // (a browser marks the line break and the spaces it adds with a class of its own)
+  return !!dom.querySelector('style, body *:not(span):not(p):not(div):not(br):not(meta):not(pre):not(code), [color], [face], [size], [align], [bgcolor]')
+    || [...dom.querySelectorAll('pre, code, [class]:not(.Apple-interchange-newline):not(.Apple-converted-space)')].some((el) => !copied.has(el)) || [...dom.querySelectorAll('[style]')].some((el) => { const isCode = copied.get(el); return isCode === undefined || !asCopiedByBrowser(el, isCode); });
 }
 
 /**
@@ -645,8 +741,11 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
     if (cellTab) { runs.push({ text: '\t' }); cellTab = false; }
     const r: TextRun = { text: t };
     if (c.bold) r.bold = true;
+    if (c.allCaps) r.allCaps = true;
+    if (c.smallCaps) r.smallCaps = true;
     if (c.italic) r.italic = true;
     if (c.underline) r.underline = true;
+    if (c.strike) { r.strike = true; if (c.dstrike) r.dstrike = true; }
     // (pale text on a dark fill, a table's heading or a dark box: the fill is not pasted, and the text would not show without it)
     if (c.color && !(c.behind === 'dark' && paleColor(c.color))) r.color = c.color;
     if (c.pos === 'sub') r.sub = true;
@@ -684,6 +783,7 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
     if (tag === 'B' || tag === 'STRONG') n.bold = true;
     if (tag === 'I' || tag === 'EM') n.italic = true;
     if (tag === 'U' || tag === 'INS') n.underline = true;
+    if (tag === 'S' || tag === 'STRIKE' || tag === 'DEL') n.strike = true;
     if (tag === 'SUB') n.pos = 'sub';
     if (tag === 'SUP') n.pos = 'sup';
     // links to web pages, e-mail and files (never scripts)
@@ -691,12 +791,27 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
     if (href && /^(https?|ftp|mailto|file):/i.test(href)) n.link = href;
     if (/^H[1-6]$/.test(tag)) n.bold = true;
     // (CSS's words are the same in capitals)
-    const fw = styleDecl(el, 'font-weight')?.toLowerCase();
+    // (inherit and the like: as the text around it is)
+    const said = (...props: string[]): string | null => { const v = styleDecl(el, ...props); return v && AS_AROUND.test(v) ? null : v; };
+    // (inherit and unset take a tag's own bold or italic away again; revert leaves it)
+    const asAround = (prop: string): boolean => /^(?:inherit|unset)$/i.test(styleDecl(el, prop) ?? '');
+    if (asAround('font-weight')) n.bold = c.bold;
+    if (asAround('font-style')) n.italic = c.italic;
+    const fw = said('font-weight')?.toLowerCase();
     if (fw) n.bold = fw === 'bold' || fw === 'bolder' || Number(fw) >= 600;
-    const fs = styleDecl(el, 'font-style')?.toLowerCase();
+    const fs = said('font-style')?.toLowerCase();
     if (fs) n.italic = fs === 'italic' || fs === 'oblique';
+    // (letters shown as capitals: their own case stays in the text)
+    const tt = said('text-transform')?.toLowerCase(), fv = said('font-variant', 'font-variant-caps')?.toLowerCase();
+    if (tt) n.allCaps = /\buppercase\b/.test(tt) || undefined;
+    if (fv) n.smallCaps = /\bsmall-caps\b/.test(fv) || undefined;
     const td = styleDecl(el, 'text-decoration') ?? styleDecl(el, 'text-decoration-line') ?? styleDecl(el, 'text-underline');
-    if (td) n.underline = /underline|single/i.test(td);
+    // (a line drawn by what the text is in goes through it whatever it says itself, CSS Text Decoration 3 §2; an underline ends at "none", as programs write it)
+    if (td) { n.underline = /underline|single/i.test(td) || (c.underline && !/none/i.test(td)); n.strike = /line-through/i.test(td) || c.strike; }
+    // (Word's own name for a strikethrough's kind, and a double one as CSS says it)
+    const through = styleDecl(el, 'text-line-through')?.toLowerCase();
+    if (through && through !== 'none' && !AS_AROUND.test(through)) n.strike = true;
+    if (through === 'double' || (((td && /line-through/i.test(td)) || (n.strike && !c.strike)) && /\bdouble\b/i.test(styleDecl(el, 'text-decoration-style') ?? td ?? ''))) n.dstrike = true;
     const va = styleDecl(el, 'vertical-align')?.toLowerCase();
     if (va) n.pos = va === 'sub' ? 'sub' : va === 'super' ? 'sup' : va === 'baseline' && !movedByTop(el, tag) ? undefined : n.pos;
     const col = styleDecl(el, 'color') ?? (tag === 'FONT' ? el.getAttribute('color') : null);
@@ -704,8 +819,8 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
     if (col && isCssColor(col.trim()) && !/^(?:inherit|unset|revert|currentcolor|none)$/i.test(col.trim())) { const v = cssColor(col); if (v) n.color = v; else delete n.color; }
     const size = styleDecl(el, 'font-size');
     if (size) { const v = cssSize(size); if (v) n.size = v; }
-    const face = styleDecl(el, 'font-family') ?? (tag === 'FONT' ? el.getAttribute('face') : null);
-    if (face) n.font = face.split(',')[0].trim().replace(/^['"]|['"]$/g, '');
+    const face = said('font-family') ?? (tag === 'FONT' ? el.getAttribute('face') : null);
+    if (face && !/^initial$/i.test(face)) n.font = face.split(',')[0].trim().replace(/^['"]|['"]$/g, '');
     return n;
   };
 
@@ -749,12 +864,15 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
       }
     } else if (msoList) {
       // a Word list item: its level is in the style, its kind in the number or bullet in front
-      const marker = wordMarker(el);
+      const mark = wordMarker(el), marker = mark?.text ?? null;
       p.list = marker !== null && /^(?:\(?[0-9a-zA-Z]{1,15}[.)]|\[(?:\d{1,5}|[a-zA-Z]|[ivxlc]{1,15}|[IVXLC]{1,15})\]$)/.test(marker) ? 'number' : 'bullet';
       // (a level is 0 to 8, as a list has nine: a long run of digits is no length to size the counts by)
       const level = Math.min(8, Number(msoList[1]) - 1);
       if (level > 0) p.level = level;
       const at = Math.max(0, level);
+      // (its own bullet, in the font Word gives it, when it isn't the level's usual one)
+      const sign = p.list === 'bullet' && mark ? wordBullet(el, mark) : undefined;
+      if (sign && sign !== defaultBullet(at)) p.bullet = sign;
       const before = wordNums[at];
       const key = (styleDecl(el, 'mso-list') ?? '').toLowerCase().replace(/\blevel\d+/, '').replace(/\s+/g, ' ');
       const got = p.list === 'number' ? wordNumber(marker ?? '', at, wordLists.get(key)?.[at]) : null;
@@ -810,6 +928,9 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
     }
     return false;
   };
+  const isBlock = (n: Node | null): boolean => !!n && n.nodeType === 1 && BLOCKS.has((n as Element).tagName.toUpperCase());
+  /** Whether a text stands right before or after a block. */
+  const besideBlock = (n: Node): boolean => isBlock(n.previousSibling) || isBlock(n.nextSibling);
   /**
    * A comment, spaces, what isn't shown (a style), or tags with nothing else in them, but not a picture, a line break or a tab that is kept as text.
    * `left`: how many more nodes are read (a tag round more than that is taken to hold something).
@@ -819,7 +940,8 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
     for (let x = todo.pop(); x; x = todo.pop()) {
       if (--left.n < 0) return false;
       const tag = x.nodeName.toUpperCase(), text = x.nodeType === 3 ? x.nodeValue ?? '' : '';
-      if (text.trim() || (/^[^\r\n]*\t/.test(text) && keepsSpaces(x.parentElement))) return false;
+      // (a line break kept as text in a tag of its own is a line; one beside a block, or right in the preformatted block after its last tag, is only the source's layout)
+      if (text.trim() || (/[\t\r\n]/.test(text) && keepsSpaces(x.parentElement) && (/^[^\r\n]*\t/.test(text) || !(besideBlock(x) || isBlock(x.parentElement))))) return false;
       if (x.nodeType !== 1 || (SKIP.has(tag) && tag !== 'O:P')) continue;
       if (/mso-tab-count\s*:/i.test((x as Element).getAttribute('style') ?? '')) return false;
       if (BLOCKS.has(tag) || /^(TD|TH|BR|HR|IMG|SVG|INPUT|CANVAS|OBJECT|EMBED|VIDEO|IFRAME)$/.test(tag)) return false;
@@ -901,12 +1023,10 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
           // (the line break just before the end of the block shows nothing)
           let raw = (ch as Text).data.replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ');
           // (and the line breaks between blocks inside it, "\n<p>one</p>\n<p>two</p>\n", are only the source's layout)
-          const block = (n: Node | null) => !!n && n.nodeType === 1 && BLOCKS.has((n as Element).tagName.toUpperCase());
-          const beside = block(ch.previousSibling) || block(ch.nextSibling);
-          if (beside && !raw.trim() && raw.includes('\n')) continue;
+          if (besideBlock(ch) && !raw.trim() && raw.includes('\n')) continue;
           // (the end of the text's own tag is not: <pre><span>a\n</span><span>b</span></pre>, as colored code is)
           if (raw.endsWith('\n') && blockEnds(ch)) raw = raw.replace(/\n$/, '');
-          if (block(ch.previousSibling)) raw = raw.replace(/^\n/, '');
+          if (isBlock(ch.previousSibling)) raw = raw.replace(/^\n/, '');
           if (c.font && rt.isSymbolFont(c.font)) raw = rt.fromSymbolFont(raw);
           raw.split('\n').forEach((line, i) => { if (i > 0) lineBreak(); addText(line, c); });
           continue;
@@ -1061,24 +1181,43 @@ function listNumber(v: string | null): number | null {
   return n >= 0 && n <= 32767 ? n : null;
 }
 
-function wordMarker(el: Element): string | null {
+/** The font of the number or bullet in front of a Word list item, from the element that says it: what is said nearest to it. */
+function markerFont(el: Element, at: Element | null): string | undefined {
+  for (let e = at; e && e !== el.parentElement; e = e.parentElement) { // bounded: up to the item
+    const font = styleDecl(e, 'font-family');
+    if (font) return font;
+  }
+  return undefined;
+}
+
+/** The bullet of a Word list item, from its mark: one sign, never a letter or digit (the start of a number that isn't read, Step 1 or 1:), nor a sign that is a font's letter when no font is said. */
+function wordBullet(el: Element, { text, at }: { text: string; at: Element | null }): string | undefined {
+  if ([...text].length !== 1) return undefined;
+  const font = markerFont(el, at), sign = bulletIn(text, font);
+  return !sign || /[\p{L}\p{N}]/u.test(sign) || (!font && /[·§]/.test(sign)) ? undefined : sign;
+}
+
+function wordMarker(el: Element): { text: string; at: Element | null } | null {
   const ign = el.querySelector('[style*="mso-list:Ignore" i], [style*="mso-list: Ignore" i]');
-  if (ign) return (ign.textContent ?? '').replace(/ /g, ' ').trim();
+  if (ign) return { text: (ign.textContent ?? '').replace(/ /g, ' ').trim(), at: ign };
   // older Word: the marker sits between the supportLists comments
-  let inside = false, out = '';
+  let inside = false, out = '', at: Element | null = null;
   const walk = (n: Node) => {
     for (let c = n.firstChild; c; c = c.nextSibling) {
       if (c.nodeType === 8) {
         const d = (c as Comment).data;
         if (/\[if !supportLists\]/i.test(d)) inside = true;
         else if (/\[endif\]/i.test(d)) inside = false;
-      } else if (c.nodeType === 3 && inside) out += (c as Text).data;
+      } else if (c.nodeType === 3 && inside) {
+        if (!at && (c as Text).data.trim()) at = c.parentElement;
+        out += (c as Text).data;
+      }
       else walk(c);
     }
   };
   walk(el);
   out = out.replace(/ /g, ' ').trim();
-  return out || null;
+  return out ? { text: out, at } : null;
 }
 
 /** Take spaces off the ends of each paragraph. */

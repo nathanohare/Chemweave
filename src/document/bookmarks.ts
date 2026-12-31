@@ -10,7 +10,7 @@ import { allTexts, innerMapped, isCutCell, movedBetween, stillCut, noteCopied, o
 import type { LinkPlace } from '../links';
 import type { DocObject, DocText, HeaderFooter, HfKey } from './document';
 import { innerMarks, type InnerPlace } from './inner-objects';
-import { tocEntries, tocMarkPara } from './toc';
+import { entryMarkPlace, tocEntries, tocMarkPara } from './toc';
 
 /** Word's built-in bookmark for the start of the document. */
 export const TOP = '_top';
@@ -107,8 +107,14 @@ export function marksOnce(t: DocText): DocText {
     const o = t.objects[at.id];
     return o ? { of: at.cell && o.kind === 'table' ? o.table.rows[at.cell.r][at.cell.c] : o as unknown, para: at.para } : undefined;
   };
+  // (those in tables, text boxes and notes found once, and only when one is on no paragraph of the text)
+  let inner: Map<string, InnerPlace> | undefined;
+  const innerAt = (k: string): InnerPlace | undefined => {
+    if (!inner) { inner = new Map(); for (const m of innerMarks(t)) { const name = m.name.toLowerCase(); if (!inner.has(name)) inner.set(name, m.at); } }
+    return inner.get(k);
+  };
   for (const k of twice) {
-    const para = firstMarks(t.paras).get(k), at = para === undefined ? innerMarks(t).find((m) => m.name.toLowerCase() === k)?.at : undefined;
+    const para = firstMarks(t.paras).get(k), at = para === undefined ? innerAt(k) : undefined;
     const own = at && placeOf(at);
     if (para !== undefined) stays.set(k, { of: t, para });
     else if (own) stays.set(k, own);
@@ -163,14 +169,16 @@ export function bookmarkPara(t: Marked, name: string): number {
   // a contents line's link to its heading (made from the heading's paragraph, see tocMark); looked for before the cells, which cost a walk of the text
   const head = tocMarkPara(name);
   if (head >= 0 && head < t.paras.length) return head;
-  return cellFirst(cellBookmarks(t)).get(low) ?? cellFirst(hfBookmarks(t)).get(low) ?? -1;
+  // (a line's of a table of figures to a caption in a table, made from its place: after the bookmarks that are there)
+  const listed = entryMarkPlace(name);
+  return cellFirst(cellBookmarks(t)).get(low) ?? cellFirst(hfBookmarks(t)).get(low) ?? (listed && listed.para < t.paras.length ? listed.para : -1);
 }
 
 /** Where inside a table's cell, a text box or a note a bookmark is; null for one on a paragraph of the text itself, in a header or footer, or none. */
 export function bookmarkInner(t: Marked, name: string): InnerPlace | null {
   const low = name.toLowerCase();
   if (firstMarks(t.paras).has(low)) return null;
-  return cellBookmarks(t).find((b) => b.name.toLowerCase() === low)?.inner ?? null;
+  return cellBookmarks(t).find((b) => b.name.toLowerCase() === low)?.inner ?? entryMarkPlace(name)?.inner ?? null;
 }
 
 /** The paragraphs with one bookmark more or fewer. */

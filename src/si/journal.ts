@@ -61,6 +61,8 @@ function leftNothing(changes: readonly Change[]): boolean {
   const places: { was: string | null; now: string; held?: string; holds?: string }[] = [];
   // (a file in a folder the step moved: where it was before that)
   const moves: { from: string; to: string }[] = [];
+  // (the Trash entries the step made, with their descriptions)
+  const entries = new Set(changes.flatMap((x) => (x.kind === 'write' && x.alone && x.path.endsWith('/entry.json') ? [x.path.slice(0, -'/entry.json'.length)] : [])));
   const origin = (path: string): string => moves.reduceRight((at, m) => (under(at, m.to) ? m.from + at.slice(m.to.length) : at), path);
   for (const c of changes) {
     if (c.kind === 'write') {
@@ -71,8 +73,8 @@ function leftNothing(changes: readonly Change[]): boolean {
       at.holds = c.after;
       continue;
     }
-    // (a Trash entry the step made, with its description, goes as a whole)
-    let known = changes.some((x) => x.kind === 'write' && x.alone && x.path === `${c.from}/entry.json`);
+    // (a Trash entry goes as a whole)
+    let known = entries.has(c.from);
     for (const x of places) {
       if (x.now === c.from) known = true;
       if (under(x.now, c.from)) x.now = c.to + x.now.slice(c.from.length);

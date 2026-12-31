@@ -751,7 +751,11 @@ function sameEndGroup(doc: Doc, e: number, x: number, y: number, far: number): b
     // (a methyl typed Me is the one drawn as a line's end)
     return `(${a.z}|${/^(?:Me|CH3|H3C)$/.test(a.label ?? '') ? '' : a.label ?? ''}|${a.group ?? ''}|${a.charge ?? 0}|${a.isotope ?? 0}|${a.radical ?? 0}${kids.sort().join('')})`;
   };
-  return key(x, e, new Set([x])) === key(y, e, new Set([y]));
+  // (each group its own number of atoms, so two alike are told so whichever is read first)
+  const first = key(x, e, new Set([x]));
+  if (left < 0) return false;
+  left = END_ATOMS;
+  return first === key(y, e, new Set([y]));
 }
 
 /** The fewest atoms in a ring through the bond between atoms i and j (Infinity when it is in none). */
@@ -1074,6 +1078,9 @@ function fitAngle(orig: Vec[], pos: Map<number, Vec>): number {
   return Math.atan2(sxy, sxx);
 }
 
+/** The most atoms of a ring system drawn tangled that is untangled. */
+const MOST_UNTANGLED = 300;
+
 function layoutSystem(g: Graph, orig: Vec[], sys: Set<number>, ringBonds: Set<string>, L: number, seeds: Vec[][]): RingSystem {
   // the drawn shape, resized so the average bond is L long
   const drawn = resized(g, orig, sys, L);
@@ -1084,6 +1091,8 @@ function layoutSystem(g: Graph, orig: Vec[], sys: Set<number>, ringBonds: Set<st
   // A bridged system drawn cleanly (norbornane, a cage in perspective) keeps its drawn shape. One
   // drawn tangled, with bonds crossing or atoms on top of one another, is untangled.
   const edges = systemEdges(g, sys);
+  // (nor for a ring or cage of hundreds of atoms, which would take minutes: it keeps its drawn shape)
+  if (sys.size > MOST_UNTANGLED) return { atoms: sys, local: drawn };
   const drawnCrossings = countCrossings(edges, drawn);
   // only worth it when bonds stop crossing, or atoms drawn on top of one another come apart
   const piled = closestPair(g, drawn) < L * 0.3;

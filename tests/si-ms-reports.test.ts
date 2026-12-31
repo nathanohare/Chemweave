@@ -1,6 +1,8 @@
 // HRMS report files (SI Assistant SPEC §13n.3): each made-up file in fixtures/ms-reports is read
 // as Chem SI Assistant reads it. The files and expected.json were made by SI Assistant's own test
 // makers (tests/ms_samples.py) and its reader (core/ms_reports.py), so these are parity tests.
+// One value is not SI Assistant's: it read the line "248.513918E734…" of xydata-asdf.jdx as 248.513918 × 10⁷³⁴. Read as X 248.513918 and Y 5734,
+// the file has its 366 points, and the Y at each line's end is the one the next line starts with (JCAMP-DX 4.24's check).
 
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -27,8 +29,9 @@ describe('reading report files as SI Assistant does', () => {
       expect(d.scans).toBe(want.scans);
       expect(d.measured.size).toBe(want.measured);
       expect(d.calculated.map((v) => +v.toFixed(4))).toEqual(want.calculated.map((v) => +v.toFixed(4)));
+      // (a report's value is not filled in by itself but listed to choose from: updateFound)
       // (SI Assistant's messages call the app "this program"; Chemweave's say Chemweave, ui-style S70)
-      expect(d.message).toBe(want.message.replace(/this program/g, 'Chemweave'));
+      expect(d.message).toBe(want.message.replace(/this program/g, 'Chemweave').replace('To fill in the found m/z automatically', 'To read the found m/z here'));
       const m = chooseMatch([d], PEAKS, 5);
       if (!want.match) expect(m).toBeNull();
       else {
@@ -145,7 +148,7 @@ describe('reading report files as SI Assistant does', () => {
 describe('the found m/z from the reports', () => {
   const match = { mz: 222.11293, file: 'r.csv', peak: PEAKS[0], ppm: 1.2, measured: true };
 
-  it('fills an empty Found box, with where it came from, and follows the reports', () => {
+  it('fills an empty Found box, with where it came from, and never changes or clears what it holds', () => {
     const v: Record<string, unknown> = { found: '' };
     expect(updateFound(v, match)).toBe('filled');
     expect(v.found).toBe('222.1129');
@@ -153,11 +156,10 @@ describe('the found m/z from the reports', () => {
     expect(v.found_from).toEqual({ file: 'r.csv', mz: 222.11293, measured: true });
     expect(foundIsFromReport(v)).toBe(true);
     expect(updateFound(v, match)).toBe('');
-    expect(updateFound(v, { ...match, mz: 222.1131 })).toBe('filled');
-    expect(v.found).toBe('222.1131');
-    expect(updateFound(v, null)).toBe('cleared');
-    expect(v.found).toBe('');
-    expect('found_from' in v).toBe(false);
+    for (const other of [{ ...match, mz: 222.1131 }, null]) {
+      expect(updateFound(v, other)).toBe('');
+      expect([v.found, foundIsFromReport(v)]).toEqual(['222.1129', true]);
+    }
   });
 
   it('never changes a typed value, and warns when it is far from the reports', () => {

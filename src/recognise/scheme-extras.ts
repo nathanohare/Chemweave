@@ -457,7 +457,19 @@ export function captionsFrom(lines: ReadLine[], p: Pixels, marks: Mark[]): Found
 const NEEDS_3 = /(^|[^A-Za-z0-9)])(CrO|PPh|(Li|Na|K|Rb|Cs|Ag|Tl|\(NH4\))2CO|(Li|Na|K|Rb|Cs|NH4)HCO)$/;
 
 /** A silanol or silyl ether whose Si has its three groups, "Me3SiOH", "Ph2tBuSiOH", "MeEtPhSiOH", "MeH2SiOMe", and no more; not CH3SiOEt, whose 3 is of its CH3. */
-const THREE_ON_SI = /(?:(?:^|[^H]|(?:^|[^C])H)3|2(?:Me|Et|Ph|[in]?Pr|[istn]?Bu|Bn|Vi|Cy|H)|(?:Me|Et|Ph|[in]?Pr|[istn]?Bu|Bn|Vi|Cy|H)(?:(?:Me|Et|Ph|[in]?Pr|[istn]?Bu|Bn|Vi|Cy|H)2|(?:Me|Et|Ph|[in]?Pr|[istn]?Bu|Bn|Vi|Cy|H){2}))SiO[A-Z][a-z]?$/;
+const THREE_ON_SI = /(?:(?:^|[^H]|(?:^|[^C])H)3|2(?:Me|Et|Ph|[in]?Pr|[istn]?Bu|Bn|Vi|Cy|H)|(?:Me|Et|Ph|[in]?Pr|[istn]?Bu|Bn|Vi|Cy|H)(?:(?:Me|Et|Ph|[in]?Pr|[istn]?Bu|Bn|Vi|Cy|H)2|(?:Me|Et|Ph|[in]?Pr|[istn]?Bu|Bn|Vi|Cy|H){2}))SiO[inst]?[A-Z][a-z]?$/;
+/** What goes on after two alkoxides on P or Si: a halogen, an H at the end or an amine (POiPr2Cl, POtBu2NiPr2), not a reagent of its own (Ph2POiPr,CuI and Ph2POiPr,THF). */
+const ON_P = /^(?:(?:Cl|Br|I|F)(?![A-Za-z\d+\-−–⁻])|H$|N(?:H2|Me2|Et2|iPr2)(?![A-Za-z\d]))/;
+/** A silyl halide, a silane or a stannane whose Si or Sn has its three groups: Me3SiCl, tBuMe2SiCl, Et3SiH, Bu3SnH. */
+const SILYL_HALIDE = /(?:[a-z]3|[a-z]2(?:Me|Et|Ph|[ist]?Bu|i?Pr)|(?:Me|Et|Ph|[ist]?Bu|i?Pr)(?:Me|Et|Ph|i?Pr)2|\(CH3\)3)(?:Si(?:Cl|Br|I|H)|SnH)$|(?:TMS|TES|TBS|TIPS|TBDPS)(?:Cl|Br|I)$/;
+/** A solvent, a halide ion or a copper salt after an alkoxide on P or Si: the next reagent, Ph2POEt,THF and Ph2POMe,Cl−, not one more group on it. */
+const NEXT_REAGENT = /^(?:(?:Cl|Br|I|F)[-−–⁻](?![A-Za-z])|(?:THF|DMF|DMSO|DMA|DME|DCM|DCE|NMP|MeCN|MeOH|EtOH|H2O|CH2Cl2|CHCl3|Et2O|EtOAc|PhMe|Et3N|NEt3|DIPEA|DMAP|K2CO3|MeI|EtI|BnBr|AcOH|TFA|HCl|HBr|NaH|KH|LDA|LiHMDS|NaHMDS|KHMDS|BuLi|DBU|TBAF|TMEDA|Py|Mg|Zn|NaI|KI|LiI|NaN3|NaCN|KCN|NaOH|KOH|LiOH|NaOMe|NaOEt|KOtBu|NaHCO3|Na2CO3|Cs2CO3|Ac2O|Tf2O|TfOH|TsOH|MsOH|TsCl|MsCl|AIBN|NBS|NCS|NIS|DCC|EDC|Pd\(OAc\)2|Cu(?:Cl2?|Br2?|I|CN))(?![A-Za-z\d])|Pd(?:$|\/C|Cl2|2?\((?:OAc|dba|PPh3|dppf|PtBu3|TFA)\)))/;
+/** Whether what comes after a group's lost count is a silane or stannane with one H, SiH or SnH, at the end or before the next reagent: it has three of the group. */
+const oneOnSi = (after: string): boolean => { const m = /^S[in]H(?=$|,)/.exec(after); return !!m && (m[0].length === after.length || NEXT_REAGENT.test(after.slice(m[0].length + 1))); };
+/** The longest word that chemWord looks at. */
+const MOST_LETTERS = 400;
+/** Whether a text is one of those reagents and no more. */
+const isReagent = (text: string): boolean => NEXT_REAGENT.exec(text)?.[0].length === text.length;
 /**
  * A word read as a chemist wrote it. The text reader knows English, not formulas: it reads a
  * subscript as a comma (CO,Me, Et,O), chlorine's l as I (HCI, CICO,Et) and O beside a subscript as
@@ -465,12 +477,13 @@ const THREE_ON_SI = /(?:(?:^|[^H]|(?:^|[^C])H)3|2(?:Me|Et|Ph|[in]?Pr|[istn]?Bu|B
  * and AlH, 3 for NaBH3CN, Ph3P, Et3N and CrO3, else 2 (the commonest; any of them can be typed over).
  */
 export function chemWord(w: string): string {
-  if (!/[A-Za-z]/.test(w)) return w;
+  // (no formula is that long)
+  if (w.length > MOST_LETTERS || !/[A-Za-z]/.test(w)) return w;
   const sub = (before: string, after: string) => {
     // (a cyanoborohydride has three H: NaBH3CN)
     if (/BH$/.test(before) && /^CN(?![a-z])/.test(after)) return '3';
     if (/(BH|AlH)$/.test(before)) return '4';
-    if ((/Ph$/.test(before) && /^P/.test(after)) || (/Et$/.test(before) && /^N/.test(after)) || /CrO$/.test(before) || /\((OMe|OEt)\)$/.test(before)) return '3';
+    if ((/Ph$/.test(before) && /^P/.test(after)) || (/Et$/.test(before) && /^N/.test(after)) || (/(?:^|[^A-Za-z0-9)])(?:Me|Et|Ph|[in]?-?(?:Pr|Bu))$/.test(before) && oneOnSi(after)) || /CrO$/.test(before) || /\((OMe|OEt)\)$/.test(before)) return '3';
     return '2';
   };
   let out = '';
@@ -479,7 +492,8 @@ export function chemWord(w: string): string {
     // a comma between a letter (or bracket) and a capital, digit or bracket, with no space: a subscript
     // (not after a hydroxide's, an alkoxide's or an acetate's own group, or the metal after one, which take none: NaOEt;NH4Cl, KOH,MeOH and
     // tBuOK,THF are two reagents. On P or Si there can be more than one: POPh,Cl is Ph2P(O)Cl; not on the Si of three groups, Me3SiOH,THF and PhMe2SiOH,THF)
-    const inner = /[A-Za-z)\]]$/.test(before) && /^[A-Z0-9(]/.test(after) && (!/[A-Za-z0-9)]O(?:H|Me|Et|[in]?Pr|[istn]?Bu|Ph|Bn|Bz|Ac|Piv|Tf|Ts|Ms|Li|Na|K|Cs)$/.test(before) || (/(?:P|Si)O[A-Z][a-z]?$/.test(before) && !THREE_ON_SI.test(before)));
+    // (nor between two known reagents: Ph2POEt,MeI,THF and THF,MeOH, but Et2Zn after BnOH)
+    const inner = /[A-Za-z)\]]$/.test(before) && /^[A-Z0-9(]/.test(after) && !(NEXT_REAGENT.test(after) && isReagent(before.slice(before.lastIndexOf(',') + 1))) && !(SILYL_HALIDE.test(before) && NEXT_REAGENT.test(after)) && (!/[A-Za-z0-9)]O(?:H|Me|Et|[in]?Pr|[istn]?Bu|Ph|Bn|Bz|Ac|Piv|Tf|Ts|Ms|Li|Na|K|Cs)$/.test(before) || ((/(?:P|Si)O[A-Z][a-z]?$/.test(before) && !NEXT_REAGENT.test(after) || (/(?:P|Si)O[inst][A-Z][a-z]?$/.test(before) && ON_P.test(after))) && !THREE_ON_SI.test(before)));
     // ...or ending a formula's group (LiBH, CH,Cl, (OMe), Cs,CO, but not THF, or 23,)
     // (a real comma may follow it: CH,Cl,, rt and Br,, Ph3P). CH2Cl, CD2Cl, CH3CHCl and a carbonate only as the
     // whole word (the first two in brackets or before a slash too: (CH2Cl2), CH2Cl2/MeOH): a formula read right that ends so keeps its comma (ClCH2CH2Cl, PhCH2Cl, Me2CO, (CD3)2CO,)
@@ -491,7 +505,10 @@ export function chemWord(w: string): string {
     // chloroform, whose formula CHCl alone is no molecule: CDCl3, CHCl3
     const chloroform = /^\(?C[HD]Cl$/.test(before) && (!after ? !listed : /^[,)/]/.test(after));
     const last = (!after || after === ',' || (/^\(?C[HD]2Cl$/.test(before) && /^[)/]/.test(after))) && (carbonate || /(BH|AlH|^\(?C[HD]2Cl|^CH3CHCl|\((OMe|OEt)\)|^Br|^I)$/.test(before)) && /[A-Z]/.test(before);
-    if (c === ',' && (methyl || chloroform)) out += '3';
+    // (dichloromethane's or chloroform's last count, whose own comma is lost before the next reagent: CH2Cl,THF is CH2Cl2,THF)
+    const parted = c === ',' && NEXT_REAGENT.test(after) ? /(?:^|[,(])C[HD](2?)Cl$/.exec(before) : null;
+    if (parted) out += parted[1] ? '2,' : '3,';
+    else if (c === ',' && (methyl || chloroform)) out += '3';
     else if (c === ',' && (inner || (last && !listed))) out += /\dCO$/.test(before) ? '3' : sub(before, after);
     // a semicolon ending a formula is mostly the caption's own (H2O; then HCl, DMSO;): it is a subscript
     // 3 only where the formula is nothing without one (CrO;, K2CO;, NaHCO;, PPh;, also in Pd(PPh;)4)
@@ -556,22 +573,37 @@ export function textLineBoxes(p: Pixels, marks = marksOf(p, 2)): Box[] {
   const lines: Box[] = [];
   const used = new Uint8Array(small.length);
   const order = small.map((_, i) => i).sort((a, b) => small[a].x1 - small[b].x1);
+  // (by where they start down the picture, each row from left to right, so a line is only compared with the marks beside it:
+  // a speckled or halftone picture has tens of thousands)
+  const deep = Math.max(1, typical), rows = new Map<number, number[]>();
+  for (const i of order) { const k = Math.floor(small[i].y1 / deep), row = rows.get(k); if (row) row.push(i); else rows.set(k, [i]); }
+  const widest = small.reduce((w, m) => Math.max(w, m.x2 - m.x1 + 1), 0);
   for (const i of order) {
     if (used[i]) continue;
     used[i] = 1;
     let b = { x1: small[i].x1, y1: small[i].y1, x2: small[i].x2, y2: small[i].y2 };
+    // (a mark beside the line stays so as the line grows, so the order they are taken in changes nothing)
     for (let grew = true; grew;) {
       grew = false;
-      for (const j of order) {
-        if (used[j]) continue;
-        const m = small[j], h = Math.max(b.y2 - b.y1 + 1, typical);
-        const gap = Math.max(0, m.x1 - b.x2 - 1, b.x1 - m.x2 - 1);
-        // on the line: within its height (and a little more, for dots, degree signs and subscripts)
-        const within = m.y1 >= b.y1 - 0.45 * h && m.y2 <= b.y2 + 0.45 * h && Math.min(m.y2, b.y2) - Math.max(m.y1, b.y1) >= -0.1 * h;
-        if (within && gap <= 0.8 * h) {
-          b = { x1: Math.min(b.x1, m.x1), y1: Math.min(b.y1, m.y1), x2: Math.max(b.x2, m.x2), y2: Math.max(b.y2, m.y2) };
-          used[j] = 1;
-          grew = true;
+      const tall = Math.max(b.y2 - b.y1 + 1, typical);
+      for (let k = Math.floor((b.y1 - 0.45 * tall) / deep), to = Math.floor((b.y2 + 0.1 * tall) / deep); k <= to; k++) {
+        const row = rows.get(k);
+        if (!row) continue;
+        const from = b.x1 - 0.8 * tall - widest - 1;
+        let lo = 0, hi = row.length;
+        while (lo < hi) { const m = (lo + hi) >> 1; if (small[row[m]].x1 < from) lo = m + 1; else hi = m; }
+        for (; lo < row.length; lo++) {
+          const j = row[lo], m = small[j], h = Math.max(b.y2 - b.y1 + 1, typical);
+          if (m.x1 - b.x2 - 1 > 0.8 * h) break;
+          if (used[j]) continue;
+          const gap = Math.max(0, m.x1 - b.x2 - 1, b.x1 - m.x2 - 1);
+          // on the line: within its height (and a little more, for dots, degree signs and subscripts)
+          const within = m.y1 >= b.y1 - 0.45 * h && m.y2 <= b.y2 + 0.45 * h && Math.min(m.y2, b.y2) - Math.max(m.y1, b.y1) >= -0.1 * h;
+          if (within && gap <= 0.8 * h) {
+            b = { x1: Math.min(b.x1, m.x1), y1: Math.min(b.y1, m.y1), x2: Math.max(b.x2, m.x2), y2: Math.max(b.y2, m.y2) };
+            used[j] = 1;
+            grew = true;
+          }
         }
       }
     }

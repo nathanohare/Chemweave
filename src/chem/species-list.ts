@@ -79,7 +79,7 @@ const IONS: SpeciesEntry[] = [
   { names: ['C7H7'], smiles: '[CH-]1C=CC=CC=C1', name: 'cycloheptatrienyl anion', kind: 'anion', needsSign: true, caution: ANTIAROMATIC(8) },
   { names: ['HSO4'], smiles: 'OS(=O)(=O)[O-]', name: 'hydrogen sulfate', kind: 'anion' },
   { names: ['SO4'], smiles: '[O-]S(=O)(=O)[O-]', name: 'sulfate', kind: 'anion' },
-  { names: ['SO3'], smiles: '[O-]S([O-])=O', name: 'sulfite', kind: 'anion', needsSign: true },
+  { names: ['SO3', 'O3S'], smiles: '[O-]S([O-])=O', name: 'sulfite', kind: 'anion', needsSign: true },
   { names: ['S2O3'], smiles: '[O-]S([O-])(=O)=S', name: 'thiosulfate', kind: 'anion' },
   { names: ['HCO3'], smiles: 'OC([O-])=O', name: 'hydrogen carbonate (bicarbonate)', kind: 'anion' },
   { names: ['CO3'], smiles: '[O-]C([O-])=O', name: 'carbonate', kind: 'anion' },
@@ -108,6 +108,8 @@ const IONS: SpeciesEntry[] = [
   // tartrate C4H4O6 2−, PubChem CID 3806114, and citrate C6H5O7 3−, PubChem CID 31348 (their acids without the carboxylic H)
   { names: ['C4H4O6'], smiles: '[O-]C(=O)C(O)C(O)C(=O)[O-]', name: 'tartrate', kind: 'anion', needsSign: true },
   { names: ['C6H5O7'], smiles: '[O-]C(=O)CC(O)(CC(=O)[O-])C(=O)[O-]', name: 'citrate', kind: 'anion', needsSign: true },
+  // iodate IO3−, CHEBI:29226: https://www.ebi.ac.uk/chebi/CHEBI:29226
+  { names: ['IO3'], smiles: '[O-]I(=O)=O', name: 'iodate', kind: 'anion', needsSign: true },
   { names: ['IO4'], smiles: '[O-]I(=O)(=O)=O', name: 'periodate', kind: 'anion' },
   { names: ['IO6'], smiles: '[O-]I(=O)([O-])([O-])([O-])[O-]', name: 'orthoperiodate', kind: 'anion' },
   { names: ['MnO4'], smiles: '[O-][Mn](=O)(=O)=O', name: 'permanganate', kind: 'anion' },
@@ -136,12 +138,15 @@ const IONS: SpeciesEntry[] = [
   { names: ['NMe4', 'Me4N'], smiles: 'C[N+](C)(C)C', name: 'tetramethylammonium', kind: 'cation' },
   { names: ['NEt4', 'Et4N'], smiles: 'CC[N+](CC)(CC)CC', name: 'tetraethylammonium', kind: 'cation' },
   { names: ['NBu4', 'Bu4N', 'nBu4N', 'n-Bu4N', 'N(nBu)4', 'TBA'], smiles: 'CCCC[N+](CCCC)(CCCC)CCCC', name: 'tetrabutylammonium', kind: 'cation' },
+  // Ph2I⁺, IUPAC Recommendations 2013, P-73.1.1.1 ((C6H5)2I+, diphenyliodonium or diphenyliodanium)
+  { names: ['Ph2I', '(C6H5)2I', '(Ph)2I'], smiles: `${PH}[I+]${PH}`, name: 'diphenyliodonium', kind: 'cation', needsSign: true },
+  { names: ['Mes2I', '(Mes)2I'], smiles: 'Cc1cc(C)cc(C)c1[I+]c1c(C)cc(C)cc1C', name: 'dimesityliodonium', kind: 'cation', needsSign: true },
   { names: ['HNEt3', 'Et3NH', 'NHEt3'], smiles: 'CC[NH+](CC)CC', name: 'triethylammonium', kind: 'cation' },
   { names: ['PPh4', 'Ph4P'], smiles: `[P+](${PH})(${PH})(${PH})${PH}`, name: 'tetraphenylphosphonium', kind: 'cation' },
   { names: ['HPtBu3', 'tBu3PH', 'HP(tBu)3', 'P(tBu)3H'], smiles: 'CC(C)(C)[PH+](C(C)(C)C)C(C)(C)C', name: 'tri-tert-butylphosphonium', kind: 'cation' },
   // (with no + it is a platinum hydride by its letters)
   { names: ['PtBu3H'], smiles: 'CC(C)(C)[PH+](C(C)(C)C)C(C)(C)C', name: 'tri-tert-butylphosphonium', kind: 'cation', needsSign: true },
-  { names: ['PPN', '(Ph3P)2N', 'N(PPh3)2'], smiles: `${PH}P(${PH})(${PH})=[N+]=P(${PH})(${PH})${PH}`, name: 'bis(triphenylphosphine)iminium', kind: 'cation' },
+  { names: ['PPN', '(Ph3P)2N', '[Ph3P]2N', 'N(PPh3)2'], smiles: `${PH}P(${PH})(${PH})=[N+]=P(${PH})(${PH})${PH}`, name: 'bis(triphenylphosphine)iminium', kind: 'cation' },
   { names: ['pyH', 'PyH', 'HPy'], smiles: 'c1cc[nH+]cc1', name: 'pyridinium', kind: 'cation' },
   // (each with its H on the nitrogen that holds no groups: the amidine's N=C, and the ring's)
   { names: ['DBUH', 'HDBU'], smiles: 'C1CCC2=[NH+]CCCN2CC1', name: '1,8-diazabicyclo[5.4.0]undec-7-enium', kind: 'cation' },
@@ -165,10 +170,29 @@ const REAGENTS: SpeciesEntry[] = [
   // solvents
   { names: ['THF'], smiles: 'C1CCOC1', name: 'tetrahydrofuran', kind: 'reagent' },
   { names: ['2-MeTHF', 'MeTHF'], smiles: 'CC1CCCO1', name: '2-methyltetrahydrofuran', kind: 'reagent' },
+  // (small molecules typed by their formulas: named here, a hydrogen bond to one meets the atom that takes it: contactAtom)
+  { names: ['CH3NO2', 'MeNO2'], smiles: 'C[N+](=O)[O-]', name: 'nitromethane', kind: 'reagent' },
+  { names: ['CD3NO2'], smiles: '[2H]C([2H])([2H])[N+](=O)[O-]', name: 'nitromethane-d3', kind: 'reagent' },
+  { names: ['CD3COCD3', '(CD3)2CO', 'acetone-d6', 'd6-acetone'], smiles: '[2H]C([2H])([2H])C(=O)C([2H])([2H])[2H]', name: 'acetone-d6', kind: 'reagent' },
+  { names: ['CD3OH'], smiles: 'OC([2H])([2H])[2H]', name: 'methanol-d3', kind: 'reagent' },
+  { names: ['C5D5N', 'pyridine-d5', 'd5-pyridine'], smiles: '[2H]c1nc([2H])c([2H])c([2H])c1[2H]', name: 'pyridine-d5', kind: 'reagent' },
+  { names: ['DCON(CD3)2', '(CD3)2NCDO', 'DMF-d7', 'd7-DMF'], smiles: '[2H]C(=O)N(C([2H])([2H])[2H])C([2H])([2H])[2H]', name: 'N,N-dimethylformamide-d7', kind: 'reagent' },
+  { names: ['THF-d8', 'd8-THF'], smiles: '[2H]C1([2H])OC([2H])([2H])C([2H])([2H])C1([2H])[2H]', name: 'tetrahydrofuran-d8', kind: 'reagent' },
+  { names: ['PhNO2', 'C6H5NO2'], smiles: 'c1ccccc1[N+](=O)[O-]', name: 'nitrobenzene', kind: 'reagent' },
+  { names: ['HCHO', 'CH2O'], smiles: 'C=O', name: 'formaldehyde', kind: 'reagent' },
+  { names: ['EtCHO', 'CH3CH2CHO'], smiles: 'CCC=O', name: 'propanal', kind: 'reagent' },
+  { names: ['CH3CONH2', 'MeCONH2', 'AcNH2'], smiles: 'CC(=O)N', name: 'acetamide', kind: 'reagent' },
+  { names: ['PhCOCH3', 'PhCOMe'], smiles: 'c1ccccc1C(=O)C', name: 'acetophenone', kind: 'reagent' },
+  { names: ['CH3COPh', 'MeCOPh'], smiles: 'CC(=O)c1ccccc1', name: 'acetophenone', kind: 'reagent' },
+  { names: ['CH3CHO', 'MeCHO'], smiles: 'CC=O', name: 'acetaldehyde', kind: 'reagent' },
+  { names: ['PhCHO', 'C6H5CHO'], smiles: 'c1ccccc1C=O', name: 'benzaldehyde', kind: 'reagent' },
+  { names: ['CH3NH2', 'MeNH2'], smiles: 'CN', name: 'methylamine', kind: 'reagent' },
+  { names: ['HCONH2'], smiles: 'C(=O)N', name: 'formamide', kind: 'reagent' },
+  { names: ['CH3COCH3', '(CH3)2CO', 'Me2CO'], smiles: 'CC(=O)C', name: 'acetone', kind: 'reagent' },
   { names: ['DMF'], smiles: 'CN(C)C=O', name: 'N,N-dimethylformamide', kind: 'reagent' },
   { names: ['DMA', 'DMAc'], smiles: 'CN(C)C(C)=O', name: 'N,N-dimethylacetamide', kind: 'reagent' },
   { names: ['DMSO'], smiles: 'CS(C)=O', name: 'dimethyl sulfoxide', kind: 'reagent' },
-  { names: ['DMSO-d6', 'd6-DMSO'], smiles: '[2H]C([2H])([2H])S(=O)C([2H])([2H])[2H]', name: 'dimethyl sulfoxide-d6', kind: 'reagent' },
+  { names: ['DMSO-d6', 'd6-DMSO', '(CD3)2SO'], smiles: '[2H]C([2H])([2H])S(=O)C([2H])([2H])[2H]', name: 'dimethyl sulfoxide-d6', kind: 'reagent' },
   { names: ['DCM', 'CH2Cl2'], smiles: 'ClCCl', name: 'dichloromethane', kind: 'reagent' },
   { names: ['DCE'], smiles: 'ClCCCl', name: '1,2-dichloroethane', kind: 'reagent' },
   { names: ['MeCN', 'CH3CN', 'ACN'], smiles: 'CC#N', name: 'acetonitrile', kind: 'reagent' },
@@ -394,8 +418,8 @@ const LIGAND_NAMES: Record<string, string> = {
   'p-cymene': 'p-cymene', C6Me6: 'hexamethylbenzene',
 };
 
-/** Ligands written the way they are written in metal formulas (lower case), as well. */
-const LIGAND_ALIASES: Record<string, string> = { cod: 'COD', nbd: 'NBD' };
+/** Ligands written the way they are written in metal formulas (lower case), or by another name, as well. */
+const LIGAND_ALIASES: Record<string, string> = { cod: 'COD', nbd: 'NBD', H2IMes: 'SIMes', IMesH2: 'SIMes', H2IPr: 'SIPr', IPrH2: 'SIPr' };
 
 const ligandEntries = (): SpeciesEntry[] => {
   const out: SpeciesEntry[] = [];

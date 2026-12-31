@@ -1,7 +1,7 @@
 // Which rows of a sheet an SD file holds as records, and what it leaves out. Small and apart from
 // sheet-files.ts, so the question asked before a save needs no more loaded.
 import type { Sheet } from '../sheet/workbook';
-import { keyOf } from '../sheet/refs';
+import { colOf, keyOf, rowOf } from '../sheet/refs';
 import { isError, readTyped, type CellError } from '../sheet/values';
 import { sdHeader, sdValue } from './sd-text';
 
@@ -52,17 +52,27 @@ export const TITLE = Symbol('title');
 
 /** What an SD file of a sheet holds: its records (row, structure, data items), which column is their title, and whether text above the header row or in a note under the table is left out. Null with no structures. */
 export function sdfPlan(s: Sheet): { records: { r: number; st: Structured; data: (readonly [string | typeof TITLE, string])[] }[]; titleCol: number | undefined; leavesText: boolean } | null {
+  // (only what is in use is looked at: one value far down and right would have it look at every empty cell between)
+  const byRow = new Map<number, Set<number>>(), used = new Set<number>(s.colDefs.keys());
+  const use = (k: number) => { const r = rowOf(k), c = colOf(k); used.add(c); const row = byRow.get(r); if (row) row.add(c); else byRow.set(r, new Set([c])); };
+  for (const keys of [s.cells.keys(), s.values.keys(), s.spillOwner.keys()]) for (const k of keys) use(k);
+  const cols = [...used].filter((c) => c <= s.lastCol).sort((a, b) => a - b);
+  // (a wide row and a long column of values make a grid of mostly nothing: a row's own columns are looked at, not every one.
+  // A property column has values where no cell is)
+  const colsOf = (r: number) => [...new Set([...(byRow.get(r) ?? []), ...s.colDefs.keys()])].filter((c) => c <= s.lastCol).sort((a, b) => a - b);
   const isHead = (r: number, c: number) => /^structures?$/i.test(s.shownText(r, c).trim());
   let col = structureColumn(s);
   // (records with no atoms only: the column headed Structure, as an SD file opens)
-  for (let r = 0; col < 0 && r <= Math.min(s.lastRow, 20); r++) for (let c = 0; col < 0 && c <= s.lastCol; c++) if (isHead(r, c)) col = c;
+  for (let r = 0; col < 0 && r <= Math.min(s.lastRow, 20); r++) for (const c of cols) if (col < 0 && isHead(r, c)) col = c;
   if (col < 0) return null;
   // the header row: the row whose structure column reads "Structure" (as an SD file opens), above
   // the first structure; else the frozen header row; else the first row with text and no
   // structure in the structure column (found upward from the first structure, past blank rows)
   let first = 0;
   while (first <= s.lastRow && !s.cell(first, col)?.structure) first++;
-  const hasText = (r: number) => { for (let c = 0; c <= s.lastCol; c++) if (c !== col && s.shownText(r, c).trim()) return true; return false; };
+  // (a row with nothing in it, and no property column)
+  const blank = (r: number) => !byRow.has(r) && !s.colDefs.size;
+  const hasText = (r: number) => { if (blank(r)) return false; for (const c of colsOf(r)) if (c !== col && s.shownText(r, c).trim()) return true; return false; };
   let headRow = first - 1;
   while (headRow >= 0 && !isHead(headRow, col)) headRow--;
   // (a first record with no atoms has no structure, and must not be taken for the header, so the
@@ -74,8 +84,8 @@ export function sdfPlan(s: Sheet): { records: { r: number; st: Structured; data:
     let near = first - 1;
     while (near >= 0 && !hasText(near)) near--;
     const f = frozen - 1;
-    const filled = (r: number) => { let n = 0; for (let c = 0; c <= s.lastCol; c++) if (c !== col && s.shownText(r, c).trim()) n++; return n; };
-    const allText = (r: number) => { for (let c = 0; c <= s.lastCol; c++) if (c !== col && s.shownText(r, c).trim() && typeof s.value(r, c) !== 'string') return false; return true; };
+    const filled = (r: number) => { let n = 0; for (const c of cols) if (c !== col && s.shownText(r, c).trim()) n++; return n; };
+    const allText = (r: number) => { for (const c of cols) if (c !== col && s.shownText(r, c).trim() && typeof s.value(r, c) !== 'string') return false; return true; };
     headRow = frozen > 0 && f < first && hasText(f) ? f : near;
     if (headRow === f && near > f && allText(near) && (filled(near) > filled(f) || filled(f) === 1)) headRow = near;
     // (a row whose only text is a renamed structure column's header, its data columns' headers
@@ -88,7 +98,7 @@ export function sdfPlan(s: Sheet): { records: { r: number; st: Structured; data:
     }
   }
   const names: [number, string][] = [];
-  for (let c = 0; c <= s.lastCol; c++) {
+  for (const c of cols) {
     if (c === col) continue;
     const h = headRow >= 0 ? s.shownText(headRow, c).trim() : '';
     names.push([c, h || `Column ${c + 1}`]);
@@ -102,14 +112,19 @@ export function sdfPlan(s: Sheet): { records: { r: number; st: Structured; data:
   for (let r = 0; r < headRow && !leavesText; r++) if (hasText(r) || s.shownText(r, col).trim()) leavesText = true;
   const last = Math.max(s.lastRow, s.lastDataRow);
   // (from under the header: records with no structure above the first drawn one are records too)
-  const items = (r: number) => names.map(([c, h]) => [c === titleCol ? TITLE : h, sdfItemText(s, r, c)] as const).filter(([h, v]) => (h === TITLE ? v !== '' : sdValue(v) !== ''));
+  const place = new Map(names.map(([c], i) => [c, i]));
+  const namesOf = (r: number) => colsOf(r).filter((c) => c !== col).map((c) => names[place.get(c)!]);
+  const items = (r: number) => (blank(r) ? [] : namesOf(r)).map(([c, h]) => [c === titleCol ? TITLE : h, sdfItemText(s, r, c)] as const).filter(([h, v]) => (h === TITLE ? v !== '' : sdValue(v) !== ''));
   // (two columns of one header are told apart by their order in the record, so an empty one with a filled one after it is written, empty)
   const repeated = new Set<string>(), once = new Set<string>();
   for (const [c, h] of names) if (c !== titleCol) { const k = sdHeader(h); if (once.has(k)) repeated.add(k); once.add(k); }
+  const twice = repeated.size ? names.flatMap(([c, h], i) => (c !== titleCol && repeated.has(sdHeader(h)) ? [i] : [])) : [];
   const placed = (r: number, had: ReturnType<typeof items>): ReturnType<typeof items> => {
     if (!repeated.size || !had.some(([h]) => h !== TITLE && repeated.has(sdHeader(h)))) return had;
     const later = new Set<string>(), out: (readonly [string | typeof TITLE, string])[] = [];
-    for (let i = names.length - 1; i >= 0; i--) {
+    // (its own columns, and those of a header that is there twice up to the last one filled)
+    const own = namesOf(r).map(([c]) => place.get(c)!), at = [...new Set([...own, ...twice.filter((i) => i < own[own.length - 1])])].sort((a, b) => b - a);
+    for (const i of at) {
       const [c, h] = names[i], v = sdfItemText(s, r, c), k = sdHeader(h);
       if (c === titleCol) { if (v !== '') out.push([TITLE, v]); continue; }
       if (sdValue(v) === '' && !later.has(k)) continue;
@@ -124,6 +139,7 @@ export function sdfPlan(s: Sheet): { records: { r: number; st: Structured; data:
   let lastSure = last;
   while (lastSure > headRow && !s.cell(lastSure, col)?.structure && !items(lastSure).length) lastSure--;
   for (let r = headRow + 1; r <= last; r++) {
+    if (blank(r)) continue;
     const st = s.cell(r, col)?.structure;
     // (the title column's text is the record's title, not a data item; another column of the same header is one)
     const data: (readonly [string | typeof TITLE, string])[] = placed(r, items(r));

@@ -255,10 +255,12 @@ const hit = (r: Range, x: number, y: number): boolean => [...r.getClientRects()]
  * editing, so the box saves them and one Ctrl+Z undoes them all.
  */
 let applying = false;
-function applyEdits(box: HTMLElement, block: Block, edits: readonly FixEdit[], caret: Place | null): void {
+/** How many changes were made here so far: each is a step of the browser's Undo. */
+let steps = 0;
+function applyEdits(box: HTMLElement, block: Block, edits: readonly FixEdit[], caret: Place | null, within?: Block): void {
   if (!edits.length) return;
   applying = true;
-  try { if (!editAtOnce(box, block, edits, caret)) editAll(box, block, edits, caret); } finally { applying = false; }
+  try { if (!editAtOnce(box, block, edits, caret, within)) editAll(box, block, edits, caret, within); } finally { applying = false; }
 }
 
 /** The place in a text of one end of the selection; null when it is beside a mention or outside the text. */
@@ -280,10 +282,10 @@ function indexOf(at: At[], node: Node, offset: number): number | null {
 }
 
 /** Where the caret (or selection) is: a paragraph of a box, and the places in its text. */
-interface Place { block: number; from: number; to: number }
+export interface Place { block: number; from: number; to: number }
 
 /** Where the caret (or selection) is in a box; null when it is in none of its paragraphs' text. */
-function caretIn(box: HTMLElement): Place | null {
+export function caretIn(box: HTMLElement): Place | null {
   const sel = getSelection();
   if (!sel?.rangeCount || !box.contains(sel.anchorNode)) return null;
   const r = sel.getRangeAt(0), blocks = blocksOf(box);
@@ -296,13 +298,48 @@ function caretIn(box: HTMLElement): Place | null {
   return from === null || to === null ? null : { block, from, to };
 }
 
-function putCaret(box: HTMLElement, { block, from, to }: Place): void {
-  const b = blocksOf(box)[block], sel = getSelection();
-  if (!b || !sel) return;
-  const { at } = textOf(b);
-  const place = (k: number): [Text, number] | null => { const p = at[k - 1], q = at[k]; return p?.[0] ? [p[0], p[1] + 1] : q?.[0] ? [q[0], q[1]] : null; };
-  const a = place(from), z = place(to);
-  if (a && z) sel.setBaseAndExtent(...a, ...z);
+/** The node and offset of a place in a paragraph's text (beside a mention or a structure with no text next to it: before or after it in what holds it). */
+function spotAt(b: Block | undefined, k: number): [Node, number] | null {
+  if (!b) return null;
+  const { at } = textOf(b), p = at[k - 1], q = at[k];
+  const byNode = (n: Node | undefined, after: number): [Node, number] | null => (n?.parentNode ? [n.parentNode, [...n.parentNode.childNodes].indexOf(n as ChildNode) + after] : null);
+  return p?.[0] ? [p[0], p[1] + 1] : q?.[0] ? [q[0], q[1]] : byNode(p?.[2], 1) ?? byNode(q?.[2], 0);
+}
+
+export function putCaret(box: HTMLElement, { block, from, to }: Place): void {
+  const b = blocksOf(box)[block], a = spotAt(b, from), z = spotAt(b, to);
+  if (a && z) getSelection()?.setBaseAndExtent(...a, ...z);
+}
+
+/** One end of a selection: a line of a box, the place in its text, and the way down to it from the box where the line has no text. */
+interface End { block: number; at: number | null; way: number[] }
+
+/** The selection in a box, over any number of its lines, for the same box drawn again; null when it isn't all in the box. */
+export function selectionIn(box: HTMLElement): { anchor: End; focus: End } | null {
+  const sel = getSelection(), blocks = blocksOf(box);
+  const end = (node: Node | null | undefined, offset: number): End | null => {
+    if (!node || !box.contains(node)) return null;
+    const way = [offset];
+    for (let x = node; x !== box; x = x.parentNode!) way.unshift([...x.parentNode!.childNodes].indexOf(x as ChildNode)); // bounded: up to the box
+    const block = blocks.findIndex((b) => b.nodes().some((n) => n.contains(node))), at = block < 0 ? [] : textOf(blocks[block]).at;
+    return { block, at: at.length ? indexOf(at, node, offset) : null, way };
+  };
+  const anchor = end(sel?.anchorNode, sel?.anchorOffset ?? 0), focus = end(sel?.focusNode, sel?.focusOffset ?? 0);
+  return anchor && focus ? { anchor, focus } : null;
+}
+
+/** Select in a box what selectionIn found. */
+export function putSelection(box: HTMLElement, { anchor, focus }: { anchor: End; focus: End }): void {
+  const blocks = blocksOf(box);
+  const spot = ({ block, at, way }: End): [Node, number] | null => {
+    if (at !== null) return spotAt(blocks[block], at);
+    let n: Node | undefined = box;
+    for (const i of way.slice(0, -1)) n = n?.childNodes[i];
+    const to = way[way.length - 1];
+    return n && to <= (n instanceof Text ? n.data.length : n.childNodes.length) ? [n, to] : null;
+  };
+  const a = spot(anchor), z = spot(focus);
+  if (a && z) getSelection()?.setBaseAndExtent(...a, ...z);
 }
 
 /** One change made here: the box before and after it, where the caret was, and the text after it, with its ordinary and non-breaking spaces. */
@@ -315,14 +352,26 @@ interface Kept {
   menu: HTMLElement | null;
   /** The spaces typed after a word that was formatted then, each by the text of its paragraph up to it (Undo and Redo put other nodes in). */
   typed: Set<string>;
+  /** The last Fix Alls: the box before and after each, after its first step and before its last one, and how many of the browser's undo steps it is. */
+  alls: { was: string; now: string; steps: number; caret: Place | null; /** The text after it, with its ordinary and non-breaking spaces. */ text: string; first: string; last: string; isUndone: boolean }[];
 }
 const kept = new WeakMap<HTMLElement, Kept>();
+/** How many of a box's last changes are kept. */
+const KEPT = 20;
+
+/** A box was drawn again: what is typed next is compared with what it shows now. `isOther`: with a text that was not typed here, so none of its spaces were. */
+export function boxRedrawn(box: HTMLElement, isOther = false): void {
+  const k = kept.get(box);
+  if (!k) return;
+  k.now = box.innerHTML;
+  if (isOther) { k.changes = []; k.typed.clear(); }
+}
 
 /** What is kept of a box for its Undo, and the one listener that uses it. */
 function keptOf(box: HTMLElement): Kept {
   const had = kept.get(box);
   if (had) return had;
-  const k: Kept = { changes: [], now: box.innerHTML, menu: null, typed: new Set() };
+  const k: Kept = { changes: [], now: box.innerHTML, menu: null, typed: new Set(), alls: [] };
   kept.set(box, k);
   box.addEventListener('input', (e) => {
     // (text put in while the menu is open, a paste or a word typed after Shift+Tab: its items are for the text as it was)
@@ -330,6 +379,7 @@ function keptOf(box: HTMLElement): Kept {
     k.menu = null;
     if (applying || !k.changes.length) return;
     const was = k.now, how = (e as InputEvent).inputType;
+    stepAll(box, k, how, was);
     settleSpaces(box, k, how, was);
     k.now = box.innerHTML;
     // Ctrl+Z puts the caret back where it was before a change made here too: the browser's own Undo selects the characters
@@ -342,16 +392,40 @@ function keptOf(box: HTMLElement): Kept {
     // (and Redo makes the browser's non-breaking and ordinary spaces again, and leaves the caret in the subscript it made)
     if (how === 'historyRedo') {
       const redone = [...k.changes].reverse().filter((x) => plain(x.was) === plain(was) && plain(x.now) === plain(k.now)), c = redone.find((x) => x.was === was) ?? redone[0];
-      if (c) {
-        const { text, at } = whole(box);
-        for (let i = 0; i < at.length; i++) { const t = at[i]?.[0]; if (t && text[i] !== c.text[i] && /^[ \u00a0]{2}$/.test(text[i] + c.text[i])) putChar(t, at[i][1], c.text[i]); }
-      }
+      if (c) sameSpaces(box, c.text);
       const block = c?.after && blocksOf(box)[c.after.block];
       if (block) caretAt(block, c.after!.to);
       if (c) { settleSpaces(box, k, how, was); k.now = box.innerHTML; }
     }
   });
   return k;
+}
+
+/** The box's ordinary and non-breaking spaces as they are in `was`, the same text. */
+function sameSpaces(box: HTMLElement, was: string): void {
+  const { text, at } = whole(box);
+  for (let i = 0; i < at.length; i++) { const t = at[i]?.[0]; if (t && text[i] !== was[i] && /^[ \u00a0]{2}$/.test(text[i] + was[i])) putChar(t, at[i][1], was[i]); }
+}
+
+/** The rest of a Fix All undone (or done again) with its first step: it is one command, though each paragraph is a step of the browser's. */
+function stepAll(box: HTMLElement, k: Kept, how: string, was: string): void {
+  const back = how === 'historyUndo';
+  // (what is done after an Undo takes the place of what was undone)
+  if (!/^history/.test(how)) { k.alls = k.alls.filter((x) => !x.isUndone); return; }
+  // (its own step, not another that ends in the same text: a letter typed and deleted since)
+  const from = plain(was), to = plain(box.innerHTML), a = [...k.alls].reverse().find((x) => x.steps > 1 && x.isUndone !== back && from === plain(back ? x.now : x.was) && to === plain(back ? x.last : x.first));
+  if (!a) return;
+  a.isUndone = back;
+  const end = plain(back ? a.was : a.now);
+  // (after this event: a browser runs no command while one is running, the Undo button's)
+  queueMicrotask(() => {
+    applying = true;
+    try { for (let i = 1; i < a.steps && plain(box.innerHTML) !== end; i++) if (!document.execCommand(back ? 'undo' : 'redo')) break; } finally { applying = false; }
+    const done = plain(box.innerHTML) === end;
+    if (done && !back) sameSpaces(box, a.text);
+    k.now = box.innerHTML;
+    if (done && back && a.caret) putCaret(box, a.caret);
+  });
 }
 
 /** A box's HTML with the browser's non-breaking spaces as ordinary ones, to compare. */
@@ -367,13 +441,21 @@ const spaced = (text: string): string => text.replace(/\u00a0/g, ' ');
 function settleSpaces(box: HTMLElement, k: Kept, how: string, /** The paragraph it is for, or the box as it was before: every one that was changed since. */ since: string | Block): void {
   if (!k.typed.size) return;
   // (only the paragraphs that were changed: the same words in another one can have a non-breaking space someone wants there)
-  const htmlOf = (b: Block): string => b.nodes().map((n) => (n instanceof Element ? n.outerHTML : `#${n.textContent}`)).join('');
+  // (texts beside each other as one: they are, once the HTML is read again)
+  const htmlOf = (b: Block): string => b.nodes().map((n) => (n instanceof Element ? `\n${n.outerHTML}\n` : (n.textContent ?? ''))).join('').replace(/\r\n?/g, '\n');
   let changed: Block[];
   if (typeof since === 'string') {
     const old = document.createElement('template');
     old.innerHTML = `<div>${since}</div>`;
-    const was = new Set(blocksOf(old.content.firstChild as HTMLElement).map(htmlOf));
-    changed = blocksOf(box).filter((b) => !was.has(htmlOf(b)));
+    // (the ones in the middle, between those that are as they were; of these, as many of one kind as there were are not changed)
+    const was = blocksOf(old.content.firstChild as HTMLElement).map(htmlOf), blocks = blocksOf(box), now = blocks.map(htmlOf);
+    let from = 0, end = 0;
+    const most = Math.min(was.length, now.length);
+    while (from < most && was[from] === now[from]) from++; // bounded: from goes up to most
+    while (end < most - from && was[was.length - 1 - end] === now[now.length - 1 - end]) end++; // bounded: end goes up
+    const left = new Map<string, number>();
+    for (const x of was.slice(from, was.length - end)) left.set(x, (left.get(x) ?? 0) + 1);
+    changed = blocks.slice(from, blocks.length - end).filter((_, i) => { const x = now[from + i], n = left.get(x) ?? 0; if (n) left.set(x, n - 1); return !n; });
   } else changed = [since];
   for (const block of changed) {
     const { text, at } = textOf(block), look = lookOf(at, block);
@@ -393,30 +475,33 @@ function settleSpaces(box: HTMLElement, k: Kept, how: string, /** The paragraph 
 const whole = (box: HTMLElement): { text: string; at: At[] } => textOf({ nodes: () => [box], top: () => box });
 
 /** The characters at these places of a box's text ordinary spaces, where the browser made them non-breaking ones. */
-function ordinary(box: HTMLElement, places: readonly number[]): void {
-  const { text, at } = whole(box);
+function ordinary({ text, at }: { text: string; at: At[] }, places: readonly number[]): void {
   for (const i of places) { const t = at[i]?.[0]; if (t && text[i] === '\u00a0') putChar(t, at[i][1], ' '); }
 }
 
 /**
  * A change to the selected text of a box through the browser's editing. Chromium makes the space beside what is put in a
  * non-breaking one, which would be saved as the writer's own: it is an ordinary space again. `caret`: where Ctrl+Z puts the
- * caret (or selection) back.
+ * caret (or selection) back. `within`: the paragraph it is in, for one of so many changes that the box is not kept as it is before and after
+ * each: only the last KEPT ones are.
  */
-export function changeSelected(box: HTMLElement, change: () => boolean, caret: Place | null = caretIn(box)): boolean {
-  const k = keptOf(box), was = box.innerHTML, sel = getSelection();
-  const before = whole(box), r = sel?.rangeCount ? sel.getRangeAt(0) : null;
+export function changeSelected(box: HTMLElement, change: () => boolean, caret: Place | null = caretIn(box), within?: Block): boolean {
+  const k = keptOf(box), was = within ? '' : box.innerHTML, sel = getSelection(), read = () => (within ? textOf(within) : whole(box));
+  const before = read(), r = sel?.rangeCount ? sel.getRangeAt(0) : null;
   const start = r && indexOf(before.at, r.startContainer, r.startOffset), end = r && indexOf(before.at, r.endContainer, r.endOffset);
   const outer = applying;
   applying = true;
   try { if (!change()) return false; } finally { applying = outer; }
+  steps++;
+  k.alls = k.alls.filter((x) => !x.isUndone);
   const spaces: number[] = [];
   if (start !== null && before.text[start - 1] === ' ') spaces.push(start - 1);
-  if (end !== null && before.text[end] === ' ') spaces.push(whole(box).text.length - (before.text.length - end));
-  ordinary(box, spaces);
+  if (end !== null && before.text[end] === ' ') spaces.push(read().text.length - (before.text.length - end));
+  if (spaces.length) ordinary(read(), spaces);
+  if (within) return true;
   k.now = box.innerHTML;
   k.changes.push({ was, now: k.now, caret, text: whole(box).text });
-  if (k.changes.length > 20) k.changes.shift();
+  if (k.changes.length > KEPT) k.changes.shift();
   return true;
 }
 
@@ -436,7 +521,7 @@ const escapeHtml = (t: string): string => t.replace(/&/g, '&amp;').replace(/</g,
  * the box writes formatting: b, i, u, then sub or sup) and put in with one insertHTML, so they
  * are one undo step. False (nothing done) when the stretch holds a mention or a line break.
  */
-function editAtOnce(box: HTMLElement, block: Block, edits: readonly FixEdit[], caret: Place | null): boolean {
+function editAtOnce(box: HTMLElement, block: Block, edits: readonly FixEdit[], caret: Place | null, within?: Block): boolean {
   const { text, at } = textOf(block);
   const first = Math.min(...edits.map((e) => e.start)), hi = Math.max(...edits.map((e) => e.end));
   // (a browser can drop a space that what is put in starts with, the one of "2 mmol": the character before it goes with it)
@@ -483,11 +568,11 @@ function editAtOnce(box: HTMLElement, block: Block, edits: readonly FixEdit[], c
   if (document.activeElement !== box) box.focus();
   sel.removeAllRanges();
   sel.addRange(r);
-  return changeSelected(box, () => document.execCommand('insertHTML', false, html), caret);
+  return changeSelected(box, () => document.execCommand('insertHTML', false, html), caret, within);
 }
 
 /** The changes one by one (each its own undo step): where they can't be made at once. */
-function editAll(box: HTMLElement, block: Block, edits: readonly FixEdit[], caret: Place | null): void {
+function editAll(box: HTMLElement, block: Block, edits: readonly FixEdit[], caret: Place | null, within?: Block): void {
   if (document.activeElement !== box) box.focus();
   const sel = getSelection();
   if (!sel) return;
@@ -499,7 +584,7 @@ function editAll(box: HTMLElement, block: Block, edits: readonly FixEdit[], care
       return !!r;
     };
     if (!select(e.start, e.end)) continue;
-    const did = (run: () => boolean): void => { changeSelected(box, () => { run(); return true; }, caret); };
+    const did = (run: () => boolean): void => { changeSelected(box, () => { run(); return true; }, caret, within); };
     if (e.text !== undefined) did(() => document.execCommand('insertText', false, e.text));
     // (the commands turn off what is on already: only the characters that don't look so yet)
     const each = (is: (l: Look) => boolean, command: string): void => {
@@ -577,16 +662,26 @@ function caretAt(block: Block, index: number): void {
 
 /** Every formatting problem in a box fixed (Fix All in This Text). */
 function fixAll(box: HTMLElement): number {
-  let n = 0;
-  for (const block of blocksOf(box)) {
+  const words = leave(), found = blocksOf(box).flatMap((block) => {
     const { text, at } = textOf(block);
-    const issues = findIssues(text, lookOf(at, block), leave(), typingPrefs.chemCheckRules);
-    if (!issues.length) continue;
+    const issues = findIssues(text, lookOf(at, block), words, typingPrefs.chemCheckRules);
+    return issues.length ? [{ block, issues }] : [];
+  });
+  let n = 0;
+  const k = keptOf(box), was = box.innerHTML, caret = caretIn(box), before = steps;
+  let first = '', last = '';
+  for (const [i, { block, issues }] of found.entries()) {
     n += issues.length;
-    const edits = issues.flatMap((i) => i.edits);
-    applyEdits(box, block, edits, caretIn(box));
+    const edits = issues.flatMap((x) => x.edits);
+    // (those before the last ones, whose Undo is the browser's own, without reading the whole box for each)
+    if (i === found.length - 1) last = box.innerHTML;
+    if (i < found.length - KEPT) applyEdits(box, block, edits, null, block); else applyEdits(box, block, edits, caretIn(box));
+    if (!i) first = box.innerHTML;
+    if (i < found.length - KEPT) continue;
     caretAfter(box, block, issues.reduce((e, i) => Math.max(e, i.end), 0) + growth(edits));
   }
+  k.alls.push({ was, now: box.innerHTML, steps: steps - before, caret, text: whole(box).text, first, last, isUndone: false });
+  if (k.alls.length > KEPT) k.alls.shift();
   checkSpelling(box);
   return n;
 }

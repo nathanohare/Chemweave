@@ -2,6 +2,7 @@
 // the borders (line kind, width, colour, the Borders menu and the Border Painter), cell
 // margins, and turning text into a table and back.
 
+import { separatorPlaces } from '../text/clusters';
 import { dismissPopupMenu } from './popup-menu';
 import type { BorderLine, CellMargins, TableData, TableLook } from '../model';
 import * as rt from '../richtext';
@@ -243,7 +244,7 @@ export class DocTablesUI {
     const guess = guessSeparator(lines);
     const counts = (sep: string, other = '') => {
       const ch = sep === 'tab' ? '\t' : sep === 'comma' ? ',' : sep === 'semicolon' ? ';' : otherChar(other) || '-';
-      return String(sep === 'para' ? 1 : Math.min(MAX_COLUMNS, lines.reduce((most, l) => Math.max(most, l.split(ch).length), 1)));
+      return String(sep === 'para' ? 1 : Math.min(MAX_COLUMNS, lines.reduce((most, l) => Math.max(most, separatorPlaces(l, ch).length + 1), 1)));
     };
     const got = await ask('Convert Text to Table', [
       { name: 'sep', label: 'Separate text at', value: typeof guess === 'string' ? guess : 'other', options: SEPARATOR_NAMES.map(([value, label]) => ({ value, label })) },

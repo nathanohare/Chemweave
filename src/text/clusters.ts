@@ -31,6 +31,41 @@ function findStarts(text: string, by: Intl.Segmenter | null): number[] | null {
   return starts.length === text.length ? null : starts;
 }
 
+/** The whole characters of `text`. */
+export const wholeChars = (text: string): string[] => { const at = charStarts(text); return at ? at.map((a, i) => text.slice(a, at[i + 1])) : [...text]; };
+
+/**
+ * The ways a separator typed as one character can stand in a text: é as one character or as an e and
+ * an accent, a heart with or without its sign for an emoji's look (U+FE0F); the longest first. An object's
+ * place (￼) is none.
+ */
+export function separatorForms(ch: string): string[] {
+  if (!ch || ch === '\ufffc') return [];
+  const same = [ch, ch.normalize('NFC'), ch.normalize('NFD')].filter((f) => f === ch || /\p{M}/u.test(ch.normalize('NFD')));
+  const bare = ch.replace(/\ufe0f$/, '');
+  if (bare && /\p{Extended_Pictographic}$/u.test(bare)) same.push(bare, `${bare}\ufe0f`);
+  return [...new Set(same)].sort((a, b) => b.length - a.length);
+}
+
+/** The form of a separator that stands at `i` in `text`; undefined for none, or for only a part of a longer character (the e of an é in two characters, one person of a family emoji). */
+export function separatorAt(text: string, i: number, forms: readonly string[]): string | undefined {
+  const form = forms.find((f) => text.startsWith(f, i));
+  if (form === undefined || !/[\p{L}\p{Extended_Pictographic}\p{Regional_Indicator}]/u.test(form)) return form;
+  const end = i + form.length, next = text.slice(end, end + 2);
+  if (/^[\p{M}\p{Emoji_Modifier}\u200d]/u.test(next) || (text[i - 1] === '\u200d' && !/\p{L}/u.test(form)) || (/^\p{Regional_Indicator}$/u.test(form) && /^\p{Regional_Indicator}/u.test(next))) return undefined;
+  return form;
+}
+
+/** Each place in `text` where the separator `ch` stands, as [start, end], `most` at most. */
+export function separatorPlaces(text: string, ch: string, most = Infinity): [number, number][] {
+  const forms = separatorForms(ch), out: [number, number][] = [];
+  for (let i = 0; forms.length && i < text.length && out.length < most; i++) {
+    const form = separatorAt(text, i, forms);
+    if (form) { out.push([i, i + form.length]); i += form.length - 1; }
+  }
+  return out;
+}
+
 /** How many whole characters `text` has (character spacing goes after each). */
 export const charCount = (text: string): number => charStarts(text)?.length ?? text.length;
 

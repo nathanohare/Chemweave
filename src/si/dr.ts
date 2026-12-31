@@ -79,7 +79,7 @@ export function ratioAfterIsOwn(text: string, end: number): boolean {
 }
 
 const COMMA_RATIO = /\d{1,3}(?:,\d{1,3})?(?:\s?:\s?\d{1,3}(?:,\d{1,3})?){1,6}/g;
-const LABEL_LAST = /(?:^|[^A-Za-z])(?:[der]\.?\s?r\.?|[EZ]\s?\/\s?[EZ])\s?[=:]?\s?[<>≥≤]?\s?$/i;
+const LABEL_LAST = /(?:^|[^A-Za-z])(?:[der]\.?\s?r\.?|[EZ]\s?\/\s?[EZ])\s?(?:[=:]|of\s)?\s?[<>≥≤]?\s?$/i;
 
 /**
  * The text with the decimal commas of its ratios as points ("9,5:1 dr" is 9.5:1, "97,5:2,5 er" 97.5:2.5), so that no
@@ -129,12 +129,44 @@ export function unclearRatios(text: string): string {
   return '';
 }
 
+/** What after a ratio says that it is of something else: "1:1 mixture of rotamers", "2:1 THF/H2O", "3:1 E/Z". */
+const OTHER_NEXT = /^\s?(?:(?:\(?v\/v\)?|(?:inseparable\s)?mixture\sof|of)\s){0,2}(?:(?:amide\s|carbamate\s)?(?:rotamer|rotational|conform|tautomer|regioisomer)|E\s?\/\s?Z|Z\s?\/\s?E|(?:cis|trans|syn|anti|endo|exo)\s?[/:]|[\w-]{0,8}(?:hex|hept|pentane|PrOH|IPA|propanol|EtOAc|EtOH|ethanol|MeOH|MeCN|acetonitrile|CH3CN|CH2Cl2|DCM|MTBE|TBME|CO2|water|H2O|THF|dioxane|acetone|toluene|CHCl3|Et2O|\bether|petrol|PE\s?[/:]\s?EA|solvent|eluent))/i;
 /** Words in brackets after a label that say no method: the eluent, whose ratio may come next, "er (hexanes) 90:10". */
-const NOT_HOW = String.raw`[^()]{0,20}(?:hex|hept|pentane|PrOH|propanol|EtOAc|EtOH|MeOH|MeCN|CH2Cl2|CO2|water|solvent|eluent)`;
-/** What may stand between an er's label and its ratio: how it was measured or which way round it is, in brackets (not Er(III)'s charge); "=", ":", "of", "was" or "is"; and an opened bracket with "S/R =" in it. */
-const HOW = String.raw`\((?:[SR]\s?[\/:]\s?[SR]|(?!\s?[IVX]{1,4}\s?\))(?!${NOT_HOW})[^()\d\/:]{1,24})\)`;
-export const ER_GAP = String.raw`\s?(?:${HOW}\s?)?(?:(?:[=:]|of|is|was)\s?)?[([]?\s?(?:[SR]\s?[\/:]\s?[SR]\s?[=:]?\s?)?`;
-const ER_FIRST = /((?:^|[^A-Za-z])(?:er|e\.\s?r\.?|enantiomeric\s(?:ratio|ratios))(?![A-Za-z])\s?(?:\((?:[SR]\s?[\/:]\s?[SR]|(?!\s?[IVX]{1,4}\s?\))(?![^()]{0,20}(?:hex|hept|pentane|PrOH|propanol|EtOAc|EtOH|MeOH|MeCN|CH2Cl2|CO2|water|solvent|eluent))[^()\d\/:]{1,24})\)\s?)?(?:(?:[=:]|of|is|was)\s?)?[([]?\s?(?:[SR]\s?[\/:]\s?[SR]\s?[=:]?\s?)?[<>≥≤]?\s?\d{1,3}(?:[.,]\d{1,3})?\s?)(\/|to)(\s?\d{1,3}(?:[.,]\d{1,3})?)(?!\.?\d|\s?[\/%]|[A-Za-z])/gi;
+const NOT_HOW = String.raw`[^()[\]]{0,20}(?:hex|hept|pentane|PrOH|propanol|EtOAc|EtOH|MeOH|MeCN|CH2Cl2|CO2|water|solvent|eluent)`;
+/** A solvent pair right after a ratio, which makes it the eluent's: "90:10 hexanes/iPrOH", "90:10 (v/v) DCM/MeOH", "90:10 (v/v)"; one in brackets, "97:3 (hexanes/iPrOH)", says only how the er was measured. */
+const ELUENT_PAIR = /^\s?(?:\(\s?v\/v\s?\)|(?:v\/v\s?)?[\w-]{0,8}(?:hexanes?|heptanes?|pentane|PrOH|IPA|propanol|EtOAc|EtOH|ethanol|MeOH|MeCN|CH3CN|acetonitrile|CO2|CH2Cl2|DCM|CHCl3|MTBE|TBME|THF|Et2O|dioxane|acetone|toluene|water|H2O)\s?[/:–-]\s?[\w-]{0,4}[A-Za-z])/i;
+/** The same pair in brackets with no ratio of its own, after "er (HPLC), 90:10": the er or the eluent, which can't be told, so neither is read. */
+const PAIR_IN_BRACKETS = /^\s?[([]\s?(?=[^()[\]]{0,60}[)\]])(?![^()[\]]*\d\s?:\s?\d)[\w-]{0,8}(?:hexanes?|heptanes?|pentane|PrOH|IPA|propanol|EtOAc|EtOH|ethanol|MeOH|MeCN|CH3CN|acetonitrile|CO2|CH2Cl2|DCM|CHCl3|MTBE|TBME|THF|Et2O|dioxane|acetone|toluene|water|H2O)\s?[/:–-]\s?[\w-]{0,4}[A-Za-z]/i;
+/** What may stand between an er's label and its ratio: how it was measured or which way round it is, in brackets (not Er(III)'s charge), with a comma or a dash after a method or none; "=", ":", "of", "was" or "is"; and an opened bracket with "S/R =" in it. */
+const HOW_IN = (not: string): string => String.raw`(?:[SR]\s?[\/:]\s?[SR]|(?!\s?[IVX]{1,4}\s?[)\]])(?!${NOT_HOW})[^${not}\d\/:]{1,24})`;
+const HOW = String.raw`(?:\(${HOW_IN('()')}\)|\[${HOW_IN(String.raw`()[\]`)}\])`;
+/** Brackets that name a method, which may have a comma or a dash after them, "er (HPLC), 97:3"; not "er (crude), 80:20". */
+const BY_METHOD = String.raw`(?=[([][^()[\]]{0,20}(?:HPLC|UPLC|SFC|GC|NMR)(?![A-Za-z]))`;
+export const ER_GAP = String.raw`\s?(?:(?:${BY_METHOD}${HOW}\s?[,–—-]\s(?!\s?[([]?\s?[<>≥≤]?\s?\d{1,3}(?:[.,]\d{1,3})?\s?(?:[:\/]|to)\s?\d{1,3}(?:[.,]\d{1,3})?(?:${OTHER_NEXT.source.replace('^', '')}|${PAIR_IN_BRACKETS.source.replace('^', '')}))|${HOW}(?!\s?(?:[=:]\s?)?\s?[([]?\s?[<>≥≤]?\s?\d{1,3}(?:[.,]\d{1,3})?\s?(?:[:\/]|to)\s?\d{1,3}(?:[.,]\d{1,3})?${ELUENT_PAIR.source.replace('^', '')}))\s?)?(?:(?:[=:]|of|is|was)\s?)?[([]?\s?(?:[SR]\s?[\/:]\s?[SR]\s?[=:]?\s?)?`;
+/** A label with the method that gave its value in brackets before the value: "ee (HPLC), 94%", "dr [1H NMR] 10:1", "er (HPLC); 97:3". */
+const METHOD_ASIDE = /(^|[^A-Za-z])((?:ee|er|dr|rr|[edr]\.\s?r\.?|e\.\s?e\.?)(?![A-Za-z]))(\.?\s?(?:\((?=[^()[\]%:\/]{0,40}(?:HPLC|UPLC|SFC|GC|NMR)(?![A-Za-z]))[^()[\]%:\/]{1,60}\)\s?[,;–—-]|\[(?=[^()[\]%:\/]{0,40}(?:HPLC|UPLC|SFC|GC|NMR)(?![A-Za-z]))[^()[\]%:\/]{1,60}\]\s?[,;:–—-]?)\s?)(?=([<>≥≤]?\s?(?:\d{1,3}(?:\.\d{1,3})?(?:\s?:\s?\d{1,3}(?:\.\d{1,3})?){1,6}|\d{1,3}(?:\.\d{1,3})?(\s?%)))(?![\d:]))/gi;
+/** What may come after an ee whose label stands so far before it: the end, brackets, the next words, or the ee again; not "ee (HPLC), 85% yield". */
+const EE_ENDS = /^\s?(?:$|[.,;()[\]]|e\.?\s?e(?![A-Za-z])|(?:and|after|for|with)(?![\w-]))/i;
+/** One of two ees: the one before something was done, or the major's of a pair; which is the compound's isn't known. */
+const ONE_OF_TWO = /^[^.;]{0,40}\b(?:before(?!\sand\safter)|prior)\b|^\s?(?:e\.?\s?e\s?)?[([]\s?(?:major|minor)\b(?=[^.;%]{0,50}\d(?:\.\d{1,3})?\s?%)/i;
+/** The time of a day after a ratio: "12:30 h". */
+const CLOCK = /^\s?(?:h|hr|hrs|a\.?m|p\.?m)(?![A-Za-z])/i;
+/** A ratio that ends right here: the label after it is its own. */
+const HAS_RATIO = /\d\s?:\s?\d{1,3}(?:\.\d{1,3})?[)\]]?\s?$/;
+/**
+ * The text with the brackets between a label and its value that name a method as "=", so that every reader finds the
+ * value beside its label. As many characters as before, so places stay the same. Not where the ratio is the eluent's, a mixture's or
+ * another label's, "er (HPLC), 90:10 hexanes/iPrOH", nor where a dash before an ee could be its minus.
+ */
+export const methodAside = (text: string, /** Take the first of two ees too, as a reader does that would read its number as the yield. */ first = false): string => text.replace(METHOD_ASIDE, (all: string, before: string, label: string, aside: string, value: string, percent: string | undefined, at: number) => {
+  const from = at + all.length, next = text.slice(from + value.length, from + value.length + 60), isEe = /^e\.?\s?e/i.test(label);
+  if (!!percent !== isEe || (percent ? !EE_ENDS.test(next) || (!first && ONE_OF_TWO.test(next)) || /[–—-]\s?$/.test(aside) : OTHER_NEXT.test(next) || ELUENT_PAIR.test(next) || (/[,;–—-]\s?$/.test(aside) && PAIR_IN_BRACKETS.test(next)) || CLOCK.test(next) || label === 'Er')) return all;
+  if (!percent && (HAS_RATIO.test(text.slice(Math.max(0, at - 12), at + before.length)) || !ratioAfterIsOwn(`dr ${text.slice(from, from + 200)}`, 2))) return all;
+  return `${before}${label}=${' '.repeat(aside.length - 1)}`;
+});
+
+/** An er with a slash or "to" after its label, with ER_GAP between them written out, but for the eluents' ratios after a method with no comma, whose slash may become a colon: change the two together. */
+const ER_FIRST = /((?:^|[^A-Za-z])(?:er|e\.\s?r\.?|enantiomeric\s(?:ratio|ratios))(?![A-Za-z])\s?(?:(?:(?=[([][^()[\]]{0,20}(?:HPLC|UPLC|SFC|GC|NMR)(?![A-Za-z]))(?:\((?:[SR]\s?[\/:]\s?[SR]|(?!\s?[IVX]{1,4}\s?[)\]])(?![^()[\]]{0,20}(?:hex|hept|pentane|PrOH|propanol|EtOAc|EtOH|MeOH|MeCN|CH2Cl2|CO2|water|solvent|eluent))[^()\d\/:]{1,24})\)|\[(?:[SR]\s?[\/:]\s?[SR]|(?!\s?[IVX]{1,4}\s?[)\]])(?![^()[\]]{0,20}(?:hex|hept|pentane|PrOH|propanol|EtOAc|EtOH|MeOH|MeCN|CH2Cl2|CO2|water|solvent|eluent))[^()[\]\d\/:]{1,24})\])\s?[,–—-]\s(?!\s?[([]?\s?[<>≥≤]?\s?\d{1,3}(?:[.,]\d{1,3})?\s?(?:[:\/]|to)\s?\d{1,3}(?:[.,]\d{1,3})?\s?(?:(?:\(?v\/v\)?|(?:inseparable\s)?mixture\sof|of)\s){0,2}(?:(?:amide\s|carbamate\s)?(?:rotamer|rotational|conform|tautomer|regioisomer)|E\s?\/\s?Z|Z\s?\/\s?E|(?:cis|trans|syn|anti|endo|exo)\s?[/:]|[\w-]{0,8}(?:hex|hept|pentane|PrOH|IPA|propanol|EtOAc|EtOH|ethanol|MeOH|MeCN|acetonitrile|CH3CN|CH2Cl2|DCM|MTBE|TBME|CO2|water|H2O|THF|dioxane|acetone|toluene|CHCl3|Et2O|\bether|petrol|PE\s?[/:]\s?EA|solvent|eluent)))|(?:\((?:[SR]\s?[\/:]\s?[SR]|(?!\s?[IVX]{1,4}\s?[)\]])(?![^()[\]]{0,20}(?:hex|hept|pentane|PrOH|propanol|EtOAc|EtOH|MeOH|MeCN|CH2Cl2|CO2|water|solvent|eluent))[^()\d\/:]{1,24})\)|\[(?:[SR]\s?[\/:]\s?[SR]|(?!\s?[IVX]{1,4}\s?[)\]])(?![^()[\]]{0,20}(?:hex|hept|pentane|PrOH|propanol|EtOAc|EtOH|MeOH|MeCN|CH2Cl2|CO2|water|solvent|eluent))[^()[\]\d\/:]{1,24})\]))\s?)?(?:(?:[=:]|of|is|was)\s?)?[([]?\s?(?:[SR]\s?[\/:]\s?[SR]\s?[=:]?\s?)?[<>≥≤]?\s?\d{1,3}(?:[.,]\d{1,3})?\s?)(\/|to)(\s?\d{1,3}(?:[.,]\d{1,3})?)(?!\.?\d|\s?[\/%]|[A-Za-z])/gi;
 const ER_LAST = /([([]\s?)?(\d{1,3}(?:[.,]\d{1,3})?\s?)(\/|to)(\s?\d{1,3}(?:[.,]\d{1,3})?\s?)(?=(?:[)\]]\s?)?(?:er|e\.\s?r\.?|enantiomeric\s(?:ratio|ratios))(?![A-Za-z])(?!\())/gi;
 /** Whether two numbers with "to" between them are a ratio, "97 to 3", not a range, "90 to 95". */
 const addsUp = (text: string): boolean => { const n = (text.match(/\d{1,3}(?:[.,]\d{1,3})?/g) ?? []).slice(-2).map((x) => parseFloat(x.replace(',', '.'))); return n.length === 2 && Math.abs(n[0] + n[1] - 100) <= 1; };
@@ -167,8 +199,6 @@ const EARLIER_NEXT = /^\s?[([]?[^()[\].,;:]{0,20}\b(?:before(?!\sand\safter)|pri
  * that says what else it is a ratio of, "20:1 E:Z", "4:1 l/b", "1:1 keto:enol", "3:2 (major:minor)", "1:1 with racemate".
  */
 const OWN_NEXT = /^\s?(?:$|[.,;)\]|=]|[([]\s?(?!major|minor|[A-Za-z]{1,8}\s?[:/]\s?[A-Za-z]{1,8}\s?[)\]])|[([]\s?[SR]\s?[:/]|\d|[<>≥≤~≈]|(?:e|d)\.?\s?r(?![A-Za-z])|(?:enantio|diastereo)|(?:by|via|on|at|as|using|from|for|and|(?:together|along)\swith\sthe|before\sand\safter|HPLC|UPLC|SFC|GC|NMR|chiral|determined|measured|t\s?R|tr|λ|R\s?[:/]\s?S|S\s?[:/]\s?R|after\s(?:an?\s|one\s|two\s|single\s){0,2}(?:re)?(?:crystalli|triturat|purif|chromatog|column|work))(?![a-z]{0,2}\s?[:/]\s?[a-z]))/i;
-/** What after a ratio says that it is of something else: "1:1 mixture of rotamers", "2:1 THF/H2O", "3:1 E/Z". */
-const OTHER_NEXT = /^\s?(?:(?:v\/v|(?:inseparable\s)?mixture\sof|of)\s){0,2}(?:(?:amide\s|carbamate\s)?(?:rotamer|rotational|conform|tautomer|regioisomer)|E\s?\/\s?Z|Z\s?\/\s?E|(?:cis|trans|syn|anti|endo|exo)\s?[/:]|[\w-]{0,8}(?:hex|hept|pentane|PrOH|IPA|propanol|EtOAc|EtOH|ethanol|MeOH|MeCN|acetonitrile|CH3CN|CH2Cl2|DCM|MTBE|TBME|CO2|water|H2O|THF|dioxane|acetone|toluene|CHCl3|Et2O|\bether|petrol|PE\s?[/:]\s?EA|solvent|eluent))/i;
 /**
  * The text with a ratio after its label's brackets put before them, where the ratio in the brackets is the eluent's:
  * "er (90:10, hexanes/iPrOH) = 97:3" as "er = 97:3 (90:10, hexanes/iPrOH)" (as many characters).
@@ -236,15 +266,19 @@ const BRACKETS_FIRST = /[([]\s?((?:[<>≥≤]\s?)?\d{1,3}(?:[.,]\d{1,3})?(?:\s?:
 const NOT_NOW = /\b(?:before|prior|crude|from|starting)\b/i;
 
 /** A label of an ee, er or dr with a bracket after it, what joins that to what comes next, and a value: "ee (HPLC) = 99%", "ee (starting material 95% ee) => 99% ee". */
-const AFTER_NOTE = /((?:^|[^A-Za-z.])(?:e\.\s?e\.|ee|[ed]\.\s?r\.|[ed]r|enantiomeric\s(?:excess|ratio)|diastereomeric\sratio)(?![A-Za-z]))\s?(?:[:=]\s?)?(\([^()]{1,120}\))(\s?(?:=>|[-–—=]{0,2}>|→|[=:≥≤<]|(?:of|is|was)\s)?\s?)((?:[<>≥≤]\s?)?(?:[-−–]\s?)?\d{1,3}(?:[.,]\d{1,3})?(?:\s?%|(?:\s?:\s?\d{1,3}(?:[.,]\d{1,3})?){1,6}))(?!\.?\d|[A-Za-z])(\s?(?:e\.\s?e\.|ee(?![A-Za-z])|[ed]\.\s?r\.|[ed]r(?![A-Za-z])))?/gi;
+const AFTER_NOTE = /((?:^|[^A-Za-z.])(?:e\.\s?e\.|ee|[ed]\.\s?r\.|[ed]r|enantiomeric\s(?:excess|ratio)|diastereomeric\sratio)(?![A-Za-z]))\s?(?:[:=]\s?)?(\([^()]{1,120}\)|\[[^()[\]]{1,60}\])(\s?(?:=>|[-–—=]{0,2}>|→|[=:≥≤<,;]|(?:of|is|was)\s)?\s?)((?:[<>≥≤]\s?)?(?:[-−–]\s?)?\d{1,3}(?:[.,]\d{1,3})?(?:\s?%|(?:\s?:\s?\d{1,3}(?:[.,]\d{1,3})?){1,6}))(?!\.?\d|[A-Za-z])(\s?(?:e\.\s?e\.|ee(?![A-Za-z])|[ed]\.\s?r\.|[ed]r(?![A-Za-z])))?/gi;
 /** A label with how an ee was measured before it in its brackets: "ee (HPLC: 99%)". (HOW_INSIDE is that of a ratio.) */
 const EE_INSIDE = /((?:^|[^A-Za-z.])(?:e\.\s?e\.|ee|enantiomeric\sexcess)(?![A-Za-z]))\s?\(\s?((?:(?:by|via|chiral)\s){0,2}(?:HPLC|UPLC|SFC|GC|LC|NMR)(?:[\s-]MS)?(?:\sanalysis)?)\s?:\s?((?:[<>≥≤]\s?)?\d{1,3}(?:[.,]\d{1,3})?\s?%)\s?\)/gi;
 /** Brackets that say how a value was measured, and nothing else: "(HPLC)", "(by chiral HPLC analysis)", "(from crude 1H NMR)". */
 export const METHOD_NOTE = /^\(\s?(?:(?:by|via|from|using)\s)?(?:the\s)?(?:(?:chiral|crude)\s){0,2}(?:[\d¹³⁹]{1,2}[HCFP]\s)?(?:HPLC|UPLC|SFC|GC|LC|NMR)(?:[\s-]MS)?(?:\sanalysis)?\s{0,12}\)$/i;
+/** The same with the column after it, "(HPLC, AD-H)", "(chiral HPLC, Chiralpak IA)": a maker's with any name, or one of Daicel's short names. */
+const METHOD_COLUMN = /^\(\s?(?:(?:by|via)\s)?(?:chiral\s)?(?:HPLC|UPLC|SFC|GC)(?:\sanalysis)?,\s?(?:(?:(?:Daicel|Phenomenex|Lux|Regis|Chiral(?:pak|cel|art))\s){1,2}[A-Za-z][A-Za-z\d-]{0,20}|(?:A[DSYZ]|O[DJXZ]|I[A-N])(?:-(?:3R?|R?H|R))?)(?:\scolumn)?\s{0,12}\)$/i;
 /** Brackets that give another material's value with its label, and nothing else: "(starting material 95% ee)", "(from 95% ee alcohol)", "(SM: 90:10 er)". */
 const MATERIAL_NOTE = /^\(\s?(?:from|SM|(?:the\s)?(?:starting\smaterial|precursor))(?:\s?[:=]|\s(?:had|was|of))?\s(?:[<>≥≤]\s?)?(?:[-−–]\s?)?\d{1,3}(?:[.,]\d{1,3})?(?:\s?%|(?:\s?:\s?\d{1,3}(?:[.,]\d{1,3})?){1,6})\s?(e\.\s?e\.|ee|[ed]\.\s?r\.|[ed]r|enantiomeric\s(?:excess|ratio)|diastereomeric\sratio)(?:\s[A-Za-z][\w-]{0,30}){0,2}\s{0,12}\)$/i;
 /** A label with its value, how it was measured in brackets, and brackets after them: "ee = 99% (HPLC) (starting material 95% ee)". */
 const THEN_NOTE = /((?:^|[^A-Za-z.])((?:e\.\s?e\.|ee|[ed]\.\s?r\.|[ed]r|enantiomeric\s(?:excess|ratio)|diastereomeric\sratio)(?![A-Za-z]))\s?[=:]?\s?[<>≥≤]{0,2}\s?[-−–]?\s?\d{1,3}(?:[.,]\d{1,3})?(?:\s?%|(?:\s?:\s?\d{1,3}(?:[.,]\d{1,3})?){1,6})(?:\s?(?:e\.\s?e\.|ee|[ed]\.\s?r\.|[ed]r)(?![A-Za-z]))?\s{0,8}(?:\([^()%:]{0,120}\)\s{0,8})?)(\([^()]{1,120}\))/gi;
+/** What may stand after an ee, er or dr that is its label's: nothing, a mark, or a comma, with no other value after that but a yield, a conversion or a dr, ", 90% yield"; not "80%, 99% after recrystallization". */
+const VALUE_ENDS = /^\s?(?:$|[.;)\]]|,(?!\s?[<>≥≤]?\s?\d{1,3}(?:\.\d{1,3})?\s?(?:%(?!\s?\(?(?:(?!(?:after|before|in|with|and|from|at|for|of|e\.?e|[ed]\.?r)[\s.])[^\s,;:()%-]{1,20}\)?[\s-]){0,3}(?:yield|conv)|\s?\(?(?:isolated|brsm|(?:by\s)?(?:NMR|GC))(?![A-Za-z]))|:(?!\s?\d{1,3}(?:\.\d{1,3})?\s?d\.?r(?![A-Za-z])))))/i;
 /** Which value a label names. */
 const kindOf = (label: string): 'ee' | 'er' | 'dr' => { const l = label.replace(/[^A-Za-z]/g, '').toLowerCase(); return l === 'ee' || l.endsWith('excess') ? 'ee' : l.startsWith('d') ? 'dr' : 'er'; };
 
@@ -258,19 +292,24 @@ export const ofMaterial = (note: string, label: string): boolean => { const m = 
  * as it is. For Manuscript Check, another material's value is left out (`alone`).
  */
 export function valuesFirst(text: string, alone = false): string {
-  if (!text.includes('(')) return text;
+  if (!/[([]/.test(text)) return text;
   const first = text
-    .replace(AFTER_NOTE, (m, label: string, note: string, joint: string, value: string, own: string | undefined, at: number, all: string) => {
-      const kind = kindOf(label), another = ofMaterial(note, label);
-      if ((!another && !METHOD_NOTE.test(note)) || value.includes('%') !== (kind === 'ee') || (own && kindOf(own) !== kind)) return m;
+    .replace(AFTER_NOTE, (m, label: string, typed: string, joint: string, value: string, own: string | undefined, at: number, all: string) => {
+      const note = typed.startsWith('[') ? `(${typed.slice(1, -1)})` : typed, kind = kindOf(label), another = ofMaterial(note, label);
+      if ((!another && !METHOD_NOTE.test(note) && !(kind === 'ee' && METHOD_COLUMN.test(note))) || value.includes('%') !== (kind === 'ee') || (own && kindOf(own) !== kind)) return m;
       // (a value with its own label after how it was measured, "ee (HPLC) 99% ee", is read as it is)
       if (own && !another) return m;
       // (nor is it the label's where the label has one before it, "94% ee (HPLC) 10%", or where another comes after it, "80%, 99% after recrystallization")
       const after = all.slice(at + m.length, at + m.length + NEXT_REACH);
       if (/[\d%]\s?[)\]]?\s?$/.test(all.slice(Math.max(0, at - 4), at + (/^[^A-Za-z]/.test(label) ? 1 : 0)))) return m;
-      if (!/^\s?(?:$|[.;)\]]|,(?!\s?[<>≥≤]?\s?\d{1,3}(?:\.\d{1,3})?\s?[%:]))/.test(after) && !ofMaterial(/^\s?(\([^()]{1,120}\))/.exec(after)?.[1] ?? '', label)) return m;
-      // (a hyphen or a dash is a minus only after "=" or ":"; else it can be either, and a true minus always is one)
-      if (/^(?:[<>≥≤]\s?)?[-–]/.test(value) && !/[=:]/.test(joint)) return m;
+      // (with how it was measured after it, "= 99% ee (HPLC), 90% yield", as with nothing)
+      const told = /^\s?(\([^()]{1,120}\))/.exec(after), noted = told?.[1] ?? '';
+      const then = told && METHOD_NOTE.test(noted) ? after.slice(told[0].length) : after;
+      if ((!VALUE_ENDS.test(then) || (kind === 'dr' && /^\s?,[\s\d.:<>≥≤]{1,24}d\.?r(?![A-Za-z])/.test(then))) && !ofMaterial(noted, label)) return m;
+      // (after a comma only an ee with its minus is the label's, "ee (HPLC), −94%": other numbers there are read as before)
+      if (/[,;]/.test(joint) && (kind !== 'ee' || !(/[-−–]/.test(value) || METHOD_COLUMN.test(note)))) return m;
+      // (a hyphen or a dash is a minus only after "=" or ":", or against its number after a comma; else it can be either, and a true minus always is one)
+      if (/^(?:[<>≥≤]\s?)?[-–]/.test(value) && !/[=:]/.test(joint) && !(/[,;]/.test(joint) && /^(?:[<>≥≤]\s?)?[-–]\d/.test(value))) return m;
       // (a ratio has no minus)
       if (kind !== 'ee' && /[-−–]/.test(value)) return m;
       // (typed with no space, "=>" is "at least" or "more than" after how it was measured, and an arrow after another material's value)
@@ -309,7 +348,7 @@ export function plainRatios(textIn: string): string {
     return !!own && !LABEL_LAST.test(own[1].replace(/[([]\s?$/, ''));
   };
   return text
-    .replace(HOW_FIRST, (m, label: string, how: string | undefined, ratio: string, at: number, all: string) => ((how && NOT_NOW.test(how)) || valued(all, at, label) || LABEL_NEXT.test(all.slice(at + m.length, at + m.length + 12)) ? m : put(m, label, ratio, how ? ` ${how}` : '')))
+    .replace(HOW_FIRST, (m, label: string, how: string | undefined, ratio: string, at: number, all: string) => ((how && (NOT_NOW.test(how) || ELUENT_PAIR.test(all.slice(at + m.length, at + m.length + 60)))) || valued(all, at, label) || LABEL_NEXT.test(all.slice(at + m.length, at + m.length + 12)) ? m : put(m, label, ratio, how ? ` ${how}` : '')))
     .replace(IN_BRACKETS, (m, label: string, order: string | undefined, ratio: string, more: string | undefined, by: string | undefined, at: number, all: string) => {
       const rest = (more ?? by ?? '').trim();
       if (valued(all, at, label) || NOT_NOW.test(rest) || /\d\s?:\s?\d/.test(rest)) return m;

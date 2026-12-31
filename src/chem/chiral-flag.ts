@@ -11,6 +11,7 @@
 // detached) falls back to the nearest structure, one flag to a structure.
 
 import { CHIRAL_FLAGS, type Doc, type Pin, type Shape } from '../model';
+import type { Vec } from '../geom';
 import { arialWidth } from '../text-metrics';
 import { atomDrawn } from '../editor/frames';
 import { maxOf, minOf } from '../io/min-max';
@@ -63,11 +64,36 @@ export function stickFlag(doc: Doc, s: Shape, atomIds: Iterable<number>): void {
   if (pin) doc.updateShape(s.id, { pin });
 }
 
+/** The atom of the structure of atom `first` that a loose flag is nearest to, and is stuck to when it goes with the structure. */
+export const flagAtom = (doc: Doc, s: Shape, first: number): number | undefined => nearestOf(doc, s, [...doc.fragmentOf(first)].filter((id) => !doc.atoms.get(id)!.multi));
+
+/**
+ * Stick a loose flag to the atom `atomId` of the structure it is read as belonging to, as it goes with it by `by`: at a place nearer another
+ * molecule it would be read as that one's. Call inside an edit, before the flag or the atom is moved.
+ */
+export function carryFlag(doc: Doc, id: number, atomId: number, by: Vec): void {
+  const s = doc.shapes.get(id), pin = s && flagPin(doc, s, atomId);
+  if (pin) doc.updateShape(id, { x1: s.x1 + by.x, y1: s.y1 + by.y, x2: s.x2 + by.x, y2: s.y2 + by.y, pin: { ...pin, was: { x: pin.was.x + by.x, y: pin.was.y + by.y } } });
+}
+
+/** How far each shown flag stuck to no atom goes with its structure when atoms are given new places: as the atom nearest it does, which is given too. */
+export function looseFlagMoves(doc: Doc, to: ReadonlyMap<number, { x?: number; y?: number }>): { flag: number; atom: number; by: Vec }[] {
+  if (!to.size || ![...doc.shapes.values()].some((s) => isChiralFlag(s) && !s.pin && !s.locked)) return [];
+  const out: { flag: number; atom: number; by: Vec }[] = [];
+  for (const [first, s] of flagOwners(doc)) {
+    const near = s.pin || s.locked ? undefined : flagAtom(doc, s, first), a = near === undefined ? undefined : doc.atoms.get(near), p = near === undefined ? undefined : to.get(near);
+    if (a && p) out.push({ flag: s.id, atom: a.id, by: { x: (p.x ?? a.x) - a.x, y: (p.y ?? a.y) - a.y } });
+  }
+  return out;
+}
+
 /**
  * In `cut`, a copy of `doc` with some of its bonds taken out (ids kept), each part of a structure that had a chiral flag
  * has that flag: it said what the stereocenters of all of them mean, and is stuck to one atom only. An atom on its own gets none.
+ * Gives the structures that are in parts now, with their flags.
  */
-export function flagEachPart(doc: Doc, cut: Doc): void {
+export function flagEachPart(doc: Doc, cut: Doc): { flag: Shape; parts: Set<number>[] }[] {
+  const out: { flag: Shape; parts: Set<number>[] }[] = [];
   for (const [first, flag] of flagOwners(doc)) {
     if (!cut.shapes.has(flag.id)) continue;
     const seen = new Set<number>(), parts: Set<number>[] = [];
@@ -77,10 +103,22 @@ export function flagEachPart(doc: Doc, cut: Doc): void {
       for (const x of part) seen.add(x);
       if (part.size > 1) parts.push(part);
     }
-    // (in one piece still: as it was)
-    if (parts[0]?.size === doc.fragmentOf(first).size) continue;
-    parts.forEach((part, i) => { stickFlag(cut, i ? cut.addShape({ ...structuredClone(flag), id: undefined }) : cut.shapes.get(flag.id)!, part); });
+    // (in one piece still: as it was, but one stuck to nothing is stuck to it, or it would go to the original the copy is put over)
+    if (parts[0]?.size === doc.fragmentOf(first).size) { if (!flag.pin) stickFlag(cut, cut.shapes.get(flag.id)!, parts[0]); continue; }
+    out.push({ flag, parts });
+    // (the one it is beside keeps it where it is; each other has its own beside it)
+    const near = nearestOf(doc, flag, doc.fragmentOf(first))!, beside = parts.find((part) => part.has(near));
+    parts.forEach((part, i) => {
+      if (part !== beside) {
+        const box = flagBox(cut, part, Math.abs(flag.x2 - flag.x1), Math.abs(flag.y2 - flag.y1));
+        // (the drawing's own flag goes to the first of them where the atom it is beside isn't there)
+        if (beside || i) { stickFlag(cut, cut.addShape({ ...structuredClone(flag), id: undefined, ...box }), part); return; }
+        cut.updateShape(flag.id, box);
+      }
+      stickFlag(cut, cut.shapes.get(flag.id)!, part);
+    });
   }
+  return out;
 }
 
 // (minOf and maxOf, not a spread into Math.min or Math.max: a structure of a few hundred thousand
@@ -228,17 +266,21 @@ export function flagsByAtom(doc: Doc, atomIds: Iterable<number>, known?: Map<num
   return out;
 }
 
+/** Where a flag this wide and high goes for the structure made of these atoms: below it, at its right. */
+function flagBox(doc: Doc, atomIds: Iterable<number>, w: number, h: number): { x1: number; y1: number; x2: number; y2: number } {
+  const atoms = [...atomIds].map((id) => doc.atoms.get(id)!), L = doc.style.bondLength;
+  const x2 = maxOf(atoms.map((a) => a.x)) + L * 0.3, y1 = maxOf(atoms.map((a) => a.y)) + L * 0.6;
+  return { x1: x2 - w, y1, x2, y2: y1 + h };
+}
+
 /** Draw a chiral flag below and to the right of the structure made of these atoms (as Chemistry > Chiral Flag places it), stuck to it. */
 export function addChiralFlag(doc: Doc, atomIds: Iterable<number>, flag: ChiralFlag, width?: (text: string, size: number) => number): number | null {
   const ids = [...atomIds].filter((id) => doc.atoms.has(id));
   const atoms = ids.map((id) => doc.atoms.get(id)!);
   if (!atoms.length) return null;
-  const x2a = maxOf(atoms.map((a) => a.x)), y2a = maxOf(atoms.map((a) => a.y));
-  const L = doc.style.bondLength;
   const size = doc.style.captionSize || 10;
   const w = (width ?? arialWidth)(CHIRAL_FLAGS[flag], size) + 4, h = size * 1.15 + 4;
-  const x2 = x2a + L * 0.3, y1 = y2a + L * 0.6;
-  const box = { x1: x2 - w, y1, x2, y2: y1 + h };
+  const box = flagBox(doc, ids, w, h);
   const at = nearestOf(doc, box, ids);
   const pin = at === undefined ? undefined : flagPin(doc, box, at);
   return doc.addShape({ kind: 'symbol', symbol: flag, ...box, ...(pin ? { pin } : {}) }).id;

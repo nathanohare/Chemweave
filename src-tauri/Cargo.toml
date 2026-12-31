@@ -20,6 +20,8 @@ tauri-build = { version = "2.7", features = [] }
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 tauri = { version = "2.12", features = [] }
+# bytes sent by the page once Tauri has fallen back to JSON (src/payload.rs)
+base64 = "0.22"
 tauri-plugin-dialog = "2.8"
 tauri-plugin-opener = "2"
 # Data > Get Data > From Web: the same HTTP client (and TLS) the updater already brings in
@@ -28,7 +30,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring"] }
 # the structure reader's model pack is checked against its SHA-256 sums
 sha2 = "0.11"
 # (and its download can be cancelled: already in the app through tauri)
-tokio = { version = "1", default-features = false, features = ["sync", "macros"] }
+tokio = { version = "1", default-features = false, features = ["sync", "macros", "rt-multi-thread"] }
 # SI projects saved as one file (.chemsi, a zip of the project folder: src/si_file.rs); the zip
 # crate the updater already brings in, with the deflate the tree already has (flate2, zlib-rs)
 zip = { version = "9.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
@@ -56,6 +58,8 @@ libc = "0.2"
 # the page's own title bar under Wayland (linux_title_bar in src/lib.rs); the version Tauri uses
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
+# a page whose process ended says why (src/stopped.rs); the version Tauri uses
+webkit2gtk = { version = "2.0", features = ["v2_20"] }
 
 # quitting a Mac app asks about unsaved work (src/mac_quit.rs); the version Tauri uses
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -66,7 +70,7 @@ windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Graphi
 windows-core = "0.62"
 # File > Print through WebView2's print settings (src/print.rs); the version Tauri uses
 webview2-com = "0.39"
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Printing", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_LibraryLoader", "Win32_System_Ole", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Printing", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_DataExchange", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_Memory", "Win32_System_LibraryLoader", "Win32_System_Ole", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.release]
 codegen-units = 1

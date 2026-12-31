@@ -27,7 +27,7 @@ import { displayId, type IdReport } from './compound-ids';
 import { fieldDef, hrmsAdduct, partText, percentText } from './fields';
 import { hrmsCalc, hrmsSpecies, hrmsTolerance, mentionKind } from './checks';
 import { formatMz, listingFailed, peaksNear, reportListing, summary, type ReportData } from './ms-reports';
-import { readReportFile } from './report-files';
+import { readInTime, readReportFile } from './report-files';
 import { parseAdduct, type MolFacts } from './chem';
 import type { SiFolder } from './folder';
 import { R, formatChemistry, scriptCharacters, spectrumRuns, type Leave } from './format';
@@ -45,8 +45,9 @@ import { headerFooter, pageLookOn, pageOf } from './page-setup';
 import { siDrawingStyle } from './drawing-style';
 import { countText, headingFormat, headingNumber, type CountStyle } from './heading-format';
 import { coverGaps, textBlockName, tocListed, tocLists, type TocLists } from './front-layout';
+import { customSrc } from './preview-edit';
 import { TITLE_SRC, captionSrc, frontSrc, gpSrc, sectionSrc, tag, type SourceBlock, type SourceSpan } from './source-map';
-import { CUSTOM_TEXT_FILE, placeCustomText, readCustomTextForCompile, type PlacedCustom } from './custom-text';
+import { CUSTOM_TEXT_FILE, customKey, placeCustomText, readCustomTextForCompile, type PlacedCustom } from './custom-text';
 import { addFlagComments } from './flag-comments';
 import { applyPreviewFormats, PREVIEW_FORMAT_FILE, readPreviewFormatsForCompile, rekeyPreviewFormats, type PreviewFormat } from './preview-format';
 import { MAX_PRINTED_CELLS, ownValue, tableFile, tableFileName } from './tables';
@@ -112,6 +113,8 @@ export interface CompiledSi {
   tables: SiTableRef[];
   /** The figures and tables that printed the caption kept with them (each as its captionSrc), so the words on their line in the text printed nowhere. */
   ownCaptions?: ReadonlySet<string>;
+  /** What was read for each text the Live Preview can write back to the project's files (by its source), exactly as stored; a piece of custom text as its customKey. */
+  stored?: ReadonlyMap<string, string>;
 }
 
 /** A table of a section's (tables/<id>.json in its folder) as an object of the compiled document. */
@@ -284,6 +287,7 @@ class Compiler {
   private tallest(h: number): number { return Math.max(PT, Math.min(h, this.textH - 0.6 * PT)); }
   readonly sources: SourceSpan[] = [];
   readonly ownCaptions = new Set<string>();
+  readonly stored = new Map<string, string>();
   readonly blocks: SourceBlock[] = [];
   readonly notes: string[] = [];
   /** The cells its tables may still have. */
@@ -508,13 +512,20 @@ class Compiler {
     if (!this.styles[id]) {
       const s: NamedStyle = { ...this.styles.Normal, id, name: listed ? `SI Compound ${level}` : 'SI Compound', ...SI_COMPOUND_LOOK, keepNext: true, next: 'Normal', custom: true };
       if (listed) s.outline = level;
-      this.styles[id] = s;
+      this.styles[id] = this.asSet(s);
     }
     return id;
   }
 
+  /** One of the SI's own styles with its changes in Project Settings ▸ Styles: on it before any text is written in it. */
+  private asSet(s: NamedStyle): NamedStyle {
+    const styles = { [s.id]: s };
+    applyStyleLooks(styles, this.styleLooks);
+    return styles[s.id];
+  }
+
   private plainStyle(id: string, name: string, more: Partial<NamedStyle>): string {
-    if (!this.styles[id]) this.styles[id] = { ...this.styles.Normal, id, name, next: 'Normal', custom: true, ...more };
+    if (!this.styles[id]) this.styles[id] = this.asSet({ ...this.styles.Normal, id, name, next: 'Normal', custom: true, ...more });
     return id;
   }
 
@@ -649,6 +660,7 @@ class Compiler {
   /** A stored text: headings `offset` levels down (in the contents up to `listedLevels`), with its figures and tables. */
   private async richText(text: string, where: string, owner: Owner | null, offset: number, listedLevels: number, keepAlign = true, numberHeadings = false, src = ''): Promise<void> {
     let index = 0;
+    if (src) this.stored.set(src, text);
     for (const p0 of parseMarkup(text)) {
       const p = src ? { ...p0, runs: tag(p0.runs, src) } : p0;
       if (p.table || p.figure || p.image) {
@@ -687,7 +699,8 @@ class Compiler {
   /** A figure's or table's caption: its own (marked as its own for the Live Preview), else its line's in the text (`line`). */
   private ownCaption(owner: Owner, kind: 'figure' | 'table', id: string, block: unknown, line: Run[]): Run[] {
     const src = captionSrc(owner.key, kind, id);
-    if (storedCaption(block) !== null) this.ownCaptions.add(src);
+    const own = storedCaption(block);
+    if (own !== null) { this.ownCaptions.add(src); this.stored.set(src, own); }
     if (owner.key === 'general') return captionRuns(block, line);
     // When migrating formats, mark the old line's printed ranges with their new source.
     if (this.lifting?.has(src)) return line.map((r) => r.src ? { ...r, src } : r);
@@ -1081,7 +1094,8 @@ class Compiler {
     const st = got && 'o' in got ? got : null;
     const placed = st && st.float ? st : null;
     if (placed?.top === 'title') this.pendingFloat = { o: placed.o, compound: c.id };
-    this.para(block.title, { style: this.compoundStyle(level, this.lists.compounds), marks: [compoundBookmark(c.id)] }, where);
+    // (bold or not is its style's to say)
+    this.para(block.title.map((r) => ({ ...r, bold: undefined })), { style: this.compoundStyle(level, this.lists.compounds), marks: [compoundBookmark(c.id)] }, where);
     this.targets.push({ key: c.id, kind: 'compound', label: id, caption: printedName(c), mark: compoundBookmark(c.id) });
     if (placed?.top === 'below') this.pendingFloat = { o: placed.o, compound: c.id };
     else if (st && !placed) {
@@ -1129,7 +1143,7 @@ class Compiler {
     const cif = await this.p.folder.readText(joinPath(s.folder, file));
     if (cif === null) { this.notes.push(`${where}: ${file} is no longer in the project; omitted.`); return; }
     const { block, error } = xrayBlock(cif, str(s.data.block));
-    if (!block) { this.notes.push(`${where}: ${error}; omitted.`); return; }
+    if (!block) { this.notes.push(`${where}: ${error}. It was omitted.`); return; }
     const got = xrayDrawing(block, dict(s.data.view), this.textW);
     if ('error' in got) { this.notes.push(`${where}: ${got.error}; omitted.`); return; }
     const doc = new Doc();
@@ -1673,7 +1687,7 @@ class Compiler {
       if (data.kind === 'missing') { this.notes.push(`${where}: the HRMS report ${file} is missing; omitted.`); return; }
       start(); title(); this.peaksTable(c, file, data, where); return;
     }
-    const bytes = await this.p.folder.readBytes(joinPath(c.folder, 'hrms', file));
+    const bytes = await readInTime(this.p.folder, joinPath(c.folder, 'hrms', file));
     if (!bytes) { this.notes.push(`${where}: the HRMS report ${file} is missing; omitted.`); return; }
     if (kind === 'pdf') {
       const pics = await this.pdfPictures(bytes, file, where, room);
@@ -2081,6 +2095,7 @@ export async function compileSi(p: SiProject, host: CompileHost, only?: SiPrevie
   // (a file a newer Chemweave wrote isn't used, and is never written over: said, so the text isn't thought lost)
   if (own.newer) c.notes.push(`The custom text typed in the Live Preview (${CUSTOM_TEXT_FILE}) was saved by a newer Chemweave and isn’t shown. Update Chemweave to see it.`);
   const items = own.items.filter((x) => whole || c.blocks.some((b) => b.node === x.node));
+  for (const x of items) c.stored.set(customSrc(x.id), customKey(x));
   const put = items.length ? placeCustomText(doc, c.sources, c.blocks, items) : { doc, sources: c.sources, blocks: c.blocks, placed: [] };
   // the formatting done in the Live Preview that the fields can't hold, put back (preview-format.ts)
   const fmt = only?.kind === 'spectra' ? { items: [], newer: false } : await readPreviewFormatsForCompile(p.folder);
@@ -2103,7 +2118,7 @@ export async function compileSi(p: SiProject, host: CompileHost, only?: SiPrevie
     else if (f.shrink && sum > f.textW) cols = cols.map((w) => Math.floor(((w * f.textW) / sum) * 100) / 100);
     done.objects[f.obj] = { ...o, table: { ...o.table, cols } };
   });
-  return { doc: done, notes: [...new Set(c.notes)], ...(c.spectraShown !== undefined ? { spectraShown: c.spectraShown } : {}), targets: c.targets, sources: put.sources, blocks: put.blocks, custom: put.placed, structures: c.structures, tables: c.tables, ownCaptions: c.ownCaptions };
+  return { doc: done, notes: [...new Set(c.notes)], ...(c.spectraShown !== undefined ? { spectraShown: c.spectraShown } : {}), targets: c.targets, sources: put.sources, blocks: put.blocks, custom: put.placed, structures: c.structures, tables: c.tables, ownCaptions: c.ownCaptions, stored: c.stored };
 }
 
 

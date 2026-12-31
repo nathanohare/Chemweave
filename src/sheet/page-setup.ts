@@ -349,13 +349,22 @@ export function breakLines({ blocks }: Pick<Pagination, 'blocks'>): { rows: Set<
   // A page's top (or left) edge is a break when another page ends there, in its own area or one beside it: one that starts at the same column (or row).
   const starts = blocks.map((b) => ({ rows: new Set(b.rows.map(([r]) => r)), cols: new Set(b.cols.map(([c]) => c)) }));
   const share = (a: Set<number>, b: Set<number>) => { const [few, many] = a.size < b.size ? [a, b] : [b, a]; for (const v of few) if (many.has(v)) return true; return false; };
-  blocks.forEach((a, i) => blocks.forEach((b, j) => {
-    // (areas that don't touch are passed over at once)
-    const [aR, bR, aC, bC] = [a.rows, b.rows, a.cols, b.cols].map((x) => [x[0]?.[0] ?? 0, (x[x.length - 1]?.[1] ?? -1) + 1]);
-    if (bR[1] < aR[0] || bR[0] > aR[1] || bC[1] < aC[0] || bC[0] > aC[1]) return;
+  const ends = (x: [number, number][]) => [x[0]?.[0] ?? 0, (x[x.length - 1]?.[1] ?? -1) + 1];
+  const boxes = blocks.map((b) => ({ rows: ends(b.rows), cols: ends(b.cols) }));
+  const edges = (i: number, j: number) => {
+    const b = blocks[j];
     if (i === j || share(starts[i].cols, starts[j].cols)) for (const [, r2] of b.rows) if (starts[i].rows.has(r2 + 1)) innerRows.add(r2 + 1);
     if (i === j || share(starts[i].rows, starts[j].rows)) for (const [, c2] of b.cols) if (starts[i].cols.has(c2 + 1)) innerCols.add(c2 + 1);
-  }));
+  };
+  // (from the top down, each with those that start before it ends: areas that don't touch are not compared)
+  const order = blocks.map((_, i) => i).sort((i, j) => boxes[i].rows[0] - boxes[j].rows[0]);
+  order.forEach((i, k) => {
+    edges(i, i);
+    for (let n = k + 1; n < order.length && boxes[order[n]].rows[0] <= boxes[i].rows[1]; n++) {
+      const j = order[n];
+      if (boxes[j].cols[1] >= boxes[i].cols[0] && boxes[j].cols[0] <= boxes[i].cols[1]) { edges(i, j); edges(j, i); }
+    }
+  });
   return { rows, cols, innerRows, innerCols };
 }
 

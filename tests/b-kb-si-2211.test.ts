@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import ts from 'typescript';
 import { ENGINE_BROKE, ENGINE_RESTARTED, isEngineMessage } from '../src/chem/client';
+import { stoppedBy } from '../src/library/left-out';
 import { readXlsx, writeXlsx, type XlsxPictures } from '../src/io/xlsx';
 import { Workbook } from '../src/sheet/workbook';
 import { readPptx } from '../src/io/pptx-read';
@@ -237,7 +238,7 @@ describe('the chemistry engine stops while structures are weighed', () => {
     return new Function(...Object.keys(deps), `${js}; return ${name};`)(...Object.values(deps)) as T;
   };
   type Said = { stopped: string };
-  const weigh = (analyze: () => Promise<unknown>) => run<(mbs: string[], said?: Said) => Promise<unknown[]>>('weighMolfiles', { chem: { analyze }, isEngineMessage, withoutMasses: (r: unknown) => r });
+  const weigh = (analyze: () => Promise<unknown>) => run<(mbs: string[], said?: Said) => Promise<unknown[]>>('weighMolfiles', { chem: { analyze }, isEngineMessage, stoppedBy, withoutMasses: (r: unknown) => r });
   const withSmiles = run<(got: unknown[], said?: Said) => unknown>('withSmiles', { REPEAT_LEFT_SMILES: '' });
 
   it('is said in its own words, not that the structure is unreadable', async () => {

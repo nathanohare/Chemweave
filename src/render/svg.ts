@@ -324,12 +324,13 @@ export function itemsToSvg(items: Item[], box: EmfBox, /** For printing: bonds, 
     const c = it.clip;
     if (c && out.length > at) {
       const rect = `x="${n(c.x1)}" y="${n(c.y1)}" width="${n(c.x2 - c.x1)}" height="${n(c.y2 - c.y1)}"`;
+      const shape = c.turned ? `<path d="${c.turned.map((p, i) => `${i ? 'L' : 'M'}${n(p.x)} ${n(p.y)}`).join('')}Z"/>` : `<rect ${rect}/>`, key = c.turned ? shape : rect;
       const drawn = out.splice(at);
-      let id = clips.get(rect);
+      let id = clips.get(key);
       if (!id) {
-        id = clipName('cut', rect);
-        clips.set(rect, id);
-        if (!clipsDone.has(id)) out.push(`<clipPath id="${id}"><rect ${rect}/></clipPath>`);
+        id = clipName('cut', key);
+        clips.set(key, id);
+        if (!clipsDone.has(id)) out.push(`<clipPath id="${id}">${shape}</clipPath>`);
         clipsDone.add(id);
       }
       out.push(`<g clip-path="url(#${id})">`, ...drawn, '</g>');

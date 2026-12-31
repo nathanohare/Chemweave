@@ -946,11 +946,13 @@ export function restylePara(p: ParaStyle, from: NamedStyle, to: NamedStyle): Par
 /** A run after its paragraph's style changed: each setting that matched the old style takes the new one. */
 export function restyleRun(r: TextRun, from: NamedStyle, to: NamedStyle): TextRun {
   const out: TextRun = { ...r };
-  if ((r.font ?? from.font) === from.font) out.font = to.font;
+  // (a font's name, too)
+  if ((r.font ?? from.font).toLowerCase() === from.font.toLowerCase()) out.font = to.font;
   if ((r.size ?? from.size) === from.size) out.size = to.size;
   if (!!r.bold === from.bold) out.bold = to.bold || undefined;
   if (!!r.italic === from.italic) out.italic = to.italic || undefined;
-  if ((r.color ?? undefined) === (from.color ?? undefined)) out.color = to.color;
+  // (a color is the same in either case)
+  if (r.color?.toLowerCase() === from.color?.toLowerCase()) out.color = to.color;
   return out;
 }
 
@@ -1010,26 +1012,30 @@ export function setParaStyles(t: DocText, pick: (para: number, ps: ParaStyle) =>
 }
 
 /** Change a named style: every paragraph in it changes too (except what was formatted by hand), in table cells, text boxes, notes, headers and footers as in the text. */
-export function modifyStyle(t: DocText, s: NamedStyle): DocText {
-  const old = t.styles[s.id];
-  const styles = { ...t.styles, [s.id]: s };
-  if (!old) return { ...t, styles };
+export function modifyStyle(t: DocText, s: NamedStyle): DocText { return modifyStyles(t, [s]); }
+
+/** The same for several styles, each once, all in one pass over the text (hundreds can be based on one). */
+export function modifyStyles(t: DocText, all: NamedStyle[]): DocText {
+  const styles = { ...t.styles, ...Object.fromEntries(all.map((s) => [s.id, s])) };
+  /** Each style that changes, as it was and as it is. */
+  const changed = new Map(all.flatMap((s) => (t.styles[s.id] ? [[s.id, { from: t.styles[s.id], to: s }] as const] : [])));
+  if (!changed.size) return { ...t, styles };
+  const of = (p: ParaStyle | undefined) => changed.get(p?.style ?? 'Normal');
   const paras = fitParas(t.paras, paraCount(rt.plainText(t.runs)));
-  const mine = paras.map((p) => (p.style ?? 'Normal') === s.id);
-  const runs = mapParagraphRuns(t.runs, (r, p) => (mine[p] ? restyleRun(r, old, s) : r));
-  const out: DocText = { ...t, styles, runs, paras: paras.map((p, i) => (mine[i] ? restylePara(p, old, s) : p)) };
+  const mine = paras.map(of);
+  const runs = mapParagraphRuns(t.runs, (r, p) => { const c = mine[p]; return c ? restyleRun(r, c.from, c.to) : r; });
+  const out: DocText = { ...t, styles, runs, paras: paras.map((p, i) => { const c = mine[i]; return c ? restylePara(p, c.from, c.to) : p; }) };
   // the text in table cells, text boxes, notes, headers and footers too
-  const wasNote = noteStyle(t), nowNote = noteStyle(out);
+  const note = { from: noteStyle(t), to: noteStyle(out) };
   // (the notes' text follows Normal where the document has no style of its own for it)
-  const notes = t.styles.FootnoteText ? s.id === 'FootnoteText' : s.id === 'Normal';
+  const notes = changed.has(t.styles.FootnoteText ? 'FootnoteText' : 'Normal');
   return mapInnerTexts(out, (x, where) => {
     const n = paraCount(rt.plainText(x.runs));
     const ps = fitParas(x.paras, n);
-    const from = ps.map((p) => (where === 'note' && !p.style ? (notes ? wasNote : null) : (p.style ?? 'Normal') === s.id ? old : null));
-    if (!from.some(Boolean)) return x;
-    const to = (i: number) => (from[i] === wasNote ? nowNote : s);
-    const next = mapInnerRuns(x.runs, (r, i) => (from[i] ? restyleInnerRun(r, from[i]!, to(i), where === 'header' && !ps[i]?.style) : r));
-    const restyled = ps.map((p, i) => (from[i] ? restyleInnerPara(p, from[i]!, to(i), where) : p));
+    const by = ps.map((p) => (where === 'note' && !p.style ? (notes ? note : undefined) : of(p)));
+    if (!by.some(Boolean)) return x;
+    const next = mapInnerRuns(x.runs, (r, i) => { const c = by[i]; return c ? restyleInnerRun(r, c.from, c.to, where === 'header' && !ps[i]?.style) : r; });
+    const restyled = ps.map((p, i) => { const c = by[i]; return c ? restyleInnerPara(p, c.from, c.to, where) : p; });
     return { ...x, runs: next, ...(x.paras || restyled.some((p) => Object.keys(p).length) ? { paras: restyled } : {}) };
   });
 }
@@ -1058,7 +1064,7 @@ function settled<S extends { own?: string[] }>(s: S, old: S | undefined): S {
 /** The styles to change with `first` (changed from `old`), each after the one it is based on, as [the style, what it was]. */
 function passedOn<S extends { id: string }>(all: Record<string, S>, first: S, old: S, baseOf: (s: S) => string | undefined, follow: (s: S, from: S, to: S) => S): S[] {
   const on = new Map<string, S[]>();
-  for (const s of Object.values(all)) { const b = baseOf(s); if (b !== undefined) on.set(b, [...(on.get(b) ?? []), s]); }
+  for (const s of Object.values(all)) { const b = baseOf(s); if (b !== undefined) { const list = on.get(b); if (list) list.push(s); else on.set(b, [s]); } }
   const out: S[] = [], met = new Set([first.id]);
   // bounded: each style is taken once (`met`), however they are based on one another
   const todo: [S, S][] = [[old, first]];
@@ -1083,29 +1089,14 @@ const PASSED_KEYS = ['font', 'size', 'bold', 'italic', 'color', ...PARA_KEYS, 'b
 export function changeStyle(t: DocText, s: NamedStyle): DocText {
   const old = t.styles[s.id];
   s = settled(s, old);
-  let out = modifyStyle(t, s);
-  if (!old) return out;
+  if (!old) return modifyStyle(t, s);
   const value = (x: NamedStyle, k: keyof NamedStyle): unknown => {
     if (k === 'border') return JSON.stringify(cleanBorders(x.border) ?? null);
-    if (k === 'shade' || k === 'color') return x[k]?.toLowerCase();
+    if (k === 'shade' || k === 'color' || k === 'font') return x[k]?.toLowerCase();
     return k === 'keepLines' || k === 'noWidow' || k === 'rtl' ? !!x[k] : x[k];
   };
   const baseOf = (x: NamedStyle) => (x.id === 'Normal' ? undefined : x.basedOn && t.styles[x.basedOn] ? x.basedOn : STANDARD_STYLES.has(x.id) ? undefined : 'Normal');
-  let has: Set<string> | undefined;
-  const used = (): Set<string> => {
-    if (has) return has;
-    // (notes with no style of their own have the footnotes' style)
-    const all = has = new Set(['FootnoteText']);
-    const add = (ps: ParaStyle[] | undefined) => { for (const p of ps ?? []) if (p?.style) all.add(p.style); };
-    add(t.paras);
-    mapInnerTexts(t, (x) => { add(x.paras); return x; });
-    return all;
-  };
-  for (const x of passedOn(t.styles, s, old, baseOf, (y, from, to) => inherited(y, from, to, PASSED_KEYS, value))) {
-    // (one no text has: only the style itself)
-    out = used().has(x.id) ? modifyStyle(out, x) : { ...out, styles: { ...out.styles, [x.id]: x } };
-  }
-  return out;
+  return modifyStyles(t, [s, ...passedOn(t.styles, s, old, baseOf, (y, from, to) => inherited(y, from, to, PASSED_KEYS, value))]);
 }
 
 /** Where text inside a document's objects is: a table cell, a text box, a footnote or endnote, a header or footer. */
@@ -1184,7 +1175,7 @@ export const STANDARD_STYLES = new Set(Object.keys(defaultStyles()));
 /** A document with a standard style it may lack (one read from a file, or made before Heading 4 to 9 were added). */
 export function withStyle(t: DocText, id: string): DocText {
   if (t.styles[id]) return t;
-  const d = defaultStyles()[id];
+  const all = defaultStyles(), d = Object.hasOwn(all, id) ? all[id] : undefined;
   return d ? { ...t, styles: { ...t.styles, [id]: d } } : t;
 }
 
@@ -1318,16 +1309,25 @@ function withoutCharStyle(t: DocText, runs: TextRun[], ps: ParaStyle[] | undefin
 }
 
 /** Change a character style: text in it changes too, where it still looked the way the style did. */
-export function modifyCharStyle(t: DocText, s: CharStyle): DocText {
-  const old = charStylesOf(t)[s.id];
-  const charStyles = { ...(t.charStyles ?? {}), [s.id]: s };
-  if (!old) return { ...t, charStyles };
+export function modifyCharStyle(t: DocText, s: CharStyle): DocText { return modifyCharStyles(t, [s]); }
+
+/** The same for several styles, each once, all in one pass over the text. */
+function modifyCharStyles(t: DocText, all: CharStyle[]): DocText {
+  const had = charStylesOf(t), charStyles = { ...(t.charStyles ?? {}), ...Object.fromEntries(all.map((s) => [s.id, s])) };
+  const changed = new Map(all.flatMap((s) => (had[s.id] ? [[s.id, { old: had[s.id], s }] as const] : [])));
+  if (!changed.size) return { ...t, charStyles };
   const styled = (runs: TextRun[], paras: ParaStyle[] | undefined, where?: InnerPlace): TextRun[] => {
-    const plainText = where === 'cell' ? runs.filter((x) => x.text.trim() && x.cstyle !== s.id) : null;
-    /** The sizes and fonts of a cell's text that isn't in this style. */
-    const cell = plainText && { size: new Set(plainText.slice(0, 200).map((x) => x.size)), font: new Set(plainText.slice(0, 200).map((x) => x.font)) };
+    /** The sizes and fonts of a cell's text that isn't in a style. */
+    const cells = new Map<string, { size: Set<unknown>; font: Set<unknown> }>();
+    const cellOf = (id: string) => {
+      let got = cells.get(id);
+      if (!got) { const text = runs.filter((x) => x.text.trim() && x.cstyle !== id).slice(0, 200); cells.set(id, (got = { size: new Set(text.map((x) => x.size)), font: new Set(text.map((x) => x.font)) })); }
+      return got;
+    };
     return mapInnerRuns(runs, (r, p) => {
-      if (r.cstyle !== s.id) return r;
+      const change = r.cstyle ? changed.get(r.cstyle) : undefined;
+      if (!change) return r;
+      const { old, s } = change, cell = where === 'cell' ? cellOf(s.id) : null;
       // (a note's or header's text with no style named is drawn smaller than Normal's)
       const plain = paras?.[p]?.style ? undefined : where, N = plain === 'note' ? noteStyle(t) : styleOf(t, paras?.[p]);
       const para = runStyleOf(plain === 'header' ? { ...N, size: Math.min(10, N.size) } : N);
@@ -1335,15 +1335,16 @@ export function modifyCharStyle(t: DocText, s: CharStyle): DocText {
       for (const k of CHAR_KEYS) {
         if (s[k] === old[k]) continue;
         // what the style gave changes, or, where it gave nothing, what the paragraph's style gives; what was changed by hand stays
-        const had = r[k] ?? undefined;
+        // (a color, and a font's name, is the same in either case)
+        const same = (v: unknown): unknown => ((k === 'color' || k === 'font') && typeof v === 'string' ? v.toLowerCase() : v) ?? undefined, had = same(r[k]);
         // (a cell's size and font can be the table style's, which its runs say as if set by hand: they are by hand where the cell's other text has another)
-        const table = !!cell && (k === 'size' || k === 'font') && [...cell[k]].every((v) => v === r[k]);
-        if (had === (old[k] || undefined) || (old[k] === undefined && (table || had === (para[k as keyof typeof para] || undefined)))) out[k] = s[k] === false ? undefined : s[k];
+        const table = !!cell && (k === 'size' || k === 'font') && [...cell[k]].every((v) => same(v) === had);
+        if (had === same(old[k] || undefined) || (old[k] === undefined && (table || had === same(para[k as keyof typeof para] || undefined)))) out[k] = s[k] === false ? undefined : s[k];
       }
       return out as unknown as TextRun;
     });
   };
-  return mapInnerTexts({ ...t, charStyles, runs: styled(t.runs, t.paras) }, (x, where) => (x.runs.some((r) => r.cstyle === s.id) ? { ...x, runs: styled(x.runs, x.paras, where) } : x));
+  return mapInnerTexts({ ...t, charStyles, runs: styled(t.runs, t.paras) }, (x, where) => (x.runs.some((r) => r.cstyle && changed.has(r.cstyle)) ? { ...x, runs: styled(x.runs, x.paras, where) } : x));
 }
 
 /** Change a character style by hand, and with it the ones based on it (changeStyle). */
@@ -1352,11 +1353,9 @@ export function changeCharStyle(t: DocText, s: CharStyle): DocText {
   if (!s.underline && s.ukind) { const { ukind: _u, ...rest } = s; s = rest; }
   const all = charStylesOf(t), old = all[s.id];
   s = settled(s, old);
-  let out = modifyCharStyle(t, s);
-  if (!old) return out;
+  if (!old) return modifyCharStyle(t, s);
   // (a color is the same in either case)
-  for (const x of passedOn(all, s, old, (y) => y.basedOn, (y, from, to) => inherited(y, from, to, CHAR_KEYS, (z, k) => (k === 'color' ? z.color?.toLowerCase() : z[k])))) out = modifyCharStyle(out, x);
-  return out;
+  return modifyCharStyles(t, [s, ...passedOn(all, s, old, (y) => y.basedOn, (y, from, to) => inherited(y, from, to, CHAR_KEYS, (z, k) => (k === 'color' || k === 'font' ? z[k]?.toLowerCase() : z[k]))).map((x) => (!x.underline && x.ukind ? { ...x, ukind: undefined } : x))]);
 }
 
 /** Styles pane > New Style (character): a character style with the look of the selected text, given to it. */
@@ -1861,6 +1860,12 @@ function refWords(refs: readonly [number, FieldObj, number][], t: FieldDoc & { s
 
 /** The letters that the references in a caption's text bring into its label, at most: with captions that each refer to the one before, a label doubled with each. */
 const MOST_IN_LABEL = 5000;
+/** The most letters that the references to captions show in all, each with everything before its caption's number: past it, one with a long text before the number shows only the last of it. */
+const MOST_LABEL_WORDS = 2_000_000;
+/** The letters before a caption's number that a reference shows all the same: a label such as "Supplementary Figure S12". */
+const LEAST_IN_LABEL = 100;
+/** How much the references to captions show in all (fieldTexts). */
+interface LabelLimit { most: number; again?: ReadonlyMap<number, number>; reached?: boolean }
 
 /**
  * What each field shows: a caption's number counts the captions of its name before it (the
@@ -1870,9 +1875,11 @@ const MOST_IN_LABEL = 5000;
  * references it cites (in the order references are first cited).
  * Text the markup view leaves out (`gone`: deleted text in No Markup) takes no number, and is given none here;
  * a reference still shown to a caption left out keeps the text it has with everything counted, until the deletion is accepted.
+ * `limit`: how many letters the references to captions show in all before those with a long text before their number are cut short (`most`), and
+ * whether some are, or would be in another order (`reached`, set here); `again` = how many more references there are to the caption of one.
  * `numbers`, if given, is filled with the count each caption number reached (a hidden one shows nothing, but a file writes the number it counts to).
  */
-export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<DocText, 'references' | 'citeStyle' | 'citeOptions' | 'notes' | 'paras' | 'props' | 'styles' | 'hf'>>, pages?: PageOf, pageCount?: number, gone?: (r: TextRun) => boolean, numbers?: Map<number, number>): Map<number, string> {
+export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<DocText, 'references' | 'citeStyle' | 'citeOptions' | 'notes' | 'paras' | 'props' | 'styles' | 'hf'>>, pages?: PageOf, pageCount?: number, gone?: (r: TextRun) => boolean, numbers?: Map<number, number>, limit: LabelLimit = { most: MOST_LABEL_WORDS }): Map<number, string> {
   const shown = new Map<number, string>();
   const counts = new Map<string, number>();
   const top = t.runs, whole = t;
@@ -1909,7 +1916,8 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
     shown.set(id, o.hidden ? SEQ_HIDDEN_TEXT : o.text || String(n));
   }
   if (order.some((id) => t.objects[id]?.kind === 'ref')) {
-    const lined = flatRuns({ runs: top, objects: t.objects }, true, gone);
+    // (a stray object character, which stands for nothing, shows nothing: taken out first, as a small file can have hundreds of thousands)
+    const lined = flatRuns({ runs: top, objects: t.objects }, true, gone).map((r) => (r.obj === undefined && r.text.includes(OBJECT_CHAR) ? { ...r, text: r.text.split(OBJECT_CHAR).join('') } : r));
     const text = rt.plainText(lined);
     const at = objectOffsets(lined);
     const places: number[] = [];
@@ -1919,7 +1927,20 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
     for (const r of lined) { if (r.obj !== undefined) for (let k = 0; k < r.text.length; k++) objAt.set(off + k, r.obj); off += r.text.length; }
     let everything: Map<number, string> | null = null;
     // (what a caption with no reference of its own shows is found once for all the references to it, of which there can be thousands)
-    const labels = new Map<number, string>();
+    const labels = new Map<number, string>(), shorts = new Map<number, string>(), lineAt = new Map<number, number>();
+    // (each caption number's place, and the one before it)
+    const before = new Map<number, number>();
+    let last = -1, line = 0, toShow = limit.most, longest = LEAST_IN_LABEL;
+    for (const i of places) {
+      const x = objAt.get(i);
+      if (x === undefined || t.objects[x]?.kind !== 'seq') continue;
+      before.set(i, last);
+      // (where its paragraph starts: looked for back to the caption before it only, as thousands can follow one very long paragraph)
+      const end = text.slice(last + 1, i).lastIndexOf('\n');
+      if (end >= 0) line = last + 1 + end + 1;
+      lineAt.set(i, line);
+      last = i;
+    }
     for (const id of order) {
       const o = t.objects[id];
       if (o?.kind !== 'ref') continue;
@@ -1933,22 +1954,39 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
       }
       const seq = t.objects[o.target];
       if (seq?.kind === 'seq' && seq.name === COMPOUND) { shown.set(id, shown.get(o.target)!.split(SEQ_HIDDEN_TEXT).join('')); continue; }
-      let label = labels.get(target);
+      let start = lineAt.get(target);
+      if (start === undefined) lineAt.set(target, (start = text.lastIndexOf('\n', target - 1) + 1));
+      // (a short one is whole, however many there are)
+      const short = target - start > Math.max(toShow, LEAST_IN_LABEL), known = short ? shorts : labels;
+      longest = Math.max(longest, target - start);
+      if (short) limit.reached = true;
+      let label = known.get(target);
       if (label === undefined) {
-        let again = false, room = MOST_IN_LABEL;
-        label = labelText(text, target, places, (i) => {
+        let again = false, room = short || toShow <= 0 ? LEAST_IN_LABEL : MOST_IN_LABEL, from = start;
+        if (short) {
+          from = Math.max(from, (before.get(target) ?? -1) + 1, target - LEAST_IN_LABEL);
+          if (/[\uDC00-\uDFFF]/.test(text[from])) from++;
+        }
+        label = labelText(text, from, target, places, (i) => {
           const x = objAt.get(i), says = x === undefined ? '' : shown.get(x) ?? '';
           if (x === undefined || t.objects[x]?.kind !== 'ref') return says;
           // (cut before the half of a character that takes two)
-          const some = says.length > room ? says.slice(0, room).replace(/[\uD800-\uDBFF]$/, '') : says;
+          // (nor inside a number, which would be another caption's: Figure 1 of Figure 12, X of XII, 2. of 2.12: the word it is in is left out whole, but for one longer than any number)
+          let end = room;
+          if (says.length > room) while (end > room - 40 && end > 0 && /\S/.test(says[end]) && /\S/.test(says[end - 1])) end--; // bounded: by 40 letters
+          const some = says.length > room ? says.slice(0, end).replace(/[\uD800-\uDBFF]$/, '') : says;
           again = true;
-          room -= some.length;
+          room = some.length < says.length ? 0 : room - some.length;
           return some;
         }).split(SEQ_HIDDEN_TEXT).join('').trim();
-        if (!again) labels.set(target, label);
+        if (!again) known.set(target, label);
+        // (gone through, whatever it shows)
+        toShow -= Math.max(0, target - from - label.length);
       }
+      toShow -= label.length * (1 + (limit.again?.get(id) ?? 0));
       shown.set(id, label);
     }
+    if (toShow < longest) limit.reached = true;
   }
   // (citations in footnotes too, as note styles put them)
   if (Object.values(t.objects).some((o) => o.kind === 'cite')) for (const [id, s] of citationTexts({ ...t, runs: top }, gone)) shown.set(id, s);
@@ -1970,6 +2008,17 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
     }
   }
   return shown;
+}
+
+/**
+ * What each field shows, with every reference to a caption far into a long paragraph as it is past the limit, cut short: what a file saved
+ * here may say. Empty where the text does not reach the limit: nothing is cut then, and "Figure 1" is no label of a caption with
+ * a passage before it. `again`: as fieldTexts' limit has it.
+ */
+export function shortLabels(t: Parameters<typeof fieldTexts>[0], again?: ReadonlyMap<number, number>): Map<number, string> {
+  const limit: LabelLimit = { most: MOST_LABEL_WORDS, again };
+  fieldTexts(t, undefined, undefined, undefined, undefined, limit);
+  return limit.reached ? fieldTexts(t, undefined, undefined, undefined, undefined, { most: 0 }) : new Map();
 }
 
 /**
@@ -2078,10 +2127,10 @@ export const FORM_SHADE = '#d9d9d9';
 /** An empty text field's look in Word: five en spaces, shaded. */
 export const EMPTY_FORM = '\u2002'.repeat(5);
 
-/** A caption's label and number: its paragraph's text from the start through the number at `at`. `places`: where the object characters of the text are, in order; `says`: what the one at a place shows. */
-function labelText(text: string, at: number, places: readonly number[], says: (i: number) => string): string {
+/** A caption's label and number: its paragraph's text from its start (or later: `from`) through the number at `at`. `places`: where the object characters of the text are, in order; `says`: what the one at a place shows. */
+function labelText(text: string, from: number, at: number, places: readonly number[], says: (i: number) => string): string {
   // (the text between two objects is taken whole, their places known beforehand: letter by letter, or a search for each, took seconds with thousands of captions)
-  let from = text.lastIndexOf('\n', at - 1) + 1, out = '', lo = 0, hi = places.length;
+  let out = '', lo = 0, hi = places.length;
   while (lo < hi) { const mid = (lo + hi) >> 1; if (places[mid] < from) lo = mid + 1; else hi = mid; }
   for (; lo < places.length && places[lo] <= at; lo++) {
     out += text.slice(from, places[lo]) + says(places[lo]);

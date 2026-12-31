@@ -6,9 +6,9 @@
 import { canvasPngUrl } from './canvas-url';
 import { emfToSvg, emfSize } from './emf-read';
 import { startsAsSvg } from '../io/cdxml-sniff';
-import { dibAsBmp, pictureTurn, pngChunk, pngTurns, shownPictureSize } from './image-header';
+import { crc32, dibAsBmp, pictureInBitmap, pictureTurn, pngChunk, pngTurns, shownPictureSize } from './image-header';
 
-interface Entry { img: HTMLImageElement; ready: boolean; failed: boolean; /** The turn it was last asked for in (see `paintTurn`). */ used?: number }
+interface Entry { img: HTMLImageElement; ready: boolean; failed: boolean; /** The turn it was last asked for in (see `paintTurn`), and when. */ used?: number; at?: number }
 
 let turn = 0, turnEnding = false;
 /**
@@ -28,16 +28,36 @@ const cache = new Map<string, Entry>();
 /** Pictures are forgotten, least recently drawn first, once their data passes `keepChars` characters (decoded again if needed; tests set it lower). */
 export const imageCache = { keepChars: 150_000_000 };
 
+/** How soon a picture forgotten for room and asked for again says that what is on the screen is more than is kept (milliseconds). */
+const AGAIN = 10_000;
+/** The pictures just forgotten, by a short key, and when; and until when those asked for lately all stay. */
+const gone = new Map<string, number>();
+let stayUntil = -Infinity;
+const shortKey = (src: string): string => `${src.length}:${src.slice(0, 40)}:${src.slice(-80)}`;
+
+/**
+ * Pictures on the screen that are together more than is kept: a page is painted a piece at a time, and each picture that loads paints
+ * it again, so one forgotten for another would be asked for, load and forget the next, without end. Those asked for lately stay then.
+ */
+function askedAgain(src: string): void {
+  const t = performance.now(), key = shortKey(src), at = gone.get(key);
+  if (at !== undefined && t - at < AGAIN) stayUntil = t + AGAIN;
+  gone.delete(key);
+}
+
 function forgetOld(now: number): void {
+  const t = performance.now(), stay = t < stayUntil;
+  for (const [k, at] of gone) { if (t - at < AGAIN) break; gone.delete(k); }
   let total = 0;
   for (const k of cache.keys()) total += k.length;
   for (const [k, e] of cache) {
     if (total <= imageCache.keepChars || cache.size <= 1) break;
     // (one drawn in this paint stays, even past the limit)
-    if (e.used === now) continue;
+    if (e.used === now || (stay && t - (e.at ?? -Infinity) < AGAIN)) continue;
     total -= k.length;
     cache.delete(k);
     shown.delete(k);
+    gone.set(shortKey(k), t);
   }
 }
 const listeners: (() => void)[] = [];
@@ -135,11 +155,13 @@ export function imageFor(src: string): HTMLImageElement | null {
     cache.delete(src);
     cache.set(src, e);
     e.used = now;
+    e.at = performance.now();
   } else {
+    askedAgain(src);
     forgetOld(now);
     if (typeof Image === 'undefined') return null;
     const img = new Image();
-    e = { img, ready: false, failed: false, used: now };
+    e = { img, ready: false, failed: false, used: now, at: performance.now() };
     cache.set(src, e);
     const entry = e;
     img.onload = () => { entry.ready = true; tellReady(); };
@@ -210,7 +232,7 @@ export function loadImage(src: string, keep = true): Promise<HTMLImageElement> {
     img.onload = () => {
       if (keep && !cache.has(src)) {
         const now = paintTurn();
-        cache.set(src, { img, ready: true, failed: false, used: now });
+        cache.set(src, { img, ready: true, failed: false, used: now, at: performance.now() });
         forgetOld(now);
       }
       resolve(img);
@@ -221,8 +243,9 @@ export function loadImage(src: string, keep = true): Promise<HTMLImageElement> {
   });
 }
 
-/** Bytes as a data URL. */
+/** Bytes as a data URL; a JPEG or PNG in a Windows bitmap, which no page shows, as that picture (pictureInBitmap). */
 export function dataUrl(bytes: Uint8Array, mime: string): string {
+  if (mime === 'image/bmp') ({ bytes, mime } = pictureInBitmap(bytes) ?? { bytes, mime });
   let s = '';
   const CH = 0x8000;
   for (let i = 0; i < bytes.length; i += CH) s += String.fromCharCode(...bytes.subarray(i, i + CH));
@@ -256,9 +279,12 @@ export function fromDataUrl(src: string): { mime: string; bytes: Uint8Array; ext
 /**
  * A picture's data URL that also names the extension it had in the file it came from (a kind
  * Office's usual list lacks, such as HEIC or HD Photo), so it is saved back under that name. A packed
- * DIB (no file header, as Office files save a .dib) gets one, as a page shows no other.
+ * DIB (no file header, as Office files save a .dib) gets one, as a page shows no other, and a JPEG or PNG in a bitmap is
+ * that picture (pictureInBitmap).
  */
 export function pictureDataUrl(bytes: Uint8Array, mime: string, ext: string | undefined): string {
+  const own = mime === 'image/bmp' ? pictureInBitmap(bytes) : null;
+  if (own) return dataUrl(own.bytes, own.mime);
   const url = dataUrl(mime === 'image/bmp' && !(bytes[0] === 0x42 && bytes[1] === 0x4d) ? dibAsBmp(bytes) ?? bytes : bytes, mime);
   return ext && /^[a-z0-9]{1,12}$/i.test(ext) ? url.replace(';base64,', `;ext=${ext.toLowerCase()};base64,`) : url;
 }
@@ -388,6 +414,25 @@ export function shownDpi(b: Uint8Array, mime: string): { x: number; y: number } 
 }
 
 /**
+ * A picture to show on the screen with the proportions it is printed with: one whose resolution across and down differ, so its pixels aren't
+ * square, is drawn again with square ones (no longer than 2000); any other, or one that can't be drawn, is given back as it is.
+ */
+export async function asPrinted(bytes: Uint8Array, mime: string): Promise<{ bytes: Uint8Array; mime: string }> {
+  const dpi = shownDpi(bytes, mime), px = dpi && Math.abs(dpi.x / dpi.y - 1) > 0.005 ? imageSize(bytes, mime) : null, as = { bytes, mime };
+  if (!dpi || !px || !(px.w > 0 && px.h > 0)) return as;
+  const least = Math.min(dpi.x, dpi.y), w = (px.w * least) / dpi.x, h = (px.h * least) / dpi.y, k = Math.min(1, 2000 / Math.max(w, h));
+  try {
+    const bmp = await createImageBitmap(new Blob([bytes as BlobPart], { type: mime }), { imageOrientation: 'from-image' }), canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(w * k));
+    canvas.height = Math.max(1, Math.round(h * k));
+    canvas.getContext('2d')!.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    bmp.close();
+    const blob = await new Promise<Blob | null>((ok) => { canvas.toBlob(ok, 'image/png'); });
+    return blob ? { bytes: new Uint8Array(await blob.arrayBuffer()), mime: 'image/png' } : as;
+  } catch { return as; }
+}
+
+/**
  * What a picture's header says, read once for each file: a document can show one picture in thousands of places, and finding
  * a PNG's chunks (or the size of an SVG past a long comment) goes through megabytes.
  */
@@ -406,7 +451,8 @@ function readDpi(b: Uint8Array, mime: string): { x: number; y: number } | null {
   let got: [number, number] | null = null;
   if (mime === 'image/png') {
     const c = pngChunk(b, 'pHYs');
-    if (c && c.end - c.at === 17 && b[c.at + 16] === 1) got = [dv.getUint32(c.at + 8) * 0.0254, dv.getUint32(c.at + 12) * 0.0254];
+    // (with a wrong checksum it is damaged, and left out as other programs leave it)
+    if (c && c.end - c.at === 17 && b[c.at + 16] === 1 && c.end + 4 <= b.length && dv.getUint32(c.end) === crc32(b.subarray(c.at + 4, c.end))) got = [dv.getUint32(c.at + 8) * 0.0254, dv.getUint32(c.at + 12) * 0.0254];
   } else if (mime === 'image/jpeg' && b.length > 18 && b[2] === 0xff && b[3] === 0xe0 && String.fromCharCode(b[6], b[7], b[8], b[9]) === 'JFIF') {
     const k = b[13] === 1 ? 1 : b[13] === 2 ? 2.54 : 0;
     if (k) got = [dv.getUint16(14) * k, dv.getUint16(16) * k];
@@ -507,17 +553,24 @@ function svgRootTag(t: string): string | null {
 export function svgSize(t: string): { w: number; h: number } | null {
   const tag = svgRootTag(t);
   if (!tag) return null;
-  const length = (m: RegExpExecArray | null): number | null => {
+  // (each attribute read once, and its value by itself: a damaged file can have a million spaces in it)
+  const attrs = new Map<string, string>();
+  for (const m of tag.matchAll(/\s([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+    const k = m[1].toLowerCase();
+    if (!attrs.has(k)) attrs.set(k, (m[2] ?? m[3] ?? '').trim());
+  }
+  const length = (v: string | undefined): number | null => {
+    const m = /^([\d.]+(?:e[-+]?\d+)?)\s*([a-z%]*)$/i.exec(v ?? '');
     if (!m) return null;
     const k = PX_PER[m[2].toLowerCase()];
-    const v = Number(m[1]) * (k ?? NaN);
-    return Number.isFinite(v) && v > 0 ? v : null;
+    const px = Number(m[1]) * (k ?? NaN);
+    return Number.isFinite(px) && px > 0 ? px : null;
   };
-  const vb = /viewBox\s*=\s*["']\s*[-\d.e]+[\s,]+[-\d.e]+[\s,]+([\d.e]+)[\s,]+([\d.e]+)/i.exec(tag);
+  const vb = /^[-\d.e]+[\s,]+[-\d.e]+[\s,]+([\d.e]+)[\s,]+([\d.e]+)/i.exec(attrs.get('viewbox') ?? '');
   const vw = vb ? Number(vb[1]) : NaN, vh = vb ? Number(vb[2]) : NaN;
   const shape = vw > 0 && vh > 0 ? vh / vw : NaN;
-  const w = length(/\swidth\s*=\s*["']\s*([\d.]+(?:e[-+]?\d+)?)\s*([a-z%]*)\s*["']/i.exec(tag));
-  const h = length(/\sheight\s*=\s*["']\s*([\d.]+(?:e[-+]?\d+)?)\s*([a-z%]*)\s*["']/i.exec(tag));
+  const w = length(attrs.get('width'));
+  const h = length(attrs.get('height'));
   if (w && h) return { w, h };
   if (w && shape) return { w, h: w * shape };
   if (h && shape) return { w: h / shape, h };

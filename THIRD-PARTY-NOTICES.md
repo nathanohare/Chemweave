@@ -1,28 +1,28 @@
 # Third-party notices
 
-Chemweave is licensed under the GNU General Public License, version 3 or later (see `LICENSE`). It ships the following open-source software, each part under its own licence, all of which allow it to be shipped with a GPL-3.0 program. (Apache-2.0 parts need GPL version 3, which is why the app uses version 3 or later rather than version 2.)
+Chemweave is licensed under the GNU General Public License, version 3 or later (see `LICENSE`). It ships the following open-source software, each part under its own license, all of which allow it to be shipped with a GPL-3.0 program. (Apache-2.0 parts need GPL version 3, which is why the app uses version 3 or later rather than version 2.)
 
-| Package | Used for | Licence |
+| Package | Used for | License |
 |---|---|---|
 | [RDKit](https://www.rdkit.org) (`@rdkit/rdkit`, MinimalLib WebAssembly build) | Chemistry: formula, masses, stereo, SMILES | BSD-3-Clause (full text below) |
 | [OpenChemLib](https://github.com/cheminfo/openchemlib-js) (`openchemlib`, the JavaScript build of Idorsia's OpenChemLib), with its torsion and MMFF94 tables (`public/ocl-resources.json`) | Chemistry ▸ 3-D Model: conformers and the MMFF94s+ force field | BSD-3-Clause (full text below) |
 | [OpenClatura](https://github.com/lamalab-org/openclatura) 0.4.3 by lamalab-org (`public/namer/openclatura-0.4.3-py3-none-any.whl`, unchanged from PyPI) | Chemistry ▸ Look Up ▸ Structure to Name: the systematic (IUPAC) name of a structure, offline | MIT (full text below) |
-| [Pyodide](https://pyodide.org) 314.0.8 (`pyodide`, copied to `public/pyodide/`), with the CPython 3.14 interpreter and standard library built into it | Runs OpenClatura (Python) inside the app on every platform | Pyodide: MPL-2.0. CPython: PSF License Version 2 (text below). Built in with them: the Emscripten runtime and musl libc (MIT), zlib (zlib licence), bzip2 (BSD-style), expat (MIT), mpdecimal (BSD-2-Clause), HACL\* (MIT), SQLite and liblzma (public domain). Pyodide's source, as MPL-2.0 asks, is at https://github.com/pyodide/pyodide (tag 314.0.8); the app uses it unchanged. |
+| [Pyodide](https://pyodide.org) 314.0.8 (`pyodide`, copied to `public/pyodide/`), with the CPython 3.14 interpreter and standard library built into it | Runs OpenClatura (Python) inside the app on every platform | Pyodide: MPL-2.0. CPython: PSF License Version 2 (text below). Built in with them: the Emscripten runtime and musl libc (MIT), zlib (zlib license), bzip2 (BSD-style), expat (MIT), mpdecimal (BSD-2-Clause), HACL\* (MIT), SQLite and liblzma (public domain). Pyodide's source, as MPL-2.0 asks, is at https://github.com/pyodide/pyodide (tag 314.0.8); the app uses it unchanged. |
 | [OPSIN](https://github.com/dan2097/opsin) 2.9.0, compiled to JavaScript (`src/vendor/opsin/opsin.js`, data in `public/opsin/opsin-data.dat`) | Name to Structure, offline | MIT (full text below) |
 | [dk.brics.automaton](https://www.brics.dk/automaton/) 1.12-4 (part of the OPSIN build) | OPSIN's name grammar | BSD-3-Clause (full text below) |
 | [TeaVM](https://teavm.org) 0.16.0 runtime and class library (part of the OPSIN build) | Runs OPSIN's Java code as JavaScript | Apache-2.0; includes code from Apache Harmony (Apache-2.0). Notice: "This product includes software developed by Alexey Andreev (http://teavm.org). This product includes software developed by The Apache Software Foundation (http://www.apache.org/)." |
 | StAX API 1.0.1 (`stax:stax-api`, interfaces only, part of the OPSIN build) | Lets OPSIN read its XML word lists | Apache-2.0 |
-| [cdxmorph](https://github.com/rshenvi/cdxmorph) 1.47.0 by Ryan Shenvi (Shenvi Lab), ported from Python to TypeScript (`src/morph/`), with its example schemes in `tests/morph/` | Chemistry ▸ Animate ▸ Animate Reaction: pairing the atoms of each step and drawing the frames between the structures | MIT (full text below). Used with the author's permission, which Ryan Shenvi gave Nathan O'Hare in October 2026. |
+| [cdxmorph](https://github.com/rshenvi/cdxmorph) 1.47.0 by Ryan Shenvi (Shenvi Lab), ported from Python to TypeScript (`src/morph/`), with its results for our own drawings in `tests/morph/` | Chemistry ▸ Animate ▸ Animate Reaction: pairing the atoms of each step and drawing the frames between the structures | MIT (full text below). Used with the author's permission, which Ryan Shenvi gave Nathan O'Hare in October 2026. |
 | [Open-NMR](https://github.com/laurennicrodriguez/Open-NMR) (commit 2149d6a) by the Open-NMR contributors: its exact spin simulator (`nmrsuite.spin`), ported from Python to TypeScript (`src/chem/nmr/spin.ts`) | NMR panel: simulated 1H spectra from predicted shifts and couplings | BSD-3-Clause (full text below) |
 | [polygon-clipping](https://github.com/mfogel/polygon-clipping) 0.15.7 by Mike Fogel (forked from martinez by Alexander Milevski), with [splaytree](https://github.com/w8r/splay-tree) 3.2.3 by Alexander Milevski | Highlight effects (soft edges, shadows, glow, textures) and ring fill shadows in saved files and copied pictures: the exact shape of each step of a fade | MIT (full text below) |
 | [robust-predicates](https://github.com/mourner/robust-predicates) 3.0.3 by Vladimir Agafonkin (part of polygon-clipping) | Exact geometry tests for polygon-clipping | Unlicense (public domain; text below) |
 | [fflate](https://github.com/101arrowz/fflate) 0.8.4 | Packing and unpacking PowerPoint, Excel and Word files (.pptx, .xlsx, .docx), and compressing PDF pages | MIT (full text below) |
 | Free fonts from [Google Fonts](https://fonts.google.com), packaged by [Fontsource](https://fontsource.org) 5.3 (`@fontsource/*`): Inter, Source Sans 3, IBM Plex Sans, Lato, Source Serif 4, Merriweather, Libre Baskerville, Montserrat, Oswald, Bebas Neue, Archivo Black, Barlow Condensed, JetBrains Mono, IBM Plex Mono (Latin, Latin-extended and Greek letters, regular and bold); and Arimo, Tinos, Cousine, Carlito and Caladea; and Noto Sans SC, Noto Sans JP, Noto Sans Hebrew, Noto Sans Arabic, Noto Sans Symbols and Noto Sans Symbols 2 (regular only: the Chinese and Japanese files, the Hebrew and Arabic ones, and the symbol and math ones) | The font boxes in every mode; put inside saved Word and PowerPoint files that use them. Arimo, Tinos, Cousine, Carlito and Caladea are put inside saved PDFs in place of Arial, Times, Courier, Calibri and Cambria, and stand in for those fonts on screen where they are missing. The Noto fonts are put inside saved PDFs for characters the text's own fonts haven't got (only the files that have them). The command line's PNG pictures draw with the same fonts, chosen the same way | SIL Open Font License 1.1 (copyright lines and full text below) |
 | [Material Design Icons](https://pictogrammers.com/library/mdi/) 7.4.47 by Pictogrammers (`@mdi/svg`; the icons' outlines are copied into the app by `scripts/build-icons.mjs`, company and product logos left out) | Insert ▸ Icons in Design, Slides and Document modes | Apache-2.0 (the Pictogrammers Free License: icons under Apache-2.0, code under MIT). Some icons were contributed by other authors under Apache-2.0, as listed in the package's `meta.json`. |
-| [marked](https://marked.js.org) 18.4 by Christopher Jeffrey and the MarkedJS team | Help ▸ User Guide: showing the guide's pages | MIT. Copyright (c) 2018+, MarkedJS; Copyright (c) 2011-2018, Christopher Jeffrey. Includes code under the original Markdown licence (BSD-style, Copyright (c) 2004, John Gruber). |
+| [marked](https://marked.js.org) 18.4 by Christopher Jeffrey and the MarkedJS team | Help ▸ User Guide: showing the guide's pages | MIT. Copyright (c) 2018+, MarkedJS; Copyright (c) 2011-2018, Christopher Jeffrey. Includes code under the original Markdown license (BSD-style, Copyright (c) 2004, John Gruber). |
 | [ONNX Runtime Web](https://onnxruntime.ai) 1.22.0 by Microsoft (`onnxruntime-web`, its WebAssembly build) | File ▸ Import Structures from a picture or PDF: runs the structure-reading model on this computer | MIT. Copyright (c) Microsoft Corporation. |
-| [ONNX Runtime](https://onnxruntime.ai) 1.31.1 by Microsoft (its CPU build, `onnxruntime.dll` / `libonnxruntime.so`, from the official `Microsoft.ML.OnnxRuntime` NuGet package; bundled with the Windows and Linux apps in `ort/` with its licence and ThirdPartyNotices.txt), loaded through the [ort](https://github.com/pykeio/ort) crate 2.0.0-rc.15 by pyke.io, with [libloading](https://github.com/nagisa/rust_libloading) 0.9 by Simonas Kazlauskas | File ▸ Import Structures from a picture or PDF, and Make Editable: the structure reader's picture encoder, run natively on all cores | ONNX Runtime: MIT, Copyright (c) Microsoft Corporation. ort: MIT or Apache-2.0. libloading: ISC. |
-| Microsoft Visual C++ runtime (`msvcp140.dll`, `msvcp140_1.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`), from Visual Studio's redistributable folder | The Windows app: what ONNX Runtime needs to load, in `ort/` beside it | Microsoft Visual Studio redistributable code: the licence lets applications carry these files with them |
+| [ONNX Runtime](https://onnxruntime.ai) 1.31.1 by Microsoft (its CPU build, `onnxruntime.dll` / `libonnxruntime.so`, from the official `Microsoft.ML.OnnxRuntime` NuGet package; bundled with the Windows and Linux apps in `ort/` with its license and ThirdPartyNotices.txt), loaded through the [ort](https://github.com/pykeio/ort) crate 2.0.0-rc.15 by pyke.io, with [libloading](https://github.com/nagisa/rust_libloading) 0.9 by Simonas Kazlauskas | File ▸ Import Structures from a picture or PDF, and Make Editable: the structure reader's picture encoder, run natively on all cores | ONNX Runtime: MIT, Copyright (c) Microsoft Corporation. ort: MIT or Apache-2.0. libloading: ISC. |
+| Microsoft Visual C++ runtime (`msvcp140.dll`, `msvcp140_1.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`), from Visual Studio's redistributable folder | The Windows app: what ONNX Runtime needs to load, in `ort/` beside it | Microsoft Visual Studio redistributable code: the license lets applications carry these files with them |
 | [MolScribe](https://github.com/thomas0809/MolScribe) by Yujie Qian and colleagues (Qian et al., *J. Chem. Inf. Model.* 2023, 63, 1925), converted to ONNX by `scripts/recognition/export.py`; the model pack is downloaded from this project's releases the first time it is used, not bundled | File ▸ Import Structures from a picture or PDF: reading structures | MIT (code and trained model) |
 | [Tesseract.js](https://tesseract.projectnaptha.com) 7.0 by Jerome Wu, Balearica and contributors (`tesseract.js`, `tesseract.js-core`: the [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) engine built for WebAssembly), with Tesseract's English model (`@tesseract.js-data/eng`, from [tessdata_best](https://github.com/tesseract-ocr/tessdata_best)) | Document ▸ Make Editable: reading the reagents, conditions and compound numbers in a picture of a scheme, on this computer | Apache-2.0 |
 | [PDF.js](https://mozilla.github.io/pdf.js/) 6.5 by Mozilla (`pdfjs-dist`, its "legacy" build) | Showing PDF pages: Document ▸ Insert ▸ Object, spectra and figures in an SI, File ▸ Import Structures; reading PDFs' text | Apache-2.0 |
@@ -41,14 +41,14 @@ Chemweave is licensed under the GNU General Public License, version 3 or later (
 | Chemistry word lists from Chem SI Assistant by Nathan O'Hare (`public/dict/lab-words.txt`) | Spell check: lab terms, name reactions and other chemistry words | The project owner's own work |
 | [resvg](https://github.com/linebender/resvg) through [resvg-js](https://github.com/yisibl/resvg-js) 2.6.2 by the resvg and resvg-js contributors (`@resvg/resvg-wasm`, its WebAssembly build, used unchanged) | The command line and MCP server only (`src/cli/`, not the app): PNG pictures | MPL-2.0 (https://mozilla.org/MPL/2.0/); its source is at the links given |
 | [jsdom](https://github.com/jsdom/jsdom) by the jsdom contributors, and the packages it uses | The command line and MCP server only (`src/cli/`, not the app): reading and writing XML files in Node. The Claude Desktop extension carries them, each with its own license file | jsdom: MIT; the packages it uses: MIT, ISC, BSD-2-Clause, BSD-3-Clause, Apache-2.0, MIT-0, CC0-1.0 and BlueOak-1.0.0 |
-| Microsoft Edge WebView2 (part of Windows, not bundled) | Shows the app's window contents on Windows | Microsoft software licence, free to use |
+| Microsoft Edge WebView2 (part of Windows, not bundled) | Shows the app's window contents on Windows | Microsoft software license, free to use |
 
-Used only to build and test, not shipped: TypeScript (Apache-2.0), Vite (MIT), with Rolldown (MIT) and Lightning CSS (MPL-2.0), and esbuild (MIT), Vitest (MIT), jsdom (MIT; also used by the command line, above), Playwright (Apache-2.0), Tauri CLI (MIT or Apache-2.0), and axe-core 4.14.1 (Mozilla Public License 2.0, https://github.com/dequelabs/axe-core), which the accessibility check of the browser smoke test (`scripts/a11y-check.mjs`) loads into the page it tests; it is never bundled into the app. The Office samplers' schema check (`tests/ooxml-schema.ts`) uses xmllint-wasm 5.3.0 (libxml2 compiled to WebAssembly; MIT, https://github.com/noppa/xmllint-wasm) and the Office Open XML Transitional schemas of ECMA-376 Part 4, 5th edition (Ecma International), which `scripts/fetch-ooxml-schemas.mjs` downloads from Ecma when the tests run; they are not kept in the repository. The ChemDraw library check (`tests/revvity-oracle.test.ts`) uses Revvity's ChemDraw file-format library (BSD 3-Clause, Copyright (c) 1986-2025 Revvity Inc, CambridgeSoft Corp and others, with files added by Glysade Inc under the same licence; https://github.com/Glysade/chemdraw, tag v1.0.14; its README puts every file under that licence, though CDXUtils.cpp, CDXUtils_Win.cpp and cs_specialchardefs.h still carry CambridgeSoft's older "All Rights Reserved" notice and CDXAttachedDataHelper.cpp, CDXAttachedDataHelper.h, CoreChemistryAPI.h and CDXML.dtd carry none, as `scripts/license-headers.mjs` checks), built with expat (MIT) and Boost's headers (Boost Software License 1.0); `scripts/revvity-oracle/build.mjs` downloads and builds it when the check runs, and it is not kept in the repository. The library's own copy of expatpp (Mozilla Public License) is not downloaded or used. Rebuilding the OPSIN files (`opsin-js/`, rarely needed) also uses Java, Maven (Apache-2.0) and the TeaVM compiler (Apache-2.0).
+Used only to build and test, not shipped: TypeScript (Apache-2.0), Vite (MIT), with Rolldown (MIT) and Lightning CSS (MPL-2.0), and esbuild (MIT), Vitest (MIT), jsdom (MIT; also used by the command line, above), Playwright (Apache-2.0), Tauri CLI (MIT or Apache-2.0), and axe-core 4.14.1 (Mozilla Public License 2.0, https://github.com/dequelabs/axe-core), which the accessibility check of the browser smoke test (`scripts/a11y-check.mjs`) loads into the page it tests; it is never bundled into the app. The Office samplers' schema check (`tests/ooxml-schema.ts`) uses xmllint-wasm 5.3.0 (libxml2 compiled to WebAssembly; MIT, https://github.com/noppa/xmllint-wasm) and the Office Open XML Transitional schemas of ECMA-376 Part 4, 5th edition (Ecma International), which `scripts/fetch-ooxml-schemas.mjs` downloads from Ecma when the tests run; they are not kept in the repository. The ChemDraw library check (`tests/revvity-oracle.test.ts`) uses Revvity's ChemDraw file-format library (BSD 3-Clause, Copyright (c) 1986-2025 Revvity Inc, CambridgeSoft Corp and others, with files added by Glysade Inc under the same license; https://github.com/Glysade/chemdraw, tag v1.0.14; its README puts every file under that license, though CDXUtils.cpp, CDXUtils_Win.cpp and cs_specialchardefs.h still carry CambridgeSoft's older "All Rights Reserved" notice and CDXAttachedDataHelper.cpp, CDXAttachedDataHelper.h, CoreChemistryAPI.h and CDXML.dtd carry none, as `scripts/license-headers.mjs` checks), built with expat (MIT) and Boost's headers (Boost Software License 1.0); `scripts/revvity-oracle/build.mjs` downloads and builds it when the check runs, and it is not kept in the repository. The library's own copy of expatpp (Mozilla Public License) is not downloaded or used. Rebuilding the OPSIN files (`opsin-js/`, rarely needed) also uses Java, Maven (Apache-2.0) and the TeaVM compiler (Apache-2.0).
 Remaking the font width tables (`scripts/font-widths.py`, rarely needed) uses Python and fontTools (MIT).
 
 `src/text-metrics.ts` holds the standard character widths of Helvetica/Arial, regular and bold (the widths in Adobe's freely distributed Helvetica font metrics), so saved files and copied pictures place text as ChemDraw does. No font files are included.
 
-`src/text/font-widths.ts` holds the width of every character in the Liberation fonts (Liberation Serif, Sans and Mono 2.x; Digitized data copyright (c) 2010 Google Corporation with Reserved Font Arimo, Tinos and Cousine; copyright (c) 2012 Red Hat, Inc. with Reserved Font Name Liberation), licensed under the [SIL Open Font License 1.1](https://openfontlicense.org). The Liberation fonts have the same widths as Times New Roman, Arial and Courier New, so documents break their lines in the same places on every computer, in PDFs and in Word. Only the widths are used; no font files or glyph outlines are included. `src/text/font-ink.ts` holds, for the characters atom labels are written with, how far each one's ink reaches in 16 directions, measured on Liberation Sans (made with `scripts/font-ink.py`), so bonds stop at the letters. In the same way, `src/text/font-kerning.ts` holds the amounts the Liberation Serif and Sans fonts kern letter pairs by (made with `scripts/font-kerning.py`, which reads them with [fontTools](https://github.com/fonttools/fonttools), MIT licence, used only to make the file and not shipped), so kerned text in documents measures as it does in Word.
+`src/text/font-widths.ts` holds the width of every character in the Liberation fonts (Liberation Serif, Sans and Mono 2.x; Digitized data copyright (c) 2010 Google Corporation with Reserved Font Arimo, Tinos and Cousine; copyright (c) 2012 Red Hat, Inc. with Reserved Font Name Liberation), licensed under the [SIL Open Font License 1.1](https://openfontlicense.org). The Liberation fonts have the same widths as Times New Roman, Arial and Courier New, so documents break their lines in the same places on every computer, in PDFs and in Word. Only the widths are used; no font files or glyph outlines are included. `src/text/font-ink.ts` holds, for the characters atom labels are written with, how far each one's ink reaches in 16 directions, measured on Liberation Sans (made with `scripts/font-ink.py`), so bonds stop at the letters. In the same way, `src/text/font-kerning.ts` holds the amounts the Liberation Serif and Sans fonts kern letter pairs by (made with `scripts/font-kerning.py`, which reads them with [fontTools](https://github.com/fonttools/fonttools), MIT license, used only to make the file and not shipped), so kerned text in documents measures as it does in Word.
 
 The ready-made palette rows (Edit ▸ Colour Palettes) include the colour-blind-safe set of M. Okabe and K. Ito (*Color Universal Design*, 2008) and steps of the Blues and OrRd schemes from [ColorBrewer](https://colorbrewer2.org) by Cynthia A. Brewer, Pennsylvania State University (Apache-2.0). Only the colour values are used.
 
@@ -60,23 +60,23 @@ The CDXML and CDX formats are read and written from CambridgeSoft's published CD
 
 ## Bundled data
 
-The app also ships these data sets, or tables made from them. Each licence was read on the publisher's own page or in the data's own files (November 2026).
+The app also ships these data sets, or tables made from them. Each license was read on the publisher's own page or in the data's own files (November 2026).
 
-| Data | Files | Used for | Licence and credit |
+| Data | Files | Used for | License and credit |
 |---|---|---|---|
-| [nmrshiftdb2](https://nmrshiftdb.nmr.uni-koeln.de) by Christoph Steinbeck, Stefan Kuhn and contributors: experimental spectra only | `public/nmr/nmr-hose.dat`, `public/nmr/nmr-measured.dat`, `public/nmr/nmr-net.dat`, `public/nmr/nmr-ch2split.json`, `public/nmr/nmr-fp.dat` (tables and network weights made from it by `scripts/nmr/`, which is how they were made, as clause 4.7 asks) | NMR panel: predicted and measured shifts | [nmrshiftdb2 Database License](https://nmrshiftdb.nmr.uni-koeln.de/nmrshiftdbhtml/nmrshiftdb2datalicense.txt): the ODC Open Database License 1.0 with an added clause 4.5 (software that relies on the data must be under an Open Source Initiative-approved licence, which GPL-3.0 is). Attribution and share-alike. Notice: "Contains information from nmrshiftdb2 (www.nmrshiftdb.org), which is made available here under the nmrshiftdb2 Database License." |
+| [nmrshiftdb2](https://nmrshiftdb.nmr.uni-koeln.de) by Christoph Steinbeck, Stefan Kuhn and contributors: experimental spectra only | `public/nmr/nmr-hose.dat`, `public/nmr/nmr-measured.dat`, `public/nmr/nmr-net.dat`, `public/nmr/nmr-ch2split.json`, `public/nmr/nmr-fp.dat` (tables and network weights made from it by `scripts/nmr/`, which is how they were made, as clause 4.7 asks) | NMR panel: predicted and measured shifts | [nmrshiftdb2 Database License](https://nmrshiftdb.nmr.uni-koeln.de/nmrshiftdbhtml/nmrshiftdb2datalicense.txt): the ODC Open Database License 1.0 with an added clause 4.5 (software that relies on the data must be under an Open Source Initiative-approved license, which GPL-3.0 is). Attribution and share-alike. Notice: "Contains information from nmrshiftdb2 (www.nmrshiftdb.org), which is made available here under the nmrshiftdb2 Database License." |
 | [NMRBank](https://huggingface.co/datasets/sweetssweets/NMRBank): peak lists taken from open-access articles in PubMed Central | `public/nmr/nmr-hose.dat`, `public/nmr/nmr-measured.dat`, `public/nmr/nmr-net.dat` | NMR panel | The data set: MIT. Only numbers from articles published under CC BY or CC0 are used; each article is credited to its authors under CC BY, listed by PMC number in `public/nmr/nmrbank-sources.txt`. |
 | [NMRexp](https://doi.org/10.5281/zenodo.17296666) by Jun-Jie Wang and Rong Zhu ("NMRexp: A database of 3.37 million experimental NMR spectra", Zenodo, October 9, 2025; the second version of record 10.5281/zenodo.16809533, which itself gives no version number) | `public/nmr/nmr-net.dat`, `public/nmr/nmr-fp.dat` | NMR panel: training the networks and the 19F and 31P tables; no records are included | CC BY 4.0. "Contains data from NMRexp (CC BY 4.0), DOI 10.5281/zenodo.17296666." Changed: peak lists turned into network weights and median shifts. |
 | Physical data from [PubChem](https://pubchem.ncbi.nlm.nih.gov) records of the Hazardous Substances Data Bank (HSDB, US National Library of Medicine), NIOSH (CDC), NOAA CAMEO Chemicals, OSHA and DOE Protective Action Criteria | `src/kb/compounds-data.json`, `src/kb/compounds-extra.json` (made by `scripts/kb/build-compounds.mjs` with `src/kb/pubchem-record.ts`) | Knowledge Base: Physical Constants and pKa in Water | US government works, not subject to copyright in the US: HSDB (NLM: public domain), NIOSH ("Source: CDC/NIOSH", as CDC asks), CAMEO Chemicals (NOAA: CC0 1.0), OSHA and DOE. Sources whose terms don't allow reuse (Haz-Map, ILO cards, NITE) are left out. |
-| pKa compilations of the ACS Division of Organic Chemistry ([organicchemistrydata.org](https://organicchemistrydata.org/hansreich/resources/pka/)): Bordwell's DMSO table as compiled by Hans J. Reich, and pKa Data Compiled by R. Williams | `src/kb/pka-dmso.json`, `src/kb/pka-water.json`, `src/kb/pka-acidic.json`, `src/kb/pka-key.json`, `src/kb/pka-series.json`; drawings by Chemweave in `src/kb/pka-pics.json` and `src/kb/pka-key-pics.json` | Knowledge Base: pKa Values and Key pKa Values | The compilations say "© ACS Division of Organic Chemistry" and state no licence. Only values the compilations credit to a paper or book are used, each shown with that original source; names, SMILES, drawings and classes are Chemweave's. |
+| pKa compilations of the ACS Division of Organic Chemistry ([organicchemistrydata.org](https://organicchemistrydata.org/hansreich/resources/pka/)): Bordwell's DMSO table as compiled by Hans J. Reich, and pKa Data Compiled by R. Williams | `src/kb/pka-dmso.json`, `src/kb/pka-water.json`, `src/kb/pka-acidic.json`, `src/kb/pka-key.json`, `src/kb/pka-series.json`; drawings by Chemweave in `src/kb/pka-pics.json` and `src/kb/pka-key-pics.json` | Knowledge Base: pKa Values and Key pKa Values | The compilations say "© ACS Division of Organic Chemistry" and state no license. Only values the compilations credit to a paper or book are used, each shown with that original source; names, SMILES, drawings and classes are Chemweave's. |
 | Hammett constants from C. Hansch, A. Leo and R. W. Taft, *Chem. Rev.* 1991, 91, 165 (Tables I and V) | `src/kb/hammett.ts`, `src/kb/hammett-data.ts`; drawings by Chemweave in `src/kb/hammett-pics.json` | Knowledge Base: Hammett Constants | Numbers only, each credited to the paper it was measured in and to the review; names, SMILES and drawings are Chemweave's. |
 | Hard and soft acid and base classes (R. G. Pearson, *J. Chem. Educ.* 1968, 45, 581), absolute hardness values (R. G. Pearson, *Inorg. Chem.* 1988, 27, 734), Pauling's early electronegativities (*The Nature of the Chemical Bond*, 3rd ed., 1960) and Allen's configuration-energy electronegativities (J. B. Mann, T. L. Meek, L. C. Allen et al., *J. Am. Chem. Soc.* 2000, 122, 2780 and 5132), as tabulated in G. L. Miessler, P. J. Fischer and D. A. Tarr, *Inorganic Chemistry*, 5th ed. (Pearson, 2014), Tables 3.3, 3.5 and 6.14 to 6.16 | `src/kb/inorganic.ts` | Knowledge Base: Hard and Soft Acids and Bases, and Electronegativity | Facts and numbers only, each row credited to the original paper or book and to the textbook table; no wording is taken from the textbook. |
-| Table 1 of S. Murov, [Properties of Solvents Used in Organic Chemistry](http://murov.info/orgsolvents.htm) (last changed 2020) | `src/kb/solvents.ts`; drawings by Chemweave in `src/kb/solvent-pics.json` | Knowledge Base: Solvents | The page states no licence. The values and Murov's footnotes are retyped, with the source shown on the table. |
+| Table 1 of S. Murov, [Properties of Solvents Used in Organic Chemistry](http://murov.info/orgsolvents.htm) (last changed 2020) | `src/kb/solvents.ts`; drawings by Chemweave in `src/kb/solvent-pics.json` | Knowledge Base: Solvents | The page states no license. The values and Murov's footnotes are retyped, with the source shown on the table. |
 | Solvent classes of the ICH Q3C(R8) guideline (2021) | `src/kb/property-tables.ts` | Knowledge Base: Solvents (ICH class column) | © ICH. ICH's legal notice allows use and reproduction provided ICH's copyright is acknowledged; this table is not endorsed by ICH. |
 
 A few residual-solvent and water shifts (G. R. Fulmer et al., *Organometallics* 2010, 29, 2176; H. E. Gottlieb et al., *J. Org. Chem.* 1997, 62, 7512) are written into `src/chem/nmr/known-peaks.ts` and `src/si/nmr.ts` with their sources. Longer published tables (trace impurities in each solvent) are not bundled: the user imports their own copy.
 
-## Font copyrights and licence
+## Font copyrights and license
 
 The bundled fonts are used unchanged (only the Latin, Latin-extended and Greek parts of each, as Fontsource provides them; for the Noto fonts, the parts named above). For the command line's PNG pictures, each file is given a name of its own in memory while a picture is drawn, so that the drawing library can tell the files apart; the font files themselves are not changed, and the renamed copies are never saved or shipped.
 
@@ -198,9 +198,9 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
 
-## Material Design Icons licence
+## Material Design Icons license
 
-The icons are from Material Design Icons 7.4.47 (https://github.com/Templarian/MaterialDesign), by Pictogrammers and the icons' authors. Its licence file reads:
+The icons are from Material Design Icons 7.4.47 (https://github.com/Templarian/MaterialDesign), by Pictogrammers and the icons' authors. Its license file reads:
 
 ```
 Pictogrammers Free License
@@ -227,7 +227,7 @@ The MIT license applies to all non-font and non-icon files.
 
 The Apache License 2.0 is in `opsin-js/licences/Apache-2.0.txt`.
 
-## OpenChemLib licence
+## OpenChemLib license
 
 ```
 Copyright (c) 2015-2017, cheminfo
@@ -261,7 +261,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 OpenChemLib itself (Java), from which the JavaScript build is made, is Copyright (c) Idorsia Pharmaceuticals Ltd. and Actelion Pharmaceuticals Ltd., under the same BSD 3-Clause terms.
 
-## RDKit licence
+## RDKit license
 
 ```
 BSD 3-Clause License
@@ -295,7 +295,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-## OPSIN licence
+## OPSIN license
 
 ```
 Copyright 2017 Daniel Lowe
@@ -311,7 +311,7 @@ The Apache License 2.0, which covers TeaVM, the StAX API and PDF.js, is in `opsi
 
 Chemweave replaces two of OPSIN's classes (`ResourceGetter` and `AutomatonInitialiser`, which load OPSIN's data files) and stands in for the Log4j logging calls; see `opsin-js/README.md`. The rest of OPSIN is unchanged.
 
-## dk.brics.automaton licence
+## dk.brics.automaton license
 
 ```
 Copyright (c) 2001-2022 Anders Moeller
@@ -340,7 +340,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-## pyspellchecker licence
+## pyspellchecker license
 
 ```
 MIT License
@@ -366,7 +366,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## cdxmorph licence
+## cdxmorph license
 
 ```
 MIT License
@@ -382,7 +382,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 The files in `src/morph/` keep this notice (they carry `SPDX-License-Identifier: MIT`); the rest of Chemweave is GPL-3.0-or-later.
 
-## fflate licence
+## fflate license
 
 ```
 MIT License
@@ -408,7 +408,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## polygon-clipping licence
+## polygon-clipping license
 
 ```
 The MIT License (MIT)
@@ -424,7 +424,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## splaytree licence
+## splaytree license
 
 ```
 The MIT License (MIT)
@@ -438,7 +438,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## robust-predicates licence
+## robust-predicates license
 
 ```
 This is free and unencumbered software released into the public domain.
@@ -467,7 +467,7 @@ OTHER DEALINGS IN THE SOFTWARE.
 For more information, please refer to <http://unlicense.org>
 ```
 
-## OpenClatura licence
+## OpenClatura license
 
 ```
 MIT License
@@ -493,11 +493,11 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Pyodide licence
+## Pyodide license
 
 Pyodide is under the Mozilla Public License 2.0, whose text is at https://mozilla.org/MPL/2.0/. Its source is at https://github.com/pyodide/pyodide.
 
-## Python (CPython) licence
+## Python (CPython) license
 
 ```
 PYTHON SOFTWARE FOUNDATION LICENSE VERSION 2
@@ -550,7 +550,7 @@ Agreement.
 
 Python in Pyodide is changed only to build it for WebAssembly (Pyodide's patches, in its source).
 
-## Open-NMR licence
+## Open-NMR license
 
 ```
 BSD 3-Clause License

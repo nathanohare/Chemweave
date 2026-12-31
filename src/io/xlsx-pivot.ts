@@ -18,7 +18,7 @@ import {
   type PivotTable, type PivotFn, type ShowAs, type PivotValueField, type PivotSource,
   fieldItems, hiddenList, hidesItem, itemKey, newPivotId, valueCaption, valueNames,
 } from '../sheet/pivot';
-import { isTableOnSheet, reportOf, sheetName, sourceRange, blockValues } from '../sheet/pivot-sheet';
+import { isTableOnSheet, reportOf, sheetName, sourceRange, blockValues, headsWrong, tooLarge } from '../sheet/pivot-sheet';
 import { sourceOf, hiddenItems } from '../sheet/pivot';
 
 const MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
@@ -77,7 +77,8 @@ export function readDataTable(f: Element): DataTable | null {
 /** The records a PivotTable reads, and where Excel is told they are. */
 function sourceFor(wb: Workbook, s: Sheet, pt: PivotTable): { src: PivotSource; xml: string; end?: number } | null {
   const at = sourceRange(wb, pt.source, s);
-  if (typeof at === 'string') return null;
+  // (too large to read, as here: the parts it came with are kept)
+  if (typeof at === 'string' || tooLarge(at.sheet, at.range) || headsWrong(at.sheet, at.range)) return null;
   const src = sourceOf(blockValues(at.sheet, at.range));
   if (typeof src === 'string') return null;
   const text = pt.source.trim().replace(/^=/, '');
@@ -245,7 +246,7 @@ export function readPivot(table: Document, cache: Document | null, sheetName: st
   const c = cache.documentElement;
   const ws = kid(c, 'cacheSource', 'worksheetSource');
   if (!ws) return null;
-  const sourceName = ws.getAttribute('name');
+  const sourceName = ws.getAttribute('name') || null;
   const ref = ws.getAttribute('ref') ? parseRange(ws.getAttribute('ref')!) : null;
   // (records in another workbook, 18.10.1.95 r:id: named as Excel names them, never taken for a sheet here)
   const link = ws.getAttributeNS(RNS, 'id');
@@ -378,7 +379,7 @@ export function samePivot(a: PivotTable, b: PivotTable, home = '', items?: Recor
   } else {
     const named = (p: PivotTable, table = isTable) => {
       const text = p.source.trim().replace(/^=/, ''), own = sheetName(text), isOne = !!table?.(own ?? { sheet: '', name: text });
-      return `${isOne ? 'table' : 'name'} ${(own && isOne ? own.name : text).toLowerCase()}`;
+      return `${isOne ? 'table' : 'name'} ${(!own ? text : isOne ? own.name : `${own.sheet}!${own.name}`).toLowerCase()}`;
     };
     if (x || y || named(a, wasTable) !== named(b)) return false;
   }

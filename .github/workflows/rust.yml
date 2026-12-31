@@ -10,7 +10,7 @@ name: Desktop code checks
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths: ['src-tauri/**', '.github/workflows/rust.yml']
+    paths: ['src-tauri/**', '.github/workflows/rust.yml', 'scripts/check-apple.mjs']
 
 permissions:
   contents: read
@@ -59,3 +59,20 @@ jobs:
       - run: mkdir -p dist && echo '<!doctype html>' > dist/index.html
       - run: cargo check --locked --target x86_64-pc-windows-gnu
         working-directory: src-tauri
+
+  # The iPad's and the Mac's code is otherwise first compiled by the builds after a merge into main. Why (2026-12-30): a merged change called desktop-only functions from
+  # code the iPad app has too, and nothing on staging said so. Only a type check, on Linux.
+  apple-check:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: mkdir -p dist && echo '<!doctype html>' > dist/index.html
+      - run: node scripts/check-apple.mjs

@@ -114,6 +114,24 @@ describe('Send Feedback', () => {
       expect(field('input[type=text]').value).toBe('Add a ring tool');
       closeIt();
     });
+    it('keeps the error details\' box when it is emptied, and what was typed there while the report was being sent', async () => {
+      const { dlg, dialog, field, closeIt } = make();
+      dlg.open('problem', report);
+      const box = dialog().querySelector<HTMLTextAreaElement>('.feedback-extra-text')!;
+      const type = (t: string) => { box.value = t; box.dispatchEvent(new Event('input', { bubbles: true })); };
+      type('');
+      dialog().querySelector<HTMLInputElement>('input[value=problem]')!.dispatchEvent(new Event('change', { bubbles: true }));
+      expect(dialog().querySelector<HTMLElement>('.feedback-extra')!.hidden).toBe(false);
+      type('stack lines');
+      dialog().querySelector<HTMLFormElement>('form')!.requestSubmit();
+      type('stack lines, and what I saw');
+      await flush();
+      expect(dialog().textContent).toContain('What you changed while it was being sent is not in it');
+      closeIt();
+      dlg.open();
+      expect(field('textarea').value).toContain('and what I saw');
+      closeIt();
+    });
     it('brings the draft back after the report is copied', async () => {
       const { dlg, dialog, field, copied, closeIt } = make();
       dlg.open('problem', report);

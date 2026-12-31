@@ -49,6 +49,9 @@ export function parseDelimited(text: string, sep: ',' | '\t' | ';' | 'auto' = 'a
   return rows;
 }
 
+/** How much of a text detectSeparator looks at. */
+export const SEPARATOR_HEAD = 20000;
+
 /**
  * The separator a table of text most likely uses: tab, semicolon or comma. Each is counted on each
  * line, outside quotes, with quotes read as the parser reads them for that separator (a quote opens
@@ -61,34 +64,35 @@ export function parseDelimited(text: string, sep: ',' | '\t' | ';' | 'auto' = 'a
  * most lines (then the most often) wins.
  */
 export function detectSeparator(text: string): ',' | '\t' | ';' {
-  const head = text.slice(0, 20000);
-  const whole = head.length === text.length;
   const digit = (ch: string | undefined) => ch !== undefined && ch >= '0' && ch <= '9';
   const scan = (sep: string) => {
     // the count on each line; a line cut off at the end of the head is left out
     const lines: number[] = [];
     let count = 0, total = 0, quoted = false, atStart = true, hasText = false, decimal = true;
     const endLine = () => { if (hasText) lines.push(count); count = 0; hasText = false; atStart = true; };
-    for (let i = 0; i < head.length; i++) {
-      const ch = head[i];
+    // (what is counted: the head, or where its first line is longer, that line and as much again after it; two lines at least, as the names
+    // over the columns alone can have a separator the rows below don't)
+    let i = 0, stop = SEPARATOR_HEAD;
+    for (; i < text.length && (i < stop || lines.length < 2); i++) {
+      const ch = text[i];
       if (quoted) {
         hasText = true;
-        if (ch === '"') { if (head[i + 1] === '"') i++; else quoted = false; }
+        if (ch === '"') { if (text[i + 1] === '"') i++; else quoted = false; }
         continue;
       }
-      if (ch === '\n' || ch === '\r') { if (ch === '\r' && head[i + 1] === '\n') i++; endLine(); continue; }
+      if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; endLine(); if (lines.length === 1 && stop === SEPARATOR_HEAD && i >= stop) stop = i + SEPARATOR_HEAD; continue; }
       hasText = true;
       if (ch === '"' && atStart) { quoted = true; atStart = false; continue; }
       if (ch === sep) {
         count++; total++; atStart = true;
-        if (!digit(head[i - 1]) || !digit(head[i + 1])) decimal = false;
+        if (!digit(text[i - 1]) || !digit(text[i + 1])) decimal = false;
         continue;
       }
       // (a quote after any of the separators may open a field: "Doe, Jane" in a semicolon file
       // holds a comma that isn't one)
       atStart = ch === '\t' || ch === ';' || ch === ',';
     }
-    if (whole) endLine();
+    if (i >= text.length) endLine();
     const steady = lines.length > 0 && lines[0] > 0 && lines.every((n) => n === lines[0]);
     const onLines = lines.filter((n) => n > 0).length;
     return { steady, total, onLines, everyLine: lines.length > 0 && onLines === lines.length, perLine: lines[0] ?? 0, fewest: lines.length ? Math.min(...lines.slice(0, 1000)) : 0, decimal: decimal && total > 0 };

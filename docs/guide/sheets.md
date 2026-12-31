@@ -105,11 +105,12 @@ The first argument is a cell holding a structure, or SMILES in quotes.
 | `=DUPLICATE(B2,B:B)` | Another row with the same compound, or blank |
 | `=ISOMZ(B2,"[M+H]+",2)` | m/z of the M+2 peak of that ion |
 | `=ISOABUND(B2,"[M+H]+",2)` | Height of that peak, as % of the tallest |
+| `=ISOION(B2,"[M+H]+")` | The ion those two use: the one given, or a charged compound's own, such as `[M]2-` |
 | `=SIGMA("NO2","para")` | Hammett substituent constant of a group (0.78 here) |
 | `=HAMMETT(B2,"sigma","wavy")` | Hammett constants of the groups on a drawn aryl ring, added up (Σσ) |
 | `=FIELDVALUE(A2,"Density")` | A field of a compound cell's card (see [The Compound data type](#the-compound-data-type)) |
 
-For `ISOMZ` and `ISOABUND`, the compound can also be a formula in quotes (`"C9H8O4"`). The last number is the peak: 0 for M, 1 for M+1 and so on. Past the last peak they give a blank. A charged structure is its own ion, whatever adduct you give.
+For `ISOMZ`, `ISOABUND` and `ISOION`, the compound can also be a formula in quotes (`"C9H8O4"`). The last number of the first two is the peak: 0 for M, 1 for M+1 and so on. Past the last peak they give a blank. A charged structure is its own ion, whatever adduct you give.
 
 You can combine them as usual: `=1000*D2/MW(B2)` turns mg into mmol.
 
@@ -193,7 +194,7 @@ A cell with a list shows a drop-down button beside it while selected; click it o
 
 **Data** tab ▸ **Get Data** reads data from outside the workbook into a table, as Excel's Power Query does (without its M language):
 
-- **From Text/CSV…**: a CSV, TSV or other text file, split at commas, tabs, semicolons, vertical bars, spaces or another character you give.
+- **From Text/CSV…**: a CSV, TSV or other text file, split at commas, tabs, semicolons, vertical bars, spaces or another character you give. If accented letters or symbols such as ° come out wrong, pick the file's encoding under **File Origin** in the editor.
 - **From JSON…**: a JSON file. Records (a list of objects) become rows; nested objects become columns of their own (`bp.value`, `bp.unit`). When the file has several lists, pick which in the editor.
 - **From Web…**: a web page's tables (the **Navigator** previews each one), or a CSV or JSON file at a web address. Only the address is sent. In a browser only sites that allow it can be read; the desktop app reads any page.
 - **From Workbook…**: a table or sheet of another Excel (.xlsx, .xlsm, .xls) or OpenDocument (.ods) workbook.
@@ -202,7 +203,7 @@ The **Query Editor** then shows a preview of the data. Click a column's header t
 
 **Applied Steps** lists the steps in order: click one to see the data after it (new steps go in after it), or **×** to remove it. A value that can't take a column's type shows as **Error** and loads as a blank cell. **Change Source…** points the query at another file (one that moved, or the next batch of results) with the same steps.
 
-**Close & Load** puts the results on a new sheet as a table named after the query; **Close & Load To…** puts them at a cell you choose, or nowhere (**Only Create Connection**). **Refresh All** (or **Refresh** on the right-click menu of the table) reads the source again and runs the same steps, growing or shrinking the table; it asks before covering other cells. **Queries & Connections** lists the workbook's queries, with **Edit**, **Refresh**, **Go to** and **Delete**. Queries are saved in the .xlsx file: Excel shows the tables, and the queries come back when the file is opened here again. (In a browser, a query's file is asked for again after the file is reopened.)
+**Close & Load** puts the results on a new sheet as a table named after the query; **Close & Load To…** puts them at a cell you choose, or nowhere (**Only Create Connection**). **Refresh All** (or **Refresh** on the right-click menu of the table) reads the source again and runs the same steps, growing or shrinking the table; it asks before covering other cells. When a workbook you open has queries that read a web page or a file on another computer, Chemweave asks before it first connects to them. **Queries & Connections** lists the workbook's queries, with **Edit**, **Refresh**, **Go to** and **Delete**. Queries are saved in the .xlsx file: Excel shows the tables, and the queries come back when the file is opened here again. (In a browser, a query's file is asked for again after the file is reopened.)
 
 ### The Compound data type
 
@@ -243,12 +244,13 @@ A **PivotChart** (Insert tab, or the PivotTable tab) charts the report and chang
 
 Select a block of cells and choose **Insert** tab ▸ **Scatter**, **Line**, **Column**, **Bar**, **Area** or **Pie**. Click a chart to open the **Chart** tab; double-click it, or click **All Settings**, for every setting in the panel on the right.
 
-- **Change Type** and **Add Series…** change what is plotted.
+- **Change Type** and **Add Series…** change what is plotted. Columns, bars and areas can be **Stacked** or **100% Stacked** (each category filled to the same height, to compare shares).
+- Two or more columns of labels make a category axis with groups (each solvent under its catalyst, say). Clear **Multi-level Category Labels** in the panel to show them on one line.
 - A **Bar** chart lists its categories from the bottom up, as Excel does. **Reverse** under **Vertical (Category) Axis** in the panel puts the first one at the top.
 - **Titles…**, **Legend**, **Colors**, **Axes…** (limits, log scale, grid lines, number format) and **Data Labels**. Titles take subscripts and superscripts: `k_{obs}` and `s^{-1}`.
 - Data labels show each number as its cell does; **Label Number Format** in the panel gives them a format of their own. A pie's labels show the percentage, the value or both (**Label Contains**).
 - Formulas in labels, series names and the legend are drawn as their cells show them (KMnO₄), in pictures of the chart too. Excel, Word and PowerPoint show a chart's labels as plain text.
-- **Doughnut** in a pie chart's panel makes it a doughnut, with a ring for each series, and **Doughnut Hole Size** sets its hole.
+- **Doughnut** in a pie chart's panel makes it a doughnut, with a ring for each series, and **Doughnut Hole Size** sets its hole. **Angle of First Slice** turns the pie, in degrees clockwise from the top.
 - **Error Bars**: a fixed amount, a percentage, standard deviations, or amounts from cells (a column of standard deviations from repeat runs). In the panel, **Direction** draws them both ways, or up (**Plus**) or down (**Minus**) only, as Excel's Direction does; it is saved with the chart for Excel, Word and PowerPoint.
 - **Fit Line**: straight line, polynomial (x² or x³), exponential, logarithmic or power. The equation and R² appear in an empty corner of the chart, and you can drag the label. In the panel, **Put in cells…** writes the slope, intercept, R² and standard error to the sheet as live formulas.
 - **Chemistry fits** (under **Fit Line**, after the line): **First-Order Decay** (y = y₀·e^(−kt), with k and t½; leave the intercept free or set y₀), **Second-Order Decay** (1/y = 1/y₀ + kt; y₀ free or set), **Arrhenius** (k against T: Eₐ and A), **Eyring** (k against T: ΔH‡, ΔS‡ and ΔG‡ at 298 K) and **Hammett** (log(k/k₀) against σ: ρ, optionally through the origin). Each is fitted on its straight-line form (ln y against t, 1/y against t, ln k or ln(k/T) against 1/T) and drawn on your axes, with the results under the equation. For Arrhenius and Eyring, choose whether T is in kelvin or °C, and whether energies are in kJ/mol or kcal/mol (**Energies in**; **Settings ▸ Analysis** sets the unit for charts that don't choose one). With kcal/mol, ΔS‡ is in cal/(mol·K). Excel has no such trendlines, so a first-order fit is saved as Excel's exponential trendline and a Hammett fit as a straight line; the others keep Chemweave's picture of the chart.
@@ -340,8 +342,9 @@ The **Page Layout** tab sets how a sheet prints, as in Excel: **Margins**, **Ori
 
 - **Save** (Ctrl+S) writes an Excel workbook (.xlsx). In Excel, structures are pictures with their SMILES in the cell, properties are plain numbers, and charts, trendlines, conditional formatting, tables, notes, comments and data validation are Excel's own. Stick spectra show as sticks in Excel too.
 - Excel has no dashboards, so it gets a plain version: each chart tile becomes a real Excel chart showing what the tile shows, and numbers, tables and text become cells.
-- Excel has no `ISOMZ`, `ISOABUND` or other chemistry functions, so the saved file keeps their values.
+- Excel has no `ISOMZ`, `ISOABUND`, `ISOION` or other chemistry functions, so the saved file keeps their values.
 - Open the .xlsx here again and the structures, chemistry formulas and full dashboard come back, even after Excel has saved the file.
+- Objects from other programs in a workbook (a Word file, or a drawing embedded in Excel) don't show here, but are kept when you save. **Edit ▸ Data Tools ▸ Remove Embedded Objects** takes them out of the sheet.
 - They come back in the right cells after rows or columns were inserted, deleted or sorted in Excel. A structure whose SMILES was changed in Excel stays as Excel left it, with the SMILES showing.
 - Workbook settings and links made in Excel are kept on save: dates in workbooks that count from 1904 (an old Mac setting) show and save as they did in Excel, formulas that read other workbooks (`[1]Sheet1!A1`) keep their links for Excel to update, and array formulas entered with Ctrl+Shift+Enter keep filling their whole block.
 - **Save As** also writes a CSV file or an SD file (.sdf). A CSV file keeps only the values of the sheet showing, separated by commas, or by semicolons or tabs if **Edit ▸ Settings ▸ Documents, Sheets and Export ▸ CSV separator** says so. An SD file keeps the structures of the sheet showing (those of one column; any others only as SMILES) and its values.

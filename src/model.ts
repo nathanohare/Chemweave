@@ -9,7 +9,7 @@ import { arrowPoints, boxOf, gluePoint, paintedBox, ELBOW_STUB, turnsIn } from '
 import { followPins, shiftArrowPins, shiftPin } from './chem/pins';
 import { forgetGoneAtoms } from './chem/gone-atoms';
 import { sigmaBonds } from './chem/orbital-follow';
-import { SYMBOLS } from './chem/elements';
+import { SYMBOLS, nickelBeside } from './chem/elements';
 import { hybridsOnPage, hybridsPlain } from './chem/hybrid';
 import { inkPatch } from './design/ink';
 import type { EnergyData } from './design/energy';
@@ -27,6 +27,7 @@ import { labelCharge } from './label-charge';
 import { layoutText, ASCENT, PPT_ASCENT, PPT_SINGLE, type Measure } from './text/layout';
 import { arialWidth } from './text-metrics';
 import { cisTrans3d } from './chem/perspective';
+import { stereoAnchor, stereoSense } from './chem/stereo';
 import { drawnHaptoKekule, type HaptoKekule } from './chem/hapto-kekule';
 
 /**
@@ -380,7 +381,7 @@ export function isMetalAtom(a: Atom | undefined): boolean {
   // (a contracted group or an abbreviation is a metal when the atom it is bonded by is one, whatever its name: an AlCl3
   // contracted on an ether; those that only start like a metal are groups: MOM, Allyl, Ind)
   if (a.group || NICKNAMES[a.label]) { const head = atomLabelGraph(a, 1)?.atoms[0]; if (head && !head.dummy && isMetal(head.z)) return true; }
-  return !NICKNAMES[a.label] && metalLabel(a.label);
+  return !NICKNAMES[a.label] && (!!nickelBeside(a) || metalLabel(a.label));
 }
 
 /**
@@ -608,6 +609,8 @@ export interface StereoInfo {
    * drawing leaves such a label out rather than write one that says the wrong thing.
    */
   stale?(kind: 'a' | 'b', id: number): boolean;
+  /** For an R or S at an atom that gives its lone pair to a metal or boron: that atom, whether it is one of the groups the label is read by, and the free ligand's label (null: none; undefined: not known). */
+  countsMetal?(id: number): { metal: number; counted: boolean; free: string | null | undefined } | undefined;
   /** All the atoms `stale` is true of, asked once for a file rather than atom by atom. */
   staleAtoms?(): ReadonlySet<number>;
   /** The drawing is going to be swapped for another: gives back what was first read of it, which is of the other no longer. */
@@ -618,6 +621,8 @@ export interface StereoInfo {
   readonly settled?: boolean;
   /** True when some could not be worked out, so a file made of the drawing leaves those out (WriteOptions.staleStereoOut); not while they are only waited for. */
   readonly gaveUp?: boolean;
+  /** Atoms of structures the engine can't read (a carbon with five bonds): the labels they are to show are left out (stereoLeftOut). */
+  readonly unreadable?: ReadonlySet<number>;
 }
 
 /**
@@ -650,6 +655,7 @@ export function frozenStereo(info: StereoInfo | null, atoms: Iterable<number>, b
     ...(info.asFirst ? { asFirst: (kind: 'a' | 'b', id: number) => !!of(kind, id)?.asFirst } : {}),
     ...(info.stale ? { stale: (kind: 'a' | 'b', id: number) => !!of(kind, id)?.stale } : {}),
     version: info.version ?? 0,
+    ...(info.unreadable?.size ? { unreadable: new Set([...a.keys()].filter((id) => info.unreadable!.has(id))) } : {}),
   };
 }
 
@@ -2394,6 +2400,9 @@ export interface Frame {
   empty?: boolean;
 }
 
+/** What a step took away of structures and highlights (Doc.lastAtomsGone). */
+export interface AtomsGone { atoms: Map<number, number>; lit: Map<string, { id: number; bond?: true }>; alone: Map<number, Rect> }
+
 interface UndoEntry {
   label: string;
   before: Map<string, Entity | null>;
@@ -2472,7 +2481,7 @@ export class Doc {
    * Called as an undoable change finishes, with what it changed (and how those things were
    * before); changes made here join the same undo step (frames follow what they surround).
    */
-  beforeCommit: ((before: ReadonlyMap<string, Entity | null>) => void) | null = null;
+  beforeCommit: ((before: ReadonlyMap<string, Entity | null>, label: string) => void) | null = null;
   /** Called after what names atoms the change took away has let go of them (chem/gone-atoms.ts), with the shapes whose frame lists it changed (frames fit what they hold now). */
   afterForget: ((changed: ReadonlySet<number>) => void) | null = null;
   atoms = new Map<number, Atom>();
@@ -2551,6 +2560,111 @@ export class Doc {
     }
     return out;
   }
+  /**
+   * The atoms the last step took away while some of their structure stayed, each with the atom to know that
+   * structure by from now on (a slide's animations name a structure by one of its atoms): of what the atom held
+   * together, the largest part left, by its lowest id. `lit`: the same for a highlight, which is known by one of its
+   * highlighted atoms (`a` and the id) or, without any, bonds (`b` and the id), by the lowest of those left of it.
+   * `alone`: the box round the atoms of each structure taken away whole, by each of its atoms (but one that is an object or a piece of its own).
+   */
+  lastAtomsGone(): AtomsGone {
+    const out = new Map<number, number>(), lit = new Map<string, { id: number; bond?: true }>(), alone = new Map<number, Rect>();
+    const step = this.undoStack[this.undoStack.length - 1];
+    const gone = new Map<number, number[]>(), bonds = new Map<number, Bond>();
+    for (const [key, was] of step?.before ?? []) {
+      const id = Number(key.slice(1));
+      if (key[0] === 'a' && was && !this.atoms.has(id)) gone.set(id, []);
+      if (key[0] === 'b' && was && !this.bonds.has(id)) bonds.set(id, was as Bond);
+    }
+    if (!gone.size) { this.litGone(step, gone, bonds, lit); return { atoms: out, lit, alone }; }
+    for (const id of gone.keys()) {
+      // (a point in the middle of a ring holds the ring's atoms as a bond would)
+      for (const n of (step.before.get(`a${id}`) as Atom).multi ?? []) { gone.get(id)!.push(n); gone.get(n)?.push(id); }
+    }
+    for (const [key, was] of step.before) {
+      if (key[0] !== 'b' || !was) continue;
+      const { a1, a2 } = was as Bond;
+      gone.get(a1)?.push(a2);
+      gone.get(a2)?.push(a1);
+    }
+    this.litGone(step, gone, bonds, lit);
+    // (each part left with its size and lowest id, looked through once however many hydrogens it lost)
+    const parts = new Map<number, { low: number; size: number }>();
+    const partAt = (id: number): { low: number; size: number } => {
+      const had = parts.get(id);
+      if (had) return had;
+      const f = this.fragmentOf(id), part = { low: id, size: f.size };
+      for (const x of f) { parts.set(x, part); if (x < part.low) part.low = x; }
+      return part;
+    };
+    const seen = new Set<number>();
+    for (const start of gone.keys()) {
+      if (seen.has(start)) continue;
+      seen.add(start);
+      const lost = [start], left = new Set<number>();
+      // bounded: each atom taken away is put in the list once
+      for (let k = 0; k < lost.length; k++) for (const n of gone.get(lost[k])!) {
+        if (!gone.has(n)) { if (this.atoms.has(n)) left.add(n); } else if (!seen.has(n)) { seen.add(n); lost.push(n); }
+      }
+      let best: { low: number; size: number } | null = null;
+      for (const id of left) { const p = partAt(id); if (!best || p.size > best.size || (p.size === best.size && p.low < best.low)) best = p; }
+      if (best) { for (const id of lost) out.set(id, best.low); continue; }
+      if (lost.some((id) => { const a = step.before.get(`a${id}`) as Atom; return a.piece !== undefined || (a.ole && !a.ole.plain); })) continue;
+      const box = { x1: Infinity, y1: Infinity, x2: -Infinity, y2: -Infinity };
+      for (const id of lost) {
+        const { x, y } = step.before.get(`a${id}`) as Atom;
+        box.x1 = Math.min(box.x1, x); box.y1 = Math.min(box.y1, y); box.x2 = Math.max(box.x2, x); box.y2 = Math.max(box.y2, y);
+        alone.set(id, box);
+      }
+    }
+    return { atoms: out, lit, alone };
+  }
+  /** What is left of each highlight the step took atoms or bonds from (lastAtomsGone): highlighted atoms and bonds of one color and look that meet are one, atoms beside each other too. */
+  private litGone(step: UndoEntry | undefined, gone: ReadonlyMap<number, readonly number[]>, bonds: ReadonlyMap<number, Bond>, lit: Map<string, { id: number; bond?: true }>): void {
+    const look = (x: { highlight?: string; hl?: object } | undefined) => (x?.highlight ? x.highlight + JSON.stringify(x.hl ?? {}) : null);
+    // (each atom's highlighted bonds by their look: those taken away, and the lowest id of those left)
+    const at = new Map<number, Map<string, number[]>>(), left = new Map<number, Map<string, number>>();
+    for (const [id, b] of bonds) {
+      const mark = look(b);
+      if (mark) for (const end of [b.a1, b.a2]) { let l = at.get(end); if (!l) at.set(end, (l = new Map())); const same = l.get(mark); if (same) same.push(id); else l.set(mark, [id]); }
+    }
+    const leftAt = (end: number): Map<string, number> => {
+      let l = left.get(end);
+      if (!l) {
+        left.set(end, (l = new Map()));
+        for (const n of this.adj.get(end) ?? []) { const mark = look(this.bonds.get(n)); if (mark && n < (l.get(mark) ?? Infinity)) l.set(mark, n); }
+      }
+      return l;
+    };
+    const atomWas = (id: number) => (gone.has(id) ? (step!.before.get(`a${id}`) as Atom) : this.atoms.get(id));
+    const seen = new Set<string>();
+    for (const start of [...[...gone.keys()].map((id) => `a${id}`), ...[...bonds.keys()].map((id) => `b${id}`)]) {
+      const id = Number(start.slice(1)), mark = look(start[0] === 'a' ? atomWas(id) : bonds.get(id));
+      if (!mark || seen.has(start)) continue;
+      seen.add(start);
+      const lost = [start], ends = new Set<number>();
+      let atom = Infinity, bond = Infinity;
+      // bounded: each atom and bond taken away is put in the list once
+      for (let k = 0; k < lost.length; k++) {
+        const of = Number(lost[k].slice(1)), b = lost[k][0] === 'b' ? bonds.get(of)! : null;
+        // (a highlighted atom taken away: the ones it was bonded to, when they have its look)
+        for (const end of b ? [b.a1, b.a2] : [of, ...gone.get(of)!.filter((n) => look(atomWas(n)) === mark)]) {
+          if (ends.has(end)) continue;
+          ends.add(end);
+          if (look(atomWas(end)) === mark) {
+            if (!gone.has(end)) atom = Math.min(atom, end); else if (!seen.has(`a${end}`)) { seen.add(`a${end}`); lost.push(`a${end}`); }
+          }
+          for (const n of at.get(end)?.get(mark) ?? []) if (!seen.has(`b${n}`)) { seen.add(`b${n}`); lost.push(`b${n}`); }
+          bond = Math.min(bond, leftAt(end).get(mark) ?? Infinity);
+        }
+      }
+      // (of the same kind if there is one, or the other)
+      for (const key of lost) {
+        const asBond = key[0] === 'b' ? bond < Infinity : atom === Infinity;
+        if (asBond ? bond < Infinity : atom < Infinity) lit.set(key, asBond ? { id: bond, bond: true } : { id: atom });
+      }
+    }
+  }
   /** The last step on the undo list (to amend later only that step: Doc.amend's onto). */
   lastStep(): object | undefined { return this.undoStack[this.undoStack.length - 1]; }
   private redoStack: UndoEntry[] = [];
@@ -2604,7 +2718,7 @@ export class Doc {
       this.dropLoneCentres(tx.before);
       // arrow ends, lone pairs and charges stuck to atoms that moved go with them
       if (tx.before.size) followPins(this, tx.before);
-      if (tx.before.size && this.beforeCommit) this.beforeCommit(new Map(tx.before));
+      if (tx.before.size && this.beforeCommit) this.beforeCommit(new Map(tx.before), tx.label);
       // what still names an atom the change took away (a frame, a label, a reaction step) lets go of it
       if (tx.before.size) { const changed = forgetGoneAtoms(this, tx.before); if (changed.size && this.afterForget) this.afterForget(changed); }
     } finally {
@@ -2694,7 +2808,7 @@ export class Doc {
     try {
       fn();
       if (tx.before.size) followPins(this, tx.before);
-      if (tx.before.size && this.beforeCommit) this.beforeCommit(new Map(tx.before));
+      if (tx.before.size && this.beforeCommit) this.beforeCommit(new Map(tx.before), tx.label);
       if (tx.before.size) { const changed = forgetGoneAtoms(this, tx.before); if (changed.size && this.afterForget) this.afterForget(changed); }
     } finally {
       this.tx = null;
@@ -3246,7 +3360,9 @@ export class Doc {
     }
     if (n.x !== a.x || n.y !== a.y || patch.multi) {
       for (const bid of this.adj.get(id) ?? []) this.noteBondLength(this.bonds.get(bid)!);
-      for (const c of [...(this.centresOf.get(id) ?? [])]) this.updateAtom(c, {});
+      // (a point stands for atoms, never for other points: in a damaged file whose points name each other, following
+      // each one from the next doubled the work with every point, and a small file never finished opening)
+      if (!n.multi) for (const c of [...(this.centresOf.get(id) ?? [])]) this.updateAtom(c, {});
     }
   }
 
@@ -3372,6 +3488,17 @@ export class Doc {
   }
 
   /**
+   * A bond drawn along a chair's or boat's ring, a wedge or a plain bold, hashed or dashed one, says what the wavy bond the shape drew at the atom it is
+   * read for left open: that bond is plain now, its place still noted as not given.
+   */
+  setsWavy(now: Bond): void {
+    if (now.order !== 1 || now.display === 'solid' || now.display === 'wavy') return;
+    const wavy = [now.a1, now.a2].flatMap((at) => (this.adj.get(at) ?? []).map((bid) => this.bonds.get(bid)!).filter((w) => w.id !== now.id && w.a1 === at && w.shapeWavy && w.display === 'wavy'));
+    const at = wavy.length && this.ringThroughBond(now.id) && stereoSense(now) !== 'either' ? stereoAnchor(this, now) : null;
+    for (const w of wavy) if (w.a1 === at) this.updateBond(w.id, { display: 'solid', faceGuessed: true });
+  }
+
+  /**
    * Whether a wedge just drawn, or turned end for end, on a chair's bond to a group takes the note that its face is not
    * given (faceGuessed): from the ring to a group that starts with a double bond, a face from then on, plain again too.
    * To another group, or where either end can be the ring's, the note stays, and the wedge is read while it is there (ring-views.ts).
@@ -3397,6 +3524,7 @@ export class Doc {
     // as Bond.faceGuessed says)
     if (next.faceGuessed && ('display' in patch || (next.a1 === b.a2 && next.a2 === b.a1)) && next.order === 1 && !('faceGuessed' in patch)
       && (next.display === 'wedge' || next.display === 'hashWedge' || next.display === 'hollowWedge') && this.saysFace(next)) delete next.faceGuessed;
+    if ('display' in patch || next.a1 !== b.a1) this.setsWavy(next);
     if ('faceGuessed' in patch && !patch.faceGuessed) delete next.faceGuessed;
     if ('fileOrder' in patch && patch.fileOrder === undefined) delete next.fileOrder;
     if (!next.sigma) delete next.sigma;
@@ -3563,9 +3691,12 @@ export class Doc {
    * slide deck keeps each slide in a document of its own and swaps the one being edited into
    * this one, so the editor, the checks and the chemistry engine always work on this document.
    * Watchers, live stereo labels and the commit hook stay with this document.
+   * A step still open here (a drag going on) ends first, in the drawing it was made in: refusing it
+   * would leave the caller partway, with a tab or slide that no longer has its drawing.
    */
   swap(other: Doc): void {
-    if (this.tx || other.tx) throw new Error('Cannot swap documents in the middle of an edit');
+    if (other.tx) throw new Error('Cannot swap documents in the middle of an edit');
+    this.commit();
     // (the labels as first read go with their drawing: a slide swapped out would otherwise trust a file's
     // (S) again after its wedge was changed)
     // (those of things deleted or labelled by hand since stay: undo brings them back)
@@ -3939,26 +4070,31 @@ export class Doc {
   }
 }
 
-/** Whether a finished step leaves everything it touched as it was. */
 /**
  * The same data, whatever order their fields were set in (a run's { text, bold } and { bold, text }),
  * a field set to undefined counting as left out.
  */
 export function sameData(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
+  if (a === b || (a !== a && b !== b)) return true;
   if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
   if (Array.isArray(a) !== Array.isArray(b)) return false;
-  if (Array.isArray(a)) return a.length === (b as unknown[]).length && a.every((x, i) => sameData(x, (b as unknown[])[i]));
+  if (Array.isArray(a)) {
+    // (by its indexes: every() passes over an array's holes)
+    if (a.length !== (b as unknown[]).length) return false;
+    for (let i = 0; i < a.length; i++) if (!sameData(a[i], (b as unknown[])[i])) return false;
+    return true;
+  }
   const ka = Object.keys(a).filter((k) => (a as Record<string, unknown>)[k] !== undefined);
   const kb = Object.keys(b).filter((k) => (b as Record<string, unknown>)[k] !== undefined);
   return ka.length === kb.length && ka.every((k) => sameData((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
 }
 
+/** Whether a finished step leaves everything it touched as it was. (Compared field by field: written out as text, a video on a slide would be copied twice at every move.) */
 function unchanged(tx: UndoEntry): boolean {
   for (const [key, was] of tx.before) {
     const now = tx.after.get(key) ?? null;
     if (was === now) continue;
-    if (!was || !now || JSON.stringify(was) !== JSON.stringify(now)) return false;
+    if (!was || !now || !sameData(was, now)) return false;
   }
   return true;
 }

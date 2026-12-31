@@ -122,7 +122,7 @@ describe('A ribbon or panel box when its tab or window is left', () => {
     const none = () => undefined;
     // the app's own hook for leaving a tab
     const leave = fromMain<WorkspaceHooks['leave']>('  leave: (tab) => {\n', '\n  },\n', (c) => `const hooks = {\n${c}};`, 'hooks.leave', {
-      leaveTypedBox, outlineView: { shown: false }, closeTemplateWindow: none, canvasFont: null, closeChartPaneNow: none, finishTab: none, keepSplitPicture: none,
+      dropSlideDrags: none, leaveTypedBox, outlineView: { shown: false }, closeTemplateWindow: none, canvasFont: null, closeChartPaneNow: none, finishTab: none, keepSplitPicture: none,
       ws: { besideOf: () => null, pane: null }, sheetMode: null, docMode: null, modeTool: {}, editor: { toolName: 'select' }, renderer: { view: {} },
     });
     const hooks: WorkspaceHooks = {

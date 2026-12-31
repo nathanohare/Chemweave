@@ -13,6 +13,7 @@ import type { TextRun } from '../model';
 import { DEFAULT_STYLE, citeFormat, type CiteFormat } from './cite-styles';
 import type { CiteLive, RefLink } from './live-cites';
 import { mathSymbol } from './math';
+import { parseRev } from './revisions';
 import { after } from '../regex-behind';
 import { charOfNumber } from '../text/char-number';
 import { withoutBom } from '../text/bom';
@@ -89,7 +90,7 @@ export function cleanRef(r: Partial<Record<keyof Reference, unknown>>): Referenc
   const out = blankRef(type, id);
   let authors = r.authors;
   if (typeof authors === 'string') authors = splitAuthors(authors);
-  out.authors = Array.isArray(authors) ? authors.filter((a) => a !== null && a !== undefined).map((a) => String(a).trim()).filter(Boolean) : [];
+  out.authors = Array.isArray(authors) ? authors.filter((a) => a !== null && a !== undefined).map((a) => notApart(String(a).trim())).filter(Boolean) : [];
   for (const f of TEXT_FIELDS) {
     const v = r[f];
     out[f] = v === null || v === undefined || typeof v === 'object' ? '' : String(v).trim();
@@ -137,6 +138,8 @@ export function groupName(author: string): string | null {
  */
 export function groupAuthor(name: string): string {
   const n = name.replace(/[{}]/g, '').trim();
+  // (what stands for the authors left out is no group)
+  if (REST.test(n)) return ET_AL;
   return n && surname(n) !== n ? `{${n}}` : n;
 }
 
@@ -146,6 +149,7 @@ export function groupAuthor(name: string): string {
  * family name). One with initials ("Doe J", "J. Doe") is a person's whole name, and is read as one.
  */
 export function familyAlone(family: string): string {
+  if (REST.test(family.trim())) return ET_AL;
   if (family.includes(',')) return family;
   const n = family.replace(/[{}]/g, '').replace(/\s+/g, ' ').trim(), last = surname(n);
   const withInitials = /^\p{Lu}\./u.test(n) || (n.startsWith(`${last} `) && !n.endsWith(` ${last}`));
@@ -183,6 +187,14 @@ export function splitAuthors(text: string): string[] {
 
 /** What stands for the authors a list leaves out, as its last author. */
 const ET_AL = 'et al.';
+/** ... as other programs write it. */
+const REST = /^(?:et\.? al\.?|and others)$/i;
+/** Whether an author's two names are what stands for the authors left out, taken apart by another program ("al., et", "others, and"). */
+const restApart = (family: string, given: string): boolean => /^(?:al\.?|others)$/i.test(family.trim()) && /^(?:et\.?|and)$/i.test(given.trim());
+/** An author's name in one, "al., et" as "et al.". */
+const notApart = (name: string): string => { const k = name.indexOf(','); return k > 0 && restApart(name.slice(0, k), name.slice(k + 1)) ? ET_AL : name; };
+/** A person as an author, "Last, First", from the two names another program keeps. */
+export const personAuthor = (family: string, given: string): string => (restApart(family, given) ? ET_AL : given.trim() ? `${family}, ${given}`.trim().replace(/,$/, '') : familyAlone(family));
 /** The authors named, and whether the list ends with "et al." for the rest. */
 export function namedAuthors(authors: string[]): { named: string[]; more: boolean } {
   const more = authors.length > 1 && /^et al\.?$/i.test(authors[authors.length - 1].trim());
@@ -202,11 +214,17 @@ const ACRONYM = /^(?:[A-Z][A-Z&]+|(?:[A-Z]\.){3,}|(?:U\. ?S\.|U\. ?K\.|E\. ?U\.|
 const OF_COUNTRY = /^(?:U\. ?S\.|U\. ?K\.|E\. ?U\.|U\. ?N\.|US|UK|EU|UN) (?:.* )?(?:Office|Service|Survey|Bureau|Cent(?:er|re)|Pharmacopeia|Dept\.?|Board|Authority|Program(?:me)?)(?= |$)/;
 
 /** An institution's name in another language, by its first word: Institut d'Example, Università di Example; but Banco M. J. is a person's, with initials. */
-const INSTITUTION = /^(?:[Ll]['’])?(?:Institut|Instituto|Istituto|Instytut|Universit[éàe]|Universität|Universidade?|Uniwersytet|Laboratoire|Laboratorio|Laboratório|Hôpital|Hospital|Ospedale|Observatoire|Osservatorio|Observatorio|Société|Sociedade?|Società|Fondation|Fundación|Fundação|Fondazione|Ministère|Ministerio|Ministério|Ministero|Comité|Conseil|Consiglio|Consejo|Académie|Academia|Accademia|Akademie|Gesellschaft|Compagnie|Fédération|Politecnico) \S|^(?:[Ll]['’])?(?:[EÉ]cole|Escuela|Escola|Scuola|Grupp?o|Groupe|Banco|Banque|[EÉ]quipe|Equipo|Museo|Musée|Verein|Verband) (?!\p{Lu}\.[ -]?(?:\p{Lu}\.?[ -]?){0,3}(?:(?:Jr|Sr|II|III|IV|MD|M\.D|Ph\.?D|PHD)\.?)?$)\S/u;
-/** The same words that are also family names, before initials with no points: Banco MJ, Escola J A Jr. (Banco BCP is a bank). */
-const PERSON_LIKE = /^(?:Banco|Escuela|Escola|Scuola) \p{Lu}(?:[ -]?\p{Lu}| \p{Lu} \p{Lu})?(?: (?:Jr|Sr|II|III|IV|MD|M\.D|Ph\.?D|PHD)\.?)?$/u;
+const INSTITUTION = /^(?:[Ll]['’])?(?:Institut|Instituto|Istituto|Instytut|Universit[éàe]|Universität|Universidade?|Uniwersytet|Laboratoire|Laboratorio|Laboratório|Ospedale|Observatoire|Osservatorio|Observatorio|Société|Sociedade?|Società|Fondation|Fundación|Fundação|Fondazione|Ministère|Ministerio|Ministério|Ministero|Comité|Conseil|Consiglio|Consejo|Académie|Academia|Accademia|Akademie|Gesellschaft|Compagnie|Fédération|Politecnico) \S|^(?:[Ll]['’])?(?:[EÉ]cole|Escuela|Escola|Scuola|Grupp?o|Groupe|Banco|Banque|[EÉ]quipe|Equipo|Museo|Musée|Verein|Verband|Hospital|Hôpital) (?!\p{Lu}\.[ -]?(?:\p{Lu}\.?[ -]?){0,3}(?:(?:Jr|Sr|II|III|IV|MD|M\.D|Ph\.?D|PHD)\.?)?$)\S/u;
+/** The same words that are also family names, before initials with no points: Banco MJ, Escola J A Jr., L'Hospital G (Banco BCP is a bank). */
+const PERSON_LIKE = /^(?:Banco|Escuela|Escola|Scuola|(?:[Ll]['’])?H(?:os|ô)pital) \p{Lu}(?:[ -]?\p{Lu}| \p{Lu} \p{Lu})?(?: (?:Jr|Sr|II|III|IV|MD|M\.D|Ph\.?D|PHD)\.?)?$/u;
+/** A suffix after a comma at the end of a name. */
+const SUFFIX_AFTER = /, ?(?:Jr|Sr|II|III|IV|2nd|3rd|\dth)\.?$/i;
 /** Whether a name is an institution's by its first word. */
-const isInstitution = (name: string): boolean => INSTITUTION.test(name) && !PERSON_LIKE.test(name);
+function isInstitution(nameIn: string): boolean {
+  // (a no-break space between initials, and a suffix after a comma: Hospital F. G., Hospital F, Jr.)
+  const name = nameIn.replace(/[\u00a0\u2009\u202f]/g, ' ').replace(SUFFIX_AFTER, '');
+  return INSTITUTION.test(name) && !PERSON_LIKE.test(name);
+}
 
 /** Whether a name reads as a group's: with a word only a group's name has, or an acronym (IUPAC, NIOSH-CDC, U.S. EPA). */
 export const groupLike = (name: string): boolean => isInstitution(name.trim()) || GROUP_WORD.test(name) || ACRONYM.test(name.trim()) || OF_COUNTRY.test(name.trim());
@@ -215,6 +233,10 @@ export const groupLike = (name: string): boolean => isInstitution(name.trim()) |
 export function surname(author: string): string {
   const a = author.trim(), group = groupName(a);
   if (group !== null) return group;
+  if (REST.test(a)) return a;
+  // (a suffix after initials that follow the family name, "Smith JA, Jr.": as without its comma)
+  const early = a.replace(SUFFIX_AFTER, '');
+  if (early !== a && !early.includes(',') && /\s/.test(early) && areInitials(early.split(/\s+/).pop()!)) return surname(early);
   if (a.includes(',')) return a.split(',')[0].trim();
   // (U. S. LEE, with a space between, is a person's)
   if (groupLike(a) && (GROUP_WORD.test(a) || isInstitution(a) || OF_COUNTRY.test(a) || !/^[A-Z]\. [A-Z]\. /.test(a))) return a;
@@ -254,6 +276,15 @@ export function describe(r: Reference): string {
 
 const titleKey = (r: Pick<Reference, 'title'>) => r.title.trim().toLowerCase();
 const doiKey = (r: Pick<Reference, 'doi'>) => normaliseDoi(r.doi).toLowerCase();
+/**
+ * What tells a reference with no title and no DOI from others: all it says ('' for one that says too little
+ * to know it by: at least a journal or publisher with a volume or pages, an address, or its text as typed).
+ */
+const untitledKey = (r: Reference): string => {
+  const k = (t: string | undefined) => (t ?? '').trim().toLowerCase();
+  if (!k(r.url) && !k(r.typed) && !((k(r.journal) || k(r.publisher)) && (k(r.volume) || k(r.pages)))) return '';
+  return JSON.stringify([r.type, r.authors.map(k), ...[r.journal, r.year, r.volume, r.issue, r.pages, r.url, r.publisher, r.note, r.typed].map(k)]);
+};
 
 /** One way to read an author's name: the last word of the family name, and the given names' initials. */
 interface NameRead { last: string; initials: string }
@@ -329,19 +360,23 @@ class RefIndex {
 /**
  * A reference already in the list that is the same one: the same DOI, or without a DOI the same title and
  * year, unless their first authors, volumes or first pages differ (two people's "Introduction" of one
- * year are two works, and so are one person's in two places). To ask about many, see `duplicateFinder`.
+ * year are two works, and so are one person's in two places). One with neither is the same as one that says
+ * all the same. To ask about many, see `duplicateFinder`.
  */
 export function findDuplicate(refs: Reference[], r: Reference): Reference | null {
   const doi = doiKey(r);
   if (doi) return refs.find((x) => doiKey(x) === doi) ?? null;
   const title = titleKey(r);
-  return title ? new RefIndex(refs.filter((x) => x.year === r.year && titleKey(x) === title)).find(r) : null;
+  if (title) return new RefIndex(refs.filter((x) => titleKey(x) === title && x.year === r.year)).find(r);
+  const all = untitledKey(r);
+  return (all && refs.find((x) => x.year === r.year && !titleKey(x) && !doiKey(x) && untitledKey(x) === all)) || null;
 }
 
 /** `findDuplicate` against one list, made quicker for asking about many references: true when a reference is already in `refs`. */
 export function duplicateFinder(refs: Reference[]): (r: Reference) => boolean {
   const index = new RefIndex(refs);
-  return (r) => !!index.find(r);
+  const untitled = new Set(refs.flatMap((r) => (titleKey(r) || doiKey(r) ? [] : [untitledKey(r)])).filter((k) => k));
+  return (r) => (titleKey(r) || doiKey(r) ? !!index.find(r) : untitled.has(untitledKey(r)));
 }
 
 /** Each reference's id mapped to that of the first in the list that is the same work (its own when none is). */
@@ -633,7 +668,7 @@ export function fromCrossref(m: Json): Reference {
   const authors: string[] = [];
   for (const a of arr(m.author) as Json[]) {
     const family = untaggedAll(str(a?.family)), given = untaggedAll(str(a?.given)), group = untaggedAll(str(a?.name));
-    if (family) authors.push(given.trim() ? `${family}, ${given}`.trim() : familyAlone(family));
+    if (family) authors.push(personAuthor(family, given));
     else if (group) authors.push(groupAuthor(group));
   }
   const dated = [m['published-print'], m['published-online'], m.issued].find((d) => d && typeof d === 'object' && arr((d as Json)['date-parts']).length) as Json | undefined;
@@ -815,6 +850,8 @@ export function delatex(text: string): string {
     .replace(/\\([A-Za-z]+)\ue012?\s*/g, (cmd, k: string) => latexChar(k) ?? cmd);
   const math = (all: string, m: string, at: number, whole: string) => (isTwoPrices(all, whole[at + all.length]) ? all : plain(m));
   t = t.replace(/\ue010([^\ue010\ue011]*)\ue011/g, (_m, m: string) => plain(m)).replace(/\$\$?([^$]*)\$\$?/g, math).replace(/\\textsuperscript\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g, raised);
+  // (a sign raised with no math signs around it, R^\bullet, R^{\bullet})
+  t = t.replace(/\^(?:\\(?:bullet|cdot|ast|circ|prime|d?dagger)(?![A-Za-z])|\{\\(?:bullet|cdot|ast|circ|prime|d?dagger)\})/g, plain);
   t = t.replace(/\\([A-Za-z]+)\ue012?(\s*)/g, (_m, k: string, space: string) => { const c = latexChar(k); return c === undefined ? '' : c + space; });
   // small spaces, and marks that only say where a word may break
   t = t.replace(/\\[,;: ]/g, ' ').replace(/\\[-/!]/g, '');
@@ -882,7 +919,7 @@ function bibtexNames(field: string): string[] {
     const whole = n[0] === '{' && shut === from + all.trimEnd().length - 1;
     // (a family name of several words is in braces: Johannes {van der Waals})
     const family = /\s(\{[^\\{}][^{}]*\})$/.exec(n);
-    if (last && names.length && n === 'others') names.push(ET_AL);
+    if (last && names.length && (n === 'others' || REST.test(n))) names.push(ET_AL);
     else if (whole) names.push(groupAuthor(plain(n)));
     else if (family && !n.includes(',')) names.push(`${plain(family[1])}, ${plain(n.slice(0, family.index))}`);
     else names.push(flipName(plain(n)));
@@ -950,7 +987,7 @@ export function parseBibtex(text: string): Reference[] {
 interface RisEntry { tags: Record<string, string>; AU: string[] }
 
 /** An AU line as an author: "Last, First" as it is; with no comma, a group's name ("Example and Sample") and a family name that starts with a small letter ("van der Example") are cited whole. */
-const risAuthor = (name: string): string => (name.includes(',') ? name : /\s(?:and|&|of|for)\s/i.test(name) ? groupAuthor(name) : /^\p{Ll}/u.test(name) ? familyAlone(name) : name);
+const risAuthor = (name: string): string => (REST.test(name.trim()) ? ET_AL : name.includes(',') ? name : /\s(?:and|&|of|for)\s/i.test(name) ? groupAuthor(name) : /^\p{Ll}/u.test(name) ? familyAlone(name) : name);
 
 function risRef({ tags: e, AU }: RisEntry): Reference {
   const type = ({ JOUR: 'article', JFULL: 'article', EJOUR: 'article', BOOK: 'book', CHAP: 'chapter', THES: 'thesis', ELEC: 'web' } as Record<string, RefType>)[e.TY] ?? 'misc';
@@ -1283,20 +1320,39 @@ export function bibLabel(n: number, style?: CiteStyle | CiteFormat): string {
 /**
  * The references cited, in citation order, each as the style prints it; or, while Zotero's
  * bibliography (or a manager's bibliography kept as Word had it) is up to date (the same
- * references cited, in the same order), its own entries.
+ * references cited, in the same order), its own entries. `id`: which bibliography of the text, where it has several: each shows the entries
+ * it was kept with (a deleted EndNote one beside a live Mendeley Cite one), and one kept with none those of another still in the text.
  */
-export function bibliography(t: Citing, gone?: (r: TextRun) => boolean): BibEntry[] {
+export function bibliography(t: Citing, gone?: (r: TextRun) => boolean, id?: number): BibEntry[] {
+  return bibliographies(t, gone)(id);
+}
+
+/** Each bibliography of a text, by its object (as `bibliography`): what they share is found once, however many there are. */
+export function bibliographies(t: Citing, gone?: (r: TextRun) => boolean): (id?: number) => BibEntry[] {
   const style = formatOf(t);
   const numbers = citationNumbers(t, gone);
   const byId = new Map((t.references ?? []).map((r) => [r.id, r]));
-  const cited = [...numbers.keys()];
-  const zotero = Object.values(t.objects).find((o) => o.kind === 'bib' && o.live?.entries && o.live.for === cited.join(' '))?.live?.entries;
-  if (zotero) return zotero.map((e, i) => ({ n: i + 1, ref: byId.get(cited[i]) ?? byId.get(cited[0]) ?? blankRef(), label: e.label, pieces: e.pieces, typed: false }));
-  return [...numbers.entries()].sort((a, b) => a[1] - b[1]).map(([id, n]) => {
+  const cited = [...numbers.keys()], key = cited.join(' ');
+  type Kept = { label: string; pieces: Piece[] }[];
+  const kept = new Map<number, Kept>();
+  for (const [k, o] of Object.entries(t.objects)) if (o.kind === 'bib' && o.live?.entries && o.live.for === key) kept.set(Number(k), o.live.entries);
+  const lists = new Map<Kept, BibEntry[]>();
+  const asKept = (entries: Kept): BibEntry[] => { const got = lists.get(entries) ?? entries.map((e, i) => ({ n: i + 1, ref: byId.get(cited[i]) ?? byId.get(cited[0]) ?? blankRef(), label: e.label, pieces: e.pieces, typed: false })); lists.set(entries, got); return got; };
+  const automatic = (): BibEntry[] => [...numbers.entries()].sort((a, b) => a[1] - b[1]).map(([id, n]) => {
     const ref = byId.get(id)!;
     const typed = ref.typed !== undefined;
     return { n, ref, label: bibLabel(n, style), pieces: typed ? [{ text: ref.typed! }] : formatReference(ref, style), typed };
   });
+  let rest: BibEntry[] | undefined;
+  return (id) => {
+    const own = id === undefined ? undefined : kept.get(id);
+    if (own) return asKept(own);
+    if (rest) return rest;
+    // (of several, one still in the text before one deleted with Track Changes)
+    const left = kept.size > 1 ? fieldOrder(t, (r) => parseRev(r.rev)?.kind === 'del').find((x) => kept.has(x)) : undefined;
+    const other = kept.get(left ?? [...kept.keys()][0]);
+    return (rest = other ? asKept(other) : automatic());
+  };
 }
 
 /** An entry's plain text. */
@@ -1312,6 +1368,13 @@ export function nameParts(a: string): Name {
   const group = groupName(a);
   if (group !== null) return { family: group, given: '', suffix: '', literal: true };
   const parts = a.split(',').map((s) => s.trim());
+  // ("Smith JA, Jr.": the initials after the family name, as surname reads it)
+  if (parts.length === 2 && NAME_SUFFIX.test(parts[1])) {
+    const words = parts[0].split(/\s+/);
+    let n = words.length;
+    while (n > 1 && areInitials(words[n - 1])) n--; // bounded: n goes down to 1
+    if (n < words.length) return { family: words.slice(0, n).join(' '), given: words.slice(n).map((w) => (/^\p{Lu}{1,3}$/u.test(w) ? [...w].map((c) => `${c}.`).join(' ') : w)).join(' '), suffix: parts[1], literal: false };
+  }
   if (parts.length < 2) return { family: a.trim(), given: '', suffix: '', literal: true };
   // (family, given, suffix: how EndNote, RIS files and Zotero's given names have it)
   if (parts.length === 3 && NAME_SUFFIX.test(parts[2]) && !NAME_SUFFIX.test(parts[1])) return { family: parts[0], suffix: parts[2], given: parts[1], literal: false };

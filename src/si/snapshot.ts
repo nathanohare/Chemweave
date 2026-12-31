@@ -11,7 +11,7 @@ import { fitStem, slugify } from './ids';
 import { zipInTurns, type PackFile } from './unpack-memory';
 import { SiProjectError, type SiProject } from './project';
 import { besideFolderOf, isSnapshotDocx } from './snapshot-docx';
-import { MemoryFolder, isAppFile, ownInSpecial, sharedSpecialFolder, type SiFolder } from './folder';
+import { MemoryFolder, isAppFile, isKeyFileName, ownInSpecial, sharedSpecialFolder, type SiFolder } from './folder';
 
 export const SNAPSHOTS_DIR = 'snapshots';
 const STORED = /\.(pdf|png|jpe?g|gif|zip|docx|xlsx|pptx|7z|gz|mp4|tif?f|webp)$/i;
@@ -72,7 +72,7 @@ async function snapshotList(p: SiProject): Promise<{ files: string[]; bytes: num
       // (Office's owner files, and the AI keys by any of their names, as packing leaves them out)
       // (the live link's port and key, live-link.json, are left out with the data folder that holds them,
       // which it marks as one: a file of that name elsewhere is the project's own)
-      if (e.name.startsWith('~$') || /^ai-keys\.json/i.test(e.name)) continue;
+      if (e.name.startsWith('~$') || isKeyFileName(e.name)) continue;
       // (a name with a backslash, which only a Mac or Linux folder can hold, would be read as a path
       // through the folder named before it, perhaps a link elsewhere: left out)
       if (e.name.includes('\\')) continue;

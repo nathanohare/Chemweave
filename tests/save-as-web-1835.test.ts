@@ -33,6 +33,8 @@ vi.mock('../src/io/files', async (orig) => ({
 import { newDocument } from '../src/document/document';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { freeName } from '../src/io/workspace-file';
+import * as closing from '../src/si/closing';
+import { ANSWER_MS, inTime } from '../src/keep/store';
 import { Doc } from '../src/model';
 import { Workspace, type WorkspaceHooks } from '../src/workspace';
 
@@ -240,7 +242,7 @@ describe('Save As in a browser onto a file open in another tab', () => {
     const said: string[] = [], released: unknown[] = [], asked: unknown[] = [], offered: string[] = [];
     const save = run<(tab: unknown, how: string, as: boolean, another?: boolean) => Promise<boolean>>(body('async function saveSiWeb('), {
       siWebStates: new Map([[p, st]]), flash: (m: string) => said.push(m), siWebSaveName: () => st.name, canSaveBack: () => true, canKeepHandles: () => false, mayWrite: async () => true, saveQuestionOpen: () => false, CHEMSI: { extension: 'chemsi' },
-      freeName, saveFileDialog: async (n: string) => { offered.push(n); return { name: 'Other.chemsi', ref: { kind: 'handle', handle: 'h' } }; }, siMode: { saved: async () => {} }, packWeb: async () => new Uint8Array(1), webTooBig: async () => null, writeFile: async () => {}, stampOf: async () => null, readWebStamp: async () => ({ now: null }),
+      freeName, PICK_WAIT_MS: 2000, saveFileDialog: async (n: string) => { offered.push(n); return { name: 'Other.chemsi', ref: { kind: 'handle', handle: 'h' } }; }, siTyped: async () => true, siMode: { saved: async () => {} }, packWeb: async () => new Uint8Array(1), webTooBig: async () => null, writeFile: async () => {}, stampOf: async () => null, webStampSoon: async () => ({ now: null }), webSlowNote: () => '', ...closing, inTime, ANSWER_MS,
       ws: { namesOpen: ['Example.chemsi', 'example (2).chemsi'], noteChange: () => {}, takeHandle: async (...a: unknown[]) => { released.push(a); return { replaced: ['the other tab'], end: () => { asked.push('over'); } }; }, askReplaced: async (t: unknown) => { asked.push(t, st.counter.dirty); } }, sameFile: async (x: unknown, y: unknown) => x === y, keepPrefs: { recoveryMinutes: 0 }, renderTabs: () => {}, updateTitle: () => {}, siWebKept: async () => ({ remove: async () => {} }),
     });
     expect(await save(tab, 'saved', true)).toBe(true);

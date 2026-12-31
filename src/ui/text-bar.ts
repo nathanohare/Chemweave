@@ -203,7 +203,7 @@ export function buildTextBar(bar: HTMLElement, ops: TextBarOps, opts: TextBarOpt
     if (rib && b && !open.hidden) {
       const r = b.getBoundingClientRect();
       open.style.left = `${Math.max(4, Math.min(r.left, innerWidth - open.offsetWidth - 4))}px`;
-      open.style.top = `${r.bottom + 2}px`;
+      open.style.top = `${Math.max(4, Math.min(r.bottom + 2, innerHeight - open.offsetHeight - 4))}px`;
     }
     if (rib && !open.hidden) watchCover();
     ops.resized?.();

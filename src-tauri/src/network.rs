@@ -16,8 +16,8 @@ pub fn path_on_network(path: String) -> bool {
     if is_share(&path) {
         return true;
     }
-    // (in full, as Windows itself makes a path before opening it: \folder and C:folder are on a drive too)
-    #[cfg(windows)]
+    // (in full, as it is made before it is opened: on Windows \folder and C:folder are on a drive too, and on
+    // macOS and Linux a path with no "/" before it is from the folder the app works in)
     let path = match std::path::absolute(&path) {
         Ok(p) => p,
         Err(_) => return true,
@@ -423,6 +423,22 @@ mod tests {
         let m = mount_lines("//jdoe@server/Data on /old on /Volumes/Data (smbfs, nodev, nosuid)\n/dev/disk3s1 on / (apfs, local, journaled)");
         assert!(on_share(Path::new("/Volumes/Data/a.cdxml"), &m, true));
         assert!(!on_share(Path::new("/Users/jdoe/a.cdxml"), &m, true));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_from_the_folder_the_app_works_in_is_followed_from_there() {
+        use std::os::unix::fs::symlink;
+        let dir = std::env::temp_dir().canonicalize().unwrap().join(format!("chemweave-network-from-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("real")).unwrap();
+        std::fs::write(dir.join("real/a.cdxml"), b"x").unwrap();
+        symlink("//server/share", dir.join("far")).unwrap();
+        let up = "../".repeat(std::env::current_dir().unwrap().canonicalize().unwrap().components().count() - 1);
+        let from_here = |p: &str| format!("{up}{}", dir.join(p).strip_prefix("/").unwrap().display());
+        assert!(super::path_on_network(from_here("far/a.cdxml")));
+        assert!(!super::path_on_network(from_here("real/a.cdxml")));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

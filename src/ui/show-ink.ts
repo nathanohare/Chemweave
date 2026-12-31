@@ -243,11 +243,11 @@ export class ShowInk {
     this.pressedType = e.pointerType ?? '';
     this.overlay.setPointerCapture?.(e.pointerId);
     const p = this.toSlide(e);
+    this.drawingOn = this.hooks.slide();
     if (this.tool === 'eraser') { this.erasing = true; this.erase(p); return; }
     if (this.tool !== 'pen' && this.tool !== 'highlighter') return;
     const hl = this.tool === 'highlighter';
     this.drawing = { tool: this.tool, color: hl ? this.highlightColour : this.penColour, width: hl ? HIGHLIGHT_WIDTH : PEN_WIDTH, pts: [p] };
-    this.drawingOn = this.hooks.slide();
     this.paint();
   }
 
@@ -255,6 +255,8 @@ export class ShowInk {
     // (the pointer can stay captured after the screen is covered: its hidden ink isn't erased or drawn on)
     if (this.covered) return;
     if (this.pressedBy !== null && e.pointerId !== this.pressedBy) return;
+    // (the show went on to another slide with the pointer still down: the stroke ends on its own slide, and the eraser touches no other)
+    if ((this.drawing || this.erasing) && this.drawingOn !== this.hooks.slide()) { this.commit(); return; }
     if (this.tool === 'eraser' && this.erasing && e.buttons & 1) { this.erase(this.toSlide(e)); return; }
     const d = this.drawing;
     if (!d) return;

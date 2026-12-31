@@ -16,6 +16,7 @@ import { writeNew, FileExists, extensionNote } from './files';
 import { type PngOptions } from './png';
 import { addFigure, setStereo, isFigureType, figureKind, FIGURE_TYPES, type Added, type FigureType } from './figures';
 import { figureAtoms } from './figure-kind';
+import { marksOf } from '../chem/pins';
 import { structureDoc } from '../sheet/structure-doc';
 import { installDom } from './engine';
 import { drawingObjects, compareDrawings, type CompareResult } from './compare';
@@ -60,7 +61,7 @@ async function startFrom(input: string, output: string, args: Args): Promise<{ d
  */
 async function addTo(d: Drawing, type: FigureType, settings: Args): Promise<Added> {
   // (a figure flipped in Word: only what is in it is turned over, not what is added)
-  Object.assign(d, asWordShows(d));
+  Object.assign(d, asWordShows(d, true));
   const had = new Set(d.doc.atoms.keys());
   if (!had.size || !d.record || (type !== 'newman' && type !== 'torsion')) return addFigure(d.doc, type, settings);
   // (the record as it is, for SD and SMILES files, which hold one record for each compound)
@@ -70,7 +71,8 @@ async function addTo(d: Drawing, type: FigureType, settings: Args): Promise<Adde
   const added = await addFigure(d.doc, type, settings);
   const doc = structureDoc(d.doc.contents(), d.doc.style);
   // (nor the first compound's chiral flag, which would be taken for this one's)
-  doc.bulk(() => { for (const id of shapes) if (doc.shapes.has(id)) doc.removeShape(id); for (const id of [...figureAtoms(doc), ...had]) if (doc.atoms.has(id)) doc.removeAtom(id); });
+  const gone = new Set([...figureAtoms(doc), ...had]);
+  doc.bulk(() => { for (const id of [...shapes, ...marksOf(doc, gone)]) if (doc.shapes.has(id)) doc.removeShape(id); for (const id of [...figureAtoms(doc), ...had]) if (doc.atoms.has(id)) doc.removeAtom(id); });
   for (const k of ['record', 'fields', 'numbered', 'numbering'] as const) delete d[k];
   d.each = doc.atoms.size ? [record, { name: `${type === 'newman' ? 'Newman projection' : 'Torsion chart'} structure`, doc, record: true }] : [record];
   return added;
@@ -332,7 +334,7 @@ export const FIGURE_TOOLS: FigureTool[] = [
       const output = resolve(str(args, 'output'));
       const format = outFormat(args, output);
       const { d, notes: readNotes } = await readOne(input, args);
-      const done = await setStereo(Object.assign(d, asWordShows(d)).doc, { structure: args.structure, flag: args.flag, groups: args.groups });
+      const done = await setStereo(Object.assign(d, asWordShows(d, true)).doc, { structure: args.structure, flag: args.flag, groups: args.groups });
       const notes = await saveTo(d, output, format, { overwrite: args.overwrite === true, inputs: [input] });
       return [...done, `Wrote ${output} (${format}).`, ...NOTE([...readNotes, ...notes])].join('\n');
     },
@@ -589,7 +591,7 @@ export async function runFigureCommand(command: string, rest: string[], v: Figur
         if (v.flag === undefined && v.groups === undefined) return usage('Give --flag, --groups, or both.');
         let groups: unknown;
         if (v.groups !== undefined) { try { groups = JSON.parse(v.groups); } catch { return usage('--groups must be JSON: [{"type": "and", "group": 1, "atoms": [2, 5]}].'); } }
-        const done = await setStereo(Object.assign(d, asWordShows(d)).doc, { structure: v.structure, flag: v.flag, groups });
+        const done = await setStereo(Object.assign(d, asWordShows(d, true)).doc, { structure: v.structure, flag: v.flag, groups });
         for (const x of done) log(x);
         await cliSave(d, output, format, { force: !!v.force, inputs: [input], ...writeOpts }, '', readNotes);
         return 0;

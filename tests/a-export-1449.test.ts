@@ -5,7 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../src/updates', async (orig) => ({ ...(await orig<typeof import('../src/updates')>()), findRelease: vi.fn(), publishedReleases: vi.fn(), appVersion: vi.fn(async () => '1.0.0') }));
+vi.mock('../src/updates', async (orig) => ({ ...(await orig<typeof import('../src/updates')>()), findRelease: vi.fn(), appVersion: vi.fn(async () => '1.0.0') }));
 vi.mock('../src/deck/slide-view', async (orig) => ({ ...(await orig<typeof import('../src/deck/slide-view')>()), paintSlide: () => {} }));
 
 import { zoomPicture } from '../src/deck/zoom';

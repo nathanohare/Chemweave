@@ -191,7 +191,8 @@ export function decodeDib(bmi: Uint8Array, bits: Uint8Array, alpha = false): Bit
   const tableAt = size;
   const palette: number[][] = [];
   if (bpp <= 8) {
-    const n = used || 1 << bpp;
+    // (no more colors than its pixels can name: a header can say millions, [MS-WMF] 2.2.2.3 ColorUsed)
+    const n = Math.min(used || 1 << bpp, 1 << bpp);
     const step = size === 12 ? 3 : 4;
     for (let i = 0; i < n && tableAt + i * step + 2 < bmi.length; i++) {
       const o = tableAt + i * step;
@@ -537,15 +538,35 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
   const SRCCOPY = 0xcc0020;
   // a bitmap is read only from its own record, and a picture decodes at most 50 million pixels in all
   let pixels = 0;
+  /** Whether there is room for `n` more pixels, which are counted then (one refused takes no room from the bitmaps after it). */
+  const room = (n: number): boolean => { if (!(pixels + n <= 50e6)) return false; pixels += n; return true; };
   // `fromTop`: the source rectangle is measured from the bitmap's upper left corner, as BitBlt, StretchBlt and AlphaBlend
   // measure it (their source is a device context); StretchDIBits and SetDIBitsToDevice count a bottom-up bitmap's rows from its bottom
   /** What bitmap records have made of one place, the last thing drawn: another there works on it (raster-op.ts). `at`: how long the picture was then. */
   let ground: (Ground & { place: string; w: number; h: number; clip: string | null; at: number }) | null = null;
+  /** What operations that take no bitmap have made of one place of the white page, before anything is drawn: a bitmap put there next is drawn on it. */
+  let page: (Ground & { place: string; clip: string | null }) | null = null;
   /** The brush's color, for an operation that takes it (a hatched one's as light as fill() shows it on white); null when there is none. */
   const brushColor = (): number[] | null => {
     if (s.brush.color === null) return null;
     const c = parseInt(s.brush.color.slice(1), 16);
     return [c >> 16, (c >> 8) & 255, c & 255].map((v) => Math.round(255 - (255 - v) * s.brush.opacity));
+  };
+  /** An operation that takes no bitmap but works on what is there (what is under it turned over, DSTINVERT; the brush XORed on, PATINVERT): on what the records before it made in the same place. On the white page nothing is drawn, but a bitmap put there next is drawn on what it left; over a drawing, which isn't known here, nothing. */
+  const onWhatIsThere = (place: M, op: number): void => {
+    if (pending) flush();
+    const key = mul(place, T).map(num).join(' ');
+    const under = ground && ground.at === body.length && ground.place === key && ground.clip === s.clip ? ground : null;
+    const r = rasterOp(op, brushColor());
+    if (r.idle || (!under && drawn)) return;
+    if (!under) {
+      if (page?.place !== key || page.clip !== s.clip) page = { rgba: new Uint8Array(4), blank: true, place: key, clip: s.clip };
+      combineAt(page, 0, r, page.rgba);
+      return;
+    }
+    if (!room(under.w * under.h)) return;
+    for (let i = 0; i < under.rgba.length; i += 4) combineAt(under, i, r, under.rgba);
+    body[body.length - 1] = `<image width="1" height="1" preserveAspectRatio="none" transform="matrix(${key})" href="data:image/png;base64,${base64(rgbaToPng(shownPixels(under), under.w, under.h))}"/>`;
   };
   /** Draw the bitmap `rgba` on `on` as a record with a mask does: its own operation where the mask is 1, the mask's where it is 0. False when the mask can't be read: then nothing is drawn, not all of it. */
   const masked = (on: Ground, rgba: Uint8Array, w: number, h: number, op: number, m: BlitMask, off: number, size: number): boolean => {
@@ -565,7 +586,7 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
     if (bmi.length < 16) return null;
     const head = u32(off + m.bmiOff), bpp = dv.getUint16(off + m.bmiOff + (head === 12 ? 10 : 14), true);
     const n = bpp === 1 ? dibPixels(bmi, bits) : null;
-    if (n === null || (pixels += n) > 50e6) return null;
+    if (n === null || !room(n)) return null;
     // (without its color table: the bits count, not the colors they stand for)
     const dib = decodeDib(bmi.subarray(0, Math.max(12, head)), bits);
     return dib?.kind === 'file' ? null : dib;
@@ -579,10 +600,10 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
     // (black, white or the brush, in all of it: no pixel of a bitmap the record has all the same is drawn)
     if (noBitmap(op) && (!mask || noBitmap(mask.back))) bmiSize = 0;
     if (!bmiSize && mask) {
-      // (the brush, black or white through a mask: a picture of it, a pixel for each unit; an operation that needs a bitmap does nothing)
-      const own = (o: number) => ([0x00, 0xff, 0xf0].includes(o) ? o : 0xaa);
+      // (the brush, its opposite, black or white through a mask: a picture of it, a pixel for each unit; an operation that needs a bitmap does nothing)
+      const own = (o: number) => ([0x00, 0xff, 0xf0, 0x0f].includes(o) ? o : 0xaa);
       const w = Math.max(1, Math.abs(dw)), h = Math.max(1, Math.abs(dh));
-      if ((own(op) === 0xaa && own(mask.back) === 0xaa) || (pixels += w * h) > 50e6) return;
+      if ((own(op) === 0xaa && own(mask.back) === 0xaa) || !room(w * h)) return;
       const rgba = new Uint8Array(w * h * 4);
       if (!masked({ rgba, blank: false }, rgba, w, h, own(op), { ...mask, back: own(mask.back) }, off, size)) return;
       put(`<image width="1" height="1" preserveAspectRatio="none" transform="matrix(${mul(place, T).map(num).join(' ')})" href="data:image/png;base64,${base64(rgbaToPng(rgba, w, h))}"/>`);
@@ -590,18 +611,20 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
       return;
     }
     if (!bmiSize) {
-      // no bitmap: fill the area with the brush, black or white
+      // no bitmap: fill the area with the brush, its opposite (NOTPATCOPY), black or white
       const [a, b, c, d, e, f] = place;
       const area = more.to ? `M${P(e, f)}L${P(e + a, f + b)}L${P(e + a + c, f + b + d)}L${P(e + c, f + d)}Z` : rectPath(dx, dy, dx + dw, dy + dh);
       if (op === 0x00) fill(area, { color: '#000000', opacity: 1 });
       else if (op === 0xff) fill(area, { color: '#ffffff', opacity: 1 });
       else if (op === 0xf0) fill(area);
+      else if (op === 0x0f) { const c = brushColor(); if (c) fill(area, { color: `#${c.map((v) => (255 - v).toString(16).padStart(2, '0')).join('')}`, opacity: 1 }); }
+      else if (op !== 0xaa && noBitmap(op)) onWhatIsThere(place, op);
       return;
     }
     if (bmiOff + bmiSize > size || bitsOff + bitsSize > size) return;
     const bmi = bytes.subarray(off + bmiOff, off + bmiOff + bmiSize), bits = bytes.subarray(off + bitsOff, off + bitsOff + bitsSize);
     const n = dibPixels(bmi, bits);
-    if (n === null || (pixels += n) > 50e6) return;
+    if (n === null || !room(n)) return;
     const dib = decodeDib(bmi, bits, !!blend?.perPixel);
     if (!dib) return;
     // (a part of the bitmap counted left or up from its corner is mirrored; with the destination counted that way too, it isn't.
@@ -660,6 +683,7 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
         const key = mul(place, T).map(num).join(' ');
         const under = ground && ground.at === body.length && ground.place === key && ground.w === w && ground.h === h && ground.clip === s.clip ? ground : null;
         const on = under ?? { rgba: new Uint8Array(rgba.length), blank: !drawn, place: key, w, h, clip: s.clip, at: 0 };
+        if (!under && !drawn && page?.place === key && page.clip === s.clip) for (let i = 0; i < on.rgba.length; i += 4) on.rgba.set(page.rgba, i);
         // (its operation told by its own byte: a flag such as CAPTUREBLT may stand beside it)
         if (mask) { if (!masked(on, rgba, w, h, op, mask, off, size)) return; }
         // (copied over whatever is there: the bitmap itself)
@@ -1075,7 +1099,7 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
         const bmi = inside ? bytes.subarray(o + u32(o + 16), o + u32(o + 16) + u32(o + 20)) : null, bits = inside ? bytes.subarray(o + u32(o + 24), o + u32(o + 24) + u32(o + 28)) : null;
         // (a pattern's pixels count toward the most a picture decodes, as its bitmaps' do)
         const n = bmi && bits ? dibPixels(bmi, bits) : null;
-        const dib = bmi && bits && n !== null && (pixels += n) <= 50e6 ? decodeDib(bmi, bits) : null;
+        const dib = bmi && bits && n !== null && room(n) ? decodeDib(bmi, bits) : null;
         let color = '#808080';
         if (dib?.kind === 'rgba') {
           const sum = [0, 0, 0];

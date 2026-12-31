@@ -617,22 +617,27 @@ export function ringThrough(sc: MScene, bid: string): string[] | null {
   return found;
 }
 
-/** Every ring of at most `limit` atoms through a bond. */
+const MOST_RING_STEPS = 200_000;
+
+/** Every ring through a bond of at most `limit` atoms besides its last one. */
 export function ringsThrough(sc: MScene, bid: string, limit = 7): string[][] {
   const b = sc.bonds.get(bid)!;
   const nbr = sc.nbr;
   const u = b.b, v = b.e;
   const out: string[][] = [];
   const path = [u];
+  // (atoms all bonded to one another have millions of rings: past this many steps, only the smaller ones are looked for)
+  let steps = 0;
   const walk = (x: string) => {
     if (path.length > limit) return;
     for (const y of nbr.get(x) ?? []) {
+      if (++steps > MOST_RING_STEPS) return;
       if (y === v && x !== u) out.push([...path, v]);
       else if (!path.includes(y) && y !== v) { path.push(y); walk(y); path.pop(); }
     }
   };
   walk(u);
-  return out;
+  return steps > MOST_RING_STEPS && limit > 3 ? ringsThrough(sc, bid, limit - 1) : out;
 }
 
 /** Do the bond orders alternate single/double all round this ring? */
@@ -647,6 +652,11 @@ export function alternating(sc: MScene, ring: string[]): boolean {
   return ords.every((o) => o === 1 || o === 2) && ords.includes(1) && ords.includes(2) && !ords.some((o, i) => o === ords[(i + 1) % ords.length]);
 }
 
+/** The rings of one size on one bond past which no larger one is looked for: no molecule has so many. */
+const MOST_RINGS = 60;
+/** The most atoms in a ring a double bond's inner line goes by. */
+const MOST_RING = 8;
+
 const dringMemo = new WeakMap<MScene, Map<string, string[] | null>>();
 
 /**
@@ -657,10 +667,15 @@ export function doubleRing(sc: MScene, bid: string): string[] | null {
   let memo = dringMemo.get(sc);
   if (!memo) dringMemo.set(sc, (memo = new Map()));
   if (memo.has(bid)) return memo.get(bid)!;
-  const rings = ringsThrough(sc, bid);
-  const alt = rings.filter((r) => alternating(sc, r));
-  const pool = alt.length ? alt : rings;
-  const best = pool.length ? pool.reduce((a, b) => (b.length < a.length ? b : a)) : null;
+  // (small rings first, so that among atoms all bonded to one another the thousands of larger ones aren't looked for)
+  let smallest: string[] | undefined, best: string[] | null = null;
+  for (let size = 3; size <= MOST_RING && !best; size++) {
+    const rings = ringsThrough(sc, bid, size - 1).filter((r) => r.length === size);
+    smallest ??= rings[0];
+    best = rings.find((r) => alternating(sc, r)) ?? null;
+    if (smallest && !best && size < 6 && rings.length > MOST_RINGS) break;
+  }
+  best ??= smallest ?? null;
   memo.set(bid, best);
   return best;
 }
@@ -685,8 +700,13 @@ function sideRef(sc: MScene, bid: string): string[] | null {
   const b = sc.bonds.get(bid)!, p0 = sc.nodes.get(b.b)!.p, p1 = sc.nodes.get(b.e)!.p;
   const at = (k: string) => sc.nodes.get(k)?.p;
   const there = (ks: string[]) => lean(ks, p0, p1, at) * (b.side ?? 0) > 0;
-  const rings = ringsThrough(sc, bid).filter(there);
-  let ref: string[] | null = rings.length ? rings.reduce((x, y) => (y.length < x.length ? y : x)) : null;
+  // (small rings first, as in doubleRing)
+  let ref: string[] | null = null;
+  for (let size = 3, many = false; size <= MOST_RING && !ref && !many; size++) {
+    const rings = ringsThrough(sc, bid, size - 1).filter((r) => r.length === size);
+    ref = rings.find(there) ?? null;
+    many = rings.length > MOST_RINGS;
+  }
   if (!ref) {
     const near = [...sc.nbr.get(b.b)!.filter((k) => k !== b.e), ...sc.nbr.get(b.e)!.filter((k) => k !== b.b)];
     const on = near.filter((k) => there([k]));

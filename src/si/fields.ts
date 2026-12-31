@@ -96,10 +96,10 @@ export const hrmsLineFormat = (settings: Record<string, unknown> | null | undefi
   return v === 'formula-first' || v === 'ion-last' || v === 'with-error' ? v : 'ion-first';
 };
 /** The 1D nucleus a report's nucleus field names: "13C" for "13C", "13C{1H}" and "¹³C" (an isotope, with a decoupling in
- *  braces or none, and nothing after it); else the field as written ("1H-13C HSQC", "13C DEPT-135", "Other NMR"). */
+ *  braces or none, and only "NMR" after it: "13C NMR"); else the field as written ("1H-13C HSQC", "13C DEPT-135", "Other NMR"). */
 export function reportNucleus(nucleus: string): string {
-  const m = /^\s*(\d{1,3}[A-Z][a-z]?)\s{0,3}(?:\{[^{}]{0,20}\})?\s*$/.exec(plainDigits(nucleus));
-  return m ? m[1] : nucleus;
+  const m = /^\s*(\d{1,3}[A-Z][a-z]?)(?:[\s-]{0,3}\{[^{}]{0,20}\}){0,4}(?:[\s-]{0,3}NMR)?\s*$/.exec(plainDigits(nucleus));
+  return m && !/^\d+D$/.test(m[1]) ? m[1] : nucleus;
 }
 export const NUCLEI = ['1H', '13C', '19F', '31P', '11B', '15N', '29Si', '2H', '77Se', '119Sn', '195Pt'] as const;
 export const SPECTRUM_TYPES = ['1H', '13C', '19F', '31P', '11B', 'Other NMR', '2D NMR', 'HPLC/SFC', 'IR', 'Other'] as const;
@@ -108,7 +108,7 @@ export const SPECTRUM_TYPE_LABELS: Record<string, string> = { '1H': '¹H NMR', '
 export const PLACEMENTS: Record<string, string> = { inline: 'Inline with compound', appendix: 'Spectra section', exclude: "Don't include in SI" };
 export const PHYSICAL_STATES = ['colorless oil', 'pale yellow oil', 'yellow oil', 'white solid', 'off-white solid', 'pale yellow solid', 'yellow solid', 'orange solid', 'red solid', 'brown solid', 'colorless crystals'] as const;
 export const IR_METHODS = ['ATR', 'neat', 'film', 'KBr'] as const;
-export const EE_METHODS = ['HPLC', 'SFC', 'GC'] as const;
+export const EE_METHODS = ['HPLC', 'UPLC', 'SFC', 'GC'] as const;
 export const TLC_VISUALIZATION = ['UV (254 nm)', 'KMnO₄', 'CAM', 'p-anisaldehyde', 'vanillin', 'phosphomolybdic acid (PMA)', 'ninhydrin', 'I₂', 'UV + KMnO₄', 'UV + CAM', 'UV + p-anisaldehyde'] as const;
 export const PURIFICATION_METHODS = ['flash column chromatography', 'column chromatography', 'preparative TLC', 'preparative HPLC', 'recrystallization', 'trituration', 'distillation', 'Kugelrohr distillation'] as const;
 export const STATIONARY_PHASES = ['SiO₂', 'Et₃N-deactivated SiO₂', 'Al₂O₃', 'basic Al₂O₃', 'C18 (reversed phase)', 'Florisil'] as const;
@@ -188,7 +188,7 @@ export const LIBRARY_FIELDS: readonly FieldDef[] = [
     // (empty: the sodium D line, 589 nm, printed [α]D, as every project saved before had it)
     num('wavelength', 'λ', { placeholder: 'D line', suffix: 'nm', info: 'The wavelength the rotation was measured at, such as 546: it prints as [α]₅₄₆. Leave it empty for the sodium D line (589 nm), which prints as [α]D. Versions of Chemweave from before this box print every value as [α]D.' }),
     num('temperature', 'T', { placeholder: '20', suffix: '°C' }),
-    num('c', 'c', { placeholder: '1.0' }), text('solvent', 'Solvent', { placeholder: 'CHCl₃' }),
+    num('c', 'c', { placeholder: '1.0', info: 'The concentration in g per 100 mL, as optical rotations are given: 10 mg/mL is 1.0. Import SI converts other units to it.' }), text('solvent', 'Solvent', { placeholder: 'CHCl₃' }),
   ], filledParts: ['value', 'c', 'solvent'] },
   { key: 'ee', label: 'Enantiomeric excess / ratio', kind: 'parts', parts: [
     text('value', 'ee or er', { placeholder: '94% ee  or  97:3 er' }),

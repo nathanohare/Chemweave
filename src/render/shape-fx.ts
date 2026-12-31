@@ -7,7 +7,9 @@ import polygonClipping from 'polygon-clipping';
 import type { Vec } from '../geom';
 import type { BevelKind, Shape } from '../model';
 import { flatten, inkOutline, isPenId } from '../design/geo';
+import { maxOf } from '../io/min-max';
 import { clipHalf, fillShade, signedArea, lineClear } from './fills';
+import { EdgeField, halfOf, heavyOutlines } from './fx-field';
 import { minus, moveMP, outlineArea, polysMP, regionOf, rgba, type FxPaint, type MP, type Region } from './highlight-fx';
 
 /** Eight ways round, for growing and shrinking an outline, from `turn` (radians). */
@@ -20,6 +22,8 @@ const around = (turn: number): Vec[] => Array.from({ length: 8 }, (_, i) => ({ x
 export function offsetArea(area: MP, g: number): MP {
   if (!area.length || Math.abs(g) < 1e-6) return area;
   // (now and then the clipping can't put a round outline's pieces together: the same a little further round works)
+  const quick = g < 0 && takenIn(area, -g);
+  if (quick) return quick;
   if (g > 0) try { return grownArea(area, g); } catch { /* moved eight ways instead */ }
   for (const turn of [0, 0.1, 0.23]) {
     const moved = around(turn).map((d) => moveMP(area, { x: d.x * Math.abs(g), y: d.y * Math.abs(g) }));
@@ -28,6 +32,28 @@ export function offsetArea(area: MP, g: number): MP {
     } catch { /* tried again */ }
   }
   return area;
+}
+
+/**
+ * A plain outline that turns one way all round (an ellipse, a rounded rectangle) taken in by `g`, the same as moved eight
+ * ways and overlapped: each edge goes in as far as the move that takes it furthest, so it is cut along each edge once,
+ * many times faster. Null for any other area.
+ */
+function takenIn(area: MP, g: number): MP | null {
+  if (area.length !== 1 || area[0].length !== 1) return null;
+  const { p, out } = edgesOut(area[0][0], false);
+  // (each cut goes over all that is left: an outline of very many points is quicker overlapped)
+  if (!p.length || p.length > 1000 || out.some((e, i) => { const n = out[(i + 1) % out.length]; return (e.x * n.y - e.y * n.x) * (signedArea(p) > 0 ? 1 : -1) < -1e-9 || e.x * n.x + e.y * n.y < 0; })) return null;
+  const ways = around(0);
+  let left = p;
+  for (const [i, e] of out.entries()) {
+    const n = { x: -e.x, y: -e.y }, by = g * maxOf(ways.map((d) => d.x * n.x + d.y * n.y));
+    left = clipHalf(left, n, p[i].x * n.x + p[i].y * n.y + by);
+    if (left.length < 3) return [];
+  }
+  // (corners a hair apart that should be level make the cutter fail: each to a millionth of a point, once)
+  const r = left.map((v): Vec => ({ x: Math.round(v.x * 1e6) / 1e6, y: Math.round(v.y * 1e6) / 1e6 })).filter((v, i, all) => { const u = all[(i + all.length - 1) % all.length]; return u.x !== v.x || u.y !== v.y; });
+  return r.length < 3 ? [] : polysMP([r]);
 }
 
 /** An outline's points, each once, with the way out of the area (a unit vector) from the edge that starts at each. */
@@ -150,6 +176,12 @@ function strokeArea(s: Shape, polys: Vec[][], area: MP, width: number): MP {
   return minus(offsetArea(area, width / 2), offsetArea(area, -width / 2));
 }
 
+/** The same of an outline too heavy to clip as polygons (`field`: the distance to it). */
+function heavyStroke(s: Shape, polys: Vec[][], field: EdgeField, width: number): Region {
+  if (width <= 0) return [];
+  return isPenId(s.geo) ? polys.flatMap((p) => flatten(inkOutline(p, width))) : field.band(width / 2, -width / 2);
+}
+
 /**
  * A shape's effects as filled areas. `polys` is its outline (unturned), `colour` its fill
  * colour (a soft edge fades it out, the reflection is drawn in it), `width` its line's width
@@ -157,8 +189,10 @@ function strokeArea(s: Shape, polys: Vec[][], area: MP, width: number): MP {
  */
 export function shapeFx(s: Shape, polys: Vec[][], colour: string, width = s.lineWidth ?? 1): ShapeFxPaints {
   const out: ShapeFxPaints = { under: [], fill: null, over: [] };
-  const area = outlineArea(polys);
-  if (!area.length) return out;
+  // (outlines too heavy to clip as polygons: each area below is a contour of the distance to them instead)
+  const field = polys.length && heavyOutlines(polys) ? new EdgeField(polys, (s.glow?.size ?? 0) + width + 1) : null;
+  const area = field ? [] : outlineArea(polys);
+  if (!field && !area.length) return out;
   const solid = 1 - Math.max(0, Math.min(1, s.transparency ?? 0));
 
   if (s.reflection && s.reflection.opacity > 0 && s.reflection.size > 0) {
@@ -169,7 +203,7 @@ export function shapeFx(s: Shape, polys: Vec[][], colour: string, width = s.line
     // strips as it stands, from its bottom edge up; a point at height y shows at `turn` - y)
     const h = y2 - y1, turn = 2 * y2 + (r.dist ?? 0);
     const filled = !!s.filled || !!s.picFill, ink = filled ? colour : s.color ?? '#000000';
-    const whole = regionOf(filled ? area : strokeArea(s, polys, area, width));
+    const whole = field ? (filled ? polys : heavyStroke(s, polys, field, width)) : regionOf(filled ? area : strokeArea(s, polys, area, width));
     const many = !!s.picFill || !!fillShade(s), paints: FxPaint[] = [];
     const n = 16, reach = h * Math.min(1, r.size);
     for (let i = 0; i < n; i++) {
@@ -185,14 +219,14 @@ export function shapeFx(s: Shape, polys: Vec[][], colour: string, width = s.line
   if (s.glow && s.glow.size > 0 && s.glow.transparency < 1) {
     const g = s.glow, n = 10;
     let inner = area;
-    const rings: { area: MP; alpha: number }[] = [];
+    const rings: { area: Region; alpha: number }[] = [];
     for (let i = 1; i <= n; i++) {
-      const outer = offsetArea(area, (g.size * i) / n);
-      rings.push({ area: minus(outer, inner), alpha: (1 - g.transparency) * (1 - (i - 0.5) / n) ** 1.6 });
+      const outer = field ? [] : offsetArea(area, (g.size * i) / n);
+      rings.push({ area: field ? field.band((g.size * i) / n, (g.size * (i - 1)) / n) : regionOf(minus(outer, inner)), alpha: (1 - g.transparency) * (1 - (i - 0.5) / n) ** 1.6 });
       inner = outer;
     }
     for (const r of rings.reverse()) {
-      const region = regionOf(r.area);
+      const region = r.area;
       if (region.length && r.alpha > 0.002) out.under.push({ region, colour: rgba(g.color, r.alpha) });
     }
   }
@@ -202,13 +236,13 @@ export function shapeFx(s: Shape, polys: Vec[][], colour: string, width = s.line
     out.fill = [];
     let outer = area;
     for (let i = 1; i <= n; i++) {
-      const inner = offsetArea(area, -(R * i) / n);
-      const region = regionOf(minus(outer, inner));
+      const inner = field ? [] : offsetArea(area, -(R * i) / n);
+      const region = field ? field.band((-R * (i - 1)) / n, (-R * i) / n) : regionOf(minus(outer, inner));
       const alpha = solid * ((i - 0.5) / n);
       if (region.length) out.fill.push({ region, colour: rgba(colour, alpha), share: (i - 0.5) / n });
       outer = inner;
     }
-    const core = regionOf(outer);
+    const core = field ? field.at(-R) : regionOf(outer);
     if (core.length) out.fill.push({ region: core, colour: rgba(colour, solid), share: 1 });
   }
 
@@ -221,11 +255,16 @@ export function shapeFx(s: Shape, polys: Vec[][], colour: string, width = s.line
     const mid = { x: (x1 + x2) / 2, y: (y1 + y2) / 2 }, far = 2 * (x2 - x1 + y2 - y1 + 1);
     let outer = area;
     for (let i = 1; i <= look.steps; i++) {
-      const inner = offsetArea(area, -(w * i) / look.steps);
+      const inner = field ? [] : offsetArea(area, -(w * i) / look.steps);
       const band = minus(outer, inner);
+      const side = (way: 1 | -1): Region => {
+        if (!field) return sideOfBand(band, mid, far, way);
+        const n = { x: -way * Math.SQRT1_2, y: -way * Math.SQRT1_2 };
+        return halfOf(field.band((-w * (i - 1)) / look.steps, (-w * i) / look.steps), n, mid.x * n.x + mid.y * n.y);
+      };
       // strongest at the edge (or, set in, at the inside of the edge), fading across the bevel
       const t = look.steps === 1 ? 1 : look.inset ? i / look.steps : 1 - (i - 1) / look.steps;
-      const top = sideOfBand(band, mid, far, -1), bottom = sideOfBand(band, mid, far, 1);
+      const top = side(-1), bottom = side(1);
       const light = look.inset ? bottom : top, dark = look.inset ? top : bottom;
       if (light.length) out.over.push({ region: light, colour: rgba('#ffffff', look.light * t * solid) });
       if (dark.length) out.over.push({ region: dark, colour: rgba('#000000', look.dark * t * solid) });

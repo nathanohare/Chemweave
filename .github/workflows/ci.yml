@@ -133,6 +133,8 @@ jobs:
       - run: node scripts/privacy-check.mjs
         env:
           PRIVACY_TERMS: ${{ secrets.PRIVACY_TERMS }}
+      # no file made by a commercial program (CONTRIBUTING.md, What not to contribute)
+      - run: node scripts/file-origin-check.mjs
       # tsconfig.strict.json is tsconfig.json plus extra checks, so this covers the type check
       # `npm run build` does as well; the build step below is then only Vite's
       - run: npm run typecheck:strict

@@ -406,13 +406,14 @@ describe('the settings file', () => {
       live: { on: true, allowed: ['Claude Code'] },
       rgroupColumns: [{ kind: 'custom' as const, name: 'ee (%)', on: true }, { kind: 'mw' as const, on: true }, { kind: 'formula' as const, on: false }, { kind: 'exact' as const, on: true }],
       straightenLinear: false,
+      donorStereo: 'free' as const,
       cursorAids: { angle: false, length: true, hints: false, units: 'mm' as const, look: 'solid' as const },
       haptoDelocalized: false,
       electronMethod: 'ionic' as const,
       webLook: 2 as const,
       toolboxScale: 85,
       kbColumns: { pka: { order: ['name', 'pic', 'pka'], widths: { refs: 240 } } },
-      appTheme: 'dark' as const, density: 'large' as const, shadows: 'strong' as const, iconLook: 'kind' as const, iconSet: 'classic' as const, shapeInk: 'accent' as const, oneColumnTools: true, startView: false, enterFinishesText: true, offerFigures: false, templatesOnNew: { document: false, sheet: true, slides: false }, sheetTemplateUnits: 'cell' as const, sheetSmilesStructures: false, csvSeparator: 'semicolon' as const, sheetEnter: 'right' as const, lastVersion: '0.1.90',
+      appTheme: 'dark' as const, density: 'large' as const, shadows: 'strong' as const, iconLook: 'kind' as const, iconSet: 'classic' as const, shapeInk: 'accent' as const, oneColumnTools: true, startView: false, enterFinishesText: true, offerFigures: false, templatesOnNew: { document: false, sheet: true, slides: false }, sheetTemplateUnits: 'cell' as const, sheetSmilesStructures: false, csvSeparator: 'semicolon' as const, sheetEnter: 'right' as const, lastVersion: '0.1.90', updatedFrom: '0.1.80',
     };
     const text = settingsText(s);
     expect(text).toContain('"app": "Chem Illustrator"');

@@ -52,8 +52,24 @@ const charAt = (text: string, i: number): string | undefined => (i < text.length
 
 // (an accent typed as a character of its own is part of its letter; the marks that make an emoji or a keycap are not)
 const wordChar = (c: string | undefined) => !!c && /[\p{L}\p{N}\p{Mn}\p{Mc}_]/u.test(c) && !/[\ufe00-\ufe0f]/.test(c);
-const wordBefore = (text: string, i: number): boolean => { while (i > 0 && UNSEEN.test(text[i - 1])) i--; return wordChar(charBefore(text, i)); };
-const wordAfter = (text: string, i: number): boolean => { while (i < text.length && UNSEEN.test(text[i])) i++; return wordChar(charAt(text, i)); };
+/** Whether a letter or digit is right before, and right after, a place, past characters that aren't seen: a run of those is gone over once, however many places are in it. */
+function wordsBeside(text: string): { before: (i: number) => boolean; after: (i: number) => boolean } {
+  let from = -1, to = -1, start = -1, end = -1;
+  return {
+    before: (i) => {
+      let k = i;
+      while (k > 0 && UNSEEN.test(text[k - 1])) { if (k > from && k <= to) { k = from; break; } k--; }
+      from = k; to = i;
+      return wordChar(charBefore(text, k));
+    },
+    after: (i) => {
+      let k = i;
+      while (k < text.length && UNSEEN.test(text[k])) { if (k >= start && k < end) { k = end; break; } k++; }
+      start = i; end = k;
+      return wordChar(charAt(text, k));
+    },
+  };
+}
 
 /** The most characters of a search in one pattern. */
 const FIND_PART = 2000;
@@ -74,7 +90,7 @@ export function findAll(text: string, query: string, opts: FindOptions = {}): [n
     rest.push(part);
   }
   const out: [number, number][] = [];
-  const hay = text;
+  const hay = text, beside = wordsBeside(text);
   for (let m = re.exec(hay); m; m = re.exec(hay)) {
     const a = m.index;
     let b = a + m[0].length;
@@ -84,7 +100,7 @@ export function findAll(text: string, query: string, opts: FindOptions = {}): [n
     if (!rest.every((part) => { part.lastIndex = b; const on = part.test(hay); b = part.lastIndex; return on; })) continue;
     const found = rest.length ? hay.slice(a, b) : m[0];
     if (found.includes('\n') || found.includes(OBJECT_CHAR)) continue;
-    if (opts.wholeWord && (wordBefore(text, a) || wordAfter(text, b))) continue;
+    if (opts.wholeWord && (beside.before(a) || beside.after(b))) continue;
     out.push([a, b]);
     // (on from its end, so no place is searched again)
     if (!opts.overlapping) re.lastIndex = Math.max(re.lastIndex, b);

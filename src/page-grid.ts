@@ -165,19 +165,28 @@ export function scrollBox(p: PageSetup, e: Extent, content: Rect | null): Rect {
 /** The most pages printed at once. */
 export const MAX_PRINT_PAGES = 10000;
 
+/** The most pages of one box listed one by one; over more, they are kept as a block (usedPages). */
+const MOST_WALKED = 64;
+
 /** The key of a page in the set of pages in use. */
 export const pageKey = (c: number, r: number) => `${c},${r}`;
 
 /**
- * The pages with something on them, by pageKey. Something over more pages than are printed at once is
+ * The pages with something on them, by pageKey. Something over more than a few pages (MOST_WALKED) is
  * kept as the block of pages it covers (`blocks`), which `has` answers for too.
  */
 class UsedPages extends Set<string> {
   readonly blocks: Extent[] = [];
+  /** The pages asked about so far that aren't listed on their own: the page grid asks about every page in view each time it is drawn, and there can be thousands of blocks. */
+  private readonly asked = new Map<string, boolean>();
   override has(key: string): boolean {
     if (super.has(key) || !this.blocks.length) return super.has(key);
-    const [c, r] = key.split(',').map(Number);
-    return this.blocks.some((b) => inExtent(b, c, r));
+    const known = this.asked.get(key);
+    if (known !== undefined) return known;
+    const [c, r] = key.split(',').map(Number), on = this.blocks.some((b) => inExtent(b, c, r));
+    if (this.asked.size >= 100_000) this.asked.clear();
+    this.asked.set(key, on);
+    return on;
   }
 }
 
@@ -271,11 +280,17 @@ function firstPagesOf(blocks: readonly Extent[]): { c: number; r: number }[] {
 
 /** The pages the boxes reach into (something across a page boundary is on both pages). */
 export function usedPages(p: PageSetup, boxes: Iterable<Rect>): Set<string> {
-  const out = new UsedPages();
+  const out = new UsedPages(), known = new Set<string>();
   for (const b of boxes) {
     const c0 = cell(b.x1, p.w), c1 = Math.max(c0, lastCell(b.x2, p.w)), r0 = cell(b.y1, p.h), r1 = Math.max(r0, lastCell(b.y2, p.h));
-    // (a box over a huge area is kept as one block, never walked page by page)
-    if ((c1 - c0 + 1) * (r1 - r0 + 1) > MAX_PRINT_PAGES) { out.blocks.push({ c0, c1, r0, r1 }); continue; }
+    // (a box over many pages is kept as one block, never walked page by page: thousands of such boxes would take
+    // seconds; and past the whole numbers that can be counted by ones, c++ would stay where it is for ever)
+    if ((c1 - c0 + 1) * (r1 - r0 + 1) > MOST_WALKED || ![c0, c1, r0, r1].every(Number.isSafeInteger)) {
+      // (one that many shapes are on, a frame round them all, once)
+      const k = `${c0},${c1},${r0},${r1}`;
+      if (!known.has(k)) { known.add(k); out.blocks.push({ c0, c1, r0, r1 }); }
+      continue;
+    }
     for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) out.add(pageKey(c, r));
   }
   return out;
@@ -294,9 +309,10 @@ export function pagesToPrint(e: Extent, used: Set<string>, skipEmpty: boolean): 
       for (let r = e.r0; r <= e.r1 && out.length < MAX_PRINT_PAGES; r++) for (let c = e.c0; c <= e.c1 && out.length < MAX_PRINT_PAGES; c++) out.push({ c, r });
       return out;
     }
-    return firstPagesOf(blocksIn(e, used));
   }
-  for (let r = e.r0; r <= e.r1; r++) for (let c = e.c0; c <= e.c1; c++) if (!skipEmpty || used.has(pageKey(c, r))) out.push({ c, r });
+  // (the pages in use by their blocks, never by asking for each page whether one of thousands of them holds it)
+  if (skipEmpty) return firstPagesOf(blocksIn(e, used));
+  for (let r = e.r0; r <= e.r1; r++) for (let c = e.c0; c <= e.c1; c++) out.push({ c, r });
   return out;
 }
 
@@ -392,13 +408,14 @@ export function atFirstPage<T>(doc: Doc, fn: () => T): T {
   const n = pageCount(e);
   p.across = Math.max(across ?? 1, n.across);
   p.down = Math.max(down ?? 1, n.down);
-  doc.begin('Save');
-  shiftDrawing(doc, d.x, d.y);
-  // (the guides are saved with the drawing, so they move with it)
   const guides = doc.guides;
-  if (guides) doc.guides = { ...guides, list: guides.list.map((g) => ({ ...g, x: g.x + d.x, y: g.y + d.y })) };
-  if (p.grow) p.walls = shiftWalls(wallsOf(p), Math.round(d.x / p.w), Math.round(d.y / p.h));
+  doc.begin('Save');
+  // (put back whatever fails, the move too: a step left open would take every later save and change with it)
   try {
+    shiftDrawing(doc, d.x, d.y);
+    // (the guides are saved with the drawing, so they move with it)
+    if (guides) doc.guides = { ...guides, list: guides.list.map((g) => ({ ...g, x: g.x + d.x, y: g.y + d.y })) };
+    if (p.grow) p.walls = shiftWalls(wallsOf(p), Math.round(d.x / p.w), Math.round(d.y / p.h));
     return fn();
   } finally {
     doc.abandon();

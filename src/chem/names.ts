@@ -90,6 +90,9 @@ export function cxNotes(smiles: string): string[] {
   return notes;
 }
 
+/** How long a name, and the start, may take. */
+const NO_ANSWER_MS = 120_000, START_MS = 900_000;
+
 /** Talks to the name worker, starting it on first use. */
 export class NameReader {
   private worker: Worker | null = null;
@@ -119,7 +122,7 @@ export class NameReader {
         else if (m.type === 'error') reject(new Error(m.message));
         else if (m.type === 'parse') {
           const cb = this.pending.get(m.id);
-          if (cb) { this.pending.delete(m.id); cb(parseReply(m.json)); }
+          if (cb) { this.pending.delete(m.id); this.watch(); cb(parseReply(m.json)); }
         }
       };
       // (after it has started too: names waiting on it come back failed with the reason, and the next
@@ -134,6 +137,7 @@ export class NameReader {
         this.pending.clear();
         if (this.started === started) { w.terminate(); this.worker = null; this.started = null; }
       };
+      setTimeout(() => reject(new Error('The name reader took too long to start.')), START_MS);
       this.send({ type: 'init', data: this.dataUrl });
     });
     const started = this.started;
@@ -141,6 +145,24 @@ export class NameReader {
     started.catch(() => { if (this.started !== started) return; this.worker?.terminate(); this.worker = null; this.started = null; });
     return started;
   }
+
+  /** A name that gets no answer in all this time is given up, with those waiting behind it, and the next one starts the reader afresh. */
+  private watch(): void {
+    clearTimeout(this.waiting);
+    if (!this.pending.size) return;
+    const w = this.worker, set = Date.now();
+    this.waiting = setTimeout(() => {
+      if (this.worker !== w || !this.pending.size) return;
+      // (a timer that goes off far later than set: the computer slept)
+      if (Date.now() - set > NO_ANSWER_MS + 15_000) { this.watch(); return; }
+      w?.terminate();
+      this.worker = null; this.started = null;
+      const left = [...this.pending.values()];
+      this.pending.clear();
+      for (const cb of left) cb({ ok: false, smiles: '', warnings: [], message: 'The name reader stopped answering. Try again, or a shorter name.', failed: true });
+    }, NO_ANSWER_MS);
+  }
+  private waiting: ReturnType<typeof setTimeout> | undefined;
 
   private send(m: NameRequest): void {
     this.worker?.postMessage(m);
@@ -158,6 +180,7 @@ export class NameReader {
     const id = this.nextId++;
     return new Promise<NameResult>((resolve) => {
       this.pending.set(id, resolve);
+      if (this.pending.size === 1) this.watch();
       this.send({ type: 'parse', id, name: clean });
     });
   }

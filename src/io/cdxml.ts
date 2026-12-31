@@ -21,6 +21,7 @@ import { soundChart, soundCrystalLook, soundShapeField } from './clip-check';
 import { pinAxes, soundOrbitalTag } from './orbital-tag';
 import { sigmaBonds } from '../chem/orbital-follow';
 import { farPlacesRead, MAX_PLACE, placesOf } from './far-places';
+import { broughtNear } from './cdxml-near';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachFromTag, attachedBy, attachedNode, fillAttachments } from '../editor/attached';
 import { chemText, ionOfOneMass, readSpecies } from '../chem/species';
 import { highlightStyleFromTag } from '../render/highlight';
@@ -43,7 +44,7 @@ import { type Vec, DEG, boundArcDegrees } from '../geom';
 import { arrowEllipse, chordLocal, ellipseArcPoints, headBend, swapHalf } from '../objects';
 import { pinSymbols } from '../chem/pins';
 import { flagOwners, stickFlag } from '../chem/chiral-flag';
-import { kids, descendants, withoutDoctype, nestingDepth, nestedDeeperThan, MAX_NESTING, MAX_OBJECT_ID, partNestingLimit } from './xml';
+import { PartCutOff, kids, descendants, withoutDoctype, nestingDepth, nestedDeeperThan, MAX_NESTING, MAX_OBJECT_ID, partNestingLimit } from './xml';
 import { styleFromFace, isSymbolFont, fromSymbolFont, symbolOnlyByChoice, plainByChoice } from '../richtext';
 import { dataUrl, fromDataUrl, imageSize } from '../render/images';
 import { rasterSize } from '../render/image-header';
@@ -240,8 +241,8 @@ export function keptAbbreviationNote(name: string): string {
  * returned, with `stats.damaged` set. With `pictures` false, pictures are not unpacked: each is
  * read as one that can't be shown.
  */
-export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: false } = {}): { doc: Doc; stats: ReadStats; fileIds: Map<string, { kind: RefKind; id: number }> } {
-  const t0 = performance.now(), farBefore = farPlacesRead();
+export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: false; /** The drawings brought closer to the page before this reading (broughtNear), for the note. */ brought?: number } = {}): { doc: Doc; stats: ReadStats; fileIds: Map<string, { kind: RefKind; id: number }> } {
+  const t0 = performance.now(), farBefore = farPlacesRead() - (opts.brought ?? 0);
   let damaged = false;
   /** Bonds drawn plain that a file from an earlier version wedges for other programs (a chair's configuration): the file's wedge, and whether its narrow end is the bond's first atom. */
   const chairWedges = new Map<number, { display: BondDisplay; narrowFirst: boolean }>();
@@ -252,7 +253,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
   // out: one written where no declaration goes would hide what follows it from the count)
   const most = Math.min(partNestingLimit(), MAX_NESTING + 1);
   const parse = (t: string) => {
-    const cut = withoutDoctype(t);
+    let cut: string;
+    // (cut off inside a comment, or with one after the drawing that is never closed: a damaged file, below)
+    try { cut = withoutDoctype(t); } catch (e) { if (!(e instanceof PartCutOff)) throw e; cut = '<parsererror/>'; }
     if (nestedDeeperThan(cut, most)) throw tooDeep(most - (most > MAX_NESTING ? 1 : 0));
     return new DOMParser().parseFromString(cut, 'application/xml');
   };
@@ -851,7 +854,8 @@ function innerCharges(frag: Element): [number, number, boolean][] {
       }
     }
     for (const m of pendingMulti.splice(0)) {
-      const atoms = m.ids.map((x) => nodeIds.get(x)).filter((x): x is number => x !== undefined);
+      // (each once, and never another such point, which only a damaged file names: see Doc.updateAtom)
+      const atoms = [...new Set(m.ids.map((x) => nodeIds.get(x)).filter((x): x is number => x !== undefined && !doc.atoms.get(x)?.multi))];
       // (one that can't be shown is no atom of the drawing: it stays in the file as it is)
       if (atoms.length >= 2) { from('a', m.id, m.el); doc.updateAtom(m.id, { multi: atoms }); if (doc.atoms.get(m.id)!.variable) variables.push({ ...m, ring: ringFromTag(m.el, nodeIds) }); }
       else { doc.removeAtom(m.id); nodeIds.delete(m.key); skip('multicenter attachment without its atoms'); }
@@ -1143,6 +1147,8 @@ function innerCharges(frag: Element): [number, number, boolean][] {
   const readTable = (tbl: Element, outer: Element | null, parts: TableParts) => {
     const read: ReadCell[] = [];
     const figs: Element[] = [];
+    /** The colors of the borders that show ('' for black), for the table's line color. */
+    const lineColors = new Set<string>();
     /** Add a text's runs to a cell (after any it has, on a new line). */
     const addText = (cell: ReadCell['cell'], t: Element) => {
       const c = captionOf(t);
@@ -1163,11 +1169,15 @@ function innerCharges(frag: Element): [number, number, boolean][] {
       const [x1, y1, x2, y2] = bb;
       // ChemDraw leaves out a border as wide as the drawing's lines (and keeps the ones it hides, at 0)
       const borders = { left: st.lineWidth, top: st.lineWidth, bottom: st.lineWidth, right: st.lineWidth };
-      const cell: ReadCell['cell'] = { runs: [] };
+      const cell: ReadCell['cell'] = { runs: [] }, listed = new Set<string>();
       for (const ch of kids(pg)) {
         if (ch.nodeName === 'border') {
           const side = ch.getAttribute('Side') as keyof typeof borders | null;
-          if (side && side in borders) borders[side] = num(ch, 'LineWidth', st.lineWidth);
+          if (side && side in borders) {
+            borders[side] = num(ch, 'LineWidth', st.lineWidth);
+            listed.add(side);
+            if (borders[side] > 0) lineColors.add((ch.hasAttribute('color') ? color(ch) : color(tbl)) ?? '');
+          }
         } else if (ch.nodeName === 't') addText(cell, ch);
         else if (ch.nodeName === 'fragment') {
           // ChemDraw turns text it can read as chemistry (Pd(OAc)2, THF) into a label; its text stays
@@ -1189,6 +1199,8 @@ function innerCharges(frag: Element): [number, number, boolean][] {
           }
         } else if (ch.nodeName !== 'objecttag' && ch.nodeName !== CDX_OBJECT) skip(`${ch.nodeName} in a table cell`);
       }
+      // (one left out is the drawing's plain line)
+      if (listed.size < 4) lineColors.add(color(tbl) ?? '');
       read.push({ x1, y1, x2, y2, cell, borders });
     }
     const grid = gridOf(read);
@@ -1258,7 +1270,9 @@ function innerCharges(frag: Element): [number, number, boolean][] {
     // the table's corner: its first cell, less the room its title takes
     const lay = layoutTable(table, st.captionSize, (t, size, _f, style) => arialWidth(t, size, /bold/.test(style)));
     const x1 = grid.rows[0][0].x1, y1 = grid.rows[0][0].y1 - lay.ys[0];
-    const sh = doc.addShape({ id: idFor(outer ?? tbl), kind: 'table', x1, y1, x2: x1 + lay.width, y2: y1 + lay.height, table, ...(tag?.color ? { color: tag.color } : {}), ...(tag?.alt ? { alt: tag.alt } : {}), z: tbl.hasAttribute('Z') ? num(tbl, 'Z') : undefined });
+    // (its lines are one color here: the one its tag says, or the one all its borders are in)
+    const lineColor = tag?.color ?? (lineColors.size > 1 ? undefined : lineColors.size ? [...lineColors][0] : color(tbl));
+    const sh = doc.addShape({ id: idFor(outer ?? tbl), kind: 'table', x1, y1, x2: x1 + lay.width, y2: y1 + lay.height, table, ...(lineColor ? { color: lineColor } : {}), ...(tag?.alt ? { alt: tag.alt } : {}), z: tbl.hasAttribute('Z') ? num(tbl, 'Z') : undefined });
     from('s', sh.id, outer ?? tbl);
     stats.shapes++;
     for (const f of figs) readFragment(f);
@@ -1956,19 +1970,24 @@ function innerCharges(frag: Element): [number, number, boolean][] {
           // pictures: ChemDraw keeps a PNG copy of each (with Windows metafiles beside it)
           const bb = pts(ch.getAttribute('BoundingBox'));
           if (bb.length === 4) {
-            const pic = opts.pictures === false ? null : pictureOf(ch, pictureBudget);
             // the picture's other settings, and whether ChemDraw still holds the picture written
             // for its chart, equation or crystal structure (else the picture ChemDraw has wins)
             let extra: Partial<Shape> = {};
-            let trusted = true;
+            let trusted = true, px: Shape['px'];
             try {
               const tag = kids(ch).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === PICTURE_TAG)?.getAttribute('Value');
               const got = tag ? JSON.parse(tag) as Record<string, unknown> : null;
               if (got) {
                 trusted = sameSeen(got.seen, pictureSeen(ch));
                 extra = pictureSettings(got);
+                const size = got.px as { w?: unknown; h?: unknown } | undefined, long = (v: unknown): v is number => typeof v === 'number' && v > 0 && v < 1e6;
+                if (long(size?.w) && long(size?.h)) px = { w: size.w, h: size.h };
               }
             } catch { extra = {}; }
+            // (its own data where the file could only hold a gray box for it, unless another picture has taken the box's place since)
+            const data = trusted ? kids(ch).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === KEPT_PICTURE_TAG)?.getAttribute('Value') : null;
+            const pic = opts.pictures === false ? null : pictureOf(ch, pictureBudget, data);
+            if (px && data && pic?.src === data) pic.px = px;
             // (the data of a chart or equation saved here, each part of it sound; else it is the picture alone, and that is said)
             const kept = <T>(name: string, sound: (got: T) => boolean): T | undefined => {
               const tag = kids(ch).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === name)?.getAttribute('Value') ?? null;
@@ -2365,6 +2384,16 @@ function innerCharges(frag: Element): [number, number, boolean][] {
   doc.source = { text: readText, ord, orig, maxId, xml, loaded, page: JSON.stringify(doc.page ?? null), style: JSON.stringify([doc.style, doc.background]), kept: doc.kept.map(keptKey), keptEls: doc.kept.map((k) => keptElementId(k.xml)) };
   doc.allDirty = true;
   stats.buildMs = performance.now() - t1;
+  // (something was extremely far from the page: read again with each such object moved near it whole, so a structure
+  // keeps its shape rather than having all its atoms brought to one spot)
+  if (stats.told?.farPlaces && opts.brought === undefined) {
+    const near = broughtNear(readText);
+    if (near) {
+      const again = readCdxml(near.text, { ...opts, brought: near.moved });
+      if (damaged) again.stats.damaged = true;
+      return again;
+    }
+  }
   return { doc, stats, fileIds: byFileId };
 }
 
@@ -2454,7 +2483,7 @@ function readGlueTags(tags: [number, string][], refOf: Map<Element, string>, doc
       if (!near(v.seen?.tail, r.tail) || !near(v.seen?.head, r.head)) continue;
       const glue = (g: typeof v.from) => {
         const shape = g ? shapeOf.get(String(g.shape)) : undefined;
-        return shape !== undefined && typeof g?.port === 'number' && doc.shapes.has(shape) ? { shape, port: g.port } : undefined;
+        return shape !== undefined && Number.isInteger(g?.port) && doc.shapes.has(shape) ? { shape, port: g!.port as number } : undefined;
       };
       const from = glue(v.from), to = glue(v.to);
       if (from) r.from = from;
@@ -2502,52 +2531,59 @@ function readSteps(all: Element[], refs: () => Map<Element, string>, doc: Doc): 
   const byId = new Map<string, Element>();
   // (fonts are numbered on their own: a font's id can be the same as a drawn object's)
   for (const el of all) { const id = el.getAttribute('id'); if (id && el.nodeName !== 'font' && !byId.has(id)) byId.set(id, el); }
-  const refsOf = (el: Element | undefined, out: string[]) => {
-    if (!el) return;
-    const own = refOf.get(el);
-    if (own) { if (!out.includes(own)) out.push(own); return; }
-    // (a lone label read as text, readFragment's asText: the step may name its node)
-    if (el.nodeName === 'n') { for (const t of kids(el)) if (t.nodeName === 't' && refOf.has(t)) refsOf(t, out); return; }
-    if (el.nodeName === 'fragment') {
-      const n = kids(el).find((k) => k.nodeName === 'n' && refOf.has(k));
-      if (n) refsOf(n, out);
-      for (const k of kids(el)) if (k.nodeName === 'n' && !refOf.has(k)) refsOf(k, out);
-      return;
-    }
-    if (el.nodeName === 'group') for (const k of kids(el)) refsOf(k, out);
+  /** What the elements with these ids are, or hold where they are groups, each once: an id given again, or an element inside two of them, is not walked again (a file of 65 KB took 19 s). */
+  const refsOf = (els: Iterable<Element | undefined>): string[] => {
+    const out = new Set<string>(), seen = new Set<Element>();
+    const add = (el: Element | undefined): void => {
+      if (!el || seen.has(el)) return;
+      seen.add(el);
+      const own = refOf.get(el);
+      if (own) { out.add(own); return; }
+      // (a lone label read as text, readFragment's asText: the step may name its node)
+      if (el.nodeName === 'n') { for (const t of kids(el)) if (t.nodeName === 't' && refOf.has(t)) add(t); return; }
+      if (el.nodeName === 'fragment') {
+        const n = kids(el).find((k) => k.nodeName === 'n' && refOf.has(k));
+        if (n) add(n);
+        for (const k of kids(el)) if (k.nodeName === 'n' && !refOf.has(k)) add(k);
+        return;
+      }
+      if (el.nodeName === 'group') for (const k of kids(el)) add(k);
+    };
+    for (const el of els) add(el);
+    return [...out];
   };
+  const idsIn = (text: string | null | undefined): string[] => [...new Set((text ?? '').split(/\s+/).filter(Boolean))];
   /** The roles of steps that name more than one arrow, for the arrows after the first (below). */
   const shared: { arrows: Arrow[]; roles: StepRoles }[] = [];
   for (const st of all) {
     if (st.nodeName !== 'step') continue;
-    const arrows: string[] = [];
-    for (const id of (st.getAttribute('ReactionStepArrows') ?? '').split(/\s+/).filter(Boolean)) {
-      let el = byId.get(id);
-      const newer = el?.getAttribute('SupersededBy');
-      if (el && !refOf.has(el) && newer) el = byId.get(newer);
-      refsOf(el, arrows);
-    }
+    const named = idsIn(st.getAttribute('ReactionStepArrows'));
+    const arrows = refsOf(named.map((id) => {
+      const el = byId.get(id), newer = el?.getAttribute('SupersededBy');
+      return el && !refOf.has(el) && newer ? byId.get(newer) : el;
+    }));
     // (a step can name more than one arrow: each has its roles, up to the most writeSteps looks at)
     const own = arrows.map((a) => (a[0] === 'r' ? doc.arrows.get(Number(a.slice(1))) : undefined)).filter((r): r is Arrow => !!r && !r.step).slice(0, MAX_STEP_ARROWS);
     if (!own.length) continue;
     const roles: StepRoles = { reactants: [], products: [], above: [], below: [] };
     // (a group that holds the step's own arrow is the scheme round it, not one of its roles: ChemDraw
     // keeps steps that later grouping and edits have left behind; and an arrow is never a role)
-    const arrowEls = new Set((st.getAttribute('ReactionStepArrows') ?? '').split(/\s+/).flatMap((id) => { const e = byId.get(id), n = e?.getAttribute('SupersededBy'); return [e, n ? byId.get(n) : undefined].filter((x): x is Element => !!x); }));
-    const holdsArrow = (el: Element | undefined): boolean => !!el && el.nodeName === 'group' && kids(el).some((k) => arrowEls.has(k) || holdsArrow(k));
+    const round = new Set<Element>();
+    for (const id of named) {
+      const e = byId.get(id), n = e?.getAttribute('SupersededBy');
+      for (const x of [e, n ? byId.get(n) : undefined]) for (let up = x?.parentElement; up && up.nodeName === 'group' && !round.has(up); up = up.parentElement) round.add(up);
+    }
     for (const [attr, key] of STEP_ROLES) {
-      const list: string[] = [];
-      for (const id of (st.getAttribute(attr) ?? '').split(/\s+/).filter(Boolean)) { const el = byId.get(id); if (!holdsArrow(el)) refsOf(el, list); }
-      for (let i = list.length - 1; i >= 0; i--) if (list[i][0] === 'r') list.splice(i, 1);
+      const list = refsOf(idsIn(st.getAttribute(attr)).map((id) => byId.get(id)).filter((el) => !el || !round.has(el))).filter((x) => x[0] !== 'r');
       if (list.length || key !== 'plusses') (roles[key] as string[]) = list;
     }
     // a cycle's step names, written inside it (ChemDraw counts them as below the arrow)
-    const inside: string[] = [];
     const tag = kids(st).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === INSIDE_TAG)?.getAttribute('Value');
-    for (const id of (tag ?? '').split(/\s+/).filter(Boolean)) refsOf(byId.get(id), inside);
+    const inside = refsOf(idsIn(tag).map((id) => byId.get(id)));
     if (inside.length) {
+      const held = new Set(inside);
       roles.inside = inside;
-      roles.below = roles.below.filter((x) => !inside.includes(x));
+      roles.below = roles.below.filter((x) => !held.has(x));
     }
     // roles chosen by hand (G1-15) and per-step cycle reagent-arrow override
     const chosen = kids(st).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === STEP_TAG)?.getAttribute('Value');
@@ -2931,7 +2967,8 @@ function geoFromTag(saved: Partial<Shape> & Record<string, unknown>): (Partial<S
   if (typeof saved !== 'object' || Array.isArray(saved)) return null;
   const out: Record<string, unknown> = {};
   for (const [k, read] of Object.entries(saved)) {
-    if (k === 'id') continue;
+    // (nor its group: the group elements round it say that, and one ungrouped in ChemDraw has none)
+    if (k === 'id' || k === 'grp' || k === 'grpPath') continue;
     // (what an energy diagram's pathways are measured from is left out when it isn't sound, and the diagram kept)
     const v = k === 'energy' ? soundEnergyZeros(read) : read;
     if (k === 'smart') {
@@ -3092,16 +3129,17 @@ const ownTagOf = (e: Element, name: string) => kids(e).find((k) => k.nodeName ==
 
 /** A step's arrow elements: the ones it names, and the arrows that took their place. */
 function stepArrows(st: Element, byId: Map<string, Element>): Element[] {
-  const out: Element[] = [];
+  // (each once, however often the step names it)
+  const out = new Set<Element>();
   for (const id of (st.getAttribute('ReactionStepArrows') ?? '').split(/\s+/).filter(Boolean)) {
     const el = byId.get(id);
     if (!el) continue;
-    out.push(el);
+    out.add(el);
     const newer = el.getAttribute('SupersededBy');
     const n = newer ? byId.get(newer) : undefined;
-    if (n) out.push(n);
+    if (n) out.add(n);
   }
-  return out;
+  return [...out];
 }
 
 const idMap = (root: Element): Map<string, Element> => {
@@ -3267,6 +3305,10 @@ export function sameSeen(was: unknown, now: ReturnType<typeof pictureSeen>): boo
 export const ALT_TAG = 'Chem Illustrator alt text';
 /** A picture that is a lab figure (a crystal structure): its data, so it opens in its window again. */
 export const PLATE_TAG = 'Chem Illustrator lab figure';
+/** A picture's own data (a data URL), kept where no picture ChemDraw shows could be made of it (a TIFF): a gray box is beside it. */
+export const KEPT_PICTURE_TAG = 'Chem Illustrator picture data';
+/** A picture's data URL, as that tag keeps it: an image, or bytes of a kind that isn't known. */
+export const PICTURE_DATA = /^data:(?:image\/|application\/octet-stream[;,])/i;
 export const OWN_PICTURE = 'ChemIllustratorPicture';
 export const OWN_CROP = 'ChemIllustratorCrop';
 
@@ -3277,16 +3319,18 @@ const HEX = (() => {
   return t;
 })();
 
-/** The picture in a ChemDraw embedded object, when there is one this program can show. */
-function pictureOf(el: Element, budget: UnpackBudget): { src: string; px: { w: number; h: number }; crop: Shape['crop'] | null } | null {
-  const own = el.getAttribute(OWN_PICTURE);
+/** The picture in a ChemDraw embedded object, when there is one this program can show or keeps there itself (`kept`, KEPT_PICTURE_TAG). */
+function pictureOf(el: Element, budget: UnpackBudget, kept?: string | null): { src: string; px: { w: number; h: number }; crop: Shape['crop'] | null } | null {
+  const own = el.getAttribute(OWN_PICTURE) ?? kept;
   const c = pts(el.getAttribute(OWN_CROP));
   const crop = c.length === 4 && c.every(Number.isFinite) ? { l: c[0], t: c[1], r: c[2], b: c[3] } : null;
-  if (own?.startsWith('data:image/')) {
+  if (own && PICTURE_DATA.test(own)) {
     try {
       const { mime, bytes } = fromDataUrl(own);
       return { src: own, px: imageSize(bytes, mime) ?? { w: 100, h: 100 }, crop };
     } catch {
+      // (text a browser shows though it isn't written quite right, an SVG with width="100%": the box beside it is no picture of it)
+      if (own === kept && !/^[^,]*;\s*base64\s*,/i.test(own)) return { src: own, px: { w: 100, h: 100 }, crop };
       // fall back to the PNG
     }
   }

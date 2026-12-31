@@ -2,6 +2,7 @@
 //
 // OpenDocument text (.odt) in Document mode: saved, and opened again (ours and LibreOffice's).
 
+import { crc32 } from '../src/render/image-header';
 import { describe, it, expect } from 'vitest';
 import { unzipSync, strFromU8, strToU8 } from 'fflate';
 import { newDocument, paraFromStyle, runStyleOf, type DocObject, type DocText } from '../src/document/document';
@@ -196,10 +197,10 @@ describe('Tracked changes in ODT (#763)', () => {
 });
 
 describe('Cropped pictures in ODT (#764)', () => {
-  /** A PNG's signature, header (w × h pixels) and, when given, its resolution (pHYs, pixels a meter: PNG 1.2, 4.2.4.2); CRCs left 0 (only the header is read). */
+  /** A PNG's signature, header (w × h pixels) and, when given, its resolution (pHYs, pixels a meter: PNG 1.2, 4.2.4.2). */
   function pngOf(w: number, h: number, perMeter?: number): Uint8Array {
     const be = (v: number) => [(v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255];
-    const chunk = (type: string, data: number[]) => [...be(data.length), ...[...type].map((c) => c.charCodeAt(0)), ...data, 0, 0, 0, 0];
+    const chunk = (type: string, data: number[]) => [...be(data.length), ...[...type].map((c) => c.charCodeAt(0)), ...data, ...be(crc32(Uint8Array.from([...[...type].map((c) => c.charCodeAt(0)), ...data])))];
     return Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, ...chunk('IHDR', [...be(w), ...be(h), 8, 6, 0, 0, 0]), ...(perMeter ? chunk('pHYs', [...be(perMeter), ...be(perMeter), 1]) : []), ...chunk('IEND', [])]);
   }
   const NSD = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink"';

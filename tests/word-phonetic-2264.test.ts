@@ -116,11 +116,11 @@ describe('Text with a phonetic guide in other files and in pasted text', () => {
   // (Word's Phonetic Guide in .doc and .rtf files, and its Enclose Characters: EQ fields that lay characters over one another)
   const GUIDE = 'EQ \\* jc2 \\* "Font:MS Mincho" \\* hps10 \\o\\ad(\\s\\up 9(guide),BASE)', ROUND = 'eq \\o\\ac(○,7)';
 
-  it('is said to be left out where the field is another equation', () => {
-    const { doc, warnings } = readRtf(strToU8('{\\rtf1\\ansi x {\\field{\\*\\fldinst EQ \\\\f(1,2)}{\\fldrslt }}y\\par}'));
+  it('is said to be left out where the field is an equation that can\'t be read', () => {
+    const { doc, warnings } = readRtf(strToU8('{\\rtf1\\ansi x {\\field{\\*\\fldinst EQ \\\\f(1}{\\fldrslt }}y\\par}'));
     expect(textOf(doc)).toBe('x y');
     expect(warnings).toEqual([EQUATION_NOTE]);
-    expect(readDoc(makeDoc([{ text: 'x \x13 EQ \\f(1,2)\x14\x15y\r' }])).warnings).toContain(EQUATION_NOTE);
+    expect(readDoc(makeDoc([{ text: 'x \x13 EQ \\f(1\x14\x15y\r' }])).warnings).toContain(EQUATION_NOTE);
   });
 
   it('is read from an .rtf file, in the text and in a cell', () => {

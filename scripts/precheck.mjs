@@ -14,7 +14,7 @@
 //      list its folder, themselves or through a helper (#1458: a change to src/main.ts passed here
 //      and failed nine such tests on GitHub);
 //   2. npm run typecheck:strict and npm run typecheck:tests;
-//   3. node scripts/privacy-check.mjs;
+//   3. node scripts/privacy-check.mjs and node scripts/file-origin-check.mjs;
 //   4. the change-file check (scripts/changelog.mjs check <base> <labels>), the UI wording rules on
 //      the change-file lines the branch adds (scripts/change-wording-check.mjs), the R8 check that an
 //      expected SMILES or mass the tests gain names its source (scripts/smiles-citation-check.mjs),
@@ -45,6 +45,7 @@ export const LINT_TESTS = [
   'tests/popup-host-lint.test.ts',
   'tests/system-questions-lint.test.ts',
   'tests/privacy-check.test.ts',
+  'tests/file-origin-check.test.ts',
   'tests/css-order.test.ts',
   'tests/focus-outline.test.ts',
   'tests/old-webkit.test.ts',
@@ -281,6 +282,7 @@ export function main(argv = process.argv.slice(2)) {
     step('strict type check', 'npm', ['run', '-s', 'typecheck:strict']),
     step('type check of the tests', 'npm', ['run', '-s', 'typecheck:tests']),
     step('privacy check', 'node', ['scripts/privacy-check.mjs']),
+    step('file origin: none made by a commercial program', 'node', ['scripts/file-origin-check.mjs']),
     step('change files', 'node', ['scripts/changelog.mjs', 'check', base, labels]),
     step('change files: the app\'s wording in the lines added', 'node', ['scripts/change-wording-check.mjs', base]),
     step('R8: a source for each expected SMILES and mass the tests gain', 'node', ['scripts/smiles-citation-check.mjs', base]),

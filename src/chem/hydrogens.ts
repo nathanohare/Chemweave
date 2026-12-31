@@ -1,7 +1,7 @@
 // Showing and hiding hydrogens: terminal methyls written out (CH3 or Me), and H atoms drawn as atoms.
 
 import type { Atom, Bond, BondDisplay, Doc, Pin } from '../model';
-import type { Vec } from '../geom';
+import type { Rect, Vec } from '../geom';
 import { angleOf, DEG, dist, distToSegment, dot, fromAngle, normAngle, sub } from '../geom';
 import { implicitHydrogens } from './elements';
 import { bondLength, lookFrom, MERGE_FRACTION, sproutDir } from './chemgeom';
@@ -148,18 +148,27 @@ export function heldAtoms(doc: Doc, free = false): Set<number> {
   const hold = (pin: Pin | undefined) => { if (pin) for (const id of pin.ref.slice(0, pin.on === 'atom' ? 1 : 2)) held.add(id); };
   // (`free`: a shown curved arrow drawn with Alt is stuck to nothing, but a drawn hydrogen it starts or ends right on, or on whose bond, counts all the same)
   const reach = 0.25 * doc.style.bondLength;
-  // (as far off as the longest bond to a hydrogen, drawn longer than the others)
-  let far: number | undefined;
-  const longest = () => [...doc.bonds.values()].reduce((most, b) => {
-    const p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!;
-    return p.z === 1 || q.z === 1 ? Math.max(most, dist(p, q)) : most;
-  }, 1.2 * doc.style.bondLength);
-  const at = (p: Vec) => {
-    for (const x of doc.atomsNear(p, far ??= longest())) {
-      if (x.z !== 1) continue;
-      const n = doc.neighbors(x.id)[0];
-      if (dist(p, x) < reach || (n && distToSegment(p, n, x) < reach && dist(p, n) > reach)) held.add(x.id);
+  // (as far off as the longest bond to a hydrogen, drawn longer than the others; the few drawn much longer are looked at one by one)
+  let far = 1.2 * doc.style.bondLength, stretched: { x: Atom; box: Rect }[] | undefined;
+  const longBonds = () => {
+    const out: { x: Atom; box: Rect }[] = [];
+    for (const x of doc.atoms.values()) {
+      const n = x.z === 1 ? doc.neighbors(x.id)[0] : undefined, d = n ? dist(x, n) : 0;
+      if (n && d > 3 * doc.style.bondLength) out.push({ x, box: { x1: Math.min(x.x, n.x) - reach, y1: Math.min(x.y, n.y) - reach, x2: Math.max(x.x, n.x) + reach, y2: Math.max(x.y, n.y) + reach } }); else far = Math.max(far, d);
     }
+    return out;
+  };
+  const on = (p: Vec, x: Atom) => {
+    const n = doc.neighbors(x.id)[0];
+    if (!n) { if (dist(p, x) < reach) held.add(x.id); return; }
+    // (on the hydrogen, not nearer the atom it is on, or along its bond: a quarter of a bond length out from that atom, or of a shorter bond)
+    const long = dist(n, x), out = long ? dot(sub(p, n), sub(x, n)) / long : 0, end = dist(p, x);
+    if ((end < reach && (end < dist(p, n) || !long)) || (distToSegment(p, n, x) < reach && out > 0 && dist(p, n) > reach) || (distToSegment(p, n, x) < reach && out > 0.25 * long)) held.add(x.id);
+  };
+  const at = (p: Vec) => {
+    stretched ??= longBonds();
+    for (const x of doc.atomsNear(p, far)) if (x.z === 1) on(p, x);
+    for (const { x, box: b } of stretched) if (p.x >= b.x1 && p.x <= b.x2 && p.y >= b.y1 && p.y <= b.y2) on(p, x);
   };
   for (const r of doc.arrows.values()) {
     hold(r.pin?.tail); hold(r.pin?.head);

@@ -9,9 +9,10 @@ import { Deck, type LayoutId, type Master, type SlideSize, type SlideHF } from '
 import type { Anim, Transition } from './animation';
 import type { Background } from './background';
 import type { CanvasData } from './canvas';
-import { axialStyle } from '../chem/stereo';
+import { axialStyle, donorStereo } from '../chem/stereo';
 import { stereoLook } from '../chem/stereo-look';
 import type { Played } from './playback';
+import { docsBehind } from './behind';
 import type { DeckRefs, RefListSpec, RefLook } from './slide-refs';
 
 /** A label worked out for an atom or bond (null: none); true at the end: the label ChemDraw's file came with still stands (StereoInfo.asFirst). */
@@ -45,10 +46,36 @@ export function newLabels(deck: Deck, seen: Map<number, number>): [number, SentL
   return out;
 }
 
+/** The labels of what the slide master and a layout draw behind the slides: the layout, which of its drawings (docsBehind), and its labels. */
+export type LabelsBehind = [LayoutId, string, SentLabels];
+
+/** The labels of the drawings behind the deck's slides that have changed since `seen` (each one's stereo.version as last sent) was brought up to date. */
+export function newLabelsBehind(deck: Deck, seen = new Map<string, number>()): LabelsBehind[] {
+  const out: LabelsBehind[] = [];
+  for (const layout of new Set(deck.slides.map((s) => s.layout))) for (const [name, doc] of docsBehind(deck.master, layout)) {
+    const key = `${layout}\n${name}`, v = doc.stereo?.version ?? 0;
+    if (seen.get(key) === v) continue;
+    seen.set(key, v);
+    const { labels } = labelsOf(doc);
+    if (labels) out.push([layout, name, labels]);
+  }
+  return out;
+}
+
+/** Give the drawings behind the audience's slides the labels sent for them. */
+export function takeLabelsBehind(deck: Deck, sent: readonly LabelsBehind[]): void {
+  for (const [layout, name, labels] of sent) {
+    const doc = docsBehind(deck.master, layout).find(([n]) => n === name)?.[1];
+    if (doc) giveLabels(doc, labels);
+  }
+}
+
 /** Give a slide of the audience's deck the labels sent for it. */
 export function takeLabels(deck: Deck, i: number, sent: SentLabels): void {
-  if (!deck.slides[i]) return;
-  const doc = deck.docOf(i);
+  if (deck.slides[i]) giveLabels(deck.docOf(i), sent);
+}
+
+function giveLabels(doc: Doc, sent: SentLabels): void {
   const atoms = new Map(sent.atoms.map((l) => [l[0], l])), bonds = new Map(sent.bonds.map((l) => [l[0], l]));
   const info: StereoInfo = {
     atom: (id) => atoms.get(id)?.[1],
@@ -64,6 +91,8 @@ export interface DeckData {
   size: SlideSize;
   master: Master;
   slides: { layout: LayoutId; contents: Contents; transition?: Transition; anims?: Anim[]; background?: Background; hideGraphics?: boolean; hidden?: boolean; hf?: SlideHF; canvas?: CanvasData; ownItems?: boolean; labels?: SentLabels; refs?: string[]; refLook?: Partial<RefLook>; refList?: RefListSpec }[];
+  /** The labels of what is drawn behind the slides (newLabelsBehind). */
+  behind?: LabelsBehind[];
   /** The presentation's references, for the reference lines at the foot of slides and the References slide. */
   refs?: DeckRefs;
   /** The number of the first slide, where it isn't 1 (DeckSettings.firstNumber). */
@@ -71,13 +100,13 @@ export interface DeckData {
   /** How the show plays, as the presenter's player does (Set Up Show): its slides in order, without animations, by its timings. */
   play?: { order: number[] | null; noAnimation: boolean; useTimings: boolean; noNarration?: boolean };
   /** How stereo labels are written (Settings ▸ Structure Drawing), as in the presenter's window. */
-  stereo?: { helicity: boolean; parens: boolean; size: number };
+  stereo?: { helicity: boolean; freeDonors: boolean; parens: boolean; size: number };
 }
 
 export type ShowMessage =
   | { kind: 'hello' } // audience → presenter: ready, send the slides
   | { kind: 'deck'; deck: DeckData; i: number; done: number; pos?: number } // done: steps shown, one still playing counted; pos: the place in a custom show's order
-  | { kind: 'labels'; slides: [number, SentLabels][] } // R/S and E/Z labels that were not known when the deck was sent, by slide
+  | { kind: 'labels'; slides: [number, SentLabels][]; behind?: LabelsBehind[] } // R/S and E/Z labels that were not known when the deck was sent, by slide, and those behind the slides
   | { kind: 'next' }
   | { kind: 'prev' }
   | { kind: 'go'; i: number; atEnd?: boolean; done?: number; transition?: boolean; pos?: number } // `done`: the animation steps played; `transition`: the slide comes in as a click would bring it; `pos`: its place in a custom show's order
@@ -97,14 +126,16 @@ const CHANNEL = 'chem-illustrator-slide-show';
 
 /** The deck as plain data (speaker notes stay with the presenter). */
 export function deckData(deck: Deck, play?: DeckData['play']): DeckData {
+  const behind = newLabelsBehind(deck);
   return {
     size: { ...deck.size },
     master: deck.master,
     slides: deck.slides.map((s, i) => ({ layout: s.layout, contents: deck.docOf(i).contents(), transition: s.transition, anims: s.anims, background: s.background, hideGraphics: s.hideGraphics, hidden: s.hidden, hf: s.hf, canvas: s.canvas, ...(s.ownItems ? { ownItems: true } : {}), ...labelsOf(deck.docOf(i)), ...(s.refs ? { refs: s.refs } : {}), ...(s.refLook ? { refLook: s.refLook } : {}), ...(s.refList ? { refList: s.refList } : {}) })),
+    ...(behind.length ? { behind } : {}),
     ...(deck.settings.refs ? { refs: structuredClone(deck.settings.refs) } : {}),
     ...(deck.settings.firstNumber !== undefined ? { firstNumber: deck.settings.firstNumber } : {}),
     ...(play ? { play } : {}),
-    stereo: { helicity: axialStyle.helicity, ...stereoLook },
+    stereo: { helicity: axialStyle.helicity, freeDonors: donorStereo.free, ...stereoLook },
   };
 }
 
@@ -115,6 +146,7 @@ export function deckFromData(d: DeckData): Deck {
   d.slides.forEach((s, i) => {
     if (s.labels) takeLabels(deck, i, s.labels);
   });
+  if (d.behind) takeLabelsBehind(deck, d.behind);
   return deck;
 }
 

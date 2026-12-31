@@ -73,19 +73,26 @@ function ringBetween(doc: Doc, a: number[], b: number[]): number[] | null {
  */
 function sideBySide(doc: Doc, rings: number[][]): number[][] {
   const out = [...rings];
+  // (only a ring that shares an atom with it can lie so in another: found by the atoms, not by comparing every two rings)
+  const at = new Map<number, Set<number[]>>();
+  const list = (r: number[]) => { for (const id of r) { const had = at.get(id); if (had) had.add(r); else at.set(id, new Set([r])); } };
+  const unlist = (r: number[]) => { for (const id of r) at.get(id)!.delete(r); };
+  out.forEach(list);
+  const near = (r: number[]) => [...new Set(r.flatMap((id) => [...at.get(id)!]))];
   for (let i = 0, budget = 4 * out.length; i < out.length && budget > 0; i++) {
     const poly = ringGeometry(doc, out[i]).poly!, has = new Set(out[i]);
-    for (let k = 0; k < out.length; k++) {
-      if (k === i) continue;
-      const extra = out[k].filter((id) => !has.has(id));
-      if (extra.length > out[k].length - 3 || !extra.every((id) => inside(poly, doc.atoms.get(id)!))) continue;
+    for (const other of near(out[i])) {
+      if (other === out[i]) continue;
+      const extra = other.filter((id) => !has.has(id));
+      if (extra.length > other.length - 3 || !extra.every((id) => inside(poly, doc.atoms.get(id)!))) continue;
       // (one with every atom on the outline: inside it by its middle, a hexagon at the edge of a large ring round several)
-      if (!extra.length && !inside(poly, middle(ringGeometry(doc, out[k]).poly!))) continue;
-      const between = ringBetween(doc, out[i], out[k]);
+      if (!extra.length && !inside(poly, middle(ringGeometry(doc, other).poly!))) continue;
+      const between = ringBetween(doc, out[i], other);
       if (!between || between.length > out[i].length) continue;
       budget--;
       // (looked at again as it is now, or gone where it is there already)
-      if (out.some((r) => sameRing(r, between))) out.splice(i, 1); else out[i] = between;
+      unlist(out[i]);
+      if ([...(at.get(between[0]) ?? [])].some((r) => sameRing(r, between))) out.splice(i, 1); else list((out[i] = between));
       i--;
       break;
     }
@@ -99,9 +106,11 @@ function sideBySide(doc: Doc, rings: number[][]): number[][] {
  */
 export function fillRings(doc: Doc, bonds: Iterable<number>, look: Partial<Shape> = {}): number[] {
   const out: number[] = [];
+  const key = (ring: number[]) => [...ring].sort((a, b) => a - b).join(), had = new Map<string, number>();
+  for (const s of doc.shapes.values()) if (s.kind === 'ring' && s.ring && !had.has(key(s.ring))) had.set(key(s.ring), s.id);
   for (const ring of sideBySide(doc, ringsIn(doc, bonds, FILL_MAX_RING))) {
-    const had = ringFillOf(doc, ring);
-    if (had) { out.push(had.id); continue; }
+    const filled = had.get(key(ring));
+    if (filled !== undefined) { out.push(filled); continue; }
     const s = doc.addShape({ kind: 'ring', ring, ...ringGeometry(doc, ring), filled: true, fillColor: RING_FILL_COLOUR, z: -1000, ...look });
     out.push(s.id);
   }

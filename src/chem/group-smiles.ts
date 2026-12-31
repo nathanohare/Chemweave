@@ -4,7 +4,7 @@
 import { isMetalAtom, isOxideBond, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, ringCarbonCharge, type Atom, type Bond, type Doc } from '../model';
 import { GROUP_13, SYMBOLS, implicitHydrogens, lowestValence, maxValence, valenceOfBonds, hasImplicitH } from './elements';
 import { labelIsotopeAtom, labelMarksGoTo, placeLabelCharge } from './label-own-marks';
-import { atomLabelGraph, chargedDiatomic, freshSids, kekulize, labelDonates, labelAtomAt, labelGraph, labelJoinAt, parseSmiles, readAsWritten, sidOf, type MiniAtom, type MiniBond, type MiniGraph } from './labels';
+import { atomLabelGraph, chargedDiatomic, freshSids, kekulize, labelDonates, labelAtomAt, labelGraph, labelJoinAt, MAX_LABEL_ATOMS, parseSmiles, readAsWritten, sidOf, type MiniAtom, type MiniBond, type MiniGraph } from './labels';
 import { labelBridge } from './diatomic-bridge';
 import { arrowStart } from './label-sides';
 import { chargedMetal, joinsLater, laterJoinValence } from './later-joins';
@@ -258,12 +258,16 @@ export function graphSmiles(whole: MiniGraph, ext0 = 0): string {
   const seen = new Set<number>();
   const treeBonds = new Set<number>();
   const parent = g.atoms.map(() => -1);
-  // first pass: which bonds close rings
-  const visit = (i: number) => {
-    seen.add(i);
-    for (const n of nbrs[i]) if (!seen.has(n.to)) { treeBonds.add(n.bond); parent[n.to] = i; visit(n.to); }
-  };
-  visit(0);
+  // first pass: which bonds close rings (with a list of its own, not a call for each atom: a chain of 2,000 is too deep for that)
+  seen.add(0);
+  // bounded: each atom is put on the list once, and each turn goes on to an atom's next bond or takes it off
+  for (const path = g.atoms.length ? [{ at: 0, next: 0 }] : []; path.length;) {
+    const top = path[path.length - 1], n = nbrs[top.at][top.next++];
+    if (!n) { path.pop(); continue; }
+    if (seen.has(n.to)) continue;
+    seen.add(n.to); treeBonds.add(n.bond); parent[n.to] = top.at;
+    path.push({ at: n.to, next: 0 });
+  }
   const dir = doubleBondMarks({ atoms: g.atoms, bonds }, nbrs, parent, 0);
   const ringNum = new Map<number, number>();
   let nextRing = 1;
@@ -279,10 +283,16 @@ export function graphSmiles(whole: MiniGraph, ext0 = 0): string {
     return `[${m.iso || ''}${s}${at}${h}${c}]`;
   };
   const bondSym = (o: number, at: number, bond: number) => (o === 2 ? '=' : o === 3 ? '#' : o === 9 ? (bonds[bond].a === at ? '->' : '<-') : '');
-  const done = new Set<number>();
-  const write = (i: number, from: number): string => {
-    done.add(i);
-    let out = sym(i);
+  if (!g.atoms.length) return '';
+  let out = dir.lead;
+  // (what is still to write, the next one last)
+  const todo: (string | { at: number; from: number })[] = [{ at: 0, from: -1 }];
+  // bounded: each atom is written once, by the bond of the tree that leads to it
+  while (todo.length) {
+    const next = todo.pop()!;
+    if (typeof next === 'string') { out += next; continue; }
+    const { at: i, from } = next;
+    out += sym(i);
     // ring closures at this atom
     for (const n of nbrs[i]) {
       if (treeBonds.has(n.bond) || n.bond === from) continue;
@@ -290,14 +300,15 @@ export function graphSmiles(whole: MiniGraph, ext0 = 0): string {
       if (k === undefined) { k = nextRing++; ringNum.set(n.bond, k); out += bondSym(n.order, i, n.bond); }
       out += k > 9 ? `%${k}` : String(k);
     }
-    const kids = nbrs[i].filter((n) => treeBonds.has(n.bond) && n.bond !== from && !done.has(n.to));
-    kids.forEach((n, j) => {
-      const part = (dir.marks.get(`${i}-${n.to}`) ?? '') + bondSym(n.order, i, n.bond) + write(n.to, n.bond);
-      out += j < kids.length - 1 ? `(${part})` : part;
-    });
-    return out;
-  };
-  return g.atoms.length ? dir.lead + write(0, -1) : '';
+    const kids = nbrs[i].filter((n) => treeBonds.has(n.bond) && n.bond !== from);
+    for (let j = kids.length - 1; j >= 0; j--) {
+      const n = kids[j], branch = j < kids.length - 1;
+      if (branch) todo.push(')');
+      todo.push({ at: n.to, from: n.bond });
+      todo.push((branch ? '(' : '') + (dir.marks.get(`${i}-${n.to}`) ?? '') + bondSym(n.order, i, n.bond));
+    }
+  }
+  return out;
 }
 
 /** Whether every atom of a small graph is reached from its first atom by its bonds. */
@@ -401,6 +412,7 @@ export function selectedGroup(doc: Doc, ids: Iterable<number>): { start: number;
   if (!g && why.join === 'gives') return { error: 'A metal\'s line meets a later atom of a label in the group that gives the metal its lone pair, which a label can\'t keep. Leave the group drawn out.' };
   if (!g && why.join === 'radical') return { error: 'An ion in the group has an unpaired electron, which a label can\'t keep. Leave the group drawn out.' };
   if (!g) return { error: 'A label in the group can\'t be read as chemistry.' };
+  if (g.atoms.length > MAX_LABEL_ATOMS) return { error: `The group has more than ${MAX_LABEL_ATOMS.toLocaleString('en-US')} atoms, too many for a label. Leave the group drawn out.` };
   // (a label's lone pair given to a metal can't be kept in the group's SMILES: written with ordinary
   // bonds instead, the label's own text deciding its hydrogens, Pt with NH3 or PPh3, as long as that
   // gives the same hydrogens; where it doesn't, the N of en on Pt, the group is refused)

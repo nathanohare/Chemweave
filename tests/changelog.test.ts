@@ -3,7 +3,7 @@
 import { describe, it, expect, afterAll } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 // @ts-expect-error a plain JavaScript script
-import { withoutComments, parseChangeFile, renderEntries, needsEntry, changeFiles, prOf, sortTags, renderChangelog, issuesIn, isRollUp, TYPES, fitNotes, NOTES_LIMIT, wordingProblems } from '../scripts/changelog.mjs';
+import { withoutComments, parseChangeFile, renderEntries, needsEntry, changeFiles, prOf, sortTags, renderChangelog, issuesIn, isRollUp, TYPES, fitNotes, NOTES_LIMIT, wordingProblems, parseHighlights, highlightProblems, highlightFiles, renderHighlights, appData, MAX_HIGHLIGHTS } from '../scripts/changelog.mjs';
 
 describe('change files', () => {
   it('reads one change per line, with its type', () => {
@@ -134,7 +134,7 @@ describe('versions and notes from a real history (a throwaway git repository)', 
   const add = (name: string, line: string, subject: string) => { writeFileSync(join(dir, 'changes', name), line + '\n'); git('add', '-A'); git('commit', '-q', '-m', subject); };
   mkdirSync(join(dir, 'scripts')); mkdirSync(join(dir, 'changes'));
   copyFileSync('scripts/changelog.mjs', join(dir, 'scripts/changelog.mjs'));
-  copyFileSync('scripts/ui-text-banned.mjs', join(dir, 'scripts/ui-text-banned.mjs'));
+  for (const f of ['scripts/ui-text-banned.mjs', 'scripts/change-areas.mjs']) copyFileSync(f, join(dir, f));
   git('init', '-q', '-b', 'main'); git('add', '-A'); git('commit', '-q', '-m', 'Start'); git('tag', 'v0.1.1');
   git('checkout', '-q', '-b', 'staging');
   add('a.md', 'Added: Canvas: the first new tool here.', 'First tool (#10)');
@@ -164,6 +164,129 @@ describe('versions and notes from a real history (a throwaway git repository)', 
   });
 });
 
+describe('the list the app carries, and the highlights (a throwaway git repository)', () => {
+  const { execFileSync, spawnSync } = require('node:child_process') as typeof import('node:child_process');
+  const { mkdtempSync, mkdirSync, writeFileSync, copyFileSync, rmSync } = require('node:fs') as typeof import('node:fs');
+  const { join } = require('node:path') as typeof import('node:path');
+  const { tmpdir } = require('node:os') as typeof import('node:os');
+  const dir = mkdtempSync(join(tmpdir(), 'changelog-app-'));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a], { cwd: dir, encoding: 'utf8' });
+  const tool = (...a: string[]) => spawnSync('node', ['scripts/changelog.mjs', ...a], { cwd: dir, encoding: 'utf8' });
+  const put = (name: string, text: string) => { writeFileSync(join(dir, 'changes', name), text); git('add', '-A'); git('commit', '-q', '-m', name); };
+  mkdirSync(join(dir, 'scripts')); mkdirSync(join(dir, 'changes/highlights'), { recursive: true });
+  for (const f of ['scripts/changelog.mjs', 'scripts/ui-text-banned.mjs', 'scripts/change-areas.mjs']) copyFileSync(f, join(dir, f));
+  git('init', '-q', '-b', 'main');
+  put('a.md', 'Added: Canvas: the first new tool here.\n');
+  put('highlights/one.md', 'Status: chosen\n\n- Canvas: the first highlight here.\n');
+  git('tag', 'v0.1.1');
+  put('b.md', 'Fixed: Slides: the second change fixes a thing.\n');
+  const data = (...a: string[]) => { const r = tool('app', 'out.json', ...a); expect(r.stderr).toBe(''); return JSON.parse(readFileSync(join(dir, 'out.json'), 'utf8')).versions; };
+
+  it('has every version with its changes and chosen highlights, the one being built first', () => {
+    expect(data('0.1.2')).toEqual([
+      { version: '0.1.2', date: expect.stringMatching(/^\d{4}-\d\d-\d\d$/), changes: [[2, 'Slides: the second change fixes a thing.']] },
+      { version: '0.1.1', date: expect.any(String), highlights: ['Canvas: the first highlight here.'], changes: [[0, 'Canvas: the first new tool here.']] },
+    ]);
+    // (the web version is built without a number)
+    expect(data()[0]).toMatchObject({ version: '', date: expect.stringMatching(/^\d{4}/) });
+  });
+  it('a version published while an older one is still being built takes nothing out of the older one', () => {
+    git('tag', 'v0.1.3');
+    try {
+      expect(data('0.1.2').map((v: { version: string; changes: unknown[] }) => [v.version, v.changes.length])).toEqual([['0.1.2', 1], ['0.1.1', 1]]);
+    } finally { git('tag', '-d', 'v0.1.3'); }
+  });
+  it('a release with highlights and no change file is listed, and its highlights file is kept once released', () => {
+    const at = git('rev-parse', 'HEAD').trim();
+    git('tag', 'v0.1.4');
+    put('highlights/two.md', 'Status: chosen\n\n- Canvas: a highlight on its own.\n');
+    git('tag', 'v0.1.5');
+    try {
+      expect(data('0.1.5')[0]).toMatchObject({ version: '0.1.5', highlights: ['Canvas: a highlight on its own.'], changes: [] });
+      expect(tool('notes', 'notes.md', '0.1.5').status).toBe(0);
+      expect(readFileSync(join(dir, 'notes.md'), 'utf8')).toMatch(/^### Highlights\n\n- Canvas: a highlight on its own\./);
+      git('rm', '-q', 'changes/highlights/two.md'); git('commit', '-q', '-m', 'Take it out');
+      const r = tool('check', 'HEAD^1');
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain('changes/highlights/two.md');
+    } finally { git('tag', '-d', 'v0.1.4'); git('tag', '-d', 'v0.1.5'); git('reset', '-q', '--hard', at); }
+  });
+  it('is refused in a copy without the history, where every change would seem new', () => {
+    execFileSync('git', ['clone', '-q', '--depth', '1', `file://${dir}`, join(dir, 'shallow')]);
+    const r = spawnSync('node', ['scripts/changelog.mjs', 'app', 'out.json'], { cwd: join(dir, 'shallow'), encoding: 'utf8' });
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain('fetch-depth: 0');
+    rmSync(join(dir, 'shallow'), { recursive: true, force: true });
+  });
+  it('the check fails with no highlights since the last release, fails for a draft, and passes once chosen', () => {
+    expect(tool('highlights')).toMatchObject({ status: 1, stderr: expect.stringContaining('No highlights for this release yet') });
+    put('highlights/two.md', 'Status: draft\n\n- Slides: a highlight not chosen yet.\n');
+    expect(tool('highlights')).toMatchObject({ status: 1, stderr: expect.stringContaining('Ask the maintainer to choose') });
+    // a draft that went out anyway is shown to nobody
+    tool('notes', 'notes.md', '0.1.2');
+    expect(readFileSync(join(dir, 'notes.md'), 'utf8')).not.toContain('not chosen yet');
+    put('highlights/two.md', 'Status: chosen\n\n- Slides: a highlight now chosen.\n');
+    expect(tool('highlights').status).toBe(0);
+    tool('notes', 'notes.md', '0.1.2');
+    expect(readFileSync(join(dir, 'notes.md'), 'utf8')).toMatch(/^### Highlights\n\n- Slides: a highlight now chosen\.\n\n### Fixed/);
+    tool('write', '0.1.2');
+    expect(readFileSync(join(dir, 'CHANGELOG.md'), 'utf8')).toMatch(/## 0\.1\.2 \([\d-]+\)\n\n### Highlights\n\n- Slides: a highlight now chosen\./);
+  }, 30_000);
+  it('lists what to draft highlights from', () => {
+    put('c.md', 'Added: Design: a third change to highlight.\n');
+    const out = tool('candidates').stdout;
+    expect(out).toContain('Since v0.1.1: 1 Added, 0 Changed, 1 Fixed');
+    expect(out).toContain('- Design: a third change to highlight.');
+    expect(out).not.toContain('second change');
+  });
+});
+
+describe('highlights files and the list for the app', () => {
+  it('are at most ten together, in however many files', () => {
+    const file = (name: string) => ({ name, text: `Status: chosen\n${'- Canvas: a new tool.\n'.repeat(6)}` });
+    expect(highlightProblems([file('a.md')])).toEqual([]);
+    expect(highlightProblems([file('a.md'), file('b.md')])).toEqual(['a.md, b.md: at most 10 highlights together (12 here)']);
+  });
+  it('need a status, and one highlight to a line', () => {
+    expect(parseHighlights('Status: chosen\n\n- Canvas: a new tool.\n')).toEqual({ status: 'chosen', items: ['Canvas: a new tool.'], errors: [] });
+    expect(parseHighlights('Status: none\n').errors).toEqual([]);
+    expect(parseHighlights('Status: chosen\n- A new tool works.').errors[0]).toMatch(/start with the area/);
+    expect(parseHighlights('- Canvas: a new tool.').errors[0]).toMatch(/Status: draft/);
+    expect(parseHighlights('Status: chosen').errors[0]).toMatch(/list the highlights/);
+    expect(parseHighlights('Status: none\n- Canvas: a new tool.').errors[0]).toMatch(/no highlights/);
+    expect(parseHighlights('Status: draft\nCanvas: a new tool.').errors[0]).toMatch(/start each/);
+    expect(parseHighlights(`Status: draft\n${'- Canvas: a new tool.\n'.repeat(MAX_HIGHLIGHTS + 1)}`).errors[0]).toMatch(/at most 10/);
+    expect(highlightProblems([])).toHaveLength(1);
+    expect(highlightProblems([{ name: 'x', text: 'Status: none' }])).toEqual([]);
+  });
+  it('are not change files, and change files are not highlights', () => {
+    const paths = ['changes/a.md', 'changes/highlights/b.md', 'changes/history/c.md', 'changes/README.md'];
+    expect(changeFiles(paths)).toEqual(['changes/a.md']);
+    expect(highlightFiles(paths)).toEqual(['changes/highlights/b.md']);
+  });
+  it('come first in notes shortened to fit, and count toward the limit', () => {
+    const head = renderHighlights(['Canvas: a new tool.']);
+    const text = fitNotes(Array.from({ length: 3000 }, (_, i) => ({ type: 'Fixed', text: `Canvas: change number ${i} works again.` })), '', NOTES_LIMIT, head);
+    expect(text.startsWith(head)).toBe(true);
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(NOTES_LIMIT);
+  });
+  it('the newest version is whole however large; older ones are whole or left to CHANGELOG.md', () => {
+    const v = (version: string, n: number) => ({ version, date: '', entries: Array.from({ length: n }, () => ({ type: 'Fixed', text: 'x' })) });
+    expect(appData([v('3', 50), v('2', 1)], 40).versions.map((x: { changes: unknown[] }) => x.changes.length)).toEqual([50]);
+    expect(appData([v('3', 10), v('2', 20), v('1', 20)], 40).versions.map((x: { changes: unknown[] }) => x.changes.length)).toEqual([10, 20]);
+  });
+  it('the web version, which has no number, always has the newest numbered one with it, however many changes it has', () => {
+    const v = (version: string, n: number) => ({ version, date: '', entries: Array.from({ length: n }, () => ({ type: 'Fixed', text: 'x' })) });
+    expect(appData([v('Unreleased', 50), v('3', 10), v('2', 1)], 40).versions.map((x: { version: string }) => x.version)).toEqual(['', '3']);
+  });
+  it('the staging-to-main pull request asks for the highlights', () => {
+    const wf = readFileSync('.github/workflows/changelog.yml', 'utf8').split('\n  highlights:')[1];
+    expect(wf).toContain("github.head_ref == 'staging' && github.base_ref == 'main'");
+    expect(wf).toContain('node scripts/changelog.mjs highlights');
+  });
+});
+
 describe('CHANGELOG.md in a pull request into staging (a throwaway git repository)', () => {
   // main has CHANGELOG.md (its release job makes it); staging has none. Merging main into staging,
   // to settle a conflict on the staging-to-main pull request, brings main's copy as it is: allowed.
@@ -186,7 +309,7 @@ describe('CHANGELOG.md in a pull request into staging (a throwaway git repositor
   };
   mkdirSync(join(dir, 'scripts')); mkdirSync(join(dir, 'changes'));
   copyFileSync('scripts/changelog.mjs', join(dir, 'scripts/changelog.mjs'));
-  copyFileSync('scripts/ui-text-banned.mjs', join(dir, 'scripts/ui-text-banned.mjs'));
+  for (const f of ['scripts/ui-text-banned.mjs', 'scripts/change-areas.mjs']) copyFileSync(f, join(dir, f));
   git('init', '-q', '-b', 'main'); git('add', '-A'); git('commit', '-q', '-m', 'Start');
   git('checkout', '-q', '-b', 'staging');
   writeFileSync(join(dir, 'CHANGELOG.md'), '# Changelog\n\n## 0.1.1\n'); git('checkout', '-q', 'main'); git('add', '-A'); git('commit', '-q', '-m', 'Changelog for 0.1.1');
@@ -291,6 +414,12 @@ describe('wording of an entry', () => {
     expect(wordingProblems('the duplicate check sees async calls.', 'Under the hood')).toEqual([]);
     expect(wordingProblems('Canvas: the energy arrow keeps its label.', 'Fixed')).toEqual(['call it "Energy Axis", as the app does']);
     expect(wordingProblems('Settings: the sidebar keeps its accent.', 'Changed')).toEqual(['call it "Side Panel", as the app does']);
+  });
+
+  it('asks for the area a change is about, which What\'s New groups by', () => {
+    expect(wordingProblems('Undo works in the table.', 'Fixed')[0]).toMatch(/^start with the area it is about, such as "Canvas: …"/);
+    expect(wordingProblems('Energy Diagram: undo works in the table.', 'Fixed')).toEqual([]);
+    expect(wordingProblems('Undo is tested in the table.', 'Under the hood')).toEqual([]);
   });
 
   it('finds the style guide\'s banned words, as the UI text lint does in the app (S26, S70), but not in Under the hood lines or quoted text', () => {

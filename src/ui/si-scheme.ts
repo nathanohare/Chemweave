@@ -19,6 +19,7 @@ import { siDrawingStyle } from '../si/drawing-style';
 import { textWidthOf } from '../si/page-setup';
 import { sectionLandscape } from '../si/compile-doc';
 import { drawScheme, SCHEME_DEFAULTS, type DrawBox, type DrawStep, type SchemeLayout } from '../si/scheme-draw';
+import { putSelection, selectionIn } from './si-spell';
 import * as E from '../si/scheme-edit';
 import { journalOf } from '../si/journal';
 import { pictureStep } from './si-picture';
@@ -656,8 +657,15 @@ export class SiSchemePage {
       case 'align': {
         const pk = this.picked;
         if (pk?.kind !== 'step') { this.host.flash('Click in the conditions above or under an arrow first.'); return; }
+        const key = `${pk.id}:${pk.which}`, from = this.conds.get(key)?.el, place = from ? selectionIn(from) : null;
         await this.act('Align Conditions', () => E.setConditionsAlign(p, k, pk.id, pk.which, (arg as '' | 'left' | 'center' | 'right')));
-        this.conds.get(`${pk.id}:${pk.which}`)?.el.focus();
+        // (not when something else was clicked meanwhile: that stays selected)
+        const at = this.picked;
+        if (at?.kind === 'step' && at.id === pk.id && at.which === pk.which) {
+          const box = this.conds.get(key)?.el;
+          box?.focus();
+          if (box && place) putSelection(box, place);
+        }
         return;
       }
       case 'layout': await this.layoutWindow(); return;

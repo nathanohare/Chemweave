@@ -6,7 +6,7 @@ import { pageNudge } from '../editor/input-prefs';
 import { inPolygon, type Rect, type Vec } from '../geom';
 import { lineNear, thinLine, type InkLook, type InkPen, type Stroke } from '../design/ink';
 import { alongStroke } from '../design/ink-snap';
-import { inkClipHtml, inkFromClip } from '../design/ink-clip';
+import { inkClipHtml, inkFromClip, inkRefused } from '../design/ink-clip';
 import { countCopy } from '../io/clipboard';
 import { inkCursor } from '../editor/cursors';
 
@@ -27,10 +27,14 @@ export interface InkPens {
   changed(): void;
   /** The menu for a right-click on the ink selected. */
   menu?(clientX: number, clientY: number): void;
+  /** Says why something was not done. */
+  say?(text: string): void;
   /** Ink copied, for a copy with no event of its own (a menu or a button). */
   write(html: string): Promise<void>;
   /** The clipboard's HTML, for a paste with no event of its own. */
   read(): Promise<string>;
+  /** Whether the clipboard can be read here at any time with nobody asked (the Windows app): then ink copied in another window is found too. */
+  reads?(): boolean;
   /** The ink copied here last, and how many times it has been put down (each a little further on). */
   clip?: { html: string; times: number };
   /** A stylus has been used: fingers only move the page from then on, as on the drawing area. */
@@ -90,6 +94,8 @@ export class PageInk {
   private press: (Press & { id: number }) | null = null;
   private canvas: HTMLCanvasElement | null = null;
   private fingers = new Map<number, Vec>();
+  /** The page the press in hand began on. */
+  private pressOn: unknown = null;
   /** The page the selected lines are on. */
   private on: unknown = null;
   private cursorSet = false;
@@ -230,6 +236,7 @@ export class PageInk {
     }
     this.update();
     this.host.begin(e.clientX, e.clientY, tool);
+    this.pressOn = this.host.page();
     this.host.el.setPointerCapture?.(e.pointerId);
     if (tool !== 'eraser' && tool !== 'lasso' && !this.host.on(e.clientX, e.clientY)) return true;
     const p = this.host.toPage(e.clientX, e.clientY), at = { x: e.clientX, y: e.clientY };
@@ -258,6 +265,7 @@ export class PageInk {
       return true;
     }
     if (e.pointerId !== d.id) return true;
+    if (this.elsewhere()) return true;
     const all = e.getCoalescedEvents?.() ?? [];
     for (const q of all.length ? all : [e]) {
       const at = { x: q.clientX, y: q.clientY }, p = this.host.toPage(q.clientX, q.clientY);
@@ -289,11 +297,20 @@ export class PageInk {
     if (e.pointerId !== d.id) return true;
     // (where it was let go is part of the line; a press the system took away says no place)
     if (!cancelled) this.move(e);
+    if (this.press !== d) return true;
     this.finish(d, cancelled);
     return true;
   }
 
+  /** Another page or sheet came to the front with the pointer still down (Ctrl+PageDown): the press ends there with nothing done, as its line belongs to the page left. */
+  private elsewhere(): boolean {
+    if (!this.press || this.pressOn === this.host.page()) return false;
+    this.drop();
+    return true;
+  }
+
   private finish(d: Press, cancelled: boolean): void {
+    if (this.elsewhere()) return;
     this.press = null;
     this.host.preview(null);
     if (d.kind === 'draw') {
@@ -378,7 +395,9 @@ export class PageInk {
     if (!this.selected.size || !this.host.ready()) return false;
     const ids = [...this.selected];
     const strokes = this.host.lines().flatMap((l): Stroke[] => { const k = this.selected.has(l.id) ? this.host.lookOf(l.id) : null; return k ? [{ tool: k.pen, ...k.look, pts: l.pts }] : []; });
-    const html = inkClipHtml(strokes);
+    // (more than a paste takes: left where it is, not taken off the page for good)
+    const html = inkClipHtml(strokes), refused = inkRefused(strokes, html);
+    if (refused) { e?.preventDefault(); this.pens.say?.(refused); return true; }
     // (cut lines go back where they were; copied ones beside themselves)
     this.pens.clip = { html, times: cut ? 0 : 1 };
     const gone = () => { if (cut) { this.clear(); this.host.remove(ids); } };
@@ -392,7 +411,9 @@ export class PageInk {
   /** Paste: the ink on the clipboard; false when it holds none, and the paste is the text's or the cells'. */
   paste(e: ClipboardEvent | null): boolean | Promise<boolean> {
     if (e) return this.putDown(inkFromClip(e.clipboardData?.getData('text/html')));
-    if (!this.pens.clip) return false;
+    // (elsewhere reading the clipboard can ask the person each time, so it is read only when ink was copied here)
+    // (nor where ink can't go: another window's ink doesn't keep the cells or text copied here from being pasted)
+    if (!this.pens.clip && !(this.pens.reads?.() && this.host.ready())) return false;
     const page = this.host.page();
     return this.pens.read().then((html) => { const got = inkFromClip(html); return got !== null && (this.host.page() !== page || this.putDown(got)); }, () => false);
   }

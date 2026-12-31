@@ -303,7 +303,9 @@ describe('an embedded object saved in its program as its tab closes', () => {
     const changed = vi.fn(), gone = vi.fn();
     watch.watchObjectFile({ stamp: async () => 's2', read: async () => new Uint8Array([1]), changed, alive: () => false, gone }, 's1');
     await watch.bringInObjectSaves();
-    expect([changed.mock.calls.length, gone.mock.calls.length]).toEqual([0, 1]);
+    // (once the file's last look has answered)
+    await vi.waitFor(() => expect(gone).toHaveBeenCalledTimes(1));
+    expect(changed).not.toHaveBeenCalled();
   });
   it('goes on being watched in the window that takes the document over', () => {
     const { ws } = workspace(), first = ws.newDocument(), second = ws.newWindow!(first)!;

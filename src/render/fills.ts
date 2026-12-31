@@ -228,42 +228,48 @@ export function hatchLines(polys: Vec[][], angle: number, gap: number): [Vec, Ve
   // at most 4,000 lines: on a very big shape (or with a very small spacing) the lines spread out to that, rather than none being drawn
   if (hi - lo > gap * 4000) gap = (hi - lo) / 4000;
   if (![lo, hi, gap].every(Number.isFinite)) return [];
+  gap = lessCrossed(polys, (v) => v.x * n.x + v.y * n.y, gap);
   // (counted by whole steps, not by adding the gap: far out, k + gap is k again and the walk would
   // never end; review of PR #1085)
   const k0 = Math.ceil(lo / gap), steps = Math.min(Math.floor(hi / gap) - k0, 4001);
-  for (let j = 0; j <= steps; j++) {
-    const k = (k0 + j) * gap;
-    // where the line n·p = k crosses each edge, as a distance along d
-    const ts: number[] = [];
-    for (const p of polys) {
-      for (let i = 0; i < p.length; i++) {
-        const u = p[i], v = p[(i + 1) % p.length];
-        const ku = u.x * n.x + u.y * n.y - k, kv = v.x * n.x + v.y * n.y - k;
-        if ((ku > 0) === (kv > 0)) continue;
-        const t = ku / (ku - kv);
-        const q = { x: u.x + (v.x - u.x) * t, y: u.y + (v.y - u.y) * t };
-        ts.push(q.x * d.x + q.y * d.y);
-      }
+  // where each line n·p = k crosses the edges, as distances along d
+  const across: number[][] = Array.from({ length: Math.max(0, steps + 1) }, () => []);
+  eachEdge(polys, (u, v) => {
+    const uk = u.x * n.x + u.y * n.y, vk = v.x * n.x + v.y * n.y;
+    // (only the lines this edge can reach, one more each way for rounding)
+    const j0 = Math.max(0, Math.floor(Math.min(uk, vk) / gap) - k0 - 1), j1 = Math.min(steps, Math.ceil(Math.max(uk, vk) / gap) - k0 + 1);
+    for (let j = j0; j <= j1; j++) {
+      const k = (k0 + j) * gap, ku = uk - k, kv = vk - k;
+      if ((ku > 0) === (kv > 0)) continue;
+      const t = ku / (ku - kv);
+      const q = { x: u.x + (v.x - u.x) * t, y: u.y + (v.y - u.y) * t };
+      across[j].push(q.x * d.x + q.y * d.y);
     }
+  });
+  across.forEach((ts, j) => {
+    const k = (k0 + j) * gap;
     ts.sort((x, y) => x - y);
     for (let i = 0; i + 1 < ts.length; i += 2) {
       if (ts[i + 1] - ts[i] < 1e-6) continue;
       const at = (t: number) => ({ x: n.x * k + d.x * t, y: n.y * k + d.y * t });
       out.push([at(ts[i]), at(ts[i + 1])]);
     }
-  }
+  });
   return out;
 }
 
-function inside(polys: Vec[][], p: Vec): boolean {
-  let c = false;
-  for (const poly of polys) {
-    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-      const a = poly[i], b = poly[j];
-      if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) c = !c;
-    }
-  }
-  return c;
+function eachEdge(polys: Vec[][], f: (u: Vec, v: Vec) => void): void {
+  for (const p of polys) for (let i = 0; i < p.length; i++) f(p[i], p[(i + 1) % p.length]);
+}
+
+/** The most times a pattern's lines, or its rows of dots, cross a shape's edges. */
+const MOST_CROSSED = 400_000;
+
+/** The spacing `gap`, made wider where lines so far apart (`at`: how far across them a point is) would cross the outline's edges more than MOST_CROSSED times: an outline of very many long edges. */
+function lessCrossed(polys: Vec[][], at: (v: Vec) => number, gap: number): number {
+  let far = 0;
+  eachEdge(polys, (u, v) => { far += Math.abs(at(u) - at(v)); });
+  return Number.isFinite(far) ? Math.max(gap, far / MOST_CROSSED) : gap;
 }
 
 /** Dots on a staggered grid `gap` apart, inside the polygons (stippling). */
@@ -274,20 +280,38 @@ export function dotCentres(polys: Vec[][], gap: number): Vec[] {
   // at most about 200,000 dots: on a very big shape they spread out to that, rather than none being drawn
   // (the dots counted by rows and columns, a box of no width or height, a line, included: a damaged
   // gap of 1e-13 would otherwise walk 1e13 dots along it)
+  // (and never nearer than any eye or printer can tell: a damaged gap of 5e-324 stays that when made wider by a twentieth)
+  gap = Math.max(gap, 1e-3);
   const count = (g: number) => ((b.x2 - b.x1) / g + 1) * ((b.y2 - b.y1) / (g * 0.866) + 1);
   if (count(gap) > 200000) gap *= Math.sqrt(count(gap) / 200000);
   while (count(gap) > 200000) gap *= 1.05;
+  gap = lessCrossed(polys, (v) => v.y, gap);
   if (![b.x1, b.x2, b.y1, b.y2, gap].every(Number.isFinite)) return [];
   const rowGap = gap * 0.866;
   // (counted by whole steps, not by adding the gap: far out, past 2⁵³, x + gap is x again and the walk
   // would never end; review of PR #1085)
   const r0 = Math.ceil(b.y1 / rowGap), rows = Math.floor(b.y2 / rowGap) - r0;
-  for (let i = 0; i <= rows; i++) {
+  // where each row crosses the edges: a dot is inside where the crossings to its right are an odd number
+  const across: number[][] = Array.from({ length: Math.max(0, rows + 1) }, () => []);
+  eachEdge(polys, (v, a) => {
+    const i0 = Math.max(0, Math.floor(Math.min(a.y, v.y) / rowGap) - r0 - 1), i1 = Math.min(rows, Math.ceil(Math.max(a.y, v.y) / rowGap) - r0 + 1);
+    for (let i = i0; i <= i1; i++) {
+      const y = (r0 + i) * rowGap;
+      if ((a.y > y) !== (v.y > y)) across[i].push(((v.x - a.x) * (y - a.y)) / (v.y - a.y) + a.x);
+    }
+  });
+  across.forEach((xs, i) => {
     const row = r0 + i, y = row * rowGap;
     const shift = (row & 1) * gap / 2;
     const c0 = Math.ceil((b.x1 - shift) / gap), cols = Math.floor((b.x2 - shift) / gap) - c0;
-    for (let j = 0; j <= cols; j++) { const x = (c0 + j) * gap + shift; if (inside(polys, { x, y })) out.push({ x, y }); }
-  }
+    xs.sort((p, q) => p - q);
+    let left = 0;
+    for (let j = 0; j <= cols; j++) {
+      const x = (c0 + j) * gap + shift;
+      while (left < xs.length && xs[left] <= x) left++;
+      if ((xs.length - left) % 2) out.push({ x, y });
+    }
+  });
   return out;
 }
 

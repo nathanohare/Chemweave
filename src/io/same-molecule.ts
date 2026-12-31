@@ -2,6 +2,7 @@
 // for, captions, cis and trans at a metal (cisplatin and transplatin), the enantiomers of an allene or a hindered biaryl,
 // which atoms a repeat unit's brackets are round. The Excel reader asks this before it gives a copied cell a structure back.
 
+import { labelGivesPair } from '../chem/given-pairs';
 import { Doc, isMetalAtom, oxideBond, PARTIAL, type Atom, type Bond, type Contents } from '../model';
 import { bracketRegions } from '../chem/polymer';
 import { inPolygon } from '../geom';
@@ -84,6 +85,16 @@ function ringThrough(center: number, next: readonly number[][]): boolean {
   return false;
 }
 
+/** Metals of groups 4 and 12 to 14, which have no d electrons or ten of them in their usual ions. */
+const D0_OR_D10: ReadonlySet<number> = new Set([22, 40, 72, 30, 48, 80, 13, 31, 49, 32, 50, 82]);
+
+/**
+ * Are a metal's four ligands a tetrahedron, as round Sn(IV), Ti(IV) or Zn(II) (d0 and d10: Miessler, Fischer and Tarr, Inorganic Chemistry, 5th ed.,
+ * Pearson 2014, §9.3.2)? Which two are beside each other on the page then says nothing, as with a carbon's. Of groups 4 and 14 only
+ * where the charge and the bonds (`shared`, less those the ligand gives) take all four electrons: tin(II), as in SnCl2(NH3)2 or [SnCl2Br2]2−, has a lone pair.
+ */
+const tetrahedron = (z: number, charge: number, ligands: number, shared: number): boolean => ligands === 4 && D0_OR_D10.has(z) && (![22, 40, 72, 32, 50, 82].includes(z) || 4 - charge - shared === 0);
+
 /**
  * Has a main group atom with these bonds a lone pair? Four ligands round one are then not a tetrahedron: SeF2Cl2 is a seesaw and
  * XeF2Cl2 a square, so which ligands are beside each other tells isomers apart (VSEPR; polyhedral symbols SS-4 and SP-4, IUPAC Red Book 2005, IR-9.3.2.1).
@@ -93,12 +104,39 @@ function lonePair(z: number, charge: number, orders: number): boolean {
   return group >= 0 && 5 + group - charge - orders >= 2;
 }
 
+/** O, S, Se and Te. */
+const CHALCOGENS = [8, 16, 34, 52];
+
+/** The most bonds an atom that gives a metal its pair has (DMSO's S: its O, two C and the metal). */
+const MOST_DONOR_BONDS = 4;
+/** The most a label that gives one has (a group on several metals and its own neighbors): each is asked about with all of them, so an atom with thousands is not. */
+const MOST_LABEL_BONDS = 12;
+
+/**
+ * Has a neutral atom drawn without a label its usual bonds without the one to a metal, which it then gives its pair along: an amine's or a pyridine's
+ * N, a phosphine's P, an ether's O, a sulfide's or sulfoxide's S, the C of carbon monoxide or an isocyanide, or one between two N (a carbene)?
+ * Its charges may be drawn apart too: C⁻≡O⁺, R–N⁺≡C⁻, R3P⁺–O⁻, R3N⁺–O⁻, R3P⁺–S⁻.
+ * An acetylide's or a cyanide's C is not: its bond is an ordinary one.
+ */
+function fullWithout(atoms: readonly Atom[], l: number, others: readonly { order: number; to: number }[], own: readonly (readonly Bond[])[]): boolean {
+  const a = atoms[l], sum = others.reduce((t, x) => t + x.order, 0);
+  if (a.label || others.some((x) => isMetalAtom(atoms[x.to]))) return false;
+  if (a.charge === -1) return others.length === 1 && atoms[others[0].to].charge === 1 && sum === (a.z === 6 ? 3 : CHALCOGENS.includes(a.z) ? 1 : -1);
+  if (a.charge) return false;
+  if ([7, 15, 33, 51].includes(a.z)) return sum === 3;
+  if (CHALCOGENS.includes(a.z)) return sum === 2 || (a.z !== 8 && sum === 4);
+  if (a.z !== 6) return false;
+  const to = others.map((x) => atoms[x.to]);
+  if (others.length === 1) return to[0].z === 8 && !to[0].label && sum >= 2 && own[others[0].to].length === 1 || to[0].z === 7 && sum === 3 && own[others[0].to].length === 2;
+  return others.length === 2 && (a.radical === 'singlet' || to.every((x) => x.z === 7)) && sum <= 3;
+}
+
 function toldBy(c: Contents, smiles: string): Told {
   const atoms = list(c.atoms), at = new Map(atoms.map((a, i) => [a.id, i]));
   const next: number[][] = atoms.map(() => []), own: Bond[][] = atoms.map(() => []);
   const bonds = list(c.bonds).flatMap((b) => { const i = at.get(b.a1), j = at.get(b.a2); return i === undefined || j === undefined ? [] : [{ b, i, j }]; });
   // (the orders of each atom's bonds together, not each bond's own: a benzene ring's double bonds may be drawn either way round)
-  const orders = atoms.map(() => 0), charges = atoms.map((a) => a.charge || 0);
+  const orders = atoms.map(() => 0), shared = atoms.map(() => 0), charges = atoms.map((a) => a.charge || 0);
   for (const { b, i, j } of bonds) {
     next[i].push(j);
     next[j].push(i);
@@ -106,8 +144,26 @@ function toldBy(c: Contents, smiles: string): Told {
     own[j].push(b);
     orders[i] += b.order;
     orders[j] += b.order;
+    if (b.display !== 'dative' && b.display !== 'hydrogen' && b.display !== 'ionic') { shared[i] += b.order; shared[j] += b.order; }
+  }
+  // (and a pair a neutral ligand gives along a plain line, NH3 typed as a label: SnCl2(NH3)2 is tin(II) however its bonds are drawn)
+  const paired = bonds.filter(({ i, j }) => [[i, j], [j, i]].some(([m, l]) => D0_OR_D10.has(atoms[m].z) && !atoms[m].label && atoms[l].label && own[l].length <= MOST_LABEL_BONDS));
+  if (paired.length) {
+    const d = new Doc();
+    d.restoreContents({ atoms: [...atoms], bonds: list(c.bonds), captions: [], arrows: [], shapes: [] });
+    for (const { b, i, j } of paired) {
+      if (b.display === 'dative' || b.display === 'hydrogen' || b.display === 'ionic') continue;
+      if ([i, j].some((l) => atoms[l].label && own[l].length <= MOST_LABEL_BONDS && labelGivesPair(d, d.atoms.get(atoms[l].id)!, d.bonds.get(b.id)!))) { shared[i] -= b.order; shared[j] -= b.order; }
+    }
   }
   const atom = (id: number): Atom | undefined => atoms[at.get(id) ?? -1], bondsAt = (id: number): readonly Bond[] => own[at.get(id) ?? -1] ?? [];
+  // (the O of an N-oxide or a phosphine oxide drawn with an arrow, R3N→O, is the O⁻ of R3N⁺–O⁻; so is the S or Se of a phosphine sulfide or selenide)
+  const oxide = (l: number): boolean => CHALCOGENS.includes(atoms[l].z) && own[l].length === 2 && own[l].some((x) => x.display === 'dative' && x.a2 === atoms[l].id && bondsAt(x.a1).length <= MOST_DONOR_BONDS && oxideBond(x, atom, bondsAt));
+  // (and one drawn out, NMe3, pyridine, THF, CO or an N-heterocyclic carbene)
+  for (const { b, i, j } of bonds) {
+    if (b.order !== 1 || b.display === 'dative' || b.display === 'hydrogen' || b.display === 'ionic') continue;
+    for (const [m, l] of [[i, j], [j, i]]) if (D0_OR_D10.has(atoms[m].z) && !atoms[m].label && !atoms[l].label && own[l].length <= MOST_DONOR_BONDS && (oxide(l) || fullWithout(atoms, l, own[l].filter((x) => x !== b).map((x) => ({ order: x.order, to: at.get(x.a1) === l ? at.get(x.a2)! : at.get(x.a1)! })), own))) { shared[i]--; shared[j]--; }
+  }
   // which atom gives a dative bond, and the bonds a SMILES has no sign for (a hydrogen bond, an ionic one, a partial one)
   const extra = atoms.map((a): string[] => (a.attach || a.attachNum || a.mapNo ? [`${a.attach ?? ''}/${a.attachNum ?? ''}/${a.mapNo ?? ''}`] : []));
   const codes = bonds.map(({ b, i, j }) => {
@@ -154,7 +210,7 @@ function toldBy(c: Contents, smiles: string): Told {
   // biaryl's), and any where more are drawn than it has stereocenters
   const starred = smiles.includes('*');
   const doubled = new Set(bonds.flatMap(({ b, i, j }) => (b.order === 2 || b.order === 1.5 ? [i, j] : [])));
-  const centers = atoms.flatMap((a, i) => (next[i].length > (isMetalAtom(a) || (next[i].length === 4 && lonePair(a.z, charges[i], orders[i])) ? 3 : 4) ? [i] : []));
+  const centers = atoms.flatMap((a, i) => (next[i].length > ((isMetalAtom(a) && !tetrahedron(a.z, charges[i], next[i].length, shared[i])) || (next[i].length === 4 && lonePair(a.z, charges[i], orders[i])) ? 3 : 4) ? [i] : []));
   const ordered = centers.length <= MAX_CENTERS && centers.every((i) => next[i].length <= MAX_LIGANDS && !ringThrough(i, next)) ? new Set(centers) : null;
   if (!ordered) draw = true;
   const kindOf = (i: number) => `${atoms[i].label ?? ''}/${atoms[i].z}/${charges[i]}/${atoms[i].isotope || 0}/${extra[i].join()}`;

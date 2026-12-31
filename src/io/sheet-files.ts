@@ -13,7 +13,7 @@ import { Workbook, Sheet, makeStructure } from '../sheet/workbook';
 import { molProgramLine } from '../chem/molfile-header';
 import { keyOf, colOf, fixSheetName, MAX_COLS, MAX_ROWS } from '../sheet/refs';
 import { ChemistryEngineError, readTyped } from '../sheet/values';
-import { detectSeparator, parseDelimited, toDelimited } from '../sheet/csv';
+import { detectSeparator, SEPARATOR_HEAD, parseDelimited, toDelimited } from '../sheet/csv';
 import { structureDoc, structurePrint } from '../sheet/structure-doc';
 import { writeXlsx, readXlsx, XlsxPictures } from './xlsx';
 import { readXls, isXls } from './xls';
@@ -21,7 +21,7 @@ import { readOds, isOds } from './ods';
 import { ODF_PASSWORD_NOTE } from './sheet-sniff';
 import { baseName } from './path-name';
 import { PASSWORD_NOTE, passwordKind, odfWithPassword } from './ooxml';
-import { sdHeader, sdTitle, sdValue, titleCut } from './sd-text';
+import { fullTitle, fullTitleTags, sdHeader, sdItems, sdTitle, sdValue, titleCut, unguarded } from './sd-text';
 import { TITLE, TITLE_HEAD, cellText, sdfPlan, structureColumn } from './sdf-plan';
 import { withoutBom } from '../text/bom';
 import { guessCodePage } from '../text/code-page';
@@ -217,19 +217,24 @@ export function bookFromText(text: string, sheetName: string, sep: ',' | '\t' | 
 export function csvText(s: Sheet, sep: ',' | ';' | '\t' = CSV_SEPARATORS[sheetPrefs.csv]): string {
   const rows = sheetRows(s);
   if (!rows.length) return '';
-  const text = csvRows(s, rows, sep, sep !== ',');
-  return sep === ',' && /[;\t]/.test(text) && detectSeparator(text) !== ',' ? csvRows(s, rows, sep, true) : text;
+  // (how it would be read back is told from its first lines alone, detectSeparator, so the rest is written once)
+  let n = 0, head = '';
+  const most = SEPARATOR_HEAD * 2 + (sep === ',' ? csvRows(s, rows.slice(0, 1), sep, false).length : 0);
+  // bounded: one step for each 50 rows
+  for (; sep === ',' && n < rows.length && head.length <= most; n += 50) head += csvRows(s, rows.slice(n, n + 50), sep, false, n);
+  if (sep !== ',' || (/[;\t]/.test(head) && detectSeparator(head) !== ',')) return csvRows(s, rows, sep, true);
+  return n < rows.length ? head + csvRows(s, rows.slice(n), sep, false, n) : head;
 }
 
-/** csvText's lines; `quoteAll`: a field that holds any of the three separators is quoted. */
-function csvRows(s: Sheet, rows: string[][], sep: ',' | ';' | '\t', quoteAll: boolean): string {
+/** csvText's lines (`rows` start at the sheet's row `from`); `quoteAll`: a field that holds any of the three separators is quoted. */
+function csvRows(s: Sheet, rows: string[][], sep: ',' | ';' | '\t', quoteAll: boolean, from = 0): string {
   // an empty row is written once and repeated (the file is as big as the used rectangle, as
   // Excel's is, but no field of it is looked at)
   const done = new Map<string[], string>();
   return rows.map((line, r) => {
     const was = done.get(line);
     if (was !== undefined) return was;
-    const out = toDelimited([line.map((f, c) => (f && formulaLike(s, r, c, f) ? `'${f}` : f))], sep, (f) => (f.startsWith("'") && FORMULA_START.test(f.slice(1))) || (quoteAll && /[,;\t]/.test(f)));
+    const out = toDelimited([line.map((f, c) => (f && formulaLike(s, r + from, c, f) ? `'${f}` : f))], sep, (f) => (f.startsWith("'") && FORMULA_START.test(f.slice(1))) || (quoteAll && /[,;\t]/.test(f)));
     done.set(line, out);
     return out;
   }).join('');
@@ -328,32 +333,13 @@ export function readSdRecords(text: string): { records: SdRecord[]; truncated: n
     const end = lines.findIndex((l, i) => i >= 4 && l.startsWith('M  END'));
     if (end < 0) { truncated++; continue; }
     const molblock = lines.slice(0, end + 1).join('\n');
-    const data: [string, string][] = [];
-    for (let i = end + 1; i < lines.length; i++) {
-      const m = /^>.*?<([^>]+)>/.exec(lines[i]);
-      if (!m) continue;
-      const value: string[] = [];
-      for (i++; i < lines.length && lines[i].trim() !== ''; i++) value.push(lines[i]);
-      data.push([m[1].trim(), value.join('\n')]);
-    }
+    const data = sdItems(lines, end + 1).map(({ name, value }): [string, string] => [name, value]);
     out.push({ molblock, title: lines[0].trim(), data });
   }
   // (a name cut to fit the title line is whole in an item of its own: sdfText. Another program's item of that name stays one)
-  const isWhole = (v: string, r: SdRecord) => r.title !== '' && titleCut(v) && sdTitle(v).trim() === r.title;
-  const tags = new Set(out.flatMap((r) => r.data.map(([k]) => k).filter((k) => FULL_TITLE.test(k))));
-  // (of several, the last by number: fullTitle passes the names that columns have)
-  const number = (t: string) => Number(/\((\d+)\)$/.exec(t)?.[1] ?? 1);
-  const tag = [...tags].sort((a, b) => number(b) - number(a)).find((t) => out.every((r) => r.data.every(([k, v]) => k !== t || isWhole(v, r))));
-  if (tag !== undefined) for (const r of out) { const i = r.data.findIndex(([k]) => k === tag); if (i >= 0) r.title = r.data.splice(i, 1)[0][1].replace(/^ (?=\$\$\$\$)/, ''); }
+  const tags = fullTitleTags(out);
+  out.forEach((r, n) => { const i = r.data.findIndex(([k]) => k === tags[n]); if (i >= 0) r.title = unguarded(r.data.splice(i, 1)[0][1]); });
   return { records: out, truncated };
-}
-
-/** The data item a name too long for a record's title line is written to whole: Full Name, or Full Name (2) beside a column of that name. */
-const FULL_TITLE = /^Full Name(?: \(\d{1,4}\))?$/;
-function fullTitle(headers: ReadonlySet<string>): string {
-  let tag = 'Full Name';
-  for (let n = 2; headers.has(tag); n++) tag = `Full Name (${n})`;
-  return tag;
 }
 
 /** The note for SD records left out because they were cut short. */

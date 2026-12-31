@@ -17,11 +17,11 @@ import { DocFind } from './doc-find';
 import { DocComments } from './doc-comments';
 import type { ThreadActions } from './comment-cards';
 import { DocFile } from '../document/doc-file';
-import { OBJECT_CHAR, equationRun, nextObjectId, styleOf, type DocText } from '../document/document';
+import { OBJECT_CHAR, equationRun, floatOf, nextObjectId, styleOf, type DocText } from '../document/document';
 import { bookmarkPara } from '../document/bookmarks';
 import { askEquation } from './equation-dialog';
 import { askLink, followLink, linkMenuLines, linkTip, type LinkPlace } from './links-ui';
-import { LINK_COLOUR, linkAt, linkAtPoint } from '../links';
+import { LINK_COLOUR, linkAt, linkAtPoint, shownLinkAt } from '../links';
 import { textsUnder } from '../document/text-under';
 import { showContextMenu, type MenuItem } from './context-menu';
 import * as rt from '../richtext';
@@ -32,7 +32,7 @@ import { borderDragRange, borderInsideSpan, borderWidthChange } from '../si/tabl
 import { paraStyleAt } from '../document/doc-layout';
 import { blockAt, editableSrc, markedPara, fieldOfSrc, pageToFollow, parseSrc, readingLine, spanAt, type SourceBlock, type SourceSpan } from '../si/source-map';
 import { EditLog, applyEdits, applyToRaw, customIdOf, customSrc, editKind, keptCaptionsOf, locateEdit, isCustomSrc, markupOf, printedOf, shiftSpans, type TakenOut } from '../si/preview-edit';
-import { customAnchor, customPiece, customShown, newCustomId, followGone, type CustomText, type PlacedCustom } from '../si/custom-text';
+import { customAnchor, customKey, customPiece, customShown, newCustomId, followGone, type CustomText, type PlacedCustom } from '../si/custom-text';
 import { siPreviewPrefs } from './mode-prefs';
 import { pastedLooks } from './si-paste-html';
 import { wordAt, type Place } from '../text/layout';
@@ -111,7 +111,7 @@ export interface SiPreviewHost {
 
 /** What is being shown: the whole SI (which can be typed into), or the Spectra section's pages. */
 export interface ShownSi {
-  compiled: Pick<CompiledSi, 'doc' | 'sources' | 'blocks' | 'custom'> & { structures?: SiStructureRef[]; tables?: SiTableRef[]; ownCaptions?: CompiledSi['ownCaptions'] };
+  compiled: Pick<CompiledSi, 'doc' | 'sources' | 'blocks' | 'custom'> & { structures?: SiStructureRef[]; tables?: SiTableRef[]; ownCaptions?: CompiledSi['ownCaptions']; stored?: CompiledSi['stored'] };
   key: string;
   editable: boolean;
   /** Why it can't be typed into (said when someone tries). */
@@ -351,6 +351,8 @@ export class SiPreview {
       clearTimeout(t);
     }
     if (this.dirty.size || this.fresh.size) await this.writeNow();
+    // (it couldn't be written: said by the write)
+    if (this.stuck) return false;
     if (this.shownGen >= this.editGen || !this.file) return true;
     const owner = this.owner;
     const ok = await new Promise<boolean>((done) => {
@@ -361,6 +363,30 @@ export class SiPreview {
     // (another project's text by now: the command was for the one left)
     if (this.owner !== owner) return false;
     return ok ? !!this.file : late();
+  }
+
+  /** Whether something typed in `owner`'s text couldn't be written yet, and is only here: closing it, or saying that it is saved, would lose it. */
+  unwritten(owner: unknown): boolean { return this.stuck && this.owner === owner; }
+
+  /** `owner` was closed: what is still held of it is never written there. */
+  closed(owner: object): void {
+    this.closedOnes.add(owner);
+    if (this.owner === owner && !this.busy) this.giveUp();
+  }
+  private closedOnes = new WeakSet<object>();
+  private isClosed(owner: unknown): boolean { return typeof owner === 'object' && !!owner && this.closedOnes.has(owner); }
+
+  /** What was typed and couldn't be written is given up; what is shown next is as new as the last edit. */
+  private giveUp(): void {
+    clearTimeout(this.writeTimer);
+    this.stuck = false;
+    this.retryAfter = 0;
+    this.forgetTried();
+    this.dirty.clear();
+    this.fresh.clear();
+    this.edits = new EditLog();
+    this.bumpPending = false;
+    this.writtenGen = this.realGen = this.shownGen = this.editGen;
   }
 
   /** Whether what it holds is `owner`'s (true with nothing in it yet). */
@@ -387,6 +413,12 @@ export class SiPreview {
    * write), unless `force` (after a write failed: the stored text again).
    */
   show(s: ShownSi, force = false): void {
+    // (another project's text, while what was typed in this one's still can't be written: said, with its words)
+    if (this.stuck && s.owner !== this.owner && !this.busy) {
+      this.api.flash(`What you typed in the other project’s Live Preview could not be saved: “${[...this.dirty].map((src) => this.wordsTyped(src)).join(' … ')}”`, 30000);
+      this.giveUp();
+    }
+    if (typeof s.owner === 'object' && s.owner) this.closedOnes.delete(s.owner);
     if (this.dirty.size || this.fresh.size || this.busy || (this.file && this.file.ed.composing !== null)) { this.waiting = s; return; }
     // (`owner`: another project's text, which no typing here is in)
     if (!force && !this.failed && s.owner === this.owner && s.gen !== undefined && s.gen < this.editGen && this.file) return;
@@ -418,6 +450,7 @@ export class SiPreview {
     this.spans = s.compiled.sources.map((x) => ({ ...x }));
     this.blocks = s.compiled.blocks;
     this.ownCaptions = s.compiled.ownCaptions;
+    this.asStored = s.compiled.stored;
     this.custom = s.compiled.custom;
     this.structures = s.compiled.structures ?? [];
     this.tableRefs = new Map((s.compiled.tables ?? []).map((x) => [x.obj, x]));
@@ -426,6 +459,7 @@ export class SiPreview {
     // (a structure picked stays picked while it is still there)
     if (this.pickedStructure && !this.structures.some((x) => x.key === this.pickedStructure)) this.unpickStructure();
     this.written.clear();
+    this.writtenCustom.clear();
     this.edits = new EditLog();
     this.hovered = null;
     v.file = this.file;
@@ -887,7 +921,24 @@ export class SiPreview {
     this.edits = new EditLog();
     this.busy = true;
     let wrote = true;
+    const again = this.stuck;
+    this.stuck = false;
     try { wrote = await this.writeEach(text, spans, srcs, owner, doc, edits); } finally { this.busy = false; }
+    // (its project was closed while this was written)
+    if (this.isClosed(owner)) { this.giveUp(); this.showWaiting(); return; }
+    // (what couldn't be written waits, with the text shown as it was typed: tried again with the next letter, or by itself, less and less often)
+    if (this.stuck) {
+      // (said once, not at each try)
+      if (!again) this.api.flash(`Could not save the change: ${this.stuckWhy}. What you typed stays in the Live Preview and is saved as soon as it can be.`, 8000);
+      this.retryAfter = Math.min(60_000, this.retryAfter * 2 || 5_000);
+      clearTimeout(this.writeTimer);
+      this.writeTimer = window.setTimeout(() => void this.writeNow(), this.retryAfter);
+      // (another project's text that came meanwhile doesn't wait for this one's)
+      if (this.waiting && this.waiting.owner !== owner) { const w = this.waiting; this.waiting = null; this.show(w); }
+      return;
+    }
+    this.retryAfter = 0;
+    this.forgetTried();
     this.writtenGen = Math.max(this.writtenGen, gen);
     if (this.bumpPending && !this.dirty.size && !this.fresh.size) { this.bumpPending = false; this.writtenGen = this.editGen; }
     // (nothing to write, as a letter typed and taken out again: no compile follows, and the text
@@ -928,6 +979,40 @@ export class SiPreview {
     this.show(w);
   }
 
+  /** Something typed couldn't be written (a full disk, a locked file): it is kept, and written again later. */
+  private stuck = false;
+  private retryAfter = 0;
+  /** Whether a write's failure is one that may be over when it is tried again. */
+  private mayPass(e: unknown): boolean {
+    if ((e as { isKept?: unknown } | null)?.isKept !== true) return false;
+    this.stuckWhy = (e instanceof Error ? e.message : String(e)).replace(/\.$/, '');
+    return true;
+  }
+  private stuckWhy = '';
+  /** The fields whose write failed so, as they were stored when it was first tried: the edit is of that text, not of one changed since. */
+  private tried = new Map<string, { printed: string; raw: string }>();
+  /** The fields and custom text that couldn't even be read then: what is stored, once it can be, may not be what was typed into. */
+  private unread = new Set<string>();
+  /** The custom text whose write failed so, and the one written since the last compile shown, as stored then (customKey). */
+  private triedCustom = new Map<string, string>();
+  private writtenCustom = new Map<string, string>();
+  /** What the text shown was compiled from, as stored then (CompiledSi.stored). */
+  private asStored: CompiledSi['stored'];
+  /** Whether what is stored now (`raw`) is no longer what the text shown was compiled from. */
+  private changedSinceShown(src: string, raw: string): boolean { const was = this.asStored?.get(src); return was !== undefined && was !== raw; }
+  private forgetTried(): void { this.tried.clear(); this.unread.clear(); this.triedCustom.clear(); }
+
+  /** The words typed in a field since it was last shown as stored, for a message about ones that can't be kept. */
+  private wordsTyped(src: string): string {
+    const of = (text: string, spans: readonly SourceSpan[]) => spans.filter((x) => x.src === src).map((x) => text.slice(x.start, x.end)).join('');
+    const was = of(this.base.text, this.base.spans), now = of(this.file?.ed.text ?? '', this.spans);
+    let a = 0, b = 0;
+    while (a < now.length && a < was.length && now[a] === was[a]) a++;
+    while (b < now.length - a && b < was.length - a && now[now.length - 1 - b] === was[was.length - 1 - b]) b++;
+    const typed = now.slice(a, now.length - b) || now;
+    return typed.length > 2000 ? `${typed.slice(0, 2000)}…` : typed;
+  }
+
   /** A write failed since the last compile shown: the next shows the stored text, whenever it was started. */
   private failed = false;
 
@@ -943,16 +1028,29 @@ export class SiPreview {
         customs.push({ id: customIdOf(src), ...customPiece(doc, spans.filter((s) => s.src === src).map((s): [number, number] => [s.start, s.end])) });
         continue;
       }
-      let before = this.written.get(src);
-      if (!before) {
+      // (its project was closed while the one before was written)
+      if (this.isClosed(owner)) break;
+      const tried = this.tried.get(src);
+      let before = tried ?? this.written.get(src);
+      if (!before || tried) {
         // (a field that can't be read now: said, and the stored text shown again)
         let raw: string | null;
         try { raw = await this.api.read(src, owner); } catch (e) {
+          if (this.mayPass(e)) { this.stuck = true; if (!tried) this.unread.add(src); this.dirty.add(src); this.edits.putBack(src, edits.of(src)); continue; }
           failed = true;
           this.api.flash(`Could not save the change: ${e instanceof Error ? e.message : String(e)}`, 8000);
           continue;
         }
-        before = { printed: printedOf(this.base.text, this.base.spans, src).marked, raw: raw ?? '' };
+        const shown = tried ?? { printed: printedOf(this.base.text, this.base.spans, src).marked, raw: raw ?? '' };
+        if (tried ? shown.raw !== (raw ?? '') : this.unread.has(src) && this.changedSinceShown(src, shown.raw)) {
+          failed = true;
+          this.tried.delete(src);
+          this.unread.delete(src);
+          this.api.flash(`${this.api.labelOf(src)} was changed meanwhile, so what you typed could not be saved there: “${this.wordsTyped(src)}”`, 30000);
+          continue;
+        }
+        this.unread.delete(src);
+        before = shown;
       }
       const now = printedOf(text, spans, src).marked;
       // (each edit on its own: two in one write leave what is between them as stored)
@@ -963,27 +1061,40 @@ export class SiPreview {
         continue;
       }
       if (next === before.raw) continue;
+      if (this.isClosed(owner)) break;
       try {
         wrote = true;
         await this.api.write(src, next, owner, before.raw);
         this.written.set(src, { printed: now, raw: next });
+        this.tried.delete(src);
       } catch (e) {
+        if (this.mayPass(e)) { this.stuck = true; this.tried.set(src, before); this.dirty.add(src); this.edits.putBack(src, edits.of(src)); continue; }
         failed = true;
         // (a write that was refused has said why already)
         if (!(e instanceof Error && e.name === 'SaidAlready')) this.api.flash(`Could not save the change: ${e instanceof Error ? e.message : String(e)}`, 8000);
       }
     }
-    if (customs.length) {
+    if (customs.length && !this.isClosed(owner)) {
       wrote = true;
       // (the places of the new pieces written now; one typed since waits for its own write)
       const fresh = new Map([...this.fresh].filter(([id]) => customs.some((c) => c.id === id)));
       for (const id of fresh.keys()) this.fresh.delete(id);
-      const label = this.writeLabel ?? undefined;
+      // (as each is stored when this reads it, and those another program changed since what was typed was typed there)
+      const stored = new Map<string, string>(), meanwhile = new Set<string>();
+      const changedSince = (id: string, old: CustomText | undefined): boolean => {
+        const was = this.triedCustom.get(id);
+        if (was !== undefined) return was !== customKey(old);
+        if (!this.unread.has(customSrc(id)) || fresh.has(id) || this.gone.has(id)) return false;
+        return this.writtenCustom.has(id) ? this.writtenCustom.get(id) !== customKey(old) : this.changedSinceShown(customSrc(id), customKey(old));
+      };
+      const label = this.writeLabel ?? undefined, gone = new Map(this.gone);
       this.writeLabel = null;
       await this.api.writeCustom((items) => {
         let out = [...items];
         for (const c of customs) {
           const old = out.find((x) => x.id === c.id);
+          stored.set(c.id, customKey(old));
+          if (changedSince(c.id, old)) { meanwhile.add(c.id); continue; }
           const put = (x: Omit<CustomText, 'text' | 'math'>): CustomText => { const { math: _m, ...rest } = x as CustomText; return { ...rest, text: c.text, ...(c.math ? { math: c.math } : {}) }; };
           if (old && c.text) out = out.map((x) => (x.id === c.id ? put(x) : x));
           else if (old) { this.gone.set(c.id, old); out = out.filter((x) => x.id !== c.id); }
@@ -997,7 +1108,28 @@ export class SiPreview {
         }
         // (a note typed after one taken out stays where it is)
         return followGone(out, this.gone);
-      }, owner, label).catch((e) => { failed = true; if (!(e instanceof Error && e.name === 'SaidAlready')) this.api.flash(`Could not save your text: ${e instanceof Error ? e.message : String(e)}`, 8000); });
+      }, owner, label).then(() => {
+        for (const c of customs) {
+          this.triedCustom.delete(c.id);
+          this.unread.delete(customSrc(c.id));
+          if (!meanwhile.has(c.id)) { this.writtenCustom.set(c.id, customKey(c.text ? c : undefined)); continue; }
+          failed = true;
+          this.api.flash(`Your text was changed meanwhile, so what you typed could not be saved there: “${this.wordsTyped(customSrc(c.id))}”`, 30000);
+        }
+      }, (e) => {
+        if (this.mayPass(e)) {
+          this.stuck = true;
+          for (const c of customs) {
+            this.dirty.add(customSrc(c.id));
+            const as = stored.get(c.id);
+            if (as === undefined) { if (!this.triedCustom.has(c.id)) this.unread.add(customSrc(c.id)); } else if (!this.triedCustom.has(c.id)) this.triedCustom.set(c.id, as);
+          }
+          for (const [id, at] of fresh) if (!this.fresh.has(id)) this.fresh.set(id, at);
+          this.gone = gone;
+          this.writeLabel ??= label ?? null;
+          return;
+        }
+        failed = true; if (!(e instanceof Error && e.name === 'SaidAlready')) this.api.flash(`Could not save your text: ${e instanceof Error ? e.message : String(e)}`, 8000); });
     }
     // (after a failure: the stored text again, from the compile waiting or a new one)
     if (failed) {
@@ -1596,8 +1728,11 @@ export class SiPreview {
     // (an inline structure left out: the text without it, not the copied text/plain, which still has its label)
     if (!got.looks.length || !got.text) { this.pasteText(got.leftOut ? got.text : text || got.text); return; }
     this.ta.focus();
-    const n = got.text.length;
+    const n = got.text.length, owner = this.owner;
     const go = async (): Promise<void> => {
+      // (another compile may have been shown while the step waited its turn)
+      const ed = this.file?.ed;
+      if (!ed || this.owner !== owner) { this.api.flash('The text was not pasted: the Live Preview shows another project now. Paste it again there.', 8000); return; }
       const before = ed.text, at = ed.start;
       ed.pastePlain(got.text);
       // (refused: into words Chemweave writes, said why; or the text came out otherwise than pasted)
@@ -2197,16 +2332,21 @@ export class SiPreview {
     const f = this.file;
     if (!f) return null;
     const p = this.view.toDoc(e.clientX, e.clientY);
-    return this.boxedLinkAt(e) ?? linkAtPoint(f.layout().text, f.t.runs, p.x, p.y)?.link ?? null;
+    const lay = f.layout().text;
+    return this.boxedLinkAt(e) ?? linkAtPoint(lay, f.t.runs, p.x, p.y)?.link ?? shownLinkAt(lay, p.x, p.y);
   }
 
   /** The link under a pointer in a table's cell, a text box or a note, which are not typed in here, or null. */
   private boxedLinkAt(e: MouseEvent): string | null {
     const f = this.file;
     if (!f) return null;
-    for (const u of textsUnder(f.t, f.layout(), this.view.toDoc(e.clientX, e.clientY))) {
+    const p = this.view.toDoc(e.clientX, e.clientY);
+    for (const u of textsUnder(f.t, f.layout(), p)) {
       const link = linkAtPoint(u.lay, u.runs, u.x, u.y)?.link;
-      if (link) return link;
+      if (!link) continue;
+      // (a box behind the text: a link of the text drawn over it goes first, as in Document mode)
+      if (floatOf(f.t.objects[u.id])?.wrap === 'behind') { const lay = f.layout().text; if (linkAtPoint(lay, f.t.runs, p.x, p.y) || shownLinkAt(lay, p.x, p.y)) return null; }
+      return link;
     }
     return null;
   }
@@ -2248,7 +2388,8 @@ export class SiPreview {
       const ed = this.file.ed;
       const here = linkAt(this.file.t.runs, at);
       if (here && (ed.collapsed || ed.start > here.start || ed.end < here.end)) ed.select(here.start, here.end);
-      items.push(...linkMenuLines(link, () => void this.editLink(), () => void this.removeLink()));
+      // (one that is only shown, a line of a contents, has no words of its own to change)
+      items.push(...(here ? linkMenuLines(link, () => void this.editLink(), () => void this.removeLink()) : linkMenuLines(link)));
     }
     if (eq !== null) items.push(...(items.length ? [null] : []), { label: 'Edit Equation…', run: () => void this.editEquation(eq), title: 'Change it in the equation window (or double-click it)' });
     showContextMenu(e.clientX, e.clientY, items, { run: () => {} });

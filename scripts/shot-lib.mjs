@@ -17,8 +17,17 @@ export async function open(url = 'http://localhost:5173/', { width = 1440, heigh
   const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: scale, colorScheme: process.env.SHOT_THEME === 'dark' ? 'dark' : 'light' });
   const problems = [];
   page.on('pageerror', (e) => problems.push(e.message));
-  // a clean start each time: no settings left from an earlier run
-  await page.addInitScript(() => { try { if (!sessionStorage.getItem('shots')) { localStorage.clear(); sessionStorage.setItem('shots', '1'); } } catch { /* none */ } });
+  // a clean start each time: no settings left from an earlier run. The guide describes the desktop
+  // app, so the pictures have its look (the Classic ribbon, and the Drawing Tools docked at the left)
+  // rather than the web version's (the Simplified ribbon and floating Drawing Tools)
+  await page.addInitScript(() => {
+    try {
+      if (sessionStorage.getItem('shots')) return;
+      localStorage.clear();
+      localStorage.setItem('chem-illustrator.settings', JSON.stringify({ app: 'Chem Illustrator', version: 1, webLook: 2, canvasRibbon: 'classic', toolboxes: { places: { main: { dock: 'left' } } } }));
+      sessionStorage.setItem('shots', '1');
+    } catch { /* none */ }
+  });
   await page.goto(url);
   await page.waitForFunction(() => window.__app?.chem?.ready, null, { timeout: 60000 });
   // no first-run welcome card or start view over the page (hidden, not removed: the app looks for
@@ -55,6 +64,11 @@ export async function glide(page, x, y, steps = 18) {
   last = { x, y };
 }
 
+/** Keep the Style panel, which comes out over the drawing whenever something is selected, out of a close-up. */
+export async function hideSide(page) {
+  await page.addStyleTag({ content: '.toolbox[data-id="details"] { display: none !important; }' });
+}
+
 export async function calm(page) {
   await page.evaluate(() => document.querySelector('#flash')?.classList.remove('show'));
 }
@@ -64,7 +78,7 @@ export async function shot(page, name, { clip, mouseAway = true } = {}) {
   if (mouseAway) await page.mouse.move(2, 400);
   await calm(page);
   await page.waitForTimeout(500);
-  // SHOT_SUFFIX names a second set (such as -dark-ui) beside the usual pictures
+  // SHOT_SUFFIX names a second set (such as -light) beside the usual pictures
   const file = `${name}${process.env.SHOT_SUFFIX ?? ''}.png`;
   await page.screenshot({ path: `${out}${file}`, ...(clip ? { clip } : {}) });
   console.log(`docs/images/${file}`);
@@ -317,25 +331,13 @@ export async function contentClip(page, margin = 30) {
   }, margin);
 }
 
-/** Pick a tool from a palette: open it with its small arrow (the palette's button shows `first` until another is picked), then click the one named `label`. */
+/** Pick a tool from a palette: open it with its small arrow (the palette's button shows `first` until another is picked), then click the one whose name starts with `label`. */
 export async function paletteTool(page, first, label) {
   const m = await page.locator(`.palette-wrap:has([data-tool="${first}"]) .more`).boundingBox();
   await glide(page, m.x + m.width / 2, m.y + m.height / 2, 20);
   await page.mouse.click(m.x + m.width / 2, m.y + m.height / 2);
   await page.waitForTimeout(450);
-  const b = await page.locator(`.flyout button[aria-label="${label}"]`).boundingBox();
-  await glide(page, b.x + b.width / 2, b.y + b.height / 2, 15);
-  await page.waitForTimeout(350);
-  await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
-}
-
-/** Pick the n-th tool (from 0) in a palette's flyout, for palettes whose items share one long title style. */
-export async function paletteItem(page, first, n) {
-  const m = await page.locator(`.palette-wrap:has([data-tool="${first}"]) .more`).boundingBox();
-  await glide(page, m.x + m.width / 2, m.y + m.height / 2, 20);
-  await page.mouse.click(m.x + m.width / 2, m.y + m.height / 2);
-  await page.waitForTimeout(450);
-  const b = await page.locator('.flyout button').nth(n).boundingBox();
+  const b = await page.locator(`.flyout button[aria-label^="${label}"]`).first().boundingBox();
   await glide(page, b.x + b.width / 2, b.y + b.height / 2, 15);
   await page.waitForTimeout(350);
   await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);

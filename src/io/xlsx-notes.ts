@@ -342,7 +342,7 @@ function commentFromCopy(text: string): CellNote | null {
     return { author: to > 0 ? words.slice(0, to) : '', date: '', text: to > 0 ? words.slice(to + 2) : words };
   };
   if (at < 0) return text.trim() ? { kind: 'comment', author: '', date: '', text: text.trim() } : null;
-  const [first, ...replies] = text.slice(at + '\nComment:\n'.length).split('\nReply:\n');
+  const [first, ...replies] = text.slice(at + '\nComment:\n'.length).split(/\nReply:\n(?= {4}|$)/);
   if (!said(first) && !replies.length) return null;
   return { kind: 'comment', author: '', date: '', text: said(first), ...(replies.length ? { replies: replies.map(reply) } : {}) };
 }

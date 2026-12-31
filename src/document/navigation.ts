@@ -31,7 +31,7 @@ function allParas(t: Pick<DocText, 'runs' | 'paras'>): ParaStyle[] {
 }
 
 /** Every heading, in order, as plain text, with what its fields show (figures, note marks and raised citations left out, as in the contents; an empty heading as Word shows it). */
-export function headingsOf(t: DocText): NavHeading[] {
+export function headingsOf(t: DocText, /** What its fields show, page numbers as laid out; without it a page number shows 1. */ fields: () => Map<number, string> = () => fieldTexts(t)): NavHeading[] {
   const parts = splitParagraphs(t.runs);
   const linesAt = new Map(lineGroups(allParas(t), ownParagraph(t)).map((g) => [g[0], g]));
   const out: NavHeading[] = [];
@@ -41,7 +41,7 @@ export function headingsOf(t: DocText): NavHeading[] {
     const lines = (linesAt.get(p) ?? [p]).flatMap((q, i): TextRun[] => [...(i ? [{ text: ' ' }] : []), ...(parts[q] ?? [])]);
     const kept = lines.filter((r) => !r.rev?.startsWith('del'));
     const said = (field: (r: TextRun) => string) => kept.map((r) => (r.obj === undefined ? r.text : field(r))).join('').replace(/\s+/g, ' ').trim();
-    const text = said((r) => fieldsShown(t, r, shown ??= fieldTexts(t))), words = said(() => '');
+    const text = said((r) => fieldsShown(t, r, shown ??= fields())), words = said(() => '');
     out.push({ para: p, level, text, ...(words !== text ? { words } : {}) });
   });
   return out;

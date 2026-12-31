@@ -234,10 +234,10 @@ describe('the charts of a file together', () => {
     }
   });
 
-  it('are taken from at most as many sheets as a chart can have series', () => {
-    const refs = Array.from({ length: 1000 }, (_, i) => `S${i}!$A$1`), b = newChartBox('line'), cut = { values: 0 };
+  it('are taken from at most four sheets for each series a chart can have', () => {
+    const refs = Array.from({ length: 2000 }, (_, i) => `S${i}!$A$1`), b = newChartBox('line'), cut = { values: 0 };
     const box = boxFromCaches({ ...b.chart, series: refs.map((y) => ({ ...b.chart.series[0], name: undefined, x: undefined, y: `=${y}` })) }, refs.map((ref) => ({ ref, values: ['1'] })), cut);
-    expect([cut.values, boxData(box).filter((s) => s.ys[0] === 1).length]).toEqual([745, 255]);
+    expect([cut.values, boxData(box).filter((s) => s.ys[0] === 1).length]).toEqual([980, 1020]);
   });
 
   it('say again that numbers were left out when the file was saved here', async () => {

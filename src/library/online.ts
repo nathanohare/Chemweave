@@ -4,7 +4,7 @@
 // brings in what is new or changed there since the last sync, into collections named as
 // Zotero's.
 
-import { cleanRef, familyAlone, groupAuthor, newRefId, untagged, type RefType } from '../document/references';
+import { cleanRef, groupAuthor, newRefId, personAuthor, untagged, type RefType } from '../document/references';
 import { UNKNOWN_LIBRARY, cleanLibRef, zoteroLongId, type LibCollection, type LibraryData, type LibReference } from './library';
 import { trimEndChars } from '../text/space-runs';
 
@@ -38,13 +38,40 @@ function unnumbered(text: string, goesOn = false): string {
   return words.length > next - start && Number(words[words.length - 1]) === next ? words.slice(0, -1).join(' ') : ids;
 }
 
+/** How many marks before and after one are read with it (parsePmids). */
+const NEAR_MARKS = 8;
+
 /** A list's number alone before a mark: only spaces, marks or "and" before it. */
 const LONE_NUMBER = /^(?:\s|[,;]|\band\b|&)(?:[\s,;&]|\band\b)*\d+$/i;
 
-/** The ids listed in a line from `at` on, and whether the line has nothing else after `at`. */
-function idsFrom(line: string, at: number, goesOn = false): { ids: string[]; whole: boolean } {
-  const plain = unnumbered(line.slice(at), goesOn);
-  if (plain !== line.slice(at)) return idsFrom(plain, 0);
+/** Whether a number is an id with a note after it ("300: a review"): not a year, nor a record's number before its authors ("300: Doe J", "300: Doe, Jane", "300: Doe et al.", "300: Doe and Roe"). */
+const hasNote = (id: string, after: string): boolean => !/^(?:19|20)\d\d$/.test(id) && /^:\s*\p{L}/u.test(after)
+  // redos-ok: 80 characters at most (cut by the caller)
+  && !/^:\s*(?:\p{Ll}{2,4}\s+)?\p{Lu}[\p{L}'’-]*(?:\s+\p{L}[\p{L}'’-]*)?(?:,?\s+\p{Lu}{1,3}(?![\p{L}])|,\s+\p{Lu}|\s+et\s+al\b|\s+(?:and|&)\s+\p{Lu})/u.test(after);
+
+/** Where the list numbers a text starts with end: "1) 1) 31234567" is 6. */
+function leadingNumbers(text: string): number {
+  const one = /\s*\(?\d{1,4}\)/y;
+  let end = 0;
+  // bounded: one step for each number, each longer than nothing
+  while (one.test(text)) end = one.lastIndex;
+  return end;
+}
+
+/**
+ * The ids listed in a line from `at` on, and whether the line has nothing else after `at`. `many`: marked as several
+ * ("PMIDs"), so one of 3 or 4 digits is an id as well, where a list of records seldom gets that far.
+ */
+function idsFrom(line: string, at: number, goesOn = false, many = false): { ids: string[]; whole: boolean } {
+  // (a list's numbers may be found once others are gone; no list has more than a few inside one another)
+  // bounded: 4 passes
+  for (let i = 0; i < 4; i++) {
+    const plain = unnumbered(line.slice(at), goesOn);
+    if (plain === line.slice(at)) break;
+    [line, at, goesOn] = [plain, 0, false];
+    // (one number over and over, "1) 1) 1)": none of them is an id)
+    if (i === 3) line = line.slice(leadingNumbers(line));
+  }
   const ids: string[] = [];
   let long = false;
   // (a number short enough to be a list's, with a full stop and more text after it, is the next record's: "2. J Am Chem Soc")
@@ -55,9 +82,13 @@ function idsFrom(line: string, at: number, goesOn = false): { ids: string[]; who
     if (ids.length && m[1].length <= 4 && line[next.lastIndex] === ')' && LONE_NUMBER.test(m[0]) && line.lastIndexOf('(', at - 1) <= line.lastIndexOf(')', at - 1)) break;
     // (a number followed by a colon is one only after ids too long to be a list's: "PMIDs: 123 456: notes")
     // (and one with a colon and more text after it: "31234567 2: Doe J")
-    if (long && m[1].length <= 4 && LONE_NUMBER.test(m[0]) && (m[1].length < 4 || !/and|&/i.test(m[0])) && /^:\s*[\p{L}\p{N}]/u.test(line.slice(next.lastIndex, next.lastIndex + 80))) break;
+    const inList = many && m[1].length > 2;
+    // (in a list marked so, one of three digits or more is an id with a note, but not a year, nor before an author: "2019: a review", "300: Doe J", "300: Doe, Jane")
+    const after = line.slice(next.lastIndex, next.lastIndex + 80);
+    // redos-ok: 80 characters at most (cut above)
+    if (long && !(inList && hasNote(m[1], after)) && m[1].length <= 4 && LONE_NUMBER.test(m[0]) && (m[1].length < 4 || !/and|&/i.test(m[0])) && /^:\s*[\p{L}\p{N}]/u.test(after)) break;
     // (and one with a full stop or colon that ends the line, only a space before it: "PMID: 31234567 2.")
-    if (ids.length && m[1].length <= 4 && /^\s+\d+$/.test(m[0]) && (long ? /^[.:]\s*$/ : /^\.\s*$/).test(line.slice(next.lastIndex, next.lastIndex + 80))) break;
+    if (ids.length && !(inList && !long) && m[1].length <= 4 && /^\s+\d+$/.test(m[0]) && (long ? /^[.:]\s*$/ : /^\.\s*$/).test(after)) break;
     long = m[1].length > 4 && (long || !ids.length);
     ids.push(m[1]);
     at = next.lastIndex;
@@ -88,19 +119,26 @@ export function parsePmids(textIn: string): string[] {
   const out = new Set<string>();
   const add = (id: string) => out.add(id);
   /** Whether the ids after a mark can go on in the next line. */
-  let open = false;
+  let open = false, many = false, hasComma = false;
   for (const line of text.split(/\r\n?|\n/)) {
     if (open) {
-      const { ids, whole } = idsFrom(line, 0, true);
+      const { ids, whole } = idsFrom(line, 0, true, many);
       // (a list number alone on its line, its record on the next, ends them)
       open = whole && !/^\s*\d{1,4}[.:)]\s*$/.test(line);
-      if (open) { ids.forEach(add); continue; }
+      if (open) { hasComma = /[,;]\s*$/.test(line); ids.forEach(add); continue; }
+      // (a line that goes on with a list marked so, after a comma, with a note after its first ID)
+      const noted = many && hasComma ? /^\s*(\d{3,9})(?=:)/.exec(line) : null;
+      if (noted && hasNote(noted[1], line.slice(noted[0].length, noted[0].length + 80))) { add(noted[1]); hasComma = open = /[,;]\s*$/.test(line); continue; }
     }
-    for (const m of line.matchAll(PMID_MARK)) {
-      const { ids, whole } = idsFrom(line, m.index + m[0].length);
+    const marks = [...line.matchAll(PMID_MARK)], endOf = (m: RegExpExecArray) => m.index + m[0].length;
+    for (const [i, m] of marks.entries()) {
+      // (with a few marks before and after it, whose list numbers say which numbers count up: what is farther says nothing of this one's ids, and a line of very many marks is read a few times and no more)
+      const from = i > NEAR_MARKS ? endOf(marks[i - NEAR_MARKS - 1]) : 0, last = marks[i + NEAR_MARKS + 1], part = line.slice(from, last ? endOf(last) : undefined);
+      const { ids, whole } = idsFrom(part, endOf(m) - from, false, many = /^(?:PMIDs|PubMed\s+IDs)/i.test(m[0]));
       ids.forEach(add);
       open = whole;
     }
+    if (marks.length) hasComma = /[,;]\s*$/.test(line);
   }
   if (out.size) return [...out];
   // no marks: ids alone, separated by commas, semicolons, "and", spaces or new lines
@@ -213,7 +251,7 @@ export function fromZotero(item: Json, collections: Map<string, string>, known?:
   const type = ZOTERO_TYPES[str(d.itemType)] ?? 'misc';
   const named = (...kinds: string[]) => (arr(d.creators) as Json[])
     .filter((c) => kinds.includes(str(c.creatorType)))
-    .map((c) => (!str(c.lastName) ? groupAuthor(str(c.name)) : str(c.firstName).trim() ? `${str(c.lastName)}, ${str(c.firstName)}` : familyAlone(str(c.lastName))))
+    .map((c) => (!str(c.lastName) ? groupAuthor(str(c.name)) : personAuthor(str(c.lastName), str(c.firstName))))
     .filter(Boolean);
   // (who made it, by the name Zotero has for that in each type of item; a chapter's editors didn't write it:
   // they, then its contributors, stand in only when it names no author)
@@ -284,6 +322,7 @@ const ZOTERO_MOST = 1_000_000;
 /** Read every page of a Zotero list (it gives at most 100 at a time). */
 async function zoteroAll(base: string, link: ZoteroLink, query: string, get: WebGet): Promise<Json[]> {
   const out: Json[] = [];
+  const had = new Set<string>();
   // (up to and with the page after the last: a library of just so many items is read whole)
   for (let start = 0; start <= ZOTERO_MOST; start += 100) {
     // (the key goes in Zotero's own header, so it is never part of an address shown in a message or kept in a log)
@@ -297,6 +336,10 @@ async function zoteroAll(base: string, link: ZoteroLink, query: string, get: Web
     }
     if (!Array.isArray(page)) throw new Error('Zotero sent something other than a list of items. Try again later.');
     const items = page as Json[];
+    // (a server that gives the same pages again and again would be asked ten thousand times)
+    const keys = items.flatMap((x) => { const k = (x as { key?: unknown } | null)?.key; return typeof k === 'string' ? [k] : []; }), before = had.size;
+    for (const k of keys) had.add(k);
+    if (items.length >= 100 && keys.length === items.length && had.size === before) throw new Error('Zotero sent the same page of its list twice, so nothing was brought in. Try again later.');
     out.push(...items);
     if (items.length < 100) return out;
   }
@@ -359,9 +402,10 @@ export function applyZotero(lib: LibraryData, got: ZoteroChanges, link: ZoteroLi
   // the references in it say (any can have been put there by hand): it is recorded as no known library's, so no later
   // sync takes it for its own either, until one brings it in again.)
   const mine = (c: LibCollection) => c.zotero === link.library;
-  const gone = lib.collections.filter((c) => c.id.startsWith('z-') && mine(c) && !cols.some((x) => x.id === c.id));
+  const colOf = new Map(cols.map((c) => [c.id, c]));
+  const gone = lib.collections.filter((c) => c.id.startsWith('z-') && mine(c) && !colOf.has(c.id)), goneNow = new Set(gone);
   /** The other libraries' collections, which stay: a reference of this one put in them stays in them. */
-  const others = new Set(lib.collections.filter((c) => c.id.startsWith('z-') && !mine(c) && !cols.some((x) => x.id === c.id)).map((c) => c.id));
+  const others = new Set(lib.collections.filter((c) => c.id.startsWith('z-') && !mine(c) && !colOf.has(c.id)).map((c) => c.id));
   /** Zotero items already counted in this sync (paging can list an item twice when it changes between pages). */
   const counted = new Set<string>();
   let added = 0, updated = 0, version = link.version;
@@ -400,8 +444,8 @@ export function applyZotero(lib: LibraryData, got: ZoteroChanges, link: ZoteroLi
     }
   }
   const known = new Map(lib.collections.map((c) => [c.id, c]));
-  const collections = lib.collections.filter((c) => !gone.includes(c)).map((c) => {
-    const own = cols.find((x) => x.id === c.id);
+  const collections = lib.collections.filter((c) => !goneNow.has(c)).map((c) => {
+    const own = colOf.get(c.id);
     if (own) return own;
     // (a change like any other, just newer than the one kept on disk: at the same time as it, the save's merge
     // would keep that one, without its library, and the next sync would take it for this library's)

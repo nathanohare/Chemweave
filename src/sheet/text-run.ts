@@ -2,7 +2,7 @@
 // both ways when it is set to the right or centered. The grid draws
 // it that way (ui/sheet-view.ts drawText); here is which cells do and how far, for printing.
 
-import type { Sheet } from './workbook';
+import { growToMerges, type Sheet } from './workbook';
 import { MAX_COLS, colOf, keyOf, rowOf, type Range } from './refs';
 import { DEFAULT_COL_W } from './layout';
 import { formatValue } from './numfmt';
@@ -71,11 +71,15 @@ export function chosenCells(s: Sheet, R: Range, textWidth: TextWidth): Range | n
   const out = s.clip(R);
   if (!out) return out;
   // (a merged block is chosen whole, though only its first cell is in use)
-  const { r2: down, c2: over } = out;
-  for (const m of s.merges) if (m.r1 <= down && m.r2 >= out.r1 && m.c1 <= over && m.c2 >= out.c1) { out.r2 = Math.min(R.r2, Math.max(out.r2, m.r2)); out.c2 = Math.min(R.c2, Math.max(out.c2, m.c2)); }
+  // (and an empty one that this takes a part of)
+  const whole = growToMerges(s, out);
+  out.r2 = Math.min(R.r2, whole.r2);
+  out.c2 = Math.min(R.c2, whole.c2);
   if (out.c2 >= R.c2) return out;
   const colW = (c: number) => (s.hiddenCols.has(c) ? 0 : s.colWidths.get(c) ?? DEFAULT_COL_W);
   let c2 = out.c2;
   for (const [r, c] of lastTexts(s)) if (r >= out.r1 && r <= out.r2 && c >= R.c1 && c <= R.c2 && !s.hiddenRows.has(r)) c2 = Math.max(c2, textRun(s, r, c, colW, textWidth));
-  return { ...out, c2: Math.min(c2, R.c2) };
+  // (an empty merged block that the text reaches is whole as well)
+  const grown = growToMerges(s, { ...out, c2: Math.min(c2, R.c2) });
+  return { ...out, r2: Math.min(grown.r2, R.r2), c2: Math.min(grown.c2, R.c2) };
 }

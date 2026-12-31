@@ -91,7 +91,7 @@ export interface Copy { read(): Promise<Files>; /** Whether a file of any kind, 
 export interface Me { by: string; computer: string; device: string }
 
 /** `where`: a change file, a copy, or '' for the project file. `other`: it is of another project. `later`: something has not arrived, or can't be put in now; the next time will do. `names`: two files' names differ only in capitals, and this computer has room for one of them. `older`: the project file was saved from an older copy; what had been saved after that copy was opened was kept. The rest: that source was left as it is. */
-export type Problem = { what: 'later' | 'names' | 'older' | 'newer' | 'damaged' | 'other' | 'same-entry' | 'lost'; where: string; detail?: string; /** Whether it was found while the copies beside the project file were read (they are read only by a save). */ ofCopy?: boolean };
+export type Problem = { what: 'later' | 'names' | 'older' | 'newer' | 'damaged' | 'other' | 'same-entry' | 'lost'; where: string; detail?: string; /** Read whole, but what it needs has not arrived. */ isWaiting?: boolean; /** Whether it was found while the copies beside the project file were read (they are read only by a save). */ ofCopy?: boolean };
 export interface Got {
   /** Whether the working copy was changed. */
   isChanged: boolean;
@@ -154,6 +154,8 @@ export function isConflictCopy(rest: string, whos: Iterable<string>): boolean {
   return names.has(slug(rest.slice(1)).toUpperCase()) || names.has(slug(m[1]).toUpperCase());
 }
 
+/** What files hold, told by a hash. */
+const printOf = (files: Files): string => hashOf(new TextEncoder().encode([...files].map(([p, b]) => `${JSON.stringify(p)} ${b.length} ${hashOf(b)}`).sort().join('\n')));
 const isSameFiles = (a: Files, b: Files): boolean => a.size === b.size && [...a].every(([p, x]) => { const y = b.get(p); return !!y && (x === y || (x.length === y.length && hashOf(x) === hashOf(y))); });
 /** (Whatever else goes wrong with what someone else wrote: it can't be used, and that never stops this person's own work.) */
 const whyNot = (e: unknown): Problem['what'] => (e instanceof LostError ? 'lost' : e instanceof SameEntryError ? 'same-entry' : e instanceof OtherHistoryError ? 'other' : e instanceof HistoryError && e.why === 'newer' ? 'newer' : 'damaged');
@@ -428,7 +430,7 @@ export class Session {
       for (const [name, read] of copies.names) {
         // (one the synchronized folder wrote again since it was read stays, for the next save to take in)
         const now = await this.store.readCopy(name).catch(() => null);
-        if (now && isSameFiles(now, read)) await this.store.putAway(name).catch(() => {});
+        if (now && printOf(now) === read) await this.store.putAway(name).catch(() => {});
       }
       await this.writeOwn();
       await this.tidy(whole).catch(() => {});
@@ -758,7 +760,7 @@ export class Session {
       const fresh = file.entries.filter((e) => !have.has(e.id));
       await this.fetch(fresh);
       const { here, missing } = arrived(fresh, this.blobs);
-      if (missing.length) problems.push({ what: 'later', where: name });
+      if (missing.length) problems.push({ what: 'later', where: name, isWaiting: true });
       // (all of them, those here already too, so that two different ones by one name are found)
       sources.push({ name, entries: [...file.entries.filter((e) => have.has(e.id)), ...here] });
     }
@@ -788,7 +790,7 @@ export class Session {
       }
     }
     const said = new Set(problems.map((p) => p.where));
-    for (const s of sources) if (!said.has(s.name) && isNew(s.entries)) problems.push({ what: 'later', where: s.name });
+    for (const s of sources) if (!said.has(s.name) && isNew(s.entries)) problems.push({ what: 'later', where: s.name, isWaiting: true });
   }
 
   private mergeEntries(entries: readonly Entry[], where: string, problems: Problem[]): boolean {
@@ -809,8 +811,9 @@ export class Session {
   }
 
   /** Second versions of the project file that the synchronized folder made: what is in them, too. `names`: those that are in the history now, as they were read. */
-  private async takeCopies(): Promise<{ got: Got; names: Map<string, Files> }> {
-    const names = new Map<string, Files>();
+  private async takeCopies(): Promise<{ got: Got; names: Map<string, string> }> {
+    // (what each held, to know it by: a large project's copies are not kept whole while it is written)
+    const names = new Map<string, string>();
     const got = await this.taking(true, async (problems) => { for (const name of await this.store.copies()) {
       if (!/^(-| \()/.test(name)) continue;
       const whos = [this.who, ...this.state.entries.map((e) => e.who)], isKnown = isConflictCopy(name, whos);
@@ -828,7 +831,7 @@ export class Session {
       if (!its.had || its.history.id !== this.history.id) { if (isKnown) problems.push({ what: 'other', where: name }); else this.notCopies.set(name, this.now().getTime() + COPY_AGAIN_MS); continue; }
       // (the computer that made it may have changed nothing before that is known here: then it says so itself)
       if (!isKnown && !isConflictCopy(name, its.history.state.entries.map((e) => e.who))) { this.notCopies.set(name, Infinity); continue; }
-      if (this.merge(its.history, its.blobs, name, problems)) names.set(name, files);
+      if (this.merge(its.history, its.blobs, name, problems)) names.set(name, printOf(files));
     } });
     // (a clash in the working copy while the copies were being read belongs to them: it is said again only when they are read again)
     const problems = got.problems.map((p): Problem => (p.what === 'names' && !p.where ? { ...p, ofCopy: true } : p));
@@ -869,11 +872,13 @@ export class Session {
    * someone just attached may be the same file, with a change file that has not arrived.
    */
   private async tidy(whole: Files): Promise<void> {
-    const problems: Problem[] = [], all = await this.readAll(problems);
+    const looked = this.looked, problems: Problem[] = [], all = await this.readAll(problems);
+    // (one that came in since the last look has been read here only for this: its changes are still to be taken, so the next look sees it as new)
+    this.looked = looked;
     // (nor one that says something else by the name of a change that is here: it is the only place that has it)
     const by = new Map(this.state.entries.map((e) => [e.id, e])), agrees = (f: ChangeFile): boolean => f.entries.every((e) => { const was = by.get(e.id); return !was || isSameEntry(e, was); });
     for (const [n, f] of [...all]) if (n !== this.ownFile && this.isOurs(n) && f.history === this.history.id && agrees(f) && [...f.entries.map((e) => e.id), ...f.done.keys()].every((id) => this.shared.has(id) && this.isDone(id))) {
-      await this.store.removeChange(n); this.read.delete(n); all.delete(n);
+      await this.store.removeChange(n); this.read.delete(n); this.looked.delete(n); all.delete(n);
       for (const h of f.entries.flatMap(filesIn)) this.loose.add(h);
     }
     // (one that can't be read may name any of them)

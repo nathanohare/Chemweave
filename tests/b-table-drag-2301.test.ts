@@ -508,3 +508,86 @@ describe('a loose structure joined to another', () => {
     expect(rooms(doc, tid)).toBe(0);
   });
 });
+
+describe('a structure a table lies over, moved by something else than a drag of its own', () => {
+  function under(page: Page, atoms: number[]) {
+    const { doc } = page, tid = addTable(page, { x: 100, y: 300 });
+    const c = cellAt(page, tid, 1, 1), at = middleOf(doc, atoms);
+    doc.edit('Move', () => { for (const id of atoms) { const a = doc.atoms.get(id)!; doc.updateAtom(id, { x: a.x + c.x + 2 - at.x, y: a.y + c.y - 147 - at.y }); } });
+    pick(page, [], [tid]);
+    nudge(page, 0, -150);
+    expect(doc.atoms.get(atoms[0])!.loose).toBe('table');
+    return tid;
+  }
+  const middleOf = (doc: Doc, ids: number[]) => { const p = places(doc, ids); return { x: p.reduce((t, q) => t + q[0], 0) / p.length, y: p.reduce((t, q) => t + q[1], 0) / p.length }; };
+
+  it('is still not the table\'s after a frame round it is moved, and is once it is dragged itself', () => {
+    const page = setup(), { doc, ed } = page, ids = addEthane(doc, { x: 500, y: 500 }), tid = under(page, ids);
+    pick(page, ids, []);
+    expect(ed.addFrame()).toBe(true);
+    const frame = [...doc.shapes.values()].find((s) => s.frame)!.id;
+    const was = places(doc, ids);
+    pick(page, [], [frame]);
+    nudge(page, 3, 0);
+    expect(places(doc, ids)[0][0]).toBeCloseTo(was[0][0] + 3, 6);
+    expect(doc.atoms.get(ids[0])!.loose).toBe('table');
+    expect(rooms(doc, tid)).toBe(0);
+    pick(page, ids, []);
+    nudge(page, 3, 0);
+    expect(doc.atoms.get(ids[0])!.loose).toBeUndefined();
+    expect(rooms(doc, tid)).toBe(1);
+  });
+
+  it('is still not the table\'s after a frame round a part of it is moved', () => {
+    const page = setup(), { doc, ed } = page, ids = addEthane(doc, { x: 500, y: 500 }), tid = under(page, ids);
+    pick(page, [ids[0]], []);
+    expect(ed.addFrame()).toBe(true);
+    const frame = [...doc.shapes.values()].find((s) => s.frame)!;
+    expect(frame.frame!.atoms).toEqual([ids[0]]);
+    const was = places(doc, ids);
+    pick(page, [], [frame.id]);
+    nudge(page, 3, 0);
+    expect(places(doc, ids).map((p, i) => p[0] - was[i][0])).toEqual([expect.closeTo(3, 6), expect.closeTo(3, 6)]);
+    expect(doc.atoms.get(ids[0])!.loose).toBe('table');
+    expect(rooms(doc, tid)).toBe(0);
+  });
+
+  it('goes into the table when it is dragged with the frame round it selected too', () => {
+    const page = setup(), { doc, ed } = page, ids = addEthane(doc, { x: 500, y: 500 }), tid = under(page, ids);
+    pick(page, ids, []);
+    ed.addFrame();
+    pick(page, ids, [[...doc.shapes.values()].find((s) => s.frame)!.id]);
+    nudge(page, 3, 0);
+    expect(doc.atoms.get(ids[0])!.loose).toBeUndefined();
+    expect(rooms(doc, tid)).toBe(1);
+  });
+
+  it('is still not the table\'s after a flip that moves its two atoms alike', () => {
+    const page = setup(), { doc, ed } = page, ids = addEthane(doc, { x: 500, y: 500 });
+    doc.edit('Upright', () => { const [a, b] = ids.map((id) => doc.atoms.get(id)!); doc.updateAtom(b.id, { x: a.x, y: a.y + 14 }); });
+    const tid = under(page, ids), other = addEthane(doc, { x: 420, y: 215 }), was = places(doc, ids);
+    pick(page, [...ids, ...other], []);
+    ed.flip('h');
+    expect(places(doc, ids)).not.toEqual(was);
+    expect(doc.atoms.get(ids[0])!.loose).toBe('table');
+    expect(rooms(doc, tid)).toBe(0);
+  });
+
+  it('of one atom is still not the table\'s after it is scaled or flipped with others', async () => {
+    const page = setup(), { doc, ed } = page;
+    let water = 0;
+    doc.edit('Draw', () => { water = doc.addAtom(500, 500, 8).id; });
+    const tid = under(page, [water]), other = addEthane(doc, { x: 420, y: 215 });
+    for (const change of [() => ed.scaleSelection(1.05), () => ed.flip('h'), () => ed.rotateBy(0.5), () => ed.turnSelectionBy(0, 20, 0, true)]) {
+      const was = places(doc, [water]);
+      pick(page, [water, ...other], []);
+      await change();
+      expect(places(doc, [water])).not.toEqual(was);
+      expect(doc.atoms.get(water)!.loose).toBe('table');
+      expect(rooms(doc, tid)).toBe(0);
+    }
+    pick(page, [water], []);
+    nudge(page, 3, 0);
+    expect(rooms(doc, tid)).toBe(1);
+  });
+});

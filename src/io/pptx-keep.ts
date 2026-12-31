@@ -126,7 +126,7 @@ const badNumber = (a: Attr): boolean => {
   // (a stop's place in a gradient is a share of it, 20.1.8.36 gs; a tab's is a length, 21.1.2.1.13 tab; how far a see-through edge grows may be less than none, 20.1.8.1 alphaOutset)
   if (!a.prefix && a.name === 'pos' && at === 'gs') return !share(a.value);
   if (!a.prefix && a.name === 'pos' && at === 'tab' && a.value.trim().endsWith('%')) return true;
-  if (!a.prefix && a.name === 'rad' && at === 'alphaOutset') return !Number.isFinite(emuOf(a.value.trim() || 'none'));
+  if (!a.prefix && a.name === 'rad' && at === 'alphaOutset') return !Number.isFinite(emuOf(a.value.trim() || 'none')) || /^\s*[+-]?\d*\.\d*\s*$/.test(a.value);
   return !a.prefix && NUMBER_ATTRS.has(a.name) && !(a.name === 'dir' && a.ownerElement?.localName === 'lightRig') && !(a.name === 'w' && /^(head|tail)End$/.test(a.ownerElement?.localName ?? '')) && !(Object.hasOwn(LIMITS, a.name) ? inLimits(a.name, a.value) : LONG.has(a.name) ? positiveLength(a.value) : inRange(a.name, a.value));
 };
 /** Whether a value is a share from none to all, in thousandths of a percent or with its sign (20.1.10.49 ST_PositiveFixedPercentage). */
@@ -678,7 +678,7 @@ export function frameNow(c: Caption, emu: (pt: number) => number, fit?: TextFit)
   if (wrapped) k = { ...k, bp: k.bp.replace(/\bwrap="none"/, 'wrap="square"') };
   // (columns changed here: the kept bodyPr says so, its other settings as read)
   if (k.cols !== undefined && ((c.cols ?? null) !== k.cols || (c.colGap ?? null) !== (k.colGap ?? null))) k = { ...k, bp: withColumns(k.bp, c, emu) };
-  const autoFit = /<a:spAutoFit\/>/.test(k.bp);
+  const autoFit = /<a:spAutoFit\b/.test(k.bp);
   const refit = !!fit && autoFit && ((k.t !== undefined && k.t !== textSig(c)) || (k.t2 !== undefined && k.t2 !== spacingSig(c)));
   if (!resized && !refit) return { xfrm, bodyPr: k.bp, dx, dy };
   const m = /<a:off x="(-?\d+)" y="(-?\d+)"\/><a:ext cx="(\d+)" cy="(\d+)"/.exec(xfrm);

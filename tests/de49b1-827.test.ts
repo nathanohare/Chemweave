@@ -1,4 +1,5 @@
 // Fixes for batch 827 (PDF, EMF, SVG and picture export lows, 2 of 3): one describe block per fix.
+import { crc32 } from '../src/render/image-header';
 import { describe, expect, it } from 'vitest';
 import { DocLayouter } from '../src/document/doc-layout';
 import { recordPages } from '../src/document/doc-paint';
@@ -62,12 +63,13 @@ describe('PNG export reads a double-quoted font name', () => {
   });
 });
 
-/** PNG chunks (length, type, data, CRC left 0: the readers here don't check it). */
+/** PNG chunks (length, type, data, CRC). */
 function png(chunks: [string, number[]][]): Uint8Array {
   const out = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
   for (const [type, data] of chunks) {
     const n = data.length;
-    out.push((n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255, ...[...type].map((c) => c.charCodeAt(0)), ...data, 0, 0, 0, 0);
+    const body = [...[...type].map((c) => c.charCodeAt(0)), ...data];
+    out.push(...u32(n), ...body, ...u32(crc32(Uint8Array.from(body))));
   }
   return new Uint8Array(out);
 }
@@ -211,7 +213,7 @@ describe('the helpers of this batch are used where the program shows their text'
   it('calls them from the paste command, Save PNG Frames, the sheet, the 3-D Model window and the NMR panel', () => {
     const src = (f: string) => readFileSync(f, 'utf8');
     expect(src('src/main.ts')).toMatch(/= pastedPictureToRead\(/);
-    expect(src('src/ui/animate-dialog.ts')).toMatch(/this\.say\(framesSavedText\(saved, f\.n, /);
+    expect(src('src/ui/animate-dialog.ts')).toMatch(/say\(framesSavedText\(saved, f\.n, /);
     expect(src('src/ui/sheet-view.ts')).toMatch(/if \(sheet !== this\.sheet \|\| widths\?\.size\) return clearOfChartsOn\(c, sheet, /);
     const v3d = src('src/ui/viewer3d.ts');
     expect(v3d).toMatch(/this\.info\.title = conformerTip\(/);

@@ -3,6 +3,7 @@
 import type { Chart } from '../sheet/chart';
 import { SCHEME_ELEMENTS } from '../sheet/themes';
 import { applyColorMods, themeColorHex } from './dml-color';
+import { kids } from './ooxml';
 
 /** How Office changes the six accents each time it has given all of them: how much of the brightness is kept, and what is added, in thousandths of a percent. */
 export const COLOR_TURNS: readonly (readonly number[])[] = [[], [60000], [80000, 20000], [80000], [60000, 40000], [50000]];
@@ -46,12 +47,15 @@ const change = (localName: string, val: number): Pick<Element, 'localName' | 'ge
  * mapping, unless `clrMap` is the slide's own: a dark variant's): series without a colour of their own take its accents, as Office gives them, and a
  * series in a theme colour (accent2 made darker) shows that colour (office sampler F-V-05). Those
  * are saved as the theme's colours (schemeClr), so the file still follows its theme.
+ * `own`: the chart's own color map where its colors are named as the theme has them already (withMappedColors): only the series it leaves automatic go through it. (Not the palette, which is worked out again without it when the file is saved or its theme changed.)
  */
-export function themeLook(chart: Chart, theme: Record<string, string>, clrMap?: Record<string, string>, keep = false): void {
-  const accents = [1, 2, 3, 4, 5, 6].map((i) => theme[`accent${i}`]).filter((c): c is string => !!c && /^[0-9a-f]{6}$/i.test(c));
+export function themeLook(chart: Chart, theme: Record<string, string>, clrMap?: Record<string, string>, keep = false, own?: Record<string, string>): void {
+  // (through the chart's own color map, or its slide's, as an accent it names goes)
+  const mapped = (name: string, map = clrMap): string => (map && Object.hasOwn(map, name) && /^\w+$/.test(map[name]) ? map[name] : name);
+  const accents = [1, 2, 3, 4, 5, 6].map((i) => theme[mapped(`accent${i}`)]).filter((c): c is string => !!c && /^[0-9a-f]{6}$/i.test(c));
   if (accents.length === 6) chart.themePalette = COLOR_TURNS.flatMap(([mod, off]) => accents.map((c) => applyColorMods(c, [...(mod ? [change('lumMod', mod)] : []), ...(off ? [change('lumOff', off)] : [])])));
   // (an automatic series of the first six: the accent Office gives it, saved as that accent; not a pie's, whose slices take them)
-  if (chart.themePalette && chart.kind !== 'pie') chart.series.forEach((s, i) => { if (!s.color && !s.scheme && i < 6) s.scheme = `<a:schemeClr val="accent${i + 1}"/>`; });
+  if (chart.themePalette && chart.kind !== 'pie') chart.series.forEach((s, i) => { if (!s.color && !s.scheme && i < 6) s.scheme = `<a:schemeClr val="${mapped(`accent${i + 1}`, own ?? {})}"/>`; });
   shownColors(chart, theme, clrMap, keep);
 }
 
@@ -75,4 +79,21 @@ export function chartInTheme(chart: Chart, colors: readonly string[]): Chart {
   const next: Chart = { ...chart, series: chart.series.map((s) => (s.fit ? { ...s, fit: { ...s.fit } } : { ...s })) };
   rethemed(next, theme, undefined, true);
   return JSON.stringify(next) === JSON.stringify(chart) ? chart : next;
+}
+
+/** A chart's theme colors by the names they have in the theme itself, as its own color map (`map`) gives them: it looks so without the map, after a change here, in another theme and when it is saved too. */
+export function withMappedColors(chart: Chart, map: Record<string, string> | undefined): void {
+  if (!map) return;
+  const named = (scheme: string): string => scheme.replace(/^<a:schemeClr val="([^"]+)"/, (all, name: string) => (Object.hasOwn(map, name) && /^\w+$/.test(map[name]) ? `<a:schemeClr val="${map[name]}"` : all));
+  for (const s of chart.series) for (const x of [s, s.fit]) if (x?.scheme) x.scheme = named(x.scheme);
+  if (chart.backgroundScheme) chart.backgroundScheme = named(chart.backgroundScheme);
+}
+
+/** A chart's own color map (c:clrMapOvr > a:overrideClrMapping), when it has one. */
+export function chartColorMap(doc: Document): Record<string, string> | undefined {
+  const o = kids(kids(doc.documentElement, 'clrMapOvr')[0] ?? null, 'overrideClrMapping')[0];
+  if (!o) return undefined;
+  const map: Record<string, string> = {};
+  for (const a of Array.from(o.attributes)) if (!a.name.includes(':') && a.name !== 'xmlns') map[a.name] = a.value;
+  return Object.keys(map).length ? map : undefined;
 }

@@ -111,6 +111,27 @@ export function joinRows(base: unknown, mine: unknown, theirs: unknown): unknown
   return put(mine, mk, inMine, theirs, tk, inTheirs) ?? put(theirs, tk, inTheirs, mine, mk, inMine);
 }
 
+/**
+ * Which one of `there` each of `mine` is, both in their order: of all ways to pair them without crossing, one with
+ * the highest sum of `fit` (0: these two are no pair). -1: none. Lists too long to compare whole have no pairs.
+ */
+export function pairInOrder<A, B>(mine: readonly A[], there: readonly B[], fit: (a: A, b: B) => number): number[] {
+  const out = mine.map(() => -1), n = mine.length, m = there.length, w = m + 1;
+  if (n * m > 250_000) return out;
+  // (the best sum of what is left from each place on)
+  const best = new Float64Array((n + 1) * w), fits = new Float64Array(n * m);
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) {
+    const x = (fits[i * m + j] = fit(mine[i], there[j]));
+    best[i * w + j] = Math.max(best[(i + 1) * w + j], best[i * w + j + 1], x > 0 ? x + best[(i + 1) * w + j + 1] : 0);
+  }
+  for (let i = 0, j = 0; i < n && j < m;) { // bounded: i or j goes up each time
+    const x = fits[i * m + j], all = best[i * w + j];
+    if (x > 0 && x + best[(i + 1) * w + j + 1] === all) out[i++] = j++;
+    else if (best[(i + 1) * w + j] === all) i++; else j++;
+  }
+  return out;
+}
+
 export interface OutsideRules {
   /** Names at the top that are lists of rows without IDs: joined row by row (joinRows). */
   rows?: ReadonlySet<string>;

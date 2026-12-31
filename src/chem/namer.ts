@@ -9,6 +9,9 @@ import type { TextRun } from '../model';
 import { guardedAt, notAfter } from '../regex-behind';
 import { descriptorLetters } from './stereo-descriptors';
 
+/** How long a name, and the start, may take. */
+const NO_ANSWER_MS = 120_000, START_MS = 900_000;
+
 export class StructureNamer {
   private worker: Worker | null = null;
   private started: Promise<void> | null = null;
@@ -38,7 +41,7 @@ export class StructureNamer {
         else if (m.type === 'error') reject(new Error(m.message));
         else if (m.type === 'name') {
           const cb = this.pending.get(m.id);
-          if (cb) { this.pending.delete(m.id); cb.resolve(m.name); }
+          if (cb) { this.pending.delete(m.id); this.watch(); cb.resolve(m.name); }
         }
       };
       // (after it has started too: names waiting on it are refused with the reason, and the next one
@@ -53,6 +56,7 @@ export class StructureNamer {
         this.pending.clear();
         if (this.started === started) { w.terminate(); this.worker = null; this.started = null; this.ready = false; }
       };
+      setTimeout(() => reject(new Error('The namer took too long to start.')), START_MS);
       this.send({ type: 'init', pyodide: this.pyodideUrl, wheel: this.wheelUrl });
     });
     const started = this.started;
@@ -60,6 +64,25 @@ export class StructureNamer {
     started.catch(() => { if (this.started !== started) return; this.worker?.terminate(); this.worker = null; this.started = null; });
     return started;
   }
+
+  /** A name that gets no answer in all this time is given up, with those waiting behind it, and the next one starts the namer afresh. */
+  private watch(): void {
+    clearTimeout(this.waiting);
+    if (!this.pending.size) return;
+    const w = this.worker, set = Date.now();
+    this.waiting = setTimeout(() => {
+      if (this.worker !== w || !this.pending.size) return;
+      // (a timer that goes off far later than set: the computer slept)
+      if (Date.now() - set > NO_ANSWER_MS + 15_000) { this.watch(); return; }
+      const err = new Error('The namer stopped answering. Try again, or a smaller structure.');
+      w?.terminate();
+      this.worker = null; this.started = null; this.ready = false;
+      const left = [...this.pending.values()];
+      this.pending.clear();
+      for (const cb of left) cb.reject(err);
+    }, NO_ANSWER_MS);
+  }
+  private waiting: ReturnType<typeof setTimeout> | undefined;
 
   private send(m: NamerRequest): void {
     this.worker?.postMessage(m);
@@ -71,6 +94,7 @@ export class StructureNamer {
     const id = this.nextId++;
     return new Promise<string>((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
+      if (this.pending.size === 1) this.watch();
       this.send({ type: 'name', id, graph });
     });
   }

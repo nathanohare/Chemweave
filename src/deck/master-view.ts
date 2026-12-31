@@ -11,7 +11,7 @@ import { Doc, applyBase, putInBox, type Caption, type Contents, type Placeholder
 import { ASCENT } from '../text/layout';
 import {
   type Master, type LayoutDef, type LayoutId, type PlaceholderBox, type PlaceholderFmt, type SlideSize,
-  FMT_PARA, boxFrame, builtinLayout, frameFields, masterFmt, paraOf, placeholderRect, textStyles,
+  FMT_PARA, boxFrame, builtinLayout, frameFields, masterFmt, paraOf, turnedRect, dirOf, textStyles,
 } from './deck';
 
 /** The master's page in the view (its layout id there). */
@@ -135,12 +135,15 @@ export function pagePlaceholders(d: Doc): Caption[] {
 
 /** A placeholder's box as fractions of the slide. */
 export function boxOf(c: Caption, base: TextBase | undefined, size: SlideSize): PlaceholderBox {
-  const r = placeholderRect(c, base);
+  const r = turnedRect(c, base);
   // (as fine as a file's EMU, so a box from a PowerPoint file that isn't touched stays where it was)
   const t = (v: number) => Math.round(v * 1e7) / 1e7;
   const text = c.inBox && (({ dy: _d, ...rest }) => rest)(c.inBox);
   return { ph: c.ph!, x: t(r.x1 / size.w), y: t(r.y1 / size.h), w: t((r.x2 - r.x1) / size.w), h: t((r.y2 - r.y1) / size.h), justify: c.justify, ...(text ? { text } : {}) };
 }
+
+/** The direction a placeholder's text runs in on its page: the box's own (stacked ones show across here) unless it was given another there. */
+const vertOf = (c: Caption, was: PlaceholderBox | undefined): { vert?: string } => (dirOf(was?.vert) === c.dir ? (was?.vert ? { vert: was.vert } : {}) : c.dir ? { vert: c.dir } : {});
 
 /** A box as its page has it, or as it was (`was`) when it wasn't moved (less than a thousandth of a point), so nothing is seen to change. */
 const unmoved = (b: PlaceholderBox, was: PlaceholderBox | undefined): PlaceholderBox =>
@@ -153,7 +156,7 @@ export function pageItems(d: Doc): Contents | undefined {
   return c.atoms.length || c.bonds.length || c.captions.length || c.arrows.length || c.shapes.length ? c : undefined;
 }
 
-const sameBox = (a: PlaceholderBox, b: PlaceholderBox) => a.ph === b.ph && !a.text === !b.text && a.justify === b.justify && ['x', 'y', 'w', 'h'].every((k) => Math.abs(a[k as 'x'] - b[k as 'x']) < 1e-3);
+const sameBox = (a: PlaceholderBox, b: PlaceholderBox) => a.ph === b.ph && !a.text === !b.text && a.justify === b.justify && a.vert === b.vert && ['x', 'y', 'w', 'h'].every((k) => Math.abs(a[k as 'x'] - b[k as 'x']) < 1e-3);
 
 /**
  * The master as its page has it: its fonts, sizes, colors and the rest of its title's and text's
@@ -188,7 +191,7 @@ export function readMasterPage(d: Doc, m: Master, base: Record<Placeholder, Text
   const had = masterBoxes(m);
   const boxes = caps.filter((c) => c.ph === 'title' || c.ph === 'body').map((c) => {
     const was = had.find((b) => b.ph === c.ph);
-    return { ...unmoved(boxOf(c, base[c.ph!], size), was), ...(was?.lst ? { lst: was.lst } : {}) };
+    return { ...unmoved(boxOf(c, base[c.ph!], size), was), ...(was?.lst ? { lst: was.lst } : {}), ...vertOf(c, was) };
   });
   const usual = builtinLayout('title-content').boxes;
   // (both boxes: one deleted from the page keeps its place)
@@ -221,7 +224,7 @@ export function readLayoutPage(d: Doc, meta: LayoutDef, m: Master, wrote: Partia
   }
   const boxes = [...caps].sort((a, b) => (at.get(a) ?? meta.boxes.length) - (at.get(b) ?? meta.boxes.length)).map((c) => {
     const was = meta.boxes[at.get(c) ?? -1];
-    return { ...unmoved(boxOf(c, base[c.ph!], size), was), ...(was?.pptType ? { pptType: was.pptType } : {}), ...(was?.lst ? { lst: was.lst } : {}) };
+    return { ...unmoved(boxOf(c, base[c.ph!], size), was), ...(was?.pptType ? { pptType: was.pptType } : {}), ...(was?.lst ? { lst: was.lst } : {}), ...vertOf(c, was) };
   });
   const fmt: NonNullable<LayoutDef['fmt']> = {};
   for (const ph of ['title', 'subtitle', 'body'] as const) {

@@ -4,7 +4,8 @@
 // two routes can be drawn on one diagram. Everything is drawn as ordinary lines, curves and
 // text inside an invisible frame that keeps the numbers; editing the numbers draws it again.
 
-import { Doc, copyCrossing, enhancedCenters, enhancedGroupsFor, enhancedText, type Arrow, type Atom, type Bond, type Caption, type Contents, type Entity, type Frame, type Shape } from '../model';
+import { groupNumberSource, groupsInUse } from '../group-numbers';
+import { Doc, copyCrossing, enhancedCenters, enhancedGroupsFor, enhancedText, usedStereoGroups, type Arrow, type Atom, type Bond, type Caption, type Contents, type Entity, type Frame, type Shape } from '../model';
 import { turnMorphFor } from '../morph/turn-pairing';
 import { inPolygon, type Rect, type Vec } from '../geom';
 import { sweepThrough } from '../objects';
@@ -22,7 +23,8 @@ import { hydrogensOn, qmBonds, qmCharges, strandedHydrogens, type QmBond } from 
 import { HARTREE, type QmAtom } from '../chem/qm-output';
 import { frameRedrawn } from './frame-redrawn';
 import { heldGroups, repeatBracketsIn, repeatBracketsOf, repeatPairsIn } from '../chem/move-structure';
-import { pairsOf, repeatGroupOf, repeatGroups, type RepeatGroup } from '../chem/polymer';
+import { pairsOf, repeatGroupOf, repeatGroups, repeatLabelPlace, type RepeatGroup } from '../chem/polymer';
+import { arialWidth } from '../text-metrics';
 import { keepLabels, readLabels } from './frame-labels';
 import { maxOf, minOf, pushAll } from '../io/min-max';
 import { fixedText } from '../ui/minus-text';
@@ -366,7 +368,176 @@ export interface EnergyParts { captions: number[]; arrows: number[]; shapes: num
   /** Each species drawn from its stored structure: the shift from that structure to where it was put. */
   placed?: Map<EnergyPoint, Vec>;
   /** Each species drawn from its stored structure, in drawing order: the atom made for each of its stored atoms (0 for one not made). */
-  species?: number[][] }
+  species?: number[][];
+  /** Each species drawn from its stored structure, with what was made for it. */
+  copies?: { q: EnergyPoint; drawn: Contents; made: ReturnType<typeof placeContents> }[] }
+
+/** The group a thing is in, its name and the groups inside it. */
+type InGroup = Pick<Atom, 'grp' | 'grpName' | 'grpPath'>;
+const inGroup = ({ grp, grpName, grpPath }: InGroup): InGroup => ({ grp, grpName, grpPath: grpPath && [...grpPath] });
+/** The groups, and AND and OR group numbers, the things of a species' structure have on the drawing, by their numbers in the stored one (texts by their place in its list). */
+interface AsGrouped { atoms: Map<number, InGroup & { enh?: Atom['enhStereo'] }>; shapes: Map<number, InGroup>; captions: Map<number, InGroup> }
+
+/**
+ * Give species drawn again the groups their structures were in before (`had`), so a group made by hand with something
+ * else, a group taken apart, or one AND group given to two species stays. A structure drawn for the first time keeps
+ * the numbers it was given, or a new one where one of those is such a group's.
+ */
+function regroup(doc: Doc, copies: NonNullable<EnergyParts['copies']>, had: (q: EnergyPoint) => AsGrouped | undefined, own?: OwnGroups): void {
+  const kept = { grp: new Set<number>(), and: new Set<number>(), or: new Set<number>() }, before = copies.map(({ q }) => had(q));
+  for (const h of before) if (h) {
+    for (const map of [h.atoms, h.shapes, h.captions]) for (const g of map.values()) if (g.grp !== undefined) { kept.grp.add(g.grp); for (const x of g.grpPath ?? []) kept.grp.add(x); }
+    for (const { enh } of h.atoms.values()) if (enh && enh.type !== 'abs') kept[enh.type].add(enh.group ?? 1);
+  }
+  // (and those its own labels and lines go back into, which are in no use while they are drawn again)
+  for (const g of own ? [...[...own.labels.values()].flat(), ...own.lines, ...own.arrows] : []) if (g?.grp !== undefined) { kept.grp.add(g.grp); for (const x of g.grpPath ?? []) kept.grp.add(x); }
+  if (!before.some(Boolean) && !kept.grp.size) return;
+  const next = groupNumberSource([...groupsInUse(doc), ...kept.grp]);
+  const stereo = usedStereoGroups(doc);
+  for (const type of ['and', 'or'] as const) for (const n of kept[type]) stereo[type].add(n);
+  copies.forEach(({ drawn, made }, i) => {
+    const h = before[i], to = new Map<number, number | undefined>(), enhTo = new Map<string, number>();
+    // (a thing with no copy on the drawing before goes with the atoms its group has)
+    if (h) for (const a of drawn.atoms) {
+      const x = doc.atoms.get(made.ids.get(a.id) ?? NaN), g = h.atoms.get(a.id);
+      if (x?.grp !== undefined && g && !to.has(x.grp)) to.set(x.grp, g.grp);
+    }
+    const num = (n: number): number | undefined => {
+      if (!to.has(n)) to.set(n, kept.grp.has(n) ? next() : n);
+      return to.get(n);
+    };
+    const other = (e: InGroup): InGroup | null => {
+      if (e.grp === undefined) return null;
+      // (the groups inside it are renumbered as it is)
+      const grp = num(e.grp), grpPath = e.grpPath?.flatMap((n) => num(n) ?? []);
+      return grp === e.grp && (e.grpPath ?? []).every((n, i) => n === grpPath![i]) ? null : { ...inGroup(e), grp, grpPath };
+    };
+    for (const a of drawn.atoms) {
+      const x = doc.atoms.get(made.ids.get(a.id) ?? NaN);
+      if (!x) continue;
+      const g = h?.atoms.get(a.id), now = g ? inGroup(g) : other(x);
+      const e = x.enhStereo, was = g?.enh;
+      let enhStereo = e;
+      if (e && e.type !== 'abs') {
+        const n = e.group ?? 1, key = `${e.type} ${n}`;
+        if (was?.type === e.type) enhStereo = { ...e, group: was.group ?? 1 };
+        else if (kept[e.type].has(n)) {
+          let free = enhTo.get(key);
+          if (free === undefined) { for (free = 1; stereo[e.type].has(free); free++); stereo[e.type].add(free); enhTo.set(key, free); } // bounded: past the numbers in use
+          enhStereo = { ...e, group: free };
+        }
+      }
+      if (now || enhStereo !== e) doc.updateAtom(x.id, { ...(now ?? {}), ...(enhStereo !== e ? { enhStereo } : {}) });
+    }
+    made.captions.forEach((id, k) => { const g = h?.captions.get(k), now = g ? inGroup(g) : other(doc.captions.get(id)!); if (now) doc.updateCaption(id, now); });
+    for (const [from, id] of made.shapeIds) { const g = h?.shapes.get(from), now = g ? inGroup(g) : other(doc.shapes.get(id)!); if (now) doc.updateShape(id, now); }
+  });
+}
+
+/** For each text of a structure given anew, the place in the old one's list of the text it was: the one with its number and words, else its words, else (as many left in both) the next. */
+function sameTexts(was: Contents, now: Contents): (number | undefined)[] {
+  const words = was.captions.map((t) => plainText(t.runs)), free = new Set(words.keys()), out: (number | undefined)[] = now.captions.map(() => undefined);
+  for (const byId of [true, false]) now.captions.forEach((t, k) => {
+    if (out[k] !== undefined) return;
+    const text = plainText(t.runs), i = [...free].find((j) => words[j] === text && (!byId || was.captions[j].id === t.id));
+    if (i !== undefined) { out[k] = i; free.delete(i); }
+  });
+  const left = out.flatMap((i, k) => (i === undefined ? [k] : []));
+  if (left.length === free.size) { const rest = [...free]; left.forEach((k, n) => { out[k] = rest[n]; }); }
+  return out;
+}
+
+/** The groups made by hand that a diagram's own labels (by their words, those with the same words in order), lines and arrows (by their place among them) are in. */
+interface OwnGroups { labels: Map<string, (InGroup | null)[]>; /** Of the same labels, in the order they are drawn. */ inTurn: { text: string; group: InGroup | null }[]; lines: (InGroup | null)[]; arrows: (InGroup | null)[]; /** Its species as they were (speciesOrder), for lines and arrows known by their order alone. */ order: SpeciesOrder; /** Which species' energy each of the same labels is (valuesOf). */ values: Map<string, number>; /** Its pathways, each by its name and color. */ paths: string[] }
+
+const pathsOf = (d: EnergyData | undefined): string[] => (d?.paths ?? []).map((p) => JSON.stringify([p.name, p.color]));
+
+/** Which species a diagram's lines are of, in the order they are drawn: a line is known by its place only while this is the same. */
+type SpeciesOrder = { label: string; drawn: boolean }[][];
+const speciesOrder = (d: EnergyData | undefined): SpeciesOrder => (d?.paths ?? []).map((p) => p.points.map((q) => ({ label: plainText(labelParts(q.label, q.rich)), drawn: q.g !== null && isFinite(q.g) })));
+
+/** The words each species' name had, by its words now, where the species are the same in the same order and some have only been given another name; null where they aren't, or may have changed places. */
+function renamedSpecies(was: SpeciesOrder, now: SpeciesOrder): Map<string, string> | null {
+  if (was.length !== now.length || was.some((p, i) => p.length !== now[i].length || p.some((q, k) => q.drawn !== now[i][k].drawn))) return null;
+  const later = now.flat(), changed = was.flat().flatMap(({ label }, k) => (later[k].label === label ? [] : [{ from: label, to: later[k].label }]));
+  // (a name that another of those had: they may have changed places)
+  const from = new Set(changed.map((c) => c.from)), out = new Map<string, string>(), two = new Set<string>();
+  if (changed.some((c) => from.has(c.to))) return null;
+  for (const c of changed) { if ((out.get(c.to) ?? c.from) !== c.from) two.add(c.to); out.set(c.to, c.from); }
+  for (const to of two) out.delete(to);
+  return out;
+}
+
+/** Where the energies are among a diagram's own labels `texts`, in the order drawn: the place of each by its pathway and species. A level that pathways share is written once, by the first of them. Empty where one isn't there as its number is written (a label reworded by hand), or where another label, a species called 1, is written the same. */
+function valuesOf(d: EnergyData | undefined, texts: readonly string[]): Map<string, number> {
+  const out = new Map<string, number>();
+  if (!d?.values) return out;
+  let at = 0;
+  const wrote = new Map<string, number>();
+  for (const [pi, p] of d.paths.entries()) for (const [k, q] of p.points.entries()) {
+    if (q.g === null || !isFinite(q.g) || d.paths.slice(0, pi).some((o) => o.points[k]?.g === q.g)) continue;
+    const text = fixedText(q.g, d.digits), i = texts.indexOf(text, at);
+    if (i < 0) return new Map();
+    wrote.set(text, (wrote.get(text) ?? 0) + 1);
+    out.set(`${pi}|${k}`, i);
+    at = i + 1;
+  }
+  return texts.some((t) => wrote.has(t) && wrote.set(t, wrote.get(t)! - 1).get(t)! < 0) ? new Map() : out;
+}
+
+function groupsOfOwn(doc: Doc, f: Frame, before: EnergyData | undefined): OwnGroups | undefined {
+  const of = (x: InGroup | undefined): InGroup | null => (x?.grp === undefined ? null : inGroup(x));
+  const labels = new Map<string, (InGroup | null)[]>();
+  for (const id of f.captions) { const c = doc.captions.get(id); if (c) { const t = plainText(c.runs), l = labels.get(t); if (l) l.push(of(c)); else labels.set(t, [of(c)]); } }
+  // (the species' structures have texts and lines of their own, drawn after the diagram's: those are not its labels)
+  const first = before && speciesTracker(before.paths);
+  const theirs = (before?.paths ?? []).flatMap((p) => p.points.flatMap((q, k) => (q.g !== null && isFinite(q.g) && q.drawn?.atoms.length && first!(k, q) ? [q.drawn] : [])));
+  for (const t of theirs.flatMap((c) => c.captions)) labels.get(plainText(t.runs))?.pop();
+  const inTurn = f.captions.map((id) => { const c = doc.captions.get(id); return { text: c ? plainText(c.runs) : '', group: of(c) }; });
+  inTurn.length = Math.max(0, inTurn.length - theirs.reduce((n, c) => n + c.captions.length, 0));
+  const lines = f.shapes.flatMap((id) => { const s = doc.shapes.get(id); return s && energyDrawn(s) ? [of(s)] : []; });
+  lines.length = Math.max(0, lines.length - theirs.reduce((n, c) => n + c.shapes.filter(energyDrawn).length, 0));
+  const arrows = f.arrows.map((id) => of(doc.arrows.get(id)));
+  return [...labels.values()].some((l) => l.some(Boolean)) || lines.some(Boolean) || arrows.some(Boolean) ? { labels, inTurn, lines, arrows, order: speciesOrder(before), values: valuesOf(before, inTurn.map((t) => t.text)), paths: pathsOf(before) } : undefined;
+}
+
+/**
+ * Put a diagram's own labels and lines, drawn again, back in the groups they were in with something else: a label by its
+ * place where nothing but numbers and names changed in a diagram of one pathway (a value that changed stays its species'; with
+ * several, where a level two of them share is written once, a value by its pathway and species), else by its words, or those it had before its species was renamed (and its place among those with the same words, while there are as many), the lines and arrows by their order while the species are the same and there are as many as before. A group with nothing else left in it goes.
+ */
+function regroupOwn(doc: Doc, parts: EnergyParts, had: OwnGroups, d: EnergyData): void {
+  const ofSpecies = new Set((parts.copies ?? []).flatMap(({ made }) => made.captions)), shapesOf = new Set((parts.copies ?? []).flatMap(({ made }) => made.shapes));
+  const lines = parts.shapes.filter((id) => !shapesOf.has(id));
+  const others = new Set(groupsInUse(doc)), back = new Map<number, number>();
+  const put: { group: InGroup; set: (g: InGroup) => void }[] = [];
+  const labels = new Map<string, number[]>();
+  for (const id of parts.captions) if (!ofSpecies.has(id)) { const t = plainText(doc.captions.get(id)!.runs), l = labels.get(t); if (l) l.push(id); else labels.set(t, [id]); }
+  const renamed = renamedSpecies(had.order, speciesOrder(d)), own = parts.captions.filter((id) => !ofSpecies.has(id));
+  // (what a label says besides its numbers)
+  const words = (t: string) => t.replace(/[\d.,+\-−–\s]/g, '');
+  const inPlace = !!renamed && speciesOrder(d).filter((p) => p.some((q) => q.drawn)).length === 1 && own.length === had.inTurn.length
+    && own.every((id, i) => { const t = plainText(doc.captions.get(id)!.runs); return words(renamed.get(t) ?? t) === words(had.inTurn[i].text); });
+  if (inPlace) had.inTurn.forEach(({ group }, i) => { if (group) put.push({ group, set: (g) => doc.updateCaption(own[i], g) }); });
+  else {
+    // (with several pathways a value is known by its species, and only the other labels by their words)
+    // (not where a pathway is now where another was: its values went with it)
+    const paths = pathsOf(d), swapped = paths.some((p, i) => p !== had.paths[i] && had.paths.includes(p));
+    const now = renamed && !swapped ? valuesOf(d, own.map((id) => plainText(doc.captions.get(id)!.runs))) : new Map<string, number>(), known = now.size > 0 && had.values.size > 0;
+    const theirs = new Set(known ? had.values.values() : []), ours = new Set(known ? [...now.values()].map((i) => own[i]) : []), hadOf = new Map<string, (InGroup | null)[]>();
+    if (known) for (const [key, i] of now) { const group = had.inTurn[had.values.get(key) ?? -1]?.group; if (group) put.push({ group, set: (g) => doc.updateCaption(own[i], g) }); }
+    had.inTurn.forEach(({ text, group }, i) => { if (theirs.has(i)) return; const l = hadOf.get(text); if (l) l.push(group); else hadOf.set(text, [group]); });
+    for (const [text, all] of labels) {
+      const ids = all.filter((id) => !ours.has(id)), was = hadOf.get(text) ?? hadOf.get(renamed?.get(text) ?? text);
+      if (was?.length === ids.length) was.forEach((group, i) => { if (group) put.push({ group, set: (g) => doc.updateCaption(ids[i], g) }); });
+    }
+  }
+  const inOrder = renamed !== null;
+  if (inOrder && lines.length === had.lines.length) had.lines.forEach((group, i) => { if (group) put.push({ group, set: (g) => doc.updateShape(lines[i], g) }); });
+  if (inOrder && parts.arrows.length === had.arrows.length) had.arrows.forEach((group, i) => { if (group) put.push({ group, set: (g) => doc.updateArrow(parts.arrows[i], g) }); });
+  for (const { group } of put) back.set(group.grp!, (back.get(group.grp!) ?? 0) + 1);
+  for (const { group, set } of put) if (others.has(group.grp!) || back.get(group.grp!)! > 1) set(inGroup(group));
+}
 
 /**
  * Draw the diagram with its plot's top left corner at `at`. Returns what was made (the caller
@@ -755,6 +926,18 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, avoid: 
     const taken: Rect[] = out.captions.map((id) => m.captionBox(doc.captions.get(id)!));
     const clear = (r: Rect) => !taken.some((o) => o.x1 < r.x2 && r.x1 < o.x2 && o.y1 < r.y2 && r.y1 < o.y2)
       && !ink.some((q) => q.x > r.x1 && q.x < r.x2 && q.y > r.y1 && q.y < r.y2);
+    /**
+     * The top of a structure `tall` high at the level at `yy`, clear of what is there: away from the level the way it goes
+     * (`up`), else on the level's other side, else farther out on either side.
+     */
+    const topFor = (yy: number, up: 1 | -1, tall: number, free: (top: number) => boolean): number => {
+      const start = (way: 1 | -1) => (way < 0 ? yy - gap - tall : yy + gap), other = up < 0 ? 1 : -1;
+      for (const [from, to] of [[0, 40], [41, 240]]) for (const way of [up, other] as const) for (let n = from; n <= to; n++) {
+        const top = start(way) + way * n * 0.25 * L;
+        if (free(top)) return top;
+      }
+      return start(up) + up * 10 * L;
+    };
     // (one structure per species: two pathways' species in one column at different energies, or
     // named differently, each get theirs; review F061)
     const first = speciesTracker(d.paths);
@@ -772,14 +955,13 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, avoid: 
           // the structure as drawn, at the drawing's own size, its middle over the level's
           const b = contentsBox(drawn, L);
           const bw = b.x2 - b.x1, bh = b.y2 - b.y1;
-          let top2 = up < 0 ? yy - gap - bh : yy + gap;
           const at3 = (t2: number): Rect => ({ x1: x(k) - bw / 2, y1: t2, x2: x(k) + bw / 2, y2: t2 + bh });
           // (the room it takes: with its repeat brackets, which can reach far past its atoms. One structure's brackets
           // over another's atoms would repeat those as well)
-          const room = withBrackets(drawn, b), roomAt = (t2: number): Rect => { const o = at3(t2); return { x1: o.x1 + room.x1 - b.x1, y1: o.y1 + room.y1 - b.y1, x2: o.x2 + room.x2 - b.x2, y2: o.y2 + room.y2 - b.y2 }; };
+          const room = withBrackets(drawn, b, doc.style.labelSize), roomAt = (t2: number): Rect => { const o = at3(t2); return { x1: o.x1 + room.x1 - b.x1, y1: o.y1 + room.y1 - b.y1, x2: o.x2 + room.x2 - b.x2, y2: o.y2 + room.y2 - b.y2 }; };
           const off = avoid.filter((o) => !o.not.has(`${pi},${k}`));
           const free = (o: Rect) => clear(o) && !off.some(({ r }) => r.x1 < o.x2 && o.x1 < r.x2 && r.y1 < o.y2 && o.y1 < r.y2);
-          for (let n = 0; n < 40 && !free(roomAt(top2)); n++) top2 += up * 0.25 * L;
+          const top2 = topFor(yy, up, bh, (t2) => free(roomAt(t2)));
           const r = at3(top2), all = roomAt(top2);
           // (with the signs stuck to its atoms: a charge shown circled is a sign, not the atom's own label)
           const made = placeContents(doc, drawn, r.x1 - b.x1, r.y1 - b.y1, true);
@@ -790,11 +972,11 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, avoid: 
           out.shapes.push(...made.shapes);
           pushAll(out.atoms ??= [], made.atoms);
           (out.species ??= []).push(drawn.atoms.map((a) => made.ids.get(a.id) ?? 0));
+          (out.copies ??= []).push({ q, drawn, made });
           return;
         }
-        let top = up < 0 ? yy - gap - h : yy + gap;
         const at2 = (t: number): Rect => ({ x1: x(k) - box / 2, y1: t, x2: x(k) + box / 2, y2: t + h });
-        for (let n = 0; n < 40 && !clear(at2(top)); n++) top += up * 0.25 * L;
+        const top = topFor(yy, up, h, (t) => clear(at2(t)));
         const ts = isTsLabel(q.label, q.rich);
         const bonds = qmBonds(q.geom!, ts);
         const flat2d = q.view?.style ? q.view.style === '2d' : d.structures === '2d';
@@ -941,7 +1123,9 @@ export function bracketText(d: Pick<EnergyData, 'quantity'>, a: EnergyPoint, b: 
 /** Where the plot goes in a diagram's frame box, and its size (when it is drawn again, or resized by hand). */
 export function plotFromBox(b: Rect, d: EnergyData, L: number): { at: Vec; w: number; h: number } {
   const g = d.margins ?? { l: d.axis ? 2.6 * L : 0.3 * L, t: 2.2 * L, r: 0.3 * L, b: d.axis ? 4.6 * L : 1.6 * L };
-  return { at: { x: b.x1 + g.l, y: b.y1 + g.t }, w: Math.max(4 * L, b.x2 - b.x1 - g.l - g.r), h: Math.max(3 * L, b.y2 - b.y1 - g.t - g.b) };
+  // (never smaller than a few bonds by hand; one that Scale has made smaller already can go down to a quarter of that)
+  const least = (v: number, now: number): number => (now > 0 && now < v ? Math.min(now, v / 4) : v);
+  return { at: { x: b.x1 + g.l, y: b.y1 + g.t }, w: Math.max(least(4 * L, d.w), b.x2 - b.x1 - g.l - g.r), h: Math.max(least(3 * L, d.h), b.y2 - b.y1 - g.t - g.b) };
 }
 
 /** A drawn state bar or peak on an energy diagram, for direct-manipulation hit-testing and dragging. */
@@ -1440,12 +1624,17 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
   const kept: Pick<Frame, 'atoms' | 'shapes'> = { atoms: [], shapes: [] };
   /** The brackets left on the diagram by themselves, and the room of each pair (with the structures, by pathway and column, that need not keep clear of it). */
   const staying = new Set<number>(), avoid: Avoid[] = [];
+  /** The groups each species' structure was in on the diagram, by the species' point drawn now. */
+  let grouped: ((q: EnergyPoint) => AsGrouped | undefined) | undefined;
+  /** The groups its own labels and lines were in. */
+  let ownGroups: OwnGroups | undefined;
   if (old?.frame) {
     const f = old.frame;
     // (its lines as drawn, to find the plot of a diagram whose file kept no margins; below)
     const lines = old.energy && !old.energy.margins ? f.shapes.flatMap((s) => { const sh = doc.shapes.get(s); return sh?.kind === 'line' ? [sh] : []; }) : [];
     // (its texts as they were, those of the species' structures among them; below)
     const texts = f.captions.flatMap((c) => doc.captions.get(c) ?? []);
+    ownGroups = groupsOfOwn(doc, f, old.energy);
     for (const c of f.captions) doc.removeCaption(c);
     for (const r of f.arrows) doc.removeArrow(r);
     for (const s of f.shapes) {
@@ -1481,11 +1670,37 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     // (`drawnFrom`: where the plot's top left was when its structures were drawn, for a frame resized
     // since: its box now is not where they sit)
     const geo = mg ? energyPlotGeometry(before, drawnFrom ?? { x: old.x1 + mg.l, y: old.y1 + mg.t }, L) : null;
+    // (where the last drawing put each species' structure, drawn again from its settings on a page of its own: a
+    // structure moved on past the text is not at the level's gap; review of #1405)
+    let spots: Map<EnergyPoint, Vec> | null | undefined;
+    const spotOf = (q: EnergyPoint): Vec | undefined => {
+      if (spots === undefined) {
+        spots = null;
+        if (geo || lines.length) try {
+          const tmp = new Doc();
+          tmp.style = { ...doc.style };
+          tmp.textStyles = doc.textStyles;
+          let again: EnergyParts | undefined;
+          tmp.edit('Where', () => { again = drawEnergy(tmp, m, before, geo ? drawnFrom ?? { x: old.x1 + mg!.l, y: old.y1 + mg!.t } : plotFromBox(shapeBox(old), before, L).at); });
+          spots = again!.placed ?? null;
+          // (no margins kept, a file from before they were: the plot is where its lines are, all moved alike from those drawn here)
+          if (!geo && spots) {
+            const by = shiftBetween(again!.shapes.flatMap((s) => { const sh = tmp.shapes.get(s)!; return sh.kind === 'line' ? [sh] : []; }), lines);
+            spots = by && new Map([...spots].map(([q, p]) => [q, { x: p.x + by.x, y: p.y + by.y }]));
+          }
+        } catch { spots = null; }
+      }
+      return spots?.get(q);
+    };
     // (`bb`: the stored structure's box, when the caller has it: not worked out again for each place tried)
     const nearSpot = (q: EnergyPoint, k: number, boxX1: number, boxTop: number, bb = contentsBox(q.drawn!, L)): boolean => {
       if (!geo) return true;
       const bw = bb.x2 - bb.x1, bh = bb.y2 - bb.y1, yy = geo.yOf(q.g!), gap = 0.25 * L;
-      return Math.abs(boxX1 - ((geo.cols[k] ?? boxX1 + bw / 2) - bw / 2)) < 0.3 * L && boxTop > yy - gap - bh - 10.3 * L && boxTop < yy + gap + 10.3 * L;
+      if (Math.abs(boxX1 - ((geo.cols[k] ?? boxX1 + bw / 2) - bw / 2)) >= 0.3 * L) return false;
+      if (boxTop > yy - gap - bh - 10.3 * L && boxTop < yy + gap + 10.3 * L) return true;
+      // (one of many at a level, moved on farther than that)
+      const sp = spotOf(q);
+      return !!sp && Math.abs(boxTop - sp.y - bb.y1) < 2 * L;
     };
     // (how far a structure's box is from where drawEnergy put species `q`'s: across from its column, and up or
     // down from the gap over or under its level; with no plot geometry, nothing is nearer than another)
@@ -1522,7 +1737,15 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     }
     if (old.energy && made) {
       const plot = geo ? { ...(drawnFrom ?? { x: old.x1 + mg!.l, y: old.y1 + mg!.t }), w: before.w, h: before.h } : { x: old.x1, y: old.y1, w: old.x2 - old.x1, h: old.y2 - old.y1 };
-      const atPlot = (p: Vec) => p.x > plot.x - 5 * L && p.x < plot.x + plot.w + 5 * L && p.y > plot.y - 10 * L && p.y < plot.y + plot.h + 10 * L;
+      const inside = (p: Vec, r: Rect, by: number) => p.x > r.x1 - 5 * L && p.x < r.x2 + 5 * L && p.y > r.y1 - by && p.y < r.y2 + by;
+      // (at the plot, or where a structure of a crowded level was moved on to)
+      const atPlot = (p: Vec, q: EnergyPoint): boolean => {
+        if (inside(p, { x1: plot.x, y1: plot.y, x2: plot.x + plot.w, y2: plot.y + plot.h }, 10 * L)) return true;
+        const sp = spotOf(q);
+        if (!sp) return false;
+        const bb = contentsBox(q.drawn!, L);
+        return inside(p, { x1: sp.x + bb.x1, y1: sp.y + bb.y1, x2: sp.x + bb.x2, y2: sp.y + bb.y2 }, 5 * L);
+      };
       const fragOf = new Map(frags.flatMap((g) => g.atoms.map((x) => [x, g] as const)));
       const held = drew.map(({ q }, i) => heldAtoms(q.drawn!, made![i], fragOf));
       // (a structure two species were joined into by hand goes to the one with more atoms in it)
@@ -1536,11 +1759,14 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
         // (or while it holds a whole separate molecule of the species, one water of two molecules: atoms added to it
         // don't take it off the species, as an atom torn off one of its molecules is)
         const pieceOf = new Map(drawnPieces(drew[i].q.drawn!).flatMap((ps, k) => ps.map((a) => [a.id, k] as const)));
+        // (an atom a label was drawn out as is of no stored molecule, so it says nothing of which are whole)
+        const pieceAt = (id: number | null | undefined) => (id == null ? undefined : pieceOf.get(id)), noneStored = [...h.values()].every((id) => pieceAt(id) === undefined);
         const whole = (g: (typeof frags)[number]) => {
-          const inG = new Set(g.atoms.flatMap((x) => (h.has(x) ? [pieceOf.get(h.get(x) ?? NaN)] : [])));
-          return [...h].every(([x, id]) => fragOf.get(x) === g || !inG.has(pieceOf.get(id ?? NaN)));
+          const inG = new Set(g.atoms.flatMap((x) => pieceAt(h.get(x)) ?? []));
+          // (or two or more atoms its labels were drawn out as, with all the stored ones deleted, that are half of it: fewer may be on a molecule of yours)
+          return (inG.size > 0 || (noneStored && count.get(g)! > 1 && 2 * count.get(g)! >= g.atoms.length)) && [...h].every(([x, id]) => { const p = pieceAt(id); return p === undefined || fragOf.get(x) === g || !inG.has(p); });
         };
-        for (const [g, n] of [...count]) if (2 * n <= g.atoms.length && ((2 * n <= h.size && !whole(g)) || !g.atoms.some((x) => h.has(x) && atPlot(doc.atoms.get(x)!)))) count.delete(g);
+        for (const [g, n] of [...count]) if (2 * n <= g.atoms.length && ((2 * n <= h.size && !whole(g)) || !g.atoms.some((x) => h.has(x) && atPlot(doc.atoms.get(x)!, drew[i].q)))) count.delete(g);
         for (const [g, n] of count) if (n > (most.get(g)?.n ?? 0)) most.set(g, { i, n });
       });
       drew.forEach(({ q, k, pi }, i) => {
@@ -1593,28 +1819,6 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     // changed, an atom moved, added or deleted, a bond deleted that split it), taken as the species' own, so it is
     // drawn once as edited, not left beside the stored one drawn again (coordinators #1405)
     // (each species' best, then the species with the most atoms in place first, nearest first: a structure goes to one species only)
-    // (where the last drawing put each species' structure, drawn again from its settings on a page of its own: a
-    // structure moved on past the text is not at the level's gap; review of #1405)
-    let spots: Map<EnergyPoint, Vec> | null | undefined;
-    const spotOf = (q: EnergyPoint): Vec | undefined => {
-      if (spots === undefined) {
-        spots = null;
-        if (geo || lines.length) try {
-          const tmp = new Doc();
-          tmp.style = { ...doc.style };
-          tmp.textStyles = doc.textStyles;
-          let again: EnergyParts | undefined;
-          tmp.edit('Where', () => { again = drawEnergy(tmp, m, before, geo ? drawnFrom ?? { x: old.x1 + mg!.l, y: old.y1 + mg!.t } : plotFromBox(shapeBox(old), before, L).at); });
-          spots = again!.placed ?? null;
-          // (no margins kept, a file from before they were: the plot is where its lines are, all moved alike from those drawn here)
-          if (!geo && spots) {
-            const by = shiftBetween(again!.shapes.flatMap((s) => { const sh = tmp.shapes.get(s)!; return sh.kind === 'line' ? [sh] : []; }), lines);
-            spots = by && new Map([...spots].map(([q, p]) => [q, { x: p.x + by.x, y: p.y + by.y }]));
-          }
-        } catch { spots = null; }
-      }
-      return spots?.get(q);
-    };
     // (a label drawn out, its atom in the label's place deleted since: no stored atom is left to tell the shift by)
     for (const o of matched) if (o.byAtoms && ![...o.byAtoms.values()].some((id) => id !== null)) o.d = spotOf(o.q) ?? o.d;
     // (how far a shift puts the structure from where it was drawn)
@@ -1638,6 +1842,7 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     // electron dot put on by hand changes its atom), and the signs stuck to its atoms, where they now are (one put
     // on by hand added, one moved kept where it was moved, one deleted gone), so the redraw keeps them.
     const fresh = new Map<EnergyPoint, Contents>();
+    const asGrouped = new Map<EnergyPoint, AsGrouped>();
     // (a species whose structure the last drawing made, with every atom of it deleted by hand and none found: it goes from
     // the settings too, not to come back with the next change. Where File Geometries are drawn, the file's own shows, as after Remove in the window)
     // (each with its texts left where they were, a compound number: they stay as texts of the drawing)
@@ -1726,6 +1931,8 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
         for (const [x, id] of pairBySpot(doc, g.atoms, g.corner, parts[i], c.bonds)) toDrawn.set(x, id);
       });
       const fromDrawn = new Map([...toDrawn].map(([x, id]) => [id, x] as const));
+      const seenAs: AsGrouped = { atoms: new Map([...toDrawn].flatMap(([x, id]) => { const a = doc.atoms.get(x); return a ? [[id, { ...inGroup(a), enh: a.enhStereo }] as const] : []; })), shapes: new Map(), captions: new Map() };
+      asGrouped.set(q, seenAs);
       let changed = false;
       // (an edited atom's canvas group number to the stored one, as for the signs below)
       const atomGrp = new Map<number, number>();
@@ -1824,6 +2031,7 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
         if (restyled) changed = true;
         if (!mine) absorbed.push(sh.id);
         if (moved) changed = true;
+        seenAs.shapes.set(now.id, inGroup(sh));
         signs.push(mine && !moved && !restyled ? mine : now);
       }
       // (a stored sign kept only when its atoms weren't found on the diagram; one deleted there goes)
@@ -1848,17 +2056,20 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
         let i = rest.findIndex((o) => same(o, 0.01));
         if (i < 0) i = rest.findIndex((o) => !!o.repeat === !!sh.repeat);
         const mine = i >= 0 ? rest.splice(i, 1)[0] : undefined;
+        const id = mine?.id ?? nextShape++;
+        seenAs.shapes.set(id, inGroup(sh));
         if (mine && same(mine, 0.01) && lookOf(mine) === lookOf(sh)) return mine;
         changed = true;
         const pair = mine ? mine.bracketPair : local(pairMap, bracketPair, () => nextPair++);
         const g = mine ? mine.grp : local(grpMap, grp, () => nextGrp++);
-        return { ...look, ...at, id: mine?.id ?? nextShape++, ...(g !== undefined ? { grp: g } : {}), ...(pair !== undefined ? { bracketPair: pair } : {}) } as Shape;
+        return { ...look, ...at, id, ...(g !== undefined ? { grp: g } : {}), ...(pair !== undefined ? { bracketPair: pair } : {}) } as Shape;
       }) : rest.splice(0);
       if (rest.length) changed = true;
       // (a text of the structure typed over where it is; its looks alone are kept with the diagram's other labels, keepLabels)
-      const captions = c.captions.map((t) => {
+      const captions = c.captions.map((t, k) => {
         const live = liveText(texts, t, off);
         if (!live) return t;
+        seenAs.captions.set(k, inGroup(live));
         if (plainText(live.runs) === plainText(t.runs)) {
           // (the same words, dragged somewhere else by hand: where they are now)
           if (textAt(live, t, off)) return t;
@@ -1874,26 +2085,43 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
         fresh.set(q, { ...c, atoms, bonds, captions, shapes: [...c.shapes.filter((sh) => !had.has(sh.id) && (!ownSet.has(sh) || (left.includes(sh) && !gone.includes(sh)))), ...signs, ...nowBrackets] });
       }
     }
+    const olds = before.paths.flatMap((p, pi) => p.points.map((q, k) => ({ q, k, pi })));
+    // (the settings drawn now: the same point, or one holding the same stored structure (a name, energy or column
+    // changed in the window keeps it), or else one at the same pathway and column, with the same name and structure)
+    // (not one whose structure another point still has: a copy put in before it has groups of its own)
+    const isOld = new Set(olds.map((o) => o.q)), held = new Set(d.paths.flatMap((p) => p.points.map((q) => q.drawn)));
+    const oldFor = (pi: number, k: number, q: EnergyPoint): EnergyPoint | undefined => {
+      if (isOld.has(q)) return q;
+      const same = olds.filter((o) => o.q.drawn === q.drawn);
+      if (same.length) return (same.length === 1 ? same[0] : same.find((o) => o.pi === pi && o.k === k && o.q.label === q.label) ?? same.find((o) => o.pi === pi && o.q.label === q.label) ?? same.find((o) => o.pi === pi && o.k === k))?.q;
+      const sig = speciesSig(q.drawn!);
+      return olds.find((x) => x.pi === pi && x.k === k && x.q.label === q.label && x.q.drawn?.atoms.length && !held.has(x.q.drawn) && speciesSig(x.q.drawn) === sig)?.q;
+    };
+    const oldOf = new Map<EnergyPoint, EnergyPoint>();
+    if (asGrouped.size || fresh.size) d.paths.forEach((p, pi) => p.points.forEach((q, k) => { const o = q.drawn?.atoms.length ? oldFor(pi, k, q) : undefined; if (o) oldOf.set(q, o); }));
+    // (one grouped or ungrouped, or given other stereo group numbers, in the Structure editor is as given there)
+    // (an atom or text added, taken out or worded anew there says nothing of the groups of the rest: only what both have is compared)
+    const groupsIn = (c: Contents): Map<string, string> => new Map([
+      ...c.atoms.map((a) => [`a${a.id}`, JSON.stringify([a.grp, a.grpPath, a.enhStereo?.type, a.enhStereo?.group])] as const),
+      ...c.shapes.map((s) => [`s${s.id}`, JSON.stringify([s.grp, s.grpPath])] as const),
+    ]);
+    const regrouped = (a: Contents, b: Contents): boolean => {
+      const was = groupsIn(a), of = (t: Caption) => JSON.stringify([t.grp, t.grpPath]);
+      return [...groupsIn(b)].some(([k, g]) => was.has(k) && was.get(k) !== g) || sameTexts(a, b).some((i, k) => i !== undefined && of(a.captions[i]) !== of(b.captions[k]));
+    };
+    const regiven = new Set([...oldOf].flatMap(([q, o]) => (q !== o && q.drawn !== o.drawn && regrouped(o.drawn!, q.drawn!) ? [q] : [])));
+    grouped = (q) => {
+      const o = oldOf.get(q) ?? q, h = regiven.has(q) ? undefined : asGrouped.get(o);
+      if (!h || !q.drawn || !o.drawn || q.drawn === o.drawn) return h;
+      return { ...h, captions: new Map(sameTexts(o.drawn, q.drawn).flatMap((i, k) => { const g = i === undefined ? undefined : h.captions.get(i); return g ? [[k, g] as const] : []; })) };
+    };
     if (fresh.size) {
       // (a species that pathways share, drawn once for all of them: each pathway's copy brought up to date)
-      const olds = before.paths.flatMap((p, pi) => p.points.map((q, k) => ({ q, k, pi })));
       for (const [q, c] of [...fresh]) {
         const k = olds.find((o) => o.q === q)!.k, sig = speciesSig(q.drawn!);
         for (const o of olds) if (o.k === k && o.q !== q && o.q.g === q.g && o.q.label === q.label && o.q.drawn?.atoms.length && !fresh.has(o.q) && speciesSig(o.q.drawn) === sig) fresh.set(o.q, c);
       }
-      // (the settings drawn now: the same point, or one holding the same stored structure (a name, energy or column
-      // changed in the window keeps it), or else one at the same pathway and column, with the same name and structure)
-      const isOld = new Set(olds.map((o) => o.q));
-      const freshOf = (o: EnergyPoint): { was: Contents; up: Contents } | undefined => { const up = fresh.get(o); return up && { was: o.drawn!, up }; };
-      const freshFor = (pi: number, k: number, q: EnergyPoint): { was: Contents; up: Contents } | undefined => {
-        if (isOld.has(q)) return freshOf(q);
-        const same = olds.filter((o) => o.q.drawn === q.drawn);
-        const one = same.length === 1 ? same[0] : same.find((o) => o.pi === pi && o.k === k && o.q.label === q.label) ?? same.find((o) => o.pi === pi && o.q.label === q.label) ?? same.find((o) => o.pi === pi && o.k === k);
-        if (same.length) return one ? freshOf(one.q) : undefined;
-        const sig = speciesSig(q.drawn!);
-        const o = olds.find((x) => x.pi === pi && x.k === k && x.q.label === q.label && x.q.drawn?.atoms.length && speciesSig(x.q.drawn) === sig);
-        return o ? freshOf(o.q) : undefined;
-      };
+      const freshFor = (q: EnergyPoint): { was: Contents; up: Contents } | undefined => { const o = oldOf.get(q), up = o && fresh.get(o); return up && { was: o.drawn!, up }; };
       // (the texts of a structure given anew, from the Structure editor: one changed there is as given, one that is
       // as it was stored is as it now is on the diagram, and one taken out there stays out)
       const textsOf = (now: Contents, was: Contents, up: Contents): Caption[] => {
@@ -1904,8 +2132,8 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
           return i >= 0 && up.captions[i] ? { ...up.captions[i], id: t.id } : { ...t, x: t.x + by.x, y: t.y + by.y };
         });
       };
-      d = { ...d, paths: d.paths.map((p, pi) => ({ ...p, points: p.points.map((q, k) => {
-        const up = q.drawn?.atoms.length ? freshFor(pi, k, q) : undefined;
+      d = { ...d, paths: d.paths.map((p) => ({ ...p, points: p.points.map((q) => {
+        const up = q.drawn?.atoms.length ? freshFor(q) : undefined;
         const left = up && deleted.get(up.up);
         if (up && left) {
           // (one given anew in the window, the same atoms with an orbital added, say, is drawn)
@@ -1914,7 +2142,11 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
           const { drawn: _d, ...bare } = q;
           return bare;
         }
-        return up ? { ...q, drawn: q.drawn === up.was ? up.up : { ...up.up, captions: textsOf(q.drawn!, up.was, up.up) } } : q;
+        if (!up) return q;
+        const now = { ...q, drawn: q.drawn === up.was ? up.up : { ...up.up, captions: textsOf(q.drawn!, up.was, up.up) } };
+        oldOf.set(now, oldOf.get(q)!);
+        if (regiven.has(q)) regiven.add(now);
+        return now;
       }) })) };
     }
     // (the brackets that stay, but those round a structure and something else, put there by hand: a structure drawn again is
@@ -1949,6 +2181,8 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     });
   }
   const parts = drawEnergy(doc, m, d, at, avoid);
+  if ((grouped || ownGroups) && parts.copies) regroup(doc, parts.copies, grouped ?? (() => undefined), ownGroups);
+  if (ownGroups) regroupOwn(doc, parts, ownGroups, d);
   // (one that would still repeat part of a structure drawn again, as it did not before, goes: the structure is what it was)
   for (let again = staying.size > 0 && !!parts.atoms?.length; again;) {
     const mine = new Set(parts.atoms);
@@ -2410,18 +2644,25 @@ function boundsOf(at: readonly Vec[]): Rect {
   return { x1: minOf(at.map((p) => p.x)), y1: minOf(at.map((p) => p.y)), x2: maxOf(at.map((p) => p.x)), y2: maxOf(at.map((p) => p.y)) };
 }
 
-/** A drawn structure's box `b` with its repeat brackets in it. */
-function withBrackets(c: Contents, b: Rect): Rect {
-  return boundsOf([{ x: b.x1, y: b.y1 }, { x: b.x2, y: b.y2 }, ...repeatPairsIn(c).flatMap((g) => g.poly)]);
+/** A drawn structure's box `b` with its repeat brackets in it and, with the drawing's label size `size`, their counts (n, 3), as they are drawn. */
+function withBrackets(c: Contents, b: Rect, size?: number): Rect {
+  const pairs = repeatPairsIn(c), at = new Map(c.shapes.map((s) => [s.id, s]));
+  const counts = size === undefined ? [] : pairs.flatMap((g) => g.shapes).flatMap((id) => {
+    const s = at.get(id);
+    if (!s?.repeat) return [];
+    const z = s.repeatLook?.size || 0.75 * size, w = arialWidth(s.repeat, z), p = repeatLabelPlace(s, z, w);
+    return [{ x: p.x, y: p.y - 0.72 * z }, { x: p.x + w, y: p.y + 0.21 * z }];
+  });
+  return boundsOf([{ x: b.x1, y: b.y1 }, { x: b.x2, y: b.y2 }, ...pairs.flatMap((g) => g.poly), ...counts]);
 }
 
 /**
  * Put a copy of a drawn structure (its atoms, bonds, text and repeat brackets) in the drawing, moved by (dx, dy). Call inside an edit.
- * `shapes`: all it put in, `brackets` those of them that are repeat brackets, `ids`: each stored atom's number to its copy's.
+ * `shapes`: all it put in, `brackets` those of them that are repeat brackets, `ids`: each stored atom's number to its copy's, `shapeIds` the same of its shapes.
  */
-export function placeContents(doc: Doc, c: Contents, dx: number, dy: number, withShapes = false): { atoms: number[]; captions: number[]; shapes: number[]; brackets: number[]; ids: Map<number, number> } {
-  const ids = new Map<number, number>();
-  const out = { atoms: [] as number[], captions: [] as number[], shapes: [] as number[], brackets: [] as number[], ids };
+export function placeContents(doc: Doc, c: Contents, dx: number, dy: number, withShapes = false): { atoms: number[]; captions: number[]; shapes: number[]; brackets: number[]; ids: Map<number, number>; shapeIds: Map<number, number> } {
+  const ids = new Map<number, number>(), shapeIds = new Map<number, number>();
+  const out = { atoms: [] as number[], captions: [] as number[], shapes: [] as number[], brackets: [] as number[], ids, shapeIds };
   // (its AND and OR groups are its own, as a paste's are: two racemates both drawn &1 are two mixtures, not one)
   const groups = c.atoms.some((a) => a.enhStereo && a.enhStereo.type !== 'abs') ? enhancedGroupsFor(doc, c.atoms.map((a) => a.enhStereo)) : (_t: 'and' | 'or', g: number) => g;
   // multicentre points after the atoms they stand for
@@ -2468,7 +2709,9 @@ export function placeContents(doc: Doc, c: Contents, dx: number, dy: number, wit
     if (ref.some((x) => x === undefined)) continue;
     rest.pin = { ...rest.pin, ref: ref as number[], ...(rest.pin.was ? { was: { x: rest.pin.was.x + dx, y: rest.pin.was.y + dy } } : {}) };
     if (rest.poly) rest.poly = rest.poly.map((p) => ({ x: p.x + dx, y: p.y + dy }));
-    out.shapes.push(doc.addShape({ ...rest, x1: sh.x1 + dx, y1: sh.y1 + dy, x2: sh.x2 + dx, y2: sh.y2 + dy }).id);
+    const id = doc.addShape({ ...rest, x1: sh.x1 + dx, y1: sh.y1 + dy, x2: sh.x2 + dx, y2: sh.y2 + dy }).id;
+    out.shapes.push(id);
+    shapeIds.set(sh.id, id);
   }
   // (its repeat brackets: without them CH3-[CH2]4-CH3 would be propane)
   const repeats = repeatBracketsIn(c);
@@ -2477,6 +2720,7 @@ export function placeContents(doc: Doc, c: Contents, dx: number, dy: number, wit
     const { id: _id, ...rest } = structuredClone(sh);
     const id = doc.addShape({ ...rest, x1: sh.x1 + dx, y1: sh.y1 + dy, x2: sh.x2 + dx, y2: sh.y2 + dy }).id;
     out.shapes.push(id);
+    shapeIds.set(sh.id, id);
     out.brackets.push(id);
   }
   // (a copy's groups and orbitals are its own, as a paste's are: two items holding the same structure
@@ -2864,12 +3108,18 @@ function pairBySpot(doc: Doc, xs: number[], from: Vec, piece: Contents['atoms'],
     if (spot) spot.stored.push(a); else spots.set(key, { stored: [a], live: [] });
   }
   for (const x of [...xs].sort((p, q) => p - q)) spots.get(drawnKey(doc.atoms.get(x)!, from))?.live.push(x);
-  const joined = new Map<number, number[]>();
-  for (const b of bonds) for (const [p, q] of [[b.a1, b.a2], [b.a2, b.a1]]) { const l = joined.get(p); if (l) l.push(q); else joined.set(p, [q]); }
+  // (looked up only where atoms share a spot: a species of thousands of pieces has none)
+  let joined: Map<number, number[]> | undefined;
+  const bondsOf = (): Map<number, number[]> => {
+    const to = new Map<number, number[]>();
+    for (const b of bonds) for (const [p, q] of [[b.a1, b.a2], [b.a2, b.a1]]) { const l = to.get(p); if (l) l.push(q); else to.set(p, [q]); }
+    return to;
+  };
   const keys = (ats: ({ x: number; y: number; z: number } | undefined)[], at: Vec) => ats.map((a) => (a ? drawnKey(a, at) : '')).sort().join();
   for (const { stored, live } of spots.values()) {
     if (stored.length < 2) { if (live.length) out.set(live[0], stored[0].id); continue; }
-    const was = stored.map((a) => [keys((joined.get(a.id) ?? []).map((id) => mine.get(id)), corner), keys((a.multi ?? []).map((m) => mine.get(m)), corner)]);
+    const next = (joined ??= bondsOf());
+    const was = stored.map((a) => [keys((next.get(a.id) ?? []).map((id) => mine.get(id)), corner), keys((a.multi ?? []).map((m) => mine.get(m)), corner)]);
     const now = live.map((x) => [
       keys([...(doc.adj.get(x) ?? [])].flatMap((id) => { const b = doc.bonds.get(id); return b ? [doc.atoms.get(b.a1 === x ? b.a2 : b.a1)] : []; }), from),
       keys((doc.atoms.get(x)!.multi ?? []).map((m) => doc.atoms.get(m)), from),

@@ -55,7 +55,7 @@ function insideBrackets(t: string): Uint8Array {
  */
 // (Anal. and Rƒ end in a character that is no word character, so no \b after them: "Anal. Calcd";
 // an elemental analysis also starts "anal. calcd", "Elemental analysis", "EA calcd" or a bare "Calcd for")
-export const LIST_END = /\b(\d{1,3}[A-Z][a-z]?)(?:\s{0,8}\{[^{}]{0,40}\})?\s{0,8}(?:[-‐-―]\s{0,3})?NMR\b|\b(?:HRMS|HR-?MS|LRMS|ESI-?MS|MS|FT-?IR|IR|UV|Rf|R_f)\b|\b(?:[Aa]nal\.|Rƒ)|\b[Rr]etention(?:\s{1,3}(?:times?|volume|factor)\b|\s{0,3}[:=]?\s{0,3}\d)|\b[Ee]lemental\s+[Aa]nalysis\b|\bEA\s+[Cc]alc|\b[Cc]alcd\.?\s+for\b|\b[Ff]ound\s{0,3}(?:[:=]\s{0,3}C\b|(?:[:=]\s{0,3})?\d{2,4}[.,]\d{4})|\b[Mm]\.?[Pp]\.?\s{0,8}(?:[:=]\s{0,8})?-?\d|\[[αa]\](?=\s?[_^]?\s?(?:[D\d]|[⁰¹²³⁴-⁹]))|\b[Ss]pecific\s{1,3}rotation\b(?=[^\d\n;.]{0,20}\d)|α\s?(?:\^\{?\d{2}\}?\s?)?[_^]\{?D|α\s?[⁰¹²³⁴-⁹]{2}\s?[₀-₉]{3}|α\s?\(\s?\d{2}\s?°C|\(\d?M\s?[+\-−]\s?[A-Z][A-Za-z\d]{0,8}\)\s?[+\-−⁺⁻](?=\s{0,3}(?:[:=]\s{0,3})?\d{2,4}[.,]\d{4}(?!\d))|\b(?:M|ESI)\s?[+⁺•·]{1,2}(?=\s{0,3}(?:[:=]\s{0,3})?\d{2,4}[.,]\d{4}(?!\d))|\bm\/z\b|\b[Ee]xact\s{1,3}[Mm]ass\b|α\s?(?:_?\d\d|[⁰¹²³⁴-⁹]{2})?[\s_]?D(?=\s?(?:[\d=:+]|[-−–]\s?\d|[⁰¹²³⁴-⁹]))|α\s?_?(?:\d\d|[⁰¹²³⁴-⁹]{2})\s?_?(?:589|578|546|436|405|365|₄₀₅|₅₈₉|₅₇₈|₅₄₆|₄₃₆|₃₆₅)(?!\d|\s?nm)|\[(?:\d?M(?:H?\](?=\s?[+\-−•·⁺⁻])|\s?[+\-−][^[\]]{0,14}\])|C\d{1,3}H\d{1,3}[A-Za-z\d]{0,30}\](?=\s?[+\-−⁺⁻]))(?=[^\n;]{0,40}?[^\d.]\d{2,4}\.\d{4}(?!\d))|\b(?:\d{2,4}\.\d{4,5}|(?:2[6-9]\d|[3-9]\d\d|\d{4})\.\d{1,3})(?=\s{0,3}(?:\(\s{0,3})?\[(?:\d?M(?:H?\](?=\s?[+\-−•·⁺⁻])|\s?[+\-−][^[\]]{0,14}\])|C\d{1,3}H\d{1,3}[A-Za-z\d]{0,30}\](?=\s?[+\-−⁺⁻])))/g;
+export const LIST_END = /\b(\d{1,3}[A-Z][a-z]?)(?:\s{0,8}\{[^{}]{0,40}\})?\s{0,8}(?:[-‐-―]\s{0,3})?NMR\b|\b(?:HRMS|HR-?MS|LRMS|ESI-?MS|MS|FT-?IR|IR|UV|Rf|R_f)\b|\b(?:[Aa]nal\.|Rƒ)|\b[Rr]etention(?:\s{1,3}(?:times?|volume|factor)\b|\s{0,3}[:=]?\s{0,3}\d)|\b[Ee]lemental\s+[Aa]nalysis\b|\bEA\s+[Cc]alc|\b[Cc]alcd\.?\s+for\b|\b[Ff]ound\s{0,3}(?:[:=]\s{0,3}C\b|(?:[:=]\s{0,3})?\d{2,4}[.,]\d{4})|\b[Mm]\.?[Pp]\.?\s{0,8}(?:[:=]\s{0,8})?-?\d|\[[αa]\](?=\s?[_^]?\s?(?:[D\d]|[⁰¹²³⁴-⁹]))|\b[Ss]pecific\s{1,3}rotation\b(?=[^\d\n;.]{0,20}\d)|α\s?(?:\^\{?\d{2}\}?\s?)?[_^]\{?D|α\s?[⁰¹²³⁴-⁹]{2}\s?[₀-₉]{3}|α\s?\(\s?\d{2}\s?°C|\(\d?M\s?[+\-−]\s?[A-Z][A-Za-z\d]{0,8}\)\s?[+\-−⁺⁻](?=\s{0,3}(?:[:=]\s{0,3})?\d{2,4}[.,]\d{4}(?!\d))|\b(?:M|ESI)\s?[+⁺•·]{1,2}(?=\s{0,3}(?:[:=]\s{0,3})?\d{2,4}[.,]\d{4}(?!\d))|\bm\/z\b|\b[Ee]xact\s{1,3}[Mm]ass\b|ν(?:̃|~)?\s?(?:_?\{?max\}?)?\s?(?:\([^()]{1,12}\)\s?|\/\s?cm\s?(?:[−–-]\s?1|⁻¹)\s?)?[=:]?\s?(?=\d{3,4}(?![\d.]|\s{0,3}[kMG]?Hz))|α\s?(?:_?\d\d|[⁰¹²³⁴-⁹]{2})?[\s_]?D(?=\s?(?:[\d=:+]|[-−–]\s?\d|[⁰¹²³⁴-⁹]))|α\s?_?(?:\d\d|[⁰¹²³⁴-⁹]{2})\s?_?(?:589|578|546|436|405|365|₄₀₅|₅₈₉|₅₇₈|₅₄₆|₄₃₆|₃₆₅)(?!\d|\s?nm)|\[(?:\d?M(?:H?\](?=\s?[+\-−•·⁺⁻])|\s?[+\-−][^[\]]{0,14}\])|C\d{1,3}H\d{1,3}[A-Za-z\d]{0,30}\](?=\s?[+\-−⁺⁻]))(?=[^\n;]{0,40}?[^\d.]\d{2,4}\.\d{4}(?!\d))|\b(?:\d{2,4}\.\d{4,5}|(?:2[6-9]\d|[3-9]\d\d|\d{4})\.\d{1,3})(?=\s{0,3}(?:\(\s{0,3})?\[(?:\d?M(?:H?\](?=\s?[+\-−•·⁺⁻])|\s?[+\-−][^[\]]{0,14}\])|C\d{1,3}H\d{1,3}[A-Za-z\d]{0,30}\](?=\s?[+\-−⁺⁻])))/g;
 
 /**
  * A report with the decimal commas of its shifts as points (and an italic δ as a plain one), each of its lists on its own: what comes before or after a
@@ -104,10 +104,20 @@ function listCommas(text: string, inside: Uint8Array, from: number, to: number):
     // (nor the number of a label with a space before it, "C 1: 93,70")
     if (comma < 0 && /(?:^|[^\p{L}])[CH]\s{1,2}$/u.test(text.slice(Math.max(0, i - 4), i)) && /^[a-z'′″]{0,2}\s{0,3}(?:[:=(]|[–—-]\s)/.test(after)) continue;
     // (a temperature in a heading with no brackets, "13C NMR, 100.6 MHz, 25.0 C: 140,2" or "25.0 C, 140,2")
-    if (m[0].includes('.') && /^\s{0,2}(?:deg\.?\s{0,2})?C\s{0,3}(?::|δ|,\s{0,3}(?:δ\s{0,3})?\d{1,3},\d)/.test(after)) continue;
+    if (m[0].includes('.') && /^\s{0,2}(?:deg\.?\s{0,2})?C\s{0,3}(?:$|[:;)δ]|\.(?!\d)|,\s{0,3}(?:δ|[A-Z(]|\d{1,3},\d))/.test(after)) continue;
+    // (nor a reference's shift, "; referenced to 77.16 ppm")
+    if (m[0].includes('.') && /(?:referenced?|relative|calibrated|set)\s(?:to|at|against)\s(?:[^\s,;]{1,20}\s){0,4}(?:(?:to|at|=)\s)?\(?(?:δ\s{0,3}[HC]?\s{0,3}=?\s{0,3})?$/i.test(text.slice(Math.max(0, i - 70), i))) continue;
     const previous = last, start = last.comma >= 0 && RANGE_DASH.test(text.slice(last.end, i)) ? last.comma : -1;
     last = { start: i, end, comma: -1 };
     if ((NO_SHIFT_AFTER.test(after) && !MULTIPLET_AFTER.test(after)) || (LABEL_BEFORE.test(before) && !SHIFT_NAME_BEFORE.test(before))) continue;
+    // (shifts with one decimal each and no spaces, "170,0,128,4,55,3": every second number has one digit, and the others are none of theirs)
+    const run = comma > 1 && !m[0].includes('.') ? m[0].split(',') : [];
+    if (run.length > 3 && run.length % 2 === 0 && run.every((n, k) => (k % 2 ? n.length === 1 : n.length > 1 && n.length < 4))) {
+      let place = i;
+      run.forEach((n, k) => { place += n.length; if (k % 2 === 0) at.push(place); place++; });
+      sure = true;
+      continue;
+    }
     // (a number with a point, and a run with a second comma, "171,60,21")
     if (m[0].includes('.') || (comma >= 0 && m[0].includes(',', comma + 1))) {
       points = true;
@@ -126,7 +136,7 @@ function listCommas(text: string, inside: Uint8Array, from: number, to: number):
     // decimals or more and lie within 1 ppm, so they are no list of whole numbers)
     if (start >= 0 && proton && digits >= 2 && digits <= 3 && previous.end - start > 2 && previous.end - start < 5 && Math.abs(decimal(text.slice(previous.start, previous.end)) - decimal(m[0])) <= 1) certain.push(start, i + comma);
     // (nine digits or more after a comma are decimals, in any list, as is what follows a number padded with zeros, "0000128,4" or "000128,400", but not another padded one, "0000170,0000128", "000000170,000000128": shortenLongNumbers rounds them)
-    if ((digits > 8 && !(m[0].startsWith('0000') && /^0{4,20}[1-9]\d{1,2}$/.test(m[0].slice(comma + 1)))) || (comma > 3 && m[0].startsWith('000') && !m[0].startsWith('00', comma + 1))) { at.push(i + comma); certain.push(i + comma); last.comma = i + comma; sure = true; continue; }
+    if ((digits > 8 && !(m[0].startsWith('0000') && /^0{4,20}[1-9]\d{0,2}$/.test(m[0].slice(comma + 1)))) || (comma > 3 && m[0].startsWith('000') && !m[0].startsWith('00', comma + 1))) { at.push(i + comma); certain.push(i + comma); last.comma = i + comma; sure = true; continue; }
     // (three decimals only on a 1H shift, "7,263": "128,127" is two carbons)
     if (comma > 3 || digits > 3 || (digits === 3 && !proton)) { whole += 2; continue; }
     at.push(i + comma);

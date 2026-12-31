@@ -21,7 +21,7 @@ export function xrayBlock(cif: string, wanted: string): { block: CifBlock | null
   const blocks = readCif(cif).filter((b) => b.rows('_atom_site_label').length);
   if (!blocks.length) return { block: null, error: 'its CIF holds no structure (no _atom_site_ table)' };
   const block = wanted ? blocks.find((b) => b.name === wanted) ?? blocks.find((b) => b.name.toLowerCase() === wanted.toLowerCase()) : blocks[0];
-  return block ? { block, error: '' } : { block: null, error: `its CIF has no data block “${wanted}” with a structure any more. Choose one of its data blocks` };
+  return block ? { block, error: '' } : { block: null, error: `its CIF has no data block “${wanted}” with a structure any more. ${blocks.length > 1 ? 'Choose one of its data blocks' : blocks[0].name ? `Choose its data block “${blocks[0].name}”` : 'Choose its structure'}` };
 }
 
 /** SI Assistant's stored view (ViewSettings JSON) as this program's; nothing stored: the best view. */

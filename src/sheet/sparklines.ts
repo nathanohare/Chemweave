@@ -4,6 +4,7 @@
 // point), the axis and how empty cells show. Saved to Excel as its own sparklines (the x14
 // extension of a worksheet), so they come back in either program.
 
+import { idAfter } from './file-ids';
 import type { Range } from './refs';
 import { parseRange, rangeName, quoteSheet, keyOf, MAX_ROWS, MAX_COLS } from './refs';
 import { maxOf, minOf } from './values';
@@ -74,7 +75,7 @@ export const SPARK_STYLES: { name: string; color: string; mark: string; neg: str
 
 let nextId = 1;
 export function newSparkId(): number { return nextId++; }
-export function seenSparkId(id: number): void { if (id >= nextId) nextId = id + 1; }
+export function seenSparkId(id: number): void { nextId = idAfter(nextId, id); }
 
 /** The most sparklines one group is made with (each is drawn and saved on its own). */
 export const MAX_SPARKLINES = 100000;

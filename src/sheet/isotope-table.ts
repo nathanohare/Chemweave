@@ -58,7 +58,8 @@ export function isotopeTable(o: IsotopeTableOptions): { cells: TableCell[]; widt
   put(0, 0, 'Compound', bold);
   put(0, 1, o.compound, o.compoundStyle ?? { chem: true });
   put(1, 0, 'Ion', bold);
-  put(1, 1, o.ion);
+  // (a formula, so it stays the ion of the peaks when the compound is changed for one with a charge, or for one with none; any ion can be typed over it)
+  put(1, 1, `=ISOION(${src},"${o.ion.replaceAll('"', '""')}")`);
 
   const H = 3; // header row
   const mirror = o.found && o.chart === 'mirror';

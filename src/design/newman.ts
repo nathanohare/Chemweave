@@ -778,6 +778,15 @@ function handOf(doc: Doc, id: number, at: AtomAt, deep: boolean): 1 | -1 | 0 {
   return (way * marks.find((z) => z !== 0)!) as 1 | -1;
 }
 
+/** The structure with its atoms where `at` has them: the drawing itself when that is where they are. */
+function asWas(doc: Doc, ids: readonly number[], at: AtomAt): Doc {
+  if (ids.every((id) => at(id) === doc.atoms.get(id))) return doc;
+  const was = new Doc(), of = new Set(ids);
+  was.style = doc.style;
+  was.restoreContents({ atoms: ids.map((id) => at(id)!), bonds: [...doc.bonds.values()].filter((b) => of.has(b.a1) && of.has(b.a2)), captions: [], arrows: [], shapes: [] });
+  return was;
+}
+
 /** What a key made since stereocenters and radicals count in starts with (the ones saved before start with an atom's id). */
 const KEY_2 = '2;';
 
@@ -809,7 +818,7 @@ export function structureKey(doc: Doc, ids: Iterable<number>, like = KEY_2, at: 
   // (a Haworth ring's groups are above or below it, with no wedge or depth: the side each stands on)
   // (`^` at the start says that they were looked for, also where there are none)
   const old = like !== KEY_2 && !like.startsWith(`${KEY_2}^`);
-  const sides = old ? [] : haworthFaces(doc, inSet).flatMap((h) => [...h.toward].map(([bond, side]) => `${bond}${side > 0 ? '^' : '_'}`)).sort();
+  const sides = old ? [] : haworthFaces(asWas(doc, set, at), inSet).flatMap((h) => [...h.toward].map(([bond, side]) => `${bond}${side > 0 ? '^' : '_'}`)).sort();
   return `${KEY_2}${old ? '' : '^'}${key}|${[...hands, ...sides].join(',')}${groups.length ? '|' + groups.sort().join(',') : ''}`;
 }
 
@@ -839,8 +848,9 @@ export function putMark(doc: Doc, d: NewmanData, color: string): NewmanData['mar
   const all = was.length ? { ...was[0], hidden: was.every((s) => s.hidden), locked: was.every((s) => s.locked) } : undefined;
   drawn.shapes.forEach((x, i) => keepHideLock(doc, was.length === drawn.shapes.length ? was[i] : all, [x]));
   // (its arrows too, which the panel lists and hides by themselves)
-  const allArrows = wasArrows.length > 0 && wasArrows.every((r) => r.hidden);
-  drawn.arrows.forEach((x, i) => { if (wasArrows.length === drawn.arrows.length ? wasArrows[i].hidden : allArrows) doc.updateArrow(x, { hidden: true }); });
+  // (the first is the dashed viewing arrow, whatever the eye; the rest are the eye's own lines)
+  const restHidden = wasArrows.length > 1 ? wasArrows.slice(1).every((r) => r.hidden) : wasArrows.length > 0 && wasArrows[0].hidden;
+  drawn.arrows.forEach((x, i) => { if (i === 0 || wasArrows.length === drawn.arrows.length ? wasArrows[i]?.hidden : restHidden) doc.updateArrow(x, { hidden: true }); });
   return { ...drawn, color, at: [f.x, f.y, b.x, b.y], ...(eye !== 'plain' ? { eye } : {}) };
 }
 
@@ -922,11 +932,11 @@ export function refitNewman(doc: Doc, before: ReadonlyMap<string, unknown>): num
     if (!touched && !bracketTouched) continue;
     // (one held, as something else lies in its frame, waits for the person: drawn again by itself, that would go with its old lines)
     if (isHeldKey(link.key ?? '')) continue;
-    // a key saved by an earlier version can't say which way round a stereocenter was: when the rest
+    // a key saved by an earlier version can't say which way round a stereocenter was, or which side of a Haworth ring a group was on: when the rest
     // is the same, this edit's own before and after are compared, so opening an old file, or an edit
     // that changes nothing of the structure, never draws its projection again
     const saved = link.key ?? '';
-    const old = !saved.startsWith(KEY_2) && structureKey(doc, frag, saved) === saved;
+    const old = !saved.startsWith(`${KEY_2}^`) && structureKey(doc, frag, saved) === saved;
     const key = old ? structureKey(doc, frag, KEY_2, (id) => (before.get('a' + id) as Atom | null | undefined) ?? doc.atoms.get(id)) : saved;
     // (nor can it say how many units a numbered repeat group had: a bracket edited there draws it again)
     const same = structureKey(doc, frag, key) === key;

@@ -7,7 +7,7 @@
 import { acetal, acylTransfer, eachToItsOwn, isomersApart } from './condense';
 import { rootedKey } from './kind';
 import { linearSumAssignment } from './assign';
-import { massOf, otherElement, sameAtom, matchBranch, matchNodes, matchConnectivity, matchFragments, matchEquivalent, matchBonds, keepWhole, motion, type NodeMap } from './match';
+import { massOf, otherElement, sameAtom, matchBranch, matchNodes, matchConnectivity, matchFragments, matchEquivalent, matchBonds, keepWhole, motion, tooManyToPair, tooManyToPlace, type NodeMap } from './match';
 import { turnPairs, mirroredRings } from './turn';
 import { orderOf, type MNode, type MScene } from './scene';
 
@@ -32,6 +32,8 @@ export interface Mapping {
   bmap: Map<string, string>;
   shifts: Map<string, Shift>;
   slides: Slide[];
+  /** The structures have too many atoms to be paired automatically: only pairs chosen by hand are in it. */
+  large?: true;
 }
 
 export class MappingError extends Error {}
@@ -107,11 +109,10 @@ function branchKey(sc: MScene, centre: string, from: string, branch: Set<string>
   return `${order(centre, from)} ${sum.reduce((x, y) => x + y, 0)} ${rootedKey(nodes, edges, at.map(() => true), false)}`;
 }
 
-/** Whether the atoms of a pairing are drawn alike on both sides, not turned: each within a quarter of a bond of its place, on average, once the drawings are laid over one another. */
-function inPlace(A: MScene, B: MScene, m: NodeMap): boolean {
-  const way = [...m].map(([a, b]) => { const p = A.nodes.get(a)!.p, q = B.nodes.get(b)!.p; return { x: q.x - p.x, y: q.y - p.y }; });
-  const x = way.reduce((n, d) => n + d.x, 0) / way.length, y = way.reduce((n, d) => n + d.y, 0) / way.length;
-  return Math.sqrt(way.reduce((n, d) => n + (d.x - x) ** 2 + (d.y - y) ** 2, 0) / way.length) < 0.25 * A.style.bondLength;
+/** Whether two atoms of a pairing (their centers `c` and `d` laid over one another) are drawn in one place: within half a bond. */
+function inPlace(A: MScene, B: MScene, [c, d]: [string, string], [a, b]: [string, string]): boolean {
+  const p = A.nodes.get(a)!.p, q = B.nodes.get(b)!.p, u = A.nodes.get(c)!.p, v = B.nodes.get(d)!.p;
+  return Math.hypot(q.x - v.x - p.x + u.x, q.y - v.y - p.y + u.y) < 0.5 * A.style.bondLength;
 }
 
 /**
@@ -196,8 +197,10 @@ function notCrossed(A: MScene, B: MScene, m: NodeMap, forced: NodeMap): NodeMap 
     };
     const other = uncrossed([]), still = [...oxo.slice(0, oxide.length), ...oxide.slice(0, oxo.length)];
     const same = still.length ? uncrossed(still) : other;
-    // (only where the product is drawn as the start is, so that its atoms then stay in place: one that is turned or flipped over keeps its double bonds)
-    const next = same !== other && inPlace(A, B, same) && !inPlace(A, B, other) ? same : other;
+    // (only where those atoms then stay in place, as they don't in the other pairing: one that is turned or flipped over keeps its double
+    // bonds. The rest of the molecule has no say in it, however big it is and wherever else it is drawn anew)
+    const stays = (map: NodeMap) => xs.filter((x) => same.get(x) !== other.get(x)).every((x) => { const y = map.get(x); return y !== undefined && inPlace(A, B, [c, d], [x, y]); });
+    const next = same !== other && stays(same) && !stays(other) ? same : other;
     if (next === m) continue;
     had ??= kept(m);
     const now = kept(next);
@@ -235,7 +238,7 @@ function withTurned(A: MScene, B: MScene, m: NodeMap): NodeMap {
 }
 
 /** A pairing with the shifts and slides set by hand checked on it; it throws where one of them has nothing to move or nowhere to go. */
-function withMoves(cfg: StepConfig, A: MScene, B: MScene, nmap: NodeMap): Mapping {
+export function withMoves(cfg: StepConfig, A: MScene, B: MScene, nmap: NodeMap): Mapping {
   const name = (sc: MScene, k: string) => sc.nameOf(k);
   const bmap = matchBonds(A, B, nmap);
 
@@ -271,7 +274,7 @@ function withMoves(cfg: StepConfig, A: MScene, B: MScene, nmap: NodeMap): Mappin
     const tgtA = A.bondBetween(t1, t2) ?? null;
     if (tgtA !== null && A.bonds.get(tgtA)!.order === 2 && B.bonds.get(tgtB)!.order === 2) throw new MappingError(`${label}: that bond is already double in both structures.`);
     const into = B.bonds.get(tgtB)!;
-    if (tgtA !== null && into.order === 1 && !into.aromatic && !into.delocal) throw new MappingError(`${label}: that bond is single in the product too, so it has no second line for this one to become.`);
+    if (tgtA !== null && into.order === 1 && !into.aromatic && !into.delocal) throw new MappingError(`${label}: that bond is single in the product${A.bonds.get(tgtA)!.order === 1 ? ' too' : ''}, so it has no second line for this one to become.`);
     slides.push({ src, tu: t1, tv: t2, tgtA, tgtB });
   }
   return { nmap, bmap, shifts, slides };
@@ -313,7 +316,7 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): M
   const beside = standsBeside(A, named);
   const P = beside.size ? A.without(beside) : A;
 
-  let nmap: NodeMap;
+  let nmap: NodeMap, redrawn = false;
   if (cfg.exact && cfg.pairs) nmap = forced;
   else if (equiv) {
     // the pairs chosen by hand pin the search, so the rest of a symmetric molecule's pairing
@@ -329,13 +332,16 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): M
         iso = keep;
       }
     }
-    nmap = iso.size ? iso : keepWhole(P, B, matchNodes(P, B, forced), forced);
-  } else {
+    redrawn = iso.size > 0;
+    nmap = redrawn ? iso : keepWhole(P, B, matchNodes(P, B, forced), forced);
+  } else if (tooManyToPair(P, B)) nmap = forced;
+  else {
     // Four ways to pair, kept as candidates: position over the whole structure, position per
     // drawn fragment, connectivity grown along the bonds, and connectivity per fragment.
     // Whichever carries the most bonds wins.
+    // (position over structures too large for it is the pairing along the bonds, found once)
     let cands = [
-      matchNodes(P, B, forced),
+      ...(tooManyToPlace(P, B) ? [] : [matchNodes(P, B, forced)]),
       matchConnectivity(P, B, forced),
       matchFragments(P, B, forced),
       matchFragments(P, B, forced, matchConnectivity),
@@ -358,17 +364,19 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): M
     // (an ester or amide made from an acid and an alcohol or amine, or an acetal, pairs by its bonds, however it is drawn)
     const known = forced.size ? null : acylTransfer(P, B, nmap) ?? acetal(P, B, nmap);
     // (an atom named by a pair, shift or slide set by hand keeps its molecule where it is)
-    const found = known ?? isomersApart(P, B, eachToItsOwn(P, B, nmap, forced), new Set(named));
-    nmap = notCrossed(P, B, found, forced);
-    // (a slide or shift set by hand on the pairing as it was found, which has no place in this one, keeps that one)
+    // (a slide or shift set by hand on the pairing as it was found, which has no place in a later one, keeps that one)
     // (nor has a slide off a bond that would still be double)
-    if ((cfg.slides?.length || cfg.shifts?.length) && nmap !== found) {
-      const now = withTurned(P, B, nmap), before = withTurned(P, B, found);
-      if ((!fits(cfg, A, B, now) || stillDouble(cfg, B, now) > stillDouble(cfg, B, before)) && fits(cfg, A, B, before)) nmap = found;
-    }
+    const unlessMoved = (was: NodeMap, next: NodeMap): NodeMap => {
+      if ((!cfg.slides?.length && !cfg.shifts?.length) || next === was) return next;
+      const now = withTurned(P, B, next), before = withTurned(P, B, was);
+      return (!fits(cfg, A, B, now) || stillDouble(cfg, B, now) > stillDouble(cfg, B, before)) && fits(cfg, A, B, before) ? was : next;
+    };
+    const found = known ? unlessMoved(nmap, known) : isomersApart(P, B, unlessMoved(nmap, eachToItsOwn(P, B, nmap, forced)), new Set(named));
+    nmap = unlessMoved(found, notCrossed(P, B, found, forced));
   }
   if (!(cfg.exact && cfg.pairs)) nmap = withTurned(P, B, nmap);
-  return withMoves(cfg, A, B, nmap);
+  const large = !(cfg.exact && cfg.pairs) && !redrawn && tooManyToPair(P, B);
+  return large ? { ...withMoves(cfg, A, B, nmap), large } : withMoves(cfg, A, B, nmap);
 }
 
 export interface StepSummary {
@@ -393,11 +401,13 @@ export interface StepSummary {
   mirroredRings: string[][];
 }
 
-/** What a pairing does: what carries over, what breaks and what forms. */
-export function summary(A: MScene, B: MScene, m: Mapping, kekule?: Set<string>): StepSummary {
+/** What a pairing does: what carries over, what breaks and what forms. `came`: product atoms that come in with the step as a new reagent, whose own bonds it doesn't form. */
+export function summary(A: MScene, B: MScene, m: Mapping, kekule?: Set<string>, came: ReadonlySet<string> = new Set()): StepSummary {
   const inv = new Set(m.nmap.values());
   // (a by-product standing beside what the step uses is neither paired nor broken up)
   const beside = standsBeside(A, usedAtoms(A, m));
+  // (structures too large to be paired automatically: what an atom with no partner becomes isn't known, so its bonds are neither broken nor made)
+  const known = (b: { b: string; e: string }, has: (k: string) => boolean) => !m.large || (has(b.b) && has(b.e));
   const carriedB = new Set([...m.bmap.values(), ...[...m.shifts.values()].map((s) => s.tgt)]);
   const piLost: [string, string][] = [], piGained: [string, string][] = [];
   const carried: [string, string][] = [...m.bmap, ...[...m.shifts].map(([k, s]) => [k, s.tgt] as [string, string])];
@@ -415,8 +425,8 @@ export function summary(A: MScene, B: MScene, m: Mapping, kekule?: Set<string>):
     piLost, piGained,
     paired: m.nmap.size, startAtoms: A.nodes.size - beside.size, productAtoms: B.nodes.size,
     carried: m.bmap.size, startBonds: [...A.bonds.values()].filter((b) => !beside.has(b.b)).length, productBonds: B.bonds.size,
-    breaking: [...A.bonds].filter(([k, b]) => !m.bmap.has(k) && !m.shifts.has(k) && !beside.has(b.b)).map(([, b]) => [b.b, b.e]),
-    forming: [...B.bonds].filter(([k]) => !carriedB.has(k)).map(([, b]) => [b.b, b.e]),
+    breaking: [...A.bonds].filter(([k, b]) => !m.bmap.has(k) && !m.shifts.has(k) && !beside.has(b.b) && known(b, (x) => m.nmap.has(x))).map(([, b]) => [b.b, b.e]),
+    forming: [...B.bonds].filter(([k, b]) => !carriedB.has(k) && !(came.has(b.b) && came.has(b.e)) && known(b, (x) => inv.has(x))).map(([, b]) => [b.b, b.e]),
     unpairedStart: [...A.nodes.keys()].filter((k) => !m.nmap.has(k) && !beside.has(k)),
     unpairedProduct: [...B.nodes.keys()].filter((k) => !inv.has(k)),
     mirroredRings: mirroredRings(A, B, m.nmap),

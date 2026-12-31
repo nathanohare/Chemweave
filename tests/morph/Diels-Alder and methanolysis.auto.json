@@ -1,0 +1,62 @@
+{
+ "structures": 3,
+ "stages": [
+  {
+   "kind": "morph",
+   "from": "Diels-Alder and methanolysis #1",
+   "to": "Diels-Alder and methanolysis #2",
+   "atoms": "12 paired of 12 -> 12",
+   "bonds": "12 carried of 12 -> 14",
+   "shifts": 0,
+   "breaking": [],
+   "forming": [
+    "19-20",
+    "21-17"
+   ],
+   "unpaired_start": [],
+   "unpaired_product": [],
+   "mirrored_rings": []
+  },
+  {
+   "kind": "morph",
+   "from": "Diels-Alder and methanolysis #2",
+   "to": "Diels-Alder and methanolysis #3",
+   "atoms": "12 paired of 12 -> 14",
+   "bonds": "13 carried of 14 -> 15",
+   "shifts": 0,
+   "breaking": [
+    "22-24"
+   ],
+   "forming": [
+    "8-10",
+    "13-14"
+   ],
+   "unpaired_start": [],
+   "unpaired_product": [
+    "10",
+    "14"
+   ],
+   "mirrored_rings": []
+  }
+ ],
+ "crossings": {
+  "Diels-Alder and methanolysis #1": {
+   "drawn": 0,
+   "declared_by_chemdraw": 0,
+   "drawn_but_not_declared": 0,
+   "declared_but_not_drawn": 0
+  },
+  "Diels-Alder and methanolysis #2": {
+   "drawn": 0,
+   "declared_by_chemdraw": 0,
+   "drawn_but_not_declared": 0,
+   "declared_but_not_drawn": 0
+  },
+  "Diels-Alder and methanolysis #3": {
+   "drawn": 0,
+   "declared_by_chemdraw": 0,
+   "drawn_but_not_declared": 0,
+   "declared_but_not_drawn": 0
+  }
+ }
+}

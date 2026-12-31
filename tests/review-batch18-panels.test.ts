@@ -257,16 +257,17 @@ describe('Customize Toolboxes: F178 resizing a toolbox that was never stored, F8
 
 describe('F179: Help > What\'s New after the update notice was dismissed', () => {
   const host = { unkept: () => [], skipped: () => null, skip: () => {}, channel: () => 'stable' as const, openPage: () => {}, closing: async () => {} };
-  const found = [{ version: '0.1.9', notes: 'Fixed: Something.' }];
   const call = (ui: UpdateUI, name: string, ...a: unknown[]) => (ui as unknown as Record<string, (...x: unknown[]) => void>)[name](...a);
   for (const label of ['Later', 'Skip This Version']) {
-    it(`opens the card after ${label}`, () => {
+    it(`opens the window after ${label}`, async () => {
+      vi.stubGlobal('fetch', async () => ({ ok: true, json: async () => ({ versions: [{ version: '0.1.9', date: '', changes: [[2, 'Canvas: something works.']] }] }) }));
       const ui = new UpdateUI(host);
       call(ui, 'offer', { version: '0.2.0', notes: 'Added: Something.', install: async () => {} });
       [...document.querySelectorAll<HTMLButtonElement>('.update-box button')].find((b) => b.textContent === label)!.click();
       expect(document.querySelector('.update-box')).toBeNull();
-      call(ui, 'showWhatsNew', found, '0.1.9');
-      expect(document.querySelector('.update-box.whats-new')).not.toBeNull();
+      await ui.whatsNew();
+      expect(document.querySelector<HTMLElement>('.whats-new')?.hidden).toBe(false);
+      vi.unstubAllGlobals();
     });
   }
 });

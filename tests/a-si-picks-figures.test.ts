@@ -253,6 +253,19 @@ describe('Copy and Paste of a figure in a Custom section’s text', () => {
     expect([...f.files.keys()].filter((k) => k.startsWith('sections/') && !files.has(k))).toEqual([]);
   });
 
+  it('saves the text when a figure of the section that is not in it is pasted back', async () => {
+    const { p, s, fig } = await figureProject();
+    const mode = await openMode(p, s), clip = new Clip();
+    select(lineWith(boxEl(), 'Before.').firstChild!, 0, lineWith(boxEl(), 'After.').firstChild!, 0);
+    fire(boxEl(), 'copy', clip);
+    for (const t of tags()) t.remove();
+    select(lineWith(boxEl(), 'After.').firstChild!, 6);
+    fire(boxEl(), 'paste', clip);
+    await mode.saved(p);
+    expect((await p.readSectionText(s)).split('\n')).toEqual(['Before.', 'After.Before.', `!figure{${fig}}`]);
+    expect(Object.keys(figs(s))).toEqual([fig]);
+  });
+
   it('is not another version’s figure of the same id: only one copied from this project, or the same in both, is pasted', async () => {
     for (const [mark, want] of [
       [(_: string, sum: string) => `o-other ${sum}x`, 1], [(_: string, sum: string) => `o-other ${sum}`, 2], [(open: string) => `${open} changed`, 2],

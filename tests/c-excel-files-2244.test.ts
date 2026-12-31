@@ -70,7 +70,7 @@ describe('an old Excel file (.xls)', () => {
     // (RUN1 is a cell in a sheet of today's size; the first, of no formula, is left out)
     const { book, warnings } = readXls(file([...NAME('RUN1', 0, []), ...NAME('RUN1', 1, [0x1e, 7, 0])], LABEL(0, 'x')));
     expect(book.names.map((n) => n.name)).toEqual(['_RUN1']);
-    expect(warnings.join(' ')).toContain('RUN1 is _RUN1');
+    expect(warnings.join(' ')).toContain('RUN1 is now _RUN1');
   });
 });
 

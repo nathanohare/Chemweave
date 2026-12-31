@@ -18,10 +18,10 @@ describe('structures and the objects that follow them, #1425', () => {
     const tag = attachTag({ atoms: [], role: 'descriptors', side: 'below', shift: 0, gap: 4, show: ['name'], formulaFallback: true });
     expect(attachFromTag(tag)!.formulaFallback).toBe(true);
     // whole again with no name found: the whole structure's formula, not the one with the R
-    const next = text(tiedDescriptorRuns(whole, ['name'], '', DEFAULT_ANALYSIS, undefined, null, true));
+    const next = text(tiedDescriptorRuns(whole, ['name'], '', DEFAULT_ANALYSIS, undefined, null));
     expect(next).toBe('C2H6');
     // and the name once it is found
-    expect(text(tiedDescriptorRuns(whole, ['name'], '', DEFAULT_ANALYSIS, undefined, 'ethane', true))).toContain('ethane');
+    expect(text(tiedDescriptorRuns(whole, ['name'], '', DEFAULT_ANALYSIS, undefined, 'ethane'))).toContain('ethane');
     // (main.ts marks the box from what it shows: a stand-in only when that gives no text)
     const main = readFileSync('src/main.ts', 'utf8');
     const i = main.indexOf('async function refreshDescriptors(');

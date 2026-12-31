@@ -13,6 +13,7 @@ import { parseDelimited } from '../sheet/csv';
 import { runsHtml as runsAsHtml } from '../text/html';
 import type { TextRun } from '../model';
 import { CALCULATED_COLUMNS, CUSTOM_MAX, NAME_MAX, calculatedRuns, columnKeys, seriesNumbers, type RGroupColumn, type RGroupRow, type RowMass } from '../chem/rgroup';
+import { onOneLine } from '../text/one-line';
 import { groupGiven, groupText, isDrawnGroup, type DrawnGroup, type GroupValue } from '../chem/rgroup-draw';
 
 /** What the table asks of the window it is in: drawing a group, pictures and calculated values. */
@@ -327,8 +328,11 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
     pick.setAttribute('aria-label', `Column value: ${nameOf(c)}`);
     pick.dataset.at = `c${c.id}`;
     const free = unused();
-    for (const [v, t] of [...(Object.entries(CALCULATED_COLUMNS) as [string, string][]).filter(([v]) => v === c.is.kind || free.some((x) => x.is.kind === v)), ['custom', 'Custom…']]) { const o = make('option', '', t); o.value = v; o.selected = v === c.is.kind; pick.append(o); }
+    for (const [v, t] of [...(Object.entries(CALCULATED_COLUMNS) as [string, string][]).filter(([v]) => v === c.is.kind || free.some((x) => x.is.kind === v)), ['custom', 'Custom…']]) { const o = make('option', '', t); o.value = v; o.selected = v === c.is.kind; o.disabled = v === 'custom' && full(); pick.append(o); }
+    if (full()) pick.title = ifFull().title!;
     pick.addEventListener('change', () => {
+      // (as many as the table keeps: one more would lose its heading or another's when the table is made)
+      if (pick.value === 'custom' && full()) { pick.value = c.is.kind; return; }
       const other = pick.value === 'custom' ? { id: nextId++, is: { kind: 'custom', name: '', on: true } as RGroupColumn } : free.find((x) => x.is.kind === pick.value)!;
       const all = shown().map((x) => (x.id === c.id ? { ...other, is: { ...other.is, on: true } } : x));
       change({ cols: [...all, { ...c, is: { ...c.is, on: false } }, ...cols.filter((x) => !x.is.on && x.id !== other.id)] }, [0, `c${other.id}`]);
@@ -348,6 +352,8 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
   const drawIn = async (id: number, k: number) => {
     hidePreview();
     const v = rowOf(id).values[k];
+    // (nothing is calculated while the drawing area holds the group: the core isn't there to put groups on)
+    clearTimeout(calcTimer);
     const got = await host.draw?.(labels[k], typeof v === 'string' ? { typed: v } : { group: v });
     if (!table.isConnected || !rows.some((r) => r.id === id)) return;
     // (nothing was calculated while the drawing area held the group)
@@ -357,10 +363,14 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
   const groupCell = (r: Row, k: number): [HTMLElement, (i: number) => void] => {
     const td = make('td', 'rg-val'), v = r.values[k], nameAt = (i: number) => `Compound ${i + 1} ${labels[k]}`;
     if (isDrawnGroup(v)) {
-      const pic = button('rg-pic', 'Edit Drawing', '', () => void drawIn(r.id, k));
+      const why = host.cantDraw?.(labels[k]) ?? null;
+      const pic = button('rg-pic', 'Edit Drawing', '', () => { if (why) say(why); else void drawIn(r.id, k); });
       const text = groupText(v);
       if (text || !host.picture) pic.innerHTML = runsHtml(formula(text)); else pic.append(host.picture(v));
       pic.dataset.at = `v${k}`;
+      // (as the pencil of a typed one: a group remembered from another file can be where none can be drawn now)
+      // (still reached by the arrow keys and Enter, which a disabled button would stop)
+      if (why) { pic.title = why; pic.setAttribute('aria-disabled', 'true'); }
       td.append(pic, button('rg-over rg-undraw', 'Remove Drawing', '×', () => setValue(r.id, k, '', `v${k}`)));
       return [td, (i) => pic.setAttribute('aria-label', `${nameAt(i)}, drawn${text ? ` (${text})` : ''}. Edit Drawing`)];
     }
@@ -539,8 +549,9 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
     const n = plain(name), customs = n ? among.filter((c) => c.is.kind === 'custom' && c.is.name.trim()) : [];
     return customs.find((c) => plain(nameOf(c)) === n) ?? (n.includes('(') ? undefined : customs.find((c) => unbracketed(nameOf(c)) === n));
   };
-  const placesFor = (header: readonly string[] | null, lines: readonly (readonly string[])[], col0: number): Place[] => {
-    const width = Math.max(...lines.map((l) => l.length)), extra = shown(), first = 1 + labels.length, taken = new Set<number>();
+  // (`width`: the block's columns, those of rows left out past the end of the table too, which its alignment with the table goes by)
+  const placesFor = (header: readonly string[] | null, lines: readonly (readonly string[])[], col0: number, width = lines.reduce((w, l) => Math.max(w, l.length), 0)): Place[] => {
+    const extra = shown(), first = 1 + labels.length, taken = new Set<number>();
     let room = CUSTOM_MAX - extra.filter((c) => c.is.kind === 'custom').length;
     const used = (k: number) => lines.some((l) => l[k]);
     const own = (col: Col): Place => { taken.add(col.id); return { to: 'own', col }; };
@@ -563,7 +574,8 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
         if (k === numberAt) return { to: 'number' };
         if (!n) return at?.to === 'group' && !given.has(at.k) ? at : made(k, '');
         const same = customFor(name, all.filter((c) => !taken.has(c.id)));
-        if (same && (same.is.on || room-- > 0)) return own(same);
+        // (a hidden one is shown again only when something is pasted into it)
+        if (same && (same.is.on || (used(k) && room-- > 0))) return own(same);
         if (CALCULATED_WORD.test(n)) return { to: 'none', why: `${name} is calculated` };
         return made(k, name);
       });
@@ -590,15 +602,18 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
     e.preventDefault();
     const row0 = tr.sectionRowIndex, col0 = t.closest('td')!.cellIndex - 1;
     // (a cell with a line break in it comes in quotes, and has a space there instead; one row's empty cells at its end are not written: Me then a tab leaves the next box as it was)
-    let lines = withoutTrailingBlanks(parseDelimited(text, '\t').map((l) => l.map((c) => c.replace(/\s*\n\s*/g, ' ').trim())).filter((l, i, a) => l.some((c) => c) || i < a.length - 1), (c) => c === '');
+    let lines = withoutTrailingBlanks(parseDelimited(text, '\t').map((l) => l.map((c) => onOneLine(c).trim())).filter((l, i, a) => l.some((c) => c) || i < a.length - 1), (c) => c === '');
     if (!lines.length) return;
     // (its headings say where each column goes, whatever their order)
     // (pasted into a custom column: one of the cells is a heading of the table's, and none is a value)
     const named = (l: readonly string[]) => { const own = [...shown(), ...hidden()]; return l.some((c) => customFor(c, own)) && l.every((c) => !c || customFor(c, own) || /^\p{L}/u.test(c)); };
     const header = lines.length > 1 && (col0 <= labels.length ? isHeader(lines[0], labels, col0) : named(lines[0])) ? lines[0] : null;
     if (header) lines = lines.slice(1);
-    const places = placesFor(header, lines, col0), left = Math.max(0, row0 + lines.length - ROWS_MAX);
+    // (those past the end of the table go first: a column with nothing in the rest isn't made, and a whole sheet's rows aren't gone through)
+    const width = lines.reduce((w, l) => Math.max(w, l.length), 0);
+    const left = Math.max(0, row0 + lines.length - ROWS_MAX);
     if (left) lines = lines.slice(0, lines.length - left);
+    const places = placesFor(header, lines, col0, width);
     const all = rows.slice();
     while (all.length < row0 + lines.length) all.push(blankRow());
     lines.forEach((cells, i) => {

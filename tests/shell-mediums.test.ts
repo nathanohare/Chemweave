@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import ts from 'typescript';
 import { Doc, type Caption } from '../src/model';
 import { drawnOutMolfile, toMolfile } from '../src/chem/molfile';
-import { REPEAT_LEFT_NAME, repeatGroups } from '../src/chem/polymer';
+import { POLYMER_NAME, REPEAT_LEFT_NAME, repeatGroups } from '../src/chem/polymer';
 import { bracketsAround } from '../src/objects';
 import { descriptorSig, nameSig, weighInputs } from '../src/editor/attached';
 import { captionReading, placeSpecies } from '../src/chem/species';
@@ -27,7 +27,7 @@ import { addChiralFlag, flagOwners, isChiralFlag } from '../src/chem/chiral-flag
 import { genericNamesOf } from '../src/chem/markush';
 import { readSdRecords } from '../src/io/sheet-files';
 import { copiedDrawing } from '../src/io/clipboard';
-import { foundInContents, libraryPart, numberedLeft, saltMolfile, structuresIn, withSalts } from '../src/library/structures';
+import { foundInContents, libraryPart, repeatsDrawnOut, saltMolfile, structuresIn, withSalts } from '../src/library/structures';
 import { pdfPageStandIns, type PdfPageReader } from '../src/render/pdf-page';
 import { applyAtomMap } from '../src/morph/atom-map';
 import { isReactionSmiles, isRxn, parseRxn, reactionFileGroups, reactionSmiles, rxnBlock, splitReactionSmiles } from '../src/chem/reaction-io';
@@ -76,7 +76,7 @@ describe('Structure to Name gives no name to a structure edited while it was nam
     const flashes: string[] = [];
     const structureToName = runnable<() => Promise<void>>(src, 'structureToName', {
       chosenStructures: () => [frag], WHY: { name: 'Select a structure.' }, flash: (m: string) => flashes.push(m),
-      chem: { ready: true, molToSmiles: async () => 'CCO' }, toMolfile, drawnOutMolfile, REPEAT_LEFT_NAME, sameDrawing: () => ({ left: () => false }),
+      chem: { ready: true, molToSmiles: async () => 'CCO' }, toMolfile, drawnOutMolfile, REPEAT_LEFT_NAME, POLYMER_NAME, sameDrawing: () => ({ left: () => false }),
       namer: { ready: true }, scheduleAnalysis: () => {}, nameSig, repeatGroups, doc,
       // the oxygen made a nitrogen while the namer runs (the atom ids stay the same)
       nameOf: async () => {
@@ -284,7 +284,7 @@ describe('a recovery note that could not be written is tried again', () => {
 
 describe('the compound library keeps a charged structure\'s counterions', () => {
   const structuresFor = runnable<(d: Doc, parts: { atoms: number[] }[]) => Promise<{ molfile: string; drawing: { captions: Caption[] } }[]>>(body('async function structuresFor('), 'structuresFor', {
-    withSalts, saltMolfile, copiedDrawing, libraryPart, flagOwners, genericNamesOf, numberedLeft, repeatGroups, everyRepeatGroup: repeatGroups, polymerForm: () => null, isPolymer: () => false, placeSpecies, polymerFrom: async () => null,
+    withSalts, saltMolfile, copiedDrawing, libraryPart, flagOwners, genericNamesOf, repeatsDrawnOut, repeatGroups, everyRepeatGroup: repeatGroups, polymerForm: () => null, isPolymer: () => false, placeSpecies, polymerFrom: async () => null,
     weighMolfiles: async (mbs: string[]) => mbs.map(() => ({ smiles: 'x', formula: 'x', mw: 1 })),
   });
   const symbols = (mb: string) => readMolfile(mb)!.atoms.map((a) => a.sym).sort().join(' ');

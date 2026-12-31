@@ -334,7 +334,7 @@ function workbookName(world: FormulaWorld, name: string): string {
 const TOO_LONG = 'too long';
 
 /** Starts the name of a newer function on the stack until it is called: no part of a formula can hold it. */
-const NEWER = '\u0001';
+const NEWER = '\uffff\u0001\uffff';
 const KNOWN = new Set(FUNCTION_NAMES);
 /** The function a name stands for that Excel gives functions newer than the format (_xlfn.STDEV.S), if it is worked out here. */
 function newerFunction(name: string): string | undefined {
@@ -455,7 +455,7 @@ export function formulaText(d: Uint8Array, at: number, end: number, row: number 
         if (code === 255) {
           const [fn] = n > 0 && st.length >= n ? st.splice(st.length - n, 1) : [''];
           if (!fn.startsWith(NEWER)) throw new Unreadable('function');
-          call(fn.slice(1), n - 1);
+          call(fn.slice(NEWER.length), n - 1);
           break;
         }
         const f = FTAB.get(tab);
@@ -666,6 +666,8 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
           const book = u16(d, 2 + 6 * k), first = i16(d, 4 + 6 * k), last = i16(d, 6 + 6 * k);
           xtiRaw.push({ book, first, last });
         }
+        // (one that ends before the entries it says it has: those are sheets not known, and the next record's keep their numbers)
+        for (let k = Math.max(0, Math.floor((d.length - 2) / 6)), n = Math.min(u16(d, 0), k + MAX_XTI - xtiRaw.length); k < n; k++) xtiRaw.push({ book: 0, first: -1, last: -1 }); // bounded: MAX_XTI
         break;
       case R.NAME: {
         if (!biff8) break;
@@ -702,7 +704,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
     taken.add(to.toLowerCase());
     const all = [i];
     given.set(n.name.toLowerCase(), { to, all });
-    renamed.push({ all, says: `${n.name} is ${to}` });
+    renamed.push({ all, says: `${n.name} is now ${to}` });
     return to;
   });
   const world: FormulaWorld = { sheetNames: names, xti, names: usable, scopes: nameRecs.map((n) => (n.itab ? tabs[n.itab - 1] : undefined)), newer };
@@ -761,7 +763,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
       const listed = new Set<number>();
       // (Excel's column records don't overlap: a damaged file's are read only so far)
       let colBudget = 4 * XLS_COLS;
-      const shared: { r1: number; r2: number; c1: number; c2: number; d: Uint8Array; at: number; end: number; breaks: number[]; home: string; unreadable?: boolean }[] = [];
+      const shared: { r1: number; r2: number; c1: number; c2: number; d: Uint8Array; at: number; end: number; breaks: number[]; home: string; unreadable?: boolean; long?: boolean }[] = [];
       /** The cell of the last FORMULA record: the one a SHRFMLA record goes with. */
       let lastFormula = '';
       // formulas made from a shared or array formula are read once the sheet's records are all in
@@ -948,9 +950,12 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         let input: string | undefined;
         if (def && !def.unreadable) {
           try {
+            // (past the room for formulas, one that is too long for one cell is for the rest too: counted, not made again for each)
+            if (def.long) { longLeft++; unreadFormulas++; put(p.r, p.c, p.xf, p.cached); continue; }
             input = formulaOf(def.d, def.at, def.end, p.r, p.c, def.breaks);
           } catch (e) {
             // (one that can't be read for this cell can't be for the others either: not tried again for each)
+            def.long = e instanceof Unreadable && e.message === NO_ROOM;
             def.unreadable = e instanceof Unreadable && e.message !== TOO_LONG && e.message !== NO_ROOM;
           }
         }
@@ -997,6 +1002,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
       if (sh.hidden) warnings.push(`The sheet "${names[si]}" was hidden; it shows here.`);
     });
     longCells = longLeft;
+    let shared: Set<string> | undefined;
     for (const [i, n] of nameRecs.entries()) {
       if (!world.names[i]) continue;
       try {
@@ -1006,12 +1012,16 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         definedAt.add(i);
       } catch (e) {
         // a name this program can't read is left out
-        if (e instanceof Unreadable && e.message === NO_ROOM) longNames++;
+        if (!(e instanceof Unreadable) || e.message !== NO_ROOM) continue;
+        longNames++;
+        // (a sheet's own name left out: its cells would read the workbook's name of the same words, another value, without a word)
+        const local = n.itab ? tabs[n.itab - 1] : undefined, name = world.names[i].toLowerCase();
+        if (local !== undefined && (shared ??= new Set(nameRecs.flatMap((x, j) => (!x.itab && world.names[j] ? [world.names[j].toLowerCase()] : [])))).has(name)) defined.push({ name: world.names[i], formula: '=#N/A', sheet: book.sheets[local] });
       }
     }
     if (defined.length) book.setNames(defined);
     const kept = renamed.filter((x) => x.all.some((i) => definedAt.has(i)));
-    if (kept.length) warnings.push(`Some names in this file are the names of cells in a sheet of today's size, so they have an underscore before them: ${kept.slice(0, 5).map((x) => x.says).join(', ')}${kept.length > 5 ? `, and ${kept.length - 5} more` : ''}.`);
+    if (kept.length) warnings.push(`Names in this file that are the names of cells in a sheet of today's size were given an underscore: ${kept.slice(0, 5).map((x) => x.says).join(', ')}${kept.length > 5 ? `, and ${kept.length - 5} more` : ''}.`);
   });
   pushAll(warnings, datesNote(keepFileValues(book, fileVals, date1904 ? dates1904 : undefined)));
   const unread = unreadFormulas - longCells;

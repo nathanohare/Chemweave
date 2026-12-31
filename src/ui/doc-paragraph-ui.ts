@@ -16,6 +16,8 @@ export interface DocParagraphHost {
   file(): DocFile | null;
   /** Where typing goes now (the text box or cell typed into, or the body). */
   ed(): TextEditing;
+  /** Change the text of every table cell dragged across; false (nothing done) with none. */
+  onBlock?(change: (ed: TextEditing) => void): boolean;
   /** The table the caret is in, if any. */
   table(): { id: number; t: TableData } | null;
   setTable(id: number, t: TableData, kind: string): void;
@@ -53,6 +55,8 @@ export class DocParagraphUI {
   border(choice: BorderChoice): void {
     if (!this.host.file()) return;
     if (choice !== 'none') this.last = choice;
+    // (to every cell dragged across, from the button's menu too)
+    if (this.host.onBlock?.(() => this.border(choice))) return;
     const ed = this.host.ed();
     const [a, b] = ed.wholeSelected();
     const paras = fitParas(ed.result().paras ?? [], paraCount(ed.text));
@@ -75,7 +79,8 @@ export class DocParagraphUI {
   /** Home > Shading: a background colour behind the selected paragraphs (or none). */
   shade(fill: string | undefined): void {
     if (!this.host.file()) return;
-    this.host.ed().setSelectedParas({ shade: fill && fill.toLowerCase() !== '#ffffff' ? fill : undefined }, 'Shading');
+    const set = (ed: TextEditing) => ed.setSelectedParas({ shade: fill && fill.toLowerCase() !== '#ffffff' ? fill : undefined }, 'Shading');
+    if (!this.host.onBlock?.(set)) set(this.host.ed());
     this.host.focus();
   }
 
@@ -85,7 +90,9 @@ export class DocParagraphUI {
     if (!f) return;
     const ed = this.host.ed();
     const [first, last] = ed.wholeSelected();
-    const picked = fitParas(ed.t.paras, paraCount(ed.text)).slice(first, last + 1);
+    let picked = fitParas(ed.t.paras, paraCount(ed.text)).slice(first, last + 1);
+    // (with cells dragged across, the paragraphs of them all)
+    this.host.onBlock?.((x) => { picked = fitParas(x.t.paras, paraCount(x.text)); });
     // the caret's paragraph first: its lines and shading are the ones shown, then those of the others
     const lead = [ed.currentPara(), ...picked];
     const cur: ParaBorders = {};
@@ -145,7 +152,7 @@ export class DocParagraphUI {
     const relined = got.style !== shownLine.style || got.w !== shownLine.w || got.color.toLowerCase() !== shownLine.color;
     const refilled = got.fill.toLowerCase() !== shownFill;
     if (PARA_SIDES.some((k) => got[k] === 'true' && (relined || shown[k] !== 'true'))) this.line = line;
-    ed.setEachPara(first, last, (p) => {
+    const each = (p: ParaStyle): Partial<ParaStyle> => {
       const b: ParaBorders = { ...p.border };
       for (const k of PARA_SIDES) {
         if (got[k] === 'false') delete b[k];
@@ -153,7 +160,8 @@ export class DocParagraphUI {
       }
       const fill = got.shaded === 'false' ? undefined : got.shaded === 'true' && (refilled || !p.shade) ? (refilled ? got.fill : shade ?? got.fill) : p.shade;
       return { border: cleanBorders(b), shade: fill };
-    }, 'Borders and Shading');
+    };
+    if (!this.host.onBlock?.((x) => x.setEachPara(...x.wholeSelected(), each, 'Borders and Shading'))) ed.setEachPara(first, last, each, 'Borders and Shading');
   }
 
   // ---------------------------------------------------------------- sort

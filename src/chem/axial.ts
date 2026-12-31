@@ -502,24 +502,7 @@ function axisTurn(m: Mol, a: End, b: End, ta: [number, number], tb: [number, num
 // ------------------------------------------------------------------ finding axes
 
 /** Bonds that are part of a ring. */
-function ringBonds(m: Mol): Set<number> {
-  const out = new Set<number>();
-  m.bonds.forEach((b, i) => {
-    // is there another path from b.a to b.b?
-    const seen = new Set([b.a]);
-    const stack = [b.a];
-    while (stack.length) {
-      const x = stack.pop()!;
-      for (const n of m.nbrs[x]) {
-        if (n.bond === i || seen.has(n.to)) continue;
-        if (n.to === b.b) { out.add(i); stack.length = 0; break; }
-        seen.add(n.to);
-        stack.push(n.to);
-      }
-    }
-  });
-  return out;
-}
+const ringBonds = (m: Mol): Set<number> => new Set(inRing(m.atoms.length, m.bonds.map((b): [number, number] => [b.a, b.b])).flatMap((r, i) => (r ? [i] : [])));
 
 /** The two groups on `atom` other than `not` (−1 for one implicit hydrogen), or null when it doesn't have exactly two. */
 function twoGroups(m: Mol, atom: number, not: number[]): [number, number] | null {
@@ -716,6 +699,19 @@ export function axesInSpace(m: Mol): { ends: [number, number]; turn: 1 | -1 | 0;
     }
   });
   return out;
+}
+
+/**
+ * Whether a single bond drawn as an axis is one its molecule can keep: between two rings, or from a ring to an amide's N or
+ * another flat atom, where the places beside it are crowded (2,2′,6-trisubstituted biphenyl's, BINOL's; N-methyl-N-(2-tert-butylphenyl)acetamide's N, a
+ * 2,6-disubstituted benzamide's C=O). Not an ester, a nitro group or the amide's own C–N, which a wedge on the ring tilts too.
+ */
+export function keepsHand(m: Mol, [a, b]: readonly [number, number]): boolean {
+  const cyclic = inRing(m.atoms.length, m.bonds.map((x): [number, number] => [x.a, x.b])), ring = (i: number) => m.nbrs[i].some((n) => cyclic[n.bond]);
+  if (!ring(a) && !ring(b)) return false;
+  const open = ring(a) && ring(b) ? (m.atoms[a].z === 7 ? a : b) : ring(a) ? b : a, beside = [...m.nbrs[a].filter((n) => n.to !== b), ...m.nbrs[b].filter((n) => n.to !== a)];
+  const crowded = beside.filter(({ to }) => m.nbrs[to].filter((n) => m.atoms[n.to].z > 1 && m.atoms[n.to].z !== 9).length > 2).length;
+  return crowded >= (m.atoms[open].z === 7 && m.nbrs[open].every((n) => n.order === 1) ? 2 : 3);
 }
 
 /** Which way round an axis is with its atoms where they are in space, or null where its ends lie flat (within about 6° of one plane). */

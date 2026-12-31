@@ -16,6 +16,7 @@ import type { ImportedReference } from '../si/si-import-refs';
 import { PRINT_AS_IMPORTED, PRINT_FROM_FIELDS, type ApplyResult, type ImportedSpectrum, type PrintMode } from '../si/si-import-apply';
 import { addInfo } from './info-tip';
 import { PICTURE_MIME } from './si-picture';
+import { asPrinted, pictureMime } from '../render/images';
 import { askChoice } from './ask';
 import { svgDataUrl } from '../io/xml';
 
@@ -124,7 +125,8 @@ async function drawPicture(box: HTMLElement, data: Uint8Array, ext: string, urls
       if (svg) src = svgDataUrl(svg.svg);
     } else if (ext !== '.wmf') {
       // (by its extension, as the SI pages show pictures: an SVG or WebP figure isn't given as a JPEG)
-      src = URL.createObjectURL(new Blob([data.slice()], { type: PICTURE_MIME[ext.replace(/^\./, '').toLowerCase()] ?? 'image/jpeg' }));
+      const shown = await asPrinted(data, pictureMime(`x${ext}`, data) ?? PICTURE_MIME[ext.replace(/^\./, '').toLowerCase()] ?? 'image/jpeg');
+      src = URL.createObjectURL(new Blob([shown.bytes.slice()], { type: shown.mime }));
       urls.push(src);      // (given back when the window closes)
     }
     if (!src) { box.textContent = '(no preview here)'; return; }

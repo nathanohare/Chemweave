@@ -8,8 +8,8 @@
 import { Doc, type Atom, type Bond, type Contents, type StereoInfo, firstKey } from '../model';
 import type { DocStyle } from '../style';
 import { structureDoc } from '../sheet/structure-doc';
-import { LiveStereo, STEREO_BATCH, stereoJobOf, stereoKey, type StereoJob, type StereoRunner } from './live-stereo';
-import type { StereoTags } from './stereo';
+import { answerTo, LiveStereo, questionsOf, STEREO_BATCH, stereoJobOf, stereoKey, type StereoAsk, type StereoJob, type StereoRunner } from './live-stereo';
+import { donorStereo, type StereoTags } from './stereo';
 
 const KNOWN_MAX = 20000;
 /** How long a file being written waits for the engine's next answer: a stalled engine must not hold up a save. */
@@ -17,6 +17,10 @@ export const STEREO_WAIT_MS = 10000;
 
 let run: StereoRunner | null = null;
 let known = new Map<string, StereoTags>();
+/** What drawings have looked up or asked since the last batch began: kept however many there are, as a file about to be written reads them again. */
+let used = new Set<string>();
+/** Batches being asked now: nothing is forgotten between two parts of one. */
+let asking = 0;
 /** Asked, not answered yet. */
 let asked = new Map<string, Promise<void>>();
 /** The engine failed on these: asked again for a file, not for each repaint. */
@@ -37,7 +41,7 @@ const listeners = new Set<() => void>();
 /** Work out the labels of every drawing outside the window with `runner` (null: none are, as without an engine). */
 export function setStereoEngine(runner: StereoRunner | null): void {
   run = runner;
-  known = new Map(); asked = new Map(); failed = new Set(); slow = new Map(); batch = []; batchDone = null; stalled = false; answers++;
+  known = new Map(); used = new Set(); asking = 0; asked = new Map(); failed = new Set(); slow = new Map(); batch = []; batchDone = null; stalled = false; answers++;
   Doc.offScreenStereo = runner ? infoOf : null;
 }
 
@@ -74,17 +78,29 @@ export const showsStereo = (atoms: Iterable<Atom>, bonds: Iterable<Bond>, edited
   return false;
 };
 
+/** Forget the answers longest unused, past KNOWN_MAX, but none in `used`. */
+function forgetOldest(): void {
+  if (asking || known.size <= KNOWN_MAX) return;
+  for (const k of [...known.keys()]) {
+    if (known.size <= KNOWN_MAX) return;
+    if (!used.has(k)) known.delete(k);
+  }
+}
+
 /** The engine, its answers kept for every drawing: the window's labels are worked out through it too, so a copy of what shows there has them at once. */
 export const askStereo: StereoRunner = async (jobs) => {
   const into = known;
   try {
     if (!run) throw new Error('No chemistry engine');
     const got = await run(jobs);
-    if (into.size > KNOWN_MAX) into.clear();
+    if (into === known) forgetOldest();
     // (one the engine ran out of time on is no answer: asked again, as LiveStereo does)
     jobs.forEach((j, i) => {
       if (!got[i]) return;
       const k = stereoKey(j);
+      // (the window's are kept too, for the copy its file is written from; past many times KNOWN_MAX, no longer all of them)
+      if (used.size > 10 * KNOWN_MAX) used = new Set();
+      if (into === known) used.add(k);
       if (!got[i].retryable) into.set(k, got[i]);
       else if (into === known) slow.set(k, (slow.get(k) ?? 0) + 1);
     });
@@ -103,8 +119,9 @@ function ask(key: string, job: StereoJob): Promise<void> {
   batchDone ??= Promise.resolve().then(async () => {
     const mine = batch, into = known, waiting = asked, broke = failed;
     batch = []; batchDone = null;
+    if (into === known) { forgetOldest(); if (!asking) used = new Set(); for (const m of mine) used.add(m.key); asking++; }
     // bounded: one turn for each STEREO_BATCH (a constant) of the questions
-    for (let i = 0; i < mine.length; i += STEREO_BATCH) {
+    try { for (let i = 0; i < mine.length; i += STEREO_BATCH) {
       const part = mine.slice(i, i + STEREO_BATCH);
       let ok = false;
       const before = restarts;
@@ -115,7 +132,7 @@ function ask(key: string, job: StereoJob): Promise<void> {
         if (into.has(m.key) || (before !== restarts && slow.has(m.key) && slow.get(m.key)! < SLOW_TRIES)) broke.delete(m.key); else broke.add(m.key);
       }
       if (ok && into === known) tellStereo();
-    }
+    } } finally { if (into === known) asking--; }
   });
   asked.set(key, batchDone);
   return batchDone;
@@ -123,12 +140,17 @@ function ask(key: string, job: StereoJob): Promise<void> {
 
 class OffScreenStereo implements StereoInfo {
   private seen = -1;
+  private free = donorStereo.free;
   private at: object | null = null;
   private atoms = new Map<number, string | null>();
   private bonds = new Map<number, string | null>();
   /** Questions with no answer yet. */
-  private open: { key: string; map: number[]; frag: Set<number>; job: StereoJob }[] = [];
+  private open: (StereoAsk & { frag: Set<number> })[] = [];
   private got = 0;
+  /** What `version` counts from: another number after each change of the setting, as the same number of answers can then give other letters. */
+  private from = 0;
+  /** Atoms of structures the engine can't read (a carbon with five bonds). */
+  private unread = new Set<number>();
   /** `answers` when the open questions were last looked at. */
   private lookedAt = -1;
 
@@ -177,26 +199,31 @@ class OffScreenStereo implements StereoInfo {
     return new Set(this.open.flatMap((o) => [...o.frag]));
   }
 
-  get version(): number { this.look(); return this.got; }
+  get version(): number { this.look(); return this.from + this.got; }
   get settled(): boolean { this.look(); return !this.open.length; }
   /** Not merely still being worked out: the engine failed on some, or has kept a file waiting its whole time (stereoReady) and said nothing since. */
-  get gaveUp(): boolean { this.look(); return this.open.length > 0 && (stalled || this.open.some((o) => failed.has(o.key))); }
+  get gaveUp(): boolean { this.look(); return this.open.length > 0 && (stalled || this.open.some((o) => questionsOf(o).some((q) => failed.has(q.key)))); }
+
+  get unreadable(): ReadonlySet<number> { this.look(); return this.unread; }
 
   /** Resolves when nothing is left to answer, asking again what failed; false when some could not be. */
   async ready(): Promise<boolean> {
     this.look();
-    await Promise.all(this.open.map((o) => ask(o.key, o.job)));
+    await Promise.all(this.open.flatMap(questionsOf).filter((q) => !known.has(q.key)).map((q) => ask(q.key, q.job)));
     return this.settled;
   }
 
   private look(): void {
     const doc = this.doc;
-    if (this.seen !== doc.version || this.at !== doc.contentsKey) {
+    if (this.seen !== doc.version || this.at !== doc.contentsKey || this.free !== donorStereo.free) {
       this.seen = doc.version;
+      if (this.free !== donorStereo.free) this.from += 1e6;
+      this.free = donorStereo.free;
       this.at = doc.contentsKey;
       this.atoms.clear(); this.bonds.clear();
       this.open = [];
       this.got = 0;
+      this.unread.clear();
       this.lookedAt = -1;
       const from: number[] = [];
       for (const a of doc.atoms.values()) if (this.wants('a', a)) from.push(a.id);
@@ -216,17 +243,20 @@ class OffScreenStereo implements StereoInfo {
     if (!this.open.length || this.lookedAt === answers) return;
     this.lookedAt = answers;
     this.open = this.open.filter((o) => {
-      const r = known.get(o.key);
+      const all = questionsOf(o);
+      // (used now: the last to be forgotten)
+      for (const { key } of all) { const r = known.get(key); if (r) { known.delete(key); known.set(key, r); used.add(key); } }
+      const r = answerTo(o, (key) => known.get(key));
       if (r) { this.apply(o.frag, o.map, r); this.got++; return false; }
-      if (!failed.has(o.key)) void ask(o.key, o.job);
+      for (const q of all) if (!known.has(q.key) && !failed.has(q.key)) void ask(q.key, q.job);
       return true;
     });
   }
 
   /** As LiveStereo's: null for "no label", left out where the rules can't tell. */
   private apply(frag: Set<number>, map: number[], r: StereoTags): void {
-    if (!r.ok) return;
     const doc = this.doc;
+    if (!r.ok) { for (const id of frag) this.unread.add(id); return; }
     const bondOf = (i: number, j: number) => (map[i] >= 0 && map[j] >= 0 ? doc.bondBetween(map[i], map[j])?.id : undefined);
     const open = new Set((r.undecided ?? []).map((i) => map[i]));
     const openB = new Set((r.undecidedBonds ?? []).map(([i, j]) => bondOf(i, j)));
@@ -239,6 +269,10 @@ class OffScreenStereo implements StereoInfo {
   }
 }
 
+/** Whether a drawing leaves out a label it is to show, as the engine can't read the structure it belongs to and it has no text of its own: of a copy too. */
+export const stereoLeftOut = (doc: Doc): boolean =>
+  [...(doc.stereo?.unreadable ?? [])].some((id) => { const a = doc.atoms.get(id); return !!a && (wants(a, true) && !a.stereoLabel?.text || (doc.adj.get(id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!; return wants(b, true) && !b.stereoLabel?.text; })); });
+
 const infos = new WeakMap<Doc, OffScreenStereo>();
 function infoOf(doc: Doc): OffScreenStereo {
   let i = infos.get(doc);
@@ -248,19 +282,21 @@ function infoOf(doc: Doc): OffScreenStereo {
 
 /**
  * Wait until the labels shown in `docs` are known, for a file, a printout or a picture about to be
- * made from them. False when the engine could not say, or gave no answer to anything for
+ * made from them. False when the engine could not say, can't read one of their structures, or gave no answer to anything for
  * STEREO_WAIT_MS: they are then left out. `atMost`: wait this long in all, however it goes.
  */
 export async function stereoReady(docs: Iterable<Doc>, atMost?: number): Promise<boolean> {
   if (!run) return true;
-  const open: (() => Promise<boolean>)[] = [];
-  for (const d of docs) {
+  const open: (() => Promise<boolean>)[] = [], all = [...docs];
+  // (a structure the engine can't read is answered: nothing more is asked, but its labels are left out)
+  const whole = () => !all.some(stereoLeftOut);
+  for (const d of all) {
     const i = d.stereo;
     if (i instanceof OffScreenStereo) { if (!i.settled) open.push(() => i.ready()); }
     // (the window's drawing, changed a moment ago or failed on: its own labels are worked out again)
     else if (i instanceof LiveStereo && !i.settled && showsStereo(d.atoms.values(), d.bonds.values(), true)) open.push(async () => { void i.retry(); await i.update(); return i.settled; });
   }
-  if (!open.length) return true;
+  if (!open.length) return whole();
   if (stalled) return false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<null>((r) => {
@@ -270,7 +306,7 @@ export async function stereoReady(docs: Iterable<Doc>, atMost?: number): Promise
   const got = await Promise.race([Promise.all(open.map((f) => f())), late]);
   clearTimeout(timer);
   if (!got && atMost === undefined) stalled = true;
-  return !!got && got.every((x) => x);
+  return !!got && got.every((x) => x) && whole();
 }
 
 /** stereoReady for a document's figures or a sheet's structures, which are kept as their contents. */

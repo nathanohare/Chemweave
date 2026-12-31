@@ -13,7 +13,11 @@ import * as share from '../src/ui/si-share';
 import { C, C2, enc } from './si-merge-helpers';
 import { Cloud, Computer, settle } from './si-share-cloud';
 import { Program, two } from './si-share-program';
+import * as closing from '../src/si/closing';
+import { ANSWER_MS, inTime } from '../src/keep/store';
 
+/** A molfile of one carbon. */
+const MOL = '\n  Test\n\n  1  0  0  0  0  0  0  0  0  0999 V2000\n    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\nM  END\n';
 const text = (b: Uint8Array | undefined): string => new TextDecoder().decode(b);
 const checks = (u: Program): number => u.live.session.state.conflicts.filter((c) => c.kind === 'check' && c.state === 'open').length;
 /** Go on in another project file just saved to, as Save As does; `saved`: what the save had. */
@@ -227,6 +231,24 @@ describe('A shared project file', () => {
     }
   });
 
+  it('asks nothing about a field that someone only added, and asks once it is filled in or was emptied', async () => {
+    for (const [field, steps, open] of [['mp', [''], 0], ['hrms', [''], 0], ['nmr', [''], 0], ['mp', ['102–104'], 1], ['mp', ['102–104', ''], 1], ['mp', ['102–104', '', ' '], 1], ['mp', [' ', ''], 0]] as const) {
+      const { cloud, a, b } = await two(), id = (await a.project.addCompound(a.project.compound(C).sectionId, undefined, 'Test')).id;
+      await a.project.setStructure(a.project.compound(id), MOL); await a.live.save(); settle(cloud); await b.live.sync();
+      const c = b.project.compound(id), values = c.data.values as Record<string, unknown>;
+      for (const key of ['mp', 'hrms', 'nmr']) delete values[key];
+      c.data.fields = (c.data.fields as { key: string }[]).filter((x) => !['mp', 'hrms', 'nmr'].includes(x.key));
+      await b.project.saveCompound(c); await b.live.save(); settle(cloud); await a.live.sync();
+      // (added as Add Field adds it, with its ready-made choices)
+      await b.project.addField(c, { key: field });
+      for (const value of steps) { if (value || steps.length > 1) { values[field] = { value }; await b.project.saveCompound(c); } await b.live.save(); settle(cloud); }
+      expect(Object.keys(values)).toContain(field);
+      await a.project.setStructure(a.project.compound(id), MOL.replace(' C   0', ' N   0'));
+      await a.live.save(); settle(cloud); await a.live.sync();
+      expect([field, steps, checks(a)]).toEqual([field, steps, open]);
+    }
+  });
+
   it('asks nothing about a rotation in a history from before that was noted', async () => {
     const { cloud, a, b } = await two(), at = `${a.project.compound(C).folder}/structure`;
     const c = b.project.compound(C); (c.data.values as Record<string, unknown>).rotation = { value: '+23.5' }; await b.project.saveCompound(c);
@@ -273,12 +295,12 @@ describe('Save a Copy Without History', () => {
   /** The command as it is in main.ts, with the disk and the questions made here. */
   const command = (o: Record<string, unknown>) => {
     const main = readFileSync('src/main.ts', 'utf8'), cut = (name: string): string => { const at = main.indexOf(`async function ${name}(`); return main.slice(at, main.indexOf('\n}\n', at) + 3); };
-    const js = ts.transpileModule((main.match(/^const si(?:StampOf|Gone) = .*$/gm)!.join('\n') + '\n' + cut('isLinkTo') + cut('saveSiWithoutHistory')).replaceAll('import(', 'load('), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+    const js = ts.transpileModule((main.match(/^const (?:siStampOf|siGone|noAnswerFrom|notRead) = .*$/gm)!.join('\n') + '\n' + cut('siThere') + cut('isLinkTo') + cut('saveSiWithoutHistory')).replaceAll('import(', 'load('), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
     const said: string[] = [], packed: string[] = [], tab = { name: 'Example SI.zip' };
     const st = { counter: { entries: async () => [] }, working: { root: '/w' }, saving: null };
     const deps = {
-      siTabOf: () => tab, siFileStates: { get: () => st }, siWebStates: new Map(), CHEMSI: [], flash: (t: string) => said.push(t), showError: async (t: string) => { said.push(t); }, siMode: null, rememberFile: () => {},
-      ws: { tabs: [tab] }, baseName: (x: string) => x.split('/').pop(), samePath: (a: string, b: string) => a === b, siTarget: async (x: string) => x, siSavesDone: async () => {}, siSettled: async () => {}, siCall: async () => null,
+      siTabOf: () => tab, siFileStates: { get: () => st }, siWebStates: new Map(), CHEMSI: [], flash: (t: string) => said.push(t), showError: async (t: string) => { said.push(t); }, siTyped: async () => true, siMode: null, rememberFile: () => {},
+      ws: { tabs: [tab] }, baseName: (x: string) => x.split('/').pop(), samePath: (a: string, b: string) => a === b, siTarget: async (x: string) => x, siSavesDone: async () => {}, siSettled: async () => {}, ...closing, inTime, ANSWER_MS, siCall: async () => null,
       saveFileDialog: async (name: string) => { said.push(name); return { ref: { kind: 'path', path: '/d/Copy.chemsi' } }; }, siFiles: async () => ({ pack: async () => {} }),
       load: async (m: string) => (m.endsWith('merge/items') ? { HISTORY_FILE } : m.endsWith('merge/history') ? { isEarlier, isHistory } : { asSiFile: (x: string) => x, saveSharedTo: async () => true, hasChangesBeside: async () => false, savePlainTo: async (_w: unknown, _f: unknown, file: string) => { packed.push(file); return true; } }),
       ...o,

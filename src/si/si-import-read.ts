@@ -13,13 +13,14 @@
 // says what went wrong in plain words.
 
 import { writeMarkup, type Run, type VAlign } from './markup';
-import { docxProblem, errName, isWordPackage, lockedDoc, parseXml, partName, pdfSpans, readingPdf, shownPage, unzipDocx } from './ms-read';
+import { docxProblem, errName, isWordPackage, lockedDoc, parseXml, partName, partNamed, pdfSpans, readingPdf, shownPage, unzipDocx } from './ms-read';
 import type { Span } from './ms-parse';
 import { cfbStreams } from '../io/cfb';
 import { passwordKind } from '../io/ooxml';
 import { WORD_MAX_COLS } from '../table';
 import { isAlnum, isLower, median, rx, search, match, strip, rstrip, lstrip, sub } from './py';
 import { pushAll } from '../io/min-max';
+import { twoD } from './spectrum-2d';
 import { withOverlaidText, withoutGuides } from '../io/phonetic';
 
 /** progress(done, total): false stops reading (the result then says it was stopped). */
@@ -324,7 +325,7 @@ function member(z: Record<string, Uint8Array>, name: string): Uint8Array | null 
   if (!name || name.includes('://')) return null;
   // ("/word/media/image1.png" from the top, and "./media/image1.png" and "../word/media/image1.png" from word/; one from
   // the top that starts with no "/", "word/media/image1.png", too)
-  const n = name.replace(/\\/g, '/').replace(/^\.?\/+/, ''), at = (part: string): Uint8Array | null => (Object.hasOwn(z, part) ? z[part] : null);
+  const n = name.replace(/\\/g, '/').replace(/^\.?\/+/, ''), at = (part: string): Uint8Array | null => partNamed(z, part);
   return at(partName(name)) ?? at(partName(n.startsWith('word/') ? `/${n}` : n));
 }
 
@@ -729,7 +730,9 @@ export function isSpectrumPage(lines: Line[], { all = lines, drawn = false }: { 
   if (isTablePage(lines, axis, drawn) || (!axis && !drawn && search(DATA_TEXT, text))) return false;
   // (a page with lines of body text is text, whatever it mentions)
   const bodyLines = lines.filter((L) => linePlain(L).length > 90).length;
-  const header = search(rx('\\bNMR\\b|\\bHPLC\\b|\\bSFC\\b|chromatogram|\\bIR\\s+spectr|\\bCOSY\\b|\\bHSQC\\b|\\bHMBC\\b|\\bNOESY\\b', 'i'), text);
+  const header = search(rx('\\bNMR\\b|\\bHPLC\\b|\\bSFC\\b|chromatogram|\\bIR\\s+spectr|\\bCOSY\\b|\\bHSQC\\b|\\bHMBC\\b|\\bNOESY\\b|\\bHOESY\\b', 'i'), text)
+    // (the other 2-D experiments, gHSQC, DOSY, HETCOR…, by the list the titles are read with; "inadequate" in a sentence is none)
+    ?? (twoD(text.replace(/\binadequate\b/g, ' ')) || null);
   if (numbers >= 0.5 * words.length && words.length >= 12 && bodyLines <= 1 && (header || search(rx('\\bppm\\b|\\bf1\\b'), text)
     // (its axis can be taken off as a running foot, the same on each full-page spectrum)
     || (axis && all.some((L) => search(rx('\\bppm\\b|\\bf1\\b'), linePlain(L)))))) return true;

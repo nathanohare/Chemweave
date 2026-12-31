@@ -11,6 +11,7 @@
 import type { ParaStyle, TextRun } from '../model';
 import type { DocObject, FromPicture } from './document';
 import { cleanRef, type Reference } from './references';
+import type { ReviewView } from './revisions';
 import { ownCopy } from '../text/own-copy';
 import { OBJECT_CHAR } from './document';
 import { finiteNumbers, soundChart, soundContents } from '../io/clip-check';
@@ -34,7 +35,9 @@ export interface OwnCopy { runs: TextRun[]; paras: ParaStyle[]; objects: Record<
   /** The text each field showed where it was copied: a field the box it is pasted into can't hold goes in as that text. */
   shown?: Record<number, string>;
   /** Its figures and fields in text the markup view left out when it was copied (a tracked deletion in No Markup): what a paste leaves out is not said of them. */
-  hidden?: number[] }
+  hidden?: number[];
+  /** The markup view it was copied in, where that leaves text out: a box shows and takes what was seen then. */
+  view?: ReviewView }
 
 /** The kinds of box typed into apart from the document's text: a header or footer, a note, a text box. */
 export type OwnBox = 'hf' | 'note' | 'textbox';
@@ -98,6 +101,7 @@ function rebuild(v: unknown, s: Spec, depth = 0, stored = false): unknown {
   return (s.need ?? []).every((k) => out[k] !== undefined) ? out : undefined;
 }
 
+const viewSpec = obj({ mode: oneOf('all', 'simple', 'none', 'original'), hidden: list('str', 1000), insDel: 'bool' }, 'mode');
 /** Runs and paragraph styles of an object's own text, checked as the copy's text is. */
 const runs: Spec = { make: (v) => ownCopy({ runs: v }, 'own')?.runs };
 const paras: Spec = { make: (v) => (Array.isArray(v) ? ownCopy({ runs: [], paras: v }, 'own')?.paras : undefined) };
@@ -385,5 +389,6 @@ export function checkedOwn(v: unknown): OwnCopy | null {
     const words = t.slice(0, MAX_STR).split(OBJECT_CHAR).join('');
     return [id, ...copies.get(id) ?? []].flatMap((x, i) => (!i || again(words) ? [[x, words]] : []));
   })) as Record<number, string> : undefined;
-  return { ...text, objects, ...(references.length ? { references } : {}), ...(shown ? { shown } : {}), ...(typeof v.from === 'string' ? { from: v.from } : {}), ...(Array.isArray(v.hidden) ? { hidden: [...new Set(v.hidden.slice(0, MAX_OBJECTS).filter((x): x is number => Number.isSafeInteger(x)))].flatMap((x) => [x, ...copies.get(x) ?? []]) } : {}), ...(v.box === 'hf' || v.box === 'note' || v.box === 'textbox' ? { box: v.box } : {}) };
+  const view = rebuild(v.view, viewSpec) as ReviewView | undefined;
+  return { ...text, objects, ...(references.length ? { references } : {}), ...(shown ? { shown } : {}), ...(typeof v.from === 'string' ? { from: v.from } : {}), ...(view ? { view } : {}), ...(Array.isArray(v.hidden) ? { hidden: [...new Set(v.hidden.slice(0, MAX_OBJECTS).filter((x): x is number => Number.isSafeInteger(x)))].flatMap((x) => [x, ...copies.get(x) ?? []]) } : {}), ...(v.box === 'hf' || v.box === 'note' || v.box === 'textbox' ? { box: v.box } : {}) };
 }

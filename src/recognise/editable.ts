@@ -14,7 +14,8 @@ import { addReadAt, readBonds, readPlaced } from './to-drawing';
 import { leftover, leftoverPng, partPixels, type StructureInk } from './leftover';
 import { withoutFrames } from './frames';
 import { captionsFrom, findArrows, marksOf, rubOut, textRuns, type FoundText, type Mark, type ReadLine } from './scheme-extras';
-import { bondLengthPx, labelSizePx, lineWidthPx, refineAtoms, strokeWidthPx, type MeasureBond } from './measure';
+import { TooMuchWork, WorkBudget } from '../work-budget';
+import { bondLengthPx, inkedPixels, labelSizePx, lineWidthPx, refineAtoms, strokeWidthPx, type MeasureBond } from './measure';
 
 export type StyleChoice = 'match' | 'default';
 
@@ -121,16 +122,21 @@ export function labelledAtoms(g: ReadGraph): boolean[] {
   return atoms.map((a, i) => a.z === undefined || a.z !== 6 || a.charge !== 0 || !!a.isotope || !!stated[i].label);
 }
 
-function measureGraph(g: ReadGraph, p: Pixels, frame: ReadFrame, ptPerPx: number, presets: StylePreset[]): Measured {
+function measureGraph(g: ReadGraph, picture: Pixels, frame: ReadFrame, ptPerPx: number, presets: StylePreset[], budget?: WorkBudget): Measured {
+  // (each pair of atoms is looked up for a bond, here and as they are placed)
+  budget?.spend(3 * g.symbols.length ** 2);
   const bonds: MeasureBond[] = readBonds(g).map(({ a, b, order, display }) => ({ a, b, order, display }));
+  // (no structure has so many bonds, and its aromatic rings would be gone through for each)
+  if (budget && bonds.length > 4 * g.symbols.length) throw new TooMuchWork();
   const labelled = labelledAtoms(g);
   const rough = g.coords.map(([x, y]) => [frame.x + x * frame.w, frame.y + y * frame.h] as [number, number]);
   // the reader's grid is 64 steps across: an atom may be up to half a step off
   const reach = Math.max(1.5, Math.max(frame.w, frame.h) / 64);
-  const px = refineAtoms(p, rough, bonds, labelled, reach);
+  const p = inkedPixels(picture);
+  const px = refineAtoms(p, rough, bonds, labelled, reach, budget);
   const bondPx = bondLengthPx(px, bonds) ?? Math.max(frame.w, frame.h) / 6;
-  const lwPx = lineWidthPx(p, px, bonds);
-  const labPx = labelSizePx(p, px, labelled, bondPx);
+  const lwPx = lineWidthPx(p, px, bonds, budget);
+  const labPx = labelSizePx(p, px, labelled, bondPx, budget);
   const measured: PictureLook = { bondLength: bondPx * ptPerPx, lineWidth: lwPx === null ? null : lwPx * ptPerPx, labelSize: labPx === null ? null : labPx * ptPerPx };
   return { px, bonds, labelled, bondPx, lwPx, look: snapLook(measured, presets) };
 }
@@ -173,6 +179,10 @@ export function editableFromMolfile(molblock: string, p: Pixels, ptPerPx: number
  */
 export type PartRead = { box?: ReadFrame } & ({ graph: ReadGraph; frame: ReadFrame } | { molblock: string });
 
+/** Said of a part past PART_STEPS, or past one of the limits below. */
+const TOO_MUCH = 'A structure has too much in it to measure and is kept as a picture.';
+const MISFIT = 'A structure was read at the wrong size and is kept as a picture.';
+
 export interface EditableParts extends Editable {
   /** What wasn't read (arrows, conditions, compound numbers), in the picture's pixels; null when nothing is left. */
   rest: Pixels | null;
@@ -202,24 +212,56 @@ function touchesLines(c: FoundText, marks: Mark[]): boolean {
     && m.x1 <= x2 + pad && m.x2 >= x1 - pad && m.y1 <= y2 + pad && m.y2 >= y1 - pad);
 }
 
+/** The looks at the picture that measuring one structure read may take, and all of them, some seconds at most (refineAtoms, glyphAt); a page-wide scheme of 800 atoms takes about 3e8. */
+const PART_STEPS = 5e8, ALL_STEPS = 5e8;
+/** The pixels of a picture compared with a bond or a label, to rub out what was read (leftover), and the words with the marks left. */
+const REST_STEPS = 4e8;
+/** The most atoms one structure read can have, and all of them, the most structures, and the longest molfile: far more than a picture shows. */
+const MAX_READ = 2000, MAX_ATOMS = 10_000, MAX_PARTS = 400, MAX_MOLFILE = 400_000;
+/** Whether a reading is of a picture `w` × `h`: every atom has a place in it or near it. */
+function isReadIn(g: ReadGraph, frame: ReadFrame, w: number, h: number): boolean {
+  const near = (v: number, size: number): boolean => v >= -size && v <= 2 * size;
+  return isBoxIn(frame, w, h) && g.symbols.length === g.coords.length && g.coords.every(([x, y]) => near(frame.x + x * frame.w, w + 50) && near(frame.y + y * frame.h, h + 50));
+}
+/** Whether a box can be a part of a picture `w` × `h`, with a margin round it. */
+const isBoxIn = (b: ReadFrame, w: number, h: number): boolean => b.w > 0 && b.h > 0 && b.w <= w + 100 && b.h <= h + 100 && b.x >= -100 && b.y >= -100 && b.x <= w && b.y <= h;
+
 export function editableFromParts(parts: PartRead[], picture: Pixels, ptPerPx: number, choice: StyleChoice, ds: DocStyle, presets: StylePreset[], texts?: ReadLine[]): EditableParts {
   // the boxes round structures: taken out before anything else (the parts were read without them)
   const { p, frames } = withoutFrames(picture);
-  const pieces = parts.map((part) => {
+  // (what a damaged file says was read can lie far outside the picture, or be thousands of parts: such a part is not measured, and stays as a picture)
+  const problems: string[] = [];
+  const kept = (why: string): [] => { if (!problems.includes(why)) problems.push(why); return []; };
+  let room = 8 * (p.width + 100) * (p.height + 100), atoms = MAX_ATOMS;
+  const all = new WorkBudget(ALL_STEPS);
+  if (parts.length > MAX_PARTS) kept(TOO_MUCH);
+  type Piece = { box: ReadFrame; graph: ReadGraph; m: Measured } | { box: ReadFrame; e: Editable };
+  const pieces = parts.slice(0, MAX_PARTS).flatMap((part): Piece[] => {
     const box = part.box ?? { x: 0, y: 0, w: p.width, h: p.height };
+    if (!isBoxIn(box, p.width, p.height)) return kept(MISFIT);
+    if (box.w * box.h > room || ('graph' in part ? part.graph.symbols.length > Math.min(atoms, MAX_READ) : part.molblock.length > MAX_MOLFILE || atoms <= 0)) return kept(TOO_MUCH);
+    if ('graph' in part && !isReadIn(part.graph, part.frame, box.w, box.h)) return kept(MISFIT);
+    room -= box.w * box.h;
     const sub = part.box ? partPixels(p, part.box) : p;
-    if ('graph' in part) return { box, graph: part.graph, m: measureGraph(part.graph, sub, part.frame, ptPerPx, presets) };
-    return { box, e: editableFromMolfile(part.molblock, sub, ptPerPx, choice, ds, presets) };
+    if (!('graph' in part)) {
+      const e = editableFromMolfile(part.molblock, sub, ptPerPx, choice, ds, presets);
+      atoms -= e.contents.atoms.length;
+      return [{ box, e }];
+    }
+    atoms -= part.graph.symbols.length;
+    try {
+      return [{ box, graph: part.graph, m: measureGraph(part.graph, sub, part.frame, ptPerPx, presets, new WorkBudget(PART_STEPS, all)) }];
+    } catch (e) { if (e instanceof TooMuchWork) return kept(TOO_MUCH); throw e; }
   });
   const sizes = pieces.map((pc) => ('m' in pc ? pc.m!.bondPx : pc.e!.look.bondLength / ptPerPx)).sort((a, b) => a - b);
   const K = choice === 'match' || !sizes.length ? ptPerPx : ds.bondLength / sizes[Math.floor((sizes.length - 1) / 2)];
   const doc = new Doc();
   doc.style = { ...ds };
-  const problems: string[] = [];
   const inks: StructureInk[] = [], whole: ReadFrame[] = [];
   let look: PictureLook | null = null, most = -1;
   let rest: Pixels | null = null;
-  doc.edit('Make Editable', () => {
+  const forRest = new WorkBudget(REST_STEPS);
+  try { doc.edit('Make Editable', () => {
     for (const f of frames) {
       doc.addShape({
         kind: 'rect', x1: r2(f.x1 * K), y1: r2(f.y1 * K), x2: r2(f.x2 * K), y2: r2(f.y2 * K),
@@ -234,7 +276,7 @@ export function editableFromParts(parts: PartRead[], picture: Pixels, ptPerPx: n
         const m = pc.m!;
         // a reading that doesn't fit its part (atoms far outside it) is not put in: the part stays as a picture
         const out = m.px.some(([x, y]) => x < -0.2 * box.w || x > 1.2 * box.w || y < -0.2 * box.h || y > 1.2 * box.h);
-        if (out) { problems.push('A structure was read at the wrong size and is kept as a picture.'); continue; }
+        if (out) { problems.push(MISFIT); continue; }
         const placed = addReadAt(doc, pc.graph!, m.px.map(([x, y]) => [(x + box.x) * K, (y + box.y) * K]));
         problems.push(...placed.problems);
         if (choice === 'match') applyLook(doc, m.look, ds, new Set(placed.ids));
@@ -252,7 +294,7 @@ export function editableFromParts(parts: PartRead[], picture: Pixels, ptPerPx: n
         if (e.contents.atoms.length > most) { most = e.contents.atoms.length; look = e.look; }
       }
     }
-    rest = leftover(p, inks, whole);
+    rest = leftover(p, inks, whole, forRest);
     // the whole scheme made editable: its arrows, then the text read
     if (rest && texts) {
       const unit = inks.length ? [...inks.map((k) => k.bondPx)].sort((a, b) => a - b)[Math.floor((inks.length - 1) / 2)] : Math.max(p.width, p.height) / 12;
@@ -271,6 +313,7 @@ export function editableFromParts(parts: PartRead[], picture: Pixels, ptPerPx: n
       }
       rest = rubOut(rest, arrows.flatMap((a) => a.marks));
       const restMarks = marksOf(rest);
+      for (const l of texts) forRest.spend(4 * l.words.length * (l.words.length + restMarks.length));
       // text that touches lines left in the picture (the labels of a structure not read) stays with them
       const atomsPx = inks.flatMap((k) => k.atoms);
       const caps = captionsFrom(texts, rest, restMarks).filter((c) => {
@@ -300,6 +343,11 @@ export function editableFromParts(parts: PartRead[], picture: Pixels, ptPerPx: n
       if (!marksOf(rest, Math.max(8, (0.12 * unit) ** 2)).length) rest = null;
     }
     if (rest) doc.addShape({ kind: 'picture', x1: 0, y1: 0, x2: p.width * K, y2: p.height * K, src: leftoverPng(rest), px: { w: p.width, h: p.height }, alt: 'The rest of the original picture (arrows and text)' });
-  });
+  }); } catch (e) {
+    // (a dark picture under thousands of bonds: all of it stays as it is)
+    if (!(e instanceof TooMuchWork)) throw e;
+    const none = editableFromParts([], picture, ptPerPx, choice, ds, presets);
+    return { ...none, problems: [TOO_MUCH] };
+  }
   return { contents: doc.contents(), at: { x: 0, y: 0, w: p.width * K, h: p.height * K }, look: look ?? { bondLength: ds.bondLength, lineWidth: null, labelSize: null }, problems, rest };
 }

@@ -55,6 +55,9 @@ export const EMPTY_LOOKS = 3;
 export const WATCH_EVERY_MS = 1500;
 export const WATCH_FOR_MS = 10 * 3600e3;
 
+/** How many looks for a file that isn't there, or can't be looked at, once its document is gone. */
+const LAST_LOOKS = 5;
+
 /** How long one look may take before it is given up and the next begins (a share that went away and came back may never answer the first). */
 export const LOOK_LIMIT_MS = 30_000;
 
@@ -134,8 +137,8 @@ export function watchObjectFile(o: {
   whole?: (bytes: Uint8Array) => boolean;
   /** How long a file must stay the same before closing its tab takes it, where nothing in it says that it is all there (ms; 0 when `whole` can tell). */
   steady?: number;
-  /** A save is not in the document: it was still being written when the tab closed, or the document failed to take it. `closing`: the tab waits for this before it closes. */
-  missed?: (closing: boolean) => unknown;
+  /** A save is not in the document: it was still being written when the tab closed, or the document failed to take it. `closing`: the tab waits for this before it closes; `isUnsure`: its file couldn't be read to tell. */
+  missed?: (closing: boolean, isUnsure?: boolean) => unknown;
   /** An empty file is a save too (a text file emptied in its editor). */
   emptyOk?: boolean;
   /** The document is gone: nobody is left to hand the file's changes to (its temporary copy can go). */
@@ -159,11 +162,14 @@ export function watchObjectFile(o: {
   let newer = false;
   // (what of the file was read and is not all of it: not read again until it changes; and what closing gave up on)
   let partial = '', gaveUp = '';
+  // (closing has said that the last save is missing)
+  let told = false;
   const put = (now: string, bytes: Uint8Array, closing = false) => {
     seen = now;
     pending = '';
     failed = '';
     newer = false;
+    told = false;
     const not = (said: boolean): boolean => {
       if (seen === now) failed = now;
       if (!closing && !said) void o.missed?.(false);
@@ -223,13 +229,34 @@ export function watchObjectFile(o: {
     const read = await within(settle(), BRING_IN_MS + BRING_IN_EVERY_MS);
     late = true;
     // (its new picture may take a moment, or never come)
-    if (!(await within(putting, LOOK_LIMIT_MS)) || !read) await o.missed?.(true);
+    if (!(await within(putting, LOOK_LIMIT_MS)) || !read) { told = true; await o.missed?.(true); }
   };
   const watch = { owner: o.owner, bringIn };
   watches.add(watch);
   const stop = () => { clearInterval(timer); watches.delete(watch); };
+  /** The file's stamp once its document is gone, looked for a few times ('': not there; null: it can't be told). */
+  const lastLook = async (): Promise<string | null> => {
+    let unread = false;
+    for (let n = 1; ; n++) { // bounded: LAST_LOOKS
+      // (a drive that doesn't answer can't tell)
+      let limit: ReturnType<typeof setTimeout> | undefined;
+      const now = await Promise.race([o.stamp().catch(() => null), new Promise<null>((r) => { limit = setTimeout(() => r(null), LOOK_LIMIT_MS); })]);
+      clearTimeout(limit);
+      unread ||= now === null;
+      if (now || n >= LAST_LOOKS) return now || (unread ? null : '');
+      await new Promise((r) => { setTimeout(r, WATCH_EVERY_MS); });
+    }
+  };
   let ended = false;
-  const end = () => { stop(); if (!ended) { ended = true; o.gone?.(); } };
+  const end = () => {
+    stop();
+    if (ended) return;
+    ended = true;
+    if (!o.gone) return;
+    // (saved in the moment the document closed: that save is nowhere else, so its file is kept, and said)
+    // (one that can't be looked at may hold such a save too; one not there for a moment may be a save taking its name)
+    void lastLook().then((now) => (!told && (now === null || (seen && now && now !== seen && now !== failed)) ? o.missed?.(true, now === null) : undefined)).catch(() => {}).then(() => o.gone?.());
+  };
   const timer = setInterval(() => {
     if (!o.alive()) { end(); return; }
     if (Date.now() > until) { if (!o.gone) stop(); return; }

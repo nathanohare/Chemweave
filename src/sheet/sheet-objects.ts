@@ -2,10 +2,12 @@
 // Shapes and Text Box). Each sits at a cell corner plus an offset, like a chart, and is saved in
 // .xlsx as Excel's own drawing objects.
 
+import { idAfter } from './file-ids';
 import type { Chart } from './chart';
 import { safeColor } from '../render/css-string';
 import { cropFraction, cropKeeps } from '../render/crop';
 import { fromDataUrl, showableSrc } from '../render/images';
+import { pictureInBitmap } from '../render/image-header';
 import { asPictureFile, brokenBitmap, picturePart, pictureTypeOf, dibAsBmp } from '../io/picture-parts';
 import { isSheetInk, sheetInkLine, sheetInkPath } from './sheet-ink';
 import { xmlChars } from '../io/xml';
@@ -75,7 +77,7 @@ export interface SheetObject {
 
 let nextId = 1;
 export function newObjectId(): number { return nextId++; }
-export function seenObjectId(id: number): void { if (id >= nextId) nextId = id + 1; }
+export function seenObjectId(id: number): void { nextId = idAfter(nextId, id); }
 
 /** Office's default look for new shapes (blue with a darker outline) and text boxes (white, thin black). */
 export function objectLook(o: SheetObject): { fill: string; line: string; lineW: number; color: string } {
@@ -309,6 +311,8 @@ export function dataUrlBytes(src: string): { bytes: Uint8Array; ext: string; mim
 export function bytesDataUrl(bytes: Uint8Array, name: string, declared?: string | null): string | null {
   const mime = pictureTypeOf(name, bytes, declared);
   if (!mime) return null;
+  const own = mime === 'image/bmp' ? pictureInBitmap(bytes) : null;
+  if (own) return bytesDataUrl(own.bytes, '', own.mime);
   const file = mime === 'image/bmp' && !(bytes[0] === 0x42 && bytes[1] === 0x4d) ? dibAsBmp(bytes) ?? bytes : bytes;
   let bin = '';
   for (let i = 0; i < file.length; i += 0x8000) bin += String.fromCharCode(...file.subarray(i, i + 0x8000));

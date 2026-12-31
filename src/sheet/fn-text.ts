@@ -16,7 +16,7 @@ const tooLong = (): CellError => ERR.value('The text is longer than a cell can h
  * use have text too; null where they have none, and for any other argument. An error where they are more than a cell can hold.
  */
 function pastText(a: Arg, /** The empty cells are wanted too: TEXTJOIN's separators go between them. */ blanks = false): Value[] | CellError | null {
-  if (!isBlock(a) || !a.beyond) return null;
+  if (!isBlock(a) || !a.beyond || a.empties) return null;
   const firstError = () => a.block.flat().find((x): x is CellError => isError(x));
   let n = 0;
   for (const p of pastHeld(a)) {
@@ -214,7 +214,8 @@ export const TEXT_FUNCTIONS: Record<string, FnDef> = {
         const all = pastText(a);
         if (isError(all)) return all;
         for (const v of all ?? flat(a)) {
-          const t = toText(v);
+          // (once it is too long only an error can change the answer: millions of cells are not all joined)
+          const t = s.length > MAX_TEXT ? (isError(v) ? v : '') : toText(v);
           if (isError(t)) return t;
           s += t;
         }

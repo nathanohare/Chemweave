@@ -7,8 +7,10 @@
 
 import { Doc, type Contents } from '../model';
 import type { Vec } from '../geom';
+import { carryFlag, flagAtom, flagOwners, isChiralFlag } from './chiral-flag';
+import { marksOf } from './pins';
 import { keptRepeatGroups } from './polymer';
-import { hydrogensOfGroups } from './ring-views';
+import { hydrogensOfGroups, looseH } from './ring-views';
 import { moveItemShape, type Item } from './reaction';
 
 /** A repeat group's bracket shapes, the atoms they enclose, and all its atoms: those and the ones bonded to them across the brackets. */
@@ -25,7 +27,8 @@ export function heldGroups(doc: Doc): HeldGroup[] {
   return keptRepeatGroups(doc).filter((g) => g.inner.length).map((g) => ({
     shapes: [...new Set([g.label.id, g.other.id])],
     inner: g.inner,
-    atoms: [...new Set([...g.inner, ...g.crossing.map((c) => { const b = doc.bonds.get(c.bond)!; return b.a1 === c.inner ? b.a2 : b.a1; })])],
+    // (a hydrogen bond only touches another structure, which stays where it is without the brackets staying too)
+    atoms: [...new Set([...g.inner, ...g.crossing.flatMap((c) => { const b = doc.bonds.get(c.bond)!; return b.display === 'hydrogen' ? [] : [b.a1 === c.inner ? b.a2 : b.a1]; })])],
   }));
 }
 
@@ -77,7 +80,8 @@ export function repeatBracketsOf(doc: Doc): (moving: Atoms, near?: Iterable<numb
       if (seen.has(g)) continue;
       seen.add(g);
       const set = (all ??= (moving as () => ReadonlySet<number>)());
-      if (g.atoms.every((a) => set.has(a))) for (const s of g.shapes) if (doc.shapes.has(s)) out.add(s);
+      // (a hydrogen bonded to nothing doesn't keep the brackets of the structure it lies on)
+      if (g.atoms.every((a) => set.has(a) || looseH(doc, a)) && g.atoms.some((a) => set.has(a) && (!looseH(doc, a) || g.atoms.every((x) => looseH(doc, x))))) for (const s of g.shapes) if (doc.shapes.has(s)) out.add(s);
     }
     return [...out];
   };
@@ -130,9 +134,19 @@ export function repeatPairsIn(c: Contents): { shapes: number[]; poly: Vec[] }[] 
 export function structureMover(doc: Doc): (atoms: Iterable<number>, d: Vec, together?: Atoms, skip?: ReadonlySet<number>) => void {
   const bracketsOf = repeatBracketsOf(doc);
   const moved = new Set<number>();
+  // (a chiral flag stuck to no atom goes with the structure it is read as belonging to, and is stuck to it then, so it isn't read as another's at its new place)
+  const flags = new Map<number, number>();
+  if ([...doc.shapes.values()].some((s) => isChiralFlag(s) && !s.pin)) for (const [first, s] of flagOwners(doc)) if (!s.pin && !s.locked) flags.set(first, s.id);
   return (atoms, d, together, skip) => {
     const ids = [...atoms];
     if (!ids.length) return;
+    if (flags.size) for (const a of ids) {
+      const flag = flags.get(a);
+      if (flag === undefined || moved.has(flag) || skip?.has(flag)) continue;
+      moved.add(flag);
+      const near = flagAtom(doc, doc.shapes.get(flag)!, a);
+      if (near !== undefined) carryFlag(doc, flag, near, d);
+    }
     for (const id of bracketsOf(together ?? new Set(ids), ids)) {
       if (moved.has(id) || skip?.has(id)) continue;
       moved.add(id);
@@ -159,14 +173,14 @@ export function moveStructure(doc: Doc, atoms: Iterable<number>, brackets: Itera
 export type StructureRemover = (atoms: Iterable<number>) => void;
 
 /**
- * Takes structures out with their repeat brackets: made before anything is removed, and before a
+ * Takes structures out with their repeat brackets, lone pairs, signs and orbitals: made before anything is removed, and before a
  * structure put in their place is there, whose atoms their brackets would enclose. Call inside an edit.
  */
 export function structureRemover(doc: Doc): StructureRemover {
   const bracketsOf = repeatBracketsOf(doc);
   return (atoms) => {
     const ids = new Set(atoms);
-    for (const id of bracketsOf(ids)) doc.removeShape(id);
+    for (const id of new Set([...bracketsOf(ids), ...marksOf(doc, ids)])) doc.removeShape(id);
     for (const id of ids) doc.removeAtom(id);
   };
 }

@@ -205,6 +205,8 @@ export interface Settings {
   slideThemes: SlideTemplate[];
   /** Axial chirality written as Ra/Sa or as helicity P/M (Edit ▸ Settings). */
   axialStyle: 'RaSa' | 'PM';
+  /** R and S at an atom that gives its lone pair to a metal: with the metal as a group, or as the free ligand's (Edit ▸ Settings). */
+  donorStereo: 'metal' | 'free';
   /** Automatic stereo labels in parentheses, (R), or bare, R; and their size in percent of the atom labels' (Settings ▸ Structure Drawing). */
   stereoParens: boolean;
   stereoSize: number;
@@ -356,6 +358,8 @@ export interface Settings {
   skipVersion: string | null;
   /** The version of the desktop app that ran last, to say what's new after an update. */
   lastVersion: string | null;
+  /** The version that ran before the last update: Help ▸ What's New shows the changes since it. */
+  updatedFrom: string | null;
   /** Files and workspaces opened or saved lately, newest first (File menu, desktop app). */
   recentFiles: string[];
   /** Characters typed from Insert > Symbol lately, newest first. */
@@ -403,7 +407,7 @@ export const DEFAULT_SETTINGS: Settings = {
   hotkeys: {}, keepHotspotOnBond: true, stickyHotspot: false, fixedLength: true, fixedAngles: true, snapAngleStep: 15, devTools: false, showRoles: true, showAllRoles: false,
   chemTyping: true, autoChemRules: { ...DEFAULT_AUTO_CHEM_RULES }, stereoItalic: true, boldNumbers: false, autoLinks: true, linkCtrlClick: true, spellCheck: true, chemCheck: true, chemCheckRules: { ...DEFAULT_CHEM_CHECK_RULES }, replacements: DEFAULT_TYPING.replacements, dictionary: [],
   modeColours: DEFAULT_MODE_COLOURS, nicknames: {}, templates: [], splitWidth: 0.5, slidePaneWidth: 160, notesHeight: 32, slideNotes: true, scrollBars: true, ribbonCollapsed: false, ribbonAutoFold: false, tabsInMenu: true, menusInFile: webDefaults(), uiScale: 1, titleBar: typeof navigator !== 'undefined' && /Mac/.test(navigator.platform || navigator.userAgent) ? 'system' : 'app', page: { name: 'letter', w: 540, h: 720, grow: true }, welcomed: false, welcomeOff: false, textBar: 'docked', appTheme: 'darkgray', density: 'cozy', shadows: 'light', iconLook: 'mode', iconSet: 'new', shapeInk: 'neutral', oneColumnTools: false, toolCells: 'off', canvasRibbon: webDefaults() ? 'simple' : 'classic', startView: true, enterFinishesText: false, offerFigures: true, templatesOnNew: { document: true, sheet: true, slides: true }, sheetTemplateUnits: 'both', sheetSmilesStructures: true, csvSeparator: 'comma', sheetEnter: 'down', groupTips: true, toolTips: true, touchMode: 'auto', penInk: false, inkLooks: defaultInkLooks(), inkSnap: false,
-  citeStyle: DEFAULT_STYLE, citeOptions: {}, methylStyle: 'Me', axialStyle: 'RaSa', stereoParens: true, stereoSize: 75, circledCharges: false, chargesClear: false, chargesOutside: false, ionCharges: false, unflaggedWedges: 'racemic', saltGroups: false, pasteGroups: 'ask', pasteLabels: { drawing: true, slides: true, design: true, document: true, sheet: true }, pasteLabelsAllSlides: false, nearWarnings: true, groupClick: 'group', groupOutline: true, rerouteArrows: true, arrowProducts: true, arrowFromMinus: false, resonanceTips: false, arrowStartGap: null, arrowEndGap: null, superscriptR: true, superscriptRText: false, alkylLook: 'typed', warnLook: 'box', bondEnds: DEFAULT_BOND_ENDS, mapLook: 'grey', mapBox: { ...DEFAULT_MAP_BOX }, depthShade: { ...DEFAULT_DEPTH_SHADE }, linkLook: 'style', slideTemplate: null, slideThemes: [], askWholeDrawing: true, palettes: [], toolboxes: defaultToolboxes(), ribbons: {}, quickBar: null,
+  citeStyle: DEFAULT_STYLE, citeOptions: {}, methylStyle: 'Me', axialStyle: 'RaSa', donorStereo: 'metal', stereoParens: true, stereoSize: 75, circledCharges: false, chargesClear: false, chargesOutside: false, ionCharges: false, unflaggedWedges: 'racemic', saltGroups: false, pasteGroups: 'ask', pasteLabels: { drawing: true, slides: true, design: true, document: true, sheet: true }, pasteLabelsAllSlides: false, nearWarnings: true, groupClick: 'group', groupOutline: true, rerouteArrows: true, arrowProducts: true, arrowFromMinus: false, resonanceTips: false, arrowStartGap: null, arrowEndGap: null, superscriptR: true, superscriptRText: false, alkylLook: 'typed', warnLook: 'box', bondEnds: DEFAULT_BOND_ENDS, mapLook: 'grey', mapBox: { ...DEFAULT_MAP_BOX }, depthShade: { ...DEFAULT_DEPTH_SHADE }, linkLook: 'style', slideTemplate: null, slideThemes: [], askWholeDrawing: true, palettes: [], toolboxes: defaultToolboxes(), ribbons: {}, quickBar: null,
   myStyles: [], modeStyles: {}, darkPage: false, darkPalette: 'Graphite', darkPalettes: [],
   guides: { slides: true, design: true },
   orient: { ...DEFAULT_ORIENT },
@@ -416,7 +420,7 @@ export const DEFAULT_SETTINGS: Settings = {
   docWhiteSpace: true,
   siPreview: DEFAULT_SI_PREVIEW,
   sheetFormulaBar: true,
-  updateCheck: true, updateChannel: 'latest', pubchemNames: true, convertChemDraw: false, officeStructures: { docx: 'pictures', pptx: 'pictures', xlsx: 'pictures' }, pictureDrawing: true, exportDpi: 300, exportBackground: 'clear', matchStructure: true, fileTypesOffered: false, wordObjectsOffered: false, reviewName: '', skipVersion: null, lastVersion: null, recentFiles: [], recentSymbols: [], highlightLooks: [], formatFavorites: [], quickParts: [], docDesign: null,
+  updateCheck: true, updateChannel: 'latest', pubchemNames: true, convertChemDraw: false, officeStructures: { docx: 'pictures', pptx: 'pictures', xlsx: 'pictures' }, pictureDrawing: true, exportDpi: 300, exportBackground: 'clear', matchStructure: true, fileTypesOffered: false, wordObjectsOffered: false, reviewName: '', skipVersion: null, lastVersion: null, updatedFrom: null, recentFiles: [], recentSymbols: [], highlightLooks: [], formatFavorites: [], quickParts: [], docDesign: null,
   slideRuler: false,
   slidePanes: { warnings: false, analysis: false },
   slideGrid: false,
@@ -590,6 +594,7 @@ export function parseSettings(text: string | null | undefined): Settings {
   if (['box', 'soft', 'circle', 'dashed', 'corners'].includes(r.warnLook as string)) s.warnLook = r.warnLook as Settings['warnLook'];
   if (r.groupClick === 'group' || r.groupClick === 'item') s.groupClick = r.groupClick;
   if (r.axialStyle === 'RaSa' || r.axialStyle === 'PM') s.axialStyle = r.axialStyle;
+  if (r.donorStereo === 'metal' || r.donorStereo === 'free') s.donorStereo = r.donorStereo;
   if (typeof r.stereoParens === 'boolean') s.stereoParens = r.stereoParens;
   if (typeof r.stereoSize === 'number' && isFinite(r.stereoSize)) s.stereoSize = Math.min(STEREO_SIZE_MAX, Math.max(STEREO_SIZE_MIN, r.stereoSize));
   if (r.unflaggedWedges === 'racemic' || r.unflaggedWedges === 'absolute') s.unflaggedWedges = r.unflaggedWedges;
@@ -601,6 +606,7 @@ export function parseSettings(text: string | null | undefined): Settings {
   s.recentSymbols = parseRecent(r.recentSymbols);
   if (typeof r.skipVersion === 'string' || r.skipVersion === null) s.skipVersion = r.skipVersion as string | null;
   if (typeof r.lastVersion === 'string') s.lastVersion = r.lastVersion;
+  if (typeof r.updatedFrom === 'string') s.updatedFrom = r.updatedFrom;
   s.scheme = parseSchemePrefs(r.scheme);
   s.analysis = parseAnalysisPrefs(r.analysis);
   s.newman = parseNewmanPrefs(r.newman);
@@ -638,7 +644,7 @@ export function settingsText(s: Settings): string {
 }
 
 /** Settings that belong to this computer: left out of an export, and kept as they are by an import. */
-export const THIS_COMPUTER = ['live', 'recentFiles', 'fileTypesOffered', 'wordObjectsOffered', 'skipVersion', 'lastVersion', 'welcomed', 'welcomeOff'] as const;
+export const THIS_COMPUTER = ['live', 'recentFiles', 'fileTypesOffered', 'wordObjectsOffered', 'skipVersion', 'lastVersion', 'updatedFrom', 'welcomed', 'welcomeOff'] as const;
 
 /**
  * Every setting in one file to keep or take to another computer (Edit ▸ Settings File ▸ Export Settings): keys,
@@ -715,12 +721,20 @@ export interface SettingsStore {
   setAside(): Promise<string>;
 }
 
+/** The desktop app's settings commands, one after another: each runs beside the window, and a later write must not be passed by an earlier one. */
+let lastCommand: Promise<unknown> = Promise.resolve();
+function inTurn<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  const run = () => invoke<T>(command, args), p = lastCommand.then(run, run);
+  lastCommand = p.catch(() => {});
+  return p;
+}
+
 const desktopSettings: SettingsStore = {
-  read: () => invoke<string | null>('settings_read'),
-  readBackup: () => invoke<string | null>('settings_backup_read'),
-  writeBackup: (text) => invoke('settings_backup_write', { contents: text }),
-  write: (text) => invoke('settings_write', { contents: wellFormed(text) }),
-  setAside: () => invoke<string>('settings_set_aside'),
+  read: () => inTurn<string | null>('settings_read'),
+  readBackup: () => inTurn<string | null>('settings_backup_read'),
+  writeBackup: (text) => inTurn('settings_backup_write', { contents: text }),
+  write: (text) => inTurn('settings_write', { contents: wellFormed(text) }),
+  setAside: () => inTurn<string>('settings_set_aside'),
 };
 
 const browserSettings: SettingsStore = {
@@ -800,6 +814,8 @@ type Texts = Map<string, string>;
 const textsOf = (text: string): Texts => new Map(Object.entries(JSON.parse(text) as Record<string, unknown>).map(([k, v]) => [k, JSON.stringify(v)]));
 /** This window's settings as it last read or saved them, and as they stood in the browser's storage then: another tab of the page saves there too. */
 let mine: Texts | null = null, seen: Texts = new Map();
+/** Settings another tab changed that this window hasn't taken in: the browser's storage holds more of them than this window, so what is there is looked at each time. */
+const behind = new Set<string>();
 /** Those set on purpose since (settingsSet): whole, or only the fields named. */
 const forced = new Map<string, ReadonlySet<string> | null>();
 
@@ -807,6 +823,7 @@ const forced = new Map<string, ReadonlySet<string> | null>();
 export function settingsInUse(s: Settings): void {
   mine = textsOf(settingsText(s));
   forced.clear();
+  behind.clear();
   if (isTauri()) return;
   try { seen = textsOf(localStorage.getItem(STORAGE_KEY) ?? '{}'); } catch { seen = new Map(); }
 }
@@ -898,7 +915,7 @@ function withForced(merged: unknown, now: unknown, fields: ReadonlySet<string> |
 /** A list's things by what names each (its id where it has one, else its name: a word is its own, a replacement's the text typed); null when one has neither, or two have the same. */
 function byName(list: unknown): Map<string, unknown> | null {
   if (!Array.isArray(list)) return null;
-  const out = new Map<string, unknown>();
+  const out = new Map<string, unknown>(), next = new Map<string, number>();
   for (const x of list) {
     // (a template or a slide theme is told by its id, which stays as its name is typed over)
     const id: unknown = isMap(x) && (typeof x.id === 'string' || typeof x.id === 'number') ? `id:${String(x.id)}` : null;
@@ -906,8 +923,9 @@ function byName(list: unknown): Map<string, unknown> | null {
     if (typeof name !== 'string') return null;
     // (two of one name, as two palettes or one word typed twice may be: each is told by which of them it is)
     let key = name;
+    // (from where the last of its name left off: those before are taken)
     // bounded: at most once around for each thing already in the list
-    for (let n = 2; out.has(key); n++) key = `${name}#${n}`;
+    for (let n = next.get(name) ?? 2; out.has(key); n++) { key = `${name}#${n}`; next.set(name, n + 1); }
     out.set(key, x);
   }
   return out;
@@ -932,7 +950,7 @@ function saveBesideOtherTabs(text: string): void {
     for (const k of new Set([...now.keys(), ...seen.keys(), ...there.keys()])) {
       const t = there.get(k), fields = forced.get(k);
       // (set on purpose whole, or in a group that is not put together field by field: written over the other tab's)
-      if (k === 'app' || k === 'version' || (forced.has(k) && !(fields && BY_FIELD.has(k))) || t === seen.get(k)) continue;
+      if (k === 'app' || k === 'version' || (forced.has(k) && !(fields && BY_FIELD.has(k))) || (t === seen.get(k) && !behind.has(k))) continue;
       const read = (x: string | undefined): unknown => (x === undefined ? undefined : JSON.parse(x));
       if (!changed(k)) {
         if (TOGETHER.some((l) => l.includes(k) && l.some(changed))) continue;
@@ -947,7 +965,10 @@ function saveBesideOtherTabs(text: string): void {
   // (only once saved: a full storage leaves them to be written next time)
   mine = now;
   forced.clear();
-  // (what another tab changed is still that, next time)
+  // (what another tab changed is still that, next time: also where that tab has since put back what was there at first,
+  // a word added and deleted again)
+  behind.clear();
+  for (const k of theirs) behind.add(k);
   for (const k of new Set([...now.keys(), ...seen.keys()])) if (!theirs.has(k)) { const v = now.get(k); if (v === undefined) seen.delete(k); else seen.set(k, v); }
 }
 
@@ -973,10 +994,13 @@ export function saveSettings(s: Settings, onError: (msg: string) => void = () =>
 /** Write settings waiting to be saved now (the window or page is going). */
 export async function flushSettings(): Promise<void> {
   const p = pending;
-  if (!p) return;
-  clearTimeout(p.timer);
-  pending = null;
-  await p.write();
+  if (p) {
+    clearTimeout(p.timer);
+    pending = null;
+    await p.write();
+  }
+  // (and one that has begun, which the closing window would cut short: not for ever, on a disk that doesn't answer)
+  await Promise.race([lastCommand, new Promise((r) => { setTimeout(r, 3000); })]);
 }
 
 /** Where the settings live, for the Hotkeys window. */

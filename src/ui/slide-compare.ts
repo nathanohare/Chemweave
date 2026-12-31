@@ -357,6 +357,7 @@ export class SlideComparePane {
       const gone = mine.slides[i];
       if (!mine.remove([i])) { this.host.flash("The presentation's last slide can't be deleted."); return false; }
       it.made = gone;
+      mine.dropTakenOut(gone, { uid: theirs.uid, refs: theirs.references });
     } else {
       const i = this.where(it.slide!);
       if (i < 0) return false;
@@ -364,6 +365,7 @@ export class SlideComparePane {
       if (!mine.replaceSlide(i, from(c.theirs))) return false;
       it.made = mine.slides[i];
       this.replaced.set(old, it.made);
+      mine.dropTakenOut(old, { uid: theirs.uid, refs: theirs.references });
     }
     it.state = 'accepted';
     return true;
@@ -391,7 +393,7 @@ export class SlideComparePane {
     const ids = new Map(coming.map((id, k) => [id, fresh[k]]));
     const earlier = yes ? this.taken() : [], before = yes ? this.linksNow() : new Map<number, number>();
     // (a References slide that lists them all goes in last: a reference stays in the list while a slide here still cites it)
-    const listsAll = (it: Item) => it.change.kind === 'changed' && this.theirs!.slides[it.change.theirs]?.refList?.which === 'all';
+    const listsAll = (it: Item) => it.change.kind !== 'deleted' && this.theirs!.slides[it.change.theirs]?.refList?.which === 'all';
     const order = [...this.items.filter((it) => !listsAll(it)), ...this.items.filter(listsAll)];
     const each = () => {
       for (const it of order) {

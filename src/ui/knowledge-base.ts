@@ -13,7 +13,7 @@ import { addCloseX } from './window-x';
 import { BUILT_IN_TABLES, LATER_ROWS, LATER_TABLES } from '../kb/data';
 import { explainPieces, glossaryEntry } from '../kb/glossary';
 import { CANONICAL_ROWS, COL_MAX, COL_MIN, LINKS_COL, PRESENT, filterValues, findRows, groupRows, inlineGroups, isCas, isKbTable, layoutId, looksLikeSmiles, moveColumn, orderColumns, parseUserTable, sortRows, tableTsv, type KbColumn, type KbLayout, type KbTable, type RowMatch } from '../kb/tables';
-import { bestSolventHeading, isNmrSolventName, isSolventHeading, looksDeuterated, matchSolvent, namesSolvent } from '../chem/nmr/known-peaks';
+import { bestSolventHeading, isNmrSolventName, isSolventHeading, listsNmrSolvents, looksDeuterated, matchSolvent, namesSolvent } from '../chem/nmr/known-peaks';
 import { showContextMenu } from './context-menu';
 import { ask } from './ask';
 import { drawToolsRow, type DrawToolsHost } from './draw-tools';
@@ -120,12 +120,12 @@ function solventColumn(t: KbTable): KbColumn | undefined {
   // (or one whose names all say they are deuterated, CD3NO2 and other solvents not listed)
   const firstCells = () => t.rows.map((r) => r?.[first.key]).filter((v): v is string => typeof v === 'string' && v.trim() !== '');
   const firstNamesSolvents = !!first && isSolventHeading(first.label)
-    && (t.rows.some((r) => isNmrSolventName(r?.[first.key])) || ((cs) => cs.length > 0 && cs.every(looksDeuterated))(firstCells()));
+    && (t.rows.some((r) => isNmrSolventName(r?.[first.key])) || listsNmrSolvents(firstCells()));
   const perSolvent = !firstNamesSolvents && (multiPerNucleus || shiftCols.some((c) => typeof c.label === 'string' && namesSolvent(c.label)));
   const isSolCol = (c: KbColumn) => !c.shift && !c.hidden && !c.picture && c.filter !== 'present' && isSolventHeading(c.label);
   // (the best such column, so a later Medium column never overrides an earlier Solvent one)
   // (a first column counts only when all it lists are NMR solvents: acetone, ethyl acetate and water (D2O) under "Solvent" are the impurities)
-  return bestSolventHeading(t, (c, k) => isSolCol(c) && (k > 0 || (!perSolvent && firstCells().every(looksDeuterated))))?.col;
+  return bestSolventHeading(t, (c, k) => isSolCol(c) && (k > 0 || (!perSolvent && listsNmrSolvents(firstCells()))))?.col;
 }
 
 export { matchSolvent };
@@ -670,6 +670,9 @@ export class KnowledgeBaseWindow {
 
   private canonicalRows(): Promise<void> {
     // (cleared after it is stored: a pass with nothing to do ends at once, and must not stay stored for the tables imported later)
+    // (one that couldn't be read is tried again at the next search: the engine may only have been starting again)
+    // (and what the searches found without it is searched for again)
+    if (!this.canonPass) for (const [s, c] of this.canon) if (c === null) { this.canon.delete(s); this.matchMemo.clear(); }
     this.canonPass ??= (async () => {
       // (again until nothing is left: a table imported while the pass runs is taken in too)
       for (;;) {
@@ -1036,6 +1039,10 @@ export class KnowledgeBaseWindow {
     const body = el('tbody');
     let next = 0;
     let looking = false;
+    // (one the chemistry engine could not read is in neither list; of the rows its filters leave, as the matches are)
+    const hits = new Set(rows.map((m) => m.row));
+    const missed = structure ? this.findIn(t, '', this.filtersFor(t)).filter(({ row: r }) => typeof r.smiles === 'string' && r.smiles.trim() && this.canon.get(r.smiles) === null && !hits.has(r)).length : 0;
+    const unread = missed ? `${missed === 1 ? 'The structure of 1 compound' : `The structures of ${missed} compounds`} could not be read, so ${missed === 1 ? 'it was' : 'they were'} not searched.` : '';
     this.moreRows = (n = MORE_ROWS) => {
       const end = Math.min(items.length, next + n);
       for (; next < end; next++) {
@@ -1048,14 +1055,15 @@ export class KnowledgeBaseWindow {
       }
       // (once: scrolling asks for more rows again and again)
       if (structure && next === rows.length && this.lookingInside && !looking) { looking = true; body.append(this.groupRow(span, 'Looking for compounds containing it…')); }
-      if (structure && next === rows.length && this.insideFailed && !looking) { looking = true; body.append(this.groupRow(span, 'Compounds containing it could not be looked for.')); }
+      if (structure && next === rows.length && this.insideFailed && !looking) { looking = true; body.append(this.groupRow(span, ['Compounds containing it could not be looked for.', unread].filter(Boolean).join(' '))); }
+      else if (structure && next === rows.length && unread && !this.lookingInside && !looking) { looking = true; body.append(this.groupRow(span, unread)); }
     };
     this.moreRows(FIRST_ROWS);
     const table = el('table', { className: 'refs-table kb-table' + (t.picture && !this.compact ? ' kb-pictures' : '') + (t.fit ? ' kb-fit' : '') + (this.compact ? ' kb-compact' : '') }, el('thead', {}, el('tr', {}, ...cols.map((c) => this.header(c, id, cols.map((x) => x.key))))), body);
     if (!rows.length) {
       const q = this.search.value.trim();
       const absent = this.absentSolvent(t);
-      const empty = el('p', { className: 'muted kb-empty', textContent: absent ? absent : this.lookingInside ? `Looking for compounds containing ${q}…` : this.queryCanon && this.insideFailed ? `Nothing in ${prettyChem(t.title)} matches ${q}. Compounds containing it could not be looked for. Search again to try once more.` : this.queryCanon ? `Nothing in ${prettyChem(t.title)} matches or contains ${q}.` : q ? `Nothing in ${prettyChem(t.title)} matches “${q}”.` : 'This table is empty.' });
+      const empty = el('p', { className: 'muted kb-empty', textContent: absent ? absent : this.lookingInside ? `Looking for compounds containing ${q}…` : this.queryCanon && this.insideFailed ? `Nothing in ${prettyChem(t.title)} matches ${q}. Compounds containing it could not be looked for. Search again to try once more.` : this.queryCanon ? `Nothing in ${prettyChem(t.title)} matches or contains ${q}.${unread ? ` ${unread}` : ''}` : q ? `Nothing in ${prettyChem(t.title)} matches “${q}”.` : 'This table is empty.' });
       this.wrap.replaceChildren(empty);
     } else if (t.matrix) this.wrap.replaceChildren(this.matrixEl(t, rows));
     else if (t.parts) this.wrap.replaceChildren(...this.partsEl(t, rows));
@@ -1329,10 +1337,14 @@ export class KnowledgeBaseWindow {
     this.sort = null;
     this.showList();
     this.showTable();
-    // (a structure searched for is looked for in the new rows too, with the new table still showing)
+    this.structureAgain();
+    this.host.flash(`Imported ${t.rows.length} rows into ${prettyChem(t.title)}.`);
+  }
+
+  /** A structure searched for is looked for again in the rows that came in (a table imported, here or in another window), with the table showing still showing. */
+  private structureAgain(): void {
     const q = this.search.value.trim();
     if (this.isStructure(q)) void this.smilesSearch(q, ++this.searchToken, true);
-    this.host.flash(`Imported ${t.rows.length} rows into ${prettyChem(t.title)}.`);
   }
 
   private async removeImported(): Promise<void> {
@@ -1348,5 +1360,7 @@ export class KnowledgeBaseWindow {
     this.sort = null;
     this.showList();
     this.showTable();
+    // (saving read the tables again: one imported in another window may have come in)
+    this.structureAgain();
   }
 }

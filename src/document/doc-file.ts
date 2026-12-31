@@ -13,7 +13,7 @@ import { setPart } from '../table';
 import { FigurePictures } from './figures';
 import { BOX_PAD, fieldTexts, innerObjects, newDocument, objectOffsets, ownParagraph, nextObjectId, noteStyle, runStyleOf, styleOf, type DocObject, type DocText, type HfKey } from './document';
 import { bodyAsZones, hfKeyFor, plainLook, zonesAsBody } from './hf-bodies';
-import { bibliography } from './references';
+import { bibliographies } from './references';
 import { changeSection, sectionsOf } from './sections';
 import { allowedEdit } from './protect';
 import { pageOfPlace, placeInside, withParas, type InnerPages, type PageOf } from './inner-objects';
@@ -286,6 +286,7 @@ export class DocFile {
       const m = tb?.pads[r]?.[c] ?? cellMargins(tab, r, c);
       return at && tb ? movedLayout(cl, at.x + tb.xs[c] + m.left, at.y + m.top + (tb.drop[r]?.[c] ?? 0) - cl.box.y1) : cl;
     };
+    ed.alone = () => ownParagraph({ runs: ed.t.runs, objects: this.t.objects });
     // tracked like the document's own text, and protected with it
     ed.track = this.ed.track;
     const made = this.withObject(id, (cur, x) => (cur?.kind === 'table' && cur.table.rows[r]?.[c] ? { ...cur, table: setPart(cur.table, { r, c }, { runs: x.runs, paras: storedParas(x.paras) }) } : null));
@@ -426,6 +427,7 @@ export class DocFile {
     // laid out as the page shows it (the document's own layout of it, so the caret is where the text is drawn)
     ed.layoutWith = () => this.layout().hfs.find((h) => h.page === page && h.kind === kind)?.whole
       ?? { lines: [], boxWidth: textW, box: { x1: 0, y1: 0, x2: 0, y2: 0 }, length: 0, measure: docMeasure };
+    ed.alone = () => ownParagraph({ runs: ed.t.runs, objects: this.t.objects });
     // (Word can track changes in headers; here they go in as typed)
     const made: Box['made'] = (x) => {
       const cur = sectionsOf(this.t)[section]?.hf;
@@ -609,7 +611,7 @@ export class DocFile {
     const whole = this.printLayout(review), numbers = whole.paraTops.map((pt) => whole.pages[pt.page]?.number ?? '');
     const gone = hasChangesAnywhere(this.t) ? (r: TextRun) => goneInView(r, review) : undefined;
     l.fieldsFrom = fieldTexts(this.t, pageOfPlace(numbers, l.innerPagesOf(this.t, whole)), whole.pages.length, gone);
-    l.entriesFrom = bibliography(this.t, gone);
+    l.entriesFrom = bibliographies(this.t, gone);
     l.partOf(this.t, whole);
     return l.layout(t);
   }

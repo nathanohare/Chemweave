@@ -375,7 +375,13 @@ function readGaussian(text: string, name: string): QmResult {
   // (the last job stopped early when it has no Normal termination of its own; only its end is
   // searched, as in gaussianFinished)
   const last = jobs[jobs.length - 1];
-  return combineJobs(jobs.map((t) => readGaussianJob(t, name)), !gaussianFinished(text), !last.slice(-4000).includes('Normal termination of Gaussian'));
+  return combineJobs(jobs.map((t, i) => readGaussianJob(t, name, i < jobs.length - 1 && endedWell(t))), !gaussianFinished(text), !last.slice(-4000).includes('Normal termination of Gaussian'));
+}
+
+/** Whether a job with another after it in its log ended normally: its text goes on to the next one's route ("Link1:  Proceeding to internal job step number 2"). */
+function endedWell(job: string): boolean {
+  const normal = job.lastIndexOf('Normal termination of Gaussian');
+  return normal >= 0 && !job.includes('Error termination', normal);
 }
 
 /**
@@ -419,14 +425,14 @@ const realAtoms = (atoms: QmAtom[]): QmAtom[] => (atoms.some((a) => a.el === 'X'
 
 /**
  * The atoms an input lists as a formula key: lines up to `ends`, each starting with a symbol in any case, perhaps with a label ("H1",
- * "C(Iso=13)", "C-CA-0.1"). Dummy and ghost atoms (X, Bq, DA, "H-Bq", ORCA's "H:") are none. '' when any line is something else, as
+ * "C(Iso=13)", "C-CA-0.1"). Dummy and ghost atoms (X, Bq, DA, "H-Bq", "H1-Bq", "H(Iso=2)-Bq", ORCA's "H:") are none. '' when any line is something else, as
  * part of a list would be another molecule's formula.
  */
 function listedKey(lines: Iterable<string>, ends: RegExp): string {
   const n = new Map<string, number>();
   for (const l of lines) {
     if (ends.test(l)) return countsKey(n);
-    const m = /^\s*([A-Za-z]{1,2})(?![A-Za-z])(\s?:|-Bq)?/i.exec(l);
+    const m = /^\s*([A-Za-z]{1,2})(?![A-Za-z])(\d{0,6}(?:\s{0,8}:|(?:\([^()]{0,60}\))?-Bq(?![A-Za-z])))?/i.exec(l);
     if (!m) return '';
     const el = m[1][0].toUpperCase() + m[1].slice(1).toLowerCase();
     if (m[2] || /^(?:X|Xx|Bq|Da)$/.test(el)) continue;
@@ -637,7 +643,7 @@ function combineJobs(all: QmResult[], unfinished: boolean, lastStopped = unfinis
   // (the last job's that gives an energy: one that stopped before it says nothing worth having)
   const latest = [...all].reverse(), sized = (key: string): number => key.split(' ').reduce((n, x) => n + Number(x.replace(/^\D+/, '')), 0);
   const ref = latest.filter((p) => p.scf !== null).map(moleculeKey).find(Boolean) ?? latest.map(moleculeKey).find(Boolean) ?? '';
-  const refSize = ref ? sized(ref) : latest.find((p) => p.atomCount !== undefined)?.atomCount;
+  const refSize = ref ? sized(ref) : (latest.find((p) => p.scf !== null && p.atomCount !== undefined) ?? latest.find((p) => p.atomCount !== undefined))?.atomCount;
   /** Whether a job with no coordinates is on the molecule, as far as it says. */
   const maybe = (p: QmResult): boolean => (p.made ? p.made === ref : p.atomCount === undefined || refSize === undefined || p.atomCount === refSize);
   // The molecule: the last job's formula, and among the jobs of that formula, the bonds most of them
@@ -806,8 +812,8 @@ function tLine(text: string): (typeof POST_SCF)[number] | undefined {
 /** "a" or "an" before a method's name read letter by letter (an MP2, an ONIOM, a CCSD(T), a G4). */
 const article = (name: string) => (/^[AEFHILMNORSX]/.test(name) ? 'an' : 'a');
 
-/** One Gaussian job (a whole log, or one --Link1-- job of it). */
-function readGaussianJob(text: string, name: string): QmResult {
+/** One Gaussian job (a whole log, or one --Link1-- job of it); `ended`: known to have ended normally. */
+function readGaussianJob(text: string, name: string, ended = false): QmResult {
   // (with the exponent a semiempirical job prints its small energies with: "E(RPM6) = -0.95E-01")
   let scf = fortran(lastAt(text, 'SCF Done:', /SCF Done:\s+E\([^)]*\)\s*=\s*(-?(?:\d+\.\d+|\.\d+)(?:[DdEe][+-]?\d+)?)/));
   let free = fortran(lastAt(text, 'Sum of electronic and thermal Free Energies=', line('Sum of electronic and thermal Free Energies=')));
@@ -890,8 +896,10 @@ function readGaussianJob(text: string, name: string): QmResult {
   const freqAt = text.lastIndexOf('Harmonic frequencies');
   if (freqAt >= 0) imaginary = [...text.slice(freqAt).matchAll(/Frequencies --\s+(\S[^\n]*)/g)].flatMap((m) => m[1].trim().split(/\s+/).map(Number)).filter((f) => f < 0).length;
   // (a job that stopped early may have moved the atoms on after the energy taken: the geometry is the one that energy is of)
-  const finished = gaussianFinished(text), own = finished || energyAt < 0 ? [] : gaussianGeometry(text, energyAt);
-  const atoms = own.length ? own : gaussianGeometry(text);
+  // (one that moves the atoms and prints none before that energy says nothing of its geometry: a later one is another step's)
+  const finished = ended || gaussianFinished(text), moves = routeWords(route, true).some((w) => /^(?:[fp]?opt|irc|ircmax|scan)(?:$|[=(])/i.test(w));
+  const own = finished || energyAt < 0 ? [] : gaussianGeometry(text, energyAt);
+  const atoms = own.length || (moves && !finished && energyAt >= 0) ? own : gaussianGeometry(text);
   // (the first such line: ONIOM prints one for each layer after the whole system's)
   const cm = /Charge\s*=\s*(-?\d+)\s+Multiplicity\s*=\s*(\d+)/.exec(text);
   let theory = routeLine && !(comp && missing) ? gaussianTheory(routeLine) : '';
@@ -901,7 +909,7 @@ function readGaussianJob(text: string, name: string): QmResult {
   return {
     program: 'Gaussian', name, scf, enthalpy, free, imaginary,
     theory, atoms, ...(atoms.length ? {} : gaussianMade(text)), unfinished: !finished,
-    ...(routeWords(route, true).some((w) => /^(?:[fp]?opt|irc|ircmax|scan)(?:$|[=(])/i.test(w)) ? { movesGeometry: true } : {}),
+    ...(moves ? { movesGeometry: true } : {}),
     ...(energyFrom ? { energyFrom } : {}), ...(missing ? { missing } : {}), ...(note ? { note } : {}),
     ...(cm ? { charge: Number(cm[1]), multiplicity: Number(cm[2]) } : {}),
     ...(excited && energyFrom?.endsWith('excited-state') ? { excitedRoot: root.root, excitedSpin: root.spin } : {}),
@@ -953,7 +961,7 @@ function basisName(b: string): string {
 
 const solventName = (s: string): string => {
   const l = s.toLowerCase().replace(/["']/g, '');
-  const known: Record<string, string> = { thf: 'THF', tetrahydrofuran: 'THF', water: 'water', h2o: 'water', dichloromethane: 'CH₂Cl₂', ch2cl2: 'CH₂Cl₂', dcm: 'CH₂Cl₂', toluene: 'toluene', benzene: 'benzene', acetonitrile: 'MeCN', mecn: 'MeCN', ch3cn: 'MeCN', methanol: 'MeOH', ch3oh: 'MeOH', ethanol: 'EtOH', dmso: 'DMSO', dimethylsulfoxide: 'DMSO', dmf: 'DMF', 'n,n-dimethylformamide': 'DMF', chloroform: 'CHCl₃', chcl3: 'CHCl₃', diethylether: 'Et₂O', hexane: 'hexane', 'n-hexane': 'hexane', '1,4-dioxane': 'dioxane', dioxane: 'dioxane', acetone: 'acetone' };
+  const known: Record<string, string> = { thf: 'THF', tetrahydrofuran: 'THF', water: 'water', h2o: 'water', dichloromethane: 'CH₂Cl₂', ch2cl2: 'CH₂Cl₂', dcm: 'CH₂Cl₂', toluene: 'toluene', 'a,a,a-trifluorotoluene': 'PhCF₃', trifluorotoluene: 'PhCF₃', benzotrifluoride: 'PhCF₃', benzene: 'benzene', acetonitrile: 'MeCN', mecn: 'MeCN', ch3cn: 'MeCN', methanol: 'MeOH', ch3oh: 'MeOH', ethanol: 'EtOH', dmso: 'DMSO', dimethylsulfoxide: 'DMSO', dmf: 'DMF', 'n,n-dimethylformamide': 'DMF', chloroform: 'CHCl₃', chcl3: 'CHCl₃', diethylether: 'Et₂O', hexane: 'hexane', 'n-hexane': 'hexane', '1,4-dioxane': 'dioxane', dioxane: 'dioxane', acetone: 'acetone' };
   return known[l] ?? l;
 };
 
@@ -1010,7 +1018,7 @@ export function gaussianTheory(route: string): string {
   if (scrf !== null) {
     const model = /\bsmd\b/i.test(scrf) ? 'SMD' : /\bcpcm\b/i.test(scrf) ? 'CPCM' : 'PCM';
     // (a name with a comma of its own, n,n-DiMethylFormamide or 1,4-Dioxane)
-    const s = /solvent\s*=\s*((?:n,n|(?:(?:cis|trans|[ez])-)?\d(?:,\d){1,5})-[^,)\s]+|[a-z]{1,40}-s,s-[^,)\s]+|[^,)\s]+)/i.exec(scrf)?.[1];
+    const s = /solvent\s*=\s*["']?((?:n,n|a,a,a|(?:(?:cis|trans|[ez])-)?\d(?:,\d){1,5})-[^,)\s]+|[a-z]{1,40}-s,s-[^,)\s]+|[^,)\s]+)/i.exec(scrf)?.[1];
     // scrf=check (checkpoint, chk) takes the solvent from the checkpoint file and scrf=read from the
     // input after the molecule, so neither is water unless it says so: the model alone (PCM when
     // none is named), so the job doesn't read as gas phase
@@ -1121,14 +1129,16 @@ function readOrca(text: string, name: string): QmResult {
   }
   // one job (or jobs whose banners weren't found: the last job's level, as its energy is the last)
   // (each job's charge and multiplicity from its coordinates line, * xyz 0 1 or * xyzfile 1 2 …)
-  const states = inputs.map(orcaState);
+  // (one that says none, a $new_job on the coordinates before it, has those of the job before)
+  const states: ReturnType<typeof orcaState>[] = [];
+  for (const l of inputs) states.push({ ...states.at(-1), ...orcaState(l) });
   const moves = inputs.map(orcaMoves);
   const blocks = inputs.map(orcaExcitedBlock);
   // (with no banners the excited states printed may be an earlier job's, so only the last job's own block tells)
   // (an output that stopped before the banner of a second job is the first job's: only that one ran)
   if (inputs.length < 2 || !banners.length) {
     const ran = unfinished ? 0 : inputs.length - 1;
-    return { ...orcaExcited(readOrcaJob(text, name, theories[ran], unfinished), inputs.length < 2 || unfinished ? text : '', blocks[ran]), ...states[ran], ...(moves[ran] ? { movesGeometry: true } : {}), unfinished };
+    return { ...orcaExcited(readOrcaJob(text, name, theories[ran], unfinished, moves[ran]), inputs.length < 2 || unfinished ? text : '', blocks[ran]), ...states[ran], ...(moves[ran] ? { movesGeometry: true } : {}), unfinished };
   }
   // Each job at the level its banner's number names. Whether job 1 has a banner of its own isn't
   // relied on: text before the first banner is job 1 when that banner is a later job's, and only
@@ -1146,7 +1156,7 @@ function readOrca(text: string, name: string): QmResult {
     const k = Math.max(0, Math.min(j.n - 1, theories.length - 1));
     // (a job without a block of its own that prints excited states has the block of a job before it)
     const from = lastBlock[k] ?? null;
-    const one = readOrcaJob(j.text, name, theories[k], unfinished && at === jobs.length - 1);
+    const one = readOrcaJob(j.text, name, theories[k], unfinished && at === jobs.length - 1, moves[k]);
     return { ...orcaExcited(one, j.text, blocks[k], from), ...(one.atoms.length ? {} : madeOf(k, j.text)), ...states[k], ...(moves[k] ? { movesGeometry: true } : {}) };
   }), unfinished);
 }
@@ -1189,7 +1199,9 @@ function orcaExcited(r: QmResult, text: string, own: OrcaExcitedBlock | null, bl
   const kind = b.flip ? (hf ? 'SF-CIS' : 'SF-TD-DFT') : hf ? (b.tda ? 'CIS' : 'TD-HF') : 'TD-DFT';
   const theory = b.flip ? r.theory && `SF-TD-${r.theory}` : excitedTheory(r.theory, kind);
   if (r.scf === null) return { ...r, theory };
-  const at = text.lastIndexOf('CIS/TD-DFT TOTAL ENERGY'), sum = at < 0 ? '' : text.slice(at, at + 600);
+  // (the lines before the energy taken: a stopped optimization may have printed those of its next step)
+  const taken = text.lastIndexOf('FINAL SINGLE POINT ENERGY'), upTo = r.unfinished && taken >= 0 ? text.slice(0, taken) : text;
+  const at = upTo.lastIndexOf('CIS/TD-DFT TOTAL ENERGY'), sum = at < 0 ? '' : text.slice(at, at + 600);
   const ground = fortran(/E\(SCF\)\s*=\s*(-?\d+\.\d+)/.exec(sum)), gap = /\bDE\([^)\n]*\)\s*=\s*(-?\d+\.\d+)\s*Eh(?:\s*\(Root\s+(\d+)\))?/.exec(sum);
   if (ground !== null && gap) {
     // (a dispersion correction is added to the energy after these lines)
@@ -1197,7 +1209,7 @@ function orcaExcited(r: QmResult, text: string, own: OrcaExcitedBlock | null, bl
     if (Math.abs(over) < Math.abs(over - Number(gap[1]))) return r;
   }
   // (FollowIRoot: the root changes when states cross in an optimization, and the last one printed is the energy's)
-  const now = last(text, /The IROOT now is:[ .]*(\d+)/);
+  const now = last(upTo, /The IROOT now is:[ .]*(\d+)/);
   const out: QmResult = { ...r, theory, energyFrom: `${kind} excited-state`, excitedRoot: now ? Number(now[1]) : Number(gap?.[2] ?? b.root), excitedSpin: b.spin };
   if (r.free === null && r.enthalpy === null) return out;
   // the thermochemistry says which electronic energy it is built on: with the ground state's, its enthalpy,
@@ -1215,17 +1227,24 @@ function orcaMoves(input: string[]): boolean {
   return input.some((l) => (/^\s*!/.test(l) && orcaWords(orcaComments(l.replace(/^\s*!/, ''))).some((w) => ORCA_MOVE.test(w))) || /^\s*(?:%geom\s(?:.*\s)?)?scan\b/i.test(l));
 }
 
-/** An ORCA job's charge and multiplicity, from its input's coordinates line (* xyz 0 1), if it has one. */
+/** An ORCA job's charge and multiplicity, from its input's coordinates line (* xyz 0 1) or its %coords block, if it has one. */
 function orcaState(input: string[]): Pick<QmResult, 'charge' | 'multiplicity'> {
   for (const l of input) {
     const m = /^\s*\*\s*(?:xyz|xyzfile|int|internal|gzmt|gzmtfile|pdbfile)\s+(-?\d+)\s+(\d+)/i.exec(l);
     if (m) return { charge: Number(m[1]), multiplicity: Number(m[2]) };
   }
+  const from = input.findIndex((l) => /^\s*%coords\b/i.test(l));
+  if (from >= 0) {
+    // (they stand before its list of atoms)
+    const rest = input.slice(from, from + 12).map(orcaComments), stop = rest.findIndex((l, i) => i > 0 && /^\s*(?:end|coords)\b/i.test(l));
+    const block = rest.slice(0, stop < 0 ? undefined : stop).join('\n'), charge = /\bcharge[\s=]+(-?\d+)/i.exec(block), mult = /\bmult[\s=]+(\d+)/i.exec(block);
+    return { ...(charge ? { charge: Number(charge[1]) } : {}), ...(mult ? { multiplicity: Number(mult[1]) } : {}) };
+  }
   return {};
 }
 
-/** One ORCA job, at the level of theory given; `stopped`: it did not run to its end. */
-function readOrcaJob(text: string, name: string, theory: string, stopped = false): QmResult {
+/** One ORCA job, at the level of theory given; `stopped`: it did not run to its end; `moves`: it moves the atoms. */
+function readOrcaJob(text: string, name: string, theory: string, stopped = false, moves = false): QmResult {
   // (an exponent read too, as in the Gaussian lines)
   const final = last(text, /FINAL SINGLE POINT ENERGY\s+(-?(?:\d+\.\d+|\.\d+)(?:[DdEe][+-]?\d+)?)/), scf = fortran(final);
   const free = fortran(last(text, /Final Gibbs free energy\s+\.\.\.\s+(-?(?:\d+\.\d+|\.\d+)(?:[DdEe][+-]?\d+)?)/));
@@ -1234,7 +1253,7 @@ function readOrcaJob(text: string, name: string, theory: string, stopped = false
   const imaginary = fAt < 0 ? null : (text.slice(fAt, text.indexOf('NORMAL MODES', fAt) > 0 ? text.indexOf('NORMAL MODES', fAt) : undefined).match(/\*\*\*imaginary mode\*\*\*/g) ?? []).length;
   // (as in readGaussianJob: the geometry the energy is of)
   const own = stopped && final ? orcaGeometry(text, final.index) : [];
-  return { program: 'ORCA', name, scf, enthalpy, free, imaginary, theory, atoms: own.length ? own : orcaGeometry(text), unfinished: !/ORCA TERMINATED NORMALLY/.test(text.slice(-4000)) };
+  return { program: 'ORCA', name, scf, enthalpy, free, imaginary, theory, atoms: own.length || (stopped && moves && final) ? own : orcaGeometry(text), unfinished: !/ORCA TERMINATED NORMALLY/.test(text.slice(-4000)) };
 }
 
 /** The input file's lines (as echoed in the output) → the level of theory. */
@@ -1368,9 +1387,12 @@ function orcaGeometry(text: string, before = text.length): QmAtom[] {
   const out: QmAtom[] = [];
   for (const l of text.slice(at).split(/\r?\n/).slice(2)) {
     const p = l.trim().split(/\s+/);
-    if (p.length !== 4 || !/^[A-Z][a-z]?$/.test(p[0])) break;
-    const [x, y, z] = p.slice(1).map(Number);
+    // (a dummy atom, DA, and a ghost atom, C: or "C :", are places with no nucleus: passed over, and the atoms after them read)
+    const ghost = p[0] === 'DA' || /^[A-Z][a-z]?:$/.test(p[0]) || (p.length === 5 && p[1] === ':' && /^[A-Z][a-z]?$/.test(p[0]));
+    if (p.length !== (p[1] === ':' ? 5 : 4) || (!ghost && !/^[A-Z][a-z]?$/.test(p[0]))) break;
+    const [x, y, z] = p.slice(-3).map(Number);
     if (![x, y, z].every(Number.isFinite)) break;
+    if (ghost) continue;
     out.push({ el: p[0], x, y, z });
   }
   return out;

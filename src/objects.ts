@@ -8,6 +8,7 @@ import { Vec, Rect, add, sub, mul, perp, dist, dot, len, norm, angleOf, fromAngl
 import { inkLine, lineNear } from './design/ink';
 import { flatten, isInkId, moveSteps, shapeOutline, insideOutline, distToOutline, ports } from './design/geo';
 import { cropFraction } from './render/crop';
+import { pathPoints } from './arrow-path';
 
 // ------------------------------------------------------------------ arrows
 
@@ -305,6 +306,8 @@ export function bezPathAt(pts: Vec[], t: number): Vec {
 /** A run of cubic curves (as bezPoints gives it) as a line of short straight pieces, `per` to a curve. */
 export function sampleBez(pts: Vec[], per = 48): Vec[] {
   const n = (pts.length - 1) / 3;
+  // (one of thousands of curves, each short, in fewer pieces: at most about 20,000, or 4 to a curve)
+  if (n * per > 20_000) per = Math.max(Math.min(4, per), Math.floor(20_000 / n));
   const out: Vec[] = [];
   for (let i = 0; i <= n * per; i++) out.push(bezPathAt(pts, i / per));
   return out;
@@ -350,7 +353,8 @@ export function shapePorts(s: Shape): Vec[] | null {
 export function gluePoint(s: Shape, port: number): Vec {
   const p = shapePorts(s);
   if (!p) return { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
-  return p[Math.max(0, Math.min(p.length - 1, port))];
+  // (a damaged file's port may be no whole number)
+  return p[Math.max(0, Math.min(p.length - 1, Math.floor(port) || 0))];
 }
 
 /** The connection point nearest `p` within `tol`, on any shape that has them (the top one first). */
@@ -362,7 +366,8 @@ export function portNear(shapes: Iterable<Shape>, p: Vec, tol: number, skip?: nu
     if (!ps) continue;
     ps.forEach((q, i) => {
       const d = dist(q, p);
-      if (d <= tol && d < bd) { bd = d; best = { shape: s.id, port: i, at: q }; }
+      // (as near but for rounding is as near: the top shape's point)
+      if (d <= tol && d < bd - 1e-6) { bd = d; best = { shape: s.id, port: i, at: q }; }
     });
   }
   return best;
@@ -421,8 +426,9 @@ export function elbowRoute(r: Curve, turnOf?: TurnOf): Vec[] {
   return out;
 }
 
-/** Point halfway along an arrow (on the arc, for curved arrows). */
-export function arrowMid(r: Curve): Vec {
+/** Point halfway along an arrow (on the arc, for curved arrows; on its route, for an elbow connector: elbowRoute, which `turnOf` is for). */
+export function arrowMid(r: Curve, turnOf?: TurnOf): Vec {
+  if (isElbow(r)) return polylineAt(elbowRoute(r, turnOf), 0.5).at;
   const bz = bezPoints(r);
   if (bz) return bezPathAt(bz, (bz.length - 1) / 6);
   if (!r.sweep) return mul(add(r.tail, r.head), 0.5);
@@ -478,11 +484,34 @@ const waveReach = (r: Pick<Arrow, 'line' | 'lineWidth' | 'equilibrium' | 'shaftS
 export function arrowBox(r: Arrow, turnOf?: TurnOf, lineWidth = 2): Rect {
   // (a bent double arrow's outer shaft and its head stick out past the curve by both; a wavy line's waves by 2.5 line widths)
   const pad = (isCurved(r) ? r.headWidth + shaftOffset(r) : Math.max(r.headWidth, shaftOffset(r))) + 1 + 1.25 * waveReach(r, lineWidth);
-  return padRect(boxOf(arrowPoints(r, 24, turnOf)), pad);
+  // (a retrosynthetic arrow's arms reach past its shafts by the head's width)
+  return padRect(boxOf(arrowPoints(r, 24, turnOf)), r.shaftSpacing && !r.equilibrium && !isCurved(r) ? pad + Math.min(r.headWidth, shaftOffset(r)) : pad);
+}
+
+/** Whether `p` is on one of the two barbs of an equilibrium arrow, which stand out past its shafts: one at its head, one at its tail on the other side. */
+function onBarbs(r: Arrow, p: Vec, tol: number): boolean {
+  const pts = arrowPoints(r, 24);
+  // (a short straight arrow's heads are shortened as its shaft is)
+  const back = isCurved(r) ? r.headLength : Math.min(r.headLength, 0.6 * dist(r.head, r.tail));
+  return [pts, [...pts].reverse()].some((l) => {
+    const tip = l[l.length - 1], d = norm(sub(tip, l[l.length - 2])), out = perp(d);
+    return distToSegment(p, sub(tip, mul(out, shaftOffset(r))), sub(sub(tip, mul(d, back)), mul(out, shaftOffset(r) + r.headWidth))) <= tol;
+  });
+}
+
+/** Whether `p` is on one of the two arms of a retrosynthetic arrow's open head, which reach past its shafts by the head's width. */
+function onArms(r: Arrow, p: Vec, tol: number): boolean {
+  const l = dist(r.head, r.tail);
+  if (l < 0.1) return false;
+  const path = isCurved(r) ? pathPoints(r) : null, back = sub(r.head, path ? bezPathAt(path, bezHeadBack(path, r.headLength, false)) : r.tail);
+  const d = norm(back), hl = Math.min(r.headLength, path ? len(back) : 0.6 * l), out = mul(perp(d), shaftOffset(r) + r.headWidth), base = sub(r.head, mul(d, hl));
+  return [out, mul(out, -1)].some((x) => distToSegment(p, add(base, x), r.head) <= tol);
 }
 
 /** Whether a click at `p` is on the arrow. `lineWidth`: the drawing's own, for an arrow with none. */
 export function arrowHit(r: Arrow, p: Vec, tol: number, turnOf?: TurnOf, lineWidth = 0): boolean {
+  if (r.equilibrium && !isElbow(r) && onBarbs(r, p, tol)) return true;
+  if (r.shaftSpacing && !r.equilibrium && onArms(r, p, tol)) return true;
   tol += waveReach(r, lineWidth);
   if (isElbow(r)) {
     const pts = elbowRoute(r, turnOf);

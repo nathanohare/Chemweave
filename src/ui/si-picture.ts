@@ -5,6 +5,7 @@
 // the project. Each gives the picture's path in the section's folder (images/…).
 
 import type { Contents, Doc } from '../model';
+import { asPrinted, pictureMime } from '../render/images';
 import type { Pasted } from '../io/clipboard';
 import type { DocStyle } from '../style';
 import type { Made, SiProject, SiSection } from '../si/project';
@@ -87,11 +88,11 @@ export class SiPictures {
   }
 
   /** A picture chosen with `deferWrite` (`got`: what its method gave), written now: its path in the section's folder. With `made`, which gets the files written, it is kept, to be written again when the save it is part of fails. */
-  writePending(got: string, made?: Made): Promise<string> {
+  writePending(got: string, made?: Made, section = this.host.section): Promise<string> {
     const p = this.pending.get(got);
     if (!p) return Promise.reject(new Error('No picture was chosen.'));
     if (!made) this.pending.delete(got);
-    return this.host.project.addSectionPicture(this.host.section, p.name, p.bytes, p.others, made);
+    return this.host.project.addSectionPicture(section, p.name, p.bytes, p.others, made);
   }
 
   /** A picture file chosen (PNG, JPG, SVG or PDF); null when none was. */
@@ -182,6 +183,7 @@ export class SiPictures {
         const got = await (await import('./si-crop')).editedPicture(rel, bytes, edit, Math.max(maxPx?.w ?? 0, maxPx?.h ?? 0, 400) * 2).catch(() => null);
         if (got) { data = got.bytes; type = got.mime; }
       }
+      ({ bytes: data, mime: type } = await asPrinted(data, pictureMime(name, data) ?? type));
       // (the editor repainted or left the page while the file was read: no URL is made to be forgotten)
       if (Object.isFrozen(urls)) return;
       const url = URL.createObjectURL(new Blob([data as BlobPart], { type }));
@@ -191,6 +193,7 @@ export class SiPictures {
       img.alt = name;
       if (maxPx) { img.style.maxWidth = `${maxPx.w}px`; img.style.maxHeight = `${maxPx.h}px`; }
       // (about the printed size, at half of it in a table's grid)
+      if (widthCm > 0) img.style.objectFit = 'contain';
       if (widthCm > 0) img.style.width = `${Math.round((widthCm / 2.54) * 96 * (maxPx ? 1 : 0.5))}px`;
       box.append(img);
     });

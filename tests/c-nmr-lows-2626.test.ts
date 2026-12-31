@@ -309,4 +309,25 @@ describe('a comparison made again in the background', () => {
     await settle();
     expect(shifts()).toEqual([3.65, 1.2]);
   });
+  it('is made with the prediction shown, when that changed while a pressed Check was at work', async () => {
+    const held: (() => void)[] = [];
+    let hold = true;
+    const p = panelSetup([ethanol], { importedTables: () => (hold ? new Promise<null>((done) => { held.push(() => done(null)); }) : Promise.resolve(null)) } as unknown as Partial<NmrHost>);
+    type Inner = { checkState(i: number, m: boolean): { solvent?: string; results: Map<string, unknown> }; shown: Map<number, { solvent: string }> };
+    const inner = p.nmr as unknown as Inner;
+    await settle();
+    p.press('.nmr-check');
+    p.paste('1H NMR (400 MHz) δ 3.70 (m, 2H), 1.22 (t, 3H)');
+    p.press('.ck-run');
+    await settle();
+    expect(held.length).toBe(1);
+    // (another prediction of the same structure is shown meanwhile)
+    const was = inner.shown.get(0)!;
+    inner.shown.set(0, { ...was, solvent: 'DMSO-d6' });
+    hold = false;
+    held[0]();
+    await settle();
+    expect(inner.checkState(0, false).solvent).toBe('DMSO-d6');
+    expect(inner.checkState(0, false).results.size).toBe(1);
+  });
 });

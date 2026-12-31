@@ -3,7 +3,7 @@
 // 100%; the caller scales the canvas. Titles take simple sub- and superscripts: k_{obs}, s^{−1}.
 
 import type { Chart, ChartAxis, CategoryPick, Series, SeriesData, MarkerShape } from '../sheet/chart';
-import { niceTicks, logTicks, chartPalette, chartInk, CHART_TEXT, isXY, hasLevels, catTexts, pieShareFormat, doughnutHole, comboAs, onSecondAxis, hasBubble, titleRunsOf, titleMarkup, textRuns, type MarkupRun, type TitleRun } from '../sheet/chart';
+import { niceTicks, logTicks, chartPalette, chartInk, CHART_TEXT, isXY, hasLevels, catTexts, pieShareFormat, sliceAngle, doughnutHole, comboAs, onSecondAxis, hasBubble, titleRunsOf, titleMarkup, textRuns, type MarkupRun, type TitleRun } from '../sheet/chart';
 import type { Piece } from '../sheet/cell-text';
 import { histogram, boxGroups } from '../sheet/chart-stats';
 import { bandAt, drawDecomp, drawSankey, drawTreemap, type Pen } from './level-charts';
@@ -13,6 +13,7 @@ import { cssFamily } from '../text/layout';
 import { formatValue, generalNumber } from '../sheet/numfmt';
 import { VectorContext, Item, Seg } from './vector';
 import { itemsToSvg } from './svg';
+import { pushAll } from '../io/min-max';
 
 // smallest and largest of a series (Math.min(...xs) overflows the stack for very long ones)
 const least = (xs: number[]) => xs.reduce((a, b) => (b < a ? b : a), Infinity);
@@ -389,8 +390,18 @@ function thinned(ctx: Ctx, pts: [number, number][], dashed = false): [number, nu
     }
     let low = i, high = i;
     for (let j = i + 1; j <= end; j++) { if (pts[j][1] < pts[low][1]) low = j; if (pts[j][1] > pts[high][1]) high = j; }
-    return [...new Set(low < high ? [i, low, high, end] : [i, high, low, end])].map((j) => pts[j]);
+    const kept = [...new Set(low < high ? [i, low, high, end] : [i, high, low, end])].map((j) => pts[j]);
+    // (nor a staircase, whose steps are longer than the straight way up them)
+    if (dashed && lengthOf(pts, i, end) > 1.001 * lengthOf(kept, 0, kept.length - 1)) return null;
+    return kept;
   });
+}
+
+/** The length of a line from one of its points to a later one. */
+function lengthOf(pts: [number, number][], from: number, to: number): number {
+  let sum = 0;
+  for (let j = from + 1; j <= to; j++) sum += Math.hypot(pts[j][0] - pts[j - 1][0], pts[j][1] - pts[j - 1][1]);
+  return sum;
 }
 
 /** The points kept of a run under an area's edge. */
@@ -480,9 +491,9 @@ function polyline(ctx: Ctx, all: [number, number][], box: Box, dashed = false): 
 }
 
 /** Points along a smooth curve through points (Catmull–Rom), for smoothed lines. */
-function smoothPoints(pts: [number, number][]): [number, number][] {
+function smoothPoints(pts: [number, number][], from = 0, to = pts.length - 1): [number, number][] {
   const out: [number, number][] = [];
-  for (let i = 0; i < pts.length - 1; i++) {
+  for (let i = from; i < to; i++) {
     const p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[Math.min(pts.length - 1, i + 2)];
     if (![p1, p2].every((p) => Number.isFinite(p[0]) && Number.isFinite(p[1]))) { out.push(p1, [NaN, NaN]); continue; }
     const q0 = Number.isFinite(p0[1]) ? p0 : p1, q3 = Number.isFinite(p3[1]) ? p3 : p2;
@@ -492,7 +503,21 @@ function smoothPoints(pts: [number, number][]): [number, number][] {
       out.push([f(q0[0], p1[0], p2[0], q3[0]), f(q0[1], p1[1], p2[1], q3[1])]);
     }
   }
-  if (pts.length) out.push(pts[pts.length - 1]);
+  if (pts.length) out.push(pts[to]);
+  return out;
+}
+
+/** The points a smooth curve is made through at a time. */
+const SMOOTHED_AT_ONCE = 5000;
+/** A smooth curve through points as it is drawn: of a long one, a part at a time is made and thinned, so its twelve steps between points are never all held. */
+function smoothLine(ctx: Ctx, pts: [number, number][], dashed: boolean): [number, number][] {
+  if (pts.length <= SMOOTHED_AT_ONCE) return smoothPoints(pts);
+  const out: [number, number][] = [];
+  for (let from = 0; from < pts.length - 1; from += SMOOTHED_AT_ONCE) { // bounded: by the number of points, SMOOTHED_AT_ONCE at a time
+    // (each part starts on the point the one before it ended on)
+    if (from) out.pop();
+    pushAll(out, thinned(ctx, smoothPoints(pts, from, Math.min(pts.length - 1, from + SMOOTHED_AT_ONCE)), dashed));
+  }
   return out;
 }
 
@@ -602,7 +627,8 @@ function pairedXs(d: SeriesData): number[] {
 export function chartFits(chart: Chart, data: SeriesData[]): (Fit | null)[] {
   return chart.series.map((s, i) => {
     const d = data[i];
-    if (!s.fit || !d || !FITTED.has(chart.kind)) return null;
+    // (x values that are words, digits typed as text too, stand at 1, 2, 3: a rate or a slope of those would be of no value in the cells)
+    if (!s.fit || !d || d.words || !FITTED.has(chart.kind)) return null;
     const xs = isXY(chart.kind) ? d.xs : d.ys.map((_, j) => j + 1);
     // (a bubble that isn't drawn is no point of the line, so the line shown is that of the bubbles shown)
     const ys = d.sizes ? d.ys.map((y, j) => (hasBubble(d, j) ? y : NaN)) : d.ys;
@@ -940,21 +966,28 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   // fitted lines reach beyond the data when asked
   // (where no number has a place on a log axis, the curves are all there is)
   const none = { l: lim.l[0] === Infinity, r: lim.r[0] === Infinity };
-  chart.series.forEach((s, i) => {
-    const f = fits[i];
-    if (!f || !s.fit) return;
+  const spans = chart.series.map((s, i): [number, number] | null => {
+    if (!fits[i] || !s.fit) return null;
     const xs = xy ? pairedXs(data[i]) : data[i].ys.map((_, j) => j + 1);
-    const a = least(xs) - (s.fit.backward ?? 0), b = most(xs) + (s.fit.forward ?? 0);
-    if (xy) { growX(a); growX(b); }
+    return [least(xs) - (s.fit.backward ?? 0), most(xs) + (s.fit.forward ?? 0)];
+  });
+  if (xy) for (const e of spans) e?.forEach(growX);
+  // (a log x axis has no place for a line at 0 or less: from its left end, the power of ten under all that is on it, or its minimum set by hand)
+  const logLeft = Math.min(...(chart.x.min! > 0 ? [chart.x.min!] : []), Math.pow(10, Math.floor(Math.log10(xlo))));
+  chart.series.forEach((_, i) => {
+    const f = fits[i], e = spans[i];
+    if (!f || !e) return;
+    const [a, b] = e, from = xy && chart.x.log && !(a > 0) ? logLeft : a;
+    if (!(from <= b)) return;
     const side = onRight(i) ? 'r' : 'l';
     // (a curve that only touches 0 is no more than rounding above it: no power of ten for a log axis to reach; an exponential or a power only comes near 0)
-    const least0 = logSide[side] && (f.kind === 'linear' || f.kind === 'log' || f.kind.startsWith('poly')) ? 1e-9 * data[i].ys.reduce((m, y, j) => (Number.isFinite(y) && placed(data[i], j) ? Math.max(m, Math.abs(y)) : m), 0) : 0;
-    for (const x of [a, ...turns(i, a, b), b]) { const v = lift(i, x, fitAt(f, x)); if (!(v > 0 && v <= least0)) grow(v, side); }
+    const least0 = logSide[side] && (f.kind === 'linear' || f.kind === 'log' || f.kind.startsWith('poly')) ? (f.kind.startsWith('poly') ? 1e-9 : 1e-12) * data[i].ys.reduce((m, y, j) => (Number.isFinite(y) && placed(data[i], j) ? Math.max(m, Math.abs(y)) : m), 0) : 0;
+    for (const x of [from, ...turns(i, from, b), b]) { const v = lift(i, x, fitAt(f, x)); if (!(v > 0 && v <= least0)) grow(v, side); }
     // (a polynomial can turn between two points, or where it is carried on past them: the axis reaches its peak, unless it runs far away from the rest there)
     // (on a log axis as far away as that on it; on a stacked chart what is under the curve moves its peak: found among points along it)
     const scale = (v: number) => (logSide[side] ? Math.log10(v) : v), low = scale(lim[side][0]), high = scale(lim[side][1]), span = high - low || Math.abs(high) || 1;
     let peak = 0;
-    if (f.kind.startsWith('poly')) for (const x of [...polyTurns(f, a, b), ...(bases ? Array.from({ length: 79 }, (_, k) => a + ((b - a) * (k + 1)) / 80) : [])]) { const v = lift(i, x, fitAt(f, x)), at = scale(v); if (!none[side] && at >= low - span && at <= high + span) grow(v, side); else if (none[side] && v > peak && Number.isFinite(v)) peak = v; }
+    if (f.kind.startsWith('poly')) for (const x of [...polyTurns(f, from, b), ...(bases ? Array.from({ length: 79 }, (_, k) => from + ((b - from) * (k + 1)) / 80) : [])]) { const v = lift(i, x, fitAt(f, x)), at = scale(v); if (!none[side] && at >= low - span && at <= high + span) grow(v, side); else if (none[side] && v > peak && Number.isFinite(v)) peak = v; }
     if (peak > least0) grow(peak, side);
   });
   for (const L of [lim.l, lim.r]) if (L[0] === Infinity) { L[0] = 0; L[1] = 1; }
@@ -1220,7 +1253,8 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       // joined in the rows' order, as Excel's Scatter with Lines joins them (a loop stays a loop);
       // a point with no x leaves a gap
       if (kind === 'scatter') line = pts.map((p) => (Number.isFinite(p[0]) ? p : [NaN, NaN] as [number, number]));
-      polyline(ctx, s.smooth ? smoothPoints(line) : line, plot, dashOf(s.dash).length > 0);
+      const dashed = dashOf(s.dash).length > 0;
+      polyline(ctx, s.smooth ? smoothLine(ctx, line, dashed) : line, plot, dashed);
       ctx.setLineDash([]);
     }
   });
@@ -1477,10 +1511,14 @@ const pathKey = (path: string[]): string => path.slice(path.findIndex((t) => t))
 /** Labels one after another on one line, drawn as their cells show them (a formula's numbers lowered) where one has something to lower or raise. */
 function oneLine(labels: string[], looks: LabelLooks): string {
   const path = labels.filter(Boolean), line = path.join(' ');
-  if (path.length > 1 && !looks.cells.has(line) && path.some((t) => looks.cells.has(t))) {
-    looks.cells.set(line, path.flatMap((t, i): Piece[] => [...(i ? [{ text: ' ', pos: 'base' as const }] : []), ...(looks.cells.get(t) ?? [{ text: t, pos: 'base' as const }])]));
-  }
-  return line;
+  if (path.length < 2 || !looks.cells.size) return line;
+  const pieces = path.flatMap((t, i): Piece[] => [...(i ? [{ text: ' ', pos: 'base' as const }] : []), ...(looks.cells.get(t) ?? [{ text: t, pos: 'base' as const }])]);
+  // (labels that read the same but are drawn differently, 'Run A' 'H₂O' and 'Run' 'A H2O': the second is known by a mark that isn't drawn)
+  const as = JSON.stringify(pieces);
+  let key = line;
+  while (looks.cells.has(key) && JSON.stringify(looks.cells.get(key)) !== as) key += '\u200b'; // bounded: one letter more for each look a line has
+  looks.cells.set(key, pieces);
+  return key;
 }
 
 /** Category labels with their outer levels' labels in front of them on one line (the labels of an axis set to show one level, c:noMultiLvlLbl). */
@@ -1687,7 +1725,7 @@ function drawPie(ctx: Ctx, chart: Chart, data: SeriesData[], area: Box, fs: numb
     const total = vals.reduce((a, b) => a + b, 0);
     // on a dashboard, the categories the pick leaves any of (the rest are faded)
     const left = shown?.[i], leftIn = shown && new Set(left?.cats.filter((_, j) => left.ys[j] > 0));
-    let a0 = -Math.PI / 2;
+    let a0 = (sliceAngle(chart.firstSlice) / 180 - 0.5) * Math.PI;
     vals.forEach((v, j) => {
       if (!total || !v) return;
       const a1 = a0 + (v / total) * Math.PI * 2;
@@ -1728,7 +1766,7 @@ function scaleItems(items: Item[], k: number): Item[] {
   const seg = (s: Seg): Seg => (s.k === 'Z' ? s : s.k === 'C' ? { k: 'C', x1: s.x1 * k, y1: s.y1 * k, x2: s.x2 * k, y2: s.y2 * k, x: s.x * k, y: s.y * k } : { k: s.k, x: s.x * k, y: s.y * k });
   return items.map((one) => {
     const c = one.clip;
-    const it = c ? { ...one, clip: { x1: c.x1 * k, y1: c.y1 * k, x2: c.x2 * k, y2: c.y2 * k } } : one;
+    const it = c ? { ...one, clip: { x1: c.x1 * k, y1: c.y1 * k, x2: c.x2 * k, y2: c.y2 * k, ...(c.turned ? { turned: c.turned.map((p) => ({ x: p.x * k, y: p.y * k })) } : {}) } } : one;
     if (it.kind === 'path') return { ...it, segs: it.segs.map(seg), ...(it.stroke ? { stroke: { ...it.stroke, width: it.stroke.width * k } } : {}) };
     if (it.kind === 'text') return { ...it, x: it.x * k, y: it.y * k, size: it.size * k, widths: it.widths.map((w) => w * k), ...(it.stroke ? { stroke: it.stroke * k } : {}) };
     return { ...it, x: it.x * k, y: it.y * k, w: it.w * k, h: it.h * k };

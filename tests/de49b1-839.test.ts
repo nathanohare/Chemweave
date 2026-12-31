@@ -6,6 +6,7 @@
 // copied figure paragraph deleted, a structure an import couldn't save, and the X-ray page in a
 // project open read-only. Every input is built here; the example project is the hand-written
 // test fixture (tests/fixtures/si-example).
+import { crc32 } from '../src/render/image-header';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { createRequire } from 'node:module';
 import { SiProject, valuesOf, type Json, type SiSection } from '../src/si/project';
@@ -80,13 +81,14 @@ describe('figures in a custom section', () => {
 });
 
 describe('a PNG’s pHYs chunk', () => {
-  /** A PNG's signature, IHDR (1 × 1) and a pHYs chunk of `ppm` pixels per meter (PNG 1.2, 4.1.2 and 4.2.4.2); CRCs left 0, which the reader doesn't check. */
+  /** A PNG's signature, IHDR (1 × 1) and a pHYs chunk of `ppm` pixels per meter (PNG 1.2, 4.1.2 and 4.2.4.2); the pHYs chunk's CRC right, as the reader checks it. */
   const png = (ppm: number): Uint8Array => {
     const b = new Uint8Array(8 + 25 + 21);
     b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     const dv = new DataView(b.buffer);
     dv.setUint32(8, 13); b.set([73, 72, 68, 82], 12); dv.setUint32(16, 1); dv.setUint32(20, 1); b[24] = 8; b[25] = 6;
     dv.setUint32(33, 9); b.set([112, 72, 89, 115], 37); dv.setUint32(41, ppm); dv.setUint32(45, ppm); b[49] = 1;
+    dv.setUint32(50, crc32(b.subarray(37, 50)));
     return b;
   };
 

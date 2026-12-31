@@ -74,7 +74,8 @@ function shownRuns(runs: Run[], out: (k: number) => boolean): Run[] {
   const kept: Run[] = [];
   for (const [a, b] of runs) {
     let start = -1;
-    for (let k = a; k <= b + 1; k++) {
+    // (no more than can be pasted)
+    for (let k = a; k <= b + 1 && kept.length <= MAX_PIECES; k++) {
       const on = k <= b && !out(k);
       if (on && start < 0) start = k;
       if (!on && start >= 0) { kept.push([start, k - 1]); start = -1; }
@@ -125,7 +126,8 @@ export function pasteExtras(s: Sheet, x: BlockExtras, block: Pick<CellBlock, 'ro
   /** Where some of the copied cells are pasted (null: in too many pieces). `merge`: a merged block, each repeat its own. */
   const place = (c: Range, merge = false): Range[] | null => {
     // (merged cells reaching past those read, into an empty column, go along once)
-    const F = merge && (down > 1 || across > 1) ? R : whole;
+    // (whole columns pasted lower down too, a merged block that starts among the cells read: it can be taller than them)
+    const F = !merge ? whole : down > 1 || across > 1 ? R : rangesOverlap(c, R) ? x.full : whole;
     if (merge ? !within(c, F) : !rangesOverlap(c, F)) return [];
     const rows = runsOf(c.r1 - R.r1, Math.min(c.r2, F.r2) - R.r1, block.rows, block.rowFrom, turn ? 1 : down, R.r2 - R.r1 + 1, merge);
     const cols = runsOf(c.c1 - R.c1, Math.min(c.c2, F.c2) - R.c1, block.cols, block.colFrom, turn ? 1 : across, R.c2 - R.c1 + 1, merge);
@@ -144,7 +146,8 @@ export function pasteExtras(s: Sheet, x: BlockExtras, block: Pick<CellBlock, 'ro
     return !(kinds.merges && (x.merges.length || any([{ ranges: s.merges }])) || kinds.conditional && (x.conditional.length || any(s.condFormats)) || kinds.validation && (x.validation.length || any(s.validations)));
   }
 
-  if (kinds.merges && block.rows * block.cols > 1) {
+  // (whole columns are read as far as the cells in use, which can be one cell of a merged block)
+  if (kinds.merges && (block.rows * block.cols > 1 || x.merges.length)) {
     let merges: Range[] | null = [];
     for (const m of x.merges) {
       const at = place(m, true);

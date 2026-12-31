@@ -72,7 +72,7 @@ describe('Version History ▸ tidying a list that pruning empties', () => {
 describe('Restart copies and backups ▸ what is never taken for gone', () => {
   it('stops AutoSave when a path cannot be checked before the first save, but allows a truly missing path', async () => {
     const tab = { id: 1, name: 'a.cdxml', mode: 'drawing', ref: { kind: 'path', path: '/w/a.cdxml' }, stamp: null, dirty: true } as unknown as Tab;
-    const ws = { tabs: [tab], fileTabs: [tab], canAutoSave: () => true } as unknown as Workspace;
+    const ws = { tabs: [tab], fileTabs: [tab], token: () => 1, canAutoSave: () => true } as unknown as Workspace;
     const prefs = { ...DEFAULT_KEEP, versionsKeep: 10, versionsDays: 0, recoveryMinutes: 0 };
     const keeper = new Keeper({ ws, prefs: () => prefs, setPrefs: () => {}, flash: () => {}, refresh: () => {} }, memoryStore());
     probe.pathFound = 'throw';

@@ -120,16 +120,16 @@ describe('a change that reaches the project file while a save packs it', () => {
   it('is not written over, in the desktop app or in the browser', () => {
     // (the desktop app tells the save which version of the file it may replace: si_file.rs put_packed)
     const save = fn('async function saveSiFile(');
-    expect(save).toContain("? await siCall<string | null>('si_share_stamp', { project: packed.asSiFile(file) }).catch(() => { stampFailed = true; return undefined; })");
+    expect(save).toContain("? await onDrive(st, siCall<string | null>('si_share_stamp', { project: packed.asSiFile(file) }), slow).catch(() => { stampFailed = true; return undefined; })");
     // (null, which says nothing was there, is passed as it is: a file that comes meanwhile is not replaced)
     expect(save).not.toContain("si_share_stamp', { project: packed.asSiFile(file) }).then((x) => x ?? undefined)");
     // (and a save stopped because the file changed meanwhile stops AutoSave rather than opening a window)
     expect(save).toContain('if (how === \'autosaved\') { if (!st.autoPaused) flash(`${taken} AutoSave stopped for it;');
-    expect(save).toContain('await (await siFiles()).pack(st.working.root, file, skip, token, onlyOver);');
+    expect(save).toContain('await onDrive(st, (await siFiles()).pack(st.working.root, file, skip, token, onlyOver), slow);');
     // (the browser looks at the file again itself, between packing it and writing it)
     const web = fn('async function saveSiWeb(');
     expect(web).toContain('let checked: FileStamp | null | undefined;');
-    expect(web).toContain("const since = (checked || wasMissing) && ref.kind === 'handle' ? (await readWebStamp(ref.handle)).now : null;");
+    expect(web).toContain("const look = (checked || wasMissing) && ref.kind === 'handle' ? await webStampSoon(ref.handle) : null, since = look?.now ?? null;");
     expect(web).toContain("if ((checked || wasMissing) && ref.kind === 'handle' && !same) {");
     expect(web).toContain('was changed somewhere else while it was being saved, so nothing was saved over it.');
     // (and what was changed here is kept: the save stops before it writes)

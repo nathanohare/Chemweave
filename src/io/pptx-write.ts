@@ -19,8 +19,8 @@ import { bakedPart, isAdjustGd, tidyFx } from '../render/picture-fx';
 import { blipEffectsXml, pictureGeomXml } from './picture-xml';
 import { turnAbout, turnedCorners, type Rect, type Vec } from '../geom';
 import { layoutText, ASCENT, FONT_STACK, PPT_ASCENT, PPT_SINGLE, type Measure } from '../text/layout';
-import { fitParas, lineGroups, listInfo, autoNumLabel, splitParagraphs } from '../text/paragraphs';
-import { formulaPartsIn, plainText } from '../richtext';
+import { fitParas, lineGroups, listInfo, autoNumLabel, paragraphMarks, splitParagraphs } from '../text/paragraphs';
+import { formulaParts, formulaPartsOf, plainText } from '../richtext';
 import { officeTarget, slideOfLink } from '../links';
 import { arrowPoints, arrowBox, shapeBox, paintedBox, boxOf, shapeOrder, elbowRoute, isElbow, padRect, unionRect, turnsIn, type TurnOf } from '../objects';
 import { geoDef, textArea, type GeoStep } from '../design/geo';
@@ -30,7 +30,7 @@ import { addInkPart, inkAlt, inkXfrmXml, keptInksInOrder, type KeptInk } from '.
 import { layoutTable, cellAlign, spanOf, rowSpanOf, coveringCell, tableText, NOTE_SCALE } from '../table';
 import { PPT_STYLE_IDS, lookOf, slideCellLook, styledRuns, type CellLine, type Side } from '../deck/table-styles';
 import { savedBorders } from './cdxml-table';
-import { writeCdxml } from './cdxml-write';
+import { grayBoxes, grayBoxNote, writeCdxml } from './cdxml-write';
 import { embedDrawingOf } from './picture-embed';
 import { REF_FIELDS, remapField, type RefKind } from './remap-refs';
 import { cdxmlToCdx } from './cdx';
@@ -38,7 +38,8 @@ import { chemdrawProg, chemdrawInObject, chemdrawObject, chemdrawObjectName, OLE
 import { drawingBeside } from './extract-drawing';
 import { contentsAlt, titleOverlaps, roughCaptionBox } from '../accessibility';
 import type { Selection } from '../editor/editor';
-import { Package, NS, REL, emu, fromEmu, xml, xmlAttr, hex6, MediaFiles, structureAltText, isMadeAlt, bytesHash, sameBytes, runTextXml } from './ooxml';
+import { isFigureFrame } from '../editor/frames';
+import { Package, NS, REL, emu, fromEmu, xml, xmlAttr, hex6, szOf, MediaFiles, structureAltText, isMadeAlt, bytesHash, sameBytes, runTextXml, MAX_COORD } from './ooxml';
 import { SLIDE_SIZE_TYPES, hasItems, boxFrame, type Frame } from '../deck/deck';
 import { templateName } from '../deck/templates';
 import { masterBoxes } from '../deck/master-view';
@@ -61,7 +62,7 @@ import { handoutMasterXml, notesMasterXml } from '../deck/notes-pages';
 import { showPrXml, custShowsXml } from '../deck/show-setup';
 import { printPrXml } from '../deck/print-settings';
 import {
-  Master, SlideSize, LayoutId, firstSlideNumber, type KeptRel, type KeptXmlPart, type NotesKept, layoutFrames, deckLayouts, layoutDef, titleLook, isBuiltinLayout, type LayoutDef, type SectionCount, decorFrames, showsNumber, showsFooter, footerText, showsDate, dateText, slideDate, safeDateFormat, type SlideHF, type DeckSettings, textStyles, isEmptyText, masterFmt, type PlaceholderFmt, slideColours, slideBackground, decorShapes, type DecorShape, placeRefs, type PlacedRefs,
+  Master, SlideSize, LayoutId, firstSlideNumber, dirOf, type KeptRel, type KeptXmlPart, type NotesKept, layoutFrames, deckLayouts, layoutDef, titleLook, isBuiltinLayout, type LayoutDef, type SectionCount, decorFrames, showsNumber, showsFooter, footerText, showsDate, dateText, slideDate, safeDateFormat, type SlideHF, type DeckSettings, textStyles, isEmptyText, masterFmt, type PlaceholderFmt, slideColours, slideBackground, decorShapes, type DecorShape, placeRefs, type PlacedRefs,
 } from '../deck/deck';
 import { lineGap, slideRefBlock, slideRefsTag, type RefListSpec, type RefLook, type SlideZotero } from '../deck/slide-refs';
 import { sameBackground, type Background } from '../deck/background';
@@ -167,6 +168,8 @@ export const TAG = {
    * when saved, so they are joined up again across the slide's pictures, shapes and text.
    */
   links: 'CHEMILLUSTRATOR_LINKS',
+  /** The structures, texts and arrows of the slide's hidden figures that are hidden by themselves too: in PowerPoint everything of a hidden figure is (ownHiddenTag). */
+  ownHidden: 'CHEMILLUSTRATOR_OWN_HIDDEN',
   /**
    * A slide made from a canvas slide's keyframe: which canvas, which of its slides, and a print of
    * what it held (to tell whether PowerPoint changed it). The first also has canvasKeep, the canvas itself.
@@ -280,10 +283,10 @@ export function tagLooksCut(value: string): boolean {
 /** The group a structure or scheme picture's things are all in, if they are all in one. */
 /**
  * A box PowerPoint can be given a length for: each side and each length is a number, and still a number once it
- * is in EMU (a width of 1e305 pt is a number, but 12,700 times it is not).
+ * is in EMU (a width of 1e305 pt is a number, but 12,700 times it is not), no longer than the largest one it reads (MAX_COORD).
  */
 const fitsEmu = (box: { x1: number; y1: number; x2: number; y2: number }): boolean =>
-  [box.x1, box.y1, box.x2 - box.x1, box.y2 - box.y1].every((v) => Number.isFinite(v) && Number.isFinite(emu(v)));
+  [box.x1, box.y1, box.x2 - box.x1, box.y2 - box.y1].every((v) => Number.isFinite(v) && Math.abs(emu(v)) <= MAX_COORD);
 
 function selGroup(doc: Doc, sel: Selection): number | undefined {
   const gs = new Set<number | undefined>();
@@ -304,7 +307,7 @@ function diagramGroup(g: SlideParts['diagrams'][number]): number | undefined {
 const loneShapeAlt = (part: Doc): string | undefined => (!part.atoms.size && part.shapes.size === 1 ? [...part.shapes.values()][0].alt?.trim() || undefined : undefined);
 
 /** One group the things of a structure's or scheme's picture are in (drawingGroups). */
-interface DrawingGroup { k: string; id: number; p: number[]; name?: string; apart?: 1; on?: number; e?: number; all?: 1; lone?: 1 }
+interface DrawingGroup { k: string; id: number; p: number[]; name?: string; apart?: 1; on?: number; e?: number; all?: 1; lone?: 1; more?: 1 }
 /** What a thing says of the group it is in. */
 type InGroup = { id: number; grp?: number; grpPath?: number[]; grpName?: string };
 
@@ -314,9 +317,10 @@ type InGroup = { id: number; grp?: number; grpPath?: number[]; grpName?: string 
  * first (`p`), its name, and whether PowerPoint has the group in more than one piece (`split`), with the slide it is on (`on`). With `members`, for a ChemDraw
  * object written as the file had it, whose own data knows nothing of a group on the slide, also whether the whole object is
  * in the group: `all` where all of it is, with `lone` where it is all there is of the group. (The groups that are all in one element, `lone`, are noted as those in more
- * than one piece are, so a copy PowerPoint makes of it is not put in the same group.) (One with only a part of it in a group is drawn afresh, its groups with it.)
+ * than one piece are, so a copy PowerPoint makes of it is not put in the same group.) `more`: the group has things in other elements too (`parted`), so a
+ * molecule left alone when those are deleted is a group no longer. (One with only a part of it in a group is drawn afresh, its groups with it.)
  */
-function drawingGroups(doc: Doc, sel: Selection, split: ReadonlySet<number>, on: number, members: boolean, lone: ReadonlySet<number>): DrawingGroup[] {
+function drawingGroups(doc: Doc, sel: Selection, split: ReadonlySet<number>, on: number, members: boolean, lone: ReadonlySet<number>, parted?: ReadonlySet<number>): DrawingGroup[] {
   const out = new Map<string, DrawingGroup>(), held = new Map<string, number>();
   let things = 0;
   const lists: [string, Iterable<number>, Map<number, { grp?: number; grpPath?: number[]; grpName?: string }>][] = [['a', sel.atoms, doc.atoms], ['c', sel.captions, doc.captions], ['r', sel.arrows, doc.arrows], ['s', sel.shapes, doc.shapes]];
@@ -337,6 +341,7 @@ function drawingGroups(doc: Doc, sel: Selection, split: ReadonlySet<number>, on:
     e.all = 1;
     if (lone.has(e.p[0])) e.lone = 1;
   }
+  if (parted) for (const e of out.values()) if (e.apart && parted.has(e.p[0])) e.more = 1;
   return [...out.values()];
 }
 
@@ -366,6 +371,17 @@ function groupBoxes(doc: Doc, left: ReadonlySet<number>): Map<number, Rect> {
   return out;
 }
 
+/** How far text's own effects (a shadow, a glow) may reach past it, in points: every distance and blur those kept from the file name together, or the Font box's shadow. */
+function textEffects(runs: readonly TextRun[]): number {
+  let past = 0;
+  for (const r of runs) {
+    const fx = runKept(r)?.fx;
+    if (r.shadow) past = Math.max(past, 6);
+    if (fx) past = Math.max(past, fromEmu([...fx.matchAll(/\s(?:blurRad|dist|rad)="(\d{1,14})"/g)].reduce((n, m) => n + Number(m[1]), 0)));
+  }
+  return past;
+}
+
 /**
  * Everything one thing on the slide may paint, rather too much than too little: with its line's width, its heads, effects,
  * turn, and text that runs past its shape. For telling whether two things can trade places in the stacking order
@@ -383,7 +399,7 @@ function paintedRect(doc: Doc, it: StackItem): Rect | null {
         past = Math.max(0, lay.box.y2 - lay.box.y1 - Math.abs(x.y2 - x.y1) * 0.7, lay.box.x2 - lay.box.x1 - Math.abs(x.x2 - x.x1) * 0.7);
       }
       // (a line's heads are up to five of its widths across; a symbol is drawn at the text's size)
-      return padRect(paintedBox(x, doc.style.lineWidth), 1 + line * (x.kind === 'line' ? 5 : 1) + (x.look?.line ?? 0) + (x.reflection?.blur ?? 0) + (x.kind === 'symbol' ? doc.style.labelSize : 0) + past);
+      return padRect(paintedBox(x, doc.style.lineWidth), 1 + line * (x.kind === 'line' ? 5 : 1) + (x.look?.line ?? 0) + (x.reflection?.blur ?? 0) + (x.kind === 'symbol' ? doc.style.labelSize : 0) + past + textEffects(x.text?.runs ?? []));
     }
     case 'arrow': {
       const x = doc.arrows.get(it.ids[0]);
@@ -392,7 +408,7 @@ function paintedRect(doc: Doc, it: StackItem): Rect | null {
     case 'caption': {
       const x = doc.captions.get(it.ids[0]), box = roughBox(doc, it);
       if (!x || !box) return null;
-      const r = padRect({ ...box, y2: Math.max(box.y2, box.y1 + (x.boxH ?? 0)) }, 4 + 0.05 * (box.x2 - box.x1));
+      const r = padRect({ ...box, y2: Math.max(box.y2, box.y1 + (x.boxH ?? 0)) }, 4 + 0.05 * (box.x2 - box.x1) + textEffects(x.runs));
       return x.rot ? boxOf(turnedCorners(r, { x: x.x, y: x.y }, x.rot)) : r;
     }
     case 'structure': {
@@ -435,7 +451,7 @@ const MAX_GATHER = 2e6;
  * A group with something that is over one of its things and under another stays as it is, and so do those not written as one (`but`).
  */
 function gatherGroups(jobs: SlideJob[], but: ReadonlySet<number>): void {
-  let broken = brokenGroups(jobs);
+  const broken = brokenGroups(jobs);
   if (!broken.size) return;
   const boxes = new Map<SlideJob, Rect | null>();
   const boxOfJob = (j: SlideJob) => { if (!boxes.has(j)) boxes.set(j, j.box()); return boxes.get(j)!; };
@@ -447,12 +463,26 @@ function gatherGroups(jobs: SlideJob[], but: ReadonlySet<number>): void {
     if (!p || !q || p.x1 < q.x2 && q.x1 < p.x2 && p.y1 < q.y2 && q.y1 < p.y2) return true;
     return !!b.needs?.some((x) => a.holds?.includes(x)) || !!a.needs?.some((x) => b.holds?.includes(x));
   };
+  // (where each group begins and ends in the list, and how many pieces it is in: kept up as things move, not counted again for each group)
+  const ends = new Map<number, [number, number]>(), pieces = new Map<number, number>();
+  /** How many pieces each group has from `from` on in the list, `list` standing there; one that goes on from what is before or after it counts once more. */
+  const piecesIn = (list: readonly SlideJob[], from: number): Map<number, number> => {
+    const out = new Map<number, number>();
+    let was = jobs[from - 1]?.grp;
+    for (const j of [...list, ...jobs.slice(from + list.length, from + list.length + 1)]) {
+      if (j.grp !== undefined && j.grp !== was) out.set(j.grp, (out.get(j.grp) ?? 0) + 1);
+      was = j.grp;
+    }
+    return out;
+  };
+  jobs.forEach((j, k) => { if (j.grp !== undefined) ends.set(j.grp, [ends.get(j.grp)?.[0] ?? k, k]); });
+  for (const [g, n] of piecesIn(jobs, 0)) pieces.set(g, n);
   for (const g of [...broken]) {
     if (!broken.has(g) || but.has(g)) continue;
-    const from = jobs.findIndex((j) => j.grp === g), to = jobs.reduce((n, j, k) => (j.grp === g ? k + 1 : n), 0);
+    const from = ends.get(g)![0], to = ends.get(g)![1] + 1, part = jobs.slice(from, to);
     const below: SlideJob[] = [], mine: SlideJob[] = [], above: SlideJob[] = [];
     let whole = true;
-    for (const j of jobs.slice(from, to)) {
+    for (const j of part) {
       if (looked > MAX_GATHER) return;
       if (j.grp === g) {
         // (it goes under what was put after the group: not where that is under it now)
@@ -462,11 +492,14 @@ function gatherGroups(jobs: SlideJob[], but: ReadonlySet<number>): void {
       else below.push(j);
     }
     if (!whole) continue;
-    const next = [...jobs.slice(0, from), ...below, ...mine, ...above, ...jobs.slice(to)], left = brokenGroups(next);
+    const next = [...below, ...mine, ...above], had = piecesIn(part, from), has = piecesIn(next, from);
+    const now = new Map([...had.keys(), ...has.keys()].map((h) => [h, pieces.get(h)! - (had.get(h) ?? 0) + (has.get(h) ?? 0)]));
     // (not where that takes another group apart)
-    if (left.size >= broken.size) continue;
-    next.forEach((j, k) => { jobs[k] = j; });
-    broken = left;
+    if ([...now].reduce((n, [h, k]) => n + (k > 1 ? 1 : 0) - (broken.has(h) ? 1 : 0), 0) >= 0) continue;
+    for (const [h, k] of now) { pieces.set(h, k); if (k > 1) broken.add(h); else broken.delete(h); }
+    const first = new Map<number, number>(), last = new Map<number, number>();
+    next.forEach((j, k) => { jobs[from + k] = j; if (j.grp !== undefined) { if (!first.has(j.grp)) first.set(j.grp, from + k); last.set(j.grp, from + k); } });
+    for (const [h, k] of first) { const e = ends.get(h)!; ends.set(h, [e[0] >= from ? k : e[0], e[1] < to ? last.get(h)! : e[1]]); }
   }
 }
 
@@ -658,9 +691,9 @@ export const srgbXml: ColourXml = (color, inner = '') => `<a:srgbClr val="${hex6
 type ExplicitLook = { size: number; font: string; color?: null };
 
 /** One run as PowerPoint runs (formula style turns into subscripts and superscripts). */
-function runXml(r: TextRun, explicit: ExplicitLook | null, hlink?: LinkXml, clr: ColourXml = srgbXml, para?: readonly TextRun[]): string {
+function runXml(r: TextRun, explicit: ExplicitLook | null, hlink?: LinkXml, clr: ColourXml = srgbXml, partsOf: (r: TextRun) => ReturnType<typeof formulaParts> = (r) => formulaParts(r.text)): string {
   const click = r.link && hlink ? hlink(r.link) : '';
-  const parts = r.formula && !r.sub && !r.sup ? formulaPartsIn(para, r) : [{ text: r.text, pos: r.sub ? 'sub' : r.sup ? 'sup' : 'base' }];
+  const parts = r.formula && !r.sub && !r.sup ? partsOf(r) : [{ text: r.text, pos: r.sub ? 'sub' : r.sup ? 'sup' : 'base' }];
   // what the file had that isn't read here, while the looks it goes with are unchanged (pptx-keep.ts)
   const kept = runKept(r);
   const now = keptNow(r, kept);
@@ -668,7 +701,7 @@ function runXml(r: TextRun, explicit: ExplicitLook | null, hlink?: LinkXml, clr:
     const size = r.size ?? explicit?.size;
     const font = r.font ?? explicit?.font;
     const attrs = [r.lang && /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(r.lang) ? `lang="${r.lang}"` : lang];
-    if (size) attrs.push(`sz="${Math.round(size * 100)}"`);
+    if (size) attrs.push(`sz="${szOf(size)}"`);
     if (r.bold !== undefined) attrs.push(`b="${r.bold ? 1 : 0}"`);
     if (r.italic !== undefined) attrs.push(`i="${r.italic ? 1 : 0}"`);
     // (a link that follows the theme has no underline of its own; the underline's and the line's kinds: 21.1.10.82, 21.1.10.79)
@@ -676,7 +709,7 @@ function runXml(r: TextRun, explicit: ExplicitLook | null, hlink?: LinkXml, clr:
     if (r.strike) attrs.push(`strike="${r.dstrike ? 'dblStrike' : 'sngStrike'}"`);
     if (r.allCaps) attrs.push('cap="all"');
     else if (r.smallCaps) attrs.push('cap="small"');
-    if (r.spacing) attrs.push(`spc="${Math.round(r.spacing * 100)}"`);
+    if (r.spacing) attrs.push(`spc="${Math.round(Math.max(-4000, Math.min(4000, r.spacing)) * 100)}"`);
     if (r.noKern) attrs.push('kern="0"');
     // (a kern size is a whole number of hundredths of a point from 0 to 400000, ST_TextNonNegativePoint, ECMA-376 Part 1, 20.1.10.75: anything else in a damaged tag is left out)
     else if (now.kern && /^\d{1,6}$/.test(now.kern) && Number(now.kern) <= 400000) attrs.push(`kern="${now.kern}"`);
@@ -716,6 +749,13 @@ function ownColour(click: string, color: string | undefined): string {
 
 const NUMBER_TYPES = ['arabicPeriod', 'alphaLcPeriod', 'romanLcPeriod'];
 
+/** A kept text body's properties with its text running as it does now: its own direction where it is still that, else `vert` (an attribute, or none). */
+function withVert(bodyPr: string, dir: Caption['dir'], vert: string): string {
+  const own = /^(<a:bodyPr\b[^>]*?)\svert="([^"]*)"/.exec(bodyPr);
+  if (own) return dirOf(own[2]) === dir ? bodyPr : own[1] + vert + bodyPr.slice(own[0].length);
+  return bodyPr.replace('<a:bodyPr', () => `<a:bodyPr${vert}`);
+}
+
 /** A box turned a quarter about its middle: as wide as it was high. */
 export function swapBox(b: Rect): Rect {
   const mx = (b.x1 + b.x2) / 2, my = (b.y1 + b.y2) / 2, hw = (b.y2 - b.y1) / 2, hh = (b.x2 - b.x1) / 2;
@@ -726,14 +766,14 @@ export function swapBox(b: Rect): Rect {
  * Bullets Arial doesn't have, in Wingdings as PowerPoint writes them (read back as the characters
  * they show: pptx-read's bulletChar), so PowerPoint shows the same arrow or tick (laptop bench pp-538).
  */
-const WINGDINGS_BULLETS: Record<string, string> = { '➢': 'Ø', '✓': 'ü', '☑': 'þ', '➔': 'è', '❑': 'q', '❖': 'v', '◆': 'u' };
+const WINGDINGS_BULLETS: Record<string, string> = { '➢': 'Ø', '✓': 'ü', '☑': 'þ', '➔': 'è', '❑': 'q', '❒': 'r', '❖': 'v', '◆': 'u' };
 
-/** A Summary Zoom part's still picture as it goes in the zoom frame (null when it can't: unreadable or damaged, or an SVG that couldn't be drawn, unless `svgToo`: one still to draw). */
-function summaryStill(src: string, svgToo = false): { mime: string; bytes: Uint8Array; ext: string } | null {
+/** A Summary Zoom part's still picture as it goes in the zoom frame (null when it can't: unreadable or damaged; an SVG, which has to be drawn first, is told by its `ext`: stillOf). */
+function summaryStill(src: string): { mime: string; bytes: Uint8Array; ext: string } | null {
   let still: { mime: string; bytes: Uint8Array; ext?: string };
   try { still = fromDataUrl(src); } catch { return null; }
   const ext = mediaExt(still);
-  return ext && (svgToo || ext !== 'svg') && !brokenBitmap(still.mime, still.bytes) ? { ...still, ext } : null;
+  return ext && !brokenBitmap(still.mime, still.bytes) ? { ...still, ext } : null;
 }
 
 /** A bullet's PowerPoint markup: in Arial, or in Wingdings for those Arial lacks. */
@@ -764,8 +804,7 @@ export function paraLines(doc: Doc, id: number): ReturnType<LinesOf> {
 export function paragraphsXml(c: Caption, explicit: ExplicitLook | null, defaultSize: number, measure: Measure, hlink?: LinkXml, clr: ColourXml = srgbXml): string {
   const paras = splitParagraphs(c.runs);
   // a blank line's size: that of the '\n' that starts it (the first line's: of the text's first character), as it is laid out
-  const starts: (number | undefined)[] = [c.runs[0]?.size];
-  for (const r of c.runs) for (const ch of r.text) if (ch === '\n') starts.push(r.size);
+  const starts = [c.runs[0]?.size, ...paragraphMarks(c.runs).map((r) => r?.size)];
   const blankSize = (j: number) => (paras[j].some((r) => r.text) ? undefined : starts[j]);
   const styles = fitParas(c.paras, paras.length);
   const lists = listInfo(styles);
@@ -809,12 +848,12 @@ export function paragraphsXml(c: Caption, explicit: ExplicitLook | null, default
     attrs.push(`algn="${align === 'center' ? 'ctr' : align === 'right' ? 'r' : align === 'justify' ? (kept?.dist ? 'dist' : 'just') : 'l'}"`);
     let inner = '';
     // line spacing: the paragraph's own, else the box's (21.1.2.2.5)
-    if (ps.linePt) inner += `<a:lnSpc><a:spcPts val="${Math.round(ps.linePt * 100)}"/></a:lnSpc>`;
-    else if (ps.line) inner += `<a:lnSpc><a:spcPct val="${Math.round(ps.line * 100000)}"/></a:lnSpc>`;
-    else if (c.lineHeight) inner += `<a:lnSpc><a:spcPts val="${Math.round(c.lineHeight * 100)}"/></a:lnSpc>`;
-    else if (c.lineSpacing && c.lineSpacing !== 1) inner += `<a:lnSpc><a:spcPct val="${Math.round(c.lineSpacing * 100000)}"/></a:lnSpc>`;
-    if (ps.spaceBefore) inner += `<a:spcBef><a:spcPts val="${Math.round(ps.spaceBefore * 100)}"/></a:spcBef>`;
-    if (ps.spaceAfter) inner += `<a:spcAft><a:spcPts val="${Math.round(ps.spaceAfter * 100)}"/></a:spcAft>`;
+    if (ps.linePt) inner += `<a:lnSpc><a:spcPts val="${spacingPts(ps.linePt)}"/></a:lnSpc>`;
+    else if (ps.line) inner += `<a:lnSpc><a:spcPct val="${spacingPct(ps.line)}"/></a:lnSpc>`;
+    else if (c.lineHeight) inner += `<a:lnSpc><a:spcPts val="${spacingPts(c.lineHeight)}"/></a:lnSpc>`;
+    else if (c.lineSpacing && c.lineSpacing !== 1) inner += `<a:lnSpc><a:spcPct val="${spacingPct(c.lineSpacing)}"/></a:lnSpc>`;
+    if (ps.spaceBefore) inner += `<a:spcBef><a:spcPts val="${spacingPts(ps.spaceBefore)}"/></a:spcBef>`;
+    if (ps.spaceAfter) inner += `<a:spcAft><a:spcPts val="${spacingPts(ps.spaceAfter)}"/></a:spcAft>`;
     const indent = ps.indent ?? 0;
     // (words not painted at all, a paragraph that has left its text box, have no bullet or number either, as on screen: layout.ts)
     const said = group.flatMap((k) => paras[k].filter((r) => r.text)), unseen = said.length > 0 && said.every((r) => r.noFill && !r.outline);
@@ -856,10 +895,10 @@ export function paragraphsXml(c: Caption, explicit: ExplicitLook | null, default
     const sizeAttr = (j: number) => {
       const blank = !paras[j].some((r) => r.text);
       const size = blank ? starts[j] ?? explicit?.size : explicit ? em : undefined;
-      return size ? ` sz="${Math.round(size * 100)}"` : '';
+      return size ? ` sz="${szOf(size)}"` : '';
     };
     const last = group[group.length - 1];
-    const body = group.map((j) => paras[j].map((r) => runXml(r, explicit, hlink, clr, paras[j])).join('') + (j === last ? '' : `<a:br><a:rPr ${lang}${sizeAttr(j)} dirty="0"/></a:br>`)).join('');
+    const body = group.map((j) => { const partsOf = formulaPartsOf(); return paras[j].map((r) => runXml(r, explicit, hlink, clr, (x) => partsOf(paras[j], x))).join('') + (j === last ? '' : `<a:br><a:rPr ${lang}${sizeAttr(j)} dirty="0"/></a:br>`); }).join('');
     const end = `<a:endParaRPr ${lang}${sizeAttr(last)} dirty="0"/>`;
     return `<a:p><a:pPr ${attrs.join(' ')}>${inner}</a:pPr>${body}${end}</a:p>`;
   }).join('');
@@ -1030,6 +1069,15 @@ class Writer {
     } : srgbXml;
     this.clrMaps.set(key, out);
     return out;
+  }
+
+  /** The colors the theme colors in a slide's XML come to, by the name each is used by, or none: choosing other ones in PowerPoint changes only the theme's part. */
+  private themeUsed(xml: string, layout: LayoutId): Record<string, string> | undefined {
+    const art = this.deck.master.art, slots = this.themeSlots, out: Record<string, string> = {};
+    if (!art?.theme || !slots) return undefined;
+    const map: Record<string, string> = { ...USUAL_CLRMAP, ...(art.clrMap ?? {}), ...(art.layouts?.[layout]?.clrMap ?? {}) };
+    for (const [, name] of xml.matchAll(/<a:schemeClr val="(\w+)"/g)) { const hex = slots[map[name] ?? name]; if (hex) out[name] = hex.toLowerCase(); }
+    return Object.keys(out).length ? out : undefined;
   }
 
   /** The slide's placeholders' places among the layout's (1 is the first), whatever order they are written in. */
@@ -1295,8 +1343,8 @@ class Writer {
     const logo = m.logo && d.logo ? await this.picture(P, m.logo.src, d.logo, 'Logo', 90, null) : '';
     const tree = [
       await this.items(P, m.items, 'title-content'),
-      phShape(2, 'Title Placeholder 1', '<p:ph type="title"/>', frames[0], 'Click to edit Master title style', boxes[0].lst),
-      phShape(3, 'Text Placeholder 2', '<p:ph type="body" idx="1"/>', frames[1], 'Click to edit Master text styles', boxes[1].lst),
+      phShape(2, 'Title Placeholder 1', '<p:ph type="title"/>', frames[0], 'Click to edit Master title style', boxes[0].lst, boxes[0].vert),
+      phShape(3, 'Text Placeholder 2', '<p:ph type="body" idx="1"/>', frames[1], 'Click to edit Master text styles', boxes[1].lst, boxes[1].vert),
       footerShape(4, 'Footer Placeholder 3', '<p:ph type="ftr" sz="quarter" idx="3"/>', d.footer, m, ''),
       footerShape(5, 'Slide Number Placeholder 4', '<p:ph type="sldNum" sz="quarter" idx="4"/>', d.number, m, '‹#›'),
       footerShape(6, 'Date Placeholder 5', '<p:ph type="dt" sz="half" idx="2"/>', d.date, m, dateText(m)),
@@ -1344,10 +1392,10 @@ class Writer {
         ...(own ? { color: f.ph === 'title' ? c.titleColor : c.textColor } : {}),
         ...look,
       }) : f.ph === 'subtitle'
-        ? `<a:lvl1pPr marL="0" indent="0" algn="${algn}"><a:buNone/><a:defRPr sz="${Math.round(m.subtitleSize * 100)}">${fill(c.textColor)}</a:defRPr></a:lvl1pPr>`
+        ? `<a:lvl1pPr marL="0" indent="0" algn="${algn}"><a:buNone/><a:defRPr sz="${szOf(m.subtitleSize)}">${fill(c.textColor)}</a:defRPr></a:lvl1pPr>`
         : f.ph === 'title' ? `<a:lvl1pPr algn="${algn}"><a:defRPr>${fill(c.titleColor)}</a:defRPr></a:lvl1pPr>` : withAlgn('', algn, usual);
       return phShape(i + 2, `${f.ph === 'title' ? 'Title' : f.ph === 'subtitle' ? 'Subtitle' : def.boxes[i]?.pptType === 'body' ? 'Text Placeholder' : 'Content Placeholder'} ${i + 1}`, f.ph === 'title' ? phs.title! : phs.bodies[other++],
-        f, prompt, lst);
+        f, prompt, lst, def.boxes[i]?.vert);
     }));
     const fm = { ...m, footerColor: c.footerColor };
     shapes.push(footerShape(frames.length + 2, `Footer Placeholder ${frames.length + 1}`, '<p:ph type="ftr" sz="quarter" idx="11"/>', d.footer, fm, ''));
@@ -1560,9 +1608,10 @@ class Writer {
     const site = (g: Glue | undefined) => { const sp = g ? spOf.get(g.shape) : undefined; const sh = g ? doc.shapes.get(g.shape) : undefined; return sp && sh ? connectionSite(sh, g!.port, sp) : null; };
     // a Summary Zoom's parts go in one frame, PowerPoint's, where the first of them is
     // (each part as a Slide Zoom of its own when one of their pictures can't go in the frame, so none is lost)
-    const found = this.summaryParts(parts.pictures), parts0 = found?.every((z) => summaryStill(z.p.src!, true)) ? found : null;
+    this.stills.clear();
+    const found = this.summaryParts(parts.pictures), parts0 = found?.every((z) => this.stillOf(z.p.src!, true)) ? found : null;
     const zoomed = parts0 ? await Promise.all(parts0.map((z) => this.drawnStill(z.p))) : [];
-    let summary = parts0 && zoomed.every((s) => summaryStill(s.poster)) ? parts0 : null;
+    let summary = parts0 && zoomed.every((s) => this.stillOf(s.poster)) ? parts0 : null;
     // pictures and shapes in their order front to back (the Selection Pane's), back first
     shapeOrder([...parts.pictures, ...parts.shapes]).forEach((p, k) => job(rank ? rank.of('shape', p.id) : 1e6 + k, async () => {
       if (summary?.some((x) => x.p === p)) {
@@ -1685,6 +1734,9 @@ class Writer {
     for (const j of list) if (j.grp !== undefined) pieces.set(j.grp, (pieces.get(j.grp) ?? 0) + 1);
     this.splitGroups = new Set([...this.splitGroups, ...brokenGroups(list), ...[...played].filter((g) => (pieces.get(g) ?? 0) > 1), ...mixed]);
     this.loneGroups = new Set([...pieces].filter(([g, n]) => n === 1 && !this.splitGroups.has(g)).map(([g]) => g));
+    const elements = new Map(pieces);
+    for (const g of mixed) elements.set(g, (elements.get(g) ?? 0) + 1);
+    this.partedGroups = new Set([...elements].filter(([, n]) => n > 1).map(([g]) => g));
     for (const j of list) {
       const n = out.length;
       await j.run();
@@ -1758,11 +1810,11 @@ class Writer {
       // (and a print of its background, transition and Hide Slide, as written: a change to those in
       // PowerPoint is a change to the slide too, coordinators #710)
       const look = slideSettingsPrint(new DOMParser().parseFromString(`<p:sld ${XMLNS}${showAttrs}><p:cSld>${bg}</p:cSld>${transitionXml(s.transition)}${timing()}</p:sld>`, 'application/xml').documentElement, (x) => readTransition(x, () => undefined), (rid) => { const b = this.bgPictures.get(rid); return b ? bytesHash(b) : ''; }, shapeIdsInXml(`${GROUP}${out.join('')}`));
-      part = { [TAG.canvasPart]: JSON.stringify({ ...where, print: slidePrintXml(`<p:spTree ${XMLNS}>${GROUP}${out.join('')}</p:spTree>`), look, pics: picturePrintsXml(out.join(''), (id) => this.mediaPrints.get(this.mediaOf.get(`${path} ${id}`) ?? '')) }), ...(keep ? { [TAG.canvasKeep]: JSON.stringify(keep) } : {}) };
+      part = { [TAG.canvasPart]: JSON.stringify({ ...where, print: slidePrintXml(`<p:spTree ${XMLNS}>${GROUP}${out.join('')}</p:spTree>`), look, theme: this.themeUsed(`${bg}${out.join('')}`, s.layout), pics: picturePrintsXml(out.join(''), (id) => this.mediaPrints.get(this.mediaOf.get(`${path} ${id}`) ?? '')) }), ...(keep ? { [TAG.canvasKeep]: JSON.stringify(keep) } : {}) };
     }
     const refTag = slideRefsTag(s);
     const stepTag = stepsTag(doc, drawings.map((d) => d.sel));
-    const tags = this.addTags(path, { [TAG.layout]: s.layout, ...(s.ownItems ? { [TAG.ownItems]: '1' } : {}), ...(s.id !== undefined ? { [TAG.slideId]: String(s.id) } : {}), ...(refTag ? { [TAG.slideRefs]: refTag } : {}), ...(s.canvas ? { [TAG.canvas]: canvasTag(s.canvas, s.anims, saved) } : {}), ...turnTag(s.anims, saved), ...(stepTag ? { [TAG.steps]: stepTag } : {}), ...(linksTag ? { [TAG.links]: linksTag } : {}), ...(whole.size ? { [TAG.wholeGroups]: JSON.stringify([...whole]) } : {}), ...(partly.size ? { [TAG.partGroups]: JSON.stringify([...partly].map((g) => [g, this.pieces.get(g)?.size ?? 0])) } : {}), ...(s.hf?.footer !== undefined && !m.footer.trim() ? { [TAG.slideFooter]: s.hf.footer ? '1' : '0' } : {}), ...(s.hf?.footerText !== undefined && !showsFooter(m, s.layout, s.hf) ? { [TAG.slideFooterText]: s.hf.footerText } : {}), ...(s.hf && (s.hf.dateFormat !== undefined || (s.hf.dateFixed !== undefined && !showsDate(m, s.layout, s.hf))) ? { [TAG.slideDate]: JSON.stringify({ ...(s.hf.dateFormat !== undefined ? { dateFormat: s.hf.dateFormat } : {}), ...(s.hf.dateFixed !== undefined ? { dateFixed: s.hf.dateFixed } : {}) }) } : {}), ...part });
+    const tags = this.addTags(path, { ...ownHiddenTag(doc), [TAG.layout]: s.layout, ...(s.ownItems ? { [TAG.ownItems]: '1' } : {}), ...(s.id !== undefined ? { [TAG.slideId]: String(s.id) } : {}), ...(refTag ? { [TAG.slideRefs]: refTag } : {}), ...(s.canvas ? { [TAG.canvas]: canvasTag(s.canvas, s.anims, saved) } : {}), ...turnTag(s.anims, saved), ...(stepTag ? { [TAG.steps]: stepTag } : {}), ...(linksTag ? { [TAG.links]: linksTag } : {}), ...(whole.size ? { [TAG.wholeGroups]: JSON.stringify([...whole]) } : {}), ...(partly.size ? { [TAG.partGroups]: JSON.stringify([...partly].map((g) => [g, this.pieces.get(g)?.size ?? 0])) } : {}), ...(s.hf?.footer !== undefined && !m.footer.trim() ? { [TAG.slideFooter]: s.hf.footer ? '1' : '0' } : {}), ...(s.hf?.footerText !== undefined && !showsFooter(m, s.layout, s.hf) ? { [TAG.slideFooterText]: s.hf.footerText } : {}), ...(s.hf && (s.hf.dateFormat !== undefined || (s.hf.dateFixed !== undefined && !showsDate(m, s.layout, s.hf))) ? { [TAG.slideDate]: JSON.stringify({ ...(s.hf.dateFormat !== undefined ? { dateFormat: s.hf.dateFormat } : {}), ...(s.hf.dateFixed !== undefined ? { dateFixed: s.hf.dateFixed } : {}) }) } : {}), ...part });
     return `${HEAD}<p:sld ${XMLNS}${showAttrs}><p:cSld>${bg}<p:spTree>${GROUP}${out.join('')}</p:spTree><p:custDataLst><p:tags r:id="${tags}"/></p:custDataLst></p:cSld>` +
       `<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>${transitionXml(s.transition)}${timing()}` +
       // the slide's creation number, which zooms name it by
@@ -2082,7 +2134,7 @@ class Writer {
     const m = s.math!;
     const w = box.x2 - box.x1, h = box.y2 - box.y1;
     const size = m.size * shapeMathScale(m, w, h, this.measure);
-    const sz = Math.max(100, Math.round(size * 100));
+    const sz = szOf(size);
     const look = `<a:rPr ${lang} sz="${sz}" dirty="0"><a:solidFill><a:srgbClr val="${hex6(m.color)}"/></a:solidFill><a:latin typeface="Cambria Math" panose="02040503050406030204" pitchFamily="18" charset="0"/></a:rPr>`;
     const tags = this.addTags(path, { [TAG.math]: JSON.stringify(m), ...this.thingTag(s, id) });
     const name = s.name?.trim() || `Equation ${id - 1}`;
@@ -2105,6 +2157,14 @@ class Writer {
     return `<mc:AlternateContent xmlns:mc="${NS_MC}"><mc:Choice xmlns:a14="${NS_A14}" Requires="a14">${choice}</mc:Choice><mc:Fallback>${fallback}</mc:Fallback></mc:AlternateContent>`;
   }
 
+  /** The still pictures of the slide being written, each read once: a zoom's is asked for several times. */
+  private stills = new Map<string, ReturnType<typeof summaryStill>>();
+  private stillOf(src: string, svgToo = false): ReturnType<typeof summaryStill> {
+    let still = this.stills.get(src);
+    if (still === undefined) this.stills.set(src, (still = summaryStill(src)));
+    return still && (svgToo || still.ext !== 'svg') ? still : null;
+  }
+
   /** A zoom's still picture as one that can go in its frame: an SVG one drawn as a PNG, its SVG beside it (see rasterPoster). */
   private async drawnStill(p: Shape): Promise<{ poster: string; svg?: Uint8Array }> {
     const still = await this.rasterPoster(p.src!, { x1: Math.min(p.x1, p.x2), y1: Math.min(p.y1, p.y2), x2: Math.max(p.x1, p.x2), y2: Math.max(p.y1, p.y2) });
@@ -2118,9 +2178,9 @@ class Writer {
    * has everything the picture had, its SVG and its turn too, and is what comes back here. Null when it can't be written.
    */
   private async zoomPicture(from: string, p: Shape, shown: { poster: string; svg?: Uint8Array }, box: Rect): Promise<ZoomPicture | null> {
-    const still = summaryStill(shown.poster);
+    const still = this.stillOf(shown.poster);
     // (a damaged one is written as any picture is, which says that it is left out)
-    if (!still || !p.src || !summaryStill(p.src, true)) return null;
+    if (!still || !p.src || !this.stillOf(p.src, true)) return null;
     const got = await this.pictureParts(from, p.src, box, p.crop ?? null, p.look, { ...p, link: undefined }, p.alt, { tag: JSON.stringify({ v: 1, zoom: p.zoom, link: p.link }), ...(shown.svg ? { drawn: still.bytes } : {}) });
     if (!got) return null;
     const descr = got.descr ? ` descr="${xmlAttr(got.descr)}"` : '';
@@ -2326,7 +2386,7 @@ class Writer {
     const hasText = !!s.text?.runs.some((r) => r.text);
     const body = hasText
       ? this.paras({ id: 0, x: 0, y: 0, runs: s.text!.runs, paras: s.text!.paras, justify }, { size: textSize, font: doc.style.captionFont || 'Arial' }, textSize, this.measure, this.hlink, this.clr)
-      : `<a:p><a:pPr algn="${algn}"/><a:endParaRPr ${lang} sz="${Math.round(textSize * 100)}" dirty="0"/></a:p>`;
+      : `<a:p><a:pPr algn="${algn}"/><a:endParaRPr ${lang} sz="${szOf(textSize)}" dirty="0"/></a:p>`;
     const anchor = s.textValign === 'top' ? 't' : s.textValign === 'bottom' ? 'b' : 'ctr';
     const ins = def.prst ? 3.6 : 0;
     const bodyPr = `<a:bodyPr wrap="square" lIns="${emu(ins)}" tIns="${emu(ins)}" rIns="${emu(ins)}" bIns="${emu(ins)}" rtlCol="0" anchor="${anchor}"><a:noAutofit/></a:bodyPr>`;
@@ -2433,6 +2493,8 @@ class Writer {
   private splitGroups = new Set<number>();
   /** The groups of the slide being written that all go in one element of it, such as a ChemDraw object of two molecules: PowerPoint has no group of one. */
   private loneGroups = new Set<number>();
+  /** Those with things in more than one element (a picture that also holds what is outside the group counts). */
+  private partedGroups = new Set<number>();
   /** The slide being written, as the tags of a group in more than one piece name it (its own id; 0 for none). */
   private onSlide = 0;
   /** The shapes of the slide being written that something names, or that name something (namedShapes). */
@@ -2472,7 +2534,7 @@ class Writer {
   }
   /** The tag that says which of the slide's groups the things of a structure's or scheme's picture are in; none when they are in no group. */
   private drawingGroupsTag(d: Doc, sel: Selection, el: number, members = false): Record<string, string> {
-    const groups = drawingGroups(d, sel, this.splitGroups, this.onSlide, members, this.loneGroups);
+    const groups = drawingGroups(d, sel, this.splitGroups, this.onSlide, members, this.loneGroups, this.partedGroups);
     for (const x of groups) if (x.apart) { x.e = el; if (this.splitGroups.has(x.p[0])) this.pieceOf(x.p[0], x.id); }
     return groups.length ? { [TAG.drawingGroups]: JSON.stringify(groups) } : {};
   }
@@ -2586,12 +2648,13 @@ class Writer {
     const b = c.boxH !== undefined ? c.inBox : undefined;
     if (b) box = { x1: c.x - b.l, y1: c.y - b.dy, x2: c.x + Math.max(width, 1) + b.r, y2: c.y - b.dy + c.boxH! };
     // a PowerPoint text box: its own frame (size, anchor, margins), moved with its text and resized as it was here
-    let ph = '';
+    let ph = '', layoutVert: string | undefined;
     if (c.ph) {
       const k = c.ph === 'title' ? 'title' : 'body';
       const i = (this.phAt.get(c) ?? (phCount[k] = (phCount[k] ?? 0) + 1)) - 1;
-      const forms = layoutPh(layoutDef(this.deck.master, layout));
+      const def = layoutDef(this.deck.master, layout), forms = layoutPh(def);
       ph = k === 'title' ? (i === 0 && forms.title) || '<p:ph type="title"/>' : forms.bodies[i] ?? ''; // more text boxes than the layout has: plain text boxes
+      if (ph) layoutVert = def.boxes.filter((x) => (x.ph === 'title') === (k === 'title'))[k === 'title' ? 0 : i]?.vert;
     }
     // (a placeholder written as a plain text box, with no layout placeholder to take what its frame
     // leaves to it, is placed afresh)
@@ -2634,8 +2697,11 @@ class Writer {
       : c.fit === 'shrink' ? `<a:normAutofit${lay.fontScale && lay.fontScale < 1 ? ` fontScale="${Math.round(lay.fontScale * 100000)}"` : ''}/>`
       : '<a:spAutoFit/>';
     const cols = c.cols && c.cols > 1 && c.wrap !== undefined ? ` numCol="${Math.round(c.cols)}"${c.colGap !== undefined ? ` spcCol="${emu(c.colGap)}"` : ''}` : '';
-    const vert = c.dir ? ` vert="${c.dir}"` : '';
-    const bodyPr = (frame && c.ph ? noShrink(frame.bodyPr) : frame?.bodyPr) ?? `<a:bodyPr wrap="${wrap}"${vert} ${boxAttrs(b, cols)}>${fit}</a:bodyPr>`;
+    // (a placeholder takes its layout's direction, and says so only where its own is another: 19.3.1.36 ph)
+    const vert = c.dir === dirOf(layoutVert) ? '' : ` vert="${c.dir ?? 'horz'}"`;
+    const kept = c.ph && frame ? noShrink(frame.bodyPr) : frame?.bodyPr;
+    // (in the frame it came with, whose direction may have been that of the layout it came with)
+    const bodyPr = kept === undefined ? `<a:bodyPr wrap="${wrap}"${vert} ${boxAttrs(b, cols)}>${fit}</a:bodyPr>` : withVert(kept, c.dir, vert);
     // the caption's exact settings, used when it comes back unchanged from PowerPoint
     const plain = c.runs.map((r) => r.text).join('');
     const at = [box.x1, box.y1, box.x2 - box.x1, box.y2 - box.y1].map((v) => +v.toFixed(2));
@@ -2700,7 +2766,7 @@ class Writer {
     const ln = (side: string, l: CellLine | undefined) => l && l.w > 0
       ? `<a:${side} w="${emu(l.w)}" cap="flat" cmpd="sng" algn="ctr">${solid(l.color, !styled || !!s.color)}<a:prstDash val="solid"/><a:round/></a:${side}>`
       : `<a:${side} w="${emu(lw)}" cmpd="sng"><a:noFill/></a:${side}>`;
-    const empty = (algn: string) => `<a:p><a:pPr algn="${algn}"/><a:endParaRPr ${lang} sz="${Math.round(size * 100)}" dirty="0"/></a:p>`;
+    const empty = (algn: string) => `<a:p><a:pPr algn="${algn}"/><a:endParaRPr ${lang} sz="${szOf(size)}" dirty="0"/></a:p>`;
     const algnOf = (j: string) => (j === 'center' ? 'ctr' : j === 'right' ? 'r' : j === 'justify' ? 'just' : 'l');
     // each cell's lines: the table style's (with their colours), or the rules in the drawing's colour
     const styled = !!slideCellLook(t, 0, 0);
@@ -3167,7 +3233,8 @@ function oleCdxHash(bin: Uint8Array, prog = ''): string {
 
 /** A drawing's CDXML as CDX, ChemDraw's own format, for a ChemDraw object; null when it can't be written. */
 function chemdrawCdxOf(cdxml: string, notes?: string[]): Uint8Array | null {
-  const told: string[] = [];
+  const told: string[] = [], boxes = grayBoxes(cdxml);
+  if (boxes) told.push(grayBoxNote(boxes));
   try {
     const out = cdxmlToCdx(cdxml, told);
     if (notes) for (const n of told) if (!notes.includes(n)) notes.push(n);
@@ -3295,10 +3362,10 @@ function withAlgn(lst: string, algn: string, usual: string): string {
 }
 
 /** A placeholder in a master or layout, with the prompt PowerPoint shows. */
-function phShape(id: number, name: string, ph: string, f: Pick<Frame, 'x' | 'y' | 'w' | 'h' | 'text'>, prompt: string, lst = ''): string {
+function phShape(id: number, name: string, ph: string, f: Pick<Frame, 'x' | 'y' | 'w' | 'h' | 'text'>, prompt: string, lst = '', vert = 'horz'): string {
   return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${xml(name)}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr>${ph}</p:nvPr></p:nvSpPr>` +
     `<p:spPr>${xfrm({ x1: f.x, y1: f.y, x2: f.x + f.w, y2: f.y + f.h })}${ph.includes('type="title"') || ph.includes('type="body"') ? '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>' : ''}</p:spPr>` +
-    `<p:txBody><a:bodyPr vert="horz" ${boxAttrs(f.text)}><a:noAutofit/></a:bodyPr><a:lstStyle>${lst}</a:lstStyle>` +
+    `<p:txBody><a:bodyPr vert="${vert}" ${boxAttrs(f.text)}><a:noAutofit/></a:bodyPr><a:lstStyle>${lst}</a:lstStyle>` +
     `<a:p><a:r><a:rPr ${lang}/><a:t>${runTextXml(prompt)}</a:t></a:r><a:endParaRPr ${lang}/></a:p></p:txBody></p:sp>`;
 }
 
@@ -3313,7 +3380,7 @@ function refLinesShape(id: number, name: string, p: PlacedRefs, ink: string, tag
   const algn = p.align === 'right' ? 'r' : p.align === 'center' ? 'ctr' : 'l';
   const colour = `<a:solidFill><a:srgbClr val="${hex6(p.color ?? ink)}"/></a:solidFill>`;
   const run = (text: string, italic?: boolean, bold?: boolean) =>
-    `<a:r><a:rPr ${lang} sz="${Math.round(p.size * 100)}"${italic ? ' i="1"' : ''}${bold ? ' b="1"' : ''} dirty="0">${colour}<a:latin typeface="+mn-lt"/></a:rPr><a:t>${runTextXml(text)}</a:t></a:r>`;
+    `<a:r><a:rPr ${lang} sz="${szOf(p.size)}"${italic ? ' i="1"' : ''}${bold ? ' b="1"' : ''} dirty="0">${colour}<a:latin typeface="+mn-lt"/></a:rPr><a:t>${runTextXml(text)}</a:t></a:r>`;
   // a paragraph for each reference: its lines as laid out here, joined again for PowerPoint to wrap
   const paras: string[] = [];
   let cur: string[] = [];
@@ -3341,7 +3408,7 @@ function footerShape(id: number, name: string, ph: string, r: Rect, m: Master, t
     : isDate && !m.dateFixed?.trim() ? `<a:fld id="{3E1A4C2B-7D9F-4B8E-9C61-2F0A5D7E8B13}" type="${safeDateFormat(m.dateFormat)}"><a:rPr ${lang}/><a:t>${runTextXml(text)}</a:t></a:fld>`
       : text ? `<a:r><a:rPr ${lang}/><a:t>${runTextXml(text)}</a:t></a:r>` : '';
   const algn = isNum ? 'r' : isDate ? 'l' : 'ctr';
-  const lst = onSlide ? '' : `<a:lvl1pPr algn="${algn}"><a:defRPr sz="${Math.round(m.footerSize * 100)}"><a:solidFill><a:srgbClr val="${hex6(m.footerColor)}"/></a:solidFill></a:defRPr></a:lvl1pPr>`;
+  const lst = onSlide ? '' : `<a:lvl1pPr algn="${algn}"><a:defRPr sz="${szOf(m.footerSize)}"><a:solidFill><a:srgbClr val="${hex6(m.footerColor)}"/></a:solidFill></a:defRPr></a:lvl1pPr>`;
   return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${xml(name)}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr>${ph}</p:nvPr></p:nvSpPr>` +
     `<p:spPr>${onSlide ? '' : xfrm(r)}</p:spPr>` +
     `<p:txBody><a:bodyPr vert="horz" lIns="0" tIns="0" rIns="0" bIns="0" rtlCol="0" anchor="ctr"/><a:lstStyle>${lst}</a:lstStyle>` +
@@ -3351,8 +3418,8 @@ function footerShape(id: number, name: string, ph: string, r: Rect, m: Master, t
 /** The master's title style. */
 function titleLevel(m: Master): string {
   const f = masterFmt(m, 'title');
-  return `<a:lvl1pPr algn="${algnOf(masterBoxes(m)[0].justify)}" defTabSz="914400" rtl="0" eaLnBrk="1" latinLnBrk="0" hangingPunct="1"><a:lnSpc><a:spcPct val="${Math.round((f.lineSpacing ?? 1) * 100000)}"/></a:lnSpc>${spacingXml(f.spaceBefore, f.spaceAfter, true)}${levelBulletXml(f.bullet ?? 'none', 0)}` +
-    `<a:defRPr sz="${Math.round(m.titleSize * 100)}" b="${m.titleBold ? 1 : 0}"${f.italic ? ' i="1"' : ''} kern="1200"><a:solidFill><a:srgbClr val="${hex6(m.titleColor)}"/></a:solidFill><a:latin typeface="+mj-lt"/><a:ea typeface="+mj-ea"/><a:cs typeface="+mj-cs"/></a:defRPr></a:lvl1pPr>`;
+  return `<a:lvl1pPr algn="${algnOf(masterBoxes(m)[0].justify)}" defTabSz="914400" rtl="0" eaLnBrk="1" latinLnBrk="0" hangingPunct="1"><a:lnSpc><a:spcPct val="${spacingPct(f.lineSpacing ?? 1)}"/></a:lnSpc>${spacingXml(f.spaceBefore, f.spaceAfter, true)}${levelBulletXml(f.bullet ?? 'none', 0)}` +
+    `<a:defRPr sz="${szOf(m.titleSize)}" b="${m.titleBold ? 1 : 0}"${f.italic ? ' i="1"' : ''} kern="1200"><a:solidFill><a:srgbClr val="${hex6(m.titleColor)}"/></a:solidFill><a:latin typeface="+mj-lt"/><a:ea typeface="+mj-ea"/><a:cs typeface="+mj-cs"/></a:defRPr></a:lvl1pPr>`;
 }
 
 /** The longest side of the PNG beside a cropped SVG, whose whole can be far larger than what shows of it (pixels; never under 72 dots per inch). */
@@ -3362,7 +3429,7 @@ const MOST_PIXELS = 6000;
 const levelScale = (m: Master, level: number): number => (level > 0 ? m.bodyScale?.[level - 1] ?? 1 : 1);
 
 /** The size of each level of the master's body text, as written (hundredths of a point). */
-const levelSizes = (m: Master): number[] => Array.from({ length: 9 }, (_, l) => Math.round(m.bodySize * levelScale(m, l) * 100));
+const levelSizes = (m: Master): number[] => Array.from({ length: 9 }, (_, l) => szOf(m.bodySize * levelScale(m, l)));
 
 /** A text placeholder with the size it shows at written on its lines of a level PowerPoint has at another size (Master.bodyScale), and not on their own runs. */
 function sizedLevels(c: Caption, m: Master, size: number): Caption {
@@ -3393,15 +3460,18 @@ function bodyLevels(m: Master): string {
     const markLeft = l * 1.6 * em, textLeft = markLeft + 1.1 * em;
     // (the master's bullets and spacing, from Slide Master view; bullets on every level as they come)
     out.push(`<a:lvl${l + 1}pPr marL="${emu(textLeft)}" indent="${emu(markLeft - textLeft)}" algn="${algn}" defTabSz="914400" rtl="0" eaLnBrk="1" latinLnBrk="0" hangingPunct="1">` +
-      `<a:lnSpc><a:spcPct val="${Math.round((f.lineSpacing ?? 1) * 100000)}"/></a:lnSpc>${spacingXml(f.spaceBefore, f.spaceAfter, false)}${levelBulletXml(f.bullet ?? 'bullet', l)}` +
+      `<a:lnSpc><a:spcPct val="${spacingPct(f.lineSpacing ?? 1)}"/></a:lnSpc>${spacingXml(f.spaceBefore, f.spaceAfter, false)}${levelBulletXml(f.bullet ?? 'bullet', l)}` +
       `<a:defRPr sz="${levelSizes(m)[l]}"${f.bold ? ' b="1"' : ''}${f.italic ? ' i="1"' : ''} kern="1200"><a:solidFill><a:srgbClr val="${hex6(m.textColor)}"/></a:solidFill><a:latin typeface="+mn-lt"/><a:ea typeface="+mn-ea"/><a:cs typeface="+mn-cs"/></a:defRPr></a:lvl${l + 1}pPr>`);
   }
   return out.join('');
 }
 
+/** Points of spacing as PowerPoint takes them, hundredths of a point from 0 to 1584 points, and lines as thousandths of a percent up to 13,200% (ECMA-376 part 1, 20.1.10.77 and 20.1.10.78): a file with more is damaged to it. */
+const spacingPts = (pt: number): number => Math.round(Math.max(0, Math.min(1584, pt)) * 100), spacingPct = (lines: number): number => Math.round(Math.max(0, Math.min(132, lines)) * 100000);
+
 /** A paragraph's space before (always written, as PowerPoint's masters do) and after, in points. */
 function spacingXml(before = 0, after = 0, pct: boolean): string {
-  return `<a:spcBef>${pct && !before ? '<a:spcPct val="0"/>' : `<a:spcPts val="${Math.round(before * 100)}"/>`}</a:spcBef>${after ? `<a:spcAft><a:spcPts val="${Math.round(after * 100)}"/></a:spcAft>` : ''}`;
+  return `<a:spcBef>${pct && !before ? '<a:spcPct val="0"/>' : `<a:spcPts val="${spacingPts(before)}"/>`}</a:spcBef>${after ? `<a:spcAft><a:spcPts val="${spacingPts(after)}"/></a:spcAft>` : ''}`;
 }
 
 /** A level's bullet: none, a numbered list, or the bullet character for that level. */
@@ -3415,13 +3485,13 @@ function levelBulletXml(b: 'bullet' | 'number' | 'none', level: number): string 
 function lvl1Xml(f: PlaceholderFmt & { algn?: string; color?: string }): string {
   const marL = f.bullet === 'none' ? ' marL="0" indent="0"' : '';
   const rpr = [
-    f.size ? ` sz="${Math.round(f.size * 100)}"` : '', f.bold !== undefined ? ` b="${f.bold ? 1 : 0}"` : '', f.italic !== undefined ? ` i="${f.italic ? 1 : 0}"` : '',
+    f.size ? ` sz="${szOf(f.size)}"` : '', f.bold !== undefined ? ` b="${f.bold ? 1 : 0}"` : '', f.italic !== undefined ? ` i="${f.italic ? 1 : 0}"` : '',
   ].join('');
   const kids = (f.color ? `<a:solidFill><a:srgbClr val="${hex6(f.color)}"/></a:solidFill>` : '') + (f.font ? `<a:latin typeface="${xmlAttr(f.font)}"/>` : '');
   return `<a:lvl1pPr${marL}${f.algn ? ` algn="${f.algn}"` : ''}>` +
-    (f.lineSpacing !== undefined ? `<a:lnSpc><a:spcPct val="${Math.round(f.lineSpacing * 100000)}"/></a:lnSpc>` : '') +
-    (f.spaceBefore !== undefined ? `<a:spcBef><a:spcPts val="${Math.round(f.spaceBefore * 100)}"/></a:spcBef>` : '') +
-    (f.spaceAfter !== undefined ? `<a:spcAft><a:spcPts val="${Math.round(f.spaceAfter * 100)}"/></a:spcAft>` : '') +
+    (f.lineSpacing !== undefined ? `<a:lnSpc><a:spcPct val="${spacingPct(f.lineSpacing)}"/></a:lnSpc>` : '') +
+    (f.spaceBefore !== undefined ? `<a:spcBef><a:spcPts val="${spacingPts(f.spaceBefore)}"/></a:spcBef>` : '') +
+    (f.spaceAfter !== undefined ? `<a:spcAft><a:spcPts val="${spacingPts(f.spaceAfter)}"/></a:spcAft>` : '') +
     (f.bullet ? levelBulletXml(f.bullet, 0) : '') +
     `<a:defRPr${rpr}>${kids}</a:defRPr></a:lvl1pPr>`;
 }
@@ -3610,6 +3680,17 @@ export function turnTag(anims: Anim[] | undefined, saved: (a: Anim) => boolean =
   const live = (anims ?? []).filter(saved);
   const turns = [...mainAnims(live), ...[...triggerSeqs(live).values()].flatMap((g) => g.anims)].filter((a) => a.effect === 'turn3d');
   return turns.length ? { [TAG.turn3d]: JSON.stringify(turns.map((a) => a.view ?? null)) } : {};
+}
+
+/**
+ * The structures, texts and arrows hidden by themselves on a slide with a hidden figure (TAG.ownHidden), by the numbers they are saved with.
+ * All of them, not only those the figure lists: it may list a part of a structure, and what lies in it is counted as its own on opening.
+ */
+function ownHiddenTag(doc: Doc): Record<string, string> {
+  if (![...doc.shapes.values()].some((s) => s.hidden && isFigureFrame(s))) return {};
+  const a = [...doc.atoms.values()].flatMap((x) => (x.ole?.plain && x.ole.hidden ? [x.id] : []));
+  const c = [...doc.captions.values()].flatMap((x) => (x.hidden ? [x.id] : [])), r = [...doc.arrows.values()].flatMap((x) => (x.hidden ? [x.id] : []));
+  return a.length || c.length || r.length ? { [TAG.ownHidden]: JSON.stringify({ a, c, r }) } : {};
 }
 
 /**

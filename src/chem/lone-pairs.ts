@@ -257,8 +257,8 @@ function headElectrons(doc: Doc, id: number): Electrons | null {
   const link = a.group ? null : labelBridge(doc, a);
   // (a dative bond is that atom's only where it starts there, not at the O of CHOH: arrowStart)
   const arrows = (doc.adj.get(id) ?? []).map((b) => doc.bonds.get(b)!).filter((b) => b.display === 'dative'), later = arrows.filter((b) => b.a1 === id && arrowStart(doc, b) > 0).length;
-  const { orders, given: out, taken } = link ? { orders: (doc.adj.get(id) ?? []).filter((b) => b !== link.second && !outsideValence(doc.bonds.get(b)!)).map((b) => doc.bonds.get(b)!.order), given: 2 * arrows.filter((b) => b.a1 === id).length, taken: 2 * arrows.filter((b) => b.a2 === id).length }
-    : sharedOrders(doc, id, true) ?? { orders: [...(doc.adj.get(id) ?? [])].map((b) => doc.bonds.get(b)!.order), given: 2 * later, taken: 0 }, given = out - 2 * later;
+  const { orders, given: out, taken } = link ? { orders: (doc.adj.get(id) ?? []).map((b) => doc.bonds.get(b)!).filter((b) => b.id !== link.second && (!outsideValence(b) || (b.display === 'ionic' && b.id === link.gives))).map((b) => b.order), given: 2 * arrows.filter((b) => b.a1 === id).length, taken: 2 * arrows.filter((b) => b.a2 === id).length }
+    : sharedOrders(doc, id, true) ?? { orders: (doc.adj.get(id) ?? []).map((b) => doc.bonds.get(b)!).filter((b) => b.display !== 'hydrogen' && b.display !== 'ionic').map((b) => b.order), given: 2 * later, taken: 0 }, given = out - 2 * later;
   const g = link?.graph ?? atomLabelGraph(a, Math.round(orders.reduce<number>((sum, o) => sum + o, 0))), head = g?.atoms[0];
   // (the atom drawn at the label's own place, not the N of a label written from its far end, O2N)
   // (nor one with the mass number of an atom inside it, the ¹⁸O of SCH2CH2OH, whose element the drawn atom then has)
@@ -282,10 +282,13 @@ function headElectrons(doc: Doc, id: number): Electrons | null {
 /** An atom's electrons (electronsOf), or those of the atom its group's label is read from. */
 export const shellOf = (doc: Doc, id: number): Electrons | null => electronsOf(doc, id, true) ?? (doc.atoms.has(id) ? headElectrons(doc, id) : null);
 
+/** The most lone pairs counted on an atom, its s, p and d orbitals all full: a damaged file's charge of −10,000 would be thousands to find room for. */
+const MOST_PAIRS = 9;
+
 /** How many lone pairs an atom really has as it is drawn (0 where its electrons can't be told: a metal, a label that can't be read). */
 export function pairCount(doc: Doc, id: number): number {
   const e = shellOf(doc, id);
-  return e ? Math.max(0, Math.floor((e.nb - unpairedOn(doc, id)) / 2)) : 0;
+  return e ? Math.max(0, Math.min(MOST_PAIRS, Math.floor((e.nb - unpairedOn(doc, id)) / 2))) : 0;
 }
 
 /** How many of an atom's lone pairs aren't drawn. */
@@ -330,7 +333,11 @@ export function makeRoomForPair(doc: Doc, id: number, charge: (id: number, to: n
   const a = doc.atoms.get(id), e = electronsOf(doc, id, true);
   // (nor one whose lone pair is in an arrow bond, or that has taken one: H3N→BH3)
   if (!a || !e || e.dative) return false;
+  // (never with hydrogens nobody drew: a neutral boron, R2BH or R2B•, given a minus would be read as R2BH2−)
+  const adds = (fewer: number, to: number) => hasImplicitH(a.z) && implicitHydrogens(a.z, doc.valenceSum(id) - fewer, to) > e.h;
   if (unpairedOn(doc, id) === 1) {
+    // (the odd electron counts as one of the atom's bonds while it is there: a CH3S• is not left short of a hydrogen as CH3S−)
+    if (adds(1, a.charge - 1)) return false;
     for (const s of pairsOn(doc, id)) if (s.symbol === 'Electron') doc.removeShape(s.id);
     // (a •+ or •− shows the unpaired electron too, moved away from its atom or not)
     for (const s of [...doc.shapes.values()]) if (s.symbol && RADICAL_IONS.includes(s.symbol) && (s.pin?.on === 'atom' ? s.pin.ref[0] : symbolOwner(doc, s)) === id) doc.removeShape(s.id);
@@ -340,13 +347,14 @@ export function makeRoomForPair(doc: Doc, id: number, charge: (id: number, to: n
   }
   if (a.radical) return false;
   if (a.charge > 0 && e.nb + 2 * (e.bonds + e.h) + e.dative <= 6) {
-    // (never with hydrogens nobody drew: a borenium R2B+ would be read as R2BH2−)
-    if (hasImplicitH(a.z) && implicitHydrogens(a.z, doc.valenceSum(id), a.charge - 2) > e.h) return false;
+    if (adds(0, a.charge - 2)) return false;
     charge(id, a.charge - 2);
     return true;
   }
   // (boron and its like gain a hydrogen with a minus charge: BH3 has no way to take a pair)
   if (e.h > 0 && implicitHydrogens(a.z, doc.valenceSum(id), a.charge - 1) < e.h) { charge(id, a.charge - 1); return true; }
+  // (what is left takes one bond from it)
+  if (adds(1, a.charge - 1)) return false;
   const bonds = [...(doc.adj.get(id) ?? [])].map((b) => doc.bonds.get(b)!), other = (b: { a1: number; a2: number }) => doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!;
   // (a hydrogen drawn as an atom, on nothing else, an agostic C–H's metal included, with nothing said about it and nothing stuck to it)
   const held = heldAtoms(doc);

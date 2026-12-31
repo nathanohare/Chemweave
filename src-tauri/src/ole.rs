@@ -30,6 +30,8 @@ pub struct Edit {
     /// The program and document it lives in ("Microsoft Word", "Report.docx"), when they said.
     pub app: String,
     pub doc: String,
+    /// Saved here, but the other program didn't take it: the page opens it as unsaved.
+    pub unsaved: bool,
 }
 
 /// Edits asked for before the page was listening (the app was started by Word), and whether it
@@ -44,20 +46,33 @@ pub fn ole_pending() -> Vec<Edit> {
     std::mem::take(&mut w.1)
 }
 
+/// The page is being loaded again: the drawings open for other programs are handed to the new one, as
+/// they were last saved. (A thread of its own: a dialog of Word's can hold the object thread a while.)
+#[cfg(desktop)]
+pub(crate) fn page_gone() {
+    *WAITING.lock().unwrap_or_else(|e| e.into_inner()) = (false, Vec::new());
+    #[cfg(windows)]
+    std::thread::spawn(|| win::call(win::hand_over_again));
+}
+
+/// A drawing closed before the page asked for it.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn forget_waiting(id: u32) {
+    WAITING.lock().unwrap_or_else(|e| e.into_inner()).1.retain(|e| e.id != id);
+}
+
 /// The page saved a drawing being edited for Word: the CDXML and its picture (an EMF), packed
 /// as the clipboard commands pack formats, with the object's number in an "ole-id" header.
 #[tauri::command(async)]
 pub fn ole_save(request: tauri::ipc::Request<'_>) -> Result<(), String> {
-    let tauri::ipc::InvokeBody::Raw(block) = request.body() else {
-        return Err("expected the drawing".into());
-    };
+    let block = crate::payload::bytes(request.body(), "expected the drawing")?;
     let id: u32 = request
         .headers()
         .get("ole-id")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse().ok())
         .ok_or("no object given")?;
-    let items = crate::clipboard::unpack(block)?;
+    let items = crate::clipboard::unpack(&block)?;
     let get = |name: &str| items.iter().find(|(n, _)| n == name).map(|(_, d)| d.clone()).unwrap_or_default();
     let cdxml = String::from_utf8(get("CDXML")).map_err(|_| "the drawing is not text")?;
     let emf = get("EMF");
@@ -103,8 +118,27 @@ pub fn ole_object_folder_remove(dir: String) -> Result<(), String> {
     std::fs::remove_dir_all(dir).map_err(|e| e.to_string())
 }
 
+/// Kept in an object's folder whose file has changes the document could not take: tidying leaves it for longer.
+const KEEP: &str = ".chemweave-keep";
+
+/// The document could not take what was saved in the object's file, and the person was told it is in
+/// this folder: it stays long enough to be fetched (KEPT_OBJECT).
+#[tauri::command(async)]
+pub fn ole_object_folder_keep(dir: String) -> Result<(), String> {
+    keep_object_folder(&std::env::temp_dir(), &objects_name(), std::path::Path::new(&dir))
+}
+
+fn keep_object_folder(temp: &std::path::Path, name: &str, dir: &std::path::Path) -> Result<(), String> {
+    if !is_object_folder(temp, name, dir) || !std::fs::symlink_metadata(dir).map_err(|e| e.to_string())?.file_type().is_dir() {
+        return Err("Not a folder of an embedded object".into());
+    }
+    std::fs::write(dir.join(KEEP), b"").map_err(|e| e.to_string())
+}
+
 /// How long a copy of an embedded object's file that was left behind is kept once nothing has written to it.
 const OLD_OBJECT: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 3600);
+/// How long one with changes the document could not take is (the file may be private, so not for ever).
+const KEPT_OBJECT: std::time::Duration = std::time::Duration::from_secs(90 * 24 * 3600);
 
 /// Remove the copies of embedded objects' files that were left when the app was quit with one still open:
 /// they may be private. One written to in the last week stays, as its program may still have it open.
@@ -132,8 +166,9 @@ fn remove_old_objects(temp: &std::path::Path, name: &str, now: std::time::System
         if !is_object_folder(temp, name, &dir) || !real_folder(&dir) || !mine(&dir) {
             continue;
         }
+        let keep = if std::fs::symlink_metadata(dir.join(KEEP)).is_ok() { KEPT_OBJECT } else { OLD_OBJECT };
         // (one that can't be looked at stays)
-        if last_written(&dir, 8).is_ok_and(|t| now.duration_since(t).is_ok_and(|age| age > OLD_OBJECT)) {
+        if last_written(&dir, 8).is_ok_and(|t| now.duration_since(t).is_ok_and(|age| age > keep)) {
             let _ = std::fs::remove_dir_all(&dir);
         }
     }
@@ -290,11 +325,21 @@ mod private_dir_tests {
         let now = std::time::SystemTime::now();
         super::remove_old_objects(&temp, "Objects", now + 6 * day);
         assert!(left("Objects/1a2b"));
+        // (one whose changes the document couldn't take, and the person was told are there)
+        std::fs::create_dir_all(temp.join("Objects/9c0d")).unwrap();
+        std::fs::write(temp.join("Objects/9c0d/notes.txt"), "x").unwrap();
+        super::keep_object_folder(&temp, "Objects", &temp.join("Objects/9c0d")).unwrap();
+        assert!(super::keep_object_folder(&temp, "Objects", &temp.join("Other/1a2b")).is_err());
         super::remove_old_objects(&temp, "Objects", now + 8 * day);
+        assert!(left("Objects/9c0d"));
         assert!(!temp.join("Objects/1a2b").exists());
         assert!(!temp.join(format!("Objects {}", "0f".repeat(16))).exists());
         assert!(temp.join("Objects/7a8b/parts/notes.txt").exists());
         assert!(left("Objects/not one") && left("Other/1a2b"));
+        super::remove_old_objects(&temp, "Objects", now + 89 * day);
+        assert!(left("Objects/9c0d"));
+        super::remove_old_objects(&temp, "Objects", now + 92 * day);
+        assert!(!temp.join("Objects/9c0d").exists());
         // (a folder of that name that is a link is not looked in)
         std::fs::create_dir_all(temp.join("Far/5e6f")).unwrap();
         std::os::unix::fs::symlink(temp.join("Far"), temp.join("Linked")).unwrap();
@@ -1094,7 +1139,7 @@ pub(crate) mod win {
                             id
                         });
                         s.open = Some(id);
-                        (id, Some(Edit { id, cdxml: s.cdxml.clone(), app: s.app.clone(), doc: s.doc.clone() }))
+                        (id, Some(Edit { id, cdxml: s.cdxml.clone(), app: s.app.clone(), doc: s.doc.clone(), unsaved: false }))
                     }
                 }
             };
@@ -1150,8 +1195,26 @@ pub(crate) mod win {
         Ok(())
     }
 
+    /// Hand every open drawing to the page once more (a new page, which has none of them).
+    pub fn hand_over_again() -> Result<(), String> {
+        let open: Vec<Edit> = OPEN.with(|o| {
+            o.borrow().iter().map(|(&id, obj)| {
+                let s = obj.s.borrow();
+                Edit { id, cdxml: s.cdxml.clone(), app: s.app.clone(), doc: s.doc.clone(), unsaved: s.dirty }
+            }).collect()
+        });
+        if let Some(app) = APP.get() {
+            for edit in open {
+                hand_over(app, edit);
+            }
+        }
+        Ok(())
+    }
+
     /// The drawing's tab closed (`from_container`: the other program closed it).
     pub fn close(id: u32, from_container: bool) -> Result<(), String> {
+        // (closed while the page was being loaded again: the new page isn't given it)
+        super::forget_waiting(id);
         let Some(obj) = OPEN.with(|o| o.borrow_mut().remove(&id)) else { return Ok(()) };
         let (site, advise) = {
             let mut s = obj.s.borrow_mut();
@@ -1501,6 +1564,15 @@ pub(crate) mod win {
 #[cfg(test)]
 mod tests {
     use super::{server_exe, takes_registration};
+
+    #[test]
+    fn a_drawing_closed_before_the_page_asks_is_not_given_to_it() {
+        let edit = |id| super::Edit { id, cdxml: String::new(), app: String::new(), doc: String::new(), unsaved: false };
+        super::WAITING.lock().unwrap().1.extend([edit(900_001), edit(900_002)]);
+        super::forget_waiting(900_001);
+        let left: Vec<u32> = super::ole_pending().iter().map(|e| e.id).collect();
+        assert!(!left.contains(&900_001) && left.contains(&900_002));
+    }
 
     #[test]
     fn reads_the_program_out_of_a_registration() {

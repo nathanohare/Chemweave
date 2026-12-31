@@ -417,6 +417,20 @@ describe('the keeper, with AutoSave on', () => {
   });
 });
 
+describe('what a failed AutoSave says is safe', () => {
+  it('names the recovery copies only when this tab has one as it is now', async () => {
+    const { Keeper } = await import('../src/keep/keeper');
+    const { ws, host } = workspace();
+    const keeper = new Keeper({ ws, prefs: () => ({ ...DEFAULT_KEEP, recoveryMinutes: 0 }), setPrefs: () => {}, flash: () => {}, refresh: () => {} }, memoryStore());
+    host.edit('add', () => host.addAtom(40, 0, 6));
+    ws.noteChange();
+    const said = () => { keeper.autoSaveFailed(ws.active, 'The disk is full.'); return [...document.querySelectorAll('.keep-notice')].map((n) => n.textContent).find((x) => x?.includes('The disk is full.')); };
+    expect(said()).toContain('Your changes are still here.');
+    await (keeper as unknown as { copyNow(): Promise<unknown> }).copyNow();
+    expect(said()).toContain('Your changes are still here, and in the recovery copies.');
+  });
+});
+
 describe('drawings edited for Word', () => {
   it('saves back into the document they came from, never by AutoSave', async () => {
     const put: { id: number; cdxml: string }[] = [];

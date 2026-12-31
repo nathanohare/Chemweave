@@ -9,7 +9,7 @@ import { cutPieces, showsChem, turnedLine } from '../sheet/cell-text';
 import { looksOf, lookPieces, runsOf, type RunLook } from '../sheet/rich-text';
 import type { Value } from '../sheet/values';
 import { shownBorders, type CellStyle, type Workbook } from '../sheet/workbook';
-import { formatValue, numberFitting, numberWrapping, turnedNumber, turnedPlace, wrapWords } from '../sheet/numfmt';
+import { formatValue, numberFitting, numberWrapping, TOO_LARGE, turnedNumber, turnedPlace, wrapWords } from '../sheet/numfmt';
 import { themeOf } from '../sheet/themes';
 import { cellMarks, type SparkLimitsKept } from '../sheet/print-marks';
 import { documentMeasure } from '../text/font-measure';
@@ -201,13 +201,14 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
         clipTo(left, right);
         text = turnedLine(text);
         const cell = { w: cw, h: ch, line: lineH, size, pad, align, valign: st.valign };
-        if (typeof v === 'number') text = turnedNumber(v, text, st.numFmt, st.rotate, cell, widthOf);
+        const isNumber = typeof v === 'number' && text !== TOO_LARGE.text;
+        if (isNumber) text = turnedNumber(v, text, st.numFmt, st.rotate, cell, widthOf);
         const stacked = st.rotate === 255;
         const rows1 = stacked ? [...text] : [text];
         const a = stacked ? 0 : st.rotate, tw = stacked ? lineH : widthOf(text), th = rows1.length * lineH;
         const at = turnedPlace(st.rotate, tw, rows1.length, cell), cx = left + at.x, cy = top + at.y;
         // (nor cut where the picture is drawn in a wider font than was measured: the width it has is said)
-        const fit = typeof v === 'number' && !stacked && tw > 0 ? ` textLength="${tw.toFixed(2)}" lengthAdjust="spacingAndGlyphs"` : '';
+        const fit = isNumber && !stacked && tw > 0 ? ` textLength="${tw.toFixed(2)}" lengthAdjust="spacingAndGlyphs"` : '';
         const words = rows1.map((line, i) => `<text x="${cx}" y="${cy - th / 2 + i * lineH + lineH * 0.78}" ${face} text-anchor="middle"${look}${fit}${a ? ` transform="rotate(${-a} ${cx} ${cy})"` : ''}>${esc(line)}</text>`);
         texts.push(`<g ${clip}>${words.join('')}</g>`);
         continue;
@@ -252,14 +253,17 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
       }
       // a number too wide for its column: fewer decimals (General), else #### as in Excel, never cut
       let fit = '';
-      if (typeof v === 'number') {
+      // (an error a number shows as, too large for its percent format, is no number: cut where it doesn't fit, as in the grid)
+      if (typeof v === 'number' && text !== TOO_LARGE.text) {
         const room = cw - 2 * pad;
         text = numberFitting(v, text, st?.numFmt, room, widthOf);
         // (nor cut where the picture is drawn in a wider font than was measured: the width it has is said)
         const tw = widthOf(text);
         if (tw > 0.85 * room && room > 0) fit = ` textLength="${Math.min(tw, room).toFixed(2)}" lengthAdjust="spacingAndGlyphs"`;
       }
-      const y = st?.valign === 'top' ? top + size : st?.valign === 'middle' ? (top + bottom) / 2 + size * 0.35 : bottom - 4;
+      // (room under the baseline for what is lowered, a formula's numbers, as the grid leaves it)
+      const low = (lineParts(text, 0) ?? []).reduce((n, { text: t, look: l }) => (l.pos === 'sub' ? Math.max(n, sizeOf(l) * (0.26 + (/[gjpqy,;()[\]{}Q|_/@]/.test(t) ? 0.17 : 0))) : n), 0);
+      const under = Math.max(4, low + 1), y = st?.valign === 'top' ? top + size : st?.valign === 'middle' ? Math.min((top + bottom) / 2 + size * 0.35, bottom - (low ? under : 0)) : bottom - under;
       // text runs on over empty cells beside it, as in Excel, up to the first filled one (numbers,
       // and the text of a merged block, always stay in their cell)
       let from = c, to = c2;

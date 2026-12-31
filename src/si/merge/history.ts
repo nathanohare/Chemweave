@@ -19,7 +19,7 @@
 // that waits in an open conflict is kept whatever its size.
 
 import { pushAll } from '../../io/min-max';
-import { differences, FIRST, newState, State, type Change, type Conflict, type Decision, type Deletion, type Entry, type Put } from './engine';
+import { differences, FIRST, newState, State, TooLargeError, type Change, type Conflict, type Decision, type Deletion, type Entry, type Put } from './engine';
 import { fileKeyOf, HISTORY_DIR, HISTORY_FILE, hashOf, isPiece, itemsOf, jsonValue, type Blobs, type BlobValue, type Files, type Item, type Items, type Kind } from './items';
 import { lostIn, unreadable } from './check';
 import { missingAfter } from './inputs';
@@ -236,19 +236,20 @@ export function recordOutside(s: State, items: Items): { entry: Entry | null; ke
   const changed = new Set(s.entries.flatMap((e) => e.changes.map((c) => c.key))), touched = new Set([...changed].flatMap((k) => [k, ...holdersOf(view, k)]));
   const isOurs = (d: Deletion): boolean => [...d.of, ...d.with].some((k) => touched.has(k));
   const stays = draft.deletions.filter(isOurs), back = new Set(stays.flatMap((x) => [...x.of, ...x.with]));
-  // (and what a row that stays is known by: a name above it, or the column that says it)
-  for (let n = -1; n < stays.length;) {
-    n = stays.length;
-    for (const d of draft.deletions) if (!stays.includes(d) && d.names?.some((k) => back.has(k))) { stays.push(d); for (const k of [...d.of, ...d.with]) back.add(k); }
-  }
+  // (and what a row that stays is known by: a name above it, or the column that says it. Not what those rows are known by themselves:
+  // `names` has all of a row's own, and one after the other they would go up through the whole table)
+  const known = draft.deletions.filter((d) => !stays.includes(d) && d.names?.some((k) => back.has(k)));
+  for (const d of known) { stays.push(d); for (const k of [...d.of, ...d.with]) back.add(k); }
   const isOver = (c: Change): boolean => c.over.some((id) => id !== '');
   /** Whether it would take out what they changed (a folder moved to the Trash, a file or list that is broken or of another kind now), or can't wait beside it. */
   const isLeft = (c: Change): boolean => (c.after === null && back.has(c.key)) || (touched.has(c.key) && drops(regOf(c.key)!, view.shown(c.key)?.value ?? null, c.after)) || (isOver(c) && FIRST.has(regOf(c.key)!.type));
   if (!stays.length && !draft.changes.some((c) => isOver(c) || isLeft(c))) return { entry: commit(s, me, draft, items), kept: false };
   let changes = draft.changes.filter((c) => !isLeft(c)).map((c) => (isOver(c) ? { ...c, over: [] } : c)), deletions = draft.deletions.filter((x) => !stays.includes(x));
+  /** The deletions, each with those of its rows that go as well. */
+  const whatGoes = (): Deletion[] => { const out = new Set(changes.flatMap((c) => (c.after === null ? [c.key] : []))); return deletions.map(({ names, ...d }) => { const l = names?.filter((k) => out.has(k)) ?? []; return l.length ? { ...d, names: l } : d; }); };
   // (and tried, whatever the program did: where something they changed would be another now, nothing of that file or folder is taken, or else nothing at all)
   const others = (): string[] => {
-    const t = stateAt(s, s.entries.length); addEntry(t, me, { changes, deletions });
+    const t = stateAt(s, s.entries.length); addEntry(t, me, { changes, deletions: whatGoes() });
     const now = t.view(null);
     return [...changed].filter((k) => {
       if (k.endsWith('@pos')) return false;
@@ -263,9 +264,7 @@ export function recordOutside(s: State, items: Items): { entry: Entry | null; ke
     changes = changes.filter((c) => !off.has(placeIn(c.key)));
     deletions = deletions.filter((x) => !x.of.some((k) => off.has(placeIn(k))));
   }
-  const out = new Set(changes.flatMap((c) => (c.after === null ? [c.key] : [])));
-  deletions = deletions.map(({ names, ...d }) => { const l = names?.filter((k) => out.has(k)) ?? []; return l.length ? { ...d, names: l } : d; });
-  return { entry: changes.length ? addEntry(s, me, { changes, deletions }) : null, kept: true };
+  return { entry: changes.length ? addEntry(s, me, { changes, deletions: whatGoes() }) : null, kept: true };
 }
 const ownerIn = (key: string): string => regOf(key)!.owner;
 
@@ -460,7 +459,9 @@ export function openHistory(files: Files, who = '', me: { by: string; at: string
   // (what can't be put together is damaged too, whatever it is)
   try { if (addEntries(history, entries as Entry[], ranks).waiting.length) return damaged(); } catch { return damaged(); }
   mustFit(items);
-  const { state } = history, draft = changesOf(state, who, items);
+  const { state } = history;
+  let draft: Draft;
+  try { draft = changesOf(state, who, items); } catch (e) { if (e instanceof TooLargeError) return damaged(); throw e; }
   // (the same entry on every computer that opens this file, so it is not one change made twice)
   const name = who || `outside-${hashText(JSON.stringify([state.entries.map((e) => e.id), draft, contentHash(items)])).slice(0, 16)}`;
   const outside = commit(state, { who: name, ...me }, draft, items);

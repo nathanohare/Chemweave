@@ -16,7 +16,7 @@
 
 import { lineStartsIn } from '../io/line-starts';
 import { unzipSync } from 'fflate';
-import { PASSWORD_NOTE, odfWithPassword, passwordKind, zipEntryBytes, zipHas } from '../io/ooxml';
+import { PASSWORD_NOTE, odfWithPassword, partKey, passwordKind, zipEntryBytes, zipHas } from '../io/ooxml';
 import { nestedDeeperThan, partNestingLimit, parseNoDoctype, partTooDeep, withoutDoctype } from '../io/xml';
 import { pdfTask } from '../render/pdfjs';
 import { goesOnAsSentence } from './caption-sentence';
@@ -28,10 +28,11 @@ import { trimEndChars, trimEndWhere } from '../text/space-runs';
 import { maxOf, minOf, pushAll } from '../io/min-max';
 import { placesOf } from '../io/far-places';
 import { withOverlaidText, withoutGuides } from '../io/phonetic';
+import { onOneLine } from '../text/one-line';
 import { WORD_MAX_COLS } from '../table';
 
 /** Raised whenever reading changes, so that what an older version read (manuscript/check.json) is read again. */
-export const READER_VERSION = 14;
+export const READER_VERSION = 18;
 
 /** Called with a message; return false to stop. */
 export type Progress = ((message: string) => boolean | void) | null;
@@ -179,7 +180,7 @@ export function dehyphenate(textIn: string): string {
       || /^\d/.test(after) || '(['.includes(after[0]) || isUpper(after[0]);
     return before + (keep ? '-' : '') + after;
   });
-  return joined.replace(/\s*\n\s*/g, ' ');
+  return onOneLine(joined);
 }
 
 // ---------------------------------------------------------------- PDF
@@ -605,6 +606,17 @@ export function wordTable(rows: string[][]): P.Table | null {
 /** A Word paragraph as a "line" for the footnote reader. */
 const fakeLine = (text: string): P.Line => ({ text, bbox: [0, 0, 1, 1], size: 10, bold_parts: [], starts_with_marker: text.startsWith('^') });
 
+/** Each .docx's part names as they are compared (partKey) → the name in the zip file. */
+const partKeys = new WeakMap<object, Map<string, string>>();
+/** A part of the .docx that a relationship's target names: by the name as it is, else one equal to it without its case and with %20 and the like read, as the app's own reader of Word files finds it. */
+export function partNamed(z: Record<string, Uint8Array>, part: string): Uint8Array | null {
+  if (Object.hasOwn(z, part)) return z[part];
+  let keys = partKeys.get(z);
+  if (!keys) { keys = new Map(Object.keys(z).map((n) => [partKey(n), n])); partKeys.set(z, keys); }
+  const name = keys.get(partKey(part));
+  return name === undefined ? null : z[name];
+}
+
 /** The zip name of a relationship target of word/document.xml: relative to word/ ("media/image1.emf") or absolute ("/word/media/image1.emf"). */
 export function partName(targetIn: string): string {
   const target = targetIn.replace(/\\/g, '/');
@@ -759,7 +771,7 @@ export function readDocx(name: string, bytes: Uint8Array, progress: Progress = n
       const where = captionNear(i) || `figure ${figures}`;
       if (suffix(target.split('/').pop() ?? '') !== '.emf') continue;
       emfFigures++;
-      const data = z[part];
+      const data = partNamed(z, part);
       if (!data) continue;
       const spans = emfSpans(data);
       for (const t of P.allTokens(spans.map((s) => s.text).join(' '))) tokens.add(t);

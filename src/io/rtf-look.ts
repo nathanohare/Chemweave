@@ -46,7 +46,9 @@ export function rowAheadIn(s: string, from: number, work: { left: number }, skip
       j++;
     } else if (c === '{') {
       depth++;
-      if (skipAt < 0 && (s.startsWith('\\*', j + 1) || s.startsWith('\\shp', j + 1) || s.startsWith('\\pict', j + 1) || skip.has(/^\\([a-zA-Z]+)/.exec(s.slice(j + 1, j + 40))?.[1] ?? ''))) skipAt = depth;
+      // (a line break after the brace is nothing, as where the group itself is read: rtf.ts groupOpened)
+      const at = s[j + 1] === '\r' && s[j + 2] === '\n' ? j + 3 : s[j + 1] === '\n' || s[j + 1] === '\r' ? j + 2 : j + 1;
+      if (skipAt < 0 && (s.startsWith('\\*', at) || s.startsWith('\\shp', at) || s.startsWith('\\pict', at) || skip.has(/^\\([a-zA-Z]+)/.exec(s.slice(at, at + 39))?.[1] ?? ''))) skipAt = depth;
     } else if (c === '}') {
       if (skipAt === depth) skipAt = -1;
       if (pictAt === depth) pictAt = -1;

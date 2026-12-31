@@ -222,7 +222,7 @@ const PREFIX_THEN_GAP = /(?:^|[^\p{L}\p{N}\p{M}])(?:SI|si|ESI|esi|Fig|fig|FIG)[\
  * follows it. It stands on its own or is run on into a word ("3a_13Cdept", "NMR13C", "3a13C"),
  * but not into a number or a formula ("C11H13ClO", "C10H15N"). Left out (`lenient` keeps them,
  * for a file already said to be an NMR spectrum):
- * - one in braces after another nucleus: the one decoupled ("29Si{1H}");
+ * - one in braces beside another nucleus: the one decoupled ("29Si{1H}", "{1H}19F");
  * - 1H or 2H as a name's indicated hydrogen: "1H-indole", "1H-1,2,4-triazole", "2(1H)-pyridone",
  *   "1H,1H,2H,2H-perfluorooctanol";
  * - "2h" in small letters (a compound's number) unless "NMR" or a brace follows it directly or
@@ -295,13 +295,12 @@ export function nucleiInFileName(name: string, opts: { lenient?: boolean } = {})
         if (start && (!opts.lenient || afterPrefix) && ((len === 1 && isLower(el)) || n === '2H')) weak = true;
       }
       if (!opts.lenient && n === '2H' && isLower(el) && !/^\s*(?:nmr|\{)/i.test(rest)) break;
-      hits.push({ at: i, n, named, braced: before === '{', weak });
+      hits.push({ at: i, n, named, braced: before === '{' || (before === '[' && /^\][\s_-]*\d{1,3}[A-Za-z]/.test(rest)), weak });
       break;
     }
   }
-  // (a braced nucleus, decoupled, is the spectrum's own only with no plain one before it)
-  const plainAt = Math.min(...hits.filter((o) => !o.weak && !o.braced).map((o) => o.at));
-  const strong = hits.filter((h) => !h.weak && !(h.braced && plainAt < h.at));
+  // (a braced nucleus, decoupled, is the spectrum's own only with no plain one before it or after it: "29Si{1H}", "{1H}19F", "[1H]19F")
+  const plain = hits.some((o) => !o.weak && !o.braced), strong = hits.filter((h) => !h.weak && !(h.braced && plain));
   const order = (list: typeof hits) => list.sort((p, q) => Number(q.named) - Number(p.named) || p.at - q.at).map((h) => h.n);
   return strong.length ? order(strong) : order(hits.filter((h) => h.weak));
 }

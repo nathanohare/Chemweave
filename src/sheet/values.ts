@@ -93,13 +93,14 @@ export function readTyped(input: string): Typed {
     if (!Number.isFinite(v)) return { value: input };
     return { value: v, format: /e/i.test(s) ? '0.00E+00' : undefined };
   }
+  // (a number format has 30 decimal places at most)
   if (GROUPED.test(s)) {
-    const dec = s.includes('.') ? s.split('.')[1].length : 0;
+    const dec = Math.min(30, s.includes('.') ? s.split('.')[1].length : 0);
     return { value: Number(s.replace(/,/g, '')), format: dec ? `#,##0.${'0'.repeat(dec)}` : '#,##0' };
   }
   const pct = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*%$/.exec(s);
   if (pct) {
-    const dec = pct[1].includes('.') ? pct[1].split('.')[1].length : 0;
+    const dec = Math.min(30, pct[1].includes('.') ? pct[1].split('.')[1].length : 0);
     return { value: Number(pct[1]) / 100, format: dec ? `0.${'0'.repeat(dec)}%` : '0%' };
   }
   // a date or time (10/22/2026, 2026-10-22, 22-Oct-26, 2:30 PM): its day number, shown as typed

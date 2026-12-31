@@ -46,7 +46,7 @@ describe('The text of an EQ field that lays characters over one another', () => 
     // (a bar or a charge raised over the text is no guide: only Word's Phonetic Guide has \\* jc or \\ad)
     expect(overlaidText('EQ \\o(\\s\\up 6(–),x)')).toEqual({ text: 'x–', note: LAID_OVER_NOTE });
     // (a sulfate's index and charge, one over the other)
-    expect(overlaidText('EQ \\o(\\s\\up 5(2−),\\s\\do 3(4))')).toEqual({ text: '42−', note: LAID_OVER_NOTE });
+    expect(overlaidText('EQ \\o(\\s\\up 5(2−),\\s\\do 3(4))')).toEqual({ text: '42−', note: '', parts: [{ text: '4', at: 'do' }, { text: '2−', at: 'up' }] });
     // (a paragraph's or a cell's end in a damaged instruction ends nothing)
     expect(overlaidText('EQ \\o(a,b\r\x07c)')?.text).toBe('abc');
     for (const more of ['EQ \\f(\\o(a,b),2)', 'EQ \\o(a,b) \\f(1,2)', 'EQ \\x(\\o(a,b))', 'EQ \\* "Font:x\\o(1,2)" \\f(1,2)']) expect(overlaidText(more), more).toBeNull();

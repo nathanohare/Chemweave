@@ -81,7 +81,7 @@ A figure wider than the column is shrunk by the journal, which makes its text an
 
 Double-click a file, or right-click it and choose **Open with ▸ Chemweave**, and it opens in a new tab. A file opened while Chemweave is already running goes to the open window rather than starting a second copy.
 
-- **Windows**: the first time it starts, Chemweave adds itself to the **Open with** list of .cdxml, .cdx, .cds, .mol, .sdf, .rxn, .mrv, .ket and .cml files, for you only. **Edit ▸ Settings ▸ Apps and System** chooses which file types it is offered for, including .docx, .pptx and .xlsx. It never makes itself the program that opens a file on a double-click: Windows keeps that choice for you. **Choose Defaults in Windows Settings…** on that page opens Windows' Default apps page, where you can pick Chemweave for each file type. A portable copy leaves the computer's file types alone until you check them yourself. Uninstalling removes it from the lists again.
+- **Windows**: the first time it starts, Chemweave adds itself to the **Open with** list of .cdxml, .cdx, .cds, .mol, .sdf, .rxn, .mrv, .ket and .cml files, for you only. **File Types and Explorer Integration…** (**Edit ▸ Settings ▸ Documents, Sheets and Export**, at the bottom of the page) chooses which file types it is offered for, including .docx, .pptx and .xlsx. It never makes itself the program that opens a file on a double-click: Windows keeps that choice for you. **Choose Defaults in Windows Settings…** in that window opens Windows' Default apps page, where you can pick Chemweave for each file type. A portable copy leaves the computer's file types alone until you check them yourself. Uninstalling removes it from the lists again.
 - **macOS**: right-click a file and choose **Open With ▸ Chemweave**. To open a file type here every time, select one in Finder, choose **File ▸ Get Info**, pick Chemweave under **Open with** and click **Change All**.
 - **Linux**: Chemweave is in your file manager's **Open With** list for these files; your desktop's Default Applications settings choose the default.
 
@@ -108,7 +108,7 @@ A drawing copied here and pasted into Word, PowerPoint or Excel is a Chemweave o
 - Copying the object out of Word and pasting it here gives the drawing back, editable.
 - So that PowerPoint pastes the drawing and not its SMILES, a drawing copied as one of these objects carries its SMILES only for chemistry programs, not as plain text: pasted into Notepad or another program's search box it gives nothing (the app's own boxes still get the SMILES). **Copy As ▸ Copy as SMILES** copies the SMILES as text.
 - AutoSave doesn't save these tabs: Word gets the drawing when you press Save. If you close the Word document first, the drawing stays here as an unsaved drawing.
-- The installed app sets this up the first time it starts, for you only (no administrator needed). **Edit ▸ Settings ▸ Apps and System** turns it off, and then drawings paste as pictures (which still hold the drawing, so copying one back here keeps it editable). A portable copy leaves it off unless you check it there. Uninstalling removes it.
+- The installed app sets this up the first time it starts, for you only (no administrator needed). **File Types and Explorer Integration…**, at the bottom of **Edit ▸ Settings ▸ Documents, Sheets and Export**, turns it off, and then drawings paste as pictures (which still hold the drawing, so copying one back here keeps it editable). A portable copy leaves it off unless you check it there. Uninstalling removes it.
 
 Tables travel too:
 

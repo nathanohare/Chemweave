@@ -134,6 +134,33 @@ pub fn show_window(app: &tauri::AppHandle) {
     }
 }
 
+/// Open the files the app was started with, looked for beside the window: one on a drive that doesn't
+/// answer would hold it up. An ordinary disk answers at once, and the page then finds them waiting as it starts.
+#[cfg(desktop)]
+pub fn open_first(app: &tauri::AppHandle) {
+    let (args, cwd) = (readable_args(std::env::args_os()), std::env::current_dir().ok());
+    let (send, found) = std::sync::mpsc::channel();
+    // (whether the start still waits for them: asked and answered under the lock, so none fall between)
+    let waits = std::sync::Arc::new(std::sync::Mutex::new(true));
+    let (late, still) = (app.clone(), waits.clone());
+    std::thread::spawn(move || {
+        let files = files_in(args, cwd.as_deref());
+        let waits = still.lock().unwrap_or_else(|e| e.into_inner());
+        if *waits {
+            let _ = send.send(files);
+        } else {
+            open_files(&late, files);
+        }
+    });
+    let files = found.recv_timeout(std::time::Duration::from_secs(1)).ok().or_else(|| {
+        *waits.lock().unwrap_or_else(|e| e.into_inner()) = false;
+        found.try_recv().ok()
+    });
+    if let Some(files) = files {
+        open_files(app, files);
+    }
+}
+
 /// Files to open: to the page now if it is listening, or kept for it while it is still loading.
 pub fn open_files(app: &tauri::AppHandle, files: Vec<String>) {
     if files.is_empty() {
@@ -147,6 +174,14 @@ pub fn open_files(app: &tauri::AppHandle, files: Vec<String>) {
         let _ = app.emit("open-files", files);
     } else {
         w.1.extend(files);
+    }
+}
+
+/// The page is being loaded again: files opened meanwhile wait until it asks.
+#[cfg(desktop)]
+pub fn page_gone(app: &tauri::AppHandle) {
+    if let Some(waiting) = app.try_state::<Waiting>() {
+        waiting.0.lock().unwrap_or_else(|e| e.into_inner()).0 = false;
     }
 }
 

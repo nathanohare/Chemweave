@@ -12,7 +12,6 @@ export const KNOWN: Record<string, Record<string, RegExp>> = {
   cdxml: {
     'the drawing of bonds and structures at one place: each looks at every other there': /^show: (?:what is in )?CDXML\/page(?:\/group)?(?:\/fragment)?(?:\/b)?$/,
   },
-  'docx, tables and references': { 'resultLook (src/io/docx-read.ts): each mark of a field looks through all that follows it in the paragraph': /^open: \S+: \S*\/w:r\/w:fldChar(?:, each .*)?$/ },
   si: { 'readDocx (src/si/ms-read.ts): the text of a cell merged downward is read again for each row under it': /^show: \S+: \S*\/w:tbl\/w:tr(?:, each .*)?$/ },
   'docx, text': { 'readHeaderFooter (src/io/docx-read.ts): what a field says so far is read again at each mark inside it': /^open: \S+header1\.xml: w:hdr\/w:p\/w:r(?:\/w:fldChar)?, each/ },
   xlsx: {

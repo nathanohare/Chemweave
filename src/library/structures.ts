@@ -7,10 +7,10 @@ import { PASSWORD_NOTE, odfWithPassword, passwordKind } from '../io/ooxml';
 import { ODF_PASSWORD_NOTE } from '../io/sheet-sniff';
 import { Doc, isMetalAtom, type Caption, type Contents, type Shape } from '../model';
 import { plainMeasure, schemeItems } from '../chem/reaction';
-import { labelsOf } from '../chem/scheme-layout';
+import { compoundLabels } from '../chem/scheme-layout';
 import { plainText } from '../richtext';
 import { toMolfile } from '../chem/molfile';
-import { expandNumbered, numberedLeft as leftInDrawing, keptRepeatGroups, visibleRepeatGroups, speciesDrawnOut, withoutIons, type RepeatExpansion, type RepeatGroup } from '../chem/polymer';
+import { expandNumbered, numberedLeft as leftInDrawing, keptRepeatGroups, visibleRepeatGroups, speciesDrawnOut, withoutIons, withoutStrays, leftNumbered, type RepeatExpansion, type RepeatGroup } from '../chem/polymer';
 import { flagOwners as flagOwnersOf } from '../chem/chiral-flag';
 import { chargedWithRepeats, groupedIonFragments, groupedIons, placeSpecies } from '../chem/species';
 import { readCdxml } from '../io/cdxml';
@@ -92,7 +92,7 @@ const labelText = (doc: Doc, caption: number | undefined): string | undefined =>
 export function structuresIn(doc: Doc): { atoms: number[]; label?: string }[] {
   if (!doc.atoms.size) return [];
   const items = schemeItems(doc, plainMeasure(doc));
-  const labels = labelsOf(items, new Set(), doc, doc.style.bondLength || 14.4);
+  const labels = compoundLabels(items, doc, doc.style.bondLength || 14.4);
   const out: { atoms: number[]; label?: string }[] = [];
   for (const it of items) {
     if (!it.atoms.length) continue;
@@ -177,14 +177,31 @@ export function firstVersions(doc: Doc, atoms: readonly number[]): string[] {
   return [saltMolfile(doc, s, false, undefined, undefined, []), toMolfile(doc, s.atoms, '', { species: placeSpecies(doc, s.ions) }).molblock];
 }
 
+/** How many more atoms numbered repeat groups may be drawn out to, over a whole file's structures. */
+export interface AtomBudget { left: number }
+/** Far more than a real file has, 25 polymers of the largest size drawn out: a small damaged or made-up file of hundreds held the window for half a minute at every save. */
+export const atomBudget = (): AtomBudget => ({ left: 50_000 });
+
+/**
+ * Each structure with its numbered repeat groups drawn out (null where it has none), once for all its molfiles,
+ * and whether one is still only one unit (numberedLeft): its molfile would be another compound's.
+ */
+export function repeatsDrawnOut(doc: Doc, parts: readonly { atoms: number[]; ions: Caption[] }[], groups: readonly RepeatGroup[], budget: AtomBudget = atomBudget()): { x: RepeatExpansion | null; left: boolean }[] {
+  const repeats = withoutIons(groups), whole = withoutStrays(doc, groups);
+  return parts.map((s) => {
+    const x = repeats.length ? expandNumbered(doc, s.atoms, repeats, budget, placeSpecies(doc, s.ions)) : null;
+    return { x, left: leftNumbered(x, whole, s.atoms) };
+  });
+}
+
 /** A structure as the Compound Library takes it: the molfile it keeps, the engine's (weighed, and the entry it is found by), and what the kept one can't hold. */
 export interface LibraryForms { molfile: string; engine: string; notes: string[] }
 
 /** One structure of a drawing (its atoms and the ions typed in its salt) as Add to Compound Library keeps and weighs it. */
 export function libraryForms(doc: Doc, s: { atoms: number[]; ions: Caption[] }, owners: Map<number, Shape> = flagOwnersOf(doc)): LibraryForms {
-  const mols: MolNoteSource[] = [];
-  const molfile = saltMolfile(doc, s, true, owners, mols);
-  return { molfile, engine: saltMolfile(doc, s, false, owners), notes: molNoteSentences(mols, { v3000: false }) };
+  const mols: MolNoteSource[] = [], groups = visibleRepeatGroups(doc), [{ x }] = repeatsDrawnOut(doc, [s], groups);
+  const molfile = saltMolfile(doc, s, true, owners, mols, groups, x);
+  return { molfile, engine: saltMolfile(doc, s, false, owners, undefined, groups, x), notes: molNoteSentences(mols, { v3000: false }) };
 }
 
 /**
@@ -198,22 +215,26 @@ export function libraryPart(doc: Doc, part: { atoms: number[]; ions: Caption[] }
   const atoms = new Set(part.atoms);
   const bonds = new Set([...doc.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
   const shapes = new Set([...owners].filter(([first]) => atoms.has(first)).map(([, s]) => s.id));
-  for (const g of groups) if (g.inner.some((id) => atoms.has(id))) { shapes.add(g.label.id); shapes.add(g.other.id); }
+  // (not a neighbor's brackets round a loose hydrogen or deuterium of it, which they don't repeat)
+  for (const g of withoutStrays(doc, groups)) if (g.inner.some((id) => atoms.has(id))) { shapes.add(g.label.id); shapes.add(g.other.id); }
   return { atoms, bonds, captions: new Set(part.ions.map((c) => c.id)), arrows: new Set(), shapes };
 }
 
 
 /** The structures in a drawing, each with the counterions drawn or typed beside it, as the library keeps them. */
-export function foundIn(doc: Doc, spot: Spot): Found[] {
+export function foundIn(doc: Doc, spot: Spot, budget: AtomBudget = atomBudget()): Found[] {
   // (not one with a numbered repeat group that can't be drawn out: its molfile is one unit of it,
   // another compound, which would be found for that one)
-  const groups = visibleRepeatGroups(doc), owners = flagOwnersOf(doc);
-  return withSalts(doc, structuresIn(doc)).filter((s) => !numberedLeft(doc, s.atoms, groups, s.ions)).map((s) => {
-    const counted = groups.some((g) => g.count !== null && g.count !== 1 && g.inner.some((id) => s.atoms.includes(id)));
+  const groups = visibleRepeatGroups(doc), repeated = withoutStrays(doc, groups), owners = flagOwnersOf(doc);
+  const parts = withSalts(doc, structuresIn(doc)), made = repeatsDrawnOut(doc, parts, groups, budget);
+  return parts.flatMap((s, i): Found[] => {
+    const { x, left } = made[i];
+    if (left) return [];
+    const counted = repeated.some((g) => g.count !== null && g.count !== 1 && g.inner.some((id) => s.atoms.includes(id)));
     const marked = s.atoms.some((id) => owners.has(id) || doc.atoms.get(id)?.enhStereo);
     const metal = s.atoms.some((id) => { const a = doc.atoms.get(id); return !!a && isMetalAtom(a); });
     const polymer = polymerForm(doc, s.atoms, placeSpecies(doc, s.ions), groups, owners);
-    return { spot, atoms: s.atoms, ...(s.label ? { label: s.label } : {}), molblock: saltMolfile(doc, s, false, undefined, undefined, groups), ...(metal ? { kept: saltMolfile(doc, s, true, owners, undefined, groups) } : {}), ...(counted || marked ? { older: doc } : {}), ...(counted ? { counted } : {}), ...(polymer ? { polymer } : {}) };
+    return [{ spot, atoms: s.atoms, ...(s.label ? { label: s.label } : {}), molblock: saltMolfile(doc, s, false, undefined, undefined, groups, x), ...(metal ? { kept: saltMolfile(doc, s, true, owners, undefined, groups, x) } : {}), ...(counted || marked ? { older: doc } : {}), ...(counted ? { counted } : {}), ...(polymer ? { polymer } : {}) }];
   });
 }
 
@@ -221,9 +242,9 @@ export function foundIn(doc: Doc, spot: Spot): Found[] {
 export const isomerMolfile = (f: Pick<Found, 'molblock' | 'kept'>): string => f.kept ?? f.molblock;
 
 /** The structures in a drawing's contents (a slide, a figure, a cell). */
-export function foundInContents(c: Contents, spot: Spot, style = ACS_1996): Found[] {
+export function foundInContents(c: Contents, spot: Spot, style = ACS_1996, budget?: AtomBudget): Found[] {
   if (!c.atoms.length) return [];
-  return foundIn(structureDoc(c, style), spot);
+  return foundIn(structureDoc(c, style), spot, budget);
 }
 
 /**
@@ -233,12 +254,12 @@ export function foundInContents(c: Contents, spot: Spot, style = ACS_1996): Foun
  * into its contents and then again.
  */
 export function foundInSlides(count: number, docOf: (i: number) => Pick<Doc, 'atoms' | 'bonds' | 'captions' | 'arrows' | 'shapes' | 'style'>, first = 1): Found[] {
-  const out: Found[] = [];
+  const out: Found[] = [], budget = atomBudget();
   for (let i = 0; i < count; i++) {
     const d = docOf(i);
     if (!d.atoms.size) continue;
     const c: Contents = { atoms: [...d.atoms.values()], bonds: [...d.bonds.values()], captions: [...d.captions.values()], arrows: [...d.arrows.values()], shapes: [...d.shapes.values()] };
-    out.push(...foundInContents(c, { kind: 'slide', slide: i, ...(first !== 1 ? { first } : {}) }, d.style));
+    out.push(...foundInContents(c, { kind: 'slide', slide: i, ...(first !== 1 ? { first } : {}) }, d.style, budget));
   }
   return out;
 }
@@ -278,23 +299,23 @@ const zip = (b: Uint8Array) => b[0] === 0x50 && b[1] === 0x4b && ((b[2] === 3 &&
 
 /** The structures in a document's figures, in the order they come in the text. */
 export function foundInDocument(t: DocText): Found[] {
-  const out: Found[] = [];
+  const out: Found[] = [], budget = atomBudget();
   let n = 0;
   for (const id of usedObjects(t)) {
     const o = t.objects[id];
     if (o?.kind !== 'drawing') continue;
     n++;
-    if (o.contents.atoms.length) out.push(...foundIn(shownFigure(o, t.drawingStyle ?? ACS_1996), { kind: 'figure', object: id, n }));
+    if (o.contents.atoms.length) out.push(...foundIn(shownFigure(o, t.drawingStyle ?? ACS_1996), { kind: 'figure', object: id, n }, budget));
   }
   return out;
 }
 
 /** The structures in a workbook's cells, sheet by sheet, row by row. */
 export function foundInWorkbook(book: Workbook): Found[] {
-  const out: Found[] = [];
+  const out: Found[] = [], budget = atomBudget();
   book.sheets.forEach((s, i) => {
     const keys = [...s.cells.keys()].filter((k) => s.cells.get(k)?.structure).sort((a, b) => rowOf(a) - rowOf(b) || colOf(a) - colOf(b));
-    for (const k of keys) out.push(...foundInContents(s.cells.get(k)!.structure!.contents, { kind: 'cell', sheet: i, sheetName: s.name, row: rowOf(k), col: colOf(k) }, book.drawingStyle));
+    for (const k of keys) out.push(...foundInContents(s.cells.get(k)!.structure!.contents, { kind: 'cell', sheet: i, sheetName: s.name, row: rowOf(k), col: colOf(k) }, book.drawingStyle, budget));
   });
   return out;
 }
@@ -327,8 +348,8 @@ export async function foundInFile(bytes: Uint8Array, name: string, read: FileRea
   if (WORD_ZIPS.includes(ext)) return foundInDocument(await read.document(bytes, name));
   if (SHEET_ZIPS.includes(ext)) return foundInWorkbook(await read.sheet(bytes, name));
   if (SLIDE_ZIPS.includes(ext)) {
-    const slides = await read.slides(bytes);
-    return slides.flatMap((c, i) => foundInContents(c, { kind: 'slide', slide: i, ...(c.first !== undefined ? { first: c.first } : {}) }, c.style));
+    const slides = await read.slides(bytes), budget = atomBudget();
+    return slides.flatMap((c, i) => foundInContents(c, { kind: 'slide', slide: i, ...(c.first !== undefined ? { first: c.first } : {}) }, c.style, budget));
   }
   return [];
 }

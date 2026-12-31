@@ -141,7 +141,7 @@ describe('Lock Structures', () => {
 describe('A pasted compound label', () => {
   const clashes = async (here: Doc, src: Doc) => { const words = (d: Doc) => [...d.captions.values()].map((c) => plainText(c.runs)); return words(src).filter((t) => words(here).includes(t)); };
   it('is compared with every slide when asked for', async () => {
-    const slides = [labeled('1'), labeled('2'), labeled('3')], deck = { index: 0, slides, docOf: (i: number) => slides[i] };
+    const slides = [labeled('1'), labeled('2'), labeled('3')], deck = { index: 0, slides, docOf: (i: number) => slides[i], outOfView: <T>(f: () => T) => f() };
     const active: { deck: typeof deck | null } = { deck }, others = fromMain<(src: Doc) => Doc[]>('otherSlides', { ws: { active }, plainText });
     const run = fromMain<(docs: Doc[], src: Doc, found: Set<string>, over: () => boolean) => Promise<void>>('clashesOnSlides', { plainText, plainMeasure, pastedLabelClashes: clashes });
     const found = new Set<string>(), src = labeled('3'), docs = others(src);
@@ -152,6 +152,11 @@ describe('A pasted compound label', () => {
     active.deck = deck;
     await run(others(labeled('1')), labeled('1'), found, () => false);
     expect([...found]).toEqual(['3']);
+  });
+  it('is compared with the slides, not the layouts, in Slide Master view', () => {
+    const slides = [labeled('1'), labeled('2')], layouts = [new Doc(), labeled('9')], deck = { index: 0, slides: layouts, docOf: (i: number) => deck.slides[i], outOfView: <T>(f: () => T): T => { deck.slides = slides; try { return f(); } finally { deck.slides = layouts; } } };
+    const others = fromMain<(src: Doc) => Doc[]>('otherSlides', { ws: { active: { deck } }, plainText });
+    expect(others(labeled('1'))).toEqual(slides);
   });
   it('asks nothing over another file that came to the front meanwhile', async () => {
     const first = { deck: null }, ws = { active: first as unknown }, asked: string[][] = [];
@@ -181,7 +186,7 @@ describe('A pasted compound label', () => {
     // (no drawing as it was: labels are not looked at)
     expect(await note()(null, labeled('1'))).toBe('');
     pasteQuestions.allSlides = true;
-    expect(await note()(labeled('1'), labeled('1'))).toBe(' Labels already used here by different compounds: “1”, “9”.');
+    expect(await note()(labeled('1'), labeled('1'))).toBe(' The label “1” is already used here by a different compound. The label “9” is already used on another slide by a different compound.');
   });
 });
 
@@ -196,7 +201,7 @@ describe('A check by the AI Assistant', () => {
 
 describe('Add Numbered to Library in a document with no compound numbers', () => {
   it('names no menu a document lacks', async () => {
-    const run = fromMain<() => Promise<unknown>>('numberedForLibrary', { chem: { ready: true }, ws: { mainOf: (t: unknown) => t }, focusTab: () => ({ document: { t: { objects: {} } } }), usedObjects: () => [], structuresFor: () => [], partsOf: () => [], withSmiles: () => [], shownFigure: () => null, engineDownText: () => '' });
+    const run = fromMain<() => Promise<unknown>>('numberedForLibrary', { chem: { ready: true }, ws: { mainOf: (t: unknown) => t }, focusTab: () => ({ document: { t: { objects: {} } } }), usedObjects: () => [], structuresFor: () => [], partsOf: () => [], withSmiles: () => [], shownFigure: () => null, atomBudget: () => ({ left: 1 }), engineDownText: () => '' });
     expect(await run()).toBe('No structure in this document has a compound number under it: double-click a structure and type its number under it.');
   });
 });

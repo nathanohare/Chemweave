@@ -18,3 +18,7 @@ export function tileGrid(d: { cols: number; rowH: number; gap?: number }, width:
 }
 /** A setting as its box shows it: the size used, or empty when none is given. */
 export const shownSize = (v: number | undefined, size: (v: number) => number): number | undefined => (Number.isFinite(v) ? size(v!) : undefined);
+/** The most grid squares down a dashboard that a tile may be placed or be high: far more than anyone scrolls (a file's past it are taken for damage). */
+export const MAX_TILE_ROWS = 10_000;
+/** A tile's place or height in grid squares, from `least` (0 or 1) to the most there is. */
+export const tileRows = (v: number, least: 0 | 1): number => Math.min(MAX_TILE_ROWS, Math.max(least, Math.round(v)));

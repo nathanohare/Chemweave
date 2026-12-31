@@ -9,6 +9,7 @@
 // calibration curves and the like. Data in rows hidden by a filter is left out, as Excel does by
 // default, so a filtered table charts only what shows.
 
+import { idAfter } from './file-ids';
 import type { Sheet, Workbook } from './workbook';
 import { formulaRefs, adjustFormula, renameSheetInFormula, SheetChange } from './formula';
 import { Range, colName, colOf, quoteSheet, keyOf, parseCellRef, rowOf, MAX_ROWS } from './refs';
@@ -250,6 +251,8 @@ export interface Chart {
    * series, the first the innermost (c:holeSize, ECMA-376 Part 1, 21.2.2). Unset: a pie.
    */
   hole?: number;
+  /** Pie charts: how far clockwise from the top the first slice starts, in degrees (c:firstSliceAng, ECMA-376 Part 1, 21.2.2). Unset: at the top. */
+  firstSlice?: number;
   /** Radar charts: filled shapes in place of lines with markers. */
   filled?: boolean;
   /**
@@ -314,6 +317,8 @@ export const hasLevels = (k: ChartKind): boolean => ['sankey', 'treemap', 'decom
 export const DOUGHNUT_HOLE = 75;
 /** A hole size within what a doughnut chart takes: 1 to 90 percent (ST_HoleSize, ECMA-376 Part 1, 21.2.3). */
 export const holeSize = (n: number): number => (Number.isFinite(n) ? Math.max(1, Math.min(90, Math.round(n))) : DOUGHNUT_HOLE);
+/** Where a pie's first slice starts: whole degrees clockwise from the top, 0 to 359 (360 is 0). */
+export const sliceAngle = (n: unknown): number => { const a = Math.round(Number(n)); return a > 0 && a < 360 ? a : 0; };
 /** The hole of a doughnut chart, in percent; undefined for a pie or any other chart. */
 export const doughnutHole = (c: Chart): number | undefined => (c.kind === 'pie' && c.hole !== undefined && c.hole !== null ? holeSize(Number(c.hole)) : undefined);
 /** Charts whose x values are numbers (an axis of values, not of categories). */
@@ -345,7 +350,7 @@ export const CHART_NAMES: Record<ChartKind, string> = {
 
 let nextChartId = 1;
 export function seenChartId(id: number): void {
-  if (id >= nextChartId) nextChartId = id + 1;
+  nextChartId = idAfter(nextChartId, id);
 }
 export const newChartId = (): number => nextChartId++;
 
@@ -538,6 +543,8 @@ export interface SeriesData {
   name: string;
   /** X values for a scatter chart (NaN where a cell isn't a number). */
   xs: number[];
+  /** Whether the x values of a scatter or bubble chart are words, which count 1, 2, 3 in `xs`. */
+  words?: boolean;
   /** Category labels for other charts: what clicks on the chart and rows combined by label go by. */
   cats: string[];
   /**
@@ -625,12 +632,14 @@ const noCatAxis = (k: ChartKind): boolean => k === 'pie' || hasLevels(k);
 
 /** What a chart's text is drawn in on a light background. */
 export const CHART_TEXT = '#404040';
-/** The color of a chart's text: dark gray, or white where that shows better on its background (by WCAG 2.2's contrast ratio). A see-through one is taken as light. */
+/** The color of a chart's text: dark gray, or white where that shows better on its background (by WCAG 2.2's contrast ratio). A see-through one is taken as it looks on white. */
 export function chartInk(chart: Pick<Chart, 'background'>): string {
   const rgb = colorChannels(chart.background);
   if (!rgb) return CHART_TEXT;
+  // (a partly see-through one as it looks on white)
+  const a = rgb[3] ?? 1, seen = rgb.slice(0, 3).map((v) => v * a + 255 * (1 - a));
   const bright = (c: number[]) => c.reduce((sum, v, i) => sum + [0.2126, 0.7152, 0.0722][i] * (v <= 10.31475 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4), 0) + 0.05;
-  const ground = bright(rgb.slice(0, 3)), dark = bright([64, 64, 64]);
+  const ground = bright(seen), dark = bright([64, 64, 64]);
   return 1.05 / ground > ground / dark ? '#ffffff' : CHART_TEXT;
 }
 
@@ -823,7 +832,7 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, mask?: RowMas
   // series don't use up what may be looked at)
   const nameTexts = seriesNames(wb, home, chart), look = chartLook(wb);
   // (categories many series share, and the numbers 1, 2, 3… of series with none, are read and kept once for all of them)
-  type Cats = Pick<SeriesData, 'xs' | 'cats' | 'texts' | 'catFmt'>;
+  type Cats = Pick<SeriesData, 'xs' | 'cats' | 'texts' | 'catFmt' | 'words'>;
   const shared = new Map<string, Cats>(), counted = new Map<number, Cats>();
   const countOf = (n: number): Cats => {
     let c = counted.get(n);
@@ -851,6 +860,8 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, mask?: RowMas
       return as ? as(v, at, row, col) : v;
     }, look) ?? [];
     const c: Cats = { xs: xv.map(toNum), cats: xv.map(cellLabel) };
+    // (x values that are words, with no number among them, count 1, 2, 3, as in Excel)
+    if (isXY(chart.kind) && xv.some((v) => typeof v === 'string' && v.trim()) && !c.xs.some(Number.isFinite)) { c.xs = c.xs.map((_, j) => j + 1); c.words = true; }
     if (look.over) return c;
     if (texts && xv.some((v) => typeof v === 'number' || typeof v === 'boolean')) {
       drawn += long;
@@ -904,7 +915,7 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, mask?: RowMas
         // (one error amount given for every point is no point's own)
         const bars = (list: number[], own: boolean[]): number[] => { if (own.length < 2) return list; let j = 0; return own.flatMap((hid, k) => { const v = hid ? NaN : list[j++] ?? NaN; return all.some((l) => l[k]) ? [] : [v]; }); };
         ys = kept(ys, y0);
-        c = { xs: kept(c.xs, x0), cats: kept(c.cats, x0) };
+        c = { xs: kept(c.xs, x0), cats: kept(c.cats, x0), ...(c.words ? { words: true } : {}) };
         fmts = kept(fmts, ofX ? x0 : y0);
         sizes = kept(sizes, size0);
         [plus, minus] = [bars(plus, plus0), bars(minus, minus0)];

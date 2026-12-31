@@ -7,7 +7,7 @@
 
 import { addInfo } from './info-tip';
 import type { Caption, Doc, Placeholder } from '../model';
-import { type Deck, type Master, type Corner, type Image, type PlaceholderFmt, DECORS, type Decor, frameFields, masterFmt, placeholderRect } from '../deck/deck';
+import { type Deck, type Master, type Corner, type Image, type PlaceholderFmt, DECORS, type Decor, frameFields, masterFmt, turnedRect } from '../deck/deck';
 import { MASTER_PAGE, captionLook, withLayout } from '../deck/master-view';
 import { scaleStyleTo, STYLE_LIMITS, withinRange } from '../drawing-styles';
 
@@ -17,6 +17,8 @@ export interface MasterPanelHooks {
   doc(): Doc;
   /** The placeholders picked on the page. */
   picked(): Caption[];
+  /** End typing in a placeholder, which stays the one picked. */
+  pickTyped?(): void;
   /** Stop typing in a text box first. */
   finishTyping(): void;
   pickPicture(): Promise<Image | null>;
@@ -38,7 +40,11 @@ export class MasterPanel {
   /** Each control's way of showing the current value. */
   private fills: (() => void)[] = [];
 
-  constructor(private el: HTMLElement, private hooks: MasterPanelHooks) {}
+  constructor(private el: HTMLElement, private hooks: MasterPanelHooks) {
+    // A press in the panel ends typing in the placeholder before the box or list pressed gets it: typing that ended after it would
+    // draw the panel again under the pointer, and the press would do nothing else.
+    el.addEventListener('pointerdown', () => this.hooks.pickTyped?.(), true);
+  }
 
   /** Show what is picked on the page being edited (hidden outside Slide Master view). */
   refresh(): void {
@@ -129,8 +135,7 @@ export class MasterPanel {
   }
 
   /**
-   * A press on a button doesn't end typing in the placeholder, which would draw this panel again under the pointer and lose
-   * the click. (A value typed in one of the panel's own boxes is taken first, as any press elsewhere takes it.)
+   * A press on a button leaves the keyboard where it is, on the page. (A value typed in one of the panel's own boxes is taken first, as any press elsewhere takes it.)
    */
   private keepTyping(b: HTMLElement): void {
     b.addEventListener('mousedown', (e) => { if (!this.el.contains(document.activeElement)) e.preventDefault(); });
@@ -247,13 +252,14 @@ export class MasterPanel {
     if (picked.length === 1) {
       this.sub('Box');
       const { w: sw, h: sh } = deck.size;
-      const rect = () => placeholderRect(first()!, base());
+      // (its box as it stands on the page, that of text running down too)
+      const rect = () => turnedRect(first()!, base());
       const place = (patch: { x?: number; y?: number; w?: number; h?: number }) => {
         const c = first();
         if (!c) return;
         const r = rect();
         const f = { x: patch.x ?? r.x1, y: patch.y ?? r.y1, w: patch.w ?? r.x2 - r.x1, h: patch.h ?? r.y2 - r.y1 };
-        const fields = frameFields({ ph: c.ph!, ...f, justify: c.justify, ...(c.inBox ? { text: c.inBox } : {}) }, { title: base() ?? {}, subtitle: base() ?? {}, body: base() ?? {} });
+        const fields = frameFields({ ph: c.ph!, ...f, justify: c.justify, vert: c.dir, ...(c.inBox ? { text: c.inBox } : {}) }, { title: base() ?? {}, subtitle: base() ?? {}, body: base() ?? {} });
         edit('Move Placeholder', () => ({ x: fields.x, y: fields.y, wrap: fields.wrap, boxH: fields.boxH, ...(c.inBox ? { inBox: fields.inBox } : {}) }));
       };
       // (a width or height must be within its box's limits, 0.5% to 1000% of the slide; a box can start off the slide, so X and Y can be anything)

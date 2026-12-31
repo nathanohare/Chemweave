@@ -34,7 +34,9 @@ pub fn is_key_file_name(path: &str) -> bool {
     let name = name.and_then(|n| n.to_str()).unwrap_or("");
     // (the last part of a Windows path, which Path on another system doesn't split)
     let name = name.rsplit(['\\', '/']).next().unwrap_or(name);
-    name.to_ascii_lowercase().starts_with("ai-keys.json")
+    let name = name.to_ascii_lowercase();
+    // (a file of the person's own with a longer name, "ai-keys.jsonl", is theirs: it is saved with their project)
+    name.strip_prefix("ai-keys.json").is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_alphanumeric()))
 }
 
 /// The page's own file commands (Open, Save) never read or write the keys file, so a page that
@@ -333,6 +335,11 @@ mod local_tests {
         assert!(is_key_file_name("/data/ai-keys.json/"));
         assert!(!is_key_file_name("/data/settings.json"));
         assert!(!is_key_file_name("/data/my-ai-keys.json"));
+        // (Windows opens the same file by these)
+        assert!(is_key_file_name("C:\\data\\ai-keys.json::$DATA"));
+        assert!(is_key_file_name("C:\\data\\ai-keys.json "));
+        // (another file, with a name of its own)
+        assert!(!is_key_file_name("/data/ai-keys.jsonl"));
     }
 
     #[test]

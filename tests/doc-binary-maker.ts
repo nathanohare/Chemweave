@@ -24,7 +24,7 @@ export const sprm = (code: number, ...op: number[]) => [code & 0xff, code >> 8, 
 export interface TestStyle { sti: number; stk?: 1 | 2; base?: number; chpx?: number[]; papx?: number[] }
 
 /** A list for the list tables: one level ([MS-DOC] 2.9.147 LSTF with fSimpleList), its number format (nfc: 0 1, 2, 3; 0x17 a bullet) and start; list override n (ilfo n) is list n. */
-export interface TestList { nfc: number; start?: number; /** Its number text, where it is words alone. */ words?: string }
+export interface TestList { nfc: number; start?: number; /** Its number text, where it is words alone. */ words?: string; /** The font of its number or bullet, by its place in the font table. */ font?: number }
 
 /** A further list override ([MS-DOC] 2.9.131 LFO) of list `lsid` (from 1), after each list's own: the levels it starts again (LFOLVL with fStartAt, from iStartAt). Its ilfo is the number of lists plus its place, from 1. */
 export interface TestOverride { lsid: number; starts: { ilvl: number; start: number }[] }
@@ -147,13 +147,15 @@ export function makeDoc(paras: { text: string; runs?: [number, number, number[]]
   pair(1, st, tb.length - st);
   if (lists.length) {
     // PlfLst: the count, an LSTF (28 bytes: lsid, tplc, rgistdPara, flags with fSimpleList) for each, then each one's LVL:
-    // an LVLF (28 bytes: iStartAt, nfc, ..., no sprms) and its number text (a level's number is the character 0)
+    // an LVLF (28 bytes: iStartAt, nfc, ..., cbGrpprlChpx at 24), its font and its number text (a level's number is the character 0)
     const lst = tb.length;
     tb.u16(lists.length);
     lists.forEach((_, i) => { const at = tb.length; tb.u32(i + 1).u32(0).at(at + 26).u8(1).u8(0); });
     for (const l of lists) {
       const at = tb.length;
-      tb.u32(l.start ?? 1).u8(l.nfc).at(at + 28);
+      tb.u32(l.start ?? 1).u8(l.nfc).at(at + 24).u8(l.font !== undefined ? 4 : 0).at(at + 28);
+      // (its characters' look, sprmCRgFtc0: [MS-DOC] 2.6.1)
+      if (l.font !== undefined) tb.u16(0x4a4f).u16(l.font);
       const text = l.words !== undefined ? [...l.words].map((c) => c.charCodeAt(0)) : l.nfc === 0x17 ? [0x2022] : [0, 0x2e];
       tb.u16(text.length);
       for (const c of text) tb.u16(c);

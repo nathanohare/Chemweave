@@ -565,7 +565,7 @@ describe('typing in the quick controls beside a figure', () => {
     const at = { x: 300, y: 200 };
     const pane = new DiagramPane({
       doc: () => doc, shown: () => true, selected: () => id, screenRect: (r) => r, area: () => ({ x1: 0, y1: 0, x2: 900, y2: 700 }),
-      edit: () => {}, restyleNewman: () => {},
+      edit: () => {}, restyleNewman: () => {}, forget: (t, step) => ed.forgetStep(t, step),
       restyleEnergy: (t, patch, onto) => ed.putEnergyDiagram({ ...doc.shapes.get(t)!.energy!, ...patch }, at, t, undefined, onto),
       restylePlate: (t, patch, onto) => ed.putPlateAt({ ...doc.shapes.get(t)!.plate!, ...patch }, at, t, undefined, onto),
       restyleDiagram: (t, patch, structures, onto) => { ed.putDiagramAt({ ...doc.shapes.get(t)!.diagram!, ...patch }, at, t, undefined, structures, onto); },
@@ -605,6 +605,41 @@ describe('typing in the quick controls beside a figure', () => {
     expect(w.shape().diagram!.text).toBe('Step one\nEnd');
     expect(w.field('dg-row-0').value).toBe('Step one');
     expect(w.steps()).toBe(1);
+  });
+
+  it('typed and deleted again leaves an item and a species their bold, and an energy its value from a file', () => {
+    const back = (w: ReturnType<typeof beside>, name: string, text: string) => {
+      const was = w.field(name).value;
+      w.type(name, text);
+      w.field(name).value = was;
+      w.field(name).dispatchEvent(new Event('input'));
+    };
+    const bold = [{ text: 'Step', bold: true }];
+    const w = beside((ed) => { ed.putDiagramAt({ ...newDiagram('process', 'Step\nEnd'), rich: { 1: bold } }, { x: 300, y: 200 }); });
+    back(w, 'dg-row-0', 'x');
+    expect(w.shape().diagram).toMatchObject({ text: 'Step\nEnd', rich: { 1: bold } });
+    // (also when another box was entered in between)
+    w.type('dg-row-0', 'x');
+    w.field('dg-row-1').focus();
+    w.field('dg-row-0').focus();
+    w.field('dg-row-0').value = 'Step';
+    w.field('dg-row-0').dispatchEvent(new Event('input'));
+    expect(w.shape().diagram).toMatchObject({ text: 'Step\nEnd', rich: { 1: bold } });
+    const e = beside((ed) => ed.putEnergyDiagram({
+      ...structuredClone(ENERGY_DEFAULTS), quantity: 'ΔG', unit: 'kcal/mol', w: 280, h: 180,
+      paths: [{ name: '', color: '#000000', points: [{ label: 'A', g: 0, eh: -1.5 }, { label: 'TS', rich: [{ text: 'TS', bold: true }], g: 12.5, eh: -1.48 }, { label: 'B', g: -2, eh: -1.503 }] }],
+    }, { x: 300, y: 200 }));
+    const was = JSON.stringify(e.shape().energy), steps = e.steps();
+    back(e, 'en-label-1', '1');
+    back(e, 'en-val-1', '4');
+    // (the same diagram to the letter: no step is left in Undo)
+    expect(JSON.stringify(e.shape().energy)).toBe(was);
+    expect(e.steps()).toBe(steps);
+    expect(e.shape().energy!.paths[0].points[1]).toMatchObject({ label: 'TS', g: 12.5, eh: -1.48, rich: [{ text: 'TS', bold: true }] });
+    // (another energy is the person's own)
+    e.type('en-val-1', '4');
+    expect(e.shape().energy!.paths[0].points[1]).toMatchObject({ g: 12.54 });
+    expect(e.shape().energy!.paths[0].points[1].eh).toBeUndefined();
   });
 
   it('is one step for a species, an energy, an axis label and a metal ion', () => {

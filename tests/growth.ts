@@ -94,7 +94,9 @@ export async function growthOf(kind: string, labels: string[] = [], known: (name
   const one = async (n: number, name: string): Promise<Growth> => {
     const g: Growth = { name, times: {}, near: [] }, small = SMALL * run.slow;
     const at = async (k: number, runs: number, rest = false): Promise<number[] | undefined> => {
-      const r = await run.time(n, k, runs, rest);
+      let r = await run.time(n, k, runs, rest);
+      // (the files read before it in the same worker may not have been cleared away yet: a file is over the limit when it is on its own, in a new worker)
+      if (typeof r === 'string' && r.includes(' MB of memory')) r = await run.time(n, k, runs, rest);
       if (typeof r === 'string') { g.problem = `${k.toLocaleString('en-US')} copies: ${r}`; return undefined; }
       if (r?.refused) { g.problem = `${k.toLocaleString('en-US')} copies: ${r.refused}`; return undefined; }
       if (r && k === 500 && r.held > HELD_MB) { g.problem = `${k} copies: ${Math.round(r.held)} MB kept in memory`; return undefined; }

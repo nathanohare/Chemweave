@@ -6,6 +6,7 @@
 
 import { strFromU8 } from 'fflate';
 import { xmlPart } from './xml';
+import { legacyFormula, namesOfBlocks } from '../sheet/array-formulas';
 import { Workbook, mergesApart, MERGES_OVER, CellStyle, type CompareOp, type Condition, type Filter, type Sheet } from '../sheet/workbook';
 import type { CellNote } from '../sheet/notes';
 import { COLUMNS_CUT, ColumnRoom } from './repeat-room';
@@ -567,7 +568,7 @@ const FILTER_OPS = new Map<string, CompareOp>([['<', '<'], ['<=', '<='], ['>', '
  * very rows the file has hidden. The rows of `filtered` whose filter is kept are taken off it.
  */
 function readFilters(sheet: Element, book: Workbook, names: string[], renamed: ReadonlyMap<string, string>, filtered: Map<Sheet, Set<number>>): void {
-  const kept: [Sheet, Filter][] = [];
+  const kept: [Sheet, Filter, number[]][] = [];
   let room = FILTER_CELLS;
   for (const list of kids(sheet, 'database-ranges')) for (const el of kids(list, 'database-range')) {
     const test = kid(el, 'filter'), at = tAttr(el, 'target-range-address');
@@ -599,10 +600,11 @@ function readFilters(sheet: Element, book: Workbook, names: string[], renamed: R
     let same = tried.length > 0;
     for (let r = range.r1 + 1; r <= range.r2 && same; r++) same = (hid.has(r) || s.hiddenRows.has(r)) ? !hid.has(r) || tried.some(([c, cond]) => s.passes(r, c, cond) === false) : tried.every(([c, cond]) => s.passes(r, c, cond) !== false);
     if (!same) continue;
-    kept.push([s, { range, conditions }]);
-    for (const r of [...hid]) if (r > range.r1 && r <= range.r2) hid.delete(r);
+    const own = [...hid].filter((r) => r > range.r1 && r <= range.r2);
+    kept.push([s, { range, conditions }, own]);
+    for (const r of own) hid.delete(r);
   }
-  if (kept.length) book.build(() => { for (const [s, f] of kept) s.restoreFilter(f); });
+  if (kept.length) book.build(() => { for (const [s, f, own] of kept) { s.restoreFilter(f); for (const r of own) s.setRowHidden(r, true, 'filter'); } });
 }
 
 /** Open an OpenDocument spreadsheet. */
@@ -652,6 +654,8 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   const filtered = new Map<Sheet, Set<number>>();
   /** The value the file last had for each formula. */
   const fileVals = new Map<Sheet, Map<number, FileValue>>();
+  const known = new Set(names.map((n) => n.toLowerCase()));
+  const defined = [...tables.flatMap((t, si) => readNames(t, renamed, known, lostNames, book.sheets[si])), ...readNames(sheet, renamed, known, lostNames)], blocks = namesOfBlocks(defined);
   book.build(() => {
     tables.forEach((t, si) => {
       const s = book.sheets[si];
@@ -723,7 +727,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
           col += all;
           // (an empty string with no look holds nothing: it neither uses the repeat budget nor counts as a value)
           const link = links.get(cell);
-          const got = cell.localName === 'covered-table-cell' ? undefined : cellInput(cell, renamed, s.name) ?? (link ? { text: '' } : undefined);
+          const got = cell.localName === 'covered-table-cell' ? undefined : cellInput(cell, renamed, s.name, blocks) ?? (link ? { text: '' } : undefined);
           const own = tAttr(cell, 'style-name');
           // (a repeated cell with no style of its own takes each column's look: split where that changes)
           // (but only where a piece could make something: an empty cell wider than 256 columns makes
@@ -906,8 +910,6 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
         if (x.hidden) s.readColumns(x.c, columnRoom.upTo(x.c, end, 1), { hidden: true });
       }
     });
-    const known = new Set(names.map((n) => n.toLowerCase()));
-    const defined = [...tables.flatMap((t, si) => readNames(t, renamed, known, lostNames, book.sheets[si])), ...readNames(sheet, renamed, known, lostNames)];
     if (defined.length) book.setNames(defined);
   });
   // (a formula that can't be calculated here saves with the value the file had, as one of an .xlsx file does)
@@ -985,11 +987,14 @@ function formulaValue(cell: Element): FileValue | undefined {
   }
 }
 
-/** What to type into the cell for an OpenDocument cell, and the number format its value needs. */
-function cellInput(cell: Element, renamed?: ReadonlyMap<string, string>, home?: string): { text: string; numFmt?: string } | undefined {
+/**
+ * What to type into the cell for an OpenDocument cell, and the number format its value needs. A formula that is no array formula takes one
+ * value where a block stands for one: the cell in its own row or column (`blocks`: the names of blocks), but for the arguments Calc works out as arrays.
+ */
+function cellInput(cell: Element, renamed?: ReadonlyMap<string, string>, home?: string, blocks?: ReadonlySet<string>): { text: string; numFmt?: string } | undefined {
   const f = tAttr(cell, 'formula');
   const type = oAttr(cell, 'value-type');
-  if (f) return { text: normalizeFormula(excelFromOpenFormula(f, renamed, { home })), numFmt: formulaFormat(cell, type) };
+  if (f) { const text = excelFromOpenFormula(f, renamed, { home }); return { text: normalizeFormula(matrixSpan(cell) ? text : legacyFormula(text, blocks, 'calc')), numFmt: formulaFormat(cell, type) }; }
   switch (type) {
     case 'float': case 'currency': {
       const v = oAttr(cell, 'value');

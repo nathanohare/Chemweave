@@ -204,17 +204,18 @@ describe('Clean Up Cycle ▸ a cycle of text alone is cleaned up under Lock Stru
   });
   it('is not a locked command for a cycle of text alone, though structures are drawn elsewhere on the page', () => {
     const lockedCommand = (holds: boolean, selected: number | null = 7) => runnable<(n: string) => boolean>(mainBody('function lockedCommand('), 'lockedCommand', {
-      editor: { structuresLocked: true, sel: { atoms: { size: 0 } }, hasSelection: () => false, selectedSmart: () => selected, smartHoldsStructures: () => holds, reactionHoldsStructures: () => holds, arrangeHoldsStructures: () => holds },
+      editor: { structuresLocked: true, sel: { atoms: { size: 0 } }, hasSelection: () => false, selectedSmart: () => selected, smartHoldsStructures: () => holds, reactionHoldsStructures: () => holds, arrangeHoldsStructures: () => holds, wholeDrawingFragments: () => [], schemeInContext: () => !holds },
       doc: { atoms: { size: 6 } },
     });
     expect(lockedCommand(false)('clean-up-cycle')).toBe(false);
     expect(lockedCommand(true)('clean-up-cycle')).toBe(true);
     // (no Smart Scheme selected: the command's own message says what it needs, not the lock's)
     expect(lockedCommand(true, null)('clean-up-cycle')).toBe(false);
-    // (a reaction of text alone has no structure to hold; Clean Up and Orient turns every structure on the page, so it stays held)
+    // (a reaction of text alone has no structure to hold)
     expect(lockedCommand(false)('clean-up-reaction')).toBe(false);
     expect(lockedCommand(true)('clean-up-reaction')).toBe(true);
-    expect(lockedCommand(false)('clean-up-reaction-orient')).toBe(true);
+    expect(lockedCommand(false)('clean-up-reaction-orient')).toBe(false);
+    expect(lockedCommand(true)('clean-up-reaction-orient')).toBe(true);
     // (Arrange Scheme too: held where the scheme has a structure, with the reason, before its window opens)
     expect(lockedCommand(false)('arrange-scheme')).toBe(false);
     expect(lockedCommand(true)('arrange-scheme')).toBe(true);

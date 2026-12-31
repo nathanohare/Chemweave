@@ -1,0 +1,76 @@
+{
+ "page": "turns and reactions",
+ "structures": 4,
+ "stages": [
+  {
+   "kind": "turn",
+   "mode": "guided",
+   "measured_from": "27 atoms paired by ChemDraw atom numbering",
+   "rotation_deg": 71.57,
+   "axis": [
+    -0.9713,
+    0.1365,
+    0.195
+   ],
+   "fit_rmsd_pt": 0.0068,
+   "atom_pairs": {
+    "114": "141",
+    "115": "142",
+    "116": "143",
+    "117": "144",
+    "118": "145",
+    "119": "146",
+    "120": "147",
+    "121": "148",
+    "122": "149",
+    "123": "150",
+    "124": "151"
+   },
+   "drawn_pairing": "composed through the 3D pair",
+   "drawn_atoms": "11 of 13",
+   "drawn_bonds": "12 of 14",
+   "labels_reshaping": 1,
+   "fading_out": [
+    "80",
+    "81"
+   ],
+   "kept_at_drawn_angle": [
+    "80",
+    "81"
+   ],
+   "pairing": "composed through the 3D pair",
+   "atoms": "11 of 13",
+   "bonds": "12 of 14"
+  },
+  {
+   "kind": "morph",
+   "atoms": "11 paired of 11 -> 11",
+   "bonds": "12 carried of 12 -> 12",
+   "shifts": 0,
+   "breaking": [],
+   "forming": [],
+   "unpaired_start": [],
+   "unpaired_product": [],
+   "mirrored_rings": []
+  },
+  {
+   "kind": "morph",
+   "atoms": "11 paired of 11 -> 14",
+   "bonds": "12 carried of 12 -> 15",
+   "shifts": 0,
+   "breaking": [],
+   "forming": [
+    "65-66",
+    "66-67",
+    "66-68"
+   ],
+   "unpaired_start": [],
+   "unpaired_product": [
+    "66",
+    "67",
+    "68"
+   ],
+   "mirrored_rings": []
+  }
+ ]
+}

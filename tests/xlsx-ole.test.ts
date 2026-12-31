@@ -130,6 +130,16 @@ describe('objects embedded in an Excel sheet (G2-01)', () => {
     expect(Object.keys(out).filter((n) => n.startsWith('xl/embeddings/')).length).toBe(1);
   });
 
+  it('moves an object whose anchor is written with much space in it whole', async () => {
+    const files = unzipSync(book(false)), S = 'xl/worksheets/sheet1.xml';
+    files[S] = strToU8(strFromU8(files[S]).replace('<from>', `<from>${' '.repeat(1200)}`));
+    const { book: wb } = await readXlsx(zipSync(files));
+    wb.edit('insert', () => wb.sheets[0].insertRows(0, 10));
+    const pr = parse(strFromU8(unzipSync(await writeXlsx(wb, pictures))[S])).getElementsByTagNameNS(MAIN, 'objectPr')[0];
+    // (from row 2 to row 7, ten further down: counted from 0)
+    expect(['from', 'to'].map((side) => pr.getElementsByTagNameNS(MAIN, side)[0].getElementsByTagNameNS(XDR, 'row')[0].textContent)).toEqual(['11', '16']);
+  });
+
   it('moves the object with its cells when rows and columns are inserted or deleted, as Excel does', async () => {
     const { book: wb } = await readXlsx(book(false));
     const sh = wb.sheets[0];

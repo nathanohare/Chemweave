@@ -8,6 +8,18 @@
 // and "CF_UNICODETEXT" for the built-in formats used here. Formats are put on the clipboard
 // in the order given, most detailed first, since programs take the first one they know.
 
+/// The clipboard formats a name is read from, in order. An object is on the clipboard as "Embed
+/// Source" when the program that made it, or a document it was just pasted in, copied it, and as
+/// "Embedded Object" when PowerPoint or Word copied one kept in a file. Here "Embed Source" asks for
+/// the drawing in one of our own objects, and "Embedded Object" for any program's object as it is.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn read_names(name: &str) -> Vec<&str> {
+    match name {
+        "Embed Source" | "Embedded Object" => vec!["Embed Source", "Embedded Object"],
+        _ => vec![name],
+    }
+}
+
 /// Split the block the page sent into (name, data) pairs.
 pub fn unpack(block: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
     fn take<'a>(block: &'a [u8], at: &mut usize, n: usize) -> Result<&'a [u8], String> {
@@ -89,8 +101,6 @@ mod win {
             "CF_DIB" => CF_DIB,
             "CF_UNICODETEXT" => CF_UNICODETEXT,
             "CF_ENHMETAFILE" => CF_ENHMETAFILE,
-            // another program's object as it is (a compound file), for Paste as Object
-            "Embedded Object" => unsafe { RegisterClipboardFormatW(wide("Embed Source").as_ptr()) },
             _ => unsafe { RegisterClipboardFormatW(wide(name).as_ptr()) },
         }
     }
@@ -188,23 +198,13 @@ mod win {
         result.map(|()| note)
     }
 
-    /// The formats a name is read from. "Embedded Object" stands for another program's object as it
-    /// is: a program copying its own object puts it on the clipboard as "Embed Source", while
-    /// PowerPoint and Word copying an object kept in a file put it there as "Embedded Object".
-    fn read_ids(name: &str) -> Vec<u32> {
-        match name {
-            "Embedded Object" => vec![format_id(name), unsafe { RegisterClipboardFormatW(wide("Embedded Object").as_ptr()) }],
-            _ => vec![format_id(name)],
-        }
-    }
-
     /// The data of the first of `names` that is on the clipboard.
     pub fn read(owner: *mut c_void, names: &[String]) -> Result<Option<(String, Vec<u8>)>, String> {
         let _open = Open::new(owner)?;
-        for name in names {
-            let Some(id) = read_ids(name).into_iter().find(|&id| id != 0 && unsafe { IsClipboardFormatAvailable(id) } != 0) else {
+        for (name, id) in names.iter().flat_map(|name| super::read_names(name).into_iter().map(move |read| (name, format_id(read)))) {
+            if id == 0 || unsafe { IsClipboardFormatAvailable(id) } == 0 {
                 continue;
-            };
+            }
             unsafe {
                 let h = GetClipboardData(id);
                 if h.is_null() {
@@ -262,6 +262,48 @@ mod win {
         Ok(out)
     }
 
+    /// Read the clipboard on a thread of its own, one read at a time. A program that never hands over what
+    /// it copied keeps that thread, and the clipboard, until it answers or ends: the paste says so after a
+    /// while, and the next ones at once.
+    pub fn aside<T: Send + 'static>(read: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        static READING: AtomicBool = AtomicBool::new(false);
+        // (the read under way was given up on)
+        static STUCK: AtomicBool = AtomicBool::new(false);
+        let limit = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let stuck = || "the program that made the copy is not answering. Try again once it does, or close it.".to_string();
+        while READING.swap(true, SeqCst) {
+            if STUCK.load(SeqCst) || std::time::Instant::now() > limit {
+                return Err(stuck());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        struct Done;
+        impl Drop for Done {
+            fn drop(&mut self) {
+                STUCK.store(false, SeqCst);
+                READING.store(false, SeqCst);
+            }
+        }
+        // (its own time, however long it waited for its turn)
+        let limit = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let (send, got) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _done = Done;
+            // (an object on the clipboard is opened as the OLE library does, which wants its thread set up)
+            let com = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED) };
+            let _ = send.send(read());
+            if com.is_ok() {
+                unsafe { windows::Win32::System::Com::CoUninitialize() };
+            }
+        });
+        got.recv_timeout(limit.saturating_duration_since(std::time::Instant::now())).unwrap_or_else(|_| {
+            // (set for a read that ended just now, it is taken back by the next one's end)
+            STUCK.store(READING.load(SeqCst), SeqCst);
+            Err(stuck())
+        })
+    }
+
     pub fn null() -> *mut c_void {
         null_mut()
     }
@@ -277,10 +319,8 @@ fn owner(window: &tauri::WebviewWindow) -> *mut std::ffi::c_void {
 #[tauri::command]
 pub fn clipboard_write(window: tauri::WebviewWindow, request: tauri::ipc::Request<'_>) -> Result<Option<String>, String> {
     crate::test_copy::refuse("the clipboard")?;
-    let tauri::ipc::InvokeBody::Raw(block) = request.body() else {
-        return Err("expected clipboard data".into());
-    };
-    let items = unpack(block)?;
+    let block = crate::payload::bytes(request.body(), "expected clipboard data")?;
+    let items = unpack(&block)?;
     #[cfg(windows)]
     return win::write(owner(&window), &items);
     #[cfg(not(windows))]
@@ -290,38 +330,50 @@ pub fn clipboard_write(window: tauri::WebviewWindow, request: tauri::ipc::Reques
     }
 }
 
+/// Wait for a read on a thread meant for waiting, so the other commands go on.
+#[cfg(windows)]
+async fn waited<T: Send + 'static>(read: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(read).await.map_err(|e| e.to_string())?
+}
+
 /// The first of the named formats found on the clipboard, packed as (name, data); empty if none.
+/// (Beside the window: the program that copied it may take its time to make the data, or not answer at
+/// all. Opened for no window, so a copy made meanwhile finds it in use, as it would another program's.)
 #[tauri::command]
-pub fn clipboard_read(window: tauri::WebviewWindow, names: Vec<String>) -> Result<tauri::ipc::Response, String> {
+pub async fn clipboard_read(names: Vec<String>) -> Result<tauri::ipc::Response, String> {
     crate::test_copy::refuse("the clipboard")?;
     #[cfg(windows)]
-    return Ok(tauri::ipc::Response::new(match win::read(owner(&window), &names)? {
+    return Ok(tauri::ipc::Response::new(match waited(move || win::aside(move || win::read(win::null(), &names))).await? {
         Some((name, data)) => pack(&name, &data),
         None => Vec::new(),
     }));
     #[cfg(not(windows))]
     {
-        let _ = (window, names);
+        let _ = names;
         Ok(tauri::ipc::Response::new(Vec::new()))
     }
 }
 
 /// Names of the formats on the clipboard.
 #[tauri::command]
-pub fn clipboard_formats(window: tauri::WebviewWindow) -> Result<Vec<String>, String> {
+pub async fn clipboard_formats() -> Result<Vec<String>, String> {
     crate::test_copy::refuse("the clipboard")?;
     #[cfg(windows)]
-    return win::formats(owner(&window));
+    return waited(|| win::aside(|| win::formats(win::null()))).await;
     #[cfg(not(windows))]
-    {
-        let _ = window;
-        Ok(Vec::new())
-    }
+    Ok(Vec::new())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_object_copied_from_a_saved_file_is_read_as_our_own_too() {
+        assert_eq!(read_names("Embed Source"), ["Embed Source", "Embedded Object"]);
+        assert_eq!(read_names("Embedded Object"), ["Embed Source", "Embedded Object"]);
+        assert_eq!(read_names("CF_UNICODETEXT"), ["CF_UNICODETEXT"]);
+    }
 
     #[test]
     fn packs_and_unpacks() {

@@ -725,6 +725,7 @@ export class SheetAnalysis {
       if (!sh.formulas.has(fk)) return 'Cell must contain a formula.';
       if (sh.formulas.has(ck)) return 'Cell must contain a value (the changing cell can\'t hold a formula).';
       if (sh.spillOwner.has(ck)) return 'Cell must contain a value (the changing cell can\'t be part of a spilled array).';
+      if (sh.dataTableAt(rowOf(ck), colOf(ck))) return 'Cell must contain a value (the changing cell can\'t be a result of a data table).';
       // (a drawn structure, or a Compound card, is what its cell is worth, whatever number is put in it)
       if (sh.cells.get(ck)?.structure) return 'Cell must contain a value (the changing cell can\'t hold a structure).';
       if (sh.cells.get(ck)?.compound) return 'Cell must contain a value (the changing cell can\'t hold a compound).';

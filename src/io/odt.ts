@@ -14,7 +14,7 @@ import { xmlPart } from './xml';
 import * as rt from '../richtext';
 import { countChanges, decideEverywhere, parasAfterCuts } from '../document/revisions';
 import { BOX_MAX, CROP_PICTURE_NOTE, NO_CROP, boxLen, TURN_PICTURE_NOTE, croppedPart, cuts, shownSrc } from './rtf';
-import { fromDataUrl, imageSize, pictureMime as sniffPicture, shownDpi, turnedSize } from '../render/images';
+import { dataUrl, fromDataUrl, imageSize, pictureMime as sniffPicture, shownDpi, turnedSize } from '../render/images';
 import { uprightPicture } from '../render/upright';
 import { cropKeeps } from '../render/crop';
 import { chartPictureAs } from '../render/chart-box-paint';
@@ -31,7 +31,7 @@ import { allowedLink } from '../text/own-copy';
 import { pagesLeft } from '../document/pages-left';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { pageOfPlace, type InnerPages, type PageOf } from '../document/inner-objects';
-import { sameHf, sectionsOf } from '../document/sections';
+import { atFirstColumn, hasTitlePg, pagedSections, sameHf, sectionsOf } from '../document/sections';
 import { asPictureFile, brokenBitmap, canonicalPicture } from './picture-parts';
 import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, sizeKind, boxesWithoutPageFields, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { BORDER_SPACE, cleanBorders, joinsBox } from '../document/para-borders';
@@ -202,7 +202,10 @@ const NUM_FORMAT_OF: Record<PageNumFormat, string> = { decimal: '1', lowerRoman:
 const TITLE_STYLE = 'Table_20_Title';
 const NOTES_STYLE = 'Table_20_Notes';
 
-interface OdStyle { name: string; family: string; parent?: string; display?: string; text: TextProps; para: ParaProps; listStyle?: string; /** The master page it starts a page of (style:master-page-name; '' for none, over its parent's). */ master?: string; /** A frame's style (family graphic): its style:graphic-properties. */ graphic?: Element; /** A table cell's style: the way its text runs (TableCell.textDir), null for across. */ dir?: TableCell['textDir'] | null; /** Its lines, shading, place up and down and margins. */ cell?: CellLook }
+interface OdStyle { /** A table row's height, or its least. */ tall?: number; name: string; family: string; parent?: string; display?: string; text: TextProps; para: ParaProps; listStyle?: string; /** The master page it starts a page of (style:master-page-name; '' for none, over its parent's). */ master?: string; /** A frame's style (family graphic): its style:graphic-properties. */ graphic?: Element; /** A table cell's style: the way its text runs (TableCell.textDir), null for across. */ dir?: TableCell['textDir'] | null; /** Its lines, shading, place up and down and margins. */ cell?: CellLook }
+
+/** The height, or least height, a table row's style gives, in points. */
+const rowTall = (el: Element | null): number | undefined => { const h = points(attr(el, 'style', 'row-height')) ?? points(attr(el, 'style', 'min-row-height')); return h == null ? undefined : Math.max(0, h); };
 
 /** What a table cell's style says of how it looks, each setting on its own; null for none. */
 interface CellLook extends Partial<Record<BorderSide, BorderLine | null>> { fill?: string | null; valign?: TableCell['valign'] | null; pad?: Partial<CellMargins> }
@@ -354,7 +357,8 @@ function paraProps(el: Element | null): ParaProps {
 const pageShape = (el: Element): { el: Element; page: number } => {
   // (a link round a frame, draw:a, has no place of its own: the frame's)
   let of: Element | null = el;
-  for (let n = 0; of?.localName === 'a' && n < MAX_DEPTH; n++) of = of.firstElementChild;
+  // (what else a link can hold, its event listeners or a description, comes before or after the frame: 10.4.12)
+  for (let n = 0; of?.localName === 'a' && n < MAX_DEPTH; n++) of = kids(of).find((k) => k.namespaceURI === NS.draw && !DRAW_PARTS.has(k.localName)) ?? null;
   return { el, page: Math.min(100_000, Math.max(0, Math.trunc(Number(attr(of, 'text', 'anchor-page-number'))) || 0)) };
 };
 
@@ -376,7 +380,7 @@ function borderLine(v: string, widths: string | null): BorderLine | null {
 }
 
 /** A level of a list style (ODF 1.3 Part 3, 16.31 and on), as it is shown here. */
-interface OdLevel { /** Its number's format and label; none where the file doesn't say. */ number?: SchemeLevel; /** It shows nothing in front of its paragraphs. */ none?: boolean; bullet?: string; /** Its paragraphs' left margin. */ left?: number }
+interface OdLevel { /** Its number's format and label; none where the file doesn't say. */ number?: SchemeLevel; /** The levels its label shows, as LibreOffice also has them: "%1%.%3%". */ format?: string; /** It shows nothing in front of its paragraphs. */ none?: boolean; bullet?: string; /** Its paragraphs' left margin. */ left?: number }
 
 /**
  * How a level is written (text:list-level-style-number: style:num-format with style:num-prefix, style:num-suffix and
@@ -387,14 +391,16 @@ function odLevel(el: Element, level: number): OdLevel {
   const left = within(points(attr(align, 'fo', 'margin-left')));
   const out: OdLevel = left !== null ? { left } : {};
   if (el.localName === 'list-level-style-bullet') {
-    const got = bulletIn(attr(el, 'text', 'bullet-char'), attr(kid(el, 'text-properties'), 'fo', 'font-family') ?? attr(kid(el, 'text-properties'), 'style', 'font-name') ?? undefined);
+    // (text:bullet-char is one character: LibreOffice writes a longer bullet beside it)
+    const more = attr(el, 'loext', 'num-list-format');
+    const got = bulletIn(more && more.length > 1 && !more.includes('%') ? more : attr(el, 'text', 'bullet-char'), attr(kid(el, 'text-properties'), 'fo', 'font-family') ?? attr(kid(el, 'text-properties'), 'style', 'font-name') ?? undefined);
     if (got) out.bullet = got;
   } else if (el.localName === 'list-level-style-number' || el.localName === 'outline-level-style') {
     const f = attr(el, 'style', 'num-format');
     if (f === null) return out;
     // (a label longer than any is, in a damaged file, cut; it goes with every paragraph of the list)
     // (nor can a list's own scheme hold a tab or a |, ownSchemeId: what looks nearest them)
-    const side = (n: string) => (attr(el, 'style', n) ?? '').slice(0, 64).replace(/\t/g, ' ').replace(/\|/g, '¦');
+    const clean = (s: string) => s.slice(0, 128).replace(/\t/g, ' ').replace(/\|/g, '¦'), side = (n: string) => clean((attr(el, 'style', n) ?? '').slice(0, 64));
     const before = side('num-prefix'), after = side('num-suffix');
     // (headings with no number show no prefix or suffix either: LibreOffice's own outline has a "." on such levels)
     if (f === '') { if ((before + after).trim() && el.localName !== 'outline-level-style') out.number = { fmt: 'decimal', text: before + after }; else out.none = true; }
@@ -402,23 +408,40 @@ function odLevel(el: Element, level: number): OdLevel {
       const shown = Math.max(1, Math.min(level, Math.round(Number(attr(el, 'text', 'display-levels') ?? '1')) || 1));
       out.number = { fmt: PAGE_FORMATS.get(f) ?? 'decimal', text: before + Array.from({ length: shown }, (_, k) => `%${level - shown + 1 + k}`).join('.') + after };
     }
+    const format = attr(el, 'loext', 'num-list-format');
+    if (format) out.format = format.slice(0, 256);
     // (text that would itself be read as a level's number)
     if (/%\d/.test(before + after)) out.number = undefined;
+    // (the label as LibreOffice writes it, with the signs between its levels' numbers, 1-2: text:display-levels has only dots)
+    else if (f !== '' && out.format) {
+      const label = clean(out.format), bare = label.replace(/%[1-9]%/g, '');
+      if (label.includes(`%${level}%`) && !bare.includes('%') && [...label.matchAll(/%([1-9])%/g)].every((m) => Number(m[1]) <= level)) out.number = { fmt: out.number!.fmt, text: label.replace(/%([1-9])%/g, '%$1') };
+    }
   }
   return out;
+}
+
+/** The columns a page's or a section's properties give (17.12 style:columns and 17.13 style:column), those shown here being four at most; null for one. */
+function columnsIn(props: Element | null): { count: number; cols: number; colGap: number } | null {
+  const columns = kid(props, 'columns'), count = Math.floor(Number(attr(columns, 'fo', 'column-count') ?? '1'));
+  if (!columns || !(count > 1)) return null;
+  const each = kids(columns).filter((k) => k.localName === 'column'), room = (e: Element | undefined, n: string) => points(attr(e, 'fo', n)) ?? 0;
+  const gap = points(attr(columns, 'fo', 'column-gap')) || room(each[0], 'end-indent') + room(each[1], 'start-indent');
+  return { count, cols: Math.min(4, count), colGap: Math.max(0, Math.min(MOST_PAPER, gap)) };
 }
 
 /** The name the headings' numbering (text:outline-style) has here among the list styles. */
 const OUTLINE = '\u0000outline';
 
 /** The multilevel scheme a list style's levels make: undefined for the usual 1. a. i., one of the library's, else the list's own (as docx-read's). */
-function schemeOfStyle(levels: Map<number, OdLevel>): string | undefined {
+function schemeOfStyle(levels: Map<number, OdLevel>, outline = false): string | undefined {
   const all = LIST_SCHEMES[0].levels.map((l, i) => levels.get(i + 1)?.number ?? l);
   // (a level with no number of its own says nothing of the scheme of numbers that show the levels above them, as in rtf's schemeOf)
   const showsAbove = all.some((l, i) => i > 0 && !!levels.get(i + 1)?.number && Array.from({ length: i }, (_, k) => `%${k + 1}`).some((t) => l.text.includes(t)));
   const whole = LIST_SCHEMES.find((sc) => all.every((l, i) => (showsAbove && !levels.get(i + 1)?.number) || (l.fmt === sc.levels[i].fmt && l.text === sc.levels[i].text)));
   // (a level with no number that a number below passes over, 1.1 of the first and third levels, says so: levelLabel writes it with that)
-  const passed = (i: number) => !!levels.get(i + 1)?.none && all.some((l, k) => k > i && !!levels.get(k + 1)?.number && !l.text.includes(`%${i + 1}`) && Array.from({ length: i }, (_, a) => `%${a + 1}`).some((t) => l.text.includes(t)));
+  // (a heading's level the file says nothing of has none either: readStyles)
+  const passed = (i: number) => (!!levels.get(i + 1)?.none || (outline && !levels.get(i + 1)?.number)) && all.some((l, k) => k > i && !!levels.get(k + 1)?.number && !l.text.includes(`%${i + 1}`) && Array.from({ length: i }, (_, a) => `%${a + 1}`).some((t) => l.text.includes(t)));
   return (whole ? whole.id : ownSchemeId(all.map((_l, i) => (passed(i) ? { fmt: 'decimal' as const, text: '' } : levels.get(i + 1)?.number)))) || undefined;
 }
 
@@ -445,6 +468,9 @@ function pageStart(s: Element): { restart?: number } {
   const given = attr(kid(s, attr(s, 'style', 'family') === 'table' ? 'table-properties' : 'paragraph-properties'), 'style', 'page-number') ?? '';
   return attr(s, 'style', 'master-page-name') && /^\d+$/.test(given) && Number(given) <= MAX_START ? { restart: Number(given) } : {};
 }
+
+/** What holds paragraphs in a header or footer: lists, sections and tables (ODF 1.3 Part 3, 5.3, 5.4 and 9.1). */
+const LINES_IN = new Set(['numbered-paragraph', 'table-of-content', 'index-body', 'list', 'list-header', 'list-item', 'section', 'table', 'table-header-rows', 'table-row-group', 'table-rows']);
 
 class OdtReader {
   private b = new DocBuilder();
@@ -487,6 +513,8 @@ class OdtReader {
   /** Pictures and other objects still allowed as copies of a repeated cell or row, across the whole document: MAX_TABLE_OBJECTS in all. */
   private objectRoom = MAX_TABLE_OBJECTS;
   private page: Partial<DocText['page']> = {};
+  /** How many columns the file's pages have (more than the page here can). */
+  private columns = 1;
   /** How the page number fields read are written (the first one's style:num-format), for the document's. */
   private pageFormat: PageNumFormat | undefined;
 
@@ -527,13 +555,11 @@ class OdtReader {
     this.pageFormat = pageFormatOf([content, stylesDoc]);
     this.blocks(kids(body), { list: null });
     // (frames and shapes anchored to the page after the last paragraph: in a paragraph of their own)
-    if (this.pageShapes.length) {
+    if (this.pageShapes.size) {
       const runs: TextRun[] = [];
-      if (this.pageShapes.some((f) => f.page > this.pageAt)) this.warnings.add('A picture or text box anchored to a page was put at the end of the text, because the file does not say where that page starts.');
-      for (const f of this.pageShapes.splice(0)) this.drawShapes(f.el, {}, runs, undefined, false, true);
-      for (const r of runs) this.b.object(this.pending.get(r.obj!)!, rt.styleOf(r));
-      this.pending.clear();
-      if (runs.length) this.b.endPara({});
+      if ([...this.pageShapes.keys()].some((page) => page > this.pageAt)) this.warnings.add('A picture or text box anchored to a page was put at the end of the text, because the file does not say where that page starts.');
+      for (const f of this.shapesHere(true)) this.drawShapes(f, {}, runs, undefined, false, true);
+      this.lineOfShapes(runs, {});
     }
     this.stack();
     const page = roomyPage({ ...this.b.doc.page, ...this.page });
@@ -546,7 +572,7 @@ class OdtReader {
     try { meta = parse('meta.xml'); } catch { meta = null; }
     if (!meta && this.part('meta.xml')) this.warnings.add(DAMAGED_META);
     const title = meta?.getElementsByTagNameNS(NS.dc, 'title')[0]?.textContent?.trim();
-    const doc = this.b.finish({ page, hf, ...(title ? { props: { title } } : {}), ...(defaultTab !== null ? { defaultTab } : {}), ...(this.pageFormat && this.pageFormat !== 'decimal' ? { numFormat: this.pageFormat } : {}) });
+    const doc = atFirstColumn(this.columnSections(this.b.finish({ page, hf, ...(title ? { props: { title } } : {}), ...(defaultTab !== null ? { defaultTab } : {}), ...(this.pageFormat && this.pageFormat !== 'decimal' ? { numFormat: this.pageFormat } : {}) })));
     this.captions.settle(doc);
     return { doc, warnings: [...this.warnings] };
   }
@@ -600,13 +626,17 @@ class OdtReader {
    */
   private masterHf(stylesDoc: Document | null, content: Document, body: Element): HeaderFooter {
     if (!stylesDoc) return this.masterParts(null, content, body);
-    // (its paragraphs name styles of styles.xml, whose automatic ones can have the names that the text's own in content.xml have)
-    const { styles, columnWidths, resolvedCache, listKinds, levelKinds, levels, schemes, listStarts } = this;
-    Object.assign(this, { styles: new Map(), columnWidths: new Map(), resolvedCache: new Map(), listKinds: new Map(), levelKinds: new Map(), levels: new Map(), schemes: new Map(), listStarts: new Map() });
+    return this.withStylesOf(stylesDoc, () => this.masterParts(stylesDoc, content, body));
+  }
+
+  /** `read` with the styles of styles.xml alone: a header's or footer's paragraphs name those, whose automatic ones can have the names that the text's own in content.xml have. */
+  private withStylesOf<T>(stylesDoc: Document, read: () => T): T {
+    const { styles, columnWidths, resolvedCache, listKinds, levelKinds, levels, schemes, listStarts, defaults, fonts } = this;
+    Object.assign(this, { styles: new Map(), columnWidths: new Map(), resolvedCache: new Map(), listKinds: new Map(), levelKinds: new Map(), levels: new Map(), schemes: new Map(), listStarts: new Map(), fonts: new Map(fonts) });
     try {
       this.readStyles(stylesDoc);
-      return this.masterParts(stylesDoc, content, body);
-    } finally { Object.assign(this, { styles, columnWidths, resolvedCache, listKinds, levelKinds, levels, schemes, listStarts }); }
+      return read();
+    } finally { Object.assign(this, { styles, columnWidths, resolvedCache, listKinds, levelKinds, levels, schemes, listStarts, defaults, fonts }); }
   }
 
   private masterParts(stylesDoc: Document | null, content: Document, body: Element): HeaderFooter {
@@ -643,14 +673,18 @@ class OdtReader {
         // (one page number shows in a plain header or footer: a second one keeps its paragraphs)
         if (p && !(p.page && hf.numbers !== 'none')) {
           hf[kind] = p.zones;
+          // (in a font of its own its paragraphs are what shows; its number and prefix are the pages' all the same, as in a Word file)
+          if (p.rich) bodies[kind] = b;
           if (p.page) { hf.numbers = `${kind}-${places[p.page.zone]}` as NumberPlace; hf.prefix = p.page.prefix; at = p.page; }
         } else bodies[kind] = b;
       }
       if (titlePg) {
         // (a first page without its own header or footer of this kind shows the usual one there)
         const fb = shown(`${kind}-first`) ? part(`${kind}-first`) : b;
-        const p = fb ? this.plainHf(fb, size1) : { zones: ['', '', ''] as [string, string, string], page: null };
-        if (p && (!p.page || (at && p.page.zone === at.zone && p.page.prefix === at.prefix))) {
+        const p = fb ? this.plainHf(fb, size1) : { zones: ['', '', ''] as [string, string, string], page: null, rich: false };
+        const same = !!p && (!p.page || (!!at && p.page.zone === at.zone && p.page.prefix === at.prefix));
+        if (p?.rich && p.page && same) numberedFirst = true;
+        if (p && !p.rich && same) {
           first[kind] = p.zones;
           if (p.page) numberedFirst = true;
           if (p.zones.some((z) => z)) firstUsed = true;
@@ -660,9 +694,9 @@ class OdtReader {
       }
       if (shown(`${kind}-left`)) {
         const eb = part(`${kind}-left`);
-        const p = eb ? this.plainHf(eb, size1) : { zones: ['', '', ''] as [string, string, string], page: null };
+        const p = eb ? this.plainHf(eb, size1) : { zones: ['', '', ''] as [string, string, string], page: null, rich: false };
         // (plain, with the page number, if any, on the other side from odd pages')
-        const mirrored = !!p && ((!p.page && !at) || (!!p.page && !!at && p.page.zone === 2 - at.zone && p.page.prefix === at.prefix));
+        const mirrored = !!p && !p.rich && ((!p.page && !at) || (!!p.page && !!at && p.page.zone === 2 - at.zone && p.page.prefix === at.prefix));
         if (p && mirrored) even[kind] = p.zones;
         else if (eb) bodies[`even${Kind}`] = eb;
       } else if (evenUsed && b && !bodyEmpty(b)) {
@@ -684,11 +718,11 @@ class OdtReader {
   }
 
   /**
-   * A header or footer as plain text, when that is all it is: one paragraph of unformatted text (its
-   * font aside) at Normal's size or 10 pt, the same as those read before it (`size1`), its parts after each tab (or at its alignment, with none), and at most one
-   * page number, at the end of its part after its prefix ("S" for S1). Null when it is more.
+   * A header or footer as plain text, when that is all it is: one paragraph of unformatted text in
+   * the text's font at Normal's size or 10 pt, the same as those read before it (`size1`), its parts after each tab (or at its alignment, with none), and at most one
+   * page number, at the end of its part after its prefix ("S" for S1). Null when it is more; `rich` when it is more only for its font.
    */
-  private plainHf(b: HfBody, size1: OneSize): { zones: [string, string, string]; page: { zone: number; prefix: string } | null } | null {
+  private plainHf(b: HfBody, size1: OneSize): { zones: [string, string, string]; page: { zone: number; prefix: string } | null; rich: boolean } | null {
     if (rt.plainText(b.runs).includes('\n')) return null;
     const ps = b.paras?.[0] ?? {};
     // (nor has a plain one a place for a bookmark: one that starts with _ is a program's own, which nothing shows)
@@ -697,11 +731,13 @@ class OdtReader {
     if (ps.list || ps.border || (ps.shade && ps.shade !== '#ffffff') || ps.indent || ps.indentRight || ps.firstLine) return null;
     let zone = ps.align === 'center' ? 1 : ps.align === 'right' ? 2 : 0;
     const texts: [string, string, string] = ['', '', ''];
-    let page: { zone: number; prefix: string } | null = null;
-    const normal = styleOf(this.b.doc, undefined).size, mine = new OneSize();
+    let page: { zone: number; prefix: string } | null = null, rich = false;
+    const { size: normal, font: ours } = styleOf(this.b.doc, undefined), font = this.resolved('Standard', 'paragraph').text.font ?? ours, mine = new OneSize();
     for (const r of b.runs) {
       const full = r.size && (r.obj !== undefined || r.text.trim()) ? sizeKind(r.size, normal) : undefined;
       if (full === null || !mine.takes(full)) return null;
+      // (the three places are in the font of the text, the file's own: words or a page number in another keep their paragraph)
+      if (r.font && (r.obj !== undefined || r.text.trim()) && r.font !== font) rich = true;
       if (r.bold || r.italic || r.underline || r.strike || r.sub || r.sup || r.smallCaps || r.allCaps || r.highlight || r.link || (r.color && r.color.toLowerCase() !== '#000000')) return null;
       if (r.obj !== undefined) {
         const o = this.b.objects[r.obj];
@@ -718,8 +754,8 @@ class OdtReader {
         texts[zone] += ch;
       }
     }
-    if (!size1.takes(mine.full)) return null;
-    return { zones: texts.map((x) => x.trim()) as [string, string, string], page };
+    if (!rich && !size1.takes(mine.full)) return null;
+    return { zones: texts.map((x) => x.trim()) as [string, string, string], page, rich };
   }
 
   /**
@@ -754,6 +790,7 @@ class OdtReader {
       const name = attr(s, 'style', 'name');
       if (!name) continue;
       const family = attr(s, 'style', 'family') ?? 'paragraph';
+      if (family === 'section') { const cols = columnsIn(kid(s, 'section-properties')); if (cols) this.sectionColumns.set(name, cols); }
       if (family === 'table-column') {
         const w = attr(kid(s, 'table-column-properties'), 'style', 'column-width');
         if (w) this.columnWidths.set(name, w);
@@ -761,7 +798,7 @@ class OdtReader {
       // (by family as well as name: a paragraph style and a text style may share a name, ODF 1.3 Part 3 §16.2)
       this.styles.set(styleKey(family, name), {
         name, family, parent: attr(s, 'style', 'parent-style-name') ?? undefined, display: attr(s, 'style', 'display-name') ?? undefined,
-        text: textProps(kid(s, 'text-properties'), this.fonts), para: { ...(family === 'table' ? breaks(kid(s, 'table-properties')) : paraProps(kid(s, 'paragraph-properties'))), ...pageStart(s) }, master: attr(s, 'style', 'master-page-name') ?? undefined, listStyle: attr(s, 'style', 'list-style-name') ?? undefined,
+        text: textProps(kid(s, 'text-properties'), this.fonts), para: { ...(family === 'table' ? breaks(kid(s, 'table-properties')) : paraProps(kid(s, 'paragraph-properties'))), ...pageStart(s) }, master: attr(s, 'style', 'master-page-name') ?? undefined, ...(family === 'table-row' ? { tall: rowTall(kid(s, 'table-row-properties')) } : {}), listStyle: attr(s, 'style', 'list-style-name') ?? undefined,
         ...(family === 'table-cell' ? { dir: cellFlow(kid(s, 'table-cell-properties')), cell: cellLook(kid(s, 'table-cell-properties'), this.own) } : {}),
         ...(family === 'table' || family === 'table-row' ? { cell: cellLook(kid(s, `${family}-properties`), this.own) } : {}),
         ...(family === 'graphic' && kid(s, 'graphic-properties') ? { graphic: kid(s, 'graphic-properties')! } : {}),
@@ -782,9 +819,12 @@ class OdtReader {
         }
         this.levelKinds.set(name, byLevel);
         // (a number leaves out the levels above it that have none; a heading's, those the file says nothing of too)
-        for (const lv of written.values()) if (lv.number) lv.number = { ...lv.number, text: lv.number.text.replace(/%(\d+)\.?/g, (m, k: string) => ((outline ? written.get(Number(k))?.number : !written.get(Number(k))?.none) ? m : '')) };
+        // (nor does one that shows only words, "Part", have a number to show below it, also in LibreOffice; a file saved here says where it does: levelFormat)
+        const words = new Set([...written].flatMap(([k, lv]) => (lv.number && !/%\d/.test(lv.number.text) ? [k] : [])));
+        const kept = (k: number, lv: OdLevel) => (words.has(k) ? this.own && (lv.format?.includes(`%${k}%`) ?? true) : outline ? !!written.get(k)?.number : !written.get(k)?.none);
+        for (const lv of written.values()) if (lv.number) lv.number = { ...lv.number, text: lv.number.text.replace(/%(\d+)[.-]?/g, (m, k: string) => (kept(Number(k), lv) ? m : '')) };
         this.levels.set(name, written);
-        this.schemes.set(name, schemeOfStyle(written));
+        this.schemes.set(name, schemeOfStyle(written, outline));
       }
       if (name) {
         // (text:start-value on a level's style, ODF 1.3 Part 3: the number its first item shows; 1 when not given)
@@ -870,18 +910,18 @@ class OdtReader {
     if (mb !== null) this.page.bottom = mb;
     // its columns of text (ODF 1.3 Part 3, 17.12 style:columns): up to the four a page has here, with the space between them, which
     // may be given as each column's own room at its sides instead (17.13 style:column)
-    const columns = kid(pl, 'columns'), count = Math.floor(Number(attr(columns, 'fo', 'column-count') ?? '1'));
-    if (count > 1) {
-      const each = kids(columns!).filter((k) => k.localName === 'column'), room = (e: Element | undefined, n: string) => points(attr(e, 'fo', n)) ?? 0;
-      const gap = points(attr(columns, 'fo', 'column-gap')) || room(each[0], 'end-indent') + room(each[1], 'start-indent');
-      this.page.cols = Math.min(4, count);
-      this.page.colGap = Math.max(0, Math.min(MOST_PAPER, gap));
+    const columns = columnsIn(pl);
+    if (columns) {
+      this.columns = columns.count;
+      this.page.cols = columns.cols;
+      this.page.colGap = columns.colGap;
     }
     // the page's margins run to the header and the footer, where it has them: the text starts below the header's area and
     // ends above the footer's (style:header-style and style:footer-style, ODF 1.3 Part 3, 16.6 and 16.7); here the top
     // margin is where the text starts, and the header's own distance is kept beside it
-    for (const kind of ['header', 'footer'] as const) {
-      const area = this.hfArea(master, kid(pl.parentElement, `${kind}-style`), kind);
+    // (their paragraphs name styles of styles.xml, as masterHf reads them)
+    const areas = this.withStylesOf(d, () => (['header', 'footer'] as const).map((kind) => [kind, this.hfArea(master, kid(pl.parentElement, `${kind}-style`), kind)] as const));
+    for (const [kind, area] of areas) {
       if (area === null) continue;
       const side = kind === 'header' ? 'top' : 'bottom';
       const margin = this.page[side] ?? this.b.doc.page[side];
@@ -904,9 +944,87 @@ class OdtReader {
     const len = (n: string, ns: 'fo' | 'svg' = 'fo') => Math.max(0, points(attr(pp, ns, n)) ?? 0);
     const space = len(kind === 'header' ? 'margin-bottom' : 'margin-top') || len('margin');
     // (a file saved here says how much it takes)
-    const lines = this.own ? 0 : maxOf(shown.map((e) => kids(e).filter(isPara).slice(0, 20).reduce((sum, p) => sum + 1.15 * (this.resolved(attr(p, 'text', 'style-name'), 'paragraph').text.size ?? 12), 0)));
+    const lines = this.own ? 0 : maxOf(shown.map((e) => this.linesTall(e)));
     // (no more than half the page: a damaged file can give any)
     return Math.min((this.page.h ?? this.b.doc.page.h) / 2, Math.max(len('min-height'), len('height', 'svg'), lines + space));
+  }
+
+  /** How tall the lines under an element are, one for each paragraph, as tall as a picture in it: with those of its lists and sections, and of a table the tallest cell of each row with the room round its text, or the row's own height (a table inside a cell is not opened). */
+  private linesTall(e: Element, depth = 0, inCell = false): number {
+    // (a header has a few lines: no more are counted, nor any nested deeper than a table in a list in a section)
+    if (depth > 8) return 0;
+    // (a size in percent, of a default style that gives it so, is of the size the text has here)
+    const sizeOf = (t: TextProps) => t.size ?? (t.sizeOf !== undefined ? overText(this.b.styleLook({}), t).size : undefined) ?? 12;
+    let tall = 0;
+    // (the cells over several rows, by the rows each has left: what it needs more than they have goes to the last)
+    let over: { left: number; to: number }[] = [];
+    for (const k of kids(e).filter((x) => isPara(x) || x.localName === 'table-row' || (LINES_IN.has(x.localName) && !(inCell && x.localName === 'table'))).slice(0, 100)) {
+      if (isPara(k)) {
+        // (a picture or text box in the line makes it as tall)
+        const inLine = this.inLine(k).map((f) => points(attr(f, 'svg', 'height')) ?? points(attr(kid(f, 'text-box'), 'fo', 'min-height')) ?? 0);
+        tall += maxOf([1.15 * sizeOf(this.resolved(attr(k, 'text', 'style-name'), 'paragraph').text), ...inLine]);
+      } else if (k.localName === 'table-row') {
+        // (what a style gives, or the nearest it inherits from; styles that go round in a circle, in a damaged file, end the search)
+        const row = attr(k, 'table', 'style-name');
+        let s = row ? this.styles.get(styleKey('table-row', row)) : undefined;
+        for (let n = 0; s && s.tall === undefined && n < 20; n++) s = s.parent ? this.styles.get(styleKey('table-row', s.parent)) : undefined;
+        // (each cell's column, those covered and repeated counted)
+        let col = 0;
+        const cells = kids(k).filter((c) => /^(?:covered-)?table-cell$/.test(c.localName)).slice(0, 100).map((c) => {
+          const at = col;
+          col += Math.max(1, Math.min(1000, Math.floor(Number(attr(c, 'table', 'number-columns-repeated'))) || 1));
+          if (c.localName !== 'table-cell') return 0;
+          // (a cell with no style of its own has the one its row gives its cells, or its column)
+          const mine = attr(c, 'table', 'style-name') ?? attr(k, 'table', 'default-cell-style-name');
+          // (one repeated over several columns: the most any of theirs gives)
+          const room = maxOf((mine ? [mine] : [...new Set(this.columnStyles(k).slice(at, col)), null]).map((s) => { const pad = this.lookOf('table-cell', s).pad; return (pad?.top ?? 0) + (pad?.bottom ?? 0); }));
+          const its = room + this.linesTall(c, depth + 1, true), rows = Number(attr(c, 'table', 'number-rows-spanned')) || 1;
+          if (rows <= 1) return its;
+          over.push({ left: rows, to: tall + its });
+          return 0;
+        });
+        tall += maxOf([s?.tall ?? 0, ...cells]) * Math.max(1, Math.min(100, Number(attr(k, 'table', 'number-rows-repeated')) || 1));
+        for (const o of over) if (--o.left <= 0) tall = Math.max(tall, o.to);
+        over = over.filter((o) => o.left > 0);
+      }
+      else tall += this.linesTall(k, depth + 1, inCell);
+    }
+    return Math.max(tall, maxOf(over.map((o) => o.to)));
+  }
+
+  /** The style each column of a row's table gives its cells (table:default-cell-style-name), the first 1,000 columns. */
+  private columnStyles(row: Element): (string | null)[] {
+    let t: Element | null = row.parentElement;
+    while (t && t.localName !== 'table') t = t.parentElement;
+    if (!t) return [];
+    let out = this.columnCells.get(t);
+    if (!out) {
+      this.columnCells.set(t, (out = []));
+      const list = out, walk = (e: Element, depth: number): void => {
+        for (const c of kids(e)) {
+          if (c.localName === 'table-column') for (let n = Math.min(1000, Math.max(1, Math.floor(Number(attr(c, 'table', 'number-columns-repeated'))) || 1)); n > 0 && list.length < 1000; n--) list.push(attr(c, 'table', 'default-cell-style-name'));
+          else if (/^table-(?:header-columns|columns|column-group)$/.test(c.localName) && depth < 8) walk(c, depth + 1);
+        }
+      };
+      walk(t, 0);
+    }
+    return out;
+  }
+  private readonly columnCells = new WeakMap<Element, (string | null)[]>();
+
+  /** The pictures, text boxes and shapes in the line of a paragraph: not what is inside one of them, nor one that floats. */
+  private inLine(p: Element): Element[] {
+    const out: Element[] = [];
+    let at = p.firstElementChild;
+    // (a damaged file can have any number: the first of them say how tall the line is)
+    for (let n = 0; at && n < 1000; n++) {
+      const shape = at.namespaceURI === NS.draw && at.localName !== 'a';
+      if (shape && attr(at, 'text', 'anchor-type') === 'as-char') out.push(at);
+      let next: Element | null = shape ? null : at.firstElementChild;
+      while (!next && at && at !== p) { next = at.nextElementSibling; if (!next) at = at.parentElement; }
+      at = next;
+    }
+    return out;
   }
 
   /** A style's look with what it inherits (its parents', nearest last). */
@@ -1000,15 +1118,17 @@ class OdtReader {
           // paragraphs in this program's table title style just above a table are that table's title
           if (!into && i >= plainTo && this.inStyle(el, TITLE_STYLE)) {
             const got = this.captionParas(els, i, TITLE_STYLE);
-            if (els[got.to]?.localName === 'table') {
+            if (els[got.next]?.localName === 'table') {
               const first = this.resolved(attr(got.paras[0], 'text', 'style-name'), 'paragraph');
               titleBreak = !!first.para.pageBreak || (!!first.master && (!!this.b.paraCount || this.b.hasText));
               titlePage = first.para;
               title = this.captionRuns(got.paras);
-              i = got.to - 1;
+              // (the pages that end among its lines, or between it and the table)
+              if (got.breaks + got.before) this.newPage(got.breaks + got.before);
+              i = got.next - 1;
               break;
             }
-            plainTo = got.to;
+            plainTo = got.next;
           }
           this.paragraph(el, !into?.holder && !ctx.list && el.localName === 'h' ? { list: this.outlineOf(el) } : ctx, into);
           break;
@@ -1048,8 +1168,8 @@ class OdtReader {
               let to = j + 1;
               if (!into && j >= plainTo && isPara(ks[j]) && this.inStyle(ks[j], TITLE_STYLE)) {
                 const got = this.captionParas(ks, j, TITLE_STYLE);
-                if (ks[got.to]?.localName === 'table') to = got.to + 1;
-                else plainTo = got.to;
+                if (ks[got.next]?.localName === 'table') to = got.next + 1;
+                else plainTo = got.next;
               }
               if (ks[to - 1].localName === 'table') to = this.captionParas(ks, to, NOTES_STYLE).to;
               const k = ks[j];
@@ -1072,12 +1192,18 @@ class OdtReader {
             const t = this.resolved(attr(el, 'table', 'style-name'), 'table');
             // (one whose page numbers start again begins its page by that: table)
             if ((titlePage?.restart ?? t.para.restart) === undefined && (titleBreak || t.para.pageBreak || (t.master && (this.b.paraCount || this.b.hasText)))) this.b.pendingBreak = true;
-            this.pageAt += ((this.b.pendingBreak || (titlePage?.restart ?? t.para.restart) !== undefined) && (this.b.paraCount || this.b.hasText) ? 1 : 0) + el.getElementsByTagNameNS(NS.text, 'soft-page-break').length;
+            const soft = el.getElementsByTagNameNS(NS.text, 'soft-page-break').length;
+            let ps = this.tableBegins(el, titlePage);
+            const more = this.goOn(el, ps, soft);
+            // (a figure of the page it begins, where the text after it is on another: in a line of its own before it, 1 point high as split-tables.ts makes one)
+            if (more || t.para.breakAfter || this.startsPage(els, got.to)) ps = this.shapesBefore(ps);
+            if (more) this.newPage(more);
             titleBreak = false;
-            this.table(el, title, notes, into, titlePage ?? undefined);
+            this.table(el, title, notes, into, ps);
             if (t.para.breakAfter) this.b.pendingBreak = true;
             if (t.para.columnAfter) this.b.pendingColumn = true;
-          } else this.table(el, title, notes, into, titlePage ?? undefined);
+            if (got.breaks) this.newPage(got.breaks);
+          } else this.table(el, title, notes, into);
           titlePage = null;
           title = undefined;
           i = got.to - 1;
@@ -1092,20 +1218,28 @@ class OdtReader {
             this.contents.push({ at, levels: Math.min(3, Math.floor(depth)), lines: kids(inside).filter((k) => k !== heading).flatMap((k) => (isPara(k) ? [k] : Array.from(k.getElementsByTagNameNS(NS.text, 'p')))).map((k) => bodyText(k).map(([t]) => t).join('')) });
             if (heading) this.blocks(kids(heading), ctx);
             this.counter.step({});
+            // (the pages its lines go on to; those of its heading are counted with that)
+            const line = kid(inside, 'p'), soft = Array.from(inside?.getElementsByTagNameNS(NS.text, 'soft-page-break') ?? []).filter((x) => !heading?.contains(x)).length;
+            let ps = this.contentsPara(line);
+            const more = this.goOn(line ?? el, ps, soft);
+            // (a figure of the page it is alone on, as for a table)
+            if (more || this.startsPage(els, i + 1)) { const { marks, xe, ...begins } = ps; ps = { ...(marks ? { marks } : {}), ...(xe ? { xe } : {}), ...this.shapesBefore(begins) }; }
             this.b.object({ kind: 'toc', levels: Math.min(3, Math.floor(depth)), ...(src.getElementsByTagNameNS(NS.text, 'index-entry-link-start').length ? {} : { noLinks: true }) }, this.b.styleLook({}));
-            this.b.endPara(this.contentsPara(kid(inside, 'p')));
+            this.b.endPara(ps);
+            if (more) this.newPage(more);
             break;
           }
           if (src) this.warnings.add(ODT_CONTENTS_NOTE);
           this.blocks(kids(el).filter((k) => k.localName !== 'index-title-template' && !/-source$/.test(k.localName)), ctx, into);
           break;
         }
-        case 'section': case 'index-body': case 'alphabetical-index': case 'illustration-index': case 'table-index': case 'object-index': case 'user-index': case 'bibliography': this.blocks(kids(el).filter((k) => k.localName !== 'index-title-template' && !/-source$/.test(k.localName)), ctx, into); break;
+        case 'section': this.section(el, ctx, into); break;
+        case 'index-body': case 'alphabetical-index': case 'illustration-index': case 'table-index': case 'object-index': case 'user-index': case 'bibliography': this.blocks(kids(el).filter((k) => k.localName !== 'index-title-template' && !/-source$/.test(k.localName)), ctx, into); break;
         case 'index-title': this.blocks(kids(el), ctx, into); break;
         // (tracked changes, ODF 1.3 Part 3, 5.5: the text reads as if they were accepted; deleted text, kept only in
         // text:deletion here, is left out, and said so, as .doc files' are)
         case 'tracked-changes': if (el.getElementsByTagNameNS(NS.text, 'deletion').length) this.warnings.add(TRACKED_DELETIONS_NOTE); break;
-        case 'soft-page-break': if (!into) this.pageAt++; break;
+        case 'soft-page-break': if (!into) { this.newPage(); this.softBefore = true; } break;
         case 'sequence-decls': case 'variable-decls': case 'user-field-decls': case 'forms': break;
         default: break;
       }
@@ -1204,15 +1338,18 @@ class OdtReader {
    * The paragraphs in a style from `from` on, and where they end: a page break LibreOffice marks
    * between them (text:soft-page-break) is passed over. Scanning goes forward only once over each paragraph.
    */
-  private captionParas(els: Element[], from: number, style: string): { to: number; paras: Element[] } {
+  private captionParas(els: Element[], from: number, style: string): { to: number; next: number; paras: Element[]; breaks: number; before: number } {
     const paras: Element[] = [];
-    let j = from;
+    let j = from, to = from, breaks = 0, before = 0;
     for (; j < els.length; j++) {
-      if (els[j].localName === 'soft-page-break') continue;
-      if (isPara(els[j]) && this.inStyle(els[j], style)) paras.push(els[j]);
-      else break;
+      if (els[j].localName === 'soft-page-break') { before++; continue; }
+      if (!isPara(els[j]) || !this.inStyle(els[j], style)) break;
+      paras.push(els[j]);
+      breaks += before;
+      before = 0;
+      to = j + 1;
     }
-    return { to: j, paras };
+    return { to, next: j, paras, breaks, before };
   }
 
   /**
@@ -1246,9 +1383,10 @@ class OdtReader {
     const p = this.resolved(attr(first, 'text', 'style-name'), 'paragraph').para, marks: string[] = [], outer = this.entries, xe: NonNullable<ParaStyle['xe']> = this.entries = [];
     for (const n of Array.from(first.childNodes)) {
       if ((n as Element).localName === 'alphabetical-index-mark') { this.indexEntry(n as Element, attr(n as Element, 'text', 'string-value') ?? ''); continue; }
-      const name = n.nodeType === 1 && (n as Element).localName === 'bookmark' ? attr(n as Element, 'text', 'name') : null;
-      if (!name) break;
-      marks.push(name);
+      if ((n as Element).localName !== 'bookmark') break;
+      // (one with no name, in a damaged file, is no bookmark)
+      const name = attr(n as Element, 'text', 'name');
+      if (name) marks.push(name);
     }
     this.entries = outer;
     return { ...(marks.length ? { marks } : {}), ...(xe.length ? { xe } : {}), ...this.pageBegun(p) };
@@ -1338,13 +1476,14 @@ class OdtReader {
     const base = overText(into?.bare ? {} : this.b.styleLook(ps), into?.bare ? look.own : look.text);
     const runs: TextRun[] = [];
     if (!into) {
-      if ((ps.pageBreak || ps.section || this.b.pendingBreak) && (this.b.paraCount || this.b.hasText)) this.pageAt++;
+      const more = this.goOn(el, ps, el.getElementsByTagNameNS(NS.text, 'soft-page-break').length);
       for (const f of this.shapesHere()) this.drawShapes(f, base, runs, undefined, false, true);
-      this.pageAt += el.getElementsByTagNameNS(NS.text, 'soft-page-break').length;
+      if (more) this.newPage(more);
     }
     // (a note or text box in it has paragraphs with bookmarks of their own)
-    const outerMarks = this.marks, outerSet = this.markSet, outerEntries = this.entries, outerLine = this.line;
+    const outerMarks = this.marks, outerSet = this.markSet, outerEntries = this.entries, outerLine = this.line, outerLineOf = this.lineOf;
     this.line = 0;
+    this.lineOf = new Map();
     this.marks = [];
     this.entries = [];
     this.markSet = new Set();
@@ -1363,6 +1502,7 @@ class OdtReader {
       return { ...p, ...(m.length ? { marks: m } : {}), ...(e.length ? { xe: e } : {}) };
     };
     this.line = outerLine;
+    this.lineOf = outerLineOf;
     this.marks = outerMarks;
     this.markSet = outerSet;
     this.entries = outerEntries;
@@ -1398,12 +1538,15 @@ class OdtReader {
   private marks: string[] = [];
   /** The lines of the paragraph before the one being read (a line break ends each), and the line each bookmark and index entry met is in. */
   private line = 0;
-  private readonly lineOf = new Map<string | object, number>();
+  private lineOf = new Map<string | object, number>();
   /** The same names, to tell a name met before in the paragraph without walking the list (a paragraph can hold very many). */
   private markSet = new Set<string>();
 
   /** Frames, shape groups and other shapes anchored to the page met outside a paragraph, waiting for the next one. */
-  private pageShapes: { el: Element; page: number }[] = [];
+  private pageShapes = new Map<number, { el: Element; n: number }[]>();
+  /** How many have been met, and the last page whose shapes were taken: each page is looked at once. */
+  private shapesMet = 0;
+  private shapesTo = 0;
 
   /**
    * A drawing's shape beside the paragraphs: one anchored to the page, which LibreOffice writes outside any paragraph
@@ -1427,20 +1570,98 @@ class OdtReader {
 
   /** The page the text read so far is on, as its page breaks and the places LibreOffice says its pages end (text:soft-page-break) tell it. */
   private pageAt = 1;
-  /** The page of the next shape waiting (none: Infinity), so that a paragraph asks nothing of shapes on later pages. */
-  private nextShape = Infinity;
-  private holdShape(el: Element): void {
-    const f = pageShape(el);
-    this.pageShapes.push(f);
-    this.nextShape = Math.min(this.nextShape, f.page);
+  /** The column of that page it is in (0 the first), as far as its column breaks tell; whether the file said just before that a page ends there; and how many sections of the text are being read (text:section, which can have columns of its own). */
+  private column = 0;
+  private softBefore = false;
+  private sections = 0;
+  /** The columns of each section style that has more than one (style:section-properties, ODF 1.3 Part 3, 17.11). */
+  private sectionColumns = new Map<string, { cols: number; colGap: number }>();
+  /** The paragraphs of the text in a section with columns of its own, on a page of one: from `at` up to `to`. */
+  private inColumns: { at: number; to: number; cols: number; colGap: number }[] = [];
+  private withinColumns = false;
+  /** A section of the text (text:section): one with columns is a section on the same page here, and what comes after it another (columnSections). */
+  private section(el: Element, ctx: { list: ListCtx | null }, into?: Into): void {
+    // (in a page's own columns, a section's divide one of those, which no document here can; so do those of a section in one)
+    const own = !into && this.columns < 2 && !this.withinColumns ? this.sectionColumns.get(attr(el, 'text', 'style-name') ?? '') : undefined, at = this.b.paraCount;
+    this.sections++;
+    if (own) this.withinColumns = true;
+    try { this.blocks(kids(el), ctx, into); } finally {
+      this.sections--;
+      if (own) { this.withinColumns = false; if (this.b.paraCount > at) this.inColumns.push({ at, to: this.b.paraCount, cols: own.cols, colGap: own.colGap }); }
+    }
   }
-  /** The frames and shapes whose page the text has come to. */
-  private shapesHere(): Element[] {
-    if (this.nextShape > this.pageAt) return [];
-    const here = this.pageShapes.filter((f) => f.page <= this.pageAt);
-    this.pageShapes = this.pageShapes.filter((f) => f.page > this.pageAt);
-    this.nextShape = this.pageShapes.reduce((n, f) => Math.min(n, f.page), Infinity);
-    return here.map((f) => f.el);
+  /** The document with its sections that have columns: the first of them, where the text starts with it, by the document's own page. */
+  private columnSections(doc: DocText): DocText {
+    if (!this.inColumns.length) return doc;
+    const paras = doc.paras.slice(), one = doc.page;
+    let page = one;
+    // (its page numbers are written as the document's, and its first page is none of its own)
+    const own = { ...(doc.numFormat && doc.numFormat !== 'decimal' ? { format: doc.numFormat } : {}), ...(hasTitlePg(doc.hf) ? { titlePg: false } : {}) };
+    const start = (p: number, its: DocText['page']) => {
+      if (p === 0) page = its;
+      else if (p < paras.length) {
+        // (one whose first paragraph starts a page is a section on a new page)
+        const { pageBreak, ...ps } = paras[p];
+        paras[p] = { ...ps, section: { kind: pageBreak ? 'nextPage' : 'continuous', ...own, ...ps.section, page: its } };
+      }
+    };
+    for (const { at, to, cols, colGap } of this.inColumns) { start(at, { ...one, cols, colGap }); start(to, one); }
+    return { ...doc, page, paras };
+  }
+  private newPage(n = 1): void { this.pageAt += n; this.column = 0; }
+  /**
+   * What starts here with this formatting (`el`) goes on to a new page or column first, and to the page that a soft break at its very start
+   * says (the same page, where it starts one itself). A column break in the last of a page's columns starts a page, and one on a page of
+   * one column does nothing, as in LibreOffice, whose pages these figures are on; it writes no soft break for either. How many more pages its text goes on to.
+   */
+  private goOn(el: Element, ps: ParaStyle, soft: number): number {
+    const said = this.softBefore, first = soft > 0 && startsSoft(el), cols = this.columns;
+    this.softBefore = false;
+    const own = (!!this.b.paraCount || this.b.hasText) && (ps.pageBreak || ps.section || this.b.pendingBreak || ((ps.colBreak || this.b.pendingColumn) && cols > 1 && !this.sections && ++this.column >= cols));
+    if (first || (own && !said)) this.newPage();
+    return soft - (first ? 1 : 0);
+  }
+  /** Whether the block at `i` starts a page, by its style, that of the first paragraph or table in it, or a soft break at its start. */
+  private startsPage(els: Element[], i: number): boolean {
+    let el: Element | undefined = els[i];
+    // (paragraphs that are a table's title are part of it)
+    if (el && isPara(el) && this.inStyle(el, TITLE_STYLE)) { const { next } = this.captionParas(els, i, TITLE_STYLE); if (els[next]?.localName === 'table' && this.startsPage(els, next)) return true; }
+    while (el && !isPara(el) && el.localName !== 'table') { // bounded: one level further in each time
+      if (el.localName === 'soft-page-break') return true;
+      el = kids(el).find((k) => PAGE_PARTS.has(k.localName));
+    }
+    if (!el) return false;
+    const { para, master } = isPara(el) ? this.resolved(attr(el, 'text', 'style-name'), 'paragraph') : this.resolved(attr(el, 'table', 'style-name'), 'table');
+    return !!para.pageBreak || para.restart !== undefined || !!master || startsSoft(el);
+  }
+  /** The shapes whose page the text has come to, in a line of their own that starts the page or column a table would (`ps`): what is left of that for the table. */
+  private shapesBefore(ps: ParaStyle): ParaStyle {
+    const runs: TextRun[] = [];
+    for (const f of this.shapesHere()) this.drawShapes(f, {}, runs, undefined, false, true);
+    if (!runs.length) return ps;
+    this.lineOfShapes(runs, { ...ps, lineRule: 'exact', linePt: 1, spaceBefore: 0, spaceAfter: 0 });
+    return {};
+  }
+  private lineOfShapes(runs: TextRun[], ps: ParaStyle): void {
+    for (const r of runs) this.b.object(this.pending.get(r.obj!)!, rt.styleOf(r));
+    this.pending.clear();
+    if (runs.length) this.b.endPara(ps);
+  }
+  private holdShape(el: Element): void {
+    const { page } = pageShape(el), at = page > this.shapesTo ? page : 0, l = this.pageShapes.get(at), f = { el, n: this.shapesMet++ };
+    if (l) l.push(f); else this.pageShapes.set(at, [f]);
+  }
+  /** The frames and shapes whose page the text has come to (`all`: every one still waiting), in the order of the file. */
+  private shapesHere(all = false): Element[] {
+    const got: { el: Element; n: number }[] = [];
+    const take = (page: number) => { const l = this.pageShapes.get(page); if (l) { pushAll(got, l); this.pageShapes.delete(page); } };
+    if (this.pageShapes.size) {
+      take(0);
+      if (all) for (const page of [...this.pageShapes.keys()]) take(page);
+      else for (let page = this.shapesTo + 1; page <= this.pageAt; page++) take(page);
+    }
+    this.shapesTo = this.pageAt;
+    return got.sort((a, b) => a.n - b.n).map((f) => f.el);
   }
 
   /** How many notes and text boxes the text being read is inside. */
@@ -1548,7 +1769,7 @@ class OdtReader {
         // and a reference to one (text:sequence-ref): live where it shows the caption's label and number, or a compound's number
         case 'sequence-ref': {
           const to = attr(c, 'text', 'ref-name'), as = attr(c, 'text', 'reference-format');
-          if (!to || this.inCaption || (as !== 'category-and-value' && as !== 'value')) { this.inline(c, look, out, link, cell); break; }
+          if (!to || this.inCaption || (as !== 'category-and-value' && as !== 'value')) { for (const r of this.shownRuns(c, look, link)) if (r.text) out.push(r); break; }
           this.holdObject(this.captions.add(to, this.shownRuns(c, look, link)).obj, out, look, cell, link);
           break;
         }
@@ -1559,7 +1780,7 @@ class OdtReader {
         case 'alphabetical-index-mark-start': this.indexEntry(c, this.endedMarks.has(attr(c, 'text', 'id')) ? textMarked(c) : ''); break;
         case 'alphabetical-index-mark-end': break;
         // a bookmark (text:bookmark, or where one starts: ODF 1.3 Part 3, 6.2.1) is a bookmark of its paragraph, where links to it (#name) go
-        case 'bookmark': case 'bookmark-start': { const name = attr(c, 'text', 'name'); if (name && !this.markSet.has(name)) { this.markSet.add(name); this.marks.push(name); this.lineOf.set(name, this.line); } break; }
+        case 'bookmark': case 'bookmark-start': this.bookmark(c); break;
         case 'bookmark-end': case 'reference-mark': case 'reference-mark-start': case 'reference-mark-end': case 'soft-page-break': case 'annotation': case 'annotation-end': case 'change-start': case 'change-end': case 'change': break;
         default:
           // fields (page numbers, dates, references) and anything else: the text they show
@@ -1568,15 +1789,37 @@ class OdtReader {
     }
   }
 
-  /** The words a field shows, each in its own look; one piece of no look where they are all alike. */
+  private bookmark(c: Element): void {
+    const name = attr(c, 'text', 'name');
+    if (name && !this.markSet.has(name)) { this.markSet.add(name); this.marks.push(name); this.lineOf.set(name, this.line); }
+  }
+
+  /**
+   * The words a field shows, each in its own look, in one piece where there is only one, with the bookmarks and index entries a file has
+   * there put on the paragraph. Nothing else in it is read as in the text: a caption number there is not another caption. Its words are one piece in the
+   * paragraph, so a line break in it, which starts no line there, is a space.
+   */
   private shownRuns(el: Element, look: rt.RunStyle, link: string | undefined): TextRun[] {
-    const got: TextRun[] = [], text = bodyText(el).map(([t]) => t).join('');
-    // (its words are one piece in the paragraph, so a line break in it starts no line there)
-    const line = this.line;
-    this.inline(el, look, got, link, true);
-    this.line = line;
-    // (a line break or an object in it, which no field shows: only its words)
-    return got.length > 1 && got.every((r) => r.obj === undefined && r.text !== '\n') && got.map((r) => r.text).join('') === text ? got : [{ ...(got.length === 1 && got[0].obj === undefined ? got[0] : {}), text }];
+    const got: TextRun[] = [];
+    // (a link in it takes the place of the one round it, also one that can't be opened: said, as the first piece goes in the object's own look)
+    const add = (text: string, l: rt.RunStyle, to: string | undefined) => { if (text) got.push({ ...l, ...(to || link ? { link: to } : {}), text }); };
+    const mark = (e: Element, name: string) => { if (name === 'bookmark' || name === 'bookmark-start') this.bookmark(e); else if (name === 'alphabetical-index-mark') this.indexEntry(e, attr(e, 'text', 'string-value') ?? ''); else if (name === 'alphabetical-index-mark-start') this.indexEntry(e, this.endedMarks.has(attr(e, 'text', 'id')) ? textMarked(e) : ''); };
+    // (found by walking down with a list of what is left, not by calling itself)
+    const todo: [Node, rt.RunStyle, string | undefined][] = [[el, look, link]];
+    for (let next = todo.pop(); next; next = todo.pop()) {
+      const [n, l, to] = next;
+      if (n.nodeType === 3 || n.nodeType === 4) { add((n.textContent ?? '').replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' '), l, to); continue; }
+      if (n.nodeType !== 1) continue;
+      const e = n as Element, name = e.namespaceURI === NS.text ? e.localName : '';
+      if (e !== el && NOT_WORDS(e)) continue;
+      mark(e, name);
+      if (name === 'tab') { add('\t', l, to); continue; }
+      if (name === 's') { add(' '.repeat(Math.min(1000, spaceCount(attr(e, 'text', 'c')))), l, to); continue; }
+      if (name === 'line-break') { add(' ', l, to); continue; }
+      const own = name === 'span' ? overText(l, this.resolved(attr(e, 'text', 'style-name'), 'text').text) : l, here = name === 'a' && attr(e, 'xlink', 'href') !== null ? linkOfHref(attr(e, 'xlink', 'href'), this.rawLinks) : to;
+      for (let c = n.lastChild; c; c = c.previousSibling) todo.push([c, own, here]);
+    }
+    return got.length ? got : [{ text: '' }];
   }
 
   /**
@@ -1641,11 +1884,14 @@ class OdtReader {
   /** The figures that float in the text, in its order, each with its draw:z-index, which says what is drawn over what. */
   private stacked: { float: Float; z: number | null }[] = [];
 
-  /** Which floating figure is over which, where it isn't the order of the text (a file that doesn't say for each has that order). */
+  /** Which floating figure is over which, where it isn't the order of the text (those the file doesn't say it for keep their places in that order). */
   private stack(): void {
     const all = this.stacked;
-    if (all.some((s) => s.z === null) || all.every((s, i) => !i || s.z! >= all[i - 1].z!)) return;
-    [...all].sort((a, b) => a.z! - b.z!).forEach((s, i) => { s.float.z = i; });
+    const said = all.filter((s) => s.z !== null);
+    if (said.every((s, i) => !i || s.z! >= said[i - 1].z!)) return;
+    const sorted = [...said].sort((a, b) => a.z! - b.z!);
+    let k = 0;
+    all.map((s) => (s.z === null ? s : sorted[k++])).forEach((s, i) => { s.float.z = i; });
   }
 
   /** Holds a figure that floats at its place; only the text's own can (in a table cell, header, note or text box a picture is in the line, as docx-read has it). */
@@ -1667,28 +1913,31 @@ class OdtReader {
   private srcs = new Map<string, string>();
   private pictureSrc(path: string, bytes: Uint8Array, mime: string): string {
     let src = this.srcs.get(path);
-    if (src === undefined) this.srcs.set(path, (src = `data:${mime};base64,${base64(bytes)}`));
+    if (src === undefined) this.srcs.set(path, (src = mime === 'image/bmp' ? dataUrl(bytes, mime) : `data:${mime};base64,${base64(bytes)}`));
     return src;
   }
 
   /** A frame (draw:frame, ODF 1.3 Part 3, 10.4.2): a picture (draw:image) or a text box (draw:text-box). */
   private frame(c: Element, look: rt.RunStyle, out: TextRun[], cell: boolean, link?: string, onPage = false, group?: Element): void {
-    const img = kid(c, 'image');
-    const href = attr(img, 'xlink', 'href');
-    const raw = href?.replace(/^\.\//, '');
-    let path = raw;
-    let bytes = raw ? this.part(raw) : undefined;
-    if (raw && !bytes) {
-      try {
-        const decoded = decodeURIComponent(raw);
-        const got = this.part(decoded);
-        if (got) { path = decoded; bytes = got; }
-      } catch { /* malformed percent-encoding */ }
+    // (the same picture can be there in more than one format, the preferred one first: the first of them that can be shown here)
+    let img: Element | null = null, path: string | undefined, bytes: Uint8Array | undefined, mime: string | null = null;
+    for (const one of kids(c, 'image').slice(0, MAX_FORMATS)) {
+      const raw = attr(one, 'xlink', 'href')?.replace(/^\.\//, '');
+      let at = raw, got = raw ? this.part(raw) : undefined;
+      if (raw && !got) {
+        try {
+          const decoded = decodeURIComponent(raw);
+          got = this.part(decoded);
+          if (got) at = decoded;
+        } catch { /* malformed percent-encoding */ }
+      }
+      const kind = at ? pictureMime(at, got) : null, shown = !!(got && kind) && (kind === 'image/svg+xml' || !!imageSize(got, kind));
+      if (!img || shown) { img = one; path = at; bytes = got; mime = kind; }
+      if (shown) break;
     }
     // (a picture's size kept within a page's, as a text box's is: a damaged file can give any)
     const size = (v: number | null) => (v && v > 0 ? boxLen(v, 1, 0) : null);
     const w = size(points(attr(c, 'svg', 'width'))), h = size(points(attr(c, 'svg', 'height')));
-    const mime = path ? pictureMime(path, bytes) : null;
     if (!img && kid(c, 'text-box')) { this.textBox(c, kid(c, 'text-box')!, look, out, cell, link, onPage, group); return; }
     if (!img || !bytes || !w || !h || !mime) { if (img) this.warnings.add('Some pictures could not be read and were left out.'); return; }
     const alt = kid(c, 'desc')?.textContent?.trim() || kid(c, 'title')?.textContent?.trim();
@@ -1828,9 +2077,16 @@ class OdtReader {
     return out;
   }
 
-  private table(el: Element, title?: TextRun[], notes?: TextRun[], into?: Into, titlePage?: ParaProps): void {
+  /** The page or column a table begins: the page whose number it starts again, by its own style or its title's; a page break alone is before it (blocksIn). */
+  private tableBegins(el: Element, titlePage: ParaProps | null = null): ParaStyle {
+    const { para } = this.resolved(attr(el, 'table', 'style-name'), 'table'), begun = [titlePage, para].find((p) => p?.restart !== undefined);
+    return begun ? this.pageBegun(begun) : titlePage?.colBreak || para.colBreak ? { colBreak: true } : {};
+  }
+
+  private table(el: Element, title?: TextRun[], notes?: TextRun[], into?: Into, ps: ParaStyle = into ? {} : this.tableBegins(el)): void {
     // (a table ends a numbered list: what follows it counts again)
-    this.counter.step({});
+    // (of the header, footer, note, or cell it is in, where it is in one)
+    (into ? (into.counter ??= new ListCounter()) : this.counter).step({});
     const cols: number[] = [];
     const colEls: Element[] = [], colStyles: (string | null)[] = [];
     const tableFill = this.lookOf('table', attr(el, 'table', 'style-name')).fill;
@@ -1971,9 +2227,7 @@ class OdtReader {
       if (others.size) table.rows.forEach((row, r) => row.forEach((c, k) => { const own = others.get(cellLooks[r][k]!); if (own) c.pad = { ...own }; }));
     }
     if (!into) {
-      // (the page whose number it starts again, by its own style or its title's; a page break alone is before it: blocksIn)
-      const begun = [titlePage, this.resolved(attr(el, 'table', 'style-name'), 'table').para].find((p) => p?.restart !== undefined);
-      this.b.table({ kind: 'table', table }, begun ? this.pageBegun(begun) : (titlePage ?? this.resolved(attr(el, 'table', 'style-name'), 'table').para).colBreak ? { colBreak: true } : {});
+      this.b.table({ kind: 'table', table }, ps);
       return;
     }
     // (in a header or footer: a paragraph of its own there)
@@ -2077,6 +2331,9 @@ const LONG_OBJECT_TABLE_NOTE = 'Tables repeating too many pictures or other obje
 /** Said when table rows past MAX_TABLE_TEXT were left out. */
 const LONG_TEXT_TABLE_NOTE = 'Tables holding too much text to open were cut to their first rows.';
 
+/** An element in a text whose own text is not the paragraph's: a note's, a comment's, a deletion's, a phonetic guide's, or a drawing's, as inlineIn leaves them out. */
+const NOT_WORDS = (e: Element): boolean => e.namespaceURI === NS.draw || /^(?:note|annotation|frame|deletion|ruby-text)$/.test(e.localName);
+
 /** An element's own text, found without going down level by level, leaving out what a note, annotation, frame or tracked deletion in it holds. */
 function bodyText(el: Element, inherited?: string, rawLinks = false): [string, string | undefined][] {
   const out: [string, string | undefined][] = [];
@@ -2087,9 +2344,7 @@ function bodyText(el: Element, inherited?: string, rawLinks = false): [string, s
     if (n.nodeType !== 1) continue;
     const e = n as Element;
     const name = e.localName;
-    if (n !== el && (name === 'note' || name === 'annotation' || name === 'frame' || name === 'deletion' || name === 'ruby-text')) continue;
-    // (nor a drawing's shape, as inlineIn leaves it out)
-    if (n !== el && e.namespaceURI === NS.draw) continue;
+    if (n !== el && NOT_WORDS(e)) continue;
     // (a tab, spaces and a line break, which have no text of their own, as inlineIn reads them)
     if (e.namespaceURI === NS.text) {
       if (name === 'tab') { out.push(['\t', link]); continue; }
@@ -2114,6 +2369,13 @@ function bordersOf(p: ParaProps): { border?: ParaBorders } {
 const ITEM_TEXT = new Set(['p', 'h', 'list', 'numbered-paragraph', 'table', 'section']);
 /** A paragraph or heading. */
 const isPara = (e: Element): boolean => e.localName === 'p' || e.localName === 'h';
+/** What can hold the first paragraph or table of a list, a section or a table of contents, or say that a page ends before it. */
+const PAGE_PARTS = new Set(['p', 'h', 'table', 'soft-page-break', 'list', 'list-item', 'list-header', 'numbered-paragraph', 'section', 'index-body', 'index-title', 'table-of-content', 'alphabetical-index', 'illustration-index', 'table-index', 'object-index', 'user-index', 'bibliography']);
+/** Whether a paragraph or table starts with the end of a page (text:soft-page-break, ODF 1.3 Part 3, 5.6): before any of its text, or before its first row. */
+const startsSoft = (el: Element): boolean => {
+  const n = isPara(el) ? el.firstChild : kids(el).find((k) => k.localName !== 'table-column' && k.localName !== 'table-columns' && k.localName !== 'table-header-columns' && k.localName !== 'table-column-group') ?? null;
+  return (n as Element | null)?.localName === 'soft-page-break';
+};
 
 /**
  * Whether a table of contents is one a live one here can't stand for: that of its chapter only (text:index-scope), one without page numbers, or one with more in it than its lines:
@@ -2185,6 +2447,9 @@ function pictureMime(name: string, b?: Uint8Array): string | null {
   return got && PICTURE_TYPES.has(got) ? got : null;
 }
 
+/** The formats of one picture that are tried: LibreOffice writes two. */
+const MAX_FORMATS = 4;
+
 /** A picture's own size in points: its pixels at the resolution its file gives, else at 96 an inch; an SVG's own size (CSS pixels, 96 an inch). */
 function pictureSizePt(b: Uint8Array, mime: string): { w: number; h: number } | null {
   const px = imageSize(b, mime);
@@ -2217,8 +2482,8 @@ const PICTURE_MEDIA: Record<string, string> = { png: 'image/png', jpg: 'image/jp
 
 /** Said when a later section's own headers and footers are left out of an OpenDocument file (the first section's go on its master page). */
 /** What of a page's setup is in the file, to compare two. */
-const samePage = (p: DocText['page']): string => { const { n, gap } = columnsOf(p, p.w - p.left - p.right); return [p.w, p.h, p.left, p.right, p.top, p.bottom, n, n > 1 ? gap : 0].join(' '); };
-export const ODT_PAGE_NOTE = "A section's own paper size, margins and columns were left out (the whole document uses the first section's): save as .docx to keep them.";
+const samePage = (p: DocText['page']): string => [p.w, p.h, p.left, p.right, p.top, p.bottom].join(' ');
+export const ODT_PAGE_NOTE = "A section's own paper size and margins were left out (the whole document uses the first section's): save as .docx to keep them.";
 export const ODT_HF_NOTE = "A section's own headers and footers were left out (the whole document uses the first section's): save as .docx to keep them.";
 
 /**
@@ -2287,6 +2552,8 @@ class ListState {
   /** What each open list has open: an item, or a header (no number or bullet). */
   private items: ('list-item' | 'list-header')[] = [];
   private nat: (number | undefined)[] = [];
+  /** The lists open where a section of the text began, which go on in it. */
+  private held: { open: ListState['open']; nat: ListState['nat'] } | null = null;
   /** `styleOfList`: the list style a list paragraph's bullet or numbering is in. */
   constructor(private info: ListInfo[], private styleOfList: (ps: ParaStyle) => string) {}
 
@@ -2298,7 +2565,14 @@ class ListState {
   }
 
   /** Every list closed. */
-  close(): string { return this.closeTo(0); }
+  close(): string { this.held = null; return this.closeTo(0); }
+
+  /** Every list closed at the start of a section, which no list can go across: they go on after it (enter). */
+  pause(): string {
+    const held = { open: this.open.slice(), nat: this.nat.slice() }, out = this.close();
+    this.held = held;
+    return out;
+  }
 
   /** What goes before paragraph `p` (`ps`): lists closed, and lists and items opened for it. */
   enter(ps: ParaStyle, p: number): string {
@@ -2306,6 +2580,8 @@ class ListState {
     const { open, nat } = this;
     const depth = Math.max(0, Math.min(8, ps.level ?? 0)) + 1;
     let out = this.closeTo(depth);
+    const held = this.held;
+    this.held = null;
     // a list of another kind at this level starts a new list there
     // (or of another bullet or numbering; a line that goes on in the item above has none of its own to tell by)
     const style = this.styleOfList(ps), at = open[depth - 1];
@@ -2319,8 +2595,11 @@ class ListState {
     // between them, which a list can't hold) it is in a list header, which has no number or bullet (ODF 1.3 Part 3, 5.3.4)
     if (open.length === depth && !ps.cont) { out += `</text:${this.items.pop()}>${item}`; this.items.push('list-item'); }
     while (open.length < depth) {
-      const k = open.length === depth - 1 ? { kind: ps.list, style } : open[open.length - 1] ?? { kind: ps.list, style };
-      out += `<text:list text:style-name="${k.style}">${open.length < depth - 1 ? '<text:list-item>' : ps.cont ? '<text:list-header>' : item}`;
+      // (a level above the item's that was open before a section goes on with its number, for 2.1 under it: text:continue-numbering, ODF 1.3 Part 3, 5.3.1)
+      const at = open.length, on = at < depth - 1 ? held?.open[at] : undefined;
+      const k = at === depth - 1 ? { kind: ps.list, style } : on ?? open[at - 1] ?? { kind: ps.list, style };
+      if (on) nat[at] = held!.nat[at];
+      out += `<text:list text:style-name="${k.style}"${on ? ' text:continue-numbering="true"' : ''}>${open.length < depth - 1 ? '<text:list-item>' : ps.cont ? '<text:list-header>' : item}`;
       this.items.push(open.length === depth - 1 && ps.cont ? 'list-header' : 'list-item');
       open.push(k);
     }
@@ -2382,6 +2661,18 @@ function levelLabel(l: SchemeLevel, level: number, levels: readonly SchemeLevel[
   return { before: words(lead, 0), after: words(tail, tail.length - 1), shown, fmt: NUM_FORMAT_OF[l.fmt] };
 }
 
+/**
+ * A numbered level's label with the levels it shows by their numbers, as LibreOffice writes it beside ODF's own ("%1%.%3%)"), where a level
+ * above it shows only words: how many levels are shown (text:display-levels) doesn't tell whether that one is counted.
+ */
+function levelFormat(l: SchemeLevel, level: number, levels: readonly SchemeLevel[]): string {
+  const at = [...l.text.matchAll(/%\d/g)];
+  // (nor where they are parted by other signs than dots, 1-2)
+  const dotted = at.every((m, k) => !k || l.text.slice(at[k - 1].index + 2, m.index) === '.');
+  if (!at.length || (dotted && !levels.slice(0, level - 1).some((x) => x.text && !/%\d/.test(x.text)))) return '';
+  return ` loext:num-list-format="${esc(l.text.replace(/%(\d)/g, '%$1%'))}"`;
+}
+
 /** The nine levels of a list numbered as one of PowerPoint's types (ParaStyle.numType). */
 function numTypeLevels(type: string): SchemeLevel[] {
   const fmt: NumFormat = type.startsWith('alphaLc') ? 'lowerLetter' : type.startsWith('alphaUc') ? 'upperLetter' : type.startsWith('romanLc') ? 'lowerRoman' : type.startsWith('romanUc') ? 'upperRoman' : 'decimal';
@@ -2389,6 +2680,8 @@ function numTypeLevels(type: string): SchemeLevel[] {
 }
 
 class OdtWriter {
+  /** The parts of a run in formula style (formulaPartsOf), for the texts of this file. */
+  private formulaParts = rt.formulaPartsOf();
   /** The list styles used, by the numbering scheme (n) or bullet (b) they have: the usual ones and the text's own. */
   private listStyles = new Map<string, string>([['n', 'Numbering'], ['b', 'Bullets']]);
 
@@ -2409,9 +2702,9 @@ class OdtWriter {
       for (let i = 0; i < 9; i++) {
         const left = pt(LIST_STEP * (i + 1));
         const place = `<style:list-level-properties text:list-level-position-and-space-mode="label-alignment"><style:list-level-label-alignment text:label-followed-by="listtab" text:list-tab-stop-position="${left}" fo:text-indent="${pt(-LIST_STEP)}" fo:margin-left="${left}"/></style:list-level-properties>`;
-        if (key[0] === 'b') { out += `<text:list-level-style-bullet text:level="${i + 1}" text:bullet-char="${esc([...rest][0] ?? defaultBullet(i))}">${place}</text:list-level-style-bullet>`; continue; }
-        const l = levelLabel((key[0] === 't' ? numTypeLevels(rest) : schemeOf(rest).levels)[i], i + 1, key[0] === 't' ? [] : schemeOf(rest).levels);
-        out += `<text:list-level-style-number text:level="${i + 1}"${l.before ? ` style:num-prefix="${esc(l.before)}"` : ''}${l.after ? ` style:num-suffix="${esc(l.after)}"` : ''} style:num-format="${l.fmt}"${/a/i.test(l.fmt) ? LETTER_SYNC : ''}${l.shown > 1 ? ` text:display-levels="${l.shown}"` : ''}>${place}</text:list-level-style-number>`;
+        if (key[0] === 'b') { out += `<text:list-level-style-bullet text:level="${i + 1}" text:bullet-char="${esc([...rest][0] ?? defaultBullet(i))}"${[...rest].length > 1 ? ` style:num-suffix="${esc([...rest].slice(1).join(''))}" loext:num-list-format="${esc(rest)}"` : ''}>${place}</text:list-level-style-bullet>`; continue; }
+        const all = key[0] === 't' ? [] : schemeOf(rest).levels, own = all[i] ?? numTypeLevels(rest)[i], l = levelLabel(own, i + 1, all);
+        out += `<text:list-level-style-number text:level="${i + 1}"${l.before ? ` style:num-prefix="${esc(l.before)}"` : ''}${l.after ? ` style:num-suffix="${esc(l.after)}"` : ''} style:num-format="${l.fmt}"${/a/i.test(l.fmt) ? LETTER_SYNC : ''}${l.shown > 1 ? ` text:display-levels="${l.shown}"` : ''}${levelFormat(own, i + 1, all)}>${place}</text:list-level-style-number>`;
       }
       out += '</text:list-style>';
     }
@@ -2595,7 +2888,7 @@ class OdtWriter {
     for (const r of rs) {
       if (r.obj !== undefined) { out += await this.object(r); continue; }
       if (!r.text) continue;
-      if (r.formula && !r.sub && !r.sup) { for (const part of rt.formulaPartsIn(rs, r)) out += this.span({ ...r, formula: undefined, sub: part.pos === 'sub' || undefined, sup: part.pos === 'sup' || undefined, text: part.text }); continue; }
+      if (r.formula && !r.sub && !r.sup) { for (const part of this.formulaParts(rs, r)) out += this.span({ ...r, formula: undefined, sub: part.pos === 'sub' || undefined, sup: part.pos === 'sup' || undefined, text: part.text }); continue; }
       out += this.span(r);
     }
     return out;
@@ -2753,7 +3046,7 @@ class OdtWriter {
   private async bibEntries(r: TextRun): Promise<string[]> {
     const base: TextRun = { ...r, obj: undefined, link: undefined };
     const out: string[] = [];
-    for (const e of bibliography(this.t)) {
+    for (const e of bibliography(this.t, undefined, r.obj)) {
       out.push(await this.runs([{ ...base, text: `${e.label}\t` }, ...e.pieces.map((p): TextRun => ({ ...base, bold: p.bold, italic: p.italic, underline: p.underline, smallCaps: p.smallCaps, sup: p.sup, sub: p.sub, link: p.link, text: p.text }))]));
     }
     return out;
@@ -3006,9 +3299,13 @@ class OdtWriter {
       if (o?.kind === 'toc') { if (!contents.has(p)) contents.set(p, tocEntries(t, o.levels)); return contents.get(p)!.length ? o : undefined; }
       return o?.kind === 'table' || o?.kind === 'bib' ? o : undefined;
     };
-    const alone = ownParagraph(t);
+    const alone = ownParagraph(t), apart = this.columnsApart();
+    let within = '';
     for (const g of lineGroups(own, alone)) {
       const p = g[0];
+      // (a section with columns: what it holds, in a section of its own there)
+      const starts = apart && g.find((k) => apart.has(k));
+      if (starts !== undefined && starts !== null) { out += lists.pause() + within; const s = apart!.get(starts)!; out += s; within = s && '</text:section>'; }
       const rs = runsOf[p] ?? [];
       const only = rs.filter((r) => r.text);
       const tb = blockAt(p);
@@ -3036,7 +3333,26 @@ class OdtWriter {
       const el = h ? `<text:h text:style-name="${name}" text:outline-level="${h[1]}">${inner}</text:h>` : `<text:p text:style-name="${name}">${inner}</text:p>`;
       out += el;
     }
-    return this.sequenceDecls + this.settledRefs(out + lists.close());
+    return this.sequenceDecls + this.settledRefs(out + lists.close() + within);
+  }
+
+  /** The section styles written, by their properties. */
+  private sectionStyles = new Map<string, string>();
+  /**
+   * Where the sections have other columns than the page, the start of each (by its first paragraph): text:section with a
+   * style of its columns (ODF 1.3 Part 3, 5.4 and 17.11), nothing for one of a single column. The page itself has one then.
+   */
+  private columnsApart(): Map<number, string> | null {
+    const all = sectionsOf(this.t), secs = all.map((s, k) => ({ first: s.first, last: all[k + 1]?.kind !== 'continuous', ...columnsOf(s.page, s.page.w - s.page.left - s.page.right) }));
+    if (secs.every((s) => s.n === secs[0].n && s.gap === secs[0].gap)) return null;
+    return new Map(secs.map((s, k) => {
+      if (s.n < 2) return [s.first, ''];
+      // (columns are made even only before a section on the same page: others are filled one after another, as a page's are)
+      const props = `${s.last ? ' text:dont-balance-text-columns="true"' : ''}><style:columns fo:column-count="${s.n}" fo:column-gap="${pt(s.gap)}"/>`;
+      let name = this.sectionStyles.get(props);
+      if (!name) this.sectionStyles.set(props, (name = `Sect${this.sectionStyles.size + 1}`));
+      return [s.first, `<text:section text:style-name="${name}" text:name="Section${k + 1}">`];
+    }));
   }
 
   /** A paragraph's text with its lines (a group of lineGroups), each after a line break (text:line-break, ODF 1.3 Part 3, 6.1.5) and with its own bookmarks and index entries (the first line's are written before it). */
@@ -3104,6 +3420,7 @@ class OdtWriter {
     for (const [props, name] of this.autoText) out += `<style:style style:name="${name}" style:family="text"><style:text-properties ${props}/></style:style>`;
     for (const [props, name] of this.autoGraphic) out += `<style:style style:name="${name}" style:family="graphic"><style:graphic-properties ${props}/></style:style>`;
     for (const [props, name] of this.pageTables) if (!this.prefix) out += `<style:style style:name="${name}" style:family="table"${props.startsWith('style:page-number') ? ' style:master-page-name="Standard"' : ''}><style:table-properties ${props}/></style:style>`;
+    for (const [props, name] of this.sectionStyles) if (!this.prefix) out += `<style:style style:name="${name}" style:family="section"><style:section-properties${props}</style:section-properties></style:style>`;
     for (const [name, w] of this.colWidths) out += `<style:style style:name="${name}" style:family="table-column"><style:table-column-properties style:column-width="${pt(w)}"/></style:style>`;
     for (const [props, name] of this.cellStyles) out += `<style:style style:name="${name}" style:family="table-cell"><style:table-cell-properties${props}/></style:style>`;
     return out;
@@ -3149,7 +3466,7 @@ class OdtWriter {
     const area = (kind: 'header' | 'footer', full: number, to: number) => (master.parts.includes(`<style:${kind}`) ? { margin: len(to), xml: `<style:${kind}-style><style:header-footer-properties fo:min-height="${pt(len(full - to))}"/></style:${kind}-style>` } : { margin: full, xml: '' });
     const top = area('header', pg.top, pg.header), bottom = area('footer', pg.bottom, pg.footer);
     const cols = columnsOf(pg, pg.w - pg.left - pg.right);
-    const layout = `<style:page-layout style:name="pm1"><style:page-layout-properties fo:page-width="${pt(pg.w)}" fo:page-height="${pt(pg.h)}" style:print-orientation="${pg.w > pg.h ? 'landscape' : 'portrait'}" fo:margin-top="${pt(top.margin)}" fo:margin-bottom="${pt(bottom.margin)}" fo:margin-left="${pt(pg.left)}" fo:margin-right="${pt(pg.right)}"${cols.n > 1 ? `><style:columns fo:column-count="${cols.n}" fo:column-gap="${pt(cols.gap)}"/></style:page-layout-properties>` : '/>'}${top.xml}${bottom.xml}</style:page-layout>`;
+    const layout = `<style:page-layout style:name="pm1"><style:page-layout-properties fo:page-width="${pt(pg.w)}" fo:page-height="${pt(pg.h)}" style:print-orientation="${pg.w > pg.h ? 'landscape' : 'portrait'}" fo:margin-top="${pt(top.margin)}" fo:margin-bottom="${pt(bottom.margin)}" fo:margin-left="${pt(pg.left)}" fo:margin-right="${pt(pg.right)}"${cols.n > 1 && !this.sectionStyles.size ? `><style:columns fo:column-count="${cols.n}" fo:column-gap="${pt(cols.gap)}"/></style:page-layout-properties>` : '/>'}${top.xml}${bottom.xml}</style:page-layout>`;
     return `<?xml version="1.0" encoding="UTF-8"?><office:document-styles ${nsDecl()} office:version="1.3"><office:font-face-decls>${this.fontFaces()}</office:font-face-decls><office:styles>${st}</office:styles><office:automatic-styles>${layout}${master.auto}</office:automatic-styles><office:master-styles><style:master-page style:name="Standard" style:page-layout-name="pm1"${master.parts ? `>${master.parts}</style:master-page>` : '/>'}</office:master-styles></office:document-styles>`;
   }
 
@@ -3174,7 +3491,7 @@ export async function writeOdt(t: DocText, deps: OdtDeps = {}): Promise<Uint8Arr
   t = { ...t, objects: { ...t.objects } };
   // (a table sharing its paragraph with text is split from it: a text:p can't hold a table)
   const before = t, apart = tablesApart(t, false, () => fieldTexts(before, pages ? pageOfPlace(pages, deps.innerPages) : undefined, pageTotalOf(pages, deps.pageCount) ?? 1));
-  t = marksOnce(apart.t);
+  t = marksOnce(pagedSections(apart.t));
   const w = new OdtWriter(t, { ...deps, pages: pagesApart(pages, apart.from) }, apart.refs);
   const body = await w.body();
   // the headers and footers, on the master page (a later section's own are not written here: said so)

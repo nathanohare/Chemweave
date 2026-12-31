@@ -95,8 +95,9 @@ describe('EMF bitmaps', () => {
   }, 120_000);
 
   it('a picture decodes at most 50 million pixels in all', () => {
-    // a damaged record claims 60 million pixels (with almost none there); the small one after it is skipped
-    expect(images(emf([{ w: 6000, h: 10000, inside: true, bytes: 64 }, { w: 16, h: 16, inside: true }]))).toBe(0);
+    // a damaged record claims 60 million pixels (with almost none there): it is skipped, and the small one after it is drawn
+    expect(images(emf([{ w: 6000, h: 10000, inside: true, bytes: 64 }, { w: 16, h: 16, inside: true }]))).toBe(1);
+    expect(images(emf([{ w: 6000, h: 10000, inside: true, bytes: 64 }]))).toBe(0);
     expect(images(emf([{ w: 16, h: 16, inside: true }, { w: 16, h: 16, inside: true }]))).toBe(2);
   });
 });

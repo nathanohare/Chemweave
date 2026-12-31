@@ -60,6 +60,9 @@ export function trimEndSep(path: string): string {
  */
 export const networkPath = (p: string): boolean => /^\s*(?:[\\/]{2}|[\\/]\?\?[\\/])/.test(p);
 
+/** A path as the system reads it: "//folder" names a server only on Windows; on Mac and Linux it is "/folder". */
+export const onlyWindowsServer = (path: string): string => (windowsPath(path) ? path : path.replace(/^(\s*)\/{2,}/, '$1/'));
+
 /**
  * The computer a share's path names, in lower case (\\server\share, //server/share, \\?\UNC\server\share),
  * or null for any other path, a device's (\\?\, \\.\) included.

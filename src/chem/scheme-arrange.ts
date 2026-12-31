@@ -10,9 +10,9 @@ import type { Rect, Vec } from '../geom';
 import { add, cross, dot, mul, sub, fromAngle, dist } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { ROLE_LISTS } from './gone-atoms';
-import { atomsShiftedBy, moveItemShape, arrowFrame, inFrame, interpretArrow, isStep, rolesOf, itemFinder, schemeItems, type Item, isShownStep } from './reaction';
+import { atomsShiftedBy, moveItemShape, arrowFrame, inFrame, interpretArrow, isStep, rolesOf, itemFinder, schemeItems, type Item, isShownStep, rowBelow } from './reaction';
 import { arrowTextRefs, isLockedItem, labelsOf, lockedParts, spacing, fittedLength, prefsOf, withSchemePrefs, type SchemePrefs } from './scheme-layout';
-import { moveShapesRound, moveTextBeside, shapesRound, textBeside } from './scheme-shapes';
+import { allStepBoxes, joinedByPlus, moveShapesRound, moveTextBeside, mostRoom, mostStackRoom, outerBox, reachBoxes, reachRound, shapesRound, stepBoxMover, textBeside } from './scheme-shapes';
 import { focalPoint } from './focal';
 import { smallHead } from './mechanism';
 import { figureHeld } from '../editor/frames';
@@ -21,7 +21,7 @@ import { isHidden } from '../live/visible';
 import { arcBetweenBoxes, crowdedLinks, layoutNet, readNet, type Net, type NetLink } from './cycle-net';
 import { layoutTree, readTree, type Tree } from './scheme-tree';
 import { structureMover } from './move-structure';
-import { maxOf } from '../io/min-max';
+import { maxOf, minOf } from '../io/min-max';
 
 /**
  * `fan`: a scheme that branches, its branches fanning out in columns (a Smart Scheme's Tree layout).
@@ -68,8 +68,9 @@ export interface Scope { atoms: Set<number>; captions: Set<number>; shapes: Set<
 
 /** A structure, or starting materials joined by + signs, that the scheme leads into or out of. */
 /** `focus`: the own focal point of its one structure, which goes on the arrows' line in a row. */
+/** `room`: how much of its box, over and under its structures alike, is the room for boxes drawn round them. */
 /** `over`, `under`: how far its structures' numbers and other labels reach above and below its box. */
-interface Node { items: Item[]; box: Rect; focus?: Vec; over?: number; under?: number }
+interface Node { items: Item[]; box: Rect; focus?: Vec; room?: number; over?: number; under?: number }
 /** One step: an arrow (made new when there isn't one) from one node to the next, with its conditions. */
 /**
  * `reactants` and `products`: the step's own, where it has them. A node can hold more than one
@@ -86,6 +87,8 @@ export interface SchemeShape {
   closed: boolean;
   /** Captions in the selection that belong to no step (a catalyst's name, for a cycle's middle). */
   loose: Item[];
+  /** The + signs that no step reads as its own: between two reagents over an arrow, perhaps (joinedByPlus). */
+  plusses: Item[];
   labels: Map<Item, Item[]>;
 }
 
@@ -252,8 +255,30 @@ export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
   const reading = readingOrder(extra, bond);
   for (const it of reading) { const n = nodes.length; nodes.push({ items: [it], box: { ...it.box } }); nodeOf.set(it, n); parent.set(it, it); }
 
-  const { path, closed } = chainOf(nodes.length, links, reading.map((it) => nodeOf.get(it)!), nodes);
-  return { nodes, links, path, closed, loose, labels };
+  // (with the room for a box or brackets drawn round a structure, which go with it: as much on both sides, so the structures and not the boxes line up)
+  const round = shapesRound(doc, items), reach = reachRound(doc, m, items, round, textBeside(doc, items, round)), most = mostRoom(bond, spacing(bond).gap);
+  // (and for a box round the reagents of a step)
+  reachBoxes(doc, items, allStepBoxes(doc, items, round), reach);
+  if (reach.size) for (const n of nodes) {
+    const o = n.items.map((it) => outerBox(it.box, reach.get(it.ref))).reduce(union), b = n.box;
+    const x = Math.min(most, Math.max(b.x1 - o.x1, o.x2 - b.x2, 0)), y = Math.min(most, Math.max(b.y1 - o.y1, o.y2 - b.y2, 0));
+    n.room = y;
+    n.box = { x1: b.x1 - x, y1: b.y1 - y, x2: b.x2 + x, y2: b.y2 + y };
+  }
+  // (and round one over or under an arrow, as much on both sides too, but no more than lets it still be read as this arrow's)
+  if (reach.size) {
+    const sp = spacing(bond);
+    for (const l of links) for (const [its, gap] of [[l.above, sp.conditions], [l.below, sp.conditionsBelow]] as const) for (const it of its) {
+      const past = reach.get(it.ref);
+      if (!past || nodeOf.has(it)) continue;
+      // (two in one stack share the space between them)
+      const b = it.box, most = its.length > 1 ? Math.min(mostStackRoom(bond, gap), mostStackRoom(bond, sp.stack) / 2) : mostStackRoom(bond, gap), y = Math.min(most, Math.max(past.t, past.b)), x = Math.min(most, Math.max(past.l, past.r));
+      it.box = { x1: b.x1 - x, y1: b.y1 - y, x2: b.x2 + x, y2: b.y2 + y };
+    }
+  }
+
+  const { path, closed } = chainOf(nodes.length, links, reading.map((it) => nodeOf.get(it)!), nodes, doc.style.bondLength);
+  return { nodes, links, path, closed, loose, plusses: items.filter((it) => it.plus && !used.has(it) && !out.has(it)), labels };
 }
 
 const uniq = (xs: (Item | undefined)[]): Item[] => [...new Set(xs.filter((x): x is Item => !!x))];
@@ -269,11 +294,24 @@ export function readingOrder(its: Item[], bond: number): Item[] {
 }
 
 /**
+ * Is this step the return arrow `closeLoop` draws round the outside of a loop: a straight one wholly under its species, or
+ * left of them, from the middle of one to the middle of the other? (One between two species, drawn low, is a step like any other.)
+ */
+function goesRound(l: Link, boxes: Rect[], from: Rect, to: Rect, bond: number): boolean {
+  const r = l.arrow;
+  if (!r || r.sweep || r.bez?.length) return false;
+  // (one with its head at the end drawn first runs the other way)
+  const [tail, head] = r.headStyle === 'none' && r.tailStyle !== 'none' ? [r.head, r.tail] : [r.tail, r.head];
+  const by = (k: 'x' | 'y') => Math.abs(tail[k] - centre(from)[k]) < bond && Math.abs(head[k] - centre(to)[k]) < bond;
+  return (Math.min(r.tail.y, r.head.y) > maxOf(boxes.map((b) => b.y2)) && by('x')) || (Math.max(r.tail.x, r.head.x) < minOf(boxes.map((b) => b.x1)) && by('y'));
+}
+
+/**
  * The nodes in order when every node has at most one step in and one out (a closed loop when the
  * last leads back to the first). Nodes in no step are added at the end, joined by new steps
  * (not to a closed loop, which has no end: they are left out of it).
  */
-function chainOf(n: number, links: Link[], extra: number[], nodes: Node[]): { path: number[] | null; closed: boolean } {
+function chainOf(n: number, links: Link[], extra: number[], nodes: Node[], bond: number): { path: number[] | null; closed: boolean } {
   const out = new Map<number, Link>(), into = new Map<number, Link>();
   for (const l of links) {
     if (out.has(l.from) || into.has(l.to)) return { path: null, closed: false };
@@ -284,9 +322,11 @@ function chainOf(n: number, links: Link[], extra: number[], nodes: Node[]): { pa
   let start = inSteps.find((i) => !into.has(i));
   let closed = false;
   if (start === undefined && inSteps.length) {
-    // a loop: start at the top
+    // a loop: start where the return arrow of a line, rows or a column leads, or at the top of a circle
+    // (by their middles: a tall species beside the first can reach higher than it does)
     closed = true;
-    start = inSteps.reduce((a, b) => (nodes[b].box.y1 < nodes[a].box.y1 ? b : a));
+    start = links.find((l) => goesRound(l, inSteps.map((i) => nodes[i].box), nodes[l.from].box, nodes[l.to].box, bond))?.to
+      ?? inSteps.reduce((a, b) => (centre(nodes[b].box).y < centre(nodes[a].box).y ? b : a));
   }
   const path: number[] = [];
   const seen = new Set<number>();
@@ -334,7 +374,7 @@ function arrangeIn(doc: Doc, m: Measure, scope: Scope, opts: ArrangeOptions): Ar
   const place = new Map(sh.path?.map((n, k) => [n, k]));
   const like = sh.links.reduce<Link | undefined>((a, l) => (l.arrow && (!a || (place.get(l.from) ?? 0) < (place.get(a.from) ?? 0)) ? l : a), undefined)?.arrow;
   const L = new Layout(sh, bond, like?.headLength ?? newArrowSizes(doc.style).headLength);
-  if (found) L.net(found.net, found.links, !!opts.anticlockwise, !!opts.reagentArrows, opts.startAngle);
+  if (found) { L.net(found.net, found.links, !!opts.anticlockwise, !!opts.reagentArrows, opts.startAngle); L.backToCorner(); }
   else if (branching) {
     // each branch keeps the side of its route it is on now (one just made goes where it is told, or where there is room)
     const vertical = opts.kind === 'down';
@@ -406,6 +446,41 @@ class Layout {
     this.origin = { x: b!.x1, y: b!.y1 };
   }
 
+  /**
+   * Move a cycle that has been laid out so that the corner of its species and arrows is where the scheme's was: the
+   * circle's own box has room round it, and would else move the cycle down the page each time.
+   */
+  backToCorner(): void {
+    const { arrows, added } = this.plan;
+    const ends = [...arrows.values(), ...added.filter((r) => !r.small)].flatMap((r) => [r.tail, r.head]), boxes = [...this.at.values()];
+    this.moveAll({ x: this.origin.x - minOf([...boxes.map((b) => b.x1), ...ends.map((p) => p.x)]), y: this.origin.y - minOf([...boxes.map((b) => b.y1), ...ends.map((p) => p.y)]) });
+  }
+
+  /** The left edge of the structures, arrows and arrow text, as they are (`now`) or as they have been laid out. */
+  private leftEdge(now: boolean): number {
+    const { arrows, added, shifts } = this.plan, texts = this.sh.links.flatMap((l) => [...l.above, ...l.inside, ...l.below]);
+    const ends = now ? this.sh.links.flatMap((l) => (l.arrow ? [l.arrow] : [])) : [...arrows.values(), ...added];
+    const boxes = now ? (this.sh.path?.length ? this.sh.path : this.sh.nodes.map((_, k) => k)).map((i) => this.sh.nodes[i].box) : [...this.at.values()];
+    return minOf([...boxes.map((b) => b.x1), ...ends.flatMap((r) => [r.tail.x, r.head.x]), ...texts.map((it) => it.box.x1 + (now ? 0 : shifts.get(it.ref)?.x ?? 0))]);
+  }
+
+  /**
+   * Move what has been laid out so that its left edge is where the scheme's was: text beside an arrow down the page, or a
+   * snake's row that runs back past the first one, would else move the scheme left each time it is laid out.
+   */
+  private backToLeft(): void {
+    this.moveAll({ x: this.leftEdge(true) - this.leftEdge(false), y: 0 });
+  }
+
+  /** Move everything that has been laid out. */
+  private moveAll(by: Vec): void {
+    const { shifts, arrows, added } = this.plan;
+    if (!Number.isFinite(by.x + by.y) || Math.hypot(by.x, by.y) < 1e-6) return;
+    for (const [ref, d] of shifts) shifts.set(ref, add(d, by));
+    for (const r of [...arrows.values(), ...added]) { r.tail = add(r.tail, by); r.head = add(r.head, by); }
+    for (const map of [this.at, this.whole]) for (const [i, b] of map) map.set(i, { x1: b.x1 + by.x, y1: b.y1 + by.y, x2: b.x2 + by.x, y2: b.y2 + by.y });
+  }
+
   // ---------------------------------------------------------------- moving things
 
   /** Text already put on a step: one that two steps share stays on the first, not moved by both. */
@@ -435,8 +510,13 @@ class Layout {
   /** How wide a link's conditions are along an arrow along `u` (the widest of them). */
   private textWidth(l: Link, u: Vec): number {
     let widest = 0;
-    for (const it of [...l.above, ...l.inside, ...l.below]) widest = Math.max(widest, Math.abs(u.x) * width(it.box) + Math.abs(u.y) * height(it.box));
+    for (const { box } of this.lines([...l.above, ...l.inside, ...l.below])) widest = Math.max(widest, Math.abs(u.x) * width(box) + Math.abs(u.y) * height(box));
     return widest;
+  }
+
+  /** What goes by an arrow, in the lines it is stacked in: reagents with a + between them stay on one. */
+  private lines(its: Item[]): { its: Item[]; box: Rect }[] {
+    return joinedByPlus(its, this.sh.plusses, this.bond).map((line) => ({ its: line, box: line.map((it) => it.box).reduce(union) }));
   }
 
   /** Length of a straight arrow along `u` that fits its conditions. */
@@ -452,9 +532,9 @@ class Layout {
 
   /** How far a link's conditions reach out on each side of a straight arrow along `u`. */
   private reach(l: Link, u: Vec): { above: number; below: number } {
-    const across = (it: Item) => Math.abs(u.y) * width(it.box) + Math.abs(u.x) * height(it.box);
+    const across = ({ box }: { box: Rect }) => Math.abs(u.y) * width(box) + Math.abs(u.x) * height(box);
     const sp = spacing(this.bond);
-    const stack = (its: Item[], gap: number) => (its.length ? gap + its.reduce((s, it) => s + across(it), 0) + (its.length - 1) * sp.stack : 0);
+    const stack = (its: Item[], gap: number) => { const ls = this.lines(its); return ls.length ? gap + ls.reduce((s, x) => s + across(x), 0) + (ls.length - 1) * sp.stack : 0; };
     return { above: stack(l.above, sp.conditions), below: stack([...l.inside, ...l.below], sp.conditionsBelow) };
   }
 
@@ -468,11 +548,11 @@ class Layout {
     const pt = (t: number, s: number) => add(f.tail, add(mul(f.u, t), mul(f.n, s)));
     const stackUp = (its: Item[], sign: 1 | -1) => {
       let cursor = sign > 0 ? spacing(this.bond).conditions : spacing(this.bond).conditionsBelow;
-      for (const it of its) {
-        const q = inFrame(f, it.box);
+      for (const line of this.lines(its)) {
+        const q = inFrame(f, line.box);
         const d = sign > 0 ? cursor - q.s1 : -cursor - q.s2;
         const target = pt(f.length / 2 - (q.t1 + q.t2) / 2, d);
-        this.putText(it, sub(target, f.tail));
+        for (const it of line.its) this.putText(it, sub(target, f.tail));
         cursor += q.s2 - q.s1 + spacing(this.bond).stack;
       }
     };
@@ -519,11 +599,11 @@ class Layout {
       rowsOf[rowsOf.length - 1].push(k);
     }
     // how far a row reaches above and below its middle line
-    const extent = (ks: number[], withFirst: boolean) => {
+    const extent = (ks: number[], withFirst: boolean, /** Without the room for boxes. */ bare = false) => {
       let up = 0, dn = 0;
       const ns = ks.map((k) => path[k + 1]);
       if (withFirst && ks.length) ns.push(path[ks[0]]);
-      for (const i of ns) { up = Math.max(up, upOf(i)); dn = Math.max(dn, downOf(i)); }
+      for (const i of ns) { const room = bare ? nodes[i].room ?? 0 : 0; up = Math.max(up, upOf(i) - room); dn = Math.max(dn, downOf(i) - room); }
       for (const k of ks) { const r = this.reach(link(k), right); up = Math.max(up, r.above); dn = Math.max(dn, r.below); }
       return { up, dn };
     };
@@ -553,7 +633,10 @@ class Layout {
       if (!snake) {
         // the next row starts at the left with its arrow
         const e = extent(ks, false);
-        axis += dn + 1.6 * bond + e.up;
+        // (no further down than where its step is still read as going on from the end of the row above: linkRows)
+        const last = nodes[path[ks[0]]], low = minOf(last.items.filter((it) => it.atoms.length).map((it) => height(it.box)));
+        const bare = extent(rowsOf[r - 1], r === 1, true).dn + 1.6 * bond + extent(ks, false, true).up;
+        axis += Math.max(bare, Math.min(dn + 1.6 * bond + e.up, rowBelow(Number.isFinite(low) ? low : 0, bond) - 0.1 * bond));
         dn = e.dn;
         lay(ks, this.origin.x, axis, 1);
         continue;
@@ -581,6 +664,7 @@ class Layout {
       lay(ks.slice(1), dir > 0 ? tb.x2 + g : tb.x1 - g, axis, dir);
     }
     this.closeLoop();
+    if (snake || this.sh.closed) this.backToLeft();
   }
 
   /**
@@ -596,7 +680,9 @@ class Layout {
     let all: Rect | null = null;
     for (const r of this.whole.values()) all = union(all, r);
     const off = 1.2 * this.bond;
-    if (side === 'below') {
+    // (one whose last species is right under its first has no room for the arrow under them: it goes up the left side)
+    const across = Math.abs(centre(a).x - centre(b).x), up = Math.abs(centre(a).y - centre(b).y);
+    if (side === 'below' && (across >= Math.max(2.2 * this.bond, this.headRoom(l)) || across > up)) {
       const y = all!.y2 + off + this.reach(l, { x: 1, y: 0 }).above;
       this.straight(l, { x: centre(a).x, y }, { x: centre(b).x, y });
     } else {
@@ -630,12 +716,14 @@ class Layout {
       y += len + g;
     }
     this.closeLoop('left');
+    this.backToLeft();
   }
 
   // ---------------------------------------------------------------- catalytic cycle
 
   cycle(anticlockwise: boolean, reagentArrows: boolean, start?: string, startAngle = -Math.PI / 2): void {
     this.settle(1, (least) => [this.oneCycle(anticlockwise, reagentArrows, start, startAngle, least[0])], () => [0]);
+    this.backToCorner();
   }
 
   /** One loop round its circle, at least `least` in radius; its radius. */
@@ -1065,6 +1153,7 @@ export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'A
     const find = itemFinder(items);
     // (each structure with its repeat brackets, and with the brackets or box drawn round it)
     const move = structureMover(doc), round = shapesRound(doc, items), beside = textBeside(doc, items, round);
+    const moveBoxes = stepBoxMover(doc, items, round);
     // (text beside a box goes where the box goes, not to a place of its own as a loose thing of the scheme)
     const withBox = new Set([...beside].flatMap(([ref, ids]) => (plan.shifts.has(ref) ? ids.map((id) => 'c' + id) : [])));
     for (const [ref, d] of plan.shifts) {
@@ -1078,6 +1167,7 @@ export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'A
       else if (it.caption !== undefined) { const c = doc.captions.get(it.caption)!; doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y }); }
       else if (it.shape !== undefined) moveItemShape(doc, it.shape, d, atomsShiftedBy(find, plan.shifts, d));
     }
+    moveBoxes(plan.shifts);
     const lw = doc.style.lineWidth;
     const first = plan.like !== undefined ? doc.arrows.get(plan.like) : undefined;
     // (an equilibrium's two shafts too, and pointing forward even when the first arrow was drawn

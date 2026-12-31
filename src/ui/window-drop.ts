@@ -137,6 +137,9 @@ export function refuseDropBehindWindow(e: DragEvent, root: ParentNode = document
 const modalWindows = (root: ParentNode): HTMLDialogElement[] =>
   [...root.querySelectorAll<HTMLDialogElement>('dialog[open]')].filter((d) => !d.classList.contains('embedded') && isModal(d));
 
+/** A modal question waits for its answer (not a tool's window that stays open beside the page). */
+export const questionOpen = (root: ParentNode = document): boolean => modalWindows(root).some((d) => d.classList.contains('ask'));
+
 /**
  * A drag is over the page behind the modal windows, or over a window's backdrop or frame, not
  * over what a window holds (where it may be on its way to a drop box): only then is it told that
@@ -162,12 +165,71 @@ export function keyBehindWindow(e: Event, root: ParentNode = document): boolean 
 
 /**
  * Whether a key is not for the page: it was pressed in a window, in one of `parts` (a selector: a
- * menu, the File page), or behind a modal window.
+ * menu, the File page), or behind a modal window. The User Guide and What's New are windows too: what
+ * is pasted while one of them has the focus must not go into the drawing or document behind it.
  */
 export function keyNotForPage(e: Event, parts = ''): boolean {
   const t = e.target;
-  return (t instanceof Element && !!t.closest(parts ? `dialog, ${parts}` : 'dialog')) || keyBehindWindow(e);
+  // (the File view covers the page: with nothing focused, as after a click on a blank part of the title bar, the key isn't the page's either)
+  if (parts.includes('#backstage') && fileViewOpen()) return true;
+  return (t instanceof Element && !!t.closest(parts ? `dialog, .guide-window, ${parts}` : 'dialog, .guide-window')) || keyBehindWindow(e);
 }
+
+/** Whether the File view covers the page. */
+export function fileViewOpen(): boolean {
+  const v = document.getElementById('backstage');
+  return !!v && !v.hidden;
+}
+
+/**
+ * What floats over the page and has the keys while it is worked in: windows (each has the dialog role), the two panes that
+ * keep their keys to themselves, note cards, notices, the Find and Replace bar of a document and a slide show. Toolboxes and menus are not among them: they work on the page.
+ * tests/window-paste-2767.test.ts asks this of everything the style sheet floats.
+ */
+export const FLOATING_WINDOW = 'dialog, [role="dialog"], [role="alertdialog"], .smart-pane:not(.docked), .diagram-pane, .sh-note-card, .op-note, .rb-live-palette, .keep-notices, .update-box, .present, .doc-find';
+
+/** Where the person last pressed or put the focus: in which floating window, or null for the page. `press` gave it, `was` is what it replaced. */
+interface WorkedIn { win: Element | null; press?: Event; was?: Element | null }
+let workedIn: WorkedIn = { win: null };
+const floatingOf = (t: EventTarget | null): Element | null => (t instanceof Element ? t.closest(FLOATING_WINDOW) : null);
+/** (a press the window canceled, as on a button that leaves the text's selection alone or a title bar dragged, moved nothing) */
+const lastWorkedIn = (): Element | null => (workedIn.press?.defaultPrevented ? workedIn.was ?? null : workedIn.win);
+
+/** Keep note of the window last worked in, for `floatingWindowInUse`. */
+export function watchFloatingWindows(win: Window = window): () => void {
+  // (a menu belongs to what it was opened from, though it stands outside it)
+  const ofMenu = (e: Event): boolean => e.target instanceof Element && !floatingOf(e.target) && !!e.target.closest('[role="menu"], .popup-menu');
+  // (the page takes some presses for itself, and no mousedown or change of focus follows those)
+  const page = (e: Event): void => { if (!floatingOf(e.target) && !ofMenu(e)) workedIn = { win: null }; };
+  const pressed = (e: Event): void => { if (!ofMenu(e)) workedIn = { win: floatingOf(e.target), press: e, was: lastWorkedIn() }; };
+  const focused = (e: Event): void => { if (!ofMenu(e)) workedIn = { win: floatingOf(e.target) }; };
+  win.addEventListener('pointerdown', page, true);
+  win.addEventListener('mousedown', pressed, true);
+  win.addEventListener('focusin', focused, true);
+  return () => {
+    win.removeEventListener('pointerdown', page, true);
+    win.removeEventListener('mousedown', pressed, true);
+    win.removeEventListener('focusin', focused, true);
+    workedIn = { win: null };
+  };
+}
+
+/**
+ * The floating window being worked in, if any: the last press or focus was in it, and it still shows. A paste then must not
+ * go into the page behind it. Told by that, not by what has the focus or what the paste event was sent to: after a blank
+ * part of a window is clicked nothing has the focus, a toolbox leaves the focus where it was, some browsers leave it in a
+ * window that has closed, and a browser sends the paste to the text last selected, in whatever window that is.
+ * Not a window with a drawing of its own to paste in (Draw…).
+ */
+export function floatingWindowInUse(): Element | null {
+  const w = lastWorkedIn();
+  if (!w || !w.isConnected || w.closest('[hidden]') || (w instanceof HTMLDialogElement && !w.open) || w.checkVisibility?.({ visibilityProperty: true }) === false) return null;
+  return w.matches('.kb-draw') || w.querySelector('.kb-draw') ? null : w;
+}
+/** What is said when a paste was made in a floating window that has nothing to paste into. */
+export const PASTE_IN_WINDOW = 'Nothing was pasted, because a window has the focus: click where you want to paste, then paste again.';
+/** And when a cut was. */
+export const CUT_IN_WINDOW = 'Nothing was cut, because a window has the focus: click the page, then cut again.';
 
 /**
  * Whether a key belongs to a modal window over `part` (a menu, a pane's list), not to
@@ -187,12 +249,14 @@ export function keyForWindowOver(e: Event, part: Element, root: ParentNode = doc
 
 /** The keys a browser reloads, prints or saves the page with. */
 const PAGE_KEYS = /^(?:(?:Ctrl\+)?(?:Shift\+)?F5|Ctrl\+(?:Shift\+)?[RPS])$/;
+const RELOAD_KEYS = /^(?:(?:Ctrl\+)?(?:Shift\+)?F5|Ctrl\+(?:Shift\+)?R)$/;
 /**
- * Reload, Print and Save pressed behind a modal window: the app leaves them alone there, and so must
- * the browser (or the desktop app's web view), which would reload, print or save the page itself.
+ * Reload, Print and Save pressed behind a modal window, and Reload while the File view covers the page: the app
+ * leaves them alone there, and so must the browser (or the desktop app's web view), which would reload, print or save the page itself.
  */
 export function holdPageKeys(e: KeyboardEvent, root: ParentNode = document): void {
-  if (PAGE_KEYS.test(chordOf(e) ?? '') && keyBehindWindow(e, root)) e.preventDefault();
+  const chord = chordOf(e) ?? '';
+  if ((RELOAD_KEYS.test(chord) && fileViewOpen()) || (PAGE_KEYS.test(chord) && keyBehindWindow(e, root))) e.preventDefault();
 }
 
 const noteTimers = new WeakMap<Element, ReturnType<typeof setTimeout>>();

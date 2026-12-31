@@ -5,6 +5,7 @@
 // refused, the project's own folder is the top of the zip or the one folder in it that holds a
 // project.json, and packing leaves out hidden files (but those the file was opened with), Office's owner files and build/.
 
+import { pageTurn } from '../page-turn';
 import { unzipSync, zipSync, Zip, ZipDeflate, ZipPassThrough } from 'fflate';
 import { MemoryFolder, isAppFile } from './folder';
 import { isSnapshotDocx } from './snapshot-docx';
@@ -18,7 +19,7 @@ const PROJECT_FILE = 'project.json';
 /** The most folders and file a zipped name may have (as src-tauri/src/si_file.rs MAX_NAME_PARTS). */
 const MAX_NAME_PARTS = 64;
 /** The folder paths planning an unpack may hold, all files together, in characters (as si_file.rs). */
-const MAX_PLAN_CHARS = 64_000_000;
+const MAX_PLAN_CHARS = 24_000_000;
 
 /** The most files a project file may hold (one with more is not an SI project), as the desktop app. */
 export const MAX_ENTRIES = 200_000;
@@ -477,13 +478,6 @@ const PACK_PIECE = 512 * 1024;
 export async function packMemoryInTurns(folder: MemoryFolder, skip: readonly string[] = [], limits: PackLimits = {}, pause?: () => Promise<void>): Promise<Uint8Array> {
   return zipInTurns(packPlan(folder, skip, limits), { pause });
 }
-
-/** The page's turn: by a message, not a timer, as a browser gives a tab in the background a timer only once a second or less often, and a save there would take minutes. */
-const pageTurn = (): Promise<void> => new Promise((resolve) => {
-  const c = new MessageChannel();
-  c.port1.onmessage = () => { c.port1.close(); resolve(); };
-  c.port2.postMessage(0);
-});
 
 /** Files as a zip, packed a little at a time (packMemoryInTurns, and a snapshot of the project). `mtime`: their date in it, now when left out. */
 export async function zipInTurns(plan: readonly PackFile[], o: { mtime?: Date; pause?: () => Promise<void> } = {}): Promise<Uint8Array> {

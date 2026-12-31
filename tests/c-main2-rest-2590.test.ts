@@ -10,6 +10,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { leftOfSearch } from '../src/library/left-out';
 import { Doc, type Shape } from '../src/model';
 import { setStereo } from '../src/cli/figures';
 import { drawnObjects } from '../src/cli/compare';
@@ -128,8 +129,8 @@ describe('the Knowledge Base’s Draw window', () => {
   it('says what of the drawing could not be read, instead of searching for the rest in silence', () => {
     const kb = main.slice(main.indexOf('    smiles: async (c, on) => {'));
     const smiles = kb.slice(0, kb.indexOf('\n    },\n'));
-    expect(smiles).toContain('const out = (said.missed ?? 0) + (said.unread ?? 0);');
-    expect(smiles).toContain("couldn't be read, so the search is of the rest.");
+    expect(smiles).toContain('const left = leftOfSearch(said);');
+    for (const why of ['missed', 'unread', 'long']) expect(leftOfSearch({ stopped: '', [why]: 1 })).toContain("couldn't be read, so the search is of the rest.");
     // (with the note about a polymer's repeat unit, so neither is said over the other)
     expect(smiles).toContain('const smiles = unitToSearch(got, notes);');
     // (and the window says it before the search starts)

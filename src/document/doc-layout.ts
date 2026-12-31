@@ -23,7 +23,7 @@ import { isInkId } from '../design/geo';
 import { defaultTabOf, flatRuns, drawingOwnSize, nestedTables, BOX_PAD, LINE_NUMBER_GAP, OBJECT_CHAR, objectOffsets, columnsOf, fieldTexts, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, ownParagraph, styleOf, numberStyle, FORM_SHADE, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type NamedStyle, type PageSetup, type WrapKind } from './document';
 import type { PageText } from './pages-left';
 import { pageNumText, samePaper, sectionOfParas, sectionsOf } from './sections';
-import { bibliography, type BibEntry } from './references';
+import { bibliographies, type BibEntry } from './references';
 import { emptyTof, tocLevelStyle, tocLines, tocWithLeftOut, tofEntries, type TocEntry } from './toc';
 import { EMPTY_INDEX, emptyToa, indexItems, indexSep, pageSep, listLines, markedPlaces, toaItems, type ListItem } from './index-toa';
 import { ALL_MARKUP, changesIn, documentColours, goneInView, hasChanges, hasChangesAnywhere, showChanges, type Change, type ReviewView } from './revisions';
@@ -748,7 +748,7 @@ export class DocLayouter {
     this.notePages = this.endPages(t, lay);
   }
   /** The bibliography's entries, in place of the references cited in the text laid out (as fieldsFrom). */
-  entriesFrom: BibEntry[] | null = null;
+  entriesFrom: ((id?: number) => BibEntry[]) | null = null;
 
   /** How many pages the last layout had (for the Number of Pages field). */
   private pageCount = 1;
@@ -817,8 +817,8 @@ export class DocLayouter {
     // (a paragraph in a frame is set in the frame's width)
     const widthOf = (p: number) => { const W = geoms[secOf[p] ?? 0].textW, fr = paras[p]?.frame; return fr && fr.w > 0 ? Math.min(fr.w, W) : W; };
     // pages of different sizes sit one under another, each in the middle of the widest
-    const maxW = Math.max(...secs.map((x) => x.page.w));
-    const maxH = Math.max(...secs.map((x) => x.page.h));
+    const maxW = maxOf(secs.map((x) => x.page.w));
+    const maxH = maxOf(secs.map((x) => x.page.h));
     let G = geoms[0];
     let page = G.page, fullW = G.fullW, cs = G.cs, textW = G.textW, colX = G.colX, textH = G.textH;
     let ox = (maxW - page.w) / 2;
@@ -913,9 +913,10 @@ export class DocLayouter {
         fitIn(cell.runs, xs[c + spanOf(tb, r, c)] - xs[c] - m.left - m.right);
       }));
     }
-    // the bibliography's entries (worked out once: every bibliography in the text shows them)
-    const hasBib = Object.values(t.objects).some((o) => o.kind === 'bib');
-    const entries = hasBib ? this.entriesFrom ?? bibliography(t, this.goneOf(t)) : [];
+    // each bibliography's entries (one kept as its reference manager wrote it has its own)
+    const entriesOf = new Map<number, BibEntry[]>();
+    let bibs = this.entriesFrom;
+    for (const [k, o] of Object.entries(t.objects)) if (o.kind === 'bib') entriesOf.set(Number(k), (bibs ??= bibliographies(t, this.goneOf(t)))(Number(k)));
     // the contents' headings, for each depth asked for, and their page numbers from the last layout
     const listed = this.whole?.t ?? t;
     const tocs = new Map<number, TocEntry[]>();
@@ -954,7 +955,7 @@ export class DocLayouter {
       // (a category's heading with nothing marked under it is empty too: its words on what to do)
       if (o?.kind === 'toa') { const items = listOf(o); return listLines(items.some((i) => i.level) ? items : [], st, ps.line, wrap, this.deps.measure, emptyToa(o.cat), true, this.tab); }
       if (o?.kind !== 'bib') return null;
-      const bf = bibFrame(entries, st, ps, this.deps.measure);
+      const bf = bibFrame(entriesOf.get(id) ?? [], st, ps, this.deps.measure);
       return this.laidText({
         runs: bf.runs, paras: bf.paras, justify: 'left', wrap, boxes: true,
         inline: (x) => (x < 0 ? { w: bf.spacer(x), ascent: 0 } : null),
@@ -1039,7 +1040,7 @@ export class DocLayouter {
       const bib = runs.some(isBib) || tabs.length > 0;
       const W = widthOf(p);
       // (its section's settings are the page's: a long header there isn't written out for each)
-      const key = JSON.stringify([resolved, ps.section ? { ...ps, section: undefined } : ps, markers[p], numberStyle(t, ps), W, objs, st.size, st.font, bib ? [t.citeStyle, t.citeOptions, entries.map((e) => [e.label, e.pieces]), st.font, tocKey, runs.filter(isBib).map((r) => blockLook(r.obj!))] : 0, tabs.map((x) => [x.xs, x.hs]), hyph && !ps.noHyphen ? t.hyphen : 0]);
+      const key = JSON.stringify([resolved, ps.section ? { ...ps, section: undefined } : ps, markers[p], numberStyle(t, ps), W, objs, st.size, st.font, bib ? [t.citeStyle, t.citeOptions, [...new Set(tabs.length ? entriesOf.values() : runs.filter(isBib).map((r) => entriesOf.get(r.obj!) ?? []))].map((list) => list.map((e) => [e.label, e.pieces])), st.font, tocKey, runs.filter(isBib).map((r) => blockLook(r.obj!))] : 0, tabs.map((x) => [x.xs, x.hs]), hyph && !ps.noHyphen ? t.hyphen : 0]);
       const hy = hyph && !ps.noHyphen ? { hyphenate: hyph } : {};
       let lay = this.cache.get(key);
       if (!lay) {
@@ -1315,7 +1316,7 @@ export class DocLayouter {
         const all1 = sum(hs) + sum(gaps);
         // (where they don't fit in the columns kept together, line by line)
         if (fill(all1) > cs.n && joined.some(Boolean)) { joined.fill(false); held = groups(); }
-        let lo = Math.max(...held.map((g) => g.h)), hi = all1;
+        let lo = maxOf(held.map((g) => g.h)), hi = all1;
         for (let k = 0; k < 30 && hi - lo > 0.25; k++) { const mid = (lo + hi) / 2; if (fill(mid) <= cs.n) hi = mid; else lo = mid; }
         if (fill(hi) > cs.n) { low = cursor = Math.max(low, cursor); return; }
         let bottom = 0;
@@ -1422,7 +1423,7 @@ export class DocLayouter {
           col = 0;
         } else {
           // an Even Page or Odd Page break leaves a blank page when the next would be the wrong one
-          const next = s.restart ?? num + 1 + leftOut;
+          const next = s.restart ?? restartAt ?? num + 1 + leftOut;
           if ((s.kind === 'evenPage' && next % 2 === 1) || (s.kind === 'oddPage' && next % 2 === 0)) newPage();
           newPage(si);
         }
@@ -1465,12 +1466,12 @@ export class DocLayouter {
       // (a table whose first row starts a vertically merged cell: the rows that cell spans, which go
       // to the next page together, unless taller than a page)
       // (the lines' heights worked out only for such a table)
-      const keptRows = (ls: LaidLine[], h: (l: LaidLine, i: number) => number): number => {
+      const keptCount = (ls: LaidLine[], h: (l: LaidLine, i: number) => number): number => {
         const tb = ls[0]?.block !== undefined ? tables.get(ls[0].block) : undefined;
         if (!tb?.merges) return 0;
-        const rowHs = ls.map(h);
-        return sum(rowHs.slice(0, keptGroups(tb.merges, rowHs, textH).get(0) ?? 0));
+        return keptGroups(tb.merges, ls.map(h), textH).get(0) ?? 0;
       };
+      const keptRows = (ls: LaidLine[], h: (l: LaidLine, i: number) => number): number => sum(ls.slice(0, keptCount(ls, h)).map(h));
       if (ps.keepNext && canMove() && p + 1 < n && !startsAnew(p + 1)) {
         // the room it takes with the paragraphs kept with it, up to `last`, and the start of the one after them (with
         // the footnotes of them all); null when that is taller than a page
@@ -1489,7 +1490,9 @@ export class DocLayouter {
             need += (paras[q].spaceBefore ?? 0) + (bRoom?.above[q] ?? 0);
             reach = Math.max(reach, need + floatsBelow(q));
             need += Math.max(sum(part.map(heightOf)), more ? 0 : keptRows(next, heightOf), beside ? 0 : floatsBelow(q)) + (more ? (paras[q].spaceAfter ?? 0) + (bRoom?.below[q] ?? 0) : 0);
-            pushAll(ids, part.flatMap(lineFeet));
+            // (with the notes of all the rows a merged cell in its first one spans, unless they take them past a page)
+            const rows = more ? 0 : keptCount(next, heightOf), spanned = rows > part.length ? next.slice(0, rows).flatMap(lineFeet) : [];
+            pushAll(ids, spanned.length && need - goes() + noteArea([...ids, ...spanned]) <= textH ? spanned : part.flatMap(lineFeet));
             if (Math.max(need, reach) - goes() + noteArea(ids) > textH) return null;
             if (!more) return { need: Math.max(need, reach), ids };
           }
@@ -1613,8 +1616,12 @@ export class DocLayouter {
         pl = wl;
         hs = pl.map(heightOf);
       };
-      // (the row of its table each line is, counted once: for the merged cells' check below)
-      let rowNo: number[] | null = null;
+      // (the row of its table each line is, counted once: for the merged cells, and a figure in a row's way)
+      let rowNo: { of: LaidLine[]; at: number[] } | null = null;
+      const rowOf = (k: number): number => {
+        if (rowNo?.of !== pl) { const at: number[] = []; for (let j = 0; j < pl.length; j++) at.push(j > 0 && pl[j - 1].block === pl[j].block ? at[j - 1] + 1 : 0); rowNo = { of: pl, at }; }
+        return rowNo.at[k];
+      };
       let kept: { of: TableBox; groups: Map<number, number> } | null = null;
       while (i < pl.length) {
         let ft = lineFeet(pl[i]);
@@ -1623,8 +1630,7 @@ export class DocLayouter {
         // unless they wouldn't fit on a page of their own either
         const tbk = pl[i].block !== undefined ? tables.get(pl[i].block!) : undefined;
         if (tbk?.merges && hasContent) {
-          if (!rowNo) { const r: number[] = []; for (let k = 0; k < pl.length; k++) r.push(k > 0 && pl[k - 1].block === pl[k].block ? r[k - 1] + 1 : 0); rowNo = r; }
-          const row = rowNo[i];
+          const row = rowOf(i);
           if (!kept || kept.of !== tbk) kept = { of: tbk, groups: keptGroups(tbk.merges, hs.slice(i - row, i - row + tbk.hs.length), textH) };
           const to = kept.groups.get(row);
           if (to !== undefined) {
@@ -1662,8 +1668,7 @@ export class DocLayouter {
         // a table's row that a figure on this page is in the way of goes under the figure (with the rows its
         // merged cell spans), or on to the next column or page where there is no room for it there
         if (tbk && !fr && !stay && rects.length) {
-          let row = 0;
-          while (row < i && pl[i - row - 1].block === pl[i].block) row++;
+          const row = rowOf(i);
           // (room its line has above it already, to clear a figure)
           const gap = Math.max(0, hs[i] - (tbk.hs[row] ?? hs[i]));
           // (of this table: a paragraph can hold two; and at the top of a column too, where the check above has nothing to do)
@@ -1767,11 +1772,13 @@ export class DocLayouter {
       if (!paras[p].keepNext) continue;
       const first = p;
       while (p + 1 < n && paras[p].keepNext && !startsAnew(p + 1)) p++;
-      if (p === first || starts.has(first) || atTop.has(first)) continue;
+      if (p === first || (atTop.has(first) && !starts.has(first))) continue;
       // (on their own section's page, which can be another size than the last one's)
       useSection(secOf[first] ?? 0);
       const chain = Array.from({ length: p - first + 1 }, (_, i) => first + i), reach = chain.map(floatsBelow);
       if (!reach.some(Boolean) || !chain.slice(1).some((q) => endIn[q - 1] !== undefined && setIn[q] !== undefined && parted(endIn[q - 1]!, setIn[q]!))) continue;
+      // (started on a page of their own, and still not with the text: that was no help, and is taken back)
+      if (starts.has(first)) { this.parted.push(first); continue; }
       // (not those no page can hold: the headings, and the start of the text or the figures beside them)
       let at = 0, low = 0;
       chain.forEach((q, i) => {

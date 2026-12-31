@@ -3,8 +3,9 @@
 // TOROW). Their answers are arrays, which spill from the formula's cell into the cells below
 // and to the right (see Workbook.recalc).
 
-import { Arg, FnDef, array, asBlock, at, isBlock, numArg, omitted, optBool, optNumber, rowsOf, rowSize, MAX_ARRAY, pastHeld } from './args';
+import { Arg, Block, FnDef, array, asBlock, at, isBlock, numArg, omitted, optBool, optNumber, rowsOf, rowSize, MAX_ARRAY, pastHeld } from './args';
 import { CellError, ERR, Value, compareValues, isError, maxOf, toBool, toNumber } from './values';
+import { MAX_COLS, MAX_ROWS } from './refs';
 import { textKey } from './cell-match';
 
 /** A key for telling values apart as Excel's UNIQUE does: numbers to 15 figures (text: textKey). */
@@ -49,14 +50,17 @@ function indexList(a: Arg): number[] | CellError {
   return out;
 }
 
-/** CHOOSEROWS's and CHOOSECOLS's picks: 1 is the first, −1 the last. */
-function picks(args: Arg[], from: number, n: number): number[] | CellError {
+/**
+ * CHOOSEROWS's and CHOOSECOLS's picks: 1 is the first, −1 the last of the `n` in use. Counted from the first, whole columns
+ * (or rows) go on to the foot (or side) of the sheet, `full`.
+ */
+function picks(args: Arg[], from: number, n: number, full: number): number[] | CellError {
   const out: number[] = [];
   for (const a of args.slice(from)) {
     const list = indexList(a);
     if (isError(list)) return list;
     for (const k of list) {
-      if (k === 0 || Math.abs(k) > n) return ERR.value(`There are only ${n} to choose from`);
+      if (k === 0 || k > Math.max(n, full) || -k > n) return ERR.value(`There are only ${k > 0 ? Math.max(n, full) : n} to choose from`);
       out.push(k > 0 ? k - 1 : n + k);
     }
   }
@@ -96,22 +100,68 @@ export function partOf(take: boolean, args: Arg[], h: number, w: number): { r1: 
   return r2 <= r1 || c2 <= c1 ? ERR.calc('Nothing is left') : { r1, r2, c1, c2 };
 }
 
+/**
+ * The rows and columns TAKE gives of an array worked out from whole columns or rows (A:A*2), where they go past the cells
+ * in use: those are values too, unlike a range's empty cells. A negative count is from the last cell in use. Null where there
+ * is no such array, or none are asked for.
+ */
+function takenPast(args: Arg[]): Arg | null {
+  const a = args[0];
+  if (!isBlock(a) || !a.beyond || a.empties) return null;
+  const r = omitted(args, 1) ? null : wholeArg(args, 1, 0), c = omitted(args, 2) ? null : wholeArg(args, 2, 0), size = rowSize(a);
+  if (isError(r) || isError(c) || r === 0 || c === 0) return null;
+  /** Along one side: from where, how many are worked out here, and how many there are. */
+  const side = (n: number | null, held: number, full: number) => {
+    if (n !== null && n < 0) { const k = Math.min(-n, held); return { from: held - k, n: k, all: k }; }
+    const k = n !== null && n < full ? n : null;
+    return { from: 0, n: k ?? held, all: k ?? full };
+  };
+  const down = side(r, size.h, a.h), across = side(c, size.w, a.w);
+  if (down.from + down.all <= size.h && across.from + across.all <= size.w) return null;
+  if (down.n * across.n > MAX_ARRAY) return ERR.num('The array would be too large');
+  const get = (i: number, j: number) => at(a, down.from + i, across.from + j);
+  const block = Array.from({ length: down.n }, (_, i) => Array.from({ length: across.n }, (__, j) => get(i, j)));
+  // (a side not said is all of it: TAKE(A:C*2, , 2) goes on down)
+  return { block, h: down.all, w: across.all, array: true, beyond: get };
+}
+
 /** TAKE and DROP: the first (or, counted negative, last) rows and columns, or all but those. */
 const takeDrop = (take: boolean): FnDef => ({
   min: 2, max: 3,
   fn: (args) => {
     const rows = rowsOf(args[0]), of = partOf(take, args, rows.length, rows[0]?.length ?? 0);
+    const more = take ? takenPast(args) : null;
+    if (more) return more;
     return isError(of) ? of : array(rows.slice(of.r1, of.r2).map((row) => row.slice(of.c1, of.c2)));
   },
 });
+
+/**
+ * The rows of two arguments that go together line by line. Whole columns (or rows) are held only as far as their own sheet
+ * is in use, so where the two are as tall (or as wide) as each other the shorter is read on to the end of the longer, or to `h` rows (`w` columns).
+ */
+function alikeRows(a: Arg, b: Arg, h = 0, w = 0): [Value[][], Value[][]] {
+  const x = asBlock(a), y = asBlock(b), rx = rowsOf(a), ry = rowsOf(b);
+  const tall = x.h === y.h ? Math.max(rx.length, ry.length, h) : 0, wide = x.w === y.w ? Math.max(rx[0]?.length ?? 0, ry[0]?.length ?? 0, w) : 0;
+  const upTo = (rows: Value[][], from: Block): Value[][] => {
+    const n = Math.max(rows.length, tall), m = Math.max(rows[0]?.length ?? 0, wide);
+    // (one value far down one sheet, and a hundred columns of the other: more than an array can hold, and so not alike)
+    if ((n === rows.length && m === (rows[0]?.length ?? 0)) || n * m > MAX_ARRAY) return rows;
+    return Array.from({ length: n }, (_, i) => Array.from({ length: m }, (__, j) => (i < rows.length && j < rows[i].length ? rows[i][j] : at(from, i, j))));
+  };
+  return [upTo(rx, x), upTo(ry, y)];
+}
+
+/** An array of these rows, which goes on as `beyond` says to `h` rows and `w` columns where the block it is made from (A:A*2) has values past the cells in use. */
+const past = (from: Block, rows: Value[][], h: number, w: number, beyond: (i: number, j: number) => Value): Block =>
+  (from.beyond ? { block: rows, h, w, array: true, beyond, ...(from.empties ? { empties: true } : {}) } : array(rows));
 
 export const ARRAY_FUNCTIONS: Record<string, FnDef> = {
   // FILTER(array, include, [if empty]): the rows (or columns) whose include value is TRUE
   FILTER: {
     min: 2, max: 3,
     fn: (args) => {
-      const rows = rowsOf(args[0]);
-      const inc = rowsOf(args[1]);
+      const [rows, inc] = alikeRows(args[0], args[1]);
       const h = rows.length, w = rows[0]?.length ?? 0;
       const ih = inc.length, iw = inc[0]?.length ?? 0;
       let byRow: boolean;
@@ -162,29 +212,42 @@ export const ARRAY_FUNCTIONS: Record<string, FnDef> = {
   SORTBY: {
     min: 2, max: 255,
     fn: (args) => {
-      const rows = rowsOf(args[0]);
-      const h = rows.length, w = rows[0]?.length ?? 0;
-      const keys: { v: Value[]; o: number }[] = [];
+      // (whole columns of sheets in use to different rows: as far as the longest. Only sizes here: a copy for each key took minutes with a value at the foot of a sheet)
+      const x = asBlock(args[0]);
+      let { h, w } = rowSize(args[0]);
+      for (let i = 1; i < args.length; i += 2) {
+        const y = asBlock(args[i]), k = rowSize(args[i]);
+        const n = x.h === y.h ? Math.max(h, k.h) : h, m = x.w === y.w ? Math.max(w, k.w) : w;
+        if (n * m <= MAX_ARRAY) { h = n; w = m; }
+      }
+      const keys: { v: (i: number) => Value; o: number }[] = [];
+      // the rows (or columns) before the ones where every key is past the cells it holds, all alike there
+      let ends = 0;
       let byRow: boolean | null = null;
       for (let i = 1; i < args.length; i += 2) {
-        const b = rowsOf(args[i]);
-        const rowWise = b[0]?.length === 1 && b.length === h;
-        const colWise = !rowWise && b.length === 1 && b[0].length === w;
+        const y = asBlock(args[i]), k = rowSize(args[i]), kh = x.h === y.h ? Math.max(k.h, h) : k.h, kw = x.w === y.w ? Math.max(k.w, w) : k.w;
+        const rowWise = kw === 1 && kh === h;
+        const colWise = !rowWise && kh === 1 && kw === w;
         if (!rowWise && !colWise) return ERR.value('Each "by" array is one column as tall as the array to sort (or one row as wide)');
-        const v = rowWise ? b.map((r) => r[0]) : b[0];
         if (byRow !== null && byRow !== rowWise) return ERR.value('The "by" arrays must all be rows or all columns');
         byRow = rowWise;
         const o = i + 1 < args.length && !omitted(args, i + 1) ? numArg(args, i + 1) : 1;
         if (isError(o)) return o;
         if (Math.trunc(o) !== 1 && Math.trunc(o) !== -1) return ERR.value('The sort order is 1 (smallest first) or −1 (largest first)');
-        keys.push({ v, o: Math.trunc(o) });
+        const held = Math.min(rowWise ? y.block.length : y.block[0]?.length ?? 0, rowWise ? h : w);
+        ends = Math.max(ends, held);
+        keys.push({ v: rowWise ? (j) => at(y, j, 0) : (j) => at(y, 0, j), o: Math.trunc(o) });
       }
       const n = byRow ? h : w;
-      const order = Array.from({ length: n }, (_, i) => i).sort((a, b) => {
-        for (const k of keys) { const c = sortCompareIn(k.v[a], k.v[b], k.o); if (c) return c; }
+      // (those after are sorted as one, and stay in their order)
+      const first = Array.from({ length: Math.min(n, ends + 1) }, (_, i) => i).sort((a, b) => {
+        for (const k of keys) { const c = sortCompareIn(k.v(a), k.v(b), k.o); if (c) return c; }
         return a - b;
       });
-      return array(byRow ? order.map((i) => rows[i]) : rows.map((r) => order.map((j) => r[j])));
+      const order: number[] = [];
+      for (const i of first) { order.push(i); if (i === ends) for (let j = ends + 1; j < n; j++) order.push(j); }
+      const cell = (i: number, j: number): Value => at(x, i, j);
+      return array(byRow ? order.map((i) => Array.from({ length: w }, (_, j) => cell(i, j))) : Array.from({ length: h }, (_, i) => order.map((j) => cell(i, j))));
     },
   },
   // UNIQUE(array, [by column], [exactly once]): the rows (or columns) without repeats
@@ -232,7 +295,17 @@ export const ARRAY_FUNCTIONS: Record<string, FnDef> = {
       return array(Array.from({ length: r }, (_, i) => Array.from({ length: c }, (_, j) => start + (i * c + j) * step)));
     },
   },
-  TRANSPOSE: { min: 1, max: 1, fn: (args) => (isBlock(args[0]) ? array(transpose(rowsOf(args[0]))) : args[0]) },
+  TRANSPOSE: {
+    min: 1, max: 1,
+    fn: (args) => {
+      const a = args[0];
+      if (!isBlock(a)) return a;
+      const turned = transpose(rowsOf(a));
+      // (whole columns and rows keep their full size, so they go with an array worked out from others: TRANSPOSE(1:1)="b" with TRANSPOSE(2:2*1))
+      if (!a.array && (a.h >= MAX_ROWS || a.w >= MAX_COLS)) return { block: turned, h: a.w, w: a.h, array: true, beyond: () => null, empties: true };
+      return past(a, turned, a.w, a.h, (i, j) => at(a, j, i));
+    },
+  },
   VSTACK: stack(true),
   HSTACK: stack(false),
   TAKE: takeDrop(true),
@@ -240,17 +313,21 @@ export const ARRAY_FUNCTIONS: Record<string, FnDef> = {
   CHOOSEROWS: {
     min: 2, max: 255,
     fn: (args) => {
-      const rows = rowsOf(args[0]);
-      const p = picks(args, 1, rows.length);
-      return isError(p) ? p : p.length * (rows[0]?.length ?? 0) > MAX_ARRAY ? ERR.num('The array would be too large') : array(p.map((i) => rows[i]));
+      const a = asBlock(args[0]), rows = rowsOf(a), w = rows[0]?.length ?? 0;
+      const p = picks(args, 1, rows.length, a.h);
+      if (isError(p)) return p;
+      if (p.length * w > MAX_ARRAY) return ERR.num('The array would be too large');
+      return past(a, p.map((i) => rows[i] ?? Array.from({ length: w }, (_, j) => at(a, i, j))), p.length, a.w, (i, j) => at(a, p[i], j));
     },
   },
   CHOOSECOLS: {
     min: 2, max: 255,
     fn: (args) => {
-      const rows = rowsOf(args[0]);
-      const p = picks(args, 1, rows[0]?.length ?? 0);
-      return isError(p) ? p : p.length * rows.length > MAX_ARRAY ? ERR.num('The array would be too large') : array(rows.map((r) => p.map((j) => r[j])));
+      const a = asBlock(args[0]), rows = rowsOf(a), w = rows[0]?.length ?? 0;
+      const p = picks(args, 1, w, a.w);
+      if (isError(p)) return p;
+      if (p.length * rows.length > MAX_ARRAY) return ERR.num('The array would be too large');
+      return past(a, rows.map((r, i) => p.map((j) => (j < w ? r[j] : at(a, i, j)))), a.h, p.length, (i, j) => at(a, i, p[j]));
     },
   },
   // TOCOL and TOROW(array, [ignore: 0 nothing, 1 blanks, 2 errors, 3 both], [by column])

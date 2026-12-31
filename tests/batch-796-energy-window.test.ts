@@ -40,3 +40,18 @@ describe('the ‡ button after moving to another species by its energy (#796, fr
     expect(pts).toEqual(['SM', 'TS', 'Int‡']);
   });
 });
+
+describe('an energy typed over and typed back in the Energy Diagram window', () => {
+  it('has the value from its file again', async () => {
+    const e = diagram(['A', 'B']);
+    // (0.02 hartree is 12.55 kcal/mol: 627.5095 kcal/mol a hartree, CODATA 2018)
+    e.paths[0].points = [{ label: 'A', g: 0, eh: -1.5 }, { label: 'B', g: 12.55, eh: -1.48 }];
+    const got = askEnergy(e, { w: 300, h: 180 });
+    await tick();
+    const d = [...document.querySelectorAll<HTMLDialogElement>('dialog.energy-dialog')].pop()!;
+    const box = d.querySelectorAll<HTMLTableRowElement>('.energy-table tbody tr')[1].querySelector<HTMLInputElement>('[data-g]')!, was = box.value;
+    for (const v of ['14', was]) { box.value = v; box.dispatchEvent(new Event('input', { bubbles: true })); }
+    d.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    expect((await got)!.paths[0].points[1].eh).toBe(-1.48);
+  });
+});

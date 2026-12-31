@@ -4,8 +4,8 @@
 // _xlnm.Print_Titles, 18.2.5), and pictures, shapes and text boxes in the sheet's drawing part
 // (SpreadsheetML drawing, 20.5).
 
-import { xml, xmlAttr, hex6, kids, kid, rAttr, bareFormula, emuOf } from './ooxml';
-import { applyColorMods, dmlFraction, partsColorHex, systemColorHex } from './dml-color';
+import { xml, xmlAttr, hex6, szOf, kids, kid, rAttr, bareFormula, emuOf } from './ooxml';
+import { applyColorMods, dmlFraction, partsColorHex, systemColorHex, whollyClear } from './dml-color';
 import { adjustGdFor, avLst, readAdjustGd } from './picture-xml';
 import { colName, quoteSheet, MAX_COLS, MAX_ROWS, Range, colIndex } from '../sheet/refs';
 import { PageSetup, SHEET_PAPERS, paperFromCode, headerFooterText, readHeaderFooter, isDefaultSetup, DEFAULT_MARGINS, HeaderFooter } from '../sheet/page-setup';
@@ -277,8 +277,8 @@ export function objectAnchorXml(o: SheetObject, to: Corner, n: number, at: { x: 
     const v = o.valign ?? (o.kind === 'text' ? 'top' : 'middle'), a = o.align ?? (o.kind === 'text' ? 'left' : 'center');
     const anchor = v === 'middle' ? 'ctr' : v === 'bottom' ? 'b' : 't';
     const algn = a === 'center' ? 'ctr' : a === 'right' ? 'r' : 'l';
-    const rPr = `<a:rPr lang="en-US" sz="${Math.round((o.size ?? 11) * 100)}"${o.bold ? ' b="1"' : ''}${o.italic ? ' i="1"' : ''}>${solid(look.color)}${o.font ? `<a:latin typeface="${xmlAttr(o.font)}"/>` : ''}</a:rPr>`;
-    const paras = (o.text ?? '').split('\n').map((line) => `<a:p><a:pPr algn="${algn}"/>${line ? `<a:r>${rPr}<a:t>${xml(line)}</a:t></a:r>` : `<a:endParaRPr lang="en-US" sz="${Math.round((o.size ?? 11) * 100)}"/>`}</a:p>`).join('');
+    const rPr = `<a:rPr lang="en-US" sz="${szOf(o.size ?? 11)}"${o.bold ? ' b="1"' : ''}${o.italic ? ' i="1"' : ''}>${solid(look.color)}${o.font ? `<a:latin typeface="${xmlAttr(o.font)}"/>` : ''}</a:rPr>`;
+    const paras = (o.text ?? '').split('\n').map((line) => `<a:p><a:pPr algn="${algn}"/>${line ? `<a:r>${rPr}<a:t>${xml(line)}</a:t></a:r>` : `<a:endParaRPr lang="en-US" sz="${szOf(o.size ?? 11)}"/>`}</a:p>`).join('');
     body = `<xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="${n}" name="${name}"${descr}/><xdr:cNvSpPr${o.kind === 'text' ? ' txBox="1"' : ''}/></xdr:nvSpPr>` +
       `<xdr:spPr>${xfrm}<a:prstGeom prst="${PRESET[o.shape ?? 'rect']}"><a:avLst/></a:prstGeom>${fill}${ln}</xdr:spPr>` +
       `<xdr:txBody><a:bodyPr vertOverflow="clip" horzOverflow="clip" wrap="square" rtlCol="0" anchor="${anchor}"/><a:lstStyle/>${paras}</xdr:txBody></xdr:sp>`;
@@ -390,6 +390,11 @@ function fillOf(el: Element | null, theme: string[]): string | undefined {
   return sf ? drawingColour(sf.firstElementChild, theme) : undefined;
 }
 
+/** As fillOf, for a shape's fill or outline: a wholly see-through color is none. */
+function shownFill(el: Element | null, theme: string[]): string | undefined {
+  return whollyClear(el) ? 'none' : fillOf(el, theme);
+}
+
 export interface ReadAnchor {
   /** The top-left corner in cells, offsets in pixels. */
   from: Corner;
@@ -466,7 +471,7 @@ export function readObjects(dr: Document, image: (rid: string) => string | null,
       const ref = styleEl && kid(styleEl, tag), idx = ref?.getAttribute('idx')?.trim();
       return !ref ? undefined : idx && (Number(idx) === 0 || (tag === 'fillRef' && Number(idx) === 1000)) && !['gradFill', 'pattFill', 'blipFill'].some((own) => kid(tag === 'lnRef' ? ln : spPr, own)) ? 'none' : drawingColour(ref.firstElementChild, theme);
     };
-    const lineCol = fillOf(ln, theme) ?? styled('lnRef');
+    const lineCol = shownFill(ln, theme) ?? styled('lnRef');
     const wide = ln?.getAttribute('w')?.trim() ? emuOf(ln.getAttribute('w')) / 12700 : NaN, lineW = Number.isFinite(wide) ? wide : undefined;
     if (el.localName === 'pic') {
       const blip = el.getElementsByTagNameNS('http://schemas.openxmlformats.org/drawingml/2006/main', 'blip')[0];
@@ -519,7 +524,7 @@ export function readObjects(dr: Document, image: (rid: string) => string | null,
     o.shape = kind;
     const txBox = isOn(kid(el, 'nvSpPr', 'cNvSpPr')?.getAttribute('txBox'));
     if (txBox) o.kind = 'text';
-    const fill = fillOf(spPr, theme) ?? styled('fillRef');
+    const fill = shownFill(spPr, theme) ?? styled('fillRef');
     const dflt = objectLook({ ...o, fill: undefined, line: undefined, lineW: undefined, color: undefined });
     if (!isLine(o)) {
       // a text box drawn by Excel has no fill or line given: none

@@ -19,9 +19,9 @@ import type { Json } from './project';
 /**
  * In words for a message ("“85”", "a deleted row"), `replaced`: what gave way to what the editor
  * has; `kept`: what the file has instead of the editor's. `isBoth`: the whole table is, the file's
- * below the editor's; `below`: what of it, when that is not all, or its columns are in another order.
+ * below the editor's; `below`: what of it, when that is not all, or its columns are in another order, or not under the editor's (`shifted`: a column was added or deleted there), or are more or fewer than there were and only a part of the rows is below (`count`).
  */
-export interface Told { replaced: string[]; kept?: string[]; isBoth: boolean; below?: ('part' | 'columns')[] }
+export interface Told { replaced: string[]; kept?: string[]; isBoth: boolean; below?: ('part' | 'columns' | 'shifted' | 'count')[] }
 export interface Merged extends Told { table: Json }
 
 /** Two versions that together would be more cells than a table may have (rows added in one, columns in the other): said before they are made. */
@@ -122,6 +122,8 @@ function changedRows(base: Json, theirs: Json, most: number): { rows: number[]; 
     for (const x of joined) { const l = Array.from({ length: x.rows }, (_, k) => x.r + k); if (l.some((k) => take.has(k))) for (const k of l) take.add(k); }
     // (with no room for all of a group its name alone, so that no value is under another's)
     const names = new Set([...take].map((i) => startOf[i]).filter((i) => !take.has(i)));
+    // (with the rows merged with each, which come with it)
+    for (const x of joined) { const l = Array.from({ length: x.rows }, (_, k) => x.r + k); if (l.some((k) => names.has(k))) for (const k of l) if (!take.has(k)) names.add(k); }
     if (take.size + names.size <= most + heads(theirs)) for (const i of names) take.add(i);
   }
   return { rows: [...take].sort((a, b) => a - b), other };
@@ -139,14 +141,20 @@ function bothOf(base: Json, mine: Json, theirs: Json, room: number): Merged {
   if (more.length) checkCells(rowsOf(t).length + 1, Math.max(n, colCount(t)), 2 * MAX_EDITED_CELLS);
   if ((rowsOf(t).length + more.length) * Math.max(n, colCount(t)) > room) {
     const { rows, other } = changedRows(base, theirs, Math.floor(room / Math.max(1, n, colCount(t))) - rowsOf(t).length - heads(theirs));
-    if (rows.length < more.length) { more = rows.map((i) => more[i]); pushAll(replaced, other); if (rows.length) below.push('part'); }
+    if (rows.length < more.length) { more = rows.map((i) => more[i]); pushAll(replaced, other); if (rows.length) below.push('part'); if (n !== colCount(base) && n !== colCount(mine)) below.push('count'); }
   }
   if (more.length) {
     // (one below the other is up to twice what each may be; rows of one as wide as the other's can be far more)
     checkCells(rowsOf(t).length + more.length, Math.max(n, colCount(t)), 2 * MAX_EDITED_CELLS);
     padColumns(t, n);
     const own = heads(theirs) ? null : linesOf(base, mine);
-    if (isTurned(base, theirs) || (own && own.cols.some((c, i) => c !== i && i < colCount(base)))) below.push('columns');
+    // (a column that was only put in or taken out leaves the others in their order)
+    const kept = own ? own.cols.filter((c): c is number => c !== null) : [];
+    if (isTurned(base, theirs) || kept.some((c, i) => i > 0 && c < kept[i - 1])) below.push('columns');
+    // (where the file had the same done to its columns, they are under each other)
+    else if (own && (isPlaced || n !== colCount(mine)) && own.cols.some((c, i) => c !== i && i < colCount(base))) below.push('shifted');
+    // (only the file got or lost a column, and no heading says which)
+    if (!heads(theirs) && !below.length && n !== colCount(base) && n !== colCount(mine)) below.push('count');
     for (const r of more) while (r.length < colCount(t)) r.push({ text: '' });
     const at = rowsOf(t).length;
     insertRows(t, more.map(() => at));

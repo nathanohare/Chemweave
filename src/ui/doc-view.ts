@@ -23,6 +23,7 @@ import { drawMath } from '../document/math';
 import { selectionRects, selectionRectsNear, wavyLines, type TextLayout } from '../text/layout';
 import { imageFor, onImageReady } from '../render/images';
 import { fxCanvas, fxSideFor, hasFx, showsFx, traceShape } from '../render/picture-fx';
+import { maxOf, minOf } from '../io/min-max';
 import { paintChartBox } from '../render/chart-box-paint';
 import { drawBoxShading, drawParaBorders, drawParaShading } from '../document/para-borders';
 import { meet } from './print-ink';
@@ -60,6 +61,8 @@ export interface Overlay {
   foundCells?: { id: number; r: number; c: number; start: number; end: number }[];
   /** Wavy underlines in table cells. */
   cellSquiggles?: { id: number; r: number; c: number; start: number; end: number; color: string }[];
+  /** Wavy underlines in text boxes, footnotes and endnotes. */
+  boxSquiggles?: { id: number; start: number; end: number; color: string }[];
   /** A table's column border being dragged: the table, and where the border is now (in the document's coordinates). */
   columnEdge?: { id: number; x: number } | null;
   /** The text box being typed into, and its selection (in the document's coordinates). */
@@ -751,6 +754,11 @@ export class DocView {
         ctx.lineWidth = 1.1 * px;
         for (const r of wavyInCell(t, lay, p.index, s, shows)) squiggle(ctx, r, px);
       }
+      for (const s of ov.boxSquiggles ?? []) {
+        ctx.strokeStyle = s.color;
+        ctx.lineWidth = 1.1 * px;
+        for (const r of wavyInBox(t, lay, p.index, s, shows)) squiggle(ctx, r, px);
+      }
       if (ov.marks) drawMarksOn(ctx, lay, page, ov.marks, px);
       if (clipped) ctx.restore();
     }
@@ -1295,7 +1303,7 @@ function drawMarksOn(ctx: CanvasRenderingContext2D, lay: DocLayout, p: PageBox, 
     ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
     if (!rs.length) { if (wash) ctx.fillRect(p.x, p.top, p.w, p.h); }
     else {
-      const y1 = Math.min(...rs.map((r) => r.y1)) - 4, y2 = Math.max(...rs.map((r) => r.y2)) + 4;
+      const y1 = minOf(rs.map((r) => r.y1)) - 4, y2 = maxOf(rs.map((r) => r.y2)) + 4;
       if (wash) {
         ctx.fillRect(p.x, p.top, p.w, Math.max(0, y1 - p.top));
         ctx.fillRect(p.x, y2, p.w, Math.max(0, p.top + p.h - y2));
@@ -1350,7 +1358,7 @@ function drawMarksOn(ctx: CanvasRenderingContext2D, lay: DocLayout, p: PageBox, 
       ctx.globalAlpha = 0.28;
       for (const r of rs) ctx.fillRect(r.x1 - 0.5, r.y1, r.x2 - r.x1 + 1, r.y2 - r.y1);
       ctx.restore();
-      ctx.fillRect(left - 4, Math.min(...rs.map((r) => r.y1)), 1.6, Math.max(...rs.map((r) => r.y2)) - Math.min(...rs.map((r) => r.y1)));
+      ctx.fillRect(left - 4, minOf(rs.map((r) => r.y1)), 1.6, maxOf(rs.map((r) => r.y2)) - minOf(rs.map((r) => r.y1)));
     } else {
       ctx.lineWidth = 0.9;
       ctx.setLineDash([1, 1.4]);
@@ -1410,6 +1418,16 @@ function wavyInCell(t: DocText, lay: DocLayout, page: number, h: { id: number; r
     .map((r) => ({ x1: x + r.x1, x2: x + r.x2, y: y + r.y }))
     .map((r) => (cut ? { ...r, x1: Math.max(r.x1, cut.x1), x2: Math.min(r.x2, cut.x2) } : r))
     .filter((r) => r.x2 > r.x1 && (!cut || (r.y > cut.y1 && r.y <= cut.y2)));
+}
+
+/** Where the wavy underline of a stretch of a text box's or note's text goes on a page (none when it isn't on it, or not in the window). */
+export function wavyInBox(t: Pick<DocText, 'objects'>, lay: Pick<DocLayout, 'notes' | 'objects' | 'boxes'>, page: number, h: { id: number; start: number; end: number }, shows: (y1: number, y2: number) => boolean): { x1: number; x2: number; y: number }[] {
+  const n = lay.notes.get(h.id);
+  if (n) return n.page === page && shows(n.y, n.y + n.h) ? wavyLines(n.lay, h.start, h.end) : [];
+  const obj = t.objects[h.id], bl = lay.boxes.get(h.id), o = lay.objects.find((x) => x.id === h.id);
+  if (obj?.kind !== 'textbox' || !bl || o?.page !== page || !shows(o.y, o.y + o.h)) return [];
+  const x = o.x + BOX_PAD.x, y = boxTextTop(obj, o, bl);
+  return wavyLines(bl, h.start, h.end).map((r) => ({ x1: x + r.x1, x2: Math.min(o.x + o.w, x + r.x2), y: y + r.y })).filter((r) => r.x2 > r.x1 && r.y <= o.y + o.h);
 }
 
 function squiggle(ctx: CanvasRenderingContext2D, r: { x1: number; x2: number; y: number }, px: number): void {

@@ -16,7 +16,7 @@ import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 import { installTouchUi } from '../src/ui/touch-ui';
 import { RichField } from '../src/ui/rich-field';
-import { GuideWindow } from '../src/ui/guide-window';
+import { dragByHead } from '../src/ui/window-drag';
 import { SymbolWindow } from '../src/ui/symbol-window';
 import { openChartPane, closeChartPane, type ChartBinding } from '../src/ui/chart-editor';
 import { newChartBox, sizedBox, type ChartBox } from '../src/sheet/chart-box';
@@ -193,12 +193,11 @@ describe('window and pane drags (batch #818 review)', () => {
 
   it('Help window: a right-click on the title does not carry the window along', () => {
     onMac(false);
-    const gw = new GuideWindow(() => {});
     const el = document.createElement('div'), head = document.createElement('div');
     el.append(head);
     document.body.replaceChildren(el);
     el.getBoundingClientRect = rect(100, 100, 300, 300);
-    priv(gw).wireDrag(head, el);
+    dragByHead(head, el, 240);
     head.dispatchEvent(ptr('pointerdown', { x: 120, y: 110, button: 2, buttons: 2 }));
     head.dispatchEvent(ptr('pointermove', { x: 220, y: 210, buttons: 2 }));
     expect(el.style.left).toBe('');
@@ -206,12 +205,11 @@ describe('window and pane drags (batch #818 review)', () => {
 
   it('Help window: a drag the browser calls off lets go of the window', () => {
     onMac(false);
-    const gw = new GuideWindow(() => {});
     const el = document.createElement('div'), head = document.createElement('div');
     el.append(head);
     document.body.replaceChildren(el);
     el.getBoundingClientRect = rect(100, 100, 300, 300);
-    priv(gw).wireDrag(head, el);
+    dragByHead(head, el, 240);
     head.dispatchEvent(ptr('pointerdown', { x: 120, y: 110, buttons: 1 }));
     head.dispatchEvent(ptr('pointermove', { x: 220, y: 210, buttons: 1 }));
     expect(el.style.left).toBe('200px');

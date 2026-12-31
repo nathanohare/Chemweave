@@ -503,7 +503,7 @@ describe('one rule for the typed species a whole drawing counts', () => {
     const js = ts.transpileModule(mainSrc.slice(at, mainSrc.indexOf('\n}\n', at) + 2), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
     const m = plainMeasure(doc);
     const deps = {
-      doc, editor: { measure: () => m }, pickedWithFrames: () => ({ atoms: new Set(sel.atoms ?? []) }),
+      doc, editor: { measure: () => m, sel: {} }, withFrameMembers: () => ({ atoms: new Set<number>() }), pickedWithFrames: () => ({ atoms: new Set(sel.atoms ?? []) }),
       selectedSpecies: () => (sel.captions ?? []).map((id) => doc.captions.get(id)!),
       loneAtomStructure: () => null, drawnAtomIds: (d: Doc) => [...d.atoms.keys()],
       groupedIons, placeSpecies, drawingSpecies,

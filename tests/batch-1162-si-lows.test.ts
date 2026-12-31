@@ -66,7 +66,7 @@ describe('Desktop SI save: a project file gone or unreadable', () => {
     const main = readFileSync(join(__dirname, '..', 'src', 'main.ts'), 'utf8');
     const start = main.indexOf('async function saveSiFile(');
     const body = main.slice(start, main.indexOf('\n}\n', start));
-    expect(body).toContain('const missing = now ? undefined : await fileMissing(file);');
+    expect(body).toContain('const missing = now ? undefined : await onDrive(st, fileMissing(file), slow);');
     expect(body).toMatch(/savedOverCheck\(st\.stamp, !!st\.stampUnknown, now, missing\)/);
     expect(body).toMatch(/seen === 'missing'[\s\S]{0,120}if \(how === 'autosaved'\)/);
     // (and a stamp that couldn't be read as it was opened makes the first save ask too)
@@ -394,14 +394,14 @@ describe('#600: HRMS auto-fill from a report undoes in one step', () => {
     const s = await p0.addSection('data', 'Synthesis');
     const c = await p0.addCompound(s.id, undefined, 'acetanilide');
     const d = await p0.addCompound(s.id, undefined, 'benzamide');
-    Object.assign(valuesOf(c).hrms as Json, { found: '136.0757', found_from: { file: 'report.csv', mz: 136.0757 }, reports: [{ file: 'report.csv' }] });
+    Object.assign(valuesOf(c).hrms as Json, { found: '', reports: [{ file: 'report.csv' }] });
     await p0.saveCompound(c);
     const j = new JournalFolder(f);
     const p = await SiProject.open(j);
     const mode = makeMode();
     const inner = mode as unknown as Any;
     const match = (mz: number) => ({ mz, file: 'report.csv', peak: { mz, intensity: 100 }, ppm: 0, measured: true });
-    let now = match(136.0757);
+    let now: ReturnType<typeof match> | null = null;
     inner.reportMatch = async () => now;
     const tab = { id: 1, mode: 'si', name: p.title, si: p, sheetState: { pick: { kind: 'compound', id: c.id } } };
     mode.show(tab as never);
@@ -421,7 +421,7 @@ describe('#600: HRMS auto-fill from a report undoes in one step', () => {
     await mode.undo();
     await tick(100);
     await mode.saved();
-    expect((valuesOf(cur(c.id)).hrms as Json).found).toBe('136.0757');
+    expect((valuesOf(cur(c.id)).hrms as Json).found).toBe('');
     expect((valuesOf(cur(c.id)).name as Json).text).toBe(origName);
     // editing another compound does not fold a later auto-fill of c into d's step
     await (inner.act as (fn: () => Promise<unknown>) => Promise<void>).call(mode, async () => {
@@ -431,7 +431,7 @@ describe('#600: HRMS auto-fill from a report undoes in one step', () => {
     await (inner.act as (fn: () => Promise<unknown>, r: boolean, o: SiCompound, t: undefined, l: string, fold: string) => Promise<void>)
       .call(mode, async () => { if (await (inner.syncFound as (x: SiCompound, of: SiProject) => Promise<boolean>).call(mode, cur(c.id), p)) await p.saveCompound(cur(c.id)); }, false, cur(c.id), undefined, 'Edit', cur(c.id).folder);
     await mode.undo();
-    expect((valuesOf(cur(c.id)).hrms as Json).found).toBe('136.0757');
+    expect((valuesOf(cur(c.id)).hrms as Json).found).toBe('');
     expect((valuesOf(cur(d.id)).name as Json).text).toBe('Other');
   }, 20000);
 });

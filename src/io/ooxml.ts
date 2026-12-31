@@ -5,7 +5,7 @@ import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { cfbPeek, isCfb } from './cfb';
 import { odfMimetype } from './odf-mime';
 import { ODF_PASSWORD_NOTE } from './sheet-sniff';
-import { withoutDoctype, nestedDeeperThan, partNestingLimit, partTooDeep, PartRefused } from './xml';
+import { withoutDoctype, nestedDeeperThan, partNestingLimit, partTooDeep, PartRefused, PartTooDeep } from './xml';
 import { cxStereoGroups, stereoAtoms } from '../chem/namer';
 import { colorChannels } from '../render/css-color';
 
@@ -390,12 +390,31 @@ export function passwordKind(bytes: Uint8Array): 'ooxml' | 'doc' | 'xls' | null 
   } catch { return null; /* a damaged compound file */ }
 }
 
+/** What the files embedded in another may still take together: the bytes they unpack to, and the letters of XML read in them. */
+export interface EmbeddedRoom { unpacked: number; xml: number }
+
+/** Whether a part starts as XML does, whatever its name: with "<", after a byte order mark or blanks. */
+function startsAsXml(b: Uint8Array): boolean {
+  // (a small zip can hold hundreds of megabytes of blanks: where the first "<" is, if there is one, is looked for only after a few of them, all at once)
+  const few = Math.min(b.length, 64);
+  let i = 0;
+  while (i < few && BEFORE_XML[b[i]]) i++;
+  if (i < few || few === b.length) return b[i] === 0x3c;
+  const at = b.indexOf(0x3c, few);
+  while (i < at && BEFORE_XML[b[i]]) i++;
+  return at >= 0 && i === at;
+}
+/** The bytes that may stand before the "<" of XML. */
+const BEFORE_XML = new Uint8Array(256);
+for (const c of [0xef, 0xbb, 0xbf, 0xff, 0xfe, 0, 9, 10, 13, 32]) BEFORE_XML[c] = 1;
+
 /**
  * Unpack an Office or OpenDocument file (a zip). A small hostile or damaged zip can hold parts that
  * unpack to gigabytes, so the sizes in the zip's own list of contents are checked first, and a
  * file over the limits is refused before anything is unpacked (no part is unpacked past its listed size).
+ * `room`: for a file embedded in another, what is left for all of those together.
  */
-export function unzipPackage(bytes: Uint8Array): Record<string, Uint8Array> {
+export function unzipPackage(bytes: Uint8Array, room?: EmbeddedRoom): Record<string, Uint8Array> {
   // Office saves a file with a password to open as a compound file holding the encrypted zip
   // ([MS-OFFCRYPTO]: streams EncryptionInfo and EncryptedPackage)
   // (a legacy Word or Excel file with a password, whatever its name says, is a compound file too: no zip inside)
@@ -410,11 +429,23 @@ export function unzipPackage(bytes: Uint8Array): Record<string, Uint8Array> {
     const what = largest > MAX_PART ? `one of its parts unpacks to ${Math.round(largest / MB)} MB (at most ${MAX_PART / MB} MB is read)` : `it unpacks to ${Math.round(total / MB)} MB (at most ${MAX_UNPACKED / MB} MB is read)`;
     throw new ZipTooBigError(`This file is too big to open: ${what}. It may be damaged.`);
   }
+  if (room) {
+    if (total > room.unpacked) throw new ZipTooBigError('The files embedded in this one are too big to open.');
+    room.unpacked -= total;
+  }
+  let files: Record<string, Uint8Array>;
   try {
-    return unzipSync(bytes);
+    files = unzipSync(bytes);
   } catch {
     throw new Error('This file is damaged, or it is not an Office file (its contents can\'t be unpacked).');
   }
+  // (its XML is what takes long to read; counted here, all of it, so that a file is read whole or not at all)
+  if (room) {
+    const xml = Object.values(files).reduce((n, f) => n + (startsAsXml(f) ? f.length : 0), 0);
+    if (xml > room.xml) throw new ZipTooBigError('The files embedded in this one are too big to open.');
+    room.xml -= xml;
+  }
+  return files;
 }
 
 /** A part name as OPC compares names: ASCII letters without case (ECMA-376 Part 2 §6.3.5). */
@@ -529,10 +560,10 @@ export class PackageReader {
   /** What was wrong with those that can't be read. */
   private relFaults = new Map<string, unknown>();
 
-  constructor(bytes: Uint8Array) {
+  constructor(bytes: Uint8Array, room?: EmbeddedRoom) {
     // (an OpenDocument file with a password, renamed .pptx say: said so here, for every command that reads an Office file)
     if (odfWithPassword(bytes)) throw new PackageError(ODF_PASSWORD_NOTE);
-    this.files = unzipPackage(bytes);
+    this.files = unzipPackage(bytes, room);
   }
 
   /** The zip entry of a part: its own name, else one equal to it ignoring case and percent-encoding. */
@@ -587,6 +618,13 @@ export class PackageReader {
     return doc;
   }
 
+  /** Take a part's relationships, whose own list is damaged, to be these: each a type and the part, those that are in the file. */
+  relsAre(from: string, parts: readonly (readonly [type: string, target: string])[]): void {
+    this.relFaults.delete(from);
+    // (ids that no text of a file names, so a link or a picture isn't taken for one of them)
+    this.relCache.set(from, new Map(parts.filter(([, target]) => this.has(target)).map(([type, target], k) => [`(found ${k + 1})`, { type, target: this.named(target), external: false }])));
+  }
+
   /** The relationships of a part, by id, with targets as package paths. */
   rels(from: string): Map<string, { type: string; target: string; external: boolean }> {
     let m = this.relCache.get(from);
@@ -603,7 +641,9 @@ export class PackageReader {
       throw e;
     }
     if (doc) {
-      for (const r of Array.from(doc.getElementsByTagNameNS(NS.rels, 'Relationship'))) {
+      // (the elements gone through one after another: the command line's page takes a time for a list of n of them that grows with n × n)
+      for (const r of kids(doc.documentElement, 'Relationship')) {
+        if (r.namespaceURI !== NS.rels) continue;
         const external = r.getAttribute('TargetMode') === 'External';
         const target = r.getAttribute('Target') ?? '';
         m.set(r.getAttribute('Id') ?? '', { type: r.getAttribute('Type') ?? '', target: external ? target : this.named(resolvePath(from || 'x', target)), external });
@@ -633,6 +673,8 @@ export class PackageReader {
 
   /** Was the list of the parts' types found damaged, or not there? */
   typesDamaged = false;
+  /** Was it there but nested too deep to be read? */
+  typesDeep = false;
   /** Whether the list of the parts' types can be read, for a reader that asks it for few parts or none. */
   typesSound(): boolean {
     this.contentType('');
@@ -645,7 +687,7 @@ export class PackageReader {
     if (!this.types) {
       let doc: Document | null = null;
       // (damaged, or nested too deep and so never parsed: no part's type is known)
-      try { doc = this.xml('[Content_Types].xml'); } catch { /* said below */ }
+      try { doc = this.xml('[Content_Types].xml'); } catch (e) { this.typesDeep = e instanceof PartTooDeep; }
       this.typesDamaged = !doc;
       this.types = { overrides: new Map(), defaults: new Map() };
       for (const el of Array.from(doc?.documentElement.children ?? [])) {
@@ -754,3 +796,6 @@ export function structureAltText(smiles: string | null): string {
   const units = /[|,]Sg:n:/.test(smiles.slice(bar)) ? `, ${smiles.slice(0, bar).includes('.') ? 'including a polymer' : 'polymer'} (each repeat unit written once)` : '';
   return `Chemical structure (SMILES): ${smiles.slice(0, bar)}${words ? `, ${words}` : ''}${units}`;
 }
+
+/** A text size (points) as PowerPoint and Excel take one in a drawing: hundredths of a point from 100 to 400000 (ST_TextFontSize, ECMA-376 Part 1, 20.1.10.68), 18 pt where it is no number. */
+export const szOf = (pt: number): number => (Number.isFinite(pt) ? Math.max(100, Math.min(400_000, Math.round(pt * 100))) : 1800);

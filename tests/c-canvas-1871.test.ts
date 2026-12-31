@@ -273,11 +273,11 @@ describe('a curved step whose product was deleted', () => {
       a = ethane(doc, 0, 0);
       b = ethane(doc, 100, 0);
       step = doc.addArrow({ ...ARROW, sweep: 0.6, tail: { x: 20, y: 0 }, head: { x: 80, y: 0 }, step: steps({ reactants: ['a' + a[0]] }) }).id;
-      other = doc.addArrow({ ...ARROW, tail: { x: 120, y: 0 }, head: { x: 180, y: 0 }, hidden: true, step: steps({ reactants: ['a' + b[0]] }) }).id;
+      other = doc.addArrow({ ...ARROW, tail: { x: 180, y: 0 }, head: { x: 120, y: 0 }, hidden: true, step: steps({ products: ['a' + b[0]] }) }).id;
     });
     const roles = () => rolesOf(doc.arrows.get(step)!, schemeItems(doc, plainMeasure(doc)), doc.style.bondLength, doc, doc);
     expect(roles().products).toHaveLength(1);
-    // (one that is shown keeps it, as before)
+    // (one that is shown and makes it keeps it; one that uses it doesn't: tests/b-chem-1-2621.test.ts)
     doc.edit('Show', () => { doc.updateArrow(other, { hidden: undefined }); });
     expect(roles().products).toHaveLength(0);
   });

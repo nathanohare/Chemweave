@@ -11,10 +11,10 @@
 // and structures are files of their own beside it, named by their SHA-256.
 
 import { HISTORY_FILE, hashOf, itemsOf, type Blobs, type BlobValue, type Files, type Items } from '../merge/items';
-import { hasSeen, newState, type Entry } from '../merge/engine';
+import { hasSeen, MOST_UNSAID_CELLS, newState, type Entry } from '../merge/engine';
 import { addEntries, openHistory, recordOutside, readEntry, type History } from '../merge/history';
 import { changesOf } from '../merge/record';
-import { isObj } from '../merge/registers';
+import { isObj, regOf } from '../merge/registers';
 
 export const CHANGE_FILE_VERSION = 1;
 export const CHANGE_FILE_EXT = '.chemchanges';
@@ -31,6 +31,20 @@ export function writeChangeFile(f: ChangeFile): Uint8Array {
   return out;
 }
 
+/** Whether the entries, by themselves, make tables far larger than what they say of the cells (MOST_UNSAID_CELLS). What several files make together is told when they are put together (View.grid). */
+function hasHugeTables(entries: readonly Entry[]): boolean {
+  const tables = new Map<string, { row: Set<string>; col: Set<string>; cells: Set<string> }>();
+  for (const e of entries) for (const c of e.changes) {
+    const r = regOf(c.key);
+    if (r?.type !== 'row' && r?.type !== 'col' && r?.type !== 'cell') continue;
+    let t = tables.get(r.item);
+    if (!t) tables.set(r.item, t = { row: new Set(), col: new Set(), cells: new Set() });
+    // (a row or column taken out again is none)
+    if (r.type === 'cell') { if (c.after !== null) t.cells.add(c.key); else t.cells.delete(c.key); } else if (c.after === null) t[r.type].delete(r.part!); else t[r.type].add(r.part!);
+  }
+  return [...tables.values()].reduce((n, t) => n + Math.max(0, t.row.size * t.col.size - t.cells.size), 0) > MOST_UNSAID_CELLS;
+}
+
 /** `partly`: not all of it has arrived; `damaged`: it has, and it can't be read; `newer`: made by a newer Chemweave. */
 export function readChangeFile(bytes: Uint8Array): ChangeFile | 'partly' | 'damaged' | 'newer' {
   const body = bytes.subarray(65);
@@ -41,7 +55,7 @@ export function readChangeFile(bytes: Uint8Array): ChangeFile | 'partly' | 'dama
   if (typeof v.version === 'number' && v.version > CHANGE_FILE_VERSION) return 'newer';
   if (v.version !== CHANGE_FILE_VERSION || !isText(v.history) || !Array.isArray(v.entries)) return 'damaged';
   const entries = v.entries.map(readEntry);
-  if (entries.some((e) => !e)) return 'damaged';
+  if (entries.some((e) => !e) || hasHugeTables(entries as Entry[])) return 'damaged';
   return { history: v.history, by: isText(v.by) ? v.by : '', computer: isText(v.computer) ? v.computer : '', start: isText(v.start) && isHash(v.start) ? v.start : '', done: new Map(isObj(v.done) ? Object.entries(v.done).filter((x): x is [string, string] => isText(x[1])) : []), entries: entries as Entry[] };
 }
 
@@ -86,7 +100,7 @@ export function madeFrom(h: History, items: Items, had: ReadonlySet<string> | nu
   };
   const all = h.state.entries, inIt = new Set<Entry>();
   // (with all that those known to be in it were made after)
-  if (had) for (const e of all) if (had.has(e.id)) for (const x of all) if (x === e || hasSeen(e, x)) inIt.add(x);
+  if (had) all.forEach((e, i) => { if (had.has(e.id)) for (const x of all.slice(0, i + 1)) if (x === e || hasSeen(e, x)) inIt.add(x); });
   const whole = fit(had ? all.filter((e) => inIt.has(e)) : all);
   let now = whole;
   if (!now.size) return now.entries;

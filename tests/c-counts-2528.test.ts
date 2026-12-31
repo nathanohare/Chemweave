@@ -151,7 +151,9 @@ describe('The minus of a complex that ends with a halide', () => {
 
 describe('The warning on a label alone with an oxygen or sulfur left over', () => {
   it('says so, not that it is given hydrogens', () => {
-    for (const t of ['Bu3SnO', 'Cp2MoS2', 'Cp2TiS5']) expect(read(t, 0, false).warnings.join(), t).toMatch(/an oxygen or sulfur on the metal has a bond left over/);
+    for (const t of ['Bu3SnO', 'Cp2MoS2']) expect(read(t, 0, false).warnings.join(), t).toMatch(/an oxygen or sulfur on the metal has a bond left over/);
+    // (Cp2TiS5 holds its chain of sulfur by both ends, with nothing left over: Greenwood and Earnshaw, 2nd ed., 1997, section 15.2.1)
+    expect(read('Cp2TiS5', 0, false).warnings).toEqual([]);
     // (chromic acid is read as it is)
     expect(read('H2CrO4', 0, false).warnings).toEqual([]);
   });

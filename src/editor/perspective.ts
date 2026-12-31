@@ -391,7 +391,8 @@ export class PerspectiveTurn {
   apply(doc: Doc, turn: M3, final = false): number {
     let unshown = 0;
     if (this.bracketed === undefined) this.bracketed = bracketedCopy(doc, new Set(this.atomIds));
-    this.orbitals ??= this.pieces.map((p) => axesToCarry(doc, new Set(p.ids)));
+    this.orbitals ??= axesToCarry(doc, this.pieces.map((p) => p.ids));
+    const axes: { held: HeldAxes[]; R: M3 }[] = [];
     for (const [k, piece] of this.pieces.entries()) {
       // (a sheet is never left exactly edge-on, where its wedges would be for neither face)
       let R = piece.solid || !piece.normal ? turn : clearOfEdge(turn, piece.normal, piece.width ?? 0);
@@ -405,7 +406,7 @@ export class PerspectiveTurn {
         // (ChemDraw's xyz has the reader at −z)
         doc.updateAtom(id, { x, y, depth, xyz: depth === undefined ? undefined : [x, y, -depth] });
       });
-      if (this.orbitals![k].length && piece.ids.some((id) => doc.atoms.get(id)?.depth !== undefined)) carryAxes(doc, this.orbitals![k], R);
+      if (this.orbitals![k].length && piece.ids.some((id) => doc.atoms.get(id)?.depth !== undefined)) axes.push({ held: this.orbitals![k], R });
       if (upright) {
         for (const [bid, was] of piece.asDrawn!) if (doc.bonds.has(bid)) doc.updateBond(bid, was);
         continue;
@@ -437,6 +438,8 @@ export class PerspectiveTurn {
         }
       }
     }
+    // (once every structure is in its place: the drawing's shapes are gone through once, not for each)
+    carryAxes(doc, axes);
     followBrackets(doc, this.bracketed, { turned: true, quick: !final });
     layerByDepth(doc, this.atomIds);
     return unshown;

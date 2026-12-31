@@ -333,6 +333,9 @@ export class TextEditing {
     return this.replace(this.start, this.end, runs, paras, kind);
   }
 
+  /** The line being put in is Shift+Enter's, at the start of a paragraph (enter). */
+  private softLine = false;
+
   /** Put runs in place of the text between two places, leaving the caret after them (kind null: part of the change before). False when it was refused (commit). */
   replace(start: number, end: number, runs: TextRun[], paras?: ParaStyle[], kind: string | null = 'edit'): boolean {
     // (nothing goes inside a citation or a slide's field, which would cut it in two)
@@ -343,7 +346,7 @@ export class TextEditing {
       const got = trackedReplace(this.t, start, end, runs, paras, who);
       this.keptLast = got.kept;
       // (paragraphs pasted with a look of their own bring their marks, and may be moved ones: those stay as document/revisions puts them)
-      if (!paras && runs.some((r) => r.text.includes('\n'))) got.t = withMarksBelow(got.t, start, got.caret);
+      if (!paras && !this.softLine && runs.some((r) => r.text.includes('\n'))) got.t = withMarksBelow(got.t, start, got.caret);
       const stay = new Set(this.anchorsIn(start, end).map((r) => r.obj));
       if (stay.size) got.t = { ...got.t, runs: got.t.runs.map((r) => (r.rev && r.obj !== undefined && stay.has(r.obj) ? { ...r, rev: undefined } : r)) };
       const made = this.commit(kind, got.t, got.caret);
@@ -401,7 +404,29 @@ export class TextEditing {
   /** Paste plain text: it takes the style of the text it goes into. */
   pastePlain(text: string): void {
     text = text.replace(/\r\n?/g, '\n');
-    if (text) this.replaceSelection([{ ...this.typingStyle(), text }], undefined, 'paste');
+    if (!text) return;
+    // (a line break alone at the start of a paragraph is a paragraph before it, as Enter makes)
+    const down = text === '\n' ? this.goesDown() : null, before = this.t;
+    this.replaceSelection([{ ...this.typingStyle(), text }], undefined, 'paste');
+    if (down !== null && this.t !== before) this.marksDown(down);
+  }
+
+  /** The paragraph that a new line at the caret moves down whole, with its bookmarks, index entries and marked citations: the caret is at the start of its text, or after what is anchored there. Null for none. */
+  private goesDown(): number | null {
+    const text = this.text, p = paraAt(text, this.start), ps = this.t.paras[p] ?? {}, range = paraRange(text, p);
+    return this.collapsed && this.start <= this.pastAnchors(range.start, 1) && range.end > this.start && !!(ps.marks || ps.xe || ps.ta) ? p : null;
+  }
+
+  /** Paragraph `p`'s bookmarks, index entries and marked citations put on the one after it (with Track Changes on they have gone down already: withMarksBelow). */
+  private marksDown(p: number): void {
+    const { marks, xe, ta, ...rest } = this.t.paras[p] ?? {};
+    if (!marks && !xe && !ta) return;
+    const paras = this.t.paras.slice();
+    paras[p] = rest;
+    paras[p + 1] = cleanPara({ ...paras[p + 1], marks, xe, ta });
+    this.t = { ...this.t, paras };
+    this.lay = null;
+    this.onChange('text');
   }
 
   /**
@@ -423,19 +448,13 @@ export class TextEditing {
     }
     const style = this.typingStyle();
     const before = this.t;
-    // (Enter at the start of a paragraph's text, or after what is anchored there, moves the paragraph down whole: its bookmarks, index entries and marked citations go with it)
-    const down = !soft && this.collapsed && this.start <= this.pastAnchors(range.start, 1) && range.end > this.start && !!(ps.marks || ps.xe || ps.ta);
-    this.replace(this.start, this.end, [{ ...style, text: '\n' }], undefined, 'line');
+    // (Enter there moves the paragraph down whole; Shift+Enter's line stays part of it, and the marks at its start)
+    const down = soft ? null : this.goesDown();
+    // (after new words typed there they go down with the paragraph's own text: withMarksBelow)
+    this.softLine = soft && this.collapsed && this.start <= this.pastAnchors(range.start, 1);
+    try { this.replace(this.start, this.end, [{ ...style, text: '\n' }], undefined, 'line'); } finally { this.softLine = false; }
     if (this.t === before) return;
-    // (with Track Changes on they have gone down already: withMarksBelow)
-    if (down && (this.t.paras[p]?.marks || this.t.paras[p]?.xe || this.t.paras[p]?.ta)) {
-      const paras = this.t.paras.slice(), { marks, xe, ta, ...rest } = paras[p] ?? {};
-      paras[p] = rest;
-      paras[p + 1] = cleanPara({ ...paras[p + 1], marks, xe, ta });
-      this.t = { ...this.t, paras };
-      this.lay = null;
-      this.onChange('text');
-    }
+    if (down !== null) this.marksDown(down);
     // the new line carries on the paragraph (or list item) above after Shift+Enter, and not after Enter
     // (the paragraph the new line splits: under tracked changes the deleted selection stays, and the
     // line goes in after it, so that is the paragraph where the selection ends, not where it starts)
@@ -712,7 +731,8 @@ export class TextEditing {
   goIntoLink(span: LinkSpan, place: Place): void {
     if (!this.collapsed && this.start >= span.start && this.end <= span.end) return;
     const at = place.offset;
-    this.setCaret(at > span.start && at <= span.end ? place : Math.max(span.start + 1, Math.min(at, span.end)));
+    // (past the whole of its first character: an emoji is two or more of the text's)
+    this.setCaret(at > span.start && at <= span.end ? place : Math.max(Math.min(charAfter(this.text, span.start), span.end), Math.min(at, span.end)));
   }
 
   /**
@@ -759,11 +779,11 @@ export class TextEditing {
     this.commit('link', t, this.collapsed ? got.end : start, got.end);
   }
 
-  /** Link start..end to `link`, leaving the selection as it is (a link made as it is typed, so Undo puts the caret back where it was, not around the address). `level`: figures of it set lower as those of a formula (Fe3O4@SiO2, before the rest was typed) go back on the line; an address wholly lowered stays so, and a raised reference mark against it stays raised. */
-  linkRange(start: number, end: number, link: string, level = false): void {
+  /** Link start..end to `link`, leaving the selection as it is (a link made as it is typed, so Undo puts the caret back where it was, not around the address). `level`: formula style comes off it, and with `lowered` figures of it set lower as those of a formula (Fe3O4@SiO2, before the rest was typed) go back on the line; an address wholly lowered stays so, and a raised reference mark against it stays raised. */
+  linkRange(start: number, end: number, link: string, level = false, lowered = level): void {
     const got = setLinkRuns(this.t.runs, start, end, link);
     if (level) {
-      const all = rt.sliceRuns(got.runs, start, end).every((r) => r.sub);
+      const all = !lowered || rt.sliceRuns(got.runs, start, end).every((r) => r.sub);
       got.runs = rt.applyStyle(got.runs, start, end, { formula: undefined, ...(all ? {} : { sub: undefined }) });
     }
     this.commit('link', { ...this.t, runs: got.runs }, this.anchor, this.focus);
@@ -879,10 +899,11 @@ export class TextEditing {
 
   /** Tab and Shift+Tab: a list item goes a level deeper or back out; other paragraphs indent. `room`: which of the selected ones can (the first is 0). */
   indent(delta: 1 | -1, room: (i: number) => boolean = () => true): void {
-    const [a, b] = this.selectedParas();
+    // (the lines Shift+Enter made in a paragraph go with it, by the room of the nearest one selected)
+    const [a, b] = this.wholeSelected(), [first, last] = this.selectedParas();
     let changed = false;
     const paras = fitParas(this.t.paras, paraCount(this.text)).map((p, i) => {
-      if (i < a || i > b || !room(i - a)) return p;
+      if (i < a || i > b || !room(Math.min(last, Math.max(first, i)) - first)) return p;
       const next = cleanPara({ ...p, ...indentPatch(p, delta, this.indentStep) });
       changed ||= (['indent', 'level', 'firstLine'] as const).some((k) => (p[k] ?? 0) !== (next[k] ?? 0));
       return next;
@@ -924,13 +945,13 @@ export class TextEditing {
   /** The looks of the characters from `from` up to `to` (a few words, without going through the whole text). */
   looksBetween(from: number, to: number): CharLook[] {
     if (this.lookCache?.t === this.t) return this.lookCache.looks.slice(from, to);
-    const out: CharLook[] = [];
+    const out: CharLook[] = [], partsOf = rt.formulaReader(this.t.runs);
     let at = 0;
     for (const [k, r] of this.t.runs.entries()) {
       const n = r.text.length;
       if (at + n > from && at < to) {
         const italic = !!r.italic;
-        const parts = r.formula && !r.sub && !r.sup ? rt.formulaRunParts(this.t.runs, k) : null;
+        const parts = r.formula && !r.sub && !r.sup ? partsOf(k) : null;
         const pos: CharLook['pos'][] = [];
         if (parts) for (const p of parts) for (let i = 0; i < p.text.length; i++) pos.push(p.pos);
         for (let i = Math.max(0, from - at); i < Math.min(n, to - at); i++) out.push({ pos: r.sub ? 'sub' : r.sup ? 'sup' : parts ? pos[i] : 'base', italic });
@@ -943,11 +964,11 @@ export class TextEditing {
 
   looks(): CharLook[] {
     if (this.lookCache?.t === this.t) return this.lookCache.looks;
-    const looks: CharLook[] = [];
+    const looks: CharLook[] = [], partsOf = rt.formulaReader(this.t.runs);
     for (const [k, r] of this.t.runs.entries()) {
       const italic = !!r.italic;
       if (r.sub || r.sup) for (let i = 0; i < r.text.length; i++) looks.push({ pos: r.sub ? 'sub' : 'sup', italic });
-      else if (r.formula) for (const p of rt.formulaRunParts(this.t.runs, k)) for (let i = 0; i < p.text.length; i++) looks.push({ pos: p.pos, italic, derived: true });
+      else if (r.formula) for (const p of partsOf(k)) for (let i = 0; i < p.text.length; i++) looks.push({ pos: p.pos, italic, derived: true });
       else for (let i = 0; i < r.text.length; i++) looks.push({ pos: 'base', italic });
     }
     this.lookCache = { t: this.t, looks };

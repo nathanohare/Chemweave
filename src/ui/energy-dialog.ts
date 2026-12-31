@@ -129,8 +129,15 @@ function commaValue(s: string): boolean {
   return unit || text.includes('.') || /\d[ \u00a0\u202f]\d{3},/.test(text);
 }
 
+/** The most lines of the table a paste makes: a longer list is no reaction profile, and takes seconds to lay out. */
+const MOST_ROWS = 500;
+/** The largest calculation output read, in bytes. */
+const MOST_OUTPUT = 300 * 2 ** 20;
+
 /** Private-use marks that stand in for a quoted cell while the rest of its line is split (never in a pasted line, which is then left alone). */
-const OPEN = '\uE000', CLOSE = '\uE001';
+const OPEN = '\uE000', CLOSE = '\uE001', NUMBER = '\uE002';
+/** Whether a cell is a number: as written, or the mark of a quoted cell that holds one. */
+const isNumberCell = (cell: string): boolean => cell.includes(NUMBER) || energyNumber(cell) !== null;
 
 /** Where the quote that closes the one at `at` is, a doubled one inside standing for one; -1 where it isn't closed. */
 function closingQuote(line: string, at: number): number {
@@ -147,7 +154,7 @@ function closingQuote(line: string, at: number): number {
  * is three cells, "SM,TS,\"1,2-diol\"" three), and the quoted cells are put back.
  */
 function quotedCells(line: string): string[] | null {
-  if (!line.includes('"') || line.includes(OPEN) || line.includes(CLOSE)) return null;
+  if (!line.includes('"') || line.includes(OPEN) || line.includes(CLOSE) || line.includes(NUMBER)) return null;
   const held: string[] = [];
   let masked = '', atStart = true;
   for (let i = 0; i < line.length; i++) {
@@ -158,8 +165,10 @@ function quotedCells(line: string): string[] | null {
       i = end;
       // (text after the closing quote, up to the comma, stays with the cell)
       for (i++; i < line.length && line[i] !== ','; i++) cell += line[i];
-      masked += OPEN + held.length + CLOSE;
-      held.push(cell.trim());
+      cell = cell.trim();
+      // (a number between quotes is a number of the line all the same, so an energy beside it isn't read as the line's only one)
+      masked += OPEN + held.length + CLOSE + (energyNumber(cell) !== null || commaValue(cell) ? NUMBER : '');
+      held.push(cell);
       if (i < line.length) { masked += ','; atStart = true; }
       continue;
     }
@@ -167,7 +176,7 @@ function quotedCells(line: string): string[] | null {
     if (ch === ',') atStart = true; else if (!/\s/.test(ch)) atStart = false;
   }
   if (!held.length) return null;
-  const back = (cell: string): string => cell.replace(/\uE000(\d+)\uE001/g, (_all, k: string) => held[Number(k)] ?? '');
+  const back = (cell: string): string => cell.replace(/\uE000(\d+)\uE001\uE002?/g, (_all, k: string) => held[Number(k)] ?? '');
   // (a line with a quoted cell is a table of comma-separated values: with no number in it to tell, it splits on every comma)
   const split = splitPasteLine(masked.trim());
   if (split.length === 1 && split[0].includes(',')) return split[0].split(',').map((c) => back(c.trim()));
@@ -229,15 +238,22 @@ const startsName = (t: string): number | null => {
   return locantOf(t.slice(0, at));
 };
 
-/** Whether a locant may stand before the next one of its set: from 1 up and no more than it, or any without a prime where two rings are joined ("3,2'-bipyridine"; "12,2'-deoxyuridine" is an energy and a name). */
+/** The start of a name of two like rings joined, after its second locant ("2'-bipyridine", "1'-bi-2-naphthol", "3'-bicyclohexyl"): not biotin or biocytin, a bicyclo[...] ring or two of a group (bis). */
+const TWO_RINGS = /^\d+['"\u2032\u2033\u2019]+-bi(?!o(?!x)|s(?!il)|cyclo\[)-?(?:\d+-)?\(?[a-z]/i;
+/** The start of a name with one biotin or biocytin on a numbered place, which has no second locant ("2'-biotinyl"). */
+const ONE_BIOTIN = /^\d+['"\u2032\u2033\u2019]+-bio(?!x)/i;
+/**
+ * Whether a locant may stand before the next one of its set: from 1 up and no more than it, or any up to 10 (the most a joined
+ * ring has) without a prime where two rings are joined ("3,2'-bipyridine"; "12,2'-deoxyuridine" and "12,2'-biotinyl" are an energy and a name).
+ */
 const inStep = (piece: string, v: number, next: string, bound: number): boolean =>
-  v >= 1 && (v <= bound || (!isPrime(piece[piece.length - 1]) && /^\d+['"\u2032\u2033\u2019]+-bi[a-z]/.test(next)));
+  v >= 1 && ((v <= bound && !(ONE_BIOTIN.test(next) && !isPrime(piece[piece.length - 1]))) || (v <= 10 && !isPrime(piece[piece.length - 1]) && TWO_RINGS.test(next)));
 
 /** Where a name that ends in a hyphen and a locant at piece `end` goes on to: past each further set of its locants ("1,2-dibromo-4,5-dimethylbenzene"), each from 1 up and in any order ("4,7-dibromo-2,1,3-benzothiadiazole"). */
 function setsEnd(pieces: string[], end: number): number {
   // bounded: `end` goes up each time round, to the last piece at most
   for (;;) {
-    const first = /[A-Za-z]-(\d+['"\u2032\u2033\u2019]*)$/.exec(pieces[end])?.[1];
+    const first = /[A-Za-z)\]]-(\d+['"\u2032\u2033\u2019]*)$/.exec(pieces[end])?.[1];
     if (!first) return end;
     let m = end + 1;
     while (m < pieces.length && locantOf(pieces[m]) !== null) m++;
@@ -258,8 +274,8 @@ function rejoinExponents(cells: string[]): string[] {
   const bare = (i: number): boolean => /^\d+[eE][+\-−–]?\d+$/.test(cells[i + 1]);
   // (a line that starts with a number is energies alone, "1,5e-3,2,5e-3", or its first is a name, "1,5e-3,")
   let all = true;
-  const named = energyNumber(cells[0]) === null;
-  for (let i = 0; all && i < cells.length; i++) if (pair(i)) i++; else if (!named || energyNumber(cells[i]) !== null) all = false;
+  const named = !isNumberCell(cells[0]);
+  for (let i = 0; all && i < cells.length; i++) if (pair(i)) i++; else if (!named || isNumberCell(cells[i])) all = false;
   const out: string[] = [];
   for (let i = 0; i < cells.length; i++) {
     if (pair(i) && (all || !bare(i))) { out.push(`${cells[i]},${cells[i + 1]}`); i++; } else out.push(cells[i]);
@@ -449,6 +465,11 @@ export function convertTypedUnit(t: string, to: string): string | null {
   const n = Number((v * (toK / from)).toPrecision(6));
   return `${Object.is(n, -0) ? 0 : n} ${to}`;
 }
+
+/** How many decimals a number is written with. */
+const decimalsOf = (v: number): number => { const [digits, e] = String(v).split('e'); return Math.max(0, (digits.split('.')[1]?.length ?? 0) - Number(e ?? 0)); };
+/** An energy moved by an arrow key: every decimal it was given stays (12.3456 up by 0.5 is 12.8456), without the last digits a computer's sum adds. */
+export const nudgedEnergy = (v: number, by: number): number => Number((v + by).toFixed(Math.min(100, Math.max(decimalsOf(v), decimalsOf(by)))));
 
 /**
  * An energy as typed, in `unit`: a value typed with another of the units the window reads ("52 kJ/mol"
@@ -896,6 +917,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     };
     activePathDel.addEventListener('click', () => removePathway(lastJ));
 
+    /** The file's own energy of each box that had one, for its number typed back. */
+    const ehOf = new WeakMap<HTMLInputElement, number>();
     /** Read what is typed back into paths and rows (table + any unsynced inspector edits). */
     const read = () => {
       if (table.tBodies[0]?.rows.length) {
@@ -928,7 +951,10 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
           // (a value a change of unit wrote keeps what it was worked out from, while the cell holds the text it wrote: see Cell.typed)
           if (was?.typed !== undefined) cell.typed = was.typed;
           // an energy typed over is the one wanted, not the file's
-          if (was?.eh !== undefined && gi && gi.value === gi.dataset.v) cell.eh = was.eh;
+          // (typed back while its box is still there, it is the file's again)
+          if (was?.eh !== undefined && gi) ehOf.set(gi, was.eh);
+          const eh = gi && gi.value === gi.dataset.v ? ehOf.get(gi) : undefined;
+          if (eh !== undefined) cell.eh = eh;
           return cell;
         }));
       }
@@ -1466,7 +1492,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       $<HTMLSelectElement>('select[name=size-unit]'),
       editing?.w ?? size.w,
       editing?.h ?? size.h,
-      { w: 60, h: 40 },
+      // (one that Scale has made smaller keeps its size)
+      { w: editing && editing.w > 0 ? Math.min(60, editing.w) : 60, h: editing && editing.h > 0 ? Math.min(40, editing.h) : 40 },
       () => { renderOverlay(); redraw(); },
     );
 
@@ -1570,7 +1597,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         e.preventDefault();
         const curVal = energy(selEnergyInput.value) ?? 0;
         const step = e.shiftKey ? 0.1 : 0.5;
-        const nextVal = Math.round((curVal + (e.key === 'ArrowUp' ? step : -step)) * 1000) / 1000;
+        const nextVal = nudgedEnergy(curVal, e.key === 'ArrowUp' ? step : -step);
         selEnergyInput.value = String(nextVal);
         selEnergyInput.dispatchEvent(new Event('input', { bubbles: true }));
       }
@@ -1952,7 +1979,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
             lastJ = pt.path;
             activeCol = pt.col;
             const step = e.shiftKey ? 0.1 : 0.5;
-            const nextG = Math.round((pt.g + (e.key === 'ArrowUp' ? step : -step)) * 1000) / 1000;
+            const nextG = nudgedEnergy(pt.g, e.key === 'ArrowUp' ? step : -step);
             rows[pt.col][pt.path].g = String(nextG);
             delete rows[pt.col][pt.path].eh;
             const gi = table.tBodies[0]?.rows[pt.col]?.querySelector<HTMLInputElement>(`input[data-g="${pt.path}"]`);
@@ -2233,10 +2260,20 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       while (cut > 0 && norm[cut - 1] === '\n') cut--;
       norm = norm.slice(0, cut);
       if (!norm.includes('\n') && !norm.includes('\t')) return false;
-      const lines = norm.split('\n');
-      if (!lines.length || lines.every((l) => !l.trim() && !l.includes('\t'))) return false;
+      const all = norm.split('\n');
+      if (all.every((l) => !l.trim() && !l.includes('\t'))) return false;
       // one value with stray line breaks around it (copied from a document) is a plain paste
-      if (!norm.includes('\t') && lines.filter((l) => l.trim()).length <= 1) return false;
+      if (!norm.includes('\t') && all.filter((l) => l.trim()).length <= 1) return false;
+      // (the empty lines before a value pasted in the last row don't take its place)
+      while (startRow >= MOST_ROWS - 1 && all.length > 1 && !all[0].trim() && !all[0].includes('\t')) all.shift(); // bounded: each round takes a line
+      const lines = all.slice(0, Math.max(1, MOST_ROWS - startRow));
+      // (above it only the empty lines before the values may fit: nothing is put in, and what is there stays)
+      if (all.length > lines.length && lines.every((l) => !l.trim() && !l.includes('\t'))) {
+        const said = $<HTMLParagraphElement>('.energy-import-note');
+        said.hidden = false;
+        said.textContent = `Nothing was put in: the lines you pasted start with empty ones, and the table has up to ${MOST_ROWS} species.`;
+        return true;
+      }
       read();
       const grid = lines.map(splitPasteLine);
       while (rows.length < startRow + grid.length) {
@@ -2284,7 +2321,12 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       } else if (words > wanted || spared.size) {
         note.hidden = false;
         note.textContent = 'Text with no energies beside it was left out of what you pasted: a pathway needs an energy.';
-      } else if (/^(?:A diagram has up to|Text with no energies beside it)/.test(note.textContent ?? '')) note.hidden = true;
+      } else if (all.length <= lines.length && /^(?:A diagram has up to|Text with no energies beside it|Only the first \d+ of the|Nothing was put in)/.test(note.textContent ?? '')) note.hidden = true;
+      if (all.length > lines.length) {
+        const cut = `Only the first ${lines.length} of the ${all.length} lines you pasted were put in: the table has up to ${MOST_ROWS} species.`;
+        note.textContent = wanted > paths.length || words > wanted || spared.size ? `${cut} ${note.textContent}` : cut;
+        note.hidden = false;
+      }
       grid.forEach((cols, rOff) => {
         const rIdx = startRow + rOff;
         if (cols.length === 1) {
@@ -2599,11 +2641,13 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       // while they are read leaves one, but the table, its x positions and brackets, stays as it is)
       const oneAtPick = !editing && paths.length === 1;
       importsFor.add(asked);
-      const parsed: QmResult[] = [], skipped: string[] = [];
+      const parsed: QmResult[] = [], skipped: string[] = [], huge: string[] = [];
       const inOrder: (QmResult | null)[] = [];
       try {
         for (const f of list) {
-          const r = readQmOutput(await f.text(), f.name);
+          // (an output of hundreds of megabytes is more than a page holds as text)
+          const r = f.size > MOST_OUTPUT ? null : readQmOutput(await f.text(), f.name);
+          if (!r && f.size > MOST_OUTPUT) { huge.push(f.name); inOrder.push(null); continue; }
           const e = r && (r.free ?? r.scf);
           if (r && e !== null) parsed.push(r); else skipped.push(f.name);
           inOrder.push(r && e !== null ? r : null);
@@ -2616,7 +2660,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       unitNote(false);
       const pathAsked = asked.j;
       if (pathAsked === null) { note.textContent = 'Not added: the pathway these files were read for was taken out of the table while they were read.'; return; }
-      if (!parsed.length) { note.textContent = `Nothing read: ${skipped.join(', ')} ${skipped.length > 1 ? 'are not' : 'is not'} Gaussian or ORCA output with an energy.`; return; }
+      const over = huge.length ? `${huge.join(', ')} ${huge.length > 1 ? 'are' : 'is'} over ${MOST_OUTPUT / 2 ** 20} MB, too large to read here.` : '';
+      if (!parsed.length) { note.textContent = ['Nothing read:', skipped.length ? `${skipped.join(', ')} ${skipped.length > 1 ? 'are not' : 'is not'} Gaussian or ORCA output with an energy.` : '', over].filter(Boolean).join(' '); return; }
       read();
       const pick = pickEnergy(parsed);
       const got = parsed.filter((r) => r[pick.kind] !== null);
@@ -2697,7 +2742,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         missing.length ? `Could not read ${[...new Set(missing.map((r) => r.missing))].join(' or ')} energies for ${missing.map((r) => r.name).join(', ')}.${kind === 'E' ? ' The diagram uses the SCF energies for those files.' : ''}` : '',
         ...got.filter((r) => r.note).map((r) => `${r.name}: ${r.note}`),
         missingEnergy.length ? `No electronic energy in ${missingEnergy.join(', ')}.` : '',
-        skipped.length ? `Not read: ${skipped.join(', ')}.` : '',
+        skipped.length ? `Not read: ${skipped.join(', ')}.` : '', over,
       ].filter(Boolean).join(' ');
       // (File geometries at 2-D: the new geometries are laid out before the preview shows them)
       void ensureFlat().then(redraw);

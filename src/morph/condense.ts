@@ -70,22 +70,24 @@ function isomorphisms(A: Graph, B: Graph, as: Keys, bs: Keys, from: [string, str
     for (const p of queue) { order.push(p); for (const q of na(p)) if (!seen.has(q)) { seen.add(q); queue.push(q); } }
   }
   const out: NodeMap[] = [], m: NodeMap = new Map(), used = new Set<string>();
-  const walk = (i: number): void => {
-    if (out.length >= WAYS) return;
-    if (i === order.length) { out.push(new Map(m)); return; }
-    const p = order[i], mine = na(p), done = mine.filter((q) => m.has(q));
-    const at = pinned.get(p), near = done.length ? nb(m.get(done[0])!) : [...bs];
-    for (const q of at !== undefined ? [at] : near) {
-      if (!bs.has(q) || used.has(q) || A.el(p) !== B.el(q)) continue;
-      if (!spend()) return;
-      const theirs = nb(q);
-      if (theirs.length !== mine.length || !done.every((x) => theirs.includes(m.get(x)!)) || theirs.filter((x) => used.has(x)).length !== done.length) continue;
-      m.set(p, q); used.add(q);
-      walk(i + 1);
-      m.delete(p); used.delete(q);
-    }
-  };
-  walk(0);
+  // (one entry for each atom placed so far, not a call inside a call: a chain of thousands of atoms would overflow the stack)
+  const entry = (p: string) => { const mine = na(p), done = mine.filter((q) => m.has(q)), at = pinned.get(p); return { p, mine, done, from: at !== undefined ? [at] : done.length ? nb(m.get(done[0])!) : [...bs], next: 0 }; };
+  if (!order.length) return [new Map()];
+  const placed = [entry(order[0])];
+  // bounded: each round tries one more partner, or goes back to the atom before
+  while (placed.length && out.length < WAYS) {
+    const top = placed[placed.length - 1], { p, mine, done } = top, had = m.get(p);
+    if (had !== undefined) { m.delete(p); used.delete(had); }
+    const q = top.from[top.next++];
+    if (q === undefined) { placed.pop(); continue; }
+    if (!bs.has(q) || used.has(q) || A.el(p) !== B.el(q)) continue;
+    // (nothing left to spend: each atom before this one would find the same)
+    if (!spend()) break;
+    const theirs = nb(q);
+    if (theirs.length !== mine.length || !done.every((x) => theirs.includes(m.get(x)!)) || theirs.filter((x) => used.has(x)).length !== done.length) continue;
+    m.set(p, q); used.add(q);
+    if (placed.length === order.length) out.push(new Map(m)); else placed.push(entry(order[placed.length]));
+  }
   return out;
 }
 
@@ -153,14 +155,24 @@ class Same {
   private readonly known = new Map<Keys, Map<Keys, NodeMap[]>>();
   private readonly standing = new Map<Keys, [number, number]>();
   private readonly before = new Map<Keys, boolean>();
+  private readonly told = new Map<Keys, string>();
   constructor(private readonly A: Graph, private readonly B: Graph) {}
+  /** A molecule's bond orders and atoms, worked out once: two that differ in these aren't the same. */
+  private say(g: Graph, ks: Keys): string {
+    let is = this.told.get(ks);
+    if (is === undefined) this.told.set(ks, is = `${g.orders(ks)} ${kinds(g, ks)}`);
+    return is;
+  }
   /** The ways of pairing molecule `f` of A with molecule `g` of B, none when they aren't the same. */
   ways(f: Keys, g: Keys): NodeMap[] {
     const { A, B } = this;
+    // (only a pair that may be the same is kept: a thousand ions on each side are a million pairs, and one of a single atom has one way)
+    if (f.size !== g.size || this.say(A, f) !== this.say(B, g)) return [];
+    if (f.size === 1) return [new Map([[[...f][0], [...g][0]]])];
     let of = this.known.get(f);
     if (!of) this.known.set(f, of = new Map());
     let ways = of.get(g);
-    if (!ways) of.set(g, ways = f.size === g.size && A.orders(f) === B.orders(g) && kinds(A, f) === kinds(B, g) ? isomorphisms(A, B, f, g, [], [], () => ++this.spent <= SAME_BUDGET) : []);
+    if (!ways) of.set(g, ways = isomorphisms(A, B, f, g, [], [], () => ++this.spent <= SAME_BUDGET));
     return ways;
   }
   /** How many atoms of `f` have double bonds other than their partners' in `g`, and how many double bonds are cis for trans, the way that agrees best: none for a benzene ring drawn either way. */
@@ -277,6 +289,9 @@ export function acylTransfer(As: MScene, Bs: MScene, rest: NodeMap): NodeMap | n
     const others = of.filter(([f]) => f !== product);
     return others.length ? others.reduce((n, [, off]) => Math.min(n, off), Infinity) : 0;
   };
+  // (by their sizes: a drawing of many molecules isn't gone through for each group that leaves)
+  const bySize = new Map<number, Set<string>[]>();
+  for (const f of A.frags.values()) { const of = bySize.get(f.size); if (of) of.push(f); else bySize.set(f.size, [f]); }
   let best: [cost: Cost, m: NodeMap, group: Keys, product: Keys] | null = null;
   for (const product of B.frags.values()) {
     const made = kinds(B, product);
@@ -290,7 +305,7 @@ export function acylTransfer(As: MScene, Bs: MScene, rest: NodeMap): NodeMap | n
       for (const g of leaving) {
         if (g.tertiary !== tertiary) continue;
         // the other reactant: a molecule of its own, or the same one where a ring closes
-        for (const other of open ? [new Set<string>()] : [...A.frags.values()].filter((f) => f !== g.frag)) {
+        for (const other of open ? [new Set<string>()] : (bySize.get(product.size - g.frag.size + g.group.size) ?? []).filter((f) => f !== g.frag)) {
           if (g.frag.size - g.group.size + other.size !== product.size) continue;
           // (a tertiary alcohol with an acid: the acid stays whole, whichever of the two is asked about)
           if (g.tertiary ? !isAcid(other) : g.group.size === 1 && isAcid(g.frag) && [...other].some((o) => A.z(o) === '8' && A.nbr(o).length === 1 && A.nbr(o).some((q) => A.tertiary(q)))) continue;
@@ -329,6 +344,18 @@ export function acetal(As: MScene, Bs: MScene, rest: NodeMap): NodeMap | null {
     return A.z(c) === '6' && o.length === 1 && A.z(o[0]) === '8' && A.order(c, o[0]) === 2 && A.nbr(o[0]).length === 1 ? [{ c, o: o[0], frag }] : [];
   }));
   if (!carbonyls.length) return null;
+  // the molecules with an O or S, by their number of atoms, each with its place among them
+  const bySize = new Map<number, { f: Keys; i: number }[]>(), able: Keys[] = [];
+  for (const f of A.frags.values()) if ([...f].some((k) => ['8', '16'].includes(A.z(k)))) {
+    const l = bySize.get(f.size), x = { f, i: able.length };
+    if (l) l.push(x); else bySize.set(f.size, [x]);
+    able.push(f);
+  }
+  /** One diol, or two molecules of an alcohol (drawn as two), of `size` atoms together and not `not`: found by their sizes, not from every pair. */
+  function* together(size: number, not: Keys): Generator<Keys[]> {
+    for (const { f } of bySize.get(size) ?? []) if (f !== not) yield [f];
+    for (const [i, f] of able.entries()) if (f !== not) for (const g of bySize.get(size - f.size) ?? []) if (g.i > i && g.f !== not) yield [f, g.f];
+  }
   const same = new Same(A, B);
   let best: [cost: Cost, m: NodeMap, group: Keys, product: Keys] | null = null;
   for (const product of B.frags.values()) {
@@ -339,11 +366,8 @@ export function acetal(As: MScene, Bs: MScene, rest: NodeMap): NodeMap | null {
       const on = B.z(c) === '6' ? single(B, c) : [];
       if (on.length !== 2 || !on.every((x) => fromAlcohol(c, x))) continue;
       for (const { c: centre, o, frag } of carbonyls) {
-        const stays = [...frag].filter((k) => k !== o), others = [...A.frags.values()].filter((f) => f !== frag && [...f].some((k) => ['8', '16'].includes(A.z(k))));
-        // one diol, or two molecules of an alcohol (drawn as two)
-        const taken = [...others.map((f) => [f]), ...others.flatMap((f, i) => others.slice(i + 1).map((g) => [f, g]))];
-        for (const fs of taken) {
-          if (stays.length + fs.reduce((n, f) => n + f.size, 0) !== product.size) continue;
+        const stays = [...frag].filter((k) => k !== o);
+        for (const fs of together(product.size - stays.length, frag)) {
           if ((walked += product.size) > WALKED) return null;
           const as = new Set([...stays, ...fs.flatMap((f) => [...f])]);
           if (kinds(A, as) !== made) continue;

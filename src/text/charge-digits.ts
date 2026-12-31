@@ -81,7 +81,7 @@ function ligandsAsDots(f: string): string {
 
 /** How many alkyls and aryls are on the metal of a complex's formula, one after another too: 2 in [PtMe2Cl2], [PtMePhCl2] and [Pt(Me)(Ph)Cl2]. */
 function metalAlkyls(formula: string): number {
-  const f = ligandsAsDots(formula).replace(/C\d{1,2}(?:H\d{0,2})?Me\d?/g, '·');
+  const f = ligandsAsDots(formula).replace(/C\d{1,2}(?:H\d{0,2})?Me\d?|C(?:[5-9]|1\d)(?:H\d{0,2})?Et\d?|C(?:[5-9]|1\d)(?:H\d{0,2})?\((?:Me|Et|Ph|CH3)\)\d?/g, '·');
   const before = /^\[?[A-Z][a-z]?(?=\(?(?:Me|Et|Ph|CH3))|[\d)·]|Cl|Br/g, alkyl = /\(?(?:Me|Et|Ph|CH3)(?![a-z])\)?(\d?)/y;
   let count = 0;
   while (before.exec(f)) {
@@ -98,6 +98,14 @@ function metalAlkyls(formula: string): number {
 const ACID = /(?:O(?:Ts|Ms)|(?:O2C|OCO)(?:CH3|CF3|Me|Ph|tBu)|TFA|O2CH(?=[)\]])|(?:Ac|Piv|Bz|Tf|Ts|Ms)O(?=[)\]\d])|(?:CH3|CF3|Me|Ph|tBu|\(H)C(?:O2|OO)(?=\)))(?![a-z])\)?(\d*)/g;
 /** An acid or its ester given to a metal whole, which has no charge: the (HOAc)2 of [PdCl2(HOAc)2]. */
 const WHOLE_ACID = /\((?:(?:H|D|Me|CD3|Et|[in]Pr|[nt]Bu|Ph|Bn)(?:O(?:Ac|Piv|Tf|Bz|Ts|Ms)|O2CH|TFA)|H(?:TsO|MsO|TfO)|H\(TFA\)|(?:H|Me|CH3|CF3|Et|Ph|tBu)(?:COOH|CO2H)|(?:H|Me|Et)O2C(?:Me|CH3|CF3|Et|Ph|tBu|H)|(?:Ac|Piv|Bz)O(?:H|Me|Et))\)\d*/g;
+/**
+ * Whether ammines, waters, pyridines and ethylenediamines (two places each) take four or more places of a complex: with a plus after its
+ * brackets it is one metal's ion, [Co(NH3)4Cl]2+, [Cr(H2O)5Cl]2+ and [Co(en)2Cl]2+ (Housecroft and Sharpe, Inorganic Chemistry, 5th ed.,
+ * 2018, chapter 21), not two units.
+ */
+export const manyAmmines = (formula: string): boolean =>
+  [...formula.matchAll(/\((NH3|H2O|OH2|ND3|D2O|py|en)\)(\d?)/g)].reduce((t, m) => t + Number(m[2] || 1) * (m[1] === 'en' ? 2 : 1), 0) >= 4;
+
 /**
  * Whether a bracket's formula is half of a metal dimer rather than a dianion: one or two of the groups that
  * bridge two metals (a halide, OH, an alkoxide, a carboxylate) beside other ligands, as in [Rh(cod)Cl]2 and
@@ -167,7 +175,20 @@ export function bracketCharge(text: string, sign: number): number {
   const formula = bracketBefore(text, at);
   // (a carbonyl counts as a dimer only with a 2: [Mn(CO)5]3-)
   if (CARBONYL_DIMER.test(formula) && text.slice(at, sign) !== '2') return sign - at;
-  return (dimerUnit(formula) && !(text[sign] === '+' && CARBONYL_DIMER.test(formula))) || (text[sign] !== '+' && organicUnit(formula)) ? 0 : sign - at;
+  // (nor is it a unit of a chain, bonded to what is before it or after its count)
+  if (text[sign] !== '+' && organicUnit(formula) && organicAnion(formula, Number(text.slice(at, sign))) && !/[A-Za-z\d)\]\-−–]/.test(text[at - formula.length - 1] ?? '') && !/[A-Za-z([]/.test(text[sign + 1] ?? '')) return sign - at;
+  return (dimerUnit(formula) && !(text[sign] === '+' && (CARBONYL_DIMER.test(formula) || (sign - at === 1 && manyAmmines(formula))))) || (text[sign] !== '+' && organicUnit(formula)) ? 0 : sign - at;
+}
+
+/**
+ * Whether an organic bracket's formula is an ion of this charge, not a unit that repeats: as many carboxylates or sulfonates as charges,
+ * [C6H4(CO2)2]2-, [CH2(COO)2]2- and [O2CC6H4CO2]2-, or cyclooctatetraene's dianion (Wayda, Cheng and Mukerji, J. Organomet. Chem. 1987, 330, C17).
+ */
+function organicAnion(formula: string, charge: number): boolean {
+  if (charge < 2) return false;
+  if (charge === 2 && /^\[?C8H8\]?$/.test(formula)) return true;
+  // (none with its hydrogen or an ester's group after it, CO2H and CO2Me)
+  return [...formula.matchAll(/\((?:CO2|COO|O2C|OOC|SO3|O3S)\)(\d*)|^\[?(?:O2C|OOC|O3S)|(?:CO2|COO|SO3)\]?$/g)].reduce((t, m) => t + Number(m[1] || 1), 0) === charge && !/(?:CO2|COO|SO3)(?:H|Me|Et|R|[a-z])/.test(formula);
 }
 
 /** Whether a bracket's formula is an organic group, which repeats, not an ion: a carbon with hydrogens or a group such as Me, and no metal ([CH2], [CH2CH2O], [SiMe2O]; not [SO4], [Fe(CN)6] or [PtMe4]). */
@@ -176,6 +197,8 @@ function organicUnit(formula: string): boolean {
   return ![...formula.matchAll(/[A-Z][a-z]?/g)].some((m) => isMetal(SYMBOLS.indexOf(m[0])));
 }
 
+/** Molecules of a solvent that end the bracket round an ion: "(H2O)]", "(H2O)2]". */
+const SOLVATE = /^\((?:[HD]2O|HOD|NH3|CH3OH|CD3OD|MeOH|EtOH|CH3CN|MeCN)\)\d{0,2}\]/;
 /**
  * The places of the digits and signs of the charges in `text` that are raised without being asked for
  * (labels of schemes and diagrams, converted ink): what Raise Charge Digits raises, less what is as
@@ -203,8 +226,8 @@ export function sureCharges(text: string): Set<number> {
     // (a plus is never a bond)
     const next = t.slice(i + 1, i + 3);
     if (t[i] !== '+' && (/^(?:>|\(?[\u0370-\u03ff\u00b5])/.test(next) || (count.length === 1 && !formula.endsWith(']') && /^(?:\[|\([A-Z[])/.test(next)))) continue;
-    // (nor inside a bracket that goes on after it, [Rh2-(cod)2])
-    if (t[i] !== '+' && t[word - 1] === '[' && /^[([]/.test(next)) continue;
+    // (nor inside a bracket that goes on after it, [Rh2-(cod)2], but with its state, [SO42-(aq)], or the solvent that ends a whole ion with no metal, [SO42-(H2O)]; not [CH3O(CH2CH2O)24-(CH2)3NH2])
+    if (t[i] !== '+' && t[word - 1] === '[' && /^[([]/.test(next) && !STATE.test(t.slice(i + 1, i + 40)) && (count.length < 2 || formula.endsWith(')') || !SOLVATE.test(t.slice(i + 1, i + 20)) || symbols.length < 2 || symbols.some((x) => isMetal(elementNumber(x) ?? 0)))) continue;
     // (nor is the 2 of a metal dimer with a dash after it, [Rh(cod)Cl]2-(BINAP), as in the text over arrows)
     if (t[i] !== '+' && /^[24]$/.test(count) && t[from - 1] === ']' && dimerUnit(bracketBefore(t, from))) continue;
     if (count.length >= 2 && !formula.endsWith(']')) {
@@ -252,6 +275,18 @@ export function chargeDigitEdits(text: string, isUp: (i: number) => boolean, fro
 /** An ion left as typed: its text, where its last digits and sign are, and whether it is of C, H, D and T alone. */
 interface Unsure { start: number; end: number; text: string; organic: boolean }
 
+/** The state of an ion written after it: (aq), (s), (solv.), (aq, 1 M); not a ligand, whose number or bond comes after it, (l)2. */
+const STATE = /^\((?:aq|s|l|g|am|cr|ads|conc|dil|sln|sol|solv)\.?(?:,[^()]{0,24})?\)(?![\dA-Za-z\-−–])/;
+/** Whether the count at `at` is of a metal, the Fe of Fe2, or of a group in brackets, (CpFe)2. */
+function metalBefore(text: string, at: number): boolean {
+  if (text[at - 1] === ')') return true;
+  const symbol = /[A-Z][a-z]?$/.exec(text.slice(Math.max(0, at - 2), at))?.[0];
+  return !!symbol && isMetal(elementNumber(symbol) ?? 0);
+}
+
+/** Whether a formula is one metal's symbol and nothing else: a digit after it may count it, as in Rh2. */
+const loneMetal = (formula: string): boolean => elementNumber(formula) !== undefined && !NON_METALS.has(formula);
+
 /** What chargeDigitEdits changes, and the ions it leaves; nothing is said. */
 function readCharges(text: string, isUp: (i: number) => boolean, from = 0, to = text.length, isDown: (i: number) => boolean = () => false): { edits: FixEdit[]; unsure: Unsure[] } {
   const out: FixEdit[] = [], unsure: Unsure[] = [];
@@ -260,6 +295,8 @@ function readCharges(text: string, isUp: (i: number) => boolean, from = 0, to = 
     const at = m.index!, digits = m[1];
     const sign = at + digits.length;
     if (sign < from || sign >= to) continue;
+    // (a hyphen before a Greek letter joins a bridging ligand, or one bonded by several atoms, to the metals counted before it: [Fe2-μ-OH], Fe2-(μ-O))
+    if (m[2] !== '+' && /^[([{]*[\u0370-\u03ff\u00b5]/.test(text.slice(sign + 1, sign + 5)) && metalBefore(text, at)) continue;
     const prev = text[at - 1];
     if (prev === undefined) continue;
     let n = 0;
@@ -293,6 +330,10 @@ function readCharges(text: string, isUp: (i: number) => boolean, from = 0, to = 
       else if (NON_METALS.has(formula) || elementNumber(formula) === undefined) { leave(); continue; }
       else n = 1;
     } else continue;
+    // (with a ligand or a bridge right after it, a count and a bond: [Rh2-(cod)2], Rh2-(cod)2, [Rh2-μ-Cl2], a cluster's
+    // Au25-(SR)18, and the 2 of a dimer in brackets, [Rh(cod)Cl]2-(BINAP))
+    if (n && m[2] !== '+' && /^[([{\u0370-\u03ff\u00b5]/.test(text.slice(sign + 1, sign + 2)) && !STATE.test(text.slice(sign + 1, sign + 40))
+      && (loneMetal(text.slice(formulaStart(text, at), at)) || (/^[24]$/.test(digits) && text[at - 1] === ']' && dimerUnit(bracketBefore(text, at))))) continue;
     if (n === 0 || /^0+$/.test(digits.slice(digits.length - n)) || digits[digits.length - n] === '0') continue;
     for (let i = sign - n; i < sign; i++) if (i >= from) raise(i);
     raise(sign);

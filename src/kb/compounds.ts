@@ -5,8 +5,8 @@
 import data from './compounds-data.json';
 import type { Cell, KbSource, KbTable } from './tables';
 import { unitAfterNumber, otherQuantity } from '../chem/bench';
-import { ESTIMATE_NOTE, GAUGE_AFTER, boilingAtOneAtm, carriedToOneAtm, onePressureEach, nearNormal, pressureAtStart, pressureBefore, withoutLengths } from '../chem/boiling-point';
-import { AGAINST_GAS, DISTILLS_WITH, HEATING_RATE, WITH_STEAM, SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherDensity, changeAt, closedCup, WITH_DENIED, deniedAt, startsValue, densityText, PER_AMOUNT, hasPowerOfTen, inPowerOfTen, isBulk, isGasDensity, num, ownFlash, ownPart, ownPressure, saysItBreaksDown, saysItSublimes, qualifier, readVaporPressure, toCelsius, waterBoils, solutionDensity, waterVapor, withoutSolutions, gasAlone, gasInUnit, meltsNot, plainDegrees, joinedMinus, pressureUnits } from '../chem/source-values';
+import { ESTIMATE_NOTE, GAUGE_AFTER, boilingAtOneAtm, carriedToOneAtm, onePressureEach, nearestNormal, nearNormal, pressureAtStart, pressureBefore, withoutLengths } from '../chem/boiling-point';
+import { AGAINST_GAS, distillsWith, HEATING_RATE, WITH_STEAM, withoutVaporLines, SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherDensity, changeAt, closedCup, WITH_DENIED, deniedAt, losesWaterAt, startsValue, densityText, PER_AMOUNT, hasPowerOfTen, inPowerOfTen, isBulk, isGasDensity, num, ownFlash, ownPart, ownPressure, saysItBreaksDown, saysItSublimes, qualifier, readVaporPressure, toCelsius, waterBoils, solutionDensity, waterVapor, withoutSolutions, gasAlone, gasInUnit, meltsNot, plainDegrees, joinedMinus, pressureUnits } from '../chem/source-values';
 import { oneSpace } from '../text/space-runs';
 
 export { BP_ENTROPY_SLOPE, ESTIMATE_NOTE, boilingAtOneAtm } from '../chem/boiling-point';
@@ -184,7 +184,7 @@ function saysMore(t: string, start: number, end: number, o: { density?: boolean;
 const isCondition = (t: string, at: number, end: number, unit: string, boiling = false): boolean =>
   // (what it melts at is no boiling point: "100 °C at 10 mm Hg [melts at 20 °C]")
   boiling && /melts(?: with(?:out)? (?:[a-z]{1,12} )?decomposition)?\s(?:at|@)\s?$/i.test(t.slice(Math.max(0, at - 50), at))
-  || /(?:^|[^a-z])(?:at|@)\s*$/i.test(t.slice(Math.max(0, at - 6), at)) && !(boiling && /\bdistill?s\s(?:at|@)\s?$/i.test(t.slice(Math.max(0, at - 50), at)) && !DISTILLS_WITH.test(t.slice(Math.max(0, at - 120), at)) && !WITH_STEAM.test(t.slice(end))) && !/(?:decomp(?:oses)?|sublimes|melts|boils|explodes|ignites|volatilizes|(?:melts|boils|distill?s|sublimes) with(?:out)? (?:[a-z]{1,12} )?decomposition)\s+(?:at|@)\s*$/i.test(t.slice(Math.max(0, at - 50), at))
+  || /(?:^|[^a-z])(?:at|@)\s*$/i.test(t.slice(Math.max(0, at - 6), at)) && !(boiling && /\bdistill?s\s(?:at|@)\s?$/i.test(t.slice(Math.max(0, at - 50), at)) && !distillsWith(t.slice(Math.max(0, at - 120), at)) && !WITH_STEAM.test(t.slice(end))) && !/(?:decomp(?:oses)?|sublimes|melts|boils|explodes|ignites|volatilizes|(?:melts|boils|distill?s|sublimes) with(?:out)? (?:[a-z]{1,12} )?decomposition)(?:\s(?:afterwards?|then|again|finally|later|only|sharply|completely))?\s+(?:at|@)\s*$/i.test(t.slice(Math.max(0, at - 50), at))
   || unit === 'C' && /^\s*\/\s*-?\d+(?:\.\d+)?\s*°\s*C/.test(t.slice(end));
 
 /**
@@ -199,13 +199,16 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
   const t = text.replace(/\s+/g, ' ').trim();
   if (!t) return null;
   // the text as read: tolerances out ("326 +/- 4 °C" is 326), "ca.78" as "ca 78"
-  const plain = plainDegrees(t), own = kind === 'flash' ? ownFlash(plain) : withoutSolutions(plain);
+  const plain = plainDegrees(boiling ? withoutVaporLines(text).replace(/\s+/g, ' ').trim() : t), own = kind === 'flash' ? ownFlash(plain) : withoutSolutions(plain);
   const near = own.replace(TOLERANCE, '').replace(/\bca\.(?=\d)/gi, 'ca '), spelled = boiling ? pressureUnits(joinedMinus(near)) : near, p = boiling ? onePressureEach(spelled) : near;
   type Hit = { at: number; end: number; a: string; b: string | undefined; unit: string; mmHg: number | null; /** The pressure of a range's second temperature. */ mmHgEnd: number | null; closed: boolean; unread: boolean; breaks: boolean; melts: boolean; changes: boolean };
   const hits: Hit[] = [];
   // (the end of the last temperature that is no melting point: water lost, a glass transition)
   let notMelting = 0, notMeltingAt = NaN, notMeltingUnit = '';
   let deniedTo = 0;
+  // (the last ";" before a place, the places asked in order, so that a long text is gone through once)
+  let semi = -1, nextSemi = p.indexOf(';');
+  const clauseStart = (at: number): number => { while (nextSemi >= 0 && nextSemi < at) { semi = nextSemi; nextSemi = p.indexOf(';', semi + 1); } return semi + 1; }; // bounded: once for each ";"
   /** The last temperature that is a condition, not a value. */
   let passed: { end: number; unit: string; c: number } | null = null;
   for (const m of p.matchAll(TEMP)) {
@@ -224,19 +227,20 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
     if (!unit && !/^(?:[<>~≈≤≥=/]\s*)*$/.test(p.slice(0, at).replace(/^(?:mp|bp|fp|melting point|boiling point|flash point)\s*[:=]?\s*/i, ''))) continue;
     if (!unit && (!/^\s*(?:$|[;,(]|@|at\b)/i.test(p.slice(end)) || /^,\d/.test(p.slice(end)))) continue;
     // (nor one it is said not to decompose at, "no decomposition below 150 °C")
-    if (deniedAt(p.slice(Math.max(hits.length ? hits[hits.length - 1].end : 0, deniedTo, p.lastIndexOf(';', at) + 1, at - 200), at)) || (deniedTo && WITH_DENIED.test(p.slice(deniedTo, at)))) { deniedTo = end; continue; }
+    if (deniedAt(p.slice(Math.max(hits.length ? hits[hits.length - 1].end : 0, deniedTo, clauseStart(at), at - 200), at)) || (deniedTo && WITH_DENIED.test(p.slice(deniedTo, at)))) { deniedTo = end; continue; }
     // (nor the same temperature in its other unit, "steam distills at 99 °C (210 °F)")
     if (isCondition(p, at, end, unit, boiling) || (boiling && passed && unit && passed.unit !== unit && /^\s?[(/=,]\s?$/.test(p.slice(passed.end, at)) && Math.abs(passed.c - toCelsius(m[1], unit)) <= 1.5)) { passed = { end, unit, c: toCelsius(m[1], unit || 'C') }; continue; }
     // a temperature it loses its water at, or a glass transition, is no melting point
+    if (boiling && losesWaterAt(p.slice(Math.max(clauseStart(at), at - 60), at), p.slice(end, end + 80))) continue;
     if (kind === 'mp') {
-      const lead = p.slice(Math.max(hits.length ? hits[hits.length - 1].end : 0, notMelting, p.lastIndexOf(';', at) + 1, p.lastIndexOf('. ', at) + 1), at);
+      const lead = p.slice(Math.max(hits.length ? hits[hits.length - 1].end : 0, notMelting, clauseStart(at), p.lastIndexOf('. ', at) + 1), at);
       // (nor the same in its other unit, "120 °C (248 °F)")
       if (meltsNot(lead, p.slice(end, end + 80)) || (notMelting && lead.trim() === '(' && /^\)/.test(p.slice(end)) && unit !== notMeltingUnit && (p.slice(notMelting, at).trim() === '(' || Math.abs(toCelsius(m[1], unit) - notMeltingAt) <= 1.5))) { notMelting = end; notMeltingAt = toCelsius(m[1], unit); notMeltingUnit = unit; continue; }
     }
     // a boiling point's pressure is part of the value read ("at 760 mm Hg" needs no note)
     // ("243.5 °C, decomp (760 mm Hg)")
     const said = boiling ? /^,? ?\(?decomp[a-z]{0,8}\.?\)?(?= ?\()/i.exec(p.slice(end, end + 24))?.[0].length ?? 0 : 0;
-    const since = p.slice(Math.max(hits.length ? hits[hits.length - 1].end : 0, p.lastIndexOf(';', at) + 1), at);
+    const since = p.slice(Math.max(hits.length ? hits[hits.length - 1].end : 0, clauseStart(at)), at);
     // (or written before it, "bp10 118 °C", "at 10 mm Hg: 119 °C")
     const lead = boiling ? pressureBefore(since, hits.length > 0, m[2] !== undefined) : null, after = boiling ? pressureAfter(p.slice(end + said), m[2] !== undefined, toCelsius(m[1], unit || 'C')) : null;
     // (the same temperature again in another unit, "bp10 248 °F (120 °C)": at the same pressure)
@@ -260,7 +264,7 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
   const boils = hits.some((x) => !x.breaks) ? hits.filter((x) => !x.breaks) : hits;
   const off = (x: Hit) => (x.mmHg && carriedToOneAtm(x.mmHg) ? Math.abs(Math.log(x.mmHg / 760)) : Infinity);
   let h = boiling
-    ? boils.find((x) => x.mmHg !== null && nearNormal(x.mmHg)) ?? boils.find((x) => x.mmHg === null && !x.unread)
+    ? nearestNormal(boils.filter((x) => !/[<>]/.test(qualifier(p.slice(Math.max(0, x.at - 32), x.at))))) ?? nearestNormal(boils) ?? boils.find((x) => x.mmHg === null && !x.unread)
       ?? boils.reduce((x, y) => (off(y) < off(x) ? y : x))
     : kind === 'flash' ? hits.find((x) => x.closed) ?? hits[0]
       // (one it melts at before one it only decomposes or sublimes at, as readMeltingPoint takes it)
@@ -325,7 +329,7 @@ const LABEL_ALONE = /^[\s([]*(?:(?:density|specific gravity|sp\.? ?gr\.?|relativ
 const QUALIFIER_ALONE = /^(?:[<>~≈≤≥]|about|approx\w*\.?|ca\.?|circa|greater than|less than)?$/i;
 /** A temperature, a range or a pair of them ("20.5 to 21.5 °C", "15.6-16.6", "20/4 °C", "20.5 ± 0.5 °C"), the bracket that closes round it and the colon, comma or equals sign after it. */
 // redos-ok: looks at 90 characters
-const MEASURED_AT = /^(\d+(?:\.\d+)?)(\s*(?:to|and|[-−–±])\s*\d+(?:\.\d+)?|,\s*\d+(?:\.\d+)?(?=\s*(?:°|deg|[CFK]\b)))?\s*(°\s?[CFK]?|deg(?:rees?)?\.?\s?[CFK]?|[CFK]\b)?(\s*\/\s*\d+(?:\.\d+)?\s*(?:°\s?[CFK]?|deg(?:rees?)?\.?\s?[CFK]?|[CFK]\b)?)?(\s*[)\]])?\s*([:=]|,(?=\s))?\s*/;
+const MEASURED_AT = /^([-−]?\d+(?:\.\d+)?)(\s*(?:to|and|[-−–±])\s*\d+(?:\.\d+)?|,\s*\d+(?:\.\d+)?(?=\s*(?:°|deg|[CFK]\b)))?\s*(°\s?[CFK]?|deg(?:rees?)?\.?\s?[CFK]?|[CFK]\b)?(\s*\/\s*[-−]?\d+(?:\.\d+)?\s*(?:°\s?[CFK]?|deg(?:rees?)?\.?\s?[CFK]?|[CFK]\b)?)?(\s*[)\]])?\s*([:=]|,(?=\s))?\s*/;
 /**
  * The length of a temperature at the start of a text that has a number which can be a density straight after it, 0 where
  * there is none: "20/4 °C) 0.98", "20.5 to 21.5 °C = 0.98"; not "0.98: 20 °C", "13.6 at 20 °C" or "13.6, 0.98".
@@ -335,7 +339,8 @@ function measuredAt(text: string): number {
   if (!m) return 0;
   const [all, first, range, degrees, over, closed, sign] = m;
   // (one under 4 is a density, "0.98,20 °C, 1.5 (GAS)", unless it is over another)
-  if (Number(first) < 4 && !over) return 0;
+  if (Number(first) < 4 && !over && !(/^[-−]/.test(first) && degrees)) return 0;
+  // ("-20 °C: 1.05": below zero it is no density)
   // (one without degrees starts at 10 at least; over 23 nothing is a density)
   if (!degrees && Number(first) <= 23 && !over?.match(/[°CFK]|deg/) && (Number(first) < 10 || !(range || over || closed || sign === ':'))) return 0;
   const next = /^(?:[<>~≈≤≥]|(?:about|approx\w*\.?|ca\.?|circa|greater than|less than)\s)?\s*(\d+(?:\.\d+)?)(?![\d.]|\s*(?:°|deg|[CFK]\b|%|\/\s*\d))/i.exec(text.slice(all.length));
@@ -370,7 +375,7 @@ export function densityCell(text: string | undefined, name = ''): ValueNote | nu
     const after = t.slice(at + m[1].length);
     // a number that is part of a name ("4-Aminophenol"), of another quantity (kJ/mol, ml/g, %, ×10³), or a temperature
     if (/^-?[A-Za-z]/.test(after) && !m[3]) continue;
-    if (/^\s*(?:-\s*\d+(?:\.\d+)?(?![\d.])\s*)?(?:°|deg\s*[CF]\b|deg(?:ree)?s?\b(?!\s*\d)|mm|kpa|[hm]?pa\b|m?bars?\b|torr|psi[ag]?\b|cm ?hg|in\.? ?hg|atm|wt|%|ppm|k\b|kj|j\b|j\/|kcal|cal\b|ml\/g|g\/100|kmol|mol\b|[x×]\s*10|e[-+]?\d|\.\d|lb\/gal)/i.test(after) || (/^,\d{3}/.test(after) && !(m[1].includes('.') && /^,\s*[−-]?\d+(?:\.\d+)?\s*(?:°|[Dd]eg|K(?:elvin)?\b)/.test(after)))) continue;
+    if (/^\s*(?:(?:[-–—−]|to\s)\s*\d+(?:\.\d+)?(?![\d.])\s*)?(?:°|deg\s*[CF]\b|deg(?:ree)?s?\b(?!\s*\d)|mm|kpa|[hm]?pa\b|[kmµμu]?bar[sag]?\b|torr|psi[ag]?\b|cm ?hg|in\.? ?hg|atm|wt|%|ppm|k\b|kj|j\b|j\/|kcal|cal\b|ml\/g|g\/100|kmol|mol\b|[x×]\s*10|e[-+]?\d|\.\d|lb\/gal)/i.test(after) || (/^,\d{3}/.test(after) && !(m[1].includes('.') && /^,\s*[−-]?\d+(?:\.\d+)?\s*(?:°|[Dd]eg|K(?:elvin)?\b)/.test(after)))) continue;
     if (hasPowerOfTen(after) || PER_AMOUNT.test(after) || (!m[3] && otherQuantity(after))) continue;
     // a decimal comma ("1,25 g/mL"): a comma and one or two digits, not a group of thousands; a comma after a number
     // that has a decimal point is a separator only when a temperature follows it, "1.25,20 °C", not "1.5,3.0 g/mL" or

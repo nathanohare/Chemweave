@@ -4,7 +4,7 @@
 // made here is the same as one saved from the app.
 
 import { setStereoShown } from '../chem/stereo';
-import { sdTitle } from '../io/sd-text';
+import { fullTitle, fullTitleItem, fullTitleTags, sdItems, sdTitle, unguarded } from '../io/sd-text';
 import { Doc, shiftDrawing, type Atom, type Contents, type Shape } from '../model';
 import { addChiralFlag, flagOwners, isChiralFlag, removeStructureFlags, type ChiralFlag } from '../chem/chiral-flag';
 import { minOf, pushAll } from '../io/min-max';
@@ -17,9 +17,9 @@ import { addMolfile, chemFormatOf, drawnLeftOut, queryNotes, quadrupleNote, read
 import { fileLines, splitSmilesList, molblockEnd, smilesNamed, barName, BAR_NAME_NOTE } from '../io/batch-convert';
 import { haptoJoins, smilesMolfile } from '../chem/molfile';
 import { genericNamesOf } from '../chem/markush';
-import { chargedWithRepeats, groupedIonFragments, groupedIons, ionCharge, placeSpecies } from '../chem/species';
+import { chargedWithRepeats, chargeWithRepeats, groupedIonFragments, groupedIons, placeSpecies } from '../chem/species';
 import { isElementList } from '../chem/labels';
-import { visibleRepeatGroups, withoutIons, expandNumbered, movedCuts, speciesDrawnOut, weighLeftUnits, leftUnitsProblem, unitMissText, unitOf, type UnitMiss } from '../chem/polymer';
+import { type RepeatGroup, visibleRepeatGroups, withoutIons, withoutStrays, expandNumbered, movedCuts, speciesDrawnOut, weighLeftUnits, leftUnitsProblem, unitMissText, unitOf, type UnitMiss } from '../chem/polymer';
 import { withRepeats } from '../ui/analysis-panel';
 import { hasWildcard, smilesHasWildcard } from '../chem/formula';
 import { recordPicture, pictureEmf, type Picture } from '../render/picture';
@@ -39,7 +39,7 @@ import { markupRuns } from '../render/chart-draw';
 import { boxSeriesNames } from '../sheet/chart-box';
 import { figuresIn, figureKind, figureAtoms, structureSets } from './figure-kind';
 import { structureDoc } from '../sheet/structure-doc';
-import { shownFigure } from '../document/shown-figure';
+import { flippedContents, shownFigure } from '../document/shown-figure';
 import { shownFragments, withoutHidden } from '../live/visible';
 
 /** One drawing read from an input, with the name it goes by (a file's stem, an SD record's name). */
@@ -259,6 +259,16 @@ export async function readStructureText(text: string, kind?: 'smiles' | 'name'):
   return { molblock: mb, smiles: r.smiles, warnings: [...r.warnings, ...cxNotes(r.smiles)], attach: attachmentAtoms(r.smiles), named: true };
 }
 
+/** SD records whose names were cut to fit the title line, with the whole names from the data item that holds them (sdfText), which is no field of theirs. */
+function withFullNames<T extends { name: string; fields: string }>(records: T[]): T[] {
+  const read = records.map((r) => { const lines = r.fields.split('\n'), items = sdItems(lines); return { r, lines, items, title: r.name, data: items.map((x): [string, string] => [x.name, x.value]) }; });
+  const tags = fullTitleTags(read);
+  return read.map(({ r, lines, items }, k) => {
+    const it = items.find((x) => x.name === tags[k]);
+    return it ? { ...r, name: unguarded(it.value), fields: [...lines.slice(0, it.at), ...lines.slice(it.to + 1)].join('\n').trimEnd() } : r;
+  });
+}
+
 /** The records of an SD file: each one's name (first line), molblock, and data fields after "M  END". */
 export function sdRecords(text: string): { name: string; molblock: string; fields: string }[] {
   const out: { name: string; molblock: string; fields: string }[] = [];
@@ -270,7 +280,7 @@ export function sdRecords(text: string): { name: string; molblock: string; field
     const molblock = body.slice(0, end) + '\n';
     out.push({ name: molblock.split('\n')[0].trim(), molblock, fields: body.slice(end).replace(/^[^\n]*\n?/, '').trimEnd() });
   }
-  return out;
+  return text.includes('<Full Name') ? withFullNames(out) : out;
 }
 
 /** The most text a file's records are kept for between pages (a bigger file is split again for each page). */
@@ -666,6 +676,7 @@ export async function withNumbering(ds: Drawing[]): Promise<Drawing[]> {
  */
 export async function sdFile(all: Drawing[], v3000 = false): Promise<Written> {
   const drawings = await withNumbering(all);
+  const tag = fullTitle(new Set(drawings.flatMap((d) => (d.fields ?? '').split('\n').map((l) => /^>.*?<([^>]+)>/.exec(l)?.[1].trim() ?? ''))));
   let text = '';
   const notes: string[] = [];
   for (const d of drawings) {
@@ -691,10 +702,11 @@ export async function sdFile(all: Drawing[], v3000 = false): Promise<Written> {
     const recs = d.record || d.doc.fragments().length === 1 ? [w.text] : w.text.split(/^\$\$\$\$\n/m).filter((r) => r.trim());
     recs.forEach((r, i) => {
       // (the record's first line is its name: BIOVIA CTfile Formats, molfile header block)
-      const name = sdTitle(partName(d, i, recs.length));
+      const whole = partName(d, i, recs.length), name = sdTitle(whole);
       // (a function, so a $ in the name is not a pattern for replace)
       const named = r.replace(/^[^\n]*/, () => name);
-      text += named + (d.fields ? d.fields + '\n\n' : '') + '$$$$\n';
+      // (it holds 80 characters: a longer name is whole in an item of its own, as the spreadsheet writes it)
+      text += named + fullTitleItem(whole, tag) + (d.fields ? d.fields + '\n\n' : '') + '$$$$\n';
     });
   }
   return { data: text, notes };
@@ -714,16 +726,18 @@ const CHEMISTRY_ONLY = new Set<OutFormat>(['mol', 'sdf', 'rxn', 'mrv', 'cml', 'k
 /**
  * A drawing read from a Word file turned over as Word shows it, where its figure is flipped one way: that shows the mirror
  * image, so its wedges stand for the other enantiomer (shownFigure). Flipped up and down, it is turned over left for right
- * and is half a turn from what Word shows. Any other drawing as it is.
+ * and is half a turn from what Word shows, or with `down` it is turned over up and down, just as Word shows it (for something added to it, which a half turn
+ * would put upside down). Any other drawing as it is.
  */
-export function asWordShows(d: Drawing): Drawing {
+export function asWordShows(d: Drawing, down = false): Drawing {
   const { flipH, flipV, rot = 0, ...rest } = d.figureTransform ?? {};
   if (!!flipH === !!flipV) return d;
-  const doc = shownFigure({ kind: 'drawing', contents: d.doc.contents(), flipH, flipV }, d.doc.style);
+  const figure = { kind: 'drawing' as const, contents: d.doc.contents(), flipH, flipV }, over = down && flipV ? flippedContents(figure, d.doc.style) : null;
+  const doc = over ? structureDoc(over, d.doc.style) : shownFigure(figure, d.doc.style);
   // (where it was, not on the other side of the page's corner: off a slide)
   const was = d.doc.bounds(), now = doc.bounds();
   if (was && now) doc.bulk(() => shiftDrawing(doc, was.x1 - now.x1, was.y1 - now.y1));
-  return { ...d, doc, figureTransform: { ...rest, rot: flipV && d.doc.atoms.size ? (((rot + 180) % 360) + 360) % 360 : rot } };
+  return { ...d, doc, figureTransform: { ...rest, rot: flipV && !over && d.doc.atoms.size ? (((rot + 180) % 360) + 360) % 360 : rot } };
 }
 
 /**
@@ -813,10 +827,10 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
   const needAtoms = () => { if (!doc.atoms.size) throw new Error(`${d.name}: the drawing has no structure for a ${format} file.`); };
   switch (format) {
     case 'cdxml': case 'cdx': {
-      const { raster, left } = await pngsForChemDraw(doc);
-      const notes = left ? [`${left} picture${left === 1 ? ' was' : 's were'} left out of the ${format.toUpperCase()} file, which can't hold ${left === 1 ? 'its' : 'their'} kind of picture`] : [];
+      const { raster } = await pngsForChemDraw(doc);
+      const notes: string[] = [];
       if (format === 'cdxml') return { data: writeCdxml(doc, { raster, notes }), notes };
-      return { data: cdxmlToCdx(writeCdxml(doc, { cdx: true, raster }), notes), notes };
+      return { data: cdxmlToCdx(writeCdxml(doc, { cdx: true, raster, notes }), notes), notes };
     }
     case 'mol': needAtoms(); return chem(writeMolFile(doc, d.name, { v3000 }));
     case 'sdf': needAtoms(); return holds(await sdFile(d.each ?? [d], v3000));
@@ -847,7 +861,7 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
 /** Drawings in a format that holds many in one file (sdf, smi), or one drawing in any format. */
 export async function writeAll(drawings: Drawing[], format: OutFormat, png: PngOptions = {}, o: WriteOptions = {}): Promise<Written> {
   if (format === 'smi' || format === 'sdf') {
-    drawings = drawings.map(asWordShows);
+    drawings = drawings.map((x) => asWordShows(x));
     // (a figure's own atoms are left out, as writeDrawing leaves them out of one drawing's file)
     const figs = new Map<string, number>();
     const records = drawings.flatMap((d) => d.each ?? [d]).map((r) => {
@@ -943,7 +957,8 @@ export function factIndexOfSets(doc: Doc, sets: Set<number>[] = structureSets(do
   const merged = mergeGroupedIons(doc, sets);
   const of = new Map<number, number>();
   merged.forEach((m, k) => { for (const id of m) of.set(id, k); });
-  const charge = (ids: Set<number>) => { let q = 0; for (const id of ids) { const a = doc.atoms.get(id); if (a) q += ionCharge(a, doc); } return q; };
+  let repeats: RepeatGroup[] | undefined;
+  const charge = (ids: Set<number>) => chargeWithRepeats(doc, ids, () => (repeats ??= withoutIons(visibleRepeatGroups(doc))));
   // (two still alike, the Na⁺ and K⁺ of one oxide: the heavier, then by their atoms, never by which was drawn first)
   const mass = (ids: Set<number>) => { let z = 0; for (const id of ids) z += doc.atoms.get(id)?.z ?? 0; return z; };
   const atomsOf = (ids: Set<number>) => [...ids].map((id) => { const a = doc.atoms.get(id); return a ? `${a.z}${a.label ?? ''}${a.charge}` : ''; }).sort().join(' ');
@@ -981,7 +996,7 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
   };
   const out: StructureInfo[] = [];
   // (as the Analysis panel counts them: brackets marked ‡ or •, or with a charge, repeat nothing)
-  const groups = withoutIons(visibleRepeatGroups(doc));
+  const groups = withoutStrays(doc, withoutIons(visibleRepeatGroups(doc)));
   // (each grouped ion counts once, with a charged structure: never again with every other structure in its group)
   const usedIons = new Set<number>();
   for (const ids of sets) {
@@ -1035,7 +1050,7 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     if (left.length) {
       // (a count too big, a group inside or across another that is repeated, or no element counts
       // from the engine would give a wrong formula: checked as the Analysis panel checks, src/chem/polymer.ts)
-      const problem = leftUnitsProblem(groups, x ? x.left : groups, ids, !!r0.props);
+      const problem = leftUnitsProblem(groups, x ? x.left : groups, ids, !!r0.props, doc);
       if (problem) { out.push({ smiles: null, formula: '', mw: null, exactMass: null, charge: 0, inchi: null, inchiKey: null, ...base, error: problem }); continue; }
       // (with what holds each hapto complex together, from the drawing the molfile was written from:
       // the drawn-out one, so a metal copied by a unit is joined to its own rings)

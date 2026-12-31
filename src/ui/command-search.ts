@@ -294,6 +294,7 @@ export class CommandSearch {
       place.className = 'cs-place muted';
       place.textContent = c.place;
       if (c.place) place.title = c.placeTip ?? c.place;
+      if (c.placeTip) place.dataset.ownNames = '';
       li.append(tick, icon, name, place);
       if (c.key) {
         const k = document.createElement('kbd');

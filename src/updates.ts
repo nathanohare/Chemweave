@@ -145,7 +145,7 @@ export function cleanNotes(body: string): string {
   return withoutComments(body)
     .split(/\r?\n## Checklist\b/)[0]
     .split(/\r?\n/)
-    .map((l) => l.trim().replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/\*\*([^*]+)\*\*/g, '$1'))
+    .map((l) => l.trim().replace(/\[([^[\]]+)\]\(https?:\/\/[^\s)]*\)/g, '$1').replace(/\*\*([^*]+)\*\*/g, '$1'))
     .filter((l) => l && !/^(Merge (pull request|branch)\b|Every version: CHANGELOG\.md|Co-Authored-By:|Claude-Session:|🤖 |https:\/\/claude\.ai\/|_Requested by|The installers? for .+ will be added here when ready\b|## What this changes$)/i.test(l))
     .join('\n');
 }
@@ -158,9 +158,12 @@ export function noteLine(line: string): { heading?: string; text?: string } {
   return { text: line.replace(/^#{1,6}\s+|^[-*]\s+/, '') };
 }
 
+/** The line that says how many changes release notes left out to fit (scripts/changelog.mjs, fitNotes). */
+export const LEFT_OUT = /^…and (\d{1,6}) more \(every one is in CHANGELOG\.md\)$/;
+
 /** The first changes in a release's notes, for the small notice (headings left out). */
 export function shortNotes(notes: string, lines = 4): string {
-  const ls = cleanNotes(notes).split('\n').map(noteLine).filter((l) => l.text).map((l) => l.text!);
+  const ls = cleanNotes(notes).split('\n').filter((l) => !/^#{1,6}\s+Highlights$/i.test(l) && !LEFT_OUT.test(l.replace(/^- /, ''))).map(noteLine).filter((l) => l.text).map((l) => l.text!);
   return ls.slice(0, lines).join('\n') + (ls.length > lines ? '\n…' : '');
 }
 
@@ -173,36 +176,6 @@ export function compareVersions(a: string, b: string): number {
     if (d) return Math.sign(d);
   }
   return 0;
-}
-
-/** A release as GitHub's list of releases gives it. */
-export interface PublishedRelease { tag_name: string; body?: string | null; draft?: boolean }
-
-/**
- * What changed between the version that ran last and this one, newest first: each release's
- * notes without GitHub's "Merge pull request #… from …" line, for the What's New card.
- */
-export function notesSince(releases: readonly PublishedRelease[], before: string, now: string): { version: string; notes: string }[] {
-  return releases
-    .filter((r) => !r.draft && /^v?\d/.test(r.tag_name) && compareVersions(r.tag_name, before) > 0 && compareVersions(r.tag_name, now) <= 0)
-    .sort((a, b) => compareVersions(b.tag_name, a.tag_name))
-    .map((r) => ({
-      version: r.tag_name.replace(/^v/, ''),
-      notes: cleanNotes(r.body ?? ''),
-    }))
-    .filter((r) => r.notes);
-}
-
-/** Help ▸ What's New: the newest `count` versions' notes up to this one (All Release Notes links to the rest; review of F5, R16). */
-export function newestNotes(releases: readonly PublishedRelease[], now: string, count = 3): { version: string; notes: string }[] {
-  return notesSince(releases, '0', now).slice(0, count);
-}
-
-/** The project's releases on GitHub (the newest 30), for What's New. Throws when GitHub can't be reached. */
-export async function publishedReleases(): Promise<PublishedRelease[]> {
-  const r = await fetch('https://api.github.com/repos/nathanohare/Chemweave/releases?per_page=30', { headers: { Accept: 'application/vnd.github+json' } });
-  if (!r.ok) throw new Error(`GitHub said ${r.status}`);
-  return r.json();
 }
 
 /** Where every release's notes are. */

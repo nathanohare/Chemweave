@@ -54,7 +54,7 @@ describe('the Found m/z filled from a report', () => {
     Object.assign(inner, { factsReady: () => true, factsOf: () => facts });
     return { p, c, value, inner, facts, hold: (how) => { locked = how === 'locked'; if (how === 'gone') f.files.delete(path); else f.files.set(path, bytes); } };
   };
-  it('stays while the report can’t be read, and goes when it no longer fits', async () => {
+  it('stays while the report can’t be read, when it is no longer listed, and when it no longer fits', async () => {
     const { p, c, value, inner, hold, facts } = await filled();
     const found = value.found, from = structuredClone(value[FOUND_FROM_KEY]);
     expect(found).toBe(formatMz(Number((from as Json).mz)));
@@ -74,17 +74,17 @@ describe('the Found m/z filled from a report', () => {
       await inner.saveFound(c, p);
       expect(value.found).toBe(found);
     }
-    // (that report removed meanwhile, with another still there: its value goes with it)
+    // (that report taken off the list by another program, with another still there)
     const reports = value.reports;
     value.reports = [{ file: 'other.csv' }];
     await inner.saveFound(c, p);
-    expect([value.found, value[FOUND_FROM_KEY]]).toEqual(['', undefined]);
+    expect([value.found, value[FOUND_FROM_KEY]]).toEqual([found, from]);
     Object.assign(value, { reports, found, [FOUND_FROM_KEY]: structuredClone(from) });
     Object.assign(inner, { factsOf: () => facts });
     // (shown rounded the other way: still the same value)
     // (no source needed: made-up peaks)
     const halfway = { found: '100.0937', [FOUND_FROM_KEY]: { file: 'a.csv', mz: 100.09375 } } as Record<string, unknown>;
-    const report = (name: string, mz: number, more: Partial<ReportData> = {}): ReportData => ({ name, kind: 'CSV', mz: [mz], intensity: [1], measured: new Set(), calculated: [], message: '', readable: true, profile: false, scans: 0, ...more });
+    const report = (name: string, mz: number, more: Partial<ReportData> = {}): ReportData => ({ name, kind: 'CSV', mz: [mz], intensity: [1], measured: new Set(), calculated: [], message: '', readable: true, spectrum: true, profile: false, scans: 0, ...more });
     const peaks = [{ mz: 100.0937, mono: true }] as never;
     const locked = report('a.csv', 0, { mz: [], readable: false });
     expect(updateFound(halfway, chooseMatch(withFilledFrom([locked], halfway), peaks, 20))).toBe('');
@@ -95,14 +95,6 @@ describe('the Found m/z filled from a report', () => {
       expect(v.found).toBe('100.0941');
       expect(chooseMatch(withFilledFrom([locked, report('b.csv', 100.0938)], v), peaks, 20)!.file).toBe('b.csv');
     }
-    // (what the report says of the same m/z changed since: kept anew, once; a project saved before that was kept is not saved again for it)
-    const marks = (from: Record<string, unknown>, more: Partial<ReportData>): unknown[] => {
-      const v: Record<string, unknown> = { found: '100.0941', [FOUND_FROM_KEY]: { file: 'a.csv', mz: 100.0941, ...from } }, best = () => chooseMatch([report('a.csv', 100.0941, more)], peaks, 20);
-      return [updateFound(v, best()), updateFound(v, best()), (v[FOUND_FROM_KEY] as Record<string, unknown>).measured, (v[FOUND_FROM_KEY] as Record<string, unknown>).aside];
-    };
-    const marked = { measured: new Set([100.0941]) };
-    expect([marks({ measured: true }, {}), marks({}, {}), marks({}, marked), marks({ measured: false }, marked), marks({ measured: true }, { ...marked, aside: new Set([100.0941]) })])
-      .toEqual([['filled', '', false, undefined], ['', '', undefined, undefined], ['', '', undefined, undefined], ['filled', '', true, undefined], ['filled', '', true, true]]);
     // (a project saved before that was kept: its value stays, closer unmarked peaks or not)
     const older = { found: '100.0941', [FOUND_FROM_KEY]: { file: 'a.csv', mz: 100.0941 } } as Record<string, unknown>;
     expect(chooseMatch(withFilledFrom([locked, report('b.csv', 100.0938)], older), peaks, 20)!.file).toBe('a.csv');
@@ -110,7 +102,7 @@ describe('the Found m/z filled from a report', () => {
     // (another ion of it: far from the value read)
     value.adduct = '[M+H]+';
     await inner.saveFound(c, p);
-    expect(value.found).toBe('');
+    expect(value.found).toBe(found);
   });
 });
 

@@ -280,7 +280,7 @@ describe('Logs kept beside the main one', () => {
   });
   it('are left alone in the browser while another tab may still write them, and only in the browser', async () => {
     // (as main.ts asks for: src/main.ts, `new Diagnostics`)
-    expect(main).toContain('new Diagnostics({ store: keepStore(), ...logOptions({ app: isTauri(), iPad: iPadApp }) })');
+    expect(main).toContain('new Diagnostics({ store: keepStore(), ...logOptions({ app: isTauri(), iPad: iPadApp }), state: () => appState() })');
     expect(logOptions({ app: true, iPad: false })).toEqual({ markers: true, oneCopy: true });
     expect(logOptions({ app: true, iPad: true })).toEqual({ markers: false, oneCopy: true });
     const web = logOptions({ app: false, iPad: false });

@@ -2,7 +2,7 @@
 // chloride. One answer for the saved structure (species.ts), Expand Label (aloneGraph), Electron Count and Check Structure, worked out from the label
 // as it is typed, before a reader takes its brackets off.
 
-import { GROUP_LIKE, SYMBOLS, elementNumber, groupNumber } from './elements';
+import { GROUP_LIKE, SYMBOLS, elementNumber, groupNumber, namedBipyridine } from './elements';
 import { looseLigands } from './loose-ligands';
 import { HIGHEST_STATE } from './metal-oxides';
 import { NICKNAMES, writesOxidation } from './labels';
@@ -58,7 +58,7 @@ function partsOf(label: string): { metal: string; parts: { name: string; n: numb
  */
 export function outerSphere(label: string): Spheres | 'ambiguous' | null {
   if (label.length > 60 || NICKNAMES[label]) return null;
-  const text = label.trim().normalize('NFKC'), plain = text.replace(/^(?:cis|trans|fac|mer)-/, ''), read = partsOf(looseLigands(plain)), z = read ? elementNumber(read.metal) : undefined;
+  const text = label.trim().normalize('NFKC'), plain = text.replace(/^(?:cis|trans|fac|mer)-/, ''), read = partsOf(looseLigands(namedBipyridine(plain))), z = read ? elementNumber(read.metal) : undefined;
   // (Co(I)(NH3)5Cl2: the (I) may be the metal's oxidation number)
   if (!read || !z || GROUP_LIKE.has(read.metal) || writesOxidation(plain, 0)) return null;
   const { metal, parts } = read, group = groupNumber(z) ?? 0;

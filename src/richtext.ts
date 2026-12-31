@@ -435,7 +435,11 @@ const COUNT_NO_MARK = /[\s(\[{,.:;·⋅•]/;
  * `before` and `after` are the rest of the text, in other runs: ChemDraw reads across them.
  */
 export function formulaParts(text: string, before = '', after = ''): Part[] {
-  const whole = before + text + after;
+  return partsBetween(text, formulaPositions(before + text + after), before.length);
+}
+
+/** Where formula style puts each character of a paragraph's whole text (formulaParts). */
+function formulaPositions(whole: string): Part['pos'][] {
   const pos: Part['pos'][] = new Array<Part['pos']>(whole.length).fill('base');
   const counts = new Set<number>();
   for (const m of whole.matchAll(/\d+(?:-\d+)+/g)) {
@@ -463,11 +467,16 @@ export function formulaParts(text: string, before = '', after = ''): Part[] {
   }
   // R groups' numbers go up by Settings ▸ Drawing (CO₂R¹), not down as counts
   if (rNumberPrefs.superscriptR) for (const i of rNumberDigits(whole, true)) pos[i] = 'sup';
+  return pos;
+}
+
+/** A text as parts, each of the characters in one position after another: `pos` has them, the text's own from `at`. */
+function partsBetween(text: string, pos: readonly Part['pos'][], at: number): Part[] {
   const out: Part[] = [];
-  for (let i = before.length; i < before.length + text.length; i++) {
+  for (let i = 0; i < text.length; i++) {
     const last = out[out.length - 1];
-    if (last && last.pos === pos[i]) last.text += whole[i];
-    else out.push({ text: whole[i], pos: pos[i] });
+    if (last && last.pos === pos[at + i]) last.text += text[i];
+    else out.push({ text: text[i], pos: pos[at + i] });
   }
   return out;
 }
@@ -477,32 +486,65 @@ export function formulaParts(text: string, before = '', after = ''): Part[] {
  * in its own paragraph. Every place that shows or writes formula text goes through here (the
  * drawing, Documents, Word, PowerPoint, RTF, ODT, copied HTML), so all of them agree; a writer
  * that has a paragraph's runs gets the same answer as the editor that has the whole text.
+ * For run after run of the same text, formulaReader.
  */
 export function formulaRunParts(runs: readonly TextRun[], k: number): Part[] {
-  let before = '', after = '';
-  for (let i = 0; i < k; i++) before += runs[i].text;
-  for (let i = k + 1; i < runs.length; i++) after += runs[i].text;
-  const text = runs[k].text;
-  // from the start of the run's paragraph to its end
-  before = before.slice(before.lastIndexOf('\n') + 1);
-  const end = after.indexOf('\n');
-  if (end >= 0) after = after.slice(0, end);
-  if (!text.includes('\n')) return formulaParts(text, before, after);
-  // a run over several paragraphs (a caption set whole in formula style): each paragraph read on
-  // its own, as the writers read the run's pieces (review F2c-R02)
-  const pieces = text.split('\n'), out: Part[] = [];
-  const add = (p: Part) => { const last = out[out.length - 1]; if (last && last.pos === p.pos) last.text += p.text; else out.push({ ...p }); };
-  pieces.forEach((piece, i) => {
-    if (i > 0) add({ text: '\n', pos: 'base' });
-    for (const p of formulaParts(piece, i === 0 ? before : '', i === pieces.length - 1 ? after : '')) add(p);
-  });
-  return out;
+  return formulaReader(runs)(k);
 }
 
-/** formulaRunParts for run `r` among `runs` (its paragraph's, or more); r alone when it isn't among them. */
+/**
+ * formulaRunParts for any of the runs, with each paragraph read once however many of its runs are asked about: a text can
+ * have thousands in one paragraph. For the runs as they are now; ask for another reader when they change.
+ */
+export function formulaReader(runs: readonly TextRun[]): (k: number) => Part[] {
+  let text = '', starts: number[] | null = null;
+  // (each paragraph's start, and the positions in it once a run of it was asked about; a line break is on the line)
+  const paras: number[] = [], known: Part['pos'][][] = [];
+  return (k) => {
+    if (!starts) {
+      starts = [];
+      const all: string[] = [];
+      let at = 0;
+      for (const r of runs) { starts.push(at); all.push(r.text); at += r.text.length; }
+      text = all.join('');
+      for (let i = 0; i >= 0; i = text.indexOf('\n', i) + 1 || -1) paras.push(i);
+    }
+    const from = starts[k], to = from + runs[k].text.length, pos: Part['pos'][] = [];
+    let lo = 0, hi = paras.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (paras[mid] <= from) lo = mid; else hi = mid - 1; }
+    // (a run over several paragraphs, a caption set whole in formula style: each read on its own, as the writers read the run's pieces, review F2c-R02)
+    for (let p = lo; p < paras.length && paras[p] < to; p++) {
+      const start = paras[p], end = p + 1 < paras.length ? paras[p + 1] - 1 : text.length;
+      const of = (known[p] ??= formulaPositions(text.slice(start, end)));
+      for (let i = Math.max(from, start); i < Math.min(to, end); i++) pos.push(of[i - start]);
+      if (end < to) pos.push('base');
+    }
+    return partsBetween(runs[k].text, pos, 0);
+  };
+}
+
+/** formulaRunParts for run `r` among `runs` (its paragraph's, or more); r alone when it isn't among them. For more than one run, formulaPartsOf. */
 export function formulaPartsIn(runs: readonly TextRun[] | undefined, r: TextRun): Part[] {
   const k = runs ? runs.indexOf(r) : -1;
   return k >= 0 ? formulaRunParts(runs!, k) : formulaParts(r.text);
+}
+
+/**
+ * What gives the parts of run `r` among `runs` (its paragraph's, or more), and of r alone when it isn't among them. For
+ * one writing of a file, whose texts don't change meanwhile: each list of runs is gone through once.
+ */
+export function formulaPartsOf(): (runs: readonly TextRun[] | undefined, r: TextRun) => Part[] {
+  const known = new WeakMap<readonly TextRun[], { at: Map<TextRun, number>; partsOf: (k: number) => Part[] }>();
+  return (runs, r) => {
+    if (!runs) return formulaParts(r.text);
+    let of = known.get(runs);
+    if (!of) {
+      known.set(runs, of = { at: new Map(), partsOf: formulaReader(runs) });
+      for (const [k, x] of runs.entries()) if (!of.at.has(x)) of.at.set(x, k);
+    }
+    const k = of.at.get(r);
+    return k === undefined ? formulaParts(r.text) : of.partsOf(k);
+  };
 }
 
 // ------------------------------------------------------------------ the Symbol font

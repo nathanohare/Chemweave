@@ -19,6 +19,7 @@ import type { MolProps } from './properties';
 export const ISOTOPE_FUNCTIONS: Record<string, { label: string; help: string }> = {
   ISOMZ: { label: 'Isotope peak m/z', help: 'm/z of a peak of the isotope pattern: ISOMZ(B2,"[M+H]+",2) for M+2. B2 can be a structure, SMILES or a formula such as C10H12N2O' },
   ISOABUND: { label: 'Isotope peak height (%)', help: 'Height of a peak of the isotope pattern as % of the tallest: ISOABUND(B2,"[M+H]+",2)' },
+  ISOION: { label: 'Ion of the isotope pattern', help: 'The ion ISOMZ and ISOABUND use: the one given, or a charged compound\'s own: ISOION(B2,"[M+H]+")' },
 };
 
 /** Any element, with or without a mass number ([13C]), including those with no stable isotope (T, Tc): for telling a formula from a cell. */
@@ -183,8 +184,18 @@ export function ionPeaks(src: IsotopeSource, adductText: string): { peaks: (Isot
   return { peaks, adduct };
 }
 
-/** ISOMZ or ISOABUND of a molecule: "" past the end of the pattern. */
+/** The ion the pattern is of, for the table's Ion cell: the adduct asked for, or a charged molecule's own ion (SO4 2-: [M]2-), whatever was asked for. */
+export function patternIon(src: IsotopeSource, adductText: string): string {
+  const charge = 'mol' in src ? src.mol.charge : formulaWithCharge(src.formula)?.charge, got = charge ? ionPeaks(src, adductText) : null;
+  return got && 'adduct' in got ? got.adduct.label : adductText;
+}
+
+/** ISOMZ, ISOABUND or ISOION of a molecule: "" past the end of the pattern. */
 export function isotopeValue(name: string, src: IsotopeSource, adductText: string, k: number): Value | CellError {
+  if (name === 'ISOION') {
+    const got = ionPeaks(src, adductText);
+    return 'code' in got ? got : patternIon(src, adductText.trim() || '[M+H]+');
+  }
   if (!Number.isInteger(k) || k < 0) return ERR.value(`The peak is a whole number: 0 for M, 1 for M+1, 2 for M+2…`);
   const got = ionPeaks(src, adductText);
   if ('code' in got) return got;

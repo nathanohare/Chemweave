@@ -243,7 +243,7 @@ describe('Clean Up Reaction and Smart Clean ▸ a locked figure\'s structure and
 
 describe('Lock messages ▸ commands that work on structures say that they are locked', () => {
   const lockedCommand = (locked: boolean, selected: number, anything = false) => runnable<(n: string) => boolean>(mainBody('function lockedCommand('), 'lockedCommand', {
-    editor: { structuresLocked: locked, sel: { atoms: { size: selected } }, hasSelection: () => anything || selected > 0, reactionHoldsStructures: () => true, wholeDrawingFragments: () => [] },
+    editor: { structuresLocked: locked, sel: { atoms: { size: selected } }, hasSelection: () => anything || selected > 0, reactionHoldsStructures: () => true, wholeDrawingFragments: () => [], smartCleanHeld: () => 'all' },
     doc: { atoms: { size: 6 } },
   });
   it('knows the commands that need atoms selected and would have said something else first', () => {
@@ -281,7 +281,7 @@ describe('Smart Clean ▸ with an arrow selected under Lock Structures it says t
     const editorStub = {
       structuresLocked: locked,
       sel: { atoms: new Set<number>(), captions: new Set<number>(), shapes: new Set<number>(), arrows: new Set([7]) },
-      schemeInContext: () => { calls.push('scheme'); return false; },
+      schemeInContext: () => { calls.push('scheme'); return false; }, smartCleanHeld: () => 'all',
     };
     const smartClean = runnable<() => Promise<void>>(mainBody('async function smartClean('), 'smartClean', {
       finishTyping: () => undefined, smartIsCycle: () => false, editor: editorStub, doc: { arrows: new Map([[7, { id: 7 }]]) }, isCurved: () => false,
@@ -297,7 +297,8 @@ describe('Smart Clean ▸ with an arrow selected under Lock Structures it says t
     expect((await run(false)).calls).toEqual(['scheme', 'structures']);
   });
   it('a reaction pasted under Lock Structures says it was not tidied', () => {
-    expect(mainBody('async function pasteReaction(')).toContain('pastedReactionNote(told, editor.structuresLocked, held)');
+    // (`kept`: it was not tidied for the lock, which holds the structures there before it and not those just pasted)
+    expect(mainBody('async function pasteReaction(')).toContain('pastedReactionNote(told, kept, held)');
   });
 });
 

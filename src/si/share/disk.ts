@@ -1,6 +1,7 @@
 // The shared folder and a person's own backups on disk, in the desktop app
 // (src-tauri/src/si_share.rs): what `Session` (session.ts) and backups.ts read and write.
 
+import { rawBytes } from '../../io/raw-bytes';
 import { MemoryFolder } from '../folder';
 import { packMemoryInTurns, unpackToMemory } from '../unpack-memory';
 import type { Files } from '../merge/items';
@@ -10,7 +11,7 @@ import type { Store } from './session';
 
 type Invoke = <T>(cmd: string, args?: Record<string, unknown>, opts?: { headers: Record<string, string> }) => Promise<T>;
 const headersOf = (o: Record<string, string | null | undefined>): { headers: Record<string, string> } => ({ headers: Object.fromEntries(Object.entries(o).flatMap(([k, v]) => (v === null || v === undefined ? [] : [[k, encodeURIComponent(v)]]))) });
-const send = <T>(invoke: Invoke, cmd: string, bytes: Uint8Array, about: Record<string, string | null>): Promise<T> => invoke<T>(cmd, bytes as unknown as Record<string, unknown>, headersOf(about));
+const send = <T>(invoke: Invoke, cmd: string, bytes: Uint8Array, about: Record<string, string | null>): Promise<T> => invoke<T>(cmd, rawBytes(bytes) as unknown as Record<string, unknown>, headersOf(about));
 /** (The first byte says whether there is such a file.) */
 async function get(invoke: Invoke, cmd: string, args: Record<string, unknown>): Promise<Uint8Array | null> {
   const b = new Uint8Array(await invoke<ArrayBuffer>(cmd, args));

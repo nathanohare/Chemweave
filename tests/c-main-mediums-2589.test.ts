@@ -32,7 +32,7 @@ describe('speaker notes written in two views', () => {
 describe('descriptors that could not be calculated again', () => {
   it('say why instead of keeping the numbers of the structure as it was', () => {
     const b = fn('async function refreshDescriptors(');
-    expect(b).toContain('const { r, refused, ex, why } = await weighed(atoms, groups);');
+    expect(b).toContain('const { r, refused, ex, why, polymer, whole } = await weighed(atoms, groups);');
     expect(b).toContain('runs: [{ ...look, text: why }]');
     expect(b).toContain('problem: true');
     // (and the numbers come back, with the mark taken off, once the structure can be weighed again)

@@ -10,7 +10,7 @@ import { TAG, writePptx } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
 import { readXlsx } from '../src/io/xlsx';
 import { readDocx } from '../src/io/docx';
-import { DAMAGED_KEPT } from '../src/io/kept-parts';
+import { DAMAGED_KEPT, DEEP_KEPT, NO_TYPES_NOTE } from '../src/io/kept-parts';
 
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', M = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main', W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const zip = (f: Record<string, string | Uint8Array>) => zipSync(Object.fromEntries(Object.entries(f).map(([k, v]) => [k, typeof v === 'string' ? strToU8(v) : new Uint8Array(v)])));
@@ -32,7 +32,7 @@ describe('Word', () => {
   it.each([
     ['theme', 'theme', 'theme/theme1.xml', 'The theme of this file (its theme fonts and colors) was damaged or missing and was left out; the text was read.'],
     ['font list', 'fontTable', 'fontTable.xml', 'The font list of this file was damaged or missing and was left out (the fonts it names are used as the system has them); the text was read.'],
-    ['settings', 'settings', 'settings.xml', 'The settings of this file are missing and were left out; the text was read.'],
+    ['settings', 'settings', 'settings.xml', 'The settings of this file are missing from it; the text was read.'],
     ['comment IDs', 'http://schemas.microsoft.com/office/2016/09/relationships/commentsIds', 'commentsIds.xml', 'The exact (UTC) times and lasting IDs of this file\'s comments were damaged or missing and were left out; the comments, their replies and Resolved marks were read.'],
     ['comment times', 'http://schemas.microsoft.com/office/2018/08/relationships/commentsExtensible', 'commentsExtensible.xml', 'The exact (UTC) times and lasting IDs of this file\'s comments were damaged or missing and were left out; the comments, their replies and Resolved marks were read.'],
   ])('a missing %s is said', async (_, type, target, said) => {
@@ -44,7 +44,7 @@ describe('Word', () => {
   });
   it('settings nested too deep that held Restrict Editing are said with it', async () => {
     const settings = `<w:settings xmlns:w="${W}"><w:documentProtection w:edit="readOnly"/>${DEEP}</w:settings>`;
-    expect((await word([COMMENTS, ['x', 'settings', 'settings.xml']], { 'word/settings.xml': settings })).warnings).toEqual(['The settings of this file were damaged, or nested too deeply to be read, and were left out, with any editing restriction (Restrict Editing) the document had; the text was read.']);
+    expect((await word([COMMENTS, ['x', 'settings', 'settings.xml']], { 'word/settings.xml': settings })).warnings).toEqual(['The settings of this file were damaged, or nested too deeply to be read, and were left out; the text was read. If the document had an editing restriction (Restrict Editing), it has none now.']);
   });
   it('a missing list of the people who commented is said', async () => {
     expect((await word([COMMENTS, ['x', 'http://schemas.microsoft.com/office/2011/relationships/people', 'people.xml']])).warnings).toEqual([DAMAGED_KEPT]);
@@ -56,7 +56,7 @@ describe('Word', () => {
   it('a damaged list of the parts\' types is said', async () => {
     for (const more of [[COMMENTS], [COMMENTS, ['f', 'fontTable', 'fontTable.xml']]] as [string, string, string][][]) for (const types of ['<Types><broken>', DEEP]) {
       const got = await word(more, { '[Content_Types].xml': types, 'word/fontTable.xml': `<w:fonts xmlns:w="${W}"/>` });
-      expect(got.warnings).toEqual([DAMAGED_KEPT]);
+      expect(got.warnings).toEqual([types === DEEP ? DEEP_KEPT : NO_TYPES_NOTE]);
       expect(got.doc.runs.map((r) => r.text).join('')).toContain('Text');
     }
   });
@@ -116,7 +116,7 @@ describe('PowerPoint', () => {
   });
   it('a damaged list of the parts\' types is said', async () => {
     const got = readPptx(without(await deck(), /^\[Content_Types\]\.xml$/, '<Types><broken>'));
-    expect(got.warnings).toEqual([DAMAGED_KEPT]);
+    expect(got.warnings).toEqual([NO_TYPES_NOTE]);
     expect(got.slides[0].contents.shapes).toHaveLength(1);
   });
 });
@@ -156,7 +156,7 @@ describe('Excel', () => {
   it('a damaged list of the parts\' types is said', async () => {
     for (const types of ['<Types><broken>', DEEP]) {
       const got = await book({ '[Content_Types].xml': types });
-      expect(got.warnings).toEqual([DAMAGED_KEPT]);
+      expect(got.warnings).toEqual([types === DEEP ? DEEP_KEPT : NO_TYPES_NOTE]);
       expect(got.book.sheets[0].value(0, 0)).toBe(7);
     }
   });

@@ -6,6 +6,7 @@
 // shape lists sorted by `z` keep the same order.
 
 import type { Doc, Shape } from '../model';
+import { minOf } from '../io/min-max';
 import { INK_STACK, isInk } from '../design/ink';
 import { shapeOrder } from '../objects';
 import type { Selection } from './arrange';
@@ -81,7 +82,7 @@ function stackUnits(doc: Doc): StackUnit[] {
     keyed.push({ unit: unit({ kind: 'shape', ids: [s.id] }), key: s.stack ?? -1e9 + i, band: BAND.shape, tie: i });
   });
   frags.forEach((ids, i) => {
-    keyed.push({ unit: unit({ kind: 'structure', ids }, i), key: placeOf(i) ?? FREE, band: BAND.structure, tie: Math.min(...ids) });
+    keyed.push({ unit: unit({ kind: 'structure', ids }, i), key: placeOf(i) ?? FREE, band: BAND.structure, tie: minOf(ids) });
   });
   for (const r of doc.arrows.values()) keyed.push({ unit: unit({ kind: 'arrow', ids: [r.id] }), key: r.stack ?? FREE, band: BAND.arrow, tie: r.id });
   for (const c of doc.captions.values()) keyed.push({ unit: unit({ kind: 'caption', ids: [c.id] }), key: c.stack ?? FREE, band: BAND.caption, tie: c.id });

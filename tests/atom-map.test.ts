@@ -18,34 +18,37 @@ const load = (stem: string) => readCdxml(readFileSync(`tests/morph/${stem}.cdxml
 
 describe('atom mapping', () => {
   it('maps a step the way the animation pairs it', arial(() => {
-    const doc = load('O6C cyclisation');
+    const doc = load('Cation-olefin cyclization');
     const m = mapAtoms(doc, new Renderer(noCanvas, noCanvas));
     expect(m.steps).toBe(1);
-    // cdxmorph's automatic pairing gets 18 of 21, pairing some atoms with atoms of another
-    // element; kept to the same element and grown along the bonds, the map pairs 20, as the
-    // pairing chosen by hand does (it differs only in two neighbouring carbons)
-    expect(Math.max(...m.numbers.values())).toBe(21);
-    expect([m.numbers.size, m.unmatched]).toEqual([21 + 20, 2]);
+    // 22 atoms before and after (cdxmorph's automatic pairing leaves a methyl group out): every carbon is
+    // paired as in the pairing chosen by hand, and the alcohol's oxygen with the ketone's
+    expect(Math.max(...m.numbers.values())).toBe(22);
+    expect([m.numbers.size, m.unmatched]).toEqual([22 + 22, 0]);
+    const [hand] = readMapping(doc, readFileSync('tests/morph/Cation-olefin cyclization.mapping.json', 'utf8'), 1);
+    expect(hand.pairs).toHaveLength(21);
+    for (const [p, q] of hand.pairs!) expect(m.numbers.get(p)).toBe(m.numbers.get(q));
     const zOf = new Map<number, Set<number>>();
     for (const [id, n] of m.numbers) zOf.set(n, new Set([...(zOf.get(n) ?? []), doc.atoms.get(id)!.z]));
     for (const zs of zOf.values()) expect(zs.size).toBe(1);
   }));
 
   it('uses the pairs chosen by hand in Animate Reaction', arial(() => {
-    const doc = load('O6C cyclisation');
-    const [morph] = readMapping(doc, readFileSync('tests/morph/O6C cyclisation.mapping.json', 'utf8'), 1);
+    const doc = load('Cation-olefin cyclization');
+    const [morph] = readMapping(doc, readFileSync('tests/morph/Cation-olefin cyclization.mapping.json', 'utf8'), 1);
     const arrow = [...doc.arrows.keys()][0];
     doc.edit('Pairs', () => doc.updateArrow(arrow, { morph }));
     const m = mapAtoms(doc, new Renderer(noCanvas, noCanvas), { arrow });
-    // cdxmorph check with the saved mapping: 20 paired, 1 broken, 4 made
-    expect(m.numbers.size).toBe(21 + 20);
+    // cdxmorph check with the saved mapping, which leaves both oxygens (water lost, water added) out: 21 paired, 1 broken, 4 made
+    // (all 22 starting atoms have a number, the lost oxygen one of its own)
+    expect(m.numbers.size).toBe(22 + 21);
     expect(m.broken.length).toBe(1);
     expect(m.made.length).toBe(4);
-    expect(m.unmatched).toBe(2);
+    expect(m.unmatched).toBe(1); // 22 atoms made, 21 of them paired: the ketone's oxygen, from the water added
   }));
 
   it('keeps numbers through a scheme of several steps', arial(() => {
-    const doc = load('siccanin sequence');
+    const doc = load('Hajos-Parrish sequence');
     const m = mapAtoms(doc, new Renderer(noCanvas, noCanvas));
     expect(m.steps).toBeGreaterThan(1);
     // every number is used once per structure at most
@@ -60,7 +63,7 @@ describe('atom mapping', () => {
   }));
 
   it('shows the map as numbers, colours and bond marks, and clears only its own', arial(() => {
-    const doc = load('O6C cyclisation');
+    const doc = load('Cation-olefin cyclization');
     const m = mapAtoms(doc, new Renderer(noCanvas, noCanvas));
     const [first, n] = [...m.numbers][0];
     // an atom number typed by hand stays
@@ -87,20 +90,23 @@ describe('atom mapping', () => {
   }));
 
   it('saves the map as ChemDraw\'s own atom map on the step, and reads ChemDraw\'s map', arial(() => {
-    const doc = load('O6C cyclisation');
-    const m = mapAtoms(doc, new Renderer(noCanvas, noCanvas));
+    const doc = load('Cation-olefin cyclization');
+    const [morph] = readMapping(doc, readFileSync('tests/morph/Cation-olefin cyclization.mapping.json', 'utf8'), 1);
+    const arrow = [...doc.arrows.keys()][0];
+    doc.edit('Pairs', () => doc.updateArrow(arrow, { morph }));
+    const m = mapAtoms(doc, new Renderer(noCanvas, noCanvas), { arrow });
     doc.edit('Map', () => { applyAtomMap(doc, m, { numbers: true, colours: false, bonds: false }); });
     const x = new DOMParser().parseFromString(writeCdxml(doc).replace(/<!DOCTYPE[^>]*>/i, ''), 'application/xml');
     const st = x.getElementsByTagName('step')[0];
     const pairs = (st.getAttribute('ReactionStepAtomMap') ?? '').trim().split(/\s+/);
     // a pair for each mapped reactant atom (unmatched atoms have none)
-    expect(pairs.length / 2).toBe(20);
+    expect(pairs.length / 2).toBe(21);
     expect(st.getAttribute('ReactionStepAtomMapManual')).toBe(st.getAttribute('ReactionStepAtomMap'));
     // a file mapped in ChemDraw (no numbers of ours): read from the step
     for (const t of [...x.getElementsByTagName('objecttag')]) if (t.getAttribute('Name') === 'Chem Illustrator map') t.parentNode!.removeChild(t);
     const back = readCdxml(new XMLSerializer().serializeToString(x)).doc;
     const mapped = [...back.atoms.values()].filter((a) => a.mapNo);
-    expect(mapped.length).toBe(40);
+    expect(mapped.length).toBe(42);
     const byNo = new Map<number, number[]>();
     for (const a of mapped) byNo.set(a.mapNo!, [...(byNo.get(a.mapNo!) ?? []), a.z]);
     for (const zs of byNo.values()) { expect(zs).toHaveLength(2); expect(zs[0]).toBe(zs[1]); }

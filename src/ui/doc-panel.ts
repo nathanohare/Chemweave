@@ -36,6 +36,8 @@ export interface DocPanelHost {
   block?(): { id: number; cells: { r: number; c: number }[] } | null;
   /** The settings of every paragraph the paragraph settings change (none: only the one the caret is in). */
   pickedParas?(): ParaStyle[];
+  /** Change the paragraphs of every cell dragged across; false (nothing done) with none. */
+  onBlock?(change: (ed: DocFile['ed']) => void): boolean;
   /** The figure or picture picked on its own. */
   picked(): number | null;
   setScale(id: number, scale: number): void;
@@ -337,7 +339,7 @@ export class DocPanel {
 
   private buildPara(): void {
     const s = this.sections.para;
-    const paras = (patch: Parameters<DocFile['ed']['setSelectedParas']>[0], kind = 'para') => this.host.file()?.textEd.setSelectedParas(patch, kind);
+    const paras = (patch: Parameters<DocFile['ed']['setSelectedParas']>[0], kind = 'para') => { if (!this.host.onBlock?.((ed) => ed.setSelectedParas(patch, kind))) this.host.file()?.textEd.setSelectedParas(patch, kind); };
     this.row(s, 'Style', this.select('p-style', [], (id) => {
       const f = this.host.file();
       if (!f) return;
@@ -369,7 +371,19 @@ export class DocPanel {
       const f = this.host.file();
       if (!f) return;
       const cur = styleOf(f.t, f.ed.currentPara());
-      if (indentsFit(this.columnRoom(this.section(f.t).page), cur, { ...cur, ...patch })) set(patch);
+      // (in the section the caret is in, and in every other that the style is used in, or one based on it that changes too)
+      const secs = sectionsOf(f.t), next = { ...cur, ...patch };
+      let ok = indentsFit(this.columnRoom(this.section(f.t, secs).page), cur, next);
+      if (ok && secs.length > 1) {
+        const then = changeStyle(f.t, next), seen = new Set<string>();
+        ok = f.t.paras.every((p, i) => {
+          const sec = sectionAt(secs, i), was = styleOf(f.t, p), now = styleOf(then, p), key = `${secs.indexOf(sec)} ${was.id}`;
+          if (seen.has(key)) return true;
+          seen.add(key);
+          return (was.indent === now.indent && was.firstLine === now.firstLine) || indentsFit(this.columnRoom(sec.page), was, now);
+        });
+      }
+      if (ok) set(patch);
     };
     this.row(s, 'Font', this.input('s-font', (v) => { if (v.trim()) set({ font: v.trim() }); }, { list: 'ci-fonts' }));
     this.row(s, 'Size (pt)', this.input('s-size', (v) => {
@@ -398,7 +412,7 @@ export class DocPanel {
         const f = this.host.file();
         if (!f) return;
         const cur = styleOf(f.t, f.ed.currentPara());
-        const orig = defaultStyles()[cur.id];
+        const all = defaultStyles(), orig = Object.hasOwn(all, cur.id) ? all[cur.id] : undefined;
         if (orig) this.change('Reset Style', (t) => changeStyle(t, orig));
       }],
     ]);
@@ -458,8 +472,11 @@ export class DocPanel {
     if (block && o?.kind === 'table') {
       return block.cells.flatMap(({ r, c }) => { const x = o.table.rows[r][c]; return fits(this.cellRoom(f, block.id, r, c), fitParas(x.paras, paraCount(rt.plainText(x.runs)))); });
     }
-    const ed = f.textEd, [a, b] = ed.selectedParas();
-    return fits(this.textRoom(f), fitParas(ed.t.paras, paraCount(ed.text)).slice(a, b + 1));
+    const ed = f.textEd, [a, b] = ed.selectedParas(), paras = fitParas(ed.t.paras, paraCount(ed.text)).slice(a, b + 1);
+    if (f.box) return fits(this.textRoom(f), paras);
+    // (each in the columns of the section it is in: a selection can go over several)
+    const secs = sectionsOf(f.t);
+    return paras.flatMap((p, i) => fits(this.columnRoom(sectionAt(secs, a + i).page), [p]));
   }
 
   /** How wide the text typed into is: the column's, or the table cell's, text box's, note's, header's or footer's. */

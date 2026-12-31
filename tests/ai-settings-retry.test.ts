@@ -35,7 +35,8 @@ it('offers Apply on AI and Online after a failed test, with nothing changed, and
   const apply = win.querySelector<HTMLButtonElement>('.sw-apply')!;
   const page = () => win.querySelector<HTMLDialogElement>('.sw-pane dialog')!;
   await until(() => !!page()?.querySelector('.ask-name'));
-  await tick(20);
+  // (how the page stands is noted a frame after it opens: a change before that would not count as one)
+  await until(() => !!(settings as unknown as { start?: unknown }).start);
   const field = (label: string) => [...page().querySelectorAll('.ask-name')].find((n) => n.textContent?.trim().startsWith(label))!
     .closest('label, .ask-row')!.querySelector<HTMLInputElement>('input')!;
   const model = field('Model');
@@ -47,8 +48,7 @@ it('offers Apply on AI and Online after a failed test, with nothing changed, and
   const note = () => [...document.querySelectorAll<HTMLDialogElement>('dialog.ask')].find((d) => d.textContent?.includes('the test did not work'));
   await until(() => !!note());
   [...note()!.querySelectorAll('button')].find((b) => b.textContent === 'Cancel')!.click();
-  await until(() => !!page()?.querySelector('.ask-name'));
-  await tick(60);
+  await until(() => !!page()?.querySelector('.ask-name') && field('Model').value === 'other-model' && !apply.disabled);
   expect(prefs.model).toBe('other-model');
   expect(field('Model').value).toBe('other-model');
   expect(apply.disabled).toBe(false);

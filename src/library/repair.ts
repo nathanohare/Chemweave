@@ -26,6 +26,8 @@ export interface LibraryCheck {
   unsure: { id: string; file: string }[];
   /** Entries whose own structure can't be read. */
   damaged: string[];
+  /** Entries the chemistry engine gave no answer for (it stopped, or ran out of time), so they aren't checked, or not whole; left out when there are none. */
+  unanswered?: string[];
 }
 
 /** An entry a repair changed, to take it back: as it was, and as the repair left it. */
@@ -41,13 +43,26 @@ export function repairCompounds(lib: LibraryData, listed: readonly LibraryProble
   const compounds = lib.compounds.map((c) => {
     const p = by.get(c.id), seen = checked.get(c.id);
     if (!p || !seen || c.modified !== seen.modified || c.smiles !== seen.smiles || c.molfile !== seen.molfile) return c;
-    const { drawing: _old, ...rest } = c;
+    const { drawing: _old, unit: _unit, parts: _parts, ...rest } = c;
     // (later than what it replaces, by whichever computer's clock, so the repair stays when copies are merged)
-    const next: LibCompound = { ...rest, smiles: p.now.smiles, molfile: p.now.molfile, formula: p.now.formula, mw: p.now.mw, ...(p.now.drawing ? { drawing: p.now.drawing } : {}), modified: Math.max(now, c.modified + 1) };
+    const next: LibCompound = { ...rest, smiles: p.now.smiles, molfile: p.now.molfile, formula: p.now.formula, mw: p.now.mw, ...(p.now.unit ? { unit: p.now.unit, parts: p.now.parts } : {}), ...(p.now.drawing ? { drawing: p.now.drawing } : {}), modified: Math.max(now, c.modified + 1) };
     done.push({ was: c, now: next });
     return next;
   });
   return { lib: done.length ? { ...lib, compounds } : lib, done };
+}
+
+/**
+ * The repairs made so far with `done` after them, one for each entry: one repaired twice goes back to what it was
+ * first, or, where it was changed by hand between the two, to what that made of it.
+ */
+export function withRepairs(before: readonly Repaired[], done: readonly Repaired[]): Repaired[] {
+  const all = new Map(before.map((x) => [x.was.id, x]));
+  for (const x of done) {
+    const had = all.get(x.was.id);
+    all.set(x.was.id, { was: had && had.now.modified === x.was.modified && had.now.smiles === x.was.smiles ? had.was : x.was, now: x.now });
+  }
+  return [...all.values()];
 }
 
 /** The library with repairs taken back, but for entries changed or deleted since (`left`: how many stay as they are). */

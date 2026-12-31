@@ -356,7 +356,7 @@ function eeFromAreas(): Workbook {
       const n = r + 1, a = `B${n}`, b = `C${n}`, ok = `AND(ISNUMBER(${a}),ISNUMBER(${b}),${a}>=0,${b}>=0,${a}+${b}>0)`;
       sh.setInput(r, 3, `=IF(${ok},TEXT(100*${a}/(${a}+${b}),"0.0")&":"&TEXT(100*${b}/(${a}+${b}),"0.0"),"")`);
       sh.setInput(r, 4, `=IF(${ok},100*ABS(${a}-${b})/(${a}+${b}),"")`);
-      sh.setInput(r, 5, `=IF(${ok},IF(${a}=${b},"neither",IF(${a}>${b},"first","second")),"")`);
+      sh.setInput(r, 5, `=IF(${ok},IF(ROUND(E${n},1)=0,"neither",IF(${a}>${b},"first","second")),"")`);
     }
     sh.patchStyle({ r1: 1, c1: 3, r2: 30, c2: 5 }, { align: 'center' });
     sh.patchStyle({ r1: 1, c1: 4, r2: 30, c2: 4 }, { numFmt: '0.0' });

@@ -24,7 +24,7 @@ import { isNumberedList, STEP_MARK } from './step-list';
 import { moveItem, structureMover } from './move-structure';
 
 export { isNumberedList };
-import { alignFor, alignOn, fittedLength, justifyFor, labelsOf, lineStart, prefsOf, schemePrefs, resultsFloor, spacing, textGapOn } from './scheme-layout';
+import { alignFor, alignOn, fittedLength, justifyFor, lineStart, numbersOf, prefsOf, schemePrefs, resultsFloor, spacing, textGapOn } from './scheme-layout';
 
 export type ArrowSide = ArrowTextSide;
 export const ARROW_SIDES: ArrowSide[] = ['above', 'below', 'results'];
@@ -222,11 +222,13 @@ function scriptsOf(text: string): { sub: Set<number>; sup: Set<number> } {
     const [, n, el, digit, sign] = m, plus = sign === '+', at = m.index! + n.length + el.length, z = elementNumber(el) ?? 0;
     // (a place on a ring in a list, S2- and S4-linked, is no charge)
     if (!plus && leadsList(text.slice(at + 2, at + 200))) continue;
+    // (H2- in arrow text is H2 and a hyphen or a dash)
+    if (/^[HDT]$/.test(el)) continue;
     if (digitsCountAtoms(el, digit + (plus ? '+' : '-'))) { if (!plus) { sub.add(at); sup.add(at + 1); } }
     else if (plus ? (isMetal(z) && !/^(?:Li|Na|K|Rb|Cs|Ag)$/.test(el)) || /^(?:Si4|Ge4|Sb[35])$/.test(el + digit) : /^(?:S|Se|Te)$/.test(el) && digit === '2') { sub.delete(at); sup.add(at).add(at + 1); }
   }
   // (the sign of an ion with a charge of one, which has no number: [PF6]-, NH4+, Na+)
-  for (const m of text.matchAll(/([A-Za-z\d)\]])(\+(?=\[|\]|\+[\dA-Z[(]|[-−–][A-Za-z]|[A-Z][^\s+]{0,60}[-−–](?=$|[\s,;/)]|\.(?:\s|$)|\((?:aq|s|l|g)\)))|[+\-−–](?=$|[\s,;/)]|\.(?:\s|$)|\((?:aq|s|l|g)\)))/g)) {
+  for (const m of text.matchAll(/([A-Za-z\d)\]])(\+(?=\[|\]|\+\s?(?:[\dA-Z[(]|e[-−–])|[-−–](?:[A-Za-z[]|(?=[,/]|\s+(?:and|or|to)\s))|[A-Z][^\s+]{0,60}[-−–](?=$|[\s,;/)→]|\.(?:\s|$)|\((?:aq|s|l|g)\)))|[+\-−–](?=$|[\s,;/)→]|\.(?:\s|$)|\((?:aq|s|l|g)\)))/g)) {
     const at = m.index! + 1;
     if (!sup.has(at) && singlyCharged(text, at)) sup.add(at);
   }
@@ -236,11 +238,14 @@ function scriptsOf(text: string): { sub: Set<number>; sup: Set<number> } {
 /** Ions with no count in them that a minus after them makes: a word such as "Ph-" or "TBS-" ends in a hyphen instead. */
 const PLAIN_ANIONS: ReadonlySet<string> = new Set(['F', 'Cl', 'Br', 'I', 'OH', 'HO', 'SH', 'HS', 'CN', 'NC', 'SCN', 'NCS', 'OCN', 'NCO', 'OAc', 'AcO', 'OTf', 'TfO', 'OTs', 'TsO', 'OMs', 'MsO', 'OMe', 'MeO', 'OEt', 'EtO', 'OtBu', 'tBuO', 'OPh', 'PhO', 'ClO', 'HCOO', 'PhCOO', 'PhS', 'MeS', 'EtS', 'BArF']);
 
-/** One element with a number and a sign after it, not part of a longer word: Fe3+, N3-. */
-const LONE_ION = notAfter(/(\d{0,2})([A-Z][a-z]?)([2-6])(\+(?=[[\]]|\+[\dA-Z[(]|[-−–][A-Za-z])|[+\-−–](?=$|[\s,;:/)→]|\.(?:\s|$)|\((?:aq|s|l|g)\)))/g, /[A-Za-z\d)\]+\-−–]/);
+/** One element with a number and a sign after it, not part of a longer word: Fe3+, N3-; also after the plus between two reagents, Fe2++Cu2+, and before a hyphen that hangs in a list, Fe2+- and Fe3+-catalyzed. */
+const LONE_ION = notAfter(/(\d{0,2})([A-Z][a-z]?)([2-6])(\+(?=[[\]]|\+\s?(?:[\dA-Z[(]|e[-−–])|[-−–](?:[A-Za-z[]|(?=[,/]|\s+(?:and|or|to)\s)))|[+\-−–](?=$|[\s,;:/)→]|\.(?:\s|$)|\((?:aq|s|l|g)\)))/g, /[A-Za-z\d)\]\-−–]/);
 
 /** A word that "F- and" before it shares its end with: bromoarenes, chlorinated, substituted. (A class of compounds, not a reagent such as chloroform or chlorobenzene.) */
 const SHARED = /^(?:(?:di|tri|tetra|per)?(?:fluoro|chloro|bromo|iodo|halo|cyano|azido|alkoxy)(?:(?:hetero)?ar(?:ene|yl)|alk(?:an|en|yn|yl))|(?:fluorin|chlorin|bromin|iodin|halogen)ated|substituted|containing|bearing)/i;
+
+/** What a list of substituents ends in: "CF3-substituted", "Cl-containing", "OMe-aryl"; not another reagent, MeCN-H2O or Pd-C. */
+const OF_SUBSTITUENTS = /^[^.;\n]{0,80}[-−–](?:(?:di|tri|poly)?substituted|containing|bearing|functionali[sz]ed|(?:hetero)?ar(?:yl|enes?)|alkyl|phenyl|benzenes?|anilines?|styrenes?|pyridines?|toluenes?|phenols?)(?![a-z])/i;
 
 /** Whether what follows a formula and a hyphen carries on a list that shares its last part: " and Cl-substituted", ", Cl- or Br-aryl"; not another ion, " and Cl-". */
 function leadsList(rest: string): boolean {
@@ -270,6 +275,8 @@ function singlyCharged(text: string, at: number): boolean {
     else if (!depth && !/[A-Za-z\d]/.test(c)) break;
     from--;
   }
+  // (an electron of a half-reaction, Fe3+ + e- and 2e-; 1e- is a compound's number with a dash)
+  if (/^(?!1e)\d{0,2}e$/.test(text.slice(from, at))) return text[at] !== '+' && !/[-−–]/.test(text[from - 1] ?? '') && !leadsList(text.slice(at + 1, at + 200));
   const ion = text.slice(from, at).replace(/^\d+(?=[A-Z[(])/, ''), plus = text[at] === '+';
   // (part of a longer word, 4-Cl- and DIBAL-H-: a hyphen)
   if (/[-−–]/.test(text[from - 1] ?? '')) return plus && /(?:^|[^A-Za-z\d])[nst]$/.test(text.slice(Math.max(0, from - 3), from - 1)) && /^(?:Bu|Pr|Pent|Hex|Oct)4[NP]$/.test(ion);
@@ -277,6 +284,8 @@ function singlyCharged(text: string, at: number): boolean {
   // (nor is it after an oxidation state, [Pd(0)]- and)
   if (/^\[[A-Z][a-z]?\((?:0|[IVX]{1,4})\)\]$/.test(ion) && (!plus || ion.endsWith('(0)]'))) return false;
   if (plus) return /^\[.*\]$/.test(ion) ? /[A-Z].*[A-Z\d]/.test(ion) : ONE_PLUS.test(ion);
+  // (nitro, amino and the acyloxy groups are written as their ions are: the hyphen of NO2- and CF3-substituted arenes)
+  if (/^(?:NO2|NH2|CF3(?:SO3|CO2|COO)|CH3(?:CO2|COO)|HCO2|NTf2)$/.test(ion) && text[at] !== '−' && OF_SUBSTITUENTS.test(text.slice(at + 1, at + 200)) && leadsList(text.slice(at + 1, at + 200))) return false;
   if (ONE_MINUS.test(ion) || ion.startsWith('[') && ONE_MINUS.test(ion.slice(1, -1))) return true;
   // (one that may be a name as well: a hyphen before the rest of a list, F- and Cl-substituted or [Pd(PPh3)4]- and [Ni]-catalyzed,
   // and after a name in brackets before any word)
@@ -418,7 +427,7 @@ export function fitArrowToText(doc: Doc, m: Measure, r0: Arrow): void {
     }
     const used = new Set<Item>();
     for (const k of ['reactants', 'products', 'above', 'below'] as const) for (const ref of roles[k]) { const it = find(ref); if (it) used.add(it); }
-    const labels = labelsOf(items, used, doc, bond);
+    const labels = numbersOf(items, used, doc, bond);
     // (and so are the boxes and brackets round them: the longer arrow could reach into one)
     const round = shapesRound(doc, items), beside = textBeside(doc, items, round);
     doc.updateArrow(r.id, fwd ? { head: add(r.head, d) } : { tail: add(r.tail, d) });

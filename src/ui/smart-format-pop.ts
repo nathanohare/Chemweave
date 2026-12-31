@@ -10,7 +10,7 @@ export interface FormatPopOptions {
   /** What the scheme has set. */
   fmt: SmartFormat;
   /** The drawing style's values, shown in empty boxes. */
-  defaults: Required<SmartFormat>;
+  defaults: Required<Omit<SmartFormat, 'byResize'>>;
   /** A cycle's arrows go round its loop, so it has no shortest arrow. */
   cycle: boolean;
   apply(fmt: SmartFormat | undefined): void;
@@ -79,7 +79,7 @@ export function toggleSmartFormat(anchor: HTMLElement, o: FormatPopOptions): voi
   const at = () => (anchor.isConnected ? anchor : [...document.querySelectorAll<HTMLElement>('.sp-gear')].find((b) => b.dataset.for === anchor.dataset.for) ?? anchor);
 
   /** A labelled number box in points: empty follows the drawing style. */
-  const num = (key: Exclude<keyof SmartFormat, 'font' | 'headType'>, label: string, tip: string, disabled = false): HTMLLabelElement => {
+  const num = (key: Exclude<keyof SmartFormat, 'font' | 'headType' | 'byResize'>, label: string, tip: string, disabled = false): HTMLLabelElement => {
     const lab = document.createElement('label');
     lab.className = 'sfp-field';
     lab.title = tip;
@@ -104,6 +104,8 @@ export function toggleSmartFormat(anchor: HTMLElement, o: FormatPopOptions): voi
       if (key === 'textGap') delete fmt.textGapBelow;
       // (and the one size for conditions is the Results text's too: a size of its own kept by a resize goes)
       if (key === 'textSize') delete fmt.resultsSize;
+      // (a size set here is for the whole scheme, no longer the one a resize wrote out)
+      if (fmt.byResize) fmt.byResize = fmt.byResize.filter((k) => k !== key);
       changed();
     });
     const unit = document.createElement('i');

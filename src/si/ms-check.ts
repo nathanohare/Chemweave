@@ -192,7 +192,7 @@ export async function addManuscriptFile(p: SiProject, name: string, bytes: Uint8
     await p.folder.writeBytes(join(MANUSCRIPT_DIR, pick), bytes);
   } catch (e) {
     // (the old one, sent to the Trash for it, comes back: the manuscript keeps the file it had)
-    if (trashed) await p.untrash(trashed, join(MANUSCRIPT_DIR, first)).catch(() => false);
+    if (trashed) await p.untrashOrSay(trashed, join(MANUSCRIPT_DIR, first), [], e);
     throw e;
   }
   return pick;
@@ -404,9 +404,10 @@ export function siCompounds(p: SiProject): [Map<string, SiEntry>, Map<string, st
 }
 
 /**
- * Which SI ID a manuscript ID stands for: the same full ID if the SI has it; else the same ID
+ * Which SI ID a manuscript ID stands for: the same full ID if the SI has it; else its racemate written another way ("(RS)-5" → rac-5);
+ * else the same ID
  * without a stereo prefix that only says racemic or "the enantiomer" ("(±)-5", "rac-5", "ent-5"
- * → 5); else the ID without any stereo prefix, if exactly one SI ID is so. Otherwise the
+ * → 5); else the ID without any stereo prefix, if exactly one SI ID is so and its prefix doesn't say another thing. Otherwise the
  * manuscript ID itself (not in the SI).
  */
 export function resolver(keysIn: Iterable<string>): (label: string) => string {
@@ -417,13 +418,24 @@ export function resolver(keysIn: Iterable<string>): (label: string) => string {
     if (!byBase.has(b)) byBase.set(b, new Set());
     byBase.get(b)!.add(k);
   }
+  // (each racemate by its ID without what says so; null where the SI has two written differently)
+  const racemic = (k: string) => !k.startsWith('ent-') && P.idWithoutRac(k) !== k;
+  const racemates = new Map<string, string | null>();
+  for (const k of keys) if (racemic(k)) { const b = P.idWithoutRac(k); racemates.set(b, racemates.has(b) ? null : k); }
   return (label) => {
     const key = P.idKey(label);
     if (keys.has(key)) return key;
     const noRac = P.idWithoutRac(label);
+    // (the SI's racemate, however each writes it: (RS)-3 is its rac-3, not its 3)
+    const same = racemic(key) ? racemates.get(noRac) : undefined;
+    // (but (1RS,2SR)-3 is not its (1RS,2RS)-3, a diastereomer)
+    const hands = same ? [P.racemateHands(key), P.racemateHands(same)] : [];
+    if (hands[0] && hands[1] && hands[0] !== hands[1]) return key;
+    if (same) return same;
     if (keys.has(noRac)) return noRac;
     const found = byBase.get(P.idBase(label)) ?? new Set();
-    return found.size === 1 ? [...found][0] : key;
+    // (nor is (aS)-3a the SI's (aR)-3a: its other hand)
+    return found.size === 1 && !P.stereoDiffers(key, [...found][0]) ? [...found][0] : key;
   };
 }
 
@@ -564,6 +576,7 @@ function drRange(text: string): [number, number] {
   const [, as, bs] = ratioText(text)!;
   const a = parseFloat(as), b = parseFloat(bs), ha = half(as), hb = half(bs);
   if (b === 1) return [a - ha, a + ha];
+  if (a === 1) return [1 / (b + hb), 1 / Math.max(b - hb, 1e-9)];
   return [(a - ha) / (b + hb), (a + ha) / Math.max(b - hb, 1e-9)];
 }
 
@@ -602,7 +615,8 @@ export function sameDr(a: string, b: string): boolean {
   if (ra[1] === rb[1] && ra[2] === rb[2]) return true;
   const x = ra[1] / ra[2], y = rb[1] / rb[2];
   // the same format: must be the same ratio (90:10 is 18:2, but 91:9 is not 90:10)
-  if ((ra[2] === 1) === (rb[2] === 1)) return Math.abs(x - y) <= 1e-9 * Math.max(x, y);
+  const toOne = (r: readonly unknown[]): boolean => r[1] === 1 || r[2] === 1;
+  if (toOne(ra) === toOne(rb)) return Math.abs(x - y) <= 1e-9 * Math.max(x, y);
   if (Math.abs(x - y) <= 0.02 * Math.max(x, y)) return true;
   const [loA, hiA] = drRange(a), [loB, hiB] = drRange(b);
   return loA <= hiB && loB <= hiA;

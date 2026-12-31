@@ -150,6 +150,10 @@ export class CanvasKeys {
     this.overlay.style.cursor = g.part === 'move' ? 'move' : g.corner === 2 ? 'nwse-resize' : 'nesw-resize';
   }
 
+  /** Call off the drag going on: its slide is being put away (another slide, tab or view). */
+  drop(): void { this.dropDrag?.(); }
+  private dropDrag: (() => void) | null = null;
+
   private down(e: PointerEvent): void {
     if (e.button !== 0) return;
     const deck = this.hooks.deck();
@@ -182,6 +186,7 @@ export class CanvasKeys {
       removeEventListener('pointermove', move, true);
       removeEventListener('pointerup', up, true);
       removeEventListener('pointercancel', cancel, true);
+      this.dropDrag = null;
       const l = this.live;
       this.live = null;
       return l;
@@ -198,5 +203,6 @@ export class CanvasKeys {
     addEventListener('pointermove', move, true);
     addEventListener('pointerup', up, true);
     addEventListener('pointercancel', cancel, true);
+    this.dropDrag = cancel;
   }
 }

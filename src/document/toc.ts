@@ -13,7 +13,7 @@ import { COMPOUND, fieldTexts, ownParagraph, styleOf, type DocObject, type DocTe
 import { SEQ_HIDDEN_TEXT } from './seq-hidden';
 import { outsideQuotes } from './index-toa';
 import { mathParts } from './math';
-import { parseRev } from './revisions';
+import { allTexts, parseRev } from './revisions';
 import { pushAll } from '../io/min-max';
 
 export interface TocEntry {
@@ -30,6 +30,8 @@ export interface TocEntry {
   runs?: EntryRun[];
   /** Of a caption in a table, the cell it is in (of the outermost table): its row can be on a later page than the paragraph the table is in. */
   at?: InnerPlace;
+  /** The paragraph of that cell it is, for one right in it and not in a table inside. */
+  line?: number;
 }
 /** A piece of an entry's text on its line, or below or above it. */
 export type EntryRun = { text: string; sub?: true; sup?: true };
@@ -51,10 +53,11 @@ function lineRuns(runs: TextRun[], objects: DocText['objects'], shown: (r: TextR
     if (last && !!last.sub === (at === 'sub') && !!last.sup === (at === 'sup')) last.text += text;
     else out.push({ text, ...(at ? { [at]: true } : {}) });
   };
-  for (const r of runs) {
+  const partsOf = rt.formulaReader(runs);
+  for (const [k, r] of runs.entries()) {
     const o = r.obj === undefined ? undefined : objects[r.obj];
     if (o?.kind === 'math') for (const p of mathParts(o.tex)) add(p.text, p.pos ?? (r.sub ? 'sub' : r.sup ? 'sup' : null));
-    else if (r.obj === undefined && r.formula && !r.sub && !r.sup) for (const p of rt.formulaPartsIn(runs, r)) add(p.text, p.pos === 'base' ? null : p.pos);
+    else if (r.obj === undefined && r.formula && !r.sub && !r.sup) for (const p of partsOf(k)) add(p.text, p.pos === 'base' ? null : p.pos);
     else add(shown(r), r.sub ? 'sub' : r.sup ? 'sup' : null);
   }
   const last = out[out.length - 1];
@@ -148,6 +151,57 @@ export function tocMarkPara(name: string): number {
   return m ? Number(m[1]) - 100000000 : -1;
 }
 
+/** The bookmark an entry's line links to: its paragraph's, or for a caption in a table's cell one of its own there, so that each of a table's captions is gone to. */
+export function entryMark(e: TocEntry): string {
+  if (!e.at?.cell || e.line === undefined) return tocMark(e.para);
+  // (digits alone after _Toc, as Word's own names have, and no longer than the 40 characters it takes)
+  const parts = [[e.para, 8], [e.at.id, 7], [e.at.cell.r, 5], [e.at.cell.c, 5], [e.line, 5]].map(([n, wide]) => String(n).padStart(wide, '0'));
+  return `_Toc2${parts.join('')}`;
+}
+/** The paragraph and the place in a table's cell that a bookmark made by entryMark names, or null. */
+export function entryMarkPlace(name: string): { para: number; inner: InnerPlace } | null {
+  const m = /^_Toc2(\d{8})(\d{7})(\d{5})(\d{5})(\d{5})$/i.exec(name);
+  return m ? { para: Number(m[1]), inner: { id: Number(m[2]), cell: { r: Number(m[3]), c: Number(m[4]) }, para: Number(m[5]) } } : null;
+}
+/** A document just read without those bookmarks that nothing but a table of figures links to: it makes them again from where the captions are when it is saved. */
+export function withoutEntryMarks(t: DocText): void {
+  const ours = (p: ParaStyle | undefined) => !!p?.marks?.some((m) => entryMarkPlace(m));
+  if (!Object.values(t.objects).some((o) => o?.kind === 'table' && o.table.rows.some((row) => row.some((c) => c.paras?.some(ours))))) return;
+  const used = new Set<string>();
+  for (const { runs } of allTexts(t)) for (const r of runs) if (r.link?.startsWith('#')) used.add(r.link.slice(1).toLowerCase());
+  for (const o of Object.values(t.objects)) if (o?.kind === 'field' && o.target) used.add(o.target.toLowerCase());
+  const bare = (p: ParaStyle): ParaStyle => {
+    if (!ours(p)) return p;
+    const { marks, ...rest } = p, left = marks!.filter((m) => !entryMarkPlace(m) || used.has(m.toLowerCase()));
+    return left.length ? { ...rest, marks: left } : rest;
+  };
+  for (const [id, o] of Object.entries(t.objects)) if (o?.kind === 'table') t.objects[Number(id)] = { ...o, table: { ...o.table, rows: o.table.rows.map((row) => row.map((c) => (c.paras?.some(ours) ? { ...c, paras: c.paras.map(bare) } : c))) } };
+}
+/** The document with those bookmarks in the cells of the tables whose captions `entries` lists, for a file. */
+export function withEntryMarks(t: DocText, entries: TocEntry[]): DocText {
+  const at = new Map<number, Map<string, Map<number, string>>>();
+  for (const e of entries) {
+    if (!e.at?.cell || e.line === undefined) continue;
+    let cells = at.get(e.at.id);
+    if (!cells) at.set(e.at.id, (cells = new Map()));
+    const key = `${e.at.cell.r} ${e.at.cell.c}`, lines = cells.get(key);
+    if (lines) lines.set(e.line, entryMark(e)); else cells.set(key, new Map([[e.line, entryMark(e)]]));
+  }
+  if (!at.size) return t;
+  const objects = { ...t.objects };
+  for (const [id, cells] of at) {
+    const o = objects[id];
+    if (o?.kind !== 'table') continue;
+    objects[id] = { ...o, table: { ...o.table, rows: o.table.rows.map((row, r) => row.map((cell, c) => {
+      const lines = cells.get(`${r} ${c}`);
+      if (!lines) return cell;
+      const paras = fitParas(cell.paras, splitParagraphs(cell.runs).length).map((p, i) => { const mark = lines.get(i); return mark && !p.marks?.includes(mark) ? { ...p, marks: [...(p.marks ?? []), mark] } : p; });
+      return { ...cell, paras };
+    })) } };
+  }
+  return { ...t, objects };
+}
+
 /** How far each level of the contents is indented (Word's 0.15 in a level). */
 export const TOC_INDENT = 11;
 
@@ -212,7 +266,7 @@ export function tocLines(entries: TocEntry[], pageOf: (para: number, e: TocEntry
   for (const l of links ? lines : []) {
     const e = entries[l.para];
     if (!e || e.left) continue;
-    const link = `#${tocMark(e.para)}`;
+    const link = `#${entryMark(e)}`;
     l.pieces = l.pieces.map((g) => ({ ...g, link }));
   }
   return lines;
@@ -244,7 +298,7 @@ export const captionSwitch = (name: string): string => name.replace(/["\\\u201c\
  * when it names none.
  */
 export function captionLabelOf(switches: string): string | null {
-  for (const m of switches.matchAll(/\\c\s([^"\\]*)(?:"([^"\\]*)("\s*)?)?(?=\\|$)/gi)) {
+  for (const m of switches.matchAll(/\\c(?:\s|(?="))([^"\\]*)(?:"([^"\\]*)("[\s"]*)?)?(?=\\|$)/gi)) {
     const [, bare, quoted, closed] = m;
     // "Figure" (the closing quote may be missing)
     if (quoted !== undefined && !bare.trim() && (quoted || closed !== undefined)) return quoted.trim();
@@ -342,7 +396,7 @@ export function tofEntries(t: DocText, name: string, shown?: Map<number, string>
   // (each table once: a damaged file's table may hold itself)
   const seen = new Set<number>();
   // the captions in a text: the document's own, or a table cell's (`at`: the document's paragraph the table is in, and the cell)
-  const walk = (text: TextRun[], paras: ParaStyle[] | undefined, at?: { para: number; inner: InnerPlace }): void => {
+  const walk = (text: TextRun[], paras: ParaStyle[] | undefined, at?: { para: number; inner: InnerPlace; deep?: boolean }): void => {
     if (at && !text.some((r) => r.obj !== undefined)) return;
     const runs = splitParagraphs(text);
     // (a caption's line after a line break, Shift+Enter, is one paragraph with it, as in the contents: one entry, a space between)
@@ -353,14 +407,14 @@ export function tofEntries(t: DocText, name: string, shown?: Map<number, string>
         // fields show what they show in the text; figures in the paragraph are left out
         const line = lineRuns(pr, t.objects, (r) => (r.obj === undefined ? r.text : (texts.get(r.obj) ?? '').repeat(r.text.length)).split(SEQ_HIDDEN_TEXT).join(''));
         // (a paragraph of nothing but zero width characters, as a hidden caption number leaves, is empty, spaces between them too)
-        if (anythingShown(line.text)) out.push({ level: 1, ...line, para: at?.para ?? lines[0], ...(at ? { at: at.inner } : {}) });
+        if (anythingShown(line.text)) out.push({ level: 1, ...line, para: at?.para ?? lines[0], ...(at ? { at: at.inner, ...(at.deep || at.inner.id > 9_999_999 || lines[0] > 99_999 ? {} : { line: lines[0] }) } : {}) });
       }
       // the tables in this paragraph, a table inside a cell too
       for (const [i, k] of lines.entries()) for (const r of runs[k]) {
         const id = r.obj ?? -1, o = parseRev(r.rev)?.kind === 'del' ? undefined : t.objects[id];
         if (o?.kind !== 'table' || seen.has(id)) continue;
         seen.add(id);
-        o.table.rows.forEach((row, r) => row.forEach((cell, c) => walk(cell.runs, cell.paras, at ?? { para: lines[i], inner: { id, cell: { r, c }, para: 0 } })));
+        o.table.rows.forEach((row, r) => row.forEach((cell, c) => walk(cell.runs, cell.paras, at ? { ...at, deep: true } : { para: lines[i], inner: { id, cell: { r, c }, para: 0 } })));
       }
     }
   };

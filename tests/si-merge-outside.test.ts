@@ -770,6 +770,19 @@ describe('damaged and hostile files', () => {
   it('a history that says someone replaced what they had not seen', () => {
     damaged(changed(saved().files, (o) => { const e = o.entries.find((x: any) => x.who === 'a'); e.changes[0].over.push('b.1'); }));
   });
+  it('a history that says a field now empty was a list or an object of parts', () => {
+    const [a, b, t] = team(fixture(), 'a', 'b', 's');
+    for (const value of ['', ' ']) a.compound(C, (o) => { o.values.mp = { value }; }).save();
+    b.text(b.path(C, 'structure.mol'), (x) => `${x}1`).save(); t.get(b).get(a);
+    const files = new Map([...shared(t), ...historyFiles(t.h, t.blobs)]), count = (f: Files): number => openHistory(f).history.state.conflicts.length;
+    const was = count(files);
+    for (const said of ['@list', '@obj']) {
+      let n = 0;
+      const crafted = changed(files, (o) => { for (const e of o.entries) for (const c of e.changes ?? []) if (/mp$/.test(c.key) && !n++) c.after = said; });
+      expect(n).toBeGreaterThan(1);
+      expect(count(crafted), said).toBeGreaterThanOrEqual(was);
+    }
+  });
   it('a history with a text where a value belongs', () => {
     damaged(changed(saved().files, (o) => { o.entries[0].exact = [[o.entries[0].changes[0].key.replace(/#.*/, '#/bad'), null, 'text', 'NOT JSON']]; }));
   });

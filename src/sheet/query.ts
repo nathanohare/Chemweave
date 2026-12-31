@@ -4,6 +4,7 @@
 // steps are kept with the workbook, so Refresh reads the data again and runs the same steps on
 // it. Everything here is pure: reading the file or page is the caller's job.
 
+import { idAfter } from './file-ids';
 import { MAX_BLOCK } from './args';
 import { MAX_COLS } from './refs';
 import { readWithUnit } from './units';
@@ -81,7 +82,7 @@ export function newQueryId(): number {
   return nextQueryId++;
 }
 export function seenQueryId(id: number): void {
-  if (id >= nextQueryId) nextQueryId = id + 1;
+  nextQueryId = idAfter(nextQueryId, id);
 }
 
 /** A name for a new query, from its source's name, not yet used ("Reactions", "Reactions (2)"). */

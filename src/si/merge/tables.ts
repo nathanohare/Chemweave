@@ -166,15 +166,45 @@ const NAMES = /\b(compounds?|cpds?|names?|numbers?|no|substrates?|products?|reag
 /** Which columns have names in them, one at least, or can have (any, in a table without headings). */
 const wordedIn = (cells: Cells, heads: number, at: readonly number[]): boolean[] => at.map((j) => j >= 0 && (!heads || cells.slice(0, heads).some((r) => NAMES.test(saysOf(r[j]))) || cells.slice(heads).some((r) => isWorded(r[j]))));
 
+/**
+ * The rows that can be headings over each row. Of several that say one thing only, one after another, those are the first and the
+ * last, and in between only those that are surely headings (none else: that would be a list of names): one joined over the whole
+ * row, or a label of a kind there are several of, or one with fuller rows under it ("Method B" and "Method A"). Over such a row itself: the first of those it is among, and
+ * the last row above with fuller ones under it, unless it has some too. None where all rows say one thing only.
+ */
+function headingsOver(a: Read, heads: number, cells: Cells): number[][] {
+  const out: number[][] = a.sole.map(() => []), body = a.own.flatMap((r, i) => (i >= heads && r.some((t) => t) ? [i] : [])), isSole = (k: number): boolean => k >= 0 && k < body.length && a.sole[body[k]] >= 0;
+  if (body.every((_, k) => isSole(k))) return out;
+  // (the word of a label, "Method" of "Method B": one letter, number or Roman number after it, not a second word, as names have that start alike)
+  const wordOf = (i: number, c = a.sole[i]): string => /^(\p{L}{2,40})[\s.:-]{1,4}(?:\p{L}|\d{1,3}|[ivx]{2,5})(?![\p{L}\d])/u.exec(saysOf(cells[i][c]))?.[1] ?? '';
+  // (labels of a kind that fuller rows have too, or that stand one after another, are names, as "Compound 4")
+  const labels = body.map((i, k) => (isSole(k) ? wordOf(i) : '')), names = new Set(body.flatMap((i, k) => (isSole(k) ? (labels[k] && labels[k] === labels[k + 1] ? [labels[k]] : []) : cells[i].map((_t, c) => wordOf(i, c)))));
+  // (one over fuller rows, or several of the kind)
+  const words = new Set(labels.filter((w, k) => w && !names.has(w) && ((!isSole(k - 1) && k + 1 < body.length && !isSole(k + 1)) || labels.indexOf(w) !== labels.lastIndexOf(w))));
+  const isSure = (i: number): boolean => words.has(wordOf(i)) || (cells[i].length > 1 && coveredIn(cells[i]).filter((x) => x).length === cells[i].length - 1);
+  let first = -1, heading = -1, from = -1, end = -1, sure: number[] = [], within: number[] = [];
+  body.forEach((i, k) => {
+    if (!isSole(k)) { if (heading >= 0) out[i] = [...new Set([from, ...within, heading])]; return; }
+    if (!isSole(k - 1)) { first = i; sure = []; for (end = k; isSole(end + 1);) end++; }
+    // (the nearest one: those before it are over other rows)
+    const near = sure.slice(-1);
+    out[i] = [...new Set([...(first === i ? [] : [first]), ...near, ...(end + 1 < body.length || heading < 0 ? [] : [heading])])];
+    if (k === end && end + 1 < body.length) { heading = i; from = first; within = near; }
+    if (isSure(i)) sure.push(i);
+  });
+  return out;
+}
+
 /** What the rows of a table are known by: for one, what it is about besides what it says itself in the columns `isThere` (cells as texts, for the reader), and the rows and columns that say so. */
 export function knownBy(cells: Cells, heads: number, isThere: (c: number) => boolean): (i: number) => { about: string[]; rows: number[]; cols: number[] } {
   const n = cells[0]?.length ?? 0, all = Array.from({ length: n }, (_, c) => c), a = readOf(cells, heads, all, wordedIn(cells, heads, all));
+  const under = headingsOver(a, heads, cells);
   return (i) => {
     const above = a.sources[i].filter((x) => x.isName), said = all.filter((c) => a.own[i][c] && !isThere(c)), over = a.over[i], isUnder = over >= 0 && a.sole[i] < 0;
     return {
       about: [...(!isUnder ? [] : [cells[over][a.sole[over]]]), ...above.map((x) => cells[x.row][x.col]), ...said.map((c) => cells[i][c])],
-      rows: [...new Set([...(over < 0 ? [] : [over]), ...above.map((x) => x.row)])],
-      cols: [...new Set([...said, ...above.map((x) => x.col).filter((c) => !isThere(c)), ...(over < 0 || isThere(a.sole[over]) ? [] : [a.sole[over]])])],
+      rows: [...new Set([...under[i], ...above.map((x) => x.row)])],
+      cols: [...new Set([...said, ...above.map((x) => x.col).filter((c) => !isThere(c)), ...under[i].map((r) => a.sole[r]).filter((c) => !isThere(c))])],
     };
   };
 }

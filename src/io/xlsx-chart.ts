@@ -5,12 +5,12 @@
 
 import { parseNoDoctype } from './xml';
 import { MAX_ROWS, MAX_COLS } from '../sheet/refs';
-import { customDash, dmlFraction } from './dml-color';
+import { customDash, dmlFraction, opacityOf } from './dml-color';
 import { COLOR_TURNS, groundScheme } from './chart-theme';
 import { drawingColour } from './xlsx-print';
-import { xml, xmlAttr, hex6, kid, kids, onOff, emuOf, type Package, bareFormula } from './ooxml';
+import { xml, xmlAttr, hex6, szOf, kid, kids, onOff, emuOf, type Package, bareFormula } from './ooxml';
 import type { Chart, ChartAxis, ChartKind, Series, SeriesData, SeriesFit, ErrorBars, MarkerShape, Bins, BoxOptions } from '../sheet/chart';
-import { chartInk, MAX_LEVEL_CHARS, MAX_LEVEL_LABELS, nameIsRef, catTexts, pieShareFormat, seenChartId, isChartEx, hasLevels, doughnutHole, holeSize, comboAs, onSecondAxis, titleMarkup, titleRunsOf, type TitleRun } from '../sheet/chart';
+import { chartInk, MAX_LEVEL_CHARS, MAX_LEVEL_LABELS, nameIsRef, catTexts, pieShareFormat, seenChartId, isChartEx, hasLevels, doughnutHole, holeSize, sliceAngle, comboAs, onSecondAxis, titleMarkup, titleRunsOf, type TitleRun } from '../sheet/chart';
 import type { FitKind } from '../sheet/fit';
 import { percentAxis, percentStacked, textRuns } from '../render/chart-draw';
 
@@ -83,14 +83,14 @@ function titleParas(text: string, own: readonly TitleRun[] | undefined, sizePt: 
   for (const r of runs) {
     if (r.text === '\n') { paras.push(''); continue; }
     const base = r.sub ? ' baseline="-25000"' : r.sup ? ' baseline="30000"' : '';
-    paras[paras.length - 1] += `<a:r><a:rPr lang="en-US" sz="${Math.round(sizePt * 100)}" b="${(r.bold ?? bold) ? 1 : 0}"${r.italic ? ' i="1"' : ''}${r.underline ? ' u="sng"' : ''}${base}/><a:t>${xml(r.text)}</a:t></a:r>`;
+    paras[paras.length - 1] += `<a:r><a:rPr lang="en-US" sz="${szOf(sizePt)}" b="${(r.bold ?? bold) ? 1 : 0}"${r.italic ? ' i="1"' : ''}${r.underline ? ' u="sng"' : ''}${base}/><a:t>${xml(r.text)}</a:t></a:r>`;
   }
   return paras;
 }
 
 /** Text with k_{obs} and s^{-1} as runs set lower and higher, and a file's own looks kept (titleParas). */
 function richText(text: string, sizePt: number, bold = false, own?: readonly TitleRun[]): string {
-  const def = `<a:pPr><a:defRPr sz="${Math.round(sizePt * 100)}" b="${bold ? 1 : 0}"/></a:pPr>`;
+  const def = `<a:pPr><a:defRPr sz="${szOf(sizePt)}" b="${bold ? 1 : 0}"/></a:pPr>`;
   return `<c:tx><c:rich><a:bodyPr/><a:lstStyle/>${titleParas(text, own, sizePt, bold).map((p) => `<a:p>${def}${p}</a:p>`).join('')}</c:rich></c:tx>`;
 }
 
@@ -227,8 +227,10 @@ function serXml(c: Chart, s: Series, i: number, d: SeriesData | undefined, kind:
   // (labels give a number to 10 figures, cellLabel)
   const isNumber = (t: string, x: number) => Number.isFinite(x) && t.trim() !== '' && Math.abs(Number(t) - x) <= 1e-9 * Math.max(1, Math.abs(x));
   const catNumbers = s.x && d ? d.cats.every((t, j) => t === '' || isNumber(t, xs[j])) : false;
+  // (x values that are all text are written as text, as Excel does; ECMA-376 Part 1, 21.2.2.234, xVal takes a strRef)
+  const xText = (scatter || bubble) && !!d?.words;
   // (labels in several levels go back as such, while the categories are still the block's innermost level: chartData)
-  const cat = s.x ? (!scatter && !bubble && s.xLevels && d?.levels?.length ? multiLvlStrRef(s.xLevels, catTexts(d), d.levels) : scatter || bubble || catNumbers ? numRef(s.x, xs, scatter && s.labelX ? d?.fmts : d?.catFmt) : strRef(s.x, d ? catTexts(d) : [])) : '';
+  const cat = s.x ? (!scatter && !bubble && s.xLevels && d?.levels?.length ? multiLvlStrRef(s.xLevels, catTexts(d), d.levels) : (scatter || bubble) && !xText || catNumbers ? numRef(s.x, xs, scatter && s.labelX ? d?.fmts : d?.catFmt) : strRef(s.x, d ? catTexts(d) : [])) : '';
   const head = `${v('idx', i)}${v('order', i)}${name}${sp}`;
   if (bubble) {
     const sizes = `<c:bubbleSize>${numRef(s.size, d?.sizes ?? ys.map(() => 1))}</c:bubbleSize>`;
@@ -338,8 +340,8 @@ export function chartXml(c: Chart, data: SeriesData[], inTheme = false): string 
     }
     case 'pie':
       plot = doughnutHole(c) === undefined
-        ? `<c:pieChart>${v('varyColors', true)}${all('pie')}${v('firstSliceAng', 0)}</c:pieChart>`
-        : `<c:doughnutChart>${v('varyColors', true)}${all('pie')}${v('firstSliceAng', 0)}${v('holeSize', doughnutHole(c)!)}</c:doughnutChart>`;
+        ? `<c:pieChart>${v('varyColors', true)}${all('pie')}${v('firstSliceAng', sliceAngle(c.firstSlice))}</c:pieChart>`
+        : `<c:doughnutChart>${v('varyColors', true)}${all('pie')}${v('firstSliceAng', sliceAngle(c.firstSlice))}${v('holeSize', doughnutHole(c)!)}</c:doughnutChart>`;
       break;
   }
   // Excel's automatic title, as the file had it
@@ -351,7 +353,7 @@ export function chartXml(c: Chart, data: SeriesData[], inTheme = false): string 
     `<c:chart>${titleXml(c.title, c.titleSize ? c.titleSize * 0.75 : sizePt * 1.4, false, c.titleRuns)}${autoTitle === 'title' ? '<c:title><c:overlay val="0"/></c:title>' : ''}${v('autoTitleDeleted', !c.title && !autoTitle)}<c:plotArea><c:layout/>${plot}</c:plotArea>${legend}` +
     `${v('plotVisOnly', !c.showHidden)}${v('dispBlanksAs', 'gap')}</c:chart>` +
     `<c:spPr>${bg}${border}</c:spPr>` +
-    `<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${Math.round(sizePt * 100)}">${fill(chartInk(c))}${c.font ? `<a:latin typeface="${xml(c.font)}"/>` : ''}</a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr>` +
+    `<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${szOf(sizePt)}">${fill(chartInk(c))}${c.font ? `<a:latin typeface="${xml(c.font)}"/>` : ''}</a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr>` +
     `</c:chartSpace>`;
 }
 
@@ -359,7 +361,7 @@ export function chartXml(c: Chart, data: SeriesData[], inTheme = false): string 
 
 /** Text with sub- and superscripts, in a newer chart's own form. */
 function richEx(text: string, sizePt: number, own?: readonly TitleRun[]): string {
-  const def = `<a:pPr algn="ctr"><a:defRPr sz="${Math.round(sizePt * 100)}" b="0"/></a:pPr>`;
+  const def = `<a:pPr algn="ctr"><a:defRPr sz="${szOf(sizePt)}" b="0"/></a:pPr>`;
   return `<cx:tx><cx:rich><a:bodyPr rot="0" spcFirstLastPara="1" vertOverflow="ellipsis" vert="horz" wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" anchor="ctr" anchorCtr="1"/><a:lstStyle/>${titleParas(text, own, sizePt, false).map((p) => `<a:p>${def}${p}</a:p>`).join('')}</cx:rich></cx:tx>`;
 }
 
@@ -412,7 +414,7 @@ export function chartExXml(c: Chart, data: SeriesData[], inTheme = false): strin
     `<cx:chartData>${blocks}</cx:chartData>` +
     `<cx:chart>${title(c.title, c.titleSize ? c.titleSize * 0.75 : sizePt * 1.4, c.titleRuns)}<cx:plotArea><cx:plotAreaRegion>${sers}</cx:plotAreaRegion>${axes}</cx:plotArea>${legend}</cx:chart>` +
     `<cx:spPr>${bg}${border}</cx:spPr>` +
-    `<cx:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${Math.round(sizePt * 100)}">${fill(chartInk(c))}${c.font ? `<a:latin typeface="${xml(c.font)}"/>` : ''}</a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p></cx:txPr>` +
+    `<cx:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${szOf(sizePt)}">${fill(chartInk(c))}${c.font ? `<a:latin typeface="${xml(c.font)}"/>` : ''}</a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p></cx:txPr>` +
     `</cx:chartSpace>`;
 }
 
@@ -575,13 +577,13 @@ const withEq = (f: string | null | undefined) => (f ? `=${f.trim().replace(/^=/,
 function readTitle(t: Element | null): { title?: string; runs?: TitleRun[]; size?: number } {
   const rich = kid(t, 'tx', 'rich');
   // (its text size in points: its first run's, or its paragraph's, or the title's own text settings')
-  const szOf = (el: Element | null) => { const v = Number(el?.getAttribute('sz') ?? NaN); return v > 0 ? v / 100 : undefined; };
-  let size = szOf(kid(t, 'txPr', 'p', 'pPr', 'defRPr'));
+  const sizeIn = (el: Element | null) => { const v = Number(el?.getAttribute('sz') ?? NaN); return v > 0 ? v / 100 : undefined; };
+  let size = sizeIn(kid(t, 'txPr', 'p', 'pPr', 'defRPr'));
   if (rich) {
     const runs: TitleRun[] = [];
     let more = false;
     const firstP = kid(rich, 'p');
-    size = szOf(kid(kid(firstP, 'r'), 'rPr')) ?? szOf(kid(firstP, 'pPr', 'defRPr')) ?? size;
+    size = sizeIn(kid(kid(firstP, 'r'), 'rPr')) ?? sizeIn(kid(firstP, 'pPr', 'defRPr')) ?? size;
     kids(rich, 'p').forEach((p, i) => {
       if (i) { runs.push({ text: '\n' }); more = true; }
       // a run's look is its own, or its paragraph's (a:pPr/a:defRPr)
@@ -649,13 +651,20 @@ const paintIn = (el: Element | null): { color?: string; scheme?: string } | null
   return color ? { color } : { scheme: schemeOf(kid(of, 'schemeClr')) };
 };
 
+/** A gradient's colors by how much of it each is: from the place of the one before to that of the next, half of each stretch (20.1.8.36 gs, the place along it). */
+const gradientShares = (gradient: Element): { of: Element; much: number }[] => {
+  const stops = kids(kid(gradient, 'gsLst'), 'gs').map((of) => ({ of, at: Math.min(1, Math.max(0, dmlFraction(of.getAttribute('pos'), 0))) })).sort((a, b) => a.at - b.at);
+  // (before the first and past the last, it is all theirs)
+  return stops.map(({ of, at }, i) => ({ of, much: (i ? (at - stops[i - 1].at) / 2 : at) + (i < stops.length - 1 ? (stops[i + 1].at - at) / 2 : 1 - at) }));
+};
+
 /** The one color that stands for a chart's background, which its text has to show on: a gradient's or a pattern's colors mixed (a pattern's foreground by its share, pct20: 20.1.10.33 ST_PresetPatternVal). */
 const groundIn = (sp: Element | null): string | undefined => {
   const gradient = kid(sp, 'gradFill'), pattern = kid(sp, 'pattFill');
   if (!gradient && !pattern) return paintIn(sp)?.color;
   // (no share is past the whole, whatever a file says)
   const share = Math.min(100, Number(/^pct(\d+)$/.exec(pattern?.getAttribute('prst') ?? '')?.[1] ?? 30)) / 100;
-  const parts = gradient ? kids(kid(gradient, 'gsLst'), 'gs').map((of) => ({ of, much: 1 })) : [{ of: kid(pattern, 'fgClr'), much: share }, { of: kid(pattern, 'bgClr'), much: 1 - share }];
+  const parts = gradient ? gradientShares(gradient) : [{ of: kid(pattern, 'fgClr'), much: share }, { of: kid(pattern, 'bgClr'), much: 1 - share }];
   const sum = [0, 0, 0];
   let all = 0;
   for (const { of, much } of parts) {
@@ -669,8 +678,10 @@ const groundIn = (sp: Element | null): string | undefined => {
 
 /** A chart's background: none (also a color with nothing of it showing), a color (white is what one without has), or one of the theme, kept as that (Chart.backgroundScheme). */
 const setGround = (chart: Chart, sp: Element | null): void => {
-  const solid = kid(sp, 'solidFill'), alpha = kid(kids(solid)[0] ?? null, 'alpha')?.getAttribute('val');
-  if (kid(sp, 'noFill') || (alpha && dmlFraction(alpha, 1) <= 0)) { chart.background = 'none'; return; }
+  const solid = kid(sp, 'solidFill'), pattern = kid(sp, 'pattFill');
+  const colors = (solid ? [solid] : pattern ? ['fgClr', 'bgClr'].map((n) => kid(pattern, n)) : kids(kid(sp, 'gradFill', 'gsLst'), 'gs')).map((x) => (x ? kids(x)[0] : undefined));
+  // (all of it see-through, a gradient at every stop, a pattern in both its colors)
+  if (kid(sp, 'noFill') || (colors.length && colors.every((c) => c && opacityOf(c) <= 0))) { chart.background = 'none'; return; }
   const color = groundIn(sp), scheme = color || !solid ? undefined : paintIn(sp)?.scheme;
   if (color && color !== '#ffffff') chart.background = color;
   else if (scheme) chart.backgroundScheme = scheme;
@@ -976,6 +987,10 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   if (kind === 'scatter' || kind === 'line') chart.y.grid = chart.y.grid ?? false;
   if (y2Ax) chart.y2 = readAxis(y2Ax);
   if (kind === 'radar' && val(main, 'radarStyle') === 'filled') chart.filled = true;
+  // (a 3-D pie is turned by its view: rotY, ECMA-376 Part 1, 21.2.2.157)
+  const view = main.localName === 'pie3DChart' ? kid(ch, 'view3D') : main;
+  const turn = kind === 'pie' && view ? sliceAngle(numVal(view, main === view ? 'firstSliceAng' : 'rotY')) : 0;
+  if (turn) chart.firstSlice = turn;
   if (main.localName === 'doughnutChart') {
     // (a size with no value, or one that is no number, is the schema's 10; with no size at all, the usual half)
     const el = kid(main, 'holeSize'), n = parseFloat(el?.getAttribute('val') ?? '');

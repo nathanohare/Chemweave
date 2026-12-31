@@ -11,22 +11,31 @@ export class RepeatRoom {
   /** The parts that turned out not to be readable: known, so no other use reads one again. */
   readonly damaged = new Set<string>();
 
-  constructor(private left: number) {}
+  /** What is left; one for all the files that share it (shared()). */
+  room: { left: number };
+  constructor(left: number) { this.room = { left }; }
+
+  /** The same room for another file embedded in this one, whose parts have names of their own. */
+  shared(): RepeatRoom {
+    const of = new RepeatRoom(0);
+    of.room = this.room;
+    return of;
+  }
 
   /** Whether the part named `key` may be used in one more place: the first time always, then while there is room. `cost` is what one use makes. */
   may(key: string, cost: () => number): boolean {
     const once = this.costs.get(key);
     if (once === undefined) { this.costs.set(key, 1 + cost()); return true; }
-    if (once > this.left) return false;
-    this.left -= once;
+    if (once > this.room.left) return false;
+    this.room.left -= once;
     return true;
   }
 
   /** The same for several parts used together: all of them, or none, which takes no room. */
   mayAll(keys: readonly string[], cost: (key: string) => number): boolean {
     const again = keys.reduce((n, k) => n + (this.costs.get(k) ?? 0), 0);
-    if (again > this.left) return false;
-    this.left -= again;
+    if (again > this.room.left) return false;
+    this.room.left -= again;
     for (const k of keys) if (!this.costs.has(k)) this.costs.set(k, 1 + cost(k));
     return true;
   }
@@ -60,10 +69,10 @@ export class ColumnRoom {
     let last = c1 - 1 + Math.min(c2 - c1 + 1, Math.floor(this.left / n));
     this.left -= (last - c1 + 1) * n;
     if (last < c2) {
-      this.cut = true;
       const more = Math.max(0, Math.min(Math.min(c2, FIRST_COLS - 1) - last, Math.floor(this.firstLeft / n)));
       this.firstLeft -= more * n;
       last += more;
+      if (last < c2) this.cut = true;
     }
     this.taken += (last - c1 + 1) * n;
     return last;

@@ -9,8 +9,8 @@
 import type { ParaStyle } from '../model';
 import * as rt from '../richtext';
 import { continuesLine, fitParas, paraCount, reorderedParas } from '../text/paragraphs';
-import { contentKey } from './hf-bodies';
-import { noteLabel, type BreakKind, type DocObject, type DocText, type HeaderFooter, type HfZones, type LineNumbers, type PageBorder, type PageNumFormat, type PageSetup, type SectionBreak } from './document';
+import { HF_KEYS, contentKey } from './hf-bodies';
+import { noteLabel, type BreakKind, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfZones, type LineNumbers, type PageBorder, type PageNumFormat, type PageSetup, type SectionBreak } from './document';
 
 /** A section as laid out: its paragraphs and its settings, with those it takes from the section before filled in. */
 export interface Section {
@@ -135,9 +135,31 @@ function linkedFirstPage(owner: HeaderFooter, titlePg?: boolean): HeaderFooter {
 export function sameHf(a: HeaderFooter, b: HeaderFooter, objects?: Record<number, DocObject | undefined>): boolean {
   if (a === b) return true;
   const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof HeaderFooter>;
-  return [...keys].every((k) => a[k] === b[k] || (!a[k] && !b[k]) || JSON.stringify(a[k]) === JSON.stringify(b[k])
-    || (!!objects && k === 'bodies' && contentKey(a[k], objects) === contentKey(b[k], objects)));
+  return [...keys].every((k) => a[k] === b[k] || (!a[k] && !b[k]) || (k === 'bodies' ? sameBodies(a.bodies, b.bodies, objects) : JSON.stringify(a[k]) === JSON.stringify(b[k])));
 }
+
+/** The bodies compared one by one: thousands of sections of a file go on with the same long header, which is not gone through for each. */
+function sameBodies(a: HeaderFooter['bodies'], b: HeaderFooter['bodies'], objects?: Record<number, DocObject | undefined>): boolean {
+  if (!a || !b) return false;
+  return HF_KEYS.every((k) => {
+    const x = a[k], y = b[k];
+    if (x === y) return true;
+    if (!x || !y) return false;
+    // (the two of a file are asked about many times over, for each section and each way that it may go on with the other)
+    const met = objects && compared.get(x)?.get(y);
+    if (met && met.objects === objects) return met.same;
+    const same = textLength(x) === textLength(y) && (JSON.stringify(x) === JSON.stringify(y) || (!!objects && contentKey(x, objects) === contentKey(y, objects)));
+    if (objects) {
+      let to = compared.get(x);
+      if (!to) compared.set(x, to = new WeakMap());
+      to.set(y, { objects, same });
+    }
+    return same;
+  });
+}
+/** What each body read from a file was compared with. */
+const compared = new WeakMap<HfBody, WeakMap<HfBody, { objects: Record<number, DocObject | undefined>; same: boolean }>>();
+const textLength = (b: HfBody): number => b.runs.reduce((n, r) => n + r.text.length, 0);
 
 /** Whether a header and footer have text or anything else of their own for a first page (Word keeps it with Different First Page off too). */
 export const hasFirst = (hf: HeaderFooter): boolean =>
@@ -327,6 +349,13 @@ export function samePaper(a: Pick<PageSetup, 'w' | 'h'>, b: Pick<PageSetup, 'w' 
 export function sectionPageStarts(t: Pick<DocText, 'runs' | 'paras' | 'page' | 'hf'>): ReadonlySet<number> {
   const secs = sectionsOf(t);
   return new Set(secs.flatMap((s, i) => (i && (s.kind !== 'continuous' || !samePaper(s.page, secs[i - 1].page)) ? [s.first] : [])));
+}
+
+/** The document with each Continuous break that starts a page anyway, onto other paper, as a Next Page one, for a file that has no Continuous sections of its own. */
+export function pagedSections<T extends Pick<DocText, 'runs' | 'paras' | 'page' | 'hf'>>(t: T): T {
+  if (!t.paras.some((p) => p?.section?.kind === 'continuous' && p.section.page)) return t;
+  const starts = sectionPageStarts(t);
+  return { ...t, paras: t.paras.map((p, i) => (p?.section?.kind === 'continuous' && starts.has(i) ? { ...p, section: { ...p.section, kind: 'nextPage' as const } } : p)) };
 }
 
 /** The document with Start a New Column off where the paragraph starts a new page as well: it starts at the page's first column here, and a file's column break would take it to the second. */

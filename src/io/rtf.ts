@@ -10,14 +10,14 @@ import { PICTURE_STANDIN_FLAT_NOTE } from './picture-note';
 import { pictureScale, placeholderPicture } from './picture-placeholder';
 import type { PictureWant } from './docx-write';
 import * as rt from '../richtext';
-import { acceptUnkept, markedWith, hasChanges, movedBetween, paraHeads, parasAfterCuts, parseRev, revText } from '../document/revisions';
+import { acceptUnkept, markedWith, hasChanges, movedBetween, paraHeads, parasAfterCuts, parseRev, decideAt, revText } from '../document/revisions';
 import type { AuthorityMark, BorderLine, BorderSide, CellBorders, IndexMark, Justify, ParaBorders, ParaStyle, TabStop, TableCell, TableData, TextRun } from '../model';
 import type { BreakKind, PageNumFormat, PageSetup, SectionBreak } from '../document/document';
 import { asLinked, atFirstColumn, hasFirst, hasTitlePg, linkedHf, linkedInFile, ownFirstPage, samePaper, sectionsOf, withKeptFirst, type Section } from '../document/sections';
 import { COMPOUND, FORM_ITEMS_NOTE, formItems, emptyContents, fieldTexts, ownParagraph, savedFieldTexts, pruneObjects, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
 import { isInkObject } from '../document/ink-objects';
-import { fitParas, laidParas, lineGroups, paraCount, splitParagraphs } from '../text/paragraphs';
-import { CaptionRefs, DocBuilder, LONG_MARK_NOTE, MAX_NOTE_MARK, SIGN_FONT, cutRunsEnd, fromCp1252, headingId, shortMark, styleIdOf, symbolSign, toCp1252 } from './doc-build';
+import { fitParas, laidParas, lineGroups, paraCount, paragraphMarks, splitParagraphs } from '../text/paragraphs';
+import { CaptionRefs, DocBuilder, wordsLevel, LONG_MARK_NOTE, MAX_NOTE_MARK, SIGN_FONT, cutRunsEnd, fromCp1252, headingId, shortMark, styleIdOf, symbolSign, toCp1252 } from './doc-build';
 import type { Contents } from '../model';
 import type { DocStyle } from '../style';
 import { maxOf } from './min-max';
@@ -27,7 +27,8 @@ import { BORDER_SPACE } from '../document/para-borders';
 import { coveringCell, isCovered, rowSpanOf, spanOf, tableColumnLimit, wideTableNote, CellRoom, TableFit, NOTE_SCALE } from '../table';
 import { dataUrl, fromDataUrl, imageSize, pictureMime, turnedSize } from '../render/images';
 import { bytesHash, sameBytes } from './ooxml';
-import { equationText } from './phonetic';
+import { eqLook, eqPos, type EqLook } from './eq-field';
+import { equationText, eqWithin, isEq, plainOfEq } from './phonetic';
 import { MOST_UNPACKED_IN_ALL, unpackBudget } from './inflate-capped';
 import { bmpOfDib, dibInWmf, emfInWmf } from '../render/wmf-read';
 import { uprightPicture } from '../render/upright';
@@ -40,12 +41,12 @@ import { linkFromTarget, officeLink } from '../links';
 import { hyperlinkParts } from './field-link';
 import { bibliography } from '../document/references';
 import { bulletIn, defaultBullet, LIST_SCHEMES, ListCounter, formatNumber, listInfo, ownSchemeId, schemeOf, type NumFormat } from '../text/paragraphs';
-import { TOC_INDENT, captionSwitch, entryRuns, isPageLabel, listItems, listsAll, parseToc, tocEntries, tocIsPart, tocMark, tofEntries, headingLinkPara, withAndWithoutEquations } from '../document/toc';
+import { TOC_INDENT, captionSwitch, entryMark, entryRuns, isPageLabel, listItems, listsAll, parseToc, tocEntries, tocIsPart, tocMark, tofEntries, headingLinkPara, withAndWithoutEquations, withEntryMarks, withoutEntryMarks, type TocEntry } from '../document/toc';
 import { INDEX_INDENT, authorities, indexInstr, indexItems, indexMark, indexSep, listsPart, outsideQuotes, pageSep, parseIndex, parseTa, parseToa, parseXe, noteTableEntries, taInstr, toaInstr, toaItems, withTableMarks, xeInstr, type ListItem } from '../document/index-toa';
 import { pagesLeft } from '../document/pages-left';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { pageOfPlace, type InnerPages, type PageOf } from '../document/inner-objects';
-import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, sizeKind, boxesWithoutPageFields, onlyWithoutNumber, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
+import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, sizeKind, boxesWithoutPageFields, withoutNumberOnce, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { COL_GAP, MIN_PAPER, MOST_PAPER, MOST_SIZE, columnsOf as pageColumns, defaultHeaderFooter, roomyPage, flatRuns, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
 import { ACS_LINE, GRID_LINE, line as ruleLine, resolveTable, type CellText, type StyleEdge } from '../document/table-styles';
@@ -53,6 +54,7 @@ import { keepDirectBorders, wordKind } from './docx-table-styles';
 import { PAGE_SWITCHES, pageNumberAs, pageSwitchFormat, seqShowsOther, type FieldObj } from '../document/fields';
 import { lookBudget, rowAheadIn } from './rtf-look';
 import { linePoints } from '../text/line-spacing';
+import { isRtf } from './doc-sniff';
 import { chunkLostNote, TURNED_CELLS_NOTE, chunkKey } from './docx-base';
 
 const TWIP = 20;
@@ -83,8 +85,12 @@ const refMark = (id: number): string => `_Ref${100000000 + id}`;
 
 // ---------------------------------------------------------------- reading
 
+/** A plain header or footer as its three places' text and where its page number is, with the size it needs (OneSize). */
+interface PlainHf { zones: [string, string, string]; page: { zone: number; prefix: string } | null; full: boolean | undefined }
 interface CharState {
   bold?: boolean; italic?: boolean; underline?: boolean; strike?: boolean; dstrike?: boolean; sub?: boolean; sup?: boolean;
+  /** Raised (or lowered, below 0) from the line in points (\\upN, \\dnN): read in an equation field's instruction. */
+  raise?: number;
   /** The underline's kind by Word's name (none for a single line), and its color by number (\\ulcN). */
   ukind?: string; ucolor?: number;
   font?: number; size?: number; color?: number; highlight?: number; smallCaps?: boolean; allCaps?: boolean; hidden?: boolean;
@@ -227,14 +233,16 @@ export function readRtf(bytes: Uint8Array): { doc: DocText; warnings: string[] }
   let src = '';
   const CH = 0x8000;
   for (let i = 0; i < bytes.length; i += CH) src += String.fromCharCode(...bytes.subarray(i, i + CH));
-  if (!/^\s*\{\\rtf/.test(src)) throw new Error('Not an RTF file');
+  if (!isRtf(bytes)) throw new Error('Not an RTF file');
+  // (what stands before its first brace, a UTF-8 mark say, is no text)
+  src = src.slice(src.indexOf('{'));
   const reader = new RtfReader(src), got = reader.read();
   // (read again with the lists that can be worked out here in place of their lines: which ones is known only with the whole text read)
   const live = reader.liveLists(got.doc);
   return live.size ? new RtfReader(src, live).read() : got;
 }
 
-export { isRtf } from './doc-sniff';
+export { isRtf };
 
 /** A note's or text box's paragraphs with the index entries and citations read in it (`cut`: how many paragraphs were taken off its start). */
 function withListed(paras: ParaStyle[], listed: NoteState['listed'], cut = 0): ParaStyle[] {
@@ -328,13 +336,19 @@ interface Field {
   /** Its result showed something (text or an object). */
   shown?: boolean;
   /** Whether it is an EQ field (found once), and the spaces its result starts with, shown once something follows them. */
-  eq?: boolean; lead?: string;
+  eq?: boolean; lead?: { text: string; st: CharState }[];
   /** Its result has hidden text. */
   hidden?: boolean;
   /** Its instruction, read so far, is inside a quoted argument. */
   quoted?: boolean;
   /** In the instruction of another field (or in that field's result): what it shows belongs to that instruction, not to the text. */
   inCode?: boolean;
+  /** Its instruction starts in text deleted with Track Changes: the field is deleted whole. */
+  gone?: boolean;
+  /** How the text of an EQ field's instruction looks (eqLook). */
+  looks?: EqLook[];
+  /** One in an index entry's own text (\\xe). */
+  entry?: boolean;
   /** A cross-reference to a caption's label and number (a REF field), put in the text with its first words, which it gathers. */
   ref?: { name: string; /** What it shows is all gathered, or can't be. */ over?: boolean };
   /** A drop-down form field's settings (\\formfield): its name, its entries as written, and the one chosen and the one to begin with, by their places. */
@@ -491,6 +505,9 @@ function pendingBytes(bytes: number[], cp: number): number {
   return need;
 }
 
+/** A space or an indent in points, from twips: no more than Word's own most, 22 inches (a damaged file can say anything). */
+const spaceOf = (twips: number): number => Math.max(-31680, Math.min(31680, twips)) / TWIP;
+
 class RtfReader {
   private i = 0;
   private b = new DocBuilder();
@@ -634,10 +651,16 @@ class RtfReader {
   private captionRefs = new CaptionRefs();
   private captionMarks: Set<string>;
   private openCaptions = new Set<string>();
+  /** Those begun and not ended yet, whether a caption number came or not, and all begun so far. */
+  private captionsNow = new Set<string>();
+  private captionsBegun = new Set<string>();
+  /** The caption number right before what is read next, if one is. */
+  private endSeq: DocObject | null = null;
   /** The cross-reference whose text is being gathered, and that text. */
   private openRef: { field: Field; shown: { runs: TextRun[] } } | null = null;
   /** Something else follows in the text (an object, a paragraph's or cell's end, a note, another field's text): what the reference shows after it stays there, as text. */
   private splitRef(): void {
+    this.endSeq = null;
     if (!this.openRef) return;
     this.openRef.field.ref!.over = true;
     this.captionRefs.split(this.openRef.shown);
@@ -719,6 +742,7 @@ class RtfReader {
       for (const id of used) if (this.b.objects[id] && !doc.objects[id]) doc.objects[id] = this.b.objects[id];
     }
     this.captionRefs.settle(doc);
+    withoutEntryMarks(doc);
     return { doc, warnings: [...this.warnings] };
   }
 
@@ -737,7 +761,8 @@ class RtfReader {
       if (after?.at === s.at) {
         after.hfs = new Map([...s.hfs, ...after.hfs]);
         if (after.kind === 'continuous') after.kind = s.kind;
-        if (!after.restart && s.restart) { after.restart = true; after.pgnStart ??= s.pgnStart; }
+        // (one that says its numbers go on, \\pgncont, has said so)
+        if (after.restart === undefined && s.restart) { after.restart = true; after.pgnStart ??= s.pgnStart; }
         continue;
       }
       const own = s.hfs.size > 0;
@@ -839,24 +864,28 @@ class RtfReader {
       // (a page written among capital numbers: another capital one, or one of the kinds that are a page on their
       // own, the 1 of "aspirin II,1, IV-VI")
       const amongCapitals = (t: string): boolean => /^[IVXL]{1,10}$/.test(t) || /^(?:\d|S\d|[ivxl]{2,}\b|[ivx]\b|passim)/.test(t);
+      /** A range of capital numbers, IV-VI. */
+      const capitals = (t: string): boolean => /^[IVXL]{1,10}[-\u2013][IVXL]{1,10}$/.test(t);
       const listed = (line: string): boolean => {
         // (a comma can be left after the last number)
         const x = line.trimEnd().replace(/,$/, ''), places: number[] = [];
         // (from the end, each piece between two separators read once)
-        let end = x.length, range = false;
+        let end = x.length, range = false, plain = false;
         for (let i = sep ? x.lastIndexOf(sep) : 0; i > 0; i = x.lastIndexOf(sep!, i - 1)) { // bounded: each step goes back in the line
           const piece = x.slice(i + sep!.length, end), whole = end < x.length ? piece.replace(/,$/, '') : piece;
           // (between two spaces a number's comma tells the pages from the entry's own numbers; another separator does by itself: "aspirin; 4; 5")
           if ((end < x.length && whole === piece && !sep!.trim()) || !whole.split(',').every((p) => isPageLabel(p.trim()))) break;
           // (after a space, a letter or a capital can be the entry's own: "vitamin C", "vitamin B12", "factor VIII")
           // (after another one, a capital that is no page number likely: "vitamin; C")
-          // (a range of capital numbers is a page wherever it stands among the commas: "aspirin II,IV-VI" too)
+          // (a range of capital numbers is a page wherever it stands among the commas, "aspirin II,IV-VI" too, but for after what is the entry's own: "vitamin B12,IV-VI")
           const parts = whole.split(',').map((t) => t.trim());
-          if (sep!.trim() ? !/^\s*[CDLM]\s*$/.test(whole) : /^(?:\d|S\d|[ivxl]{2,}\b|[ivx]\b|passim)/.test(whole) || parts.some((t) => /^[IVXL]{1,10}[-\u2013][IVXL]{1,10}$/.test(t)) || (range && parts.every(amongCapitals))) places.push(i);
+          // (nor a letter with a number after it when a plain page number comes after: "vitamin; B12; 4", as pages with a letter come after the plain ones)
+          if (sep!.trim() ? !/^\s*[CDLM]\s*$/.test(whole) && !(plain && /^\s*[A-RT-Z]\d+\s*$/.test(whole)) : /^(?:\d|S\d|[ivxl]{2,}\b|[ivx]\b|passim)/.test(whole) || (parts.some(capitals) && (capitals(parts[0]) || amongCapitals(parts[0]))) || (range && parts.every(amongCapitals))) places.push(i);
           // (a capital number before a range of them is a page too: "aspirin II, IV-VI", and so is one further
           // back with pages between, "aspirin II, IV, VI-VIII" or "aspirin II, 1, IV-VI": each ends in a comma)
           // (a range of capital numbers at both its ends, IV-VI: a mixed one, IV-2, is an entry's own numbering)
-          range = parts.some((t) => /^[IVXL]{1,10}[-\u2013][IVXL]{1,10}$/.test(t)) || (range && piece.trimEnd().endsWith(','));
+          plain ||= parts.some((t) => /^\d/.test(t));
+          range = parts.some(capitals) || (range && piece.trimEnd().endsWith(','));
           end = i;
         }
         // (an entry that ends in numbers of its own has few of them)
@@ -893,9 +922,12 @@ class RtfReader {
   private groupOpened(): void {
     // (nothing in what isn't read is a destination of its own: a bookmark in a contents' line is not the text's)
     if (this.st.dest === 'skip') return;
+    // (line breaks in the file are no text, RTF 1.9.1, Conventions of an RTF Reader: one can stand before the \* and after it)
+    const pastBreaks = (at: number): number => { while (this.src[at] === '\n' || this.src[at] === '\r') at++; return at; };
+    this.i = pastBreaks(this.i);
     // \*\dest: an optional destination we don't read
     if (this.src.startsWith('\\*', this.i)) {
-      const m = /^\\\*\\([a-zA-Z]+)/.exec(this.src.slice(this.i, this.i + 40));
+      const at = pastBreaks(this.i + 2), m = /^\\([a-zA-Z]+)/.exec(this.src.slice(at, at + 40));
       const word = m?.[1] ?? '';
       if (word === 'fldinst' || (word === 'result' && this.st.dest === 'object')) return;
       // a nested table's row (RTF 1.9.1, Nested Tables): only its end is read
@@ -919,8 +951,13 @@ class RtfReader {
     const parent = this.stack[this.stack.length - 1]?.dest;
     if (d === 'leveltxt' && parent !== 'leveltxt') this.endLevelText();
     if (d === 'fonttbl' && parent === 'fonttbl' && this.name) this.endFont();
-    if (d === 'bkmk' && parent !== 'bkmk') { const nm = this.bkmkName.trim(); if (nm) { addUnique(this.marks, nm); if (this.captionMarks.has(nm.toLowerCase())) this.openCaptions.add(nm.toLowerCase()); } }
-    if (d === 'bkmkend' && parent !== 'bkmkend') this.openCaptions.delete(this.bkmkName.trim().toLowerCase());
+    if (d === 'bkmk' && parent !== 'bkmk') { const nm = this.bkmkName.trim(); if (nm) { addUnique(this.marks, nm); const name = nm.toLowerCase(); if (this.captionMarks.has(name)) { this.openCaptions.add(name); if (!this.captionsBegun.has(name)) this.captionsNow.add(name); this.captionsBegun.add(name); } } }
+    if (d === 'bkmkend' && parent !== 'bkmkend') {
+      const name = this.bkmkName.trim().toLowerCase();
+      this.openCaptions.delete(name);
+      // (a bookmark that ends right after a caption number, which others in the paragraph began with it, is that number's, as docx-read reads Word's)
+      if (this.captionsNow.delete(name) && this.endSeq) this.captionRefs.number(name, this.endSeq, true);
+    }
     if (d === 'listtxt' && parent !== 'listtxt') this.pendingText = this.listText;
     if (d === 'colortbl') return;
     // (a style's entry ends at its own group's end, not at a group inside it)
@@ -941,7 +978,9 @@ class RtfReader {
       if (this.openRef?.field === this.field) this.openRef = null;
       // (one with hidden text in its result, and nothing else, shows nothing)
       if (!this.field.shown && !this.field.hidden) { this.symbolField(this.field.inst); this.overlaidField(this.field.inst); }
-      if (this.field.shown && this.field.outer) this.field.outer.shown = true;
+      // (blank all through: its spaces wait with those round it)
+      if (!this.field.shown && !this.field.entry && this.field.lead && this.field.outer && !this.field.outer.shown) this.field.outer.lead = [...(this.field.outer.lead ?? []), ...this.field.lead];
+      if (this.field.shown && this.field.outer && !this.field.entry) this.field.outer.shown = true;
       if (this.field.hidden && this.field.outer) this.field.outer.hidden = true;
       // (a contents or an index with no result text)
       this.listField();
@@ -979,9 +1018,30 @@ class RtfReader {
     }
   }
 
+  /** Whether a field round `inner` holds spaces that wait for text (Field.lead): blank text of `inner` waits after them. */
+  private leadWaits(inner: Field): boolean {
+    for (let f = inner.outer; f && !f.shown; f = f.outer) if (f.lead) return true;
+    return false;
+  }
+
+  /** The spaces that this field's result and those of the fields round it start with (Field.lead), now that something follows them: before it. */
+  private outerLead(): void {
+    const inner = this.field, st = this.st, waits: { of: Field; lead: NonNullable<Field['lead']> }[] = [];
+    for (let f = inner; f && !f.shown; f = f.outer) if (f.lead) { waits.push({ of: f, lead: f.lead }); f.lead = undefined; }
+    // (each with the look and the tracked change it was read with)
+    for (const { of, lead } of waits.reverse()) for (const x of lead) {
+      of.shown = true;
+      this.field = of;
+      this.st = x.st;
+      this.chars(x.text, true);
+    }
+    this.field = inner;
+    this.st = st;
+  }
+
   /** Something is shown where the text is read: in the field and the embedded object it is in, if any. */
   private showed(picture = false): void {
-    if (this.field) this.field.shown = true;
+    if (this.field && !this.field.shown) { this.outerLead(); this.field.shown = true; }
     const ob = this.objects[this.objects.length - 1];
     if (ob) { ob.shown = true; ob.picture ||= picture; }
   }
@@ -1004,17 +1064,33 @@ class RtfReader {
     this.signFont = undefined;
   }
 
-  /** An EQ field that lays characters over one another, with no result: the text it is on, Word's phonetic guides and enclosed characters; any other EQ field is said to be left out (equationText). */
+  /** An EQ field with no result: the text it is on where it lays characters over one another (Word's phonetic guides and enclosed characters), else its equation; one that can't be read is said to be left out (equationText). */
   private overlaidField(inst: string): void {
-    const within = this.st.dest === 'fldinst' && this.field?.outer && MARK_FIELD.test(this.field.outer.inst) ? this.field.outer : null;
+    const outer = this.st.dest === 'fldinst' ? this.field?.outer : null;
+    if (outer && isEq(outer.inst)) {
+      if (this.field?.gone && !outer.gone) return;
+      const sign = symbolSign(inst, this.fontName());
+      eqWithin({ get inst() { return outer.inst; }, set inst(v) { outer.inst = v; }, looks: (outer.looks ??= []) }, { inst, looks: this.field?.looks ?? [] }, equationText(inst, this.field?.looks), sign && !sign.sign ? (rt.isSymbolFont(sign.font ?? this.fontName()) ? rt.fromSymbolFont(sign.ch) : sign.ch) : undefined);
+      return;
+    }
+    const within = outer && MARK_FIELD.test(outer.inst) ? outer : null;
     // (an index entry is most often hidden text itself)
-    const got = within || (this.st.dest === 'text' && !this.st.hidden) ? equationText(inst) : null;
+    const entry = this.st.dest === 'xe' || this.st.dest === 'txe';
+    const got = within || entry || (this.st.dest === 'text' && !this.st.hidden) ? equationText(inst, this.field?.looks) : null;
     if (!got) return;
     if (this.field) this.field.lead = undefined;
-    this.warnings.add(got.note);
+    // (an entry of an index is text, and a header shows no equations)
+    const plain = within || entry || this.note?.hf, text = plain ? plainOfEq(got) : got.text;
+    if (got.note) this.warnings.add(got.note);
     // (nothing at all is no text: it would end the table before it)
-    if (within) within.inst += this.unSymbol(got.text).replace(/["\\]/g, '\\$&');
-    else if (got.text) this.chars(got.text);
+    if (within) within.inst += this.unSymbol(text).replace(/["\\:]/g, '\\$&');
+    else if (got.tex !== undefined && !plain) this.place({ kind: 'math', tex: got.tex }, this.look());
+    else if (got.parts && !plain) {
+      const was = this.st;
+      for (const p of got.parts) { this.st = { ...was, sup: p.at === 'up', sub: p.at === 'do' }; this.chars(p.text); }
+      this.st = was;
+    // (a backslash of its own stays as it is: only one before a colon means anything in an entry's text, indexMark)
+    } else if (text) this.chars(entry ? text.split(':').join('\\:') : text);
   }
 
   /** The font of the text being read, as the font table names it. */
@@ -1024,6 +1100,15 @@ class RtfReader {
 
   /** More of a field's instruction: in an index entry's or a citation's, its quoted text in the Symbol font is the letters it shows (the field's own words are not). */
   private instruction(f: Field, t: string): void {
+    if (!f.inst) f.gone = this.st.deleted;
+    // (its first words too, which say what the whole field looks like)
+    if (isEq(f.inst) || (f.inst.length < 4 && isEq(f.inst + t))) {
+      // (a part of it deleted with Track Changes is no part of it now)
+      if (this.st.deleted && !f.gone) return;
+      eqLook((f.looks ??= []), f.inst.length, eqPos(this.st.sup, this.st.sub, this.st.raise), rt.isSymbolFont(this.fontName()));
+      f.inst += t;
+      return;
+    }
     if (!rt.isSymbolFont(this.fontName())) {
       for (let k = t.indexOf('"'); k >= 0; k = t.indexOf('"', k + 1)) if ((k ? t[k - 1] : f.inst.slice(-1)) !== '\\') f.quoted = !f.quoted;
       f.inst += t;
@@ -1090,7 +1175,8 @@ class RtfReader {
     let k = j;
     // (a minus sign with no digits after it is no number: it ends the word and is text, as in {\super-})
     if (/\d/.test(s[s[k] === '-' ? k + 1 : k] ?? '')) { k++; while (k < s.length && /\d/.test(s[k])) k++; }
-    const num = k > j ? Number(s.slice(j, k)) : null;
+    // (no more than a 32-bit number, which some programs write unsigned: a damaged one of hundreds of digits would be Infinity)
+    const num = k > j ? Math.max(-0x80000000, Math.min(0xffffffff, Number(s.slice(j, k)))) : null;
     if (s[k] === ' ') k++;
     this.i = k;
     this.word(word, num);
@@ -1166,6 +1252,7 @@ class RtfReader {
     if (d === 'leveltxt') { this.levelText += t; return; }
     if (d === 'bkmk' || d === 'bkmkend') { this.bkmkName += t; return; }
     if (d === 'listtxt') { this.listText += mapped ? t : this.unSymbol(t); return; }
+    if ((d === 'xe' || d === 'txe') && this.field?.entry && t.trim()) this.field.shown = true;
     if (d === 'xe') { this.entry.text += (mapped ? t : this.unSymbol(t)); return; }
     if (d === 'txe') { this.entry.see += (mapped ? t : this.unSymbol(t)); return; }
     if (d === 'fonttbl' || d === 'stylesheet') { this.name += t; if (d === 'fonttbl' && t.includes(';') && this.stack[this.stack.length - 1]?.dest !== 'fonttbl') this.endFont(); return; }
@@ -1192,8 +1279,14 @@ class RtfReader {
     if (!t.trim() && !this.ownSign && this.field && !this.field.shown && symbolSign(this.field.inst, '')) return;
     // (an EQ field's too, overlaidField; before other text they are text)
     if (this.field && !this.field.shown) {
-      if (t.trim()) { if (this.field.lead) { t = this.field.lead + t; this.field.lead = undefined; } } else if ((this.field.eq ??= !!equationText(this.field.inst))) { this.field.lead = (this.field.lead ?? '') + t; return; }
+      if (!t.trim() && ((this.field.eq ??= !!equationText(this.field.inst)) || this.field.lead || this.leadWaits(this.field))) {
+        const lead = (this.field.lead ??= []);
+        // (past a thousand pieces, which no program writes, the rest have the look of the last)
+        if (lead.length < 1000) lead.push({ text: t, st: { ...this.st } }); else lead[lead.length - 1].text += t;
+        return;
+      }
     }
+    if (t) this.endSeq = null;
     if (t.trim() || (t && this.field)) this.showed();
     // (a drop-down's choice is its own, from its entries, not the text it showed)
     if (this.field?.drop && this.isDropDown(this.field)) return;
@@ -1642,6 +1735,9 @@ class RtfReader {
     }
     if (st.dest === 'xe' || st.dest === 'txe') {
       if (w === 'txe') st.dest = 'txe';
+      // (a field in the entry's text, a phonetic guide's: what it shows is part of it)
+      else if (w === 'field') this.field = { inst: '', at: this.i, depth: this.stack.length, outer: this.field, entry: true };
+      else if (w === 'fldinst' && this.field?.entry) st.dest = 'fldinst';
       else if (w === 'bxe') this.entry.bold = on;
       else if (w === 'ixe') this.entry.italic = on;
       // (the bookmark of a range of pages, and an entry's pronunciation)
@@ -1701,7 +1797,8 @@ class RtfReader {
     if (st.dest === 'pib' && w !== 'pict') { if (w === 'bin') this.skipBin(n); else if (w === 'uc') st.uc = n ?? 1; else if (w === 'u') this.skipFallback(st.uc); else if (SKIP.has(w)) st.dest = 'skip'; return; }
     if (this.noSect && st.dest === 'text') {
       // (a \\pard may come between them, with the \\intbl after it that says the text is the cell's still)
-      if (SECT_WORDS.has(w) && (this.note || this.ps.intbl)) return;
+      // (nor when the \\sect was in braces that gave the cell's \\intbl too, over by now: it began no section all the same)
+      if (SECT_WORDS.has(w)) return;
       if (SECT_ENDS.has(w)) this.noSect = false;
     }
     switch (w) {
@@ -1859,6 +1956,8 @@ class RtfReader {
       case 'sub': st.sub = true; st.sup = undefined; return;
       case 'super': st.sup = true; st.sub = undefined; return;
       case 'nosupersub': st.sub = st.sup = undefined; return;
+      // (in half-points, 6 where it says none)
+      case 'up': case 'dn': st.raise = ((n ?? 6) / 2) * (w === 'up' ? 1 : -1) || undefined; return;
       case 'scaps': st.smallCaps = on || undefined; return;
       case 'caps': st.allCaps = on || undefined; return;
       case 'v': st.hidden = on || undefined; return;
@@ -1872,7 +1971,7 @@ class RtfReader {
       case 'fs': st.size = n !== null && n > 0 ? Math.min(MOST_SIZE, n / 2) : 12; return;
       case 'cf': st.color = n ?? 0; return;
       case 'highlight': case 'cb': case 'chcbpat': st.highlight = n || undefined; return;
-      case 'plain': Object.assign(st, { bold: undefined, italic: undefined, underline: undefined, ukind: undefined, ucolor: undefined, strike: undefined, dstrike: undefined, sub: undefined, sup: undefined, font: undefined, size: undefined, color: undefined, highlight: undefined, smallCaps: undefined, allCaps: undefined, hidden: undefined, deleted: undefined, revised: undefined, authDel: undefined, auth: undefined, dttmDel: undefined, dttm: undefined }); return;
+      case 'plain': Object.assign(st, { bold: undefined, italic: undefined, underline: undefined, ukind: undefined, ucolor: undefined, strike: undefined, dstrike: undefined, sub: undefined, sup: undefined, raise: undefined, font: undefined, size: undefined, color: undefined, highlight: undefined, smallCaps: undefined, allCaps: undefined, hidden: undefined, deleted: undefined, revised: undefined, authDel: undefined, auth: undefined, dttmDel: undefined, dttm: undefined }); return;
       case 'uc': st.uc = n ?? 1; return;
       case 'u': {
         const code = (n ?? 0) < 0 ? (n ?? 0) + 65536 : n ?? 0;
@@ -1897,6 +1996,8 @@ class RtfReader {
           this.flushTable();
           // (first on a new page, it leaves the page's first column empty: a paragraph there with nothing of the text's own, as Word's files are read)
           if (this.b.pendingBreak || (!begun && (top || this.sectOnNewPage()))) this.b.endPara(top ? { pageBreak: true } : {});
+          // (one right after another passes over a column: an empty paragraph has the first of them)
+          else if (!begun && this.b.pendingColumn) this.b.endPara({});
           this.pageTaken = true;
           this.b.pendingColumn = true;
         }
@@ -1936,11 +2037,11 @@ class RtfReader {
       case 'qc': this.ps.align = 'center'; return;
       case 'qr': this.ps.align = 'right'; return;
       case 'qj': this.ps.align = 'justify'; return;
-      case 'sb': this.ps.spaceBefore = (n ?? 0) / TWIP; return;
-      case 'sa': this.ps.spaceAfter = (n ?? 0) / TWIP; return;
-      case 'li': this.ps.indent = (n ?? 0) / TWIP; return;
-      case 'ri': this.ps.indentRight = (n ?? 0) / TWIP; return;
-      case 'fi': this.ps.firstLine = (n ?? 0) / TWIP; return;
+      case 'sb': this.ps.spaceBefore = spaceOf(n ?? 0); return;
+      case 'sa': this.ps.spaceAfter = spaceOf(n ?? 0); return;
+      case 'li': this.ps.indent = spaceOf(n ?? 0); return;
+      case 'ri': this.ps.indentRight = spaceOf(n ?? 0); return;
+      case 'fi': this.ps.firstLine = spaceOf(n ?? 0); return;
       case 'keepn': this.ps.keepNext = true; return;
       // the paragraph's lines (their kind, width and color follow: borderWord) and its shading
       case 'brdrt': case 'brdrb': case 'brdrl': case 'brdrr': case 'brdrbtw':
@@ -2026,7 +2127,9 @@ class RtfReader {
         if (this.note && !(this.note.hf && (this.ps.intbl || this.row.length || this.cell.runs.length))) {
           this.note.runs.push({ ...this.look(), text: '\n' });
           this.note.breaks = (this.note.breaks ?? 0) + 1;
-          this.note.paras.push(this.paraStyle(this.countIn(this.note)));
+          // (a bookmark in the row's last cell is on the row's paragraph)
+          this.note.paras.push(this.withOwnMarks(this.paraStyle(this.countIn(this.note))));
+          this.marks = [];
           this.ps.intbl = undefined;
           return;
         }
@@ -2169,7 +2272,7 @@ class RtfReader {
       case 'listoverridestartat': if (this.listMode === 'over' && this.curOver && this.overLevel >= 0 && !this.curOver.starts.has(this.overLevel)) this.curOver.starts.set(this.overLevel, undefined); return;
       case 'listlevel': if (this.listMode === 'list') this.curLevels.push({ nfc: 0, start: 1, text: '' }); return;
       case 'f': if (this.listMode === 'list' && last) last.font = n ?? 0; return;
-      case 'levelnfc': case 'levelnfcn': if (this.listMode === 'list' && last) last.nfc = n ?? 0; return;
+      case 'levelnfc': case 'levelnfcn': if (this.listMode === 'list' && last) Object.assign(last, wordsLevel(n ?? 0, last.text, this.curLevels.length - 1)); return;
       case 'levelstartat':
         if (this.listMode === 'list' && last) last.start = n ?? 1;
         else if (this.listMode === 'over' && this.curOver && this.overLevel >= 0) this.curOver.starts.set(this.overLevel, n ?? 1);
@@ -2190,7 +2293,7 @@ class RtfReader {
     if (rest.endsWith(';')) rest = rest.slice(0, -1);
     let text = '';
     for (const ch of rest) text += ch.charCodeAt(0) < 9 ? `%${ch.charCodeAt(0) + 1}` : ch;
-    lv.text = text;
+    Object.assign(lv, wordsLevel(lv.nfc, text, this.curLevels.length - 1));
   }
 
   /** The level a paragraph's \lsN and \ilvlN name, with the list's levels. */
@@ -2257,6 +2360,8 @@ class RtfReader {
         // (the box's own paragraphs: nothing carried in from the one the shape is in)
         this.ps = {};
         this.soft = false;
+        // (nor a tracked change round the shape, which is the box's own)
+        this.st.deleted = undefined; this.st.revised = undefined;
         this.st.dest = 'text';
         return;
       case 'bin': this.skipBin(n); return;
@@ -2302,13 +2407,14 @@ class RtfReader {
       // every such picture of the file takes is kept to one budget: 6 bytes a pixel read, about
       // what it takes while it is worked out, so a file of many large ones can't hold the window
       // for a minute. Past it, those pictures are left out and said once.)
+      let large = false;
       const dib = type === 'wmf' && !emf
-        ? dibInWmf(bytes, Math.min(50e6, Math.max(0, this.wmfBudget.left) / 6), (pixels) => { this.wmfBudget.left -= pixels * 6; }, () => { this.warnings.add(WMF_LARGE_NOTE); })
+        ? dibInWmf(bytes, Math.min(50e6, Math.max(0, this.wmfBudget.left) / 6), (pixels) => { this.wmfBudget.left -= pixels * 6; }, () => { large = true; this.warnings.add(WMF_LARGE_NOTE); })
         : null;
       const got = emf && pictureMime('', emf) === 'image/x-emf' ? { bytes: emf, type: 'image/x-emf' } : dib && bmpOfDib(dib);
       const file = got || type !== 'wmf' ? null : wmfFile(bytes, p.goalW ?? (p.w ?? 100) * unit, p.goalH ?? (p.h ?? 100) * unit);
       if (got) { ({ bytes, type } = got); px = imageSize(bytes, type) ?? undefined; }
-      else if (file) { this.warnings.add(WMF_NOTE); bytes = file; type = 'image/x-wmf'; px = undefined; }
+      else if (file) { if (!large) this.warnings.add(WMF_NOTE); bytes = file; type = 'image/x-wmf'; px = undefined; }
       else { this.warnings.add(older); return; }
     } else if (type === 'dib' || type === 'ddb') {
       const dib = type === 'ddb' ? dibOfDdb(bytes, p) : bytes;
@@ -2349,7 +2455,7 @@ class RtfReader {
   private place(o: DocObject, look: rt.RunStyle): void {
     this.splitRef();
     this.showed(o.kind === 'picture');
-    if (o.kind === 'seq') { for (const name of this.openCaptions) this.captionRefs.number(name, o); this.openCaptions.clear(); }
+    if (o.kind === 'seq') { for (const name of this.openCaptions) this.captionRefs.number(name, o); this.openCaptions.clear(); this.endSeq = o; }
     const outer = this.hfCell() ? null : this.note;
     if (outer) { this.flushHfTable(); outer.runs.push({ ...look, obj: this.b.reserve(o), text: '￼' }); return; }
     if (this.ps.intbl) { this.cell.runs.push({ ...look, obj: this.b.reserve(o), text: '￼' }); return; }
@@ -2435,6 +2541,16 @@ class RtfReader {
    * above it (or below it, in a footer). Null when it is more, and is kept as its paragraphs.
    */
   private plainHf(b: HfBody, footer: boolean, size1: OneSize): { zones: [string, string, string]; page: { zone: number; prefix: string } | null } | null {
+    // (read once for each: thousands of sections can go on with the same one)
+    const known = this.plainHfs[footer ? 1 : 0];
+    let got = known.get(b);
+    if (got === undefined) known.set(b, (got = this.readPlainHf(b, footer)));
+    if (!got || !size1.takes(got.full)) return null;
+    return { zones: [...got.zones], page: got.page && { ...got.page } };
+  }
+  private onlyWithoutNumber = withoutNumberOnce();
+  private plainHfs = [new WeakMap<HfBody, PlainHf | null>(), new WeakMap<HfBody, PlainHf | null>()];
+  private readPlainHf(b: HfBody, footer: boolean): PlainHf | null {
     // how the three places' text is shown, as docx-read has Word's: in Normal's font, at 10 pt at most (as saved here) or all at Normal's size
     const normalFont = this.fonts.get(this.normalFont ?? this.defaultFont) || 'Times New Roman', normalSize = this.normalSize ?? 12;
     const mine = new OneSize();
@@ -2481,8 +2597,8 @@ class RtfReader {
       if (own.some((x) => x.trim())) { lines++; texted = true; blankBelow = 0; } else if (!field) { if (texted) blankBelow++; else blankAbove++; } else { texted = true; blankBelow = 0; }
       own.forEach((x, i) => { if (x.trim()) texts[i] = x; });
     }
-    if (lines > 1 || (texted && blankAbove > 0) || (texted && blankBelow > 0 && footer) || !size1.takes(mine.full)) return null;
-    return { zones: texts.map((x) => x.trim()) as [string, string, string], page };
+    if (lines > 1 || (texted && blankAbove > 0) || (texted && blankBelow > 0 && footer)) return null;
+    return { zones: texts.map((x) => x.trim()) as [string, string, string], page, full: mine.full };
   }
 
 
@@ -2530,7 +2646,7 @@ class RtfReader {
       // (kept without Different First Page too, as docx-read does: a section linked to this one may show it)
       if (fb) {
         const b0 = bodies[kind];
-        const alike = !!sec.titlePg && !!b0 && onlyWithoutNumber(fb, b0, this.b.objects);
+        const alike = !!sec.titlePg && !!b0 && this.onlyWithoutNumber(fb, b0, this.b.objects);
         const p = alike ? null : this.plainHf(fb, kind === 'footer', size1);
         if (alike) unnumbered.push([`first${Kind}`, fb]);
         else if (p && (!p.page || (page && p.page.zone === page.zone && p.page.prefix === page.prefix))) {
@@ -2600,8 +2716,14 @@ class RtfReader {
 
   /** What a header or footer holds, its objects by what they are and not their numbers, to tell two apart. */
   private hfPrint(b: HfBody): string {
-    return JSON.stringify([rt.normalizeRuns(b.runs), b.paras ?? []], (k, v) => (k === 'obj' && typeof v === 'number' ? this.b.objects[v] ?? v : v));
+    // (once for each: thousands of sections can go on with the same one)
+    const known = this.hfPrints.get(b);
+    if (known !== undefined) return known;
+    const print = JSON.stringify([rt.normalizeRuns(b.runs), b.paras ?? []], (k, v) => (k === 'obj' && typeof v === 'number' ? this.b.objects[v] ?? v : v));
+    this.hfPrints.set(b, print);
+    return print;
   }
+  private hfPrints = new WeakMap<HfBody, string>();
 
   private endNote(): void {
     if (this.note!.hf) { this.endHf(); return; }
@@ -2648,7 +2770,7 @@ class RtfReader {
 
   private endRow(rev?: string): void {
     // (a last cell with no \\cell: one with only a bookmark or index entry too, or that would go on to the paragraph after the table)
-    if (this.cell.runs.length || (!this.note && (this.marks.length || this.xe.length || this.ta.length) && this.row.length < (this.def?.cells?.length ?? 0))) this.endCell();
+    if (this.cell.runs.length || ((this.marks.length || this.xe.length || this.ta.length) && this.row.length < (this.def?.cells?.length ?? 0))) this.endCell();
     this.rows.push({ cells: this.row, def: this.def, rev });
     this.row = [];
     // (the row is over in the groups round this one too: a \\row in a group of its own, {\\row}, ends it there)
@@ -2741,7 +2863,11 @@ class RtfReader {
     const first = parseRev(this.rows[0]?.rev);
     if (!first || !this.rows.every((r) => parseRev(r.rev)?.kind === first.kind)) return undefined;
     // (the mark on a row's end can be one left on from text before the table: the cells' text is marked too where the table is)
-    if (this.rows.some((row) => row.cells.some((c) => c.runs.some((r) => !r.rev && r.obj === undefined && r.text.trim())))) return undefined;
+    // (a picture or a note with no mark says so only where no text is marked: files saved here before had none on them)
+    const inCells = this.rows.flatMap((row) => row.cells.flatMap((c) => c.runs));
+    // (a non-breaking space typed alone in a cell is text of it: trim would take it for none)
+    const textMarked = inCells.some((r) => r.rev && r.obj === undefined && /[^ \t\n\r]/.test(r.text));
+    if (inCells.some((r) => !r.rev && (r.obj !== undefined ? !textMarked : /[^ \t\n\r]/.test(r.text)))) return undefined;
     // (a row another person put in or deleted keeps that person's mark on its text)
     // (a row put in and then deleted keeps its own mark too, for it goes when the deletion is rejected: the table's is then a row's that was there)
     const whole = this.rows.find((r) => !parseRev(r.rev)?.over)?.rev ?? this.rows[0].rev;
@@ -3167,9 +3293,7 @@ function markedTables(t: DocText): ReadonlySet<number> {
 
 /** The tracked change of each paragraph's end in a text. */
 function endRevs(runs: TextRun[]): (string | undefined)[] {
-  const out: (string | undefined)[] = [];
-  for (const r of runs) for (const ch of r.text) if (ch === '\n') out.push(r.rev);
-  return out;
+  return paragraphMarks(runs).slice(0, -1).map((r) => r?.rev);
 }
 
 /** The paragraph marks of a text that RTF has no \par for: beside a table, whose rows end it, and before a section's start (\sect). */
@@ -3186,12 +3310,32 @@ function looseEnds(x: { runs: TextRun[]; paras?: ParaStyle[] }, objects: DocText
   return out;
 }
 
+/**
+ * The document with each section break kept that Track Changes has as deleted (the paragraph mark before a section): RTF has
+ * no \par there to mark, and accepted, the break and its section's page settings would go.
+ */
+function keepSections(t: DocText): DocText {
+  const at: { n: number; move?: string }[] = [], moved = new Set<string>();
+  let n = 0, p = 0;
+  for (const r of t.runs) for (let k = 0; k < r.text.length; k++, n++) {
+    const rev = r.text[k] === '\n' && t.paras[++p]?.section ? parseRev(r.rev) : null;
+    if (rev?.kind === 'ins' && rev.move) moved.add(rev.move);
+    // (not one that was put in with Track Changes too: it is in neither the text before the changes nor the one after)
+    if (rev?.kind === 'del' && !rev.over) at.push({ n, move: rev.move });
+  }
+  // (nor one that was moved: it is where it went)
+  return decideAt(t, false, at.filter((x) => !x.move || !moved.has(x.move)).map((x) => [x.n, x.n + 1] as const));
+}
+
 /** The document as RTF. */
 export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Array> {
   // tracked insertions and deletions of text and paragraph marks are written as RTF's revision marks (\revised,
   // \deleted), in headers and footers as in the body, and so are a table's there: its rows are marked, as Word marks a table
   // deleted or inserted whole; another changed object, a paragraph mark that has no \par in the
-  // file (looseEnds), and formatting changes, which aren't written, are accepted, and said so
+  // file (looseEnds), and formatting changes, which aren't written, are accepted, and said so (a deleted section break is kept)
+  const whole = keepSections(t);
+  if (whole !== t) deps.warn?.(RTF_SECTION_NOTE);
+  t = whole;
   const loose = new WeakMap<object, Set<number>>(), objects = t.objects, tables = markedTables(t);
   const marked = (r: TextRun, ch: string, at: number, x: { runs: TextRun[]; paras?: ParaStyle[] }): boolean => {
     if (r.obj !== undefined) return tables.has(r.obj);
@@ -3252,6 +3396,9 @@ export const boxLen = (v: number | null | undefined, lo: number, or: number): nu
 /** Said when tracked changes RTF can't mark (formatting changes, and changes to a paragraph mark with no \par or an object that isn't a table) are accepted in a saved RTF file. */
 export const RTF_CHANGES_NOTE = 'Tracked formatting changes, and tracked changes to objects other than tables in the text and to paragraph marks beside a table or a section break, were accepted in the RTF file: save as .docx to keep them.';
 
+/** Said when a section break deleted with Track Changes, which RTF can't mark, is kept in a saved RTF file. */
+export const RTF_SECTION_NOTE = 'A section break deleted with Track Changes was kept in the RTF file, without its mark: save as .docx to keep the change.';
+
 /**
  * A tracked change's date and time as RTF's DTTM (RTF 1.9.1, Character Formatting Properties: \revdttmN;
  * [MS-DOC] 2.9.75 DTTM), read from the stored date's own digits, as dttmDate reads one back; null when it
@@ -3273,6 +3420,8 @@ export const RTF_INK_NOTE = 'Ink was left out of the RTF file: save as .docx to 
 export const RTF_NESTED_NOTE = 'Notes, text boxes and tables inside a note, a text box or a table cell were left out of the file: save as .docx to keep them.';
 
 class RtfWriter {
+  /** The parts of a run in formula style (formulaPartsOf), for the texts of this file. */
+  private formulaParts = rt.formulaPartsOf();
   /** What the fields' look-ups work out from the whole text, once for all of a header's or footer's fields. */
   private fieldCache: { marks?: Map<string, number>; texts?: string[]; cells?: Map<string, string> } = {};
   private fonts: string[] = [];
@@ -3330,10 +3479,12 @@ class RtfWriter {
     for (const [id, s] of refs ?? []) this.fields.set(id, s);
     for (const o of Object.values(t.objects)) if (o.kind === 'ref' && t.objects[o.target]?.kind === 'seq') this.refTargets.add(o.target);
     this.font(styleOf(t, {}).font);
+    const inCells: TocEntry[] = [];
     for (const o of Object.values(t.objects)) {
       if (o.kind === 'toc' && !o.noLinks) for (const e of tocEntries(t, o.levels, this.fields)) this.tocTargets.add(e.para);
-      if (o.kind === 'tof') for (const e of tofEntries(t, o.name, this.fields)) this.tocTargets.add(e.para);
+      if (o.kind === 'tof') for (const e of tofEntries(t, o.name, this.fields)) { if (e.line === undefined) this.tocTargets.add(e.para); else { inCells.push(e); this.usedMarks.add(entryMark(e).toLowerCase()); } }
     }
+    this.t = t = withEntryMarks(t, inCells);
     // (a link to a heading by its paragraph, as the link window picks one: to the same bookmark)
     for (const r of flatRuns(t)) { const p = headingLinkPara(r.link); if (p >= 0) this.tocTargets.add(p); }
     // (the headers and footers of the later sections too, each section's own)
@@ -3503,7 +3654,7 @@ class RtfWriter {
       for (let l = level + 1; l <= 8; l++) fam.low[l] = fam.seq;
       cur.seen.set(level, fam.seq);
       fam.at[level] = cur;
-      kinds[level] = kind; ats[level] = ps.startAt; nums[level] = m.n; kinds.length = level + 1; ats.length = level + 1; nums.length = level + 1;
+      kinds[level] = kind; ats[level] = ps.startAt; nums[level] = m.count; kinds.length = level + 1; ats.length = level + 1; nums.length = level + 1;
       return { no: cur.no, marker: m.marker };
     };
   }
@@ -3621,6 +3772,12 @@ class RtfWriter {
     return (del ? '\\deleted' : '\\revised') + (a ? `\\revauth${del ? 'del' : ''}${a}` : '') + (when !== null ? `\\revdttm${del ? 'del' : ''}${when}` : '');
   }
 
+  /** A picture or a note in a table put in or deleted whole: the group round it says so, as its text's runs do (alone in a text one is accepted, acceptUnkept). */
+  private tracked(r: TextRun, body: string): string {
+    const words = body && this.revWords(r.rev);
+    return words ? `{${words}${body}}` : body;
+  }
+
   /** A paragraph's end (or a line break in it), put in or deleted with Track Changes on where `rev` says so. */
   private end(rev: string | undefined, word: 'par' | 'line' = 'par'): string {
     const words = this.revWords(rev);
@@ -3630,7 +3787,7 @@ class RtfWriter {
   /** A run's text (a formula's digits as subscripts), inside a group with its look. */
   private run(r: TextRun, para?: readonly TextRun[]): string {
     if (!r.text) return '';
-    if (r.formula && !r.sub && !r.sup) return rt.formulaPartsIn(para, r).map((p) => this.run({ ...r, formula: undefined, sub: p.pos === 'sub' || undefined, sup: p.pos === 'sup' || undefined, text: p.text })).join('');
+    if (r.formula && !r.sub && !r.sup) return this.formulaParts(para, r).map((p) => this.run({ ...r, formula: undefined, sub: p.pos === 'sub' || undefined, sup: p.pos === 'sup' || undefined, text: p.text })).join('');
     const props = this.runProps(r);
     return `{${props}${props ? ' ' : ''}${rtfText(r.text)}}`;
   }
@@ -3707,7 +3864,7 @@ class RtfWriter {
         const runs: TextRun[] = entryRuns(e, base), end = runs[runs.length - 1];
         if (end.sub || end.sup) runs.push({ ...base, text: '\t' }); else end.text += '\t';
         const shown = runs.map((x) => this.run(x)).join('');
-        return { indent: o.kind === 'toc' ? (e.level - 1) * TOC_INDENT : 0, right: true, body: links ? this.hyperlink(`#${tocMark(e.para)}`, shown) : shown };
+        return { indent: o.kind === 'toc' ? (e.level - 1) * TOC_INDENT : 0, right: true, body: links ? this.hyperlink(`#${entryMark(e)}`, shown) : shown };
       })));
     }
     const item = (it: ListItem, right: boolean, sep = ', ', between = ', '): { indent: number; right: boolean; body: string } => {
@@ -3779,7 +3936,7 @@ class RtfWriter {
     if (o.kind === 'bib') {
       const base: TextRun = { ...r, obj: undefined, link: undefined };
       const entries: string[] = [];
-      for (const e of bibliography(this.t, this.deps.gone)) {
+      for (const e of bibliography(this.t, this.deps.gone, r.obj)) {
         entries.push(await this.runs([{ ...base, text: `${e.label}\t` }, ...e.pieces.map((p): TextRun => ({ ...base, bold: p.bold, italic: p.italic, underline: p.underline, smallCaps: p.smallCaps, sup: p.sup, sub: p.sub, link: p.link, text: p.text }))]));
       }
       // (plain text, every one: Word's BIBLIOGRAPHY field would be redone from Word's own source list, empty
@@ -3803,7 +3960,7 @@ class RtfWriter {
         const groups = lineGroups(ps);
         for (let k = 0; k < groups.length; k++) inner += (k ? this.end(ends[groups[k][0] - 1]) : '') + await this.lines(groups[k], paras, ps, at(groups[k][0]), at, ends, false, undefined, k ? '' : `{\\super${mark}} `);
       } finally { this.nested--; }
-      return `{${this.runProps({ ...r, sup: true, obj: undefined, text: '' })}${mark}}{\\footnote${o.end ? '\\ftnalt' : ''}${inner}}`;
+      return `{${this.runProps({ ...r, sup: true, obj: undefined, text: '' })}${mark}}${this.tracked(r, `{\\footnote${o.end ? '\\ftnalt' : ''}${inner}}`)}`;
     }
     if (o.kind === 'textbox') return await this.textBox(o, r);
     if (o.kind === 'picture') {
@@ -3813,7 +3970,7 @@ class RtfWriter {
       // (and drawn whole into its box, as on the page: a crop or settings left on it are not worked into the new picture)
       const shown = o.chart ? { ...o, ...chartPictureAs(o.chart, pw, ph, o.src) } : o;
       const got = await shownSrc(shown, this.deps);
-      return got === null ? '' : await this.picture(got.src, pw, ph, got.worked ? undefined : shown.px, shown.crop, turnOf(o));
+      return got === null ? '' : this.tracked(r, await this.picture(got.src, pw, ph, got.worked ? undefined : shown.px, shown.crop, turnOf(o)));
     }
     // (a turned or flipped drawing goes upright: said so)
     if (o.kind === 'drawing' && turnOf(o) && !emptyContents(o.contents)) this.deps.warn?.(TURN_PICTURE_NOTE);
@@ -3823,7 +3980,7 @@ class RtfWriter {
       try { pic = await this.deps.picture(o.contents, this.t.drawingStyle, o.frame, { svg: false, emf: false }); } catch { pic = null; }
       // (a drawing with something in it whose picture can't be made: a light gray box in its place, and said so; a figure with nothing in it yet has nothing to show)
       if (!pic && !emptyContents(o.contents)) { this.deps.warn?.(PICTURE_STANDIN_FLAT_NOTE); pic = placeholderPicture(o.contents, o.frame); }
-      if (pic) return this.pictureBytes(pic.png, 'png', pic.w * pictureScale(o.scale), pic.h * pictureScale(o.scale));
+      if (pic) return this.tracked(r, await this.pictureBytes(pic.png, 'png', pic.w * pictureScale(o.scale), pic.h * pictureScale(o.scale)));
     }
     // (a figure with nothing in it yet: nothing to show and nothing left out, so no note)
     if (o.kind === 'drawing' && emptyContents(o.contents)) return '';
@@ -3880,7 +4037,9 @@ class RtfWriter {
   private written = new Map<string, { bytes: Uint8Array; hex: string }>();
   private pictureText = 0;
   private againText = 0;
-  private smaller = new Map<string, { of: Uint8Array; small: SmallerCopy | null }>();
+  private smaller = new Map<string, { of: Uint8Array; small: SmallerCopy | null; /** A JPEG's copy was tried as a PNG too. */ png?: boolean }>();
+  /** The picture a print was first met with, so the smaller copies of one picture at many sizes hold it once. */
+  private met = new Map<string, Uint8Array>();
 
   /** A picture's bytes as text, or those of a smaller copy (`px`) when there is no room for it whole; null when there is none for either. */
   private async pictureHex(bytes: Uint8Array, kind: 'png' | 'jpeg' | 'emf' | 'wmf', w: number, h: number): Promise<{ hex: string; as?: SmallerCopy['kind']; px?: { w: number; h: number } } | null> {
@@ -3891,9 +4050,18 @@ class RtfWriter {
     if (!fits || (again && this.againText + size > room.again)) {
       const px = { w: Math.max(1, Math.round((w * SMALLER_DPI) / 72)), h: Math.max(1, Math.round((h * SMALLER_DPI) / 72)) }, key = `${print} ${px.w}x${px.h}`;
       let made = this.smaller.get(key);
-      if (!made || !sameBytes(made.of, bytes)) this.smaller.set(key, (made = { of: bytes, small: await this.smallerCopy(bytes, kind, px) }));
+      const first = this.met.get(print), of = first && sameBytes(first, bytes) ? first : again ? was.bytes : bytes;
+      if (!first) this.met.set(print, of);
+      if (!made || !sameBytes(made.of, bytes)) this.smaller.set(key, (made = { of, small: await this.smallerCopy(bytes, kind, px) }));
+      const goesIn = (c: SmallerCopy | null) => !!c && c.bytes.length < bytes.length && this.pictureText + c.bytes.length * 2.1 <= room.all;
+      // (no room for the copy as a JPEG: a drawing or a flat color can be smaller as a PNG)
+      if (made.small?.kind === 'jpeg' && !made.png && !goesIn(made.small)) {
+        made.png = true;
+        const png = await this.smallerCopy(bytes, kind, px, true);
+        if (png && png.bytes.length < made.small.bytes.length) made.small = png;
+      }
       const { small } = made;
-      if (small && small.bytes.length < bytes.length && this.pictureText + small.bytes.length * 2.1 <= room.all) {
+      if (small && goesIn(small)) {
         this.deps.warn?.(RTF_SMALLER_NOTE);
         this.pictureText += small.bytes.length * 2.1;
         return { hex: hexLines(small.bytes), as: small.kind, px };
@@ -3908,11 +4076,11 @@ class RtfWriter {
   }
 
   /** A picture at `px` pixels, a JPEG as a JPEG (as a PNG a photo is often larger than it was), or null when it can't be made (a metafile, which goes in as it is only when it can't be drawn here, or no page to draw on). */
-  private async smallerCopy(bytes: Uint8Array, kind: 'png' | 'jpeg' | 'emf' | 'wmf', px: { w: number; h: number }): Promise<SmallerCopy | null> {
+  private async smallerCopy(bytes: Uint8Array, kind: 'png' | 'jpeg' | 'emf' | 'wmf', px: { w: number; h: number }, asPng = false): Promise<SmallerCopy | null> {
     if (!this.deps.svgToPng || (kind !== 'png' && kind !== 'jpeg') || px.w * px.h > 12e6 || Math.max(px.w, px.h) > 8000) return null;
     try {
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${px.w}" height="${px.h}" viewBox="0 0 ${px.w} ${px.h}"><image width="${px.w}" height="${px.h}" preserveAspectRatio="none" href="${dataUrl(bytes, `image/${kind}`)}"/></svg>`;
-      const jpeg = kind === 'jpeg' ? await this.deps.svgToJpeg?.(svg, px.w, px.h) : null;
+      const jpeg = kind === 'jpeg' && !asPng ? await this.deps.svgToJpeg?.(svg, px.w, px.h) : null;
       return jpeg ? { bytes: jpeg, kind: 'jpeg' } : { bytes: await this.deps.svgToPng(svg, px.w, px.h), kind: 'png' };
     } catch { return null; }
   }

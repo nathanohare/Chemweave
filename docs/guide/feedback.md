@@ -28,7 +28,14 @@ Nothing leaves your computer until you click **Send** (or submit it yourself on 
 
 If Chemweave hits an error it didn't expect, a notice at the bottom of the window says so, with a **Report It…** button. That opens **Report a Problem**, already filled in with the error and the few things Chemweave noted just before it. Under **Include the error details Chemweave wrote down**, click **Show them** to read exactly what would be sent, or clear the box to leave them out. Add what you were doing, then send it as above.
 
-If the desktop app closed unexpectedly last time (it crashed, or Windows ended it), the next start says so in a notice at the bottom left, with the same **Report It…** button. The notice stays until you click **Report It…** or **Dismiss**.
+If the desktop app closed unexpectedly last time, the next start says so in a notice at the bottom left, with the same **Report It…** button. The notice stays until you click **Report It…** or **Dismiss**. (Windows shutting down or restarting with Chemweave open doesn't count.) The report then holds:
+
+- when it was last running, and whether the window had frozen, crashed or run out of memory, when Chemweave could tell;
+- the mode, how many tabs were open, and, when Chemweave could tell, how many atoms and bonds and how much memory was used;
+- the names of the last commands you ran, such as *clean-up* or *paste*, and how long before the end each one was;
+- the errors Chemweave noted in that session.
+
+An error message can repeat what you typed or opened. So a report keeps the kind of error, the place in the program and the start of the message, as far as its words are ones error messages are written in, and puts "…" for the rest: file and folder names, structures, names you gave things and text from your files. **Help ▸ Copy Diagnostics** does the same. Your drawings and documents are never included. Click **Show them** to read the details, and change or delete anything there, before you send them.
 
 Chemweave keeps a small error log **on your computer only**, and never sends it anywhere automatically. File paths in it have your user name replaced with `~`.
 

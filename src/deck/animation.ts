@@ -16,7 +16,8 @@
 // play there too, and they are read back from PowerPoint files (other kinds come in as Fade).
 
 import { dmlFraction } from '../io/dml-color';
-import type { Doc, Media } from '../model';
+import type { AtomsGone, Doc, Media } from '../model';
+import type { Rect } from '../geom';
 
 /** A video or sound on a slide, for the slide's timing: its PowerPoint shape and how it plays. */
 export interface MediaTiming { spid: number; media: Media }
@@ -478,19 +479,22 @@ function animateNew(list: Anim[], id: number, { was, now }: { was: string[]; now
   // (a text box played from its last paragraph to its first gets its new ones in that order too)
   const back = mine.length > 1 && mine.every((a, i) => !i || mine[i - 1].target.para! > a.target.para!);
   const ahead = (x: number, k: number) => (back ? x < k : x > k), lines = shown(now), all = new Set(mine);
-  let added = false, prev: Anim | undefined;
+  // (the paragraphs with animations in the order the lines are gone through, and the first of them not passed yet)
+  const order = [...before].sort((x, y) => (back ? y - x : x - y));
+  let added = false, prev: Anim | undefined, prevAt = -1, passed = 0;
   for (const k of back ? lines.reverse() : lines) {
     const own = of.get(k);
-    if (own) { prev = own; continue; }
+    if (own) { prev = own; prevAt = -1; continue; }
     if (kept.has(k)) continue;
-    const later = before.filter((x) => ahead(x, k)), next = later.length ? of.get(back ? Math.max(...later) : Math.min(...later)) : undefined;
+    while (passed < order.length && !ahead(order[passed], k)) passed++;
+    const next = passed < order.length ? of.get(order[passed]) : undefined;
     // (every paragraph ahead of this one is blank now: it goes by the nearest one behind it instead,
     // and comes in after it, as it would after a paragraph that still has text)
-    const earlier = before.filter((x) => x !== k && !ahead(x, k)), behind = earlier.length ? of.get(back ? Math.min(...earlier) : Math.max(...earlier)) : undefined;
+    const behind = passed ? of.get(order[passed - 1]) : undefined;
     const like = prev ?? next ?? behind, after = prev ?? (next ? undefined : behind);
     if (!like) continue;
     const a: Anim = { ...like, target: { ...like.target, para: k } };
-    let at = list.indexOf(like);
+    let at = like === prev && prevAt >= 0 ? prevAt : list.indexOf(like);
     if (after) {
       // (paragraphs that come in together stay together; what plays with or after the one before goes on doing so)
       if (next && next.start !== 'click') a.start = next.start;
@@ -509,6 +513,7 @@ function animateNew(list: Anim[], id: number, { was, now }: { was: string[]; now
     list.splice(at, 0, a);
     all.add(a);
     prev = a;
+    prevAt = at;
     added = true;
   }
   return added;
@@ -678,6 +683,39 @@ export function wholeOfParas(anims: Anim[]): Anim[] {
 /** The structure a highlight is on. */
 export function hostOf(parts: Part[], h: Part): Part | undefined {
   return parts.find((p) => p.kind === 'drawing' && ([...h.sel.bonds].some((id) => p.sel.bonds.has(id)) || [...h.sel.atoms].some((id) => p.sel.atoms.has(id))));
+}
+
+/**
+ * The animations of structures after an edit that took away the atom one was known by (targetOf), each still on what
+ * is left of its structure, and those of highlights; `now` gives the atom to know it by instead (Doc.lastAtomsGone), and
+ * `beside` an atom of a structure close enough to a box to be one object with what was in it (structureBeside). The same list when nothing changed.
+ */
+export function followAtoms(anims: Anim[], now: AtomsGone, beside: (box: Rect) => number | undefined): Anim[] {
+  if (!now.atoms.size && !now.lit.size && !now.alone.size) return anims;
+  const besides = new Map<Rect, number | undefined>();
+  const moved = (t: AnimTarget): AnimTarget => {
+    if (t.kind === 'highlight') {
+      const to = now.lit.get(`${t.bond ? 'b' : 'a'}${t.id}`);
+      if (!to) return t;
+      const { bond: _b, ...rest } = t;
+      void _b;
+      return { ...rest, ...to };
+    }
+    if (t.kind !== 'atom') return t;
+    let id = now.atoms.get(t.id);
+    const box = now.alone.get(t.id);
+    // (nothing left of what it was bonded to, such as an ion of a salt: what else was in its object)
+    if (id === undefined && box) { if (!besides.has(box)) besides.set(box, beside(box)); id = besides.get(box); }
+    return id === undefined ? t : { ...t, id };
+  };
+  let changed = false;
+  const out = anims.map((a) => {
+    const target = moved(a.target), trigger = a.trigger && moved(a.trigger);
+    if (target === a.target && trigger === a.trigger) return a;
+    changed = true;
+    return { ...a, target, ...(trigger ? { trigger } : {}) };
+  });
+  return changed ? out : anims;
 }
 
 /** The target that names a part: a structure by its first atom, else its text, shape or arrow. */

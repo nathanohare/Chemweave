@@ -25,11 +25,11 @@ export async function askConfirm(message: string, ok = 'OK'): Promise<boolean> {
 
 /**
  * Ask before opening a file that came from someone else's document. In the desktop app Cancel is
- * the button Enter presses (the system's own window has Open there), so a stray key opens nothing.
+ * the button Enter presses (the system's own window has Open there), so a stray key opens nothing. `ok`: the other button's name.
  */
-export async function askOpen(title: string, message: string): Promise<boolean> {
+export async function askOpen(title: string, message: string, ok = 'Open'): Promise<boolean> {
   if (!desktop()) return window.confirm(message);
-  return await askChoice(title, message, [{ value: 'cancel', label: 'Cancel', focus: true }, { value: 'open', label: 'Open', careful: true }], 'cancel') === 'open';
+  return await askChoice(title, message, [{ value: 'cancel', label: 'Cancel', focus: true }, { value: 'open', label: ok, careful: true }], 'cancel') === 'open';
 }
 
 /** Whether an embedded object's file may open: a document or picture may, anything else only once the person says so. */

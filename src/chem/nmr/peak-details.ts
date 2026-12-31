@@ -117,14 +117,14 @@ const SUPER_DIGITS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
 /** Superscript and subscript digits as plain ones: "¹³C NMR (101 MHz, CDCl₃)" → "13C NMR (101 MHz,
  *  CDCl3)", as Copy as SI Text in the NMR pane writes it (src/si/nmr.ts plainChars reads
  *  subscripts the same way). */
-export const plainDigits = (t: string): string => t
+export const plainDigits = (t: string): string => (!/[⁰¹²³⁴-⁹₀-₉]/.test(t) ? t : t
   // (only a mass number before an element (¹³C, ³¹P, ²H) and a count after a letter or a bracket
   // (CDCl₃, d₆, (CD₃)₂SO, [D₆]DMSO): a superscript footnote mark after a shift, as in "7.26¹", must not run
   // into the number)
   // (each run matched once and the character after it looked at here, not by a lookahead tried again from every
   // digit of a long run that no capital follows; outside review of PR #1244)
   .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+/g, (r: string, at: number, all: string) => (/[A-Z]/.test(all[at + r.length] ?? '') ? [...r].map((c) => String(SUPER_DIGITS.indexOf(c))).join('') : r))
-  .replace(/([A-Za-z)\]-])([₀-₉]+)/g, (_match, prefix: string, digits: string) => prefix + [...digits].map((c) => String(c.charCodeAt(0) - 0x2080)).join(''));
+  .replace(/([A-Za-z)\]-])([₀-₉]+)/g, (_match, prefix: string, digits: string) => prefix + [...digits].map((c) => String(c.charCodeAt(0) - 0x2080)).join('')));
 
 /**
  * A peak's brackets with the spaces and hyphens of a J label as plain ones, so the label is read the
@@ -213,9 +213,9 @@ export function peakCount(details: string, unit: 'H' | 'C'): number | null {
     // digits above), when a sign or a number follows it: "J 7.5, 2H", "J 7Hz, 2H" and "J 2H, 3H" keep their counts;
     // outside review of PR #1244)
     .replace(/J[ \t\u00a0]{0,3}_?\{?(?:\d{1,3}(?!Hz)[A-Z][a-z]?[ \t\u00a0]{0,3}[,;][ \t\u00a0]{0,3}(?:\d{1,3})?|[A-Z][a-z]?[ \t\u00a0]{0,3}[,;][ \t\u00a0]{0,3}\d{1,3})[A-Z][a-z]?(?![a-z])\}?(?=[ \t\u00a0]{0,3}(?:[=:≈~]|\d))/g, 'J');
-  // (an integration with a decimal comma, "0,5H" or "2,97H", in details that write no number with a point: no 5H. Two positions,
+  // (an integration with a decimal comma, "0,5H", "2,97H" or "1,000H", in details that write no number with a point: no 5H. Two positions,
   // "3,5H", beside a count of its own, "(d, 2H, 3,5H)", are none, nor is a coupling with no Hz, "J 7, 2,2H")
-  const comma = unit === 'H' && !/\d\.\d/.test(count) ? /(?:^|[\s(;]|[a-z],)(\d{1,3}),(\d{1,2})\s{0,3}H\b/.exec(count) : null;
+  const comma = unit === 'H' && !/\d\.\d/.test(count) ? /(?:^|[\s(;]|[a-z],)(\d{1,3}),(\d{1,3})\s{0,3}H\b/.exec(count) : null;
   const lead = comma ? count.slice(0, comma.index + 1) : '';
   if (comma && !/(?:^|[^A-WYZa-wyz\d.,]|[^\d],)\d{1,3}\s{0,3}H\b/.test(count) && lead.lastIndexOf('J') <= Math.max(lead.lastIndexOf('z'), lead.lastIndexOf('Z'), -1)) return Number(`${comma[1]}.${comma[2]}`);
   const m = unit === 'H' ? /(?:^|[^A-WYZa-wyz\d.])(\d+(?:\.\d+)?)\s*H\b/.exec(count) : /(?:^|[^A-WYZa-wyz\d.])(\d+)\s*C\b/.exec(count);

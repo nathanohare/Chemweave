@@ -525,8 +525,8 @@ function parseRxnV3000(lines: string[], at: number): ReactionParts<string> | nul
     const w = v30Words(lines[i]);
     if (w === null) continue;
     const [verb, what] = w.split(' ');
-    if (verb === 'BEGIN' && what in blocks) into = blocks[what];
-    else if (verb === 'END' && what in blocks) into = null;
+    if (verb === 'BEGIN' && Object.hasOwn(blocks, what)) into = blocks[what];
+    else if (verb === 'END' && Object.hasOwn(blocks, what)) into = null;
     else if (into && w === 'BEGIN CTAB') {
       let j = i;
       while (j < lines.length && v30Words(lines[j]) !== 'END CTAB') j++;

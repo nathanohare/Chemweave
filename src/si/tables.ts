@@ -14,6 +14,7 @@ import type { Json } from './project';
 import type { Paragraph, Run } from './markup';
 import { writeMarkup } from './markup';
 import { IDS_KEY, type FiledIds, type TableIds } from './ids';
+import { onOneLine } from '../text/one-line';
 import { cellTexts, freshId, idsAfterPaste, keepIds } from './table-ids';
 
 export type Align = 'left' | 'center' | 'right';
@@ -393,7 +394,7 @@ export function pastedCells(rows: { runs: { text: string; bold?: boolean; italic
     for (let i = 0; i < row.length; i++) {
       const cell = row[i];
       if (cell.covered) { out.push(null as unknown as Json); continue; }
-      const runs: Run[] = cell.runs.map((x) => ({ text: x.text.replace(/\s*\n\s*/g, ' '), ...(x.bold ? { bold: true } : {}), ...(x.italic ? { italic: true } : {}), ...(x.underline ? { underline: true } : {}), ...(x.sub ? { valign: 'sub' as const } : x.sup ? { valign: 'super' as const } : {}) }));
+      const runs: Run[] = cell.runs.map((x) => ({ text: onOneLine(x.text), ...(x.bold ? { bold: true } : {}), ...(x.italic ? { italic: true } : {}), ...(x.underline ? { underline: true } : {}), ...(x.sub ? { valign: 'sub' as const } : x.sup ? { valign: 'super' as const } : {}) }));
       const p: Paragraph = { runs };
       // (its spaces at either end go before it is written: "  ## x" is text, which writeMarkup escapes only where a heading would start)
       const text = writeMarkup([trimmed(p)]).trim();

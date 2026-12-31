@@ -3,7 +3,7 @@
 // each side's cut; Crop to Proportions fits a frame of those proportions. Nothing changes until
 // Crop; the picture's file is never changed (the figure keeps the crop), so a crop can be undone or changed later.
 
-import { shownDpi } from '../render/images';
+import { pictureMime, shownDpi } from '../render/images';
 import { cleanCrop, cropRect, editSvg, NO_CROP, orientation, svgSize, svgText, type Crop, type PictureEdit } from '../si/picture-edit';
 import { PICTURE_MIME } from './si-picture';
 import { ASPECTS, aspectCrop } from './picture-dialog';
@@ -14,11 +14,17 @@ import { checkedSvgText } from '../io/xml';
 const PREVIEW_W = 480, PREVIEW_H = 340;
 /** How near a handle a press takes it, in pixels. */
 const GRAB = 9;
+/** What a bitmap's file is by what is in it (a PNG can be named .jpg), else by its name. */
+function mimeOf(rel: string, bytes: Uint8Array): string {
+  const ext = rel.slice(rel.lastIndexOf('.') + 1).toLowerCase(), own = pictureMime(rel, bytes);
+  return own && BITMAPS.has(own) ? own : PICTURE_MIME[ext] ?? `image/${ext}`;
+}
+const BITMAPS: ReadonlySet<string> = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/bmp', 'image/webp']);
 
 type Side = 'l' | 't' | 'r' | 'b';
 type Grip = Side[] | 'move';
 
-/** The crop chosen for `url` (the picture as it shows, `w` × `h` pixels); null when cancelled. */
+/** The crop chosen for `url` (the picture as it shows; `w` × `h`: its size as it prints, for its proportions); null when cancelled. */
 export function askCrop(url: string, w: number, h: number, start: Crop): Promise<Crop | null> {
   return new Promise((resolve) => {
     let crop: Crop = { ...start };
@@ -201,9 +207,8 @@ export async function sourceSize(rel: string, bytes: Uint8Array): Promise<{ w: n
   const kind = editableKind(rel);
   if (kind === 'svg') return svgSize(svgText(bytes));
   if (kind !== 'bitmap') return null;
-  const ext = rel.slice(rel.lastIndexOf('.') + 1).toLowerCase();
   try {
-    const bmp = await createImageBitmap(new Blob([bytes as BlobPart], { type: PICTURE_MIME[ext] ?? `image/${ext}` }), { imageOrientation: 'from-image' });
+    const bmp = await createImageBitmap(new Blob([bytes as BlobPart], { type: mimeOf(rel, bytes) }), { imageOrientation: 'from-image' });
     const size = { w: bmp.width, h: bmp.height };
     bmp.close();
     return size.w > 0 && size.h > 0 ? size : null;
@@ -212,9 +217,9 @@ export async function sourceSize(rel: string, bytes: Uint8Array): Promise<{ w: n
 
 /** The original picture's size as it is printed, in inches where the file has a resolution (its two can differ), else at 96 pixels an inch, or null. */
 export async function printedSize(rel: string, bytes: Uint8Array): Promise<{ w: number; h: number } | null> {
-  const size = await sourceSize(rel, bytes), ext = rel.slice(rel.lastIndexOf('.') + 1).toLowerCase();
+  const size = await sourceSize(rel, bytes);
   if (!size || editableKind(rel) !== 'bitmap') return size;
-  const dpi = shownDpi(bytes, PICTURE_MIME[ext] ?? `image/${ext}`) ?? { x: 96, y: 96 };
+  const dpi = shownDpi(bytes, mimeOf(rel, bytes)) ?? { x: 96, y: 96 };
   return { w: size.w / dpi.x, h: size.h / dpi.y };
 }
 
@@ -240,8 +245,7 @@ export async function renderEdited(rel: string, bytes: Uint8Array, e: PictureEdi
     return { bytes: new TextEncoder().encode(got), svg: true, mime: 'image/svg+xml' };
   }
   if (kind !== 'bitmap') return null;
-  const ext = rel.slice(rel.lastIndexOf('.') + 1).toLowerCase();
-  const mime = PICTURE_MIME[ext] ?? `image/${ext}`;
+  const mime = mimeOf(rel, bytes);
   let bmp: ImageBitmap;
   // (a photo's own orientation, as a camera marks it, is the picture's way up, as everywhere else)
   try { bmp = await createImageBitmap(new Blob([bytes as BlobPart], { type: mime }), { imageOrientation: 'from-image' }); } catch { return null; }
@@ -263,7 +267,8 @@ export async function renderEdited(rel: string, bytes: Uint8Array, e: PictureEdi
   const blob = await new Promise<Blob | null>((ok) => out.toBlob(ok, jpeg ? 'image/jpeg' : 'image/png', jpeg ? 0.95 : undefined));
   if (!blob) return null;
   const made = new Uint8Array(await blob.arrayBuffer());
-  const own = maxSide ? null : shownDpi(bytes, mime);
+  // (for the SI page's preview only where its two differ, which its proportions need)
+  const dpi = shownDpi(bytes, mime), own = maxSide && dpi?.x === dpi?.y ? null : dpi;
   if (!own) return { bytes: made, svg: false, mime: jpeg ? 'image/jpeg' : 'image/png' };
   // (turned a quarter by hand, its two resolutions change places too)
   const [across, down] = e.rotate % 2 ? [own.y, own.x] : [own.x, own.y];
@@ -312,8 +317,11 @@ export function editedPicture(rel: string, bytes: Uint8Array, e: PictureEdit, ma
 export function jfifWithDpi(jpg: Uint8Array, dpi: number, down = dpi): Uint8Array {
   if (jpg.length < 18 || jpg[0] !== 0xff || jpg[1] !== 0xd8 || jpg[2] !== 0xff || jpg[3] !== 0xe0 || String.fromCharCode(jpg[6], jpg[7], jpg[8], jpg[9]) !== 'JFIF') return jpg;
   const out = jpg.slice();
-  const [v, d] = [dpi, down].map((n) => Math.max(1, Math.min(65535, Math.round(n))));
-  out[13] = 1;
+  // (in dots per centimeter where it is whole numbers of those and not of dots per inch, or rounding would change its proportions)
+  const whole = (n: number): boolean => Math.abs(n - Math.round(n)) < 1e-6;
+  const cm = !(whole(dpi) && whole(down)) && whole(dpi / 2.54) && whole(down / 2.54);
+  const [v, d] = [dpi, down].map((n) => Math.max(1, Math.min(65535, Math.round(cm ? n / 2.54 : n))));
+  out[13] = cm ? 2 : 1;
   out[14] = v >> 8; out[15] = v & 0xff;
   out[16] = d >> 8; out[17] = d & 0xff;
   return out;

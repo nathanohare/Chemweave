@@ -46,6 +46,10 @@ export interface ConflictCard extends Card {
   kind: Conflict['kind'];
   /** What is on this person's page and whose it is ('' for their own), and the other one. */
   here: Said; hereBy: string; other: Said; otherBy: string;
+  /** What `hereBy` typed in a row or column that is on this person's page too, with other text in it. */
+  isHereTheirs?: true;
+  /** A row or column that one person deleted and someone else changed: which it is, and whether it is on this person's page. */
+  line?: { what: 'row' | 'column'; isHere: boolean; /** Others who typed in it have open cards of their own: it stays until each is answered. */ hasMore: boolean };
   /** What both were made from. */
   base: Said | null;
   accept: ReviewStep[];
@@ -87,6 +91,10 @@ function last<T>(l: readonly T[], is: (x: T) => boolean): T | undefined { for (l
 
 /** Whether a value only says that there is a list, a table or a file with parts: the parts are registers of their own. (A paragraph can say "@…" or "text" itself.) */
 const isHolder = (r: Reg, v: string): boolean => (r.type === 'value' && v.startsWith('@')) || (r.type === 'file' && (v === 'text' || v === 'json'));
+/** Whose card it is, where a row or column that was deleted has one for each who typed in it (conflictsOf). */
+const typedBy = (c: Conflict): string | null => (c.id.endsWith('|deleted') ? /^[^|]*\+([^|+]+)\|/.exec(c.id)?.[1] ?? null : null);
+/** The row or column a conflict is about the deletion of. */
+const lineOf = (c: Conflict): Reg | null => { const r = c.id.endsWith('|deleted') && c.accept[0] ? regOf(c.accept[0][0]) : null; return r && (r.type === 'row' || r.type === 'col') ? r : null; };
 /** A card is there whatever is in it: what can't be read of one doesn't cost the others. */
 function safely<T>(f: () => T, or: T): T { try { return f(); } catch (e) { console.error('A change could not be shown', e); return or; } }
 /** How a column is aligned (centered when nothing else is said). */
@@ -108,6 +116,11 @@ const own = (o: Record<string, number> | undefined, k: string): number => (o && 
 const seqOf = (id: string): number => Number(id.slice(id.lastIndexOf('.') + 1));
 const whoOf = (id: string): string => id.slice(0, id.lastIndexOf('.'));
 export const seenAll = (s: State): Seen => ({ base: { ...seenIn(s) }, cards: {} });
+/** The same marks with those of single cards that the counts for each person cover taken off, once there is nothing left to see: what another window has seen that has not come in here yet stays. */
+export function foldSeen(seen: Seen, s: State): Seen {
+  const { base } = mergeSeen({ base: seen.base, cards: {} }, seenAll(s));
+  return { base, cards: Object.fromEntries(Object.entries(seen.cards).filter(([, x]) => Object.keys(x).some((who) => own(x, who) > own(base, who)))) };
+}
 export const isSeen = (seen: Seen, card: string, e: Pick<Entry, 'id' | 'who'>): boolean => seqOf(e.id) <= Math.max(own(seen.base, e.who), own(Object.hasOwn(seen.cards, card) ? seen.cards[card] : undefined, e.who));
 /** Mark a card's entries as seen. */
 export function markSeen(seen: Seen, card: Pick<UpdateCard, 'id' | 'entries'>): void {
@@ -171,6 +184,13 @@ const COMPOUND: Record<string, string> = { id_override: 'Manual ID', fields: 'Fi
 
 /** The thing a register belongs to: one card's worth. */
 interface Place { id: string; owner: string; field: string; what: string }
+
+/** The versions of a register that were taken back (what takes one back comes after it: so from the last one). */
+function takenBack(l: readonly Ver[]): Set<Ver> {
+  const back = new Set<Ver>();
+  for (const v of [...l].reverse()) if (v.undo && !back.has(v)) back.add(v.undo);
+  return back;
+}
 
 export class Reviewer {
   readonly view: View;
@@ -273,8 +293,8 @@ export class Reviewer {
     return out;
   }
 
-  /** A register's (or a whole piece's) value, as `shownText` gives it. `beside`: two versions shown side by side, of which only what differs is said when they are of many parts. `raw`: the value itself, where it is known: what kind of file it is. */
-  say(key: string, text: string | null, isGone = 'Not there', beside: readonly (string | null)[] = [], raw: string | null = null): Said {
+  /** A register's (or a whole piece's) value, as `shownText` gives it. `beside`: two versions shown side by side, of which only what differs is said when they are of many parts. `raw`: the value itself, where it is known: what kind of file it is. `by`: whose version of a row or column it is, when it is one person's. */
+  say(key: string, text: string | null, isGone = 'Not there', beside: readonly (string | null)[] = [], raw: string | null = null, by: string | null = null): Said {
     const r = regOf(key)!, note = (t: string): Said => ({ text: t, isNote: true });
     if (r.type === 'resolved') {
       const was = text ? flagIn(text) : '', on = was && beside.filter((x) => x && flagIn(x)).length > 1 ? partText((JSON.parse(was) as { comment?: unknown }[])[0]?.comment).trim() : '';
@@ -294,7 +314,7 @@ export class Reviewer {
     if ((r.type === 'row' || r.type === 'cell') && text === '-') return note(isGone);
     // (a column's value is how it is aligned: that is said only where it is what differs)
     if (r.type === 'col' && beside.length > 1 && beside.every((x) => x !== null)) return note(`Alignment: ${alignmentOf(text)}`);
-    if (r.type === 'row' || r.type === 'col') return this.rowOf(key);
+    if (r.type === 'row' || r.type === 'col') return this.rowOf(key, by);
     if (r.type === 'value' && text.startsWith('@')) return note('With what is in it');
     let v: unknown;
     try { v = text.startsWith('{') && r.type === 'value' ? jsonValue(text).v : (JSON.parse(text) as unknown); } catch { return { text }; }
@@ -318,9 +338,11 @@ export class Reviewer {
     for (const [k, x] of Object.entries(v)) if (!same(k)) define(out, k, isObj(x) && isObj(a[k]) && isObj(b[k]) ? Object.fromEntries(Object.entries(x).filter(([j]) => JSON.stringify((a[k] as Record<string, unknown>)[j]) !== JSON.stringify((b[k] as Record<string, unknown>)[j]))) : x);
     return Object.keys(out).length ? out : v;
   }
-  /** A row or column by its cells, as they are now or were when it was last there. */
-  private rowOf(key: string): Said {
-    const r = regOf(key)!, g = this.view.grid(r.item), i = (r.type === 'row' ? g.rows : g.cols).indexOf(key), cells = i < 0 ? this.lastCells(r, key) : r.type === 'row' ? g.cells[i] : g.cells.map((x) => x[i]);
+  /** A row or column by its cells, as they are now or were when it was last there (as `whose` page has it or had it, if given). */
+  private rowOf(key: string, whose: string | null = null): Said {
+    const r = regOf(key)!, at = (v: { grid(item: string): { rows: string[]; cols: string[]; cells: string[][] } }) => { const g = v.grid(r.item); return { g, i: (r.type === 'row' ? g.rows : g.cols).indexOf(key) }; };
+    // (their page has what they typed there; the one looked at can have someone else's)
+    const theirs = whose === null ? null : at(this.s.view(whose)), { g, i } = theirs && theirs.i >= 0 ? theirs : at(this.view), cells = i < 0 ? this.lastCells(r, key, whose) : r.type === 'row' ? g.cells[i] : g.cells.map((x) => x[i]);
     const text = cells.map((c) => this.said(c)).filter(Boolean).join(' | ');
     return text ? { text } : { text: 'Empty', isNote: true };
   }
@@ -332,10 +354,8 @@ export class Reviewer {
   }
   /** The last version made before the entry in this place that had not been taken back by then (nor what took it back been taken back…), and that `is` one looked for. */
   private stood(key: string, ord = Infinity, is: (value: string | null) => boolean = () => true): string | null {
-    const all = this.s.versions(key).filter((v) => v.ord < ord), back = new Map<Ver, boolean>();
-    // (what takes something back comes after it: so from the last one)
-    for (const v of [...all].reverse()) if (v.undo && !back.get(v)) back.set(v.undo, true);
-    return last(all, (v) => !v.undo && !back.get(v) && is(v.value))?.value ?? null;
+    const all = this.s.versions(key).filter((v) => v.ord < ord), back = takenBack(all);
+    return last(all, (v) => !v.undo && !back.has(v) && is(v.value))?.value ?? null;
   }
   /**
    * Whether a comment was resolved or opened again since the entry in this place, or deleted once it was resolved. A thread
@@ -375,18 +395,27 @@ export class Reviewer {
     if (path[0] === 'figures' || path[0] === 'general_procedures') return path[2] ? plainName(path[2]) : '';
     return '';
   }
-  /** The cells a row or column had when it was last there. */
-  private lastCells(r: Reg, key: string): string[] {
-    const l = (this.s.file(r.file)?.parts.get(r.item)?.cell ?? []).filter((k) => { const c = regOf(k)!; return (r.type === 'row' ? c.part : c.col) === r.part; });
+  /** The cells a row or column had when it was last there; as `whose` page had them, if given. */
+  private lastCells(r: Reg, key: string, whose: string | null = null): string[] {
+    const l = this.cellsOf(r);
     // (in the table's order, and without the ones of a column or row that is gone too, unless that waits for a decision of its own: what someone typed there is part of this)
     const isRow = r.type === 'row', parts = this.s.file(r.file)?.parts.get(r.item), g = this.view.grid(r.item), there = new Set(isRow ? g.cols : g.rows);
     const across = this.view.sorted((isRow ? parts?.col : parts?.row) ?? []), at = new Map(across.map((k, i) => [regOf(k)!.part, i])), of = (k: string): string => { const c = regOf(k)!; return (isRow ? c.col : c.part) ?? ''; };
     const open = new Set(this.s.conflicts.flatMap((c) => (c.state === 'open' && c.id.endsWith('|deleted') ? [...c.accept, ...c.reject].map((p) => p[0]) : [])));
     // (a column taken out in the same save as the row: the cell where they met is told with both)
-    const goneBy = (k: string): Entry | null => last(this.s.versions(k), (v) => !v.undo && v.value === null)?.entry ?? null, by = goneBy(key);
-    const shown = there.size ? l.filter((k) => { const i = at.get(of(k)); return i !== undefined && (there.has(across[i]) || open.has(across[i]) || (by !== null && goneBy(across[i]) === by)); }).sort((a, b) => at.get(of(a))! - at.get(of(b))!) : l;
-    return shown.flatMap((k) => this.stood(k, undefined, (v) => v !== null && v !== '-') ?? []);
+    // (or in one of the saves that took them out: someone else can have taken one of them out as well)
+    const goneBy = (k: string): Entry[] => {
+      const l = this.s.versions(k), back = takenBack(l), its = l.filter((v) => !v.undo && !back.has(v));
+      // (not one from before it was put in again)
+      return its.slice(its.map((v) => v.value !== null).lastIndexOf(true) + 1).flatMap((v) => (v.entry ? [v.entry] : []));
+    }, by = new Set(goneBy(key));
+    const shown = there.size ? l.filter((k) => { const i = at.get(of(k)); return i !== undefined && (there.has(across[i]) || open.has(across[i]) || goneBy(across[i]).some((e) => by.has(e))); }).sort((a, b) => at.get(of(a))! - at.get(of(b))!) : l;
+    // (as it is there when it is put back)
+    const own = whose === null ? this.view : this.s.view(whose), is = (v: string | null | undefined): v is string => typeof v === 'string' && v !== '-';
+    return shown.flatMap((k) => { const v = own.val(k); return is(v) ? v : this.stood(k, undefined, is) ?? []; });
   }
+  /** The cells of a row or column: registers. */
+  private cellsOf(r: Reg): string[] { return (this.s.file(r.file)?.parts.get(r.item)?.cell ?? []).filter((k) => { const c = regOf(k)!; return (r.type === 'row' ? c.part : c.col) === r.part; }); }
   private said(cell: string | undefined): string { try { return plainMarkup(this.cell((JSON.parse(cell ?? '[]') as unknown[])[0]), (ref) => this.mention(ref)).trim(); } catch { return ''; } }
   /** What a mention of a compound in a text prints. */
   mention(ref: string): string { const id = ref.replace(/^[a-z]+:/, ''); return this.names.compound(id) ?? ''; }
@@ -396,13 +425,19 @@ export class Reviewer {
   private valueOf([key, entry, text]: Put): string | null { return text !== undefined ? text : entry === null ? null : (this.s.version(key, entry)?.value ?? null); }
   private isOnPage(puts: readonly Put[]): boolean { return puts.length > 0 && puts.every((p) => (this.view.shown(p[0])?.value ?? null) === this.valueOf(p)); }
   private textOf([key, entry, text]: Put): string | null { const v = entry === null ? undefined : this.s.version(key, entry); return text !== undefined ? text : v ? shownText(this.s, v) : null; }
-  private sayPut(p: Put | undefined, beside: readonly (string | null)[] = []): Said { return p ? this.say(p[0], this.textOf(p), undefined, beside, this.valueOf(p)) : { text: '', isNote: true }; }
+  private sayPut(p: Put | undefined, beside: readonly (string | null)[] = [], by: string | null = null): Said { return p ? this.say(p[0], this.textOf(p), undefined, beside, this.valueOf(p), by) : { text: '', isNote: true }; }
   private authorOf(puts: readonly Put[]): Entry | null {
     for (const [key, entry] of puts) { const v = entry ? this.s.version(key, entry) : undefined, e = v?.origin.entry ?? v?.entry; if (e) return e; }
     return null;
   }
   /** Who changed something in a folder that `e` deleted, without having seen that. */
   private changedIn(owner: string, e: Entry | undefined): Entry | null { return (e && last(this.s.entries, (x) => x.who !== e.who && !hasSeen(x, e) && x.changes.some((c) => regOf(c.key)?.owner === owner))) || null; }
+  /** Who typed last what is in a row or column now, neither they nor `e`, which deleted it, having seen the other: this person, if they did. */
+  private typedIn(r: Reg, e: Entry | undefined): Entry | null {
+    if (!e) return null;
+    const typed = this.cellsOf(r).flatMap((k) => { const v = this.view.shown(k); return v?.entry && v.value !== null && !v.undo && v.entry.who !== e.who && !hasSeen(v.entry, e) && !hasSeen(e, v.entry) ? [v] : []; }).sort((x, y) => x.ord - y.ord);
+    return (last(typed, (v) => this.names.isMine(v.entry!)) ?? typed.at(-1))?.entry ?? null;
+  }
   private byId = new Map<string, Entry>();
   entry(id: string): Entry | undefined { if (this.byId.size !== this.s.entries.length) this.byId = new Map(this.s.entries.map((e) => [e.id, e])); return this.byId.get(id); }
 
@@ -428,25 +463,31 @@ export class Reviewer {
   conflicts(): ConflictCard[] {
     return this.s.conflicts.filter((c) => c.state === 'open').map((c): ConflictCard => {
       const place = this.placeOfConflict(c), from = this.entry(c.entry), waits = !this.isOnPage(c.accept) || this.isOnPage(c.reject);
-      const [mine, theirs] = waits ? [c.reject, c.accept] : [c.accept, c.reject], [a, b] = [this.authorOf(mine), waits ? from ?? null : this.authorOf(theirs) ?? this.changedIn(place.owner, from)];
+      const [mine, theirs] = waits ? [c.reject, c.accept] : [c.accept, c.reject], line = lineOf(c), isHere = !!line && !!mine[0] && this.valueOf(mine[0]) !== null;
+      // (a row or column there is both the deletion's and, on the other side, that of whoever typed in it, not of whoever added it; each who typed can have a card)
+      const whose = typedBy(c), typer = !line ? null : whose === null ? this.typedIn(line, from) : last(this.s.entries, (e) => e.who === whose) ?? null;
+      const a = (isHere ? typer : null) ?? this.authorOf(mine), b = waits ? from ?? null : (line && !isHere ? typer : null) ?? this.authorOf(theirs) ?? this.changedIn(place.owner, from);
       const name = (e: Entry | null | undefined): string => (!e ? '' : this.names.isMine(e) ? '' : e.by || 'Another program');
       const step = (choice: 'accept' | 'reject'): ReviewStep[] => [{ decide: c.id, choice }];
       const card = this.card(place, { by: b?.by ?? '', who: b?.who ?? '', at: b?.at ?? '' }, c.id);
       // (comments written on it while it was decided stay with it, in the order they were written)
       const remarks = [...c.decisions.flatMap((d) => (d.note ? [{ by: d.by, at: d.at, text: d.note }] : [])), ...this.written(c.id, undefined, place.id)].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
-      const out = { ...card, remarks, type: 'conflict' as const, kind: c.kind, hereBy: name(a), otherBy: name(b), accept: step(waits ? 'accept' : 'reject'), reject: step(waits ? 'reject' : 'accept') };
+      const isDeletion = c.id.endsWith('|deleted'), first = (l: readonly Put[]): Put | undefined => l.find((p) => p[0] === (c.key.includes('#') || !isDeletion ? l[0]?.[0] : `${place.owner}@in`)) ?? l[0];
+      const out = { ...card, remarks, type: 'conflict' as const, kind: c.kind, hereBy: name(a), otherBy: name(b), accept: step(waits ? 'accept' : 'reject'), reject: step(waits ? 'reject' : 'accept') } as ConflictCard;
+      if (line) out.line = { what: line.type === 'row' ? 'row' : 'column', isHere, hasMore: this.s.conflicts.some((o) => o !== c && o.state === 'open' && o.key === c.key && o.part === c.part && lineOf(o)?.type === line.type) };
+      // (each who typed in a deleted row has a card: one of someone else's is not this person's version)
+      if (whose !== null && isHere && out.hereBy) out.isHereTheirs = true;
       if (c.kind === 'check') return { ...out, here: this.check(c), other: { text: '', isNote: true }, base: null, accept: step('accept'), reject: null };
       if (c.kind === 'order') {
         const moved = (c.ids ?? []).map((id) => this.nameOf(id)).join(', ');
         return { ...out, here: { text: 'The order on your page', isNote: true }, other: { text: moved ? `Moved ${moved}` : 'Another order', isNote: true }, base: null };
       }
-      const isDeletion = c.id.endsWith('|deleted'), first = (l: readonly Put[]): Put | undefined => l.find((p) => p[0] === (c.key.includes('#') || !isDeletion ? l[0]?.[0] : `${place.owner}@in`)) ?? l[0];
-      const both = isDeletion ? [] : [mine, theirs].map((l) => this.textOf(l[0])), shown = (l: readonly Put[]): Said => (isDeletion ? this.sayDeleted(first(l), [...c.accept, ...c.reject]) : this.sayPut(first(l), both));
+      const both = isDeletion ? [] : [mine, theirs].map((l) => this.textOf(l[0])), shown = (l: readonly Put[]): Said => (isDeletion ? this.sayDeleted(first(l), [...c.accept, ...c.reject], false, typedBy(c)) : this.sayPut(first(l), both));
       return { ...out, here: safely(() => shown(mine), UNREADABLE), other: safely(() => shown(theirs), UNREADABLE), base: isDeletion || c.base === null ? null : safely(() => this.say(c.accept[0][0], c.base, undefined, both), null) };
     });
   }
-  /** One side of a deletion that someone changed something in meanwhile. */
-  private sayDeleted(p: Put | undefined, all: readonly Put[], isDecided = false): Said {
+  /** One side of a deletion that someone (`whose`, where each has a card of their own) changed something in meanwhile. */
+  private sayDeleted(p: Put | undefined, all: readonly Put[], isDecided = false, whose: string | null = null): Said {
     if (!p) return { text: 'Deleted', isNote: true };
     const v = this.valueOf(p), r = regOf(p[0])!;
     // (a resolved comment opened again goes from the resolved ones, and is a flag again in the same step: that is no deletion)
@@ -459,7 +500,7 @@ export class Reviewer {
       return v === null ? this.say(at, null) : this.say(at, is, undefined, [is, is]);
     }
     if (v === null || (r.type === 'in' && inTrash(placeOf(v)))) return { text: 'Deleted', isNote: true };
-    return r.type === 'in' || isHolder(r, v) ? { text: 'Kept, with what was changed in it', isNote: true } : this.sayPut(p);
+    return r.type === 'in' || isHolder(r, v) ? { text: 'Kept, with what was changed in it', isNote: true } : this.sayPut(p, [], whose);
   }
   private check(c: Conflict): Said {
     const what = [...new Set((c.pairs ?? []).map(([, d]) => this.place(d.slice(0, d.lastIndexOf(' ')))?.what ?? '').filter(Boolean))].join(', ');
@@ -670,13 +711,13 @@ if (threads.has(thread)) continue;
     const onCard = (id: string): Remark[] => noted.flatMap((e) => (e.note!.on === id ? [{ by: e.by, at: e.at, text: e.note!.text }] : []));
     // (one written by an older Chemweave says only what it is about: it goes on the first card of that place, and on no other)
     const myNotes = noted.filter((e) => this.names.isMine(e) && !e.note!.on);
-    const left = new Set(myNotes);
-    const mineOn = (place: string, not?: Entry): Remark[] =>
-      myNotes.flatMap((e) => {
-        if (e === not || !left.has(e) || this.placeOfKeys(e.note!.about)?.id !== place) return [];
-        left.delete(e);
-        return [{ by: e.by, at: e.at, text: e.note!.text }];
-      });
+    const left = new Map<string, Entry[]>();
+    for (const e of myNotes) { const id = this.placeOfKeys(e.note!.about)?.id; if (id !== undefined) { const l = left.get(id); if (l) l.push(e); else left.set(id, [e]); } }
+    const mineOn = (place: string, not?: Entry): Remark[] => {
+      const its = left.get(place) ?? [];
+      left.set(place, its.filter((e) => e === not));
+      return its.flatMap((e) => (e === not ? [] : [{ by: e.by, at: e.at, text: e.note!.text }]));
+    };
     const inOrder = (l: Remark[]): Remark[] => l.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
     for (const c of this.s.conflicts) {
       const d = c.decisions.at(-1);

@@ -605,6 +605,8 @@ export class SiTableEditor {
       } catch (e) {
         ok = false;
         this.failed = true;
+        // (what a save of the project made now lacks: it may have failed before anything was written)
+        this.host.project.refusals++;
         this.host.flash(`The table could not be saved: ${e instanceof Error ? e.message : String(e)}`);
       }
     }).then(() => {}, () => {});
@@ -625,10 +627,12 @@ export class SiTableEditor {
 
   /** What the person is told where both changed one thing. */
   private tell({ replaced, kept, isBoth, below }: Told): void {
-    const list = (l: string[]): string => { const said = [...new Set(l)], shown = said.slice(0, 5); return `${shown.join(', ')}${said.length > shown.length ? ` and ${said.length - shown.length} more` : ''}`; };
+    const list = (l: string[]): string => { const said = [...new Set(l)], shown = said.length > 6 ? [...said.slice(0, 5), `${said.length - 5} more`] : said; return shown.length < 2 ? shown.join('') : `${shown.slice(0, -1).join(', ')} and ${shown[shown.length - 1]}`; };
     const say = [
       ...(isBoth ? [`Another program saved it, so its rows can’t be matched to yours: the file’s ${below?.includes('part') ? 'changed rows were' : 'table was'} added below yours. Delete the rows you don’t need.`] : []),
       ...(below?.includes('columns') ? ['Its columns are in another order than yours.'] : []),
+      ...(below?.includes('count') ? ['The file’s table has another number of columns than before.'] : []),
+      ...(below?.includes('shifted') ? ['Your table has other columns than the file, so the added rows don’t line up with yours.'] : []),
       ...(replaced.length ? [`What you entered was kept in place of ${list(replaced)}.`] : []),
       ...(kept?.length ? [`Your change to the ${list(kept)} was left out, because the file’s rows or columns are different now.`] : []),
     ];
@@ -855,6 +859,8 @@ export class SiTableEditor {
       const rel = await this.pics.fromPasted(p);
       if (rel) await this.put(at, seen, rel, 'Paste');
       else if (text && !refused) {
+        // (with no box of its own, never into one of the page opened meanwhile)
+        if (!box && this.gone) { this.host.flash('The table was drawn again or another page was opened while the clipboard was read, so nothing was pasted. Paste it again.'); return; }
         // (into the cell it was given for, also when another box has the keys by now)
         let back = (): void => {};
         if (box && document.activeElement !== box) {

@@ -153,7 +153,7 @@ describe('What is said of a list in a Word file that was not kept', () => {
 
   it('names what it was', async () => {
     const { warnings } = await readDocx(wordFile(`<w:p><w:pPr><w:pStyle w:val="Caption"/></w:pPr><w:r><w:t>Plot</w:t></w:r></w:p>${field(' TOC \\o &quot;1-3&quot; \\h \\t &quot;Caption,1&quot; ', 'Plot 2')}`));
-    expect(warnings).toEqual([expect.stringMatching(/^A table of contents or figures with other lines than one made here has .*captions/)]);
+    expect(warnings).toEqual([expect.stringMatching(/^A table of contents or figures that is made up differently from one inserted here .*captions/)]);
   });
 
   it('is a reference list, not a text box, in a table cell', async () => {

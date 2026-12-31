@@ -2,10 +2,12 @@
 // writes straight to the chosen file. In a browser, Chrome and Edge can also save back to
 // the file that was opened; other browsers open through an upload box and save as a download.
 
+import { rawBytes } from './raw-bytes';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { FileStamp } from '../keep/recovery';
 import { wellFormed } from './xml';
 import { baseName } from './path-name';
+import { ANSWER_MS, inTime } from '../keep/store';
 import { DOC_OPEN_ONLY } from './doc-sniff';
 
 /** Where a drawing lives, so Save can write back to it. */
@@ -183,12 +185,14 @@ export function extensionOf(name: string): string {
 /**
  * Ask for a file and read its bytes. `extensions` lists what may be picked (the first group
  * named `label` holds them all, for "any file this can open"). Null when the user cancels.
+ * One of more than `most` bytes is not read: `tooLarge` says so.
  */
-export async function openBytesDialog(label: string, types: FileType[], extra: string[] = [], pathOnly: readonly string[] = []): Promise<{ name: string; bytes: Uint8Array; ref: FileRef; stamp?: FileStamp | null } | null> {
+export async function openBytesDialog(label: string, types: FileType[], extra: string[] = [], pathOnly: readonly string[] = [], most = Infinity): Promise<{ name: string; bytes: Uint8Array; ref: FileRef; stamp?: FileStamp | null; tooLarge?: true } | null> {
   const exts = [...new Set([...types.map((t) => t.extension), ...extra])];
   if (desktop) {
     const path = await pickPath([{ name: label, extensions: exts }, ...types.map((t) => ({ name: t.description, extensions: [t.extension] }))]);
     if (!path) return null;
+    if (most < Infinity && ((await stampOf({ kind: 'path', path }))?.size ?? 0) > most) return { name: baseName(path), bytes: new Uint8Array(0), ref: { kind: 'path', path }, tooLarge: true };
     return readOpenedPath(path, pathOnly);
   }
   if (pw.showOpenFilePicker) {
@@ -196,6 +200,7 @@ export async function openBytesDialog(label: string, types: FileType[], extra: s
       const accept: Record<string, string[]> = { 'application/octet-stream': exts.map((e) => '.' + e) };
       const [handle] = await pw.showOpenFilePicker({ types: [{ description: label, accept }] });
       const file = await handle.getFile();
+      if (file.size > most) return { name: file.name, bytes: new Uint8Array(0), ref: { kind: 'handle', handle }, tooLarge: true };
       // (the stamp of the same snapshot of the file as the bytes)
       return { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()), ref: { kind: 'handle', handle }, stamp: { modified: file.lastModified, size: file.size } };
     } catch (e) {
@@ -204,6 +209,7 @@ export async function openBytesDialog(label: string, types: FileType[], extra: s
     }
   }
   const file = await uploadBox(exts.map((e) => ({ description: e, extension: e, mime: '' })));
+  if (file && file.size > most) return { name: file.name, bytes: new Uint8Array(0), ref: { kind: 'none' }, tooLarge: true };
   return file ? { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()), ref: { kind: 'none' } } : null;
 }
 
@@ -300,7 +306,10 @@ export async function saveFileDialog(suggestedName: string, type: FileType | Fil
       // the window asked about the name typed, not the one with the extension added: a file of
       // that name is asked about here, as the window would have (No asks for a name again). The
       // system's own question: window.confirm does not wait for an answer in the desktop app
-      if (full !== path && await stampOf({ kind: 'path', path: full })
+      // (a drive that doesn't answer can't tell whether one is there: nothing is saved there, and a name is asked for again)
+      const there = full === path ? null : await inTime(stampOf({ kind: 'path', path: full }), ANSWER_MS, '').catch(() => 'silent' as const);
+      if (there === 'silent') { await showError(`${baseName(full)} was not saved: the drive it is on isn’t answering. Choose another place, or try again.`); start = baseName(full); continue; }
+      if (there
         && !(await ask(`${baseName(full)} already exists. Do you want to replace it?`, { title: 'Confirm Save As', kind: 'warning', okLabel: 'Yes', cancelLabel: 'No' }))) { start = full; continue; }
       return { name: baseName(full), ref: { kind: 'path', path: full } };
     }
@@ -327,7 +336,7 @@ export async function writeFile(ref: FileRef, name: string, data: string | Uint8
   if (ref.kind === 'path') {
     // (createNew: only as a new file, the file system's own test; fails with FILE_THERE_ALREADY when one is there)
     if (typeof data === 'string') await invoke('write_text_file', { path: ref.path, contents: data, chosen: !o.own, ...(o.createNew ? { createNew: true } : {}) });
-    else await invoke('write_binary_file', data, { headers: { path: encodeURIComponent(ref.path), ...(o.own ? {} : { chosen: '1' }), ...(o.createNew ? { 'create-new': '1' } : {}) } });
+    else await invoke('write_binary_file', rawBytes(data), { headers: { path: encodeURIComponent(ref.path), ...(o.own ? {} : { chosen: '1' }), ...(o.createNew ? { 'create-new': '1' } : {}) } });
   } else if (ref.kind === 'embedded') {
     if (!embeddedWriter) throw new Error('drawings in other programs can only be edited in the Windows app');
     await embeddedWriter(ref, typeof data === 'string' ? data : new TextDecoder().decode(data));
@@ -353,9 +362,12 @@ export function fileThereAlready(e: unknown): boolean {
   return String(e instanceof Error ? e.message : e).startsWith(FILE_THERE_ALREADY);
 }
 
-/** Read a file by its path (desktop app only). */
-export async function readPath(path: string): Promise<Uint8Array> {
-  return new Uint8Array(await invoke<ArrayBuffer>('read_binary_file', { path }));
+/** The most a lock or owner file holds: another file of that name isn't read whole. */
+export const LOCK_FILE_MOST = 16_384;
+
+/** Read a file by its path (desktop app only). `max`: only so many bytes from its start. */
+export async function readPath(path: string, max?: number): Promise<Uint8Array> {
+  return new Uint8Array(await invoke<ArrayBuffer>('read_binary_file', max === undefined ? { path } : { path, max }));
 }
 
 /**
@@ -377,6 +389,17 @@ export async function stampOf(ref: FileRef): Promise<FileStamp | null> {
     }
   } catch { /* gone, or no way to tell */ }
   return null;
+}
+
+/** How long the desktop app has to say where a file really is. */
+const REAL_PATH_MS = 3000;
+
+/** The desktop app: where a file really is, its links and those of its folders followed. Null when it isn't there, or that can't be told (soon enough). */
+export async function realPath(path: string): Promise<string | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((r) => { timer = setTimeout(() => r(null), REAL_PATH_MS); });
+  const asked = Promise.resolve().then(() => invoke<string | null>('file_real_path', { path })).then((p) => (typeof p === 'string' ? p : null), () => null);
+  try { return await Promise.race([asked, late]); } finally { clearTimeout(timer); }
 }
 
 /**

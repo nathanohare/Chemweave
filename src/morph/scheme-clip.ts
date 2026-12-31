@@ -17,6 +17,9 @@ import { distToSegment, type Rect } from '../geom';
 import type { Renderer } from '../render/renderer';
 import { colorChannels } from '../render/css-color';
 import { plainMeasure } from '../chem/reaction';
+import { elementNumber } from '../chem/elements';
+import { drawnFormulas } from '../text/chemtext';
+import { plainText } from '../richtext';
 import { standsBeside, usedAtoms } from './mapping';
 import { gifRate, timeline, type Plan, type Step, type Timing } from './clip';
 
@@ -44,8 +47,10 @@ export function bondChanges(s: Step, brought: readonly number[] = []): BondChang
   const kek = s.opt.kekule?.[0] ?? new Set<string>();
   // (a by-product of the step before, on screen beside what this one uses, keeps its bonds)
   const beside = standsBeside(s.A, usedAtoms(s.A, s.map));
+  // (structures too large to be paired automatically: what an atom with no partner becomes isn't known, so its bonds are neither broken nor made)
+  const large = !!s.map.large, paired = new Set(s.map.nmap.values());
   for (const [k, b] of s.A.bonds) {
-    if (beside.has(b.b)) continue;
+    if (beside.has(b.b) || large && !(s.map.nmap.has(b.b) && s.map.nmap.has(b.e))) continue;
     const to = carried.get(k);
     if (to === undefined) { breaking.push({ id: Number(k), lines: 0 }); continue; }
     if (kek.has(k)) continue;
@@ -55,7 +60,7 @@ export function bondChanges(s: Step, brought: readonly number[] = []): BondChang
   const came = new Set(brought.map(String));
   for (const [k, b] of s.B.bonds) {
     // (a reagent's bonds were there before it: they only come on screen with this step)
-    if (came.has(b.b) && came.has(b.e)) continue;
+    if (came.has(b.b) && came.has(b.e) || large && !(paired.has(b.b) && paired.has(b.e))) continue;
     const from = back.get(k);
     if (from === undefined) { forming.push({ id: Number(k), lines: 0 }); continue; }
     if (kek.has(from)) continue;
@@ -91,26 +96,53 @@ export function cameIn(s: Step, byProduct: (atoms: number[]) => boolean = () => 
   return any ? out : [];
 }
 
+/** The elements of a typed formula, by atomic number, with how many of each: (COCl)2 has two of each in its brackets. */
+function typedElements(formula: string): [number, number][] {
+  const out: [number, number][] = [];
+  const count = (part: string, times: number) => { for (const [, sym, n] of part.matchAll(/([A-Z][a-z]?)(\d{0,3})/g)) { const z = elementNumber(sym); if (z) out.push([z, times * Number(n || 1)]); } };
+  count(formula.replace(/\(([^()]*)\)(\d{0,3})/g, (_, inner: string, n: string) => { count(inner, Number(n || 1)); return ' '; }), 1);
+  return out;
+}
+
 /**
- * The elements drawn over or under each arrow of a plan, each as often as it is drawn: a reagent
+ * The elements drawn or typed as a formula (SOCl2) over or under each arrow of a plan, each as often as it is there: a reagent
  * there takes no part in the step's pairing, but what it leaves behind is made by the step.
  */
 function overArrows(doc: Doc, plan: Plan): Map<number, number>[] {
   const out = plan.arrows.map(() => new Map<number, number>());
-  for (const id of plan.still ?? []) {
-    const a = doc.atoms.get(id);
-    if (!a) continue;
+  const add = (at: { x: number; y: number }, z: number, n: number) => {
     // (the arrow it is nearest to)
     let near = -1, best = Infinity;
     plan.arrows.forEach((r, i) => {
       const arrow = r === null ? undefined : doc.arrows.get(r);
       if (!arrow) return;
-      const d = distToSegment(a, arrow.tail, arrow.head);
+      const d = distToSegment(at, arrow.tail, arrow.head);
       if (d < best) { best = d; near = i; }
     });
-    if (near >= 0) out[near].set(a.z, (out[near].get(a.z) ?? 0) + 1);
+    if (near >= 0) out[near].set(z, (out[near].get(z) ?? 0) + n);
+  };
+  for (const id of plan.still ?? []) { const a = doc.atoms.get(id); if (a) add(a, a.z, 1); }
+  for (const id of plan.texts ?? []) {
+    const c = doc.captions.get(id);
+    if (c) for (const { text } of drawnFormulas(plainText(c.runs).slice(0, 500))) for (const [z, n] of typedElements(text)) add(c, z, n);
   }
   return out;
+}
+
+/** The atoms each step brings in as a new reagent, whose own bonds it doesn't form: those a plan says (Plan.brought), and those of the structures it ends on that the next reaction uses. */
+export function newReagents(doc: Doc, plan: Plan, steps: readonly Step[]): number[][] {
+  // (only where the structures this step ends on go on into another reaction. One which that reaction takes
+  // nothing from, and whose atoms a reagent drawn over this step's arrow and the starting atoms no product has
+  // can account for, is this step's by-product: the SO₂ of a chlorination of an alcohol with SOCl₂)
+  const over = overArrows(doc, plan);
+  const byProduct = (i: number) => (atoms: number[]): boolean => {
+    if (atoms.some((a) => steps[i + 1].map.nmap.has(String(a)))) return false;
+    if (!over[i].size) return false;
+    const left = new Map(over[i]), beside = standsBeside(steps[i].A, usedAtoms(steps[i].A, steps[i].map)), z = (a: number) => doc.atoms.get(a)?.z ?? -1;
+    for (const k of steps[i].A.nodes.keys()) if (!steps[i].map.nmap.has(k) && !beside.has(k)) left.set(z(Number(k)), (left.get(z(Number(k))) ?? 0) + 1);
+    return atoms.every((a) => { const n = left.get(z(a)) ?? 0; left.set(z(a), n - 1); return n > 0; });
+  };
+  return steps.map((s, i) => [...(plan.brought?.[i] ?? []), ...(plan.kinds[i + 1] === 'morph' && steps[i + 1] ? cameIn(s, byProduct(i)) : [])]);
 }
 
 type RGB = [number, number, number];
@@ -245,18 +277,8 @@ export class SchemeClip {
     this.rate = gif ? gifRate(timing.fps) : timing.fps;
     this.frames = timeline(steps.length, timing, this.rate);
     this.drawing = schemeCopy(doc, plan);
-    // (only where the structures this step ends on go on into another reaction. One which that reaction takes
-    // nothing from, and whose atoms a reagent drawn over this step's arrow and the starting atoms no product has
-    // can account for, is this step's by-product: the SO₂ of a chlorination of an alcohol with SOCl₂)
-    const over = overArrows(doc, plan);
-    const byProduct = (i: number) => (atoms: number[]): boolean => {
-      if (atoms.some((a) => steps[i + 1].map.nmap.has(String(a)))) return false;
-      if (!over[i].size) return false;
-      const left = new Map(over[i]), beside = standsBeside(steps[i].A, usedAtoms(steps[i].A, steps[i].map)), z = (a: number) => doc.atoms.get(a)?.z ?? -1;
-      for (const k of steps[i].A.nodes.keys()) if (!steps[i].map.nmap.has(k) && !beside.has(k)) left.set(z(Number(k)), (left.get(z(Number(k))) ?? 0) + 1);
-      return atoms.every((a) => { const n = left.get(z(a)) ?? 0; left.set(z(a), n - 1); return n > 0; });
-    };
-    this.changes = steps.map((s, i) => bondChanges(s, [...(plan.brought?.[i] ?? []), ...(plan.kinds[i + 1] === 'morph' && steps[i + 1] ? cameIn(s, byProduct(i)) : [])]));
+    const came = newReagents(doc, plan, steps);
+    this.changes = steps.map((s, i) => bondChanges(s, came[i]));
     for (const b of this.drawing.bonds.values()) this.plain.set(b.id, b.color);
     const b = this.drawing.bounds();
     // (the drawing's bounds count each atom as a point: a label can reach well past it)

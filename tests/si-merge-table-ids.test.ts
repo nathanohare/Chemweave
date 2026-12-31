@@ -332,10 +332,12 @@ it('going back on a save that moved values leaves one where it is when its old p
   expect(textsOf(a.files).slice(1)).toEqual([['Toluene', '7', '91'], ['Benzene', '85', '30']]);
 });
 
-it('a value typed where a column and a row go, deleted by two people, is in the question about each, and in none once it was let go', () => {
+// (each order is a test of its own: together they take more than half of a test's time limit)
+it.each(['column', 'row'])('a value typed where a column and a row go, deleted by two people, the %s first, is in the question about each, and in none once it was let go', (one) => {
   const files = withTable(['Substrate', 'Yield', 'Time'], ['Toluene', '', ''], ['Benzene', '', '']);
   const row = (t: Table): void => { deleteRow(t, 1); }, column = (t: Table): void => { deleteColumn(t, 2); };
-  for (const [first, then] of [[column, row], [row, column]]) for (const order of orders(0, 1, 2)) for (const choice of ['accept', 'reject'] as const) for (const at of [0, 1]) {
+  const [first, then] = one === 'column' ? [column, row] : [row, column];
+  for (const order of orders(0, 1, 2)) for (const choice of ['accept', 'reject'] as const) for (const at of [0, 1]) {
     const [a, b, c, s] = team(files, 'a', 'b', 'c', 's');
     edit(b, first); edit(a, type(1, 2, 'VAL')); c.get(b); edit(c, then);
     for (const i of order) s.get([a, b, c][i]);

@@ -10,7 +10,8 @@ import { add, sub, type Rect, type Vec } from '../geom';
 import { cellMovedTo, forgetShifts, partAt, rowSpanOf, spanOf, type TableLayout } from '../table';
 import { withAttachMarks } from '../render/atom-marks';
 import { selectionBox, type Measure, type Selection } from './arrange';
-import { followPins, hasPins, mapArrowPins, signsOf } from '../chem/pins';
+import { followPins, hasPins, mapArrowPins } from '../chem/pins';
+import { pinnedTo } from './compound-parts';
 import { refitRingFills } from '../chem/ring-fill';
 import { isLoose } from './loose';
 import { repeatBracketsOf, structureMover } from '../chem/move-structure';
@@ -32,10 +33,10 @@ function atomsMiddle(doc: Doc, f: Set<number>): Vec {
 function inCells(doc: Doc, t: TableData, lay: TableLayout, at: Vec, frags: Set<number>[], pick: (f: Set<number>) => boolean): Map<string, Set<number>> {
   const out = new Map<string, Set<number>>();
   for (const f of frags) {
-    if (!pick(f)) continue;
     const c = atomsMiddle(doc, f);
     const part = partAt(t, lay, { x: c.x - at.x, y: c.y - at.y });
-    if (!part || typeof part === 'string') continue;
+    // (whose it is is asked last, of the few over this table: that looks at every other table)
+    if (!part || typeof part === 'string' || !pick(f)) continue;
     const k = `${part.r},${part.c}`;
     const had = out.get(k);
     if (had) for (const id of f) had.add(id);
@@ -194,9 +195,13 @@ export function refitTableFigures(doc: Doc, before: ReadonlyMap<string, Entity |
       else kept.set(at, f);
     }
     // (with their repeat brackets, one pair round structures of two cells too)
-    // (and the signs of their charges, stuck to atoms that go)
-    const going = new Set(gone.flatMap((f) => [...f]));
-    for (const id of going.size ? [...repeatBracketsOf(doc)(going), ...signsOf(doc, going)] : []) {
+    // (and what is stuck to atoms that go, as Delete takes it: lone pairs, dots, signs, orbitals, flags and arrows)
+    const going = new Set(gone.flatMap((f) => [...f])), stuck = pinnedTo(doc, going);
+    for (const id of stuck.arrows) {
+      if (!before.has('r' + id)) (before as Map<string, Entity | null>).set('r' + id, { ...doc.arrows.get(id)! });
+      doc.removeArrow(id);
+    }
+    for (const id of going.size ? new Set([...repeatBracketsOf(doc)(going), ...stuck.shapes]) : []) {
       const b = doc.shapes.get(id);
       if (!b) continue;
       if (!before.has('s' + id)) (before as Map<string, Entity | null>).set('s' + id, { ...b });

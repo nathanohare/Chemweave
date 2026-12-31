@@ -41,7 +41,7 @@ const ENGINE_LOOK_MAX_MS = 1000;
 const KEEP = 20000;
 
 /** An answer kept, with the round of answers (epoch) in which it was last read or stored. */
-interface Kept<V> { v: V; at: number }
+interface Kept<V> { v: V; at: number; /** Its name in SheetChem's failures, where it is the engine's failure. */ failure?: string }
 
 export class SheetChem implements ChemHost {
   /** Called when answers have arrived: work the sheets out again. */
@@ -73,6 +73,8 @@ export class SheetChem implements ChemHost {
   private failures = new Map<string, { asked: number; forget: () => void }>();
   /** The answers asked again once already: a molecule that fails every engine isn't asked for ever. */
   private retried = new Set<string>();
+  /** The engine every failure kept has been compared with already (retryFailures), or -1. */
+  private failuresSeen = -1;
   private inFlight = 0;
   private waiters: (() => void)[] = [];
 
@@ -81,7 +83,12 @@ export class SheetChem implements ChemHost {
    * @param molfile a structure's drawing as a molfile, or null (with the reason) when it has no structure in it;
    * `style` is the drawing style of its workbook, when known
    */
-  constructor(private engine: ChemEngine, private molfile: (c: Contents, opts?: { attachKinds?: boolean; molecule?: boolean }, style?: DocStyle) => { molblock: string | null; problem?: string; empty?: boolean; isomer?: string }) {}
+  constructor(private engine: ChemEngine, private readMolfile: (c: Contents, opts?: { attachKinds?: boolean; molecule?: boolean }, style?: DocStyle) => { molblock: string | null; problem?: string; empty?: boolean; isomer?: string }) {}
+
+  /** The structure's molfile; one that can't be read says so in its own cell, and the others are still worked out. */
+  private molfile: typeof this.readMolfile = (c, opts, style) => {
+    try { return this.readMolfile(c, opts, style); } catch { return { molblock: null, problem: 'The structure could not be read.' }; }
+  };
 
   structure(s: Structure, style?: DocStyle): Answer {
     const got = this.got(this.byStructure, s.id);
@@ -248,14 +255,20 @@ export class SheetChem implements ChemHost {
   /** Note whether an answer kept under `id` in a map is the engine's failure, from the engine that came up `asked`th. */
   private noteFailure<K, V>(failed: boolean, id: string, asked: number, map: Map<K, Kept<V>>, key: K, query?: number): void {
     // (and why a query couldn't tell, which is said for as long as it is kept)
-    if (failed) this.failures.set(id, { asked, forget: () => { map.delete(key); if (query !== undefined) this.matchErrors.delete(query); } });
-    else { this.failures.delete(id); this.retried.delete(id); }
+    if (failed) {
+      this.failures.set(id, { asked, forget: () => { map.delete(key); if (query !== undefined) this.matchErrors.delete(query); } });
+      if (asked < (this.engine.generation ?? 0)) this.failuresSeen = -1;
+      // (forgotten with the answer, when that is dropped)
+      const e = map.get(key);
+      if (e) e.failure = id;
+    } else { this.failures.delete(id); this.retried.delete(id); }
   }
 
   /** Forget the failures of an engine that has been restarted since, so the sheets ask again (each once): whether any was. */
   private retryFailures(): boolean {
     const now = this.engine.generation ?? 0;
-    if (!this.failures.size || !this.engine.ready) return false;
+    if (!this.failures.size || !this.engine.ready || this.failuresSeen === now) return false;
+    this.failuresSeen = now;
     let any = false;
     for (const [id, f] of [...this.failures]) {
       if (f.asked >= now || this.retried.has(id)) continue;
@@ -293,6 +306,7 @@ export class SheetChem implements ChemHost {
       const [oldest, e] = map.entries().next().value as [K, Kept<V>];
       if (e.at === this.epoch) break;
       map.delete(oldest);
+      if (e.failure !== undefined) { this.failures.delete(e.failure); this.retried.delete(e.failure); }
     }
   }
 
@@ -378,9 +392,9 @@ export class SheetChem implements ChemHost {
           (res) => {
             asked.forEach((k, i) => {
               const r = res.results[i];
+              this.keep(this.matches, k, typeof r === 'boolean' ? r : null);
+              if (typeof r !== 'boolean') failed(res.error ?? 'The chemistry engine could not check this structure');
               this.noteFailure(typeof r !== 'boolean', `m${k}`, engine, this.matches, k, q.qid);
-              if (typeof r === 'boolean') this.keep(this.matches, k, r);
-              else { this.keep(this.matches, k, null); failed(res.error ?? 'The chemistry engine could not check this structure'); }
             });
           },
           (e) => { asked.forEach((k) => { this.keep(this.matches, k, null); this.noteFailure(true, `m${k}`, engine, this.matches, k, q.qid); }); failed(`The chemistry engine stopped${e instanceof Error && e.message ? `: ${e.message}` : ''}.`); },

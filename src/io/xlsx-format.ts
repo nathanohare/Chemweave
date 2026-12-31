@@ -201,7 +201,7 @@ const FONT_READ = new Set(['b', 'i', 'u', 'color']);
 export function withRuleNumbers(cf: CondFormat, fn: (v: number) => number): CondFormat {
   const r = cf.rule;
   const value = <T extends number | string | undefined>(v: T): T => (typeof v === 'number' ? fn(v) as T : v);
-  const at = <T extends CfValue | undefined>(v: T): T => (v?.type === 'num' && v.value !== undefined ? { ...v, value: fn(v.value) } : v);
+  const at = <T extends CfValue | undefined>(v: T): T => (v?.type === 'num' && typeof v.value === 'number' ? { ...v, value: fn(v.value) } : v);
   switch (r.kind) {
     case 'cells': return { ...cf, rule: { ...r, value: value(r.value), ...(r.value2 !== undefined ? { value2: value(r.value2) } : {}) } };
     case 'scale': return { ...cf, rule: { ...r, stops: r.stops.map((s) => ({ ...s, at: at(s.at) })) } };

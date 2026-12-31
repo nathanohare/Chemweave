@@ -7,14 +7,23 @@
 //     the "no changelog" label; and checks every change file it adds or edits is written right.
 //   node scripts/changelog.mjs notes <out file> [<version>]
 //     For the release of a build of main (.github/workflows/desktop-publish.yml): the change files added
-//     since the last published version, as the release's notes (Markdown). The app's Help ▸ What's
-//     New and update notice show these notes. A version with no change files lists the titles of
+//     since the last published version, as the release's notes (Markdown). The app's update notice
+//     shows these notes. A version with no change files lists the titles of
 //     the pull requests it holds instead, never an empty pull request template.
 //   node scripts/changelog.mjs write [<version>]
 //     Makes CHANGELOG.md again: every change file under the version it was first published in
 //     (one not published yet goes under <version>, the version being published now, or under
 //     "Unreleased" when no version is given), then the history from before change files
 //     (changes/history/), with any milestones (changes/history/milestones.md) at the top.
+//   node scripts/changelog.mjs app <out file> [<version>]
+//     For a build of the app: the newest versions' changes, every one of them, as the data file
+//     Help ▸ What's New reads (public/whats-new.json, src/whats-new.ts), so it needs no connection
+//     and isn't cut to fit GitHub's limit. Needs the whole history and its tags (fetch-depth: 0).
+//   node scripts/changelog.mjs highlights
+//     On the staging-to-main pull request: fails until the maintainer has chosen the release's
+//     highlights (changes/highlights/, how: changes/README.md).
+//   node scripts/changelog.mjs candidates
+//     Lists what was added and changed since the last release, to draft the highlights from.
 //   node scripts/changelog.mjs push <version> [--dry-run]
 //     After a release: makes CHANGELOG.md on the newest main, with the new version's tag fetched,
 //     and commits and pushes it to main if it changed (run through scripts/retry.mjs).
@@ -26,6 +35,7 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { BANNED } from './ui-text-banned.mjs';
+import { AREAS, NO_AREA, areaOf } from './change-areas.mjs';
 
 export const REPO = 'nathanohare/Chemweave';
 export const DIR = 'changes';
@@ -106,9 +116,68 @@ export function wordingProblems(text, type = '') {
   const word = /^under the hood$/i.test(type) ? undefined : CODE_WORDS.find((w) => words.has(w));
   if (word) out.push(`"${word}" is a word from the code; say what people see`);
   for (const [re, name] of APP_NAMES) if (re.test(said)) out.push(`call it "${name}", as the app does`);
+  // (What's New groups the changes by area: an Under the hood line has a group of its own)
+  if (type && !/^under the hood$/i.test(type) && areaOf(text).area === NO_AREA) out.push(`start with the area it is about, such as "Canvas: …" (${AREAS.map((a) => a.name).join(', ')}, or a feature listed under one in scripts/change-areas.mjs)`);
   // (the style guide's banned words, as the UI text lint finds them in the app: these lines are shown in Help ▸ What's New)
   if (!/^under the hood$/i.test(type)) for (const b of BANNED) { const m = said.match(b.re); if (m) out.push(`"${m[0]}": use ${b.use} (${b.rule}, docs/ui-style.md)`); }
   return out;
+}
+
+/** The most highlights a release has, and the folder their files are in. */
+export const MAX_HIGHLIGHTS = 10;
+export const HIGHLIGHTS_DIR = `${DIR}/highlights`;
+
+/**
+ * One highlights file (changes/highlights/<name>.md): a "Status:" line, then the highlights, one to
+ * a line starting with "- ". The status is `draft` until the maintainer has chosen them, then
+ * `chosen` (or `none`, for a release they want without any). Only chosen ones are shown to anyone.
+ */
+export function parseHighlights(text, name = 'highlights file') {
+  const errors = [], items = [];
+  let status = '';
+  withoutComments(text).split(/\r?\n/).forEach((raw, i) => {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) return;
+    const st = /^status:\s*(\w+)$/i.exec(line);
+    if (st) { status = st[1].toLowerCase(); return; }
+    if (!line.startsWith('- ')) { errors.push(`${name}:${i + 1}: start each highlight with "- "`); return; }
+    const said = line.slice(2).trim();
+    if (said.length < 10 || said.length > MAX_TEXT) errors.push(`${name}:${i + 1}: say it in one or two sentences (at most ${MAX_TEXT} characters)`);
+    else {
+      items.push(said);
+      for (const w of wordingProblems(said, 'Added')) errors.push(`${name}:${i + 1}: ${w}`);
+    }
+  });
+  if (!['draft', 'chosen', 'none'].includes(status)) errors.push(`${name}: start with "Status: draft" (or "Status: chosen" once the maintainer has chosen, "Status: none" for no highlights)`);
+  if (status === 'none' && items.length) errors.push(`${name}: "Status: none" goes with no highlights`);
+  if (status !== 'none' && !items.length && !errors.length) errors.push(`${name}: list the highlights, one to a line`);
+  if (items.length > MAX_HIGHLIGHTS) errors.push(`${name}: at most ${MAX_HIGHLIGHTS} highlights (${items.length} here)`);
+  return { status, items, errors };
+}
+
+/** The highlights files among a list of paths. */
+export function highlightFiles(paths) {
+  return paths.filter((p) => /^changes\/highlights\/[^/]+\.md$/.test(p) && !p.endsWith('/README.md'));
+}
+
+/** What the highlights check says about a release's highlights files ([{ name, text }]): the problems, none when the maintainer has chosen. */
+export function highlightProblems(files) {
+  if (!files.length) return [`No highlights for this release yet. Draft 5 to ${MAX_HIGHLIGHTS} in changes/highlights/<date>.md (node scripts/changelog.mjs candidates lists what to draft from), and ask the maintainer to choose them (changes/README.md, Highlights).`];
+  const out = [];
+  let chosen = 0;
+  for (const f of files) {
+    const { status, items, errors } = parseHighlights(f.text, f.name);
+    out.push(...errors);
+    chosen += items.length;
+    if (!errors.length && status === 'draft') out.push(`${f.name}: these highlights are a draft. Ask the maintainer to choose them, then set "Status: chosen" (changes/README.md, Highlights).`);
+  }
+  if (files.length > 1 && chosen > MAX_HIGHLIGHTS) out.push(`${files.map((f) => f.name).join(', ')}: at most ${MAX_HIGHLIGHTS} highlights together (${chosen} here)`);
+  return out;
+}
+
+/** The highlights as Markdown, with a heading of their own ('' for none). */
+export function renderHighlights(items, { level = 3 } = {}) {
+  return items.length ? `${'#'.repeat(level)} Highlights\n\n${items.map((t) => `- ${t}`).join('\n')}\n\n` : '';
 }
 
 /** Issue numbers mentioned in an entry ("Fixes #123", "reported in #45"). */
@@ -144,11 +213,11 @@ export function renderEntries(entries, { links = false, level = 3 } = {}) {
 export const NOTES_LIMIT = 110000;
 
 /**
- * The notes for `entries`, with `footer` after them, at most `limit` characters long. A version
+ * The notes for `entries`, with `head` (the highlights) before and `footer` after them, at most `limit` characters long. A version
  * with too many changes for that keeps every kind of change, each shortened from its end in turn
  * (the longest list first) with a line saying how many more there are, which CHANGELOG.md lists.
  */
-export function fitNotes(entries, footer = '', limit = NOTES_LIMIT) {
+export function fitNotes(entries, footer = '', limit = NOTES_LIMIT, head = '') {
   const kept = new Map(TYPES.map((t) => [t, entries.filter((e) => e.type === t)]));
   const more = new Map(TYPES.map((t) => [t, 0]));
   const render = () => {
@@ -158,7 +227,7 @@ export function fitNotes(entries, footer = '', limit = NOTES_LIMIT) {
       // (an entry of the type's own, so it lands in the type's list)
       if (more.get(t)) shown.push({ type: t, text: `…and ${more.get(t)} more (every one is in CHANGELOG.md)` });
     }
-    return renderEntries(shown) + footer;
+    return head + renderEntries(shown) + footer;
   };
   // (measured in UTF-8 bytes, never fewer than characters however GitHub counts them)
   const size = (s) => Buffer.byteLength(s, 'utf8');
@@ -223,7 +292,7 @@ export function renderChangelog({ versions, history = '', milestones = '' }) {
   if (milestones.trim()) out.push('## Milestones', '', milestones.trim(), '');
   for (const v of versions) {
     out.push(`## ${v.version}${v.date ? ` (${v.date})` : ''}`, '');
-    out.push(renderEntries(v.entries, { links: true }), '');
+    out.push(renderHighlights(v.highlights ?? []) + renderEntries(v.entries, { links: true }), '');
   }
   if (history.trim()) out.push(history.trim(), '');
   return out.join('\n').replace(/\n{3,}/g, '\n\n');
@@ -287,23 +356,39 @@ function previousTag(version) {
   return sortTags(lines(git('tag', '--merged', 'HEAD', '--list', 'v*'))).filter((t) => t !== `v${version}` && !here.has(t)).pop();
 }
 
+/** The highlights the maintainer chose among these files (a draft is left out, said in the log). */
+function chosenHighlights(files) {
+  return files.flatMap((f) => {
+    const { status, items, errors } = parseHighlights(readFileSync(f, 'utf8'), f);
+    if (errors.length) console.warn(errors.join('\n'));
+    else if (status === 'draft') console.warn(`${f}: still a draft, so left out`);
+    return status === 'chosen' ? items.slice(0, MAX_HIGHLIGHTS) : [];
+  });
+}
+
+/** The files `pick` chooses among those in changes/ added since the last release (all of them before the first). */
+function addedSince(prev, pick) {
+  const paths = lines(prev ? git('diff', '--no-renames', '--name-only', '--diff-filter=A', prev, 'HEAD', '--', DIR) : git('ls-files', DIR));
+  return pick(paths).filter((f) => existsSync(f)).sort();
+}
+
 function notes(version) {
   const prev = previousTag(version);
   const range = prev ? `${prev}..HEAD` : 'HEAD';
-  const added = prev ? changeFiles(lines(git('diff', '--no-renames', '--name-only', '--diff-filter=A', prev, 'HEAD', '--', DIR))) : changeFiles(lines(git('ls-files', DIR)));
+  const added = addedSince(prev, changeFiles);
   const by = added.length ? addedMap('HEAD', new Set(added)) : new Map();
   const entries = [];
-  for (const f of added.sort()) {
-    if (!existsSync(f)) continue;
+  for (const f of added) {
     for (const e of readEntries(f)) entries.push({ pr: by.get(f)?.pr, ...e });
   }
-  if (entries.length) return fitNotes(entries, `\n\nEvery version: [CHANGELOG.md](https://github.com/${REPO}/blob/main/CHANGELOG.md)`);
+  const highlights = renderHighlights(chosenHighlights(addedSince(prev, highlightFiles)));
+  if (entries.length) return fitNotes(entries, `\n\nEvery version: [CHANGELOG.md](https://github.com/${REPO}/blob/main/CHANGELOG.md)`, NOTES_LIMIT, highlights);
   // no change files: the pull requests' titles, never a merge commit's template text
   const titles = lines(git('log', '--format=%s', range)).filter((s) => prOf(s) && !isRollUp(s) && !/^Merge pull request\b/.test(s));
-  if (!titles.length) return 'Small changes; see the commits for this version.';
+  if (!titles.length) return highlights.trimEnd() || 'Small changes; see the commits for this version.';
   // (held to the same limit: a line of its own says how many titles are left out)
   const shown = [];
-  let size = 0;
+  let size = Buffer.byteLength(highlights, 'utf8');
   for (const t of titles) {
     const line = Buffer.byteLength(`- ${t}\n`, 'utf8');
     if (size + line > NOTES_LIMIT - 60) break;
@@ -311,7 +396,7 @@ function notes(version) {
     size += line;
   }
   if (shown.length < titles.length) shown.push(`- …and ${titles.length - shown.length} more`);
-  return shown.join('\n');
+  return highlights + shown.join('\n');
 }
 
 /**
@@ -319,21 +404,25 @@ function notes(version) {
  * tree comparison each). By the files, not the commits, so a checkpoint squashed into main and
  * one merged into it both put a file under the version that first shipped it.
  */
-function firstTags(tags) {
+function firstTags(tags, pick = changeFiles) {
   const first = new Map();
   let prev;
   for (const t of tags) {
     const found = prev ? lines(git('diff', '--no-renames', '--name-only', '--diff-filter=A', prev, t, '--', DIR)) : lines(git('ls-tree', '-r', '--name-only', t, '--', DIR));
-    for (const f of changeFiles(found)) if (!first.has(f)) first.set(f, t);
+    for (const f of pick(found)) if (!first.has(f)) first.set(f, t);
     prev = t;
   }
   return first;
 }
 
-function versions(headVersion) {
-  const tags = sortTags(lines(git('tag', '--list', 'v*')));
-  const first = firstTags(tags);
-  const by = addedMap();
+function versions(headVersion, { prs = true } = {}) {
+  // (a build takes a while: a version after the one being built can have its tag already, and nothing
+  // in this one is listed under that)
+  const all = sortTags(lines(git('tag', '--list', 'v*')));
+  const at = sortTags([...all, `v${headVersion}`]).indexOf(`v${headVersion}`);
+  const tags = at < 0 ? all : sortTags([...all, `v${headVersion}`]).slice(0, at + 1).filter((t) => all.includes(t));
+  const first = firstTags(tags, (paths) => [...changeFiles(paths), ...highlightFiles(paths)]);
+  const by = prs ? addedMap() : new Map();
   const byVersion = new Map();
   for (const f of changeFiles(existsSync(DIR) ? readdirSync(DIR).map((n) => `${DIR}/${n}`) : []).sort()) {
     const a = by.get(f);
@@ -342,11 +431,78 @@ function versions(headVersion) {
     if (!byVersion.has(version)) byVersion.set(version, []);
     for (const e of readEntries(f)) byVersion.get(version).push({ pr: a?.pr, ...e });
   }
+  const highlights = new Map();
+  const folder = existsSync(HIGHLIGHTS_DIR) ? readdirSync(HIGHLIGHTS_DIR).map((n) => `${HIGHLIGHTS_DIR}/${n}`) : [];
+  for (const f of highlightFiles(folder).sort()) {
+    const version = first.get(f)?.slice(1) ?? headVersion;
+    highlights.set(version, [...(highlights.get(version) ?? []), ...chosenHighlights([f])]);
+    // (a release with highlights and no change file is listed too)
+    if (highlights.get(version).length && !byVersion.has(version)) byVersion.set(version, []);
+  }
   const dated = (v) => tags.includes(`v${v}`) ? git('log', '-1', '--format=%ad', '--date=short', `v${v}`) : v === 'Unreleased' ? '' : new Date().toISOString().slice(0, 10);
   const num = (v) => /^\d+\.\d+\.\d+$/.test(v) ? v.split('.').map(Number) : [Infinity, Infinity, Infinity];
   return [...byVersion.entries()]
-    .map(([version, entries]) => ({ version, date: dated(version), entries }))
+    .map(([version, entries]) => ({ version, date: dated(version), entries, highlights: highlights.get(version) ?? [] }))
     .sort((a, b) => { const x = num(a.version), y = num(b.version); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return y[i] - x[i]; return 0; });
+}
+
+/** The most changes the app's own list holds; older versions are read from CHANGELOG.md when someone asks for them. */
+export const APP_CHANGES = 5000;
+
+/**
+ * The versions (newest first) as the data the app reads (src/whats-new.ts, WhatsNewData): the newest
+ * is always whole, and older ones follow, each whole, while they fit in `most` changes. A change is
+ * its type's place in TYPES and its text.
+ */
+export function appData(list, most = APP_CHANGES) {
+  const out = [];
+  let n = 0;
+  for (const v of list) {
+    // (one with a number always comes with the web version's own list, which has none: its changes are told from the older ones by it)
+    if (out.some((o) => o.version) && n + v.entries.length > most) break;
+    n += v.entries.length;
+    out.push({
+      // (a build no version was given for, the web version's: it has no number of its own)
+      version: v.version === 'Unreleased' ? '' : v.version,
+      date: v.date,
+      ...(v.highlights?.length ? { highlights: v.highlights } : {}),
+      changes: v.entries.map((e) => [TYPES.indexOf(e.type), e.text]),
+    });
+  }
+  return { versions: out };
+}
+
+function app(out, version) {
+  // (a shallow copy has no tags to tell the versions apart by: every change would be the newest version's)
+  if (git('rev-parse', '--is-shallow-repository') === 'true') throw new Error('The whole history is needed (fetch-depth: 0 in the workflow, or git fetch --unshallow --tags).');
+  const here = version && sortTags([`v${version}`]).length ? version : '';
+  const list = versions(here || 'Unreleased', { prs: false });
+  // a build of a version that brought no change files still opens on it, not on the one before
+  if (here && !list.some((v) => v.version === here)) list.unshift({ version: here, date: new Date().toISOString().slice(0, 10), entries: [], highlights: [] });
+  for (const v of list) if (v.version === 'Unreleased') v.date = new Date().toISOString().slice(0, 10);
+  const data = appData(list);
+  writeFileSync(out, JSON.stringify(data) + '\n');
+  console.log(`${out}: ${data.versions.length} versions, ${data.versions.reduce((n, v) => n + v.changes.length, 0)} changes`);
+}
+
+/**
+ * The newest release there is. Staging holds none of main's merges, so the newest tag in its own
+ * history is an old one; the files are compared, so which branch the tag is on doesn't matter.
+ */
+const newestTag = () => sortTags(lines(git('tag', '--list', 'v*'))).pop();
+
+function checkHighlights() {
+  const files = addedSince(newestTag(), highlightFiles).map((name) => ({ name, text: readFileSync(name, 'utf8') }));
+  const problems = highlightProblems(files);
+  if (problems.length) { console.error(problems.join('\n')); process.exit(1); }
+  console.log(`Highlights chosen: ${files.map((f) => f.name).join(', ')}`);
+}
+
+function candidates() {
+  const prev = newestTag();
+  const all = addedSince(prev, changeFiles).flatMap(readEntries);
+  console.log(`Since ${prev ?? 'the start'}: ${TYPES.map((t) => `${all.filter((e) => e.type === t).length} ${t}`).join(', ')}\n`);
+  console.log(renderEntries(all.filter((e) => e.type === 'Added' || e.type === 'Changed' || e.type === 'Removed')));
 }
 
 function readIf(path) {
@@ -385,6 +541,7 @@ function check(base, labels = '') {
   const added = changeFiles(diff('A'));
   const touched = changeFiles(diff('AM'));
   const errors = [];
+  for (const f of highlightFiles(diff('AM'))) errors.push(...parseHighlights(readFileSync(f, 'utf8'), f).errors);
   for (const f of touched) {
     const { entries, errors: bad } = parseChangeFile(readFileSync(f, 'utf8'), f);
     errors.push(...bad);
@@ -397,8 +554,8 @@ function check(base, labels = '') {
   // a change file that a release already holds stays (CHANGELOG.md is made from it); one not
   // released yet can still be taken out
   const released = (f) => !!git('log', '--tags=v*', '-1', '--format=%H', '--', f);
-  const removed = changeFiles(diff('D')).filter(released);
-  if (removed.length) errors.push(`Change files are kept once released (they make CHANGELOG.md); put these back: ${removed.join(', ')}`);
+  const gone = diff('D'), removed = [...changeFiles(gone), ...highlightFiles(gone)].filter(released);
+  if (removed.length) errors.push(`Change and highlights files are kept once released (they make CHANGELOG.md); put these back: ${removed.join(', ')}`);
   const skip = labels.split(',').map((l) => l.trim().toLowerCase()).includes(SKIP_LABEL);
   if (needsEntry(files) && !added.length && !skip) {
     errors.push(
@@ -444,7 +601,10 @@ if (run) {
   // (the base defaults to origin/staging, where every pull request goes, so a run without one checks something)
   if (cmd === 'check') check(rest[0] || 'origin/staging', rest[1]);
   else if (cmd === 'notes') writeFileSync(rest[0], notes(rest[1]) + '\n');
+  else if (cmd === 'app') app(rest[0], rest[1]);
+  else if (cmd === 'highlights') checkHighlights();
+  else if (cmd === 'candidates') candidates();
   else if (cmd === 'write') write(rest[0] || 'Unreleased');
   else if (cmd === 'push') push(rest[0], rest[1] === '--dry-run');
-  else { console.error('usage: node scripts/changelog.mjs check [<base>, origin/staging if left out] [labels] | notes <out> [<version>] | write [<version>] | push <version> [--dry-run]'); process.exit(2); }
+  else { console.error('usage: node scripts/changelog.mjs check [<base>, origin/staging if left out] [labels] | notes <out> [<version>] | write [<version>] | app <out> [<version>] | highlights | candidates | push <version> [--dry-run]'); process.exit(2); }
 }

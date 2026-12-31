@@ -562,7 +562,9 @@ export function setMarkAt(text: string, index: number, rf: number): string {
 /** Where the plate goes in its frame's box, and its size (when drawn again, or resized by hand). */
 export function plateFromBox(b: Rect, d: PlateData, L: number): { at: Vec; w: number; h: number } {
   const g = d.margins ?? { l: 0.3 * L, t: 0.3 * L, r: 0.3 * L, b: 0.3 * L };
-  return { at: { x: b.x1 + g.l, y: b.y1 + g.t }, w: Math.max(2 * L, b.x2 - b.x1 - g.l - g.r), h: Math.max(2 * L, b.y2 - b.y1 - g.t - g.b) };
+  // (one that Scale has made smaller keeps its size)
+  const least = (now: number): number => (now > 0 ? Math.min(2 * L, now) : 2 * L);
+  return { at: { x: b.x1 + g.l, y: b.y1 + g.t }, w: Math.max(least(d.w), b.x2 - b.x1 - g.l - g.r), h: Math.max(least(d.h), b.y2 - b.y1 - g.t - g.b) };
 }
 
 /**

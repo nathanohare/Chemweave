@@ -9,6 +9,7 @@
 
 import type { TextRun } from '../model';
 import * as rt from '../richtext';
+import type { DocObject } from './document';
 import { UNSEEN, charactersOf } from '../text/graphemes';
 
 /** One note: who wrote it, when (an ISO date and time) and what it says (plain text, lines split by \n). */
@@ -99,6 +100,14 @@ export interface CommentThread extends CommentNote {
    * the comment still marks one character; otherwise saved as an ordinary comment on its text.
    */
   point?: 'before' | 'after';
+}
+
+/** An object as a copy of it has it: with no comment's marks on the text in it (a comment stays with the words it is on, and a mark copied along would be another comment's, whose number is given out again). */
+export function withoutCommentMarks(o: DocObject): DocObject {
+  const bare = <X extends { runs: TextRun[] }>(x: X): X => (x.runs.some((r) => r.cmt) ? { ...x, runs: x.runs.map((r) => { if (!r.cmt) return r; const { cmt: _, ...rest } = r; return rest; }) } : x);
+  if (o.kind === 'textbox' || o.kind === 'note') return bare(o);
+  if (o.kind !== 'table' || !o.table.rows.some((row) => row.some((c) => c.runs.some((r) => r.cmt)))) return o;
+  return { ...o, table: { ...o.table, rows: o.table.rows.map((row) => row.map(bare)) } };
 }
 
 /** The ids of the comments on a run. */

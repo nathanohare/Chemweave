@@ -33,8 +33,8 @@ export interface FindInFilesHost {
   flash(msg: string, ms?: number): void;
   pickFolder(start: string): Promise<string | null>;
   listFolder(path: string, extensions: string[], sub: boolean): Promise<Listing>;
-  /** The structure selected in the drawing showing, as SMILES; a string says why there is none. */
-  selected(): Promise<{ smiles: string; label?: string; unit?: string } | string>;
+  /** The structure selected in the drawing showing, as SMILES (`isomer`: its leftOutStereo); a string says why there is none. */
+  selected(): Promise<{ smiles: string; label?: string; unit?: string; isomer?: string } | string>;
   /** RDKit's SMILES for a name or SMILES typed. */
   toSmiles(text: string): Promise<string | { error: string }>;
   /** How files are read and searched. */
@@ -64,6 +64,9 @@ export function partialNote(listed: Pick<Listing, 'complete' | 'leftOut'>): stri
   return ` (${why.join(' ') || 'Some files were left out.'})`;
 }
 
+/** How many of the structures found are listed at first, and with each Show More. */
+const ROWS_MORE = 1000;
+
 export class FindInFilesWindow {
   private d: HTMLDialogElement | null = null;
   private folder!: HTMLInputElement;
@@ -78,27 +81,27 @@ export class FindInFilesWindow {
   private running = false;
   private stop = false;
   /** The SMILES searched for, when it came from a drawing (else what is typed is read). */
-  private drawn: { smiles: string; text: string; unit?: string } | null = null;
+  private drawn: { smiles: string; text: string; unit?: string; isomer?: string } | null = null;
   /** The name put in front of the structure in the box ("Compound 4" of "Compound 4: c1ccccc1"), kept while the box is edited. */
   private label: string | null = null;
 
   constructor(private host: FindInFilesHost) {}
 
   /** Show the window; `smiles` (a compound from the library, say) starts in the box. */
-  async open(start?: { smiles: string; label?: string; unit?: string }): Promise<void> {
+  async open(start?: { smiles: string; label?: string; unit?: string; isomer?: string }): Promise<void> {
     if (!this.d) this.build();
-    if (start) this.setQuery(start.smiles, start.label, start.unit);
+    if (start) this.setQuery(start.smiles, start.label, start.unit, start.isomer);
     else if (!this.query.value) {
       const sel = await this.host.selected();
-      if (typeof sel !== 'string') this.setQuery(sel.smiles, sel.label, sel.unit);
+      if (typeof sel !== 'string') this.setQuery(sel.smiles, sel.label, sel.unit, sel.isomer);
     }
     if (!this.d!.open) this.d!.showModal();
     (this.folder.value ? this.query : this.folder).focus();
   }
 
-  private setQuery(smiles: string, label?: string, unit?: string): void {
+  private setQuery(smiles: string, label?: string, unit?: string, isomer?: string): void {
     const text = label ? `${label}: ${smiles}` : smiles;
-    this.drawn = { smiles, text, ...(unit ? { unit } : {}) };
+    this.drawn = { smiles, text, ...(unit ? { unit } : {}), ...(isomer ? { isomer } : {}) };
     this.label = label ?? null;
     this.query.value = text;
   }
@@ -125,12 +128,15 @@ export class FindInFilesWindow {
     this.status = el('p', { className: 'muted', role: 'status' });
     this.body = el('tbody');
     const table = el('table', { className: 'refs-table find-table' }, el('thead', {}, el('tr', {}, ...['File', 'Where', 'Number', 'Found', 'Folder'].map((h) => el('th', { textContent: h })))), this.body);
-    // (a double-click is told by the click's count: the list is made again after the first click)
+    // (a double-click is told by the click's count)
     this.body.addEventListener('click', (e) => {
       const tr = (e.target as HTMLElement).closest('tr');
+      if (tr && 'more' in tr.dataset) { this.most += ROWS_MORE; this.fill(); this.body.querySelector<HTMLElement>('tr[data-more] button')?.focus(); return; }
       if (!tr?.dataset.n) return;
       this.picked = Number(tr.dataset.n);
-      if (e.detail === 2) void this.openPicked(); else this.fill();
+      if (e.detail === 2) { void this.openPicked(); return; }
+      for (const x of this.body.querySelectorAll('tr.picked')) x.classList.remove('picked');
+      tr.classList.add('picked');
     });
     this.go = button('Search', 'Search the folder (Enter)', () => void (this.running ? (this.stop = true) : this.search()), true);
     d.append(
@@ -161,7 +167,7 @@ export class FindInFilesWindow {
   private async useSelected(): Promise<void> {
     const sel = await this.host.selected();
     if (typeof sel === 'string') { this.host.flash(sel, 6000); return; }
-    this.setQuery(sel.smiles, sel.label, sel.unit);
+    this.setQuery(sel.smiles, sel.label, sel.unit, sel.isomer);
   }
 
   /** The row for a structure found. */
@@ -174,28 +180,39 @@ export class FindInFilesWindow {
       el('td', { textContent: h.exact ? 'the same' : 'containing it' }),
       el('td', { className: 'muted', textContent: folder }));
     tr.dataset.n = String(i);
+    tr.dataset.ownNames = '';
     tr.title = `${h.path}\n${h.structure.smiles ?? ''}`;
     if (i === this.picked) tr.classList.add('picked');
     return tr;
   }
 
-  /** How many of the hits have a row in the list now. */
+  /** How many of the hits have a row in the list now, and how many may (a folder can hold a hundred thousand: the last row shows more). */
   private rowsShown = 0;
+  private most = ROWS_MORE;
+  private moreRow(): HTMLTableRowElement[] {
+    const left = this.hits.length - this.most;
+    if (left <= 0) return [];
+    const tr = el('tr', {}, el('td', { colSpan: 5 }, button(`Show More (${left.toLocaleString('en-US')} left)`, 'Show more of the structures found', () => {})));
+    tr.dataset.more = '';
+    return [tr];
+  }
 
   /** Make the whole list again (the selection changed, or the search began or ended). */
   private fill(): void {
-    const rows = this.hits.map((h, i) => this.rowFor(h, i));
+    const rows = this.hits.slice(0, this.most).map((h, i) => this.rowFor(h, i));
     if (!rows.length) rows.push(el('tr', {}, el('td', { colSpan: 5, className: 'muted', textContent: this.running ? 'Searching…' : 'Nothing found yet.' })));
-    this.body.replaceChildren(...rows);
-    this.rowsShown = this.hits.length;
+    this.body.replaceChildren(...rows, ...this.moreRow());
+    this.rowsShown = Math.min(this.most, this.hits.length);
   }
 
   /** While searching: add rows for the hits found since the last paint, leaving the rows already there. */
   private addRows(): void {
-    if (this.rowsShown === this.hits.length) return;
+    const more = this.body.querySelector('tr[data-more]');
+    if (this.rowsShown === Math.min(this.most, this.hits.length)) { if (this.hits.length > this.most) { more?.remove(); this.body.append(...this.moreRow()); } return; }
+    more?.remove();
     if (this.rowsShown === 0) this.body.replaceChildren(); // ("Searching…")
-    this.body.append(...this.hits.slice(this.rowsShown).map((h, k) => this.rowFor(h, this.rowsShown + k)));
-    this.rowsShown = this.hits.length;
+    this.body.append(...this.hits.slice(this.rowsShown, this.most).map((h, k) => this.rowFor(h, this.rowsShown + k)), ...this.moreRow());
+    this.rowsShown = Math.min(this.most, this.hits.length);
   }
 
   private async openPicked(): Promise<void> {
@@ -225,7 +242,7 @@ export class FindInFilesWindow {
   private async run(folder: string): Promise<void> {
     let smiles = this.drawn?.text === this.query.value ? this.drawn.smiles : '';
     // (a polymer's repeat unit, by which files are searched for it)
-    const unit = smiles ? this.drawn?.unit : undefined;
+    const { unit, isomer } = (smiles && this.drawn) || { unit: undefined, isomer: undefined };
     if (!smiles) {
       if (!this.query.value.trim()) { this.host.flash('Type a name or SMILES, or select a structure and click Use Selected.', 6000); return; }
       const was = this.status.textContent;
@@ -253,6 +270,7 @@ export class FindInFilesWindow {
     }
     const mode = this.mode.value as SearchMode;
     this.hits = [];
+    this.most = ROWS_MORE;
     this.picked = -1;
     this.status.textContent = 'Listing the files…';
     this.fill();
@@ -275,7 +293,7 @@ export class FindInFilesWindow {
           this.addRows();
         },
         hit: (h) => { this.hits.push(h); },
-      }, unit);
+      }, unit, isomer);
       if (r.read && !unread) await this.host.index.write(ix).catch(() => {});
       const files = new Set(r.hits.map((h) => h.path)).size;
       const secs = ((Date.now() - t0) / 1000).toFixed(1);

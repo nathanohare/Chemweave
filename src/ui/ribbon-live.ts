@@ -312,9 +312,11 @@ export class RibbonLive {
     pal.append(find, list);
     // (fixed, so the ribbon's own scrolling doesn't clip it)
     const r = this.bar!.getBoundingClientRect();
-    pal.style.top = `${r.bottom + 2}px`;
     // (its list scrolls: no taller than the room left under the ribbon)
-    pal.style.maxHeight = `${Math.max(120, Math.min(360, innerHeight - r.bottom - 10))}px`;
+    const most = Math.max(120, Math.min(360, innerHeight - r.bottom - 10));
+    pal.style.maxHeight = `${most}px`;
+    // (and above the window's bottom edge in a short window)
+    pal.style.top = `${Math.max(4, Math.min(r.bottom + 2, innerHeight - most - 4))}px`;
     document.body.append(pal);
     this.palette = pal;
     find.focus();

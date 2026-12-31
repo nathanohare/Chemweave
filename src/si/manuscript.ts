@@ -18,10 +18,11 @@ import type { SiTarget } from './compile-doc';
 import { fieldKeys, printedName, valuesOf, type SiProject } from './project';
 import { partText } from './fields';
 import * as C from './ms-check';
-import { ISOLATED_ONLY, headerField, isQuant, isRacemic, parseValues, yieldKinds } from './ms-parse';
+import { CELL_NUMBER, ISOLATED_ONLY, headerField, isQuant, isRacemic, noYield, parseValues, yieldKinds } from './ms-parse';
 import { notAfter } from '../regex-behind';
 import { oneSpace } from '../text/space-runs';
 import { letterId } from '../chem/compound-numbers';
+import { paraCount } from '../text/paragraphs';
 
 /** What the manuscript needs from the SI: its targets (compounds and labels) and the page each is on. */
 export interface SiView {
@@ -174,14 +175,41 @@ function numberSeq(r: TextRun, objects: Record<number, DocObject>): number | nul
 }
 
 /** What follows a number that is an amount, not a compound: "1.5 equiv", "3 h", "80 °C", "5 mol%". */
-const UNIT_AFTER = /^[    ]?(?:equiv|eq\b|eq\.|mmol|µmol|μmol|mol\b|mol\s?%|mol%|wt\s?%|mg\b|kg\b|g\b|mL\b|µL\b|μL\b|L\b|h\b|hrs?\b|min\b|s\b|d\b|days?\b|°|º|K\b|M\b|mM\b|N\b|%|Hz\b|MHz\b|nm\b|ppm\b|atm\b|bar\b|psi\b|W\b|V\b|mA\b|steps?\b|×|x\b|times\b|cm\b|mm\b|Å)/;
+const UNIT_AFTER = /^[    ]?(?:equiv|eq\b|eq\.|mmol|µmol|μmol|mol\b|mol\s?%|mol%|wt\s?%|mg\b|kg\b|g\b|mL\b|µL\b|μL\b|L\b|h\b|hrs?\b|min\b|s\b|d\b|days?\b|°|º|K\b(?![ \u00a0-](?:[Ss]alts?|[Cc]omplex(?:es)?|[Aa]dducts?|[Ee]nolates?|[Aa]lkoxides?|[Pp]henoxides?|[Cc]arboxylates?)\b(?! bath))|M\b|mM\b|N\b|%|Hz\b|MHz\b|nm\b|ppm\b|atm\b|bar\b|psi\b|W\b|V\b|mA\b|steps?\b|×|x\b|times\b|cm\b|mm\b|Å)/;
 /** A paragraph that starts the list of references: bold numbers after it are volumes and years. */
 const REFERENCES_HEAD = /^\s*(?:\d+\.?\s*)?(?:references(?:\s+and\s+notes)?|notes\s+and\s+references|bibliography|literature\s+cited|works\s+cited)\s*:?\s*$/i;
 /** Paragraph styles whose numbers are a heading's ("2.1 Synthesis"), not compounds. */
 const HEADING_STYLE = /^(?:heading\s*\d|title|subtitle|toc\s*\d|tocheading|caption)/i;
 
 /** Where typed compound numbers are not looked for: paragraphs in heading styles, and the text from the references on. */
-export interface TypedScope { paras?: readonly ({ style?: string } | undefined)[]; /** The references start at this object (a bibliography). */ stopAt?: (obj: number) => boolean; /** Runs the markup view leaves out: read as if not there (`paras` are those without them). */ gone?: Gone }
+export interface TypedScope { paras?: readonly ({ style?: string } | undefined)[]; /** The references start at this object (a bibliography). */ stopAt?: (obj: number) => boolean; /** Runs the markup view leaves out: read as if not there (`paras` are those without them). */ gone?: Gone; /** One among the references: no typed number in it is a compound's. */ inRefs?: boolean }
+
+/** A word before a bold number that says it is a compound's: "Compd. |55|, 78% yield", "Compound No. |55|". */
+const COMPOUND_WORD = /(?:^|[^A-Za-z])(?:compounds?|compds?|cmpds?|cpds?|nos?|products?|prods?|substrates?|ligands?|ligs?|catalysts?|cats?|reagents?|intermediates?|isomers?|adducts?|salts?|complex(?:es)?|derivatives?|precursors?)\.?,?\s?$/i;
+/** The end of a journal's title: a word that is nothing else ("Tetrahedron"), or in short with its full stops, two words or more ("Org. Lett.", "Angew. Chem., Int. Ed.", "Chem.-Eur. J.", "Proc. Natl. Acad. Sci. U.S.A."; not the "MeOH." a sentence ends with). */
+const JOURNAL_WHOLE = /(?:^|[^A-Za-z])(?:Tetrahedron|Asymmetry|Synlett|Macromolecules|Organometallics|Polyhedron|ChemBioChem|ChemMedChem|ChemCatChem|Chimia|Langmuir|Talanta|JACS|JOC|PNAS|[Ii]bid\.?),?\s?$/, JOURNAL_SHORT = /(?:^|[\s(;,])(?:[A-Z][A-Za-z]{0,14}(?:\.,?\s?|,?\s|\.?-)){1,10}[A-Z][A-Za-z]{0,14}\.(?:\s[A-Z])?,?\s?$/;
+/** One that is a heading's word too ("Synthesis |55|, 57"): a title only with a year or a page of three digits. */
+const JOURNAL_WORD = /(?:^|[^A-Za-z])(?:Nature|Science|Synthesis|Cell|Chem|Molecules|Biochemistry|Heterocycles|Chirality|Chemistry|Letters|Communications|Reviews|Reports|Research|Society|Edition|Catalysis|Biology|Materials|Advances|Acta),?\s?$/;
+/** A year before the number, "2019, |55|", "(2019), |55|"; not "In 2019, |55| was isolated". */
+const YEAR_BEFORE = /(?:^|\D)(?:1[89]|20)\d\d\)?\s?[,;:]?\s?$/, YEAR_IN_PROSE = /(?:^|[^A-Za-z])(?:in|since|by|until|from|before|after)\s(?:1[89]|20)\d\d\)?\s?[,;:]?\s?$/i;
+/** After the number its issue, if any, and a page that ends there: ", 1234.", "(3), 1234-1240.", ": e2019 (1999)", " (2014) 1234", ", 1234 ff.", ", 123a.", ", 1234 and 1240."; not ", 78% yield" or ", 2 mg". */
+const PAGE_AFTER = /^\s?(?:\(\d{1,5}(?:[-–]\d{1,5})?\)\s?[,:]?|[,:])\s?(?:pp?\.\s?)?[A-Za-z]{0,2}(?:\d{3,9}(?:[a-z]|\s?ff?(?![A-Za-z]))|\d{1,9}(?:\s?(?:[-–]|(?:and|&)\s)\s?[A-Za-z]{0,2}\d{1,9})?)\s?(?=$|[.,;](?!\d)|[)\][]|\(\s?(?:1[89]|20)\d\d\s?\))/;
+const YEAR_AFTER = /^\s?\(\s?(?:1[89]|20)\d\d\s?\)/, PAGE_ALONE = /^\s\d{2,9}(?:\s?[-–]\s?\d{1,9})?(?=$|[.,;)\]])/, LONG_PAGE = /^\D*(?:\(\d+\)\D*)?\d{3}/, PAGE_AND_YEAR = /^[^()\n]{0,3}(?:\(\d{1,5}\))?[^()\n]{1,24}\(\s?(?:1[89]|20)\d\d\s?\)/;
+/**
+ * Whether a bold number is a journal's volume and not a compound's: only where a citation says so on both sides, by a
+ * journal's title or a year before it, and a page or a year after it. `italicAt`: whether the text is in italics so many
+ * characters into `before` (a title no list has).
+ */
+function isVolume(before: string, after: string, italicAt: (k: number) => boolean): boolean {
+  const year = YEAR_BEFORE.test(before), title = year ? before.replace(/[\s,;:(]{0,4}\d{4}\)?\s?[,;:]?\s?$/, ' ') : before, page = PAGE_AFTER.test(after);
+  const word = /(?:^|[^A-Za-z])([A-Z][A-Za-z]{2,})[^A-Za-z]{0,3}$/.exec(title);
+  const slanted = !!word && italicAt(word.index + word[0].indexOf(word[1])), dated = page && PAGE_AND_YEAR.test(after);
+  // ("Catalysts", in italics or with a page of three digits and a year, is a journal too)
+  if (COMPOUND_WORD.test(before) && !slanted) return dated && LONG_PAGE.test(after);
+  if (slanted || JOURNAL_WHOLE.test(title) || JOURNAL_SHORT.test(title) || (JOURNAL_WORD.test(title) && (year || LONG_PAGE.test(after)))) return page || (year && PAGE_ALONE.test(after)) || YEAR_AFTER.test(after) || (year && /^\s?(?:\(\d{1,5}\))?\s?(?:$|[.,;)\]])/.test(after));
+  if (year) return page && !YEAR_IN_PROSE.test(before);
+  return dated && !/(?:^|[^A-Za-z])[a-z]{2,}\s?$/.test(before);
+}
 
 /** A typed compound number: where it starts, its digits end and its letters end in the text its runs give (textRead), its number and the letters after it, and whether it is deleted (one that isn't can have deleted text in it, which is no part of it). `split`: its digits are not one stretch of text decided at once (some typed with Track Changes on, or with deleted text between them), so one field can't stand for them. */
 interface TypedId { at: number; digits: number; end: number; num: string; letters: string; del: boolean; split: boolean }
@@ -192,6 +220,18 @@ function textRead(runs: readonly TextRun[], gone?: Gone): { full: string; starts
   let full = '';
   for (const r of runs) { starts.push(full.length); if (!gone?.(r)) full += r.obj !== undefined ? OBJECT_CHAR : r.text; }
   return { full, starts };
+}
+
+/** Where the references start in the text read from some runs (textRead): their heading, or the bibliography itself; its end when there are none. */
+function referencesAt(runs: readonly TextRun[], full: string, starts: readonly number[], scope: TypedScope): number {
+  let stop = full.length;
+  let at = 0;
+  for (const line of full.split('\n')) {
+    if (REFERENCES_HEAD.test(line) && at > 0) { stop = at; break; }
+    at += line.length + 1;
+  }
+  if (scope.stopAt) runs.forEach((r, i) => { if (r.obj !== undefined && !scope.gone?.(r) && scope.stopAt!(r.obj) && starts[i] < stop) stop = starts[i]; });
+  return stop;
 }
 
 /**
@@ -205,18 +245,13 @@ function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): TypedId[] {
   // the whole text (a field is one character), to look round each number and to know its paragraph
   const { starts, full } = textRead(runs, scope.gone);
   // where the references start: their heading, or the bibliography itself
-  let stop = full.length;
-  let at = 0;
-  for (const line of full.split('\n')) {
-    if (REFERENCES_HEAD.test(line) && at > 0) { stop = at; break; }
-    at += line.length + 1;
-  }
-  if (scope.stopAt) runs.forEach((r, i) => { if (r.obj !== undefined && !scope.gone?.(r) && scope.stopAt!(r.obj) && starts[i] < stop) stop = starts[i]; });
+  const stop = referencesAt(runs, full, starts, scope);
   const paraAt = (k: number): number => { let n = 0; for (let j = full.indexOf('\n'); j >= 0 && j < k; j = full.indexOf('\n', j + 1)) n++; return n; };
   // the bold text, runs side by side as one (a letter or prime typed with Track Changes on, or in another color, is a run of its
   // own), and deleted text apart, as it is no part of a number that stays (lettersAfter)
   const original = isOriginal(scope.gone);
-  type Bold = { text: string; places: number[]; revs: string[]; del: boolean };
+  const italicAt = (k: number): boolean => { for (let i = runs.length - 1; i >= 0; i--) if (starts[i] <= k && runs[i].text && !scope.gone?.(runs[i])) return !!runs[i].italic; return false; };
+  type Bold = { text: string; places: number[]; revs: string[]; /** Whether each character is in italics. */ slant: boolean[]; del: boolean };
   const bold: Bold[] = [];
   let live: Bold | null = null, cut: Bold | null = null;
   runs.forEach((r, i) => {
@@ -225,10 +260,10 @@ function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): TypedId[] {
     if (!del) cut = null;
     if (!reads) { cut = null; if (!del) live = null; return; }
     let to: Bold | null = del ? cut : live;
-    if (!to) { to = { text: '', places: [], revs: [], del }; bold.push(to); if (del) cut = to; else live = to; }
+    if (!to) { to = { text: '', places: [], revs: [], slant: [], del }; bold.push(to); if (del) cut = to; else live = to; }
     to.text += r.text;
-    const rev = parseRev(r.rev), who = rev ? `${rev.kind} ${rev.author}` : '';
-    for (let k = 0; k < r.text.length; k++) { to.places.push(starts[i] + k); to.revs.push(who); }
+    const rev = parseRev(r.rev), who = rev ? `${rev.kind} ${rev.author}${rev.over ? ` over ${rev.over.author}` : ''}` : '';
+    for (let k = 0; k < r.text.length; k++) { to.places.push(starts[i] + k); to.revs.push(who); to.slant.push(!!r.italic); }
   });
   // digits beside each other of which one is deleted and the other was there before too: parts of one number (12 with its 2 deleted), as
   // read without what was put in (also in a view that hides the deleted text: rejecting brings it back)
@@ -251,24 +286,28 @@ function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): TypedId[] {
     // (hidden text has no place in the text read)
     was = { at: hidden ? -1 : starts[i] + r.text.length - 1, digit: digit(r.text[r.text.length - 1]), del };
   });
-  for (const { text, places, revs, del } of bold) {
+  for (const { text, places, revs, slant, del } of bold) {
     for (const m of text.matchAll(ID_TOKEN)) {
-      const a = places[m.index!], b = places[m.index! + m[0].length - 1] + 1;
+      // (a second letter in another look than the first is no part of them, as lettersAfter reads them back)
+      const from = m.index! + m[1].length, letters = m[2].length > 1 && /^[a-z]{2}/.test(m[2]) && slant[from] !== slant[from + 1] ? m[2][0] : m[2];
+      const a = places[m.index!], b = places[from + letters.length - 1] + 1;
       // (a run may go on past the references' heading: one bold run over several paragraphs)
       if (a >= stop) break;
       const before = full.slice(Math.max(0, a - 48), a).replace(new RegExp(OBJECT_CHAR, 'g'), ' ');
       if (NOT_COMPOUND.test(before) || (!m[2] && NOT_COMPOUND_NEXT.test(before))) continue;
-      const after = full.slice(b, b + 12);
+      const after = full.slice(b, b + 22);
       // a decimal, or part of one: 2.1, 1,5, 0.25
       if (/\d[.,]$/.test(before) || /^[.,]\d/.test(after)) continue;
       // an amount
       if (!m[2] && UNIT_AFTER.test(after)) continue;
       // a heading's number: "2. Results", "3) Scope" at the start of a paragraph
       const lineStart = full.lastIndexOf('\n', a - 1) + 1;
+      // (a volume, "Chem. Commun. 2019, 55, 1234": all of a note can be references; a journal's line is short)
+      if (!m[2] && isVolume(full.slice(Math.max(lineStart, a - 60), a), full.slice(b, b + 40).split('\n')[0], (k) => italicAt(Math.max(lineStart, a - 60) + k))) continue;
       if (!full.slice(lineStart, a).trim() && /^[.)]\s+\p{Lu}/u.test(after)) continue;
       if (scope.paras && HEADING_STYLE.test(scope.paras[paraAt(a)]?.style ?? '')) continue;
       const digits = places[m.index! + m[1].length - 1] + 1;
-      out.push({ at: a, digits, end: b, num: m[1], letters: m[2], del, split: parted.has(a) || parted.has(digits - 1) || digits - a !== m[1].length || revs.slice(m.index!, m.index! + m[1].length).some((x) => x !== revs[m.index!]) });
+      out.push({ at: a, digits, end: b, num: m[1], letters, del, split: parted.has(a) || parted.has(digits - 1) || digits - a !== m[1].length || revs.slice(m.index!, m.index! + m[1].length).some((x) => x !== revs[m.index!]) });
     }
   }
   // (in order, without a deleted number in the middle of one that stays)
@@ -300,7 +339,7 @@ function mentionsIn(runs: readonly TextRun[], c: Ctx, scope: TypedScope = {}): M
     const o = r.obj !== undefined ? c.objects[r.obj] : undefined;
     if (o?.kind === 'si' && o.what === 'id') out.push({ key: o.key, id: o.text, inSi: c.keys.has(o.key) });
   });
-  for (const x of typedIds(runs, scope)) {
+  for (const x of scope.inRefs ? [] : typedIds(runs, scope)) {
     // the letters after a compound number field are part of it
     if (!x.num) continue;
     const id = x.num + x.letters;
@@ -310,12 +349,12 @@ function mentionsIn(runs: readonly TextRun[], c: Ctx, scope: TypedScope = {}): M
   return out;
 }
 
-/** Every run list of the document that holds mentions: the text, each table cell, each note. */
+/** Every run list of the document that holds mentions: the text, each table cell, each note, each text box. */
 function allRuns(t: DocText): TextRun[][] {
   const out: TextRun[][] = [t.runs];
   for (const [, o] of liveObjects(t)) {
     if (o.kind === 'table') for (const row of o.table.rows) for (const c of row) out.push(c.runs);
-    if (o.kind === 'note') out.push(o.runs);
+    if (o.kind === 'note' || o.kind === 'textbox') out.push(o.runs);
   }
   return out;
 }
@@ -323,10 +362,13 @@ function allRuns(t: DocText): TextRun[][] {
 /** Where typed numbers in the document's text are not compounds (as linkTypedIds reads them): heading-style paragraphs, and the references on. */
 const textScope = (t: DocText): TypedScope => ({ paras: t.paras, stopAt: (obj) => t.objects[obj]?.kind === 'bib' });
 
-/** The compound mentions of every run list of the document (allRuns), the text's read in its scope. */
+/** The compound mentions of every run list of the document (allRuns), the text's read in its scope, and a note's or a text box's as linkTypedIds reads them. */
 function allMentions(c: Ctx): Mention[] {
-  const t = c.t;
-  return allRuns(t).flatMap((runs, i) => mentionsIn(runs, c, i === 0 ? textScope(t) : {}));
+  const t = c.t, scope = textScope(t), scopes = new Map<TextRun[], TypedScope>([[t.runs, scope]]);
+  const { starts, full } = textRead(t.runs), stop = referencesAt(t.runs, full, starts, scope), inRefs = new Set<number>();
+  t.runs.forEach((r, i) => { if (r.obj !== undefined && starts[i] >= stop) inRefs.add(r.obj); });
+  for (const [k, o] of liveObjects(t)) if (o.kind === 'note' || o.kind === 'textbox') scopes.set(o.runs, { inRefs: inRefs.has(Number(k)) });
+  return allRuns(t).flatMap((runs) => mentionsIn(runs, c, scopes.get(runs) ?? {}));
 }
 
 /** Each SI compound's IDs in the manuscript (more than one is a problem). */
@@ -400,7 +442,7 @@ export function linkTypedIds(t: DocText, view: SiView, gone?: Gone): { t: DocTex
   const scope: TypedScope = { gone, paras: (gone ? withoutGone(t, gone) : t).paras, stopAt: (obj) => objects[obj]?.kind === 'bib' };
   const convert = (runs: TextRun[], top = false): TextRun[] => {
     // (a number of which some digits are a tracked change stays as typed: a field in its place could not be accepted or rejected in part)
-    const found = typedIds(runs, top ? scope : { gone }).filter((x) => !x.split), { starts } = textRead(runs, gone), original = isOriginal(gone);
+    const found = typedIds(runs, top ? scope : { gone }).filter((x) => !x.split), { starts, full } = textRead(runs, gone), stop = top ? referencesAt(runs, full, starts, scope) : Infinity, original = isOriginal(gone);
     let next = 0;
     const out: TextRun[] = [];
     runs.forEach((r, i) => {
@@ -414,6 +456,14 @@ export function linkTypedIds(t: DocText, view: SiView, gone?: Gone): { t: DocTex
           return runs2 === cell.runs ? cell : { ...cell, runs: runs2 };
         }));
         if (any) objects[r.obj] = { ...o, table: { ...o.table, rows } };
+        out.push(r);
+        return;
+      }
+      const box = r.obj !== undefined && !gone?.(r) ? objects[r.obj] : undefined;
+      if (box?.kind === 'textbox' || box?.kind === 'note') {
+        // a text box's or a note's text, in its place too (not one among the references)
+        const runs2 = starts[i] < stop ? convert(box.runs) : box.runs;
+        if (runs2 !== box.runs) objects[r.obj!] = { ...box, runs: runs2 };
         out.push(r);
         return;
       }
@@ -583,7 +633,7 @@ function objectParas(runs: readonly TextRun[]): Map<number, number> {
   let para = 0;
   for (const r of runs) {
     if (r.obj !== undefined) out.set(r.obj, para);
-    for (const ch of r.text) if (ch === '\n') para++;
+    para += paraCount(r.text) - 1;
   }
   return out;
 }
@@ -684,31 +734,38 @@ export function checkAgainstSi(whole: DocText, view: SiView, gone?: Gone): SiFin
   const lines = splitParas(t.runs);
   // (bold numbers from the references on are volumes and years, as linkTypedIds reads them)
   const refsAt = referencesStart(t, lines, c);
-  lines.forEach((runs, p) => {
-    if (p >= refsAt) return;
-    const ms = mentionsIn(runs, c, { paras: [t.paras[p]] });
+  const read = (runs: TextRun[], para: DocText['paras'][number] | undefined, where: string, aside = false): void => {
+    const scope: TypedScope = para ? { paras: [para] } : {};
+    const ms = mentionsIn(runs, c, scope);
     for (const m of ms) {
       if (m.inSi || (m.key && m.seq === undefined) || seenMissing.has(normId(m.id))) continue;
       // (a compound number linked to a compound that was taken out of the SI, as a field of one is)
       if (m.key) {
-        if (!seenMissing.has('gone:' + m.key)) out.push({ level: 'problem', key: m.key, id: m.id, what: 'field', manuscript: m.id, si: 'not in the SI', where: `paragraph ${p + 1}`, message: `${m.id} points at a compound that is no longer in the SI.` });
+        if (!seenMissing.has('gone:' + m.key)) out.push({ level: 'problem', key: m.key, id: m.id, what: 'field', manuscript: m.id, si: 'not in the SI', where, message: `${m.id} points at a compound that is no longer in the SI.` });
         seenMissing.add('gone:' + m.key);
         continue;
       }
       seenMissing.add(normId(m.id));
-      out.push({ level: 'note', key: '', id: m.id, what: 'compound', manuscript: 'mentioned', si: 'not in the SI', where: `paragraph ${p + 1}`, message: `${m.id} is mentioned in paragraph ${p + 1} but is not in the SI.` });
+      out.push({ level: 'note', key: '', id: m.id, what: 'compound', manuscript: 'mentioned', si: 'not in the SI', where, message: `${m.id} is mentioned in ${where} but is not in the SI.` });
     }
     for (const s of sentences(runs, c)) {
-      const sm = mentionsIn(s.runs, c, { paras: [t.paras[p]] }).filter((m) => m.inSi && view.data.has(m.key));
+      const sm = mentionsIn(s.runs, c, scope).filter((m) => m.inSi && view.data.has(m.key));
       const said = new Set<string>();
       for (const { m, value } of sentenceYields(s.text, sm)) {
         const si = view.data.get(m.key)!;
         if (said.has(m.key) || !si.yield || agreeYield(value, si.yield)) continue;
         said.add(m.key);
-        out.push({ level: 'note', key: m.key, id: m.id, what: 'yield', manuscript: withPct(value, 'yield'), si: si.yield, where: `paragraph ${p + 1}`, message: `${m.id}: yield ${withPct(value, 'yield')} in the text, ${withPct(si.yield, 'yield')} in the SI.` });
+        out.push({ level: 'note', key: m.key, id: m.id, what: 'yield', manuscript: withPct(value, 'yield'), si: si.yield, where, message: `${m.id}: yield ${withPct(value, 'yield')} in ${aside ? where : 'the text'}, ${withPct(si.yield, 'yield')} in the SI.` });
       }
     }
-  });
+  };
+  lines.forEach((runs, p) => { if (p < refsAt) read(runs, t.paras[p], `paragraph ${p + 1}`); });
+  // (text boxes and notes, but for those among the references)
+  for (const [k, o] of liveObjects(t)) {
+    if ((o.kind !== 'textbox' && o.kind !== 'note') || (paraOf.get(Number(k)) ?? 0) >= refsAt) continue;
+    const own = splitParas(o.runs), end = referencesStart(t, own, c);
+    own.forEach((runs, p) => { if (p < end) read(runs, o.paras?.[p], o.kind === 'note' ? 'a note' : 'a text box', true); });
+  }
   return out;
 }
 
@@ -791,22 +848,21 @@ const label = (c: Col): string => (c === 'yield' ? 'yield' : c);
 function agreeYield(manuscript: string, si: string): boolean {
   const mine = yieldValues(si);
   const outside = yieldValues(manuscript.replace(/[([][^)\]]*[)\]]/g, ' '));
-  const theirs = outside.length ? outside : yieldValues(manuscript);
+  // ("n.d. (24 h)", "quant. (95% ee)": what is in the brackets may be no yield either; of "n.d. (24 h) (95% isolated yield)" the second is)
+  const inside = [...manuscript.matchAll(CELL_NUMBER)].filter((m) => !noYield(manuscript, m.index, m.index + m[0].length));
+  const theirs = outside.length ? outside : inside.flatMap((m) => yieldValues(m[0]));
   if (!mine.length || !theirs.length) return true;
   return theirs.some((x) => sameYield(x, mine[0]));
 }
-
-// (a number with an amount's unit after it, as the scale in "quant. (1 mmol)" or a mass "85 mg",
-// is no yield; "92% yield" is one, and so is "85a" or "85 b" with a footnote letter)
-const AMOUNT_UNIT = /^\s*(?:[kmµμun]?mol|[kmµμu]?g|[mµμu]?l|equiv|eq)\.?(?![\p{L}\p{N}])/iu;
 
 /** Where a cell's value is, when it is a single number and no amount with a unit (so the SI's can replace it). */
 function valueAt(cell: TableCell, c: Ctx, col: Col, table: number, row: number, column: number): SiFinding['at'] | undefined {
   if (col !== 'yield' || cell.runs.some((r) => r.obj !== undefined)) return undefined;
   const text = textOf(cell.runs, c);
   // (with its sign and % sign: the SI's value comes with its own sign, or is "quant.")
-  const m = /(?:[<>≥≤]\s*)?\d+(?:\.\d+)?(?:\s*%)?/.exec(text);
-  if (!m || /\d/.test(text.slice(m.index + m[0].length)) || (!m[0].endsWith('%') && AMOUNT_UNIT.test(text.slice(m.index + m[0].length)))) return undefined;
+  // (of "n.d. (24 h) (95% isolated yield)" the second, as nothing else there is a yield; a cell with a number before its brackets has only that)
+  const all = [...text.matchAll(CELL_NUMBER)], own = all.filter((x) => !noYield(text, x.index, x.index + x[0].length)), m = own[0];
+  if (!m || own.length > 1 || (all.length > 1 && /\d/.test(text.replace(/[([][^)\]]*[)\]]/g, ' ')))) return undefined;
   return { table, row, col: column, start: m.index, end: m.index + m[0].length };
 }
 
@@ -876,10 +932,10 @@ export function useSiValue(t: DocText, f: SiFinding): DocText | null {
   // the cell as it is now still has the number the check found where it found it (typed in since, or an earlier value of another length put in: the place is no longer right)
   const cellText = cell.runs.map((r) => r.text).join('');
   const here = cellText.slice(at.start, at.end);
-  if (!here.endsWith('%') && AMOUNT_UNIT.test(cellText.slice(at.end))) return null;
+  if (noYield(cellText, at.start, at.end)) return null;
   // (the text the check recorded may hold more than the value at this place: "quant. (99%)" has the place of 99%, so the value there is one of those it recorded, not only its first)
   const was = yieldValues(f.manuscript);
-  if (!/^(?:[<>≥≤]\s*)?\d+(?:\.\d+)?(?:\s*%)?$/.test(here) || (was.length > 0 && !was.includes(yieldValues(here)[0]))) return null;
+  if (!/^(?:[<>≥≤]\s*)?\d+(?:[.,]\d+)?(?:\s*%)?$/.test(here) || (was.length > 0 && !was.includes(yieldValues(here)[0]))) return null;
   // (the cell's % sign kept after a number; "quant." takes its place)
   const pct = /\s*%$/.exec(here)?.[0] ?? '';
   const value = found === 'quant.' ? found : found + pct;

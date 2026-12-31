@@ -110,7 +110,10 @@ export function laterCentre({ graph, at, later }: LabelBridge): number | undefin
   const on = (k: number) => graph.bonds.filter((b) => b.a === k || b.b === k).map((b) => ({ order: b.order, k: b.a === k ? b.b : b.a, to: graph.atoms[b.a === k ? b.b : b.a] })).filter((x) => x.to.z !== 1 || !!x.to.iso);
   const first = on(0), told = (k: number) => { const said = on(k).map((x) => groupText(graph, k, x.k, x.order)); return new Set(said).size === said.length; };
   if (!at || on(at).length !== 2 || !told(at)) return undefined;
-  return later || first.length < 2 || (graph.atoms[0].z === 6 && first.some((x) => x.order !== 1)) || !told(0) ? at : undefined;
+  // (a carbon with a double bond, a nitrogen with three bonds and a flat boron hold no configuration of their own)
+  const flat = (k: number): boolean => { const { z, charge } = graph.atoms[k]; return z === 6 ? on(k).some((x) => x.order !== 1) : (z === 7 || z === 5) && !charge; };
+  if (flat(at)) return undefined;
+  return later || first.length < 2 || flat(0) || !told(0) ? at : undefined;
 }
 
 /** Whether an atom's R or S is that of a later atom of its label. */
@@ -120,7 +123,7 @@ export const showsLaterCentre = (doc: Doc, id: number): boolean => { const link 
 const charAt = (b: Bond, a: Atom): number => { const ch = (b.a1 === a.id ? b.beginAttach : b.endAttach) ?? 0; return ch < (a.label ?? '').length ? ch : 0; };
 
 /** Whether a label is shown with its text turned round, CONH as HNOC, as one whose bonds lean to the right is (layoutLabel). */
-function shownTurned(doc: Doc, a: Atom): boolean {
+export function shownTurned(doc: Doc, a: Atom): boolean {
   const text = labelSpec(a.z, a.label, 0, 0, 1, 1, false, false), spec = text && { ...text, ...labelLook(a) }, dirs = labelBonds(doc, a);
   if (!spec || labelDir(spec, dirs, a.just) !== 'left') return false;
   const shown = layoutLabel(spec, dirs, 10, (t, size) => t.length * size, a.just).runs.sort((p, q) => p.dx - q.dx).map((r) => r.text).join('');

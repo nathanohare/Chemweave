@@ -156,10 +156,10 @@ function tidy(part: string): string {
   return t.slice(lo, hi + 1);
 }
 /** A lock in a bracket whose words are parted by commas, with a temperature, "25 °C", "298 K", "25.0 C", "rt", or none (withoutLocks). */
-const LOCK_IN_BRACKET = /([([])(?:\s{0,3}(?:r\.?t\.?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C))\s{0,3},)?\s{0,3}[^\s,;()[\]]{1,20}\s{0,3}(?:,\s{0,3}(?:r\.?t\.?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C))\s{1,3}|,\s{0,3}(?:(?:r\.?t\.?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C))\s{0,3},\s{0,3})?)(?:[a-z]{1,12}\.?\s{1,3})?lock(?:ed)?(?:\s{0,3}[,;][^()[\]]{0,40})?\s{0,3}(?=[)\]])/gi;
+const LOCK_IN_BRACKET = /([([])(?:\s{0,3}(?:r\.?t\.?|(?:room|ambient)\s{1,3}temp(?:erature|\.)?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:(?:[°º˚]|deg(?:rees?)?\.?)\s{0,2}[CF]|℃|℉|K|C))\s{0,3},)?\s{0,3}[^\s,;()[\]]{1,20}\s{0,3}(?:,\s{0,3}(?:r\.?t\.?|(?:room|ambient)\s{1,3}temp(?:erature|\.)?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:(?:[°º˚]|deg(?:rees?)?\.?)\s{0,2}[CF]|℃|℉|K|C))\s{1,3}|,\s{0,3}(?:(?:r\.?t\.?|(?:room|ambient)\s{1,3}temp(?:erature|\.)?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:(?:[°º˚]|deg(?:rees?)?\.?)\s{0,2}[CF]|℃|℉|K|C))\s{0,3},\s{0,3})?)(?:[a-z]{1,12}\.?\s{1,3})?lock(?:ed)?(?:\s{0,3}[,;][^()[\]]{0,40})?\s{0,3}(?=[)\]])/gi;
 /** A bracket in a header's part that names the lock's solvent: "(CDCl3 lock)", "[D2O external lock]", "(D2O, lock)", "(CDCl3-lock)", "(CDCl3 locked)",
  *  "(CDCl3 lock, 25 °C)", "(CDCl3, 25 °C, lock)", with some words after it, "at 25 °C", one bracket more, "(298 K)", and a second solvent after that, "/ CD3OD"; [1] what is before it, [2] what is after it. */
-const LOCK_BRACKET = /^(.*?)\s{0,3}[([](?:\s{0,3}(?:r\.?t\.?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C))\s{0,3},)?\s{0,3}[^\s,;()[\]]{1,20}?(?:\s{0,3},\s{0,3}(?:r\.?t\.?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C)))?(?:\s{0,3},\s{0,3}|\s{1,3}|-)(?:[a-z]{1,12}\.?\s{1,3})?lock(?:ed)?(?:\s{0,3}[,;][^()[\]]{0,40})?[)\]]((?:\s{0,3}[^\s()[\]][^()[\]]{0,60})?(?:\s{0,3}[([][^()[\]]{1,40}[)\]])?(?:\s{0,3}[/+:&][^()[\]]{0,60}|\s{1,3}(?:and|in)\s[^()[\]]{0,60})?)$/i;
+const LOCK_BRACKET = /^(.*?)\s{0,3}[([](?:\s{0,3}(?:r\.?t\.?|(?:room|ambient)\s{1,3}temp(?:erature|\.)?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:(?:[°º˚]|deg(?:rees?)?\.?)\s{0,2}[CF]|℃|℉|K|C))\s{0,3},)?\s{0,3}[^\s,;()[\]]{1,20}?(?:\s{0,3},\s{0,3}(?:r\.?t\.?|(?:room|ambient)\s{1,3}temp(?:erature|\.)?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:(?:[°º˚]|deg(?:rees?)?\.?)\s{0,2}[CF]|℃|℉|K|C)))?(?:\s{0,3},\s{0,3}|\s{1,3}|-)(?:[a-z]{1,12}\.?\s{1,3})?lock(?:ed)?(?:\s{0,3}[,;][^()[\]]{0,40})?[)\]]((?:\s{0,3}[^\s()[\]][^()[\]]{0,60})?(?:\s{0,3}[([][^()[\]]{1,40}[)\]])?(?:\s{0,3}[/+:&][^()[\]]{0,60}|\s{1,3}(?:and|in)\s[^()[\]]{0,60})?)$/i;
 /** The temperature or bracket straight after a lock's, "(298 K)" of "(CDCl3 lock) (298 K) / CD3OD", "at 25 °C (298 K)". */
 const BRACKET_FIRST = /^(?:\s{0,3}at\s{1,3}[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C)(?![A-Za-z\d]))?(?:\s{0,3}[([][^()[\]]{1,40}[)\]])?/;
 /** The lock's solvent as a part of its own, "acetone, CDCl3 lock". */
@@ -198,7 +198,7 @@ const perVolume = (part: string): string => part.replace(/(%|\d)\s{0,3}\(?(?:v\/
  *  "CH2Cl2 (0.5 mL)", "0.1 M CH2Cl2", "90% H2O / 10% D2O"; not one with other words, "water suppression", "TFA as external standard", nor CFCl3, the 19F reference. */
 function whollySolvent(given: string): boolean {
   // (its temperature is no amount: "water (25 °C)")
-  const part = given.replace(/\s{0,3}\(\s{0,3}(?:r\.?t\.?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C))\s{0,3}\)\s{0,3}$/i, '');
+  const part = given.replace(/\s{0,3}\(\s{0,3}(?:r\.?t\.?|(?:room|ambient)\s{1,3}temp(?:erature|\.)?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:(?:[°º˚]|deg(?:rees?)?\.?)\s{0,2}[CF]|℃|℉|K|C))\s{0,3}\)\s{0,3}$/i, '');
   const t = perVolume(part.trim()).replace(/^.{0,40}\sin\s{1,3}/i, '').replace(/\s{0,3}\([^()]{0,30}\)$/, '').replace(/^[\d.]{1,8}\s{0,3}(?:m?M|[mµμu][Ll])\s{1,3}/, '').replace(/\s{1,3}[\d.]{1,8}\s{0,3}(?:m?M|[mµμu][Ll])$/, '').trim();
   if (!t || t.length > 60 || /^CFCl3$/i.test(t) || withoutReference(part) !== part) return false;
   // (an acid or water with an amount, "5% TFA", "0.1 M water", is dissolved in the lock's solvent)
@@ -425,6 +425,16 @@ export function isSolventHeading(label: unknown): boolean {
 
 /** Whether a cell names one of the NMR solvents by a deuterated name or formula (not a plain name). */
 export const isNmrSolventName = (v: unknown): boolean => typeof v === 'string' && solventKey(v) !== null && looksDeuterated(v);
+/**
+ * Whether a column's cells are all NMR solvents: at least half of them deuterated names, the rest plain names of the same solvents
+ * ("DMSO" beside CDCl3 and CD3OD). Cells that say there is none ("-", "n/a") count for nothing. A list with more
+ * plain names than deuterated ones (acetone, ethyl acetate, water (D2O)) is one of impurities.
+ */
+export function listsNmrSolvents(cells: readonly string[]): boolean {
+  const said = cells.filter((v) => /[\p{L}\p{N}]/u.test(v) && !/^\W*(?:n\/?a|n\.\s?[ad]\.|nd|none|not (?:applicable|available|given|reported))\W*$/i.test(v.trim()));
+  const deuterated = said.filter(looksDeuterated).length;
+  return deuterated > 0 && deuterated * 2 >= said.length && (deuterated === said.length || said.every((v) => looksDeuterated(v) || solventKey(v, true) !== null));
+}
 /** A name that says it is deuterated (CDCl3, DMSO-d6, C6D6, [D8]THF, MeOD, D2O, Chloroform-d), not a
  *  plain name that also names an impurity (acetone, toluene, THF). */
 export function looksDeuterated(v: string): boolean {
@@ -630,13 +640,25 @@ function onlyReference(before: string, after: string, /** The report's nucleus w
 }
 /** A report without the 0.00 of what it says it was referenced to, "referenced to TMS (0.00)", not a compound's own "C–TMS (0.0)" (as many characters). */
 const withoutTmsZero = (text: string): string => text.replace(/(\b(?:[Rr]ef(?![A-Za-df-z])[a-z]{0,8}\.?|[Cc]alibrated|[Rr]elative|[Ss]tandard|vs\.?|against)[^()\d;]{0,30}[^\w\-‐-―](?:TMS|DSS|TSP|Me4Si|SiMe4|[Tt]etramethylsilane)\s{0,3})(\(\s{0,3}(?:δ\s{0,3}[CH]?\s{0,3}=?\s{0,3})?0[.,]0{1,8}(?:\s{0,3}ppm)?\s{0,3}\))/g, (_m, words: string, shift: string) => words + ' '.repeat(shift.length));
+/** A heading's reference with its shift, where the list has a δ of its own after it: "ref. δ 77.16; δ", "(ref. δ 77.16) δ", "referenced to CDCl3 (δ 77.16); δ", "ref. CDCl3, δ 77.16; δ". Not a peak with its details, "ref. CD3CN δ 1.20 (t, 3H)". */
+const HEAD_REFERENCE = /(NMR[^δ]{0,120}?[\s,;(])((?:ref(?:\.|erenced?)?|calibrated|internal\s{1,3}standard)[\s:]{1,3}(?:[^\s,;:δ()[\]]{1,20}(?:\s{1,3}|,\s{0,3}(?=δ))){0,6}\(?)δ\s{0,3}(?:[HC]\s{0,3})?(?:=\s{0,3})?(\d{1,3}\.\d{1,3})((?:\s{0,3}ppm)?\s{0,3}(?:\)|\((?!\s{0,3}(?:br\.?\s{0,3})?[sdtqm]{1,5}\s{0,3}[,)]|[^()δ]{0,18}\d\s?[HC](?![\w]))[^()δ]{1,20}\))?\s{0,3}[;,:.)]?\s{0,3})(?=δ)/gi;
+/** A report without the shift its heading says it was referenced to: a solvent's own, or a standard's 0 (as many characters; the heading's own closing bracket stays). */
+export const withoutHeadReference = (text: string): string => text.replace(HEAD_REFERENCE, (all, before: string, words: string, shift: string, rest: string) => {
+  const v = Number(shift), zero = /(?:^|[^A-Za-z])(?:TMS|DSS|TSP|Me4Si|SiMe4|tetramethylsilane|H3PO4|CFCl3)(?![A-Za-z])/i.test(words), named = preferredSolvent(words);
+  const own = (solvent: string): boolean => residualPeaks(solvent, '13C').some((x) => Math.abs(x - v) <= 0.3) || residualPeaks(solvent, '1H').some((x) => Math.abs(x - v) <= 0.03);
+  if (!(zero ? v <= 0.05 : named ? own(named.name) : v <= 0.05 || Object.keys(SOLVENT_PEAKS).some(own))) return all;
+  // (the brackets the reference opened close with it: any more are the heading's)
+  let open = words.endsWith('(') ? 1 : 0;
+  const kept = [...rest].map((ch) => (ch === '(' ? (open++, ' ') : ch === ')' && open-- <= 0 && !before.endsWith('(') ? ')' : ' ')).join('');
+  return before + ' '.repeat(all.length - before.length - rest.length) + kept;
+});
 /**
  * A report without a reference's or literature's shift in a bracket before its header's, "13C NMR (CDCl3, δ 77.16) (101 MHz)",
  * and without the literature value beside a measured one there, "(δ 25.6, lit. 25.4)" (as many characters). One reader for
  * Check NMR Data and the SI Project.
  */
 export function withoutEarlyReference(report: string): string {
-  const text = withoutTmsZero(report);
+  const text = withoutHeadReference(withoutTmsZero(report));
   // The remaining rule needs a δ and its closing parenthesis before the header.
   if (!/δ[^()δ]{0,300}\)/.test(text)) return text;
   const head = reportHeader(text);
@@ -644,8 +666,10 @@ export function withoutEarlyReference(report: string): string {
   const early = text.slice(0, head.index), m = /\(([^()δ]{0,60})(δ[^()]{1,300})\)\s{0,3}$/.exec(early.slice(-380));
   if (!m) return text;
   const start = Math.max(0, early.length - 380) + m.index, end = start + m[0].length;
-  const nucleus = /(13C|1H)(?:\{[^{}]{0,20}\})?[\s\-‐-―−]{0,3}NMR/.exec(plainDigits(early.slice(-380)))?.[1] as CheckNucleus | undefined;
-  const alone = nucleus && !shiftsAfter(text.slice(head.index + head.length)) ? nucleus : null;
-  const own = onlyReference(m[1], m[2], alone) ? ' '.repeat(m[0].length) : m[0].replace(/[,;]\s?(?:cf\.?\s?)?lit(?:\.|erature)[^()]{0,40}(?=\))/i, (x) => ' '.repeat(x.length));
+  // (the nearest heading's, "1H NMR (CDCl3). 13C NMR (CDCl3, δ 7.26) (101 MHz)")
+  const nucleus = [...plainDigits(early.slice(-380)).matchAll(/(13C|1H)(?:\{[^{}]{0,20}\})?[\s\-‐-―−]{0,3}NMR/g)].pop()?.[1] as CheckNucleus | undefined;
+  const listed = shiftsAfter(text.slice(head.index + head.length)), alone = nucleus && !listed ? nucleus : null;
+  // (the one shift of a bracket before a list of its own is what the spectrum was referenced to, "13C NMR (D2O, δ 67.4) (101 MHz): 171.4, 60.5")
+  const own = onlyReference(m[1], m[2], alone) || (listed && (/(?:^|[^A-Za-z])(?:ref|dioxane)/i.test(m[1]) || !!preferredSolvent(m[1])) && /^δ\s{0,3}[CH]?\s{0,3}=?\s{0,3}[-−]?\d{1,3}\.\d{1,3}\s{0,3}(?:ppm\s{0,3})?$/.test(m[2])) ? ' '.repeat(m[0].length) : m[0].replace(/[,;]\s?(?:cf\.?\s?)?lit(?:\.|erature)[^()]{0,40}(?=\))/i, (x) => ' '.repeat(x.length));
   return text.slice(0, start) + own + text.slice(end);
 }

@@ -556,7 +556,8 @@ export function frame(A: MScene, B: MScene, M: Mapping, t: number, opt: FrameOpt
   }
   const zTurnA = (aid: string): number => {
     const a = A.bonds.get(aid)!;
-    return (depth!.get(a.b)! + depth!.get(a.e)!) / 2;
+    // (a by-product that stands beside what turns has no depth of its own)
+    return ((depth!.get(a.b) ?? 0) + (depth!.get(a.e) ?? 0)) / 2;
   };
   const area = (ks: string[]) => Math.abs(ks.reduce((s, k, i) => { const p = PA.get(k)!, q = PA.get(ks[(i + 1) % ks.length])!; return s + p.x * q.y - q.x * p.y; }, 0)) / 2;
   const fadeOut = 1 - ramp(t, 0, dissolve);

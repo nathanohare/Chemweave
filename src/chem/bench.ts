@@ -4,7 +4,7 @@
 // shows (the mass and volume of 0.5 mmol, say).
 
 import { oneSpace } from '../text/space-runs';
-import { SAME_IN_BRACKETS, SLASH_REMARK, WITH_DENIED, deniedAt, anotherDensity, changeAt, startsValue, closedCup, densityText, hasPowerOfTen, PER_AMOUNT, inPowerOfTen, isBulk, isGasDensity, joinedMinus, ownPart, ownPressure, pastConditions, readVaporPressure, solutionDensity, toCelsius, waterBoils, waterVapor, withLeadingZero, withoutSolutions, gasAlone, gasInUnit, meltsNot, HEATING_RATE, plainDegrees, type Change } from './source-values';
+import { SAME_IN_BRACKETS, SLASH_REMARK, WITH_DENIED, deniedAt, anotherDensity, changeAt, startsValue, closedCup, densityText, hasPowerOfTen, PER_AMOUNT, inPowerOfTen, isBulk, isGasDensity, joinedMinus, ownPart, ownPressure, pastConditions, readVaporPressure, solutionDensity, toCelsius, waterBoils, waterVapor, withLeadingZero, withoutSolutions, gasAlone, gasInUnit, meltsNot, HEATING_RATE, plainDegrees, qualifier, type Change } from './source-values';
 
 // A number, with its sign; a number written right after a digit, or after a decimal point, is
 // never one (in "0.86-0.88 g/cm3" or "10-12 mm Hg" the hyphen joins a range, it is not a minus
@@ -78,7 +78,7 @@ function degreesAt(t: string): RegExpExecArray | null {
 /** A second number after a first: the end of a range, a tolerance, the next of a list ("20-25", "20±5", "20 and 25"), or the temperature of the water it is compared with ("20/4"). */
 const SECOND = /^\s?(\/|±|\+\s?\/?\s?[−-]|[−–—-]|to\b|and\b|or\b|,(?=\s))\s?[−-]?(\d+(?:\.\d+)?)/i;
 /** A number with one of these after it is a pressure. */
-const PRESSURE = /^\s?(?:atm(?:ospheres?)?|m?bars?|[hkM]?Pa|mm(?:\.?\s?(?:of\s?)?(?:Hg|mercury))?|torr|psi[ag]?|p\.\s?s\.\s?i\.?)(?![a-z])/i;
+const PRESSURE = /^\s?(?:atm(?:ospheres?)?|[kmµμu]?bar[sag]?|[hkM]?Pa|mm(?:\.?\s?(?:of\s?)?(?:Hg|mercury))?|torr|psi[ag]?|p\.\s?s\.\s?i\.?)(?![a-z])/i;
 /** What may stand between a temperature and the density measured at it. */
 const BETWEEN = /^(?:[\s:=,~≈<>≤≥@/−–—-]|(?:is|was|at|and|or|d|D|about|circa|ca\.?|approx(?:imately|\.)?|vs\.?|water|h[2₂]o|relative|referred|compared|to|with|under|pressure|specific gravity|relative density|density|of|the|liquid|solid|pure|molten|est(?:\.|imated)?|calc(?:\.|ulated)?|lit\.?)(?![a-z]))*$/i;
 
@@ -102,7 +102,7 @@ function temperatureEnd(t: string, at: number): number | null {
     if (!is) {
       // ("24.5/0.97": a temperature and the value at it. "13.6/4.0", "13.6/3.5" and "22.5/3.0" are a value and its temperature:
       // no substance is denser than osmium, 22.59, and a temperature is seldom under 1 or written to a hundredth; not "20/2.00: 0.98", with the value after it)
-      if (pair && !more && v >= 10 && !second && Number(m[2]) < 3.9 && !/^\s?[:=]\s?\d+\.\d/.test(past) && (v > 22.6 || Number(m[2]) < 1 || /\.\d\d/.test(m[2]))) return end;
+      if (pair && !more && v >= 10 && !second && Number(m[2]) < 3.9 && !/^\s?(?:(?:[([][^()[\]]{1,40}[)\]]\s?){1,2}[:=,;]|[:=])\s?\d+\.\d/.test(past) && (v > 22.6 || Number(m[2]) < 1 || /\.\d\d/.test(m[2]))) return end;
       // ("13.5, 20.0 °C" is a value and its temperature)
       if (m[1] === ',' && more && !whole && !/^[\s:=]{0,3}\d+\.\d/.test(past.slice(more[0].length))) return null;
       // a value may have its temperature after a slash, a dash or "to" ("13.6/4", "0.98/20 °C", "1.02 - 20 °C"): two
@@ -167,6 +167,9 @@ function valueAfter(t: string, from: number, first = /^[^:\d([]*:?\s*/): { at: n
     // (a remark between slashes and "/water" are no unit: "2.066 at 15 °C /Disodium phosphate dihydrate/", "1.02 at 20 °C/water")
     const rest = t.slice(end, end + 200).replace(SLASH_REMARK, ' ').replace(/\s\/(?!\s?(?:cu|cubic|c?m[23³]?|dm[3³]?|cc|m?l|lit\w*|gal\w*|ft|mol)\b)[^/]{1,200}\/(?=[\s.,;)]|$)/gi, ' ').replace(/\/\s?(?:water|h₂o|room|ambient)(?![a-z])/i, ' ');
     if (PRESSURE.test(rest)) { end += PRESSURE.exec(rest)![0].length; past = true; continue; }
+    // (nor a range of pressures, "1.013–1.05 bar")
+    const upTo = /^\s?(?:[-–—−]|to)\s?\d[\d.,]{0,12}/.exec(rest)?.[0].length ?? 0;
+    if (upTo && PRESSURE.test(rest.slice(upTo))) { end += upTo + PRESSURE.exec(rest.slice(upTo))![0].length; past = true; continue; }
     // (nor a solution's strength, "Specific gravity @ 17.5 °C: 5% solution, 1.0407", a power of ten or another unit's number)
     if (otherQuantity(rest) || (!/^\s?\/\s?\d/.test(rest) && (unitAfterNumber(rest) ?? 'g/mL') !== 'g/mL')) return null;
     return { at, end, remarks };
@@ -228,8 +231,8 @@ function celsiusOf(m: RegExpExecArray): number {
  * 375 °C" is 375), and `how` says what happens there; it also marks a compound that decomposes as it
  * melts, "250 °C (decomposes)".
  */
-export function readMeltingPoint(texts: string[]): { c: number; how?: Change } | null {
-  let other: { c: number; how: Change } | null = null;
+export function readMeltingPoint(texts: string[]): { c: number; how?: Change; q?: '<' | '>' } | null {
+  let other: { c: number; how: Change; q?: '<' | '>' } | null = null;
   for (const raw of texts) {
     const t = joinedMinus(plainDegrees(withLeadingZero(oneSpace(raw))));
     let last = 0, denied = false, kept = 0, skipped: { c: number; f: boolean } | null = null;
@@ -255,9 +258,11 @@ export function readMeltingPoint(texts: string[]): { c: number; how?: Change } |
       if (skipped && skipped.f !== here.f && /^\s*\($/.test(before) && Math.abs(skipped.c - here.c) <= 1.5) continue;
       kept++;
       const change = changeAt(before, t.slice(end, end + 80)), { c } = here;
+      // (">300 °C": it had not melted there)
+      const sign = qualifier(before), q = sign === '<' || sign === '>' ? { q: sign } as const : {};
       // (nor is "100 °C (sublimes)" taken before one another source gives)
-      if (!change?.only && change?.how !== 'sublimes') return change ? { c, how: change.how } : { c };
-      other ??= { c, how: change.how };
+      if (!change?.only && change?.how !== 'sublimes') return { c, ...(change ? { how: change.how } : {}), ...q };
+      other ??= { c, how: change.how, ...q };
     }
   }
   return other;
@@ -275,7 +280,7 @@ export function readDensity(texts: string[], name = ''): number | null {
   for (const raw of texts) {
     const text = densityText(withLeadingZero(oneSpace(raw)));
     // ("Density (liquid): 0.98", "Density (liquid, 20 °C) 0.98" as "liquid density: 0.98")
-    const clauses = text.split(/;|\.\s+(?=[A-Z])/).map((c) => c.replace(/^\s?(?:density ?)?\( ?(liquid|solid)(?:, ?(?:(?:at |@ ?)?[-−]?\d{1,3}(?:\.\d{1,2})?(?: ?(?:°|deg(?:rees?)?\.?)? ?[CFK]?)? ?(?:\/ ?\d{1,2}(?:\.\d{1,2})? ?)?(?:°|deg(?:rees?)?\.?)? ?[CFK]|[-−]?\d{1,3}(?:\.\d{1,2})? ?(?:° ?[CF]|K)? ?\/ ?\d{1,2}(?:\.\d{1,2})?|(?:at )?(?:RT|room temp[a-z]{0,8}\.?))(?:, ?(?:at )?\d{1,4}(?:\.\d{1,3})? ?(?:atm|bar|[hkM]?Pa|torr|mbar|mm ?Hg))?)?\) ?:? ?/i, '$1 density '));
+    const clauses = text.split(/;|\.\s+(?=[A-Z])/).map((c) => c.replace(/^\s?(?:density ?)?\( ?(liquid|solid)(?:, ?(?:(?:at |@ ?)?[-−]?\d{1,3}(?:\.\d{1,2})?(?: ?(?:°|deg(?:rees?)?\.?)? ?[CFK]?)? ?(?:\/ ?\d{1,2}(?:\.\d{1,2})? ?)?(?:°|deg(?:rees?)?\.?)? ?[CFK]|[-−]?\d{1,3}(?:\.\d{1,2})? ?(?:° ?[CF]|K)? ?\/ ?[-−]?\d{1,2}(?:\.\d{1,2})?|(?:at )?(?:RT|room temp[a-z]{0,8}\.?))(?:, ?(?:at )?\d{1,4}(?:\.\d{1,3})? ?(?:atm|bar|[hkM]?Pa|torr|mbar|mm ?Hg))?)?\) ?:? ?/i, '$1 density '));
     // (after a value in g/L, a gas's, a number with nothing at all said of it is the gas's too, against air: "1.25 g/L; 1.5")
     let gas = false;
     for (const [i, t] of clauses.entries()) {
@@ -310,10 +315,10 @@ export function readDensity(texts: string[], name = ''): number | null {
       // percentage or a number with another unit
       // (and a number with a decimal point straight before a comma and a temperature, "0.98,20 °C", whose comma is no
       // decimal comma; a comma and another number that is no temperature, "1.5,3.0 g/mL", is none; outside review of PR #1250)
-      const bare = /^\s*(?:(?:liquid |solid )?density ?(?:[:=] ?)?)?(\d+(?:\.\d+)?)(?=\s*(?:(?:to|-|–)\s*\d+(?:\.\d+)?\s*)?(?:$|\(|at\b|@|,(?!\d)|\/|deg\b))/i.exec(t) ?? /^\s*(?:(?:liquid |solid )?density ?(?:[:=] ?)?)(\d+(?:\.\d+)?)(?= ?°)/i.exec(t) ?? /^\s*(?:(?:liquid |solid )?density ?(?:[:=] ?)?)?(\d+\.\d+)(?=,\s*[−-]?\d+(?:\.\d+)?\s*(?:°|[Dd]eg|K(?:elvin)?\b))/i.exec(t);
+      const bare = /^\s*(?:liquid |solid )?density (?:at|@) ?(\d{1,2})(?=(?: ?° ?[CF])?(?: ?[:=]| about| approx[a-z]{0,8}\.?| ca\.?| circa)? ?[~≈]? ?\d\.\d)/i.exec(t) ?? /^\s*(?:liquid |solid )?density (?:about|approx[a-z]{0,8}\.?|ca\.?|circa|[~≈]) ?(\d{1,2}\.\d{1,4})(?=\s?(?:$|\(|at\b|@))/i.exec(t) ?? /^\s*(?:(?:liquid |solid )?density ?(?:[:=] ?)?)?(\d+(?:\.\d+)?)(?=\s*(?:(?:to|-|–)\s*\d+(?:\.\d+)?\s*)?(?:$|\(|at\b|@|,(?!\d)|\/|deg\b))/i.exec(t) ?? /^\s*(?:(?:liquid |solid )?density ?(?:[:=] ?)?)(\d+(?:\.\d+)?)(?= ?°)/i.exec(t) ?? /^\s*(?:(?:liquid |solid )?density ?(?:[:=] ?)?)?(\d+\.\d+)(?=,\s*[−-]?\d+(?:\.\d+)?\s*(?:°|[Dd]eg|K(?:elvin)?\b))/i.exec(t);
       // (nor a number with a unit of mass per volume after it that the reading above doesn't take,
       // "1.2 (g/L)", "1.2/L", "1.2, mg/mL": that is the number's unit, not g/mL; kg/m³ is divided by 1000)
-      if (!bare || /mm|(?:^|[^a-z])[kmh]?Pa\b|atm|bar\b/i.test(t) || isGasDensity('', t.slice(bare[0].length))) continue;
+      if (!bare || /mm|(?:^|[^a-z])[kmh]?Pa\b|atm|bar\b/i.test(t) || PRESSURE.test(t.slice(bare[0].length)) || isGasDensity('', t.slice(bare[0].length))) continue;
       if (isBulk('', t.slice(bare[0].length)) || anotherDensity(t.slice(bare[0].length), name)) continue;
       // (nor the temperature a density was measured at, "Density: 20 deg C: 0.98", "20/4 0.98": the density is after it)
       const start = bare[0].length - bare[1].length;
@@ -366,8 +371,13 @@ export function readPressure(texts: string[]): number | null {
   return readPressureAt(texts)?.kPa ?? null;
 }
 
-/** A text that starts with a temperature below zero, "-10 °C: 2 kPa"; not with a pressure, "-5 kPa". */
-const COLD_FIRST = /^\s{0,9}[−-]\s?\d[\d.,]{0,20}(?:\s?(?:to|[-–−])\s?[−-]?[\d.,]{1,20})?\s?(?:°|deg|[CFK](?![A-Za-z]))/i;
+/** A pressure as typed, with a minus before it: "-5 kPa", "-5 to -3 kPa", "-5e-3 kPa". */
+const SIGNED_PRESSURE = /([−-]?)\s?(\d[\d.,]{0,20}|\.\d{1,12})(?:e[-−+]?\d{1,3})?(?:\s?(?:±|\+\s?\/\s?[-−]|to|[-–−])\s?[−-]?[\d.]{1,12}(?:e[-−+]?\d{1,3})?)?\s?(?:atm|[kmµμu]?bar|[hkmM]?Pa|mm|torr|psi)/gi;
+/** Whether a text gives the pressure read from it below zero, "-5 kPa" or "-10 °C: -5 kPa": the sign of the pressure itself, not of a temperature before it, "-40 °C, -40 °F: 1.5 mm Hg". */
+function belowZero(raw: string, low: number): boolean {
+  const read = [...raw.slice(0, 2000).matchAll(SIGNED_PRESSURE)].map((m) => ({ v: Number(m[2].replace(/,/g, '')), minus: !!m[1] && /(?:^|[:,;=(])$/.test(raw.slice(Math.max(0, m.index - 20), m.index).trimEnd()) }));
+  return !!read[0]?.minus && !read.some((x) => !x.minus && x.v === low);
+}
 /**
  * A vapor pressure in kPa, the temperature it was measured at (°C, null when the text doesn't say)
  * and the < > ~ written before it: "20.8 mm Hg at 25 °C", "0.03 atm (20 °C)", "<0.01 mm Hg". A
@@ -381,7 +391,7 @@ export function readPressureAt(texts: string[], smiles = ''): { kPa: number; at:
     const r = readVaporPressure(raw, true);
     if (!r || waterVapor(kPaOf(r.v, r.unit) / 0.133322, smiles)) continue;
     // (a number written negative is kept so, "-5 kPa": it is no pressure, and is not to look like one)
-    const got = { kPa: kPaOf(/^\s*[−-]/.test(raw) && !COLD_FIRST.test(raw) ? -r.low : r.low, r.unit), at: r.atC, q: r.q };
+    const got = { kPa: kPaOf(belowZero(raw, r.low) ? -r.low : r.low, r.unit), at: r.atC, q: r.q };
     if (r.q !== '<' && r.q !== '>') return got;
     limit ??= got;
   }
@@ -407,11 +417,31 @@ function toKpa(v: number, unit: string): number {
 }
 
 /** A solution's strength anywhere in a text, "1.3442 at 20 °C, 10% solution"; "100% solution" is the compound itself. */
-const OF_STRENGTH = /(?:^|[^\d.])(?!100 ?%)\d{1,3}(?:\.\d{1,3})? ?%[^;]{0,30}\b(?:solutions?|solns?|aq|aqueous|in water)\b/i;
+const OF_STRENGTH = /(?:^|[^\d.])(?!100(?:\.0+)? ?(?:wt\.? ?)?(?:%|per))\d{1,3}(?:\.\d{1,3})? ?(?:wt\.? ?)?(?:%|per ?cent\b)[^;]{0,30}\b(?:solutions?|solns?|aq|aqueous|in water)\b/i;
+/** The same after an index: "1.3330 for 70%", "1.3330 for solution of 70-72% w/w at 20 °C", "1.3330 for 70% w/w (NTP, 1992)"; not how pure it is, "for 99%", "for 95-99%", "purity of 85%", nor a grade or an isomer, "for 80% cis", "for 80%, cis isomer". */
+const INDEX_OF_SOLUTION = /\bfor (?:an? )?(?:(?:solutions?|solns?\.?) of )?(?!(?:9\d|100)(?:\.\d{1,3})?(?: ?[-–] ?\d{1,3}(?:\.\d{1,3})?)? ?(?:(?:wt|vol)\.? ?)?(?:%|per))\d{1,2}(?:\.\d{1,3})?(?: ?[-–] ?\d{1,2}(?:\.\d{1,3})?)? ?(?:(?:wt|vol)\.? ?)?(?:%|per ?cent\b)(?: ?\(?(?:w\/[wv]|v\/v|by (?:weight|volume))\)?)? ?(?:at\b|@|,(?! ?(?:[a-z()±+-]{1,20}[ -])?(?:cis|trans|[ez]|syn|anti|endo|exo|threo|erythro|meso|racemic|racemate|mix(?:ed|ture)|isomers?|diastereomers?|enantiomers?|ee|de|tech(?:nical)?|commercial|practical|reagent|analytical|lab(?:oratory)?|grade|pure|purity|purum|assay|min(?:imum)?)\b)|\.?$|\((?:(?:at |@ ?)?\d|[a-z]{2,}[^()]{0,20}\d{4}\)))/i;
+/** And by its molarity: "1.3442 of a 1 M solution", "1.3442 for 1 mol/L SOLUTION". */
+const INDEX_OF_MOLAR = /\b\d{1,3}(?:\.\d{1,3})? ?(?:[MN]|mol ?\/ ?L|mol dm-3|molar) (?:[Aa][Qq](?:ueous|UEOUS|\.)? )?(?:[Ss]olution|[Ss]oln|SOLUTION|SOLN)\b/;
+/** Where the next index starts, whose strength is its own: the comma of "1.4500 (pure), 1.3442 for 70% w/w". */
+const NEXT_INDEX = /(;|(?:, ?(?:and )?| and )(?=1\.[3-7]\d{1,4}\b(?! ?(?:atm|bar))))/;
+/** A text's indices, each with what is said of it. A solution's strength before the next one, "10% solution, 1.3442" or "1.4500, 10% solution, 1.3442", may be either's, so those stay together and neither is read. */
+const eachIndex = (text: string): string[] => {
+  const out: string[] = [], split = text.split(NEXT_INDEX);
+  // (every second one is the mark between two parts)
+  for (let k = 0; k < split.length; k += 2) {
+    const mark = split[k - 1];
+    if (mark && mark !== ';' && (OF_STRENGTH.test(out[out.length - 1]) || INDEX_OF_MOLAR.test(out[out.length - 1]))) out[out.length - 1] += mark + split[k];
+    else out.push(split[k]);
+  }
+  return out;
+};
 /** A refractive index (n, about 1.3–1.8) from text such as "1.5095 at 20 °C/D"; not a solution's. */
 export function readRefractiveIndex(texts: string[]): number | null {
   for (const all of texts) {
-    const t = withoutSolutions(all).split(';').filter((part) => !OF_STRENGTH.test(part)).join(';');
+    // (what it dissolves in says nothing of what was measured: "1.4500 (99% purity, insoluble in water)"; and a strength
+    // alone after a ";" is of the value before it, "1.3442; 10% solution")
+    const said = all.replace(/\b(?:(?:in|un)?soluble|miscible|dissolves) (?:in|with) (?:cold |hot )?water\b/gi, ' ').replace(/; ?(?=(?!100 ?(?:wt|%|per))\d{1,3}(?:\.\d{1,3})? ?(?:(?:wt\.? ?)?(?:%|per ?cent)|M) (?:aq(?:ueous|\.)? )?(?:solution|soln\.?) ?(?:;|$))/gi, ', ');
+    const t = eachIndex(withoutSolutions(said)).filter((part) => !OF_STRENGTH.test(part) && !INDEX_OF_SOLUTION.test(part.trim()) && !INDEX_OF_MOLAR.test(part)).join(';');
     // (not the pressure, wavelength, temperature or density written with it, "at 1.01 atm: 1.3330")
     const m = /(?:^|[^\d.]|[^\d]\.)(1\.\d{2,5})\b(?!\s{0,2}(?:[°×]|x ?10|deg|(?:atm(?:ospheres?)?|m?bars?|mb|[hkm]?Pa|torr|mm|[nµμu]m|microns?|g)\b))/i.exec(t);
     if (m) return Number(m[1]);

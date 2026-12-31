@@ -196,7 +196,9 @@ export function drawThings(doc: Doc, things: InkThing[], within: Partial<Rect> =
       const off = 0.3 * look.size + (retro || item.arrow === 'equilibrium' ? aw * 3 : 0) + (arc ? 0 : level ? (Math.abs(d.y / d.x) * wide) / 2 : (Math.abs(d.x / d.y) * high) / 2);
       // (text at an upright arrow goes beside it: what is "over" it at its left)
       const side = (arc ? Math.abs(way.x) : 0) + off + wide / 2;
-      const span = level ? { x: half, up: Math.max(Math.abs(way.y) + 2, above === null ? 0 : off + tall(above)), down: Math.max(Math.abs(way.y) + 2, below === null ? 0 : off + tall(below)) } : { x: Math.max(Math.abs(way.x) + 2, wide ? side + wide / 2 : 0), up: Math.abs(way.y), down: Math.abs(way.y) };
+      // (how far the line, and the open head of a retrosynthetic arrow, wider than its two lines, reach to each side of the way it runs)
+      const reachBy = retro ? aw * 4.5 : 2;
+      const span = level ? { x: half, up: Math.max(Math.abs(way.y) + reachBy, above === null ? 0 : off + tall(above)), down: Math.max(Math.abs(way.y) + reachBy, below === null ? 0 : off + tall(below)) } : { x: Math.max(Math.abs(way.x) + reachBy, wide ? side + wide / 2 : 0), up: Math.abs(way.y), down: Math.abs(way.y) };
       const c = middle({ x1: line.tail.x, y1: line.tail.y, x2: line.head.x, y2: line.head.y });
       return [{ item, ink, mid: c, over: arc, ...(arc ? { ends: [line.tail, line.head] as const } : {}), box: { x1: -span.x, y1: -span.up, x2: span.x, y2: span.down }, to: (at: Vec, ends) => {
         doc.updateArrow(id, ends ? { tail: ends[0], head: ends[1] } : { tail: { x: at.x - way.x, y: at.y - way.y }, head: { x: at.x + way.x, y: at.y + way.y } });
@@ -209,8 +211,10 @@ export function drawThings(doc: Doc, things: InkThing[], within: Partial<Rect> =
   const pad = L * 0.2;
   // (an electron-pushing arrow lies over the structures it is about)
   const solid = drawn.filter((d) => !d.over);
+  // (room put in between things too near to be spread apart: how far each goes over for it)
+  const pushed = new Map<Drawn, Vec>(solid.map((d) => [d, { x: 0, y: 0 }]));
   const boxes = (kx: number, ky: number) => solid.map((d): Rect => {
-    const c = { x: from.x + (d.mid.x - from.x) * kx, y: from.y + (d.mid.y - from.y) * ky };
+    const by = pushed.get(d)!, c = { x: from.x + (d.mid.x - from.x) * kx + by.x, y: from.y + (d.mid.y - from.y) * ky + by.y };
     return { x1: c.x + d.box.x1 - pad, y1: c.y + d.box.y1 - pad, x2: c.x + d.box.x2 + pad, y2: c.y + d.box.y2 + pad };
   });
   const clashes = (kx: number, ky: number) => {
@@ -220,15 +224,40 @@ export function drawThings(doc: Doc, things: InkThing[], within: Partial<Rect> =
     return n;
   };
   // (across and down each as little as it takes: a scheme in one row is spread along it only)
-  let best = { kx: 1, ky: 1, n: clashes(1, 1) };
+  let best = { kx: 1, ky: 1, n: clashes(1, 1) }, mild = best;
   for (let both = 1; best.n && both <= 40; both++) { // bounded: 40 sizes, from 1.1 to 5
     for (let j = 0; j <= both; j++) { const kx = 1 + (both - j) * 0.1, ky = 1 + j * 0.1, n = clashes(kx, ky); if (n < best.n) best = { kx, ky, n }; }
+    if (both === 10) mild = best;
   }
+  // (two arrows a few points apart would take the whole scheme many times its size: at most twice, and room put in between those alone)
+  if (best.n) {
+    best = mild;
+    let all = boxes(best.kx, best.ky);
+    // what is past `hi` all goes over with it, but not what stands level with something that stays (a product beside its
+    // starting material, right of two arrows one above the other): the scheme keeps its rows
+    const past = (lo: number, hi: number, axis: 'x' | 'y'): number[] => {
+      const k1 = `${axis}1` as const, k2 = `${axis}2` as const, cut = solid[hi].mid[axis];
+      const stays = solid.filter((d, k) => k !== hi && k !== lo && d.mid[axis] < cut);
+      const level = (d: Drawn) => stays.some((s) => Math.min(s.ink[k2], d.ink[k2]) - Math.max(s.ink[k1], d.ink[k1]) > Math.min(s.ink[k2] - s.ink[k1], d.ink[k2] - d.ink[k1]) / 2);
+      return solid.flatMap((d, k) => (k === hi || (k !== lo && d.mid[axis] >= cut && !level(d)) ? [k] : []));
+    };
+    for (let round = 0; round < 3; round++) for (let i = 0; i < solid.length; i++) for (let j = i + 1; j < solid.length; j++) { // bounded: each pair three times
+      if (!rectsOverlap(all[i], all[j])) continue;
+      // (along the way that takes less, of those they are not level in)
+      const ways = (['x', 'y'] as const).flatMap((axis) => {
+        const [lo, hi] = solid[i].mid[axis] < solid[j].mid[axis] ? [i, j] : [j, i], k1 = `${axis}1` as const, k2 = `${axis}2` as const;
+        return solid[hi].mid[axis] > solid[lo].mid[axis] ? [{ axis, lo, hi, by: all[lo][k2] - all[hi][k1] + 0.01 }] : [];
+      });
+      const least = ways.sort((p, q) => p.by - q.by)[0];
+      if (least) { for (const k of past(least.lo, least.hi, least.axis)) pushed.get(solid[k])![least.axis] += least.by; all = boxes(best.kx, best.ky); }
+    }
+  }
+  const spread = (p: Vec, axis: 'x' | 'y', d?: Drawn) => from[axis] + (p[axis] - from[axis]) * (axis === 'x' ? best.kx : best.ky) + (d && pushed.get(d)?.[axis] || 0);
   // (what then passes an edge is brought back as one; too large for the page, it starts at the top left)
   const took = boxes(best.kx, best.ky), low = (key: 'x1' | 'y1') => Math.min(...took.map((b) => b[key])), top = (key: 'x2' | 'y2') => Math.max(...took.map((b) => b[key]));
   const back = (a: number, b: number, lo = -Infinity, hi = Infinity) => (b > hi ? Math.max(hi - b, lo - a) : 0) || (a < lo ? lo - a : 0);
   const by = solid.length ? { x: back(low('x1'), top('x2'), within.x1, within.x2), y: back(low('y1'), top('y2'), within.y1, within.y2) } : { x: 0, y: 0 };
-  const at = (p: Vec): Vec => ({ x: from.x + (p.x - from.x) * best.kx + by.x, y: from.y + (p.y - from.y) * best.ky + by.y });
+  const at = (p: Vec, d?: Drawn): Vec => ({ x: spread(p, 'x', d) + by.x, y: spread(p, 'y', d) + by.y });
   // an end of an electron-pushing arrow stays at the same place on (or as far off) the structure it was drawn at
   const structures = solid.filter((d) => d.atoms);
   const off = (v: number, a: number, b: number) => (v < a ? v - a : v > b ? v - b : 0);
@@ -236,10 +265,10 @@ export function drawThings(doc: Doc, things: InkThing[], within: Partial<Rect> =
     let near: Drawn | null = null, least = L * 2;
     for (const d of structures) { const far = Math.hypot(off(p.x, d.ink.x1, d.ink.x2), off(p.y, d.ink.y1, d.ink.y2)); if (far < least) { near = d; least = far; } }
     if (!near) return at(p);
-    const c = at(near.mid), { ink, box: b, mid } = near;
+    const c = at(near.mid, near), { ink, box: b, mid } = near;
     const along = (v: number, m: number, a: number, z: number, half: number) => { const out = off(v, a, z); return ((v - out - m) / Math.max(1, (z - a) / 2)) * half + out; };
     return { x: c.x + along(p.x, mid.x, ink.x1, ink.x2, b.x2), y: c.y + along(p.y, mid.y, ink.y1, ink.y2, b.y2) };
   };
-  for (const d of drawn) d.to(at(d.mid), d.ends && [endAt(d.ends[0]), endAt(d.ends[1])]);
+  for (const d of drawn) d.to(at(d.mid, d), d.ends && [endAt(d.ends[0]), endAt(d.ends[1])]);
   return sel;
 }

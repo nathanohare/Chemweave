@@ -314,7 +314,9 @@ export class OutlineView {
     const now = outlineLooks(doc);
     const kept = { title: title.edits(), body: body.edits() };
     // (where the body's change starts in its lines' own text, without their levels' tabs)
-    const leads = body.value.slice(0, Number.isFinite(kept.body.head) ? kept.body.head : 0).split('\n').map((l, k) => Math.min(l.length, levelLength(body.value, lines, k)));
+    // (the body cut into its lines once, not again for each line)
+    const rows = body.value.split('\n');
+    const leads = body.value.slice(0, Number.isFinite(kept.body.head) ? kept.body.head : 0).split('\n').map((l, k) => Math.min(l.length, levelLength(rows, lines, k)));
     const bodyHead = kept.body.head - leads.reduce((n, l) => n + l, 0);
     title.settle();
     body.settle();
@@ -329,7 +331,7 @@ export class OutlineView {
     const text = boxTexts(after), written = outlineLooks(after);
     // (text typed inside a citation or a field goes after it on the slide, and bold set on part of one is on all of it: shown so here too)
     if (!newTitle) title.follow(text.title, text.titleLooks); else if (!text.noTitle && text.title !== t) reshow(title, text.title, text.titleLooks); else title.takeLooks(written.title ?? []);
-    if (!newBody) body.follow(text.body, text.bodyLooks); else if (!text.noBody && text.body !== outlineText(b ?? [])) reshow(body, text.body, text.bodyLooks); else body.takeLooks(lines.flatMap((_, k) => [...Array<undefined>(levelLength(body.value, lines, k)).fill(undefined), ...(written.body?.[k] ?? []), undefined]));
+    if (!newBody) body.follow(text.body, text.bodyLooks); else if (!text.noBody && text.body !== outlineText(b ?? [])) reshow(body, text.body, text.bodyLooks); else body.takeLooks(lines.flatMap((_, k) => [...Array<undefined>(levelLength(rows, lines, k)).fill(undefined), ...(written.body?.[k] ?? []), undefined]));
     r.doc = after;
     r.version = after.version;
   }
@@ -424,8 +426,8 @@ function boxTexts(doc: Doc): { title: string; titleLooks: (OutlineLook | undefin
   };
 }
 
-/** How many characters at the start of line `k` of the body's box are its level (tabs, or four spaces), not its text. */
-const levelLength = (text: string, lines: OutlineLine[], k: number): number => (text.split('\n')[k] ?? '').length - (lines[k]?.text.length ?? 0);
+/** How many characters at the start of line `k` of the body's box (`rows`: its text's lines) are its level (tabs, or four spaces), not its text. */
+const levelLength = (rows: string[], lines: OutlineLine[], k: number): number => (rows[k] ?? '').length - (lines[k]?.text.length ?? 0);
 
 /** Each body line's characters' looks, its level's tabs (or four spaces) at its start left out (`lines`: as parseOutline reads it). */
 function bodyLooks(text: string, looks: OutlineLook[], lines: OutlineLine[]): OutlineLook[][] {

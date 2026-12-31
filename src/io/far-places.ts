@@ -51,7 +51,7 @@ export function soundLengths(lengths: readonly number[]): number[] {
 }
 
 /** The middle one of the most of `vs` that lie within `most` of one another (all of them, but in a damaged file); of two such lots, those nearer the origin. */
-function middle(vs: number[], most: number): number {
+export function middle(vs: number[], most: number): number {
   const s = vs.sort((a, b) => a - b), near = (i: number) => Math.min(Math.abs(s[i]), Math.abs(s[i + n - 1]));
   let at = 0, n = 0;
   for (let i = 0, j = 0; i < s.length; i++) {
@@ -61,19 +61,42 @@ function middle(vs: number[], most: number): number {
   return n ? s[at + (n >> 1)] : 0;
 }
 
+/** The widest gap between two places of one far-off group, as a share of how far a place may be. */
+const GROUP_GAP = 1 / 200;
+
+/**
+ * Where each of `offs` (distances from the middle along x or y) farther than `most` is brought: just inside that limit, and a
+ * group of them close to one another moved as one, so two atoms far off together don't end on one spot. A group that reaches
+ * back to the middle is no far-off one: its places past the limit are cut to it.
+ */
+function broughtIn(offs: readonly number[], most: number): Map<number, number> {
+  const to = new Map<number, number>();
+  for (const way of [1, -1]) {
+    const s = offs.flatMap((v) => (v * way > 0 ? [v * way] : [])).sort((a, b) => b - a);
+    for (let i = 0; i < s.length && s[i] > most;) {
+      let j = i;
+      while (j + 1 < s.length && s[j] - s[j + 1] <= most * GROUP_GAP) j++;
+      const top = s[i], whole = s[i] - s[j] <= most / 2 && s[j] > most / 2;
+      for (; i <= j; i++) if (whole) to.set(s[i] * way, (most - (top - s[i])) * way); else if (s[i] > most) to.set(s[i] * way, most * way);
+    }
+  }
+  return to;
+}
+
 /** An object's place: its fields for x and y. */
 export type PlaceIn = [o: object, x: string | number, y: string | number];
 
 /**
  * Bring places in a file's own units no farther than `most` from the middle of what is there (`middle`, so
- * stray ones don't move it), and that middle to the origin where it is itself farther than that. Returns the middle
- * and how many places were brought closer. Call `soundNumbers` first.
+ * stray ones don't move it; those close together stay as far apart as they were), and that middle to the origin where it
+ * is itself farther than that. Returns the middle and how many places were brought closer. Call `soundNumbers` first.
  */
 export function bringNear(places: readonly PlaceIn[], most: number): { x: number; y: number; far: number } {
   const c = [1, 2].map((k) => middle(places.map((p) => (p[0] as Record<string, number>)[p[k] as string]), most)), to = c.map((v) => (Math.abs(v) > most ? 0 : v));
+  const brings = c.map((m, k) => broughtIn(places.map((p) => (p[0] as Record<string, number>)[p[k + 1] as string] - m), most));
   let far = 0;
   for (const p of places) for (const k of [0, 1]) {
-    const o = p[0] as Record<string, number>, key = p[k + 1] as string, off = o[key] - c[k], near = nearPlace(off, most);
+    const o = p[0] as Record<string, number>, key = p[k + 1] as string, off = o[key] - c[k], near = brings[k].get(off) ?? off;
     if (near !== off) far++;
     // (one that stays is left exactly as it was)
     if (near !== off || to[k] !== c[k]) o[key] = to[k] + near;

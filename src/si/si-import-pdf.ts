@@ -159,27 +159,39 @@ const plainOf = (s: Span): string => trimEndChars(s.text.trim(), '.');
 const STEREO_START = new RegExp('^' + STEREO);
 // (the same as STEREO_AFTER in si-import.ts, at the end: a test keeps the two in step)
 const STEREO_END = /(?:[-\s]?\((?:rac|rel|RS|±)\)|-(?:rac|rel))?$/;
-const idOf = (s: Span): string => plainOf(s).replace(STEREO_START, '').replace(STEREO_END, '');
+// (one that the SI has with its prefix, (M)-3a beside (P)-3a, with it)
+const idOf = (s: Span, series?: ReadonlySet<string>): string => { const whole = plainOf(s).replace(/[-‐‑–]/g, '-'); return series?.has(whole) ? whole : bareOf(s); };
+const bareOf = (s: Span): string => plainOf(s).replace(STEREO_START, '').replace(STEREO_END, '');
 
-function textInside(spans: Span[], box: Box, skip = ''): number {
+function textInside(spans: Span[], box: Box, skip = '', series?: ReadonlySet<string>): number {
   const [x0, y0, x1, y1] = box;
-  return spans.filter((s) => s.x0 >= x0 - 1 && s.x1 <= x1 + 1 && s.y0 >= y0 - 1 && s.y1 <= y1 + 1 && (!skip || idOf(s) !== skip)).reduce((n, s) => n + s.text.trim().length, 0);
+  return spans.filter((s) => s.x0 >= x0 - 1 && s.x1 <= x1 + 1 && s.y0 >= y0 - 1 && s.y1 <= y1 + 1 && (!skip || idOf(s, series) !== skip)).reduce((n, s) => n + s.text.trim().length, 0);
 }
 
-function gapRegion(spans: Span[], headingBottom: number, textTop: number): Box | null {
-  const [left, right] = margins(spans);
+/** The text's edges; the page's own (`page`: its left edge and width) where the text is narrow, as a page with little on it doesn't say how wide its text can be. */
+const pageWide = (text: [number, number], page: readonly [number, number]): [number, number] => (text[1] - text[0] < 0.6 * page[1] ? [page[0] + 2, page[0] + page[1] - 2] : text);
+
+/** Between a compound's heading and its text, as wide as the page's text (pageWide). */
+function gapRegion(spans: Span[], headingBottom: number, textTop: number, page: readonly [number, number]): Box | null {
+  const [left, right] = pageWide(spans.length ? margins(spans) : [0, 0], page);
   if (textTop - headingBottom < MIN_GAP) return null;
   return [left - 2, headingBottom + 1, right + 2, textTop - 1];
 }
 
+/** What stands at an atom in a drawing, and no word of a text: "MeO", "CO2Me", "t-Bu", "NBoc", "O−", "R1". */
+const ATOM_LETTERS = /Boc|Cbz|Fmoc|Troc|Alloc|Tol|[A-Z][a-z]?|[inst](?![a-z])|\d|[()[\]+\-−–⊕⊖•·*'′₀-₉⁺⁻\s]/g;
+/** Whether a text is only such letters: taken out one after the other, as one pattern for the whole text tries each way to divide it ("CnCnCn…", twice as many for each two letters). */
+const isAtomLetters = (text: string): boolean => !text.replace(ATOM_LETTERS, '');
+/** What reads as a compound's number too, and is a group or a small molecule in a drawing or over its arrow. */
+const GROUP_NOT_LABEL = /^(?:C[HDF]3|[HF]3C|N3|H3|[HD][23]N|N[HDO][23]?|O2N|C[OS]2|[HNO]2|H2O|SO[23]|P[HF]2|B[HF]3)$/;
+
 /** The drawing above the compound's label in a scheme (see the top). */
-function labelRegion(spans: Span[], cid: string, series: ReadonlySet<string>): Box | null {
-  const [left, right] = margins(spans);
-  const width = right - left;
-  const labels = spans.filter((s) => isIdLabel(plainOf(s), series));
+function labelRegion(spans: Span[], cid: string, series: ReadonlySet<string>, page: readonly [number, number], cids: ReadonlySet<string> = new Set()): Box | null {
+  const text = margins(spans), width = text[1] - text[0], [left, right] = pageWide(text, page);
+  const labels = spans.filter((s) => isIdLabel(plainOf(s), series)), isLabel = new Set(labels);
   const mid = (s: Span): number => (s.y0 + s.y1) / 2;
   const cx = (s: Span): number => (s.x0 + s.x1) / 2;
-  for (const lab of labels.filter((s) => idOf(s) === cid)) {
+  for (const lab of labels.filter((s) => idOf(s, series) === cid)) {
     // a label, not the ID in running text: nothing else on its line but labels
     if (spans.some((s) => Math.abs(mid(s) - mid(lab)) < 3 && !labels.includes(s) && s.text.trim().length > 2)) continue;
     const row = labels.filter((s) => Math.abs(s.y0 - lab.y0) < 4).sort((a, b) => a.x0 - b.x0);
@@ -189,8 +201,11 @@ function labelRegion(spans: Span[], cid: string, series: ReadonlySet<string>): B
     // up to the nearest line of body text above (a line across most of the width)
     const lines = new Map<number, Span[]>();
     for (const s of spans) if (s.y1 < lab.y0 - 1) { const k = Math.round(s.y1); if (!lines.has(k)) lines.set(k, []); lines.get(k)!.push(s); }
-    const body = [...lines].filter(([, ss]) => Math.max(...ss.map((s) => s.x1)) - Math.min(...ss.map((s) => s.x0)) > 0.6 * width).map(([y]) => y);
-    const top = body.length ? Math.max(...body) + 2 : (spans.length ? Math.min(...spans.map((s) => s.y0)) : 36) - 2;
+    // (or of the scheme's labels, conditions and yields: the atoms' letters of a drawing, "MeO" and "CO2Me", are as wide on a page with little text)
+    const says = (ss: Span[]): boolean => ss.some((s) => (isLabel.has(s) && (cids.has(idOf(s, series)) || !GROUP_NOT_LABEL.test(plainOf(s)))) || !isAtomLetters(s.text.trim()));
+    const body = [...lines].filter(([, ss]) => Math.max(...ss.map((s) => s.x1)) - Math.min(...ss.map((s) => s.x0)) > 0.6 * width && says(ss)).map(([y]) => y);
+    // (none: from the top margin, as a drawing's bonds can stand above the highest text, its atoms' letters)
+    const top = body.length ? Math.max(...body) + 2 : Math.min(36, ...spans.map((s) => s.y0)) - 2;
     const bottom = lab.y0 - 1;
     if (bottom - top < MIN_GAP) continue;
     // never cut through a text: one across an edge (a scheme's conditions) is left out
@@ -211,7 +226,7 @@ function labelRegion(spans: Span[], cid: string, series: ReadonlySet<string>): B
  * how many were found.
  */
 export async function addPictures(pdf: PdfPages, plan: ImportPlan, progress?: (done: number, total: number) => boolean | void): Promise<number> {
-  const series = capitalSeries(plan.compounds.map((c) => c.cid));
+  const series = capitalSeries(plan.compounds.map((c) => c.cid)), cids = new Set(plan.compounds.map((c) => c.cid));
   let found = 0;
   for (let k = 0; k < plan.compounds.length; k++) {
     if (progress?.(k, plan.compounds.length) === false) return found;      // (stopped)
@@ -224,15 +239,16 @@ export async function addPictures(pdf: PdfPages, plan: ImportPlan, progress?: (d
     try {
       if (textPage === page && textTop) {
         const spans = await pdf.spans(page);
-        const box = gapRegion(spans, headBottom, textTop);
+        const [width, , pageLeft = 0] = await pdf.size(page);
+        const box = gapRegion(spans, headBottom, textTop, [pageLeft, width]);
         if (box && textInside(spans, box) <= MAX_TEXT_CHARS) [picture, where] = [await pdf.cut(page, box), 'between its heading and its text'];
       }
       if (!picture) {
         for (const n of [page, page - 1]) {
           if (n < 1) continue;
-          const spans = await pdf.spans(n);
-          const box = labelRegion(spans, c.cid, series);
-          if (box && textInside(spans, box, c.cid) <= MAX_TEXT_CHARS) {
+          const spans = await pdf.spans(n), [width, , pageLeft = 0] = await pdf.size(n);
+          const box = labelRegion(spans, c.cid, series, [pageLeft, width], cids);
+          if (box && textInside(spans, box, c.cid, series) <= MAX_TEXT_CHARS) {
             picture = await pdf.cut(n, box);
             where = `above its label “${c.cid}” in a scheme`;
             page = n;
@@ -262,7 +278,7 @@ function proseInside(spans: Span[], box: Box): boolean {
 /**
  * Cut the figures and tables of a PDF SI's sections (SPEC §13u.16) out of their pages: a figure
  * from the text above it to its caption (else below its caption), a table from its caption to its
- * last row, across the text width, trimmed to the ink. Gives how many were cut out; a figure that
+ * last row, across the page's width, trimmed to the ink. Gives how many were cut out; a figure that
  * can't be (nothing there) keeps no picture, and its caption is imported as text.
  */
 export async function addFigures(pdf: PdfPages, plan: ImportPlan, goOn?: () => boolean): Promise<number> {
@@ -273,9 +289,10 @@ export async function addFigures(pdf: PdfPages, plan: ImportPlan, goOn?: () => b
       if (goOn && !goOn()) return found;      // (stopped)
       let cut: Cut | null = null;
       try {
-        const [, height] = await pdf.size(fig.page);
+        const [width, height, pageLeft = 0] = await pdf.size(fig.page);
         const spans = await pdf.spans(fig.page);
-        const [left, right] = margins(spans);
+        // (the page's whole width: its text doesn't say how wide a figure is)
+        const left = pageLeft, right = pageLeft + width;
         const boxes: [number, number][] = [];
         if (fig.is_table) boxes.push([fig.top + 1, fig.bottom + 2]);
         else {
@@ -284,7 +301,7 @@ export async function addFigures(pdf: PdfPages, plan: ImportPlan, goOn?: () => b
         }
         for (let k = 0; k < boxes.length; k++) {
           const [top, bottom] = boxes[k];
-          const box: Box = [left - 4, top, right + 4, bottom];
+          const box: Box = [left, top, right, bottom];
           if (bottom - top < 20 || (k === 1 && proseInside(spans, box))) continue;   // (under a caption, lines of text are no figure)
           cut = await pdf.cut(fig.page, box);
           if (cut) { fig.cut_below = k === 1; break; }

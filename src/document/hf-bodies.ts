@@ -43,12 +43,29 @@ export function withoutPageFields(body: HfBody, objects: Record<number, DocObjec
  * Whether a header or footer `first` read from a file is the other pages' one, `body`, without its page number:
  * a first page only without its number (Number the First Page off), as such a page is written, not one of its own.
  */
-export function onlyWithoutNumber(first: HfBody, body: HfBody, objects: Record<number, DocObject | undefined>): boolean {
-  // (one with a page number, in its text or in a table or text box in it, is not without it)
-  if (noPageRuns(first.runs, objects).length !== first.runs.length || boxesWithoutPageFields({ objects } as Pick<DocText, 'objects'>, first).objects !== objects) return false;
-  const text = (b: HfBody): string => { const paras = b.paras ?? []; return JSON.stringify(rt.plainText(rt.normalizeRuns(noPageRuns(b.runs, objects))).split('\n').map((_l, i) => paras[i] ?? {})); };
-  const { paras: _a, ...x } = first, { paras: _b, ...y } = body;
-  return text(first) === text(body) && contentKey(x, objects, true) === contentKey(y, objects, true);
+export function onlyWithoutNumber(first: HfBody, body: HfBody, objects: Record<number, DocObject | undefined>, has: typeof hasNumber = hasNumber, key: typeof unnumberedKey = unnumberedKey): boolean {
+  return !has(first, objects) && key(first, objects) === key(body, objects);
+}
+/** Whether a body has a page number, in its text or in a table or text box in it. */
+const hasNumber = (b: HfBody, objects: Record<number, DocObject | undefined>): boolean => noPageRuns(b.runs, objects).length !== b.runs.length || boxesWithoutPageFields({ objects } as Pick<DocText, 'objects'>, b).objects !== objects;
+/** A body without its page number, as one string to compare it by. */
+function unnumberedKey(b: HfBody, objects: Record<number, DocObject | undefined>): string {
+  const { paras = [], ...rest } = b;
+  return `${JSON.stringify(rt.plainText(rt.normalizeRuns(noPageRuns(b.runs, objects))).split('\n').map((_l, i) => paras[i] ?? {}))}\n${contentKey(rest, objects, true)}`;
+}
+
+/** onlyWithoutNumber for one file being read, whose bodies stay as they were read: each is gone through once and each two are compared once, though thousands of its sections go on with the same ones. */
+export function withoutNumberOnce(): (first: HfBody, body: HfBody, objects: Record<number, DocObject | undefined>) => boolean {
+  const known = new WeakMap<HfBody, WeakMap<HfBody, boolean>>();
+  const once = <T,>(f: (b: HfBody, objects: Record<number, DocObject | undefined>) => T): typeof f => { const got = new WeakMap<HfBody, T>(); return (b, objects) => { let v = got.get(b); if (v === undefined) got.set(b, (v = f(b, objects))); return v; }; };
+  const has = once(hasNumber), key = once(unnumberedKey);
+  return (first, body, objects) => {
+    let of = known.get(first);
+    if (!of) known.set(first, (of = new WeakMap()));
+    let same = of.get(body);
+    if (same === undefined) of.set(body, (same = onlyWithoutNumber(first, body, objects, has, key)));
+    return same;
+  };
 }
 
 /**

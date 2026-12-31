@@ -9,6 +9,12 @@ import { chordOf } from './keymap';
 /** The commands the file keys run from a text box. */
 export const FIELD_FILE_KEYS: ReadonlySet<string> = new Set(['save', 'save-as', 'open', 'new', 'new-slides', 'new-document', 'new-sheet', 'print', 'close-tab', 'next-tab', 'prev-tab', 'autosave']);
 
+/** The commands a key runs from the File view, whatever keys the person set: the file's, and those of the app's window. Any other pastes into, edits or shows what is behind it. */
+const FILE_VIEW_KEYS: ReadonlySet<string> = new Set([...FIELD_FILE_KEYS, 'new-design', 'new-si-project', 'new-from-template', 'open-si-project', 'open-si-folder', 'open-workspace', 'save-workspace', 'save-workspace-as', 'batch-convert', 'version-history', 'recover-work', 'export-settings', 'import-settings', 'hotkeys', 'help', 'about', 'user-guide', 'whats-new', 'check-updates', 'send-feedback', 'report-problem',
+  'command-search', 'assistant', 'help-here', 'focus-view', 'preferences', 'next-region', 'prev-region', 'fold-side', 'inspect-element', 'annotate-window', 'command-log', 'ui-scale-in', 'ui-scale-out', 'ui-scale-reset', 'theme-system', 'theme-light', 'theme-dark', 'theme-darkgray']);
+/** Left to the browser there: text marked in the view is copied, a text box of it pasted into, and the paste event refuses any other paste. */
+const CLIPBOARD_KEYS: ReadonlySet<string> = new Set(['command copy', 'command cut', 'command paste']);
+
 /** Places whose text boxes keep the file keys to themselves (or send them on their own). */
 const NOT_FROM = 'dialog, .menu, .menu-wrap, #backstage, #sheet-pane, .doc-input';
 
@@ -51,11 +57,22 @@ export function fieldFileCommand(target: EventTarget | null, chord: string | nul
 /** The key maps of the files that have one of their own, before the keys for anywhere. */
 export type FieldKeyMode = 'slides' | 'sheet' | 'document';
 
-/** The action a chord runs in the File view or a text box: a file command from the showing file's own keys, else the one for anywhere. */
+/** The action a chord runs in a text box: a file command from the showing file's own keys, else the one for anywhere. */
 export function fileKeyAction(chord: string, mode: FieldKeyMode | null, lookup: (ctx: FieldKeyMode | 'command', chord: string) => string | undefined | null): string | null {
   const own = mode ? lookup(mode, chord) : null;
   if (own?.startsWith('command ') && FIELD_FILE_KEYS.has(own.slice(8))) return own;
   return lookup('command', chord) ?? null;
+}
+
+/**
+ * What a chord does while the File view is open: runs a command of the file or the app's window (its name), is `held` when it
+ * is for what is behind the view (Undo, the arrows, a paste of some kind) or would take a browser off the page, or null: not Chemweave's.
+ */
+export function fileViewKey(chord: string, mode: FieldKeyMode | null, lookup: (ctx: FieldKeyMode | 'command', chord: string) => string | undefined | null): { run: string } | 'held' | null {
+  const action = fileKeyAction(chord, mode, lookup);
+  if (action?.startsWith('command ') && FILE_VIEW_KEYS.has(action.slice(8))) return { run: action.slice(8) };
+  if (action && CLIPBOARD_KEYS.has(action)) return null;
+  return action || (mode && lookup(mode, chord)) || chord === 'Alt+ArrowLeft' || chord === 'Alt+ArrowRight' ? 'held' : null;
 }
 
 /** Text boxes left alone when a tab is left: a window's, the File page's, and a document's text, which its own mode puts away. */

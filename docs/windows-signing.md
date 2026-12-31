@@ -16,7 +16,7 @@ Everything is done in the Azure portal (portal.azure.com) and on GitHub, in a we
   (a free trial can be upgraded to pay-as-you-go: Subscriptions > the subscription > Upgrade).
 - **The billing account is yours as an individual**: Azure > **Cost Management + Billing** >
   **Billing scopes** > your billing account > **Properties**. The **Account type** must be
-  **Individual**, and the name and sold-to address must match your driver's licence or passport
+  **Individual**, and the name and sold-to address must match your driver's license or passport
   exactly, because the identity check compares them. Fix them here first if they differ.
 - **The cost**: the Basic tier (5,000 signatures a month, far more than the builds use) is about
   US$10 a month; check the current price at

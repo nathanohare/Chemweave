@@ -122,9 +122,9 @@ function line(b: Block, i: number, byRow: boolean): Block {
     const row = b.block[i] ? [...b.block[i]] : b.beyond ? (b.block[0] ?? []).map((_, j) => at(b, i, j)) : [];
     // (one that stops at its last filled cell goes on to the block's width, which on its own it would not say)
     for (let j = row.length, wide = b.block[0]?.length ?? 0; j < wide; j++) row.push(null); // bounded: no wider than the block's first row
-    return { block: [row], h: 1, w: b.w, array: b.array, ...placed(b, i, 0), ...(b.beyond ? { beyond: (_: number, j: number) => at(b, i, j) } : {}) };
+    return { block: [row], h: 1, w: b.w, array: b.array, ...placed(b, i, 0), ...(b.beyond ? { beyond: (_: number, j: number) => at(b, i, j) } : {}), ...(b.empties ? { empties: true } : {}) };
   }
-  return { block: b.block.map((r) => [r[i] ?? null]), h: b.h, w: 1, array: b.array, ...placed(b, 0, i), ...(b.beyond ? { beyond: (r: number) => at(b, r, i) } : {}) };
+  return { block: b.block.map((_, r) => [at(b, r, i)]), h: b.h, w: 1, array: b.array, ...placed(b, 0, i), ...(b.beyond ? { beyond: (r: number) => at(b, r, i) } : {}), ...(b.empties ? { empties: true } : {}) };
 }
 
 /** An empty cell looked up by VLOOKUP, HLOOKUP, LOOKUP or MATCH: found nowhere, not in a blank cell of the table either (XLOOKUP and XMATCH do find one). */

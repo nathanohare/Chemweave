@@ -54,6 +54,7 @@ const HTML_TABLE = '<table>\n<tr><td>name</td><td>m/z</td></tr>\n<tr><td>ethanol
 const PEAKS = '1H NMR (400 MHz, CDCl3) δ 3.69 (q, J = 7.0 Hz, 2H), 1.22 (t, J = 7.0 Hz, 3H). 13C NMR (101 MHz, CDCl3) δ 58.3, 18.4.';
 // an SVG declaring its namespace as an entity, as drawing programs write them (written here by hand)
 const SVG_ENTITIES = '<?xml version="1.0"?>\n<!DOCTYPE svg [\n<!ENTITY ns_svg "http://www.w3.org/2000/svg">\n<!ATTLIST svg id CDATA #IMPLIED>\n]>\n<svg xmlns="&ns_svg;" width="10" height="10">\n<rect width="4" height="2"/>\n<text>&#169; Example Lab</text>\n</svg>\n';
+const CHANGELOG = '# Changelog\n\n## 0.1.2 (2020-01-02)\n\n### Highlights\n\n- Canvas: Undo works.\n\n### Fixed\n\n- **Canvas:** Undo works. Fixes [#1](https://example.com/1). (#2)\n- …and 3 more\n\n## 0.1.1 (2020-01-01)\n\n### Added\n\n- Help: a list. (#1)\n';
 const FORMULA = 'SUM(A1:B2)*2+IF(C1>0,AVERAGE(D1:D9),-1)&"text"';
 
 /** A chain of n carbons with 2-D places, as a molfile (V2000 counts hold up to 999 atoms). */
@@ -99,6 +100,9 @@ export const READERS: Reader[] = [
   { entry: 'src/io/sheet-files.ts', fn: 'readSdRecords', sample: SDF },
   { entry: 'src/io/sheet-files.ts', fn: 'readSdf', sample: SDF, args: ['Sheet1'] },
   { entry: 'src/io/sheet-files.ts', fn: 'parseSdf', sample: SDF },
+  // (the list of changes and a release's notes, read from GitHub)
+  { entry: 'src/whats-new.ts', fn: 'readChangelog', sample: CHANGELOG },
+  { entry: 'src/whats-new.ts', fn: 'readNotes', sample: CHANGELOG, args: ['0.1.2'] },
   // (the tags a resonance hybrid's bonds and atoms are kept in)
   { entry: 'src/chem/hybrid.ts', fn: 'readHybridBond', sample: '{"order":2,"drawn":1.5}', args: [1.5] },
   { entry: 'src/chem/hybrid.ts', fn: 'readHybridAtom', sample: '{"charge":-1,"radical":"doublet","file":-1,"z":8}', args: [8, -1] },
@@ -156,7 +160,7 @@ const NOT_FILE_READERS: Record<string, string[]> = {
   'wraps another registered reader or the browser parser': ['src/document/references.ts#parseReferenceText', 'src/si/ms-read.ts#parseXml', 'src/io/xml.ts#parseNoDoctype'],
   'one piece of an SI paragraph, already cut from the file': [
     'src/si/si-import.ts#parseHrms', 'src/si/si-import.ts#parseIr', 'src/si/si-import.ts#parseRf', 'src/si/si-import.ts#parseYield', 'src/si/si-import.ts#parseMp',
-    'src/si/si-import.ts#parseRotation', 'src/si/si-import.ts#parseEa', 'src/si/si-import.ts#parseDr', 'src/si/si-import.ts#parseEe', 'src/si/si-import.ts#parseCcdc',
+    'src/si/si-import.ts#parseRotation', 'src/si/rotation-text.ts#readRotationBrackets', 'src/si/si-import.ts#parseEa', 'src/si/si-import.ts#parseDr', 'src/si/si-import.ts#parseEe', 'src/si/si-import.ts#parseCcdc',
     'src/si/si-import.ts#parseData', 'src/si/si-import.ts#parseCompound', 'src/si/si-import-refs.ts#parseReference', 'src/si/ms-parse.ts#parseValues',
     'src/si/chem.ts#parseFormula', 'src/si/chem.ts#parseMFormulaAndCharge', 'src/si/chem.ts#parseAdduct', 'src/si/source-map.ts#parseSrc', 'src/si/markup.ts#parseMarkup',
   ],

@@ -7,7 +7,7 @@
 
 import type { Justify, ParaStyle } from '../model';
 import { CM, INCH, MIN_TEXT } from '../document/document';
-import { lengthUnit, unitLabel } from './length-unit';
+import { lengthUnit, unitLabel, type LengthUnit } from './length-unit';
 
 /**
  * A length typed by the person, in points: "1", "1 in", '1"', "2.5 cm", "20 mm", "12 pt".
@@ -234,21 +234,24 @@ export function buildParaRows(sec: HTMLElement, kit: PanelFields, hooks: ParaRow
     for (const el of kit.fields.values()) if (sec.contains(el)) el.disabled = !p;
     if (!p) return;
     const all = hooks.all?.() ?? [];
-    const put = (key: string, of: (x: ParaStyle) => string | boolean) => {
-      const v = of(p);
-      if (all.some((x) => of(x) !== v)) kit.putMixed(key); else kit.put(key, v);
+    // (`pt`: the length itself, as two that differ can round to one text in the unit shown)
+    const put = (key: string, of: (x: ParaStyle) => string | boolean, pt?: (x: ParaStyle) => number) => {
+      const v = of(p), n = pt?.(p) ?? 0;
+      if (all.some((x) => (pt ? Math.abs(pt(x) - n) >= 0.01 : of(x) !== v))) kit.putMixed(key); else kit.put(key, v);
     };
+    const length = (key: string, of: (x: ParaStyle) => number | undefined, unit: LengthUnit | 'pt') => put(key, (x) => showLength(of(x) ?? 0, unit), (x) => of(x) ?? 0);
     put('p-align', (x) => x.align ?? 'left');
-    put('p-indent', (x) => showLength(x.indent ?? 0, lengthUnit()));
-    put('p-first', (x) => showLength(x.firstLine ?? 0, lengthUnit()));
-    put('p-before', (x) => showLength(x.spaceBefore ?? 0, 'pt'));
-    put('p-after', (x) => showLength(x.spaceAfter ?? 0, 'pt'));
-    put('p-right', (x) => showLength(x.indentRight ?? 0, lengthUnit()));
+    length('p-indent', (x) => x.indent, lengthUnit());
+    length('p-first', (x) => x.firstLine, lengthUnit());
+    length('p-before', (x) => x.spaceBefore, 'pt');
+    length('p-after', (x) => x.spaceAfter, 'pt');
+    length('p-right', (x) => x.indentRight, lengthUnit());
     const rule = (x: ParaStyle) => (x.linePt ? x.lineRule ?? 'atLeast' : 'multiple');
     put('p-rule', rule);
     // (points for one and times for another: nothing to type until they have one rule)
     if (all.some((x) => rule(x) !== rule(p))) { kit.putMixed('p-line'); const at = kit.fields.get('p-line'); if (at) at.disabled = true; }
-    else put('p-line', (x) => (x.linePt ? showLength(x.linePt, 'pt') : String(x.line ?? 1)));
+    else if (p.linePt) length('p-line', (x) => x.linePt, 'pt');
+    else put('p-line', (x) => String(x.line ?? 1));
     put('p-break', (x) => !!x.pageBreak);
     put('p-colbreak', (x) => !!x.colBreak);
     put('p-keep', (x) => !!x.keepNext);

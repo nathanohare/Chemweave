@@ -383,7 +383,7 @@ describe('Reaction pairing: odd drawings, large ones and damaged files', () => {
     const fake = {
       pause() {}, steps: [{ A, B, map, opt: {}, kind: 'morph' }], morphs: [{ pairs, exact: true }],
       pairPane: pane, previewPane: document.createElement('div'), side: document.createElement('div'),
-      plan: { arrows: [1] }, nums: new Map(),
+      plan: { arrows: [1], kinds: ['start', 'morph'] }, hooks: { doc: () => new Doc() }, nums: new Map(),
     };
     const ctx = new Proxy({}, { get: (_t, k) => k === 'measureText' ? () => ({ width: 10 }) : () => undefined, set: () => true });
     const canvas = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as never);

@@ -17,7 +17,7 @@
 
 import { MAX_CELL_TEXT } from './sheet-sniff';
 import { Package, PackageReader, xml, xmlAttr, hex6, REL, kids, kid, rAttr, PackageError, bytesHash, partKey, bareFormula, onOff, emuPx } from './ooxml';
-import { DAMAGED_KEPT, DEEP_KEPT, appPropsXml, corePropsXml, readKeptParts, writeKeptParts, readTree, treeFits, writeTree, relativeTarget, type KeptTree } from './kept-parts';
+import { DAMAGED_KEPT, NO_TYPES_NOTE, DEEP_KEPT, appPropsXml, corePropsXml, readKeptParts, writeKeptParts, readTree, treeFits, writeTree, relativeTarget, type KeptTree } from './kept-parts';
 import { printOf } from './native-print';
 import { dataUrl, fromDataUrl } from '../render/images';
 import { placedSrc, srcTurn, turnedBy, turnsBy, uprightPicture } from '../render/upright';
@@ -48,7 +48,7 @@ import type { DocStyle } from '../style';
 import { applyTint } from '../colours';
 import { PartRefused, PartTooDeep, nestedDeeperThan, parseNoDoctype } from './xml';
 import { chartXml, chartAnchorXml, readChartXml, excelFitKind, CT_CHART, REL_CHART, C_NS, CX_NS, CT_CHARTEX, REL_CHARTEX, addChartExStyle, refreshChartCaches, type CacheWork } from './xlsx-chart';
-import { groundScheme, rethemed, themeLook } from './chart-theme';
+import { chartColorMap, groundScheme, rethemed, themeLook, withMappedColors } from './chart-theme';
 import { Chart, chartData, mapChartRefs, seenChartId, newChartId, sameChartData, isChartEx, readRef, titleRunsOf, nameIsRef, onSecondAxis, MAX_LEVEL_LABELS, type Series, type ErrorBars, type ChartAxis, type TitleRun } from '../sheet/chart';
 import { dashboardStandIn, datesAsFiled } from './xlsx-dashboard';
 import { mapDashboardRefs, Dashboard, seenTileId, newTileId, type Tile } from '../sheet/dashboard';
@@ -285,8 +285,8 @@ const DAMAGED_LINK = 'A link to another workbook was damaged in this file or mis
 
 /** And of one whose workbook isn't known either. */
 const LOST_WORKBOOK = 'Missing workbook.xlsx';
-const LOST_LINK = `A link to another workbook was damaged in this file or missing from it, with the name of that workbook. It was kept as a link to "${LOST_WORKBOOK}", so that the formulas after it still read the right ones.`;
-const LINKS_CUT = 'This workbook lists more links to other workbooks that are not in the file than can be kept. The links after those were left out.';
+const LOST_LINK = `A link to another workbook was damaged in this file or missing from it, so that workbook\u2019s name is not known. The link was kept as one to "${LOST_WORKBOOK}", so that formulas that use the file\u2019s other links still read the right workbooks.`;
+const LINKS_CUT = 'This workbook lists more links to other workbooks than can be kept. The last ones were left out.';
 
 const LINK_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.externalLink+xml';
 /** Links whose part the file doesn't name, kept in their place, at most: a file of nothing but those would take minutes to save. */
@@ -295,12 +295,19 @@ const MOST_LOST_LINKS = 1000;
 /** Is a relationship of this type the one from a link to its workbook (Excel has a few kinds: a path, a missing one, one in its start folder)? */
 const toWorkbook = (type: string): boolean => type.endsWith('/externalLinkPath') || type.includes('/xlExternalLinkPath/');
 
+/** And of this one: the workbook's path in full, which Excel writes beside the other when it is long. */
+const isLongPath = (type: string): boolean => type.endsWith('/externalLinkLongPath');
+
+/** XML text without its comments (one not closed goes on to the end). */
+const uncommented = (t: string): string => t.split('<!--').map((part, i) => { const end = i ? part.indexOf('-->') : -3; return i && end < 0 ? '' : part.slice(end + 3); }).join('');
+
 /** A link to another workbook with nothing but the workbook it is to, as its relationships say (ECMA-376 part 1, 18.14.7), or a name for one they don't. */
 function bareLink(pkg: PackageReader, path: string): Pick<KeptTree, 'parts' | 'rels'> & { known: boolean } {
   let to: { type: string; target: string } | undefined;
   try {
-    const out = !path ? [] : [...pkg.rels(path).values()].filter((r) => r.external);
-    to = out.find((r) => toWorkbook(r.type)) ?? out[0];
+    // (one of another kind, a web link say, isn't to a workbook)
+    const out = path ? [...pkg.rels(path).values()].filter((r) => r.external) : [];
+    to = out.find((r) => toWorkbook(r.type)) ?? out.find((r) => isLongPath(r.type));
   } catch { /* damaged too */ }
   return {
     known: !!to,
@@ -311,7 +318,8 @@ function bareLink(pkg: PackageReader, path: string): Pick<KeptTree, 'parts' | 'r
 
 /** The file an external link points at, by its name ("Inventory.xlsx"; '' when the link doesn't say). */
 function linkedFile(t: KeptTree): string {
-  const target = t.rels.find((r) => r.from === t.path && r.external)?.target ?? '';
+  const out = t.rels.filter((r) => r.from === t.path && r.external);
+  const target = (out.find((r) => toWorkbook(r.type)) ?? out.find((r) => !r.type.endsWith('/hyperlink')))?.target ?? '';
   return linkedName(target);
 }
 
@@ -509,6 +517,10 @@ function withExcelEdits(was: Chart, excel: Chart): Chart {
     // (a pie made a doughnut, a doughnut a pie, or its hole another size)
     if (excel.kind === 'pie' && given.hole !== excel.hole) {
       if (excel.hole !== undefined) out.hole = excel.hole; else delete out.hole;
+    }
+    // (and where its first slice starts)
+    if (excel.kind === 'pie' && given.firstSlice !== excel.firstSlice) {
+      if (excel.firstSlice !== undefined) out.firstSlice = excel.firstSlice; else delete out.firstSlice;
     }
     // (the data labels: shown or not, what a pie's hold and their number format)
     if (given.kind === excel.kind) {
@@ -818,6 +830,8 @@ export interface ModelSheet {
   fitRows?: [number, number][];
   /** Conditional formatting and tables as this program holds them (Excel's own copy can't say everything). */
   condFormats?: CondFormat[];
+  /** (worked out on opening, never saved) Where each of them goes among the sheet's rules, when damaged ones were taken out. */
+  condFormatsAt?: number[];
   /**
    * The conditional formatting rules (by id) and the data validation rules left out of Excel's copy
    * because their formulas use chemistry, which Excel can't work out (a validation rule would turn
@@ -1006,7 +1020,7 @@ class Styles {
     const va = vertOf(s);
     const font = keptFont ? this.index(this.fonts, keptFont) : fontLook(s) !== fontLook(this.normal)
       ? this.index(this.fonts, `<font>${s.bold ? '<b/>' : ''}${s.italic ? '<i/>' : ''}${strikeOf(s) ? '<strike/>' : ''}${s.underline ? uXml(s.excel?.u) : ''}` +
-        `${va ? `<vertAlign val="${xmlAttr(va)}"/>` : ''}<sz val="${s.size ?? 11}"/>` +
+        `${va ? `<vertAlign val="${xmlAttr(va)}"/>` : ''}<sz val="${cellSize(s.size)}"/>` +
         `${s.color ? `<color rgb="FF${hex6(s.color)}"/>` : '<color theme="1"/>'}<name val="${xml(s.font ?? this.minor)}"/><family val="2"/>${s.font ? '' : '<scheme val="minor"/>'}</font>`)
       : 0;
     // a patterned fill as it was, while it still shows its color
@@ -1146,7 +1160,7 @@ class Strings {
 
   private runLook(l: ReturnType<typeof lookOver<CellStyle>>): string {
     return `<rPr>${l.bold ? '<b/>' : ''}${l.italic ? '<i/>' : ''}${l.strike ? '<strike/>' : ''}${l.underline ? uXml(l.ukind ?? l.excel?.u) : ''}` +
-      `${l.pos ? `<vertAlign val="${l.pos === 'sub' ? 'subscript' : 'superscript'}"/>` : ''}<sz val="${l.size ?? 11}"/>` +
+      `${l.pos ? `<vertAlign val="${l.pos === 'sub' ? 'subscript' : 'superscript'}"/>` : ''}<sz val="${cellSize(l.size)}"/>` +
       `${l.color ? `<color rgb="FF${hex6(l.color)}"/>` : '<color theme="1"/>'}<rFont val="${xmlAttr(l.font ?? this.minor)}"/><family val="2"/>${l.font ? '' : '<scheme val="minor"/>'}</rPr>`;
   }
 
@@ -1219,6 +1233,7 @@ export async function writeXlsx(book: Workbook, deps: XlsxPictures, opts: { macr
   // (with what works out chemistry, and the very structures it has answers for: read again they have new ids, whose answers
   // aren't there yet, and the renaming would leave #BUSY! or #VALUE! where the structures' values and the formulas of them were)
   copy.chem = book.chem;
+  const fitted = copy.sheets.map((sh) => [...sh.fittedRows]);
   copy.build(() => {
     copy.sheets.forEach((sh, i) => {
       for (const [k, c] of [...sh.cells]) {
@@ -1227,6 +1242,8 @@ export async function writeXlsx(book: Workbook, deps: XlsxPictures, opts: { macr
       }
     });
     for (const [i, name] of fixes) copy.sheets[i].rename(name);
+    // (setting a cell takes its row's fit off)
+    copy.sheets.forEach((sh, i) => { for (const [r, px] of fitted[i]) sh.setFittedRow(r, px); });
   });
   return writeBook(copy, deps, opts);
 }
@@ -1311,6 +1328,9 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     return ref;
   };
 
+  // (a function of the workbook's own is no newer one of Excel's, though a formula in the file calls Excel's of its spelling: ANCHORARRAY, that A1# is saved with)
+  const prefixes = new Map(book.excelPrefixes);
+  for (const n of book.names) prefixes.delete(n.name.toUpperCase());
   const chemFormula = chemistryTest(book);
   for (let si = 0; si < book.sheets.length; si++) {
     const own = book.sheets[si];
@@ -1318,7 +1338,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     const chemHere = (f: string) => chemFormula(f, own);
     // (a conditional-format or validation formula, without its =, as Excel saves it: LET's and
     // LAMBDA's names with _xlpm., newer functions with _xlfn.; @ is how Excel works these out anyway)
-    const ruleFormula = (f: string) => excelFunctionNames(fileFormula(f, false, EXCEL_FUNCTIONS), book.excelPrefixes);
+    const ruleFormula = (f: string) => excelFunctionNames(fileFormula(f, false, EXCEL_FUNCTIONS), prefixes);
     // a dashboard goes to Excel as a stand-in sheet of charts and cells
     const standIn = own.dashboard ? dashboardStandIn(book, own) : null;
     const s = standIn?.sheet ?? own;
@@ -1516,7 +1536,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
           // Excel saved there are kept: with none of its block said, the values it filled would be gone until Excel works it out)
           const unread = !cell?.array && !sp && keptBlockCells(s, k).some((x) => saved(s, x) !== undefined) ? freeBlock(s, k) : null;
           const dynamic = !legacy && (!!unread || spillsIn(s, k, input));
-          formula = excelFunctionNames(fileFormula(normalizeFormula(input, nameCase), dynamic, EXCEL_FUNCTIONS), book.excelPrefixes);
+          formula = excelFunctionNames(fileFormula(normalizeFormula(input, nameCase), dynamic, EXCEL_FUNCTIONS), prefixes);
           if (legacy) legacyRef = legacy;
           else if (dynamic) { arrayRef = sp ? rangeName(sp) : unread ? rangeName(unread) : ref; anyDynamic = true; }
         }
@@ -1787,7 +1807,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
           // (an array formula in the cell is one here too: totalsRowFormula's array, 18.5.1.6)
           const k = keyOf(R.r2, R.c1 + i), legacy = !!s.cells.get(k)?.array;
           const dynamic = !legacy && spillsIn(s, k, input);
-          return { formula: dynamic ? excelFunctionNames(fileFormula(normalizeFormula(input, nameCase), true, EXCEL_FUNCTIONS), book.excelPrefixes) : ruleFormula(normalizeFormula(input, nameCase)), ...(legacy || dynamic ? { array: true } : {}) };
+          return { formula: dynamic ? excelFunctionNames(fileFormula(normalizeFormula(input, nameCase), true, EXCEL_FUNCTIONS), prefixes) : ruleFormula(normalizeFormula(input, nameCase)), ...(legacy || dynamic ? { array: true } : {}) };
         })
         : null;
       const tpath = `xl/tables/table${tableNo}.xml`;
@@ -2060,7 +2080,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   const nameXml = book.liveNames().map((n) => {
     const local = n.sheet ? ` localSheetId="${book.sheets.indexOf(n.sheet)}"` : '';
     const f = n.formula.startsWith('=') ? n.formula : '=' + n.formula;
-    return `<definedName name="${xmlAttr(n.name)}"${local}${n.comment ? ` comment="${xmlAttr(n.comment)}"` : ''}${n.hidden ? ' hidden="1"' : ''}>${xml(excelFunctionNames(fileFormula(f, true, EXCEL_FUNCTIONS), book.excelPrefixes))}</definedName>`;
+    return `<definedName name="${xmlAttr(n.name)}"${local}${n.comment ? ` comment="${xmlAttr(n.comment)}"` : ''}${n.hidden ? ' hidden="1"' : ''}>${xml(excelFunctionNames(fileFormula(f, true, EXCEL_FUNCTIONS), prefixes))}</definedName>`;
   });
   const allNames = [...filterNames, ...printTitleNames, ...nameXml, ...gridNames];
   pkg.add('xl/workbook.xml',
@@ -2257,6 +2277,9 @@ function unthemed(x: string, color: string | undefined, font: string | undefined
  * Swiss, or a theme colour other than the text's.
  */
 const fontHasMore = (x: string) => /<(outline|shadow|condense|extend|charset)\b|<family val="(?!2")|<color theme="(?!1"\/>)/.test(x);
+
+/** A cell's text size as Excel takes one: 1 to 409 points (Excel specifications and limits), 11 where none is set. */
+const cellSize = (pt: number | undefined): number => (Number.isFinite(pt) ? Math.max(1, Math.min(409, pt!)) : 11);
 
 /** A font's or run's underline (18.4.13): single unless another of Excel's kinds is given. */
 const EXCEL_U = new Set(['double', 'singleAccounting', 'doubleAccounting']);
@@ -2772,7 +2795,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   const shared = sharedDoc ? kids(sharedDoc.documentElement, 'si').map((si) => stringItem(si, theme)) : [];
 
   // our own part, if this file was saved here (found by name: programs that keep it don't all keep its link)
-  let model: Model | null = null, damagedKept = { structures: 0, charts: 0, dashboards: 0, rules: 0 };
+  let model: Model | null = null, damagedKept = { structures: 0, charts: 0, dashboards: 0, rules: 0, filters: 0 };
   const custom = pkg.names().filter((n) => /^customXml\/item\d*\.xml$/i.test(n)).map((n) => {
     try { return pkg.xml(n); } catch { return null; }
   }).find((d) => d?.documentElement.namespaceURI === MODEL_NS);
@@ -2913,7 +2936,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       // (its XML names the workbook by a relationship, which may be what is missing; read from the text, as the part can be tens of megabytes)
       const text = tree.parts.find((p) => p.path === path)?.xml;
       if (text !== undefined && !/[<:]externalLink[\s>]/.test(text)) return null; // (another kind of part)
-      const book = /[<:]externalBook\s([^<>]*)/.exec((text ?? '').slice(0, 10_000))?.[1] ?? '', id = /:id\s*=\s*["']([^"']*)["']/.exec(book)?.[1];
+      const book = /[<:]externalBook\s([^<>]*)/.exec(uncommented((text ?? '').slice(0, 10_000)))?.[1] ?? '', id = /:id\s*=\s*["']([^"']*)["']/.exec(book)?.[1];
       if (id && !pkg.rels(path).has(id)) return null;
       return { ...tree, parts: tree.parts.map((p) => (p.type || p.path !== path ? p : { ...p, type: LINK_TYPE })) };
     } catch (e) {
@@ -2942,7 +2965,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
     usedLinks.add(partKey(path));
     book.externalLinks.push({ from: 'main', type: r?.type ?? `${RNS}/externalLink`, path, parts: tree.parts, rels: tree.rels });
   }
-  if (!pkg.typesSound()) say(DAMAGED_KEPT);
+  if (!pkg.typesSound()) say(pkg.typesDeep ? DEEP_KEPT : NO_TYPES_NOTE);
   // another program's text is shown as it wrote it (Q1 stays Q1); ours as it was made here
   book.autoChem = !!model && model.autoChem !== false;
 
@@ -3061,7 +3084,8 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
     const isNew = (x: ModelSheet, si: number) => (x.name === book.sheets[si].name ? gridded.size > 0 : keepsNames) && !!x.grid && !gridded.has(allSheetEls.indexOf(sheetEls[si]));
     const ids = () => take((si) => { const x = byId.get(Number(sheetEls[si].getAttribute('sheetId') ?? NaN)); return x && !isNew(x, si) ? x : undefined; });
     const names = () => take((si) => { const x = byName.get(book.sheets[si].name); return x && !isNew(x, si) ? x : undefined; });
-    if (/^LibreOffice/i.test(application)) { names(); ids(); } else { ids(); names(); }
+    // (nor is it known which program saved a file with none, or with properties that can't be read: a sheet with its own name is the likelier)
+    if ((!application && !gridded.size) || /^LibreOffice/i.test(application)) { names(); ids(); } else { ids(); names(); }
     if (!byId.size && model.sheets.length === book.sheets.length) take((si) => model.sheets[si]);
   }
   const savedSheetOf = (_el: Element, si: number): ModelSheet | undefined => savedSheets[si];
@@ -3697,7 +3721,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         // the rules left out of Excel's copy for their chemistry, back in their places
         // (one whose ranges no longer read the same is several rules now, the added ones with new ids)
         for (const x of ms.condFormats) seenCondFormatId(x.id);
-        rules = putBack(rules, ms.condFormats.flatMap((x, i) => (cfOut.has(x.id) ? [{ at: i, rules: movedCondFormats(renamedRule(x), s.name, full) }] : [])));
+        rules = putBack(rules, ms.condFormats.flatMap((x, i) => (cfOut.has(x.id) ? [{ at: ms.condFormatsAt?.[i] ?? i, rules: movedCondFormats(renamedRule(x), s.name, full) }] : [])));
         for (const x of rules) seenCondFormatId(x.id);
       }
       if (rules.length) s.setCondFormats(rules);
@@ -3955,7 +3979,9 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
           const was = ms?.charts?.find((c) => name === `Chart ${c.id}`);
           const got = readChartXml(cdoc, at, w, h, was?.id ?? newChartId());
           if (!got) { foreignPictures++; continue; }
-          themeLook(got.chart, chartTheme, undefined, true);
+          const ownMap = chartColorMap(cdoc);
+          withMappedColors(got.chart, ownMap);
+          themeLook(got.chart, chartTheme, undefined, true, ownMap);
           // our copy, reading the cells where Excel moved them (or as it was, where that is what Excel's reads)
           const now = was && movedRef ? mapChartRefs(was, movedRef) : was;
           const mine = now && sameChartData(now, got.chart, excelFitKind, !ms?.boxLevels?.includes(now.id)) ? now : was;
@@ -4203,8 +4229,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   if (filters.length) book.build(() => { for (const { s, f } of filters) {
     s.restoreFilter(f);
     // (the rows hidden under its conditions are the filter's, as before saving: they go with a table cut and pasted, and show again with them)
-    // (not where the list has a folded group: its rows would be taken to pass)
-    if (Object.keys(f.conditions).length && !foldedSpans(s, 'row').some((g) => g.from <= f.range.r2 && g.to >= f.range.r1)) markFiltered(s, f.range);
+    if (Object.keys(f.conditions).length) filterMarks(s, f);
   } });
   for (const t of foreignTables) t.id = newTableId();
   // conditional formatting and validation rules from Excel's copy were given ids as read, which
@@ -4327,6 +4352,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   if (damagedKept.structures) warnings.push(`${damagedKept.structures} structure${damagedKept.structures > 1 ? 's' : ''} saved in this workbook ${damagedKept.structures > 1 ? 'are' : 'is'} damaged: ${damagedKept.structures > 1 ? 'their cells' : 'its cell'} came in as Excel has ${damagedKept.structures > 1 ? 'them' : 'it'}.`);
   if (damagedKept.charts) warnings.push(`${damagedKept.charts} chart${damagedKept.charts > 1 ? 's' : ''} saved in this workbook ${damagedKept.charts > 1 ? 'are' : 'is'} damaged here and came in as Excel has ${damagedKept.charts > 1 ? 'them' : 'it'}.`);
   if (damagedKept.rules) warnings.push(`${damagedKept.rules} conditional formatting or Data Validation rule${damagedKept.rules > 1 ? 's' : ''} saved in this workbook ${damagedKept.rules > 1 ? 'are' : 'is'} damaged: ${damagedKept.rules > 1 ? 'they' : 'it'} came in as Excel has ${damagedKept.rules > 1 ? 'them' : 'it'}, or ${damagedKept.rules > 1 ? 'were' : 'was'} left out where Excel has none.`);
+  if (damagedKept.filters) warnings.push(`The structure of ${damagedKept.filters} saved filter${damagedKept.filters > 1 ? 's' : ''} is damaged: clear the filter to show its rows, or choose the structure again.`);
   if (damagedKept.dashboards) warnings.push(`${damagedKept.dashboards} dashboard${damagedKept.dashboards > 1 ? 's' : ''} saved in this workbook ${damagedKept.dashboards > 1 ? 'are' : 'is'} damaged and came in as the charts and cells Excel shows.`);
   if (restored.changed) warnings.push(`${restored.changed} structure or calculated cell${restored.changed > 1 ? 's were' : ' was'} changed in another program: ${restored.changed > 1 ? 'they show' : 'it shows'} what that program saved${changedCells.size ? `. ${restored.changed > 1 ? 'Cells' : 'Cell'}: ${firstOf([...changedCells], restored.changed)}` : ''}.`);
   if (cutFormulas.length) {
@@ -4505,8 +4531,8 @@ function soundCondFormat(x: unknown): boolean {
  * Our own part with only what is sound of its sheets' structures and charts, each checked field by field as a pasted
  * one is (clip-check.ts): a cell whose structure isn't is read as Excel has it, a chart from its own part, and a dashboard as the sheet of charts and cells Excel shows. How many were left out.
  */
-function soundModel(model: Model): { structures: number; charts: number; dashboards: number; rules: number } {
-  let structures = 0, charts = 0, dashboards = 0, rules = 0;
+function soundModel(model: Model): { structures: number; charts: number; dashboards: number; rules: number; filters: number } {
+  let structures = 0, charts = 0, dashboards = 0, rules = 0, filters = 0;
   const whole = (v: unknown) => Number.isInteger(v) && (v as number) >= 0;
   const list = (ok: (x: unknown) => boolean) => (v: unknown) => Array.isArray(v) && v.every(ok);
   const pairs = list((x) => Array.isArray(x) && whole(x[0]) && x.length === 2);
@@ -4523,6 +4549,17 @@ function soundModel(model: Model): { structures: number; charts: number; dashboa
     cfLeftOut: Array.isArray, boxLevels: Array.isArray, validationsLeftOut: Array.isArray, validationsLeftOutAt: Array.isArray, pivotEnds: thing, pivotFormats: (x) => typeof x === 'boolean', namesOfTables: list((x) => typeof x === 'string'),
     condFormats: Array.isArray, tables: list(thing), dataTables: list(thing), pivots: list(thing),
   };
+  // (a filter by a part of a structure whose drawing can't be read is kept with none, and said: it can still be cleared, which shows its rows again)
+  const queries = (f: unknown) => {
+    if (!thing(f) || !thing(f.conditions)) return;
+    for (const t of Object.values(f.conditions)) {
+      if (!thing(t) || t.kind !== 'substructure') continue;
+      const sound = storedContents(t.query);
+      t.query = sound ?? { atoms: [], bonds: [], captions: [], arrows: [], shapes: [] };
+      if (!sound) filters++;
+    }
+  };
+  for (const v of Array.isArray(model.customViews) ? model.customViews as unknown[] : []) if (thing(v) && Array.isArray(v.sheets)) for (const s of v.sheets) if (thing(s)) queries(s.filter);
   // (a sheet that is no sheet keeps its place, as sheets may be told by their order)
   if (model.customViews !== undefined) model.customViews = Array.isArray(model.customViews) && model.customViews.every(soundView) ? model.customViews : undefined;
   model.sheets = (Array.isArray(model.sheets) ? model.sheets : []).map((ms) => (ms && typeof ms === 'object' ? ms : { name: '', cells: [], defs: [], chemCols: [], filter: null }));
@@ -4532,10 +4569,17 @@ function soundModel(model: Model): { structures: number; charts: number; dashboa
     ms.defs = (Array.isArray(ms.defs) ? ms.defs : []).filter((d) => thing(d) && whole(d.col) && thing(d.def) && typeof d.def.formula === 'string' && whole(d.def.firstRow));
     ms.chemCols = (Array.isArray(ms.chemCols) ? ms.chemCols : []).filter(whole);
     if (!thing(ms.filter) || !thing(ms.filter.range) || !thing(ms.filter.conditions)) ms.filter = null;
+    queries(ms.filter);
     for (const k of Object.keys(ofSheet) as (keyof ModelSheet)[]) if (ms[k] !== undefined && !ofSheet[k]!(ms[k])) delete ms[k];
     // (a damaged rule is left out alone: the others may be kept nowhere else)
+    delete ms.condFormatsAt;
     if (ms.condFormats) {
-      const sound = ms.condFormats.filter(soundCondFormat);
+      const sound = ms.condFormats.filter(soundCondFormat), out = new Set<unknown>(Array.isArray(ms.cfLeftOut) ? ms.cfLeftOut : []);
+      if (sound.length < ms.condFormats.length) {
+        // (a damaged one that Excel has keeps its place there; one Excel never had takes none)
+        let gone = 0;
+        ms.condFormatsAt = ms.condFormats.flatMap((x, i) => { if (soundCondFormat(x)) return [i - gone]; if (out.has((x as CondFormat | null)?.id)) gone++; return []; });
+      }
       rules += ms.condFormats.length - sound.length;
       ms.condFormats = sound;
     }
@@ -4543,7 +4587,13 @@ function soundModel(model: Model): { structures: number; charts: number; dashboa
       const sound = ms.validationsLeftOut.map(soundValidation), places = ms.validationsLeftOutAt;
       rules += sound.filter((ok) => !ok).length;
       ms.validationsLeftOut = ms.validationsLeftOut.filter((_, i) => sound[i]);
-      if (places) ms.validationsLeftOutAt = places.filter((_, i) => sound[i]);
+      // (Excel never had the damaged ones, so those after them are that much nearer the start)
+      if (places) {
+        const order = places.map((_, i) => i).sort((a, b) => places[a] - places[b]), nearer = new Map<number, number>();
+        let gone = 0;
+        for (const i of order) if (sound[i]) nearer.set(i, places[i] - gone); else gone++;
+        ms.validationsLeftOutAt = places.flatMap((_, i) => (sound[i] ? [nearer.get(i)!] : []));
+      }
     }
     if (ms.dashboard !== undefined && !soundDashboard(ms.dashboard)) { delete ms.dashboard; dashboards++; }
     if (ms.tileCharts !== undefined) ms.tileCharts = Array.isArray(ms.tileCharts) ? ms.tileCharts.filter(soundSheetChart) : [];
@@ -4560,7 +4610,7 @@ function soundModel(model: Model): { structures: number; charts: number; dashboa
       ms.charts = sound;
     }
   }
-  return { structures, charts, dashboards, rules };
+  return { structures, charts, dashboards, rules, filters };
 }
 
 /**
@@ -4856,8 +4906,22 @@ function unescapeWildcards(t: string): string | null {
 
 /** Mark the hidden rows of a filter's list as the filter's (setRowHidden), but for a folded group's: for one with a condition that can't be asked about a row. */
 function markFiltered(s: Sheet, R: Range): void {
-  const folds = foldedSpans(s, 'row');
-  for (const r of [...s.hiddenRows.keys()]) if (r > R.r1 && r <= R.r2 && !folds.some((g) => r >= g.from && r <= g.to)) s.setRowHidden(r, true, 'filter');
+  // (the folded groups' rows, one stretch after another: a sheet can have thousands of both)
+  const folds: { from: number; to: number }[] = [];
+  for (const g of foldedSpans(s, 'row').sort((a, b) => a.from - b.from)) { const l = folds[folds.length - 1]; if (l && g.from <= l.to + 1) l.to = Math.max(l.to, g.to); else folds.push({ from: g.from, to: g.to }); }
+  let k = 0;
+  for (const r of [...s.hiddenRows.keys()].sort((a, b) => a - b)) {
+    while (k < folds.length && folds[k].to < r) k++; // bounded: by the folded groups
+    if (r > R.r1 && r <= R.r2 && !(k < folds.length && folds[k].from <= r)) s.setRowHidden(r, true, 'filter');
+  }
+}
+
+/** Mark a filter's hidden rows as its own: those outside the folded groups, and in the groups those that fail a condition (the others are the group's, and so are those whose value waits for the chemistry engine). */
+function filterMarks(s: Sheet, f: Filter): void {
+  markFiltered(s, f.range);
+  if (!foldedSpans(s, 'row').some((g) => g.from <= f.range.r2 && g.to >= f.range.r1)) return;
+  const conds = Object.entries(f.conditions), waits = (r: number, c: number) => { const v = s.value(r, c); return isError(v) && v.code === '#BUSY!'; };
+  for (const [r, by] of [...s.hiddenRows]) if (by !== 'filter' && r > f.range.r1 && r <= f.range.r2 && conds.some(([c, cond]) => !waits(r, Number(c)) && s.passes(r, Number(c), cond) === false)) s.setRowHidden(r, true, 'filter');
 }
 
 /** Our filter over the rows Excel's has now, where they aren't those it was given (ModelSheet.filterTo): some were added at its end there, or taken off. */

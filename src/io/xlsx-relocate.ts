@@ -1452,6 +1452,8 @@ export function restoreSheet(
     if (to !== null && s.rowHeights.get(to) === px) s.setRowHeight(to, undefined);
   }
   const structureCols = new Set<number>();
+  /** How many more rows and columns of saved array blocks are gone through to find where they end now: a made-up file's could each run to the foot of the sheet. */
+  let ends = 4 * MAX_ROWS;
   /** The places the saved cells are in now, and where the row of each was and is (in order). */
   let taken: Set<number> | undefined, went: [number, number][] | undefined;
   /** Whether a row the file doesn't list went where the saved cells next to it, above and below, did: one put in over them is not listed itself. */
@@ -1512,7 +1514,7 @@ export function restoreSheet(
       const sound = Number.isInteger(rows) && Number.isInteger(cols) && rows >= 1 && cols >= 1 && x.r + rows <= MAX_ROWS && x.c + cols <= MAX_COLS;
       // (its last row and column as they are now: rows taken out of it, or put in, in Excel; one sorted there keeps its size)
       const now = (to: (i: number) => number | null, from: number, n: number, at: number, max: number): number => {
-        for (let i = n - 1; placed && i > 0; i--) { const end = to(from + i); if (typeof end === 'number') return end >= at ? Math.min(end - at + 1, max - at) : 1; } // bounded: the block's rows or columns, no more than the sheet's
+        for (let i = n - 1; placed && i > 0; i--) { if (--ends < 0) return 1; const end = to(from + i); if (typeof end === 'number') return end >= at ? Math.min(end - at + 1, max - at) : 1; } // bounded: the block's rows or columns, no more than the sheet's
         return placed ? 1 : Math.min(n, max - at);
       };
       const array = sound ? { rows: now((i) => m.row(i), x.r, rows, p.r, MAX_ROWS), cols: now((i) => m.col(i), x.c, cols, p.c, MAX_COLS) } : undefined;

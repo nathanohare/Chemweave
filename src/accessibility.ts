@@ -28,7 +28,7 @@ import { slideCellLook, styledRuns } from './deck/table-styles';
 import { isCovered, NOTE_SCALE } from './table';
 import { drawnAtomIds } from './editor/frames';
 import { colorChannels } from './render/css-color';
-import { formulaRunParts } from './richtext';
+import { formulaReader } from './richtext';
 import { plainTitle } from './sheet/chart';
 
 /** What is read of a page as laid out (PageBox): which header and footer it shows. */
@@ -85,10 +85,10 @@ export function neededContrast(size: number, bold: boolean): number {
 }
 
 /** Which lines of a run in formula style have text set as a subscript or superscript (the 2 of H2O). */
-function scriptLines(runs: readonly TextRun[], k: number): Set<number> {
+function scriptLines(partsOf: ReturnType<typeof formulaReader>, k: number): Set<number> {
   const out = new Set<number>();
   let at = 0;
-  for (const p of formulaRunParts(runs, k)) {
+  for (const p of partsOf(k)) {
     const lines = p.text.split('\n');
     if (p.pos !== 'base') lines.forEach((x, i) => { if (x.trim()) out.add(at + i); });
     at += lines.length - 1;
@@ -128,6 +128,25 @@ function mix(c: string, behind: string, t: number): string {
   const rgb = (hex: string) => { const h = hex.replace('#', ''); const f = h.length === 3 ? h.split('').map((x) => x + x).join('') : h; return [0, 2, 4].map((i) => parseInt(f.slice(i, i + 2), 16)); };
   const a = rgb(c), b = rgb(behind);
   return '#' + a.map((v, i) => Math.round(v * (1 - t) + b[i] * t).toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * The colors seen at a filled shape over these ones (as "#rrggbb" where they can be read): a fill with no
+ * color of its own is drawn in its outline's, else black, as the renderer's fillInk; a see-through fill
+ * (Transparency) is seen mixed with what is behind it, a faded one as the light tint it is drawn in, and a
+ * shaded or gradient one runs from one color to another: text has to stand out from both ends and from the
+ * color halfway, where gray text on black to white would not show.
+ */
+export function fillOver(s: Shape, under: string[]): string[] {
+  const ink = s.fillColor ?? s.color ?? '#000000', light = (k: number) => tint(ink, k);
+  const run = (from: string, to: string): string[] => { const a = hexOf(from), b = hexOf(to); return a && b ? [from, mix(a, b, 0.5), to] : [from, to]; };
+  const inks = s.fill === 'faded' ? [light(FADE)] : s.fill === 'shaded' ? run(light(SHADE), ink) : s.fill === 'gradient' ? run(ink, s.fill2 ?? '#ffffff') : [ink];
+  const t = Math.max(0, Math.min(1, s.transparency ?? 0));
+  if (!t) return inks;
+  return ends(inks.flatMap((c) => under.map((u) => {
+    const a = hexOf(c), b = hexOf(u);
+    return a && b ? mix(a, b, t) : t < 0.5 ? c : u;
+  })));
 }
 
 // ---------------------------------------------------------------- the checker
@@ -279,23 +298,8 @@ export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
     if (!structureAlt(all)) out.push(issue('alt-smiles', `Structure ${k}${on}`, at({ atoms: atoms.map((a) => a.id) })));
   }
   // text that doesn't stand out from what is behind it
-  // (a fill with no color of its own is drawn in its outline's, else black, as the renderer's fillInk; a
-  // see-through fill (Transparency) is seen mixed with what is behind it, a faded one as the light tint
-  // it is drawn in, and a shaded or gradient one runs from one color to another: text has to stand out
-  // from both ends and from the color halfway, where gray text on black to white would not show)
   const filled = [...doc.shapes.values()].filter((s) => (s.kind === 'rect' || s.kind === 'oval' || s.kind === 'geo') && s.filled && !s.hidden && (s.transparency ?? 0) < 1 && !isInk(s))
     .sort((a, b) => (a.z ?? 0) - (b.z ?? 0));
-  const fillOver = (s: Shape, under: string[]): string[] => {
-    const ink = s.fillColor ?? s.color ?? '#000000', light = (k: number) => tint(ink, k);
-    const run = (from: string, to: string): string[] => { const a = hexOf(from), b = hexOf(to); return a && b ? [from, mix(a, b, 0.5), to] : [from, to]; };
-    const inks = s.fill === 'faded' ? [light(FADE)] : s.fill === 'shaded' ? run(light(SHADE), ink) : s.fill === 'gradient' ? run(ink, s.fill2 ?? '#ffffff') : [ink];
-    const t = Math.max(0, Math.min(1, s.transparency ?? 0));
-    if (!t) return inks;
-    return ends(inks.flatMap((c) => under.map((u) => {
-      const a = hexOf(c), b = hexOf(u);
-      return a && b ? mix(a, b, t) : t < 0.5 ? c : u;
-    })));
-  };
   // (the stacking order: by z, then as added, as drawn)
   const stack = new Map([...doc.shapes.values()].sort((a, b) => (a.z ?? 0) - (b.z ?? 0)).map((s, i) => [s, i]));
   /** What shows at the middle of a box: the background and the fills over it, or (for a shape's own
@@ -317,11 +321,12 @@ export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
     const bgs = bgAt(captionBox(c)).map(hexOf).filter((x): x is string => !!x);
     if (!bgs.length) continue;
     let worst: { ratio: number; need: number; fg: string; bg: string } | null = null;
+    const partsOf = formulaReader(c.runs);
     for (const [k, r] of c.runs.entries()) {
       if (!r.text.trim()) continue;
       const fg = hexOf(r.color ?? textColor(c));
       if (!fg) continue;
-      const bg = hardest(fg, bgs), ratio = contrastRatio(fg, bg), need = neededFor(r, ratio, r.size ?? sizeOf(c), !!(r.bold ?? base(c)?.bold), SCRIPTS.size, () => scriptLines(c.runs, k).size > 0);
+      const bg = hardest(fg, bgs), ratio = contrastRatio(fg, bg), need = neededFor(r, ratio, r.size ?? sizeOf(c), !!(r.bold ?? base(c)?.bold), SCRIPTS.size, () => scriptLines(partsOf, k).size > 0);
       if (ratio < need && (!worst || ratio < worst.ratio)) worst = { ratio, need, fg, bg };
     }
     if (!worst) continue;
@@ -332,11 +337,11 @@ export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
     const under = bgAt(shapeRect(s), s);
     const bgs = (s.filled && (s.transparency ?? 0) < 1 ? fillOver(s, under) : under).map(hexOf).filter((x): x is string => !!x);
     if (!bgs.length) continue;
-    const { runs } = s.text;
+    const { runs } = s.text, partsOf = formulaReader(runs);
     for (const [k, r] of runs.entries()) {
       const fg = hexOf(r.color ?? '#000000');
       if (!r.text.trim() || !fg) continue;
-      const bg = hardest(fg, bgs), ratio = contrastRatio(fg, bg), need = neededFor(r, ratio, r.size ?? shapeSize, !!r.bold, SCRIPTS.size, () => scriptLines(runs, k).size > 0);
+      const bg = hardest(fg, bgs), ratio = contrastRatio(fg, bg), need = neededFor(r, ratio, r.size ?? shapeSize, !!r.bold, SCRIPTS.size, () => scriptLines(partsOf, k).size > 0);
       if (ratio < need) { add(issue('contrast', `Text in ${s.name?.trim() || 'a shape'}${on}`, at({ shapes: [s.id] }), `${fg} on ${bg}: ${ratio.toFixed(1)} to 1 (needs ${need} to 1)`)); break; }
     }
   }
@@ -355,11 +360,11 @@ export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
     const text = (p: PlacedText | null) => behind(p ? { x1: p.x + p.lay.box.x1, y1: p.y + p.lay.box.y1, x2: p.x + p.lay.box.x2, y2: p.y + p.lay.box.y2 } : { x1: 0, y1: 0, x2: lay.width, y2: lay.height });
     /** The first of these runs that is hard to read on `fill`, listed (one for each table: the rest is the same fix). */
     const flag = (runs: TextRun[] | undefined, fill: string[], sz: number): boolean => {
-      const bgs = fill.map(hexOf).filter((x): x is string => !!x);
+      const bgs = fill.map(hexOf).filter((x): x is string => !!x), partsOf = formulaReader(runs ?? []);
       for (const [k, r] of (bgs.length ? runs ?? [] : []).entries()) {
         const fg = hexOf(r.color ?? '#000000');
         if (!r.text.trim() || !fg) continue;
-        const bg = hardest(fg, bgs), ratio = contrastRatio(fg, bg), need = neededFor(r, ratio, r.size ?? sz, !!r.bold, SCRIPTS.size, () => scriptLines(runs!, k).size > 0);
+        const bg = hardest(fg, bgs), ratio = contrastRatio(fg, bg), need = neededFor(r, ratio, r.size ?? sz, !!r.bold, SCRIPTS.size, () => scriptLines(partsOf, k).size > 0);
         if (ratio >= need) continue;
         add(issue('contrast', `Text in ${name}${on}`, at({ shapes: [s.id] }), `${fg} on ${bg}: ${ratio.toFixed(1)} to 1 (needs ${need} to 1)`));
         return true;
@@ -441,8 +446,8 @@ function shownHf(t: DocText, pages?: readonly LaidPage[]): { section: number; ke
   return out;
 }
 
-/** What makes a document hard to use with a screen reader or to read. `pages`: as laid out for printing, to leave out headers and footers none of them shows. */
-export function checkDocument(t: DocText, page = t.pageColor ?? '#ffffff', pages?: readonly LaidPage[]): Issue[] {
+/** What makes a document hard to use with a screen reader or to read. `pages`: as laid out for printing, to leave out headers and footers none of them shows. `fields`: what the fields show, page numbers as laid out. */
+export function checkDocument(t: DocText, page = t.pageColor ?? '#ffffff', pages?: readonly LaidPage[], fields?: () => Map<number, string>): Issue[] {
   const out: Issue[] = [];
   let pics = 0, charts = 0, figs = 0, tables = 0;
   const hfs = shownHf(t, pages);
@@ -471,7 +476,7 @@ export function checkDocument(t: DocText, page = t.pageColor ?? '#ffffff', pages
   }
   // headings that skip a level
   let last = 0;
-  for (const h of headingsOf(t)) {
+  for (const h of headingsOf(t, fields)) {
     if (h.level > last + 1) out.push(issue('heading-order', `"${h.text.length > 30 ? h.text.slice(0, 28) + '…' : h.text}"`, { kind: 'doc-para', para: h.para }, `Heading ${h.level} after ${last ? `Heading ${last}` : 'the start of the document'}`));
     last = h.level;
   }
@@ -483,7 +488,7 @@ export function checkDocument(t: DocText, page = t.pageColor ?? '#ffffff', pages
   /** The first hard-to-read text of each paragraph of `runs` (with `once`, only of the first such paragraph). */
   const readable = (runs: CheckedRun[], look: (para: number) => Look, back: (para: number) => string | null, place: (para: number) => IssuePlace, on = '', once = false) => {
     let para = 0;
-    const flagged = new Set<number>();
+    const flagged = new Set<number>(), partsOf = formulaReader(runs);
     for (const [k, r] of runs.entries()) {
       if (r.obj !== undefined || !r.text) continue;
       let small: Set<number> | undefined;
@@ -498,7 +503,7 @@ export function checkDocument(t: DocText, page = t.pageColor ?? '#ffffff', pages
         const fg = hexOf(r.color === undefined ? st.color ?? '#000000' : r.color), behind = hexOf(r.highlight) ?? back(para);
         if (!fg || !behind) return;
         // (a subscript or superscript is drawn smaller than its size says)
-        const ratio = contrastRatio(fg, behind), need = neededFor(r, ratio, r.size ?? st.size ?? 11, !!(r.bold ?? st.bold), WORD_SCRIPTS.size, () => (small ??= scriptLines(runs, k)).has(i));
+        const ratio = contrastRatio(fg, behind), need = neededFor(r, ratio, r.size ?? st.size ?? 11, !!(r.bold ?? st.bold), WORD_SCRIPTS.size, () => (small ??= scriptLines(partsOf, k)).has(i));
         if (ratio >= need) return;
         flagged.add(para);
         add(issue('contrast', what + on, place(para), `${fg} on ${behind}: ${ratio.toFixed(1)} to 1 (needs ${need} to 1)`));

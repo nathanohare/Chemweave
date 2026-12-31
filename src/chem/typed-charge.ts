@@ -6,6 +6,7 @@
 // (ReH92−, Sn94−), whose structure can't be read either way.
 
 import { looseChargeAt } from './loose-ligands';
+import { maxOf } from '../io/min-max';
 import { GROUP_LIKE, elementNumber, isMetal, metalAfterLigands } from './elements';
 
 /** A label or formula whose charge is written in superscript characters at its end, MnO4⁻ or CO3²⁻, with plain ones, each in the same place: MnO4−, CO32−. */
@@ -14,11 +15,25 @@ export function plainSigns(text: string): string {
   return /[⁺⁻]$/.test(text) ? text.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,2}[⁺⁻]{1,9}$/, (s) => [...s].map((c) => '0123456789+−'['⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻'.indexOf(c)]).join('')) : text;
 }
 
+/** What a charge may be typed before, as a label at the left of a structure has it, ⁻O2C or ⁺H3N, and a few ions. A minus on the line only before an O, S, O2C or O3S: −OMe may be a bond's line. */
+const SIGN_FIRST = /^(?:[⁻\-−](?:O|S|O2C|O3S|O2S|S2C)|⁻(?:O2C(?:Me|Et|Ph|H|CF3)|O3SCF3|O(?:H|Me|Et|Ph|[it]Pr|tBu|R|Ac|T[fs]|Ms|Piv)|S(?:H|Me|Et|Ph|R|CN)|CN|N3|NO[23]|NH2|F|Cl|Br|I|BF4|PF6|ClO4)|[⁺+](?:H[23]?N|(?:Me|Et|Ph|Bn|Bu|nBu|Pr|iPr|Cy|R|CH3)3[NP]|(?:Me|Et|Ph|R)2(?:HN|N|S)|(?:Me|R)(?:H2N|HN)|NHMe2|NH2Me|N(?:H[34]|Me[34]|Et[34]|Bu4|nBu4|R[34])|P(?:Ph|Bu|nBu)[34]))$/;
+
+/** A label with its one-fold charge typed first, ⁻O2C or +H3N, with it last, O2C− and H3N+; null for any other, and for one with a sign at its end too. */
+export function signLast(text: string): string | null {
+  const m = SIGN_FIRST.exec(text);
+  return m && `${text.slice(1)}${text[0] === '⁺' || text[0] === '+' ? '+' : '−'}`;
+}
+
 /**
  * A label whose charge is typed another way at its end, in superscript characters, as splitCharge reads it in a text box: in
  * brackets, NH3(+) or SO4(2-), after a caret, Fe^2+ or NH4^+, or with an en dash for the minus, CO2–. Any other label as it is.
  */
 export function chargeAsUsual(text: string): string {
+  const lead = signLast(text);
+  if (lead) return lead;
+  // (one metal with its sign first, Fe+2 or Ca+2: its ion, Fe2+)
+  const ion = /^\s{0,3}([A-Z][a-z]?)\+([1-8])\s{0,3}$/.exec(text);
+  if (ion && isMetal(elementNumber(ion[1]) ?? 0) && !(GROUP_LIKE.has(ion[1]) && ion[2] === '1')) return `${ion[1]}${ion[2] === '1' ? '' : ion[2]}+`;
   // (with its sign first, Fe(+2), too)
   const first = /\(([+\-−–])([2-8])\)\s{0,3}$/.exec(text);
   if (first) text = `${text.slice(0, first.index)}(${first[2]}${first[1]})`;
@@ -119,7 +134,7 @@ export function chargeDigitAt(formula: string): number | undefined {
   // a tBu of PtBu, the N with an iPr of NiPr, as startsAsGroup has them)
   const metal = (head.replace(/Pt-?Bu|N(?:iPr|iBu)/g, '').match(/[A-Z][a-z]?(?![a-z])/g) ?? []).some((s) => !GROUP_LIKE.has(s) && isMetal(elementNumber(s) ?? 0));
   // (a cluster's ligands or oxygens, Au38(SR)24− or Mo7O24 6−: a number of no more than four for each metal atom counts them)
-  const metals = metal ? Math.max(0, ...[...head.matchAll(/([A-Z][a-z]?)(\d+)/g)].filter((s) => isMetal(elementNumber(s[1]) ?? 0)).map((s) => Number(s[2]))) : 0;
+  const metals = metal ? maxOf([0, ...[...head.matchAll(/([A-Z][a-z]?)(\d+)/g)].filter((s) => isMetal(elementNumber(s[1]) ?? 0)).map((s) => Number(s[2]))]) : 0;
   if (metals > 1 && Number(digits) <= 4 * metals) return undefined;
   // a count of ligands: Fe(CN)63−, Co(NH3)63+, PtMe62−; without a metal only round a central atom
   // that isn't an organic one (Si(OH)62−), and never of a chain's links, (CH2)22 or (CH2CH2O)22

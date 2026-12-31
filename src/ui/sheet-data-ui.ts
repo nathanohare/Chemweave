@@ -3,18 +3,19 @@
 // Special (Ctrl+Alt+V), Text to Columns, Remove Duplicates, Flash Fill (Ctrl+E), Sort with
 // several levels, Advanced Filter, and Freeze Panes and Split on the View tab.
 
+import { wholeChars } from '../text/clusters';
 import { withInfo, addInfo } from './info-tip';
 import type { SheetView } from './sheet-view';
 import { popupMenu } from './sheet-view';
 import { ask, askChoice } from './ask';
 import type { Sheet, Workbook } from '../sheet/workbook';
 import { whyAway } from './sheet-away';
-import { calculatedAt, calculatedIn, contentsIn } from '../sheet/cell-holds';
+import { calculatedAt, calculatedIn, contentsIn, shortText } from '../sheet/cell-holds';
 import { spillText, type SpillHit } from '../sheet/spill-guard';
 import { Range, fitsOnSheet, rangeName, colName, cellName, typedRange, parseCellRef, keyOf, rowOf, colOf, inRange, MAX_ROWS, MAX_COLS } from '../sheet/refs';
 import {
   foundAreas, FindOptions, findCells, findMatcher, replaceCell, searchedText, goToSpecial, SpecialKind, SpecialOptions, fillSeries, SeriesOptions,
-  unmatchedCriterion, PasteSpecialOptions, PasteWhat, PasteOp, splitText, SplitOptions, textToColumns, splitLines, textToColumnsMerge, textToColumnsRange, textToColumnsOverwrites, removeDuplicates, advancedRows, applyAdvancedFilter, copyUnderMerge, extractCovers, extractChanged, extractsReplaced, showAllRows,
+  unmatchedCriterion, PasteSpecialOptions, PasteWhat, PasteOp, splitText, SplitOptions, textToColumns, splitLines, textToColumnsMerge, textToColumnsRange, textToColumnsOverwrites, removeDuplicates, advancedRows, applyAdvancedFilter, copyUnderMerge, extractCovers, extractChanged, extractsReplaced, showAllRows, SORT_MERGED,
 } from '../sheet/data-tools';
 import { flashFill } from '../sheet/flash-fill';
 import { SHEET_REASONS } from '../sheet/can-run';
@@ -154,7 +155,7 @@ function shownIn(s: Sheet, area: Range | null): string {
     if ((area.r2 - area.r1 + 1) * (area.c2 - area.c1 + 1) > s.values.size) { for (const k of s.values.keys()) if (inRange(area, rowOf(k), colOf(k)) && isShown(k)) keys.push(k); }
     else for (let r = area.r1; r <= area.r2; r++) for (let c = area.c1; c <= area.c2; c++) if (isShown(keyOf(r, c))) keys.push(keyOf(r, c));
   }
-  return JSON.stringify([area, contentsIn(s, area), keys.sort((a, b) => a - b).map((k) => [k, s.values.get(k)])]);
+  return JSON.stringify([area, contentsIn(s, area), keys.sort((a, b) => a - b).map((k) => { const v = s.values.get(k); return [k, typeof v === 'string' ? shortText(v) : v]; })]);
 }
 
 /** A cell or block typed in a window ("B2", "$A$1:$C$9"); null when it isn't one. */
@@ -636,7 +637,8 @@ export class SheetData {
     delim.append(el('legend', undefined, 'Delimiters'));
     const ds = { tab: check('Tab', guess === '\t'), semi: check('Semicolon', guess === ';'), comma: check('Comma', guess === ','), space: check('Space', guess === ' ') };
     const other = el('input');
-    other.maxLength = 1;
+    // (one character as people see it: an emoji is several units)
+    other.maxLength = 16;
     other.size = 2;
     const otherRow = el('label', 'ask-row ask-check');
     const otherBox = el('input');
@@ -661,7 +663,7 @@ export class SheetData {
     let formats: SplitOptions['formats'] = [];
     const options = (): SplitOptions => ({
       mode: mode.value(),
-      delimiters: (ds.tab.box.checked ? '\t' : '') + (ds.semi.box.checked ? ';' : '') + (ds.comma.box.checked ? ',' : '') + (ds.space.box.checked ? ' ' : '') + (otherBox.checked ? other.value : ''),
+      delimiters: [ds.tab.box.checked ? '\t' : '', ds.semi.box.checked ? ';' : '', ds.comma.box.checked ? ',' : '', ds.space.box.checked ? ' ' : '', otherBox.checked ? wholeChars(other.value)[0] ?? '' : ''].filter(Boolean),
       consecutive: consecutive.box.checked,
       qualifier: qual.value,
       breaks: breaks.value.split(/[,;\s]+/).map(Number).filter((n) => Number.isInteger(n) && n > 0),
@@ -707,7 +709,7 @@ export class SheetData {
     update();
     w.onOk(() => {
       const o = options();
-      if (o.mode === 'delimited' && !o.delimiters) return 'Select at least one delimiter.';
+      if (o.mode === 'delimited' && !o.delimiters?.length) return 'Select at least one delimiter.';
       if (o.mode === 'fixed' && !o.breaks!.length) return 'Enter where to break each line (character positions from the start, such as 10, 18).';
       const at = readCell(dest.value);
       if (!at) return `"${dest.value}" isn't a cell (for example $B$2).`;
@@ -715,8 +717,8 @@ export class SheetData {
       const plan = () => {
         const lines = splitLines(s, R, o), out = textToColumnsRange(s, R, o, at, lines), under = textToColumnsMerge(s, R, o, at, lines);
         const why = out && !fitsOnSheet(out) ? 'The split columns do not fit on the sheet: choose a destination further up or to the left.'
-          : under ? `${rangeName(under)} is merged, so a piece put there would be hidden. Unmerge it first (Home, Merge) or choose another destination.` : undefined;
-        return { why, over: textToColumnsOverwrites(s, R, o, at, lines), split: `${JSON.stringify(lines)} ${contentsIn(s, R)}`, out, isCut: lines.some((x) => x.parts.length > 1) };
+          : under ? `${rangeName(under)} is merged, so a piece put there would be hidden. Unmerge it first (Home ▸ Merge) or choose another destination.` : undefined;
+        return { why, over: textToColumnsOverwrites(s, R, o, at, lines), split: `${lines.map((x) => shortText(JSON.stringify(x))).join()} ${contentsIn(s, R)}`, out, isCut: lines.some((x) => x.parts.length > 1) };
       };
       const first = plan();
       if (first.why) return first.why;
@@ -956,6 +958,7 @@ export class SheetData {
       // the header row (or, left to right, nothing: Excel's headers are only for top to bottom)
       const R: Range = byCols ? all : { ...all, r1: header.box.checked ? all.r1 + 1 : all.r1 };
       if (byCols ? R.c2 <= R.c1 : R.r2 <= R.r1) return byCols ? 'There is only one column to sort.' : 'There is only one row to sort.';
+      if (s.sortStopped(R, byCols)) return SORT_MERGED;
       const opts = { caseSensitive: caseBox.box.checked, byColumns: byCols, filteredToo: hiddenToo.box.checked };
       const moved = R.r2 - R.r1 + 1 - (opts.filteredToo ? 0 : s.filteredRows(R));
       const go = () => {
@@ -1028,7 +1031,7 @@ export class SheetData {
             return 'The copied rows do not fit on the sheet: choose a cell further up or to the left.';
           }
           const under = copyUnderMerge(s, { list: L, criteria: C, copyTo: dest }, pass);
-          if (under) return `${rangeName(under)} is merged, so a value copied there would be hidden. Unmerge it first (Home, Merge) or choose another cell to copy to.`;
+          if (under) return `${rangeName(under)} is merged, so a value copied there would be hidden. Unmerge it first (Home ▸ Merge) or choose another cell to copy to.`;
           const block = rangeName({ r1: dest.row, c1: dest.col, r2: dest.row + pass.length, c2: dest.col + L.c2 - L.c1 });
           // (what is there is read only where the copy would cover something: the block can be a whole sheet)
           const covers = extractCovers(s, { list: L, criteria: C, copyTo: dest }, pass.length);

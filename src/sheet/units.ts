@@ -89,7 +89,8 @@ function typedWithUnit(s: string, units: Unit[] = UNITS): { u: Unit; value: numb
   // than a temperature or a time: those need a space (25 C, 3 h), or the degree sign (25°C); a signed -78C is a temperature
   if (!m[3] && !/^[+\-−]/.test(m[1]) && ((u.unit === '°C' && m[4] === 'C') || (u.unit === 'h' && /^h$/i.test(m[4])))) return null;
   const num = m[1].replace('−', '-');
-  const decimals = Math.max(0, (num.includes('.') ? num.split('.')[1].length : 0) - power);
+  // (a format shows 30 at most)
+  const decimals = Math.min(30, Math.max(0, (num.includes('.') ? num.split('.')[1].length : 0) - power));
   return { u, value: Number(`${num}e${power}`), decimals };
 }
 
@@ -196,7 +197,11 @@ export function unitEntry(input: string, numFmt: string | undefined, heading?: s
   if (own === undefined) return { input };
   const cell = own ?? (heading ? unitNamed(heading) : null);
   const pct = /^([+\-−]?(?:\d+(?:\.\d*)?|\.\d+)(?:e([+\-−]?\d{1,3}))?)(\s*)%$/i.exec(s);
-  if (pct && powerTyped(pct[2], !pct[3]) !== null && cell !== null && (SIZES[cell]?.of === 'percent' || SIZES[cell]?.of === 'loading')) return { input: pct[1].replace(/−/g, '-') };
+  if (pct && powerTyped(pct[2], false) !== null && cell !== null && (SIZES[cell]?.of === 'percent' || SIZES[cell]?.of === 'loading')) {
+    // (written with a power, the number it is: 1e2% is 100, which would show as 1.00E+02 and take the next 85% for 0.85)
+    const typed = pct[1].replace(/−/g, '-');
+    return { input: pct[2] === undefined ? typed : String(Number(typed)) };
+  }
   const t = typedWithUnit(s) ?? (cell !== null ? typedWithUnit(s, MORE) : null);
   if (!t) return { input };
   if (t.u.unit === cell) return own === null || MORE.includes(t.u) ? { input: String(t.value) } : { input };
@@ -206,9 +211,9 @@ export function unitEntry(input: string, numFmt: string | undefined, heading?: s
   if (!from || !to || from.of !== to.of) return { input: `'${input}` };
   if (from.size === to.size) return { input: String(t.value) };
   const value = Number(((t.value * from.size) / to.size).toPrecision(15));
-  // places enough to show the converted number (5 µL is 0.005 mL), or two figures of it, at most 6
+  // places enough to show the converted number (5 µL is 0.005 mL), or two figures of it: a smaller one than the places shown would read as 0
   let need = 0;
-  while (need < 6) {
+  while (need < 20) {
     const shown = Number(value.toFixed(need));
     if (shown === value || (shown !== 0 && Math.abs(shown - value) < 0.05 * Math.abs(value))) break;
     need++;

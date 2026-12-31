@@ -258,9 +258,9 @@ function shiftsAround(text: string): { first: number; last: number; low: number;
   // ("31.0 -30.0 (m)": a range's dash after a shift and a space, no shift below zero)
   const signed = bare.replace(/(\d\s{1,3})[-−](?=\d)/g, '$1 ');
   // (a list of whole numbers alone: those that stand as its items, "194 (2C), 100, 71")
-  const items = /\d\.\d/.test(bare) ? /(?:^|[^\w.])([-−]?\d{1,3}\.\d{1,4})(?!\.?\d)(?!\s{0,3}(?:°|K\b|M\b|%))|δ\s?[HC]?\s?(\d{1,3})(?![\d.])/g : /(?:^|[,;:]|\s|δ\s?[HC]?)(\d{1,3})(?=\s{0,3}(?:ppm\s{0,3})?(?:[,;]|$))/g;
+  const items = /\d\.\d/.test(bare) ? /(?:^|[^\w.])([-−]?\d{1,3}\.\d{1,4})(?!\.?\d)(?!\s{0,3}(?:°|K\b|M\b|%))|δ\s?[HC]?\s?(\d{1,3})(?![\d.])|[,;]\s{0,3}([-−]\d{1,3})(?=\s{0,3}(?:[,;]|$))/g : /(?:^|[,;:]|\s|δ\s?[HC]?)([-−]?\d{1,3})(?=\s{0,3}(?:ppm\s{0,3})?(?:[,;]|$))/g;
   // (a minus with a space or comma before it is the shift's own, "30.0, −5.0", not a range's)
-  const n = [...signed.matchAll(items)].map((m) => Number((m[1] ?? m[2]).replace('−', '-')));
+  const n = [...signed.matchAll(items)].map((m) => Number((m[1] ?? m[2] ?? m[3]).replace('−', '-')));
   return n.length ? { first: n[0], last: n[n.length - 1], low: minOf(n), high: maxOf(n) } : null;
 }
 /**
@@ -360,8 +360,8 @@ const MASS_NOTE = /^\s{0,3}[([]\s{0,3}(?:(?:[Ff]ound|[Cc]alcd)\b|\[?M(?:[+\-−�
  *  280.3", nor is the "and" before the last shift. */
 const OTHER_WORDS = /[A-Za-z]{2,}|[=:λ]/;
 const CARBON_WORD = /C[=≡\d]|(?:^|[^A-Za-z])(?:CO?|NHC|C?[Cc]arb(?:ene|yne|onyl)|[Aa]lkylid[ey]ne)(?![A-Za-z])|^[\s,;]{0,6}(?:and|&)\s{0,3}$/;
-/** An isomer's or rotamer's name right before a shift, with nothing but a colon, a label's bracket or a δ between, "minor isomer: ", "(Z)-isomer δ ". */
-const ISOMER_LIST = /(?:^|[^A-Za-z])(?:major|minor|(?:[a-z]{0,12}(?:isom|rotam|om))ers?)\s{0,3}(?:\((?:[EZRSAB]|cis|trans|syn|anti|endo|exo|major|minor|alpha|beta|[αβ])\)\s{0,3})?[:=,]?\s{0,3}(?:δ\s{0,3}[:=]?\s{0,3})?$/i;
+/** An isomer's or rotamer's name right before a shift, with nothing but a colon, a label's bracket or a δ between, "minor isomer: ", "minor isomer (10%) ", "(Z)-isomer δ ". */
+const ISOMER_LIST = /(?:^|[^A-Za-z])(?:major|minor|[a-z]{0,12}(?:isom|rotam|stereom|enantiom|anom|epim|conform|tautom|atrop[a-z]{0,2}om|rotom|invertom|isotopom|protom|topom)ers?)\s{0,3}(?:\((?:[EZRSAB]|cis|trans|syn|anti|endo|exo|major|minor|alpha|beta|[αβ]|[~≈]?\s?\d{1,3}(?:\.\d)?\s?%|\d{1,3}\s?[:\/]\s?\d{1,3})\)\s{0,3})?[:=,]?\s{0,3}(?:δ\s{0,3}[:=]?\s{0,3})?$/i;
 /** What a number over 260 in a 13C list is: such a shift is a carbene's or a metal carbonyl's. 'end': another datum, "LCMS: 311.2", or the first
  *  of a mass spectrum's fragments, "171, 128, 21; 310 (M+), 105, 77", after a semicolon or stop, or where a list going down goes up again after
  *  it too; 'skip': no shift, as a list going up goes on below it, "14, 22, 280, 128, 170"; 'shift' otherwise. `gap` stands before it, `rest` after it; `first` and
@@ -450,9 +450,14 @@ const COUNTED_DECIMAL = /^\d{1,3}\.\d{1,3}\s{0,3}\((?:[^()]{0,40}[,;])?\s{0,3}\d
 const FREQUENCY_AT = /\d{1,5}(?:[.,]\d{1,6})?\s{0,3}(?!mHz)[Mm][Hh][Zz]/y;
 /** A heading written the Romance way, "NMR 13C", "RMN de ¹³C {1H}", "Carbon-13 NMR" or with RMN for NMR, "13C RMN", as "13C{1H} NMR". One reader for Check NMR Data and
  *  the SI Project (its mass number in plain or raised digits). */
-export const plainHeading = (text: string): string => (/RMN|NMR/.test(text) ? text.replace(/\bRMN\b/g, 'NMR')
-  .replace(/(^|[^\w-])(?:[Cc]arbon|C)-13(?=\s{0,3}(?:\{[^{}]{0,30}\}\s{0,3})?[-‐-―]?\s{0,3}NMR)/g, (_w, pre: string) => `${pre}13C`)
-  .replace(/(^|[^\w}\s\-‐-―−]\s{0,3}|\n\s{0,3})NMR[\s\-‐-―−]{1,3}(?:d[eo]\s{1,3})?((?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})[A-Z][a-z]?)(?![A-Za-z\d])(?:\s{0,2}(\{[^{}]{0,30}\}))?(?![\s\-‐-―−]{0,3}NMR)/g, (_w, pre: string, nucleus: string, dec?: string) => `${pre}${nucleus}${dec ?? ''} NMR`) : text);
+export function plainHeading(text: string): string {
+  if (!/RMN|NMR/.test(text)) return text;
+  let out = text.replace(/\bRMN\b/g, 'NMR');
+  // (first whether there is one at all: a search that starts with what stands before it tries every place, and most texts have none)
+  if (/[Cn]-13/.test(out)) out = out.replace(/(^|[^\w-])(?:[Cc]arbon|C)-13(?=\s{0,3}(?:\{[^{}]{0,30}\}\s{0,3})?[-‐-―]?\s{0,3}NMR)/g, (_w, pre: string) => `${pre}13C`);
+  if (/NMR[\s\-‐-―−]{1,3}(?:d[eo]\s{1,3})?[\d⁰¹²³⁴-⁹]/.test(out)) out = out.replace(/(^|[^\w}\s\-‐-―−]\s{0,3}|\n\s{0,3})NMR[\s\-‐-―−]{1,3}(?:d[eo]\s{1,3})?((?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})[A-Z][a-z]?)(?![A-Za-z\d])(?:\s{0,2}(\{[^{}]{0,30}\}))?(?![\s\-‐-―−]{0,3}NMR)/g, (_w, pre: string, nucleus: string, dec?: string) => `${pre}${nucleus}${dec ?? ''} NMR`);
+  return out;
+}
 
 /** Two bare numbers with a comma or semicolon between: the start of a peak list with no δ, "170, 128, 21"; not a name's locants, "1,2-dioxane", "2,2,2-trifluoroethanol", "2,2'-bipyridine". */
 const BARE_RUN = /\d{1,5}\s{0,3}[,;]\s{0,3}[-−]?\d{1,5}(?![\d.])(?!\s{0,3}[Mm][Hh][Zz])(?![\d,'′]{0,40}[-‐][A-Za-z])/y;
@@ -896,10 +901,24 @@ export function isCited(text: string, at: number): boolean {
   if (!m[1] && falling && Number(falling[1]) >= Number(falling[2]) && Number(falling[2]) >= Number(falling[3]) && Number(falling[1]) > Number(falling[3]) && /(?:^\s{0,3}|[^A-Za-z\s]\s{0,3})(?:compound|cmpd\.?|product)\s{1,3}$/i.test(before)) return false;
   return !/\d[a-z]?\s{0,3},\s{0,3}$/i.test(m[1]) || CITED_LIST.test(before);
 }
-/** A report without the times of its pulses, "d1 = 2.0 s", "relaxation delay 2.0 s", "2.0 s delay", which are no shifts (as many characters). */
+/** "Product" before a number, at the start of a list's part. */
+const PRODUCTS = /(?:^|[,;.)])\s{0,3}(?:[Pp]roducts?|[Cc]ompound)\s{1,3}$/;
+/** Whether the number from `at` to `end` is one the text turns to (isCited) and no shift of the product's with its details, "Product 4.25 (s, 1H)", "Product 4.25 (ArH, 2H)"; "Product 101.5 (mp 90 °C)" is none. */
+export function isCitedPeak(text: string, at: number, end: number): boolean {
+  if (!isCited(text, at)) return false;
+  if (text[end] !== '(' || !/^\d{1,3}\.\d/.test(text.slice(at, at + 6)) || !PRODUCTS.test(text.slice(Math.max(0, at - 24), at))) return true;
+  const details = text.slice(end + 1, end + 90);
+  return !(PEAK_DETAILS_START.test(details) || /^[A-Za-z\d][A-Za-z\d=-]{0,12}H\d?\)|^[^(),;]{1,40}[,;]\s{0,3}(?:br\s{0,3}[sdtqm]{1,4}\s{0,3},\s{0,3}|[sdtqm]{1,4}\s{0,3},\s{0,3})?\d{1,2}\s?H\s{0,3}[,;)]/.test(details)) || /^\s{0,3}[mbd]\.?\s?p\b/i.test(details);
+}
+/** How many decimals a number is written with. */
+const decimalsOf = (n: string): number => /[.,](\d+)$/.exec(n)?.[1].length ?? 0;
+/** A report without the times of its pulses, "d1 = 2.0 s", "relaxation delay 2.0 s", "2.0 s delay", nor a relaxation time in brackets after its symbol, "T1 (2.50, inversion recovery)", or after an equals sign, "T1 = 2.5 s", which are no shifts (as many characters); not the shift of an atom called T1, "T1 (7.26, d, 1H)". */
 export const withoutDelays = (text: string): string => text
-  .replace(/\b(?:[Dd]1|(?:(?:relaxation|recycle|pulse)\s{1,3})?delay)\s{0,3}(?:[=:]|of)?\s{0,3}\d{1,3}(?:[.,]\d{1,3})?\s{0,3}m?s(?:ec(?:s|onds?)?)?(?![A-Za-z])/gi, (m) => ' '.repeat(m.length))
-  .replace(/(^|[^\w.])\d{1,4}(?:[.,]\d{1,3})?\s{0,3}-?m?s(?:ec(?:onds?)?\.?)?\s{1,3}(?:(?:relaxation|acquisition|recovery|recycl(?:e|ing)|pulse|interpulse)\s{1,3})?delay(?![A-Za-z])/gi, (m, before: string) => before.padEnd(m.length));
+  .replace(/(^|[^\w-])T-?[12₁₂]\s{0,3}\([^()]{0,60}(?:recover|CPMG|relax|spin[-‐–\s](?:lattice|spin|echo)|satura|\d\s?ms\b)[^()]{0,60}\)(?:\s{0,3}[=:]?\s{0,3}\d{1,4}(?:\.\d{1,3})?\s?m?s(?![A-Za-z]))?/gi, (m, before: string) => (/\d\s?H(?![A-Za-z])|J\s?=/.test(m) ? m : before.padEnd(m.length)))
+  .replace(/(^|[^\w-])T-?[12₁₂]\s{0,3}=\s{0,3}\d{1,4}(?:\.\d{1,3})?\s?m?s(?![A-Za-z]|\s{0,3},\s{0,3}\d{1,2}\s?H)/g, (m, before: string) => before.padEnd(m.length))
+  .replace(/\b(?:[Dd]1|(?:(?:relaxation|recycle|pulse)\s{1,3})?delay(?:\s{1,3}time)?)\s{0,3}(?:[=:]|of)?\s{0,3}\d{1,3}(?:[.,]\d{1,3})?(?:\s{0,3}(?:[-‐-―]|to)\s{0,3}\d{1,3}(?:[.,]\d{1,3})?)?\s{0,3}m?s(?:ec(?:s|onds?)?)?(?![A-Za-z])/gi, (m) => ' '.repeat(m.length))
+  // (a range of times too, "2.0–3.0 s delay", but not the shift before one, "21.0 to 2 s delay", "21.0 – 30 s delay")
+  .replace(/(^|[^\w.])(?:(\d{1,4}(?:[.,]\d{1,3})?)(\s{0,3}m?s)?([-‐-―]|\s{1,3}[-‐-―]\s{1,3}|\sto\s))?(\d{1,4}(?:[.,]\d{1,3})?)\s{0,3}-?m?s(?:ec(?:onds?)?\.?)?\s{1,3}(?:(?:(?:relaxation|acquisition|recovery|recycl(?:e|ing)|pulse|interpulse)\s{1,3})?delay|d1)(?![A-Za-z\d])/gi, (m, before: string, from: string | undefined, unit: string | undefined, dash: string | undefined, to: string) => (from && !unit && (Number(from.replace(',', '.')) >= Number(to.replace(',', '.')) || (/^\s.*\s$/.test(dash ?? '') && dash !== ' to ' && decimalsOf(from) !== decimalsOf(to))) ? before + from : before).padEnd(m.length));
 /** Whether a list of shifts goes on from here, within 400 characters and before another spectrum: a number that is no unit's, "101 MHz",
  *  "mp 101–103 °C", and no compound's, "See compound 1" (isCited, NAMES_COMPOUND). */
 export function shiftsAfter(text: string): boolean {
@@ -924,11 +943,12 @@ export function shiftsAfter(text: string): boolean {
   }
   return false;
 }
-/** Whether a number after a comma is a second pH that ends the same bracket or names the buffers, "(D2O, pH 7.4, 9.0)", "pH 7.4, 9.0 buffers": after any other pH it can be a shift, "pH 7.4, 4.79 (s, 1H)". */
+/** Whether a number after a comma is a second pH that ends the same bracket or names the buffers, "(D2O, pH 7.4, 9.0)", "pH 7.4, 9.0 buffers", "in buffers of pH 7.4, 9.0": after any other pH it can be a shift, "pH 7.4, 4.79 (s, 1H)". */
 const secondOf = (before: string, from: string): boolean => (/\([^()]{0,80}(?:^|[^A-Za-z])pH\s{0,3}[=:]?\s{0,3}\d{1,2}(?:\.\d{1,2})?\s{0,3},\s{1,3}$/.test(before) && /^\d{1,2}(?:\.\d{1,2})?\s{0,3}\)/.test(from))
-  || (/(?:^|[^A-Za-z])pH\s{0,3}[=:]?\s{0,3}\d{1,2}(?:\.\d{1,2})?\s{0,3},\s{1,3}$/.test(before) && /^\d{1,2}(?:\.\d{1,2})?\s{1,3}buffers?(?![A-Za-z])/i.test(from));
+  || (/(?:^|[^A-Za-z])pH\s{0,3}[=:]?\s{0,3}\d{1,2}(?:\.\d{1,2})?\s{0,3},\s{1,3}$/.test(before) && /^\d{1,2}(?:\.\d{1,2})?\s{1,3}buffers?(?![A-Za-z])/i.test(from))
+  || (/(?:^|[^A-Za-z])buffers\s(?:(?:of|at|with)\s)?pH\s{0,3}[=:]?\s{0,3}\d{1,2}(?:\.\d{1,2})?\s{0,3},\s{1,3}$/i.test(before) && /^\d{1,2}(?:\.\d{1,2})?(?![\d.]\d)\s{0,3}(?:$|[;)]|\.(?!\d))/.test(from));
 /** Whether the number at `at` is a pH, a pD or a pKa and no shift, "δ 2.1, pH 7.4", "pH of ca. 7.4 (phosphate buffer)", also the second of two, "pH 7.4 ± 0.1",
- *  "pH 7.4 and 9.0"; not a proton's label with its peak, "pH 7.20 (t, J = 7.4 Hz, 1H)", or beside another's, "oH 7.45, mH 7.20, pH 7.05", "pH 7.05, mH 7.20". */
+ *  "pH 7.4 and 9.0"; not a proton's label with its peak, "pH 7.20 (t, J = 7.4 Hz, 1H)", or beside another's before its shift, "oH 7.45, mH 7.20, pH 7.05", "pH 7.05, mH 7.20". */
 export function isAcidity(text: string, at: number): boolean {
   const before = text.slice(Math.max(0, at - 240), at);
   if (!/p[HDK]/.test(before)) return false;
@@ -936,10 +956,10 @@ export function isAcidity(text: string, at: number): boolean {
   const ends = [...before.matchAll(/\.\s/g)].filter((m) => !/\b(?:br|ca|approx|app|c)$/i.test(before.slice(Math.max(0, m.index - 7), m.index))), here = before.slice(ends.length ? ends[ends.length - 1].index + 1 : 0);
   const next = text.slice(at, at + 60).split(/\.\s/)[0];
   // (only a bare "pH 7.05" can be a proton's: not a pKa, "pH of 7.4" or "pH 7.4 buffer")
-  const labels = /(?:^|[^A-Za-z])[om]H\s{0,3}[=:(]?\s{0,3}\d|\d\s{0,3}\([^()]{0,40}[om]H\)/, peak = /^\d{1,2}[.,]\d{1,3}(?:\s?[-–−]\s?\d{1,2}[.,]\d{1,3})?\s{0,3}\((?:br\.?\s?)?(?:\d{1,2}H\b|[^()]{0,60}[,;]\s?\d{1,2}H\b|(?:[sdtqm]|[dtq]{2,3}|quint?|sept?|hept?),\s?(?:3|4)?J)/,
-    // (a whole number only with its multiplicity and count, "pH 7 (t, 1H)")
-    wholePeak = /^\d{1,2}\s{0,3}\(\s{0,3}(?:(?:br\.?\s?)?(?:[sdtqm]|[dtq]{2,3}|quint?|sept?|hept?)\s{0,3},\s{0,3}\d{1,2}\s?H|\d{1,2}\s?H\s{0,3},\s{0,3}(?:br\.?\s?)?(?:[sdtqm]|[dtq]{2,3}|quint?|sept?|hept?))\s{0,3}[,)]/, proton = /(?:^|[^A-Za-z])pH\s{0,3}[=:(]?\s{0,3}$/.test(before)
-    && !/^[\d.,]{1,6}\s{0,3}\(?(?:[A-Za-z0-9]{1,12}\s{1,3})?(?:buffer|phosphate|D2O|D₂O|H2O|H₂O)/.test(text.slice(at, at + 40)) && (labels.test(here) || labels.test(next) || peak.test(text.slice(at, at + 100)) || wholePeak.test(text.slice(at, at + 60)));
+  const labels = /(?:^|[^A-Za-z])[om]H\s{0,3}[=:(]?\s{0,3}\d/, peak = /^\d{1,2}[.,]\d{1,3}(?:\s?[-–−]\s?\d{1,2}[.,]\d{1,3})?\s{0,3}\((?:br\.?\s?)?(?:\d{1,2}H\b|[^()]{0,60}[,;]\s?\d{1,2}H\b|(?:[sdtqm]|[dtq]{2,3}|quint?|sept?|hept?)\s?[,)]|br\.?(?:\ss)?\s?[,)])/,
+    // (a whole number only with its multiplicity and count, "pH 7 (t, 1H)", "pH 7 (t, J = 7.5 Hz, 1H)")
+    wholePeak = /^\d{1,2}\s{0,3}\(\s{0,3}(?:(?:br\.?\s?)?(?:[sdtqm]|[dtq]{2,3}|quint?|sept?|hept?)\s{0,3},\s{0,3}(?:(?:[\d²³⁴]?\s?J(?:\s?\([^()]{1,12}\))?[^=(),;]{0,14}=\s{0,3})?\d{1,2}(?:[.,]\d{1,2})?(?:\s{0,3}(?:Hz|and))?\s{0,3},?\s{0,3}){0,4}\d{1,2}\s?H|\d{1,2}\s?H\s{0,3},\s{0,3}(?:br\.?\s?)?(?:[sdtqm]|[dtq]{2,3}|quint?|sept?|hept?))\s{0,3}[,)]/, proton = /(?:^|[^A-Za-z])pH\s{0,3}[=:(]?\s{0,3}$/.test(before)
+    && !/^[\d.,]{1,6}\s{0,3}\(?(?:[A-Za-z0-9]{1,12}\s{1,3})?(?:buffer|phosphate|D2O|D₂O|H2O|H₂O)/.test(text.slice(at, at + 40)) && (labels.test(here) || labels.test(next) || peak.test(text.slice(at, at + 100)) || wholePeak.test(text.slice(at, at + 90)));
   return !proton && /(?:^|[^A-Za-z])p(?:[HD]\*?|K[aₐ][\d₁₂₃]?)\s{0,3}\(?\s{0,3}(?:(?:of|was|is|at|adjusted\s{1,3}to)\s{1,3})?(?:ca\.?|about|[=:≈~∼<>≤≥])?\s{0,3}(?:\d{1,2}(?:[.,]\d{1,2})?\s{0,3}(?:\/|±|and|to|[-–−])\s{0,3}|\d{1,2},(?=$)){0,3}$/.test(before) || (!proton && secondOf(before, text.slice(at, at + 24)));
 }
 /** Whether the number from `start` to `end` is a temperature with the same one in its bracket, at the end of a heading,
@@ -1284,14 +1304,16 @@ function enclosing(text: string): Map<number, number> {
   return out;
 }
 
-let lastHeaders: { text: string; out: ReportHeader[] } | null = null;
+/** The last texts read, the last one first. */
+const lastHeaders: { text: string; out: ReportHeader[] }[] = [];
 /** Every bracket of the report that holds a frequency and is no literature comparison ("(cf. lit. 300 MHz)",
  *  "cf. lit. (300 MHz)", "(cf. lit. (300 MHz, acetone))"), in order. `late`: the shifts stand before it ("1H NMR δ
  *  7.26 (s, 1H) (400 MHz, CDCl3)"): a decimal or a number with a peak's details in brackets, a number after a δ, a
  *  bracketed decimal ("C1 (170.5)"), or, when no number follows the bracket, a whole number with a bracket ("7 (ArH),
- *  2 (CH3) (400 MHz, CDCl3)"). In one pass, and remembered for the last text (a report's readers each ask). */
+ *  2 (CH3) (400 MHz, CDCl3)"). In one pass, and remembered for the last few texts (the readers of a compound's reports each ask). */
 export function reportHeaders(text: string): ReportHeader[] {
-  if (lastHeaders?.text === text) return lastHeaders.out;
+  const known = lastHeaders.find((h) => h.text === text);
+  if (known) return known.out;
   let out: ReportHeader[] = [];
   const s = scan(text);
   let around: Map<number, number> | null = null;
@@ -1345,7 +1367,8 @@ export function reportHeaders(text: string): ReportHeader[] {
     const kept = out.filter((h) => !(compared(h) && besideOwn(text, own, h.index, h.index + h.length)) && !(noun(h) && besideOwn(text, any, h.index, h.index + h.length)));
     if (kept.length) out = kept;
   }
-  lastHeaders = { text, out };
+  lastHeaders.unshift({ text, out });
+  if (lastHeaders.length > 8) lastHeaders.pop();
   return out;
 }
 

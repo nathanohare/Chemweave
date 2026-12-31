@@ -395,7 +395,8 @@ export class Viewer3d {
       : '';
     // (the generator knows no metal's geometry: cis- and trans-PtCl2(NH3)2 come out alike)
     const rough = m?.atoms.some((a) => COMPLEX_METAL(a.z)) ? 'Geometry at the metal is approximate and doesn\'t show cis or trans.' : '';
-    this.note.textContent = [text, rough].filter(Boolean).map((t) => t + ' ').join('');
+    const hand = m?.otherHand ? OTHER_HAND : '';
+    this.note.textContent = [text, rough, hand].filter(Boolean).map((t) => t + ' ').join('');
     if (m && this.tier !== 'quick') this.note.append(this.again);
     this.note.hidden = !this.note.childNodes.length;
   }
@@ -989,6 +990,9 @@ export function conformerTip(method: string, energy: number | null, least: numbe
   const one = de !== null ? `; this one ${de > 0 ? '+' : ''}${shown(de)} (its own energy ${own})` : own ? `; this one's own energy ${own}` : '';
   return `ΔE: energy above the lowest (${method})${one}. Population: Boltzmann population at 25 °C among the conformers listed.`;
 }
+
+/** Said when none of the shapes found has the hand drawn at a hindered axis. */
+export const OTHER_HAND = 'No shape found has the axis with the hand it is drawn with: these show the other hand, or a flat one.';
 
 /** What xTB Refine says it did: re-optimized the lowest few, or only worked out their energies at the shapes they had. */
 export function xtbFoundText(n: number, method: string): string {

@@ -4,7 +4,9 @@
 // the app opens them again after the restart (src/keep/restart.ts); it asks first only about a tab
 // that can't be kept.
 
-import { appVersion, compareVersions, findRelease, notesSince, newestNotes, noteLine, publishedReleases, shortNotes, worthOffering, RELEASES_PAGE, type Release, type UpdateChannel } from '../updates';
+import { bundledVersions, readNotes, versionsSince } from '../whats-new';
+import { WhatsNewWindow } from './whats-new-window';
+import { appVersion, compareVersions, findRelease, shortNotes, worthOffering, RELEASES_PAGE, type Release, type UpdateChannel } from '../updates';
 import { onFootChange, windowFoot } from './float-box';
 import { ask, askChoice } from './ask';
 
@@ -14,6 +16,8 @@ export interface UpdateHost {
   /** The version the user chose not to hear about again, if any. */
   skipped(): string | null;
   skip(version: string | null): void;
+  /** The version that ran before the last update, if this copy of the app was updated. */
+  updatedFrom?(): string | null;
   /** Stable or Latest (Edit ▸ Settings ▸ General). */
   channel(): UpdateChannel;
   /** Open a web page in the computer's browser. */
@@ -37,11 +41,9 @@ export interface UpdateHost {
 
 export class UpdateUI {
   private box: HTMLElement | null = null;
-  /** The What's New card: its own, so it can show while an update offer waits (which hides until it closes). */
-  private news: HTMLElement | null = null;
-  /** Watches for the What's New card leaving the page some other way than its Close button. */
-  private watch: MutationObserver | null = null;
   private busy = false;
+  /** The update on the card failed to install: the card says why, so it stays in sight. */
+  private failed = false;
   /** The version being downloaded or installed, and a newer one a check found meanwhile. */
   private installing: string | null = null;
   private newer: { r: Release; channel: UpdateChannel } | null = null;
@@ -50,7 +52,11 @@ export class UpdateUI {
   /** Tabs the person agreed to lose unsaved changes to (Install Anyway): not kept, and not a reason to stop. */
   unkeptAgreed: string[] = [];
 
-  constructor(private host: UpdateHost) {}
+  private news: WhatsNewWindow;
+
+  constructor(private host: UpdateHost) {
+    this.news = new WhatsNewWindow(() => this.host.openPage(RELEASES_PAGE), () => this.placeCard());
+  }
 
   /** The check when the app starts: says nothing unless there is a version worth offering. */
   async quietCheck(): Promise<void> {
@@ -82,29 +88,13 @@ export class UpdateUI {
       await askChoice('Check for Updates', note, [{ value: 'close', label: 'Close', primary: true }], 'close', where);
       return;
     }
-    // (asked for, the offer is seen at once: an open What's New card closes for it)
-    this.closeNews();
+    // (asked for, the offer is seen at once: an open What's New window closes for it)
+    this.news.close();
     this.offer(r, channel);
   }
 
-  /** Closes the What's New card, if it shows, and shows an offer that waited under it. */
-  private closeNews(): void {
-    this.news?.remove();
-    this.newsGone();
-  }
-
-  /** The What's New card left the page (its Close button, or any other way): an offer under it shows again. */
-  private newsGone(): void {
-    if (this.news?.isConnected) return;
-    this.news = null;
-    this.watch?.disconnect();
-    this.watch = null;
-    if (this.box?.isConnected) this.box.hidden = false;
-    this.placeCards();
-  }
-
   private offer(r: Release, channel: UpdateChannel = this.host.channel()): void {
-    // (an update being downloaded or installed keeps its card, showing even under What's New: another check
+    // (an update being downloaded or installed keeps its card: another check
     // meanwhile leaves it as it is, as a new card would leave the download's progress and any failure writing
     // into one no longer shown. One newer than what is being installed is said on that card)
     if (this.busy && this.box?.isConnected) {
@@ -112,6 +102,7 @@ export class UpdateUI {
       return;
     }
     this.box?.remove();
+    this.failed = false;
     const box = document.createElement('div');
     box.className = 'update-box';
     box.setAttribute('role', 'status');
@@ -135,26 +126,25 @@ export class UpdateUI {
       return b;
     };
     button('Install and Restart', () => void this.install(r, bar, row), true);
-    const away = () => { box.remove(); this.box = null; this.placeCards(); };
+    const away = () => { box.remove(); this.box = null; this.placeCard(); };
+    button('What’s New', () => void this.whatsNewIn(r)).title = 'See every change since the version you have';
     button('Later', away);
     button('Skip This Version', () => { this.host.skip(r.version); away(); });
     box.append(h, p, bar, row);
-    // (found by the quiet check, under an open What's New card it waits, and shows when that card goes)
-    this.newsGone();
-    box.hidden = !!this.news?.isConnected;
     document.body.append(box);
     this.box = box;
-    this.placeCards();
+    this.placeCard();
   }
 
-  /** Both cards in the corner: above the status bar, and What's New above an offer that shows. */
-  private placeCards(): void {
-    const foot = window.innerHeight - windowFoot() + 16;
-    const offer = this.box?.isConnected ? this.box : null;
-    if (offer) offer.style.bottom = `${foot}px`;
-    if (this.news?.isConnected) this.news.style.bottom = `${offer && !offer.hidden ? foot + offer.getBoundingClientRect().height + 8 : foot}px`;
-    if ((offer || this.news?.isConnected) && !this.following) this.following = onFootChange(() => this.placeCards());
-    else if (!offer && !this.news?.isConnected) { this.following?.(); this.following = null; }
+  /**
+   * The offer's card in the corner, above the status bar. It would lie over the What's New window, so
+   * it waits until that closes, unless an update is being installed: its progress keeps showing.
+   */
+  private placeCard(): void {
+    const box = this.box?.isConnected ? this.box : null;
+    if (box) box.hidden = this.news.isOpen && !this.busy && !this.failed;
+    if (box) { box.style.bottom = `${window.innerHeight - windowFoot() + 16}px`; this.following ??= onFootChange(() => this.placeCard()); }
+    else { this.following?.(); this.following = null; }
   }
 
   /** On the card of an update being installed: that a still newer version is out, to get after this one (it is offered at the next start), or now if this one failed. */
@@ -164,115 +154,47 @@ export class UpdateUI {
     let p = box.querySelector<HTMLParagraphElement>('.update-newer');
     if (!p) { p = document.createElement('p'); p.className = 'muted update-newer'; box.append(p); }
     p.replaceChildren(`Version ${found.r.version} is out too${this.busy ? ': it will be offered after this one is installed.' : '. '}`);
-    // (the card is taller now: the notes over it move up)
-    this.placeCards();
     if (this.busy) return;
     const get = document.createElement('button');
     get.type = 'button';
     get.textContent = `Get Version ${found.r.version}`;
     get.addEventListener('click', () => { this.newer = null; this.offer(found.r, found.channel); });
     p.append(get);
-    this.placeCards();
   }
 
   /**
-   * After an update: a note in the status bar, never a card over the canvas (S86). Clicking it
-   * shows what changed since the version that ran last (from the releases on GitHub). Nothing when
-   * GitHub can't be reached or there are no notes; Help ▸ What's New shows them any time.
+   * After an update: a note in the status bar, never a window over the canvas (S86). Clicking it
+   * shows every change since the version that ran last. Nothing when there are none to show.
    */
   async whatsNewNote(before: string, now: string): Promise<void> {
-    let found: { version: string; notes: string }[];
-    try { found = notesSince(await publishedReleases(), before, now); } catch { return; }
-    if (!found.length) return;
+    if (!versionsSince(await bundledVersions(), before, now).some((v) => v.changes.length || v.highlights?.length)) return;
     document.getElementById('status-whats-new')?.remove();
     const note = document.createElement('button');
     note.type = 'button';
     note.id = 'status-whats-new';
     note.textContent = `Updated to ${now}: What’s New`;
     note.title = 'See what changed in this version (also in Help ▸ What’s New)';
-    note.addEventListener('click', () => { note.remove(); this.showWhatsNew(found, now); });
+    note.addEventListener('click', () => { note.remove(); void this.news.open({ upTo: now, after: before }); });
     const status = document.getElementById('status');
     if (!status) return;
     status.insertBefore(note, document.getElementById('status-side'));
   }
 
-  /** Help ▸ What's New: the notes of the newest versions up to this one (the web version opens the releases page). */
+  /** Help ▸ What's New: the changes since the version run before this one (the releases page when none can be read). */
   async whatsNew(): Promise<void> {
     const now = await appVersion();
-    let found: { version: string; notes: string }[] = [];
-    if (now !== 'web') try { found = newestNotes(await publishedReleases(), now); } catch { /* offline: the page says it */ }
-    if (!found.length) { this.host.openPage(RELEASES_PAGE); return; }
     document.getElementById('status-whats-new')?.remove();
-    this.showWhatsNew(found, now);
+    const kept = this.host.updatedFrom?.() ?? '';
+    const from = /^\d+(\.\d+)+/.test(kept) ? kept : '';
+    const upTo = now === 'web' ? '' : now;
+    // (a version older than the one before, after going back to an earlier one, is no update)
+    if (!await this.news.open({ upTo, after: upTo && from && compareVersions(from, upTo) < 0 ? from : '' })) this.host.openPage(RELEASES_PAGE);
   }
 
-  /** The card in the corner with the notes, opened from the status-bar note or the Help menu. */
-  private showWhatsNew(found: { version: string; notes: string }[], now: string): void {
-    // (a card taken off the page some other way doesn't count as showing; an update offer, or the
-    // progress of its download, waits hidden under the notes and shows again when they close)
-    if (this.news?.isConnected) return;
-    this.newsGone();
-    const box = document.createElement('div');
-    box.className = 'update-box whats-new';
-    box.setAttribute('role', 'status');
-    const h = document.createElement('strong');
-    h.textContent = `What’s New in Chemweave ${now}`;
-    const list = document.createElement('div');
-    list.className = 'whats-new-list';
-    // every change of each version, under its kind (Added, Fixed…), so whoever reported a problem
-    // can find its fix; the list scrolls when it is long
-    for (const r of found.slice(0, 5)) {
-      const sec = document.createElement('section');
-      const v = document.createElement('b');
-      v.textContent = r.version;
-      sec.append(v);
-      const lines = r.notes.split('\n').map(noteLine);
-      // an older release (before change files) has no kinds of change: its first lines, as before
-      if (!lines.some((l) => l.heading)) {
-        const p = document.createElement('p');
-        p.textContent = shortNotes(r.notes, 3);
-        sec.append(p);
-      }
-      let ul: HTMLUListElement | null = null;
-      for (const line of lines.some((l) => l.heading) ? lines : []) {
-        if (line.heading) {
-          const kind = document.createElement('div');
-          kind.className = 'whats-new-kind';
-          kind.textContent = line.heading;
-          sec.append(kind);
-          ul = null;
-        } else if (line.text) {
-          if (!ul) { ul = document.createElement('ul'); sec.append(ul); }
-          const li = document.createElement('li');
-          li.textContent = line.text;
-          ul.append(li);
-        }
-      }
-      list.append(sec);
-    }
-    const row = document.createElement('div');
-    row.className = 'update-buttons';
-    const all = document.createElement('button');
-    all.type = 'button';
-    all.textContent = 'All Release Notes';
-    all.addEventListener('click', () => this.host.openPage(RELEASES_PAGE));
-    const ok = document.createElement('button');
-    ok.type = 'button';
-    ok.className = 'primary';
-    ok.textContent = 'Close';
-    ok.addEventListener('click', () => this.closeNews());
-    row.append(ok, all);
-    box.append(h, list, row);
-    const offer = this.box?.isConnected ? this.box : null;
-    // (an update being installed keeps its progress showing: the notes go above it)
-    if (offer && !this.busy) offer.hidden = true;
-    document.body.append(box);
-    this.news = box;
-    this.placeCards();
-    if (typeof MutationObserver !== 'undefined') {
-      this.watch = new MutationObserver(() => { if (!box.isConnected) this.newsGone(); });
-      this.watch.observe(document.body, { childList: true });
-    }
+  /** What an update on offer brings: every change since the version running. */
+  private async whatsNewIn(r: Release): Promise<void> {
+    const now = await appVersion();
+    await this.news.open({ upTo: r.version.replace(/^v/, ''), after: now === 'web' ? '' : now, offered: readNotes(r.notes, r.version) });
   }
 
   private async install(r: Release, bar: HTMLElement, row: HTMLElement): Promise<void> {
@@ -287,6 +209,7 @@ export class UpdateUI {
     }
     this.unkeptAgreed = open;
     this.busy = true;
+    this.failed = false;
     this.installing = r.version;
     // (one newer than this, found before, is still said and still to be had should this fail again)
     if (this.newer && compareVersions(this.newer.r.version, r.version) <= 0) this.newer = null;
@@ -333,9 +256,10 @@ export class UpdateUI {
       if (wait) endWindow(wait);
       if (at.stage === 'closing') this.host.keepFailed?.();
       bar.textContent = `The update didn’t install: ${why}`;
+      this.failed = true;
       row.hidden = false;
-      // (taller now, with its reason and its buttons back: the notes over it move up)
-      this.placeCards();
+      // (taller now, with its reason and its buttons back. It stays over an open What's New window, so the failure is seen)
+      this.placeCard();
     } finally {
       this.busy = false;
       this.installing = null;

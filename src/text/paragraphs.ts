@@ -339,11 +339,11 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
   }
   // (less only what the paragraph it ends in brings: one that says the same in another of them is of other text)
   if (tail) mid[breaks] = withMarksOf(mid[breaks], all[b]);
-  // (one list item pasted where a paragraph has no other text: that paragraph is an item now, as in Word)
+  // (one list item pasted where a paragraph has no other text: that paragraph is an item now, as in Word; a line that goes on in an item, with no number or bullet, is none)
   const item = insertedParas?.[0];
-  if (item?.list && !breaks && inserted && !base.list && atStart && (end === text.length || text[end] === '\n')) {
-    const { list, level, bullet, scheme, numType, startAt, restart } = item;
-    mid[0] = cleanPara({ ...mid[0], list, level, bullet, scheme, numType, startAt, restart });
+  if (item?.list && !item.cont && !breaks && inserted && !base.list && atStart && (end === text.length || text[end] === '\n')) {
+    const { list, level, bullet, scheme, numType, numLook, startAt, restart } = item;
+    mid[0] = cleanPara({ ...mid[0], list, level, bullet, scheme, numType, numLook, startAt, restart });
   }
   return [...all.slice(0, a), ...mid, ...all.slice(b + 1)];
 }
@@ -374,20 +374,31 @@ export function defaultBullet(level: number): string { return BULLETS[Math.max(0
 
 /** Bullets of symbol fonts (Symbol and Wingdings, at U+F020 to U+F0FF; LibreOffice's OpenSymbol; Courier New's o), as the characters they show. */
 const SYMBOL_BULLETS = new Map([['\uf0b7', '•'], ['\uf0a7', '■'], ['\uf0d8', '➢'], ['\uf0fc', '✓'], ['\uf076', '◆'], ['\uf0a8', '◆'], ['\uf06f', '○'], ['o', '○'], ['\uf0ab', '★'], ['\uf02d', '–'], ['\ue00a', '•'], ['\ue00c', '■']]);
-/** Fonts whose letters are signs: a character's code in one is its place in the font (OpenSymbol and StarSymbol are not: they have Unicode's own characters). */
-const SIGN_FONTS = /^["']?(symbol|wingdings|webdings|marlett|zapf ?dingbats|monotype sorts)/i;
-/** Wingdings 2, Wingdings 3 and the like, whose signs are at other places than the ones known here. */
-const OTHER_SIGNS = /^["']?(wingdings ?[23]|webdings|marlett|zapf ?dingbats|monotype sorts)/i;
 /**
- * The bullet a file's list level shows (its first character, in the font the level names, if any), as a character any font can show;
+ * More bullets of Wingdings alone, by the font's letters, as characters most fonts for signs have: the boxes of a checklist, squares, diamonds, circles and arrows
+ * (Unicode's own mapping of the font, L2/11-344; a check in a box, U+1F5F9 there, as the ☑ older fonts have). The PowerPoint reader has them too.
+ */
+export const WINGDINGS_SIGNS: Readonly<Record<string, string>> = { '§': '■', n: '■', l: '●', q: '❑', r: '❒', v: '❖', Ø: '➢', ü: '✓', þ: '☑', è: '➔', w: '◆', u: '◆', o: '□', '¨': '□' };
+/**
+ * The bullet of a file's Wingdings letter that SYMBOL_BULLETS doesn't have, or has as another font's sign (Symbol's ◆ is Wingdings' □, and its ο Wingdings' □).
+ */
+const OF_WINGDINGS: ReadonlyMap<string, string> = new Map(['n', 'l', 'q', 'r', 'v', 'þ', 'è', 'w', 'u', 'o', '¨'].map((c) => [String.fromCharCode(0xf000 + c.charCodeAt(0)), WINGDINGS_SIGNS[c]]));
+/** Fonts whose letters are signs: a character's code in one is its place in the font (OpenSymbol and StarSymbol are not: they have Unicode's own characters). */
+const SIGN_FONTS = /^["']?(symbol|wingdings|webdings|marlett|(?:itc )?zapf ?dingbats|monotype sorts)(?!(?!(?:itc|bt|std|mt|ps|regular)+(?![a-z]))[a-z])/i;
+/** Wingdings 2, Wingdings 3 and the like, whose signs are at other places than the ones known here. */
+const OTHER_SIGNS = /^["']?(wingdings ?[23]|webdings|marlett|(?:itc )?zapf ?dingbats|monotype sorts)(?!(?!(?:itc|bt|std|mt|ps|regular)+(?![a-z]))[a-z])/i;
+/**
+ * The bullet a file's list level shows: its sign, in the font the level names, if any, as a character any font can show, or a few characters
+ * of a font of letters, "->" or "--";
  * undefined for none, and for a sign of a symbol font not known here, whose letter would be another sign.
  */
 export function bulletIn(text: string | null | undefined, font?: string): string | undefined {
-  const ch = [...(text ?? '')][0];
+  const whole = (text ?? '').trim(), ch = [...whole][0];
   if (!ch) return undefined;
   if (font && OTHER_SIGNS.test(font.trim())) return undefined;
+  if (whole.length > ch.length && whole.length <= 8 && /^[\p{L}\p{N}\p{P}\p{S}]+$/u.test(whole) && !(font && SIGN_FONTS.test(font.trim()))) return whole;
   const sign = font && SIGN_FONTS.test(font.trim()) && ch.charCodeAt(0) < 0x100 ? String.fromCharCode(0xf000 + ch.charCodeAt(0)) : ch;
-  const got = SYMBOL_BULLETS.get(sign) ?? sign;
+  const got = (font && /^["']?wingdings["']?\s*(?:,|$)/i.test(font.trim()) ? OF_WINGDINGS.get(sign) : undefined) ?? SYMBOL_BULLETS.get(sign) ?? sign;
   // (nor a character that shows nothing: a zero-width space, a soft hyphen)
   return got.trim() && !/[\p{Cc}\p{Cf}\ue000-\uf8ff]/u.test(got) ? got : undefined;
 }
@@ -514,7 +525,7 @@ export function numberLabel(n: number, level: number): string {
 }
 
 /** Each paragraph's bullet or number (null for none), and whether a numbered list starts again there (at its top level); a numbered one's number at its level (n). */
-export interface ListInfo { marker: string | null; start: boolean; n?: number }
+export interface ListInfo { marker: string | null; start: boolean; n?: number; /** How many items its level has come to: a number's own, and a bullet's, which the number of an item below it counts (2.1). */ count?: number }
 
 /**
  * A number as one of PowerPoint's numbering types (a:buAutoNum's type: arabicPeriod, alphaUcParenR,
@@ -577,9 +588,9 @@ export class ListCounter {
     counts.length = level + 1;
     kinds.length = level + 1;
     ats.length = level + 1;
-    if (p.list === 'bullet') return { marker: p.bullet || BULLETS[level % BULLETS.length], start: false };
+    if (p.list === 'bullet') return { marker: p.bullet || BULLETS[level % BULLETS.length], start: false, count: counts[level] };
     const own = p.numType ? autoNumLabel(p.numType, counts[level]) : null;
-    return { marker: own ?? schemeLabel(schemeOf(p.scheme), level, counts), start: level === 0 && counts[0] === (at !== undefined && at !== 1 ? at : 1), n: counts[level] };
+    return { marker: own ?? schemeLabel(schemeOf(p.scheme), level, counts), start: level === 0 && counts[0] === (at !== undefined && at !== 1 ? at : 1), n: counts[level], count: counts[level] };
   }
 }
 

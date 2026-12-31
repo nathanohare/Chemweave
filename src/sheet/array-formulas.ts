@@ -6,8 +6,7 @@
 // spellings are used for A1# (ANCHORARRAY), @ (SINGLE) and LET's and LAMBDA's names (_xlpm.).
 
 import { nameParts, parseFormula, tokenize, untokenize, type Node, type Token } from './formula';
-import { takesOneValue, FUNCTION_NAMES } from './evaluate';
-import { notAfter } from '../regex-behind';
+import { takesOneValue, FUNCTION_NAMES, HAND_BACK } from './evaluate';
 import { maskParts } from './formula-parts';
 
 /** Functions that only work in Excel with dynamic arrays. */
@@ -17,6 +16,9 @@ const DYNAMIC_FUNCTIONS = new Set(['FILTER', 'SORT', 'SORTBY', 'UNIQUE', 'SEQUEN
 
 /** Functions told by a number, or a text made from one, which cell to take. */
 const PLACES = new Set(['INDEX', 'INDIRECT', 'OFFSET', 'ADDRESS']);
+
+/** Other functions whose answer can be a block of values. */
+const GIVES_BLOCK = new Set(['INDEX', 'XLOOKUP', 'LINEST', 'LOGEST', 'TREND', 'GROWTH', 'FREQUENCY', 'MMULT', 'MINVERSE', 'MUNIT', 'MODE.MULT', ...HAND_BACK]);
 
 const PAIRED = ['SUMPRODUCT', 'SLOPE', 'INTERCEPT', 'RSQ', 'CORREL', 'STEYX', 'COVAR', 'COVARIANCE.P', 'COVARIANCE.S', 'SUMXMY2', 'SUMX2MY2', 'SUMX2PY2', 'F.TEST', 'FTEST', 'CHISQ.TEST', 'CHITEST', 'MODE', 'LINEST', 'LOGEST'];
 /**
@@ -31,22 +33,55 @@ function takesArray(name: string, k: number): boolean {
   return name === 'INDEX' && k === 0;
 }
 
+/** Whether what stands in an argument is worked out as an array; 'unless ref': but for what is in a function there that gives cells (OFFSET). */
+type InArray = boolean | 'unless ref';
+/** The functions of Calc that give cells, not values. */
+const GIVES_CELLS = new Set(['OFFSET', 'INDIRECT', 'XLOOKUP']);
+const firstTwo = { 0: true, 1: true } as const;
+/**
+ * The arguments (from 0) LibreOffice Calc works out as arrays in a formula that is no array formula, and with them all that is inside, an IF
+ * too: more than Excel did, =SUM(FILTER(A1:A5,A1:A5>2)), =XMATCH(1,(A1:A5=2)*(B1:B5="x")). The facts are those of the classes of its
+ * functions' parameters (ForceArray and ReferenceOrForceArray, formula/paramclass.hxx), checked with LibreOffice 26.8.
+ */
+const CALC_ARRAYS: Record<string, Record<number, InArray>> = {
+  // duplicate-ok: LibreOffice's own list of functions, not Excel's (PAIRED): each follows its program
+  ...Object.fromEntries(['SLOPE', 'INTERCEPT', 'RSQ', 'CORREL', 'PEARSON', 'STEYX', 'COVAR', 'COVARIANCE.P', 'COVARIANCE.S', 'SUMXMY2', 'SUMX2MY2', 'SUMX2PY2', 'F.TEST', 'FTEST',
+    'CHISQ.TEST', 'CHITEST', 'T.TEST', 'TTEST', 'LINEST', 'LOGEST', 'MMULT', 'PROB'].map((name) => [name, firstTwo])),
+  FORECAST: { 1: true, 2: true }, 'FORECAST.LINEAR': { 1: true, 2: true }, LARGE: { 1: true }, SMALL: { 1: true }, MDETERM: { 0: true }, MINVERSE: { 0: true }, TRANSPOSE: { 0: true },
+  FILTER: { 1: true }, SORT: { 1: true, 2: true }, MAP: { 0: true }, REDUCE: { 1: true }, SCAN: { 1: true }, BYROW: { 0: true }, BYCOL: { 0: true },
+  FREQUENCY: { 0: 'unless ref', 1: 'unless ref' }, LOOKUP: { 1: 'unless ref', 2: 'unless ref' }, XLOOKUP: { 1: 'unless ref', 2: 'unless ref' },
+  VLOOKUP: { 1: 'unless ref' }, HLOOKUP: { 1: 'unless ref' }, MATCH: { 1: 'unless ref' }, XMATCH: { 1: 'unless ref' },
+};
+function calcArray(name: string, k: number): InArray {
+  if (name === 'SUMPRODUCT' || name === 'MODE' || name === 'MODE.SNGL' || name === 'MODE.MULT') return true;
+  if (name === 'AGGREGATE') return k > 1 && 'unless ref';
+  return (Object.hasOwn(CALC_ARRAYS, name) && CALC_ARRAYS[name][k]) || false;
+}
+
 /**
  * Where blocks of cells stand in for one value (as token numbers, spaces not counted). In an
  * old-style formula (`old`) not those inside an argument Excel works out as an array.
  */
-function valueBlocks(n: Node, value: boolean, out: number[], old = false, inArray = false, /** Is it a place in a table or sheet that is asked for, one number? */ place = false, /** Is it in an argument that takes a block, as SUM's do? */ among = false, /** The names that stand for blocks, in capitals. */ names?: ReadonlySet<string>): void {
+function valueBlocks(n: Node, value: boolean, out: number[], old: false | 'excel' | 'calc' = false, inArray: InArray = false, /** Is it a place in a table or sheet that is asked for, one number? */ place = false, /** Is it in an argument that takes a block, as SUM's do? */ among = false, /** The names that stand for blocks, in capitals. */ names?: ReadonlySet<string>, /** In a formula as it is here: is it in an argument the old way works out as an array, where it would put no @ of its own? */ asArray = false): void {
   const isBlockName = (x: Node): boolean => x.t === 'name' && !!names?.has(nameParts(x.v).name.toUpperCase());
   switch (n.t) {
     case 'name': if (value && !inArray && isBlockName(n)) out.push(n.i ?? 0); return;
     case 'ref':
       if (value && !inArray && (n.v.kind !== 'cell' || n.v.spill) && n.i !== undefined) out.push(n.i);
       return;
-    case 'neg': case 'pct': valueBlocks(n.x, true, out, old, inArray, place, among, names); return;
-    case 'bin': valueBlocks(n.l, true, out, old, inArray, place, among, names); valueBlocks(n.r, true, out, old, inArray, place, among, names); return;
+    // (@ on a block takes one cell of it, as the old way did; what else it stands before is worked out as anywhere: =@SUM(A1:A5*B1:B5))
+    // (in an argument that takes a block, the old way would take all of it: =SUM(@A1:A3))
+    // (nor would it take one of the answers of a function that can give a block: =@IFERROR(A1:A3,0) is the first of them, where the old way gave the function one cell)
+    case 'at':
+      if (!old && (!value || asArray || (n.x.t !== 'ref' && !isBlockName(n.x))) && canGiveBlock(n.x, names)) out.push(0);
+      if (!old) valueBlocks(n.x, false, out, old, inArray, place, among, names, asArray);
+      return;
+    case 'neg': case 'pct': valueBlocks(n.x, true, out, old, inArray, place, among, names, asArray); return;
+    case 'bin': valueBlocks(n.l, true, out, old, inArray, place, among, names, asArray); valueBlocks(n.r, true, out, old, inArray, place, among, names, asArray); return;
     case 'call': valueBlocks(n.f, false, out, old, false, false, false, names); n.args.forEach((a) => valueBlocks(a, false, out, old, false, false, false, names)); return;
     case 'fn': {
       const name = n.name;
+      const round = inArray === 'unless ref' && GIVES_CELLS.has(name) ? false : inArray;
       n.args.forEach((a, k) => {
         // a test takes one value; IF's answers are the formula's own
         let v: boolean;
@@ -62,11 +97,35 @@ function valueBlocks(n: Node, value: boolean, out: number[], old = false, inArra
         // the cells that a sum of them goes over: =SUM(INDEX(A1:A10,ROW(INDIRECT("1:5")))); a TRANSPOSE gave an error there)
         if (!old && (!place || name === 'TRANSPOSE') && k === 0 && a.t === 'fn' && (a.name === 'INDIRECT' || a.name === 'OFFSET') && ['ROW', 'COLUMN', 'TRANSPOSE'].includes(name)) out.push(0);
         // (IF took one value for its test even there: =SUMPRODUCT(IF(…)) did need Ctrl+Shift+Enter)
-        valueBlocks(a, v, out, old, old && name !== 'IF' && (inArray || takesArray(name, k)), v && (place || (PLACES.has(name) && !(among && name === 'INDEX'))), among || (!v && !passes), names);
+        // (not in Calc, where all that is in such an argument is an array)
+        const array = old === 'calc' ? round || calcArray(name, k) : old === 'excel' && name !== 'IF' && (inArray || takesArray(name, k));
+        valueBlocks(a, v, out, old, array, v && (place || (PLACES.has(name) && !(among && name === 'INDEX'))), among || (!v && !passes), names, !old && name !== 'IF' && (asArray || takesArray(name, k)));
       });
       return;
     }
     default: return;
+  }
+}
+
+/**
+ * Can this give a block of values, as far as is written? A function can when it is one of those that do, or when an argument of which
+ * it takes one value (a rank, a number to round) can: LARGE(A1:A3,{1,2}), ROW(IF(TRUE,A1:A3)). Said of too many rather than too few:
+ * an @ not needed does no harm in the file, and one left out changes the answer.
+ */
+function canGiveBlock(n: Node, names?: ReadonlySet<string>): boolean {
+  switch (n.t) {
+    case 'arr': case 'call': return true;
+    case 'ref': return n.v.kind !== 'cell' || !!n.v.spill;
+    case 'name': { const name = nameParts(n.v).name.toUpperCase(); return !!names?.has(name) || (names instanceof BlockNames && names.arrays.has(name)); }
+    case 'neg': case 'pct': return canGiveBlock(n.x, names);
+    case 'bin': return canGiveBlock(n.l, names) || canGiveBlock(n.r, names);
+    case 'fn':
+      // (those that hand back one of what they are given)
+      if (['IF', 'IFS', 'IFERROR', 'IFNA', 'SWITCH', 'CHOOSE'].includes(n.name)) return n.args.some((a) => canGiveBlock(a, names));
+      // (a call to a name's LAMBDA, or to a function not known here, can as well)
+      if (GIVES_BLOCK.has(n.name) || DYNAMIC_FUNCTIONS.has(n.name) || !BUILT_IN.has(n.name)) return true;
+      return n.args.some((a, k) => (['TRANSPOSE', 'ROW', 'COLUMN'].includes(n.name) || takesOneValue(n.name, k)) && canGiveBlock(a, names));
+    default: return false;
   }
 }
 
@@ -86,14 +145,14 @@ function tree(text: string): Node | null {
   try { return parseFormula(text); } catch { return null; }
 }
 
-/** A formula from a file that doesn't mark it as a dynamic array formula, with @ where Excel would show one. `names`: those that stand for blocks (namesOfBlocks). */
-export function legacyFormula(text: string, names?: ReadonlySet<string>): string {
+/** A formula from a file that doesn't mark it as a dynamic array formula, with @ where Excel would show one. `names`: those that stand for blocks (namesOfBlocks). `by`: the program whose rules say which arguments are worked out as arrays. */
+export function legacyFormula(text: string, names?: ReadonlySet<string>, by: 'excel' | 'calc' = 'excel'): string {
   // only a block (A1:B9, A:A, 1:3), a spill (A1#) or a name for one can take an @, and the first two are written with : or #
   if (!text.includes(':') && !text.includes('#') && !(names?.size && tokens(text)?.all.some((t) => t.t === 'name' && names.has(nameParts(t.v).name.toUpperCase())))) return text;
   const t = tree(text);
   if (!t) return text;
   const marks: number[] = [];
-  valueBlocks(t, true, marks, true, false, false, false, names);
+  valueBlocks(t, true, marks, by, false, false, false, names);
   if (!marks.length) return text;
   const toks = tokens(text);
   if (!toks) return text;
@@ -111,10 +170,12 @@ export function needsDynamic(text: string): boolean { return isDynamicWith(text,
 /** needsDynamic, in a workbook with these names that stand for blocks, in capitals (=SUM(ROW(data))). */
 export function isDynamicWith(text: string, names: ReadonlySet<string> | undefined): boolean {
   const toks = tokens(text);
-  if (!toks) return false;
+  // (one that can't be split: also one before a function of its own, =@TRANSPOSE(Table1[Qty]))
+  if (!toks) return hasSingleInCall(text) || /^=?\s*@\s*[A-Z][A-Z.]*\(/i.test(text);
   if (toks.all.some((t) => (t.t === 'fn' && DYNAMIC_FUNCTIONS.has(t.v)) || (t.t === 'ref' && t.v.spill))) return true;
   const t = tree(text);
-  if (!t) return false;
+  // (one this program can't take apart, a union in brackets say, may have its @ on a block)
+  if (!t) return toks.all.some((k, i, all) => k.t === 'op' && k.v === '@' && signAt(all, i, 0, all.length));
   const marks: number[] = [];
   valueBlocks(t, true, marks, false, false, false, false, names);
   return marks.length > 0;
@@ -133,9 +194,12 @@ function writesBlock(text: Node): boolean {
   return false;
 }
 
+/** Names in capitals: the ones that stand for blocks of cells, and beside them those that give an array worked out. */
+export class BlockNames extends Set<string> { readonly arrays = new Set<string>(); }
+
 /** The names that stand for more than one cell, in capitals: a block, OFFSET with a height or width or from a block, INDIRECT with a : in its text ("A1:A"&B1), or another such name. */
-export function namesOfBlocks(names: readonly { name: string; formula: string }[]): Set<string> {
-  const out = new Set<string>(), users = new Map<string, string[]>(), todo: string[] = [];
+export function namesOfBlocks(names: readonly { name: string; formula: string }[]): BlockNames {
+  const out = new BlockNames(), users = new Map<string, string[]>(), todo: string[] = [];
   for (const { name, formula } of names) {
     const low = name.toUpperCase();
     let n = tree(formula);
@@ -147,6 +211,13 @@ export function namesOfBlocks(names: readonly { name: string; formula: string }[
     else if (n?.t === 'name') { const of = nameParts(n.v).name.toUpperCase(), list = users.get(of); if (list) list.push(low); else users.set(of, [low]); }
   }
   for (let k = 0; k < todo.length; k++) if (!out.has(todo[k])) { out.add(todo[k]); for (const user of users.get(todo[k]) ?? []) if (!out.has(user)) todo.push(user); } // bounded: each name is added once by the name it stands for
+  // (then those that give arrays: {1,2}, A1:A3*2, SEQUENCE(3), or what such a name gives)
+  let left = names.flatMap(({ name, formula }) => { const n = out.has(name.toUpperCase()) ? null : tree(formula); return n ? [{ low: name.toUpperCase(), n }] : []; });
+  for (let more = true, k = 0; more && k < 20; k++) { // bounded: names of names of names, twenty deep
+    const was = left.length;
+    left = left.filter((x) => { const is = canGiveBlock(x.n, out); if (is) out.arrays.add(x.low); return !is; });
+    more = left.length < was;
+  }
   return out;
 }
 
@@ -183,6 +254,29 @@ function boundTokens(all: Token[], builtIn: (name: string) => boolean): Set<numb
     return at.length === 1 && all[at[0]].t === 'name' ? at[0] : null;
   };
   const nameOf = (i: number) => (all[i] as { v: string }).v.toUpperCase();
+  /** Whether these tokens are a LAMBDA not called there, a name of one, or IF, IFS, CHOOSE, SWITCH or IFNA picking from such: IF(A1, LAMBDA(x, x), f); or a LET that gives one. */
+  const isLambda = (from: number, to: number, bound: ReadonlyMap<string, boolean>): boolean => {
+    let lo = next(from), hi = to;
+    const shrink = () => { while (hi > lo && all[hi - 1].t === 'ws') hi--; }; // bounded: one token less each time
+    shrink();
+    while (all[lo]?.t === '(' && close.get(lo) === hi - 1) { lo = next(lo + 1); hi--; shrink(); } // bounded: one pair of brackets less each time
+    const t = all[lo];
+    if (t?.t === 'name') return hi === lo + 1 && bound.get(t.v.toUpperCase()) === true;
+    if (t?.t !== 'fn') return false;
+    const name = t.v.toUpperCase(), o = next(lo + 1);
+    if (close.get(o) !== hi - 1) return false;
+    if (name === 'LAMBDA') return true;
+    if (name === 'LET') {
+      const cuts = [o, ...commas.get(o)!, hi - 1], scope = new Map(bound), arg = (k: number) => [cuts[k] + 1, cuts[k + 1]] as const;
+      for (let k = 0; k + 2 < cuts.length - 1; k += 2) { const n = nameIn(...arg(k)); if (n !== null) scope.set(nameOf(n), isLambda(...arg(k + 1), scope)); }
+      return cuts.length > 3 && isLambda(...arg(cuts.length - 2), scope);
+    }
+    const either = name === 'IFNA';
+    if (!either && name !== 'IF' && name !== 'IFS' && name !== 'CHOOSE' && name !== 'SWITCH') return false;
+    // (the first argument of the others is a condition or an index)
+    const cuts = [...(either ? [o] : []), ...commas.get(o)!, hi - 1];
+    return cuts.slice(1).some((e, k) => isLambda(cuts[k] + 1, e, bound));
+  };
   /** `bound`: the names given here, and whether each holds a LAMBDA. */
   const walk = (lo: number, hi: number, bound: ReadonlyMap<string, boolean>): void => {
     for (let i = lo; i < hi; i++) {
@@ -203,8 +297,7 @@ function boundTokens(all: Token[], builtIn: (name: string) => boolean): Set<numb
             // (a LET's name counts from the argument after its value)
             if (fn === 'LET' && k % 2 === 1) {
               const n = nameIn(...args[k - 1]);
-              const v = all[next(a)];
-              if (n !== null) scope.set(nameOf(n), v?.t === 'fn' && v.v.toUpperCase() === 'LAMBDA');
+              if (n !== null) scope.set(nameOf(n), isLambda(a, b, scope));
             }
           });
           i = c;
@@ -220,8 +313,9 @@ function boundTokens(all: Token[], builtIn: (name: string) => boolean): Set<numb
 }
 
 /** The tokens (by place in `all`) that are names bound by LET or LAMBDA in this formula. */
-export function boundNameTokens(all: Token[]): Set<number> {
-  return boundTokens(all, (n) => BUILT_IN.has(n));
+/** `held`: a call is of such a name only where the name holds a LAMBDA, as it is worked out: Scale(2) in LET(Scale, 3, Scale(2)) is the workbook's Scale. */
+export function boundNameTokens(all: Token[], held = false): Set<number> {
+  return boundTokens(all, (n) => held || BUILT_IN.has(n));
 }
 
 /**
@@ -232,33 +326,113 @@ export function boundNameTokens(all: Token[]): Set<number> {
  */
 export function fileFormula(text: string, dynamic: boolean, /** Excel's own functions this program doesn't have (capitals). */ excelOnly?: ReadonlySet<string>): string {
   const toks = tokens(text);
-  const t = tree(text);
-  if (!toks || !t) {
-    // a formula this program can't take apart (a union in brackets, say): written as it is, with
-    // @( … ) as Excel spells it (SINGLE in a dynamic array formula, left out in an old-style one),
-    // outside text in quotes and quoted sheet names (a table's [@Column] has no bracket after its @)
-    const raw = text.startsWith('=') ? text.slice(1) : text;
-    return raw.split(/("(?:[^"]|"")*"|'(?:[^']|'')*')/).map((p, i) => (i % 2 ? p : p.replace(/@\s*\(/g, dynamic ? '_xlfn.SINGLE(' : '('))).join('');
-  }
+  const asTyped = () => {
+    // a formula that can't even be split into its parts: written as it is, with
+    // @ as Excel spells it (SINGLE in a dynamic array formula, left out in an old-style one),
+    // outside text in quotes, quoted sheet names and a table's brackets ([@Column])
+    return singlesTyped(text.startsWith('=') ? text.slice(1) : text, dynamic);
+  };
+  if (!toks) return asTyped();
+  // (one this program can split but not take apart, a union in brackets say, is written from its parts all the same)
   const all = toks.all;
   // (the names LET and LAMBDA give, where they hold; none for a formula nested too deep to follow, which Excel's limit of 64 levels never reaches)
   let bound: Set<number>;
   try { bound = boundTokens(all, (n) => BUILT_IN.has(n) || !!excelOnly?.has(n)); } catch { bound = new Set(); }
-  return written(all, 0, all.length, dynamic, bound);
+  // (nor is one with brackets nested too deep to write)
+  try { return written(all, 0, all.length, dynamic, bound, closings(all)); } catch { return asTyped(); }
 }
 
+/** Whether the character at i of a formula that can't be split is an @ of its own: one right after a name, as in an email address, is not. */
+const isSingleAt = (raw: string, i: number): boolean => raw[i] === '@' && !(i > 0 && /[\p{L}\p{N}_.)\]]/u.test(raw[i - 1]));
+
+/** Where each text in quotes, table's bracket, list in braces and ( that is closed ends, by its start, in a formula that can't be split. */
+function closedEnds(raw: string): Map<number, number> {
+  const n = raw.length;
+  const ends = new Map<number, number>(), round: number[] = [];
+  for (let i = 0; i < n;) {
+    const c = raw[i];
+    let e = i + 1;
+    if (c === '"' || c === "'") {
+      for (;;) { const q = raw.indexOf(c, e); if (q < 0) { e = n; break; } e = q + 1; if (raw[e] !== c) break; e++; } // bounded: e goes up to n
+      ends.set(i, e);
+    } else if (c === '[') {
+      // (in it, ' says the next character is one of a column's name)
+      for (let d = 1; e < n && d; e++) { if (raw[e] === "'") e++; else if (raw[e] === '[') d++; else if (raw[e] === ']') d--; }
+      ends.set(i, e = Math.min(e, n));
+    } else if (c === '{') { while (e < n && raw[e] !== '}') { if (raw[e] === '"') { const q = raw.indexOf('"', e + 1); if (q < 0) { e = n; break; } e = q; } e++; }
+      ends.set(i, e = Math.min(e + 1, n));
+    } else if (c === '(') round.push(i);
+    else if (c === ')') { const from = round.pop(); if (from !== undefined) ends.set(from, e); }
+    i = e;
+  }
+  return ends;
+}
+
+/** Whether a formula that can't be split has an @ in brackets, as in SUM(@Table1[Qty]): the old way it would go over the whole column there, not take one value. */
+function hasSingleInCall(raw: string): boolean {
+  if (!raw.includes('@')) return false;
+  const ends = closedEnds(raw);
+  let deep = 0;
+  for (let i = 0; i < raw.length;) {
+    const c = raw[i];
+    if (c === '"' || c === "'" || c === '[' || c === '{') { i = Math.max(i + 1, ends.get(i) ?? raw.length); continue; }
+    if (c === '(') deep++; else if (c === ')') deep--; else if (deep > 0 && isSingleAt(raw, i)) return true;
+    i++;
+  }
+  return false;
+}
+
+/** The text of a formula that can't be split into its parts, with each @ before a bracket, a function, a cell or a table's column written as Excel spells it. */
+function singlesTyped(raw: string, dynamic: boolean): string {
+  const n = raw.length, NAME = /[\p{L}\p{N}_.$!:#\\]/u, ends = closedEnds(raw);
+  const write = (lo: number, hi: number, depth: number): string => {
+    let out = '';
+    for (let i = lo; i < hi;) {
+      const c = raw[i];
+      if (c === '"' || c === "'" || c === '[' || c === '{') { const e = Math.min(ends.get(i) ?? hi, hi); out += raw.slice(i, e); i = e; continue; }
+      if (!isSingleAt(raw, i)) { out += c; i++; continue; }
+      let j = i + 1;
+      while (j < hi && /\s/.test(raw[j])) j++;
+      // (@@A1 is @A1)
+      if (j < hi && raw[j] === '@') { i = j; continue; }
+      if (raw[j] === '(') { out += dynamic ? '_xlfn.SINGLE(' : '('; i = j + 1; continue; }
+      // what it is of: a name, a cell or a range, with its sheet, and a function's or a table's brackets
+      // (signs before it too, @-A1)
+      let from = j, open = false;
+      while (from < hi && /[-+\s]/.test(raw[from])) from++;
+      let e = from;
+      while (e < hi && !open) {
+        if (NAME.test(raw[e])) e++;
+        else if (raw[e] === '(' || raw[e] === '[' || (raw[e] === "'" && (e === from || raw[e - 1] === ':')) || (e === from && (raw[e] === '"' || raw[e] === '{'))) { const to = ends.get(e); if (to === undefined || to > hi) open = true; else e = to; } else if (e > from && /^\s+\(/.test(raw.slice(e, e + 20))) e = raw.indexOf('(', e); else break;
+      }
+      if ((!dynamic && (open || e > from)) || depth >= DEEPEST) { i = j; continue; }
+      if (open || e === from) { out += c; i++; continue; }
+      out += `_xlfn.SINGLE(${write(j, e, depth + 1)})`;
+      i = e;
+    }
+    return out;
+  };
+  return write(0, n, 0);
+}
+
+/** Each ( and { with the place of its ) or }. */
+function closings(all: Token[]): Map<number, number> {
+  const out = new Map<number, number>(), round: number[] = [], curly: number[] = [];
+  all.forEach((k, i) => {
+    if (k.t === '(') round.push(i); else if (k.t === '{') curly.push(i);
+    else if (k.t === ')' || k.t === '}') { const from = (k.t === ')' ? round : curly).pop(); if (from !== undefined) out.set(from, i); }
+  });
+  return out;
+}
+
+/** The most @ one inside another that are written: far more than Excel's 64 levels. */
+const DEEPEST = 256;
+
 /** End index (inclusive) of the operand of @ starting at token j, and whether it is one bare (...) group. A % after it is of @'s one value (@A1:A3% is SINGLE(A1:A3)%), unless a sign comes first (@-A1%). */
-function operandEnd(all: Token[], j: number, hi: number): { end: number; grouped: boolean } {
+function operandEnd(all: Token[], j: number, hi: number, closing: ReadonlyMap<number, number>): { end: number; grouped: boolean } {
   const skipWs = (k: number) => { while (k < hi && all[k].t === 'ws') k++; return k; };
   const isOp = (tok: Token | undefined, ops: string): boolean => tok?.t === 'op' && ops.includes(tok.v);
-  const match = (k: number, open: string, close: string): number => {
-    let depth = 0;
-    for (let p = k; p < hi; p++) {
-      if (all[p].t === open) depth++;
-      else if (all[p].t === close && --depth === 0) return p;
-    }
-    return k;
-  };
+  const match = (k: number): number => { const p = closing.get(k); return p !== undefined && p < hi ? p : k; };
   let cur = skipWs(j);
   let signed = false;
   while (cur < hi && isOp(all[cur], '-+@')) {
@@ -270,47 +444,58 @@ function operandEnd(all: Token[], j: number, hi: number): { end: number; grouped
   let end = cur;
   if (nx.t === 'fn') {
     const lp = skipWs(cur + 1);
-    if (lp < hi && all[lp].t === '(') end = match(lp, '(', ')');
+    if (lp < hi && all[lp].t === '(') end = match(lp);
   } else if (nx.t === '(') {
-    end = match(cur, '(', ')');
+    end = match(cur);
   } else if (nx.t === '{') {
-    end = match(cur, '{', '}');
+    end = match(cur);
   }
   let grouped = cur === j && nx.t === '(' && end > j;
   for (;;) {
     const next = skipWs(end + 1);
-    if (next < hi && all[next].t === '(' && (nx.t === 'fn' || nx.t === '(')) { end = match(next, '(', ')'); grouped = false; continue; }
+    if (next < hi && all[next].t === '(' && (nx.t === 'fn' || nx.t === '(')) { end = match(next); grouped = false; continue; }
     if (signed && next < hi && isOp(all[next], '%')) { end = next; grouped = false; continue; }
     break;
   }
   return { end, grouped };
 }
 
+/** Whether the @ at i is a sign before a value: right after no other value ("user@example.com"), and with one after it. */
+function signAt(all: Token[], i: number, lo: number, hi: number): boolean {
+  let n = i + 1;
+  while (n < hi && all[n].t === 'ws') n++;
+  if (n >= hi) return false;
+  const before = i > lo ? all[i - 1] : undefined, after = all[n];
+  if (before && (before.t === 'op' ? before.v === '%' : !['ws', '(', '{', ',', ';'].includes(before.t))) return false;
+  return after.t === 'op' ? '-+@'.includes(after.v) : ![')', '}', ',', ';'].includes(after.t);
+}
+
 /** Tokens lo to hi of a formula as Excel saves them (fileFormula); `bound`: LET's and LAMBDA's names among them. */
-function written(all: Token[], lo: number, hi: number, dynamic: boolean, bound: ReadonlySet<number>): string {
+function written(all: Token[], lo: number, hi: number, dynamic: boolean, bound: ReadonlySet<number>, closing: ReadonlyMap<number, number>, deep = 0): string {
+  if (deep > DEEPEST) throw new Error('nested too deep');
   const out: string[] = [];
   for (let i = lo; i < hi; i++) {
     const tok = all[i];
-    if (tok.t === 'op' && tok.v === '@') {
+    // (an @ between two things, as in an email address, or with nothing after it is no operator: kept as typed)
+    if (tok.t === 'op' && tok.v === '@' && signAt(all, i, lo, hi)) {
       if (!dynamic) continue;
       // @ applies to the full unary operand that follows (a reference, name, array constant,
       // bracketed expression, unary +/-/@, or function call with any postfix call), not to a % after it
       let j = i + 1;
       while (j < hi && all[j]?.t === 'ws') j++;
-      const nx = j < hi ? all[j] : undefined;
-      if (!nx) continue;
-      const { end, grouped } = operandEnd(all, j, hi);
+      const { end, grouped } = operandEnd(all, j, hi, closing);
       // (@ on brackets, as SINGLE(x) is read back as @(x): SINGLE's own brackets are enough, so a
       // save doesn't add a pair each time; not round a union, A1,B1, which they would make two arguments)
       const group = grouped ? all.slice(j + 1, end) : null;
       const union = !!group && topLevelComma(group);
-      out.push('_xlfn.SINGLE(' + (group && !union ? written(all, j + 1, end, dynamic, bound) : written(all, j, end + 1, dynamic, bound)) + ')');
+      out.push('_xlfn.SINGLE(' + (group && !union ? written(all, j + 1, end, dynamic, bound, closing, deep + 1) : written(all, j, end + 1, dynamic, bound, closing, deep + 1)) + ')');
       i = end;
       continue;
     }
     if (tok.t === 'ref' && tok.v.spill) { out.push(`_xlfn.ANCHORARRAY(${untokenize([{ ...tok, v: { ...tok.v, spill: false } }])})`); continue; }
     if (bound.has(i)) { out.push('_xlpm.' + tok.s); continue; }
-    out.push(tok.t === 'ref' ? untokenize([tok]) : tok.s);
+    // (a ; between arguments, as some countries' Excel shows them, is a , in every file)
+    out.push(tok.t === 'ref' ? untokenize([tok]) : tok.t === ',' ? ',' : tok.s);
   }
   return out.join('');
 }
@@ -333,10 +518,9 @@ function topLevelComma(toks: { t: string; v?: unknown }[]): boolean {
  */
 export function readFileFormula(text: string): string {
   const { masked, unmask } = maskParts(text);
-  let f = masked.replace(/_xlfn\.|_xlws\.|_xlpm\./g, '');
+  // (only as Excel writes them, with _xlfn.: a LAMBDA of the workbook's own can be named SINGLE or ANCHORARRAY)
   // (what the brackets hold, then whether it is a cell, so no character is tried in two places)
-  f = f.replace(/\bANCHORARRAY\(([^()]*)\)/gi, (all, inside: string) => (/^(?:\u0001\d+\u0002!?|[\p{L}\p{M}\p{Nd}_.]+!)?\$?[A-Za-z]{1,3}\$?\d+$/u.test(inside.trim()) ? `${inside.trim()}#` : all));
-  // (SINGLE itself, not a name ending in it: A.SINGLE(1) stays)
-  f = f.replace(notAfter(/SINGLE\(/gi, /[\p{L}\p{M}\p{Nd}_.]/u), '@(');
+  let f = masked.replace(/_xlfn\.ANCHORARRAY\(([^()]*)\)/gi, (all, inside: string) => (/^(?:\u0001\d+\u0002!?|[\p{L}\p{M}\p{Nd}_.]+!)?\$?[A-Za-z]{1,3}\$?\d+$/u.test(inside.trim()) ? `${inside.trim()}#` : all));
+  f = f.replace(/_xlfn\.SINGLE\(/gi, '@(').replace(/_xlfn\.|_xlws\.|_xlpm\./g, '');
   return '=' + unmask(f);
 }

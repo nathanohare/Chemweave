@@ -105,23 +105,27 @@ export function declaresEntities(text: string): boolean {
 
 // (one of the reader's own refusals: a file that declares entities is refused, never read in part)
 const doctypeRefused = () => new PartRefused('This file declares XML entities, which are not allowed.');
+/** Text that ends inside a comment, a CDATA section or a processing instruction, as one cut off while it was copied does. */
+const cutOff = () => new PartCutOff('This file ends inside a comment or a similar part that is never closed.');
 
 /**
  * Where the DOCTYPE starting at `lt` ends (the index of its closing '>'), its internal subset stepped
  * over with the quoted values, comments and processing instructions in it; -1 when it is never closed.
- * Each internal subset is added to `subsets`, when given.
+ * Each internal subset is added to `subsets`, when given, without its comments and processing instructions
+ * (a space stands for each, so what is either side of one is never joined).
  */
 function doctypeEnd(text: string, lt: number, subsets?: string[]): number {
   let i = lt + 9, inSubset = false, subsetAt = -1;
+  const said: string[] = [];
   while (i < text.length) {
     const c = text[i];
     if (inSubset) {
-      if (c === ']') { inSubset = false; subsets?.push(text.slice(subsetAt, i)); }
+      if (c === ']') { inSubset = false; if (subsets) { said.push(text.slice(subsetAt, i)); subsets.push(said.join(' ')); said.length = 0; } }
       else if (c === '"' || c === "'") { const q = text.indexOf(c, i + 1); if (q < 0) return -1; i = q; }
       // (a comment or processing instruction in the subset is stepped over whole: a quote or "]" in
       // one is its text)
-      else if (text.startsWith('<!--', i)) { const q = text.indexOf('-->', i + 4); if (q < 0) return -1; i = q + 2; }
-      else if (text.startsWith('<?', i)) { const q = text.indexOf('?>', i + 2); if (q < 0) return -1; i = q + 1; }
+      else if (text.startsWith('<!--', i)) { const q = text.indexOf('-->', i + 4); if (q < 0) return -1; if (subsets) said.push(text.slice(subsetAt, i)); i = q + 2; subsetAt = q + 3; }
+      else if (text.startsWith('<?', i)) { const q = text.indexOf('?>', i + 2); if (q < 0) return -1; if (subsets) said.push(text.slice(subsetAt, i)); i = q + 1; subsetAt = q + 2; }
     } else if (c === '[') { inSubset = true; subsetAt = i + 1; }
     else if (c === '>') return i;
     i++;
@@ -144,10 +148,10 @@ function cutDoctypes(text: string, subsets?: string[]): string {
   let from = 0, at = 0;
   for (let lt = text.indexOf('<', at); lt >= 0; lt = text.indexOf('<', at)) {
     const next = text[lt + 1];
-    if (next === '?') { const e = text.indexOf('?>', lt + 2); if (e < 0) throw refuse(); at = e + 2; continue; }
+    if (next === '?') { const e = text.indexOf('?>', lt + 2); if (e < 0) throw cutOff(); at = e + 2; continue; }
     if (next !== '!') { at = lt + 1; continue; }
-    if (text.startsWith('<!--', lt)) { const e = text.indexOf('-->', lt + 4); if (e < 0) throw refuse(); at = e + 3; continue; }
-    if (text.startsWith('<![CDATA[', lt)) { const e = text.indexOf(']]>', lt + 9); if (e < 0) throw refuse(); at = e + 3; continue; }
+    if (text.startsWith('<!--', lt)) { const e = text.indexOf('-->', lt + 4); if (e < 0) throw cutOff(); at = e + 3; continue; }
+    if (text.startsWith('<![CDATA[', lt)) { const e = text.indexOf(']]>', lt + 9); if (e < 0) throw cutOff(); at = e + 3; continue; }
     if (/^entity/i.test(text.slice(lt + 2, lt + 8))) throw refuse();
     if (!/^doctype/i.test(text.slice(lt + 2, lt + 9))) { at = lt + 2; continue; }
     parts.push(text.slice(from, lt));
@@ -307,6 +311,9 @@ export class PartRefused extends Error {}
 
 /** A part refused only for being nested deeper than partNestingLimit(): it may be whole all the same. */
 export class PartTooDeep extends PartRefused {}
+
+/** A part refused only because a comment, a CDATA section or a processing instruction in it is never closed. */
+export class PartCutOff extends PartRefused {}
 
 /** The error for a part nested deeper than partNestingLimit(): `name` cannot be read, it has `what` (parts, objects) nested too deep. */
 export const partTooDeep = (name: string, what = 'parts') => new PartTooDeep(`${name} cannot be read: it has ${what} nested more than ${partNesting.toLocaleString('en-US')} levels deep.${partNesting < MAX_PART_NESTING ? ` (On the command line, --max-nesting sets a deeper limit, up to ${MAX_PART_NESTING.toLocaleString('en-US')}.)` : ''}`);

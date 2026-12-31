@@ -185,6 +185,7 @@ const GAUSSIAN_SOLVENTS: Record<string, string> = {
   ccl4: 'CarbonTetraChloride', cs2: 'CarbonDiSulfide', mecn: 'Acetonitrile', ch3cn: 'Acetonitrile', meno2: 'NitroMethane', phno2: 'NitroBenzene',
   h2o: 'Water', dioxane: '1,4-Dioxane', ethylacetate: 'EthylEthanoate', isopropanol: '2-Propanol',
   ether: 'DiethylEther', et2o: 'DiethylEther', hexane: 'n-Hexane', pentane: 'n-Pentane', octanol: 'n-Octanol',
+  trifluorotoluene: 'a,a,a-TriFluoroToluene', benzotrifluoride: 'a,a,a-TriFluoroToluene', phcf3: 'a,a,a-TriFluoroToluene',
 };
 
 /** The solvent as Gaussian spells it: a short name of ORCA's is written out, any other name is as typed. */

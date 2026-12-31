@@ -86,7 +86,9 @@ export function placeLabelCharge(label: string, atoms: { z: number; charge: numb
   // (a borate keeps its hydrogens, the BH3 of CH2BH3 −)
   // (on the first atom, an N or O joined to the rest with no room for them all, the NHMe of N-methylacetamide's anion)
   const full = at === 0 && charge === -1 && (m.z === 7 || m.z === 8) && used[0] + (m.hCount ?? 0) > (m.z === 7 ? 2 : 1);
-  if ((at !== 0 || full) && m.hCount && m.z !== 5 && m.z !== 13) m.hCount -= 1;
+  // (nor does a carbon a bond short lose one, the CH of MeO2CCHCO2Me −: the charge is in the place of its fourth bond)
+  const short = m.z === 6 && Math.ceil(used[at] - 1e-6) + (m.hCount ?? 0) === 3;
+  if (charge < 0 && (at !== 0 || full) && m.hCount && m.z !== 5 && m.z !== 13 && !short) m.hCount -= 1;
   m.charge += charge;
   return at;
 }
@@ -144,8 +146,9 @@ export function signIsTheTexts(text: string, bare: string, charge: number, ext: 
   // (sulfate alone is read whole with its two charges, one on each of two oxygens, which one atom's −2 is not)
   const beside = withLabelCharge(plain, bare, charge, ext);
   // (a first atom full with its written hydrogens, the CH2 of CH2CO2−, passes the charge on: the same
-  // species either way, and the sign stays in the text, as it was typed)
-  const passed = !!plain.atoms[0].hCount && beside.atoms[0].charge === plain.atoms[0].charge;
+  // species either way, and the sign stays in the text, as it was typed; and so does the + of an
+  // ammonium at the other end, Me2NCH2CH2NMe3+)
+  const passed = (!!plain.atoms[0].hCount || charge === 1) && beside.atoms[0].charge === plain.atoms[0].charge;
   if ((ext > 0 || Math.abs(charge) === 1) && !passed && species(typed) === species(beside)) return false;
   // (a file that says which atom joins the rest has the charge on that one where the text has it there: NN+ with its + on the first N or on the second)
   const known = joined && inner.filter((x) => x[2]).length === 1;

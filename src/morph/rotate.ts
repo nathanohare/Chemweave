@@ -583,7 +583,9 @@ export function setupTurn(A: MScene, Bdrawn: MScene, SA: MScene | null, SB: MSce
   const guided = !!(SA && SB);
   const sa = SA ?? A, sb = SB ?? Bdrawn;
   const [solid, how] = given && !guided ? [given, 'your pairing'] : pairSolid(sa, sb);
-  const fit = fitFrom(sa, sb, solid);
+  // (an atom in both drawings, of a structure that only stands beside the one redrawn, is where it was: no part of the turn)
+  const turning: NodeMap = guided ? solid : new Map([...solid].filter(([a, b]) => a !== b));
+  const fit = fitFrom(sa, sb, turning);
   // (a turn can't be measured from one or two atoms: say so rather than report a measured 0°)
   if (fit.n < 3) throw new TurnError('fewer than three of the paired atoms have 3-D positions in both poses');
   let pairs: NodeMap, toPose: NodeMap;
@@ -615,7 +617,7 @@ export function setupTurn(A: MScene, Bdrawn: MScene, SA: MScene | null, SB: MSce
     axis: fit.axis,
     rmsd: fit.rmsd,
     reflected: fit.reflected,
-    measured: `${solid.size} atoms paired by ${how}`,
+    measured: `${turning.size} atoms paired by ${how}`,
     notTurning,
   };
   return { setup: { pairs, guide: g, note }, B };

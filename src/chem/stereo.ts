@@ -46,7 +46,7 @@ export function stereoSense(b: Bond): StereoSense | null {
 
 /**
  * The atom a stereo bond describes, or null for an ordinary bond. A wedge describes the atom at
- * its narrow end (where it starts). Plain bold, hashed and dashed bonds have no narrow end, so,
+ * its narrow end (where it starts). Plain bold, hashed, dashed and wavy bonds have no narrow end, so,
  * as in ChemDraw, they describe whichever end can be a stereocentre: where the bond starts,
  * unless only the other end has three or more bonds. An end that has them only by the hydrogens drawn
  * on it gives way to one that has them without, so the bond says the same with them shown or hidden. An end with an
@@ -55,7 +55,7 @@ export function stereoSense(b: Bond): StereoSense | null {
  */
 export function stereoAnchor(doc: Doc, b: Bond): number | null {
   if (!stereoSense(b)) return null;
-  if (isWedge(b.display) || b.display === 'wavy') return b.a1;
+  if (isWedge(b.display)) return b.a1;
   const rank = (id: number) => centreRank(doc, id) || (labelledCentre(doc, id, b) ? 2 : 0);
   const start = rank(b.a1);
   return rank(b.a2) > start && !(start && doc.atoms.get(b.a2)?.hDot) ? b.a2 : b.a1;
@@ -115,7 +115,7 @@ export function centreRank(doc: Doc, id: number): 0 | 1 | 2 {
   return others + masses.size >= 3 && !alike ? 2 : 1;
 }
 /** Elements whose three bonds and lone pair hold still: P, S, As, Se, Sb and Te. */
-const PYRAMIDAL = new Set([15, 16, 33, 34, 51, 52]);
+export const PYRAMIDAL: ReadonlySet<number> = new Set([15, 16, 33, 34, 51, 52]);
 /** Whether an atom's double bond goes on to another at its far end, as an allene's. */
 const endsAllene = (doc: Doc, id: number): boolean => (doc.adj.get(id) ?? []).some((bid) => {
   const b = doc.bonds.get(bid)!, o = b.a1 === id ? b.a2 : b.a1;
@@ -669,7 +669,7 @@ export const GENERIC_RULE: GenericRule = 'undecided';
  * group itself. Both V2000 and V3000 molfiles (more than 999 atoms) are probed.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function stereoTags(RDKit: any, molblock: string, skip: readonly number[] = [], generic: GenericRule = GENERIC_RULE, groups: readonly [number, string][] = []): StereoTags {
+export function stereoTags(RDKit: any, molblock: string, skip: readonly number[] = [], generic: GenericRule = GENERIC_RULE, groups: readonly [number, string][] = [], /** Called between the readings of a structure with undefined groups, which can be many. */ beat: () => void = () => {}): StereoTags {
   const high = readTags(RDKit, molblock, skip);
   if (generic === 'highest' || !high.ok) return high;
   const table = readCtab(molblock);
@@ -678,7 +678,7 @@ export function stereoTags(RDKit: any, molblock: string, skip: readonly number[]
   if (!high.atoms.length && !high.bonds.length && !high.undecided?.length && new Set(groups.map(([, name]) => name)).size < 2) return high;
   let blocks: { all: string[]; hydrogen: string | null };
   try {
-    blocks = probeBlocks(table, groups);
+    blocks = probeBlocks(table, groups, beat);
   } catch (e) {
     if (!(e instanceof V2000Overflow)) throw e;
     // (probes that can't be written can't show that a label holds whatever the group is: a label in a
@@ -697,7 +697,7 @@ export function stereoTags(RDKit: any, molblock: string, skip: readonly number[]
       undecidedBonds: high.bonds.filter(([i]) => !free(i)).map(([i, j]) => [i, j] as [number, number]),
     };
   }
-  const runs = [high, ...blocks.all.map((b) => readTags(RDKit, b, skip)).filter((r) => r.ok)];
+  const runs = [high, ...blocks.all.map((b) => { beat(); return readTags(RDKit, b, skip); }).filter((r) => r.ok)];
   // (R as H: a center it leaves with two alike groups, CH3 and CH2R, is none then, and keeps its label for every other R)
   const bare = blocks.hydrogen === null ? null : readTags(RDKit, blocks.hydrogen, skip);
   const atomLabels = new Map<number, Set<string>>();
@@ -885,7 +885,7 @@ function readV3000(lines: string[]): Ctab | null {
  * two chains that differ further out (CH2CH2OH and CH2CH2CH3), each element is tried with each element bonded to it in the structure on it
  * too, and a carbon with one. `hydrogen`: the copy with every R that can be H made one, or null.
  */
-function probeBlocks(table: Ctab, groups: readonly [number, string][]): { all: string[]; hydrogen: string | null } {
+function probeBlocks(table: Ctab, groups: readonly [number, string][], beat: () => void): { all: string[]; hydrogen: string | null } {
   const generic: number[] = [], elements = new Set<string>();
   const used = new Array<number>(table.atoms.length).fill(0);
   table.atoms.forEach((a, k) => {
@@ -911,6 +911,7 @@ function probeBlocks(table: Ctab, groups: readonly [number, string][]): { all: s
   }
   /** The molfile with each generic atom k made `pick(k)`: an element, and the atoms (Og by default) that fill its free places, all or one of them. */
   const build = (pick: (k: number) => { e: string; heavy: boolean; with?: string; one?: boolean }): string => {
+    beat();
     const sym = new Map<number, string>();
     const added: { x: number; y: number; sym: string; to: number }[] = [];
     for (const k of generic) {
@@ -1060,6 +1061,9 @@ function readTags(RDKit: any, molblock: string, skip: readonly number[]): Stereo
 
 // ------------------------------------------------------------------ what a label says
 
+/** R and S at a phosphorus, sulfur or the like that gives its lone pair to a metal or boron: with that atom as its fourth group, or `free`, as the ligand's on its own (Edit ▸ Settings). */
+export const donorStereo = { free: false };
+
 /** How axial chirality is written: Ra/Sa, or as helicity P/M (Edit ▸ Settings). */
 export const axialStyle = { helicity: false };
 
@@ -1099,10 +1103,13 @@ export function fileStereoText(l: StereoLabel): string {
 
 /** How far right a label with a place of its own starts for `text`: one drawn with parentheses it was placed without, or the other way round, keeps its middle. A label with no text of its own has the place of its descriptor in parentheses. */
 function placedShift(l: StereoLabel, text: string, measure: Measure): number {
-  const d = plainDescriptor(text), placed = l.text || `(${d})`;
+  const d = plainDescriptor(text), placed = placedStereoText(l, text);
   if (l.manual || d === null || plainDescriptor(placed) === null || inParens(placed) === inParens(text)) return 0;
   return (measure(placed, l.size) - measure(text, l.size)) / 2;
 }
+
+/** The text that a stereo label's place is the start of, where `text` is shown: its own, or the worked-out descriptor in parentheses. */
+export const placedStereoText = (l: StereoLabel, text: string | null): string => l.text || (plainDescriptor(text ?? '') === null ? text ?? '' : `(${plainDescriptor(text ?? '')})`);
 
 /** Ra and Sa as helicity, M and P; any other descriptor as it is. */
 const asHelicity = (d: string): string => (d === 'Ra' ? 'M' : d === 'Sa' ? 'P' : d);
@@ -1291,6 +1298,13 @@ export class StereoPlacer {
   /** Atoms within `r` of a point (found through a grid of the drawing, made once). */
   private atomsNear(p: Vec, r: number): number[] {
     const cell = this.doc.style.bondLength;
+    const n = Math.ceil(r / cell);
+    const cx = Math.floor(p.x / cell), cy = Math.floor(p.y / cell);
+    // (a damaged file's bond length of next to nothing has more cells than there are atoms, or so many that i + 1 is i
+    // again and the walk never ends: the atoms are gone through instead)
+    if (!(n <= 20) || !Number.isSafeInteger(Math.abs(cx) + n) || !Number.isSafeInteger(Math.abs(cy) + n)) {
+      return [...this.doc.atoms.values()].filter((a) => Math.hypot(a.x - p.x, a.y - p.y) <= r).map((a) => a.id);
+    }
     if (!this.grid) {
       this.grid = new Map();
       for (const a of this.doc.atoms.values()) {
@@ -1299,8 +1313,6 @@ export class StereoPlacer {
       }
     }
     const out: number[] = [];
-    const n = Math.ceil(r / cell);
-    const cx = Math.floor(p.x / cell), cy = Math.floor(p.y / cell);
     for (let i = cx - n; i <= cx + n; i++) for (let j = cy - n; j <= cy + n; j++) {
       for (const id of this.grid.get(`${i},${j}`) ?? []) {
         const a = this.doc.atoms.get(id)!;
@@ -1668,10 +1680,10 @@ export function setStereoText(doc: Doc, kind: 'a' | 'b', id: number, text: strin
     if (!t) {
       // the typed text goes too, so it isn't shown where the rules can't decide (or haven't yet);
       // the text it was typed over (a file's) comes back
-      if (a.stereoLabel?.manual) doc.updateAtom(id, { stereoLabel: untyped(a.stereoLabel) });
+      if (a.stereoLabel?.manual) doc.updateAtom(id, { stereoLabel: untyped(a.stereoLabel, measure) });
       return;
     }
-    const p = atomStereoPlace(doc, a, t, measure);
+    const p = atomStereoPlace(doc, a.stereoLabel?.manual ? { ...a, stereoLabel: untyped(a.stereoLabel, measure) } : a, t, measure);
     doc.updateAtom(id, { showStereo: true, stereoLabel: { text: t, dx: p.x - a.x, dy: p.y - a.y, size: p.size, italic: p.italic || undefined, manual: true, ...typedOverOf(a.stereoLabel), ...placedFor(a.stereoLabel) } });
   } else {
     const b = doc.bonds.get(id);
@@ -1679,10 +1691,10 @@ export function setStereoText(doc: Doc, kind: 'a' | 'b', id: number, text: strin
     if (!t) {
       // the typed text goes too, so it isn't shown where the rules can't decide (or haven't yet);
       // the text it was typed over (a file's) comes back
-      if (b.stereoLabel?.manual) doc.updateBond(id, { stereoLabel: untyped(b.stereoLabel) });
+      if (b.stereoLabel?.manual) doc.updateBond(id, { stereoLabel: untyped(b.stereoLabel, measure) });
       return;
     }
-    const p = bondStereoPlace(doc, b, t, measure);
+    const p = bondStereoPlace(doc, b.stereoLabel?.manual ? { ...b, stereoLabel: untyped(b.stereoLabel, measure) } : b, t, measure);
     const m = doc.atoms.get(b.a1)!, n = doc.atoms.get(b.a2)!;
     doc.updateBond(id, { showStereo: true, stereoLabel: { text: t, dx: p.x - (m.x + n.x) / 2, dy: p.y - (m.y + n.y) / 2, size: p.size, italic: p.italic || undefined, manual: true, ...typedOverOf(b.stereoLabel), ...placedFor(b.stereoLabel) } });
   }
@@ -1732,9 +1744,13 @@ function typedOverOf(l: StereoLabel | undefined): Pick<StereoLabel, 'typedOver'>
 /** Whether a label typed over this one has a place and size Chemweave gave it (`auto`): when the typing is taken away it follows Settings again. */
 const placedFor = (l: StereoLabel | undefined): Pick<StereoLabel, 'auto'> => (!l || l.auto ? { auto: true } : {});
 
-/** A typed label with its typing taken away: the text it was typed over, or none (review F057). */
-function untyped(l: StereoLabel): StereoLabel {
+/**
+ * A typed label with its typing taken away: the text it was typed over, or none (review F057). It goes back to where it was
+ * before the typing, which moved it by placedShift (a label dragged since keeps what it was dragged by).
+ */
+function untyped(l: StereoLabel, measure: Measure): StereoLabel {
   const { typedOver, manual: _m, fromFile: _f, ...rest } = l;
   void _m; void _f;
-  return { ...rest, text: typedOver?.text ?? '', ...(typedOver?.fromFile ? { fromFile: true } : {}) };
+  const was: StereoLabel = { ...rest, text: typedOver?.text ?? '', ...(typedOver?.fromFile ? { fromFile: true } : {}) };
+  return { ...was, dx: l.dx - placedShift(was, l.text, measure) };
 }

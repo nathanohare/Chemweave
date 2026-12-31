@@ -7,11 +7,11 @@
 // fit its width; a word longer than the width sticks out, as in ChemDraw. Coordinates are in points with
 // the origin at the left end of the first line's baseline, as captions are placed.
 
-import { UNSEEN } from './graphemes';
+import { UNSEEN, midCharacter } from './graphemes';
 import type { Justify, ParaStyle, TabStop, TextFx, TextRun } from '../model';
 import { textFx } from './fx';
 import type { Rect } from '../geom';
-import { formulaRunParts } from '../richtext';
+import { formulaReader } from '../richtext';
 import { fitParas, laidParas, listMarkers, paraCount } from './paragraphs';
 import { fallbackFonts, lineFactor } from './font-standins';
 import { bracketDirs, dirChunks, hasRtl, visualOrder, type Dir } from './bidi';
@@ -125,6 +125,13 @@ export interface Narrow { left: number; right: number; down?: number }
 /** A figure in a line (sitting on the baseline), or a field's text. */
 export type InlineBox = { w: number; ascent: number; descent?: number } | { text: string };
 
+/** Which of a text's lines are drawn as two. */
+export interface Twice { under?: boolean; through?: boolean }
+const twiceOf = (r: TextRun): Twice | undefined => {
+  const under = !!r.underline && (r.ukind === 'double' || r.ukind === 'dbl'), through = !!r.strike && !!r.dstrike;
+  return under || through ? { ...(under ? { under } : {}), ...(through ? { through } : {}) } : undefined;
+};
+
 /** A piece of a line in one style. */
 export interface Glyphs {
   text: string;
@@ -155,6 +162,8 @@ export interface Glyphs {
   underline?: boolean;
   /** A line through the piece (deleted text, while changes are tracked). */
   strike?: boolean;
+  /** Which of its lines are two: a double underline, a double strikethrough. */
+  twice?: Twice;
   /** Background colour behind the piece (a highlighter). */
   highlight?: string;
   /** Character spacing: points added after each character. */
@@ -302,7 +311,7 @@ function inkOf(text: string, size: number, family: string, style: string): [numb
 }
 
 interface Seg {
-  text: string; start: number; size: number; base: number; dy: number; family: string; style: string; color?: string; underline?: boolean; strike?: boolean; highlight?: string;
+  text: string; start: number; size: number; base: number; dy: number; family: string; style: string; color?: string; underline?: boolean; strike?: boolean; twice?: Twice; highlight?: string;
   /** Character spacing: points added after each character. */
   spacing?: number;
   /** Word's character effects it shows (word-look.ts). */
@@ -354,6 +363,7 @@ function segments(runs: TextRun[], defaultSize: number, n: number, sc = SCRIPTS,
   const sizes: number[] = Array.from({ length: n }, () => 0);
   const fams: string[] = Array.from({ length: n }, () => (font ? withStack(font) : FONT_STACK));
   let p = 0, off = 0;
+  const partsOf = formulaReader(runs);
   if (runs.length) { sizes[0] = runs[0].size ?? defaultSize; if (runs[0].font) fams[0] = withStack(runs[0].font); }
   for (const [k, r] of runs.entries()) {
     const from0 = { p, k: segs[p]?.length ?? 0 };
@@ -374,13 +384,13 @@ function segments(runs: TextRun[], defaultSize: number, n: number, sc = SCRIPTS,
       const dy = (r.sub ? base * sc.sub : r.sup ? -base * sc.sup : 0) - (r.raise ?? 0);
       for (const ch of r.text) {
         if (ch === '\n') { off++; p++; if (p < n) { sizes[p] = base; fams[p] = family; } continue; }
-        if (p < n) segs[p].push({ text: ch, start: off, size, base, dy, family, style, color: r.color, underline: r.underline, strike: r.strike, highlight: r.highlight, obj: r.obj });
+        if (p < n) segs[p].push({ text: ch, start: off, size, base, dy, family, style, color: r.color, underline: r.underline, strike: r.strike, twice: twiceOf(r), highlight: r.highlight, obj: r.obj });
         off += ch.length;
       }
       return;
     }
     const from = { p, k: segs[p]?.length ?? 0 };
-    const parts = r.formula && !r.sub && !r.sup ? formulaRunParts(runs, k) : [{ text: r.text, pos: r.sub ? 'sub' : r.sup ? 'sup' : 'base' }];
+    const parts = r.formula && !r.sub && !r.sup ? partsOf(k) : [{ text: r.text, pos: r.sub ? 'sub' : r.sup ? 'sup' : 'base' }];
     for (const part of parts) {
       const small = part.pos !== 'base';
       const size = small ? base * sc.size : base;
@@ -396,13 +406,13 @@ function segments(runs: TextRun[], defaultSize: number, n: number, sc = SCRIPTS,
         // tabs are pieces of their own (their width depends on where they are)
         t.split('\t').forEach((piece, k) => {
           if (k > 0) {
-            segs[p].push({ text: '\t', start: off, size, base, dy, family, style, color: r.color, underline: r.underline, strike: r.strike, highlight: r.highlight, tab: true, w: 0 });
+            segs[p].push({ text: '\t', start: off, size, base, dy, family, style, color: r.color, underline: r.underline, strike: r.strike, twice: twiceOf(r), highlight: r.highlight, tab: true, w: 0 });
             off++;
           }
           if (!piece) return;
           const caps = r.smallCaps || r.allCaps ? capsParts(piece, !!r.smallCaps && !r.allCaps) : [{ text: piece, small: false }];
           for (const c of caps) {
-            segs[p].push({ text: c.text, start: off, size: c.small ? size * SMALL_CAPS : size, base, dy, family, style, color: r.color, underline: r.underline, strike: r.strike, highlight: r.highlight });
+            segs[p].push({ text: c.text, start: off, size: c.small ? size * SMALL_CAPS : size, base, dy, family, style, color: r.color, underline: r.underline, strike: r.strike, twice: twiceOf(r), highlight: r.highlight });
             off += c.text.length;
           }
         });
@@ -702,7 +712,15 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
         if (s0 >= b || x > reach) break;
         // (hidden by a markup view: drawn with no width, a tab too)
         if (s.hide) { if (s.tab) s.w = 0; continue; }
-        if (!s.tab) { x += segWidth(s, Math.max(a, s0) - s0, Math.min(b, s1) - s0); continue; }
+        if (!s.tab) {
+          const from = Math.max(a, s0) - s0, to = Math.min(b, s1) - s0;
+          // (a word far longer than the line is measured only until it is past its end)
+          let past = false;
+          for (let far = 256; reach < Infinity && !past && from + far < to; far *= 2) if (x + segWidth(s, from, from + far) > reach) past = true;
+          if (past) break;
+          x += segWidth(s, from, to);
+          continue;
+        }
         const at = lineLeft + x;
         let stop: TabStop | undefined = stops.find((st) => st.pos > at + 0.01);
         // a hanging indent is a tab stop too (a list's or a reference's number, then a tab)
@@ -716,7 +734,7 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
         }
         // the text after the tab, up to the next tab or the end of the line
         let after = 0, toPoint = -1;
-        for (let j = i + 1; j < pSegs.length; j++) {
+        for (let j = i + 1; stop.kind !== 'left' && j < pSegs.length; j++) {
           const n2 = pSegs[j];
           const t0 = n2.start - paraStart;
           if (t0 >= b) break;
@@ -941,7 +959,10 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
         let lo = from, hi = end;
         while (hi - lo > 1) { const m = (lo + hi) >> 1; if (wide + widthOf(from, m) <= room + 1e-6) lo = m; else hi = m; }
         // (never within a letter and its accents, or a pair)
-        const inOne = (k: number) => k < be && /^(?:[\uDC00-\uDFFF\u200D\uFE0F]|\p{M})/u.test(pText.slice(k, k + 2)) || pText[k - 1] === '\u200D';
+        const inOne = (k: number) => k < be && /^(?:[\uDC00-\uDFFF\u200D\uFE0F]|[\u{1F3FB}-\u{1F3FF}\u{E0020}-\u{E007F}]|\p{M})/u.test(pText.slice(k, k + 2)) || pText[k - 1] === '\u200D' || (k < be && (midFlag(k) || (!flag(k) && midCharacter(pText, k))));
+        // (a flag is two regional indicators, counted from the start of their run: UAX #29, GB12)
+        const flag = (k: number) => k >= w.start && /^\uD83C[\uDDE6-\uDDFF]/.test(pText.slice(k, k + 2));
+        const midFlag = (k: number) => { if (!flag(k)) return false; let n = 0; while (flag(k - 2 * (n + 1))) n++; return n % 2 === 1; };
         while (lo > w.start && inOne(lo)) lo--;
         if (lo > w.start) return lo;
         lo = w.start + 1;
@@ -955,7 +976,8 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
       let be = w.end;
       while (be > at && pText[be - 1] === ' ') be--;
       // (of one still far longer than a line, only that it is)
-      for (let far = 256; !hasTabs && at + far < be; far *= 2) { const body = widthOf(at, at + far); if (body > widest) return { start: at, end: w.end, body, spaces: w.spaces, more: true }; }
+      // (not past a tab, whose width depends on where it starts)
+      for (let far = 256; at + far < be && !(hasTabs && pText.slice(at, at + far).includes('\t')); far *= 2) { const body = widthOf(at, at + far); if (body > widest) return { start: at, end: w.end, body, spaces: w.spaces, more: true }; }
       return { start: at, end: w.end, body: widthOf(at, be), spaces: w.spaces };
     };
     // (a tab is as wide as where it starts on its line makes it: from each new line's start on, they are fitted again)
@@ -1080,6 +1102,7 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
             if (rtl === 'R') g.rtl = true;
             if (s.highlight) g.highlight = s.highlight;
             if (s.strike) g.strike = true;
+            if (s.twice) g.twice = s.twice;
             if (s.spacing) g.spacing = s.spacing;
             if (s.fx) g.fx = s.fx;
             if (f.boxes && s.fx?.noKern) g.unkerned = true;
@@ -1093,6 +1116,7 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
         const g: Glyphs = { text: t, start: paraStart + a, x, w, dy: s.dy, size: s.size, family: s.family, style: s.style, color: s.color, underline: s.underline };
         if (s.highlight) g.highlight = s.highlight;
         if (s.strike) g.strike = true;
+        if (s.twice) g.twice = s.twice;
         if (s.spacing) g.spacing = s.spacing;
         if (s.fx) g.fx = s.fx;
         if (f.boxes && s.fx?.noKern) g.unkerned = true;

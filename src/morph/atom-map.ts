@@ -31,6 +31,8 @@ export interface AtomMap {
   steps: number;
   /** Product atoms with no starting-material atom (from reagents over the arrow, or not matched). */
   unmatched: number;
+  /** Steps too large to pair by how an ester, amide or acetal is made: paired along the bonds only. */
+  byBonds?: number;
   /** Steps that couldn't be paired, with why. */
   errors: string[];
   /** When one step was mapped: the atoms of its starting materials and of its products. Not set: every step was. */
@@ -137,6 +139,7 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
     // the search can take, as the hint is: on a polymer the rules walk every fragment again for every
     // leaving group)
     const large = A.nodes.size * B.nodes.size > MADE_LIMIT || Math.max(A.nodes.size, B.nodes.size) > MADE_SIDE;
+    if (large && !cfg.pairs?.length) out.byBonds = (out.byBonds ?? 0) + 1;
     const mapped = cfg.exact && cfg.pairs ? sameElement(doc, hint) : chemMap(doc, A, B, hint, new Map(cfg.pairs ?? []));
     const own = large || (cfg.exact && cfg.pairs) ? mapped : isomersApart(A, B, mapped, new Set(cfg.pairs?.map(([a]) => a)));
     const known = cfg.pairs?.length || large ? null : acylTransfer(A, B, new Map()) ?? acetal(A, B, new Map());

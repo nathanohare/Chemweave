@@ -14,6 +14,7 @@
 //
 // What can't be matched is listed (cid "") for the user to assign in the review window.
 
+import { maxOf, minOf } from '../io/min-max';
 import { readChemdrawObject } from '../io/chemdraw-object';
 import type { MolFacts } from './chem';
 import { peaks as reportPeaks } from './nmr';
@@ -25,24 +26,28 @@ import type { ImportedSpectrum } from './si-import-apply';
 import { drawingLabels, drawingStructures, type StructureTools } from './si-import-structures';
 import { isAxis, linePlain, numberLine, PAGE_NUMBER, stripDigits, toLines, type DocObject, type Line } from './si-import-read';
 import type { PdfPages } from './si-import-pdf';
-import { guarded, notAfter } from '../regex-behind';
+import { guarded } from '../regex-behind';
 import { twoD } from './spectrum-2d';
 
 // a nucleus or another spectrum type named in a header or title
 // (the mass number in plain or superscript digits: "1H NMR" or "¹H NMR"; decoupled nuclei and dashes as si-import.ts NMR_HEAD)
-const NUCLEUS_SRC = String.raw`(?<mass>[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\s*(?<el>[A-Z][a-z]?)(?:\s*\{\s*(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*)?[A-Z][a-z]?(?:\s*,\s*(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*)?[A-Z][a-z]?)*\s*\})?(?:\s*(?:[-‐‑−]\s*)?|[–—]\s?|\s[–—]\s?(?=NMR\s?[(:]))NMR\b`;
-const TWO_D_SRC = String.raw`\b(?:2D\s+NMR|COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY)\b`;
+const NUCLEUS_SRC = String.raw`(?<mass>[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\s*(?<el>[A-Z][a-z]?)(?:\s*\{\s*(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*)?[A-Z][a-z]?(?:\s*,\s*(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*)?[A-Z][a-z]?)*\s*\})?(?:\s*(?:[-‐‑−]\s*)?|[–—]\s?|\s[–—]\s?(?=(?:NMR|nmr|Nmr)\s?[(:]))(?:NMR|nmr|Nmr)\b`;
+// (the experiments twoD knows, with what is written on to them: gHSQC, edHSQC, HSQCAD)
+const TWO_D_SRC = String.raw`\b(?:2D\s+NMR|(?:g|ed|me|dqf)?(?:COSY|HSQC(?:AD)?|HMBC|HMQC|NOESY|ROESY|TOCSY|HOESY|HETCOR|DOSY|EXSY|INADEQUATE))\b`;
+/** Not the word "inadequate" of a sentence. */
+const noWord = (m: RegExpExecArray): boolean => !/inadequate$/i.test(m[0]) || m[0].endsWith('INADEQUATE');
 const HPLC_SRC = String.raw`\b(?:HPLC|SFC|chromatogram)\b`;
 const IR_SRC = String.raw`\bIR\s+spectrum\b|\bFT-?IR\b`;
 // (a nucleus does not start inside a word or a brace)
-const NUCLEUS = notAfter(new RegExp(NUCLEUS_SRC), /[\w{]/);
+// (with a small "nmr" only as one word, "1H nmr": "Table 2 No nmr data" is prose)
+const NUCLEUS = guarded(new RegExp(NUCLEUS_SRC), (m, s) => (m.index === 0 || !/[\w{]/.test(s[m.index - 1])) && (m[0].endsWith('NMR') || /^\S{1,3}[A-Z]/.test(m[0])));
 // (a lowercase "cosy" or "ir spectrum" too, as HEADER finds them; "2d NMR" is compound 2d's)
-const TWO_D = guarded(new RegExp(TWO_D_SRC, 'i'), (m) => !m[0].startsWith('2d'));
+const TWO_D = guarded(new RegExp(TWO_D_SRC, 'i'), (m) => !m[0].startsWith('2d') && noWord(m));
 const HPLC = new RegExp(HPLC_SRC, 'i');
 const IR = new RegExp(IR_SRC, 'i');
 /** A spectrum's header line (any of the above). */
 export const HEADER = guarded(new RegExp(`${TWO_D_SRC}|${NUCLEUS_SRC}|${HPLC_SRC}|${IR_SRC}`, 'i'),
-  (m, s) => m.groups!.mass === undefined || m.index === 0 || !/[\w{]/.test(s[m.index - 1]));
+  (m, s) => noWord(m) && (m.groups!.mass === undefined || m.index === 0 || !/[\w{]/.test(s[m.index - 1])));
 const OWN_TYPES = ['1H', '13C', '19F', '31P', '11B'];
 const SUPERSCRIPT_DIGITS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
 const plainDigits = (s: string): string => s.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => String(SUPERSCRIPT_DIGITS.indexOf(c)));
@@ -63,8 +68,8 @@ export function typeFromText(text: string): string {
   if (TWO_D.test(text)) {
     if (twoD(text)) return '2D NMR';
     // (a 1-D experiment of another nucleus named with no "NMR", "19F 1D NOESY": its nucleus; else a proton's)
-    // (the first of the nuclei it names that has a type of its own: "400 MHz 19F 1D NOESY" is 19F, not "400M")
-    for (const m of text.matchAll(/(?:^|[^\w{])([\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\s*([A-CE-Z][a-z]?)(?![a-z])/g)) {
+    // (the first of the nuclei it names that has a type of its own: "400 MHz 19F 1D NOESY" is 19F, not "400M"; one decoupled in square brackets before it, "[1H]19F", is not the one seen)
+    for (const m of text.matchAll(/(?:^|[^\w{])([\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\s*([A-CE-Z][a-z]?)(?![a-z]|(?:,\s?[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}[A-Z][a-z]?)?\][\s-]{0,2}(?:1H|13C|19F|31P|11B|¹H|¹³C|¹⁹F|³¹P|¹¹B)(?![A-Za-z]))/g)) {
       const nucleus = `${plainDigits(m[1])}${m[2]}`;
       if (OWN_TYPES.includes(nucleus)) return nucleus;
     }
@@ -387,7 +392,7 @@ function pairedHeaders(objects: DocObject[], known: Set<string>): Map<DocObject,
 /** "1H NMR (CDCl3, 500 MHz)" from a header's pieces of text (as drawn: their own spaces kept). */
 function titleOf(texts: string[]): string {
   const all = texts.join('');
-  const m = /[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*[A-Z][a-z]?(?:\{[^}]*\})?[\s\-‐‑–—−]*NMR\s*\([^)]*\)/.exec(all);
+  const m = /[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*[A-Z][a-z]?(?:\{[^}]*\})?[\s\-‐‑–—−]*(?:NMR|nmr|Nmr)\s*\([^)]*\)/.exec(all);
   if (!m) return '';
   // (to the bracket that closes the header's, after a solvent with brackets of its own: "((CD3)2SO, 500 MHz)")
   const from = m[0].indexOf('('), header = all.slice(m.index, m.index + from + 200), close = headerEnd(header, from);
@@ -413,17 +418,19 @@ function settle(spectra: ImportedSpectrum[]): void {
 // ---------------------------------------------------------------------- PDF
 
 // STEREO (si-import.ts) without its "?", ending the text before the ID, itself not inside a word
-const STEREO_BEFORE = /(?:^|[^\w-])(?:\((?:[RSEZ](?:,\s*[RSEZ])*|rac|RS|DL|D,L|rel|ent|±|[+−-])\)-|(?:rac|rel|ent|DL|D,L)-|\(±\)-)$/;
+const STEREO_BEFORE = /(?:^|[^\w-])(?:\((?:(?:\d{1,2}[a-z]?[′″']{0,2}(?:RS|SR|E\/Z|Z\/E|[RSEZrs])|RS|SR|[RSEZ]|[ap][RS]|[RS][ap]|[MP]|E\/Z|Z\/E|R\/S|S\/R)\*?(?:,\s*(?:\d{1,2}[a-z]?[′″']{0,2}(?:RS|SR|E\/Z|Z\/E|[RSEZrs])|RS|SR|[RSEZ]|[ap][RS]|[RS][ap]|[MP]|E\/Z|Z\/E|R\/S|S\/R)\*?)*|rac|DL|D,L|rel|ent|±|[+−-])\)[-‐‑–—−]|(?:rac|rel|ent|DL|D,L)[-‐‑–—−]){1,2}$/;
+// what follows such a prefix's number where it is a name's own locant: "(2R)-2,3-dihydroxypropanal"
+const NAME_AFTER = /^(?:,\s?\d{1,2}[a-z]?[′']?){1,9}-[A-Za-z([]/;
 const WORDLIKE = /[\w-]/;
 // What says the ID's structure is racemic, written after it (STEREO_AFTER in si-import.ts)
 const STEREO_AFTER_ID = /^(?:[-\s]?\((?:rac|rel|RS|±)\)|-(?:rac|rel))(?![\w-])/;
 const ID_THEN_NUCLEUS = /^\d{1,3}[A-Z]/;
 // (after an ID that is a number only a nucleus that is measured, so that the "3C" of 13C NMR after a 1, or the "00M" of 500 MHz after a 5, is none)
-const NUMBER_THEN_NUCLEUS = /^(?:[123]H|[67]Li|9Be|1[01]B|13C|1[45]N|17O|19F|23Na|27Al|29Si|31P|33S|3[57]Cl|51V|55Mn|57Fe|59Co|63Cu|77Se|79Br|81Br|89Y|9[35](?:Nb|Mo)|103Rh|10[79]Ag|11[13]Cd|11[79]Sn|125Te|127I|129Xe|183W|195Pt|199Hg|20[357](?:Tl|Pb))(?![a-z])/;
+const NUMBER_THEN_NUCLEUS = /^(?:[123]H|[67]Li|9Be|1[01]B|13C|1[45]N|17O|19F|23Na|27Al|29Si|31P|33S|3[57]Cl|45Sc|51V|55Mn|57Fe|59Co|6[35]Cu|77Se|79Br|81Br|89Y|9[35](?:Nb|Mo)|103Rh|10[79]Ag|11[13]Cd|11[79]Sn|125Te|127I|129Xe|133Cs|183W|195Pt|199Hg|20[357](?:Tl|Pb))(?![a-z])/;
 // a figure's, scheme's, table's or page's number written before the place ("Figure S1", "Fig. 2", "page S5"): not an ID
 const NUMBERED_BEFORE = /(?:^|[^\w])(?:Figures?|Figs?\.?|Schemes?|Tables?|Charts?|Pages?|pp?\.)\s*$/i;
 // a nucleus after a number ID, perhaps with a space ("1H NMR", "1 H NMR", "13 C{1H} NMR"): the number is its mass, not an ID
-const NUCLEUS_AFTER = /^\s?[A-Z][a-z]?(?:\s*\{[^}]*\})?[\s\-‐‑–—−]*NMR\b/;
+const NUCLEUS_AFTER = /^\s?[A-Z][a-z]?(?:\s*\{[^}]*\})?[\s\-‐‑–—−]*(?:NMR|nmr|Nmr)\b/;
 
 /**
  * Whether what is at `at`…`end` of a header, a compound's ID written as a nucleus is ("1H" of compounds 1A to 1H, "13C"),
@@ -434,7 +441,7 @@ const NUCLEUS_AFTER = /^\s?[A-Z][a-z]?(?:\s*\{[^}]*\})?[\s\-‐‑–—−]*NMR
 function isNucleus(text: string, at: number, end: number): boolean {
   const cid = text.slice(at, end);
   // (a compound 2D, and "2D NMR of 3A" or "2D 1H–13C HSQC of 3A": two-dimensional)
-  if (/^[1-3]D$/.test(cid) && DIMENSIONS_AFTER.test(text.slice(end, end + 80))) return true;
+  if (/^[1-3]D$/.test(cid) && (DIMENSIONS_AFTER.test(text.slice(end, end + 80)) || DIMENSIONS_OF.test(text.slice(end, end + 80)))) return true;
   if (NUMBER_THEN_NUCLEUS.exec(cid)?.[0] !== cid) return false;
   const before = text.slice(Math.max(0, at - 40), at), after = text.slice(end, end + 60);
   if (/\{[^{}]*$/.test(before) || NMR_AFTER.test(after) || SPECTRUM_AFTER.test(after)) return true;
@@ -444,11 +451,13 @@ function isNucleus(text: string, at: number, end: number): boolean {
   if (next && NUMBER_THEN_NUCLEUS.test(next[2]) && (EXPERIMENT_AFTER.test(after.slice(next[0].length)) || (!SPACED_DASH.test(next[1]) && (next[2] !== cid || DASH.test(next[1]))))) return true;
   return !!last && NUMBER_THEN_NUCLEUS.test(last[1]) && !SPACED_DASH.test(last[2]) && (last[1] !== cid || DASH.test(last[2]));
 }
-const DIMENSIONS_AFTER = /^[\s-](?:NMR|[Ss]pectr|(?:[a-z]{1,3}|DQF-?)?(?:COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY|DOSY|INADEQUATE|NOE)(?![A-Za-z]))|^\s(?:\d{1,3}[A-Z][^.;]{0,30}|[a-z]{4,14}\s)(?:NMR|COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY|DOSY|INADEQUATE)[^.;]{0,20}\s(?:of|for)\s/;
+/** After "2D", what says that it is two-dimensional: an experiment's name; and, where "of 3A" comes after it too, a comma, two nuclei or DEPT, which a compound 2D has as well ("2D, NMR (400 MHz)", "2D DEPT-135"). */
+const DIMENSIONS_AFTER = /^[\s-](?:NMR|[Ss]pectr|(?:[a-z]{1,3}|DQF-?)?(?:COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY|HOESY|DOSY|INADEQUATE|NOE)(?![A-Za-z]))|^\s(?:\d{1,3}[A-Z][^.;]{0,30}|[a-z]{4,14}\s)(?:NMR|COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY|HOESY|DOSY|INADEQUATE)[^.;]{0,20}\s(?:of|for)\s/;
+const DIMENSIONS_OF = /^,?[\s-]\s?(?:[([]\s?)?(?:(?:\d{1,3}|[¹³⁵⁹]{1,2})?\s?[HCNFP][\s]?[-‐‑–−,\/]\s?(?:\d{1,3}|[¹³⁵⁹]{1,2})?\s?[HCNFP]\s?[)\]]?[\s-])?(?:NMR|[Ss]pectr|(?:[a-z]{1,3}|DQF-?)?(?:DEPT|COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY|DOSY|INADEQUATE|NOE|HETCOR|HOESY|EXSY)(?![A-Za-z]))[^.;]{0,30}\s(?:of|for)\s(?:compounds?\s)?\(?\d/;
 // (each starts past a decoupling in braces, 13C{1H})
-const NMR_AFTER = /^(?:\s*\{[^}]*\})?[\s\-‐‑–—−]*NMR\b/;
+const NMR_AFTER = /^(?:\s*\{[^}]*\})?[\s\-‐‑–—−]*(?:NMR|nmr|Nmr)\b/;
 const SPECTRUM_AFTER = /^(?:\s*\{[^}]*\})?(?:\s*[-‐‑−]\s*|\s+)[Ss]pectr(?:um|a)\b/;
-const EXPERIMENT_AFTER = /^(?:\s*\{[^}]*\})?(?:[-‐‑–−]|\s+)?(?:[a-z]{1,3}|DQF-?)?(?:COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY|DOSY|INADEQUATE|NOE|DEPT|APT)(?![A-Za-z])/;
+const EXPERIMENT_AFTER = /^(?:\s*\{[^}]*\})?(?:[-‐‑–−]|\s+)?(?:[a-z]{1,3}|DQF-?)?(?:COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY|HOESY|DOSY|INADEQUATE|NOE|DEPT|APT)(?![A-Za-z])/;
 const PAIR_AFTER = /^(?:\{[^}]*\})?(\s*(?:[-‐‑–—−,/×&]|\band\b)\s*)(\d{1,3}[A-Z][a-z]?)(?!\w)/;
 const PAIR_BEFORE = /(?:^|[^\w])(\d{1,3}[A-Z][a-z]?)(?:\{[^}]*\})?(\s*(?:[-‐‑–—−,/×&]|\band\b)\s*)$/;
 const DASH = /[-‐‑–—−×]/;
@@ -465,11 +474,16 @@ function idPlaces(text: string, cid: string): number[] {
   for (let at = text.indexOf(cid); at >= 0; at = text.indexOf(cid, at + 1)) {
     const end = at + cid.length;
     const after = end >= text.length || !WORDLIKE.test(text[end]) || (number ? NUMBER_THEN_NUCLEUS : ID_THEN_NUCLEUS).test(text.slice(end)) || STEREO_AFTER_ID.test(text.slice(end));
-    const before = at === 0 || !WORDLIKE.test(text[at - 1]) || STEREO_BEFORE.test(text.slice(Math.max(0, at - 40), at));
+    const before = at === 0 || !WORDLIKE.test(text[at - 1]) || STEREO_BEFORE.test(text.slice(Math.max(0, at - 40), at)) && !NAME_AFTER.test(text.slice(end, end + 60));
     if (after && before && !NUMBERED_BEFORE.test(text.slice(Math.max(0, at - 12), at))) out.push(at);
   }
   return out;
 }
+
+/** What follows a number that is a spectrometer's frequency, or one of several for its nuclei; and one that is a temperature. */
+const FREQUENCY_REST = /^(?:\.\d{1,4})?(?:\s?\/\s?\d{1,4}(?:\.\d{1,4})?){0,4}\s{0,3}M\s?Hz\b/i, TEMPERATURE_REST = /^(?:\.\d{1,3})?\s{0,2}(?:K\b(?!-)|[°º]\s?C\b|℃)/;
+/** A potassium salt's name after a number ("18 K salt", "18 K⁺ salt"), and what comes before a temperature all the same ("at 298 K salt 2", "400 MHz, 298 K complex 2"; the 15 of "298.15 K salt 2"). */
+const K_SALT = /^\s{0,2}K[+⁺]?\s{1,2}(?:salts?|complex(?:es)?|adducts?|enolates?|alkoxides?|phenoxides?|carboxylates?)\b/i, BEFORE_TEMPERATURE = /(?:\bat|=|M\s?Hz\W{0,3})\s*$|\d[.,]$/i;
 
 /** The first compound ID in a header ("2a — 1H NMR…", "1H NMR of 2", "9a13C NMR"). */
 export function findId(text: string, ids: string[]): string {
@@ -481,6 +495,8 @@ export function findId(text: string, ids: string[]): string {
       // not the nucleus itself ("1H", "13C": an ID "1" or "13" must not match there)
       if ((/^[A-Z][a-z]?\b/.test(text.slice(end)) || NUCLEUS_AFTER.test(text.slice(end))) && /^\d+$/.test(cid)) continue;
       if (isNucleus(text, index, end)) continue;
+      // (nor the spectrometer's frequency, "400 MHz", "100.6 MHz" or "400/101/376 MHz", or a temperature, "298 K", "298.15 K" or "25 °C", in an SI with that many compounds; "18 K salt" is a compound's)
+      if (/^\d+$/.test(cid) && (FREQUENCY_REST.test(text.slice(end, end + 60)) || (cid.length > 1 && TEMPERATURE_REST.test(text.slice(end, end + 12)) && !(K_SALT.test(text.slice(end, end + 24)) && !BEFORE_TEMPERATURE.test(text.slice(Math.max(0, index - 12), index)))))) continue;
       if (!best || index < best[0] || (index === best[0] && cid.length > best[1].length)) best = [index, cid];
     }
   }
@@ -529,15 +545,23 @@ function verticalAxis(lines: Line[]): Set<Line> {
   return out;
 }
 
+/** Whether two lines stand one under another: their left ends, right ends or middles at one place. */
+function inColumn(a: Line, b: Line): boolean {
+  const ends = (L: Line): [number, number] => [minOf(L.spans.map((s) => s.x0)), maxOf(L.spans.map((s) => s.x1))];
+  const [a0, a1] = ends(a), [b0, b1] = ends(b);
+  return Math.abs(a0 - b0) <= 2 || Math.abs(a1 - b1) <= 2 || Math.abs(a0 + a1 - b0 - b1) <= 4;
+}
+
 /**
  * Whether the only compound a page still names once an axis's numbers are left out may be one more of the same series:
  * compounds' labels 1, 2 and 3 as far apart as an axis's numbers, and the 4 beside them. The page then names none.
  * More than four numbers are an axis (a 2D spectrum's 1 to 8 ppm), and the label beside them names the spectrum.
  */
-function inSeries(cid: string, ticks: Set<Line>, ids: string[]): boolean {
+function inSeries(cid: string, ticks: Set<Line>, ids: string[], own: Line[]): boolean {
   const values = [...new Set([...ticks].map(linePlain))];
-  // ("4a" goes on after 1, 2 and 3 too)
-  const label = /^(\d+)[a-z]?$/.exec(cid);
+  // ("4a", "4aa", "4A" and "4a′" go on after 1, 2 and 3 too, where they stand under them)
+  const label = /^(\d+)([a-z]{0,3}['’′″]{0,2})$/i.exec(cid);
+  if (label?.[2] && !own.some((L) => [...ticks].some((t) => inColumn(L, t)))) return false;
   if (!label || !values.length || values.length > 4 || !values.every((v) => ids.includes(v))) return false;
   const all = values.map(Number).sort((a, b) => a - b);
   const step = Math.min(...all.slice(1).map((v, i) => v - all[i]));
@@ -598,9 +622,7 @@ export async function pdfSpectra(pdf: PdfPages, plan: ImportPlan, pages: number[
     const pageIds = new Set(lines.filter((L) => !numbers.has(L) && !ticks.has(L)).map((L) => idOfLine(L, ids)).filter(Boolean));
     // ("Compound 4" or "4 in CDCl3" is a label for certain, a bare 4 may be one of the row)
     const [only] = pageIds;
-    if (pageIds.size === 1 && inSeries(only, ticks, ids) && lines.every((L) => numbers.has(L) || ticks.has(L) || idOfLine(L, ids) !== only || linePlain(L) === only)) pageIds.clear();
-    const left = spans.length ? Math.min(...spans.map((s) => s.x0)) : pageLeft + 36;
-    const right = spans.length ? Math.max(...spans.map((s) => s.x1)) : pageLeft + 576;
+    if (pageIds.size === 1 && inSeries(only, ticks, ids, lines.filter((L) => !numbers.has(L) && !ticks.has(L) && idOfLine(L, ids) === only)) && lines.every((L) => numbers.has(L) || ticks.has(L) || idOfLine(L, ids) !== only || linePlain(L) === only)) pageIds.clear();
     // (page numbers and footers, not the spectrum's own axis, which on a full-page spectrum is as low)
     const around = new Set([before, after].flatMap((p) => (p ? p.lines.filter((L) => L.base > 0.9 * p.height).map((L) => stripDigits(linePlain(L))) : [])));
     const bottomText = lines.filter((L) => L.base > 0.9 * height);
@@ -616,7 +638,8 @@ export async function pdfSpectra(pdf: PdfPages, plan: ImportPlan, pages: number[
       const end = next ? next.base - next.size - 2 : pageBottom - 2;
       if (end - top < 60) continue;
       let cut = null;
-      try { cut = await pdf.cut(n, [Math.max(pageLeft, left - 6), top, Math.min(pageLeft + width, right + 6), end]); } catch { cut = null; }
+      // (the page's whole width, trimmed to the ink: a spectrum that is a picture or lines is wider than the page's text)
+      try { cut = await pdf.cut(n, [pageLeft, top, pageLeft + width, end]); } catch { cut = null; }
       if (!cut) continue;
       let cid = title ? findId(title, ids) : '';
       let how = cid ? 'by the ID in its header' : '';

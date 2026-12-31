@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { Doc, type Arrow, type TableData } from '../src/model';
 import { emptyTable } from '../src/table';
 import { readCdxml } from '../src/io/cdxml';
-import { writeCdxml } from '../src/io/cdxml-write';
+import { grayBoxNote, writeCdxml } from '../src/io/cdxml-write';
 import { cdxToCdxml, cdxmlToCdx } from '../src/io/cdx';
 import { writeBatchItem } from '../src/io/batch-convert';
 import { compareDrawings } from '../src/cli/compare';
@@ -196,9 +196,9 @@ describe('Batch Convert', () => {
     const doc = shapeDoc({ kind: 'picture', src: `data:image/svg+xml;base64,${btoa(svg)}` });
     // (the test page has no canvas, so no PNG of the picture can be made)
     for (const format of ['cdxml', 'cdx'] as const) {
-      let missed = 0;
-      await writeBatchItem({ name: 'x', doc } as never, format, 300, false, (n) => { missed += n; });
-      expect(missed, format).toBe(1);
+      const notes: string[] = [];
+      await writeBatchItem({ name: 'x', doc } as never, format, 300, false, undefined, notes);
+      expect(notes, format).toEqual([grayBoxNote(1)]);
     }
   }, 30_000);
 });

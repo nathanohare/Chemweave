@@ -3,12 +3,13 @@
 // the slide show and PDF pages, so they all look the same.
 
 import { cssFamily, ASCENT } from '../text/layout';
-import { Doc, type Caption, type Contents } from '../model';
+import { Doc, type Caption } from '../model';
 import { Renderer, withMeasure, pictureMeasure, pictureCharWidth } from '../render/renderer';
 import { imageFor } from '../render/images';
 import { VectorContext, VecPath, Item } from '../render/vector';
 import type { LeftOutPicture } from '../render/left-out';
-import { Master, SlideSize, LayoutId, type ArtLayer, decorFrames, showsNumber, showsFooter, footerText, showsDate, dateText, slideDate, type SlideHF, slideColours, slideBackground, decorShapes, layoutFrames, placeRefs, type DecorShape, layoutDef, textStyles, refsBoxRect } from './deck';
+import { Master, SlideSize, LayoutId, decorFrames, showsNumber, showsFooter, footerText, showsDate, dateText, slideDate, type SlideHF, slideColours, slideBackground, decorShapes, layoutFrames, placeRefs, type DecorShape, layoutDef, refsBoxRect } from './deck';
+import { artDoc, itemsDoc } from './behind';
 import { lineGap, type RefBlock } from './slide-refs';
 import { backgroundColour, paintBackground, type Background } from './background';
 import type { Rect } from '../geom';
@@ -204,9 +205,6 @@ export function drawKeyTitle(ctx: CanvasRenderingContext2D, p: Pick<SlidePage, '
   ctx.restore();
 }
 
-/** Each artwork layer as a drawing, made once. */
-const artDocs = new WeakMap<ArtLayer, Doc>();
-
 /**
  * A PowerPoint template's artwork behind the slide: its master's (unless the layout hides it),
  * then its layout's, scaled when the deck's slide size has changed since.
@@ -218,12 +216,7 @@ function drawArt(ctx: CanvasRenderingContext2D, p: SlidePage): void {
   const kx = p.size.w / (art.size?.w || p.size.w), ky = p.size.h / (art.size?.h || p.size.h);
   for (const l of [layer?.hideMaster ? undefined : art.master, layer]) {
     if (!l?.xml.length) continue;
-    let doc = artDocs.get(l);
-    if (!doc) {
-      doc = new Doc();
-      doc.restoreContents(l.contents);
-      artDocs.set(l, doc);
-    }
+    const doc = artDoc(l);
     const r = new Renderer(noCanvas, noCanvas);
     r.showWarnings = false;
     if ('picture' in ctx) r.makePath = () => new VecPath() as unknown as Path2D;
@@ -234,32 +227,13 @@ function drawArt(ctx: CanvasRenderingContext2D, p: SlidePage): void {
   }
 }
 
-/** The drawing of each set of items for each layout it is drawn under (the master's items are every layout's), and the master whose styles it is set to. */
-const itemDocs = new WeakMap<Contents, Map<string, { doc: Doc; master: unknown }>>();
-
 /** What is drawn on the master and on the slide's layout (Slide Master view), behind the slide's own things. */
 function drawItems(ctx: CanvasRenderingContext2D, p: SlidePage): void {
   if (p.ownItems) return;
   const layer = layoutDef(p.master, p.layout).items;
   for (const c of [p.master.items, layer]) {
     if (!c) continue;
-    let byLayout = itemDocs.get(c);
-    if (!byLayout) itemDocs.set(c, (byLayout = new Map()));
-    let held = byLayout.get(p.layout);
-    if (!held) {
-      held = { doc: new Doc(), master: null };
-      held.doc.restoreContents(c);
-      byLayout.set(p.layout, held);
-    }
-    // in the master's style and its layout's text styles as they are now (a change of the master keeps the items themselves; one drawing for each layout, so slides of different layouts do not set each other's text out again)
-    if (held.master !== p.master) {
-      held.doc.style = { ...p.master.drawing };
-      held.doc.textStyles = textStyles(p.master, p.layout);
-      held.doc.allDirty = true;
-      held.doc.version++;
-      held.master = p.master;
-    }
-    const doc = layerDoc ? layerDoc(held.doc) : held.doc;
+    const own = itemsDoc(c, p.master, p.layout), doc = layerDoc ? layerDoc(own) : own;
     const r = new Renderer(noCanvas, noCanvas);
     r.showWarnings = false;
     if ('picture' in ctx) r.makePath = () => new VecPath() as unknown as Path2D;

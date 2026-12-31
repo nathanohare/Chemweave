@@ -18,7 +18,7 @@ import {
   attachmentDir, captionText, clean, effective, headerParts, HEADER_PT, idSizeOf, POSITION_KEYS, SCALE_RANGE, sectionDefaults, shownSize, slotSize,
   spectrumItems, structureBoxAt, structureBoxSize, structureSize, BOX_PAD, DEFAULTS, autoPlace, boxSpot, cropInk, roomBeside, PLACE_GAP, type Crop, type InkMap, type SpectrumLayout,
 } from '../si/spectra';
-import { dataUrl, imageSize, pictureMime } from '../render/images';
+import { dataUrl, imageSize, pictureMime, shownDpi } from '../render/images';
 import { leaveWords, structureFit, structurePicture } from '../si/compile-doc';
 import { scriptText, spectrumRuns } from '../si/format';
 import { nucleusLabel } from '../si/fields';
@@ -246,7 +246,9 @@ export class SiSpectraPage {
         else {
           const mime = pictureMime(file, bytes);
           const px = mime ? imageSize(bytes, mime) : null;
-          pages = mime && px && px.w > 0 ? [{ src: dataUrl(bytes, mime), w: px.w, h: px.h }] : null;
+          // (its proportions as it prints: its resolution across and down can differ, as Compile reads it)
+          const dpi = (mime && shownDpi(bytes, mime)) || { x: 1, y: 1 };
+          pages = mime && px && px.w > 0 ? [{ src: dataUrl(bytes, mime), w: px.w / dpi.x, h: px.h / dpi.y }] : null;
         }
         kept.delete(path);
         // (pages that could not be drawn are tried again next time, not kept)

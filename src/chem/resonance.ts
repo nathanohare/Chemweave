@@ -132,7 +132,7 @@ export function structureCopy(doc: Doc, atoms: ReadonlySet<number>): Doc {
 const lonelyDouble = (doc: Doc, a: Atom): boolean => { const on = doc.adj.get(a.id) ?? []; return !a.charge && on.length === 1 && doc.bonds.get(on[0])!.order === 2 && doc.neighbors(a.id)[0].z !== 6; };
 
 /** An atom's electrons where a label can be read: OMe, NMe2 and NH2 as their O or N, CH2 as its C. */
-function labelElectrons(doc: Doc, a: Atom): { z: number; nb: number; sigma: number; room: number } | null {
+export function labelElectrons(doc: Doc, a: Atom): { z: number; nb: number; sigma: number; room: number } | null {
   const g = atomLabelGraph(a, Math.max(1, Math.round(doc.bondOrderSum(a.id))));
   const head = g?.atoms[0];
   if (!g || !head || head.dummy || head.charge || head.aromatic || a.radical === 'singlet' || a.radical === 'triplet') return null;
@@ -151,6 +151,9 @@ function labelElectrons(doc: Doc, a: Atom): { z: number; nb: number; sigma: numb
   const sigma = outer.length + inner.length + h;
   return { z: head.z, nb: v - a.charge - order - inner.length - h, sigma: 2 * sigma, room: v - sigma };
 }
+
+/** The atoms bonded to this one, those of a hydrogen, ionic or partial bond left out: another molecule's π bonds are none of its own. */
+export const bondedTo = (doc: Doc, id: number) => (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b)).map((b) => doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!);
 
 /** A label that hides a multiple bond (NO2, CO2Et, CN), which could join in if it were expanded. */
 export function foldsPi(a: Atom): boolean {
@@ -264,17 +267,18 @@ function ringsOf(sites: Site[], links: Link[]): Rings {
 /** A rule a structure breaks, with the atoms it breaks it at. */
 export interface Fault { rule: 'octet' | 'six' | 'bredt' | 'strain' | 'charge' | 'like' | 'negative'; sites: number[] }
 
+const NONE: ReadonlySet<number> = new Set();
 /** The first rule a structure breaks that the drawn one doesn't, or null. */
-export function faultOf(f: Frame, s: Lewis, /** Only these sites and bonds can differ from the drawn structure. */ part: Part = f.whole): Fault | null {
+export function faultOf(f: Frame, s: Lewis, /** Only these sites and bonds can differ from the drawn structure. */ part: Part = f.whole, /** Sulfurs, seleniums and chlorines that may have a charge of +2 or +3 (splitTwice). */ twice: ReadonlySet<number> = NONE): Fault | null {
   const { sites, rings, drawn } = f;
   for (const i of part.sites) {
     if (s.nb[i] < 0) return { rule: 'negative', sites: [i] };
     const x = sites[i], shell = shellOf(f, s, i), was = shellOf(f, drawn, i);
-    if (shell > x.limit && !(expands(f, s, i) && shell <= 12)) return { rule: 'octet', sites: [i] };
+    if (shell > x.limit && !(expands(f, s, i) && shell <= (HALOGENS.has(x.z) ? 14 : 12))) return { rule: 'octet', sites: [i] };
     // (four electrons on a carbon: a second pair taken from one already short, as in C⁺–O⁻ from carbon monoxide)
     if (shell <= 6 && shell < was && (KEEPS_OCTET.has(x.z) || shell < 6)) return { rule: 'six', sites: [i] };
     const q = chargeOf(f, s, i), q0 = chargeOf(f, drawn, i);
-    if (Math.abs(q) > 1 && Math.abs(q) > Math.abs(q0) && !(q === -2 && azideEnd(f, s, i))) return { rule: 'charge', sites: [i] };
+    if (Math.abs(q) > 1 && Math.abs(q) > Math.abs(q0) && !twice.has(i) && !(q === -2 && azideEnd(f, s, i))) return { rule: 'charge', sites: [i] };
     const pi = piAt(f, s, i), pi0 = piAt(f, drawn, i);
     if (pi > pi0 && rings.bridgeheads.has(i)) return { rule: 'bredt', sites: [i] };
     if (pi >= 2 && pi > pi0 && rings.inSmall.has(i) && x.limit === 8) return { rule: 'strain', sites: [i] };
@@ -292,10 +296,16 @@ function azideEnd(f: Frame, s: Lewis, i: number): boolean {
   return x.z === 7 && x.nbrs.length === 1 && x.sigma === 2 && f.sites[n.to].z === 7 && s.pi[n.b] === 0 && piAt(f, s, n.to) === 2 && chargeOf(f, s, n.to) === 1;
 }
 
-/** Phosphorus or sulfur drawn with a plus charge and only single bonds, some of that charge now gone into double bonds (Ph3P=CH2, Me2S=O; a sulfonate drawn S²⁺ takes two). */
+/** Can an atom of EITHER have a double bond to this neighbor for its + and −? Phosphorus and sulfur to any, as in their ylides; selenium and a halogen to oxygen only (an iodonium ylide keeps its I⁺–C⁻). */
+const takesFrom = (f: Frame, i: number, from: number): boolean => f.sites[i].z === 15 || f.sites[i].z === 16 || EITHER.has(f.sites[i].z) && f.sites[from].z === 8;
+
+/** Is an atom drawn with no double bonds, a halogen on oxygens alone, some of them double, or a sulfur or selenium with single bonds to all but oxygen: a perchlorate drawn halfway, O=Cl²⁺ with three O⁻, or a sulfone, O=S⁺ with an O⁻, can take the rest. */
+const toOxygen = (f: Frame, i: number): boolean => piAt(f, f.drawn, i) === 0 || HALOGENS.has(f.sites[i].z) && f.sites[i].nbrs.every((n) => f.sites[n.to].z === 8)
+  || (f.sites[i].z === 16 || f.sites[i].z === 34) && f.sites[i].nbrs.length === 4 && f.sites[i].nbrs.every((n) => !f.drawn.pi[n.b] || f.sites[n.to].z === 8);
+/** Phosphorus, sulfur, selenium or a halogen drawn with a plus charge and single bonds (or some to oxygen double already), some of that charge now gone into double bonds (Ph3P=CH2, Me2S=O; a sulfonate drawn S²⁺ takes two, a perchlorate drawn Cl³⁺ three). */
 function expands(f: Frame, s: Lewis, i: number): boolean {
   const q = chargeOf(f, s, i);
-  return (f.sites[i].z === 15 || f.sites[i].z === 16) && q >= 0 && q < chargeOf(f, f.drawn, i) && piAt(f, f.drawn, i) === 0;
+  return EITHER.has(f.sites[i].z) && q >= 0 && q < chargeOf(f, f.drawn, i) && toOxygen(f, i) && f.sites[i].nbrs.every((n) => !s.pi[n.b] || takesFrom(f, i, n.to));
 }
 
 /** How many atoms are short of an octet (boron, content with six, aside). */
@@ -335,11 +345,11 @@ function moves(f: Frame, s: Lewis, part: Part): Lewis[] {
       // bonds, as pyridine's: it can only make its own double bond a triple one)
       const free = pi === 0 || s.pi[n.b] > 0;
       if (s.nb[i] >= 2 && free) {
-        if (shellOf(f, s, y) <= 6 || (Y.z === 15 || Y.z === 16) && chargeOf(f, s, i) < 0 && chargeOf(f, s, y) > 0 && piAt(f, f.drawn, y) === 0) next([[i, -2]], [[n.b, 1]]);
+        if (shellOf(f, s, y) <= 6 || takesFrom(f, y, i) && chargeOf(f, s, i) < 0 && chargeOf(f, s, y) > 0 && toOxygen(f, y)) next([[i, -2]], [[n.b, 1]]);
         for (const m of Y.nbrs) {
           if (m.to === i || !s.pi[m.b]) continue;
           // (a sulfonamide's N doesn't make S=N: only a minus charge is spread over S=O and P=O)
-          if ((Y.z === 15 || Y.z === 16) && chargeOf(f, s, i) >= 0 && (Y.limit > 8 || shellOf(f, s, y) > 8)) continue;
+          if ((Y.z === 15 || Y.z === 16 ? Y.limit > 8 || shellOf(f, s, y) > 8 : expands(f, s, y)) && (chargeOf(f, s, i) >= 0 || !takesFrom(f, y, i))) continue;
           next([[i, -2], [m.to, 2]], [[n.b, 1], [m.b, -1]]);
         }
       }
@@ -478,23 +488,47 @@ function scoreOf(f: Frame, s: Lewis): number[] {
 const compare = (a: number[], b: number[]): number => { for (let k = 0; k < a.length; k++) if (a[k] !== b[k]) return a[k] - b[k]; return 0; };
 const firstDiff = (a: number[], b: number[]): number => a.findIndex((x, k) => x !== b[k]);
 
+/** What each atom of a structure is by itself and by what is round it, whatever its electrons, worked out once; and the sites whose electrons can move. */
+/** Bonds that show which way a group points, and nothing else. */
+const FLAT: ReadonlySet<string> = new Set(['wedge', 'hashWedge', 'hash', 'bold', 'dash', 'hollowWedge']);
+/** `flat`: the marks with a wedge or hash as a plain bond. */
+interface Standing { marks: ReadonlyMap<number, string>; flat: ReadonlyMap<number, string>; moving: readonly number[] }
+const standing = new WeakMap<Frame, Standing>();
+function standingOf(f: Frame, doc: Doc): Standing {
+  const had = standing.get(f);
+  if (had) return had;
+  const moving = [...new Set(systems(f).flatMap((sys) => [...sys]))], links = new Set(f.links.map((l) => l.id));
+  const still = new Set(moving.map((i) => f.sites[i].id));
+  const marksOf = (wedges: boolean) => refined([...doc.atoms.keys()], (id) => { const a = doc.atoms.get(id)!; return `${a.label ?? ''}/${a.z}/${a.isotope}/${still.has(id) ? f.sites[f.at.get(id)!].hydrogens : `${a.charge},${f.at.has(id) ? f.drawn.nb[f.at.get(id)!] : ''}`}`; },
+    (id) => (doc.adj.get(id) ?? []).map((bid) => { const b = doc.bonds.get(bid)!, to = b.a1 === id ? b.a2 : b.a1; return { to, by: links.has(bid) && still.has(id) && still.has(to) ? '' : `${b.order}${wedges || !FLAT.has(b.display) ? b.display : 'solid'}` }; }));
+  // (the flat ones only where a wedge is asked about)
+  let flat: ReadonlyMap<number, string> | undefined;
+  const got: Standing = { marks: marksOf(true), moving, get flat() { return flat ??= marksOf(false); } };
+  standing.set(f, got);
+  return got;
+}
+
+/** Marks of these atoms, each with those round it, told apart further out each time. */
+function refined(ids: readonly number[], first: (id: number) => string, round: (id: number) => { to: number; by: string }[]): Map<number, string> {
+  let mark = new Map(ids.map((id) => [id, hash(first(id))]));
+  const beside = new Map(ids.map((id) => [id, round(id)]));
+  for (let k = 0; k < Math.min(16, ids.length); k++) mark = new Map(ids.map((id) => [id, hash(`${mark.get(id)}(${beside.get(id)!.map(({ to, by }) => `${by}:${mark.get(to) ?? ''}`).sort().join(' ')})`)]));
+  return mark;
+}
+
+/** Can these two atoms be told apart, whatever the electrons (a C=C's two methyl groups can't)? */
+export const alikeIn = (r: Pick<Resonance, 'base' | 'frame'>, a: number, b: number): boolean => { const { marks } = standingOf(r.frame, r.base); return marks.get(a) === marks.get(b); };
+
+/** The same with wedges and hashes read as plain bonds: a CH's two methyls, one of them on a wedge. */
+export const alikeFlat = (r: Pick<Resonance, 'base' | 'frame'>, a: number, b: number): boolean => { const { flat } = standingOf(r.frame, r.base); return flat.get(a) === flat.get(b); };
+
 /** The same for two structures that are the same molecule drawn from another side (a carboxylate's two). */
 function shapeOf(f: Frame, s: Lewis, doc: Doc): string {
-  // every atom, those that take no part too, told apart by what is round them
-  const ids = [...doc.atoms.keys()];
-  let mark = new Map(ids.map((id) => {
-    const a = doc.atoms.get(id)!, i = f.at.get(id);
-    return [id, `${a.label ?? ''}/${a.z}/${a.isotope}/${i === undefined ? a.charge : `${chargeOf(f, s, i)},${s.nb[i]}`}`];
-  }));
-  const order = new Map(f.links.map((l, k) => [l.id, s.pi[k] + 1]));
-  for (let round = 0; round < Math.min(16, ids.length); round++) {
-    const now = new Map<number, string>();
-    for (const id of ids) {
-      const around = (doc.adj.get(id) ?? []).map((bid) => { const b = doc.bonds.get(bid)!; return `${order.get(bid) ?? `${b.order}${b.display}`}:${mark.get(b.a1 === id ? b.a2 : b.a1)}`; }).sort();
-      now.set(id, `${mark.get(id)}(${around.join(' ')})`);
-    }
-    mark = new Map([...now].map(([id, t]) => [id, hash(t)]));
-  }
+  // (only the atoms whose electrons differ from the drawn one's are gone through for each structure, the rest once for all)
+  const { marks, moving } = standingOf(f, doc), on = new Set(moving);
+  f.sites.forEach((_x, i) => { if (s.nb[i] !== f.drawn.nb[i]) on.add(i); });
+  f.links.forEach((l, k) => { if (s.pi[k] !== f.drawn.pi[k]) { on.add(l.i); on.add(l.j); } });
+  const mark = refined([...on], (i) => `${marks.get(f.sites[i].id)}/${chargeOf(f, s, i)},${s.nb[i]}`, (i) => f.sites[i].nbrs.filter((n) => on.has(n.to)).map((n) => ({ to: n.to, by: String(s.pi[n.b] + 1) })));
   return [...mark.values()].sort().join(' ');
 }
 /** A short stand-in for a long description. */
@@ -560,7 +594,7 @@ function whyMajor(f: Frame, best: Lewis, others: Lewis[]): string {
 // ------------------------------------------------------------------ finding them
 
 /** Can a site take part: it has a π bond, a lone pair, an odd electron or an empty orbital? */
-const live = (f: Frame, i: number): boolean => piAt(f, f.drawn, i) > 0 || f.drawn.nb[i] > 0 || shellOf(f, f.drawn, i) <= 6 || (f.sites[i].z === 15 || f.sites[i].z === 16) && chargeOf(f, f.drawn, i) > 0;
+const live = (f: Frame, i: number): boolean => piAt(f, f.drawn, i) > 0 || f.drawn.nb[i] > 0 || shellOf(f, f.drawn, i) <= 6 || chargeOf(f, f.drawn, i) > 0 && f.sites[i].nbrs.some((n) => takesFrom(f, i, n.to));
 /** The groups of sites that are conjugated with each other: next to one another, each with a π bond, a lone pair, an odd electron or an empty orbital. */
 export function systems(f: Frame): Set<number>[] {
   const on = f.sites.map((_x, i) => live(f, i));
@@ -654,13 +688,15 @@ export function resonanceOf(doc: Doc, atoms: Iterable<number>, /** Nothing for a
   for (const sys of free.slice(0, MAX_PARTS)) {
     const { found, full } = reach(f, sys);
     if (full && !notes.length) notes.push('This structure has too many resonance structures to look at all of them.');
-    const graded = gradeAll(f, base, choose(f, found, full, notes));
+    const graded = gradeAll(f, base, choose(f, found, full, notes), full ? null : found);
     if (graded.length) parts.push(graded);
   }
   if (free.length > MAX_PARTS) notes.push(`This structure has ${free.length} separate conjugated parts, and ${MAX_PARTS} were looked at. Select a part to see its own.`);
-  const folded = [...base.atoms.values()].filter((a) => a.label && !f.at.has(a.id) && foldsPi(a) && base.neighbors(a.id).some((n) => { const i = f.at.get(n.id); return i !== undefined && live(f, i); }));
+  const folded = [...base.atoms.values()].filter((a) => a.label && !f.at.has(a.id) && foldsPi(a) && bondedTo(base, a.id).some((n) => { const i = f.at.get(n.id); return i !== undefined && live(f, i); }));
   if (!parts.length) return folded.length ? 'folded' : free.length < (on.length ? on : all).length || [...base.atoms.values()].some((a) => isMetalAtom(a)) ? 'metal' : 'none';
-  const { drawn, rest } = together(f, parts);
+  const { drawn, rest, equal, shown } = together(f, parts);
+  // (the parts change one at a time, so a structure with two of them changed is counted in "one of 4" and isn't there)
+  if (parts.length > 1 && equal > 1 && equal > shown) notes.push(`Each separate part changes on its own here: ${equal - shown} more equivalent structure${equal - shown > 1 ? 's come' : ' comes'} from changing more than one part at once.`);
   if (rest.length >= MAX_SHOWN) {
     // (the drawn one's other ring alternations, but for one, are the first to go)
     const again = rest.filter((c) => c.nb.every((n, i) => n === drawn.nb[i] && piAt(f, c, i) === piAt(f, drawn, i))).slice(1);
@@ -685,16 +721,19 @@ function byMetal(base: Doc, f: Frame, sys: ReadonlySet<number>): boolean {
 /**
  * The conjugated parts of a structure put together. Each structure of a part is drawn with the other parts at their best
  * (as drawn, where that is as good as any), and the drawn one is as good as its worst part. The best come first, in
- * turn from each part.
+ * turn from each part. `equal`: how many equivalent ones there are with the parts changed together, and `shown`: how many of those are here.
  */
-function together(f: Frame, parts: Contributor[][]): { drawn: Contributor; rest: Contributor[] } {
+function together(f: Frame, parts: Contributor[][]): { drawn: Contributor; rest: Contributor[]; equal: number; shown: number } {
   const own = keyOf(f.drawn), here = parts.map((p) => p.find((c) => keyOf(c) === own)!);
-  if (parts.length === 1) return { drawn: { ...here[0], drawn: true }, rest: parts[0].filter((c) => c !== here[0]) };
+  if (parts.length === 1) return { drawn: { ...here[0], drawn: true }, rest: parts[0].filter((c) => c !== here[0]), equal: 0, shown: 0 };
   const best = parts.map((p, k) => here[k].grade === 'minor' ? p[0] : here[k]);
   const plus = (a: Lewis, b: Lewis): Lewis => ({ nb: a.nb.map((n, i) => n + b.nb[i] - f.drawn.nb[i]), pi: a.pi.map((n, i) => n + b.pi[i] - f.drawn.pi[i]) });
   const only = (c: Contributor, s: Lewis): Contributor => ({ ...c, nb: s.nb, pi: s.pi });
   const poor = here.find((c) => c.grade === 'minor');
   const others: Contributor[] = [];
+  // (two sulfones each drawn halfway, S⁺–O⁻ beside S=O: the structure with every S=O too)
+  const lifted = parts.map((p, k) => (here[k].grade === 'either' && p[0].grade === 'major' ? p[0] : null)), whole = lifted.filter((c) => c);
+  if (whole.length > 1) others.push(only(whole[0]!, best.reduce<Lewis>((t, b, j) => plus(t, lifted[j] ?? b), f.drawn)));
   const rows = parts.map((p, k) => p.filter((c) => c !== here[k]).map((c) => only(c, best.reduce<Lewis>((t, b, j) => plus(t, j === k ? c : b), f.drawn))));
   for (let n = 0; rows.some((r) => n < r.length); n++) for (const r of rows) if (r[n]) others.push(r[n]);
   const seen = new Set([own]), rest = others.filter((c) => { const k = keyOf(c); if (seen.has(k)) return false; seen.add(k); return true; });
@@ -702,8 +741,21 @@ function together(f: Frame, parts: Contributor[][]): { drawn: Contributor; rest:
   rest.sort((a, b) => worst(a) - worst(b));
   // (alike as a pair, but with less important ones beside them, or a major one of another part)
   const mixed = [...here, ...rest].some((c) => c.grade !== 'equivalent');
+  // (each part has its own equivalent ones, whatever the others are at: two nitro groups on a chain have two each, so four in all. Only where every part's
+  // are known and alike)
+  // (nor does one with two drawings that say the same, a sulfoxide's S=O and S⁺–O⁻: it stays as it is drawn)
+  const eitherWay = (best: Contributor[]) => best.length === 2 && best.every((c) => c.grade === 'either'), still = parts.map((p) => eitherWay(p.filter((c) => c.grade !== 'minor')));
+  const COUNT = /^It is one of (\d+) equivalent/, counts = parts.map((p) => {
+    // (a part with one best structure, a ketone or a perchlorate ester with its Cl⁺–O⁻ kind beside it, multiplies nothing)
+    const best = p.filter((c) => c.grade !== 'minor');
+    return Number(COUNT.exec(best[0]?.why ?? '')?.[1] ?? (best[0]?.grade === 'major' && best.slice(1).every((c) => c.grade === 'either') || eitherWay(best) ? 1 : 0));
+  }), all = counts.reduce((t, n) => t * n, 1);
+  const counted = (c: Contributor): Contributor => (all ? { ...c, why: c.why.replace(COUNT, `It is one of ${all} equivalent`) } : c);
+  // (how many of them are listed: each part at one of its equivalent ones, so not one with a sulfonate at S⁺–O⁻)
+  const top = (c: Contributor) => c.grade === 'major' || c.grade === 'equivalent', fit = (but: number) => best.every((c, j) => j === but || still[j] || top(c));
+  const listed = new Set(parts.flatMap((_p, k) => (!still[k] && fit(k) ? rows[k].filter(top).map(keyOf) : [])).concat(here.every((c, k) => still[k] || top(c)) ? [own] : [])), shown = [own, ...rest.map(keyOf)].filter((k) => listed.has(k)).length;
   const say = (c: Contributor): Contributor => c.grade === 'equivalent' && mixed ? { ...c, grade: 'major', why: c.why.replace('equivalent structures', 'equivalent major structures') } : c;
-  return { drawn: { ...say(poor ?? here.find((c) => c.grade === 'major' || c.grade === 'equivalent') ?? here[0]), nb: f.drawn.nb, pi: f.drawn.pi, drawn: true }, rest: rest.map(say) };
+  return { drawn: { ...counted(say(poor ?? here.find((c, k) => c.grade === 'either' && !still[k]) ?? (all ? here.find((c) => COUNT.test(c.why)) : undefined) ?? here.find((c) => c.grade === 'major' || c.grade === 'equivalent') ?? here[0])), nb: f.drawn.nb, pi: f.drawn.pi, drawn: true }, rest: rest.map((c) => counted(say(c))), equal: all, shown };
 }
 
 /** One structure for each place the electrons can be, and a few of the drawn one's other ring alternations. */
@@ -758,14 +810,31 @@ function twinKey(f: Frame, s: Lewis): string {
   return parts.join(' ');
 }
 
-const SPLIT = 'It has S⁺–O⁻ or P⁺–O⁻ where the other has a double bond. Which is the better drawing is still argued about.';
-/** Does `s` differ from `best` only by S⁺–O⁻ or P⁺–O⁻ for a double bond to the S or P, the minus on atoms as good for it as oxygen? */
+/** The elements drawn with more than an octet or with a + and a − for a double bond: which is the better drawing is still argued about. */
+const EITHER: ReadonlySet<number> = new Set([15, 16, 17, 34, 35, 53]);
+/** How the pairs of charges that `s` has and `best` hasn't are named: S⁺–O⁻ or P⁺–O⁻, Se⁺–O⁻, Cl⁺–O⁻. */
+const splitPairs = (f: Frame, s: Lewis, best: Lewis): string => {
+  const on = new Set(f.sites.flatMap((x, i) => (EITHER.has(x.z) && chargeOf(f, s, i) > chargeOf(f, best, i) ? [x.z] : [])));
+  return [...(on.has(34) ? ['Se⁺–O⁻'] : []), ...(on.has(17) ? ['Cl⁺–O⁻'] : []), ...(on.has(35) ? ['Br⁺–O⁻'] : []), ...(on.has(53) ? ['I⁺–O⁻'] : []), ...(on.has(15) || on.has(16) ? ['S⁺–O⁻', 'P⁺–O⁻'] : [])].join(' or ');
+};
+const splitWords = (f: Frame, s: Lewis, best: Lewis): string => `It has ${splitPairs(f, s, best)} where the other has a double bond. Which is the better drawing is still argued about.`;
+/** Does `s` differ from `best` only by S⁺–O⁻ or P⁺–O⁻ (or Se⁺–O⁻ or Cl⁺–O⁻) for a double bond to the S or P, the new minus charges on atoms as good for them as oxygen? */
 function splitOnly(f: Frame, s: Lewis, best: Lewis): boolean {
-  const split = f.sites.reduce((t, x, i) => t + (x.z === 15 || x.z === 16 ? chargeOf(f, s, i) - chargeOf(f, best, i) : 0), 0);
-  return split > 0 && scoreOf(f, s)[0] === scoreOf(f, best)[0] && apart(f, s) === apart(f, best) + 2 * split && f.sites.every((x, i) => chargeOf(f, s, i) >= 0 || holds(x.z) >= holds(8));
+  const split = f.sites.reduce((t, x, i) => t + (EITHER.has(x.z) ? chargeOf(f, s, i) - chargeOf(f, best, i) : 0), 0);
+  // (each of them for a double bond it lost: not a Cl⁺=C or S⁺=C beside an O⁻, which takes one from the C=O of an acyl chloride or a thioester)
+  if (f.sites.some((x, i) => EITHER.has(x.z) && chargeOf(f, s, i) > chargeOf(f, best, i) && piAt(f, s, i) >= piAt(f, best, i))) return false;
+  return split > 0 && scoreOf(f, s)[0] === scoreOf(f, best)[0] && apart(f, s) === apart(f, best) + 2 * split && f.sites.every((x, i) => chargeOf(f, s, i) >= Math.min(0, chargeOf(f, best, i)) || holds(x.z) >= holds(8));
 }
 
-function gradeAll(f: Frame, base: Doc, found: Lewis[]): Contributor[] {
+const splitBack = (f: Frame, s: Lewis, other: Lewis): string => `It has a double bond where the other has ${splitPairs(f, other, s)}. Which is the better drawing is still argued about.`;
+/** The charge an atom of a sulfate, selenate or perchlorate has drawn with single bonds alone, S²⁺, Se²⁺ and Cl³⁺. */
+const SINGLE_BONDED: Readonly<Record<number, number>> = { 16: 2, 17: 3, 34: 2, 35: 3, 53: 3 };
+/** Is this the sulfur of a sulfonate, sulfate or sulfonamide drawn S²⁺ (or a selenate's Se²⁺, a perchlorate's Cl³⁺ or Cl²⁺), with single bonds and an octet (chlorine also with some of its double bonds left), where the first structure has S=O: as good a drawing as that one (splitWords)? */
+const splitTwice = (f: Frame, s: Lewis, i: number): boolean => chargeOf(f, s, i) >= 2 && chargeOf(f, s, i) <= (SINGLE_BONDED[f.sites[i].z] ?? 0) && (shellOf(f, s, i) === 8 && piAt(f, s, i) === 0 || HALOGENS.has(f.sites[i].z)) && piAt(f, f.drawn, i) > piAt(f, s, i)
+  && f.sites[i].nbrs.every((n) => chargeOf(f, s, n.to) >= chargeOf(f, f.drawn, n.to) || holds(f.sites[n.to].z) >= holds(8));
+
+/** The structures found, graded. `every`: all there are, those not listed too (choose), so that the equivalent ones are counted right; null where not all were looked at. */
+function gradeAll(f: Frame, base: Doc, found: Lewis[], every: readonly Lewis[] | null): Contributor[] {
   if (found.length < 2) return [];
   // S⁺–O⁻ against S=O: which is the better drawing is still argued about, so neither is called minor
   const expanded = (s: Lewis) => f.sites.some((x, i) => (x.z === 15 || x.z === 16) && shellOf(f, s, i) > 8);
@@ -775,13 +844,14 @@ function gradeAll(f: Frame, base: Doc, found: Lewis[]): Contributor[] {
   const best = scored.filter((x) => !compare(x.score, scored[0].score)).map((x) => x.s);
   const shape = best.length > 1 ? best.map((s) => shapeOf(f, s, base)) : [];
   const alike = shape.length > 1 && shape.every((t) => t === shape[0]);
+  const same = alike && every ? every.filter((s) => (!plain.length || expanded(s)) && !compare(scoreOf(f, s), scored[0].score) && shapeOf(f, s, base) === shape[0]).length : 0;
   const others = scored.slice(best.length).map((x) => x.s);
   const graded = scored.map(({ s }): Contributor => {
     if (plain.length && scored.length === 1) return { ...s, grade: 'either', why: 'Phosphorus or sulfur is drawn with more than an octet, as many books do.' };
     // (S⁺–O⁻ for one of several S=O, a sulfonate's: that pair of charges is all it differs by)
-    if (splitOnly(f, s, best[0])) return { ...s, grade: 'either', why: SPLIT };
+    if (splitOnly(f, s, best[0])) return { ...s, grade: 'either', why: splitWords(f, s, best[0]) };
     if (!best.includes(s)) return { ...s, grade: 'minor', why: whyMinor(f, s, best[0]) + (aromaticRings(f, s) > aromaticRings(f, best[0]) ? ' It makes a ring aromatic, so it matters more than most minor structures.' : '') };
-    return { ...s, grade: alike && !others.length ? 'equivalent' : 'major', why: alike ? `It is one of ${best.length} equivalent${others.length ? ' major' : ''} structures, which contribute equally.` : others.length ? whyMajor(f, s, others) : `It is about as good as the other major structure${best.length > 2 ? 's' : ''}.` };
+    return { ...s, grade: alike && !others.length ? 'equivalent' : 'major', why: alike ? `It is one of ${every ? same : 'many'} equivalent${others.length ? ' major' : ''} structures${expanded(s) ? ' with more than an octet on phosphorus or sulfur, as many books draw them' : ''}, which contribute equally.` : others.length ? whyMajor(f, s, others) : `It is about as good as the other major structure${best.length > 2 ? 's' : ''}.` };
   });
   const octets = plain.map((s) => ({ s, score: scoreOf(f, s) })).sort((a, b) => compare(a.score, b.score));
   pushAll(graded, octets.map(({ s, score }): Contributor => compare(score, octets[0].score) ? { ...s, grade: 'minor', why: whyMinor(f, s, octets[0].s) }
@@ -930,7 +1000,7 @@ export function readLewis(r: Pick<Resonance, 'base' | 'frame'>, attempt: Doc, ma
 /** What a structure with the right atoms, charge and electrons is: the drawn one, one of the list, one the arrows reach, or one that breaks a rule. */
 export function gradeOne(r: Resonance, s: Lewis): { fault: Fault } | { same?: true; match?: number; /** As good as the best of the list, though not in it. */ good?: boolean; /** Why it is neither better nor worse than those of the list. */ either?: string; reached: boolean } {
   const f = r.frame, key = keyOf({ nb: s.nb, pi: s.pi });
-  const fault = faultOf(f, s);
+  const first = faultOf(f, s), fault = first?.rule === 'charge' ? faultOf(f, s, f.whole, new Set(f.sites.flatMap((_x, i) => (splitTwice(f, s, i) ? [i] : [])))) : first;
   if (fault) return { fault };
   if (key === keyOf(f.drawn)) return { same: true, reached: true };
   const match = r.list.findIndex((c) => keyOf(c) === key);
@@ -939,7 +1009,9 @@ export function gradeOne(r: Resonance, s: Lewis): { fault: Fault } | { same?: tr
   const shape = shapeOf(f, s, r.base), like = r.list.findIndex((c) => shapeOf(f, c, r.base) === shape);
   if (like > 0) return { match: like, reached: true };
   const good = like === 0 || r.list.some((c) => c.grade !== 'minor' && !compare(scoreOf(f, c), scoreOf(f, s)));
-  const either = !good && r.list.some((c) => c.grade !== 'minor' && splitOnly(f, s, c)) ? { either: SPLIT } : {};
+  const major = good ? [] : r.list.filter((c) => c.grade !== 'minor');
+  const plus = major.find((c) => splitOnly(f, s, c)), back = plus ? undefined : major.find((c) => splitOnly(f, c, s) && f.sites.every((x, i) => chargeOf(f, s, i) >= Math.min(0, chargeOf(f, c, i)) || holds(x.z) >= holds(8)));
+  const either = plus ? { either: splitWords(f, s, plus) } : back ? { either: splitBack(f, s, back) } : {};
   return { good, ...either, reached: systems(f).some((sys) => reach(f, sys).found.some((t) => keyOf(t) === key)) || arrowsBetween(f, f.drawn, s) !== null && f.sites.every((_x, i) => s.nb[i] >= f.drawn.nb[i] || piAt(f, f.drawn, i) === 0) };
 }
 

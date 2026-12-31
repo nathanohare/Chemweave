@@ -7,7 +7,7 @@
 // pointed by hand; the others, and those, keep the direction they have on their atom. On a flat
 // drawing nothing here applies: a p orbital stands up the page, as it is drawn in books.
 
-import type { Atom, Bond, Doc, Entity, Shape } from '../model';
+import { outsideValence, type Atom, type Bond, type Doc, type Entity, type Shape } from '../model';
 import { atomNormal, awayFromBonds, inPerspective, intoFrame, outOfFrame } from './atom-frame';
 import { angleOfDir, belongsOver, labelGap, offLabels, orbitalAtom, orbitalDepths, orbitalPartsOf, orbitalShapes, pinIn3d, readOrbital, shapeCentre, startNow, turnedOnPage, type OrbitalKind, type OrbitalSpec } from './orbitals';
 import { apply, type M3, type V3 } from './perspective';
@@ -65,7 +65,8 @@ export function sigmaBonds(doc: Doc): void {
   for (const s of doc.shapes.values()) {
     if (!s.orb?.pi?.sigma || !isPiPart(s) || s.pin?.on !== 'atom') continue;
     const key = s.orb.id ?? `g${s.grp ?? ''}`, atoms = on.get(key);
-    if (shows(s) && !s.hidden && ((s.transparency ?? 0) < 1 || (s.lineTransparency ?? 0) < 1)) visible.add(key);
+    // (a line of no width shows nothing, whatever its transparency, nor does the fill of a lobe that has none)
+    if (shows(s) && !s.hidden && ((!!s.filled && (s.transparency ?? 0) < 1) || ((s.lineTransparency ?? 0) < 1 && s.lineWidth !== 0))) visible.add(key);
     // (not an atom whose lobes were deleted by hand: nothing there shows its π electrons)
     if (s.orb.pi.off) continue;
     if (atoms) atoms.add(s.pin.ref[0]); else on.set(key, new Set([s.pin.ref[0]]));
@@ -141,30 +142,34 @@ export interface HeldAxes { key: string; atom: number; up: V3; right?: V3 }
 const heldKey = (s: Shape): string => `${s.orb!.id ?? `s${s.id}`}|${s.pin!.ref[0]}`;
 
 /**
- * The orbitals on these atoms that a turn out of the page has to carry itself (carryAxes): on a lone atom or a
- * straight run of them, where nothing in the drawing tells how far it was turned about its own line.
+ * The orbitals on the atoms of each of these pieces that a turn out of the page has to carry itself (carryAxes): on a
+ * lone atom or a straight run of them, where nothing in the drawing tells how far it was turned about its own line.
+ * (All pieces at once: the drawing's shapes are gone through once, not for each.)
  */
-export function axesToCarry(doc: Doc, atoms: ReadonlySet<number>): HeldAxes[] {
-  const out = new Map<string, HeldAxes>();
-  let of: ReturnType<typeof orbitalPartsOf> | null = null;
+export function axesToCarry(doc: Doc, pieces: readonly Iterable<number>[]): HeldAxes[][] {
+  const out = pieces.map(() => new Map<string, HeldAxes>()), pieceOf = new Map<number, number>();
+  pieces.forEach((ids, k) => { for (const id of ids) pieceOf.set(id, k); });
+  const of = orbitalPartsOf(doc);
   for (const s of doc.shapes.values()) {
-    if (!s.orb || s.orb.kind === 's' || s.pin?.on !== 'atom' || s.pin.ref.length > 2 || !atoms.has(s.pin.ref[0]) || out.has(heldKey(s))) continue;
-    of ??= orbitalPartsOf(doc);
+    if (!s.orb || s.orb.kind === 's' || s.pin?.on !== 'atom' || s.pin.ref.length > 2) continue;
+    const mine = out[pieceOf.get(s.pin.ref[0]) ?? -1];
+    if (!mine || mine.has(heldKey(s))) continue;
     // (a flat drawing's p orbital stands up the page for one square to it)
     const own = !s.pin.dir3 && s.orb.kind === 'p' && !s.orb.fixed ? null : heldAxes(of(s.id), s.pin, s.orb.kind as OrbitalKind);
     const up = own ? outOfFrame(doc, s.pin, own.up) : s.orb.kind === 'p' ? [0, 0, 1] as V3 : null, right = own?.right && outOfFrame(doc, s.pin, own.right);
-    if (up) out.set(heldKey(s), { key: heldKey(s), atom: s.pin.ref[0], up, ...(right ? { right } : {}) });
+    if (up) mine.set(heldKey(s), { key: heldKey(s), atom: s.pin.ref[0], up, ...(right ? { right } : {}) });
   }
-  return [...out.values()];
+  return out.map((m) => [...m.values()]);
 }
 
-/** Turn those orbitals with their atoms, which were put in their places by the turn `R` (inside the edit). */
-export function carryAxes(doc: Doc, held: readonly HeldAxes[], R: M3): void {
-  const by = new Map(held.map((h) => [h.key, h]));
+/** Turn those orbitals with their atoms, which were put in their places by the turn `R` of each lot (inside the edit). */
+export function carryAxes(doc: Doc, turned: readonly { held: readonly HeldAxes[]; R: M3 }[]): void {
+  const by = new Map(turned.flatMap(({ held, R }) => held.map((h) => [h.key, { h, R }] as const)));
+  if (!by.size) return;
   for (const s of doc.shapes.values()) {
-    const h = s.orb && s.pin?.on === 'atom' ? by.get(heldKey(s)) : undefined;
-    if (!h) continue;
-    const dir3 = intoFrame(doc, s.pin!, apply(R, h.up)), right3 = h.right && intoFrame(doc, s.pin!, apply(R, h.right));
+    const got = s.orb && s.pin?.on === 'atom' ? by.get(heldKey(s)) : undefined;
+    if (!got) continue;
+    const { h, R } = got, dir3 = intoFrame(doc, s.pin!, apply(R, h.up)), right3 = h.right && intoFrame(doc, s.pin!, apply(R, h.right));
     if (dir3) doc.updateShape(s.id, { pin: { ...s.pin!, dir3, ...(right3 ? { right3 } : {}) } });
   }
 }
@@ -181,7 +186,8 @@ function changedAtoms(doc: Doc, before: Before): { moved: Set<number>; other: Se
       if (!now || !was || what(now) !== what(was as Atom)) other.add(id);
     } else if (key[0] === 'b') {
       const now = doc.bonds.get(id), old = was as Bond | null;
-      if (now && old && now.order === old.order && now.a1 === old.a1 && now.a2 === old.a2) continue;
+      // (a bond made a hydrogen or ionic bond, or an ordinary one again, holds other electrons at the same order)
+      if (now && old && now.order === old.order && outsideValence(now) === outsideValence(old) && now.a1 === old.a1 && now.a2 === old.a2) continue;
       for (const b of [now, old]) if (b) for (const a of [b.a1, b.a2]) { moved.add(a); other.add(a); }
     }
   }
@@ -292,5 +298,6 @@ function turnedByHand(doc: Doc, parts: Shape[], spec: OrbitalSpec): void {
   if (Math.abs(by) < 0.005) return;
   const next = { ...spec, up: turnedOnPage(spec.up, by), ...(spec.right ? { right: turnedOnPage(spec.right, by) } : {}), fixed: true };
   const tags = orbitalShapes(next, { x: 0, y: 0 }, lobe.orb!.id);
-  for (const p of parts) doc.updateShape(p.id, { orb: tags[p.orb!.part].orb, ...(p.pin ? { pin: pinIn3d(doc, p.pin, next) } : {}) });
+  // (a part a file numbers past those this kind of orbital has stays as it is)
+  for (const p of parts) if (tags[p.orb!.part]) doc.updateShape(p.id, { orb: tags[p.orb!.part].orb, ...(p.pin ? { pin: pinIn3d(doc, p.pin, next) } : {}) });
 }

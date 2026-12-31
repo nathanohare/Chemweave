@@ -126,7 +126,9 @@ export function playEmfPlus(chunks: Uint8Array[], frame: [number, number, number
   const pictures = new Map<number, Img>();
   // an object split over several records (each holding part of it)
   let part: { id: number; type: number; total: number; got: Uint8Array[]; size: number } | null = null;
+  // (a picture that is refused doesn't use up the room of those after it)
   let pixels = 0;
+  const room = (n: number): boolean => { if (!(pixels + n <= 50e6)) return false; pixels += n; return true; };
 
   const T = (): M => { const k = scale * perUnit(unit, dpi); return mul(world, [k, 0, 0, k, 0, 0]); };
   const deviceRect = (x: number, y: number, w: number, h: number, m: M) => {
@@ -148,10 +150,10 @@ export function playEmfPlus(chunks: Uint8Array[], frame: [number, number, number
         // picture claiming more pixels than the budget isn't decoded)
         const mime = fileMime(rest);
         const size = mime ? rasterSize(rest, mime) ?? (w > 0 && h > 0 ? { w, h } : null) : null;
-        if (!mime || !size || (pixels += size.w * size.h) > 50e6) return null;
+        if (!mime || !size || !room(size.w * size.h)) return null;
         return { href: `data:${mime};base64,${help.base64(rest)}`, w: size.w, h: size.h };
       }
-      if ((pixels += Math.max(0, w) * Math.max(0, h)) > 50e6) return null;
+      if (!room(Math.max(0, w) * Math.max(0, h))) return null;
       let at = 0;
       const palette: number[] = [];
       if (fmt & 0x00010000) {

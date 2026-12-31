@@ -2,6 +2,7 @@
 // its own data folder ("Kept"); a browser keeps them in the page's IndexedDB storage. Keys are
 // short paths of plain names: "recovery/<session>/<file>" and "versions/<file id>/<file>".
 
+import { rawBytes } from '../io/raw-bytes';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { idbOpener } from '../idb-open';
 import { pathKey } from '../io/same-path';
@@ -114,7 +115,7 @@ export function inOrder(store: KeepStore): OrderedStore {
 
 /** The desktop app: files in the app's data folder. */
 export const desktopStore: OrderedStore = inOrder({
-  put: (key, data) => invoke('keep_put', data, { headers: { key } }),
+  put: (key, data) => invoke('keep_put', rawBytes(data), { headers: { key } }),
   async get(key) {
     try { return new Uint8Array(await invoke<ArrayBuffer>('keep_get', { key })); } catch { return null; }
   },
@@ -135,6 +136,16 @@ export async function within(p: Promise<unknown>, ms: number): Promise<void> {
   const late = new Promise<void>((r) => { timer = setTimeout(r, ms); });
   await Promise.race([p.then(() => {}, () => {}), late]);
   clearTimeout(timer);
+}
+
+/** The longest a file, a drive or the kept store may take to answer before the person is told, or the step is passed over. */
+export const ANSWER_MS = 30_000;
+
+/** `p`, or a failure saying `why` when it has not ended within `ms` (a drive that stopped answering never does). What it was goes on beside it. */
+export async function inTime<T>(p: Promise<T>, ms: number, why: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error(why)), ms); });
+  try { return await Promise.race([p, late]); } finally { clearTimeout(timer); }
 }
 
 /** The longest closing the window waits for its last steps and kept copies still being written. */

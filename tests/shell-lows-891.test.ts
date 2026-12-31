@@ -369,7 +369,7 @@ describe('Canvas ribbon ▸ command names', () => {
   });
 });
 
-describe('Settings ▸ Apps and System on macOS and Linux', () => {
+describe('File Types and Explorer Integration on macOS and Linux', () => {
   for (const platform of ['mac', 'linux'] as const) {
     it(`lists every file type offered, SI projects included (${platform})`, async () => {
       const host: FileTypesHost = {

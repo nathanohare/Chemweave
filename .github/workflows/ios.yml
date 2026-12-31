@@ -48,7 +48,10 @@ jobs:
       # unticked (inputs.ship is empty on a push, hence the event check before it)
       SHIP: ${{ secrets.IOS_CERTIFICATE != '' && secrets.IOS_MOBILE_PROVISION != '' && secrets.APPLE_API_KEY_P8 != '' && secrets.APPLE_TEAM_ID != '' && vars.TESTFLIGHT == 'on' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.ship) }}
     steps:
+      # the whole history and its tags: What's New lists the changes of this version and those before
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -78,6 +81,9 @@ jobs:
           # the build number (CFBundleVersion), which TestFlight needs to go up each upload
           node -e "const f='src-tauri/tauri.conf.json',fs=require('fs'),c=JSON.parse(fs.readFileSync(f));c.bundle.iOS={...c.bundle.iOS,bundleVersion:process.env.BUILD};fs.writeFileSync(f,JSON.stringify(c,null,2)+'\\n')"
           echo "iPad version $VERSION, build $BUILD"
+      # (without a number: the iPad app's own version isn't one of the releases')
+      - name: List the changes for Help ▸ What's New
+        run: node scripts/changelog.mjs app public/whats-new.json
       - name: Check the shell builds for iOS
         working-directory: src-tauri
         run: cargo build --lib --target aarch64-apple-ios

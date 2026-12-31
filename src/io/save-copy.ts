@@ -26,7 +26,8 @@ export async function saveCopy<T>(suggested: string, type: FileType | FileType[]
   let target: { name: string; ref: FileRef } | null;
   try { target = await saveFileDialog(suggested, type); } catch (e) { await failed(e); return null; }
   if (!target) return null;
-  const over = openFiles ? await openFiles.take(target.ref) : undefined;
+  let over: (() => Promise<void>) | null | undefined;
+  try { over = await openFiles?.take(target.ref); } catch (e) { await showError(`Could not save ${target.name}: ${e instanceof Error ? e.message : String(e)}`); return null; }
   if (over === null) {
     await showError(`${target.name} is open in another tab: close it first, or choose another name.`);
     return null;

@@ -63,7 +63,7 @@ describe('a picture holding a drawing, whose paste is cancelled', () => {
       doc: { style: {} },
       isEmpty: () => false, deckNow: () => null, fitPasted: () => {}, slideContentArea: () => null,
       typicalBondLength: () => 0, pastePoint: () => ({ x: 0, y: 0 }), labelsAllowPaste: async () => true,
-      askStereoGroups: async () => 'renumber', historyMark: () => ({}), pastedElementListNote: () => '',
+      askStereoGroups: async () => 'renumber', historyMark: () => ({}), pastedElementListNote: () => '', labelsNotPasted: () => {},
       pasteDrawing: async () => ({ sel: {}, note: '' }), placingPage: () => null,
       // (the fixed-edge question while the drawing is kept inside the page: another tab comes to the front)
       keepPasteInside: async () => { left = true; },

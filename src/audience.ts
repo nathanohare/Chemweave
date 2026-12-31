@@ -2,12 +2,12 @@
 // projector, moving on as the presenter clicks. Keys and clicks here go back to the presenter,
 // so the presenter's window always leads.
 
-import { axialStyle } from './chem/stereo';
+import { axialStyle, donorStereo } from './chem/stereo';
 import { stereoLook } from './chem/stereo-look';
 import './old-webkit';
 import { isTauri } from '@tauri-apps/api/core';
 import { Player } from './deck/playback';
-import { ShowLink, deckFromData, takeLabels, type ShowMessage } from './deck/show-link';
+import { ShowLink, deckFromData, takeLabels, takeLabelsBehind, type ShowMessage } from './deck/show-link';
 import { registerBundledFonts } from './fonts';
 import { onImageReady } from './render/images';
 import { ShowInk } from './ui/show-ink';
@@ -63,6 +63,7 @@ const link = new ShowLink('audience', (m: ShowMessage) => {
     // (its own window: the settings that say how stereo labels are written come with the slides)
     if (m.deck.stereo) {
       axialStyle.helicity = m.deck.stereo.helicity;
+      donorStereo.free = m.deck.stereo.freeDonors;
       stereoLook.parens = m.deck.stereo.parens;
       stereoLook.size = m.deck.stereo.size;
     }
@@ -80,6 +81,7 @@ const link = new ShowLink('audience', (m: ShowMessage) => {
     player.show(m.i, { done: m.done, ...(m.pos !== undefined ? { pos: m.pos } : {}) });
   } else if (m.kind === 'labels') {
     for (const [i, labels] of player ? m.slides : []) takeLabels(player!.deck, i, labels);
+    if (player && m.behind) takeLabelsBehind(player.deck, m.behind);
     player?.labelsCame();
   } else if (m.kind === 'next') player?.next();
   else if (m.kind === 'prev') player?.prev();

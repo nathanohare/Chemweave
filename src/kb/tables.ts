@@ -193,11 +193,12 @@ const inFull = (t: string): string => t
 
 /**
  * A cell's text with a range's en dash that would read as a power's minus set apart: compounds 3e to 3g ("3e–3g": a whole
- * number, a small e, and one small letter joined to the digits; kept in step with firstNumber in document/sort.ts), and
+ * number, a small e, and one small letter joined to the digits, or in capitals with the same number and no unit's letter, "3E–3G", not "5E–5M"; kept in step with firstNumber in document/sort.ts), and
  * portions ("3 × 10–15 mL": a power below -10 is never in mL, µL, cm³, mg, mmol or min). "3e–5" and "3 × 10–15" alone stay powers.
  */
 const rangesApart = (t: string): string => t
   .replace(/(^|[^\d.])(\d+e)–(?=\d+[a-z](?![\p{L}\d/]))/gu, '$1$2 – ')
+  .replace(/(^|[^\d.])((\d+)E)–(?=\3[F-JO-RUX-Z](?![\p{L}\d/]))/gu, '$1$2 – ')
   .replace(/([×xX]\s*10)–(?=(?:1[1-9]|[2-9]\d)\s*(?:[mµμu][Ll]|mg|min|cm[3³]|mmol)(?![\p{L}\d]))/gu, '$1 – ');
 
 /** What makes a number a limit, or about right: < 7.09, ≤ −0.5, <=3, ~3. */
@@ -491,6 +492,8 @@ const DEUTERIUM = /^2H[- ]{1,3}(?:NMR|(?:[Cc]hemical )?[Ss]hift)\b|^[δΔ] ?2H(?
 const OTHER_ELEMENT = /[δΔ](?:_?\(?(?:F|P|N|B|Si|Se|Sn|Li|Pt)|[ _]\(?(?:Si|Se|Sn|Li|Pt|(?:F|P|N|B)(?=[-–]?\d)))(?:[-–]?\d{1,3}[a-z]?)?(?![A-Za-z0-9]|[-–‐‑−]|\(Ph\)| ?\(?(?:[tnis]-?|iso|tert-)?(?:CH|C\d+H|O?(?:Me|Et|Pr|Bu)))/;
 /** An element's name that starts the heading; the second group's are first words of a salt's name too, so only right before a shift. */
 const OTHER_NAMED = /^(?:(?:fluorine|phosphorus|nitrogen|boron|silicon|selenium|tin|lithium|platinum)\b|(?:deuterium|sodium|alumini?um|tellurium|mercury|vanadium|xenon)(?:-\d{1,3})?[- ](?:NMR|(?:chemical )?shift)\b)/i;
+/** The same after δ, with nothing more to its name: "δ Fluorine (ppm)", "δ Phosphorus-31"; not "δ Nitrogen-H" or "δ Fluorine-bearing CH", a proton's. */
+const OTHER_AFTER_DELTA = /^[δΔ][ _]{0,2}\(?(?:fluorine|phosphorus|nitrogen|boron|silicon|selenium|tin|lithium|platinum|deuterium)(?:-\d{1,3})?(?=\s{0,3}(?:$|[,;()/]|ppm\b|NMR\b|(?:chemical )?shift\b))/i;
 /** What was or wasn't decoupled, which is not whose shifts they are: "(1H-decoupled)", "1H broadband decoupled", "(1H and 13C decoupled)", "(1H dec.)". */
 const DECOUPLED = /(?:^|[^A-Za-z0-9])(?:\d{1,3} ?[A-Z][a-z]?|proton|hydrogen|deuterium|carbon|fluorine|phosphorus|nitrogen|boron)(?:(?: ?[,/&+] ?| and )(?:\d{1,3} ?[A-Z][a-z]?|proton|hydrogen|deuterium|carbon|fluorine|phosphorus|nitrogen|boron)){0,3}[-‐‑– ]{0,3}(?:(?:broad-?band|BB|WALTZ(?:-?\d{1,3})?|GARP|composite[- ]pulse|CPD|(?:inverse[- ])?gated|fully)[- ]){0,2}(?:(?:de)?coupl(?:ed|ing)|dec(?:oup(?:l)?)?(?![a-z]))\.?(?![a-z])/gi;
 /** The same with the nucleus after it: "decoupled from 31P", "(dec. 1H)". */
@@ -506,8 +509,8 @@ const DIFFERENCE = /^(?:(?:calc|exp)[a-z]{0,8}\.? )?[-−–]?(?:T ?)?Δ{1,2}[ _
 const DIFFERENCE_UNIT = /Δ[^Δ]{0,200}?(?:\bk?J ?(?:[/·]|mol|K)|\bkJ\b|\bk?cal\b|\bm?eV\b|°|%|\b(?:K|nm|cm|mg|g|min|m?Da|mV)\b)/;
 /** A plain ΔH or ΔC, which can be a shift's column; one with more to its symbol (ΔHf°, ΔH298, ΔCp) is a change of something else. */
 const PLAIN_SHIFT = /^Δ ?(?:H|Cq?)(?= ?[(,]|$)/;
-/** What says that a ΔH is a proton's shift: a multiplicity's name, an integration, a coupling or a deuterated solvent. */
-const PROTON_SPECTRUM = /mult|integ|\bHz\b|MHz|CDCl|\bCD[23]|C6D6|\bD2O\b|MeOD|\b(?:DMSO|DMF|THF|TFA|acetone|benzene|toluene|pyridine|dioxane|chloroform|CHCl3|methanol|ethanol|MeOH|EtOH|MeCN|acetonitrile)-d(?:\d{1,2})?\b/i;
+/** What says that a ΔH is a proton's shift: a multiplicity's name, an integration, a coupling, a two-dimensional experiment or a deuterated solvent. */
+const PROTON_SPECTRUM = /mult|\b(?:g|ed|ge)?-?(?:HSQC|HMQC|HMBC|H2BC|HETCOR|COSY|TOCSY|NOESY|ROESY)(?:AD)?\b|integ|\bHz\b|MHz|CDCl|\bCD[23]|C6D6|\bD2O\b|MeOD|\b(?:DMSO|DMF|THF|TFA|acetone|benzene|toluene|pyridine|dioxane|chloroform|CHCl3|methanol|ethanol|MeOH|EtOH|MeCN|acetonitrile)-d(?:\d{1,2})?\b/i;
 /** A solvent with its deuterium atoms counted, "d6-acetone", "nitrobenzene-d5", in small letters: a capital D is a dispersion correction's (B3LYP-D3, D3-BJ). */
 const DEUTERATED = /[a-z]-d\d{1,2}\b|\bd\d{1,2}-[A-Za-z]/;
 /** A method of calculation, whose ΔH is an enthalpy: "B3LYP-D3", "ωB97X-D", "DFT-D". */
@@ -532,7 +535,7 @@ function headingShift(heading: string): '1H' | '13C' | null {
   const whole = heading.normalize('NFKC').replace(/\{[^{}]{0,20}\}/g, '').replace(IN_BRACKETS, '$1').trim();
   const from = whole.replace(DECOUPLED_FROM, ' '), all = from.replace(DECOUPLED, ' ').trim();
   // (the nucleus before a comma is the measured one where the heading names no other: "δ 13C, 1H-decoupled")
-  const rest = NAMES_ANY.test(all.replace(NO_NUCLEUS, (m) => (/\d(?:[A-Z]| ?MHz)/.test(m) ? ' ' : m))) ? all : from.replace(DECOUPLED, (m) => /^[^A-Za-z0-9]?(\d{1,3} ?[A-Z][a-z]?) ?,/.exec(m)?.[0].replace(',', ' ') ?? ' ').trim();
+  const rest = NAMES_ANY.test(all.replace(NO_NUCLEUS, (m) => (/\d(?:[A-Z]| ?MHz)/.test(m) ? ' ' : m))) ? all : from.replace(DECOUPLED, (m) => /^[^A-Za-z0-9]?(\d{1,3} ?[A-Z][a-z]?|(?:[Pp]roton|[Hh]ydrogen|[Dd]euterium|[Cc]arbon|[Ff]luorine|[Pp]hosphorus|[Nn]itrogen|[Bb]oron)) ?[,/]/.exec(m)?.[0].replace(/[,/]/, ' ') ?? ' ').trim();
   // (where that is the only nucleus the heading names, "13C decoupled (ppm)", "δ (ppm), 13C decoupled", it means a decoupled spectrum of that one;
   // in brackets or with a hyphen, "shift (13C-decoupled)", what was decoupled from it)
   const alone = /(?:^|[^A-Za-z0-9({[])(?:13 ?C|carbon(?:-13)?) (?!-)/i.test(from.replace(/[([] ?(?:13 ?C|carbon)[^()[\]]{0,60}[)\]]/gi, ' '));
@@ -543,14 +546,14 @@ function headingShift(heading: string): '1H' | '13C' | null {
   if (named && startsOther(h)) return null;
   if (/Δ/.test(h) && !/ppm|shift|NMR|δ/i.test(h.replace(/Δ/g, '')) && !(PLAIN_SHIFT.test(h) && !ENTHALPY.test(h) && !COMPUTED.test(h) && (PROTON_SPECTRUM.test(h) || DEUTERATED.test(h) || PROTON_LETTERS.test(h))) && (DIFFERENCE.test(h) || DIFFERENCE_UNIT.test(h))) return null;
   // (δC and δH before the experiment they were measured by, "δC (1H-13C HMBC)")
-  const measured = /^δ[ _]?([CH])(?:q|O|ipso|quat|ar|\d{1,3}(?:[a-z]|ax|eq)?)? ?\(\d/.exec(h);
+  const measured = /^[δΔ][ _]?([CH])(?:q|O|ipso|quat|ar|\d{1,3}(?:[a-z]|ax|eq)?)? ?\(\d/.exec(h);
   if (measured) return measured[1] === 'C' ? '13C' : '1H';
   const lead = /^(1h|13c)/i.exec(h) ?? (named ? /(?:^|[^\d.])(1H|13C)(?![A-Za-z0-9])/.exec(h) : null) ?? /δ[ _]?\(?(1h|13c)(?![a-z0-9])/i.exec(h)
     ?? /[δΔ][ _]?\(?([CcHh])(?:\d{1,3}[a-z]?)?(?![A-Za-z0-9])/.exec(h)
     ?? /[δΔ][ _]?\(?(C)(?:q|O|ipso|quat|ar|\d{1,3}(?:ax|eq))(?![A-Za-z0-9])/.exec(h) ?? /^([ch]) shift/i.exec(h) ?? /^([ch])\s*\(ppm\)/i.exec(h);
   if (lead) return /c$/i.test(lead[1]) ? '13C' : '1H';
   // (another nucleus's: "19F shift", "δ 31P", "δF", "Fluorine shift")
-  if (named && !/\bproton\b/i.test(h) && (namesOther(h) || DEUTERIUM.test(h) || OTHER_ELEMENT.test(h) || OTHER_NAMED.test(h))) return null;
+  if (named && !/\bproton\b/i.test(h) && (namesOther(h) || DEUTERIUM.test(h) || OTHER_ELEMENT.test(h) || OTHER_NAMED.test(h) || OTHER_AFTER_DELTA.test(h))) return null;
   // (not carbon monoxide's ppm, a concentration)
   if (named && /\bcarbon\b(?!\s+(?:mon|di|tetra|black))/i.test(h)) return '13C';
   // (ppm beside a deuterated solvent's name, "CDCl3 (ppm)", "(CD3)2SO", "d6-DMSO", "TFA-d", or plain DMSO's, heads a column of an impurity table)

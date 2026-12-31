@@ -143,6 +143,20 @@ describe('the Review tab', () => {
     expect(tabs().slice(0, 2)).toEqual(['Conflicts (1)', 'Updates (0)']);
   });
 
+  it('keeps one count for each person, not one for each card, once all updates were seen', async () => {
+    const { a, page: at } = await changed(), key = `chemweave-si-seen:${a.live.session.historyId}`;
+    const kept = (): { base: Record<string, number>; cards: Record<string, unknown> } => JSON.parse(localStorage.getItem(key)!) as never;
+    at.show({ kind: 'compound', id: C2 }); await tick();
+    await press('.si-review-mark', 'Accept');
+    expect(Object.keys(kept().cards)).toHaveLength(1);
+    // (what another window saw that has not come in here yet stays)
+    localStorage.setItem(key, JSON.stringify({ base: { ...kept().base, 'other.1': 7 }, cards: { ...kept().cards, x: { 'other.2': 3 } } }));
+    const next = await page(a); await next.share();
+    expect(Object.keys(kept().cards)).toEqual(['x']);
+    expect(kept().base['other.1']).toBe(7);
+    expect(tabs().slice(0, 2)).toEqual(['Conflicts (1)', 'Updates (0)']);
+  });
+
   it('says which change a comment sent with Accept was written on', async () => {
     const { a, page: at } = await changed();
     at.show({ kind: 'compound', id: C2 }); await tick();

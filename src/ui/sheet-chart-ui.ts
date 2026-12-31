@@ -2,6 +2,7 @@
 // and the panel on the right where every setting can be changed by hand, down to each series'
 // cell references, axis limits and fitted-line options.
 
+import { fitStem } from '../si/ids';
 import { addInfo, withInfo } from './info-tip';
 import { askAltText } from './accessibility-pane';
 import { popupMenu } from './sheet-view';
@@ -11,14 +12,14 @@ import { ask, Field } from './ask';
 import type { Sheet, Workbook } from '../sheet/workbook';
 import { whyAway } from './sheet-away';
 import { MAX_ROWS, MAX_COLS, fitsOnSheet, colName, keyOf, parseCellRef, rangeName, type Range } from '../sheet/refs';
-import { cellHoldsContent, contentOf } from '../sheet/cell-holds';
+import { cellHoldsContent, contentOf, shortText } from '../sheet/cell-holds';
 import { positivesShown } from '../sheet/numfmt';
 import { inTheWay, inTheWayText } from '../sheet/placement';
 import { placeBoxChart, presetSpot, type ChartPreset } from '../sheet/chart-box';
 import {
   Chart, ChartKind, ChartAxis, Series, SeriesFit, ErrorBars, MarkerShape, CHART_NAMES, CHART_PALETTES, MARKERS,
   boundedChartFromRange, INSERT_CHART_CELLS, chartData, labelTexts, readRef, refText, unionParts, isXY, hasLevels, showsLevels, comboAs, onSecondAxis, Bins, BoxOptions, retitle, titleIs, titleWithLook, withDir, newChartId, seriesNameIsCell, seriesCellFilled, nameIsRef, type SeriesData,
-  doughnutHole, holeSize, DOUGHNUT_HOLE, plainTitle,
+  doughnutHole, holeSize, sliceAngle, DOUGHNUT_HOLE, plainTitle,
 } from '../sheet/chart';
 import { CHEM_FITS, FIT_NAMES, FitKind, fitEquation, fitResults, fromAbove, isChemFit, isTemperatureFit, r2Text, fitNumber } from '../sheet/fit';
 import { histogram } from '../sheet/chart-stats';
@@ -27,7 +28,8 @@ import { itemsToSvg } from '../render/svg';
 import { copyPictureItems, copySvg } from '../io/clipboard';
 import { writeFile, PICTURE, SVG } from '../io/files';
 import { saveCopy } from '../io/save-copy';
-import { canvasPng } from '../render/picture';
+import { bitmapScale, canvasPng, EXPORT_MAX_PIXELS, EXPORT_MAX_SIDE } from '../render/picture';
+import { pngWithDpi } from '../render/emf-read';
 import { inchesShown, inchesText } from './length-unit';
 import { fitEnergyUnit, isEnergyUnit } from '../energy-unit';
 
@@ -373,16 +375,17 @@ export class SheetCharts {
     this.patch((x) => ({ ...x, series: x.series.map((s) => clean({ ...s, labels: on || undefined })) }), 'Data Labels');
   }
 
-  /** The chart as shapes in points, and a bitmap of it. */
-  private pictureOf(c: Chart, dpi = 300, data = this.dataOf(c)): { items: ReturnType<typeof chartItems>; canvas: HTMLCanvasElement } {
-    return { items: chartItems(c, data), canvas: chartCanvas(c, data, dpi / 96) };
+  /** The chart as shapes in points, and a bitmap of it, at fewer dots per inch than asked for where the bitmap would be larger than a browser can draw. */
+  private pictureOf(c: Chart, asked = 300, data = this.dataOf(c)): { items: ReturnType<typeof chartItems>; canvas: HTMLCanvasElement; dpi: number } {
+    const dpi = 72 * bitmapScale(c.w * 0.75, c.h * 0.75, asked, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS);
+    return { items: chartItems(c, data), canvas: chartCanvas(c, data, dpi / 96), dpi };
   }
 
   async copyPicture(): Promise<void> {
     const c = this.chart;
     if (!c) return;
-    const p = this.pictureOf(c);
-    this.host.flash(await copyPictureItems(p.items, { x1: 0, y1: 0, x2: c.w * 0.75, y2: c.h * 0.75 }, p.canvas, 300, 'Save as Picture').catch((e: unknown) => `Could not copy: ${String(e)}`));
+    const p = this.pictureOf(c), fewer = p.dpi < 299 ? ` At ${Math.round(p.dpi)} dpi, the most for a chart this big.` : '';
+    this.host.flash(await copyPictureItems(p.items, { x1: 0, y1: 0, x2: c.w * 0.75, y2: c.h * 0.75 }, p.canvas, p.dpi, 'Save as Picture').then((m) => m + fewer).catch((e: unknown) => `Could not copy: ${String(e)}`));
   }
 
   async copySvg(): Promise<void> {
@@ -407,12 +410,18 @@ export class SheetCharts {
     if (!got) return;
     const svg = got.format === 'svg';
     const type = svg ? SVG : PICTURE;
-    const name = `${(plainTitle(c.title) || 'Chart').replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Chart'}.${type.extension}`;
+    const name = `${fitStem((plainTitle(c.title) || 'Chart').replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Chart', `.${type.extension}`)}.${type.extension}`;
+    // (made before the file is asked for: a browser empties the file as it is chosen, and a picture that can't be made would leave it so)
+    const asked = Math.max(72, Math.min(1200, Number(got.dpi) || 300));
+    let data: string | Uint8Array, dpi = asked;
+    try {
+      const p = svg ? null : this.pictureOf(c, asked, numbers);
+      if (p) dpi = p.dpi;
+      data = !p ? itemsToSvg(chartItems(c, numbers), { x1: 0, y1: 0, x2: c.w * 0.75, y2: c.h * 0.75 }) : pngWithDpi(new Uint8Array(await (await canvasPng(p.canvas)).arrayBuffer()), p.dpi);
+    } catch (e) { this.host.flash(`The picture could not be made: ${e instanceof Error ? e.message : String(e)}`); return; }
     await saveCopy(name, type, async (where) => {
-      const p = this.pictureOf(c, Math.max(72, Math.min(1200, Number(got.dpi) || 300)), numbers);
-      const data = svg ? itemsToSvg(p.items, { x1: 0, y1: 0, x2: c.w * 0.75, y2: c.h * 0.75 }) : new Uint8Array(await (await canvasPng(p.canvas)).arrayBuffer());
       await writeFile(where.ref, where.name, data, type);
-      this.host.flash(`Saved ${where.name}.`);
+      this.host.flash(`Saved ${where.name}${dpi < asked - 1 ? ` at ${Math.round(dpi)} dpi (the most for a chart this big)` : ''}.`);
     }, (e) => { throw e; });
   }
 
@@ -463,7 +472,7 @@ export class SheetCharts {
       for (let r = range.r1; r <= range.r2; r++) {
         for (let col = range.c1; col <= range.c2; col++) {
           const cell = sheet.cell(r, col);
-          if (cellHoldsContent(cell) || sheet.spillOwner.has(keyOf(r, col)) || sheet.defAt(r, col)) out.push(`${r},${col} ${contentOf(cell)}`);
+          if (cellHoldsContent(cell) || sheet.spillOwner.has(keyOf(r, col)) || sheet.defAt(r, col)) out.push(`${r},${col} ${shortText(contentOf(cell))}`);
         }
       }
       return out.join(' ');
@@ -563,6 +572,12 @@ export class SheetCharts {
     if (c.kind === 'pie') {
       const hole = doughnutHole(c), setHole = (v: number | undefined) => this.patch((x) => clean({ ...x, hole: v }), 'Doughnut');
       out.push(row('Doughnut', check(hole !== undefined, (v) => setHole(v ? DOUGHNUT_HOLE : undefined))));
+      // (past a whole turn, and turned the other way, it is the same angle from 0 to 359)
+      const turnTo = (v = 0): false | void => {
+        const firstSlice = sliceAngle(((v % 360) + 360) % 360) || undefined;
+        return firstSlice === this.chart?.firstSlice ? false : this.patch((x) => clean({ ...x, firstSlice }), 'Angle of First Slice');
+      };
+      out.push(row('Angle of First Slice', numberBox(sliceAngle(c.firstSlice), turnTo, '0', '°')));
       if (hole !== undefined) out.push(row('Doughnut Hole Size', numberBox(hole, (v) => setHole(holeSize(v ?? DOUGHNUT_HOLE)), String(DOUGHNUT_HOLE), '%', 1)));
     }
     if (c.kind === 'radar') out.push(row('Filled', check(!!c.filled, (v) => this.patch((x) => clean({ ...x, filled: v || undefined }), 'Filled Radar'), 'Shapes filled in')));
@@ -727,7 +742,9 @@ export class SheetCharts {
           if (fit.kind === 'linear' && f.intercept === undefined && s.x && c.kind === 'scatter' && !this.target) btns.append(button('Insert into Cells…', () => void this.fitToCells(i)));
           box.append(btns);
           out.push(box);
-        } else out.push(note(fromAbove(f.kind) && f.intercept !== undefined && !(f.intercept > 0)
+        } else out.push(note(data[i]?.words
+          ? 'No line: the x values are text, not numbers.'
+          : fromAbove(f.kind) && f.intercept !== undefined && !(f.intercept > 0)
           ? 'No line: this fit never reaches 0, so its value at x = 0 must be more than 0.'
           : isChemFit(f.kind)
           ? 'Not enough valid points to fit (rate fits need y > 0; Arrhenius and Eyring need k > 0 and T above absolute zero).'
@@ -784,7 +801,7 @@ export function withStacking(c: Chart, stacked: boolean, percent: boolean): Char
  */
 export function withKind(was: Chart, k: ChartKind): Chart {
   // (Pie is a pie, and a doughnut's hole is no setting of the others)
-  const { hole: _hole, ...c } = was;
+  const { hole: _hole, firstSlice: _first, ...c } = was;
   const stacks = canStack(k) && (k !== 'line' || c.kind === 'line');
   if ((c.kind === 'bar') !== (k === 'bar') && !isXY(c.kind) && !isXY(k)) {
     // (a 100% chart's limits are set again: they go before the axes change places)

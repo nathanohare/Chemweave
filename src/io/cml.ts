@@ -96,16 +96,19 @@ const ORDERS: Record<string, number> = { S: 1, D: 2, T: 3, A: 1.5, partial01: PA
 
 /**
  * A bond's stereo mark as Chem4Word writes it (W, H, S, Thick), from its bondStereo's text; or as a
- * dictRef, cml:W or cml:H, as the CML schema has it; or from MDL convention values as Marvin and
+ * dictRef, cml:W or cml:H as the CML schema has it, or cml:S as Chem4Word does; or from MDL convention values as Marvin and
  * other programs write them (BIOVIA CTfile Formats, bond stereo: 1 wedge, 6 hash, 4 either on a
- * single bond, 3 a crossed, either, double bond).
+ * single bond, 3 a crossed, either, double bond). For both readers, readCml and readCmlFile (chem-formats.ts).
  */
-function stereoMark(st: Element | undefined, order: number): string {
+export function stereoMark(st: Element | undefined, order: number): string {
   const text = st?.textContent?.trim() ?? '';
-  if (text || !st) return text;
-  const ref = /^cml:([WH])$/.exec(st.getAttribute('dictRef')?.trim() ?? '');
   const single = order === 1 || order === 1.5;
-  if (ref && single) return ref[1];
+  // (text that is no mark, "C", or a wedge on a double bond says nothing: the attributes may)
+  if (!st || (single ? /^(?:[WHS]|Thick)$/ : /^(?:S|Thick)$/).test(text)) return text;
+  // (W with no prefix too, and as the convention)
+  const ref = /^(?:cml:)?([WHS])$/.exec(st.getAttribute('dictRef')?.trim() || st.getAttribute('convention')?.trim() || '')?.[1];
+  // (S is Chem4Word's mark on a bond of any order, as in the text)
+  if (ref === 'S' || (ref && single)) return ref;
   if (st.getAttribute('convention') !== 'MDL') return '';
   const v = st.getAttribute('conventionValue')?.trim();
   if (single) return v === '1' ? 'W' : v === '6' ? 'H' : v === '4' ? 'S' : '';
@@ -1099,7 +1102,10 @@ function ionicHapto(c: Contents): Contents {
   const byId = new Map(c.atoms.map((a) => [a.id, a]));
   const hapto = c.atoms.filter((a) => a.multi && !a.variable && a.multi.length % 2 === 1);
   // (or lines from a metal to each atom of a ring, a ferrocene after Split Hapto Bond on both its rings)
-  if (!hapto.length && !c.atoms.some((a) => isMetalAtom(a) && c.bonds.reduce((n, b) => n + (b.a1 === a.id || b.a2 === a.id ? 1 : 0), 0) > 2)) return c;
+  // (each metal's bonds counted in one pass over them, not in one for each metal)
+  const lines = new Map<number, number>();
+  for (const b of c.bonds) for (const k of [b.a1, b.a2]) lines.set(k, (lines.get(k) ?? 0) + 1);
+  if (!hapto.length && !c.atoms.some((a) => (lines.get(a.id) ?? 0) > 2 && isMetalAtom(a))) return c;
   const d = new Doc();
   d.restoreContents(c);
   const ex = toMolfile(d, c.atoms.map((a) => a.id), '', { files: true, v3000: true, multicentres: false });

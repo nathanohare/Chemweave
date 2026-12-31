@@ -17,7 +17,7 @@
 
 import { trimEndChars } from '../text/space-runs';
 import { parseNoDoctype } from '../io/xml';
-import { authorShown, cleanRef, familyAlone, findDuplicate, groupAuthor, groupLike, groupName, namedAuthors, nameParts, newRefId, untagged, surname, type RefType, type Reference } from './references';
+import { authorShown, cleanRef, findDuplicate, groupAuthor, groupLike, groupName, namedAuthors, nameParts, newRefId, personAuthor, untagged, surname, type RefType, type Reference } from './references';
 import { doiOf } from '../links';
 
 export type CiteManager = 'zotero' | 'mendeley' | 'mendeley-cite' | 'endnote';
@@ -124,8 +124,8 @@ function cslAuthors(item: Json, suffixes = true): string[] {
   for (const a of Array.isArray(item.author) ? (item.author as Json[]) : []) {
     if (!a || typeof a !== 'object') continue;
     const family = [str(a['non-dropping-particle']), str(a.family)].filter(Boolean).join(' ');
-    if (family && !str(a.given).trim() && !(suffixes && str(a.suffix))) authors.push(familyAlone(family));
-    else if (family) authors.push(`${family}, ${suffixes && str(a.suffix) ? `${str(a.suffix)}, ` : ''}${str(a.given)}`.trim().replace(/,$/, ''));
+    if (family && !(suffixes && str(a.suffix))) authors.push(personAuthor(family, str(a.given)));
+    else if (family) authors.push(`${family}, ${str(a.suffix)}, ${str(a.given)}`.trim().replace(/,$/, ''));
     else if (str(a.literal)) authors.push(groupAuthor(str(a.literal)));
   }
   return authors;
@@ -180,6 +180,15 @@ function cslName(a: string): Json {
   return n.literal ? { literal: n.family } : { family: n.family, given: n.given, ...(n.suffix ? { suffix: n.suffix } : {}) };
 }
 
+/** What a manager's last author can say for the authors left out. */
+const LEFT_OUT = /^(?:et\.? al\.?|(?:and )?others)$/i;
+
+/** The "et al." (or "others") its manager has as a last author, where the names here end with one too: not a name, and still part of the list. (One typed here is not sent.) */
+function restOf(authors: string[], had: unknown): Json[] {
+  const last = Array.isArray(had) ? (had[had.length - 1] as Json | null | undefined) : null;
+  return namedAuthors(authors).more && last && LEFT_OUT.test([str(last.given).trim(), str(last.family).trim(), str(last.literal).trim()].filter(Boolean).join(' ')) ? [last] : [];
+}
+
 /**
  * A reference as edited here from `was`. A group whose braces were taken off is a person now: the authors go into
  * its manager's item, or the name would be taken for one a file saved before braces were read holds without them
@@ -190,11 +199,24 @@ export function withPeople(was: Reference, now: Reference): Reference {
   if (!was.authors.some((a) => groupName(a)?.includes(',') && !now.authors.includes(a) && now.authors.includes(authorShown(a)))) return now;
   // (the others as the manager has them, with what is not kept here, such as a particle)
   // (a name with no comma of its own may be kept here as it shows, by a file saved before it was read with braces or a comma after it)
-  const had = new Map((Array.isArray(now.live.item.author) ? (now.live.item.author as Json[]) : []).flatMap((a): [string, Json][] => {
-    const name = cslAuthors({ author: [a] })[0] ?? '', shown = authorShown(name);
-    return [...(shown.includes(',') ? [] : [[shown, a] as [string, Json]]), [name, a]];
-  }));
-  return { ...now, live: { ...now.live, item: { ...now.live.item, author: namedAuthors(now.authors).named.map((a) => had.get(a) ?? cslName(a)) } } };
+  const had = (Array.isArray(now.live.item.author) ? (now.live.item.author as Json[]) : []).map((item) => {
+    const name = cslAuthors({ author: [item] })[0] ?? '', shown = authorShown(name);
+    return { item, name, shown: shown.includes(',') ? name : shown };
+  });
+  // (two can show the same, a group van Lee and a person with that particle: the first of a name is the first that had it before, and so on)
+  const { named } = namedAuthors(now.authors), before = namedAuthors(was.authors).named;
+  const aligned = before.length === had.length && had.every((h, i) => h.name === before[i] || h.shown === before[i]);
+  const taken = new Set<(typeof had)[number]>();
+  /** Takes the first not taken yet of those listed under a name. */
+  const from = (names: (h: (typeof had)[number], i: number) => string) => {
+    const lists = new Map<string, typeof had>();
+    had.forEach((h, i) => { const l = lists.get(names(h, i)); if (l) l.push(h); else lists.set(names(h, i), [h]); });
+    return (a: string) => { const h = lists.get(a)?.find((x) => !taken.has(x)); if (h) taken.add(h); return h; };
+  };
+  const found = new Map<number, Json>();
+  for (const take of [from((h, i) => (aligned ? before[i] : h.name)), from((h) => h.name), from((h) => h.shown)]) named.forEach((a, i) => { if (found.has(i)) return; const h = take(a); if (h) found.set(i, h.item); });
+  const author = [...named.map((a, i) => found.get(i) ?? cslName(a)), ...restOf(now.authors, had.map((h) => h.item))];
+  return { ...now, live: { ...now.live, item: { ...now.live.item, author } } };
 }
 
 /**
@@ -213,7 +235,7 @@ export function cslFromRef(r: Reference): Json {
   if (changed('type')) out.type = TO_CSL[r.type];
   // (names kept without their suffixes, or any of them without its braces or the comma after it, by a file saved when those were not read, are the manager's own too)
   const asKept = (names: string[]) => names.length === r.authors.length && names.every((a, i) => r.authors[i] === a || r.authors[i] === authorShown(a));
-  if (changed('authors') && !(stored && [true, false].some((suffixes) => asKept(cslAuthors(stored, suffixes))))) out.author = namedAuthors(r.authors).named.map(cslName);
+  if (changed('authors') && !(stored && [true, false].some((suffixes) => asKept(cslAuthors(stored, suffixes))))) out.author = namedAuthors(r.authors).named.map(cslName).concat(restOf(r.authors, stored?.author));
   if (changed('title')) set('title', r.title);
   if (changed('journal')) {
     set('container-title', r.journal);
@@ -354,11 +376,14 @@ export function endNoteRecord(r: Reference): string {
   const groups = new Map<string, string>();
   /** Whether an author with no comma, which has nothing of its own to say so, is a new name for one of EndNote's groups. */
   let renamed = (_a: string): boolean => false;
+  // (EndNote's own last author for those left out, "al., et": not a name here)
+  let rest: string[] = [];
   if (link?.record) {
     const rec = parseNoDoctype(link.record).documentElement;
     const had = endNoteAuthors(rec);
     // (one with no comma is that group without its braces too, as a file saved before it was read with them has it)
-    const plain = new Map<string, string>();
+    const plain = new Map<string, string>(), last = had[had.length - 1];
+    if (namedAuthors(r.authors).more && last && LEFT_OUT.test(last.replace(/^([^,]*),(.*)$/, '$2 $1').trim())) rest = [last];
     for (const a of had) if (isGroupInEndNote(a)) {
       const group = authorOfEndNote(a), shown = authorShown(group);
       groups.set(group, a);
@@ -370,7 +395,9 @@ export function endNoteRecord(r: Reference): string {
     const bare = (a: string) => a.replace(/^\{(.*)\}$/, '$1'), here = new Set(r.authors.map(bare));
     const gone = new Set([...groups.keys()].filter((a) => !here.has(bare(a))).flatMap(words));
     // (a word shared only as the name's last, which was not the group's last, is a family name, "Jane Example" for Example Chemicals, and so is any after an initial)
-    const lastGone = new Set([...groups.keys()].filter((a) => !here.has(bare(a))).map((a) => words(a).pop()));
+    // (nor is the place a university or hospital is named for: Jane Washington for University of Washington; Technology or Medicine is no place)
+    const namedFor = (a: string) => /^(?:The\s{1,8})?(?:Universi\p{L}{0,12}|Uniwersytet|Coll[eè]ge|H[oô]pital|Hospital)\s{1,8}(?:(?:of|de|di|du|do|da|del|della|dos)\s|d['’])/u.test(a) && !/(?:ology|istry|ics|icine|sciences?|arts|engineering|health)[\s,]{0,8}$/i.test(a);
+    const lastGone = new Set([...groups.keys()].filter((a) => !here.has(bare(a)) && !namedFor(bare(a))).map((a) => words(a).pop()));
     /** Whether all the words of a group taken out are among these. */
     const whole = (w: string[]) => [...groups.keys()].some((g) => !here.has(bare(g)) && words(g).length > 1 && words(g).every((x) => w.includes(x)));
     /** A word an institution's name starts with in several languages: Institut de Example, Banco de Example. */
@@ -393,7 +420,7 @@ export function endNoteRecord(r: Reference): string {
   return '<record>' + (num ? `<rec-number>${esc(num)}</rec-number>` : '') +
     (num ? `<foreign-keys><key app="EN"${link?.db ? ` db-id="${esc(link.db)}"` : ''}>${esc(num)}</key></foreign-keys>` : '') +
     `<ref-type name="${tname}">${tn}</ref-type>` +
-    (r.authors.length ? `<contributors><authors>${namedAuthors(r.authors).named.map((a) => tag('author', groups.get(a) ?? (renamed(a) ? `${a},` : endNoteName(a)))).join('')}</authors></contributors>` : '') +
+    (r.authors.length ? `<contributors><authors>${namedAuthors(r.authors).named.map((a) => tag('author', groups.get(a) ?? (renamed(a) ? `${a},` : endNoteName(a)))).join('')}${rest.map((a) => tag('author', a)).join('')}</authors></contributors>` : '') +
     `<titles>${tag('title', r.title)}${tag('secondary-title', r.journal)}</titles>` +
     (r.journal ? `<periodical>${tag('full-title', r.journal)}</periodical>` : '') +
     tag('pages', r.pages.replace(/–/g, '-')) + tag('volume', r.volume) + tag('number', r.issue) +

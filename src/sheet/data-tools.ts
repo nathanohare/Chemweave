@@ -7,7 +7,7 @@ import { raisedOnly } from './rich-text';
 import type { Sheet, Cell, CellBlock, CellStyle, CopiedBlock } from './workbook';
 import { sumRangesFrom, sumRangesIn, valueInput } from './workbook';
 import { openShownGroups } from './outline';
-import { Range, keyOf, rangeName, rowOf, colOf, inRange, rangesOverlap, MAX_ROWS, MAX_COLS } from './refs';
+import { Range, keyOf, rangeName, rowOf, colOf, inRange, insideAny, rangesOverlap, MAX_ROWS, MAX_COLS } from './refs';
 import { shiftFormula, transposeFormula, formulaRefs, mapRefs, parseFormula, type RefToken } from './formula';
 import { dateKind } from './numfmt';
 import { Value, isError, isPercent, percentEntry, readTyped, compareValues, sigFigs15, CellError } from './values';
@@ -20,6 +20,7 @@ import { criteriaNumber, wildcardFinder, wildcardSource } from './fn-criteria';
 import { blockExtras, pasteExtras } from './paste-extras';
 import { pushAll } from '../io/min-max';
 import { calculatedAt, calculatedIn, cellHoldsContent } from './cell-holds';
+import { separatorAt, separatorForms } from '../text/clusters';
 import { plainScripts } from '../text/plain-scripts';
 
 // ---------------------------------------------------------------- areas
@@ -265,30 +266,6 @@ export function searchedText(s: Sheet, r: number, c: number, lookIn: FindOptions
 /** What was typed in a cell without the ' that only marks it as text (00123 in a cell formatted as Text is kept as '00123). */
 const typedPart = (input: string): string => (input.startsWith("'") ? input.slice(1) : input);
 
-/** Whether a cell is in any of these ranges. Many small ones (Select All Found makes one of each cell) are looked up by row or column, not one after another, and those of one row or column by where they start. */
-function insideAny(areas: readonly Range[]): (r: number, c: number) => boolean {
-  const MOST = 50, rows = new Map<number, [number, number][]>(), cols = new Map<number, [number, number][]>(), rest: Range[] = [];
-  const add = (m: Map<number, [number, number][]>, k: number, from: number, to: number) => { const l = m.get(k); if (l) l.push([from, to]); else m.set(k, [[from, to]]); };
-  for (const R of areas) {
-    if (R.r2 - R.r1 < MOST) for (let r = R.r1; r <= R.r2; r++) add(rows, r, R.c1, R.c2);
-    else if (R.c2 - R.c1 < MOST) for (let c = R.c1; c <= R.c2; c++) add(cols, c, R.r1, R.r2);
-    else rest.push(R);
-  }
-  // each line's pieces in order, those that meet joined: a cell can only be in the last one that starts at or before it
-  for (const m of [rows, cols]) for (const [k, list] of m) {
-    const joined: [number, number][] = [];
-    for (const [from, to] of list.sort((a, b) => a[0] - b[0])) { const last = joined[joined.length - 1]; if (last && from <= last[1] + 1) last[1] = Math.max(last[1], to); else joined.push([from, to]); }
-    m.set(k, joined);
-  }
-  const on = (list: readonly [number, number][] | undefined, i: number): boolean => {
-    if (!list) return false;
-    let lo = 0, hi = list.length;
-    while (lo < hi) { const mid = (lo + hi) >> 1; if (list[mid][0] <= i) lo = mid + 1; else hi = mid; } // bounded: halves each time
-    return lo > 0 && list[lo - 1][1] >= i;
-  };
-  return (r, c) => on(rows.get(r), c) || on(cols.get(c), r) || rest.some((R) => inRange(R, r, c));
-}
-
 /** The cells that hold the words looked for, in the order Find Next visits them. */
 export function findCells(s: Sheet, o: FindOptions, within: Range | readonly Range[] | null = null): { r: number; c: number }[] {
   if (!o.text) return [];
@@ -381,7 +358,10 @@ function sameSheetRefs(s: Sheet, r: number, c: number): Range[] {
   if (!f?.startsWith('=')) return [];
   // (with the cells its names stand for, and those SUMIF(A1:A10,">0",B1) adds: B1:B10, or from any that INDEX or IF can pick)
   const refs = [...s.wb.refsAt(f, s, r, c)];
-  if (/\b(?:SUMIF|AVERAGEIF)\s*\(/i.test(f)) try { sumRangesIn(parseFormula(f.slice(1)), () => undefined, (criteria, sum) => pushAll(refs, sumRangesFrom(criteria, sum) ?? [])); } catch { /* not a formula that can be read */ }
+  if (/\b(?:SUMIF|AVERAGEIF)\s*\(/i.test(f)) try {
+    const named = (name: string) => s.wb.nameReference(name, s, { row: r, col: c });
+    sumRangesIn(parseFormula(f.slice(1)), named, (criteria, sum, there) => pushAll(refs, sumRangesFrom(criteria, sum, there) ?? []));
+  } catch { /* not a formula that can be read */ }
   return refs.filter((x) => !x.broken && (!x.sheet || x.sheet.toLowerCase() === s.name.toLowerCase())).map((x) => refRange(x, s));
 }
 
@@ -523,8 +503,14 @@ export function goToSpecial(s: Sheet, sel: Range, active: { r: number; c: number
       const blocks: Range[] = [];
       const named = new Set<string>();
       const visited = new Set<number>();
-      let frontier: number[] = [];
-      for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) frontier.push(keyOf(r, c));
+      /** The cells of a block that could hold a formula. */
+      const within = (B: Range): number[] => {
+        const out: number[] = [];
+        if (cellsOf(B) <= WALKED) for (let r = B.r1; r <= B.r2; r++) for (let c = B.c1; c <= B.c2; c++) out.push(keyOf(r, c));
+        else for (const k of new Set([...s.formulas.keys(), ...s.cells.keys()])) if (inRange(B, rowOf(k), colOf(k))) out.push(k);
+        return out;
+      };
+      let frontier = within(R);
       while (frontier.length) {
         const next: number[] = [];
         for (const k of frontier) {
@@ -537,12 +523,7 @@ export function goToSpecial(s: Sheet, sel: Range, active: { r: number; c: number
             named.add(id);
             blocks.push(clip);
             if (!o.allLevels) continue;
-            // the cells in it that could hold a formula of their own
-            if ((clip.r2 - clip.r1 + 1) * (clip.c2 - clip.c1 + 1) <= 200000) {
-              for (let r = clip.r1; r <= clip.r2; r++) for (let c = clip.c1; c <= clip.c2; c++) next.push(keyOf(r, c));
-            } else {
-              for (const kk of new Set([...s.formulas.keys(), ...s.cells.keys()])) if (inRange(clip, rowOf(kk), colOf(kk))) next.push(kk);
-            }
+            pushAll(next, within(clip));
           }
         }
         frontier = next;
@@ -999,6 +980,8 @@ export function copyUnderMerge(s: Sheet, f: AdvancedFilter & { copyTo: { row: nu
   return coveredMerges(s, { r1: row, c1: col, r2: row + pass.length, c2: col + f.list.c2 - f.list.c1 }, (i, j) => holds(rows[i], f.list.c1 + j))[0] ?? null;
 }
 
+/** Said when merged cells keep a block from being sorted. */
+export const SORT_MERGED = 'These cells can’t be sorted because some of them are merged. Unmerge them first (Home ▸ Merge).';
 /** What a paste that leaves a merged cell as it is says. */
 export const underMergeText = (m: Range): string => `${rangeName(m)} is merged, so values pasted there would be hidden. Unmerge it first (Home ▸ Merge), or use Paste.`;
 
@@ -1039,8 +1022,8 @@ function cut(a: Range, b: Range): Range[] {
 
 export interface SplitOptions {
   mode: 'delimited' | 'fixed';
-  /** The characters that separate the pieces (delimited). */
-  delimiters?: string;
+  /** The characters that separate the pieces (delimited): each of a text's, or a list where one can be several units (an emoji, a letter and its accent). */
+  delimiters?: string | readonly string[];
   /** Several separators in a row count as one. */
   consecutive?: boolean;
   /** Text inside these quotes is kept whole, separators and all ('' for none). */
@@ -1061,10 +1044,11 @@ export function splitText(text: string, o: SplitOptions): string[] {
     out.push(text.slice(from).trim());
     return out;
   }
-  const seps = o.delimiters ?? '\t';
+  const seps = [...(o.delimiters ?? '\t')].map(separatorForms);
+  const sepAt = (i: number): string | undefined => { for (const forms of seps) { const at = separatorAt(text, i, forms); if (at) return at; } return undefined; };
   const q = o.qualifier ?? '';
   const out: string[] = [];
-  let cur = '', inQuote = false, quoted = false;
+  let cur = '', inQuote = false, quoted = false, afterSep = -1;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (q && ch === q) {
@@ -1077,8 +1061,12 @@ export function splitText(text: string, o: SplitOptions): string[] {
       // (5" pipe) it is an ordinary character
       if (cur === '' && !quoted) { inQuote = true; quoted = true; continue; }
     }
-    if (!inQuote && seps.includes(ch)) {
-      if (o.consecutive && cur === '' && !quoted && out.length && i > 0 && seps.includes(text[i - 1])) continue;
+    const sep = inQuote ? undefined : sepAt(i);
+    if (sep !== undefined) {
+      const after = afterSep === i;
+      i += sep.length - 1;
+      afterSep = i + 1;
+      if (o.consecutive && cur === '' && !quoted && out.length && after) continue;
       out.push(cur);
       cur = '';
       quoted = false;
@@ -1088,7 +1076,7 @@ export function splitText(text: string, o: SplitOptions): string[] {
   }
   out.push(cur);
   // a separator at the very start counts once even with Treat Consecutive as One
-  return o.consecutive && out.length > 1 && out[0] === '' && seps.includes(text[0]) ? out.slice(1) : out;
+  return o.consecutive && out.length > 1 && out[0] === '' && sepAt(0) ? out.slice(1) : out;
 }
 
 /**

@@ -12,7 +12,7 @@ import type { Workspace, Tab } from '../workspace';
 import type { View } from '../render/renderer';
 import type { FileStamp } from './recovery';
 import type { KeepStore } from './store';
-import { getText, getChecked, putText, keyPart } from './store';
+import { ANSWER_MS, getText, getChecked, inTime, putText, keyPart } from './store';
 import { sameStamp } from './shared';
 import { readPath, fileMissing, stampOf, baseName, extensionOf, type FileRef } from '../io/files';
 import { samePath } from '../io/same-path';
@@ -89,6 +89,14 @@ export interface RestartList {
   note?: string;
   /** Said at the next start: a damaged list from an earlier restart was set aside, with its copies, in this folder. */
   damaged?: string;
+}
+
+/** The drive or share a path is on, as far as its name tells ("//server/share", "c:", "/volumes/data"). */
+export function driveOf(path: string): string {
+  const p = path.replace(/\\/g, '/').toLowerCase();
+  if (/^[a-z]:/.test(p)) return p.slice(0, 2);
+  const parts = p.split('/').filter(Boolean);
+  return (p.startsWith('//') ? '//' : '/') + parts.slice(0, Math.min(2, parts.length - 1)).join('/');
 }
 
 export interface RestartHooks {
@@ -528,6 +536,8 @@ export interface RestartResult {
   opened: number;
   /** Files that are no longer where they were (or no longer open). */
   missing: string[];
+  /** Files not opened because the drive they are on didn't answer in time. */
+  slow?: string[];
   /** Tabs with unsaved changes whose file is no longer where it was: reopened, with AutoSave holding off. */
   moved: string[];
   /** Tabs with unsaved changes reopened apart from their file (it is open already, or open somewhere else): Save As keeps them. */
@@ -582,6 +592,7 @@ async function reopenList(ws: Workspace, store: KeepStore, hooks: RestartHooks, 
   await putText(store, `${FOLDER}/${LIST}`, JSON.stringify({ ...list, tries })).catch(() => {});
   const opened: (Tab | null)[] = list.tabs.map(() => null);
   const missing: string[] = [];
+  const slow: string[] = [];
   const moved: string[] = [];
   const separate: string[] = [];
   const failed: number[] = [];
@@ -606,6 +617,22 @@ async function reopenList(ws: Workspace, store: KeepStore, hooks: RestartHooks, 
     }
     if (!t.windowOf) last = t;
   };
+  /**
+   * What a file's drive is asked, for no longer than ANSWER_MS: AutoSave and recovery copies start
+   * only once the tabs are back, so a share that doesn't answer must not hold them up. After the first
+   * that doesn't, the others on the same drive are given less. (`whole`: more for reading a whole file, as one from a slow share.)
+   */
+  const unanswering = new Set<string>();
+  const WHOLE = 4;
+  const NO_ANSWER = 'the drive does not answer';
+  const asked = async <T>(path: string, p: Promise<T>, whole = 1): Promise<T> => {
+    const drive = driveOf(path);
+    try { return await inTime(p, (unanswering.has(drive) ? 3_000 : ANSWER_MS) * whole, NO_ANSWER); } catch (e) {
+      if (noAnswer(e)) unanswering.add(drive);
+      throw e;
+    }
+  };
+  const noAnswer = (e: unknown) => e instanceof Error && e.message === NO_ANSWER;
   const isOpen = (path: string) => ws.tabs.find((o) => o.ref.kind === 'path' && samePath(o.ref.path, path)) ?? null;
   /**
    * AutoSave writes a reopened tab's unsaved changes to its file only while the file is as it was
@@ -613,16 +640,27 @@ async function reopenList(ws: Workspace, store: KeepStore, hooks: RestartHooks, 
    * stamp for) waits for a Save by hand.
    */
   const guard = async (t: Tab, path: string, stamp: FileStamp | null, name: string) => {
-    const gone = await fileMissing(path);
-    if (gone) moved.push(name);
-    if (gone || !stamp || !sameStamp(await stampOf({ kind: 'path', path }), stamp)) hooks.pause?.(t);
+    try {
+      const gone = await asked(path, fileMissing(path));
+      if (gone) moved.push(name);
+      if (gone || !stamp || !sameStamp(await asked(path, stampOf({ kind: 'path', path })), stamp)) hooks.pause?.(t);
+    } catch (e) {
+      // (the tab is open: only its file can't be looked at now)
+      if (!noAnswer(e)) throw e;
+      hooks.pause?.(t);
+    }
   };
   await ws.quietly(async () => {
     for (const [i, e] of list.tabs.entries()) {
       if (e.windowOf !== undefined) continue;
       try {
         if (e.si) {
-          const t = (await hooks.openSi?.(e.si)) ?? null;
+          // (it may ask something first, as whether to open one that is open elsewhere: a longer wait, which says
+          // nothing of the drive. One that opens later is held off its file as it would have been)
+          const { file, working, stamp } = e.si, opening = hooks.openSi?.(e.si) ?? Promise.resolve(null);
+          let late = false;
+          void opening.then(async (t) => { if (late && t && file && working && t.ref.kind === 'path') await guard(t, file, stamp, e.name); }).catch(() => {});
+          const t = await inTime(opening, ANSWER_MS * WHOLE, NO_ANSWER).catch((err) => { late = true; throw err; });
           got(i, t);
           // (a working copy that won't open is offered again by the SI projects' own recovery)
           if (!t) missing.push(e.si.file ?? e.name);
@@ -648,8 +686,8 @@ async function reopenList(ws: Workspace, store: KeepStore, hooks: RestartHooks, 
         } else if (e.path) {
           let bytes: Uint8Array | null = null;
           // (stamped before it is read, so a change written meanwhile is seen at the next save)
-          const stamp = await stampOf({ kind: 'path', path: e.path });
-          try { bytes = await readPath(e.path); } catch { missing.push(e.path); }
+          const stamp = await asked(e.path, stampOf({ kind: 'path', path: e.path }));
+          try { bytes = await asked(e.path, readPath(e.path), WHOLE); } catch (err) { (noAnswer(err) ? slow : missing).push(e.path); }
           if (bytes) {
             const had = new Set(ws.tabs);
             const ok = await ws.openBytes(bytes, baseName(e.path), { kind: 'path', path: e.path }, baseName(e.path), stamp, { behind: true });
@@ -659,9 +697,9 @@ async function reopenList(ws: Workspace, store: KeepStore, hooks: RestartHooks, 
             got(i, t);
           }
         }
-      } catch {
+      } catch (err) {
         if (e.copy) failed.push(i);
-        else missing.push(e.path ?? e.name);
+        else (noAnswer(err) ? slow : missing).push(e.path ?? e.name);
       }
       const t = opened[i];
       if (t && e.autoSave !== undefined) t.autoSave = e.autoSave;
@@ -731,5 +769,5 @@ async function reopenList(ws: Workspace, store: KeepStore, hooks: RestartHooks, 
   } else {
     await letGo(store, list);
   }
-  return { opened: opened.filter((t) => t).length, missing, moved, separate, failed: failed.map((i) => list.tabs[i].name), made: list.made, ...(list.note ? { note: list.note } : {}), ...(list.damaged ? { damaged: list.damaged } : {}), ...(list.tabs.length || !list.damaged ? {} : { noTabs: true }) };
+  return { opened: opened.filter((t) => t).length, missing, ...(slow.length ? { slow } : {}), moved, separate, failed: failed.map((i) => list.tabs[i].name), made: list.made, ...(list.note ? { note: list.note } : {}), ...(list.damaged ? { damaged: list.damaged } : {}), ...(list.tabs.length || !list.damaged ? {} : { noTabs: true }) };
 }
