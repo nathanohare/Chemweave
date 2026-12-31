@@ -42,6 +42,7 @@ import { deckFormat, refLook, fitEntries, lineGap, mergeReferences, refArea, sli
 import { citeSuper, citeText, findDuplicate, type Reference } from '../document/references';
 import { MASTER_PAGE, masterPageDoc, layoutPageDoc, masterBase, masterBoxes, readMasterPage, readLayoutPage, withLayout, captionLook, pagePlaceholders } from './master-view';
 import { apart } from '../sheet/chart-box';
+import { nudgeOver } from '../chem/atom-place';
 
 /**
  * Settings of the deck as a whole that aren't part of its look: how the slide show runs (Set Up
@@ -1182,7 +1183,7 @@ function scaleContents(d: Doc, from: SlideSize, to: SlideSize, k: number, placeh
     for (const a of [...d.atoms.values()]) {
       // (a 3-D place kept with it, and its depth, go with it as Scale takes them)
       const q = a.xyz && at(a.xyz[0], a.xyz[1]);
-      d.updateAtom(a.id, { ...at(a.x, a.y), s: (a.s ?? 1) * k, ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * k } : {}), ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2] * k] as [number, number, number] } : {}), ...(a.depth !== undefined ? { depth: a.depth * k } : {}), ...scaleOwnLabels(a, k) });
+      d.updateAtom(a.id, { ...at(a.x, a.y), s: (a.s ?? 1) * k, ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * k } : {}), ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2] * k] as [number, number, number] } : {}), ...(a.depth !== undefined ? { depth: a.depth * k } : {}), ...nudgeOver(a, (p) => at(p.x, p.y)), ...scaleOwnLabels(a, k) });
     }
     for (const b of [...d.bonds.values()]) d.updateBond(b.id, { s: (b.s ?? 1) * k, ...scaleOwnWidths(b, k), ...scaleOwnLabels(b, k) });
   }

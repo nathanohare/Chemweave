@@ -2,6 +2,7 @@
 // point (a wavy line on the end of a bond), put on a core in place of its R label. The atom the R label
 // was on becomes the group's first atom, so what names it (a repeat unit, a multicenter point) still does.
 
+import { nudgeOver } from './atom-place';
 import { copyCrossing, enhancedGroupsFor, usedStereoGroups, outsideValence, type Atom, type Bond, type Contents, type Doc } from '../model';
 import { ACS_1996 } from '../style';
 import { structureDoc } from '../sheet/structure-doc';
@@ -228,7 +229,7 @@ export function graftGroup(doc: Doc, id: number, group: DrawnGroup, bondLength: 
   const bare = (x: Atom): Partial<Atom> => {
     const { id: _id, x: _x, y: _y, xyz: _xyz, ...rest } = structuredClone(x);
     for (const f of OWN_FIELDS) delete (rest as Record<string, unknown>)[f];
-    return chargeInLabel(rest);
+    return { ...chargeInLabel(rest), ...nudgeOver(x, place) };
   };
   const { x: ax, y: ay } = a, kept = doc.adj.get(id)?.length ? core : [];
   const ids = new Map<number, number>([[first.id, id]]);

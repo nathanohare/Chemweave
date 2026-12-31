@@ -17,6 +17,7 @@ import { colorChannels } from '../render/css-color';
 import { pinAxes } from './orbital-tag';
 import { cleanIgnored } from '../warnings/control';
 import { minOf } from './min-max';
+import { MAX_PLACE } from './far-places';
 
 /** The tag's name. */
 export const MORE_TAG = 'Chem Illustrator settings';
@@ -214,6 +215,9 @@ export function drawnPrint(f: Element): string {
   return hash([...at.values()].sort().join(';') + '|' + bs.map((b) => `${end(b, 'B')}-${end(b, 'E')}:${b.getAttribute('Display') ?? ''}`).sort().join(';'));
 }
 
+/** An atom's depth to keep, and how far along the page it is drawn from its place in space (Atom.nudge). */
+export type FragDepth = { depth: number; nudge?: { dx: number; dy: number } };
+
 /** A bond's own place among crossing bonds to keep, and its print (zPrint), or null. */
 export type BondZ = { z: number; at: string | null } | null;
 
@@ -232,12 +236,12 @@ export type BondZ = { z: number; at: string | null } | null;
  * which way round the ring is; the tag says so while the structure is drawn as it is (drawnPrint).
  * Null when no atom or bond needs anything.
  */
-export function fragMore(f: Element, depths: (number | null)[], zs: BondZ[], asDrawn = false): Record<string, unknown> | null {
+export function fragMore(f: Element, depths: (FragDepth | null)[], zs: BondZ[], asDrawn = false): Record<string, unknown> | null {
   const { ns, bs } = fragParts(f);
   const ends = endsOf(bs);
   const v: Record<string, unknown> = {};
-  const ad: [number, string, string, number][] = [];
-  depths.forEach((d, i) => { if (d !== null && ns[i]) ad.push([i, ns[i].getAttribute('id') ?? '', atomPrint(ns[i], ends), d]); });
+  const ad: [number, string, string, ...number[]][] = [];
+  depths.forEach((d, i) => { if (d !== null && ns[i]) ad.push([i, ns[i].getAttribute('id') ?? '', atomPrint(ns[i], ends), d.depth, ...(d.nudge ? [d.nudge.dx, d.nudge.dy] : [])]); });
   const bz: [number, string, number, string | null][] = [];
   zs.forEach((z, i) => { if (z && bs[i]) bz.push([i, bs[i].getAttribute('id') ?? '', z.z, z.at]); });
   if (ad.length) v.depth = ad;
@@ -265,6 +269,7 @@ export function fragMoreIn(v: Record<string, unknown>, f: Element, atomOf: (n: E
     if (!n || (!whole && atomPrint(n, ends) !== e[2])) continue;
     const a = atomOf(n);
     if (a) a.depth = e[3];
+    if (a && [e[4], e[5]].every((v) => num(v) && Math.abs(v) <= MAX_PLACE)) a.nudge = { dx: e[4], dy: e[5] };
   }
   if (Array.isArray(v.z)) for (const e of v.z) {
     if (!Array.isArray(e) || !Number.isInteger(e[0]) || typeof e[1] !== 'string' || !num(e[2])) continue;

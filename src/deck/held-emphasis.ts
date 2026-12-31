@@ -15,6 +15,7 @@ import { paintedBox } from '../objects';
 import { unionRect } from './canvas';
 import { scaleArrow, scaleCaption, scaleShape } from './scale-drawing';
 import { buildSteps, isEmphasis, mainAnims, partOf, partStates, targetOf, NO_EMPH, type Anim, type Emph, type Part } from './animation';
+import { nudgeOver } from '../chem/atom-place';
 
 /** A part as emphasis has left it; `paras`: paragraphs of its text box with effects of their own. */
 export interface Held { part: Part; emph: Emph; paras?: Map<number, Emph> }
@@ -103,7 +104,7 @@ function grow(d: Doc, sel: Selection, k: number, c: Vec): void {
     const a = d.atoms.get(id)!, q = a.xyz && at({ x: a.xyz[0], y: a.xyz[1] });
     d.updateAtom(id, {
       ...at(a), s: (a.s ?? 1) * k, ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * k } : {}),
-      ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2] * k] as [number, number, number] } : {}), ...(a.depth !== undefined ? { depth: a.depth * k } : {}),
+      ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2] * k] as [number, number, number] } : {}), ...(a.depth !== undefined ? { depth: a.depth * k } : {}), ...nudgeOver(a, at),
     });
   }
   for (const b of bonds) d.updateBond(b.id, { s: (b.s ?? 1) * k, ...scaleOwnWidths(b, k) });

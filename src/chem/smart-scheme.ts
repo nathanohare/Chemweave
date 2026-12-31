@@ -28,6 +28,7 @@ import { bezFrom, pathPoints } from '../arrow-path';
 import { alongCurve, cycleCurves, fitEllipse, ontoEllipse, placesOn, type Ellipse } from './cycle-path';
 import { fullName, shortName } from './step-names';
 import { moveItem, repeatBracketsOf, structureMover, structureRemover, type StructureRemover } from './move-structure';
+import { nudgeOver } from './atom-place';
 
 export type SmartLayout = 'line' | 'rows' | 'snake' | 'down' | 'tree' | 'cycle';
 
@@ -1783,7 +1784,7 @@ export function resizeSmart(doc: Doc, m: Measure, id: number, targetW: number, t
   const looks = looksNow(doc, m, id);
   for (const aid of mem.atoms) {
     const a = doc.atoms.get(aid);
-    if (a) doc.updateAtom(aid, { ...at(a), s: (a.s ?? 1) * k, ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * k } : {}), ...scaleOwnLabels(a, k) });
+    if (a) doc.updateAtom(aid, { ...at(a), s: (a.s ?? 1) * k, ...nudgeOver(a, at), ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * k } : {}), ...scaleOwnLabels(a, k) });
   }
   for (const bid of mem.bonds) {
     const bd = doc.bonds.get(bid);

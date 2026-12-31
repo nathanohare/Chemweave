@@ -1,6 +1,7 @@
 // Join (Ctrl+J): two selected atoms, or two selected bonds, are put on top of each other and
 // become one. The smaller structure moves onto the larger, as in ChemDraw.
 
+import { nudgeOver } from './atom-place';
 import { joinValence, outsideValence, radicalElectrons, type Bond, type Doc, type MorphStep, type Pin, type Shape } from '../model';
 import { takesBonds } from './aromatic';
 import { lowestValence, valenceOfBonds } from './elements';
@@ -213,7 +214,7 @@ export function moveRigid(doc: Doc, ids: Iterable<number>, pivot: Vec, turn: num
     const to = (p: Vec): Vec => { const d = sub(p, pivot); return { x: pivot.x + d.x * c - d.y * s + shift.x, y: pivot.y + d.x * s + d.y * c + shift.y }; };
     // (a 3-D place kept with it goes with it, its depth kept)
     const q = a.xyz && to({ x: a.xyz[0], y: a.xyz[1] });
-    doc.updateAtom(id, { ...to(a), ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2]] as [number, number, number] } : {}) });
+    doc.updateAtom(id, { ...to(a), ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2]] as [number, number, number] } : {}), ...nudgeOver(a, to) });
   }
 }
 
