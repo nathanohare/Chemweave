@@ -562,7 +562,7 @@ export const drawingCounts = (s: { atoms: number; bonds: number; captions: numbe
   [counted(s.atoms, 'atom'), counted(s.bonds, 'bond'), counted(s.captions, 'caption'), counted(s.arrows, 'arrow')].join(', ');
 
 /** Said of a save that has not ended: a drive that stopped answering may keep it for ever. */
-const stillSavingNote = (name: string): string => `${name} is still being saved. If the drive it is on has stopped answering, File ▸ Save As keeps your work somewhere else.`;
+const stillSavingNote = (name: string): string => `${name} is still being saved. If the drive it is on has stopped answering, File ▸ Save As with another name keeps your work.`;
 
 /** A save stopped because the drawing area holds a structure being drawn, not the tab's drawing (said by writeTo). */
 class LentNow extends Error {
