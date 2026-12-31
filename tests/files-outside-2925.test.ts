@@ -109,7 +109,7 @@ describe('a small Word file', () => {
   it('with thousands of unfinished fields in its header opens at once, its page number and text as they were', async () => {
     const begin = '<w:r><w:fldChar w:fldCharType="begin"/></w:r>', code = (s: string) => `<w:r><w:instrText xml:space="preserve"> ${s} </w:instrText></w:r>`, sep = '<w:r><w:fldChar w:fldCharType="separate"/></w:r>', end = '<w:r><w:fldChar w:fldCharType="end"/></w:r>';
     const file = (inside: string) => wordFile(`${p(t('Text'))}<w:sectPr><w:headerReference w:type="default" r:id="rId1"/></w:sectPr>`, [['rId1', 'header', 'header1.xml']], { 'word/header1.xml': u8(`<?xml version="1.0"?><w:hdr ${W}>${p(inside)}</w:hdr>`) });
-    expect(await took(() => readDocx(file(`<w:r>${'<w:fldChar w:fldCharType="begin"/><w:instrText>DATE</w:instrText><w:fldChar w:fldCharType="separate"/>'.repeat(4000)}${'<w:t>x</w:t>'.repeat(4000)}</w:r>`)))).toBeLessThan(6000);
+    expect(await took(() => readDocx(file(`<w:r>${'<w:fldChar w:fldCharType="begin"/><w:instrText>DATE</w:instrText><w:fldChar w:fldCharType="separate"/>'.repeat(8000)}${'<w:t>x</w:t>'.repeat(8000)}</w:r>`)))).toBeLessThan(6000);
     // (text in a field's instruction, or a page number's own result, is none of the header's; what follows is)
     const { doc } = await readDocx(file(`${t('Draft ')}${begin}${code('PAGE')}${t('no')}${sep}${t('7')}${end}`));
     expect(JSON.stringify(doc.hf ?? {})).toContain('Draft');
