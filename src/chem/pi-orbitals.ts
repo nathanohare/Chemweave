@@ -240,13 +240,30 @@ function normalsOf(doc: Doc, atoms: number[], held?: (id: number) => V3 | null):
 const dot = (a: readonly number[], b: readonly number[]): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const neg = (a: V3): V3 => [-a[0] || 0, -a[1] || 0, -a[2] || 0];
 
-/** The sine of the steepest angle (70°) a double bond may run at on the page with its lobes still up the page, and not along it. */
-const STEEP = 0.94;
+/** The least angle, in degrees, between a system's lobes and its bonds on a flat drawing: nearer than this they would be read as σ orbitals. */
+const CLEAR = 30;
+
+/**
+ * Up the page, or slanted from it by as little as keeps `CLEAR` from all of these lines (of a system that runs up the page).
+ * Never level: lobes drawn sideways would be read as lying in the plane of the molecule.
+ */
+function slanted(lines: readonly Vec[]): V3 {
+  const from = lines.map((d) => (Math.atan2(d.x, -d.y) * 180) / Math.PI);
+  let best = 0, most = -1;
+  for (const deg of [0, 15, -15, 30, -30, 45, -45, 60, -60]) {
+    // (the angle between two lines, 0 to 90)
+    const gap = Math.min(...from.map((f) => { const t = ((((deg - f) % 180) + 180) % 180); return Math.min(t, 180 - t); }));
+    if (gap > most + 0.5) { most = gap; best = deg; }
+    if (gap > CLEAR - 0.5) break;
+  }
+  const r = (best * Math.PI) / 180;
+  return best ? [round(Math.sin(r), 1e6), round(-Math.cos(r), 1e6), 0] : [0, -1, 0];
+}
 
 /**
  * The way lobes that face the viewer start on a flat drawing: up the page, as textbooks draw them. Atoms on one line
  * with nothing drawn beside them (ethylene) have theirs at right angles to it, and a chain or a bond that runs up the page has them
- * level: along the bonds they would be read as σ orbitals. `bare`: as for atoms on one line, whatever is bonded to them.
+ * slanted off it (`slanted`). `bare`: as for atoms on one line, whatever is bonded to them.
  */
 function upright(doc: Doc, atoms: readonly number[], bare = false): V3 {
   const at = atoms.flatMap((id) => doc.atoms.get(id) ?? []), mx = at.reduce((t, a) => t + a.x, 0) / at.length, my = at.reduce((t, a) => t + a.y, 0) / at.length;
@@ -258,13 +275,23 @@ function upright(doc: Doc, atoms: readonly number[], bare = false): V3 {
     const way = Math.atan2(2 * xy, xx - yy) / 2, c = Math.cos(way), s = Math.sin(way);
     // (a ketone's other bonds show the plane it is in: across its C=O the lobes would seem to lie in that plane, not to stand on it)
     const bent = !bare && at.some((a) => doc.neighbors(a.id).some((n) => Math.abs((n.x - a.x) * s - (n.y - a.y) * c) > 0.1 * Math.hypot(n.x - a.x, n.y - a.y)));
-    if (bent) return Math.abs(s) > STEEP ? [1, 0, 0] : [0, -1, 0];
+    if (bent) return slanted([{ x: c, y: s }]);
     const x = round(Math.sin(way), 1e6), y = round(-Math.cos(way), 1e6);
     return y > 0.01 || (y > -0.01 && x < 0) ? [-x || 0, -y || 0, 0] : [x, y, 0];
   }
   const own = new Set(atoms), ring = atoms.reduce((t, id) => t + doc.neighbors(id).filter((n) => own.has(n.id)).length, 0) / 2 >= atoms.length;
   // (squared, an s-cis diene is 0.3 as wide as it is long)
-  return !ring && across < 0.4 * long && yy > xx ? [1, 0, 0] : [0, -1, 0];
+  if (ring || across >= 0.4 * long || yy <= xx) return [0, -1, 0];
+  // (off its bonds, and off the line it runs along: up that, each lobe would lie over the next atom's)
+  const way = Math.atan2(2 * xy, xx - yy) / 2, lines = [{ x: Math.cos(way), y: Math.sin(way) }];
+  for (const id of atoms) for (const n of doc.neighbors(id)) if (n.id > id && own.has(n.id)) { const a = doc.atoms.get(id)!; lines.push({ x: n.x - a.x, y: n.y - a.y }); }
+  return slanted(lines);
+}
+
+/** Whether this direction is at right angles to the line that all of these atoms are on. */
+function squareTo(doc: Doc, atoms: readonly number[], u: V3): boolean {
+  const [a, ...rest] = atoms.map((id) => doc.atoms.get(id)!);
+  return rest.every((b) => Math.abs((b.x - a.x) * u[0] + (b.y - a.y) * u[1]) < 0.01 * Math.hypot(b.x - a.x, b.y - a.y));
 }
 
 /** An atom and those it is joined to by a run of double, triple and aromatic bonds. */
@@ -294,7 +321,8 @@ export function pageAngle(doc: Doc, atom: number): number {
   if (atoms.length < 2) return 0;
   // (a ketene's two π bonds are in planes at right angles to each other: neither is the one its other bonds show)
   const u = upright(doc, atoms, typeof got === 'string');
-  return Math.abs(u[0]) > Math.abs(u[1]) ? angleOfDir({ x: u[0], y: u[1] }) : 0;
+  // (at right angles to a double bond on its own only where that is nearer to level: else a p orbital stands up the page)
+  return Math.abs(u[0]) > Math.abs(u[1]) || !squareTo(doc, atoms, u) ? angleOfDir({ x: u[0], y: u[1] }) : 0;
 }
 
 /** In perspective, the sizes of the farthest and the nearest lobes, as shares of the size in the middle: enough to show the depth without distorting the orbital. */
@@ -569,7 +597,9 @@ function facing(up: V3[]): V3[] {
 function upNow(doc: Doc, o: PiObject, atoms: number[]): V3[] {
   if (o.look.side && noPlaneOwn(doc, atoms)) {
     // (never turned: as they start on the atoms the system has now)
-    const side = sideOf(doc, o), start = upright(doc, o.atoms.filter((a) => a !== undefined)), now = (atoms.length !== o.atoms.length || atoms.some((id) => !o.atoms.includes(id))) && dot(side, start) > 1 - 1e-4 ? upright(doc, atoms) : side;
+    // (a double bond grown into a chain started at right angles to itself, before it had other bonds beside it)
+    const side = sideOf(doc, o), was = o.atoms.filter((a) => a !== undefined), asStarted = [upright(doc, was), upright(doc, was, true)].some((u) => dot(side, u) > 1 - 1e-4);
+    const now = asStarted && (atoms.length !== o.atoms.length || atoms.some((id) => !o.atoms.includes(id))) ? upright(doc, atoms) : side;
     return atoms.map(() => now);
   }
   const at = new Map(atoms.map((id, i) => [id, i])), pins = new Map(o.parts.flatMap((s) => (isLobe(s) && s.pin?.on === 'atom' ? [[s.pin.ref[0], s.pin]] : [])));
@@ -757,8 +787,9 @@ export function keepPlace(doc: Doc, was: Shape, like: Shape): void {
 /**
  * How far to turn a molecule on the page (degrees, clockwise, at most 30 either way) before it is tilted back, so
  * that the atoms of each of these structures, and the lobes of width `wide` on them, stand beside each other and not one behind another.
+ * `per`: what a degree of turning counts against it (lower: turned as far as it takes to clear them).
  */
-export function clearTurn(structures: readonly (readonly Vec[])[], wide: number): number {
+export function clearTurn(structures: readonly (readonly Vec[])[], wide: number, per = 0.01): number {
   let best = 0, least = Infinity;
   for (const deg of [0, 5, -5, 10, -10, 15, -15, 20, -20, 25, -25, 30, -30]) {
     const c = Math.cos((deg * Math.PI) / 180), s = Math.sin((deg * Math.PI) / 180);
@@ -768,7 +799,7 @@ export function clearTurn(structures: readonly (readonly Vec[])[], wide: number)
       for (let i = 0; i < xs.length; i++) for (let j = i + 1; j < xs.length && xs[j] - xs[i] < wide; j++) hidden += (1 - (xs[j] - xs[i]) / wide) ** 2;
     }
     // (a larger turn only for a clearly better view)
-    const cost = hidden + 0.01 * Math.abs(deg);
+    const cost = hidden + per * Math.abs(deg);
     if (cost < least - 1e-6) { least = cost; best = deg; }
   }
   return best;

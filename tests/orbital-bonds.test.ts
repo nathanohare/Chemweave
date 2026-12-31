@@ -311,7 +311,10 @@ describe('lobes that face the viewer on a flat drawing', () => {
     return m;
   };
 
-  it('stand up the page on a ketone, as they do once it is tilted, and level where its C=O runs up the page', () => {
+  /** How far each lobe is from its own system's bonds and from up the page, checked: never sideways, never along a bond. */
+  const slanted = (doc: Doc, atoms: number[], by: number, least = 29.9) => { for (const v of angles(doc, atoms)) { expect(v.page).toBeCloseTo(by, 1); expect(v.bond).toBeGreaterThan(least); } };
+
+  it('stand up the page on a ketone, as they do once it is tilted, and slanted off its C=O where that runs up the page, never sideways', () => {
     for (const by of [0, 30, 60, -60, 120, 180]) {
       const { doc, atoms } = acetone(by), two = atoms.slice(0, 2);
       addPi(doc, two, { side: true });
@@ -321,10 +324,13 @@ describe('lobes that face the viewer on a flat drawing', () => {
       turn(doc, [1, 0, 0], 2);
       up();
     }
-    for (const by of [90, -90, 80]) {
+    // (by the smallest step of 15° that is 30° from the bond)
+    for (const [by, slant] of [[90, 30], [-90, 30], [80, 30], [75, 15], [65, 15]]) {
       const { doc, atoms } = acetone(by), two = atoms.slice(0, 2);
       addPi(doc, two, { side: true });
-      for (const v of angles(doc, two)) expect(v.page, `${by}°`).toBeCloseTo(90, 1);
+      slanted(doc, two, slant);
+      const p = pageAngle(doc, atoms[0]);
+      expect(Math.min(Math.abs(p), 360 - Math.abs(p))).toBeCloseTo(slant, 1);
     }
   });
 
@@ -352,7 +358,7 @@ describe('lobes that face the viewer on a flat drawing', () => {
     for (const id of atoms.slice(0, 3)) { const t = (pageAngle(doc, id) * Math.PI) / 180; expect(8 * Math.sin(t) + 12 * Math.cos(t)).toBeCloseTo(0, 2); }
   });
 
-  it.each([true, false])('stand up the page on a level chain and a ring, and level across a chain that runs up it (flat: %s)', (flat) => {
+  it.each([true, false])('stand up the page on a level chain and a ring, and slanted off a chain that runs up it, never sideways (flat: %s)', (flat) => {
     const long = build(Array.from({ length: 6 }, () => ({})), [[0, 1, 2], [1, 2, 1], [2, 3, 2], [3, 4, 1], [4, 5, 2], [5, 0, 1]], 6);
     // (a ring much longer than it is wide is no chain)
     long.doc.edit('Move', () => { for (const id of long.atoms) { const a = long.doc.atoms.get(id)!; long.doc.updateAtom(id, { x: 200 + (a.x - 200) * 0.3 }); } });
@@ -363,14 +369,16 @@ describe('lobes that face the viewer on a flat drawing', () => {
     }
     for (const n of [4, 6]) for (const by of [85, 90, 95, -90]) {
       const { doc, atoms } = made(n, by, flat);
-      const level = () => { for (const v of angles(doc, atoms)) expect(v.page).toBeCloseTo(90, 1); };
-      level();
+      const page = angles(doc, atoms)[0].page;
+      expect(page).toBeGreaterThan(29.9);
+      expect(page).toBeLessThan(60.1);
+      slanted(doc, atoms, page, 24.9);
       redraw(doc, { near: true });
-      level();
+      slanted(doc, atoms, page, 24.9);
     }
   });
 
-  it('go with a double bond moved to the next bond, and stand level across an upright s-cis diene', () => {
+  it('go with a double bond moved to the next bond, and stand slanted off an upright s-cis diene, never sideways', () => {
     const { doc, atoms, bonds } = build([{}, {}, {}], [[0, 1, 2], [1, 2, 1]]);
     // (level, then straight up)
     doc.edit('Move', () => { [[200, 200], [214, 200], [214, 186]].forEach(([x, y], i) => doc.updateAtom(atoms[i], { x, y })); });
@@ -378,12 +386,14 @@ describe('lobes that face the viewer on a flat drawing', () => {
     for (const v of angles(doc, atoms)) expect(v.page).toBeCloseTo(0, 1);
     doc.edit('Bonds', () => { doc.updateBond(bonds[0], { order: 1 }); doc.updateBond(bonds[1], { order: 2 }); });
     expect(readPi(piParts(doc))!.atoms).toEqual(atoms.slice(1));
-    for (const v of angles(doc, atoms)) expect(v.page).toBeCloseTo(90, 1);
+    for (const v of angles(doc, atoms.slice(1))) expect(v.page).toBeCloseTo(30, 1);
 
     const cis = polyene(4), L = cis.doc.style.bondLength, w = L * Math.cos(Math.PI / 6);
     cis.doc.edit('Move', () => { [[w, 0], [0, L / 2], [0, 1.5 * L], [w, 2 * L]].forEach(([x, y], i) => cis.doc.updateAtom(cis.atoms[i], { x: 200 + x, y: 200 + y })); });
     addPi(cis.doc, cis.atoms, { side: true });
-    for (const v of angles(cis.doc, cis.atoms)) expect(v.page).toBeCloseTo(90, 1);
+    const page = angles(cis.doc, cis.atoms)[0].page;
+    expect(page).toBeLessThan(60.1);
+    slanted(cis.doc, cis.atoms, page);
   });
 
   it('start again on the atoms a molecule has grown to, unless they were rotated', () => {

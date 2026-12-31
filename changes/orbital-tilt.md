@@ -1,0 +1,2 @@
+Changed: Canvas: π Molecular Orbitals tilts a flat molecule back a little, so that the lobes are seen standing on its plane. Settings ▸ Structure Drawing ▸ Tilt flat molecules when adding π molecular orbitals turns this off.
+Fixed: Canvas: on a drawing kept flat, the π orbitals of a double bond or a chain that runs up the page are slanted off it instead of pointing sideways, as if they were in the plane of the molecule.
