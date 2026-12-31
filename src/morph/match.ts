@@ -241,7 +241,7 @@ export function matchConnectivity(A: MScene, B: MScene, forced: NodeMap = new Ma
       seeds = seeds.concat((most < SEEDS ? bs.slice(0, most) : bs).map((b): [string, string] => [a, b]));
     }
   }
-  let best: NodeMap = new Map(), bestN = -1, bestMove = Infinity;
+  let best: NodeMap = new Map(), bestN = -1, bestAt = Infinity, bestMove = Infinity;
   for (const [a0, b0] of [...forced, ...seeds]) {
     if (!compat(a0, b0)) continue;
     for (const flip of [false, true]) {
@@ -253,15 +253,31 @@ export function matchConnectivity(A: MScene, B: MScene, forced: NodeMap = new Ma
         for (const [k, v] of forced) keep.set(k, v);
         m = keep;
       }
-      // as many bonds carried as can be; of pairings that carry as many (a symmetric structure's
-      // equal ways round), the one that moves the atoms least
+      // as many bonds carried as can be; of pairings that carry as many, the one that changes the fewest atoms (changedAt),
+      // and of a symmetric structure's equal ways round the one that moves them least
       const n = matchBonds(A, B, m).size;
       if (n < bestN) continue;
+      const at = changedAt(A, B, m);
+      if (n === bestN && at > bestAt) continue;
       const move = motion(A, B, m);
-      if (n > bestN || move < bestMove - 1e-6) { best = m; bestN = n; bestMove = move; }
+      if (n > bestN || at < bestAt || move < bestMove - 1e-6) { best = m; bestN = n; bestAt = at; bestMove = move; }
     }
   }
   return best;
+}
+
+/**
+ * How many atoms of a pairing lose or gain a neighbor in it. Bromobenzene drawn turned beside benzonitrile fits it six ways
+ * round, each with all its ring bonds; the one where a single carbon loses the Br and gains the CN is the reaction, not the
+ * five where one ring carbon loses a group and another one gains it.
+ */
+export function changedAt(A: MScene, B: MScene, m: NodeMap): number {
+  let n = 0;
+  for (const [a, b] of m) {
+    const from = A.nbr.get(a)!, to = B.nbr.get(b)!;
+    if (from.length !== to.length || from.some((x) => { const y = m.get(x); return y === undefined || !to.includes(y); })) n++;
+  }
+  return n;
 }
 
 /**

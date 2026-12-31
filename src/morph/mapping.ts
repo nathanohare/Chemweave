@@ -7,7 +7,7 @@
 import { acetal, acylTransfer, eachToItsOwn, isomersApart } from './condense';
 import { rootedKey } from './kind';
 import { linearSumAssignment } from './assign';
-import { massOf, otherElement, sameAtom, matchBranch, matchNodes, matchConnectivity, matchFragments, matchEquivalent, matchBonds, matchFrom, keepWhole, motion, tooManyToPair, tooManyToPlace, type NodeMap } from './match';
+import { massOf, otherElement, sameAtom, matchBranch, matchNodes, matchConnectivity, matchFragments, matchEquivalent, matchBonds, matchFrom, keepWhole, changedAt, motion, tooManyToPair, tooManyToPlace, type NodeMap } from './match';
 import { turnPairs, mirroredRings } from './turn';
 import { orderOf, type MNode, type MScene } from './scene';
 
@@ -39,7 +39,8 @@ export interface Mapping {
 export class MappingError extends Error {}
 
 /**
- * The pairing that carries the most bonds; of those that carry as many, the one that moves the
+ * The pairing that carries the most bonds; of those that carry as many, the one that changes the fewest atoms (changedAt:
+ * the new group goes where the old one was, however the ring is turned), then the one that moves the
  * atoms least (a symmetric structure paired either way round). The one that pairs more atoms wins
  * when its atoms are about as close to their places as the other's (a lone ion carries no bond,
  * and a pairing that leaves it out would move less for having less to move), not when it gets
@@ -47,20 +48,19 @@ export class MappingError extends Error {}
  */
 export function bestPairing(A: MScene, B: MScene, found: NodeMap[], forced: NodeMap = new Map()): NodeMap {
   let pick: NodeMap = new Map();
-  let best = -1, bestMove = Infinity, bestRms = 0;
+  let best = -1, bestAt = Infinity, bestMove = Infinity, bestRms = 0;
   // how far off an atom may be, on average, for a pairing of more atoms to count as no worse: half a bond
   const lens = [...A.bonds.values()].map((b) => { const p = A.nodes.get(b.b)?.p, q = A.nodes.get(b.e)?.p; return p && q ? Math.hypot(p.x - q.x, p.y - q.y) : 0; }).filter((l) => l > 0);
   const comparable = 0.5 * (lens.length ? lens.reduce((s, l) => s + l, 0) / lens.length : 30);
   for (const all of found) {
     const c = ofOneElement(A, B, all, forced);
     if (!c.size) continue;
-    // (of two that keep as many bonds, the one with the new group where the old one was: the CN of benzonitrile is on the carbon that held the Br)
-    const kept = matchBonds(A, B, c).size, n = kept + Math.min(0.9, 0.3 * (c.size < all.size ? matchBonds(A, B, all).size - kept : 0));
+    const n = matchBonds(A, B, c).size;
     if (n < best) continue;
-    const move = motion(A, B, c);
+    const move = motion(A, B, c), at = changedAt(A, B, c);
     const rms = Math.sqrt(move / c.size);
-    const take = n > best || (c.size === pick.size ? move < bestMove - 1e-6 : c.size > pick.size ? rms <= bestRms + comparable : bestRms > rms + comparable);
-    if (take) { best = n; pick = c; bestMove = move; bestRms = rms; }
+    const take = n > best || (c.size === pick.size ? at < bestAt || (at === bestAt && move < bestMove - 1e-6) : c.size > pick.size ? rms <= bestRms + comparable : bestRms > rms + comparable);
+    if (take) { best = n; pick = c; bestAt = at; bestMove = move; bestRms = rms; }
   }
   return pick;
 }
@@ -70,7 +70,7 @@ export function bestPairing(A: MScene, B: MScene, found: NodeMap[], forced: Node
  * acetone, and the Br of a bromide is not the carbon of its nitrile), unless that pair was chosen by hand.
  */
 function ofOneElement(A: MScene, B: MScene, m: NodeMap, forced: NodeMap): NodeMap {
-  const ends = (a: string, b: string) => { const p = A.nbr.get(a)!.length, q = B.nbr.get(b)!.length; return Math.min(p, q) <= 1 && Math.max(p, q) <= 2; };
+  const ends = (a: string, b: string) => { const p = A.nbr.get(a)!.length, q = B.nbr.get(b)!.length; return Math.min(p, q) <= 1; };
   return new Map([...m].filter(([a, b]) => forced.has(a) || !ends(a, b) || !otherElement(A.nodes.get(a)!, B.nodes.get(b)!)));
 }
 

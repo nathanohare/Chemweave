@@ -810,7 +810,7 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
   // (the drawing's atom that each copy is of)
   const copyOf = new Map<number, number>();
   // what ties an atom to one place in the drawing is not carried to a copy of it
-  const OWN = ['mapNo', 'atomNumber', 'showNumber', 'numberLabel', 'alt', 'grp', 'grpPath', 'grpName'] as const;
+  const OWN = ['mapNo', 'ownNumber', 'atomNumber', 'showNumber', 'numberLabel', 'alt', 'grp', 'grpPath', 'grpName'] as const;
   tmp.edit('expand', () => {
     const order = [...ids].sort((p, q) => Number(!!doc.atoms.get(p)!.multi) - Number(!!doc.atoms.get(q)!.multi));
     for (const id of order) {

@@ -685,6 +685,7 @@ function passNumbers(doc: Doc, from: Atom, to: number): void {
     ...(from.isotope && target && !target.isotope && labelMarksGoTo(from.z, target.z, from.group ? null : from.label, from.isotope) ? { isotope: from.isotope } : {}),
     ...(from.radical && target && !target.radical && labelMarksGoTo(from.z, target.z, from.group ? null : from.label, 'radical') ? { radical: from.radical } : {}),
     ...(from.mapNo ? { mapNo: from.mapNo } : {}),
+    ...(from.ownNumber ? { ownNumber: from.ownNumber } : {}),
     ...(from.atomNumber !== undefined ? { atomNumber: from.atomNumber } : {}),
     ...(from.showNumber !== undefined ? { showNumber: from.showNumber } : {}),
     ...(from.numberLabel ? { numberLabel: { ...from.numberLabel } } : {}),

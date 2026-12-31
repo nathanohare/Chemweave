@@ -716,7 +716,8 @@ export interface MapLook {
 
 /**
  * Take the map off these atoms (all of them when not given): their map numbers, and the numbers,
- * colours and bond marks Map Atoms put on. Numbers and highlights put on by hand stay. With `marks`,
+ * colours and bond marks Map Atoms put on. Numbers and highlights put on by hand stay, and a hidden
+ * number that a map number was written over is back, hidden (Atom.ownNumber). With `marks`,
  * bonds made lose their mark only among its `to` atoms and bonds broken only among its `from`
  * atoms: the marks another step put on the same structures stay.
  */
@@ -726,10 +727,10 @@ export function clearAtomMap(doc: Doc, atoms?: Iterable<number>, marks?: { from:
   for (const id of ids) {
     const a = doc.atoms.get(id);
     if (!a?.mapNo) continue;
-    const ours = String(a.mapNo);
+    const { ownNumber: own } = a, ours = a.atomNumber === String(a.mapNo) && own !== true;
     doc.updateAtom(id, {
-      mapNo: undefined,
-      ...(a.atomNumber === ours ? { atomNumber: undefined, showNumber: undefined, numberLabel: undefined } : {}),
+      mapNo: undefined, ownNumber: undefined,
+      ...(ours ? { atomNumber: own || undefined, showNumber: undefined, numberLabel: undefined } : {}),
       ...(a.highlight === mapColour(a.mapNo) ? { highlight: undefined, hl: undefined } : {}),
     });
     n++;
@@ -764,8 +765,10 @@ export function applyAtomMap(doc: Doc, map: AtomMap, look: MapLook): { keptNumbe
     const patch: Partial<typeof a> = { mapNo: n };
     if (look.numbers) {
       if (a.atomNumber && a.showNumber) keptNumbers++;
-      else Object.assign(patch, { atomNumber: String(n), showNumber: true, numberLabel: undefined });
+      else Object.assign(patch, { atomNumber: String(n), showNumber: true, numberLabel: undefined, ownNumber: a.atomNumber || undefined });
     }
+    // (left in place, and the map number too by chance: Clear Atom Map tells by this that it isn't the map's)
+    if (a.atomNumber === String(n) && !(look.numbers && !a.showNumber)) patch.ownNumber = true;
     if (look.colours) {
       if (a.highlight) keptColours++;
       else patch.highlight = mapColour(n);

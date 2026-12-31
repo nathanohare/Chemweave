@@ -100,7 +100,7 @@ export function groupFlag(group: DrawnGroup): ChiralFlag | undefined {
 }
 
 /** Fields that tie an atom to one place (its group, alt text, map number…): left off copies. */
-export const OWN_FIELDS = ['grp', 'grpPath', 'grpName', 'piece', 'ole', 'cdxInner', 'alt', 'mapNo', 'atomNumber', 'showNumber', 'numberLabel', 'focal', 'stack', 'turnMorph'] as const;
+export const OWN_FIELDS = ['grp', 'grpPath', 'grpName', 'piece', 'ole', 'cdxInner', 'alt', 'mapNo', 'ownNumber', 'atomNumber', 'showNumber', 'numberLabel', 'focal', 'stack', 'turnMorph'] as const;
 
 /** A double bond with a group on both ends whose E or Z nobody drew: crossed (drawn wavy), either one. */
 function eitherWay(doc: Doc, b: Bond | undefined): void {
