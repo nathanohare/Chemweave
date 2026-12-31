@@ -39,5 +39,5 @@ export const BANNED = [
   // below, in the same order (tests/shell-lows-935.test.ts checks both against src/main.ts) (an SI
   // project's own Project Settings window has pages of its own, as Windows Settings and a website's
   // settings, "zotero.org ▸ Settings", have theirs)
-  { re: /(?<!(?:Project|Windows|\.org ▸) )\bSettings…? ▸ (?!(?:General|Typing and Proofing|Keyboard Shortcuts|Appearance and Colors|Ribbon, Toolboxes and Bars|Canvas Page and Navigation|Structure Drawing|Drawing Style|Schemes and Reactions|Newman Projections|Analysis|Warnings|NMR Prediction|Documents, Sheets and Export|AutoSave and Recovery|AI and Online)(?![\w-]| [A-Z]))[A-Z][\w-]*(?: [A-Z][\w-]*)*/, rule: 'S70', use: SETTINGS_PAGE_USE },
+  { re: /(?<!(?:Project|Windows|\.org ▸) )\bSettings…? ▸ (?!(?:General|Typing and Proofing|Warnings|Keyboard Shortcuts|Appearance and Colors|Ribbon, Toolboxes and Bars|Canvas Page and Navigation|Structure Drawing|Drawing Style|Schemes and Reactions|Newman Projections|Analysis|NMR Prediction|Documents, Sheets and Export|AutoSave and Recovery|AI and Online)(?![\w-]| [A-Z]))[A-Z][\w-]*(?: [A-Z][\w-]*)*/, rule: 'S70', use: SETTINGS_PAGE_USE },
 ];
