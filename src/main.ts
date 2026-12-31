@@ -305,7 +305,7 @@ import { showBalance } from './ui/balance-dialog';
 import { formulaCharacters, hasWildcard, withoutCharge } from './chem/formula';
 import { NO_PI, piSystems, solvePi, type PiSettings } from './chem/pi-system';
 import { pushAll } from './io/min-max';
-import { pageAngle, clearTurn, atomsKey, isPiPart, putPi, readPi, redrawPi, type PiLook, type PiPatch } from './chem/pi-orbitals';
+import { pageAngle, clearTurn, atomsKey, isPiPart, PI_START, putPi, readPi, redrawPi, type PiLook, type PiPatch } from './chem/pi-orbitals';
 import { inPerspective } from './chem/atom-frame';
 import { HYBRIDS, ORBITAL_KINDS, ORBITAL_LOOKS, ORBITAL_STYLES, angleOfDir, labelGap, lobeLine, lobeStyle, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
 import { flatten3D, flattenEach, flattenNote, flattenNoteFor, flattenPart, flattenProgressNote, is3D } from './io/molfile-3d';
@@ -2820,7 +2820,7 @@ function insertPiOrbitals(): void {
 /** The most π systems given orbitals at once. */
 const MOST_PI = 12;
 /** How the last π system's orbitals were drawn, so the next starts the same way (the size in bond lengths). */
-let piChoice: Omit<PiLook, 'level'> = { look: 'shaded', size: 0.8, equal: true, side: true };
+let piChoice: Omit<PiLook, 'level'> = PI_START;
 
 /** Draw the selected π systems' orbitals again with some of their look, or the values of the calculation, changed. */
 function restylePi(ids: number[], look: PiPatch, settings?: PiSettings): void {

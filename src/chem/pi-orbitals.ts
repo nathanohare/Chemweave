@@ -65,6 +65,12 @@ export interface PiLook {
   line?: number;
 }
 
+/**
+ * How the first π system's orbitals of a session are drawn (the size in bond lengths). Its lobes are sized by
+ * coefficient, so that they show the orbital where a blended surface does; lobes of one size show only the phases.
+ */
+export const PI_START: Omit<PiLook, 'level'> = { look: 'shaded', size: 0.8, side: true };
+
 /** Changes to how one is shown: lobes or one blended surface, and one limit of the perspective without the other. */
 export type PiPatch = Partial<PiLook> & { blended?: boolean; far?: number; nearest?: number };
 

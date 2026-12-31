@@ -1,0 +1,1 @@
+Changed: Canvas: The lobes of π Molecular Orbitals are now sized by coefficient to start with, so they show the orbital in the same places as Blended Surface does. Turn off Size by Coefficient in the Style panel for lobes of one size, which show only the phases. Orbitals already in a drawing stay as they are.
