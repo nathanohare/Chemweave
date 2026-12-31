@@ -46,7 +46,7 @@ const LEVEL = { high: 'High', medium: 'Medium', low: 'Low' } as const;
 const EXPAND = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M3 5.5v7.5h7.5M7 2.5h6.5V9M13.5 2.5L7 9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const LOOKS = [['axialH', 'Axial H Atoms'], ['contacts', 'Contacts'], ['numbers', 'Atom Numbers'], ['rs', 'R/S Labels'], ['costs', 'Costs on Chairs']] as const;
 
-const html = (label: string): string => labelPieces(label).map((p) => (p.sub ? `<sub>${esc(p.text)}</sub>` : p.italic ? `<i>${esc(p.text)}</i>` : esc(p.text))).join('');
+const html = (label: string): string => labelPieces(label).map((p) => (p.sub ? `<sub>${esc(p.text)}</sub>` : p.sup ? `<sup>${esc(p.text)}</sup>` : p.italic ? `<i>${esc(p.text)}</i>` : esc(p.text))).join('');
 const tip = (text: string): string => `<span class="info-icon" title="${esc(text)}">i</span>`;
 /** A number with a true minus sign. */
 const num = (v: number, places: number): string => { const t = v.toFixed(places); return Number(t) === 0 ? '0' : t.replace('-', '−'); };
@@ -61,6 +61,8 @@ type Reading = { chair: ChairRing; rings: number[][]; at: number } | { why: stri
 export class ChairPanel {
   private body = document.createElement('div');
   private float: FloatBox | null = null;
+  /** The wide window is out of sight, on a tab with no drawing. */
+  private away = false;
   /** The ring chosen of several (ringId), and the relation chosen where the drawing gives none: for that drawing, ring and groups only. */
   private chosen = '';
   private relation = new WeakMap<Doc, Map<string, 'cis' | 'trans'>>();
@@ -107,6 +109,7 @@ export class ChairPanel {
   get expanded(): boolean { return !!this.float?.open; }
 
   open(): void {
+    if (this.away) { this.away = false; this.float!.el.hidden = false; }
     if (this.expanded) { this.refresh(); return; }
     this.setOpen(true);
     this.refresh();
@@ -160,11 +163,19 @@ export class ChairPanel {
     return f;
   }
 
+  /** Another tab came to the front: the wide window is there only with a drawing. */
+  tabShown(drawing: boolean): void {
+    if (!this.expanded && !this.away) return;
+    this.away = !drawing;
+    this.float!.el.hidden = this.away;
+    if (drawing) this.refreshSoon();
+  }
+
   /** The settings were read (as the program starts, or from another window). */
   settingsRead(): void {
     this.drawnKey = '';
     if (this.expanded) this.refresh();
-    else { this.section.hidden = !this.hooks.prefs.open; this.refreshSoon(); }
+    else if (!this.away) { this.section.hidden = !this.hooks.prefs.open; this.refreshSoon(); }
   }
 
   /** The drawing or the selection changed: draw again shortly, once however many changes come. */
@@ -375,7 +386,9 @@ export class ChairPanel {
     const name = (x: CostRow) => { const g = x.of.map((i) => `${this.carbon(r, i)} ${html(r.groups[i].label)}`); return x.kind === 'axial' ? `${g[0]} axial` : `${g[0]}/${g[1]} ${x.kind === 'gauche' ? 'gauche' : '1,3-diaxial'}`; };
     const cell = (x: CostRow, n: number, k: number) => {
       const v = x.cost[order[k]];
-      if (v === 0 && x.cost[order[1 - k]] !== 0) return '<td class="num muted">0</td>';
+      // (a value typed as 0 is still typed in the chair it is for)
+      const here = x.of.map((i) => isAxial(order[k], r.groups[i].pos, r.groups[i].up)), costs = x.kind === 'gauche' ? !here.every(Boolean) : here.every(Boolean);
+      if (!costs) return '<td class="num muted">0</td>';
       const label = esc(`${x.of.map((i) => r.groups[i].label).join(' and ')}, ${x.kind}, chair ${'AB'[k]}, ${unit}`);
       return `<td class="num"><input data-at="v${n}${k}" data-key="${esc(x.key)}" inputmode="decimal" autocomplete="off" class="${v === null ? 'none' : Object.prototype.hasOwnProperty.call(own, x.key) ? 'own' : ''}" value="${v === null ? '' : energy(v)}" placeholder="?" aria-label="${label}"></td>`;
     };

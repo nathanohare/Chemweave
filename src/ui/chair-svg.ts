@@ -63,14 +63,14 @@ export interface ChairLook {
 const SCALE = 44, f = (v: number) => v.toFixed(1);
 const line = (a: P, b: P, cls: string) => `<line class="${cls}" x1="${f(a[0])}" y1="${f(a[1])}" x2="${f(b[0])}" y2="${f(b[1])}"/>`;
 /** About how wide text is in the labels' 15 px Arial. */
-const wide = (t: string) => [...t].reduce((s, c) => s + (/[A-Z]/.test(c) ? 10.4 : /[0-9]/.test(c) ? 6 : /[il()\-−]/.test(c) ? 4.5 : 8), 0);
+const wide = (t: string) => [...t].reduce((s, c) => s + (/[A-Z]/.test(c) ? 10.9 : /[0-9+−]/.test(c) ? 6 : /[il()\-]/.test(c) ? 5 : 8), 0);
 
 function labelSvg(label: string): string {
-  let low = false;
+  let was = 0;
   return labelPieces(label).map((p) => {
-    const dy = p.sub === low ? '' : p.sub ? ' dy="3.5"' : low ? ' dy="-3.5"' : '';
-    low = !!p.sub;
-    return `<tspan${dy}${p.sub ? ' font-size="10.5"' : ''}${p.italic ? ' font-style="italic"' : ''}>${esc(p.text)}</tspan>`;
+    const at = p.sub ? 3.5 : p.sup ? -5 : 0, dy = at === was ? '' : ` dy="${at - was}"`;
+    was = at;
+    return `<tspan${dy}${at ? ' font-size="10.5"' : ''}${p.italic ? ' font-style="italic"' : ''}>${esc(p.text)}</tspan>`;
   }).join('');
 }
 

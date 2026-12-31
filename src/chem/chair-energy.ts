@@ -13,6 +13,7 @@ import { toMolfile } from './molfile';
 import { groupKey, groupLabel, neighbours, type NewmanMol } from './newman';
 import { subscriptFormula } from './lab-calc';
 import { drawnChair, facesOf, viewRingOf, type ViewRing } from './ring-views';
+import { repeatBracketsOf } from './move-structure';
 
 export interface Source { by: string; ref: string; doi?: string }
 export const SOURCES = {
@@ -111,6 +112,8 @@ export interface ChairGroup {
   /** The carbon's number. */
   loc: number;
   key: string;
+  /** The key, with what it leaves out that makes two groups differ: isotopes, a long chain's length, and which group it is when it has wedges of its own. */
+  like: string;
   /** As it is written (CH3, OMe). */
   label: string;
   /** On the face toward the reader (a wedge on the flat ring; up in a chair). */
@@ -212,6 +215,7 @@ export function readChair(doc: Doc, ringAtoms: Iterable<number>, relation?: 'cis
   const odd = vr.ring.map((id) => doc.atoms.get(id)!).find((a) => a.z !== 6 || a.charge || a.radical || a.label);
   if (odd) return { why: 'A-values are measured on cyclohexane, so they don’t apply to a ring with another atom, a charge, a radical or a label in it.' };
   const frag = doc.fragmentOf(vr.ring[0]);
+  if (repeatBracketsOf(doc)(frag).length) return { why: 'A chair can’t show a part repeated in brackets. Draw the repeated part out.' };
   const m = molOf(doc, frag);
   if (!m) return { why: 'This structure can’t be read. Check its bonds and labels.' };
   const faces = facesOf(doc, vr);
@@ -230,12 +234,16 @@ export function readChair(doc: Doc, ringAtoms: Iterable<number>, relation?: 'cis
     const label = a.label && s.branch.length === 1 ? a.label : groupLabel(m.mol, me, from, nb);
     // (R1 and R2 are two groups, though neither says which)
     const shape = groupKey(m.mol, me, from, nb), key = shape.includes('*') ? `${shape}:${s.branch.map((id) => doc.atoms.get(id)?.label ?? '').filter(Boolean).join()}` : shape;
-    groups.push({ id: s.first, at: s.at, pos: place(vr.ring.indexOf(s.at)), key, label, up: false });
+    const isotopes = s.branch.map((id) => doc.atoms.get(id)!.isotope).filter(Boolean).sort().join();
+    // (whether two groups with stereocenters are the same, or mirror images, isn't worked out here: each counts as one of its own)
+    const own = s.branch.some((id) => [...(doc.adj.get(id) ?? [])].some((x) => { const e = doc.bonds.get(x)!; return /wedge|wavy|bold/i.test(e.display) && (x !== s.bond || e.a1 === s.first); }));
+    const like = [key, isotopes, key.includes('…') ? s.branch.length : '', own ? s.first : ''].join('~');
+    groups.push({ id: s.first, at: s.at, pos: place(vr.ring.indexOf(s.at)), key, like, label, up: false });
     sides.push((faces.get(s.first) ?? 0) * (cw ? 1 : -1));
   }
   // the carbons whose two sides differ: only these say anything of up and down
   const here = (pos: number) => groups.map((_, i) => i).filter((i) => groups[i].pos === pos);
-  const same = (is: number[]) => is.length === 2 && groups[is[0]].key === groups[is[1]].key;
+  const same = (is: number[]) => is.length === 2 && groups[is[0]].like === groups[is[1]].like;
   const told = [0, 1, 2, 3, 4, 5].map(here).filter((is) => is.length);
   const sided = told.filter((is) => !same(is));
   const vague = sided.filter((is) => is.some((i) => !sides[i]));
@@ -278,7 +286,7 @@ function* fits(a: readonly Place[], b: readonly Place[]): Generator<{ swaps: boo
 }
 /** Are the two chairs the same, or mirror images, so that they have the same energy whatever the groups cost? */
 export function sameChairs(r: ChairRing): boolean {
-  const p = placesOf(r);
+  const p = r.groups.map((g): Place => [g.pos, g.like, g.up]);
   for (const f of fits(p, p)) if (f.swaps) return true;
   return false;
 }
@@ -399,9 +407,10 @@ export const shareOf = (diff: number, celsius = 25): number => 1 / (1 + Math.exp
 /** "93%", ">99%", "<1%". */
 export const percent = (x: number): string => (x > 0.995 ? '>99%' : x < 0.005 ? '<1%' : `${Math.round(x * 100)}%`);
 
-/** A label in pieces: its counts as subscripts, and the italic prefix of t-Bu and i-Pr. */
-export function labelPieces(label: string): { text: string; sub?: boolean; italic?: boolean }[] {
-  const alkyl = /^([nist])(Bu|Pr)$/.exec(label);
+/** A label in pieces: its counts as subscripts, a charge at its end raised, and the italic prefix of t-Bu and i-Pr. */
+export function labelPieces(label: string): { text: string; sub?: boolean; sup?: boolean; italic?: boolean }[] {
+  const alkyl = /^([nist])-?(Bu|Pr)$/.exec(label);
   if (alkyl) return [{ text: alkyl[1], italic: true }, { text: `-${alkyl[2]}` }];
-  return [...label.matchAll(/\d+|\D+/g)].map((m) => (/^\d/.test(m[0]) && m.index > 0 ? { text: m[0], sub: true } : { text: m[0] }));
+  const charge = label.length > 1 && /[+−-]$/.test(label) ? label.slice(-1) : '', rest = charge ? label.slice(0, -1) : label;
+  return [...[...rest.matchAll(/\d+|\D+/g)].map((m) => (/^\d/.test(m[0]) && m.index > 0 ? { text: m[0], sub: true } : { text: m[0] })), ...(charge ? [{ text: charge.replace('-', '−'), sup: true }] : [])];
 }

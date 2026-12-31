@@ -7785,6 +7785,7 @@ function enterTab(tab: Tab, opened: boolean): void {
   const onDrawingCanvas = !deck && !sheet && !words && !design && !siTab;
   canvasRibbon.show(onDrawingCanvas);
   if (!onDrawingCanvas) { labCalcPane?.close(); diagramPane?.hide(); }
+  chairPanel?.tabShown(!sheet && !words && !siTab);
   problemsPlace.place();
   // another tab: back to Normal view
   if (sorterOn) {
@@ -8368,7 +8369,8 @@ slideCmts = new SlideComments($('#cmt-section'), $('#canvas-host'), {
 });
 
 chairPanel = new ChairPanel($('#chair-section'), {
-  doc: () => (ws.active.mode === 'sheet' || ws.active.mode === 'document' ? null : doc),
+  // (a structure being drawn in a document or a cell is a drawing too)
+  doc: () => (['sheet', 'document', 'si'].includes(ws.active.mode) && !drawingOnTop() ? null : doc),
   // (a selected Newman projection stands for the bond it looks down)
   selected: () => { const id = editor.selectedNewman(), link = id === null ? undefined : doc.shapes.get(id)?.newman?.link; return link ? new Set([link.front, link.back]) : editor.sel.bonds.size ? bondEnds(editor.sel) : editor.sel.atoms; },
   prefs: chairPrefs,
@@ -8411,7 +8413,7 @@ function insertChairs(ring: ChairRing, what: ChairInsert, of: { order: [number, 
     over: [{ text: 'Δ' }, { text: 'G', italic: true }, { text: `° ${vague ? '≈' : '='} ${Number(size) === 0 ? '0' : size.replace('-', '−')} ${unit}` }],
   } : undefined;
   const part = what === 'newman'
-    ? chairsWithNewman(doc, ring, order, of.seen, newmanPrefs, editor.fullMeasure())
+    ? chairsWithNewman(doc, ring, order, of.seen, newmanPrefs, editor.fullMeasure(), (atom) => live.atom(atom) ?? undefined)
     : chairsDrawing(doc, ring, what === 'stable' ? [diff > 0 ? 1 : 0] : order, editor.fullMeasure(), text)?.doc;
   if (!part) { flash('These chairs can’t be drawn from this structure.', 6000); return; }
   doc.edit('Insert Chair Conformations', () => {

@@ -134,6 +134,24 @@ describe('chairs put on the drawing', () => {
     expect(made.every((d) => d.link === undefined && d.front.length === 3 && d.back.length === 3)).toBe(true);
     expect(chairsWithNewman(doc, r, [0, 1], { ...firstBond(r), whole: true }, DEFAULT_NEWMAN_PREFS, measure)).not.toBeNull();
   });
+
+  it('keep R and S as read from the ring, whichever style they are turned into', () => {
+    // (the ring cut open for a sawhorse ranks its ends differently, so they must not be read again)
+    const doc = drawn(T12), r = chairOf(doc), v = firstBond(r);
+    const centres = (rs?: (atom: number) => string | undefined) => [...chairsWithNewman(doc, r, [0, 1], { ...v, whole: false }, DEFAULT_NEWMAN_PREFS, measure, rs)!.shapes.values()].flatMap((s) => (s.newman ? [s.newman.centres!.map((c) => c.rs)] : []));
+    expect(centres((id) => (id === r.atoms[v.f] ? 'R' : 'S'))).toEqual([['R', 'S'], ['R', 'S']]);
+    expect(centres()).toEqual([[undefined, undefined], [undefined, undefined]]);
+  });
+
+  it('leave room for two whole rings side by side', () => {
+    const doc = drawn('C[C@H]1CCC[C@@H](C)[C@H]1O'), r = chairOf(doc);
+    for (const v of EVERY) {
+      const got = chairsWithNewman(doc, r, [0, 1], { ...v, whole: true }, DEFAULT_NEWMAN_PREFS, measure)!;
+      const boxes = [...got.captions.values()].map((c) => measure.captionBox(c)), arrow = [...got.arrows.values()].find((x) => x.equilibrium)!, mid = (arrow.tail.x + arrow.head.x) / 2;
+      const left = Math.max(...boxes.filter((b) => b.x1 + b.x2 < 2 * mid).map((b) => b.x2)), right = Math.min(...boxes.filter((b) => b.x1 + b.x2 >= 2 * mid).map((b) => b.x1));
+      expect(right - left, JSON.stringify(v)).toBeGreaterThan(0);
+    }
+  });
 });
 
 describe('the pictures and settings of the Chairs tab', () => {

@@ -11,7 +11,7 @@ import { createRequire } from 'node:module';
 import { Doc } from '../src/model';
 import { addMolfile } from '../src/io/chem-formats';
 import { toMolfile } from '../src/chem/molfile';
-import { chairRings, chairWork, isAxial, readChair, type ChairRing } from '../src/chem/chair-energy';
+import { chairRings, chairWork, isAxial, labelPieces, readChair, type ChairRing } from '../src/chem/chair-energy';
 import { structureAsChair, chairsDrawing } from '../src/chem/chair-insert';
 import { parseChairPrefs, type ChairPrefs } from '../src/chem/chair-prefs';
 import { stepRing, viewRingOf } from '../src/chem/ring-views';
@@ -55,7 +55,26 @@ function bothDraw(doc: Doc, r: ChairRing, smi: string): void {
   expect(chairsDrawing(doc, r, [0, 1], measure)).not.toBeNull();
 }
 
+describe('groups that differ in what a formula leaves out', () => {
+  it('never make the two chairs equal', () => {
+    // (cis-1,4 with an octyl and a nonyl; two sec-butyl groups of the same hand on cis-1,2 carbons, whose chairs are not mirror images)
+    for (const smi of ['CCCCCCCC[C@H]1CC[C@@H](CCCCCCCCC)CC1', 'CC[C@@H](C)[C@H]1CCCC[C@H]1[C@H](C)CC', '[2H]C([2H])([2H])[C@H]1CC[C@@H](C)CC1']) expect(chairWork(chair(drawn(smi))).equal, smi).toBe(false);
+    for (const smi of ['CCCCCCCC[C@H]1CC[C@@H](CCCCCCCC)CC1', 'C[C@H]1CC[C@@H](C)CC1']) expect(chairWork(chair(drawn(smi))).equal, smi).toBe(true);
+  });
+  it('keep a CD3 and a CH3 on one carbon on their own sides', () => {
+    const smi = '[2H]C([2H])([2H])[C@]1(C)CC[C@H](Cl)CC1', doc = drawn(smi);
+    bothDraw(doc, chair(doc), smi);
+  });
+});
+
 describe('chairs put on the drawing', () => {
+  it('are the two chairs of cyclohexane itself, not one of them twice', () => {
+    const doc = drawn('C1CCCCC1'), r = chair(doc);
+    const low = [0, 1].map((c) => { const out = structureAsChair(doc, r, c)!, back = readChair(out, r.atoms); if (!('chair' in back)) throw new Error(back.why); return isAxial(back.chair.drawn!, back.chair.atoms.indexOf(r.atoms[0]), true); });
+    expect(low[0]).not.toBe(low[1]);
+    // (no source needed: chair 0 is by definition the one whose bond up from place 0 is axial)
+    expect(low[0]).toBe(isAxial(0, 0, true));
+  });
   it('are the cis or trans compound the reader said, where the drawing shows neither', () => {
     for (const [flat, cis, trans] of [
       ['CC1CCC(C)CC1', 'C[C@H]1CC[C@@H](C)CC1', 'C[C@H]1CC[C@H](C)CC1'],
@@ -288,6 +307,33 @@ it.each([true, false])('pointing at a row, or at one carbon in it, shows those c
   expect(lit()).toEqual(['C2', 'C2']);
   point(one, false);
   expect(lit()).toEqual([]);
+});
+
+it('a value typed as 0 stays in the chair it is for', () => {
+  const t = panel(drawn('CC1CCCCC1')), boxes = () => t.el.querySelectorAll('input[data-key]').length, box = t.el.querySelector<HTMLInputElement>('input[data-key]')!;
+  expect(boxes()).toBe(1);
+  box.value = '0';
+  box.dispatchEvent(new Event('change', { bubbles: true }));
+  expect(boxes()).toBe(1);
+});
+
+it('the wide window is out of sight on a tab with no drawing, and comes back', () => {
+  const t = panel(drawn('CC1CCCCC1')), box = () => document.querySelector<HTMLElement>('.chair-float')!;
+  t.at('expand')!.click();
+  expect(box().hidden).toBe(false);
+  t.p.tabShown(false);
+  expect(box().hidden).toBe(true);
+  t.p.tabShown(true);
+  expect(box().hidden).toBe(false);
+  t.p.tabShown(false);
+  t.p.open();
+  expect(box().hidden).toBe(false);
+  t.p.close();
+});
+
+it('a charge is raised and a t- is italic', () => {
+  expect(labelPieces('CO2−')).toEqual([{ text: 'CO' }, { text: '2', sub: true }, { text: '−', sup: true }]);
+  expect(labelPieces('t-Bu')).toEqual([{ text: 't', italic: true }, { text: '-Bu' }]);
 });
 
 describe('Practice', () => {

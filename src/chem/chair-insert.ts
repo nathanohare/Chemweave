@@ -16,7 +16,10 @@ const ringIn = (doc: Doc, atoms: Iterable<number>): ViewRing | null => { const g
 function isDrawnAs(doc: Doc, r: ChairRing, chair: number): boolean {
   const got = readChair(doc, r.atoms);
   if (!('chair' in got) || got.chair.drawn === null || got.chair.groups.length !== r.groups.length) return false;
-  const now = got.chair, of = new Map(now.groups.map((g) => [g.id, g]));
+  const now = got.chair;
+  // (with no groups, the ring itself: which way its first carbon points)
+  if (!r.groups.length) { const p = now.atoms.indexOf(r.atoms[0]), over = now.atoms[(p + 1) % 6] !== r.atoms[1]; return isAxial(now.drawn!, p, !over) === isAxial(chair, 0, true); }
+  const of = new Map(now.groups.map((g) => [g.id, g]));
   // (up here may be down there, where the ring is seen from its other face)
   const turned = r.groups.map((g) => of.get(g.id)?.up !== g.up);
   return r.groups.every((g, i) => { const n = of.get(g.id); return !!n && turned[i] === turned[0] && isAxial(now.drawn!, n.pos, n.up) === isAxial(chair, g.pos, g.up); });
@@ -81,9 +84,9 @@ export interface ChairText { under: [TextRun[], TextRun[]]; over: TextRun[] }
 
 /**
  * The chairs in `order` side by side (one, or two with an equilibrium arrow), as a drawing of their own,
- * with the text under each and over the arrow when it is given. Null when the ring can't be drawn as them.
+ * with the text under each and over the arrow when it is given, their middles at least `apart` from each other. Null when the ring can't be drawn as them.
  */
-export function chairsDrawing(doc: Doc, r: ChairRing, order: readonly number[], m: Measure, text?: ChairText): { doc: Doc; /** Each chair's atoms, by their ids in the drawing. */ ids: Map<number, number>[]; /** The bottom of the chairs. */ base: number } | null {
+export function chairsDrawing(doc: Doc, r: ChairRing, order: readonly number[], m: Measure, text?: ChairText, apart = 0): { doc: Doc; /** Each chair's atoms, by their ids in the drawing. */ ids: Map<number, number>[]; /** The bottom of the chairs. */ base: number } | null {
   const parts = order.map((c) => structureAsChair(doc, r, c));
   if (parts.some((p) => !p)) return null;
   const out = new Doc(), L = doc.style.bondLength, ids: Map<number, number>[] = [];
@@ -98,6 +101,8 @@ export function chairsDrawing(doc: Doc, r: ChairRing, order: readonly number[], 
         // (an arrow as long as what is written over it)
         let long = 3 * L;
         if (text?.over.length) { const t = addCentered(out, m, text.over, 0, 0), cap = [...out.captions.keys()].pop()!; long = Math.max(long, t.x2 - t.x1 + L); addCentered(out, m, text.over, x + L + long / 2, -0.6 * L); out.removeCaption(cap); }
+        const w = parts[i - 1]!.bounds()!;
+        long = Math.max(long, apart - 2 * L - (w.x2 - w.x1 + b.x2 - b.x1) / 2);
         const tail = { x: x + L, y: 0 }, head = { x: x + L + long, y: 0 };
         out.addArrow({ tail, head, headStyle: 'halfLeft', tailStyle: 'halfLeft', headType: 'solid', line: 'solid', noGo: false, equilibrium: true, sweep: 0, ...newArrowSizes(doc.style) });
         x += long + 2 * L;
