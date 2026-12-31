@@ -107,7 +107,7 @@ export const CH_PARENTS: Record<string, PkaParent> = {
   aldehyde: { name: 'Acetaldehyde', smiles: 'CC=O', atom: 0, value: 16.7, solvent: 'water', reference: 'Chiang et al., J. Am. Chem. Soc. 1987, 109, 4000' },
   ketone: { name: 'Acetone', smiles: 'CC(C)=O', atom: 0, value: 19.16, solvent: 'water', reference: 'Chiang, Kresge, Tang and Wirz, J. Am. Chem. Soc. 1984, 106, 460' },
   ester: { name: 'Ethyl acetate', smiles: 'CCOC(C)=O', atom: 4, value: 25.6, solvent: 'water', reference: 'Amyes and Richard, J. Am. Chem. Soc. 1996, 118, 3129' },
-  amide: { name: 'Acetamide', smiles: 'CC(N)=O', atom: 0, value: 25, solvent: 'water', reference: 'Bell, The Proton in Chemistry, Cornell University Press' },
+  amide: { name: 'Acetamide', smiles: 'CC(N)=O', atom: 0, value: 25, approx: true, solvent: 'water', reference: 'Bell, The Proton in Chemistry, Cornell University Press' },
   nitrile: { name: 'Acetonitrile', smiles: 'CC#N', atom: 0, value: 28.9, solvent: 'water', reference: 'Richard, Williams and Gao, J. Am. Chem. Soc. 1999, 121, 715' },
   'benzylic nitrile': { name: 'Phenylacetonitrile', smiles: 'N#CCc1ccccc1', atom: 2, value: 21.9, solvent: 'DMSO', reference: 'Bordwell et al., J. Org. Chem. 1977, 42, 321' },
   sulfone: { name: 'Dimethyl sulfone', smiles: 'CS(C)(=O)=O', atom: 0, value: 31.1, solvent: 'DMSO', reference: 'Bordwell, Acc. Chem. Res. 1988, 21, 456' },

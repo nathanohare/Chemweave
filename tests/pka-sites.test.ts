@@ -115,6 +115,24 @@ describe('weak acids in the same list', () => {
     expect(acids('CCn1cc[n+](C)c1')[0].note).toContain('from 1,3-dimethylimidazolium');
     expect(acids('CCNC(C)=O').find((s) => s.weak?.solvent === 'DMSO')!.note).toContain('from N-methylacetamide');
   });
+  it("keeps a ketone on a phenol's ring among what spreads its charge, against the ketone's own C–H", () => {
+    for (const smiles of ['CC(=O)c1ccc(O)cc1', 'CC(=O)c1ccc(S)cc1']) {
+      const e = acids(smiles)[0].next!;
+      expect(e.reasons.some((f) => f.cls === 'resonance' && /para to the/.test(f.text)), smiles).toBe(true);
+      expect(e.against.filter((f) => f.cls === 'resonance'), smiles).toEqual([]);
+      expect(e.verdict, smiles).toBe('explained');
+    }
+  });
+  it('lists two sites of one class apart where their charge spreads differently, however drawn', () => {
+    for (const smiles of ['CC(=O)Cc1ccccc1', 'c1ccc(CC(C)=O)cc1']) {
+      const l = acids(smiles);
+      expect(l.map((s) => s.weak!.alike.length), smiles).toEqual([1, 1]);
+      expect(l[0].known!.reasons[0].text, smiles).toContain('three ring carbons');
+      expect(l[1].known!.reasons[0].text, smiles).not.toContain('ring carbons');
+      // (its CH₂ is the more acidic, which the class value can't tell: not "about the same")
+      expect(l[0].next!.summary, smiles).toMatch(/too rough to tell which is more acidic/);
+    }
+  });
   it('gives no order to two sites whose estimates overlap', () => {
     // 5-hydroxy-2-pentanone: no source needed, the wording for overlapping ranges only
     const first = acids('CC(=O)CCCCCO')[0];

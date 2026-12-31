@@ -5,7 +5,7 @@
 
 import { CH_PARENTS, neutralParent, type PkaParent, type PkaSite } from './pka';
 import type { PkaResult } from './pka-estimate';
-import { explainPka, explainSites, type Explanation, type RankedSite } from './pka-why';
+import { chargeSpread, explainPka, explainSites, type Explanation, type RankedSite } from './pka-why';
 
 /** A simple compound with a measured value in water, its site the SMILES's first atom. */
 interface Known { name: string; smiles: string; pka: number; paper: string }
@@ -93,18 +93,27 @@ const LISTED_AS: Record<string, string> = {
 };
 
 /** Every site in the order it is listed: acids in water, then acids in DMSO, then bases. */
-export function listedSites(rules: readonly PkaSite[], detail: PkaResult): ExplainedSite[] {
+export function listedSites(rules: readonly PkaSite[], detail: PkaResult, json: string): ExplainedSite[] {
   const out: ExplainedSite[] = [];
-  for (const s of detail.sites) {
+  // (one class can hold sites whose charge spreads differently, as phenylacetone's CH₃ and CH₂ do: a line
+  // each, the wider spread first, so that what is said of a line holds for all of its atoms)
+  const weak = detail.sites.some((s) => s.source !== 'rule'), spread = weak ? chargeSpread(json) : null;
+  const wide = new Map(detail.sites.map((s) => [s, s.source === 'rule' || !spread ? { words: '', count: 0 } : spread(s.atom)]));
+  const spreadOf = new Map<ExplainedSite, string>();
+  for (const s of [...detail.sites].sort((p, q) => (p.rule === q.rule && p.solvent === q.solvent && p.source === q.source && p.source !== 'rule' ? wide.get(q)!.count - wide.get(p)!.count : 0))) {
     if (s.source === 'rule') {
       const own = rules.find((r) => r.atom === s.atom && r.kind === s.kind);
       if (own) out.push({ ...own, likely: s.range });
       continue;
     }
     const group = LISTED_AS[s.rule] ?? s.rule;
-    const same = out.find((o) => o.weak && o.group === group && o.weak.solvent === s.solvent);
+    const same = out.find((o) => o.weak && o.group === group && o.weak.solvent === s.solvent && spreadOf.get(o) === wide.get(s)!.words);
     if (same) same.weak!.alike.push(s.atom);
-    else out.push({ atom: s.atom, kind: s.kind, pka: s.orderValue, group, weak: { solvent: s.solvent, range: s.range, approx: s.approx, alike: [s.atom], ...(s.parent ? { parent: s.parent } : {}) } });
+    else {
+      const line: ExplainedSite = { atom: s.atom, kind: s.kind, pka: s.orderValue, group, weak: { solvent: s.solvent, range: s.range, approx: s.approx, alike: [s.atom], ...(s.parent ? { parent: s.parent } : {}) } };
+      spreadOf.set(line, wide.get(s)!.words);
+      out.push(line);
+    }
   }
   return out;
 }
@@ -165,7 +174,7 @@ function read(RDKit: any, smiles: string): { json: string; key: string } | null 
 function sourceNote(p: PkaParent, own: boolean): string {
   const value = `${p.approx ? 'about ' : ''}${p.value} in ${p.solvent}`;
   // (past about 35, DMSO's own pKa, a value there is worked out from others rather than measured)
-  const kind = p.approx ? 'Extrapolated' : 'Measured';
+  const kind = p.approx && p.solvent === 'DMSO' ? 'Extrapolated' : 'Measured';
   return own ? `${kind}: ${value}.` : `Estimated from ${inSentence(p.name)} (${kind.toLowerCase()}: ${value}), without counting what else is on this molecule.`;
 }
 

@@ -275,7 +275,7 @@ export function panelProps(RDKit: any, mol: any): PanelProps {
     // (a failure in the detail leaves the values above)
     try {
       const detail = detailedFrom(rules, extras);
-      pka = listedSites(rules, detail);
+      pka = listedSites(rules, detail, json);
       pkaLeftOut = detail.leftOut.length;
     } catch { /* the rules' own sites, without the weak ones */ }
   } catch {
