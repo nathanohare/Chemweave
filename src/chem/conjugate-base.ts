@@ -6,7 +6,7 @@
 import type { Doc } from '../model';
 import { dist, type Rect, type Vec } from '../geom';
 import type { Measure } from '../editor/arrange';
-import { unionRect } from '../objects';
+import { boxOf as boxOfPoints, unionRect } from '../objects';
 import { carbonCharge } from '../render/carbon-charge';
 import { chargesByAtoms } from './charge-signs';
 import { drawOut, drawsOut } from './draw-out';
@@ -110,7 +110,7 @@ async function openSite(doc: Doc, id: number, z: number, form: SiteForm, layOut:
   return fits.length === 1 ? fits[0] : null;
 }
 
-const boxOf = (s: { x1: number; y1: number; x2: number; y2: number }): Rect => ({ x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) });
+const boxOf = (s: Rect): Rect => boxOfPoints([{ x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 }]);
 const middle = (b: Rect): Vec => ({ x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 });
 
 /** Draw an atom's lone pairs and charge, and say where the pair that acts and the charge are. */
@@ -123,7 +123,7 @@ function showElectrons(doc: Doc, measure: MeasureOf, id: number, form: SiteForm,
   });
   const signs = [...doc.shapes.values()].filter((s) => !isLonePair(s) && placedSign(doc, m, s) === id).map(boxOf);
   // (or it is written beside a carbon, or last in the atom's label)
-  if (a.charge && !signs.length && (a.z !== 6 || a.label)) signs.push(...m.atomBoxes(a).slice(-1));
+  if (a.charge && !signs.length && (a.z !== 6 || a.label)) { const b = m.atomBoxes(a).pop(); if (b) signs.push(b); }
   else if (a.charge && !signs.length) { const { at, size } = carbonCharge(doc, a), h = 0.3 * size; signs.push({ x1: at.x - h, y1: at.y - h, x2: at.x + h, y2: at.y + h }); }
   if (form === 'acid') return signs;
   const pairs = pairsOn(doc, id).filter(isLonePair).map(boxOf);
