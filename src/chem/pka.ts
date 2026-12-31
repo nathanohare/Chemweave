@@ -406,7 +406,16 @@ export function estimatePka(json: string, extras?: PkaExtras): PkaSite[] {
           continue;
         }
         const carbons = heavy(c).filter((b) => z[b] === 6).length;
-        add(a, 'acid', carbons >= 2 ? 3.1 : carbons === 1 ? 2.4 : esters ? 1.5 : 2.1, carbons && carbons + hs[c] >= 2 ? 'phosphinic acid' : carbons ? 'phosphonic acid' : 'phosphoric acid');
+        // a phosphonic acid's carbon group moves it as it moves a carboxylic acid, less strongly:
+        // σ* for an alkyl carbon, Hammett σ for an aryl one (ρ about 1.0 for both, fitted to
+        // measured halomethyl- and nitroarylphosphonic acids in water, a quarter held back)
+        let shift = 0;
+        if (carbons === 1 && !hs[c]) {
+          const R = heavy(c).find((b) => z[b] === 6)!;
+          if (arom.has(R)) shift = hammett(R, c, { ortho: 'max' })?.sum ?? 0;
+          else shift = Math.min(1.2, Math.max(0, sigmaStar(R, c))); // (it levels off: CHCl₂ and CCl₃ are no stronger than CH₂Cl)
+        }
+        add(a, 'acid', carbons >= 2 ? 3.1 : carbons === 1 ? 2.4 - 1.0 * shift : esters ? 1.5 : 2.1, carbons && carbons + hs[c] >= 2 ? 'phosphinic acid' : carbons ? 'phosphonic acid' : 'phosphoric acid');
         continue;
       }
       if (z[c] === 5) {

@@ -43,6 +43,9 @@ const ACIDS: [string, number][] = [
   // Dawson et al., Data for Biochemical Research, Clarendon Press
   ['O=c1cccc[nH]1', 11.62], ['O=c1cc[nH]cc1', 11.09], ['O=c1cccn[nH]1', 10.46], ['O=c1cncc[nH]1', 8.23],
   ['O=c1nccc[nH]1', 9.17], ['Nc1cc[nH]c(=O)n1', 12.2],
+  // phosphonic acids, first dissociation: Freedman and Doak, Chem. Rev. 1957, 57, 479
+  ['O=P(O)(O)CCl', 1.4], ['O=P(O)(O)CBr', 1.14], ['O=P(O)(O)C(Cl)Cl', 1.14], ['O=P(O)(O)C(Cl)(Cl)Cl', 1.63],
+  ['O=[N+]([O-])c1ccc(P(=O)(O)O)c(Cl)c1', 1.12],
 ];
 
 // [SMILES, measured pKa of the conjugate acid of the most basic atom]
