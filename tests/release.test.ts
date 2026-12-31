@@ -47,9 +47,12 @@ describe('releases', () => {
       writeFileSync(join(dir, appimage.as), '');
       writeFileSync(join(dir, `${appimage.as}.sig`), 'LINUX');
       writeFileSync(join(dir, rpm.as), '');
+      const portable = installers('0.1.91').windows.portable.update;
+      writeFileSync(join(dir, portable), '');
       const run = spawnSync(process.execPath, ['scripts/release.mjs', 'manifest', '0.1.91', join(dir, 'notes.txt'), dir], { encoding: 'utf8' });
       expect(run.status).toBe(1);
       expect(run.stderr).toContain(rpm.as);
+      expect(run.stderr).toContain(portable);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 

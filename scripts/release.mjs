@@ -226,7 +226,9 @@ if (!run) {
   for (const n of readdirSync(dir)) if (n.endsWith('.sig')) signatures[n.slice(0, -4)] = readFileSync(join(dir, n), 'utf8').trim();
   // an installer the updater downloads that came without its signature would get no line in
   // latest.json, and the copies installed from it would never update
-  const unsigned = Object.values(installers(version)).flatMap((p) => p.files).filter((f) => f.signed && existsSync(join(dir, f.as)) && !signatures[f.as]).map((f) => f.as);
+  const unsigned = Object.values(installers(version))
+    .flatMap((p) => [...p.files.filter((f) => f.signed).map((f) => f.as), ...(p.portable ? [p.portable.update] : [])])
+    .filter((name) => existsSync(join(dir, name)) && !signatures[name]);
   if (unsigned.length) throw new Error(`No signed installers to list: ${unsigned.join(', ')} came without a signature`);
   const notes = readFileSync(notesFile, 'utf8');
   const own = manifest(version, notes, signatures);

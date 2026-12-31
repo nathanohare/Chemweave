@@ -5,7 +5,6 @@
 mod address;
 mod ai;
 mod clipboard;
-mod dnf_update;
 mod file_types;
 mod folders;
 mod keep;
@@ -17,6 +16,7 @@ mod ole;
 mod ole_pres;
 mod on_path;
 mod open_dialog;
+mod package_update;
 mod payload;
 mod portable;
 mod print;
@@ -601,23 +601,23 @@ async fn update_check(webview: tauri::Webview, channel: String, target: Option<S
 }
 
 #[cfg(desktop)]
-/// The new portable app (or the new .rpm: src/dnf_update.rs), downloaded and checked by portable_download_update, waiting for
-/// portable_install_update to put it in place.
+/// The new portable app (or the new .rpm or .deb: src/package_update.rs), downloaded and checked by
+/// portable_download_update, waiting for portable_install_update to put it in place.
 static PORTABLE_DOWNLOADED: std::sync::Mutex<Option<Vec<u8>>> = std::sync::Mutex::new(None);
 
 #[cfg(desktop)]
 /// Help > Check for Updates in a portable copy on Windows, first step: download the newer
 /// portable app and check its signature, reporting how far the download has got (0 to 1, or -1
 /// when the size isn't known). Nothing is changed yet: if this fails, the app carries on as it is.
-/// (A copy installed from the .rpm, on a system with dnf, takes the same two steps.)
+/// (A copy installed from a Linux package takes the same two steps: src/package_update.rs.)
 #[tauri::command]
 async fn portable_download_update(app: tauri::AppHandle, channel: Option<String>, on_progress: tauri::ipc::Channel<f64>) -> Result<(), String> {
     test_copy::refuse("updates")?;
-    let dnf = dnf_update::updates_with_dnf();
-    if !dnf && (!cfg!(windows) || portable::get().is_none()) {
-        return Err("Only portable copies on Windows and copies installed from the .rpm update this way.".into());
+    let package = package_update::updates_as_package();
+    if !package && (!cfg!(windows) || portable::get().is_none()) {
+        return Err("Only portable copies on Windows and copies installed from a Linux package update this way.".into());
     }
-    let update = updater_for(&app, channel.as_deref().unwrap_or("latest"), if dnf { None } else { Some(portable::UPDATE_TARGET) })?
+    let update = updater_for(&app, channel.as_deref().unwrap_or("latest"), if package { None } else { Some(portable::UPDATE_TARGET) })?
         .check()
         .await
         .map_err(|e| e.to_string())?
@@ -650,22 +650,23 @@ fn portable_forget_download() {
 
 #[cfg(desktop)]
 /// Second step, once the app has tidied up for closing: put the downloaded app in place of this
-/// one and start it; or hand the downloaded .rpm to dnf.
+/// one and start it. A Linux package goes to the system's package manager instead, before the app
+/// tidies up (src/updates.ts).
 #[tauri::command]
 async fn portable_install_update(app: tauri::AppHandle) -> Result<(), String> {
     test_copy::refuse("updates")?;
-    let dnf = dnf_update::updates_with_dnf();
-    if !dnf && (!cfg!(windows) || portable::get().is_none()) {
-        return Err("Only portable copies on Windows and copies installed from the .rpm update this way.".into());
+    let package = package_update::updates_as_package();
+    if !package && (!cfg!(windows) || portable::get().is_none()) {
+        return Err("Only portable copies on Windows and copies installed from a Linux package update this way.".into());
     }
     let bytes = PORTABLE_DOWNLOADED
         .lock()
         .map_err(|_| "The download could not be read.".to_string())?
         .take()
         .ok_or("The new version hasn't been downloaded.")?;
-    if dnf {
-        // (the page starts the new version, as after the updater's own installs)
-        return tauri::async_runtime::spawn_blocking(move || dnf_update::install(&bytes)).await.map_err(|e| e.to_string())?;
+    if package {
+        // (the page tidies up and starts the new version once this is done)
+        return tauri::async_runtime::spawn_blocking(move || package_update::install(&bytes)).await.map_err(|e| e.to_string())?;
     }
     let exe = std::env::current_exe().map_err(|e| format!("Could not find the running app: {e}"))?;
     // (off the async threads: the renames wait and try again when another program holds a file)
@@ -1456,7 +1457,7 @@ pub fn run() {
             settings_backup_write,
             settings_set_aside,
             portable_info,
-            dnf_update::updates_with_dnf,
+            package_update::updates_as_package,
             update_check,
             portable_download_update,
             portable_forget_download,

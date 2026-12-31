@@ -6,7 +6,7 @@
 
 import { bundledVersions, readNotes, versionsSince } from '../whats-new';
 import { WhatsNewWindow } from './whats-new-window';
-import { appVersion, compareVersions, findRelease, shortNotes, worthOffering, RELEASES_PAGE, type Release, type UpdateChannel } from '../updates';
+import { appVersion, compareVersions, InstalledNotRestarted, findRelease, shortNotes, worthOffering, RELEASES_PAGE, type Release, type UpdateChannel } from '../updates';
 import { onFootChange, windowFoot } from './float-box';
 import { ask, askChoice } from './ask';
 
@@ -255,7 +255,7 @@ export class UpdateUI {
       }
       if (wait) endWindow(wait);
       if (at.stage === 'closing') this.host.keepFailed?.();
-      bar.textContent = `The update didn’t install: ${why}`;
+      bar.textContent = e instanceof InstalledNotRestarted ? why : `The update didn’t install: ${why}`;
       this.failed = true;
       row.hidden = false;
       // (taller now, with its reason and its buttons back. It stays over an open What's New window, so the failure is seen)
