@@ -1479,12 +1479,15 @@ export function parseEe(textIn: string): Values {
       value.value = v.endsWith('%') ? `${v} ee` : `${v} er${erOrder(said, m.index, m.end)}`;
     }
   }
-  const method = search(rx('\\b(HPLC|SFC|GC)\\b'), text);
+  const method = search(rx('\\b(U?HPLC|UPLC|SFC|GC)\\b'), text);
   if (method) value.method = method.group(1);
   const col = columnIn(text);
+  // (without its maker's word right after the method, "(HPLC, AD-H)")
+  const short = col ? null : /\b(?:HPLC|UPLC|SFC|GC)(?:\sanalysis)?,\s?((?:A[DSYZ]|O[DJXZ]|I[A-N])(?:-(?:3R?|R?H|R))?)(?:\scolumn)?\s?[),]/.exec(text);
   if (col) value.column = rstrip(cleanSpace(col.name), ' ,;.');
+  else if (short) value.column = short[1];
   // (a percentage of ee, de or yield is no eluent's: "99% ee, er (97:3)")
-  const elu = search(ELUENT, (col ? text.slice(col.end) : text).replace(/\d{1,3}(?:\.\d{1,3})?\s?%\s?(?:[ed][er]|rr|yield|purity|pure|conversion|before|prior|after|and)(?![\w-])/gi, (p) => ' '.repeat(p.length)));
+  const elu = search(ELUENT, (col ? text.slice(col.end) : text).replace(/\d{1,3}(?:\.\d{1,3})?\s?%\s?(?:[ed][er]|rr|yield|isolated|overall|crude|recover(?:y|ed)|major|minor|purity|pure|conversion|before|prior|after|and)(?![\w-])/gi, (p) => ' '.repeat(p.length)));
   if (elu) value.eluent = strip(elu[0]);
   const flow = search(rx('(\\d+(?:\\.\\d+)?)\\s*mL\\s*/\\s*min'), text);
   if (flow) value.flow = flow.group(1);
@@ -1702,7 +1705,9 @@ function eeOf(piece: string): Values {
 /** The sentences after an ee that no box took ("Purity 98% by GC.", "Stored at −20 °C."): a purity always, as no box holds it. */
 function eeOthers(piece: string, value: Values): string[] {
   const taken = Object.entries(value).filter(([k]) => k !== 'value').map(([, v]) => String(v));
-  return afterEe(piece).flatMap(({ purity, rest }) => [...purity, ...(saysHow(rest) || taken.some((v) => ratioPoints(oneSpace(rest)).includes(v)) ? [] : [rest])])
+  // (a yield in the ee's own sentence, "94% ee, 85% isolated yield": no box holds it; one in a sentence after it is in `afterEe`)
+  const after = afterEe(piece), yields = [...(sentencesOf(piece)[0] ?? '').matchAll(/(?:^|[,;]\s?|\band\s|\bin\s)((?:[<≤>≥~≈]\s?)?\d{1,3}(?:\.\d{1,3})?\s?%\s(?:(?:isolated|overall|crude|combined)\s)?yield)\b/gi)].map((m) => m[1]);
+  return [...yields.filter((y) => !after.some((t) => t.rest.includes(y) || t.purity.some((p) => p.includes(y)))), ...after.flatMap(({ purity, rest }) => [...purity, ...(saysHow(rest) || taken.some((v) => ratioPoints(oneSpace(rest)).includes(v)) ? [] : [rest])])]
     .filter((t) => /[\p{L}\d]/u.test(t))
     .map((t) => (/[.;]$/.test(t) ? t : t + '.'));
 }
