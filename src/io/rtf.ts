@@ -2126,7 +2126,9 @@ class RtfReader {
         if (this.note && !(this.note.hf && (this.ps.intbl || this.row.length || this.cell.runs.length))) {
           this.note.runs.push({ ...this.look(), text: '\n' });
           this.note.breaks = (this.note.breaks ?? 0) + 1;
-          this.note.paras.push(this.paraStyle(this.countIn(this.note)));
+          // (a bookmark in the row's last cell is on the row's paragraph)
+          this.note.paras.push(this.withOwnMarks(this.paraStyle(this.countIn(this.note))));
+          this.marks = [];
           this.ps.intbl = undefined;
           return;
         }

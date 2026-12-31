@@ -818,7 +818,7 @@ export class AnimateDialog {
     const c = el('canvas');
     c.width = w; c.height = h;
     const ctx = c.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return null;
+    if (!ctx) { this.say('The frames could not be made: this computer has no memory left for a picture of this size.', true); return null; }
     return {
       n: clip.length, w, h,
       at: (i) => {
@@ -830,17 +830,23 @@ export class AnimateDialog {
 
   private async saveGif(): Promise<void> {
     this.pause();
+    // GIFs keep delays in hundredths of a second: count frames at the rate they will really play at
+    const keep = this.clip;
+    this.clip = this.makeClip(true);
+    const f = this.frames();
+    this.clip = keep;
+    // (before the file is asked for: a browser has emptied the one chosen by the time it is known, so nothing may be refused after)
+    if (!f) return;
+    const say = this.sayer();
+    if (!this.canDraw(f)) return;
     await saveCopy(withExtension(this.hooks.name(), 'gif'), GIF, async (target) => {
-      // GIFs keep delays in hundredths of a second: count frames at the rate they will really play at
-      const clip = this.makeClip(true);
-      const keep = this.clip;
-      this.clip = clip;
-      const f = this.frames();
-      this.clip = keep;
-      if (!f) return;
-      this.say('Making the GIF…');
-      const bytes = await encodeGif(f.n, paced((i) => f.at(i), tick), gifDelayMs(this.timing.fps), this.timing.loopGif ? 0 : null);
-      if (await this.write(target, bytes, GIF)) this.say(`Saved ${target.name} (${f.w} × ${f.h}, ${(bytes.length / 1024).toFixed(0)} KB).`);
+      say('Making the GIF…');
+      try {
+        const bytes = await encodeGif(f.n, paced((i) => f.at(i), tick), gifDelayMs(this.timing.fps), this.timing.loopGif ? 0 : null);
+        if (await this.write(target, bytes, GIF)) say(`Saved ${target.name} (${f.w} × ${f.h}, ${(bytes.length / 1024).toFixed(0)} KB).`);
+      } catch (e) {
+        say(`The GIF could not be made, so ${target.name} was not saved: ${(e as Error).message}`, true);
+      }
     });
   }
 
@@ -890,21 +896,22 @@ export class AnimateDialog {
 
   private async saveMp4(): Promise<void> {
     this.pause();
-    if (!this.clip) return;
-    const scale = this.timing.width / (this.clip.box.x2 - this.clip.box.x1);
-    const { w, h } = this.clip.size(scale);
+    const clip = this.clip, d = this.d, say = this.sayer();
+    if (!clip) return;
+    const scale = this.timing.width / (clip.box.x2 - clip.box.x1);
+    const size = clip.size(scale), w = size.w + (size.w % 2), h = size.h + (size.h % 2);
     if (!this.canMake(w, h)) return;
-    if (!(await mp4Codec(w + (w % 2), h + (h % 2), this.clip.rate))) {
+    if (!(await mp4Codec(w, h, clip.rate))) {
       this.say('This computer can\'t make MP4 videos (it has no H.264 video encoder). Save a GIF instead; PowerPoint, Keynote and Word play those too.', true);
       return;
     }
     await saveCopy(withExtension(this.hooks.name(), 'mp4'), MP4, async (target) => {
       try {
-        const v = await this.video();
-        if (!v) return;
-        if (await this.write(target, v.mp4, MP4)) this.say(`Saved ${target.name} (${v.w} × ${v.h}, ${this.clip!.seconds.toFixed(1)} s, ${(v.mp4.length / 1024).toFixed(0)} KB).`);
+        const v = await this.video(() => this.d === d);
+        if (!v) { say(`The video could not be made, so ${target.name} was not saved.`, true); return; }
+        if (await this.write(target, v.mp4, MP4)) say(`Saved ${target.name} (${v.w} × ${v.h}, ${clip.seconds.toFixed(1)} s, ${(v.mp4.length / 1024).toFixed(0)} KB).`);
       } catch (e) {
-        this.say(`The video could not be made: ${(e as Error).message}`, true);
+        say(`The video could not be made, so ${target.name} was not saved: ${(e as Error).message}`, true);
       }
     });
   }
@@ -959,29 +966,48 @@ export class AnimateDialog {
 
   private async savePngs(): Promise<void> {
     this.pause();
-    const d = this.d;
+    // (before the file is asked for, as for a GIF; and once it is chosen the frames are saved, even if this window is closed meanwhile)
+    const f = this.frames(), say = this.sayer();
+    if (!f || !this.canDraw(f)) return;
+    if (!(await new Promise<Blob | null>((r) => f.at(0).canvas.toBlob(r, 'image/png')))) { this.say('None of the frames could be made, so nothing was saved.', true); return; }
     await saveCopy(withExtension(this.hooks.name(), 'zip'), ZIP, async (target) => {
-      const f = this.frames();
-      if (!f) return;
-      this.say('Making the frames…');
+      say('Making the frames…');
       const files: Record<string, [Uint8Array, { level: 0 }]> = {};
       const stem = this.hooks.name().replace(/\.[^.]+$/, '') || 'frame';
-      let bytesMade = 0;
-      for (let i = 0; i < f.n; i++) {
-        // (the window closed: nobody waits for them)
-        if (this.d !== d) return;
-        const { canvas } = f.at(i);
-        const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/png'));
-        if (!blob) continue;
-        bytesMade += blob.size;
-        if (bytesMade > MOST_ZIPPED) { this.say(`The frames are more than ${MOST_ZIPPED / 2 ** 20} MB together, too many for one zip file. Choose a smaller width, fewer frames a second or a shorter time.`, true); return; }
-        files[`${stem}_${String(i).padStart(4, '0')}.png`] = [new Uint8Array(await blob.arrayBuffer()), { level: 0 }];
+      let bytesMade = 0, full = false;
+      try {
+        for (let i = 0; i < f.n; i++) {
+          const { canvas } = f.at(i);
+          const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/png'));
+          if (!blob) continue;
+          // (those that fit are saved: the file chosen is empty by now)
+          if (bytesMade + blob.size > MOST_ZIPPED) { full = true; break; }
+          bytesMade += blob.size;
+          files[`${stem}_${String(i).padStart(4, '0')}.png`] = [new Uint8Array(await blob.arrayBuffer()), { level: 0 }];
+        }
+        const saved = Object.keys(files).length;
+        if (!saved) { say(`None of the frames could be made, so ${target.name} was not saved.`, true); return; }
+        if (!(await this.write(target, zipSync(files), ZIP))) return;
+        if (full) say(`Saved the first ${saved} of ${f.n} frames in ${target.name}: together they are more than ${MOST_ZIPPED / 2 ** 20} MB, too many for one zip file. Choose a smaller width, fewer frames a second or a shorter time.`, true);
+        else say(framesSavedText(saved, f.n, target.name), saved < f.n);
+      } catch (e) {
+        say(`The frames could not be made, so ${target.name} was not saved: ${(e as Error).message}`, true);
       }
-      const saved = Object.keys(files).length;
-      if (!saved) { this.say('None of the frames could be made, so nothing was saved.', true); return; }
-      const bytes = zipSync(files);
-      if (await this.write(target, bytes, ZIP)) this.say(framesSavedText(saved, f.n, target.name), saved < f.n);
     });
+  }
+
+  /** What says how a file being made is getting on: this window, or the main one once it is closed (never a later window). */
+  private sayer(): (text: string, bad?: boolean) => void {
+    const d = this.d;
+    return (text, bad = false) => { if (this.d === d) this.say(text, bad); else if (!text.endsWith('…')) this.hooks.flash(text); };
+  }
+
+  /** Whether the first frame can be drawn, tried before a file is asked for; says so when not. */
+  private canDraw(f: { at: (i: number) => unknown }): boolean {
+    try { f.at(0); return true; } catch (e) {
+      this.say(`The frames could not be made, so nothing was saved: ${(e as Error).message}`, true);
+      return false;
+    }
   }
 
   private say(text: string, bad = false): void {

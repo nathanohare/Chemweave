@@ -484,6 +484,20 @@ export function partsKey(keys: ReadonlyMap<number, string>, parts: readonly numb
   return joinKeys((parts ?? []).flatMap((p) => keys.get(p[0]) ?? [])) || undefined;
 }
 
+/** The most keys of which every set is looked at. */
+const EXACT_KEYS = 14;
+/** The size of the largest set of these keys that all differ from each other (labelClashes). */
+function mostApart(keys: readonly string[]): number {
+  let most = 0;
+  const go = (rest: readonly string[], got: number): void => {
+    most = Math.max(most, got);
+    // bounded: at most EXACT_KEYS keys, each with it or without it, and no further than could beat the best
+    for (let i = 0; i < rest.length && got + rest.length - i > most; i++) go(rest.slice(i + 1).filter((x) => !mayBeOne(rest[i], x)), got + 1);
+  };
+  go(keys, 0);
+  return most;
+}
+
 /**
  * Labels that clash: the same ID under structures that are not the same compound. Takes each
  * label's caption, text and the key of its structure (canonical SMILES; none when it couldn't be read), and
@@ -507,7 +521,8 @@ export function labelClashes(labels: { caption: number; text: string; key?: stri
     const told = (k: string) => (k.includes(ION_JOIN) ? 2 : 0) + (k.includes(ISOMER) ? 1 : 0), byTold = [...all].sort((x, y) => told(y) - told(x));
     // (as many as all differ from each other, counted from either end: Na+, Cl− and K+ are three, and still are beside a NaCl)
     const apart = (keys: string[]) => keys.reduce<string[]>((got, k) => (got.some((x) => mayBeOne(k, x)) ? got : [...got, k]), []).length;
-    const count = Math.max(2, apart(byTold), apart([...byTold].reverse()));
+    // (every set looked at where there are few; no more than a sentence's number hangs on it where there are many)
+    const count = Math.max(2, all.length <= EXACT_KEYS ? mostApart(all) : Math.max(apart(byTold), apart([...byTold].reverse())));
     for (const l of known) out.set(l.caption, `The label “${t}” is used for ${count} different structures.`);
   }
   return out;

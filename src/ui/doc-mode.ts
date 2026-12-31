@@ -4644,21 +4644,22 @@ export class DocumentMode {
     if (f.t.protect?.edit === 'forms' && !e.shiftKey) {
       // (one in a table's cell or a text box too, also with another text box or a note open)
       const over = this.objectAt(e.clientX, e.clientY), c = over !== null && this.floatsOver(over) ? null : this.cellAt(p), table = c ? f.t.objects[c.id] : undefined, runs = c && table?.kind === 'table' ? table.table.rows[c.r]?.[c.c]?.runs : undefined;
-      if (c && runs?.some((r) => r.obj !== undefined && f.t.objects[r.obj]?.kind === 'form') && this.startCell(c.id, c.r, c.c) && f.box) {
+      // (not in a table that is deleted)
+      const deleted = !!c && this.indexes.deletedObjects(f).has(c.id);
+      if (c && !deleted && runs?.some((r) => r.obj !== undefined && f.t.objects[r.obj]?.kind === 'form') && this.startCell(c.id, c.r, c.c) && f.box) {
         const ed = f.box.ed, o = offsetAt(ed.layout(), p.x, p.y);
         const obj = this.formAt(f, ed, p, o);
         if (obj !== undefined) { void this.indexes.fill(obj); return; }
       }
-      // (a text box is in the text, or in the cell under the point)
-      const box = over !== null && (!c || f.t.objects[over]?.kind === 'textbox') ? f.t.objects[over] : undefined;
-      const mark = box?.kind === 'textbox' ? (runs ?? f.t.runs).find((r) => r.obj === over) : undefined, hidden = !!this.coveredBy(e.clientX, e.clientY);
-      // (not in one that is deleted, or in a table that is)
-      const deleted = !!c && f.t.runs.some((r) => r.obj === c.id && parseRev(r.rev)?.kind === 'del');
-      if (box?.kind === 'textbox' && !deleted && !(mark && (parseRev(mark.rev)?.kind === 'del' || f.gone?.(mark))) && box.runs.some((r) => r.obj !== undefined && f.t.objects[r.obj]?.kind === 'form') && this.startBox(over!) && f.box) {
+      // (a text box is in the text, or in the cell under the point; a footnote's or endnote's text is one too)
+      const box = over !== null && (!c || f.t.objects[over]?.kind === 'textbox') ? f.t.objects[over] : undefined, boxed = box?.kind === 'textbox' || box?.kind === 'note';
+      const mark = boxed ? (runs ?? f.t.runs).find((r) => r.obj === over) : undefined, hidden = !!this.coveredBy(e.clientX, e.clientY);
+      // (nor in a box or a note that is, or whose mark is in what is)
+      if (boxed && !deleted && !(box.kind === 'note' && this.indexes.deletedObjects(f).has(over!)) && !(mark && (parseRev(mark.rev)?.kind === 'del' || f.gone?.(mark))) && box.runs.some((r) => r.obj !== undefined && f.t.objects[r.obj]?.kind === 'form') && this.startBox(over!) && f.box) {
         const ed = f.box.ed, obj = this.formAt(f, ed, p, offsetAt(ed.layout(), p.x, p.y));
         if (obj !== undefined) { void this.indexes.fill(obj); return; }
         // (elsewhere in a shape, a click picks it)
-        if (box.geo) this.stopBox();
+        if (box.kind === 'textbox' && box.geo) this.stopBox();
       }
       if (f.box?.cell && !c) this.stopBox();
       else if (f.box && !c && !hidden && over !== f.box.id && this.formAt(f, f.ed, p, offsetAt(f.layout().text, p.x, p.y)) !== undefined) this.stopBox();
@@ -9004,7 +9005,12 @@ export function leftOutOf(objects: Record<number, DocObject>, runs: TextRun[], /
 /** The tables of pasted HTML (not those inside another table), each as HTML of its own. */
 export function tablesIn(html: string): string[] {
   const body = new DOMParser().parseFromString(html, 'text/html').body;
-  return [...body.querySelectorAll('table')].filter((t) => !t.parentElement?.closest('table')).map((t) => t.outerHTML);
+  return [...body.querySelectorAll('table')].filter((t) => !t.parentElement?.closest('table')).map((t) => {
+    // (in the styles of what it is in, the nearest ones, which its text has too)
+    const styles: string[] = [];
+    for (let e = t.parentElement, n = 0, room = 4000; e && e !== body && n < 30 && room > 0; e = e.parentElement, n++) { const s = e.getAttribute('style'); if (s && (room -= s.length) >= 0) styles.push(s); }
+    return styles.reduce((h, s) => { const d = body.ownerDocument.createElement('div'); d.setAttribute('style', s); const shell = d.outerHTML; return shell.slice(0, -6) + h + '</div>'; }, t.outerHTML);
+  });
 }
 
 /** Is this pasted HTML a table and nothing more (cells copied), rather than text with a table in it? */

@@ -1741,6 +1741,8 @@ class DocxWriter {
       this.model.bibliographies ??= {};
       this.model.bibliographies[id] = { text: entries.map((e) => `${e.label}\t${piecesText(e.pieces)}`).join('\n'), ps, ...(rev && !entries.length ? { rev } : {}) };
     }
+    const control = this.sdtId;
+    if (app === 'mendeley-cite' && rev && !entries.length) (this.model.bibliographies ??= {})[id] = { text: '', ps, rev, sdt: control };
     const out = paras.map((x) => `<w:p>${entries.length ? pPr : '<w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr>'}${x}</w:p>`).join('');
     return app === 'mendeley-cite' ? `<w:sdt><w:sdtPr><w:tag w:val="${bibInstr(app).tag}"/><w:id w:val="${this.sdtId++}"/></w:sdtPr><w:sdtContent>${out}</w:sdtContent></w:sdt>` : out;
   }

@@ -18190,7 +18190,7 @@ window.addEventListener('keydown', (e) => {
   e.preventDefault(); e.stopPropagation();
   if (does !== 'held') command(does.run);
 }, true);
-// F5, Ctrl+R, Ctrl+P and Ctrl+S behind a modal window: not the browser's either
+// F5, Ctrl+R, Ctrl+P and Ctrl+S behind a modal window, and F5 and Ctrl+R under the File view: not the browser's either
 window.addEventListener('keydown', (e) => holdPageKeys(e), true);
 // Escape ends a pending Cut or Copy in a sheet wherever the keys are (the ribbon, the formula bar), as it does in the grid;
 // in a window or an open menu it only closes that

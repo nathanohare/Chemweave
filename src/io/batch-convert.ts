@@ -13,7 +13,7 @@ import { STEREO_LEFT_OUT, stereoReady } from '../chem/off-screen-stereo';
 import { cdxmlToCdx, chemDrawText } from './cdx';
 import { smilesMolfile } from '../chem/molfile';
 import { smilesOfPolymer } from '../chem/polymer-smiles';
-import { isDeviceName } from '../si/ids';
+import { cutBytes, isDeviceName } from '../si/ids';
 import { pathKey } from './same-path';
 import { cxLeftOutNote, cxMatch } from '../chem/reaction-io';
 import { addQueryCounts, chemFormatOf, drawingSpecies, flattenScene, molfileToSave, molNoteSentences, queryNotes, readScene, sceneToDoc, SOLID_FORMATS, type FScene, type MolNoteSource, type QueryCounts } from './chem-formats';
@@ -117,7 +117,10 @@ const nextNumber = new WeakMap<Set<string>, Map<string, number>>();
 /** A file name safe on Windows and Mac, made different from the ones used already. */
 export function uniqueName(stem: string, ext: string, used: Set<string>): string {
   // (cut to length first, so no dot or space is left at the end; a device name gets a _ before it; review F534)
-  let clean = trimEndChars(stem.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').slice(0, 120), '. ') || 'structure';
+  // (and to 220 bytes: a name has room for 255 on Linux, where a letter of some scripts takes three; the rest is for the number and the extension)
+  // (half of a pair cut in two is left out)
+  let clean = trimEndChars(stem.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').slice(0, 120).replace(/[\ud800-\udfff]/gu, ''), '. ') || 'structure';
+  clean = cutBytes(clean, 220);
   // (Windows' device names, as an SI project's: CLOCK$, CONIN$, COM¹ and the rest, si/ids.ts)
   if (isDeviceName(clean.trimStart())) clean = `_${clean}`;
   let name = `${clean}.${ext}`;

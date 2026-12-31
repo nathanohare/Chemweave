@@ -5,7 +5,7 @@
 // (SpreadsheetML drawing, 20.5).
 
 import { xml, xmlAttr, hex6, szOf, kids, kid, rAttr, bareFormula, emuOf } from './ooxml';
-import { applyColorMods, dmlFraction, opacityOf, partsColorHex, systemColorHex } from './dml-color';
+import { applyColorMods, dmlFraction, partsColorHex, systemColorHex, whollyClear } from './dml-color';
 import { adjustGdFor, avLst, readAdjustGd } from './picture-xml';
 import { colName, quoteSheet, MAX_COLS, MAX_ROWS, Range, colIndex } from '../sheet/refs';
 import { PageSetup, SHEET_PAPERS, paperFromCode, headerFooterText, readHeaderFooter, isDefaultSetup, DEFAULT_MARGINS, HeaderFooter } from '../sheet/page-setup';
@@ -392,8 +392,7 @@ function fillOf(el: Element | null, theme: string[]): string | undefined {
 
 /** As fillOf, for a shape's fill or outline: a wholly see-through color is none. */
 function shownFill(el: Element | null, theme: string[]): string | undefined {
-  const c = kid(el, 'solidFill')?.firstElementChild;
-  return c && opacityOf(c) === 0 ? 'none' : fillOf(el, theme);
+  return whollyClear(el) ? 'none' : fillOf(el, theme);
 }
 
 export interface ReadAnchor {

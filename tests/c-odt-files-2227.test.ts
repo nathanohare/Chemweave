@@ -140,11 +140,14 @@ describe('ODT text columns', () => {
     expect(readOdt(await writeOdt(t)).doc.page).toMatchObject({ cols: 2, colGap: 24 });
   });
 
-  it('says so when a later section has other columns', async () => {
+  it('keeps the columns of a later section, and says so when it has other paper', async () => {
     const d = newDocument(), said: string[] = [];
     const t: DocText = { ...d, runs: [{ ...N, text: 'a\nb' }], paras: [{}, { section: { kind: 'nextPage', page: { ...d.page, cols: 2 } } }] };
-    await writeOdt(t, { warn: (n) => said.push(n) });
-    expect(said.some((n) => n.includes('columns'))).toBe(true);
+    const back = readOdt(await writeOdt(t, { warn: (n) => said.push(n) })).doc;
+    expect(said).toEqual([]);
+    expect(back.paras[1].section).toMatchObject({ kind: 'nextPage', page: { cols: 2 } });
+    await writeOdt({ ...t, paras: [{}, { section: { kind: 'nextPage', page: { ...d.page, w: 400 } } }] }, { warn: (n) => said.push(n) });
+    expect(said.some((n) => n.includes('paper size'))).toBe(true);
   });
 
   it('reads the space from the columns’ own sides', () => {

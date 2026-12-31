@@ -85,7 +85,7 @@ describe('lists, headers and tracked lists of Word and RTF files', () => {
     }
   });
 
-  it.each([['Mendeley Cite', 'mendeley-cite', true], ['no', undefined, false]] as const)('a tracked bibliography of %s manager, with or without entries, is still tracked after saving and opening again', async (_, citeManager, entries) => {
+  it.each([['Mendeley Cite', 'mendeley-cite', true], ['Mendeley Cite', 'mendeley-cite', false], ['no', undefined, false]] as const)('a tracked bibliography of %s manager, with or without entries, is still tracked after saving and opening again', async (_, citeManager, entries) => {
     for (const kind of ['ins', 'del'] as const) for (const move of [undefined, 'move1']) for (const after of [false, true]) for (const keepCitations of [false, true]) {
       const rev = revText({ kind, author: 'Researcher', date: '2024-01-01T00:00:00Z', ...(move ? { move } : {}) });
       const doc: DocText = { ...newDocument(), ...(citeManager ? { citeManager } : {}), references: [ref('a', 'One'), ref('b', 'Two')],

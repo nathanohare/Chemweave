@@ -213,7 +213,7 @@ describe('the helpers of this batch are used where the program shows their text'
   it('calls them from the paste command, Save PNG Frames, the sheet, the 3-D Model window and the NMR panel', () => {
     const src = (f: string) => readFileSync(f, 'utf8');
     expect(src('src/main.ts')).toMatch(/= pastedPictureToRead\(/);
-    expect(src('src/ui/animate-dialog.ts')).toMatch(/this\.say\(framesSavedText\(saved, f\.n, /);
+    expect(src('src/ui/animate-dialog.ts')).toMatch(/say\(framesSavedText\(saved, f\.n, /);
     expect(src('src/ui/sheet-view.ts')).toMatch(/if \(sheet !== this\.sheet \|\| widths\?\.size\) return clearOfChartsOn\(c, sheet, /);
     const v3d = src('src/ui/viewer3d.ts');
     expect(v3d).toMatch(/this\.info\.title = conformerTip\(/);

@@ -22,7 +22,7 @@ const unread = (label: string) => {
 
 describe('a complex that Electron Count and the structure read differently is not counted', () => {
   it('has a phosphite or an acyl after a carboxylate', () => {
-    for (const l of ['PdO2CEtP(OBu)3', 'PdO2CEtP(O)Ph2', 'PdO2CMeCOCl', 'PdO2CMeCO(PPh3)', 'PdO2CMeSnBu', 'PdO2CMePPh2Cl', 'PdO2CMeCOBr', 'PdO2CMePEt2Cl', 'PdO2CMeSn(Bu)2', 'PdO2C(CH3)P(OBu)3', 'Pd(O2CMe)P(OBu)3', 'PdO2C(Me)COCl', 'PdOSiMe2OiPr']) unread(l);
+    for (const l of ['PdO2CEtP(OBu)3', 'PdO2CEtP(O)Ph2', 'PdO2CMeCOCl', 'PdO2CMeCO(PPh3)', 'PdO2CMeSnBu', 'PdO2CMeCOBr', 'PdO2CMePEt2Cl', 'PdO2CMeSn(Bu)2', 'PdO2C(CH3)P(OBu)3', 'Pd(O2CMe)P(OBu)3', 'PdO2C(Me)COCl', 'PdOSiMe2OiPr']) unread(l);
   });
   it('but a silyloxide after a carboxylate is read as one by both', () => {
     // no source needed: an acetate and a trimethylsilanolate, one electron each on palladium's ten
@@ -34,13 +34,18 @@ describe('a complex that Electron Count and the structure read differently is no
   it('has a carboxylate or hydroperoxide after TPP', () => {
     for (const l of ['(PPh3)2ClFeTPPO2CMe', '(PPh3)2ClFeTPPO2H', '(CO)RuTPPO2CCl3', '(CO)RuTPPO2C2H5', '(PPh3)2ClFeTPPO2CtBu']) unread(l);
   });
+  it('but a chlorophosphine after a carboxylate, and dppe written out before two chlorides, are read as they are by both', () => {
+    // no source needed: an acetate and PPh2Cl, and palladium(II) with two chlorides and dppe
+    expect(count('PdO2CMePPh2Cl')).toMatchObject({ ligands: '1 OAc, 1 PPh2Cl', oxidation: 1, notes: '' });
+    for (const l of ['PdPPh2(C2H4)PPh2Cl2', '[PdPPh2(C2H4)PPh2Cl2]']) expect(count(l)).toMatchObject({ ligands: '1 dppe, 2 Cl', oxidation: 2, notes: '' });
+  });
   it('has a diphosphine written out before a halide or a charge', () => {
-    for (const l of ['PdPPh2(C2H4)PPh2Cl2', 'PdCl2PPh2(C2H4)PPh22+', 'PdPPh2(C3H6)PPh2Cl2', 'PdPPh2(C4H8)PPh2Cl2']) unread(l);
+    for (const l of ['PdCl2PPh2(C2H4)PPh22+', 'PdPPh2(C3H6)PPh2Cl2', 'PdPPh2(C4H8)PPh2Cl2']) unread(l);
   });
 });
 
 it('says so for a salt of such a complex, with or without brackets round it', () => {
-  for (const l of ['[PdO2CEtP(OBu)3]BF4', '[PdPPh2(C2H4)PPh2Cl2]PF6', '[Cp2MoO(Me)]BF4', 'K[VO3(SiMe2Ph)]', 'PdO2CMeP(OBu)3BF4']) unread(l);
+  for (const l of ['[PdO2CEtP(OBu)3]BF4', '[PdPPh2(C3H6)PPh2Cl2]PF6', '[Cp2MoO(Me)]BF4', 'K[VO3(SiMe2Ph)]', 'PdO2CMeP(OBu)3BF4']) unread(l);
   expect(count('[Rh(cod)(PPh2(C2H4)PPh2)]BF4').oxidation).toBe(1);
   expect(count('[Pd(PPh2(C2H4)PPh2)Cl]BF4').oxidation).toBe(2);
 });

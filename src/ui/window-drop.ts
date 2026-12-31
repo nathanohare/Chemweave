@@ -249,12 +249,14 @@ export function keyForWindowOver(e: Event, part: Element, root: ParentNode = doc
 
 /** The keys a browser reloads, prints or saves the page with. */
 const PAGE_KEYS = /^(?:(?:Ctrl\+)?(?:Shift\+)?F5|Ctrl\+(?:Shift\+)?[RPS])$/;
+const RELOAD_KEYS = /^(?:(?:Ctrl\+)?(?:Shift\+)?F5|Ctrl\+(?:Shift\+)?R)$/;
 /**
- * Reload, Print and Save pressed behind a modal window: the app leaves them alone there, and so must
- * the browser (or the desktop app's web view), which would reload, print or save the page itself.
+ * Reload, Print and Save pressed behind a modal window, and Reload while the File view covers the page: the app
+ * leaves them alone there, and so must the browser (or the desktop app's web view), which would reload, print or save the page itself.
  */
 export function holdPageKeys(e: KeyboardEvent, root: ParentNode = document): void {
-  if (PAGE_KEYS.test(chordOf(e) ?? '') && keyBehindWindow(e, root)) e.preventDefault();
+  const chord = chordOf(e) ?? '';
+  if ((RELOAD_KEYS.test(chord) && fileViewOpen()) || (PAGE_KEYS.test(chord) && keyBehindWindow(e, root))) e.preventDefault();
 }
 
 const noteTimers = new WeakMap<Element, ReturnType<typeof setTimeout>>();

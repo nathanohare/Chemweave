@@ -52,6 +52,9 @@ function overlaps(a0: Vec, a1: Vec, b0: Vec, b1: Vec, th: number): boolean {
   return false;
 }
 
+/** Pairs of groups planSwaps follows through a clip, at most: far more than a drawing that can be read has. The swaps of the rest stay where their depths cross. */
+const MOST_FOLLOWED = 2_000_000;
+
 /**
  * Depth is discrete, so when two bonds change places the swap would land wherever the numbers
  * happen to cross, often mid-crossing, and the gap would flicker between them. Each swap is
@@ -80,54 +83,56 @@ export function planSwaps(A: MScene, B: MScene, M: Mapping, ts: number[], opt: F
     }
   }
   const gs = [...reach.keys()].sort();
+  const boxes = gs.map((g) => reach.get(g)!);
   // (by left edge, so each group is tried only against those that start before it ends)
-  const byLeft = gs.map((_, i) => i).sort((a, b) => reach.get(gs[a])![0] - reach.get(gs[b])![0]);
-  const near: [string, string][] = [];
-  for (let x = 0; x < byLeft.length; x++) {
-    const bi = reach.get(gs[byLeft[x]])!;
-    for (let y = x + 1; y < byLeft.length; y++) {
-      const bj = reach.get(gs[byLeft[y]])!;
-      if (bj[0] > bi[2]) break;
-      if (bj[1] > bi[3] || bi[1] > bj[3]) continue;
-      const [i, j] = byLeft[x] < byLeft[y] ? [byLeft[x], byLeft[y]] : [byLeft[y], byLeft[x]];
-      near.push([gs[i], gs[j]]);
+  const byLeft = gs.map((_, i) => i).sort((a, b) => boxes[a][0] - boxes[b][0]);
+  // (each group's depth at each moment, NaN when it isn't drawn, and its least and greatest: a pair whose depths never meet
+  // keeps its order, and needs no following. Pairs are met one at a time and never all kept: a drawing piled on itself has millions)
+  const depth = gs.map((g) => Float64Array.from(frames, ([, vis]) => vis.get(g)?.[0].z ?? NaN));
+  const range = depth.map((zs) => zs.reduce<[number, number]>(([lo, hi], z) => (Number.isNaN(z) ? [lo, hi] : [Math.min(lo, z), Math.max(hi, z)]), [Infinity, -Infinity]));
+  const found: [string, string, [number, string, string]][] = [];
+  let followed = 0;
+  /** What moves the swap of groups i and j (by their place in `gs`), if anything does. */
+  const follow = (i: number, j: number): void => {
+    const zi = depth[i], zj = depth[j];
+    let first = -1, last = -1, nat = -1;
+    for (let f = 0; f < zi.length; f++) {
+      if (Number.isNaN(zi[f]) || Number.isNaN(zj[f])) continue;
+      if (first < 0) first = f;
+      else if (nat < 0 && zi[f] > zj[f] !== zi[first] > zj[first]) nat = f;
+      last = f;
     }
-  }
-  near.sort((p, q) => (p[0] < q[0] ? -1 : p[0] > q[0] ? 1 : p[1] < q[1] ? -1 : p[1] > q[1] ? 1 : 0));
-  const signs: [string, string, boolean[]][] = near.map(([g1, g2]) => [g1, g2, []]);
-  for (const [, vis] of frames) {
-    for (const s of signs) {
-      const a = vis.get(s[0]), b = vis.get(s[1]);
-      if (a && b) s[2].push(a[0].z > b[0].z);
-    }
-  }
-  const out: Swaps = new Map();
-  for (const [g1, g2, s] of signs) {
-    if (!s.some((x) => x !== s[0])) continue;
-    const s0 = s[0], s1 = s[s.length - 1];
-    const seq = frames.map(([t, vis]) => {
-      const a = vis.get(g1), b = vis.get(g2);
-      if (!a || !b) return [t, null, false] as const;
-      let over = false;
-      if (!a[0].ends.some((e) => b[0].ends.includes(e))) {
-        outer: for (const x of a) for (const y of b) if (overlaps(x.p0, x.p1, y.p0, y.p1, x.w / 2 + y.w / 2 + margin)) { over = true; break outer; }
-      }
-      return [t, a[0].z > b[0].z, over] as const;
-    });
-    const nat = seq.findIndex(([, sg]) => sg !== null && sg !== s0);
-    if (nat < 0 || !seq[nat][2]) continue;
+    if (nat < 0) return;
+    const g1 = gs[i], g2 = gs[j], s0 = zi[first] > zj[first], s1 = zi[last] > zj[last];
+    const over = (f: number): boolean => {
+      const a = frames[f][1].get(g1), b = frames[f][1].get(g2);
+      if (!a || !b || a[0].ends.some((e) => b[0].ends.includes(e))) return false;
+      return a.some((x) => b.some((y) => overlaps(x.p0, x.p1, y.p0, y.p1, x.w / 2 + y.w / 2 + margin)));
+    };
+    if (!over(nat)) return;
     let k = nat;
-    while (k + 1 < seq.length && seq[k + 1][2]) k++;
-    let tFlip: number;
-    if (k + 1 < seq.length) tFlip = seq[k + 1][0];
+    while (k + 1 < frames.length && over(k + 1)) k++;
+    if (k + 1 < frames.length) k++;
     else {
       k = nat;
-      while (k - 1 >= 0 && seq[k - 1][2]) k--;
-      tFlip = seq[k][0];
+      while (k - 1 >= 0 && over(k - 1)) k--;
     }
-    out.set(pairKey(g1, g2), [tFlip, s0 ? g1 : g2, s1 ? g1 : g2]);
+    found.push([g1, g2, [frames[k][0], s0 ? g1 : g2, s1 ? g1 : g2]]);
+  };
+  for (let x = 0; x < byLeft.length && followed < MOST_FOLLOWED; x++) {
+    const i = byLeft[x], bi = boxes[i], [lo, hi] = range[i];
+    for (let y = x + 1; y < byLeft.length && followed < MOST_FOLLOWED; y++) {
+      const j = byLeft[y], bj = boxes[j];
+      if (bj[0] > bi[2]) break;
+      if (range[j][0] > hi || range[j][1] < lo || bj[1] > bi[3] || bi[1] > bj[3]) continue;
+      // (one depth throughout, and the same)
+      if (lo === hi && range[j][0] === range[j][1]) continue;
+      followed++;
+      follow(Math.min(i, j), Math.max(i, j));
+    }
   }
-  return out;
+  found.sort((p, q) => (p[0] < q[0] ? -1 : p[0] > q[0] ? 1 : p[1] < q[1] ? -1 : p[1] > q[1] ? 1 : 0));
+  return new Map(found.map(([g1, g2, swap]) => [pairKey(g1, g2), swap]));
 }
 
 // Least share of a bond that must survive its crossing gaps; shortest piece a gap may leave; most
@@ -158,6 +163,9 @@ function punch(p0: Vec, p1: Vec, cuts: [number, number][]): [Vec, Vec][] {
   return keep.filter(([a, b]) => b - a > 1e-6).map(([a, b]) => [{ x: p0.x + a * ux, y: p0.y + a * uy }, { x: p0.x + b * ux, y: p0.y + b * uy }]);
 }
 
+/** The widest gaps one bond is tried with, at most: a bond with more bonds over it is under a pile that no gap would sort out. */
+const MOST_CUTS = 200;
+
 /**
  * Cut the crossing gaps, giving a gap up only where the bond would stop reading as one bond (too
  * little left, or diced into too many pieces); the narrowest gap goes first. A piece near the
@@ -178,7 +186,7 @@ function punchSurviving(p0: Vec, p1: Vec, cuts: [number, number][], w: number, l
     }
     return kept;
   };
-  let cs = [...cuts].sort((a, b) => (b[1] - b[0]) - (a[1] - a[0]));
+  let cs = [...cuts].sort((a, b) => (b[1] - b[0]) - (a[1] - a[0])).slice(0, MOST_CUTS);
   while (cs.length) {
     const sg = pieces(cs);
     const tot = sg.reduce((s, [a, b, wt]) => s + Math.hypot(b.x - a.x, b.y - a.y) * wt, 0);

@@ -125,6 +125,13 @@ export interface Narrow { left: number; right: number; down?: number }
 /** A figure in a line (sitting on the baseline), or a field's text. */
 export type InlineBox = { w: number; ascent: number; descent?: number } | { text: string };
 
+/** Which of a text's lines are drawn as two. */
+export interface Twice { under?: boolean; through?: boolean }
+const twiceOf = (r: TextRun): Twice | undefined => {
+  const under = !!r.underline && (r.ukind === 'double' || r.ukind === 'dbl'), through = !!r.strike && !!r.dstrike;
+  return under || through ? { ...(under ? { under } : {}), ...(through ? { through } : {}) } : undefined;
+};
+
 /** A piece of a line in one style. */
 export interface Glyphs {
   text: string;
@@ -155,6 +162,8 @@ export interface Glyphs {
   underline?: boolean;
   /** A line through the piece (deleted text, while changes are tracked). */
   strike?: boolean;
+  /** Which of its lines are two: a double underline, a double strikethrough. */
+  twice?: Twice;
   /** Background colour behind the piece (a highlighter). */
   highlight?: string;
   /** Character spacing: points added after each character. */
@@ -302,7 +311,7 @@ function inkOf(text: string, size: number, family: string, style: string): [numb
 }
 
 interface Seg {
-  text: string; start: number; size: number; base: number; dy: number; family: string; style: string; color?: string; underline?: boolean; strike?: boolean; highlight?: string;
+  text: string; start: number; size: number; base: number; dy: number; family: string; style: string; color?: string; underline?: boolean; strike?: boolean; twice?: Twice; highlight?: string;
   /** Character spacing: points added after each character. */
   spacing?: number;
   /** Word's character effects it shows (word-look.ts). */
@@ -375,7 +384,7 @@ function segments(runs: TextRun[], defaultSize: number, n: number, sc = SCRIPTS,
       const dy = (r.sub ? base * sc.sub : r.sup ? -base * sc.sup : 0) - (r.raise ?? 0);
       for (const ch of r.text) {
         if (ch === '\n') { off++; p++; if (p < n) { sizes[p] = base; fams[p] = family; } continue; }
-        if (p < n) segs[p].push({ text: ch, start: off, size, base, dy, family, style, color: r.color, underline: r.underline, strike: r.strike, highlight: r.highlight, obj: r.obj });
+        if (p < n) segs[p].push({ text: ch, start: off, size, base, dy, family, style, color: r.color, underline: r.underline, strike: r.strike, twice: twiceOf(r), highlight: r.highlight, obj: r.obj });
         off += ch.length;
       }
       return;
@@ -397,13 +406,13 @@ function segments(runs: TextRun[], defaultSize: number, n: number, sc = SCRIPTS,
         // tabs are pieces of their own (their width depends on where they are)
         t.split('\t').forEach((piece, k) => {
           if (k > 0) {
-            segs[p].push({ text: '\t', start: off, size, base, dy, family, style, color: r.color, underline: r.underline, strike: r.strike, highlight: r.highlight, tab: true, w: 0 });
+            segs[p].push({ text: '\t', start: off, size, base, dy, family, style, color: r.color, underline: r.underline, strike: r.strike, twice: twiceOf(r), highlight: r.highlight, tab: true, w: 0 });
             off++;
           }
           if (!piece) return;
           const caps = r.smallCaps || r.allCaps ? capsParts(piece, !!r.smallCaps && !r.allCaps) : [{ text: piece, small: false }];
           for (const c of caps) {
-            segs[p].push({ text: c.text, start: off, size: c.small ? size * SMALL_CAPS : size, base, dy, family, style, color: r.color, underline: r.underline, strike: r.strike, highlight: r.highlight });
+            segs[p].push({ text: c.text, start: off, size: c.small ? size * SMALL_CAPS : size, base, dy, family, style, color: r.color, underline: r.underline, strike: r.strike, twice: twiceOf(r), highlight: r.highlight });
             off += c.text.length;
           }
         });
@@ -1093,6 +1102,7 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
             if (rtl === 'R') g.rtl = true;
             if (s.highlight) g.highlight = s.highlight;
             if (s.strike) g.strike = true;
+            if (s.twice) g.twice = s.twice;
             if (s.spacing) g.spacing = s.spacing;
             if (s.fx) g.fx = s.fx;
             if (f.boxes && s.fx?.noKern) g.unkerned = true;
@@ -1106,6 +1116,7 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
         const g: Glyphs = { text: t, start: paraStart + a, x, w, dy: s.dy, size: s.size, family: s.family, style: s.style, color: s.color, underline: s.underline };
         if (s.highlight) g.highlight = s.highlight;
         if (s.strike) g.strike = true;
+        if (s.twice) g.twice = s.twice;
         if (s.spacing) g.spacing = s.spacing;
         if (s.fx) g.fx = s.fx;
         if (f.boxes && s.fx?.noKern) g.unkerned = true;

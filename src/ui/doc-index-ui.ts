@@ -162,6 +162,8 @@ export class DocIndexUI {
     if (!f || o?.kind !== 'form') return;
     // (only protection for filling in forms lets a field be filled in: under any other, what was typed would be turned away)
     if (f.t.protect && f.t.protect.edit !== 'forms') { this.refused(f); return; }
+    // (nor is one that is deleted, or in a table or text box that is)
+    if (f.t.protect && this.deletedObjects(f).has(id)) return;
     let next: FormObject | null = null;
     if (o.type === 'check') next = { ...o, checked: !o.checked || undefined };
     else {
@@ -182,27 +184,33 @@ export class DocIndexUI {
     if (place) this.pick(f, place);
   }
 
-  /** The form fields in the text, its tables' cells and its text boxes, in order, those deleted with changes tracked left out; and the place in that order of each cell and text box, a deleted one's too. */
-  private formPlaces(f: DocFile): { fields: FormPlace[]; cells: Map<string, number[]> } {
-    const t = f.t, gone = f.gone, fields: FormPlace[] = [], cells = new Map<string, number[]>(), seen = new Set<number>();
+  /** The form fields in the text, its tables' cells, its text boxes and its notes, in order, those deleted with changes tracked left out; and the place in that order of each cell, text box and note, a deleted one's too. */
+  private formPlaces(f: DocFile): { fields: FormPlace[]; cells: Map<string, number[]>; deleted: Set<number> } {
+    const t = f.t, gone = f.gone, fields: FormPlace[] = [], cells = new Map<string, number[]>(), deleted = new Set<number>(), seen = new Set<number>();
     const walk = (runs: readonly TextRun[], path: number[], off: boolean, cell?: Cell, box?: number): void => {
       let at = 0;
       if (cell) cells.set(`${cell.id}:${cell.r}:${cell.c}`, path);
       else if (box !== undefined) cells.set(String(box), path);
       for (const r of runs) {
         const o = r.obj !== undefined ? t.objects[r.obj] : undefined, out = off || parseRev(r.rev)?.kind === 'del' || !!gone?.(r);
+        if (o && out) deleted.add(r.obj!);
         if (o?.kind === 'form') { if (!out) fields.push({ id: r.obj!, ...(cell ? { cell } : {}), ...(box !== undefined ? { box } : {}), at, order: [...path, at] }); }
         // (each table and text box once: a damaged file's can hold itself)
-        else if ((o?.kind === 'table' || o?.kind === 'textbox') && !seen.has(r.obj!)) {
+        else if ((o?.kind === 'table' || o?.kind === 'textbox' || o?.kind === 'note') && !seen.has(r.obj!)) {
           seen.add(r.obj!);
-          if (o.kind === 'textbox') walk(o.runs, [...path, at], out, undefined, r.obj!);
+          if (o.kind !== 'table') walk(o.runs, [...path, at], out, undefined, r.obj!);
           else o.table.rows.forEach((row, i) => row.forEach((c, k) => { if (!isCovered(o.table, i, k)) walk(c.runs, [...path, at, i, k], out, { id: r.obj!, r: i, c: k }); }));
         }
         at += r.text.length;
       }
     };
     walk(t.runs, [], false);
-    return { fields: fields.sort((a, b) => before(a.order, b.order)), cells };
+    return { fields: fields.sort((a, b) => before(a.order, b.order)), cells, deleted };
+  }
+
+  /** The objects deleted with changes tracked, or in a table or text box that is. */
+  deletedObjects(f: DocFile): Set<number> {
+    return this.formPlaces(f).deleted;
   }
 
   /** Pick a form field on its own, in the text, its cell or its text box. */
@@ -231,7 +239,7 @@ export class DocIndexUI {
   /** The form field picked on its own (its one character selected), if any. */
   pickedForm(): number | null {
     const f = this.host.file();
-    const ed = f?.box ? (f.box.cell || f.t.objects[f.box.id]?.kind === 'textbox' ? f.box.ed : null) : f?.ed;
+    const ed = f?.box ? (f.box.cell || ['textbox', 'note'].includes(f.t.objects[f.box.id]?.kind) ? f.box.ed : null) : f?.ed;
     if (!f || !ed || ed.end - ed.start !== 1) return null;
     const id = rt.sliceRuns(ed.t.runs, ed.start, ed.end)[0]?.obj;
     return id !== undefined && f.t.objects[id]?.kind === 'form' ? id : null;

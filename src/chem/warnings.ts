@@ -11,7 +11,7 @@ import { aromaticAsSingle, aromaticBondInRing, drawnAsSingle, ringDoubles } from
 import { lineLigands } from './hapto-kekule';
 import { onContactsOnly, stereoDisagrees } from './stereo';
 import { outerSphere } from './outer-sphere';
-import { bracketedSalt, holdsMetal, isMetal, LONE_PAIR_DONORS, SYMBOLS, elementNumber, hypervalentAnionMax, maxValence, minValence, statedH, valenceOfBonds } from './elements';
+import { bracketedSalt, holdsMetal, isMetal, leadingMetal, LONE_PAIR_DONORS, SYMBOLS, elementNumber, hypervalentAnionMax, maxValence, minValence, statedH, valenceOfBonds } from './elements';
 import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { electronsOf } from './atom-electrons';
 import { pairCount } from './lone-pairs';
@@ -243,6 +243,7 @@ function doubtful(a: Atom, ext: number, toMetal: number, alone: boolean): LabelD
   // (a listed compound on its own, H2CrO4, or a reagent by its name, DCM or PCC, is read as that, not as its text is built)
   // (nor is a complex ion's cyanide or thiocyanate, FeSCN2+, read as the text alone is: its charge digit is told apart)
   if (alone && (isLoneCompound(a) || (doubt === 'hydrogens' && /CN[2-6]?\d?[+\-−]$/.test(a.label!) && holdsMetal(a.label!)))) return undefined;
+  if (doubt === 'cluster' || doubt === 'halogen') return doubt;
   if (a.charge || a.radical) return undefined;
   if (doubt === 'state' || doubt === 'ion') return doubt;
   for (let k = 1; k < Math.min(toMetal, 6) && ext - k > 0; k++) if (!labelDoubt(label, ext - k)) return undefined;
@@ -253,7 +254,7 @@ function doubtful(a: Atom, ext: number, toMetal: number, alone: boolean): LabelD
 const onTheLine = (label: string): string => label.replace(/[₀-₉]/g, (c) => c.normalize('NFKC'));
 /** What is said of a label that may have been read wrongly. */
 const readWrongly = (label: string, doubt: LabelDoubt | 'carbon'): string =>
-  `“${label}” may be read wrongly: ${doubt === 'hydrogens' ? 'it is given hydrogens that it doesn\'t show' : doubt === 'open' ? 'an oxygen or sulfur on the metal has a bond left over, which may be given a hydrogen' : doubt === 'state' ? 'the metal would be in a higher oxidation state than any it is known in' : doubt === 'ion' ? 'it has more halides than any neutral compound of the metal. If it is an ion, add its charge' : doubt === 'carbon' ? 'the metal is joined to an atom that has no bond or lone pair to give' : 'two of its oxygens are joined to each other'}. Check its structure, or draw it.`;
+  `“${label}” may be read wrongly: ${doubt === 'hydrogens' ? 'it is given hydrogens that it doesn\'t show' : doubt === 'open' ? 'an oxygen or sulfur on the metal has a bond left over, which may be given a hydrogen' : doubt === 'state' ? 'the metal would be in a higher oxidation state than any it is known in' : doubt === 'halogen' ? 'a halogen is joined to one of its oxygens, nitrogens or sulfurs, not to the metal' : doubt === 'ion' ? 'it has more halides than any neutral compound of the metal. If it is an ion, add its charge' : doubt === 'cluster' ? 'its metal atoms are joined in a chain, as the text doesn\'t show their shape' : doubt === 'cation' ? 'its metal has 19 electrons, as a cation written with no charge does. If it is one, add its +' : doubt === 'carbon' ? 'the metal is joined to an atom that has no bond or lone pair to give' : 'two of its oxygens are joined to each other'}. Check its structure, or draw it.`;
 
 /** Problems with one atom on its own: too many bonds, an unreadable label, an impossible isotope. */
 export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are drawn on it. */ pairs = 0): string[] {
@@ -331,7 +332,7 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
     else if (!a.group && !a.charge && !a.isotope && !a.radical && onContactsOnly(doc, a.id) && !isGenericLabel(a.label) && (!atomLabelGraph(a, 0) || unreadIon(a.label, 0, 0) || bracketedSalt(a.label.trim().normalize('NFKC'))) && (readAsText(a.label, !!doc.adj.get(a.id)?.length) || isLoneCompound(a))) {
       // (but for a metal in no state it is known in, its counts typed in subscript characters, PdCl₂Et₂OH)
       const doubt = isLoneCompound(a) || spheres.some((s) => s) ? undefined : labelDoubt(onTheLine(a.label), 0, 0, true);
-      if (doubt === 'state' || doubt === 'ion') out.push(readWrongly(given.label!, doubt));
+      if (doubt === 'state' || doubt === 'ion' || doubt === 'cluster') out.push(readWrongly(given.label!, doubt));
     }
     // (a sulfate between two metals, each held by an oxygen of its own, which its text can't show)
     else if (!a.group && toMetal > 1 && isOxyanion(a.label)) out.push(`“${given.label}” may be read wrongly: the metal is joined to an atom that has no bond or lone pair to give. Check its structure, or draw it.`);
@@ -362,7 +363,8 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
       const lone = !bonds && !a.group && onContactsOnly(doc, a.id) && isLoneCompound(a);
       const giving = {};
       const over = a.group || lone ? [] : ate ? [ate] : stated ?? (metal
-        ? labelOverValent(a.label, ext, a.charge).filter((o) => o.atom === 0 && o.h > 0 && o.used - o.max > toMetal)
+        // (and a zinc, cadmium or mercury with a group before it, ClHgPPh3 between two atoms, which has one bond for the structure)
+        ? labelOverValent(a.label, ext, a.charge).filter((o) => o.atom === 0 && (o.h > 0 || (ext > 0 && /^(?!Tp).*(?:Zn|Cd|Hg)/.test(a.label!) && (leadingMetal(a.label!) === null || /^\(\(.{4,12}\)2(?:N|CH)\)2[A-Z]/.test(a.label!)))) && o.used - o.max > toMetal)
         // (a C has no lone pair for a metal: COPh on a carbon and Pd is over its valence; nor has a P with five bonds of its own)
         : [...labelOverValent(a.label, headExt, a.charge).filter((o) => (o.atom !== 0 || o.used - o.max > ((o.z === 15 && o.used - headExt >= o.max) || ((o.z === 6 || o.z === 14 || (o.z === 7 && o.max > 3) || (o.z === 16 && o.max > 5)) && ((ext === bonds && realBonds.length === 1) || bonds > toMetal || realBonds.some((x) => x.order > 1) || noPairWithBond(a.label!, 1))) ? 0 : toMetal)) && !givesInLabel(a.label!, headExt, o, giving)), ...(later?.over ?? []),
           // (an isocyanide, MeNC or tBuNC, is a whole molecule: its C⁻ of R–N⁺≡C⁻ has a lone pair for a metal

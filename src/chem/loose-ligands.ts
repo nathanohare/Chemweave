@@ -19,7 +19,7 @@ const COUNTED_NITRILE = /^((?:(?:Cl|Br|I|F)(?![a-z])\d?){0,2}[A-Z][a-z]?(?:(?:Cl
 const COUNTED_AMMINE = /^([A-Z][a-z]?)NH3([2-6])(?=(?:Cl|Br|I)\d?$)/;
 
 /** Cu(ClO4)(MeCN)4 and Cu(MeCN)4(ClO4); Pd(MeCN)4BF42; and PdCl2PF6−. */
-const ANION_THEN_NITRILES = /^(Cu|Ag)(?:\((ClO4|BF4|PF6|SbF6|AsF6|OTf|NTf2)\)|(ClO4|BF4|PF6|SbF6|AsF6|OTf|NTf2))(\((?:MeCN|NCMe|CH3CN|NCCH3|PhCN|NCPh)\)4)$/, NITRILES_THEN_ANION = /^((?:Cu|Ag)\((?:MeCN|NCMe|CH3CN|NCCH3|PhCN|NCPh)\)4)\((ClO4|BF4|PF6|SbF6|AsF6|OTf|NTf2)\)$/;
+const ANION_THEN_NITRILES = /^(Cu|Ag)(?:\((ClO4|BF4|PF6|SbF6|AsF6|OTf|NTf2)\)|(ClO4|BF4|PF6|SbF6|AsF6|OTf|NTf2))(\((?:MeCN|NCMe|CH3CN|NCCH3|PhCN|NCPh|NCBn)\)4)$/, NITRILES_THEN_ANION = /^((?:Cu|Ag)\((?:MeCN|NCMe|CH3CN|NCCH3|PhCN|NCPh|NCBn)\)4)\((ClO4|BF4|PF6|SbF6|AsF6|OTf|NTf2)\)$/;
 const TWO_ANIONS = /^([A-Z][a-z]?(?:\([A-Za-z\d]{2,8}\)\d)?)(ClO4|BF4|PF6|SbF6|AsF6|OTf|NTf2)2(?=$|\()/, BESIDE = /^([A-Z][a-z]?(?=[A-Z(])(?:[A-Z][a-z]?\*?\d?|\([A-Za-z\d-]{1,20}\)\d?){1,8})(ClO4|BF4|PF6|SbF6|AsF6|OTf|NTf2)([-−])$/;
 /** A metalate of carbonyls or alkenes with its alkali metal last, CpFe(CO)2Na, and Zeise's salt with no brackets. */
 const ALKALI_LAST = /^(Cp\*?)?([A-Z][a-z]?)((?:(?:Cl|Br|I|F)(?![a-z])\d?)?)((?:\((?:CO|C2H4|CH2=?CH2|H2C=CH2|cod|COD|nbd|NBD)\)\d?|C2H4)+)(Li|Na|K|Rb|Cs)(\d?)$/;

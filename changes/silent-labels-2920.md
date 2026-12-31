@@ -1,0 +1,5 @@
+Fixed: Canvas: a sulfonate, carboxylate or other acid's anion typed with no brackets after a carbene or phosphine, AuIPrOMs, AuIPrO₂CMe or AuPPh₃OCOMe, is on the metal by its oxygen. Its sulfur or carbon was put on the metal beside an oxo, or the group on the phosphorus.
+Fixed: Canvas: an alkyl, halide or second phosphine typed after a phosphine with no brackets, PdBrPPh₃CH₃, PdMePCy₃Cl⁻ or PtCl₂PPh₃PMe₃, is on the metal. It was put on the phosphorus.
+Fixed: Canvas: an amine typed with no brackets in a complex, PdCl₂IMesH₂NPh, PdCl₂PPh₃NHMe₂ or PdCl₂PhNH₂, is a ligand on the metal. It was read as two hydrides and an amide, as a phenyl and an amide, or as a group on the phosphorus.
+Fixed: Canvas: the charge of a complex whose label ends in an alkyl, PtCl₃CH₃⁻ or PtCl(CH₂)₃Ph⁻, is on the metal, as its electron count has it. It was put on the alkyl's last carbon, or gave no structure.
+Fixed: Canvas: a phosphine or other neutral ligand in brackets after an alkyl, PtClCH₂Ph(PPh₃) or PtCl(CH₂)₃Ph(CO), is on the metal, not on the end of the alkyl.

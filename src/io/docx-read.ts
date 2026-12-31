@@ -26,7 +26,7 @@ import { ALG_SIDS, type ProtectKind, type Protection } from '../document/protect
 import { tidyFx } from '../render/picture-fx';
 import { readPictureFx, withLayerFx } from './picture-xml';
 import { DEFAULT_MARGINS, builtInStyle, resolveTable, type TableStyleDef } from '../document/table-styles';
-import { keepDirectBorders, readBorder, readBorders, readLook as readTableLook, readMargins, readRowHeight, readTableFloat, readTableStyle, readTableWidth, sameStyle, styleIsRich } from './docx-table-styles';
+import { atMost, keepDirectBorders, readBorder, readBorders, readLook as readTableLook, readMargins, readRowHeight, readTableFloat, readTableStyle, readTableWidth, sameStyle, styleIsRich, WIDEST_LINE, WORD_WIDEST } from './docx-table-styles';
 import { cleanBorders } from '../document/para-borders';
 import { gradFirst, gradientOk } from './docx-write';
 import { ACS_1996, type DocStyle } from '../style';
@@ -79,7 +79,7 @@ import { cleanOptions, knownStyle } from '../document/cite-styles';
 import { diagramShapePrints, groupHasOtherShapes, listIndent, sameShapeLook, wspPrint, ownStyleXml, tableText, usedControlIds } from './docx-write';
 import { effectsIn } from './pptx-effects';
 import { chartLostWarning, ownChart, readChart, sameAsPart, themeColorsOf, withFileBook } from './office-chart';
-import { applyColorMods, customDash, dmlFraction, opacityOf, partsColorHex, systemColorHex, themeColorHex, wordTintShade } from './dml-color';
+import { applyColorMods, customDash, dmlFraction, opacityOf, whollyClear, partsColorHex, systemColorHex, themeColorHex, wordTintShade } from './dml-color';
 import { freshBox, sizedBox } from '../sheet/chart-box';
 import { chartBoxPng } from '../render/chart-box-paint';
 import { contentsAlt } from '../accessibility';
@@ -178,6 +178,17 @@ const MAX_STYLE_LEVELS = 100;
  */
 const MAX_READ_NESTING = 200;
 
+/** The parts of a document that are found by what they are, and the names Word gives them. */
+const USUAL_PARTS: readonly (readonly [type: string, name: string])[] = [
+  [DOCX_REL.styles, 'styles.xml'], [DOCX_REL.settings, 'settings.xml'], [DOCX_REL.numbering, 'numbering.xml'], [DOCX_REL.theme, 'theme/theme1.xml'], [DOCX_REL.fontTable, 'fontTable.xml'],
+  [DOCX_REL.footnotes, 'footnotes.xml'], [DOCX_REL.endnotes, 'endnotes.xml'], [DOCX_REL.comments, 'comments.xml'], [DOCX_REL.commentsExtended, 'commentsExtended.xml'], [DOCX_REL.commentsIds, 'commentsIds.xml'],
+  [DOCX_REL.commentsExtensible, 'commentsExtensible.xml'], [REL.vbaProject, 'vbaProject.bin'],
+];
+/** The parts the package's own list names, by the names Word gives them. */
+const PACKAGE_PARTS: readonly (readonly [type: string, name: string])[] = [[REL.officeDocument, 'word/document.xml'], [REL.coreProps, 'docProps/core.xml'], [REL.extendedProps, 'docProps/app.xml'], [REL.customProps, 'docProps/custom.xml']];
+/** The largest number line numbers start at or count by: a signed 16-bit whole number, as Word keeps short counts. */
+const MOST_NUMBER = 32767;
+
 const WARN = {
   links: 'Links were kept as plain text.',
   deepPart: 'A part of this file (such as its styles, settings or notes) is nested too deeply to be read and was left out; the text was read.',
@@ -185,7 +196,8 @@ const WARN = {
   damagedSettings: 'The settings of this file were damaged, or nested too deeply to be read, and were left out; the text was read. If the document had an editing restriction (Restrict Editing), it has none now.',
   damagedPart: 'A part of this file that holds its properties or settings was damaged and was left out; the text was read.',
   damagedStyles: 'The styles of this file were damaged or missing and were left out; the text was read.',
-  damagedLinks: 'The list of links and pictures of a part of this file (notes, a header or a footer) was damaged, so those in it were left out; the text was read.',
+  damagedParts: 'The list of the parts of this file was damaged, so its text and properties were found by their usual names.',
+  damagedLinks: 'The list of links and pictures of this file, or of a part of it (notes, a header or a footer), was damaged, so those in it were left out; the text was read.',
   damagedNumbering: 'The list numbering of this file was damaged or missing and was left out; the text was read.',
   damagedTheme: 'The theme of this file (its theme fonts and colors) was damaged or missing and was left out; the text was read.',
   damagedNotes: 'The footnotes or endnotes of this file were damaged or missing and were left out; the text was read.',
@@ -233,6 +245,7 @@ const WARN = {
   drawingOriginalDamaged: 'The picture some drawings were made from is damaged in this file, so those drawings came in without it.',
   drawingOriginal: 'Some drawings made from a picture are shown many times in this file. Their last copies came in without the picture they were made from.',
   drawingChanged: 'Some structures were changed in Word (Change Picture) or copied in from another file, so they came in as pictures.',
+  drawingUnsure: 'Some structures may have been changed in Word (Change Picture). Their pictures could not be read, so they came in as they were before that: check them.',
   diagramChanged: 'Some diagrams were changed in Word (a shape\'s fill, outline or geometry, or a shape added or taken out), so they came in as text boxes and shapes, as Word has them.',
   mirrored: 'Some structures are flipped in Word, so they are shown mirrored, as Word shows them: where one is chiral, the picture shows the other enantiomer of the structure it holds.',
   drawingCrop: 'Cropping and color changes made in Word to some structures aren\'t shown here (the structures stay editable). They are saved back to Word while those structures are unchanged.',
@@ -436,13 +449,16 @@ interface Ctx { base: RProps; pieces: Piece[]; cell: boolean; /** Comments on a 
  * text only, whether it asks for other styles or marked entries, whether its lines have Word's styles (toc 1 to toc 9) and one is past the third level, and its lines as Word last wrote them.
  */
 interface ContentsLines { at: number; levels: number; part: boolean; others: boolean; styled: boolean; deep: boolean; lines: string[]; /** The label of a table of figures ('' for every caption); left out for a table of contents. */ figures?: string }
-interface Field { /** How its instruction's text looks (eqLook). */ looks?: EqLook[]; /** The first field in the instruction of the one round it. */ firstInner?: boolean; /** What it is inside of (openField): text not shown, the innermost table of contents (`toc`: with its object), and the innermost whose lines are gathered. */ around?: { swallowed: boolean; toc?: Field; contents?: Field; list?: Field }; /** The part of its instruction deleted with Track Changes. */ lost?: string; /** A caption number kept as Word had it whose result is hidden text (w:vanish): its text is the cached number, shown as nothing. */ hid?: boolean; /** Its result held hidden text (and the text of it that was not deleted), and shown text that is more than spaces. */ hidSeen?: boolean; hidText?: string; visSeen?: boolean; instr: string; phase: 'instr' | 'result'; swallow: boolean; /** The field's own data (w:fldData, base64): EndNote's citations. */ data?: string; text: string; props: RProps; /** How its result's first text looks, which is what Word shows (EndNote sets superscript only there). */ shown?: RProps; done: boolean; ref?: { id: number; mark: string; text: string; above?: boolean; page?: boolean; number?: string }; toc?: boolean; /** A table of contents (TOC \\o): its object, which takes the look of its lines as Word last wrote them. */ tocId?: number; /** The lines a table of contents shows, where they may be more than the headings (contentsKept). */ list?: ContentsLines; /** A form field's settings (w:ffData), and the form field made of it. */ ff?: Element; form?: number; /** A HYPERLINK field: the link open before it, put back at its end. */ before?: { link: string | undefined }; /** A manager's citation (its object) whose shown text is kept; a manager's bibliography (its object) whose entries are kept. */ cite?: number; bib?: number; /** Its separator (where its result starts). */ sep?: Element; /** Another field inside its instruction. */ inner?: boolean; /** A field kept as Word had it: the object made of it (its result is gathered into it). */ kept?: number; /** The field itself was deleted while Word tracked changes (its result is kept as it was, deleted text and all). */ gone?: boolean }
+interface Field { /** How its instruction's text looks (eqLook). */ looks?: EqLook[]; /** The first field in the instruction of the one round it. */ firstInner?: boolean; /** What it is inside of (openField): text not shown, the innermost table of contents (`toc`: with its object), and the innermost whose lines are gathered. */ around?: { swallowed: boolean; toc?: Field; contents?: Field; list?: Field }; /** The part of its instruction deleted with Track Changes. */ lost?: string; /** A caption number kept as Word had it whose result is hidden text (w:vanish): its text is the cached number, shown as nothing. */ hid?: boolean; /** Its result held hidden text (and the text of it that was not deleted), and shown text that is more than spaces. */ hidSeen?: boolean; hidText?: string; visSeen?: boolean; instr: string; phase: 'instr' | 'result'; swallow: boolean; /** The field's own data (w:fldData, base64): EndNote's citations. */ data?: string; text: string; props: RProps; /** How its result's first text looks, which is what Word shows (EndNote sets superscript only there). */ shown?: RProps; done: boolean; ref?: { id: number; mark: string; text: string; above?: boolean; page?: boolean; number?: string }; toc?: boolean; /** A table of contents (TOC \\o): its object, which takes the look of its lines as Word last wrote them. */ tocId?: number; /** The lines a table of contents shows, where they may be more than the headings (contentsKept). */ list?: ContentsLines; /** A form field's settings (w:ffData), and the form field made of it. */ ff?: Element; form?: number; /** A HYPERLINK field: the link open before it, put back at its end. */ before?: { link: string | undefined }; /** A manager's citation (its object) whose shown text is kept; a manager's bibliography (its object) whose entries are kept. */ cite?: number; bib?: number; /** Its separator (where its result starts). */ sep?: Element; /** Another field inside its instruction. */ inner?: boolean; /** A field kept as Word had it: the object made of it (its result is gathered into it). */ kept?: number; /** The field of ours made of it, which is worked out here: its result is only looked at. */ ours?: number; /** The field itself was deleted while Word tracked changes (its result is kept as it was, deleted text and all). */ gone?: boolean }
 /** Word's lists as counted so far in one text: the number each level has reached, start overrides still to come, and the lists met. */
 interface WordCount { counters: Map<string, (number | undefined)[]>; pending: Map<string, (number | undefined)[]>; used: Set<string> }
 const wordCount = (): WordCount => ({ counters: new Map(), pending: new Map(), used: new Set() });
 /** A list item in a table cell: Word's list, and the cell paragraph it is (`idx` in `at.cell`'s paragraphs, the cell set once read). */
 interface CellNum { num: { id: string; abs: string; ilvl: number }; at: { cell?: TableCell }; idx: number }
 interface OutPara { ps: ParaStyle; runs: TextRun[]; mark: rt.RunStyle; style: string; contextual: boolean; table?: boolean; bib?: string; markRev?: string; /** A list item: Word's list (numId), the levels it uses (abstractNumId) and its level. */ num?: { id: string; abs: string; ilvl: number }; /** A list item's own w:ind as written (empty: none). */ ind?: string; /** A table's: the list items in its cells, in order, which Word counts with the rest (F2b-R05). */ cellNums?: CellNum[] }
+
+/** The change a paragraph's end is in (`end`), as that of the empty list before it (`rev`) where the two are one change: a move's name is on the list only. */
+const withList = (end: string | undefined, rev: string | undefined): string | undefined => (end && rev && parseRev(rev)?.kind === parseRev(end)?.kind && parseRev(rev)?.author === parseRev(end)?.author ? rev : end);
 
 /** Open a Word file. Throws only when the file is not a Word file at all. */
 export async function readDocx(bytes: Uint8Array, deps: DocxReadDeps = {}): Promise<{ doc: DocText; warnings: string[] }> {
@@ -545,8 +561,6 @@ function inCharset(code: number, charset: number): string {
   return ch === '\ufffd' ? fromCp1252(code) : ch;
 }
 const round = (v: number, k = 100) => Math.round(v * k) / k;
-/** The widest a table or a column of one is in Word, in points: 22 inches. */
-const WORD_WIDEST = 1584;
 const NO_RELS: ReturnType<PackageReader['rels']> = new Map();
 /** A table's gridSpan or gridBefore: Word allows 63 columns (`most`: a table made here, as wide as it was made), so a damaged count is held to that. */
 const gridCount = (v: string | null, least: number, most = WORD_MAX_COLS): number => Math.min(most, Math.max(least, Math.trunc(Number(v ?? least)) || least));
@@ -806,12 +820,14 @@ class DocxReader {
 
   /** The reference manager whose bibliography the document has (EndNote, Mendeley, Zotero), or null. */
   bibliographyApp(): CiteManager | null {
-    const main = this.pkg.relOfType('', REL.officeDocument) ?? 'word/document.xml';
+    const main = this.mainPart();
     const root = this.pkg.xml(main)?.documentElement;
     if (!root) return null;
     // a field's instruction can be split over runs: all of them joined, each field's apart
-    const instr = Array.from(root.getElementsByTagNameNS('*', 'instrText')).map((e) => e.textContent ?? '').join('')
-      + Array.from(root.getElementsByTagNameNS('*', 'fldSimple')).map((e) => ` ${e.getAttributeNS(this.W, 'instr') ?? e.getAttribute('w:instr') ?? ''} `).join('');
+    const joined = (name: string): string => Array.from(root.getElementsByTagNameNS('*', name)).map((e) => e.textContent ?? '').join('');
+    // (then that of one deleted with Track Changes, which is still there until the change is accepted)
+    const instr = joined('instrText')
+      + Array.from(root.getElementsByTagNameNS('*', 'fldSimple')).map((e) => ` ${e.getAttributeNS(this.W, 'instr') ?? e.getAttribute('w:instr') ?? ''} `).join('') + ` ${joined('delInstrText')}`;
     for (const m of instr.matchAll(/ADDIN\s+(?:EN\.REFLIST|ZOTERO_BIBL|Mendeley\s+Bibliography)\b/gi)) {
       const app = bibFieldApp(m[0]);
       if (app) return app;
@@ -820,10 +836,26 @@ class DocxReader {
     return tagged ? 'mendeley-cite' : null;
   }
 
+  /** The document's own part. Where the package's list is damaged, it and the file's properties are found by the names Word gives them. */
+  private mainPart(): string {
+    try { this.pkg.rels(''); } catch { this.pkg.relsAre('', PACKAGE_PARTS); this.warn('damagedParts'); }
+    return this.pkg.relOfType('', REL.officeDocument) ?? 'word/document.xml';
+  }
+
   read(): { doc: DocText; warnings: string[] } {
     const pkg = this.pkg;
-    this.main = pkg.relOfType('', REL.officeDocument) ?? 'word/document.xml';
+    this.main = this.mainPart();
     this.part = this.main;
+    // (its list of parts and links is damaged: the text is read without the links and pictures, with the styles, settings, notes and comments found by the names Word gives them)
+    // (one that lists nothing where such parts are there, or that is not there itself, is damaged too)
+    let damaged = false;
+    const dir = this.main.slice(0, this.main.lastIndexOf('/') + 1), usual = USUAL_PARTS.map(([type, name]): [string, string] => [type, dir + name]);
+    try { damaged = !pkg.rels(this.main).size && usual.some(([, path]) => pkg.has(path)); } catch { damaged = true; }
+    if (damaged) {
+      this.listLost = true;
+      pkg.relsAre(this.main, usual);
+      this.warn('damagedLinks');
+    }
     const doc = this.textPart(pkg.xml(this.main));
     const root = doc?.documentElement;
     const body = root && kid(root, 'body');
@@ -831,6 +863,8 @@ class DocxReader {
     this.W = root.namespaceURI ?? W_NS;
     // (the properties and the settings are optional: a damaged one, an unclosed comment or an entity, costs them, not the document)
     const settingsPath = pkg.relOfType(this.main, DOCX_REL.settings);
+    // (they hold Restrict Editing: not found, it is said)
+    if (damaged && !settingsPath) this.warn('missingSettings');
     for (const path of [pkg.relOfType('', REL.coreProps), pkg.relOfType('', REL.extendedProps), pkg.relOfType('', REL.customProps), settingsPath]) {
       if (!path) continue;
       // (the settings hold Restrict Editing: its loss is said when the damaged part had one, as it is not only a property)
@@ -935,7 +969,7 @@ class DocxReader {
     const zone = val('hyphenationZone');
     const caps = el('doNotHyphenateCaps') ? !this.on(el('doNotHyphenateCaps')) : undefined;
     if (!auto && !limit && zone === undefined && caps === undefined) return null;
-    return { auto, ...(limit ? { limit } : {}), ...(zone !== undefined ? { zone: zone / 20 } : {}), ...(caps === false ? { caps } : {}) };
+    return { auto, ...(limit ? { limit } : {}), ...(zone !== undefined ? { zone: atMost(zone / 20) } : {}), ...(caps === false ? { caps } : {}) };
   }
 
   /** Restrict Editing (settings.xml's w:documentProtection, when enforced), with the password's hash as Word keeps it. */
@@ -1047,7 +1081,7 @@ class DocxReader {
   /** A space, an indent or a tab's place in points: no more than Word's own most, 22 inches, either way (a damaged file can say anything). */
   private space(el: Element | null | undefined, name: string): number | undefined {
     const v = this.tw(el, name);
-    return v === undefined ? undefined : Math.max(-WORD_WIDEST, Math.min(WORD_WIDEST, v));
+    return v === undefined ? undefined : atMost(v);
   }
 
   /** A measure in twentieths of a point, in points. */
@@ -1145,7 +1179,7 @@ class DocxReader {
         case 'lang': { const v = this.a(c); if (v) out.lang = v; break; }
         case 'noProof': out.noProof = this.on(c); break;
         // raised or lowered from the line (half-points)
-        case 'position': { const v = parseFloat(this.a(c) ?? ''); if (Number.isFinite(v)) out.raise = v / 2; break; }
+        case 'position': { const v = parseFloat(this.a(c) ?? ''); if (Number.isFinite(v)) out.raise = atMost(v / 2); break; }
         case 'rStyle': {
           const id = this.a(c) ?? '';
           const st = this.charStyle(id);
@@ -1191,7 +1225,7 @@ class DocxReader {
         case 'smallCaps': out.smallCaps = this.on(c); break;
         case 'caps': out.allCaps = this.on(c); break;
         // character spacing (twentieths of a point) and kerning taken off
-        case 'spacing': { const v = parseFloat(this.a(c) ?? ''); out.spacing = Number.isFinite(v) && v ? Math.round((v / 20) * 100) / 100 : undefined; break; }
+        case 'spacing': { const v = parseFloat(this.a(c) ?? ''); out.spacing = Number.isFinite(v) && v ? Math.round(atMost(v / 20) * 100) / 100 : undefined; break; }
         case 'kern': { const v = Number(this.a(c) ?? 0); out.kern = Number.isFinite(v) && v > 0 ? v / 2 : 0; break; }
         // Word 2010's text effects (w14)
         case 'shadow': out.shadow = c.namespaceURI?.includes('2010') ? true : this.on(c) || undefined; break;
@@ -1829,7 +1863,7 @@ class DocxReader {
     const n = Number(this.a(cols, 'num') ?? 1);
     if (n > 1 && n <= 4) {
       page.cols = Math.round(n);
-      const gap = this.tw(cols, 'space');
+      const gap = this.space(cols, 'space');
       if (gap !== undefined && Math.abs(gap - COL_GAP) > 0.5) page.colGap = gap;
     } else if (n > 4) this.warn('manyColumns');
     return page;
@@ -1847,16 +1881,16 @@ class DocxReader {
     return v === 'lowerRoman' || v === 'upperRoman' || v === 'lowerLetter' || v === 'upperLetter' ? v : 'decimal';
   }
 
-  /** A section's line numbers: Word counts its start from 0 (start="4" is numbered from 5). */
+  /** A section's line numbers (at most Word's own largest start, 32,767, in a damaged file): Word counts its start from 0 (start="4" is numbered from 5). */
   private lineNumbersOf(sect: Element | null): LineNumbers | undefined {
     const el = kid(sect, 'lnNumType');
     const by = Number(this.a(el, 'countBy') ?? 0);
     if (!el || !(by >= 1)) return undefined;
     const start = Number(this.a(el, 'start') ?? 0);
     const r = this.a(el, 'restart');
-    const out: LineNumbers = { start: Number.isFinite(start) ? Math.max(0, Math.round(start)) + 1 : 1, countBy: Math.round(by), restart: r === 'continuous' ? 'continuous' : r === 'newSection' ? 'section' : 'page' };
+    const out: LineNumbers = { start: Number.isFinite(start) ? Math.min(MOST_NUMBER, Math.max(0, Math.round(start)) + 1) : 1, countBy: Math.min(MOST_NUMBER, Math.round(by)), restart: r === 'continuous' ? 'continuous' : r === 'newSection' ? 'section' : 'page' };
     const d = this.tw(el, 'distance');
-    if (d !== undefined && d > 0) out.distance = round(d);
+    if (d !== undefined && d > 0) out.distance = round(atMost(d));
     return out;
   }
 
@@ -2094,6 +2128,7 @@ class DocxReader {
             if (!this.capture) {
               this.capture = { id, paras: [], revs: new Set() };
               this.blocks(kids(kid(el, 'sdtContent')));
+              this.emptyBibRev(el, id);
               if (this.keepBib) this.keepEntries(); else this.capture = null;
             }
             break;
@@ -2247,6 +2282,17 @@ class DocxReader {
     const ps = cleanPara({ ...this.takePage(), section: this.takeBreak() });
     this.out.push({ ps, runs: [{ ...this.runStyle(base), obj: id, text: OBJECT_CHAR }], mark: this.runStyle(base), style: 'Normal', contextual: false });
     return id;
+  }
+
+  /** The tracked change of a bibliography of Mendeley Cite's with no entries saved here, which has no text to be in it: as it was saved. */
+  private emptyBibRev(control: Element, id: number): void {
+    const held = this.out[this.out.length - 1], at = (held?.runs.length ?? 0) - 1;
+    if (!this.capture || this.capture.revs?.size || held?.runs[at]?.obj !== id || this.capture.paras.some((x) => x.some((r) => r.text))) return;
+    const pr = kid(kid(control, 'sdtPr'), 'id'), sdt = pr ? Number(this.a(pr, 'val')) : NaN;
+    const mine = Object.values(this.model?.bibliographies ?? {}).find((b) => b.sdt === sdt);
+    if (typeof mine?.rev !== 'string') return;
+    held.runs[at] = { ...held.runs[at], rev: mine.rev };
+    held.markRev = withList(held.markRev, mine.rev);
   }
 
   /**
@@ -2987,7 +3033,7 @@ class DocxReader {
       text = rt.fromSymbolFont(plain);
       props = { ...r, font: ctx.base.font };
     }
-    if (shown && (top?.ref || top?.form !== undefined || top?.kept !== undefined) && top.phase === 'result') top.text += text;
+    if (shown && (top?.ref || top?.form !== undefined || top?.kept !== undefined || top?.ours !== undefined) && top.phase === 'result') top.text += text;
     // (a caption number kept as Word had it, its result in hidden text: the number it cached is kept, and it stays hidden)
     // (hidden text is gathered apart, and is the number's only if no shown text comes with it: Word shows the shown text alone; text deleted while Word
     // tracked changes is not in it, and a result of nothing but such text is an empty one; spaces shown beside hidden text do not unhide it)
@@ -3396,8 +3442,8 @@ class DocxReader {
       if (chiralShown(d)) this.warn('mirrored');
     }
     const { formula: _f, sub, sup, ...style } = this.runStyle(r);
-    // a citation, and a field kept as Word had it, keeps its sub- or superscript; caption numbers and references take the text's position
-    this.piece(ctx).runs.push({ ...style, ...(keepPos ? rt.cleanStyle({ sub, sup }) : {}), ...(this.rev ? { rev: this.rev } : {}), ...this.cmtMark(ctx), ...(this.link ? { link: this.link } : {}), ...this.ccMark(ctx), obj: id, text: OBJECT_CHAR });
+    // a citation, a field kept as Word had it, a page or caption number and a reference keep their sub- or superscript
+    this.piece(ctx).runs.push({ ...style, ...(keepPos || o.kind === 'ref' || o.kind === 'seq' || o.kind === 'field' ? rt.cleanStyle({ sub, sup }) : {}), ...(this.rev ? { rev: this.rev } : {}), ...this.cmtMark(ctx), ...(this.link ? { link: this.link } : {}), ...this.ccMark(ctx), obj: id, text: OBJECT_CHAR });
     return id;
   }
 
@@ -3758,6 +3804,7 @@ class DocxReader {
   private fieldEnded(f: Field): void {
     if (f.ref) f.ref.text = f.text;
     if (f.form !== undefined) this.formEnded(f);
+    if (f.ours !== undefined && f.text.trim()) this.showed.add(f.ours);
     if (f.before) this.link = f.before.link;
     if (f.cite !== undefined) this.keepCite(f.cite, f.text);
     if (f.bib !== undefined && this.capture?.id === f.bib) this.keepEntries();
@@ -3910,6 +3957,9 @@ class DocxReader {
   }
 
   /** A field's instruction is known: caption numbers and references become ours; other fields keep the text Word showed. */
+  /** A field's look, raised or lowered as its shown result is. */
+  private raisedAs(f: Field): RProps { return f.shown ? { ...f.props, pos: f.shown.pos, raise: f.shown.raise } : f.props; }
+
   private startField(f: Field, ctx: Ctx, simple?: Element): void {
     if (f.done) return;
     f.done = true;
@@ -3925,7 +3975,7 @@ class DocxReader {
     if (seq && !(hid && ctx.cell)) {
       const other = /\\[rs](?![a-z])/i.test(seq[3]) || seqShowsOther(seq[3]);
       if (ctx.cell) return;
-      const id = this.emitObject(ctx, { kind: 'seq', name: seq[1] ?? seq[2], ...(other || hid ? { switches: seq[3].trim(), text: '' } : {}) }, f.props);
+      const id = this.emitObject(ctx, { kind: 'seq', name: seq[1] ?? seq[2], ...(other || hid ? { switches: seq[3].trim(), text: '' } : {}) }, this.raisedAs(f));
       if (id === null) return;
       // (each open bookmark takes the first caption number inside it, once: the set is emptied, so the work is not a bookmark for each caption)
       for (const open of this.markWait) {
@@ -3994,7 +4044,7 @@ class DocxReader {
     // (its bookmark's name in quotes or not, as Word reads either; a name has no quote in it)
     const ref = /^(PAGE)?REF\s+"?([^\s"]+)/i.exec(ins);
     if (ref && !ctx.cell) {
-      const id = this.emitObject(ctx, { kind: 'ref', target: -1 }, f.props);
+      const id = this.emitObject(ctx, { kind: 'ref', target: -1 }, this.raisedAs(f));
       if (id === null) return;
       f.ref = { id, mark: ref[2], text: '', ...(ref[1] ? { page: true } : /\\p\b/i.test(ins) && !/\\[nrw]\b/i.test(ins) ? { above: true } : {}) };
       if (!ref[1] && /\\[nrw](?![a-z])/i.test(ins) && !f.inner && this.plainResult(f, simple)) f.ref.number = f.instr;
@@ -4005,7 +4055,8 @@ class DocxReader {
     // the date, a document property, the file's name, a page number, a bookmark's page: fields of ours
     const fo = /^(PAGE)?REF\b/i.test(ins) ? null : parseFieldInstr(ins);
     if (fo && !ctx.cell) {
-      if (this.emitObject(ctx, fo, f.shown ?? f.props, true) !== null) f.swallow = true;
+      const id = this.emitObject(ctx, fo, f.shown ?? f.props, true);
+      if (id !== null) { f.swallow = true; f.ours = id; }
       return;
     }
     // (in a part embedded in another file: a citation and a bibliography stay the text they show there, as their references stay behind)
@@ -4219,7 +4270,7 @@ class DocxReader {
         this.objects[id] = { kind: 'bib' };
         // (put in, taken out or moved while tracking: each of its runs is in the change)
         const revs = new Set(group.flatMap((g) => g.runs.map((r) => r.rev))), rev = revs.size === 1 ? [...revs][0] : revs.size === 0 && typeof mine.rev === 'string' ? mine.rev : undefined, end = group[group.length - 1].markRev;
-        out.push({ ...p, ps: cleanPara(mine.ps ?? {}), runs: [{ ...p.mark, rev, obj: id, text: OBJECT_CHAR }], style: mine.ps?.style ?? 'Normal', bib: undefined, markRev: end && !revs.size && rev && parseRev(rev)?.kind === parseRev(end)?.kind && parseRev(rev)?.author === parseRev(end)?.author ? rev : end });
+        out.push({ ...p, ps: cleanPara(mine.ps ?? {}), runs: [{ ...p.mark, rev, obj: id, text: OBJECT_CHAR }], style: mine.ps?.style ?? 'Normal', bib: undefined, markRev: revs.size ? end : withList(end, rev) });
       } else for (const g of group) out.push(g);
       i = j;
     }
@@ -4275,6 +4326,18 @@ class DocxReader {
     };
   }
 
+  /** Fields of ours that showed something in Word. */
+  private showed = new Set<number>();
+  /** Whether an object in a line showed text in Word, which a reference to the whole line shows too. */
+  private shows(id: number, refText: ReadonlyMap<number, string>): boolean {
+    const o = this.objects[id];
+    if (o?.kind === 'ref') return !!refText.get(id)?.trim();
+    // (an empty entry shows spaces)
+    if (o?.kind === 'form') return o.type !== 'text' || !!o.value?.trim();
+    if (o?.kind === 'si') return !!o.text.trim();
+    return alwaysShows(o) || this.showed.has(id) || o?.kind === 'cite' || (o?.kind === 'seq' && !o.hidden) || (o?.kind === 'field' && o.code === 'word' && !!o.text?.trim());
+  }
+
   /** References point to the caption number inside their bookmark; one pointing elsewhere keeps the text Word showed. */
   private resolveRefs(): void {
     const plain = new Map<number, string>();
@@ -4314,8 +4377,8 @@ class DocxReader {
           // (Word's field that shows nothing, an index entry's say, leaves its words together)
           else if (kind === 'field' && showsNothing(this.objects[r.obj])) continue;
           // (another reference too, which is not known yet itself: what it showed is part of what this one did)
-          else if (kind === 'field' || kind === 'si' || kind === 'form' || kind === 'cite' || kind === 'ref') { pieces.push(''); room.push(alwaysShows(this.objects[r.obj]) ? 1 : 0); }
-          else if (kind === 'seq') whole = false;
+          else if (kind === 'field' || kind === 'si' || kind === 'form' || kind === 'cite' || kind === 'ref') { pieces.push(''); room.push(this.shows(r.obj!, refText) ? 1 : 0); }
+          else if (kind === 'seq') { whole = false; room.push(this.shows(r.obj!, refText) ? 1 : 0); }
         }
         parts.set(p.runs, (got = { pieces: whole && pieces.length > 1 ? pieces : [], all: all?.trim() ?? '', room }));
       }
@@ -4692,9 +4755,8 @@ class DocxReader {
     const st = this.shapeStyle(wsp, spPr);
     const ownLine = hasOwnLine(ln);
     // (a wholly see-through one is none, as is such a fill)
-    const clear = (el: Element | null) => { const c = kid(el, 'solidFill')?.firstElementChild; return !!c && opacityOf(c) === 0; };
-    const clearFill = clear(spPr);
-    const lineClr = ln && (kid(ln, 'noFill') || clear(ln)) ? null : this.solidFillOf(ln) ?? (!ownLine && st.line === null ? null : st.line ?? (ln ? '#000000' : null));
+    const clearFill = whollyClear(spPr);
+    const lineClr = ln && (kid(ln, 'noFill') || whollyClear(ln)) ? null : this.solidFillOf(ln) ?? (!ownLine && st.line === null ? null : st.line ?? (ln ? '#000000' : null));
     // the fill, when the shape gives none of its own: the shape style's (a:fillRef)
     const styleFill = st.fill;
     // (a fill it asks for, its own or the style's, that can't be read here: said where a shape is left unfilled or gone for it)
@@ -4964,6 +5026,9 @@ class DocxReader {
     return { ...(cropped ? { crop } : {}), ...(fx ? { fx } : {}), w: m.w, h: m.h };
   }
 
+  /** Whether the document's list of its parts and links could not be read (relsAre). */
+  private listLost = false;
+
   private isOurDrawing(m: DocxModel['drawings'][number], pic: Element | null, descr: string, group: Element | null = null): boolean {
     if (m.png === undefined && m.alt === undefined && m.svg === undefined) return true;
     // a diagram written as a group of its shapes (Word reads that, not the picture): ours while the
@@ -4982,6 +5047,9 @@ class DocxReader {
         if (want.every((n, i) => n === have[i])) return true;
       }
     }
+    // (which picture is shown isn't known without the list of parts: the structure is still read, as no picture could be, and it is said.
+    // That its own picture is in the file says nothing: a copy of the structure can be what shows it)
+    if (this.listLost && pic && this.part === this.main) { this.warn('drawingUnsure'); return true; }
     const blip = kid(pic, 'blipFill', 'blip');
     const path = this.relTarget(rAttr(blip, 'embed'));
     const bytes = path ? this.pkg.bytes(path) : null;
@@ -6470,10 +6538,10 @@ class DocxReader {
     const style: PageBorder['style'] = /^thi(ck|n)Thi/.test(val) || val === 'thick' ? 'thick' : val === 'double' || val === 'triple' ? 'double' : /dot/i.test(val) && !/dash/i.test(val) ? 'dotted' : /dash/i.test(val) ? 'dashed' : 'single';
     return {
       style,
-      width: Math.max(0.25, Number(this.a(side, 'sz') ?? 4) / 8),
+      width: Math.min(WIDEST_LINE, Math.max(0.25, (Number(this.a(side, 'sz') ?? 4) || 0) / 8)),
       color: colourOf(this.a(side, 'color')) ?? '#000000',
       from: this.a(pb, 'offsetFrom') === 'page' ? 'page' : 'text',
-      space: Math.max(0, Number(this.a(side, 'space') ?? 0) || 0),
+      space: Math.min(31, Math.max(0, Number(this.a(side, 'space') ?? 0) || 0)),
     };
   }
 
@@ -7128,7 +7196,7 @@ export function frameOf(fr: Element | null | undefined, a: (name: string) => str
   if (wrap !== 'around' && wrap !== 'notBeside') return undefined;
   if (align !== 'left' && align !== 'center' && align !== 'right') return undefined;
   const gap = parseFloat(a('hSpace') ?? '0');
-  return { w: w / 20, align, wrap: wrap === 'around' ? 'square' : 'topBottom', gap: Number.isFinite(gap) ? gap / 20 : 0 };
+  return { w: atMost(w / 20), align, wrap: wrap === 'around' ? 'square' : 'topBottom', gap: Number.isFinite(gap) ? atMost(gap / 20) : 0 };
 }
 
 /** A shape's gradient fill as written (kept to write back) and its first colour (shown here), where it is one a shape here can keep. */

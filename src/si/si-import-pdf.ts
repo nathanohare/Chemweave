@@ -159,11 +159,13 @@ const plainOf = (s: Span): string => trimEndChars(s.text.trim(), '.');
 const STEREO_START = new RegExp('^' + STEREO);
 // (the same as STEREO_AFTER in si-import.ts, at the end: a test keeps the two in step)
 const STEREO_END = /(?:[-\s]?\((?:rac|rel|RS|±)\)|-(?:rac|rel))?$/;
-const idOf = (s: Span): string => plainOf(s).replace(STEREO_START, '').replace(STEREO_END, '');
+// (one that the SI has with its prefix, (M)-3a beside (P)-3a, with it)
+const idOf = (s: Span, series?: ReadonlySet<string>): string => { const whole = plainOf(s).replace(/[-‐‑–]/g, '-'); return series?.has(whole) ? whole : bareOf(s); };
+const bareOf = (s: Span): string => plainOf(s).replace(STEREO_START, '').replace(STEREO_END, '');
 
-function textInside(spans: Span[], box: Box, skip = ''): number {
+function textInside(spans: Span[], box: Box, skip = '', series?: ReadonlySet<string>): number {
   const [x0, y0, x1, y1] = box;
-  return spans.filter((s) => s.x0 >= x0 - 1 && s.x1 <= x1 + 1 && s.y0 >= y0 - 1 && s.y1 <= y1 + 1 && (!skip || idOf(s) !== skip)).reduce((n, s) => n + s.text.trim().length, 0);
+  return spans.filter((s) => s.x0 >= x0 - 1 && s.x1 <= x1 + 1 && s.y0 >= y0 - 1 && s.y1 <= y1 + 1 && (!skip || idOf(s, series) !== skip)).reduce((n, s) => n + s.text.trim().length, 0);
 }
 
 /** The text's edges; the page's own (`page`: its left edge and width) where the text is narrow, as a page with little on it doesn't say how wide its text can be. */
@@ -185,7 +187,7 @@ function labelRegion(spans: Span[], cid: string, series: ReadonlySet<string>, pa
   const labels = spans.filter((s) => isIdLabel(plainOf(s), series));
   const mid = (s: Span): number => (s.y0 + s.y1) / 2;
   const cx = (s: Span): number => (s.x0 + s.x1) / 2;
-  for (const lab of labels.filter((s) => idOf(s) === cid)) {
+  for (const lab of labels.filter((s) => idOf(s, series) === cid)) {
     // a label, not the ID in running text: nothing else on its line but labels
     if (spans.some((s) => Math.abs(mid(s) - mid(lab)) < 3 && !labels.includes(s) && s.text.trim().length > 2)) continue;
     const row = labels.filter((s) => Math.abs(s.y0 - lab.y0) < 4).sort((a, b) => a.x0 - b.x0);
@@ -242,7 +244,7 @@ export async function addPictures(pdf: PdfPages, plan: ImportPlan, progress?: (d
           if (n < 1) continue;
           const spans = await pdf.spans(n), [width, , pageLeft = 0] = await pdf.size(n);
           const box = labelRegion(spans, c.cid, series, [pageLeft, width]);
-          if (box && textInside(spans, box, c.cid) <= MAX_TEXT_CHARS) {
+          if (box && textInside(spans, box, c.cid, series) <= MAX_TEXT_CHARS) {
             picture = await pdf.cut(n, box);
             where = `above its label “${c.cid}” in a scheme`;
             page = n;

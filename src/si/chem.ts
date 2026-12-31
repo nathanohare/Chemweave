@@ -14,7 +14,7 @@
 // has them through RDKit); the electron mass is CODATA 2018 (chem/hrms.ts).
 
 import { ISOTOPES, hydrogenLabelKey, tooManyForPattern } from '../chem/analysis';
-import { ALIASES, ELECTRON, MAX_ADDUCT_LENGTH, lostTfaIsAcid, partCharge, raisedMassNumbers } from '../chem/hrms';
+import { countedSigns, ALIASES, ELECTRON, MAX_ADDUCT_LENGTH, lostTfaIsAcid, partCharge, raisedMassNumbers } from '../chem/hrms';
 import { elementNumber, isMetal, SYMBOLS } from '../chem/elements';
 import { isotopeMassOf, mostCommonIsotope } from './isotope-masses';
 import { DEEP_LIMIT, longestPathBound, v2000Lines } from '../chem/engine-guard';
@@ -372,7 +372,7 @@ const MOD = new RegExp(`([+\\-−])(\\d*)([A-Za-z0-9${SUPER}]+)`, 'y');
 
 /** Read an adduct such as [M+H]+, [M+Na]⁺, [2M+Na]+, [M+H–H₂O]+, [M+2H]2+, [M]+• or [M]•+, also [M]•2+. */
 export function parseAdduct(label: string): Adduct {
-  let text = subToPlain(raisedMassNumbers(label.trim())).replace(/[−–‐‑]/g, '-').replace(/ /g, '');
+  let text = subToPlain(raisedMassNumbers(countedSigns(label.trim()))).replace(/[−–‐‑]/g, '-').replace(/ /g, '');
   // (no adduct is this long, as chem/hrms.ts's reader says too: refused before the patterns below read it)
   if (text.length > MAX_ADDUCT_LENGTH) throw new ChemError(`“${label.trim().slice(0, 20)}…” is too long to be an adduct. Write it like “[M+H]+”.`);
   const close = text.lastIndexOf(']') + 1;

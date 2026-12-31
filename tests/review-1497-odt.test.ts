@@ -275,9 +275,9 @@ describe('ODT list numbers and bullets (V09-31)', () => {
     for (const m of ['36pt', '10pt']) expect(readOdt(odt('<text:list text:style-name="E"><text:list-item><text:p text:style-name="Q">x</text:p></text:list-item></text:list>', { styles, auto: para('Q', `<style:paragraph-properties fo:margin-left="${m}"/>`) })).doc.paras[0].indent).toBeUndefined();
   });
 
-  it('a label with levels joined otherwise than ODF can say keeps its own number, without what joined them', async () => {
+  it('a label with levels joined otherwise than ODF can say is kept with what joined them, as LibreOffice writes it', async () => {
     const own = (text: string) => ownSchemeId(LIST_SCHEMES[0].levels.map((l, i) => (i === 1 ? { fmt: 'decimal' as const, text } : l)))!;
-    for (const [text, shown] of [['%1-%2)', '1)'], ['(%1-%2)', '(1)'], ['Part %1, step %2:', 'Part , step 1:'], ['%1.%2.', '1.1.']]) {
+    for (const [text, shown] of [['%1-%2)', '1-1)'], ['(%1-%2)', '(1-1)'], ['Part %1, step %2:', 'Part 1, step 1:'], ['%1.%2.', '1.1.']]) {
       const t = doc([{ ...N, text: 'a\nb' }], [0, 1].map((level) => ({ list: 'number' as const, level, scheme: own(text) })));
       expect(listMarkers((await again(t)).paras)[1]).toBe(shown);
     }

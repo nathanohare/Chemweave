@@ -93,7 +93,7 @@ import {
   sproutDir, sprout, bondTo, bondLength, straightenAt, linearDir, atomAt, freeRing, fusedRing, fuseSide, ringOnAtom, ringDir,
   placeRing, ringAtomsAt, ringDoubles, chainPoints, chainFrom, MERGE_FRACTION,
 } from '../chem/chemgeom';
-import { isChiralFlag } from '../chem/chiral-flag';
+import { carryFlag, isChiralFlag, looseFlagMoves } from '../chem/chiral-flag';
 import { displayForOrder, dropSecondLine } from './bond-styles';
 import { keymap, chordOf, parseAction, KeyContext } from './keymap';
 import { boxKeepsKey } from './field-keys';
@@ -8618,7 +8618,9 @@ export class Editor {
     this.bracketsHeld = fit.left > 0;
     const moves = fit.layouts.flatMap((l) => l.atoms), looks = fit.layouts.flatMap((l) => l.bonds);
     if (!moves.length && !looks.length) return false;
+    const flags = looseFlagMoves(doc, new Map(moves));
     doc.edit('Clean Up Structure', () => {
+      for (const { flag, atom, by } of flags) carryFlag(doc, flag, atom, by);
       for (const [id, p] of moves) doc.updateAtom(id, p);
       for (const [id, d] of looks) doc.updateBond(id, d);
       for (const [id, at] of fit.brackets) doc.updateShape(id, at);
