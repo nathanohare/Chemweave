@@ -155,6 +155,24 @@ export const withoutRangeLabels = (list: string): string => (!/\d\s{0,3}\(?\s?(?
   (w: string, a: string, one: string | undefined, n: string | undefined, oneIn: string | undefined, b: string, two: string | undefined, n2: string | undefined, twoIn: string | undefined, at: number, all: string) =>
     ((one ?? oneIn) === (two ?? twoIn) && Math.abs(Number(a) - Number(b)) <= 1 && /(?:^\s{0,3}(?:δ\s{0,3})?(?:C(?=[\s:=]))?\s{0,3}(?:\(\s?ppm\s?\)|ppm(?=[\s:=]))?\s{0,3}[:=]?|\d[^\d,;]{0,80}[,;])\s{0,3}(?:and\s{1,3})?$/.test(all.slice(Math.max(0, at - 90), at)) ? `${a}–${b}${n && n2 ? ` (${Number(n) + Number(n2)}C)` : ''}` : w)));
 
+/** A range of carbon shifts with a bracket or a group after its lower end, or after both, "29.3 (2C, CH2)–29.7 (2C, CH2)", "29.3 (2C)-29.7": [1] and [3] the ends, [2] and [4] what stands after them. */
+const RANGE_NOTED = /(\d{1,3}\.\d{1,3})\s{0,3}(\([^()]{1,30}\))(?:\s{0,3}[‐‑‒–—]\s{0,3}|\s{1,3}[-−]\s{1,3}|[-−])(\d{1,3}\.\d{1,3})(?:\s{0,3}(\([^()]{1,30}\)))?(?=\s{0,3}(?:ppm\b\s{0,3})?(?:[,;]|and\s|\.?\s{0,3}$|\.\s))/g;
+/** The same as "29.3–29.7 (4C, CH2)": ends at most 1 ppm apart, and of 12 ppm or more, below which the second may be a shift below zero, "5.3 (SiCH3)–5.4 (SiCH3)". */
+export const withoutRangeNotes = (list: string): string => (!/\d\s{0,3}\([^()]{1,30}\)\s{0,3}[‐‑‒–—−-]\s{0,3}\d/.test(list) ? list : list.replace(RANGE_NOTED, (w: string, a: string, one: string, b: string, two: string | undefined) => {
+  if (Number(a) < 12 || Math.abs(Number(a) - Number(b)) > 1) return w;
+  const inside = one.slice(1, -1).trim(), after = two?.slice(1, -1).trim(), n = /^(\d{1,2})\s?[×x]?\s?(?=C)/.exec(inside);
+  return `${a}–${b} (${after === undefined || after === inside ? (n && after ? `${2 * Number(n[1])}${inside.slice(n[0].length)}` : inside) : `${inside}, ${after}`})`;
+}));
+
+/** A square bracket with a remark in it, "[note 99.9, 88.8]", "[the other sample gave 99.9, 88.8]": it starts with a word or a δ and has three words in a row, or is called a note. */
+const SQUARE_NOTE = /^\[\s{0,3}(?:[Nn]otes?\b|(?=[A-Za-zδ]|1(?:3C|H)(?![A-Za-z\d]))[^[\]]{0,300}?(?:^|[\s\d,;])(?:[A-Za-z][a-z]{1,20}\s{1,3}){3})/;
+/** A report without the remarks in square brackets, whose numbers are no shifts of its list, as long as shifts stand outside them: "[1H NMR (400 MHz, CDCl3) of the major isomer: 7.26 (s, 1H)]" is the report. */
+export function withoutSquareNotes(text: string): string {
+  if (!text.includes('[')) return text;
+  const out = text.replace(/\[[^[\]]{1,3000}\]/g, (w) => (/\d[.,]\d/.test(w) && SQUARE_NOTE.test(w) && (/^\[\s{0,3}[Nn]ote/.test(w) || !/MHz|:\s{0,3}(?:δ\s{0,3}[HC]?\s{0,3}=?\s{0,3})?[-−]?\d{1,3}[.,]\d/.test(w)) ? ' ' : w));
+  return out === text || !/δ[^\n]{0,400}?\d|MHz[^()]{0,40}\)[^\n]{0,40}?\d/.test(out) ? text : out;
+}
+
 /** Whether what stands in the square brackets after a carbon's shift is bare numbers, "170.5 [9.8]": taken for its protons' shifts, as in "[H-2, 3.4]", they may
  *  as well be a carbon's, so a reader says that it read none of them. */
 const BARE_NUMBERS = /^\s{0,3}\d{1,3}\.\d{1,3}(?:\s{0,3}[,;]\s{0,3}\d{1,3}\.\d{1,3}){0,8}\s{0,3}(?:ppm\s{0,3})?$/;
@@ -505,6 +523,10 @@ export function plainReport(textIn: string, /** Whether a text with no heading i
       .replace(LITERATURE_IN_DETAILS, (_w: string, own: string, count: string | undefined) => (count && !/\d\s?H(?![A-Za-z])/.test(own) ? `${own}, ${count}` : own))
       .replace(LITERATURE_BRACKET, '$1')
       .replace(REFERENCE_AFTER, '$1')
+      // (the shift the list is referenced to, "21.0 ref. δ 77.16", one alone after the list)
+      .replace(/(\d[.,]\d{1,3}\s{0,3}(?:ppm\s{0,3})?(?:\([^()]{0,60}\)\s{0,3})?)[,;.]?\s{0,3}\(?[Rr]ef(?:\.|erence)?:?\s{0,3}δ\s{0,3}[HC]?\s{0,3}=?\s{0,3}\d{1,3}[.,]\d{1,3}(?:\s{0,3}ppm)?\)?(?=\s{0,3}(?:$|\n|;|\.(?!\d)))/g, '$1')
+      // (the literature's own list in square brackets, "lit. [170.5, 21.0]")
+      .replace(/([^A-Za-z])(?:[Ll]it(?:erature|\.)?(?:\s(?:values?|data|shifts?))?|[Rr]eported):?\s{0,3}\[\s{0,3}\d{1,3}\.\d[^[\]]{0,2000}\]/g, '$1')
       // (a reference's number only after a shift with decimals: "δ 170, 128, lit. 171, 129" has shifts; nor "lit. 170,6", a shift with a decimal comma)
       .replace(REFERENCES, (w: string, pre: string, ref: string | undefined, at: number, all: string) => (ref || /[-‒–—−]\s{0,3}\d/.test(w) || /(?:^|[^\d.])\d{1,3}\.\d{1,3}(?![\d.])[^;\n]{0,80}$/.test(all.slice(Math.max(0, at - 90), at)) || (!/\d,\d/.test(w) && /(?:^|[^\d.,])\d{1,3},\d{1,2}(?![\d.,]\d?)[^;\n]{0,80}$/.test(all.slice(Math.max(0, at - 90), at))) ? pre + (all[at + w.length] === ':' ? 'lit.' : '') : w))
       .replace(WHOLE_COMPARED, (w: string, shift: string, details: string, whole: string) => (Math.abs(Number(shift.replace(',', '.')) - Number(whole)) <= 4 ? shift + details : w))
