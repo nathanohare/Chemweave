@@ -84,6 +84,7 @@ import { capitalizeName } from '../si/chem-names';
 import { putHtml } from './si-insert';
 import { lookAround } from './si-look';
 import { KEEP_TAGS, SiRichBox, htmlFor, keysNow, selectIn, selectionHasTag, selectionIn, typeInto, type FigureCopy, type PastedFigures } from './si-rich';
+import { TypedTexts, markField, type GivenBack } from './si-typed';
 import { SiTableEditor } from './si-table';
 import { SiFigureEditor } from './si-figure';
 import { asPrinted, pictureMime } from '../render/images';
@@ -249,6 +250,10 @@ export interface SiCard {
   hrms: string;
 }
 
+/** The most of a text shown in a message. */
+const LONG_TEXT = 2000;
+const heldText = (h: Held): string => (h.typed ? h.typed().shown().plain : h.from?.value ?? '');
+
 /** What is kept for one open project: its structures as read, its warnings, its report files as read, its thumbnails, and its saves in order. */
 interface Kept {
   mols: Map<string, string>;
@@ -274,6 +279,10 @@ interface Kept {
   heldCount: number;
   /** A change made on a page with saves of its own could not be written as its tab was left, and is on no page now: said once its tab shows. */
   isLacking: boolean;
+  /** What is typed on its pages with saves of their own and not saved yet. */
+  typed: TypedTexts;
+  /** Its tab is being closed with Don't Save: nothing of it is given back. */
+  isDropped: boolean;
   /** Its figure, table and scheme labels as last worked out (null: not yet), for mentions of ones that are gone. */
   labels: SiLabels | null;
   /** The typed found m/z values that are the calculated ones, when they are too many for chance (null: not). */
@@ -1086,7 +1095,7 @@ export class SiMode {
   private kept(p: SiProject): Kept {
     let k = this.keptOf.get(p);
     if (!k) {
-      k = { mols: new Map(), warnings: new Map(), reportData: new Map(), reportMatches: new Map(), loading: false, thumbs: new Map(), urls: [], queue: Promise.resolve(), failed: 0, held: [], heldCount: 0, isLacking: false, labels: null, typedHrms: null, projectWarnings: [], stale: true, busy: false, timer: 0, undone: new Map() };
+      k = { mols: new Map(), warnings: new Map(), reportData: new Map(), reportMatches: new Map(), loading: false, thumbs: new Map(), urls: [], queue: Promise.resolve(), failed: 0, held: [], heldCount: 0, isLacking: false, typed: this.typedOf(p), isDropped: false, labels: null, typedHrms: null, projectWarnings: [], stale: true, busy: false, timer: 0, undone: new Map() };
       this.keptOf.set(p, k);
       // pages of an attached PDF found to be undrawable (or drawable again) when it was compiled or
       // previewed: the compounds' warnings again, once the compile is done with them (a section's
@@ -1834,6 +1843,7 @@ export class SiMode {
       contentBox: (src) => import('../render/pdf-page').then((m) => m.pictureContentBox(src)),
       inkMap: (src) => import('../render/pdf-page').then((m) => m.pictureInkMap(src)),
       act: (f) => this.act(f, false),
+      saveTyped: this.kept(p).typed.save,
       chosen: (x) => { if (x === this.spectraPage) this.spectraShown(x); },
       openSection: () => this.go({ kind: 'section', id: sectionId }),
       openData: () => this.go({ kind: 'compound', id: c.id }),
@@ -1861,6 +1871,7 @@ export class SiMode {
       chosen: (x) => { if (x === this.schemePage) this.schemeShown(x); },
       // (a scheme page's action as one named step of Undo, after the saves on their way)
       step: (label, f) => this.change(p, label, f),
+      saveTyped: this.kept(p).typed.save,
       whose: (e, mine) => this.whose(p, e, mine, () => {}, false),
       redraw: () => { for (const c of k.children) this.forgetStructure(c); this.shownKey = ''; this.refresh(); },
       renamed: () => { if (this.project === p) this.renderTree(); },
@@ -2637,6 +2648,7 @@ export class SiMode {
     const k = this.kept(p), lost = (): number => k.failed + p.refusals - k.heldCount, was = lost();
     await this.saved(p);
     if (!this.keptOf.has(p)) return;
+    k.typed.look();
     if (lost() > was) k.isLacking = true;
     if (k.isLacking || k.held.length) this.host.notAll?.(p);
     // (its tab shows again already)
@@ -2654,14 +2666,48 @@ export class SiMode {
     this.giveBack(left, isTheirs);
   }
   /** `isTheirs`: another program's version of it is in the project. */
-  private giveBack(left: Held[], isTheirs: boolean): void {
-    if (left.length) this.host.tell?.(`${this.heldTexts(left)} ${isTheirs ? 'was not saved, because another program changed the same thing in the project, and its version was kept' : 'could not be saved in the project'}. Make this change again if you still want it.`);
+  private giveBack(left: Held[], isTheirs: boolean): void { this.giveBackTexts(left.map((h) => ({ text: heldText(h), html: h.typed?.().shown().html, name: '', isTheirs }))); }
+  /** In one message; a text too long for one is given with a button that copies it whole. */
+  private giveBackTexts(texts: readonly GivenBack[]): void {
+    if (!texts.length) return;
+    const said = (most: number): string => {
+      const parts = [false, true].flatMap((theirs) => {
+        const these = [...new Set(texts.filter((x) => x.isTheirs === theirs).map((x) => `${x.name ? `${x.name}: ` : ''}${this.quoted(x.text, most)}`))].join(', ');
+        return these ? [`${these} ${theirs ? 'was not saved, because another program changed the same thing in the project, and its version was kept' : 'could not be saved in the project'}.`] : [];
+      });
+      return `${parts.join(' ')} Make this change again if you still want it.`;
+    };
+    if (!texts.some((x) => x.text.trim().length > LONG_TEXT)) { this.host.tell?.(said(LONG_TEXT)); return; }
+    void askChoice<'copy' | 'close'>('Text Not Saved', said(200), [{ value: 'close', label: 'Close' }, { value: 'copy', label: 'Copy Text', primary: true }], 'close', 'Copy Text copies what you typed in full, to paste it again.').then(async (pick) => {
+      if (pick !== 'copy') return;
+      const html = texts.map((x) => x.html ?? Object.assign(document.createElement('div'), { textContent: x.text }).outerHTML).join('');
+      // (the clipboard could not be used, which was said: the text is still here)
+      if (await this.host.copyRich(texts.map((x) => x.text.trim()).filter(Boolean).join('\n\n'), html) === false) this.giveBackTexts(texts);
+    });
   }
-  private heldTexts(held: Held[]): string {
-    return held.map((h) => { const t = (h.typed ? h.typed().text : h.from?.value ?? '').trim(); return t ? `“${t.length > 2000 ? `${t.slice(0, 2000)}…` : t}”` : 'A text you emptied'; }).join(', ');
+  private heldTexts(held: Held[]): string { return held.map((h) => this.quoted(heldText(h))).join(', '); }
+  private quoted(text: string, most = LONG_TEXT): string {
+    const t = text.trim();
+    return t ? `“${t.length > most ? `${t.slice(0, most).replace(/[\uD800-\uDBFF]$/, '')}…` : t}”` : 'A text you emptied';
+  }
+  /** The record of what is typed on the pages of a project with saves of their own. */
+  private typedOf(p: SiProject): TypedTexts {
+    const here = (): Kept | undefined => this.keptOf.get(p);
+    return new TypedTexts({
+      isShown: () => this.project === p,
+      isAsking: () => this.asked === p,
+      // (a save that ends can start another; not waited for without end while someone types on)
+      quiet: async () => { for (let n = 0, q: Promise<void> | undefined; n < 5 && q !== here()?.queue; n++) { q = here()?.queue; await q; await new Promise((r) => { setTimeout(r, 0); }); } },
+      giveBack: (texts) => {
+        const k = here();
+        if (!k || k.isDropped) return;
+        this.host.notAll?.(p);
+        this.giveBackTexts(texts);
+      },
+    });
   }
   /** The project's tab closed with Don't Save: what could not be written goes too. */
-  dropHeld(p: SiProject): void { const k = this.kept(p); k.held = []; k.isLacking = false; }
+  dropHeld(p: SiProject): void { const k = this.kept(p); k.held = []; k.isLacking = false; k.isDropped = true; }
 
   private dictFor: SiProject | null = null;
   /** The project's dictionary.txt, for the spelling and formatting checks (read again after a change, or Undo). */
@@ -3614,11 +3660,14 @@ export class SiMode {
     this.tableChosen(null);
     this.figureChosen(null);
     this.xrayShown(null);
+    const attachWas = this.attachPage;
     this.attachShown(null);
     this.schemeShown(null);
     this.spectraShown(null);
     const frontWas = this.front;
     this.front = null;
+    // (its spacing boxes, on the ribbon, go with it)
+    this.ribbon.querySelector<HTMLElement>('[data-si-cover-spacing]')?.replaceChildren();
     this.coverShown(keep === 'cover' && this.pick.kind === 'project');
     // (the reference list's Edit and Delete act on the reference picked on the References page)
     for (const b of this.ribbon.querySelectorAll<HTMLButtonElement>('[data-si="ref-edit"], [data-si="ref-delete"]')) b.disabled = this.pick.kind !== 'references';
@@ -3679,10 +3728,10 @@ export class SiMode {
           try {
             // (characters typed before the page was drawn again are not lost)
             // (not in the box whose save just failed, with the text that failed: it shows what is saved, rather than saving the same text again and again)
-            const failedHere = this.redrawFailed?.input === was && this.redrawFailed.value === wasText?.value || (!!was && !!wasText && !!frontWas?.wasRefused(was, wasText.value));
+            const failedHere = this.redrawFailed?.input === was && this.redrawFailed.value === wasText?.value || (!!was && !!wasText && !!(frontWas?.wasRefused(was, wasText.value) || attachWas?.wasRefused(was, wasText.value)));
             // (nor in one only clicked in: it shows what is saved now, which another program or person may have changed)
             const isTyped = !!was && this.drawnAs.get(was) !== wasText?.value;
-            if (wasText && isTyped && back.value !== wasText.value && !failedHere) { back.value = wasText.value; back.dispatchEvent(new Event('input', { bubbles: true })); }
+            if (wasText && isTyped && back.value !== wasText.value && !failedHere) { const field = (was as HTMLElement).dataset.siTyped; if (field) markField(back, field); back.value = wasText.value; back.dispatchEvent(new Event('input', { bubbles: true })); }
             // (the caret where it was in the same text, else at its end)
             const at = wasText && wasText.value === back.value && wasText.from !== null && wasText.to !== null ? [wasText.from, wasText.to] : [back.value.length, back.value.length];
             back.setSelectionRange(at[0], at[1]);
@@ -3697,6 +3746,8 @@ export class SiMode {
     this.liveIdle();
     this.lastPageKind = this.pick.kind;
     void this.readLabels();
+    // (what could not be saved on the page that was here)
+    this.kept(p).typed.look();
   }
 
   private projectPage(out: HTMLElement): void {
@@ -3733,6 +3784,7 @@ export class SiMode {
       },
       redraw: () => { this.shownKey = ''; this.refresh(); },
       whose: (e, box) => this.whoseBox(p, e, box),
+      saveTyped: this.kept(p).typed.save,
       saved: () => { this.sayLeftUndone(p); if (p.tookOutside()) this.showOutside(p); },
     });
     this.front = front;
@@ -3908,6 +3960,7 @@ export class SiMode {
       const page = new SiAttachmentPage({
         project: p, section: s, flash: (m, ms) => this.host.flash(m, ms), pickFiles: (l, x) => this.host.pickFiles(l, x),
         change: (label, f) => this.change(p, label, f),
+        saveTyped: this.kept(p).typed.save,
         pdfPages: (b) => import('../render/pdf-page').then((m) => m.pdfPages(b)),
         redraw: () => { this.shownKey = ''; this.refresh(); },
       });
@@ -4156,6 +4209,7 @@ export class SiMode {
       cellsBeside: (t) => this.tables.reduce((n, e) => n + (e === t ? 0 : e.size), 0),
       flash: (m) => this.host.flash(m),
       whose: (e, box) => this.whoseBox(p, e, box),
+      saveTyped: this.kept(p).typed.save,
       label: this.label,
       mentionable: this.mentionable,
       pickFiles: (l, x) => this.host.pickFiles(l, x),
@@ -4501,6 +4555,7 @@ export class SiMode {
       redraw: () => { this.shownKey = ''; this.refresh(); },
       copyRich: (t, h) => this.host.copyRich(t, h),
       change: (f, label = 'Edit') => this.change(p, label, f),
+      saveTyped: this.kept(p).typed.save,
     });
     this.xrayPage = page;
     out.append(page.el);
@@ -7405,7 +7460,7 @@ export class SiMode {
   /** Whether the person is being asked whose version of something in the project stays. */
   isAskingOf(p: SiProject): boolean { return this.asked === p; }
   /** Something typed here was changed by another program too, and not saved: whose version stays is the person's to say. Cancel: what was typed in a text stays in its box, unsaved (`isText`); a field shows what is saved. */
-  private whose(p: SiProject, e: ChangedOutsideError, mine: () => void, theirs: () => void, isText = true, cancelled?: () => void): void {
+  private whose(p: SiProject, e: ChangedOutsideError, mine: () => void, theirs: () => void, isText = true, cancelled?: () => void, unkept?: () => void, given?: () => void): void {
     // (said, not answered: the next save of it is refused again, and asks)
     if (this.asked) {
       p.asking(e);
@@ -7421,11 +7476,12 @@ export class SiMode {
       ], 'cancel', `File: ${e.path}. Replace the File saves it as this project has it, with your change; what the other program changed in it is lost (Undo brings the file back). ${isText ? cancel : 'Cancel saves nothing.'}`)
       : askChoice<'cancel' | 'theirs' | 'mine'>('Changed by Another Program', 'What you changed here was also changed in the project’s folder by another program since it was read. Whose version do you want to keep?', [
         { value: 'cancel', label: 'Cancel' }, { value: 'theirs', label: 'Use the Other Version' }, { value: 'mine', label: 'Keep Mine', primary: true, careful: true },
-      ], 'cancel', `File: ${e.path}. Keep Mine replaces the other version (Undo brings it back). Use the Other Version drops ${isText ? 'what you typed' : 'your change'}. ${cancel}`)).finally(() => { this.asked = null; }).then((pick) => {
+      ], 'cancel', `File: ${e.path}. Keep Mine replaces the other version (Undo brings it back). Use the Other Version drops ${isText ? 'what you typed' : 'your change'}. ${cancel}`)).finally(() => { this.asked = null; this.keptOf?.get(p)?.typed.look(); }).then((pick) => {
+      if (pick === 'theirs') given?.();
       // (Cancel in a field leaves the other version too)
       if (pick === 'theirs' || (pick === 'cancel' && !isText)) p.takeTheirs(e);
       // (another tab shows by now: nothing can be written from here)
-      if (pick === 'cancel' || (pick === 'mine' && this.project !== p)) cancelled?.();
+      if (pick === 'cancel' || (pick === 'mine' && this.project !== p)) (cancelled ?? unkept)?.();
       if (this.project !== p || pick === 'cancel') return;
       if (pick === 'mine') { p.keepMine(e); mine(); } else theirs();
     });
@@ -7433,7 +7489,15 @@ export class SiMode {
   /** `cancelled`: the box is gone from the page, so Cancel can't leave the text in it. */
   private whoseBox(p: SiProject, e: ChangedOutsideError, box: SiRichBox, cancelled?: () => void): void {
     box.unsaved();
-    this.whose(p, e, () => box.commit(), () => { box.giveUp(); this.kept(p).stale = true; this.shownKey = ''; this.refresh(); }, true, cancelled);
+    const field = box.el.dataset.siTyped;
+    const isGone = (): boolean => this.project !== p || !box.el.isConnected;
+    // (its text is in the record of what is typed: given back once nothing is asked)
+    const back = (): void => { if (isGone()) p.takeTheirs(e); };
+    if (!cancelled && isGone()) {
+      if (this.asked) { p.asking(e); return; }
+      cancelled = back;
+    }
+    this.whose(p, e, () => box.commit(), () => { box.giveUp(); this.kept(p).stale = true; this.shownKey = ''; this.refresh(); }, true, cancelled, back, () => { box.giveUp(); if (field) this.kept(p).typed.forget(field); });
   }
 
   /** What a change that was made left undone, until it is said: with the command's own message, or alone when it has none. */
