@@ -179,7 +179,7 @@ export const autoArrowGap = (bondLength: number): number => CLEAR * bondLength;
 export const ARROW_GAP_MAX = 20;
 
 /** Rules for curved arrows set in Settings: whether one may start from a minus charge where no lone pair is drawn. */
-export const arrowRules = { fromMinus: false };
+export const arrowRules: { fromMinus: boolean; /** Where the curved arrows that shift a ring's double bonds round go where there is room (ring-arrows.ts). */ ring: 'inside' | 'outside' } = { fromMinus: false, ring: 'inside' };
 
 /** A lone pair symbol's size as symbolSpot counts it, and how far each dot is from its middle, in points. */
 export const PAIR_SIZE = 2.6;
@@ -992,6 +992,12 @@ function offBond(doc: Doc, e: PushEnd): [Vec, Vec] {
 /** The space between a bond's line and an arrow that starts from it: enough to see (Settings can set it), but near enough that the arrow is still read as the bond's (pushEndAt). */
 const bondGap = (L: number): number => Math.min(0.2 * L, arrowGaps.start ?? 0.13 * L);
 
+/** Either side of a bond's middle as drawn: the way there, and where an arrow from the bond starts and one to it ends. */
+export function besideBond(doc: Doc, m: Measure, id: number): { way: Vec; start: Vec; head: Vec }[] {
+  const e = { kind: 'bond', id } as const, heads = arrowHeads(doc, m, e, null);
+  return arrowStarts(doc, m, e, { x: 0, y: 0 }, { x: 0, y: 0 }, null, []).map((s, k) => ({ way: s.out!, start: s.at, head: heads[k].at }));
+}
+
 /** How far from the middle of a lone pair (or sign) `size` across an arrow starts; from a single electron's dot (0) past its edge by as much as from a bond's line, or the arrow hides it. */
 const pairGap = (doc: Doc, size: number): number => {
   const L = doc.style.bondLength, edge = size ? size / 2 : RADICAL_DOT;
@@ -1207,7 +1213,7 @@ function arrowsCrossed(doc: Doc, line: Vec[], self?: number): number {
 }
 
 /** How many bonds of the atoms at an arrow's ends its line crosses (the one it starts beside too). */
-function crossings(doc: Doc, own: Set<number>, line: Vec[]): number {
+export function crossings(doc: Doc, own: Set<number>, line: Vec[]): number {
   const seen = new Set<number>();
   let n = 0;
   for (const id of own) for (const bid of doc.adj.get(id) ?? []) {

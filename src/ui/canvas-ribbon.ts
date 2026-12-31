@@ -136,13 +136,14 @@ export const CANVAS_TABS: RibbonTab[] = [
         ] },
       ] },
       { name: 'Diagrams', items: [
-        { fly: 'diagrams', label: 'Diagrams', icon: 'energy-diagram', pane: 'templates', tip: 'Diagrams: energy diagrams, MO and d-orbital diagrams, Newman projections and torsional charts', items: [
+        { fly: 'diagrams', label: 'Diagrams', icon: 'energy-diagram', pane: 'templates', tip: 'Diagrams: energy diagrams, MO and d-orbital diagrams, Newman projections, chair conformations and torsional charts', items: [
           { head: 'Energy and Electronic Structure' },
           t('energy-diagram', 'Energy Diagram', 'energy', 'Energy Diagram: a reaction energy diagram; drag its levels into place or type their energies', 'Pathways and barriers'),
           t('mo-diagram', 'MO Diagram', 'mo', 'MO Diagram: atomic and molecular orbitals with electron filling', 'Diatomic and polyatomic'),
           t('d-orbital-splitting', 'd-Orbital Splitting', 'dsplit', 'd-Orbital Splitting: metal d-orbital splitting across coordination geometries', 'Crystal and ligand fields', undefined, '<i>d</i>-Orbital Splitting'),
           { head: 'Conformations' },
           t('newman-projection', 'Newman Projection', 'newman', 'Newman Projection: the selected single bond viewed down the bond axis or as a sawhorse', 'Newman and sawhorse'),
+          t('chair-conformations', 'Chair Conformations', 'chairs', 'Chair Conformations: both chairs of the selected cyclohexane ring, what each one costs and which is more stable', 'Axial and equatorial'),
           t('torsion-chart', 'Torsional Energy Chart', 'torsion', 'Torsional Energy Chart: the energy of rotation about the selected single bond', 'Dihedral rotation scan'),
         ] },
       ] },

@@ -274,7 +274,7 @@ export const COMMAND_NAMES: Record<string, string> = {
   'turn-ccw-15': 'Rotate 15° Counterclockwise', 'turn-cw-15': 'Rotate 15° Clockwise',
   'rotate-dialog': 'Rotate by an Angle…', scale: 'Scale…',
   'attach-wavy': 'Attachment Point: Wavy Bond', 'attach-star': 'Attachment Point: Star', 'attach-numbered': 'Attachment Point: Numbered', 'attach-bead': 'Attachment Point: Polymer Bead', 'h-dot': 'H-Dot', 'h-dash': 'H-Dash', 'attach-remove': 'Remove Attachment Point',
-  'turn-3d': '3-D Rotation…', 'flatten-3d': 'Flatten (Forget 3-D Depth)', 'newman-projection': 'Newman Projection…', 'edit-newman': 'Edit Newman Projection…', 'unlink-newman': 'Unlink from Structure', 'torsion-chart': 'Torsional Energy Chart…', 'edit-torsion': 'Edit Torsional Energy Chart…', 'copy-torsion-data': 'Copy Chart Data',
+  'turn-3d': '3-D Rotation…', 'flatten-3d': 'Flatten (Forget 3-D Depth)', 'newman-projection': 'Newman Projection…', 'chair-conformations': 'Chair Conformations', 'edit-newman': 'Edit Newman Projection…', 'unlink-newman': 'Unlink from Structure', 'torsion-chart': 'Torsional Energy Chart…', 'edit-torsion': 'Edit Torsional Energy Chart…', 'copy-torsion-data': 'Copy Chart Data',
   'depth-shading': 'Depth Shading', 'depth-shading-settings': 'Depth Shading Settings…',
   'reaction-right': 'Reaction: Arrow and Copy to the Right', 'reaction-left': 'Reaction: Arrow and Copy to the Left',
   'reaction-down': 'Reaction: Arrow and Copy Below', 'reaction-up': 'Reaction: Arrow and Copy Above',

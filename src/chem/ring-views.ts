@@ -1144,6 +1144,16 @@ function axialFace(sh: Shape, ps: number[], i: number): number {
 }
 
 /**
+ * The conformer a ring is drawn as: which face (by the ring's own order) its first atom's axial bond is on,
+ * each next atom's being the other way. Null for a ring not drawn as a chair.
+ */
+export function drawnChair(doc: Doc, vr: ViewRing): 1 | -1 | null {
+  const { view, fit } = viewNow(doc, vr);
+  const sh = view === 'chair' || view === 'chair-flip' ? shapeOf(view) : null;
+  return sh && fit.misfit < FITS ? (axialFace(sh, fit.pos, 0) > 0 ? 1 : -1) : null;
+}
+
+/**
  * A chair walked one place round: every ring atom moves on to about where its neighbour was, in
  * the same chair. Its axial bonds stay axial and its equatorial ones equatorial, so the picture
  * turns but the conformer stays; that takes the mirror-image drawing of the chair (one place on,

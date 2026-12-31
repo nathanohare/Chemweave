@@ -106,7 +106,7 @@ describe('Canvas ribbon flyouts', () => {
     expect(moveIn(tiles, 1, 'ArrowRight', false)).toBeNull();
   });
 
-  it('Diagrams is a categorized pane of five chemistry picture cards with subtitles (no SmartArt Diagram); the drawing code draws what it can when it first opens; a pick inserts', () => {
+  it('Diagrams is a categorized pane of six chemistry picture cards with subtitles (no SmartArt Diagram); the drawing code draws what it can when it first opens; a pick inserts', () => {
     rb.pick('insert');
     const pane = menuOf('diagrams');
     expect(pane.classList.contains('cr-tpl-pane')).toBe(true);
@@ -122,6 +122,7 @@ describe('Canvas ribbon flyouts', () => {
       'MO Diagram',
       'd-Orbital Splitting',
       'Newman Projection',
+      'Chair Conformations',
       'Torsional Energy Chart',
     ]);
     expect(pane.querySelector('[data-cmd="insert-diagram"]')).toBeNull();

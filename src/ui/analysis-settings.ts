@@ -45,7 +45,7 @@ export function analysisSettingsAt(at: 'rows' | 'descriptors' | 'calculator'): v
 const nameOf = (p: AnalysisPrefs, key: string) => ROW_NAMES[key] ?? DESC_NAMES[key] ?? (calcOf(p, key) ? calcName(calcOf(p, key)!) : key);
 
 /** The lines a row can put in the ribbon box (not the name or the sections). */
-const ribbonChoices = (p: AnalysisPrefs) => p.rows.map((r) => r.key).filter((k) => k !== 'name' && k !== 'stereo' && k !== 'cas' && !SECTION_ROWS.includes(k));
+const ribbonChoices = (p: AnalysisPrefs) => p.rows.map((r) => r.key).filter((k) => k !== 'name' && k !== 'stereo' && k !== 'chair' && k !== 'cas' && !SECTION_ROWS.includes(k));
 
 /** Settings ▸ Analysis. Resolves once the page is saved or closed. */
 export function analysisSettingsPage(host: AnalysisSettingsHost): Promise<void> {
