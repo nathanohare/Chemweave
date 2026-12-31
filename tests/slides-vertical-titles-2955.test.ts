@@ -4,6 +4,7 @@
 // slide master's title, which runs another way, is moved.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { applyBase, Doc, type Caption } from '../src/model';
+import { slideOutline } from '../src/deck/outline';
 import { layoutText, PPT_SINGLE } from '../src/text/layout';
 import { turnAbout } from '../src/geom';
 import { Deck, decorShapes, placeholderRect, turnedRect } from '../src/deck/deck';
@@ -232,6 +233,7 @@ describe('a title that runs down or up', () => {
     const c = title(host), base = host.textStyles!.title!, wide = (t: string, s: number) => t.length * 0.5 * s;
     const lay = layoutText({ ...c, runs: applyBase(c.runs, base), single: PPT_SINGLE }, base.size!, wide);
     expect(lay.lines.map((l) => l.pieces.map((p) => p.text).join('')).join('')).toBe('CuCl2 synthesis');
+    for (const l of lay.lines) expect(l.pieces.reduce((n, p) => n + p.w, 0)).toBeLessThanOrEqual(c.wrap! + 0.01);
     for (const l of lay.lines) for (const p of l.pieces) for (const x of [p.x, p.x + p.w]) {
       const at = turnAbout({ x: c.x + x, y: c.y + l.y }, c, c.rot ?? 0);
       expect(at.y).toBeGreaterThanOrEqual(0);
@@ -244,7 +246,7 @@ describe('a title that runs down or up', () => {
     const lay = layoutText({ runs: [{ text: 'synthesis' }], justify: 'left', wrap: 20, ph: 'title' }, 10, (t, s) => t.length * 0.5 * s);
     expect(lay.lines).toHaveLength(1);
   });
-  it('two text boxes one over the other keep their places on another slide size when one runs up', () => {
+  for (const tilt of [0, 5, 180]) it(`two text boxes one over the other keep their places on another slide size when one runs up${tilt ? `, tilted ${tilt}°` : ''}`, () => {
     const { host, d } = start();
     d.setLayout('two-content');
     const bodies = () => [...host.captions.values()].filter((c) => c.ph === 'body');
@@ -259,6 +261,11 @@ describe('a title that runs down or up', () => {
     const [top, low] = bodies().sort((p, q) => p.y - q.y);
     host.edit('Type', () => { host.updateCaption(top.id, { runs: [{ text: 'Upper' }] }); host.updateCaption(low.id, { runs: [{ text: 'Lower' }] }); });
     turn(host, 'vert270', host.captions.get(top.id)!);
+    if (tilt) {
+      const c = host.captions.get(top.id)!, r = turnedRect(c, host.textStyles?.body), mid = { x: (r.x1 + r.x2) / 2, y: (r.y1 + r.y2) / 2 };
+      host.edit('Rotate', () => host.updateCaption(c.id, { ...turnAbout(c, mid, tilt), rot: (c.rot ?? 0) + tilt }));
+    }
+    expect(slideOutline(host).body?.[0].text).toBe('Upper');
     d.setSize({ w: 720, h: 540 });
     const at = (t: string) => { const c = bodies().find((x) => x.runs[0]?.text === t)!; return turnedRect(c, host.textStyles?.body).y1; };
     expect(at('Upper')).toBeLessThan(at('Lower'));
