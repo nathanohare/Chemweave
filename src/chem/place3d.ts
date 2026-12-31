@@ -7,6 +7,7 @@
 
 import type { Doc } from '../model';
 import { bracketedCopy, followBrackets } from './bracket-refit';
+import { bondRoom } from './bond-room';
 import { layerByDepth } from './crossing';
 import { ringsThroughBond } from './aromatic';
 import { haworthFaces } from './haworth';
@@ -68,7 +69,7 @@ export function placeView(doc: Doc, map: number[], view: [number, number, number
   for (const [id, [x, y, z]] of pairs) {
     const px = cx + (x - mx) * s, py = cy - (y - my) * s, depth = (z - mz) * s * near;
     // ChemDraw's xyz has the reader at −z
-    doc.updateAtom(id, { x: px, y: py, depth, xyz: [px, py, -depth] });
+    doc.updateAtom(id, { x: px, y: py, depth, nudge: undefined, xyz: [px, py, -depth] });
   }
   for (const h of sugars) for (const id of h.edge) doc.updateBond(id, { display: 'solid' });
   const centres = wedgeCentres(doc, at.keys());
@@ -89,6 +90,7 @@ export function placeView(doc: Doc, map: number[], view: [number, number, number
     const mark = up > 0 ? 'dot' : 'dash';
     if (Math.abs(up) > 1e-9 && a.hDot !== mark) doc.updateAtom(id, { hDot: mark });
   }
+  for (const [id, p] of bondRoom(doc, at.keys())) doc.updateAtom(id, p);
   followBrackets(doc, bracketed, { turned: true });
   layerByDepth(doc, at.keys());
   return { unshown, ...(otherAxis ? { otherAxis } : {}) };

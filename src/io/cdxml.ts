@@ -32,6 +32,7 @@ import { fragRef } from './kept-refs';
 import { renameOldTorsionCharts, Doc, Atom, Bond, BondDisplay, TextRun, Arrow, Shape, Entity, Kind, StereoLabel, Caption, StepRoles, MorphStep, CHIRAL_FLAGS, keptKey, keptElementId, PARTIAL, PAPER, fileOrderShown, type Pin, type ArrowTextLook, type ArrowKind, type OrbitalTag, type PictureFx, type ShapeMath, type Media, type HighlightStyle } from '../model';
 import { TEXT_TAG, parseTextTag, runsFromChemDraw } from '../text/chemdraw-text';
 import { readPageTag } from '../page-grid';
+import { cleanIgnoredText, cleanTypesOff, readIgnored } from '../warnings/control';
 import { cleanAnswers, DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
 import { elementNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetalLabel, SYMBOLS } from '../chem/elements';
 import { addFileNicknames, atomLabelGraph, fileLabelZ, labelGraph, smilesHasStereo, hydronium, labelBonds, labelDir, labelLook, labelSpec, layoutLabel, loneHydrogenFirst } from '../chem/labels';
@@ -439,6 +440,20 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       if (own) doc.style.pasteAnswers = own;
     } catch { /* not ours to read */ }
   }
+  const off = pg && ownTagOf(pg, WARNINGS_OFF_TAG)?.getAttribute('Value');
+  if (off) {
+    try {
+      const types = cleanTypesOff(JSON.parse(off));
+      if (types) doc.style.warningsOff = types;
+    } catch { /* not ours to read */ }
+  }
+  const slips = pg && ownTagOf(pg, TEXT_IGNORED_TAG)?.getAttribute('Value');
+  if (slips) {
+    try {
+      const list = cleanIgnoredText(JSON.parse(slips));
+      if (list) doc.style.textIgnored = list;
+    } catch { /* not ours to read */ }
+  }
   const pb = pts(pg?.getAttribute('BoundingBox') ?? null);
   const poster = pg?.getAttribute('DrawingSpace') === 'poster';
   // (only a poster's: another page's isn't used, so one extremely large moves nothing)
@@ -648,7 +663,7 @@ function innerCharges(frag: Element): [number, number, boolean][] {
       const charge = n.hasAttribute('Charge') || !inner ? num(n, 'Charge', 0)
         : kids(inner).reduce((q, k) => q + (k.nodeName === 'n' ? num(k, 'Charge', 0) : 0), 0);
       const extra: Partial<Atom> = { id, charge, isotope: num(n, 'Isotope', 0) };
-      if (n.getAttribute('IgnoreWarnings') === 'yes') extra.ignoreWarnings = true;
+      Object.assign(extra, ignoredOf(n));
       const xyz = pts(n.getAttribute('xyz'));
       if (xyz.length === 3 && xyz.every(Number.isFinite)) extra.xyz = xyz as [number, number, number];
       const rad = n.getAttribute('Radical');
@@ -929,7 +944,7 @@ function innerCharges(frag: Element): [number, number, boolean][] {
       // dashed aromatic bond (as ChemDraw saves one, though it reads Order 2 with Display2 Dash the same way)
       if (ord === '1.5' && d2 !== 'Dash') extra.plain = true;
       if (line2) extra.line2 = line2;
-      if (b.getAttribute('IgnoreWarnings') === 'yes') extra.ignoreWarnings = true;
+      Object.assign(extra, ignoredOf(b));
       if (b.getAttribute('ShowBondStereo') === 'yes') extra.showStereo = true;
       // the label characters the bond meets (counted from 0; 0 is the default), with their atoms
       const ba = num(b, 'BeginAttach', 0), ea = num(b, 'EndAttach', 0);
@@ -1122,7 +1137,7 @@ function innerCharges(frag: Element): [number, number, boolean][] {
     else if (lineHeight === undefined && (lh === null || lh === 'variable')) extra.inkLines = true;
     const attach = attachFromTag(kids(t).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === ATTACH_TAG)?.getAttribute('Value') ?? null);
     if (attach) extra.attach = attach;
-    if (kids(t).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === IGNORE_TAG)) extra.ignoreWarnings = true;
+    Object.assign(extra, readIgnored(ownTagOf(t, IGNORED_TAG)?.getAttribute('Value'), !!ownTagOf(t, IGNORE_TAG)));
     if (kids(t).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === RESULTS_TAG)) extra.results = true;
     // read as chemistry or as text: as set here by hand, else ChemDraw's Interpret Chemically
     // (text it interprets that this program wouldn't read by itself is kept as Chemical)
@@ -2923,6 +2938,12 @@ export const ARROW_TEXT_TAG = 'Chem Illustrator arrows';
 export const MAP_LOOK_TAG = 'Chem Illustrator map numbers';
 /** The file's own answers when a structure is pasted (PasteAnswers), as JSON on the page: only this program reads it. */
 export const ANSWERS_TAG = 'Chem Illustrator paste answers';
+/** The types of warnings turned off for the file (DocStyle.warningsOff), as JSON on the page: only this program reads it. */
+export const WARNINGS_OFF_TAG = 'Chem Illustrator warnings off';
+/** The slips in the file's text that are ignored (DocStyle.textIgnored), as JSON on the page: only this program reads it. */
+export const TEXT_IGNORED_TAG = 'Chem Illustrator ignored text';
+/** On an atom, bond or text box: which of its warnings are ignored (warnings/control.ts, ignoredTag). */
+export const IGNORED_TAG = 'ci-ignored';
 /** On a MultiAttachment node: its π-system drawn in Kekulé form rather than delocalized (only this program reads it). */
 export const KEKULE_TAG = 'Chem Illustrator Kekule';
 /** A variable attachment's ring, whose middle it sits at: {ring: node ids, seen: {attachments: the Attachments written beside it}}. */
@@ -3122,10 +3143,13 @@ export function encodeTags(root: Element): void {
 }
 
 /** This program's tags for the whole page (ChemDraw drops tags kept on the page itself). */
-const PAGE_LEVEL_TAGS = (): string[] => [PAGE_TAG, GUIDES_TAG, STACK_TAG, ARROW_TEXT_TAG, MAP_LOOK_TAG, ANSWERS_TAG];
+const PAGE_LEVEL_TAGS = (): string[] => [PAGE_TAG, GUIDES_TAG, STACK_TAG, ARROW_TEXT_TAG, MAP_LOOK_TAG, ANSWERS_TAG, WARNINGS_OFF_TAG, TEXT_IGNORED_TAG];
 
 /** An element's own tag of a name. */
 const ownTagOf = (e: Element, name: string) => kids(e).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === name) ?? null;
+
+/** Which of an atom's or bond's warnings are ignored: this program's tag, with ChemDraw's IgnoreWarnings. */
+const ignoredOf = (e: Element) => readIgnored(ownTagOf(e, IGNORED_TAG)?.getAttribute('Value'), e.getAttribute('IgnoreWarnings') === 'yes');
 
 /** A step's arrow elements: the ones it names, and the arrows that took their place. */
 function stepArrows(st: Element, byId: Map<string, Element>): Element[] {

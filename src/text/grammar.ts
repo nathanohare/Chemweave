@@ -6,7 +6,12 @@
 
 import { notAfter } from '../regex-behind';
 
+/** What each check finds. */
+export const GRAMMAR_KINDS = ['repeated', 'spaces', 'space-before', 'article', 'small-letter'] as const;
+export type GrammarKind = (typeof GRAMMAR_KINDS)[number];
+
 export interface GrammarIssue {
+  kind: GrammarKind;
   start: number;
   end: number;
   message: string;
@@ -21,6 +26,11 @@ const A_WORDS = /^(?:uni|use|usu|uti|ura|uro|eu|one\b|once|ewe|U[.-]|UV|US\b)/i;
 const UN_I = /^un(?:ideal|identif|idiom|ignit|illumin|illustr|imagin|impair|imped|implement|import|impos|impregn|impress|improv|incorporat|indent|index|infect|influenc|inform|inhabit|inhibit|initiat|inject|inspect|inspir|instal|instruct|insulat|insur|integrat|intelligi|intend|intent|interest|interpret|interrupt|intuitiv|invit|involv|iodinat|ironed|irradiat|isolat|isomeri[sz]|issued|italic|itemi)/i;
 /** Abbreviations read as a word ("a MOF") or letter by letter ("an MOF"), so either article is left; and unionized, which is union-ized or un-ionized. */
 const EITHER = /^(?:(?:MOF|HOF|MIL|HOMO|LUMO|SOMO|SUMO|NASA|NATO|HATU|HEPES|MIDA|MOPS|MES|MALDI|NOESY|ROESY|RAFT|ROMP|FRET|FISH|SAM|SAR|SIM|SIMS|SMILES|SMARTS|SQUID|LASER|LASSO|LED|HAT|SET|MOM|MEM|NICS|SAXS|SERS|HAADF|RAM|ROM|REACH|SHELX[A-Z]*|SADABS|SALEN)s?(?![\p{L}])|unioni[sz])/u;
+/**
+ * Others said either way: capitals with a vowel after a letter whose name starts with one ("a FASTA", "an MRI"), small letters
+ * without a vowel ("an sp³", "a mL"), and formulas and symbols with a capital inside ("an SiMe₂", "a NaCl").
+ */
+const READ_EITHER_WAY = /^(?:[FHLMNRSX][B-DF-HJ-NP-TV-Z]*[AEIOU][A-Z]*(?![\p{Ll}])|[b-df-hj-np-tv-xz]+(?!\p{Ll})|(?![AEIO])\p{Lu}\p{Ll}+\p{Lu})/u;
 /** Vowel sounds at the start of a word (ASCII, accented Latin including Å, Angstrom sign, and Greek vowel letters). */
 const VOWEL_START = /^[aeiouàáâãäåæèéêëìíîïòóôõöøùúûüαεηιουω\u212b]/iu;
 /** Words after a full stop that don't start a sentence. */
@@ -36,19 +46,19 @@ export function grammarIssues(text: string): GrammarIssue[] {
   for (const m of text.matchAll(/[\p{L}\p{M}\d_]+/gu)) {
     const word = m[0], w = word.toLowerCase(), end = m.index! + word.length;
     if (!was || was.word.toLowerCase() !== w || /[\d_]/.test(word) || !/^\s+$/.test(text.slice(was.end, m.index!))) { was = { word, end }; continue; }
-    if (!['had', 'that', 'is', 'do', 'bye', 'very'].includes(w) && (word.length > 1 || w === 'a')) out.push({ start: was.end, end, message: `“${was.word}” twice`, fix: '' });
+    if (!['had', 'that', 'is', 'do', 'bye', 'very'].includes(w) && (word.length > 1 || w === 'a')) out.push({ kind: 'repeated', start: was.end, end, message: `“${was.word}” twice`, fix: '' });
     // (a word three times is one pair)
     was = null;
   }
   // two or more spaces between words
   for (const m of text.matchAll(/(\S)( {2,})(?=\S)/g)) {
     const start = m.index! + 1;
-    out.push({ start, end: start + m[2].length, message: 'More than one space between words', fix: ' ' });
+    out.push({ start, end: start + m[2].length, kind: 'spaces', message: 'More than one space between words', fix: ' ' });
   }
   // a space before a full stop, comma, semicolon or colon (not "…" or a decimal like " .5")
   for (const m of text.matchAll(/(\p{L})( +)([.,;:])(?=\s|$)/gu)) {
     const start = m.index! + m[1].length;
-    out.push({ start, end: start + m[2].length, message: `Space before “${m[3]}”`, fix: '' });
+    out.push({ start, end: start + m[2].length, kind: 'space-before', message: `Space before “${m[3]}”`, fix: '' });
   }
   // "a" or "an" before the wrong sound
   // (not after a letter, hyphen, digit or closing bracket: the A of "Figure 1A" or "(4)A" is a label)
@@ -56,7 +66,7 @@ export function grammarIssues(text: string): GrammarIssue[] {
     const art = m[1], next = m[2];
     // a capital A inside a sentence is a label ("Compound A is", "Ring A of"), not the article
     if (art === 'A' && !startsSentence(text, m.index!)) continue;
-    if (EITHER.test(next)) continue;
+    if (EITHER.test(next) || (READ_EITHER_WAY.test(next) && !AN_WORDS.test(next))) continue;
     if (/^[A-Z]{2,}/.test(next) && !AN_WORDS.test(next)) {
       // an abbreviation said letter by letter: "an FTIR", "a DFT study" go by the letter's sound
       const vowelSound = /^[AEFHILMNORSX]/.test(next);
@@ -78,11 +88,13 @@ export function grammarIssues(text: string): GrammarIssue[] {
     if (m[1] === '.' && /\d$|\.\p{L}$|\b\p{L}$/u.test(text.slice(Math.max(0, m.index! - 4), m.index!))) continue;
     const word = m[3];
     if (/^(?:n|i|s|t|o|m|p|d|l|cis|trans|syn|anti|endo|exo|tert|sec|iso|neo|rac|meso|ipso|erythro|threo|mCPBA|pH|pKa|mL|mg|mmol|μ)$/.test(word) || /^[a-z][A-Z]/.test(word)) continue;
+    // (a symbol: "λ is the wavelength", "δH 7.26")
+    if (/^[\p{Script=Greek}\u00b5]/u.test(word)) continue;
     const first = Array.from(word)[0];
     const upper = first.toUpperCase();
     if (upper === first) continue;
     const start = m.index! + m[1].length + m[2].length;
-    out.push({ start, end: start + first.length, message: 'A sentence starting with a small letter', fix: upper });
+    out.push({ start, end: start + first.length, kind: 'small-letter', message: 'A sentence starting with a small letter', fix: upper });
   }
   return out.sort((a, b) => a.start - b.start);
 }
@@ -100,5 +112,5 @@ function startsSentence(text: string, at: number): boolean {
 function articleIssue(at: number, art: string, vowel: boolean): GrammarIssue {
   const cap = art[0] === 'A';
   const want = vowel ? (cap ? 'An' : 'an') : cap ? 'A' : 'a';
-  return { start: at, end: at + art.length, message: vowel ? `“${want}” before a vowel sound` : `“${want}” before a consonant sound`, fix: want };
+  return { kind: 'article', start: at, end: at + art.length, message: vowel ? `“${want}” before a vowel sound` : `“${want}” before a consonant sound`, fix: want };
 }

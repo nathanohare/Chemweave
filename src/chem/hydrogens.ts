@@ -1,5 +1,6 @@
 // Showing and hiding hydrogens: terminal methyls written out (CH3 or Me), and H atoms drawn as atoms.
 
+import { spaceOf } from './atom-place';
 import type { Atom, Bond, BondDisplay, Doc, Pin } from '../model';
 import type { Rect, Vec } from '../geom';
 import { angleOf, DEG, dist, distToSegment, dot, fromAngle, normAngle, sub } from '../geom';
@@ -311,7 +312,7 @@ function inSheet(doc: Doc, id: number, n: V3, L: number): { x: number; y: number
   const u: V3 = r > 1e-6 ? [n[1] / r, -n[0] / r, 0] : [1, 0, 0];
   const v: V3 = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
   const angle = (from: Atom, to: Atom) => {
-    const d = [to.x - from.x, to.y - from.y, (to.depth ?? 0) - (from.depth ?? 0)];
+    const p = spaceOf(from), q = spaceOf(to), d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
     return Math.atan2(d[0] * v[0] + d[1] * v[1] + d[2] * v[2], d[0] * u[0] + d[1] * u[1] + d[2] * u[2]);
   };
   const nbrs = doc.neighbors(id), round = nbrs.map((o) => angle(a, o)), at = [...round].sort((p, q) => p - q);
@@ -412,7 +413,9 @@ export function addExplicitHydrogens(doc: Doc, ids: Iterable<number>): number {
     for (let i = 0; i < n; i++) {
       const at = ways?.[i] ? roomAlong(doc, a, ways[i], L) : n3 ? inSheet(doc, id, n3, L) : kept ? { x: a.x + L * kept.way.x, y: a.y + L * kept.way.y, depth: undefined } : clearPlace(doc, id, L);
       const hand = n === 1 && !ways && !n3 && !kept && look === 'solid' ? handWithHydrogen(doc, id) : 0;
-      const h = doc.addAtom(at.x, at.y, 1, { ...style.atom, ...(at.depth === undefined ? {} : { depth: at.depth, xyz: [at.x, at.y, -at.depth] as [number, number, number] }) });
+      // (an atom moved along the page for a bond to show takes its hydrogen with it)
+      const by = a.nudge;
+      const h = doc.addAtom(at.x, at.y, 1, { ...style.atom, ...(at.depth === undefined ? {} : { depth: at.depth, xyz: [at.x - (by?.dx ?? 0), at.y - (by?.dy ?? 0), -at.depth] as [number, number, number], ...(by ? { nudge: { ...by } } : {}) }) });
       doc.addBond(id, h.id, 1, ways?.[i] ? 'solid' : kept?.look ?? (i === 0 ? look : 'solid'), style.bond);
       if (hand) keepHand(doc, id, h.id, hand, L);
       added++;

@@ -82,12 +82,15 @@ function formulaPieces(m: Found): Run[] {
   return (m.groups[0].match(/\d+|[^\d]+/g) ?? []).map((part) => R(part, { valign: /^\d+$/.test(part) ? 'sub' : 'normal' }));
 }
 
+// (what every deuterated name has, looked for first: trying the names at each word of a long text is slow)
+const HYPHEN_D = /[-‐‑–]d/, D_NUMBER = /d\d+[-‐‑–]/;
+
 /** Subscripts in formulas (CDCl3 → CDCl₃, Na2SO4, Et3N) and deuterated solvents (DMSO-d6 → DMSO-d₆). */
 export function formatChemistry(runs: readonly Run[], leave: Leave = NO_WORDS): Run[] {
-  let out = split(runs, (t) => allMatches(DEUTERATED, t).filter((m) => !leftAsTyped(t, m, leave)),
+  let out = split(runs, (t) => (!HYPHEN_D.test(t) ? [] : allMatches(DEUTERATED, t)).filter((m) => !leftAsTyped(t, m, leave)),
     // (the hyphen as written: a non-breaking one stays non-breaking)
     (m) => [R(`${m.groups[1]}${m.groups[0].charAt(m.groups[1].length)}`), R('d', { italic: true }), R(m.groups[2], { valign: 'sub' })]);
-  out = split(out, (t) => allMatches(DEUTERATED_PREFIX, t).filter((m) => !leftAsTyped(t, m, leave)), (m) => [R('d', { italic: true }), R(m.groups[1], { valign: 'sub' }), R(m.groups[0].slice(-1))]);
+  out = split(out, (t) => (!D_NUMBER.test(t) ? [] : allMatches(DEUTERATED_PREFIX, t)).filter((m) => !leftAsTyped(t, m, leave)), (m) => [R('d', { italic: true }), R(m.groups[1], { valign: 'sub' }), R(m.groups[0].slice(-1))]);
   return split(out, (t) => formulaMatches(t, leave.words), formulaPieces);
 }
 

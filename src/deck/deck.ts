@@ -20,6 +20,7 @@ import { scaleTableGeometry } from '../table';
 import { Doc, enhancedCenters, enhancedGroupsFor, sameData, type Atom, Arrow, Caption, Placeholder, TextBase, TextRun, ParaStyle, Contents, Shape, CellMargins, TableCell, TableData, applyBase, isWedge, inBoxDy, putInBox, type BoxText } from '../model';
 import { normDegrees, turnAbout } from '../geom';
 import { ANSWERS_STEP, DocStyle, keepAnswers, type PasteAnswers, ACS_1996, scaleOwnLabels, scaleOwnWidths } from '../style';
+import type { FileChoices } from '../warnings/control';
 import { applyStyle, type RestyleHow } from '../drawing-styles';
 import { freshGroups } from '../editor/groups';
 import { shapeOrder } from '../objects';
@@ -41,6 +42,7 @@ import { deckFormat, refLook, fitEntries, lineGap, mergeReferences, refArea, sli
 import { citeSuper, citeText, findDuplicate, type Reference } from '../document/references';
 import { MASTER_PAGE, masterPageDoc, layoutPageDoc, masterBase, masterBoxes, readMasterPage, readLayoutPage, withLayout, captionLook, pagePlaceholders } from './master-view';
 import { apart } from '../sheet/chart-box';
+import { nudgeOver } from '../chem/atom-place';
 
 /**
  * Settings of the deck as a whole that aren't part of its look: how the slide show runs (Set Up
@@ -1181,7 +1183,7 @@ function scaleContents(d: Doc, from: SlideSize, to: SlideSize, k: number, placeh
     for (const a of [...d.atoms.values()]) {
       // (a 3-D place kept with it, and its depth, go with it as Scale takes them)
       const q = a.xyz && at(a.xyz[0], a.xyz[1]);
-      d.updateAtom(a.id, { ...at(a.x, a.y), s: (a.s ?? 1) * k, ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * k } : {}), ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2] * k] as [number, number, number] } : {}), ...(a.depth !== undefined ? { depth: a.depth * k } : {}), ...scaleOwnLabels(a, k) });
+      d.updateAtom(a.id, { ...at(a.x, a.y), s: (a.s ?? 1) * k, ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * k } : {}), ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2] * k] as [number, number, number] } : {}), ...(a.depth !== undefined ? { depth: a.depth * k } : {}), ...nudgeOver(a, (p) => at(p.x, p.y)), ...scaleOwnLabels(a, k) });
     }
     for (const b of [...d.bonds.values()]) d.updateBond(b.id, { s: (b.s ?? 1) * k, ...scaleOwnWidths(b, k), ...scaleOwnLabels(b, k) });
   }
@@ -1745,8 +1747,9 @@ function followLayout(d: Doc, size: SlideSize, was: { master: Master; layout: La
   }
 }
 
-// (the file's paste answers are no look: a change of them redraws nothing)
-const sameStyle = (a: DocStyle, b: DocStyle) => JSON.stringify({ ...a, name: '', pasteAnswers: undefined }) === JSON.stringify({ ...b, name: '', pasteAnswers: undefined });
+// (the file's paste answers and the warnings off in it are no look: a change of them redraws nothing)
+const NO_LOOK = { pasteAnswers: undefined, warningsOff: undefined, textIgnored: undefined };
+const sameStyle = (a: DocStyle, b: DocStyle) => JSON.stringify({ ...a, name: '', ...NO_LOOK }) === JSON.stringify({ ...b, name: '', ...NO_LOOK });
 
 /**
  * Slide Master view while it is open: the deck's own slides, place and history put aside, and
@@ -3012,10 +3015,19 @@ export class Deck {
 
   /** The deck's own answers when a structure is pasted (Settings, or "don't ask again" in the window that asks), as one step. */
   setPasteAnswers(own: PasteAnswers | undefined): void {
+    this.setOwn(ANSWERS_STEP, { pasteAnswers: own });
+  }
+
+  /** What is kept of the person's choices about the deck's warnings, as one step. */
+  setWarningChoices(own: FileChoices, label: string): void {
+    this.setOwn(label, own);
+  }
+
+  private setOwn(label: string, own: Pick<DocStyle, 'pasteAnswers' | keyof FileChoices>): void {
     const put = (drawing: DocStyle) => { this.master = { ...this.master, drawing }; };
-    const before = this.master.drawing, after = keepAnswers(before, { ...before, pasteAnswers: own });
+    const before = this.master.drawing, after = keepAnswers(before, { ...before, ...own });
     put(after);
-    this.record(ANSWERS_STEP, () => put(before), () => put(after));
+    this.record(label, () => put(before), () => put(after));
   }
 
   /** Start a new deck with this master (your template for new decks). Not undoable. */

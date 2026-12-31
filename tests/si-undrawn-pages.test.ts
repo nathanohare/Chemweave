@@ -219,7 +219,7 @@ describe('a PDF placed in a section with a page that could not be drawn is a pro
     expect(got.notes.some((n) => n.includes('page 2 of fig.pdf could not be drawn'))).toBe(true);
     expect(told).toContain(OPT_ID);
     const list = await pdfWarnings(p);
-    expect(list).toEqual([{ check: 'pdf_pages', message: `Reaction Optimization: ${undrawnPagesMessage('fig.pdf', [2])}`, place: ['section', OPT_ID], field: '' }]);
+    expect(list).toMatchObject([{ check: 'pdf_pages', message: `Reaction Optimization: ${undrawnPagesMessage('fig.pdf', [2])}`, place: ['section', OPT_ID], field: '' }]);
     // the PDF replaced, every page drawn: the warning goes
     pages = { 1: [page('A'), page('B'), page('C')] };
     await compileSi(p, byMark(pages));

@@ -1,6 +1,7 @@
 // Resizing a drawing read from elsewhere (the clipboard, a ChemDraw object in a PowerPoint file)
 // for the document it goes into.
 
+import { nudgeOver } from '../chem/atom-place';
 import { Doc, type Bond, type Contents, type ParaStyle, type Pin, type TableData, type TextRun, scaleInBox } from '../model';
 import { bondWidths, scaleOwnLabels, scaleOwnWidths, type DocStyle } from '../style';
 import { TINY_BOND, typicalLength, type Vec } from '../geom';
@@ -148,7 +149,7 @@ export function scalePasted(src: Doc, to: DocStyle, k: number, toText: Doc['text
         ...at(a), s: rel(a.s, ka), ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * k } : {}),
         // a kept 3-D place and depth grow or shrink with it, as Scale does
         ...(a.xyz ? { xyz: [a.xyz[0] * k, a.xyz[1] * k, a.xyz[2] * k] as [number, number, number] } : {}),
-        ...(a.depth !== undefined ? { depth: a.depth * k } : {}),
+        ...(a.depth !== undefined ? { depth: a.depth * k } : {}), ...nudgeOver(a, at),
         // (its R/S label and number where they have a place of their own; the bonds' E/Z labels below)
         ...scaleOwnLabels(a, k),
       });

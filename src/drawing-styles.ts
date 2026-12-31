@@ -5,6 +5,7 @@
 // converted to points (1 cm = 28.35 pt). Where a guideline leaves a value out, it is scaled
 // from ACS 1996 in proportion to the bond length, and the note says so.
 
+import { nudgeOver } from './chem/atom-place';
 import { Doc, type Arrow, type Atom, type Bond, type Contents, type Shape } from './model';
 import { ACS_1996, bondWidths, clampSchemeDistance, DocStyle, keepAnswers, scaleOwnLabels, SCHEME_LIMITS, type SchemeDistance, type StyleScheme, type TiedLook } from './style';
 import { cleanTiedLook, restyleTied } from './editor/tied-look';
@@ -318,7 +319,7 @@ export function applyStyle(doc: Doc, next: DocStyle, how: RestyleHow, own: reado
           let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
           for (const id of ids) { const a = doc.atoms.get(id)!; x1 = Math.min(x1, a.x); y1 = Math.min(y1, a.y); x2 = Math.max(x2, a.x); y2 = Math.max(y2, a.y); }
           const cx = (x1 + x2) / 2, cy = (y1 + y2) / 2;
-          for (const id of ids) { const a = doc.atoms.get(id)!; doc.updateAtom(id, { x: cx + (a.x - cx) * f, y: cy + (a.y - cy) * f, ...scaleOwnLabels(a, f) }); }
+          for (const id of ids) { const a = doc.atoms.get(id)!; doc.updateAtom(id, { x: cx + (a.x - cx) * f, y: cy + (a.y - cy) * f, ...scaleOwnLabels(a, f), ...(a.depth !== undefined ? { depth: a.depth * f } : {}), ...(a.xyz ? { xyz: [cx + (a.xyz[0] - cx) * f, cy + (a.xyz[1] - cy) * f, a.xyz[2] * f] as [number, number, number] } : {}), ...nudgeOver(a, (p) => ({ x: p.x * f, y: p.y * f })) }); }
           // (an E/Z label placed by hand too, and the R/S labels and numbers above, keep their place beside the structure)
           for (const id of ids) for (const bid of doc.adj.get(id) ?? []) { const b = doc.bonds.get(bid)!; if (b.a1 === id && b.stereoLabel) doc.updateBond(bid, scaleOwnLabels(b, f)); }
           for (const id of brackets) { const s = doc.shapes.get(id)!; doc.updateShape(id, { x1: cx + (s.x1 - cx) * f, y1: cy + (s.y1 - cy) * f, x2: cx + (s.x2 - cx) * f, y2: cy + (s.y2 - cy) * f }); }

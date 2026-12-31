@@ -3,6 +3,7 @@
 // Canvas and other screens: coordinators #2634. One describe for each line of changes/b-screens-2634.md, in its order.
 // (Plumbing tests with invented drawings: which atoms, pictures and settings each command is given, no chemistry value worked out.)
 
+import { spaceOf } from '../src/chem/atom-place';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import ts from 'typescript';
@@ -309,7 +310,7 @@ describe('Tilt Molecule for orbitals on a slide with Lock Structures on', () => 
     const { doc, atoms } = polyene(4), editor = editorOn(doc), said: string[] = [];
     const turned = { apply: (d: Doc) => { d.updateAtom(atoms[0], { depth: 5 }); } };
     const tilt = made<(ids: number[]) => void>(part('function tiltForOrbitals(', '\n}\n'), 'tiltForOrbitals', {
-      doc, editor, flash: (t: string) => said.push(t), LOCKED_WHY: 'locked', sheetTurn: () => turned, clearTurn: () => 0, times: () => null, turnX: () => null, turnZ: () => null,
+      doc, editor, flash: (t: string) => said.push(t), LOCKED_WHY: 'locked', sheetTurn: () => turned, clearTurn: () => 0, spaceOf, times: () => null, turnX: () => null, turnZ: () => null,
     });
     const was = snapshot(doc);
     editor.structuresLocked = true;

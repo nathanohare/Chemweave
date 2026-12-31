@@ -2375,12 +2375,14 @@ export class SheetMode {
       const was = s.cell(r, c)?.structure;
       // (nor does an empty drawing where there is no structure to take away: what was typed there meanwhile stays)
       if (!was && isBlankDrawing(contents)) { v.selectCell(r, c); v.focus(); return; }
-      if (!(was && was === cell?.structure && structurePrint(contents) === structurePrint(was.contents))) {
+      if (!(was && was === cell?.structure && structurePrint(contents, true) === structurePrint(was.contents, true))) {
         // (an array can have spilled into the cell while the drawing window was open: the drawing is kept, and what it stops is said)
         // (or something typed into the cell from another window or by an answer that came in: said, as Undo brings it back)
         const typed = isBlankDrawing(contents) || cell?.input === s.cell(r, c)?.input ? '' : s.cell(r, c)?.input ?? '';
         const spill = isBlankDrawing(contents) ? null : s.spillAt(r, c), stops = !!spill && !spill.blocked && (spill.row !== r || spill.col !== c);
-        wb.edit(cell?.structure ? 'Change Structure' : 'Draw Structure', () => s.setStructure(r, c, isBlankDrawing(contents) ? null : contents), { sheet: s, sel: { r1: r, c1: c, r2: r, c2: c } });
+        // (only a warning ignored: the record it was read from still goes back into an SD file as it was)
+        const source = was?.source && structurePrint(contents) === was.source.print ? was.source : undefined;
+        wb.edit(cell?.structure ? 'Change Structure' : 'Draw Structure', () => s.setStructure(r, c, isBlankDrawing(contents) ? null : contents, source), { sheet: s, sel: { r1: r, c1: c, r2: r, c2: c } });
         if (gone) this.host.flash(`The cell for this structure was deleted while the drawing window was open, so the structure is in ${cellName(r, c)}.`, 9000);
         else if (stops) this.host.flash(`The structure in ${cellName(r, c)} is in the way of the array from ${cellName(spill.row, spill.col)}, which now shows #SPILL!. Undo, or move the structure to another cell.`, 9000);
         else if (typed) this.host.flash(`The structure replaced what was typed in ${cellName(r, c)} while the drawing window was open. Undo brings it back.`, 9000);

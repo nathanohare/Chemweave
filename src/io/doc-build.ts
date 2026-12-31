@@ -307,7 +307,7 @@ export class DocBuilder {
   /** The document read: its last paragraph ended, the empty one after it taken off. */
   finish(extra: Partial<DocText> = {}): DocText {
     if (this.open || !this.paras.length) this.endPara({});
-    let runs = rt.normalizeRuns(this.runs.map((r) => rt.cleanStyle(r) as TextRun).map((r, i) => ({ ...r, text: this.runs[i].text })));
+    let runs = rt.normalizeRuns(this.runs.map((r) => Object.assign(rt.cleanStyle(r), { text: r.text })));
     // the last line break ends the last paragraph (the text has one fewer breaks than paragraphs)
     const text = rt.plainText(runs);
     if (text.endsWith('\n')) runs = rt.replaceRange(runs, text.length - 1, text.length, []);

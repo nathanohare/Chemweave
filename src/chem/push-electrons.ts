@@ -7,6 +7,7 @@
 // the usual electron bookkeeping (formal charge = valence electrons − non-bonding electrons −
 // bonds), so they don't depend on how the arrows look.
 
+import { nudgeOver } from './atom-place';
 import type { Arrow, Atom, Bond, Doc, Shape } from '../model';
 import { PARTIAL, Doc as Drawing, isMetalAtom, isWedge, outsideValence, turnedOverWedge } from '../model';
 import { doubleBondGap } from '../style';
@@ -797,9 +798,10 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       for (const m of metals) { const b = out.bondBetween(c, m); if (b) out.removeBond(b.id); }
       if (!out.degree(c)) out.removeAtom(c); else if (gone.size) leaveMiddle(out, c, gone);
     }
-    // (and what is left of one drawn with a line to each atom)
-    const metals = new Set([...reading.slipped].flatMap((kk) => unkey(kk).filter((id) => isMetalAtom(doc.atoms.get(id)!))));
-    for (const l of lineLigands(doc, metals, doc.atoms)) if (l.atoms.some((id) => reading.slipped.has(key(id, l.metal)))) besideLeft(out, l.metal, l.atoms.filter((id) => !reading.slipped.has(key(id, l.metal))));
+    // (and what is left of one drawn with a line to each atom, whether a line went with the bond that slipped or an arrow took it)
+    const off = (id: number, m: number) => reading.slipped.has(key(id, m)) || !out.bondBetween(id, m);
+    const metals = new Set([...[...reading.slipped].map(unkey), ...broken].flat().filter((id) => isMetalAtom(doc.atoms.get(id)!)));
+    for (const l of lineLigands(doc, metals, doc.atoms)) if (l.atoms.some((id) => off(id, l.metal))) besideLeft(out, l.metal, l.atoms.filter((id) => !off(id, l.metal)));
     // a structure that came away moves off a little, so it looks apart
     const away: { moving: Set<number>; d: Vec }[] = [];
     const shift = ({ moving, d }: (typeof away)[number]) => { for (const id of moving) { const a = out.atoms.get(id)!; out.updateAtom(id, { x: a.x + d.x, y: a.y + d.y }); } };
@@ -1106,7 +1108,7 @@ export function fitAlongside(doc: Drawing, links: [number, number][], moving: Se
         const depth = a.depth === undefined ? undefined : -a.depth;
         if (depth !== undefined) deep.push(id);
         // (no 3-D place, xyz, to turn over: productDrawing leaves it off every atom it copies)
-        doc.updateAtom(id, { x: q.x, y: q.y, ...(h ? { hDot: h === 'dot' ? 'dash' : 'dot' } : {}), ...(depth !== undefined ? { depth } : {}) });
+        doc.updateAtom(id, { x: q.x, y: q.y, ...nudgeOver(a, (p) => apply(flip, turn(p, ang))), ...(h ? { hDot: h === 'dot' ? 'dash' : 'dot' } : {}), ...(depth !== undefined ? { depth } : {}) });
       }
       for (const b of marked) doc.updateBond(b.id, { display: turnedOverWedge(b.display) });
       if (deep.length) layerByDepth(doc, deep);
@@ -1114,7 +1116,7 @@ export function fitAlongside(doc: Drawing, links: [number, number][], moving: Se
     }
   }
   if (plain !== null) {
-    for (const id of moving) { const q = placed(id); doc.updateAtom(id, { x: q.x, y: q.y }); }
+    for (const id of moving) { const q = placed(id); doc.updateAtom(id, { x: q.x, y: q.y, ...nudgeOver(doc.atoms.get(id)!, (p) => turn(p, ang)) }); }
     return turnLin(ang);
   }
   return null;
@@ -1174,7 +1176,7 @@ function capAlongside(doc: Drawing, anchors: number[], mover: number, moving: Se
     const other = place(mul(n, -1));
     if (overlap(other.pts, hard, 1.15) === 0 && (hardHere > 0 || overlap(other.pts, soft) < softHere)) put = other;
   }
-  for (const { id, q } of put.pts) doc.updateAtom(id, { x: q.x, y: q.y });
+  for (const { id, q } of put.pts) doc.updateAtom(id, { x: q.x, y: q.y, ...nudgeOver(doc.atoms.get(id)!, (p) => turn(p, put.ang)) });
   return turnLin(put.ang);
 }
 

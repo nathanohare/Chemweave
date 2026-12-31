@@ -5,6 +5,7 @@
 // Pure Appl. Chem. 1996, 68, 1919: the ring at right angles to the page, its front edge thick,
 // groups above or below it).
 
+import { nudgeOver } from './atom-place';
 import { isWedge, type Doc } from '../model';
 import { ringsAmong, ringBonds } from './aromatic';
 
@@ -222,7 +223,7 @@ export function turnHaworthRings(doc: Doc, rings: readonly HaworthRing[]): void 
       for (const id of g.atoms) {
         const a = doc.atoms.get(id)!;
         const turn = (x: number, y: number) => { const dx = x - o.x, dy = y - o.y, t = dx * u.x + dy * u.y; return { x: o.x + 2 * t * u.x - dx, y: o.y + 2 * t * u.y - dy }; };
-        doc.updateAtom(id, { ...turn(a.x, a.y), ...withXyz(a, turn) });
+        doc.updateAtom(id, { ...turn(a.x, a.y), ...withXyz(a, turn), ...nudgeOver(a, (p) => turn(p.x, p.y)) });
       }
       straighten(doc, h, g, u);
       // (mirrored once more, a double bond's second line goes back to its side)
@@ -272,7 +273,7 @@ function straighten(doc: Doc, h: HaworthRing, g: HaworthRing['groups'][number], 
   for (const id of g.atoms) {
     const a = doc.atoms.get(id)!;
     const turn = (x: number, y: number) => { const dx = x - at.x, dy = y - at.y; return { x: at.x + c * dx - sn * dy, y: at.y + sn * dx + c * dy }; };
-    doc.updateAtom(id, { ...turn(a.x, a.y), ...withXyz(a, turn) });
+    doc.updateAtom(id, { ...turn(a.x, a.y), ...withXyz(a, turn), ...nudgeOver(a, (p) => turn(p.x, p.y)) });
   }
 }
 

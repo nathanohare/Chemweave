@@ -41,7 +41,7 @@ import { flagOwners } from '../chem/chiral-flag';
 import { dataUrl, fromDataUrl, rasterPng } from '../render/images';
 import { itemsToEmf } from '../render/emf';
 import { crystalItems } from '../design/xray';
-import { TORSION_NAMED, BOND_LOOK_TAG, RING_TAG, PAGE_TAG, GUIDES_TAG, ARROW_TEXT_TAG, MAP_LOOK_TAG, ANSWERS_TAG, KEKULE_TAG, HYBRID_TAG, ALT_TAG, FOCAL_TAG, ECOUNT_TAG, CHART_TAG, MATH_TAG, PLATE_TAG, PICTURE_FX_TAG, PICTURE_TAG, PICTURE_TAG_FIELDS, pictureSeen, KEPT_PICTURE_TAG, PICTURE_DATA, OWN_PICTURE, OWN_CROP, CIRCLE_TAG, FILL_TAG, FRAME_TAG, ORBITAL_TAG, INSIDE_TAG, STEP_TAG, MAX_STEP_ARROWS, GROUP_TAG, GEO_TAG, MORPH_TAG, TURN_MORPH_TAG, MAP_TAG, PIECE_TAG, FRAME_DATA, frameTexts, BRACKET_PAIR_TAG, PIN_TAG, GLUE_TAG, CURVE_ARROW_TAG, ARROW_LOOK_TAG, DASH_TAG, TURN_TAG, FROM_P_TAG, OLD_ARROW_SIZES, GEO_BOX_ATTR, DOTTED_ATTR, DOTTED_TAG, HIGHLIGHT_TAG, HIGHLIGHT_LOOK_TAG, isOwnFile, SPOKES_TAG, FACE_GUESSED_TAG, SHAPE_WAVY_TAG, STACK_TAG, decodeTags, encodeTags, hoistOwnTags, lowerOwnTags, labelLookOfText, withoutCharge, chargelessSpan, POSITION_ATTRS } from './cdxml';
+import { TORSION_NAMED, BOND_LOOK_TAG, RING_TAG, PAGE_TAG, GUIDES_TAG, ARROW_TEXT_TAG, MAP_LOOK_TAG, ANSWERS_TAG, TEXT_IGNORED_TAG, WARNINGS_OFF_TAG, IGNORED_TAG, KEKULE_TAG, HYBRID_TAG, ALT_TAG, FOCAL_TAG, ECOUNT_TAG, CHART_TAG, MATH_TAG, PLATE_TAG, PICTURE_FX_TAG, PICTURE_TAG, PICTURE_TAG_FIELDS, pictureSeen, KEPT_PICTURE_TAG, PICTURE_DATA, OWN_PICTURE, OWN_CROP, CIRCLE_TAG, FILL_TAG, FRAME_TAG, ORBITAL_TAG, INSIDE_TAG, STEP_TAG, MAX_STEP_ARROWS, GROUP_TAG, GEO_TAG, MORPH_TAG, TURN_MORPH_TAG, MAP_TAG, PIECE_TAG, FRAME_DATA, frameTexts, BRACKET_PAIR_TAG, PIN_TAG, GLUE_TAG, CURVE_ARROW_TAG, ARROW_LOOK_TAG, DASH_TAG, TURN_TAG, FROM_P_TAG, OLD_ARROW_SIZES, GEO_BOX_ATTR, DOTTED_ATTR, DOTTED_TAG, HIGHLIGHT_TAG, HIGHLIGHT_LOOK_TAG, isOwnFile, SPOKES_TAG, FACE_GUESSED_TAG, SHAPE_WAVY_TAG, STACK_TAG, decodeTags, encodeTags, hoistOwnTags, lowerOwnTags, labelLookOfText, withoutCharge, chargelessSpan, POSITION_ATTRS } from './cdxml';
 import { stackItems, usesStacking } from '../editor/stacking';
 import { atomDrawn, frameTag } from '../editor/frames';
 import { structuresOver, tableContents } from '../editor/table-figs';
@@ -55,13 +55,15 @@ import { fillInk, fillShade, mix, shadeAt, ringShadowGroups, ringShadowSize, sha
 import { shapeShadow } from '../render/highlight-fx';
 import { parseColor } from '../render/vector';
 import { layoutTable, cellAlign, isCovered, spanOf, partAt, NOTE_SCALE } from '../table';
-import { MORE_TAG, atomMore, bondMore, captionMore, arrowMore, shapeMore, labelSeen, captionAt, textSeen, fragMore, fragPrint, fragParts, type BondZ, zPrint, type RefKind, type RefOut, type StereoSeen } from './cdxml-more';
+import { MORE_TAG, atomMore, bondMore, captionMore, arrowMore, shapeMore, labelSeen, captionAt, textSeen, fragMore, fragPrint, fragParts, type BondZ, type FragDepth, zPrint, type RefKind, type RefOut, type StereoSeen } from './cdxml-more';
 import { TABLE_TAG, TABLE_PART_TAG, cellLabelText, cellPageBox, gridOf, isTableGroup, savedBorders, tableMarks, type ReadCell, type TableTag } from './cdxml-table';
 import { bondLayer, crossingBondsCached, listedNearMisses } from '../chem/crossing';
 import { chargeShown } from '../chem/pins';
 import { repeatGroups, repeatCount, repeatLabelPlace, withoutStrays } from '../chem/polymer';
 import { circleIn, circledRingsThroughBond, ellipseAxes, ringBonds, ringCircle } from '../chem/aromatic';
 import { newmanForFile } from '../design/newman';
+import { cleanIgnoredText, cleanTypesOff, ignoredTag, type Ignores } from '../warnings/control';
+import { slipsIn } from '../warnings/drawing-texts';
 import { bondWidths, cleanAnswers, docMapLook, labelBold, type DocStyle } from '../style';
 import { isMapNumber } from '../render/atom-marks';
 import { minOf, maxOf, pushAll } from './min-max';
@@ -577,7 +579,18 @@ class CdxmlWriter {
     const c = this.pageTag(MAP_LOOK_TAG, mapLookText(this.doc));
     const answers = cleanAnswers(st.pasteAnswers);
     const d = this.pageTag(ANSWERS_TAG, answers ? JSON.stringify(answers) : null);
-    return a || b || c || d;
+    const off = cleanTypesOff(st.warningsOff);
+    const e = this.pageTag(WARNINGS_OFF_TAG, off ? JSON.stringify(off) : null);
+    const slips = slipsIn(this.doc, cleanIgnoredText(st.textIgnored));
+    const f = this.pageTag(TEXT_IGNORED_TAG, slips ? JSON.stringify(slips) : null);
+    return a || b || c || d || e || f;
+  }
+
+  /** Which of an atom's, bond's or text box's warnings are ignored (its element made anew, or changed). */
+  private ignoredTag(e: Element, x: Ignores): void {
+    for (const c of kids(e)) if (c.nodeName === 'objecttag' && c.getAttribute('Name') === IGNORED_TAG) e.removeChild(c);
+    const tag = ignoredTag(x);
+    if (tag) e.appendChild(this.el('objecttag', { TagType: 'String', Name: IGNORED_TAG, Value: tag, Visible: 'no' }));
   }
 
   /** One of this program's tags on the page, set to `want` (or taken away); true when it changed. */
@@ -1305,6 +1318,7 @@ class CdxmlWriter {
       const shown = kids(n).find((k) => k.nodeName === 't')?.textContent ?? this.autoText(a).text;
       n.appendChild(this.el('objecttag', { TagType: 'String', Name: GROUP_TAG, Value: JSON.stringify(shown === a.label ? { label: a.label, smiles: a.group } : { label: a.label, shown, smiles: a.group }), Visible: 'no' }));
     }
+    this.ignoredTag(n, a);
     if (a.alt) n.appendChild(this.el('objecttag', { TagType: 'String', Name: ALT_TAG, Value: a.alt, Visible: 'no' }));
     if (a.mapNo) n.appendChild(this.el('objecttag', { TagType: 'String', Name: MAP_TAG, Value: String(a.mapNo), Visible: 'no' }));
     if (a.focal) n.appendChild(this.el('objecttag', { TagType: 'String', Name: FOCAL_TAG, Value: 'yes', Visible: 'no' }));
@@ -2511,6 +2525,7 @@ class CdxmlWriter {
     this.set(e, 'color', this.colorAttr(b.color));
     this.bondWidthAttrs(e, b);
     this.set(e, 'IgnoreWarnings', b.ignoreWarnings ? 'yes' : null);
+    this.ignoredTag(e, b);
     e.removeAttribute('BondCircularOrdering');
     // a hapto bond drawn to each atom (ChemDraw draws it to the middle)
     for (const c of kids(e)) if (c.nodeName === 'objecttag' && c.getAttribute('Name') === SPOKES_TAG) e.removeChild(c);
@@ -2574,6 +2589,7 @@ class CdxmlWriter {
       t.appendChild(this.el('objecttag', { TagType: 'String', Name: ATTACH_TAG, Value: attachTag(c.attach, a && this.nodeId(a.id), a && sub(c, a)), Visible: 'no' }));
     }
     if (c.ignoreWarnings) t.appendChild(this.el('objecttag', { TagType: 'String', Name: IGNORE_TAG, Value: 'yes', Visible: 'no' }));
+    this.ignoredTag(t, c);
     if (c.results) t.appendChild(this.el('objecttag', { TagType: 'String', Name: RESULTS_TAG, Value: 'yes', Visible: 'no' }));
     // text read as chemistry is marked for ChemDraw (Interpret Chemically); a choice made by hand is kept for us
     if (c.chem !== undefined) t.appendChild(this.el('objecttag', { TagType: 'String', Name: CHEM_TAG, Value: c.chem ? 'yes' : 'no', Visible: 'no' }));
@@ -4475,7 +4491,7 @@ class CdxmlWriter {
     const named = (v: Record<string, unknown> | null, x: { grp?: number; grpName?: string }) => (x.grp !== undefined && typeof x.grpName === 'string' && x.grpName ? { ...(v ?? {}), gn: x.grpName } : v);
     // a structure's depths and bond places go in one tag on its <fragment> (fragMore), each atom's and bond's other settings on its own element
     const frags = new Set<Element>();
-    const atomAt = new Map<Element, { depth?: number }>();
+    const atomAt = new Map<Element, Atom>();
     const bondAt = new Map<Element, BondZ>();
     const fragOf = (e: Element): Element | null => { const f = e.parentNode as Element | null; return f && f.nodeName === 'fragment' ? f : null; };
     for (const a of doc.atoms.values()) {
@@ -4514,9 +4530,9 @@ class CdxmlWriter {
       if (shaped.get(b.a1)) { wedgedShape.add(f); frags.add(f); }
     }
     for (const f of frags) {
-      const depths: (number | null)[] = [], zs: BondZ[] = [];
+      const depths: (FragDepth | null)[] = [], zs: BondZ[] = [];
       for (let k = f.firstElementChild; k; k = k.nextElementSibling) {
-        if (k.nodeName === 'n') { const d = atomAt.get(k)?.depth; depths.push(d !== undefined && Number.isFinite(d) ? d : null); }
+        if (k.nodeName === 'n') { const a = atomAt.get(k), d = a?.depth; depths.push(d !== undefined && Number.isFinite(d) ? { depth: d, nudge: a!.nudge } : null); }
         else if (k.nodeName === 'b') zs.push(bondAt.get(k) ?? null);
       }
       put(f, fragMore(f, depths, zs, wedgedShape.has(f)));

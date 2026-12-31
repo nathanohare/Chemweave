@@ -7,6 +7,7 @@ import { Doc, Atom, Caption, Bond, Arrow, Shape, flipsFreely, turnsFreely } from
 import { Vec, Rect, add, sub, normDegrees } from '../geom';
 import { isOrbitalPart } from '../chem/orbitals';
 import { maxOf, minOf } from '../io/min-max';
+import { movedByHand, putThere } from '../chem/pi-labels';
 import { mapArrowPins, mapCurve, mapPin, pointShape, shapeAxis, shiftArrowPins, shiftPin } from '../chem/pins';
 import { arrowPoints, boxOf, shapeBox, unionRect, turnsIn } from '../objects';
 import { frameMembers } from './frames';
@@ -19,6 +20,7 @@ import { addStructureParts } from './compound-parts';
 import type { Ink } from '../chem/label-ink';
 import { dropChairDepths, giveChairDepths, shapedChairs, type ShapedChairs } from '../chem/ring-views';
 import { joinedByBrackets, repeatBracketsOf } from '../chem/move-structure';
+import { nudgeOver } from '../chem/atom-place';
 
 export interface Selection {
   atoms: Set<number>;
@@ -547,7 +549,7 @@ export function transform(doc: Doc, snap: Snapshot, f: (p: Vec) => Vec, mirror: 
     // a 3-D place kept from a file or a 3-D turn is turned (or mirrored) in the page's plane with
     // it, its depth kept, so it doesn't stay where the atom was
     const q = a.xyz && f({ x: a.xyz[0], y: a.xyz[1] });
-    doc.updateAtom(a.id, { x: p.x, y: p.y, ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2]] as [number, number, number] } : {}),
+    doc.updateAtom(a.id, { x: p.x, y: p.y, ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2]] as [number, number, number] } : {}), ...nudgeOver(a, f),
       ...(a.stereoLabel ? { stereoLabel: labelOver(a.stereoLabel, labels.get(`a${a.id}`) ?? '', a, f) } : {}), ...(a.numberLabel ? { numberLabel: labelOver(a.numberLabel, a.atomNumber ?? '', a, f) } : {}) });
   }
   if (!mirror) dropChairDepths(doc, chairs);
@@ -602,7 +604,12 @@ export function transform(doc: Doc, snap: Snapshot, f: (p: Vec) => Vec, mirror: 
   const orbitals = new Set(snap.shapes.filter((s) => s.grp !== undefined && isOrbitalPart(s)).map((s) => s.grp));
   const orbital = (s: Shape) => isOrbitalPart(s) || (s.kind === 'oval' && s.grp !== undefined && orbitals.has(s.grp));
   // (what is stuck to atoms that went with it goes where it was put too: see mapPin)
-  const pinned = (s: Shape): Partial<Shape> => (s.pin ? { pin: mapPin(s.pin, f, moved) } : {});
+  const pinned = (s: Shape): Partial<Shape> => {
+    if (!s.pin) return {};
+    const pin = mapPin(s.pin, f, moved);
+    // (a coefficient that is where it was put still is)
+    return { pin, ...(s.orb?.pi?.mark && !movedByHand(s) ? { orb: putThere(s.orb, pin) } : {}) };
+  };
   for (const s of snap.shapes) {
     // a lone pair's two dots (a bar, a radical ion's dot and sign) go where they are taken, each
     if (s.kind === 'symbol' && shapeAxis(s)) {

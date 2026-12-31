@@ -166,9 +166,8 @@ describe('detailed pKa sites', () => {
     expect(a).not.toContain('not estimated');
     // indene in DMSO, labeled so; benzyl phenyl sulfide: one site left out
     expect(html('C1=Cc2ccccc2C1', 'C9H8')).toContain('In DMSO');
-    // acids before bases; acetone's two methyls give one row
-    const g = html('NCCC(C)=O', 'C4H9NO').split('All p<i>K</i><sub>a</sub> sites')[1];
-    expect(g.indexOf('ketone C–H')).toBeLessThan(g.indexOf('primary amine'));
+    // the weak acids get their own list; acetone's two methyls give one row
+    const g = html('CC(C)=O', 'C3H6O').split('Weak Acids, p<i>K</i><sub>a</sub>')[1];
     expect(g.split('ketone C–H').length).toBe(2);
     expect(html('c1ccc(CSc2ccccc2)cc1', 'C13H12S')).toContain('1 site not estimated');
   });
