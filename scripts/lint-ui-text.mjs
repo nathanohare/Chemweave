@@ -489,6 +489,7 @@ export const ALLOWED = [
   { file: 'src/render/css-color.ts', text: 'greenyellow adff2f grey 808080', why: "CSS's own color names (CSS Color 4 has grey beside gray), read from colors written in a file; never shown" },
   { file: 'src/chem/undrawn-hydrogens.ts', text: 'O2C', exact: true, why: 'an atom label as it is typed; the drawing subscripts it' },
   { file: 'src/chem/undrawn-hydrogens.ts', text: 'OSO2', exact: true, why: 'an atom label as it is typed; the drawing subscripts it' },
+  { file: 'src/chem/carbene-hydrogens.ts', text: '(H2O)', exact: true, why: 'a ligand as the label reader spells it; never shown' },
   { file: 'src/chem/given-pairs.ts', text: 'O3H−', exact: true, why: 'an atom label as the label reader reads it; never shown' },
   { file: 'src/chem/labels.ts', text: 'NO2', exact: true, why: 'an abbreviation as the label reader looks it up; never shown' },
   { file: 'src/editor/editor.ts', text: 'Hotkey', exact: true, why: 'the Undo step for a ChemDraw-style atom or bond key, which S82 calls a hotkey' },

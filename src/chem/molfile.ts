@@ -1243,6 +1243,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   const unsaid = new Set<number>();
   // (labels whose metal, taken off, had a wedge or hash that is left out so)
   const metalUnsaid = new Set<number>();
+  // (wedges that say the other hand than the one to the metal)
+  const against = new Set<number>();
   /** Double bonds to a label with nothing drawn on its other side, by their place in `bonds`. */
   const sideless: number[] = [];
   // (those of them with no wedge left at their atom that says the same: the reader is told)
@@ -1916,6 +1918,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const three = oneOn && drawnOn.length + (metal ? 1 : 0) === 3 && !isMetal(g.atoms[0].z) ? marksAround(doc, id, stand?.moves, metal) : null;
     const kept = three && keptMark(three);
     if (three) { for (const l of three) if (l.up && l.bid !== kept) { if (l.bid < 0) metalUnsaid.add(id); else unsaid.add(l.bid); } }
+    // (one that says the other hand than the metal's, which goes before it: told as left out)
+    const told = three?.find((l) => l.up && l.bid === kept);
+    if (three && told) for (const l of three) if (l.up && l.bid >= 0 && turnOf(three, l) !== turnOf(three, told)) against.add(l.bid);
     // (an and/or mark goes with the last wedge it is about)
     const wedges = drawnOn.filter((bid) => wedgeEnd(doc, doc.bonds.get(bid)!)?.at === id);
     if ((straight || (three && kept === null)) && wedges.length && wedges.every((bid) => unsaid.has(bid))) { sidesUnsaid = true; for (const bid of wedges) lost.add(bid); }
@@ -2070,7 +2075,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // written plain. Only a ring of atoms the file holds, joined by bonds that count: not one closed
       // by a dative, hydrogen, ionic or partial bond, nor through a metal (an η² alkene drawn with a
       // bond from each carbon), nor through a label that stands for more than one atom.)
-      if (sense && (noSides.has(b.id) || lost.has(b.id))) wedgesUnsaid++;
+      if (sense && (noSides.has(b.id) || lost.has(b.id) || against.has(b.id))) wedgesUnsaid++;
       const stereo = unsaid.has(b.id) || noSides.has(b.id) ? 0 : sense === 'up' ? 1 : sense === 'down' ? 6 : sense === 'either' ? 4
         : order === 2 && b.order === 2 && drawn.display === 'wavy'
           && !drawnCisRing(doc, b, inSet) ? 3 : 0;
@@ -2501,6 +2506,14 @@ function marksAround(doc: Doc, id: number, moves?: ReadonlyMap<number, { x: numb
   return lines.sort((p, q) => p.ang - q.ang);
 }
 
+/** The hand that one mark of three bonds gives, 1 or −1. */
+function turnOf(lines: readonly Mark[], m: Mark): number {
+  // (which way round the three go, seen from in front, with that one toward the reader: the other two counterclockwise, or clockwise where they
+  // are half a turn apart or more, as the arms of a T are)
+  const i = lines.indexOf(m), q = lines[(i + 1) % 3], r = lines[(i + 2) % 3], gap = (r.ang - q.ang + 2 * Math.PI) % (2 * Math.PI);
+  return gap < Math.PI - 1e-3 ? m.up : -m.up;
+}
+
 /**
  * Of the wedges and hashes from an atom with three bonds drawn, the one to write: the first, where each says the same on its own about the hydrogen
  * or group not drawn there. A reader takes several of them with a fourth bond for something else: two wedges and the Me of CMe are not two wedges
@@ -2511,13 +2524,7 @@ function keptMark(lines: readonly Mark[]): number | null {
   const marked = lines.filter((l) => l.up), metal = marked.find((l) => l.first);
   // (the metal's says it alone, with the three others round it as drawn wherever the label's own group is; the rest would be read by where that is)
   if (metal) return metal.bid;
-  // (which way round the three go, seen from in front, with that one toward the reader: the other two counterclockwise, or clockwise where they
-  // are half a turn apart or more, as the arms of a T are)
-  const turn = (m: Mark): number => {
-    const i = lines.indexOf(m), q = lines[(i + 1) % 3], r = lines[(i + 2) % 3], gap = (r.ang - q.ang + 2 * Math.PI) % (2 * Math.PI);
-    return gap < Math.PI - 1e-3 ? m.up : -m.up;
-  };
-  return marked.length && marked.every((m) => turn(m) === turn(marked[0])) ? marked[0].bid : null;
+  return marked.length && marked.every((m) => turnOf(lines, m) === turnOf(lines, marked[0])) ? marked[0].bid : null;
 }
 
 /** A label's atoms as laid out, turned about the first so that the bonds from it to the others point, taken together, along `away`. */

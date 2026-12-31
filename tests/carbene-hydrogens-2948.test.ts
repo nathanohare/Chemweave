@@ -52,6 +52,19 @@ describe('the H2 beside IMes or IPr', () => {
       same(`[PtCl${typed}NMe(PPh3)]+`, `[PtCl(${plain})(H2NMe)(PPh3)]+`); same(`PdCl2${typed}NPh`, `PdCl2(${plain})(H2NPh)`);
     }
   });
+  it('is the ring\'s before an amine, amide, thiolate or sulfonate written whole, its hydrogen in brackets or last too', () => {
+    for (const [typed, , saturated] of CARBENES) {
+      for (const [x, long] of [['NMe2Ph', 'NMe2Ph'], ['NEt2Me', 'NEt2Me'], ['NMe2H', 'HNMe2'], ['NiPr2H', 'HN(iPr)2'], ['NHMe2', 'HNMe2'], ['NH2Ph', 'H2NPh'], ['NH3', 'NH3']]) same(`PdCl2${typed}${x}`, `PdCl2(${saturated})(${long})`);
+      for (const [x, long] of [['N(H)Ph', 'NHPh'], ['N(Ph)(H)', 'NHPh'], ['N(H)Me', 'NHMe'], ['S(Ph)', 'SPh'], ['OS(O)2CF3', 'OTf'], ['OS(=O)2Me', 'OMs']]) same(`Au${typed}${x}`, `Au(${saturated})(${long})`);
+      same(`[Au${typed}S(Me)2]+`, `[Au(${saturated})(SMe2)]+`);
+    }
+    // (an allyl is a ligand of its own, not an alkoxide's group)
+    for (const [typed, plain] of CARBENES) same(`Pd${typed}O(allyl)Cl`, `Pd(${plain})(H2O)(allyl)Cl`);
+  });
+  it('is the ring\'s where hydrides would give the metal more than 18 electrons, and the same with counterions as with a charge', () => {
+    same('(CO)4FeH2IMes', 'Fe(CO)4(SIMes)'); same('FeIPrH2(CO)4', 'Fe(CO)4(SIPr)');
+    same('[IrIMesH2(py)3]Cl', '[Ir(IMes)H2(py)3]Cl'); same('[IrIPrH2(cod)]PF6', '[Ir(IPr)H2(cod)]PF6');
+  });
   it('is two hydrides on a metal of groups 7 to 10 with neutral ligands only, written in any order', () => {
     same('(CO)3RuH2IPr', 'RuH2(IPr)(CO)3'); same('(CO)3RuIPrH2', 'RuH2(IPr)(CO)3'); same('RuH2IPr(CO)3', 'RuH2(IPr)(CO)3'); same('(CO)2(PPh3)RuH2IMes', 'RuH2(IMes)(CO)2(PPh3)');
     for (const x of ['thf', 'THF', 'EtCN', 'MeCN', 'py', 'AsPh3', 'PtBu3']) same(`[IrIPrH2(CO)2(${x})]+`, `[Ir(IPr)H2(CO)2(${x})]+`);
@@ -59,7 +72,7 @@ describe('the H2 beside IMes or IPr', () => {
     same('RuIMesH2Cl2(PCy3)', 'Ru(SIMes)Cl2(PCy3)'); same('AuIPrH2Cl', 'AuCl(SIPr)'); same('PdCl2IPrH2(py)', 'PdCl2(SIPr)(py)');
   });
   it('is no one\'s where two readings fit: the label is not read, and says so', () => {
-    for (const label of ['RuCl2IPrH2OPPh3', 'RuCl2IPrH2OSMe2', 'RuCl2IPrH2O(foo)']) {
+    for (const label of ['RuCl2IPrH2OPPh3', 'RuCl2IPrH2OSMe2', 'RuCl2IPrH2O(foo)', 'RuCl2IPrH2OP(OMe)3']) {
       expect(of(label).smiles, label).toBe('*');
       const doc = new Doc(); let id = 0;
       doc.edit('Draw', () => { id = doc.addAtom(0, 0, 6, { label }).id; });
@@ -79,8 +92,8 @@ describe('the H2 beside IMes or IPr', () => {
   });
   it('is told in Check Structure where another reading fits too, and not where the text settles it', () => {
     const said = (label: string): string[] => { const doc = new Doc(); let id = 0; doc.edit('Draw', () => { id = doc.addAtom(0, 0, 6, { label }).id; }); return atomWarnings(doc, doc.atoms.get(id)!).filter((x) => x.includes('The H₂ in')); };
-    for (const label of ['RuIPrH2(CO)3', '(CO)3RuH2IPr', '[IrIPrH2(CO)2(thf)]+']) expect(said(label), label).toEqual([expect.stringContaining('two hydrides on the metal')]);
+    for (const label of ['RuIPrH2(CO)3', '(CO)3RuH2IPr', '[IrIPrH2(CO)2(thf)]+', '[IrIPrH2(cod)]PF6']) expect(said(label), label).toEqual([expect.stringContaining('two hydrides on the metal')]);
     for (const label of ['AuIPrH2O(tBu)', 'PdIMesH2O(CMe3)Cl']) expect(said(label), label).toEqual([expect.stringContaining("could be water's")]);
-    for (const label of ['Ru(IPr)H2(CO)3', 'Ru(SIPr)(CO)3', 'AuIPrH2Cl', 'PdCl2IPrH2O', 'RuCl2IPrH2O(PPh3)', 'Pd(IPr)(H2O)(tBu)', 'AuSIPrOtBu']) expect(said(label), label).toEqual([]);
+    for (const label of ['Ru(IPr)H2(CO)3', 'Ru(SIPr)(CO)3', 'AuIPrH2Cl', 'PdCl2IPrH2O', 'RuCl2IPrH2O(PPh3)', 'Pd(IPr)(H2O)(tBu)', '(CO)4FeH2IMes', 'AuSIPrOtBu']) expect(said(label), label).toEqual([]);
   });
 });

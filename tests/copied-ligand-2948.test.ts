@@ -11,7 +11,7 @@ let RDKit: { get_mol(s: string): { get_smiles(): string; delete(): void } };
 beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); });
 
 /** Ethyl and methyl on a labeled P or S that a palladium is on, the metal, the ethyl and the methyl at `angles`, all turned by `turn`: the ligand copied alone, or the whole. */
-function copied(label: string, angles: readonly number[], marks: readonly (BondDisplay | undefined)[], turn: number, whole = false): string {
+function copied(label: string, angles: readonly number[], marks: readonly (BondDisplay | undefined)[], turn: number, whole = false, unsaid?: number[]): string {
   const doc = new Doc(), ids: number[] = [];
   doc.edit('Draw', () => {
     const at = (a: number, r = 20) => { const q = ((a + turn) * Math.PI) / 180; return [r * Math.cos(q), -r * Math.sin(q)] as const; };
@@ -19,7 +19,9 @@ function copied(label: string, angles: readonly number[], marks: readonly (BondD
     doc.addBond(p, m, 1, marks[0]); doc.addBond(p, e, 1, marks[1]); doc.addBond(e, e2); doc.addBond(p, c, 1, marks[2]);
     ids.push(p, e, e2, c, ...(whole ? [m] : []));
   });
-  const mol = RDKit.get_mol(smilesMolfile(doc, ids).molblock);
+  const file = smilesMolfile(doc, ids);
+  unsaid?.push(file.wedgesUnsaid ?? 0);
+  const mol = RDKit.get_mol(file.molblock);
   try { return mol.get_smiles(); } finally { mol.delete(); }
 }
 
@@ -37,6 +39,13 @@ describe('a labeled phosphine or sulfoxide on a metal, with a wedge or hash on i
       expect(up).toContain('@'); expect(down).toContain('@'); expect(up).not.toBe(down);
       expect(copied(label, [90, 210, 330], ['wedge', undefined, undefined], 0)).toBe(up);
     }
+  });
+});
+
+describe('a mark that says the other hand than the one on the bond to the metal', () => {
+  it('is reported as left out, and one that says the same is not', () => {
+    const left = (ethyl: BondDisplay): number => { const unsaid: number[] = []; copied('PPh', [90, 210, 330], ['wedge', ethyl, undefined], 0, false, unsaid); return unsaid[0]; };
+    expect([left('wedge'), left('hash')]).toEqual([0, 1]);
   });
 });
 

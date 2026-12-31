@@ -1001,8 +1001,8 @@ const USUAL_CHARGE: Record<string, readonly number[]> = { Ti: [4], Zr: [4], Cr: 
 /** An alkyl with its CH2 and CH3 written out: a chain with what ends it, or a methyl or ethyl. */
 const ALKYL_WHOLE = /(?:\(CH2\)[1-9]\d?|(?:CH2){1,20})(?:CH3|CF3|C6H5|Me(?!s)|Et|Ph|[in]?Pr|[int]?Bu|OH|OMe|OEt|OPh|SiMe3|NMe2|CO2Me|CO2Et)|CH3|C2H5/y;
 
-/** A complex ion in square brackets ([3]) with alkali metals before it ([1], how many in [2]) or simple anions after it (how many in [5]), and not both. */
-const SIMPLE_SALT = /^(?:(Li|Na|K|Rb|Cs)([23]?)(?=\[[^[\]]*\]$)|(?=\[[^[\]]*\]\(?[A-Z]))\[([^[\]]+)\](\(?(?:BF4|PF6|SbF6|AsF6|ClO4|OTf|NO3|Cl|Br|I|BArF|BPh4)\)?([23]?))?$/;
+/** A complex ion in square brackets ([4]) with cations before it (alkali metals, [1] and how many in [2]; or a quaternary ammonium's or phosphonium's, [3]) or simple anions after it (how many in [5]), and not both. */
+const SIMPLE_SALT = /^(?:(Li|Na|K|Rb|Cs)([23]?)(?=\[[^[\]]*\]$)|([[(]?(?:NMe4|NEt4|NBu4|NPr4|Me4N|Et4N|Bu4N|nBu4N|PPh4|Ph4P|PPN|NH4)[\])]?)(?=\[[^[\]]*\]$)|(?=\[[^[\]]*\][[(]?[A-Z]))\[([^[\]]+)\](?:[[(]?(?:BF4|PF6|SbF6|AsF6|ClO4|OTf|NO3|Cl|Br|I|BArF|BPh4)[\])]?([23]?))?$/;
 /**
  * A transition metal's label whose last ligand has no brackets, nor the carbene or phosphine before it, with each in its own: AuIPrOMs as Au(IPr)(OMs),
  * not a sulfonyl beside an oxo, and PdCl2IMesH2NPh as PdCl2(IMes)(H2NPh), not two hydrides and an amide. So is an alkyl before a neutral ligand in
@@ -1013,8 +1013,8 @@ function lastApart(typed: string): string {
   // (a complex ion with its counterions, K[PtCl3PhNH2] or [Pd(PPh3)2PhNH2](BF4)2: read with the charge they leave on it)
   const salt = SIMPLE_SALT.exec(typed);
   if (salt) {
-    const n = Number(salt[2] || salt[5] || 1), signs = `${n > 1 ? n : ''}${salt[1] ? '-' : '+'}`, own = lastApart(`[${salt[3]}]${signs}`);
-    return `${salt[1] ?? ''}${salt[2] ?? ''}${own.slice(0, -signs.length)}${typed.slice(typed.lastIndexOf(']') + 1)}`;
+    const n = Number(salt[2] || salt[5] || 1), cation = `${salt[1] ?? ''}${salt[2] ?? ''}${salt[3] ?? ''}`, signs = `${n > 1 ? n : ''}${cation ? '-' : '+'}`, own = lastApart(`[${salt[4]}]${signs}`);
+    return `${cation}${own.slice(0, -signs.length)}${typed.slice(cation.length + salt[4].length + 2)}`;
   }
   const [, open, ring, metal, rest, end] = /^(\[?)((?:Cp\*?[23]?)?)([A-Z][a-z]?)(?![a-z])(.*?)((?:[²³]?[+\-−⁺⁻])?(?:\][23](?=[+\-−⁺⁻])|\])?(?:[²³]?[+\-−⁺⁻])?)$/.exec(typed) ?? [];
   const column = metal && !GROUP_LIKE.has(metal) ? groupNumber(elementNumber(metal) ?? 0) ?? 0 : 0;

@@ -25,6 +25,7 @@ describe('an amine written with its group first at the end of a charged complex'
       ['PtCl3PhNH2', -1, 'PtCl3(H2NPh)'], ['[PtCl3PhNH2]', -1, '[PtCl3(H2NPh)]'], ['[PtCl3PhNH2]-', 0, '[PtCl3(H2NPh)]-'],
       ['K[PtCl3PhNH2]', 0, 'K[PtCl3(H2NPh)]'], ['[Pd(PPh3)2PhNH2]2+', 0, '[Pd(PPh3)2(H2NPh)]2+'], ['[Pd(PPh3)2PhNH2]', 2, '[Pd(PPh3)2(H2NPh)]'],
       ['Pd(PPh3)2PhNH2', 2, 'Pd(PPh3)2(H2NPh)'], ['[Pd(PPh3)2PhNH2](BF4)2', 0, '[Pd(PPh3)2(H2NPh)](BF4)2'], ['[PtCl(PPh3)2PhNH2]Cl', 0, '[PtCl(PPh3)2(H2NPh)]Cl'],
+      ['[Pd(PPh3)2PhNH2][BF4]2', 0, '[Pd(PPh3)2(H2NPh)](BF4)2'], ['[NBu4][PtCl3PhNH2]', 0, '[NBu4][PtCl3(H2NPh)]'], ['PPh4[PtCl3PhNH2]', 0, 'PPh4[PtCl3(H2NPh)]'],
     ] as const) expect(read(label, charge), `${label} ${charge}`).toEqual(read(written, charge));
   });
   it('is a phenyl and an amide where the charge leaves the metal its usual one with both', () => {
