@@ -165,6 +165,11 @@ describe('when the rules do not settle it', () => {
 });
 
 describe('groups that are easy to mistake', () => {
+  it('does not credit a benzyl alcohol with a pull from its ring', () => {
+    // Ref: BL gives ethanol 15.9; the made-up value only sets the direction
+    const e = acid(ethanol, ['', 'OCc1ccccc1', 15.4]);
+    expect([...e.reasons, ...e.against].filter((f) => f.cls === 'induction')).toEqual([]);
+  });
   // no source needed: these check which effect is named and what is marked; the values only set the direction
   it('an amino group gives its lone pair even from the meta position; it never pushes through the σ bonds', () => {
     // Ref: Hansch, Leo and Taft, Chem. Rev. 1991, 91, 165 (NH2: field +0.08, resonance −0.74, so its negative σm is resonance)

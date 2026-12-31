@@ -550,6 +550,8 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
     if (!words) return;
     // an alkyl group for a hydrogen along a chain is counted under solvation, below
     if ((q.key === 'Me' || q.key === 'alkyl') && typeof q.place === 'number') return;
+    // (benzyl and allyl alcohol are within about half a unit of ethanol: too little to teach as an effect)
+    if (acid && s.family === 'alcohol' && (q.key === 'aryl' || q.key === 'vinyl')) return;
     // (the ring at the end of a phenol or an aniline is its resonance; only where the site has none is it a pull)
     // (along a chain, near and far ones together, each counting for as much as it pulls)
     const sigma = same.reduce((sum, x) => sum + pullOf(s, x).sigma, 0) / n, { pi } = pullOf(s, q);
@@ -573,7 +575,7 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
     if (Math.abs(sigma) >= 0.03) {
       const text = q.key === 'Me' || q.key === 'alkyl'
         ? `${it}${place} push${s1 ? 'es' : ''} electron density toward the ${acid ? 'negative charge, which destabilizes the conjugate base' : 'nitrogen, which stabilizes the protonated form'}.`
-        : pulls ? `${it}${lostH && sign > 0 ? ' (the acid has lost its H⁺ at this pH)' : ''}${place} pull${s1} electron density away through the σ bonds (induction${sBonds ? `: its ${q.key === 'alkynyl' ? 'sp' : 'sp²'} carbon is more electronegative than an sp³ carbon` : ''}), which ${acid ? `stabilizes the negative charge` : 'destabilizes the positive charge of the protonated form'}.`
+        : pulls ? `${it}${lostH && sign > 0 ? ' (the acid has lost its H⁺ at this pH)' : ''}${place} pull${s1} electron density away through the σ bonds (induction${sBonds ? `: its ${q.key === 'alkynyl' ? 'sp' : 'sp²'} carbon has more s character than an sp³ carbon, so it holds electrons more tightly` : ''}), which ${acid ? `stabilizes the negative charge` : 'destabilizes the positive charge of the protonated form'}.`
           : `${it}${place} push${s1 ? 'es' : ''} electron density toward the site.`;
       const cant = q.place === 'meta' && ACCEPTOR.has(q.key) && s.ring?.direct && s.family !== 'pyridine' ? ` From the meta position it can't share the ${acid ? 'charge' : 'lone pair'} by resonance.` : '';
       add('induction', sign * sigma * damp, text + cant + lost, atoms, drawnHere ? { dipoles: dipoles(same, pulls) } : {});
@@ -626,7 +628,7 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
     if (acid && ct !== cr && t.family === 'COOH') {
       add('induction', ct - cr, `${cap(ct > cr ? target.name : ref.name)} has a carbon group where ${ct > cr ? ref.name : target.name} has only a hydrogen. A carbon group pushes a little electron density toward the carboxylate, which makes its negative charge slightly less stable.`, ct > cr ? to(t.g, base(t)).filter((x) => !t.own.has(x)) : []);
     } else if (acid && ct !== cr) {
-      add('solvation', ct - cr, `${cap(ct > cr ? target.name : ref.name)} has more carbon crowded around its negative oxygen, so solvent molecules can't get as close to stabilize the charge.`, ct > cr ? to(t.g, base(t)).filter((x) => x !== t.a) : []);
+      add('solvation', ct - cr, `${cap(ct > cr ? target.name : ref.name)} is more sterically hindered around its negative oxygen, so solvent molecules can't get as close to stabilize the charge.`, ct > cr ? to(t.g, base(t)).filter((x) => x !== t.a) : []);
     } else if (acid && t.family === 'COOH') {
       // longer or branched chains beside the carboxylate: a small effect, and only when nothing else differs
       const chain = (s: Site) => { const c = to(s.g, base(s)).find((x) => !s.own.has(x) && sp3Carbon(s.g, x)); return c === undefined ? 0 : to(s.g, c).filter((x) => sp3Carbon(s.g, x)).length; };
@@ -692,7 +694,7 @@ function verdictOf(ref: PkaSubject, target: PkaSubject, kind: Kind, all: Factor[
   }
   if (!reasons.length) {
     return { verdict: 'unexplained', classes: [], reasons, against, shared, summary: against.length
-      ? `The effects covered here point to a ${d < 0 ? 'higher' : 'lower'} pKa than ${ref.name}, not a ${word} one. Something else, such as crowding, must matter more, or the estimate is off.`
+      ? `The effects covered here point to a ${d < 0 ? 'higher' : 'lower'} pKa than ${ref.name}, not a ${word} one. Something not covered here must matter more, or the estimate is off.`
       : `No common effect clearly explains why this is ${word} than ${ref.name}.` };
   }
   const net = sum(reasons) - sum(against);
