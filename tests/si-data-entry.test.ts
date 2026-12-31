@@ -58,6 +58,8 @@ describe('the NMR impurities table', () => {
     storeImpurityTable(s, defaultImpurityTable());
     expect('impurity_table' in s).toBe(false);
     expect(projectImpurityTable(s)).toEqual(defaultImpurityTable());
+    // (the built-in rows are shared by every check, so nothing can change them)
+    expect(Object.isFrozen(projectImpurityTable({})) && projectImpurityTable({}).every((r) => Object.isFrozen(r))).toBe(true);
   });
 
   it('keeps an edited table with its shifts as floats (2.0, not 2)', () => {

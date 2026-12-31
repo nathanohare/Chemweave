@@ -821,10 +821,13 @@ export function defaultImpurityTable(): ImpurityRow[] {
   return rows;
 }
 
+/** The built-in rows, made once and never changed: every compound's check asks for them. */
+const BUILT_IN: readonly Readonly<ImpurityRow>[] = Object.freeze(defaultImpurityTable().map((r) => Object.freeze(r)));
+
 /** The project's own table if it was edited (Project settings ▸ NMR impurities in SI Assistant), else the built-in one. */
-export function projectImpurityTable(settings: Record<string, unknown>): ImpurityRow[] {
+export function projectImpurityTable(settings: Record<string, unknown>): readonly Readonly<ImpurityRow>[] {
   const t = settings.impurity_table;
-  if (!Array.isArray(t)) return defaultImpurityTable();
+  if (!Array.isArray(t)) return BUILT_IN;
   return t.filter((r): r is ImpurityRow => !!r && typeof r === 'object' && !Array.isArray(r))
     // (a row the built-in table had wrong, copied into the project's own when that was first saved: see CARBON_PEAKS)
     .map((r) => (r.solvent === 'CD3CN' && r.nucleus === '13C' && Number(r.shift) === 54.24 && r.what === 'CH₂Cl₂' ? { ...r, shift: 55.32 } : r));
@@ -853,7 +856,7 @@ export function impurityTolerances(settings: Record<string, unknown>): [number, 
 }
 
 /** What an observed peak may be ('' when it matches no known impurity). ¹H peaks match only as singlets. */
-export function impurityMatch(solvent: string, nucleus: string, shift: number, singlet: boolean, table: ImpurityRow[], tolH = PROTON_TOLERANCE, tolC = CARBON_TOLERANCE): string {
+export function impurityMatch(solvent: string, nucleus: string, shift: number, singlet: boolean, table: readonly Readonly<ImpurityRow>[], tolH = PROTON_TOLERANCE, tolC = CARBON_TOLERANCE): string {
   let tol: number;
   if (nucleus === '1H') { if (!singlet) return ''; tol = tolH; } else if (nucleus === '13C') tol = tolC;
   else return '';
