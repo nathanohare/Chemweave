@@ -3648,7 +3648,7 @@ export class Renderer {
   /** An empty placeholder's words, and the color they show in now ('' when something put there covers them). */
   private promptNow(doc: Doc, c: Caption): { ink: string; words: (color: string) => ReturnType<typeof layoutText> } {
     const base = this.baseOf(c), text = PROMPTS[c.ph!];
-    const words = (color: string) => layoutText({ runs: applyBase([{ text, color, bold: false }], base), justify: c.justify, wrap: c.wrap, paras: c.paras, ...this.slideLines() }, base?.size ?? this.captionSize, (t, s, family, style) => measureText(t, s, family, style));
+    const words = (color: string) => layoutText({ runs: applyBase([{ text, color, bold: false }], base), justify: c.justify, wrap: c.wrap, paras: c.paras, ph: c.ph, dir: c.dir, ...this.slideLines() }, base?.size ?? this.captionSize, (t, s, family, style) => measureText(t, s, family, style));
     // (where the words are, a turned one's turned with it)
     const { x1, y1, x2, y2 } = words(PROMPT_INK).box;
     const at = [{ x: x1, y: y1 }, { x: x2, y: y1 }, { x: x2, y: y2 }, { x: x1, y: y2 }].map((p) => turnAbout({ x: c.x + p.x, y: c.y + p.y }, c, c.rot ?? 0));
