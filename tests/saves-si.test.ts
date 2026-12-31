@@ -324,6 +324,86 @@ describe('SI projects saved through the one place that decides saves', () => {
     });
   });
 
+  it('a Save As that lands under the question of a newer one leaves the tab and its session to that one', async () => {
+    const d = drives(), e = siEnv({ live: true, drive: async (name, at) => { if (name === 'share' && at === '/e/Two.chemsi') await reading; await d.drive(name, at); } });
+    let read = (): void => {}, say = (_: string): void => {};
+    const reading = new Promise<void>((r) => { read = r; });
+    edit(e);
+    d.stop('/e/');
+    expect(await after(e.saveSiFileAs(e.tab))).toBe(false);
+    e.it.target = '/f/Three.chemsi';
+    e.it.answer = new Promise<string>((r) => { say = r; });
+    const newer = e.saveSiFileAs(e.tab);
+    await settle();
+    expect(e.asked).toEqual(['Save Without Earlier Versions?']);
+    d.back('/e/');
+    await settle();
+    say('save');
+    expect(await after(newer)).toBe(true);
+    read();
+    await settle();
+    expect([e.p.file, e.st.live!.path, e.disk.get('/f/Three.chemsi'), e.p.readOnly]).toEqual(['/f/Three.chemsi', '/f/Three.chemsi', 1, false]);
+    edit(e);
+    expect(await after(e.saveSiFile(e.tab, 'saved'))).toBe(true);
+    expect([e.disk.get('/f/Three.chemsi'), e.disk.get('/e/Two.chemsi')]).toEqual([2, 1]);
+  });
+  it('a Save As that lands under the question of a newer one is the project’s file once that is called off', async () => {
+    const d = drives(), e = siEnv({ live: true, drive: d.drive });
+    let say = (_: string): void => {};
+    edit(e);
+    d.stop('/e/');
+    await after(e.saveSiFileAs(e.tab));
+    e.it.target = '/f/Three.chemsi';
+    e.it.answer = new Promise<string>((r) => { say = r; });
+    const newer = e.saveSiFileAs(e.tab);
+    await settle();
+    d.back('/e/');
+    await settle();
+    expect(e.p.file).toBe('/d/One.chemsi');
+    say('cancel');
+    expect(await after(newer)).toBe(false);
+    await settle();
+    expect([e.p.file, e.st.live!.path, e.disk.has('/f/Three.chemsi'), e.st.counter.dirty]).toEqual(['/e/Two.chemsi', '/e/Two.chemsi', false, false]);
+  });
+  it('Save Without Them writes nothing where a folder of changes would bring earlier versions back', async () => {
+    const d = drives(), e = siEnv({ live: true, drive: d.drive });
+    edit(e);
+    d.stop('/d/');
+    await after(e.saveSiFile(e.tab, 'saved'));
+    e.it.answer = 'save';
+    e.it.beside.add('/e/Two.chemsi');
+    expect(await after(e.saveSiFileAs(e.tab))).toBe(false);
+    expect([e.asked, e.disk.has('/e/Two.chemsi'), e.p.file, e.st.live!.isHeld]).toEqual([['Save Without Earlier Versions?'], false, '/d/One.chemsi', false]);
+    expect(e.said.at(-1)).toContain('has a folder of changes beside it');
+  });
+  it('Save a Copy Without History takes in nothing from others while the project’s copy is packed', async () => {
+    const packed: boolean[] = [], d = drives(), e = siEnv({ live: true, drive: async (name, at) => { if (name === 'pack') packed.push(e.st.live!.isHeld); await d.drive(name, at); } });
+    edit(e);
+    d.stop('/d/');
+    await after(e.saveSiFile(e.tab, 'saved'));
+    await after(e.saveSiWithoutHistory(e.p));
+    expect([packed, e.st.live!.isHeld, e.disk.get('/e/Two.chemsi')]).toEqual([[true], false, 1]);
+  });
+  it('a copy whose drive stops is given up in time, and said to be, so that the project’s own save goes on', async () => {
+    const d = drives(), e = siEnv({ live: true, drive: async (name, at) => { if (name === 'pack' && at === '/e/Two.chemsi') d.stop('/e/'); await d.drive(name, at); } });
+    edit(e);
+    d.stop('/d/');
+    await after(e.saveSiFile(e.tab, 'saved'));
+    await after(e.saveSiWithoutHistory(e.p));
+    expect([e.st.live!.isHeld, e.said.at(-1)]).toEqual([false, 'Two.chemsi was not saved, as its drive did not answer in time. The project itself is safe where it is.']);
+    const said = e.said.length;
+    d.back('/d/');
+    await settle();
+    // (its session read the project's copy again only once its drive answered)
+    expect([e.disk.get('/d/One.chemsi'), e.st.counter.dirty]).toEqual([1, false]);
+    edit(e);
+    expect(await after(e.saveSiFile(e.tab, 'saved'))).toBe(true);
+    d.back('/e/');
+    await settle();
+    expect([e.disk.get('/d/One.chemsi'), e.disk.has('/e/Two.chemsi')]).toEqual([2, false]);
+    expect(e.said.slice(said).join()).not.toContain('Two.chemsi');
+  });
+
   it('Save As again while the first is being shared keeps the history', async () => {
     const e = siEnv({ live: true, drive: async (name) => { if (name === 'share' && !shared) await share; if (name === 'save shared to' && !shared) await landing; } });
     let shared = false, go = (): void => {}, land = (): void => {};
