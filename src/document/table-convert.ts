@@ -263,26 +263,74 @@ function trackedAs(r: TextRun, rev: string): TextRun {
   return { ...r, rev: change.over ? rev : revText({ kind: 'del', author: change.author, date: change.date, over }) };
 }
 
+/**
+ * A cell's paragraphs, with their settings. In a table put in with changes tracked (`put`), those whose mark was deleted are
+ * one with the next, as they are once the deletion is accepted: what was deleted in it is in neither the text before nor the one after (trackedAs).
+ */
+function paragraphsLeft(cell: TableCell, put: boolean, isTable: (para: TextRun[]) => boolean): { runs: TextRun[]; ps: ParaStyle | undefined; marks: Marks }[] {
+  const out: { runs: TextRun[]; ps: ParaStyle | undefined; marks: Marks }[] = [], breaks = put ? paragraphMarks(cell.runs) : [];
+  const gone = (r: TextRun | undefined): boolean => parseRev(r?.rev)?.kind === 'del';
+  let joins = false, kept = false;
+  // (what a joined paragraph's parts have of these, put together once at the end: there can be thousands)
+  let parts: { xe: NonNullable<ParaStyle['xe']>; ta: NonNullable<ParaStyle['ta']>; names: string[] } | null = null;
+  const settle = () => {
+    const last = out[out.length - 1];
+    if (!parts || !last) return;
+    last.marks = withMarks({}, parts);
+    if (parts.names.length) last.ps = { ...last.ps, marks: parts.names };
+    parts = null;
+  };
+  splitParagraphs(cell.runs).forEach((runs, k) => {
+    const ps = cell.paras?.[k], marks = withMarks({}, ps), last = out[out.length - 1];
+    if (joins && last && !isTable(runs) && !isTable(last.runs)) {
+      // (what is left of one of them alone keeps its settings; the first's place, a line's start or a paragraph's, is that of both, and their bookmarks are)
+      const soft = last.ps?.soft, { marks: _m, soft: _s, ...own } = (kept && runs.every(gone) ? last.ps : ps) ?? {};
+      parts ??= { xe: [...(last.marks.xe ?? [])], ta: [...(last.marks.ta ?? [])], names: [...(last.ps?.marks ?? [])] };
+      pushAll(parts.xe, marks.xe ?? []);
+      pushAll(parts.ta, marks.ta ?? []);
+      pushAll(parts.names, ps?.marks ?? []);
+      for (const r of runs) last.runs.push(r);
+      last.ps = { ...own, ...(soft ? { soft } : {}) };
+      kept ||= !runs.every(gone);
+    } else if (joins && last && !kept && isTable(runs)) {
+      // (nothing is left of the paragraph before a table: no empty line, and what it marked is the table's)
+      settle();
+      const names = [...(last.ps?.marks ?? []), ...(ps?.marks ?? [])];
+      out[out.length - 1] = { runs: [...runs], ps: names.length ? { ...ps, marks: names } : ps, marks: withMarks(last.marks, marks) };
+      kept = !runs.every(gone);
+    } else {
+      settle();
+      out.push({ runs: [...runs], ps, marks });
+      kept = !runs.every(gone);
+    }
+    joins = gone(breaks[k]);
+  });
+  settle();
+  return out;
+}
+
 /** A cell's text as paragraphs of runs (a table in it as its own text, each row a paragraph), each with the settings and marks its paragraph had. */
 function cellParas(t: DocText, cell: TableCell, sep: Separator, N: ParaStyle, column?: Justify, put = false): (TextPiece & { marks: Marks })[] {
   const out: (TextPiece & { marks: Marks })[] = [];
-  splitParagraphs(cell.runs).forEach((para, k) => {
-    const inner = para.length === 1 && para[0].obj !== undefined ? t.objects[para[0].obj] : undefined;
-    const own = withMarks({}, cell.paras?.[k]);
-    if (inner?.kind === 'table') {
+  const tableIn = (para: TextRun[]) => { const o = para.length === 1 && para[0].obj !== undefined ? t.objects[para[0].obj] : undefined; return o?.kind === 'table' ? o : undefined; };
+  for (const { runs: para, ps: own0, marks: own } of paragraphsLeft(cell, put, (para) => !!tableIn(para))) {
+    const inner = tableIn(para);
+    if (inner) {
       const rev = para[0].rev;
       // (one deleted in a table only put in is in neither the text before nor the one after: trackedAs)
-      if (put && parseRev(rev)?.kind === 'del' && !own.xe && !own.ta) return;
-      if (put && parseRev(rev)?.kind === 'del') { out.push({ runs: [], paras: [N], marks: own }); return; }
-      const lines = tableParas(t, inner.table, sep, N, put || parseRev(rev)?.kind === 'ins');
+      if (put && parseRev(rev)?.kind === 'del' && !own.xe && !own.ta) continue;
+      if (put && parseRev(rev)?.kind === 'del') { out.push({ runs: [], paras: [N], marks: own }); continue; }
+      const lines = tableParas(t, inner.table, sep, N, put || parseRev(rev)?.kind === 'ins'), names = own0?.marks ?? [];
+      // (the bookmarks of its paragraph go on its first line)
+      if (names.length && lines.length) lines[0] = { ...lines[0], paras: lines[0].paras.map((p, i) => (i ? p : { ...p, marks: [...new Set([...names, ...(p.marks ?? [])])] })) };
       lines.forEach((l, i) => out.push({ runs: rev ? l.runs.map((r) => trackedAs(r, rev)) : l.runs, paras: l.paras, marks: i === 0 ? withMarks(own, l.marks) : l.marks ?? {}, ...(rev && i ? { rev } : l.rev ? { rev: l.rev } : {}) }));
-      if (!lines.length && (own.xe || own.ta)) out.push({ runs: [], paras: [N], marks: own });
+      if (!lines.length && (own.xe || own.ta || names.length)) out.push({ runs: [], paras: [names.length ? { ...N, marks: names } : N], marks: own });
     } else {
       // (a cell's alignment, or its column's, is its paragraphs', where they have none of their own)
-      const ps = textSettings(cell.paras?.[k], N), align = cell.align ?? column;
-      out.push({ runs: para, paras: [align && !cell.paras?.[k]?.align ? cleanPara({ ...ps, align: align === 'left' ? undefined : align }) : ps], marks: own });
+      const ps = textSettings(own0, N), align = cell.align ?? column;
+      out.push({ runs: para, paras: [align && !own0?.align ? cleanPara({ ...ps, align: align === 'left' ? undefined : align }) : ps], marks: own });
     }
-  });
+  }
   return out.length ? out : [{ runs: [], paras: [N], marks: {} }];
 }
 

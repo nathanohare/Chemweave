@@ -8,19 +8,19 @@ import { attachCode } from './attach-codes';
 import { Doc, isOxideBond, oxideStart, isMetalAtom, isWedge, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, PARTIAL, radicalElectrons, usedStereoGroups, type Atom, type Bond, type EnhancedStereo, type Shape } from '../model';
 import { metalCarbonyl } from './hapto';
 import { haptoKekule, lineLigands } from './hapto-kekule';
-import { GROUP_13, SYMBOLS, elementNumber, hasImplicitH, hypervalentAnionMax, implicitHydrogens, statedH, isMetal, metalAfterRing, maxValence, negativeChargeSite, negativeChargeSites, tablePosition, valenceOfBonds } from './elements';
+import { oniumSite, GROUP_13, SYMBOLS, elementNumber, hasImplicitH, hypervalentAnionMax, implicitHydrogens, statedH, isMetal, metalAfterRing, maxValence, negativeChargeSite, negativeChargeSites, tablePosition, valenceOfBonds } from './elements';
 import { laterJoinValence, chargedMetal, metalEnds } from './later-joins';
 import { drawnCisRing } from './stereo-ring';
 import { CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, chargedDiatomic, isCarbonylLabel, groupBeyondText, isGenericLabel, isOwnName, kekulize, readingBonds, unreadIon, labelGraph, labelJoinAt, laterAtom, readAsWritten, joinedFromFarEnd, MiniGraph, oxoanionOxygens, wholeNitrate, startsWithOxide } from './labels';
 import { arrowStart, unsaidWedges } from './label-sides';
 import { hasStereoMarks, writeLabelStereo, type LabelAtoms } from './label-stereo';
-import { withoutAcceptors, type Held } from './held-ligand';
+import { markAt, withoutAcceptors, type Held, type HeldAt } from './held-ligand';
 import { donorStereo, onContactsOnly, PYRAMIDAL, stereoAnchor, stereoSense, wedgeEnd } from './stereo';
 import { aromaticAsSingle, kekuleDoubles } from './aromatic';
 import { ringsThroughBond } from './rings-through-bond';
 import { flatStandIn, puckeredSixRing, hydrogensOfGroups, hydrogensReadBy } from './ring-views';
 import { IN_LINE_SINE, cisTrans3d, type V3 } from './perspective';
-import { abbreviatedCation, contactAtom, isLoneCompound, loneIon, loneIonAsFiled, readSpecies, type Species } from './species';
+import { abbreviatedCation, contactAtom, loneIon, loneIonAsFiled, readSpecies, takesContact, type Species } from './species';
 import { labelBridge, laterCentre, type LabelBridge } from './diatomic-bridge';
 import { bridgingPairs, pairsWanted, givenPairs, ionOnMetal, oxyanionOnMetal, labelGivesPair, labelOnMetal, metalZ } from './given-pairs';
 import { chiralPrefs, flagOwners, flagsByAtom, type ChiralFlag } from './chiral-flag';
@@ -29,7 +29,7 @@ import { expandNumbered, unitOf, groupsRound, visibleRepeatGroups, speciesDrawnO
 import { cleanUp } from './cleanup';
 import { maxOf } from '../io/min-max';
 import { fitsV2000, molCoord, molProgramLine, v30Lines } from './molfile-header';
-import { labelHydrogens, labelWithoutCharge, ruleHydrogens } from './hydrogen-count';
+import { labelHydrogens, labelWithoutCharge, ruleHydrogens, unboxedHydride } from './hydrogen-count';
 
 export { molProgramLine };
 
@@ -534,10 +534,11 @@ function asGroup(g: MiniGraph, label: string, z: number | undefined, bonded = fa
 
 /**
  * The element a one-atom label stands for: the atom's own, or the label's element when the label
- * was typed hydrogen first (HN, H2C), which gives the atom the first letter's element, H.
+ * was typed hydrogen first (HN, H2C), which gives the atom the first letter's element, H, and the metal
+ * of a hydride ion, ReH9 with its charge beside it.
  */
 function labelZ(g: MiniGraph, z: number | undefined): number | undefined {
-  return z === 1 && g.atoms.length === 1 && g.atoms[0].z !== 1 ? g.atoms[0].z : z;
+  return (z === 1 || (isMetal(g.atoms[0]?.z ?? 0) && (g.atoms[0].hCount ?? 0) > (hasImplicitH(g.atoms[0].z) || GROUP_13.has(g.atoms[0].z) ? 4 : 0))) && g.atoms.length === 1 && g.atoms[0].z !== 1 ? g.atoms[0].z : z;
 }
 
 const STATED_H = statedH;
@@ -591,9 +592,9 @@ function unlabelledStatedValence(doc: Doc, id: number, a: { z: number; charge: n
 export function shownValence(doc: Doc, id: number, label: string, z: number, charge: number, dative: Set<number> = new Set(), written?: ReadonlyMap<number, number>, kekule?: ReadonlyMap<number, number>, oxides?: ReadonlySet<number>): number | undefined {
   const shown = labelHydrogens(label, z);
   if (shown === null || z === 1) return undefined;
-  // (an element's ion on its own, typed with no hydrogens, ¹⁸O²⁺ or ¹¹⁹Sn²⁺: it has none, where the rule gives it some)
+  // (an element's ion on its own, typed or read from a file with no hydrogens, ¹⁸O²⁺ or ¹¹⁹Sn²⁺: it has none, where the rule gives it some)
   const lone = doc.atoms.get(id);
-  if (lone?.asTyped && lone.charge && label === SYMBOLS[z] && !doc.degree(id) && ruleHydrogens(z, 0, charge, lone.radical) > 0) return 0;
+  if (lone?.label && !lone.group && !(lone.fileLabel && lone.hByRule) && lone.charge && label === SYMBOLS[z] && !doc.degree(id) && ruleHydrogens(z, 0, charge, lone.radical) > 0) return 0;
   // (tin, lead, aluminum: the hydrogens the label shows, which the engine would count otherwise, CH3SnH3 not CH3SnH)
   // (a 1½ bond counts as the file writes it, `kekule`: single or double, or aromatic, 1½, so an SnH2
   // between two 1½ bonds keeps its hydrogens)
@@ -1062,7 +1063,7 @@ function acceptorWritten(doc: Doc, id: number, k: number, atoms: MAtom[], generi
  * `counted` (for R and S): the metal is a group of its own, so the bond is written, as a plain one to a metal is; or, `free`, it is not and neither is written.
  * `held`: where the metal of a ligand taken without it stood. `whole`: a dative bond that is drawn is written too (a file).
  */
-function marksWithoutAcceptor(doc: Doc, ids: readonly number[], inSet: ReadonlySet<number>, atoms: MAtom[], bonds: MBond[], attach: ReadonlyMap<number, number>, written: ReadonlyMap<number, unknown>, moved: (id: number) => boolean, onAtom: (id: number, b: Bond) => boolean, held: Held | undefined, whole: boolean, counted?: { free: boolean | number; donors: Donors; generic: [number, string][] }): void {
+function marksWithoutAcceptor(doc: Doc, ids: readonly number[], inSet: ReadonlySet<number>, atoms: MAtom[], bonds: MBond[], attach: ReadonlyMap<number, number>, written: ReadonlyMap<number, unknown>, moved: (id: number) => boolean, onAtom: (id: number, b: Bond) => boolean, held: Held | undefined, whole: boolean, unsaid: (id: number, bid?: number) => boolean, counted?: { free: boolean | number; donors: Donors; generic: [number, string][] }): void {
   const given: { k: number; toward: { x: number; y: number }; mark?: number }[] = [], at = new Map<number, MBond[]>();
   // (each atom's dative bonds as written, found once)
   const lines = new Map<number, MBond[]>();
@@ -1074,7 +1075,7 @@ function marksWithoutAcceptor(doc: Doc, ids: readonly number[], inSet: ReadonlyS
     if (toward) {
       // (of the ligand alone: where the metal is drawn, unless the ligand is a chair laid out flat)
       if (moved(id)) continue;
-      given.push({ k, toward: { x: toward.x, y: -toward.y } });
+      given.push({ k, toward: { x: toward.x, y: -toward.y }, mark: unsaid(id) ? undefined : toward.mark });
     } else {
       if (whole) continue;
       // (not one from another atom of its label, the O of S(O))
@@ -1104,7 +1105,7 @@ function marksWithoutAcceptor(doc: Doc, ids: readonly number[], inSet: ReadonlyS
       if (left.length !== 1 || (b.a1 !== id && !isMetalAtom(doc.atoms.get(b.a1)))) continue;
       const a = doc.atoms.get(id)!, m = doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!, to = inSet.has(m.id) ? attach.get(m.id) : undefined;
       if (to === undefined && moved(id)) continue;
-      given.push({ k, toward: to === undefined ? { x: m.x - a.x, y: a.y - m.y } : { x: atoms[to].x - atoms[k].x, y: atoms[to].y - atoms[k].y } });
+      given.push({ k, toward: to === undefined ? { x: m.x - a.x, y: a.y - m.y } : { x: atoms[to].x - atoms[k].x, y: atoms[to].y - atoms[k].y }, ...(unsaid(id, b.id) ? {} : markAt(doc, id, b)) });
     }
     at.set(k, []);
   }
@@ -1189,7 +1190,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   const attach = new Map<number, number>();
   // Labels written as their atoms: where each starts, so a bond's BeginAttach or EndAttach (the
   // character of the label it meets) picks its atom: F–CH2CH2–Cl has F and Cl on different carbons.
-  const labelAt = new Map<number, { base: number; label: string; ext: number; read: number; n: number; kept?: MiniGraph }>();
+  const labelAt = new Map<number, { base: number; label: string; ext: number; read: number; n: number; kept?: MiniGraph; metal?: number }>();
   // (and where metals' lines to a label join it when not one at a time by their characters: metalEnds)
   const ends = new Map<number, { of: number; k: number; gives: boolean }>();
   // (an N2, O2 or CH2CH2 label between two atoms: the bond that meets a later atom of it, and which; labelBridge)
@@ -1211,6 +1212,11 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (an oxide's arrow attached to no letter, from the N of Me2NCH2: oxideStart)
     if (L && id === b.a1 && !b.beginAttach && isOxideBond(doc, b)) return L.base + Math.min(oxideStart(doc, b), L.n - 1);
     const i = !L ? 0 : id === b.a1 ? b.beginAttach : id === b.a2 ? b.endAttach : 0;
+    // (a lone pair drawn to a metal's label is the metal's wherever that is written, ClPd, [ClPd]+ or OTfAg, and whichever end the bond starts from; not one with a letter of its own, the N of Fe(CO)4CN, nor to a boron or aluminium, which its Cl gives one)
+    if (!i && L?.metal !== undefined && (dative.has(b.id) || b.display === 'dative')) {
+      const o = doc.atoms.get(b.a1 === id ? b.a2 : b.a1);
+      if (o && !isMetalAtom(o) && !ATE.has(metalZ(o)) && (isMetalAtom(doc.atoms.get(id)) || (b.display === 'dative' && b.a2 === id))) return L.base + L.metal;
+    }
     // (an oxoanion's coordination bond meets one of its oxygens, not the atom they all stand on, and
     // two metals on one sulfate take a charged oxygen each, in the order the bonds were drawn)
     const onO = i ? undefined : anionAt.get(id);
@@ -1235,6 +1241,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   let wedgesUnsaid = 0;
   // (wedges from a label with three bonds that are left to the one that says the same alone: keptMark)
   const unsaid = new Set<number>();
+  // (labels whose metal, taken off, had a wedge or hash that is left out so)
+  const metalUnsaid = new Set<number>();
+  // (wedges that say the other hand than the one to the metal)
+  const against = new Set<number>();
   /** Double bonds to a label with nothing drawn on its other side, by their place in `bonds`. */
   const sideless: number[] = [];
   // (those of them with no wedge left at their atom that says the same: the reader is told)
@@ -1613,7 +1623,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     let left = long && full;
     const lone = !left && a.label && !isGenericLabel(a.label) && !isOwnName(a.label) && !a.group && !a.charge && !a.isotope && !a.radical && onContactsOnly(doc, id) ? readSpecies(a.label, { fragments: true }) ?? loneTritium(a.label) : null;
     // (beside a metal ion, on an ionic or hydrogen bond, only an ion with its charge typed, SO42−, or a listed compound, NH4Cl)
-    if (lone && (!lone.expected || abbreviatedCation(a.label!, 'kind' in lone ? lone : null)) && (lone.written || !doc.adj.get(id)?.length || isLoneCompound(a)) && !lone.graph.atoms.some((ga) => ga.dummy) && fits(lone.graph)) {
+    if (lone && (!lone.expected || abbreviatedCation(a.label!, 'kind' in lone ? lone : null)) && (lone.written || !doc.adj.get(id)?.length || takesContact(a)) && !lone.graph.atoms.some((ga) => ga.dummy) && fits(lone.graph)) {
       attach.set(id, atoms.length);
       // (for a file, a metal with neutral ligands, Fe(CO)5, RhCl(COD), keeps them joined by
       // coordination bonds, as a bonded label's are; the engine's reading leaves them out)
@@ -1635,7 +1645,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (the bonds the label makes to the rest, dative ones left out)
     let own = 0, later = 0;
     // (the label's own charge is on the atoms of `g` already)
-    let inGraph = false;
+    let inGraph = false, swapped = false;
     const laterAt = new Map<number, number>();
     if (left) unknown.push(a.label!);
     else if (a.label) {
@@ -1662,7 +1672,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // (a metal written last with only lone pairs drawn to it, a phosphine's to ClPd or an ether's to BrMg: they go to the metal, as an ordinary bond does)
       if (g && !a.group && own - later === 0 && isMetalAtom(a) && !isMetal(g.atoms[0].z) && (doc.adj.get(id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!; return dative.has(bid) || (b.display === 'dative' && b.a2 === id); })) {
         const joined = atomLabelGraph(a, 1, doc.degree(id));
-        if (joined && isMetal(joined.atoms[0].z) && joined.atoms.length === g.atoms.length) g = joined;
+        if (joined && isMetal(joined.atoms[0].z) && joined.atoms.length === g.atoms.length) { g = joined; swapped = true; }
       }
       // (superoxide, peroxide and the like with their charges, unpaired electron and no hydrogens)
       const charged2 = !a.group && !charged.get(id) ? chargedDiatomic(a.label, own - later, a.charge) : undefined;
@@ -1723,7 +1733,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (also one with its group kept from the file, where that group is the label read as written,
     // atom for atom: then its atoms are the label's in the same order)
     const asWritten = (): boolean => readAsWritten(labelGraph(a.label!, own, doc.degree(id)), g!);
-    if (a.label && (!a.group || asWritten()) && g.atoms.length > 1 && !(isCarbonylLabel(a.label) && toMetal(id))) labelAt.set(id, { base, label: a.label, ext: own, read: own - later, n: g.atoms.length, ...(a.group ? { kept: g } : {}) });
+    if (a.label && (!a.group || asWritten()) && g.atoms.length > 1 && !(isCarbonylLabel(a.label) && toMetal(id))) labelAt.set(id, { base, label: a.label, ext: swapped ? own + 1 : own, read: swapped ? 1 : own - later, n: g.atoms.length, ...(a.group ? { kept: g } : {}), ...(g.atoms.filter((x) => isMetal(x.z)).length === 1 ? { metal: g.atoms.findIndex((x) => isMetal(x.z)) } : {}) });
     if (a.label && !a.group && !a.charge && doc.degree(id) > 1) g = wholeNitrate(g);
     const onO = a.label ? oxoanionOxygens(g) : [];
     if (onO.length) anionAt.set(id, onO);
@@ -1754,7 +1764,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (and with a double bond from it, =CMe–, whose E or Z the group's place shows)
     // (the metal a phosphine's PMe or a sulfoxide's S(O) was on is one of its sides, where only the ligand is taken: marksWithoutAcceptor)
     const metal = stand?.moves.has(id) ? undefined : opts.held?.get(id);
-    const shown = doc.degree(id) > 1 && (doc.adj.get(id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!; return b.order === 2 || wedgeEnd(doc, b)?.at === id; });
+    const shown = doc.degree(id) > 1 && (!!metal?.mark || (doc.adj.get(id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!; return b.order === 2 || wedgeEnd(doc, b)?.at === id; }));
     if (files || marked || shown || bridgeEnd.has(id)) {
       // (not by a hydrogen or an ionic bond, which is no side of the label's own, but for the ionic one of a diazoalkane's N2 to its metal)
       // (nor, where a wedge or double bond is read by it, by a dative bond from its group: sideBonds)
@@ -1796,15 +1806,19 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (a label written ligand first and bonded by a later atom, ClPtCH2: the metal's charge, not the Cl's)
     const metalAt = q && labelAt.has(id) ? chargedMetal(a.label!, g, new Set((doc.adj.get(id) ?? []).map((bid) => endOf(id, doc.bonds.get(bid)!) - base))) : undefined;
     if (metalAt !== undefined) qAt = metalAt;
-    else if (q > 0 && a.label && !(doc.adj.get(id) ?? []).length) qAt = Math.max(0, metalAfterRing(a.label, g.atoms.map((ga) => ga.z), !!a.group));
-    else if (q < 0 && g.atoms.length > 1) {
+    else if (q > 0 && a.label && !(doc.adj.get(id) ?? []).length) {
+      const used = g.atoms.map((_, k) => valenceOfBonds(g.bonds.filter((x) => x.a === k || x.b === k).map((x) => x.order)));
+      // (a whole cation's, CH3NH3 or Ph2PCH2PPh3 with a +: its N's or P's)
+      qAt = Math.max(0, metalAfterRing(a.label, g.atoms.map((ga) => ga.z), !!a.group)) || (q === 1 && !g.atoms.some((x) => isMetal(x.z)) ? oniumSite(g.atoms, used, 0) : 0);
+    }
+    else if ((q < 0 || q === 1) && g.atoms.length > 1) {
       const used = g.atoms.map(() => 0);
       for (const gb of g.bonds) { const o = gb.order === 1.5 ? 1.5 : gb.order; used[gb.a] += o; used[gb.b] += o; }
       // (a bond drawn to a later atom of the label, by its BeginAttach or EndAttach, is that atom's, not the first's)
       const met = new Map<number, number[]>();
       for (const bid of doc.adj.get(id) ?? []) {
         const xb = doc.bonds.get(bid)!;
-        if (outside(xb)) continue;
+        if (outside(xb) || (q > 0 && dative.has(bid))) continue;
         const k = endOf(id, xb) - base, to = k > 0 && k < g.atoms.length ? k : 0;
         met.set(to, [...(met.get(to) ?? []), xb.order]);
       }
@@ -1829,7 +1843,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (a group label that writes no hydrogens on its first atom, CMe at an allyl's end, takes the anion's valence)
     const typedH = hv === undefined ? null : g.atoms.length > 1
       ? (g.atoms[0].hCount === undefined ? null : g.bonds.reduce((t, b) => t + (b.a === 0 || b.b === 0 ? (b.order === 1.5 ? 1 : b.order) : 0), 0) + g.atoms[0].hCount)
-      : a.label !== SYMBOLS[a.z] || bareEnds.has(id) ? labelHydrogens(labelWithoutCharge(a.label!, a.z), a.z) : null;
+      : a.label !== SYMBOLS[a.z] || bareEnds.has(id) ? labelHydrogens(unboxedHydride(labelWithoutCharge(a.label!, a.z)), a.z) : null;
     // (another atom of an η-bonded chain or ring written out above, labelled with its hydrogens, CH or
     // CH2: the bonds as written out plus those hydrogens, not its drawn bonds', which the written-out
     // double bond may have changed)
@@ -1837,9 +1851,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // pyrrolyl's, which has none)
     const nOnMiddle = files && [7, 15, 33].includes(a.z) && !a.charge && !!doc.centresOf.get(id)?.length && (labelHydrogens(a.label!, a.z) ?? 0) > 0;
     const inHapto = hv === undefined && g.atoms.length === 1 && (a.label !== SYMBOLS[a.z] || bareEnds.has(id)) && ((doc.adj.get(id) ?? []).some((bid) => hapticWritten.has(bid)) || nOnMiddle);
-    const haptoH = inHapto ? labelHydrogens(labelWithoutCharge(a.label!, a.z), a.z) : null;
+    const haptoH = inHapto ? labelHydrogens(unboxedHydride(labelWithoutCharge(a.label!, a.z)), a.z) : null;
     const cation = !a.group && a.label === SYMBOLS[a.z] ? cationBonds(id, a) : undefined;
-    const val = cation !== undefined ? cation : hv !== undefined ? (typedH !== null ? Math.round(own) + typedH : hv) : haptoH !== null ? Math.round(own) + haptoH : g.atoms.length === 1 ? shownValence(doc, id, labelWithoutCharge(a.label!, labelZ(g, a.z)!), labelZ(g, a.z)!, a.charge + (charged.get(id) ?? 0) + g.atoms[0].charge, dative, hapticKekule, kekule, oxides) : undefined;
+    const val = cation !== undefined ? cation : hv !== undefined ? (typedH !== null ? Math.round(own) + typedH : hv) : haptoH !== null ? Math.round(own) + haptoH : g.atoms.length === 1 ? shownValence(doc, id, unboxedHydride(labelWithoutCharge(a.label!, labelZ(g, a.z)!)), labelZ(g, a.z)!, a.charge + (charged.get(id) ?? 0) + g.atoms[0].charge, dative, hapticKekule, kekule, oxides) : undefined;
     // the drawn atom's own isotope and radical (a ¹³C typed CH2, a CH radical) go on the label's
     // first atom when that is the atom's element: the label's text doesn't say them (M  ISO, M  RAD)
     // (not an H-first label's, HN on a hydrogen atom: the drawn hydrogen's mass isn't the N's)
@@ -1902,10 +1916,14 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const oneOn = drawnOn.length >= 2 && !straight && drawnOn.every((bid) => doc.bonds.get(bid)!.order === 1) && oneGroup;
     if (straight && oneGroup && !isMetal(g.atoms[0].z)) for (const bid of drawnOn) if (wedgeEnd(doc, doc.bonds.get(bid)!)?.at === id) unsaid.add(bid);
     const three = oneOn && drawnOn.length + (metal ? 1 : 0) === 3 && !isMetal(g.atoms[0].z) ? marksAround(doc, id, stand?.moves, metal) : null;
-    if (three) { const kept = keptMark(three); for (const l of three) if (l.up && l.bid !== kept) unsaid.add(l.bid); }
+    const kept = three && keptMark(three);
+    if (three) { for (const l of three) if (l.up && l.bid !== kept) { if (l.bid < 0) metalUnsaid.add(id); else unsaid.add(l.bid); } }
+    // (one that says the other hand than the metal's, which goes before it: told as left out)
+    const told = three?.find((l) => l.up && l.bid === kept);
+    if (three && told) for (const l of three) if (l.up && l.bid >= 0 && turnOf(three, l) !== turnOf(three, told)) against.add(l.bid);
     // (an and/or mark goes with the last wedge it is about)
     const wedges = drawnOn.filter((bid) => wedgeEnd(doc, doc.bonds.get(bid)!)?.at === id);
-    if ((straight || three) && wedges.length && wedges.every((bid) => unsaid.has(bid))) { sidesUnsaid = true; for (const bid of wedges) lost.add(bid); }
+    if ((straight || (three && kept === null)) && wedges.length && wedges.every((bid) => unsaid.has(bid))) { sidesUnsaid = true; for (const bid of wedges) lost.add(bid); }
     g.atoms.forEach((ga, k) => {
       // (for the engine, spread expanded atoms a little so no two share a position)
       const ang = (k * 2.4);
@@ -2057,7 +2075,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // written plain. Only a ring of atoms the file holds, joined by bonds that count: not one closed
       // by a dative, hydrogen, ionic or partial bond, nor through a metal (an η² alkene drawn with a
       // bond from each carbon), nor through a label that stands for more than one atom.)
-      if (sense && (noSides.has(b.id) || lost.has(b.id))) wedgesUnsaid++;
+      if (sense && (noSides.has(b.id) || lost.has(b.id) || against.has(b.id))) wedgesUnsaid++;
       const stereo = unsaid.has(b.id) || noSides.has(b.id) ? 0 : sense === 'up' ? 1 : sense === 'down' ? 6 : sense === 'either' ? 4
         : order === 2 && b.order === 2 && drawn.display === 'wavy'
           && !drawnCisRing(doc, b, inSet) ? 3 : 0;
@@ -2120,7 +2138,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   }
   const donors: Donors = new Map();
   marksWithoutAcceptor(doc, ids, inSet, atoms, bonds, attach, bondAt,
-    (id) => !!stand && [id, ...doc.neighbors(id).map((n) => n.id)].some((n) => stand.moves.has(n)), (id, b) => endOf(id, b) === attach.get(id), opts.held, files || !!opts.coordination, opts.stereo ? { free: opts.freeDonors ?? donorStereo.free, donors, generic: genericAt } : undefined);
+    (id) => !!stand && [id, ...doc.neighbors(id).map((n) => n.id)].some((n) => stand.moves.has(n)), (id, b) => endOf(id, b) === attach.get(id), opts.held, files || !!opts.coordination, (id, bid) => (bid === undefined ? metalUnsaid.has(id) : unsaid.has(bid)), opts.stereo ? { free: opts.freeDonors ?? donorStereo.free, donors, generic: genericAt } : undefined);
   // a double bond drawn in perspective (turned in 3-D, or beside a chair or boat) has its E or Z
   // read from its atoms' depths, where the picture seen edge-on can't tell it (coordinators #795);
   // a saved or copied molfile too (MOL, SDF, RXN, CML), which another program reads E or Z from
@@ -2415,7 +2433,7 @@ export function bendSide(from: { x: number; y: number }, at: { x: number; y: num
  * the wedge from it (or the one bond unlike the other two) for a reader that goes round the bonds (IUPAC 2006 recommendations, ST-1.1.10). Null where the bonds leave
  * half the page or more free, and the group goes there, or none is a wedge.
  */
-function besideWedge(doc: Doc, id: number, moves?: ReadonlyMap<number, { x: number; y: number }>, metal?: Vec): { x: number; y: number } | null {
+function besideWedge(doc: Doc, id: number, moves?: ReadonlyMap<number, { x: number; y: number }>, metal?: HeldAt): { x: number; y: number } | null {
   const lines = marksAround(doc, id, moves, metal);
   if (!lines) return null;
   const kept = keptMark(lines);
@@ -2472,19 +2490,28 @@ export const sideBonds = (doc: Doc, id: number): number[] => {
   }).map((b) => b.id);
 };
 
-/** A bond at an atom: its direction on the page (y up), and 1 for a wedge from the atom, −1 for a hash, 0 for any other line. */
-interface Mark { bid: number; ang: number; up: number }
+/** A bond at an atom: its direction on the page (y up), and 1 for a wedge from the atom, −1 for a hash, 0 for any other line. `first`: a phosphorus's or sulfur's to its metal, whose mark goes before the others. */
+interface Mark { bid: number; ang: number; up: number; first?: boolean }
 
-/** The three bonds of an atom going round it, hydrogen and ionic ones aside, or null for one with more or fewer. `metal`: which way one that was left out went (Held). */
-function marksAround(doc: Doc, id: number, moves?: ReadonlyMap<number, { x: number; y: number }>, metal?: Vec): Mark[] | null {
+/** The three bonds of an atom going round it, hydrogen and ionic ones aside, or null for one with more or fewer. `metal`: which way one that was left out went, and its wedge or hash (Held). */
+function marksAround(doc: Doc, id: number, moves?: ReadonlyMap<number, { x: number; y: number }>, metal?: HeldAt): Mark[] | null {
   const at = moves?.get(id) ?? doc.atoms.get(id)!, adj = sideBonds(doc, id);
   if (adj.length + (metal ? 1 : 0) !== 3) return null;
+  const donor = PYRAMIDAL.has(atomLabelGraph(doc.atoms.get(id)!, adj.length)?.atoms[0]?.z ?? 0);
   const lines = adj.map((bid): Mark => {
     const b = doc.bonds.get(bid)!, n = b.a1 === id ? b.a2 : b.a1, p = moves?.get(n) ?? doc.atoms.get(n)!, end = wedgeEnd(doc, b);
-    return { bid, ang: Math.atan2(at.y - p.y, p.x - at.x), up: end?.at !== id ? 0 : end.up ? 1 : -1 };
+    return { bid, ang: Math.atan2(at.y - p.y, p.x - at.x), up: end?.at !== id ? 0 : end.up ? 1 : -1, first: donor && isMetalAtom(doc.atoms.get(n)!) };
   });
-  if (metal) lines.push({ bid: -1, ang: Math.atan2(-metal.y, metal.x), up: 0 });
+  if (metal) lines.push({ bid: -1, first: donor, ang: Math.atan2(-metal.y, metal.x), up: metal.mark === 1 ? 1 : metal.mark ? -1 : 0 });
   return lines.sort((p, q) => p.ang - q.ang);
+}
+
+/** The hand that one mark of three bonds gives, 1 or −1. */
+function turnOf(lines: readonly Mark[], m: Mark): number {
+  // (which way round the three go, seen from in front, with that one toward the reader: the other two counterclockwise, or clockwise where they
+  // are half a turn apart or more, as the arms of a T are)
+  const i = lines.indexOf(m), q = lines[(i + 1) % 3], r = lines[(i + 2) % 3], gap = (r.ang - q.ang + 2 * Math.PI) % (2 * Math.PI);
+  return gap < Math.PI - 1e-3 ? m.up : -m.up;
 }
 
 /**
@@ -2494,14 +2521,10 @@ function marksAround(doc: Doc, id: number, moves?: ReadonlyMap<number, { x: numb
  * which says nothing.
  */
 function keptMark(lines: readonly Mark[]): number | null {
-  const marked = lines.filter((l) => l.up);
-  // (which way round the three go, seen from in front, with that one toward the reader: the other two counterclockwise, or clockwise where they
-  // are half a turn apart or more, as the arms of a T are)
-  const turn = (m: Mark): number => {
-    const i = lines.indexOf(m), q = lines[(i + 1) % 3], r = lines[(i + 2) % 3], gap = (r.ang - q.ang + 2 * Math.PI) % (2 * Math.PI);
-    return gap < Math.PI - 1e-3 ? m.up : -m.up;
-  };
-  return marked.length && marked.every((m) => turn(m) === turn(marked[0])) ? marked[0].bid : null;
+  const marked = lines.filter((l) => l.up), metal = marked.find((l) => l.first);
+  // (the metal's says it alone, with the three others round it as drawn wherever the label's own group is; the rest would be read by where that is)
+  if (metal) return metal.bid;
+  return marked.length && marked.every((m) => turnOf(lines, m) === turnOf(lines, marked[0])) ? marked[0].bid : null;
 }
 
 /** A label's atoms as laid out, turned about the first so that the bonds from it to the others point, taken together, along `away`. */

@@ -13,6 +13,7 @@ import type { TextRun } from '../model';
 import { DEFAULT_STYLE, citeFormat, type CiteFormat } from './cite-styles';
 import type { CiteLive, RefLink } from './live-cites';
 import { mathSymbol } from './math';
+import { parseRev } from './revisions';
 import { after } from '../regex-behind';
 import { charOfNumber } from '../text/char-number';
 import { withoutBom } from '../text/bom';
@@ -89,7 +90,7 @@ export function cleanRef(r: Partial<Record<keyof Reference, unknown>>): Referenc
   const out = blankRef(type, id);
   let authors = r.authors;
   if (typeof authors === 'string') authors = splitAuthors(authors);
-  out.authors = Array.isArray(authors) ? authors.filter((a) => a !== null && a !== undefined).map((a) => String(a).trim()).filter(Boolean) : [];
+  out.authors = Array.isArray(authors) ? authors.filter((a) => a !== null && a !== undefined).map((a) => notApart(String(a).trim())).filter(Boolean) : [];
   for (const f of TEXT_FIELDS) {
     const v = r[f];
     out[f] = v === null || v === undefined || typeof v === 'object' ? '' : String(v).trim();
@@ -187,7 +188,13 @@ export function splitAuthors(text: string): string[] {
 /** What stands for the authors a list leaves out, as its last author. */
 const ET_AL = 'et al.';
 /** ... as other programs write it. */
-const REST = /^et\.? al\.?$/i;
+const REST = /^(?:et\.? al\.?|and others)$/i;
+/** Whether an author's two names are what stands for the authors left out, taken apart by another program ("al., et", "others, and"). */
+const restApart = (family: string, given: string): boolean => /^(?:al\.?|others)$/i.test(family.trim()) && /^(?:et\.?|and)$/i.test(given.trim());
+/** An author's name in one, "al., et" as "et al.". */
+const notApart = (name: string): string => { const k = name.indexOf(','); return k > 0 && restApart(name.slice(0, k), name.slice(k + 1)) ? ET_AL : name; };
+/** A person as an author, "Last, First", from the two names another program keeps. */
+export const personAuthor = (family: string, given: string): string => (restApart(family, given) ? ET_AL : given.trim() ? `${family}, ${given}`.trim().replace(/,$/, '') : familyAlone(family));
 /** The authors named, and whether the list ends with "et al." for the rest. */
 export function namedAuthors(authors: string[]): { named: string[]; more: boolean } {
   const more = authors.length > 1 && /^et al\.?$/i.test(authors[authors.length - 1].trim());
@@ -661,7 +668,7 @@ export function fromCrossref(m: Json): Reference {
   const authors: string[] = [];
   for (const a of arr(m.author) as Json[]) {
     const family = untaggedAll(str(a?.family)), given = untaggedAll(str(a?.given)), group = untaggedAll(str(a?.name));
-    if (family) authors.push(given.trim() ? `${family}, ${given}`.trim() : familyAlone(family));
+    if (family) authors.push(personAuthor(family, given));
     else if (group) authors.push(groupAuthor(group));
   }
   const dated = [m['published-print'], m['published-online'], m.issued].find((d) => d && typeof d === 'object' && arr((d as Json)['date-parts']).length) as Json | undefined;
@@ -1313,20 +1320,39 @@ export function bibLabel(n: number, style?: CiteStyle | CiteFormat): string {
 /**
  * The references cited, in citation order, each as the style prints it; or, while Zotero's
  * bibliography (or a manager's bibliography kept as Word had it) is up to date (the same
- * references cited, in the same order), its own entries.
+ * references cited, in the same order), its own entries. `id`: which bibliography of the text, where it has several: each shows the entries
+ * it was kept with (a deleted EndNote one beside a live Mendeley Cite one), and one kept with none those of another still in the text.
  */
-export function bibliography(t: Citing, gone?: (r: TextRun) => boolean): BibEntry[] {
+export function bibliography(t: Citing, gone?: (r: TextRun) => boolean, id?: number): BibEntry[] {
+  return bibliographies(t, gone)(id);
+}
+
+/** Each bibliography of a text, by its object (as `bibliography`): what they share is found once, however many there are. */
+export function bibliographies(t: Citing, gone?: (r: TextRun) => boolean): (id?: number) => BibEntry[] {
   const style = formatOf(t);
   const numbers = citationNumbers(t, gone);
   const byId = new Map((t.references ?? []).map((r) => [r.id, r]));
-  const cited = [...numbers.keys()];
-  const zotero = Object.values(t.objects).find((o) => o.kind === 'bib' && o.live?.entries && o.live.for === cited.join(' '))?.live?.entries;
-  if (zotero) return zotero.map((e, i) => ({ n: i + 1, ref: byId.get(cited[i]) ?? byId.get(cited[0]) ?? blankRef(), label: e.label, pieces: e.pieces, typed: false }));
-  return [...numbers.entries()].sort((a, b) => a[1] - b[1]).map(([id, n]) => {
+  const cited = [...numbers.keys()], key = cited.join(' ');
+  type Kept = { label: string; pieces: Piece[] }[];
+  const kept = new Map<number, Kept>();
+  for (const [k, o] of Object.entries(t.objects)) if (o.kind === 'bib' && o.live?.entries && o.live.for === key) kept.set(Number(k), o.live.entries);
+  const lists = new Map<Kept, BibEntry[]>();
+  const asKept = (entries: Kept): BibEntry[] => { const got = lists.get(entries) ?? entries.map((e, i) => ({ n: i + 1, ref: byId.get(cited[i]) ?? byId.get(cited[0]) ?? blankRef(), label: e.label, pieces: e.pieces, typed: false })); lists.set(entries, got); return got; };
+  const automatic = (): BibEntry[] => [...numbers.entries()].sort((a, b) => a[1] - b[1]).map(([id, n]) => {
     const ref = byId.get(id)!;
     const typed = ref.typed !== undefined;
     return { n, ref, label: bibLabel(n, style), pieces: typed ? [{ text: ref.typed! }] : formatReference(ref, style), typed };
   });
+  let rest: BibEntry[] | undefined;
+  return (id) => {
+    const own = id === undefined ? undefined : kept.get(id);
+    if (own) return asKept(own);
+    if (rest) return rest;
+    // (of several, one still in the text before one deleted with Track Changes)
+    const left = kept.size > 1 ? fieldOrder(t, (r) => parseRev(r.rev)?.kind === 'del').find((x) => kept.has(x)) : undefined;
+    const other = kept.get(left ?? [...kept.keys()][0]);
+    return (rest = other ? asKept(other) : automatic());
+  };
 }
 
 /** An entry's plain text. */

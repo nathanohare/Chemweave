@@ -652,6 +652,8 @@ function inheritEl(own: Element | null, chain: Chain, lvl: number, names: string
 const SLIDES_KEPT = 100;
 /** What makes things of a part's tags: a shape, or a slide or a chart part by its path (each kind apart: a file names its parts as it likes, so a path can't say which it is). */
 type TagHolder = Element | { slide: string } | { chart: string } | null;
+/** What has a tags part. */
+interface TagHolders { slides: Set<string>; charts: Set<string>; shapes: WeakSet<Element>; none: boolean }
 /** What the part of a slide with a footer, a number or a date has in it. */
 const FOOTER_TEXT = /type\s*=\s*["'](?:sldNum|ftr|dt|[A-Za-z]{0,9}&)/;
 /** The most characters of the tags parts given to more than one shape, all those after the first together (each tag counts as TAG_COST more). */
@@ -837,10 +839,10 @@ class Reader {
   /** Each tags part's tags, read once (a shape's are asked for several times). */
   private tagParts = new Map<string, Record<string, string> | null>();
   /** What has each tags part (for our copy of a chart, the chart parts it is a copy of), and the characters that may still be given to more than the first of them. */
-  private tagHolders = new Map<string, { slides: Set<string>; charts: Set<string>; shapes: WeakSet<Element>; none: boolean }>();
+  private tagHolders = { tags: new Map<string, TagHolders>(), charts: new Map<string, TagHolders>() };
   private tagRoom = SHARED_TAG_CHARS;
   /** What one more holder of each takes of that room. */
-  private tagSizes = new Map<string, number>();
+  private tagSizes = { tags: new Map<string, number>(), charts: new Map<string, number>() };
   /** The tags part that a shape's drawing came from. */
   private drawingPart = new WeakMap<Record<string, string>, string>();
   /** What is made again from parts used in more than one place. */
@@ -859,15 +861,16 @@ class Reader {
    * which), not for each shape.
    */
   private mayHaveTags(part: string, holder: TagHolder, tags: Record<string, string>): boolean {
-    const ofChart = !!holder && 'chart' in holder, key = ofChart ? `chart ${part}` : part;
-    let has = this.tagHolders.get(key);
+    // (kept apart, not under a name made for the chart's: a file can name its parts anything)
+    const ofChart = !!holder && 'chart' in holder, holders = this.tagHolders[ofChart ? 'charts' : 'tags'], sizes = this.tagSizes[ofChart ? 'charts' : 'tags'];
+    let has = holders.get(part);
     const known = !!has;
-    if (!has) this.tagHolders.set(key, (has = { slides: new Set(), charts: new Set(), shapes: new WeakSet(), none: false }));
+    if (!has) holders.set(part, (has = { slides: new Set(), charts: new Set(), shapes: new WeakSet(), none: false }));
     if (!holder ? has.none : 'slide' in holder ? has.slides.has(holder.slide) : 'chart' in holder ? has.charts.has(holder.chart) : has.shapes.has(holder)) return true;
     const add = (): void => { if (!holder) has.none = true; else if ('slide' in holder) has.slides.add(holder.slide); else if ('chart' in holder) has.charts.add(holder.chart); else has.shapes.add(holder); };
     if (!known) { add(); return true; }
-    let size = this.tagSizes.get(key);
-    if (size === undefined) this.tagSizes.set(key, (size = Object.entries(tags).reduce((n, [k, v]) => n + TAG_COST + k.length + (k === TAG.chart && !ofChart ? 0 : v.length), 0)));
+    let size = sizes.get(part);
+    if (size === undefined) sizes.set(part, (size = Object.entries(tags).reduce((n, [k, v]) => n + TAG_COST + k.length + (k === TAG.chart && !ofChart ? 0 : v.length), 0)));
     if (size > this.tagRoom) { this.warnings.add(SHARED_TAG_WARNING); return false; }
     this.tagRoom -= size;
     add();
@@ -961,9 +964,9 @@ class Reader {
     }
     const rels = this.r.rels(main);
     // (each slide read, with its entry in the list: one left out, as a slide listed too many times is, has no place in a section either)
-    const listed = kids(kid(root, 'sldIdLst'), 'sldId').flatMap((s) => {
+    const listed = kids(kid(root, 'sldIdLst'), 'sldId').flatMap((s, k) => {
       const r = rels.get(rAttr(s, 'id') ?? '');
-      return r?.target && !r.external && this.r.has(r.target) && this.mayReadAgain(r.target) ? [{ path: r.target, id: s.getAttribute('id') ?? '' }] : [];
+      return r?.target && !r.external && this.r.has(r.target) && this.mayReadAgain(r.target) ? [{ path: r.target, id: s.getAttribute('id') ?? '', nth: k + 1 }] : [];
     });
     const slidePaths = listed.map((x) => x.path);
     const missing = kids(kid(root, 'sldIdLst'), 'sldId').map((s) => rels.get(rAttr(s, 'id') ?? '')).filter((r) => !r?.external && (!r?.target || !this.r.has(r.target))).length;
@@ -1036,6 +1039,14 @@ class Reader {
     const propsRoot = this.sidePart(props, SHOW_WARNING)?.documentElement ?? null;
     let show = readShowPr(propsRoot);
     const print = readPrintPr(propsRoot);
+    // (From and To count the slides left out too: here they are the first and the last of those read between them, or none with none read)
+    const inFile = kids(kid(root, 'sldIdLst'), 'sldId').length;
+    if (show && inFile > listed.length && listed.length) {
+      const { from, to, ...rest } = show, upTo = (v: number) => (v > inFile ? listed.length + (v - inFile) : listed.filter((x) => x.nth <= v).length);
+      const first = from === undefined || from < 1 ? from : upTo(from - 1) + 1, last = to === undefined || to < 1 ? to : upTo(to);
+      const none = (last !== undefined && last < (first ?? 1) && to! >= (from ?? 1)) || (last === undefined && first !== undefined && first > listed.length && from! <= inFile);
+      show = none ? rest : { ...rest, ...(first !== undefined ? { from: first } : {}), ...(last !== undefined ? { to: last } : {}) };
+    }
     // (From/To count the file's slides: a canvas's keyframe slides are one slide here; coordinators #232)
     if (show && joined.joined && (show.from !== undefined || show.to !== undefined)) {
       const last = slidePaths.length, count = slides.length;

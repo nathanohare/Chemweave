@@ -91,11 +91,15 @@ function drawGlyphs(ctx: CanvasRenderingContext2D, lay: TextLayout, l: LaidLine,
   if (g.underline) {
     // from the text's own size (the line's height also takes in pictures set in the line)
     const base = g.size;
-    ctx.fillRect(ox + g.x, oy + l.y + Math.max(1, base * 0.1), g.w, Math.max(0.5, base * 0.05));
+    const thick = Math.max(0.5, base * 0.05), top = oy + l.y + Math.max(1, base * 0.1);
+    ctx.fillRect(ox + g.x, top, g.w, thick);
+    if (g.twice?.under) ctx.fillRect(ox + g.x, top + 2 * thick, g.w, thick);
   }
   if (g.strike) {
     // through the middle of the small letters
-    ctx.fillRect(ox + g.x, oy + l.y + g.dy - g.size * 0.27, g.w, Math.max(0.5, g.size * 0.05));
+    const thick = Math.max(0.5, g.size * 0.05), at = oy + l.y + g.dy - g.size * 0.27;
+    if (g.twice?.through) for (const off of [-thick, thick]) ctx.fillRect(ox + g.x, at + off, g.w, thick);
+    else ctx.fillRect(ox + g.x, at, g.w, thick);
   }
   if (g.look && !g.tab) drawOver(ctx, lay, g, ox + g.x, y);
 }

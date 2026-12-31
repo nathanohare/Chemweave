@@ -4,11 +4,11 @@
 // chemistry engine from SMILES and turned to lie along the bond the label hung from.
 
 import { labelIsotopeAtom, labelMarksGoTo, typedAnion, withLabelCharge } from './label-own-marks';
-import { labelCharge } from '../label-charge';
+import { labelCharge, netCharge } from '../label-charge';
 import type { Doc, Atom, Bond, BondDisplay } from '../model';
 import { isMetalAtom, isOxideBond, joinValence, labelChargeOnRing, otherIsMetal, outsideValence } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
-import { SYMBOLS, bracketedComplex, elementNumber, hasImplicitH, implicitHydrogens, isMetal, metalAfterRing, lowestValence, maxValence, negativeChargeSite, negativeChargeSites, v2000LineMass, valenceOfBonds } from './elements';
+import { SYMBOLS, bracketedComplex, elementNumber, hasImplicitH, implicitHydrogens, isMetal, metalAfterRing, lowestValence, maxValence, negativeChargeSite, negativeChargeSites, oniumSite, v2000LineMass, valenceOfBonds } from './elements';
 import { NICKNAMES, atomLabelGraph, chargedDiatomic, isGenericLabel, labelAtomAt, readingBonds, diatomicOrder, labelGraph, labelJoinAt, labelOverValent, laterAtom, nameStandsForGroup, parseSmiles, readAsWritten, unreadIon, type MiniGraph } from './labels';
 import { chiralMark, doubleBondMarks } from './smiles-stereo';
 import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement, type Template, type TemplateAtom, type TemplateBond, type TemplateShape, type TemplateHapto, type TemplateVariable } from './templates';
@@ -23,7 +23,7 @@ import { joinGroupOf, nameInPlaceOf } from './take-place';
 import { extraMarks, groupSide, shownValence, sideBonds } from './molfile';
 import { contactBond, onContactsOnly, wedgeEnd } from './stereo';
 import { arrowStart, unsaidWedges } from './label-sides';
-import { aloneGraph, contactAtom, ionAsLabel, isLoneCompound, readSpecies } from './species';
+import { aloneGraph, contactAtom, ionAsLabel, isLoneCompound, readSpecies, takesContact } from './species';
 import { labelWithoutCharge, radicalElectrons } from './hydrogen-count';
 import { joinV3000, v2000Lines } from './engine-guard';
 
@@ -112,13 +112,19 @@ const isChargedN2 = (a: Atom, ext: number): boolean => ext === 1 && !a.group && 
 /** The bonds of an ammonium's N and an oxonium's O, one more than without its charge (IUPAC Blue Book 2013, P-73.1.1.1). */
 const ONIUM: Partial<Record<number, number>> = { 7: 4, 8: 3 };
 
-/** A label's atoms on one bond with the + beside it on its first one, an N or O that has no room for its groups without it; null for any other. */
-function oniumGraph(label: string, g: MiniGraph | null): MiniGraph | null {
+/**
+ * A label's atoms on one bond (or, `ext` 0, on their own) with the + beside it on its first one, an N or O that has no room for its groups without
+ * it, or on a later N, P, O or S that has none, CH2NMe3's (oniumSite); null for any other.
+ */
+function oniumGraph(label: string, g: MiniGraph | null, ext = 1): MiniGraph | null {
   const head = g?.atoms[0];
-  if (!g || !head || head.charge || g.atoms.some((x) => x.dummy)) return null;
+  if (!g || !head || (head.charge && (ext || netCharge(g))) || g.atoms.some((x) => x.dummy)) return null;
   const bonds = (head.hCount ?? 0) + valenceOfBonds([1, ...g.bonds.filter((b) => b.a === 0 || b.b === 0).map((b) => b.order)]);
-  const plus = bonds === ONIUM[head.z] ? withLabelCharge(g, label, 1, 1) : null;
-  return plus?.atoms[0].charge === 1 ? plus : null;
+  const used = g.atoms.map((_, k) => (k ? 0 : ext) + valenceOfBonds(g.bonds.filter((b) => b.a === k || b.b === k).map((b) => b.order)));
+  // (an azide's or nitro's charges, which cancel, are not the +, N3CH2CH2NH3 with +)
+  const later = isMetal(head.z) || netCharge(g) ? 0 : oniumSite(g.atoms, used, 0);
+  const plus = later || (ext === 1 && bonds === ONIUM[head.z]) ? withLabelCharge(g, label, 1, ext) : null;
+  return plus?.atoms[later].charge === 1 ? plus : null;
 }
 
 /** SMILES (the first atom where the label joins) for what a label stands for, or null. `bonds`: how many lines its valence `ext` is (labelGraph); `single`: whether its one bond is a single one that both atoms share. */
@@ -130,7 +136,9 @@ export function labelSmiles(a: Atom, ext: number, bonds?: number, single = true)
   const nick = NICKNAMES[a.label];
   if (nick !== '*') {
     // (a + beside an N or O with one bond more than it has room for without it, NMe3 or OEt2 on one bond, written in: no engine reads N(C)(C)C there)
-    const onium = a.charge === 1 && ext === 1 && single ? oniumGraph(a.label, atomLabelGraph(a, ext, bonds)) : null;
+    // (on a double bond a later atom's only, the P of CHPPh3 in CH2=CHPPh3)
+    const lines = ext === 1 && !single ? 2 : ext;
+    const onium = a.charge === 1 && ext < 2 ? oniumGraph(a.label, atomLabelGraph(a, lines, bonds), lines) : null;
     if (onium) return miniSmiles(onium);
     if (nick) return nick;
   }
@@ -200,12 +208,12 @@ export function oneBondSmiles(doc: Doc, drawn: Atom): string | null {
   const cation = (n: number) => labelGraph(a.label!, n)?.atoms.some((x) => x.z === 6 && x.charge) ?? false;
   const wide = !!b && !double && !a.group && !!a.label && joinValence(b) > 1 && /[+\-−–⁺⁻]$/.test(a.label.trim()) && cation(1) !== cation(joinValence(b));
   // (an ammonium or oxonium has no bond left for the second line of a double bond: left as it is)
-  if (b && joinValence(b) > 1 && a.charge === 1 && a.label && !a.group && !double && oniumGraph(a.label, atomLabelGraph(a, 1))) return null;
+  if (b && joinValence(b) > 1 && a.charge === 1 && a.label && !a.group && !double && oniumGraph(a.label, atomLabelGraph(a, 1))?.atoms[0].charge) return null;
   let smi = labelSmiles(a, double ? 2 : wide ? joinValence(b) : deg, deg, !b || joinValence(b) === 1);
   if (!smi || !b || !a.label || double) return smi;
   // (a hydrogen bond to a solvent or reagent is to the atom that takes it, the O of THF, as the files have it: contactAtom)
   // (one drawn to a letter of the label, the N of CH3CONH2, goes to that atom, below)
-  if (contactBond(b) && !(b.a1 === a.id ? b.beginAttach : b.endAttach) && isLoneCompound(a)) {
+  if (contactBond(b) && !(b.a1 === a.id ? b.beginAttach : b.endAttach) && takesContact(a)) {
     const lone = readSpecies(a.label, { fragments: true }), k = lone && !lone.drawn ? contactAtom(a.label, lone.graph) : 0;
     if (k) return miniSmiles(fromAtom(lone!.graph, k));
   }
@@ -657,7 +665,7 @@ function labelChargeSite(raw: RawMol, head: number, q: number, dummy: number, ou
 
 /** Whether the molfile of a label has the charge beside it on its atoms already, a carboxylate's [O-] or a borate's [B-] or a stannate's [Sn-2], or, on `one` bond, an ammonium's [N+] (labelSmiles). */
 const writtenIn = (a: Atom, raw: RawMol, one = false): boolean => !a.group && !!a.label && !labelCharge(a.label)
-  && raw.atoms.reduce((t, p) => t + p.chg, 0) === a.charge && (a.charge < 0 || (a.charge === 1 && one && !!oniumGraph(a.label, atomLabelGraph(a, 1))));
+  && raw.atoms.reduce((t, p) => t + p.chg, 0) === a.charge && (a.charge < 0 || (a.charge === 1 && ((one && !!oniumGraph(a.label, atomLabelGraph(a, 1))) || !!oniumGraph(a.label, atomLabelGraph(a, 0), 0))));
 
 const implicitH = (z: number, used: number) => implicitHydrogens(z, Math.ceil(used - 1e-6), 0) > 0;
 
@@ -821,7 +829,7 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
     // (a dative bond counts for the atom taking the pair, as the engine states its valence, and not for its donor)
     const used = bonded.reduce((t, [, v, o]) => t + (o === 9 ? (v === i ? 1 : 0) : o === 4 ? 1.5 : o), 0) + (i === f && old && !outsideValence(old) ? old.order : 0);
     const h = Math.round(p.val - used);
-    if (h <= 0 || h > 8) return;
+    if (h <= 0 || h > 9) return; // (nine at most: ReH9 2−)
     const at = doc.atoms.get(ids[i])!;
     const dirs = doc.neighbors(at.id).map((n) => angleOf({ x: n.x - at.x, y: n.y - at.y }));
     if (i === f && nb) dirs.push(angleOf({ x: nb.x - at.x, y: nb.y - at.y }));
@@ -1037,7 +1045,9 @@ function crowding(room: number, L: number): (p: Vec[], q: Vec[]) => number {
     const grid = gridOf(q);
     for (const u of p) {
       const x = cell(u.x), y = cell(u.y), near: number[] = [];
-      for (let i = x - 1; i <= x + 1; i++) for (let j = y - 1; j <= y + 1; j++) for (const k of grid.get(`${i},${j}`) ?? []) near.push(k);
+      // (by steps from it: past 2^53 a cell's number plus one is itself, for a label far smaller than its place in the drawing, and each cell is looked in once)
+      const cells = new Set([-1, 0, 1].flatMap((i) => [-1, 0, 1].map((j) => `${x + i},${y + j}`)));
+      for (const at of cells) for (const k of grid.get(at) ?? []) near.push(k);
       for (const k of near.sort((a, b) => a - b)) count(u, q[k]);
     }
     return c;
@@ -1246,7 +1256,7 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
     if (ids[i] < 0 || z === undefined || z === 1 || hasImplicitH(z) || !p.val) return;
     const used = raw.bonds.filter(([u, v]) => u === i || v === i).reduce((t, [, v, o]) => t + (o === 9 ? (v === i ? 1 : 0) : o === 4 ? 1.5 : o), 0);
     const h = Math.round(p.val - used);
-    if (h <= 0 || h > 8) return;
+    if (h <= 0 || h > 9) return; // (nine at most: ReH9 2−)
     const at = doc.atoms.get(ids[i])!;
     const dirs = doc.neighbors(at.id).map((n) => angleOf({ x: n.x - at.x, y: n.y - at.y }));
     // (atoms close by with no bond to it take a direction too, as expandWithMolblock does, so no

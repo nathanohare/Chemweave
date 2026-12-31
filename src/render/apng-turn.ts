@@ -105,6 +105,8 @@ function turned(b: Uint8Array, m: readonly number[]): Uint8Array | null {
       continue;
     }
     if (!endFrame()) return null;
+    // (one with a wrong checksum is not used, so it doesn't get a right one here)
+    if (name === 'pHYs' && dv.getUint32(at - 4) !== crc32(b.subarray(at - 8 - len, at - 4))) continue;
     const c = body.slice(), v = new DataView(c.buffer);
     if (name === 'IHDR' && quarter) { v.setUint32(0, H); v.setUint32(4, W); }
     // (pixels a meter across and down, 11.3.4.3)

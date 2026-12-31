@@ -59,8 +59,8 @@ const NOT_NAMED = String.raw`(?!\s*(?:(?:isolated|${NMR}|GC|HPLC)\s+)?(?:yield|c
 const TRUE_MINUS_BEFORE = /−[^\S\n\r]+(?=\d{1,3}(?:[.,]\d+)?\s*%\s*(?:ee\b|e\.\s?e\.))/gi;
 // (it ends with NOT_NAMED)
 const TRUE_MINUS_AFTER = /(\b(?:ee|e\.\s?e\.|enantiomeric\s+excess)\s*(?:[<>≥≤]\s*)?)−[^\S\n\r]+(?=\d{1,3}(?:[.,]\d+)?\s*%(?!\s*(?:(?:isolated|(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s?[A-Z][a-z]?(?:\s?\{[^{}]{0,20}\})?[\s-]{0,2})?q?NMR|GC|HPLC)\s+)?(?:yield|conv|pur(?:e|ity)|[de]e\b)))/gi;
-/** An ee's label, its brackets and a true minus, "ee (HPLC) −94%", "ee (by HPLC) of −94%": as a hyphen it could be taken for a dash, but not after "=". */
-const MINUS_AFTER_NOTE = /(\b(?:ee|e\.\s?e\.|enantiomeric\sexcess)\s?(?:[:=]\s?)?\((?:[^()]|\([^()]{0,40}\)){1,160}\)(?:\s?\[[a-h]\])?)(?:,(?=\s?−\s?\d{1,3}(?:[.,]\d+)?\s?%(?!\s?(?:isolated|yield|conv|pur|[de]e\b))))?\s?(?:of\s|is\s|was\s|[=:]\s?)?([<>≥≤]?)\s?−\s?(?=\d{1,3}(?:[.,]\d+)?\s?%)/gi;
+/** An ee's label, its brackets and a true minus, "ee (HPLC) −94%", "ee (by HPLC) of −94%": as a hyphen it could be taken for a dash, but not after "=". Not where the brackets name another material, "ee (starting material) = −94%": that ee is not the compound's. */
+const MINUS_AFTER_NOTE = /(\b(?:ee|e\.\s?e\.|enantiomeric\sexcess)\s?(?:[:=]\s?)?\((?!\s?(?:of\s)?(?:the\s)?(?:starting\s(?:material|alcohol|ketone|ester|amine)|SM|substrate|precursor|reactant|recovered)\b[^%()]{0,60}\))(?:[^()]|\([^()]{0,40}\)){1,160}\)(?:\s?\[[a-h]\])?)(?:[,;](?=\s?−\s?\d{1,3}(?:[.,]\d+)?\s?%(?!\s?(?:isolated|yield|conv|pur|[de]e\b))))?\s?(?:of\s|is\s|was\s|[=:]\s?)?([<>≥≤]?)\s?−\s?(?=\d{1,3}(?:[.,]\d+)?\s?%)/gi;
 /** Such an ee, as MINUS_AFTER_NOTE leaves it, with the major enantiomer's hand after it, "ee (HPLC)=-94% (R)", "(1R,2S)", "(major)" or "(S) enantiomer"; not of a compound's name, "(R)-3a". */
 const HAND_AFTER = /(\)(?:\s?\[[a-h]\])?=[<>≥≤]?-\d{1,3}(?:[.,]\d+)?\s?%)\s?(?:\((?:\d{0,2}[a-z]?[RS](?:,\s?\d{0,2}[a-z]?[RS]){0,9}|major|minor)\)(?:[\s-](?:enantiomer|isomer)\b|(?!-))|(?:major|minor)\s(?:enantiomer|isomer)\b)/g;
 const normalizeValues = (text: unknown): string => normalize(String(text ?? '').replace(TRUE_MINUS_BEFORE, '-').replace(TRUE_MINUS_AFTER, '$1-').replace(MINUS_AFTER_NOTE, '$1=$2-')).replace(HAND_AFTER, '$1');
@@ -71,7 +71,9 @@ const EE = String.raw`(?:ee|e\.\s?e\.)`;
 const PATTERNS: [string, string, true?][] = [
   ['ee', String.raw`(?<v>[<>≥≤]?\s*${NUM})\s*%\s*(?:ee\b|e\.\s?e\.)`],
   ['ee', String.raw`\b${EE}\s*(?:[=:]|of)?\s*(?<v>[<>≥≤]?\s*-?${NUM})\s*%`],
-  ['ee', String.raw`enantiomeric\s+excess(?:\s+of)?\s*(?<v>[<>≥≤]?\s*-?${NUM})\s*%`],
+  // ("ee (HPLC, AD-H), −94% (S,S) major", as MINUS_AFTER_NOTE leaves it: whatever its brackets and what comes after it say)
+  ['ee', String.raw`(?:\b${EE}|enantiomeric\s+excess)\s?\((?!\s?(?:of\s)?(?:the\s)?(?:starting\s(?:material|alcohol|ketone|ester|amine)|SM|substrate|precursor|reactant|recovered)\b[^%()]{0,60}\))(?:[^()]|\([^()]{0,40}\)){1,160}\)(?:\s?\[[a-h]\])?=(?<v>[<>≥≤]?-${NUM})\s*%${NOT_NAMED}`],
+  ['ee', String.raw`enantiomeric\s+excess(?:\s+of|=)?\s*(?<v>[<>≥≤]?\s*-?${NUM})\s*%`],
   // (a minus with a space after it, "ee = − 94%", only after "=", ":" or "of": in "ee – 94%" it can be a dash)
   ['ee', String.raw`(?:\b${EE}\s*(?:[=:]|of)|enantiomeric\s+excess\s+of)\s*(?<v>[<>≥≤]?\s*-\s${NUM})\s*%`],
   // (after such a dash the number is the ee's still, never a yield; a true minus, U+2212, is one there too: normalizeValues)
@@ -84,9 +86,9 @@ const PATTERNS: [string, string, true?][] = [
   ['dr', String.raw`(?<v>${DR})\s*(?:d\.\s?r|dr)\.?\b`],
   ['dr', String.raw`\b(?:d\.\s?r|dr)\.?\s*(?:[=:]|of\b)?\s*\(?(?<v>${DR})`],
   ['rr', String.raw`(?<v>${RATIO})\s*(?:r\.?r\.?|rr)\b`],
-  ['rr', String.raw`\b(?:r\.?r\.?|rr)\s*[=:]?\s*(?<v>${RATIO})`],
+  ['rr', String.raw`\b(?:r\.?r\.?|rr)\s*(?:[=:]|of\b)?\s*(?<v>${RATIO})`],
   ['ez', String.raw`(?<v>${RATIO})\s*(?:E\s*/\s*Z|Z\s*/\s*E)\b`],
-  ['ez', String.raw`\b(?:E\s*/\s*Z|Z\s*/\s*E)\s*[=:]?\s*(?<v>${RATIO})`],
+  ['ez', String.raw`\b(?:E\s*/\s*Z|Z\s*/\s*E)(?:\s+ratios?)?\s*(?:[=:]|of\b)?\s*(?<v>${RATIO})`],
   ['conversion', String.raw`(?<v>${NUM})\s*%\s*conv(?:ersion|\.)?`],
   ['conversion', String.raw`\bconv(?:ersion|\.)?\s*(?:\(%\))?\s*[=:]?\s*(?<v>${NUM})\s*%`],
   // ("85% yield by NMR", "85% yield (19F NMR)": the yield of the reaction mixture, not the isolated one. "By HPLC" alone
@@ -143,8 +145,9 @@ const FOOT = () => guarded(/(?<f>[a-h])\b|\[(?<g>[a-h])\](?![A-Za-z])|\^(?<h>[a-
 
 // Compound labels: 3, 3a, 12b', S1, 4aa, (±)-5, ent-7, (R)-3b, (S,S)-3b, (1R,2S)-3b, cis-5a, trans-5h
 // (and both hands of a center, the (1RS,2SR)-3 of a racemate: IUPAC Recommendations 2013, P-93.1.3)
-const DESCRIPTOR = String.raw`\d*(?:RS|SR|[RSEZ]\*?)`;
-export const ID_PREFIX = String.raw`(?:\((?:[±+-]|${DESCRIPTOR}(?:,\s*${DESCRIPTOR})*|rac|rel|RS|DL|D,L)\)-|ent-|rac-|rel-|DL-|D,L-|cis-|trans-|meso-|syn-|anti-)`;
+// (a locant may have a letter or a prime, 3aR and 1'S; r and s after one are pseudoasymmetric centers, aR and Rp an axis and a plane: IUPAC 2013, P-31.1.4.3.4. A helix's M or P only before a number with a letter, (M)-3a: "(M)-15" is a mass spectrum's loss of 15)
+const DESCRIPTOR = String.raw`(?:\d+[a-z]?['″]*(?:RS|SR|E/Z|Z/E|[RSEZrs])|RS|SR|R/S|S/R|E/Z|Z/E|[RSEZ]|[ap][RS]|[RS][ap])\*?`;
+export const ID_PREFIX = String.raw`(?:\((?:[±+-]|${DESCRIPTOR}(?:,\s*${DESCRIPTOR}){0,11}|rac|rel|RS|DL|D,L)\)-|\([MP]\)-(?=S?\d{1,3}[a-z])(?![12][hd]|18o)|ent-|rac-|rel-|DL-|D,L-|cis-|trans-|meso-|syn-|anti-)`;
 /** What says the same after an ID: "3-rac", "3a(rac)", "3(±)" (a habit of papers; IUPAC's own is the prefix, rac-: Recommendations 2013, P-93.1.3). */
 const ID_SUFFIX = String.raw`(?:-(?:rac|rel)|\((?:rac|rel|RS|±)\))`;
 export const ID_RE = new RegExp(String.raw`^${ID_PREFIX}?(?:S|SI-)?\d{1,3}[a-z]{0,3}'*${ID_SUFFIX}?$`);
@@ -283,6 +286,31 @@ export function racemateHands(label: string): string {
   return each.map((d) => `${d.slice(0, -2)}${d.slice(-2) === first ? '=' : '!'}`).join();
 }
 
+/** What a stereo prefix says, by its kind: its centers, double bonds, axes and planes, each with its locant, or its word, cis or syn. */
+function stereoParts(label: string): Map<string, string[]> {
+  const out = new Map<string, string[]>(), key = idKey(label), prefix = key.slice(0, Math.max(0, key.lastIndexOf(idBase(label))));
+  const add = (kind: string, what: string): void => { if (!out.has(kind)) out.set(kind, []); out.get(kind)!.push(what); };
+  if (/^(?:cis|trans|syn|anti)-$/.test(prefix)) add(/^(?:cis|trans)/.test(prefix) ? 'cis' : 'syn', ` ${prefix}`);
+  if (/^\((?!rac|rel|dl|d,l|rs\))/.test(prefix)) for (const d of prefix.slice(1, -2).split(',')) {
+    const p = /^(\d+[a-z]?'*)?(e\/z|z\/e|a[rs]|[rs]a|p[rs]|[rs]p|[rsezmp])\*?$/.exec(d.trim());
+    if (p) add(/[ez]/.test(p[2]) ? 'bond' : p[2].includes('a') ? 'axis' : /^(?:p[rs]|[rs]p)$/.test(p[2]) ? 'plane' : /[mp]/.test(p[2]) ? 'helix' : 'center', `${p[1] ?? ''} ${p[2] === 'z/e' ? 'e/z' : p[2]}`);
+  }
+  return out;
+}
+
+/** Whether the stereo prefixes of two IDs say different things, (aR)-3a and (aS)-3a, or (3aS,7aR)-6a and (3aR,7aS)-6a: two compounds. Not where one says less, or leaves its locants out. */
+export function stereoDiffers(a: string, b: string): boolean {
+  const x = stereoParts(a), y = stereoParts(b);
+  for (const [kind, p] of x) {
+    const q = y.get(kind);
+    if (!q || p.length !== q.length) continue;
+    const said = (d: readonly string[]) => d.map((s) => s.slice(s.indexOf(' ') + 1));
+    const placed = [...p, ...q].every((s) => /^\d/.test(s));
+    if (placed ? [...p].sort().join() !== [...q].sort().join() : said(p).join() !== said(q).join()) return true;
+  }
+  return false;
+}
+
 /** Remove footnote markers: [clean text, markers]. */
 export function splitFootnotes(text: string): [string, string[]] {
   const notes: string[] = [];
@@ -365,7 +393,9 @@ function valuesWithPlaces(text: string): { found: Values; t: string; spans: [num
       // (only after the first NMR yield, the one kept: a later one, and its bracket, is another product's)
       if (key === 'yield_nmr' && !('yield_nmr' in found)) own = isolated.get(/\s/.test(t[end] ?? '') ? end + 1 : end);
       if (!(key in found)) found[key] = v;
-      take(m.index, m.index + m[0].length);
+      // (what the brackets between an ee's label and its number say is read too: "ee (10 mg scale, 85% yield), −94%")
+      const noted = key === 'ee' ? m[0].lastIndexOf(')=') + 1 : 0;
+      take(m.index + noted, m.index + m[0].length);
     }
   }
   // ("95% NMR yield (85% isolated)": the bracket is the yield, where no other is given)
@@ -414,11 +444,11 @@ export function erToEe(ratio: string): number | null {
 /** Candidate compound labels in free text (tokens shaped like 3a, 12, S4). */
 export function findIds(text: string): string[] {
   const out: string[] = [];
-  // (commas inside a stereo prefix such as "(S,S)-3b" don't split it)
-  const t = normalize(text).replace(new RegExp(String.raw`\((?:${DESCRIPTOR}(?:\s*,\s*${DESCRIPTOR})+|D,L)\)-|\bD,L-(?=S?\d)`, 'g'), (m) => m.replace(/\s*,\s*/g, '\x00'))
+  // (commas inside a stereo prefix such as "(S,S)-3b", or the slash of "(E/Z)-3b", don't split it)
+  const t = normalize(text).replace(new RegExp(String.raw`\((?:${DESCRIPTOR}(?:\s*,\s*${DESCRIPTOR})*|D,L)\)-|\bD,L-(?=S?\d)`, 'g'), (m) => m.replace(/\s*,\s*/g, '\x00').replace(/\//g, '\x01'))
     // (nor do those of a name after one: (2R,3S)-2,3-dibromobutane is no compound 2)
-    .replace(/\)-\d{1,2}(?:,\d{1,2}){1,12}(?=-[a-z(])/g, (m) => m.replace(/,/g, '\x00'));
-  const toks = t.split(/[\s,;/]+/).filter(Boolean).map((x) => x.replace(/\x00/g, ','));
+    .replace(/\)-\d{1,2}[a-z]?'{0,3}(?:,\d{1,2}[a-z]?'{0,3}){1,12}(?=-(?:[a-z(]|[A-Z][a-z]))/g, (m) => m.replace(/,/g, '\x00'));
+  const toks = t.split(/[\s,;/]+/).filter(Boolean).map((x) => x.replace(/\x00/g, ',').replace(/\x01/g, '/'));
   toks.forEach((raw, n) => {
     if (n && NOT_ID_BEFORE.test(toks[n - 1])) return;
     if (/^\(\d+\)$/.test(raw)) return; // "(4)": an equation number
@@ -1290,7 +1320,8 @@ export function sentenceRecords(text: string): Rec[] {
 export function mentionedIds(text: string): Set<string> {
   const t = normalize(text);
   return new Set(all(/(?:\b[Cc]ompounds?\s+|\b[Pp]roducts?\s+|\()((?:S|SI-)?\d{1,3}(?:[a-z]{1,3}|[A-Z]{1,2})'*)(?=[\s),;.:]|$)/g, t)
-    // ("(2R,3S)-butane-2,3-diol" has a descriptor there)
+    // ("(2R,3S)-butane-2,3-diol" and "(1r,4r)-cyclohexane-1,4-diol" have descriptors there)
+    .filter((m) => !(m[0].startsWith('(') && /^\d+[rs]$/.test(m[1]) && /^(?:,\s{0,2}\d{1,3}[RSrs]){1,20}\)-/.test(t.slice(m.index + m[0].length, m.index + m[0].length + 140))))
     .filter((m) => ID_RE.test(m[1]) || (m[0].startsWith('(') && /^\d+(?:RS|SR|[RSEZ])$/.test(m[1]) && /^(?:,\s?\d*(?:RS|SR|[RSEZ])\b|\)-)/.test(t.slice(m.index + m[0].length, m.index + m[0].length + 8)) ? false : m[0].startsWith('(') ? namedId(t.slice(Math.max(0, m.index - 80), m.index), m[1]) : findIds(m[0]).includes(m[1]))).map((m) => m[1]));
 }
 

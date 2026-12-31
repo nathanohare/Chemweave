@@ -190,25 +190,38 @@ export function moveRules<T extends { ranges: Range[] }>(kind: Kind<T>, list: T[
  * A formula written for the first of many cells (`first` to `last` along the change, both still
  * there after it, on the changed sheet) after rows or columns go in or out. A
  * relative reference whose cell went only for the first of them is kept as the last of them reads
- * it, so one row deleted doesn't make the formula #REF! for every row.
+ * it, so one row deleted doesn't make the formula #REF! for every row. `round`: a rule's, whose references go round the
+ * sheet's edges (=A1048576 in row 1 is the cell above).
  */
-export function adjustTemplate(text: string, on: string, ch: SheetChange, first: number, last: number): string {
+export function adjustTemplate(text: string, on: string, ch: SheetChange, first: number, last: number, round = false): string {
   const key = ch.axis === 'row' ? 'row' : 'col', abs = ch.axis === 'row' ? 'absRow' : 'absCol';
   const limit = (ch.axis === 'row' ? MAX_ROWS : MAX_COLS) - 1;
   const by = (r: RefToken, d: number): RefToken => ({ ...r, a: { ...r.a, [key]: r.a[key] + d }, ...(r.b ? { b: { ...r.b, [key]: r.b[key] + d } } : {}) });
+  /** Past the first row (column), from the sheet's last one back. */
+  const wrapped = (r: RefToken): RefToken => { const back = (c: CellRef): CellRef => ({ ...c, [key]: c[key] < 0 ? c[key] + limit + 1 : c[key] }); return { ...r, a: back(r.a), ...(r.b ? { b: back(r.b) } : {}) }; };
   /** Where one of the formula's own cells is afterwards (null: taken out). */
   const now = (p: number) => (p < ch.at ? p : p < ch.at - ch.count ? null : p + ch.count);
   return mapRefs(text, (r) => {
     const a = adjustRef(r, on, ch);
     const corners = r.b ? [r.a, r.b] : [r.a];
-    if (ch.count > 0 || !a.broken || r.broken || corners.some((c) => c[abs])) return a;
+    // (round the edge for the first of them, the cell above for all the others: as far from its own cell as before)
+    const round1 = (c: CellRef): boolean => c[key] - first > limit / 2 && c[key] + last - first > limit;
+    if (round && !r.broken && last > first && (r.sheet ?? on).toLowerCase() === ch.sheet.toLowerCase() && r.kind !== (ch.axis === 'row' ? 'cols' : 'rows') && corners.every((c) => !c[abs]) && corners.some(round1)) {
+      const here = now(first);
+      if (here === null) return a;
+      const moved = (c: CellRef): CellRef => ({ ...c, [key]: c[key] - (round1(c) ? limit + 1 : 0) + here - first });
+      return wrapped({ ...r, a: moved(r.a), ...(r.b ? { b: moved(r.b) } : {}) });
+    }
+    // (a rule's rolling range that has lost an end for the first of them has it still for the others: =SUM(A1:A2) of A2 with row 1 deleted)
+    const short = round && !!r.b && corners.some((c) => now(c[key]) === null);
+    if (ch.count > 0 || !(a.broken || short) || r.broken || corners.some((c) => c[abs])) return a;
     const far = Math.min(last - first, limit - Math.max(...corners.map((c) => c[key])));
     const there = now(first + far), here = now(first);
     if (far <= 0 || there === null || here === null) return a;
     const seen = adjustRef(by(r, far), on, ch);
     if (seen.broken) return a;
     const out = by(seen, here - there);
-    return out.a[key] < 0 || (out.b && out.b[key] < 0) ? a : out;
+    return out.a[key] < 0 || (out.b && out.b[key] < 0) ? (round ? wrapped(out) : a) : out;
   });
 }
 
@@ -225,7 +238,7 @@ export const changeOf = (ch: SheetChange): LineMoves => ({ sheet: ch.sheet, axis
  */
 export function adjustRuleElsewhere<T extends { ranges: Range[] }>(kind: Kind<T>, rule: T, on: string, ch: LineMoves): T[] {
   const row = ch.axis === 'row', key = row ? 'row' : 'col', abs = row ? 'absRow' : 'absCol';
-  const home = kind.home(rule.ranges);
+  const home = kind.home(rule.ranges), max = row ? MAX_ROWS : MAX_COLS;
   // the first of the rule's own rows (or columns) from which on a corner of a reference is at the change, or past what was taken out
   const cuts = new Set<number>();
   let reads = false;
@@ -236,6 +249,8 @@ export function adjustRuleElsewhere<T extends { ranges: Range[] }>(kind: Kind<T>
     for (const c of r.b ? [r.a, r.b] : [r.a]) {
       if (c[abs]) continue;
       for (const at of ch.cuts) cuts.add(home[key] + at - c[key]);
+      // (round the edge for its first cells: from the one that reads the first row on, the rows after it are read)
+      if (c[key] - home[key] > max / 2) for (const at of [0, ...ch.cuts]) cuts.add(home[key] + max + at - c[key]);
     }
   }
   if (!reads) return [rule];
@@ -248,7 +263,9 @@ export function adjustRuleElsewhere<T extends { ranges: Range[] }>(kind: Kind<T>
     if (band.r1 > band.r2 || band.c1 > band.c2) continue;
     const ranges = rule.ranges.filter((r) => rangesOverlap(r, band)).map((r) => overlap(r, band));
     if (!ranges.length) continue;
-    const part = kind.map(onRanges(kind, rule, ranges), (f) => mapRefs(f, (r) => ch.ref(r, on)));
+    const at = onRanges(kind, rule, ranges), from = kind.home(ranges)[key];
+    // (a cell read round the edge, the sheet's last rows, stays the one so far above when it is pushed off)
+    const part = kind.map(at, (f) => mapRefs(f, (r) => { const x = ch.ref(r, on); return x.broken && !r.broken && !r.b && !r.a[abs] && r.a[key] - from > max / 2 ? r : x; }));
     // (joined with the part before where both read alike)
     const last = parts[parts.length - 1];
     if (last && textsOf(kind, onRanges(kind, last, ranges)).join('\n') === textsOf(kind, part).join('\n')) {
@@ -283,5 +300,5 @@ export function adjustRule<T extends { ranges: Range[] }>(kind: Kind<T>, rule: T
   const home = kind.home(left);
   const first = row ? home.row : home.col;
   const last = left.reduce((m, r) => Math.max(m, row ? r.r2 : r.c2), first);
-  return { ...kind.map(onRanges(kind, rule, left), (f) => adjustTemplate(f, on, ch, first, last)), ranges };
+  return { ...kind.map(onRanges(kind, rule, left), (f) => adjustTemplate(f, on, ch, first, last, true)), ranges };
 }

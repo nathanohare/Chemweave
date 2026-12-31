@@ -27,6 +27,7 @@ import { labelCharge } from './label-charge';
 import { layoutText, ASCENT, PPT_ASCENT, PPT_SINGLE, type Measure } from './text/layout';
 import { arialWidth } from './text-metrics';
 import { cisTrans3d } from './chem/perspective';
+import { stereoAnchor, stereoSense } from './chem/stereo';
 import { drawnHaptoKekule, type HaptoKekule } from './chem/hapto-kekule';
 
 /**
@@ -3487,6 +3488,17 @@ export class Doc {
   }
 
   /**
+   * A bond drawn along a chair's or boat's ring, a wedge or a plain bold, hashed or dashed one, says what the wavy bond the shape drew at the atom it is
+   * read for left open: that bond is plain now, its place still noted as not given.
+   */
+  setsWavy(now: Bond): void {
+    if (now.order !== 1 || now.display === 'solid' || now.display === 'wavy') return;
+    const wavy = [now.a1, now.a2].flatMap((at) => (this.adj.get(at) ?? []).map((bid) => this.bonds.get(bid)!).filter((w) => w.id !== now.id && w.a1 === at && w.shapeWavy && w.display === 'wavy'));
+    const at = wavy.length && this.ringThroughBond(now.id) && stereoSense(now) !== 'either' ? stereoAnchor(this, now) : null;
+    for (const w of wavy) if (w.a1 === at) this.updateBond(w.id, { display: 'solid', faceGuessed: true });
+  }
+
+  /**
    * Whether a wedge just drawn, or turned end for end, on a chair's bond to a group takes the note that its face is not
    * given (faceGuessed): from the ring to a group that starts with a double bond, a face from then on, plain again too.
    * To another group, or where either end can be the ring's, the note stays, and the wedge is read while it is there (ring-views.ts).
@@ -3512,13 +3524,7 @@ export class Doc {
     // as Bond.faceGuessed says)
     if (next.faceGuessed && ('display' in patch || (next.a1 === b.a2 && next.a2 === b.a1)) && next.order === 1 && !('faceGuessed' in patch)
       && (next.display === 'wedge' || next.display === 'hashWedge' || next.display === 'hollowWedge') && this.saysFace(next)) delete next.faceGuessed;
-    // (and one drawn along the ring says what the wavy bond the chair drew at its atom left open: that bond is plain now, its place still noted as not given)
-    if (('display' in patch || next.a1 !== b.a1) && next.order === 1 && (next.display === 'wedge' || next.display === 'hashWedge' || next.display === 'hollowWedge') && this.ringThroughBond(id)) {
-      for (const bid of this.adj.get(next.a1) ?? []) {
-        const w = this.bonds.get(bid);
-        if (w && bid !== id && w.a1 === next.a1 && w.shapeWavy && w.display === 'wavy') this.updateBond(bid, { display: 'solid', faceGuessed: true });
-      }
-    }
+    if ('display' in patch || next.a1 !== b.a1) this.setsWavy(next);
     if ('faceGuessed' in patch && !patch.faceGuessed) delete next.faceGuessed;
     if ('fileOrder' in patch && patch.fileOrder === undefined) delete next.fileOrder;
     if (!next.sigma) delete next.sigma;

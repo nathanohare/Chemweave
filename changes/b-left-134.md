@@ -1,0 +1,7 @@
+Fixed: Manuscript Check: an ee written as "ee (HPLC, AD-H), −94%" or "ee (HPLC); −94%", or with words such as "(S,S) major" after it, is read as an ee of the other enantiomer. It was taken for a yield.
+Fixed: SI Project: a dr with a sentence after it, "10:1 dr. The minor isomer decomposes.", is read, and the sentence is kept.
+Fixed: SI Project: a picture pasted while another file is opened is no longer dropped without a word.
+Fixed: Batch Convert: names in Chinese, Japanese and other scripts are cut to a length that Linux accepts.
+Fixed: Files: outlines and fills of a wholly see-through gradient, in shapes of Word and Excel files, are not drawn.
+Fixed: Spreadsheet: Save Chart as Picture saves a very large chart at the most dots per inch that can be drawn, and says so, where it gave no picture. Every PNG file of a chart says its dots per inch now, so that other programs show it at its size.
+Fixed: Spreadsheet: a LET name given a LAMBDA by another LET or by IFNA is accepted in conditional formatting and data validation.

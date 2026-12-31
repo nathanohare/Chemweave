@@ -118,8 +118,10 @@ export const newPlan = (): ImportPlan => ({
 // A compound ID as printed: 2a, 3b′, 10aa, S12, SI-3, 3a-DA, int-4b (with an optional "rac-"/"(S)-"… before it, not part of the ID).
 export const ID = "(?:[A-Z]{1,4}-?|[a-z]{2,4}-)?\\d{1,3}[a-z]{0,3}[′'″‴]*(?:-[A-Z][A-Za-z]{0,3})?";
 // A center or double bond in such a prefix: R, (1R,2S), a racemate's (1RS,2SR) or a relative (3R*); two can follow one another, (±)-(1R,2S)-3 and (1R,2S)-rel-3.
-const CENTER = "(?:\\d{1,2}[a-z]?[′']?)?(?:RS|SR|[RSEZ])\\*?";
-export const STEREO = '(?:\\((?:' + CENTER + '(?:,\\s*' + CENTER + ')*|rac|DL|D,L|rel|ent|±|[+−-])\\)-|(?:rac|rel|ent|DL|D,L)-|\\(±\\)-){0,2}';
+// (r and s after a locant are pseudoasymmetric centers, (1r,4r), and alone a solid; aR and Rp an axis and a plane; M and P helices: IUPAC 2013, P-31.1.4.3.4)
+const CENTER = "(?:\\d{1,2}[a-z]?[′″']{0,2}(?:RS|SR|E/Z|Z/E|[RSEZrs])|RS|SR|[RSEZ]|[ap][RS]|[RS][ap]|[MP]|E/Z|Z/E|R/S|S/R)\\*?";
+const DASH = '[-‐‑–—−]';
+export const STEREO = '(?:\\((?:' + CENTER + '(?:,\\s*' + CENTER + ')*|rac|DL|D,L|rel|ent|±|[+−-])\\)' + DASH + '|(?:rac|rel|ent|DL|D,L)' + DASH + '){0,2}';
 // What says the same after the ID: "3-rac", "3a (rac)", "3 (±)" (IUPAC Recommendations 2013, P-93).
 const STEREO_AFTER = '(?:[-\\s]?\\((?:rac|rel|RS|±)\\)|-(?:rac|rel))?';
 // An ID with capital letters after its number: 3A, 12AB, S4B, Int-4B, 3A-DA. Not a formula (H2O, D2O), and not a range (3A-C).
@@ -151,10 +153,30 @@ export function looksLikeName(text: string): boolean {
 /** The numbers ("3", "S4") that `ids` has with capital letters after them (3A, S4B), and its IDs that have a letter ("2a", "Int-4b"): what capitalFits and isIdLabel ask for. */
 export function capitalSeries(ids: Iterable<string>): Set<string> {
   const out = new Set<string>();
-  for (const id of ids) { const m = CAPITALS.exec(id); if (m) out.add(m[1]); if (/[A-Za-z]/.test(id)) out.add(id); }
+  for (const id of ids) { const m = CAPITALS.exec(withoutStereo(id)); if (m) out.add(m[1]); if (/[A-Za-z]/.test(id)) out.add(id); }
   return out;
 }
 const CAPITALS = /^(\D*\d+)([A-Z]+)/;
+const LEADING_STEREO = rx(`^${STEREO}`);
+/** An ID without its stereo prefix, "(M)-3a" → "3a" (ownIds). */
+const withoutStereo = (id: string): string => id.slice(match(LEADING_STEREO, id)?.end ?? 0);
+
+/**
+ * The IDs of these headings ([name, ID, the heading's text]): an ID that two of them have with different stereo prefixes, (M)-3a and (P)-3a or 3a and
+ * ent-3a, with its prefix, so that each compound has its own spectra and structure; any other as it is.
+ */
+function ownIds(heads: readonly (readonly [string, string, string])[]): string[] {
+  const full = heads.map(([name, id, text]) => {
+    const clean = cleanSpace(text), at = clean.indexOf(id, name.length);
+    // (the end of what is before the ID, which its prefix is; the longest prefixes have a few centers)
+    const before = at < 0 ? '' : clean.slice(Math.max(0, at - 80), at);
+    for (let i = 0; i < before.length; i++) { const m = /[\w-]/.test(before[i - 1] ?? ' ') ? null : fullmatch(LEADING_STEREO, before.slice(i)); if (m) return before.slice(i).replace(/[-‐‑–]/g, '-') + id; } // bounded: 80 letters
+    return id;
+  });
+  const forms = new Map<string, Set<string>>();
+  heads.forEach(([, id], k) => { if (!forms.has(id)) forms.set(id, new Set()); forms.get(id)!.add(full[k]); });
+  return heads.map(([, id], k) => (forms.get(id)!.size > 1 ? full[k] : id));
+}
 
 /**
  * Whether an ID with capital letters after its number, written without the word "compound", is one and not a value: "(2H)" and
@@ -1376,7 +1398,10 @@ function columnIn(text: string): { name: string; end: number } | null {
   return null;
 }
 const COLUMN_NEXT = /^\s?(?:chiral(?:pak|cel)|lux|whelk|cyclobond)/i;
-const ELUENT = rx('\\d+(?:\\.\\d+)?\\s*%\\s*[A-Za-z][\\w-]*(?:\\s*(?:,|/|in)\\s*(?:\\d+(?:\\.\\d+)?\\s*%\\s*)?[nA-Za-z][\\w-]*|\\s*(?:\\band|&)\\s*\\d+(?:\\.\\d+)?\\s*%\\s*(?!recovery|isolated|overall|crude)[nA-Za-z][\\w-]*(?=\\s*(?:$|[,;)\\]]|\\.(?!\\d)|\\d))|\\s*(?:\\band|&)\\s*(?:(?:n-|iso-?)?(?:hexanes?|heptanes?|pentane|octane)|cyclohexane|CO2|CO₂|(?:pet(?:roleum)?\\.?\\s)ether|light\\s(?:petroleum|petrol)|[in]-?PrOH|EtOH|MeOH|MeCN|CH3CN|EtOAc|DCM|CH2Cl2|CHCl3|THF|water|H2O|H₂O|ethanol|methanol|isopropanol|(?:2-)?propanol|acetonitrile)(?![\\w-]))*');
+const ELUENT = rx('\\d+(?:\\.\\d+)?\\s*%\\s*[A-Za-z][\\w-]*(?:\\s*(?:,|/|in)\\s*(?:\\d+(?:\\.\\d+)?\\s*%\\s*)?(?!flow\\b)[nA-Za-z][\\w-]*'
+  // ("and" only before another solvent or additive, not "5% iPrOH and 95% major")
+  + '|\\s*(?:\\band|&)\\s*\\d+(?:\\.\\d+)?\\s*%\\s*(?:aq\\.?\\s*)?(?:n-?|i-?|iso-?|[Ii]so|t-?|tert-?|2-|1-|cyclo)?(?:[Hh]exanes?|[Hh]ex|[Hh]eptanes?|[Hh]ept|[Pp]entanes?|PrOH|[Pp]ropanol|IPA|BuOH|[Bb]utanol|EtOH|[Ee]thanol|MeOH|[Mm]ethanol|EtOAc|MeCN|CH3CN|ACN|[Aa]cetonitrile|CO[2₂]|CH[2₂]Cl[2₂]|DCM|[Dd]ichloromethane|CHCl[3₃]|[Cc]hloroform|MTBE|TBME|MTB|THF|Et[2₂]O|[Dd]ioxane|[Aa]cetone|[Tt]oluene|PhMe|[Ww]ater|H[2₂]O|[Bb]uffer|DEA|TEA|TFA|AcOH|HCOOH|HCO2H|Et[23]N|Et[2₂]NH|[Dd]iethylamine|[Tt]riethylamine|[Pp]etroleum\\s+ether)(?![\\w-])'
+  + '|\\s*(?:\\band|&)\\s*(?:(?:n-|iso-?)?(?:hexanes?|heptanes?|pentane|octane)|cyclohexane|CO2|CO₂|(?:pet(?:roleum)?\\.?\\s)ether|light\\s(?:petroleum|petrol)|[in]-?PrOH|EtOH|MeOH|MeCN|CH3CN|EtOAc|DCM|CH2Cl2|CHCl3|THF|water|H2O|H₂O|ethanol|methanol|isopropanol|(?:2-)?propanol|acetonitrile)(?![\\w-]))*');
 
 /** An er written after its ratio: "97:3 er", "97:3 e.r.". */
 const RATIO_ER = rx('(?P<v>(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?\\s?:\\s?\\d{1,3}(?:\\.\\d{1,3})?)\\s?(?:er\\b|e\\.\\s?r\\.)', '', ownEr, false);
@@ -1811,8 +1836,8 @@ export function parseData(textIn: string, into: ImportedCompound): void {
   const values = into.values;
   // (spaces a PDF puts inside parentheses: "7.47 ( d, J = 8.5 Hz, 2H )")
   const raw = sub(rx('\\(\\s+'), '(', sub(rx('\\s+\\)'), ')', cleanSpace(plainNmrHeadings(textIn))));
-  // (an er or ee in brackets after a dr is a value of its own, "10:1 dr (97:3 er)", "10:1 dr (94% ee)"; as many characters)
-  const text = ratioPoints(plainRatios(valuesFirst(raw))).replace(/(\d\s?(?:dr|d\.\s?r\.)|(?:dr|d\.\s?r\.)\s?[=:]?\s?[<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?\s?:\s?\d{1,3})(\s{1,8})\((\s{0,8}(?:[<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?\s?(?:%\s?(?:ee|e\.\s?e\.)|:\s?\d{1,3}(?:\.\d{1,3})?\s?(?:er|e\.\s?r\.))|(?:er|e\.\s?r\.)\s?[=:]?\s?\d{1,3}(?:\.\d{1,3})?\s?:\s?\d{1,3}(?:\.\d{1,3})?)\s{0,8})\)/g, '$1,$2$3 '), kept = into.unrecognised.length;
+  // (an er or ee in brackets after a dr is a value of its own, "10:1 dr (97:3 er)", "10:1 dr (94% ee)", but not another isomer's, "10:1 dr (75:25 er) for the minor diastereomer"; as many characters)
+  const text = ratioPoints(plainRatios(valuesFirst(raw))).replace(/(\d\s?(?:dr|d\.\s?r\.)|(?:dr|d\.\s?r\.)\s?[=:]?\s?[<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?\s?:\s?\d{1,3})(\s{1,8})\((\s{0,8}(?:[<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?\s?(?:%\s?(?:ee|e\.\s?e\.)|:\s?\d{1,3}(?:\.\d{1,3})?\s?(?:er|e\.\s?r\.))|(?:er|e\.\s?r\.)\s?[=:]?\s?\d{1,3}(?:\.\d{1,3})?\s?:\s?\d{1,3}(?:\.\d{1,3})?)\s{0,8})\)(?!\s{0,3}[,(]?\s{0,3}(?:(?:for|of|in|as)\s)?(?:the\s|a\s|its\s)?(?:minor|other|second|starting|SM|recovered|before)\b)/g, '$1,$2$3 '), kept = into.unrecognised.length;
   const spans = itemSpans(text);
   const prefix = spans.length ? text.slice(0, spans[0][1]) : text;
   let labelNext = '';
@@ -1846,7 +1871,14 @@ export function parseData(textIn: string, into: ImportedCompound): void {
     // ("6:1 dr before recrystallization, 10:1 dr after.": the one before is kept as text)
     const own = withoutAnother(rest), dr = 'dr' in values ? null : drNow(own);
     if (dr?.value.value && !dr.left) { values.dr = dr.value; pushAll(into.unrecognised, own.parts); }
-    else if (strip(rest, ' .;,')) into.unrecognised.push(strip(rest));
+    else {
+      // ("10:1 dr. The minor isomer decomposes.": the sentence after it is kept as text)
+      // (not where what follows names another ratio, "3:1 dr. After recrystallization, 20:1 dr.", or has another dr further on, "the dr was 20:1": which is the compound's is for the person to say)
+      const all = strip(rest), head = /^[^.]{0,80}(?:\.\d[^.]{0,80}){0,4}\bd\.\s?r\.(?=\s[A-Z])/.exec(all)?.[0] ?? sentencesOf(all)[0], after = lstrip(all.slice(head.length), ' .');
+      const first = after && !('dr' in values) && !spans.some(([kind]) => kind === 'dr') && !/\d\s?:\s?\d|(?:^|[^A-Za-z])(?:dr|d\.\s?r\.|ratio|diastereo[a-z]{0,20})(?![A-Za-z])/i.test(after) ? withoutAnother(head) : null, alone = first && drNow(first);
+      if (first && alone?.value.value && !alone.left) { values.dr = alone.value; pushAll(into.unrecognised, [...first.parts, after]); }
+      else if (strip(rest, ' .;,')) into.unrecognised.push(strip(rest));
+    }
   }
   for (const [kind, start, end] of spans) {
     let piece = strip(text.slice(start, end));
@@ -2356,6 +2388,8 @@ export function analyse(paras: Para[]): ImportPlan {
   }
   plan.section_name = sectionForCompounds;
   const seenIds = new Map<string, number>();
+  const compounds = blocks.filter((b) => b.kind === 'compound'), ids = ownIds(compounds.map((b) => [b.head[0], b.head[1], b.headingPara ? paraText(b.headingPara) : ''] as const));
+  const idOf = new Map(compounds.map((b, k) => [b, ids[k]]));
   let gpCount = 0;
   for (const blk of blocks) {
     if (blk.kind === 'other') {
@@ -2372,7 +2406,7 @@ export function analyse(paras: Para[]): ImportPlan {
       plan.gps.push(gp);
       plan.sequence.push(['gp', gp]);
     } else {
-      const [name, cid] = blk.head;
+      const name = blk.head[0], cid = idOf.get(blk)!;
       const c = parseCompound(cid, name, blk.paras);
       if (!blk.paras.length) c.warnings.push('No text was found for this compound.');
       if (seenIds.has(cid)) {
@@ -2729,6 +2763,9 @@ const LABEL_OF_SI = rx(`${STEREO}(?P<id>[A-Za-z]{1,4}-?\\d{1,3}[A-Za-z]{0,3}[′
 /** The compound ID of a structure label, without its stereo prefix or what says the same after it, or null for another text. */
 function labelId(textIn: string, series?: ReadonlySet<string>): string | null {
   const text = strip(textIn), m = fullmatch(LABEL, text);
+  // (an ID that the SI has with its prefix, (M)-3a beside (P)-3a: ownIds)
+  const whole = text.replace(/[-‐‑–]/g, '-');
+  if (m && whole !== m.group('id') && series?.has(whole)) return whole;
   if (m) return capitalFits(m.group('id')!, series) ? m.group('id')! : null;
   if (series?.has(text)) return text;
   // (only where the SI has it, or has it without the label's prime, "Int-4b′")

@@ -388,13 +388,15 @@ const SIGN_FONTS = /^["']?(symbol|wingdings|webdings|marlett|(?:itc )?zapf ?ding
 /** Wingdings 2, Wingdings 3 and the like, whose signs are at other places than the ones known here. */
 const OTHER_SIGNS = /^["']?(wingdings ?[23]|webdings|marlett|(?:itc )?zapf ?dingbats|monotype sorts)(?!(?!(?:itc|bt|std|mt|ps|regular)+(?![a-z]))[a-z])/i;
 /**
- * The bullet a file's list level shows (its first character, in the font the level names, if any), as a character any font can show;
+ * The bullet a file's list level shows: its sign, in the font the level names, if any, as a character any font can show, or a few characters
+ * of a font of letters, "->" or "--";
  * undefined for none, and for a sign of a symbol font not known here, whose letter would be another sign.
  */
 export function bulletIn(text: string | null | undefined, font?: string): string | undefined {
-  const ch = [...(text ?? '')][0];
+  const whole = (text ?? '').trim(), ch = [...whole][0];
   if (!ch) return undefined;
   if (font && OTHER_SIGNS.test(font.trim())) return undefined;
+  if (whole.length > ch.length && whole.length <= 8 && /^[\p{L}\p{N}\p{P}\p{S}]+$/u.test(whole) && !(font && SIGN_FONTS.test(font.trim()))) return whole;
   const sign = font && SIGN_FONTS.test(font.trim()) && ch.charCodeAt(0) < 0x100 ? String.fromCharCode(0xf000 + ch.charCodeAt(0)) : ch;
   const got = (font && /^["']?wingdings["']?\s*(?:,|$)/i.test(font.trim()) ? OF_WINGDINGS.get(sign) : undefined) ?? SYMBOL_BULLETS.get(sign) ?? sign;
   // (nor a character that shows nothing: a zero-width space, a soft hyphen)

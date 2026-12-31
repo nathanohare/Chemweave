@@ -84,7 +84,7 @@ describe('a compound typed in another order', () => {
 
 describe('a label on its own that would gain hydrogens', () => {
   it('has the warning', () => {
-    for (const label of ['NCPdNC', 'PhN2SnMe3', 'PhN2', 'SbCl3(PPh3)2', 'AsCl3(PPh3)', 'COC', 'C2N2', 'PdCHOMe', 'PdCHPh', '(OCH2CH2)3N']) expect(warned(drawn(label)), label).toContain('hydrogens');
+    for (const label of ['NCAuNC', 'PhN2SnMe3', 'PhN2', 'SbCl3(PPh3)2', 'AsCl3(PPh3)', 'COC', 'C2N2', 'PdCHOMe', 'PdCHPh', '(OCH2CH2)3N']) expect(warned(drawn(label)), label).toContain('hydrogens');
   });
 
   it('a group with one, two or three free bonds, a reagent and a complex have none', () => {

@@ -5,7 +5,7 @@ import { couplings, readPeaks } from '../src/si/nmr';
 import { readBoilingPoint } from '../src/chem/boiling-point';
 import { readDensity } from '../src/chem/bench';
 import { densityCell, tempCell } from '../src/kb/compounds';
-import { parseCompound } from '../src/si/si-import';
+import { parseCompound, parseData } from '../src/si/si-import';
 
 const C = '13C NMR (101 MHz, CDCl3) δ ';
 /** The shifts Check NMR Data and the SI reader take from the same list. */
@@ -95,5 +95,21 @@ describe('typed values', () => {
       const c = parseCompound('1', 'x', [{ runs: [{ text: t }], text: t } as never]);
       expect([c.values.dr, c.values.ee, c.unrecognised], t).toEqual([{ value: '10:1' }, { value: '97:3 er' }, []]);
     }
+  });
+});
+
+describe('what the outside review found', () => {
+  it('keeps an aryl fluoride’s carbon in the ¹³C list beside a ¹⁹F list', () => {
+    const c = '13C NMR (101 MHz, CDCl3) δ 198.1, 4-F (160.2, d, J = 245.0 Hz), 137.1, 26.6.';
+    for (const t of [c, `${c} 19F NMR (376 MHz, CDCl3) δ −115.2.`]) expect(both(t).map((l) => l.slice(0, 4))).toEqual([[198.1, 160.2, 137.1, 26.6], [198.1, 160.2, 137.1, 26.6]]);
+  });
+  it('reads the main isomer’s list in square brackets after its name', () => {
+    for (const t of ['major: [170.5, 128.4], [170.1, 128.0] (minor)', 'major isomer: [170.5, 128.4]; [170.1, 128.0] (minor isomer)', '(major) [170.5, 128.4], [170.1, 128.0] (minor)', '[major: 170.5, 128.4]'])
+      for (const sep of [' δ ', ': ']) expect(both(`13C NMR (101 MHz, CDCl3)${sep}${t}`), t + sep).toEqual([[170.5, 128.4], [170.5, 128.4]]);
+  });
+  it('takes no temperature range for a density, and no other isomer’s er for the compound’s', () => {
+    for (const t of ['20.0 – 25 °C: 1.08', 'Density: 20.0 – 25 °C, 1.08']) expect(readDensity([t]), t).toBeNull();
+    const ee = (t: string) => { const c = parseCompound('1', 'Example', []); parseData(t, c); return c.values.ee?.value; };
+    expect(['dr 10:1 (75:25 er)', 'dr 10:1 (75:25 er) for the minor diastereomer.', 'dr 10:1 (75:25 er), minor isomer'].map(ee)).toEqual(['75:25 er', undefined, undefined]);
   });
 });
