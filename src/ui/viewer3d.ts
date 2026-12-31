@@ -24,7 +24,7 @@ import { infoIcon, setInfo } from './info-tip';
 import { DEFAULT_SEARCH, NOT_RELAXED, type SearchOptions } from '../chem/conformer-rank';
 import { KCAL_PER_HARTREE, refineWithXtb, XTB_SOLVENTS, xtbMultiplicity, type XtbOptions, type XtbRunner } from '../chem/xtb';
 import { ENGINE_COUNT, engineCaution, engineProblem, refineWithEngine, type EngineRunner } from '../chem/engine3d';
-import { ENGINE_NAME } from '../chem/energy-method';
+import { ENGINE_NAME, NO_ENGINE } from '../chem/energy-method';
 import { measuredChair, measuredSource, measuredText } from '../chem/measured-chair';
 import { chargeAndMultiplicity, chargeProblem, qmInput, qmCharge, qmMultiplicity, qmUnwrittenIsotopes, xyzFile, QM_METHODS, methodFor, type QmOptions, type QmProgram } from '../chem/qm-input';
 import { keyForWindowOver } from './window-drop';
@@ -63,7 +63,7 @@ const TIER_NAMES: Record<Tier, string> = { quick: 'Quick', search: 'Full Search'
 export const TIER_TIPS: Record<Tier, string> = {
   quick: 'About a dozen likely shapes, each relaxed with the MMFF94s+ force field. Takes seconds.',
   search: 'Hundreds of starting shapes, each relaxed with MMFF94s+, duplicates removed. Finds shapes Quick misses; under a minute for most molecules.',
-  engine: 'Re-optimizes the lowest conformers with the built-in 3-D engine, a small neural network trained on DFT calculations, and ranks them again. Takes seconds; desktop app, nothing to install.',
+  engine: 'Re-optimizes the lowest conformers with the built-in 3-D engine, a small neural network trained on DFT calculations, and ranks them again. Takes seconds; desktop app for Windows and Linux, nothing to install.',
   xtb: 'Ranks the lowest conformers by GFN2-xTB, a fast quantum-chemical method more reliable than a force field: each is re-optimized, or, with "Optimize each conformer" cleared, only its energy is calculated. Takes minutes; desktop app with xtb installed.',
 };
 
@@ -411,7 +411,7 @@ export class Viewer3d {
     if (known) {
       const line = document.createElement('div');
       line.className = 'v3d-measured';
-      line.append(measuredText(known, conformerEnergyUnit(), m!.method ?? 'MMFF94s+'), ' ', infoIcon(measuredSource(known, conformerEnergyUnit())));
+      line.append(measuredText(known, conformerEnergyUnit(), m!.method ?? 'MMFF94s+'), ' ', infoIcon(measuredSource(known, conformerEnergyUnit(), m!.method ?? 'MMFF94s+')));
       this.note.append(line);
     }
     this.note.hidden = !this.note.childNodes.length;
@@ -708,6 +708,8 @@ export class Viewer3d {
   }
 
   private replaceModel(m: Model3d, tier: Tier): void {
+    // (what was refined from an earlier search isn't this one's)
+    if (tier === 'search') { delete this.results.engine; delete this.results.xtb; }
     this.results[tier] = m;
     this.tier = tier;
     this.model = m;
@@ -822,7 +824,7 @@ export class Viewer3d {
     // (from the force-field conformers, Full Search's if it has run, never from another refinement's)
     const t = this.tools, m = this.results.search ?? this.results.quick ?? this.model;
     if (!t || !m) return;
-    if (!t.engine) { this.flash('The 3-D engine runs in the desktop app.'); return; }
+    if (!t.engine) { this.flash(NO_ENGINE); return; }
     const why = engineProblem(m);
     if (why) { this.flash(why); return; }
     let count = t.prefs.engineCount;
@@ -838,16 +840,17 @@ export class Viewer3d {
     }
     this.setBusy(true, 'Starting the 3-D engine…');
     const run = this.run;
+    let out = 0;
     try {
       const problem = await t.engine.problem();
       if (run !== this.run) return;
       if (problem) { this.flash(problem); return; }
-      const refined = await refineWithEngine(m, count, t.engine.run, (done, total) => { if (run === this.run) this.info.textContent = `Refining… ${done} of ${total}`; }, () => this.stopped || run !== this.run);
+      const refined = await refineWithEngine(m, count, t.engine.run, (done, total) => { if (run === this.run) this.info.textContent = `Refining… ${done} of ${total}`; }, () => this.stopped || run !== this.run, (left) => { out = left; });
       if (run !== this.run) return;
       if (refined !== m) {
         this.replaceModel(refined, 'engine');
         const n = refined.conformers.length;
-        this.flash(`${this.stopped ? 'Refine stopped. Kept' : 'Refined'} ${n} conformer${n === 1 ? '' : 's'}${this.stopped ? ' refined so far' : ` with the ${ENGINE_NAME}`}.`);
+        this.flash(`${this.stopped ? 'Refine stopped. Kept' : 'Refined'} ${n} conformer${n === 1 ? '' : 's'}${this.stopped ? ' refined so far' : ` with the ${ENGINE_NAME}`}.${out ? ` Left out ${out} it couldn’t settle.` : ''}`);
       } else if (this.stopped) this.flash('Refine stopped.');
     } catch (e) {
       if (run === this.run) this.flash(this.stopped ? 'Refine stopped.' : String((e as Error)?.message ?? e));

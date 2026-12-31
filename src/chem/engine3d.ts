@@ -6,12 +6,14 @@
 
 import type { Conformer, Model3d } from './model3d-build';
 import { ENGINE_NAME } from './energy-method';
-import { formsMoved, heavyByMolecule } from './conformer-rank';
+import { formsMoved } from './conformer-rank';
+import { neighbours } from './newman';
 import { chargeAndMultiplicity } from './qm-input';
 
 /** Energies (kcal/mol) and gradients (kcal/mol/Å) of one molecule's shapes (the desktop app's engine3d_run). */
 export type EngineRunner = (job: { z: number[]; charge: number; shapes: number[][] }) => Promise<{ energies: number[]; gradients: number[][] }>;
 
+const OTHER = 'xTB or MMFF94s+ may still work.';
 /** How many of the lowest conformers are optimized, to begin with. */
 export const ENGINE_COUNT = 10;
 /** The most atoms it takes, hydrogens included (MOST_ATOMS in src-tauri/src/engine3d.rs). */
@@ -20,16 +22,26 @@ const MOST_ATOMS = 150;
 /** Covalent radii (Å; Cordero et al., Dalton Trans. 2008, 2832) of the elements it is used for. */
 const RADII: Readonly<Record<number, number>> = { 1: 0.31, 5: 0.84, 6: 0.76, 7: 0.71, 8: 0.66, 9: 0.57, 14: 1.11, 15: 1.07, 16: 1.05, 17: 1.02, 35: 1.2, 53: 1.39 };
 
+/** Whether bonds join all of the model's atoms, a lone H⁺ or H₂ beside it included. */
+function onePiece(m: Model3d): boolean {
+  const nb = neighbours(m), seen = new Set([0]), left = [0];
+  while (left.length) for (const { atom } of nb[left.pop()!] ?? []) if (!seen.has(atom)) { seen.add(atom); left.push(atom); }
+  return seen.size === m.atoms.length;
+}
+
+/** A shape the engine couldn't settle, or pulled a bond of: left out, where a failure of the engine itself ends the refinement. */
+class BadShape extends Error {}
+
 /** Why the engine can't give this molecule's energies, or null when it can. */
 export function engineProblem(m: Model3d): string | null {
-  const other = 'Use xTB Refine or MMFF94s+ instead.';
-  if (m.atoms.some((a) => !(a.z in RADII))) return `The 3-D engine takes H, B, C, N, O, F, Si, P, S, Cl, Br and I only. ${other}`;
+  if (m.atoms.some((a) => !(a.z in RADII))) return `The 3-D engine takes H, B, C, N, O, F, Si, P, S, Cl, Br and I only. ${OTHER}`;
   const { charge, multiplicity } = chargeAndMultiplicity(m);
-  if (multiplicity !== 1) return `The 3-D engine wasn’t trained on radicals or triplets. ${other}`;
-  if (Math.abs(charge) > 1) return `The 3-D engine takes a total charge of −1, 0 or +1. ${other}`;
+  // (two radical centers can pair up to a singlet by count, but are no closed shell: 2 is a doublet, 3 a triplet)
+  if (multiplicity !== 1 || m.atoms.some((a) => a.radical === 2 || a.radical === 3)) return `The 3-D engine wasn’t trained on radicals or triplets. ${OTHER}`;
+  if (Math.abs(charge) > 1) return `The 3-D engine takes a total charge of −1, 0 or +1. ${OTHER}`;
   // (it sees 5 Å around each atom, so what two separate ions do to each other is badly wrong)
-  if (heavyByMolecule(m).length > 1) return `The 3-D engine takes one molecule or ion at a time, not a salt or a mixture. ${other}`;
-  if (m.atoms.length < 2 || m.atoms.length > MOST_ATOMS) return `The 3-D engine takes 2 to ${MOST_ATOMS} atoms, hydrogens included. This structure has ${m.atoms.length}. ${other}`;
+  if (!onePiece(m)) return `The 3-D engine takes one molecule or ion at a time, not a salt or a mixture. ${OTHER}`;
+  if (m.atoms.length < 2 || m.atoms.length > MOST_ATOMS) return `The 3-D engine takes 2 to ${MOST_ATOMS} atoms, hydrogens included. This structure has ${m.atoms.length}. ${OTHER}`;
   return null;
 }
 
@@ -92,7 +104,7 @@ export async function optimize(m: Model3d, start: number[], at: (x: number[]) =>
   const past: [number[], number[]][] = [];
   while (largest(g) > DONE) {
     if (stopped?.()) return null;
-    if (calls >= MOST_CALLS) throw new Error('The 3-D engine could not settle one of the shapes.');
+    if (calls >= MOST_CALLS) throw new BadShape(`The 3-D engine couldn’t settle this structure’s shapes. ${OTHER}`);
     let q: ArrayLike<number> = Float64Array.from(g);
     const was: [number, number][] = [];
     for (let k = past.length - 1; k >= 0; k--) {
@@ -132,9 +144,10 @@ const AT_ONCE = 8;
 /**
  * The model with its lowest `count` conformers optimized by the engine, ranked again by its
  * energies; the rest are left out, as their MMFF energies can't be compared with the engine's.
+ * A shape it can't settle is left out too, and counted for `leftOut`; when that is all of them, it throws.
  * When stopped, gives the conformers finished so far (the model itself if none were).
  */
-export async function refineWithEngine(m: Model3d, count: number, run: EngineRunner, progress?: (done: number, total: number) => void, stopped?: () => boolean): Promise<Model3d> {
+export async function refineWithEngine(m: Model3d, count: number, run: EngineRunner, progress?: (done: number, total: number) => void, stopped?: () => boolean, leftOut?: (count: number) => void): Promise<Model3d> {
   const why = engineProblem(m);
   if (why) throw new Error(why);
   const z = m.atoms.map((a) => a.z), { charge } = chargeAndMultiplicity(m);
@@ -146,20 +159,25 @@ export async function refineWithEngine(m: Model3d, count: number, run: EngineRun
   const n = Math.max(1, Math.min(count, m.conformers.length));
   const out: Conformer[] = [];
   let next = 0, failed = false;
+  const bad: BadShape[] = [];
   const worker = async (): Promise<void> => {
     while (next < n && !failed && !stopped?.()) {
       const c = m.conformers[next++];
       try {
         const r = await optimize(m, c.xyz, at, () => failed || !!stopped?.());
-        if (!r) return;
-        if (!whole(m, r.xyz)) throw new Error('The 3-D engine pulled a bond of this structure apart, so its energies can’t be used here. Use xTB Refine or MMFF94s+ instead.');
+        if (!r || failed) return;
+        if (!whole(m, r.xyz)) throw new BadShape(`The 3-D engine pulled a bond of this structure apart, so its energies can’t be used here. ${OTHER}`);
         out.push({ ...c, ...(c.forms ? { forms: formsMoved(m, c, r.xyz) } : {}), xyz: r.xyz, energy: r.energy, population: undefined });
-      } catch (e) { failed = true; throw e; }
-      progress?.(out.length, n);
+      } catch (e) {
+        if (!(e instanceof BadShape)) { failed = true; throw e; }
+        bad.push(e);
+      }
+      progress?.(out.length + bad.length, n);
     }
   };
   await Promise.all(Array.from({ length: Math.min(AT_ONCE, n) }, worker));
-  if (!out.length) return m;
+  if (!out.length) { if (bad.length && !stopped?.()) throw bad[0]; return m; }
+  if (bad.length) leftOut?.(bad.length);
   // (loaded only when needed, as in xtb.ts: it brings the 3-D builder with it)
   const kept = (await import('./model3d-build')).distinctRefined(m, out);
   return { ...m, conformers: kept, method: ENGINE_NAME };

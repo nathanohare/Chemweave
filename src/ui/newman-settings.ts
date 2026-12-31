@@ -176,8 +176,8 @@ export function newmanSettings(
         <span class="ns-ctl"><select name="kind"><option value="newman">Newman projection</option><option value="sawhorse">Sawhorse projection</option></select></span>
       </div>
       <div class="ns-row">
-        <span class="ns-lbl" data-info="Controls how conformer relative energies and torsional rotation curves are calculated (Chemistry ▸ Look Up ▸ Newman Projection…). MMFF94s+ runs instantly in Chemweave; the 3-D engine, closer to DFT, takes seconds in the desktop app; GFN2-xTB uses a local xtb installation in the desktop app. Substituent steric ranks on each carbon always use cyclohexane A-values.">Conformer energy source</span>
-        <span class="ns-ctl"><select name="method"><option value="mmff">MMFF94s+ force field (built-in, fast)</option><option value="engine">3-D engine v1 (built-in, desktop app)</option><option value="xtb">GFN2-xTB semiempirical (desktop app with xtb)</option></select></span>
+        <span class="ns-lbl" data-info="Controls how conformer relative energies and torsional rotation curves are calculated (Chemistry ▸ Look Up ▸ Newman Projection…). MMFF94s+ runs instantly in Chemweave; the 3-D engine, closer to DFT, takes seconds in the desktop app for Windows and Linux; GFN2-xTB uses a local xtb installation in the desktop app. Substituent steric ranks on each carbon always use cyclohexane A-values.">Conformer energy source</span>
+        <span class="ns-ctl"><select name="method"><option value="mmff">MMFF94s+ force field (built-in, fast)</option><option value="engine">3-D engine v1 (built-in, desktop app for Windows and Linux)</option><option value="xtb">GFN2-xTB semiempirical (desktop app with xtb)</option></select></span>
       </div>
 
       <h3 data-sec="labels">Substituent labels and rank colors</h3>

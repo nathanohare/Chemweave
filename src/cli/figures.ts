@@ -10,6 +10,7 @@
 // the app, worked out in a worker thread with a time limit (model3d-node.ts). What needs the
 // desktop app (xTB) is refused with a plain reason.
 
+import { ENERGY_METHODS } from '../chem/energy-method';
 import { labelLetters } from '../chem/label-ink';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -491,8 +492,15 @@ async function modelOf(doc: Doc, ids: number[], front: number, back: number) {
 
 const XTB = 'xTB energies need the Chemweave desktop app with the xtb program installed; here the MMFF94s+ force field is used. Leave "method" out or give "mmff".';
 
+/** The command line has the force field only: the other methods are named, and said to need the desktop app. */
+function onlyMmff(method: unknown): void {
+  const m = choice(method, 'method', ENERGY_METHODS, 'mmff');
+  if (m === 'xtb') throw new Error(XTB);
+  if (m === 'engine') throw new Error('The 3-D engine needs the Chemweave desktop app; here the MMFF94s+ force field is used. Leave "method" out or give "mmff".');
+}
+
 async function newmanOf(doc: Doc, p: Args, at: { x: number; y: number }): Promise<{ data: NewmanData; centre: { x: number; y: number }; notes: string[] }> {
-  if (choice(p.method, 'method', ['mmff', 'xtb'], 'mmff') === 'xtb') throw new Error(XTB);
+  onlyMmff(p.method);
   const smiles = text(p.smiles ?? p.structure).trim();
   if (!smiles) throw new Error('"smiles" is needed: the structure whose bond to look down.');
   const { ids, notes } = await drawStructure(doc, smiles, at);
@@ -529,7 +537,7 @@ async function newmanOf(doc: Doc, p: Args, at: { x: number; y: number }): Promis
 }
 
 async function torsionOf(doc: Doc, p: Args, at: { x: number; y: number }): Promise<{ data: TorsionData; corner: { x: number; y: number }; notes: string[] }> {
-  if (choice(p.method, 'method', ['mmff', 'xtb'], 'mmff') === 'xtb') throw new Error(XTB);
+  onlyMmff(p.method);
   const smiles = text(p.smiles ?? p.structure).trim();
   if (!smiles) throw new Error('"smiles" is needed: the structure whose bond is rotated.');
   const step = Math.round(optNum(p.step, 'step', 10, 5, 60));

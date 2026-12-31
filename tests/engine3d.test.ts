@@ -86,6 +86,20 @@ describe('refining with the engine', () => {
     await expect(refineWithEngine(m, 1, tear)).rejects.toThrow('pulled a bond');
   });
 
+  it('leaves out a shape it can’t settle, says how many, and keeps the others', async () => {
+    const m = model('CCCCCCCO', 12), good = springs(m);
+    const far = (x: number[], k: number) => x.reduce((t, v, i) => t + (v - m.conformers[k].xyz[i]) ** 2, 0);
+    // (a shape nearest the second conformer is pulled about without end)
+    const run: EngineRunner = async (j) => {
+      const r = await good(j);
+      return far(j.shapes[0], 1) < Math.min(far(j.shapes[0], 0), far(j.shapes[0], 2)) ? { energies: r.energies, gradients: [j.shapes[0].map((v, i) => 50 * (v - m.conformers[1].xyz[i]) + (i % 2 ? 50 : -50) * (good.calls % 2 ? 1 : -1))] } : r;
+    };
+    let left = 0;
+    const r = await refineWithEngine(m, 3, run, undefined, undefined, (n) => { left = n; });
+    expect(left).toBe(1);
+    expect(r.conformers.length).toBeGreaterThan(0);
+  }, 30000);
+
   it('gives a scan its energies in one go, in order', async () => {
     const m = model('CCCC'), run = springs(m);
     const es = await engineScanEnergies(m, run, () => false);
@@ -98,6 +112,9 @@ describe('refining with the engine', () => {
     expect(engineProblem(model('CC(=O)Oc1ccccc1C(=O)O'))).toBeNull();
     expect(engineProblem(model('C[NH3+]'))).toBeNull();
     expect(engineProblem(model('C[NH3+].[O-]C(C)=O'))).toMatch(/one molecule or ion/);
+    expect(engineProblem(model('CC(=O)[O-].[H+]'))).toMatch(/one molecule or ion/);
+    // (two radical centers count to a singlet, but are no closed shell)
+    expect(engineProblem(model('[CH2]CC[CH2]'))).toMatch(/radicals/);
     expect(engineProblem(model('C[Se]C'))).toMatch(/takes H, B, C/);
     expect(engineProblem(model('C[CH2]'))).toMatch(/radicals/);
     expect(engineProblem(model('[O-]C(=O)CC(=O)[O-]'))).toMatch(/charge/);
@@ -116,7 +133,8 @@ describe('the measured chair preference', () => {
     expect(v.calculated).toBeGreaterThan(0);
     expect(measuredText(v, 'kcal/mol', 'MMFF94s+')).toMatch(/^Measured: equatorial favored by 1\.74 kcal\/mol \(95% equatorial at 25 °C\)\. Calculated \(MMFF94s\+\): equatorial favored by/);
     expect(measuredText(v, 'kJ/mol', 'MMFF94s+')).toContain('7.28 kJ/mol');
-    expect(measuredSource(v, 'kcal/mol')).toContain('Booth and Everett 1976');
+    expect(measuredSource(v, 'kcal/mol', 'MMFF94s+')).toMatch(/Booth and Everett 1976.*without solvent/);
+    expect(measuredSource(v, 'kcal/mol', 'GFN2-xTB (ALPB water)')).toContain('with a model of the solvent');
   });
 
   it('says to go by the measurement when the calculation picks the other chair', () => {
@@ -160,6 +178,11 @@ describe('the 3-D Model window', () => {
     await vi.waitFor(() => expect(said.at(-1)).toContain(`with the ${ENGINE_NAME}`));
     expect(refine.getAttribute('aria-pressed')).toBe('true');
     expect(box.querySelector('.v3d-info')!.textContent).toContain(`calculated with ${ENGINE_NAME}`);
+    // a new search's conformers are refined again: an earlier search's refinement isn't theirs
+    (v as unknown as { replaceModel(m: Model3d, t: string): void }).replaceModel(m, 'search');
+    said.length = 0;
+    refine.click();
+    await vi.waitFor(() => expect(said.at(-1)).toContain(`with the ${ENGINE_NAME}`));
     vi.unstubAllGlobals();
   });
 });

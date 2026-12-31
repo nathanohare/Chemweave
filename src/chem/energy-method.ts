@@ -13,3 +13,6 @@ export function methodNamed(text: unknown): EnergyMethod | null {
   if (typeof text !== 'string') return null;
   return ENERGY_METHODS.find((m) => (m === 'engine' ? text.startsWith('3-D engine') : text.startsWith(m === 'mmff' ? 'MMFF' : METHOD_NAMES[m]))) ?? null;
 }
+
+/** Said where the engine can't run: the web version, and the Mac app, which doesn't carry the ONNX Runtime it needs. */
+export const NO_ENGINE = 'The 3-D engine runs in the desktop app for Windows and Linux.';

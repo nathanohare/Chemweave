@@ -4,7 +4,8 @@
 
 import type { Model3d } from './model3d-build';
 import { A_VALUES, cite, percent, shareOf } from './chair-energy';
-import { groupKey, neighbours, ringThrough } from './newman';
+import { minOf } from '../io/min-max';
+import { groupKey, neighbours, norm180, ringThrough, torsion } from './newman';
 import { fromKcal, type EnergyUnit } from '../energy-unit';
 
 export interface MeasuredChair {
@@ -31,6 +32,12 @@ function axial(xyz: number[], ring: number[], i: number, sub: number): boolean {
   return Math.abs(v[0] * n[0] + v[1] * n[1] + v[2] * n[2]) / (Math.hypot(...v) * Math.hypot(...n) || 1) > 0.65;
 }
 
+/** Whether the ring is a chair (its torsions alternate in sign and none is flat), not a twist-boat. */
+function isChair(xyz: number[], ring: number[]): boolean {
+  const t = ring.map((_, i) => norm180(torsion(xyz, ring[i], ring[(i + 1) % 6], ring[(i + 2) % 6], ring[(i + 3) % 6])));
+  return t.every((v, i) => Math.abs(v) > 30 && Math.sign(v) === -Math.sign(t[(i + 1) % 6]));
+}
+
 /** What has been measured for this molecule's two chairs, or null: only for cyclohexane with one group, whose A-value is published. */
 export function measuredChair(m: Model3d): MeasuredChair | null {
   const nb = neighbours(m);
@@ -51,7 +58,7 @@ export function measuredChair(m: Model3d): MeasuredChair | null {
       const key = groupKey(m, sub.atom, i, nb);
       if (!Object.prototype.hasOwnProperty.call(A_VALUES, key)) continue;
       const v = A_VALUES[key];
-      const least = (ax: boolean) => Math.min(...m.conformers.filter((c) => typeof c.energy === 'number' && Number.isFinite(c.energy) && axial(c.xyz, ring, i, sub.atom) === ax).map((c) => c.energy!));
+      const least = (ax: boolean) => minOf(m.conformers.filter((c) => typeof c.energy === 'number' && Number.isFinite(c.energy) && isChair(c.xyz, ring) && axial(c.xyz, ring, i, sub.atom) === ax).map((c) => c.energy!));
       const d = least(true) - least(false);
       return { a: v.a, ...(v.range ? { range: v.range } : {}), ...(v.protic !== undefined ? { protic: v.protic } : {}), source: cite(v.src), calculated: Number.isFinite(d) ? d : null };
     }
@@ -68,7 +75,7 @@ export function measuredText(v: MeasuredChair, unit: EnergyUnit, method: string)
 }
 
 /** Where the measured value is from, for its tip. */
-export function measuredSource(v: MeasuredChair, unit: EnergyUnit): string {
+export function measuredSource(v: MeasuredChair, unit: EnergyUnit, method: string): string {
   const e = (kcal: number) => fromKcal(kcal, unit).toFixed(2);
-  return `A-value from ${v.source}${v.range ? ` Published values run from ${e(v.range[0])} to ${e(v.range[1])} ${unit}.` : ''}${v.protic !== undefined ? ` In solvents that hydrogen-bond: ${e(v.protic)} ${unit}.` : ''} It is a free energy in solution. The calculated value is an energy without solvent.`;
+  return `A-value from ${v.source}${v.range ? ` Published values run from ${e(v.range[0])} to ${e(v.range[1])} ${unit}.` : ''}${v.protic !== undefined ? ` In solvents that hydrogen-bond: ${e(v.protic)} ${unit}.` : ''} It is a free energy in solution. The calculated value is an energy, ${/ALPB/.test(method) ? 'with a model of the solvent' : 'without solvent'}.`;
 }

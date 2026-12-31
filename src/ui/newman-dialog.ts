@@ -137,7 +137,7 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
       <div class="np-page" data-page="proj">
       <div class="dlg-periph-bar np-periph-bar">
         <label class="ask-row"><span>Conformation</span><select name="source"><option value="stable">Most stable (conformer search)</option><option value="drawn">As drawn (wedges)</option></select></label>
-        <label class="ask-row"><span>Energies</span><select name="method"><option value="mmff">MMFF94s+ (fast)</option><option value="engine">3-D engine (built in)</option><option value="xtb">GFN2-xTB (local xtb)</option></select></label>
+        <label class="ask-row"><span>Energies</span><select name="method"><option value="mmff">MMFF94s+ (fast)</option><option value="engine">3-D engine (built-in)</option><option value="xtb">GFN2-xTB (local xtb)</option></select></label>
         <label class="ask-row np-turn"><span>Rotate</span><input name="turn" type="range" min="-180" max="180" step="5" aria-label="Rotate the back atom" /><output class="muted"></output></label>
         <button type="button" data-act="swap" title="Look down the bond from the other end (swap front and back carbons)">Reverse Direction</button>
       </div>
@@ -232,7 +232,18 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
       unitShown = conformerEnergyUnit();
       $<HTMLElement>('.np-th-energy').textContent = unitShown;
       fillList();
+      showMeasured(req);
     });
+    const measured = el('span');
+    /** The measured value beside the calculated ones, in the unit now shown. */
+    const showMeasured = (ask: number) => {
+      if (choice.source === 'drawn' || !confs.length) return;
+      void host.measured?.(choice.method).then((v) => {
+        if (!v || ask !== req || over) return;
+        measured.replaceChildren(' ', v.text, ' ', infoIcon(v.source));
+        status.append(measured);
+      }, () => {});
+    };
     const pick = (i: number) => {
       const was = choice.index;
       choice.index = Math.max(0, Math.min(confs.length - 1, i));
@@ -261,10 +272,7 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
           if (choice.index >= confs.length) choice.index = 0;
           status.textContent = confs.length ? note : 'No conformers were found.';
           // (a cyclohexane with one group: its measured value, beside the calculated ones)
-          void host.measured?.(choice.method).then((v) => {
-            if (!v || ask !== req || over) return;
-            status.append(note ? ' ' : '', v.text, ' ', infoIcon(v.source));
-          }, () => {});
+          showMeasured(ask);
           setInfo(listInfo, `${confs.length} conformer${confs.length === 1 ? '' : 's'} looking down this bond, ${confs[0]?.unrelaxed ? 'not relaxed and in no order of energy: MMFF94s+ has no parameters for one of the atoms' : `most stable first (${METHOD_NAMES[choice.method]})`}. Tab in a preview: next conformer. Shift+Tab: previous.`);
         }
       } catch (e) {

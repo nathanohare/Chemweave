@@ -144,7 +144,7 @@ export interface Model3d {
   /** Single bonds drawn as a chiral axis (a hindered biaryl's), by their two atoms. */
   axes?: [number, number][];
   conformers: Conformer[];
-  /** What the shapes and energies are from: 'MMFF94s+' (the default), 'GFN2-xTB' (refined with xTB), or NOT_RELAXED (no energies). */
+  /** What the shapes and energies are from: 'MMFF94s+' (the default), 'GFN2-xTB' (refined with xTB), '3-D engine v1' (refined with the built-in engine), or NOT_RELAXED (no energies). */
   method?: string;
   /**
    * The spin multiplicity (2S+1) the conformers were refined at, when chosen (xTB Refine), or 3 for a

@@ -388,7 +388,7 @@ import { Model3dBuilder } from './chem/model3d';
 import { StructureNamer, confirmedName, nameRuns, namedWithStereoGroups, type NameTools } from './chem/namer';
 import { placeView, unclearStereoMessage } from './chem/place3d';
 import type { ConformerTools, Viewer3d } from './ui/viewer3d';
-import { ENGINE_NAME, METHOD_NAMES, methodNamed, type EnergyMethod } from './chem/energy-method';
+import { ENGINE_NAME, METHOD_NAMES, NO_ENGINE, methodNamed, type EnergyMethod } from './chem/energy-method';
 import { ENGINE_COUNT, engineScanEnergies, refineWithEngine, type EngineRunner } from './chem/engine3d';
 import { measuredChair, measuredSource, measuredText } from './chem/measured-chair';
 import { DEFAULT_XTB, refineWithXtb, xtbScanEnergies, type XtbOptions } from './chem/xtb';
@@ -3511,7 +3511,7 @@ function conformerTools(molblock: string): ConformerTools {
     // (Stop ends the xtb running now too, rather than leaving it to finish its conformer)
     stop: () => { model3d.stop(); stopXtb(); },
     ...(isTauri() ? {
-      engine: { run: runEngine, problem: () => invoke('engine3d_ready').then(() => null, (e: unknown) => String((e as Error)?.message ?? e)) },
+      ...(isMac ? {} : { engine: { run: runEngine, problem: () => invoke('engine3d_ready').then(() => null, (e: unknown) => String((e as Error)?.message ?? e)) } }),
       xtb: (job) => invoke<{ xyz: string; energy: number }>('xtb_run', { job }),
       xtbVersion: (exe: string) => invoke<string>('xtb_version', { exe }),
     } : {}),
@@ -3678,8 +3678,8 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
       : modelFor('mmff', progress).catch((e: unknown) => { throw Object.assign(e instanceof Error ? e : new Error(String(e)), { stage: 'mmff' }); }).then((m) => {
         const t = conformerTools(ex.molblock);
         if (method === 'engine') {
-          if (!t.engine) throw new Error('The 3-D engine runs in the desktop app.');
-          return refineWithEngine(m, conformerPrefs.engineCount, t.engine.run, (done, total) => progress(`Refining… ${done} of ${total}`), stopped);
+          if (!t.engine) throw new Error(NO_ENGINE);
+          return refineWithEngine(m, Math.max(conformerPrefs.engineCount, 8), t.engine.run, (done, total) => progress(`Refining… ${done} of ${total}`), stopped);
         }
         if (!t.xtb) throw new Error('xTB runs in the desktop app, with the xtb program installed.');
         return refineWithXtb(m, { ...conformerPrefs.xtb, count: Math.min(m.conformers.length, Math.max(conformerPrefs.xtb.count, 8)) }, t.xtb, (done, total) => progress(`xTB: ${done} of ${total} conformers done…`), stopped);
@@ -3748,7 +3748,7 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
           method = `${ran.energies} at MMFF94s+ ${r.relaxed ? 'relaxed' : 'rigid'} scan shapes`;
         } else if (c.method === 'engine') {
           const engine = conformerTools(ex.molblock).engine;
-          if (!engine) throw new Error('The 3-D engine runs in the desktop app.');
+          if (!engine) throw new Error(NO_ENGINE);
           progress('Calculating energies…');
           const es = await engineScanEnergies({ ...m, conformers: r.points.map((q) => ({ xyz: q.xyz, energy: q.energy })) }, engine.run, stopped);
           const e0 = Math.min(...es);
@@ -3778,7 +3778,7 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
     async measured(method: EnergyMethod): Promise<{ text: string; source: string } | null> {
       const m = await modelFor(method, () => {});
       const v = m.method === NOT_RELAXED ? null : measuredChair(m), unit = conformerEnergyUnit();
-      return v && { text: measuredText(v, unit, m.method ?? METHOD_NAMES.mmff), source: measuredSource(v, unit) };
+      return v && { text: measuredText(v, unit, m.method ?? METHOD_NAMES.mmff), source: measuredSource(v, unit, m.method ?? METHOD_NAMES.mmff) };
     },
     async list(rev: boolean, method: EnergyMethod, progress: (t: string) => void): Promise<NewmanConformer[]> {
       conformerRuns.want(method);
@@ -4185,8 +4185,15 @@ async function redoNewman(id: number): Promise<void> {
     // (the conformer is for the structure as it is now: the link is stamped with this key, never one read after the wait)
     const worked = fragmentKey(doc, front);
     const made = methodNamed(d.method), tools = conformerTools(w.ex.molblock);
-    const method = made && made !== 'mmff' && tools[made] ? made : 'mmff';
-    const conf = d.source === 'drawn' ? await w.drawn(false) : (await w.list(false, method, () => {}))[0];
+    let method: EnergyMethod = made && made !== 'mmff' && tools[made] ? made : 'mmff', note = '';
+    const conf = d.source === 'drawn' ? await w.drawn(false) : (await w.list(false, method, () => {}).catch((e: unknown) => {
+      // (the engine can't be used here, or not for the structure as it now is: MMFF94s+ can, and the message says so)
+      const msg = String((e as Error)?.message ?? e);
+      if (method !== 'engine' || msg === 'stopped' || (e as { stage?: string })?.stage === 'mmff') throw e;
+      method = 'mmff';
+      note = `${msg.replace(/\.?$/, '.')} The Newman projection was recalculated with MMFF94s+ instead.`;
+      return w.list(false, 'mmff', () => {});
+    }))[0];
     if (!conf || typeof conf === 'string') throw new Error(typeof conf === 'string' ? conf : 'No conformer was found.');
     if (doc.contentsKey !== key) { newmanWhenShown(key, id); return; }
     // the structure was edited again while the conformer was worked out: work it out again for the new one
@@ -4202,8 +4209,9 @@ async function redoNewman(id: number): Promise<void> {
     if (!now) return;
     const choice: NewmanChoice = { reversed: false, kind: now.kind, source: d.source === 'drawn' ? 'drawn' : 'stable', index: 0, turn: now.turn, method, mark: now.marked, linked: true, ...lookChoice(now.look) };
     editor.putNewmanProjection(newmanData(w, choice, conf, front, back, now.look), { id, mark: shape.newman.mark ? shape.newman.mark.color : null, amend: step });
+    if (note) flash(note);
   } catch (e) {
-    flash(`The Newman projection couldn't be recalculated: ${(e as Error).message}`);
+    flash(`The Newman projection couldn't be recalculated: ${(e as Error)?.message ?? String(e)}`);
   }
 }
 /** Render a { doc, box } preview onto a HiDPI canvas at up to `maxScale` (fixed-scale so central circle radius changes show clearly). */

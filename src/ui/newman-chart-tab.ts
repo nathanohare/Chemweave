@@ -58,7 +58,7 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 
 /** Methods this copy of the app can't run stay in the menu, dimmed, saying what they need. */
 export function offerMethods(menu: HTMLSelectElement, canUse: Record<EnergyMethod, boolean>): void {
-  const needs: Partial<Record<EnergyMethod, string>> = { engine: '3-D engine (desktop app)', xtb: 'GFN2-xTB (desktop app with xtb installed)' };
+  const needs: Partial<Record<EnergyMethod, string>> = { engine: '3-D engine (desktop app for Windows and Linux)', xtb: 'GFN2-xTB (desktop app with xtb installed)' };
   for (const o of menu.options) {
     const m = o.value as EnergyMethod;
     if (!canUse[m] && needs[m]) { o.disabled = true; o.textContent = needs[m]!; }
@@ -72,7 +72,7 @@ export function chartTab<S>(page: HTMLElement, host: ChartHost<S>, start: Omit<C
   page.innerHTML = `<div class="dlg-periph-bar np-chart-periph">
       <label class="ask-row"><span>Torsion between</span><select name="pair"></select></label>
       <label class="ask-row"><span>Step</span><select name="step"><option value="5">5°</option><option value="10">10°</option><option value="15">15°</option><option value="30">30° (quick)</option></select></label>
-      <label class="ask-row"><span>Energies</span><select name="cmethod"><option value="mmff">MMFF94s+ (relaxed scan)</option><option value="engine">3-D engine single-point (built in)</option><option value="xtb">GFN2-xTB single-point (local xtb)</option></select></label>
+      <label class="ask-row"><span>Energies</span><select name="cmethod"><option value="mmff">MMFF94s+ (relaxed scan)</option><option value="engine">3-D engine single-point (built-in)</option><option value="xtb">GFN2-xTB single-point (local xtb)</option></select></label>
       <button type="button" data-act="swap" title="Look down the bond from the other end (swap front and back carbons)">Reverse Direction</button>
       <label class="ask-row"><span>Size</span><span class="energy-pair"><input name="w" type="number" min="120" step="any" aria-label="Width" /> × <input name="h" type="number" min="50" step="any" aria-label="Height" /> <select name="size-unit" aria-label="Size unit"></select></span></label>
     </div>
@@ -144,7 +144,7 @@ export function chartTab<S>(page: HTMLElement, host: ChartHost<S>, start: Omit<C
     inFlight++;
     try { await scanOnce(ask); } finally { inFlight--; }
   };
-  const scanOnce = async (ask: number) => {
+  const scanOnce = async (ask: number, note = ''): Promise<void> => {
     scan = null;
     changed();
     const ctx = canvas.getContext('2d');
@@ -166,13 +166,19 @@ export function chartTab<S>(page: HTMLElement, host: ChartHost<S>, start: Omit<C
       const got = await host.scan(reversed(), choice, (t) => { if (ask === asked) status.textContent = t; });
       if (ask !== asked) return;
       scan = got;
-      status.textContent = '';
+      status.textContent = note;
       if (host.ran) setInfo(scanInfo, scanNote(choice.step, host.ran(got)));
       paint();
     } catch (e) {
       if (ask !== asked) return;
       const msg = (e as Error)?.message ?? String(e);
       status.textContent = msg === 'stopped' ? '' : msg;
+      // (the engine can't be used here, or not for this structure: MMFF94s+ instead, as for the conformers)
+      if (c.method === 'engine' && pairs.length && msg !== 'stopped') {
+        c.method = 'mmff';
+        methodSel.value = 'mmff';
+        return scanOnce(ask, `${msg.replace(/\.?$/, '.')} Using MMFF94s+ instead.`);
+      }
     }
     changed();
   };
