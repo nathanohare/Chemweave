@@ -327,7 +327,7 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
   if (!g.atoms.some((a) => isMetal(a.z) && !a.dummy)) return null;
   // (a dimer in brackets, [Rh(CO)2Cl]2: the ligands of each half on its own metal)
   const whole = NICKNAMES[body] ? body : metalFormula(body);
-  const half = whole === '(RhCl(COD))2' || g.atoms.length % 2 ? null : halfOfDimer(body), n = g.atoms.length / 2;
+  const half = whole === '(RhCl(COD))2' || g.atoms.length % 2 ? null : halfOfDimer(body) ?? halfOfDimer(whole), n = g.atoms.length / 2;
   if (half && g.bonds.every((b) => b.a < n === b.b < n)) {
     const [a, b] = [0, n].map((from) => { const own = { atoms: g.atoms.slice(from, from + n), bonds: g.bonds.filter((x) => x.a < n === !from).map((x) => ({ ...x, a: x.a - from, b: x.b - from })) }; return givenPairs(own, half, opts) ?? own; });
     const metal = g.atoms.findIndex((x) => isMetal(x.z) && !x.dummy), shared = opts.files && !g.bonds.some((x) => x.a < n !== x.b < n) ? sharedAtom(a, metal) : -1;

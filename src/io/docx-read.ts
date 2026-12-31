@@ -99,7 +99,7 @@ import { hashOf } from '../text/hash';
 import { linePoints } from '../text/line-spacing';
 import { eqLook, eqPos, withLooks, type EqLook } from './eq-field';
 import { fromCp1252, LONG_MARK_NOTE, MAX_NOTE_MARK, SIGN_FONT, wordsLevel, shortMark, symbolSign } from './doc-build';
-import { chunkCopy, chunkPieces, chunkSays, chunkText, type ChunkText } from './alt-chunk';
+import { chunkCopy, chunkPieces, chunkSays, chunkText, isZip, type ChunkText } from './alt-chunk';
 
 export interface DocxReadDeps {
   /**
@@ -494,6 +494,19 @@ function hasPieces(text: string, pieces: string[], room: readonly number[] = [])
     need = 0;
   }
   return at + need <= text.length - last.length;
+}
+/** A line's text as Word showed it, and where in it the text of its fields is. */
+interface LineShown { text: string; fields: [number, number][] }
+/**
+ * Whether a text is a part of a line only, which starts or ends beside a field and not inside one ("See Run 1234" of "See Run 1234 1"): then
+ * a reference that showed it is to that part, not to the whole line. (One inside a field's text says nothing: the field can show
+ * another number now than when the reference was last updated.)
+ */
+function isPartOf(text: string, line: LineShown): boolean {
+  const all = line.text.trim(), lead = line.text.length - line.text.trimStart().length;
+  if (!text || all.length <= text.length) return false;
+  const amid = (at: number) => line.fields.some(([from, to]) => at > from && at < to);
+  return [all.startsWith(text) ? 0 : -1, all.endsWith(text) ? all.length - text.length : -1, all.indexOf(text)].some((i) => i >= 0 && !amid(lead + i) && !amid(lead + i + text.length));
 }
 /** Whether a field always shows something: a page number, a date. */
 const alwaysShows = (o: DocObject | undefined): boolean => o?.kind === 'field' && ['page', 'numpages', 'pageref', 'date', 'time'].includes(o.code);
@@ -2193,7 +2206,7 @@ class DocxReader {
     if (t === undefined) {
       const bytes = this.pkg.bytes(path);
       // (a small file can hold hundreds of megabytes of blanks as a web page or plain text, which take minutes to read: kept as it is)
-      if (bytes && bytes.length > MOST_CHUNK_TEXT && !(bytes[0] === 0x50 && bytes[1] === 0x4b)) { this.keepChunk(el, path); return; }
+      if (bytes && bytes.length > MOST_CHUNK_TEXT && !isZip(bytes)) { this.keepChunk(el, path); return; }
       try {
         t = bytes && chunkText(bytes, (b) => {
           let last = this as DocxReader;
@@ -3772,6 +3785,8 @@ class DocxReader {
     }
   }
 
+  /** The last run a field's result starts in, and its look. */
+  private lookOf?: { run: Element; rPr: Element | null };
   /** More of a field's instruction, in a run with look `r`. */
   private toCode(f: Field, text: string, r: RProps): void {
     eqLook((f.looks ??= []), f.instr.length, eqPos(r.pos === 'sup', r.pos === 'sub', r.raise), rt.isSymbolFont(r.font ?? ''));
@@ -3804,7 +3819,7 @@ class DocxReader {
   private fieldEnded(f: Field): void {
     if (f.ref) f.ref.text = f.text;
     if (f.form !== undefined) this.formEnded(f);
-    if (f.ours !== undefined && f.text.trim()) this.showed.add(f.ours);
+    if (f.ours !== undefined && f.text.trim()) this.showed.set(f.ours, f.text);
     if (f.before) this.link = f.before.link;
     if (f.cite !== undefined) this.keepCite(f.cite, f.text);
     if (f.bib !== undefined && this.capture?.id === f.bib) this.keepEntries();
@@ -3942,7 +3957,9 @@ class DocxReader {
   /** How a field's result looks: its first run of text after the separator, in the same paragraph. */
   private resultLook(sep: Element, ctx: Ctx): RProps | undefined {
     const run = this.resultAt(sep)?.look;
-    return run && mergeR(ctx.base, this.readRPr(kid(run, 'rPr')));
+    // (looked for once in a run, which a damaged file can have thousands of fields in)
+    if (run && this.lookOf?.run !== run) this.lookOf = { run, rPr: kid(run, 'rPr') };
+    return run && mergeR(ctx.base, this.readRPr(this.lookOf!.rPr));
   }
 
   private simpleField(el: Element, ctx: Ctx): void {
@@ -4291,6 +4308,9 @@ class DocxReader {
     let id = this.nextId;
     for (const target of targets) { objects[id] = { kind: 'ref', target }; runs.push({ text: OBJECT_CHAR, obj: id }); at.set(target, id++); }
     const shown = fieldTexts({ runs, objects });
+    // (how many more references there are to each: they count toward the limit their labels are cut short at)
+    const again = new Map<number, number>();
+    for (const f of this.refs) { const x = f.above || f.page ? undefined : at.get(this.markSeq.get(f.mark.toLowerCase())!); if (x !== undefined) again.set(x, (again.get(x) ?? -1) + 1); }
     // (one text for all the bookmarks of a paragraph: a copy each took gigabytes)
     const texts = new Map<TextRun[], string | null>();
     for (const p of held) {
@@ -4305,7 +4325,7 @@ class DocxReader {
     const labelOf = (seq: number, cut: boolean) => {
       const key = `${seq}${cut ? ' short' : ''}`;
       let l = labelled.get(key);
-      if (l === undefined) labelled.set(key, (l = words((cut ? (short ??= shortLabels({ runs, objects })) : shown).get(at.get(seq)!) ?? '')));
+      if (l === undefined) labelled.set(key, (l = words((cut ? (short ??= shortLabels({ runs, objects }, again)).get(at.get(seq)!) : undefined) ?? shown.get(at.get(seq)!) ?? '')));
       return l;
     };
     return {
@@ -4326,8 +4346,23 @@ class DocxReader {
     };
   }
 
-  /** Fields of ours that showed something in Word. */
-  private showed = new Set<number>();
+  /** Fields of ours that showed something in Word, and what. */
+  private showed = new Map<number, string>();
+  /** What an object in a line showed in Word (null: not known). */
+  private shownBy(id: number, refText: ReadonlyMap<number, string>): string | null {
+    const o = this.objects[id];
+    if (o?.kind === 'ref') return refText.get(id) ?? null;
+    if (o?.kind === 'si') return o.text;
+    if (o?.kind === 'form') return o.type === 'text' ? o.value ?? '' : null;
+    if (o?.kind === 'field' && o.code === 'word') return o.text ?? '';
+    if (o?.kind === 'cite') return o.live?.text ?? null;
+    // (a reference shows no note's number nor an equation)
+    if (o?.kind === 'note' || o?.kind === 'math' || (o?.kind === 'seq' && o.hidden)) return '';
+    // (nor does it show a picture, a drawing or a text box)
+    if (o && o.kind !== 'field' && o.kind !== 'seq' && !this.showed.has(id)) return '';
+    // (one not noted showed nothing)
+    return this.showed.get(id) ?? (o?.kind === 'field' && !alwaysShows(o) ? '' : null);
+  }
   /** Whether an object in a line showed text in Word, which a reference to the whole line shows too. */
   private shows(id: number, refText: ReadonlyMap<number, string>): boolean {
     const o = this.objects[id];
@@ -4350,7 +4385,7 @@ class DocxReader {
       for (const m of markedInside({ runs, paras: this.out.map((p) => p.ps), objects: this.objects, hf: this.firstHf ?? undefined })) held.push({ marks: [m.mark], runs: m.runs });
     }
     // (read once for each paragraph, however many bookmarks are on it: a copy each took gigabytes)
-    const wordsOf = new Map<TextRun[], string>(), parts = new Map<TextRun[], { pieces: string[]; all: string; room: number[] }>();
+    const wordsOf = new Map<TextRun[], string>(), parts = new Map<TextRun[], { pieces: string[]; all: string; room: number[]; line: LineShown }>();
     for (const p of held) {
       for (const m of p.marks) {
         if (markText.has(m.toLowerCase())) continue;
@@ -4361,7 +4396,7 @@ class DocxReader {
     }
     // (one with fields in it, which the reference shows too: the words between them, as what a date or a page number showed is not kept)
     // (`said`: the whole of what one with only other references in it said, with what those did)
-    const between = new Map<string, string[]>(), said = new Map<string, string>(), partly = new Map<string, number[]>(), refText = new Map(this.refs.map((f) => [f.id, f.text]));
+    const between = new Map<string, string[]>(), said = new Map<string, string>(), partly = new Map<string, number[]>(), lines = new Map<string, LineShown>(), refText = new Map(this.refs.map((f) => [f.id, f.text]));
     for (const p of held) {
       const marks = p.marks.filter((m) => !between.has(m.toLowerCase()));
       if (!marks.length) continue;
@@ -4370,9 +4405,14 @@ class DocxReader {
         const pieces = [''];
         const room = [0];
         let whole = true, all: string | null = '';
+        const line: LineShown = { text: '', fields: [] };
         for (const r of p.runs) {
           const kind = r.obj === undefined ? undefined : this.objects[r.obj]?.kind;
           if (all !== null) { const text = r.obj === undefined ? r.text : refText.get(r.obj); all = text === undefined ? null : all + text; }
+          // (one whose text is not known stands as itself, which no reference's text has)
+          const says = r.obj === undefined ? r.text : this.shownBy(r.obj, refText) ?? OBJECT_CHAR;
+          if (r.obj !== undefined) line.fields.push([line.text.length, line.text.length + says.length]);
+          line.text += says;
           if (r.obj === undefined) pieces[pieces.length - 1] += r.text;
           // (Word's field that shows nothing, an index entry's say, leaves its words together)
           else if (kind === 'field' && showsNothing(this.objects[r.obj])) continue;
@@ -4380,10 +4420,11 @@ class DocxReader {
           else if (kind === 'field' || kind === 'si' || kind === 'form' || kind === 'cite' || kind === 'ref') { pieces.push(''); room.push(this.shows(r.obj!, refText) ? 1 : 0); }
           else if (kind === 'seq') { whole = false; room.push(this.shows(r.obj!, refText) ? 1 : 0); }
         }
-        parts.set(p.runs, (got = { pieces: whole && pieces.length > 1 ? pieces : [], all: all?.trim() ?? '', room }));
+        parts.set(p.runs, (got = { pieces: whole && pieces.length > 1 ? pieces : [], all: all?.trim() ?? '', room, line }));
       }
       for (const m of marks) {
         between.set(m.toLowerCase(), got.pieces);
+        lines.set(m.toLowerCase(), got.line);
         if (got.room.includes(1)) partly.set(m.toLowerCase(), got.room);
         if (got.all) said.set(m.toLowerCase(), got.all);
       }
@@ -4398,7 +4439,7 @@ class DocxReader {
       // a bookmark's page, or "above" or "below" it: a field showing it
       else if (marked && (ref.page || ref.above)) this.objects[ref.id] = { kind: 'field', code: ref.page ? 'pageref' : 'abovebelow', target: ref.mark };
       // a bookmark's text, when it is its whole paragraph (else Word's text, as a bookmark here is a paragraph)
-      else if (marked && ref.text.trim() && ([markText, labels.paras, said].some((m) => (m !== markText || !partly.has(ref.mark.toLowerCase())) && m.get(ref.mark.toLowerCase()) === ref.text.trim()) || hasPieces(ref.text.trim(), between.get(ref.mark.toLowerCase()) ?? [], partly.get(ref.mark.toLowerCase())))) this.objects[ref.id] = { kind: 'field', code: 'ref', target: ref.mark };
+      else if (marked && ref.text.trim() && ([markText, labels.paras, said].some((m) => (m !== markText || !partly.has(ref.mark.toLowerCase())) && m.get(ref.mark.toLowerCase()) === ref.text.trim()) || (hasPieces(ref.text.trim(), between.get(ref.mark.toLowerCase()) ?? [], partly.get(ref.mark.toLowerCase())) && !isPartOf(ref.text.trim(), lines.get(ref.mark.toLowerCase())!)))) this.objects[ref.id] = { kind: 'field', code: 'ref', target: ref.mark };
       else { plain.set(ref.id, ref.text); delete this.objects[ref.id]; }
     }
     // (one showing a paragraph's number, a heading's say: Word's field, showing the number Word last gave it, so Word still updates it)
@@ -6378,11 +6419,14 @@ class DocxReader {
         zone = Math.max(zone, to === 'right' ? 2 : to === 'center' ? 1 : Math.min(2, zone + 1));
       };
       const texts: [string, string, string] = ['', '', ''];
-      const fields: { instr: string; result: boolean; hidden?: boolean }[] = [];
+      const fields: { instr: string; result: boolean; hidden?: boolean; silent: boolean }[] = [];
+      // (how many of the open ones show no text in the three places, in their instruction still or a page number: a small file can leave
+      // tens of thousands open, and going through them for each piece of text took a minute)
+      let silent = 0;
       // (a hidden run's text isn't the three places' text: the header is kept as Word's paragraphs, where it stays hidden)
       let hiddenRun = false;
       const add = (s: string) => {
-        if (hiddenRun || fields.some((f) => !f.result || /^PAGE\b/i.test(f.instr.trim()))) return;
+        if (hiddenRun || silent) return;
         if (page && page.zone === zone) after += s;
         else texts[zone] += s;
       };
@@ -6428,15 +6472,17 @@ class DocxReader {
             }
             case 'fldChar': {
               const t = this.a(c, 'fldCharType');
-              if (t === 'begin') fields.push({ instr: '', result: false, hidden: hiddenRun });
+              if (t === 'begin') { fields.push({ instr: '', result: false, hidden: hiddenRun, silent: true }); silent++; }
               else if (t === 'separate' && fields.length) {
                 const f = fields[fields.length - 1];
                 f.result = true;
+                if (f.silent && !/^PAGE\b/i.test(f.instr.trim())) { f.silent = false; silent--; }
                 if (/^PAGE\b/i.test(f.instr.trim()) && !f.hidden) pageHere();
                 // (any other field, such as a heading's text or the date, needs the header as it is, to stay a field)
                 if (hfField(f.instr)) rich = true;
               } else if (t === 'end') {
                 const f = fields.pop();
+                if (f?.silent) silent--;
                 if (f && !f.result && /^PAGE\b/i.test(f.instr.trim()) && !f.hidden) pageHere();
                 if (f && !f.result && hfField(f.instr)) rich = true;
               }
