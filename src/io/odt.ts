@@ -3046,7 +3046,7 @@ class OdtWriter {
   private async bibEntries(r: TextRun): Promise<string[]> {
     const base: TextRun = { ...r, obj: undefined, link: undefined };
     const out: string[] = [];
-    for (const e of bibliography(this.t)) {
+    for (const e of bibliography(this.t, undefined, r.obj)) {
       out.push(await this.runs([{ ...base, text: `${e.label}\t` }, ...e.pieces.map((p): TextRun => ({ ...base, bold: p.bold, italic: p.italic, underline: p.underline, smallCaps: p.smallCaps, sup: p.sup, sub: p.sub, link: p.link, text: p.text }))]));
     }
     return out;

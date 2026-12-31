@@ -37,6 +37,16 @@ describe('@ before a function, saved in an Excel file and opened again', () => {
     expect(shown(wb)).toEqual(all.map(([f, v]) => `${f}: ${v} `));
     expect(shown((await readXlsx(await writeXlsx(wb, pictures))).book)).toEqual(shown(wb));
   });
+  it('stays before what calls a name of a LAMBDA that gives an array (coordinators #2937)', async () => {
+    const wb = new Workbook(['S']), s = wb.sheet;
+    wb.setNames([['Twice', '=LAMBDA(x,x*2)'], ['Results', '=Twice(S!$A$1:$A$3)'], ['Again', '=IF(TRUE,Results)']].map(([name, formula]) => ({ name, formula })));
+    [1, 2, 4].forEach((v, i) => s.typeInput(i, 0, String(v)));
+    const all = ['SUM(@IFERROR(Results,0))', 'SUM(@Results)', 'SUM(@Again)', 'SUM(@Twice(A1:A3))'];
+    all.forEach((f, i) => s.typeInput(4, 2 * i + 2, `=${f}`));
+    const shown = (b: Workbook): unknown[] => { b.recalc(); return all.map((_, i) => b.sheets[0].value(4, 2 * i + 2)); };
+    expect(shown(wb)).toEqual([2, 2, 2, 2]);
+    expect(shown((await readXlsx(await writeXlsx(wb, pictures))).book)).toEqual([2, 2, 2, 2]);
+  });
   it('is written only where an array can be: not before one that picks single cells', () => {
     expect(['=@ABS(IF(A1>1,A2,A3))', '=@IFERROR(A1,0)', '=@ROUND(A1,1)', '=@TRANSPOSE(Table1[Qty])'].map(needsDynamic)).toEqual([false, false, false, true]);
   });
