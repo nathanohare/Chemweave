@@ -15,6 +15,7 @@ import { shiftOle } from './ole-anchor';
 import { RowMoves } from './row-moves';
 import type { Contents } from '../model';
 import type { DocStyle, PasteAnswers } from '../style';
+import type { FileChoices } from '../warnings/control';
 import { ACS_1996, ANSWERS_STEP, keepAnswers } from '../style';
 import { Chart, mapChartRefs } from './chart';
 import { Dashboard, mapDashboardRefs, renameTableInDashboard } from './dashboard';
@@ -4436,9 +4437,18 @@ export class Workbook {
 
   /** The workbook's own answers when a structure is inserted (Settings, or "don't ask again" in the window that asks), as one step. */
   setPasteAnswers(own: PasteAnswers | undefined): void {
+    this.setOwn(ANSWERS_STEP, { pasteAnswers: own });
+  }
+
+  /** What is kept of the person's choices about the workbook's warnings, as one step. */
+  setWarningChoices(own: FileChoices, label: string): void {
+    this.setOwn(label, own);
+  }
+
+  private setOwn(label: string, own: Pick<DocStyle, 'pasteAnswers' | keyof FileChoices>): void {
     const before = this.drawingStyle;
-    this.edit(ANSWERS_STEP, () => {
-      this.drawingStyle = keepAnswers(before, { ...before, pasteAnswers: own });
+    this.edit(label, () => {
+      this.drawingStyle = keepAnswers(before, { ...before, ...own });
       this.record({ sheet: null, field: 'drawingStyle', key: 0, before, after: this.drawingStyle });
     });
   }

@@ -22,6 +22,7 @@ import { looksLikeId } from '../src/editor/tied-look';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { readScene, sceneToDoc, writeCmlFile, writeKetFile, writeMrvFile, writeSdfFile } from '../src/io/chem-formats';
+import { captionIgnores } from '../src/warnings/drawing';
 import { Doc, type BondDisplay } from '../src/model';
 import { plainText } from '../src/richtext';
 import { ACS_1996 } from '../src/style';
@@ -212,7 +213,7 @@ describe('one label under salts', () => {
     const engine: typeof analyze = async (mols) => { const { results } = await analyze(mols); return { results: results.map((r, i) => (unread && mols[i].molblock.includes(` ${unread} `) ? { smiles: '' } : r)) }; };
     const main = readFileSync('src/main.ts', 'utf8'), at = main.indexOf('async function checkLabels(');
     const body = ts.transpileModule(main.slice(at, main.indexOf('\n}\n', at) + 2), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
-    const deps = { doc, editor: { measure: () => plainMeasure(doc) }, refreshChemMarks: () => {}, schemeItems, compoundLabels, chem: { ready: true }, plainText, labelClashes, partsKey, saltParts, updateWarnings: () => {}, scheduleLabelCheck: () => {},
+    const deps = { doc, captionIgnores, editor: { measure: () => plainMeasure(doc) }, refreshChemMarks: () => {}, schemeItems, compoundLabels, chem: { ready: true }, plainText, labelClashes, partsKey, saltParts, updateWarnings: () => {}, scheduleLabelCheck: () => {},
       structureKeys: (ids: Iterable<number>) => structureKeys(doc, [...new Set([...ids].map((id) => [...doc.fragmentOf(id)].sort().join()))].map((k) => new Set(k.split(',').map(Number))), engine) };
     return new Function(...Object.keys(deps), `let labelCheckedAt = -1, labelWarnVersion = 0, labelWarnings = new Map(); ${body}; return checkLabels().then(() => labelWarnings.size);`)(...Object.values(deps)) as Promise<number>;
   }

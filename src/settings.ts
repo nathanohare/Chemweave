@@ -36,6 +36,7 @@ import { ALKYL_LOOKS, type AlkylLook } from './chem/labels';
 import { ELECTRON_METHODS, type ElectronMethod } from './chem/electrons';
 import { parseDarkPalettes, type DarkPalette } from './dark-page';
 import { DEFAULT_SCHEME_PREFS, parseSchemePrefs, type SchemePrefs } from './chem/scheme-layout';
+import { cleanSwitches, withOffEverywhere, type WarningSwitches } from './warnings/control';
 import { DEFAULT_ANALYSIS, parseAnalysisPrefs, type AnalysisPrefs } from './chem/analysis-prefs';
 import { DEFAULT_CHAIR_PREFS, parseChairPrefs, type ChairPrefs } from './chem/chair-prefs';
 import { DEFAULT_NEWMAN_PREFS, parseNewmanPrefs, type NewmanPrefs } from './design/newman-prefs';
@@ -253,8 +254,8 @@ export interface Settings {
   pasteLabels: Record<StyleMode, boolean>;
   /** …with every slide (or page of a design) looked at, not only the one showing. */
   pasteLabelsAllSlides: boolean;
-  /** Settings ▸ Structure Drawing: mark atoms very close to a structure they aren't joined to, and loose atoms inside a ring (nearWarnings). */
-  nearWarnings: boolean;
+  /** Settings ▸ Warnings: which types of warnings are listed and which a review stops on, where that differs from the type's own (warnings/control.ts). */
+  warningTypes: WarningSwitches;
   /** How round bond lines' free ends are, 1 (round) to 0 (square); see bondEndPrefs. */
   bondEnds: number;
   /** The default look of atom-map numbers for drawings with none of their own (each drawing saves its own); see mapLookPrefs. */
@@ -412,7 +413,7 @@ export const DEFAULT_SETTINGS: Settings = {
   hotkeys: {}, keepHotspotOnBond: true, stickyHotspot: false, fixedLength: true, fixedAngles: true, snapAngleStep: 15, devTools: false, showRoles: true, showAllRoles: false,
   chemTyping: true, autoChemRules: { ...DEFAULT_AUTO_CHEM_RULES }, stereoItalic: true, boldNumbers: false, autoLinks: true, linkCtrlClick: true, spellCheck: true, chemCheck: true, chemCheckRules: { ...DEFAULT_CHEM_CHECK_RULES }, replacements: DEFAULT_TYPING.replacements, dictionary: [],
   modeColours: DEFAULT_MODE_COLOURS, nicknames: {}, templates: [], splitWidth: 0.5, slidePaneWidth: 160, notesHeight: 32, slideNotes: true, scrollBars: true, ribbonCollapsed: false, ribbonAutoFold: false, tabsInMenu: true, menusInFile: webDefaults(), uiScale: 1, titleBar: typeof navigator !== 'undefined' && /Mac/.test(navigator.platform || navigator.userAgent) ? 'system' : 'app', page: { name: 'letter', w: 540, h: 720, grow: true }, welcomed: false, welcomeOff: false, textBar: 'docked', appTheme: 'darkgray', density: 'cozy', shadows: 'light', iconLook: 'mode', iconSet: 'new', shapeInk: 'neutral', oneColumnTools: false, toolCells: 'off', canvasRibbon: webDefaults() ? 'simple' : 'classic', startView: true, enterFinishesText: false, offerFigures: true, templatesOnNew: { document: true, sheet: true, slides: true }, sheetTemplateUnits: 'both', sheetSmilesStructures: true, csvSeparator: 'comma', sheetEnter: 'down', groupTips: true, toolTips: true, touchMode: 'auto', penInk: false, inkLooks: defaultInkLooks(), inkSnap: false,
-  citeStyle: DEFAULT_STYLE, citeOptions: {}, methylStyle: 'Me', axialStyle: 'RaSa', donorStereo: 'metal', stereoParens: true, stereoSize: 75, circledCharges: false, chargesClear: false, chargesOutside: false, ionCharges: false, unflaggedWedges: 'racemic', saltGroups: false, pasteGroups: 'ask', pasteLabels: { drawing: true, slides: true, design: true, document: true, sheet: true }, pasteLabelsAllSlides: false, nearWarnings: true, groupClick: 'group', groupOutline: true, rerouteArrows: true, arrowProducts: true, arrowFromMinus: false, ringArrows: 'inside', resonanceTips: false, arrowStartGap: null, arrowEndGap: null, superscriptR: true, superscriptRText: false, alkylLook: 'typed', warnLook: 'box', bondEnds: DEFAULT_BOND_ENDS, mapLook: 'grey', mapBox: { ...DEFAULT_MAP_BOX }, depthShade: { ...DEFAULT_DEPTH_SHADE }, linkLook: 'style', slideTemplate: null, slideThemes: [], askWholeDrawing: true, palettes: [], toolboxes: defaultToolboxes(), ribbons: {}, quickBar: null,
+  citeStyle: DEFAULT_STYLE, citeOptions: {}, methylStyle: 'Me', axialStyle: 'RaSa', donorStereo: 'metal', stereoParens: true, stereoSize: 75, circledCharges: false, chargesClear: false, chargesOutside: false, ionCharges: false, unflaggedWedges: 'racemic', saltGroups: false, pasteGroups: 'ask', pasteLabels: { drawing: true, slides: true, design: true, document: true, sheet: true }, pasteLabelsAllSlides: false, warningTypes: {}, groupClick: 'group', groupOutline: true, rerouteArrows: true, arrowProducts: true, arrowFromMinus: false, ringArrows: 'inside', resonanceTips: false, arrowStartGap: null, arrowEndGap: null, superscriptR: true, superscriptRText: false, alkylLook: 'typed', warnLook: 'box', bondEnds: DEFAULT_BOND_ENDS, mapLook: 'grey', mapBox: { ...DEFAULT_MAP_BOX }, depthShade: { ...DEFAULT_DEPTH_SHADE }, linkLook: 'style', slideTemplate: null, slideThemes: [], askWholeDrawing: true, palettes: [], toolboxes: defaultToolboxes(), ribbons: {}, quickBar: null,
   myStyles: [], modeStyles: {}, darkPage: false, darkPalette: 'Graphite', darkPalettes: [],
   guides: { slides: true, design: true },
   orient: { ...DEFAULT_ORIENT },
@@ -468,7 +469,10 @@ export function parseSettings(text: string | null | undefined): Settings {
   if (!raw || typeof raw !== 'object') return s;
   const r = raw as Record<string, unknown>;
   if (r.hotkeys && typeof r.hotkeys === 'object' && !Array.isArray(r.hotkeys)) s.hotkeys = r.hotkeys as KeyOverrides;
-  for (const k of ['keepHotspotOnBond', 'stickyHotspot', 'fixedLength', 'fixedAngles', 'devTools', 'showRoles', 'showAllRoles', 'chemTyping', 'stereoItalic', 'boldNumbers', 'autoLinks', 'linkCtrlClick', 'spellCheck', 'scrollBars', 'ribbonCollapsed', 'ribbonAutoFold', 'tabsInMenu', 'menusInFile', 'welcomed', 'welcomeOff', 'groupTips', 'toolTips', 'penInk', 'inkSnap', 'askWholeDrawing', 'darkPage', 'circledCharges', 'chargesClear', 'chargesOutside', 'ionCharges', 'saltGroups', 'nearWarnings', 'groupOutline', 'rerouteArrows', 'arrowProducts', 'arrowFromMinus', 'resonanceTips', 'superscriptR', 'superscriptRText', 'updateCheck', 'pubchemNames', 'convertChemDraw', 'pictureDrawing', 'matchStructure', 'fileTypesOffered', 'wordObjectsOffered'] as const) if (typeof r[k] === 'boolean') s[k] = r[k] as boolean;
+  for (const k of ['keepHotspotOnBond', 'stickyHotspot', 'fixedLength', 'fixedAngles', 'devTools', 'showRoles', 'showAllRoles', 'chemTyping', 'stereoItalic', 'boldNumbers', 'autoLinks', 'linkCtrlClick', 'spellCheck', 'scrollBars', 'ribbonCollapsed', 'ribbonAutoFold', 'tabsInMenu', 'menusInFile', 'welcomed', 'welcomeOff', 'groupTips', 'toolTips', 'penInk', 'inkSnap', 'askWholeDrawing', 'darkPage', 'circledCharges', 'chargesClear', 'chargesOutside', 'ionCharges', 'saltGroups', 'groupOutline', 'rerouteArrows', 'arrowProducts', 'arrowFromMinus', 'resonanceTips', 'superscriptR', 'superscriptRText', 'updateCheck', 'pubchemNames', 'convertChemDraw', 'pictureDrawing', 'matchStructure', 'fileTypesOffered', 'wordObjectsOffered'] as const) if (typeof r[k] === 'boolean') s[k] = r[k] as boolean;
+  s.warningTypes = cleanSwitches(r.warningTypes);
+  // (one checkbox, before each type had its own)
+  if (r.nearWarnings === false && !r.warningTypes) for (const id of ['structure.near-structure', 'structure.inside-ring']) s.warningTypes = withOffEverywhere(s.warningTypes, id, true);
   if (typeof r.chemCheck === 'boolean') s.chemCheck = r.chemCheck;
   else if (typeof r.spellCheck === 'boolean') s.chemCheck = r.spellCheck;
   if (r.chemCheckRules && typeof r.chemCheckRules === 'object') {
@@ -850,7 +854,7 @@ export function settingsSet(keys: readonly string[], parts: Readonly<Record<stri
 }
 
 /** Settings of separate choices by name, and lists of things with a name each: what two tabs changed in one of them is put together. (Any other is one choice: the last one made.) */
-const BY_FIELD: ReadonlySet<string> = new Set(['hotkeys', 'nicknames', 'guides', 'autoChemRules', 'chemCheckRules', 'cursorAids', 'templatesOnNew', 'pasteLabels', 'modeColours', 'slidePanes', 'ai', 'focal', 'depthShade', 'siPreview']);
+const BY_FIELD: ReadonlySet<string> = new Set(['hotkeys', 'nicknames', 'guides', 'autoChemRules', 'chemCheckRules', 'warningTypes', 'cursorAids', 'templatesOnNew', 'pasteLabels', 'modeColours', 'slidePanes', 'ai', 'focal', 'depthShade', 'siPreview']);
 const BY_NAME: ReadonlySet<string> = new Set(['templates', 'slideThemes', 'palettes', 'myStyles', 'darkPalettes', 'highlightLooks', 'formatFavorites', 'quickParts', 'dictionary', 'replacements']);
 /** Settings that say something only together: a style, and what is changed in it. */
 const TOGETHER: readonly (readonly string[])[] = [['citeStyle', 'citeOptions']];

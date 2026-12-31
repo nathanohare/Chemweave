@@ -17,7 +17,7 @@ import type { Made } from '../si/project';
 import { WORD_ENDS } from '../text/chemtext';
 import { cssLook } from './si-look';
 import { onOneLine } from '../text/one-line';
-import { MENTION, STRUCT, isWritableRef, parseMarkup, writeMarkup, type Paragraph, type Run, type VAlign } from '../si/markup';
+import { MENTION, STRUCT, isWritableRef, parseMarkup, writeMarkup, type Paragraph, type Run, type VAlign, plainMarkup } from '../si/markup';
 
 export interface SiRichHost {
   /** How a link shows: a mention as its compound's ID ("2b"), citations as numbers. */
@@ -370,7 +370,16 @@ export function selectIn(box: HTMLElement, [from, to]: BoxSelection): void {
 /** Figures pasted in a box: their IDs, and what puts those that `text` still shows in the project (the files it makes go in `made`). */
 export interface PastedFigures { ids: readonly string[]; add: (text: string, made: Made) => Promise<void> }
 
-/** A rich text box over SI text. `multiline` false keeps it to one paragraph (an NMR report). */
+/** What is in the box is not saved over another program's change: only once something more is typed in it. */
+export function savedWhenTypedIn(box: SiRichBox): void {
+  box.giveUp();
+  box.el.addEventListener('input', () => box.unsaved(), { once: true });
+}
+
+const RICH = new WeakMap<Element, SiRichBox>();
+/** The text box whose element this is. */
+export const richBoxAt = (el: Element): SiRichBox | undefined => RICH.get(el);
+
 export class SiRichBox {
   readonly el: HTMLDivElement;
   private last: string | null;
@@ -394,6 +403,7 @@ export class SiRichBox {
     if (placeholder) el.dataset.placeholder = placeholder;
     el.setAttribute('role', 'textbox');
     BOXES.set(el, { host, multiline });
+    RICH.set(el, this);
     if (multiline) el.setAttribute('aria-multiline', 'true');
     this.knew = [text];
     this.show(text);
@@ -917,6 +927,9 @@ export class SiRichBox {
   /** What was typed is given up (the person chose the other version): nothing of it is saved. */
   private dropPasted(): void { this.pasted = []; this.withPasted = null; }
   giveUp(): void { this.dropPasted(); if (this.timer) { clearTimeout(this.timer); this.timer = null; } this.last = this.text; }
+
+  /** Its text as a message or a plain text can show it (mentions by their labels), and as HTML with its formatting. */
+  shown(): { plain: string; html: string } { return { plain: plainMarkup(this.text, (ref) => this.host.label(ref)), html: this.el.innerHTML }; }
 
   /** What was typed could not be saved: it is saved again when the box is next left (or the page goes). */
   unsaved(): void { this.last = null; }

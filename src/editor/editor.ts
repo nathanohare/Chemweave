@@ -26,6 +26,7 @@ import { typingPrefs } from '../text/typing';
 import { GEO_BY_ID, ORBITAL_LOBE, geoDef, geoShapeStyle, moveSteps, shapeOutline, traceSteps, turnSteps } from '../design/geo';
 import { distinctChoices } from '../chem/template-choices';
 import { untinted } from '../chem/pi-orbitals';
+import { coefLeader } from '../chem/pi-labels';
 import { angleOfDir, labelGap, lobeLine, openDirection, orbitalParts, orbitalShapes, putOrbital, shapeCentre as partCentre, takenDirections, type OrbitalLook, type OrbitalStyle } from '../chem/orbitals';
 import { bondsBrought, OLD_TEMPLATE_IDS, TEMPLATES, Template, Placement, templateById, templatePoints, placePoint, fusePlacements, atomPlacements, freePlacement, crowdingOf, placeTemplate, snap15, templateBondEndsLeftOut, templateOrders } from '../chem/templates';
 import { fusions3d } from '../chem/fuse3d';
@@ -12554,6 +12555,17 @@ export class Editor {
       }
     }
     this.drawVariableAtoms(ctx, px);
+    // (a coefficient that is away from its atom: which one it belongs to, while the pointer is on it or it is selected)
+    const over = this.hover?.kind === 'shape' ? this.hover.id : undefined, on = over !== undefined && doc.shapes.get(over)?.orb?.pi?.mark ? over : s.shapes.size === 1 ? [...s.shapes][0] : undefined, held = on === undefined ? undefined : doc.shapes.get(on), line = held && !held.hidden ? coefLeader(doc, held) : null;
+    if (line) {
+      ctx.save();
+      ctx.globalAlpha = 0.5;
+      ctx.strokeStyle = this.dark ? '#ffffff' : '#000000';
+      ctx.lineWidth = doc.style.lineWidth;
+      ctx.setLineDash([2.5 * doc.style.lineWidth, 2 * doc.style.lineWidth]);
+      ctx.beginPath(); ctx.moveTo(line[0].x, line[0].y); ctx.lineTo(line[1].x, line[1].y); ctx.stroke();
+      ctx.restore();
+    }
     if (this.marked) {
       // (ringed only while what they were ringed for is still selected)
       if (this.marked.sel !== this.sel) this.marked = null;

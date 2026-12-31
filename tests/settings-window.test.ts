@@ -70,6 +70,24 @@ describe('SettingsWindow footer, search icon, wide pages and initial focus', () 
     await sw.close();
   });
 
+  it("clears a page's own search box with Esc before it closes", async () => {
+    document.body.replaceChildren();
+    const sw = new SettingsWindow([{ id: 'general', title: 'General', words: 'startup', open: () => ask('General', [{ name: 'author', label: 'User name', value: '' }]).then(() => {}) }]);
+    sw.open('general');
+    await flushFrames();
+    const win = document.querySelector<HTMLDialogElement>('dialog.settings-window')!, find = document.createElement('input');
+    find.type = 'search';
+    find.value = 'yield';
+    win.append(find);
+    const esc = () => find.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    esc();
+    expect(find.value).toBe('');
+    expect(win.open).toBe(true);
+    esc();
+    await flushFrames();
+    expect(win.open).toBe(false);
+  });
+
   it('closes immediately via the footer Close button when clean and prompts when unapplied changes exist', async () => {
     document.body.replaceChildren();
     const sw = new SettingsWindow([

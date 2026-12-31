@@ -898,7 +898,7 @@ Then:
 5. **In the app** (the chemist, or you if you can see the screen): open the project, read the opening messages and the **Warnings** page, look at every page type in the Live Preview, and compile once. "Could not be read" messages mean a file is malformed.
 6. If the chemist changed the project in the app, unzip the file they saved before your next change.
 
-Warnings to expect are real gaps: spectra not attached, 19F data missing, integrations that don't add up to the structure. Report them. Never change data to silence one, and leave dismissing them to the chemist.
+Warnings to expect are real gaps: spectra not attached, 19F data missing, integrations that don't add up to the structure. Report them. Never change data to silence one, and leave ignoring them to the chemist.
 
 Final report to the chemist: what was imported and from where, counts, every open marker, judgment calls, files not used, what you verified and what you did not.
 

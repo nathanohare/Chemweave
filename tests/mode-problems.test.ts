@@ -50,4 +50,18 @@ describe('Problems box outside the Canvas', () => {
     d.restoreContents(five.contents());
     expect(problemCount(checkDrawings([{ where: 'A1', doc: d }]))).toBe(1);
   });
+
+  it('lists what is wrong in a text box too, on a slide with no structure as well', () => {
+    const d = new Doc(), plain = new Doc();
+    const run = { text: 'BF4', font: 'Arial', size: 10 };
+    d.bulk(() => { d.addCaption({ x: 0, y: 0, runs: [run] } as never); });
+    plain.bulk(() => { plain.addCaption({ x: 0, y: 0, runs: [{ ...run, text: 'Results' }] } as never); });
+    const got = checkDrawings([{ where: 'Slide 1', doc: plain }, { where: 'Slide 2', doc: d }]);
+    expect(got.problems).toHaveLength(1);
+    expect(got.problems[0].where).toBe('Slide 2');
+    expect(got.drawings[1].list('review')[0].f.type).toBe('structure.ion-charge');
+    // (both slides are there: their text is read for spelling once the list is open)
+    expect([got.structures, got.drawings.length, got.text]).toEqual([0, 2, true]);
+    expect(problemCount(checkDrawings([{ where: 'Slide 2', doc: d }], ['structure.ion-charge']))).toBe(0);
+  });
 });

@@ -8,6 +8,7 @@ import { ORBITAL_LOBE } from '../src/design/geo';
 import { putOrbital, readOrbital, redrawOrbital, type OrbitalLook, type OrbitalSpec } from '../src/chem/orbitals';
 import { clearTurn, readPi, redrawPi, shows, type PiLook } from '../src/chem/pi-orbitals';
 import { shapeAxis } from '../src/chem/pins';
+import { stackItems } from '../src/editor/stacking';
 import { fillShade, shadedPieces, shadeStops } from '../src/render/fills';
 import { pictureSvg, recordPicture } from '../src/render/picture';
 import { readCdxml } from '../src/io/cdxml';
@@ -244,4 +245,57 @@ describe('Tilt Molecule', () => {
     expect(clearTurn([line, line.map((p) => ({ x: p.x, y: p.y + 80 }))], 7.2)).toBe(0);
     expect(clearTurn([], 7.2)).toBe(0);
   });
+});
+
+/** The lobes to see, from the back to the front, with how near the reader each one's atom is and whether it is on the near side. */
+const stacked = (doc: Doc) => { const at = new Map(stackItems(doc).flatMap((i) => (i.kind === 'structure' ? [] : i.ids)).map((id, k) => [id, k])); return piParts(doc).filter((s) => shows(s)).sort((p, q) => at.get(p.id)! - at.get(q.id)!).map((s) => ({ z: doc.atoms.get(s.pin!.ref[0])!.depth ?? 0, near: s.orb!.up![2] * (s.orb!.part % 2 ? -1 : 1) > 0 })); };
+
+it('stacks the lobes by depth, also after a tilted molecule is rotated in its own plane', () => {
+  for (const patch of [{}, { equal: undefined }, { side: undefined }, { style: 'matte' }] as Partial<PiLook>[]) {
+    const { doc, atoms } = sixRing();
+    addPi(doc, atoms, { side: true, equal: true, ...patch });
+    turn(doc, [1, 0, 0], 65);
+    const up = piParts(doc)[0].orb!.up as [number, number, number];
+    for (let k = 0; k < 4; k++) {
+      const l = stacked(doc);
+      expect(l).toHaveLength(12);
+      // (the far side of the ring's plane behind the near one, and on each side the farther atoms first)
+      expect(l.map((x) => x.near)).toEqual([...Array(6).fill(false), ...Array(6).fill(true)]);
+      for (const side of [l.slice(0, 6), l.slice(6)]) for (let i = 1; i < 6; i++) expect(side[i].z).toBeGreaterThan(side[i - 1].z - 0.06);
+      turn(doc, up, 75);
+    }
+  }
+});
+
+it('has the near lobes of a tilted phenoxide over its bonds, also where they lie over the O', () => {
+  const { doc, atoms } = build([{}, {}, {}, {}, {}, {}, { z: 8, charge: -1 }], [[0, 1, 2], [1, 2, 1], [2, 3, 2], [3, 4, 1], [4, 5, 2], [5, 0, 1], [0, 6, 1]], 6);
+  addPi(doc, atoms, { side: true, equal: true, level: -1 });
+  for (const deg of [65, 15]) {
+    turn(doc, [1, 0, 0], deg);
+    for (const s of seen(doc)) expect(over(doc, s)).toBe(s.orb!.up![2] * (s.orb!.part % 2 ? -1 : 1) > 0);
+  }
+});
+
+it('has the near lobe of a single orbital on a tilted molecule over its bonds, see-through where it lies over a label', () => {
+  for (const kind of ['p', 'sp3'] as const) {
+    const { doc, atoms } = build([{}, {}, {}, {}, {}, {}, { z: 8, charge: -1 }], [[0, 1, 2], [1, 2, 1], [2, 3, 2], [3, 4, 1], [4, 5, 2], [5, 0, 1], [0, 6, 1]], 6);
+    turn(doc, [1, 0, 0], 65);
+    const ids = doc.edit('Orbital', () => putOrbital(doc, spec({ kind, ...(kind === 'sp3' ? { angle: 0, fixed: true, up: [0, -0.8, 0.6] } : {}), size: 16 }), doc.atoms.get(atoms[0])!, atoms[0]));
+    const lobes = () => shapesOf(doc, ids), near = () => lobes().filter((s) => over(doc, s));
+    expect(near()).toHaveLength(1);
+    expect(near()[0].transparency).toBeCloseTo(0.4);
+    // (drawn again with another look, it is no more see-through than that, nor is its other lobe)
+    const again = doc.edit('Look', () => redrawOrbital(doc, lobes(), { ...readOrbital(lobes())!.spec, look: 'colour' }));
+    expect(shapesOf(doc, again).map((s) => s.transparency ?? 0).sort()).toEqual([0, 0.4]);
+    doc.edit('Carbon', () => doc.updateAtom(atoms[6], { z: 6, charge: 0 }));
+    expect(shapesOf(doc, again).some((s) => s.transparency)).toBe(false);
+    expect(shapesOf(doc, again).filter((s) => over(doc, s))).toHaveLength(1);
+    // (how see-through it was made by hand stays)
+    const top = shapesOf(doc, again).find((s) => over(doc, s))!;
+    doc.edit('Transparency', () => doc.updateShape(top.id, { transparency: 0.7 }));
+    doc.edit('Oxygen', () => doc.updateAtom(atoms[6], { z: 8, charge: -1 }));
+    expect(doc.shapes.get(top.id)!.transparency).toBe(0.7);
+    turn(doc, [1, 0, 0], -65);
+    expect(shapesOf(doc, again).some((s) => s.orb!.veil)).toBe(false);
+  }
 });
