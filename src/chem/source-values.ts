@@ -537,8 +537,8 @@ export const HEATING_RATE = /^ {0,3}(?:(?:\/|per) {0,3}(?:(?:[Mm]in(?:ute)?|MIN(
  */
 export const densityText = (text: string): string => plainDegrees(text)
   .replace(/[⁄∕]/g, '/')
-  // (a value with a dash before the temperature it was measured at, "0.98 – 20 °C")
-  .replace(/^(\s?(?:(?:(?:relative )?density|specific gravity) ?[:=]? ?)?\d{1,2}\.\d{1,4})(?: [-–—] |[–—])(?=\d{2} ?° ?[CF](?![A-Za-z]))/i, '$1 at ')
+  // (a value with a dash before the temperature it was measured at, "0.98 – 20 °C"; not a range of temperatures before a value, "20.0 – 25 °C: 1.08")
+  .replace(/^(\s?(?:(?:(?:relative )?density|specific gravity) ?[:=]? ?)?\d{1,2}\.\d{1,4})(?: [-–—] |[–—])(?=\d{2} ?° ?[CF](?![A-Za-z])(?! ?\)? ?[:=,]? ?[~≈]? ?\d{1,2}\.\d))/i, '$1 at ')
   // ("(water (4 °C) = 1)" as "(water, 4 °C = 1)")
   .replace(/\(([^()]{0,60}?) ?\((?!g\)|steam|gas|vap)([^()]{0,40})\)( ?= ?1(?:\.0{1,3})?)\)/g, '($1, $2$3)')
   .replace(/\([^()]{0,200}\)/g, (m) => m.replaceAll(';', ','))
