@@ -427,7 +427,7 @@ export class ChairPanel {
   private type(t: HTMLInputElement, key: string): void {
     const own = this.hooks.prefs.own, text = t.value.trim().replace(/−/g, '-').replace(',', '.'), v = Number(text) / fromKcal(1, conformerEnergyUnit());
     if (!text) delete own[key];
-    else if (/^-?(?:\d+\.?\d*|\.\d+)$/.test(text) && Math.abs(v) <= MOST_COST) own[key] = v;
+    else if (/^-?(?:\d+(?:\.\d*)?|\.\d+)$/.test(text) && Math.abs(v) <= MOST_COST) own[key] = v;
     else return;
     this.hooks.save();
   }
