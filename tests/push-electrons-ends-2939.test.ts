@@ -75,6 +75,11 @@ describe('Draw Next Intermediate of a double bond on a metal', () => {
       expect(step(four, ['ab', 'bc', 'ef2', ...lines], ['N>c']).said.join(), `${lines}`).toMatch(/more than an octet/);
     }
   });
+  it('leaves the hydrogens of the rest of an allyl when an arrow takes one end off the metal', () => {
+    // (the two carbons left on the metal are an alkene on it, held by partial bonds, which take the place of no hydrogen)
+    const four: Record<string, Place> = { a: [6, 0, 0], b: [6, 0.87, 0.5], c: [6, 1.73, 0], M: [46, 0.87, 2], N: [8, 3, 0, -1] };
+    expect(step(four, ['ab2', 'bc', 'Ma', 'Mb', 'Mc'], ['N>c', 'c-M>M'])).toEqual(fine('Ma0.5 Mb0.5 Nc ab2 bc', 'M-'));
+  });
   it('keeps the other end of an allyl on the second of two metals that share it', () => {
     const got = step({ a: [6, 0, 0], b: [6, 0.87, 0.5], c: [6, 1.73, 0], M: [46, 0.3, 2], P: [46, 1.6, 2], N: [8, -1.4, 0, -1] }, ['ab2', 'bc', 'M:abc', 'P:abc'], ['N>a', 'a-b>M']);
     expect(got.bonds).toBe('Mb Na Pc ab bc');

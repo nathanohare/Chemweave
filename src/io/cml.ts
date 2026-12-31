@@ -145,7 +145,7 @@ export function readCml(text: string): Contents | null {
 /** What readRoot tells beside the drawing: each atom and bond element's id, and the plain bonds of a chair or boat with the wedges its shape shows, noted beside them or written by an earlier version (writeCml), by bond id; and each atom's depth (and 3-D place) noted the same way. */
 interface ReadNotes { ids: Map<Element, number>; wedges: Map<number, { display: 'wedge' | 'hashWedge'; a1: number }>; places?: Map<number, Placed> }
 /** An atom's depth noted in the file, and, for one turned in 3-D, its place there. */
-type Placed = Pick<Atom, 'depth' | 'xyz'>;
+type Placed = Pick<Atom, 'depth' | 'xyz' | 'nudge'>;
 
 /** readCml's reading of a parsed document. */
 function readRoot(root: Element, notes: ReadNotes = { ids: new Map(), wedges: new Map() }): Contents | null {
@@ -214,7 +214,9 @@ function readRoot(root: Element, notes: ReadNotes = { ids: new Map(), wedges: ne
     const dz = a.getAttributeNS(C4W_NS, 'depth') ?? a.getAttribute('c4w:depth');
     if (dz?.trim() && Number.isFinite(Number(dz))) {
       const at = (a.getAttributeNS(C4W_NS, 'xyz') ?? a.getAttribute('c4w:xyz') ?? '').trim().split(/\s+/).map(Number);
-      places.set(id, { depth: Number(dz), ...(at.length === 3 && at.every(Number.isFinite) ? { xyz: at as [number, number, number] } : {}) });
+      // (how far along the page it is drawn from there, for a bond between labels to show: Atom.nudge)
+      const by = (a.getAttributeNS(C4W_NS, 'nudge') ?? a.getAttribute('c4w:nudge') ?? '').trim().split(/\s+/).map(Number);
+      places.set(id, { depth: Number(dz), ...(at.length === 3 && at.every(Number.isFinite) ? { xyz: at as [number, number, number] } : {}), ...(by.length === 2 && by.every((v) => Math.abs(v) <= MAX_PLACE) ? { nudge: { dx: by[0], dy: by[1] } } : {}) });
     }
     const hc = parseInt(a.getAttribute('hydrogenCount') ?? '', 10);
     if (z !== undefined && hc >= 0) hTotal.set(id, hc);
@@ -326,13 +328,13 @@ function shapeWedgesRead(c: Contents, wedges: Map<number, { display: 'wedge' | '
     left = new Map([...wedges].filter(([id]) => lost.has(home.get(d.bonds.get(id)!.a1)!)));
     for (const [id, f] of home) {
       const a = d.atoms.get(id)!;
-      if (lost.has(f)) { delete a.depth; delete a.xyz; }
+      if (lost.has(f)) { delete a.depth; delete a.xyz; delete a.nudge; }
       // (a chair with no depths noted, beside a structure with them, has the ones its wedges show)
       else { const z = e.atoms.get(id)!.depth; if (z !== undefined) a.depth = z; }
     }
   }
   if (left.size) d.bulk(() => keepShapeWedges(d, left));
-  for (const a of c.atoms) { const p = d.atoms.get(a.id); if (p?.depth !== undefined) a.depth = p.depth; if (p?.xyz) a.xyz = p.xyz; }
+  for (const a of c.atoms) { const p = d.atoms.get(a.id); if (p?.depth !== undefined) a.depth = p.depth; if (p?.xyz) a.xyz = p.xyz; if (p?.nudge) a.nudge = p.nudge; }
   for (const b of c.bonds) { const w = d.bonds.get(b.id); if (w && wedges.has(b.id)) { b.display = w.display; b.a1 = w.a1; b.a2 = w.a2; } }
 }
 
@@ -997,7 +999,7 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
       const enh = a.enhStereo ? ` mrvStereoGroup="${enhOut(a.enhStereo)}"` : '';
       // (a group whose name is an element's symbol: the name, for this program to read back)
       const named = a.label?.trim(), said = named && named !== sym && elementNumber(named) !== undefined && groupType(named) === sym ? ` c4w:label="${xml(named)}"` : '';
-      return `<cml:atom id="${id}" elementType="${xml(sym)}" x2="${num(a.x)}" y2="${num(a.y)}"${charge}${iso}${spin}${hc}${enh}${said}${deep && a.depth !== undefined ? ` c4w:depth="${num(a.depth)}"${a.xyz ? ` c4w:xyz="${a.xyz.map(num).join(' ')}"` : ''}` : ''}/>`;
+      return `<cml:atom id="${id}" elementType="${xml(sym)}" x2="${num(a.x)}" y2="${num(a.y)}"${charge}${iso}${spin}${hc}${enh}${said}${deep && a.depth !== undefined ? ` c4w:depth="${num(a.depth)}"${a.xyz ? ` c4w:xyz="${a.xyz.map(num).join(' ')}"` : ''}${a.nudge ? ` c4w:nudge="${num(a.nudge.dx)} ${num(a.nudge.dy)}"` : ''}` : ''}/>`;
     });
     const bondXml = bonds.map((b, i) => {
       const order = orderOut(b.order);

@@ -188,6 +188,7 @@ import { anglesTurn, dragTurn, DEG_PER_PX, IDENT as IDENT_TURN, type M3 } from '
 import type { TextEditing } from '../text/editing';
 import { WHY, LOCKED_WHY } from './can-run';
 import { minOf, maxOf } from '../io/min-max';
+import { nudgeOver, spaceOf } from '../chem/atom-place';
 
 export type Tool =
   /** `lasso`: drag round what to select, freehand, instead of a box. */
@@ -8590,7 +8591,7 @@ export class Editor {
         // (an H-Dot or H-Dash turned over with a flipped layout, or put on a ring drawn flat from a chair, which showed it by its shape)
         const h = o.hDot?.get(id);
         const dot = a.hDot && o.unmark?.includes(id) ? { hDot: undefined } : h && h !== a.hDot ? { hDot: h } : {};
-        if (Math.hypot(a.x - p.x, a.y - p.y) > 1e-3 || z !== a.depth || 'hDot' in dot) moves.push([id, { x: p.x, y: p.y, ...deep, ...dot }]);
+        if (Math.hypot(a.x - p.x, a.y - p.y) > 1e-3 || z !== a.depth || 'hDot' in dot) moves.push([id, { x: p.x, y: p.y, ...(a.nudge ? { nudge: undefined } : {}), ...deep, ...dot }]);
       }
       for (const [id, d] of o.displays) {
         const b = doc.bonds.get(id);
@@ -9919,7 +9920,7 @@ export class Editor {
         if (!a) continue;
         // (a 3-D place kept with it grows or shrinks with it too)
         const q = a.xyz && at({ x: a.xyz[0], y: a.xyz[1] });
-        doc.updateAtom(id, { ...at(a), s: (a.s ?? 1) * f, ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * f } : {}), ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2] * f] as [number, number, number] } : {}), ...(a.depth !== undefined ? { depth: a.depth * f } : {}), ...scaleOwnLabels(a, f) });
+        doc.updateAtom(id, { ...at(a), s: (a.s ?? 1) * f, ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * f } : {}), ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2] * f] as [number, number, number] } : {}), ...(a.depth !== undefined ? { depth: a.depth * f } : {}), ...nudgeOver(a, at), ...scaleOwnLabels(a, f) });
       }
       for (const bd of doc.bonds.values()) {
         if (s.atoms.has(bd.a1) && s.atoms.has(bd.a2)) doc.updateBond(bd.id, { s: (bd.s ?? 1) * f, ...scaleOwnWidths(bd, f), ...scaleOwnLabels(bd, f) });
@@ -13698,7 +13699,7 @@ function turnDepthsOver(doc: Doc, ids: Iterable<number>): void {
       continue;
     }
     const depth = -(2 * mid + (Number.isFinite(a.depth) ? a.depth : 0)) || 0;
-    doc.updateAtom(id, { depth, ...(a.xyz ? { xyz: [a.x, a.y, -depth] as [number, number, number] } : {}) });
+    doc.updateAtom(id, { depth, ...(a.xyz ? { xyz: [...spaceOf(a).slice(0, 2), -depth] as [number, number, number] } : {}) });
     turned.push(id);
   }
   if (turned.length) layerByDepth(doc, turned);

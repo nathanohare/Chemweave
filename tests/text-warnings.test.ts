@@ -221,6 +221,6 @@ describe('"a" and "an"', () => {
     expect(['a NMR tube', 'a HPLC trace', 'an DFT study', 'an solution', 'a SEM image', 'a oven', 'a EtOH wash'].flatMap(wrong)).toEqual(['an', 'an', 'a', 'a', 'an', 'an', 'an']);
   });
   it('a sentence can start with a symbol', () => {
-    expect(grammarIssues('It is absorbed. λ is the wavelength.')).toEqual([]);
+    expect(grammarIssues('It is absorbed. λ is the wavelength. δH is in ppm. λmax is in nm. \u00b5max is a rate.')).toEqual([]);
   });
 });

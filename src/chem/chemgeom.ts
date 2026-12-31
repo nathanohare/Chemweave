@@ -2,6 +2,7 @@
 // bond, or on an atom), chains, and merging new atoms into existing ones that land on
 // the same spot. All positions are in points with y running down.
 
+import { nudgeOver } from './atom-place';
 import { Doc, Atom, Bond, BondDisplay, isMetalAtom, isWedge, outsideValence, radicalElectrons } from '../model';
 import { ringsThroughBond, takesBonds } from './aromatic';
 import { groupNumber, SYMBOLS, tablePosition } from './elements';
@@ -584,7 +585,7 @@ function straightenAtom(doc: Doc, id: number, via: number): void {
       const a = doc.atoms.get(aid)!;
       if (a.multi) continue; // a ring's middle follows its atoms
       const dx = a.x - x.x, dy = a.y - x.y;
-      doc.updateAtom(aid, { x: x.x + dx * c - dy * s, y: x.y + dx * s + dy * c });
+      doc.updateAtom(aid, { x: x.x + dx * c - dy * s, y: x.y + dx * s + dy * c, ...nudgeOver(a, (p) => ({ x: p.x * c - p.y * s, y: p.x * s + p.y * c })) });
     }
   });
   followBrackets(doc, bracketed);

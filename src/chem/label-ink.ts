@@ -158,18 +158,16 @@ export function inkDistance(p: Vec, ink: Ink): number {
 /** How far out from c along d (a unit vector) a point is last within `gap` of any of these outlines: 0 when it never is. */
 export function inkReach(c: Vec, d: Vec, inks: readonly Ink[], gap: number): number {
   let reach = 0;
-  for (const ink of inks) {
-    const off = (t: number) => inkDistance({ x: c.x + d.x * t, y: c.y + d.y * t }, ink);
-    let from = Infinity, to = -Infinity;
-    for (let i = 0; i < ink.length; i += 2) { const t = (ink[i] - c.x) * d.x + (ink[i + 1] - c.y) * d.y; from = Math.min(from, t); to = Math.max(to, t); }
-    if (to + gap <= reach) continue;
-    // (the outline bulges out only: the way to it falls to its least somewhere beside it, then grows)
-    let lo = Math.max(0, from), hi = Math.max(0, to);
-    for (let k = 0; k < 20; k++) { const a = lo + (hi - lo) / 3, b = hi - (hi - lo) / 3; if (off(a) <= off(b)) hi = b; else lo = a; }
-    if (off(lo) > gap) continue;
-    hi = Math.max(lo, to + gap);
-    for (let k = 0; k < 24; k++) { const mid = (lo + hi) / 2; if (off(mid) <= gap) lo = mid; else hi = mid; }
-    reach = Math.max(reach, hi);
+  // The line of points `gap` outside an outline is an arc about each corner and a line beside each side:
+  // the last of them the way out crosses is where it leaves.
+  for (const ink of inks) for (let i = 0, n = ink.length, j = n - 2; i < n; j = i, i += 2) {
+    const px = ink[i] - c.x, py = ink[i + 1] - c.y, over = gap * gap - (px * d.y - py * d.x) ** 2;
+    if (over >= 0) reach = Math.max(reach, px * d.x + py * d.y + Math.sqrt(over));
+    const ax = ink[j] - c.x, ay = ink[j + 1] - c.y, ex = px - ax, ey = py - ay, l = Math.hypot(ex, ey), away = ex * d.y - ey * d.x;
+    if (l < 1e-6 || Math.abs(away) < 1e-9 * l) continue;
+    // (the farther of the two lines beside the side)
+    const t = (ex * ay - ey * ax) / away + (gap * l) / Math.abs(away), along = (t * d.x - ax) * ex + (t * d.y - ay) * ey;
+    if (along >= 0 && along <= l * l) reach = Math.max(reach, t);
   }
   return reach;
 }
