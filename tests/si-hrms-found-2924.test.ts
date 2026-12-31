@@ -168,28 +168,22 @@ describe('only a spectrum fills the Found box; a report\'s values are for the ch
   const empty = (): Record<string, unknown> => ({ found: '' });
   const mgf = (title: string, more = ''): string => `BEGIN IONS\nTITLE=${title}\nMSLEVEL=1\n${more}166.0869 900\n167.0902 90\n170.1000 5\nEND IONS\n`;
   const jdx = (title: string): string => `##TITLE= ${title}\n##JCAMP-DX= 4.24\n##DATA TYPE= MASS SPECTRUM\n##PEAK TABLE= (XY..XY)\n166.0869, 900\n167.0902, 90\n##END=\n`;
-  it('fills from the peaks of a data file, unless its title calls it calculated', async () => {
+  it('fills from the peaks of a data file', async () => {
     for (const [text, name] of [[mgf('scan 1'), 'a.mgf'], [jdx('sample'), 'a.jdx']]) {
       const v = empty(), m = await read(text, name);
       expect([updateFound(v, m), v.found]).toEqual(['filled', '166.0869']);
       expect(m!.candidates).toBeUndefined();
     }
-    for (const [text, name] of [[mgf('Calculated spectrum'), 'a.mgf'], [jdx('Theoretical isotope pattern'), 'a.jdx']]) {
-      const v = empty(), m = await read(text, name);
-      // (no source needed: made-up values)
-      expect([updateFound(v, m), v.found, m!.candidates!.map((k) => formatMz(k.mz))]).toEqual(['', '', ['166.0869']]);
-    }
   });
-  it('nor when a title of any data file has a word for calculated joined to others', async () => {
+  it('whatever its title is', async () => {
     const packed = (v: number): string => btoa(String.fromCharCode(...new Uint8Array(new Float64Array([v]).buffer)));
     const array = (kind: string, v: number): string => `<binaryDataArray><cvParam accession="MS:1000523"/><cvParam accession="${kind}"/><binary>${packed(v)}</binary></binaryDataArray>`;
     // (no source needed: a made-up peak)
     const mzml = (title: string, run = 'run1', file = 'run1.raw'): string => `<mzML><sourceFileList><sourceFile id="f" name="${file}" location="x"/></sourceFileList><run id="${run}"><spectrumList><spectrum id="scan=1"><cvParam accession="MS:1000511" value="1"/><cvParam accession="MS:1000127"/><cvParam cvRef="MS" accession="MS:1000796" name="spectrum title" value="${title}"/><binaryDataArrayList>${array('MS:1000514', 166.0869)}${array('MS:1000515', 100)}</binaryDataArrayList></spectrum></spectrumList></run></mzML>`;
     const after = async (text: string, name: string): Promise<unknown> => { const v = empty(); updateFound(v, await read(text, name)); return v.found; };
-    for (const x of ['calc_benzocaine', 'Calculation for C9H12NO2', 'benzocaine-calcd', 'Benzocaine (calc.)', 'theory_1', 'Simulation 3', 'predictedMS', 'Isotope_pattern', 'Computational']) {
-      for (const [text, name] of [[mgf(x), 'a.mgf'], [jdx(x), 'a.jdx'], [mzml(x), 'a.mzML'], [mzml('scan 1', x), 'a.mzML'], [mzml('scan 1', 'run1', `${x}.txt`), 'a.mzML']]) expect(await after(text, name), text.slice(0, 400)).toBe('');
+    for (const x of ['Calculated spectrum', 'benzocaine_theor', 'calc_benzocaine', 'Calculation for C9H12NO2', 'benzocaine-calcd', 'Benzocaine (calc.)', 'theory_1', 'Simulation 3', 'predictedMS', 'Isotope_pattern', 'Computational']) {
+      for (const [text, name] of [[mgf(x), 'a.mgf'], [jdx(x), 'a.jdx'], [mzml(x), 'a.mzML'], [mzml('scan 1', x), 'a.mzML'], [mzml('scan 1', 'run1', `${x}.txt`), 'a.mzML']]) expect(await after(text, name), text.slice(0, 400)).toBe('166.0869');
     }
-    for (const x of ['Calcitriol standard', 'scan 12', 'calcium salt']) for (const [text, name] of [[mgf(x), 'a.mgf'], [jdx(x), 'a.jdx'], [mzml(x), 'a.mzML']]) expect(await after(text, name), `${name} ${x}`).toBe('166.0869');
   });
   it('and not from the m/z an instrument was set to', async () => {
     const v = empty(), m = await read(`BEGIN IONS\nTITLE=scan 2\nPEPMASS=${c}\nMSLEVEL=2\n120.0444 900\n94.0651 90\nEND IONS\n`, 'a.mgf');
