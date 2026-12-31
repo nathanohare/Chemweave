@@ -318,7 +318,7 @@ it('the note about too many atoms goes when only the pairs chosen are used', () 
   } as never);
   dlg.open();
   [...document.querySelectorAll('button')].find((b) => b.textContent === 'Edit Pairing…')!.click();
-  const note = () => [...document.querySelectorAll<HTMLElement>('p.animate-error')].some((e) => !e.hidden && /too many atoms to be paired automatically\. Only the pairs you choose here/.test(e.textContent ?? ''));
+  const note = () => [...document.querySelectorAll<HTMLElement>('p.animate-error')].some((e) => !e.hidden && /too many atoms to be paired automatically\. Pair one atom here/.test(e.textContent ?? ''));
   const exact = [...document.querySelectorAll('label')].find((l) => l.textContent?.startsWith('Use only my pairs'))!.querySelector('input')!, check = (on: boolean) => { exact.checked = on; exact.dispatchEvent(new Event('change')); return note(); };
   expect([note(), check(true), check(false)]).toEqual([true, false, true]);
   // (and while something typed can't be read)

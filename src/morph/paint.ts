@@ -165,6 +165,10 @@ function punch(p0: Vec, p1: Vec, cuts: [number, number][]): [Vec, Vec][] {
 
 /** The widest gaps one bond is tried with, at most: a bond with more bonds over it is under a pile that no gap would sort out. */
 const MOST_CUTS = 200;
+/** The gaps of a bond that are given up one at a time. */
+const FEW_CUTS = 16;
+/** The widest gaps of a bond, widest first. */
+const widestCuts = (cuts: readonly [number, number][]): [number, number][] => [...cuts].sort((a, b) => (b[1] - b[0]) - (a[1] - a[0])).slice(0, MOST_CUTS);
 
 /**
  * Cut the crossing gaps, giving a gap up only where the bond would stop reading as one bond (too
@@ -186,13 +190,21 @@ function punchSurviving(p0: Vec, p1: Vec, cuts: [number, number][], w: number, l
     }
     return kept;
   };
-  let cs = [...cuts].sort((a, b) => (b[1] - b[0]) - (a[1] - a[0])).slice(0, MOST_CUTS);
-  while (cs.length) {
-    const sg = pieces(cs);
+  const cs = widestCuts(cuts);
+  /** The bond with its `n` widest gaps, or null where it stops reading as one bond. */
+  const withCuts = (n: number): Piece[] | null => {
+    const sg = pieces(cs.slice(0, n));
     const tot = sg.reduce((s, [a, b, wt]) => s + Math.hypot(b.x - a.x, b.y - a.y) * wt, 0);
-    if (sg.length && (!whole || sg.length <= MAX_PIECES) && tot >= MIN_SURVIVING * full) return sg;
-    cs = cs.slice(0, -1);
+    return sg.length && (!whole || sg.length <= MAX_PIECES) && tot >= MIN_SURVIVING * full ? sg : null;
+  };
+  // (one gap fewer at a time for the few an ordinary drawing has; how many of a pile's can stay is found by halving first)
+  let n = cs.length;
+  if (n > FEW_CUTS && !withCuts(n)) {
+    let fits = 0;
+    while (n - fits > 1) { const mid = (fits + n) >> 1; if (withCuts(mid)) fits = mid; else n = mid; }
+    n = fits;
   }
+  for (; n > 0; n--) { const sg = withCuts(n); if (sg) return sg; }
   return [[p0, p1, 1]];
 }
 
@@ -303,6 +315,8 @@ export function paintFrame(ctx: Ctx, F: FrameData, style: MStyle, t: number, swa
     const L = Math.hypot(back.p1.x - back.p0.x, back.p1.y - back.p0.y);
     const h = half / Math.max(0.35, c.sin);
     cuts[bi].push([c.t * L - h, c.t * L + h]);
+    // (a pile of thousands of bonds keeps no more than are tried)
+    if (cuts[bi].length >= 5 * MOST_CUTS) cuts[bi] = widestCuts(cuts[bi]);
   }
 
   // ---- bold bonds' ends and wedges' wide ends mitred into the other bonds at a bare atom (as the still drawing joins them)
