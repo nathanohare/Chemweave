@@ -180,7 +180,7 @@ const FILES: Record<string, string> = {
   'chemweave-styles.json': 'Styles', 'chemweave-preview-format.json': 'Formatting', 'chemweave-custom-text.json': 'Wording of the printed text', 'content.txt': 'Text',
 };
 const SECTION: Record<string, string> = { name: 'Name', id_table: 'Compound IDs', compound_order: 'Order of compounds', default_fields: 'Default fields', general_procedures: 'General procedures' };
-const COMPOUND: Record<string, string> = { id_override: 'Manual ID', fields: 'Fields shown', dismissed: 'Dismissed warnings' };
+const COMPOUND: Record<string, string> = { id_override: 'Manual ID', fields: 'Fields shown', dismissed: 'Ignored warnings' };
 
 /** The thing a register belongs to: one card's worth. */
 interface Place { id: string; owner: string; field: string; what: string }

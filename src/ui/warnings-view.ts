@@ -32,6 +32,10 @@ export interface WarningsHost {
   /** Each of these is one step for Undo. */
   ignore(list: WarningItem[]): void;
   restore(list: WarningItem[]): void;
+  /** Ignore one with a reason, which is asked for and kept, where there is a place for it. */
+  ignoreBecause?(x: WarningItem): void;
+  /** The file can't be changed: nothing in it can be ignored or turned off, only everywhere. */
+  readOnly?(): boolean;
   setOffHere(type: string, off: boolean): void;
   /** Everything ignored in the file, and every type off for it. */
   restoreAll(): void;
@@ -72,14 +76,23 @@ export function offTypes(host: Pick<WarningsHost, 'area' | 'fileOff'>): { here: 
   return { here, everywhere };
 }
 
+/** The same for a host now. */
+export function hiddenIn(host: WarningsHost): string {
+  const off = offTypes(host);
+  return hiddenText(host.ignored().length, off.here.length + off.everywhere.length);
+}
+
 /** The menu of a warning's other choices (its ⋯ button). */
 export function warningMenu(at: HTMLElement, host: WarningsHost, x: WarningItem, about: () => void): void {
   const r = at.getBoundingClientRect();
   const alike = () => host.items('list').concat(host.items('review')).filter((y, i, all) => y.type === x.type && all.findIndex((z) => z.key === y.key) === i);
   showContextMenu(r.right - 4, r.bottom + 2, [
     { label: 'Go To', run: () => x.goTo() }, null,
-    { label: 'Ignore All Like This', title: `Ignore every “${typeName(x.type)}” warning here now (saved with the file)`, run: () => host.ignore(alike()) },
-    { label: 'Turn Off for This Document', title: `Stop showing “${typeName(x.type)}” warnings in this file (saved with it)`, run: () => host.setOffHere(x.type, true) },
+    ...(host.readOnly?.() ? [] : [
+      ...(host.ignoreBecause ? [{ label: 'Ignore With a Reason…', title: 'Ignore this one and say why (saved with the file)', run: () => host.ignoreBecause!(x) }] : []),
+      { label: 'Ignore All Like This', title: `Ignore every “${typeName(x.type)}” warning here now (saved with the file)`, run: () => host.ignore(alike()) },
+      { label: 'Turn Off for This Document', title: `Stop showing “${typeName(x.type)}” warnings in this file (saved with it)`, run: () => host.setOffHere(x.type, true) },
+    ]),
     { label: 'Turn Off Everywhere', title: `Stop showing “${typeName(x.type)}” warnings in every file. Settings ▸ Warnings turns them on again`, run: () => host.setOffEverywhere(x.type, true) }, null,
     { label: 'About This Warning', run: about },
   ], { run: () => {} });
@@ -112,8 +125,7 @@ export class WarningsView {
   }
 
   private drawList(body: HTMLElement): void {
-    const { host } = this, list = host.items('list'), groups = groupWarnings(list), off = offTypes(host);
-    const hidden = hiddenText(host.ignored().length, off.here.length + off.everywhere.length);
+    const { host } = this, list = host.items('list'), groups = groupWarnings(list), hidden = hiddenIn(host);
     const review = host.items('review').length;
     const rows = groups.slice(0, MOST).map((g, i) => {
       const n = g.items.length, fix = n === 1 ? g.items[0].fix : undefined, open = this.about.has(`${g.type}\n${g.text}`);
@@ -123,7 +135,7 @@ export class WarningsView {
         + `<button class="w-more" data-a="more" data-i="${i}" title="More choices" aria-label="More choices" aria-haspopup="menu">⋯</button></span>`
         + (open ? `<p class="w-about">${esc(warningType(g.type)?.why ?? '')}</p>` : '') + '</li>';
     }).join('');
-    body.innerHTML = (rows ? `<ul class="warn-list">${rows}</ul>${groups.length > MOST ? `<p class="muted small">and ${groups.length - MOST} more</p>` : ''}` : `<p class="muted">${esc(this.o.none ?? 'No problems found.')}</p>`)
+    body.innerHTML = (rows ? `<ul class="warn-list">${rows}</ul>${groups.length > MOST ? `<p class="muted small">and ${groups.length - MOST} more</p>` : ''}` : `<p class="muted">${esc(this.o.none ?? (hidden ? 'No problems listed.' : 'No problems found.'))}</p>`)
       + (this.hint && rows ? `<p class="muted small">${esc(this.hint)}</p>` : '')
       + (hidden || review ? `<div class="w-foot">${hidden ? `<button class="link" data-a="hidden" title="See them, and bring them back">${hidden}</button>` : ''}`
         + (review ? `<button class="primary" data-a="review" title="Go through the ${plural(review, 'warning')} a review includes, one at a time">Review${review !== list.length ? ` (${review})` : ''}</button>` : '') + '</div>' : '');

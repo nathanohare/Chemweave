@@ -243,6 +243,8 @@ export class WarningsBox extends DropBox {
   private hint = '';
   /** Draws that list (main.ts gives it, with what its buttons do). */
   fileList: ((body: HTMLElement, hint: string) => void) | null = null;
+  /** What is ignored or turned off where the box is now ("3 ignored, 2 types off"; main.ts gives it). */
+  hidden: (inFile: boolean) => string = () => '';
 
   constructor(section: HTMLElement) {
     super(section, 'cr-warnings', 'Warnings: problems found in the drawing. Click for the list');
@@ -279,11 +281,13 @@ export class WarningsBox extends DropBox {
   }
 
   private show(n: number): void {
+    const hidden = this.button.disabled ? '' : this.hidden(!!this.file);
     this.button.classList.toggle('has', n > 0);
     this.button.innerHTML = n
       ? `${WARN_ICON}<span>${n} warning${n === 1 ? '' : 's'}</span><span class="cr-chev" aria-hidden="true">▾</span>`
-      : `<span class="cr-ok" aria-hidden="true">✓</span><span>No problems</span>`;
-    this.button.setAttribute('aria-label', n ? `${n} warning${n === 1 ? '' : 's'}: show the list` : this.button.disabled ? 'No problems: no structures to check' : 'No problems found');
+      : `<span class="cr-ok" aria-hidden="true">✓</span><span>${hidden ? 'No problems listed' : 'No problems'}</span>`;
+    if (hidden) this.button.title += ` (${hidden})`;
+    this.button.setAttribute('aria-label', n ? `${n} warning${n === 1 ? '' : 's'}: show the list` : this.button.disabled ? 'No problems: no structures to check' : hidden ? `No problems listed, ${hidden}: show the list` : 'No problems found');
   }
 
   protected override ownList(): boolean {

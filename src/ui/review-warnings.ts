@@ -86,6 +86,7 @@ export class ReviewWarnings {
       else if (a === 'here') host.setOffHere(x.type, true);
       else host.setOffEverywhere(x.type, true);
     });
+    if (host.readOnly?.()) for (const b of box.body.querySelectorAll<HTMLButtonElement>('[data-a="fix"], [data-a="ignore"], [data-a="all"], [data-a="here"]')) { b.disabled = true; b.title = 'This file is open read-only'; }
     if (inside) this.focusFirst();
     // (gone to when the review reaches it, not when something else on the page changes)
     if (x && (go || moved)) x.goTo();
@@ -98,6 +99,6 @@ export class ReviewWarnings {
   }
 
   private focusFirst(): void {
-    this.box!.body.querySelector<HTMLButtonElement>('[data-a="fix"], [data-a="ignore"], [data-a="close"]')?.focus({ preventScroll: true });
+    this.box!.body.querySelector<HTMLButtonElement>('[data-a="fix"]:enabled, [data-a="ignore"]:enabled, [data-a="next"]:enabled, [data-a="close"]')?.focus({ preventScroll: true });
   }
 }

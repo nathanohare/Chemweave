@@ -6135,6 +6135,12 @@ body.floating-drawing #si-pane { opacity: 0.55; pointer-events: none; }
 .si-warn-text { min-width: 0; color: var(--text); }
 .si-warn.dismissed { color: var(--muted); }
 .si-warn.dismissed .si-warn-text { color: var(--muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 50%, transparent); }
+.si-warn > .si-link ~ .si-link { margin-left: 0; }
+.si-warn-more { font-weight: 700; }
+.si-warn-list .si-warn > .si-warn-do { padding: 0 7px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); }
+.si-warn-about { margin: 0 0 2px 18px; color: var(--muted); font-size: var(--fs-sm); }
+.si-warn-list .si-warn-about { margin-left: 34px; }
+.si-warn-acts { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .si-warn-why { color: var(--muted); font-style: italic; }
 .si-link { flex: none; margin-left: auto; padding: 0 4px; border: 0; background: none; color: var(--accent); font-size: var(--fs-xs); line-height: 17px; cursor: pointer; white-space: nowrap; }
 .si-link:hover { text-decoration: underline; }

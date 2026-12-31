@@ -450,20 +450,19 @@ describe('F336: a descriptor text box whose structure can\'t be weighed is not s
 
 describe('F338: Check Structure steps through the problems the Warnings box lists', () => {
   it('both read one list, text boxes included', () => {
-    expect(body('checkStructure')).toContain('for (const w of drawingProblems()) {');
-    expect(body('updateWarnings')).toContain('const list = drawingProblems();');
-    const p = body('drawingProblems');
+    expect(body('checkStructure')).toContain("canvasWarned.list('list')");
+    expect(body('updateWarnings')).toContain("canvasWarnings.items('list')");
+    const p = body('textWarnings');
     expect(p).toContain('labelWarnings');
-    expect(p).toContain('captionWarning(');
-    expect(body('captionWarning')).toContain('captionChemWarning(');
+    expect(p).toContain('captionFinding(');
+    expect(body('captionFinding')).toContain('captionChemFinding(');
     expect(body('checkStructure')).toContain("w.kind === 'bond' ? editor.sel.bonds : w.kind === 'shape' ? editor.sel.shapes : editor.sel.captions");
   });
   it('a text box\'s problem is gone to when it is the only one', () => {
     const revealed: [string, number][] = [];
     const flashed: string[] = [];
     const deps = {
-      drawingProblems: () => [{ kind: 'caption', id: 7, text: ['BF4 is an ion: give it its charge (BF4⁻).'] }],
-      ignoredProblems: () => 0,
+      canvasWarned: { list: () => [{ kind: 'caption', id: 7, f: { type: 'structure.ion-charge', text: 'BF4 is an ion: give it its charge (BF4⁻).' } }], ignored: () => [] },
       flash: (m: string) => flashed.push(m),
       editor: { sel: { atoms: new Set(), bonds: new Set(), captions: new Set() }, reveal: (k: string, id: number) => revealed.push([k, id]) },
     };
@@ -475,8 +474,7 @@ describe('F338: Check Structure steps through the problems the Warnings box list
     const revealed: [string, number][] = [];
     const sel = { atoms: new Set<number>(), bonds: new Set<number>(), captions: new Set<number>() };
     const deps = {
-      drawingProblems: () => [{ kind: 'atom', id: 1, text: ['Too many bonds.'] }, { kind: 'caption', id: 7, text: ['Two structures share this number.'] }, { kind: 'caption', id: 7, text: ['Give the ion its charge.'] }],
-      ignoredProblems: () => 0,
+      canvasWarned: { list: () => [['atom', 1, 'Too many bonds.'], ['caption', 7, 'Two structures share this number.'], ['caption', 7, 'Give the ion its charge.']].map(([kind, id, text]) => ({ kind, id, f: { type: 'structure.label-reused', text } })), ignored: () => [] },
       flash: () => {},
       // (reveal selects what it shows, as the editor's does)
       editor: { sel, reveal: (k: string, id: number) => { revealed.push([k, id]); sel.atoms.clear(); sel.captions.clear(); (k === 'atom' ? sel.atoms : sel.captions).add(id); } },

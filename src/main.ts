@@ -370,7 +370,7 @@ import { installTouchUi, keypadShowing, setTouchMode, showKeypad, touchMode, tou
 import { FeedbackDialog } from './ui/feedback-dialog';
 import { addRecent, removeRecent, recentLabel } from './recent';
 import { canKeepHandles, forgetHandles, handleFor, isHandleEntry, keepHandle, mayWrite } from './recent-handles';
-import { typeName, WarningsView, type WarningsHost } from './ui/warnings-view';
+import { hiddenIn, typeName, WarningsView, type WarningsHost } from './ui/warnings-view';
 import { ReviewWarnings } from './ui/review-warnings';
 import { structureWarnings, type FileWarnings, type WarnedDrawing } from './ui/structure-warnings';
 import { warningsSettingsPage } from './ui/warnings-settings';
@@ -433,6 +433,7 @@ import { askNumberConflicts } from './ui/number-conflicts';
 import { cellName, colOf, rowOf } from './sheet/refs';
 import { structureFound, type CheckedDrawing, checkDrawings, type PlacedDrawing } from './ui/mode-problems';
 import { ProblemsPlace, PROBLEMS_RIBBON } from './ui/problems-place';
+import { siTypesOff } from './si/warning-types';
 import { fileRowHeights, picturesFor } from './ui/structure-pictures';
 import { LabelTooltip } from './ui/label-tooltip';
 import { closeResonanceCard, ResonanceTip, resonanceCardOpen, showPracticeCard, showResonanceCard } from './ui/resonance-card';
@@ -5823,12 +5824,14 @@ function setFileAnswers(own: PasteAnswers | undefined): void {
 }
 
 /** The types of warnings turned off in the file worked in. */
-const warningsOffHere = (): readonly string[] | undefined => (answersStyle() ?? doc.style).warningsOff;
+const warningsOffHere = (): readonly string[] | undefined => { const si = focusTab().si; return si ? siTypesOff(si.settings) : (answersStyle() ?? doc.style).warningsOff; };
 
 /** Turn types of warnings off or on in the file worked in, as one step of its own. */
 function setWarningsOff(off: string[] | undefined, label: string): void {
-  const style = answersStyle(), tab = focusTab();
-  if (style && tab.deck) tab.deck.setWarningsOff(off, label);
+  const style = answersStyle(), tab = focusTab(), si = tab.si;
+  // (a compound's structure being drawn: the project keeps them, not the drawing)
+  if (si && siMode) void siMode.change(si, label, () => si.setWarningsOff(off)).then(refreshWarnings, (e: unknown) => flash(e instanceof Error ? e.message : String(e), 8000));
+  else if (style && tab.deck) tab.deck.setWarningsOff(off, label);
   else if (style && tab.book) tab.book.setWarningsOff(off, label);
   else if (style && tab.document) {
     if (tab.document.ed.update({ ...tab.document.t, drawingStyle: { ...style, warningsOff: off } } as DocText, label) && tab.document.box) tab.document.box.recorded = false;
@@ -13709,6 +13712,7 @@ function loadSiMode(): Promise<SiMode> {
         return form ? polymerFrom(form) : undefined;
       },
       editStructure: (contents, title, done, style, place) => editCellStructure(contents, title, done, style ?? siStyleNow(), undefined, undefined, undefined, place),
+      warnings: () => ({ setOffEverywhere: warningsApp.setOffEverywhere, settings: warningsApp.settings, review: () => reviewWarnings(), changed: reviewAgain }),
       chooseDrawingStyle: async (current, note) => {
         const got = await editDrawingStyle({
           current, own: ownStyles, kindPlural: 'SI projects', where: 'this SI project', isDefault: false, hasStructures: false, noForNew: true, note,
@@ -22448,7 +22452,8 @@ function refreshWarnings(): void {
   warnKey = '';
   updateWarnings();
   problemsPlace.check();
-  reviewing.refresh();
+  siMode?.warningsChanged();
+  reviewAgain();
 }
 
 /** What every warnings list can do whatever it is of. */
@@ -22486,12 +22491,18 @@ $('#warnings-filter').addEventListener('click', () => settingsWindow.open('warni
 
 /** Review Warnings: the pane that goes through them one at a time, and the tab it was opened on. */
 const reviewing = new ReviewWarnings();
-let reviewedTab: Tab | null = null;
-function reviewWarnings(host = PROBLEMS_RIBBON[focusTab().mode] ? fileWarnings : canvasWarnings): void {
+let reviewed: { tab: Tab; host: WarningsHost } | null = null;
+/** The warnings of what is worked in: a structure being drawn (or the Canvas), an SI project, or a file's drawings. */
+const warningsNow = (): WarningsHost => (drawingOnTop() ? canvasWarnings : siActive() && siMode ? siMode.warningsHost : PROBLEMS_RIBBON[focusTab().mode] ? fileWarnings : canvasWarnings);
+function reviewWarnings(host = warningsNow()): void {
   finishTyping();
-  reviewedTab = focusTab();
+  reviewed = { tab: focusTab(), host };
   if (host === fileWarnings) problemsPlace.check();
   reviewing.start(host);
+}
+/** The warnings may have changed: the review goes on with them, or closes when something else is worked in now. */
+function reviewAgain(): void {
+  if (reviewed && (reviewed.tab !== focusTab() || reviewed.host !== warningsNow())) reviewing.close(); else reviewing.refresh();
 }
 
 /** The Warnings panel and the tip shown when pointing at a problem. Runs after each paint. */
@@ -22547,7 +22558,7 @@ function updateWarnings(): void {
   $('#warnings-count').textContent = n ? String(n) : '';
   warningsBox.set(n, doc.atoms.size > 0 || [...doc.shapes.values()].some((s) => s.plate?.kind === 'mo' && !!s.plate.mo?.dsplit));
   canvasList.draw($('#warnings-body'));
-  if (reviewedTab !== focusTab()) reviewing.close(); else reviewing.refresh();
+  reviewAgain();
 }
 /** The types off when the list was last drawn. */
 let warnOff: string | null = null;
@@ -22645,6 +22656,7 @@ const fileOfWarnings: FileWarnings<CheckedDrawing> = {
 const fileWarnings = structureWarnings(fileOfWarnings, { ...warningsApp, review: () => reviewWarnings(fileWarnings) });
 const fileList = new WarningsView(fileWarnings, { went: (k, n, text) => flash(`${k} of ${n}: ${text}`) });
 warningsBox.fileList = (body, hint) => fileList.draw(body, hint);
+warningsBox.hidden = (inFile) => hiddenIn(inFile ? fileWarnings : canvasWarnings);
 
 /** Where the Problems box goes and what it counts: the side of a split screen with the keys, as the ribbon showing is that side's. */
 const problemsPlace = new ProblemsPlace<Tab>({
@@ -22652,7 +22664,7 @@ const problemsPlace = new ProblemsPlace<Tab>({
   check: (list, off) => {
     const got = checkDrawings(list, off);
     fileChecked = got.drawings;
-    if (reviewedTab !== focusTab()) reviewing.close(); else reviewing.refresh();
+    reviewAgain();
     return got;
   },
 });

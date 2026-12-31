@@ -825,7 +825,20 @@ With an arrow selected, the **Reaction** section of the Style panel also has **A
 
 ## Warnings
 
-A thin red box marks atoms with too many or too few bonds, labels that can't be read, atoms sitting on top of each other, very close to a structure they aren't joined to or loose inside a ring, and repeat brackets with no partner. Point at one to see why. (**Edit ▸ Settings ▸ Structure Drawing** ▸ **Mark atoms very close to another structure or loose in a ring** turns the marks for close and loose atoms off; ions, radicals, metals and anything drawn in color are never marked by them.) The **Warnings** box at the right end of the ribbon's tabs counts them; click it for the list, with **Ignore** to hide one. The same box sits at the right end of the tabs in Presentation, Spreadsheet, Document and Design, where it checks every structure in the file and lists each problem with the slide, cell or drawing it is in; it is grayed out while the file has no structures. **Show on Drawing** turns the marks off. They are never printed, saved or copied. **Edit ▸ Settings ▸ Structure Drawing ▸ Mark problems on the drawing with** offers a soft red disc, a circle, a dashed circle or corner marks instead of the box.
+A thin red box marks atoms with too many or too few bonds, labels that can't be read, atoms sitting on top of each other, very close to a structure they aren't joined to or loose inside a ring, and repeat brackets with no partner. Point at one to see why. (Ions, radicals, metals and anything drawn in color are never marked as too close or loose.) The **Warnings** box at the right end of the ribbon's tabs counts them; click it for the list. The same box sits at the right end of the tabs in Presentation, Spreadsheet, Document and Design, where it checks every structure in the file and lists each problem with the slide, cell or drawing it is in; it is grayed out while the file has no structures. **Show on Drawing** turns the marks off. They are never printed, saved or copied. **Edit ▸ Settings ▸ Structure Drawing ▸ Mark problems on the drawing with** offers a soft red disc, a circle, a dashed circle or corner marks instead of the box.
+
+Warnings only point things out: they never stop or change anything, and they are not shown during a slide show. For each one in the list you can:
+
+- Click its text to go to it. The same problem in several places is one line, and each click goes to the next place.
+- Click its fix, where one change is certainly what was meant: **Add + Charge**, **Add Charge**, **Use the Drawn One** (a stereo label) or **Change to Line** (a bond on its own).
+- Click **Ignore** to hide it. It stays hidden, in the saved file too, until what it is about changes: another charge, bond or neighbor, but not a move or a new color.
+- Use its **⋯** menu for **Ignore All Like This**, **Turn Off for This Document** (that type of warning, saved with the file), **Turn Off Everywhere** (that type, in every file on this computer) and **About This Warning** (why it appears).
+
+Under the list, a line such as **3 ignored, 2 types off** says what is hidden. Click it to see each one and bring it back, or choose **Restore All in This Document**.
+
+**Chemistry ▸ Review Warnings** (or **Review** under the list) goes through the warnings one at a time, with the same choices.
+
+**Edit ▸ Settings ▸ Warnings** lists every type of warning by category, with a search box. **List** shows a type in the list and marks it on the drawing; **Review** makes a review stop on it. Clear both and the type is off everywhere. **Reset Page** puts them all back as they came.
 
 Rest the mouse on an abbreviation or condensed label (OTBS, NHBoc, CO2Me, CH2OH) to see the group written out, with its name and formula. A label between two bonds that writes out a chain or linking group, (CH2)2, CONH or OCH2, has a bond at each end: the bond on the left meets the left end of the text as it is shown. **View ▸ Chemical Abbreviation Tooltips** turns this off.
 

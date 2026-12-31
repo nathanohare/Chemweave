@@ -41,6 +41,7 @@ import { EDIT_KEY, isPlain, pictureEditOf } from './picture-edit';
 import { figureKey, ownPlacement, PLACEMENT_KEY, storeOwnPlacement } from './placement';
 import { compoundAnchor, emptyFlagFile, FLAGS_FILE, flagFileJson, flagRecord, newFlagId, noteAnchor, parseAnchor, parseFlagFile, sectionAnchor, setOlderApart, threadOf, type FlagFile, type FlagRecord, type FlagThread } from './flag-threads';
 import { pushAll } from '../io/min-max';
+import { IGNORED, storeSiTypesOff, TYPES_OFF } from './warning-types';
 
 /** A flag or comment as the project lists it (`isFlag` false: a comment only). */
 export interface FlagEntry { anchor: string; flag: FlagRecord; resolved: boolean; isFlag: boolean; thread: FlagThread }
@@ -3094,21 +3095,44 @@ export class SiProject {
     this.flagsChanged();
   }
 
-  /** Hide an automatic warning for this compound (SI Assistant's SPEC §8): it comes back when the data it was about changes (its fingerprint no longer matches). */
-  async dismissWarning(c: SiCompound, warning: { key: string; fingerprint: string; message: string }, reason = ''): Promise<void> {
-    this.checkWritable();
-    await this.savedOr([[c.data, ['dismissed']]], () => {
-      if (!isObj(c.data.dismissed)) c.data.dismissed = {};
-      (c.data.dismissed as Json)[warning.key] = { fingerprint: warning.fingerprint, message: warning.message, reason: reason.trim(), by: this.byName, at: localIso(new Date()) };
-    }, () => this.saveCompound(c));
+  /** Hide an automatic warning for this compound (SI Assistant's SPEC §8), or (null) one of the project's own: it comes back when the data it was about changes (its fingerprint no longer matches). */
+  async dismissWarning(c: SiCompound | null, warning: { key: string; fingerprint: string; message: string }, reason = ''): Promise<void> { await this.dismissWarnings([{ c, warning }], reason); }
+
+  /** Hide several at once, each of its compound or (null) the project's own. */
+  async dismissWarnings(list: readonly { c: SiCompound | null; warning: { key: string; fingerprint: string; message: string } }[], reason = ''): Promise<void> {
+    await this.changeDismissed(list.map((x) => x.c), (c, all) => {
+      for (const { c: of, warning } of list) {
+        if (of === c) all[warning.key] = { fingerprint: warning.fingerprint, message: warning.message, reason: reason.trim(), by: this.byName, at: localIso(new Date()) };
+      }
+    });
   }
 
   /** Show a dismissed warning again. */
-  async restoreWarning(c: SiCompound, key: string): Promise<void> {
+  async restoreWarning(c: SiCompound | null, key: string): Promise<void> { await this.restoreWarnings([{ c, key }]); }
+
+  /** Show several again. `off`: null to turn every type on for the project with them. */
+  async restoreWarnings(list: readonly { c: SiCompound | null; key: string }[], off?: null): Promise<void> {
+    const there = list.filter(({ c, key }) => { const d = c ? c.data.dismissed : this.settings[IGNORED]; return isObj(d) && Object.hasOwn(d, key); });
+    await this.changeDismissed(there.map((x) => x.c), (c, all) => { for (const x of there) if (x.c === c) delete all[x.key]; }, off);
+  }
+
+  private async changeDismissed(of: readonly (SiCompound | null)[], change: (c: SiCompound | null, all: Json) => void, off?: null): Promise<void> {
     this.checkWritable();
-    const d = c.data.dismissed;
-    if (!isObj(d) || !(key in d)) return;
-    await this.savedOr([[c.data, ['dismissed']]], () => { delete d[key]; }, () => this.saveCompound(c));
+    for (const c of new Set([...of, ...(off === null ? [null] : [])])) {
+      const holder = c ? c.data : this.settings, name = c ? 'dismissed' : IGNORED;
+      await this.savedOr([[holder, c ? [name] : [name, TYPES_OFF]]], () => {
+        const all: Json = isObj(holder[name]) ? holder[name] : {};
+        change(c, all);
+        if (c || Object.keys(all).length) holder[name] = all; else delete holder[name];
+        if (!c && off === null) storeSiTypesOff(this.settings, undefined);
+      }, () => (c ? this.saveCompound(c) : this.saveSettings()));
+    }
+  }
+
+  /** Turn types of warnings off for the project (none: all are on). */
+  async setWarningsOff(off: readonly string[] | undefined): Promise<void> {
+    this.checkWritable();
+    await this.savedOr([[this.settings, [TYPES_OFF]]], () => storeSiTypesOff(this.settings, off), () => this.saveSettings());
   }
 
   /** The file a compound's text field (procedure, notes…) is kept in. */
