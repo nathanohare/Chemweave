@@ -2,6 +2,7 @@
 // (which are saved, so they must survive bad input).
 
 import { parseNewmanPrefs } from '../src/design/newman-prefs';
+import { parseChairPrefs } from '../src/chem/chair-prefs';
 import { DEFAULT_KEEP } from '../src/keep/prefs';
 import { defaultToolboxes } from '../src/ui/toolboxes';
 import { DEFAULT_SCHEME_PREFS } from '../src/chem/scheme-layout';
@@ -401,6 +402,7 @@ describe('the settings file', () => {
       analysis: { ...parseAnalysisPrefs(null), units: { temp: '°F' as const, pressure: 'mmHg' as const }, autoPubchem: true },
       focal: { look: 'mass' as const, dflt: 'ring' as const, distribute: 'focal' as const, align: 'box' as const, tipShown: true },
       newman: { ...parseNewmanPrefs(null), kind: 'sawhorse' as const, chart: { ...parseNewmanPrefs(null).chart, unit: 'kJ/mol' as const } },
+      chairs: { ...parseChairPrefs(null), open: true, celsius: -80, solvent: 'Protic', own: { 'a:CH3': 1.8 } },
       keep: { ...DEFAULT_KEEP, autoSave: true, recoveryMinutes: 5, changedOnDisk: 'reload' as const, lockFiles: false },
       ai: { provider: 'anthropic' as const, model: 'claude-sonnet-5-5', base: '', localOnly: true, assistant: true },
       live: { on: true, allowed: ['Claude Code'] },

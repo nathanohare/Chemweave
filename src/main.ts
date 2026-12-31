@@ -253,6 +253,12 @@ import { DiagramPane } from './ui/diagram-pane';
 import { floatingToolboxes } from './ui/beside';
 import { popupHost } from './ui/popup-host';
 import { implicitHydrogens, valenceOfBonds } from './chem/elements';
+import { chairsDrawing } from './chem/chair-insert';
+import { percent, shareOf, type ChairRing, type ChairWork } from './chem/chair-energy';
+import { parseChairPrefs, type ChairPrefs } from './chem/chair-prefs';
+import { chairsWithNewman, drawDownBond, drawWholeRing } from './design/chair-newman';
+import { ChairPanel, type ChairInsert, type ChairSeen } from './ui/chair-panel';
+import { conformerEnergyUnit, fromKcal } from './energy-unit';
 import { NEWMAN_PRESETS, newmanPreset } from './chem/newman-presets';
 import { refreshZooms, summaryParts, zoomedSlides, zoomGrid, zoomShape, zoomsReady } from './deck/zoom';
 import { AUDIO_TYPES, VIDEO_TYPES, mediaMime, probeAudio, probeVideo, speakerPng, filmPng } from './deck/media';
@@ -497,10 +503,11 @@ import { commandRun, onCommand } from './last-commands';
 import { forReport } from './report-text';
 import { ANSWER_MS, KEPT_CLOSE_MS, inTime, keepStore, keptWritten, getChecked, getText, putText, within, type KeepStore as KeepStoreT } from './keep/store';
 import type { RestartHooks } from './keep/restart';
+import { maybeSame } from './keep/saves';
 import { gate, startAfterReopen } from './keep/startup';
 import { Library, storePlace, folderPlace, placeOnceChosen, readPlaceChoice, moveLibrary, moveLibraryHome, forgetDamagedPlace, DamagedPlaceError, LIBRARY_FILE } from './library/library-store';
 import { finishForUpdate, LIBRARY_CLOSE_MS, libraryMayClose } from './library/closing';
-import { isStuck, onDrive, siMayClose, siSlowNote, stillSaving, unlessStuck } from './si/closing';
+import { siMayClose, siSlowNote, stillSaving } from './si/closing';
 import { measuredReports } from './library/saved-reports';
 import { type LeftOut } from './library/left-out';
 import { differentIsomers, leftOutStereo } from './chem/left-out-stereo';
@@ -631,6 +638,7 @@ live.onChange = (atoms, bonds) => {
   }
   editor.requestScene();
   tellStereo();
+  chairPanel?.refreshSoon();
   scheduleAnalysis();
   // the style panel shows R/S and E/Z of what is selected
   stylePanel.refresh();
@@ -3597,6 +3605,9 @@ async function show3dModel(): Promise<void> {
 
 // ------------------------------------------------------------------ Newman projections
 
+/** What the Chairs tab shows (one object for as long as the program runs: the panel holds it). */
+const chairPrefs: ChairPrefs = parseChairPrefs(null);
+let chairPanel: ChairPanel | null = null;
 /** Settings ▸ Newman Projections: how projections and torsion charts look. */
 let newmanPrefs: NewmanPrefs = parseNewmanPrefs(null);
 
@@ -4268,6 +4279,7 @@ async function newmanSettingsPage(): Promise<void> {
     (p, restyle) => {
       newmanPrefs = structuredClone(p);
       storeSettings();
+      chairPanel?.repaint();
       if (restyle) editor.restyleNewman(newmanPrefs.look);
     },
     count,
@@ -7470,7 +7482,6 @@ const ws: Workspace = new Workspace(doc, {
       const web = t.si ? siWebStates.get(t.si) : undefined;
       if (web) void siWebKept().then((k) => k.remove(`si-recovery/${web.recoveryId}`)).catch(() => {});
     },
-    saving: (t) => (t.si ? siWebStates.get(t.si)?.saving : null) ?? null,
     released: (t) => {
       const st = t.si ? siWebStates.get(t.si) : undefined;
       if (!st) return;
@@ -7489,8 +7500,6 @@ const ws: Workspace = new Workspace(doc, {
       return (await stillSaving([{ name: t.name, done: siTyped(t.si, (typed) => typed).then((got) => { all = got; if (!got) siLacks(t.si!); }) }])).length > 0 || !all;
     },
     asking: (t) => !!t.si && !!siMode?.isAskingOf(t.si),
-    slowNote: (t) => (t.si && siWebStates.has(t.si) ? webSlowNote(siWebStates.get(t.si)!.savingName ?? t.name) : siSlowNote(t.name)),
-    stuck: (t) => !!t.si && isStuck(siWebStates.get(t.si)),
   },
   rememberHandle: (handle) => { if (canKeepHandles()) void keepHandle(handle, recentFiles).then(rememberFile, () => {}); },
   leave: (tab) => {
@@ -7567,6 +7576,7 @@ const ws: Workspace = new Workspace(doc, {
   beforeSaveAs: (tab, name) => offerChemdrawToPictures(tab, name),
   saved: (tab, data, how, was) => { keeper.saved(tab, data, how, was); if (how !== 'autosaved' || fileScans.owed(ws.mainOf(tab))) void noteFileCompounds(tab).catch(() => {}); },
   autoSaveFailed: (tab, msg) => keeper.autoSaveFailed(tab, msg),
+  autoSaves: (tab) => keeper.autoOn(tab),
   written: (tab, ref) => keeper.written(tab, ref),
   canvasEdited: async (name, n) => {
     // (no Cancel: the file opens either way, so closing the window keeps PowerPoint's changes rather than throwing them away;
@@ -7776,6 +7786,7 @@ function enterTab(tab: Tab, opened: boolean): void {
   const onDrawingCanvas = !deck && !sheet && !words && !design && !siTab;
   canvasRibbon.show(onDrawingCanvas);
   if (!onDrawingCanvas) { labCalcPane?.close(); diagramPane?.hide(); }
+  chairPanel?.refreshSoon();
   problemsPlace.place();
   // another tab: back to Normal view
   if (sorterOn) {
@@ -8357,6 +8368,62 @@ slideCmts = new SlideComments($('#cmt-section'), $('#canvas-host'), {
   // the Comments pane is in the side panel: a new comment's card needs it unfolded
   reveal: () => { if (sideIsFolded()) command('fold-side'); },
 });
+
+chairPanel = new ChairPanel($('#chair-section'), {
+  // (a structure being drawn in a document or a cell is a drawing too)
+  doc: () => (['sheet', 'document', 'si'].includes(ws.active.mode) && !drawingOnTop() ? null : doc),
+  drawing: () => !['sheet', 'document', 'si'].includes(ws.active.mode) || drawingOnTop() || !!ws.pane,
+  // (a selected Newman projection stands for the bond it looks down)
+  selected: () => { const id = editor.selectedNewman(), link = id === null ? undefined : doc.shapes.get(id)?.newman?.link; return link ? new Set([link.front, link.back]) : editor.sel.bonds.size ? bondEnds(editor.sel) : editor.sel.atoms; },
+  prefs: chairPrefs,
+  last: () => editor.lastEdited,
+  save: () => { storeSettings(); scheduleAnalysis(true); },
+  told: () => scheduleAnalysis(true),
+  rs: (atom) => live.atom(atom) ?? undefined,
+  insert: insertChairs,
+  paint: (canvas, ring, chair, seen, mark) => paintDocBox(editor.drawnAside((page, m) => (seen.whole ? drawWholeRing(page, m, ring, chair, seen, newmanPrefs.look) : drawDownBond(page, m, ring, chair, seen, newmanPrefs.look, mark))), canvas, 140, 116, 5, 2.2),
+  bond: () => {
+    const link = editor.selectedNewman() !== null ? doc.shapes.get(editor.selectedNewman()!)?.newman?.link : undefined;
+    if (link) return [link.front, link.back];
+    const b = editor.sel.bonds.size === 1 && editor.sel.atoms.size <= 2 ? doc.bonds.get([...editor.sel.bonds][0]) : undefined;
+    return b ? [b.a1, b.a2] : null;
+  },
+  newman: (front, back) => { const b = [...doc.bonds.values()].find((x) => (x.a1 === front && x.a2 === back) || (x.a1 === back && x.a2 === front)); if (b) void newmanProjection(b.id, front); },
+  front: () => { if (sideIsFolded() || sideHiddenEmpty()) command('fold-side'); sideSections.show('chair-section'); },
+});
+
+/** The atoms selected, with the ends of the bonds selected. */
+function bondEnds(sel: { atoms: ReadonlySet<number>; bonds: ReadonlySet<number> }): Set<number> {
+  const out = new Set(sel.atoms);
+  for (const id of sel.bonds) { const b = doc.bonds.get(id); if (b) out.add(b.a1).add(b.a2); }
+  return out;
+}
+
+/** The chairs of a ring added to the drawing beside its structure, as structures of their own (one step to undo). */
+function insertChairs(ring: ChairRing, what: ChairInsert, of: { order: [number, number]; work: ChairWork; celsius: number; seen: ChairSeen }): void {
+  if (editor.structuresLocked) { flash(LOCKED_WHY, 6000); return; }
+  finishTyping();
+  const { order, work } = of, unit = conformerEnergyUnit(), diff = work.diff ?? 0;
+  const share = (c: number): string => percent(shareOf(c === 1 ? diff : -diff, of.celsius));
+  // (the change from the chair on the left to the one on the right)
+  const change = fromKcal(order[1] === 1 ? -diff : diff, unit), size = change.toFixed(unit === 'kcal/mol' ? 1 : 0);
+  // (a sum of low confidence says about how much, and no percentages)
+  const vague = work.confidence === 'low' && !work.measured;
+  const under = (c: number): TextRun[] => (vague ? [] : [{ text: share(c) }]);
+  const text = what === 'energies' ? {
+    under: [under(order[0]), under(order[1])] as [TextRun[], TextRun[]],
+    over: [{ text: 'Δ' }, { text: 'G', italic: true }, { text: `° ${vague ? '≈' : '='} ${Number(size) === 0 ? '0' : size.replace('-', '−')} ${unit}` }],
+  } : undefined;
+  const part = what === 'newman'
+    ? chairsWithNewman(doc, ring, order, of.seen, newmanPrefs, editor.fullMeasure(), (atom) => live.atom(atom) ?? undefined)
+    : chairsDrawing(doc, ring, what === 'stable' ? [diff > 0 ? 1 : 0] : order, editor.fullMeasure(), text)?.doc;
+  if (!part) { flash('These chairs can’t be drawn from this structure.', 6000); return; }
+  doc.edit('Insert Chair Conformations', () => {
+    editor.sel = insertDrawing(doc, part, pasteCentre(), 'Insert Chair Conformations', true);
+    editor.placeClear(placingPage(), true);
+  });
+  editor.changed();
+}
 
 // ---------------------------------------------------------------- Design mode
 
@@ -13193,6 +13260,7 @@ function editCellStructure(contents: Contents | null, title: string, done: (c: C
   // (what it is drawn from, a handwritten structure's ink, stays in view at its left)
   $('#structure-beside').replaceChildren(...(beside ? [beside] : []));
   $('#structure-beside').hidden = !beside;
+  chairPanel?.refreshSoon();
   document.body.classList.toggle('drawing-beside', !!beside);
   $('#structure-bar').hidden = false;
   if (ws.active.mode === 'sheet' || ws.active.mode === 'si' || boxed) setStructureSize(0);
@@ -13314,6 +13382,7 @@ function finishCellStructure(keep: boolean): void {
   if (ws.pane) { resize(); renderer.repaintAll(); }
   showSheetParts();
   refreshKeys();
+  chairPanel?.refreshSoon();
   if (sheet) setHint(SHEET_HINT);
   if (words) setHint(DOC_HINT);
   e.done(result);
@@ -14758,7 +14827,7 @@ async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string, th
   if (p && siWebStates.has(p)) return saveSiWeb(tab, how, false);
   const st = p ? siFileStates.get(p) : undefined;
   if (!p || !st) { if (how === 'saved') flash(siNoSaveWhy(), 6000); return false; }
-  const auto = how === 'autosaved', isOff = (): boolean => auto && (!!st.discarded || ws.discardChosen(tab) || saveQuestionOpen());
+  const auto = how === 'autosaved', isOff = (): boolean => auto && (!siAutoSaveOn(tab) || !!st.autoPaused || !!st.discarded || ws.discardChosen(tab) || saveQuestionOpen());
   // (AutoSave has its turn again: nothing waits behind a save under way for it)
   if (auto && ws.saves.isSaving(tab)) return false;
   // (an earlier save to the project's own file, whose drive answers again, waits only for a Save As without the history that
@@ -14844,6 +14913,7 @@ function siPackWay(tab: Tab, p: SiProjectT, st: SiFileState, how: SaveHow, file:
   let all = true, changes = 0, onlyOver = o.over, skip: string[] = [];
   return {
     prepare: async ({ drive, isCurrent }) => {
+      const was = { stamp: st.stamp, unknown: st.stampUnknown };
       // what is being typed is written to the working copy first
       all = await siTyped(p, (typed) => drive(typed));
       // (an AutoSave already running when the Save Changes question opened or Don't Save was chosen stops before writing)
@@ -14871,7 +14941,9 @@ function siPackWay(tab: Tab, p: SiProjectT, st: SiFileState, how: SaveHow, file:
         // (a recovered project with no stamp of its file, or one whose stamp couldn't be read while it
         // may still be there: it may have changed since, so asked once, as for a change seen; a file
         // gone pauses AutoSave rather than recreating it, while saving by hand recreates it)
-        const seen = savedOverCheck(st.stamp, !!st.stampUnknown, now, missing), unknown = seen === 'unknown';
+        // (a late Save As that landed during the look gave the project another file, whose stamp says nothing of this one)
+        const of = p.file === file ? { stamp: st.stamp, unknown: st.stampUnknown } : was;
+        const seen = savedOverCheck(of.stamp, !!of.unknown, now, missing), unknown = seen === 'unknown';
         if (seen === 'missing') {
           if (how === 'autosaved') {
             if (!st.autoPaused) flash(`${baseName(file)} is no longer on disk, so AutoSave stopped for it. Save (Ctrl+S) recreates it, or File ▸ Save As saves it elsewhere.`, 10000);
@@ -14958,10 +15030,6 @@ function siPackWay(tab: Tab, p: SiProjectT, st: SiFileState, how: SaveHow, file:
 
 /** Whether the tab of an SI project is closed, or about to be: `closed` is said only once the saves it waits for are done. */
 const siGone = (tab: Tab, st: SiFileState): boolean => !!st.closed || !!st.discarded || !ws.tabs.includes(tab);
-/** Until no save of an SI project is being written (one may start as another ends). */
-async function siSavesDone(st: { saving: Promise<boolean> | null }): Promise<void> {
-  while (st.saving) await st.saving.catch(() => false);
-}
 /** Project ▸ Reload Project for a project file: its tab closed and the file opened again (unsaved changes dropped, once agreed). */
 async function reloadSiFile(p: SiProjectT): Promise<void> {
   if (siWebStates.has(p)) return reloadSiWeb(p);
@@ -15006,7 +15074,7 @@ async function reloadSiFile(p: SiProjectT): Promise<void> {
     if (gone !== false) { st.autoPaused = paused; await showError(`${baseName(file)} is not there now, so the project was left as it is.`); return; }
     // (committed while the file was looked for: asked about rather than dropped with the rest)
     // (what is being typed goes into the project first, so it is counted among them)
-    if ((await reloadSettled(st, p, made, baseName(file), settle, isLeft)) === null) { st.autoPaused = paused; return; }
+    if (!(await reloadSettled(st, p, made, baseName(file), settle, isLeft))) { st.autoPaused = paused; return; }
     const had = st.counter.saved;
     st.discarded = true;
     st.counter.saved = st.counter.changes;
@@ -15034,16 +15102,15 @@ async function reloadSiFile(p: SiProjectT): Promise<void> {
   // being typed written into the project first so that it is counted among them)
   // (a save asked for while that question was up finishes first, and one to another file leaves
   // this reload behind; anything committed while it waited is asked about in its turn)
-  if ((await reloadSettled(st, p, made, baseName(file), settle, isLeft)) === null) { st.autoPaused = paused; await files.discard(w).catch(() => {}); return; }
+  const isStill = await reloadSettled(st, p, made, baseName(file), settle, isLeft, tab, async () => {
   // (and a save to this very file that finished while it was read: what was unpacked is from before
   // that save, so reloading it would put the project back as it was before)
-  const after = await inTime(stampOf({ kind: 'path', path: file }), ANSWER_MS, noAnswer).catch(() => undefined);
-  if (after === undefined || !sameStamp(stamp, after)) {
-    st.autoPaused = paused;
-    await files.discard(w).catch(() => {});
+    const after = await inTime(stampOf({ kind: 'path', path: file }), ANSWER_MS, noAnswer).catch(() => undefined);
+    if (after !== undefined && sameStamp(stamp, after)) return true;
     await showError(after === undefined ? noAnswer : `${baseName(file)} was saved again while it was being reloaded, so the project was left as it is. Reload Project reads the version that was saved.`);
-    return;
-  }
+    return false;
+  });
+  if (!isStill) { st.autoPaused = paused; await files.discard(w).catch(() => {}); return; }
   const saved = st.counter.saved;
   st.discarded = true;
   // (closed without asking again: the changes were dropped above)
@@ -15056,10 +15123,11 @@ async function reloadSiFile(p: SiProjectT): Promise<void> {
 /**
  * Wait for the saves a reload must not step on, asking in their turn about any changes committed
  * while it waited: the question asked before the read was about the changes there were then, and a
- * save or an edit can come in while this one settles. The number of changes it is now safe to
- * discard, or null to leave the project as it is (Cancel, the tab closed, or another file now).
+ * save or an edit can come in while this one settles, or during `last`, the last look at the file.
+ * True once what there is may be discarded; false leaves the project as it is (Cancel, the tab
+ * closed, or another file now).
  */
-async function reloadSettled(st: { counter: ChangeCounterT; closed?: boolean }, p: SiProjectT, made: number, name: string, settle: () => Promise<void>, left: () => boolean): Promise<number | null> {
+async function reloadSettled(st: { counter: ChangeCounterT; closed?: boolean }, p: SiProjectT, made: number, name: string, settle: () => Promise<void>, left: () => boolean, tab?: Tab, last?: () => Promise<boolean>): Promise<boolean> {
   let seen = made;
   // (a few rounds: each one settles the saves and asks about what came in during the last. Someone
   // typing without pause is told, rather than kept waiting while their work is dropped)
@@ -15067,16 +15135,21 @@ async function reloadSettled(st: { counter: ChangeCounterT; closed?: boolean }, 
     // (what is being typed goes into the project first, so it is counted among the changes)
     await siMode?.saved(p).catch(() => {});
     if (st.counter.changes !== seen) {
-      if (!(await dropChangesSince(name))) return null;
+      if (!(await dropChangesSince(name))) return false;
       seen = st.counter.changes;
     }
     await settle();
-    if (st.closed || left()) return null;
+    if (st.closed || left()) return false;
     await siMode?.saved(p).catch(() => {});
-    if (st.counter.changes === seen) return seen;
+    if (st.counter.changes !== seen) continue;
+    // (the last look at the file waits on its drive: what was changed or saved meanwhile goes another round)
+    const savedAt = tab?.savedAt;
+    if (last && (!(await last()) || st.closed || left())) return false;
+    await siMode?.saved(p).catch(() => {});
+    if (st.counter.changes === seen && tab?.savedAt === savedAt) return true;
   }
   await showError(`${name} is being changed as it is reloaded, so the project was left as it is. Try Reload Project again when the project is quiet.`);
-  return null;
+  return false;
 }
 
 /**
@@ -15195,7 +15268,7 @@ setInterval(() => {
   lookForSiChanges();
   const due = siAutoClock.due(tabs.map((t) => {
     const st = siFileStates.get(t.si!) ?? siWebStates.get(t.si!)!;
-    return { id: t.id, token: st.counter.changes, dirty: st.counter.dirty, on: siAutoSaveOn(t) && !st.autoPaused && !(siWebStates.get(t.si!)?.saving ?? ws.saves.isSaving(t)) };
+    return { id: t.id, token: st.counter.changes, dirty: st.counter.dirty, on: siAutoSaveOn(t) && !st.autoPaused && !ws.saves.isSaving(t) };
   }), Date.now(), keepPrefs.autoSaveSeconds * 1000);
   for (const id of due) {
     const t = ws.tabs.find((x) => x.id === id);
@@ -15306,15 +15379,14 @@ if (import.meta.env.DEV) (window as unknown as { openMemorySi?: typeof openMemor
 
 /** An SI project the web version holds in memory, and where Save puts it. */
 interface SiWebState {
-  /** Since when its file is being written (onDrive). */
-  busySince?: number;
+  /** Its tab, whose saves these are. */
+  tab?: Tab;
   folder: MemoryFolderT;
   counter: ChangeCounterT;
   /** The file it saves to: a handle (Chrome and Edge), or none (Save downloads it, or asks where first). */
   ref: FileRef;
   /** The file as it was when opened or last saved here (to tell when it was changed elsewhere). */
   stamp: FileStamp | null;
-  saving: Promise<boolean> | null;
   /** AutoSave is looking whether its file's drive answers. */
   isLooking?: boolean;
   /** When that drive last didn't answer AutoSave, which has said so. */
@@ -15323,8 +15395,12 @@ interface SiWebState {
   lastWrite?: object;
   /** The name the save under way writes. */
   savingName?: string;
-  /** A file is being chosen, or was and isn't written yet: the browser empties it as it is chosen, so no other save begins until it is. */
+  /** A file is being chosen: the browser empties it as it is, so no other save begins until its own is asked for. */
   isPicking?: boolean;
+  /** Resolves once the file being chosen is, or none was. */
+  picked?: Promise<void>;
+  /** How often the project's own file was chosen for Save As: the browser empties a file as it is chosen. */
+  ownPicks?: number;
   discarded: boolean;
   autoPaused: boolean;
   /** Only a save by hand lets AutoSave go on (reopened from a recovery copy), not AutoSave switched off and on. */
@@ -15410,7 +15486,7 @@ async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, c
   // (who made a flag, a comment or a deletion: the desktop app uses the computer's user name; a browser, the name in Edit ▸ Settings)
   project.authorName = reviewAuthor;
   const fileName = projectFile ? name : create !== undefined ? name : asSiFile(name);
-  const st: SiWebState = { folder, counter, ref: projectFile ? ref : { kind: 'none' }, stamp: projectFile ? (stamp !== undefined ? stamp : await stampOf(ref)) : null, saving: null, discarded: false, autoPaused: false, recoveryId: recoveryId ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, copied: -1, name: fileName };
+  const st: SiWebState = { folder, counter, ref: projectFile ? ref : { kind: 'none' }, stamp: projectFile ? (stamp !== undefined ? stamp : await stampOf(ref)) : null, discarded: false, autoPaused: false, recoveryId: recoveryId ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, copied: -1, name: fileName };
   holdRecovery(st.recoveryId);
   // (what opening changed, the Spectra section added, is part of what the file holds; a new project or a zip isn't saved yet)
   counter.saved = projectFile && !unsaved ? counter.changes : -1;
@@ -15421,6 +15497,7 @@ async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, c
   counter.onChange = () => { const t = siTabOf(project); if (t) ws.noteChange(t); };
   await loadSiMode();
   const tab = ws.openSi(project);
+  st.tab = tab;
   tab.name = fileName;
   tab.ref = st.ref;
   ws.noteChange(tab);
@@ -15461,8 +15538,6 @@ function siWebSaveName(tab: Tab, st: SiWebState): string {
   return stem ? `${stem}.${CHEMSI.extension}` : st.name;
 }
 
-/** How long Save As in the browser waits for a save under way before its window: within the few seconds that a click lets a page show one. */
-const PICK_WAIT_MS = 2000;
 /** How long AutoSave in the browser leaves a drive that didn't answer alone (each look that isn't answered stays with the browser). */
 const LOOK_AGAIN_MS = 60_000;
 /** Said of a web SI project whose save hasn't ended. */
@@ -15471,215 +15546,241 @@ const webSlowNote = (name: string): string => `${name} is still being saved. If 
 /** readWebStamp for a drive that may have stopped answering: a file that can't be looked at, not one known to be gone. */
 const webStampSoon = (handle: Parameters<typeof readWebStamp>[0]): Promise<Awaited<ReturnType<typeof readWebStamp>> & { isSilent?: boolean }> => inTime(readWebStamp(handle), ANSWER_MS, '').catch(() => ({ now: null, missing: false, isSilent: true }));
 
-/** Save an SI project the web version holds (`as`: File ▸ Save As, asking where first, `another`: offering another name than its own). */
+/**
+ * Save an SI project the web version holds (`as`: File ▸ Save As, asking where first, `another`: offering another name than its own).
+ * Through ws.saves, as every save (keep/saves.ts): one at a time, and none waits without end for a drive that doesn't answer.
+ */
 async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): Promise<boolean> {
-  const p = tab.si!;
-  const st = siWebStates.get(p)!;
-  if (p.readOnly && !as) { if (how === 'saved') flash('This SI project is open read-only: File ▸ Save As saves a copy.', 6000); return false; }
-  if (how === 'autosaved' && (st.ref.kind !== 'handle' || !st.counter.dirty || st.saving || st.isPicking)) return !st.counter.dirty;
-  if (st.isPicking) { flash(webSlowNote(siWebSaveName(tab, st)), 12000); return false; }
+  const p = tab.si!, st = siWebStates.get(p)!, auto = how === 'autosaved';
+  if (p.readOnly && !as) { if (!auto) flash('This SI project is open read-only: File ▸ Save As saves a copy.', 6000); return false; }
+  if (auto && (st.ref.kind !== 'handle' || !st.counter.dirty || ws.saves.isSaving(tab) || st.isPicking)) return !st.counter.dirty;
+  if (st.isPicking) { flash(`A file is being chosen for ${siWebSaveName(tab, st)}: save again once it is.`, 7000); return false; }
+  const isClosed = (): boolean => siWebStates.get(p) !== st || !ws.tabs.includes(tab);
+  /** Nothing is written for a project closed or given up on (but to a file chosen for it, which the browser has emptied); nor by AutoSave once it was switched off or paused, or under a question about saving. */
+  const isOff = (): boolean => !chosen && (!!st.discarded || isClosed() || ws.discardChosen(tab) || (auto && (!siAutoSaveOn(tab) || st.autoPaused || saveQuestionOpen())));
+  const isOwnFile = async (handle: FileHandle): Promise<boolean> => st.ref.kind === 'handle' && maybeSame(st.ref.handle, handle);
+  /** Whether the project's own file was chosen for a Save As since this save was asked for: emptied by that, not changed by another program, and that Save As writes it. */
+  const picks = st.ownPicks ?? 0, isChosenOver = async (): Promise<boolean> => { await st.picked; return (st.ownPicks ?? 0) !== picks; };
   // where it goes (nothing awaited before the dialog or the browser's question: they show only straight after the click)
-  let ref = st.ref;
-  let name = siWebSaveName(tab, st);
-  let asked = false;
-  let replaced: Tab[] = [];
-  let end: (() => void) | null = null;
+  let ref = st.ref, name = siWebSaveName(tab, st), replaced: Tab[] = [], end: (() => void) | null = null;
   // (the file chosen, as it was then: what another program saves there from here on isn't written over)
   let chosen: Awaited<ReturnType<typeof readWebStamp>> | null = null, isOwn = false;
   // (in Chrome and Edge, a file that came without a handle, dropped on the window say, is saved where the person picks, and then back to it)
-  if (as || (ref.kind === 'none' && canSaveBack())) {
-    // (the browser empties a file as it is chosen: none is chosen behind a save that may go on for long, which would leave it empty. A short wait: the browser shows its window only soon after the click)
-    for (const until = Date.now() + PICK_WAIT_MS; st.saving && Date.now() < until;) await within(st.saving, until - Date.now()); // bounded: PICK_WAIT_MS
-    if (st.saving || st.isPicking) { flash(isStuck(st) ? webSlowNote(st.savingName ?? name) : `${st.savingName ?? name} is still being saved. Once it is, choose Save As again.`, 12000); return false; }
+  const asked = as || (ref.kind === 'none' && canSaveBack());
+  if (asked) {
+    let done = (): void => {};
     st.isPicking = true;
-    const target = await saveFileDialog((another ? freeName(name, [name, ...ws.namesOpen]) : name).replace(/\.[^.]*$/, '') + '.' + CHEMSI.extension, CHEMSI).catch(async (e) => { await showError(String(e)); return null; });
-    if (!target) { st.isPicking = false; return false; }
-    // (a file open in another tab: that one keeps its contents, and is asked about after this save. A read-only project saved as a copy over its own file too: the tab doesn't become the copy, so its file is gone)
-    if (target.ref.kind === 'handle') {
-      const taken = await ws.takeHandle(target.ref.handle, p.readOnly ? undefined : tab).catch(async (e) => { await showError(`Could not save ${target.name}: ${e instanceof Error ? e.message : String(e)}`); return null; });
-      if (!taken) { st.isPicking = false; return false; }
-      ({ replaced, end } = taken);
-      chosen = await webStampSoon(target.ref.handle);
-      // (its own file, emptied by now: the project is unsaved if this save fails)
-      if (st.ref.kind === 'handle' && await sameFile(st.ref.handle, target.ref.handle).catch(() => false)) {
-        isOwn = true;
-        st.counter.saved = st.counter.changes - 1;
-        st.copied = -1;
-        st.stamp = await inTime(stampOf(st.ref), ANSWER_MS, '').catch(() => null);
-        ws.noteChange(tab);
-        if (keepPrefs.recoveryMinutes > 0) void copySiWeb(tab);
+    st.picked = new Promise((r) => { done = r; });
+    try {
+      // (another name than its own file's while that one still waits for its drive: it can't be written to yet, and is emptied as it is chosen)
+      const target = await saveFileDialog((another || ws.saves.hasLate(tab) ? freeName(name, [name, ...ws.namesOpen]) : name).replace(/\.[^.]*$/, '') + '.' + CHEMSI.extension, CHEMSI).catch(async (e) => { await showError(String(e)); return null; });
+      if (!target) return false;
+      ref = target.ref;
+      name = /\.chemsi$/i.test(target.name) ? target.name : `${target.name}.${CHEMSI.extension}`;
+      // (a file open in another tab: that one keeps its contents, and is asked about after this save. A read-only project saved as a copy over its own file too: the tab doesn't become the copy, so its file is gone)
+      if (ref.kind === 'handle') {
+        const { handle } = ref, taken = await ws.takeHandle(handle, p.readOnly ? undefined : tab).catch(async (e) => { await showError(`Could not save ${target.name}: ${e instanceof Error ? e.message : String(e)}`); return null; });
+        if (!taken) return false;
+        ({ replaced, end } = taken);
+        chosen = await webStampSoon(handle);
+        // (its own file, emptied by now as the browser empties a file as it is chosen: the project is unsaved if this save fails)
+        if (await isOwnFile(handle)) {
+          isOwn = true;
+          st.ownPicks = picks + 1;
+          st.counter.saved = st.counter.changes - 1;
+          st.copied = -1;
+          st.stamp = await inTime(stampOf(st.ref), ANSWER_MS, '').catch(() => null);
+          ws.noteChange(tab);
+          if (keepPrefs.recoveryMinutes > 0) void copySiWeb(tab);
+        }
       }
-    }
-    asked = true;
-    ref = target.ref;
-    name = /\.chemsi$/i.test(target.name) ? target.name : `${target.name}.${CHEMSI.extension}`;
-  } else if (ref.kind === 'handle' && !(await mayWrite(ref.handle, how === 'saved'))) {
-    if (how === 'autosaved') {
+    } finally { st.isPicking = false; done(); }
+  } else if (ref.kind === 'handle' && !(await mayWrite(ref.handle, !auto))) {
+    if (auto) {
       if (!st.autoPaused) flash(`AutoSave is waiting for the browser to let it write to ${name}: press Ctrl+S once and allow it.`, 10000);
       st.autoPaused = true;
     } else flash(`The browser didn’t allow saving to ${name}. File ▸ Save As saves it elsewhere.`, 8000);
     return false;
   }
   // (AutoSave looks first whether the drive answers, with no save counted as under way, so that Save and Save As don't wait for it. While it doesn't, AutoSave tries again by itself)
-  if (how === 'autosaved' && ref.kind === 'handle') {
+  if (auto && ref.kind === 'handle') {
     if (st.isLooking || (st.silentAt !== undefined && Date.now() - st.silentAt < LOOK_AGAIN_MS)) return false;
     st.isLooking = true;
     const { isSilent } = await webStampSoon(ref.handle).finally(() => { st.isLooking = false; });
-    // (saved, saved elsewhere or closed meanwhile)
-    if (st.ref !== ref || !st.counter.dirty || siWebStates.get(p) !== st || st.discarded) return !st.counter.dirty;
+    // (saved, saved elsewhere, switched off or closed meanwhile, or another save or a file being chosen came first)
+    if (st.ref !== ref || !st.counter.dirty || st.isPicking || ws.saves.isSaving(tab) || isOff()) return !st.counter.dirty;
     if (isSilent && st.silentAt === undefined) flash(`AutoSave is waiting for ${name}: the drive it is on isn’t answering. File ▸ Save As keeps your work somewhere else.`, 10000);
     st.silentAt = isSilent ? Date.now() : undefined;
     if (isSilent) return false;
   }
-  while (st.saving) if (await unlessStuck(st.saving.catch(() => false), () => isStuck(st)) === null) {
-    end?.(); if (asked) st.isPicking = false; flash(webSlowNote(st.savingName ?? name), 12000); if (replaced.length) await ws.askReplaced(replaced); return false;
-  }
-  // (a file was chosen while the browser asked about this one: that save goes first, as its file is empty by now)
-  if (!asked && st.isPicking) return false;
-  // (saved, or closed, by the save waited for)
-  if (how === 'autosaved' && (!st.counter.dirty || siWebStates.get(p) !== st)) return !st.counter.dirty;
-  // (AutoSave paused while the browser was asked, by Reload Project's question say: nothing is saved)
-  if (how === 'autosaved' && st.autoPaused) return !st.counter.dirty;
-  if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
-  // (a save waited for may have been a Save As: a plain save goes where the project saves to now)
-  if (!asked) { ref = st.ref; name = siWebSaveName(tab, st); }
-  // (its file was replaced by another tab's Save As meanwhile: that asks what to do with this one)
-  if (!asked && ref.kind === 'none' && canSaveBack()) return false;
-  const fresh = asked;
-  const run = (async (): Promise<boolean | 'save-as'> => {
-    // (the project's own file, as it is once its saves under way are over)
-    if (isOwn && ref.kind === 'handle') chosen = await webStampSoon(ref.handle);
-    // what is being typed is written to the project first
-    const all = await siTyped(p, (typed) => typed);
-    if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
-    // changed elsewhere since it was opened or saved here (OneDrive brought someone else's save, say)?
-    // (what the file was as this save looked at it, to look at again before it is written: the pack
-    // of a large project takes a while, and a change that arrives in it is not written over)
-    let checked: FileStamp | null | undefined;
-    // (whether nothing was there before the pack: a file that appears while it packs is another
-    // program's, and is not written over either)
-    let wasMissing = false;
-    if (!fresh && ref.kind === 'handle') {
-      const { now, missing, isSilent } = await webStampSoon(ref.handle);
-      if (isSilent && how === 'autosaved') return false;
-      checked = now;
-      wasMissing = missing === true;
-      // (a stamp that couldn't be read at open, after the last save or now: the file may have changed since, so asked, as the desktop app does)
-      const seen = webSavedOverCheck(st.stamp, now, missing);
-      if (seen) {
-        const unknown = seen === 'unknown';
-        if (how === 'autosaved') {
-          if (!st.autoPaused) flash(unknown ? `${name} may have been changed somewhere else since it was opened here, so AutoSave stopped for it. Save (Ctrl+S) to choose what to keep.` : `${name} was changed somewhere else since it was opened here, so AutoSave stopped for it. Save (Ctrl+S) to choose what to keep.`, 10000);
-          st.autoPaused = true;
-          return false;
-        }
-        const pick = await askChoice('SI Project Changed Elsewhere', unknown ? `${name} may have been saved somewhere else (another computer, or OneDrive bringing someone's changes) since it was opened here. Saving now replaces anything saved there with yours.` : `${name} was saved somewhere else (another computer, or OneDrive bringing someone's changes) since it was opened here. Saving now replaces those changes with yours.`, [
-          { value: 'copy', label: 'Save As…', primary: true },
-          { value: 'replace', label: 'Replace It' },
-          { value: 'cancel', label: 'Cancel' },
-        ], 'cancel', 'Save As keeps both: yours in a new file, theirs in its original location. Open theirs afterward to compare.');
-        if (pick === 'cancel') return false;
-        if (pick === 'copy') return 'save-as' as const;
+  /** What its file was when this save's turn came. */
+  let was: FileStamp | null = null;
+  let all = true, changes = 0, ok = false, instead = false, isBack = false;
+  const letGo = (): void => { end?.(); end = null; };
+  const saveAs = (): void => { if (isBack) void saveSiWeb(tab, 'saved', true); else instead = true; };
+  // (what it waits behind can take long too: said once)
+  const waiting = auto ? undefined : setTimeout(() => flash(webSlowNote(name), 12000), ANSWER_MS);
+  const got = await ws.saves.save({
+    // (a read-only project's copy is the person's own: this tab stays as it is)
+    owner: tab, isAside: p.readOnly,
+    // (once the saves before it are over)
+    ref: () => {
+      clearTimeout(waiting);
+      if (!chosen && isClosed()) return null;
+      if (auto && (!st.counter.dirty || isOff())) { ok = !st.counter.dirty; return null; }
+      // (a save waited for may have been a Save As: a plain save goes where the project saves to now)
+      if (!asked) { ref = st.ref; was = st.stamp; name = siWebSaveName(tab, st); }
+      // (its file was replaced by another tab's Save As meanwhile: that asks what to do with this one)
+      return !asked && ref.kind === 'none' && canSaveBack() ? null : ref;
+    },
+    prepare: async ({ drive, isCurrent }) => {
+      const look = (handle: FileHandle): ReturnType<typeof webStampSoon> => drive(webStampSoon(handle));
+      // (the project's own file, or one an earlier save gave it meanwhile, as it is once its saves under way are over)
+      if (chosen && ref.kind === 'handle' && (isOwn || await isOwnFile(ref.handle))) {
+        chosen = await look(ref.handle);
+        // (written by that save, and emptied as it was chosen after)
+        if (!isOwn && !p.readOnly && !chosen.now?.size) { st.counter.saved = st.counter.changes - 1; ws.noteChange(tab); }
       }
-    }
-    const changes = st.counter.changes;
-    let data: Uint8Array;
-    try {
-      if (how === 'saved' && st.folder.files.size > 300) { flash(`Saving ${name}…`, 15000); await new Promise((r) => setTimeout(r, 50)); }
-      data = await packWeb(st);
-      if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
+      // what is being typed is written to the project first
+      all = await siTyped(p, (typed) => drive(typed));
+      if (isOff()) return null;
+      // changed elsewhere since it was opened or saved here (OneDrive brought someone else's save, say)?
+      // (what the file was as this save looked at it, to look at again before it is written: the pack
+      // of a large project takes a while, and a change that arrives in it is not written over)
+      let checked: FileStamp | null | undefined;
+      // (whether nothing was there before the pack: a file that appears while it packs is another
+      // program's, and is not written over either)
+      let wasMissing = false;
+      if (!asked && ref.kind === 'handle') {
+        const { now, missing, isSilent } = await look(ref.handle);
+        if (!isCurrent() || (isSilent && auto) || isOff()) return null;
+        checked = now;
+        wasMissing = missing === true;
+        // (a stamp that couldn't be read at open, after the last save or now: the file may have changed since, so asked, as the desktop app does)
+        // (a late Save As that landed during the look gave the project another file, whose stamp says nothing of this one)
+        const seen = webSavedOverCheck(st.ref === ref ? st.stamp : was, now, missing);
+        if (seen) {
+          if (await isChosenOver()) return null;
+          const unknown = seen === 'unknown';
+          if (auto) {
+            if (!st.autoPaused) flash(unknown ? `${name} may have been changed somewhere else since it was opened here, so AutoSave stopped for it. Save (Ctrl+S) to choose what to keep.` : `${name} was changed somewhere else since it was opened here, so AutoSave stopped for it. Save (Ctrl+S) to choose what to keep.`, 10000);
+            st.autoPaused = true;
+            return null;
+          }
+          const pick = await askChoice('SI Project Changed Elsewhere', unknown ? `${name} may have been saved somewhere else (another computer, or OneDrive bringing someone's changes) since it was opened here. Saving now replaces anything saved there with yours.` : `${name} was saved somewhere else (another computer, or OneDrive bringing someone's changes) since it was opened here. Saving now replaces those changes with yours.`, [
+            { value: 'copy', label: 'Save As…', primary: true },
+            { value: 'replace', label: 'Replace It' },
+            { value: 'cancel', label: 'Cancel' },
+          ], 'cancel', 'Save As keeps both: yours in a new file, theirs in its original location. Open theirs afterward to compare.');
+          if (pick === 'cancel' || !isCurrent()) return null;
+          if (pick === 'copy') { saveAs(); return null; }
+        }
+      }
+      changes = st.counter.changes;
+      if (!auto && st.folder.files.size > 300) { flash(`Saving ${name}…`, 15000); await new Promise((r) => setTimeout(r, 50)); }
+      const data = await packWeb(st);
+      if (isOff()) return null;
       // (changed while this save packed: nothing is written over it, as the desktop app's save
       // refuses the file it was not told it could replace)
       // (one that could not be read before the pack says nothing about a change in it: that was asked about already)
       // (a file that was not there before the pack is looked at again as well: one that appeared
       // meanwhile belongs to whoever wrote it)
-      const look = (checked || wasMissing) && ref.kind === 'handle' ? await webStampSoon(ref.handle) : null, since = look?.now ?? null;
-      if (look?.isSilent && how === 'autosaved') return false;
+      const then = (checked || wasMissing) && ref.kind === 'handle' ? await look(ref.handle) : null, since = then?.now ?? null;
+      if (then?.isSilent && auto) return null;
       // (exactly as it was, time and size: two files of one size written within a second of each
       // other are not the same file, and the one found now is not this save's to replace)
-      const same = checked && since ? checked.size === since.size && checked.modified === since.modified : !checked && !since && look?.missing !== false;
+      const same = checked && since ? checked.size === since.size && checked.modified === since.modified : !checked && !since && then?.missing !== false;
       if ((checked || wasMissing) && ref.kind === 'handle' && !same) {
+        if (await isChosenOver() || isOff()) return null;
         const msg = wasMissing && since ? `${name} was written by something else while it was being saved, so nothing was saved over it.`
-          : !since ? look?.missing === false ? `${name} could not be read just now, so nothing was saved over it.` : `${name} was deleted or moved while it was being saved, so nothing was saved there.`
+          : !since ? then?.missing === false ? `${name} could not be read just now, so nothing was saved over it.` : `${name} was deleted or moved while it was being saved, so nothing was saved there.`
             : `${name} was changed somewhere else while it was being saved, so nothing was saved over it.`;
         // (Save As is already choosing a name: it is not told to press Ctrl+S, which saves to the project's own file)
         const again = as ? 'File ▸ Save As keeps them: choose a name again.' : !since ? 'Your changes are kept: File ▸ Save As saves them somewhere else.' : 'Your changes are kept: Save (Ctrl+S) again to choose what to keep, or File ▸ Save As to save them elsewhere.';
-        if (how === 'autosaved') { if (!st.autoPaused) flash(`${msg} AutoSave stopped for it; your changes are kept, and Save (Ctrl+S) asks what to keep.`, 10000); st.autoPaused = true; }
+        if (auto) { if (!st.autoPaused) flash(`${msg} AutoSave stopped for it; your changes are kept, and Save (Ctrl+S) asks what to keep.`, 10000); st.autoPaused = true; }
         else await showError(`${msg} ${again}`);
         // (as the desktop app's save says it: si_file.rs put_packed refuses the file it was not told it could replace)
-        return false;
+        return null;
       }
       // (and the file chosen in the dialog, which this save was told it could replace)
-      const at = chosen && ref.kind === 'handle' ? await webStampSoon(ref.handle) : null;
-      if (at && !at.now && at.missing === false) { await showError(`${name} could not be read just now, so nothing was saved over it: another program may be saving there. Try again, or choose another name.`); return false; }
+      const at = chosen && ref.kind === 'handle' ? await look(ref.handle) : null;
+      if (at && !at.now && at.missing === false) { await showError(`${name} could not be read just now, so nothing was saved over it: another program may be saving there. Try again, or choose another name.`); return null; }
       // (the browser empties the file as it is chosen: one still empty has nothing to lose, whatever its time)
-      if (chosen && at?.now?.size && webSavedOverCheck(chosen.now, at.now)) { await showError(`${name} ${chosen.now ? 'was changed by another program just now' : 'could not be read as it was chosen'}, so nothing was saved over it. Try again, or choose another name.`); return false; }
-      // (and once more, right before it is written: the reads above waited on the disk, and Don't
-      // Save or a tab closed in between means these changes are no longer the person's to save)
-      if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
-      await onDrive(st, writeFile(ref, name, data, CHEMSI), how === 'saved' ? () => flash(webSlowNote(name), 12000) : undefined);
-    } catch (e) {
-      const msg = `${name} could not be saved: ${e instanceof Error ? e.message : String(e)}`;
-      if (how === 'autosaved') { if (!st.autoPaused) flash(`${msg}. AutoSave stopped for it; your changes are kept, and Save (Ctrl+S) tries again.`, 10000); st.autoPaused = true; }
-      else await showError(`${msg}. Your changes are kept: try again, or File ▸ Save As to save them elsewhere.`);
-      return false;
-    }
-    const written = st.lastWrite = {};
-    st.silentAt = undefined;
-    st.autoPaused = st.untilSaved = false;
-    // (a read-only project's copy is the person's own: this tab stays as it is)
-    // (what was changed before it was made read-only is in the copy: closing the tab no longer asks to save it)
-    if (p.readOnly) {
+      if (chosen && at?.now?.size && webSavedOverCheck(chosen.now, at.now)) { await showError(`${name} ${chosen.now ? 'was changed by another program just now' : 'could not be read as it was chosen'}, so nothing was saved over it. Try again, or choose another name.`); return null; }
+      // (and once more, right before it is written: the reads above waited on the disk, and AutoSave switched
+      // off, Don't Save or a tab closed in between means these changes are no longer its to save)
+      if (isOff() || !isCurrent()) return null;
+      // (what is asked for last counts: a Save As that still waits for its drive is given up)
+      if (!p.readOnly) ws.saves.giveUp(tab, [ref, st.ref]);
+      st.savingName = name;
+      return data;
+    },
+    write: async (data) => { await writeFile(ref, name, data, CHEMSI); return data; },
+    apply: async (data, { isCurrent }) => {
+      const written = st.lastWrite = {};
+      st.silentAt = undefined;
+      st.autoPaused = st.untilSaved = false;
       st.counter.saved = changes;
       if (!st.counter.dirty) void siWebKept().then((k) => k.remove(`si-recovery/${st.recoveryId}`)).catch(() => {});
+      ok = true;
+      // (its tab was closed meanwhile: the file has the project, and nothing else is left to change)
+      if (isClosed()) { flash(`Saved ${name}`, 3500); return; }
+      // (what was changed before it was made read-only is in the copy: closing the tab no longer asks to save it)
+      if (p.readOnly) {
+        ws.noteChange(tab);
+        renderTabs();
+        updateTitle();
+        if (!all) siNotAll(p, st, name, how);
+        else flash(`Saved a copy as ${name}. Open it to edit it (this tab stays read-only).`, 8000);
+        // (the copy is a project file like any other: said when this web version could not open it again)
+        if (!auto) { const tooBig = await webTooBig(st, data); if (tooBig) flash(tooBig.warning, 15000); }
+        return;
+      }
+      st.copied = -1;
+      if (ref !== st.ref || p.fileName !== name) {
+        // (the tab keeps the project's title when one was typed; one still showing the file's name follows it)
+        if (tab.name === st.name) tab.name = name;
+        st.ref = ref;
+        st.name = name;
+        tab.ref = ref;
+        p.fileName = name;
+        if (ref.kind === 'handle' && canKeepHandles()) void keepHandle(ref.handle, recentFiles).then(rememberFile, () => {});
+      }
+      let isUnread = false;
+      const stamp = await inTime(stampOf(ref), ANSWER_MS, '').catch(() => { isUnread = true; return null; });
+      // (its file was replaced by another tab's Save As meanwhile: that asks what to do with this one)
+      if (!isCurrent()) return;
+      st.stamp = stamp;
+      // (a drive that answers later is asked whether the file is still what this save wrote: without that the next save asks whether it was changed, and AutoSave stops)
+      if (isUnread && ref.kind === 'handle') void stillWritten(ref.handle, data).then((s) => { if (s && st.ref === ref && !st.stamp && st.lastWrite === written) st.stamp = s; }, () => {});
+      tab.savedAt = Date.now();
+      tab.savedHow = how;
+      if (!all) siNotAll(p, st, name, how);
       ws.noteChange(tab);
       renderTabs();
       updateTitle();
-      if (!all) siNotAll(p, st, name, how);
-      else flash(`Saved a copy as ${name}. Open it to edit it (this tab stays read-only).`, 8000);
-      // (the copy is a project file like any other: said when this web version could not open it again)
-      if (how === 'saved') { const tooBig = await webTooBig(st, data); if (tooBig) flash(tooBig.warning, 15000); }
-      return true;
-    }
-    st.counter.saved = changes;
-    if (!st.counter.dirty) void siWebKept().then((k) => k.remove(`si-recovery/${st.recoveryId}`)).catch(() => {});
-    st.copied = -1;
-    if (ref !== st.ref || p.fileName !== name) {
-      // (the tab keeps the project's title when one was typed; one still showing the file's name follows it)
-      if (tab.name === st.name) tab.name = name;
-      st.ref = ref;
-      st.name = name;
-      tab.ref = ref;
-      p.fileName = name;
-      if (ref.kind === 'handle' && canKeepHandles()) void keepHandle(ref.handle, recentFiles).then(rememberFile, () => {});
-    }
-    let isLate = false;
-    st.stamp = await inTime(stampOf(ref), ANSWER_MS, '').catch(() => { isLate = true; return null; });
-    // (a drive that answers later is asked whether the file is still what this save wrote: without that the next save asks whether it was changed, and AutoSave stops)
-    if (isLate && ref.kind === 'handle') void stillWritten(ref.handle, data).then((s) => { if (s && st.ref === ref && !st.stamp && st.lastWrite === written) st.stamp = s; }, () => {});
-    tab.savedAt = Date.now();
-    tab.savedHow = how;
-    if (!all) siNotAll(p, st, name, how);
-    ws.noteChange(tab);
-    renderTabs();
-    updateTitle();
-    if (how === 'saved' && all) flash(ref.kind === 'none' ? `Downloaded ${name}: the browser put it in its downloads folder. Each Save downloads it again.` : `Saved ${name}`, ref.kind === 'none' ? 8000 : 3500);
-    // (the project holds more than this web version can open again, though the desktop app can:
-    // said after a save the person asked for, never after each AutoSave, as unpack-memory has it)
-    if (how === 'saved') { const tooBig = await webTooBig(st, data); if (tooBig) flash(tooBig.warning, 15000); }
-    return true;
-  })();
-  const plain = run.then((r) => r === true);
-  st.saving = plain;
-  st.savingName = name;
-  if (asked) st.isPicking = false;
-  let got: boolean | 'save-as';
-  try { got = await run; } finally {
-    if (st.saving === plain) st.saving = null;
-    end?.();
-    if (replaced.length) await ws.askReplaced(replaced);
-  }
-  return got === 'save-as' ? saveSiWeb(tab, 'saved', true) : got;
+      if (!auto && all) flash(ref.kind === 'none' ? `Downloaded ${name}: the browser put it in its downloads folder. Each Save downloads it again.` : `Saved ${name}`, ref.kind === 'none' ? 8000 : 3500);
+      // (the project holds more than this web version can open again, though the desktop app can:
+      // said after a save the person asked for, never after each AutoSave, as unpack-memory has it)
+      if (!auto) { const tooBig = await webTooBig(st, data); if (tooBig) flash(tooBig.warning, 15000); }
+    },
+    passed: ({ isGivenUp }) => { if (!auto && isGivenUp && asked) flash(`${name} was written after all, as a copy. The project is still saved as ${tab.name}.`, 9000); },
+    failed: async (e, { isCurrent }) => {
+      const msg = `${name} could not be saved: ${e instanceof Error ? e.message : String(e)}`;
+      if (auto) { if (!isCurrent) return; if (!st.autoPaused) flash(`${msg}. AutoSave stopped for it; your changes are kept, and Save (Ctrl+S) tries again.`, 10000); st.autoPaused = true; }
+      else await showError(`${msg}. Your changes are kept: try again, or File ▸ Save As to save them elsewhere.`);
+    },
+    over: () => { letGo(); },
+  });
+  clearTimeout(waiting);
+  isBack = true;
+  // (one still going on has the chosen file until it is over)
+  if (got !== 'late') letGo();
+  // (the browser emptied it as it was chosen, and what holds it may never end)
+  if (got === 'busy' && chosen) await showError(`${name} was emptied as it was chosen, and nothing was written to it: an earlier save to it still waits for the drive. Your changes stay in this tab: File ▸ Save As keeps them under another name.`);
+  else if (!auto && (got === 'late' || got === 'busy')) flash(webSlowNote(name), 12000);
+  if (replaced.length) await ws.askReplaced(replaced);
+  return instead ? saveSiWeb(tab, 'saved', true) : ok;
 }
 
 /** The project as a .chemsi, packed from memory (what Save writes, and the recovery copy). */
@@ -15731,7 +15832,7 @@ if (!isTauri()) setInterval(() => {
   // (not while one is saved, which makes the copy needless; one whose drive has stopped answering may never be)
   const due = siWebCopyClock.due(tabs.map((t) => {
     const st = siWebStates.get(t.si!)!;
-    return { id: t.id, token: st.counter.changes, dirty: st.counter.dirty, on: !st.saving || isStuck(st) };
+    return { id: t.id, token: st.counter.changes, dirty: st.counter.dirty, on: !ws.saves.isSaving(t) || ws.saves.hasLate(t) };
   }), Date.now(), 8000);
   for (const id of due) {
     const t = ws.tabs.find((x) => x.id === id);
@@ -15841,7 +15942,10 @@ async function reloadSiWeb(p: SiProjectT): Promise<void> {
   const tab = siTabOf(p);
   const st = siWebStates.get(p);
   if (!tab || !st) return;
-  while (st.saving) await st.saving.catch(() => false);
+  // (one whose drive doesn't answer isn't waited for: the file can't be read either)
+  const settle = (): Promise<void> => ws.saves.finish(ANSWER_MS, tab), isSlow = (): boolean => { const is = ws.saves.isSaving(tab); if (is) flash(webSlowNote(st.savingName ?? st.name), 12000); return is; };
+  await settle();
+  if (isSlow() || siWebStates.get(p) !== st) return;
   if (st.ref.kind !== 'handle') { flash('This browser can’t read the file again: close the project and open the file again.', 8000); return; }
   // (Reload pressed again while the first is asking or reading: the first one goes on)
   if (siWebReloading.has(st)) return;
@@ -15862,23 +15966,29 @@ async function reloadSiWeb(p: SiProjectT): Promise<void> {
     // (what the question was about: anything committed from here on is asked about in its turn)
     const made = st.counter.changes;
     // (and a save asked for some other way while the question was up)
-    await siSavesDone(st);
+    await settle();
+    if (isSlow() || siWebStates.get(p) !== st) return;
     // the file is read first: if it can't be, the tab stays as it is
     const ref = st.ref;
     // (stamped before it is read: a change written meanwhile is then seen at the next save)
-    const stamp = await stampOf(ref);
-    const bytes = await readRef(ref);
-    if (!bytes) { await showError(`${st.name} could not be read again, so the project was left as it is.`); return; }
+    const noAnswer = `${st.name} could not be opened again, as the drive it is on isn’t answering, so the project was left as it is.`;
+    let stamp: FileStamp | null, bytes: Uint8Array | null;
+    try { stamp = await inTime(stampOf(ref), ANSWER_MS, ''); bytes = await inTime(readRef(ref), SHARE_MS, ''); }
+    catch (e) { const why = e instanceof Error ? e.message : String(e); await showError(why ? `${st.name} could not be read again, so the project was left as it is: ${why}` : noAnswer); return; }
+    // (an emptied file is one a save was still to write)
+    if (!bytes?.length) { await showError(`${st.name} could not be read again, so the project was left as it is.`); return; }
     // (committed while the file was read, and a save asked for while that question was up: asked
     // about rather than dropped with the rest, with what is being typed written into the project
     // first so that it is counted among them; a file chosen meanwhile leaves this reload behind)
-    if ((await reloadSettled(st, p, made, st.name, () => siSavesDone(st), () => st.ref !== ref)) === null) return;
-    // (and a save to this very file that finished while it was read: what was read is from before
-    // that save, so reloading it would put the project back as it was before)
-    if (!sameStamp(stamp, await stampOf(ref))) {
-      await showError(`${st.name} was saved again while it was being reloaded, so the project was left as it is. Reload Project reads the version that was saved.`);
-      return;
-    }
+    const isStill = await reloadSettled(st, p, made, st.name, settle, () => isSlow() || st.ref !== ref || siWebStates.get(p) !== st || !ws.tabs.includes(tab), tab, async () => {
+      // (and a save to this very file that finished while it was read: what was read is from before
+      // that save, so reloading it would put the project back as it was before)
+      const after = await inTime(stampOf(ref), ANSWER_MS, '').catch(() => undefined);
+      if (after !== undefined && sameStamp(stamp, after)) return true;
+      await showError(after === undefined ? noAnswer : `${st.name} was saved again while it was being reloaded, so the project was left as it is. Reload Project reads the version that was saved.`);
+      return false;
+    });
+    if (!isStill) return;
     const name = st.name;
     const saved = st.counter.saved, autoSave = tab.autoSave;
     st.discarded = true;
@@ -16249,7 +16359,10 @@ async function closeSiProject(si: SiProjectT): Promise<void> {
   const web = siWebStates.get(si);
   const st = siFileStates.get(si);
   // (a save still being written finishes first: it reads the working copy, under the project's lock; so does sharing it again)
-  if (st?.tab) await ws.saves.over(st.tab);
+  const tab = st?.tab ?? web?.tab;
+  // (in the browser nothing of it is on a disk: a save whose drive doesn't answer isn't waited for)
+  if (tab && web) await ws.saves.finish(ANSWER_MS, tab);
+  else if (tab) await ws.saves.over(tab);
   if (st?.reading) await st.reading.catch(() => {});
   // (a note of unsaved changes still not written is tried a last time, and then no more on a timer)
   if (st) {
@@ -16258,7 +16371,6 @@ async function closeSiProject(si: SiProjectT): Promise<void> {
     stopNoteRetry(st);
     if (pending) { st.notedDirty = true; await noteSiSource(si, st, true); stopNoteRetry(st); }
   }
-  if (web) await siSavesDone(web);
   // (a shared one: what is in this person's change file only goes into the project file now; when it can't, it is safe there)
   if (st?.live) {
     st.live.show(null);
@@ -17824,6 +17936,7 @@ const COMMANDS: Record<string, () => unknown> = {
     if (b === null) startBondPick(false);
     else void newmanProjection(b, null);
   },
+  'chair-conformations': () => chairPanel!.open(),
   'torsion-chart': () => {
     const selBond = editor.sel.bonds.size === 1 ? [...editor.sel.bonds][0] : null;
     const b = contextBond ?? (selBond !== null && doc.bonds.get(selBond)?.order === 1 ? selBond : null);
@@ -18710,6 +18823,7 @@ function setSplitSide(drawing: boolean): void {
   tickAutoSave();
   showSheetParts();
   refreshKeys();
+  chairPanel?.refreshSoon();
   analysisKey = '';
   scheduleAnalysis(true);
   if (drawing) editor.onToolChange(editor.toolName);
@@ -20700,6 +20814,7 @@ function currentSettings(): Settings {
     scheme: { ...schemePrefs },
     analysis: structuredClone(analysisPrefs()),
     newman: structuredClone(newmanPrefs),
+    chairs: structuredClone(chairPrefs),
     keep: keepPrefs,
     highlightLooks: ownLooks,
     formatFavorites: favorites,
@@ -20864,6 +20979,8 @@ function applySettings(s: Settings): void {
   setSchemePrefs(s.scheme);
   setAnalysisPrefs(s.analysis);
   newmanPrefs = structuredClone(s.newman);
+  Object.assign(chairPrefs, structuredClone(s.chairs));
+  chairPanel?.settingsRead();
   showDevTools(s.devTools);
   showScrollBars(s.scrollBars);
   setOrient(s.orient, false);
@@ -21367,6 +21484,7 @@ $('#analysis-body').addEventListener('change', (e) => {
   adductSel.value = t.value;
   scheduleAnalysis(true);
 });
+$('#analysis-body').addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-chairs]'); if (b) chairPanel!.show(lastAnalysis?.frags[Number(b.dataset.chairs)] ?? new Set()); });
 /** A structure's bench values: PubChem's measured ones if it has been looked up, else estimates. */
 function benchOf(r: LookedUp) {
   const st = r.smiles ? pubchemStates.get(lookupOf(r)) : undefined;
@@ -21392,7 +21510,7 @@ function changeAnalysisPrefs(edit: (p: AnalysisPrefs) => void): void {
   storeSettings();
 }
 // whatever changes them, the panel and the ribbon box show them
-onAnalysisPrefs(() => { labCalcPane?.setLook(analysisPrefs().labCalcLook); scheduleAnalysis(true); });
+onAnalysisPrefs(() => { labCalcPane?.setLook(analysisPrefs().labCalcLook); chairPanel?.refreshSoon(); scheduleAnalysis(true); });
 // (and charts, whose Arrhenius and Eyring fits give energies in the unit set there)
 let chartEnergy = fitEnergyUnit();
 onAnalysisPrefs(() => {
@@ -22123,6 +22241,7 @@ async function runAnalysis(force: boolean): Promise<void> {
       electrons: ids.size ? electronsHtml(countSaltElectrons(doc, ids, (extras[i] ?? []).filter((c) => (captionSpecies(doc, c, editor.measure())?.charge ?? 0) < 0).length), genericMetalNotes(doc, ids)) : '',
       name: lookup && nameKey(r) ? nameHtml(nameStates.get(nameKey(r)) ?? { kind: 'idle' }) : '',
       pubchem: lookup && lookupOf(r) ? pubchemHtml(pubchemStates.get(lookupOf(r)) ?? { kind: 'idle' }, i) : '',
+      chair: ids.size && !r.error && prefs.rows.some((x) => x.key === 'chair' && x.on) ? chairPanel?.summary(ids) ?? '' : '',
       cas: lookup && lookupOf(r) ? casHtml(casStateOf(lookupOf(r), lastAnalysis?.isomers?.[i]), i) : undefined,
     }), notes);
   }).join('') + (more ? `<p class="muted small">and ${more} more selected (the first ${ANALYZED_AT_ONCE} are analyzed)</p>` : '');
@@ -24380,7 +24499,7 @@ function ringShapeMenu(): MenuItem[] {
   const walks = got.ring.subs.length > 0;
   return [{ label: 'Ring Shape', items: [
     shape('ring-flat', 'flat'), shape('ring-chair', 'chair'), shape('ring-chair-flip', 'chair-flip'), shape('ring-boat', 'boat'), null,
-    { cmd: 'ring-flip' }, ...(walks ? [{ cmd: 'ring-walk-cw' }, { cmd: 'ring-walk-ccw' }] : []),
+    { cmd: 'ring-flip' }, { cmd: 'chair-conformations' }, ...(walks ? [{ cmd: 'ring-walk-cw' }, { cmd: 'ring-walk-ccw' }] : []),
   ] }];
 }
 
@@ -26034,7 +26153,7 @@ editor.onOverlay = () => { smartPane.place(); diagramPane?.place(); buildHint.pl
 editor.onSmartAdded = (frame, cap) => smartPane.focusCaption(frame, cap);
 // (a Smart Scheme change that Lock Structures holds back says why)
 editor.onSmartLocked = () => flash(LOCKED_WHY, 6000);
-editor.onChange = () => { welcomeWatch?.(); resonanceWatch?.(); showInk(); refreshCanRun(); showToolStatus(); ($('#go-sel') as HTMLButtonElement).disabled = !editor.hasSelection(); showRibbonContext(); smartPane.refresh(); diagramPane?.refresh(); buildHint.refresh(); if (ws.active.mode === 'slides' || ws.active.mode === 'design') { textRibbonNow()?.refresh(); showContextTabs(); masterPanel?.refresh(); } textToolbox?.refresh(); canvasFont?.refresh(); animUi?.selectionChanged(); updateStereo(); scheduleAnalysis(); updatePanels(); ws.noteChange(); stylePanel.refresh(); void refreshDescriptors(); scheduleLabelCheck(); };
+editor.onChange = () => { welcomeWatch?.(); chairPanel?.refreshSoon(); resonanceWatch?.(); showInk(); refreshCanRun(); showToolStatus(); ($('#go-sel') as HTMLButtonElement).disabled = !editor.hasSelection(); showRibbonContext(); smartPane.refresh(); diagramPane?.refresh(); buildHint.refresh(); if (ws.active.mode === 'slides' || ws.active.mode === 'design') { textRibbonNow()?.refresh(); showContextTabs(); masterPanel?.refresh(); } textToolbox?.refresh(); canvasFont?.refresh(); animUi?.selectionChanged(); updateStereo(); scheduleAnalysis(); updatePanels(); ws.noteChange(); stylePanel.refresh(); void refreshDescriptors(); scheduleLabelCheck(); };
 chem.onReady = () => {
   (window as any).__chemReadyMs = performance.now() - startMs;
   // (an SI project's checks read before the engine was ready, or while it restarted, are read again)

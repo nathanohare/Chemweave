@@ -505,6 +505,26 @@ The groups on each atom are ranked by size (their A-value, the cyclohexane axial
 
 The window's **Energy Chart** tab (or right-click a single bond ▸ **Torsional Energy Chart…**) turns the bond through 360° in steps of 5°, 10°, 15° or 30°: at each angle the torsion is held and the rest of the molecule relaxed (MMFF94s+), and a cosine series is fitted through the energies. (Where the relaxed shapes can't be used, the scan is made with the rest held still and is marked **rigid scan**. A molecule with an atom MMFF94s+ has no parameters for, such as boron and most metals, can't be scanned, and the window says so.) The chart shows the energy against the torsion φ between two groups (**Torsion between**: the biggest pair first), a Newman projection at each minimum and maximum (or only the minima, or none), their names (textbook: synperiplanar, eclipsed, gauche, antiperiplanar; or Klyne–Prelog: synclinal, anticlinal…), blue dotted arrows with each barrier's height, and a boxed sawhorse of the most stable conformation with the eye looking down the bond. Energies can be in kcal/mol or kJ/mol; with xtb installed, the desktop app can give GFN2-xTB energies at the scan's shapes. Nothing is written inside the plot: each projection has its name and energy under it, the minima in a row below the axis and the maxima in a row above the plot (**Layout ▸ Projections above each peak** puts each maximum's projection over its own peak instead), and every projection on a chart uses one text size. **Copy Data** puts each angle and its energy on the clipboard, tab-separated, to paste into a spreadsheet (also on the chart's right-click menu). The projections on a chart are drawn at ideal staggered and eclipsed angles (a gauche minimum at 65° is drawn at 60°, its bottom bond straight down). To move a barrier arrow to the side, click the chart, click the arrow and drag; once the arrow is past the end of its level a dashed gray line joins its top to the level. Double-click a chart to change its projections, names, units, barriers or sawhorse; to scan again, open the window from the bond. Charts are drawn as ordinary lines and text, so they open in ChemDraw, Word, PowerPoint and Excel as drawn, and in Chemweave with their numbers.
 
+### Chair conformations
+
+<!-- index: Cyclohexane chairs, Axial and equatorial, A-values, Ring flip -->
+
+Select a cyclohexane ring, or a structure that has one, and open **Chemistry ▸ Look Up ▸ Chair Conformations** (also right-click ▸ **Ring Shape ▸ Chair Conformations**, the **Diagrams** button on the **Insert** tab, and the **Chairs** button on the Chair line of the Analysis panel). The **Chairs** tab of the Side Panel shows both chairs, axial groups in red and equatorial ones in blue, with the share of each at 25 °C and which is more stable. It updates as you draw; with nothing selected, it goes by the ring you last drew on. The arrow at the top right expands it into a wide window that also has the **Ring Flip** table, which shows what a ring flip changes (axial and equatorial) and what it doesn't (up and down, R and S). The pin moves it back to the Side Panel.
+
+The table lists what each chair costs: the A-value of each axial group, a gauche cost for neighboring groups that touch, and an extra cost for two groups that are 1,3-diaxial. Point at a row, or at one carbon's number in it, to see it on the chairs. The **i** beside each row gives the published source of its value. Type over any value to use your own, for every structure; clear it, or use **Options ▸ Reset Values**, to go back. Where the difference has been measured for the compound itself, the measured value is used and marked **Measured**. Otherwise the sum is marked with how far to trust it:
+
+- **High** (±0.2 kcal/mol): the groups don't touch and at most one is polar;
+- **Medium** (±0.5 kcal/mol): a gauche or 1,3-diaxial cost was added, or published A-values differ;
+- **Low**: two groups on one carbon, two or more polar groups, a contact nobody has measured, or both chairs so strained that a twist-boat may be more stable.
+
+The ± values are estimates, not statistics. The tool is for plain cyclohexane rings: a ring with another atom, a double bond on one of its carbons (C=O) or a fused ring gives a message instead. If the drawing doesn't show cis or trans, the tab asks rather than guessing, and a **Cis**/**Trans** list beside **Insert** lets you change the answer.
+
+**Newman projections.** Click a bond of either chair, nearer the end to look from, or click a row of the table: both chairs' Newman projections down that bond appear, with the eye on each chair showing where they are seen from. A gauche row looks down the bond between the two groups. An axial row looks down the bond beside the group, where it is gauche to the ring in one chair and anti in the other (click it again for the bond on its other side). A 1,3-diaxial row turns on **Whole Ring**, which shows the ring down two parallel bonds at once. Selecting a ring bond of your drawing, or a Newman projection linked to one, looks down the same bond. The **⇄** button (Reverse Direction) looks down the same bond from its other end. **Edit…** opens the Newman Projection window for it.
+
+**Practice** hides the energies, here and in the Analysis panel, until you choose the more stable chair (or **Equal Energy**), and asks whether the groups in each projection are gauche or anti.
+
+**Options** turns the axial H atoms, contacts, atom numbers, R/S labels and costs on the chairs on or off and sets the temperature. **Insert** adds the chairs to the drawing as ordinary structures: both with their shares and ΔG° (only an approximate ΔG° where confidence is low), both alone, both with their Newman projections, or the more stable one.
+
 ### PubChem
 
 <!-- index: GHS hazards, Hazard pictograms -->
@@ -889,6 +909,7 @@ Select a structure and the **Analysis** panel shows the list below. In the Canva
 - exact mass and molecular weight;
 - the m/z of the ion selected in the list on its own row ([M+H]⁺, [M+Na]⁺, [M−H]⁻ and so on), with an **HRMS text** button at the end of the row;
 - elemental analysis (percentages), with an **Anal. text** button at the end of the row;
+- for a cyclohexane ring, how the groups stand in its more stable chair and its share, with a **Chairs** button that opens [Chair conformations](#chair-conformations);
 - bench values: density, boiling and melting points, and (when turned on) vapor pressure at 25 °C, flash point and refractive index. Once the structure has been looked up on PubChem these are the measured values (marked **PubChem**); before that they are estimates (marked *est.*): density by Girolami's method (J. Chem. Educ. 1994, 71, 962, typically within 0.05 g/mL), boiling and melting points by Joback's method, and vapor pressure from the boiling point. A boiling point PubChem gives only under vacuum is converted to 1 atm and shown in italics as an estimate; its tooltip gives the measured temperature and pressure;
 - any of the properties as a row of its own (cLogP, tPSA, H-bond donors and acceptors, logS, pKa and so on), when you turn it on;
 - lab calculations: one is there to start with, the mass and volume of 0.5 mmol of the selection (see below);
@@ -1032,7 +1053,7 @@ Every color button opens a palette: Automatic, the standard colors, the colors a
 Five more toolboxes stay hidden until you open them, and come out on their own while their kind of object is selected (and go away again after). One you open yourself stays open, and one you close stays closed until you select something else.
 
 - **Toolbox: Smart Schemes**: make, convert, ungroup and lay out (including Clean Up Cycle) Smart Schemes, with the stoichiometry table, Check Balance, Map Atoms and Animate.
-- **Toolbox: Diagrams**: energy and MO diagrams, torsional energy charts, orbitals, transition state brackets, and Newman projections. (Diagrams of lists, processes and cycles are under **Insert ▸ Illustrations ▸ Diagram…** in the menu.)
+- **Toolbox: Diagrams**: energy and MO diagrams, torsional energy charts, orbitals, transition state brackets, Newman projections, and chair conformations. (Diagrams of lists, processes and cycles are under **Insert ▸ Illustrations ▸ Diagram…** in the menu.)
 - **Toolbox: Tables and Charts**: tables, R-group and stoichiometry tables, charts, TLC plates and gels.
 - **Toolbox: Biopolymers**: Structure from Sequence and the amino acid, sugar and nucleic acid templates. (It has no object of its own, so it only opens from the menu.)
 - **Toolbox: Perspective and 3-D**: 3-D models, 3-D Rotation, Flatten, depth shading, chairs and ring flips, crystal structures, and the perspective, conformer and projection templates. It comes out for atoms with 3-D positions.

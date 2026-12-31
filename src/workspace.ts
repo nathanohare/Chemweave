@@ -36,7 +36,6 @@ import { PASSWORD_NOTE, odfWithPassword, passwordKind, zipHas } from './io/ooxml
 import { pathKey, samePath, sameRef } from './io/same-path';
 import { Saves } from './keep/saves';
 import { inTime } from './keep/store';
-import { siSlowNote, unlessStuck } from './si/closing';
 import { askOpen, shownPath } from './ui/confirm';
 import { onOtherComputerThan } from './io/network-place';
 import { isOwnWorkspace, rememberOwnWorkspace } from './io/own-workspaces';
@@ -244,6 +243,8 @@ export interface WorkspaceHooks {
   excelLimit?(name: string): Promise<boolean>;
   /** AutoSave couldn't write a file (no window is shown for it). */
   autoSaveFailed?(tab: Tab, message: string): void;
+  /** Whether AutoSave is switched on for a tab. */
+  autoSaves?(tab: Tab): boolean;
   /**
    * Settings ▸ General ▸ Save structures in Word / PowerPoint files as: true when `program`'s files
    * hold the structures as ChemDraw objects rather than pictures (so the save message doesn't say they are pictures).
@@ -281,18 +282,12 @@ export interface WorkspaceHooks {
     isProjectZip?(bytes: Uint8Array): Promise<boolean>;
     /** Write what is being typed in the project to its working copy (before asking whether to save it); true when that has still not ended after a while. */
     flush(tab: Tab): Promise<boolean | void>;
-    /** Whether a save of the project waits for a drive that has not answered for a long time. */
-    stuck?(tab: Tab): boolean;
-    /** What to say of a save of it that hasn't ended: where its changes are meanwhile. */
-    slowNote?(tab: Tab): string;
     /** Whether the person is being asked whose version of something in the project stays (another program changed it too). */
     asking?(tab: Tab): boolean;
     /** The person chose not to save a project's changes as it closes (so they aren't offered for recovery). */
     discarded(tab: Tab): void;
     /** Don't Save was chosen for it as the window closes (the other tabs still to be asked about): an AutoSave under way stops before it replaces the file. */
     stopAutoSave?(tab: Tab): void;
-    /** The save of the project under way, if there is one. */
-    saving?(tab: Tab): Promise<unknown> | null;
     /** The project's file was replaced by something else (releaseHandle): it has no file now, and all of it is unsaved. */
     released?(tab: Tab): void;
     /** How many changes the project has had (it goes up with each one), to tell a change made since a question was answered. */
@@ -1294,7 +1289,7 @@ export class Workspace {
       if (!(await has())) continue;
       // (a save of it under way ends first, never after what is written now; a Save As may have moved it to another file)
       // (looked for again after asking whose file it is: AutoSave may have begun one meanwhile, to the file it had)
-      const under = () => this.saves.end(main) ?? (main.mode === 'si' ? this.hooks.si?.saving?.(main) : null);
+      const under = () => this.saves.end(main);
       let still: boolean;
       do {
         for (let w = under(); w; w = under()) if (!(await within(w.then(() => {}, () => {}), OPEN_WAIT_MS))) {
@@ -1919,7 +1914,7 @@ export class Workspace {
       if (tab !== this.active && tab !== this.pane) this.activate(tab);
       const answer = await askSaveChanges(tab.name);
       if (answer === 'cancel') return false;
-      if (answer === 'save' && !(await this.saveToClose(tab))) return false;
+      if (answer === 'save' && !(await this.save(tab))) return false;
       if (answer === 'discard') { this.discardedTabs.add(tab); this.hooks.si?.discarded(tab); break; }
       // (what was half done or typed while it saved is counted: only in this tab, when it shows; never another tab's figure)
       if (tab === this.active) this.hooks.closing?.(tab);
@@ -2040,7 +2035,7 @@ export class Workspace {
           const answer = await askSaveChanges(t.name);
           asked = true;
           if (answer === 'cancel') return false;
-          if (answer === 'save' && !(await this.saveToClose(t))) return false;
+          if (answer === 'save' && !(await this.save(t))) return false;
           // (a question that came up in that save is answered first, with its tab in front: no other tab's goes over it)
           if (answer === 'save' && this.hooks.si?.asking?.(t)) return false;
           if (answer === 'discard') { discard.push(t); this.discardedTabs.add(t); marks.set(t, mark(t)); if (t.mode === 'si') this.hooks.si?.stopAutoSave?.(t); }
@@ -2138,18 +2133,6 @@ export class Workspace {
     if (!this.savesInPlace(tab)) return how === 'autosaved' ? false : this.saveAs(tab);
     // (to the tab's file as it is when this save's turn comes: a Save As before it may change it)
     return this.writeTo(tab, null, null, how);
-  }
-
-  /**
-   * Save asked for as the tab or the window closes. An SI project's save to a drive that has stopped answering
-   * never ends: the tab stays open then, said so, instead of the window waiting for ever (other tabs' saves
-   * say so themselves: writeTo). The person's own time, in the Save As window or at a question, doesn't count.
-   */
-  private async saveToClose(tab: Tab): Promise<boolean> {
-    if (tab.mode !== 'si') return this.save(tab);
-    const saved = await unlessStuck(this.save(tab), () => !!this.hooks.si?.stuck?.(tab));
-    if (saved === null) this.hooks.flash(this.hooks.si?.slowNote?.(tab) ?? siSlowNote(tab.name), 12000);
-    return !!saved;
   }
 
   /** Whether the save writing `ref` has gone on for too long (a drive that stopped answering). */
@@ -2415,8 +2398,8 @@ export class Workspace {
     const editsNow = (): number => tab.deck?.edits ?? tab.book?.edits ?? tab.document?.edits ?? 0;
     /** The file went where the tab doesn't save any more: a copy was made of it meanwhile, which is said to need saving itself. */
     const saidMoved = (): void => { this.hooks.flash(`${as} was already being saved when the copy was made, so your last changes are in it too. ${this.heirOf(tab).name} is still to be saved.`, 9000); };
-    /** AutoSave writes nothing for a tab that is closed or given up on, or under a question about saving. */
-    const isOff = (): boolean => auto && (!this.tabs.includes(tab) || this.discardedTabs.has(tab) || saveQuestionOpen());
+    /** AutoSave writes nothing once it is switched off, for a tab that is closed or given up on, or under a question about saving. */
+    const isOff = (): boolean => auto && (this.hooks.autoSaves?.(this.heirOf(tab)) === false || !this.tabs.includes(tab) || this.discardedTabs.has(tab) || saveQuestionOpen());
     const got = await this.saves.save({
       owner: tab, ms: this.slowAfter,
       ref: () => {
