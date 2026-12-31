@@ -21,7 +21,7 @@
 import { chargeAsUsual, numberFirst, chargeDigitAt, isDiazoAnion, plainSigns, raisedCharge, signLast } from './typed-charge';
 import { arylPlaces, oniumOxide, solvateDot } from './label-respell';
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, isOxideBond, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
-import { negativeChargeSite, CYANAMIDES, namedBipyridine, isImido, CARBOXYLATE, CHAIN_END, silylEnd, GROUP_LIKE, bracketedSalt, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, nickelBeside, startsAsGroup, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, metalLigand, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds, porphyrinAt, OXO_METALS, NITRIDO_METALS, peroxideAfter } from './elements';
+import { amineInIon, chargedMetalFormula, negativeChargeSite, CYANAMIDES, namedBipyridine, isImido, CARBOXYLATE, CHAIN_END, silylEnd, GROUP_LIKE, bracketedSalt, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, nickelBeside, startsAsGroup, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, metalLigand, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds, porphyrinAt, OXO_METALS, NITRIDO_METALS, peroxideAfter } from './elements';
 import { looseLigands, paddlewheelHalves } from './loose-ligands';
 import { isDiimine, outerSphere } from './outer-sphere';
 import { labelBridge } from './diatomic-bridge';
@@ -430,6 +430,8 @@ function joinedAlkyl(label: string | null): string | null {
  * `q` the charge beside it.
  */
 function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelParts | null {
+  // (the amine of a complex ion that ends with it, K[PtCl3PhNH2], by the ion's charge, as for its structure)
+  if (!NICKNAMES[label]) label = amineInIon(label) ?? label;
   // (a chain written from its far end, Ph(CHMe)2PtCl: its metal with the rest, and the chain as one alkyl)
   const from = startsWithChain(label) ? /^([^()[\]]+\([^()]+\)\d+)([A-Z].*)$/.exec(label) : null;
   if (from) {
@@ -550,9 +552,7 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
   const pyridine = /\((NC5H5|C5H5N)\)/.exec(label), typed = typedNames(label);
   // (an amine or phosphine written after its ring, (4-MeC6H4NH2) or (4-Me-C6H4-PPh2), gives its pair as (NH2C6H4-4-Me) does)
   if (/C6H4[-‐‑–]?(?:PPh2|NH2|NMe2)\)/.test(label)) label = arylPlaces(label, true);
-  // (an amine with its group first, PtCl3PhNH2−, is one or a phenyl and an amide by the metal's charge, so the label is spelled with it, as for its structure)
-  const signs = q && Math.abs(q) <= 3 && /N(?:H2|H?(?:Me|Et)2?)$/.test(label) ? `${['', '', '²', '³'][Math.abs(q)]}${q > 0 ? '+' : '-'}` : '';
-  if (!NICKNAMES[label]) label = metalFormula((wholeComplex(label) ?? label) + signs).slice(0, signs ? -signs.length : undefined);
+  if (!NICKNAMES[label]) label = chargedMetalFormula(wholeComplex(label) ?? label, q);
   if (pyridine && !NICKNAMES[label]) label = label.replace(/\(py\)/g, pyridine[0]);
   const first = groupsFirst(label);
   // (each in brackets: the Me3 of Me3Pt(C2H4)I is not on the I it comes after)

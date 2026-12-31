@@ -2,6 +2,7 @@
 
 import { clearerComplex } from './complex-respell';
 import { looseLigands } from './loose-ligands';
+import { carbeneReading, saturatedCarbene, type LigandNames } from './carbene-hydrogens';
 
 export const SYMBOLS = [
   '', 'H', 'He', 'Li', 'Be', 'B', 'C', 'N', 'O', 'F', 'Ne', 'Na', 'Mg', 'Al', 'Si', 'P', 'S', 'Cl', 'Ar',
@@ -568,42 +569,35 @@ export const namedBipyridine = (label: string): string => (!label.includes('bpy'
 const CARBONYLS_THEN = /^((?:\((?:CO|OC|PPh3|PMe3|PEt3|PCy3|Ph3P|Me3P|NO|py|THF|MeCN|Cp\*?|Cp′|C5H5|C5Me5|C6H6|p-cymene|Ind|Tp\*?|acac|hfac|Cl|Br|I|H|Me|Et|Ph|OAc|O2CMe)\)[2-6]?){2,5})([A-Z][a-z]?)(?![a-z\d])((?:Cl|Br|I|H|Me|Et|Ph|\((?![IV]+\))[A-Z][A-Za-z\d]{0,5}\))?(?:[+\-−]|[23]\+)?)$/;
 /** Whether those ligands are surely the metal's: carbonyls with a count, or one with no alkyl or aryl beside it, as an acyl has; and a ligand beside them that is no neutral phosphine or solvent. */
 const onOneMetal = (ligands: string, after: string): boolean => /\((?:Cp|C5|C6|p-c|Ind|Tp|acac|hfac|Cl|Br|I\)|H\)|Me\)|Et\)|Ph\)|OAc|O2C|NO)/.test(ligands) && (/\((?:CO|OC)\)[2-6]/.test(ligands) || (/\((?:CO|OC)\)/.test(ligands) && !/\((?:Me|Et|Ph)\)|\)[2-6]/.test(ligands.replace(/\((?:PPh3|PMe3|PEt3|PCy3|Ph3P|Me3P)\)[2-6]/g, '')) && !/^(?:Me|Et|Ph)|^\((?:Me|Et|Ph)\)/.test(after)));
-/** What may stand right before a carbene's name with no bracket between: a halide, or a metal that seldom has two hydrides, whose H2 is the carbene's: AuClH2IMes and PdH2IMes, but not CH2IMes or RuH2IPr. */
-const BEFORE_CARBENE: ReadonlySet<string> = new Set(['F', 'Cl', 'Br', 'I', 'Ni', 'Pd', 'Cu', 'Ag', 'Au']);
-/** The hydrogens of a water, an amine or hydrogen sulfide after IMes or IPr, IMesH2O or IMesH2NPh, not those of its ring; IPrH2OTf, IPrH2NMe2, IMesH2OH2 and IMesH2NiCl2 have the ligand or the metal after it. */
-const OTHER_H2 = /^(?:\d|O(?!s|Ac|T[A-Z]|Tf|Ts|Ms|Bz|Piv|SO2|NO2|ClO\d|H(?![a-z\d])|H2|Me|Et|Ph|Bn|Cy|Ar|Mes|Si|2C(?![a-z])|\(|C(?![a-z])|[inst]?-?(?:Pr|Bu))|N(?![abd]|p(?!-)|i(?!-?(?:Pr|Bu))|Tf|C(?![a-z]|[26][HF]|H[23])|O(?![a-z])|3|H(?![a-z])|H[inst]-?(?:Pr|Bu)|(?:Me|Et|Ph|Cy|Bn|Ar|TMS|SiMe3|T[sf]|Ms|[inst]?-?(?:Pr|Bu)|\([A-Za-z\d]{1,12}\)){2}(?![a-z\d])|\([A-Za-z\d]{1,12}\)H(?![a-z\d])|\((?:[^()]|\([^()]{1,12}\)){1,24}\)2|(?:Me|Et|Ph|Cy|Bn|Ar|TMS|[inst]?-?(?:Pr|Bu))2)|S(?:$|[^A-Za-z]))/;
-/** A metal of groups 7 to 10 with IPrH2 or IMesH2 and only ligands that give a pair, in brackets. */
-const HYDRIDE_COMPLEX = /^\[?(?:Mn|Re|Fe|Ru|Os|Co|Rh|Ir|Pt)I(?:Pr|Mes)H2(?:\((?:CO|P(?:Me|Et|Ph|Cy|[in]Pr|tBu)3|NH3|MeCN|NCMe|py|THF|dpp[empbf]|cod|COD|C2H4|CH3CN|NCCH3|S?I(?:Pr|Mes))\)\d?){0,6}\]?(?:\d?[+\-−⁺⁻]|[²³][⁺⁻])?$/;
-/** A saturated carbene with an alkoxide or amide after it that ends the label: one bracket on its O or N, but a ligand's of its own. */
-// redos-ok: at most 40 characters in the bracket, each read one way
-const CARBENE_THEN = /(SI(?:Pr|Mes))(O\((?!acac|py|bpy|OAc|OTf|O2|OH)(?:[^()]|\([^()]{1,12}\)\d?){1,40}\)|N\([A-Za-z\d]{1,12}\)H)(?=\]?(?:\d?[+\-−⁺⁻])?$)/;
-/** A methyl or phenyl of a coinage metal, nickel or palladium right before H2IPr, AuMeH2IPr. */
-const ALKYL_ON_LATE = /^\[?(?:Ni|Pd|Cu|Ag|Au)(?:Cl|Br|I|F)?(?:Me|Et|Ph|Bn)$/;
-/**
- * The saturated carbenes SIMes and SIPr by those names where they are written as IMes and IPr with two hydrogens on the ring, H2IMes and
- * IMesH2. Not where the H2 is another atom's: CH2IMes, NH2IPr, IMesH2O; nor two hydrides, right after their metal, RuH2IPr.
- */
-const saturatedCarbene = (label: string): string => (!/H2I(?:Mes|Pr)|I(?:Mes|Pr)H2/.test(label) ? label
-  // (the water of PdCl2IMesH2O, in brackets of its own)
-  // (and that of (IMesH2O), a ligand beside it; not the hydrogens of SIPr before an alkoxide, IPrH2O(tBu), so only before a bracket that starts as a ligand of its own does)
-  : label.replace(/\((I(?:Mes|Pr))H2O\)(?!\d)/g, '($1)(H2O)').replace(/(I(?:Mes|Pr))H2O(?=$|[)\]+·.]|(?:Cl(?!O\d)|Br|[IF])(?![a-z])|\((?=C[lO](?![a-z\d])|CN|CH3CN|C2H4|C6H6|Cp|Br|[IF](?![a-z])|H[)2]|N(?!p)|O|P(?![a-z]|h\)|h[12-]|r|iv)|S(?!i)|(?:Me|Et|Ph|Cy|[inst]?-?(?:Pr|Bu))(?:CN|OH|\d?[PNS](?![a-z]))|py|bpy|phen|d[mp]|D[Mm]|[Tt][Hh][Ff]|[Cc][Oo][Dd]|nbd|acac))/g, '$1(H2O)').replace(/H2I(Mes|Pr)(?![a-z*])|I(Mes|Pr)H2/g, (all: string, after: string | undefined, before: string | undefined, at: number, whole: string) => {
-    // (two hydrides after the carbene, RuIPrH2(CO)3, on a metal of groups 7 to 10 that nothing else in its label has a bond with)
-    if (before && HYDRIDE_COMPLEX.test(whole)) return all;
-    const beside = /[A-Za-z]{1,2}$/.exec(whole.slice(Math.max(0, at - 2), at))?.[0], atom = beside && (/[A-Z][a-z]?$/.exec(beside)?.[0] ?? beside);
-    return (atom && !(before ? !/^[CNOPSBH]$/.test(atom) : BEFORE_CARBENE.has(atom) || ALKYL_ON_LATE.test(whole.slice(0, at))) && !/I(?:Mes|Pr)$/.test(whole.slice(Math.max(0, at - 4), at))) || (before && OTHER_H2.test(whole.slice(at + all.length, at + all.length + 30))) ? all : `SI${after ?? before}`;
-  })
-  // (the alkoxide or amide right after it, SIPrO(C6F5) or SIPrN(Dipp)H, in brackets of its own: an O before a bracket is otherwise the metal's oxide)
-  .replace(CARBENE_THEN, '$1($2)'));
+/** What saturatedCarbene asks of a name in brackets: whether it is a neutral ligand's. */
+const LIGAND_NAMES: LigandNames = { neutral: (name) => neutralLigand(name) || NAMED_LIGAND.test(name) || MOLECULE_LIGAND.test(name) || THIOETHER.test(name) || SULFOXIDE.test(name) || AMINE_FIRST.test(name) || smallMolecule(name) !== null };
 
+/** carbeneReading for a label as it is typed: how its H2 beside IPr or IMes is read, where it could be read another way. */
+export const carbeneHydrogens = (label: string): ReturnType<typeof carbeneReading> => (/H2I|I(?:Mes|Pr)H2/.test(label) && (/^[[(]/.test(label) || leadingMetal(label) !== null) ? carbeneReading(label, LIGAND_NAMES) : null);
+
+/**
+ * metalFormula for a label with a `charge` set beside it. An amine with its group first, PtCl3PhNH2 with a −, is one or a phenyl and an amide by the
+ * metal's charge, so that label is spelled with it, wherever it is read: for its structure, its formula and its electron count.
+ */
+export function chargedMetalFormula(label: string, charge = 0): string {
+  const signs = charge && Math.abs(charge) <= 3 && /N(?:H2|H?(?:Me|Et)2?)$/.test(label) ? `${['', '', '²', '³'][Math.abs(charge)]}${charge > 0 ? '+' : '-'}` : '';
+  return signs ? metalFormula(label + signs).slice(0, -signs.length) : metalFormula(label);
+}
+/** An ion in square brackets that ends with an amine with no brackets, [Pd(PPh3)2PhNH2]2+ or K[PtCl3PhNH2], with that amine in its own; null for any other label. */
+export function amineInIon(label: string): string | null {
+  if (label.length >= 80 || !/N(?:H2|H?(?:Me|Et)2?)\]/.test(label)) return null;
+  const spelled = lastApart(label);
+  return spelled === label ? null : spelled;
+}
 /** Equivalent spellings of coordination formulas for the chemistry reader. Keep the drawn text. */
 export function metalFormula(label: string): string {
   // (asked several times for every label each time a drawing is read: kept, of the very long ones only the last)
   let t = spelled.get(label);
   if (t === undefined) {
     // (a substituted Cp with a typewriter's apostrophe, Cp'Mn(CO)3, is Cp′)
-    t = spellMetal(looseLigands(saturatedCarbene(namedBipyridine(label.length < 200 ? clearerComplex(label.replace(/Cp['’](?![a-z])/g, 'Cp′'), namesTransition) : label))));
+    t = spellMetal(looseLigands(saturatedCarbene(namedBipyridine(label.length < 200 ? clearerComplex(label.replace(/Cp['’](?![a-z])/g, 'Cp′'), namesTransition) : label), LIGAND_NAMES)));
     // (and one seen as such only when what is before it has its brackets, the cyanide of AuCNIPrH2)
-    const again = saturatedCarbene(t);
+    const again = saturatedCarbene(t, LIGAND_NAMES, true);
     if (again !== t) t = spellMetal(again);
     if (spelled.size >= 5000) spelled.clear();
     if (label.length > 200) { for (const long of spelled.keys()) if (long.length > 200) { spelled.delete(long); break; } }
@@ -1007,6 +1001,8 @@ const USUAL_CHARGE: Record<string, readonly number[]> = { Ti: [4], Zr: [4], Cr: 
 /** An alkyl with its CH2 and CH3 written out: a chain with what ends it, or a methyl or ethyl. */
 const ALKYL_WHOLE = /(?:\(CH2\)[1-9]\d?|(?:CH2){1,20})(?:CH3|CF3|C6H5|Me(?!s)|Et|Ph|[in]?Pr|[int]?Bu|OH|OMe|OEt|OPh|SiMe3|NMe2|CO2Me|CO2Et)|CH3|C2H5/y;
 
+/** A complex ion in square brackets ([4]) with cations before it (alkali metals, [1] and how many in [2]; or a quaternary ammonium's or phosphonium's, [3]) or simple anions after it (how many in [5]), and not both. */
+const SIMPLE_SALT = /^(?:(Li|Na|K|Rb|Cs)([23]?)(?=\[[^[\]]*\]$)|([[(]?(?:NMe4|NEt4|NBu4|NPr4|Me4N|Et4N|Bu4N|nBu4N|PPh4|Ph4P|PPN|NH4)[\])]?)(?=\[[^[\]]*\]$)|(?=\[[^[\]]*\][[(]?[A-Z]))\[([^[\]]+)\](?:[[(]?(?:BF4|PF6|SbF6|AsF6|ClO4|OTf|NO3|Cl|Br|I|BArF|BPh4)[\])]?([23]?))?$/;
 /**
  * A transition metal's label whose last ligand has no brackets, nor the carbene or phosphine before it, with each in its own: AuIPrOMs as Au(IPr)(OMs),
  * not a sulfonyl beside an oxo, and PdCl2IMesH2NPh as PdCl2(IMes)(H2NPh), not two hydrides and an amide. So is an alkyl before a neutral ligand in
@@ -1014,14 +1010,20 @@ const ALKYL_WHOLE = /(?:\(CH2\)[1-9]\d?|(?:CH2){1,20})(?:CH3|CF3|C6H5|Me(?!s)|Et
  */
 function lastApart(typed: string): string {
   if (typed.length >= 80) return typed;
-  const [, open, ring, metal, rest, end] = /^(\[?)((?:Cp\*?[23]?)?)([A-Z][a-z]?)(?![a-z])(.*?)((?:[²³]?[+\-−⁺⁻])?\]?(?:[²³]?[+\-−⁺⁻])?)$/.exec(typed) ?? [];
+  // (a complex ion with its counterions, K[PtCl3PhNH2] or [Pd(PPh3)2PhNH2](BF4)2: read with the charge they leave on it)
+  const salt = SIMPLE_SALT.exec(typed);
+  if (salt) {
+    const n = Number(salt[2] || salt[5] || 1), cation = `${salt[1] ?? ''}${salt[2] ?? ''}${salt[3] ?? ''}`, signs = `${n > 1 ? n : ''}${cation ? '-' : '+'}`, own = lastApart(`[${salt[4]}]${signs}`);
+    return `${cation}${own.slice(0, -signs.length)}${typed.slice(cation.length + salt[4].length + 2)}`;
+  }
+  const [, open, ring, metal, rest, end] = /^(\[?)((?:Cp\*?[23]?)?)([A-Z][a-z]?)(?![a-z])(.*?)((?:[²³]?[+\-−⁺⁻])?(?:\][23](?=[+\-−⁺⁻])|\])?(?:[²³]?[+\-−⁺⁻])?)$/.exec(typed) ?? [];
   const column = metal && !GROUP_LIKE.has(metal) ? groupNumber(elementNumber(metal) ?? 0) ?? 0 : 0;
   if (!metal || column < 3 || column > 12) return typed;
   let at = 0, out = '', charge = ring ? Number(/\d$/.exec(ring)?.[0] ?? 1) : 0, neutral = false, any = !!ring, known = true;
   while (at < rest.length) { // bounded: each turn moves on by a ligand
     const tail = rest.slice(at);
     if (any) {
-      const signs = /[+⁺]/.test(end) ? 1 : /[-−⁻]/.test(end) ? -1 : 0, total = charge + signs * (end.includes('²') ? 2 : end.includes('³') ? 3 : 1);
+      const signs = /[+⁺]/.test(end) ? 1 : /[-−⁻]/.test(end) ? -1 : 0, total = charge + signs * (/[²2]/.test(end) ? 2 : /[³3]/.test(end) ? 3 : 1);
       const amine = AMINE_WHOLE.test(tail) || (GROUP_AMINE.test(tail) && known && USUAL_CHARGE[metal]?.includes(total));
       if (amine || (neutral && (ACID_WHOLE.test(tail) || ALKYL_LAST.test(tail) || (!/^(?:NO|N2|en|CO)$/.test(tail) && NEUTRAL_LIGAND.test(tail))))) return `${open}${ring}${metal}${out}(${tail})${end}`;
       const rings = neutral ? /^(py)([2-5])$/.exec(tail) : null;
