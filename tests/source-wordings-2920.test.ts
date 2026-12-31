@@ -14,7 +14,7 @@ describe('a vapor pressure', () => {
   });
   it('is read with a comma for its decimal point after a zero, not as thousands', () => {
     expect(read('0,133 kPa')).toEqual([0.133, 0.133, 'kPa']);
-    expect(read('0,133 kPa to 0,266 kPa')).toEqual([0.133, 0.266, 'kPa']);
+    for (const t of ['0,133 kPa to 0,266 kPa', '0,133–0,266 kPa at 20 °C']) expect(read(t), t).toEqual([0.133, 0.266, 'kPa']);
   });
   it('is read where it is a bare power of ten', () => {
     expect(read('10^2 Pa')).toEqual([100, 100, 'Pa']);
@@ -41,13 +41,14 @@ describe('a density', () => {
     for (const t of [' g/mL, 98% H2SO4', ' g/mL, 99% pure', ' g/mL at 20 °C, 101 kPa', ' g/mL, 10% NaOH soluble', ' g/mL, 0.5% HF impurity']) expect(anotherDensity(t), t).toBe(false);
   });
   it('is a solution’s where its temperature stands between it and the strength', () => {
-    for (const t of [' g/mL, 20 °C, 37% HCl', ' g/mL, at 20 °C, 37% HCl', ' g/mL, 20 °C, for 37% HCl', ', 25 °C, 30% NaOH']) expect(anotherDensity(t), t).toBe(true);
+    for (const t of [' g/mL, 20 °C, 37% HCl', ' g/mL, at 20 °C, 37% HCl', ' g/mL, 20 °C, for 37% HCl', ' g/mL, 20 deg C, 37% HCl', ' g/mL, 20/4 °C, 1 atm, 37% HCl', ' g/mL, 20 °C, for 30% HNO3; 1.51 g/mL (pure)', ', 25 °C, 30% NaOH']) expect(anotherDensity(t), t).toBe(true);
     expect(anotherDensity(' g/mL, 20 °C, 98% H2SO4')).toBe(false);
   });
   it('is its own before the strength that names the next value', () => {
     // (no source needed: made-up texts, whose numbers are only told apart)
     for (const t of [': 1.11 g/mL', ' = 1.11 g/mL', ' solution: 1.11 g/mL', ' at 20 °C: 1.11 g/mL', ' it is 1.11 g/mL']) expect(readDensity([`1.45 g/mL at 20 °C, for 30% H2O2${t}`]), t).toBe(1.45);
-    for (const t of ['', ': see note', ' at 20 °C', ', 1.45 g/mL pure']) expect(anotherDensity(` g/mL at 20 °C, for 30% H2O2${t}`), t).toBe(true);
+    expect(readDensity(['1.45 g/mL at 20 °C, for 30% aq. H2O2: 1.11 g/mL'])).toBe(1.45);
+    for (const t of ['', ': see note', ' = 9.26 lb/gal', ' at 20 °C', ', 1.45 g/mL pure']) expect(anotherDensity(` g/mL at 20 °C, for 30% H2O2${t}`), t).toBe(true);
   });
   it('is read in g/cubic cm', () => {
     expect(readDensity(['0.98 g/cubic cm at 20 °C'])).toBe(0.98);
