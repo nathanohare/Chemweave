@@ -240,18 +240,26 @@ function normalsOf(doc: Doc, atoms: number[], held?: (id: number) => V3 | null):
 const dot = (a: readonly number[], b: readonly number[]): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const neg = (a: V3): V3 => [-a[0] || 0, -a[1] || 0, -a[2] || 0];
 
+/** The sine of the steepest angle (70°) a double bond may run at on the page with its lobes still up the page, and not along it. */
+const STEEP = 0.94;
+
 /**
  * The way lobes that face the viewer start on a flat drawing: up the page, as textbooks draw them. Atoms on one line
- * have theirs at right angles to it, and a chain that runs up the page has them level: along the bonds they would be read as σ orbitals.
+ * with nothing drawn beside them (ethylene) have theirs at right angles to it, and a chain or a bond that runs up the page has them
+ * level: along the bonds they would be read as σ orbitals. `bare`: as for atoms on one line, whatever is bonded to them.
  */
-function upright(doc: Doc, atoms: readonly number[]): V3 {
+function upright(doc: Doc, atoms: readonly number[], bare = false): V3 {
   const at = atoms.flatMap((id) => doc.atoms.get(id) ?? []), mx = at.reduce((t, a) => t + a.x, 0) / at.length, my = at.reduce((t, a) => t + a.y, 0) / at.length;
   let xx = 0, yy = 0, xy = 0;
   for (const a of at) { const x = a.x - mx, y = a.y - my; xx += x * x; yy += y * y; xy += x * y; }
   // (how far the atoms reach along their longest way and across it, squared)
   const spread = Math.hypot(xx - yy, 2 * xy), long = (xx + yy + spread) / 2, across = (xx + yy - spread) / 2;
   if (across < 1e-4 * long) {
-    const way = Math.atan2(2 * xy, xx - yy) / 2, x = round(Math.sin(way), 1e6), y = round(-Math.cos(way), 1e6);
+    const way = Math.atan2(2 * xy, xx - yy) / 2, c = Math.cos(way), s = Math.sin(way);
+    // (a ketone's other bonds show the plane it is in: across its C=O the lobes would seem to lie in that plane, not to stand on it)
+    const bent = !bare && at.some((a) => doc.neighbors(a.id).some((n) => Math.abs((n.x - a.x) * s - (n.y - a.y) * c) > 0.1 * Math.hypot(n.x - a.x, n.y - a.y)));
+    if (bent) return Math.abs(s) > STEEP ? [1, 0, 0] : [0, -1, 0];
+    const x = round(Math.sin(way), 1e6), y = round(-Math.cos(way), 1e6);
     return y > 0.01 || (y > -0.01 && x < 0) ? [-x || 0, -y || 0, 0] : [x, y, 0];
   }
   const own = new Set(atoms), ring = atoms.reduce((t, id) => t + doc.neighbors(id).filter((n) => own.has(n.id)).length, 0) / 2 >= atoms.length;
@@ -284,7 +292,8 @@ export function pageAngle(doc: Doc, atom: number): number {
   const doubles = (id: number) => (doc.adj.get(id) ?? []).filter((bid) => { const b = doc.bonds.get(bid)!; return b.order >= 2 && !outsideValence(b); }).length;
   if (typeof got === 'string' && !atoms.some((id) => doubles(id) > 1)) return 0;
   if (atoms.length < 2) return 0;
-  const u = upright(doc, atoms);
+  // (a ketene's two π bonds are in planes at right angles to each other: neither is the one its other bonds show)
+  const u = upright(doc, atoms, typeof got === 'string');
   return Math.abs(u[0]) > Math.abs(u[1]) ? angleOfDir({ x: u[0], y: u[1] }) : 0;
 }
 
