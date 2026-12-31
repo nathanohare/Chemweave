@@ -339,6 +339,26 @@ describe('text typed on a page with saves of its own, that can’t be saved as t
     release(); await settle();
     expect([alerts.length, alerts.join().includes(`“${TYPED}”`)]).toEqual([1, true]);
   });
+  for (const name of QUEUED) for (const how of ['its tab', 'only its page'] as const) it(`is given back when typed while the save before it was being refused, and never saved over the other program’s: ${name}, ${how} left`, async () => {
+    const w = await world(), [, page, type] = box(name), more = `${TYPED} and more`;
+    await w.go(page(w));
+    type(w, 'As first saved');
+    await w.mode.saved(w.p); await settle();
+    await w.go(page(w));
+    changed(w, 'As first saved');
+    const release = held(w); await tick();
+    type(w, TYPED); paused(w);
+    typeOn(TYPED, more);
+    release(); await settle();
+    if (how === 'its tab') show(w.mode, w.tabs[1]); else await w.go({ kind: 'references' });
+    await settle();
+    expect([isInFile(w, 'Theirs'), isInFile(w, more), alerts.length, alerts.join().includes(`“${more}” was not saved, because another program`)]).toEqual([true, false, 1, true]);
+  });
+  it('says “were” of two texts another program changed too', async () => {
+    const w = await world();
+    (w.mode as unknown as { giveBackTexts(t: { text: string; name: string; isTheirs: boolean }[]): void }).giveBackTexts([{ text: 'One', name: '', isTheirs: true }, { text: 'Two', name: '', isTheirs: true }]);
+    expect(alerts).toEqual([expect.stringContaining('“One”, “Two” were not saved, because')]);
+  });
   it('the spacing of the cover page, on the ribbon: says nothing while it is in its box, and is given back once', async () => {
     const w = await world();
     await w.go({ kind: 'project' });

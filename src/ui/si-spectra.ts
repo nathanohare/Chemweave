@@ -11,7 +11,7 @@
 // of the file ("layout"), as the ribbon's Spectrum tab says. The order the files print in is kept
 // in "spectra_order" (the ribbon's Move Up, Move Down and Automatic Order).
 
-import { refusalsOf, type SaveTyped } from './si-typed';
+import { markField, refusalsOf, sameTyping, type SaveTyped } from './si-typed';
 import { ChangedOutsideError, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from '../si/project';
 import { copyFloats } from '../si/pyjson';
 import type { Contents } from '../model';
@@ -335,9 +335,9 @@ export class SiSpectraPage {
         }
         throw err;
       }
-    });
+    }, from ?? undefined);
     const save = this.host.act(async () => { try { await guarded(); why = undefined; } catch (e) { why = e; throw e; } });
-    if (from) this.host.saveTyped?.({ field: `${c.id}/${this.drawnFor}/${from.dataset.key ?? ''}`, box: from, text, name: from.closest('label')?.querySelector('.si-plabel')?.textContent ?? '' }, save.then(() => why));
+    if (from) this.host.saveTyped?.({ field: this.fieldOf(from), box: from, text, name: from.closest('label')?.querySelector('.si-plabel')?.textContent ?? '' }, save.then(() => why));
     return save;
   }
   /** Change a scope's own settings on the spectrum's entry (left with none, they are taken off), and save the compound. `everyPage`: a dragged place goes from every page too. */
@@ -734,9 +734,11 @@ export class SiSpectraPage {
   /** Save what is being typed in the settings (Save, Undo, closing): the saves join the project's queue. `left`: its boxes go too (another page chosen), so a number cleared is set back. */
   commit(left = false): void { for (const f of [...this.flushers]) f(left); }
 
+  private fieldOf(box: HTMLElement): string { return `${this.host.compound.id}/${this.drawnFor}/${box.dataset.key ?? ''}`; }
   /** A box saved when it is left, and by commit(). */
   private typed(box: HTMLInputElement, save: () => void): void {
     const drawn = this.drawn;
+    markField(box, this.fieldOf(box));
     // (its default value: what is saved, or on its way to be)
     const flush = (left = false): void => {
       if (drawn !== this.drawn) return;
@@ -776,7 +778,7 @@ export class SiSpectraPage {
     back?.focus({ preventScroll: true });
     if (!typing || !(back instanceof HTMLInputElement)) return;
     // (text saved while it is typed: the space at its end, which isn't saved, stays in the box)
-    if (typing.now !== typing.was || (back.type === 'text' && typing.now.trim() === back.value)) back.value = typing.now;
+    if (typing.now !== typing.was || (back.type === 'text' && typing.now.trim() === back.value)) { back.value = typing.now; sameTyping(on, back); }
     if (typing.from !== null) back.setSelectionRange(typing.from, typing.to);
   }
 
@@ -830,6 +832,7 @@ export class SiSpectraPage {
         box.max = String(s.max);
         if (s.step) box.step = String(s.step);
         box.defaultValue = String(Math.round(Number(v) * s.k! * 100) / 100);
+        box.dataset.key = s.key;
         this.typed(box, () => {
           // (emptied: it follows the section again)
           if (!box.value.trim()) { void this.reset(s.key); return; }

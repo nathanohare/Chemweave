@@ -1,0 +1,2 @@
+Fixed: SI Project: text typed in a crystal structure or a spectrum’s settings while an earlier change there was being refused, because another program had changed it too, was lost without a message. It is now given back.
+Fixed: SI Project: text typed in a scheme or a crystal structure’s table while an earlier change there was being refused was saved over the other program’s version. It is now given back instead.

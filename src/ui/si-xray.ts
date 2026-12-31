@@ -53,9 +53,9 @@ export class SiXrayPage {
 
   /** Inputs saved on 'change', and saved too when the page's typing is saved (commit): Save, Undo, another page chosen. */
   private flushers = new Map<HTMLInputElement, () => void>();
-  private onChange(input: HTMLInputElement, field: string, save: () => Promise<boolean>, saved?: () => unknown): void {
+  private onChange(input: HTMLInputElement, field: string, save: (box: HTMLElement) => Promise<boolean>, saved?: () => unknown): void {
     let last = input.value;
-    const run = (): void => { if (input.value === last) return; const now = last = input.value, done = whyNot(save(), () => this.why); this.host.saveTyped?.({ field: `${this.s.id}/${field}`, box: input, text: now, name: input.getAttribute('aria-label') ?? '', saved }, done); };
+    const run = (): void => { if (input.value === last) return; const now = last = input.value, done = whyNot(save(input), () => this.why); this.host.saveTyped?.({ field: `${this.s.id}/${field}`, box: input, text: now, name: input.getAttribute('aria-label') ?? '', saved }, done); };
     markField(input, `${this.s.id}/${field}`);
     input.addEventListener('change', run);
     this.flushers.set(input, run);
@@ -71,7 +71,7 @@ export class SiXrayPage {
     const box = new SiRichBox(typed, {
       label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m),
       changed: (v) => {
-        const save = this.save({ [key]: v.trim() || undefined }, 'kept');
+        const save = this.save({ [key]: v.trim() || undefined }, 'kept', undefined, box.el);
         this.host.saveTyped?.({ field: `${this.s.id}/${key}`, box: box.el, text: v, saved: () => this.data[key] }, whyNot(save, () => this.why));
         void save.then((ok) => {
           if (ok) { emptied(); return; }
@@ -122,7 +122,7 @@ export class SiXrayPage {
    * 'kept' (a caption box, which keeps its typing to try again), so no control shows a value that
    * isn't saved.
    */
-  private async save(change: Json, redraw: boolean | 'kept' = false, first?: () => Promise<unknown>): Promise<boolean> {
+  private async save(change: Json, redraw: boolean | 'kept' = false, first?: () => Promise<unknown>, typedIn?: HTMLElement): Promise<boolean> {
     // (nothing is changed in a project open read-only, not even the section as it is held here)
     if (this.readOnly()) { if (redraw !== 'kept') this.host.redraw(); return false; }
     const data = this.data;
@@ -159,7 +159,7 @@ export class SiXrayPage {
       }
       for (const k of keys) this.saved.set(k, change[k]);
     };
-    const guarded = refusalsOf(this.host.project).guard(keys.map((k) => `${this.s.id}/${k}`), write);
+    const guarded = refusalsOf(this.host.project).guard(keys.map((k) => `${this.s.id}/${k}`), write, typedIn);
     let ok = true;
     try { await (this.host.change ? this.host.change(guarded, first ? 'Choose CIF' : undefined) : guarded()); } catch (e) {
       ok = false;
@@ -350,13 +350,13 @@ export class SiXrayPage {
       value.placeholder = cifValue ? marksPlain(cifValue) : '(none in the CIF: type it)';
       value.classList.toggle('si-typed', !!value.value);
       value.setAttribute('aria-label', marksPlain(label));
-      this.onChange(value, `value ${key}`, () => {
+      this.onChange(value, `value ${key}`, (box) => {
         const typed = { ...dict(this.data.table_values) };
         const v = value.value.trim();
         // (typing the CIF's own value back stores nothing)
         if (v && v !== cifValue && v !== marksPlain(cifValue)) typed[key] = v; else delete typed[key];
         value.classList.toggle('si-typed', key in typed);
-        const saved = this.save({ table_values: typed });
+        const saved = this.save({ table_values: typed }, false, undefined, box);
         // (the automatic figure caption names the CCDC number)
         if (key === 'ccdc' && !str(this.data.caption).trim()) showCaption();
         return saved;
