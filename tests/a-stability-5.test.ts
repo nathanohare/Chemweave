@@ -136,14 +136,16 @@ describe('an SI project with a change that isn’t in it', () => {
   it('is marked unsaved while a question about something else is open', () => {
     const at = main.indexOf('function siNotAll('), code = ts.transpileModule(main.slice(at, main.indexOf('\n}\n', at) + 2), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
     document.body.innerHTML = '<dialog class="ask is-modal" open></dialog>';
-    const run = (isAsked: boolean) => {
+    const run = (isAsked: boolean, isLeft = false) => {
       const p = {}, st = { counter: { touch: vi.fn() }, autoPaused: false }, flash = vi.fn();
-      (new Function('siMode', 'questionOpen', 'siNotAllNote', 'flash', 'showError', `${code}; return siNotAll;`)({ isAskingOf: () => isAsked }, questionOpen, () => 'Not all.', flash, flash) as (...a: unknown[]) => void)(p, st, 'Example.chemsi', 'autosaved');
+      (new Function('siMode', 'questionOpen', 'siNotAllNote', 'flash', 'showError', `${code}; return siNotAll;`)({ isAskingOf: () => isAsked, unwritten: () => isLeft }, questionOpen, () => 'Not all.', flash, flash) as (...a: unknown[]) => void)(p, st, 'Example.chemsi', 'autosaved');
       return [st.counter.touch.mock.calls.length, st.autoPaused, flash.mock.calls.length];
     };
     expect(run(false)).toEqual([1, true, 1]);
     // (its own question says it, and its answer is a change)
     expect(run(true)).toEqual([0, false, 0]);
+    // (a change kept from a page that was left is still not in it when Cancel is chosen)
+    expect(run(true, true)).toEqual([1, true, 1]);
   });
   it('stays unsaved once closing finds the change, whatever else is counted before it is asked about', async () => {
     const at = main.indexOf('async function siSavedAll('), lacks = main.indexOf('function siLacks(');

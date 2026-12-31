@@ -1,0 +1,1 @@
+Fixed: Canvas: Draw Next Intermediate says that the end carbon of an allyl drawn with a line to each atom would get five bonds, as it does for one bonded by its middle. It took hydrogens off that carbon instead, without a word.

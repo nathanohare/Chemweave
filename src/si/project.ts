@@ -575,6 +575,7 @@ export class SiProject {
     this.unlisted = new WeakMap();
     this.told = new Map();
     this.agreed = new Map();
+    this.keptWrites = new Map();
     this.outside = false;
     this.shownTree = null;
     this.treeRead = fresh.treeRead;
@@ -1042,6 +1043,14 @@ export class SiProject {
 
   /** Text files whose other version the person chose to replace → that version. */
   private agreed = new Map<string, string>();
+  /** Texts that a change kept from before put in their files (writingKept), until another save of them. */
+  private keptWrites = new Map<string, string>();
+  private isKept = false;
+  /** Write a change that could not be written before: what it puts in a file isn't another program's to the page, which was drawn without it, so what was typed there since goes over it. */
+  async writingKept(f: () => Promise<unknown>): Promise<void> {
+    this.isKept = true;
+    try { await f(); } finally { this.isKept = false; }
+  }
   /** A save whose refusal nobody is told of (the change it belongs to is done, or is put back already): the next save of that file is then refused again, and said, instead of going over the other program's change. False when it wasn't saved. */
   async savedQuietly(rel: string, save: () => Promise<void>): Promise<boolean> {
     // (nor is it the change made once more by someone already told of the other program's: what they were told is for their own next one)
@@ -1083,7 +1092,7 @@ export class SiProject {
     if (now === null) { if (was.some((x) => x)) this.writtenAgain(path); return; }
     // (an older text that is back in the file, after one saved from this page since: another program put it back)
     const wrote = this.wrote.get(path), putBack = wrote !== undefined && !sameText(now, wrote) && was.includes(wrote);
-    if (sameText(now, text) || (!putBack && was.some((x) => sameText(now, x))) || this.agreed.get(path) === now) return;
+    if (sameText(now, text) || (!putBack && was.some((x) => sameText(now, x))) || this.agreed.get(path) === now || this.keptWrites.get(path) === now) return;
     // (a compound's texts are kept in memory)
     if (path.startsWith(`${SECTIONS_DIR}/`) && path.includes(`/${COMPOUNDS_DIR}/`)) { this.texts.set(path, now); this.present.add(path); }
     this.refusals++;
@@ -1096,6 +1105,7 @@ export class SiProject {
     if (was) await this.checkText(path, text, was);
     await this.folder.writeText(path, text);
     this.wrote.set(path, text);
+    if (this.isKept) this.keptWrites.set(path, text); else this.keptWrites.delete(path);
     this.agreed.delete(path);
   }
 
