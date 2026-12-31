@@ -10,6 +10,7 @@ import { linearSumAssignment } from './assign';
 import { massOf, otherElement, sameAtom, matchBranch, matchNodes, matchConnectivity, matchFragments, matchEquivalent, matchBonds, matchFrom, keepWhole, changedAt, motion, tooManyToPair, tooManyToPlace, type NodeMap } from './match';
 import { turnPairs, mirroredRings } from './turn';
 import { orderOf, type MNode, type MScene } from './scene';
+import type { Vec } from '../geom';
 
 /** One step's settings, in atom keys of the drawing (start atom, then product atom). */
 export interface StepConfig {
@@ -67,32 +68,41 @@ export function bestPairing(A: MScene, B: MScene, found: NodeMap[], forced: Node
 }
 
 /**
- * A pairing with the atoms and ions that have no bonds: each goes with the nearest one left of its element, first with another
- * such ion (a counter-ion that stays), then with a single atom that leaves a paired one or joins it (the Br of a bromide and its Br⁻).
+ * A pairing with the atoms and ions that have no bonds: each goes with one left of its element, first with another such ion (a
+ * counter-ion that stays), then with a single atom that leaves a paired one or joins it (the Br of a bromide and its Br⁻), or an atom of a
+ * pair that comes apart or forms (Ag⁺ and Cl⁻ of AgCl). Those of one charge go together, and as a whole they move the least.
  */
 function withLone(A: MScene, B: MScene, m: NodeMap): NodeMap {
-  const out = new Map(m), backwards = new Map([...m].map(([a, b]) => [b, a])), back = new Map(backwards);
-  // how far the paired atoms are drawn from where they were, on average
-  const by = { x: 0, y: 0 };
-  for (const [a, b] of m) { const p = A.nodes.get(a)!.p, q = B.nodes.get(b)!.p; by.x += (q.x - p.x) / m.size; by.y += (q.y - p.y) / m.size; }
-  const lone = (sc: MScene, k: string) => !sc.nbr.get(k)!.length;
-  const single = (sc: MScene, k: string, paired: NodeMap) => sc.nbr.get(k)!.every((n) => paired.has(n));
-  const pass = (ok: (a: string, b: string) => boolean) => {
-    const free = [...B.nodes.keys()].filter((b) => !back.has(b));
-    for (const [a, x] of A.nodes) {
-      if (out.has(a)) continue;
-      let near: string | null = null, least = Infinity;
-      for (const b of free) {
-        const y = B.nodes.get(b)!, d = Math.hypot(y.p.x - x.p.x - by.x, y.p.y - x.p.y - by.y);
-        if (d < least && !back.has(b) && sameAtom(x, y) && ok(a, b)) { near = b; least = d; }
-      }
-      if (near !== null) { out.set(a, near); back.set(near, a); }
-    }
+  const out = new Map(m), back = new Map([...m].map(([a, b]) => [b, a]));
+  const bonds = (sc: MScene, k: string) => sc.nbr.get(k)!.length;
+  // (its neighbors as they were paired by their bonds, before any lone atom)
+  const single = (sc: MScene, k: string, paired: ReadonlySet<string>) => sc.nbr.get(k)!.every((n) => paired.has(n) || (bonds(sc, n) === 1 && bonds(sc, k) === 1));
+  const inA = new Set(m.keys()), inB = new Set(m.values());
+  const center = (ps: Vec[]) => ({ x: ps.reduce((t, p) => t + p.x, 0) / (ps.length || 1), y: ps.reduce((t, p) => t + p.y, 0) / (ps.length || 1) });
+  const pass = (as: string[], bs: string[], ok: (a: string, b: string) => boolean) => {
+    if (!as.length || !bs.length) return;
+    const place = (sc: MScene, k: string) => sc.nodes.get(k)!.p;
+    // from the middle of what is paired, or of the ions themselves where nothing is
+    const p0 = center((m.size ? [...inA] : as).map((k) => place(A, k))), q0 = center((m.size ? [...inB] : bs).map((k) => place(B, k)));
+    const charge = (sc: MScene, k: string) => sc.nodes.get(k)!.charge?.value ?? 0;
+    const cost = as.map((a) => bs.map((b) => {
+      if (!sameAtom(A.nodes.get(a)!, B.nodes.get(b)!) || !ok(a, b)) return NEVER;
+      const p = place(A, a), q = place(B, b);
+      return (q.x - q0.x - p.x + p0.x) ** 2 + (q.y - q0.y - p.y + p0.y) ** 2 + (charge(A, a) === charge(B, b) ? 0 : NEVER / 1e4);
+    }));
+    const [rows, cols] = linearSumAssignment(cost);
+    rows.forEach((i, k) => { const j = cols[k]; if (cost[i][j] < NEVER) { out.set(as[i], bs[j]); back.set(bs[j], as[i]); } });
   };
-  pass((a, b) => lone(A, a) && lone(B, b));
-  pass((a, b) => lone(A, a) !== lone(B, b) && single(A, a, m) && single(B, b, backwards));
+  const left = () => [[...A.nodes.keys()].filter((a) => !out.has(a)), [...B.nodes.keys()].filter((b) => !back.has(b))];
+  const [a1, b1] = left();
+  pass(a1.filter((a) => !bonds(A, a)), b1.filter((b) => !bonds(B, b)), () => true);
+  const [a2, b2] = left();
+  pass(a2.filter((a) => single(A, a, inA)), b2.filter((b) => single(B, b, inB)), (a, b) => !bonds(A, a) !== !bonds(B, b));
   return out;
 }
+
+/** What a pair that can't be costs in withLone: more than any distance on a page adds up to. */
+const NEVER = 1e13;
 
 /**
  * A pairing without the end atoms that would become an end atom of another element (the OH of acetic acid is not a CH3 of
