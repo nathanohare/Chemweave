@@ -9,6 +9,7 @@
 import { Molecule, ConformerGenerator, ForceFieldMMFF94 } from 'openchemlib';
 import { axisSenses, keepsHand, readMol, type AxisRanks, type AxisSense } from './axial';
 import { doubleBonds } from './matching';
+import { flipped, flipRings } from './ring-flip';
 import { DEFAULT_SEARCH, allForms, finiteEnergies, fittedRmsd, heavyByMolecule, NOT_RELAXED, symmetryOps, withPopulations, worstRmsd, type SearchOptions } from './conformer-rank';
 
 export { DEFAULT_SEARCH, fittedRmsd, withPopulations, type SearchOptions } from './conformer-rank';
@@ -356,6 +357,50 @@ export function putBackIons(c: Molecule, mol: Molecule, ions: number[]): Molecul
   return out;
 }
 
+/** The relaxed molecule each conformer's positions are from, without the lone ions, by those positions. */
+type Cores = Map<number[], Molecule>;
+
+/** A shape relaxed with MMFF94s+ (its energy null where the force field has no parameters, as for most metals: the shape stays as built), with its lone ions. */
+function relax(g: Molecule, mol: Molecule, ions: number[], cores: Cores, its?: { maxIts: number }): { c: Molecule; conformer: Conformer } {
+  let energy: number | null = null;
+  try {
+    const ff = new ForceFieldMMFF94(g, ForceFieldMMFF94.MMFF94SPLUS);
+    if (its) ff.minimise(its); else ff.minimise();
+    energy = ff.getTotalEnergy();
+  } catch {
+    energy = null;
+  }
+  const c = putBackIons(g, mol, ions), xyz: number[] = [];
+  for (let i = 0; i < c.getAllAtoms(); i++) xyz.push(c.getAtomX(i), c.getAtomY(i), c.getAtomZ(i));
+  cores.set(xyz, g);
+  return { c, conformer: { xyz, energy } };
+}
+
+/**
+ * Adds the other chair of each six-membered ring that can flip (flipRings) to the conformers found, for each different one of them: the generator gives
+ * a ring with one group only the shape with that group equatorial. Those of a molecule with several such rings are flipped again, for
+ * each mix of chairs, up to `most` in all. None without an energy to relax them by.
+ */
+function otherChairs(found: Conformer[], cores: Cores, most: number, different: (all: Conformer[]) => Conformer[], relaxed: (g: Molecule) => Conformer): void {
+  const first = cores.get(found[0].xyz), rings = first && found.some((c) => c.energy !== null) ? flipRings(first) : [], done = new Set<number[]>();
+  for (let round = 0, left = most; round < rings.length && left > 0; round++) { // bounded: a round for each ring
+    const added: Conformer[] = [];
+    for (const { xyz } of different([...found])) {
+      const g = cores.get(xyz);
+      if (!g || done.has(xyz)) continue;
+      done.add(xyz);
+      for (const r of rings) {
+        const other = left > 0 ? flipped(g, r) : null, c = other && relaxed(other);
+        if (!c) continue;
+        left--;
+        if (c.energy !== null) added.push(c);
+      }
+    }
+    if (!added.length) break;
+    found.push(...added);
+  }
+}
+
 /**
  * A conformer search: up to `opts.starts` starting conformers (OpenChemLib's adaptive random
  * torsion sets, so it moves on from torsions that clash), each relaxed with MMFF94s+; the ones
@@ -368,29 +413,20 @@ export function searchModel(molblock: string, opts: SearchOptions, seed = 1): Mo
   const { core, ions } = withoutLoneIons(mol);
   const next = shapesOf(core, seed, { strategy: ConformerGenerator.STRATEGY_ADAPTIVE_RANDOM, maxTorsionSets: Math.max(1000, opts.starts * 10) });
   if (!next) return null;
-  const found: Conformer[] = [], hands = handsOf(mol);
+  const found: Conformer[] = [], hands = handsOf(mol), cores: Cores = new Map(), its = { maxIts: 6000 };
   let shape: Molecule | null = null, tried = 0, relaxed = false;
   for (; oneMore(hands, found, tried, opts.starts); tried++) {
     const g = next();
     if (!g) break;
-    let energy: number | null = null;
-    try {
-      const ff = new ForceFieldMMFF94(g, ForceFieldMMFF94.MMFF94SPLUS);
-      ff.minimise({ maxIts: 6000 });
-      energy = ff.getTotalEnergy();
-      relaxed = true;
-    } catch {
-      energy = null;
-    }
-    const c = putBackIons(g, mol, ions);
+    const { c, conformer } = relax(g, mol, ions, cores, its);
+    relaxed ||= conformer.energy !== null;
     shape ??= c.getCompactCopy();
-    const xyz: number[] = [];
-    for (let i = 0; i < c.getAllAtoms(); i++) xyz.push(c.getAtomX(i), c.getAtomY(i), c.getAtomZ(i));
-    found.push({ xyz, energy });
+    found.push(conformer);
     if (opts.progress && (tried + 1) % 10 === 0) opts.progress(tried + 1, Math.max(opts.starts, tried + 1));
   }
   if (!shape || !found.length) return null;
   const model = { ...describe(shape), ...chiralAxes(mol) };
+  otherChairs(found, cores, opts.starts, (all) => distinct(all, model, shape, opts.rmsd, opts.window), (g) => relax(g, mol, ions, cores, its).conformer);
   const { shapes, ...hand } = drawnHands(hands, found);
   return { ...model, ...drawnMultiplicity(mol), ...hand, conformers: distinct(shapes, model, shape, opts.rmsd, opts.window), method: relaxed ? 'MMFF94s+' : NOT_RELAXED, starts: tried };
 }
@@ -403,7 +439,9 @@ export function searchModel(molblock: string, opts: SearchOptions, seed = 1): Mo
  */
 function distinct(found: Conformer[], model: Omit<Model3d, 'conformers'>, shape: Molecule, rmsd: number, window: number, refined = false): Conformer[] {
   const opts = { rmsd, window };
-  const heavy = model.atoms.map((a, i) => (a.z === 1 ? -1 : i)).filter((i) => i >= 0);
+  // (not the lone ions of a search, which are put where there is room for them: they would tell one shape found twice apart)
+  const all = model.atoms.map((a, i) => (a.z === 1 ? -1 : i)).filter((i) => i >= 0), bonded = new Set(model.bonds.flatMap((b) => [b.a, b.b]));
+  const heavy = !refined && bonded.size ? all.filter((i) => bonded.has(i)) : all;
   shape.ensureHelperArrays(Molecule.cHelperSymmetrySimple);
   const classes = heavy.map((i) => shape.getSymmetryRank(i));
   found = finiteEnergies(found);
@@ -527,31 +565,22 @@ export function buildModel(molblock: string, count: number, seed: number): Model
   const { core, ions } = withoutLoneIons(mol);
   const next = shapesOf(core, seed);
   if (!next) return null;
-  const conformers: Conformer[] = [], hands = handsOf(mol);
+  const conformers: Conformer[] = [], hands = handsOf(mol), cores: Cores = new Map();
   let shape: Molecule | null = null, relaxed = false;
   for (let k = 0; oneMore(hands, conformers, k, count); k++) {
     const g = next();
     if (!g) break;
-    let energy: number | null = null;
-    try {
-      const ff = new ForceFieldMMFF94(g, ForceFieldMMFF94.MMFF94SPLUS);
-      ff.minimise();
-      energy = ff.getTotalEnergy();
-      relaxed = true;
-    } catch {
-      energy = null; // no MMFF parameters (most metals): keep the generator's geometry
-    }
-    const c = putBackIons(g, mol, ions);
+    const { c, conformer } = relax(g, mol, ions, cores);
+    relaxed ||= conformer.energy !== null;
     shape ??= c;
-    const xyz: number[] = [];
-    for (let i = 0; i < c.getAllAtoms(); i++) xyz.push(c.getAtomX(i), c.getAtomY(i), c.getAtomZ(i));
-    conformers.push({ xyz, energy });
+    conformers.push(conformer);
   }
   if (!shape || !conformers.length) return null;
   // minimising often brings two starting points to the same shape: each is listed once
   const model = { ...describe(shape), ...chiralAxes(mol) };
   let flags: { stereo: number[]; diaCH2: number[] } | Record<string, never> = {};
   try { flags = ch2Flags(mol); } catch { /* the NMR CH2 split is left out */ }
+  otherChairs(conformers, cores, count, (all) => distinct(all, model, shape, DEFAULT_SEARCH.rmsd, Infinity), (g) => relax(g, mol, ions, cores).conformer);
   const { shapes, ...hand } = drawnHands(hands, conformers);
   return { ...model, ...flags, ...drawnMultiplicity(mol), ...hand, conformers: distinct(shapes, model, shape, DEFAULT_SEARCH.rmsd, Infinity), method: relaxed ? 'MMFF94s+' : NOT_RELAXED };
 }

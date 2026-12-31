@@ -1,0 +1,1 @@
+Fixed: 3-D Model: the conformers of a cyclohexane, piperidine or other six-membered ring with a group on it include the chair with that group axial. Only the equatorial one was listed, so its share read 100%.
