@@ -172,7 +172,7 @@ const atom = {
   cdxInner: { label: '', type: '', nick: '', xml: '', charge: 0, x: 0, y: 0, isotope: 0, radical: oneOf('singlet', 'doublet', 'triplet') }, alt: '', showCarbon: true, asTyped: true, bare: true, hideCharge: true,
   supDigits: true, labelMarks: '', centred: true, stacked: oneOf('up', 'down'), hDot: oneOf('dot', 'dash'), stackedLoose: true, loose: oneOf('table', 'diagram', 'both'), fixedDir: true,
   showStereo: true, stereoLabel, ignoreWarnings: true, ignored: ignoredOnes, highlight: '', hl: highlight, radical: oneOf('singlet', 'doublet', 'triplet'), attach: '',
-  attachNum: 0, atomNumber: '', showNumber: true, numberLabel, mapNo: 0, focal: true, enhStereo: enh, multi: ids, kekule: true, variable: true, ringOf: ids,
+  attachNum: 0, atomNumber: '', showNumber: true, numberLabel, mapNo: 0, ownNumber: (v) => v === true || str(v), focal: true, enhStereo: enh, multi: ids, kekule: true, variable: true, ringOf: ids,
   // (made sound, or dropped, by sanitizeEcount when pasted: soundContents)
   ecount: null, hybrid: (v) => hybridsOnPage.allowed && (v === true || v === 'charge'), turnMorph: morph,
 } satisfies Record<keyof Atom, Spec>;

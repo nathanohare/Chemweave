@@ -149,8 +149,8 @@ export function expandBetween(doc: Doc, id: number): number[] {
   // (the atom map the label carries is its first atom's, the C of CONH, as a file writes it: it goes
   // there, not to whichever end the chain was grown from)
   if (a.mapNo !== undefined && here !== 0 && ids[0] !== undefined && ids[0] !== id) {
-    doc.updateAtom(id, { mapNo: undefined });
-    doc.updateAtom(ids[0], { mapNo: a.mapNo });
+    doc.updateAtom(id, { mapNo: undefined, ownNumber: undefined });
+    doc.updateAtom(ids[0], { mapNo: a.mapNo, ...(a.ownNumber ? { ownNumber: a.ownNumber } : {}) });
   }
   const end = doc.atoms.get(ids[far])!, dir = turned(far, bond, sub(end, doc.neighbors(end.id)[0]))(clearDir(doc, end, sproutDir(doc, end.id, bond.order), side, was, a, length));
   keepChairs(doc, side, () => moveRigid(doc, side, was, turnTo(dir, was, a), sub(add(end, mul(dir, length)), was)));

@@ -317,6 +317,11 @@ export interface Atom {
    */
   mapNo?: number;
   /**
+   * The atom's own number while it has a map number, so that Clear Atom Map gives it back: the hidden number that Map Atoms
+   * wrote its own over, or `true` where the number in place is the atom's own and only happens to be the map number too.
+   */
+  ownNumber?: string | true;
+  /**
    * Part of its structure's focal point (chem/focal.ts): the spot that lines up with other
    * structures' when aligning. One marked atom, a bond's two, or a ring's atoms.
    */

@@ -212,6 +212,7 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
     showNumber: { v: true, with: { atomNumber: '12' } },
     numberLabel: { v: { dx: 5, dy: -5, size: 7, color: '#0000ff', face: 1 }, with: { atomNumber: '12', showNumber: true } },
     mapNo: { v: 4 },
+    ownNumber: { v: '7', with: { mapNo: 4, atomNumber: '4', showNumber: true } },
     focal: { v: true },
     enhStereo: { v: { type: 'and', group: 2 } },
     multi: { v: (i) => [i.a1, i.a3] },
