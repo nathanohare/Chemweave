@@ -27,6 +27,32 @@ describe('releases', () => {
     expect(m.platforms['linux-x86_64'].url).toMatch(/Chemweave_0\.1\.90_amd64\.AppImage$/);
   });
 
+  it('has a line for each kind of Linux package, naming that package', () => {
+    const files: { as: string; dir: string; signed?: boolean }[] = installers('0.1.90').linux.files;
+    const m = manifest('0.1.90', '', Object.fromEntries(files.map((f) => [f.as, f.dir.toUpperCase()])));
+    // (the updater asks for linux-x86_64-<kind of package> before linux-x86_64, and refuses another kind)
+    for (const f of files) {
+      expect(f.signed, f.dir).toBe(true);
+      expect(m.platforms[`linux-x86_64-${f.dir}`], f.dir).toEqual({ signature: f.dir.toUpperCase(), url: `https://github.com/nathanohare/Chemweave/releases/download/v0.1.90/${f.as}` });
+    }
+    expect(m.platforms['linux-x86_64'].signature).toBe('APPIMAGE');
+    expect(Object.keys(systemFeed(m, 'linux', null).platforms)).toHaveLength(4);
+  });
+
+  it('stops when one of a system’s installers came without its signature', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'release-'));
+    try {
+      const [appimage, , rpm] = installers('0.1.91').linux.files;
+      writeFileSync(join(dir, 'notes.txt'), 'Notes');
+      writeFileSync(join(dir, appimage.as), '');
+      writeFileSync(join(dir, `${appimage.as}.sig`), 'LINUX');
+      writeFileSync(join(dir, rpm.as), '');
+      const run = spawnSync(process.execPath, ['scripts/release.mjs', 'manifest', '0.1.91', join(dir, 'notes.txt'), dir], { encoding: 'utf8' });
+      expect(run.status).toBe(1);
+      expect(run.stderr).toContain(rpm.as);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it('points portable Windows copies at the bare app', () => {
     const all = installers('0.1.92');
     const m = manifest('0.1.92', '', { [all.windows.files[0].as]: 'WIN', [all.windows.portable.update]: 'PORTABLE' });

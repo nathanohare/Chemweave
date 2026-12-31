@@ -76,6 +76,8 @@ export async function findRelease(channel: UpdateChannel = 'latest'): Promise<Re
   const inPlace = (await portableInfo())?.updatesInPlace ?? false;
   // the app's own check (src-tauri/src/lib.rs), which can read either channel; the updater's
   // JavaScript then downloads and installs what it found
+  // (a copy installed from the .rpm, on a system with dnf: src-tauri/src/dnf_update.rs)
+  const dnf = !inPlace && await invoke<boolean>('updates_with_dnf').catch(() => false);
   const found = await invoke<ConstructorParameters<typeof Update>[0] | null>('update_check', { channel, target: inPlace ? PORTABLE_TARGET : null });
   if (!found) return null;
   const u = new Update(found);
@@ -84,10 +86,10 @@ export async function findRelease(channel: UpdateChannel = 'latest'): Promise<Re
     notes: (u.body ?? '').trim(),
     date: u.date,
     async install(progress, closing) {
-      if (inPlace) {
-        // the shell downloads the new app and checks it (with the progress showing, and the app
+      if (inPlace || dnf) {
+        // the shell downloads the new app (or package) and checks it (with the progress showing, and the app
         // carrying on as it is if that fails), then, once the app has tidied up, swaps it for this
-        // one and starts it
+        // one and starts it (or has dnf install the package)
         const { Channel } = await import('@tauri-apps/api/core');
         const onProgress = new Channel<number>();
         onProgress.onmessage = (done) => progress(done < 0 ? null : done);
@@ -101,6 +103,10 @@ export async function findRelease(channel: UpdateChannel = 'latest'): Promise<Re
           throw e;
         }
         await invoke('portable_install_update');
+        if (dnf) {
+          const { relaunch } = await import('@tauri-apps/plugin-process');
+          await relaunch();
+        }
         return;
       }
       let total = 0, got = 0;
