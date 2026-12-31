@@ -153,7 +153,7 @@ const AS_IT_MELTS = /(?:^|[^a-z])(not )?(?:on|upon|while|when|during|with|and|as
 /** And in the next words of its brackets: "(loses water, melts)". */
 const THEN_MELTS = /^, ?(?:and )?(?:melts|melting|m\.? ?p\.?) ?\)/i;
 /** Or at another temperature: "(loses water and melts at 180 °C)". */
-const MELTS_ELSEWHERE = /^[^\d]{0,20}\b(?:melts|melting|m\.? ?p\.?) (?:at |of )?(?:about |ca\.? ?|~ ?|≈ ?)?\d/i;
+const MELTS_ELSEWHERE = /^[^\d]{0,20}\b(?:melts|melting|m\.? ?p\.?) (?:at |of )?(?:about |ca\.? ?|[~≈<>≤≥] ?)?\d/i;
 const thenMelts = (a: RegExpExecArray, after: string): boolean => !/glass|Tg\b/i.test(a[0]) && THEN_MELTS.test(after.slice(a[0].length));
 const meltsToo = (a: RegExpExecArray): boolean => { const m = AS_IT_MELTS.exec(a[1]); return !!m && !m[1] && !/glass|Tg\b/i.test(a[0]) && !/^[a-z]{0,3},? (?:(?:much |shortly |soon |immediately )?(?:later|after(?:wards?)?)|subsequently|thereafter|eventually|on further|then|only|at (?:about |ca\.? |~ ?)?\d|at (?:a )?higher|above|not|never|(?:is|was) not)(?![a-z])/i.test(a[1].slice(m.index + m[0].length)); };
 /** Whether a remark after a temperature says that water is lost as it melts there. */
@@ -196,6 +196,8 @@ export function qualifier(before: string): string {
 const MULTIPLES: Record<string, string> = { micro: 'µ', milli: 'm', hecto: 'h', kilo: 'k', mega: 'M' };
 /** Bars and pascals after a number as their symbols: "5 bars" as "5 bar", "0.5 millibars" as "0.5 mbar", "2 kilopascals" as "2 kPa". */
 export const pressureUnits = (text: string): string => text
+  // (the property's name cut short, "vap. pressure", "vap. press.")
+  .replace(/\bvap(?:\. ?|\s)press(ures\b|ure\b|\.|\b)/gi, (_m, end: string) => `vapor pressure${end.toLowerCase() === 'ures' ? 's' : ''}`)
   // (megabars, "5 Mbars", are left as they are written: no millibars)
   .replace(/(\d ?\[?)(mbars|bars|(micro|milli)bars?)\b/gi, (all, n: string, unit: string, of: string | undefined) => unit === 'Mbars' ? all : `${n}${of ? MULTIPLES[of.toLowerCase()] : /^m/i.test(unit) ? 'm' : ''}bar`)
   .replace(/(\d ?\[?)(milli|hecto|kilo|mega)?pascals?\b/gi, (_m, n: string, of: string | undefined) => `${n}${of ? MULTIPLES[of.toLowerCase()] : ''}Pa`)
@@ -241,6 +243,8 @@ const AT_BEFORE = /(?:\bat|@|\(|^|;) ?((?:minus |[-–−])?\d+(?:\.\d+|,\d{1,2}
 const AT_IN_BRACKETS = /(?:^|;|\b(?:VP|vapou?r pressures?)[,:]?) ?[([] ?(?:at |@ ?)?([−-]?\d+(?:\.\d+)?) ?(?:°|deg[a-z]*\.?)? ?([CFK]) ?[)\]] ?$/i;
 /** Another temperature in brackets and its own pressure after a reading: "(20 °C) 12 hPa (50 °C) 40 hPa". */
 const NEXT_IN_BRACKETS = /^ ?,? ?[([][^()[\]]{1,20}[)\]] ?(?:[<>~≈≤≥]|(?:less than|greater than|about|around|approximately|circa|roughly|ca\.?|approx\.?) )? ?\d/i;
+/** One that starts its clause or follows the property's name, with a comma after it: "25 °C, 10 mm Hg", "vapor pressure: 25 °C, 10 mm Hg". */
+const AT_BEFORE_COMMA = /(?:^|;|\b(?:VP|vapou?r pressures?) ?[:=,]?) ?(?:at |@ ?)?((?:minus |[-–−])?\d+(?:\.\d+|,\d{1,2}(?= ?(?:°|deg)))?) ?(?:°|deg[a-z]*\.?)? ?([CFK]) ?, ?$/i;
 /** A limit's words between that temperature and the pressure. */
 const LIMIT_WORDS = /(?:[<>~≈≤≥]|less than|greater than|about|around|approximately|\b(?:circa|roughly|ca\.?|approx\.?)) ?$/i;
 
@@ -291,7 +295,7 @@ export function readVaporPressure(text: string, ranges = false): VaporPressure |
     const before = (h.at > 80 ? '…' : '') + ahead;
     const bracketed = AT_IN_BRACKETS.exec(before);
     if (bracketed && NEXT_IN_BRACKETS.test(after)) return saneCelsius(bracketed);
-    return saneCelsius(AT_AFTER.exec(rest) ?? AT_BEFORE.exec(before) ?? bracketed);
+    return saneCelsius(AT_AFTER.exec(rest) ?? AT_BEFORE.exec(before) ?? bracketed ?? AT_BEFORE_COMMA.exec(before));
   };
   let first: Hit | null = null;
   for (const m of t.matchAll(VP_PATTERN)) {
@@ -489,7 +493,7 @@ const BOTH_STATES = /\bliquid ?(?:\/|or|and) ?(?:gas|vapou?r)\b|\b(?:gas|vapou?r
 const AIR_LABEL = /(?:\bto|\bthan|\bvs\.?|\bagainst|\bcompared with) ?air\b(?!-free)|[([] ?air ?[)\]:,]|\bair ?=/i;
 
 /** What says that a density is against a gas, up to its number: "(NO2 = 1): ", "(H2, 0 °C = 1, 1 atm): "; not one of a gas against water, "liquid ammonia (water = 1): ". */
-export const AGAINST_GAS = /(?:^|[^\w-])(?:(?:[cns]o|n|o|h|cl|f)[2₂]|n[2₂]o|co|no|ch[4₄]|nh[3₃]|h[2₂]s|hcl|hbr|hf|so[23₂₃]|sf[6₆]|he|ne|ar|kr|xe|air|hydrogen|nitrogen|oxygen|chlorine|helium|argon|methane|ammonia|(?:carbon|nitrogen|sulfur) (?:di|mon)oxide|nitrous oxide|sulfur (?:trioxide|hexafluoride)|hydrogen (?:sulfide|chloride|bromide|fluoride))(?:\s?\([a-z]{1,8}\)|,?\s(?:gas|vapou?r))?(?:,? ?(?:and |at |@ ?)?(?:[-−]?\d{1,4}(?:\.\d{1,2})? ?(?:° ?[cf]|k|atm|m?bar|[hkm]?pa|torr|mm ?hg)|[sn]tp)){0,2}\s?=\s?1(?:\.0+)?(?!\d)(?:,? ?(?:and |at |@ ?)?(?:[-−]?\d{1,4}(?:\.\d{1,2})? ?(?:° ?[cf]|k|atm|m?bar|[hkm]?pa|torr|mm ?hg)|[sn]tp)){0,2}\s?\)?\s?:?\s?$/i;
+export const AGAINST_GAS = /(?:^|[^\w-])(?:(?:[cns]o|n|o|h|cl|f)[2₂]|n[2₂]o|co|no|ch[4₄]|nh[3₃]|h[2₂]s|hcl|hbr|hf|so[23₂₃]|sf[6₆]|he|ne|ar|kr|xe|air|hydrogen|nitrogen|oxygen|chlorine|helium|argon|methane|ammonia|(?:carbon|nitrogen|sulfur) (?:di|mon)oxide|nitrous oxide|sulfur (?:trioxide|hexafluoride)|hydrogen (?:sulfide|chloride|bromide|fluoride))(?:\s?\([a-z]{1,8}\)|,?\s(?:gas|vapou?r))?(?:,? ?(?:and |at |@ ?)?(?:[-−]?\d{1,4}(?:\.\d{1,3})? ?(?:° ?[cf]|k|atm|m?bars?|[hkm]?pa|torr|mm ?hg|psi)|[sn]tp)){0,2}\s?=\s?1(?:\.0+)?(?!\d)(?:,? ?(?:and |at |@ ?)?(?:[-−]?\d{1,4}(?:\.\d{1,3})? ?(?:° ?[cf]|k|atm|m?bars?|[hkm]?pa|torr|mm ?hg|psi)|[sn]tp)){0,2}\s?\)?\s?:?\s?$/i;
 
 /**
  * Whether a density is a gas's or a vapor's, from the text before it and after it in its clause: named
@@ -513,7 +517,7 @@ export function isGasDensity(before: string, after: string, unit = false): boole
   // (a liquefied gas is a liquid)
   if (/\b(?:gas|vapou?r)[ ,(]{1,3}(?:liquefied|liquid)\b/i.test(own)) return false;
   // ("1.5, 20 °C (NO2 = 1)", "(1.5, NO2 = 1)")
-  return gasFollows(own) || GAS_TAGGED.test(own) || AGAINST_GAS.test(` ${/^[\s,(]{0,6}([^\s();,]{1,10}(?: (?:gas|vapou?r|(?:di|mon|tri)?oxide|sulfide|chloride|bromide|fluoride|hexafluoride))?(?:,? ?(?:gas|vapou?r)| ?\((?:g|gas)\))?(?:,? ?(?:and |at |@ ?)?(?:[-−]?\d{1,4}(?:\.\d{1,2})? ?(?:° ?[cf]|k|atm|m?bar|[hkm]?pa|torr|mm ?hg)|[sn]tp)){0,2}\s?=\s?1(?:\.0+)?(?=\s?(?:$|[)\];,]|\.(?!\d)|at\s|@|STP\b|[([](?!\s?(?:atm|m?bars?|[hkm]?Pa|torr|mm(?: ?Hg)?|psi[ag]?)\b)))\)?)/i.exec(besideValue(near))?.[1] ?? ''}`);
+  return gasFollows(own) || GAS_TAGGED.test(own) || AGAINST_GAS.test(` ${/^[\s,(]{0,6}([^\s();,]{1,10}(?: (?:gas|vapou?r|(?:di|mon|tri)?oxide|sulfide|chloride|bromide|fluoride|hexafluoride))?(?:,? ?(?:gas|vapou?r)| ?\((?:g|gas)\))?(?:,? ?(?:and |at |@ ?)?(?:[-−]?\d{1,4}(?:\.\d{1,3})? ?(?:° ?[cf]|k|atm|m?bars?|[hkm]?pa|torr|mm ?hg|psi)|[sn]tp)){0,2}\s?=\s?1(?:\.0+)?(?=\s?(?:$|[)\];,]|\.(?!\d)|at\s|@|STP\b|[([](?!\s?(?:atm|m?bars?|[hkm]?Pa|torr|mm(?: ?Hg)?|psi[ag]?)\b)))\)?)/i.exec(besideValue(near))?.[1] ?? ''}`);
 }
 
 /** Whether the number after `before` is the power of a power of ten, or its 10: the "10-3" of "1.2X10-3 g/cu cm", which is no range from 10 to 3; or the 3 of "1.2e-3". */
@@ -540,8 +544,8 @@ export function distillsWith(before: string): boolean {
 }
 /** The same said after its temperature: "distills at 98 °C with steam". */
 export const WITH_STEAM = /^ ?(?:\([^()]{1,30}\) ?)?(?:\(?with |as an? |in |\()(?:steam|water|azeotrop)/i;
-/** Right after a temperature, what makes it how fast something was heated, no temperature of its own: "10 °C/min", "10 K min-1", "2 °C per minute". */
-export const HEATING_RATE = /^ {0,3}(?:(?:\/|per) {0,3}(?:(?:[Mm]in(?:ute)?|MIN(?:UTE)?|[Ss]ec(?:ond)?|SEC(?:OND)?|[Hh](?:ou)?r|H(?:OU)?R)[Ss]?|[hsHS])(?![A-Za-z\d₀-₉]|-(?!1\b)|\.[A-Za-z])|(?:[·⋅] ?|\.(?=min))?(?:[Mm]in|MIN|s|h) ?(?:\^? ?[-−–] ?1(?!\d)|⁻¹))/;
+/** Right after a temperature, what makes it how fast something was heated, no temperature of its own: "10 °C/min", "10 K min-1", "2 °C per minute"; not "S-1", a sample's name. */
+export const HEATING_RATE = /^ {0,3}(?:(?:\/|per|PER) {0,3}(?:(?:[Mm]in(?:ute)?|MIN(?:UTE)?|[Ss]ec(?:ond)?|SEC(?:OND)?|[Hh](?:ou)?r|H(?:OU)?R)[Ss]?|[hsHS])(?![A-Za-z\d₀-₉]|-(?!1\b)|\.[A-Za-z])|(?:(?:[·⋅] ?|\.(?=min))?(?:[Mm]in|MIN|[sh])|[·⋅] ?[SH]) ?(?:\^? ?[-−–] ?1(?!\d)|⁻¹)|[SH] ?⁻¹)/;
 
 /**
  * A density's text as both readers take it apart: degrees written plainly, a
