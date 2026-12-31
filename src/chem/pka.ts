@@ -89,7 +89,7 @@ export interface PkaParent { name: string; smiles: string; atom: number; value: 
 /** A C–H whose class is known but whose own value is not: weaker acids (most above 16 in water)
  *  that the rules above give no number for. `value` is the class parent's measured value, good
  *  for putting sites in order and not for showing as this molecule's pKa. */
-export interface WeakCHSite { atom: number; value: number; solvent: 'water' | 'DMSO'; cls: string; parent: PkaParent; features: string[] }
+export interface WeakCHSite { atom: number; value: number; solvent: 'water' | 'DMSO'; cls: string; parent: PkaParent; features: string[]; bond: 'C–H' | 'N–H' }
 
 /** What `estimatePka` can also report when asked: the weak C–H sites, and every atom that could
  *  give up or take a proton (O, S, Se or N with a hydrogen; an amine or a pyridine-type N), so a
@@ -127,6 +127,17 @@ export const CH_PARENTS: Record<string, PkaParent> = {
   'benzylic phosphonium ylide': { name: 'Benzyltriphenylphosphonium', smiles: 'c1ccc(C[P+](c2ccccc2)(c2ccccc2)c2ccccc2)cc1', atom: 4, value: 17.4, solvent: 'DMSO', reference: 'Zhang and Bordwell, J. Am. Chem. Soc. 1994, 116, 968' },
   'acyl phosphonium ylide': { name: 'Phenacyltriphenylphosphonium', smiles: 'O=C(C[P+](c1ccccc1)(c1ccccc1)c1ccccc1)c1ccccc1', atom: 2, value: 6.0, solvent: 'DMSO', reference: 'Zhang and Bordwell, J. Am. Chem. Soc. 1994, 116, 968' },
   'ester phosphonium ylide': { name: '(Ethoxycarbonylmethyl)triphenylphosphonium', smiles: 'CCOC(=O)C[P+](c1ccccc1)(c1ccccc1)c1ccccc1', atom: 5, value: 8.5, solvent: 'DMSO', reference: 'Zhang and Bordwell, J. Am. Chem. Soc. 1994, 116, 968' },
+  // weak N–H acids (amides, amines, pyrroles), all in DMSO
+  'amide N–H': { name: 'Acetamide', smiles: 'CC(N)=O', atom: 2, value: 25.5, solvent: 'DMSO', reference: 'Bordwell et al., J. Org. Chem. 1978, 43, 3095' },
+  'N-alkyl amide N–H': { name: 'N-Methylacetamide', smiles: 'CNC(C)=O', atom: 1, value: 25.9, solvent: 'DMSO', reference: 'Bordwell et al., J. Org. Chem. 1990, 55, 3337' },
+  'anilide N–H': { name: 'Acetanilide', smiles: 'CC(=O)Nc1ccccc1', atom: 3, value: 21.5, solvent: 'DMSO', reference: 'Bordwell and Ji, J. Am. Chem. Soc. 1991, 113, 8398' },
+  'aryl amide N–H': { name: 'Benzamide', smiles: 'NC(=O)c1ccccc1', atom: 0, value: 23.3, solvent: 'DMSO', reference: 'Bordwell and Ji, J. Am. Chem. Soc. 1991, 113, 8398' },
+  'carbamate N–H': { name: 'Ethyl carbamate', smiles: 'CCOC(N)=O', atom: 4, value: 24.2, solvent: 'DMSO', reference: 'Bordwell and Fried, J. Org. Chem. 1991, 56, 4218' },
+  'urea N–H': { name: 'Urea', smiles: 'NC(N)=O', atom: 0, value: 26.9, solvent: 'DMSO', reference: 'Bordwell and Ji, J. Am. Chem. Soc. 1991, 113, 8398' },
+  'aryl amine N–H': { name: 'Aniline (N–H)', smiles: 'Nc1ccccc1', atom: 0, value: 30.6, solvent: 'DMSO', reference: 'Bordwell et al., J. Org. Chem. 1977, 42, 1817' },
+  'diaryl amine N–H': { name: 'Diphenylamine', smiles: 'c1ccc(Nc2ccccc2)cc1', atom: 4, value: 25, solvent: 'DMSO', reference: 'Bordwell et al., J. Org. Chem. 1980, 45, 3305' },
+  'amine N–H': { name: 'Ammonia (N–H)', smiles: 'N', atom: 0, value: 41, solvent: 'DMSO', reference: 'Bordwell et al., J. Org. Chem. 1981, 46, 632' },
+  'pyrrole N–H': { name: 'Pyrrole', smiles: 'c1cc[nH]c1', atom: 3, value: 23, solvent: 'DMSO', reference: 'Bordwell et al., J. Org. Chem. 1981, 46, 632' },
   thiazolium: { name: '3,4-Dimethylthiazolium (C2–H)', smiles: 'Cc1csc[n+]1C', atom: 4, value: 16.5, solvent: 'DMSO', reference: 'Bordwell and Satish, J. Am. Chem. Soc. 1991, 113, 985' },
   imidazolium: { name: '1,3-Dimethylimidazolium (C2–H)', smiles: 'Cn1cc[n+](C)c1', atom: 6, value: 23.0, solvent: 'water', reference: 'Amyes et al., J. Am. Chem. Soc. 2004, 126, 4366' },
 };
@@ -354,7 +365,10 @@ export function estimatePka(json: string, extras?: PkaExtras): PkaSite[] {
   const add = (atom: number, kind: 'acid' | 'base', pka: number, group: string) => {
     // (NaN: a group the rules have no constant for, so no estimate)
     if (!Number.isFinite(pka)) return;
-    if (kind === 'acid' ? pka <= 16 : pka >= -2) sites.push({ atom, kind, pka: r1(pka), group });
+    // (a drawn oxonium, R–OH₂⁺, is a strong acid the rules have no value for: not its alcohol's)
+    if (kind === 'acid' && z[atom] === 8 && chg[atom] > 0) return;
+    // (an alcohol up to 17: a diol's far OH is still a site, near ethanol's 15.9)
+    if (kind === 'acid' ? pka <= (group === 'alcohol OH' ? 17 : 16) : pka >= -2) sites.push({ atom, kind, pka: r1(pka), group });
   };
   /** An amine's increment for group k one (0) or two (1) carbons away; an N with a multiple bond
    *  has none: on the carbon next to the amine no estimate, further out 0 (as in g). */
@@ -673,7 +687,12 @@ export function estimatePka(json: string, extras?: PkaExtras): PkaSite[] {
       if (z[a] !== 6 || !hs[a] || withAcid.has(a)) continue;
       const c = weakCHClass(a);
       if (c === UNCLASSIFIED) extras.candidates.push(a);
-      else if (c) extras.weakCH.push({ atom: a, value: CH_PARENTS[c.cls].value, solvent: CH_PARENTS[c.cls].solvent, cls: c.cls, parent: CH_PARENTS[c.cls], features: c.features });
+      else if (c) extras.weakCH.push({ atom: a, value: CH_PARENTS[c.cls].value, solvent: CH_PARENTS[c.cls].solvent, cls: c.cls, parent: CH_PARENTS[c.cls], features: c.features, bond: 'C–H' });
+    }
+    for (let a = 0; a < n; a++) {
+      if (z[a] !== 7 || !hs[a] || withAcid.has(a) || chg[a] !== 0) continue;
+      const c = weakNHClass(a);
+      if (c) extras.weakCH.push({ atom: a, value: CH_PARENTS[c.cls].value, solvent: CH_PARENTS[c.cls].solvent, cls: c.cls, parent: CH_PARENTS[c.cls], features: c.features, bond: 'N–H' });
     }
     for (let a = 0; a < n; a++) {
       if ((z[a] === 8 || z[a] === 16 || z[a] === 34 || z[a] === 7) && hs[a]) extras.candidates.push(a);
@@ -799,6 +818,35 @@ export function estimatePka(json: string, extras?: PkaExtras): PkaSite[] {
     if (aryls >= 3) return { cls: 'three aryls', features: ['aryl', 'aryl', 'aryl'] };
     if (ks.includes('vinyl')) return { cls: 'allylic', features: ['vinyl'] };
     return null;
+  }
+
+  /** The class of an N–H the rules give no value for (an amide's, an amine's, a pyrrole's): these
+   *  are weak acids measured in DMSO. Anything else (a hydrazide, a sulfinamide...) gets none. */
+  function weakNHClass(a: number): { cls: string; features: string[] } | null {
+    if (arom.has(a)) {
+      const r5 = ringsOf(a).find((r) => r.length === 5 && r.every((b) => arom.has(b)));
+      if (!r5 || r5.some((b) => b !== a && z[b] !== 6)) return null; // an azole: its own rule
+      // (an indole or carbazole has a rule value; only a pyrrole falls through to here)
+      return { cls: 'pyrrole N–H', features: ['aromatic ring'] };
+    }
+    if (!nb[a].every(([, bo]) => bo === 1)) return null;
+    const hv = heavy(a);
+    const acyl = hv.filter(isCarbonyl);
+    if (acyl.length === 1) {
+      const c = acyl[0];
+      const rest = hv.filter((b) => b !== c);
+      if (!rest.every((b) => sp3C(b) || (arom.has(b) && z[b] === 6))) return null;
+      const far = heavy(c).filter((b) => b !== a && !oxo(c).includes(b));
+      if (far.some((b) => z[b] === 8)) return { cls: 'carbamate N–H', features: ['carbonyl'] };
+      if (far.some((b) => z[b] === 7)) return { cls: 'urea N–H', features: ['carbonyl'] };
+      if (!far.every((b) => z[b] === 6)) return null;
+      if (rest.some((b) => arom.has(b))) return { cls: 'anilide N–H', features: ['carbonyl', 'aryl'] };
+      if (rest.length) return { cls: 'N-alkyl amide N–H', features: ['carbonyl'] };
+      return far.some((b) => arom.has(b)) ? { cls: 'aryl amide N–H', features: ['carbonyl', 'aryl'] } : { cls: 'amide N–H', features: ['carbonyl'] };
+    }
+    if (acyl.length || !hv.every((b) => sp3C(b) || (arom.has(b) && z[b] === 6))) return null;
+    const ar = hv.filter((b) => arom.has(b)).length;
+    return ar >= 2 ? { cls: 'diaryl amine N–H', features: ['aryl', 'aryl'] } : ar === 1 ? { cls: 'aryl amine N–H', features: ['aryl'] } : { cls: 'amine N–H', features: [] };
   }
 
   /** A carbonyl whose other group is the plain one its class's parent has: a carbon or H for a

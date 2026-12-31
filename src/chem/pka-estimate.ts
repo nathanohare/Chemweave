@@ -70,6 +70,7 @@ const FEATURE_CLASS: Record<string, FactorClass> = {
   carbonyl: 'resonance', nitrile: 'resonance', sulfonyl: 'induction', sulfinyl: 'induction', aryl: 'resonance',
   vinyl: 'resonance', 'aromatic conjugate base': 'aromaticity', 'fused benzene ring': 'resonance',
   'sp carbon': 'orbital', 'positive charge next to the carbon': 'charge', 'two sulfurs': 'orbital',
+  'aromatic ring': 'aromaticity',
 };
 
 const r1 = (x: number) => Math.round(x * 10) / 10;
@@ -94,7 +95,7 @@ export function detailedFrom(rules: PkaSite[], extras: PkaExtras): PkaResult {
     const parent = CH_PARENTS[w.cls];
     sites.push({
       atom: w.atom, kind: 'acid', value: null, orderValue: w.value, range: [r1(w.value - band), r1(w.value + band)],
-      approx: w.value >= 25, solvent: w.solvent, source: 'C-H class', rule: `${w.cls} C–H`, strong: false, parent,
+      approx: w.value >= 25, solvent: w.solvent, source: 'C-H class', rule: w.bond === 'N–H' ? w.cls : `${w.cls} C–H`, strong: false, parent,
       primitives: w.features.map((name) => ({ name, cls: FEATURE_CLASS[name] ?? 'induction' })),
     });
   }

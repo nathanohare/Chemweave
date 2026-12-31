@@ -36,10 +36,10 @@ describe('carbon acid class parents', () => {
     expect(papers[first(refs)!]).toBe(p.reference);
   });
 
-  it.each(Object.entries(CH_PARENTS))('%s: its own C–H falls in its own class', (cls, p) => {
+  it.each(Object.entries(CH_PARENTS))('%s: its own site falls in its own class', (cls, p) => {
     const site = det(p.smiles).sites.find((s) => s.atom === p.atom);
     expect(site, `${p.name} atom ${p.atom}`).toBeDefined();
-    expect(site!.rule).toBe(`${cls} C–H`);
+    expect(site!.rule).toBe(cls.endsWith('N–H') ? cls : `${cls} C–H`);
     expect(site!.value).toBeNull();
     expect(site!.orderValue).toBe(p.value);
     expect(site!.solvent).toBe(p.solvent);
@@ -138,9 +138,17 @@ describe('detailed pKa sites', () => {
     expect(ox('CCOC(=O)C(C)=NO')).toBe(ox('CC(C)=NO'));
   });
 
-  it('leaves out an amide N–H the rules give no value for', () => {
-    // acetanilide's N–H (about 21 in DMSO) has no rule
-    expect(det('CC(=O)Nc1ccccc1').leftOut).toContain(3);
+  it('gives a drawn oxonium no alcohol value', () => {
+    // no source needed: checks that the protonated O is left out, not its value
+    const r = det('CC([OH2+])CCO');
+    expect(r.sites.some((s) => s.atom === 2)).toBe(false);
+    expect(r.leftOut).toContain(2);
+  });
+
+  it('lists an amide N–H as a weak acid in DMSO', () => {
+    // acetanilide's N–H: 21.5 in DMSO (Key pKa Values)
+    const s = det('CC(=O)Nc1ccccc1').sites.find((x) => x.atom === 3)!;
+    expect([s.rule, s.solvent, s.orderValue]).toEqual(['anilide N–H', 'DMSO', 21.5]);
   });
 
   it('shows weak C–H sites and says when a site was left out, in the Analysis panel', () => {

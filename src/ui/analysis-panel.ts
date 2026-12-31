@@ -256,7 +256,7 @@ function pkaSitesHtml(sites: PkaSite[], detail?: PkaResult): string {
     let shown: string, tip = '';
     if (s.weak) {
       const w = s.weak, p = w.parent;
-      tip = p ? `Weak C–H acid: no value of its own. Its class starts from ${p.name}, measured ${p.value} in ${p.solvent} (${p.reference}).` : 'Weak C–H acid: no value of its own.';
+      tip = p ? `Weak acid: no value of its own. Its class starts from ${p.name}, measured ${p.value} in ${p.solvent} (${p.reference}).` : 'Weak acid: no value of its own.';
       shown = w.approx ? `~${Math.round(w.orderValue)}` : `${fmtPka(w.range[0])}–${fmtPka(w.range[1])}`;
     } else shown = fmtPka(s.order);
     // equivalent atoms (acetone's two methyls) give one row
@@ -270,7 +270,7 @@ function pkaSitesHtml(sites: PkaSite[], detail?: PkaResult): string {
     rows.push(`<tr><td>${s.kind === 'acid' ? 'Acid' : 'Base'}</td><td${tip ? ` title="${esc(tip)}"` : ''}>${esc(s.rule)}</td><td>${shown}</td></tr>`);
   }
   const note = left ? `<p class="muted small" title="${esc('These atoms could lose or gain a proton, but no rule covers them, so the list may not be complete.')}">${left === 1 ? '1 site' : `${left} sites`} not estimated</p>` : '';
-  return `<details class="pka-sites"><summary title="${esc(PKA_TIP + ' Each value is for that group alone; later protons of a polyprotic compound are not calculated. Weak C–H acids show a range, or ~ and a rough value from about 25 up; values in DMSO are listed apart and never converted to water.')}">All p<i>K</i><sub>a</sub> sites</summary><table>${rows.join('')}</table>${note}</details>`;
+  return `<details class="pka-sites"><summary title="${esc(PKA_TIP + ' Each value is for that group alone; later protons of a polyprotic compound are not calculated. Weak C–H and N–H acids show a range, or ~ and a rough value from about 25 up; values in DMSO are listed apart and never converted to water.')}">All p<i>K</i><sub>a</sub> sites</summary><table>${rows.join('')}</table>${note}</details>`;
 }
 
 
