@@ -7,6 +7,7 @@ import type { DescriptorKey, TextRun } from '../model';
 import { parseAdduct, ionMz, MAX_ADDUCT_LENGTH, type Adduct } from '../chem/hrms';
 import { elementalAnalysis, ionCounts, isotopePattern, peakWindow, labeledCounts, labeledElementalAnalysis, labeledHill, labeledIon, nuclideMass, jobackTb, type IsotopePeak, type JobackResult } from '../chem/analysis';
 import type { PkaSite } from '../chem/pka';
+import type { PkaResult } from '../chem/pka-estimate';
 import type { ExplainedSite } from '../chem/pka-sites';
 import type { Explanation, Factor, FactorClass } from '../chem/pka-why';
 import type { SiteForm } from '../chem/conjugate-base';
@@ -322,7 +323,9 @@ export function reopenSections(panel: ParentNode, was: ReadonlyMap<string, boole
     // (a site is one structure's own; Properties and the lists stay as they were for the next structure too)
     if (open !== undefined && (sameStructures || !d.dataset.pkaSite)) d.open = open;
   }
+
 }
+
 
 /** Joback's critical constants and thermochemistry, and the volatility worked out from them. */
 function thermoHtml(jb: JobackResult, vp: number | null, henry: number | null, tip: string, prefs: AnalysisPrefs): string {
@@ -344,6 +347,38 @@ function thermoHtml(jb: JobackResult, vp: number | null, henry: number | null, t
     <tr><th title="${esc(vpTip)}">Vapor pressure</th><td>${vp === null ? '—' : pressureHtml(vp / 1000, prefs)}</td></tr>
     <tr><th title="${esc('Estimated vapor pressure over estimated solubility (ESOL), 25 °C. Rough: often within a factor of 10.')}">Henry's law constant</th><td>${henry === null ? '—' : `${sci(henry)} Pa·m³/mol`}</td></tr>
     </table></details>`;
+}
+
+/**
+ * The weak acids the rules give no number for (an amide's N–H, a ketone's C–H), each as a range or a
+ * rough "~" value from its class's parent, and how many sites were left out. Values in DMSO are
+ * listed apart and never compared with those in water.
+ */
+function pkaWeakHtml(detail?: PkaResult): string {
+  const weak = detail?.sites.filter((s) => s.source === 'C-H class') ?? [];
+  const left = detail?.leftOut.length ?? 0;
+  if (!weak.length && !left) return '';
+  const rows: string[] = [];
+  const seen = new Set<string>();
+  let dmso = false;
+  const list = [...weak].sort((p, q) => (p.solvent === q.solvent ? 0 : p.solvent === 'water' ? -1 : 1) || p.orderValue - q.orderValue);
+  for (const w of list) {
+    const p = w.parent;
+    const tip = p ? `Weak acid: no value of its own. Its class starts from ${p.name}, measured ${p.value} in ${p.solvent} (${p.reference}).` : 'Weak acid: no value of its own.';
+    const shown = w.approx ? `~${Math.round(w.orderValue)}` : `${fmtPka(w.range[0])}–${fmtPka(w.range[1])}`;
+    // equivalent atoms (acetone's two methyls) give one row
+    const k = `${w.rule}|${shown}|${w.solvent}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    if (w.solvent === 'DMSO' && !dmso) {
+      dmso = true;
+      rows.push(`<tr><td colspan="2" class="muted small" title="${esc('Measured in DMSO, so not compared with the values in water.')}">In DMSO</td></tr>`);
+    }
+    rows.push(`<tr><td title="${esc(tip)}">${esc(w.rule)}</td><td>${shown}</td></tr>`);
+  }
+  const note = left ? `<p class="muted small" title="${esc('These atoms could lose or gain a proton, but no rule covers them, so the list may not be complete.')}">${left === 1 ? '1 site' : `${left} sites`} not estimated</p>` : '';
+  const table = rows.length ? `<details class="pka-sites pka-weak" data-keep-open="weak"><summary title="${esc('Weak C–H and N–H acids show a range, or ~ and a rough value from about 25 up; values in DMSO are listed apart and never converted to water.')}">Weak Acids, p<i>K</i><sub>a</sub> (est.)</summary><table>${rows.join('')}</table></details>` : '';
+  return table + note;
 }
 
 /** Where the systematic name of a structure in the Analysis panel has got to. */
@@ -734,7 +769,7 @@ function propsHtml(r: FragmentResult, i: number, p: NonNullable<FragmentResult['
       ${p.density === null || p.density === undefined ? '' : `<tr><th title="${esc(BENCH_TIPS.density)}">Density (est.)</th><td>${p.density.toFixed(2)} g/mL</td></tr>`}
       <tr><th title="Water solubility at 25 °C by Delaney's ESOL equation (J. Chem. Inf. Comput. Sci. 2004, 44, 1000), log mol/L. Typical error 0.8 log units.">logS (est.)</th><td>${p.logS === null ? '<span class="muted">—</span>' : `${p.logS.toFixed(2).replace('-', '−')} <span class="muted">(${solubility(p.logS, r.mw)})</span>`}</td></tr>
       ${pkaRows(p.pka)}
-      </table>${jb.missing ? `<p class="muted small">${esc(jb.missing)}</p>` : ''}${pkaSitesHtml(p.pka, i)}${thermoHtml(jb, p.vp, p.henry, tip, prefs)}</details>`;
+      </table>${jb.missing ? `<p class="muted small">${esc(jb.missing)}</p>` : ''}${pkaSitesHtml(p.pka, i)}${pkaWeakHtml(p.pkaDetail)}${thermoHtml(jb, p.vp, p.henry, tip, prefs)}</details>`;
 }
 
 /** Runs for a formula in formula style (digits lowered). */
