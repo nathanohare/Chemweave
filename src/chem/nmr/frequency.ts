@@ -450,9 +450,14 @@ const COUNTED_DECIMAL = /^\d{1,3}\.\d{1,3}\s{0,3}\((?:[^()]{0,40}[,;])?\s{0,3}\d
 const FREQUENCY_AT = /\d{1,5}(?:[.,]\d{1,6})?\s{0,3}(?!mHz)[Mm][Hh][Zz]/y;
 /** A heading written the Romance way, "NMR 13C", "RMN de ¹³C {1H}", "Carbon-13 NMR" or with RMN for NMR, "13C RMN", as "13C{1H} NMR". One reader for Check NMR Data and
  *  the SI Project (its mass number in plain or raised digits). */
-export const plainHeading = (text: string): string => (/RMN|NMR/.test(text) ? text.replace(/\bRMN\b/g, 'NMR')
-  .replace(/(^|[^\w-])(?:[Cc]arbon|C)-13(?=\s{0,3}(?:\{[^{}]{0,30}\}\s{0,3})?[-‐-―]?\s{0,3}NMR)/g, (_w, pre: string) => `${pre}13C`)
-  .replace(/(^|[^\w}\s\-‐-―−]\s{0,3}|\n\s{0,3})NMR[\s\-‐-―−]{1,3}(?:d[eo]\s{1,3})?((?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})[A-Z][a-z]?)(?![A-Za-z\d])(?:\s{0,2}(\{[^{}]{0,30}\}))?(?![\s\-‐-―−]{0,3}NMR)/g, (_w, pre: string, nucleus: string, dec?: string) => `${pre}${nucleus}${dec ?? ''} NMR`) : text);
+export function plainHeading(text: string): string {
+  if (!/RMN|NMR/.test(text)) return text;
+  let out = text.replace(/\bRMN\b/g, 'NMR');
+  // (first whether there is one at all: a search that starts with what stands before it tries every place, and most texts have none)
+  if (/[Cn]-13/.test(out)) out = out.replace(/(^|[^\w-])(?:[Cc]arbon|C)-13(?=\s{0,3}(?:\{[^{}]{0,30}\}\s{0,3})?[-‐-―]?\s{0,3}NMR)/g, (_w, pre: string) => `${pre}13C`);
+  if (/NMR[\s\-‐-―−]{1,3}(?:d[eo]\s{1,3})?[\d⁰¹²³⁴-⁹]/.test(out)) out = out.replace(/(^|[^\w}\s\-‐-―−]\s{0,3}|\n\s{0,3})NMR[\s\-‐-―−]{1,3}(?:d[eo]\s{1,3})?((?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})[A-Z][a-z]?)(?![A-Za-z\d])(?:\s{0,2}(\{[^{}]{0,30}\}))?(?![\s\-‐-―−]{0,3}NMR)/g, (_w, pre: string, nucleus: string, dec?: string) => `${pre}${nucleus}${dec ?? ''} NMR`);
+  return out;
+}
 
 /** Two bare numbers with a comma or semicolon between: the start of a peak list with no δ, "170, 128, 21"; not a name's locants, "1,2-dioxane", "2,2,2-trifluoroethanol", "2,2'-bipyridine". */
 const BARE_RUN = /\d{1,5}\s{0,3}[,;]\s{0,3}[-−]?\d{1,5}(?![\d.])(?!\s{0,3}[Mm][Hh][Zz])(?![\d,'′]{0,40}[-‐][A-Za-z])/y;

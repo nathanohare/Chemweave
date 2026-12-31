@@ -8,7 +8,7 @@ import * as rt from '../richtext';
 import { colorChannels, isCssColor } from '../render/css-color';
 import { cssFamily, safeColor } from '../render/css-string';
 import { allowedLink, ownCopy } from './own-copy';
-import { fitParas, formatNumber, lineGroups, listInfo, listMarkers, LIST_SCHEMES, ownSchemeId, paraCount, splitParagraphs, type NumFormat, type SchemeLevel } from './paragraphs';
+import { bulletIn, defaultBullet, fitParas, formatNumber, lineGroups, listInfo, listMarkers, LIST_SCHEMES, ownSchemeId, paraCount, splitParagraphs, type NumFormat, type SchemeLevel } from './paragraphs';
 import { trimEndSpaces } from './space-runs';
 
 /** The attribute that carries our own copy of the text. */
@@ -864,12 +864,15 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
       }
     } else if (msoList) {
       // a Word list item: its level is in the style, its kind in the number or bullet in front
-      const marker = wordMarker(el);
+      const mark = wordMarker(el), marker = mark?.text ?? null;
       p.list = marker !== null && /^(?:\(?[0-9a-zA-Z]{1,15}[.)]|\[(?:\d{1,5}|[a-zA-Z]|[ivxlc]{1,15}|[IVXLC]{1,15})\]$)/.test(marker) ? 'number' : 'bullet';
       // (a level is 0 to 8, as a list has nine: a long run of digits is no length to size the counts by)
       const level = Math.min(8, Number(msoList[1]) - 1);
       if (level > 0) p.level = level;
       const at = Math.max(0, level);
+      // (its own bullet, in the font Word gives it, when it isn't the level's usual one)
+      const sign = p.list === 'bullet' && mark ? wordBullet(el, mark) : undefined;
+      if (sign && sign !== defaultBullet(at)) p.bullet = sign;
       const before = wordNums[at];
       const key = (styleDecl(el, 'mso-list') ?? '').toLowerCase().replace(/\blevel\d+/, '').replace(/\s+/g, ' ');
       const got = p.list === 'number' ? wordNumber(marker ?? '', at, wordLists.get(key)?.[at]) : null;
@@ -1178,24 +1181,43 @@ function listNumber(v: string | null): number | null {
   return n >= 0 && n <= 32767 ? n : null;
 }
 
-function wordMarker(el: Element): string | null {
+/** The font of the number or bullet in front of a Word list item, from the element that says it: what is said nearest to it. */
+function markerFont(el: Element, at: Element | null): string | undefined {
+  for (let e = at; e && e !== el.parentElement; e = e.parentElement) { // bounded: up to the item
+    const font = styleDecl(e, 'font-family');
+    if (font) return font;
+  }
+  return undefined;
+}
+
+/** The bullet of a Word list item, from its mark: one sign, never a letter or digit (the start of a number that isn't read, Step 1 or 1:), nor a sign that is a font's letter when no font is said. */
+function wordBullet(el: Element, { text, at }: { text: string; at: Element | null }): string | undefined {
+  if ([...text].length !== 1) return undefined;
+  const font = markerFont(el, at), sign = bulletIn(text, font);
+  return !sign || /[\p{L}\p{N}]/u.test(sign) || (!font && /[·§]/.test(sign)) ? undefined : sign;
+}
+
+function wordMarker(el: Element): { text: string; at: Element | null } | null {
   const ign = el.querySelector('[style*="mso-list:Ignore" i], [style*="mso-list: Ignore" i]');
-  if (ign) return (ign.textContent ?? '').replace(/ /g, ' ').trim();
+  if (ign) return { text: (ign.textContent ?? '').replace(/ /g, ' ').trim(), at: ign };
   // older Word: the marker sits between the supportLists comments
-  let inside = false, out = '';
+  let inside = false, out = '', at: Element | null = null;
   const walk = (n: Node) => {
     for (let c = n.firstChild; c; c = c.nextSibling) {
       if (c.nodeType === 8) {
         const d = (c as Comment).data;
         if (/\[if !supportLists\]/i.test(d)) inside = true;
         else if (/\[endif\]/i.test(d)) inside = false;
-      } else if (c.nodeType === 3 && inside) out += (c as Text).data;
+      } else if (c.nodeType === 3 && inside) {
+        if (!at && (c as Text).data.trim()) at = c.parentElement;
+        out += (c as Text).data;
+      }
       else walk(c);
     }
   };
   walk(el);
   out = out.replace(/ /g, ' ').trim();
-  return out || null;
+  return out ? { text: out, at } : null;
 }
 
 /** Take spaces off the ends of each paragraph. */
