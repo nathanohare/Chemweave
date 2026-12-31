@@ -209,7 +209,7 @@ describe('an SI project kept in the browser', () => {
 
 describe('a manuscript linked to an SI project', () => {
   it('follows the project through Save As, and is not linked to one with no file', () => {
-    const saveAs = body('async function saveSiFileAs(');
+    const saveAs = body('async function siSavedAs(');
     expect(saveAs).toContain('const { followed, refused } = followSiSaveAs(oldKey, { path: p.key, title: p.title });');
     const follow = body('function followSiSaveAs(');
     expect(follow).toContain('samePath(cur.path, oldPath)');

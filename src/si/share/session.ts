@@ -306,11 +306,17 @@ export class Session {
   /** Keep the history beside the working copy (also by whoever opened it, once `files` are written there). What can't be kept now is kept the next time: this person's work never waits for it. */
   async remember(): Promise<void> { await this.copy.remember?.(this.historyFiles(), this.who).catch(() => {}); }
 
+  /** How many turns are asked for and not over. */
+  private waiting = 0;
+  /** Whether it is doing something, or has something to do yet. */
+  get isWorking(): boolean { return this.waiting > 0; }
+
   /** How many turns have been taken: the listing of a check for news is for the turn that follows it (listChanges). */
   private turns = 0;
   /** One at a time, each after the one before it. */
   private inTurn<T>(f: () => Promise<T>): Promise<T> {
-    const next = this.busy.then(async () => { this.turns++; return f(); });
+    this.waiting++;
+    const next = this.busy.then(async () => { this.turns++; return f(); }).finally(() => { this.waiting--; });
     this.busy = next.catch(() => {});
     return next;
   }

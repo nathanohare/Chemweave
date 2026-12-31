@@ -2392,7 +2392,7 @@ export class Workspace {
   private autoTold = new WeakMap<Tab, string>();
 
   /** Every save of a drawing or an Office file: which may write, and which one a tab has its file from. */
-  private saves = new Saves();
+  readonly saves = new Saves();
 
   /** Tabs whose Save As is under way, its window for choosing a file included (how many, for one asked for twice). */
   private savingAs = new Map<Tab, number>();

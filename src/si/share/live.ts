@@ -33,6 +33,10 @@ export const backupKey = (path: string): string => hashOf(new TextEncoder().enco
 
 export class LiveProject {
   private screen: Screen | null = null;
+  /** What holds the working copy (`hold`), and how each goes on. */
+  private holds = new Set<() => void>();
+  /** The project has another file now, and the working copy with it: what this session still had to do reads and changes nothing of it. */
+  isLeft = false;
   /** Since when something made here is not in the project file (null: all of it is). */
   private waits: number | null = null;
   /** When to try something again, with nothing new in the folder; and how long after that the time after. */
@@ -41,21 +45,50 @@ export class LiveProject {
   /** `changes` when the files were last read for a save or an AutoSave that worked. */
   private keptAt = -1;
 
+  /** Nothing of this session reads or changes the working copy until what is given is called (it is saved elsewhere meanwhile, as the project's own drive doesn't answer), or at all once the project is left. */
+  hold(): () => void {
+    let go = (): void => {};
+    const over = new Promise<void>((r) => { go = r; }), end = (): void => { this.holds.delete(end); go(); };
+    this.held = Promise.all([this.held, over]);
+    this.holds.add(end);
+    return end;
+  }
+  private held: Promise<unknown> = Promise.resolve();
+  /** The project goes on as another file, with this working copy. */
+  leave(): void { this.isLeft = true; for (const end of [...this.holds]) end(); }
+  /** Until the working copy is this session's to use; false once it never will be. */
+  private async isFree(): Promise<boolean> {
+    while (this.holds.size && !this.isLeft) await this.held; // bounded: each hold ends, or the project is left
+    return !this.isLeft;
+  }
+  /** Whether the working copy is held. */
+  get isHeld(): boolean { return this.holds.size > 0; }
+  /** Whether it is doing something, or has something to do yet: another save through it would wait. */
+  get isWorking(): boolean { return this.session.isWorking; }
+
   private constructor(readonly session: Session, private readonly at: Place, /** What opening it brought, or could not. */ readonly first: Got) { this.after(first); }
   private now(): number { return (this.at.now?.() ?? new Date()).getTime(); }
 
-  private static copyFor(at: Place, screen: () => Screen | null, make: (o: { changes: () => number; isBusy: () => boolean; now?: () => Date }) => WorkingCopy): Copy {
-    return LiveProject.shown(make({ changes: at.changes, isBusy: () => !!screen()?.isBusy(), now: at.now }), screen);
+  private static copyFor(at: Place, live: () => LiveProject | null, make: (o: { changes: () => number; isBusy: () => boolean; now?: () => Date }) => WorkingCopy): Copy {
+    return LiveProject.shown(make({ changes: at.changes, isBusy: () => !!live()?.screen?.isBusy(), now: at.now }), live);
   }
   /** The working copy, with others' changes going in only while nothing else changes it, and shown at once. */
-  private static shown(copy: Copy, screen: () => Screen | null): Copy {
+  private static shown(copy: Copy, live: () => LiveProject | null): Copy {
     return {
-      read: () => copy.read(), hasFile: (p) => copy.hasFile!(p), backUp: (f) => copy.backUp(f), remember: (h, w) => copy.remember!(h, w),
+      // (what is changed in the project once it has another file is never for the one it had, which others may have too)
+      read: async () => {
+        if (live() && !(await live()!.isFree())) throw new Error('the project is saved as another file now');
+        const files = await copy.read();
+        if (live()?.isLeft) throw new Error('the project is saved as another file now');
+        return files;
+      },
+      hasFile: (p) => copy.hasFile!(p), backUp: (f) => copy.backUp(f), remember: async (h, w) => { if (!live() || await live()!.isFree()) await copy.remember!(h, w); },
       apply: async (files, before, backup) => {
-        const s = screen();
+        if (live() && !(await live()!.isFree())) return false;
+        const s = live()?.screen;
         if (!s) return copy.apply(files, before, backup);
         let isIn: Awaited<ReturnType<Copy['apply']>> = false;
-        await s.put(async () => (isIn = await copy.apply(files, before, backup)) === true);
+        await s.put(async () => (isIn = !live()?.isLeft && !live()?.holds.size && await copy.apply(files, before, backup)) === true);
         return isIn;
       },
     };
@@ -64,7 +97,7 @@ export class LiveProject {
   /** Open the project file at `at.store`, into its (empty) folder. Null when there is no such file (or, with `isThere`, when what others changed can't go in now). */
   static async open(at: Place, o: { /** Its folder has the files of the project file already (it was just saved there). */ isThere?: boolean; /** With `isThere`: `changes` when the folder was saved. What was changed in it since stays, and is still to be saved. `who`: whose copy it was in the project it was saved from (Save As): it goes on as the same one, so that a conflict still shows it what it showed, and what was typed counts with that. */ saved?: { changes: number; /** The project file as it was written (Save As). */ files?: Files | null; who?: string } } = {}): Promise<LiveProject | null> {
     const it: { live: LiveProject | null } = { live: null }, who = o.saved?.who ?? newWho(at.me.computer, hashOf(crypto.getRandomValues(new Uint8Array(16))));
-    const copy = LiveProject.copyFor(at, () => it.live?.screen ?? null, (o) => new WorkingCopy(at.folder, at.beside, at.own, who, o));
+    const copy = LiveProject.copyFor(at, () => it.live, (o) => new WorkingCopy(at.folder, at.beside, at.own, who, o));
     const isTyped = (): boolean => !!o.saved && o.saved.changes !== at.changes();
     // (the changes that the file was saved with: its folder has them as it was packed)
     const kept = o.isThere && !o.saved?.files ? await at.folder.readBytes(HISTORY_FILE).catch(() => null) : null;
@@ -109,7 +142,7 @@ export class LiveProject {
     const it: { live: LiveProject | null } = { live: null };
     const left = await WorkingCopy.left(at.folder, at.beside, at.own, { changes: at.changes, isBusy: () => !!it.live?.screen?.isBusy(), now: at.now });
     if (!left) return null;
-    const { session, got } = await Session.resume(at.store, LiveProject.shown(left.copy, () => it.live?.screen ?? null), at.me, { who: left.who, history: left.history, now: at.now });
+    const { session, got } = await Session.resume(at.store, LiveProject.shown(left.copy, () => it.live), at.me, { who: left.who, history: left.history, now: at.now });
     return (it.live = new LiveProject(session, at, got));
   }
 

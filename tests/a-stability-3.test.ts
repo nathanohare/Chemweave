@@ -4,6 +4,7 @@
 // drag; an update that restarts the app while something waits for an answer or was just saved in
 // another program; and SI projects whose changes could not be written.
 
+import { Saves } from '../src/keep/saves';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
@@ -270,9 +271,16 @@ describe('restarting for an update', () => {
     await expect(one.go()).rejects.toThrow('needs an answer first');
     document.body.innerHTML = '';
     // (the question comes up while the save is waited for)
-    const si = {}, two = closing({ tabs: [{ si }] }, { ANSWER_MS: 30, siFileStates: new Map([[si, { saving: new Promise(() => { setTimeout(() => { document.body.innerHTML = '<dialog class="ask is-modal" open></dialog>'; }, 5); }) }]]) });
+    const si = {}, tab = { si }, saves = new Saves(), two = closing({ tabs: [tab], saves }, { ANSWER_MS: 30, siFileStates: new Map([[si, {}]]) });
+    void saves.save({ owner: tab, ref: { kind: 'path', path: '/x/Example.chemsi' }, prepare: () => new Promise<null>(() => { setTimeout(() => { document.body.innerHTML = '<dialog class="ask is-modal" open></dialog>'; }, 5); }), write: async () => {}, apply: () => {}, failed: () => {} });
     await expect(two.go()).rejects.toThrow('needs an answer first');
     expect(two.kept).not.toHaveBeenCalled();
+  });
+  it('is called off while an SI project is being saved to a drive that doesn’t answer', async () => {
+    const si = {}, tab = { si }, saves = new Saves(), { go, kept } = closing({ tabs: [tab], saves }, { ANSWER_MS: 30, siFileStates: new Map([[si, {}]]) });
+    void saves.save({ owner: tab, ms: 10, ref: { kind: 'path', path: '/x/Example.chemsi' }, prepare: () => true, write: () => new Promise(() => {}), apply: () => {}, failed: () => {} });
+    await expect(go()).rejects.toThrow('an SI project is still being saved');
+    expect(kept).not.toHaveBeenCalled();
   });
   it('brings in what was just saved in the program an object is open in', async () => {
     const order: string[] = [], bringIn = vi.fn(async () => { order.push('in'); });
@@ -364,17 +372,17 @@ describe('an SI project whose changes could not be written', () => {
   });
   /** saveSiFile with a project whose typing fails to be written `fails` times. */
   function saving(fails: number) {
-    const flashes: string[] = [], errors: string[] = [], si = {}, tab = { id: 1, name: 'Example.chemsi', mode: 'si', si: { file: '/x/Example.chemsi', refusals: 0 } };
+    const flashes: string[] = [], errors: string[] = [], si = {}, tab: { si: { file: string; refusals: number } } & Record<string, unknown> = { id: 1, name: 'Example.chemsi', mode: 'si', si: { file: '/x/Example.chemsi', refusals: 0 } };
     const counter = { changes: 4, saved: 1, failed: 0, get dirty() { return this.changes !== this.saved; }, touch() { this.changes++; }, entries: async () => [] };
-    const st = { counter, working: w, saving: null, stamp: null, autoPaused: false, untilSaved: false, notedDirty: false };
+    const st = { counter, working: w, stamp: null, autoPaused: false, untilSaved: false, notedDirty: false };
     let failed = 0;
     const deps = {
-      siWebStates: new Map(), siFileStates: new Map([[tab.si, st]]), isStuck: () => false, unlessStuck: (p: unknown) => p, onDrive: (_: unknown, p: unknown) => p, inTime,
+      siWebStates: new Map(), siFileStates: new Map([[tab.si, st]]), inTime, samePath: (a: string, b: string) => a === b,
       siMode: { saved: async () => { failed += fails; }, failures: () => failed, isAskingOf: () => questionOpen(), unwritten: () => false }, questionOpen, ANSWER_MS: 1000, saveQuestionOpen: () => false, savedOverCheck: () => null, stampOf: async () => ({ modified: 1, size: 1 }), fileMissing: async () => false,
       load: async () => ({ asSiFile: (f: string) => f, packSkips: () => [] }), siCall: async () => 'x', siFiles: async () => ({ pack: async () => 1 }), noteSiSource: async () => true, baseName: (p: string) => p.slice(p.lastIndexOf('/') + 1),
-      flash: (m: string) => flashes.push(m), showError: async (m: string) => { errors.push(m); }, ws: { discardChosen: () => false, noteChange: () => {} }, renderTabs: () => {}, updateTitle: () => {}, siSlowNote: () => '',
+      flash: (m: string) => flashes.push(m), showError: async (m: string) => { errors.push(m); }, ws: { discardChosen: () => false, noteChange: () => {}, saves: new Saves(), tabs: [tab] }, renderTabs: () => {}, updateTitle: () => {}, siSlowNote: () => '',
     };
-    const code = `${part('async function siTyped(')}\n${main.match(/^const siNotAllNote = .*$/m)?.[0] ?? ''}\n${part('function siNotAll(')}\n${part('async function saveSiFile(').replace("import('./si/packed')", 'load()')}`;
+    const code = `${part('async function siTyped(')}\n${main.match(/^const siNotAllNote = .*$/m)?.[0] ?? ''}\n${part('function siNotAll(')}\n${main.match(/^const siGone = .*$/m)![0]}\n${part('function siPackWay(').replaceAll("import('./si/packed')", 'load()')}\n${part('async function saveSiFile(')}`;
     const save = fromMain<(t: unknown, how: string) => Promise<boolean>>(code, 'saveSiFile', deps);
     return { save: (how: string) => save(tab, how), st, flashes, errors, si };
   }
@@ -431,8 +439,8 @@ describe('an SI project whose changes could not be written', () => {
     expect((await si.source(w.working))?.unsaved).toBe(false);
   });
   it('every way of saving one looks for changes that couldn’t be written', () => {
-    for (const name of ['saveSiFile', 'saveSiShared', 'saveSiSharedAs', 'saveSiWithoutHistory', 'saveSiWeb']) {
-      const b = part(`async function ${name}(`);
+    for (const name of ['siPackWay', 'siSharedWay', 'siSharedAsWay', 'saveSiWithoutHistory', 'saveSiWeb']) {
+      const b = part(`function ${name}(`);
       expect(b, name).toMatch(/all = \(?await siTyped\(/);
       expect(b, name).toMatch(/if \(!all\) siNotAll\(|siNotAllNote\(/);
     }
