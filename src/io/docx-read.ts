@@ -4358,6 +4358,8 @@ class DocxReader {
     if (o?.kind === 'cite') return o.live?.text ?? null;
     // (a reference shows no note's number nor an equation)
     if (o?.kind === 'note' || o?.kind === 'math' || (o?.kind === 'seq' && o.hidden)) return '';
+    // (nor does it show a picture, a drawing or a text box)
+    if (o && o.kind !== 'field' && o.kind !== 'seq' && !this.showed.has(id)) return '';
     // (one not noted showed nothing)
     return this.showed.get(id) ?? (o?.kind === 'field' && !alwaysShows(o) ? '' : null);
   }

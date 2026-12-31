@@ -174,12 +174,14 @@ export function readRotationBrackets(text: string, known: { isD: boolean; temper
   const cOf = (p: string): string | undefined => { const m = CONC.exec(p); return m ? per100ml(m[2], m[1] || p.slice(m.index + m[0].length))?.c ?? m[2] : bareC(p); };
   const firstC = list.findIndex((p) => CONC.test(p) || bareC(p) !== undefined);
   const again = (p: string, i: number): boolean => !CONC.test(list[firstC]) && Number(cOf(p)) === Number(cOf(list[firstC])) && !list.slice(firstC, i).some((x) => isSolventText(x) || hasSolvent(x));
-  const second = list.findIndex((p, i) => i > 0 && ((i > firstC && firstC >= 0 && CONC.test(p) && !again(p, i)) || (OTHER_VALUE.test(p) && !CELSIUS.test(p) && !solventStart(p))));
+  // ("5 mg/mL" after "c 1.0" is another one's; "10 mg/mL" is the same again)
+  const isOther = (p: string): boolean => bareC(p) !== undefined && Number(bareC(p)) !== Number(cOf(list[firstC]));
+  const second = list.findIndex((p, i) => i > 0 && ((i > firstC && firstC >= 0 && (CONC.test(p) ? !again(p, i) : isOther(p))) || (OTHER_VALUE.test(p) && !CELSIUS.test(p) && !solventStart(p))));
   // (its solvent and temperature can stand before its c: "CHCl3, c 1.0; MeOH, 25 °C, c 0.5", "c 1.0, CHCl3; MeOH, 25 °C, c 0.5". It
   // begins after the last semicolon, or with its solvent, where the first has a c and a solvent of its own by then)
   const cut = ((): number => {
     if (second <= 0 || firstC < 0 || second <= firstC) return second;
-    const isSolvent = list.slice(0, second).map((p, i) => isSolventText(p) || (i === firstC && !!hasSolvent(p)));
+    const isSolvent = list.slice(0, second).map((p, i) => !!solventStart(p) || (i === firstC && !!hasSolvent(p)));
     const whole = (to: number): boolean => to > firstC && isSolvent.slice(0, to).includes(true);
     for (let i = second; i > firstC; i--) if (semis[i] && whole(i)) return i;
     for (let i = firstC + 1; i < second; i++) if (isSolvent[i] && whole(i)) return i;

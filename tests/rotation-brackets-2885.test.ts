@@ -79,6 +79,11 @@ describe('two measurements in one rotation’s brackets (coordinators #2925)', (
     // (a temperature of the first one's own is its)
     expect(read('CHCl3, c 1.0, 25 °C; MeOH, c 0.5').r).toEqual({ c: '1.0', solvent: 'CHCl3', temperature: '25' });
     expect(read('10 mg/mL, c 1.0, CHCl3').r).toEqual({ c: '1.0', solvent: 'CHCl3' });
+    // (one with only its unit to say it is a concentration, and a first solvent with a remark)
+    expect(read('MeOH, c 1.0; CHCl3, 5 mg/mL').r).toEqual({ c: '1.0', solvent: 'MeOH' });
+    expect(read('c 1.0, CHCl3; 5 mg/mL, MeOH, 25 °C').r).toEqual({ c: '1.0', solvent: 'CHCl3' });
+    expect(read('c 1.0, CHCl3 (99% ee); MeOH, 25 °C, c 0.5').r).toEqual({ c: '1.0', solvent: 'CHCl3' });
+    expect(read('c 1.0, CHCl3, 10 mg/mL, 25 °C').r).toEqual({ c: '1.0', solvent: 'CHCl3', temperature: '25' });
     // (two in the same concentration)
     for (const inside of ['c 1.0, CHCl3; c 1.0, MeOH', 'c 1.0 in CHCl3; c 1.0 in MeOH', '10 mg/mL, CHCl3; c 1.0, MeOH']) expect(read(inside).r, inside).toEqual({ c: '1.0', solvent: 'CHCl3' });
     expect(read('c 1.0, CHCl3, 25 °C; c 1.0, MeOH, 20 °C').r).toEqual({ c: '1.0', solvent: 'CHCl3', temperature: '25' });
