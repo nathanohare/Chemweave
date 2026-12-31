@@ -328,17 +328,28 @@ describe('lobes that face the viewer on a flat drawing', () => {
     }
   });
 
-  it('stand up the page once a double bond drawn alone gets other bonds', () => {
-    const { doc, atoms } = acetone(60, false), L = doc.style.bondLength;
-    addPi(doc, atoms, { side: true });
-    for (const v of angles(doc, atoms)) expect(v.bond).toBeCloseTo(90, 0);
-    doc.edit('Draw', () => { const c = doc.addAtom(200 - L, 200, 6); doc.addBond(atoms[0], c.id, 1); });
-    for (const v of angles(doc, atoms)) expect(v.page).toBeCloseTo(0, 1);
-    // (a straight neighbor, as at propyne, shows no plane)
+  it('of a ketone stay turned with it through an edit beside it, and stand up again once View is changed and back', () => {
+    const { doc, atoms } = acetone(0), two = atoms.slice(0, 2);
+    addPi(doc, two, { side: true });
+    const c = Math.cos((40 * Math.PI) / 180), n = Math.sin((40 * Math.PI) / 180);
+    doc.edit('Rotate', () => atoms.map((id) => doc.atoms.get(id)!).forEach((a) => doc.updateAtom(a.id, { x: 200 + (a.x - 200) * c - (a.y - 200) * n, y: 200 + (a.x - 200) * n + (a.y - 200) * c })));
+    for (const v of angles(doc, two)) expect(v.page).toBeCloseTo(40, 0);
+    doc.edit('Draw', () => { const m = doc.atoms.get(atoms[2])!, c = doc.addAtom(m.x, m.y - doc.style.bondLength, 6); doc.addBond(m.id, c.id, 1); });
+    for (const v of angles(doc, two)) expect(v.page).toBeCloseTo(40, 0);
+    redraw(doc, { side: undefined });
+    redraw(doc, { side: true });
+    for (const v of angles(doc, two)) expect(v.page).toBeCloseTo(0, 1);
+  });
+
+  it('stay at right angles to a double or triple bond whose other bonds show no plane, or two', () => {
+    // propyne, then methylketene, each at an angle on the page
     const yne = build([{}, {}, {}], [[0, 1, 3], [1, 2, 1]]);
     yne.doc.edit('Move', () => yne.atoms.forEach((id, i) => yne.doc.updateAtom(id, { x: 200 + i * 7, y: 200 - i * 12 })));
     addPi(yne.doc, yne.atoms.slice(0, 2), { side: true });
     for (const v of angles(yne.doc, yne.atoms.slice(0, 2))) expect(v.bond).toBeCloseTo(90, 0);
+    const { doc, atoms } = build([{}, {}, { z: 8 }, {}], [[0, 1, 2], [1, 2, 2], [0, 3, 1]]);
+    doc.edit('Move', () => [[200, 200], [208, 188], [216, 176], [186, 200]].forEach(([x, y], i) => doc.updateAtom(atoms[i], { x, y })));
+    for (const id of atoms.slice(0, 3)) { const t = (pageAngle(doc, id) * Math.PI) / 180; expect(8 * Math.sin(t) + 12 * Math.cos(t)).toBeCloseTo(0, 2); }
   });
 
   it.each([true, false])('stand up the page on a level chain and a ring, and level across a chain that runs up it (flat: %s)', (flat) => {

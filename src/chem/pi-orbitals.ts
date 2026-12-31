@@ -292,7 +292,8 @@ export function pageAngle(doc: Doc, atom: number): number {
   const doubles = (id: number) => (doc.adj.get(id) ?? []).filter((bid) => { const b = doc.bonds.get(bid)!; return b.order >= 2 && !outsideValence(b); }).length;
   if (typeof got === 'string' && !atoms.some((id) => doubles(id) > 1)) return 0;
   if (atoms.length < 2) return 0;
-  const u = upright(doc, atoms);
+  // (a ketene's two π bonds are in planes at right angles to each other: neither is the one its other bonds show)
+  const u = upright(doc, atoms, typeof got === 'string');
   return Math.abs(u[0]) > Math.abs(u[1]) ? angleOfDir({ x: u[0], y: u[1] }) : 0;
 }
 
@@ -565,13 +566,10 @@ function facing(up: V3[]): V3[] {
 }
 
 /** Which way the lobes point now, on the side the structure's turning took them to. */
-function upNow(doc: Doc, o: PiObject, atoms: number[], redrawn = false): V3[] {
+function upNow(doc: Doc, o: PiObject, atoms: number[]): V3[] {
   if (o.look.side && noPlaneOwn(doc, atoms)) {
     // (never turned: as they start on the atoms the system has now)
     const side = sideOf(doc, o), start = upright(doc, o.atoms.filter((a) => a !== undefined)), now = (atoms.length !== o.atoms.length || atoms.some((id) => !o.atoms.includes(id))) && dot(side, start) > 1 - 1e-4 ? upright(doc, atoms) : side;
-    // (a bond that had nothing beside it when its lobes were drawn across it, and has now)
-    const was = o.atoms.filter((a) => a !== undefined && doc.atoms.has(a)), across = redrawn && was.length > 1 && Math.abs(dot(side, upright(doc, was, true))) > 1 - 1e-4;
-    if (across) { const next = upright(doc, atoms), at = dot(side, next) < 0 ? neg(next) : next; return atoms.map(() => at); }
     return atoms.map(() => now);
   }
   const at = new Map(atoms.map((id, i) => [id, i])), pins = new Map(o.parts.flatMap((s) => (isLobe(s) && s.pin?.on === 'atom' ? [[s.pin.ref[0], s.pin]] : [])));
@@ -685,7 +683,7 @@ function refitLobes(doc: Doc, parts: Shape[], changed: boolean): void {
     // the same way round as it was, where enough of it is left to say
     const was = new Map(o.atoms.map((a, i) => [a, o.c[i]]));
     if (atoms.reduce((t, a, i) => t + c[i] * (was.get(a) ?? 0), 0) < -1e-6) c = c.map((v) => -v || 0);
-    put(doc, { atoms, c, look: { ...o.look, level }, up: upNow(doc, o, atoms, true), settings, part: o.part, id: o.parts[0].orb!.id ?? newOrbitalId(doc) }, parts);
+    put(doc, { atoms, c, look: { ...o.look, level }, up: upNow(doc, o, atoms), settings, part: o.part, id: o.parts[0].orb!.id ?? newOrbitalId(doc) }, parts);
     return;
   }
   // (a system whose atoms are a line and no plane, an ethylene or a C=O tilted on the page, has no
