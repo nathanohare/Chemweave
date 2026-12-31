@@ -792,8 +792,8 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
   // (none to add where its SMILES has it already, [N+]#N, a carboxylate's [O-] or a borate's [B-]: labelSmiles)
   const alone = aloneOf(doc, a);
   // (C2F5 or SnSO4 with no bond is what its formula says: an atom the label gives no hydrogen keeps the
-  // engine's unpaired electron; OH, CH3 or SiMe3 on its own is still drawn out as water, methane or the silane)
-  const written = !nb && !!a.label && !a.group && !a.charge && !NICKNAMES[a.label] && !!labelGraph(a.label, 0)?.atoms.some((x) => x.hCount === 0);
+  // engine's unpaired electron, as does NO2 on its own, nitrogen dioxide; OH, CH3 or SiMe3 on its own is still drawn out as water, methane or the silane)
+  const written = !nb && !!a.label && !a.group && !a.charge && (!NICKNAMES[a.label] || a.label === 'NO2') && !!labelGraph(a.label, 0)?.atoms.some((x) => x.hCount === 0);
   // (its unpaired electron is one of the drawn atoms' already)
   const from = alone && a.radical ? { ...a, radical: undefined } : a;
   const q = shared || alone || (isChargedN2(a, 1) && raw.atoms[f]?.chg === 1) || writtenIn(a, raw, !!nb && !gives) ? 0 : a.charge ?? 0;
