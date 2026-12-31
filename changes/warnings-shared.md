@@ -8,4 +8,4 @@ Changed: SI Project: Dismiss is now Ignore, with a reason if you like, and the p
 Changed: SI Project: the warnings about a peak where a solvent or impurity appears and about a spectrometer frequency that doesn't match the ¹H one show only in Review Warnings at first, as they are often about something that is right. Settings ▸ Warnings lists them again.
 Fixed: Presentation, Document, Spreadsheet and Design: a charge missing from an ion typed as text, a salt left with a charge, and text that can't be read as chemistry are counted for the whole file, not only on the slide showing.
 Fixed: Canvas: the nitrogen of an isocyanide on a metal, drawn without its charges, is no longer flagged for having four bonds.
-Changed: Proofing: "a" or "an" before a term that can be read either way (sp³, FASTA, SiMe₂) and a sentence starting with a Greek symbol are no longer flagged.
+Changed: Document: Spelling & Grammar: "a" or "an" before a term that can be read either way (sp³, FASTA, SiMe₂) and a sentence starting with a Greek symbol are no longer flagged.

@@ -61,14 +61,14 @@ export const WARNING_TYPES = [
   s(STEREO, 'label-wedge', 'Wedge from a label shows no R or S', "A wedge or hash starts at a label that doesn't say which side each group is on, so no R or S can be shown."),
 
   // (which check gives which: warnings/text.ts. The List boxes of spelling and of chemical formatting are the choices of Settings ▸ Typing and Proofing)
-  text(WORDS, 'misspelled', 'Misspelled word', "A word isn't in the English, chemistry, lab or name-reaction dictionaries, or in your own."),
+  text(WORDS, 'misspelled', 'Misspelled word', "A word isn't in the English, chemistry, lab or name-reaction dictionaries, or among the words you added."),
   text(WORDS, 'repeated-word', 'Word written twice', 'The same word is written twice in a row, such as “the the”.'),
   text(WORDS, 'article', '“a” or “an” before the wrong sound', '“An” goes before a vowel sound and “a” before a consonant sound: an hour, a unit, an NMR tube.'),
   text(WORDS, 'small-letter', 'Sentence starting with a small letter', 'The word after a period, question mark or exclamation mark has no capital.'),
   text(WORDS, 'extra-space', 'More than one space between words', 'Two words have two or more spaces between them.'),
   text(WORDS, 'space-before', 'Space before punctuation', 'There is a space before a period, comma, semicolon or colon.'),
-  text(FORMAT, 'formula', 'Formula without subscripts', 'The digits of a formula are on the line (PdCl2), or the charge of an ion is not raised (SO42−).'),
-  text(FORMAT, 'solvent', 'Deuterated solvent not formatted', 'An NMR solvent is written without its italic d or its subscripts: DMSO-d6, CDCl3.'),
+  text(FORMAT, 'formula', 'Formula without subscripts', 'The digits of a formula are on the line, not subscripts, or the charge of an ion is not raised.'),
+  text(FORMAT, 'solvent', 'Deuterated solvent not formatted', 'An NMR solvent is written without its italic d or its subscripts.'),
   text(FORMAT, 'nucleus', 'Nucleus before “NMR” not superscripted', 'The mass number of a nucleus is on the line: 13C NMR.'),
   text(FORMAT, 'unit-space', 'No space between a number and its unit', 'A number is written against its unit: 5mL, 25°C.'),
   text(FORMAT, 'number-range', 'Hyphen in a number range', 'A range of numbers has a hyphen and not an en dash: 7.36-7.29.'),
