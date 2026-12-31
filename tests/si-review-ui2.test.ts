@@ -70,13 +70,13 @@ describe('project warnings in the SI tab', () => {
     await tick(1700);
     expect(spy).not.toHaveBeenCalled();
 
-    // the Warnings page: under "Project", by place, with no Dismiss
+    // the Warnings page: under "Project", by place, each with its choices
     tab.sheetState = { pick: { kind: 'warnings' } };
     mode.show(tab as never);
     await tick(50);
-    const lines = [...document.querySelectorAll<HTMLElement>('.si-page .si-warn-project')];
-    expect(lines.map((l) => l.textContent)).toEqual(own.map((w) => w.message));
-    expect(lines.every((l) => !l.querySelector('button'))).toBe(true);
+    const lines = [...document.querySelectorAll<HTMLElement>('.si-page .si-warn')].slice(0, own.length);
+    expect(lines.map((l) => l.querySelector('.si-warn-text')!.textContent)).toEqual(own.map((w) => w.message));
+    expect(lines.map((l) => [...l.querySelectorAll('button')].map((b) => b.textContent))).toEqual(own.map(() => ['Ignore', '⋯']));
     const place = lines[0].previousElementSibling as HTMLElement;
     expect(place.textContent).toContain(text.name);
     place.click();

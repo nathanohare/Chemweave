@@ -133,7 +133,7 @@ describe('a repeat bracket with no partner', () => {
     doc.edit('Ignore Warning', () => doc.updateShape(shapes[0].id, { ignoreWarnings: true }));
     checks.update();
     expect(checks.list().filter((w) => w.kind === 'shape')).toEqual([]);
-    expect(checks.ignored()).toEqual([{ kind: 'shape', id: shapes[0].id }]);
+    expect(checks.ignored()).toMatchObject([{ kind: 'shape', id: shapes[0].id }]);
     doc.edit('Hide', () => doc.updateShape(shapes[0].id, { ignoreWarnings: undefined, hidden: true }));
     checks.update();
     expect(shownProblems(doc, checks.list())).toEqual([]);

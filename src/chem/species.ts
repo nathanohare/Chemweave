@@ -7,6 +7,7 @@
 // A box set to Chemical also reads a group or atom written on its own (OH, CH3, NO2, CO2H, Cl)
 // as the radical or atom it stands for, which a box left to read itself keeps as text.
 
+import type { Finding } from '../warnings/control';
 import { aquaIon, raisedCount, twoCompounds } from './loose-ligands';
 import { chargeDigitAt, oneAtomsCharge, plainSigns, severalAtoms, signLast } from './typed-charge';
 import { figureHeld, atomDrawn } from '../editor/frames';
@@ -1087,23 +1088,27 @@ export function wrongSignEntry(text: string): SpeciesEntry | null {
  * The warning a text box gets: an ion without its charge or with one of the other sign, an
  * antiaromatic ring ion, or text set to Chemical that can't be read.
  */
-export function captionChemWarning(doc: Doc, c: Caption, m?: Measure): string | null {
+export const captionChemWarning = (doc: Doc, c: Caption, m?: Measure): string | null => captionChemFinding(doc, c, m)?.text ?? null;
+
+/** captionChemWarning's warning with its type. An ion with no charge written has one certain fix: its charge. */
+export function captionChemFinding(doc: Doc, c: Caption, m?: Measure): Finding | null {
   const r = captionReading(doc, c, m);
   const sp = r.species;
   if (sp?.expected !== undefined) {
     const what = sp.name ? sp.name[0].toUpperCase() + sp.name.slice(1) : sp.body;
     const has = sp.written ? `is written ${chargeSign(sp.written)}` : 'has no charge written';
-    return `Invalid valence: “${speciesText(sp.body)}” ${has}. ${what} carries a ${chargeSign(sp.expected)} charge: add it, or turn on Edit ▸ Settings ▸ Structure Drawing ▸ Add charges to counterions typed as text.`;
+    const text = `Invalid valence: “${speciesText(sp.body)}” ${has}. ${what} carries a ${chargeSign(sp.expected)} charge: add it, or turn on Edit ▸ Settings ▸ Structure Drawing ▸ Add charges to counterions typed as text.`;
+    return { type: 'structure.ion-charge', text, ...(sp.written ? {} : { fix: 'ion-charge' as const }) };
   }
-  if (sp?.caution) return `“${speciesText(sp.body, sp.written)}” is read as the ${sp.name ?? 'ion'}${sp.caution}.`;
+  if (sp?.caution) return { type: 'structure.ion-charge', text: `“${speciesText(sp.body, sp.written)}” is read as the ${sp.name ?? 'ion'}${sp.caution}.` };
   if (!r.species && r.why === 'unread') {
     const e = wrongSignEntry(chemText(c.runs));
     if (e) {
       const q = netCharge(entryGraph(e));
-      return `“${speciesText(splitCharge(chemText(c.runs).trim())!.body)}” is listed as ${q < 0 ? 'an anion' : 'a cation'} (${e.name}): check the charge.`;
+      return { type: 'structure.ion-charge', text: `“${speciesText(splitCharge(chemText(c.runs).trim())!.body)}” is listed as ${q < 0 ? 'an anion' : 'a cation'} (${e.name}): check the charge.` };
     }
   }
-  if (!r.species && r.forced && c.chem && r.why === 'unread') return `“${plainText(c.runs).trim()}” is set to Chemical but can't be read as chemistry, so it's excluded from the formula and mass.`;
+  if (!r.species && r.forced && c.chem && r.why === 'unread') return { type: 'structure.text-unread', text: `“${plainText(c.runs).trim()}” is set to Chemical but can't be read as chemistry, so it's excluded from the formula and mass.` };
   return null;
 }
 

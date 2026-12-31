@@ -12,7 +12,7 @@ import { firstSlideNumber, pageFills, screenFills, type Deck } from './deck';
 /** Each slide's drawing, and where it is: in Slide Master view the deck's own slides, not the pages of its layouts. */
 export function deckDrawings(deck: Deck, design: boolean): PlacedDrawing[] {
   const first = firstSlideNumber(deck.settings);
-  return deck.outOfView(() => deck.slides.map((_, i) => ({ where: design ? 'Design' : `Slide ${i + first}`, doc: deck.docOf(i) })));
+  return deck.outOfView(() => deck.slides.map((_, i) => ({ where: design ? 'Design' : `Slide ${i + first}`, doc: deck.docOf(i), slide: i })));
 }
 
 /**
