@@ -618,6 +618,13 @@ export class PackageReader {
     return doc;
   }
 
+  /** Take a part's relationships, whose own list is damaged, to be these: each a type and the part, those that are in the file. */
+  relsAre(from: string, parts: readonly (readonly [type: string, target: string])[]): void {
+    this.relFaults.delete(from);
+    // (ids that no text of a file names, so a link or a picture isn't taken for one of them)
+    this.relCache.set(from, new Map(parts.filter(([, target]) => this.has(target)).map(([type, target], k) => [`(found ${k + 1})`, { type, target: this.named(target), external: false }])));
+  }
+
   /** The relationships of a part, by id, with targets as package paths. */
   rels(from: string): Map<string, { type: string; target: string; external: boolean }> {
     let m = this.relCache.get(from);

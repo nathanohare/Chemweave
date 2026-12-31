@@ -13,7 +13,7 @@ import { setPart } from '../table';
 import { FigurePictures } from './figures';
 import { BOX_PAD, fieldTexts, innerObjects, newDocument, objectOffsets, ownParagraph, nextObjectId, noteStyle, runStyleOf, styleOf, type DocObject, type DocText, type HfKey } from './document';
 import { bodyAsZones, hfKeyFor, plainLook, zonesAsBody } from './hf-bodies';
-import { bibliography } from './references';
+import { bibliographies } from './references';
 import { changeSection, sectionsOf } from './sections';
 import { allowedEdit } from './protect';
 import { pageOfPlace, placeInside, withParas, type InnerPages, type PageOf } from './inner-objects';
@@ -611,7 +611,7 @@ export class DocFile {
     const whole = this.printLayout(review), numbers = whole.paraTops.map((pt) => whole.pages[pt.page]?.number ?? '');
     const gone = hasChangesAnywhere(this.t) ? (r: TextRun) => goneInView(r, review) : undefined;
     l.fieldsFrom = fieldTexts(this.t, pageOfPlace(numbers, l.innerPagesOf(this.t, whole)), whole.pages.length, gone);
-    l.entriesFrom = bibliography(this.t, gone);
+    l.entriesFrom = bibliographies(this.t, gone);
     l.partOf(this.t, whole);
     return l.layout(t);
   }

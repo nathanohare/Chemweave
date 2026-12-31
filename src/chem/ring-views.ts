@@ -879,14 +879,25 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
         });
         // (seen from its other face, a part of the branch is its own mirror image on the page: what is toward the reader there is now away; read from the bonds as
         // they are drawn, before and after; outside review of #2107)
+        // (the sum over pairs of neighbors of their cross products before and after, as one determinant; where all of them lie on one line, the Cl of an allene drawn
+        // straight along it, by the atoms next to those, whose side of that line the wedge is read with, the ring's too where the whole branch is straight; outside review of #2149)
+        const piece = new Set([x.at, next, prev, ...x.branch]), seen = new Map<number, boolean>();
         const mirrored = (id: number): boolean => {
-          const c = doc.atoms.get(id)!, m = moves.get(id)!, around = doc.neighbors(id).filter((n) => moves.has(n.id));
-          let same = 0;
-          around.forEach((u, i) => around.slice(i + 1).forEach((v) => {
-            const [mu, mv] = [moves.get(u.id)!, moves.get(v.id)!];
-            same += ((u.x - c.x) * (v.y - c.y) - (u.y - c.y) * (v.x - c.x)) * ((mu.x - m.x) * (mv.y - m.y) - (mu.y - m.y) * (mv.x - m.x));
-          }));
-          return same < 0;
+          const known = seen.get(id);
+          if (known !== undefined) return known;
+          const c = doc.atoms.get(id)!, m = moves.get(id)!, met = new Set([id]);
+          let xx = 0, xy = 0, yy = 0, a = 0, b = 0, e = 0, f = 0;
+          for (let edge = [id]; edge.length && xx * yy - xy * xy <= 1e-4 * (xx + yy) ** 2;) { // bounded: each round takes atoms of the branch not met before
+            edge = edge.flatMap((k) => doc.neighbors(k).flatMap((n) => (piece.has(n.id) && !met.has(n.id) ? (met.add(n.id), [n.id]) : [])));
+            for (const k of edge) {
+              const n = doc.atoms.get(k)!, to = moves.get(k)!, [u, v, mu, mv] = [n.x - c.x, n.y - c.y, to.x - m.x, to.y - m.y];
+              xx += u * u; xy += u * v; yy += v * v;
+              a += u * mu; b += u * mv; e += v * mu; f += v * mv;
+            }
+          }
+          const says = a * f - b * e < 0;
+          seen.set(id, says);
+          return says;
         };
         for (const b of said) {
           if (!mirrored(stereoAnchor(doc, b)!)) continue;

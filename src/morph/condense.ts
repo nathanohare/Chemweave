@@ -70,22 +70,24 @@ function isomorphisms(A: Graph, B: Graph, as: Keys, bs: Keys, from: [string, str
     for (const p of queue) { order.push(p); for (const q of na(p)) if (!seen.has(q)) { seen.add(q); queue.push(q); } }
   }
   const out: NodeMap[] = [], m: NodeMap = new Map(), used = new Set<string>();
-  const walk = (i: number): void => {
-    if (out.length >= WAYS) return;
-    if (i === order.length) { out.push(new Map(m)); return; }
-    const p = order[i], mine = na(p), done = mine.filter((q) => m.has(q));
-    const at = pinned.get(p), near = done.length ? nb(m.get(done[0])!) : [...bs];
-    for (const q of at !== undefined ? [at] : near) {
-      if (!bs.has(q) || used.has(q) || A.el(p) !== B.el(q)) continue;
-      if (!spend()) return;
-      const theirs = nb(q);
-      if (theirs.length !== mine.length || !done.every((x) => theirs.includes(m.get(x)!)) || theirs.filter((x) => used.has(x)).length !== done.length) continue;
-      m.set(p, q); used.add(q);
-      walk(i + 1);
-      m.delete(p); used.delete(q);
-    }
-  };
-  walk(0);
+  // (one entry for each atom placed so far, not a call inside a call: a chain of thousands of atoms would overflow the stack)
+  const entry = (p: string) => { const mine = na(p), done = mine.filter((q) => m.has(q)), at = pinned.get(p); return { p, mine, done, from: at !== undefined ? [at] : done.length ? nb(m.get(done[0])!) : [...bs], next: 0 }; };
+  if (!order.length) return [new Map()];
+  const placed = [entry(order[0])];
+  // bounded: each round tries one more partner, or goes back to the atom before
+  while (placed.length && out.length < WAYS) {
+    const top = placed[placed.length - 1], { p, mine, done } = top, had = m.get(p);
+    if (had !== undefined) { m.delete(p); used.delete(had); }
+    const q = top.from[top.next++];
+    if (q === undefined) { placed.pop(); continue; }
+    if (!bs.has(q) || used.has(q) || A.el(p) !== B.el(q)) continue;
+    // (nothing left to spend: each atom before this one would find the same)
+    if (!spend()) break;
+    const theirs = nb(q);
+    if (theirs.length !== mine.length || !done.every((x) => theirs.includes(m.get(x)!)) || theirs.filter((x) => used.has(x)).length !== done.length) continue;
+    m.set(p, q); used.add(q);
+    if (placed.length === order.length) out.push(new Map(m)); else placed.push(entry(order[placed.length]));
+  }
   return out;
 }
 

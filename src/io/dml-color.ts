@@ -48,6 +48,13 @@ export function opacityOf(clr: Element | null | undefined, base = 1): number {
   }
   return a;
 }
+
+/** Whether the fill of a shape or a line (`el` holds it) is wholly see-through: its one color, or every stop of its gradient (ECMA-376 Part 1, 20.1.8.33). */
+export function whollyClear(el: Element | null | undefined): boolean {
+  const kid = (x: Element | null | undefined, name: string): Element | undefined => (x ? [...x.children].find((c) => c.localName === name) : undefined);
+  const grad = kid(el, 'gradFill'), colors = grad ? [...(kid(grad, 'gsLst')?.children ?? [])].map((gs) => gs.firstElementChild) : [kid(el, 'solidFill')?.firstElementChild];
+  return colors.length > 0 && colors.every((c) => !!c && opacityOf(c) === 0);
+}
 /**
  * A system color's RRGGBB (sysClr, ECMA-376 Part 1, 20.1.2.3.33): the color it last was, or, where the file has none
  * or a damaged one, white for the window's and black for the rest.

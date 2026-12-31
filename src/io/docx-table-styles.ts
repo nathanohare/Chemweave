@@ -104,6 +104,13 @@ function escapeXml(s: string): string {
 
 // ---------------------------------------------------------------- reading
 
+/** The widest a table or a column of one is in Word, in points: 22 inches. */
+export const WORD_WIDEST = 1584;
+/** A length no more than that, either way (a damaged file can say anything). */
+export const atMost = (v: number): number => Math.max(-WORD_WIDEST, Math.min(WORD_WIDEST, v));
+/** The widest line of a border, in points (17.3.4: 96 eighths). */
+export const WIDEST_LINE = 12;
+
 type Attr = (el: Element | null | undefined, name?: string) => string | null;
 
 /** A border element read back (null when it isn't a border Word draws, or isn't one at all). */
@@ -118,7 +125,7 @@ export function readBorder(el: Element | null, a: Attr): BorderLine | null {
   // (Word's own kind, where it isn't one of those)
   const own = a(el) ?? '';
   const word = WORD_KINDS.has(own) && own !== WORD_LINE[style] ? own : undefined;
-  return { style, w: Math.max(0.25, (Number.isFinite(sz) ? sz : 4) / 8), color, ...(word ? { word } : {}) };
+  return { style, w: Math.min(WIDEST_LINE, Math.max(0.25, (Number.isFinite(sz) ? sz : 4) / 8)), color, ...(word ? { word } : {}) };
 }
 
 export function readBorders(el: Element | null, a: Attr): Partial<Record<StyleEdge, BorderLine>> {
@@ -140,7 +147,7 @@ export function readMargins(el: Element | null, a: Attr): Partial<CellMargins> {
     const type = a(c, 'type');
     const w = Number(a(c, 'w'));
     if (!Number.isFinite(w) || (type && type !== 'dxa')) continue;
-    out[name] = Math.max(0, w / 20);
+    out[name] = Math.max(0, atMost(w / 20));
   }
   return out;
 }
@@ -327,7 +334,7 @@ const Y_SPECS: readonly string[] = ['top', 'center', 'bottom', 'inside', 'outsid
 /** A measure in twentieths of a point (as Word writes it), in points; undefined when not given. */
 function pts(el: Element, name: string, a: Attr): number | undefined {
   const v = parseFloat(a(el, name) ?? '');
-  return Number.isFinite(v) ? v / 20 : undefined;
+  return Number.isFinite(v) ? atMost(v / 20) : undefined;
 }
 
 /** A floating table's place (w:tblpPr, ECMA-376 part 1, 17.4.57) and w:tblOverlap; undefined for a table in its line. */

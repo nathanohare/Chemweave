@@ -164,7 +164,7 @@ describe('alkylidenes on a metal, in brackets with a count', () => {
   it('are read in square brackets with a charge typed after them, and saved', () => {
     // (coordinators #2873: a TypeError on the first three, and the last saved as an atom with no structure. No source needed: the
     // atoms each label writes, hydrogens left out; 0 for one with an = and more than one charge, which is not read, and says so)
-    for (const [label, atoms] of [['[CpFe(CHPh)(CO)2]2+', 17], ['[CpFe(=CHPh)(CO)2]2+', 0], ['[Rh(PPh3)2(=CHPh)Cl2]2+', 0], ['CpFe(=CHPh)(CO)22+', 17], ['[CpFe(CHSiMe3)(CO)2]2+', 15]] as const) {
+    for (const [label, atoms] of [['[CpFe(CHPh)(CO)2]2+', 17], ['[CpFe(=CHPh)(CO)2]2+', 17], ['[Rh(PPh3)2(=CHPh)Cl2]2+', 0], ['CpFe(=CHPh)(CO)22+', 17], ['[CpFe(CHSiMe3)(CO)2]2+', 15]] as const) {
       const { doc, a } = typedOver(label);
       expect(atomWarnings(doc, a()).length > 0, label).toBe(!atoms);
       const lines = toMolfile(doc, doc.atoms.keys()).molblock.split('\n').filter((l) => /^(?: +-?\d+\.\d{4}){3} [A-Z]/.test(l));

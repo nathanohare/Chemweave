@@ -268,9 +268,9 @@ const besideIts = (text: string): { 0: string; index: number }[] => [...text.mat
 /** The "bp" that gives a value's pressure after it, "65 °C (bp10)", "65 °C (212 °F), bp10", "65 °C (bp 10-3)" or "(bp 10^-3)" for 10⁻³ mmHg, "[bp 1e-3]" as `tidy` writes 1x10-3. */
 const BP_AFTER = /([CFK]\)? ?)[([,/] ?[bB]\.?[pP]\.?:?(?:(\d{1,3}(?:\.\d{1,3})?(?: ?[-–−] ?\d{1,3}(?:\.\d{1,3})?)?)| ?(?:\d{1,3}(?:\.\d{1,3})? ?[x×*·] ?)?10 ?\^? ?[-−–—] ?0?[1-9]\d?| ?\d{1,3}(?:\.\d{1,3})?[eE][-−–]\d{1,3}| ?(0?\.\d{1,4}|\d{1,2}(?:\.\d{1,3})?)) ?(?:[)\]]|(?=;|$))/g;
 /** "VP" or "v.p." before a number, which is a vapor pressure; in a clause of its own, so that a pressure before it, "118 °C, 10 mm Hg, VP 0.1 mm Hg", stays the boiling point's. */
-const VP = /\bv\.? ?p\.?(?= ?(?:is |of |[:=<>~≈])? ?\d)/gi;
-/** A vapor pressure given with its temperature first, "vapor pressure: 25 °C, 10 mm Hg", "vapor pressure (20-25 °C): 10 mmHg": [1] what is before the temperature. */
-const VAPOR_AT_FIRST = /((?:^|[^A-Za-z])vapou?r pressures? ?[:=,(]? ?(?:at )?)[-−]?\d{1,4}(?:\.\d{1,3})?(?: ?(?:to|[-–−]) ?[-−]?\d{1,4}(?:\.\d{1,3})?)? ?(?:°|deg[a-z.]{0,5})? ?[CFK](?: ?\([^()]{0,20}\))?\)?(?: ?[;,:=(])?(?= ?(?:(?:ca\.?|about|approx\.?|[~≈<>≤≥]) ?)?\d{1,6}(?:\.\d{1,8})?(?:e[-+]?\d{1,3})? ?(?:mm(?: ?Hg)?|m?torr|m?bar|[hkM]?Pa|atm|psi|cm ?Hg|in\.? ?Hg|microns?)(?![A-Za-z]))/gi;
+const VP = /\bv\.? ?p\.?(?= ?(?:is |of |at |[:=<>~≈(@])? ?\d)/gi;
+/** A vapor pressure given with its temperature first, "vapor pressure: 25 °C, 10 mm Hg", "vapor pressure (20-25 °C): 10-12 mmHg", "vapor pressure at 25 °C is 1,013 hPa": [1] what is before the temperature. */
+const VAPOR_AT_FIRST = /((?:^|[^A-Za-z])vapou?r pressures? ?[:=,(]? ?(?:at |@ ?)?)[-−]?\d{1,4}(?:\.\d{1,3})?(?: ?(?:to|[-–−]) ?[-−]?\d{1,4}(?:\.\d{1,3})?)? ?(?:°|deg[a-z.]{0,5})? ?[CFK](?: ?\([^()]{0,20}\))?\)?(?: ?[;,:=(]| (?:is|was|of)\b)? ?(?:(?:ca\.?|about|approx\.?|[~≈<>≤≥]) ?)?(?:\d{1,3}(?:,\d{3}){1,3}|\d{1,6})(?:\.\d{1,8})?(?:e[-+]?\d{1,3})?(?: ?(?:to|[-–−]) ?\d{1,6}(?:\.\d{1,8})?)? ?(?:mm(?: ?Hg)?|m?torr|m?bar|[hkM]?Pa|atm|psi|cm ?Hg|in\.? ?Hg|microns?)(?![A-Za-z])\)?/gi;
 /** The property's name, and a temperature with the pressure at it after a comma or a colon, "20 °C, 5 mm Hg", as an item of a list: "vapor pressures: 20 °C, 5 mm Hg; 25 °C, 10 mm Hg". "; 118 °C at 10 mm Hg" is a boiling point. */
 const VAPOR_NAMED = /(?:^|[^A-Za-z])vapou?r pressures? ?[:=,(]? ?(?:at )?(?=[-−]?\d)/gi;
 const VAPOR_PAIR = /^(?: ?(?:[;,.]|\band\b) ?(?:and )?)?[-−]?\d{1,4}(?:\.\d{1,3})? ?(?:°|deg[a-z.]{0,5})? ?[CFK] ?[,:] ?(?:(?:ca\.?|about|approx\.?|[~≈<>≤≥]) ?)?(\d{1,6}(?:\.\d{1,8})?(?:e[-+]?\d{1,3})?) ?(mm(?: ?Hg)?|m?torr|m?bar|[hkM]?Pa|atm|psi)(?![A-Za-z])(?: ?[([][^()[\]\d]{0,20}(?:\d{4})?[)\]])?/i;
@@ -300,7 +300,7 @@ const FOR_NEXT = /^\)?(?: ?pressure\)?)? ?: ?$/i;
  * pressure, one that a colon gives to the next temperature with that one, and each temperature in one unit.
  */
 export function onePressureEach(text: string): string {
-  let out = firstOfVapors(withoutLengths(text).replace(VP, '; vapor pressure')).replace(VAPOR_AT_FIRST, '$1').replace(/ ?(?:\( ?\)|\[ ?\])/g, '')
+  let out = firstOfVapors(withoutLengths(text).replace(VP, '; vapor pressure')).replace(VAPOR_AT_FIRST, '$1; ').replace(/ ?(?:\( ?\)|\[ ?\])/g, '')
     .replace(BP_AFTER, (_m, unit: string, bp?: string, apart?: string) => `${unit}${bp ?? apart ? `(${bp ?? apart} mm Hg)` : '(in vacuo)'}`);
   // "100 °C, 10 mm Hg: 50 °C" as "100 °C; 10 mm Hg: 50 °C" (from the last back, so that the places before stay)
   const all = [...out.matchAll(TEMPERATURE)];

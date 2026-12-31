@@ -59,7 +59,7 @@ describe('A peroxide before its metal', () => {
 
 describe('An oxygen on a metal that is given a hydrogen', () => {
   it('is said', () => {
-    for (const text of ['TiO3', 'AlO2', 'CuSO3Na']) expect(read(text, 0, false).warnings.join(' '), text).toContain(doubt);
+    for (const text of ['TiO3', 'AlO2', 'CuSO3Cs']) expect(read(text, 0, false).warnings.join(' '), text).toContain(doubt);
     for (const text of ['TiO3', 'NiO3', 'TiS3', 'ZnO']) expect(read(text, 0, true).warnings.join(' '), text).toContain(doubt);
   });
   it('but not where none is', () => {

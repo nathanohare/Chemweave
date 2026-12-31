@@ -2126,7 +2126,9 @@ class RtfReader {
         if (this.note && !(this.note.hf && (this.ps.intbl || this.row.length || this.cell.runs.length))) {
           this.note.runs.push({ ...this.look(), text: '\n' });
           this.note.breaks = (this.note.breaks ?? 0) + 1;
-          this.note.paras.push(this.paraStyle(this.countIn(this.note)));
+          // (a bookmark in the row's last cell is on the row's paragraph)
+          this.note.paras.push(this.withOwnMarks(this.paraStyle(this.countIn(this.note))));
+          this.marks = [];
           this.ps.intbl = undefined;
           return;
         }
@@ -3933,7 +3935,7 @@ class RtfWriter {
     if (o.kind === 'bib') {
       const base: TextRun = { ...r, obj: undefined, link: undefined };
       const entries: string[] = [];
-      for (const e of bibliography(this.t, this.deps.gone)) {
+      for (const e of bibliography(this.t, this.deps.gone, r.obj)) {
         entries.push(await this.runs([{ ...base, text: `${e.label}\t` }, ...e.pieces.map((p): TextRun => ({ ...base, bold: p.bold, italic: p.italic, underline: p.underline, smallCaps: p.smallCaps, sup: p.sup, sub: p.sub, link: p.link, text: p.text }))]));
       }
       // (plain text, every one: Word's BIBLIOGRAPHY field would be redone from Word's own source list, empty

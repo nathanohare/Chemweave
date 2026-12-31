@@ -416,7 +416,7 @@ export const FAMILIES = [
     items: [
       ['thf', 'THF|thf', 'Tetrahydrofuran', '[O:1]1CCCC1'],
       ['et2o', 'Et2O|OEt2', 'Diethyl ether', '[O:1](CC)CC'],
-      ['dme', 'DME|dme', '1,2-Dimethoxyethane', '[O:1](C)CC[O:2]C', { pc: '1,2-Dimethoxyethane' }],
+      ['dme', 'DME|dme|glyme', '1,2-Dimethoxyethane', '[O:1](C)CC[O:2]C', { pc: '1,2-Dimethoxyethane' }],
       ['diglyme', 'diglyme', 'Bis(2-methoxyethyl) ether (diglyme)', '[O:1](C)CC[O:2]CC[O:3]C', { pc: 'Diglyme' }],
       ['dioxane', 'dioxane|1,4-dioxane', '1,4-Dioxane', '[O:1]1CCOCC1', { note: 'Often bridges two metals.' }],
       ['dmso', 'DMSO|dmso', 'Dimethyl sulfoxide (O-bound)', '[O:1]=S(C)C', { pc: 'Dimethyl sulfoxide', note: 'Hard metals take DMSO through O; Ru, Pd and Pt often through S.' }],

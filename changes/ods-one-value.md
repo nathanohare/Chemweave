@@ -1,0 +1,1 @@
+Fixed: Spreadsheet: A LibreOffice spreadsheet's formula over a block of cells, such as =SUM(A1:A3*2), takes the cell in its own row, as LibreOffice does. It was calculated for every cell, so it could show another answer with no warning. Array formulas are still calculated whole.

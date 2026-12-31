@@ -175,7 +175,7 @@ function numberSeq(r: TextRun, objects: Record<number, DocObject>): number | nul
 }
 
 /** What follows a number that is an amount, not a compound: "1.5 equiv", "3 h", "80 °C", "5 mol%". */
-const UNIT_AFTER = /^[    ]?(?:equiv|eq\b|eq\.|mmol|µmol|μmol|mol\b|mol\s?%|mol%|wt\s?%|mg\b|kg\b|g\b|mL\b|µL\b|μL\b|L\b|h\b|hrs?\b|min\b|s\b|d\b|days?\b|°|º|K\b(?![ \u00a0-][Ss]alts?\b(?! bath))|M\b|mM\b|N\b|%|Hz\b|MHz\b|nm\b|ppm\b|atm\b|bar\b|psi\b|W\b|V\b|mA\b|steps?\b|×|x\b|times\b|cm\b|mm\b|Å)/;
+const UNIT_AFTER = /^[    ]?(?:equiv|eq\b|eq\.|mmol|µmol|μmol|mol\b|mol\s?%|mol%|wt\s?%|mg\b|kg\b|g\b|mL\b|µL\b|μL\b|L\b|h\b|hrs?\b|min\b|s\b|d\b|days?\b|°|º|K\b(?![ \u00a0-](?:[Ss]alts?|[Cc]omplex(?:es)?|[Aa]dducts?|[Ee]nolates?|[Aa]lkoxides?|[Pp]henoxides?|[Cc]arboxylates?)\b(?! bath))|M\b|mM\b|N\b|%|Hz\b|MHz\b|nm\b|ppm\b|atm\b|bar\b|psi\b|W\b|V\b|mA\b|steps?\b|×|x\b|times\b|cm\b|mm\b|Å)/;
 /** A paragraph that starts the list of references: bold numbers after it are volumes and years. */
 const REFERENCES_HEAD = /^\s*(?:\d+\.?\s*)?(?:references(?:\s+and\s+notes)?|notes\s+and\s+references|bibliography|literature\s+cited|works\s+cited)\s*:?\s*$/i;
 /** Paragraph styles whose numbers are a heading's ("2.1 Synthesis"), not compounds. */
@@ -295,7 +295,7 @@ function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): TypedId[] {
       if (a >= stop) break;
       const before = full.slice(Math.max(0, a - 48), a).replace(new RegExp(OBJECT_CHAR, 'g'), ' ');
       if (NOT_COMPOUND.test(before) || (!m[2] && NOT_COMPOUND_NEXT.test(before))) continue;
-      const after = full.slice(b, b + 12);
+      const after = full.slice(b, b + 22);
       // a decimal, or part of one: 2.1, 1,5, 0.25
       if (/\d[.,]$/.test(before) || /^[.,]\d/.test(after)) continue;
       // an amount

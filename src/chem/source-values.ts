@@ -186,8 +186,8 @@ export function meltsNot(before: string, afterIn: string): boolean {
 // redos-ok: its callers make a run of spaces one space first
 export const TOLERANCE = /\s*(?:±|\+\s*\/?\s*[-−]|\+\s*or\s*[-−]|plus or minus)\s*\d+(?:\.\d+)?/gi;
 
-const MORE = /(?:>|≥|>=|=>|>\/=|\b(?:greater than|above|more than|higher than|over|exceeds|at least))\s*$/;
-const LESS = /(?:<|≤|<=|=<|<\/=|\b(?:less than|below|under|lower than|at most|up to))\s*$/;
+const MORE = /(?:>|≥|>=|=>|>\/=|\b(?:(?:greater than|above|more than|higher than)(?:,? or equal to)?|over|exceed(?:s|ing)?|in excess of|at least))\s*$/;
+const LESS = /(?:<|≤|<=|=<|<\/=|\b(?:(?:less than|below|lower than)(?:,? or equal to)?|under|at most|up to))\s*$/;
 /**
  * < > ~ written before a value: "greater than 200 °F", "Approximately 150", "<-10", ">= 280"; "not
  * more than 5" is a value up to 5, <, and "not less than 5" is >.
@@ -195,7 +195,8 @@ const LESS = /(?:<|≤|<=|=<|<\/=|\b(?:less than|below|under|lower than|at most|
 export function qualifier(before: string): string {
   const b = before.slice(-32).toLowerCase();
   const hit = MORE.exec(b) ?? LESS.exec(b);
-  if (hit) return MORE.test(b) !== /\b(?:not?|never)\s*$/.test(b.slice(0, hit.index)) ? '>' : '<';
+  // (kept from exceeding 5 is up to 5; from above 5 is above it)
+  if (hit) return MORE.test(b) !== (/\b(?:(?:not?|never)(?: to)?|without|avoid(?:ing)?)\s*$/.test(b.slice(0, hit.index)) || (/^exceed/.test(hit[0]) && /\bfrom\s*$/.test(b.slice(0, hit.index)))) ? '>' : '<';
   return /(?:~|≈|\b(?:approx\.?|approximately|about|ca\.?|circa|around|roughly))\s*$/.test(b) ? '~' : '';
 }
 
@@ -320,12 +321,14 @@ export function readVaporPressure(text: string, ranges = false): VaporPressure |
     let v = sci ? Number(`${sci[1]}e${sci[2].replace('−', '-')}`) : Number(s);
     let at = m.index, low = v;
     // (a first number that is a bare power of ten, before a second with a number of its own: "10^2 - 3x10^2 Pa")
-    const bare = sci && bareBefore(before), least = bare ? bareValue(bare) : NaN;
+    // (or before a second written 3e2, or a plain one, "10^2 to 500 Pa"; with its raised digits lost, "10-7 - 5", only where the second is a plain number below 1 and the power one digit)
+    const power10 = bareBefore(before), bare = power10 && (sci || /e/i.test(s) || power10[1].includes('^') || v < 1 && power10[5].length === 1) ? power10 : null, least = bare ? bareValue(bare) : NaN;
     const power = BEFORE_POWER.exec(before), dash = BEFORE_DASH.exec(before), to = BEFORE_TO.exec(before);
     if (bare && least < v) {
       low = least;
       at -= bare[0].length - bare[0].indexOf(bare[1]);
-    } else if (power) {
+    } else if (bare && !sci && bare[1].includes('^')) continue;
+    else if (power) {
       const from = Number(`${power[1]}e${power[2].replace('−', '-')}`);
       if (from >= v) continue;
       low = from;
@@ -566,8 +569,8 @@ export const HEATING_RATE = /^ {0,3}(?:(?:\/|per|PER) {0,3}(?:(?:[Mm]in(?:ute)?|
  */
 export const densityText = (text: string): string => plainDegrees(text)
   .replace(/[⁄∕]/g, '/')
-  // (a value with a dash before the temperature it was measured at, "0.98 – 20 °C")
-  .replace(/^(\s?(?:(?:(?:relative )?density|specific gravity) ?[:=]? ?)?\d{1,2}\.\d{1,4})(?: [-–—] |[–—])(?=(?:\d{1,2} ?° ?[CF]|[23]\d\d(?:\.\d{1,2})? ?K)(?![A-Za-z]))/i, '$1 at ')
+  // (a value with a dash before the temperature it was measured at, "0.98 – 20 °C"; not a range of temperatures before a value, "20.0 – 25 °C: 1.08")
+  .replace(/^(\s?(?:(?:(?:relative )?density|specific gravity) ?[:=]? ?)?\d{1,2}\.\d{1,4})(?: [-–—] |[–—])(?=(?:\d{1,2} ?° ?[CF]|[23]\d\d(?:\.\d{1,2})? ?K)(?![A-Za-z])(?! ?\)? ?[:=,]? ?[~≈]? ?\d{1,2}\.\d))/i, '$1 at ')
   // (a temperature with no unit before the value, "Density at 20 1.08", "Density at 100 about 1.08")
   .replace(/^(\s?(?:(?:liquid|solid|relative) )?density) (?:at|@) ?(\d{1,3}),? ((?:about|approx[a-z]{0,8}\.?|ca\.?|circa|[~≈]) ?)?(\d{1,2}\.\d{1,4})(?= ?(?:$|[;(]|g ?(?:\/|cm)))/i, '$1 $3$4 at $2 °C')
   // ("(water (4 °C) = 1)" as "(water, 4 °C = 1)")
@@ -608,7 +611,7 @@ export function anotherSubstance(after: string, name = ''): boolean {
 }
 
 /** A density of a solution given at one temperature before the next, " g/mL at 20 °C and ", " at 20 °C/4 °C, " or " (20 deg C), and ": its temperature; nothing else may stand there. */
-const STEP_TO_NEXT = /^ ?(?:k?g ?\/ ?(?:mL|ml|L|cm³|cm3|cc|m³|m3))? ?\(?(?:at |@ ?)?(-?\d{1,3}(?:\.\d)?) ?((?:°|deg(?:rees?)?\.?)? ?[CFK])(?: ?\/ ?\d{1,2} ?(?:°|deg(?:rees?)?\.?)? ?[CF])?\)?(?:, ?(?:and )?| and )(?=(?:[<>~≈] ?)?\d{1,2}\.\d{1,4}(?!\d| ?%))/i;
+const STEP_TO_NEXT = /^ ?(?:k?g ?\/ ?(?:mL|ml|L|cm³|cm3|cc|cu\.? ?c?m|m³|m3))? ?\(?(?:at |@ ?)?(-?\d{1,3}(?:\.\d)?) ?((?:°|deg(?:rees?)?\.?)? ?[CFK])(?: ?\/ ?\d{1,2} ?(?:°|deg(?:rees?)?\.?)? ?[CF])?\)?(?:, ?(?:and )?| and )(?=(?:[<>~≈] ?)?\d{1,2}\.\d{1,4}(?!\d| ?%))/i;
 /**
  * The densities of one solution at several temperatures, "1.18 g/mL at 20 °C and 1.16 g/mL at 40 °C for 37% HCl", with the strength after the last as
  * the first's too: only where each has a temperature of its own, all different, and nothing else, as one said to be the pure compound's or another
@@ -622,7 +625,7 @@ function ofTwo(after: string): string {
     if (!fresh(m[1], m[2])) return after;
     rest = rest.slice(m[0].length).replace(/^(?:[<>~≈] ?)?\d{1,2}\.\d{1,4}/, '');
   }
-  const last = /^ ?(?:k?g ?\/ ?(?:mL|ml|L|cm³|cm3|cc|m³|m3))? ?\(?(?:at |@ ?)?(-?\d{1,3}(?:\.\d)?) ?((?:°|deg(?:rees?)?\.?)? ?[CFK])\b/i.exec(rest);
+  const last = /^ ?(?:k?g ?\/ ?(?:mL|ml|L|cm³|cm3|cc|cu\.? ?c?m|m³|m3))? ?\(?(?:at |@ ?)?(-?\d{1,3}(?:\.\d)?) ?((?:°|deg(?:rees?)?\.?)? ?[CFK])\b/i.exec(rest);
   return seen.length && last && fresh(last[1], last[2]) ? rest : after;
 }
 

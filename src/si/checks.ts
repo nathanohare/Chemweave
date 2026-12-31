@@ -725,8 +725,10 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
   // (a 1D spectrum's nucleus, 13C for "13C{1H}", "13C (1H decoupled)", "13C-NMR" and "13C (101 MHz)"; none for a DEPT's or a 2D spectrum's, which lists some of the signals or other ones; the "2O" of "13C (D2O)" and "298K" are no nucleus)
   const oneD = (nucleus: unknown): string => {
     const written = plainDigits(String(nucleus ?? '')).replace(/\{[^{}]{0,20}\}|[([]\s?1H\s?[)\]]|(?:(?:broadband|BB)[\s-])?(?:1H|19F|31P)[\s-](?:(?:broadband|BB)[\s-])?dec(?:oupled|oupling|\.)/gi, ''), iso = leadingIsotope(written);
-    return /DEPT|COSY|TOCSY|HSQC|HMQC|HMBC|NOE|ROE|DOSY|INADEQUATE/i.test(written) || /\d[A-Z][a-z]?(?![A-Za-z]).*[^\dA-Za-z.](?:[12]H|7Li|1[01]B|13C|1[45]N|17O|19F|29Si|31P|77Se|119Sn|195Pt)(?![A-Za-z])/.test(written) ? '' : iso;
+    return /DEPT|COSY|TOCSY|HSQC|HMQC|HMBC|NOE|ROE|DOSY|INADEQUATE|EXSY|H2BC|J-?RES/i.test(written) || /\d[A-Z][a-z]?(?![A-Za-z]).*[^\dA-Za-z.](?:[12]H|7Li|1[01]B|13C|1[45]N|17O|19F|29Si|31P|77Se|119Sn|195Pt)(?![A-Za-z])/.test(written) ? '' : iso;
   };
+  // (the nucleus whose shifts and frequency a report lists: a DEPT's too, never one of a 2D spectrum's two, "1H-13C HSQC" or "1H-13C HSQC-DEPT")
+  const listed = (nucleus: string): string => oneD(nucleus) || (/DEPT/i.test(nucleus) && !/COSY|HSQC|HMQC|HMBC|H2BC/i.test(nucleus) ? leadingIsotope(nucleus) : '');
   // 2. ¹³C signal count, 3. ¹H integration (approximate by design)
   if (facts?.info) {
     reports.forEach((r, i) => {
@@ -760,7 +762,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
   // 4. solvent and impurity peaks ("NMR Chemical Shifts of Trace Impurities: Common Laboratory
   // Solvents, Organics, and Gases in Deuterated Solvents Relevant to the Organometallic Chemist",
   // Organometallics 2010, 29, 2176, doi:10.1021/om100106e)
-  let table: nmr.ImpurityRow[] | null = null;
+  let table: ReturnType<typeof nmr.projectImpurityTable> | null = null;
   const [tolH, tolC] = nmr.impurityTolerances(project.settings);
   reports.forEach((r, i) => {
     const rid = idOf(r, i), text = textOf(r, i);
@@ -772,7 +774,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
     const assumed = isProtiatedReport(nucleus, text) ? null : reading.header?.note ?? null;
     const isNuc = (NUCLEI as readonly string[]).includes(nucleus) || /^\d+[A-Z][a-z]?(?=$|[^A-Za-z\s])/.test(plainDigits(nucleus));
     if (assumed) out.push(w('impurity', 'nmr', isNuc ? `${nucleusLabel(nucleus)} NMR: ${assumed}` : assumed, `solvent:${rid}`, later(text)));
-    const iso = leadingIsotope(nucleus);
+    const iso = listed(nucleus);
     if (!solvent || (iso !== '1H' && iso !== '13C')) return;
     table ??= nmr.projectImpurityTable(project.settings);
     for (const p of reading.peaks) {
@@ -847,13 +849,13 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
   }
 
   // 7. NMR frequencies (¹³C ≈ ¹H × 0.2515: 400 → 101 MHz)
-  const hFreqs = reports.flatMap((r, i) => (leadingIsotope(String(r.nucleus ?? '')) === '1H' ? [nmrRead[i].frequency] : [])).filter((x): x is number => !!x);
+  const hFreqs = reports.flatMap((r, i) => (listed(String(r.nucleus ?? '')) === '1H' ? [nmrRead[i].frequency] : [])).filter((x): x is number => !!x);
   if (hFreqs.length) {
     reports.forEach((r, i) => {
       const n = String(r.nucleus ?? ''), text = textOf(r, i);
       const f = nmrRead[i].frequency;
       // (the leading isotope: 13C{1H} is 13C)
-      const iso = leadingIsotope(n) in NMR_RATIOS ? leadingIsotope(n) : n;
+      const iso = listed(n) in NMR_RATIOS ? listed(n) : n;
       if (!(iso in NMR_RATIOS) || !f) return;
       const expected = hFreqs.map((h) => h * NMR_RATIOS[iso]);
       if (expected.every((e) => Math.abs(f - e) / e > 0.03)) {

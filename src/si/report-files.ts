@@ -4,6 +4,7 @@
 // read in a background worker; and what was read is remembered until the file changes (its size
 // or time), so the SI page and the compiled SI read each file once.
 
+import { inTime } from '../keep/store';
 import type { SiFolder } from './folder';
 import { notOpened, readReport, readReportBytes, reportWithoutReading, type PdfText, type ReportData, type ReportFileInfo } from './ms-reports';
 import type { ReportRequest, ReportResponse } from '../worker/ms-report-worker';
@@ -84,6 +85,29 @@ const MOST_AT_ONCE = 64 * 1024 * 1024;
 const UNKNOWN_SIZE = 16 * 1024 * 1024;
 /** How long a file keeps others waiting, in ms: one on a drive that stopped answering doesn't hold up the rest for good. */
 const MOST_WAIT = 20_000;
+/** How long a folder or a file may take to answer, in ms, before what waits for it goes on without it (a drive that stopped answering never does), and how many bytes in each ms a slow drive gives at the least. */
+const MOST_READ = 60_000, SLOWEST = 500, MOST_FOR_SIZE = 600_000;
+/** The same while the folder's drive still owes an answer that was given up on: each of a hundred reports doesn't wait a minute. */
+const MOST_AFTER = 5_000;
+const owed = new WeakMap<SiFolder, number>();
+/** It did not answer in time. */
+export class NoAnswer extends Error {}
+
+/** What the folder answers to `ask`, or NoAnswer when it takes too long. It is waited for beside that all the same: `late` gets what it was. */
+async function answered<T>(folder: SiFolder, ask: () => Promise<T>, size = 0, late?: (got: T) => void): Promise<T> {
+  const p = ask(), left = (): number => owed.get(folder) ?? 0;
+  let isLate = false;
+  // (a damaged folder can give any size: a timer takes no number past 2^31, nor NaN)
+  const limit = (left() ? MOST_AFTER : MOST_READ) + Math.min(MOST_FOR_SIZE, (size >= 0 ? size : UNKNOWN_SIZE) / SLOWEST);
+  try { return await inTime(p, limit, 'late').catch((e: unknown) => { if (e instanceof Error && e.message === 'late') { isLate = true; throw new NoAnswer('no answer'); } throw e; }); } finally {
+    if (isLate) {
+      owed.set(folder, left() + 1);
+      p.then((got) => late?.(got), () => undefined).finally(() => owed.set(folder, left() - 1)).catch(() => undefined);
+    }
+  }
+}
+/** The bytes of a file of the project's folder, or NoAnswer. */
+export const readInTime = (folder: SiFolder, path: string): Promise<Uint8Array | null> => answered(folder, () => folder.readBytes(path), UNKNOWN_SIZE);
 let taken = 0;
 const inLine: { size: number; go: () => void }[] = [];
 
@@ -119,7 +143,9 @@ export function forgetReports(): void { cache.clear(); }
  * gives them); a file that can't be opened just now is tried again next time.
  */
 export async function readReportFile(folder: SiFolder, dir: string, name: string, pdfText?: PdfText): Promise<ReportData> {
-  const listing = await folder.entries(dir).catch(() => []);
+  const list = (at: string) => answered(folder, () => folder.entries(at)).catch((e: unknown) => { if (e instanceof NoAnswer) return null; return []; });
+  const listing = await list(dir);
+  if (!listing) return notOpened(name, 'no answer');
   const entry = listing.find((e) => e.name === name) ?? listing.find((e) => e.name.toLowerCase() === name.toLowerCase());
   // (the file as the folder names it: found whatever its case, it is read by that name)
   const path = dir ? `${dir}/${entry?.name ?? name}` : entry?.name ?? name;
@@ -129,20 +155,23 @@ export async function readReportFile(folder: SiFolder, dir: string, name: string
     const hit = key !== null ? cache.get(key) : undefined;
     if (hit) { cache.delete(key!); cache.set(key!, hit); return hit; }
     const info: ReportFileInfo = { size: entry.size ?? null, folder: entry.folder };
-    if (entry.folder) info.children = (await folder.entries(path).catch(() => [])).map((e) => e.name);
+    if (entry.folder) info.children = (await list(path) ?? []).map((e) => e.name);
     const known = reportWithoutReading(name, info);
     if (known) return remember(key, known);
   }
-  return withRoom(entry?.size ?? UNKNOWN_SIZE, () => readNow(folder, path, name, key, !!entry, pdfText));
+  return withRoom(entry?.size ?? UNKNOWN_SIZE, () => readNow(folder, path, name, key, entry, pdfText));
 }
 
-async function readNow(folder: SiFolder, path: string, name: string, key: string | null, isListed: boolean, pdfText?: PdfText): Promise<ReportData> {
+async function readNow(folder: SiFolder, path: string, name: string, key: string | null, entry: { size?: number | null } | undefined, pdfText?: PdfText): Promise<ReportData> {
   let bytes: Uint8Array | null;
-  try { bytes = await folder.readBytes(path); } catch (e) { return notOpened(name, e instanceof Error ? e.name : 'Error'); }
-  if (!bytes && isListed) return notOpened(name);
-  // (a copy goes to the worker: the folder may hold these very bytes, as the in-memory one does)
-  const d = await readReport(bytes, name, pdfText, (b, n) => readInBackground(b.slice(), n));
-  return bytes ? remember(key, d) : d;
+  const read = async (b: Uint8Array | null): Promise<ReportData> => {
+    // (a copy goes to the worker: the folder may hold these very bytes, as the in-memory one does)
+    const d = await readReport(b, name, pdfText, (x, n) => readInBackground(x.slice(), n));
+    return b ? remember(key, d) : d;
+  };
+  // (one that comes too late is remembered for the next time)
+  try { bytes = await answered(folder, () => folder.readBytes(path), entry ? entry.size ?? UNKNOWN_SIZE : 0, (late) => { if (late && key !== null) read(late).catch(() => undefined); }); } catch (e) { return notOpened(name, e instanceof NoAnswer ? 'no answer' : e instanceof Error ? e.name : 'Error'); }
+  return !bytes && entry ? notOpened(name) : read(bytes);
 }
 
 function remember(key: string | null, d: ReportData): ReportData {
