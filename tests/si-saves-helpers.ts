@@ -16,11 +16,13 @@ export const cutMain = (name: string): string => {
 };
 const CONSTS = ['notRead', 'siNotAllNote', 'siTakenNote', 'siLeftNote', 'siCopyNote', 'siIsStopped', 'siGone', 'PACK_STOPPED', 'SHARE_MS', 'siStampOf'];
 const PARTS = ['siTyped', 'siNotAll', 'SiTaken', 'saveSiFile', 'siPackAs', 'stopSiSaves', 'siGiveUp', 'siPackWay', 'siSharedWay', 'siSharedAsWay', 'saveSiFileAs', 'siSavedAs', 'shareSiSaved', 'saveSiWithoutHistory', 'bringSiShared', 'isLinkTo', 'reloadSettled', 'reloadSiFile'];
+/** Cut out of the others since: not in the code the Fix tests run on. */
+const SINCE = ['siMayBePlain'];
 
 /** What the code before these saves were in one place has too, for the tests to run on it (Fix tests). */
 const BEFORE = ['saveSiShared', 'saveSiSharedAs', 'siSettled', 'siSavesDone'];
 const has = (name: string): boolean => { try { return !!cutMain(name); } catch { return false; } };
-const isBefore = !has('siPackWay'), parts = isBefore ? [...PARTS, ...BEFORE].filter(has) : PARTS;
+const isBefore = !has('siPackWay'), parts = isBefore ? [...PARTS, ...BEFORE].filter(has) : [...PARTS, ...SINCE.filter(has)];
 const cutConst = (name: string): string => { const line = main.split('\n').find((l) => l.startsWith(`const ${name} `) || l.startsWith(`const ${name}:`)); if (line === undefined && !isBefore) throw new Error(`main.ts has no ${name}`); return line ?? ''; };
 const src = `${CONSTS.map(cutConst).join('\n')}\n${parts.map(cutMain).join('\n')}`.replaceAll('import(', 'load(');
 const js = ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -30,7 +32,7 @@ export function siEnv(o: { file?: string | null; live?: boolean; readOnly?: bool
   const said: string[] = [], asked: string[] = [], calls: string[] = [], disk = new Map<string, number>(), writing = new Map<string, number>(), twice: string[] = [], leaks: string[] = [], stopped = new Set<string>(), rolled = { n: 0 };
   if (file) disk.set(file, 0);
   const drive = async (name: string, at?: string): Promise<void> => { calls.push(name); await o.drive?.(name, at); };
-  const write = async (path: string, name: string, over?: string | null, token?: string, holds = st.counter.changes): Promise<void> => {
+  const write = async (path: string, name: string, over?: string | null, token?: string, holds: number | (() => Promise<number>) = st.counter.changes): Promise<void> => {
     const n = (writing.get(path) ?? 0) + 1;
     writing.set(path, n);
     if (n > 1) twice.push(path);
@@ -38,7 +40,7 @@ export function siEnv(o: { file?: string | null; live?: boolean; readOnly?: bool
       await drive(name, path);
       if (token && stopped.has(token)) throw new Error('The save was stopped, so it was left as it was.');
       if (over !== undefined && over !== stampAt(path)) throw new Error('Another program saved a file there, so it was left as it was.');
-      disk.set(path, holds);
+      disk.set(path, typeof holds === 'number' ? holds : await holds());
     } finally { writing.set(path, writing.get(path)! - 1); }
   };
   const stampAt = (path: string): string | null => (disk.has(path) ? `s${disk.get(path)}` : null);
@@ -46,16 +48,16 @@ export function siEnv(o: { file?: string | null; live?: boolean; readOnly?: bool
   const saved = (path: string) => ({ got: { saved: true, problems: [], sawCopies: true, brought: [], missing: [], isChanged: false }, path });
   const liveOf = (path: string) => ({
     isLeft: false, waiting: 0, holds: new Map<() => void, Promise<void>>(), isDue: false,
-    get isWorking() { return this.waiting > 0; }, get isHeld() { return this.holds.size > 0; },
+    get isWorking() { return this.waiting > 0; }, get isHeld() { return this.holds.size > 0; }, readers: 0, get isWaitingForHold() { return this.isHeld && this.readers > 0; },
     hold() { let go = (): void => {}; const over = new Promise<void>((r) => { go = r; }), end = (): void => { this.holds.delete(end); go(); }; this.holds.set(end, over); return end; },
     leave() { this.isLeft = true; for (const end of [...this.holds.keys()]) end(); },
     /** As live.ts has it: the working copy is read only while it is this session's. */
-    async read() { while (this.holds.size && !this.isLeft) await Promise.all(this.holds.values()); if (this.isLeft) throw new Error('the project is saved as another file now'); if (path !== p.file) leaks.push(path); return st.counter.changes; }, isBusy: false, who: 'me', savedAs: new Map(), first: { isChanged: false, brought: [] }, show() {}, busy: Promise.resolve() as Promise<unknown>, path,
+    async read() { this.readers++; try { while (this.holds.size && !this.isLeft) await Promise.all(this.holds.values()); } finally { this.readers--; } if (this.isLeft) throw new Error('the project is saved as another file now'); if (path !== p.file) leaks.push(path); return st.counter.changes; }, isBusy: false, who: 'me', savedAs: new Map(), first: { isChanged: false, brought: [] }, show() {}, busy: Promise.resolve() as Promise<unknown>, path,
     // (one thing at a time, as the session has it)
     inTurn<T>(f: () => Promise<T>): Promise<T> { this.waiting++; const run = this.busy.then(f, f).finally(() => { this.waiting--; }); this.busy = run.catch(() => {}); return run; },
-    save(isOver?: () => boolean) { return this.inTurn(async () => { if (isOver?.()) return null; const was = disk.get(path); await write(path, 'session save', undefined, undefined, await this.read()); if (!isOver?.()) return saved(path).got; disk.set(path, was!); rolled.n++; return { ...saved(path).got, saved: false, isOff: true }; }); },
+    save(isOver?: () => boolean) { return this.inTurn(async () => { if (isOver?.()) return null; const was = disk.get(path); const holds = await this.read(); await write(path, 'session save', undefined, undefined, async () => { if (this.isHeld) await this.read(); return holds; }); if (!isOver?.()) return saved(path).got; disk.set(path, was!); rolled.n++; return { ...saved(path).got, saved: false, isOff: true }; }); },
     sync(isOver?: () => boolean) { return this.save(isOver); },
-    look(isUnsaved: () => boolean) { return this.inTurn(async () => { if (isUnsaved()) return null; await drive('look', path); return { ...saved(path).got }; }); },
+    look(isUnsaved: () => boolean) { return this.inTurn(async () => { if (isUnsaved()) return null; await drive('look', path); await this.read(); return { ...saved(path).got }; }); },
   });
   const st = {
     tab: null as unknown, working: { root: '/w/p', working: '/w' }, stamp: (file ? stampAt(file) : null) as string | null, stampUnknown: false, notedDirty: false, discarded: false, autoPaused: false, closed: false,
@@ -64,7 +66,7 @@ export function siEnv(o: { file?: string | null; live?: boolean; readOnly?: bool
   };
   const tab = { name: file ? file.split('/').pop()! : 'One.chemsi', mode: 'si', si: p, ref: file ? { kind: 'path', path: file } : { kind: 'none' } } as { name: string; si: typeof p; ref: { kind: string; path?: string }; savedHow?: string };
   st.tab = tab;
-  const it = { answer: 'replace' as string, target: '/e/Two.chemsi', questionOpen: false };
+  const it = { answer: 'replace' as string | Promise<string>, /** Project files with a folder of changes beside them. */ beside: new Set<string>(), target: '/e/Two.chemsi', questionOpen: false };
   const ws = { saves: new Saves(), tabs: [tab] as unknown[], discardChosen: () => false, noteChange() {}, close: async () => { calls.push('close'); return false; } };
   const deps: Record<string, unknown> = {
     ws, inTime, ANSWER_MS, ...closing, siFileStates: new Map([[p, st]]), siWebStates: new Map(), CHEMSI: {}, SAVE_TRIES: 5, SAVE_WAIT_MS: 100,
@@ -82,7 +84,7 @@ export function siEnv(o: { file?: string | null; live?: boolean; readOnly?: bool
     load: async (what: string) => ({
       './si/packed': { SI_FILE_EXT: 'chemsi', asSiFile: (f: string) => f, isPackTaken, packSkips }, './si/folder': { DiskFolder: class {} }, './si/snapshot-docx': { setSnapshotFolder() {} }, './si/merge/history': { isHistory: () => true },
       './ui/si-share': {
-        shareSaved: async (path: string) => { await drive('share', path); return liveOf(path); }, hasChangesBeside: async () => false,
+        shareSaved: async (path: string) => { await drive('share', path); return liveOf(path); }, hasChangesBeside: async (path: string) => it.beside.has(path),
         saveSharedTo: async (l: ReturnType<typeof liveOf>, path: string, _c: unknown, _plain: boolean, over: string | null) => l.inTurn(async () => { if (stampAt(path) !== over) return false; await write(path, 'save shared to', undefined, undefined, await l.read()); return true; }),
         savePlainTo: async (_w: unknown, _f: unknown, path: string, _c: unknown, pack: (root: string, to: string, skip: string[], over: string | null) => Promise<void>, over: string | null) => { await drive('stamp of', path); if (stampAt(path) !== over) return false; calls.push('plain'); await pack('/w/p', path, [], over); return true; },
       },

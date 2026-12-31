@@ -258,18 +258,19 @@ describe('a shared project open in the app', () => {
       const copy = a.live.saveTo(dead, true, null);
       await isBegun;
       const save = a.live.save().then(() => 'saved', (e: Error) => e.message), over = a.live.hold();
-      expect(a.live.isWorking).toBe(true);
+      // (it waits for the drive still, not for the working copy)
+      expect([a.live.isWorking, a.live.isWaitingForHold]).toEqual([true, false]);
       await a.set(C, '99');
       go();
       await copy;
       let isOver = false;
       void save.then(() => { isOver = true; });
       await new Promise((r) => setTimeout(r, 20));
-      expect(isOver).toBe(false);
+      expect([isOver, a.live.isWaitingForHold]).toEqual([false, true]);
       // (saved elsewhere, or not after all: then it goes on, with all there is)
       if (isLeft) a.live.leave(); else over();
       expect(await save).toBe(isLeft ? 'the project is saved as another file now' : 'saved');
-      expect(a.live.isWorking).toBe(false);
+      expect([a.live.isWorking, a.live.isWaitingForHold]).toEqual([false, false]);
       const has = [...(await a.pc.project())!.files].some(([, b]) => /"percent"\s*:\s*"99"/.test(new TextDecoder().decode(b)));
       expect(has).toBe(!isLeft);
     }
