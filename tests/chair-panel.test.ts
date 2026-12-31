@@ -227,6 +227,32 @@ describe('the projections', () => {
   });
 });
 
+it('Reverse Direction looks down the same bond from its other end, with the same two groups', () => {
+  const t = panel(drawn('C[C@@H]1CCCC[C@H]1C')), way = () => t.at<HTMLSelectElement>('bond')!.selectedOptions[0].textContent;
+  t.at('see2')!.click();
+  const [was, says] = [way(), t.captions()];
+  t.at('swap')!.click();
+  expect([was, way()]).toEqual(['C1 → C2', 'C2 → C1']);
+  expect(t.captions()).toEqual(says);
+  t.at('swap')!.click();
+  expect(way()).toBe('C1 → C2');
+});
+
+it('pointing at a row, or at one carbon in it, shows those carbons’ numbers on both chairs, numbers on or off', () => {
+  const t = panel(drawn('C[C@@H]1CCCC[C@H]1C'));
+  const point = (el: Element, on: boolean) => el.dispatchEvent(new Event(on ? 'pointerover' : 'pointerout', { bubbles: true }));
+  const lit = () => [...t.el.querySelectorAll('.cc-n.lit')].map((x) => x.textContent);
+  const both = t.at('see2')!.closest('tr')!, one = both.querySelectorAll('.chairs-c')[1];
+  expect(lit()).toEqual([]);
+  point(both, true);
+  expect(lit()).toEqual(['C1', 'C2', 'C1', 'C2']);
+  point(both, false);
+  point(one, true);
+  expect(lit()).toEqual(['C2', 'C2']);
+  point(one, false);
+  expect(lit()).toEqual([]);
+});
+
 describe('Practice', () => {
   it('keeps the answer back from Analysis and Insert until one is chosen', () => {
     const t = panel(drawn('CC1CCCCC1')), says = () => t.p.summary(t.all());

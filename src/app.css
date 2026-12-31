@@ -7893,7 +7893,13 @@ button.chairs-card:hover { border-color: var(--accent); background: #fff; }
 .chairs .cc-lab.cc-eq { fill: var(--eq); }
 .chairs .cc-lab.lit { font-weight: 700; }
 .chairs .cc-h { font: 12px Arial, 'Liberation Sans', sans-serif; fill: #6b7484; }
-.chairs .cc-n { font: 11px Arial, 'Liberation Sans', sans-serif; fill: #5f687b; }
+.chairs .cc-n { font: 11px Arial, 'Liberation Sans', sans-serif; fill: #5f687b; pointer-events: none; }
+.chairs .cc-n rect { fill: #0d7287; }
+.chairs .cc-n:not(.lit) :is(rect, .cc-c), .chairs .cc-n.off:not(.lit) { display: none; }
+.chairs .cc-n.lit { fill: #fff; font-weight: 700; }
+/* a carbon's number in a table: a tag, filled in while its row or the tag is pointed at, as the one on the chair */
+.chairs-c { display: inline-block; padding: 0 3px; border-radius: 3px; background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+.chairs-c.lit { background: #0d7287; color: #fff; }
 .chairs .cc-cost { font-size: var(--fs-xs); font-weight: 600; fill: var(--ax); }
 .chairs .cc-hit { fill: none; stroke: var(--ax); stroke-width: 1.2; stroke-dasharray: 2.5 2.5; opacity: 0.6; }
 .chairs .cc-hit.lit { stroke-width: 2.4; opacity: 1; }

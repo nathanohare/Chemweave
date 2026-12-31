@@ -132,7 +132,7 @@ export function chairSvg(r: ChairRing, chair: number, o: ChairLook, name: string
     eye = eyeOf(seen.map((v): [P, P] => [pt(R[placeOf(r, v.f)]), pt(R[placeOf(r, v.b)])]), labels, lines);
     front.push(eye.svg);
   }
-  if (o.numbers) pushAll(front, numbersSvg(r, R, ends, arcs, o, eye?.at ?? []));
+  pushAll(front, numbersSvg(r, R, ends, arcs, o, eye?.at ?? []));
   if (o.pick) for (let pos = 0; pos < 6; pos++) for (const other of [(pos + 1) % 6, (pos + 5) % 6]) {
     const a = pt(R[placeOf(r, pos)]), q = pt(R[placeOf(r, other)]), m: P = [(a[0] + q[0]) / 2, (a[1] + q[1]) / 2];
     front.unshift(`<path class="cc-pick" data-f="${pos}" data-b="${other}" d="M${f(a[0])} ${f(a[1])}L${f(m[0])} ${f(m[1])}"><title>${esc(`Look down C${r.loc[pos]}–C${r.loc[other]} from C${r.loc[pos]}`)}</title></path>`);
@@ -165,7 +165,7 @@ function eyeOf(bonds: readonly [P, P][], labels: readonly P[], ring: readonly [P
   return { at: [0, 0.35, 0.7, 1].map((k) => at(from + (best + 18 - from) * k, 0)), svg: `<g class="cc-eye"><path class="cc-eye-way" d="M${p(at(best, 0))}L${p(at(from + 7, 0))}"/><path class="cc-eye-in" d="M${p(tip)}L${p(at(from + 8, 3.2))}L${p(at(from + 8, -3.2))}Z"/><path d="M${p(lid1)}L${p(corner)}L${p(lid2)}Q${p(bulge)} ${p(lid1)}"/><circle class="cc-eye-in" cx="${f(pupil[0])}" cy="${f(pupil[1])}" r="2.6"/></g>` };
 }
 
-/** Each substituted carbon's number (and R or S) where it is farthest from everything else drawn. */
+/** Each substituted carbon's number (and R or S) where it is farthest from everything else drawn; with numbers off, it shows only while it is pointed at in a table (.lit), as C1. */
 function numbersSvg(r: ChairRing, R: Corner[], ends: P[], arcs: readonly [number, number | null, P, P][], o: ChairLook, eye: readonly P[]): string[] {
   const busy: P[] = [...eye], pt = (c: { x: number; y: number }): P => [c.x * SCALE, c.y * SCALE];
   const along = (a: P, b: P) => { for (let k = 0; k <= 10; k++) busy.push([a[0] + (b[0] - a[0]) * k / 10, a[1] + (b[1] - a[1]) * k / 10]); };
@@ -187,6 +187,7 @@ function numbersSvg(r: ChairRing, R: Corner[], ends: P[], arcs: readonly [number
       if (!best || near > best[0]) best = [near, x, y];
     }
     busy.push([best![1], best![2]]);
-    return `<text class="cc-n" x="${f(best![1])}" y="${f(best![2] + 3.5)}" text-anchor="middle">${r.loc[pos]}${rs ? `<tspan font-style="italic" dx="1.5">${esc(rs)}</tspan>` : ''}</text>`;
+    const w = rs ? 30 : 20;
+    return `<g class="cc-n${o.numbers ? '' : ' off'}" data-g="${r.groups.flatMap((g, i) => (g.pos === pos ? [i] : [])).join(' ')}"><rect x="${f(best![1] - w / 2)}" y="${f(best![2] - 7.5)}" width="${w}" height="15" rx="3"/><text x="${f(best![1])}" y="${f(best![2] + 3.5)}" text-anchor="middle"><tspan class="cc-c">C</tspan>${r.loc[pos]}${rs ? `<tspan font-style="italic" dx="1.5">${esc(rs)}</tspan>` : ''}</text></g>`;
   });
 }

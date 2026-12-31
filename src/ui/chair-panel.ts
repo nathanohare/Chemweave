@@ -97,7 +97,7 @@ export class ChairPanel {
     section.hidden = !hooks.prefs.open;
     this.body.addEventListener('change', (e) => this.changed(e.target as HTMLElement));
     this.body.addEventListener('click', (e) => this.clicked(e.target as HTMLElement));
-    const light = (on: boolean) => (e: Event) => this.light((e.target as Element).closest?.<HTMLElement>('tr[data-hl]') ?? null, on);
+    const light = (on: boolean) => (e: Event) => this.light((e.target as Element).closest?.<HTMLElement>('[data-hl]') ?? null, on);
     this.body.addEventListener('pointerover', light(true));
     this.body.addEventListener('pointerout', light(false));
     this.body.addEventListener('focusin', light(true));
@@ -289,6 +289,7 @@ export class ChairPanel {
       return `${text} ${pair.name}${this.practice ? `<br><b>${said === pair.name ? 'Correct' : 'Not quite'}</b>` : ''}`;
     };
     return `<div class="chairs-newman"><div class="chairs-bar"><select data-at="bond" aria-label="Look down">${ways.map((w) => `<option value="${w.f},${w.b}"${w.f === v.f && w.b === v.b ? ' selected' : ''}>C${r.loc[w.f]} → C${r.loc[w.b]}</option>`).join('')}</select>`
+      + `<button type="button" data-at="swap" title="Reverse Direction: looks down the bond from its other end" aria-label="Reverse Direction">⇄</button>`
       + `<label title="Shows this bond and the one across the ring side by side"><input type="checkbox" data-at="whole"${v.whole ? ' checked' : ''}> Whole Ring</label>`
       + tip('Newman projections of the two chairs down the same bond, from where the eye stands on each chair. Axial groups are red and equatorial ones blue. Click a bond of a chair, nearer the end to look from, or a cost in the table. Angles are drawn at exactly 60°; in a real ring they are a few degrees less.')
       + `<button type="button" class="chairs-out" data-at="newman-window" title="Opens the Newman Projection window for this bond of the drawing">Edit…</button></div>`
@@ -363,7 +364,7 @@ export class ChairPanel {
 
   private costs(r: ChairRing, w: ChairWork, order: readonly [number, number]): string {
     const unit = conformerEnergyUnit(), own = this.hooks.prefs.own;
-    const name = (x: CostRow) => { const g = x.of.map((i) => `C${r.groups[i].loc} ${html(r.groups[i].label)}`); return x.kind === 'axial' ? `${g[0]} axial` : `${g[0]}/${g[1]} ${x.kind === 'gauche' ? 'gauche' : '1,3-diaxial'}`; };
+    const name = (x: CostRow) => { const g = x.of.map((i) => `${this.carbon(r, i)} ${html(r.groups[i].label)}`); return x.kind === 'axial' ? `${g[0]} axial` : `${g[0]}/${g[1]} ${x.kind === 'gauche' ? 'gauche' : '1,3-diaxial'}`; };
     const cell = (x: CostRow, n: number, k: number) => {
       const v = x.cost[order[k]];
       if (v === 0 && x.cost[order[1 - k]] !== 0) return '<td class="num muted">0</td>';
@@ -371,7 +372,7 @@ export class ChairPanel {
       return `<td class="num"><input data-at="v${n}${k}" data-key="${esc(x.key)}" inputmode="decimal" autocomplete="off" class="${v === null ? 'none' : Object.prototype.hasOwnProperty.call(own, x.key) ? 'own' : ''}" value="${v === null ? '' : energy(v)}" placeholder="?" aria-label="${label}"></td>`;
     };
     const m = w.measured, md = m ? (order[1] === 1 ? m.diff : -m.diff) : 0;
-    return `<table class="chairs-t"><thead><tr><th>Cost, ${unit} ${tip('What each chair costs compared with every group equatorial and apart. Point at a row to see it on the chairs. Type over a value to change it, for every structure; empty it to go back to the published one.')}</th><th class="num">A</th><th class="num">B</th></tr></thead><tbody>`
+    return `<table class="chairs-t"><thead><tr><th>Cost, ${unit} ${tip('What each chair costs compared with every group equatorial and apart. Point at a row, or at one carbon’s number, to see it on the chairs. Type over a value to change it, for every structure; empty it to go back to the published one.')}</th><th class="num">A</th><th class="num">B</th></tr></thead><tbody>`
       + w.rows.map((x, n) => `<tr data-hl="${x.of.join(' ')}"><td><button type="button" class="chairs-see" data-at="see${n}" title="Show this in a Newman projection">${name(x)}</button> ${tip(this.rowTip(r, x))}</td>${cell(x, n, 0)}${cell(x, n, 1)}</tr>`).join('')
       + `<tr class="chairs-sum"><td>Sum ${m ? this.chip(w) : ''}</td>${order.map((c) => `<td class="num">${w.missing.length && w.rows.some((x) => x.kind === 'axial' && x.cost[c] === null) ? '?' : energy(w.total[c])}</td>`).join('')}</tr>`
       + (m ? `<tr class="chairs-m"><td>Measured${m.in ? ` in ${esc(m.in)}` : ''} ${tip(`${m.note} ${cite(m.src)}${` The percentages take it to be the same at ${this.hooks.prefs.celsius} °C.`}${m.pm ? ` The paper gives ±${m.pm} kcal/mol.` : ''}${w.disagrees ? ' The sum favors the other chair here, so the measured value is used.' : ''}`)}</td><td class="num">${energy(Math.max(0, md))}</td><td class="num">${energy(Math.max(0, -md))}</td></tr>` : '')
@@ -380,17 +381,20 @@ export class ChairPanel {
 
   private ringFlip(r: ChairRing, rs: ReadonlyMap<number, string>, order: readonly [number, number]): string {
     return `<table class="chairs-t"><thead><tr><th>Ring Flip ${tip('A ring flip swaps axial and equatorial. A group that points up still points up, so cis stays cis, trans stays trans, and R and S do not change.')}</th><th>A</th><th>B</th><th>Both</th></tr></thead><tbody>`
-      + r.groups.map((g, i) => `<tr data-hl="${i}"><td>C${g.loc} ${html(g.label)}</td>${order.map((c) => (isAxial(c, g.pos, g.up) ? '<td class="ax">Axial</td>' : '<td class="eq">Equatorial</td>')).join('')}<td>${g.up ? 'Up' : 'Down'}${rs.get(g.pos) ? `, <i>${esc(rs.get(g.pos)!)}</i>` : ''}</td></tr>`).join('')
+      + r.groups.map((g, i) => `<tr data-hl="${i}"><td>${this.carbon(r, i)} ${html(g.label)}</td>${order.map((c) => (isAxial(c, g.pos, g.up) ? '<td class="ax">Axial</td>' : '<td class="eq">Equatorial</td>')).join('')}<td>${g.up ? 'Up' : 'Down'}${rs.get(g.pos) ? `, <i>${esc(rs.get(g.pos)!)}</i>` : ''}</td></tr>`).join('')
       + '</tbody></table>';
   }
 
-  /** Point at a cost: its groups (and, for two that touch, the contact) stand out on both chairs. */
+  /** The number of a group's carbon in a table, which looks the same as on the chairs while it is pointed at. */
+  private carbon(r: ChairRing, i: number): string { return `<span class="chairs-c" data-hl="${i}">C${r.groups[i].loc}</span>`; }
+
+  /** Point at a cost, or at one carbon in it: its groups, their carbons' numbers and, for two that touch, the contact stand out on both chairs. */
   private light(row: HTMLElement | null, on: boolean): void {
     if (!row) return;
     const want = row.dataset.hl!.split(' ');
-    for (const el of this.body.querySelectorAll<SVGElement>('.cc-hit, .cc-lab')) {
-      const has = el.dataset.g!.split(' ');
-      const hit = el.classList.contains('cc-lab') ? want.includes(has[0]) : want.every((x) => has.includes(x));
+    for (const el of this.body.querySelectorAll<HTMLElement | SVGElement>('.cc-hit, .cc-lab, .cc-n, .chairs-c')) {
+      const has = (el.dataset.g ?? el.dataset.hl!).split(' ');
+      const hit = !el.classList.contains('cc-hit') ? has.some((x) => want.includes(x)) : want.every((x) => has.includes(x));
       el.classList.toggle('lit', on && hit);
     }
   }
@@ -441,6 +445,7 @@ export class ChairPanel {
     else if (at === 'options') this.options(b);
     else if (at === 'insert') this.insertMenu(b);
     else if (at === 'newman') { this.newman = !this.newman; this.refresh(true); }
+    else if (at === 'swap' && this.seen) { this.look({ f: this.seen.b, b: this.seen.f, whole: this.seen.whole }, this.mark); this.refresh(true); }
     else if (at === 'newman-window' && this.now && this.seen) this.hooks.newman(this.now.chair.atoms[this.seen.f], this.now.chair.atoms[this.seen.b]);
     else if (at.startsWith('say')) { this.said[Number(at[3])] = at.slice(4); this.refresh(true); }
     else if (at.startsWith('see') && this.now) {
