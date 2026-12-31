@@ -1205,6 +1205,8 @@ pub(crate) fn pack_working(root: &Path, file: &Path, skip: &[String]) -> Result<
 }
 
 fn pack_working_once(root: &Path, file: &Path, skip: &[String], gone: &Gone) -> Result<u64, String> {
+    // (looked up on the file's drive before the files are held: one that doesn't answer would hold up every open project)
+    let file = &pack_target(file)?;
     let held = hold_files();
     // (only those its project file had: see `unpack`; a new project's working copy has none. One
     // made by an earlier version has no list, and keeps every hidden file it has, as that version did.
@@ -1222,25 +1224,36 @@ fn pack_working_once(root: &Path, file: &Path, skip: &[String], gone: &Gone) -> 
 /// more than `max_entries` files or more than `max_bytes` in them: the limits `unpack` opens with,
 /// so a save never replaces a project file that opens with one that won't.
 fn pack_within(root: &Path, file: &Path, skip: &[String], max_entries: usize, max_bytes: u64, hidden: Option<&std::collections::HashSet<String>>) -> Result<u64, String> {
-    packing_again(|gone| pack_once(root, file, skip, max_entries, max_bytes, hidden, gone, hold_files()))
+    packing_again(|gone| pack_once(root, &pack_target(file)?, skip, max_entries, max_bytes, hidden, gone, hold_files()))
 }
 
 #[cfg(test)]
 thread_local! {
     /// Run once the project's files are listed, before any is read (tests: a file moved while a pack runs).
     static ON_LISTED: std::cell::RefCell<Option<Box<dyn FnMut()>>> = const { std::cell::RefCell::new(None) };
+    /// Run as the place a pack goes to is looked up on its drive (tests: a drive that doesn't answer).
+    static ON_TARGET: std::cell::RefCell<Option<Box<dyn FnMut()>>> = const { std::cell::RefCell::new(None) };
 }
 
-/// One try of `pack_within`; `gone`: see `packing_again`; `held`: hold_files, let go once the files are listed.
-fn pack_once(root: &Path, file: &Path, skip: &[String], max_entries: usize, max_bytes: u64, hidden: Option<&std::collections::HashSet<String>>, gone: &Gone, held: std::sync::MutexGuard<'static, ()>) -> Result<u64, String> {
+/// Where a pack to `file` goes: the file a symbolic link leads to, not the link (folders::save_target).
+fn pack_target(file: &Path) -> Result<PathBuf, String> {
     if cfg!(windows) && crate::windows_device_path(&file.to_string_lossy()) {
         return Err(format!("Could not save {}: it is not an ordinary file (it may be a pipe or a device).", file.display()));
     }
+    #[cfg(test)]
+    ON_TARGET.with(|f| {
+        if let Some(f) = f.borrow_mut().as_mut() {
+            f();
+        }
+    });
+    crate::folders::save_target(file)
+}
+
+/// One try of `pack_within`; `file`: where it really is (pack_target); `gone`: see `packing_again`; `held`: hold_files, let go once the files are listed.
+fn pack_once(root: &Path, file: &Path, skip: &[String], max_entries: usize, max_bytes: u64, hidden: Option<&std::collections::HashSet<String>>, gone: &Gone, held: std::sync::MutexGuard<'static, ()>) -> Result<u64, String> {
     if !root.join(PROJECT_FILE).is_file() {
         return Err(format!("{} is not an SI project folder (it has no {PROJECT_FILE}).", root.display()));
     }
-    // (the file a symbolic link leads to, not the link: folders::save_target)
-    let file = &crate::folders::save_target(file)?;
     // (never the file being written itself, when it is saved inside the folder it packs)
     let listed = files_of(root, skip, hidden).map_err(|e| {
         *gone.borrow_mut() = e.gone;
@@ -1929,6 +1942,34 @@ mod tests {
         assert_eq!(tries.get(), PACK_TRIES);
         assert_eq!(std::fs::read(&file).unwrap(), was);
         assert_eq!(std::fs::read_dir(&base).unwrap().count(), 2);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn a_pack_waiting_for_its_drive_holds_up_no_other_project() {
+        let base = tmp("drive-waits");
+        let p = base.join("SI");
+        std::fs::create_dir_all(&p).unwrap();
+        std::fs::write(p.join("project.json"), b"{}").unwrap();
+        let free = std::rc::Rc::new(std::cell::Cell::new(0));
+        let seen = free.clone();
+        ON_TARGET.with(|f| {
+            *f.borrow_mut() = Some(Box::new(move || {
+                // (as another project's file is moved meanwhile)
+                let (tx, rx) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    let _held = hold_files();
+                    let _ = tx.send(());
+                });
+                if rx.recv_timeout(Duration::from_secs(5)).is_ok() {
+                    seen.set(seen.get() + 1);
+                }
+            }))
+        });
+        pack_working(&p, &base.join("One.chemsi"), &[]).unwrap();
+        pack(&p, &base.join("Two.chemsi"), &[]).unwrap();
+        ON_TARGET.with(|f| *f.borrow_mut() = None);
+        assert!(free.get() >= 2 && base.join("One.chemsi").is_file() && base.join("Two.chemsi").is_file());
         std::fs::remove_dir_all(&base).unwrap();
     }
 

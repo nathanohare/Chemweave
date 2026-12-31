@@ -81,7 +81,7 @@ describe('the note of what an opened project file renamed or moved', () => {
 
 describe('the version of its file a save is told it may write over', () => {
   it('is read before the person is asked, and a save is not made when it cannot be read', () => {
-    const save = fn('async function saveSiFile(');
+    const save = fn('function siPackWay(');
     const read = save.indexOf("siCall<string | null>('si_share_stamp'");
     const asked = save.indexOf('savedOverCheck(');
     expect(read).toBeGreaterThan(-1);
@@ -91,16 +91,16 @@ describe('the version of its file a save is told it may write over', () => {
     expect(save).toContain('if (stampFailed) {');
     expect(save).toContain('could not be read just now, so nothing was saved over it.');
     const at = save.indexOf('if (stampFailed) {');
-    expect(save.slice(at, save.indexOf('\n    }', at))).toContain('return false;');
+    expect(save.slice(at, save.indexOf('\n      }', at))).toContain('return false;');
   });
 
   it('says what happened when the file went rather than changed while it packed', () => {
-    const save = fn('async function saveSiFile(');
-    expect(save).toContain('const gone = await fileMissing(file);');
+    const save = fn('function siPackWay(');
+    expect(save).toContain("const gone = await inTime(fileMissing(file), ANSWER_MS, '').catch(() => undefined);");
     expect(save).toContain('was deleted or moved while it was being saved, so nothing was saved in its place.');
     expect(save).toContain('was changed somewhere else while it was being saved, so nothing was saved over it.');
     // (and a Save As is told to choose a name again, not to press Ctrl+S for a file it is not saving to)
-    expect(save).toContain('else if (to) await showError(`${taken} Your changes are kept: File ▸ Save As keeps them under another name.`);');
+    expect(save).toContain('else if (o.isAs) await showError(`${taken} Your changes are kept: File ▸ Save As keeps them under another name.`);');
   });
 });
 
@@ -150,8 +150,8 @@ describe('Reload Project waiting for the saves around it', () => {
 
   it('does not put back a version the project file was saved past while it was read', () => {
     const file = fn('async function reloadSiFile(');
-    expect(file).toContain('const after = await stampOf({ kind: \'path\', path: file });');
-    expect(file).toContain('if (!sameStamp(stamp, after)) {');
+    expect(file).toContain("const after = await inTime(stampOf({ kind: 'path', path: file }), ANSWER_MS, noAnswer).catch(() => undefined);");
+    expect(file).toContain('if (after === undefined || !sameStamp(stamp, after)) {');
     expect(file).toContain('was saved again while it was being reloaded, so the project was left as it is.');
     // (the browser reads the file's stamp again in the same way)
     const web = fn('async function reloadSiWeb(');
