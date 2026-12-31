@@ -1,0 +1,1 @@
+Fixed: Canvas: a molecule is tilted for its π orbitals, automatically or with Tilt Molecule, only if its stereocenters and double bonds are drawn clearly: a center inside a label such as COCH(Me), or one with two bonds nearly in a straight line, could change or lose its R or S label. Such a molecule stays flat, and a message says so.
