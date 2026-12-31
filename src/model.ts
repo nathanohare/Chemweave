@@ -2,6 +2,7 @@
 // spatial index for fast hit-testing. Every change goes through a transaction so it can
 // be undone as one step.
 
+import { spaceOf } from './chem/atom-place';
 import type { SectionBreak, Embedded } from './document/document';
 import { Vec, Rect, boundSweep, turnedCorners } from './geom';
 import { DocStyle, ACS_1996 } from './style';
@@ -217,6 +218,12 @@ export interface Atom {
    * cross, it decides which is in front (crossing.ts layerByDepth).
    */
   depth?: number;
+  /**
+   * How far along the page the atom is drawn from its place in space, in a structure turned in 3-D: moved
+   * so the bond between two labels shows (chem/bond-room.ts). x and y are where it is drawn; the next
+   * turn starts from its place in space (chem/atom-place.ts). Only with a depth.
+   */
+  nudge?: { dx: number; dy: number };
   /** A contracted label: the group it stands for, as SMILES from the atom where it joins (Chemistry > Contract Label). */
   group?: string;
   /**
@@ -3373,6 +3380,7 @@ export class Doc {
     if (!a) return;
     this.touch('a', id);
     const n = { ...a, ...patch, id };
+    if (n.nudge && n.depth === undefined) delete n.nudge;
     if (n.label !== a.label && !('ringH' in patch)) delete n.ringH;
     if (n.hybrid && !('hybrid' in patch) && (n.charge !== a.charge || n.radical !== a.radical)) { delete n.hybrid; if (!('hideCharge' in patch)) delete n.hideCharge; }
     // a contracted label's group belongs to the label it was made with: new label text (typed,
@@ -3435,7 +3443,7 @@ export class Doc {
       const four = [b.a1, b.a2, first(b.a1, b.a2), first(b.a2, b.a1)];
       const at = four.map((k) => (k === undefined ? undefined : this.atoms.get(k)));
       if (at.some((a) => a?.depth === undefined)) continue;
-      out.push({ bond: bid, four, was: at.map((a) => [a!.x, a!.y, a!.depth!]) });
+      out.push({ bond: bid, four, was: at.map((a) => spaceOf(a!)) });
     }
     return out;
   }
@@ -3458,7 +3466,7 @@ export class Doc {
     for (const { bond, four, was } of doubles) {
       const at = four.map((k) => this.atoms.get(k));
       if (!this.bonds.has(bond) || at.some((a) => a?.depth === undefined)) continue;
-      const now = at.map((a) => [a!.x, a!.y, a!.depth!] as [number, number, number]);
+      const now = at.map((a) => spaceOf(a!));
       const p0 = picture(was), p1 = picture(now);
       if (!p0 || !p1 || p0 === p1) continue;
       // (nearly in line with the bond, as all are seen edge-on, the picture shows no side: a nudge there changes nothing)
@@ -3488,7 +3496,7 @@ export class Doc {
       if (best === undefined) this.updateAtom(four[k], { depth: undefined, xyz: undefined });
       else if (best !== z0) {
         const a = at[k]!;
-        this.updateAtom(four[k], { depth: best, ...(a.xyz ? { xyz: [a.x, a.y, -best] as [number, number, number] } : {}) });
+        this.updateAtom(four[k], { depth: best, ...(a.xyz ? { xyz: [now[k][0], now[k][1], -best] as [number, number, number] } : {}) });
       }
     }
   }

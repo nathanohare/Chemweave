@@ -4,13 +4,14 @@
 // (Atom.depth), in points.
 
 import type { Doc, Pin } from '../model';
+import { spaceOf } from './atom-place';
 import { cross3, type V3 } from './perspective';
 
 const minus = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const dot3 = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 /** A vector of length one the same way; null for one with no length. */
 export const unit3 = (a: V3): V3 | null => { const l = Math.hypot(a[0], a[1], a[2]); return l > 1e-9 && Number.isFinite(l) ? [a[0] / l, a[1] / l, a[2] / l] : null; };
-const place = (doc: Doc, id: number): V3 | null => { const a = doc.atoms.get(id); return a ? [a.x, a.y, a.depth ?? 0] : null; };
+const place = (doc: Doc, id: number): V3 | null => { const a = doc.atoms.get(id); return a ? spaceOf(a) : null; };
 
 /** Whether an atom or one bonded to it has a place in depth: it is on a structure turned in perspective. */
 export function inPerspective(doc: Doc, id: number): boolean {

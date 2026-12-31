@@ -292,10 +292,10 @@ function firstOfVapors(text: string): string {
 }
 /** What stands between a pressure and the temperature that a colon gives it to: the ": " of ", 10 mm Hg: 120 °C" and " pressure: ". */
 const FOR_NEXT = /^\)?(?: ?pressure\)?)? ?: ?$/i;
-/** Said right after a pressure, that it is a vapor pressure: ", 44 mm Hg (vapor pressure)". */
-const OF_VAPOR = /^ ?,? ?\(?(?:sat(?:urated|\.)? )?(?:P_?)?vapou?r\b(?! ?densit)/i;
+/** Said right after a pressure, that it is a vapor pressure: ", 44 mm Hg (vapor pressure)". Not a vapor pressure with a value of its own, ", 10 mm Hg, vapor pressure 0.1 mm Hg", nor a vapor density. */
+export const OF_VAPOR = /^ ?,? ?\(?(?:sat(?:urated|\.)? )?(?:P_?)?vapou?r\b(?![ -]?densit)(?! ?(?:pressures?)? ?(?:is |of |[:=])? ?(?:(?:ca\.?|about|approx\.?|[~≈<>≤≥]) ?)?\d[\d.,]{0,12}(?![\d.,]| ?(?:°|deg|[CFK]\b)))/i;
 /** A text without the pressures after a comma or the like that are said to be vapor pressures, in whatever unit they are. */
-const withoutVaporAfter = (text: string): string => text.replace(AFTER_COMMA, (m: string, at: number) => (OF_VAPOR.test(text.slice(at + m.length, at + m.length + 30)) ? '; ' : m));
+const withoutVaporAfter = (text: string): string => text.replace(AFTER_COMMA, (m: string, at: number) => (OF_VAPOR.test(text.slice(at + m.length, at + m.length + 70)) ? '; ' : m));
 /**
  * A boiling point's text put so that each temperature stands in its own clause with the pressure it was measured at, for the
  * Analysis panel and the Physical Constants table alike: lengths and vapor pressures taken out, a "bp10" after a value as its
