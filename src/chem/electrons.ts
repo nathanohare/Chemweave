@@ -24,6 +24,7 @@ import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, isOxideBond,
 import { amineInIon, chargedMetalFormula, negativeChargeSite, CYANAMIDES, namedBipyridine, isImido, CARBOXYLATE, CHAIN_END, silylEnd, GROUP_LIKE, bracketedSalt, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, nickelBeside, startsAsGroup, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, metalLigand, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds, porphyrinAt, OXO_METALS, NITRIDO_METALS, peroxideAfter } from './elements';
 import { looseLigands, paddlewheelHalves } from './loose-ligands';
 import { isDiimine, outerSphere } from './outer-sphere';
+import { ordinaryBridge } from './bridge-net';
 import { labelBridge } from './diatomic-bridge';
 import { ylideneBehind, groupBeyondText, countedInBrackets, oxygenIsNext, DIOXO, countedChainAt, startsWithChain, isCarbonylLabel, isYlidene, metalYlidenes, NICKNAMES, atomLabelGraph, labelAsRead, joinsByLaterAtom, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize, type MiniGraph } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
@@ -1966,7 +1967,9 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     // X as far as the atom has room for bonds, then L (a bridging Cl: X to one metal, L to the other);
     // the metals with fewest X so far get the X first
     const share1 = (name: string, room: number, bonds: Bond[]) => {
-      const order = [...bonds].sort((p, q) => xSoFar.get(metalOf(p))! - xSoFar.get(metalOf(q))! || metalOf(p) - metalOf(q));
+      // (a bridge among carboxylates between metals first to the metal that has its bond in a saved structure)
+      const own = bonds.length > 1 ? ordinaryBridge(doc, doc.atoms.get(id)!) : undefined;
+      const order = [...bonds].sort((p, q) => Number(q === own) - Number(p === own) || xSoFar.get(metalOf(p))! - xSoFar.get(metalOf(q))! || metalOf(p) - metalOf(q));
       let left = room;
       for (const b of order) {
         const m = metalOf(b);
