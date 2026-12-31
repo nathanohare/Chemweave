@@ -58,9 +58,13 @@ export class LiveProject {
   leave(): void { this.isLeft = true; for (const end of [...this.holds]) end(); }
   /** Until the working copy is this session's to use; false once it never will be. */
   private async isFree(): Promise<boolean> {
-    while (this.holds.size && !this.isLeft) await this.held; // bounded: each hold ends, or the project is left
+    this.waiting++;
+    try { while (this.holds.size && !this.isLeft) await this.held; /* bounded: each hold ends, or the project is left */ } finally { this.waiting--; }
     return !this.isLeft;
   }
+  private waiting = 0;
+  /** Whether something this session has to do waits only for the working copy: the project's own drive has answered. */
+  get isWaitingForHold(): boolean { return this.holds.size > 0 && this.waiting > 0; }
   /** Whether the working copy is held. */
   get isHeld(): boolean { return this.holds.size > 0; }
   /** Whether it is doing something, or has something to do yet: another save through it would wait. */
