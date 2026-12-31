@@ -334,6 +334,31 @@ describe('lobes that face the viewer on a flat drawing', () => {
     }
   });
 
+  it('are slanted off an upright C=O in a wider conjugated system too, and stand up the page on a ring', () => {
+    /** The angle from up the page of every lobe, once these orbitals are added, and of the p orbitals of two atoms. */
+    const page = (m: { doc: Doc; atoms: number[] }, i: number, j: number) => {
+      const p = [i, j].map((k) => Math.abs(pageAngle(m.doc, m.atoms[k])));
+      addPi(m.doc, m.atoms.slice(0, 2), { side: true });
+      return [...new Set([...angles(m.doc, m.atoms).map((v) => Math.round(v.page)), ...p.map((v) => Math.round(Math.min(v, 360 - v)))])];
+    };
+    /** These atoms at places given in bond lengths, up the page. */
+    const at = (m: ReturnType<typeof build>, places: [number, number][]) => { const L = m.doc.style.bondLength; m.doc.edit('Place', () => places.forEach(([x, y], i) => m.doc.updateAtom(m.atoms[i], { x: 200 + x * L, y: 200 - y * L }))); return m; };
+    // 3-buten-2-one, then divinyl ketone, with the C=O straight up
+    expect(page(at(build([{}, { z: 8 }, {}, {}, {}], [[0, 1, 2], [0, 2, 1], [0, 3, 1], [3, 4, 2]]), [[0, 0], [0, 1], [-0.87, -0.5], [0.87, -0.5], [1.73, 0]]), 0, 4)).toEqual([30]);
+    expect(page(at(build([{}, { z: 8 }, {}, {}, {}, {}], [[0, 1, 2], [0, 2, 1], [2, 5, 2], [0, 3, 1], [3, 4, 2]]), [[0, 0], [0, 1], [-0.87, -0.5], [0.87, -0.5], [1.73, 0], [-1.73, 0]]), 1, 5)).toEqual([30]);
+    // 3-methoxy-1,3,5-hexatriene's level chain with its O straight up: a single bond, up the page as without it
+    const ome = polyene(6), top = ome.doc.atoms.get(ome.atoms[3])!, L6 = ome.doc.style.bondLength, high = top.y < ome.doc.atoms.get(ome.atoms[2])!.y ? -1 : 1;
+    ome.doc.edit('Draw', () => { const o = ome.doc.addAtom(top.x, top.y + high * L6, 8); ome.doc.addBond(top.id, o.id, 1); ome.doc.addBond(o.id, ome.doc.addAtom(o.x + 0.87 * L6, o.y + high * 0.5 * L6, 6).id, 1); });
+    expect(page(ome, 0, 5)).toEqual([0]);
+    // benzene and phenol up the page; benzaldehyde with its C=O straight up off it
+    const ring: [number, number, 1 | 2][] = [[0, 1, 2], [1, 2, 1], [2, 3, 2], [3, 4, 1], [4, 5, 2], [5, 0, 1]], six = Array.from({ length: 6 }, () => ({}));
+    expect(page(sixRing(), 0, 1)).toEqual([0]);
+    expect(page(build([...six, { z: 8 }], [...ring, [0, 6, 1]], 6), 0, 6)).toEqual([0]);
+    const cho = build([...six, {}, { z: 8 }], [...ring, [1, 6, 1], [6, 7, 2]], 6), c = cho.doc.atoms.get(cho.atoms[1])!, L = cho.doc.style.bondLength;
+    cho.doc.edit('Place', () => { cho.doc.updateAtom(cho.atoms[6], { x: c.x + 0.87 * L, y: c.y - 0.5 * L }); cho.doc.updateAtom(cho.atoms[7], { x: c.x + 0.87 * L, y: c.y - 1.5 * L }); });
+    expect(page(cho, 0, 7)).toEqual([30]);
+  });
+
   it('that are sideways on a C=O drawn before its other bonds are slanted once the orbitals are changed; ones turned with the molecule stay', () => {
     const { doc, atoms } = acetone(90, false), L = doc.style.bondLength;
     addPi(doc, atoms, { side: true });
@@ -423,7 +448,8 @@ describe('lobes that face the viewer on a flat drawing', () => {
     expect(angles(upright.doc, upright.atoms)[0].page).toBeCloseTo(90, 0);
     grow(upright.doc, upright.atoms[1]);
     expect(piParts(upright.doc).filter(shows).length).toBeGreaterThan(8);
-    for (const v of angles(upright.doc, upright.atoms)) expect(v.page).toBeCloseTo(0, 1);
+    // (off its first double bond, which runs straight up the page)
+    for (const v of angles(upright.doc, upright.atoms)) expect(v.page).toBeCloseTo(30, 1);
     const turned = made(6, 0, true);
     const ed = editorOn(turned.doc);
     ed.sel = { atoms: new Set(turned.atoms), bonds: new Set(turned.doc.bonds.keys()), captions: new Set(), arrows: new Set(), shapes: new Set(piParts(turned.doc).map((x) => x.id)) };

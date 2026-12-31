@@ -13,7 +13,9 @@ import { atomsKey, isPiPart, PI_START, putPi, shows } from '../src/chem/pi-orbit
 import { orbitalsAmong } from '../src/chem/orbitals';
 import { pushAll } from '../src/io/min-max';
 import { piTiltPrefs, tiltForPi } from '../src/editor/pi-tilt';
-import type { Doc } from '../src/model';
+import { Doc } from '../src/model';
+import { ACS_1996 } from '../src/style';
+import { freePlacement, placeTemplate, templateById } from '../src/chem/templates';
 import { build, editorOn, piParts, polyene, sixRing, snapshot, turn } from './orbital-kit';
 
 const main = readFileSync('src/main.ts', 'utf8');
@@ -82,6 +84,56 @@ describe('π Molecular Orbitals on a flat molecule', () => {
     insert(doc, [atoms[4]]);
     expect(piParts(doc).filter(shows).length).toBe(8);
     expect(place(doc)).toEqual(was);
+  });
+
+  it('keeps a Haworth projection as it is drawn, with its stereocenters', () => {
+    // β-D-fructofuranose with an acetyl on the O of its anomeric carbon
+    const doc = new Doc();
+    doc.style = { ...ACS_1996 };
+    const c = doc.edit('Draw', () => {
+      placeTemplate(doc, templateById('b-fru')!, freePlacement({ x: 200, y: 200 }, doc.style.bondLength));
+      const acetal = [...doc.atoms.values()].find((a) => a.z === 6 && doc.neighbors(a.id).filter((n) => n.z === 8).length === 2)!;
+      const o = doc.neighbors(acetal.id).find((n) => n.z === 8 && doc.neighbors(n.id).length === 1)!, L = doc.style.bondLength;
+      const [co, oxo, me] = [[0.87, 0.5, 6], [0.87, 1.5, 8], [1.73, 0, 6]].map(([x, y, z]) => doc.addAtom(o.x + x * L, o.y - y * L, z).id);
+      doc.addBond(o.id, co, 1); doc.addBond(co, oxo, 2); doc.addBond(co, me, 1);
+      return co;
+    });
+    const look = () => [[...doc.atoms.values()].map((a) => [a.x, a.y, a.depth]), [...doc.bonds.values()].map((b) => [b.a1, b.a2, b.display])], was = structuredClone(look());
+    insert(doc, [c]);
+    expect(piParts(doc).filter(shows).length).toBeGreaterThan(3);
+    expect(look()).toEqual(was);
+  });
+
+  it('leaves a molecule flat, and says so, where a crowded stereocenter would not be read surely once tilted', () => {
+    // a ketone beside C(F)(Cl)CH3, its wedged F and its Cl drawn 9° apart
+    const { doc, atoms, bonds } = build([{}, { z: 8 }, {}, {}, {}, { z: 9 }, { z: 17 }], [[0, 1, 2], [0, 2, 1], [2, 3, 1], [0, 4, 1], [2, 5, 1], [2, 6, 1]]), L = doc.style.bondLength;
+    const ways: [number, number][] = [[0, 0], [0, 1], [0.87, -0.5], [1.73, 0], [-0.87, -0.5], [0.87, -1.5], [0.87 + Math.sin(Math.PI / 20), -0.5 - Math.cos(Math.PI / 20)]];
+    doc.edit('Place', () => { ways.forEach(([x, y], i) => doc.updateAtom(atoms[i], { x: 200 + x * L, y: 200 - y * L })); doc.updateBond(bonds[4], { display: 'wedge' }); });
+    const at = () => atoms.map((id) => { const a = doc.atoms.get(id)!; return [a.x, a.y, a.depth]; }), was = at();
+    expect(insert(doc, [atoms[0]]).join()).toMatch(/not tilted: a stereocenter/);
+    expect(piParts(doc).filter(shows).length).toBe(4);
+    expect(at()).toEqual(was);
+    expect(insert(acetone(0).doc, [atoms[0]])).toEqual([]);
+  });
+
+  it('keeps a Fischer and a Newman projection as they are drawn', () => {
+    for (const name of ['fischer-1', 'newman-staggered']) {
+      const doc = new Doc();
+      doc.style = { ...ACS_1996 };
+      const c = doc.edit('Draw', () => {
+        placeTemplate(doc, templateById(name)!, freePlacement({ x: 200, y: 200 }, doc.style.bondLength));
+        // (four different groups on the cross, one of them CHO)
+        const ends = [...doc.atoms.values()].filter((a) => doc.neighbors(a.id).length === 1).sort((a, b) => a.y - b.y), top = ends[0], L = doc.style.bondLength;
+        [6, 8, 7, 9].forEach((z, i) => { if (name === 'fischer-1') doc.updateAtom(ends[i].id, { z, label: null }); });
+        doc.updateAtom(top.id, { z: 6, label: null });
+        doc.addBond(top.id, doc.addAtom(top.x + 0.87 * L, top.y - 0.5 * L, 8).id, 2);
+        return top.id;
+      });
+      const at = () => [...doc.atoms.values()].map((a) => [a.x, a.y, a.depth]), was = at();
+      insert(doc, [c]);
+      expect(piParts(doc).filter(shows).length, name).toBe(4);
+      expect(at(), name).toEqual(was);
+    }
   });
 
   it('leaves ethylene and an alkyne as they are drawn, with no plane to tilt', () => {

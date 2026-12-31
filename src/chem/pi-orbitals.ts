@@ -262,8 +262,8 @@ function slanted(lines: readonly Vec[]): V3 {
 
 /**
  * The way lobes that face the viewer start on a flat drawing: up the page, as textbooks draw them. Atoms on one line
- * with nothing drawn beside them (ethylene) have theirs at right angles to it, and a chain or a bond that runs up the page has them
- * slanted off it (`slanted`). `bare`: as for atoms on one line, whatever is bonded to them.
+ * with nothing drawn beside them (ethylene) have theirs at right angles to it, and a chain or a double bond (a ketone's, an enone's) that
+ * runs up the page has them slanted off it (`slanted`). `bare`: as for atoms on one line, whatever is bonded to them.
  */
 function upright(doc: Doc, atoms: readonly number[], bare = false): V3 {
   const at = atoms.flatMap((id) => doc.atoms.get(id) ?? []), mx = at.reduce((t, a) => t + a.x, 0) / at.length, my = at.reduce((t, a) => t + a.y, 0) / at.length;
@@ -280,12 +280,21 @@ function upright(doc: Doc, atoms: readonly number[], bare = false): V3 {
     return y > 0.01 || (y > -0.01 && x < 0) ? [-x || 0, -y || 0, 0] : [x, y, 0];
   }
   const own = new Set(atoms), ring = atoms.reduce((t, id) => t + doc.neighbors(id).filter((n) => own.has(n.id)).length, 0) / 2 >= atoms.length;
-  // (squared, an s-cis diene is 0.3 as wide as it is long)
-  if (ring || across >= 0.4 * long || yy <= xx) return [0, -1, 0];
-  // (off its bonds, and off the line it runs along: up that, each lobe would lie over the next atom's)
-  const way = Math.atan2(2 * xy, xx - yy) / 2, lines = [{ x: Math.cos(way), y: Math.sin(way) }];
-  for (const id of atoms) for (const n of doc.neighbors(id)) if (n.id > id && own.has(n.id)) { const a = doc.atoms.get(id)!; lines.push({ x: n.x - a.x, y: n.y - a.y }); }
-  return slanted(lines);
+  const lines: Vec[] = [];
+  let along = false;
+  for (const id of atoms) for (const bid of doc.adj.get(id) ?? []) {
+    const b = doc.bonds.get(bid)!, p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!;
+    if (b.a1 !== id || !own.has(b.a2)) continue;
+    const d = { x: q.x - p.x, y: q.y - p.y };
+    lines.push(d);
+    // (an enone's or an aldehyde's upright C=O: a ring's own bonds are seen for what they are with its lobes up the page, as textbooks draw benzene)
+    along ||= b.order > 1 && Math.abs(d.x) < Math.sin(((CLEAR - 0.5) * Math.PI) / 180) * Math.hypot(d.x, d.y) && !doc.ringThroughBond(bid);
+  }
+  // (squared, an s-cis diene is 0.3 as wide as it is long; one that runs up the page is slanted off the line it runs along too: up
+  // that, each lobe would lie over the next atom's)
+  const upPage = !ring && across < 0.4 * long && yy > xx, way = Math.atan2(2 * xy, xx - yy) / 2;
+  if (upPage) lines.push({ x: Math.cos(way), y: Math.sin(way) });
+  return upPage || along ? slanted(lines) : [0, -1, 0];
 }
 
 /** Whether this direction is at right angles to the line that all of these atoms are on. */
