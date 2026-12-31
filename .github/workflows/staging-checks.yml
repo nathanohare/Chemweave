@@ -1,10 +1,11 @@
 name: Staging checks
 
 # The slow checks that rarely fail, on staging in small batches (maintainer, 2026-12-23): the speed
-# checks, the essentials sweep and the KWin window check. Pull requests into staging don't run them
-# (ci.yml, slow-checks), so without this a slowdown or a layout break showed only on the pull request
-# into main, among every merge since the last release. They run here once 15 merges have landed
-# since the last commit checked, and once a night on whatever is left. GitHub runs a schedule only
+# checks, the essentials sweep, the growth check and the KWin window check. Pull requests into staging
+# don't run them (the growth check only when the code that reads files changes; ci.yml, slow-checks),
+# so without this a slowdown or a layout break showed only on the pull request into main, among
+# every merge since the last release. They run here once 15 merges have landed since the last commit
+# checked, and once a night on whatever is left. GitHub runs a schedule only
 # from main's copy of this file, so the nightly run there only starts one on staging: a run on main
 # can write the Actions cache every branch and the release builds read, so nothing from staging runs
 # in one (CodeQL's cache poisoning alerts, 2026-12-23). scripts/staging-batch.mjs decides; both speed checks compare the
@@ -88,7 +89,7 @@ jobs:
           fi
           node scripts/staging-batch.mjs plan "$GITHUB_EVENT_NAME" "$last" >> "$GITHUB_OUTPUT"
 
-  # the next three run the same commands as ci.yml's jobs of the same id (tests/staging-batch.test.ts
+  # the next four run the same commands as ci.yml's jobs of the same id (tests/staging-batch.test.ts
   # checks they stay the same), on the batch's first and last commits
   speed:
     name: batch speed
@@ -170,6 +171,27 @@ jobs:
       - run: npx playwright install --with-deps --only-shell chromium
       - run: npm run smoke:essentials
 
+  growth:
+    name: batch growth
+    needs: batch
+    if: needs.batch.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.batch.outputs.tip }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx vitest run tests/growth- --shard=${{ matrix.part }}/${{ strategy.job-total }}
+
   kwin:
     name: batch KWin
     needs: batch
@@ -180,7 +202,7 @@ jobs:
 
   finish:
     name: batch result
-    needs: [batch, speed, speed-startup, essentials, kwin]
+    needs: [batch, speed, speed-startup, essentials, growth, kwin]
     # (a job that ran out of time counts as cancelled, and is reported; a run stopped by hand is not)
     if: github.event_name != 'pull_request' && !cancelled() && needs.batch.outputs.run == 'true'
     runs-on: ubuntu-latest
@@ -205,9 +227,10 @@ jobs:
           SPEED: ${{ needs.speed.result }}
           STARTUP: ${{ needs.speed-startup.result }}
           ESSENTIALS: ${{ needs.essentials.result }}
+          GROWTH: ${{ needs.growth.result }}
           KWIN: ${{ needs.kwin.result }}
         run: |
-          node scripts/staging-batch.mjs report "$BASE" "$HEAD" "speed=$SPEED" "speed: start-up and redraw=$STARTUP" "essentials=$ESSENTIALS" "KWin window check=$KWIN" > "$RUNNER_TEMP/report.md"
+          node scripts/staging-batch.mjs report "$BASE" "$HEAD" "speed=$SPEED" "speed: start-up and redraw=$STARTUP" "essentials=$ESSENTIALS" "growth check=$GROWTH" "KWin window check=$KWIN" > "$RUNNER_TEMP/report.md"
           echo "The run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >> "$RUNNER_TEMP/report.md"
           cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
           open=$(node scripts/retry.mjs -- gh api "repos/$GITHUB_REPOSITORY/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" --jq 'map(select(.title == "Staging checks failed"))[0].number // empty')

@@ -550,7 +550,7 @@ export interface Step {
   keptExact?: boolean;
   /** `error` says why the rotation could not be measured in 3-D (a solid turn was tried), so the atoms are carried across the page instead. */
   flat?: boolean;
-  /** The structures have too many atoms to be paired automatically: only the pairs chosen by hand are used. */
+  /** The structures have too many atoms to be paired automatically: the pairs chosen by hand, and those outward from them along the bonds, are used. */
   large?: boolean;
 }
 

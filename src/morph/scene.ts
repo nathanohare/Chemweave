@@ -669,7 +669,9 @@ export function doubleRing(sc: MScene, bid: string): string[] | null {
   if (memo.has(bid)) return memo.get(bid)!;
   // (small rings first, so that among atoms all bonded to one another the thousands of larger ones aren't looked for)
   let smallest: string[] | undefined, best: string[] | null = null;
-  for (let size = 3; size <= MOST_RING && !best; size++) {
+  // (a bond in no ring that small, one of hundreds on such atoms, isn't followed through all of theirs)
+  const least = ringThrough(sc, bid)?.length ?? Infinity;
+  for (let size = least; size <= MOST_RING && !best; size++) {
     const rings = ringsThrough(sc, bid, size - 1).filter((r) => r.length === size);
     smallest ??= rings[0];
     best = rings.find((r) => alternating(sc, r)) ?? null;

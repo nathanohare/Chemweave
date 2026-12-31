@@ -1,0 +1,3 @@
+Fixed: SI Project: Save As saves the project elsewhere while the drive its own file is on doesn't answer, instead of only saying that it is still being saved. A shared project asks first, as its earlier versions stay with the old file until that drive answers.
+Fixed: SI Project: a drive that stops answering while a project is saved to it no longer holds up moving, renaming or deleting items in the other projects open.
+Fixed: SI Project: Reload Project and Save a Copy Without History no longer wait without end for a drive that doesn't answer: the project is left as it is, with a message, and the copy is made.

@@ -178,7 +178,7 @@ import { alongStroke, onText, structureUnder, textsUnder, type InkPlace, type In
 import { defaultInkLooks, inkLine, inkShape, inkWidthPatch, isHandwriting, isHighlighterInk, isInk, isPenInk, lineNear, thinLine, type InkLook, type InkLooks, type InkPen } from '../design/ink';
 import { freeformShape, smoothThrough, straightThrough } from '../design/freeform';
 import { bezFrom, fitPath, dragCurveAt, throughPoints, dragPathPoint, firstBend, reversePath, shapeBez, shapeOf, simplifyPath, smoothPath, type ArrowShape, insertJoin, joinIndexes, nearestOnPath, pathPoints, removeJoin, setJoin } from '../arrow-path';
-import { isEmptyText, placeholderRect, scaleShapeData } from '../deck/deck';
+import { isEmptyText, placeholderRect, runTextIn, scaleShapeData } from '../deck/deck';
 import { brokenBonds, brokenLine, crossedBonds, lineAcross } from '../chem/fragments';
 import { imageFor } from '../render/images';
 import { cropFraction } from '../render/crop';
@@ -11133,10 +11133,13 @@ export class Editor {
         const frame = this.r.captionFrame(c);
         doc.dirtyRects.push(this.r.captionBox(c));
         if (change.kind === 'dir') {
-          // the box turns a quarter about its middle for each step, so it stays where it was
           const q = (d?: Caption['dir']) => (d === 'vert' ? 90 : d === 'vert270' ? -90 : 0);
           const by = q(change.dir) - q(c.dir);
           if (!by) continue;
+          // a placeholder's box stays as it is, its text run the other way in it: a title's, turned with it, would go off the slide
+          const kept = runTextIn(c, change.dir, doc.textStyles);
+          if (kept) { doc.updateCaption(c.id, kept); continue; }
+          // another text box turns a quarter about its middle for each step, so it stays where it was
           const box = this.r.captionBox(c);
           const mid = { x: (box.x1 + box.x2) / 2, y: (box.y1 + box.y2) / 2 };
           const at = turnAbout(c, mid, by);
@@ -11625,7 +11628,7 @@ export class Editor {
     // (on a slide, lines spaced as PowerPoint spaces them, as they are drawn)
     const lines = this.r.slideLines();
     const initial = c
-      ? { runs: applyBase(c.runs, base), paras: c.paras, justify: c.justify, wrap: c.wrap, width: c.width, lineHeight: c.lineHeight, lineSpacing: c.lineSpacing, cols: c.cols, colGap: c.colGap, boxH: c.boxH, inBox: c.inBox, fit: c.fit, ...lines }
+      ? { runs: applyBase(c.runs, base), paras: c.paras, justify: c.justify, wrap: c.wrap, width: c.width, lineHeight: c.lineHeight, lineSpacing: c.lineSpacing, cols: c.cols, colGap: c.colGap, boxH: c.boxH, inBox: c.inBox, fit: c.fit, ph: c.ph, dir: c.dir, ...lines }
       : { runs: [], justify: opts?.justify ?? 'left' as const, wrap, ...lines };
     const ed = new CaptionEditor(host, at, initial, defaults, (res) => {
       if (this.captionEd === ed) { this.captionEd = null; this.captionEdId = null; }

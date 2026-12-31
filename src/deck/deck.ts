@@ -18,7 +18,7 @@ import { copyPinned, type PinnedComment } from '../document/comments';
 import { scaleFigure } from '../design/figure-scale';
 import { scaleTableGeometry } from '../table';
 import { Doc, enhancedCenters, enhancedGroupsFor, sameData, type Atom, Arrow, Caption, Placeholder, TextBase, TextRun, ParaStyle, Contents, Shape, CellMargins, TableCell, TableData, applyBase, isWedge, inBoxDy, putInBox, type BoxText } from '../model';
-import { turnAbout } from '../geom';
+import { normDegrees, turnAbout } from '../geom';
 import { ANSWERS_STEP, DocStyle, keepAnswers, type PasteAnswers, ACS_1996, scaleOwnLabels, scaleOwnWidths } from '../style';
 import { applyStyle, type RestyleHow } from '../drawing-styles';
 import { freshGroups } from '../editor/groups';
@@ -27,7 +27,7 @@ import type { Selection } from '../editor/arrange';
 import { restack, stackItems, usesStacking } from '../editor/stacking';
 import { mapArrowPins, mapPin } from '../chem/pins';
 import { remapFrames, remapField, REF_FIELDS, type IdOf, type RefKind } from '../io/remap-refs';
-import type { Rect } from '../geom';
+import type { Rect, Vec } from '../geom';
 import { ASCENT } from '../text/layout';
 import { slideIdLinks, slideOfLink, mapLinks } from '../links';
 import { structureBeside } from './split-slide';
@@ -965,11 +965,13 @@ export function frameFields(f: Frame, styles: Record<Placeholder, TextBase>): Pi
 /** A text box's own margins and alignment in its box, without where its text is. */
 const boxTextOf = (c: Caption): BoxText | undefined => c.inBox && (({ dy: _d, ...rest }) => rest)(c.inBox);
 
+/** Which way a placeholder's text runs in its new box: as its layout has it now, or, where it was given another direction than its layout's, its own (its box is then turned with it). */
+const wayIn = (c: Caption, was: string | undefined, now: string | undefined): string | undefined => (c.dir === dirOf(was) ? now : c.dir);
+
 /** The frame a placeholder standing in `from` goes to, with what it was given on its slide: text lined up otherwise, and its own margins and alignment in the box. */
 function frameFor(c: Caption, from: Frame, to: Frame): Frame {
   const own = boxTextOf(c);
-  // (one whose text was given another direction than its layout's keeps it)
-  return { ...to, justify: c.justify === from.justify ? to.justify : c.justify, text: own && !sameData(own, from.text) ? own : to.text, vert: c.dir === dirOf(from.vert) ? to.vert : undefined };
+  return { ...to, justify: c.justify === from.justify ? to.justify : c.justify, text: own && !sameData(own, from.text) ? own : to.text, vert: wayIn(c, from.vert, to.vert) };
 }
 
 /** The fields that take a placeholder out of the direction its old layout gave it, where the new one has text run across. */
@@ -981,7 +983,8 @@ const newFields = (c: Caption, patch: Partial<Caption>): Partial<Caption> =>
 
 /** Is a placeholder where a layout's box puts it (within a point, as its place is read from a file)? */
 function inFrame(c: Caption, f: Frame, base: TextBase): boolean {
-  if ((c.rot ?? 0) !== quarterOf(dirOf(f.vert))) return false;
+  // (whichever way its text runs there: a slide may give it another direction than its layout's)
+  if ((c.rot ?? 0) !== quarterOf(c.dir)) return false;
   const r = turnedRect(c, base), near = (a: number, b: number) => Math.abs(a - b) <= 1;
   return near(r.x1, f.x) && near(r.y1, f.y) && near(r.x2, f.x + f.w) && near(r.y2, f.y + f.h);
 }
@@ -1000,6 +1003,35 @@ export function turnedRect(c: Caption, base: TextBase | undefined): Rect {
   if (!c.dir || (c.rot ?? 0) !== quarterOf(c.dir)) return r;
   const mid = turnAbout({ x: (r.x1 + r.x2) / 2, y: (r.y1 + r.y2) / 2 }, c, c.rot ?? 0), hw = (r.y2 - r.y1) / 2, hh = (r.x2 - r.x1) / 2;
   return { x1: mid.x - hw, y1: mid.y - hh, x2: mid.x + hw, y2: mid.y + hh };
+}
+
+/** A placeholder's box without its tilt: where it would stand turned back about its middle. */
+function uprightRect(c: Caption, base: TextBase | undefined): { rect: Rect; mid: Vec; tilt: number } {
+  const at = placeholderRect(c, base), tilt = normDegrees((c.rot ?? 0) - quarterOf(c.dir));
+  const mid = turnAbout({ x: (at.x1 + at.x2) / 2, y: (at.y1 + at.y2) / 2 }, c, c.rot ?? 0);
+  return { rect: turnedRect({ ...c, ...turnAbout(c, mid, -tilt), rot: quarterOf(c.dir) }, base), mid, tilt };
+}
+
+/** Left to right, then top to bottom (within half a point is one column). */
+const readingOrder = (a: { x: number; y: number }, b: { x: number; y: number }): number => (Math.abs(a.x - b.x) > 0.5 ? a.x - b.x : a.y - b.y);
+
+/** Placeholders in reading order by the corners of their boxes: turned text doesn't start at the top left of its box. */
+export function byBox(cs: Caption[], styles: Doc['textStyles']): Caption[] {
+  return cs.map((c) => { const r = uprightRect(c, styles?.[c.ph!]).rect; return { c, x: r.x1, y: r.y1 }; }).sort(readingOrder).map(({ c }) => c);
+}
+
+/** Where a placeholder's text starts when it goes `dy` farther down in its box, which may be turned. */
+const lowered = (c: Caption, dy: number): Vec => turnAbout({ x: c.x, y: c.y + dy }, c, c.rot ?? 0);
+
+/** Text Direction for a placeholder: its text runs the other way in the box where it stands (tilted as it is), as in PowerPoint. Null for one with no fixed box. */
+export function runTextIn(c: Caption, dir: Caption['dir'], styles: Doc['textStyles']): Partial<Caption> | null {
+  if (!c.ph || c.boxH === undefined || !c.wrap) return null;
+  const base = styles?.[c.ph] ?? {}, { rect: r, mid, tilt } = uprightRect(c, base);
+  const f: Frame = { ph: c.ph, x: r.x1, y: r.y1, w: r.x2 - r.x1, h: r.y2 - r.y1, justify: c.justify, text: boxTextOf(c), vert: dir };
+  const to = frameFields(f, { [c.ph]: base } as Record<Placeholder, TextBase>), p = turnAbout(to, mid, tilt);
+  // (there and back is where it was, to the last digit)
+  const even = (v: number) => Math.round(v * 1e9) / 1e9;
+  return { ...to, x: even(p.x), y: even(p.y), wrap: even(to.wrap!), boxH: even(to.boxH!), rot: normDegrees(quarterOf(dir) + tilt) || undefined, dir, fit: c.fit };
 }
 
 export const isEmptyText = (c: Caption): boolean => !c.runs.some((r) => r.text.trim());
@@ -1685,17 +1717,16 @@ function artAt(c: Contents, kx: number, ky: number): Contents {
  * look where they had the old one's. Ones moved by hand stay.
  */
 function followLayout(d: Doc, size: SlideSize, was: { master: Master; layout: LayoutId }, now: { master: Master; layout: LayoutId }): void {
-  const order = (a: { x: number; y: number }, b: { x: number; y: number }) => a.x - b.x || a.y - b.y;
-  const from = layoutFrames(was.layout, size, was.master).sort(order), to = layoutFrames(now.layout, size, now.master).sort(order);
+  const from = layoutFrames(was.layout, size, was.master).sort(readingOrder), to = layoutFrames(now.layout, size, now.master).sort(readingOrder);
   const wasStyles = textStyles(was.master, was.layout), nowStyles = textStyles(now.master, now.layout);
   const close = (a: number, b: number, tol: number) => Math.abs(a - b) <= tol;
   const used = new Set<Frame>();
-  for (const c of [...d.captions.values()].filter((x) => x.ph).sort(order)) {
+  for (const c of byBox([...d.captions.values()].filter((x) => x.ph), wasStyles)) {
     const ph = c.ph!;
     const old = phFmt(was.master, was.layout, ph), next = phFmt(now.master, now.layout, ph);
     const patch: Partial<Caption> = FMT_PARA.some((k) => old[k] !== next[k]) ? refitParas(c, old, next) : {};
     const r = turnedRect(c, wasStyles[ph]);
-    const sized = (f: Frame) => f.ph === ph && !used.has(f) && c.boxH !== undefined && close(r.y2 - r.y1, f.h, 0.5) && c.dir === dirOf(f.vert);
+    const sized = (f: Frame) => f.ph === ph && !used.has(f) && c.boxH !== undefined && close(r.y2 - r.y1, f.h, 0.5) && (c.rot ?? 0) === quarterOf(c.dir);
     const exact = from.find((f) => sized(f) && close(r.x1, f.x, 0.5) && close(r.x2, f.x + f.w, 0.5) && close(r.y1, f.y, 0.5));
     // (text read from a PowerPoint file starts inside its box's margins, and as far down it as it is anchored)
     // (one whose box is known, or that has the box's very sides, is where it was put)
@@ -2701,9 +2732,9 @@ export class Deck {
   private fitPlaceholders(d: Doc, layout: LayoutId, master = this.master, was?: { master: Master; layout: LayoutId }): void {
     const styles = textStyles(master, layout);
     const frames = layoutFrames(layout, this.size, master);
-    const have = [...d.captions.values()].filter((c) => c.ph);
+    const oldStyles = was ? textStyles(was.master, was.layout) : styles;
+    const have = byBox([...d.captions.values()].filter((c) => c.ph), oldStyles);
     const used = new Set<Caption>();
-    const readingOrder = (a: { x: number; y: number }, b: { x: number; y: number }) => a.x - b.x || a.y - b.y;
     // Another layout's boxes are filled in its own order, as PowerPoint fills them. The same layout's
     // (a new slide size, a box moved on it) are matched with the slide's by where they stood: a file's
     // order needn't be the reading order (Content with Caption lists its content, on the right, first).
@@ -2715,8 +2746,8 @@ export class Deck {
     for (const k of order) {
       const ph = frames[k].ph;
       // the same kind of placeholder, in reading order (two text boxes: left, then right)
-      const c = have.filter((x) => x.ph === ph && !used.has(x)).sort(readingOrder)[0]
-        ?? (ph === 'subtitle' || ph === 'body' ? have.filter((x) => (x.ph === 'subtitle' || x.ph === 'body') && !used.has(x)).sort(readingOrder)[0] : undefined);
+      const c = have.find((x) => x.ph === ph && !used.has(x))
+        ?? (ph === 'subtitle' || ph === 'body' ? have.find((x) => (x.ph === 'subtitle' || x.ph === 'body') && !used.has(x)) : undefined);
       if (c) { filled.set(k, c); used.add(c); }
     }
     // (its own margins and alignment in its box stay, where the slide gave it any)
@@ -2724,11 +2755,12 @@ export class Deck {
     for (const [k, f] of frames.entries()) {
       const c = filled.get(k);
       const own = c && was ? boxTextOf(c) : undefined;
-      const fields = frameFields(own && !texts.some((x) => x.ph === c!.ph && sameData(x.text, own)) ? { ...f, text: own } : f, styles);
+      // (its text runs as the new layout has it, or, where the slide gave it another direction than the old one's, as it did)
+      const kin = c ? texts.filter((x) => x.ph === c.ph) : [], own0 = was?.layout === layout && places === stood && stood[k].ph === c?.ph ? stood[k] : undefined;
+      const from = c && (own0 ?? kin.find((x) => inFrame(c, x, oldStyles[x.ph])) ?? kin.find((x) => dirOf(x.vert) === c.dir) ?? kin[0]);
+      const vert = c && from ? wayIn(c, from.vert, f.vert) : c?.dir ?? f.vert;
+      const fields = { ...(c?.dir ? { rot: undefined, dir: undefined } : {}), ...frameFields({ ...f, vert, ...(own && !texts.some((x) => x.ph === c!.ph && sameData(x.text, own)) ? { text: own } : {}) }, styles) };
       if (c) {
-        // (out of the direction the old layout gave it)
-        const old = texts.find((x) => x.ph === c.ph && dirOf(x.vert) === c.dir && c.dir);
-        if (old) Object.assign(fields, { rot: undefined, dir: undefined, ...fields });
         if (c.ph !== f.ph && isEmptyText(c)) { d.updateCaption(c.id, { ...fields, ...startFields(master, layout, f.ph) }); continue; }
         // its paragraphs follow the layout's look where they had the old one's
         const look = was ? refitParas(c, phFmt(was.master, was.layout, c.ph!), phFmt(master, layout, f.ph)) : {};
@@ -2761,7 +2793,7 @@ export class Deck {
         Object.assign(patch, straight(c, from[k].vert, f.vert), frameFields(frameFor(c, from[k], f), now));
         // (a box that hasn't moved: the text exactly where it was)
         if (sameData({ ...f, justify: '' }, { ...from[k], justify: '' }) && old[c.ph].size === now[c.ph].size) { delete patch.x; delete patch.y; delete patch.wrap; delete patch.boxH; delete patch.inBox; }
-      } else if (!c.inBox) patch.y = c.y + ASCENT * ((now[c.ph].size ?? 18) - (old[c.ph].size ?? 18));
+      } else if (!c.inBox) Object.assign(patch, lowered(c, ASCENT * ((now[c.ph].size ?? 18) - (old[c.ph].size ?? 18))));
       const next = newFields(c, patch);
       if (Object.keys(next).length) d.updateCaption(c.id, next);
     }
@@ -2771,7 +2803,8 @@ export class Deck {
   /**
    * A slide's title after a design template with a band behind titles came or went: on the band
    * (moved there when it stood anywhere else, as its color can't be read off the band) and made
-   * smaller when it is too long for it; back at its own size without one.
+   * smaller when it is too long for it; back at its own size without one. A title that runs down or
+   * up stays so: the band is behind the layout's title box, whichever way its text runs.
    */
   private titlesOnBand(d: Doc, layout: LayoutId, m: Master): void {
     const on = titleOnBand(m);
@@ -2784,14 +2817,14 @@ export class Deck {
       if (c.ph !== 'title') continue;
       if (!on) {
         const r = placeholderRect(c, styles.title), own = !sameData(boxTextOf(c), NO_MARGINS);
-        if (c.fit) d.updateCaption(c.id, { fit: undefined, ...(own ? {} : { inBox: undefined, y: r.y1 + ASCENT * (styles.title.size ?? 18) }) });
+        if (c.fit) d.updateCaption(c.id, { fit: undefined, ...(own ? {} : { inBox: undefined, ...lowered(c, r.y1 + ASCENT * (styles.title.size ?? 18) - c.y) }) });
         continue;
       }
       if (!first || band?.kind !== 'rect') continue;
       first = false;
-      const r = placeholderRect(c, styles.title);
-      const there = !c.rot && c.boxH !== undefined && r.y1 >= band.y1 - 1 && r.y2 <= band.y2 + 1;
-      d.updateCaption(c.id, there ? { fit: 'shrink', inBox: c.inBox ?? { ...NO_MARGINS, dy: c.y - r.y1 } } : { ...frameFields({ ...f, justify: c.justify }, styles), rot: undefined, dir: undefined });
+      const r = turnedRect(c, styles.title);
+      const there = (c.rot ?? 0) === quarterOf(c.dir) && c.boxH !== undefined && r.y1 >= band.y1 - 1 && r.y2 <= band.y2 + 1;
+      d.updateCaption(c.id, there ? { fit: 'shrink', inBox: c.inBox ?? { ...NO_MARGINS, dy: c.y - placeholderRect(c, styles.title).y1 } } : { rot: undefined, dir: undefined, ...frameFields({ ...f, justify: c.justify, vert: c.dir === dirOf(f.vert) ? f.vert : c.dir }, styles) });
     }
   }
 
@@ -4067,7 +4100,7 @@ export class Deck {
           const patch: Partial<Caption> = {};
           // its box stays put when its text's size changes (a box's top is a line's ascent above its first baseline)
           const dy = c.inBox ? 0 : ASCENT * ((newBase[ph].size ?? 18) - (oldBase[ph]?.size ?? 18));
-          if (Math.abs(dy) > 1e-9) patch.y = c.y + dy;
+          if (Math.abs(dy) > 1e-9) Object.assign(patch, lowered(c, dy));
           // where the master's box was, it follows it
           if (boxMoved && ph !== 'subtitle') {
             const r = turnedRect(c, oldBase[ph]);
@@ -4076,8 +4109,8 @@ export class Deck {
             const nf = nb && boxFrame(nb, this.size);
             if (ob && nb) {
               const o = at(ob);
-              if (Math.abs(r.x1 - o.x1) + Math.abs(r.y1 - o.y1) + Math.abs(r.x2 - o.x2) + Math.abs(r.y2 - o.y2) < 0.5) {
-                Object.assign(patch, straight(c, ob.vert, nb.vert), frameFields({ ...nf!, justify: c.justify, vert: c.dir === dirOf(ob.vert) ? nf!.vert : undefined }, newBase));
+              if ((c.rot ?? 0) === quarterOf(c.dir) && Math.abs(r.x1 - o.x1) + Math.abs(r.y1 - o.y1) + Math.abs(r.x2 - o.x2) + Math.abs(r.y2 - o.y2) < 0.5) {
+                Object.assign(patch, straight(c, ob.vert, nb.vert), frameFields({ ...nf!, justify: c.justify, vert: wayIn(c, ob.vert, nb.vert) }, newBase));
                 delete patch.justify;
               }
             }

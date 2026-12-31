@@ -288,6 +288,20 @@ function saneCelsius(m: RegExpExecArray | null): number | null {
 /** A vapor pressure as a source writes it: the number (a range's last, with `low` its first), its unit, the < > ~ before it, and the temperature (°C) written with it. */
 export interface VaporPressure { v: number; low: number; unit: string; q: string; atC: number | null }
 
+/** A × written another way between a number and a power of ten: "1.5·10^3", "3 * 10^2", "3 times 10^2". */
+const TIMES_TENS = /(\d) ?(?:[·*⋅∙•✕✖]|times\b|(?:multiplied )?by\b) ?(?=10 ?\^)/gi;
+/** A power of ten with no number before it, 10^3 or 10^+3, or one written 8.10^2: given the number and × that the readings below look for. */
+const BARE_TENS = /(?:([1-9])\.)?10\^ ?\+?(?=\d{1,3}(?!\d))/g;
+const plainTens = (text: string): string => text.replace(TIMES_TENS, '$1x').replace(BARE_TENS, (all: string, n: string | undefined, at: number, whole: string) => {
+  const before = whole.slice(Math.max(0, at - 6), at);
+  return /(?:^|[\s([:=<>≤≥~≈–—−-])$/.test(before) && !/(?:[\d.,xX×·*⋅∙•✕✖]|by|times) ?$/i.test(before) ? `${n ?? 1}x10^` : all;
+});
+/** A range's first number with the unit of its last, "100 Pa to 500 Pa". */
+const UNIT_TWICE = /(\d) ?(mm ?Hg|torr|kPa|hPa|MPa|Pa|atm|mbar|bar|psi) ?(to|[-−–—]) ?((?:[<>~≈≤≥] ?|(?:ca|approx)\.? ?|about )?\d[\d.,]{0,12}(?: ?[xX×] ?10 ?\^? ?[-+−]?\d{1,3}|e[-+−]?\d{1,3})? ?\2(?![A-Za-z]))/gi;
+/** A vapor pressure's text with its ranges written one way: "10^2 to <500 Pa", "10^2 Pa to 500 Pa" and "10^2 — 500 Pa" as "1x10^2 to 500 Pa". */
+const plainRange = (text: string): string => plainTens(text).replace(/(^|[^\d.,])0,(?=\d)/g, '$10.').replace(/(^|[^\d.,])([1-9]\d{0,2}(?:,\d{3}){1,3})(?!\d)/g, (_, b: string, n: string) => b + n.replace(/,/g, ''))
+  .replace(UNIT_TWICE, '$1 $3 $4').replace(/(\d) ?— ?(?=\d)/g, '$1 - ').replace(/(\d) ?(to|[-−–]) ?(?:[<~≈≤] ?|(?:ca|approx)\.? ?|about )(?=\d)/gi, '$1 $2 ');
+
 /**
  * The vapor pressure a source's text gives. A power of ten that lost its raised digits ("10-7 mm Hg")
  * is read as one, or passed over when it can't be told from a range ("10-12 mm Hg", unless `ranges`
@@ -296,7 +310,7 @@ export interface VaporPressure { v: number; low: number; unit: string; q: string
 export function readVaporPressure(text: string, ranges = false): VaporPressure | null {
   // (runs of spaces read as one: TOLERANCE and VP_PATTERN would retry from each space of a long run;
   // "deg. C" written "deg C", so its point doesn't end the clause)
-  const t = pressureUnits(withLeadingZero(oneSpace(text))).replace(TOLERANCE, '').replace(BRACKETED_UNIT, '$1').replace(/\batmospheres?\b/gi, 'atm').replace(/\b(deg(?:rees?)?)\. ?(?=[CFK]\b)/gi, '$1 ');
+  const t = plainRange(pressureUnits(withLeadingZero(oneSpace(text)))).replace(TOLERANCE, '').replace(BRACKETED_UNIT, '$1').replace(/\batmospheres?\b/gi, 'atm').replace(/\b(deg(?:rees?)?)\. ?(?=[CFK]\b)/gi, '$1 ');
   type Hit = { end: number; at: number; v: number; low: number; unit: string };
   // The temperature is read from the reading's own clause: a text with several, "20 Pa at 25 °C;
   // 1.2e-3 Pa at 80 °C" or "vapor pressure 3 kPa, mp 5 °C", never pairs one with another's. The same
@@ -573,6 +587,8 @@ export const densityText = (text: string): string => plainDegrees(text)
   .replace(/^(\s?(?:(?:(?:relative )?density|specific gravity) ?[:=]? ?)?\d{1,2}\.\d{1,4})(?: [-–—] |[–—])(?=(?:\d{1,2} ?° ?[CF]|[23]\d\d(?:\.\d{1,2})? ?K)(?![A-Za-z])(?! ?\)? ?[:=,]? ?[~≈]? ?\d{1,2}\.\d))/i, '$1 at ')
   // (a temperature with no unit before the value, "Density at 20 1.08", "Density at 100 about 1.08")
   .replace(/^(\s?(?:(?:liquid|solid|relative) )?density) (?:at|@) ?(\d{1,3}),? ((?:about|approx[a-z]{0,8}\.?|ca\.?|circa|[~≈]) ?)?(\d{1,2}\.\d{1,4})(?= ?(?:$|[;(]|g ?(?:\/|cm)))/i, '$1 $3$4 at $2 °C')
+  // ("0.98 g/cubic cm", "0.98 grams per cubic centimeter" as "0.98 g/cu cm")
+  .replace(/(\d ?)(k?)g(?:m|rams?)? ?(?:\/|per) ?(?:cubic|cu\.?) ?(c?)(?:m|entimet(?:er|re)|met(?:er|re))(?![a-z])/gi, (_m, n: string, k: string, c: string) => `${n}${k}g/cu ${c}m`)
   // ("(water (4 °C) = 1)" as "(water, 4 °C = 1)")
   .replace(/\(([^()]{0,60}?) ?\((?!g\)|steam|gas|vap)([^()]{0,40})\)( ?= ?1(?:\.0{1,3})?)\)/g, '($1, $2$3)')
   .replace(/\([^()]{0,200}\)/g, (m) => m.replaceAll(';', ','))
@@ -588,11 +604,13 @@ const STRENGTHS = /\/ ?\d+(?:\.\d+)? ?% [^°]{0,200}\//g;
 /** The same in brackets with no word for a solution: "1.07 (10% aq.)", "(10 wt% in water)", "(5% w/v)"; "(98% w/w)" and "(99%)" are how pure it is. */
 const PART_OF_IT = /\(\s?(?!100(?:\.0+)? ?(?:wt\.? ?)?%)\d{1,3}(?:\.\d{1,3})?(?: ?[-–] ?\d{1,3}(?:\.\d{1,3})?)? ?(?:wt\.? ?)?%,? ?(?:w\/w ?|by (?:weight|volume) ?)?(?:aq(?:ueous)?(?![a-z])|w\/v|wt\/vol|v\/v|in [a-z])/i;
 /** The same after a value with no brackets: "1.07 for a 10% solution", "1.07 g/mL, 10% aq."; not the next value's label, "10% solution: 1.03", nor the next value's own, "0.98 g/mL (pure) and 1.23 g/mL, 70 wt% solution". */
-const LOOSE_SOLUTION = /^(?:(?:(?!\band (?:[<>~≈] ?)?\d{1,2}\.\d{1,4} ?k?g ?\/)[^;:]){0,40}?[^;:\d.])?(?!100(?:\.0+)? ?(?:(?:wt|vol)\.? ?)?(?:%|per ?cent))\d{1,3}(?:\.\d{1,3})? ?(?:(?:wt|vol)\.? ?)?(?:%|per ?cent\b) ?(?:w\/[wv] ?|by weight ?)?(?:aq(?:ueous)?|solutions?|solns?)\b(?! ?[:=]| \w{1,12}:)/i;
-/** What a density is said to be for, with a word for a solution or what is dissolved after its strength: "1.23 for 70 wt% solution", "1.18 for 37% HCl", "1 at 68 °F for 60% slurry"; not "1.84 for 98% H2SO4", nor a grade or an isomer, "for 90% technical grade", "for 80% cis". It reaches back over "at 20 °C and 1 atm", not over another density, "0.98 g/mL (pure) and 1.23 g/mL for 70%" (but see ofTwo). */
-const FOR_STRENGTH = /^(?:(?!\band (?:[<>~≈] ?)?\d{1,2}\.\d{1,4} ?k?g ?\/)[^;:,]){0,60}?\bfor (?:an? )?(?!(?:9[5-9]|100)(?:\.\d{1,3})? ?(?:(?:wt|vol)\.? ?)?(?:%|per ?cent))\d{1,3}(?:\.\d{1,3})? ?(?:(?:wt|vol)\.? ?)?(?:%|per ?cent) ?(?:aq(?:ueous)?|solutions?|solns?|slurry|suspension|emulsion|dispersion|in (?:water|H2O|H₂O)|HCl|HBr|HI|HF|HNO3|HNO₃|H2SO4|H₂SO₄|H3PO4|H₃PO₄|HClO4|HClO₄|H2O2|H₂O₂|NaOH|KOH|NH3|NH₃)(?![A-Za-z\d])/;
+const LOOSE_SOLUTION = /^(?:(?:(?!\band (?:[<>~≈] ?)?\d{1,2}\.\d{1,4} ?k?g ?\/)[^;:]){0,40}?[^;:\d.])?(?!100(?:\.0+)? ?(?:(?:wt|vol)\.? ?)?(?:%|per ?cent))\d{1,3}(?:\.\d{1,3})? ?(?:(?:wt|vol)\.? ?)?(?:%|per ?cent\b) ?(?:w\/[wv] ?|by weight ?)?(?:aq(?:ueous)?|solutions?|solns?)\b(?! ?[:=]| \w{1,12}:|[^;,:=]{0,40}?(?::|=|\bis\b) ?[<>~≈]? ?\d{1,2}\.\d{1,4} ?k?g ?\/)/i;
+/** What a density is said to be for, with a word for a solution or what is dissolved after its strength: "1.23 for 70 wt% solution", "1.18 for 37% HCl" or "for 37% w/w HCl", "1 at 68 °F for 60% slurry"; not "1.84 for 98% H2SO4", nor a grade or an isomer, "for 90% technical grade", "for 80% cis". It reaches back over "at 20 °C and 1 atm", not over another density, "0.98 g/mL (pure) and 1.23 g/mL for 70%" (but see ofTwo). One that a density follows, "for 30% H2O2: 1.11 g/mL", names that one. */
+const FOR_STRENGTH = /^(?:(?!\b(?:[<>~≈] ?)?\d{1,2}\.\d{1,4} ?k?g ?\/)[^;:]){0,80}?\bfor (?:an? )?(?!(?:9[5-9]|100)(?:\.\d{1,3})? ?(?:(?:wt|vol)\.? ?)?(?:%|per ?cent))\d{1,3}(?:\.\d{1,3})? ?(?:(?:wt|vol)\.? ?)?(?:%|per ?cent) ?(?:\(?(?:w\/[wv]|v\/v|wt\/(?:wt|vol)|by (?:weight|volume))\)?,? )?(?:aq(?:ueous)?|solutions?|solns?|slurry|suspension|emulsion|dispersion|in (?:water|H2O|H₂O)|HCl|HBr|HI|HF|HNO3|HNO₃|H2SO4|H₂SO₄|H3PO4|H₃PO₄|HClO4|HClO₄|H2O2|H₂O₂|NaOH|KOH|NH3|NH₃)(?![A-Za-z\d])(?![^;,:=]{0,40}?(?::|=|\bis\b) ?[<>~≈]? ?\d{1,2}\.\d{1,4} ?k?g ?\/)/;
 /** The same with "solution of" before the strength, "1.23 for solution of 70%", or with nothing but w/w or a temperature after a strength under 90%, "1.23 for 70%", "for 70-72% w/w at 20 °C"; "0.95 for 92%" is how pure it is. */
 const FOR_SOLUTION_OF = /^(?:(?!\band (?:[<>~≈] ?)?\d{1,2}\.\d{1,4} ?k?g ?\/)[^;:,]){0,60}?\bfor (?:an? )?(?:(?:aq(?:ueous)?\.? )?(?:solutions?|solns?\.?) of (?!(?:9[5-9]|100)(?:\.\d{1,3})? ?(?:(?:wt|vol)\.? ?)?(?:%|per ?cent))\d|[1-8]?\d(?:\.\d{1,3})?(?: ?(?:to|[-–−]) ?[1-8]?\d(?:\.\d{1,3})?)? ?(?:(?:wt|vol)\.? ?)?(?:%|per ?cent)(?: ?\(?(?:w\/[wv]|v\/v|wt\/vol|by (?:weight|volume))\)?)?(?: (?:at|@) ?\d{1,3}(?:\.\d{1,2})? ?(?:°|deg\.?)? ?[CFK])? ?\.?$)/;
+/** A dissolved acid or base after a comma with its strength: "1.18 g/mL, 37% HCl", "1.18 at 20 °C, 37% w/w HCl" or, with whatever stands between, "1.18, 20/4 °C, 1 atm, 37% HCl"; not "1.84, 98% H2SO4". */
+const COMMA_STRENGTH = /^(?:(?!\b(?:[<>~≈] ?)?\d{1,2}\.\d{1,4} ?k?g ?\/)[^;:]){0,80}?, ?(?!(?:9[5-9]|100)(?:\.\d{1,3})? ?(?:(?:wt|vol)\.? ?)?(?:%|per ?cent))\d{1,3}(?:\.\d{1,3})? ?(?:(?:wt|vol)\.? ?)?(?:%|per ?cent) ?(?:\(?(?:w\/[wv]|v\/v|wt\/(?:wt|vol)|by (?:weight|volume))\)?,? )?(?:HCl|HBr|HI|HF|HNO3|HNO₃|H2SO4|H₂SO₄|H3PO4|H₃PO₄|HClO4|HClO₄|H2O2|H₂O₂|NaOH|KOH|NH3|NH₃)(?=\.?$| ?[;,()]| (?:at|aq|solutions?|solns?|in (?:water|H2O|H₂O)|by weight|w\/[wv])\b)/;
 const IN_BRACKETS = /\([^()]{0,100}\)|\[[^[\]]{0,100}\]/g;
 /** Words with a salt's ending that name none: "/estimate/", "/approximate value/". */
 const NO_SALT = /^(?:(?:under|over)?estimate|(?:in)?adequate|approximate|intermediate|immediate|moderate|(?:in)?accurate|separate|appropriate|alternate|ultimate|calculate|evaluate|extrapolate|interpolate|saturate|evaporate|indicate|(?:du|tri)plicate|replicate|certificate|composite|opposite|(?:in)?definite|(?:in)?finite|website|despite|inside|outside|beside|provide|guide)$/;
@@ -633,7 +651,7 @@ function ofTwo(after: string): string {
 export function anotherDensity(text: string, name = ''): boolean {
   const pure = OWN_PURE.exec(text), after = pure ? pure[0] : text;
   const both = ofTwo(after);
-  return NOT_PURE.test(text) || anotherSubstance(after, name) || PART_OF_IT.test(after) || LOOSE_SOLUTION.test(after) || FOR_STRENGTH.test(both) || FOR_SOLUTION_OF.test(both.trimEnd()) || (after.split(';')[0].match(IN_BRACKETS) ?? []).some(ofSolution);
+  return NOT_PURE.test(text) || anotherSubstance(after, name) || PART_OF_IT.test(after) || LOOSE_SOLUTION.test(after) || FOR_STRENGTH.test(both) || COMMA_STRENGTH.test(both) || FOR_SOLUTION_OF.test(both.trimEnd()) || (after.split(';')[0].match(IN_BRACKETS) ?? []).some(ofSolution);
 }
 /** A value said to be the pure compound's, up to the next value with a unit, whose remarks are its own: the " (pure)" of "0.98 g/mL (pure), 1.07 g/mL (1 M)". */
 const OWN_PURE = /^(?![^;,%/]{0,40}\b(?:not|non)[- ](?:[a-z]{1,12} )?(?:pure|neat|undiluted|anhydrous)\b)[^;,%/]{0,40}\b(?:pure|neat|undiluted|anhydrous)\b[^;,%/]{0,40}(?:(?:, ?[^;,()%]{1,20}){1,3}\))?(?=, ?(?:[<>~≈] ?)?\d{1,4}(?:\.\d{1,6})? ?(?:k?g ?\/|\())/i;

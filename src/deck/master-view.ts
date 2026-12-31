@@ -11,7 +11,7 @@ import { Doc, applyBase, putInBox, type Caption, type Contents, type Placeholder
 import { ASCENT } from '../text/layout';
 import {
   type Master, type LayoutDef, type LayoutId, type PlaceholderBox, type PlaceholderFmt, type SlideSize,
-  FMT_PARA, boxFrame, builtinLayout, frameFields, masterFmt, paraOf, turnedRect, dirOf, textStyles,
+  FMT_PARA, boxFrame, builtinLayout, frameFields, masterFmt, paraOf, turnedRect, byBox, dirOf, textStyles,
 } from './deck';
 
 /** The master's page in the view (its layout id there). */
@@ -130,7 +130,7 @@ export function captionLook(c: Caption): { text: PlaceholderFmt; para: Placehold
 
 /** A page's placeholders in order: the title, then the others left to right and top to bottom. */
 export function pagePlaceholders(d: Doc): Caption[] {
-  return [...d.captions.values()].filter((c) => c.ph).sort((a, b) => (a.ph === 'title' ? 0 : 1) - (b.ph === 'title' ? 0 : 1) || a.x - b.x || a.y - b.y);
+  return byBox([...d.captions.values()].filter((c) => c.ph), d.textStyles).sort((a, b) => (a.ph === 'title' ? 0 : 1) - (b.ph === 'title' ? 0 : 1));
 }
 
 /** A placeholder's box as fractions of the slide. */

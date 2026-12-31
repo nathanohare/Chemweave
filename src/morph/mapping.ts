@@ -7,7 +7,7 @@
 import { acetal, acylTransfer, eachToItsOwn, isomersApart } from './condense';
 import { rootedKey } from './kind';
 import { linearSumAssignment } from './assign';
-import { massOf, otherElement, sameAtom, matchBranch, matchNodes, matchConnectivity, matchFragments, matchEquivalent, matchBonds, keepWhole, motion, tooManyToPair, tooManyToPlace, type NodeMap } from './match';
+import { massOf, otherElement, sameAtom, matchBranch, matchNodes, matchConnectivity, matchFragments, matchEquivalent, matchBonds, matchFrom, keepWhole, motion, tooManyToPair, tooManyToPlace, type NodeMap } from './match';
 import { turnPairs, mirroredRings } from './turn';
 import { orderOf, type MNode, type MScene } from './scene';
 
@@ -32,7 +32,7 @@ export interface Mapping {
   bmap: Map<string, string>;
   shifts: Map<string, Shift>;
   slides: Slide[];
-  /** The structures have too many atoms to be paired automatically: only pairs chosen by hand are in it. */
+  /** The structures have too many atoms to be paired automatically: only pairs chosen by hand, and those outward from them, are in it. */
   large?: true;
 }
 
@@ -334,7 +334,7 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): M
     }
     redrawn = iso.size > 0;
     nmap = redrawn ? iso : keepWhole(P, B, matchNodes(P, B, forced), forced);
-  } else if (tooManyToPair(P, B)) nmap = forced;
+  } else if (tooManyToPair(P, B)) nmap = matchFrom(P, B, forced);
   else {
     // Four ways to pair, kept as candidates: position over the whole structure, position per
     // drawn fragment, connectivity grown along the bonds, and connectivity per fragment.

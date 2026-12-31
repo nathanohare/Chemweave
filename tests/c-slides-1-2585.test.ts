@@ -64,7 +64,7 @@ function workspace(over: Partial<WorkspaceHooks> = {}) {
 }
 const drawing = (n: number) => { const d = new Doc(); d.bulk(() => { for (let i = 0; i < n; i++) d.addAtom(i * 14, 0, 6); }); return new TextEncoder().encode(writeCdxml(d, { name: 'x.cdxml', textMeasure: measure })); };
 /** What Work on a Copy does to a tab (keep/keeper.ts workOnCopy). */
-const copyOf = (t: Tab) => { t.ref = { kind: 'none' }; t.name = 'd (copy).cdxml'; t.stamp = null; t.dirty = true; };
+const copyOf = (ws: Workspace, t: Tab) => { ws.letGoOfFile(t); t.ref = { kind: 'none' }; t.name = 'd (copy).cdxml'; t.stamp = null; t.dirty = true; };
 
 describe('Work on a Copy while a save is under way', () => {
   beforeEach(() => { disk.clear(); });
@@ -79,14 +79,14 @@ describe('Work on a Copy while a save is under way', () => {
   };
   it('leaves the file alone when nothing was written yet', async () => {
     const { ws, tab } = await open(), real = ws.encode.bind(ws);
-    ws.encode = async (...a: Parameters<typeof real>) => { const r = await real(...a); copyOf(tab); return r; };
+    ws.encode = async (...a: Parameters<typeof real>) => { const r = await real(...a); copyOf(ws, tab); return r; };
     expect(await ws.save(tab)).toBe(false);
     expect(disk.get('/w/d.cdxml')!.modified).toBe(10);
     expect([tab.ref.kind, tab.name, tab.dirty]).toEqual(['none', 'd (copy).cdxml', true]);
   });
   it('keeps the copy a copy when the file was being written, and says so', async () => {
     const { ws, tab, flashes } = await open();
-    onWrite = () => copyOf(tab);
+    onWrite = () => copyOf(ws, tab);
     expect(await ws.save(tab)).toBe(false);
     expect([tab.ref.kind, tab.name, tab.dirty]).toEqual(['none', 'd (copy).cdxml', true]);
     expect(flashes.join(' ')).toContain('d.cdxml was already being saved when the copy was made');
@@ -102,7 +102,7 @@ describe('a Save waiting for its turn when Work on a Copy is chosen', () => {
     host.edit('add', () => host.addAtom(40, 0, 8));
     ws.noteChange();
     const tab = ws.active, before = asked.n;
-    onWrite = () => copyOf(tab);
+    onWrite = () => copyOf(ws, tab);
     const [, second] = await Promise.all([ws.save(tab, 'autosaved'), ws.save(tab)]);
     onWrite = null;
     expect([second, asked.n - before, tab.dirty, tab.ref.kind]).toEqual([false, 1, true, 'none']);

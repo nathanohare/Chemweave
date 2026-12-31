@@ -161,7 +161,8 @@ describe('Animate Reaction', () => {
     const { d, a, b, r, A, B } = twoChains(1200);
     let pairs = -1;
     expect(seconds(() => { pairs = resolve({ pairs: [[String(a[0]), String(b[0])]] }, A, B).nmap.size; })).toBeLessThan(3);
-    expect(pairs).toBe(1);
+    // (the rest of the chain outward from the pair chosen by hand; coordinators #2939)
+    expect(pairs).toBe(1200);
     const steps = buildSteps(d, planOf(d), r) as { large?: boolean }[];
     expect(steps.map((s) => s.large)).toEqual([true]);
   }), 120_000);

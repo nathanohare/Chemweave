@@ -189,6 +189,9 @@ export function overlaidText(inst: string): Overlaid | null {
 
 /** Is this an EQ field? */
 export const isEq = (inst: string): boolean => /^\s*EQ\s/i.test(inst);
+/** The same of a field `f` whose instruction is still read, kept on it once it is one: asked for each field in that instruction, thousands in a crafted
+ *  file, the whole instruction so far would be gone through each time (text put together from pieces is copied into one before it can be searched). */
+export const isEqCode = (f: { eqCode?: boolean }, inst: string): boolean => (f.eqCode ||= isEq(inst));
 /** LaTeX of nothing but raised and lowered text. */
 const ONLY_SCRIPTS = /^\{\}(?:[\^_]\{\\text\{[^\\{}]*\}\}){1,2}$/;
 
@@ -223,7 +226,7 @@ export function shownOfEq(inst: string, looks: readonly EqLook[] = []): Overlaid
 }
 
 /** An instruction read so far, with the looks of its text. */
-export interface EqCode { inst: string; looks: EqLook[] }
+export interface EqCode { inst: string; looks: EqLook[]; eqCode?: boolean }
 
 /**
  * A field in an EQ field's instruction, onto that one's: another EQ field is a part of the equation (its own switches), one that lays characters over
@@ -338,7 +341,7 @@ export function withOverlaidText(doc: Document): void {
       top.code.inst += el.textContent ?? '';
       continue;
     }
-    if (el.localName === 'sym' && top?.inCode && isEq(top.code.inst)) {
+    if (el.localName === 'sym' && top?.inCode && isEqCode(top.code, top.code.inst)) {
       // (a sign put in an equation's instruction is a letter of it; one of a font such as Wingdings has none, and the equation can't be read)
       if (!takenOut(el)) {
         const n = parseInt(attr(el, 'char'), 16), font = attr(el, 'font'), symbol = !font || isSymbolFont(font);
@@ -358,7 +361,7 @@ export function withOverlaidText(doc: Document): void {
       open.pop();
       const outer = open[open.length - 1], code = top.code;
       // (in another equation it is a part of that one: its switches, or the sign it gives, in its place in that one's instruction)
-      if (outer?.inCode && isEq(outer.code.inst)) {
+      if (outer?.inCode && isEqCode(outer.code, outer.code.inst)) {
         if (takenOut(el) || !top.first) continue;
         const sign = top.shown ? null : symbolSign(code.inst, top.font);
         eqWithin(outer.code, code, top.shown ? null : equationText(code.inst, code.looks), sign && !sign.sign ? (isSymbolFont(sign.font ?? top.font) ? fromSymbolFont(sign.ch) : sign.ch) : undefined);

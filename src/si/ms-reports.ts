@@ -18,7 +18,8 @@
 // calculated values, then one marked measured beats an unmarked one, then the monoisotopic peak
 // beats the others, then the nearest wins. The Found box is filled from a data file's spectrum while it is
 // empty; a value it holds is never changed or cleared by reading a report again (hrms.found_from = {file, mz, and measured, aside or picked}),
-// and a warning says when one typed by hand differs from the reports'.
+// and a warning says when one typed by hand differs from the reports', or when it is the calculated m/z itself (isCalculatedMz; typed ones are judged together, checks.ts typedAsCalculated):
+// whether a data file holds a measured or a calculated spectrum is for the chemist to say, never guessed from its title.
 //
 // Headings differ between programs, so the words for "calculated" are never all known, and a calculated mass
 // given as found is a false result. So nothing is filled in from a text, table, Excel or PDF report (Match.ask):
@@ -290,15 +291,6 @@ const isZip = (b: Uint8Array): boolean => b.length > 4 && b[0] === 0x50 && b[1] 
 export const passwordMessage = (shown: string): string =>
   `${shown} can't be read: it is protected with a password. Open it in the program that made it, take the password off, save it again and add it again.`;
 
-/** Words of a calculated spectrum's title, also joined to others: "calc_benzocaine", "Calculation for …"; not "Calcitriol". */
-const CALC_TITLE = /calcd|calcul|calc(?![a-z])|theor(?:y|et)|simul|predict|expected|comput|in.?silico|isotop(?:e|ic)(?![a-z])|pattern/i;
-/** The titles in a file of peaks (MGF, JCAMP-DX), and in an XML one those of its spectra, its run's name and the names of the files it was made from. */
-const TITLES = /^[ \t]*(?:##)?TITLE=(.{0,200})/gim, XML_TITLES = /(?:\bname="spectrum title"[^<>]{0,300}?\bvalue="|<run\b[^<>]{0,300}?\bid="|<sourceFile\b[^<>]{0,300}?\bname="|<parentFile\b[^<>]{0,300}?\bfileName="|<nameOfFile>|<sampleName>)([^"<>]{0,200})/gi;
-/** Whether one of a data file's titles calls its spectrum calculated. */
-function calledCalculated(text: string, titles: RegExp): boolean {
-  for (const m of text.matchAll(titles)) if (CALC_TITLE.test(m[1])) return true;
-  return false;
-}
 /** A report from its bytes, by its name's extension (and its first bytes). Throws ReportReadError (or anything, for a damaged file). */
 export function readBytes(content: Uint8Array, name = ''): ReportData {
   const lower = name.toLowerCase();
@@ -314,14 +306,13 @@ export function readBytes(content: Uint8Array, name = ''): ReportData {
     const root = xmlRootName(text);
     // a file cut short (or not XML at all) is damaged, as an XML reader finds it
     if (['mzML', 'indexedmzML', 'mzXML', 'msRun', 'mzData'].includes(root) && !new RegExp(`</(?:[\\w.-]+:)?${root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*>\\s*$`).test(text)) throw new XmlParseError(`${root} is not closed`);
-    const spectrum = !calledCalculated(text.slice(0, 1_000_000), XML_TITLES);
-    if (root === 'mzML' || root === 'indexedmzML') return { ...readMzml(text), spectrum };
-    if (root === 'mzXML' || root === 'msRun') return { ...readMzxml(text), spectrum };
-    if (root === 'mzData') return { ...readMzdata(text), spectrum };
+    if (root === 'mzML' || root === 'indexedmzML') return { ...readMzml(text), spectrum: true };
+    if (root === 'mzXML' || root === 'msRun') return { ...readMzxml(text), spectrum: true };
+    if (root === 'mzData') return { ...readMzdata(text), spectrum: true };
     if (['.mzml', '.mzxml', '.mzdata'].includes(ext)) throw new ReportReadError(`${name} is not a readable ${ext.slice(1)} file.`);
   }
-  if (ext === '.mgf' || /^[ \t]*BEGIN IONS/m.test(text)) return { ...readMgf(text), spectrum: !calledCalculated(text, TITLES) };
-  if (JCAMP_EXTENSIONS.includes(ext) || /^\s*##TITLE=/.test(text)) return { ...readJcamp(text), spectrum: !calledCalculated(text, TITLES) };
+  if (ext === '.mgf' || /^[ \t]*BEGIN IONS/m.test(text)) return { ...readMgf(text), spectrum: true };
+  if (JCAMP_EXTENSIONS.includes(ext) || /^\s*##TITLE=/.test(text)) return { ...readJcamp(text), spectrum: true };
   return onlySure(readTableText(text), joinedCells(text), splitRows(text)[1]);
 }
 
@@ -2201,6 +2192,21 @@ export function reportRemoved(value: Record<string, unknown>, file: string): voi
   if (from?.file !== file) return;
   if (foundIsFromReport(value) && !foundIsPicked(value)) value.found = '';
   delete value[FOUND_FROM_KEY];
+}
+
+/** Whether the Found box has a value with four decimals or more: with fewer, it says too little to compare with the calculated one. */
+export const hasFourDecimals = (value: Record<string, unknown>): boolean => /[.,]\d{4}/.test(String(value.found));
+
+/**
+ * Whether the found m/z (`found`, the number in the Found box) is the calculated one, `calc`, itself. One from a file is compared as the file gives
+ * it, where that has more than the four decimals the box shows: two real values are too often equal to four. A typed one is compared at the four
+ * that are printed; with fewer, it says too little.
+ */
+export function isCalculatedMz(value: Record<string, unknown>, found: number, calc: number): boolean {
+  const fromFile = foundIsFromReport(value), mz = fromFile ? Number((value[FOUND_FROM_KEY] as Record<string, unknown>).mz) : found;
+  if (mz === found && !hasFourDecimals(value)) return false;
+  // (programs' atomic masses differ a little in the fifth decimal, and a file may keep its values as 32-bit numbers, of about 7 digits)
+  return !fromFile || mz === Number(formatMz(mz)) ? formatMz(mz) === formatMz(calc) : Math.abs(mz - calc) < Math.max(2e-5, calc * 6e-8);
 }
 
 /** When the found m/z was typed and differs from the reports' value by more than the tolerance: the warning ('' otherwise). */

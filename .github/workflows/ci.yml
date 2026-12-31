@@ -1,7 +1,8 @@
 name: Checks
 
 # Runs on every pull request (the speed and browser checks on the one into main, and on one
-# that changes them: see slow-checks and build below). Not on pushes to main: everything reaches main through a pull
+# that changes them, and the growth check on one that changes how files are read: see slow-checks
+# and build below). Not on pushes to main: everything reaches main through a pull
 # request (feature -> staging -> main), and that pull request's checks already ran on the merged
 # code. The Desktop app and Web version workflows still build each merge into main.
 # A draft pull request runs none of this: its jobs are skipped (no machine is taken) until it is
@@ -25,10 +26,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # the unit tests, split in six parts that run side by side. On 2026-12-23 four parts took 7 to 15
-  # min each: the suite had almost doubled in three weeks, and Checks machines differ up to twofold,
-  # so on a slow one a part whose tests had all passed was canceled at the 15 min limit of the time.
-  # Six should take about 5 to 10, and the limit is well above that: it is there to stop a hang.
+  # the unit tests, split in ten parts that run side by side. On 2026-12-30 six parts took 11 to 18
+  # min each: the suite had doubled in three weeks, and Checks machines differ up to twofold.
+  # Ten, without the growth check (a job of its own below), should take about 6 to 10, and the limit
+  # is well above that: it is there to stop a hang.
   # The parts are split by each file's time on a Checks machine (tests/setup/timed-sequencer.ts,
   # times in tests/setup/test-times.json, refreshed with `node scripts/test-times.mjs --run
   # <run id>...`), not by count, so no part draws all the slow files.
@@ -38,14 +39,14 @@ jobs:
   # and the undo audit's lists (tests/undo-every-command.test.ts; the audit itself runs as a quick
   # sweep in the build job on the pull request into main, and in full by hand: docs/developers.md).
   tests:
-    name: tests (${{ matrix.part }}/6)
+    name: tests (${{ matrix.part }}/10)
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4, 5, 6]
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -76,20 +77,48 @@ jobs:
           key: ooxml-schemas-${{ hashFiles('scripts/fetch-ooxml-schemas.mjs') }}
       # with the schemas required, a missing download fails here instead of skipping the check
       # (the count of parts comes from the matrix, so the two can't disagree and leave files out)
-      - run: npx vitest run --shard=${{ matrix.part }}/${{ strategy.job-total }}
+      - run: npx vitest run --exclude 'tests/growth-*' --shard=${{ matrix.part }}/${{ strategy.job-total }}
         env:
           OOXML_SCHEMAS_REQUIRED: '1'
 
+  # the growth check (tests/growth-*.test.ts: small files with many copies of one part), in two parts.
+  # (tests/growth.test.ts, which tries the check itself and finds readers it misses, stays above.)
+  # It took a quarter of the unit tests' time, so on a pull request into staging it runs only when the
+  # code that reads files, the packages or the check itself change (maintainer, 2026-12-30). The rest
+  # of what it loads (layout, labels, drawing) is most of the app: a slowdown from there shows on
+  # staging, where it runs every 15 merges and every night (staging-checks.yml), or on the pull
+  # request into main, where it always runs. slow-checks below decides. The job has no name: here
+  # GitHub calls the parts "growth (1)" and "growth (2)", and a skipped one just "growth".
+  growth:
+    needs: slow-checks
+    # (not "== 'true'": if the job above fails, or is skipped on a run by hand, this runs)
+    if: ${{ !github.event.pull_request.draft && !cancelled() && needs.slow-checks.outputs.growth != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx vitest run tests/growth- --shard=${{ matrix.part }}/${{ strategy.job-total }}
+
   # The rulesets of staging and main require checks named "tests (1/2)" and "tests (2/2)" (from when
-  # the tests ran in two halves). These two pass only when all six parts above passed, so the
-  # rulesets keep working unchanged. They run even when a part failed or was cancelled (always()),
-  # because a required check that is skipped counts as passed.
+  # the tests ran in two halves). These two pass only when all ten parts above passed, and the
+  # growth check too unless slow-checks said this pull request doesn't need it, so the rulesets keep
+  # working unchanged. They run even when a part failed or was cancelled (always()), because a
+  # required check that is skipped counts as passed.
   tests-required:
     # (on a draft both are skipped under another name, so the required checks stay missing, not
     # passed: a skipped check counts as passed, and a draft marked ready with auto-merge on could
     # otherwise merge before its real run starts)
     name: ${{ github.event.pull_request.draft && 'tests (draft, runs when marked ready)' || format('tests ({0}/2)', matrix.half) }}
-    needs: tests
+    needs: [tests, growth, slow-checks]
     if: always() && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -100,9 +129,15 @@ jobs:
       - name: 'Gate: every part of the tests passed'
         env:
           RESULT: ${{ needs.tests.result }}
+          GROWTH: ${{ needs.growth.result }}
+          GROWTH_NEEDED: ${{ needs.slow-checks.outputs.growth }}
         run: |
           if [ "$RESULT" != success ]; then
-            echo "::error::A part of the tests did not pass ($RESULT): see the checks of its parts, tests (1/6) and on."
+            echo "::error::A part of the tests did not pass ($RESULT): see the checks of its parts, tests (1/10) and on."
+            exit 1
+          fi
+          if [ "$GROWTH" != success ] && ! { [ "$GROWTH" = skipped ] && [ "$GROWTH_NEEDED" = false ]; }; then
+            echo "::error::The growth check did not pass ($GROWTH): see the checks growth (1) and growth (2)."
             exit 1
           fi
 
@@ -211,7 +246,8 @@ jobs:
   # budgets follow the machine's speed), and the essentials sweep no new break in some 500, for a
   # third of the Checks' machine time. So they run on the pull request from staging into main, and on
   # one into staging only when it changes the check itself, to try the change before the merge
-  # (maintainer, 2026-12-23). staging-checks.yml runs them on staging too, every 15 merges and every night.
+  # (maintainer, 2026-12-23); the growth check also when the code it tries changes (see growth above).
+  # staging-checks.yml runs them on staging too, every 15 merges and every night.
   slow-checks:
     name: which slow checks run
     if: github.event_name == 'pull_request' && !github.event.pull_request.draft
@@ -220,6 +256,7 @@ jobs:
     outputs:
       speed: ${{ steps.changed.outputs.speed }}
       essentials: ${{ steps.changed.outputs.essentials }}
+      growth: ${{ steps.changed.outputs.growth }}
     steps:
       - name: See what the pull request changes
         id: changed
@@ -231,16 +268,23 @@ jobs:
           gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)' > files.txt
           speed=false
           essentials=false
+          growth=false
           if [ "$BASE" = main ]; then
+            growth=true
             # everything but the guide, tests and other text, which can't change the timings or the layout
             if grep -qvE '^(docs/|tests/|[^/]+\.md$|\.github/ISSUE_TEMPLATE/|\.github/pull_request_template\.md$)' files.txt; then speed=true; essentials=true; fi
           else
             if grep -qE '^(bench/(core\.bench\.ts|startup\.mjs|redraw\.mjs|browser\.mjs)|scripts/((bench|startup|redraw)-gate|bench-run|is-main)\.mjs|\.github/workflows/ci\.yml)$' files.txt; then speed=true; fi
             if grep -qE '^(scripts/(essentials-check|smoke-essentials)\.mjs|bench/browser\.mjs|\.github/workflows/ci\.yml)$' files.txt; then essentials=true; fi
+            # (the readers tests/growth-files.ts opens files with and the ones they hand parts of a file to, the packages, and the check itself)
+            if grep -qE '^(src/io/|src/si/(ms-|cdxml-brackets|si-import)|src/sheet/(workbook|sheet-objects|formula)\.|src/document/(own-clip|math)|src/text/html|src/render/(emf-read|wmf-read|image-header)|src/chem/molfile|tests/(growth|setup/(timed|quiet))|(package(-lock)?\.json|tsconfig\.json|vite(st)?\.config\.ts|\.github/workflows/ci\.yml)$)' files.txt; then growth=true; fi
           fi
-          echo "speed=$speed" >> "$GITHUB_OUTPUT"
-          echo "essentials=$essentials" >> "$GITHUB_OUTPUT"
-          echo "Speed checks: $speed. Essentials sweep: $essentials."
+          {
+            echo "speed=$speed"
+            echo "essentials=$essentials"
+            echo "growth=$growth"
+          } >> "$GITHUB_OUTPUT"
+          echo "Speed checks: $speed. Essentials sweep: $essentials. Growth check: $growth."
 
   # the essentials sweep (scripts/smoke-essentials.mjs: the controls nobody can do without, at every
   # window size, with Touch Mode, and on a screen at 250%, which the smoke test in the build job

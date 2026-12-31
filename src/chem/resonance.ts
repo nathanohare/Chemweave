@@ -943,7 +943,7 @@ export function arrowsBetween(f: Frame, a: Lewis, b: Lewis): Flow[] | null {
 /** One of the structures as a drawing: the drawn structure with its bonds, charges, lone pairs and dots changed. Atoms and bonds keep their ids. */
 export function drawLewis(r: Pick<Resonance, 'base' | 'frame'>, s: Lewis): Doc {
   const { base, frame: f } = r, a = f.drawn;
-  const reading: PushReading = { steps: [], dn: new Map(), de: new Map(), after: new Map(), slipped: new Map(), issues: [] };
+  const reading: PushReading = { steps: [], dn: new Map(), de: new Map(), after: new Map(), slipped: new Set(), unheld: new Map(), issues: [] };
   const moved = new Set<number>();
   f.links.forEach((l, k) => {
     const d = 2 * (s.pi[k] - a.pi[k]);

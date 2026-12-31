@@ -248,6 +248,34 @@ describe('a shared project open in the app', () => {
     expect([x.id === y.id, y.entries.length]).toEqual([false, x.entries.length]);
   });
 
+  it('gives nothing typed since to the file it had, once the project was saved elsewhere behind a drive that doesn’t answer', async () => {
+    for (const isLeft of [true, false]) {
+      const { a } = await two();
+      await a.set(C, '71');
+      let go = (): void => {}, begun = (): void => {};
+      const isBegun = new Promise<void>((r) => { begun = r; }), gate = new Promise<void>((r) => { go = r; }), dead = new Computer(new Cloud(), 'LAPTOP'), write = dead.writeProject.bind(dead);
+      dead.writeProject = async (...x) => { begun(); await gate; return write(...x); };
+      const copy = a.live.saveTo(dead, true, null);
+      await isBegun;
+      const save = a.live.save().then(() => 'saved', (e: Error) => e.message), over = a.live.hold();
+      // (it waits for the drive still, not for the working copy)
+      expect([a.live.isWorking, a.live.isWaitingForHold]).toEqual([true, false]);
+      await a.set(C, '99');
+      go();
+      await copy;
+      let isOver = false;
+      void save.then(() => { isOver = true; });
+      await new Promise((r) => setTimeout(r, 20));
+      expect([isOver, a.live.isWaitingForHold]).toEqual([false, true]);
+      // (saved elsewhere, or not after all: then it goes on, with all there is)
+      if (isLeft) a.live.leave(); else over();
+      expect(await save).toBe(isLeft ? 'the project is saved as another file now' : 'saved');
+      expect([a.live.isWorking, a.live.isWaitingForHold]).toEqual([false, false]);
+      const has = [...(await a.pc.project())!.files].some(([, b]) => /"percent"\s*:\s*"99"/.test(new TextDecoder().decode(b)));
+      expect(has).toBe(!isLeft);
+    }
+  });
+
   it('gives the Spectra section one ID wherever it is added', async () => {
     const p = await SiProject.create(new MemoryFolder('new'), 'New');
     expect((await p.ensureSpectraSection())!.id).toBe(SPECTRA_ID);
