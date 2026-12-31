@@ -34,7 +34,7 @@ import { guarded } from '../regex-behind';
 import { withoutBom } from '../text/bom';
 import { pushAll } from '../io/min-max';
 import { decodeUnmarked } from '../text/code-page';
-import { allKnown, columnKind, headingKind, headingWords, provenColumns, provenLabel, titleKind } from './ms-headings';
+import { NO_VALUE, allKnown, columnKind, headingKind, headingWords, provenColumns, provenLabel, titleKind } from './ms-headings';
 import { surelyMeasured } from './ms-proof';
 
 export const HRMS_DIR = 'hrms';
@@ -1234,7 +1234,7 @@ const massWords = (name: string): string[] | null => {
 const isPlainName = (name: string): boolean => massWords(name)?.length === 0;
 /** Words in the name of a measured peak's mass. */
 const PEAK_NAMES = new Set(['peak', 'centroid', 'precursor', 'base', 'observed', 'ion', 'sample', 'calibrated', 'recalibrated', 'corrected']);
-const isOther = (name: string): boolean => /m\/z|m\.z\.|mass/i.test(name) && !massWords(name)?.every((w) => PEAK_NAMES.has(w));
+const isOther = (name: string): boolean => /m\/z|m\.z\.|mass/i.test(name) && headingKind(name) !== 'plain' && !massWords(name)?.every((w) => PEAK_NAMES.has(w));
 /** Of two columns of nearly equal masses, the one meant: a calibrated mass before a "m/z", and that before one with more to its name ("Centroid", "Lock Mass"). */
 const nameRank = (name: string): number => (/calibrat|correct/i.test(name) ? 2 : isPlainName(name) ? 1 : 0);
 /** Two different masses so near each other that one may be calculated for the other: further apart than any instrument's error, nearer than two ions of one compound. */
@@ -1665,7 +1665,7 @@ export function tableValues(rows: string[][], comma = false, kind = 'peak list')
         const end = tableEnd(rows, r, comma);
         if (end && readHeader(r, end)) { r = headerAt; continue; }
       }
-      if (!row.some((cell) => cellNumber(cell, comma) !== null)) {
+      if (!row.some((cell) => cellNumber(cell, comma) !== null) && !(row.length === headRow.length && row.length > 1 && massCols.every(([c]) => NO_VALUE.test(row[c].trim())))) {
         const names = row.filter((cell) => cell.trim()), title = names.length ? titleKind(names.join(' ')) : null;
         if (names.length === 1 && (title || r > headerAt + 1)) calcTitle = title === 'calc';
         if (title === 'calc' && names.length === 1 && r > headerAt + 1) lost = true;

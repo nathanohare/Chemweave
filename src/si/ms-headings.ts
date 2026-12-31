@@ -18,7 +18,7 @@ const CORRECTED = words('corrected lock average averaged calibrated recalibrated
 /** The words of a heading, the name of a mass as "mz", without the ion they are of ("Found [M+H]+", "Calcd (M+H)+") and a unit in brackets. */
 export function headingWords(text: string): string[] {
   // ("m/z (th.)", beside "m/z (exp.)"; as a unit it has no point)
-  return text.slice(0, 200).toLowerCase().replace(/_/g, ' ').replace(/calc['\u2019]d/g, 'calcd').replace(/\bth\./g, 'theor').replace(/[[(]\d?m\s?[+\-−⁺⁻•·][^\][()]{0,30}[\])]\s?\d?[+⁺−⁻-]?/g, ' ').replace(/m\s?\/\s?z(?![a-z])|\bm\.z\.|\bmass(?:es)?(?![a-z])/g, (m) => (m.startsWith('mass') ? ' mass ' : ' mz '))
+  return text.slice(0, 200).toLowerCase().replace(/_/g, ' ').replace(/calc['\u2019]d/g, 'calcd').replace(/\bth\./g, 'theor').replace(/\bmass\s?\/\s?charge\b/g, 'm/z').replace(/\bmh\b\+?|\bm\s?\+\s?(?:h|na|k|nh4)\b\+?/g, ' ').replace(/[[(]\d?m\s?[+\-−⁺⁻•·][^\][()]{0,30}[\])]\s?\d?[+⁺−⁻-]?/g, ' ').replace(/m\s?\/\s?z(?![a-z])|\bm\.z\.|\bmass(?:es)?(?![a-z])/g, (m) => (m.startsWith('mass') ? ' mass ' : ' mz '))
     .split(/[^a-zµμ0-9]+/).filter(Boolean);
 }
 
@@ -46,8 +46,10 @@ export function headingKind(text: string): HeadingKind | null {
   return accurate ? 'accurate' : 'plain';
 }
 
+/** A cell with no value in it. */
+export const NO_VALUE = /^(?:|-+|[\u2013\u2014]|n\.?\s?[\/.]?\s?[adfo]\.?|not (?:found|detected|observed))$/i;
 /** Words of a table's other columns, and those between a label and its number. */
-export const OTHER = words('df n iso fit i equiv conf rule msigma mmu difference intensity intens int inten abund abundance rel relative ra height area counts ppm mda error err diff delta dev deviation formula composition dbe rdb score no nr id compound sample entry name z charge adduct species rt min');
+export const OTHER = words('df n m e norm rank possible unsaturation number cross best match abs absolute cps iso fit i equiv conf rule msigma mmu difference intensity intens int inten abund abundance rel relative ra height area counts ppm mda error err diff delta dev deviation formula composition dbe rdb score no nr id compound sample entry name z charge adduct species rt min');
 export const knownWord = (w: string): boolean => w === 'mz' || w === 'mass' || w === 'exact' || w === 'monoisotopic' || w === 'accurate' || CALC.has(w) || MEAS.has(w) || EXP.has(w) || BESIDE.has(w) || OTHER.has(w) || /^\d+$/.test(w);
 /** Whether every word of a header line of single spaces is known, but for those not beside a mass's name: only then does the order of its names say which number is which. */
 export function allKnown(line: string): boolean {
@@ -83,7 +85,7 @@ const MEAS_AFTER = /^\s?(?:\(\s?(?:found|meas(?:ured|\.)|observed|obsd\.?)\s?\)|
 export function provenLabel(before: string, after: string): 'meas' | 'soft' | null {
   // ("166.0871 (found), ": the word of the number before)
   const text = before.slice(-200).replace(/^\s?\([a-z.\s]{1,20}\)(?=\s*(?:[,;]|and|vs))/i, '');
-  if (/\b(?:not|none|never|no(?!\.?\s*\d))(?![a-z])/i.test(text)) return null;
+  if (/\b(?:not|none|never|no(?!\.?\s*[\d:#=]|\.))(?![a-z])/i.test(text)) return null;
   // (a formula says nothing: "C9H12NO2")
   const all = headingWords(text.replace(/\b(?=[A-Za-z]*\d)(?:[A-Z][a-z]?\d*){2,}/g, ' ')), after1 = MEAS_AFTER.test(after) ? 'meas' : null;
   let k = all.length - 1;

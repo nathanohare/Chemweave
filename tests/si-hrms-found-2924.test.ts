@@ -191,4 +191,26 @@ describe('a value is filled in only from a shape that surely says it was measure
     for (const [t, want] of [[`m/z,Intensity\n150.1000,900\nPage 2\n${c},90\n`, c], [`m/z,Intensity\n150.1000,900\nCompound 3a\n${c},90\n`, c], [`Found m/z,Calc. m/z\n300.1239,300.1234\nPage 2\n${c},${c}\n`, c], [`Exp.,Calc. m/z,Found m/z\n1,${c},${f}\n`, f], [`Exp.,m/z,Calc. m/z\n1,${c},${c}\n`, c], [`Calcd,Found\nm/z,m/z\n${c},${c}\n`, c]]) expect(await filled(t, 'a.csv'), JSON.stringify(t)).toBe(want);
     for (const t of [`Found (ESI, positive) ${c}`, `Calc'd ${c}; found ${c}`, `[M]+ calcd ${c}, found ${c}`]) expect(await filled(t), t).toBe(c);
   });
+  it('not from a pair of words before a pair of numbers, a calculated list, or a title that also has "found"', async () => {
+    const texts: [string, string][] = [
+      ...['HRMS (ESI) calcd, found: @, #', 'Calcd; Found: @; #', 'm/z (calcd, found) @, #', 'HRMS (calcd., found) m/z: @, #', 'HRMS calcd (found) @ (#)', 'calcd and (found): @ (#)', 'HRMS calcd | found: @ | #', 'HRMS: calculated, measured: @, #', 'Exact mass, found: @, #', 'Found: C9H12NO2, @', 'Observed ion: C9H12NO2 @', 'Found: @ (simulated)', 'm/z: @ (100.0%), 167.0896 (9.7%)'].map((t): [string, string] => [`${t.replace('@', c).replace('#', f)}\n`, 'a.txt']),
+      ...['Exact mass', 'Target m/z', 'Calculated monoisotopic m/z', 'Generated peaks', 'In silico spectrum', 'Ideal distribution for C9H12NO2', 'C9H12NO2+'].flatMap((h) => [' ', '  ', '\t'].map((sep): [string, string] => [`${h}\n${c}${sep}100\n167.0896${sep}10\n`, 'a.txt'])),
+      [`Calculated spectrum\nPeaks found: 2\nm/z,Intensity\n${c},100\n167.0896,10\n`, 'a.csv'], [`Formula,m/z,Abundance\nC9H12NO2,${c},100\n`, 'a.csv'], [`Species    m/z    Abundance\n[M+H]+    ${c}    100\n`, 'a.txt'], [`m/z,abundance,13C,2H\n${c},100,0,0\n167.0896,10,1,0\n`, 'a.csv'], [`Precursor m/z,Intensity\n${c},900\n`, 'a.csv'],
+    ];
+    const bad: string[] = [];
+    for (const [t, name] of texts) { const got = await filled(t, name); if (got === c) bad.push(JSON.stringify(t)); }
+    none(bad);
+  });
+  it('and the tables programs print, their settings, units and rows with no value still give the measured one', async () => {
+    const texts: [string, string][] = [
+      ['Meas. m/z # Ion Formula m/z err [ppm] mSigma rdb e\u00af Conf N-Rule\n@ 1 C9H12NO2 @ 0.0 1.2 4.5 even ok\n', 'a.txt'], ['Mass Calc. Mass mDa PPM DBE i-FIT Norm Conf(%) Formula\n@ @ 0.0 0.0 4.5 50.1 0.1 99.0 C9 H12 N O2\n', 'a.txt'],
+      ['Rank Score Formula (M) Ion Meas. m/z Pred. m/z Df (mDa) Df (ppm) Iso DBE\n1 99.1 C9 H11 N O2 [M+H]+ @ @ 0.0 0.0 98.1 5.0\n', 'a.txt'], ['Mass Intensity Calc. Mass Mass Difference (mmu) Mass Difference (ppm) Possible Formula Unsaturation Number\n@ 4523 @ 0.0 0.0 C9 H12 N O2 4.5\n', 'a.txt'],
+      ['Reference: Example 123\nMethod: ESI_pos_standard.m\nComputer: Example\nm/z\tIntensity\n@\t452389\n167.0896\t45238\n', 'a.txt'], ['Mass/Charge, Da\tIntensity, cps\n@\t452389\n167.0896\t45238\n', 'a.txt'], ['m/z\tAbsolute Intensity\tRelative Intensity\n@\t4523.891\t100.00\n167.0896\t452.112\t9.99\n', 'a.txt'],
+      ['Component name\tNeutral mass (Da)\tObserved neutral mass (Da)\tObserved m/z\tMass error (mDa)\n3a\t165.0790\t165.0790\t@\t0.0\n', 'a.txt'], ['Calculated m/z,Found m/z\n(Da),(Da)\n@,@\n', 'a.csv'], ['Ion,Calculated m/z,Found m/z\n[M+Na]+,n.d.,n.d.\n[M+H]+,@,@\n', 'a.csv'],
+      ['Sample no: 5  Found: @\n', 'a.txt'], ['Notebook no: AB-5, HRMS found @\n', 'a.txt'], ['calcd @, found MH+ @\n', 'a.txt'], ['Calcd for M+H: @; Found M+H: @\n', 'a.txt'],
+    ];
+    const bad: string[] = [];
+    for (const [t, name] of texts) { const got = await filled(t.replaceAll('@', c), name); if (got !== c) bad.push(`${JSON.stringify(t)}: ${got}`); }
+    none(bad);
+  });
 });
