@@ -12,7 +12,7 @@ import type { Measure } from '../editor/arrange';
 import { ROLE_LISTS } from './gone-atoms';
 import { atomsShiftedBy, moveItemShape, arrowFrame, inFrame, interpretArrow, isStep, rolesOf, itemFinder, schemeItems, type Item, isShownStep, rowBelow } from './reaction';
 import { arrowTextRefs, isLockedItem, labelsOf, lockedParts, spacing, fittedLength, prefsOf, withSchemePrefs, type SchemePrefs } from './scheme-layout';
-import { moveShapesRound, moveTextBeside, mostRoom, mostStackRoom, outerBox, reachRound, shapesRound, textBeside } from './scheme-shapes';
+import { allStepBoxes, joinedByPlus, moveShapesRound, moveTextBeside, mostRoom, mostStackRoom, outerBox, reachBoxes, reachRound, shapesRound, stepBoxMover, textBeside } from './scheme-shapes';
 import { focalPoint } from './focal';
 import { smallHead } from './mechanism';
 import { figureHeld } from '../editor/frames';
@@ -87,6 +87,8 @@ export interface SchemeShape {
   closed: boolean;
   /** Captions in the selection that belong to no step (a catalyst's name, for a cycle's middle). */
   loose: Item[];
+  /** The + signs that no step reads as its own: between two reagents over an arrow, perhaps (joinedByPlus). */
+  plusses: Item[];
   labels: Map<Item, Item[]>;
 }
 
@@ -255,6 +257,8 @@ export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
 
   // (with the room for a box or brackets drawn round a structure, which go with it: as much on both sides, so the structures and not the boxes line up)
   const round = shapesRound(doc, items), reach = reachRound(doc, m, items, round, textBeside(doc, items, round)), most = mostRoom(bond, spacing(bond).gap);
+  // (and for a box round the reagents of a step)
+  reachBoxes(doc, items, allStepBoxes(doc, items, round), reach);
   if (reach.size) for (const n of nodes) {
     const o = n.items.map((it) => outerBox(it.box, reach.get(it.ref))).reduce(union), b = n.box;
     const x = Math.min(most, Math.max(b.x1 - o.x1, o.x2 - b.x2, 0)), y = Math.min(most, Math.max(b.y1 - o.y1, o.y2 - b.y2, 0));
@@ -274,7 +278,7 @@ export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
   }
 
   const { path, closed } = chainOf(nodes.length, links, reading.map((it) => nodeOf.get(it)!), nodes, doc.style.bondLength);
-  return { nodes, links, path, closed, loose, labels };
+  return { nodes, links, path, closed, loose, plusses: items.filter((it) => it.plus && !used.has(it) && !out.has(it)), labels };
 }
 
 const uniq = (xs: (Item | undefined)[]): Item[] => [...new Set(xs.filter((x): x is Item => !!x))];
@@ -506,8 +510,13 @@ class Layout {
   /** How wide a link's conditions are along an arrow along `u` (the widest of them). */
   private textWidth(l: Link, u: Vec): number {
     let widest = 0;
-    for (const it of [...l.above, ...l.inside, ...l.below]) widest = Math.max(widest, Math.abs(u.x) * width(it.box) + Math.abs(u.y) * height(it.box));
+    for (const { box } of this.lines([...l.above, ...l.inside, ...l.below])) widest = Math.max(widest, Math.abs(u.x) * width(box) + Math.abs(u.y) * height(box));
     return widest;
+  }
+
+  /** What goes by an arrow, in the lines it is stacked in: reagents with a + between them stay on one. */
+  private lines(its: Item[]): { its: Item[]; box: Rect }[] {
+    return joinedByPlus(its, this.sh.plusses, this.bond).map((line) => ({ its: line, box: line.map((it) => it.box).reduce(union) }));
   }
 
   /** Length of a straight arrow along `u` that fits its conditions. */
@@ -523,9 +532,9 @@ class Layout {
 
   /** How far a link's conditions reach out on each side of a straight arrow along `u`. */
   private reach(l: Link, u: Vec): { above: number; below: number } {
-    const across = (it: Item) => Math.abs(u.y) * width(it.box) + Math.abs(u.x) * height(it.box);
+    const across = ({ box }: { box: Rect }) => Math.abs(u.y) * width(box) + Math.abs(u.x) * height(box);
     const sp = spacing(this.bond);
-    const stack = (its: Item[], gap: number) => (its.length ? gap + its.reduce((s, it) => s + across(it), 0) + (its.length - 1) * sp.stack : 0);
+    const stack = (its: Item[], gap: number) => { const ls = this.lines(its); return ls.length ? gap + ls.reduce((s, x) => s + across(x), 0) + (ls.length - 1) * sp.stack : 0; };
     return { above: stack(l.above, sp.conditions), below: stack([...l.inside, ...l.below], sp.conditionsBelow) };
   }
 
@@ -539,11 +548,11 @@ class Layout {
     const pt = (t: number, s: number) => add(f.tail, add(mul(f.u, t), mul(f.n, s)));
     const stackUp = (its: Item[], sign: 1 | -1) => {
       let cursor = sign > 0 ? spacing(this.bond).conditions : spacing(this.bond).conditionsBelow;
-      for (const it of its) {
-        const q = inFrame(f, it.box);
+      for (const line of this.lines(its)) {
+        const q = inFrame(f, line.box);
         const d = sign > 0 ? cursor - q.s1 : -cursor - q.s2;
         const target = pt(f.length / 2 - (q.t1 + q.t2) / 2, d);
-        this.putText(it, sub(target, f.tail));
+        for (const it of line.its) this.putText(it, sub(target, f.tail));
         cursor += q.s2 - q.s1 + spacing(this.bond).stack;
       }
     };
@@ -1144,6 +1153,7 @@ export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'A
     const find = itemFinder(items);
     // (each structure with its repeat brackets, and with the brackets or box drawn round it)
     const move = structureMover(doc), round = shapesRound(doc, items), beside = textBeside(doc, items, round);
+    const moveBoxes = stepBoxMover(doc, items, round);
     // (text beside a box goes where the box goes, not to a place of its own as a loose thing of the scheme)
     const withBox = new Set([...beside].flatMap(([ref, ids]) => (plan.shifts.has(ref) ? ids.map((id) => 'c' + id) : [])));
     for (const [ref, d] of plan.shifts) {
@@ -1157,6 +1167,7 @@ export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'A
       else if (it.caption !== undefined) { const c = doc.captions.get(it.caption)!; doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y }); }
       else if (it.shape !== undefined) moveItemShape(doc, it.shape, d, atomsShiftedBy(find, plan.shifts, d));
     }
+    moveBoxes(plan.shifts);
     const lw = doc.style.lineWidth;
     const first = plan.like !== undefined ? doc.arrows.get(plan.like) : undefined;
     // (an equilibrium's two shafts too, and pointing forward even when the first arrow was drawn

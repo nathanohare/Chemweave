@@ -505,7 +505,7 @@ export class AnimateDialog {
     let hover: { side: 'A' | 'B'; key: string } | null = null;
     const pane = this.pairPane;
     pane.replaceChildren();
-    const introText = `Click an atom on the left, then its match on the right; click a paired atom again to unpair it.${base.large ? '' : ' Unpaired atoms are matched automatically unless you check the box.'} Red bonds break, green bonds form. Blue: your pairs; gray: automatic; orange: unmatched; light gray: a by-product that fades out.`;
+    const introText = `Click an atom on the left, then its match on the right; click a paired atom again to unpair it. Unpaired atoms are matched automatically unless you check the box or the structures have too many atoms. Red bonds break, green bonds form. Blue: your pairs; gray: automatic; orange: unmatched; light gray: a by-product that fades out.`;
     const row = el('div', 'animate-pair-canvases');
     const cA = el('canvas', 'animate-pair-canvas');
     const cB = el('canvas', 'animate-pair-canvas');
@@ -536,6 +536,9 @@ export class AnimateDialog {
     addInfo(slideName, 'A double bond that moves to a neighboring bond during the step, such as C=C becoming C=O when an enol turns into a ketone. Type the bond it leaves, then the bond it moves to, in the starting structure\'s numbers: 7-8>4-7. Separate several with commas.');
     const facts = el('p', 'animate-step-facts');
     const err = el('p', 'animate-error');
+    // (shown as the pairing now is: with only the pairs chosen, nothing is left to be paired automatically)
+    const tooMany = el('p', 'animate-error', 'These structures have too many atoms to be paired automatically. Only the pairs you choose here move; the other atoms fade.');
+    let large = !!base.large;
     const actions = el('div', 'ask-buttons');
     const clear = button('Clear My Pairs');
     const cancel = button('Cancel');
@@ -543,7 +546,7 @@ export class AnimateDialog {
       : keepsMorph(this.plan, i) ? 'Kept with the structure after the equivalency sign when the drawing is saved' : 'These structures have no arrow between them, so the pairing lasts while this window is open');
     save.classList.add('primary');
     actions.append(clear, el('span', 'spacer'), cancel, save);
-    pane.append(withInfo(el('h3', undefined, this.steps.length > 1 ? `Pairing for step ${i + 1}` : 'Pairing'), introText), row, exactRow, shiftRow, slideRow, ...(base.large ? [el('p', 'animate-error', 'These structures have too many atoms to be paired automatically. Only the pairs you choose here move; the other atoms fade.')] : []), facts, err, actions);
+    pane.append(withInfo(el('h3', undefined, this.steps.length > 1 ? `Pairing for step ${i + 1}` : 'Pairing'), introText), row, exactRow, shiftRow, slideRow, facts, err, actions);
     this.previewPane.hidden = true;
     this.side.hidden = true;
     pane.hidden = false;
@@ -626,6 +629,9 @@ export class AnimateDialog {
         if (say === null) throw e;
         err.textContent = say;
       }
+      // (also where the pairing as it is can't be made: whatever was found last, with only the pairs chosen nothing is paired automatically)
+      large ||= !!map.large;
+      if (large && !(exact.checked && m.pairs?.length)) facts.before(tooMany); else tooMany.remove();
       const sm = paired();
       const n = (k: string) => nn(Number(k));
       const bt = (l: [string, string][]) => (l.length ? l.map(([a, b]) => `${n(a)}–${n(b)}`).join(', ') : 'none');

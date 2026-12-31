@@ -75,6 +75,8 @@ class DropBox {
     }, true);
     window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !this.pop.hidden && !keyForWindowOver(e, this.pop)) this.close(); });
     window.addEventListener('resize', () => { if (!this.pop.hidden) this.place(); });
+    // (a list that grows while it is open, as the analysis comes in, stays above the window's bottom edge)
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => { if (!this.pop.hidden) this.place(); }).observe(this.pop);
   }
 
   open(): void {
