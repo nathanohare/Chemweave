@@ -11639,7 +11639,7 @@ export class Editor {
     // (on a slide, lines spaced as PowerPoint spaces them, as they are drawn)
     const lines = this.r.slideLines();
     const initial = c
-      ? { runs: applyBase(c.runs, base), paras: c.paras, justify: c.justify, wrap: c.wrap, width: c.width, lineHeight: c.lineHeight, lineSpacing: c.lineSpacing, cols: c.cols, colGap: c.colGap, boxH: c.boxH, inBox: c.inBox, fit: c.fit, ...lines }
+      ? { runs: applyBase(c.runs, base), paras: c.paras, justify: c.justify, wrap: c.wrap, width: c.width, lineHeight: c.lineHeight, lineSpacing: c.lineSpacing, cols: c.cols, colGap: c.colGap, boxH: c.boxH, inBox: c.inBox, fit: c.fit, ph: c.ph, dir: c.dir, ...lines }
       : { runs: [], justify: opts?.justify ?? 'left' as const, wrap, ...lines };
     const ed = new CaptionEditor(host, at, initial, defaults, (res) => {
       if (this.captionEd === ed) { this.captionEd = null; this.captionEdId = null; }
