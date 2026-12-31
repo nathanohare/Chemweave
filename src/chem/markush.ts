@@ -9,6 +9,7 @@ import { fillLabels, rGroupsOf } from './rgroup';
 import { graftGroup, isDrawnGroup, OWN_FIELDS, settleGroupFlags, type DrawnGroup, type GroupValue, type PutGroup } from './rgroup-draw';
 import { toMolfile, type MolExport } from './molfile';
 import { anyGroupNames, isElementList } from './labels';
+import { wholeByText } from './label-respell';
 import { readSpecies } from './species';
 import { elementNumber, hasImplicitH, implicitHydrogens, isMetal, statedH } from './elements';
 import { structureBox } from '../editor/attached';
@@ -52,6 +53,8 @@ export function genericNamesOf(doc: Doc, atomIds: Iterable<number>): string[] {
     if (!a) continue;
     const names = anyGroupNames(a);
     if (names.length && a.label && !a.group && !(doc.adj.get(id)?.length) && readSpecies(a.label)) continue;
+    // (nor a salt or a solvent read whole by its text, TBA2PdCl4 or GLYME: its letters A, E, G, L and M are no groups; an R or an X in it still is)
+    if (names.length && a.label && !a.group && !doc.adj.get(id)?.length && names.every((t) => /^[AEGLMQ]$/.test(t)) && (/^glyme$/i.test(a.label) || wholeByText(a.label))) continue;
     for (const t of names) groups.add(t);
   }
   // (one spelling for each list: [Cl,Br], [Cl, Br] and [Br, Cl] are the same choice, named once,

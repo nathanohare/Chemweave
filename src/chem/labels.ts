@@ -72,7 +72,7 @@ export const NICKNAMES: Record<string, string> = Object.assign(Object.create(nul
   IPr: '[C]1N(c2c(C(C)C)cccc2C(C)C)C=CN1c1c(C(C)C)cccc1C(C)C', SIPr: '[C]1N(c2c(C(C)C)cccc2C(C)C)CCN1c1c(C(C)C)cccc1C(C)C',
   // π ligands and anionic ones
   'Cp*': 'C1(C)C(C)=C(C)C(C)=C1C', C5Me5: 'C1(C)C(C)=C(C)C(C)=C1C', Ind: 'C1C=Cc2ccccc12', COD: 'C1=CCCC=CCC1', 'η2-C2D4': 'C([2H])([2H])=C([2H])[2H]', 'η2-C2F4': 'FC(F)=C(F)F', NBD: 'C1=CC2C=CC1C2',
-  dba: 'O=C(C=Cc1ccccc1)C=Cc1ccccc1', 'p-cymene': 'c1cc(C(C)C)ccc1C', C6Me6: 'c1(C)c(C)c(C)c(C)c(C)c1C',
+  dba: 'O=C(C=Cc1ccccc1)C=Cc1ccccc1', 'p-cymene': 'c1cc(C(C)C)ccc1C', C6Me6: 'c1(C)c(C)c(C)c(C)c(C)c1C', 'η6-benzene': 'c1ccccc1', 'η6-toluene': 'c1ccccc1C', 'η6-mesitylene': 'c1c(C)cc(C)cc1C', 'η6-hexamethylbenzene': 'c1(C)c(C)c(C)c(C)c(C)c1C',
   acac: 'OC(C)=CC(C)=O', hfac: 'OC(C(F)(F)F)=CC(C(F)(F)F)=O', OPiv: 'OC(=O)C(C)(C)C', TFA: 'OC(=O)C(F)(F)F', OTFA: 'OC(=O)C(F)(F)F',
   // groups on phosphorus in the Ligand Library's drawings (P(3,5-Xyl)2 on Xyl-BINAP, PAd2, P(DTBM)2)
   Ad: 'C12CC3CC(CC(C3)C1)C2', '3,5-Xyl': 'c1cc(C)cc(C)c1', DTBM: 'c1cc(C(C)(C)C)c(OC)c(C(C)(C)C)c1',
@@ -90,7 +90,7 @@ export const NICKNAMES: Record<string, string> = Object.assign(Object.create(nul
  */
 const L_LIGANDS: Set<string> = new Set(['CO', 'OC', 'THF', 'DMF', 'DMSO', 'Et2O', 'DME', 'MeCN', 'NCMe', 'NCEt', 'NCiPr', 'NCtBu', 'NCCD3', 'NCBn', 'HMPA', 'PhCN', 'PPh3', 'PCy3', 'PMe3', 'PEt3', 'PtBu3', 'PnBu3',
   'dppm', 'dppe', 'dppp', 'dppb', 'BINAP', 'binap', 'Xantphos', 'XPhos', 'SPhos', 'RuPhos', 'JohnPhos', 'DavePhos', 'py', 'bpy', 'bipy',
-  'phen', 'tmeda', 'TMEDA', 'en', 'IMes', 'SIMes', 'IPr', 'SIPr', 'COD', 'NBD', 'η2-C2H4', 'η2-C2D4', 'η2-C2F4', 'κN-HCN', 'κN-C5H11N', 'κN-C4H9N', 'dba', 'p-cymene', 'C6Me6']);
+  'phen', 'tmeda', 'TMEDA', 'en', 'IMes', 'SIMes', 'IPr', 'SIPr', 'COD', 'NBD', 'η2-C2H4', 'η2-C2D4', 'η2-C2F4', 'κN-HCN', 'κN-C5H11N', 'κN-C4H9N', 'dba', 'p-cymene', 'C6Me6', 'η6-benzene', 'η6-toluene', 'η6-mesitylene', 'η6-hexamethylbenzene']);
 // and the Ligand Library's neutral ligands (dppf, dtbbpy, IPr*, 18-crown-6)
 for (const lig of LIGANDS) if (!lig.x) for (const a of lig.abbr) L_LIGANDS.add(a);
 // and those written with the two acid hydrogens they would give up (H2salen, H2TPP)
@@ -7189,9 +7189,10 @@ function spelledAgain(label: string, ext: number, charge: number, link: boolean)
     const own = buildLabel(unit, 0), g = own.g, metals = g?.atoms.filter((a) => !a.dummy && isMetal(a.z)) ?? [];
     // (halves with no halide or the like to share are held by a bond between their metals: Co2(CO)8, Mn2(CO)10, [CpFe(CO)2]2)
     const bond = !shares(unit) && !GROUP_13.has(metals[0]?.z);
-    if (g && !own.over.length && g.atoms.length * 2 <= MAX_LABEL_ATOMS && metals.length === 1 && (dBlock(metals[0].z) || (GROUP_13.has(metals[0].z) && !/CO|cod|nbd|NBD/.test(unit))) && g.atoms.length > 1 && g.atoms.every((a) => !a.dummy)) {
+    // (the ring carbon of hexamethylbenzene by which a label joins its arene is not over its valence: the ring's pairs hold the metal)
+    if (g && own.over.every((o) => o.atom !== undefined && g.atoms[o.atom]?.aromatic && unit.includes('η6')) && g.atoms.length * 2 <= MAX_LABEL_ATOMS && metals.length === 1 && (dBlock(metals[0].z) || (GROUP_13.has(metals[0].z) && !/CO|cod|nbd|NBD/.test(unit))) && g.atoms.length > 1 && g.atoms.every((a) => !a.dummy)) {
       const n = g.atoms.length, m = g.atoms.indexOf(metals[0]);
-      return { ...own, g: { atoms: [...g.atoms, ...g.atoms].map((a) => ({ ...a })), bonds: [...g.bonds, ...g.bonds.map((b) => ({ ...b, a: b.a + n, b: b.b + n })), ...(bond ? [{ a: m, b: m + n, order: 1 as const }] : [])] }, pos: undefined, written: undefined, salt: undefined };
+      return { ...own, g: { atoms: [...g.atoms, ...g.atoms].map((a) => ({ ...a })), bonds: [...g.bonds, ...g.bonds.map((b) => ({ ...b, a: b.a + n, b: b.b + n })), ...(bond ? [{ a: m, b: m + n, order: 1 as const }] : [])] }, over: [], pos: undefined, written: undefined, salt: undefined };
     }
   }
   // (two cyanides or two azides, one on each side of the metal: NCZnCN and N3PdN3)
@@ -7230,14 +7231,17 @@ export function halfOfDimer(label: string): string | null {
   const two = /^(?:\((.{3,60})\)|\[(.{3,60})\])2$/.exec(label), unit = two?.[1] ?? two?.[2];
   // (and aluminum's, gallium's and indium's halides, Al2Cl6, each half with a halide to share, and trimethylaluminum's, Al2Me6: Greenwood and
   // Earnshaw, Chemistry of the Elements, 2nd ed., 1997, §§7.3.1 and 7.3.3)
-  const plain = /^(?:(Al|Ga|In)2(Cl|Br|I)6|(Al)2(Me|Et|\((?:CH3|Me|Et)\))6)$/.exec(label);
+  const plain = /^(?:(Al|Ga|In|Fe|Au)2(Cl|Br|I)6|(Al)2(Me|Et|\((?:CH3|Me|Et)\))6)$/.exec(label);
   if (plain) return `${plain[1] ?? plain[3]}${plain[2] ?? plain[4]}3`;
+  // (and the alkylaluminum halides', Al2Me4Cl2 and Al2Et2Cl4)
+  const mixed = /^Al2(Me|Et|\((?:CH3|Me|Et)\))(4(?:Cl|Br|I)2|2(?:Cl|Br|I)4)$/.exec(label.replace(/^Al2((?:Cl|Br|I)[24])((?:Me|Et)[24])$/, 'Al2$2$1'));
+  if (mixed) return `Al${mixed[1]}${mixed[2][0] === '4' ? '2' : ''}${mixed[2].slice(1, -1)}${mixed[2][0] === '4' ? '' : '2'}`;
   // (typed as two halves too, (AlCl3)2, (Me2AlCl)2 or (AlEtCl2)2: a metal with three groups)
   if (unit && /^(?:(?:Me|Et|Ph|iBu|\(CH3\)|Cl|Br|I)[23]?)*(?:Al|Ga|In)(?:(?:Me|Et|Ph|iBu|\(CH3\)|Cl|Br|I)[23]?)*$/.test(unit)
     && [...unit.matchAll(/(?:Me|Et|Ph|iBu|\(CH3\)|Cl|Br|I(?!n))([23]?)/g)].reduce((n, m) => n + Number(m[1] || 1), 0) === 3) return unit;
-  if (!unit || !holdsMetal(unit) || !/\(?CO\)?(?!D)|Cp|C\d?H|allyl|cymene|cod|COD|nbd|NBD|^(?:Pd|Cu)\((?:OAc|OPiv|TFA|O2C(?:Me|CH3|CF3|tBu))\)2$/.test(unit) || !inOnePair(label)) return null;
+  if (!unit || !holdsMetal(unit) || !/\(?CO\)?(?!D)|Cp|C\d?H|C6Me6|allyl|cymene|η6|cod|COD|nbd|NBD|^(?:Pd|Cu)\((?:OAc|OPiv|TFA|O2C(?:Me|CH3|CF3|tBu))\)2$/.test(unit) || !inOnePair(label)) return null;
   if (shares(unit)) {
-    if (/Cp|C\d?H/.test(unit) || !/\((?:CO|OC)\)/.test(unit)) return unit;
+    if (/Cp|C\d?H|C6Me6/.test(unit) || !/\((?:CO|OC)\)/.test(unit)) return unit;
     const halides = halidesOnMetal(unit);
     if (halides > 2) return null;
     // (carbonyls and halides alone, each half with one bridge's three electrons: an odd number is an ion short of its sign too, [Rh(CO)2I2]−, 17 where [Rh(CO)2Cl]2 has 16)
@@ -7544,13 +7548,18 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
     }
   }
   // (TBACl or TBAPF6, tetrabutylammonium's, where it isn't read as that salt: no tritium on a boron)
-  if (/^\(?TBA/.test(label) && !NICKNAMES[label]) return r;
+  if (/^\(?TBA/.test(label) && !NICKNAMES[label] && (ext || charge || !(respelled(label) ?? plainSalt(label)))) return charge ? { ...r, chargedSalt: true } : r;
   const spelled = mass || NICKNAMES[label] ? null : respelledChalcogen(label, ext, charge);
   if (spelled) return { ...readLabel(spelled, ext, charge, 0, link), pos: undefined };
   // (a ring closed on (CH2O)2, (CH2O)2PPh or (CH2O)2CMe2, is not a chain of two links)
   if (!ext && /^\(CH2(?:O|S|Se)\)[2-9](?:P(?![a-z]|MB)|B(?![a-z])|C(?=[MEP][a-z]\d|=|\(|H(?![23]))|S(?![a-z]|EM)|Si)/.test(label)) return r;
   // (a sulfone or sulfuryl halide on its own with its oxygens first, O2SMe2 or O2SCl2: as SO2Me2)
   if (!ext && !charge && !mass && !NICKNAMES[label] && /^O2S(?:(?:Me|Et|Ph|Bn|Cl|F|Br|CF3|OMe|OEt|OPh|NMe2)2|\((?:Me|Et|Ph|Bn|CF3|CH3|C6H5|OMe|OEt|OPh|OH|NH2|NMe2|NEt2)\)2)$/.test(label)) return { ...readLabel(`SO2${label.slice(3)}`, 0, 0, 0, link), pos: undefined };
+  // (glyme in capitals, no yttrium)
+  if (!mass && !NICKNAMES[label] && /^(?:GLYME|Glyme)$/.test(label)) return { ...readLabel('glyme', ext, charge, 0, link), pos: undefined };
+  // (a methylidene before its metal's ring, (CH2)CpFe(CO)2: on the metal, not on the ring)
+  const methylidene = ext || mass || NICKNAMES[label] ? null : /^\(CH2\)(Cp\*?(?:Fe|Ru|Os|Mn|Re|Mo|W))(?=\()/.exec(label);
+  if (methylidene) return { ...readLabel(`${methylidene[1]}(=CH2)${label.slice(methylidene[0].length)}`, 0, charge, 0, link), pos: undefined };
   const byIon = porphyrinSalt(label);
   if (byIon) return { ...readLabel(byIon, ext, charge, mass, link), pos: undefined };
   if (otherTmp(label)) return r;
@@ -7641,6 +7650,8 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
   }
   if (!ext && !mass && !NICKNAMES[label]) {
     const other = respelled(label), salt = plainSalt(label), borate = borateSalt(label);
+    // (a sulfone or sulfonamide has no charge to take)
+    if (other && charge && label.startsWith('O2S')) return { ...r, chargedSalt: true };
     if (other) return { ...readLabel(other, 0, charge, 0, link), pos: undefined };
     // (a salt with a charge of its own beside it, CaC2 with 2+, or two ureas' worth of N and CO, is no compound its text tells)
     if ((charge && (salt || borate)) || label === '(MeNCO)2') return r;
@@ -8806,6 +8817,9 @@ export function atomLabelGraph(a: { label?: string | null; group?: string; charg
   // (a metal's oxides and ligands with a charge beside them, before the − is taken for one on an oxygen)
   const oxides = a.label && a.charge ? oxideIon(a.label, a.charge, ext) : null;
   if (oxides) return oxides;
+  // (a metal's hydride with its charge set beside it, ReH9 with 2−, FeH6 with 4− or AlH6 with 3−: with its hydrogens, as K2ReH9 is read)
+  const hydride = !ext && (a.charge ?? 0) < 0 && a.label && !NICKNAMES[a.label.trim()] ? /^\[?([A-Z][a-z]?)H([2-9])\]?$/.exec(a.label.trim()) : null, bare = hydride && elementNumber(hydride[1]);
+  if (hydride && bare && (dBlock(bare) || (hydride[1] === 'Al' && hydride[2] !== '4'))) return { atoms: [{ z: bare, charge: 0, aromatic: false, dummy: false, hCount: Number(hydride[2]) }], bonds: [] };
   // (a sulfinate's or phosphinate's − beside it, O2SPh and PhSO2: read from the O that takes it)
   // (a solvated alkali ion's + and a diazo anion's −, set beside the label: read with them, the charge the caller's to add)
   if ((a.charge === 1 || a.charge === -1) && a.label && !NICKNAMES[a.label] && (a.charge === 1 ? leadingMetal(a.label) !== null : a.label.includes('N2'))) { const g = chargedWhole(a.label, ext, a.charge); if (g !== undefined) return g; }
