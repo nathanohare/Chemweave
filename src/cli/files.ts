@@ -2,6 +2,7 @@
 // asked, never over the file being read (even when asked), each output name used once per run,
 // and the same rules for converting a file wherever the request came from.
 
+import { fitStem } from '../si/ids';
 import { readFile, writeFile, mkdir, realpath, stat, rename, unlink, open } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -108,7 +109,7 @@ export async function replaceFile(path: string, data: Uint8Array | string, move:
   const old = await stat(target).catch(() => null);
   if (!old || !old.isFile()) { await writeFile(target, data, { flag: 'w' }); return; }
   if (old.nlink > 1) { await writeInPlace(target, data, old); return; }
-  const temp = join(dirname(target), `.${basename(target).slice(0, 100)}.${randomBytes(8).toString('hex')}.tmp`);
+  const temp = join(dirname(target), `.${fitStem(basename(target).slice(0, 100), `..${'0'.repeat(16)}.tmp`)}.${randomBytes(8).toString('hex')}.tmp`);
   const mode = old.mode & 0o7777;
   let made = false;
   try {
