@@ -15,6 +15,7 @@ import { takesAction } from '../model';
 import { chemDrawSafeText } from '../richtext';
 import { colorChannels } from '../render/css-color';
 import { pinAxes } from './orbital-tag';
+import { cleanIgnored } from '../warnings/control';
 import { minOf } from './min-max';
 
 /** The tag's name. */
@@ -473,6 +474,7 @@ export function shapeMore(s: Shape, ref: RefOut): Record<string, unknown> | null
   if (s.name !== undefined) v.name = s.name;
   if (s.hidden) v.hidden = true;
   if (s.ignoreWarnings) v.ignoreWarnings = true;
+  if (s.ignored) v.ignored = s.ignored;
   // (a see-through outline: ChemDraw draws it solid)
   if (s.lineTransparency) v.lineTransparency = s.lineTransparency;
   // (what a click on a plain box or oval does in the slide show: a design shape's is in its own tag)
@@ -492,6 +494,8 @@ export function shapeMoreIn(s: Shape, v: Record<string, unknown>, ref: RefIn): v
   if (typeof v.name === 'string') s.name = v.name;
   if (v.hidden === true) s.hidden = true;
   if (v.ignoreWarnings === true) s.ignoreWarnings = true;
+  const ignored = cleanIgnored(v.ignored);
+  if (ignored) s.ignored = ignored;
   if (typeof v.lineTransparency === 'number' && v.lineTransparency > 0 && v.lineTransparency <= 1) s.lineTransparency = v.lineTransparency;
   const h = v.holder as { runs?: unknown } | undefined;
   if (h && typeof h === 'object') s.holder = runsOk(h.runs) ? { runs: h.runs } : {};

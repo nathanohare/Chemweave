@@ -95,7 +95,7 @@ import { cachedResult, problemsOf, type Finding as MsFinding } from '../si/ms-ch
 import { SiFrontPage } from './si-front';
 import { SiSchemePage } from './si-scheme';
 import { SiSpectraPage } from './si-spectra';
-import { caretPast, changeSelected, nextMisspelled, setSiDictionary, siSpellingProblem, spellerReady } from './si-spell';
+import { caretPast, changeSelected, nextMisspelled, recheckAll, setSiDictionary, setSiTypesOff, siSpellingProblem, spellerReady } from './si-spell';
 import { addDictionaryWord, dictionaryWords } from '../si/dictionary';
 import { typingPrefs } from '../text/typing';
 import { editReference } from './references-dialog';
@@ -116,6 +116,10 @@ import { chargeAtEnd, formulaCharacters } from '../chem/formula';
 import { addInfo, infoIcon } from './info-tip';
 import { computeLabels, type SiLabels } from '../si/labels';
 import { projectWarnings, type ProjectWarning } from '../si/project-warnings';
+import { siShown, siTypesOff } from '../si/warning-types';
+import { siIgnored, siWarnings, type AnyWarning, type WarningsApp } from './si-warnings';
+import { hiddenText, offTypes, typeName, warningMenu, type WarningsHost } from './warnings-view';
+import { warningType } from '../warnings/types';
 import { openTrash } from './si-trash';
 import { compoundsUnder } from '../si/trash';
 import { saveSnapshot } from '../si/snapshot';
@@ -156,6 +160,8 @@ export interface SiModeHost {
   flash(msg: string, ms?: number): void;
   /** The status bar's text. */
   hint(text: string): void;
+  /** What the shared warnings do outside the project (Settings ▸ Warnings, Review Warnings), and that the project's warnings may have changed. */
+  warnings?(): (WarningsApp & { changed(): void }) | undefined;
   /** The tab's name or marks changed. */
   changed(): void;
   /** A change to a project could not be written to its folder, and its tab was left: the project is unsaved until it is. */
@@ -699,7 +705,8 @@ const RIBBON = `
       </div>
     </div><div class="rb-label">Changes</div></div>
     <div class="rb-group"><div class="rb-row">
-      <button class="rb-big" data-si="warnings" data-ic="check-structure" title="Every automatic warning in the project (HRMS, NMR, yields, spectra, IDs), by compound: dismiss or restore them"><span class="rb-icon">⚠</span>Warnings</button>
+      <button class="rb-big" data-si="warnings" data-ic="check-structure" title="Every automatic warning in the project (HRMS, NMR, yields, spectra, IDs), by compound: ignore, restore or turn off"><span class="rb-icon">⚠</span>Warnings</button>
+      <button class="rb-big" data-si="review-warnings" data-ic="review-warnings" title="Review Warnings: go through them one at a time: ignore each, or turn that type off"><span class="rb-icon">⚠</span>Review Warnings</button>
       <button class="rb-big" data-si="manuscript-check" data-ic="si-check" title="Manuscript Check: compare the manuscript (Word or PDF) with the SI: compounds missing from the SI, and yields, ee and dr that differ"><span class="rb-icon">⇄</span>Manuscript Check</button>
     </div><div class="rb-label">Checks</div></div>
   </div>
@@ -2610,6 +2617,7 @@ export class SiMode {
     }
     this.shownKey = '';
     this.refresh();
+    setSiTypesOff(this.project ? siTypesOff(this.project.settings) : undefined);
     void this.loadDictionary();
     // (what could not be written as this tab was left)
     const p = this.tab.si!, k = this.kept(p);
@@ -3034,7 +3042,7 @@ export class SiMode {
     const p = tab.si!;
     const k = p.completion(c);
     let warnings: SiWarning[] = [];
-    try { warnings = allWarnings(p, c, report, facts, this.kept(p).reportMatches.get(c.id) ?? null, this.kept(p).labels, typed).filter((w) => !isDismissed(c, w)); } catch { /* (shown as none) */ }
+    try { warnings = allWarnings(p, c, report, facts, this.kept(p).reportMatches.get(c.id) ?? null, this.kept(p).labels, typed).filter((w) => siShown(w, 'list', siTypesOff(p.settings)) && !isDismissed(c, w)); } catch { /* (shown as none) */ }
     const v = valuesOf(c);
     // (only fields on the compound's page: a removed one isn't in the SI)
     const on = new Set(fieldKeys(c));
@@ -3126,39 +3134,89 @@ export class SiMode {
     if (c) k.mols.delete(c.id); else { k.mols.clear(); k.reportData.clear(); k.reportMatches.clear(); this.forgetThumbs(p); }
   }
 
-  private activeWarnings(c: SiCompound): SiWarning[] { return (this.warnings.get(c.id) ?? []).filter((w) => !isDismissed(c, w)); }
+  /** What a compound's pages, the tree and the counts show: not the ignored ones, nor those of types that aren't listed. */
+  private activeWarnings(c: SiCompound): SiWarning[] {
+    const all = this.warnings.get(c.id);
+    if (!all?.length) return [];
+    const off = siTypesOff(this.project!.settings);
+    return all.filter((w) => siShown(w, 'list', off) && !isDismissed(c, w));
+  }
+  /** The project's own, likewise. */
+  private get activeProjectWarnings(): ProjectWarning[] {
+    const p = this.project, all = this.projectWarningsNow;
+    if (!p || !all.length) return [];
+    const off = siTypesOff(p.settings);
+    return all.filter((w) => siShown(w, 'list', off) && !siIgnored(p, { c: null, w }));
+  }
   private dismissedWarnings(c: SiCompound): SiWarning[] { return (this.warnings.get(c.id) ?? []).filter((w) => isDismissed(c, w)); }
   private factsOf(c: SiCompound, p: SiProject | null = this.project): MolFacts | null {
     const mol = (p ? this.kept(p).mols : this.mols).get(c.id);
     return mol === undefined ? null : this.facts.get(mol) ?? null;
   }
 
-  /** One warning: its text, and Dismiss… (or, dismissed, why and Restore). */
-  private warningLine(c: SiCompound, w: SiWarning, field = ''): HTMLElement {
-    const p = this.project!;
-    const dismissed = isDismissed(c, w);
-    const line = el('div', `si-warn${dismissed ? ' dismissed' : ''}`);
+  /** What is said of a warning in a list: its field first, where its words don't start with it. */
+  private warningText(x: AnyWarning): string {
+    const field = x.c ? this.fieldName(x.c, x.w.field) : '';
+    return (field && x.w.field !== ID_KEY && !x.w.message.toLowerCase().startsWith(field.toLowerCase()) ? field + ': ' : '') + x.w.message;
+  }
+
+  /** The project's warnings for the shared lists and Review Warnings. */
+  readonly warningsHost: WarningsHost = siWarnings({
+    project: () => this.project,
+    all: () => [...this.projectWarningsNow.map((w): AnyWarning => ({ c: null, w })), ...(this.project?.compounds ?? []).flatMap((c) => (this.warnings.get(c.id) ?? []).map((w): AnyWarning => ({ c, w })))],
+    where: (x) => { const at = x.c ? { id: this.idOf(x.c), name: compoundName(x.c) || 'unnamed compound' } : this.placeOf(x.w); return [at.id, at.name].filter(Boolean).join(' '); },
+    text: (x) => this.warningText(x),
+    goTo: (x) => { if (x.c) this.openAt(x.c, x.w.field === ID_KEY ? '' : x.w.field); else this.placeOf(x.w).open?.(); },
+    change: (label, f) => { const p = this.project; if (p) void this.act(() => f(p), true, undefined, undefined, label); },
+    reason: async (text) => (await ask('Ignore Warning', [{ name: 'reason', label: 'Why is this OK? (saved with the project)', value: '', placeholder: 'e.g. rotamers: two signals for one carbon' }], { ok: 'Ignore', lines: [[text, '']] }))?.reason,
+  }, { setOffEverywhere: (type, off) => this.host.warnings?.()?.setOffEverywhere(type, off), settings: () => this.host.warnings?.()?.settings(), review: () => this.host.warnings?.()?.review() });
+
+  /** The person's dictionary, or which text checks are on, changed: the underlines again. */
+  wordsChanged(): void { if (this.project) recheckAll(); }
+
+  /** Settings ▸ Warnings changed which types are listed. */
+  warningsChanged(): void {
+    if (!this.project) return;
+    setSiTypesOff(siTypesOff(this.project.settings));
+    this.renderTree();
+    this.paintWarnings();
+    this.status();
+    this.dashRedraw?.();
+    if (this.pick.kind === 'warnings') { this.shownKey = JSON.stringify(this.pick); this.renderPage(); }
+  }
+
+  /** One warning: its text, Ignore and the other choices (or, ignored, why and Restore). `inField`: its field's name is above it already. */
+  private warningLine(x: AnyWarning, inField = false): HTMLElement {
+    const p = this.project!, { c, w } = x, host = this.warningsHost;
+    const ignored = siIgnored(p, x);
+    const line = el('div', `si-warn${ignored ? ' dismissed' : ''}`);
     line.innerHTML = svg('warn', 13);
-    const said = field && w.field !== ID_KEY && !w.message.toLowerCase().startsWith(field.toLowerCase());
-    const text = el('span', 'si-warn-text', (said ? field + ': ' : '') + w.message);
+    const text = el('span', 'si-warn-text', inField ? w.message : this.warningText(x));
     line.append(text);
-    if (dismissed) {
-      const d = ((c.data.dismissed ?? {}) as Record<string, Json>)[w.key] ?? {};
-      const why = partText(d.reason).trim();
-      text.title = `Dismissed${partText(d.by) ? ' by ' + partText(d.by) : ''}${partText(d.at) ? ' on ' + partText(d.at).slice(0, 10) : ''}${why ? ': ' + why : ''}`;
-      if (why) line.append(el('span', 'si-warn-why', `(${why})`));
-    }
-    if (!p.readOnly) {
-      const b = el('button', 'si-link', dismissed ? 'Restore' : 'Dismiss…');
+    const item = () => [...host.items('list'), ...host.ignored()].find((y) => y.key === `${c?.id ?? ''}|${w.key}`);
+    const button = (label: string, title: string, run: () => void, cls = 'si-link') => {
+      const b = el('button', cls, label);
       b.type = 'button';
-      b.title = dismissed ? 'Show this warning again' : 'Hide this warning for this compound (it comes back if the data it is about changes)';
-      b.addEventListener('click', async () => {
-        if (dismissed) { await this.act(() => p.restoreWarning(c, w.key)); return; }
-        const got = await ask('Dismiss Warning', [{ name: 'reason', label: 'Why is this OK? (optional, saved with the project)', value: '', placeholder: 'e.g. rotamers: two signals for one carbon' }], { ok: 'Dismiss', lines: [[w.message, '']] });
-        if (got) await this.act(() => p.dismissWarning(c, w, got.reason));
-      });
-      line.append(b);
+      b.title = title;
+      b.addEventListener('click', run);
+      return b;
+    };
+    if (ignored) {
+      const d = ((c ? c.data.dismissed : p.settings.dismissed_warnings) as Record<string, Json> | undefined)?.[w.key] ?? {};
+      const why = partText(d.reason).trim();
+      text.title = `Ignored${partText(d.by) ? ' by ' + partText(d.by) : ''}${partText(d.at) ? ' on ' + partText(d.at).slice(0, 10) : ''}${why ? ': ' + why : ''}`;
+      if (why) line.append(el('span', 'si-warn-why', `(${why})`));
+      if (!p.readOnly) line.append(button('Restore', 'Show this warning again', () => { const it = item(); if (it) host.restore([it]); }, 'si-link si-warn-do'));
+      return line;
     }
+    if (!p.readOnly) line.append(button('Ignore', 'Stop flagging this one until the data it is about changes (saved with the project)', () => { const it = item(); if (it) host.ignore([it]); }, 'si-link si-warn-do'));
+    const more = button('⋯', 'More choices', () => {
+      const it = item();
+      if (it) warningMenu(more, host, it, () => { const had = line.nextElementSibling; if (had?.classList.contains('si-warn-about')) had.remove(); else line.after(el('p', 'si-warn-about', warningType(it.type)?.why ?? '')); });
+    }, 'si-link si-warn-more');
+    more.setAttribute('aria-label', 'More choices');
+    more.setAttribute('aria-haspopup', 'menu');
+    line.append(more);
     return line;
   }
 
@@ -3166,7 +3224,7 @@ export class SiMode {
   private paintWarnings(): void {
     const c = this.currentCompound();
     if (!c || this.pick.kind !== 'compound') return;
-    const list = this.showDismissed ? this.warnings.get(c.id) ?? [] : this.activeWarnings(c);
+    const list = this.showDismissed ? [...this.activeWarnings(c), ...this.dismissedWarnings(c)] : this.activeWarnings(c);
     const boxes = new Map([...this.page.querySelectorAll<HTMLElement>('.si-fwarn[data-key]')].map((b) => [b.dataset.key!, b]));
     const byField = new Map<string, SiWarning[]>();
     for (const w of list) {
@@ -3175,14 +3233,14 @@ export class SiMode {
     }
     for (const [key, box] of boxes) {
       const here = byField.get(key) ?? [];
-      box.replaceChildren(...here.map((w) => this.warningLine(c, w, key === '' ? this.fieldName(c, w.field) : '')));
+      box.replaceChildren(...here.map((w) => this.warningLine({ c, w }, key !== '')));
       box.hidden = !here.length;
     }
     const n = this.dismissedWarnings(c).length;
     const chip = this.page.querySelector<HTMLButtonElement>('.si-dismissed-chip');
     if (chip) {
       chip.hidden = !n;
-      chip.textContent = `${n} dismissed`;
+      chip.textContent = `${n} ignored`;
       chip.setAttribute('aria-pressed', String(this.showDismissed));
       chip.classList.toggle('on', this.showDismissed);
     }
@@ -3298,7 +3356,7 @@ export class SiMode {
     const p = this.project;
     if (!p) return;
     const flags = p.allFlags().filter((x) => !x.resolved && x.isFlag).length;
-    const warns = p.compounds.reduce((n, c) => n + this.activeWarnings(c).length, 0) + this.projectWarningsNow.length;
+    const warns = p.compounds.reduce((n, c) => n + this.activeWarnings(c).length, 0) + this.activeProjectWarnings.length;
     const s = this.currentSection();
     let lead = p.title;
     if (s?.type === 'data') {
@@ -3309,6 +3367,7 @@ export class SiMode {
     const review = this.review?.counts(p)?.all;
     const bits = [lead, ...(review?.[0] ? [`${review[0]} conflict${review[0] === 1 ? '' : 's'} to review`] : []), ...(review?.[1] ? [`${review[1]} new update${review[1] === 1 ? '' : 's'}`] : []), `${flags} flag${flags === 1 ? '' : 's'}`, `${warns} warning${warns === 1 ? '' : 's'}`, ...(p.readOnly ? ['Open read-only'] : [])];
     this.host.hint(bits.join(' · '));
+    this.host.warnings?.()?.changed();
   }
 
   private currentSection(): SiSection | null {
@@ -3393,7 +3452,7 @@ export class SiMode {
     const msProblems = (() => { const r = this.msState(p).result; return r ? problemsOf(r).length : 0; })();
     row(1, svg('check', 15), `Manuscript Check${msProblems ? ` (${msProblems})` : ''}`, { kind: 'manuscript' }, { cls: msProblems > 0 ? 'si-has-warn' : '', title: 'Compare the manuscript (PDF, Word or a Chemweave document) and its ChemDraw files with the SI' });
     row(1, svg('refs', 15), `References (${p.references.length})`, { kind: 'references' });
-    const total = p.compounds.reduce((n, c) => n + this.activeWarnings(c).length, 0) + this.projectWarningsNow.length;
+    const total = p.compounds.reduce((n, c) => n + this.activeWarnings(c).length, 0) + this.activeProjectWarnings.length;
     row(1, svg('warn', 15), `Warnings (${total})`, { kind: 'warnings' }, { cls: total > 0 ? 'si-has-warn' : '', title: 'Every automatic warning in the project, by compound' });
 
     // (the SI's own pages in order, for scrolling from one to the next on the SI page)
@@ -4620,7 +4679,7 @@ export class SiMode {
     const shown = el('button', 'si-chip si-chip-btn si-dismissed-chip');
     shown.type = 'button';
     shown.hidden = true;
-    shown.title = 'Show the warnings dismissed for this compound (with Restore), or hide them again';
+    shown.title = 'Show the warnings ignored for this compound (with Restore), or hide them again';
     shown.addEventListener('click', () => { this.showDismissed = !this.showDismissed; this.paintWarnings(); });
     chips.append(done, idChip, shown);
     // (its spectra page, under the Spectra section, when it has spectra: the page that sets out how they print)
@@ -6665,7 +6724,7 @@ export class SiMode {
       grid.append(head, dashboardGrid(o));
       if (this.waitingForFacts) grid.append(el('p', 'muted si-note', 'Still reading some structures…'));
       slot.replaceChildren(projectSummaryCard({
-        summary: summarize(p, bySection, this.projectWarningsNow),
+        summary: summarize(p, bySection, this.activeProjectWarnings),
         openSection: (s) => this.go({ kind: 'section', id: s.id }),
         openWarnings: () => this.go({ kind: 'warnings' }),
       }), grid);
@@ -6772,24 +6831,43 @@ export class SiMode {
     return { id: '', name: 'The project', open: null };
   }
 
+  /** The Warnings page shows what is ignored and turned off, to bring it back. */
+  private warnHidden = false;
+
   private warningsPage(out: HTMLElement): void {
-    const p = this.project!;
+    const p = this.project!, host = this.warningsHost, hidden = this.warnHidden;
+    const again = (): void => { this.shownKey = ''; this.refresh(); };
     const card = el('div', 'si-card si-warn-list');
     const head = el('div', 'si-card-head');
-    const h = el('h2', 'si-title', 'Warnings');
-    addInfo(h, 'The automatic checks of every compound (HRMS, NMR, yields, spectra, IDs, general procedures). Warnings never block anything: dismiss those that don’t apply, with a reason. A dismissed warning comes back if the data it is about changes.');
-    const show = el('label', 'si-check');
-    const box = el('input');
-    box.type = 'checkbox';
-    box.checked = this.showDismissed;
-    box.dataset.siView = '';
-    box.addEventListener('change', () => { this.showDismissed = box.checked; this.shownKey = ''; this.refresh(); });
-    show.append(box, document.createTextNode(' Show dismissed'));
-    head.append(h, show);
+    const h = el('h2', 'si-title', hidden ? 'Ignored and Turned Off' : 'Warnings');
+    addInfo(h, 'The automatic checks of every compound (HRMS, NMR, yields, spectra, IDs, general procedures) and of the project. Warnings never block anything. Ignore one that doesn’t apply: it comes back if the data it is about changes. Its ⋯ menu turns that type of warning off for this project, or everywhere.');
+    head.append(h);
+    const button = (label: string, cls: string, title: string, run: () => void): HTMLButtonElement => {
+      const b = el('button', cls, label);
+      b.type = 'button';
+      b.title = title;
+      b.dataset.siView = '';
+      b.addEventListener('click', run);
+      return b;
+    };
+    const ms = this.msState(p).result;
+    const msList = ms ? ms.findings.filter((f) => f.status === (hidden ? 'dismissed' : 'problem')) : [];
+    const off = offTypes(host), ignored = host.ignored().length + (ms?.findings.filter((f) => f.status === 'dismissed').length ?? 0);
+    const acts = el('div', 'si-warn-acts');
+    if (hidden) {
+      acts.append(button('Warnings Settings', 'si-link', 'Choose which types of warnings are listed, and which a review includes', () => host.settings()));
+      if (!p.readOnly && (off.here.length || host.ignored().length)) acts.append(button('Restore All in This Project', '', 'Show every ignored warning again, and turn on every type that is off for this project. Dismissed results of the Manuscript Check are restored one by one', () => host.restoreAll()));
+      acts.append(button('‹ Back', '', 'Back to the warnings', () => { this.warnHidden = false; again(); }));
+    } else {
+      const said = hiddenText(ignored, off.here.length + off.everywhere.length), review = host.items('review').length;
+      if (said) acts.append(button(said, 'si-link', 'See them, and bring them back', () => { this.warnHidden = true; again(); }));
+      if (review) acts.append(button(review === host.items('list').length ? 'Review' : `Review (${review})`, 'primary', `Go through the ${review} warning${review === 1 ? '' : 's'} a review includes, one at a time`, () => host.review()));
+    }
+    head.append(acts);
     card.append(head);
     let any = false;
-    // the project's own warnings first, each under where it is (they are about the project, not one compound's data, so there is nothing to dismiss: SI Assistant lists them the same way)
-    const own = this.projectWarningsNow;
+    // the project's own warnings first, each under where it is
+    const own = hidden ? this.projectWarningsNow.filter((w) => siIgnored(p, { c: null, w })) : this.activeProjectWarnings;
     if (own.length) {
       any = true;
       card.append(el('h3', 'si-sub', 'Project'));
@@ -6801,33 +6879,25 @@ export class SiMode {
         if (who instanceof HTMLButtonElement) { who.type = 'button'; who.title = 'Open this page'; }
         if (at.id) who.append(el('b', 'si-cid', at.id), document.createTextNode(' ' + at.name)); else who.textContent = at.name;
         if (at.open) who.addEventListener('click', at.open);
-        card.append(who);
-        for (const w of list) {
-          const line = el('div', 'si-warn si-warn-project');
-          line.innerHTML = svg('warn', 13);
-          line.append(el('span', 'si-warn-text', w.message));
-          card.append(line);
-        }
+        card.append(who, ...list.map((w) => this.warningLine({ c: null, w })));
       }
     }
     for (const s of p.dataSections) {
       const rows: HTMLElement[] = [];
       for (const c of compoundsOf(s)) {
-        const list = this.showDismissed ? this.warnings.get(c.id) ?? [] : this.activeWarnings(c);
+        const list = hidden ? this.dismissedWarnings(c) : this.activeWarnings(c);
         if (!list.length) continue;
         const who = el('button', 'si-warn-cpd');
         who.type = 'button';
         who.title = 'Open this compound';
         who.append(el('b', 'si-cid', this.idOf(c)), document.createTextNode(' ' + (compoundName(c) || 'unnamed compound')));
         who.addEventListener('click', () => this.go({ kind: 'compound', id: c.id }));
-        rows.push(who, ...list.map((w) => this.warningLine(c, w, this.fieldName(c, w.field))));
+        rows.push(who, ...list.map((w) => this.warningLine({ c, w })));
       }
       if (!rows.length) continue;
       any = true;
       card.append(el('h3', 'si-sub', s.name), ...rows);
     }
-    const ms = this.msState(p).result;
-    const msList = ms ? ms.findings.filter((f) => f.status === 'problem' || (this.showDismissed && f.status === 'dismissed')) : [];
     if (msList.length) {
       any = true;
       const head3 = el('h3', 'si-sub', 'Manuscript Check');
@@ -6836,10 +6906,22 @@ export class SiMode {
       go.addEventListener('click', () => this.go({ kind: 'manuscript' }));
       card.append(head3, ...msList.map((f) => this.msWarningLine(f)), go);
     }
-    if (this.kept(p).loading || p.compounds.some((c) => !this.warnings.has(c.id))) card.append(el('p', 'muted si-note', 'Still reading some structures…'));
-    else if (!any) card.append(el('p', 'muted si-note', this.showDismissed ? 'No warnings.' : 'No warnings to look at.'));
+    if (hidden) {
+      for (const [title, list, here] of [['Off for This Project', off.here, true], ['Off Everywhere', off.everywhere, false]] as const) {
+        if (!list.length) continue;
+        any = true;
+        card.append(el('h3', 'si-sub', title), ...list.map((id) => {
+          const line = el('div', 'si-warn');
+          line.append(el('span', 'si-warn-text', typeName(id)));
+          if (!here || !p.readOnly) line.append(button('Turn On', 'si-link si-warn-do', here ? 'Show this type of warning in this project again' : 'Show this type of warning in every file again', () => (here ? host.setOffHere(id, false) : host.setOffEverywhere(id, false))));
+          return line;
+        }));
+      }
+      if (!any) card.append(el('p', 'muted si-note', 'Nothing is ignored or turned off.'));
+    } else if (this.kept(p).loading || p.compounds.some((c) => !this.warnings.has(c.id))) card.append(el('p', 'muted si-note', 'Still reading some structures…'));
+    else if (!any) card.append(el('p', 'muted si-note', 'No warnings to look at.'));
     out.append(card);
-    void this.customTextWarnings(p, card);
+    if (!hidden) void this.customTextWarnings(p, card);
   }
 
   /** The text typed in the Live Preview where no field is: listed on the Warnings page (no field holds it), each opening its page. */
@@ -7378,7 +7460,7 @@ export class SiMode {
     return readSi({
       p, ids,
       warnings: shown ? (c) => (this.warnings.has(c.id) ? this.activeWarnings(c) : null) : null,
-      projectWarnings: shown && !this.kept(p).stale ? this.projectWarningsNow : null,
+      projectWarnings: shown && !this.kept(p).stale ? this.activeProjectWarnings : null,
       formula: (c) => this.factsOf(c, p)?.info?.formula ?? null,
       // (the Manuscript Check's problems, as the Warnings page lists them: for the tab showing, once checked)
       manuscript: shown && this.msState(p).result ? this.msState(p).result!.findings.filter((f) => f.status === 'problem').map((f) => ({ compound: f.compound_id ?? '', message: f.message })) : null,
@@ -8328,7 +8410,7 @@ export class SiMode {
   }
 
   /** Commands that change nothing themselves (Trash… makes a step of each thing done in it). */
-  private static NO_STEP = new Set(['import-si', 'trash', 'reload', 'save-no-history', 'snapshot', 'project-settings', 'warnings', 'compile-doc', 'compile-pdf', 'spelling', 'live-preview', 'save-snapshot-docx',
+  private static NO_STEP = new Set(['import-si', 'trash', 'reload', 'save-no-history', 'snapshot', 'project-settings', 'warnings', 'review-warnings', 'compile-doc', 'compile-pdf', 'spelling', 'live-preview', 'save-snapshot-docx',
     'paste', 'cut', 'copy', 'find', 'replace', 'go-to', 'select-all', 'cover-page', 'toc', 'manage-references', 'bibliography', 'page-setup', 'header', 'footer', 'page-number',
     'heading-numbers', 'styles', 'caption-labels', 'structure-layout', 'dictionary', 'manuscript-check', 'view-multiple', 'show-marks', 'nav-pane', 'page-collapse', 'view-ruler',
     'new-comment', 'comment-prev', 'comment-next', 'show-comments', 'show-resolved',
@@ -8438,7 +8520,7 @@ export class SiMode {
   }
 
   /** Commands that change nothing in the project, so they work when it is open read-only (looking, finding, copying, compiling). */
-  private static READ_ONLY_OK = new Set(['reload', 'save-no-history', 'project-settings', 'warnings', 'compile-doc', 'compile-pdf', 'trash', 'comment-prev', 'comment-next', 'show-comments', 'show-resolved', 'review-pane', 'review-prev', 'review-next',
+  private static READ_ONLY_OK = new Set(['reload', 'save-no-history', 'project-settings', 'warnings', 'review-warnings', 'compile-doc', 'compile-pdf', 'trash', 'comment-prev', 'comment-next', 'show-comments', 'show-resolved', 'review-pane', 'review-prev', 'review-next',
     'live-preview', 'find', 'go-to', 'copy', 'select-all', 'nav-pane', 'view-ruler', 'show-marks', 'view-multiple', 'page-collapse',
     // (only take the person to a page or to the project's settings, which show read-only)
     'cover-page', 'toc', 'manage-references', 'bibliography', 'manuscript-check', 'page-setup', 'header', 'footer', 'page-number', 'heading-numbers', 'styles', 'caption-labels', 'structure-layout', 'dictionary']);
@@ -8743,6 +8825,9 @@ export class SiMode {
       }
       case 'warnings':
         this.go({ kind: 'warnings' });
+        return;
+      case 'review-warnings':
+        this.host.warnings?.()?.review();
         return;
       case 'spelling':
         // (the words are gone to on the SI page: shown again if it was hidden)

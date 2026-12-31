@@ -1095,6 +1095,9 @@ const inParens = (t: string): boolean => /^\(.*\)$/.test(t.trim());
 /** A label's text without parentheses round a plain descriptor: (R) and R are one label. */
 export const bareLabel = (t: string): string => plainDescriptor(t) ?? t;
 
+/** A label's text the same however Settings shows it: without parentheses, and helicity as Ra or Sa. */
+export const stereoKey = (t: string): string => { const d = bareLabel(t); return d === 'M' ? 'Ra' : d === 'P' ? 'Sa' : d; };
+
 /** The text a label came with from its file, as drawn: a plain descriptor with or without parentheses, as Settings says. */
 export function fileStereoText(l: StereoLabel): string {
   const d = plainDescriptor(l.text);

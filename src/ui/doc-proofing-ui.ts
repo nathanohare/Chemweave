@@ -11,7 +11,8 @@ import { countDocument, countText } from '../document/word-count';
 import { keepDeleted, parseRev, proofedPlace, proofedRuns, readsAs as readRuns } from '../document/revisions';
 import { byText, changeCells, flatText } from '../document/flat-text';
 import type { Issue } from '../text/chemtext';
-import { grammarIssues } from '../text/grammar';
+import { GRAMMAR_KINDS, grammarIssues, type GrammarIssue } from '../text/grammar';
+import { documentSlips, GRAMMAR_TYPE, grammarWords, slipIgnored, slipTypeShown, type Slip } from '../warnings/text';
 import type { Speller } from '../text/spelling';
 import { matchCase } from '../text/spelling';
 import { FloatBox } from './float-box';
@@ -97,11 +98,11 @@ export function proofProblems(text: string, spell: [number, number][], issues: I
 }
 
 /** The grammar slips in a text, paragraph by paragraph. */
-export function grammarProblems(text: string): ProofProblem[] {
+export function grammarProblems(text: string, keep: (g: GrammarIssue, para: string) => boolean = () => true): ProofProblem[] {
   const out: ProofProblem[] = [];
   let at = 0;
   for (const para of text.split('\n')) {
-    for (const g of grammarIssues(para)) out.push({ kind: 'grammar', start: g.start + at, end: g.end + at, message: g.message, choices: g.fix !== undefined ? [g.fix] : [] });
+    for (const g of grammarIssues(para)) if (keep(g, para)) out.push({ kind: 'grammar', start: g.start + at, end: g.end + at, message: g.message, choices: g.fix !== undefined ? [g.fix] : [] });
     at += para.length + 1;
   }
   return out;
@@ -150,7 +151,7 @@ export class DocProofingUI {
   /** The text the places in `skipped`, `startedAt` and `pos` are in: when it has been changed another way (typing, Undo, Replace All), they are moved with it. */
   private keyedIn: { t: unknown; text: string } | null = null;
   /** The grammar slips of the text last checked (they depend only on the text: kept while it is the same). */
-  private grammarOf: { t: unknown; list: ProofProblem[] } | null = null;
+  private grammarOf: { t: unknown; want: string; list: ProofProblem[] } | null = null;
   /** The document and the words the pane is showing a problem in: to leave it alone when the text has moved on. */
   private shownIn: { file: DocFile; t: unknown; text: string } | null = null;
 
@@ -207,9 +208,11 @@ export class DocProofingUI {
     if (!f) return { text: '', list: [] };
     const c = this.host.checks();
     const speller = this.host.speller();
-    if (this.grammar && this.grammarOf?.t !== f.t) {
+    // (the kinds of slip Review Warnings stops on, but for what is off or ignored in the document)
+    const file = f.t.drawingStyle, kinds = GRAMMAR_KINDS.filter((k) => slipTypeShown(GRAMMAR_TYPE[k], 'review', file)), want = JSON.stringify([kinds, file.textIgnored]);
+    if (this.grammar && (this.grammarOf?.t !== f.t || this.grammarOf.want !== want)) {
       const read = this.reading(f);
-      this.grammarOf = { t: f.t, list: grammarProblems(read.text).map((g) => { const [start, end] = proofedPlace(read.at, g.start, g.end); return { ...g, start, end }; }) };
+      this.grammarOf = { t: f.t, want, list: grammarProblems(read.text, (g, para) => kinds.includes(g.kind) && !slipIgnored(file, GRAMMAR_TYPE[g.kind], grammarWords(para, g))).map((g) => { const [start, end] = proofedPlace(read.at, g.start, g.end); return { ...g, start, end }; }) };
     }
     const grammar = this.grammar && this.grammarOf ? this.grammarOf.list : false;
     const k = this.found;
@@ -444,6 +447,27 @@ export class DocProofingUI {
       this.moveSkipped(shift);
     }
     this.keyedIn = { t: f.t, text };
+  }
+
+  /** Whether a slip of the Warnings list is still where it was found. */
+  private slipThere(f: DocFile, x: Slip): boolean {
+    const there = documentSlips(f.t, flatText(f.t).runs, f.ed.isAnchor).some((y) => y.type === x.type && y.start === x.start && y.end === x.end && y.words === x.words);
+    if (!there) this.host.flash('The text has changed since it was found.');
+    return there;
+  }
+
+  /** Go to a slip of the Warnings list. */
+  goTo(x: Slip): void {
+    const f = this.host.file();
+    if (f && this.slipThere(f, x)) this.host.show(x.start, x.end);
+  }
+
+  /** Make a change to a slip of the Warnings list. */
+  fixSlip(x: Slip, edits: FixEdit[]): void {
+    const f = this.host.file();
+    if (!f) return;
+    this.host.settle?.();
+    if (this.slipThere(f, x)) this.fix(f, keepDeleted(flatText(f.t).runs, edits), 'fix');
   }
 
   /** Make the edits, in the text and in its tables' cells, as one step of Undo. */

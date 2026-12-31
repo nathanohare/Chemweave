@@ -11,6 +11,7 @@
 // is used.
 
 import type { MoLevel, MoSpec } from './mo';
+import type { Finding } from '../warnings/control';
 import { SYMBOLS, elementNumber, tablePosition } from '../chem/elements';
 
 export type DGeometry = 'oh' | 'td' | 'sq' | 'tbp' | 'spy' | 'jt' | 'lin' | 'tpl' | 'pbp';
@@ -537,4 +538,10 @@ export function dSplitChemWarning(spec: MoSpec): DSplitChemWarning | null {
     kind: 'mismatch',
     message: `${ionText} has ${shell}${supDigits(expected)} (${expected} d electron${expected === 1 ? '' : 's'}), not d${supDigits(drawn)}.`,
   };
+}
+
+/** That warning as one of the Warnings list's (warnings/types.ts), for the label under the diagram; null for none. */
+export function dSplitFinding(spec: MoSpec): Finding | null {
+  const w = dSplitChemWarning(spec);
+  return w && { type: 'structure.d-count', text: w.message, facts: `${w.ionText}:${w.drawn}` };
 }

@@ -47,7 +47,8 @@ async function compare(dir: string): Promise<void> {
     const got = allWarnings(p, c, report, facts).map((x) => ({ check: x.check, field: x.field, key: x.key, fp: x.fingerprint, legacy: x.legacy, message: x.message, dismissed: isDismissed(c, x) }));
     const expected = want.filter((x): x is GoldenWarning => 'check' in x).map((x) => ({
       ...x,
-      message: x.message.replace('left out of the SI', 'omitted from the SI'),
+      // (its reason to be dismissed is Ignore's now, on the warning itself)
+      message: x.message.replace('left out of the SI', 'omitted from the SI').replace(/ \(If the yield is based on [^)]*dismiss this warning\.\)/, ''),
     }));
     expect(got, c.id).toEqual(expected);
     const h = want.find((x) => 'hrms' in x) as { hrms: [number, number | null, number | null, string] } | undefined;
