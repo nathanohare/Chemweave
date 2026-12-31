@@ -5,7 +5,11 @@
 // An id is saved in people's files and settings: never change or reuse one. To rename a type, give the new
 // one `was: ['old.id']`.
 
-export type WarningArea = 'structure' | 'si';
+export type WarningArea = 'structure' | 'text' | 'si';
+
+/** The few major groups the categories are put in, in their order: as Settings ▸ Warnings, the Warnings list and Review Warnings name them. */
+export const WARNING_GROUPS = ['Structures', 'Text', 'SI Data', 'SI Document'] as const;
+export type WarningGroupName = (typeof WARNING_GROUPS)[number];
 
 export interface WarningType {
   /** Saved in files and settings: never changed. */
@@ -27,6 +31,8 @@ const s = (category: string, id: string, name: string, why: string, more: Partia
 const BONDS = 'Bonds and Charges', RINGS = 'Rings', LABELS = 'Labels', PLACE = 'Placement', STEREO = 'Stereochemistry';
 
 const si = (category: string, id: string, name: string, why: string, more: Partial<WarningType> = {}): WarningType => ({ id: `si.${id}`, area: 'si', category, name, why, ...more });
+const text = (category: string, id: string, name: string, why: string): WarningType => ({ id: `text.${id}`, area: 'text', category, name, why });
+const WORDS = 'Spelling and Grammar', FORMAT = 'Chemical Formatting';
 const NMR = 'NMR', YIELD = 'Yield and Procedure', LINKS = 'IDs and Links', FILES = 'Files';
 
 export const WARNING_TYPES = [
@@ -53,6 +59,19 @@ export const WARNING_TYPES = [
   s(PLACE, 'lone-bond', 'Single bond on its own', 'A bond with nothing else on it reads as ethane. It may have been meant as a line.'),
   s(STEREO, 'stereo-label', 'Stereo label disagrees with the structure', 'A stereo label from the file differs from the one the structure as drawn gives.'),
   s(STEREO, 'label-wedge', 'Wedge from a label shows no R or S', "A wedge or hash starts at a label that doesn't say which side each group is on, so no R or S can be shown."),
+
+  // (which check gives which: warnings/text.ts. The List boxes of spelling and of chemical formatting are the choices of Settings ▸ Typing and Proofing)
+  text(WORDS, 'misspelled', 'Misspelled word', "A word isn't in the English, chemistry, lab or name-reaction dictionaries, or in your own."),
+  text(WORDS, 'repeated-word', 'Word written twice', 'The same word is written twice in a row, such as “the the”.'),
+  text(WORDS, 'article', '“a” or “an” before the wrong sound', '“An” goes before a vowel sound and “a” before a consonant sound: an hour, a unit, an NMR tube.'),
+  text(WORDS, 'small-letter', 'Sentence starting with a small letter', 'The word after a period, question mark or exclamation mark has no capital.'),
+  text(WORDS, 'extra-space', 'More than one space between words', 'Two words have two or more spaces between them.'),
+  text(WORDS, 'space-before', 'Space before punctuation', 'There is a space before a period, comma, semicolon or colon.'),
+  text(FORMAT, 'formula', 'Formula without subscripts', 'The digits of a formula are on the line (PdCl2), or the charge of an ion is not raised (SO42−).'),
+  text(FORMAT, 'solvent', 'Deuterated solvent not formatted', 'An NMR solvent is written without its italic d or its subscripts: DMSO-d6, CDCl3.'),
+  text(FORMAT, 'nucleus', 'Nucleus before “NMR” not superscripted', 'The mass number of a nucleus is on the line: 13C NMR.'),
+  text(FORMAT, 'unit-space', 'No space between a number and its unit', 'A number is written against its unit: 5mL, 25°C.'),
+  text(FORMAT, 'number-range', 'Hyphen in a number range', 'A range of numbers has a hyphen and not an en dash: 7.36-7.29.'),
 
   // (which warning of an SI project is of which type: si/warning-types.ts)
   si('HRMS', 'hrms-mass', 'Found mass outside the limit', "The found m/z is further from the calculated one than the project's limit, or the error can't be calculated."),
@@ -100,13 +119,22 @@ export const warningType = (id: string): WarningType | undefined => BY_ID.get(id
 /** The id as it is now: another only for a type that was renamed. */
 export const currentId = (id: string): string => BY_ID.get(id)?.id ?? id;
 
-/** The types of an area by category, in the list's order. */
-export function warningCategories(area?: WarningArea): { name: string; area: WarningArea; types: WarningType[] }[] {
-  const out: { name: string; area: WarningArea; types: WarningType[] }[] = [];
-  for (const t of WARNING_TYPES as readonly WarningType[]) {
-    if (area && t.area !== area) continue;
-    const c = out.find((x) => x.name === t.category && x.area === t.area);
-    if (c) c.types.push(t); else out.push({ name: t.category, area: t.area, types: [t] });
-  }
-  return out;
+/** The major group a type is in. */
+export const warningGroup = (t: WarningType): WarningGroupName =>
+  (t.area === 'structure' ? 'Structures' : t.area === 'text' ? 'Text' : t.category === LINKS || t.category === FILES ? 'SI Document' : 'SI Data');
+
+/** Where a type is in the list: "Structures: Rings". */
+export const warningPath = (t: WarningType): string => `${warningGroup(t)}: ${t.category}`;
+
+/** Every type by category, in the list's order, the categories by major group. */
+export function warningGroups(): { name: WarningGroupName; categories: { name: string; types: WarningType[] }[] }[] {
+  return WARNING_GROUPS.map((name) => {
+    const categories: { name: string; types: WarningType[] }[] = [];
+    for (const t of WARNING_TYPES as readonly WarningType[]) {
+      if (warningGroup(t) !== name) continue;
+      const c = categories.find((x) => x.name === t.category);
+      if (c) c.types.push(t); else categories.push({ name: t.category, types: [t] });
+    }
+    return { name, categories };
+  });
 }

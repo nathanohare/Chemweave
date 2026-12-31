@@ -1,7 +1,7 @@
 // The one list of warning types (src/warnings/types.ts), and that each check's warnings are of a type in it.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { WARNING_TYPES, warningCategories, warningType, type WarningType } from '../src/warnings/types';
+import { WARNING_TYPES, warningGroups, warningType, type WarningType } from '../src/warnings/types';
 import { cleanIgnored, cleanSwitches, cleanTypesOff, ignoredTag, readIgnored, setWarningSwitches, switchOn, typeShown, withOffEverywhere, withSwitch, withTypeOff } from '../src/warnings/control';
 import { siWarningType } from '../src/si/warning-types';
 import { CHECK_LABELS } from '../src/si/dashboard';
@@ -20,7 +20,16 @@ describe('the list of warning types', () => {
       expect(t.name, t.id).not.toMatch(/\.$/);
     }
     expect(new Set(TYPES.map((t) => `${t.area} ${t.name}`)).size).toBe(TYPES.length);
-    expect(warningCategories().flatMap((c) => c.types)).toHaveLength(TYPES.length);
+    expect(warningGroups().flatMap((g) => g.categories.flatMap((c) => c.types))).toHaveLength(TYPES.length);
+  });
+
+  it('is in a few major groups, each with a few categories', () => {
+    expect(warningGroups().map((g) => [g.name, g.categories.map((c) => c.name)])).toEqual([
+      ['Structures', ['Bonds and Charges', 'Rings', 'Labels', 'Placement', 'Stereochemistry']],
+      ['Text', ['Spelling and Grammar', 'Chemical Formatting']],
+      ['SI Data', ['HRMS', 'NMR', 'Yield and Procedure', 'Other Data', 'Structure']],
+      ['SI Document', ['IDs and Links', 'Files']],
+    ]);
   });
 
   it('never loses an id: files and settings keep them', () => {
@@ -30,7 +39,8 @@ describe('the list of warning types', () => {
       structure.atom-on-atom structure.atom-on-bond structure.near-structure structure.inside-ring structure.lone-bond structure.stereo-label structure.label-wedge
       si.hrms-mass si.hrms-identical si.hrms-adduct si.hrms-formula-differs si.hrms-report-differs si.hrms-unread si.h-count si.c-count si.solvent-peak si.nmr-frequency si.large-j si.shift-digits
       si.nmr-heading si.no-heteroatom-nmr si.spectra-reports si.yield si.procedure-values si.procedure-scale si.purification-unprinted si.procedure-name si.rotation-wavelength si.generic-atom
-      si.structure-charge si.compound-id si.duplicate-label si.deleted-mention si.missing-citation si.reference-authors si.missing-file si.pdf-pages si.xray`.split(/\s+/);
+      si.structure-charge si.compound-id si.duplicate-label si.deleted-mention si.missing-citation si.reference-authors si.missing-file si.pdf-pages si.xray
+      text.misspelled text.repeated-word text.article text.small-letter text.extra-space text.space-before text.formula text.solvent text.nucleus text.unit-space text.number-range`.split(/\s+/);
     for (const id of KEPT) expect(warningType(id), id).toBeDefined();
     expect(TYPES.filter((t) => !KEPT.includes(t.id)).map((t) => t.id)).toEqual([]);
   });

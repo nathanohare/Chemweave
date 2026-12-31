@@ -6,10 +6,12 @@
 import type { TextEditing } from './editing';
 import {
   DEFAULT_AUTO_CHEM_RULES, DEFAULT_CHEM_CHECK_RULES, DEFAULT_REPLACEMENTS, WORD_ENDS,
-  formulaPart, nameFormats, replacementAt, typingFormats, type AutoChemRules, type ChemCheckRules, type FixEdit,
+  ISSUE_KINDS, formulaPart, nameFormats, replacementAt, typingFormats, type AutoChemRules, type ChemCheckRules, type FixEdit, type IssueKind,
 } from './chemtext';
 import { linkOfChar, typedLink, typedLinkLength } from '../links';
 import { alkylWants, alkylPrefixes, dashFree, type AlkylLook } from '../chem/labels';
+import { onWarningSwitches, setWarningSwitches, switchOn, warningPrefs, withSwitch } from '../warnings/control';
+import type { WarningId } from '../warnings/types';
 import { rNumberDigits, rNumberPrefs } from '../chem/r-numbers';
 
 /** The text since the last space, tab or line break before `end`. */
@@ -292,5 +294,30 @@ export function onTypingPrefs(f: () => void): () => void {
 /** Change the preferences. */
 export function setTypingPrefs(p: Partial<TypingPrefs>): void {
   Object.assign(typingPrefs, p);
+  if ('spelling' in p || 'chemCheck' in p || 'chemCheckRules' in p) toSwitches();
   for (const f of listeners) f();
 }
+
+// ---------------------------------------------------------------- the same choices in Settings ▸ Warnings
+
+// What is underlined as it is typed and what the Warnings list has are one choice: Check Spelling and the chemistry
+// formatting rules here are the List boxes of the same types in Settings ▸ Warnings. Whichever is changed, the other follows.
+
+/** Which type of warning each chemistry formatting check gives. */
+export const FORMAT_TYPE: Record<IssueKind, WarningId> = { formula: 'text.formula', solvent: 'text.solvent', nucleus: 'text.nucleus', unit: 'text.unit-space', range: 'text.number-range' };
+const ruleOn = (k: IssueKind): boolean => typingPrefs.chemCheck !== false && typingPrefs.chemCheckRules?.[k] !== false;
+
+function toSwitches(): void {
+  let next = withSwitch(warningPrefs.switches, 'text.misspelled', { list: typingPrefs.spelling });
+  for (const k of ISSUE_KINDS) next = withSwitch(next, FORMAT_TYPE[k], { list: ruleOn(k) });
+  if (JSON.stringify(next) !== JSON.stringify(warningPrefs.switches)) setWarningSwitches(next);
+}
+
+onWarningSwitches(() => {
+  const spelling = switchOn('text.misspelled', 'list'), on = (k: IssueKind) => switchOn(FORMAT_TYPE[k], 'list');
+  if (spelling === typingPrefs.spelling && ISSUE_KINDS.every((k) => on(k) === ruleOn(k))) return;
+  const some = ISSUE_KINDS.some(on);
+  // (all of them off: which were on is kept for when the check is turned on again)
+  Object.assign(typingPrefs, { spelling, chemCheck: some, ...(some ? { chemCheckRules: Object.fromEntries(ISSUE_KINDS.map((k) => [k, on(k)])) } : {}) });
+  for (const f of listeners) f();
+});

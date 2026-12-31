@@ -302,8 +302,9 @@ import { restyleAlkyl } from './text/alkyl-restyle';
 import { groupStereoLoss, selectedGroup } from './chem/group-smiles';
 import { templateIcon } from './ui/template-icons';
 import { ignoresBracket, onlyPlace, partAromatic, StructureChecks } from './chem/warnings';
-import { setWarningSwitches, typeShown, typesOff, warningPrefs, withOffEverywhere, type Finding } from './warnings/control';
-import { warningCategories } from './warnings/types';
+import { hasText, readySpeller } from './warnings/text';
+import { setWarningSwitches, typeShown, typesOff, warningPrefs, withOffEverywhere, type FileChoices, type Finding } from './warnings/control';
+import { warningGroups } from './warnings/types';
 import { captionIgnores, type Found as FoundWarning } from './warnings/drawing';
 import { askedConflicts, labelClashes, newIds, parseIdStart, partsKey, saltParts, startText, pastedLabelClashes, structureKeys as structureKeysOf, wholeKey, type AnalyzeMols, type IdStyle } from './chem/compound-numbers';
 import { arrowKind, schemeItems, isStepArrow, reactionSteps, plainMeasure, type Item as SchemeItem, type Role } from './chem/reaction';
@@ -5837,18 +5838,26 @@ function setFileAnswers(own: PasteAnswers | undefined): void {
 }
 
 /** The types of warnings turned off in the file worked in. */
-const warningsOffHere = (): readonly string[] | undefined => { const si = focusTab().si; return si ? siTypesOff(si.settings) : (answersStyle() ?? doc.style).warningsOff; };
+const warningsOffHere = (): readonly string[] | undefined => warningChoices().warningsOff;
+/** What the file worked in keeps of the choices about its warnings (a structure of an SI project: the project the types off, the drawing its text's ignored slips). */
+function warningChoices(): FileChoices {
+  const si = focusTab().si, style = answersStyle() ?? doc.style;
+  return si ? { warningsOff: siTypesOff(si.settings), textIgnored: doc.style.textIgnored } : style;
+}
+CaptionEditor.fileChoices = warningChoices;
 
-/** Turn types of warnings off or on in the file worked in, as one step of its own. */
-function setWarningsOff(off: string[] | undefined, label: string): void {
+/** Keep choices about the warnings in the file worked in, as one step of its own. */
+function setWarningChoices(own: FileChoices, label: string): void {
   const style = answersStyle(), tab = focusTab(), si = tab.si;
   // (a compound's structure being drawn: the project keeps them, not the drawing)
-  if (si && siMode) void siMode.change(si, label, () => si.setWarningsOff(off)).then(refreshWarnings, (e: unknown) => flash(e instanceof Error ? e.message : String(e), 8000));
-  else if (style && tab.deck) tab.deck.setWarningsOff(off, label);
-  else if (style && tab.book) tab.book.setWarningsOff(off, label);
+  if (si && 'textIgnored' in own) { doc.edit(label, () => doc.setStyle({ ...doc.style, textIgnored: own.textIgnored })); editor.changed(); }
+  if (si && !('warningsOff' in own)) return;
+  if (si && siMode) void siMode.change(si, label, () => si.setWarningsOff(own.warningsOff)).then(refreshWarnings, (e: unknown) => flash(e instanceof Error ? e.message : String(e), 8000));
+  else if (style && tab.deck) tab.deck.setWarningChoices(own, label);
+  else if (style && tab.book) tab.book.setWarningChoices(own, label);
   else if (style && tab.document) {
-    if (tab.document.ed.update({ ...tab.document.t, drawingStyle: { ...style, warningsOff: off } } as DocText, label) && tab.document.box) tab.document.box.recorded = false;
-  } else { doc.edit(label, () => doc.setStyle({ ...doc.style, warningsOff: off })); editor.changed(); }
+    if (tab.document.ed.update({ ...tab.document.t, drawingStyle: { ...style, ...own } } as DocText, label) && tab.document.box) tab.document.box.recorded = false;
+  } else { doc.edit(label, () => doc.setStyle({ ...doc.style, ...own })); editor.changed(); }
 }
 
 pasteQuestions.mode = () => { const m = focusTab().mode; return m === 'si' ? 'drawing' : m; };
@@ -11492,7 +11501,7 @@ async function drawingStyleDialog(): Promise<void> {
     : file ? Object.values(file.t.objects).some((o) => o.kind === 'drawing' && o.contents.atoms.length > 0)
     : book ? book.sheets.some((s) => [...s.cells.values()].some((c) => !!c.structure)) : doc.atoms.size > 0 || doc.captions.size > 0;
   const isDefault = isNewTabStyle(current, modeStyleFor(mode), ownStyles);
-  const { pasteAnswers: _file, warningsOff: _off, ...look } = current;
+  const { pasteAnswers: _file, warningsOff: _off, textIgnored: _slips, ...look } = current;
   const got = await editDrawingStyle({
     current: look, own: ownStyles, kindPlural: STYLE_KINDS[mode].plural, where: STYLE_KINDS[mode].where,
     isDefault, hasStructures,
@@ -12113,7 +12122,7 @@ const MOST_ZIP = 1024 * 2 ** 20;
 /** File > Export > Batch Convert: many structure files to one format, in a zip or a folder. */
 async function batchConvert(): Promise<void> {
   // (the drawing it was asked in, whichever is showing once it is answered; what was answered and turned off for this file is not the others')
-  const { pasteAnswers: _answers, warningsOff: _off, ...style } = doc.style;
+  const { pasteAnswers: _answers, warningsOff: _off, textIgnored: _slips, ...style } = doc.style;
   const files = await openManyBytesDialog('Drawings and structure files', BATCH_INPUTS).catch(async (e) => { await showError(String(e)); return []; });
   if (!files.length) return;
   const desktopApp = isTauri() && !iPadApp;
@@ -20878,7 +20887,13 @@ function refreshKeys(): void {
 }
 
 keymap.onChange(() => { refreshKeys(); storeSettings(); });
-onTypingPrefs(() => { storeSettings(); editor.requestOverlay(); });
+onTypingPrefs(() => { storeSettings(); editor.requestOverlay(); wordsChanged(); });
+/** The dictionary, or which text checks are on, changed: the warnings again in a moment (each letter typed in the dictionary's box is a change). */
+let wordsTimer = 0;
+function wordsChanged(): void {
+  clearTimeout(wordsTimer);
+  wordsTimer = window.setTimeout(() => { siMode?.wordsChanged(); wordsVersion++; refreshWarnings(); }, 200);
+}
 
 const typingDialog = new TypingDialog({
   get: () => ({ ...typingPrefs }),
@@ -21002,6 +21017,8 @@ function applySettings(s: Settings): void {
   modeColours = s.modeColours;
   applyModeColours(ws.active.mode, modeColours);
   keymap.setOverrides(s.hotkeys);
+  // (before the typing choices, which hold the List boxes of spelling and chemical formatting)
+  setWarningSwitches(s.warningTypes);
   setTypingPrefs({
     chemistry: s.chemTyping,
     autoChemRules: { ...s.autoChemRules },
@@ -21062,7 +21079,6 @@ function applySettings(s: Settings): void {
   pasteQuestions.groups = s.pasteGroups;
   pasteQuestions.labels = { ...s.pasteLabels };
   pasteQuestions.allSlides = s.pasteLabelsAllSlides;
-  setWarningSwitches(s.warningTypes);
   bondEndPrefs.round = s.bondEnds;
   mapLookPrefs.look = s.mapLook;
   mapLookPrefs.custom = { ...s.mapBox };
@@ -22700,8 +22716,7 @@ function refreshWarnings(): void {
 }
 
 /** What every warnings list can do whatever it is of. */
-const warningsApp: Pick<WarningsHost, 'fileOff' | 'setOffEverywhere' | 'settings'> = {
-  fileOff: () => warningsOffHere(),
+const warningsApp: Pick<WarningsHost, 'setOffEverywhere' | 'settings'> = {
   setOffEverywhere: (type, off) => {
     setWarningSwitches(withOffEverywhere(warningPrefs.switches, type, off));
     storeSettings();
@@ -22712,15 +22727,20 @@ const warningsApp: Pick<WarningsHost, 'fileOff' | 'setOffEverywhere' | 'settings
   settings: () => settingsWindow.open('warnings'),
 };
 
+/** Add to Dictionary, from a warning. */
+const addWord = (word: string): void => setTypingPrefs({ dictionary: [...typingPrefs.dictionary, word] });
+
 const canvasFile: FileWarnings<WarnedDrawing> = {
   drawings: () => [canvasWarned],
-  change: (label, changes, off) => {
+  choices: warningChoices,
+  addWord,
+  change: (label, changes, choices) => {
     const all = () => { for (const change of changes.values()) change(doc); };
     const deck = deckNow(), own = answersStyle() === doc.style;
-    if (off === undefined) doc.edit(label, all);
-    else if (own) doc.edit(label, () => { all(); doc.setStyle({ ...doc.style, warningsOff: off ?? undefined }); });
-    else if (deck && changes.size) deck.group(label, () => { deck.editSlides(label, [deck.index], all); deck.setWarningsOff(off ?? undefined, label); });
-    else { if (changes.size) doc.edit(label, all); setWarningsOff(off ?? undefined, label); }
+    if (!choices) doc.edit(label, all);
+    else if (own) doc.edit(label, () => { all(); doc.setStyle({ ...doc.style, ...choices }); });
+    else if (deck && changes.size) deck.group(label, () => { deck.editSlides(label, [deck.index], all); deck.setWarningChoices(choices, label); });
+    else { if (changes.size) doc.edit(label, all); setWarningChoices(choices, label); }
     editor.changed();
     refreshWarnings();
   },
@@ -22746,8 +22766,11 @@ let reviewed: { tab: Tab; host: WarningsHost } | null = null;
 const warningsNow = (): WarningsHost => (drawingOnTop() ? canvasWarnings : siActive() && siMode ? siMode.warningsHost : PROBLEMS_RIBBON[focusTab().mode] ? fileWarnings : canvasWarnings);
 function reviewWarnings(host = warningsNow()): void {
   finishTyping();
+  readWords();
   reviewed = { tab: focusTab(), host };
   if (host === fileWarnings) problemsPlace.check();
+  // (the list would lie over the review's pane)
+  warningsBox.close();
   reviewing.start(host);
 }
 /** The warnings may have changed: the review goes on with them, or closes when something else is worked in now. */
@@ -22799,18 +22822,26 @@ function updateWarnings(): void {
 
   // the list, redone only when the warnings or the drawing changed
   const off = `${warningPrefs.version}:${warningsOffHere()?.join() ?? ''}`;
-  const key = checks.version + ':' + doc.version + ':' + labelWarnVersion + ':' + off;
+  const key = checks.version + ':' + doc.version + ':' + labelWarnVersion + ':' + off + ':' + slipsState();
   if (key === warnKey) return;
   warnKey = key;
   // (a type turned off or on: its marks go or come)
   if (off !== warnOff) { if (warnOff !== null) { renderer.repaintAll(); editor.requestScene(); } warnOff = off; }
-  const n = canvasWarnings.items('list').length;
+  // (the structures' own: the text's are in the list)
+  const n = canvasWarned.list('list').length, text = hasText(doc);
   $('#warnings-count').textContent = n ? String(n) : '';
   // (one with only text can still have an ignored warning, or a type off, to bring back)
-  warningsBox.set(n, doc.atoms.size > 0 || [...doc.shapes.values()].some((s) => s.plate?.kind === 'mo' && !!s.plate.mo?.dsplit) || !!warningsOffHere()?.length || canvasWarnings.ignored().length > 0);
+  warningsBox.set(n, text || doc.atoms.size > 0 || [...doc.shapes.values()].some((s) => s.plate?.kind === 'mo' && !!s.plate.mo?.dsplit) || !!warningsOffHere()?.length || canvasWarnings.ignored().length > 0, text);
   canvasList.draw($('#warnings-body'));
   reviewAgain();
 }
+/** What the slips listed depend on, besides the text itself: those ignored in the file, the dictionary, and the word lists being there. */
+const slipsState = (): string => `${wordsVersion}|${warningChoices().textIgnored?.join('\n') ?? ''}`;
+let wordsVersion = 0;
+/** Text is about to be listed or reviewed: its word lists are read the first time. */
+const readWords = (): void => readySpeller(() => { wordsVersion++; refreshWarnings(); });
+warningsBox.opening = readWords;
+
 /** The types off when the list was last drawn. */
 let warnOff: string | null = null;
 
@@ -22856,7 +22887,11 @@ let fileChecked: CheckedDrawing[] = [];
 const fileOfWarnings: FileWarnings<CheckedDrawing> = {
   // (checked again first where something changed: with another slide showing, each slide's drawing is in another place)
   drawings: () => { problemsPlace.check(); return fileChecked; },
-  change: (label, changes, off) => {
+  choices: warningChoices,
+  addWord,
+  // (a document's own words; its headers, notes and text boxes are underlined, and not listed)
+  words: () => (ws.mainOf(focusTab()).document ? { slips: docMode.slips(), goTo: (x) => docMode.goToSlip(x), fix: (x, edits) => { docMode.fixSlip(x, edits); refreshWarnings(); } } : null),
+  change: (label, changes, own) => {
     const t = ws.mainOf(focusTab());
     finishTyping();
     if (t.deck) {
@@ -22864,7 +22899,7 @@ const fileOfWarnings: FileWarnings<CheckedDrawing> = {
       closeMasterView();
       deck.group(label, () => {
         if (by.size) deck.editSlides(label, [...by.keys()], (d, i) => by.get(i)!(d));
-        if (off !== undefined) deck.setWarningsOff(off ?? undefined, label);
+        if (own) deck.setWarningChoices(own, label);
       });
       editor.changed();
     } else if (t.document) {
@@ -22876,7 +22911,7 @@ const fileOfWarnings: FileWarnings<CheckedDrawing> = {
         made.bulk(() => change(made));
         objects[d.id!] = { ...o, contents: made.contents() };
       }
-      if (f.ed.update({ ...f.t, objects, ...(off !== undefined ? { drawingStyle: { ...f.t.drawingStyle, warningsOff: off ?? undefined } } : {}) } as DocText, label) && f.box) f.box.recorded = false;
+      if (f.ed.update({ ...f.t, objects, ...(own ? { drawingStyle: { ...f.t.drawingStyle, ...own } } : {}) } as DocText, label) && f.box) f.box.recorded = false;
     } else if (t.book) {
       const book = t.book;
       book.edit(label, () => {
@@ -22887,7 +22922,7 @@ const fileOfWarnings: FileWarnings<CheckedDrawing> = {
           made.bulk(() => change(made));
           sh.setCell(row, col, { ...c, structure: makeStructure(made.contents(), c.structure.source) });
         }
-        if (off !== undefined) book.setWarningsOff(off ?? undefined, label);
+        if (own) book.setWarningChoices(own, label);
       });
     }
     refreshWarnings();
@@ -22910,13 +22945,27 @@ const fileList = new WarningsView(fileWarnings, { went: (k, n, text) => flash(`$
 warningsBox.fileList = (body, hint) => fileList.draw(body, hint);
 warningsBox.hidden = (inFile) => hiddenIn(inFile ? fileWarnings : canvasWarnings);
 
+/** Whether a document has words of its own. */
+const documentHasWords = (t: DocText): boolean => t.runs.some((r) => r.obj === undefined && /\S/.test(r.text)) || Object.values(t.objects).some((o) => o.kind === 'table');
+/** A number for each text a document has had (every edit makes a new one). */
+const textNumbers = new WeakMap<DocText, number>();
+let lastText = 0;
+function textNumber(t: DocText): number {
+  let n = textNumbers.get(t);
+  if (n === undefined) textNumbers.set(t, (n = ++lastText));
+  return n;
+}
+
 /** Where the Problems box goes and what it counts: the side of a split screen with the keys, as the ribbon showing is that side's. */
 const problemsPlace = new ProblemsPlace<Tab>({ tab: () => focusTab(),
   canvasEnd: canvasRibbon.tabEnd, box: warningsBox, drawings: placedDrawings, off: () => warningsOffHere(),
-  state: () => String(labelWarnVersion),
+  // (a document's words count while a list or review of them is open)
+  state: () => { const t = ws.mainOf(focusTab()).document?.t; return `${labelWarnVersion}|${slipsState()}|${t ? `${documentHasWords(t)}|${reviewing.open || !warningsBox.pop.hidden ? textNumber(t) : ''}` : ''}`; },
   check: (list, off) => {
     const got = checkDrawings(list, off, { measure: measureOf, labels: (d, place) => (d === doc ? labelFound(place) : []) });
     fileChecked = got.drawings;
+    const t = ws.mainOf(focusTab()).document?.t;
+    if (t && documentHasWords(t)) got.text = true;
     reviewAgain();
     return got;
   },
@@ -25211,9 +25260,9 @@ const SETTINGS_PAGES: SettingsPage[] = [
   },
   {
     id: 'warnings', group: 'Chemistry and Drawing', title: 'Warnings',
-    words: `warnings problems errors flags list review ignore turn off everywhere restore check structure ${warningCategories().flatMap((c) => [c.name, ...c.types.map((t) => t.name)]).join(' ').toLowerCase()}`,
+    words: `warnings problems errors flags list review ignore turn off everywhere restore check structure ${warningGroups().flatMap((g) => [g.name, ...g.categories.flatMap((c) => [c.name, ...c.types.map((t) => t.name)])]).join(' ').toLowerCase()}`,
     open: () => warningsSettingsPage({ switches: () => warningPrefs.switches, apply: (s) => { setWarningSwitches(s); storeSettings(); refreshWarnings(); } }),
-    reset: () => { resetSettingsKeys(['warningTypes']); refreshWarnings(); },
+    reset: () => { resetSettingsKeys(['warningTypes', 'spellCheck', 'chemCheck', 'chemCheckRules']); refreshWarnings(); },
   },
   ...nmrHere ? [{
     id: 'nmr', group: 'Chemistry and Drawing', title: 'NMR Prediction',

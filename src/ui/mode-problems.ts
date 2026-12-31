@@ -10,6 +10,7 @@ import type { Measure } from '../editor/arrange';
 import { plainMeasure } from '../chem/reaction';
 import { textFindings } from '../chem/text-warnings';
 import { typeShown, type Finding, type WarningPlace } from '../warnings/control';
+import { hasText } from '../warnings/text';
 import { captionIgnores, type Found, type OnKind } from '../warnings/drawing';
 import type { WarnedDrawing } from './structure-warnings';
 
@@ -41,8 +42,10 @@ export interface FileProblems {
   /** How many of the drawings have structures (atoms) in them. */
   structures: number;
   problems: PlacedProblem[];
-  /** The drawings with structures, or with something found in their text. */
+  /** The drawings with structures, or with text. */
   drawings: CheckedDrawing[];
+  /** There is text to check for spelling, grammar and chemical formatting (which the problems leave out: warnings/text.ts). */
+  text: boolean;
 }
 
 /** Each drawing's checks, kept while the drawing is (a slide's, so a second look only redoes what changed). */
@@ -65,13 +68,15 @@ export const captionsShown = (doc: Doc, found: readonly Found[], place: TextPlac
 export function checkDrawings(list: readonly PlacedDrawing[], off?: readonly string[], o: { measure?(doc: Doc): Measure; labels?(doc: Doc, place: TextPlace): Found[] } = {}): FileProblems {
   const problems: PlacedProblem[] = [];
   const drawings: CheckedDrawing[] = [];
-  let structures = 0;
+  let structures = 0, text = false;
   for (const at of list) {
     const { where, doc } = at;
     let m: Measure | undefined;
     const texts = (place: TextPlace) => [...(o.labels?.(doc, place) ?? []), ...captionsShown(doc, textFindings(doc, () => (m ??= (o.measure ?? plainMeasure)(doc))), place, off)];
     if (doc.atoms.size) structures++;
-    else if (!texts('any').length) continue;
+    const words = hasText(doc);
+    text ||= words;
+    if (!doc.atoms.size && !words && !texts('any').length) continue;
     let checks = kept.get(doc);
     if (!checks) kept.set(doc, (checks = new StructureChecks(doc)));
     const its = checks;
@@ -92,7 +97,7 @@ export function checkDrawings(list: readonly PlacedDrawing[], off?: readonly str
     }
     problems.push(...rows.values());
   }
-  return { structures, problems, drawings };
+  return { structures, problems, drawings, text };
 }
 
 /** How many problems there are in all (each time one comes up counts). */

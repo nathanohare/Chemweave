@@ -59,8 +59,9 @@ describe('Problems box outside the Canvas', () => {
     const got = checkDrawings([{ where: 'Slide 1', doc: plain }, { where: 'Slide 2', doc: d }]);
     expect(got.problems).toHaveLength(1);
     expect(got.problems[0].where).toBe('Slide 2');
-    expect(got.drawings[0].list('review')[0].f.type).toBe('structure.ion-charge');
-    expect([got.structures, got.drawings.length]).toEqual([0, 1]);
+    expect(got.drawings[1].list('review')[0].f.type).toBe('structure.ion-charge');
+    // (both slides are there: their text is read for spelling once the list is open)
+    expect([got.structures, got.drawings.length, got.text]).toEqual([0, 2, true]);
     expect(problemCount(checkDrawings([{ where: 'Slide 2', doc: d }], ['structure.ion-charge']))).toBe(0);
   });
 });

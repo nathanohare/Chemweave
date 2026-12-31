@@ -32,7 +32,7 @@ import { fragRef } from './kept-refs';
 import { renameOldTorsionCharts, Doc, Atom, Bond, BondDisplay, TextRun, Arrow, Shape, Entity, Kind, StereoLabel, Caption, StepRoles, MorphStep, CHIRAL_FLAGS, keptKey, keptElementId, PARTIAL, PAPER, fileOrderShown, type Pin, type ArrowTextLook, type ArrowKind, type OrbitalTag, type PictureFx, type ShapeMath, type Media, type HighlightStyle } from '../model';
 import { TEXT_TAG, parseTextTag, runsFromChemDraw } from '../text/chemdraw-text';
 import { readPageTag } from '../page-grid';
-import { cleanTypesOff, readIgnored } from '../warnings/control';
+import { cleanIgnoredText, cleanTypesOff, readIgnored } from '../warnings/control';
 import { cleanAnswers, DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
 import { elementNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetalLabel, SYMBOLS } from '../chem/elements';
 import { addFileNicknames, atomLabelGraph, fileLabelZ, labelGraph, smilesHasStereo, hydronium, labelBonds, labelDir, labelLook, labelSpec, layoutLabel, loneHydrogenFirst } from '../chem/labels';
@@ -445,6 +445,13 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     try {
       const types = cleanTypesOff(JSON.parse(off));
       if (types) doc.style.warningsOff = types;
+    } catch { /* not ours to read */ }
+  }
+  const slips = pg && ownTagOf(pg, TEXT_IGNORED_TAG)?.getAttribute('Value');
+  if (slips) {
+    try {
+      const list = cleanIgnoredText(JSON.parse(slips));
+      if (list) doc.style.textIgnored = list;
     } catch { /* not ours to read */ }
   }
   const pb = pts(pg?.getAttribute('BoundingBox') ?? null);
@@ -2933,6 +2940,8 @@ export const MAP_LOOK_TAG = 'Chem Illustrator map numbers';
 export const ANSWERS_TAG = 'Chem Illustrator paste answers';
 /** The types of warnings turned off for the file (DocStyle.warningsOff), as JSON on the page: only this program reads it. */
 export const WARNINGS_OFF_TAG = 'Chem Illustrator warnings off';
+/** The slips in the file's text that are ignored (DocStyle.textIgnored), as JSON on the page: only this program reads it. */
+export const TEXT_IGNORED_TAG = 'Chem Illustrator ignored text';
 /** On an atom, bond or text box: which of its warnings are ignored (warnings/control.ts, ignoredTag). */
 export const IGNORED_TAG = 'ci-ignored';
 /** On a MultiAttachment node: its π-system drawn in Kekulé form rather than delocalized (only this program reads it). */

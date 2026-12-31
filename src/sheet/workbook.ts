@@ -15,6 +15,7 @@ import { shiftOle } from './ole-anchor';
 import { RowMoves } from './row-moves';
 import type { Contents } from '../model';
 import type { DocStyle, PasteAnswers } from '../style';
+import type { FileChoices } from '../warnings/control';
 import { ACS_1996, ANSWERS_STEP, keepAnswers } from '../style';
 import { Chart, mapChartRefs } from './chart';
 import { Dashboard, mapDashboardRefs, renameTableInDashboard } from './dashboard';
@@ -4444,7 +4445,12 @@ export class Workbook {
     this.setOwn(label, { warningsOff: off });
   }
 
-  private setOwn(label: string, own: Pick<DocStyle, 'pasteAnswers' | 'warningsOff'>): void {
+  /** What is kept of the person's choices about the workbook's warnings, as one step. */
+  setWarningChoices(own: FileChoices, label: string): void {
+    this.setOwn(label, own);
+  }
+
+  private setOwn(label: string, own: Pick<DocStyle, 'pasteAnswers' | keyof FileChoices>): void {
     const before = this.drawingStyle;
     this.edit(label, () => {
       this.drawingStyle = keepAnswers(before, { ...before, ...own });

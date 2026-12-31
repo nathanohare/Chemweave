@@ -208,18 +208,21 @@ The repository's [wiki](https://github.com/nathanohare/Chemweave/wiki) is made f
 
 ## Adding a warning
 
-Chemweave's warnings about structures and SI projects share one system (`src/warnings/`), so every one gets Go To, Ignore, Turn Off for This Document, Turn Off Everywhere, Review Warnings, its line in **Settings ▸ Warnings** and its place in the counts without any code of its own.
+Chemweave's warnings about structures, text and SI projects share one system (`src/warnings/`), so every one gets Go To, Ignore, Turn Off for This Document, Turn Off Everywhere, Review Warnings, its line in **Settings ▸ Warnings** and its place in the counts without any code of its own.
 
 First check that it should be one. A warning says that something looks wrong when that is easy to tell from what Chemweave already has and the confidence is high. It never blocks, changes or holds back anything, and never shows during a presentation. If a check would need a growing list of exceptions, or real files that are right would often be flagged, leave it out, or mark it `reviewOnly`.
 
-1. **The list**: add an entry to `WARNING_TYPES` in `src/warnings/types.ts`: a category, an id, a name, and one or two sentences on why it appears. The id is saved in people's files and settings, so it is never changed or reused; a type that needs another id keeps the old one in `was`. `reviewOnly: true` leaves it out of the list until the person turns it on.
+1. **The list**: add an entry to `WARNING_TYPES` in `src/warnings/types.ts`: a category, which puts it in one of the four major groups (Structures, Text, SI Data and SI Document: `warningGroup` there), an id, a name, and one or two sentences on why it appears. The id is saved in people's files and settings, so it is never changed or reused; a type that needs another id keeps the old one in `was`. `reviewOnly: true` leaves it out of the list until the person turns it on.
 2. **The check**, for a structure: give a `Finding` (`src/warnings/control.ts`) from `src/chem/warnings.ts` for an atom, bond or bracket, or from `src/chem/species.ts` for text. Its `type` is the new id. A finding is remembered as ignored by the code of its facts (`src/warnings/facts.ts`): the atom or bond with its neighbors, whatever text it is on, and `facts` for anything else it was made from. Put nothing in `facts` that a move, a new color or opening the file changes. `StructureChecks` checks again only the atoms near a change: keep a new check inside that.
 3. **The check**, for an SI project: a compound's go in `allWarnings` (`src/si/checks.ts`) and the project's own in `src/si/project-warnings.ts`. Each has a `check`, a `key` that stays the same for the same problem, and what it was made from, which an ignored one is remembered by. Say in `src/si/warning-types.ts` which type the check or key is.
-4. **A fix**, only where one change is certainly what was meant: a name in `Finding.fix`, its label in `fixLabel` and what it does in `fixWarning` (`src/warnings/drawing.ts`), as one step for Undo.
-5. **Tests**: one case that is flagged, several like it that are right and are not flagged, and the new id in the list in `tests/warning-types.test.ts`. That file checks that each id is unique and that every SI check has a type; `tests/warnings-ignored.test.ts` covers what brings an ignored warning back, so add a case there if the finding has `facts`.
-6. **Words**: a line in `changes/`, and the [User Guide](guide/drawing.md#warnings) if it needs explaining. New warnings are listed for the maintainer before each release.
+4. **The check**, for text: a slip from `src/text/grammar.ts` (its `kind`) or `src/text/chemtext.ts` (its `IssueKind`), with the type it is in `src/warnings/text.ts` or `FORMAT_TYPE` in `src/text/typing.ts`. The same check then underlines text as it is typed, goes in Review ▸ Spelling & Grammar and shows in the list. An ignored slip is remembered by its words, once for the whole file (`textIgnored`).
+5. **A fix**, only where one change is certainly what was meant: a name in `Finding.fix`, its label in `fixLabel` and what it does in `fixWarning` (`src/warnings/drawing.ts`), as one step for Undo.
+6. **Tests**: one case that is flagged, several like it that are right and are not flagged, and the new id in the list in `tests/warning-types.test.ts`. That file checks that each id is unique and that every SI check has a type; `tests/warnings-ignored.test.ts` covers what brings an ignored warning back, so add a case there if the finding has `facts`.
+7. **Words**: a line in `changes/`, and the [User Guide](guide/drawing.md#warnings) if it needs explaining. New warnings are listed for the maintainer before each release.
 
-The Manuscript Check, the spelling checker, the Error Checking of spreadsheets, and the checks of journals and designs have their own lists for now.
+The List box of a spelling or formatting type and the choice in **Settings ▸ Typing and Proofing** are one setting, kept in step by `src/text/typing.ts`. The count on the ribbon leaves the text out: finding its slips needs the word lists, which are only read when the list or a review opens.
+
+The Manuscript Check, the Error Checking of spreadsheets, and the checks of journals and designs have their own lists for now.
 
 ## Where things are
 

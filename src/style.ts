@@ -1,7 +1,7 @@
 // Document drawing style: the handful of numbers that set the look of every drawing
 // (ChemDraw User Guide pp. 40–42, 59). Values are in points.
 
-import { cleanTypesOff } from './warnings/control';
+import { cleanIgnoredText, cleanTypesOff } from './warnings/control';
 
 export interface DocStyle {
   name: string;
@@ -66,6 +66,8 @@ export interface DocStyle {
   pasteAnswers?: PasteAnswers;
   /** The types of warnings turned off for this file (warnings/types.ts), kept as the paste answers are. */
   warningsOff?: string[];
+  /** The slips in this file's text that are ignored (warnings/control.ts, slipKey), kept the same way. */
+  textIgnored?: string[];
 }
 
 /** What to do when a pasted and/or stereo group has a number the drawing already uses: ask, or one answer always. */
@@ -88,9 +90,9 @@ export function cleanAnswers(raw: unknown): PasteAnswers | undefined {
 
 /** `next` with the file's own answers and the warnings turned off in it as `old` has them, whatever `next` came with (a style of one's own, another file's). */
 export function keepAnswers(next: DocStyle, old: DocStyle): DocStyle {
-  const { pasteAnswers: _other, warningsOff: _others, ...style } = next;
-  const own = cleanAnswers(old.pasteAnswers), off = cleanTypesOff(old.warningsOff);
-  return { ...style, ...(own ? { pasteAnswers: own } : {}), ...(off ? { warningsOff: off } : {}) };
+  const { pasteAnswers: _other, warningsOff: _others, textIgnored: _more, ...style } = next;
+  const own = cleanAnswers(old.pasteAnswers), off = cleanTypesOff(old.warningsOff), text = cleanIgnoredText(old.textIgnored);
+  return { ...style, ...(own ? { pasteAnswers: own } : {}), ...(off ? { warningsOff: off } : {}), ...(text ? { textIgnored: text } : {}) };
 }
 
 /** Where linked text sits and how it looks; every field is optional (absent: the usual). */

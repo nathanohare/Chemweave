@@ -16,7 +16,7 @@ import type { BorderLine, BorderSide, CellMargins, Atom, Bond, Caption, Arrow, S
 import { fileOrderShown, soundKept } from '../model';
 import { cleanStyle, STYLE_LIMITS, type StyleNumKey } from '../drawing-styles';
 import { ACS_1996, MAP_LOOKS, mapBoxStyle, type DocStyle } from '../style';
-import { cleanIgnored, cleanTypesOff } from '../warnings/control';
+import { cleanIgnored, cleanIgnoredText, cleanTypesOff } from '../warnings/control';
 import { emptyTable } from '../table';
 import { MAX_PLACE } from './far-places';
 import { MAX_OBJECT_ID } from './xml';
@@ -367,7 +367,7 @@ export function soundStyle(style: Obj, fresh: Obj): Obj {
   for (const [k, v] of Object.entries(style)) {
     if (k === '__proto__') continue;
     if (!own(fresh, k)) {
-      const kept = k === 'warningsOff' ? cleanTypesOff(v) : k === 'mapLook' ? (MAP_LOOKS.some((l) => l.value === v) ? v : undefined) : k === 'mapBox' ? (obj(v) ? mapBoxStyle(v) : undefined) : STYLE_OPTIONS.has(k) ? (cleanStyle({ ...ACS_1996, [k]: v }) as Obj | null)?.[k] : v;
+      const kept = k === 'warningsOff' ? cleanTypesOff(v) : k === 'textIgnored' ? cleanIgnoredText(v) : k === 'mapLook' ? (MAP_LOOKS.some((l) => l.value === v) ? v : undefined) : k === 'mapBox' ? (obj(v) ? mapBoxStyle(v) : undefined) : STYLE_OPTIONS.has(k) ? (cleanStyle({ ...ACS_1996, [k]: v }) as Obj | null)?.[k] : v;
       if (kept !== undefined && finite(kept, 0) && !(STYLE_OPTIONS.has(k) && /Size$/.test(k) && !length(kept))) out[k] = kept;
       continue;
     }

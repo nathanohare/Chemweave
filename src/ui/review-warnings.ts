@@ -2,12 +2,11 @@
 // with the same choices as in the Warnings list. Which types it stops on is chosen in Settings ▸ Warnings
 // (the Review boxes), apart from which are listed.
 
-import { warningType } from '../warnings/types';
+import { warningPath, warningType } from '../warnings/types';
 import { FloatBox } from './float-box';
 import { fileWord, type WarningItem, type WarningsHost } from './warnings-view';
 
 const esc = (s: string): string => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
-const AREA = { structure: 'Structure', si: 'SI' };
 
 export class ReviewWarnings {
   private box: FloatBox | null = null;
@@ -71,10 +70,11 @@ export class ReviewWarnings {
     const first = !this.drawn, inside = box.el.contains(document.activeElement);
     this.drawn = drawn;
     this.key = x?.key ?? '';
+    const more = x?.choices?.() ?? [];
     box.title = x ? `Review Warnings (${this.at + 1} of ${list.length})` : 'Review Warnings';
     box.body.innerHTML = x
-      ? `<p class="rw-cat">${esc([x.where ?? '', t ? `${AREA[t.area]}: ${t.category}` : ''].filter(Boolean).join(' · '))}</p><p class="rw-text" aria-live="polite">${esc(x.text)}</p><p class="rw-why">${esc(t?.why ?? '')}</p>`
-        + `<div class="rw-acts">${x.fix ? `<button type="button" class="primary rw-wide" data-a="fix">${esc(x.fix.label)}</button>` : ''}`
+      ? `<p class="rw-cat">${esc([x.where ?? '', t ? warningPath(t) : ''].filter(Boolean).join(' · '))}</p><p class="rw-text" aria-live="polite">${esc(x.text)}</p><p class="rw-why">${esc(t?.why ?? '')}</p>`
+        + `<div class="rw-acts">${x.fix ? `<button type="button" class="primary rw-wide" data-a="fix">${esc(x.fix.label)}</button>` : ''}${more.map((c, i) => `<button type="button"${c.all || (i === more.length - 2 && i % 2 === 0) ? ' class="rw-wide"' : ''} data-a="choice" data-i="${i}" title="${esc(c.title)}">${esc(c.label)}</button>`).join('')}`
         + '<button type="button" data-a="ignore" title="Stop flagging this one until it changes (saved with the file)">Ignore</button><button type="button" data-a="all" title="Ignore every warning of this type here now (saved with the file)">Ignore All Like This</button>'
         + `<button type="button" class="rw-wide" data-a="here" title="Stop showing this type of warning in this file (saved with it)">Turn Off for This ${fileWord(host)}</button>`
         + '<button type="button" class="rw-wide" data-a="everywhere" title="Stop showing this type of warning in every file">Turn Off Everywhere</button></div>'
@@ -89,13 +89,14 @@ export class ReviewWarnings {
       else {
         this.acted = true;
         if (a === 'fix') x.fix?.run();
+        else if (a === 'choice') more[Number(b.dataset.i)].run();
         else if (a === 'ignore') host.ignore([x]);
         else if (a === 'all') host.ignore(host.items('review').filter((y) => y.type === x.type));
         else if (a === 'here') host.setOffHere(x.type, true);
         else host.setOffEverywhere(x.type, true);
       }
     });
-    if (host.readOnly?.()) for (const b of box.body.querySelectorAll<HTMLButtonElement>('[data-a="fix"], [data-a="ignore"], [data-a="all"], [data-a="here"]')) { b.disabled = true; b.title = 'This file is open read-only'; }
+    if (host.readOnly?.()) for (const b of box.body.querySelectorAll<HTMLButtonElement>('[data-a="fix"], [data-a="choice"], [data-a="ignore"], [data-a="all"], [data-a="here"]')) { b.disabled = true; b.title = 'This file is open read-only'; }
     if (inside) this.focusFirst();
     // (gone to when the review reaches it, not when something else on the page changes)
     if (x && go) x.goTo();

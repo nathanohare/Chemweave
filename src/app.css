@@ -931,6 +931,10 @@ details.style-group > :not(summary) { margin-left: 12px; }
 .warn-list .w-act .w-more { padding: 0 4px; font-weight: 700; }
 .warn-list .w-where { font-weight: 600; }
 .warn-list .w-about { grid-column: 1 / -1; margin: 0; padding: 3px 6px; background: var(--hover, rgb(0 0 0 / 0.05)); border-radius: var(--r-control); font-size: var(--fs-xs); }
+/* a major group's name over its warnings */
+.w-group { display: flex; align-items: center; gap: 4px; width: 100%; padding: 3px 0; border: 0; border-top: 1px solid var(--line); background: none; color: var(--text); font: inherit; font-size: var(--fs-sm); font-weight: 600; text-align: left; cursor: pointer; }
+.w-group:first-child { border-top: 0; }
+.w-group + .warn-list { padding-left: 16px; }
 .w-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-top: 5px; border-top: 1px solid var(--line); }
 .w-foot > :only-child.primary { margin-left: auto; }
 .w-foot button { font-size: var(--fs-sm); }
@@ -953,7 +957,12 @@ details.style-group > :not(summary) { margin-left: 12px; }
 .wt-table { width: 100%; border-collapse: collapse; }
 .wt-table th, .wt-table td { padding: 2px 4px; text-align: left; }
 .wt-table :is(th, td):not(:first-child) { width: 64px; text-align: center; white-space: nowrap; }
-.wt-table .wt-cat > * { padding-top: 7px; border-bottom: 1px solid var(--line); font-weight: 600; }
+.wt-table .wt-open { display: flex; align-items: center; gap: 4px; width: 100%; padding: 1px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.wt-table .wt-open .muted, .w-group .muted { font-weight: 400; }
+.wt-table .wt-chev, .w-chev { width: 12px; flex: none; }
+.wt-table .wt-group > * { padding: 4px; border-top: 1px solid var(--line); font-weight: 600; }
+.wt-table .wt-cat th { padding-left: 20px; font-weight: 400; }
+.wt-table .ask-row td:first-child { padding-left: 42px; }
 .wt-table .ask-row { display: table-row; }
 .warn-list .w-count { font-weight: 600; color: var(--accent); }
 #warn-tip {

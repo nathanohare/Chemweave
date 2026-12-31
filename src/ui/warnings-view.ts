@@ -2,9 +2,8 @@
 // Warnings box and panel, and the box on the other ribbons). What each control does is the host's: the same
 // host serves Review Warnings (review-warnings.ts).
 
-import { currentId, warningType } from '../warnings/types';
+import { currentId, WARNING_GROUPS, warningGroup, warningType, type WarningGroupName } from '../warnings/types';
 import { typesOff, type WarningPlace } from '../warnings/control';
-import type { WarningArea } from '../warnings/types';
 import { showContextMenu } from './context-menu';
 
 /** One warning in a list or a review. */
@@ -20,10 +19,13 @@ export interface WarningItem {
   goTo(): void;
   /** The one change that is certainly what was meant. */
   fix?: { label: string; run(): void };
+  /** Other choices only this one has, worked out when they are asked for: a misspelled word's corrections. */
+  choices?(): { label: string; title: string; run(): void; /** It is for every one with the same words. */ all?: true }[];
 }
 
 export interface WarningsHost {
-  area: WarningArea;
+  /** What the file is: an SI project, or any other. */
+  area: 'structure' | 'si';
   items(place: WarningPlace): WarningItem[];
   /** The ones ignored. */
   ignored(): WarningItem[];
@@ -75,7 +77,7 @@ export function hiddenText(ignored: number, off: number): string {
 /** The types off for the file, and those off everywhere (each once). An SI project's own page has those turned off while one of its structures was drawn too. */
 export function offTypes(host: Pick<WarningsHost, 'area' | 'fileOff'>): { here: string[]; everywhere: string[] } {
   const everywhere = typesOff(host.area).map((t) => t.id);
-  const here = [...new Set((host.fileOff() ?? []).map(currentId))].filter((id) => !everywhere.includes(id) && (host.area === 'si' || (warningType(id)?.area ?? host.area) === host.area));
+  const here = [...new Set((host.fileOff() ?? []).map(currentId))].filter((id) => !everywhere.includes(id) && (host.area === 'si' || warningType(id)?.area !== 'si'));
   return { here, everywhere };
 }
 
@@ -86,11 +88,13 @@ export function hiddenIn(host: WarningsHost): string {
 }
 
 /** The menu of a warning's other choices (its ⋯ button). */
-export function warningMenu(at: HTMLElement, host: WarningsHost, x: WarningItem, about: () => void): void {
+export function warningMenu(at: HTMLElement, host: WarningsHost, x: WarningItem, about: () => void, count = 1): void {
   const r = at.getBoundingClientRect();
   const alike = () => host.items('list').concat(host.items('review')).filter((y, i, all) => y.type === x.type && all.findIndex((z) => z.key === y.key) === i);
   showContextMenu(r.right - 4, r.bottom + 2, [
     { label: 'Go To', run: () => x.goTo() }, null,
+    // (of several in one row, a correction would change only one: they are gone to and corrected one by one)
+    ...(x.choices && !host.readOnly?.() ? [...x.choices().filter((c) => count === 1 || c.all), null] : []),
     ...(host.readOnly?.() ? [] : [
       ...(host.ignoreBecause ? [{ label: 'Ignore With a Reason…', title: 'Ignore this one and say why (saved with the file)', run: () => host.ignoreBecause!(x) }] : []),
       { label: 'Ignore All Like This', title: `Ignore every “${typeName(x.type)}” warning here now (saved with the file)`, run: () => host.ignore(alike()) },
@@ -110,6 +114,8 @@ export class WarningsView {
   /** Groups gone to, and the item gone to last in each. */
   private at = new Map<string, number>();
   private about = new Set<string>();
+  /** The major groups closed in the list. Text starts closed: it is underlined where it is typed, and can have many. */
+  private closed = new Set<WarningGroupName>(['Text']);
   private hint = '';
 
   constructor(private host: WarningsHost, private o: { none?: string; went?(k: number, n: number, text: string): void } = {}) {}
@@ -130,26 +136,34 @@ export class WarningsView {
   private drawList(body: HTMLElement): void {
     const { host } = this, list = host.items('list'), groups = groupWarnings(list), hidden = hiddenIn(host);
     const review = host.items('review').length;
-    const rows = groups.slice(0, MOST).map((g, i) => {
+    const row = (g: WarningGroup, i: number) => {
       const n = g.items.length, fix = n === 1 ? g.items[0].fix : undefined, open = this.about.has(`${g.type}\n${g.text}`);
       return `<li><button class="w-text" data-a="go" data-i="${i}" title="${n > 1 ? 'Show them one by one' : 'Go to it'}">${g.where ? `<span class="w-where">${esc(g.where)}</span> ` : ''}${n > 1 ? `<b class="w-count">${n}×</b> ` : ''}${esc(g.text)}</button>`
         + `<span class="w-act">${fix ? `<button data-a="fix" data-i="${i}">${esc(fix.label)}</button>` : ''}`
         + `<button data-a="ignore" data-i="${i}" title="Stop flagging ${n > 1 ? 'these' : 'this one'} until ${n > 1 ? 'they change' : 'it changes'} (saved with the file)">${n > 1 ? 'Ignore All' : 'Ignore'}</button>`
         + `<button class="w-more" data-a="more" data-i="${i}" title="More choices" aria-label="More choices" aria-haspopup="menu">⋯</button></span>`
         + (open ? `<p class="w-about">${esc(warningType(g.type)?.why ?? '')}</p>` : '') + '</li>';
+    };
+    // (by major group, where more than one has something; the first MOST rows of each)
+    const parts = WARNING_GROUPS.map((name) => ({ name, at: groups.map((g, i) => ({ g, i })).filter(({ g }) => { const t = warningType(g.type); return (t ? warningGroup(t) : 'Structures') === name; }) })).filter((p) => p.at.length);
+    const rows = parts.map(({ name, at }) => {
+      const open = parts.length === 1 || !this.closed.has(name), n = at.reduce((k, { g }) => k + g.items.length, 0);
+      return (parts.length > 1 ? `<button class="w-group" data-a="group" data-i="${WARNING_GROUPS.indexOf(name)}" aria-expanded="${open}"><span class="w-chev" aria-hidden="true">${open ? '▾' : '▸'}</span>${name} <span class="muted">${n}</span></button>` : '')
+        + (open ? `<ul class="warn-list">${at.slice(0, MOST).map(({ g, i }) => row(g, i)).join('')}</ul>${at.length > MOST ? `<p class="muted small">and ${at.length - MOST} more</p>` : ''}` : '');
     }).join('');
-    body.innerHTML = (rows ? `<ul class="warn-list">${rows}</ul>${groups.length > MOST ? `<p class="muted small">and ${groups.length - MOST} more</p>` : ''}` : `<p class="muted">${esc(this.o.none ?? (hidden ? 'No problems listed.' : 'No problems found.'))}</p>`)
-      + (this.hint && rows ? `<p class="muted small">${esc(this.hint)}</p>` : '')
+    body.innerHTML = (rows || `<p class="muted">${esc(this.o.none ?? (hidden ? 'No problems listed.' : 'No problems found.'))}</p>`)
+      + (this.hint && parts.some((p) => p.name === 'Structures') ? `<p class="muted small">${esc(this.hint)}</p>` : '')
       + (hidden || review ? `<div class="w-foot">${hidden ? `<button class="link" data-a="hidden" title="See them, and bring them back">${hidden}</button>` : ''}`
         + (review ? `<button class="primary" data-a="review" title="Go through the ${plural(review, 'warning')} a review includes, one at a time">Review${review !== list.length ? ` (${review})` : ''}</button>` : '') + '</div>' : '');
     this.wire(body, (a, i, b) => {
       const g = groups[i];
       if (a === 'hidden') { this.hidden = true; this.draw(body); }
+      else if (a === 'group') { const name = WARNING_GROUPS[i]; if (!this.closed.delete(name)) this.closed.add(name); this.draw(body); }
       else if (a === 'review') host.review();
       else if (a === 'go') this.go(g);
       else if (a === 'fix') g.items[0].fix?.run();
       else if (a === 'ignore') host.ignore(g.items);
-      else if (a === 'more') warningMenu(b, host, g.items[0], () => { const k = `${g.type}\n${g.text}`; if (!this.about.delete(k)) this.about.add(k); this.draw(body); });
+      else if (a === 'more') warningMenu(b, host, g.items[0], () => { const k = `${g.type}\n${g.text}`; if (!this.about.delete(k)) this.about.add(k); this.draw(body); }, g.items.length);
     });
   }
 

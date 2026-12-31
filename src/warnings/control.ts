@@ -30,7 +30,12 @@ export const warningPrefs: { switches: WarningSwitches; version: number } = { sw
 export function setWarningSwitches(next: WarningSwitches): void {
   warningPrefs.switches = next;
   warningPrefs.version++;
+  for (const f of listeners) f();
 }
+
+const listeners = new Set<() => void>();
+/** Be told when the switches change (the typing preferences hold some of them too: text/typing.ts). */
+export function onWarningSwitches(f: () => void): void { listeners.add(f); }
 
 const usual = (t: WarningType | undefined, place: WarningPlace): boolean => place === 'review' || !t?.reviewOnly;
 
@@ -70,8 +75,11 @@ export const withOffEverywhere = (switches: WarningSwitches, id: string, off: bo
 /** Turned off everywhere: neither listed nor reviewed. */
 export const offEverywhere = (id: string): boolean => !switchOn(id, 'list') && !switchOn(id, 'review');
 
-/** Turned off everywhere, of these types. */
-export const typesOff = (area: WarningType['area']): WarningType[] => (WARNING_TYPES as readonly WarningType[]).filter((t) => t.area === area && offEverywhere(t.id));
+/** Whether a type is one that a drawing, document or workbook (`structure`) or an SI project (`si`) has. Both have text. */
+const inFile = (t: WarningType, area: 'structure' | 'si'): boolean => t.area === area || t.area === 'text';
+
+/** Turned off everywhere, of the types a file has. */
+export const typesOff = (area: 'structure' | 'si'): WarningType[] => (WARNING_TYPES as readonly WarningType[]).filter((t) => inFile(t, area) && offEverywhere(t.id));
 
 /** Whether a type shows in a place, with the file's own list of types that are off. `any`: whatever is off. */
 export function typeShown(id: string, place: WarningPlace | 'any', fileOff: readonly string[] | undefined): boolean {
@@ -101,11 +109,25 @@ export function withTypeOff(off: readonly string[] | undefined, id: string, isNo
   return cleanTypesOff(isNowOff ? [...rest, now] : rest);
 }
 
-/** A file's list of types that are off with those of one area on again (one no version here knows counts as the area's); null: none is left, undefined: none was off. */
-export function withoutArea(off: readonly string[] | undefined, area: WarningType['area']): string[] | null | undefined {
-  const left = (off ?? []).filter((id) => { const t = warningType(currentId(id)); return t && t.area !== area; });
+/** A file's list of types that are off with those it has itself on again (one no version here knows counts as its own); null: none is left, undefined: none was off. */
+export function withoutArea(off: readonly string[] | undefined, area: 'structure' | 'si'): string[] | null | undefined {
+  const left = (off ?? []).filter((id) => { const t = warningType(currentId(id)); return t && !inFile(t, area); });
   return left.length === (off?.length ?? 0) ? undefined : cleanTypesOff(left) ?? null;
 }
+
+/** A slip in text as a file's list of ignored ones names it: its type and its words, so it is the same wherever it is written in the file. */
+export const slipKey = (type: string, words: string): string => `${currentId(type)}|${words.replace(/\s+/g, ' ').trim().slice(0, 120)}`;
+const MOST_SLIPS = 1000;
+
+/** A file's list of ignored slips in its text, as read from it (anything else left out; the newest where there are too many); undefined when there is none. */
+export function cleanIgnoredText(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out = [...new Set(raw.slice(-MOST_SLIPS).filter((x): x is string => typeof x === 'string' && x.length <= 201 && soundId(x.split('|', 1)[0]) && x.includes('|')))];
+  return out.length ? out : undefined;
+}
+
+/** What a file keeps of the person's choices about its warnings: the types that are off, and the slips in its text that are ignored. */
+export interface FileChoices { warningsOff?: string[]; textIgnored?: string[] }
 
 /** The warnings ignored on one atom, bond, text box or shape: each type with the code of the facts it was ignored for. */
 export type Ignored = Record<string, string>;

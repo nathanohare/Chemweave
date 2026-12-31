@@ -181,4 +181,38 @@ describe('Settings ▸ Warnings', () => {
     expect($('.wt-none')[0].hidden).toBe(false);
     $('[data-a="cancel"]')[0].click();
   });
+
+  it('shows a few major groups at first, and what is under one when it is opened', () => {
+    void warningsSettingsPage({ switches: () => ({}), apply: () => {} });
+    const shown = () => $('tbody tr').filter((r) => !r.hidden && !r.closest('tbody')!.hidden).map((r) => r.querySelector('.wt-open, td span')!.textContent!.replace(/^[▸▾]/, '').replace(/ \d+$/, ''));
+    const open = (name: string) => $('.wt-open').find((b) => b.textContent!.includes(name))!.click();
+    expect(shown()).toEqual(['Structures', 'Text', 'SI Data', 'SI Document']);
+    open('Text');
+    expect(shown()).toEqual(['Structures', 'Text', 'Spelling and Grammar', 'Chemical Formatting', 'SI Data', 'SI Document']);
+    open('Chemical Formatting');
+    expect(shown()).toContain('Formula without subscripts');
+    expect(shown()).not.toContain('Misspelled word');
+    open('Text');
+    expect(shown()).toHaveLength(4);
+    $('[data-a="cancel"]')[0].click();
+  });
+
+  it('a major group has one box for all its types, and shows when only some are on', async () => {
+    let saved: WarningSwitches | null = null;
+    const done = warningsSettingsPage({ switches: () => ({}), apply: (s) => { saved = s; } });
+    const all = $('tbody[data-group="Text"] [data-all="review"]')[0] as HTMLInputElement, solvent = () => $('[data-type="si.solvent-peak"]')[0];
+    expect([all.checked, all.indeterminate]).toEqual([true, false]);
+    // (two of the SI types are not listed unless the person turns them on)
+    expect(($('tbody[data-group="SI Data"] [data-all="list"]')[0] as HTMLInputElement).indeterminate).toBe(true);
+    expect(solvent().closest('tbody')!.hidden).toBe(true);
+    all.click();
+    expect(box('text.formula', 'review').checked).toBe(false);
+    expect(box(MANY, 'review').checked).toBe(true);
+    box('text.formula', 'review').click();
+    expect([all.checked, all.indeterminate]).toEqual([false, true]);
+    $('form')[0].dispatchEvent(new Event('submit', { cancelable: true }));
+    await done;
+    expect(Object.keys(saved!)).toHaveLength(10);
+    expect(saved!['text.misspelled']).toEqual({ review: false });
+  });
 });

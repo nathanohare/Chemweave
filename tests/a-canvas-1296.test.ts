@@ -774,8 +774,8 @@ describe('outside review: what is hidden in the Warnings and the Problems box', 
     });
     const f = { type: 'structure.too-many-bonds' as const, text: 'Too many bonds.' };
     const drawing = canvasWarned(doc, { list: () => [], ignored: () => [shownAtom, hiddenAtom].map((id) => ({ kind: 'atom' as const, id, found: [f] })), captionFinding: () => null });
-    structureWarnings({ drawings: () => [drawing], change: (label, changes) => doc.edit(label, () => { for (const c of changes.values()) c(doc); }), goTo: () => {}, measure: () => undefined },
-      { fileOff: () => undefined, setOffEverywhere: () => {}, settings: () => {}, review: () => {} }).restoreAll();
+    structureWarnings({ drawings: () => [drawing], change: (label, changes) => doc.edit(label, () => { for (const c of changes.values()) c(doc); }), goTo: () => {}, measure: () => undefined, choices: () => undefined, addWord: () => {} },
+      { setOffEverywhere: () => {}, settings: () => {}, review: () => {} }).restoreAll();
     expect(doc.atoms.get(shownAtom)!.ignoreWarnings).toBeFalsy();
     expect(doc.atoms.get(hiddenAtom)!.ignoreWarnings).toBe(true);
   });

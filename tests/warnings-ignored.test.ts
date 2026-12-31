@@ -187,15 +187,16 @@ describe('an ignored warning', () => {
 });
 
 describe('a type turned off for a file', () => {
-  const OFF = ['structure.too-many-bonds', 'type.of-a-newer-version'];
+  const OFF = ['structure.too-many-bonds', 'type.of-a-newer-version'], SLIPS = ['text.misspelled|stirrd', 'text.formula|PdCl2', 'text.article|a “hour” & <more>'];
   it('is kept by CDXML, and a file with nothing ignored or off has no trace of it', () => {
     const doc = new Doc();
     crowded(doc);
-    expect(writeCdxml(doc)).not.toMatch(/warnings off|warnings ignored|IgnoreWarnings/);
-    doc.edit('Turn Off Warning', () => doc.setStyle({ ...doc.style, warningsOff: OFF }));
+    expect(writeCdxml(doc)).not.toMatch(/warnings off|ignored text|warnings ignored|IgnoreWarnings/);
+    doc.edit('Turn Off Warning', () => doc.setStyle({ ...doc.style, warningsOff: OFF, textIgnored: SLIPS }));
     expect(types(doc)).toEqual([]);
     const back = saved(saved(doc));
     expect(back.style.warningsOff).toEqual(OFF);
+    expect(back.style.textIgnored).toEqual(SLIPS);
     expect(types(back)).toEqual([]);
     doc.undo();
     expect(types(doc)).toEqual(['structure.too-many-bonds']);
@@ -204,33 +205,33 @@ describe('a type turned off for a file', () => {
   it('is not carried into another file with a copy', () => {
     const doc = new Doc();
     crowded(doc);
-    doc.edit('Turn Off Warning', () => doc.setStyle({ ...doc.style, warningsOff: OFF }));
+    doc.edit('Turn Off Warning', () => doc.setStyle({ ...doc.style, warningsOff: OFF, textIgnored: SLIPS }));
     const other = new Doc();
     other.edit('Paste', () => insertDrawing(other, extractDrawing(doc, null), { x: 100, y: 100 }));
-    expect(other.style.warningsOff).toBeUndefined();
+    expect(other.style.warningsOff ?? other.style.textIgnored).toBeUndefined();
     expect(types(other)).toEqual(['structure.too-many-bonds']);
   });
 
   it('is kept by .pptx, .docx and .xlsx, and is one step for Undo', async () => {
     const d = Deck.design(new Doc(), { w: 720, h: 405 });
-    d.setWarningsOff(OFF, 'Turn Off Warning');
+    d.setWarningChoices({ warningsOff: OFF, textIgnored: SLIPS }, 'Turn Off Warning');
     const opts: PptxOptions = { async picture(x) { const b = x.bounds(); return b ? { png: PNG, svg: '<svg xmlns="http://www.w3.org/2000/svg"/>', box: b } : null; }, async svgToPng() { return PNG; } };
     const slide = new Doc();
     crowded(slide);
     const deck = readPptx(await writePptx({ size: d.size, master: d.master, slides: [{ layout: 'blank', doc: slide, notes: '' }] }, opts));
-    expect(deck.master.drawing?.warningsOff).toEqual(OFF);
+    expect(deck.master.drawing).toMatchObject({ warningsOff: OFF, textIgnored: SLIPS });
 
     const wb = new Workbook(['Sheet1']);
     wb.build(() => wb.sheet.setStructure(0, 0, slide.contents()));
-    wb.setWarningsOff(OFF, 'Turn Off Warning');
-    expect((await readXlsx(await writeXlsx(wb, { box: () => ({ w: 60, h: 40 }), picture: async () => PNG }))).book.drawingStyle.warningsOff).toEqual(OFF);
+    wb.setWarningChoices({ warningsOff: OFF, textIgnored: SLIPS }, 'Turn Off Warning');
+    expect((await readXlsx(await writeXlsx(wb, { box: () => ({ w: 60, h: 40 }), picture: async () => PNG }))).book.drawingStyle).toMatchObject({ warningsOff: OFF, textIgnored: SLIPS });
     wb.undo();
-    expect(wb.drawingStyle.warningsOff).toBeUndefined();
+    expect(wb.drawingStyle.warningsOff ?? wb.drawingStyle.textIgnored).toBeUndefined();
 
     const base = newDocument(), n = runStyleOf(base.styles.Normal);
-    const t = { ...base, runs: [objectRun(1, n), { ...n, text: '\n' }], objects: { 1: { kind: 'drawing' as const, contents: slide.contents() } }, drawingStyle: { ...(base.drawingStyle ?? slide.style), warningsOff: OFF } };
+    const t = { ...base, runs: [objectRun(1, n), { ...n, text: '\n' }], objects: { 1: { kind: 'drawing' as const, contents: slide.contents() } }, drawingStyle: { ...(base.drawingStyle ?? slide.style), warningsOff: OFF, textIgnored: SLIPS } };
     const deps: DocxDeps = { async picture() { return { png: PNG, w: 80, h: 40 }; }, async svgToPng() { return PNG; } };
-    expect((await readDocx(await writeDocx(t as never, deps))).doc.drawingStyle?.warningsOff).toEqual(OFF);
+    expect((await readDocx(await writeDocx(t as never, deps))).doc.drawingStyle).toMatchObject({ warningsOff: OFF, textIgnored: SLIPS });
   });
 });
 

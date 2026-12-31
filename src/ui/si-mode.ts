@@ -95,7 +95,7 @@ import { cachedResult, problemsOf, type Finding as MsFinding } from '../si/ms-ch
 import { SiFrontPage } from './si-front';
 import { SiSchemePage } from './si-scheme';
 import { SiSpectraPage } from './si-spectra';
-import { caretPast, changeSelected, nextMisspelled, setSiDictionary, siSpellingProblem, spellerReady } from './si-spell';
+import { caretPast, changeSelected, nextMisspelled, recheckAll, setSiDictionary, setSiTypesOff, siSpellingProblem, spellerReady } from './si-spell';
 import { addDictionaryWord, dictionaryWords } from '../si/dictionary';
 import { typingPrefs } from '../text/typing';
 import { editReference } from './references-dialog';
@@ -2600,6 +2600,7 @@ export class SiMode {
     }
     this.shownKey = '';
     this.refresh();
+    setSiTypesOff(this.project ? siTypesOff(this.project.settings) : undefined);
     void this.loadDictionary();
   }
 
@@ -3109,9 +3110,13 @@ export class SiMode {
     reason: async (text) => (await ask('Ignore Warning', [{ name: 'reason', label: 'Why is this OK? (saved with the project)', value: '', placeholder: 'e.g. rotamers: two signals for one carbon' }], { ok: 'Ignore', lines: [[text, '']] }))?.reason,
   }, { setOffEverywhere: (type, off) => this.host.warnings?.()?.setOffEverywhere(type, off), settings: () => this.host.warnings?.()?.settings(), review: () => this.host.warnings?.()?.review() });
 
+  /** The person's dictionary, or which text checks are on, changed: the underlines again. */
+  wordsChanged(): void { if (this.project) recheckAll(); }
+
   /** Settings ▸ Warnings changed which types are listed. */
   warningsChanged(): void {
     if (!this.project) return;
+    setSiTypesOff(siTypesOff(this.project.settings));
     this.renderTree();
     this.paintWarnings();
     this.status();
