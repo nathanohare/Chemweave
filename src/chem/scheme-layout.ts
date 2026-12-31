@@ -14,7 +14,7 @@ import { labelNumber } from './compound-numbers';
 import { focalPoint } from './focal';
 import type { Measure } from '../editor/arrange';
 import { atomsShiftedBy, moveItemShape, arrowFrame, chartArrow, inFrame, interpretArrow, isReactionArrow, isSequenceArrow, isStep, itemFinder, linkRows, rolesOf, ROLE_LIMITS, schemeItems, setRoleLimits, type Frame, type Item } from './reaction';
-import { moveShapesRound, moveTextBeside, mostRoom, mostStackRoom, outerBox, reachRound, shapesRound, textBeside } from './scheme-shapes';
+import { allStepBoxes, joinedByPlus, moveShapesRound, moveTextBeside, mostRoom, mostStackRoom, outerBox, reachBoxes, reachRound, shapesRound, stepBoxMover, textBeside } from './scheme-shapes';
 import { plainText } from '../richtext';
 import { minOf } from '../io/min-max';
 import { clampSchemeDistance, SCHEME_LIMITS, type SchemeDistance } from '../style';
@@ -557,6 +557,12 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
   const boxOf = (it: Item) => placed.get(it) ?? it.box;
   // (with the room for a box or brackets drawn round a structure, which go with it)
   const round = shapesRound(doc, items), reach = reachRound(doc, m, items, round, textBeside(doc, items, round));
+  // (and for a box round the reagents of a step)
+  const stepBoxes = allStepBoxes(doc, items, round);
+  reachBoxes(doc, items, stepBoxes, reach);
+  // (reagents written on one line with a + between them stay on it)
+  const taken = new Set(all.flatMap(({ roles }) => roles.plusses ?? [])), loosePlus = items.filter((it) => it.plus && !taken.has(it.ref) && !fixed.has(it) && !isLockedItem(doc, held, it));
+  const lines = (its: Item[]) => joinedByPlus(its, loosePlus, bond);
   const most = mostRoom(bond, spacing(bond).gap);
   /** Where an item is along and across an arrow, with that room along it; `across`: with this much of the room at most across it too. */
   const roomy = (f: Frame, it: Item, across?: { s1: number; s2: number }) => {
@@ -608,7 +614,7 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
   const way = (f: Frame, s: Step) => (f.u.x % 1 === 0 && f.u.y % 1 === 0 ? `${f.u.x},${f.u.y}${s.plain ? ` ${arrowLook(s.arrow)}` : ''}` : `arrow ${s.arrow.id}`);
   for (const s of order) {
     const f = straighten(arrowFrame(s.arrow));
-    const len = ownLength(s, f, find, roomy, bond, sp.minArrow);
+    const len = ownLength(s, f, find, roomy, lines, bond, sp.minArrow);
     own.set(s, len);
     longest.set(way(f, s), Math.max(longest.get(way(f, s)) ?? 0, len));
   }
@@ -676,7 +682,7 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
     }
     // the arrow fits its conditions, and matches the scheme's other arrows
     let widest = 0;
-    for (const it of [...A, ...below]) { const q = span([it]); widest = Math.max(widest, q.t2 - q.t1); }
+    for (const line of [...lines(A), ...lines(below)]) { const q = span(line); widest = Math.max(widest, q.t2 - q.t1); }
     const headLen = arrow.headStyle !== 'none' || arrow.tailStyle !== 'none' ? arrow.headLength : 0;
     const L = pinnedL ?? (schemePrefs.sameLength ? longest.get(way(f, st))! : own.get(st)!);
     // conditions stay centred on a lengthened arrow
@@ -730,15 +736,19 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
       const how = alignFor(arrow, side, caps, schemePrefs);
       const j = justifyFor(arrow, side, caps, schemePrefs);
       if (j) for (const c of caps) if (c.justify !== j) (plan.justify ??= new Map()).set(c.id, j);
-      const near = (it: Item) => { const q = span([it]); return sign > 0 ? q.s1 : -q.s2; };
+      const near = (its: Item[]) => { const q = span(its); return sign > 0 ? q.s1 : -q.s2; };
       // (the room is no more than lets each still be read as over or under this arrow)
       const past = mostStackRoom(bond, Math.max(sp.stack, sp.results));
       let before = from;
-      for (const it of its.sort((a, b) => near(a) - near(b))) {
-        const nearest = mostStackRoom(bond, before), q = span([it], sign > 0 ? { s1: nearest, s2: past } : { s1: past, s2: nearest }), bare = span([it]);
+      const stack = lines(its).sort((a, b) => near(a) - near(b));
+      // (a box round several has its room at the first and the last of them, not between them)
+      const rows = stepBoxes.map(({ holds }) => stack.flatMap((line, i) => (line.some((it) => holds.includes(it.ref)) ? [i] : [])));
+      for (const [i, line] of stack.entries()) {
+        const nearest = rows.some((of) => of.includes(i) && of[0] < i) ? 0 : mostStackRoom(bond, before), farthest = rows.some((of) => of.includes(i) && of[of.length - 1] > i) ? 0 : past;
+        const q = span(line, sign > 0 ? { s1: nearest, s2: farthest } : { s1: farthest, s2: nearest }), bare = span(line);
         const dt = lineStart(q.t2 - q.t1, widest, L, headLen, bond, schemePrefs, side, how) + slack - q.t1;
         const ds = sign > 0 ? cursor - q.s1 : -cursor - q.s2;
-        moveIn(it, dt, ds);
+        for (const it of line) moveIn(it, dt, ds);
         cursor += q.s2 - q.s1 + sp.stack;
         before = sp.stack + (sign > 0 ? q.s2 - bare.s2 : bare.s1 - q.s1);
       }
@@ -773,14 +783,12 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
 const arrowLook = (r: Arrow) => (r.shaftSpacing ? 'retro' : r.headStyle !== 'none' && r.tailStyle !== 'none' ? 'resonance' : 'plain');
 
 /** How long a step's arrow is on its own: fitted to its conditions, or (not fitting) as drawn. */
-function ownLength(s: Step, f: Frame, find: (ref: string) => Item | undefined, roomy: (f: Frame, it: Item) => { t1: number; t2: number }, bond: number, minArrow: number): number {
+function ownLength(s: Step, f: Frame, find: (ref: string) => Item | undefined, roomy: (f: Frame, it: Item) => { t1: number; t2: number }, lines: (its: Item[]) => Item[][], bond: number, minArrow: number): number {
   if (!schemePrefs.fit) return Math.max(f.length, minArrow);
   let widest = 0;
-  for (const ref of [...s.roles.above, ...s.roles.below]) {
-    const it = find(ref);
-    if (!it) continue;
-    const q = roomy(f, it);
-    widest = Math.max(widest, q.t2 - q.t1);
+  for (const refs of [s.roles.above, s.roles.below]) for (const line of lines(uniq(refs.map(find)))) {
+    const qs = line.map((it) => roomy(f, it));
+    widest = Math.max(widest, Math.max(...qs.map((q) => q.t2)) - Math.min(...qs.map((q) => q.t1)));
   }
   const headLen = s.arrow.headStyle !== 'none' || s.arrow.tailStyle !== 'none' ? s.arrow.headLength : 0;
   return fittedLength(widest, headLen, bond);
@@ -816,17 +824,18 @@ export function applySchemePlan(doc: Doc, m: Measure, plan: SchemePlan, label = 
     const locked = lockedParts(doc);
     // (a structure's repeat brackets move with it, and so does a box or a pair of brackets drawn round it; outside review of #1285)
     const move = structureMover(doc), round = shapesRound(doc, items), beside = textBeside(doc, items, round);
+    const moveBoxes = stepBoxMover(doc, items, round);
     for (const [ref, d] of plan.shifts) {
       if (Math.hypot(d.x, d.y) < 1e-9) continue;
       const it = find(ref);
-      if (!it) continue;
-      if (it.atoms.some((id) => locked.atoms.has(id)) || (it.caption !== undefined && locked.captions.has(it.caption)) || (it.shape !== undefined && doc.shapes.get(it.shape)?.locked)) continue;
+      if (!it || isLockedItem(doc, locked, it)) continue;
       moveShapesRound(doc, round, it, d);
       moveTextBeside(doc, beside, it, d, (ref) => plan.shifts.has(ref) || locked.captions.has(Number(ref.slice(1))));
       if (it.atoms.length) move(it.atoms, d, () => atomsShiftedBy(find, plan.shifts, d));
       else if (it.caption !== undefined) { const c = doc.captions.get(it.caption)!; doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y }); }
       else if (it.shape !== undefined) moveItemShape(doc, it.shape, d, atomsShiftedBy(find, plan.shifts, d));
     }
+    moveBoxes(plan.shifts, (it) => isLockedItem(doc, locked, it));
     for (const [id, j] of plan.justify ?? []) if (doc.captions.has(id)) doc.updateCaption(id, { justify: j });
     const added = new Map<number, string[]>();
     for (const p of plan.plusses) {

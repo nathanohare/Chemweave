@@ -905,12 +905,15 @@ export function isCitedPeak(text: string, at: number, end: number): boolean {
   const details = text.slice(end + 1, end + 90);
   return !(PEAK_DETAILS_START.test(details) || /^[A-Za-z\d][A-Za-z\d=-]{0,12}H\d?\)|^[^(),;]{1,40}[,;]\s{0,3}(?:br\s{0,3}[sdtqm]{1,4}\s{0,3},\s{0,3}|[sdtqm]{1,4}\s{0,3},\s{0,3})?\d{1,2}\s?H\s{0,3}[,;)]/.test(details)) || /^\s{0,3}[mbd]\.?\s?p\b/i.test(details);
 }
+/** How many decimals a number is written with. */
+const decimalsOf = (n: string): number => /[.,](\d+)$/.exec(n)?.[1].length ?? 0;
 /** A report without the times of its pulses, "d1 = 2.0 s", "relaxation delay 2.0 s", "2.0 s delay", nor a relaxation time in brackets after its symbol, "T1 (2.50, inversion recovery)", or after an equals sign, "T1 = 2.5 s", which are no shifts (as many characters); not the shift of an atom called T1, "T1 (7.26, d, 1H)". */
 export const withoutDelays = (text: string): string => text
   .replace(/(^|[^\w-])T-?[12₁₂]\s{0,3}\([^()]{0,60}(?:recover|CPMG|relax|spin[-‐–\s](?:lattice|spin|echo)|satura|\d\s?ms\b)[^()]{0,60}\)(?:\s{0,3}[=:]?\s{0,3}\d{1,4}(?:\.\d{1,3})?\s?m?s(?![A-Za-z]))?/gi, (m, before: string) => (/\d\s?H(?![A-Za-z])|J\s?=/.test(m) ? m : before.padEnd(m.length)))
   .replace(/(^|[^\w-])T-?[12₁₂]\s{0,3}=\s{0,3}\d{1,4}(?:\.\d{1,3})?\s?m?s(?![A-Za-z]|\s{0,3},\s{0,3}\d{1,2}\s?H)/g, (m, before: string) => before.padEnd(m.length))
-  .replace(/\b(?:[Dd]1|(?:(?:relaxation|recycle|pulse)\s{1,3})?delay)\s{0,3}(?:[=:]|of)?\s{0,3}\d{1,3}(?:[.,]\d{1,3})?\s{0,3}m?s(?:ec(?:s|onds?)?)?(?![A-Za-z])/gi, (m) => ' '.repeat(m.length))
-  .replace(/(^|[^\w.])\d{1,4}(?:[.,]\d{1,3})?\s{0,3}-?m?s(?:ec(?:onds?)?\.?)?\s{1,3}(?:(?:relaxation|acquisition|recovery|recycl(?:e|ing)|pulse|interpulse)\s{1,3})?delay(?![A-Za-z])/gi, (m, before: string) => before.padEnd(m.length));
+  .replace(/\b(?:[Dd]1|(?:(?:relaxation|recycle|pulse)\s{1,3})?delay)\s{0,3}(?:[=:]|of)?\s{0,3}\d{1,3}(?:[.,]\d{1,3})?(?:\s{0,3}(?:[-‐-―]|to)\s{0,3}\d{1,3}(?:[.,]\d{1,3})?)?\s{0,3}m?s(?:ec(?:s|onds?)?)?(?![A-Za-z])/gi, (m) => ' '.repeat(m.length))
+  // (a range of times too, "2.0–3.0 s delay", but not the shift before one, "21.0 to 2 s delay", "21.0 – 30 s delay")
+  .replace(/(^|[^\w.])(?:(\d{1,4}(?:[.,]\d{1,3})?)([-‐-―]|\s{1,3}[-‐-―]\s{1,3}|\sto\s))?(\d{1,4}(?:[.,]\d{1,3})?)\s{0,3}-?m?s(?:ec(?:onds?)?\.?)?\s{1,3}(?:(?:relaxation|acquisition|recovery|recycl(?:e|ing)|pulse|interpulse)\s{1,3})?delay(?![A-Za-z])/gi, (m, before: string, from: string | undefined, dash: string | undefined, to: string) => (from && (Number(from.replace(',', '.')) >= Number(to.replace(',', '.')) || (/^\s.*\s$/.test(dash ?? '') && dash !== ' to ' && decimalsOf(from) !== decimalsOf(to))) ? before + from : before).padEnd(m.length));
 /** Whether a list of shifts goes on from here, within 400 characters and before another spectrum: a number that is no unit's, "101 MHz",
  *  "mp 101–103 °C", and no compound's, "See compound 1" (isCited, NAMES_COMPOUND). */
 export function shiftsAfter(text: string): boolean {

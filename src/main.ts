@@ -16374,7 +16374,7 @@ function accessibilityIssues(): Issue[] {
   // (said in the pane, open from another tab: never the empty drawing behind the project checked instead)
   if (siActive()) throw new Error(NO_SI_ACCESSIBILITY);
   if (sheetActive()) return ws.active.book ? checkWorkbook(ws.active.book) : [];
-  if (docActive()) { const f = docMode.file; return f ? checkDocument(f.t, f.t.pageColor, f.printLayout().pages) : []; }
+  if (docActive()) { const f = docMode.file; return f ? checkDocument(f.t, f.t.pageColor, f.printLayout().pages, () => f.printLayout().fields) : []; }
   const deck = deckNow();
   if (deck && ws.active.mode === 'slides') return deckIssues(deck, { doc, captionBox: (c) => renderer.captionBox(c) });
   return checkDrawing(doc, { captionBox: (c) => renderer.captionBox(c) });

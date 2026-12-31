@@ -4049,7 +4049,8 @@ export class Editor {
         const to = end.atom ?? bondTo(doc, a, end.pt, t.order, t.display, 6, false, this.pickableAtom);
         if (end.atom) {
           const ex = doc.bondBetween(a.id, end.atom.id);
-          if (!ex) doc.addBond(a.id, end.atom.id, t.order, t.display);
+          // (a ring's bond drawn again bold, hashed or dashed says what the chair's wavy bond left open, as one given that look does)
+          if (!ex) doc.setsWavy(doc.addBond(a.id, end.atom.id, t.order, t.display));
           // (drawn from one end to the other of a bond it would change, a double, triple or aromatic bond tool changes it as
           // a click on it does: clickBond. One that is already as the tool makes it is left as it is: a click
           // would turn its second line to another side)

@@ -446,8 +446,8 @@ function shownHf(t: DocText, pages?: readonly LaidPage[]): { section: number; ke
   return out;
 }
 
-/** What makes a document hard to use with a screen reader or to read. `pages`: as laid out for printing, to leave out headers and footers none of them shows. */
-export function checkDocument(t: DocText, page = t.pageColor ?? '#ffffff', pages?: readonly LaidPage[]): Issue[] {
+/** What makes a document hard to use with a screen reader or to read. `pages`: as laid out for printing, to leave out headers and footers none of them shows. `fields`: what the fields show, page numbers as laid out. */
+export function checkDocument(t: DocText, page = t.pageColor ?? '#ffffff', pages?: readonly LaidPage[], fields?: () => Map<number, string>): Issue[] {
   const out: Issue[] = [];
   let pics = 0, charts = 0, figs = 0, tables = 0;
   const hfs = shownHf(t, pages);
@@ -476,7 +476,7 @@ export function checkDocument(t: DocText, page = t.pageColor ?? '#ffffff', pages
   }
   // headings that skip a level
   let last = 0;
-  for (const h of headingsOf(t)) {
+  for (const h of headingsOf(t, fields)) {
     if (h.level > last + 1) out.push(issue('heading-order', `"${h.text.length > 30 ? h.text.slice(0, 28) + '…' : h.text}"`, { kind: 'doc-para', para: h.para }, `Heading ${h.level} after ${last ? `Heading ${last}` : 'the start of the document'}`));
     last = h.level;
   }

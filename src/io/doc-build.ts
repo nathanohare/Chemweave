@@ -159,7 +159,7 @@ export class CaptionRefs {
     };
     // (past a limit a label is shown, and saved, cut short)
     let short: Map<number, string> | undefined;
-    const says = (id: number, words: string): boolean => nowWords(now.get(id) ?? '') === words || nowWords((short ??= shortLabels(doc)).get(id) ?? '') === words;
+    const says = (id: number, words: string): boolean => nowWords(now.get(id) ?? '') === words || ((short ??= shortLabels(doc)).has(id) && nowWords(short.get(id)!) === words);
     const plain = new Map<number, TextRun[]>();
     // the spaces a live one's text had round it in the file, kept as text before and after it
     const round = new Map<number, [string, string]>();

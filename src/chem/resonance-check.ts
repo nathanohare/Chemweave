@@ -70,7 +70,12 @@ export function checkAttempt(r: Resonance, attempt: Doc, map: AtomMap): Verdict 
   if (five.length) return no(`${cap(an(elementWord(attempt.atoms.get(five[0])!.z)))} here has ${attempt.bondOrderSum(five[0]) === 5 ? 'five' : 'more than four'} bonds, so more than eight electrons. When a new π bond forms, another bond or lone pair has to give way.`, five);
   // (drawn as an element: its bonds and charge don't go together, C⁺ or B with four bonds)
   const odd = unread.filter((id) => !attempt.atoms.get(id)!.label);
-  if (odd.length) { const a = attempt.atoms.get(odd[0])!; return no(`${cap(an(elementWord(a.z)))} can’t have these bonds with ${a.charge ? 'this charge' : 'no charge'}. Check its charge and its bonds.`, odd); }
+  if (odd.length) {
+    const a = attempt.atoms.get(odd[0])!, special = (attempt.adj.get(a.id) ?? []).map((b) => attempt.bonds.get(b)!).some((b) => b.display === 'dative' || b.display === 'ionic');
+    if (special) return no('The electrons of a dative or ionic bond aren’t counted here. Draw it as a single bond with its charges, or leave it out.', odd);
+    if (a.radical === 'triplet') return no(`${cap(an(elementWord(a.z)))} with two unpaired electrons isn’t read here. A resonance structure has as many unpaired electrons as the one it starts from.`, odd);
+    return no(`${cap(an(elementWord(a.z)))} can’t have these bonds with ${a.charge ? 'this charge' : 'no charge'}. Check its charge and its bonds.`, odd);
+  }
   if (unread.length) return no('This atom’s label can’t be read. Keep the labels as they were.', unread);
   // five bonds before anything else: it is the usual slip
   const at = (sites: number[]) => sites.map((i) => map.get(f.sites[i].id)!);

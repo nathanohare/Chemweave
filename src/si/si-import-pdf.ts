@@ -179,12 +179,16 @@ function gapRegion(spans: Span[], headingBottom: number, textTop: number, page: 
 }
 
 /** What stands at an atom in a drawing, and no word of a text: "MeO", "CO2Me", "t-Bu", "NBoc", "O−", "R1". */
-const ATOM_LETTERS = /^(?:Boc|Cbz|Fmoc|Troc|Alloc|Tol|Mes|SEM|[A-Z][a-z]?|[inst](?![a-z])|\d|[()[\]+\-−–⊕⊖•·*'′₀-₉⁺⁻\s])*$/;
+const ATOM_LETTERS = /Boc|Cbz|Fmoc|Troc|Alloc|Tol|[A-Z][a-z]?|[inst](?![a-z])|\d|[()[\]+\-−–⊕⊖•·*'′₀-₉⁺⁻\s]/g;
+/** Whether a text is only such letters: taken out one after the other, as one pattern for the whole text tries each way to divide it ("CnCnCn…", twice as many for each two letters). */
+const isAtomLetters = (text: string): boolean => !text.replace(ATOM_LETTERS, '');
+/** What reads as a compound's number too, and is a group or a small molecule in a drawing or over its arrow. */
+const GROUP_NOT_LABEL = /^(?:C[HDF]3|[HF]3C|N3|H3|[HD][23]N|N[HDO][23]?|O2N|C[OS]2|[HNO]2|H2O|SO[23]|P[HF]2|B[HF]3)$/;
 
 /** The drawing above the compound's label in a scheme (see the top). */
-function labelRegion(spans: Span[], cid: string, series: ReadonlySet<string>, page: readonly [number, number]): Box | null {
+function labelRegion(spans: Span[], cid: string, series: ReadonlySet<string>, page: readonly [number, number], cids: ReadonlySet<string> = new Set()): Box | null {
   const text = margins(spans), width = text[1] - text[0], [left, right] = pageWide(text, page);
-  const labels = spans.filter((s) => isIdLabel(plainOf(s), series));
+  const labels = spans.filter((s) => isIdLabel(plainOf(s), series)), isLabel = new Set(labels);
   const mid = (s: Span): number => (s.y0 + s.y1) / 2;
   const cx = (s: Span): number => (s.x0 + s.x1) / 2;
   for (const lab of labels.filter((s) => idOf(s, series) === cid)) {
@@ -198,7 +202,7 @@ function labelRegion(spans: Span[], cid: string, series: ReadonlySet<string>, pa
     const lines = new Map<number, Span[]>();
     for (const s of spans) if (s.y1 < lab.y0 - 1) { const k = Math.round(s.y1); if (!lines.has(k)) lines.set(k, []); lines.get(k)!.push(s); }
     // (or of the scheme's labels, conditions and yields: the atoms' letters of a drawing, "MeO" and "CO2Me", are as wide on a page with little text)
-    const says = (ss: Span[]): boolean => ss.some((s) => (labels.includes(s) && !/^(?:C[HDF]3|[HF]3C|N3|H[23]N?)$/.test(plainOf(s))) || !ATOM_LETTERS.test(s.text.trim()));
+    const says = (ss: Span[]): boolean => ss.some((s) => (isLabel.has(s) && (cids.has(idOf(s, series)) || !GROUP_NOT_LABEL.test(plainOf(s)))) || !isAtomLetters(s.text.trim()));
     const body = [...lines].filter(([, ss]) => Math.max(...ss.map((s) => s.x1)) - Math.min(...ss.map((s) => s.x0)) > 0.6 * width && says(ss)).map(([y]) => y);
     // (none: from the top margin, as a drawing's bonds can stand above the highest text, its atoms' letters)
     const top = body.length ? Math.max(...body) + 2 : Math.min(36, ...spans.map((s) => s.y0)) - 2;
@@ -222,7 +226,7 @@ function labelRegion(spans: Span[], cid: string, series: ReadonlySet<string>, pa
  * how many were found.
  */
 export async function addPictures(pdf: PdfPages, plan: ImportPlan, progress?: (done: number, total: number) => boolean | void): Promise<number> {
-  const series = capitalSeries(plan.compounds.map((c) => c.cid));
+  const series = capitalSeries(plan.compounds.map((c) => c.cid)), cids = new Set(plan.compounds.map((c) => c.cid));
   let found = 0;
   for (let k = 0; k < plan.compounds.length; k++) {
     if (progress?.(k, plan.compounds.length) === false) return found;      // (stopped)
@@ -243,7 +247,7 @@ export async function addPictures(pdf: PdfPages, plan: ImportPlan, progress?: (d
         for (const n of [page, page - 1]) {
           if (n < 1) continue;
           const spans = await pdf.spans(n), [width, , pageLeft = 0] = await pdf.size(n);
-          const box = labelRegion(spans, c.cid, series, [pageLeft, width]);
+          const box = labelRegion(spans, c.cid, series, [pageLeft, width], cids);
           if (box && textInside(spans, box, c.cid, series) <= MAX_TEXT_CHARS) {
             picture = await pdf.cut(n, box);
             where = `above its label “${c.cid}” in a scheme`;
