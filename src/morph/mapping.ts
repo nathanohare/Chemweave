@@ -41,10 +41,11 @@ export class MappingError extends Error {}
 /**
  * The pairing that carries the most bonds; of those that carry as many, the one that changes the fewest atoms of the two
  * structures: those that lose or gain a neighbor (changedAt) and those with no partner. The new group goes where the old one
- * was, however the ring is turned, and a lone ion, which carries no bond, still has its partner. Where that comes out even, the one that
+ * was, however the ring is turned. Where that comes out even, the one that
  * changes fewer of the atoms it pairs (an atom that comes in, not two ring carbons that trade places), then the one that moves them least (a symmetric structure paired
  * either way round). Of two that pair different numbers of atoms, one whose atoms are on average half a bond or more farther from their
- * places loses, whatever it changes. No end atom becomes one of another element (ofOneElement).
+ * places loses, whatever it changes. No end atom becomes one of another element (ofOneElement). An atom or ion with no bonds says nothing about
+ * which way round a molecule goes, wherever it is drawn, so those are left out (but for pairs chosen by hand) and paired after (withLone).
  */
 export function bestPairing(A: MScene, B: MScene, found: NodeMap[], forced: NodeMap = new Map()): NodeMap {
   let pick: NodeMap = new Map();
@@ -53,7 +54,7 @@ export function bestPairing(A: MScene, B: MScene, found: NodeMap[], forced: Node
   const lens = [...A.bonds.values()].map((b) => { const p = A.nodes.get(b.b)?.p, q = A.nodes.get(b.e)?.p; return p && q ? Math.hypot(p.x - q.x, p.y - q.y) : 0; }).filter((l) => l > 0);
   const comparable = 0.5 * (lens.length ? lens.reduce((s, l) => s + l, 0) / lens.length : 30);
   for (const one of found) {
-    const c = ofOneElement(A, B, one, forced);
+    const c = new Map([...ofOneElement(A, B, one, forced)].filter(([a, b]) => forced.has(a) || (A.nbr.get(a)!.length && B.nbr.get(b)!.length)));
     if (!c.size) continue;
     const n = matchBonds(A, B, c).size;
     if (n < best) continue;
@@ -63,6 +64,34 @@ export function bestPairing(A: MScene, B: MScene, found: NodeMap[], forced: Node
     if (take) { best = n; pick = c; bestAll = all; bestAt = at; bestMove = move; bestRms = rms; }
   }
   return pick;
+}
+
+/**
+ * A pairing with the atoms and ions that have no bonds: each goes with the nearest one left of its element, first with another
+ * such ion (a counter-ion that stays), then with a single atom that leaves a paired one or joins it (the Br of a bromide and its Br⁻).
+ */
+function withLone(A: MScene, B: MScene, m: NodeMap): NodeMap {
+  const out = new Map(m), backwards = new Map([...m].map(([a, b]) => [b, a])), back = new Map(backwards);
+  // how far the paired atoms are drawn from where they were, on average
+  const by = { x: 0, y: 0 };
+  for (const [a, b] of m) { const p = A.nodes.get(a)!.p, q = B.nodes.get(b)!.p; by.x += (q.x - p.x) / m.size; by.y += (q.y - p.y) / m.size; }
+  const lone = (sc: MScene, k: string) => !sc.nbr.get(k)!.length;
+  const single = (sc: MScene, k: string, paired: NodeMap) => sc.nbr.get(k)!.every((n) => paired.has(n));
+  const pass = (ok: (a: string, b: string) => boolean) => {
+    const free = [...B.nodes.keys()].filter((b) => !back.has(b));
+    for (const [a, x] of A.nodes) {
+      if (out.has(a)) continue;
+      let near: string | null = null, least = Infinity;
+      for (const b of free) {
+        const y = B.nodes.get(b)!, d = Math.hypot(y.p.x - x.p.x - by.x, y.p.y - x.p.y - by.y);
+        if (d < least && !back.has(b) && sameAtom(x, y) && ok(a, b)) { near = b; least = d; }
+      }
+      if (near !== null) { out.set(a, near); back.set(near, a); }
+    }
+  };
+  pass((a, b) => lone(A, a) && lone(B, b));
+  pass((a, b) => lone(A, a) !== lone(B, b) && single(A, a, m) && single(B, b, backwards));
+  return out;
 }
 
 /**
@@ -360,7 +389,7 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): M
         });
       }
     }
-    nmap = keepWhole(P, B, bestPairing(P, B, cands, forced), forced);
+    nmap = withLone(P, B, keepWhole(P, B, bestPairing(P, B, cands, forced), forced));
     // (an ester or amide made from an acid and an alcohol or amine, or an acetal, pairs by its bonds, however it is drawn)
     const known = forced.size ? null : acylTransfer(P, B, nmap) ?? acetal(P, B, nmap);
     // (an atom named by a pair, shift or slide set by hand keeps its molecule where it is)
