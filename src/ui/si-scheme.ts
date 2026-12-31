@@ -92,7 +92,7 @@ export class SiSchemePage {
   /** `f` saves what was typed in `box`; `again`: it is to be saved the next time the page's typing is. */
   private saveTyped(field: string, label: string, box: HTMLElement, text: string, f: () => Promise<unknown>, saved: () => unknown, again: () => void): Promise<Saved> {
     let why: unknown;
-    const save = this.tried(label, refusalsOf(this.p).guard([`${this.k.id}/${field}`], f), true, false, (e) => { why = e; }).then((got) => {
+    const save = this.tried(label, refusalsOf(this.p).guard([`${this.k.id}/${field}`], f, box), true, false, (e) => { why = e; }).then((got) => {
       // (what was refused over another program's change only once it is typed in again)
       if (got === 'failed') again(); else if (got === 'refused') box.addEventListener('input', again, { once: true });
       return got;
