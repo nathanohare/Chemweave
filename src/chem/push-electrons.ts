@@ -797,9 +797,10 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       for (const m of metals) { const b = out.bondBetween(c, m); if (b) out.removeBond(b.id); }
       if (!out.degree(c)) out.removeAtom(c); else if (gone.size) leaveMiddle(out, c, gone);
     }
-    // (and what is left of one drawn with a line to each atom)
-    const metals = new Set([...reading.slipped].flatMap((kk) => unkey(kk).filter((id) => isMetalAtom(doc.atoms.get(id)!))));
-    for (const l of lineLigands(doc, metals, doc.atoms)) if (l.atoms.some((id) => reading.slipped.has(key(id, l.metal)))) besideLeft(out, l.metal, l.atoms.filter((id) => !reading.slipped.has(key(id, l.metal))));
+    // (and what is left of one drawn with a line to each atom, whether a line went with the bond that slipped or an arrow took it)
+    const off = (id: number, m: number) => reading.slipped.has(key(id, m)) || !out.bondBetween(id, m);
+    const metals = new Set([...[...reading.slipped].map(unkey), ...broken].flat().filter((id) => isMetalAtom(doc.atoms.get(id)!)));
+    for (const l of lineLigands(doc, metals, doc.atoms)) if (l.atoms.some((id) => off(id, l.metal))) besideLeft(out, l.metal, l.atoms.filter((id) => !off(id, l.metal)));
     // a structure that came away moves off a little, so it looks apart
     const away: { moving: Set<number>; d: Vec }[] = [];
     const shift = ({ moving, d }: (typeof away)[number]) => { for (const id of moving) { const a = out.atoms.get(id)!; out.updateAtom(id, { x: a.x + d.x, y: a.y + d.y }); } };

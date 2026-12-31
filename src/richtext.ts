@@ -18,13 +18,15 @@ const KEYS = ['bold', 'italic', 'underline', 'sub', 'sup', 'formula', 'size', 'f
 /** Subscript, superscript and formula style change where characters sit, so only one applies. */
 const POSITION: Toggle[] = ['sub', 'sup', 'formula'];
 
+/** Whether a style's value says anything (symbolFont false does: a sign kept in an ordinary font). */
+const isSet = (k: (typeof KEYS)[number], v: unknown): boolean => v !== undefined && v !== null && (v !== false || k === 'symbolFont');
+
 /** A style with nothing switched off or unset, so two styles compare simply. */
 export function cleanStyle(s: RunStyle): RunStyle {
   const o: Record<string, unknown> = {};
   for (const k of KEYS) {
     const v = s[k];
-    // (symbolFont false says something: a sign kept in an ordinary font)
-    if (v !== undefined && v !== null && (v !== false || k === 'symbolFont')) o[k] = v;
+    if (isSet(k, v)) o[k] = v;
   }
   return o as RunStyle;
 }
@@ -45,8 +47,11 @@ export function lookOnly(s: RunStyle): RunStyle {
 }
 
 export function sameStyle(a: RunStyle, b: RunStyle): boolean {
-  const x = cleanStyle(a), y = cleanStyle(b);
-  for (const k of KEYS) if (x[k] !== y[k]) return false;
+  // (as cleanStyle leaves them, without making the copies: this is asked for every two runs of a long text)
+  for (const k of KEYS) {
+    const x = a[k], y = b[k];
+    if (x !== y && (isSet(k, x) || isSet(k, y))) return false;
+  }
   return true;
 }
 
