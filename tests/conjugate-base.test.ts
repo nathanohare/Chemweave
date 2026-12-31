@@ -1,0 +1,157 @@
+// @vitest-environment jsdom
+//
+// What the drawing shows while a pKa site is pointed at (src/chem/conjugate-base.ts): the conjugate
+// base in place, its new lone pair and charge, where resonance puts that charge, and bond dipoles.
+//
+// Where the charge of each anion goes is textbook organic chemistry: J. Clayden, N. Greeves,
+// S. Warren, Organic Chemistry, 2nd ed., Oxford 2012, ch. 8 (carboxylate, phenoxide, 4-nitrophenoxide,
+// enolate; amidinium and guanidinium).
+
+import { createRequire } from 'node:module';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { Doc } from '../src/model';
+import { sitePreview, type SiteAsk, type SiteView } from '../src/chem/conjugate-base';
+import { implicitHydrogens } from '../src/chem/elements';
+import { isLonePair, pairsOn } from '../src/chem/mechanism';
+
+vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let RDKit: any;
+beforeAll(async () => { window.requestAnimationFrame = () => 0; RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
+const layOut = async (smiles: string): Promise<string | null> => { const mol = RDKit.get_mol(smiles); try { return mol?.get_new_coords() ?? null; } finally { mol?.delete(); } };
+
+const L = new Doc().style.bondLength;
+type A = [x: number, y: number, z?: number, more?: object];
+type B = [a: number, b: number, order?: 1 | 2 | 3];
+function build(atoms: A[], bonds: B[]) {
+  const doc = new Doc();
+  const ids = doc.edit('build', () => {
+    const at = atoms.map(([x, y, z = 6, more = {}]) => doc.addAtom(200 + x * L, 200 - y * L, z, more).id);
+    for (const [a, b, order = 1] of bonds) doc.addBond(at[a], at[b], order);
+    return at;
+  });
+  return { doc, ids };
+}
+const hexagon: A[] = Array.from({ length: 6 }, (_, k): A => [Math.cos((k * 60 + 30) * Math.PI / 180), Math.sin((k * 60 + 30) * Math.PI / 180)]);
+const kekule: B[] = [[0, 1, 2], [1, 2], [2, 3, 2], [3, 4], [4, 5, 2], [5, 0]];
+/** The ring with a group on its top atom (1), and others. */
+const ring = (atoms: A[], bonds: B[]) => build([...hexagon, ...atoms], [...kekule, ...bonds]);
+const up: A = [0, 2, 8];
+const nitro = { atoms: [[0, -2, 7, { charge: 1 }], [-0.87, -2.5, 8], [0.87, -2.5, 8, { charge: -1 }]] as A[], bonds: [[4, 7], [7, 8, 2], [7, 9]] as B[] };
+const acetic = (oh: A = [1.73, 1, 8]) => build([[0, 0], [0.87, 0.5], [0.87, 1.5, 8], oh], [[0, 1], [1, 2, 2], [1, 3]]);
+
+const look = async (doc: Doc, ask: SiteAsk) => { const p = await sitePreview(doc, ask, layOut); if (!p) throw new Error('nothing to show'); return p; };
+const charges = (v: SiteView) => [...v.doc.atoms.values()].reduce((t, a) => t + a.charge, 0);
+const hydrogens = (d: Doc, id: number) => { const a = d.atoms.get(id)!; return implicitHydrogens(a.z, d.bondOrderSum(id), a.charge); };
+
+describe('the conjugate base, in place', () => {
+  it('has the charge and all the lone pairs of the oxygen that lost H⁺, and leaves the drawing alone', async () => {
+    const { doc, ids } = ring([up], [[1, 6]]), version = doc.version;
+    const p = await look(doc, { atom: ids[6], z: 8, form: 'base' }), v = p.views[0];
+    expect(p.views).toHaveLength(1);
+    expect(v.doc.atoms.get(ids[6])).toMatchObject({ charge: -1, x: doc.atoms.get(ids[6])!.x, y: doc.atoms.get(ids[6])!.y });
+    expect(hydrogens(v.doc, ids[6])).toBe(0);
+    expect(pairsOn(v.doc, ids[6]).filter(isLonePair)).toHaveLength(3);
+    // one lone pair and the minus
+    expect(v.glow).toHaveLength(2);
+    expect(doc.version).toBe(version);
+    expect(doc.atoms.get(ids[6])!.charge).toBe(0);
+    expect(doc.shapes.size).toBe(0);
+    expect([...p.atoms].sort()).toEqual([...ids].sort());
+  });
+
+  it('takes a drawn hydrogen off, its pair left where it was', async () => {
+    const { doc, ids } = ring([up, [0.87, 2.5, 1]], [[1, 6], [6, 7]]);
+    const v = (await look(doc, { atom: ids[6], z: 8, form: 'base' })).views[0];
+    expect(v.doc.atoms.has(ids[7])).toBe(false);
+    const o = v.doc.atoms.get(ids[6])!, g = v.glow[0];
+    expect(((g.x1 + g.x2) / 2 - o.x)).toBeGreaterThan(0);
+  });
+
+  it('reads typed labels: OH, and an abbreviated CO2H drawn out', async () => {
+    const oh = ring([[0, 2, 8, { label: 'OH' }]], [[1, 6]]);
+    expect((await look(oh.doc, { atom: oh.ids[6], z: 8, form: 'base' })).views[0].doc.atoms.get(oh.ids[6])).toMatchObject({ label: null, charge: -1 });
+    const acid = ring([[0, 2, 6, { label: 'CO2H' }]], [[1, 6]]);
+    const p = await look(acid.doc, { atom: acid.ids[6], z: 8, form: 'base', spread: true });
+    expect(p.views).toHaveLength(2);
+    expect(p.views.every((v) => v.doc.atoms.get(v.at)!.z === 8 && v.doc.atoms.get(v.at)!.charge === -1)).toBe(true);
+    expect(p.views[0].at).not.toBe(p.views[1].at);
+  });
+
+  it('shows a carbanion, a free base and a protonated amine', async () => {
+    const nitromethane = build([[0, 0], [0.87, 0.5, 7, { charge: 1 }], [0.87, 1.5, 8], [1.73, 0, 8, { charge: -1 }]], [[0, 1], [1, 2, 2], [1, 3]]);
+    const c = (await look(nitromethane.doc, { atom: nitromethane.ids[0], z: 6, form: 'base' })).views[0];
+    expect(c.doc.atoms.get(nitromethane.ids[0])!.charge).toBe(-1);
+    expect(pairsOn(c.doc, nitromethane.ids[0]).filter(isLonePair)).toHaveLength(1);
+    const amine = build([[0, 0], [0.87, 0.5, 7]], [[0, 1]]);
+    const free = (await look(amine.doc, { atom: amine.ids[1], z: 7, form: 'free' })).views[0];
+    expect([charges(free), free.glow.length]).toEqual([0, 1]);
+    const acid = (await look(amine.doc, { atom: amine.ids[1], z: 7, form: 'acid' })).views[0];
+    expect([charges(acid), acid.glow.length, hydrogens(acid.doc, amine.ids[1])]).toEqual([1, 1, 3]);
+  });
+
+  it('shows an amine nearby as its ammonium ion where asked', async () => {
+    const gly = build([[0, 0, 7], [0.87, 0.5], [1.73, 0], [1.73, -1, 8], [2.6, 0.5, 8]], [[0, 1], [1, 2], [2, 3, 2], [2, 4]]);
+    const v = (await look(gly.doc, { atom: gly.ids[4], z: 8, form: 'base', ions: [gly.ids[0]] })).views[0];
+    expect([v.doc.atoms.get(gly.ids[0])!.charge, v.doc.atoms.get(gly.ids[4])!.charge]).toEqual([1, -1]);
+  });
+
+  it('shows nothing for an atom with no hydrogen to lose', async () => {
+    const { doc, ids } = acetic();
+    expect(await sitePreview(doc, { atom: ids[2], z: 8, form: 'base' }, layOut)).toBeNull();
+    expect(await sitePreview(doc, { atom: 9999, z: 8, form: 'base' }, layOut)).toBeNull();
+  });
+});
+
+describe('where resonance puts the charge', () => {
+  const places = async (doc: Doc, ask: SiteAsk) => (await look(doc, { ...ask, spread: true })).views;
+
+  it('carboxylate: both oxygens', async () => {
+    const { doc, ids } = acetic(), v = await places(doc, { atom: ids[3], z: 8, form: 'base' });
+    expect(v.map((x) => x.at)).toEqual([ids[3], ids[2]]);
+    expect(v.every((x) => charges(x) === -1 && x.glow.length === 2)).toBe(true);
+    // (the curved arrows to the next one, and none from the last)
+    expect(v.map((x) => x.doc.arrows.size)).toEqual([2, 0]);
+  });
+
+  it('phenoxide: oxygen, both ortho carbons and the para carbon', async () => {
+    const { doc, ids } = ring([up], [[1, 6]]), v = await places(doc, { atom: ids[6], z: 8, form: 'base' });
+    expect(v[0].at).toBe(ids[6]);
+    expect(v.slice(1).map((x) => x.at).sort()).toEqual([ids[0], ids[2], ids[4]].sort());
+  });
+
+  it('4-nitrophenoxide: a nitro oxygen too; 3-nitrophenoxide: not', async () => {
+    const p = ring([up, ...nitro.atoms], [[1, 6], ...nitro.bonds]);
+    expect((await places(p.doc, { atom: p.ids[6], z: 8, form: 'base' })).map((x) => x.at)).toContain(p.ids[8]);
+    const m = ring([up, [1.73, -1, 7, { charge: 1 }], [1.73, -2, 8], [2.6, -0.5, 8, { charge: -1 }]], [[1, 6], [5, 7], [7, 8, 2], [7, 9]]);
+    expect((await places(m.doc, { atom: m.ids[6], z: 8, form: 'base' })).map((x) => x.at)).not.toContain(m.ids[8]);
+  });
+
+  it('a protonated amidine: the plus on both nitrogens, never on carbon', async () => {
+    const { doc, ids } = build([[0, 0], [0.87, 0.5], [0.87, 1.5, 7], [1.73, 0, 7]], [[0, 1], [1, 2, 2], [1, 3]]);
+    expect((await places(doc, { atom: ids[2], z: 7, form: 'acid' })).map((x) => x.at).sort()).toEqual([ids[2], ids[3]].sort());
+  });
+
+  it("aniline: the free base's lone pair in the ring, at the ortho and para carbons", async () => {
+    const { doc, ids } = ring([[0, 2, 7]], [[1, 6]]), v = await places(doc, { atom: ids[6], z: 7, form: 'free' });
+    expect(v[0].at).toBe(ids[6]);
+    expect(v.slice(1).map((x) => x.at).sort()).toEqual([ids[0], ids[2], ids[4]].sort());
+  });
+
+  it('an alkoxide: one structure', async () => {
+    const { doc, ids } = build([[0, 0], [0.87, 0.5], [1.73, 0, 8]], [[0, 1], [1, 2]]);
+    expect(await places(doc, { atom: ids[2], z: 8, form: 'base' })).toHaveLength(1);
+  });
+});
+
+it('draws a dipole beside its bond, the plus end by the positive atom', async () => {
+  // fluoroacetic acid: F pulls on the carbon next to the acid
+  const { doc, ids } = build([[0, 0, 9], [0.87, 0.5], [1.73, 0], [1.73, -1, 8], [2.6, 0.5, 8]], [[0, 1], [1, 2], [2, 3, 2], [2, 4]]);
+  const v = (await look(doc, { atom: ids[4], z: 8, form: 'base', dipoles: [[ids[1], ids[0]]] })).views[0];
+  const r = v.doc.arrows.get(v.dipoles[0])!, c = doc.atoms.get(ids[1])!, f = doc.atoms.get(ids[0])!;
+  const d = (p: { x: number; y: number }, q: { x: number; y: number }) => Math.hypot(p.x - q.x, p.y - q.y);
+  expect(r).toMatchObject({ dipole: true, headStyle: 'full' });
+  expect(d(r.tail, c)).toBeLessThan(d(r.tail, f));
+  expect(d(r.head, f)).toBeLessThan(d(r.head, c));
+});

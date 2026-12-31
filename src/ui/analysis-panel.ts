@@ -9,6 +9,7 @@ import { elementalAnalysis, ionCounts, isotopePattern, peakWindow, labeledCounts
 import type { PkaSite } from '../chem/pka';
 import type { ExplainedSite } from '../chem/pka-sites';
 import type { Explanation, Factor, FactorClass } from '../chem/pka-why';
+import type { SiteForm } from '../chem/conjugate-base';
 import { chargeAtEnd, chargeText, hasWildcard, hillFormula, withoutCharge } from '../chem/formula';
 import { electronPrefs, roman, sup, type MetalCount } from '../chem/electrons';
 import { nameRuns } from '../chem/namer';
@@ -240,7 +241,7 @@ const CLASS_NAMES: Record<FactorClass, string> = {
   atom: 'Atom Bearing the Charge', resonance: 'Resonance', induction: 'Induction', orbital: 'Orbital', aromaticity: 'Aromaticity',
   charge: 'Nearby Charge', 'hydrogen bond': 'Hydrogen Bond', solvation: 'Solvation',
 };
-const WHY_TIP = 'The usual textbook effects, found from the structure. Point at a reason to mark the atoms it is about on the drawing.';
+const WHY_TIP = 'The usual textbook effects, found from the structure. Point at a site to see it without its H⁺ on the drawing, and at a reason to see what it is about: resonance structures one after another (click to step, or use the arrow keys), or arrows along the bond dipoles.';
 
 /** The reasons for one comparison. `of` names it for the marks on the drawing (pkaMarks). */
 function reasonsHtml(e: Explanation, of: 'next' | 'known'): string {
@@ -267,6 +268,26 @@ function pkaSitesHtml(sites: ExplainedSite[], i: number): string {
   return part('acid') + part('base');
 }
 
+const reasonOf = (s: ExplainedSite, reason?: string): Factor | undefined => {
+  const [of, part, n] = reason?.split(':') ?? [];
+  return of ? (of === 'next' ? s.next : s.known)?.[part as 'reasons' | 'against']?.[Number(n)] : undefined;
+};
+
+/** What the drawing shows in place of the structure while a site, or one of its reasons, is pointed at (RDKit's atom numbers). `ring`: the atoms the reason is about, where nothing drawn says so already. */
+export function pkaPreview(s: ExplainedSite, reason?: string): { form: SiteForm; spread: boolean; dipoles: [number, number][]; ions: number[]; ring: number[] } {
+  const f = reasonOf(s, reason), charged = f?.cls === 'charge';
+  return {
+    form: s.kind === 'acid' ? 'base' : f?.show === 'protonated' || charged ? 'acid' : 'free',
+    spread: !!f?.show,
+    dipoles: f?.dipoles ?? [],
+    ions: charged ? f.atoms : [],
+    ring: f && !f.show && !f.dipoles ? f.atoms : [],
+  };
+}
+
+/** The words under it. */
+export const pkaPreviewLabel = (form: SiteForm, at: number, of: number): string => `${{ base: 'Conjugate Base', free: 'Free Base', acid: 'Conjugate Acid' }[form]}${of > 1 ? `, Structure ${at + 1} of ${of}` : ''}`;
+
 /**
  * What to mark on the drawing for an open site, or for one of its reasons ("known:reasons:0"): the
  * atoms (RDKit's numbers) and the numbered sites of the same kind.
@@ -276,8 +297,7 @@ export function pkaMarks(sites: readonly ExplainedSite[], at: number, reason?: s
   if (!s) return { atoms: [], numbers: [] };
   const l = sites.filter((x) => x.kind === s.kind);
   const numbers = l.length > 1 ? l.map((x, n) => ({ atom: x.atom, text: String(n + 1) })) : [];
-  const [of, part, n] = reason?.split(':') ?? [];
-  const f = of ? (of === 'next' ? s.next : s.known)?.[part as 'reasons' | 'against']?.[Number(n)] : undefined;
+  const f = reasonOf(s, reason);
   return { atoms: f?.atoms.length ? f.atoms : (s.known ?? s.next)?.shared ?? [s.atom], numbers };
 }
 

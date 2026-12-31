@@ -2529,10 +2529,10 @@ dialog.periodic-table { position: fixed; inset: max(64px, var(--dlg-top, 0px)) 1
 .frag details.pka-site { margin-top: 0; }
 .pka-site > summary, div.pka-site { display: flex; align-items: center; gap: 6px; padding: 2px 0; color: var(--text); list-style: none; }
 .pka-site > summary::-webkit-details-marker { display: none; }
-.pka-site > summary::before { content: '▸'; width: 8px; font-size: 10px; line-height: 1; text-align: center; color: var(--muted); }
+.pka-site > summary::before { content: '▸'; width: 8px; font-size: var(--fs-xs); line-height: 1; text-align: center; color: var(--muted); }
 .pka-site[open] > summary::before { transform: rotate(90deg); }
 div.pka-site::before { content: ''; width: 8px; }
-.pka-n { min-width: 15px; height: 15px; padding: 0 3px; box-sizing: border-box; border-radius: 8px; background: var(--accent); color: var(--on-accent, #fff); font-size: 10px; font-weight: 600; line-height: 15px; text-align: center; }
+.pka-n { min-width: 15px; height: 15px; padding: 0 3px; box-sizing: border-box; border-radius: 8px; background: var(--accent); color: var(--on-accent, #fff); font-size: var(--fs-xs); font-weight: 600; line-height: 15px; text-align: center; }
 .pka-g { flex: 1; min-width: 0; }
 .pka-v { font-variant-numeric: tabular-nums; }
 .pka-site > :not(summary) { margin-left: 14px; }

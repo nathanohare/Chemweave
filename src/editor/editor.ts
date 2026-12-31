@@ -743,6 +743,27 @@ export function setMarkTint(hex: string | null): void {
   ROLE_BADGE = hex;
 }
 
+const placesBox = (doc: Doc, ids: Iterable<number>): Rect | null => {
+  let box: Rect | null = null;
+  for (const id of ids) { const a = doc.atoms.get(id); if (a) box = box ? { x1: Math.min(box.x1, a.x), y1: Math.min(box.y1, a.y), x2: Math.max(box.x2, a.x), y2: Math.max(box.y2, a.y) } : { x1: a.x, y1: a.y, x2: a.x, y2: a.y }; }
+  return box;
+};
+
+/** A structure shown in place of one that is drawn (Editor.showInPlace). */
+export interface InPlace {
+  doc: Doc;
+  /** What it is shown instead of. */
+  atoms: ReadonlySet<number>;
+  shapes: ReadonlySet<number>;
+  /** Places to light up behind it, and atoms of it to ring. */
+  glow: readonly Rect[];
+  ring: readonly number[];
+  label: string;
+  /** What the label goes under. */
+  box: Rect;
+  paint: (ctx: CanvasRenderingContext2D, doc: Doc) => void;
+}
+
 /** A highlight setting the Chemistry menu and Highlight toolbox turn on and off. */
 export type HighlightToggle = 'smooth' | 'centre' | 'soft' | 'shadow' | 'glow' | 'outline';
 
@@ -12388,6 +12409,54 @@ export class Editor {
     this.marked = ids.length || numbers?.length ? { atoms: ids, sel: this.sel, numbers } : null;
     this.requestOverlay();
   }
+  /** Are atoms ringed or numbered now (markAtoms)? */
+  get hasMarks(): boolean { return this.marked?.sel === this.sel; }
+
+  private inPlace: (InPlace & { version: number; key: object; sel: Selection  }) | null = null;
+  private inPlaceCurrent = (): boolean => !!this.inPlace && this.inPlace.version === this.doc.version && this.inPlace.key === this.doc.contentsKey && this.inPlace.sel === this.sel;
+  /** Show a structure in place of the one drawn, until the drawing or the selection changes (null: the drawing again). Never saved, printed or undone. */
+  showInPlace(v: InPlace | null): void {
+    const was = this.inPlace;
+    if (!v && !was) return;
+    this.inPlace = v && { ...v, version: this.doc.version, key: this.doc.contentsKey, sel: this.sel };
+    this.r.hiddenParts = v && { atoms: v.atoms, shapes: v.shapes };
+    if (!was || !v || was.atoms !== v.atoms) {
+      const pad = 2 * this.doc.style.bondLength;
+      for (const atoms of new Set([was?.atoms, v?.atoms])) {
+        const box = atoms && placesBox(this.doc, atoms);
+        if (box) this.doc.dirtyRects.push({ x1: box.x1 - pad, y1: box.y1 - pad, x2: box.x2 + pad, y2: box.y2 + pad });
+      }
+      this.requestScene();
+    }
+    this.requestOverlay();
+  }
+  private drawInPlace(ctx: CanvasRenderingContext2D, px: number, mk: typeof MARKS.light): void {
+    const v = this.inPlace!, L = this.doc.style.bondLength;
+    ctx.save();
+    ctx.fillStyle = mk.hot;
+    // (one area, so where two meet isn't darker)
+    ctx.beginPath();
+    for (const g of v.glow) { const x = (g.x1 + g.x2) / 2, y = (g.y1 + g.y2) / 2, q = Math.min(0.32 * L, Math.max(0.24 * L, 0.5 * Math.hypot(g.x2 - g.x1, g.y2 - g.y1) + 0.05 * L)); ctx.moveTo(x + q, y); ctx.arc(x, y, q, 0, Math.PI * 2); }
+    ctx.fill();
+    ctx.strokeStyle = mk.hover;
+    ctx.lineWidth = 2 * px;
+    for (const id of v.ring) { const a = v.doc.atoms.get(id); if (a) { ctx.beginPath(); ctx.arc(a.x, a.y, 0.3 * L, 0, Math.PI * 2); ctx.stroke(); } }
+    ctx.save();
+    v.paint(ctx, v.doc);
+    ctx.restore();
+    // its name under it, always the same size on screen
+    const b = v.box;
+    ctx.font = `600 ${12 * px}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const x = (b.x1 + b.x2) / 2, y = Math.min(b.y2 + 16 * px, (this.r.height - this.r.view.oy) * px - 14 * px), w = ctx.measureText(v.label).width / 2 + 7 * px;
+    ctx.fillStyle = this.dark ? mk.hover : PREVIEW;
+    ctx.beginPath(); ctx.roundRect(x - w, y - 10 * px, 2 * w, 20 * px, 10 * px); ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(v.label, x, y);
+    ctx.restore();
+  }
+
   /** Go on ringing them for the same things selected again (their orbital drawn anew). */
   keepMarks(was: Selection): void { if (this.marked?.sel === was) this.marked.sel = this.sel; }
 
@@ -12433,6 +12502,7 @@ export class Editor {
     }
     // selection (left out while a layout command's preview shows, so the copies read clearly)
     const s = this.sel;
+    if (this.inPlace) { if (this.inPlaceCurrent()) { this.drawInPlace(ctx, px, mk); ctx.restore(); return; } this.showInPlace(null); }
     if (!this.layoutPreview && (s.atoms.size || s.bonds.size || s.captions.size || s.arrows.size || s.shapes.size)) {
       ctx.fillStyle = mk.selFill;
       ctx.strokeStyle = mk.selLine;

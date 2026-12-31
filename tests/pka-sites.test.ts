@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { panelProps } from '../src/chem/props';
-import { pkaDrawingAtoms, pkaMarks, analysisHtml } from '../src/ui/analysis-panel';
+import { pkaDrawingAtoms, pkaMarks, pkaPreview, pkaPreviewLabel, analysisHtml } from '../src/ui/analysis-panel';
 import type { ExplainedSite } from '../src/chem/pka-sites';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -12,9 +12,9 @@ const sitesOf = (smiles: string): ExplainedSite[] => propsOf(smiles).pka;
 const known = (smiles: string, group: string) => sitesOf(smiles).find((s) => s.group === group)?.known;
 
 describe('the measured compound each site is compared with', () => {
-  // The values: Brown, McDaniel and Häfliger 1955 (benzoic acid 4.21, phenol 9.94, pyridine 5.14);
-  // Dippy, Hughes and Rozanski, J. Chem. Soc. 1959, 2492 (acetic acid 4.76); Ballinger and Long,
-  // J. Am. Chem. Soc. 1960, 82, 795 (ethanol 15.9); Hall, J. Am. Chem. Soc. 1957, 79, 5441 (amines)
+  // Ref: Brown, McDaniel and Häfliger 1955 (benzoic acid 4.21, phenol 9.94, pyridine 5.14);
+  // Dippy, Hughes and Rozanski, J. Chem. Soc. 1959, 2492 (acetic acid 4.76);
+  // Ref: Ballinger and Long, J. Am. Chem. Soc. 1960, 82, 795 (ethanol 15.9); Hall, J. Am. Chem. Soc. 1957, 79, 5441 (amines)
   it.each([
     ['O=[N+]([O-])c1ccc(O)cc1', 'phenol OH', 'phenol', 9.94],
     ['O=C(O)c1ccc([N+](=O)[O-])cc1', 'carboxylic acid', 'benzoic acid', 4.21],
@@ -85,6 +85,28 @@ describe('sites of one molecule in order', () => {
     expect(marks.numbers[1].atom).toBe(s[at].atom);
     expect(pkaMarks(s, at, 'known:reasons:0').atoms).toEqual(s[at].known!.reasons[0].atoms);
     expect(pkaMarks(s, 99)).toEqual({ atoms: [], numbers: [] });
+  });
+
+  it('shows the conjugate base for a site, its structures for resonance, and dipoles from δ+ to δ− for induction', () => {
+    // Ref: Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., Oxford 2012, ch. 8 (4-nitrophenol, fluoroacetic acids)
+    const nitro = sitesOf('Oc1ccc([N+](=O)[O-])cc1')[0], of = (s: ExplainedSite, cls: string) => `known:reasons:${s.known!.reasons.findIndex((f) => f.cls === cls)}`;
+    expect(pkaPreview(nitro)).toEqual({ form: 'base', spread: false, dipoles: [], ions: [], ring: [] });
+    expect(pkaPreview(nitro, of(nitro, 'resonance'))).toMatchObject({ spread: true, dipoles: [], ring: [] });
+    // (atoms by their place in the SMILES: 4 is the ring carbon, 5 the nitro nitrogen)
+    expect(pkaPreview(nitro, of(nitro, 'induction'))).toMatchObject({ spread: false, dipoles: [[4, 5]], ring: [] });
+    // Ref: the same: each C–F bond points at its fluorine
+    const f3 = sitesOf('OC(=O)C(F)(F)F')[0];
+    expect(pkaPreview(f3, of(f3, 'induction')).dipoles).toEqual([[3, 4], [3, 5], [3, 6]]);
+    // Ref: the same: an alkyl group pushes, so its arrow points at the ring
+    const cresol = sitesOf('Oc1ccc(C)cc1')[0], push = pkaPreview(cresol, of(cresol, 'induction'));
+    expect(push.dipoles).toEqual([[5, 4]]);
+  });
+  it('shows a base as its free base, and an amine near an acid as its ammonium ion', () => {
+    // no source needed: what is shown only (aniline, alanine)
+    expect(pkaPreview(sitesOf('Nc1ccccc1')[0]).form).toBe('free');
+    const ala = sitesOf('CC(N)C(=O)O').find((x) => x.kind === 'acid')!, n = ala.known!.reasons.findIndex((f) => f.cls === 'charge');
+    expect(pkaPreview(ala, `known:reasons:${n}`)).toMatchObject({ form: 'base', ions: [2] });
+    expect([pkaPreviewLabel('base', 0, 1), pkaPreviewLabel('base', 1, 4)]).toEqual(['Conjugate Base', 'Conjugate Base, Structure 2 of 4']);
   });
 
   it('lists a long peptide without reasons past the twelfth site, and a very large molecule without any', () => {
