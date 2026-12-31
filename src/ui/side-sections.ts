@@ -25,7 +25,7 @@ export interface SideLayout {
 /** The order sections come in, until dragged. */
 export const SECTION_ORDER: readonly string[] = [
   'style-section', 'doc-section', 'cell-section', 'layers-section', 'anim-section', 'cmt-section',
-  'warnings-section', 'analysis-section', 'speed-section', 'errors-section',
+  'chair-section', 'warnings-section', 'analysis-section', 'speed-section', 'errors-section',
 ];
 
 /** Every id in a layout's order, then the rest as they come. */

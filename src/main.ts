@@ -253,6 +253,12 @@ import { DiagramPane } from './ui/diagram-pane';
 import { floatingToolboxes } from './ui/beside';
 import { popupHost } from './ui/popup-host';
 import { implicitHydrogens, valenceOfBonds } from './chem/elements';
+import { chairsDrawing } from './chem/chair-insert';
+import { percent, shareOf, type ChairRing, type ChairWork } from './chem/chair-energy';
+import { parseChairPrefs, type ChairPrefs } from './chem/chair-prefs';
+import { chairsWithNewman, drawDownBond, drawWholeRing } from './design/chair-newman';
+import { ChairPanel, type ChairInsert, type ChairSeen } from './ui/chair-panel';
+import { conformerEnergyUnit, fromKcal } from './energy-unit';
 import { NEWMAN_PRESETS, newmanPreset } from './chem/newman-presets';
 import { refreshZooms, summaryParts, zoomedSlides, zoomGrid, zoomShape, zoomsReady } from './deck/zoom';
 import { AUDIO_TYPES, VIDEO_TYPES, mediaMime, probeAudio, probeVideo, speakerPng, filmPng } from './deck/media';
@@ -431,6 +437,7 @@ import { fileRowHeights, picturesFor } from './ui/structure-pictures';
 import { LabelTooltip } from './ui/label-tooltip';
 import { closeResonanceCard, ResonanceTip, resonanceCardOpen, showPracticeCard, showResonanceCard } from './ui/resonance-card';
 import { resonanceOf, type NoResonance, type Resonance } from './chem/resonance';
+import { resonanceWithGroups } from './chem/resonance-groups';
 import { extent } from './chem/resonance-draw';
 import { drawHint, drawResonance, placePracticeCopy, type Hint } from './editor/resonance-place';
 import { ToolTip } from './ui/tool-tip';
@@ -630,6 +637,7 @@ live.onChange = (atoms, bonds) => {
   }
   editor.requestScene();
   tellStereo();
+  chairPanel?.refreshSoon();
   scheduleAnalysis();
   // the style panel shows R/S and E/Z of what is selected
   stylePanel.refresh();
@@ -3596,6 +3604,9 @@ async function show3dModel(): Promise<void> {
 
 // ------------------------------------------------------------------ Newman projections
 
+/** What the Chairs tab shows (one object for as long as the program runs: the panel holds it). */
+const chairPrefs: ChairPrefs = parseChairPrefs(null);
+let chairPanel: ChairPanel | null = null;
 /** Settings ▸ Newman Projections: how projections and torsion charts look. */
 let newmanPrefs: NewmanPrefs = parseNewmanPrefs(null);
 
@@ -4267,6 +4278,7 @@ async function newmanSettingsPage(): Promise<void> {
     (p, restyle) => {
       newmanPrefs = structuredClone(p);
       storeSettings();
+      chairPanel?.repaint();
       if (restyle) editor.restyleNewman(newmanPrefs.look);
     },
     count,
@@ -7775,6 +7787,7 @@ function enterTab(tab: Tab, opened: boolean): void {
   const onDrawingCanvas = !deck && !sheet && !words && !design && !siTab;
   canvasRibbon.show(onDrawingCanvas);
   if (!onDrawingCanvas) { labCalcPane?.close(); diagramPane?.hide(); }
+  chairPanel?.refreshSoon();
   problemsPlace.place();
   // another tab: back to Normal view
   if (sorterOn) {
@@ -8356,6 +8369,62 @@ slideCmts = new SlideComments($('#cmt-section'), $('#canvas-host'), {
   // the Comments pane is in the side panel: a new comment's card needs it unfolded
   reveal: () => { if (sideIsFolded()) command('fold-side'); },
 });
+
+chairPanel = new ChairPanel($('#chair-section'), {
+  // (a structure being drawn in a document or a cell is a drawing too)
+  doc: () => (['sheet', 'document', 'si'].includes(ws.active.mode) && !drawingOnTop() ? null : doc),
+  drawing: () => !['sheet', 'document', 'si'].includes(ws.active.mode) || drawingOnTop() || !!ws.pane,
+  // (a selected Newman projection stands for the bond it looks down)
+  selected: () => { const id = editor.selectedNewman(), link = id === null ? undefined : doc.shapes.get(id)?.newman?.link; return link ? new Set([link.front, link.back]) : editor.sel.bonds.size ? bondEnds(editor.sel) : editor.sel.atoms; },
+  prefs: chairPrefs,
+  last: () => editor.lastEdited,
+  save: () => { storeSettings(); scheduleAnalysis(true); },
+  told: () => scheduleAnalysis(true),
+  rs: (atom) => live.atom(atom) ?? undefined,
+  insert: insertChairs,
+  paint: (canvas, ring, chair, seen, mark) => paintDocBox(editor.drawnAside((page, m) => (seen.whole ? drawWholeRing(page, m, ring, chair, seen, newmanPrefs.look) : drawDownBond(page, m, ring, chair, seen, newmanPrefs.look, mark))), canvas, 140, 116, 5, 2.2),
+  bond: () => {
+    const link = editor.selectedNewman() !== null ? doc.shapes.get(editor.selectedNewman()!)?.newman?.link : undefined;
+    if (link) return [link.front, link.back];
+    const b = editor.sel.bonds.size === 1 && editor.sel.atoms.size <= 2 ? doc.bonds.get([...editor.sel.bonds][0]) : undefined;
+    return b ? [b.a1, b.a2] : null;
+  },
+  newman: (front, back) => { const b = [...doc.bonds.values()].find((x) => (x.a1 === front && x.a2 === back) || (x.a1 === back && x.a2 === front)); if (b) void newmanProjection(b.id, front); },
+  front: () => { if (sideIsFolded() || sideHiddenEmpty()) command('fold-side'); sideSections.show('chair-section'); },
+});
+
+/** The atoms selected, with the ends of the bonds selected. */
+function bondEnds(sel: { atoms: ReadonlySet<number>; bonds: ReadonlySet<number> }): Set<number> {
+  const out = new Set(sel.atoms);
+  for (const id of sel.bonds) { const b = doc.bonds.get(id); if (b) out.add(b.a1).add(b.a2); }
+  return out;
+}
+
+/** The chairs of a ring added to the drawing beside its structure, as structures of their own (one step to undo). */
+function insertChairs(ring: ChairRing, what: ChairInsert, of: { order: [number, number]; work: ChairWork; celsius: number; seen: ChairSeen }): void {
+  if (editor.structuresLocked) { flash(LOCKED_WHY, 6000); return; }
+  finishTyping();
+  const { order, work } = of, unit = conformerEnergyUnit(), diff = work.diff ?? 0;
+  const share = (c: number): string => percent(shareOf(c === 1 ? diff : -diff, of.celsius));
+  // (the change from the chair on the left to the one on the right)
+  const change = fromKcal(order[1] === 1 ? -diff : diff, unit), size = change.toFixed(unit === 'kcal/mol' ? 1 : 0);
+  // (a sum of low confidence says about how much, and no percentages)
+  const vague = work.confidence === 'low' && !work.measured;
+  const under = (c: number): TextRun[] => (vague ? [] : [{ text: share(c) }]);
+  const text = what === 'energies' ? {
+    under: [under(order[0]), under(order[1])] as [TextRun[], TextRun[]],
+    over: [{ text: 'Δ' }, { text: 'G', italic: true }, { text: `° ${vague ? '≈' : '='} ${Number(size) === 0 ? '0' : size.replace('-', '−')} ${unit}` }],
+  } : undefined;
+  const part = what === 'newman'
+    ? chairsWithNewman(doc, ring, order, of.seen, newmanPrefs, editor.fullMeasure(), (atom) => live.atom(atom) ?? undefined)
+    : chairsDrawing(doc, ring, what === 'stable' ? [diff > 0 ? 1 : 0] : order, editor.fullMeasure(), text)?.doc;
+  if (!part) { flash('These chairs can’t be drawn from this structure.', 6000); return; }
+  doc.edit('Insert Chair Conformations', () => {
+    editor.sel = insertDrawing(doc, part, pasteCentre(), 'Insert Chair Conformations', true);
+    editor.placeClear(placingPage(), true);
+  });
+  editor.changed();
+}
 
 // ---------------------------------------------------------------- Design mode
 
@@ -13192,6 +13261,7 @@ function editCellStructure(contents: Contents | null, title: string, done: (c: C
   // (what it is drawn from, a handwritten structure's ink, stays in view at its left)
   $('#structure-beside').replaceChildren(...(beside ? [beside] : []));
   $('#structure-beside').hidden = !beside;
+  chairPanel?.refreshSoon();
   document.body.classList.toggle('drawing-beside', !!beside);
   $('#structure-bar').hidden = false;
   if (ws.active.mode === 'sheet' || ws.active.mode === 'si' || boxed) setStructureSize(0);
@@ -13313,6 +13383,7 @@ function finishCellStructure(keep: boolean): void {
   if (ws.pane) { resize(); renderer.repaintAll(); }
   showSheetParts();
   refreshKeys();
+  chairPanel?.refreshSoon();
   if (sheet) setHint(SHEET_HINT);
   if (words) setHint(DOC_HINT);
   e.done(result);
@@ -17728,9 +17799,9 @@ const COMMANDS: Record<string, () => unknown> = {
     else flash(warnings.length ? `Drawn. ${warnings[0].text}` : 'Next intermediate drawn from the arrows.', warnings.length ? 7000 : 3000);
   },
   'check-arrows': () => checkArrows(),
-  'resonance-structures': () => { if (resonanceCardOpen()) closeResonanceCard(); else previewResonance(); },
-  'draw-resonance': () => { const r = pickedResonance(); if (r) placeResonance(r); },
-  'practice-resonance': () => { const r = pickedResonance(); if (r) practiceResonance(r); },
+  'resonance-structures': () => (resonanceCardOpen() ? closeResonanceCard() : pickedResonance().then((r) => { if (r) previewResonance(r); })),
+  'draw-resonance': () => pickedResonance().then((r) => { if (r) placeResonance(r); }),
+  'practice-resonance': () => pickedResonance().then((r) => { if (r) practiceResonance(r); }),
   'attach-arrow': () => {
     const n = editor.attachArrows();
     flash(n ? `${n === 1 ? 'Attached to' : `${n} objects attached to`} the structure.` : WHY.attach);
@@ -17823,6 +17894,7 @@ const COMMANDS: Record<string, () => unknown> = {
     if (b === null) startBondPick(false);
     else void newmanProjection(b, null);
   },
+  'chair-conformations': () => chairPanel!.open(),
   'torsion-chart': () => {
     const selBond = editor.sel.bonds.size === 1 ? [...editor.sel.bonds][0] : null;
     const b = contextBond ?? (selBond !== null && doc.bonds.get(selBond)?.order === 1 ? selBond : null);
@@ -18709,6 +18781,7 @@ function setSplitSide(drawing: boolean): void {
   tickAutoSave();
   showSheetParts();
   refreshKeys();
+  chairPanel?.refreshSoon();
   analysisKey = '';
   scheduleAnalysis(true);
   if (drawing) editor.onToolChange(editor.toolName);
@@ -19935,6 +20008,8 @@ async function drawingPreferences(): Promise<void> {
       help: 'Off: a curved arrow started at an atom with no lone pair drawn adds the lone pair and starts from it. On: it starts from the minus charge. A lone pair that is already drawn is always used.' },
     { name: 'resonanceTips', label: 'Show resonance structures when pointing at a structure', type: 'checkbox', value: String(resonanceTips.enabled),
       help: 'Rest the pointer on a structure to see its resonance structures in a tooltip. Chemistry ▸ Resonance Structures shows them at any time.' },
+    { name: 'ringArrows', label: 'Arrows around a ring', value: arrowRules.ring, short: true, options: [{ value: 'inside', label: 'Inside' }, { value: 'outside', label: 'Outside' }],
+      help: 'Where Resonance Structures draws the curved arrows that shift a ring’s double bonds. They go on the other side where something is in the way.' },
     { name: 'startGap', label: 'Gap between arrow tail and origin', value: arrowGaps.start === null ? '' : String(arrowGaps.start), type: 'number', unit: 'pt', placeholder: 'Automatic', auto: Math.round(autoArrowGap(doc.style.bondLength) * 10) / 10, min: 0, max: ARROW_GAP_MAX, step: 0.2 },
     { name: 'endGap', label: 'Gap between arrowhead and target', value: arrowGaps.end === null ? '' : String(arrowGaps.end), type: 'number', unit: 'pt', placeholder: 'Automatic', auto: Math.round(autoArrowGap(doc.style.bondLength) * 10) / 10, min: 0, max: ARROW_GAP_MAX, step: 0.2,
       help: 'The same for every arrowhead, measured from the letters, bond line or carbon corner it points at. Leave blank to scale automatically with bond length.' },
@@ -20002,6 +20077,7 @@ async function drawingPreferences(): Promise<void> {
   editor.options.arrowProducts = r.arrowProducts === 'true';
   showArrowProducts();
   arrowRules.fromMinus = r.fromMinus === 'true';
+  arrowRules.ring = r.ringArrows === 'outside' ? 'outside' : 'inside';
   resonanceTips.enabled = r.resonanceTips === 'true';
   arrowGaps.start = arrowGap(r.startGap);
   arrowGaps.end = arrowGap(r.endGap);
@@ -20620,6 +20696,7 @@ function currentSettings(): Settings {
     rerouteArrows: editor.options.rerouteArrows,
     arrowProducts: editor.options.arrowProducts,
     arrowFromMinus: arrowRules.fromMinus,
+    ringArrows: arrowRules.ring,
     resonanceTips: resonanceTips.enabled,
     arrowStartGap: arrowGaps.start,
     arrowEndGap: arrowGaps.end,
@@ -20695,6 +20772,7 @@ function currentSettings(): Settings {
     scheme: { ...schemePrefs },
     analysis: structuredClone(analysisPrefs()),
     newman: structuredClone(newmanPrefs),
+    chairs: structuredClone(chairPrefs),
     keep: keepPrefs,
     highlightLooks: ownLooks,
     formatFavorites: favorites,
@@ -20859,6 +20937,8 @@ function applySettings(s: Settings): void {
   setSchemePrefs(s.scheme);
   setAnalysisPrefs(s.analysis);
   newmanPrefs = structuredClone(s.newman);
+  Object.assign(chairPrefs, structuredClone(s.chairs));
+  chairPanel?.settingsRead();
   showDevTools(s.devTools);
   showScrollBars(s.scrollBars);
   setOrient(s.orient, false);
@@ -20952,6 +21032,7 @@ function applySettings(s: Settings): void {
   editor.options.arrowProducts = s.arrowProducts;
   showArrowProducts();
   arrowRules.fromMinus = s.arrowFromMinus;
+  arrowRules.ring = s.ringArrows;
   resonanceTips.enabled = s.resonanceTips;
   arrowGaps.start = s.arrowStartGap;
   arrowGaps.end = s.arrowEndGap;
@@ -21361,6 +21442,7 @@ $('#analysis-body').addEventListener('change', (e) => {
   adductSel.value = t.value;
   scheduleAnalysis(true);
 });
+$('#analysis-body').addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-chairs]'); if (b) chairPanel!.show(lastAnalysis?.frags[Number(b.dataset.chairs)] ?? new Set()); });
 /** A structure's bench values: PubChem's measured ones if it has been looked up, else estimates. */
 function benchOf(r: LookedUp) {
   const st = r.smiles ? pubchemStates.get(lookupOf(r)) : undefined;
@@ -21386,7 +21468,7 @@ function changeAnalysisPrefs(edit: (p: AnalysisPrefs) => void): void {
   storeSettings();
 }
 // whatever changes them, the panel and the ribbon box show them
-onAnalysisPrefs(() => { labCalcPane?.setLook(analysisPrefs().labCalcLook); scheduleAnalysis(true); });
+onAnalysisPrefs(() => { labCalcPane?.setLook(analysisPrefs().labCalcLook); chairPanel?.refreshSoon(); scheduleAnalysis(true); });
 // (and charts, whose Arrhenius and Eyring fits give energies in the unit set there)
 let chartEnergy = fitEnergyUnit();
 onAnalysisPrefs(() => {
@@ -22117,6 +22199,7 @@ async function runAnalysis(force: boolean): Promise<void> {
       electrons: ids.size ? electronsHtml(countSaltElectrons(doc, ids, (extras[i] ?? []).filter((c) => (captionSpecies(doc, c, editor.measure())?.charge ?? 0) < 0).length), genericMetalNotes(doc, ids)) : '',
       name: lookup && nameKey(r) ? nameHtml(nameStates.get(nameKey(r)) ?? { kind: 'idle' }) : '',
       pubchem: lookup && lookupOf(r) ? pubchemHtml(pubchemStates.get(lookupOf(r)) ?? { kind: 'idle' }, i) : '',
+      chair: ids.size && !r.error && prefs.rows.some((x) => x.key === 'chair' && x.on) ? chairPanel?.summary(ids) ?? '' : '',
       cas: lookup && lookupOf(r) ? casHtml(casStateOf(lookupOf(r), lastAnalysis?.isomers?.[i]), i) : undefined,
     }), notes);
   }).join('') + (more ? `<p class="muted small">and ${more} more selected (the first ${ANALYZED_AT_ONCE} are analyzed)</p>` : '');
@@ -22762,8 +22845,13 @@ const NO_RESONANCE: Record<NoResonance, string> = {
   valence: 'An atom here has more than eight electrons. Fix it first (Chemistry ▸ Check Structure).',
 };
 
-/** The resonance structures of the picked structure (or the only one drawn), or null with the reason said. */
-function pickedResonance(): Resonance | null {
+/** The engine's molfile for an abbreviated group, for resonance structures. Not waited for while it is still loading. */
+const layOutGroup = async (smiles: string): Promise<string | null> => (chem.ready ? chem.smilesToMol(smiles) : null);
+/** Which look for resonance structures is the latest: an earlier one still waiting for the engine shows nothing. */
+let resonanceAsked = 0;
+
+/** The resonance structures of the picked structure (or the only one drawn), the abbreviated groups that take part drawn out, or null with the reason said. */
+async function pickedResonance(): Promise<Resonance | null> {
   const atoms = new Set(editor.sel.atoms);
   for (const id of editor.sel.bonds) { const b = doc.bonds.get(id); if (b) atoms.add(b.a1).add(b.a2); }
   // (one drawn since Lock Structures was turned on, else the only one there: showing them moves nothing)
@@ -22774,7 +22862,10 @@ function pickedResonance(): Resonance | null {
   if (more.length && more.length < atoms.size) { atoms.clear(); for (const id of more) atoms.add(id); }
   const first = [...atoms][0], own = doc.fragmentOf(first);
   if ([...atoms].some((id) => !own.has(id))) { flash('Select one structure at a time to see its resonance structures.'); return null; }
-  const r = resonanceOf(doc, atoms);
+  const at = doc.contentsKey, version = doc.version, asked = ++resonanceAsked;
+  const r = await resonanceWithGroups(doc, atoms, layOutGroup);
+  // (drawn on, or another drawing showing, while the engine worked)
+  if (doc.contentsKey !== at || doc.version !== version || asked !== resonanceAsked) return null;
   if (typeof r === 'string') { flash(NO_RESONANCE[r], 6000); return null; }
   return r;
 }
@@ -22788,9 +22879,7 @@ function placeResonance(r: Resonance, picks = r.list, o: { hybrid?: boolean; lab
 }
 
 /** The resonance card beside the structure. It goes when the drawing changes. */
-function previewResonance(given?: Resonance): void {
-  const r = given ?? pickedResonance();
-  if (!r) return;
+function previewResonance(r: Resonance): void {
   const room = canvasRoom(), box = { x1: Infinity, y1: Infinity, x2: -Infinity, y2: -Infinity };
   const e = extent(r.base, measureOf(r.base));
   for (const c of [{ x: e.x1, y: e.y1 }, { x: e.x2, y: e.y1 }, { x: e.x1, y: e.y2 }, { x: e.x2, y: e.y2 }]) {
@@ -22817,10 +22906,12 @@ function practiceResonance(r: Resonance): void {
   const at = doc;
   const room = canvasRoom(), ids = [...r.base.atoms.keys()], picked = r.picked;
   // The starting structure as it is now: it may have been moved since. Null once it is no longer the same one.
+  // (the structure practice started from, read from the drawing once its groups are drawn out there)
+  let start = r;
   const fresh = (): Resonance | null => {
     if (ids.some((id) => !at.atoms.has(id))) return null;
     const now = resonanceOf(at, picked), same = (x: Resonance) => JSON.stringify([[...x.base.atoms.values()].map((a) => [a.id, a.z, a.label, a.charge]), x.list.map((c) => [c.nb, c.pi])]);
-    return typeof now !== 'string' && same(now) === same(r) ? now : null;
+    return typeof now !== 'string' && same(now) === same(start) ? now : null;
   };
   // (every hint's: Undo brings back the one before)
   const hinted: Hint[] = [];
@@ -22829,6 +22920,7 @@ function practiceResonance(r: Resonance): void {
     changed: () => flash('The structure you started from has changed, so practice has ended. Choose Practice Resonance Structures to start again.', 6000),
     addCopy: (now) => {
       const c = placePracticeCopy(at, now, measureOf);
+      if (now.opened) { const read = resonanceOf(at, picked); if (typeof read !== 'string') start = read; }
       editor.selectThese({ atoms: new Set(c.map.values()), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
       editor.changed();
       return c.map;
@@ -23557,7 +23649,7 @@ function groupTipTarget(e: PointerEvent) {
   return { label, ext: labelTipBonds(d, a), ...(a.group ? { group: a.group } : {}), ...(joins.some((j) => j > 0) ? { joins } : {}), ...(charge ? { charge } : {}), ...(label !== a.label ? { typed: a.label } : {}), x: e.clientX, y: e.clientY };
 }
 // resonance structures on hover (Settings ▸ Structure Drawing; off at first)
-const resonanceTips = new ResonanceTip((atom) => { const r = resonanceOf(doc, [atom], true); return typeof r === 'string' ? null : r; }, { measure: measureOf, paint: drawDrawing });
+const resonanceTips = new ResonanceTip(async (atom) => { const r = await resonanceWithGroups(doc, [atom], layOutGroup, true); return typeof r === 'string' ? null : r; }, { measure: measureOf, paint: drawDrawing });
 function resonanceTipTarget(e: PointerEvent) {
   if (!resonanceTips.enabled || e.buttons || editor.tool.kind !== 'select') return null;
   const rect = renderer.overlay.getBoundingClientRect();
@@ -24365,7 +24457,7 @@ function ringShapeMenu(): MenuItem[] {
   const walks = got.ring.subs.length > 0;
   return [{ label: 'Ring Shape', items: [
     shape('ring-flat', 'flat'), shape('ring-chair', 'chair'), shape('ring-chair-flip', 'chair-flip'), shape('ring-boat', 'boat'), null,
-    { cmd: 'ring-flip' }, ...(walks ? [{ cmd: 'ring-walk-cw' }, { cmd: 'ring-walk-ccw' }] : []),
+    { cmd: 'ring-flip' }, { cmd: 'chair-conformations' }, ...(walks ? [{ cmd: 'ring-walk-cw' }, { cmd: 'ring-walk-ccw' }] : []),
   ] }];
 }
 
@@ -24993,9 +25085,9 @@ const SETTINGS_PAGES: SettingsPage[] = [
   // Group 3: Chemistry and Drawing
   {
     id: 'drawing', group: 'Chemistry and Drawing', title: 'Structure Drawing',
-    words: 'paste pasting insert duplicate compound label already used compare every slide presentation design stereo group number renumber keep ask again fixed bond length angle snap increment 10 15 30 match structure straighten linear alkynes allenes pointer cursor angle length readout hints shift alt ctrl groups selecting click outline linked text focal point target diamond align largest ring methyl me ch3 alkyl isomer prefix tbu ipr charges circled out of the way of bonds outside rings pyridinium counterions ions salt bf4 nbu4 bond ends round square miter eta hapto delocalized axial chirality ra sa helicity coordinated donor phosphine ligand metal dative stereochemistry stereo labels parentheses brackets label size wedges chiral flag racemic enantiomer warnings problems marks abbreviation tooltips atom map numbers 3d depth shading mechanism arrows curved reroute gap tail head minus charge lone pair intermediate check arrows resonance structures hover',
+    words: 'paste pasting insert duplicate compound label already used compare every slide presentation design stereo group number renumber keep ask again fixed bond length angle snap increment 10 15 30 match structure straighten linear alkynes allenes pointer cursor angle length readout hints shift alt ctrl groups selecting click outline linked text focal point target diamond align largest ring methyl me ch3 alkyl isomer prefix tbu ipr charges circled out of the way of bonds outside rings pyridinium counterions ions salt bf4 nbu4 bond ends round square miter eta hapto delocalized axial chirality ra sa helicity coordinated donor phosphine ligand metal dative stereochemistry stereo labels parentheses brackets label size wedges chiral flag racemic enantiomer warnings problems marks abbreviation tooltips atom map numbers 3d depth shading mechanism arrows curved reroute gap tail head minus charge lone pair intermediate check arrows around ring inside outside resonance structures hover',
     open: drawingPreferences,
-    reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'methylStyle', 'alkylLook', 'circledCharges', 'chargesClear', 'chargesOutside', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'donorStereo', 'stereoParens', 'stereoSize', 'unflaggedWedges', 'warnLook', 'pasteGroups', 'pasteLabels', 'pasteLabelsAllSlides', 'nearWarnings', 'groupTips', 'mapLook', 'rerouteArrows', 'arrowProducts', 'arrowFromMinus', 'resonanceTips', 'arrowStartGap', 'arrowEndGap'],
+    reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'methylStyle', 'alkylLook', 'circledCharges', 'chargesClear', 'chargesOutside', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'donorStereo', 'stereoParens', 'stereoSize', 'unflaggedWedges', 'warnLook', 'pasteGroups', 'pasteLabels', 'pasteLabelsAllSlides', 'nearWarnings', 'groupTips', 'mapLook', 'rerouteArrows', 'arrowProducts', 'arrowFromMinus', 'ringArrows', 'resonanceTips', 'arrowStartGap', 'arrowEndGap'],
       // (the page shows only these: the depth shading colors are set in their own dialog, and the Distribute choice on its button)
       { focal: ['look', 'dflt'], depthShade: ['on'] }),
   },
@@ -26019,7 +26111,7 @@ editor.onOverlay = () => { smartPane.place(); diagramPane?.place(); buildHint.pl
 editor.onSmartAdded = (frame, cap) => smartPane.focusCaption(frame, cap);
 // (a Smart Scheme change that Lock Structures holds back says why)
 editor.onSmartLocked = () => flash(LOCKED_WHY, 6000);
-editor.onChange = () => { welcomeWatch?.(); resonanceWatch?.(); showInk(); refreshCanRun(); showToolStatus(); ($('#go-sel') as HTMLButtonElement).disabled = !editor.hasSelection(); showRibbonContext(); smartPane.refresh(); diagramPane?.refresh(); buildHint.refresh(); if (ws.active.mode === 'slides' || ws.active.mode === 'design') { textRibbonNow()?.refresh(); showContextTabs(); masterPanel?.refresh(); } textToolbox?.refresh(); canvasFont?.refresh(); animUi?.selectionChanged(); updateStereo(); scheduleAnalysis(); updatePanels(); ws.noteChange(); stylePanel.refresh(); void refreshDescriptors(); scheduleLabelCheck(); };
+editor.onChange = () => { welcomeWatch?.(); chairPanel?.refreshSoon(); resonanceWatch?.(); showInk(); refreshCanRun(); showToolStatus(); ($('#go-sel') as HTMLButtonElement).disabled = !editor.hasSelection(); showRibbonContext(); smartPane.refresh(); diagramPane?.refresh(); buildHint.refresh(); if (ws.active.mode === 'slides' || ws.active.mode === 'design') { textRibbonNow()?.refresh(); showContextTabs(); masterPanel?.refresh(); } textToolbox?.refresh(); canvasFont?.refresh(); animUi?.selectionChanged(); updateStereo(); scheduleAnalysis(); updatePanels(); ws.noteChange(); stylePanel.refresh(); void refreshDescriptors(); scheduleLabelCheck(); };
 chem.onReady = () => {
   (window as any).__chemReadyMs = performance.now() - startMs;
   // (an SI project's checks read before the engine was ready, or while it restarted, are read again)

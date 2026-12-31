@@ -31,15 +31,13 @@ import { bondsBrought, OLD_TEMPLATE_IDS, TEMPLATES, Template, Placement, templat
 import { fusions3d } from '../chem/fuse3d';
 import { labelAlignPatch, type LabelAlign } from '../chem/label-align';
 import { bondHapto, haptoEnd, joinHapto, haptoLook, haptoTarget, haptoText, ringAround, splitHapto } from '../chem/hapto';
-import { expandBetween, expandsBetween } from '../chem/expand-bridge';
-import { unsaidWedges } from '../chem/label-sides';
-import { expandInPlace, expandLigand, expandWithMolblock, freeLigandFor, inPlaceSmiles, labelSmiles, ligandTemplateFor, oneBondSmiles } from '../chem/expand';
+import { drawOut, drawsOut } from '../chem/draw-out';
 import { styleFromFace, plainText } from '../richtext';
 import * as rt from '../richtext';
 import { applyFormat, formatWhole, type TextFormat } from '../text/format';
 import { axesDiffer, axisTurns, drawnAxes, type DrawnAxis } from '../chem/axis-keep';
 import { cleanUpOptions, groupCleanUpOptions, type CleanUpOption } from '../chem/cleanup';
-import { mirrorFileLabels, mirrorRule, turnedHDot, possibleStereocentres, stereoAnchor, wedgeEnd } from '../chem/stereo';
+import { mirrorFileLabels, mirrorRule, turnedHDot, possibleStereocentres, stereoAnchor } from '../chem/stereo';
 import { haworthGroupAtoms, haworthOwnBonds, haworthRings, turnHaworthRings } from '../chem/haworth';
 import { Renderer, measureText } from '../render/renderer';
 import { captionReading, readSpecies } from '../chem/species';
@@ -155,7 +153,7 @@ import { pinnedTo, withCompoundParts } from './compound-parts';
 import { groupsAmong, heldGroups, hydrogensOfHeld, repeatBracketsOf, structureRemover, layoutWithGroups } from '../chem/move-structure';
 import { refitHybridBrackets } from './hybrid-brackets';
 import { keptRepeatGroups, repeatLoss } from '../chem/polymer';
-import { BRACKETS_UNSETTLED, bracketedCopy, bracketsUnsettled, heldWith, keepRepeats, othersBrackets, readRepeats, relaidWithBrackets, repeatReadings, sameRepeats, type Relaid } from '../chem/bracket-refit';
+import { BRACKETS_UNSETTLED, bracketedCopy, bracketsUnsettled, heldWith, keepRepeats, readRepeats, relaidWithBrackets, repeatReadings, sameRepeats, type Relaid } from '../chem/bracket-refit';
 import { copiedIds, hydrogensOfLigand, ligandBrackets, withFrameMembers } from '../io/extract-drawing';
 export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, joinTied, focusOf as focusOfUnit, type Room, clearOffset, roomBox, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, clearOfCopies, rotation, mirrorX, mirrorY, carriesContents } from './arrange';
@@ -164,7 +162,7 @@ import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, isMetal, le
 import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, withMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
 import { isotopeOk } from '../chem/warnings';
 import { labelIsotopeAtom, massOwner } from '../chem/label-own-marks';
-import { tokenize, addNicknames, isBuiltInNickname, isElementName, sameNicknameSmiles, labelGraph, NICKNAMES, labelKeepsNH, labelLessOneH, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE, isReservedNickname } from '../chem/labels';
+import { tokenize, addNicknames, isBuiltInNickname, isElementName, sameNicknameSmiles, labelGraph, NICKNAMES, labelKeepsNH, labelLessOneH, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE, isReservedNickname } from '../chem/labels';
 import {
   Handle, type HandleId, arcSpan, arrowEllipse, arcShoulder, arcRatio, arrowHit, shapeHit, arrowHandles, shapeHandles, textBoxHandles, dragArrowHandle, dragShapeHandle, dragCropHandle, shapeBox, shapeMid, shapeTurn,
   arrowPoints, bracketHalves, bracketPoints, type BracketForm, bracketLip, paintedBox, unionRect,
@@ -3746,23 +3744,7 @@ export class Editor {
 
   /** The selected labels Expand Label can draw out: ligands on a metal and labels with a bond at each end (without the engine: `template`), and other labels (by SMILES). */
   expandableLabels(): { id: number; template: boolean; smiles: string | null }[] {
-    const doc = this.doc;
-    const out: { id: number; template: boolean; smiles: string | null }[] = [];
-    for (const id of this.sel.atoms) {
-      const a = doc.atoms.get(id);
-      if (!a?.label) continue;
-      const deg = doc.degree(id);
-      if (ligandTemplateFor(doc, a) || (!deg && nameStandsForGroup(a) && freeLigandFor(a.label))) out.push({ id, template: true, smiles: null });
-      else if (deg <= 1) {
-        // (a label left as it is, joined at a later atom it can't be drawn out from, isn't offered;
-        // one that can't be read is, so Expand Label says why)
-        const smiles = oneBondSmiles(doc, a);
-        if (smiles || !labelSmiles(a, deg)) out.push({ id, template: false, smiles });
-      }
-      else if (expandsBetween(doc, a)) out.push({ id, template: true, smiles: null });
-      else { const smiles = inPlaceSmiles(doc, a); if (smiles) out.push({ id, template: false, smiles }); }
-    }
-    return out;
+    return [...this.sel.atoms].flatMap((id) => drawsOut(this.doc, this.doc.atoms.get(id)) ?? []);
   }
 
   /** How many wedges the last expandLabels made plain bonds, from labels that don't say which side their groups are on (unsaidWedges). */
@@ -3780,19 +3762,10 @@ export class Editor {
     // (full: ligands drawn in full; join: a further round of Expand Label Fully, taken back by the same undo)
     const step = (fn: () => void) => (join ? doc.amend('Expand Label', fn) : doc.edit('Expand Label', fn));
     step(() => {
-      const settled = othersBrackets(doc, new Set(list.map((l) => l.id)));
-      for (const { id, template } of list) {
-        if (!doc.atoms.has(id)) continue;
-        const mb = molblocks.get(id), between = template && expandsBetween(doc, doc.atoms.get(id));
-        // (a ligand's drawing keeps its bond as it was)
-        const wedges = template && !between ? 0 : unsaidWedges(doc, doc.atoms.get(id)).length;
-        // (nor two bonds in a straight line, or wedges that say the same or contradict each other: those made plain are counted when it is done)
-        const drawn = [...(doc.adj.get(id) ?? [])].filter((b) => wedgeEnd(doc, doc.bonds.get(b)!)?.at === id);
-        const ids = template ? (between ? expandBetween(doc, id) : expandLigand(doc, id, full)) : mb ? (doc.degree(id) >= 2 ? expandInPlace(doc, id, mb) : expandWithMolblock(doc, id, mb)) : null;
-        // (none added: not expanded, a molfile the reader couldn't read)
-        if (ids?.length) { added.push(...ids); n++; this.wedgesMadePlain += template ? wedges : Math.max(wedges, drawn.filter((b) => doc.bonds.get(b)?.display === 'solid').length); }
-      }
-      settled();
+      const out = drawOut(doc, list, molblocks, full);
+      for (const ids of out.made.values()) added.push(...ids);
+      n = out.made.size;
+      this.wedgesMadePlain = out.plain;
     });
     if (!n) return 0;
     this.r.invalidate(doc);
@@ -5594,6 +5567,17 @@ export class Editor {
       }
     });
     return { doc: tmp, box: box! };
+  }
+
+  /** Something drawn on a page of its own, with this drawing's style, for a picture beside the drawing; and its box. */
+  drawnAside(draw: (page: Doc, m: Measure) => void): { doc: Doc; box: Rect } {
+    const tmp = new Doc();
+    tmp.style = { ...this.doc.style };
+    tmp.textStyles = this.doc.textStyles;
+    tmp.edit('Preview', () => draw(tmp, this.pageMeasure(tmp)));
+    const m = this.pageMeasure(tmp), box = { ...(tmp.bounds() ?? { x1: 0, y1: 0, x2: 1, y2: 1 }) };
+    for (const c of tmp.captions.values()) { const b = m.captionBox(c); box.x1 = Math.min(box.x1, b.x1); box.y1 = Math.min(box.y1, b.y1); box.x2 = Math.max(box.x2, b.x2); box.y2 = Math.max(box.y2, b.y2); }
+    return { doc: tmp, box };
   }
 
   /**
@@ -11628,7 +11612,7 @@ export class Editor {
     // (on a slide, lines spaced as PowerPoint spaces them, as they are drawn)
     const lines = this.r.slideLines();
     const initial = c
-      ? { runs: applyBase(c.runs, base), paras: c.paras, justify: c.justify, wrap: c.wrap, width: c.width, lineHeight: c.lineHeight, lineSpacing: c.lineSpacing, cols: c.cols, colGap: c.colGap, boxH: c.boxH, inBox: c.inBox, fit: c.fit, ...lines }
+      ? { runs: applyBase(c.runs, base), paras: c.paras, justify: c.justify, wrap: c.wrap, width: c.width, lineHeight: c.lineHeight, lineSpacing: c.lineSpacing, cols: c.cols, colGap: c.colGap, boxH: c.boxH, inBox: c.inBox, fit: c.fit, ph: c.ph, dir: c.dir, ...lines }
       : { runs: [], justify: opts?.justify ?? 'left' as const, wrap, ...lines };
     const ed = new CaptionEditor(host, at, initial, defaults, (res) => {
       if (this.captionEd === ed) { this.captionEd = null; this.captionEdId = null; }

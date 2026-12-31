@@ -6,6 +6,7 @@ import type { Caption, Doc, ParaStyle, TextRun } from '../model';
 import { withoutHidden } from '../live/visible';
 import { fieldOf, movedText, normalizeRuns, plainText, retextRuns, styleOf } from '../richtext';
 import { carriedPara } from '../text/paragraphs';
+import { byBox } from './deck';
 
 export interface OutlineLine { text: string; level: number }
 export interface SlideOutline {
@@ -18,7 +19,7 @@ export interface SlideOutline {
 const plain = (c: Caption) => c.runs.map((r) => r.text).join('');
 const titleOf = (doc: Doc) => [...doc.captions.values()].find((c) => c.ph === 'title');
 /** The body placeholder, or the subtitle on a title slide; the first, top left first, when there are two. */
-const bodyOf = (doc: Doc) => [...doc.captions.values()].filter((c) => c.ph === 'body' || c.ph === 'subtitle').sort((a, b) => a.x - b.x || a.y - b.y)[0];
+const bodyOf = (doc: Doc): Caption | undefined => byBox([...doc.captions.values()].filter((c) => c.ph === 'body' || c.ph === 'subtitle'), doc.textStyles)[0];
 
 /** A slide's title and body lines. */
 export function slideOutline(doc: Doc): SlideOutline {

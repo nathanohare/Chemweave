@@ -1,0 +1,4 @@
+Fixed: 3-D Model: the conformers of a cyclohexane, piperidine or other six-membered ring with a group on it include the chair with that group axial, and those of a tetralin both half-chairs. Only one was listed, so its share read 100%.
+Fixed: 3-D Model: a conformer of a ring with one group is no longer counted twice in the shares when a long search builds it with its ring numbered both ways round.
+Fixed: 3-D Model: a conformer is listed once beside a lone ion such as Na⁺ or Cl⁻, or a water, also in a Newman projection. The place of the ion or water made it count as several.
+Fixed: 3-D Model: the two mirror-image chairs of a meso ring such as cis-1,2-dimethylcyclohexane are listed as one conformer with two forms. They were listed twice, each counted for both, which made other conformers' shares too small.
