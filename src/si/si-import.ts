@@ -11,6 +11,7 @@
 // text outside the compounds and procedures is kept as `other`. Values are kept as printed
 // (significant figures, dashes) so that the SI prints them as before; only spacing is evened out.
 
+import { withoutOuterSquares } from '../chem/nmr/shift-labels';
 import { findSolvent, isSolventName } from '../chem/nmr/solvents';
 import { parseMarkup, type Run } from './markup';
 import { newId } from './ids';
@@ -785,7 +786,7 @@ function complexAt(text: string): boolean {
 }
 const CALCD_GROUPS = rx(String.raw`(${CALCD_FOR})((?:\[\d{1,3}[A-Z][a-z]?\]|[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}(?=[A-Z])|[A-Za-z0-9*()]){2,120})`, 'i');
 /** "calcd for" with a condensed formula whose bonds to a carbon are written, CH3CH=CH2, or CH3CHF-CH3 after a halogen; not a loss, C10H12O-CH3, M-CH3. */
-const CALCD_BONDS = rx(String.raw`(${CALCD_FOR})((?!M(?![a-z]))(?=[A-Za-z0-9()]{0,60}(?:[=≡]|[FI][-–])C)[A-Z][A-Za-z0-9()]{0,60}(?:[-–=≡]C(?=[HNFI0-9(=≡]|$|\s)[A-Za-z0-9()]{0,60}){1,12})`, 'i');
+const CALCD_BONDS = rx(String.raw`(${CALCD_FOR})((?!M(?![a-z]))(?=[A-Za-z0-9()]{0,60}(?:(?:[=≡]|[FI][-–]|H\d?[-–]CH?[=≡])C|[FI][-–]OH(?![a-z])|(?:C6H5|CH3|CF3|CH2)[-–=]C(?:H[2₂]?|\([FI]\))[-–=](?:C|OH)))[A-Z][A-Za-z0-9()]{0,60}(?:[-–=≡](?:C(?=[HNFI0-9(=≡]|$|\s)|OH(?![a-z]))[A-Za-z0-9()]{0,60}){1,12})`, 'i');
 /** The same with the formula printed after it. */
 const CALCD_PRINTED = rx(String.raw`${CALCD_FOR}[^\s;,]*`, 'i');
 /** Groups in brackets that say how they are bound or which isomer they are, with only their atoms: (η5-C5H5) → (C5H5), (t-Bu) → (Bu), (p-Tol) → (Tol). */
@@ -793,7 +794,7 @@ const plainGroups = (t: string): string => t.replace(/\((?:[ημκ][\d⁰¹²³�
 /** A counted or charged group whose atoms aren't known, (Unknown)+ or (13CH3)2, or with a mass number, (79Br): not an adduct's, (M+H)+ or (Na)+, an oxidation state or a method. */
 const UNKNOWN_GROUP = /\((?!M(?![a-z])|(?:H|Na|K|Li|NH4|[IVX]{1,5}|ESI|EI|CI|FAB|APCI|APPI|MALDI|DART|TOF)\))(?:\d{1,3}[A-Z][^()]*\)|[A-Za-z[][^()]*\)(?:\d|(?:[A-Z][a-z]?){0,4}(?:\d|(?:\s?\d)?\s?[•·]?\s?[+⁺−⁻-](?![A-Za-z]))))/;
 /** An iodine or fluorine in brackets on a carbon: the "CH(I)" of CH3CH(I)CH2NH3+, [ClCH(I)CH2NH3]+ and (CH3CH(I))2. */
-const HALOGEN_ON_CARBON = /((?:^|[^A-Za-z]|[A-Z)\]\d]|Cl|Br|Si|Me|Et|Ph|Bn)C(?:H[2₂]?)?[FI]{0,2})\(([FI])\)(?=[A-Z(\])+⁺\s,;:]|[-=][A-Z]|$)/g;
+const HALOGEN_ON_CARBON = /((?:^|[^A-Za-z]|[A-Z)\]\d]|Cl|Br|Si|Me|Et|Ph|Bn)C(?:H[2₂]?)?[FI]{0,2})\(([FI])\)(?=[A-Z(\])+⁺\s,;:]|[-–=][A-Z]|$)/g;
 /** The same with a hyphen in its name, C10H12(t-bu)+, which no group of a formula has once its prefix is off (plainGroups). */
 const HYPHEN_GROUP = rx(String.raw`(${CALCD_FOR})(?:[A-Z][a-z]?\d{0,3}){1,20}\((?!\d?M(?![a-z]))[A-Za-z0-9]{1,20}-[A-Za-z0-9-]{1,20}\)[A-Za-z0-9]{0,40}(?:\s?\d)?\s?[•·]?\s?[+⁺−⁻-](?![A-Za-z0-9])`, 'i');
 
@@ -810,7 +811,7 @@ function ionCharges(textIn: string, adduct: string): string {
     // (three times, as up to three may stand side by side, CH3C(F)(F)(F))
     .replace(HALOGEN_ON_CARBON, '$1$2').replace(HALOGEN_ON_CARBON, '$1$2').replace(HALOGEN_ON_CARBON, '$1$2')
     // (the bonds of a condensed formula, CH3CHF-CH3 and CH3CI=CH2, are not written in one; not the hyphen of "C10H12O-H")
-    .replace(CALCD_BONDS, (all, before: string, f: string, _at: number, whole: string) => (/M\s?[-−–]\s?C/.test(whole) || /C\d{2}/.test(f) ? all : before + f.replace(/[-–=≡](?=C(?![a-z]))/g, '')))
+    .replace(CALCD_BONDS, (all, before: string, f: string, _at: number, whole: string) => (/M\s?[-−–]\s?(?:C|OH)/.test(whole) || /C\d{2}/.test(f) || !/C.*C|[=≡]/.test(f) ? all : before + f.replace(/[-–=≡](?=C(?![a-z])|OH)/g, '')))
     .replace(HYPHEN_GROUP, '$1')
     // (braces round an ion are its brackets, {Ru(bpy)3}2+ and [{Ru(bpy)3}]2+)
     .replace(/(?:\[\{|\{)(?!\d?M(?![a-z]))([A-Z(][A-Za-z0-9*()-]{1,120})(?:\}\]|\})(?=\s?(?:[•·⁰¹²³⁴⁵⁶⁷⁸⁹]|\d{0,2}[+\-−–⁺⁻](?![A-Za-z0-9({[])|\d[•·]))/g, '[$1]')
@@ -1203,7 +1204,7 @@ function readMp(textIn: string): { value: Values; left: string } {
   const pattern = rx('(?:(?P<limit>[<>]=|[<>≤≥])\\s?)?(?P<s1>[-−–])?(?P<lo>\\d+(?:\\.\\d+)?)(?:\\s*(?:[-–—]|to)\\s*(?P<s2>[-−–](?=\\d))?(?P<hi>\\d+(?:\\.\\d+)?))?\\s*°?\\s*C?');
   let inBracket = false, m = search(pattern, text), from = start, seen = start, denied = false, lost = false, last: { v: string; unit: string; end: number } | null = null;
   for (let k = 0; m && k < 40; k++) { // bounded: 40 numbers
-    const before = text.slice(Math.max(from, m.index - 200), m.index), scale = otherUnit(m[0], text.slice(m.end, m.end + 4)), after = text.slice(m.end, m.end + 80).replace(scale ? /^\s?[FK]/ : /^(?!)/, ''), unit = m[0].includes('°') || (scale !== '' && MELTS_NEXT_K.test(text.slice(m.index)) && !/\b(?:at|to|under|below|above)\s?$/i.test(before));
+    const before = text.slice(Math.max(from, m.index - 200), m.index), scale = otherUnit(m[0], text.slice(m.end, m.end + 4)), behind = text.slice(m.end, m.end + 80), after = scale ? behind.replace(/^\s?[FK]/, '') : behind, unit = m[0].includes('°') || (scale !== '' && MELTS_NEXT_K.test(text.slice(m.index)) && !/\b(?:at|to|under|below|above)\s?$/i.test(before));
     // (the numbers of "2H2O", "2 molecules of water" and "1/2 H2O")
     const water = !unit && ((/los|water|dehydr/i.test(before) && /^\s?(?:\/\s?\d\s?)?(?:H[2₂]O|mol(?:es?|ecules?)?\b|equiv|water)/i.test(after)) || /^\s?(?:\/\s?\d\s?)?(?:(?:mol(?:es?|ecules?)?|equiv(?:alents?|\.)?) (?:of )?)?(?:H[2₂]O|water) (?:(?:is|was|are|were) )?(?:lost|loss)/i.test(after) || (/H$/.test(before) && after.startsWith('O')));
     denied = !water && ((/[a-z]{4}/i.test(before) && deniedAt(before)) || (denied && WITH_DENIED.test(before)));
@@ -1259,7 +1260,8 @@ function readMp(textIn: string): { value: Values; left: string } {
   // (past the end of the bracket it was read in, with what else that says)
   const closes = inBracket ? /^[^()]{0,120}\)/.exec(text.slice(m.end))?.[0] : undefined;
   if (closes && strip(closes.slice(0, -1), ' ,;')) left.push(strip(closes.slice(0, -1), ' ,;'));
-  let tail = lstrip(text.slice(m.end + (closes?.length ?? 0)).replace(scale && !closes ? /^\s?[FK]/ : /^(?!)/, ''), ' .,;');
+  const rest = text.slice(m.end + (closes?.length ?? 0));
+  let tail = lstrip(scale && !closes ? rest.replace(/^\s?[FK]/, '') : rest, ' .,;');
   while (/^[([]/.test(tail)) {
     const square = tail[0] === '[' ? /^\[([^\]]*)\]?/.exec(tail)! : null;
     const [inside, end] = square ? [square[1], square[0].length] : paren(tail, 0);
@@ -1840,9 +1842,9 @@ function asPrinted(raw: string, at: number, own: string): string {
 export function parseData(textIn: string, into: ImportedCompound): void {
   const values = into.values;
   // (spaces a PDF puts inside parentheses: "7.47 ( d, J = 8.5 Hz, 2H )")
-  const raw = sub(rx('\\(\\s+'), '(', sub(rx('\\s+\\)'), ')', cleanSpace(plainNmrHeadings(textIn))));
+  const raw = sub(rx('\\(\\s+'), '(', sub(rx('\\s+\\)'), ')', cleanSpace(plainNmrHeadings(withoutOuterSquares(textIn)))));
   // (an er or ee in brackets after a dr is a value of its own, "10:1 dr (97:3 er)", "10:1 dr (94% ee)", but not another isomer's, "10:1 dr (75:25 er) for the minor diastereomer"; as many characters)
-  const text = ratioPoints(plainRatios(valuesFirst(raw))).replace(/(\d\s?(?:dr|d\.\s?r\.)|(?:dr|d\.\s?r\.)\s?[=:]?\s?[<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?\s?:\s?\d{1,3})(\s{1,8})\((\s{0,8}(?:[<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?\s?(?:%\s?(?:ee|e\.\s?e\.)|:\s?\d{1,3}(?:\.\d{1,3})?\s?(?:er|e\.\s?r\.))|(?:er|e\.\s?r\.)\s?[=:]?\s?\d{1,3}(?:\.\d{1,3})?\s?:\s?\d{1,3}(?:\.\d{1,3})?)\s{0,8})\)(?!\s{0,3}[,(]?\s{0,3}(?:(?:for|of|in|as)\s)?(?:the\s|a\s|its\s)?(?:minor|other|second|starting|SM|recovered|before)\b)/g, '$1,$2$3 '), kept = into.unrecognised.length;
+  const text = ratioPoints(plainRatios(valuesFirst(raw))).replace(/(\d\s?(?:dr|d\.\s?r\.)|(?:dr|d\.\s?r\.)\s?[=:]?\s?[<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?\s?:\s?\d{1,3})(\s{1,8})[([](\s{0,8}(?:[<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?\s?(?:%\s?(?:ee|e\.\s?e\.)|:\s?\d{1,3}(?:\.\d{1,3})?\s?(?:er|e\.\s?r\.))|(?:er|e\.\s?r\.)\s?[=:]?\s?\d{1,3}(?:\.\d{1,3})?\s?:\s?\d{1,3}(?:\.\d{1,3})?)\s{0,8})(?:,?\s?major(?:\s(?:isomer|diastereomer))?\s?)?[)\]](?!\s{0,3}[,(]?\s{0,3}(?:(?:for|of|in|as)\s)?(?:the\s|a\s|its\s)?(?:minor|other|second|starting|SM|recovered|before)\b)/g, (w: string, a: string, sp: string, value: string) => `${a},${sp}${value}`.padEnd(w.length)), kept = into.unrecognised.length;
   const spans = itemSpans(text);
   const prefix = spans.length ? text.slice(0, spans[0][1]) : text;
   let labelNext = '';

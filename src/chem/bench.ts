@@ -4,7 +4,7 @@
 // shows (the mass and volume of 0.5 mmol, say).
 
 import { oneSpace } from '../text/space-runs';
-import { SAME_IN_BRACKETS, SLASH_REMARK, WITH_DENIED, deniedAt, anotherDensity, changeAt, startsValue, closedCup, densityText, hasPowerOfTen, PER_AMOUNT, inPowerOfTen, isBulk, isGasDensity, joinedMinus, ownPart, ownPressure, pastConditions, readVaporPressure, solutionDensity, toCelsius, waterBoils, waterVapor, withLeadingZero, withoutSolutions, gasAlone, gasInUnit, meltsNot, HEATING_RATE, plainDegrees, type Change } from './source-values';
+import { SAME_IN_BRACKETS, SLASH_REMARK, WITH_DENIED, deniedAt, anotherDensity, changeAt, startsValue, closedCup, densityText, hasPowerOfTen, PER_AMOUNT, inPowerOfTen, isBulk, isGasDensity, joinedMinus, ownPart, ownPressure, pastConditions, readVaporPressure, solutionDensity, toCelsius, waterBoils, waterVapor, withLeadingZero, withoutSolutions, gasAlone, gasInUnit, meltsNot, HEATING_RATE, plainDegrees, qualifier, type Change } from './source-values';
 
 // A number, with its sign; a number written right after a digit, or after a decimal point, is
 // never one (in "0.86-0.88 g/cm3" or "10-12 mm Hg" the hyphen joins a range, it is not a minus
@@ -231,8 +231,8 @@ function celsiusOf(m: RegExpExecArray): number {
  * 375 °C" is 375), and `how` says what happens there; it also marks a compound that decomposes as it
  * melts, "250 °C (decomposes)".
  */
-export function readMeltingPoint(texts: string[]): { c: number; how?: Change } | null {
-  let other: { c: number; how: Change } | null = null;
+export function readMeltingPoint(texts: string[]): { c: number; how?: Change; q?: '<' | '>' } | null {
+  let other: { c: number; how: Change; q?: '<' | '>' } | null = null;
   for (const raw of texts) {
     const t = joinedMinus(plainDegrees(withLeadingZero(oneSpace(raw))));
     let last = 0, denied = false, kept = 0, skipped: { c: number; f: boolean } | null = null;
@@ -258,9 +258,11 @@ export function readMeltingPoint(texts: string[]): { c: number; how?: Change } |
       if (skipped && skipped.f !== here.f && /^\s*\($/.test(before) && Math.abs(skipped.c - here.c) <= 1.5) continue;
       kept++;
       const change = changeAt(before, t.slice(end, end + 80)), { c } = here;
+      // (">300 °C": it had not melted there)
+      const sign = qualifier(before), q = sign === '<' || sign === '>' ? { q: sign } as const : {};
       // (nor is "100 °C (sublimes)" taken before one another source gives)
-      if (!change?.only && change?.how !== 'sublimes') return change ? { c, how: change.how } : { c };
-      other ??= { c, how: change.how };
+      if (!change?.only && change?.how !== 'sublimes') return { c, ...(change ? { how: change.how } : {}), ...q };
+      other ??= { c, how: change.how, ...q };
     }
   }
   return other;

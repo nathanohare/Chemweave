@@ -1089,7 +1089,8 @@ class RtfReader {
       const was = this.st;
       for (const p of got.parts) { this.st = { ...was, sup: p.at === 'up', sub: p.at === 'do' }; this.chars(p.text); }
       this.st = was;
-    } else if (text) this.chars(entry ? text.replace(/:/g, '\\:') : text);
+    // (a backslash of its own stays as it is: only one before a colon means anything in an entry's text, indexMark)
+    } else if (text) this.chars(entry ? text.split(':').join('\\:') : text);
   }
 
   /** The font of the text being read, as the font table names it. */
