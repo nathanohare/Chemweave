@@ -518,15 +518,17 @@ export async function stillMeans(doc: Doc, turn: PerspectiveTurn, host: Perspect
   // (with the atoms the turn added to each structure: a crowded centre's hydrogen, drawn wedged
   // when no bond could carry its wedge, is what says the centre's configuration now)
   const after = await Promise.all(turn.pieces.map((p) => host.smiles(toMolfile(doc, structuresOf(doc, p.ids).flat()).molblock).catch(() => null)));
-  const same = await Promise.all(before.map(async (s, i) => {
-    const a = after[i];
-    if (!s || !a || s === a) return true;
-    // a hydrogen drawn as an atom (wedged) stays in the engine's SMILES of a drawing ([H][C@@](F)…)
-    // but not in its SMILES of a SMILES, so both are read back once more before they count as different
-    const [x, y] = await Promise.all([host.smiles(s).catch(() => null), host.smiles(a).catch(() => null)]);
-    return !!x && x === y;
-  }));
+  const same = await Promise.all(before.map((s, i) => { const a = after[i]; return !s || !a || sameCompound(s, a, host.smiles); }));
   return same.every(Boolean);
+}
+
+/** Whether two SMILES the engine wrote of drawings are of one compound, its stereochemistry included. */
+export async function sameCompound(s: string, a: string, smiles: PerspectiveHost['smiles']): Promise<boolean> {
+  if (s === a) return true;
+  // a hydrogen drawn as an atom (wedged) stays in the engine's SMILES of a drawing ([H][C@@](F)…)
+  // but not in its SMILES of a SMILES, so both are read back once more before they count as different
+  const [x, y] = await Promise.all([smiles(s).catch(() => null), smiles(a).catch(() => null)]);
+  return !!x && x === y;
 }
 
 /** Make structures ordinary flat drawings again: they keep how they look but forget their depth. Call inside an edit. */

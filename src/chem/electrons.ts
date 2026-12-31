@@ -1656,7 +1656,9 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   const typedCharge = (id: number, a: Atom) => (!a.label ? 0 : bareLabelElement(a) !== null ? ionCharge(a) : inRingOn(id) ? ringCarbonCharge(a) : 0);
   // (and a − beside a label whose far end takes it, CH2CO2 or CH2BF3, is that end's, away from the metal)
   const away = new Set([...frag].filter((id) => !isMetalId.has(id) && (chargeAway(doc, doc.atoms.get(id)!) || (typedAway(doc, doc.atoms.get(id)!) && !carboxylateOnMetal(doc, doc.atoms.get(id)!)))));
-  const chargeAt = (id: number) => { const a = doc.atoms.get(id); const ion = ionOn(id); return ion ? ion.charge : metalCharge.get(id) ?? (!a || away.has(id) || carboxylateOnMetal(doc, a) ? 0 : (a.charge || typedCharge(id, a)) + (keptAnions.get(id) ?? 0)); };
+  // (a charge that a ring's or chain's atom has of its own beside the ligand's, the C⁻ of a ferrocene that lost a proton: drawn, not counted against the metal)
+  const beside = new Set([...frag].filter((id) => doc.atoms.get(id)!.charge && doc.haptoWritten(id)?.beside.has(id)));
+  const chargeAt = (id: number) => { const a = doc.atoms.get(id); const ion = ionOn(id); return ion ? ion.charge : metalCharge.get(id) ?? (!a || away.has(id) || beside.has(id) || carboxylateOnMetal(doc, a) ? 0 : (a.charge || typedCharge(id, a)) + (keptAnions.get(id) ?? 0)); };
   /** The metals an atom is bonded to by a bond that counts (not an ionic or partial contact). */
   const boundMetals = (id: number) => (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) || b.display === 'dative').map((b) => (b.a1 === id ? b.a2 : b.a1)).filter((n) => isMetalId.has(n));
   /** The complex's charge as drawn, every charge on it added up, by metal: what the Charge box shows. */
@@ -1667,7 +1669,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   // (a CO2 or CS2 with its −, typed or beside it, has the charge on an oxygen or sulfur, away from the metal: drawn, not counted against it)
   const anion = (a: Atom) => carboxylateOnMetal(doc, a.charge || (a.label?.length ?? 0) > 12 || !/^[-−⁻]?[CSO][A-Z]?[23]/.test(a.label?.trim() ?? '') ? a : { ...a, charge: labelCharge(a.label) });
   // (such an anion's on the metal its bond is to, not on a counter-ion as near)
-  for (const id of frag) { const own = away.has(id) || anion(doc.atoms.get(id)!); count(drawn, own ? boundMetals(id)[0] : near.get(id), own ? -1 : ionOn(id)?.charge === 0 ? -2 : chargeAt(id)); }
+  for (const id of frag) { const own = away.has(id) || anion(doc.atoms.get(id)!); count(drawn, own ? boundMetals(id)[0] : near.get(id), own ? -1 : beside.has(id) ? doc.atoms.get(id)!.charge : ionOn(id)?.charge === 0 ? -2 : chargeAt(id)); }
 
   const rows = new Map<number, LigandCount[]>(metals.map((m) => [m, []]));
   const add = (metal: number, given: Omit<LigandCount, 'neutral' | 'ionic' | 'count' | 'mm' | 'type' | 'auto'> & { mm?: number }): LigandCount => {

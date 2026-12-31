@@ -13,6 +13,7 @@
 import type { DocText } from './document';
 import { allTexts, decideEverywhere, innerMapped, parseFmt, parseRev, reviewAuthor } from './revisions';
 import { allHf } from './hf-bodies';
+import { fieldOrder } from './references';
 import { sha } from '../sha';
 import type { TextRun } from '../model';
 import * as rt from '../richtext';
@@ -113,7 +114,12 @@ function othersKept(before: DocText, after: DocText): boolean {
     const add = (scope: string, runs: TextRun[] | undefined) => {
       for (const r of runs ?? []) {
         const chunk = r.obj !== undefined ? `${r.obj}:${r.text}` : r.text;
-        if (r.rev) { const v = parseRev(r.rev); if (v && v.author !== me) put(`${scope}|r${r.rev}`, chunk); }
+        if (r.rev) {
+          const v = parseRev(r.rev);
+          if (v && v.author !== me) put(`${scope}|r${r.rev}`, chunk);
+          // (a citation is theirs with the papers it cites, also in a note, box or table they put in, except one's own)
+          if (v && v.author !== me && r.obj !== undefined) for (const id of fieldOrder({ runs: [r], objects: t.objects }, (x) => { const v = parseRev(x.rev); return v?.kind === 'ins' && v.author === me; })) { const o = t.objects[id]; if (o?.kind === 'cite') put(`${scope}|c${id}|${o.refs.join(' ')}`, '1'); }
+        }
         if (r.fmt) { const f = parseFmt(r.fmt); if (f && f.author !== me) put(`${scope}|f${r.fmt}`, chunk); }
       }
     };
@@ -200,7 +206,7 @@ function canonOf(t: DocText, how: { comments?: boolean; rejected?: boolean; form
     else if (o.kind === 'form' && how.forms) objects[id] = { kind: 'form', type: o.type, name: o.name, items: o.items };
     else objects[id] = o;
   }
-  const { comments, track: _track, protect: _p, objects: _o, ...rest } = x;
+  const { comments, track: _track, protect: _p, objects: _o, zoteroUnlisted: _z, ...rest } = x;
   return JSON.stringify({ ...rest, objects, ...(how.comments ? {} : { comments }), ...(how.rejected ? {} : { track: !!x.track }) });
 }
 

@@ -8,9 +8,7 @@ import { SYMBOLS } from './elements';
 import { leftOutStereo } from './left-out-stereo';
 import { cxForEngine } from './reaction-io';
 import { joback, esolLogS, vapourPressure, fishtine, henryConstant, oneCompound, jobackTb, type JobackResult } from './analysis';
-import { estimatePka, type PkaSite, type PkaExtras } from './pka';
-import { detailedFrom } from './pka-estimate';
-import { explainAllSites, listedSites, type ExplainedSite } from './pka-sites';
+import { estimatePka, type PkaSite } from './pka';
 import type { MolProps } from '../sheet/properties';
 
 /**
@@ -209,12 +207,8 @@ export interface PanelProps {
   /** Estimated vapour pressure at 25 °C (Pa) and Henry's law constant (Pa·m³/mol); null without a boiling point. */
   vp: number | null;
   henry: number | null;
-  /** Estimated acidic and basic sites, the most acidic and the most basic first, with the reasons for their order. */
-  pka: ExplainedSite[];
-  /** How many atoms RDKit counts in the structure: the numbering the sites and their reasons use. */
-  atoms?: number;
-  /** How many atoms could lose or take an H⁺ but have no estimate; absent for none. */
-  pkaLeftOut?: number;
+  /** Estimated acidic and basic sites. */
+  pka: PkaSite[];
   /** Estimated density as a liquid or solid, g/mL (Girolami); null when it can't be estimated. */
   density: number | null;
   /** The structure has a wildcard (*) or other atom of no known element: no ion, isotope pattern or elemental analysis. */
@@ -265,25 +259,12 @@ export function panelProps(RDKit: any, mol: any): PanelProps {
   const logS = one ? esolLogS(d.CrippenClogP, d.amw, d.NumRotatableBonds, aromaticProportion(json)) : null;
   const tb = jobackTb(jb);
   const vp = tb === null ? null : vapourPressure(tb, fishtine(jb.groups), jb.tm);
-  let pka: ExplainedSite[];
-  let pkaLeftOut = 0;
-  const extras: PkaExtras = { weakCH: [], candidates: [] };
-  let rules: ReturnType<typeof estimatePka> = [];
+  let pka: PkaSite[];
   try {
-    rules = estimatePka(json, extras);
-    pka = rules;
-    // (a failure in the detail leaves the values above)
-    try {
-      const detail = detailedFrom(rules, extras);
-      pka = listedSites(rules, detail, json);
-      pkaLeftOut = detail.leftOut.length;
-    } catch { /* the rules' own sites, without the weak ones */ }
+    pka = estimatePka(json);
   } catch {
     pka = [];
   }
-  try {
-    pka = explainAllSites(RDKit, json, () => mol.get_smiles() as string, pka);
-  } catch { /* the sites without their reasons */ }
   let density: number | null = null;
   try {
     if (one) density = girolamiDensity(counts, d.amw, densityGroups(RDKit, mol, json));
@@ -295,8 +276,7 @@ export function panelProps(RDKit: any, mol: any): PanelProps {
     ...(hasUnknownAtoms(parsedJson) ? { unknownAtoms: true } : {}),
     counts, weights, clogp: one ? d.CrippenClogP : null, mr: one ? d.CrippenMR : null, tpsa: d.tpsa, hbd: d.lipinskiHBD, hba: d.lipinskiHBA,
     rotb: d.NumRotatableBonds, heavy: d.NumHeavyAtoms, fsp3: d.FractionCSP3, joback: jb,
-    logS, vp, henry: vp === null || logS === null ? null : henryConstant(vp, logS), pka, atoms: parsedJson.molecules[0].atoms.length,
-    ...(pkaLeftOut ? { pkaLeftOut } : {}),
+    logS, vp, henry: vp === null || logS === null ? null : henryConstant(vp, logS), pka,
   };
 }
 

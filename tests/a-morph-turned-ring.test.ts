@@ -42,7 +42,7 @@ const C6 = Array<string>(6).fill('C');
 const WAYS = [false, true].flatMap((flip) => [0, 60, 120, 180, 240, 300, 15, 30, 90].map((turn) => ({ flip, turn })));
 
 /** The ways of drawing the product in which a ring atom with a group in the starting material does not go to its own place. */
-function wrongWays(ring: string[], from: Groups, to: Groups, maps = false, ion?: [number, number]): string[] {
+function wrongWays(ring: string[], from: Groups, to: Groups, maps = false, ion?: [number, number], sodium?: [number, number]): string[] {
   const wrong: string[] = [];
   withMeasure((t, s) => arialWidth(t, s), () => {
     const r = new Renderer(noCanvas, noCanvas);
@@ -57,9 +57,12 @@ function wrongWays(ring: string[], from: Groups, to: Groups, maps = false, ion?:
       if (maps) { const m = mapAtoms(doc, r, { arrow }); partner = (i) => m.numbers.get(a[i]) !== undefined && m.numbers.get(a[i]) === m.numbers.get(b[i]); }
       else {
         const product = new Set(doc.fragmentOf(b[0]));
-        if (ion) product.add(doc.edit('Draw', () => doc.addAtom(130 + ion[0], ion[1], Z.Br, { charge: -1 }).id));
+        const beside = (z: number, charge: number, [x, y]: [number, number]) => { const { id } = doc.edit('Draw', () => doc.addAtom(130 + x, y, z, { charge })); product.add(id); return id; };
+        const bromide = ion && beside(Z.Br, -1, ion);
+        if (sodium) beside(11, 1, sodium);
         const m = resolve({}, sceneOf(doc, doc.fragmentOf(a[0]), r), sceneOf(doc, product, r)).nmap;
-        partner = (i) => m.get(String(a[i])) === String(b[i]);
+        const left = doc.neighbors(a[0]).find((x) => x.z === Z.Br)?.id;
+        partner = (i) => m.get(String(a[i])) === String(b[i]) && (!bromide || m.get(String(left)) === String(bromide));
       }
       if (!Object.keys(from).every((k) => partner(Number(k)))) wrong.push(`${turn}°${flip ? ' turned over' : ''}`);
     }
@@ -88,16 +91,18 @@ describe('a group replaced on a ring, the product drawn turned or turned over', 
   it('Animate Reaction puts the new group on the carbon that lost the old one', () => {
     for (const [name, ring, from, to] of CASES) expect(wrongWays(ring, from, to), name).toEqual([]);
   });
-  it('also with the leaving ion drawn beside the product', () => {
-    const wrong = [-40, 0, 40].flatMap((x) => [-40, 0, 40].filter((y) => x || y).flatMap((y) => wrongWays(C6, { 0: ['Br'] }, { 0: ['C', '#N'] }, false, [x, y]).map((w) => `${w}, Br⁻ at ${x} ${y}`)));
-    expect(wrong).toEqual([]);
+  it('also with the leaving ion and a counter-ion drawn round the product, and the Br becomes the Br⁻', () => {
+    const places: [number, number][] = [[0, 29], [22, 36], [29, 0], [-36, 0], [0, -36], [-29, 22]];
+    for (const [name, ring, from, to] of [CASES[0], CASES[5], CASES[6]]) for (const [i, ion] of places.entries()) for (const sodium of [undefined, places[(i + 2) % places.length]]) {
+      expect(wrongWays(ring, from, to, false, ion, sodium), `${name}, Br⁻ at ${ion}, Na⁺ at ${sodium}`).toEqual([]);
+    }
   });
   it('and so does Map Atoms', () => {
     for (const [name, ring, from, to] of CASES) expect(wrongWays(ring, from, to, true), name).toEqual([]);
   });
 });
 
-describe('an end atom and a branched carbon', () => {
+describe('atoms and ions with no bonds, an end atom and a branched carbon', () => {
   /** A structure from its atoms and bonds, as a scene. */
   const scene = (doc: Doc, atoms: [number, number, number][], bonds: [number, number][]) => {
     const ids = doc.edit('Draw', () => {
@@ -116,5 +121,24 @@ describe('an end atom and a branched carbon', () => {
     expect(m.size).toBe(3);
     // chosen by hand, it does
     expect(resolve({ pairs: [[String(a.ids[3]), String(b.ids[3])]] }, a.sc, b.sc).nmap.get(String(a.ids[3]))).toBe(String(b.ids[3]));
+  }));
+  /** Whether each atom of the first structure, drawn as listed, goes to the one in the same place of the second list. */
+  const inOrder = (from: [number, number, number][], bondsA: [number, number][], to: [number, number, number][], bondsB: [number, number][]) => {
+    const doc = new Doc(), a = scene(doc, from, bondsA), b = scene(doc, to, bondsB), m = resolve({}, a.sc, b.sc).nmap;
+    return a.ids.map((id) => b.ids.indexOf(Number(m.get(String(id))))).join(' ');
+  };
+  it('two atoms that part or join keep their partners', () => withMeasure((t, s) => arialWidth(t, s), () => {
+    // (silver chloride, iodine and hydrogen chloride: ions and atoms counted, so no source is needed)
+    for (const [x, y] of [[47, 17], [53, 53], [1, 17]]) {
+      const joined: [number, number, number][] = [[0, 0, x], [L, 0, y]], apart: [number, number, number][] = [[100, 0, x], [140, 9, y]];
+      expect(inOrder(joined, [[0, 1]], apart, []), `${x}-${y} parts`).toBe('0 1');
+      expect(inOrder(apart, [], joined, [[0, 1]]), `${x}-${y} joins`).toBe('0 1');
+    }
+  }));
+  it('ions of one kind do not cross over, alone or beside a molecule', () => withMeasure((t, s) => arialWidth(t, s), () => {
+    expect(inOrder([[20, 0, 11], [0, 0, 11]], [], [[120, 0, 11], [100, 0, 11]], [])).toBe('0 1');
+    expect(inOrder([[0, 0, 11], [20, 0, 11]], [], [[-120, 0, 11], [-100, 0, 11]], [])).toBe('0 1');
+    const C2: [number, number, number][] = [[0, 0, 6], [14, 0, 6]], P2: [number, number, number][] = [[200, 0, 6], [214, 0, 6]];
+    expect(inOrder([...C2, [30, 0, 11], [50, 0, 11]], [[0, 1]], [...P2, [200, 20, 11], [235, 0, 11]], [[0, 1]])).toBe('0 1 2 3');
   }));
 });

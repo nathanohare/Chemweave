@@ -2561,26 +2561,6 @@ dialog.periodic-table { position: fixed; inset: max(64px, var(--dlg-top, 0px)) 1
 .frag details { margin-top: 6px; }
 .frag summary { cursor: pointer; font-size: var(--fs-sm); color: var(--muted); }
 .frag summary sup { line-height: 0; }
-/* the ranked acidic and basic sites, each opening to its reasons */
-.pka-site { margin: 0; font-size: var(--fs-sm); }
-.frag details.pka-site { margin-top: 0; }
-.pka-site > summary, div.pka-site { display: flex; align-items: center; gap: 6px; padding: 2px 0; color: var(--text); list-style: none; }
-.pka-site > summary::-webkit-details-marker { display: none; }
-.pka-site > summary::before { content: '▸'; width: 8px; font-size: var(--fs-xs); line-height: 1; text-align: center; color: var(--muted); }
-.pka-site[open] > summary::before { transform: rotate(90deg); }
-div.pka-site::before { content: ''; width: 8px; }
-.pka-n { min-width: 15px; height: 15px; padding: 0 3px; box-sizing: border-box; border-radius: 8px; background: var(--accent); color: var(--on-accent, #fff); font-size: var(--fs-xs); font-weight: 600; line-height: 15px; text-align: center; }
-.pka-g { flex: 1; min-width: 0; }
-.pka-v { font-variant-numeric: tabular-nums; }
-.pka-bond { white-space: nowrap; }
-.pka-solvent { margin: 2px 0 0; font-size: var(--fs-xs); }
-.pka-site > :not(summary) { margin-left: 14px; }
-.pka-site h4 { margin-top: 4px; margin-bottom: 0; font-size: var(--fs-xs); font-weight: 500; color: var(--muted); }
-.pka-site p { margin-top: 0; margin-bottom: 2px; }
-.pka-site ul { margin-top: 0; margin-bottom: 4px; padding: 0; list-style: none; }
-.pka-site li { padding: 2px 6px; border-left: 2px solid var(--accent); margin-bottom: 2px; }
-.pka-site li.against { border-left-color: var(--line); }
-.pka-site li:hover, .pka-site li:focus-visible { background: rgb(128 128 128 / 0.14); }
 .iso-svg { display: block; margin: 4px 0; max-width: 100%; }
 .iso-svg line { stroke: var(--accent); stroke-width: 3; }
 .iso-svg line.axis { stroke: var(--line); stroke-width: 1; }
@@ -7253,6 +7233,8 @@ body.header-wrap header > #tabs { order: 99; flex: 1 0 100%; height: 28px; }
 body.row-tight :is(header, .rb-tabs) > #btn-search > :is(span, kbd) { display: none; }
 body.row-tight :is(header, .rb-tabs) > #btn-search { padding: 0 6px; }
 body.row-tight .rb-tabs .cr-calc-name { display: none; }
+/* (with no problem found, the ✓ alone: its words are in the tooltip and the button's name; a count of problems keeps its word) */
+body.one-row.row-tight .rb-tabs button.cr-warnings:not(.has) > .cr-ok + span { display: none; }
 /* (the ribbon's tabs closer together, so an object's own tab, Shape Format, joins them without the ribbon growing a line; touch keeps its width) */
 html:not(.touch-ui) body.row-tight .rb-tabs > .rb-tablist > [role='tab'] { padding-inline: 8px; }
 body.row-tight #tabs.tabs-narrow .tab.active .tab-name { max-width: 64px; }

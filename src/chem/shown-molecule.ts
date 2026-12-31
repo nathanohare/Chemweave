@@ -123,6 +123,12 @@ function inMacrocycle(doc: Doc, bond: number): boolean {
     && (doc.adj.get(id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!; return b.order > 1 && within.has(b.a1) && within.has(b.a2); }));
 }
 
+/** Whether every configuration that was shown still reads the same way, and surely so (one written just as it was reads as it did, however unclear). */
+const stillShown = (was: Map<string, Shown>, now: Map<string, Shown>): boolean => [...was].every(([key, a]) => { const b = now.get(key); return b?.way === a.way && (b.sure || b.picture === a.picture); });
+
+/** Whether these atoms, changed in a copy of the drawing (their ids kept), show every configuration they show in the drawing. */
+export const sameConfigurations = (doc: Doc, copy: Doc, atoms: readonly number[]): boolean => stillShown(configurations(doc, atoms), configurations(copy, atoms));
+
 /**
  * Take a structure's depths away (`flat`), unless a stereocenter or a double bond would read the other way round, or
  * perhaps as none, without them: a chair rotated by more than about a quarter turn looks as its mirror image does
@@ -133,9 +139,7 @@ export function flatUnlessChanged(doc: Doc, atoms: readonly number[], flat: () =
   if (depths.every((d) => d.depth === undefined && !d.xyz)) { flat(); return true; }
   const was = configurations(doc, atoms);
   flat();
-  const now = configurations(doc, atoms);
-  // (one written just as it was reads as it did, however unclear)
-  if ([...was].every(([key, a]) => { const b = now.get(key); return b?.way === a.way && (b.sure || b.picture === a.picture); })) return true;
+  if (stillShown(was, configurations(doc, atoms))) return true;
   for (const { id, depth, xyz, nudge } of depths) if (doc.atoms.has(id)) doc.updateAtom(id, { depth, xyz, nudge });
   return false;
 }

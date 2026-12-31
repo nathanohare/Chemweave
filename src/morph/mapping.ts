@@ -10,6 +10,7 @@ import { linearSumAssignment } from './assign';
 import { massOf, otherElement, sameAtom, matchBranch, matchNodes, matchConnectivity, matchFragments, matchEquivalent, matchBonds, matchFrom, keepWhole, changedAt, motion, tooManyToPair, tooManyToPlace, type NodeMap } from './match';
 import { turnPairs, mirroredRings } from './turn';
 import { orderOf, type MNode, type MScene } from './scene';
+import type { Vec } from '../geom';
 
 /** One step's settings, in atom keys of the drawing (start atom, then product atom). */
 export interface StepConfig {
@@ -41,10 +42,11 @@ export class MappingError extends Error {}
 /**
  * The pairing that carries the most bonds; of those that carry as many, the one that changes the fewest atoms of the two
  * structures: those that lose or gain a neighbor (changedAt) and those with no partner. The new group goes where the old one
- * was, however the ring is turned, and a lone ion, which carries no bond, still has its partner. Where that comes out even, the one that
+ * was, however the ring is turned. Where that comes out even, the one that
  * changes fewer of the atoms it pairs (an atom that comes in, not two ring carbons that trade places), then the one that moves them least (a symmetric structure paired
  * either way round). Of two that pair different numbers of atoms, one whose atoms are on average half a bond or more farther from their
- * places loses, whatever it changes. No end atom becomes one of another element (ofOneElement).
+ * places loses, whatever it changes. No end atom becomes one of another element (ofOneElement). An atom or ion with no bonds says nothing about
+ * which way round a molecule goes, wherever it is drawn, so those are left out (but for pairs chosen by hand) and paired after (withLone).
  */
 export function bestPairing(A: MScene, B: MScene, found: NodeMap[], forced: NodeMap = new Map()): NodeMap {
   let pick: NodeMap = new Map();
@@ -53,7 +55,7 @@ export function bestPairing(A: MScene, B: MScene, found: NodeMap[], forced: Node
   const lens = [...A.bonds.values()].map((b) => { const p = A.nodes.get(b.b)?.p, q = A.nodes.get(b.e)?.p; return p && q ? Math.hypot(p.x - q.x, p.y - q.y) : 0; }).filter((l) => l > 0);
   const comparable = 0.5 * (lens.length ? lens.reduce((s, l) => s + l, 0) / lens.length : 30);
   for (const one of found) {
-    const c = ofOneElement(A, B, one, forced);
+    const c = new Map([...ofOneElement(A, B, one, forced)].filter(([a, b]) => forced.has(a) || (A.nbr.get(a)!.length && B.nbr.get(b)!.length)));
     if (!c.size) continue;
     const n = matchBonds(A, B, c).size;
     if (n < best) continue;
@@ -64,6 +66,43 @@ export function bestPairing(A: MScene, B: MScene, found: NodeMap[], forced: Node
   }
   return pick;
 }
+
+/**
+ * A pairing with the atoms and ions that have no bonds: each goes with one left of its element, first with another such ion (a
+ * counter-ion that stays), then with a single atom that leaves a paired one or joins it (the Br of a bromide and its Br⁻), or an atom of a
+ * pair that comes apart or forms (Ag⁺ and Cl⁻ of AgCl). Those of one charge go together, and as a whole they move the least.
+ */
+function withLone(A: MScene, B: MScene, m: NodeMap): NodeMap {
+  const out = new Map(m), back = new Map([...m].map(([a, b]) => [b, a]));
+  const bonds = (sc: MScene, k: string) => sc.nbr.get(k)!.length;
+  // (its neighbors as they were paired by their bonds, before any lone atom)
+  const single = (sc: MScene, k: string, paired: ReadonlySet<string>) => sc.nbr.get(k)!.every((n) => paired.has(n) || (bonds(sc, n) === 1 && bonds(sc, k) === 1));
+  const inA = new Set(m.keys()), inB = new Set(m.values());
+  const center = (ps: Vec[]) => ({ x: ps.reduce((t, p) => t + p.x, 0) / (ps.length || 1), y: ps.reduce((t, p) => t + p.y, 0) / (ps.length || 1) });
+  const pass = (as: string[], bs: string[], ok: (a: string, b: string) => boolean) => {
+    if (!as.length || !bs.length) return;
+    const place = (sc: MScene, k: string) => sc.nodes.get(k)!.p;
+    // from the middle of what is paired, or of the ions themselves where nothing is
+    const p0 = center((m.size ? [...inA] : as).map((k) => place(A, k))), q0 = center((m.size ? [...inB] : bs).map((k) => place(B, k)));
+    const charge = (sc: MScene, k: string) => sc.nodes.get(k)!.charge?.value ?? 0;
+    const cost = as.map((a) => bs.map((b) => {
+      if (!sameAtom(A.nodes.get(a)!, B.nodes.get(b)!) || !ok(a, b)) return NEVER;
+      const p = place(A, a), q = place(B, b);
+      return (q.x - q0.x - p.x + p0.x) ** 2 + (q.y - q0.y - p.y + p0.y) ** 2 + (charge(A, a) === charge(B, b) ? 0 : NEVER / 1e4);
+    }));
+    const [rows, cols] = linearSumAssignment(cost);
+    rows.forEach((i, k) => { const j = cols[k]; if (cost[i][j] < NEVER) { out.set(as[i], bs[j]); back.set(bs[j], as[i]); } });
+  };
+  const left = () => [[...A.nodes.keys()].filter((a) => !out.has(a)), [...B.nodes.keys()].filter((b) => !back.has(b))];
+  const [a1, b1] = left();
+  pass(a1.filter((a) => !bonds(A, a)), b1.filter((b) => !bonds(B, b)), () => true);
+  const [a2, b2] = left();
+  pass(a2.filter((a) => single(A, a, inA)), b2.filter((b) => single(B, b, inB)), (a, b) => !bonds(A, a) !== !bonds(B, b));
+  return out;
+}
+
+/** What a pair that can't be costs in withLone: more than any distance on a page adds up to. */
+const NEVER = 1e13;
 
 /**
  * A pairing without the end atoms that would become an end atom of another element (the OH of acetic acid is not a CH3 of
@@ -360,7 +399,7 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): M
         });
       }
     }
-    nmap = keepWhole(P, B, bestPairing(P, B, cands, forced), forced);
+    nmap = withLone(P, B, keepWhole(P, B, bestPairing(P, B, cands, forced), forced));
     // (an ester or amide made from an acid and an alcohol or amine, or an acetal, pairs by its bonds, however it is drawn)
     const known = forced.size ? null : acylTransfer(P, B, nmap) ?? acetal(P, B, nmap);
     // (an atom named by a pair, shift or slide set by hand keeps its molecule where it is)

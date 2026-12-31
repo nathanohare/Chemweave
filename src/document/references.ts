@@ -1055,6 +1055,8 @@ export interface Citing {
   citeStyle?: CiteStyle;
   /** The style's details changed for this document. */
   citeOptions?: Partial<CiteFormat>;
+  /** The citations struck through that Zotero wasn't given. */
+  zoteroUnlisted?: number[];
 }
 
 /** The format a text's citations and bibliography use. */
@@ -1089,13 +1091,17 @@ export function fieldOrder(t: Pick<Citing, 'runs' | 'objects'>, gone?: (r: TextR
  * citation (within one citation, in the order its references were chosen). References that
  * are not cited, and citations of references that were deleted, get none. Nor do those cited
  * only in text the markup view leaves out (`gone`), except while a reference manager's own text
- * is shown in that view: it counted every citation, so its numbers and the list must both.
+ * is shown in that view: it counted them, so its numbers and the list must both. A citation struck
+ * through that Zotero wasn't given (`zoteroUnlisted`) wasn't counted by it, nor is it here: its references come after the others.
  */
 export function citationNumbers(t: Citing, gone?: (r: TextRun) => boolean): Map<string, number> {
   const known = new Set((t.references ?? []).map((r) => r.id));
   const out = new Map<string, number>();
   const managed = !!gone && fieldOrder(t, gone).some((id) => { const o = t.objects[id]; return o?.kind === 'cite' && !!o.refs?.length && o.live?.text !== undefined && o.live.all === undefined && o.live.for === o.refs.join(' '); });
-  for (const id of fieldOrder(t, managed ? undefined : gone)) {
+  const order = fieldOrder(t, managed ? undefined : gone);
+  const inText = t.zoteroUnlisted && (!gone || managed) ? new Set(fieldOrder(t, (r) => parseRev(r.rev)?.kind === 'del')) : null;
+  const counts = (id: number): boolean => inText!.has(id) || !t.zoteroUnlisted!.includes(id);
+  for (const id of inText ? [...order.filter(counts), ...order.filter((x) => !counts(x))] : order) {
     const o = t.objects[id];
     if (o?.kind !== 'cite') continue;
     for (const r of o.refs ?? []) if (known.has(r) && !out.has(r)) out.set(r, out.size + 1);

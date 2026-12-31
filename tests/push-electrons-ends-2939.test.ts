@@ -9,6 +9,7 @@ import { pushArrow, pushPins, type PushEnd } from '../src/chem/mechanism';
 import { LIGAND_UNCLEAR, LIGAND_UNDRAWN, productDrawing, pushArrowsOf, readPushes } from '../src/chem/push-electrons';
 import { plainMeasure } from '../src/chem/reaction';
 import { implicitHydrogens } from '../src/chem/elements';
+import { labelHydrogens } from '../src/chem/hydrogen-count';
 import { Doc, type Arrow, type Atom } from '../src/model';
 
 const ARROW: Omit<Arrow, 'id'> = { tail: { x: 0, y: 0 }, head: { x: 1, y: 0 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 };
@@ -16,6 +17,8 @@ const ARROW: Omit<Arrow, 'id'> = { tail: { x: 0, y: 0 }, head: { x: 1, y: 0 }, h
 let warned: string[] = [];
 /** Its carbons, but for the attacked one, whose hydrogens the product counts otherwise than the drawing. */
 let changed: string[] = [];
+/** The same with the attacked one. */
+let all: string[] = [];
 /**
  * A step from a list of atoms (name, element, place, charge or 'dot'), bonds "ab" or "ab2", hapto bonds "M:ab", and arrows "from>to": an atom "a", a bond "a-b" or a gap
  * "a_b"; "half" before one is a fishhook. What it says and the bonds and charges after.
@@ -37,8 +40,9 @@ const step = (atoms: Record<string, [number, number, number, (number | 'dot')?]>
   const r = readPushes(doc, plainMeasure(doc), pushArrowsOf(doc, doc.arrows.keys())), out = productDrawing(doc, r) ?? new Doc();
   warned = r.issues.filter((x) => x.level === 'warning').map((x) => x.text);
   const name = (x: number) => Object.keys(id).find((n) => id[n] === x) ?? `(${(out.atoms.get(x)?.multi ?? []).map((m) => name(m)).join('')})`;
-  const h = (d: Doc, n: string) => { const a = d.atoms.get(id[n]); return !a || a.label ? NaN : implicitHydrogens(6, d.valenceSum(a.id), a.charge); };
-  changed = Object.keys(id).filter((n) => atoms[n][0] === 6 && !r.after.has(id[n]) && !Object.is(h(doc, n), h(out, n)));
+  const h = (d: Doc, n: string) => { const a = d.atoms.get(id[n]); return !a ? NaN : a.label ? labelHydrogens(a.label, 6) : implicitHydrogens(6, d.valenceSum(a.id), a.charge); };
+  all = Object.keys(id).filter((n) => atoms[n][0] === 6 && !Object.is(h(doc, n), h(out, n)));
+  changed = all.filter((n) => !r.after.has(id[n]));
   const charge = (n: string) => { const a = out.atoms.get(id[n]); return a?.charge ? `${n}${a.charge > 0 ? '+' : '-'}${Math.abs(a.charge) > 1 ? Math.abs(a.charge) : ''}` : a?.radical ? `${n}.` : ''; };
   return { said: r.issues.filter((x) => x.level === 'error').map((x) => x.text), bonds: [...out.bonds.values()].map((b) => [name(b.a1), name(b.a2)].sort().join('') + (b.order === 1 ? '' : b.order)).sort().join(' '), charges: Object.keys(id).map(charge).filter(Boolean).join(' ') };
 };
@@ -109,6 +113,33 @@ describe('Draw Next Intermediate of a double bond on a metal', () => {
     const R = [0, 1, 2, 3, 4].map((i): Place => [6, Math.cos(1.2566 * i), Math.sin(1.2566 * i)]), [a, b, c, d, e] = R;
     const got = step({ a, b, c, d, e, M: [44, 0, 3], x: [6, 2, 0, -1], y: [7, 3, 0, 1], z: [7, 4, 0], w: [6, 2, 1.2] }, ['ab2', 'bc', 'cd2', 'de', 'ae', 'M:abcde', 'ax', 'xy', 'xw', 'yz3'], ['x-y>y']);
     expect(got.said).toEqual([]);
+  });
+  it('draws a step that leaves a charge on a ligand, however the ligand is drawn, and each carbon keeps its hydrogens', () => {
+    // (the skeleton of a cyclopentadienyl on iron: a proton or a bromide leaves one of its carbons)
+    const R = [0, 1, 2, 3, 4].map((i): Place => [6, Math.cos(1.2566 * i), Math.sin(1.2566 * i)]), names = ['a', 'b', 'c', 'd', 'e'];
+    const ring = { ...Object.fromEntries(names.map((n, i) => [n, R[i]])), M: [26, 0, 3] as Place }, lines = names.map((n) => `M${n}`);
+    for (const pi of [['ab2', 'bc', 'cd2', 'de', 'ae'], ['ab1.5', 'bc1.5', 'cd1.5', 'de1.5', 'ae1.5']]) for (const on of [['M:abcde'], lines]) for (const [i, x] of names.entries()) {
+      const out = (k: number): [number, number] => [R[i][1] * k, R[i][2] * k], what = `${pi} ${on} at ${x}`;
+      const less = step({ ...ring, H: [1, ...out(2)], B: [7, ...out(3), -1] }, [...pi, ...on, `${x}H`], ['B>H', `${x}-H>${x}`]);
+      expect([less.said, less.charges, all], what).toEqual([[], `${x}-`, []]);
+      const ion = step({ ...ring, X: [35, ...out(2)] }, [...pi, ...on, `${x}X`], [`${x}-X>X`]);
+      expect([ion.said, ion.charges, all], what).toEqual([[], `${x}+ X-`, []]);
+    }
+  });
+  it('draws an attack by the double bond of an allyl or a ring held by its middle', () => {
+    const at: Record<string, Place> = { a: [6, 0, 0], b: [6, 0.87, 0.5], c: [6, 1.73, 0], M: [46, 0.87, 2], C: [6, -1.5, 0], O: [8, -2.4, 0.5] }, arrows = ['a-b>a_C', 'C-O>O'];
+    expect(step(at, ['ab2', 'bc', 'M:abc', 'CO2'], arrows)).toEqual(fine('(abc)M CO Ca ab bc', 'b+ O-'));
+    expect(all).toEqual([]);
+    // (drawn with a line to each, the attacked carbon would have five bonds)
+    expect(step(at, ['ab2', 'bc', 'Ma', 'Mb', 'Mc', 'CO2'], arrows).said).toEqual([LIGAND_UNDRAWN]);
+  });
+  it('keeps the hydrogens of every carbon of a ligand held by its middle where another is written out', () => {
+    // (the skeletons of allyl and pentadienyl: made up, so no source is needed. Which carbon the arrows come to first made a difference)
+    const at: Record<string, Place> = { a: [6, 0, 0], b: [6, 0.87, 0.5], c: [6, 1.73, 0], d: [6, 2.6, 0.5], e: [6, 3.46, 0], M: [26, 1.73, 2.5] }, { a, b, c, M } = at;
+    expect(step({ a, b, c, M }, ['ab2', 'bc', 'M:abc'], ['b-c>b', 'a-b>a_c']).said).toEqual([]);
+    expect(all).toEqual([]);
+    expect(step(at, ['ab2', 'bc', 'cd2', 'de', 'M:abcde'], ['b-c>c', 'c-d>b']).said).toEqual([]);
+    expect(all).toEqual([]);
   });
   it('says so where an attack leaves a double bond in place that would have to give way', () => {
     // (four bonds and the hydrogen it had: the arrow belongs at the double bond)

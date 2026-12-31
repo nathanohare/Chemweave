@@ -1,0 +1,1 @@
+Fixed: Animate Reaction: a leaving ion or a counter-ion drawn beside the product no longer changes which ring carbon a new group goes to, and a leaving atom moves to its ion. In 3-bromopyridine to nicotinonitrile the Br⁻ could put the CN on a different carbon.

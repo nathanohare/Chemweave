@@ -99,7 +99,7 @@ The first argument is a cell holding a structure, or SMILES in quotes.
 | `=CLOGP(B2)`, `=TPSA(B2)` | cLogP (#N/A for a lone ion or a structure of more than one molecule or ion) and TPSA |
 | `=HBD(B2)`, `=HBA(B2)`, `=ROTB(B2)` | H-bond donors, acceptors, rotatable bonds |
 | `=LOGS(B2)` | Estimated water solubility, log mol/L (Delaney ESOL) |
-| `=PKA(B2)`, `=PKAH(B2)` | Estimated pKa of the most acidic proton, and of the conjugate acid of the most basic atom (Perrin–Dempsey–Serjeant rules). #N/A for a compound whose only acids are weak C–H or N–H ones (acetone), which the Analysis panel lists as ranges |
+| `=PKA(B2)`, `=PKAH(B2)` | Estimated pKa of the most acidic proton, and of the conjugate acid of the most basic atom (Perrin–Dempsey–Serjeant rules) |
 | `=BP(B2)`, `=MP(B2)` | Estimated boiling and melting points, °C (Joback–Reid) |
 | `=SMILES(B2)`, `=INCHIKEY(B2)` | Canonical SMILES, standard InChIKey |
 | `=DUPLICATE(B2,B:B)` | Another row with the same compound, or blank |
