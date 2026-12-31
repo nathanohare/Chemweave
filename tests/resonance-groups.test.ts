@@ -11,12 +11,12 @@ import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { Doc } from '../src/model';
 import { add, dist, type Vec } from '../src/geom';
-import { arrowPath, arrowRules } from '../src/chem/mechanism';
+import { arrowPath, arrowRules, crossings } from '../src/chem/mechanism';
 import { plainMeasure } from '../src/chem/reaction';
 import { resonanceOf, type Resonance } from '../src/chem/resonance';
 import { resonanceWithGroups } from '../src/chem/resonance-groups';
 import { addFlows, flowsTo } from '../src/chem/resonance-draw';
-import { ringLoops } from '../src/chem/ring-arrows';
+import { ringArrows, ringLoops } from '../src/chem/ring-arrows';
 import { drawResonance, placePracticeCopy } from '../src/editor/resonance-place';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
@@ -78,6 +78,17 @@ describe('abbreviated groups that take part', () => {
   it('draws out only the group that takes part', async () => {
     const { doc, ids } = build([...hexagon, [0, 2, 6, { label: 'NO2' }], [0, -2, 8, { label: 'OBn' }]], [...kekule, [1, 6], [4, 7]]);
     expect(labels((await look(doc, ids)).base)).toEqual(['OBn']);
+  });
+  // (styrene's vinyl group moves no electrons in the ring's two forms; biphenyl's second ring has two forms of its own: Clayden ch. 7)
+  it('says to expand a label only where that shows more', async () => {
+    const vinyl = onRing('CH=CH2'), biphenyl = onRing('Ph');
+    expect((await look(vinyl.doc, vinyl.ids)).notes).toEqual([]);
+    expect((await look(biphenyl.doc, biphenyl.ids)).notes).toEqual(['Expand Ph to let it take part.']);
+  });
+  it('finds the group that takes part among many labels that don’t', async () => {
+    const more = Array.from({ length: 41 }, (_, k): A => [-2 - k, 5]), oxy = more.map(([x]): A => [x, 6, 8, { label: 'OMe' }]);
+    const { doc, ids } = build([...hexagon, ...more, ...oxy, [0, 2, 7, { label: 'NO2' }]], [...kekule, [2, 6], ...more.slice(1).map((_, k): B => [6 + k, 7 + k]), ...oxy.map((_, k): B => [6 + k, 47 + k]), [1, 88]]);
+    expect((await look(doc, ids)).opened!.list.map((x) => doc.atoms.get(x.id)!.label)).toEqual(['NO2']);
   });
   it('leaves the group and says to expand it without the engine', async () => {
     const { doc, ids } = onRing('NO2');
@@ -156,6 +167,41 @@ describe('arrows round a ring', () => {
     const a = outside(() => arrows([[0, 2], [2 * hexagon[0][0], 2 * hexagon[0][1]]], [[1, 6], [0, 7]]));
     alike(a);
     for (const d of reach(a)) expect(d).toBeLessThan(0.8);
+  });
+  it.each([['1,3,5-triazine', [0, 2, 4]], ['pyridine', [0]], ['pyrimidine', [0, 2]], ['pyridazine', [0, 1]]])('are alike and apart in %s, whose letters are in the ring', (_, ns) => {
+    const { doc, ids } = build(hexagon.map(([x, y], k): A => [x, y, (ns as number[]).includes(k) ? 7 : 6]), kekule);
+    // (its ring's double bonds, one place along)
+    const bond = (k: number) => ({ kind: 'bond' as const, id: doc.bondBetween(ids[k % 6], ids[(k + 1) % 6])!.id });
+    doc.edit('arrows', () => addFlows(doc, [0, 2, 4].map((k) => ({ k: 2 as const, from: bond(k), to: bond(k + 1) })), plainMeasure));
+    alike({ lines: [...doc.arrows.values()].map((a) => arrowPath(a, 40)), mid: { x: 200, y: 200 } });
+  });
+  it('cross no bond around the outline of two fused rings of phenanthrene', () => {
+    // three fused hexagons, atoms by place: the ring in the middle shares a bond with each of the others
+    const at = (x: number, y: number) => hexagon.map(([a, b]): A => [a + x, b + y]);
+    const w = Math.sqrt(3), all: A[] = [], bonds = new Map<string, [number, number]>();
+    for (const h of [at(0, 0), at(w, 0), at(1.5 * w, 1.5)]) {
+      const own = h.map((p) => { const k = all.findIndex((q) => Math.hypot(q[0] - p[0], q[1] - p[1]) < 0.01); return k >= 0 ? k : all.push(p) - 1; });
+      own.forEach((a, i) => { const b = own[(i + 1) % 6]; bonds.set([a, b].sort().join(), [a, b]); });
+    }
+    const pairs = [...bonds.values()], doubles = new Set<number>(), taken = new Set<number>();
+    const fill = (): boolean => { const a = all.findIndex((_, i) => !taken.has(i)); if (a < 0) return true; return pairs.some(([p, q], i) => { if ((p !== a && q !== a) || taken.has(p) || taken.has(q)) return false; taken.add(p).add(q); doubles.add(i); if (fill()) return true; taken.delete(p); taken.delete(q); doubles.delete(i); return false; }); };
+    expect(all.length).toBe(14);
+    expect(fill()).toBe(true);
+    const mol = () => build(all, pairs.map(([p, q], i): B => [p, q, doubles.has(i) ? 2 : 1]));
+    const r0 = mol(), r = resonanceOf(r0.doc, r0.ids);
+    if (typeof r === 'string') throw new Error(r);
+    expect(r.list.length).toBe(5); // (phenanthrene's five Kekulé structures: Clayden ch. 7)
+    let wide = 0;
+    for (let i = 0; i < 5; i++) for (let j = 0; j < 5; j++) {
+      const flows = i === j ? null : flowsTo(r, r.list[i], r.list[j]);
+      if (!flows) continue;
+      const doc = new Doc(); doc.loadFrom(r0.doc);
+      const loops = ringLoops(doc, flows).loops;
+      wide += loops.filter((l) => l.bonds.length > 6).length;
+      const arrows = loops.flatMap((l) => ringArrows(doc, plainMeasure(doc), l));
+      for (const a of arrows) expect(crossings(doc, new Set([a.start!, a.end!].flatMap((e) => { const b = doc.bonds.get((e as { id: number }).id)!; return [b.a1, b.a2]; })), arrowPath(a, 40))).toBe(0);
+    }
+    expect(wide).toBeGreaterThan(0);
   });
   it('are left alone where the double bonds don’t go round', () => {
     const { doc, ids } = build([[0, 0, 8, { charge: -1 }], [1, 0], [1.5, 0.87, 8]], [[0, 1], [1, 2, 2]]);

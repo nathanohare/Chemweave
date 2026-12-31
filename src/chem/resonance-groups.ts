@@ -10,7 +10,7 @@ import { atomLabelGraph } from './labels';
 import { drawOut, drawsOut } from './draw-out';
 import { expandSmiles } from './expand';
 import { wedgeEnd } from './stereo';
-import { labelElectrons, resonanceOf, type NoResonance, type Resonance } from './resonance';
+import { expandNote, foldsPi, labelElectrons, resonanceOf, type NoResonance, type Resonance } from './resonance';
 
 /** The groups drawn out for some resonance structures, and what it takes to do the same again in the drawing they are of. */
 export interface OpenedGroups {
@@ -20,7 +20,7 @@ export interface OpenedGroups {
   mark: number;
 }
 
-/** The most labels drawn out to see whether they take part. */
+/** The most labels drawn out to see whether they take part, those with a multiple bond first. */
 const MAX_LABELS = 40;
 
 /** Is this a group of two atoms or more, besides hydrogens, that can be drawn out with nothing lost? */
@@ -43,7 +43,8 @@ export async function resonanceWithGroups(doc: Doc, atoms: Iterable<number>, lay
   if (plain === 'aromatic' || plain === 'valence') return plain;
   const all = new Set<number>();
   for (const id of picked) if (!all.has(id)) for (const x of doc.fragmentOf(id)) all.add(x);
-  const ways = [...all].map((id) => doc.atoms.get(id)!).filter((a) => group(doc, a)).slice(0, MAX_LABELS).flatMap((a) => drawsOut(doc, a) ?? []);
+  const ways = [...all].map((id) => doc.atoms.get(id)!).filter((a) => group(doc, a))
+    .sort((a, b) => Number(foldsPi(b)) - Number(foldsPi(a))).slice(0, MAX_LABELS).flatMap((a) => drawsOut(doc, a) ?? []);
   if (!ways.length) return plain;
   // (the drawing as it is now: it may be changed while the engine works)
   const now = new Doc();
@@ -75,12 +76,17 @@ export async function resonanceWithGroups(doc: Doc, atoms: Iterable<number>, lay
     const ids = whole.made.get(id) ?? [], first = labelElectrons(now, now.atoms.get(id)!) ? ids[0] : null;
     return ids.some((x) => x !== first && on.has(x));
   };
+  // (no word to expand a label whose bonds stay as they are when it is drawn out)
+  const told = (r: Resonance): Resonance => {
+    const idle = new Set(can.filter((w) => !takes(w.id, changed)).map((w) => w.id)), left = r.folded.filter((a) => !idle.has(a.id));
+    return left.length === r.folded.length ? r : { ...r, folded: left, notes: r.notes.flatMap((n) => (n !== expandNote(r.folded) ? n : left.length ? expandNote(left) : [])) };
+  };
   let list = can.filter((w) => takes(w.id, moved));
   // (with nothing else to show, a phenyl's two forms are)
-  if (!list.length) { if (typeof plain !== 'string') return plain; list = can.filter((w) => takes(w.id, changed)); }
+  if (!list.length) { if (typeof plain !== 'string') return told(plain); list = can.filter((w) => takes(w.id, changed)); }
   if (!list.length) return plain;
   const r = list.length === can.length ? whole.r : open(list).r;
-  return typeof r === 'string' ? plain : { ...r, opened: { list, molblocks, mark } };
+  return typeof r === 'string' ? plain : { ...told(r), opened: { list, molblocks, mark } };
 }
 
 /** Can the groups be drawn out in the drawing just as they were for these structures? */

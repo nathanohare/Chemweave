@@ -17708,9 +17708,9 @@ const COMMANDS: Record<string, () => unknown> = {
     else flash(warnings.length ? `Drawn. ${warnings[0].text}` : 'Next intermediate drawn from the arrows.', warnings.length ? 7000 : 3000);
   },
   'check-arrows': () => checkArrows(),
-  'resonance-structures': () => { if (resonanceCardOpen()) closeResonanceCard(); else void pickedResonance().then((r) => { if (r) previewResonance(r); }); },
-  'draw-resonance': () => void pickedResonance().then((r) => { if (r) placeResonance(r); }),
-  'practice-resonance': () => void pickedResonance().then((r) => { if (r) practiceResonance(r); }),
+  'resonance-structures': () => (resonanceCardOpen() ? closeResonanceCard() : pickedResonance().then((r) => { if (r) previewResonance(r); })),
+  'draw-resonance': () => pickedResonance().then((r) => { if (r) placeResonance(r); }),
+  'practice-resonance': () => pickedResonance().then((r) => { if (r) practiceResonance(r); }),
   'attach-arrow': () => {
     const n = editor.attachArrows();
     flash(n ? `${n === 1 ? 'Attached to' : `${n} objects attached to`} the structure.` : WHY.attach);
