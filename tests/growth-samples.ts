@@ -111,7 +111,7 @@ const ODS = odf('spreadsheet', `<table:content-validations><table:content-valida
 const RTF = `{\\rtf1\\ansi{\\fonttbl{\\f0 Arial;}{\\f1 Times New Roman;}}{\\colortbl;\\red0\\green0\\blue0;\\red51\\green102\\blue153;}{\\stylesheet{\\s0 Normal;}{\\s1\\b heading 1;}}{\\*\\listtable{\\list{\\listlevel\\levelnfc0{\\leveltext\\'02\\'00.;}{\\levelnumbers\\'01;}}\\listid1}}{\\*\\listoverridetable{\\listoverride\\listid1\\ls1}}{\\*\\revtbl{Researcher;}}
 \\pard\\s1{\\*\\bkmkstart b1}Heading{\\*\\bkmkend b1}\\par
 \\pard\\qj plain {\\b bold}{\\sub 2}\\tab {\\cf2 color}\\line {\\revised new}{\\deleted old}{\\footnote \\pard a note\\par}{\\*\\atnid R}{\\*\\atnauthor Researcher}{\\*\\annotation \\pard a comment}\\par
-{\\field{\\*\\fldinst SYMBOL 183 "x"}{\\fldrslt \\'20\\b0 {\\field{\\*\\fldinst X}{\\fldrslt }}}}{\\field{\\*\\fldinst REF b1}{\\fldrslt Heading}}{\\field{\\*\\fldinst HYPERLINK "https://example.com"}{\\fldrslt link}}{\\field{\\*\\fldinst SEQ Table}{\\fldrslt 1}}{\\xe aspirin}\\par
+{\\field{\\*\\fldinst SYMBOL 183 "x"}{\\fldrslt \\'20\\b0 {\\field{\\*\\fldinst X}{\\fldrslt }}}}{\\field{\\*\\fldinst EQ \\\\f(1,2){\\field}}{\\fldrslt {}  {\\field{\\fldrslt {}  }}}}{\\field{\\*\\fldinst REF b1}{\\fldrslt Heading}}{\\field{\\*\\fldinst HYPERLINK "https://example.com"}{\\fldrslt link}}{\\field{\\*\\fldinst SEQ Table}{\\fldrslt 1}}{\\xe aspirin}\\par
 \\pard\\ls1 item\\par
 \\trowd\\clvmgf\\clbrdrt\\brdrs\\cellx1000\\cellx2000\\intbl a\\cell b\\cell\\row \\trowd\\clvmrg\\cellx1000\\cellx2000\\intbl \\cell c\\cell\\row
 {\\shp{\\*\\shpinst\\shpleft0\\shptop0\\shpright1000\\shpbottom500{\\sp{\\sn shapeType}{\\sv 202}}{\\shptxt \\pard box\\par}}}{\\header \\pard head\\par}\\sect \\pard end\\par}`;
