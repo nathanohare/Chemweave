@@ -11,6 +11,8 @@ import { plainMeasure } from '../src/chem/reaction';
 import { Doc, type Arrow, type Atom } from '../src/model';
 
 const ARROW: Omit<Arrow, 'id'> = { tail: { x: 0, y: 0 }, head: { x: 1, y: 0 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 };
+/** The warnings of the last step. */
+let warned: string[] = [];
 /**
  * A step from a list of atoms (name, element, place, charge or 'dot'), bonds "ab" or "ab2", hapto bonds "M:ab", and arrows "from>to": an atom "a", a bond "a-b" or a gap
  * "a_b"; "half" before one is a fishhook. What it says and the bonds and charges after.
@@ -30,6 +32,7 @@ const step = (atoms: Record<string, [number, number, number, (number | 'dot')?]>
     }
   });
   const r = readPushes(doc, plainMeasure(doc), pushArrowsOf(doc, doc.arrows.keys())), out = productDrawing(doc, r) ?? new Doc();
+  warned = r.issues.filter((x) => x.level === 'warning').map((x) => x.text);
   const name = (x: number) => Object.keys(id).find((n) => id[n] === x) ?? `(${(out.atoms.get(x)?.multi ?? []).map((m) => name(m)).join('')})`;
   const charge = (n: string) => { const a = out.atoms.get(id[n]); return a?.charge ? `${n}${a.charge > 0 ? '+' : '-'}${Math.abs(a.charge) > 1 ? Math.abs(a.charge) : ''}` : a?.radical ? `${n}.` : ''; };
   return { said: r.issues.filter((x) => x.level === 'error').map((x) => x.text), bonds: [...out.bonds.values()].map((b) => [name(b.a1), name(b.a2)].sort().join('') + (b.order === 1 ? '' : b.order)).sort().join(' '), charges: Object.keys(id).map(charge).filter(Boolean).join(' ') };
@@ -83,5 +86,56 @@ describe('Draw Next Intermediate of a bond whose pair goes to an atom beyond it'
     expect(step({ a: [6, 0, 0], b: [6, 0, 1], X: [35, 1.5, 0.4], Y: [35, 2.7, 0.4] }, ['ab2', 'XY'], ['X>a', 'a-b>X', 'X-Y>Y'])).toEqual(fine('Xa Xb ab', 'X+ Y-'));
     expect(step({ O: [8, -1, 0], a: [6, 0, 0], b: [6, 1, 0], R: [6, 0, 1], L: [8, 2, 0, 1] }, ['Oa', 'ab', 'aR', 'bL'], ['O>O-a', 'a-R>b', 'b-L>L'])).toEqual(fine('Oa2 Rb ab', 'O+'));
     for (const y of [0.1, 0.9]) expect(step({ a: [6, 0, 0], b: [6, 0, 1], E: [35, 2, y], F: [35, 3, y], N: [8, -1.5, 0, -1] }, ['ab2', 'EF'], ['N>a', 'a-b>E', 'E-F>F']), `${y}`).toEqual(fine('Eb Na ab', 'F-'));
+  });
+});
+
+describe('Draw Next Intermediate of several arrows at once', () => {
+  it('gives one product whatever order the arrows are drawn in', { timeout: 60000 }, () => {
+    const at: Record<string, Place> = { a: [6, 0, 0], b: [6, 0.87, 0.5], c: [6, 1.73, 0], M: [46, 0.7, 2] }, d: Record<string, Place> = { ...at, d: [6, 2.6, 0.5] }, two: Record<string, Place> = { a: [6, 0, 0], b: [6, 0, 1], M: [46, 2, 0.6], P: [78, -2, 0.7] };
+    const drawings: [Record<string, Place>, string[], string[]][] = [];
+    for (const lines of [['M:abcd'], ['Ma', 'Mb', 'Mc', 'Md']]) drawings.push([d, ['ab2', 'bc', 'cd2', ...lines], ['M']]);
+    for (const lines of [['M:abc'], ['Ma', 'Mb', 'Mc']]) drawings.push([at, ['ab2', 'bc', ...lines], ['M']], [at, ['ab2', 'bc2', ...lines], ['M']]);
+    for (const lines of [['M:ab', 'P:ab'], ['Ma', 'Mb', 'Pa', 'Pb'], ['Ma', 'Mb']]) for (const n of [2, 3]) drawings.push([two, [`ab${n}`, ...lines], ['M', 'P']]);
+    let pairs = 0;
+    for (const [atoms, bonds, metals] of drawings) {
+      const carbons = Object.keys(atoms).filter((x) => !metals.includes(x)), pi = bonds.filter((b) => /[23]$/.test(b)).map((b) => `${b[0]}-${b[1]}`), lines = bonds.filter((b) => /^[MP][a-d]$/.test(b)).map((b) => `${b[0]}-${b[1]}`);
+      const arrows = [...pi, ...lines].flatMap((f) => [...metals, ...carbons].map((t) => `${f}>${t}`)).concat(pi.flatMap((f) => lines.filter((l) => f.includes(l[2])).map((l) => `${f}>${l}`)));
+      for (const [i, p] of arrows.entries()) for (const [j, q] of arrows.slice(i).entries()) {
+        // (every pair takes a minute: one in eleven, others for each drawing)
+        if ((i * 3 + j) % 11) continue;
+        const [one, other] = [step(atoms, bonds, [p, q]), step(atoms, bonds, [q, p])].map((x) => ({ ...x, said: [...x.said].sort() }));
+        pairs++;
+        expect(one, `${bonds} ${p} ${q}`).toEqual(other);
+      }
+    }
+    expect(pairs).toBeGreaterThan(120);
+  });
+  it('breaks a bond to the metal that an arrow takes, beside a double bond that goes to the metal', () => {
+    held((ab, lines, says) => { if (lines.length === 3) expect(step({ ...ab, O: [8, 0, 2.2, -1] }, lines, ['O>b', 'a-b>M', 'b-M>M']).bonds, says).toBe('Ma Ob ab'); });
+  });
+  it('moves the group, not the metal it is on, to the atom its bond to the metal points at', () => {
+    // (the skeleton of a methyl on a metal that moves to a carbonyl beside it)
+    for (const x of [1, 1.6]) expect(step({ R: [6, x, 1.2], C: [6, 1, 0], O: [8, 2, 0], M: [46, 0, 0.3] }, ['MR', 'MC', 'CO2'], ['M-R>C', 'C-O>O']), `${x}`).toEqual(fine('CM CO CR', 'O- M+'));
+  });
+  it('keeps the bond between two metals when the pair of a carbene on one goes into its bond to the other', () => {
+    const at: Record<string, Place> = { W: [74, 0, 0], C: [6, 0.7, 1.2], F: [26, 1.4, 0] };
+    expect(step(at, ['WC2', 'CF', 'WF'], ['W-C>C-F'])).toEqual(fine('CF2 CW FW', 'W+ F-'));
+  });
+  it('refuses a fourth bond beside a lone pair on an allyl drawn with lines as on one bonded by its middle', () => {
+    const atoms: Record<string, Place> = { a: [6, 0, 0], b: [6, 0.87, 0.5], c: [6, 1.73, 0], M: [46, 0.87, 2], O: [8, -1.4, 0, -1], e: [6, 1.2, -1.2], f: [6, 1.2, -2.2] };
+    for (const lines of [['Ma', 'Mb', 'Mc'], ['M:abc']]) expect(step(atoms, ['ab2', 'bc', 'ef2', ...lines], ['O>a', 'a-b>M', 'e-f>b']).said.length, `${lines}`).toBeGreaterThan(0);
+  });
+  it('keeps the second metal on the middle of an alkyne that gives one pair to the first', () => {
+    const at: Record<string, Place> = { a: [6, 0, 0], b: [6, 0, 1], M: [46, 2, 0.4], P: [78, -2, 0.6] };
+    expect(step(at, ['ab3', 'M:ab', 'P:ab'], ['a-b>M']).bonds).toBe('(ab)P Ma ab2');
+  });
+  it('warns about an alkene drawn with a line to each carbon when its pair goes to another metal, as to its own', () => {
+    const at: Record<string, Place> = { a: [6, 0, 0], b: [6, 0, 1], M: [46, 2, 0.4], P: [78, -2, 0.6] };
+    for (const to of ['M', 'P']) { step(at, ['ab2', 'Ma', 'Mb'], [`a-b>${to}`]); expect(warned.join(), to).toMatch(/too few H/); }
+    step(at, ['ab2', 'M:ab'], ['a-b>P']);
+    expect(warned).toEqual([]);
+  });
+  it('leaves the far end of an allene on a metal its hydrogens', () => {
+    expect(step({ a: [6, 0, 0], b: [6, 0.87, 0.5], c: [6, 1.73, 0], M: [46, 0.87, 2], N: [8, -1.4, 0, -1] }, ['ab2', 'bc2', 'M:abc'], ['N>a', 'a-b>M']).bonds).toBe('Mb Na ab bc2');
   });
 });

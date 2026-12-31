@@ -33,6 +33,23 @@ describe('a halogen’s cation on its own', () => {
   });
 });
 
+describe('a halogen’s cation typed as a label, or beside its counterion', () => {
+  it('has no hydrogens in a molfile either', () => {
+    for (const [z, sym] of [[17, 'Cl'], [35, 'Br'], [53, 'I']] as [number, string][]) for (const a of [{ label: `${sym}+` }, { label: sym, charge: 1 }, { charge: 1 }]) for (const ionic of [false, true]) {
+      const doc = new Doc(), at = doc.edit('Draw', () => doc.addAtom(100, 100, z, a).id);
+      if (ionic) doc.edit('Draw', () => { doc.addBond(at, doc.addAtom(120, 100, 17, { charge: -1 }).id, 1, 'ionic'); });
+      expect(smiles(doc, [at]), `${sym} ${JSON.stringify(a)} ${ionic}`).toBe(`[${sym}+]`);
+    }
+    const doc = new Doc(), at = doc.edit('Draw', () => doc.addAtom(100, 100, 17, { label: 'H2Cl+' }).id);
+    expect(smiles(doc, [at])).toBe('[ClH2+]');
+  });
+  it('keeps the hydrogen its drawing shows with a charge of 2', () => {
+    const doc = new Doc();
+    doc.edit('Draw', () => { doc.addAtom(100, 100, 53, { charge: 2 }); });
+    expect(smiles(doc)).toBe('[IH+2]');
+  });
+});
+
 describe('a halogen’s cation alone in a molfile that states no valence', () => {
   const block = (program: string, sym: string) => ['', `  ${program.padEnd(8)}          2D`, '', '  1  0  0  0  0  0  0  0  0  0999 V2000', `    0.0000    0.0000    0.0000 ${sym.padEnd(3)} 0  0  0  0  0  0  0  0  0  0  0  0`, 'M  CHG  1   1   1', 'M  END', ''].join('\n');
   it('is Cl⁺ as another program drew it, and H₂Cl⁺ as the chemistry engine means it', () => {

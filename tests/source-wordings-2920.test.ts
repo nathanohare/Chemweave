@@ -9,6 +9,9 @@ describe('a vapor pressure', () => {
     for (const t of ['10^2 Pa to 500 Pa', '10^2 to <500 Pa', '10^2 to ca. 500 Pa', '10^2 — 500 Pa', '100 Pa - 500 Pa']) expect(read(t), t).toEqual([100, 500, 'Pa']);
     expect(read('8.10^2 to 900 Pa')).toEqual([800, 900, 'Pa']);
   });
+  it('is read as a range of numbers with commas in their thousands', () => {
+    for (const t of ['1,000 Pa to 2,000 Pa', '1,000 to 2,000 Pa', '1,000 Pa - 2,000 Pa']) expect(read(t), t).toEqual([1000, 2000, 'Pa']);
+  });
   it('is read where it is a bare power of ten', () => {
     expect(read('10^2 Pa')).toEqual([100, 100, 'Pa']);
     expect(read('10^2 to 10^3 Pa')).toEqual([100, 1000, 'Pa']);
@@ -32,6 +35,14 @@ describe('a density', () => {
   it('is a solution’s where a dissolved acid and its strength follow a comma', () => {
     for (const t of [' g/mL, 37% HCl', ', 37% HCl', ' g/mL at 20 °C, 37% w/w HCl', ', 30% NaOH']) expect(anotherDensity(t), t).toBe(true);
     for (const t of [' g/mL, 98% H2SO4', ' g/mL, 99% pure', ' g/mL at 20 °C, 101 kPa', ' g/mL, 10% NaOH soluble', ' g/mL, 0.5% HF impurity']) expect(anotherDensity(t), t).toBe(false);
+  });
+  it('is a solution’s where its temperature stands between it and the strength', () => {
+    for (const t of [' g/mL, 20 °C, 37% HCl', ' g/mL, at 20 °C, 37% HCl', ', 25 °C, 30% NaOH']) expect(anotherDensity(t), t).toBe(true);
+    expect(anotherDensity(' g/mL, 20 °C, 98% H2SO4')).toBe(false);
+  });
+  it('is its own before the strength that names the next value', () => {
+    expect(anotherDensity(' g/mL at 20 °C, for 30% H2O2: 1.11 g/mL')).toBe(false);
+    expect(anotherDensity(' g/mL at 20 °C, for 30% H2O2')).toBe(true);
   });
   it('is read in g/cubic cm', () => {
     expect(readDensity(['0.98 g/cubic cm at 20 °C'])).toBe(0.98);
