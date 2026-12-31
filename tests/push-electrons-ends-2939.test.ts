@@ -133,6 +133,14 @@ describe('Draw Next Intermediate of a double bond on a metal', () => {
     // (drawn with a line to each, the attacked carbon would have five bonds)
     expect(step(at, ['ab2', 'bc', 'Ma', 'Mb', 'Mc', 'CO2'], arrows).said).toEqual([LIGAND_UNDRAWN]);
   });
+  it('keeps the hydrogens of every carbon of a ligand held by its middle where another is written out', () => {
+    // (the skeletons of allyl and pentadienyl: made up, so no source is needed. Which carbon the arrows come to first made a difference)
+    const at: Record<string, Place> = { a: [6, 0, 0], b: [6, 0.87, 0.5], c: [6, 1.73, 0], d: [6, 2.6, 0.5], e: [6, 3.46, 0], M: [26, 1.73, 2.5] }, { a, b, c, M } = at;
+    expect(step({ a, b, c, M }, ['ab2', 'bc', 'M:abc'], ['b-c>b', 'a-b>a_c']).said).toEqual([]);
+    expect(all).toEqual([]);
+    expect(step(at, ['ab2', 'bc', 'cd2', 'de', 'M:abcde'], ['b-c>c', 'c-d>b']).said).toEqual([]);
+    expect(all).toEqual([]);
+  });
   it('says so where an attack leaves a double bond in place that would have to give way', () => {
     // (four bonds and the hydrogen it had: the arrow belongs at the double bond)
     const at: Record<string, Place> = { a: [6, 0, 0], b: [6, 0.87, 0.5], c: [6, 1.73, 0], M: [46, 0.87, 2], N: [8, -1.4, 0, -1] }, lines = ['ab2', 'bc', 'Ma', 'Mb', 'Mc'];

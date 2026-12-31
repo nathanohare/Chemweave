@@ -889,17 +889,22 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
     const hydrogens = new Map([...reading.after].flatMap(([id, x]) => (x.h === null ? [] : [[id, x.h] as const])));
     const undrawn: number[] = [];
     for (const id of ligand) {
-      if (hydrogens.has(id) || !out.atoms.has(id) || plainH(out, id) === plainH(doc, id)) continue;
-      if (bonding(out, id) === bonding(doc, id)) hydrogens.set(id, plainH(doc, id)); else undrawn.push(id);
+      if (hydrogens.has(id) || !out.atoms.has(id) || out.atoms.get(id)!.label) continue;
+      if (bonding(out, id) === bonding(doc, id)) hydrogens.set(id, plainH(doc, id)); else if (plainH(out, id) !== plainH(doc, id)) undrawn.push(id);
     }
     if (unclear.length) reading.issues.push({ level: 'error', text: LIGAND_UNCLEAR, arrows: [], atoms: [...new Set(unclear)], bonds: [] });
     else if (undrawn.length) reading.issues.push({ level: 'error', text: LIGAND_UNDRAWN, arrows: [], atoms: undrawn, bonds: [] });
-    for (const [id, had] of hydrogens) {
-      if (reading.issues.some((i) => i.level === 'error' && i.atoms.includes(id))) continue;
-      const a = out.atoms.get(id)!;
-      if (!hasImplicitH(a.z)) continue;
-      const h = implicitHydrogens(a.z, out.valenceSum(id), a.charge);
-      if (h !== had) out.updateAtom(id, { label: (SYMBOLS[a.z] ?? '') + (had ? 'H' + (had > 1 ? had : '') : ''), fileLabel: false });
+    // (one written out can change how the rest of its ligand is read, so again until none is)
+    for (let more = true; more;) { // bounded: each round writes out an atom that was not yet
+      more = false;
+      for (const [id, had] of hydrogens) {
+        if (reading.issues.some((i) => i.level === 'error' && i.atoms.includes(id))) { hydrogens.delete(id); continue; }
+        const a = out.atoms.get(id)!;
+        if (!hasImplicitH(a.z) || implicitHydrogens(a.z, out.valenceSum(id), a.charge) === had) continue;
+        out.updateAtom(id, { label: (SYMBOLS[a.z] ?? '') + (had ? 'H' + (had > 1 ? had : '') : ''), fileLabel: false });
+        hydrogens.delete(id);
+        more = true;
+      }
     }
 
     // lone pairs, radical dots and circled charges, as the starting drawing showed them
