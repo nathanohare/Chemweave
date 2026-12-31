@@ -11,7 +11,7 @@
 // (comments taken off, tracked changes rejected, form fields' entries left out).
 
 import type { DocText } from './document';
-import { decideEverywhere, parseFmt, parseRev, reviewAuthor } from './revisions';
+import { allTexts, decideEverywhere, innerMapped, parseFmt, parseRev, reviewAuthor } from './revisions';
 import { allHf } from './hf-bodies';
 import { sha } from '../sha';
 import type { TextRun } from '../model';
@@ -67,9 +67,40 @@ export function allowedEdit(before: DocText, after: DocText): boolean {
   }
 }
 
-/** `t` with the Zotero settings of `after`, where they differ: Zotero keeps its style there when it moves the citations, which is tracked. */
+/**
+ * `t` with what Zotero keeps in the document as `after` has it, which no change is tracked for (as a page number that changes isn't):
+ * its settings and style, what its citations and bibliographies show (also whether raised), and the details of the references it cites.
+ * Which references a citation cites is the text's own: that change must be tracked.
+ */
 function withZoteroOf(t: DocText, after: DocText): DocText {
-  return after.zoteroPrefs === t.zoteroPrefs ? t : { ...t, zoteroPrefs: after.zoteroPrefs, citeManager: after.citeManager, citeStyle: after.citeStyle };
+  const styled = after.zoteroPrefs !== t.zoteroPrefs, set = new Set<number>();
+  let out = styled ? { ...t, zoteroPrefs: after.zoteroPrefs, citeManager: after.citeManager, citeStyle: after.citeStyle } : t, coded = false;
+  if (after.objects !== t.objects) {
+    const objects = { ...t.objects };
+    for (const k in after.objects) {
+      const a = after.objects[k], b = t.objects[k];
+      if (a === b) continue;
+      if (a.kind === 'bib' && b?.kind === 'bib') { objects[k] = { ...b, live: a.live }; set.add(+k); }
+      if (a.kind !== 'cite' || b?.kind !== 'cite' || a.live?.app !== 'zotero') continue;
+      coded ||= a.live.code !== b.live?.code;
+      if (a.refs.join(' ') === b.refs.join(' ')) { objects[k] = a; set.add(+k); }
+    }
+    if (set.size) out = { ...out, objects };
+  }
+  if (after.references !== t.references) {
+    // (a reference added is seen only where it is cited; one changed is Zotero's when it comes with a citation's code)
+    const now = new Map((after.references ?? []).map((r) => [r.id, r]));
+    const kept = (t.references ?? []).every((r) => { const n = now.get(r.id); return !!n && (n === r || (coded && n.live?.app === 'zotero') || JSON.stringify(n) === JSON.stringify(r)); });
+    if (kept) out = { ...out, references: after.references };
+  }
+  if (!styled && !set.size) return out;
+  const look = new Map<number, TextRun>();
+  for (const x of allTexts(after)) for (const r of x.runs) if (r.obj !== undefined && after.objects[r.obj]?.kind === 'cite') look.set(r.obj, r);
+  const raised = <X extends { runs: TextRun[] }>(x: X): X => ({ ...x, runs: x.runs.map((r) => {
+    const a = r.obj !== undefined && (styled || set.has(r.obj)) ? look.get(r.obj) : undefined;
+    return a && !!a.sup !== !!r.sup ? { ...r, sup: a.sup, sub: a.sub } : r;
+  }) });
+  return raised(innerMapped(out, raised));
 }
 
 /**
@@ -152,7 +183,8 @@ function canonOf(t: DocText, how: { comments?: boolean; rejected?: boolean; form
   let x = how.rejected ? decideEverywhere(t, false) : t;
   // comments' marks off the text, and the runs they split joined up again
   if (how.comments) {
-    const bare = (runs: TextRun[]) => (runs.some((r) => r.cmt) ? rt.normalizeRuns(runs.map(({ cmt: _c, ...r }) => r)) : runs);
+    // (all made again, so runs that say the same are written the same, whichever way each was made)
+    const bare = (runs: TextRun[]) => rt.normalizeRuns(runs.map(({ cmt: _c, ...r }) => r));
     const objects: DocText['objects'] = {};
     for (const [k, o] of Object.entries(x.objects)) {
       objects[+k] = o.kind === 'textbox' || o.kind === 'note' ? { ...o, runs: bare(o.runs) }
