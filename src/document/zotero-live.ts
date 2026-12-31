@@ -311,6 +311,17 @@ const citedKey = (t: DocText): string => {
   return out.join(' ');
 };
 
+/**
+ * Whether the document has numbers of Zotero's that `after` (`before` with changes decided) may have made wrong: what is cited
+ * changed, and some citations keep Zotero's text (one with a page number, or in a style not known here).
+ */
+export function numbersLeft(before: DocText, after: DocText): boolean {
+  if (citedKey(before) === citedKey(after)) return false;
+  const lives = (t: DocText) => fieldOrder(t).flatMap((id) => { const o = t.objects[id]; return o?.kind === 'cite' && o.live?.app === 'zotero' && o.live.text !== undefined && o.live.for === refsKey(o.refs) ? [o.live] : []; });
+  // (a numbered style: the document's own numbers, or Zotero's, which years aren't)
+  return lives(after).some((l) => l.all === undefined) && lives(before).some((l) => l.all !== undefined || (isNumber(l.text!) && !/\d{4}/.test(l.text!)));
+}
+
 /** A citation's code for Zotero: Zotero's own while it is up to date, else written from its references. */
 function citeCode(t: DocText, o: Extract<DocObject, { kind: 'cite' }>, shown: string): string {
   if (!o.refs.length) return o.live?.code ?? 'TEMP';
@@ -737,27 +748,24 @@ class DocStore implements ZoteroStore {
   }
 
   /**
-   * At the end: the bibliographies' entries are for the references cited now. So are the citations' numbers while a
-   * citation put in or struck through is still to be decided, where the document's own style gives the same ones:
-   * once Accept or Reject changes what is cited, they are worked out here until Zotero's Refresh.
+   * At the end: the bibliographies' entries are for the references cited now. So are the citations' numbers, where the
+   * document's own style gives the same ones: once what is cited changes (Accept or Reject, a citation deleted), they are
+   * worked out here until Zotero's Refresh.
    */
   finish(): void {
     const t = this.t;
-    const pending = t !== this.start && fieldOrder(t).length !== fieldOrder(t, (r) => !!parseRev(r.rev)).length;
-    if (!this.bibs.size && !pending) return;
+    if (t === this.start) return;
     const key = citedKey(t);
     const objects = { ...t.objects };
     let changed = this.bibs.size > 0;
-    if (pending) {
-      const numbers = citationNumbers(t), format = formatOf(t), shown = citationTexts(t);
-      const numbered = this.fields().flatMap((f) => {
-        const id = this.moved.get(Number(f.id)) ?? Number(f.id), o = objects[id], text = shown.get(id);
-        return o?.kind === 'cite' && o.live?.app === 'zotero' && o.live.text !== undefined && o.refs.length && text && isNumber(text) ? [{ id, o, live: o.live, text }] : [];
-      });
-      // (one with a page number or words of its own stays as Zotero wrote it)
-      if (numbered.every(({ o, text }) => text === citeText(o.refs.map((r) => numbers.get(r)).filter((n): n is number => n !== undefined), format))) {
-        for (const { id, o, live, text } of numbered) if (live.all !== key || live.text !== text) { objects[id] = { ...o, live: { ...live, text, for: refsKey(o.refs), all: key } }; changed = true; }
-      }
+    const numbers = citationNumbers(t), format = formatOf(t), shown = citationTexts(t);
+    const numbered = this.fields().flatMap((f) => {
+      const id = this.moved.get(Number(f.id)) ?? Number(f.id), o = objects[id], text = shown.get(id);
+      return o?.kind === 'cite' && o.live?.app === 'zotero' && o.live.text !== undefined && o.refs.length && text && isNumber(text) ? [{ id, o, live: o.live, text }] : [];
+    });
+    // (one with a page number or words of its own stays as Zotero wrote it)
+    if (numbered.every(({ o, text }) => text === citeText(o.refs.map((r) => numbers.get(r)).filter((n): n is number => n !== undefined), format))) {
+      for (const { id, o, live, text } of numbered) if (live.all !== key || live.text !== text) { objects[id] = { ...o, live: { ...live, text, for: refsKey(o.refs), all: key } }; changed = true; }
     }
     if (!changed) return;
     for (const id of this.bibs) {

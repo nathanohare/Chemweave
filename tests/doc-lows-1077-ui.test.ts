@@ -382,7 +382,8 @@ describe('Zotero in a document protected for tracked changes', () => {
     expect(await told({})).toBe('true');
     expect(await told({ protect: { edit: 'trackedChanges' }, track: true })).toBe('true');
     expect(await told({ protect: { edit: 'trackedChanges' } })).toBe('false');
-    expect(await told({ protect: { edit: 'readOnly' }, track: true })).toBe('false');
+    // (one that takes no change of Zotero's doesn't start it)
+    expect(await told({ protect: { edit: 'readOnly' }, track: true })).toBeUndefined();
   }, 60000);
 });
 

@@ -20,16 +20,16 @@ type Step = [string, unknown[]] | ((last: unknown) => [string, unknown[]]);
 /** The document window with `t`, and Zotero's commands run in it. */
 async function open(t: Partial<DocText>) {
   let steps: Step[] = [];
-  const answers: unknown[] = [];
+  const answers: unknown[] = [], said: string[] = [];
   const zoteroPost = async (endpoint: string, body: string) => {
     if (endpoint === 'respond') answers.push(JSON.parse(body));
     const next = steps.shift()!;
     const [command, args] = typeof next === 'function' ? next(answers[answers.length - 1]) : next;
     return { status: 200, text: JSON.stringify({ command, arguments: ['doc', ...args] }) };
   };
-  const { dm, f } = await docMode(t, { zoteroPost, flash: () => {} });
+  const { dm, f } = await docMode(t, { zoteroPost, flash: (m: string) => { said.push(m); } });
   const run = async (...s: Step[]): Promise<void> => { steps = [...s, ['Document.complete', []]]; await (dm as unknown as { zotero(c: string): Promise<void> }).zotero('setDocPrefs'); };
-  return { f, run, answers, t: () => f.t as DocText };
+  return { f, dm: dm as unknown as { decideAll(accept: boolean): void; zotero(c: string): Promise<void> }, said, run, answers, t: () => f.t as DocText };
 }
 const del = { rev: 'del|Author|2026-01-01T00:00:00Z' }, ins = { rev: 'ins|Author|2026-01-01T00:00:00Z' };
 const restricted = { protect: { edit: 'trackedChanges' as const } };
@@ -78,6 +78,21 @@ describe('citation numbers Zotero sets while a change is still to be decided', (
     const w = await open(base([{ text: 'x' }, objectRun(1, ins), objectRun(2), objectRun(3)], { 1: cite('a'), 2: cite('b'), 3: cite('b') }));
     await w.run(['Document.setDocumentData', [acs]], ['Field.setText', ['1', '1', true]], ['Field.setText', ['2', '2', true]], ['Field.setText', ['3', '2 (p 5)', true]]);
     expect(decided(w)).toEqual({ accept: ['a1', 'b2', 'b2 (p 5)'], reject: ['b1', 'b2 (p 5)'] });
+  });
+  it('are right after a citation is deleted once Zotero is done', async () => {
+    const w = await open(base([{ text: 'x' }, objectRun(1), objectRun(2)], { 1: cite('a'), 2: cite('b') }));
+    await refresh(w);
+    w.f.ed.replace(1, 2, []);
+    expect(decided(w)).toEqual({ accept: ['b1'], reject: ['a1', 'b2'] });
+  });
+  it('are said to need Refresh when some stay as Zotero wrote them, and only then', async () => {
+    const say = async (b: string): Promise<boolean> => {
+      const w = await open(base([{ text: 'x' }, objectRun(1, ins), objectRun(2)], { 1: cite('a'), 2: cite('b') }));
+      await w.run(['Document.setDocumentData', [acs]], ['Field.setText', ['1', b.startsWith('(') ? '(Doe 2001)' : '1', true]], ['Field.setText', ['2', b, true]]);
+      w.dm.decideAll(false);
+      return w.said.some((m) => m.includes('Refresh'));
+    };
+    expect([await say('2 (p 5)'), await say('2'), await say('(Roe 2002)')]).toEqual([true, false, false]);
   });
   it('are right when Zotero leaves alone those worked out here since', async () => {
     const w = await open(base([{ text: 'x' }, objectRun(1, ins), objectRun(2), objectRun(3)], { 1: cite('a'), 2: cite('b'), 3: cite('c') }, { references: [...refs, ref('c', 'Poe, P.', 'On salts', '2003')] }));
@@ -169,6 +184,14 @@ describe('Zotero in a document restricted to tracked changes', () => {
       await w.run(step);
       expect(w.t()).toBe(start);
       expect(JSON.stringify(w.answers)).toContain('protected');
+    }
+  });
+  it('isn’t started where the document can’t take its changes', async () => {
+    for (const [edit, command] of [['readOnly', 'refresh'], ['comments', 'addEditCitation'], ['trackedChanges', 'removeCodes']] as const) {
+      const w = await open(base([{ text: 'x' }, objectRun(1)], { 1: cite('a') }, { protect: { edit } }));
+      await w.dm.zotero(command);
+      expect(w.answers).toEqual([]);
+      expect(w.said.join()).toContain('protected');
     }
   });
   it('sets its style again after another was chosen here', async () => {
