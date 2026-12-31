@@ -11,6 +11,8 @@ import { inPerspective } from '../src/chem/atom-frame';
 import { shapeAxis } from '../src/chem/pins';
 import { piSystems, solvePi } from '../src/chem/pi-system';
 import { atomsKey, clearTurn, isPiPart, PI_START, putPi, shows } from '../src/chem/pi-orbitals';
+import { LiveStereo } from '../src/chem/live-stereo';
+import { stereoTags } from '../src/chem/stereo';
 import { orbitalsAmong } from '../src/chem/orbitals';
 import { pushAll } from '../src/io/min-max';
 import { toMolfile } from '../src/chem/molfile';
@@ -32,6 +34,8 @@ let RDKit: any;
 beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
 /** The chemistry engine's SMILES of a molfile, or of a drawing. */
 const canon = (text: string): string | null => { const m = RDKit.get_mol(text); if (!m) return null; try { return m.is_valid() ? m.get_smiles() : null; } finally { m.delete(); } };
+/** The R/S and E/Z labels the app shows on a drawing. */
+const letters = async (doc: Doc) => { const live = new LiveStereo(doc, async (jobs) => jobs.map((j) => stereoTags(RDKit, j.molblock, j.skip, 'undecided', j.generic))); await live.update(); return [...live.atomEntries(), ...live.bondEntries()]; };
 const read = (doc: Doc) => canon(toMolfile(doc, [...doc.atoms.keys()]).molblock)!;
 
 /** π Molecular Orbitals, or Tilt Molecule, as the app runs it, with these atoms selected; `during`: what happens while the engine reads. */
@@ -173,14 +177,14 @@ describe('π Molecular Orbitals on a flat molecule', () => {
   });
 });
 
-/** A pentene whose C4 is a stereocenter with a wedged fluorine, or a CHMe label with a wedged ethyl: its two chain bonds this many degrees off straight. */
-function nearStraight(label: boolean, off: number): { doc: Doc; atoms: number[] } {
+/** A pentene whose C4 is a stereocenter with a wedged fluorine, or a label (CHMe) with a wedged ethyl: its two chain bonds this many degrees off straight. */
+function nearStraight(label: string, off: number): { doc: Doc; atoms: number[] } {
   const { doc, atoms, bonds } = build(label ? Array.from({ length: 6 }, () => ({})) : [{}, {}, {}, {}, {}, { z: 9 }], [[0, 1, 2], [1, 2, 1], [2, 3, 1], [3, 4, 1], label ? [4, 5, 1] : [3, 5, 1]]), L = doc.style.bondLength;
   const from = (p: { x: number; y: number }, d: number) => ({ x: p.x + L * Math.cos((d * Math.PI) / 180), y: p.y - L * Math.sin((d * Math.PI) / 180) });
   const c4 = { x: 200, y: 200 }, c3 = from(c4, 180), c2 = from(c3, 120), c5 = from(c4, off);
   doc.edit('Place', () => {
     [from(c2, 180), c2, c3, c4, c5, label ? from(c5, 60) : from(c4, 90)].forEach((p, i) => doc.updateAtom(atoms[i], p));
-    if (label) doc.updateAtom(atoms[3], { label: 'CHMe' });
+    if (label) doc.updateAtom(atoms[3], { label });
     doc.updateBond(bonds[label ? 3 : 4], { display: 'wedge' });
   });
   return { doc, atoms };
@@ -188,15 +192,73 @@ function nearStraight(label: boolean, off: number): { doc: Doc; atoms: number[] 
 
 describe('Tilting a molecule for its orbitals', () => {
   it('never changes what the chemistry engine reads, and says so where the molecule stays flat for it', async () => {
-    let flat = 0, tilted = 0;
-    for (const command of ['insertPiOrbitals', 'tiltForOrbitals']) for (const label of [false, true]) for (const off of [-20, -6, -3, -1.1, 0, 1.1, 3, 6, 20]) {
-      const { doc, atoms } = nearStraight(label, off), was = read(doc), what = `${command} ${label ? 'CHMe' : 'CHF'} ${off}°`;
+    let tilted = 0;
+    for (const command of ['insertPiOrbitals', 'tiltForOrbitals']) for (const label of ['', 'CHMe', 'COCH(Me)', 'SO2CH(OH)', 'C(Me)=CH']) for (const off of [-30, -15, -12, -6, -3, -1, -0.5, 0, 0.5, 1, 1.1, 3, 6, 12, 15, 30]) {
+      const { doc, atoms } = nearStraight(label, off), was = read(doc), told = await letters(doc), what = `${command} ${label || 'CHF'} ${off}°`;
       const said = (await insert(doc, atoms.slice(0, 2), false, { command })).join();
       expect(read(doc), what).toBe(was);
-      if (atoms.some((id) => inPerspective(doc, id))) { tilted++; expect(said, what).toBe(''); } else { flat++; expect(said, what).toMatch(/not tilted: a stereocenter/); }
+      expect(await letters(doc), what).toEqual(told);
+      if (atoms.some((id) => inPerspective(doc, id))) { tilted++; expect(said, what).toBe(''); } else expect(said, what).toMatch(/not tilted: a stereocenter/);
+      // (a center drawn out, with its bonds clear of a straight line, is tilted for its orbitals)
+      if (command === 'insertPiOrbitals' && !label && Math.abs(off) > 14) expect(said, what).toBe('');
     }
-    expect(flat).toBeGreaterThan(0);
-    expect(tilted).toBeGreaterThan(8);
+    // (the center drawn out, 30° off either way with each command and 15° off for its orbitals)
+    expect(tilted).toBeGreaterThanOrEqual(6);
+  });
+
+  it('tilts a stereocenter with four bonds drawn, two of them in a straight line, as in a steroid', async () => {
+    // 4-methyl-4-fluorohex-1-ene, the fluorine wedged and hashed
+    for (const command of ['insertPiOrbitals', 'tiltForOrbitals']) for (const display of ['wedge', 'hashWedge'] as const) for (const off of [-10, -3, -1, 0, 1, 3, 10]) {
+      const { doc, atoms, bonds } = build([{}, {}, {}, {}, {}, { z: 9 }, {}, {}], [[0, 1, 2], [1, 2, 1], [2, 3, 1], [3, 4, 1], [3, 5, 1], [3, 6, 1], [6, 7, 1]]), L = doc.style.bondLength;
+      const from = (p: { x: number; y: number }, d: number) => ({ x: p.x + L * Math.cos((d * Math.PI) / 180), y: p.y - L * Math.sin((d * Math.PI) / 180) });
+      const c4 = { x: 200, y: 200 }, c3 = from(c4, 210), c2 = from(c3, 150), c5 = from(c4, 330);
+      doc.edit('Place', () => { [from(c2, 210), c2, c3, c4, from(c4, 120), from(c4, 30 + off), c5, from(c5, 30)].forEach((p, i) => doc.updateAtom(atoms[i], p)); doc.updateBond(bonds[4], { display }); });
+      const told = await letters(doc), what = `${command} ${display} ${off}°`;
+      expect(told.length, what).toBe(1);
+      expect(await insert(doc, [atoms[0]], false, { command }), what).toEqual([]);
+      expect(inPerspective(doc, atoms[0]), what).toBe(true);
+      expect(await letters(doc), what).toEqual(told);
+    }
+  });
+
+  it('keeps the Ra or Sa of an allene', async () => {
+    // 1-phenyl-3-chlorobuta-1,2-diene with a wedged Cl, its middle carbon a little off the line
+    for (const display of ['wedge', 'hashWedge'] as const) for (const off of [-0.02, 0, 0.02]) for (const up of [1, -1]) {
+      const { doc, atoms, bonds } = build([...Array.from({ length: 6 }, () => ({})), {}, {}, {}, {}, { z: 17 }], [[0, 1, 2], [1, 2, 1], [2, 3, 2], [3, 4, 1], [4, 5, 2], [5, 0, 1], [2, 6, 1], [6, 7, 2], [7, 8, 2], [8, 9, 1], [8, 10, 1]], 6), L = doc.style.bondLength;
+      const c = doc.atoms.get(atoms[2])!, x = c.x + 0.87 * L, y = c.y + 0.5 * L;
+      doc.edit('Place', () => { [[x, y], [x + L, y + off * L], [x + 2 * L, y], [x + 2.5 * L, y + 0.87 * up * L], [x + 2.5 * L, y - 0.87 * up * L]].forEach(([px, py], i) => doc.updateAtom(atoms[6 + i], { x: px, y: py })); doc.updateBond(bonds[10], { display }); });
+      const told = await letters(doc);
+      expect(told.length).toBe(1);
+      expect((await insert(doc, atoms, false, { command: 'tiltForOrbitals' })).join()).toMatch(/not tilted/);
+      expect(await letters(doc)).toEqual(told);
+    }
+  });
+
+  it('gives no E or Z to a double bond drawn nearly in a line with its groups', async () => {
+    for (const command of ['insertPiOrbitals', 'tiltForOrbitals']) for (const off of [0.5, 2, 5, 10, 60]) {
+      // 2-butene, its CH3 groups this many degrees off the line of the double bond
+      const { doc, atoms } = build([{}, {}, {}, {}], [[0, 1, 1], [1, 2, 2], [2, 3, 1]]), L = doc.style.bondLength, t = (off * Math.PI) / 180;
+      doc.edit('Place', () => [[-Math.cos(t), Math.sin(t)], [0, 0], [1, 0], [1 + Math.cos(t), Math.sin(t)]].forEach(([x, y], i) => doc.updateAtom(atoms[i], { x: 200 + x * L, y: 200 - y * L })));
+      const told = await letters(doc);
+      await insert(doc, [atoms[1]], false, { command });
+      expect(await letters(doc), `${command} ${off}°`).toEqual(told);
+      expect(inPerspective(doc, atoms[0]), `${command} ${off}°`).toBe(off > 14);
+    }
+  });
+
+  it('still tilts a ketone beside a carbon with four groups, two of them wedged and hashed', async () => {
+    // 3-chloro-3-methylpentan-2-one, its C=O up the page
+    const { doc, atoms, bonds } = build([{}, { z: 8 }, {}, {}, { z: 17 }, {}, {}, {}], [[0, 1, 2], [0, 2, 1], [0, 3, 1], [3, 4, 1], [3, 5, 1], [3, 6, 1], [6, 7, 1]]), L = doc.style.bondLength;
+    doc.edit('Place', () => {
+      ([[0, 0], [0, 1], [-0.87, -0.5], [0.87, -0.5], [0.37, -1.37], [1.37, -1.37], [1.73, 0], [2.6, -0.5]] as const).forEach(([x, y], i) => doc.updateAtom(atoms[i], { x: 200 + x * L, y: 200 - y * L }));
+      doc.updateBond(bonds[3], { display: 'wedge' });
+      doc.updateBond(bonds[4], { display: 'hashWedge' });
+    });
+    const told = await letters(doc);
+    expect(told.length).toBe(1);
+    expect(await insert(doc, [atoms[0]])).toEqual([]);
+    expect(atoms.every((id) => inPerspective(doc, id))).toBe(true);
+    expect(await letters(doc)).toEqual(told);
   });
 
   it('gives no E or Z to a double bond drawn with none', async () => {

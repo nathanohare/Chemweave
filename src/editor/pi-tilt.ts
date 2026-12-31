@@ -8,7 +8,7 @@ import { toMolfile } from '../chem/molfile';
 import { clearTurn } from '../chem/pi-orbitals';
 import { haworthFaces } from '../chem/haworth';
 import { structuresCopy } from '../chem/ring-views';
-import { possibleStereocentres } from '../chem/stereo';
+import { contactBond, endsAllene, possibleStereocentres, stereoAnchor } from '../chem/stereo';
 import { sameConfigurations } from '../chem/shown-molecule';
 import { times, turnX, turnZ, type M3 } from '../chem/perspective';
 import { pushAll } from '../io/min-max';
@@ -55,12 +55,38 @@ export function applyTilt(doc: Doc, tilt: PiTilt): void {
 
 type Smiles = PerspectiveHost['smiles'];
 
+/** The cosine of 14°: two bonds nearer than that to a straight line are too near for a stereocenter's or a double bond's sides to be clear. A bond at 165°, a step of the bond tool's, is clear. */
+const STRAIGHT = Math.cos((14 * Math.PI) / 180);
+
+/**
+ * Whether a drawing's configurations are clear enough to tilt it at all. What the saved file and the R/S and E/Z labels say of
+ * one that isn't can differ before a tilt and after it, so a structure stays as it is drawn with a stereo bond on a label
+ * (CHMe) or on the end of an allene, or two bonds nearly in a straight line at a stereocenter with three drawn (with four, which
+ * way round they go doesn't hang on it) or at a double bond with sides.
+ */
+export function clearlyDrawn(doc: Doc, atoms: Iterable<number>): boolean {
+  for (const id of atoms) {
+    const a = doc.atoms.get(id)!, bonds = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !contactBond(b));
+    const cumulated = bonds.filter((b) => b.order === 2).length > 1, stereo = bonds.some((b) => stereoAnchor(doc, b) === id);
+    if (stereo && (a.label || endsAllene(doc, id))) return false;
+    const center = bonds.length === 3 && (stereo || !!a.hDot);
+    const ways = bonds.map((b) => {
+      const far = b.a1 === id ? b.a2 : b.a1, n = doc.atoms.get(far)!, x = n.x - a.x, y = n.y - a.y, l = Math.hypot(x, y) || 1;
+      // (a double bond with something on its other end too, and no allene's)
+      return { x: x / l, y: y / l, sides: b.order === 2 && !cumulated && !endsAllene(doc, id) && (doc.adj.get(far) ?? []).length > 1 };
+    });
+    if (ways.some((p, i) => ways.some((q, j) => j < i && (center || p.sides || q.sides) && p.x * q.x + p.y * q.y < -STRAIGHT))) return false;
+  }
+  return true;
+}
+
 /**
  * Whether this structure, turned so, would still be the same compound, tried on a copy: the chemistry engine, which R and S,
  * E and Z, names and saved files go by, reads both drawings, so that no configuration changes, goes or appears. One that it
- * still reads but that is no longer drawn clearly doesn't count as kept (sameConfigurations).
+ * still reads but that is no longer drawn clearly doesn't count as kept (sameConfigurations), nor does any where one is unclear to begin with (clearlyDrawn).
  */
-export async function turnKeepsStereo(doc: Doc, atoms: Iterable<number>, R: M3, smiles: Smiles): Promise<TurnCheck> {
+export async function turnKeepsStereo(doc: Doc, atoms: readonly number[] | ReadonlySet<number>, R: M3, smiles: Smiles): Promise<TurnCheck> {
+  if (!clearlyDrawn(doc, atoms)) return 'changed';
   const was = structuresCopy(doc, atoms), copy = structuresCopy(doc, atoms), ids = [...copy.atoms.keys()];
   let unshown = 0;
   copy.edit('Turn', () => { unshown = sheetTurn(copy, ids).apply(copy, R, true); });
@@ -76,7 +102,7 @@ export async function turnKeepsStereo(doc: Doc, atoms: Iterable<number>, R: M3, 
 export function notTilted(checks: readonly TurnCheck[]): string | null {
   const flat = checks.filter((c) => c !== 'same');
   if (!flat.length) return null;
-  const why = !flat.includes('unread') ? "a stereocenter or double bond can't be drawn clearly once tilted"
+  const why = !flat.includes('unread') ? "a stereocenter or double bond might not read the same once tilted"
     : !flat.includes('changed') ? "the chemistry engine can't read the drawing, to check that it stays the same compound"
       : "they may not stay the same compounds";
   return `${checks.length === 1 ? 'The molecule was' : `${flat.length} of ${checks.length} molecules were`} not tilted: ${why}.`;

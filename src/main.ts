@@ -2900,7 +2900,7 @@ async function tiltForOrbitals(under: number[]): Promise<void> {
   const keeps = await whileStill('The molecule was not tilted', atomIds, () => Promise.all(structures.map((ids) => turnKeepsStereo(doc, ids, R, chemSmiles))));
   if (!keeps) return;
   const kept = structures.filter((_, i) => keeps[i] === 'same'), flat = notTilted(keeps);
-  if (flat) flash(`${flat} Use the Perspective tool to choose another angle.`, 6000);
+  if (flat) flash(`${flat} The Perspective tool can still rotate it.`, 6000);
   if (!kept.length) return;
   doc.edit('Tilt Molecule', () => { sheetTurn(doc, kept.flat()).apply(doc, R, true); });
   editor.changed();
@@ -20122,7 +20122,7 @@ async function drawingPreferences(): Promise<void> {
     { name: 'bondRoom', label: 'Keep bonds between atom labels visible in 3-D rotations', type: 'checkbox', value: String(bondRoomPrefs.on),
       help: 'Moves two bonded labels, such as the N and O of a nitro group, slightly apart where a rotated structure would hide the bond between them. The 3-D shape is kept, so rotating the structure back restores it. Off: atoms stay in exact perspective. Applies the next time a structure is rotated.' },
     { name: 'piTilt', label: 'Tilt flat molecules when adding π orbitals', type: 'checkbox', value: String(piTiltPrefs.on),
-      help: 'π Molecular Orbitals leans a flat molecule back by 30° in perspective, rotating it a little on the page where needed, so that the lobes are seen standing on its plane. A Haworth, Fischer or Newman projection stays as drawn, as does a molecule whose stereocenters cannot be drawn clearly once tilted. Off: the molecule stays flat, and Tilt Molecule in the Style panel tilts it.' },
+      help: 'π Molecular Orbitals leans a flat molecule back by 30° in perspective, rotating it a little on the page where needed, so that the lobes are seen standing on its plane. A Haworth, Fischer or Newman projection stays as drawn, as does a molecule whose stereocenters or double bonds are not drawn clearly enough to tilt. Off: the molecule stays flat, and Tilt Molecule in the Style panel tilts it.' },
 
     { name: 'pasting', label: 'Pasting and inserting', type: 'heading', value: '', sec: 'pasting' },
     { name: 'pasteGroups', label: 'When a pasted stereo group number (&1, or1) is already used', value: pasteQuestions.groups, options: GROUP_CHOICES,
