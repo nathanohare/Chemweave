@@ -265,12 +265,17 @@ export function panelProps(RDKit: any, mol: any): PanelProps {
   const vp = tb === null ? null : vapourPressure(tb, fishtine(jb.groups), jb.tm);
   let pka: PkaSite[];
   let pkaDetail: PkaResult | undefined;
+  const extras: PkaExtras = { weakCH: [], candidates: [] };
   try {
-    const extras: PkaExtras = { weakCH: [], candidates: [] };
     pka = estimatePka(json, extras);
-    pkaDetail = detailedFrom(pka, extras);
   } catch {
     pka = [];
+  }
+  // (apart, so a failure in the detail never blanks the values above)
+  try {
+    pkaDetail = detailedFrom(pka, extras);
+  } catch {
+    pkaDetail = undefined;
   }
   let density: number | null = null;
   try {

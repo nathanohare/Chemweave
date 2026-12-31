@@ -78,9 +78,9 @@ describe('detailed pKa sites', () => {
   });
 
   it('marks weak C–H above about 25 as rough, and keeps DMSO sites after water ones', () => {
-    // indene-1-acetic acid: the carboxylic acid in water, the indene C–H in DMSO
-    const acids = det('OC(=O)CC1C=Cc2ccccc21').sites.filter((s) => s.kind === 'acid');
-    expect(acids.map((s) => [s.rule, s.solvent])).toEqual([['carboxylic acid', 'water'], ['carboxylic acid C–H', 'water'], ['indene C–H', 'DMSO']]);
+    // 1-methylindene with a phenol: the phenol in water, the indene C–H in DMSO, never mixed
+    const acids = det('CC1C=Cc2cc(O)ccc21').sites.filter((s) => s.kind === 'acid');
+    expect(acids.map((s) => [s.rule, s.solvent])).toEqual([['phenol OH', 'water'], ['indene C–H', 'DMSO']]);
     expect(det('CC#N').sites[0].approx).toBe(true); // acetonitrile 28.9
     expect(det('CC=O').sites[0].approx).toBe(false); // acetaldehyde 16.7
   });
@@ -99,6 +99,43 @@ describe('detailed pKa sites', () => {
     expect(det('Cc1ccc(cc1)[N+](=O)[O-]').leftOut).toEqual([0]);
     // acetic acid: nothing left out
     expect(det('CC(=O)O').leftOut).toEqual([]);
+  });
+
+  it('lists no C–H that nothing activates', () => {
+    // a C–H next to a plain O, N or halogen is no more acidic than an alkane's
+    for (const smi of ['CCO', 'CCOCC', 'CCN(CC)CC', 'COc1ccccc1', 'OCC(O)CO']) expect(det(smi).leftOut, smi).toEqual([]);
+  });
+
+  it('leaves out activated C–H that no parent stands for', () => {
+    // each is far more acidic than its nearest parent (Bordwell, Acc. Chem. Res. 1988, 21, 456:
+    // 9-cyanofluorene 8.3 and 9-methoxycarbonylfluorene 10.35 against fluorene's 22.6, in DMSO)
+    const left = (smi: string, atom: number) => { const r = det(smi); expect(r.leftOut, smi).toContain(atom); expect(r.sites.some((x) => x.atom === atom), smi).toBe(false); };
+    left('N#CC1c2ccccc2-c2ccccc21', 2); // 9-cyanofluorene
+    left('COC(=O)C1c2ccccc2-c2ccccc21', 4); // methyl fluorene-9-carboxylate
+    left('CC=CC=O', 0); // crotonaldehyde's γ-CH₃ (a vinylogous aldehyde, not propene)
+    left('CC(=O)Cl', 0); // acetyl chloride, not a ketone
+    left('CC(=O)SCC', 0); // S-ethyl thioacetate, not a ketone
+    left('CC(=O)OC(C)=O', 0); // acetic anhydride, not an ester
+    left('CS(=O)(=O)OC', 0); // methyl mesylate, not a sulfone
+    left('OC(=O)CC(=O)O', 3); // malonic acid's CH₂, which no rule covers
+    left('Cn1cn[n+](C)c1', 6); // a 1,2,4-triazolium C–H, not imidazolium
+    expect(det('Cn1cn[n+](C)c1').leftOut).toEqual([6]); // and not its N-methyls
+    left('C[P+](C)(C)C', 0); // a tetraalkylphosphonium, not Ph₃P⁺CH₃
+  });
+
+  it('does not list the C–H of a carboxylic acid', () => {
+    // it comes off only from the carboxylate, long after the O–H
+    expect(det('CC(=O)O').sites.map((s) => s.rule)).toEqual(['carboxylic acid']);
+    expect(det('CC(=O)O').leftOut).toEqual([]);
+  });
+
+  it('gives the pyridinium lowering only to a pyridinium, not an N-oxide', () => {
+    // no source needed: each line compares two of the rule's own estimates, not a measured value
+    const ox = (smi: string) => estimatePka(json(smi)).find((s) => s.group === 'oxime OH')!.pka;
+    expect(ox('ON=Cc1cc[n+]([O-])cc1')).toBe(ox('ON=Cc1ccncc1'));
+    expect(ox('ON=Cc1cc[n+](C)cc1')).toBeLessThan(ox('ON=Cc1ccncc1') - 2);
+    // an ester on the oxime carbon is not a ketone
+    expect(ox('CCOC(=O)C(C)=NO')).toBe(ox('CC(C)=NO'));
   });
 
   it('leaves out an amide N–H the rules give no value for', () => {
@@ -120,7 +157,11 @@ describe('detailed pKa sites', () => {
     expect(a).toContain('Acetone, measured 19.16 in water');
     expect(a).not.toContain('not estimated');
     // indene in DMSO, labeled so; benzyl phenyl sulfide: one site left out
-    expect(html('C1=Cc2ccccc2C1', 'C9H8')).toContain('(DMSO)');
+    expect(html('C1=Cc2ccccc2C1', 'C9H8')).toContain('In DMSO');
+    // acids before bases; acetone's two methyls give one row
+    const g = html('NCCC(C)=O', 'C4H9NO').split('All p<i>K</i><sub>a</sub> sites')[1];
+    expect(g.indexOf('ketone C–H')).toBeLessThan(g.indexOf('primary amine'));
+    expect(g.split('ketone C–H').length).toBe(2);
     expect(html('c1ccc(CSc2ccccc2)cc1', 'C13H12S')).toContain('1 site not estimated');
   });
 });

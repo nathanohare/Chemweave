@@ -7,7 +7,7 @@ import type { DescriptorKey, TextRun } from '../model';
 import { parseAdduct, ionMz, MAX_ADDUCT_LENGTH, type Adduct } from '../chem/hrms';
 import { elementalAnalysis, ionCounts, isotopePattern, peakWindow, labeledCounts, labeledElementalAnalysis, labeledHill, labeledIon, nuclideMass, jobackTb, type IsotopePeak, type JobackResult } from '../chem/analysis';
 import type { PkaSite } from '../chem/pka';
-import type { PkaResult } from '../chem/pka-estimate';
+import type { PkaEstimate, PkaResult } from '../chem/pka-estimate';
 import { chargeAtEnd, chargeText, hasWildcard, hillFormula, withoutCharge } from '../chem/formula';
 import { electronPrefs, roman, sup, type MetalCount } from '../chem/electrons';
 import { nameRuns } from '../chem/namer';
@@ -237,21 +237,40 @@ const fmtPka = (x: number) => x.toFixed(1).replace('-', '−');
 
 /** Every site, when there are more than the two rows show. */
 function pkaSitesHtml(sites: PkaSite[], detail?: PkaResult): string {
-  // weak C–H sites (a class, no number of their own) and the sites no rule covers
   const weak = detail?.sites.filter((s) => s.source === 'C-H class') ?? [];
   const left = detail?.leftOut.length ?? 0;
   // (only when the rows above leave a site out: they show the most acidic and the most basic, so two
-  // acid sites, or two base sites, need the list too)
+  // acid sites, or two base sites, need the list too; and always for a weak C–H or a left-out site)
   if (sites.length <= new Set(sites.map((s) => s.kind)).size && !weak.length && !left) return '';
-  const rows = sites.map((s) => `<tr><td>${s.kind === 'acid' ? 'Acid' : 'Base'}</td><td>${esc(s.group)}</td><td>${fmtPka(s.pka)}</td></tr>`);
-  for (const s of weak) {
-    const p = s.parent;
-    const tip = p ? `Weak C–H acid: no value of its own. Its class starts from ${p.name}, measured ${p.value} in ${p.solvent} (${p.reference}).` : 'Weak C–H acid: no value of its own.';
-    const shown = s.approx ? `~${Math.round(s.orderValue)}` : `${fmtPka(s.range[0])}–${fmtPka(s.range[1])}`;
-    rows.push(`<tr><td>Acid</td><td title="${esc(tip)}">${esc(s.rule)}</td><td>${shown}${s.solvent === 'DMSO' ? ' <span class="muted">(DMSO)</span>' : ''}</td></tr>`);
+  const rows: string[] = [];
+  const seen = new Set<string>();
+  let dmso = false;
+  // acids in water most acidic first (the rules' values with the weak C–H among them), then acids
+  // in DMSO, then bases
+  type Row = { kind: 'acid' | 'base'; rule: string; order: number; solvent: 'water' | 'DMSO'; weak?: PkaEstimate };
+  const ruleRows = sites.map((s): Row => ({ kind: s.kind, rule: s.group, order: s.pka, solvent: 'water' }));
+  const weakRows = weak.map((w): Row => ({ kind: 'acid', rule: w.rule, order: w.orderValue, solvent: w.solvent, weak: w }));
+  const acids = [...ruleRows.filter((r) => r.kind === 'acid'), ...weakRows].sort((p, q) => (p.solvent === q.solvent ? 0 : p.solvent === 'water' ? -1 : 1) || p.order - q.order);
+  const list = [...acids, ...ruleRows.filter((r) => r.kind === 'base')];
+  for (const s of list) {
+    let shown: string, tip = '';
+    if (s.weak) {
+      const w = s.weak, p = w.parent;
+      tip = p ? `Weak C–H acid: no value of its own. Its class starts from ${p.name}, measured ${p.value} in ${p.solvent} (${p.reference}).` : 'Weak C–H acid: no value of its own.';
+      shown = w.approx ? `~${Math.round(w.orderValue)}` : `${fmtPka(w.range[0])}–${fmtPka(w.range[1])}`;
+    } else shown = fmtPka(s.order);
+    // equivalent atoms (acetone's two methyls) give one row
+    const k = `${s.kind}|${s.rule}|${shown}|${s.solvent}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    if (s.solvent === 'DMSO' && !dmso) {
+      dmso = true;
+      rows.push(`<tr><td colspan="3" class="muted small" title="${esc('Measured in DMSO, so not compared with the values in water above.')}">In DMSO</td></tr>`);
+    }
+    rows.push(`<tr><td>${s.kind === 'acid' ? 'Acid' : 'Base'}</td><td${tip ? ` title="${esc(tip)}"` : ''}>${esc(s.rule)}</td><td>${shown}</td></tr>`);
   }
   const note = left ? `<p class="muted small" title="${esc('These atoms could lose or gain a proton, but no rule covers them, so the list may not be complete.')}">${left === 1 ? '1 site' : `${left} sites`} not estimated</p>` : '';
-  return `<details class="pka-sites"><summary title="${esc(PKA_TIP + ' Each value is for that group alone; later protons of a polyprotic compound are not calculated. Weak C–H acids show a range, or ~ for a rough value above 25; values in DMSO are never converted to water.')}">All p<i>K</i><sub>a</sub> sites</summary><table>${rows.join('')}</table>${note}</details>`;
+  return `<details class="pka-sites"><summary title="${esc(PKA_TIP + ' Each value is for that group alone; later protons of a polyprotic compound are not calculated. Weak C–H acids show a range, or ~ and a rough value from about 25 up; values in DMSO are listed apart and never converted to water.')}">All p<i>K</i><sub>a</sub> sites</summary><table>${rows.join('')}</table>${note}</details>`;
 }
 
 
