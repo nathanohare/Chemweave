@@ -1,7 +1,7 @@
 // The Newman projections of a chair (chem/chair-view.ts), drawn by the program's own Newman code
 // (design/newman.ts): down one ring bond, or the whole ring down two parallel bonds at once.
 
-import type { Doc } from '../model';
+import { Doc } from '../model';
 import type { Vec } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { across, joints, seenDown, type RingBond, type SeenPair, type ViewSub } from '../chem/chair-view';
@@ -63,18 +63,13 @@ export function drawDownBond(doc: Doc, m: Measure, r: ChairRing, chair: number, 
   doc.addArrow({ tail: { x: p.x * d, y: p.y * d }, head: { x: q.x * d, y: q.y * d }, headStyle: 'none', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: ((clockwise ? 1 : -1) * Math.PI) / 3, headLength: 0, headWidth: 0, color: INK.ax, lineWidth: doc.style.lineWidth * 2 });
 }
 
-/** How far the two circles are from the ring carbons between them, and from the middle: farther where one of those has groups to write. */
-function wholeSize(doc: Doc, r: ChairRing, v: RingBond, look: NewmanLook): { long: number; half: number } {
-  const join = joints(v), long = look.radius * doc.style.bondLength * (1 + look.reach) * (r.groups.some((g) => g.pos === join.front || g.pos === join.back) ? 2.05 : 1.45);
-  return { long, half: long * Math.sin(Math.PI / 3) };
-}
-
 /** The whole ring: this bond and the one across from it side by side, joined in front and behind by the other two carbons. Call inside an edit. */
 export function drawWholeRing(doc: Doc, m: Measure, r: ChairRing, chair: number, v: RingBond, look: NewmanLook = NEWMAN_LOOK): void {
   const other = across(v), to = (seenDown(r, chair, v).front.find((s) => s.kind === 'ring')!), R = look.radius * doc.style.bondLength;
   // the bond this one's front ring bond leans toward is the side the other circle is on
   const side = Math.sign(toward(to.angle).x), join = joints(v);
-  const { long, half } = wholeSize(doc, r, v, look);
+  // (farther apart where a carbon between them has groups to write)
+  const long = R * (1 + look.reach) * (r.groups.some((g) => g.pos === join.front || g.pos === join.back) ? 2.05 : 1.45), half = long * Math.sin(Math.PI / 3);
   const ends = [v, other].map((x, i) => {
     const c = { x: side * (i ? half : -half), y: 0 };
     return { c, ...circle(doc, m, r, chair, x, look, c, false) };
@@ -99,9 +94,14 @@ export function drawWholeRing(doc: Doc, m: Measure, r: ChairRing, chair: number,
  * ring can't be drawn as its chairs.
  */
 export function chairsWithNewman(doc: Doc, r: ChairRing, order: readonly number[], v: RingBond & { whole: boolean }, prefs: Pick<NewmanPrefs, 'look' | 'markColor'>, m: Measure, rs?: ReadRs): Doc | null {
-  // (two whole rings side by side, with room for the labels at their ends)
-  const ends = Math.max(1, ...r.groups.map((g) => g.label.length)) * 0.7 * doc.style.captionSize;
-  const got = chairsDrawing(doc, r, order, m, undefined, v.whole ? 2 * (wholeSize(doc, r, v, prefs.look).half + prefs.look.radius * doc.style.bondLength * (1 + prefs.look.reach) + ends) + doc.style.bondLength : 0);
+  // (two whole rings side by side, a bond's length between what is written on each)
+  const wholeWidth = (chair: number): number => {
+    const one = new Doc();
+    one.style = { ...doc.style };
+    one.edit('Newman', () => drawWholeRing(one, m, r, chair, v, prefs.look));
+    return 2 * Math.max(...[...one.captions.values()].flatMap((c) => { const b = m.captionBox(c); return [-b.x1, b.x2]; }));
+  };
+  const got = chairsDrawing(doc, r, order, m, undefined, v.whole ? order.reduce((s, c) => s + wholeWidth(c) / 2, doc.style.bondLength) : 0);
   if (!got) return null;
   const out = got.doc, L = doc.style.bondLength;
   out.edit('Newman', () => {

@@ -56,6 +56,21 @@ function bothDraw(doc: Doc, r: ChairRing, smi: string): void {
 }
 
 describe('groups that differ in what a formula leaves out', () => {
+  it('as typed labels, isotopes in another place, chains that branch far out and E or Z too', () => {
+    const relabel = (one: string, two: string) => { const d = drawn('C[C@H]1CC[C@@H](C)CC1'), [p, q] = chair(d).groups; d.edit('x', () => { d.updateAtom(p.id, { label: one }); d.updateAtom(q.id, { label: two }); }); return chairWork(chair(d)).equal; };
+    expect([relabel('CD3', 'CH3'), relabel('OD', 'OH'), relabel('C8H17', 'C9H19')]).toEqual([false, false, false]);
+    expect([relabel('CD3', 'CD3'), relabel('OMe', 'OMe')]).toEqual([true, true]);
+    for (const smi of ['[2H]C([2H])C[C@H]1CC[C@@H](C([2H])([2H])C)CC1', 'CCCCCCCCCC[C@H]1CC[C@@H](CCCCCCCC(C)C)CC1', 'C/C=C/[C@H]1CC[C@@H](/C=C\\C)CC1']) expect(chairWork(chair(drawn(smi))).equal, smi).toBe(false);
+    expect(chairWork(chair(drawn('c1ccccc1[C@H]1CC[C@@H](c2ccccc2)CC1'))).equal).toBe(true);
+  });
+  it('are read again when a wedge is added inside one', () => {
+    const t = panel(drawn('CCC(C)[C@H]1CC[C@@H](C(C)CC)CC1')), d = t.h.doc;
+    expect(t.el.textContent).toContain('equal energy');
+    const g = chair(d).groups[0], bond = [...d.adj.get(g.id)!].find((b) => { const x = d.bonds.get(b)!; return x.a1 !== g.at && x.a2 !== g.at; })!, e = d.bonds.get(bond)!;
+    d.edit('x', () => d.updateBond(bond, { a1: g.id, a2: e.a1 === g.id ? e.a2 : e.a1, display: 'wedge' }));
+    t.p.refresh();
+    expect(t.el.textContent).not.toContain('have equal energy');
+  });
   it('never make the two chairs equal', () => {
     // (cis-1,4 with an octyl and a nonyl; two sec-butyl groups of the same hand on cis-1,2 carbons, whose chairs are not mirror images)
     for (const smi of ['CCCCCCCC[C@H]1CC[C@@H](CCCCCCCCC)CC1', 'CC[C@@H](C)[C@H]1CCCC[C@H]1[C@H](C)CC', '[2H]C([2H])([2H])[C@H]1CC[C@@H](C)CC1']) expect(chairWork(chair(drawn(smi))).equal, smi).toBe(false);
@@ -68,6 +83,14 @@ describe('groups that differ in what a formula leaves out', () => {
 });
 
 describe('chairs put on the drawing', () => {
+  it('have one group on the side its projection shows it, however the ring lies on the page', () => {
+    for (const smi of ['CC1CCCCC1', 'C1CCCCC1C', 'CC(C)(C)C1CCCCC1']) for (const turn of [0, 1, 2.5]) for (const flip of [1, -1]) {
+      const doc = drawn(smi);
+      doc.edit('x', () => { for (const a of [...doc.atoms.values()]) doc.updateAtom(a.id, { x: flip * a.x * Math.cos(turn) - a.y * Math.sin(turn), y: flip * a.x * Math.sin(turn) + a.y * Math.cos(turn) }); });
+      const r = chair(doc), [g] = r.groups;
+      for (const c of [0, 1]) { const out = structureAsChair(doc, r, c)!; expect(out.atoms.get(g.id)!.y < out.atoms.get(g.at)!.y, `${smi} ${turn} ${flip} ${c}`).toBe(g.up); }
+    }
+  });
   it('are the two chairs of cyclohexane itself, not one of them twice', () => {
     const doc = drawn('C1CCCCC1'), r = chair(doc);
     const low = [0, 1].map((c) => { const out = structureAsChair(doc, r, c)!, back = readChair(out, r.atoms); if (!('chair' in back)) throw new Error(back.why); return isAxial(back.chair.drawn!, back.chair.atoms.indexOf(r.atoms[0]), true); });
@@ -158,11 +181,11 @@ describe('what the ring is read as', () => {
 
 /** A panel on a drawing, with what it told the program. */
 function panel(first: Doc, own: Partial<ChairPrefs> = {}) {
-  const h = { doc: first as Doc, sel: new Set<number>(), last: null as number | null, bond: null as [number, number] | null, told: 0, put: [] as string[] };
+  const h = { doc: first as Doc, sel: new Set<number>(), last: null as number | null, bond: null as [number, number] | null, told: 0, drawing: true, put: [] as string[] };
   const prefs = parseChairPrefs({ open: true, ...own }), el = document.createElement('section');
   document.body.replaceChildren(el);
   const hooks: ChairPanelHooks = {
-    doc: () => h.doc, selected: () => h.sel, last: () => h.last, prefs, save: () => undefined, told: () => { h.told++; }, rs: () => undefined,
+    doc: () => h.doc, drawing: () => h.drawing, selected: () => h.sel, last: () => h.last, prefs, save: () => undefined, told: () => { h.told++; }, rs: () => undefined,
     insert: (_r, what) => { h.put.push(what); }, paint: () => undefined, bond: () => h.bond, newman: () => undefined, front: () => undefined,
   };
   const p = new ChairPanel(el, hooks);
@@ -321,12 +344,12 @@ it('the wide window is out of sight on a tab with no drawing, and comes back', (
   const t = panel(drawn('CC1CCCCC1')), box = () => document.querySelector<HTMLElement>('.chair-float')!;
   t.at('expand')!.click();
   expect(box().hidden).toBe(false);
-  t.p.tabShown(false);
+  const go = (on: boolean) => { t.h.drawing = on; t.p.refresh(); };
+  go(false);
   expect(box().hidden).toBe(true);
-  t.p.tabShown(true);
-  expect(box().hidden).toBe(false);
-  t.p.tabShown(false);
   t.p.open();
+  expect(box().hidden).toBe(true);
+  go(true);
   expect(box().hidden).toBe(false);
   t.p.close();
 });
@@ -337,6 +360,13 @@ it('a charge is raised and a t- is italic', () => {
 });
 
 describe('Practice', () => {
+  it('stays on when the wide window goes back to the Side Panel', () => {
+    const t = panel(drawn('CC1CCCCC1'));
+    t.set('practice', true);
+    t.at('expand')!.click();
+    t.p.expand(false);
+    expect([t.p.summary(t.all()), t.at<HTMLInputElement>('practice')!.checked]).toEqual(['Practice', true]);
+  });
   it('keeps the answer back from Analysis and Insert until one is chosen', () => {
     const t = panel(drawn('CC1CCCCC1')), says = () => t.p.summary(t.all());
     expect(says()).toMatch(/95%/);

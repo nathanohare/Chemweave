@@ -4277,6 +4277,7 @@ async function newmanSettingsPage(): Promise<void> {
     (p, restyle) => {
       newmanPrefs = structuredClone(p);
       storeSettings();
+      chairPanel?.repaint();
       if (restyle) editor.restyleNewman(newmanPrefs.look);
     },
     count,
@@ -7785,7 +7786,7 @@ function enterTab(tab: Tab, opened: boolean): void {
   const onDrawingCanvas = !deck && !sheet && !words && !design && !siTab;
   canvasRibbon.show(onDrawingCanvas);
   if (!onDrawingCanvas) { labCalcPane?.close(); diagramPane?.hide(); }
-  chairPanel?.tabShown(!sheet && !words && !siTab);
+  chairPanel?.refreshSoon();
   problemsPlace.place();
   // another tab: back to Normal view
   if (sorterOn) {
@@ -8371,6 +8372,7 @@ slideCmts = new SlideComments($('#cmt-section'), $('#canvas-host'), {
 chairPanel = new ChairPanel($('#chair-section'), {
   // (a structure being drawn in a document or a cell is a drawing too)
   doc: () => (['sheet', 'document', 'si'].includes(ws.active.mode) && !drawingOnTop() ? null : doc),
+  drawing: () => !['sheet', 'document', 'si'].includes(ws.active.mode) || drawingOnTop() || !!ws.pane,
   // (a selected Newman projection stands for the bond it looks down)
   selected: () => { const id = editor.selectedNewman(), link = id === null ? undefined : doc.shapes.get(id)?.newman?.link; return link ? new Set([link.front, link.back]) : editor.sel.bonds.size ? bondEnds(editor.sel) : editor.sel.atoms; },
   prefs: chairPrefs,
@@ -13258,6 +13260,7 @@ function editCellStructure(contents: Contents | null, title: string, done: (c: C
   // (what it is drawn from, a handwritten structure's ink, stays in view at its left)
   $('#structure-beside').replaceChildren(...(beside ? [beside] : []));
   $('#structure-beside').hidden = !beside;
+  chairPanel?.refreshSoon();
   document.body.classList.toggle('drawing-beside', !!beside);
   $('#structure-bar').hidden = false;
   if (ws.active.mode === 'sheet' || ws.active.mode === 'si' || boxed) setStructureSize(0);
@@ -13379,6 +13382,7 @@ function finishCellStructure(keep: boolean): void {
   if (ws.pane) { resize(); renderer.repaintAll(); }
   showSheetParts();
   refreshKeys();
+  chairPanel?.refreshSoon();
   if (sheet) setHint(SHEET_HINT);
   if (words) setHint(DOC_HINT);
   e.done(result);
@@ -18776,6 +18780,7 @@ function setSplitSide(drawing: boolean): void {
   tickAutoSave();
   showSheetParts();
   refreshKeys();
+  chairPanel?.refreshSoon();
   analysisKey = '';
   scheduleAnalysis(true);
   if (drawing) editor.onToolChange(editor.toolName);
@@ -21457,7 +21462,7 @@ function changeAnalysisPrefs(edit: (p: AnalysisPrefs) => void): void {
   storeSettings();
 }
 // whatever changes them, the panel and the ribbon box show them
-onAnalysisPrefs(() => { labCalcPane?.setLook(analysisPrefs().labCalcLook); scheduleAnalysis(true); });
+onAnalysisPrefs(() => { labCalcPane?.setLook(analysisPrefs().labCalcLook); chairPanel?.refreshSoon(); scheduleAnalysis(true); });
 // (and charts, whose Arrhenius and Eyring fits give energies in the unit set there)
 let chartEnergy = fitEnergyUnit();
 onAnalysisPrefs(() => {

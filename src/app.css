@@ -7900,6 +7900,7 @@ button.chairs-card:hover { border-color: var(--accent); background: #fff; }
 /* a carbon's number in a table: a tag, filled in while its row or the tag is pointed at, as the one on the chair */
 .chairs-c { display: inline-block; padding: 0 3px; border-radius: 3px; background: var(--accent-soft); color: var(--accent); font-weight: 700; }
 :root[data-theme='dark'] .chairs-c:not(.lit) { color: #7cc7d6; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) .chairs-c:not(.lit) { color: #7cc7d6; } }
 .chairs-c.lit { background: #0d7287; color: #fff; }
 .chairs .cc-cost { font-size: var(--fs-xs); font-weight: 600; fill: var(--ax); }
 .chairs .cc-hit { fill: none; stroke: var(--ax); stroke-width: 1.2; stroke-dasharray: 2.5 2.5; opacity: 0.6; }

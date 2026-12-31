@@ -13,7 +13,7 @@ import { toMolfile } from './molfile';
 import { groupKey, groupLabel, neighbours, type NewmanMol } from './newman';
 import { subscriptFormula } from './lab-calc';
 import { drawnChair, facesOf, viewRingOf, type ViewRing } from './ring-views';
-import { repeatBracketsOf } from './move-structure';
+import { heldGroups } from './move-structure';
 
 export interface Source { by: string; ref: string; doi?: string }
 export const SOURCES = {
@@ -169,7 +169,7 @@ export function chairRings(doc: Doc, atoms: ReadonlySet<number>): number[][] {
 }
 
 /** The structure's atoms and bonds with every hydrogen, as groupKey reads them, and where each drawn bond's ends are in it. */
-function molOf(doc: Doc, frag: ReadonlySet<number>): { mol: NewmanMol; at: Map<number, [number, number]> } | null {
+function molOf(doc: Doc, frag: ReadonlySet<number>): { mol: NewmanMol; iso: number[]; at: Map<number, [number, number]> } | null {
   const ex = toMolfile(doc, frag);
   const m = readMol(ex.molblock);
   if (!m) return null;
@@ -178,7 +178,33 @@ function molOf(doc: Doc, frag: ReadonlySet<number>): { mol: NewmanMol; at: Map<n
     bonds: m.bonds.map((b) => ({ a: b.a, b: b.b, order: b.order === 4 ? 1.5 : b.order })),
   };
   m.atoms.forEach((a, i) => { for (let k = 0; k < a.h; k++) { mol.bonds.push({ a: i, b: mol.atoms.length, order: 1 }); mol.atoms.push({ z: 1, charge: 0 }); } });
-  return { mol, at: ex.bondAt };
+  return { mol, iso: m.atoms.map((a) => a.iso), at: ex.bondAt };
+}
+
+/**
+ * A number for each atom, the same for two whose groups are the same to the last atom, with the ring's atoms
+ * left out: told apart by element, charge and isotope, then by what each is bonded to, until that tells no more apart.
+ */
+function classesOf(mol: NewmanMol, iso: readonly number[], ring: ReadonlySet<number>, nb: { atom: number; order: number }[][]): (atom: number) => number {
+  const number = (texts: string[]): number[] => { const of = new Map<string, number>(); return texts.map((t) => { if (!of.has(t)) of.set(t, of.size); return of.get(t)!; }); };
+  let now = number(mol.atoms.map((a, i) => (ring.has(i) ? 'ring' : `${a.z},${a.charge},${iso[i] ?? 0}`))), count = new Set(now).size;
+  for (;;) {
+    const next = number(now.map((c, i) => (ring.has(i) ? 'ring' : `${c}:${nb[i].map((n) => `${n.order}/${now[n.atom]}`).sort().join()}`))), more = new Set(next).size;
+    now = next;
+    if (more <= count) break;
+    count = more;
+  }
+  return (atom) => now[atom];
+}
+
+/** Has the group a stereocenter or an E or Z double bond of its own? Whether two such groups are the same, or mirror images, isn't worked out: each counts as one of its own. */
+function ownStereo(doc: Doc, s: { first: number; bond: number; branch: readonly number[] }): boolean {
+  const bonds = (id: number) => [...(doc.adj.get(id) ?? [])];
+  return s.branch.some((id) => bonds(id).some((x) => {
+    const e = doc.bonds.get(x)!;
+    if (/wedge|wavy/i.test(e.display)) return x !== s.bond || (e.a1 === s.first && bonds(s.first).length > 2);
+    return e.order === 2 && bonds(e.a1).length > 1 && bonds(e.a2).length > 1 && !doc.ringThroughBond(x);
+  }));
 }
 
 /** Groups named first when a ring is numbered, as its name would be: an acid, an ester, an amide, a nitrile, an aldehyde, an alcohol, an amine. */
@@ -215,7 +241,8 @@ export function readChair(doc: Doc, ringAtoms: Iterable<number>, relation?: 'cis
   const odd = vr.ring.map((id) => doc.atoms.get(id)!).find((a) => a.z !== 6 || a.charge || a.radical || a.label);
   if (odd) return { why: 'A-values are measured on cyclohexane, so they don’t apply to a ring with another atom, a charge, a radical or a label in it.' };
   const frag = doc.fragmentOf(vr.ring[0]);
-  if (repeatBracketsOf(doc)(frag).length) return { why: 'A chair can’t show a part repeated in brackets. Draw the repeated part out.' };
+  // (brackets round the whole of it, as a salt's, say how many of it there are)
+  if (heldGroups(doc).some((g) => g.inner.some((id) => frag.has(id)) && ![...frag].every((id) => g.inner.includes(id)))) return { why: 'A chair can’t show a part repeated in brackets. Draw the repeated part out.' };
   const m = molOf(doc, frag);
   if (!m) return { why: 'This structure can’t be read. Check its bonds and labels.' };
   const faces = facesOf(doc, vr);
@@ -223,7 +250,8 @@ export function readChair(doc: Doc, ringAtoms: Iterable<number>, relation?: 'cis
   const pts = vr.ring.map((id) => doc.atoms.get(id)!);
   const cw = pts.reduce((s, p, i) => { const q = pts[(i + 1) % 6]; return s + p.x * q.y - q.x * p.y; }, 0) >= 0;
   const place = (i: number) => (cw ? i : (6 - i) % 6);
-  const nb = neighbours(m.mol);
+  const nb = neighbours(m.mol), inRing = new Set(vr.ring);
+  const alike = classesOf(m.mol, m.iso, new Set([...m.at].flatMap(([id, ends]) => { const b = doc.bonds.get(id); return b && inRing.has(b.a1) && inRing.has(b.a2) ? ends : []; })), nb);
   const groups: Omit<ChairGroup, 'loc'>[] = [], sides: number[] = [];
   for (const s of vr.subs) {
     const a = doc.atoms.get(s.first)!;
@@ -234,11 +262,7 @@ export function readChair(doc: Doc, ringAtoms: Iterable<number>, relation?: 'cis
     const label = a.label && s.branch.length === 1 ? a.label : groupLabel(m.mol, me, from, nb);
     // (R1 and R2 are two groups, though neither says which)
     const shape = groupKey(m.mol, me, from, nb), key = shape.includes('*') ? `${shape}:${s.branch.map((id) => doc.atoms.get(id)?.label ?? '').filter(Boolean).join()}` : shape;
-    const isotopes = s.branch.map((id) => doc.atoms.get(id)!.isotope).filter(Boolean).sort().join();
-    // (whether two groups with stereocenters are the same, or mirror images, isn't worked out here: each counts as one of its own)
-    const own = s.branch.some((id) => [...(doc.adj.get(id) ?? [])].some((x) => { const e = doc.bonds.get(x)!; return /wedge|wavy|bold/i.test(e.display) && (x !== s.bond || e.a1 === s.first); }));
-    const like = [key, isotopes, key.includes('…') ? s.branch.length : '', own ? s.first : ''].join('~');
-    groups.push({ id: s.first, at: s.at, pos: place(vr.ring.indexOf(s.at)), key, like, label, up: false });
+    groups.push({ id: s.first, at: s.at, pos: place(vr.ring.indexOf(s.at)), key, like: [key, alike(me), ownStereo(doc, s) ? s.first : ''].join('~'), label, up: false });
     sides.push((faces.get(s.first) ?? 0) * (cw ? 1 : -1));
   }
   // the carbons whose two sides differ: only these say anything of up and down

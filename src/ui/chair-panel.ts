@@ -22,6 +22,8 @@ export type ChairSeen = RingBond & { whole: boolean };
 export interface ChairPanelHooks {
   /** The drawing, or null where there is none (a sheet of cells). */
   doc(): Doc | null;
+  /** Is there a drawing in view, whichever has the keys? */
+  drawing: () => boolean;
   selected(): ReadonlySet<number>;
   /** With nothing selected: the structure last drawn on, if any. */
   last(): number | null;
@@ -63,6 +65,8 @@ export class ChairPanel {
   private float: FloatBox | null = null;
   /** The wide window is out of sight, on a tab with no drawing. */
   private away = false;
+  /** A mouse button is down in it. */
+  private pressed = false;
   /** The ring chosen of several (ringId), and the relation chosen where the drawing gives none: for that drawing, ring and groups only. */
   private chosen = '';
   private relation = new WeakMap<Doc, Map<string, 'cis' | 'trans'>>();
@@ -100,6 +104,7 @@ export class ChairPanel {
     this.body.addEventListener('change', (e) => this.changed(e.target as HTMLElement));
     this.body.addEventListener('click', (e) => this.clicked(e.target as HTMLElement));
     const light = (on: boolean) => (e: Event) => this.light((e.target as Element).closest?.<HTMLElement>('[data-hl]') ?? null, on);
+    this.body.addEventListener('pointerdown', () => { this.pressed = true; window.addEventListener('pointerup', () => { this.pressed = false; }, { once: true, capture: true }); });
     this.body.addEventListener('pointerover', light(true));
     this.body.addEventListener('pointerout', light(false));
     this.body.addEventListener('focusin', light(true));
@@ -109,8 +114,7 @@ export class ChairPanel {
   get expanded(): boolean { return !!this.float?.open; }
 
   open(): void {
-    if (this.away) { this.away = false; this.float!.el.hidden = false; }
-    if (this.expanded) { this.refresh(); return; }
+    if (this.expanded || this.away) { this.refresh(); return; }
     this.setOpen(true);
     this.refresh();
     this.hooks.front();
@@ -146,7 +150,10 @@ export class ChairPanel {
       this.float.show();
       this.refresh(true);
     } else {
+      // (moving it isn't closing it: a question in Practice stays asked)
+      const practice = this.practice;
       this.float!.close();
+      if (practice) { this.practice = true; this.hooks.told(); }
       this.open();
     }
   }
@@ -163,13 +170,15 @@ export class ChairPanel {
     return f;
   }
 
-  /** Another tab came to the front: the wide window is there only with a drawing. */
-  tabShown(drawing: boolean): void {
+  /** The wide window is there only with a drawing: it goes out of sight on a tab with none, and comes back. */
+  private place(): void {
     if (!this.expanded && !this.away) return;
-    this.away = !drawing;
+    this.away = !this.hooks.drawing();
     this.float!.el.hidden = this.away;
-    if (drawing) this.refreshSoon();
   }
+
+  /** Something else the pictures are drawn with changed (the Newman settings). */
+  repaint(): void { this.drawnKey = ''; this.refreshSoon(); }
 
   /** The settings were read (as the program starts, or from another window). */
   settingsRead(): void {
@@ -180,7 +189,7 @@ export class ChairPanel {
 
   /** The drawing or the selection changed: draw again shortly, once however many changes come. */
   refreshSoon(): void {
-    if (this.section.hidden && !this.expanded) return;
+    if (this.section.hidden && !this.expanded && !this.away) return;
     clearTimeout(this.timer);
     this.timer = window.setTimeout(() => this.refresh(), 60);
   }
@@ -230,12 +239,13 @@ export class ChairPanel {
 
   refresh(again = false): void {
     clearTimeout(this.timer);
+    this.place();
     if (this.section.hidden && !this.expanded) return;
     const got = this.read(this.hooks.doc()), wide = this.expanded, p = this.hooks.prefs;
     const rs = new Map<number, string>();
     if ('chair' in got) for (const g of got.chair.groups) { const s = this.hooks.rs(g.at); if (s) rs.set(g.pos, s); }
     // (a new structure is a new question)
-    const ring = 'chair' in got ? JSON.stringify([got.chair.atoms, got.chair.groups.map((g) => [g.id, g.pos, g.key, g.label, g.up]), got.chair.relation]) : got.why;
+    const ring = 'chair' in got ? JSON.stringify([got.chair.atoms, got.chair.groups.map((g) => [g.id, g.pos, g.like, g.label, g.up]), got.chair.relation]) : got.why;
     const where = 'chair' in got ? got.chair.atoms.join() : '';
     if (where && where !== this.ringAt) { this.ringAt = where; this.seen = null; }
     if (ring !== this.ringKey) { this.ringKey = ring; this.guess = null; this.said = []; this.mark = []; }
@@ -434,7 +444,11 @@ export class ChairPanel {
       }
     } else if (t instanceof HTMLInputElement && t.dataset.at === 'practice') { this.practice = t.checked; this.guess = null; this.said = []; this.hooks.told(); }
     else if (t instanceof HTMLInputElement && t.dataset.at === 'whole' && this.seen) this.look({ ...this.seen, whole: t.checked });
-    else if (t instanceof HTMLInputElement && t.dataset.key) this.type(t, t.dataset.key);
+    else if (t instanceof HTMLInputElement && t.dataset.key) {
+      this.type(t, t.dataset.key);
+      // (typed, then a button pressed: drawn again once the press is over, or its click would find the button gone)
+      if (this.pressed) { window.addEventListener('pointerup', () => window.setTimeout(() => this.refresh(true)), { once: true, capture: true }); return; }
+    }
     this.refresh(true);
   }
 
