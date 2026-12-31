@@ -95,6 +95,7 @@ describe('weak acids in the same list', () => {
     expect(acids('C#CCN')[0].next).toMatchObject({ verdict: 'explained', classes: ['orbital'], against: [{ cls: 'atom' }] });
   });
   it('says site 1 has lost its H⁺ only where water would take it', () => {
+    // no source needed: these are structures given to it, and only the wording is checked
     expect(acids('CC(=O)c1ccc(O)cc1')[1].note).toMatch(/Assumes site 1/);
     for (const smiles of ['NCCS(C)(=O)=O', 'CC(=O)Nc1ccc(C)cc1', 'COC(=O)CCC(C)=O']) for (const s of acids(smiles)) expect(s.note ?? '', smiles).not.toMatch(/Assumes/);
   });
