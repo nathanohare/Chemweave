@@ -3603,10 +3603,10 @@ async function show3dModel(): Promise<void> {
 
 // ------------------------------------------------------------------ Newman projections
 
-/** Settings ▸ Newman Projections: how projections and torsion charts look. */
 /** What the Chairs tab shows (one object for as long as the program runs: the panel holds it). */
 const chairPrefs: ChairPrefs = parseChairPrefs(null);
 let chairPanel: ChairPanel | null = null;
+/** Settings ▸ Newman Projections: how projections and torsion charts look. */
 let newmanPrefs: NewmanPrefs = parseNewmanPrefs(null);
 
 /** What the Newman window last used, so the next one starts the same way. */
@@ -8372,7 +8372,9 @@ chairPanel = new ChairPanel($('#chair-section'), {
   // (a selected Newman projection stands for the bond it looks down)
   selected: () => { const id = editor.selectedNewman(), link = id === null ? undefined : doc.shapes.get(id)?.newman?.link; return link ? new Set([link.front, link.back]) : editor.sel.bonds.size ? bondEnds(editor.sel) : editor.sel.atoms; },
   prefs: chairPrefs,
+  last: () => editor.lastEdited,
   save: () => { storeSettings(); scheduleAnalysis(true); },
+  told: () => scheduleAnalysis(true),
   rs: (atom) => live.atom(atom) ?? undefined,
   insert: insertChairs,
   paint: (canvas, ring, chair, seen, mark) => paintDocBox(editor.drawnAside((page, m) => (seen.whole ? drawWholeRing(page, m, ring, chair, seen, newmanPrefs.look) : drawDownBond(page, m, ring, chair, seen, newmanPrefs.look, mark))), canvas, 140, 116, 5, 2.2),
@@ -8401,10 +8403,12 @@ function insertChairs(ring: ChairRing, what: ChairInsert, of: { order: [number, 
   const share = (c: number): string => percent(shareOf(c === 1 ? diff : -diff, of.celsius));
   // (the change from the chair on the left to the one on the right)
   const change = fromKcal(order[1] === 1 ? -diff : diff, unit), size = change.toFixed(unit === 'kcal/mol' ? 1 : 0);
-  const under = (c: number): TextRun[] => (work.twist ? [] : [{ text: share(c) }]);
+  // (a sum of low confidence says about how much, and no percentages)
+  const vague = work.confidence === 'low' && !work.measured;
+  const under = (c: number): TextRun[] => (vague ? [] : [{ text: share(c) }]);
   const text = what === 'energies' ? {
     under: [under(order[0]), under(order[1])] as [TextRun[], TextRun[]],
-    over: [{ text: 'Δ' }, { text: 'G', italic: true }, { text: `° = ${Number(size) === 0 ? '0' : size.replace('-', '−')} ${unit}` }],
+    over: [{ text: 'Δ' }, { text: 'G', italic: true }, { text: `° ${vague ? '≈' : '='} ${Number(size) === 0 ? '0' : size.replace('-', '−')} ${unit}` }],
   } : undefined;
   const part = what === 'newman'
     ? chairsWithNewman(doc, ring, order, of.seen, newmanPrefs, editor.fullMeasure())
@@ -21238,7 +21242,7 @@ $('#analysis-body').addEventListener('change', (e) => {
   adductSel.value = t.value;
   scheduleAnalysis(true);
 });
-$('#analysis-body').addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('[data-chairs]')) command('chair-conformations'); });
+$('#analysis-body').addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-chairs]'); if (b) chairPanel!.show(lastAnalysis?.frags[Number(b.dataset.chairs)] ?? new Set()); });
 /** A structure's bench values: PubChem's measured ones if it has been looked up, else estimates. */
 function benchOf(r: LookedUp) {
   const st = r.smiles ? pubchemStates.get(lookupOf(r)) : undefined;
@@ -21995,7 +21999,7 @@ async function runAnalysis(force: boolean): Promise<void> {
       electrons: ids.size ? electronsHtml(countSaltElectrons(doc, ids, (extras[i] ?? []).filter((c) => (captionSpecies(doc, c, editor.measure())?.charge ?? 0) < 0).length), genericMetalNotes(doc, ids)) : '',
       name: lookup && nameKey(r) ? nameHtml(nameStates.get(nameKey(r)) ?? { kind: 'idle' }) : '',
       pubchem: lookup && lookupOf(r) ? pubchemHtml(pubchemStates.get(lookupOf(r)) ?? { kind: 'idle' }, i) : '',
-      chair: ids.size && !r.error ? chairPanel?.summary(ids) ?? '' : '',
+      chair: ids.size && !r.error && prefs.rows.some((x) => x.key === 'chair' && x.on) ? chairPanel?.summary(ids) ?? '' : '',
       cas: lookup && lookupOf(r) ? casHtml(casStateOf(lookupOf(r), lastAnalysis?.isomers?.[i]), i) : undefined,
     }), notes);
   }).join('') + (more ? `<p class="muted small">and ${more} more selected (the first ${ANALYZED_AT_ONCE} are analyzed)</p>` : '');

@@ -69,8 +69,9 @@ export function viewOf(r: ChairRing, row: CostRow, again = false): RingBond & { 
   const g = r.groups[row.of[0]], h = row.of.length > 1 ? r.groups[row.of[1]] : undefined;
   if (row.kind === 'gauche') return { f: g.pos, b: h!.pos, whole: false };
   if (row.kind === 'diaxial') return { f: g.pos, b: at6(h!.pos - g.pos) === 2 ? at6(g.pos - 1) : at6(g.pos + 1), whole: true };
-  // (toward its neighbor with the higher number first)
-  const next = [at6(g.pos + 1), at6(g.pos - 1)].sort((p, q) => Math.abs(r.loc[p] - g.loc) - Math.abs(r.loc[q] - g.loc));
+  // (toward the neighbor with nothing on it first, where the group and the ring stand alone, then the one with the higher number)
+  const bare = (p: number) => (r.groups.some((x) => x.pos === p) ? 1 : 0);
+  const next = [at6(g.pos + 1), at6(g.pos - 1)].sort((p, q) => bare(p) - bare(q) || r.loc[q] - r.loc[p]);
   return { f: g.pos, b: next[again ? 1 : 0], whole: false };
 }
 

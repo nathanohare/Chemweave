@@ -2,17 +2,24 @@
 // redrawn as one chair and as the other (ring-views.ts keeps every group on its face), with an
 // equilibrium arrow between them.
 
-import { Doc, type TextRun } from '../model';
+import { copyCrossing, Doc, type TextRun } from '../model';
 import type { Measure } from '../editor/arrange';
 import { newArrowSizes } from '../style';
-import { isAxial, type ChairRing } from './chair-energy';
-import { drawnChair, stepRing, viewRingOf, type ViewRing } from './ring-views';
+import { isAxial, readChair, type ChairRing } from './chair-energy';
+import { facesOf, stepRing, viewNow, viewRingOf, type ViewRing } from './ring-views';
 
+/** Do these ring atoms run clockwise on the page? */
+const clockwise = (doc: Doc, ring: readonly number[]): boolean => ring.reduce((s, id, i) => { const p = doc.atoms.get(id)!, q = doc.atoms.get(ring[(i + 1) % 6])!; return s + p.x * q.y - q.x * p.y; }, 0) >= 0;
 const ringIn = (doc: Doc, atoms: Iterable<number>): ViewRing | null => { const got = viewRingOf(doc, atoms); return 'ring' in got ? got.ring : null; };
 
-/** The groups' first atoms that stand on axial (upright) bonds in a ring drawn as a chair. */
-function uprightIn(doc: Doc, r: ChairRing): string {
-  return r.groups.filter((g) => { const a = doc.atoms.get(g.at)!, b = doc.atoms.get(g.id)!; return Math.abs(b.x - a.x) < 0.25 * Math.abs(b.y - a.y); }).map((g) => g.id).sort((p, q) => p - q).join();
+/** Is the ring drawn as this chair, with every group on its side? */
+function isDrawnAs(doc: Doc, r: ChairRing, chair: number): boolean {
+  const got = readChair(doc, r.atoms);
+  if (!('chair' in got) || got.chair.drawn === null || got.chair.groups.length !== r.groups.length) return false;
+  const now = got.chair, of = new Map(now.groups.map((g) => [g.id, g]));
+  // (up here may be down there, where the ring is seen from its other face)
+  const turned = r.groups.map((g) => of.get(g.id)?.up !== g.up);
+  return r.groups.every((g, i) => { const n = of.get(g.id); return !!n && turned[i] === turned[0] && isAxial(now.drawn!, n.pos, n.up) === isAxial(chair, g.pos, g.up); });
 }
 
 /** The whole structure with this ring drawn as chair 0 or 1 (isAxial), its atoms' ids as they were. Null when it can't be. */
@@ -26,23 +33,40 @@ export function structureAsChair(doc: Doc, r: ChairRing, chair: number): Doc | n
   });
   const vr = ringIn(out, r.atoms);
   if (!vr) return null;
-  const want = r.groups.filter((g) => isAxial(chair, g.pos, g.up)).map((g) => g.id).sort((p, q) => p - q).join();
-  let ok = true;
+  let ok = false;
   out.edit('Chair', () => {
-    // (faces the drawing didn't give, as the reader said they are: the bonds as wedges, for the ring step to keep)
-    if (r.unknown) for (const g of r.groups) { const s = vr.subs.find((x) => x.first === g.id); if (s) out.updateBond(s.bond, { a1: g.at, a2: g.id, display: g.up ? 'wedge' : 'hashWedge' }); }
-    if (drawnChair(out, vr) === null) stepRing(out, vr, 'chair');
-    if (uprightIn(out, r) !== want) stepRing(out, ringIn(out, r.atoms) ?? vr, 'flip');
-    ok = uprightIn(out, r) === want;
+    // from the flat ring, with every group's face as it was read: a chair drawn by hand, or one of two like
+    // groups on a carbon, need not say it, and cis or trans may be what the reader said
+    if (viewNow(out, vr).view !== 'flat') stepRing(out, vr, 'flat');
+    const flat = ringIn(out, r.atoms) ?? vr, faces = facesOf(out, flat), sense = clockwise(out, r.atoms) ? 1 : -1, way = clockwise(out, flat.ring) ? 1 : -1;
+    if (r.groups.length > 1) for (const g of r.groups) {
+      const s = flat.subs.find((x) => x.first === g.id), face = (g.up ? 1 : -1) * sense;
+      if (!s || (faces.get(g.id) ?? 0) * way === face) continue;
+      const b = out.bonds.get(s.bond)!;
+      // (a wedge from the group's own end says something of the group)
+      if (b.a1 === g.id && /wedge/i.test(b.display)) continue;
+      out.updateBond(s.bond, { a1: g.at, a2: g.id, display: face > 0 ? 'wedge' : 'hashWedge' });
+    }
+    stepRing(out, flat, 'chair');
+    ok = isDrawnAs(out, r, chair);
+    if (!ok) { stepRing(out, ringIn(out, r.atoms) ?? flat, 'flip'); ok = isDrawnAs(out, r, chair); }
   });
   return ok ? out : null;
 }
 
 /** Add everything drawn in `from` to `to`, moved by dx, dy. */
 function addAll(to: Doc, from: Doc, dx: number, dy: number): Map<number, number> {
-  const ids = new Map<number, number>();
-  for (const a of from.atoms.values()) { const { id, ...rest } = structuredClone(a); ids.set(id, to.addAtom(a.x + dx, a.y + dy, a.z, { ...rest, x: a.x + dx, y: a.y + dy }).id); }
-  for (const b of from.bonds.values()) { const { id: _, ...rest } = structuredClone(b), a1 = ids.get(b.a1)!, a2 = ids.get(b.a2)!; to.addBond(a1, a2, b.order, b.display, { ...rest, a1, a2 }); }
+  const ids = new Map<number, number>(), bonds = new Map<number, number>();
+  const there = (list: readonly number[]) => list.map((x) => ids.get(x)).filter((x): x is number => x !== undefined);
+  // (multicenter points after the atoms they stand for, so they can point at the new ones)
+  for (const a of [...from.atoms.values()].sort((p, q) => Number(!!p.multi) - Number(!!q.multi))) {
+    const { id, turnMorph: _, ...rest } = structuredClone(a);
+    if (rest.multi) rest.multi = there(rest.multi);
+    if (rest.ringOf) rest.ringOf = there(rest.ringOf);
+    ids.set(id, to.addAtom(a.x + dx, a.y + dy, a.z, { ...rest, x: a.x + dx, y: a.y + dy }).id);
+  }
+  for (const b of from.bonds.values()) { const { id, ...rest } = structuredClone(b), a1 = ids.get(b.a1)!, a2 = ids.get(b.a2)!; bonds.set(id, to.addBond(a1, a2, b.order, b.display, { ...rest, a1, a2 }).id); }
+  copyCrossing(to, from.bonds.values(), bonds);
   return ids;
 }
 

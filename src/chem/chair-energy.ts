@@ -11,6 +11,7 @@ import { ringsThroughBond } from './aromatic';
 import { readMol } from './axial';
 import { toMolfile } from './molfile';
 import { groupKey, groupLabel, neighbours, type NewmanMol } from './newman';
+import { subscriptFormula } from './lab-calc';
 import { drawnChair, facesOf, viewRingOf, type ViewRing } from './ring-views';
 
 export interface Source { by: string; ref: string; doi?: string }
@@ -81,6 +82,7 @@ export const DIAXIAL_ME = 3.7, ME_H = 0.87;
 export const DIAXIAL: Readonly<Record<string, { v: number; src: SourceId }>> = { 'CH3|CH3': { v: DIAXIAL_ME - 2 * ME_H, src: 'allinger61' } };
 /** How far a twist-boat cyclohexane is above the chair at 25 °C (kcal/mol). */
 export const TWIST_BOAT = 5.1;
+/** Both chairs costing more than this are said to be near it (a margin chosen here, not a published one). */
 const NEAR_TWIST = 4;
 
 const pairKey = (a: string, b: string): string => (a < b ? `${a}|${b}` : `${b}|${a}`);
@@ -128,23 +130,33 @@ export interface ChairRing {
    * such carbons with a group each, so it is cis or trans.
    */
   unknown?: { pair: boolean };
+  /** What the reader said it is, where the drawing doesn't show it. */
+  relation?: 'cis' | 'trans';
 }
 
-/** The most atoms of a structure looked through for its rings (a bigger one: select the ring). */
-const MOST_ATOMS = 400;
+/** The most atoms of a structure looked through for its rings (in a bigger one, only those selected), and the most in all. */
+const MOST_ATOMS = 400, MOST_IN_ALL = 2000;
 
-/** The six-membered rings the selection is about, each by its atoms: those picked whole, else those touched, else every one in the structure. */
+/** A ring as text, whichever of its atoms it was found from. */
+export const ringId = (r: readonly number[]): string => [...r].sort((p, q) => p - q).join();
+
+/** The six-membered rings the selection is about, each by its atoms: those selected whole, else those touched, else every one in the structures. */
 export function chairRings(doc: Doc, atoms: ReadonlySet<number>): number[][] {
-  const first = [...atoms].find((id) => doc.atoms.has(id));
-  if (first === undefined) return [];
-  const frag = doc.fragmentOf(first);
-  if (frag.size > MOST_ATOMS && atoms.size > MOST_ATOMS) return [];
-  const within = frag.size > MOST_ATOMS ? new Set([...atoms].filter((id) => frag.has(id))) : frag;
-  const out = new Map<string, number[]>();
-  for (const id of within) for (const bid of doc.adj.get(id) ?? []) {
-    const b = doc.bonds.get(bid)!;
-    if (b.order !== 1 || b.a1 !== id) continue;
-    for (const r of ringsThroughBond(doc, bid, 6, (e) => e.order === 1)) if (r.length === 6) out.set([...r].sort((p, q) => p - q).join(), r);
+  const done = new Set<number>(), looked = new Set<number>(), out = new Map<string, number[]>();
+  let left = MOST_IN_ALL;
+  for (const first of atoms) {
+    if (!doc.atoms.has(first) || done.has(first)) continue;
+    const frag = doc.fragmentOf(first);
+    for (const id of frag) done.add(id);
+    for (const id of frag.size > MOST_ATOMS ? [...atoms].filter((x) => frag.has(x)) : frag) {
+      if (left-- <= 0) break;
+      for (const bid of doc.adj.get(id) ?? []) {
+        if (looked.has(bid)) continue;
+        looked.add(bid);
+        if (doc.bonds.get(bid)!.order !== 1) continue;
+        for (const r of ringsThroughBond(doc, bid, 6, (e) => e.order === 1)) if (r.length === 6 && !out.has(ringId(r))) out.set(ringId(r), r);
+      }
+    }
   }
   const all = [...out.values()];
   const whole = all.filter((r) => r.every((id) => atoms.has(id)));
@@ -166,17 +178,24 @@ function molOf(doc: Doc, frag: ReadonlySet<number>): { mol: NewmanMol; at: Map<n
   return { mol, at: ex.bondAt };
 }
 
-/** Groups named first when a ring is numbered, as its name would be (an acid, its ester, a nitrile, an aldehyde, an alcohol, an amine). */
-const SUFFIX = ['C(=O,OH)', 'C(=O,O(CH3))', 'C(#N)', 'CH(=O)', 'OH', 'NH2'];
+/** Groups named first when a ring is numbered, as its name would be: an acid, an ester, an amide, a nitrile, an aldehyde, an alcohol, an amine. */
+const SUFFIX = [/^C\(=O,OH\)$/, /^C\(=O,O\(/, /^C\(=O,N/, /^C\(#N\)$/, /^CH\(=O\)$/, /^OH$/, /^NH2$/];
+/** The other groups' names as substituents, for their order in the alphabet (tert- doesn't count in it). */
+const NAMES: Readonly<Record<string, string>> = {
+  CH3: 'methyl', 'CH2(CH3)': 'ethyl', 'CH(CH3,CH3)': 'isopropyl', 'C(CH3,CH3,CH3)': 'butyl', c: 'phenyl', 'CH(=CH2)': 'ethenyl', 'C(#CH)': 'ethynyl', 'C(#N)': 'cyano',
+  'C(F,F,F)': 'trifluoromethyl', 'Si(CH3,CH3,CH3)': 'trimethylsilyl', F: 'fluoro', Cl: 'chloro', Br: 'bromo', I: 'iodo', OH: 'hydroxy', 'O(CH3)': 'methoxy',
+  'O(C(=O,CH3))': 'acetyloxy', 'N+(=O,O-)': 'nitro', 'N(=O,=O)': 'nitro', 'CH(=O)': 'formyl', NH2: 'amino',
+};
+const nameOf = (g: { key: string; label: string }): string => (Object.prototype.hasOwnProperty.call(NAMES, g.key) ? NAMES[g.key] : g.label.toLowerCase());
 
 /** The carbons numbered: the lowest numbers for the group its name ends in, then for every group, then in the order of the groups' names. */
 function numbering(on: { pos: number; key: string; label: string }[]): number[] {
-  const main = SUFFIX.find((k) => on.some((g) => g.key === k));
+  const main = SUFFIX.find((k) => on.some((g) => k.test(g.key)));
   let best: { rank: string; loc: number[] } | null = null;
   for (let start = 0; start < 6; start++) for (const dir of [1, -1]) {
     const loc = [0, 1, 2, 3, 4, 5].map((p) => ((dir * (p - start)) % 6 + 6) % 6 + 1);
     const nums = (gs: typeof on) => gs.map((g) => loc[g.pos]).sort().join('');
-    const rank = [nums(on.filter((g) => g.key === main)), nums(on), [...on].sort((a, b) => (a.label.toLowerCase() < b.label.toLowerCase() ? -1 : 1)).map((g) => loc[g.pos]).join('')].join(' ');
+    const rank = [nums(on.filter((g) => main?.test(g.key))), nums(on), [...on].sort((a, b) => (nameOf(a) < nameOf(b) ? -1 : nameOf(a) > nameOf(b) ? 1 : 0)).map((g) => loc[g.pos]).join('')].join(' ');
     if (!best || rank < best.rank) best = { rank, loc };
   }
   return best!.loc;
@@ -190,8 +209,8 @@ export function readChair(doc: Doc, ringAtoms: Iterable<number>, relation?: 'cis
   const got = viewRingOf(doc, ringAtoms);
   if ('why' in got) return { why: got.why };
   const vr = got.ring;
-  const odd = vr.ring.map((id) => doc.atoms.get(id)!).find((a) => a.z !== 6 || a.charge || a.label);
-  if (odd) return { why: 'A-values are measured on cyclohexane, so they don’t apply to a ring with another atom, a charge or a label in it.' };
+  const odd = vr.ring.map((id) => doc.atoms.get(id)!).find((a) => a.z !== 6 || a.charge || a.radical || a.label);
+  if (odd) return { why: 'A-values are measured on cyclohexane, so they don’t apply to a ring with another atom, a charge, a radical or a label in it.' };
   const frag = doc.fragmentOf(vr.ring[0]);
   const m = molOf(doc, frag);
   if (!m) return { why: 'This structure can’t be read. Check its bonds and labels.' };
@@ -209,23 +228,27 @@ export function readChair(doc: Doc, ringAtoms: Iterable<number>, relation?: 'cis
     if (!ends || b.order !== 1) return { why: b.order === 1 ? 'A group on this ring can’t be read.' : 'A-values are for a ring whose carbons are all sp³: this one has a double bond on it, which changes the ring’s shape.' };
     const [me, from] = b.a1 === s.first ? ends : [ends[1], ends[0]];
     const label = a.label && s.branch.length === 1 ? a.label : groupLabel(m.mol, me, from, nb);
-    groups.push({ id: s.first, at: s.at, pos: place(vr.ring.indexOf(s.at)), key: groupKey(m.mol, me, from, nb), label, up: false });
+    // (R1 and R2 are two groups, though neither says which)
+    const shape = groupKey(m.mol, me, from, nb), key = shape.includes('*') ? `${shape}:${s.branch.map((id) => doc.atoms.get(id)?.label ?? '').filter(Boolean).join()}` : shape;
+    groups.push({ id: s.first, at: s.at, pos: place(vr.ring.indexOf(s.at)), key, label, up: false });
     sides.push((faces.get(s.first) ?? 0) * (cw ? 1 : -1));
   }
   // the carbons whose two sides differ: only these say anything of up and down
   const here = (pos: number) => groups.map((_, i) => i).filter((i) => groups[i].pos === pos);
-  const same = (is: number[]) => is.length === 2 && groups[is[0]].key === groups[is[1]].key && !groups[is[0]].key.startsWith('*');
+  const same = (is: number[]) => is.length === 2 && groups[is[0]].key === groups[is[1]].key;
   const told = [0, 1, 2, 3, 4, 5].map(here).filter((is) => is.length);
   const sided = told.filter((is) => !same(is));
   const vague = sided.filter((is) => is.some((i) => !sides[i]));
   const pair = sided.length === 2 && sided.every((is) => is.length === 1);
-  let unknown: ChairRing['unknown'];
+  let unknown: ChairRing['unknown'], said: ChairRing['relation'];
   if (vague.length && sided.length > 1) {
-    if (pair && relation) { const [p] = sided[0], [q] = sided[1]; sides[p] = sides[p] || (sides[q] ? sides[q] * (relation === 'cis' ? 1 : -1) : 1); sides[q] = sides[p] * (relation === 'cis' ? 1 : -1); }
+    if (pair && relation) { said = relation; const [p] = sided[0], [q] = sided[1]; sides[p] = sides[p] || (sides[q] ? sides[q] * (relation === 'cis' ? 1 : -1) : 1); sides[q] = sides[p] * (relation === 'cis' ? 1 : -1); }
     else unknown = { pair };
   }
   for (const is of told) {
-    if (same(is) || !is.some((i) => sides[i])) { sides[is[0]] = 1; if (is.length === 2) sides[is[1]] = -1; }
+    const [i, j] = is;
+    if (!sides[i]) sides[i] = -(sides[j] ?? 0) || 1;
+    if (j !== undefined && (!sides[j] || sides[j] === sides[i])) sides[j] = -sides[i];
   }
   groups.forEach((g, i) => { g.up = sides[i] > 0; });
   const loc = numbering(groups);
@@ -234,7 +257,7 @@ export function readChair(doc: Doc, ringAtoms: Iterable<number>, relation?: 'cis
   // (the ring's first atom is at place 0 either way round)
   const ax = drawnChair(doc, vr), drawn = ax === null ? null : ax * (cw ? 1 : -1) > 0 ? 0 : 1;
   groups.sort((a, b) => loc[a.pos] - loc[b.pos]);
-  return { chair: { ring: vr, atoms, loc, groups: groups.map((g) => ({ ...g, loc: loc[g.pos] })), drawn, ...(unknown ? { unknown } : {}) } };
+  return { chair: { ring: vr, atoms, loc, groups: groups.map((g) => ({ ...g, loc: loc[g.pos] })), drawn, ...(unknown ? { unknown } : {}), ...(said ? { relation: said } : {}) } };
 }
 
 /** Is the bond up (or down) from this place axial in chair 0 or 1? Axial bonds point up and down by turns; a ring flip changes every one. */
@@ -306,6 +329,8 @@ export interface ChairWork {
 const isPolar = (key: string): boolean => /^(?:F|Cl|Br|I|O|N|S(?!i)|P|C\(#N|C\(=O|CH\(=O|C\(F)/.test(key);
 /** How far apart published values may be and the sum still count as high confidence. */
 const NARROW = 0.2;
+const TYPED = 'The sum uses a value you typed, so it is only as good as that value.';
+/** Estimates, not published: about how far such sums are from the measured compounds here. */
 const PLUS_MINUS: Record<Confidence, number | null> = { high: 0.2, medium: 0.5, low: null };
 export const plusMinus = (c: Confidence): number | null => PLUS_MINUS[c];
 
@@ -325,10 +350,10 @@ export function chairWork(r: ChairRing, o: { solvent?: string; own?: Readonly<Re
   g.forEach((x, i) => {
     const key = `a:${x.key}`, k = known(x.key), t = typed(key);
     const v = t ?? (k ? (solvent === 'Protic' && k.protic !== undefined ? k.protic : k.a) : null);
-    if (t !== undefined) edited = true;
+    if (t !== undefined) { edited = true; atLeast(1); say(TYPED); }
     if (v === null && !missing.includes(x.label)) missing.push(x.label);
     rows.push({ key, kind: 'axial', of: [i], cost: both((c) => isAxial(c, x.pos, x.up), v), ...(k ? { src: k.src, ...(k.range ? { range: k.range } : {}) } : {}) });
-    if (t === undefined && k?.range && k.range[1] - k.range[0] > NARROW) { atLeast(1); say(`Published A-values for ${x.label} run from ${k.range[0]} to ${k.range[1]} kcal/mol, partly because the solvent matters.`); }
+    if (t === undefined && k?.range && k.range[1] - k.range[0] > NARROW + 1e-9) { atLeast(1); say(`Published A-values for ${subscriptFormula(x.label)} run from ${k.range[0]} to ${k.range[1]} kcal/mol, partly because the solvent matters.`); }
   });
   for (let i = 0; i < g.length; i++) for (let j = i + 1; j < g.length; j++) {
     const a = g[i], b = g[j], apart = Math.min((a.pos - b.pos + 6) % 6, (b.pos - a.pos + 6) % 6), pk = pairKey(a.key, b.key);
@@ -339,12 +364,13 @@ export function chairWork(r: ChairRing, o: { solvent?: string; own?: Readonly<Re
     if (!kind) continue;
     const table = kind === 'gauche' ? GAUCHE : DIAXIAL, k = Object.prototype.hasOwnProperty.call(table, pk) ? table[pk] : undefined;
     const key = `${kind}:${pk}`, t = typed(key), v = t ?? k?.v ?? null;
-    if (t !== undefined) edited = true;
+    if (t !== undefined) { edited = true; say(TYPED); }
     rows.push({ key, kind, of: [i, j], cost: both((c) => (kind === 'gauche' ? !bothAxial(c) : bothAxial(c)), v), ...(k ? { src: k.src } : {}) });
-    if (v === null) { atLeast(2); say(`There is no measured cost for ${a.label} ${kind === 'gauche' ? 'beside' : 'and'} ${b.label}${kind === 'gauche' ? '' : ' both axial on the same side'}, so nothing is added for it.`); }
+    if (v === null) { atLeast(2); say(`There is no measured cost for ${subscriptFormula(a.label)} ${kind === 'gauche' ? 'beside' : 'and'} ${subscriptFormula(b.label)}${kind === 'gauche' ? '' : ' both axial on the same side'}, so nothing is added for it.`); }
     else { atLeast(1); say(kind === 'gauche' ? 'Neighboring groups touch, so the sum uses a gauche cost as well as A-values.' : 'The sum uses a 1,3-diaxial cost as well as A-values.'); }
   }
   if (g.filter((x) => isPolar(x.key)).length > 1) { atLeast(2); say('Two polar groups attract or repel each other, and the balance changes with the solvent.'); }
+  if (missing.length) { atLeast(2); say(`There is no published A-value for ${missing.map(subscriptFormula).join(', ')}.`); }
   const total = [0, 1].map((c) => rows.reduce((s, x) => s + (x.cost[c] ?? 0), 0)) as [number, number];
   const equal = sameChairs(r);
   const twist = !missing.length && Math.min(...total) > NEAR_TWIST;

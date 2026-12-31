@@ -7951,3 +7951,7 @@ button.chairs-card:hover { border-color: var(--accent); background: #fff; }
 #chair-section h2 { display: flex; align-items: center; }
 #chair-section .an-close { margin-left: auto; padding: 0 6px; border: 0; background: transparent; font-size: var(--fs-lg); line-height: 1; color: var(--muted); }
 .an-chairs { height: auto; padding: 0 5px; font-size: var(--fs-xs); }
+html.touch-ui :is(.chairs-bar :is(button, select), .chairs-says button, .chairs-pics button, .an-chairs) { height: 32px; }
+html.touch-ui .chairs-t input { height: 28px; }
+html.touch-ui .chairs .chairs-see { min-height: 28px; }
+html.touch-ui .chairs .cc-pick { stroke-width: 20; }

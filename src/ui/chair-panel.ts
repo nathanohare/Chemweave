@@ -4,9 +4,10 @@
 
 import type { Doc } from '../model';
 import { DEFAULT_CHAIR_PREFS, COLDEST, HOTTEST, MOST_COST, type ChairPrefs } from '../chem/chair-prefs';
-import { chairRings, chairWork, cite, isAxial, labelPieces, percent, plusMinus, readChair, shareOf, type ChairRing, type ChairWork, type CostRow } from '../chem/chair-energy';
+import { chairRings, chairWork, cite, isAxial, labelPieces, percent, plusMinus, readChair, ringId, shareOf, type ChairRing, type ChairWork, type CostRow } from '../chem/chair-energy';
 import { firstBond, pairsDown, seenDown, viewOf, type RingBond, type SeenPair, type ViewSub } from '../chem/chair-view';
 import { chairSvg, esc, firstChair, type ChairLook } from './chair-svg';
+import { subscriptFormula } from '../chem/lab-calc';
 import { conformerEnergyUnit, fromKcal } from '../energy-unit';
 import { FloatBox } from './float-box';
 import { closeOutside } from './popup-menu';
@@ -22,8 +23,12 @@ export interface ChairPanelHooks {
   /** The drawing, or null where there is none (a sheet of cells). */
   doc(): Doc | null;
   selected(): ReadonlySet<number>;
+  /** With nothing selected: the structure last drawn on, if any. */
+  last(): number | null;
   prefs: ChairPrefs;
   save(): void;
+  /** The Analysis line may read differently now. */
+  told(): void;
   /** R or S of an atom, where it is worked out. */
   rs(atom: number): string | undefined;
   insert(ring: ChairRing, what: ChairInsert, chairs: { order: [number, number]; work: ChairWork; celsius: number; seen: ChairSeen }): void;
@@ -56,9 +61,9 @@ type Reading = { chair: ChairRing; rings: number[][]; at: number } | { why: stri
 export class ChairPanel {
   private body = document.createElement('div');
   private float: FloatBox | null = null;
-  /** The ring chosen of several, and the relation chosen where the drawing gives none, each by the ring's atoms. */
+  /** The ring chosen of several (ringId), and the relation chosen where the drawing gives none: for that drawing, ring and groups only. */
   private chosen = '';
-  private relation = new Map<string, 'cis' | 'trans'>();
+  private relation = new WeakMap<Doc, Map<string, 'cis' | 'trans'>>();
   private practice = false;
   /** In Practice: 0 or 1, the chair chosen (as shown, A or B), 2 for equal energy; null before that. */
   private guess: number | null = null;
@@ -70,6 +75,7 @@ export class ChairPanel {
   private said: (string | undefined)[] = [];
   private pointed = '';
   private ringKey = '';
+  private ringAt = '';
   private now: { chair: ChairRing; work: ChairWork; order: [number, number] } | null = null;
   private drawnKey = '';
   private timer = 0;
@@ -114,9 +120,17 @@ export class ChairPanel {
 
   private setOpen(on: boolean): void {
     this.section.hidden = !on;
+    if (!on && this.practice) { this.practice = false; this.hooks.told(); }
     if (this.hooks.prefs.open === on) return;
     this.hooks.prefs.open = on;
     this.hooks.save();
+  }
+
+  /** Open on the ring in these atoms (a structure's line in Analysis). */
+  show(of: ReadonlySet<number>): void {
+    const doc = this.hooks.doc(), got = doc && this.read(doc, chairRings(doc, of));
+    if (got && got.rings.length) this.chosen = ringId(got.rings[got.at]);
+    this.open();
   }
 
   /** Into a wide window of its own, or back to the Side Panel. */
@@ -148,6 +162,7 @@ export class ChairPanel {
 
   /** The settings were read (as the program starts, or from another window). */
   settingsRead(): void {
+    this.drawnKey = '';
     if (this.expanded) this.refresh();
     else { this.section.hidden = !this.hooks.prefs.open; this.refreshSoon(); }
   }
@@ -159,12 +174,28 @@ export class ChairPanel {
     this.timer = window.setTimeout(() => this.refresh(), 60);
   }
 
-  private read(doc: Doc | null, atoms = this.hooks.selected()): Reading {
-    const rings = doc ? chairRings(doc, atoms) : [];
+  /** The rings to choose from: the selection's; with nothing selected, those last drawn on, else any in the drawing. */
+  private rings(doc: Doc): number[][] {
+    const on = this.hooks.selected();
+    if (on.size) return chairRings(doc, on);
+    const last = this.hooks.last(), near = last === null ? [] : chairRings(doc, new Set([last]));
+    return near.length ? near : chairRings(doc, new Set(doc.atoms.keys()));
+  }
+
+  /** What a cis or trans answer is kept for: these atoms with these groups. */
+  private question(r: ChairRing): string { return JSON.stringify([ringId(r.atoms), r.groups.map((g) => [g.at, g.id, g.key]).sort((p, q) => Number(p[0]) - Number(q[0]))]); }
+
+  private read(doc: Doc | null, rings = doc ? this.rings(doc) : []): Reading {
     if (!doc || !rings.length) return { why: 'Select a cyclohexane ring, or a structure that has one.', rings: [], at: 0 };
-    const at = Math.max(0, rings.findIndex((r) => r.join() === this.chosen)), key = rings[at].join();
-    const got = readChair(doc, rings[at], this.relation.get(key) ?? null);
-    return { ...got, rings, at };
+    let at = rings.findIndex((r) => ringId(r) === this.chosen), got = at < 0 ? null : readChair(doc, rings[at]);
+    // (the first one there are chairs for: a piperidine beside it says nothing of the cyclohexane)
+    for (let i = 0; at < 0 && i < rings.length; i++) { const x = readChair(doc, rings[i]); if ('chair' in x) { at = i; got = x; } else got ??= x; }
+    at = Math.max(0, at);
+    if (got && 'chair' in got && got.chair.unknown?.pair) {
+      const said = this.relation.get(doc)?.get(this.question(got.chair));
+      if (said) got = readChair(doc, rings[at], said);
+    }
+    return { ...got!, rings, at };
   }
 
   private workOf(chair: ChairRing): ChairWork {
@@ -174,7 +205,7 @@ export class ChairPanel {
 
   /** The line in Analysis: how the more stable chair of the ring in these atoms stands, as HTML; null when there is no ring it can say this of. */
   summary(of: ReadonlySet<number>): string | null {
-    const got = this.read(this.hooks.doc(), of);
+    const doc = this.hooks.doc(), got = this.read(doc, doc ? chairRings(doc, of) : []);
     if (!('chair' in got) || !got.chair.groups.length || got.chair.unknown) return null;
     const r = got.chair, w = this.workOf(r);
     if (this.practice && this.guess === null) return 'Practice';
@@ -183,7 +214,7 @@ export class ChairPanel {
     if (Math.abs(w.diff) < 0.005) return 'equal energy';
     const win = w.diff > 0 ? 1 : 0;
     const side = (ax: boolean) => { const g = r.groups.filter((x) => isAxial(win, x.pos, x.up) === ax); return g.length ? `${g.length > 2 ? g.length : g.map((x) => html(x.label)).join(', ')} ${ax ? 'axial' : 'equatorial'}` : ''; };
-    return `${[side(true), side(false)].filter(Boolean).join('; ')}, ${esc(percent(shareOf(Math.abs(w.diff), this.hooks.prefs.celsius)))}`;
+    return `${[side(true), side(false)].filter(Boolean).join('; ')}, ${esc(percent(shareOf(Math.abs(w.diff), this.hooks.prefs.celsius)))}${w.measured || w.confidence !== 'low' ? '' : ' (low confidence)'}`;
   }
 
   refresh(again = false): void {
@@ -193,9 +224,11 @@ export class ChairPanel {
     const rs = new Map<number, string>();
     if ('chair' in got) for (const g of got.chair.groups) { const s = this.hooks.rs(g.at); if (s) rs.set(g.pos, s); }
     // (a new structure is a new question)
-    const ring = 'chair' in got ? JSON.stringify([got.chair.atoms, got.chair.groups.map((g) => [g.pos, g.key, g.up])]) : got.why;
+    const ring = 'chair' in got ? JSON.stringify([got.chair.atoms, got.chair.groups.map((g) => [g.id, g.pos, g.key, g.label, g.up]), got.chair.relation]) : got.why;
+    const where = 'chair' in got ? got.chair.atoms.join() : '';
+    if (where && where !== this.ringAt) { this.ringAt = where; this.seen = null; }
     if (ring !== this.ringKey) { this.ringKey = ring; this.guess = null; this.said = []; this.mark = []; }
-    if ('chair' in got) this.follow(got.chair);
+    if ('chair' in got) this.follow(got.chair); else this.pointed = '';
     const key = JSON.stringify([ring, 'chair' in got && [got.chair.drawn, got.chair.loc, got.chair.unknown], [...rs], got.rings, got.at, wide, p, conformerEnergyUnit(), this.practice, this.guess, this.newman && [this.seen, this.mark, this.said]]);
     if (key === this.drawnKey && !again) return;
     this.drawnKey = key;
@@ -222,10 +255,10 @@ export class ChairPanel {
     this.said = [];
   }
 
-  /** The pair of groups the projection of a chair is about: the ones asked for, else the first. */
+  /** The pair the projection of a chair is about: the two groups asked for, or the one asked for and the ring; else the first. */
   private pairOf(r: ChairRing, chair: number): SeenPair | undefined {
     if (!this.seen || this.seen.whole) return undefined;
-    const pairs = pairsDown(r, chair, this.seen), has = (p: SeenPair) => this.mark.every((g) => p.front.group === g || p.back.group === g);
+    const pairs = pairsDown(r, chair, this.seen), has = (p: SeenPair) => this.mark.every((g) => p.front.group === g || p.back.group === g) && (this.mark.length !== 1 || p.front.kind === 'ring' || p.back.kind === 'ring');
     return pairs.find(has) ?? pairs[0];
   }
 
@@ -244,6 +277,7 @@ export class ChairPanel {
     const ways = [1, 2, 3, 4, 5, 6].flatMap((n) => { const f = r.loc.indexOf(n); return [(f + 1) % 6, (f + 5) % 6].sort((p, q) => r.loc[p] - r.loc[q]).map((b) => ({ f, b })); });
     const says = (k: number): string => {
       if (v.whole) {
+        if (this.practice && this.guess === null) return 'What is 1,3-diaxial here?';
         const { front } = seenDown(r, order[k], v), g = front.find((s) => s.kind === 'ax')!, across = r.groups.findIndex((x) => x.pos === (2 * front.find((s) => s.kind === 'ring')!.to! - v.f + 6) % 6 && isAxial(order[k], x.pos, x.up));
         const two = [name(g), across < 0 ? 'H' : html(r.groups[across].label)];
         return two.every((x) => x === 'H') ? 'H/H axial in front' : `${two.join('/')} 1,3-diaxial`;
@@ -295,6 +329,7 @@ export class ChairPanel {
     const bar = `<div class="chairs-bar"><button type="button" data-at="options" aria-haspopup="dialog">Options ▾</button><button type="button" data-at="insert" aria-haspopup="menu">Insert ▾</button>`
       + `<button type="button" data-at="newman" aria-pressed="${this.newman}" title="Shows each chair’s Newman projection down one of its bonds">Newman</button>`
       + `<label title="Hides the energies until you choose the more stable chair"><input type="checkbox" data-at="practice"${this.practice ? ' checked' : ''}> Practice</label>`
+      + (r.relation ? `<select data-at="relation" aria-label="Cis or trans" title="The drawing doesn’t show which it is. Add wedges to it to say so."><option value="cis"${r.relation === 'cis' ? ' selected' : ''}>Cis</option><option value="trans"${r.relation === 'trans' ? ' selected' : ''}>Trans</option></select>` : '')
       + (w.solvents.length ? `<select data-at="solvent" aria-label="Solvent" title="Solvent">${w.solvents.map((s) => `<option${s === w.solvent ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select>` : '')
       + (wide ? '' : `<button type="button" class="chairs-out" data-at="expand" title="Expand into a wide window" aria-label="Expand">${EXPAND}</button>`) + '</div>';
     return bar + `<div class="chairs-cards">${card(0)}${wide ? '<span class="chairs-flip" aria-hidden="true">⇌</span>' : ''}${card(1)}</div>${this.newman ? this.projections(r, order) : ''}${this.verdict(w, win, even, hide)}`
@@ -319,10 +354,10 @@ export class ChairPanel {
   }
 
   private rowTip(r: ChairRing, row: CostRow): string {
-    const [i, j] = row.of, a = r.groups[i].label, from = row.src ? ` ${cite(row.src)}` : '', typed = Object.prototype.hasOwnProperty.call(this.hooks.prefs.own, row.key) ? ' This is a custom value.' : '';
-    const what = row.kind === 'axial' ? `The A-value of ${a}: what it costs axial, against the hydrogens on its side of the ring. Down either bond beside it, it is gauche to the ring; equatorial, it is anti.${a === 'CH3' ? ' Each of the two is a gauche butane, worth half of the A-value.' : ''}${row.src ? '' : ' There is no published value here for it.'}`
-      : row.kind === 'gauche' ? `${a} and ${r.groups[j].label} are 60° apart and touch.${row.src ? '' : ' Nobody has measured what that costs, so nothing is added.'}`
-      : `${a} and ${r.groups[j].label} are both axial on the same side, which costs more than their two A-values.${row.src ? '' : ' There is no measured value for these two, so nothing is added.'}`;
+    const [i, j] = row.of, a = subscriptFormula(r.groups[i].label), b = j === undefined ? '' : subscriptFormula(r.groups[j].label), from = row.src ? ` ${cite(row.src)}` : '', typed = Object.prototype.hasOwnProperty.call(this.hooks.prefs.own, row.key) ? ' This is a custom value.' : '';
+    const what = row.kind === 'axial' ? `The A-value of ${a}: what it costs axial, against the hydrogens on its side of the ring. Down either bond beside it, it is gauche to the ring; equatorial, it is anti.${a === 'CH₃' ? ' Each of the two is a gauche butane, worth half of the A-value.' : ''}${row.src ? '' : ' There is no published value here for it.'}`
+      : row.kind === 'gauche' ? `${a} and ${b} are 60° apart and touch.${row.src ? '' : ' Nobody has measured what that costs, so nothing is added.'}`
+      : `${a} and ${b} are both axial on the same side, which costs more than their two A-values.${row.src ? '' : ' There is no measured value for these two, so nothing is added.'}`;
     return what + typed + from;
   }
 
@@ -336,10 +371,10 @@ export class ChairPanel {
       return `<td class="num"><input data-at="v${n}${k}" data-key="${esc(x.key)}" inputmode="decimal" autocomplete="off" class="${v === null ? 'none' : Object.prototype.hasOwnProperty.call(own, x.key) ? 'own' : ''}" value="${v === null ? '' : energy(v)}" placeholder="?" aria-label="${label}"></td>`;
     };
     const m = w.measured, md = m ? (order[1] === 1 ? m.diff : -m.diff) : 0;
-    return `<table class="chairs-t"><thead><tr><th>Cost, ${unit} ${tip('What each chair costs compared with every group equatorial and apart. Point at a row to see it on the chairs. Type over a value to change it.')}</th><th class="num">A</th><th class="num">B</th></tr></thead><tbody>`
+    return `<table class="chairs-t"><thead><tr><th>Cost, ${unit} ${tip('What each chair costs compared with every group equatorial and apart. Point at a row to see it on the chairs. Type over a value to change it, for every structure; empty it to go back to the published one.')}</th><th class="num">A</th><th class="num">B</th></tr></thead><tbody>`
       + w.rows.map((x, n) => `<tr data-hl="${x.of.join(' ')}"><td><button type="button" class="chairs-see" data-at="see${n}" title="Show this in a Newman projection">${name(x)}</button> ${tip(this.rowTip(r, x))}</td>${cell(x, n, 0)}${cell(x, n, 1)}</tr>`).join('')
       + `<tr class="chairs-sum"><td>Sum ${m ? this.chip(w) : ''}</td>${order.map((c) => `<td class="num">${w.missing.length && w.rows.some((x) => x.kind === 'axial' && x.cost[c] === null) ? '?' : energy(w.total[c])}</td>`).join('')}</tr>`
-      + (m ? `<tr class="chairs-m"><td>Measured${m.in ? ` in ${esc(m.in)}` : ''} ${tip(`${m.note} ${cite(m.src)}${m.pm ? ` The paper gives ±${m.pm} kcal/mol.` : ''}${w.disagrees ? ' The sum favors the other chair here, so the measured value is used.' : ''}`)}</td><td class="num">${energy(Math.max(0, md))}</td><td class="num">${energy(Math.max(0, -md))}</td></tr>` : '')
+      + (m ? `<tr class="chairs-m"><td>Measured${m.in ? ` in ${esc(m.in)}` : ''} ${tip(`${m.note} ${cite(m.src)}${` The percentages take it to be the same at ${this.hooks.prefs.celsius} °C.`}${m.pm ? ` The paper gives ±${m.pm} kcal/mol.` : ''}${w.disagrees ? ' The sum favors the other chair here, so the measured value is used.' : ''}`)}</td><td class="num">${energy(Math.max(0, md))}</td><td class="num">${energy(Math.max(0, -md))}</td></tr>` : '')
       + '</tbody></table>';
   }
 
@@ -364,22 +399,35 @@ export class ChairPanel {
     const p = this.hooks.prefs;
     if (t instanceof HTMLSelectElement) {
       if (t.dataset.at === 'bond') { const [f, b] = t.value.split(',').map(Number); this.look({ f, b, whole: !!this.seen?.whole }); }
-      else if (t.dataset.at === 'solvent') { p.solvent = t.value; this.hooks.save(); } else {
-        const doc = this.hooks.doc();
-        this.chosen = (doc ? chairRings(doc, this.hooks.selected())[Number(t.value)] : undefined)?.join() ?? '';
+      else if (t.dataset.at === 'solvent') { p.solvent = t.value; this.hooks.save(); }
+      else if (t.dataset.at === 'relation') this.say(t.value === 'cis' ? 'cis' : 'trans');
+      else {
+        const doc = this.hooks.doc(), ring = doc ? this.rings(doc)[Number(t.value)] : undefined;
+        this.chosen = ring ? ringId(ring) : '';
         this.guess = null;
+        this.hooks.told();
       }
-    } else if (t instanceof HTMLInputElement && t.dataset.at === 'practice') { this.practice = t.checked; this.guess = null; }
+    } else if (t instanceof HTMLInputElement && t.dataset.at === 'practice') { this.practice = t.checked; this.guess = null; this.said = []; this.hooks.told(); }
     else if (t instanceof HTMLInputElement && t.dataset.at === 'whole' && this.seen) this.look({ ...this.seen, whole: t.checked });
     else if (t instanceof HTMLInputElement && t.dataset.key) this.type(t, t.dataset.key);
     this.refresh(true);
+  }
+
+  /** The ring shown is cis or trans, as the reader says. */
+  private say(is: 'cis' | 'trans'): void {
+    const doc = this.hooks.doc(), got = this.read(doc);
+    if (!doc || !('chair' in got)) return;
+    const said = this.relation.get(doc) ?? new Map<string, 'cis' | 'trans'>();
+    this.relation.set(doc, said.set(this.question(got.chair), is));
+    this.guess = null;
+    this.hooks.told();
   }
 
   /** A value typed over a published one; emptied, the published one comes back. */
   private type(t: HTMLInputElement, key: string): void {
     const own = this.hooks.prefs.own, text = t.value.trim().replace(/−/g, '-').replace(',', '.'), v = Number(text) / fromKcal(1, conformerEnergyUnit());
     if (!text) delete own[key];
-    else if (Number.isFinite(v) && Math.abs(v) <= MOST_COST) own[key] = v;
+    else if (/^-?(?:\d+\.?\d*|\.\d+)$/.test(text) && Math.abs(v) <= MOST_COST) own[key] = v;
     else return;
     this.hooks.save();
   }
@@ -403,18 +451,16 @@ export class ChairPanel {
       this.refresh(true);
     }
     else if (at === 'cis' || at === 'trans') {
-      const doc = this.hooks.doc(), rings = doc ? chairRings(doc, this.hooks.selected()) : [];
-      const ring = rings.find((r) => r.join() === this.chosen) ?? rings[0];
-      if (ring) this.relation.set(ring.join(), at);
+      this.say(at);
       this.refresh(true);
-    } else if (at.startsWith('guess')) { this.guess = Number(at.slice(5)); this.refresh(true); }
+    } else if (at.startsWith('guess')) { this.guess = Number(at.slice(5)); this.hooks.told(); this.refresh(true); }
   }
 
   private insertMenu(b: HTMLElement): void {
     const now = this.now, r = b.getBoundingClientRect();
     if (!now) return;
     const put = (what: ChairInsert) => () => this.hooks.insert(now.chair, what, { order: now.order, work: now.work, celsius: this.hooks.prefs.celsius, seen: this.seen ?? { ...firstBond(now.chair), whole: false } });
-    const none = now.work.diff === null ? 'One of the groups has no A-value' : '', even = none || (Math.abs(now.work.diff!) < 0.005 ? 'The two chairs have equal energy' : '');
+    const none = this.practice && this.guess === null ? 'Choose the more stable chair first' : now.work.diff === null ? 'One of the groups has no A-value' : '', even = none || (Math.abs(now.work.diff!) < 0.005 ? 'The two chairs have equal energy' : '');
     showContextMenu(r.left, r.bottom + 2, [
       { label: 'Both Chairs with Energies', run: put('energies'), disabled: !!none, title: none || 'Adds both chairs with an equilibrium arrow, and the share of each' },
       { label: 'Both Chairs', run: put('both'), title: 'Adds both chairs with an equilibrium arrow' },
