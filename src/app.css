@@ -2366,8 +2366,6 @@ body:not(.mode-window) .rb-tabs > .si-mode-info:hover, body:not(.mode-window) .r
 @media (max-width: 560px) { .cr-tpl-grid { grid-template-columns: 1fr; } }
 .cr-file-warnings { padding: 6px 10px 8px; max-width: 380px; }
 .cr-file-warnings h2 { margin: 0 0 6px; font-size: var(--fs-sm); text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
-.cr-file-warnings .warn-list { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; }
-.cr-file-warnings .warn-list > li { display: contents; }
 .cr-file-warnings .w-where { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .cr-file-warnings p { margin: 8px 0 0; }
 .cr-body-end { margin-left: auto; display: flex; align-items: center; padding: 0 4px 0 12px; flex: none; }
