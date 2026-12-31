@@ -39,28 +39,28 @@ export interface Mapping {
 export class MappingError extends Error {}
 
 /**
- * The pairing that carries the most bonds; of those that carry as many, the one that changes the fewest atoms (changedAt:
- * the new group goes where the old one was, however the ring is turned), then the one that moves the
- * atoms least (a symmetric structure paired either way round). The one that pairs more atoms wins
- * when its atoms are about as close to their places as the other's (a lone ion carries no bond,
- * and a pairing that leaves it out would move less for having less to move), not when it gets
- * there by putting atoms far from where they were drawn. No end atom becomes one of another element (ofOneElement).
+ * The pairing that carries the most bonds; of those that carry as many, the one that changes the fewest atoms of the two
+ * structures: those that lose or gain a neighbor (changedAt) and those with no partner. The new group goes where the old one
+ * was, however the ring is turned, and a lone ion, which carries no bond, still has its partner. Where that comes out even, the one that
+ * changes fewer of the atoms it pairs (an atom that comes in, not two ring carbons that trade places), then the one that moves them least (a symmetric structure paired
+ * either way round). Of two that pair different numbers of atoms, one whose atoms are on average half a bond or more farther from their
+ * places loses, whatever it changes. No end atom becomes one of another element (ofOneElement).
  */
 export function bestPairing(A: MScene, B: MScene, found: NodeMap[], forced: NodeMap = new Map()): NodeMap {
   let pick: NodeMap = new Map();
-  let best = -1, bestAt = Infinity, bestMove = Infinity, bestRms = 0;
+  let best = -1, bestAll = Infinity, bestAt = Infinity, bestMove = Infinity, bestRms = 0;
   // how far off an atom may be, on average, for a pairing of more atoms to count as no worse: half a bond
   const lens = [...A.bonds.values()].map((b) => { const p = A.nodes.get(b.b)?.p, q = A.nodes.get(b.e)?.p; return p && q ? Math.hypot(p.x - q.x, p.y - q.y) : 0; }).filter((l) => l > 0);
   const comparable = 0.5 * (lens.length ? lens.reduce((s, l) => s + l, 0) / lens.length : 30);
-  for (const all of found) {
-    const c = ofOneElement(A, B, all, forced);
+  for (const one of found) {
+    const c = ofOneElement(A, B, one, forced);
     if (!c.size) continue;
     const n = matchBonds(A, B, c).size;
     if (n < best) continue;
-    const move = motion(A, B, c), at = changedAt(A, B, c);
-    const rms = Math.sqrt(move / c.size);
-    const take = n > best || (c.size === pick.size ? at < bestAt || (at === bestAt && move < bestMove - 1e-6) : c.size > pick.size ? rms <= bestRms + comparable : bestRms > rms + comparable);
-    if (take) { best = n; pick = c; bestAt = at; bestMove = move; bestRms = rms; }
+    const move = motion(A, B, c), rms = Math.sqrt(move / c.size), at = changedAt(A, B, c), all = at + A.nodes.size + B.nodes.size - 2 * c.size;
+    const farther = c.size === pick.size ? 0 : rms > bestRms + comparable ? 1 : bestRms > rms + comparable ? -1 : 0;
+    const take = n > best || (farther || all - bestAll || at - bestAt || move - bestMove + 1e-6) < 0;
+    if (take) { best = n; pick = c; bestAll = all; bestAt = at; bestMove = move; bestRms = rms; }
   }
   return pick;
 }

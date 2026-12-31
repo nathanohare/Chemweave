@@ -7,6 +7,7 @@
 // the usual electron bookkeeping (formal charge = valence electrons − non-bonding electrons −
 // bonds), so they don't depend on how the arrows look.
 
+import { pushAll } from '../io/min-max';
 import { nudgeOver } from './atom-place';
 import type { Arrow, Atom, Bond, Doc, Shape } from '../model';
 import { PARTIAL, Doc as Drawing, isMetalAtom, isWedge, outsideValence, turnedOverWedge } from '../model';
@@ -550,22 +551,30 @@ function pairOf(doc: Doc, e: PushEnd): [number, number] {
 /** Whether an atom has a double or triple bond. */
 const inDouble = (doc: Doc, id: number): boolean => (doc.adj.get(id) ?? []).some((x) => doc.bonds.get(x)!.order >= 2);
 
-/**
- * The lines from a metal to these atoms, all that is left of a diene or a ring drawn so: partial bonds where they are no longer to three
- * atoms or more in a row, as they would take the place of hydrogens (splitHapto). None to the far end of an allene, in the double bond that is left.
- */
-function besideLeft(out: Doc, metal: number, atoms: readonly number[]): void {
-  const still = new Set(lineLigands(out, [metal], out.atoms).flatMap((l) => l.atoms));
-  if (atoms.length === 1 && inDouble(out, atoms[0])) { const b = out.bondBetween(atoms[0], metal); if (b?.order === 1) out.removeBond(b.id); }
-  if (atoms.length > 1) for (const x of atoms) { const b = out.bondBetween(x, metal); if (b?.order === 1 && !still.has(x)) out.updateBond(b.id, { order: PARTIAL }); }
-}
+/** The hydrogens of a plain atom as a drawing has them; none for a label, which writes its own. */
+const plainH = (d: Doc, id: number): number => { const a = d.atoms.get(id); return a && !a.label && hasImplicitH(a.z) ? implicitHydrogens(a.z, d.valenceSum(id), a.charge) : 0; };
 
 /**
- * What is left of an allyl or a longer chain drawn with 1½ bonds when a metal, that had the atoms `held`, no longer has those `gone`: the
- * bonds to these are single, and an even number of atoms left beside one another are an alkene, a diene and so on. An alkene is on the metal by
- * partial bonds, as besideLeft has them. A ring of such bonds is left to its Kekulé form, and one with an O or N the metal had by its ends alone (a carboxylate) as drawn.
+ * The lines from a metal to these atoms, all that is left of an allyl, a diene or a ring drawn so, where they are no longer to three
+ * atoms or more in a row: each keeps the hydrogens it had in the drawing `was`. A single bond where that leaves them (the ends of an allyl attacked
+ * in the middle, a metallacyclobutane), else a partial one, which takes the place of none (an alkene). None to the far end of an allene, in the double bond that is left.
  */
-function chainLeft(out: Doc, metal: number, held: ReadonlySet<number>, gone: ReadonlySet<number>): void {
+function besideLeft(was: Doc, out: Doc, metal: number, atoms: readonly number[]): void {
+  const still = new Set(lineLigands(out, [metal], out.atoms).flatMap((l) => l.atoms));
+  if (atoms.length === 1 && inDouble(out, atoms[0])) { const b = out.bondBetween(atoms[0], metal); if (b?.order === 1) out.removeBond(b.id); }
+  if (atoms.length > 1) for (const x of atoms) { const b = out.bondBetween(x, metal); if (b?.order === 1 && !still.has(x) && plainH(out, x) !== plainH(was, x)) out.updateBond(b.id, { order: PARTIAL }); }
+}
+
+/** What is said where an atom of a metal's ligand would have more or fewer hydrogens than it had, or a ligand can be read more than one way: nothing is drawn then. */
+export const LIGAND_UNDRAWN = 'These arrows would change the hydrogens on the metal\'s ligand, which no arrow moves. Where a double bond gives way, start the arrow at the double bond. Draw a line from the metal to each atom that it holds.';
+
+/**
+ * What is left of an allyl or a longer chain drawn with 1½ bonds when a metal that had the atoms `held` no longer has those `gone`: the
+ * bonds to these are single, and an even number of atoms left beside one another are an alkene, a diene and so on. A ring of such bonds is left
+ * to its Kekulé form. Returns the carbons of a chain that the metal has only some of, which could be read more than one way: it stays as drawn, and so does a carboxylate.
+ */
+function chainLeft(out: Doc, held: ReadonlySet<number>, gone: ReadonlySet<number>): number[] {
+  const unread: number[] = [];
   const half = (id: number) => (out.adj.get(id) ?? []).map((x) => out.bonds.get(x)!).filter((b) => b.order === 1.5);
   const over = (id: number, b: Bond) => (b.a1 === id ? b.a2 : b.a1);
   const done = new Set<number>();
@@ -574,8 +583,9 @@ function chainLeft(out: Doc, metal: number, held: ReadonlySet<number>, gone: Rea
     const chain = [start], bonds = new Set<Bond>();
     done.add(start);
     for (const x of chain) for (const b of half(x)) { bonds.add(b); const o = over(x, b); if (!done.has(o)) { done.add(o); chain.push(o); } }
-    if (bonds.size !== chain.length - 1 || !(chain.every((x) => held.has(x)) || chain.every((x) => out.atoms.get(x)!.z === 6))) continue;
-    for (const b of bonds) if (gone.has(b.a1) || gone.has(b.a2)) out.updateBond(b.id, { order: 1 });
+    if (bonds.size !== chain.length - 1) continue;
+    if (!chain.every((x) => held.has(x))) { if (chain.every((x) => out.atoms.get(x)!.z === 6)) pushAll(unread, chain); continue; }
+    for (const b of bonds) if (gone.has(b.a1) || gone.has(b.a2)) out.updateBond(b.id, { order: 1, display: 'solid' });
     // each piece that is left, from an end of it
     const seen = new Set(gone);
     for (const end of chain) {
@@ -584,10 +594,10 @@ function chainLeft(out: Doc, metal: number, held: ReadonlySet<number>, gone: Rea
       seen.add(end);
       for (const x of row) for (const b of half(x)) { const o = over(x, b); if (!seen.has(o)) { seen.add(o); row.push(o); between.push(b); } }
       if (row.length % 2 || row.some((x) => half(x).length > 2)) continue;
-      between.forEach((b, k) => out.updateBond(b.id, { order: k % 2 ? 1 : 2 }));
-      if (row.length === 2 && row.some((x) => out.bondBetween(x, metal))) for (const x of row) { const b = out.bondBetween(x, metal); if (!b) out.addBond(x, metal, PARTIAL); else if (b.order === 1) out.updateBond(b.id, { order: PARTIAL }); }
+      between.forEach((b, k) => out.updateBond(b.id, { order: k % 2 ? 1 : 2, display: 'solid' }));
     }
   }
+  return unread;
 }
 
 /**
@@ -595,7 +605,7 @@ function chainLeft(out: Doc, metal: number, held: ReadonlySet<number>, gone: Rea
  * double bond, which is on the metal with the carbon that is now bonded to it, an allyl drawn with a line to each carbon. An allyl has its other end, which is on the metal by a single bond of its own, with the charge or the
  * unpaired electron it was drawn with in that bond.
  */
-function leaveMiddle(out: Doc, id: number, gone: ReadonlySet<number>): void {
+function leaveMiddle(was: Doc, out: Doc, id: number, gone: ReadonlySet<number>): void {
   const c = out.atoms.get(id)!, rest = c.multi!.filter((x) => !gone.has(x) && out.atoms.has(x));
   const metals = out.neighbors(id).filter(isMetalAtom);
   if (rest.length > 1) {
@@ -603,7 +613,7 @@ function leaveMiddle(out: Doc, id: number, gone: ReadonlySet<number>): void {
     if (!held) { out.updateAtom(id, { multi: rest }); return; }
     out.removeAtom(id);
     for (const x of rest) if (!out.bondBetween(x, metals[0].id)) out.addBond(x, metals[0].id, 1, held.display === 'dative' ? 'solid' : held.display);
-    besideLeft(out, metals[0].id, rest);
+    besideLeft(was, out, metals[0].id, rest);
     return;
   }
   out.removeAtom(id);
@@ -826,19 +836,20 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
     for (const [c, { gone, metals }] of reading.unheld) {
       if (!out.atoms.has(c)) continue;
       for (const m of metals) { const b = out.bondBetween(c, m); if (b) out.removeBond(b.id); }
-      if (!out.degree(c)) out.removeAtom(c); else if (gone.size) leaveMiddle(out, c, gone);
+      if (!out.degree(c)) out.removeAtom(c); else if (gone.size) leaveMiddle(doc, out, c, gone);
     }
     // (and what is left of one drawn with a line to each atom, whether a line went with the bond that slipped or an arrow took it)
     const off = (id: number, m: number) => reading.slipped.has(key(id, m)) || !out.bondBetween(id, m);
     const metals = new Set([...[...reading.slipped].map(unkey), ...broken].flat().filter((id) => isMetalAtom(doc.atoms.get(id)!)));
+    const undrawn: number[] = [];
     for (const m of metals) {
       const held = new Set(doc.neighbors(m).map((a) => a.id));
-      chainLeft(out, m, held, new Set([...held].filter((id) => out.atoms.has(id) && off(id, m))));
+      pushAll(undrawn, chainLeft(out, held, new Set([...held].filter((id) => out.atoms.has(id) && off(id, m)))));
     }
     for (const l of lineLigands(doc, metals, doc.atoms)) {
       const rest = l.atoms.filter((id) => !off(id, l.metal));
       if (rest.length === l.atoms.length) continue;
-      besideLeft(out, l.metal, rest);
+      besideLeft(doc, out, l.metal, rest);
     }
     // a structure that came away moves off a little, so it looks apart
     const away: { moving: Set<number>; d: Vec }[] = [];
@@ -864,6 +875,11 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       bracketsUnsettled(out);
     }
     if (bracketsUnsettled(out)) reading.issues.push({ level: 'warning', text: BRACKETS_UNSETTLED, arrows: [], atoms: [...touched], bonds: [] });
+
+    // arrows move no hydrogens: where an atom of a ligand that a metal holds by three atoms or more would have others than it had, there is no
+    // product (the two carbons of an alkene drawn with a line to each are read as a metallacycle's, so theirs say nothing)
+    for (const id of doc.atoms.keys()) if (doc.haptoWritten(id) && out.atoms.has(id) && plainH(out, id) !== plainH(doc, id)) undrawn.push(id);
+    if (undrawn.length) reading.issues.push({ level: 'error', text: LIGAND_UNDRAWN, arrows: [], atoms: [...new Set(undrawn)], bonds: [] });
 
     // hydrogens are kept as they were: where the usual valences would now give another number (a
     // carbene, an odd ion), the atom is written out with them

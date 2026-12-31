@@ -15,8 +15,8 @@ import { mapAtoms } from '../src/morph/atom-map';
 
 const noCanvas = { getContext: () => null } as unknown as HTMLCanvasElement;
 const L = 14.4;
-const Z: Record<string, number> = { C: 6, N: 7, O: 8, Cl: 17, Br: 35 };
-/** Groups by ring atom, each a chain from the ring out ('#N' joined by a triple bond, '=O' by a double one). */
+const Z: Record<string, number> = { B: 5, C: 6, N: 7, O: 8, Cl: 17, Br: 35 };
+/** Groups by ring atom, each a chain from the ring out ('#N' joined by a triple bond, '=O' by a double one, '(O' beside the next atom, both on the one before). */
 type Groups = Record<number, string[]>;
 
 /** A six-membered ring with its groups; returns the ring's atoms, in order. */
@@ -27,9 +27,12 @@ function put(doc: Doc, ring: string[], groups: Groups, cx: number, turn: number,
   for (const [k, chain] of Object.entries(groups)) {
     let last = ids[Number(k)];
     chain.forEach((el, j) => {
-      const a = doc.addAtom(...at(Number(k), L * (j + 2)), Z[el.replace(/[=#]/, '')]);
+      // ('(O': turned 60° to one side, and the atom after it to the other)
+      const side = el[0] === '(' ? 1 : chain[j - 1]?.[0] === '(' ? -1 : 0, [bx, by] = at(Number(k), L * (j + (side < 0 ? 0 : 1)));
+      const [ux, uy] = at(Number(k) + side, L);
+      const a = doc.addAtom(bx + ux - cx, by + uy, Z[el.replace(/[=#(]/, '')]);
       doc.addBond(last, a.id, el[0] === '#' ? 3 : el[0] === '=' ? 2 : 1);
-      last = a.id;
+      if (el[0] !== '(') last = a.id;
     });
   }
   return ids;
@@ -39,7 +42,7 @@ const C6 = Array<string>(6).fill('C');
 const WAYS = [false, true].flatMap((flip) => [0, 60, 120, 180, 240, 300, 15, 30, 90].map((turn) => ({ flip, turn })));
 
 /** The ways of drawing the product in which a ring atom with a group in the starting material does not go to its own place. */
-function wrongWays(ring: string[], from: Groups, to: Groups, maps = false): string[] {
+function wrongWays(ring: string[], from: Groups, to: Groups, maps = false, ion?: [number, number]): string[] {
   const wrong: string[] = [];
   withMeasure((t, s) => arialWidth(t, s), () => {
     const r = new Renderer(noCanvas, noCanvas);
@@ -52,7 +55,12 @@ function wrongWays(ring: string[], from: Groups, to: Groups, maps = false): stri
       });
       let partner: (i: number) => boolean;
       if (maps) { const m = mapAtoms(doc, r, { arrow }); partner = (i) => m.numbers.get(a[i]) !== undefined && m.numbers.get(a[i]) === m.numbers.get(b[i]); }
-      else { const m = resolve({}, sceneOf(doc, doc.fragmentOf(a[0]), r), sceneOf(doc, doc.fragmentOf(b[0]), r)).nmap; partner = (i) => m.get(String(a[i])) === String(b[i]); }
+      else {
+        const product = new Set(doc.fragmentOf(b[0]));
+        if (ion) product.add(doc.edit('Draw', () => doc.addAtom(130 + ion[0], ion[1], Z.Br, { charge: -1 }).id));
+        const m = resolve({}, sceneOf(doc, doc.fragmentOf(a[0]), r), sceneOf(doc, product, r)).nmap;
+        partner = (i) => m.get(String(a[i])) === String(b[i]);
+      }
       if (!Object.keys(from).every((k) => partner(Number(k)))) wrong.push(`${turn}°${flip ? ' turned over' : ''}`);
     }
   });
@@ -68,12 +76,21 @@ const CASES: [string, string[], Groups, Groups][] = [
   ['3-bromotoluene to 3-methylphenol', C6, { 0: ['Br'], 2: ['C'] }, { 0: ['O'], 2: ['C'] }],
   ['3-bromopyridine to nicotinonitrile', ['C', 'C', 'N', 'C', 'C', 'C'], { 0: ['Br'] }, { 0: ['C', '#N'] }],
   ['1-bromo-4-chlorobenzene to 4-chlorobenzonitrile', C6, { 0: ['Br'], 3: ['Cl'] }, { 0: ['C', '#N'], 3: ['Cl'] }],
+  // (a boronic acid is oxidized where its boron was: ibid., ch. 19; one of its two O is laid over the phenol's)
+  ['phenylboronic acid to phenol', C6, { 0: ['B', '(O', 'O'] }, { 0: ['O'] }],
+  ['4-methylphenylboronic acid to 4-methylphenol', C6, { 0: ['B', '(O', 'O'], 3: ['C'] }, { 0: ['O'], 3: ['C'] }],
+  ['3-methylphenylboronic acid to 3-methylphenol', C6, { 0: ['B', '(O', 'O'], 2: ['C'] }, { 0: ['O'], 2: ['C'] }],
+  ['4-bromophenylboronic acid to 4-bromophenol', C6, { 0: ['B', '(O', 'O'], 3: ['Br'] }, { 0: ['O'], 3: ['Br'] }],
   ['toluene to 4-bromotoluene', C6, { 0: ['C'] }, { 0: ['C'], 3: ['Br'] }],
 ];
 
 describe('a group replaced on a ring, the product drawn turned or turned over', () => {
   it('Animate Reaction puts the new group on the carbon that lost the old one', () => {
     for (const [name, ring, from, to] of CASES) expect(wrongWays(ring, from, to), name).toEqual([]);
+  });
+  it('also with the leaving ion drawn beside the product', () => {
+    const wrong = [-40, 0, 40].flatMap((x) => [-40, 0, 40].filter((y) => x || y).flatMap((y) => wrongWays(C6, { 0: ['Br'] }, { 0: ['C', '#N'] }, false, [x, y]).map((w) => `${w}, Br⁻ at ${x} ${y}`)));
+    expect(wrong).toEqual([]);
   });
   it('and so does Map Atoms', () => {
     for (const [name, ring, from, to] of CASES) expect(wrongWays(ring, from, to, true), name).toEqual([]);
