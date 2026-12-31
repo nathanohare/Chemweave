@@ -275,3 +275,27 @@ it('has the near lobes of a tilted phenoxide over its bonds, also where they lie
     for (const s of seen(doc)) expect(over(doc, s)).toBe(s.orb!.up![2] * (s.orb!.part % 2 ? -1 : 1) > 0);
   }
 });
+
+it('has the near lobe of a single orbital on a tilted molecule over its bonds, see-through where it lies over a label', () => {
+  for (const kind of ['p', 'sp3'] as const) {
+    const { doc, atoms } = build([{}, {}, {}, {}, {}, {}, { z: 8, charge: -1 }], [[0, 1, 2], [1, 2, 1], [2, 3, 2], [3, 4, 1], [4, 5, 2], [5, 0, 1], [0, 6, 1]], 6);
+    turn(doc, [1, 0, 0], 65);
+    const ids = doc.edit('Orbital', () => putOrbital(doc, spec({ kind, ...(kind === 'sp3' ? { angle: 0, fixed: true, up: [0, -0.8, 0.6] } : {}), size: 16 }), doc.atoms.get(atoms[0])!, atoms[0]));
+    const lobes = () => shapesOf(doc, ids), near = () => lobes().filter((s) => over(doc, s));
+    expect(near()).toHaveLength(1);
+    expect(near()[0].transparency).toBeCloseTo(0.4);
+    // (drawn again with another look, it is no more see-through than that, nor is its other lobe)
+    const again = doc.edit('Look', () => redrawOrbital(doc, lobes(), { ...readOrbital(lobes())!.spec, look: 'colour' }));
+    expect(shapesOf(doc, again).map((s) => s.transparency ?? 0).sort()).toEqual([0, 0.4]);
+    doc.edit('Carbon', () => doc.updateAtom(atoms[6], { z: 6, charge: 0 }));
+    expect(shapesOf(doc, again).some((s) => s.transparency)).toBe(false);
+    expect(shapesOf(doc, again).filter((s) => over(doc, s))).toHaveLength(1);
+    // (how see-through it was made by hand stays)
+    const top = shapesOf(doc, again).find((s) => over(doc, s))!;
+    doc.edit('Transparency', () => doc.updateShape(top.id, { transparency: 0.7 }));
+    doc.edit('Oxygen', () => doc.updateAtom(atoms[6], { z: 8, charge: -1 }));
+    expect(doc.shapes.get(top.id)!.transparency).toBe(0.7);
+    turn(doc, [1, 0, 0], -65);
+    expect(shapesOf(doc, again).some((s) => s.orb!.veil)).toBe(false);
+  }
+});

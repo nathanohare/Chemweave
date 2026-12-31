@@ -467,11 +467,11 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
   MadeLabel: { runs: { v: [{ text: 'OMe', bold: true }] } },
   MorphStep: { pairs: { v: (i) => [[i.a1, i.a3]] }, shifts: { v: (i) => [[i.a1, i.a2, i.a3]] }, slides: { v: (i) => [[[i.a1, i.a2], [i.a3, i.a2]]] } },
   // (directions are unit vectors; the second axis means something only beside the first)
-  OrbitalTag: { style: { v: 'matte' }, face: { v: true }, colours: { v: ['#ff0000', '#0000ff'] }, up: { v: [0, -0.6, 0.8] }, right: { v: [1, 0, 0], with: { up: [0, -0.6, 0.8] } }, pi: { v: { level: 1, c: 0.5 } } },
+  OrbitalTag: { style: { v: 'matte' }, face: { v: true }, veil: { v: true }, colours: { v: ['#ff0000', '#0000ff'] }, up: { v: [0, -0.6, 0.8] }, right: { v: [1, 0, 0], with: { up: [0, -0.6, 0.8] } }, pi: { v: { level: 1, c: 0.5 } } },
   // (nothing of a π system is kept without its energy level and the atom's coefficient)
   PiTag: {
     level: { v: 2, with: { c: 0.5 } }, c: { v: -0.3718, with: { level: 1 } }, side: { v: true, with: { level: 1, c: 0.5 } }, equal: { v: true, with: { level: 1, c: 0.5 } }, part: { v: true, with: { level: 1, c: 0.5 } }, off: { v: true, with: { level: 1, c: 0.5 } }, near: { v: true, with: { level: 1, c: 0.5 } }, scale: { v: [0.7, 1.2], with: { level: 1, c: 0.5, near: true } }, all: { v: 1.3, with: { level: 1, c: 0.5 } }, sigma: { v: true, with: { level: 1, c: 0.5 } }, clear: { v: 0.4, with: { level: 1, c: 0.5 } }, d: { v: -0.5, with: { level: 1, c: 0.5 } },
-    tone: { v: 0.6, with: { level: 1, c: 0.5 } }, center: { v: true, with: { level: 1, c: 0.5 } }, veil: { v: true, with: { level: 1, c: 0.5 } }, rank: { v: 3, with: { level: 1, c: 0.5 } }, cut: { v: 0.4, with: { level: 1, c: 0.5 } }, coef: { v: 'left', with: { level: 1, c: 0.5 } }, mark: { v: true, with: { level: 1, c: 0.5 } }, at: { v: [0.5, -1.2], with: { level: 1, c: 0.5, mark: true } },
+    tone: { v: 0.6, with: { level: 1, c: 0.5 } }, center: { v: true, with: { level: 1, c: 0.5 } }, rank: { v: 3, with: { level: 1, c: 0.5 } }, cut: { v: 0.4, with: { level: 1, c: 0.5 } }, coef: { v: 'left', with: { level: 1, c: 0.5 } }, mark: { v: true, with: { level: 1, c: 0.5 } }, at: { v: [0.5, -1.2], with: { level: 1, c: 0.5, mark: true } },
     sheet: { v: 3, with: { level: 1, c: 0.5 } }, size: { v: 12, with: { level: 1, c: 0.5, sheet: 3, w: 40 } }, w: { v: 40, with: { level: 1, c: 0.5, sheet: 3, size: 12 } },
     e: { v: 2, with: { level: 1, c: 0.5 } }, h: { v: 1.5, with: { level: 1, c: 0.5 } }, k: { v: [[0, 1, 0.8]], with: { level: 1, c: 0.5 } }, electrons: { v: 6, with: { level: 1, c: 0.5 } }, set: { v: 'streitwieser', with: { level: 1, c: 0.5 } },
   },

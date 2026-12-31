@@ -1579,6 +1579,8 @@ export interface OrbitalTag {
   fixed?: boolean;
   /** This part is nearer the reader than the structure, and is drawn over it. */
   front?: boolean;
+  /** Seen in perspective: see-through, for the label it lies over (or, of a π system, as its other lobes are where their saturation is compared). */
+  veil?: boolean;
   /** All of it is drawn behind the structure, wherever its lobes are in space. */
   behind?: boolean;
   /** A p orbital seen in perspective whose lobes are drawn at their full length, facing the viewer, whatever the angle they are seen at (a π system's: PiTag.side). */
@@ -1603,8 +1605,6 @@ export interface PiTag {
   tone?: number;
   /** The lobes start at the middle of their atom, over its label, the near ones see-through; else clear of the label. */
   center?: boolean;
-  /** In perspective: a lobe that is see-through, for the label it lies over (or as the others are, where their saturation is compared). */
-  veil?: boolean;
   /** Its place among the object's lobes from the back to the front, as they were drawn: they are put in order again once another is right, and not for one moved by hand. */
   rank?: number;
   /** Lobes sized by coefficient: those shorter than this share of the largest are left out. */

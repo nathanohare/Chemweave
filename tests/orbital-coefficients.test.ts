@@ -412,7 +412,7 @@ it('starts the lobes at the atom center when asked, the near ones see-through ov
   }
   // (from the edge of the labels again, only those over a label are)
   set(doc, { center: undefined });
-  expect(piParts(doc).filter(shows).every((s) => !s.transparency === !s.orb!.pi!.veil)).toBe(true);
+  expect(piParts(doc).filter(shows).every((s) => !s.transparency === !s.orb!.veil)).toBe(true);
 });
 
 describe('a tilted molecule with labels', () => {
@@ -428,11 +428,11 @@ describe('a tilted molecule with labels', () => {
       expect(lobes.filter((s) => !near(s)).some((s) => s.orb!.front)).toBe(false);
       expect(clear.length).toBeGreaterThan(0);
       expect(clear.length).toBeLessThan(lobes.length / 2);
-      expect(clear.every((s) => near(s) && s.orb!.pi!.veil && Math.abs(s.transparency! - 0.4) < 1e-6)).toBe(true);
+      expect(clear.every((s) => near(s) && s.orb!.veil && Math.abs(s.transparency! - 0.4) < 1e-6)).toBe(true);
       // (the labels gone, there is nothing to read under them)
       doc.edit('Carbon', () => { for (const i of [6, 7, 8]) doc.updateAtom(atoms[i], { z: 6, charge: 0 }); });
       const after = piParts(doc).filter(shows);
-      expect(after.some((s) => s.transparency || s.orb!.pi!.veil)).toBe(false);
+      expect(after.some((s) => s.transparency || s.orb!.veil)).toBe(false);
       expect(after.filter(near).every((s) => s.orb!.front)).toBe(true);
     }
   });

@@ -2,4 +2,4 @@ Added: Canvas: π Molecular Orbitals with Size by Coefficient turned on leave ou
 Added: Canvas: Saturation by Coefficient colors each lobe of a π molecular orbital more strongly the larger its coefficient is, and Lobe Origin starts the lobes of N, O and other labeled atoms at the atom's center. A coefficient that had to be written away from its atom shows a dashed line to it when you point to it.
 Changed: Canvas: The charge of an atom moves beside the lobes of orbitals and no longer pushes them away from the atom.
 Fixed: Canvas: The lobes of a π molecular orbital are stacked by depth again after a tilted molecule is rotated in its own plane.
-Fixed: Canvas: In a tilted molecule, a near lobe of a π molecular orbital that lies over an atom's label stays in front of the bonds, see-through so that the label can be read, and no longer goes behind the whole structure.
+Fixed: Canvas: In a tilted molecule, a near lobe of an orbital that lies over an atom's label stays in front of the bonds, see-through so that the label can be read, and no longer goes behind the whole structure.

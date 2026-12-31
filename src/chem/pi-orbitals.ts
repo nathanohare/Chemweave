@@ -21,7 +21,7 @@ import { newGroupNumber } from '../group-numbers';
 import { atomNormal, facingBond, inPerspective, outOfFrame } from './atom-frame';
 import type { ParameterSet } from './huckel';
 import { lobeAlong, lobeLength, lobeStart } from './lobe-3d';
-import { angleOfDir, coversLabel, facingViewer, hasLabel, isUpper, labelGap, LOBE_PAINT, lobeByHand, lobeLine, lobeStyle, NEARER, newOrbitalId, offLabels, PHASE_COLOURS, phase, phaseInks, pinIn3d, shapeCentre, sharedLook, type OrbitalLook, type OrbitalStyle } from './orbitals';
+import { angleOfDir, coversLabel, facingViewer, hasLabel, isUpper, labelGap, LOBE_PAINT, lobeByHand, lobeLine, lobeStyle, NEARER, newOrbitalId, offLabels, PHASE_COLOURS, phase, phaseInks, pinIn3d, shapeCentre, VEIL, sharedLook, type OrbitalLook, type OrbitalStyle } from './orbitals';
 import type { V3 } from './perspective';
 import { coefBox, coefShape, coefText, markText, movedByHand, placeCoefs, putThere, type CoefLabel } from './pi-labels';
 import { MOST_SHEETS, piSurface, surfaceCovers, type SurfaceAtom, SHEET_EDGES } from './pi-surface';
@@ -343,9 +343,9 @@ function partsOf(doc: Doc, made: Made): Part[] {
       const orb = orbOf(2 * i + end, up, deep ? way[2] > NEARER : level && isUpper(up[1], !end), tag({ ...(off ? { off: true } : {}), ...(solid || look.near ? { d: near } : {}) }, m.c[i], m.settings.atoms?.get(atom)));
       if (seen) orb.gap = round(lobeStart(dir, gap), 1e6);
       const at = seen && lobeAlong(a, dir, len, gap);
-      if (at && !look.center && !look.behind && deep && (allVeiled || (orb.front && coversLabel(doc, atom, at)))) orb.pi!.veil = true;
+      if (at && !look.center && !look.behind && deep && (allVeiled || (orb.front && coversLabel(doc, atom, at)))) orb.veil = true;
       const shape = at ? { ...at, ...paint(look, orb) } : { ...nothing(a), ...(blended && look.side ? { rot: lobeAlong(a, way, 1).rot } : {}) };
-      out.push({ atom, shape: { ...shape, orb: seen && !look.center && !deep ? offLabels(doc, atom, { ...shape, orb }) : orb }, depth: lobeDepth(z[i], way, look.size) });
+      out.push({ atom, shape: { ...shape, orb: seen && !look.center && !deep ? offLabels(doc, atom, { ...shape, orb }).orb! : orb }, depth: lobeDepth(z[i], way, look.size) });
     }
   });
   if (blended) {
@@ -416,9 +416,16 @@ const toneOf = (pi: PiTag): number => (pi.tone ? Math.min(1, Math.abs(pi.c) / pi
 const grayOf = (c: string): string => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)), v = Math.round(0.299 * r + 0.587 * g + 0.114 * b).toString(16).padStart(2, '0'); return `#${v}${v}${v}`; };
 /** How see-through a lobe is: the more so the smaller a coefficient its color shows, and where it is over the atoms' labels (on both sides where the color says how large the coefficient is, so that the two look alike). */
 export function seeThrough(orb: OrbitalTag): number | undefined {
-  if (!orb.pi) return undefined;
-  const t = 1 - (1 - 0.7 * (1 - toneOf(orb.pi))) * (orb.pi.veil || (orb.pi.center && (orb.front || orb.pi.tone)) ? 0.6 : 1);
+  if (!orb.pi) return orb.veil ? VEIL : undefined;
+  const t = 1 - (1 - 0.7 * (1 - toneOf(orb.pi))) * (orb.veil || (orb.pi.center && (orb.front || orb.pi.tone)) ? 1 - VEIL : 1);
   return round(t, 1e3) || undefined;
+}
+
+/** What changes in how see-through a lobe is as its tag becomes `now`; nothing where that was set by hand. */
+export function seeThroughNow(was: Shape, now: OrbitalTag): Partial<Shape> {
+  const from = seeThrough(was.orb!) ?? 0, to = seeThrough(now);
+  if (Math.abs((was.transparency ?? 0) - from) > 1e-6 || from === (to ?? 0)) return {};
+  return { transparency: to, ...((was.lineTransparency ?? 0) === (was.transparency ?? 0) ? { lineTransparency: to } : {}) };
 }
 
 /** A blended surface's silhouette in its phase's color, darkest at the rim, and over it the light, each edge a little brighter. */

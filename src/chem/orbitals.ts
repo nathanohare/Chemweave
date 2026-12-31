@@ -174,7 +174,7 @@ export function labelRects(doc: Doc, a: Atom, lobes: LobeRoom): Rect[] {
 /** Whether an atom has a label drawn. */
 export const hasLabel = (doc: Doc, a: NonNullable<ReturnType<Doc['atoms']['get']>>): boolean => !a.attach && !a.multi && !!labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), !a.hideCharge, !!a.showCarbon);
 
-/** Whether a lobe reaches over the label of another atom, or lies on its own atom's (seen end-on): it is then drawn behind the structure, or see-through, so the label can be read. */
+/** Whether a lobe reaches over the label of another atom, or lies on its own atom's (seen end-on): it is then see-through, or on a flat drawing behind the structure, so the label can be read. */
 export function coversLabel(doc: Doc, own: number, s: Pick<Shape, 'x1' | 'y1' | 'x2' | 'y2' | 'rot' | 'kind'>): boolean {
   const c = shapeCentre(s), r = ((s.rot ?? 0) * Math.PI) / 180, half = Math.abs(s.y2 - s.y1) / 2, wide = Math.abs(s.x2 - s.x1) / 2, size = doc.style.labelSize;
   for (const a of doc.atomsNear(c, Math.max(half, wide) + size)) {
@@ -184,8 +184,15 @@ export function coversLabel(doc: Doc, own: number, s: Pick<Shape, 'x1' | 'y1' | 
   }
   return false;
 }
-/** A lobe's tag, not over the structure where that would cover a label. */
-export const offLabels = (doc: Doc, own: number, s: Omit<Shape, 'id'>): OrbitalTag => { const { front, ...orb } = s.orb!; return front && !coversLabel(doc, own, s) ? { ...orb, front } : orb; };
+/** How see-through a lobe over a label is (OrbitalTag.veil). */
+export const VEIL = 0.4;
+/** A lobe that would cover a label: on a flat drawing not over the structure; in perspective see-through, since it is in front of it. */
+export function offLabels(doc: Doc, own: number, s: Omit<Shape, 'id'>): Omit<Shape, 'id'> {
+  if (!s.orb!.front || !coversLabel(doc, own, s)) return s;
+  if (s.orb!.up && inPerspective(doc, own)) return { ...s, orb: { ...s.orb!, veil: true }, transparency: VEIL, lineTransparency: VEIL };
+  const { front: _, ...orb } = s.orb!;
+  return { ...s, orb };
+}
 
 /** How far out a lobe starts, by its direction (labelGap). */
 type Gap = (dir: Vec) => number;
@@ -237,8 +244,8 @@ export function belongsOver(doc: Doc, s: Shape, deep: boolean): boolean | undefi
     const first = o.kind === 'pi' ? o.part % 2 === 0 : o.part === 1, axis = shapeAxis(s);
     near = (o.kind === 'p' || !!o.pi?.side) && !!axis && isUpper(first ? axis.y : -axis.y, first);
   }
-  // (a π system's in perspective is where it is in space, see-through over a label: PiTag.veil)
-  return near && (!!o.pi?.center || (deep && !!o.pi) || !coversLabel(doc, atom, s));
+  // (in perspective it is where it is in space, see-through over a label: OrbitalTag.veil)
+  return near && (deep || !!o.pi?.center || !coversLabel(doc, atom, s));
 }
 /** How far out of the page a lobe must point (the sine of the angle) to be drawn over its structure. */
 export const NEARER = 0.03;
@@ -526,7 +533,7 @@ export function putOrbital(doc: Doc, asked: OrbitalSpec, at: Vec, atom?: number,
   return shapes.map((sh) => {
     const flat = atom !== undefined ? makePin(doc, 'atom', [atom], shapeCentre(sh), shapeAxis(sh)) ?? undefined : undefined;
     const pin = flat && spec.up ? pinIn3d(doc, flat, spec) : flat;
-    return doc.addShape({ ...sh, ...(atom !== undefined ? { orb: offLabels(doc, atom, sh) } : {}), ...(g !== undefined ? { grp: g } : {}), ...(pin ? { pin } : {}) }).id;
+    return doc.addShape({ ...(atom !== undefined ? offLabels(doc, atom, sh) : sh), ...(g !== undefined ? { grp: g } : {}), ...(pin ? { pin } : {}) }).id;
   });
 }
 
@@ -552,7 +559,7 @@ export function redrawOrbital(doc: Doc, parts: Shape[], want: OrbitalSpec): numb
   const atom = orbitalAtom(doc, parts);
   const at = atom !== undefined ? doc.atoms.get(atom)! : now.at;
   // what was changed by hand on a lobe stays on it (new phases or phase colors paint its fill anew; another shading doesn't, as for a π system's); a lobe that wasn't there gets what all the others have
-  const given = orbitalShapes({ ...now.spec, line: lobeLine(doc) }, now.at), hand = new Map(parts.map((s) => [s.orb!.part, s.lineWidth === undefined && !s.bold ? {} : lobeByHand(s, given[s.orb!.part] ?? s)]));
+  const given = orbitalShapes({ ...now.spec, line: lobeLine(doc) }, now.at), hand = new Map(parts.map((s) => [s.orb!.part, s.lineWidth === undefined && !s.bold ? {} : lobeByHand(s, given[s.orb!.part] ? { ...given[s.orb!.part], ...(s.orb!.veil ? { transparency: VEIL, lineTransparency: VEIL } : {}) } : s)]));
   if (spec.look !== now.spec.look || !!spec.flip !== !!now.spec.flip || spec.colours?.join() !== now.spec.colours?.join()) for (const h of hand.values()) for (const k of LOBE_PAINT) delete h[k];
   // (its outline only: the fill tells the phases apart. An orbital with no line width of its own, and no Bold, which takes it away, is from before lobes had one, and was drawn in other colors.)
   const common = sharedLook([...hand.values()]);
