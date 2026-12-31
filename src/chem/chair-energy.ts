@@ -188,7 +188,8 @@ function molOf(doc: Doc, frag: ReadonlySet<number>): { mol: NewmanMol; iso: numb
 function classesOf(mol: NewmanMol, iso: readonly number[], ring: ReadonlySet<number>, nb: { atom: number; order: number }[][]): (atom: number) => number {
   const number = (texts: string[]): number[] => { const of = new Map<string, number>(); return texts.map((t) => { if (!of.has(t)) of.set(t, of.size); return of.get(t)!; }); };
   let now = number(mol.atoms.map((a, i) => (ring.has(i) ? 'ring' : `${a.z},${a.charge},${iso[i] ?? 0}`))), count = new Set(now).size;
-  for (;;) {
+  // (each round tells more apart, so there are at most as many as there are atoms)
+  for (let round = 0; round < mol.atoms.length; round++) {
     const next = number(now.map((c, i) => (ring.has(i) ? 'ring' : `${c}:${nb[i].map((n) => `${n.order}/${now[n.atom]}`).sort().join()}`))), more = new Set(next).size;
     now = next;
     if (more <= count) break;
