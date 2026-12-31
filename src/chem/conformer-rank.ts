@@ -362,14 +362,15 @@ export function everyForm<C extends Conformer>(cs: C[]): C[] {
  * the other atropisomer, no conformer of the molecule drawn, and is left out.
  */
 export function mergeConformers(atoms: Graph['atoms'], found: Conformer[], extra: { xyz: number[]; energy: number }[], window = 8, bonds?: Graph['bonds'], axes?: Graph['axes']): Conformer[] {
-  const heavy = atoms.map((x, i) => (x.z === 1 ? -1 : i)).filter((i) => i >= 0);
+  // (molecule by molecule: where a lone ion was put makes no other shape)
+  const each = heavyByMolecule({ atoms, bonds });
   // each found conformer keeps how many equivalent forms it was found in (its degeneracy); its share is worked out again below
   const all: Conformer[] = finiteEnergies(found.map((c) => ({ ...c, population: undefined })));
   let ops: SymmetryOp[] | undefined;
   for (const r of extra) {
     if (!Number.isFinite(r.energy) || (found[0] && !sameAxes({ atoms, bonds, axes }, found[0].xyz, r.xyz))) continue;
     const close = all.filter((k) => k.energy !== null && Math.abs(k.energy - r.energy) < 0.1);
-    if (close.some((k) => [k.xyz, ...(k.forms ?? [])].some((f) => fittedRmsd(f, r.xyz, heavy) < SAME))) continue;
+    if (close.some((k) => [k.xyz, ...(k.forms ?? [])].some((f) => worstRmsd(f, r.xyz, each) < SAME))) continue;
     const twin = close.find((k) => equivalentForm({ atoms, bonds }, k.xyz, r.xyz));
     if (twin) {
       twin.forms = [...(twin.forms ?? [twin.xyz]), r.xyz];
