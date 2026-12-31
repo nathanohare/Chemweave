@@ -64,7 +64,7 @@ function main(args) {
     const runs = ids.map((id) => {
       const times = {};
       const jobs = JSON.parse(gh(`repos/${repo}/actions/runs/${id}/jobs?per_page=100`)).jobs;
-      for (const job of jobs.filter((j) => /^tests \(\d+\/\d+\)$/.test(j.name) && (j.steps ?? []).some((st) => /vitest run/.test(st.name)))) Object.assign(times, timesFromLog(gh(`repos/${repo}/actions/jobs/${job.id}/logs`)));
+      for (const job of jobs.filter((j) => /^(tests \(\d+\/\d+\)|growth \(\d+\))$/.test(j.name) && (j.steps ?? []).some((st) => /vitest run/.test(st.name)))) Object.assign(times, timesFromLog(gh(`repos/${repo}/actions/jobs/${job.id}/logs`)));
       if (!Object.keys(times).length) console.warn(`Run ${id}: no test file times found.`);
       return times;
     });

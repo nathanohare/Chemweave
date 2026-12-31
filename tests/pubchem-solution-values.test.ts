@@ -8,7 +8,10 @@ import { cardFields } from '../src/sheet/compound';
 import { benchValues } from '../src/ui/analysis-panel';
 import { pubchemHtml } from '../src/ui/pubchem-panel';
 
-vi.setConfig({ testTimeout: 30000 });   // (each request waits its turn, a fifth of a second apart)
+// (requests wait their turn, a fifth of a second apart, which took this file a minute; nothing is asked of PubChem here, so
+// that wait is skipped. tests/pubchem.test.ts checks it, and every longer time, such as a request's limit, stays as it is)
+const wait = globalThis.setTimeout;
+vi.stubGlobal('setTimeout', (f: () => void, ms = 0) => wait(f, ms < 1000 ? 0 : ms));
 
 const SOLUTION = '88% solution: 110 °C at 760 mm Hg';
 

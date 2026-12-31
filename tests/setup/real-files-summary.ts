@@ -15,6 +15,6 @@ export default function setup(project: TestProject): () => void {
     if (!lines.length) return;
     const names = lines.map((l) => l.split('\t')[0]);
     const vars = [...new Set(lines.map((l) => l.split('\t')[1]))];
-    console.log(`\n${lines.length} real-file suite${lines.length === 1 ? '' : 's'} skipped (the ChemDraw and PowerPoint files are private; set ${vars.join(' or ')} to run them): ${names.join(', ')}.\n`);
+    console.log(`\n${lines.length} real-file suite${lines.length === 1 ? '' : 's'} skipped (the ChemDraw and PowerPoint files are private; set ${vars.join(' or ')} to run them${process.env.CI ? '; expected on GitHub, which never has them' : ''}): ${names.join(', ')}.\n`);
   };
 }
