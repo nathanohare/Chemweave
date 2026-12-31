@@ -18,9 +18,9 @@ const from = (mz: number): Value => ({ found: mz.toFixed(4), found_from: { file:
 describe('isCalculatedMz', () => {
   const calc = 166.086255;
   const typed = (found: string, n: number): boolean => isCalculatedMz({ found }, n, calc);
-  it('compares a typed value at the four decimals or more it has', () => {
-    for (const found of ['166.0863', ' 166.0863 ', '166,0863', '+166.0863', '166.08630', '166.08626', '166.086255']) expect(typed(found, Number(found.trim().replace(',', '.'))), found).toBe(true);
-    for (const found of ['166', '166.09', '166.086', '166.0862', '166.0864', '166.08631']) expect(typed(found, Number(found)), found).toBe(false);
+  it('compares a typed value at the four decimals that are printed', () => {
+    for (const found of ['166.0863', ' 166.0863 ', '166,0863', '+166.0863', '166.08630', '166.08626', '166.086255', '166.08631']) expect(typed(found, Number(found.trim().replace(',', '.'))), found).toBe(true);
+    for (const found of ['166', '166.09', '166.086', '166.0862', '166.0864', '166.08624']) expect(typed(found, Number(found)), found).toBe(false);
   });
   it('compares one from a file as the file gives it, not as the box shows it', () => {
     for (const mz of [166.086255, 166.08626, 166.08624, 166.0863]) expect(isCalculatedMz(from(mz), Number(mz.toFixed(4)), calc), String(mz)).toBe(true);
@@ -41,7 +41,7 @@ describe('the warning on a compound', () => {
     await p.setStructure(c, mol);
     await p.addField(c, { key: 'hrms' });
     const facts = molFacts(RDKit, mol);
-    const said = (hrms: Value): SiWarning[] => { valuesOf(c).hrms = hrms; return allWarnings(p, c, p.idReport(), facts).filter((x) => x.key === 'hrms:identical'); };
+    const said = (hrms: Value): SiWarning[] => { valuesOf(c).hrms = hrms; return allWarnings(p, c, p.idReport(), facts, null, null, new Set([c.id, 'a', 'b'])).filter((x) => x.key === 'hrms:identical'); };
     return { p, c, said };
   };
 
@@ -49,7 +49,7 @@ describe('the warning on a compound', () => {
     const { p, c, said } = await project(), typed = { ionization: 'ESI', adduct: '[M+H]+', found: '166.0863' };
     const [w] = said(typed);
     // ([M+H]+ of benzocaine from NIST's atomic masses, as at the top)
-    expect(w.message).toBe('The found m/z is identical to the calculated one (166.0863). Check that it is the measured value.');
+    expect(w.message).toBe('The found m/z is identical to the calculated one (166.0863). So are the typed values of 2 other compounds, more than chance explains. Check that it is the measured value.');
     expect(said({ ...typed, found: '166.0869' })).toEqual([]);
     expect(said({ ...typed, ...from(166.08626) })[0].message).toBe('The found m/z, 166.08626 in a.mzML, matches the calculated one, 166.08626, to within rounding. Check that a.mzML is a measured spectrum, not a calculated one.');
     expect(said({ ...typed, found: '166.0863', found_from: { file: 'a.pdf', mz: 166.0863, measured: true, picked: true } })[0].message).toContain('Check in a.pdf that it is the measured value.');
