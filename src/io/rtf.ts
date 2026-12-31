@@ -331,12 +331,36 @@ interface ListLines { at: number; o: Extract<DocObject, { kind: 'toc' | 'tof' | 
 /** The most list fields looked at to be made live (each is worked out from the whole text); the rest keep their lines. */
 const MAX_LISTS = 100;
 
+/** Spaces a field's result starts with, and the look they were read in (Field.lead). */
+interface LeadPiece { text: string; st: CharState }
+/** The most pieces of such spaces kept apart, which no program writes: the rest have the look of the last. */
+const MOST_LEAD = 1000;
+/** The spaces of a field, then those of a field in it that ended, in one list: the longer of the two, so that many fields, side by side or one in another, are not copied again for each. */
+function joinedLead(outer: LeadPiece[] | undefined, inner: LeadPiece[]): LeadPiece[] {
+  if (!outer) return inner;
+  if (outer.length + inner.length <= MOST_LEAD) {
+    if (outer.length >= inner.length) { for (const x of inner) outer.push(x); return outer; }
+    for (let k = outer.length - 1; k >= 0; k--) inner.unshift(outer[k]);
+    return inner;
+  }
+  for (const x of inner) addLead(outer, x);
+  return outer;
+}
+/** Whether blank text of a field that begins in `outer` waits after spaces there, or in a field round that (Field.lead). */
+const leadWaits = (outer: Field | null): boolean => !!outer && !outer.shown && (!!outer.lead || !!outer.waits);
+function addLead(lead: LeadPiece[], x: LeadPiece): void {
+  if (lead.length < MOST_LEAD) lead.push(x); else lead[lead.length - 1].text += x.text;
+}
+
 interface Field {
   inst: string; depth: number; link?: string; outer: Field | null;
   /** Its result showed something (text or an object). */
   shown?: boolean;
   /** Whether it is an EQ field (found once), and the spaces its result starts with, shown once something follows them. */
-  eq?: boolean; lead?: { text: string; st: CharState }[];
+  eq?: boolean; lead?: LeadPiece[];
+  /** Whether a field round it that has shown nothing yet had such spaces (lead) when this one began: they change only once something is shown (outerLead), so
+   *  the fields round it, thousands in a crafted file, are not gone through for every space. */
+  waits?: boolean;
   /** Its result has hidden text. */
   hidden?: boolean;
   /** Its instruction, read so far, is inside a quoted argument. */
@@ -979,7 +1003,7 @@ class RtfReader {
       // (one with hidden text in its result, and nothing else, shows nothing)
       if (!this.field.shown && !this.field.hidden) { this.symbolField(this.field.inst); this.overlaidField(this.field.inst); }
       // (blank all through: its spaces wait with those round it)
-      if (!this.field.shown && !this.field.entry && this.field.lead && this.field.outer && !this.field.outer.shown) this.field.outer.lead = [...(this.field.outer.lead ?? []), ...this.field.lead];
+      if (!this.field.shown && !this.field.entry && this.field.lead && this.field.outer && !this.field.outer.shown) this.field.outer.lead = joinedLead(this.field.outer.lead, this.field.lead);
       if (this.field.shown && this.field.outer && !this.field.entry) this.field.outer.shown = true;
       if (this.field.hidden && this.field.outer) this.field.outer.hidden = true;
       // (a contents or an index with no result text)
@@ -1018,16 +1042,14 @@ class RtfReader {
     }
   }
 
-  /** Whether a field round `inner` holds spaces that wait for text (Field.lead): blank text of `inner` waits after them. */
-  private leadWaits(inner: Field): boolean {
-    for (let f = inner.outer; f && !f.shown; f = f.outer) if (f.lead) return true;
-    return false;
-  }
-
   /** The spaces that this field's result and those of the fields round it start with (Field.lead), now that something follows them: before it. */
   private outerLead(): void {
-    const inner = this.field, st = this.st, waits: { of: Field; lead: NonNullable<Field['lead']> }[] = [];
-    for (let f = inner; f && !f.shown; f = f.outer) if (f.lead) { waits.push({ of: f, lead: f.lead }); f.lead = undefined; }
+    const inner = this.field, st = this.st, waits: { of: Field; lead: LeadPiece[] }[] = [];
+    for (let f = inner, more = true; f && more && !f.shown; f = f.outer) {
+      if (f.lead) { waits.push({ of: f, lead: f.lead }); f.lead = undefined; }
+      more = !!f.waits;
+      f.waits = false;
+    }
     // (each with the look and the tracked change it was read with)
     for (const { of, lead } of waits.reverse()) for (const x of lead) {
       of.shown = true;
@@ -1278,10 +1300,8 @@ class RtfReader {
     if (!t.trim() && !this.ownSign && this.field && !this.field.shown && symbolSign(this.field.inst, '')) return;
     // (an EQ field's too, overlaidField; before other text they are text)
     if (this.field && !this.field.shown) {
-      if (!t.trim() && ((this.field.eq ??= !!equationText(this.field.inst)) || this.field.lead || this.leadWaits(this.field))) {
-        const lead = (this.field.lead ??= []);
-        // (past a thousand pieces, which no program writes, the rest have the look of the last)
-        if (lead.length < 1000) lead.push({ text: t, st: { ...this.st } }); else lead[lead.length - 1].text += t;
+      if (!t.trim() && ((this.field.eq ??= !!equationText(this.field.inst)) || this.field.lead || this.field.waits)) {
+        addLead((this.field.lead ??= []), { text: t, st: { ...this.st } });
         return;
       }
     }
@@ -1735,7 +1755,7 @@ class RtfReader {
     if (st.dest === 'xe' || st.dest === 'txe') {
       if (w === 'txe') st.dest = 'txe';
       // (a field in the entry's text, a phonetic guide's: what it shows is part of it)
-      else if (w === 'field') this.field = { inst: '', at: this.i, depth: this.stack.length, outer: this.field, entry: true };
+      else if (w === 'field') this.field = { inst: '', at: this.i, depth: this.stack.length, outer: this.field, waits: leadWaits(this.field), entry: true };
       else if (w === 'fldinst' && this.field?.entry) st.dest = 'fldinst';
       else if (w === 'bxe') this.entry.bold = on;
       else if (w === 'ixe') this.entry.italic = on;
@@ -1816,7 +1836,7 @@ class RtfReader {
       case 'stylesheet': st.dest = 'stylesheet'; this.sheetDepth = this.stack.length; return;
       case 'pict': st.dest = 'pict'; this.pict = { hex: '', bins: [] }; return;
       case 'xe': if (st.dest === 'text') { st.dest = 'xe'; this.entry = { text: '', see: '' }; } return;
-      case 'field': this.field = { inst: '', at: this.i, depth: this.stack.length, outer: this.field, ...(st.dest === 'fldinst' || this.field?.inCode ? { inCode: true } : {}) }; return;
+      case 'field': this.field = { inst: '', at: this.i, depth: this.stack.length, outer: this.field, waits: leadWaits(this.field), ...(st.dest === 'fldinst' || this.field?.inCode ? { inCode: true } : {}) }; return;
       case 'fldinst': st.dest = 'fldinst'; return;
       // a HYPERLINK field's result is the text of a link (RTF 1.9.1, Fields: \fldrslt); another field in it is in the link too
       case 'fldrslt': {
