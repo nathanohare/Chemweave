@@ -2672,8 +2672,8 @@ export class SiMode {
     if (!texts.length) return;
     const said = (most: number): string => {
       const parts = [false, true].flatMap((theirs) => {
-        const these = [...new Set(texts.filter((x) => x.isTheirs === theirs).map((x) => `${x.name ? `${x.name}: ` : ''}${this.quoted(x.text, most)}`))].join(', ');
-        return these ? [`${these} ${theirs ? 'was not saved, because another program changed the same thing in the project, and its version was kept' : 'could not be saved in the project'}.`] : [];
+        const these = [...new Set(texts.filter((x) => x.isTheirs === theirs).map((x) => `${x.name ? `${x.name}: ` : ''}${this.quoted(x.text, most)}`))];
+        return these.length ? [`${these.join(', ')} ${theirs ? `${these.length > 1 ? 'were' : 'was'} not saved, because another program changed the same thing in the project, and its version was kept` : 'could not be saved in the project'}.`] : [];
       });
       return `${parts.join(' ')} Make this change again if you still want it.`;
     };

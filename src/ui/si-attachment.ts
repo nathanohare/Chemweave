@@ -184,7 +184,7 @@ export class SiAttachmentPage {
     const unsaved = (): void => { if (this.held.get(key) === value) this.held.set(key, null); };
     let why: unknown;
     const done = (): void => { if (this.asked.get(key) === value) this.asked.delete(key); };
-    const write = refusalsOf(this.host.project).guard([`${this.s.id}/${key}`], () => this.host.project.saveSection(this.s));
+    const write = refusalsOf(this.host.project).guard([`${this.s.id}/${key}`], () => this.host.project.saveSection(this.s), this.inputs.get(key));
     const saving = this.queued('Edit', async () => {
       done();
       // (asked for before the one ahead of it was refused)

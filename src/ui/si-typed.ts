@@ -22,14 +22,18 @@ export type SaveTyped = (x: TypedText, save: Promise<unknown>) => void;
 /** `text`: as a message shows it; `html`: with its formatting, when it has any. */
 export interface GivenBack { text: string; html?: string; name: string; isTheirs: boolean }
 interface Typed extends TypedText { why?: unknown; shown?: { plain: string; html: string } }
-/** The boxes typed in since their last save started: what they hold now has a save of its own, or was put back. */
-const TYPED_ON = new WeakSet<Element>();
+/** Counts what is typed, asked for and refused, so each is known to be before or after another. */
+let clock = 0;
+/** The boxes typed in since their last save started, with when: what they hold now is still to be saved. */
+const TYPED_ON = new WeakMap<Element, number>();
 
 /** A page's box marked as the one of `field`, so the record finds it when the page is drawn again. */
 export function markField(box: HTMLElement, field: string): void {
-  if (!box.dataset.siTyped) box.addEventListener('input', () => TYPED_ON.add(box));
+  if (!box.dataset.siTyped) box.addEventListener('input', () => TYPED_ON.set(box, ++clock));
   box.dataset.siTyped = field;
 }
+/** `to` is `from` drawn again, with what was typed there in it. */
+export function sameTyping(from: Element, to: Element): void { const at = TYPED_ON.get(from); if (at !== undefined) TYPED_ON.set(to, at); }
 const textIn = (box: HTMLElement): string => (box instanceof HTMLInputElement ? box.value : richBoxAt(box)?.text ?? '').trim();
 /** A save's outcome as SaveTyped takes it, from whether it was saved and why not. */
 export const whyNot = (save: Promise<boolean>, why: () => unknown): Promise<unknown> => save.then((ok) => (ok ? undefined : why() ?? 'not saved'));
@@ -73,9 +77,16 @@ export class TypedTexts {
         if (x.saved && String(x.saved() ?? '').trim() === x.text.trim()) { this.all.delete(field); continue; }
         const box = this.boxOf(field, x);
         if (box && textIn(box) === x.text.trim()) continue;
+        // (typed on since, in the box still there: the save of that takes this one's place)
+        if (box && TYPED_ON.has(box)) continue;
         this.all.delete(field);
-        // (typed on since: that has a save of its own, or is what was saved before)
-        if ([box, x.box].some((b) => b && TYPED_ON.has(b) && textIn(b) !== x.text.trim())) continue;
+        // (typed on since, and the box gone before a save of that: the newer text is the one lost)
+        if (TYPED_ON.has(x.box) && textIn(x.box) !== x.text.trim()) {
+          const on = richBoxAt(x.box);
+          x.text = on?.text ?? (x.box as HTMLInputElement).value;
+          x.shown = on?.shown();
+          if (x.saved && String(x.saved() ?? '').trim() === x.text.trim()) continue;
+        }
         // (a page that is gone can try its boxes once more: said once)
         if (this.told.get(x.box) === x.text) continue;
         this.told.set(x.box, x.text);
@@ -95,15 +106,14 @@ export class TypedTexts {
 
 /** Saves of one thing asked for before another program's change to it was found: refused with the one that found it, so none of them goes over that change. */
 class Refusals {
-  private count = 0;
   private last = new Map<string, { e: ChangedOutsideError; at: number }>();
-  /** Called as the save is asked for; what it gives is run in its turn. */
-  guard<T>(keys: readonly string[], save: () => Promise<T>): () => Promise<T> {
-    const asked = ++this.count;
+  /** Called as the save is asked for; what it gives is run in its turn. `box`: what it saves was typed there, before the refusal if the last key was. */
+  guard<T>(keys: readonly string[], save: () => Promise<T>, box?: HTMLElement): () => Promise<T> {
+    const asked = (box && TYPED_ON.get(box)) ?? ++clock;
     return async () => {
       for (const k of keys) { const r = this.last.get(k); if (r && r.at > asked) throw r.e; }
       try { return await save(); } catch (e) {
-        if (e instanceof ChangedOutsideError) for (const k of keys) this.last.set(k, { e, at: ++this.count });
+        if (e instanceof ChangedOutsideError) for (const k of keys) this.last.set(k, { e, at: ++clock });
         throw e;
       }
     };
