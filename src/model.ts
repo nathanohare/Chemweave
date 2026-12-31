@@ -1611,6 +1611,8 @@ export interface PiTag {
   tone?: [number, number];
   /** Those are the orbital's own smallest and largest, whichever orbital is shown. */
   rel?: boolean;
+  /** The coefficient that was at the high end before, for when they aren't any more. */
+  top?: number;
   /** How saturated and how see-through the lobes are at the low end, then at the high one (0 to 1), where it isn't the usual. */
   ends?: number[];
   /** The lobes start at the middle of their atom, over its label, the near ones see-through; else clear of the label. */

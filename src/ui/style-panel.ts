@@ -620,7 +620,7 @@ export class StylePanel {
     const head = (text: string) => { const s = document.createElement('span'); s.textContent = text; return s; };
     line('', head('Low End'), head('High End'));
     if (!tone.relative) {
-      line('Coefficient', head('0'), this.numberBox(tone.at, 0.05, LEAST_TOP, 1, (v) => on({ at: v })), 'The coefficient at each end of the gradient. Larger ones than at the high end look the same as that. The largest possible is 1.');
+      line('Coefficient', head('0'), this.numberBox(tone.at, 0.05, LEAST_TOP, 1, (v) => on({ at: v })), 'The coefficient at each end of the gradient. Larger ones than at the high end are drawn as that one is. The largest possible is 1.');
     }
     if (colored) line('Saturation (%)', this.numberBox(pc(tone.lowSaturation), 5, 0, 100, (v) => on({ lowSaturation: v / 100 })), this.numberBox(pc(tone.highSaturation), 5, 0, 100, (v) => on({ highSaturation: v / 100 })), 'How strong the color of the lobes is at each end: 100% is the color of the phase, 0% gray');
     line('Transparency (%)', this.numberBox(pc(tone.lowClear), 5, 0, most, (v) => on({ lowClear: v / 100 })), this.numberBox(pc(tone.highClear), 5, 0, most, (v) => on({ highClear: v / 100 })), 'How see-through the lobes are at each end');

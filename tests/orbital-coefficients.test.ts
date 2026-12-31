@@ -413,6 +413,24 @@ it('shows the coefficient by saturation, on a scale the same for every orbital o
   expect(piParts(doc).filter(shows).every((x) => !x.transparency)).toBe(true);
 });
 
+it('keeps the high end it had through the relative scale, and gives an orbital with no gradient none for a change to another', () => {
+  const { doc, atoms } = nitrobenzene();
+  start(doc, atoms, 0, { tone: { at: 0.5 } });
+  set(doc, { tone: { relative: true } });
+  set(doc, { tone: { relative: false } });
+  expect(readPi(piParts(doc))!.look.tone).toEqual({ ...PI_TONE, at: 0.5 });
+  set(doc, { tone: undefined, look: 'shaded' });
+  set(doc, { tone: { lowClear: 0.1 } });
+  expect(readPi(piParts(doc))!.look).toMatchObject({ look: 'shaded' });
+  expect(readPi(piParts(doc))!.look.tone).toBeUndefined();
+  set(doc, { tone: {} });
+  expect(readPi(piParts(doc))!.look).toMatchObject({ look: 'colour', tone: PI_TONE });
+  // (from the atom center too, the larger coefficient is the less see-through)
+  set(doc, { center: true, look: 'shaded' });
+  const clear = (i: number) => piParts(doc).find((s) => shows(s) && s.pin!.ref[0] === atoms[i])!.transparency!;
+  expect(clear(6)).toBeLessThan(clear(7) - 0.1);
+});
+
 it('has lobes with coefficients that are all alike in the full color on its own scale', () => {
   const { doc, atoms } = sixRing();
   start(doc, atoms, 0, { tone: { relative: true } });

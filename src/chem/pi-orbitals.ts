@@ -97,7 +97,7 @@ export const PI_TONE: PiTone = { at: 0.74, lowSaturation: 0, lowClear: 0.7, high
 export const MOST_CLEAR = 0.95, LEAST_TOP = 0.05;
 const soundTone = (t: PiTone): PiTone => {
   const at = (v: number, usual: number, lo: number, hi: number) => round(Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : usual, 1e4);
-  return { ...(t.relative ? { relative: true } : {}), at: at(t.at, PI_TONE.at, LEAST_TOP, 1), lowSaturation: at(t.lowSaturation, 0, 0, 1), highSaturation: at(t.highSaturation, 1, 0, 1), lowClear: at(t.lowClear, 0.7, 0, MOST_CLEAR), highClear: at(t.highClear, 0, 0, MOST_CLEAR) };
+  return { ...(t.relative ? { relative: true } : {}), at: at(t.at, PI_TONE.at, LEAST_TOP, 1), lowSaturation: at(t.lowSaturation, PI_TONE.lowSaturation, 0, 1), highSaturation: at(t.highSaturation, PI_TONE.highSaturation, 0, 1), lowClear: at(t.lowClear, PI_TONE.lowClear, 0, MOST_CLEAR), highClear: at(t.highClear, PI_TONE.highClear, 0, MOST_CLEAR) };
 };
 
 /**
@@ -432,10 +432,10 @@ function paint(look: Pick<PiLook, 'look' | 'colours' | 'flip' | 'style' | 'clear
 }
 
 /** The gradient as the tag keeps it, and back. */
-const toneRead = (p: PiTag): PiTone => { const [lowSaturation, lowClear, highSaturation, highClear] = p.ends ?? []; return { ...PI_TONE, ...(p.rel ? { relative: true } : { at: p.tone![1] }), ...(p.ends ? { lowSaturation, lowClear, highSaturation, highClear } : {}) }; };
-function toneTags(t: PiTone, c: number[]): Pick<PiTag, 'tone' | 'rel' | 'ends'> {
+const toneRead = (p: PiTag): PiTone => { const [lowSaturation, lowClear, highSaturation, highClear] = p.ends ?? []; return { ...PI_TONE, ...(p.rel ? { relative: true, ...(p.top !== undefined ? { at: p.top } : {}) } : { at: p.tone![1] }), ...(p.ends ? { lowSaturation, lowClear, highSaturation, highClear } : {}) }; };
+function toneTags(t: PiTone, c: number[]): Pick<PiTag, 'tone' | 'rel' | 'top' | 'ends'> {
   const all = c.map(Math.abs), ends = [t.lowSaturation, t.lowClear, t.highSaturation, t.highClear], usual = [PI_TONE.lowSaturation, PI_TONE.lowClear, PI_TONE.highSaturation, PI_TONE.highClear];
-  return { tone: t.relative ? [round(Math.min(...all), 1e4), round(Math.max(...all), 1e4)] : [0, t.at], ...(t.relative ? { rel: true } : {}), ...(ends.some((v, i) => v !== usual[i]) ? { ends } : {}) };
+  return { tone: t.relative ? [round(Math.min(...all), 1e4), round(Math.max(...all), 1e4)] : [0, t.at], ...(t.relative ? { rel: true, ...(t.at !== PI_TONE.at ? { top: t.at } : {}) } : {}), ...(ends.some((v, i) => v !== usual[i]) ? { ends } : {}) };
 }
 /** How saturated and how see-through a lobe is, by where its coefficient is on the gradient (all of one size are at its high end). */
 function toneOf(pi: PiTag): { saturation: number; clear: number } {
@@ -448,7 +448,9 @@ const grayOf = (c: string): string => { const [r, g, b] = [1, 3, 5].map((i) => p
 /** How see-through a lobe is: the more so the smaller a coefficient its color shows, and where it is over the atoms' labels (on both sides where the color says how large the coefficient is, so that the two look alike). */
 export function seeThrough(orb: OrbitalTag): number | undefined {
   if (!orb.pi) return orb.veil ? VEIL : undefined;
-  return round(Math.max(toneOf(orb.pi).clear, orb.veil || (orb.pi.center && (orb.front || orb.pi.tone)) ? VEIL : 0), 1e3) || undefined;
+  // (from the atom center all of them are, so there the gradient goes on from it; over a label only some, no more so than they need to be)
+  const { clear } = toneOf(orb.pi), over = orb.pi.center && (orb.front || orb.pi.tone);
+  return round(over ? 1 - (1 - clear) * (1 - VEIL) : Math.max(clear, orb.veil ? VEIL : 0), 1e3) || undefined;
 }
 
 /** What changes in how see-through a lobe is as its tag becomes `now`; nothing where that was set by hand. */
@@ -589,8 +591,10 @@ const restyled = (look: PiLook, blended: boolean): Partial<PiLook> => (blended
 export function redrawPi(doc: Doc, parts: Shape[], asked: PiPatch = {}, settings?: PiSettings): number[] | null {
   const o = readPi(parts);
   if (!o) return null;
+  // (one end of the gradient changed for several objects: those with no gradient get none)
+  const unasked = !!asked.tone && !o.look.tone && Object.keys(asked.tone).length > 0;
   // (one limit of the perspective changed: each object keeps its other one)
-  const { blended, far, nearest, tone, ...others } = asked, rest: Partial<PiLook> = 'tone' in asked ? { ...others, tone: tone && soundTone({ ...PI_TONE, ...o.look.tone, ...tone }) } : others, limits = o.look.scale ?? NEAR_SCALE, given: Partial<PiLook> = far === undefined && nearest === undefined ? { ...rest } : { ...rest, scale: [far ?? Math.min(limits[0], nearest!), nearest ?? Math.max(limits[1], far!)] }, look: Partial<PiLook> = blended === undefined || blended === (o.look.style === 'mo') ? given : { ...given, ...restyled(o.look, blended) };
+  const { blended, far, nearest, tone, ...others } = asked, rest: Partial<PiLook> = 'tone' in asked && !unasked ? { ...others, tone: tone && soundTone({ ...PI_TONE, ...o.look.tone, ...tone }) } : others, limits = o.look.scale ?? NEAR_SCALE, given: Partial<PiLook> = far === undefined && nearest === undefined ? { ...rest } : { ...rest, scale: [far ?? Math.min(limits[0], nearest!), nearest ?? Math.max(limits[1], far!)] }, look: Partial<PiLook> = blended === undefined || blended === (o.look.style === 'mo') ? given : { ...given, ...restyled(o.look, blended) };
   const sol = solutionOf(doc, settings ? { ...o, settings } : o);
   // (its atoms are no π system any more: the lobes stay, but the bonds under them can still be drawn as they are, never as single bonds alone)
   if (!sol) { if ('sigma' in asked && !asked.sigma) for (const s of o.parts) { const { sigma: _, ...pi } = s.orb!.pi!; doc.updateShape(s.id, { orb: { ...s.orb!, pi } }); } return null; }
@@ -600,7 +604,7 @@ export function redrawPi(doc: Doc, parts: Shape[], asked: PiPatch = {}, settings
   // (lobes of one size, or a drawing made before there was a cutoff, sized by coefficient or blended from now on: as a new one is)
   if ((('equal' in asked && !asked.equal && o.look.equal) || (blended && o.look.style !== 'mo')) && o.look.cut === undefined) { next.cut ??= PI_START.cut; next.coef ??= PI_START.coef; }
   // (gray to full color: not for phases in black and white)
-  if (asked.tone && !o.look.tone && !asked.look) next.look = 'colour';
+  if (look.tone && !o.look.tone && !asked.look) next.look = 'colour';
   if (next.cut !== undefined) next.cut = round(Math.max(0, Math.min(MOST_CUT, next.cut || 0)), 1e4);
   if (next.all !== undefined) next.all = within(next.all);
   if (next.scale) { const [a, b] = next.scale.map(within); next.scale = [Math.min(a, b), Math.max(a, b)]; }
