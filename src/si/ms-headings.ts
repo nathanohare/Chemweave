@@ -29,7 +29,7 @@ export function headingKind(text: string): HeadingKind | null {
   const all = headingWords(text), nouns = all.filter((w) => w === 'mz' || w === 'mass');
   if (!nouns.length || nouns.length > 2 || all.length > 10) return null;
   // ("Calculated mass, m/z", "Mass (m/z)": the unit after it; "m/z calcd m/z found" is two)
-  if (nouns.length === 2 && !/(?:[,([]\s*m\s?\/\s?z\s*[\])]?|m\s?\/\s?z\s*[([]\s*mass\s*[\])])\s*$/i.test(text)) return null;
+  if (nouns.length === 2 && !/(?:[,([]m\/z[\])]?|m\/z[([]mass[\])])$/i.test(text.replace(/\s/g, ''))) return null;
   let calc = false, meas = false, corrected = false, exp = false, exact = false, accurate = false;
   for (const w of all) {
     if (CALC.has(w)) calc = true; else if (MEAS.has(w)) meas = true; else if (EXP.has(w)) exp = true;
