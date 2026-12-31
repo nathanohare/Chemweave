@@ -106,7 +106,7 @@ import { NO_TEXT_IN_DRAWING, nativeClipboard, nativeText, pastedElementLists, re
 import { ask, askChoice } from './ask';
 import { askStructureFromName, type ToStructure } from './structure-from-name';
 import type { LinkPlace } from './links-ui';
-import { allWarnings, chargeCountHint, compoundHrms, hrmsCalc, hrmsSpecies, hrmsTolerance, isDismissed, monoisotopic, outOfTolerance, parseNumber, ppmText, ID_KEY, ION_LABEL_KEY, printedIonLabel, suggestedSaltAdduct, type SiWarning } from '../si/checks';
+import { allWarnings, typedAsCalculated, type TypedHrms, chargeCountHint, compoundHrms, hrmsCalc, hrmsSpecies, hrmsTolerance, isDismissed, monoisotopic, outOfTolerance, parseNumber, ppmText, ID_KEY, ION_LABEL_KEY, printedIonLabel, suggestedSaltAdduct, type SiWarning } from '../si/checks';
 import { FOUND_FROM_KEY, HRMS_DIR, MAX_FILE_BYTES as MAX_REPORT_BYTES, PRINT_KEY, chooseMatch, formatMz, foundIsFromReport, foundIsPicked, keptCandidate, pickFound, reportRemoved, updateFound, withFilledFrom, vendorRawKind, type Candidate, type Match, type ReportData } from '../si/ms-reports';
 import { readReportFile } from '../si/report-files';
 import { adductDisplay, parseAdduct, sameFormula, speciesLabel, ChemError, unreadableFacts, type MolFacts, type Peak } from '../si/chem';
@@ -262,6 +262,8 @@ interface Kept {
   failed: number;
   /** Its figure, table and scheme labels as last worked out (null: not yet), for mentions of ones that are gone. */
   labels: SiLabels | null;
+  /** The typed found m/z values that are the calculated ones, when they are too many for chance (null: not). */
+  typedHrms: TypedHrms | null;
   /** The warnings about the project as a whole (duplicate labels, broken mentions in section texts…), as last worked out. */
   projectWarnings: ProjectWarning[];
   /** Something other than one compound's values changed since they were worked out; they are being worked out; asked for again meanwhile. */
@@ -1067,7 +1069,7 @@ export class SiMode {
   private kept(p: SiProject): Kept {
     let k = this.keptOf.get(p);
     if (!k) {
-      k = { mols: new Map(), warnings: new Map(), reportData: new Map(), reportMatches: new Map(), loading: false, thumbs: new Map(), urls: [], queue: Promise.resolve(), failed: 0, labels: null, projectWarnings: [], stale: true, busy: false, timer: 0, undone: new Map() };
+      k = { mols: new Map(), warnings: new Map(), reportData: new Map(), reportMatches: new Map(), loading: false, thumbs: new Map(), urls: [], queue: Promise.resolve(), failed: 0, labels: null, typedHrms: null, projectWarnings: [], stale: true, busy: false, timer: 0, undone: new Map() };
       this.keptOf.set(p, k);
       // pages of an attached PDF found to be undrawable (or drawable again) when it was compiled or
       // previewed: the compounds' warnings again, once the compile is done with them (a section's
@@ -2858,7 +2860,11 @@ export class SiMode {
     let waiting = false;
     const seen = new Set<string>();
     // (a compound's own values changed: the others' warnings stand, once every compound has been checked)
-    const one = !!only && p.compounds.includes(only) && p.compounds.every((c) => this.warnings.has(c.id));
+    const k = this.kept(p), before = k.typedHrms;
+    k.typedHrms = typedAsCalculated(p, (c) => this.factsOf(c));
+    // (typed found m/z values are judged together: one more or less can change what the others' pages say)
+    const alike = [...before ?? []].join() === [...k.typedHrms ?? []].join();
+    const one = !!only && alike && p.compounds.includes(only) && p.compounds.every((c) => this.warnings.has(c.id));
     for (const c of one ? [only!] : p.compounds) {
       seen.add(c.id);
       let facts: MolFacts | null = null;
@@ -2867,7 +2873,7 @@ export class SiMode {
         if (mol === undefined || !this.facts.has(mol)) { waiting = true; continue; }
         facts = this.facts.get(mol) ?? null;
       }
-      try { this.warnings.set(c.id, allWarnings(p, c, this.report!, facts, this.reportMatches.get(c.id) ?? null, this.kept(p).labels)); } catch (e) { console.warn('SI checks failed for', c.id, e); this.warnings.set(c.id, []); }
+      try { this.warnings.set(c.id, allWarnings(p, c, this.report!, facts, this.reportMatches.get(c.id) ?? null, k.labels, k.typedHrms)); } catch (e) { console.warn('SI checks failed for', c.id, e); this.warnings.set(c.id, []); }
     }
     if (!one) for (const id of [...this.warnings.keys()]) if (!seen.has(id)) this.warnings.delete(id);
     if (waiting) void this.loadFacts();
@@ -2957,23 +2963,24 @@ export class SiMode {
       if (!p) continue;
       await this.readFacts(p);
       let report: IdReport | null = null;
+      const typed = typedAsCalculated(p, (c) => this.factsOf(c, p));
       for (const c of p.compounds) {
         const f = this.factsOf(c, p);
         const smi = f?.info?.smiles;
         if (!smi || !want.has(smi)) continue;
         report ??= p.idReport();
-        out.set(smi, [...(out.get(smi) ?? []), this.card(t, c, report, f)]);
+        out.set(smi, [...(out.get(smi) ?? []), this.card(t, c, report, f, typed)]);
       }
     }
     return out;
   }
 
   /** What the Canvas's SI card says about a compound. */
-  private card(tab: Tab, c: SiCompound, report: IdReport, facts: MolFacts | null): SiCard {
+  private card(tab: Tab, c: SiCompound, report: IdReport, facts: MolFacts | null, typed: TypedHrms | null): SiCard {
     const p = tab.si!;
     const k = p.completion(c);
     let warnings: SiWarning[] = [];
-    try { warnings = allWarnings(p, c, report, facts, this.kept(p).reportMatches.get(c.id) ?? null, this.kept(p).labels).filter((w) => siShown(w, 'list', siTypesOff(p.settings)) && !isDismissed(c, w)); } catch { /* (shown as none) */ }
+    try { warnings = allWarnings(p, c, report, facts, this.kept(p).reportMatches.get(c.id) ?? null, this.kept(p).labels, typed).filter((w) => siShown(w, 'list', siTypesOff(p.settings)) && !isDismissed(c, w)); } catch { /* (shown as none) */ }
     const v = valuesOf(c);
     // (only fields on the compound's page: a removed one isn't in the SI)
     const on = new Set(fieldKeys(c));

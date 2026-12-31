@@ -279,21 +279,22 @@ describe('an SI project saved to a drive that stops answering', () => {
   it('Save As writes nothing where it can’t be told what is there', async () => {
     const said: string[] = [], p = { file: null }, tab = { si: p, name: 'Example.chemsi' }, wrote: string[] = [];
     const saveAs = command<(t: unknown) => Promise<boolean>>('saveSiFileAs', {
-      ...base(said), siFileStates: new Map([[p, { counter: {}, saving: null }]]), siWebStates: new Map(), CHEMSI: {}, siGone: () => false, siSettled: async () => {}, unlessStuck: (x: unknown) => x, isStuck: () => false,
+      ...base(said), siFileStates: new Map([[p, { counter: {}, saving: null }]]), siWebStates: new Map(), CHEMSI: {}, siGone: () => false,
       saveFileDialog: async () => ({ ref: { kind: 'path', path: '/share/Copy.chemsi' } }), siCall: never, siTarget: async (x: string) => x, saveSiFile: async () => { wrote.push('Copy'); return false; },
     });
     vi.useFakeTimers();
     expect(await after(saveAs(tab), ANSWER_MS + 1000)).toBe(false);
     expect([wrote, said]).toEqual([[], [expect.stringMatching(/^Copy\.chemsi was not saved: the drive it is on isn’t answering\./)]]);
   });
-  it('Save As writes nothing where what is there can’t be read', async () => {
+  it('Save As tells its save when what is there can’t be read', async () => {
     const said: string[] = [], p = { file: null }, wrote: string[] = [];
     const saveAs = command<(t: unknown) => Promise<boolean>>('saveSiFileAs', {
-      ...base(said), siFileStates: new Map([[p, { counter: {}, saving: null }]]), siWebStates: new Map(), CHEMSI: {}, siGone: () => false, siSettled: async () => {}, unlessStuck: (x: unknown) => x, isStuck: () => false,
-      saveFileDialog: async () => ({ ref: { kind: 'path', path: '/share/Copy.chemsi' } }), siCall: async () => { throw new Error('I/O error'); }, siTarget: async (x: string) => x, saveSiFile: async () => { wrote.push('Copy'); return false; },
+      ...base(said), siFileStates: new Map([[p, { counter: {}, saving: null }]]), siWebStates: new Map(), CHEMSI: {}, siGone: () => false,
+      saveFileDialog: async () => ({ ref: { kind: 'path', path: '/share/Copy.chemsi' } }), siCall: async () => { throw new Error('I/O error'); }, siTarget: async (x: string) => x, saveSiFile: async (...a: unknown[]) => { wrote.push(`${a[3]} ${a[4]}`); return false; },
     });
     expect(await saveAs({ si: p, name: 'Example.chemsi' })).toBe(false);
-    expect([wrote, said]).toEqual([[], [expect.stringMatching(/^Whether Copy\.chemsi is already there could not be read/)]]);
+    // (its save is told so, and refuses unless that is the project’s own file: tests/saves-si.test.ts)
+    expect([wrote, said]).toEqual([['/share/Copy.chemsi undefined'], []]);
   });
   for (const [what, held, invoke] of [['who has the file open', never, async () => false], ['whether a file is there', async () => null, never]] as const) it(`${what} is not waited for without end`, async () => {
     const said: string[] = [];
@@ -303,11 +304,11 @@ describe('an SI project saved to a drive that stops answering', () => {
     expect(said).toEqual([expect.stringMatching(/isn’t answering/)]);
   });
   it('what is asked of the drive after a save has a limit too', () => {
-    for (const name of ['saveSiFileAs', 'shareSiSaved']) {
+    for (const name of ['siSavedAs', 'shareSiSaved']) {
       const body = cut(name);
       expect(body.match(/keeper\.unlockFor\(/g), name).toHaveLength(1);
       expect(body, name).toMatch(/inTime\(keeper\.unlockFor\(/);
     }
-    expect(cut('shareSiSaved')).toMatch(/onDrive\(st, siMode\?\.takeIn\(/);
+    expect(cut('shareSiSaved')).toMatch(/inTime\(st\.reading = shareSaved\(/);
   });
 });

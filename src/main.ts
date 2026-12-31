@@ -7525,7 +7525,7 @@ const ws: Workspace = new Workspace(doc, {
     },
     asking: (t) => !!t.si && !!siMode?.isAskingOf(t.si),
     slowNote: (t) => (t.si && siWebStates.has(t.si) ? webSlowNote(siWebStates.get(t.si)!.savingName ?? t.name) : siSlowNote(t.name)),
-    stuck: (t) => !!t.si && isStuck(siFileStates.get(t.si) ?? siWebStates.get(t.si)),
+    stuck: (t) => !!t.si && isStuck(siWebStates.get(t.si)),
   },
   rememberHandle: (handle) => { if (canKeepHandles()) void keepHandle(handle, recentFiles).then(rememberFile, () => {}); },
   leave: (tab) => {
@@ -14005,16 +14005,18 @@ interface SiFileState {
   counter: ChangeCounterT;
   /** The file as it was opened or last saved here (to tell when it was changed elsewhere since). */
   stamp: FileStamp | null;
-  /** A save under way (saves run one at a time). */
-  saving: Promise<boolean> | null;
-  /** Since when its save has been waiting for the file's drive (si/closing.ts). */
-  busySince?: number;
+  /** Its tab: whose saves its own are (keep/saves.ts). */
+  tab?: Tab;
   /** source.json says there are unsaved changes (written once per run of changes). */
   notedDirty: boolean;
   /** The person chose not to save the changes as it closed: the copy goes without being offered back. */
   discarded: boolean;
   /** The AutoSave pack under way (its token), stopped before it replaces the file if Don't Save is chosen meanwhile. */
   autoPack?: string;
+  /** Being read back once it was saved (shareSiSaved), which may go on after it is no longer waited for. */
+  reading?: Promise<unknown>;
+  /** What stops each save under way (its pack, or its hold on the session), with the file it writes. */
+  stops?: Map<() => void, string>;
   /** AutoSave stopped for it (the file was changed elsewhere, or could not be written) until a Save works. */
   autoPaused: boolean;
   /** Only a save by hand lets AutoSave go on (reopened from a recovery copy), not AutoSave switched off and on. */
@@ -14032,8 +14034,6 @@ interface SiFileState {
   live?: LiveProjectT;
   /** A Save by hand of it is being made: others' changes needn't wait for a rest in the typing. */
   asked?: number;
-  /** Being shared as the file it was just saved to. */
-  sharing?: boolean;
   /** Whether others changed something is being looked up, and when that was last done. */
   looking?: boolean;
   lookedAt?: number;
@@ -14170,7 +14170,7 @@ async function openSiWorking(w: SiWorkingT, file: string | null, opts: { create?
   }
   const stamp = opts.stamp !== undefined ? opts.stamp : file ? await inTime(stampOf({ kind: 'path', path: file }), ANSWER_MS, '').catch(() => null) : null;
   // (a file it saves to whose stamp couldn't be read, as it was opened or recovered: the first save asks)
-  const st: SiFileState = { working: w, counter, stamp, saving: null, notedDirty: false, discarded: false, autoPaused: false, stampUnknown: !!(file && !stamp && opts.create === undefined) };
+  const st: SiFileState = { working: w, counter, stamp, notedDirty: false, discarded: false, autoPaused: false, stampUnknown: !!(file && !stamp && opts.create === undefined) };
   // what opening changed (the Spectra section added) is part of what the file holds, unless it has unsaved changes already
   counter.saved = opts.unsaved || opts.create !== undefined ? -1 : counter.changes;
   siFileStates.set(project, st);
@@ -14184,7 +14184,7 @@ async function openSiWorking(w: SiWorkingT, file: string | null, opts: { create?
   // someone took the project over, or its working copy went: it is read-only from then on, and the person is told
   project.onReadOnly = (message) => { void showError(message); siMode?.readOnlyNow(project); };
   await loadSiMode();
-  const tab = ws.openSi(project, { behind: opts.behind });
+  const tab = st.tab = ws.openSi(project, { behind: opts.behind });
   tab.ref = file ? { kind: 'path', path: file } : { kind: 'none' };
   tab.name = file ? baseName(file) : opts.suggest ?? `${project.title}.chemsi`;
   ws.noteChange(tab);
@@ -14274,12 +14274,17 @@ function showSiShared(p: SiProjectT, st: SiFileState, live: LiveProjectT): void 
   void siMode!.showShared(p, live, async (f) => {
     // (closed while this waited its turn: nothing of it is changed any more)
     if (st.closed) throw new Error('The project was closed, so nothing was changed.');
-    await siSavesDone(st);
-    st.asked = (st.asked ?? 0) + 1;
-    const run = f();
-    const saving = (st.saving = run.then(() => true, () => false));
-    // (what was decided goes to the others with the next AutoSave or Save, as what is typed does)
-    try { const got = await run; if (got.isIn) st.counter.touch(); return got; } finally { st.asked--; if (st.saving === saving) st.saving = null; }
+    const it: { got?: Awaited<ReturnType<typeof f>>; e?: unknown } = {};
+    const end = await ws.saves.save({
+      owner: st.tab!, isAside: true, ref: { kind: 'path', path: p.file! },
+      prepare: () => !st.closed || null,
+      write: async () => { st.asked = (st.asked ?? 0) + 1; try { return await f(); } finally { st.asked--; } },
+      // (what was decided goes to the others with the next AutoSave or Save, as what is typed does)
+      apply: (got) => { if (got.isIn) st.counter.touch(); it.got = got; },
+      failed: (e) => { it.e = e; },
+    });
+    if (it.got) return it.got;
+    throw end === 'failed' ? it.e : new Error(end === 'stopped' ? 'The project was closed, so nothing was changed.' : siSlowNote(p.file ? baseName(p.file) : p.title));
   }).catch((e: unknown) => { console.error('The Review tab could not be shown', e); });
 }
 
@@ -14301,118 +14306,179 @@ async function tellSiShared(p: SiProjectT, st: SiFileState, got: SiGotT, sawCopi
   return lasting;
 }
 
-/** Save a shared project: by hand into the project file, by itself into this person's change file beside it. Others' changes come in with it. */
-async function saveSiShared(tab: Tab, p: SiProjectT, st: SiFileState, live: LiveProjectT, how: SaveHow): Promise<boolean> {
-  const file = p.file!, isOver = (): boolean => how === 'autosaved' && (!!st.discarded || ws.discardChosen(tab) || saveQuestionOpen());
-  if (isOver()) return false;
-  const run = (async (): Promise<boolean> => {
-    let changes = 0, all = true, got: SiSavedT;
-    const once = async (): Promise<SiSavedT | null> => {
-      // what is being typed is written to the working copy first
-      const slow = how === 'saved' ? () => flash(siSlowNote(tab.name), 12000) : undefined;
-      all = (await siTyped(p, (typed) => onDrive(st, typed, slow))) && all;
-      if (isOver()) return null;
-      changes = st.counter.changes;
-      return onDrive(st, how === 'autosaved' ? live.sync(isOver) : live.save(), slow);
-    };
-    if (how === 'saved') st.asked = (st.asked ?? 0) + 1;
-    try {
-      const first = await once();
-      if (!first) return false;
+/** How one way of saving an SI project goes at each step of its save (saveSiFile; keep/saves.ts says what each may do). */
+interface SiWay {
+  /** False: nothing is written. */
+  prepare(now: SiNow): Promise<boolean>;
+  write(): Promise<unknown>;
+  /** Whether the project counts as saved. */
+  apply(how: { isLate: boolean; isCurrent: () => boolean }): Promise<boolean>;
+  failed(e: unknown, how: { isLate: boolean; isCurrent: boolean }): Promise<void>;
+  /** Written, though the project stays with another file. */
+  passed?(): void;
+}
+interface SiNow { isCurrent: () => boolean; drive: <T>(work: Promise<T>) => Promise<T> }
+
+/** Save a shared project: by hand into the project file, by AutoSave into this person's change file beside it. Others' changes come in with it. */
+function siSharedWay(tab: Tab, p: SiProjectT, st: SiFileState, live: LiveProjectT, how: SaveHow, isOff: () => boolean): SiWay {
+  const file = p.file!;
+  let changes = 0, all = true, got: SiSavedT | null = null, isCurrent = (): boolean => true;
+  const once = async (): Promise<SiSavedT | null> => {
+    // what is being typed is written to the working copy first
+    all = (await siTyped(p, (typed) => typed)) && all;
+    if (isOff()) return null;
+    changes = st.counter.changes;
+    // (once the project is saved as another file, the session refuses what it hasn't read yet: share/live.ts)
+    return how === 'autosaved' ? live.sync(isOff) : live.save();
+  };
+  return {
+    prepare: async (now) => { ({ isCurrent } = now); return !isOff(); },
+    write: async () => {
+      if (how === 'saved') st.asked = (st.asked ?? 0) + 1;
+      try {
+        got = await once();
+        // (something was typed, or changed, just as others' changes were to go in: waited for, a little
+        // longer each time, as the Reviewing Pane waits for it)
+        // (nothing is waited for once the project file itself is the trouble: that is said, and waiting changes none of it)
+        const isFatal = (g: SiSavedT): boolean => g.problems.some((x) => !x.where && ['other', 'newer', 'damaged', 'names'].includes(x.what));
+        for (let i = 0; i < SAVE_TRIES && how === 'saved' && isCurrent() && got && !got.isOff && !got.saved && !isFatal(got) && got.problems.some((x) => x.what === 'later' && !x.where); i++) {
+          await new Promise<void>((r) => { setTimeout(r, SAVE_WAIT_MS * 2 ** i); });
+          got = (await once()) ?? got;
+        }
+      } finally { if (how === 'saved') st.asked!--; }
+    },
+    apply: async ({ isCurrent: isIts }) => {
+      if (!got) return false;
       // (stopped, once something had come in from others: that is said, and nothing here counts as saved)
-      if (first.isOff) { if (!st.discarded) await tellSiShared(p, st, first); return false; }
-      got = first;
-      // (something was typed, or changed, just as others' changes were to go in: waited for, a little
-      // longer each time, as the Reviewing Pane waits for it)
-      // (nothing is waited for once the project file itself is the trouble: that is said, and waiting changes none of it)
-      const isFatal = (g: SiSavedT): boolean => g.problems.some((x) => !x.where && ['other', 'newer', 'damaged', 'names'].includes(x.what));
-      for (let i = 0; i < SAVE_TRIES && how === 'saved' && !got.saved && !isFatal(got) && got.problems.some((x) => x.what === 'later' && !x.where); i++) {
-        await new Promise<void>((r) => { setTimeout(r, SAVE_WAIT_MS * 2 ** i); });
-        got = (await once()) ?? got;
+      if (got.isOff) { if (!st.discarded) await tellSiShared(p, st, got); return false; }
+      const stamp = got.saved ? await inTime(stampOf({ kind: 'path', path: file }), ANSWER_MS, '').catch(() => null) : undefined;
+      // (saved as another file while the stamp was read)
+      if (!isIts()) return false;
+      // (what was changed here is in the change file beside the project file by now, whether or not that one could be written)
+      st.autoPaused = st.untilSaved = false;
+      // (the project file is another one now, or can't be read: the tab stays unsaved, for Save As, or until it can)
+      const isApart = !got.saved && got.problems.some((x) => !x.where && ['other', 'newer', 'damaged'].includes(x.what));
+      if (stamp !== undefined) { st.stamp = stamp; st.stampUnknown = !st.stamp; }
+      if (!isApart) st.counter.saved = changes;
+      st.notedDirty = st.counter.dirty;
+      if (!isApart) { tab.savedAt = Date.now(); tab.savedHow = how; }
+      if (!all) siNotAll(p, st, baseName(file), how);
+      ws.noteChange(tab);
+      renderTabs();
+      updateTitle();
+      void noteSiSource(p, st, st.counter.dirty);
+      const lasting = await tellSiShared(p, st, got, got.sawCopies);
+      if (how === 'saved' && all && got.saved && !lasting.length) flash(`Saved ${baseName(file)}`, 3500);
+      if (isApart) {
+        if (how === 'saved') await showError(`${lasting.join('\n')}\n\nYour changes are kept in the folder “${baseName(file).replace(/\.chemsi$/i, '')} Changes” beside it.`);
+        else st.autoPaused = true;
+        return false;
       }
-    } catch (e) {
+      if (how === 'saved' && !got.saved) flash(`Your changes are saved in the folder “${baseName(file).replace(/\.chemsi$/i, '')} Changes” beside ${baseName(file)}, where the others get them. ${baseName(file)} itself could not be written this time${lasting.length ? `: ${lasting.join(' ')}` : '; the next save tries again.'}`, 12000);
+      return true;
+    },
+    failed: async (e, { isCurrent: isIts }) => {
+      // (the project is another file's by now: nothing here is about it, and it was said to be saved there)
+      if (!isIts) return;
       const msg = `${baseName(file)} could not be saved: ${e instanceof Error ? e.message : String(e)}`;
       if (how === 'autosaved') { if (!st.autoPaused) flash(`${msg}. AutoSave stopped for it; your changes are kept, and Save (Ctrl+S) tries again.`, 10000); st.autoPaused = true; }
       else await showError(`${msg}. Your changes are kept: try again, or File ▸ Save As to save them elsewhere.`);
-      return false;
-    } finally { if (how === 'saved') st.asked!--; }
-    // (what was changed here is in the change file beside the project file by now, whether or not that one could be written)
-    st.autoPaused = st.untilSaved = false;
-    // (the project file is another one now, or can't be read: the tab stays unsaved, for Save As, or until it can)
-    const isApart = !got.saved && got.problems.some((x) => !x.where && ['other', 'newer', 'damaged'].includes(x.what));
-    if (got.saved) { st.stamp = await inTime(stampOf({ kind: 'path', path: file }), ANSWER_MS, '').catch(() => null); st.stampUnknown = !st.stamp; }
-    if (!isApart) st.counter.saved = changes;
-    st.notedDirty = st.counter.dirty;
-    if (!isApart) { tab.savedAt = Date.now(); tab.savedHow = how; }
-    if (!all) siNotAll(p, st, baseName(file), how);
-    ws.noteChange(tab);
-    renderTabs();
-    updateTitle();
-    void noteSiSource(p, st, st.counter.dirty);
-    const lasting = await tellSiShared(p, st, got, got.sawCopies);
-    if (how === 'saved' && all && got.saved && !lasting.length) flash(`Saved ${baseName(file)}`, 3500);
-    if (isApart) {
-      if (how === 'saved') await showError(`${lasting.join('\n')}\n\nYour changes are kept in the folder “${baseName(file).replace(/\.chemsi$/i, '')} Changes” beside it.`);
-      else st.autoPaused = true;
-      return false;
-    }
-    if (how === 'saved' && !got.saved) flash(`Your changes are saved in the folder “${baseName(file).replace(/\.chemsi$/i, '')} Changes” beside ${baseName(file)}, where the others get them. ${baseName(file)} itself could not be written this time${lasting.length ? `: ${lasting.join(' ')}` : '; the next save tries again.'}`, 12000);
-    return true;
-  })();
-  st.saving = run;
-  try { return await run; } finally { if (st.saving === run) st.saving = null; }
+    },
+  };
 }
 
 /** The stamp of a project file, for telling whether another program saved one there since. */
 const siStampOf = (project: string): Promise<string | null> => siCall<string | null>('si_share_stamp', { project }).catch(() => null);
 
-/** Save As of a shared project: with its history, to another file that then goes its own way. `over`: the stamp of what was at `file` when it was chosen (undefined: as it is now). */
-async function saveSiSharedAs(tab: Tab, p: SiProjectT, st: SiFileState, live: LiveProjectT, file: string, over?: string | null): Promise<SiSavedAsT | null> {
-  const { saveSharedTo } = await import('./ui/si-share');
-  // (last before this one begins: no other save does in between)
-  await siSavesDone(st);
-  if (siGone(tab, st)) return null;
-  let as: SiSavedAsT | null = null;
-  const slow = () => flash(siSlowNote(tab.name), 12000);
-  const run = (async (): Promise<boolean> => {
-    const all = await siTyped(p, (typed) => onDrive(st, typed, slow));
-    const changes = st.counter.changes;
-    try {
-      if (!(await onDrive(st, saveSharedTo(live, file, siCall, false, over), slow))) { await showError(`${baseName(file)} was changed by another program just now, so nothing was saved over it. Try again, or choose another name.`); return false; }
-    } catch (e) {
-      await showError(`${baseName(file)} could not be saved: ${e instanceof Error ? e.message : String(e)}. Your changes are kept.`);
-      return false;
-    }
-    as = { changes, who: live.who, files: live.savedAs };
-    // (the file is written: a drive that stops answering now leaves its stamp unknown)
-    st.stamp = await inTime(stampOf({ kind: 'path', path: file }), ANSWER_MS, '').catch(() => null);
-    st.stampUnknown = !st.stamp;
-    st.counter.saved = changes;
-    st.notedDirty = st.counter.dirty;
-    st.autoPaused = st.untilSaved = false;
-    tab.savedAt = Date.now();
-    tab.savedHow = 'saved';
-    if (!all) siNotAll(p, st, baseName(file), 'saved');
-    ws.noteChange(tab);
-    if (all) flash(`Saved ${baseName(file)}`, 3500);
-    return true;
-  })();
-  st.saving = run;
-  try { return (await run) ? as : null; } finally { if (st.saving === run) st.saving = null; }
+/** Said when what is at a file is not what was there when it was chosen. */
+const siTakenNote = (file: string): string => `${baseName(file)} was changed by another program just now, so nothing was saved over it. Try again, or choose another name.`;
+
+/**
+ * Save As of a shared project: with its history, to another file that then goes its own way. `there`: the stamp of what was at `file` when it was chosen.
+ * While its own drive doesn't answer (`isCut`), what waits for that drive has the history: the project as it is now is saved without it, once that is agreed to.
+ */
+function siSharedAsWay(tab: Tab, p: SiProjectT, st: SiFileState, live: LiveProjectT, file: string, there: string | null, isCut: boolean, landed: (as: SiSavedAsT | null, isCurrent: () => boolean) => Promise<void>): SiWay {
+  let all = true, changes = 0, was = p.file, isOver = false, go: (() => void) | null = null;
+  const letGo = (): void => { if (go) { st.stops?.delete(go); go(); } };
+  return {
+    prepare: async ({ drive, isCurrent }) => {
+      was = p.file;
+      if (isCut) {
+        const pick = await askChoice('Save Without Earlier Versions?', `An earlier save of ${baseName(was!)}, or of a copy of it, still waits for a drive that does not answer. ${baseName(file)} can be saved now as the project is, but without its earlier versions and who changed what: those stay with ${baseName(was!)}.`, [
+          { value: 'save', label: 'Save Without Them' },
+          { value: 'cancel', label: 'Cancel', primary: true },
+        ], 'cancel', 'Your changes are safe in Chemweave’s own copy of the project either way. Cancel and try again once the drive answers to keep the earlier versions in the new file too.');
+        if (pick !== 'save' || !isCurrent() || siGone(tab, st)) return false;
+      }
+      all = await siTyped(p, (typed) => drive(typed));
+      changes = st.counter.changes;
+      return !siGone(tab, st);
+    },
+    write: async () => {
+      // (what still waits for the old drive changes nothing in the project's copy while that is packed, and goes on with it once this is given up or fails)
+      const end = isCut ? live.hold() : null;
+      go = end && (() => { isOver = true; end(); });
+      if (go) (st.stops ??= new Map()).set(go, file);
+      try {
+        const { saveSharedTo, savePlainTo } = await import('./ui/si-share');
+        const files = await siFiles();
+        const done = isCut
+          ? await savePlainTo(st.working, st.counter, file, siCall, async (root, to, skip, over) => {
+            // (given up while it was asked what is there: the project's copy may be changing by now)
+            if (isOver) throw new Error(PACK_STOPPED);
+            await siPackAs(st, files, root, to, skip, over);
+          }, there)
+          : await saveSharedTo(live, file, siCall, false, there);
+        if (!done) throw new SiTaken();
+      } catch (e) { letGo(); throw e; }
+    },
+    apply: async ({ isCurrent }) => {
+      try {
+        const as = isCut ? null : { changes, who: live.who, files: live.savedAs };
+        // (the file is written: a drive that stops answering now leaves its stamp unknown)
+        const stamp = await inTime(stampOf({ kind: 'path', path: file }), ANSWER_MS, '').catch(() => null);
+        if (!isCurrent()) return false;
+        st.stamp = stamp;
+        st.stampUnknown = !st.stamp;
+        st.counter.saved = changes;
+        st.notedDirty = st.counter.dirty;
+        st.autoPaused = st.untilSaved = false;
+        tab.savedAt = Date.now();
+        tab.savedHow = 'saved';
+        if (!all) siNotAll(p, st, baseName(file), 'saved');
+        ws.noteChange(tab);
+        if (all) flash(`Saved ${baseName(file)}`, 3500);
+        await landed(as, isCurrent);
+        return true;
+        // (by now the session has left the working copy, unless the project was closed or moved on meanwhile: then it still has to finish)
+      } finally { letGo(); }
+    },
+    // (the project stays with its session)
+    passed: () => { letGo(); flash(siCopyNote(tab, file), 9000); },
+    failed: async (e, { isCurrent }) => {
+      letGo();
+      if (!isCurrent && (siIsStopped(e) || live.isLeft)) { flash(siLeftNote(tab, file), 7000); return; }
+      await showError(e instanceof SiTaken ? siTakenNote(file) : `${baseName(file)} could not be saved: ${e instanceof Error ? e.message : String(e)}. Your changes are kept.`);
+    },
+  };
 }
+/** Another program saved a file there meanwhile. */
+class SiTaken extends Error {}
 /** What a project's working copy held when Save As wrote it (null: what the file has), and its counter then: what is typed while a large one is packed is newer. */
 interface SiSavedAsT { changes: number; /** The file as it was written. */ files: Map<string, Uint8Array> | null; /** Whose copy it was, in its history. */ who?: string }
 
 /** Whether two paths are one file by a link: the same length and times to the last digit (a copy that kept both counts as it too). */
 async function isLinkTo(a: string, b: string): Promise<boolean> {
-  const [x, y] = await Promise.all([a, b].map(siStampOf));
+  // (one on a drive that doesn't answer is not the other, whose drive did)
+  const [x, y] = await Promise.all([a, b].map((f) => inTime(siStampOf(f), ANSWER_MS, '').catch(() => null)));
   return x !== null && x === y;
 }
 
 /** Project ▸ Save a Copy Without History…: a shared project as it is now in another file, which has none of its earlier versions. The project stays with its own file. */
 async function saveSiWithoutHistory(p: SiProjectT): Promise<void> {
   const tab = siTabOf(p), st = siFileStates.get(p);
-  if (st) await siSettled(st);
+  // (a project just saved until it is shared again)
+  if (tab && st) await ws.saves.finish(ANSWER_MS, tab);
   const isLive = !!st?.live, { isHistory } = await import('./si/merge/history');
   if (siWebStates.has(p)) { flash('Save a Copy Without History works in the desktop app only.', 7000); return; }
   // (one that is open by itself, a .zip of a shared one too, which has no file yet, has its history, if there is one, in its own folder)
@@ -14430,7 +14496,6 @@ async function saveSiWithoutHistory(p: SiProjectT): Promise<void> {
     return true;
   };
   if (await isItself()) return;
-  await siSavesDone(st);
   const { saveSharedTo, savePlainTo, hasChangesBeside } = await import('./ui/si-share');
   // (what others changed is in a folder beside a shared project: opened there again, the copy would have it, and the history, back)
   const mayBe = async (): Promise<boolean> => {
@@ -14440,40 +14505,51 @@ async function saveSiWithoutHistory(p: SiProjectT): Promise<void> {
     return !why;
   };
   if (!(await mayBe())) return;
-  // (a save that began meanwhile is waited for, and a project just saved until it is shared again)
-  // (a Save As that ended meanwhile can have made that file the project's own; bounded: until no save began while that was looked at)
-  for (let own = p.file; ; own = p.file) { await siSettled(st); if (await isItself()) return; if (!st.saving && !st.sharing && p.file === own) break; }
-  if (siGone(tab, st)) return;
-  const { live } = st;
-  const run = (async (): Promise<boolean> => {
-    const slow = () => flash(`${baseName(file)} is still being saved. If its drive has stopped answering, the project itself is safe where it is.`, 12000);
-    const all = await siTyped(p, (typed) => onDrive(st, typed, slow));
-    try {
+  let all = true;
+  const got = await ws.saves.save({
+    // (the project stays with its own file)
+    owner: tab, isAside: true, ref: { kind: 'path', path: file },
+    prepare: async ({ drive }) => {
+      // (a Save As that ended meanwhile can have made that file the project's own)
+      if (await isItself() || siGone(tab, st)) return null;
+      all = await siTyped(p, (typed) => drive(typed));
+      if (!(await mayBe())) return null;
+      if (await drive(siStampOf(file)) !== over) throw new SiTaken();
+      return true;
+    },
+    write: async () => {
       const files = await siFiles();
-      if (!(await mayBe())) return false;
-      if (await onDrive(st, siStampOf(file), slow) !== over || !(await onDrive(st, live ? saveSharedTo(live, file, siCall, true, over) : savePlainTo(st.working, st.counter, file, siCall, (root, to, skip, was) => files.pack(root, to, skip, undefined, was), over), slow))) { await showError(`${baseName(file)} was changed by another program just now, so nothing was saved over it. Try again, or choose another name.`); return false; }
-    } catch (e) { await showError(`${baseName(file)} could not be saved: ${(e instanceof Error ? e.message : String(e)).replace(/\.$/, '')}.`); return false; }
-    rememberFile(file);
-    if (all) flash(`Saved a copy without its history as ${baseName(file)}.`, 5000); else void showError(siNotAllNote(baseName(file)));
-    return true;
-  })();
-  st.saving = run;
-  try { await run; } finally { if (st.saving === run) st.saving = null; }
+      // (the session does one thing at a time, and would wait here for the drive of the project's own file too: the project as it is now, which the copy is of, needs none)
+      const live = ws.saves.hasLate(tab) && (st.live?.isWorking || st.live?.isHeld) ? null : st.live;
+      if (!(await (live ? saveSharedTo(live, file, siCall, true, over) : savePlainTo(st.working, st.counter, file, siCall, (root, to, skip, was) => files.pack(root, to, skip, undefined, was), over)))) throw new SiTaken();
+    },
+    apply: () => {
+      rememberFile(file);
+      if (all) flash(`Saved a copy without its history as ${baseName(file)}.`, 5000); else void showError(siNotAllNote(baseName(file)));
+    },
+    failed: (e) => showError(e instanceof SiTaken ? siTakenNote(file) : `${baseName(file)} could not be saved: ${(e instanceof Error ? e.message : String(e)).replace(/\.$/, '')}.`),
+  });
+  if (got === 'late') flash(`${baseName(file)} is still being saved. If its drive has stopped answering, the project itself is safe where it is.`, 12000);
+  if (got === 'busy') flash(`${baseName(file)} is still being written by another save: try again in a moment.`, 7000);
 }
 
 /** How often a shared project looks whether others changed anything. */
 const SI_LOOK_MS = 6000;
 /** Others' changes into a shared project with nothing unsaved in it: nothing here is saved by it, nor is what is being typed. */
-async function bringSiShared(p: SiProjectT, st: SiFileState, live: LiveProjectT): Promise<void> {
-  const run = onDrive(st, live.look(() => st.counter.dirty || !!st.discarded)).then(async (got) => { if (got && !st.discarded) await tellSiShared(p, st, got); return true; });
-  st.saving = run;
-  try { await run; } finally { if (st.saving === run) st.saving = null; }
+async function bringSiShared(tab: Tab, p: SiProjectT, st: SiFileState, live: LiveProjectT): Promise<void> {
+  await ws.saves.save({
+    owner: tab, isAside: true, ref: { kind: 'path', path: p.file! },
+    prepare: () => st.live === live && !st.counter.dirty && !st.discarded || null,
+    write: () => live.look(() => st.counter.dirty || !!st.discarded || st.live !== live),
+    apply: async (got) => { if (got && !st.discarded && st.live === live) await tellSiShared(p, st, got); },
+    failed: (e) => { console.error('Others’ changes could not be looked up', e); },
+  });
 }
 /** Others' changes to the shared projects open are brought in as they arrive, and the project file is written when it has waited long enough. */
 function lookForSiChanges(): void {
   for (const t of ws.tabs) {
     const p = t.si, st = p ? siFileStates.get(p) : undefined, live = st?.live;
-    if (!p || !st || !live || p.readOnly || st.saving || st.sharing || st.looking || st.closed || st.discarded || st.untilSaved || Date.now() - (st.lookedAt ?? 0) < SI_LOOK_MS) continue;
+    if (!p || !st || !live || p.readOnly || ws.saves.isSaving(t) || st.looking || st.closed || st.discarded || st.untilSaved || Date.now() - (st.lookedAt ?? 0) < SI_LOOK_MS) continue;
     // (with AutoSave off, what was changed here goes to the others only with a Save, and theirs come in with it)
     const isSaving = siAutoSaveOn(t) && !st.autoPaused;
     if (st.counter.dirty && !isSaving) continue;
@@ -14483,13 +14559,15 @@ function lookForSiChanges(): void {
     st.lookedAt = Date.now();
     // (the folder can't be reached: looked at again later)
     void live.hasNews().catch(() => false).then(async (isNews) => {
-      if (st.saving || st.closed || st.live !== live || live.isBusy) return;
-      if (isSaving && (live.isDue || (isNews && st.counter.dirty))) await saveSiShared(t, p, st, live, 'autosaved');
-      else if (isNews) await bringSiShared(p, st, live);
+      if (ws.saves.isSaving(t) || st.closed || st.live !== live || live.isBusy) return;
+      if (isSaving && (live.isDue || (isNews && st.counter.dirty))) await saveSiFile(t, 'autosaved');
+      else if (isNews) await bringSiShared(t, p, st, live);
     }).catch((e: unknown) => console.error('Others’ changes could not be looked up', e)).finally(() => { st.looking = false; });
   }
 }
 
+/** How long reading a project file back may take once it was saved: a large one on a slow drive takes a while. */
+const SHARE_MS = 5 * 60_000;
 /** A project just saved to its own file (a new one, Save As) is shared from now on. When it can't be, it is read-only: a later save would leave its history out. */
 async function shareSiSaved(tab: Tab, as: SiSavedAsT | null = null): Promise<void> {
   const p = tab.si, st = p ? siFileStates.get(p) : undefined;
@@ -14497,8 +14575,13 @@ async function shareSiSaved(tab: Tab, as: SiSavedAsT | null = null): Promise<voi
   const file = p.file, { shareSaved } = await import('./ui/si-share');
   const saved = { changes: as?.changes ?? st.counter.saved, who: as?.who, files: as?.files };
   let live: LiveProjectT | null = null, why = '';
-  // (its drive may stop answering here too: that is said, and closing the tab doesn't wait for ever)
-  await onDrive(st, siMode?.takeIn(p, async () => { live = await shareSaved(file, st.working, st.counter, siCall, siDevice(), saved); return !!live && (live.first.isChanged || !!live.first.brought.length); }) ?? Promise.resolve(), () => flash(siSlowNote(tab.name), 12000)).catch((e: unknown) => { why = e instanceof Error ? e.message : String(e); });
+  // (its drive may stop answering here too: nothing else changes the project meanwhile, so that has a limit)
+  const share = async (): Promise<boolean> => {
+    const slow = setTimeout(() => flash(siSlowNote(tab.name), 12000), ANSWER_MS);
+    try { live = await inTime(st.reading = shareSaved(file, st.working, st.counter, siCall, siDevice(), saved), SHARE_MS, 'its drive does not answer'); } finally { clearTimeout(slow); }
+    return !!live && (live.first.isChanged || !!live.first.brought.length);
+  };
+  await (siMode?.takeIn(p, share) ?? Promise.resolve()).catch((e: unknown) => { why = e instanceof Error ? e.message : String(e); });
   if (!live) { p.stopSaving(`${baseName(file)} was saved, but it could not be opened for working on with others${why ? ` (${why})` : ''}. Close it and open it again to go on editing.`); return; }
   st.live = live;
   p.isShared = true;
@@ -14544,11 +14627,7 @@ async function openSiProject(create: boolean, at?: string, o: { behind?: boolean
     // (the file is there from the start, as a new Word file saved is)
     const tab = p && siTabOf(p);
     const st = p && siFileStates.get(p);
-    if (tab && await saveSiFile(tab, 'saved', true, undefined, there)) {
-      // (no AutoSave of the plain kind before it is shared)
-      if (st) st.sharing = true;
-      try { await shareSiSaved(tab); } finally { if (st) st.sharing = false; }
-    } else if (st && await inTime(siCall<string | null>('si_share_stamp', { project: file }), ANSWER_MS, '').catch(() => undefined) !== there) {
+    if (tab && !(await saveSiFile(tab, 'saved', true, undefined, there)) && st && await inTime(siCall<string | null>('si_share_stamp', { project: file }), ANSWER_MS, '').catch(() => undefined) !== there) {
       // (another program saved a file there meanwhile: the next save asks before it replaces that)
       st.stamp = null;
       st.stampUnknown = true;
@@ -14651,10 +14730,6 @@ async function convertSiFolder(dir: string): Promise<SiProjectT | null> {
   return p;
 }
 
-/**
- * Save an SI project's working copy into its file (Ctrl+S, AutoSave, Save As with `to`).
- * `fresh`: the file is new (no change elsewhere to check for).
- */
 /** Why an SI project with no file of its own can't be saved: kept in memory for trying the tab. */
 const siNoSaveWhy = (): string => SI_NO_SAVE_WHY;
 
@@ -14688,129 +14763,208 @@ function siNotAll(p: SiProjectT, st: { counter: { touch(): void }; autoPaused: b
   st.autoPaused = true;
 }
 
-/** `over`, with `to`: the stamp of what was there when it was chosen; another file there by then is not written over. */
-async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string, over?: string | null): Promise<boolean> {
+/**
+ * Save an SI project: to its own file, or with `to` to another one (Save As), which it then keeps to unless `isCopy`.
+ * `fresh`: the file is new (no change elsewhere to check for). `there`: the stamp of what was at the file when it was
+ * chosen (undefined: that could not be read); another file there by then is not written over.
+ * Every save, look and decision of a project goes through ws.saves (keep/saves.ts): one at a time, and one whose drive
+ * doesn't answer is not waited for, nor keeps the project from being saved elsewhere.
+ */
+async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string, there?: string | null, isCopy = false): Promise<boolean> {
   const p = tab.si;
   if (p && siWebStates.has(p)) return saveSiWeb(tab, how, false);
   const st = p ? siFileStates.get(p) : undefined;
   if (!p || !st) { if (how === 'saved') flash(siNoSaveWhy(), 6000); return false; }
-  // (a save, or a Save As, still running is waited for first: the file to write, and the stamp to compare it with, are then the ones it left)
-  // (and one just saved as another file is first shared as that one: written here before, it would lose its history)
-  // (one its drive has kept waiting for too long isn't: nothing is written beside it)
-  while (st.saving || (st.sharing && !to)) {
-    const over = await unlessStuck(st.saving?.catch(() => false) ?? new Promise<boolean>((r) => { setTimeout(() => r(true), 100); }), () => isStuck(st));
-    if (over === null) { if (how === 'saved') flash(siSlowNote(tab.name), 12000); return false; }
-  }
-  const slow = how === 'saved' ? () => flash(siSlowNote(tab.name), 12000) : undefined;
-  const file = to ?? p.file;
-  if (!file) return how === 'autosaved' ? false : saveSiFileAs(tab);
-  if (p.readOnly && !to) { if (how === 'saved') flash('This SI project is open read-only: File ▸ Save As saves a copy.', 6000); return false; }
-  if (!to && !st.counter.dirty && how === 'autosaved') return true;
-  if (!to && st.live) return saveSiShared(tab, p, st, st.live, how);
-  if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
-  const run = (async (): Promise<boolean | 'save-as'> => {
-    // what is being typed is written to the working copy first
-    const all = await siTyped(p, (typed) => onDrive(st, typed, slow));
-    // (an AutoSave already running when the Save Changes question opened or Don't Save was chosen stops before writing)
-    if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
-    const packed = await import('./si/packed');
-    // (the file as it is now, read before the question below and before the pack: a version that
-    // arrives while the question is open, or while it packs, is not one this save was told it could
-    // replace. A Save As over the project's own file is a save over it, so it is read for that too)
-    const overOwn = over === undefined && !fresh && (!to || (!!p.file && samePath(to, p.file)));
-    let stampFailed = false;
-    const onlyOver = overOwn
-      ? await onDrive(st, siCall<string | null>('si_share_stamp', { project: packed.asSiFile(file) }), slow).catch(() => { stampFailed = true; return undefined; })
-      : over;
-    // (the file could not be read at all: nothing says what this save would replace, so it is not
-    // made rather than written over whatever is there)
-    if (stampFailed) {
-      const why = `${baseName(file)} could not be read just now, so nothing was saved over it.`;
-      if (how === 'autosaved') { if (!st.autoPaused) flash(`${why} AutoSave stopped for it; your changes are kept, and Save (Ctrl+S) tries again.`, 10000); st.autoPaused = true; }
-      else await showError(`${why} Your changes are kept: try again, or File ▸ Save As to save them elsewhere.`);
-      return false;
-    }
-    // changed elsewhere since it was opened or saved here (OneDrive brought someone else's save, say)?
-    if (!fresh && !to) {
-      const now = await onDrive(st, stampOf({ kind: 'path', path: file }), slow);
-      const missing = now ? undefined : await onDrive(st, fileMissing(file), slow);
-      // (a recovered project with no stamp of its file, or one whose stamp couldn't be read while it
-      // may still be there: it may have changed since, so asked once, as for a change seen; a file
-      // gone pauses AutoSave rather than recreating it, while saving by hand recreates it)
-      const seen = savedOverCheck(st.stamp, !!st.stampUnknown, now, missing), unknown = seen === 'unknown';
-      if (seen === 'missing') {
-        if (how === 'autosaved') {
-          if (!st.autoPaused) flash(`${baseName(file)} is no longer on disk, so AutoSave stopped for it. Save (Ctrl+S) recreates it, or File ▸ Save As saves it elsewhere.`, 10000);
-          st.autoPaused = true;
-          return false;
-        }
-      } else if (seen) {
-        if (how === 'autosaved') {
-          if (!st.autoPaused) flash(unknown ? `${baseName(file)} may have been changed somewhere else since it was opened or recovered here, so AutoSave stopped for it. Save (Ctrl+S) to choose what to keep.` : `${baseName(file)} was changed somewhere else since it was opened here, so AutoSave stopped for it. Save (Ctrl+S) to choose what to keep.`, 10000);
-          st.autoPaused = true;
-          return false;
-        }
-        const pick = await askChoice('SI Project Changed Elsewhere', unknown ? `${baseName(file)} may have been saved somewhere else (another computer, or OneDrive bringing someone's changes) since it was opened or recovered here. Saving now replaces anything saved there with yours.` : `${baseName(file)} was saved somewhere else (another computer, or OneDrive bringing someone's changes) since it was opened here. Saving now replaces those changes with yours.`, [
-          { value: 'copy', label: 'Save As…', primary: true },
-          { value: 'replace', label: 'Replace It' },
-          { value: 'cancel', label: 'Cancel' },
-        ], 'cancel', 'Save As keeps both: yours in a new file, theirs in its original location. Open theirs afterward to compare.');
-        if (pick === 'cancel') return false;
-        if (pick === 'copy') return 'save-as' as const;
+  const auto = how === 'autosaved', isOff = (): boolean => auto && (!!st.discarded || ws.discardChosen(tab) || saveQuestionOpen());
+  // (AutoSave has its turn again: nothing waits behind a save under way for it)
+  if (auto && ws.saves.isSaving(tab)) return false;
+  const r = { ok: false, instead: false, isMoved: false };
+  let way: SiWay | null = null, file = '', isOwn = false, isBack = false, why = Promise.resolve();
+  // (Save As can go first and give the project another file, a slow one as it lands: a save of the file it had is then no save of the project)
+  const isIts = (): boolean => !isOwn || !!p.file && samePath(file, p.file);
+  const saveAs = (): void => { if (isBack) void saveSiFileAs(tab); else r.instead = true; };
+  // (what it waits behind can take long too: said once)
+  const waiting = auto ? undefined : setTimeout(() => flash(siSlowNote(tab.name), 12000), ANSWER_MS);
+  const got = await ws.saves.save({
+    owner: tab, isAside: isCopy,
+    // (once the saves before it are over: the project may have another file since, and what it is compared with is what they left)
+    ref: () => {
+      clearTimeout(waiting);
+      if (siGone(tab, st)) return null;
+      if (!to && !p.file) { r.instead = !auto; return null; }
+      if (p.readOnly && !isCopy) { if (!auto) flash('This SI project is open read-only: File ▸ Save As saves a copy.', 6000); return null; }
+      if (auto && !st.counter.dirty && !st.live?.isDue) { r.ok = true; return null; }
+      if (isOff()) return null;
+      file = to ?? p.file!;
+      isOwn = !!p.file && samePath(file, p.file);
+      const landed = (as: SiSavedAsT | null, isCurrent: () => boolean) => siSavedAs(tab, p, st, file, as, isCurrent);
+      if (to && !isOwn && there === undefined) { why = showError(notRead(to)); return null; }
+      way = isOwn && st.live && !isCopy ? siSharedWay(tab, p, st, st.live, how, isOff)
+        : to && !isOwn && st.live && !isCopy ? siSharedAsWay(tab, p, st, st.live, file, there!, ws.saves.hasLate(tab) && st.live.isWorking, landed)
+        : siPackWay(tab, p, st, how, file, { fresh, isAs: !!to, isOwn, isCopy, over: isOwn && !fresh || isOwn && !!to ? undefined : there }, isOff, saveAs, landed);
+      return { kind: 'path', path: file };
+    },
+    prepare: async ({ drive, isCurrent }) => {
+      const go = await way!.prepare({ drive, isCurrent: () => isCurrent() && isIts() });
+      r.isMoved = !isIts();
+      if (!go || r.isMoved) return null;
+      // (nothing is given up for a save called off at its question)
+      if (!isCopy && isCurrent()) siGiveUp(tab, p, st, file);
+      return true;
+    },
+    write: () => way!.write(),
+    apply: async (_, { isLate, isCurrent }) => { r.ok = isIts() && await way!.apply({ isLate, isCurrent: () => isCurrent() && isIts() }); },
+    failed: (e, { isLate, isCurrent }) => way!.failed(e, { isLate, isCurrent: isCurrent && isIts() }),
+    passed: () => way!.passed?.(),
+  });
+  clearTimeout(waiting);
+  await why;
+  isBack = true;
+  if (r.isMoved && got === 'stopped' && !auto) return saveSiFile(tab, how);
+  if (!auto && (got === 'late' || got === 'busy')) flash(siSlowNote(file ? baseName(file) : tab.name), 12000);
+  // (Save As chosen for a file changed elsewhere: asked once this save is over)
+  return r.instead ? saveSiFileAs(tab) : r.ok;
+}
+
+/** Pack a project's copy into `file`, so that it can be stopped until it replaces that: an AutoSave's when Don't Save is chosen meanwhile, any once the project has its file from another save. */
+async function siPackAs(st: SiFileState, files: SiFilesT, root: string, file: string, skip: string[], over?: string | null, isAuto = false): Promise<void> {
+  const token = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  if (isAuto) st.autoPack = token;
+  const stop = (): void => { void files.cancelPack(token).catch((e: unknown) => console.error('The earlier save could not be stopped', e)); };
+  (st.stops ??= new Map()).set(stop, file);
+  try { await files.pack(root, file, skip, token, over); } finally { st.stops.delete(stop); if (st.autoPack === token) st.autoPack = undefined; }
+}
+/** Stop the saves of the project under way, but those to these files. */
+function stopSiSaves(st: SiFileState, but: string[] = []): void {
+  for (const [stop, file] of [...st.stops ?? []]) if (!but.some((x) => samePath(x, file))) stop();
+}
+const siIsStopped = (e: unknown): boolean => String(e instanceof Error ? e.message : e).startsWith(PACK_STOPPED);
+/** Said of a save given up for a later one: the file it was to write is as it was. */
+const siLeftNote = (tab: Tab, file: string): string => `${baseName(file)} was left as it was: the project is saved as ${tab.name}.`;
+/** Said of a Save As that ended only after the project was saved to its own file again. */
+const siCopyNote = (tab: Tab, file: string): string => `${baseName(file)} was written after all, as a copy. The project is still saved as ${tab.name}.`;
+/** What is asked for last counts: a Save As that still waits for its drive is given up as the project is saved to another file, or to its own. (What is written to its own may go on: the project stays with that if this save fails.) */
+function siGiveUp(tab: Tab, p: SiProjectT, st: SiFileState, file: string): void {
+  const but = p.file ? [file, p.file] : [file];
+  ws.saves.giveUp(tab, but.map((path) => ({ kind: 'path', path })));
+  stopSiSaves(st, but);
+}
+
+/** Pack a project that isn't shared into its file, or into the one chosen in Save As (`isAs`). `over`: the stamp of what it may replace (undefined: what is there now). */
+function siPackWay(tab: Tab, p: SiProjectT, st: SiFileState, how: SaveHow, file: string, o: { fresh: boolean; isAs: boolean; isOwn: boolean; isCopy: boolean; over?: string | null }, isOff: () => boolean, saveAs: () => void, landed: (as: SiSavedAsT | null, isCurrent: () => boolean) => Promise<void>): SiWay {
+  let all = true, changes = 0, onlyOver = o.over, skip: string[] = [];
+  return {
+    prepare: async ({ drive, isCurrent }) => {
+      // what is being typed is written to the working copy first
+      all = await siTyped(p, (typed) => drive(typed));
+      // (an AutoSave already running when the Save Changes question opened or Don't Save was chosen stops before writing)
+      if (isOff()) return false;
+      const packed = await import('./si/packed');
+      // (the file as it is now, read before the question below and before the pack: a version that
+      // arrives while the question is open, or while it packs, is not one this save was told it could
+      // replace. A Save As over the project's own file is a save over it, so it is read for that too)
+      let stampFailed = false;
+      if (o.over === undefined && o.isOwn) onlyOver = await drive(siCall<string | null>('si_share_stamp', { project: packed.asSiFile(file) })).catch(() => { stampFailed = true; return undefined; });
+      if (!isCurrent()) return false;
+      // (the file could not be read at all: nothing says what this save would replace, so it is not
+      // made rather than written over whatever is there)
+      if (stampFailed) {
+        const why = `${baseName(file)} could not be read just now, so nothing was saved over it.`;
+        if (how === 'autosaved') { if (!st.autoPaused) flash(`${why} AutoSave stopped for it; your changes are kept, and Save (Ctrl+S) tries again.`, 10000); st.autoPaused = true; }
+        else await showError(`${why} Your changes are kept: try again, or File ▸ Save As to save them elsewhere.`);
+        return false;
       }
-    }
-    const changes = st.counter.changes;
-    try {
-      const skip = packed.packSkips((await st.counter.entries('')).map((e) => e.name));
-      if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
-      // (an AutoSave's pack can be stopped until it replaces the file: Don't Save chosen meanwhile stops it)
-      const token = how === 'autosaved' ? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}` : undefined;
-      st.autoPack = token;
-      try { await onDrive(st, (await siFiles()).pack(st.working.root, file, skip, token, onlyOver), slow); } finally { if (st.autoPack === token) st.autoPack = undefined; }
-    } catch (e) {
+      // changed elsewhere since it was opened or saved here (OneDrive brought someone else's save, say)?
+      if (!o.fresh && !o.isAs) {
+        const now = await drive(stampOf({ kind: 'path', path: file }));
+        const missing = now ? undefined : await drive(fileMissing(file));
+        if (!isCurrent()) return false;
+        // (a recovered project with no stamp of its file, or one whose stamp couldn't be read while it
+        // may still be there: it may have changed since, so asked once, as for a change seen; a file
+        // gone pauses AutoSave rather than recreating it, while saving by hand recreates it)
+        const seen = savedOverCheck(st.stamp, !!st.stampUnknown, now, missing), unknown = seen === 'unknown';
+        if (seen === 'missing') {
+          if (how === 'autosaved') {
+            if (!st.autoPaused) flash(`${baseName(file)} is no longer on disk, so AutoSave stopped for it. Save (Ctrl+S) recreates it, or File ▸ Save As saves it elsewhere.`, 10000);
+            st.autoPaused = true;
+            return false;
+          }
+        } else if (seen) {
+          if (how === 'autosaved') {
+            if (!st.autoPaused) flash(unknown ? `${baseName(file)} may have been changed somewhere else since it was opened or recovered here, so AutoSave stopped for it. Save (Ctrl+S) to choose what to keep.` : `${baseName(file)} was changed somewhere else since it was opened here, so AutoSave stopped for it. Save (Ctrl+S) to choose what to keep.`, 10000);
+            st.autoPaused = true;
+            return false;
+          }
+          const pick = await askChoice('SI Project Changed Elsewhere', unknown ? `${baseName(file)} may have been saved somewhere else (another computer, or OneDrive bringing someone's changes) since it was opened or recovered here. Saving now replaces anything saved there with yours.` : `${baseName(file)} was saved somewhere else (another computer, or OneDrive bringing someone's changes) since it was opened here. Saving now replaces those changes with yours.`, [
+            { value: 'copy', label: 'Save As…', primary: true },
+            { value: 'replace', label: 'Replace It' },
+            { value: 'cancel', label: 'Cancel' },
+          ], 'cancel', 'Save As keeps both: yours in a new file, theirs in its original location. Open theirs afterward to compare.');
+          if (pick === 'cancel' || !isCurrent()) return false;
+          if (pick === 'copy') { saveAs(); return false; }
+        }
+      }
+      changes = st.counter.changes;
+      skip = packed.packSkips((await st.counter.entries('')).map((e) => e.name));
+      return !isOff();
+    },
+    write: async () => {
+      // (a pack can be stopped until it replaces the file: an AutoSave's when Don't Save is chosen meanwhile, any once the project is saved as another file)
+      await siPackAs(st, await siFiles(), st.working.root, file, skip, onlyOver, how === 'autosaved');
+    },
+    apply: async ({ isCurrent }) => {
+      const stamp = await inTime(stampOf({ kind: 'path', path: file }), ANSWER_MS, '').catch(() => null);
+      // (saved as another file while the stamp was read)
+      if (!isCurrent()) return false;
+      if (!o.isCopy) {
+        st.autoPaused = st.untilSaved = false;
+        st.stamp = stamp;
+        // (a stamp that couldn't be read after the save: the next save asks, as at open)
+        st.stampUnknown = !st.stamp;
+      }
+      st.counter.saved = changes;
+      st.notedDirty = st.counter.dirty;
+      tab.savedAt = Date.now();
+      tab.savedHow = how;
+      if (!all) siNotAll(p, st, baseName(file), how);
+      ws.noteChange(tab);
+      renderTabs();
+      updateTitle();
+      void noteSiSource(p, st, st.counter.dirty);
+      if (how === 'saved' && all) flash(`Saved ${baseName(file)}`, 3500);
+      if (o.isCopy) { rememberFile(file); if (!st.counter.dirty) flash(`Saved a copy as ${baseName(file)}. Open it to edit it (this tab stays read-only).`, 8000); }
+      else if (o.isAs) await landed(null, isCurrent);
+      // (a new project's first save: shared before anything else saves it)
+      else if (o.fresh) await shareSiSaved(tab);
+      return true;
+    },
+    passed: () => { if (o.isAs) flash(siCopyNote(tab, file), 9000); },
+    failed: async (e, { isCurrent }) => {
+      const isStopped = siIsStopped(e);
       // (stopped because Don't Save was chosen: nothing to say, the file is as it was, and AutoSave goes on if the close is taken back)
-      if (how === 'autosaved' && (st.discarded || String(e instanceof Error ? e.message : e).startsWith(PACK_STOPPED))) return false;
+      if (how === 'autosaved' && (st.discarded || isStopped)) return;
+      // (the project was saved as another file, and this one is as it was)
+      if (!isCurrent && (isStopped || !o.isAs)) { if (how === 'saved' && isStopped) flash(siLeftNote(tab, file), 7000); return; }
+      const packed = await import('./si/packed');
       if (packed.isPackTaken(e)) {
         // (a save stops the same way whether another version of the file came or the file went: said as it is)
-        const gone = await fileMissing(file);
+        const gone = await inTime(fileMissing(file), ANSWER_MS, '').catch(() => undefined);
         const taken = gone === true
           ? `${baseName(file)} was deleted or moved while it was being saved, so nothing was saved in its place.`
           : `${baseName(file)} was changed somewhere else while it was being saved, so nothing was saved over it.`;
         // (AutoSave says it once and stops for the file, as it does where the file changed before it: a modal from a save nobody asked for would be in the way)
         if (how === 'autosaved') { if (!st.autoPaused) flash(`${taken} AutoSave stopped for it; your changes are kept, and Save (Ctrl+S) ${gone === true ? 'writes it again' : 'asks what to keep'}.`, 10000); st.autoPaused = true; }
         // (a Save As is choosing a name already, so it is told to choose again rather than to press Ctrl+S)
-        else if (to) await showError(`${taken} Your changes are kept: File ▸ Save As keeps them under another name.`);
+        else if (o.isAs) await showError(`${taken} Your changes are kept: File ▸ Save As keeps them under another name.`);
         else if (gone === true) await showError(`${taken} Your changes are kept: Save (Ctrl+S) writes it again, or File ▸ Save As saves them elsewhere.`);
         else await showError(`${taken} Your changes are kept: Save (Ctrl+S) again to choose what to keep, or File ▸ Save As to save them elsewhere.`);
-        return false;
+        return;
       }
       const msg = `${baseName(file)} could not be saved: ${e instanceof Error ? e.message : String(e)}`;
       if (how === 'autosaved') { if (!st.autoPaused) flash(`${msg}. AutoSave stopped for it; your changes are kept, and Save (Ctrl+S) tries again.`, 10000); st.autoPaused = true; }
       else await showError(`${msg}. Your changes are kept: try again, or File ▸ Save As to save them elsewhere.`);
-      return false;
-    }
-    st.autoPaused = st.untilSaved = false;
-    st.stamp = await inTime(stampOf({ kind: 'path', path: file }), ANSWER_MS, '').catch(() => null);
-    // (a stamp that couldn't be read after the save: the next save asks, as at open)
-    st.stampUnknown = !st.stamp;
-    st.counter.saved = changes;
-    st.notedDirty = st.counter.dirty;
-    tab.savedAt = Date.now();
-    tab.savedHow = how;
-    if (!all) siNotAll(p, st, baseName(file), how);
-    ws.noteChange(tab);
-    renderTabs();
-    updateTitle();
-    void noteSiSource(p, st, st.counter.dirty);
-    if (how === 'saved' && all) flash(`Saved ${baseName(file)}`, 3500);
-    return true;
-  })();
-  const plain = run.then((r) => r === true);
-  st.saving = plain;
-  let got: boolean | 'save-as';
-  try { got = await run; } finally { if (st.saving === plain) st.saving = null; }
-  // (Save As chosen for a file changed elsewhere: asked once this save is over)
-  return got === 'save-as' ? saveSiFileAs(tab) : got;
+    },
+  };
 }
 
 /** Whether the tab of an SI project is closed, or about to be: `closed` is said only once the saves it waits for are done. */
@@ -14819,12 +14973,6 @@ const siGone = (tab: Tab, st: SiFileState): boolean => !!st.closed || !!st.disca
 async function siSavesDone(st: { saving: Promise<boolean> | null }): Promise<void> {
   while (st.saving) await st.saving.catch(() => false);
 }
-/** The same, and until one just saved to a file is shared again: until then it has no `live`, and its working copy is read. */
-async function siSettled(st: { saving: Promise<boolean> | null; sharing?: boolean }): Promise<void> {
-  // (bounded: until sharing ends, looked at every 100 ms)
-  while (st.saving || st.sharing) await (st.saving?.catch(() => false) ?? new Promise((r) => { setTimeout(r, 100); }));
-}
-
 /** Project ▸ Reload Project for a project file: its tab closed and the file opened again (unsaved changes dropped, once agreed). */
 async function reloadSiFile(p: SiProjectT): Promise<void> {
   if (siWebStates.has(p)) return reloadSiWeb(p);
@@ -14832,10 +14980,15 @@ async function reloadSiFile(p: SiProjectT): Promise<void> {
   const st = siFileStates.get(p);
   if (!tab || !st || !p.file) return;
   // (a save still being written finishes first: its working copy is read until it is done)
-  await siSettled(st);
+  // (one whose drive doesn't answer isn't waited for: the file can't be read either)
+  const settle = (): Promise<void> => ws.saves.finish(ANSWER_MS, tab), isLeft = (): boolean => { if (ws.saves.isSaving(tab)) flash(siSlowNote(tab.name), 12000); return ws.saves.isSaving(tab) || p.file !== file; };
+  await settle();
+  // (nor one whose session still waits for the drive of a copy: it goes on only after that)
+  if (ws.saves.isSaving(tab) || ws.saves.isLate({ kind: 'path', path: p.file }) || (ws.saves.hasLate(tab) && st.live?.isWorking)) { flash(siSlowNote(tab.name), 12000); return; }
   // (it may have been a Save As to another file)
   const { file } = p;
   if (!file || st.closed) return;
+  const noAnswer = `${baseName(file)} could not be opened again, as the drive it is on isn’t answering, so the project was left as it is.`;
   // then no AutoSave starts (it would save the changes the person is asked about dropping); paused
   // only now, as a save that ends well takes the pause off
   const paused = st.autoPaused;
@@ -14852,17 +15005,19 @@ async function reloadSiFile(p: SiProjectT): Promise<void> {
   // from here on, while the file is settled and read, is asked about in its turn)
   const made = st.counter.changes;
   // (and a save asked for some other way while the question was up: in another file now, it is not the one asked about)
-  await siSettled(st);
-  if (st.closed || p.file !== file) { st.autoPaused = paused; return; }
+  await settle();
+  if (st.closed || isLeft()) { st.autoPaused = paused; return; }
   // a project open read-only (someone else has it open, or it was taken over) opens read-only again
   const readOnly = p.readOnly;
   const autoSave = tab.autoSave;
   if (st.live) {
     // (what was saved is in the project file or the change file beside it, and comes back from there)
-    if (await fileMissing(file) !== false) { st.autoPaused = paused; await showError(`${baseName(file)} is not there now, so the project was left as it is.`); return; }
+    const gone = await inTime(fileMissing(file), ANSWER_MS, '').catch(() => null);
+    if (gone === null) { st.autoPaused = paused; await showError(noAnswer); return; }
+    if (gone !== false) { st.autoPaused = paused; await showError(`${baseName(file)} is not there now, so the project was left as it is.`); return; }
     // (committed while the file was looked for: asked about rather than dropped with the rest)
     // (what is being typed goes into the project first, so it is counted among them)
-    if ((await reloadSettled(st, p, made, baseName(file), () => siSettled(st), () => p.file !== file)) === null) { st.autoPaused = paused; return; }
+    if ((await reloadSettled(st, p, made, baseName(file), settle, isLeft)) === null) { st.autoPaused = paused; return; }
     const had = st.counter.saved;
     st.discarded = true;
     st.counter.saved = st.counter.changes;
@@ -14875,20 +15030,29 @@ async function reloadSiFile(p: SiProjectT): Promise<void> {
   const files = await siFiles();
   let w: SiWorkingT;
   // (stamped before it is read: a change written meanwhile is then seen at the next save)
-  const stamp = await stampOf({ kind: 'path', path: file });
-  try { w = await files.unpack(file); } catch (e) { st.autoPaused = paused; await showError(`${baseName(file)} could not be opened again, so the project was left as it is: ${e instanceof Error ? e.message : String(e)}`); return; }
+  let stamp: FileStamp | null;
+  try { stamp = await inTime(stampOf({ kind: 'path', path: file }), ANSWER_MS, ''); } catch { st.autoPaused = paused; await showError(noAnswer); return; }
+  const reading = files.unpack(file);
+  // (a large one takes a while; what is read after it was given up is put away)
+  try { w = await inTime(reading, SHARE_MS, noAnswer); } catch (e) {
+    void reading.then((late) => files.discard(late)).catch(() => {});
+    st.autoPaused = paused;
+    const why = e instanceof Error ? e.message : String(e);
+    await showError(why === noAnswer ? why : `${baseName(file)} could not be opened again, so the project was left as it is: ${why}`);
+    return;
+  }
   // (committed while the file was read: asked about rather than dropped with the rest, with what is
   // being typed written into the project first so that it is counted among them)
   // (a save asked for while that question was up finishes first, and one to another file leaves
   // this reload behind; anything committed while it waited is asked about in its turn)
-  if ((await reloadSettled(st, p, made, baseName(file), () => siSettled(st), () => p.file !== file)) === null) { st.autoPaused = paused; await files.discard(w).catch(() => {}); return; }
+  if ((await reloadSettled(st, p, made, baseName(file), settle, isLeft)) === null) { st.autoPaused = paused; await files.discard(w).catch(() => {}); return; }
   // (and a save to this very file that finished while it was read: what was unpacked is from before
   // that save, so reloading it would put the project back as it was before)
-  const after = await stampOf({ kind: 'path', path: file });
-  if (!sameStamp(stamp, after)) {
+  const after = await inTime(stampOf({ kind: 'path', path: file }), ANSWER_MS, noAnswer).catch(() => undefined);
+  if (after === undefined || !sameStamp(stamp, after)) {
     st.autoPaused = paused;
     await files.discard(w).catch(() => {});
-    await showError(`${baseName(file)} was saved again while it was being reloaded, so the project was left as it is. Reload Project reads the version that was saved.`);
+    await showError(after === undefined ? noAnswer : `${baseName(file)} was saved again while it was being reloaded, so the project was left as it is. Reload Project reads the version that was saved.`);
     return;
   }
   const saved = st.counter.saved;
@@ -14954,8 +15118,6 @@ async function saveSiFileAs(tab: Tab, another = false): Promise<boolean> {
   const st = p ? siFileStates.get(p) : undefined;
   if (!p || !st) { flash(siNoSaveWhy(), 6000); return false; }
   const packed = await import('./si/packed');
-  const { DiskFolder } = await import('./si/folder');
-  const { setSnapshotFolder } = await import('./si/snapshot-docx');
   const target = await saveFileDialog(tab.name.replace(/\.[^.]*$/, '') + '.' + packed.SI_FILE_EXT, CHEMSI).catch(async (e) => { await showError(String(e)); return null; });
   if (!target || target.ref.kind !== 'path') return false;
   // (what is there as it is chosen: something saved there since is not written over)
@@ -14963,31 +15125,21 @@ async function saveSiFileAs(tab: Tab, another = false): Promise<boolean> {
   if (there === false) return false;
   const file = await siTarget(target.ref.path, tab);
   if (!file || siGone(tab, st)) return false;
-  // (one just saved to a file is shared as that one first; one still waiting for a drive that doesn't answer may write
-  // the project's copy to its file at any time, so nothing else is written from it)
-  if (await unlessStuck(siSettled(st).then(() => true), () => isStuck(st)) === null) { flash(siSlowNote(tab.name), 12000); return false; }
-  if (siGone(tab, st)) return false;
-  // (its own file is written by the saves that were waited for)
-  const was = p.file, isOwn = !!was && samePath(was, file), over = isOwn ? undefined : there;
-  if (!isOwn && there === undefined) { await showError(notRead(file)); return false; }
-  if (p.readOnly) {
-    // (a project open read-only stays as it is: the copy is the person's own, to open and edit)
-    // (what was changed before it was made read-only is in the copy: closing the tab no longer asks to save it)
-    // (one written without the latest change has said so, and leaves the tab unsaved: siNotAll)
-    const ok = await saveSiFile(tab, 'saved', true, file, over);
-    if (ok) { rememberFile(file); if (!st.counter.dirty) flash(`Saved a copy as ${baseName(file)}. Open it to edit it (this tab stays read-only).`, 8000); }
-    return ok;
-  }
-  let as: SiSavedAsT | null = null;
-  if (st.live && !(was && samePath(was, file))) {
-    if (!(as = await saveSiSharedAs(tab, p, st, st.live, file, over))) return false;
-  } else if (!(await saveSiFile(tab, 'saved', true, st.live ? undefined : file, over))) return false;
-  else if (st.live) return true;
+  // (a project open read-only stays as it is: the copy is the person's own, to open and edit)
+  return saveSiFile(tab, 'saved', true, file, there, p.readOnly);
+}
+
+/** An SI project was just saved as `file`: that is its own from here on. */
+async function siSavedAs(tab: Tab, p: SiProjectT, st: SiFileState, file: string, as: SiSavedAsT | null, isCurrent: () => boolean): Promise<void> {
+  const was = p.file;
+  const [{ DiskFolder }, { setSnapshotFolder }] = await Promise.all([import('./si/folder'), import('./si/snapshot-docx')]);
   // (closed while it was written: the file is there, and the tab has nothing more to be told)
-  if (siGone(tab, st)) { rememberFile(file); return true; }
-  // (from here on no save of the file it had before begins)
-  st.sharing = true;
-  try { if (was && !samePath(was, file)) await inTime(keeper.unlockFor(tab, was), ANSWER_MS, '').catch(() => {}); } finally { st.sharing = false; }
+  if (siGone(tab, st)) { rememberFile(file); return; }
+  if (was && !samePath(was, file)) await inTime(keeper.unlockFor(tab, was), ANSWER_MS, '').catch(() => {});
+  if (!isCurrent()) return;
+  // (what is still being written to the file it had is not to go on from a copy that is this one's now)
+  stopSiSaves(st);
+  st.live?.leave();
   const oldKey = p.key;
   // (the file it was shared as is not its own any more; nothing saves by itself until it is shared as the new one)
   if (st.live) { st.live.show(null); void siMode?.showShared(p, null); }
@@ -15001,7 +15153,7 @@ async function saveSiFileAs(tab: Tab, another = false): Promise<boolean> {
   tab.ref = { kind: 'path', path: file };
   tab.name = baseName(file);
   setSnapshotFolder(p, new DiskFolder(dirOfPath(file), siCall));
-  if (sharesSi()) { st.sharing = true; try { await shareSiSaved(tab, as); } finally { st.sharing = false; } } else void keeper.lockFor(tab, file);
+  if (sharesSi()) await shareSiSaved(tab, as); else void keeper.lockFor(tab, file);
   rememberFile(file);
   siLinked.delete(oldKey);
   // (nor is what was read of the file that was there before, for a manuscript linked to it, this project)
@@ -15017,7 +15169,6 @@ async function saveSiFileAs(tab: Tab, another = false): Promise<boolean> {
   void noteSiSource(p, st, st.counter.dirty);
   renderTabs();
   updateTitle();
-  return true;
 }
 
 /**
@@ -15055,7 +15206,7 @@ setInterval(() => {
   lookForSiChanges();
   const due = siAutoClock.due(tabs.map((t) => {
     const st = siFileStates.get(t.si!) ?? siWebStates.get(t.si!)!;
-    return { id: t.id, token: st.counter.changes, dirty: st.counter.dirty, on: siAutoSaveOn(t) && !st.autoPaused && !st.saving && !('sharing' in st && st.sharing) };
+    return { id: t.id, token: st.counter.changes, dirty: st.counter.dirty, on: siAutoSaveOn(t) && !st.autoPaused && !(siWebStates.get(t.si!)?.saving ?? ws.saves.isSaving(t)) };
   }), Date.now(), keepPrefs.autoSaveSeconds * 1000);
   for (const id of due) {
     const t = ws.tabs.find((x) => x.id === id);
@@ -16109,7 +16260,8 @@ async function closeSiProject(si: SiProjectT): Promise<void> {
   const web = siWebStates.get(si);
   const st = siFileStates.get(si);
   // (a save still being written finishes first: it reads the working copy, under the project's lock; so does sharing it again)
-  if (st) await siSettled(st);
+  if (st?.tab) await ws.saves.over(st.tab);
+  if (st?.reading) await st.reading.catch(() => {});
   // (a note of unsaved changes still not written is tried a last time, and then no more on a timer)
   if (st) {
     const pending = !!st.noteRetry && st.counter.dirty && !st.discarded;
@@ -16121,7 +16273,15 @@ async function closeSiProject(si: SiProjectT): Promise<void> {
   // (a shared one: what is in this person's change file only goes into the project file now; when it can't, it is safe there)
   if (st?.live) {
     st.live.show(null);
-    if (!st.discarded && !st.counter.dirty && !si.readOnly && !st.live.isOwnWhole) await st.live.save().catch((e: unknown) => console.warn('The project file could not be written as it closed; the changes are in the change file beside it', e));
+    if (!st.discarded && !st.counter.dirty && !si.readOnly && !st.live.isOwnWhole) {
+      const { live } = st;
+      await ws.saves.save({
+        owner: st.tab!, isAside: true, ref: { kind: 'path', path: si.file! }, prepare: () => true, write: () => live.save(), apply: () => {},
+        failed: (e) => { console.warn('The project file could not be written as it closed; the changes are in the change file beside it', e); },
+      });
+      // (it reads the working copy until it has really ended)
+      await ws.saves.over(st.tab!);
+    }
   }
   if ((!si.readOnly || si.stoppedSaving) && si.lock && (await si.lockStillOurs().catch(() => false))) {
     await journalOf(si.folder)?.clear().catch(() => {});
@@ -19347,7 +19507,9 @@ const updates = new UpdateUI({
       await ws.finishWrites();
       await finishForUpdate(library);
       // (an SI project's save under way finishes first: it decides whether its working copy stays)
-      await inTime(Promise.all(ws.tabs.map((t) => (t.si ? siFileStates.get(t.si)?.saving : null)).filter((p) => p).map((p) => p!.catch(() => false))), ANSWER_MS, 'an SI project is still being saved, and the drive it is on does not answer').catch((e) => { throw isAsking() ? asked() : e; });
+      await Promise.all(ws.tabs.filter((t) => t.si && siFileStates.has(t.si)).map((t) => ws.saves.finish(ANSWER_MS, t)));
+      if (isAsking()) throw asked();
+      if (ws.tabs.some((t) => t.si && siFileStates.has(t.si) && ws.saves.isSaving(t))) throw new Error('an SI project is still being saved, and the drive it is on does not answer');
       if (isAsking()) throw asked();
       // every tab, unsaved changes and all, is kept for the start after the update; the files on disk aren't touched
       const { keepForRestart } = await import('./keep/restart');

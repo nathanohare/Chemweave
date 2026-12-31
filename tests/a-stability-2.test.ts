@@ -229,15 +229,16 @@ describe('saving to a drive that stops answering', () => {
     expect(ws.tabs).toContain(t);
     expect(flashes.at(-1)).toMatch(/Example SI is still being saved\./);
   });
-  it('every write of an SI project’s save counts as its drive being asked', () => {
+  it('everything an SI project’s save asks of a drive is timed', () => {
     const main = readFileSync('src/main.ts', 'utf8');
-    const body = (name: string) => { const at = main.indexOf(`async function ${name}(`); return main.slice(at, main.indexOf('\n}\n', at)); };
-    for (const name of ['saveSiFile', 'saveSiShared', 'saveSiSharedAs', 'saveSiWithoutHistory', 'bringSiShared']) {
-      const b = body(name);
+    const body = (name: string) => { const at = main.indexOf(`function ${name}(`); return main.slice(at, main.indexOf('\n}\n', at)); };
+    for (const name of ['siPackWay', 'siSharedWay', 'siSharedAsWay', 'saveSiWithoutHistory', 'bringSiShared']) {
+      const b = body(name), at = b.indexOf('write: '), end = b.indexOf('apply: ');
+      expect(at, name).toBeGreaterThan(0);
       expect(b, name).not.toContain('await siMode?.saved(p)');
-      // (each call to the drive in it is handed to onDrive, or has a limit)
-      for (const call of ['live.look(', 'live.save()', 'saveSharedTo(live', '.pack(st.working', "stampOf({ kind: 'path'"]) {
-        for (let at = b.indexOf(call); at >= 0; at = b.indexOf(call, at + 1)) expect(b.slice(b.lastIndexOf('\n', at), at), `${name}: ${call}`).toMatch(/onDrive\(st, |inTime\(/);
+      // (each call to the drive in it is the write itself, which keep/saves.ts times, or timed by its own)
+      for (const call of ['live.look(', 'live.save(', 'live.sync(', 'saveSharedTo(live', '.pack(st.working', "stampOf({ kind: 'path'", 'fileMissing(', 'siStampOf(']) {
+        for (let i = b.indexOf(call); i >= 0; i = b.indexOf(call, i + 1)) if (!(i > at && i < end) && !(name === 'siSharedWay' && /live\.s/.test(call))) expect(b.slice(b.lastIndexOf('\n', i), i), `${name}: ${call}`).toMatch(/drive\(|inTime\(/);
       }
     }
   });
@@ -282,10 +283,12 @@ describe('installing an update', () => {
   it('waits for nothing without a limit while the window takes no input', () => {
     const i = main.indexOf('  closing: async () => {\n    restartMade = null;'), body = main.slice(i, main.indexOf('  keepFailed:', i));
     expect(i).toBeGreaterThan(0);
-    // each wait, but for those with a limit of their own inside (LIBRARY_CLOSE_MS, closeWait, KEPT_CLOSE_MS) and loading the app's own code
+    // each wait, but for those with a limit of their own inside (LIBRARY_CLOSE_MS, closeWait, KEPT_CLOSE_MS, the time Saves.finish is given) and loading the app's own code
     const waits = [...body.matchAll(/await (?:\(await )?([\w.]+)/g)].map((m) => m[1]);
-    expect(waits.filter((w) => !['siSavedAll', 'ws.finishWrites', 'finishForUpdate', 'inTime', 'keptWritten', 'within', 'import'].includes(w))).toEqual([]);
+    expect(waits.filter((w) => !['siSavedAll', 'ws.finishWrites', 'finishForUpdate', 'ws.saves.finish', 'inTime', 'keptWritten', 'within', 'import', 'Promise.all'].includes(w))).toEqual([]);
     expect(waits).toContain('inTime');
+    // (what is waited for together has its limit too)
+    expect([...body.matchAll(/await Promise\.all\(.*$/gm)].map((m) => m[0])).toEqual([expect.stringContaining('=> ws.saves.finish(ANSWER_MS, t))')]);
   });
 });
 
