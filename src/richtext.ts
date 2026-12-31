@@ -76,6 +76,11 @@ export function normalizeRuns(runs: TextRun[]): TextRun[] {
   return out;
 }
 
+/** A run raised, or put back on the line, made as normalizeRuns makes one, so the same run is always written the same. */
+export function raisedRun(r: TextRun, sup: true | undefined): TextRun {
+  return { ...styleOf({ ...r, sup, sub: undefined }), text: r.text };
+}
+
 export const plainText = (runs: TextRun[]): string => runs.map((r) => r.text).join('');
 
 /** The part of the runs between two offsets. */
