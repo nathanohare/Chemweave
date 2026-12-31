@@ -27,6 +27,9 @@ export interface RichText {
   width?: number;
   lineHeight?: number;
   lineSpacing?: number;
+  /** A slide's placeholder and its text direction (TextFrame): text running down or up is cut to its line. */
+  ph?: string;
+  dir?: string;
 }
 
 /**

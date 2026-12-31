@@ -5740,7 +5740,8 @@ class Reader {
       }
     }
     // (lines spaced as PowerPoint spaces them)
-    const lay = layoutText({ ...full, wrap: c.wrap, single: PPT_SINGLE }, sizeFor, arialMeasure);
+    const vert = bp('vert') ?? '', turned = { ...(kind ? { ph: kind } : {}), ...(/^(?:vert|eaVert|vert270)$/.test(vert) ? { dir: vert } : {}) };
+    const lay = layoutText({ ...full, ...turned, wrap: c.wrap, single: PPT_SINGLE }, sizeFor, arialMeasure);
     const first = lay.lines[0] ? lay.lines[0].ascent / ASCENT : sizeFor;
     const anchor = bp('anchor') ?? 't';
     const room = box.y2 - box.y1 - tI - bI;

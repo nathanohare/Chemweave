@@ -248,6 +248,8 @@ describe('Torsional energy chart names after save and reopen', () => {
 });
 
 describe('Energy Diagram window values in meV and hartree', () => {
+  // (loading the window takes seconds on a busy machine: not counted in the first test's time)
+  beforeAll(async () => { await import('../src/ui/energy-dialog'); }, 60_000);
   const diagram = (unit: string) => ({
     quantity: 'ΔG', unit, style: 'levels', values: true, digits: 1, axis: true, barrier: false, w: 300, h: 180,
     paths: [{ name: 'R1', color: '#000000', points: ['SM', 'TS', 'P', 'Q'].map((label, i) => ({ label, g: i === 1 ? 10 : -i })) }],

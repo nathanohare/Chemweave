@@ -6,7 +6,7 @@
 // saved by PowerPoint.
 
 import { describe, it, expect } from 'vitest';
-import { Doc, type Caption } from '../src/model';
+import { Doc, inBoxDy, type Caption } from '../src/model';
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
 import { Package, NS, REL } from '../src/io/ooxml';
@@ -204,6 +204,16 @@ describe('PowerPoint text box frames (G2-05)', () => {
     // (its anchor, margins and AutoFit as read)
     expect(parasOf(wide, 'longer').sp).toContain('lIns="91440"');
     expect(parasOf(wide, 'longer').sp).toContain('<a:spAutoFit/>');
+  });
+
+  it('puts a title that runs down or up where its words, cut to its lines, stand in its box', () => {
+    for (const vert of ['vert', 'vert270']) for (const anchor of ['ctr', 'b']) {
+      const box = textBox(`<a:p>${run('Spectrophotometrically')}</a:p>`, `<a:bodyPr vert="${vert}" wrap="square" anchor="${anchor}" rtlCol="0"/>`, [3000000, 500000, 2000000, 800000])
+        .replace('<p:cNvSpPr txBox="1"/><p:nvPr/>', '<p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr>');
+      const c = readPptx(deck(box)).slides[0].contents.captions!.find((x) => x.ph === 'title')!;
+      expect(c.dir).toBe(vert);
+      expect(c.inBox!.dy, `${vert} ${anchor}`).toBeCloseTo(inBoxDy(c, c.inBox!, undefined, 18), 3);
+    }
   });
 
   it('keeps a vertical box\'s size', async () => {
