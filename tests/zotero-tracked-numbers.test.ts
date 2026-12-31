@@ -29,19 +29,21 @@ async function open(t: Partial<DocText>) {
   };
   const { dm, f } = await docMode(t, { zoteroPost, flash: (m: string) => { said.push(m); } });
   const run = async (...s: Step[]): Promise<void> => { steps = [...s, ['Document.complete', []]]; await (dm as unknown as { zotero(c: string): Promise<void> }).zotero('setDocPrefs'); };
-  return { f, dm: dm as unknown as { decideAll(accept: boolean): void; zotero(c: string): Promise<void> }, said, run, answers, t: () => f.t as DocText };
+  return { f, dm: dm as unknown as { decideAll(accept: boolean): void; decideChange(accept: boolean): void; zotero(c: string): Promise<void> }, said, run, answers, t: () => f.t as DocText };
 }
 const del = { rev: 'del|Author|2026-01-01T00:00:00Z' }, ins = { rev: 'ins|Author|2026-01-01T00:00:00Z' };
 const restricted = { protect: { edit: 'trackedChanges' as const } };
 const acs = '<data data-version="3"><style id="http://www.zotero.org/styles/american-chemical-society" hasBibliography="1"/></data>';
+const numbered = (id: string, text: string): DocObject => ({ kind: 'cite', refs: [id], live: { app: 'zotero', text, for: id } });
 const code = (id: string, title = `On ${id}`) => `ITEM CSL_CITATION ${JSON.stringify({ citationID: `c${id}`, citationItems: [{ id, uris: [`http://zotero.org/users/1/items/${id}`], itemData: { id, type: 'article-journal', title } }] })}`;
 type Window = Awaited<ReturnType<typeof open>>;
 /** Zotero's Refresh in a numbered style: it lists the citations, numbers the ones it got, and sets each one's text. */
 const refresh = async (w: Window): Promise<void> => {
+  await w.run(['Document.setDocumentData', [acs]]);
   const fields = zoteroFields(w.t()).filter((x) => x.code.startsWith('ITEM')), order: string[] = [];
   const of = (id: string): string => { const o = w.t().objects[Number(id)]; return o.kind === 'cite' ? o.refs[0] : ''; };
   for (const x of fields) if (!order.includes(of(x.id))) order.push(of(x.id));
-  await w.run(['Document.setDocumentData', [acs]], ...fields.map((x): Step => ['Field.setText', [x.id, `<sup>${order.indexOf(of(x.id)) + 1}</sup>`, true]]));
+  await w.run(...fields.map((x): Step => ['Field.setText', [x.id, `<sup>${order.indexOf(of(x.id)) + 1}</sup>`, true]]));
 };
 /** The citations left in the text, each as its reference and what it shows. */
 const shows = (t: DocText): string[] => { const text = citationTexts(t); return t.runs.flatMap((r) => { const o = r.obj === undefined ? undefined : t.objects[r.obj]; return o?.kind === 'cite' ? [`${o.refs.join()}${text.get(r.obj!)}`] : []; }); };
@@ -84,6 +86,30 @@ describe('citation numbers Zotero sets while a change is still to be decided', (
     await refresh(w);
     w.f.ed.replace(1, 2, []);
     expect(decided(w)).toEqual({ accept: ['b1'], reject: ['a1', 'b2'] });
+  });
+  const more = [...refs, ref('c', 'Poe, P.', 'On salts', '2003')];
+  /** Accept or reject the change at one citation. */
+  const decideOne = (w: Window, id: number, accept: boolean): void => { let at = 0; for (const r of w.t().runs) { if (r.obj === id) break; at += r.text.length; } w.f.ed.select(at, at); w.dm.decideChange(accept); };
+  it('are right on a repeated citation struck through before Refresh, whichever changes are decided first', async () => {
+    let w = await open(base([objectRun(1, ins), { text: 'x' }, objectRun(2), { text: 'y' }, objectRun(3), { text: 'z' }, objectRun(4, del)], { 1: cite('b'), 2: cite('a'), 3: cite('c'), 4: numbered('a', '1') }, { references: more }));
+    await refresh(w);
+    decideOne(w, 1, true); decideOne(w, 4, false);
+    expect(shows(w.t())).toEqual(['b1', 'a2', 'c3', 'a2']);
+    w = await open(base([objectRun(1, del), { text: 'x' }, objectRun(2), { text: 'y' }, objectRun(3, del), { text: 'z' }, objectRun(4)], { 1: numbered('a', '1'), 2: cite('b'), 3: numbered('b', '2'), 4: cite('c') }, { references: more }));
+    await refresh(w);
+    decideOne(w, 1, true); decideOne(w, 3, false);
+    expect(shows(w.t())).toEqual(['b1', 'b1', 'c2']);
+  });
+  it('are said to need Refresh after Reject in a numbered style not known here, and stay right after Accept', async () => {
+    const ieee = acs.replace('american-chemical-society', 'ieee');
+    const w = await open(base([objectRun(1, del), { text: 'x' }, objectRun(2), { text: 'y' }, objectRun(3), objectRun(4)], { 1: numbered('a', '[1]'), 2: cite('b'), 3: cite('a'), 4: cite('a') }));
+    await w.run(['Document.setDocumentData', [ieee]]);
+    expect(zoteroFields(w.t()).map((x) => x.id)).toEqual(['2', '3', '4']);
+    await w.run(['Field.setText', ['2', '[1]', true]], ['Field.setText', ['3', '[2]', true]], ['Field.setText', ['4', '[2, p. 5]', true]]);
+    expect(decided(w).accept).toEqual(['b[1]', 'a[2]', 'a[2, p. 5]']);
+    w.said.length = 0;
+    w.dm.decideAll(false);
+    expect(w.said.join()).toContain('Refresh');
   });
   it('are said to need Refresh when some stay as Zotero wrote them, and only then', async () => {
     const say = async (b: string): Promise<boolean> => {
@@ -184,6 +210,15 @@ describe('Zotero in a document restricted to tracked changes', () => {
       await w.run(step);
       expect(w.t()).toBe(start);
       expect(JSON.stringify(w.answers)).toContain('protected');
+    }
+  });
+  it('can’t change which paper another author’s pending citation cites', async () => {
+    const theirs = { rev: 'ins|Coauthor|2026-01-01T00:00:00Z' };
+    for (const [step, ok] of [[['Field.setCode', ['1', code('z')]], false], [['Field.setText', ['1', '7', true]], true]] as [Step, boolean][]) {
+      const w = await open(base([{ text: 'x' }, objectRun(1, theirs)], { 1: cite('a') }, restricted));
+      await w.run(step);
+      expect(w.t().objects[1]).toMatchObject({ refs: ['a'] });
+      expect(!JSON.stringify(w.answers).includes('protected')).toBe(ok);
     }
   });
   it('isn’t started where the document can’t take its changes', async () => {
