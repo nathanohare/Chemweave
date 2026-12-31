@@ -17,9 +17,9 @@ type RDKitMol = { get_smiles(): string; delete(): void };
 let RDKit: { get_mol(text: string): RDKitMol | null };
 beforeAll(async () => { RDKit = await (createRequire(import.meta.url)('@rdkit/rdkit') as () => Promise<typeof RDKit>)(); }, 30000);
 
-const of = (label: string): { smiles: string; count: string } => {
+const of = (label: string, charge = 0): { smiles: string; count: string } => {
   const doc = new Doc(); let id = 0;
-  doc.edit('Draw', () => { id = doc.addAtom(0, 0, 6, { label }).id; });
+  doc.edit('Draw', () => { id = doc.addAtom(0, 0, 6, { label, charge }).id; });
   const m = RDKit.get_mol(smilesMolfile(doc, doc.atoms.keys()).molblock);
   try { return { smiles: m?.get_smiles() ?? 'refused', count: countElectrons(doc, id).map(countSummary).join() }; } finally { m?.delete(); }
 };
@@ -79,6 +79,32 @@ describe('the H2 beside IMes or IPr', () => {
       expect(JSON.stringify(countElectrons(doc, id)), label).toContain('isn’t read'.replace('’', "'"));
     }
   });
+  // (coordinators #2951)
+  it('is the ring\'s written before the carbene, with a thiolate or sulfonate after it whole, and so after SIPr typed out', () => {
+    for (const [, plain, saturated] of CARBENES) for (const typed of [`H2${plain}`, saturated]) {
+      for (const [x, long] of [['S(Ph)', 'SPh'], ['S(Me)', 'SMe'], ['S(CH2Ph)', 'SCH2Ph'], ['S(SiMe3)', 'SSiMe3'], ['OS(O)2CF3', 'OTf'], ['OS(=O)2Me', 'OMs'], ['OS(O)(O)CF3', 'OTf'], ['O(tBu)', 'OtBu'], ['N(Me)2', 'NMe2']]) same(`Au${typed}${x}`, `Au(${saturated})(${long})`);
+      same(`[Au${typed}S(Me)2]+`, `[Au(${saturated})(SMe2)]+`); same(`Au${typed}S(Ph)(PPh3)`, `Au(${saturated})(SPh)(PPh3)`);
+      for (const x of ['S(foo)', 'S(CN)', 'S(CH2)2OMe', 'S(CH2CH2)2', 'S(C(NH2)2)', 'S(Me)Ph', 'OS(foo)', 'OS(O)2(foo)']) expect(of(`Au${typed}${x}`).smiles, `${typed}${x}`).toBe('*');
+    }
+  });
+  it('is no one\'s before an O and a phosphine or sulfide with its groups first', () => {
+    for (const [typed] of CARBENES) for (const x of ['Ph3P', 'Me3P', 'PhMe2P', 'Cy3P', 'tBu3P', 'Ph3As', 'Me2S', 'Et3N', '(Ph)3P']) for (const end of ['', 'Cl', '(CO)']) expect(of(`RuCl2${typed}O${x}${end}`).smiles, `${typed}O${x}${end}`).toBe('*');
+    // (one group, and one alkoxide for each: as before)
+    same('PdIPrH2OAc2PPh3', 'Pd(SIPr)(OAc)2(PPh3)'); same('PdIPrH2OMe2PMe3', 'Pd(SIPr)(OMe)2(PMe3)'); same('PdIPrH2OtBu2NHMe2', 'Pd(SIPr)(OtBu)2(NHMe2)');
+    same('PdIPrH2OtBu(PPh3)', 'Pd(SIPr)(OtBu)(PPh3)'); same('PdIPrH2OtBu2', 'Pd(SIPr)(OtBu)2');
+  });
+  it('is two hydrides by a charge of 2 or more that leaves the metal 18 electrons, typed, beside the label or of its anions', () => {
+    for (const [typed, plain, saturated] of CARBENES) for (const h of [typed, `H2${plain}`]) {
+      for (const end of ['2+', '²⁺', '(PF6)2', 'Cl2']) { same(`[Ru(bpy)2${h}]${end}`, `[RuH2(${plain})(bpy)2]${end}`); same(`[Os(PPh3)4${h}]${end}`, `[OsH2(${plain})(PPh3)4]${end}`); }
+      for (const label of [`[Ru(bpy)2${h}]`, `Ru(bpy)2${h}`]) { const got = of(label, 2); expect(got.smiles, label).toContain('[RuH2+2]'); expect(got.count, label).toContain('18 electrons'); }
+      // (and not without it, nor by a charge that leaves another number, the 3 of a nitrate or a triiodide being no charge)
+      for (const [a, b] of [['Ru(bpy)2', ''], ['[Ru(bpy)2', ']3+'], ['[Ru(bpy)2', ']+'], ['[Ru(bpy)2', ']NO3'], ['[Ru(bpy)2', ']I3']]) same(`${a}${h}${b}`, `${a}(${saturated})${b}`);
+      // (platinum(II) with the saturated carbene is as likely as platinum(IV) with two hydrides)
+      expect(of(`[Pt(PPh3)3${h}]2+`).smiles).toBe('*'); expect(of(`[Pt(PPh3)3${h}]`, 2).smiles).toBe('[*+2]');
+    }
+    // (an amine last in the ion, read by its charge as before)
+    same('[IrIPrH2(PPh3)2PhNH2]+', '[IrH2(IPr)(PPh3)2(PhNH2)]+'); same('[RuIPrH2(CO)3NHMe2]2+', '[RuH2(IPr)(CO)3(NHMe2)]2+');
+  });
   it('is another atom\'s, or left as typed, where the text settles it', () => {
     for (const [a, b] of [['Pd(IPr)(H2O)Cl2', 'PdCl2(IPr)(H2O)'], ['Ru(IPr)H2(CO)3', 'RuH2(IPr)(CO)3'], ['Pd(H2IPr)Cl2', 'PdCl2(SIPr)'], ['PdCl2(IPrH2)', 'PdCl2(SIPr)'], ['PdCl2(IMesH2O)', 'PdCl2(IMes)(H2O)']]) same(a, b);
     // (a CH2, an amine or a phosphine before the carbene keeps its hydrogens)
@@ -91,8 +117,9 @@ describe('the H2 beside IMes or IPr', () => {
     }
   });
   it('is told in Check Structure where another reading fits too, and not where the text settles it', () => {
-    const said = (label: string): string[] => { const doc = new Doc(); let id = 0; doc.edit('Draw', () => { id = doc.addAtom(0, 0, 6, { label }).id; }); return atomWarnings(doc, doc.atoms.get(id)!).filter((x) => x.includes('The H₂ in')); };
-    for (const label of ['RuIPrH2(CO)3', '(CO)3RuH2IPr', '[IrIPrH2(CO)2(thf)]+', '[IrIPrH2(cod)]PF6']) expect(said(label), label).toEqual([expect.stringContaining('two hydrides on the metal')]);
+    const said = (label: string, charge = 0): string[] => { const doc = new Doc(); let id = 0; doc.edit('Draw', () => { id = doc.addAtom(0, 0, 6, { label, charge }).id; }); return atomWarnings(doc, doc.atoms.get(id)!).filter((x) => x.includes('The H₂ in')); };
+    for (const label of ['RuIPrH2(CO)3', '(CO)3RuH2IPr', '[IrIPrH2(CO)2(thf)]+', '[IrIPrH2(cod)]PF6', '[Ru(bpy)2IPrH2]2+']) expect(said(label), label).toEqual([expect.stringContaining('two hydrides on the metal')]);
+    expect(said('Ru(bpy)2IPrH2', 2)).toEqual([expect.stringContaining('two hydrides on the metal')]);
     for (const label of ['AuIPrH2O(tBu)', 'PdIMesH2O(CMe3)Cl']) expect(said(label), label).toEqual([expect.stringContaining("could be water's")]);
     for (const label of ['Ru(IPr)H2(CO)3', 'Ru(SIPr)(CO)3', 'AuIPrH2Cl', 'PdCl2IPrH2O', 'RuCl2IPrH2O(PPh3)', 'Pd(IPr)(H2O)(tBu)', '(CO)4FeH2IMes', 'AuSIPrOtBu']) expect(said(label), label).toEqual([]);
   });

@@ -321,7 +321,7 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
   const own = a.group ? atomLabelGraph(a, 0) : undefined;
   // (a double bond to a metal is no lone pair given it: COPh on Pd=)
   const ext = a.label && toMetal && !carboxylateOnMetal(doc, a) && !(!a.group && realBonds.some((x) => x.order === 2 || x.order === 3) && (/^C(?!N|O$)/.test(a.label) || acylHead(a.label) || noPairWithBond(a.label, 2) || (head?.z === 6 && !head.aromatic && /[=≡]/.test(a.label) && !isocyanideLabel(a.label)))) && labelDonates(a.label, Math.max(0, bonds - toMetal), own) ? Math.max(0, bonds - toMetal) : bonds;
-  const h2 = a.label && !a.group && !NICKNAMES[a.label] ? carbeneHydrogens(onTheLine(a.label)) : null;
+  const h2 = a.label && !a.group && !NICKNAMES[a.label] ? carbeneHydrogens(onTheLine(a.label), a.charge) : null;
   if (h2) out.push(`The H₂ in “${given.label}” is read as ${h2 === 'hydrides' ? "two hydrides on the metal, but could be the carbene's own. For that, write SIPr or SIMes" : "the carbene's own, but could be water's. For that, write (IPr)(H₂O) or (IMes)(H₂O)"}.`);
   if (a.label) {
     // (more ligands than the metal has places for, which its text can't place: saved bonded to it. With a hydrate's water, too)
