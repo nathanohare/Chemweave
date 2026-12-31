@@ -1,2 +1,0 @@
-Added: Analysis: Properties ranks a molecule's acidic and basic sites, the strongest first, and explains why each is more acidic or basic than the next one and than a simple compound with a measured pKa.
-Added: Analysis: Pointing at an acidic site shows its conjugate base on the drawing, with the new lone pair and negative charge highlighted; pointing at a reason steps through the resonance structures or draws the bond dipoles behind it.
