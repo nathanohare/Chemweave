@@ -250,3 +250,88 @@ describe('two sites of one molecule', () => {
     expect(says(e)).toMatch(/closer to the acidic hydrogen than in the other carboxylic acid/);
   });
 });
+
+describe('groups read for what they are', () => {
+  const all = (e: Explanation) => [...e.reasons, ...e.against];
+  it('a sulfoxide pulls, and gives no lone pair to the ring', () => {
+    // Ref: methylsulfinyl, σm 0.52 and σp 0.49 (Hansch, Leo and Taft, Chem. Rev. 1991, 91, 165, Table I no. 144); the pKa only sets the order
+    const e = acid(phenol, ['', 'Oc1ccc(S(C)=O)cc1', 8.3]);
+    expect(e.reasons.map((f) => f.cls)).toEqual(['induction']);
+    expect(says(e)).toMatch(/sulfinyl group/);
+    expect(e.against).toEqual([]);
+    // no source needed: a sulfonate has lost its own H⁺, and nothing is said of it
+    expect(all(acid(phenol, ['', 'Oc1ccc(S(=O)(=O)O)cc1', 9]))).toEqual([]);
+  });
+  it('a ring carbon with halogens on it is no alkyl group', () => {
+    // Ref: the same table, nos. 66 (CCl3), 103 (CHF2) and 120 (CH2Cl): all with positive σ; the pKa only sets the order
+    for (const g of ['C(Cl)(Cl)Cl', 'C(F)F', 'CCl']) {
+      const e = acid(benzoic, ['', `OC(=O)c1cccc(${g})c1`, 3.9]);
+      expect(e.reasons.map((f) => f.cls)).toEqual(['induction']);
+      expect(says(e)).toMatch(/pulls electron density away/);
+    }
+    // no source needed: an ether carbon has no constant here, so nothing is claimed
+    expect(all(acid(benzoic, ['', 'OC(=O)c1cccc(COC)c1', 4.1]))).toEqual([]);
+  });
+  it('2-methoxypyridine: the oxygen pulls more than its lone pair gives', () => {
+    // Ref: 4-ethoxypyridine 6.67 (Clarke and Rothwell, J. Chem. Soc. 1960, 1885); 2-chloropyridine 0.49 (Linnell, J. Org. Chem. 1960, 25, 290), as src/kb/pka-water.json cites them;
+    // no source needed for 2-methoxypyridine: its pKa here only says it is the weaker base
+    const two = base(pyridine, ['', 'n1ccccc1OC', 3.3]), four = base(pyridine, ['', 'n1ccc(OCC)cc1', 6.67]);
+    expect(base(pyridine, ['', 'n1ccccc1Cl', 0.49]).reasons.map((f) => f.cls)).toEqual(['induction']);
+    expect(two.reasons.map((f) => f.cls)).toEqual(['induction']);
+    expect(two.against.map((f) => f.cls)).toEqual(['resonance']);
+    expect(four.reasons.map((f) => f.cls)).toEqual(['resonance']);
+  });
+  it('a dipole to a ring runs along the bond that joins it', () => {
+    // no source needed: a 2-pyridyl group on benzoic acid, the pKa only sets the order
+    const e = acid(benzoic, ['', 'OC(=O)c1cccc(c2ccccn2)c1', 4]);
+    const m = JSON.parse(subject(['', 'OC(=O)c1cccc(c2ccccn2)c1', 4]).json).molecules[0].bonds.map((b: { atoms: number[] }) => b.atoms.slice().sort().join());
+    for (const d of all(e).flatMap((f) => f.dipoles ?? [])) expect(m).toContain([...d].sort().join());
+    expect(all(e).flatMap((f) => f.dipoles ?? []).length).toBeGreaterThan(0);
+  });
+  it('two groups that the other compound has take a plural verb, and one ring nitrogen is "another"', () => {
+    // no source needed: the wording, not a value
+    const e = acid(['', 'OC(=O)c1cc(Cl)cc(Cl)c1', 3.5], benzoic);
+    expect(says(e)).toMatch(/two chlorines that, meta to the COOH, pull electron density/);
+    expect(says(base(['pyrimidine', 'n1cnccc1', 1.3], pyridine))).toMatch(/has another ring nitrogen/);
+  });
+});
+
+describe('two kinds of site in one molecule', () => {
+  // no source needed: made-up values that only set the order
+  const between = (s: string, r: [number, number, string], t: [number, number, string], kind: 'acid' | 'base' = 'acid') =>
+    explainSites(subject(['', s, 0]).json, { atom: r[0], pka: r[1], group: r[2] }, { atom: t[0], pka: t[1], group: t[2] }, kind);
+  it('tells the nitro groups that make a phenol the stronger acid', () => {
+    const e = between('OC(=O)CCc1cc([N+](=O)[O-])c(O)c([N+](=O)[O-])c1', [0, 4.5, 'carboxylic acid'], [12, 4, 'phenol OH']);
+    expect(e.verdict).not.toBe('unexplained');
+    expect(says(e)).toMatch(/two nitro groups/);
+  });
+  it('an oxime across the ring does not spread its charge onto the acid', () => {
+    const e = between('ON=Cc1ccc(C(=O)O)cc1', [0, 10.5, 'oxime OH'], [9, 4, 'carboxylic acid']);
+    expect(e.verdict).not.toBe('unexplained');
+    expect(e.reasons[0].cls).toBe('resonance');
+  });
+  it('the two nitrogens of a diamine are not each other’s substituent', () => {
+    const e = between('CN(C)CCN', [1, 9, 'tertiary amine'], [5, 10, 'primary amine'], 'base');
+    expect([...e.reasons, ...e.against].map((f) => f.text).join(' ')).not.toMatch(/group that pulls|amino group pulls/);
+  });
+  it('two chlorines nearer one acid than the other are told once', () => {
+    const e = between('OC(=O)CCC(Cl)(Cl)C(=O)O', [0, 4, 'carboxylic acid'], [10, 1.5, 'carboxylic acid']);
+    expect(says(e)).toMatch(/The two chlorines are closer to the acidic hydrogen/);
+    expect(e.against).toEqual([]);
+  });
+  it('a place on a ring is not compared with a distance along a chain', () => {
+    const e = between('OC(=O)c1ccccc1OCCC(=O)O', [14, 4.4, 'carboxylic acid'], [0, 3.5, 'carboxylic acid']);
+    expect([...e.reasons, ...e.against].map((f) => f.text).join(' ')).not.toMatch(/instead of \d|position instead/);
+  });
+});
+
+it('a meta amino group does not share the charge of a pyridinium', () => {
+  // no source needed: resonance from C3 never puts the charge on the ring nitrogen's side; the pKa only sets the order
+  const e = base(pyridine, ['', 'n1cccc(N)c1', 6]);
+  expect(says(e)).toMatch(/adds electron density to the ring/);
+});
+it('a second ring on nitrogen is not called an alkyl group', () => {
+  // no source needed: diphenylamine is a weaker base than aniline by resonance; the pKa only sets the order
+  const e = base(aniline, ['', 'N(c1ccccc1)c1ccccc1', 1]);
+  expect([...e.reasons, ...e.against].map((f) => f.text).join(' ')).not.toMatch(/alkyl/);
+});

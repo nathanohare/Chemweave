@@ -3,14 +3,14 @@
 // and the bond dipoles that pull on them. For showing on the drawing while a pKa site is pointed at;
 // nothing here is ever put in the drawing itself.
 
-import type { Doc } from '../model';
+import type { Doc, Shape } from '../model';
 import { dist, type Rect, type Vec } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { boxOf as boxOfPoints, unionRect } from '../objects';
 import { carbonCharge } from '../render/carbon-charge';
 import { chargesByAtoms } from './charge-signs';
 import { drawOut, drawsOut } from './draw-out';
-import { implicitHydrogens } from './elements';
+import { elementNumber, implicitHydrogens } from './elements';
 import { expandSmiles } from './expand';
 import { drawPairs, pairsMissing } from './lone-pairs';
 import { isLonePair, pairsOn, placedSign } from './mechanism';
@@ -73,23 +73,36 @@ const undrawnHydrogens = (doc: Doc, id: number): number => {
 };
 
 /** A label that is one atom with its hydrogens typed (OH, H2N, SH), which are the atom's own once it is drawn as the element. */
-const ONE_ATOM = /^(?:H\d?)?(?:C|N|O|S|P|Se|Te)(?:H\d?)?$/;
+const ONE_ATOM = /^(?:H\d?)?(C|N|O|S|P|Se|Te)(?:H\d?)?$/;
 const plainAtom = (doc: Doc, id: number): void => {
   const a = doc.atoms.get(id);
-  if (a?.label && ONE_ATOM.test(a.label.trim())) doc.updateAtom(id, { label: null, fileLabel: undefined, group: undefined });
+  // (a file can give the label and no element, which leaves the atom a carbon: the label says what it is)
+  const z = a?.label && elementNumber(ONE_ATOM.exec(a.label.trim())?.[1] ?? '');
+  if (z) doc.updateAtom(id, { z, label: null, fileLabel: undefined, group: undefined });
 };
 
+/** Give an atom another charge: the sign drawn for the old one goes, and lone pairs, where it shows them, are drawn anew. */
+function recharge(doc: Doc, id: number, charge: number, measure: MeasureOf): void {
+  const a = doc.atoms.get(id)!, pairs = pairsOn(doc, id).filter(isLonePair);
+  const mine = (s: Shape) => (s.pin?.on === 'atom' ? s.pin.ref[0] === id : [...doc.atoms.values()].every((b) => dist(b, middle(boxOf(s))) >= dist(a, middle(boxOf(s)))));
+  const signs = [...doc.shapes.values()].filter((s) => s.kind === 'symbol' && /^(Circle)?(Plus|Minus)$/.test(s.symbol ?? '') && mine(s));
+  for (const s of [...pairs, ...signs]) doc.removeShape(s.id);
+  doc.updateAtom(id, { charge, hideCharge: undefined });
+  const more = pairs.length ? pairsMissing(doc, id) : 0;
+  if (more) drawPairs(doc, measure(doc), id, more);
+}
+
 /** Take an H⁺ off an atom (or put one on), a drawn H first. False where it has none to lose. Gives the way the H was, if it was drawn. */
-function shiftProton(doc: Doc, id: number, by: 1 | -1): { way?: Vec } | null {
+function shiftProton(doc: Doc, id: number, by: 1 | -1, measure: MeasureOf): { way?: Vec } | null {
   plainAtom(doc, id);
   const a = doc.atoms.get(id);
   if (!a || a.label) return null;
-  if (by === 1) { doc.updateAtom(id, { charge: a.charge + 1 }); return {}; }
+  if (by === 1) { recharge(doc, id, a.charge + 1, measure); return {}; }
   const h = drawnHydrogen(doc, id);
   if (!h && undrawnHydrogens(doc, id) < 1) return null;
   const way = h && { x: h.x - a.x, y: h.y - a.y };
   if (h) doc.removeAtom(h.id);
-  doc.updateAtom(id, { charge: a.charge - 1 });
+  recharge(doc, id, a.charge - 1, measure);
   return way ? { way } : {};
 }
 
@@ -115,7 +128,8 @@ async function openDipoles(doc: Doc, dipoles: readonly Dipole[], layOut: LayOut)
     if (p !== q) { out.push([p, q]); continue; }
     if (!opened.has(p)) opened.set(p, doc.atoms.get(p)?.label ? await openLabel(doc, p, layOut) : [...doc.atoms.keys()]);
     const made = new Set(opened.get(p));
-    const bond = [...doc.bonds.values()].flatMap((b): [number, number][] => [[b.a1, b.a2], [b.a2, b.a1]])
+    // (a C=O's dipole goes to its double-bonded oxygen, not to the OH beside it)
+    const bond = [...doc.bonds.values()].sort((b, c) => c.order - b.order).flatMap((b): [number, number][] => [[b.a1, b.a2], [b.a2, b.a1]])
       .find(([x, y]) => made.has(x) && made.has(y) && doc.atoms.get(x)!.z === zp && doc.atoms.get(y)!.z === zq && !out.some(([i, j]) => i === x && j === y));
     if (bond) out.push(bond);
   }
@@ -128,7 +142,7 @@ async function openSite(doc: Doc, id: number, z: number, form: SiteForm, layOut:
   if (!a) return null;
   if (!a.label || ONE_ATOM.test(a.label.trim())) return a.label || a.z === z ? id : null;
   const made = await openLabel(doc, id, layOut);
-  const fits = made.filter((x) => { const m = doc.atoms.get(x)!; return !m.label && m.z === z && (form !== 'base' || undrawnHydrogens(doc, x) > 0); });
+  const fits = made.filter((x) => { const m = doc.atoms.get(x)!; return !m.label && m.z === z && (form !== 'base' || m.charge < 0 || undrawnHydrogens(doc, x) > 0); });
   // (two that could be meant: better none than the wrong one)
   return fits.length === 1 ? fits[0] : null;
 }
@@ -235,15 +249,15 @@ export async function sitePreview(drawing: Doc, ask: SiteAsk, layOut: LayOut, me
     plainAtom(doc, site);
     // (a site drawn as its ion is in that form already; an ammonium's free base has one H⁺ less)
     const q = doc.atoms.get(site)!.charge;
-    if (ask.form === 'free' ? q > 0 : ask.form === 'base' ? q >= 0 : q <= 0) shift = shiftProton(doc, site, ask.form === 'acid' ? 1 : -1);
+    if (ask.form === 'free' ? q > 0 : ask.form === 'base' ? q >= 0 : q <= 0) shift = shiftProton(doc, site, ask.form === 'acid' ? 1 : -1, measure);
     // (a boronic acid takes OH⁻ instead)
     if (ask.form === 'base' && doc.neighbors(site).some((n) => n.z === 5)) shift = null;
     for (const id of ask.ions ?? []) {
       plainAtom(doc, id);
       const a = doc.atoms.get(id);
       if (!a || id === site || a.charge || a.label || doc.bondOrderSum(id) !== doc.degree(id)) continue;
-      if (a.z === 7) shiftProton(doc, id, 1);
-      else if (a.z === 8) shiftProton(doc, id, -1);
+      if (a.z === 7) shiftProton(doc, id, 1, measure);
+      else if (a.z === 8) shiftProton(doc, id, -1, measure);
       if (a.z === 7 || a.z === 8) chargesByAtoms(doc, measure(doc), [id]);
     }
   });

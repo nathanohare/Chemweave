@@ -241,7 +241,7 @@ const CLASS_NAMES: Record<FactorClass, string> = {
   atom: 'Atom Bearing the Charge', resonance: 'Resonance', induction: 'Induction', orbital: 'Orbital', aromaticity: 'Aromaticity',
   charge: 'Nearby Charge', 'hydrogen bond': 'Hydrogen Bond', solvation: 'Solvation',
 };
-const WHY_TIP = 'The usual textbook effects (atom, resonance, induction, orbital and a few others), found from the structure, the largest first. Point at a site to see it without its H⁺ on the drawing, and at a reason to see what it is about: resonance structures one after another (click to step, or use the arrow keys), or arrows along the bond dipoles.';
+const whyTip = (kind: 'acid' | 'base') => `The usual textbook effects (atom, resonance, induction, orbital and a few others), found from the structure, the largest first. Point at a site to see ${kind === 'acid' ? 'it without its H⁺' : 'the lone pair that takes the H⁺'} on the drawing, and at a reason to see what it is about: resonance structures one after another (click to step, or use the arrow keys), or arrows along the bond dipoles.`;
 
 /** The reasons for one comparison. `of` names it for the marks on the drawing (pkaMarks). */
 function reasonsHtml(e: Explanation, of: 'next' | 'known'): string {
@@ -264,7 +264,7 @@ function pkaSitesHtml(sites: ExplainedSite[], i: number): string {
       const known = s.known ? `<h4>Compared with ${esc(s.known.name)} <span title="${esc(`Measured in water: ${s.known.paper}`)}">(${fmtPka(s.known.pka)}, measured)</span></h4>${reasonsHtml(s.known, 'known')}` : '';
       return `<details class="pka-site" data-pka-site="${i}:${sites.indexOf(s)}" data-keep-open="${i}:site:${sites.indexOf(s)}"><summary>${head}</summary>${note}${next}${known}</details>`;
     });
-    return `<details class="pka-sites" open data-keep-open="${i}:${kind}"><summary title="${esc(`${WHY_TIP} ${PKA_TIP} Each value is for that group alone; later protons of a polyprotic compound are not calculated.`)}">${kind === 'acid' ? 'Acidic Sites, p<i>K</i><sub>a</sub>' : 'Basic Sites, p<i>K</i><sub>aH</sub>'} (est.)</summary>${rows.join('')}</details>`;
+    return `<details class="pka-sites" open data-keep-open="${i}:${kind}"><summary title="${esc(`${whyTip(kind)} ${PKA_TIP} Each value is for that group alone; later protons of a polyprotic compound are not calculated.`)}">${kind === 'acid' ? 'Acidic Sites, p<i>K</i><sub>a</sub>' : 'Basic Sites, p<i>K</i><sub>aH</sub>'} (est.)</summary>${rows.join('')}</details>`;
   };
   return part('acid') + part('base');
 }

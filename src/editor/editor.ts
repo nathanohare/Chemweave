@@ -1154,6 +1154,8 @@ export class Editor {
       this.keepByWalls();
       // a slide: zooming or a smaller window never leaves it off center or past its edges
       if (this.scrollArea) keepInSlide(this.r, this.scrollArea());
+      // (another tab or slide, or an edit: what was hidden behind the shown structure is drawn again)
+      if (this.inPlace && !this.inPlaceCurrent()) this.showInPlace(null);
       this.r.renderScene(this.doc, full || this.wholeScene ? Infinity : 10);
       this.wholeScene = false;
       this.needScene = this.r.incomplete;

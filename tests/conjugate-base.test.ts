@@ -13,6 +13,9 @@ import { Doc } from '../src/model';
 import { sitePreview, type SiteAsk, type SiteView } from '../src/chem/conjugate-base';
 import { implicitHydrogens } from '../src/chem/elements';
 import { isLonePair, pairsOn } from '../src/chem/mechanism';
+import { chargesByAtoms } from '../src/chem/charge-signs';
+import { drawPairs } from '../src/chem/lone-pairs';
+import { plainMeasure } from '../src/chem/reaction';
 
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
 
@@ -194,4 +197,42 @@ it('draws a dipole beside its bond, the plus end by the positive atom', async ()
   expect(r).toMatchObject({ dipole: true, headStyle: 'full' });
   expect(d(r.tail, c)).toBeLessThan(d(r.tail, f));
   expect(d(r.head, f)).toBeLessThan(d(r.head, c));
+});
+
+it('a label with no element of its own in the file is read as what it says', async () => {
+  // methanol with its OH typed on an atom left a carbon, as a file without the element gives it
+  const { doc, ids } = build([[0, 0], [0.87, 0.5, 6, { label: 'OH' }]], [[0, 1]]);
+  const a = (await look(doc, { atom: ids[1], z: 8, form: 'base' })).views[0].doc.atoms.get(ids[1])!;
+  expect([a.z, a.charge, a.label ?? null]).toEqual([8, -1, null]);
+});
+
+it('the signs and lone pairs drawn for the old charge do not stay on the new one', async () => {
+  // ethylammonium drawn with a circled plus: its free base has a lone pair and no plus
+  const { doc, ids } = build([[0, 0], [0.87, 0.5], [1.73, 0, 7, { charge: 1 }]], [[0, 1], [1, 2]]);
+  doc.edit('sign', () => { chargesByAtoms(doc, plainMeasure(doc), [ids[2]]); for (const s of doc.shapes.values()) if (s.symbol === 'Plus') doc.updateShape(s.id, { symbol: 'CirclePlus' }); });
+  expect([...doc.shapes.values()].map((s) => s.symbol)).toEqual(['CirclePlus']);
+  const d = (await look(doc, { atom: ids[2], z: 7, form: 'free' })).views[0].doc;
+  expect([...d.shapes.values()].map((s) => s.symbol)).toEqual(['LonePair']);
+  // glycine with its nitrogen's lone pair shown, protonated for the acid: a plus and no pair
+  const g = build([[0, 0, 7], [0.87, 0.5], [1.73, 0], [1.73, -1, 8], [2.6, 0.5, 8]], [[0, 1], [1, 2], [2, 3, 2], [2, 4]]);
+  g.doc.edit('pairs', () => { drawPairs(g.doc, plainMeasure(g.doc), g.ids[0], 1); });
+  const v = (await look(g.doc, { atom: g.ids[4], z: 8, form: 'base', ions: [g.ids[0]] })).views[0].doc;
+  expect(v.atoms.get(g.ids[0])!.charge).toBe(1);
+  expect(pairsOn(v, g.ids[0])).toEqual([]);
+});
+
+it('the dipole of a C=O inside a CO2H label is on the double bond', async () => {
+  // glycolic acid with its acid typed as a label
+  const { doc, ids } = build([[0, 0, 8], [0.87, 0.5], [1.73, 0, 6, { label: 'CO2H' }]], [[0, 1], [1, 2]]);
+  const v = (await look(doc, { atom: ids[2], z: 8, form: 'base', dipoles: [[ids[2], ids[2], 6, 8]] })).views[0];
+  expect(v.dipoles).toHaveLength(1);
+  const r = v.doc.arrows.get(v.dipoles[0])!, mid = { x: (r.tail.x + r.head.x) / 2, y: (r.tail.y + r.head.y) / 2 };
+  const near = [...v.doc.bonds.values()].map((b) => { const p = v.doc.atoms.get(b.a1)!, q = v.doc.atoms.get(b.a2)!; return { b, d: Math.hypot((p.x + q.x) / 2 - mid.x, (p.y + q.y) / 2 - mid.y) }; }).sort((x, y) => x.d - y.d)[0].b;
+  expect(near.order).toBe(2);
+});
+
+it('a CO2⁻ label shows its carboxylate', async () => {
+  const { doc, ids } = build([[0, 0], [0.87, 0.5, 6, { label: 'CO2-' }]], [[0, 1]]);
+  const p = await sitePreview(doc, { atom: ids[1], z: 8, form: 'base' }, layOut);
+  expect(p && charges(p.views[0])).toBe(-1);
 });

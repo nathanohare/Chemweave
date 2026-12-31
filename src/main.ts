@@ -21677,14 +21677,24 @@ $('#analysis-body').addEventListener('click', (e) => {
   // (the click comes before the section opens or closes)
   if (site instanceof HTMLDetailsElement && site.dataset.pkaSite) markPka(site.open ? null : site);
 });
-$('#analysis-body').addEventListener('keydown', (e) => {
-  const by = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
-  // (kept from the drawing, which they would move, whether or not there is anything to step through)
-  if (!by || !(e.target as HTMLElement).closest('[data-pka-reason]')) return;
+window.addEventListener('keydown', (e) => {
+  // (Escape closes the panel, and what it showed goes with it)
+  if (e.key === 'Escape' && pkaShow.key) endPkaShow();
+  const by = { ArrowRight: 1, ArrowLeft: -1 }[e.key], spot = pkaShow.spot;
+  if (!by || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+  // (kept from the drawing, which they would move, whether or not there is anything to step through: with the
+  // focus on a reason, or only the pointer on one and the focus still in the drawing)
+  const pointed = !!spot?.isConnected && (!!pkaShow.go || spot.matches('[data-pka-reason]')) && !isTyping(e.target);
+  if (!pointed && !(e.target instanceof Element && e.target.closest('[data-pka-reason]'))) return;
   e.preventDefault();
   e.stopPropagation();
   pkaShow.go?.(by);
-});
+}, true);
+// a section closed over the marked site takes its marks along
+$('#analysis-body').addEventListener('toggle', (e) => {
+  const d = e.target, site = pkaMarked && pkaSiteAt(pkaMarked);
+  if (site && d instanceof HTMLDetailsElement && !d.open && d.contains(site)) markPka(null);
+}, true);
 // the same from the drawing: a marked site pointed at there, once the pointer rests on it
 let pkaRest = 0, pkaOver = -1;
 renderer.overlay.addEventListener('pointermove', (e) => {
@@ -22006,7 +22016,9 @@ function analysisExport(f: Set<number>, ions: Caption[], groups: RepeatGroup[]):
   // a crossing bond the drawing-out moved (a chain's far end, now from its last unit), by the
   // molfile's atom indices, so a bracket beside it is cut where the bond now is
   const moved = movedCuts(x, ex);
-  return { ...ex, map: ex.map.map((id) => (x.copies.has(id) ? -1 : id)), left: x.left, moved, names, groups, joins: haptoJoins(x.doc, ex) };
+  const own = (id: number) => (x.copies.has(id) ? -1 : id);
+  // (a copied unit's atoms are no atoms of the drawing, and their ids can be another structure's)
+  return { ...ex, map: ex.map.map(own), owners: ex.owners.map(own), left: x.left, moved, names, groups, joins: haptoJoins(x.doc, ex) };
 }
 
 /**
