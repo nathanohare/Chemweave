@@ -62,6 +62,10 @@ export const MAP_GREY = '#808080';
 /** Whether an atom's number is its atom-map number (Chemistry ▸ Map Atoms), drawn in a box. */
 export const isMapNumber = (a: Atom): boolean => !!a.mapNo && a.atomNumber === String(a.mapNo);
 
+/** What changes with a number given to an atom by hand: on a mapped atom it is the atom's own, also when it equals the map number (Atom.ownNumber). */
+export const numberByHand = (a: Atom, text: string | undefined): Pick<Atom, 'atomNumber' | 'ownNumber'> =>
+  ({ atomNumber: text, ...(a.mapNo ? { ownNumber: text === String(a.mapNo) || undefined } : {}) });
+
 /** The space between a map number and its box. */
 export const mapPad = (size: number): number => 0.3 * size;
 

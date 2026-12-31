@@ -464,6 +464,7 @@ import { newArrowSizes, ACS_1996, ANSWERS_STEP, BOND_END_CHOICES, bondEndPrefs, 
 import { depthShadePrefs, type DepthShade } from './render/depth-shade';
 import { depthShadeFields } from './ui/depth-shade-fields';
 import { bondRoomPrefs } from './chem/bond-room';
+import { piTiltPrefs, tiltForPi } from './editor/pi-tilt';
 import { spaceOf } from './chem/atom-place';
 import { emptyTable, tableFromCells } from './table';
 import type { ArrowKind, OleMark, TableData } from './model';
@@ -2828,6 +2829,8 @@ function insertPiOrbitals(): void {
   const made: number[] = [], there = new Map(orbitalsAmong(doc, doc.shapes.keys()).filter((parts) => isPiPart(parts[0])).map((parts) => [atomsKey(parts), parts]));
   const next = got.filter((s) => { const has = there.get(s.atoms.map((a) => a.id).sort((a, b) => a - b).join()); if (has) pushAll(made, has.map((x) => x.id)); return !has; });
   if (next.length) doc.edit('π Molecular Orbitals', () => {
+    // (not a locked structure, nor one with orbitals on it: it stays as it was when they were drawn)
+    if (piTiltPrefs.on) { const drawn = new Set([...there.keys()].flatMap((key) => key.split(',').flatMap((id) => (doc.atoms.has(+id) ? [...doc.fragmentOf(+id)] : [])))); tiltForPi(doc, next.filter((s) => solvePi(s)).map((s) => editor.notHeld(s.atoms.map((a) => a.id))).filter((ids) => ids.length && !drawn.has(ids[0]))); }
     for (const system of next) {
       const whole = piSystems(doc, system.atoms.map((a) => a.id)), part = typeof whole !== 'string' && whole.some((s) => s.atoms.length > system.atoms.length && s.atoms.some((a) => a.id === system.atoms[0].id));
       const r = solvePi(system)?.result;
@@ -20089,6 +20092,8 @@ async function drawingPreferences(): Promise<void> {
       help: 'Fades back bonds on structures rotated in 3-D or placed from the 3-D Model window (Format ▸ Rotate and Flip ▸ Depth Shading Settings customizes colors and fade).' },
     { name: 'bondRoom', label: 'Keep bonds between atom labels visible in 3-D rotations', type: 'checkbox', value: String(bondRoomPrefs.on),
       help: 'Moves two bonded labels, such as the N and O of a nitro group, slightly apart where a rotated structure would hide the bond between them. The 3-D shape is kept, so rotating the structure back restores it. Off: atoms stay in exact perspective. Applies the next time a structure is rotated.' },
+    { name: 'piTilt', label: 'Tilt flat molecules when adding π orbitals', type: 'checkbox', value: String(piTiltPrefs.on),
+      help: 'π Molecular Orbitals leans a flat molecule back by 30° in perspective, rotating it a little on the page where needed, so that the lobes are seen standing on its plane. Off: the molecule stays flat, and Tilt Molecule in the Style panel tilts it.' },
 
     { name: 'pasting', label: 'Pasting and inserting', type: 'heading', value: '', sec: 'pasting' },
     { name: 'pasteGroups', label: 'When a pasted stereo group number (&1, or1) is already used', value: pasteQuestions.groups, options: GROUP_CHOICES,
@@ -20174,6 +20179,7 @@ async function drawingPreferences(): Promise<void> {
     depthShadingChanged();
   }
   bondRoomPrefs.on = r.bondRoom === 'true';
+  piTiltPrefs.on = r.piTilt === 'true';
   editor.options.rerouteArrows = r.reroute === 'true';
   editor.options.arrowProducts = r.arrowProducts === 'true';
   showArrowProducts();
@@ -20811,6 +20817,7 @@ function currentSettings(): Settings {
     mapBox: { ...mapLookPrefs.custom },
     depthShade: { ...depthShadePrefs },
     bondRoom: bondRoomPrefs.on,
+    piTilt: piTiltPrefs.on,
     focal: { ...focalPrefs },
     linkLook,
     slideTemplate,
@@ -21155,6 +21162,7 @@ function applySettings(s: Settings): void {
   doc.allDirty = true;
   Object.assign(depthShadePrefs, s.depthShade);
   bondRoomPrefs.on = s.bondRoom;
+  piTiltPrefs.on = s.piTilt;
   Object.assign(focalPrefs, s.focal);
   editor.focalLook = focalPrefs.look;
   setFocalDefault(focalPrefs.dflt);
@@ -25458,9 +25466,9 @@ const SETTINGS_PAGES: SettingsPage[] = [
   // Group 3: Chemistry and Drawing
   {
     id: 'drawing', group: 'Chemistry and Drawing', title: 'Structure Drawing',
-    words: 'paste pasting insert duplicate compound label already used compare every slide presentation design stereo group number renumber keep ask again fixed bond length angle snap increment 10 15 30 match structure straighten linear alkynes allenes pointer cursor angle length readout hints shift alt ctrl groups selecting click outline linked text focal point target diamond align largest ring methyl me ch3 alkyl isomer prefix tbu ipr charges circled out of the way of bonds outside rings pyridinium counterions ions salt bf4 nbu4 bond ends round square miter eta hapto delocalized axial chirality ra sa helicity coordinated donor phosphine ligand metal dative stereochemistry stereo labels parentheses brackets label size wedges chiral flag racemic enantiomer warnings problems marks abbreviation tooltips atom map numbers 3d depth shading perspective rotation hidden bonds between labels mechanism arrows curved reroute gap tail head minus charge lone pair intermediate check arrows around ring inside outside resonance structures hover',
+    words: 'paste pasting insert duplicate compound label already used compare every slide presentation design stereo group number renumber keep ask again fixed bond length angle snap increment 10 15 30 match structure straighten linear alkynes allenes pointer cursor angle length readout hints shift alt ctrl groups selecting click outline linked text focal point target diamond align largest ring methyl me ch3 alkyl isomer prefix tbu ipr charges circled out of the way of bonds outside rings pyridinium counterions ions salt bf4 nbu4 bond ends round square miter eta hapto delocalized axial chirality ra sa helicity coordinated donor phosphine ligand metal dative stereochemistry stereo labels parentheses brackets label size wedges chiral flag racemic enantiomer warnings problems marks abbreviation tooltips atom map numbers 3d depth shading perspective rotation hidden bonds between labels tilt flat molecules pi π molecular orbitals lobes mechanism arrows curved reroute gap tail head minus charge lone pair intermediate check arrows around ring inside outside resonance structures hover',
     open: drawingPreferences,
-    reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'methylStyle', 'alkylLook', 'circledCharges', 'chargesClear', 'chargesOutside', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'donorStereo', 'stereoParens', 'stereoSize', 'unflaggedWedges', 'warnLook', 'pasteGroups', 'pasteLabels', 'pasteLabelsAllSlides', 'groupTips', 'mapLook', 'rerouteArrows', 'arrowProducts', 'arrowFromMinus', 'ringArrows', 'resonanceTips', 'arrowStartGap', 'arrowEndGap', 'bondRoom'],
+    reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'methylStyle', 'alkylLook', 'circledCharges', 'chargesClear', 'chargesOutside', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'donorStereo', 'stereoParens', 'stereoSize', 'unflaggedWedges', 'warnLook', 'pasteGroups', 'pasteLabels', 'pasteLabelsAllSlides', 'groupTips', 'mapLook', 'rerouteArrows', 'arrowProducts', 'arrowFromMinus', 'ringArrows', 'resonanceTips', 'arrowStartGap', 'arrowEndGap', 'bondRoom', 'piTilt'],
       // (the page shows only these: the depth shading colors are set in their own dialog, and the Distribute choice on its button)
       { focal: ['look', 'dflt'], depthShade: ['on'] }),
   },

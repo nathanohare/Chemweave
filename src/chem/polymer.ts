@@ -13,6 +13,9 @@ import { ENGINE_SKIPPED } from './client';
 import { isHidden } from '../live/visible';
 import { looseH } from './ring-views';
 
+/** What ties an atom to one place in the drawing (its numbers, alt text and group): not carried to a copy of it. */
+export const PLACE_FIELDS = ['mapNo', 'ownNumber', 'atomNumber', 'showNumber', 'numberLabel', 'alt', 'grp', 'grpPath', 'grpName'] as const;
+
 /**
  * A ligand's donor atom, an end of a chelate on a metal: N, O, P, S, As or Se, drawn as the
  * element or a label with it first, or last after no carbon (NH, PPh2, HN, Ph2P; not CH2OH), or
@@ -809,8 +812,6 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
   const drawn: RepeatExpansion['drawn'] = [];
   // (the drawing's atom that each copy is of)
   const copyOf = new Map<number, number>();
-  // what ties an atom to one place in the drawing is not carried to a copy of it
-  const OWN = ['mapNo', 'atomNumber', 'showNumber', 'numberLabel', 'alt', 'grp', 'grpPath', 'grpName'] as const;
   tmp.edit('expand', () => {
     const order = [...ids].sort((p, q) => Number(!!doc.atoms.get(p)!.multi) - Number(!!doc.atoms.get(q)!.multi));
     for (const id of order) {
@@ -861,7 +862,7 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
         const map = new Map<number, number>();
         for (const id of members) {
           const { x, y, z, id: _id, ...rest } = tmp.atoms.get(id)!;
-          for (const f of OWN) delete (rest as Record<string, unknown>)[f];
+          for (const f of PLACE_FIELDS) delete (rest as Record<string, unknown>)[f];
           const a = tmp.addAtom(x + step.x * k, y + step.y * k, z, rest);
           map.set(id, a.id);
           copies.add(a.id);

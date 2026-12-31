@@ -366,10 +366,11 @@ export function sameShape(mol: Graph, molecules: number[][], limit: number): (p:
 
 /** Every different equivalent form of conformer `xyz` under `ops` (symmetryOps), its own first: a form an op leaves as it was (gauche butane turned end for end) counts once. */
 export function allForms(mol: Graph, xyz: number[], ops: SymmetryOp[]): number[][] {
-  const each = heavyByMolecule(mol);
+  // (a ring's twist-chair can lie within SAME of its mirror image, with its bonds turned the other way: another form of it)
+  const same = sameShape(mol, heavyByMolecule(mol), SAME);
   const plain = (op: SymmetryOp) => !op.mirror && op.perm.every((j, i) => j < 0 || j === i);
   const key = (perm: number[], mirror: boolean) => `${mirror ? '-' : '+'}${perm.join(',')}`;
-  const keeps = ops.filter((op) => plain(op) || worstRmsd(moved(mol, xyz, op), xyz, each) < SAME);
+  const keeps = ops.filter((op) => plain(op) || same(moved(mol, xyz, op), xyz));
   const out = [xyz], had = new Set<string>();
   const add = (g: SymmetryOp) => { for (const h of keeps) had.add(key(g.perm.map((j) => (j < 0 ? -1 : h.perm[j])), h.mirror !== g.mirror)); };
   const own = ops.find(plain);

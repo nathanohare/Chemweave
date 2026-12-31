@@ -86,7 +86,7 @@ import { askStructureFromName } from './structure-from-name';
 import { chooseReferences } from './references-dialog';
 import { citeRefs } from '../document/live-cites';
 import { citeSuper, formatOf, refsAsHere, shownTextFor } from '../document/references';
-import { breakBeside, replaceInCells, runZotero, type ZoteroCommand, type ZoteroHost, type ZoteroPost } from '../document/zotero-live';
+import { breakBeside, numbersLeft, replaceInCells, runZotero, type ZoteroCommand, type ZoteroHost, type ZoteroPost } from '../document/zotero-live';
 import { choose } from './keep-ui';
 import { croppedPixels, dataUrl, fromDataUrl, imageSize, turnedPixels, turnedSize } from '../render/images';
 import { fxSrcAsync, showsFx } from '../render/picture-fx';
@@ -333,6 +333,8 @@ const BLOCK_COMMANDS = /^(doc-(align-|justify$|bold$|italic$|underline$|strike$|
 const KEEPS_CELLS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'NumLock', 'ScrollLock', 'Fn', 'FnLock']);
 
 /** Commands that, in a table cell, work there too (others leave the cell first). */
+/** Said when changes were decided and some citations still show Zotero's numbers from before. */
+const REFRESH_NUMBERS = 'Some citation numbers from Zotero may be out of date. To update them, use References ▸ Zotero ▸ Refresh.';
 const CELL_COMMANDS = /^(table-|tbl-|insert-table$|insert-date$|insert-field$|doc-property$|insert-equation$|edit-equation$|insert-structure$|structure-from-name-doc$|name-to-structure$|insert-picture$|insert-object$|paste-object$|edit-figure$|compound-number$|cross-reference$|insert-citation$|zotero-cite$|insert-form-|mark-entry$|mark-citation$|spelling-grammar$|para-sort$)/;
 
 /**
@@ -7790,6 +7792,10 @@ export class DocumentMode {
       this.host.flash('Zotero citing needs the desktop app. In the browser, use Insert Citation, or add Zotero references in the Reference Manager.', 8000);
       return;
     }
+    // (what can't be done here is said before Zotero's window opens; unlinking isn't tracked in notes and cells)
+    const p = f.t.protect;
+    if (p && p.edit !== 'trackedChanges') { this.host.flash(PROTECT_REFUSED[p.edit], 7000); return; }
+    if (p && command === 'removeCodes') { this.host.flash('Citations can\'t be unlinked while this document is protected. To remove protection, use Review ▸ Restrict Editing.', 7000); return; }
     if (this.zoteroRunning) { this.host.flash('Zotero is still working on this document (finish in Zotero\'s window first).'); return; }
     this.zoteroRunning = true;
     // (the command's changes are one step: each joins the step before only while that is still the
@@ -7797,7 +7803,7 @@ export class DocumentMode {
     let step: object | undefined | false = false;
     const kind = (): string | null => (step !== false && f.ed.lastStep === step ? null : 'Zotero');
     // (a change the document's protection turned away leaves the step before, which can be the user's typing)
-    const did = <T>(fn: () => T): T => { const was = f.ed.lastStep, got = fn(); if (f.ed.lastStep !== was) step = f.ed.lastStep; return got; };
+    const did = <T>(fn: () => T): T => { const was = f.ed.lastStep, got = f.asZotero(fn); if (f.ed.lastStep !== was) step = f.ed.lastStep; return got; };
     // (a table cell typed into holds a copy of its text: it starts again from the text as Zotero left it)
     const again = () => {
       const now = f.box?.ed.collapsed ? f.box.ed.typingStyle() : null;
@@ -8174,8 +8180,10 @@ export class DocumentMode {
     if (!all.some((x) => x.start < end && x.end > start)) { this.goToChange(true); return; }
     if (this.decisionsLocked()) return;
     // the caret stays where the change was; what follows moved up by what was taken away
+    const was = f.t;
     ed.update(decide(ed.t, accept, start, end), accept ? 'Accept Change' : 'Reject Change', start, start);
     this.goToChange(true, start);
+    if (numbersLeft(was, f.t)) this.host.flash(REFRESH_NUMBERS, 8000);
   }
 
   /**
@@ -8197,8 +8205,11 @@ export class DocumentMode {
     if (this.decisionsLocked()) return;
     // text boxes and table cells too, so stop typing in one first (its text is about to change)
     if (f.box) this.stopBox();
+    const was = f.t;
     if (!f.ed.update(decideEverywhere(f.t, accept), accept ? 'Accept All Changes' : 'Reject All Changes', f.ed.start, f.ed.start)) return;
-    this.host.flash(`${accept ? 'Accepted' : 'Rejected'} ${n} change${n === 1 ? '' : 's'}.`);
+    const said = `${accept ? 'Accepted' : 'Rejected'} ${n} change${n === 1 ? '' : 's'}.`;
+    if (numbersLeft(was, f.t)) this.host.flash(`${said} ${REFRESH_NUMBERS}`, 8000);
+    else this.host.flash(said);
   }
 
   /** Select the next (or previous) change after the caret, starting again from the top at the end. */
