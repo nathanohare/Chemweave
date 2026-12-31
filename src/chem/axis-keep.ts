@@ -3,6 +3,7 @@
 // its other end's groups are drawn on (axial.ts), so mirroring one ring in the page, with the wedge
 // left as it is, draws the other atropisomer (IUPAC 2013 recommendations, P-93.5.1).
 
+import { spaceOf } from './atom-place';
 import type { Vec } from '../geom';
 import { ELEMENT_WITH_H, isWedge, outsideValence, type Atom, type Bond, type BondDisplay, type Doc } from '../model';
 import { aromaticAsSingle } from './aromatic';
@@ -149,7 +150,7 @@ export function axesDiffer(was: readonly DrawnAxis[], now: readonly DrawnAxis[])
 /** Whether each chiral axis drawn with the atoms at `pos` and the bonds looking as `display` says is the same one by the atoms' depths. */
 export function axisInDepth(doc: Doc, atoms: Iterable<number>, pos: ReadonlyMap<number, Vec>, display: ReadonlyMap<number, BondDisplay>): boolean {
   const ids = [...atoms];
-  const at = (id: number) => { const a = doc.atoms.get(id)!, p = pos.get(id) ?? a; return { x: p.x, y: p.y, depth: a.depth }; };
+  const at = (id: number) => { const a = doc.atoms.get(id)!, s = spaceOf(a), p = pos.get(id) ?? { x: s[0], y: s[1] }; return { x: p.x, y: p.y, depth: a.depth }; };
   const deep = new Map(drawnAxes(doc, ids, at, display, true).map((x) => [axisKey(x), x.turn]));
   return drawnAxes(doc, ids, at, display).every((x) => !x.ranked || deep.get(axisKey(x)) === x.turn);
 }

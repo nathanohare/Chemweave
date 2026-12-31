@@ -10,7 +10,7 @@ import { bracketedCopy, followBrackets } from '../chem/bracket-refit';
 import { layerByDepth } from '../chem/crossing';
 import { axesToCarry, carryAxes, type HeldAxes } from '../chem/orbital-follow';
 import { spaceOf } from '../chem/atom-place';
-import { bondRoom } from '../chem/bond-room';
+import { bondRoom, roomMemo } from '../chem/bond-room';
 import { axesDiffer, drawnAxes } from '../chem/axis-keep';
 import { onlyAxesShown, redrawWedges, wedgeCentres } from '../chem/place3d';
 import { mirrorRule, stereoAnchor, turnedHDot } from '../chem/stereo';
@@ -379,6 +379,9 @@ export class PerspectiveTurn {
   /** The orbitals this turn has to carry itself, as they were before it, by piece. */
   private orbitals: HeldAxes[][] | undefined;
 
+  /** What finding room for the bonds between labels needn't work out again at each step. */
+  private readonly room = roomMemo();
+
   constructor(readonly pieces: Piece[]) {
     this.centre = centroid(pieces.flatMap((p) => p.start));
   }
@@ -442,7 +445,7 @@ export class PerspectiveTurn {
       }
     }
     // (atoms moved apart only once the wedges have been read from the true shape)
-    for (const [k, piece] of this.pieces.entries()) if (!upright.has(k)) for (const [id, p] of bondRoom(doc, piece.ids)) doc.updateAtom(id, p);
+    for (const [k, piece] of this.pieces.entries()) if (!upright.has(k)) for (const [id, p] of bondRoom(doc, piece.ids, this.room)) doc.updateAtom(id, p);
     // (once every structure is in its place: the drawing's shapes are gone through once, not for each)
     carryAxes(doc, axes);
     followBrackets(doc, this.bracketed, { turned: true, quick: !final });

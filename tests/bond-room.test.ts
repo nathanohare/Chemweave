@@ -16,6 +16,13 @@ import { transform, snapshot } from '../src/editor/arrange';
 import { toMolfile } from '../src/chem/molfile';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { readCdxml } from '../src/io/cdxml';
+import { readCml, writeCml } from '../src/io/cml';
+import { freePlacement, placeTemplate, templateById } from '../src/chem/templates';
+import { scalePasted } from '../src/io/fit-drawing';
+import { mergeDrawing } from '../src/io/ole-kept';
+import { moveRigid } from '../src/chem/join';
+import { addExplicitHydrogens } from '../src/chem/hydrogens';
+import { applyStyle } from '../src/drawing-styles';
 import { ACS_1996 } from '../src/style';
 
 afterEach(() => { bondRoomPrefs.on = true; });
@@ -205,5 +212,64 @@ describe('room for a bond between two labels', () => {
     const want = space(doc);
     doc.edit('Turn', () => { prep.turn.apply(doc, IDENT, true); });
     near(places(doc), want.map((p) => p.slice(0, 2)));
+  });
+
+  // Everything that moves, turns or scales a structure: its bonds in space stay in proportion, so it still turns back.
+  const lengths = (doc: Doc) => [...doc.bonds.values()].map((b) => { const [p, q] = [b.a1, b.a2].map((i) => spaceOf(doc.atoms.get(i)!)); return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); });
+  const ways: [string, number, (doc: Doc) => Doc][] = [
+    ['pasted at twice the size', 2, (doc) => { scalePasted(doc, doc.style, 2); return doc; }],
+    ['joined, its side turned', 1, (doc) => { doc.edit('Join', () => { moveRigid(doc, ids(doc), { x: 90, y: 95 }, 1.1, { x: 20, y: -5 }); }); return doc; }],
+    ['put in another drawing at half the size', 0.5, (doc) => { scalePasted(doc, doc.style, 0.5); const into = new Doc(); into.edit('Merge', () => { mergeDrawing(into, doc, (p) => ({ x: p.y, y: -p.x })); }); return into; }],
+    ['given a style with longer bonds', 1.5, (doc) => { doc.edit('Style', () => { applyStyle(doc, { ...doc.style, bondLength: 1.5 * L }, 'restyle'); }); return doc; }],
+  ];
+  it.each(ways)('keeps the true shape of a structure %s', (_name, k, go) => {
+    const doc = nitro();
+    turn(doc, TILT);
+    expect([...doc.atoms.values()].some((a) => a.nudge)).toBe(true);
+    const got = lengths(go(doc));
+    // (a style is fitted to the drawn bonds' middle length, which is foreshortened: in proportion is what counts)
+    const by = _name.startsWith('given') ? got[0] / L : k;
+    expect(by).toBeGreaterThan(0.4);
+    for (const l of got) expect(l).toBeCloseTo(by * L, 4);
+  });
+
+  it('comes back from Chem4Word\u2019s CML beside a chair, in place', () => {
+    const doc = new Doc();
+    doc.edit('Chair', () => { placeTemplate(doc, templateById('b-glc-chair')!, freePlacement({ x: 200, y: 200 }, doc.style.bondLength)); });
+    const o = [...doc.atoms.values()].find((a) => a.z === 8 && a.depth !== undefined && doc.degree(a.id) === 1)!;
+    doc.edit('Move', () => { doc.updateAtom(o.id, { x: o.x + 3, y: o.y - 2, nudge: { dx: 3, dy: -2 } }); });
+    const back = readCml(writeCml(doc.contents(), 'g'))!.atoms.filter((a) => a.nudge);
+    expect(back).toHaveLength(1);
+    expect(back[0].nudge!.dx / back[0].nudge!.dy).toBeCloseTo(-1.5, 2);
+  });
+
+  it('gives a hydrogen added to a moved atom its true bond length', () => {
+    // propyl–NH–OH
+    const doc = draw([[6, -2, 0], [6, -1.5, -H], [6, -0.5, -H], [7, 0, 0], [8, 1, 0]], [[0, 1], [1, 2], [2, 3], [3, 4]]);
+    const R = anglesTurn(0, 60, 0);
+    turn(doc, R);
+    const o = ids(doc)[4];
+    expect(doc.atoms.get(o)!.nudge).toBeDefined();
+    doc.edit('Hydrogens', () => { addExplicitHydrogens(doc, [o]); });
+    for (const l of lengths(doc)) expect(l).toBeCloseTo(L, 4);
+    turn(doc, back(R));
+    const flat = [...doc.atoms.values()], [p, h] = [flat[4], flat[5]];
+    expect(Math.hypot(p.x - h.x, p.y - h.y)).toBeCloseTo(L, 4);
+  });
+
+  // An azide's N=N=N is straight, and S in a sulfoximine is drawn square: a neighbor in line with the double bond is on neither side of it
+  it.each([
+    ['an azide', () => draw([[6, -0.5, -H], [7, 0, 0], [7, 1, 0, { charge: 1 }], [7, 2, 0, { charge: -1 }]], [[0, 1], [1, 2, 2], [2, 3, 2]]), [[1, 2], [2, 3]]],
+    ['a sulfoximine', () => draw([[16, 0, 0], [6, -1, 0], [6, 0, 1], [8, 0, -1], [7, 1, 0], [6, 1.5, H]], [[0, 1], [0, 2], [0, 3, 2], [0, 4, 2], [4, 5]]), [[0, 4]]],
+  ] as [string, () => Doc, [number, number][]][])('never jumps or gives up part way through a turn of %s', (_name, make, pairs) => {
+    let last: number[] | null = null;
+    for (let deg = 0; deg <= 88; deg += 2) {
+      const doc = make();
+      turn(doc, anglesTurn(10, deg, 20));
+      const now = pairs.map(([i, j]) => apartOf(doc, i, j));
+      if (last) now.forEach((d, i) => expect(Math.abs(d - last![i]), `${deg}°`).toBeLessThan(2.5)); // (its room fading near end-on is about 1 pt a degree; a snap is 5 or more)
+      if (deg <= 66) for (const d of now) expect(d, `${deg}°`).toBeGreaterThan(0.6 * L);
+      last = now;
+    }
   });
 });
