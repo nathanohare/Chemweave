@@ -638,12 +638,14 @@ function handOf(doc: Doc, c: number, to: readonly number[], up: (id: number) => 
 
 /** The bond from `c` to `id`. */
 const bondTo = (doc: Doc, c: number, id: number): Bond => doc.bondBetween(c, id)!;
+/** Whether a bond's mark is of the atom at its narrow end: a wavy double bond is neither cis nor trans, and says nothing of its atoms. */
+const ofAtom = (b: Bond, c: number): boolean => b.a1 === c && b.order !== 2 && marked(b.display);
 /** Which way a bond's own mark lifts its far end from atom `c`. */
-const lift = (b: Bond, c: number): number => (b.a1 !== c || !marked(b.display) || isWavy(b.display) ? 0 : b.display === 'hashWedge' ? -1 : 1);
+const lift = (b: Bond, c: number): number => (!ofAtom(b, c) || isWavy(b.display) ? 0 : b.display === 'hashWedge' ? -1 : 1);
 
 function marksOf(doc: Doc, c: number, to: readonly number[], metal?: Vec): Marks {
   const bonds = to.map((id) => bondTo(doc, c, id));
-  return { hand: handOf(doc, c, to, (id) => lift(bondTo(doc, c, id), c), metal)!, wavy: bonds.find((b) => b.a1 === c && isWavy(b.display))?.display, metal };
+  return { hand: handOf(doc, c, to, (id) => lift(bondTo(doc, c, id), c), metal)!, wavy: bonds.find((b) => ofAtom(b, c) && isWavy(b.display))?.display, metal };
 }
 
 /**

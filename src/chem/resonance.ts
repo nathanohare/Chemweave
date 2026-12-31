@@ -299,10 +299,13 @@ function azideEnd(f: Frame, s: Lewis, i: number): boolean {
 /** Can an atom of EITHER have a double bond to this neighbor for its + and −? Phosphorus and sulfur to any, as in their ylides; selenium and a halogen to oxygen only (an iodonium ylide keeps its I⁺–C⁻). */
 const takesFrom = (f: Frame, i: number, from: number): boolean => f.sites[i].z === 15 || f.sites[i].z === 16 || EITHER.has(f.sites[i].z) && f.sites[from].z === 8;
 
-/** Phosphorus, sulfur, selenium or a halogen drawn with a plus charge and only single bonds, some of that charge now gone into double bonds (Ph3P=CH2, Me2S=O; a sulfonate drawn S²⁺ takes two, a perchlorate drawn Cl³⁺ three). */
+/** Is an atom drawn with no double bonds, a halogen on oxygens alone, some of them double, or a sulfur or selenium with single bonds to all but oxygen: a perchlorate drawn halfway, O=Cl²⁺ with three O⁻, or a sulfone, O=S⁺ with an O⁻, can take the rest. */
+const toOxygen = (f: Frame, i: number): boolean => piAt(f, f.drawn, i) === 0 || HALOGENS.has(f.sites[i].z) && f.sites[i].nbrs.every((n) => f.sites[n.to].z === 8)
+  || (f.sites[i].z === 16 || f.sites[i].z === 34) && f.sites[i].nbrs.length === 4 && f.sites[i].nbrs.every((n) => !f.drawn.pi[n.b] || f.sites[n.to].z === 8);
+/** Phosphorus, sulfur, selenium or a halogen drawn with a plus charge and single bonds (or some to oxygen double already), some of that charge now gone into double bonds (Ph3P=CH2, Me2S=O; a sulfonate drawn S²⁺ takes two, a perchlorate drawn Cl³⁺ three). */
 function expands(f: Frame, s: Lewis, i: number): boolean {
   const q = chargeOf(f, s, i);
-  return EITHER.has(f.sites[i].z) && q >= 0 && q < chargeOf(f, f.drawn, i) && piAt(f, f.drawn, i) === 0 && f.sites[i].nbrs.every((n) => !s.pi[n.b] || takesFrom(f, i, n.to));
+  return EITHER.has(f.sites[i].z) && q >= 0 && q < chargeOf(f, f.drawn, i) && toOxygen(f, i) && f.sites[i].nbrs.every((n) => !s.pi[n.b] || takesFrom(f, i, n.to));
 }
 
 /** How many atoms are short of an octet (boron, content with six, aside). */
@@ -342,7 +345,7 @@ function moves(f: Frame, s: Lewis, part: Part): Lewis[] {
       // bonds, as pyridine's: it can only make its own double bond a triple one)
       const free = pi === 0 || s.pi[n.b] > 0;
       if (s.nb[i] >= 2 && free) {
-        if (shellOf(f, s, y) <= 6 || takesFrom(f, y, i) && chargeOf(f, s, i) < 0 && chargeOf(f, s, y) > 0 && piAt(f, f.drawn, y) === 0) next([[i, -2]], [[n.b, 1]]);
+        if (shellOf(f, s, y) <= 6 || takesFrom(f, y, i) && chargeOf(f, s, i) < 0 && chargeOf(f, s, y) > 0 && toOxygen(f, y)) next([[i, -2]], [[n.b, 1]]);
         for (const m of Y.nbrs) {
           if (m.to === i || !s.pi[m.b]) continue;
           // (a sulfonamide's N doesn't make S=N: only a minus charge is spread over S=O and P=O)
@@ -693,7 +696,7 @@ export function resonanceOf(doc: Doc, atoms: Iterable<number>, /** Nothing for a
   if (!parts.length) return folded.length ? 'folded' : free.length < (on.length ? on : all).length || [...base.atoms.values()].some((a) => isMetalAtom(a)) ? 'metal' : 'none';
   const { drawn, rest, equal, shown } = together(f, parts);
   // (the parts change one at a time, so a structure with two of them changed is counted in "one of 4" and isn't there)
-  if (parts.length > 1 && equal > shown) notes.push(`Each separate part changes on its own here: ${equal - shown} more equivalent structure${equal - shown > 1 ? 's come' : ' comes'} from changing more than one part at once.`);
+  if (parts.length > 1 && equal > 1 && equal > shown) notes.push(`Each separate part changes on its own here: ${equal - shown} more equivalent structure${equal - shown > 1 ? 's come' : ' comes'} from changing more than one part at once.`);
   if (rest.length >= MAX_SHOWN) {
     // (the drawn one's other ring alternations, but for one, are the first to go)
     const again = rest.filter((c) => c.nb.every((n, i) => n === drawn.nb[i] && piAt(f, c, i) === piAt(f, drawn, i))).slice(1);
@@ -728,6 +731,9 @@ function together(f: Frame, parts: Contributor[][]): { drawn: Contributor; rest:
   const only = (c: Contributor, s: Lewis): Contributor => ({ ...c, nb: s.nb, pi: s.pi });
   const poor = here.find((c) => c.grade === 'minor');
   const others: Contributor[] = [];
+  // (two sulfones each drawn halfway, S⁺–O⁻ beside S=O: the structure with every S=O too)
+  const lifted = parts.map((p, k) => (here[k].grade === 'either' && p[0].grade === 'major' ? p[0] : null)), whole = lifted.filter((c) => c);
+  if (whole.length > 1) others.push(only(whole[0]!, best.reduce<Lewis>((t, b, j) => plus(t, lifted[j] ?? b), f.drawn)));
   const rows = parts.map((p, k) => p.filter((c) => c !== here[k]).map((c) => only(c, best.reduce<Lewis>((t, b, j) => plus(t, j === k ? c : b), f.drawn))));
   for (let n = 0; rows.some((r) => n < r.length); n++) for (const r of rows) if (r[n]) others.push(r[n]);
   const seen = new Set([own]), rest = others.filter((c) => { const k = keyOf(c); if (seen.has(k)) return false; seen.add(k); return true; });
@@ -737,17 +743,19 @@ function together(f: Frame, parts: Contributor[][]): { drawn: Contributor; rest:
   const mixed = [...here, ...rest].some((c) => c.grade !== 'equivalent');
   // (each part has its own equivalent ones, whatever the others are at: two nitro groups on a chain have two each, so four in all. Only where every part's
   // are known and alike)
+  // (nor does one with two drawings that say the same, a sulfoxide's S=O and S⁺–O⁻: it stays as it is drawn)
+  const eitherWay = (best: Contributor[]) => best.length === 2 && best.every((c) => c.grade === 'either'), still = parts.map((p) => eitherWay(p.filter((c) => c.grade !== 'minor')));
   const COUNT = /^It is one of (\d+) equivalent/, counts = parts.map((p) => {
-    // (a part with one best structure, a ketone, multiplies nothing)
+    // (a part with one best structure, a ketone or a perchlorate ester with its Cl⁺–O⁻ kind beside it, multiplies nothing)
     const best = p.filter((c) => c.grade !== 'minor');
-    return Number(COUNT.exec(best[0]?.why ?? '')?.[1] ?? (best.length === 1 && best[0].grade === 'major' ? 1 : 0));
+    return Number(COUNT.exec(best[0]?.why ?? '')?.[1] ?? (best[0]?.grade === 'major' && best.slice(1).every((c) => c.grade === 'either') || eitherWay(best) ? 1 : 0));
   }), all = counts.reduce((t, n) => t * n, 1);
   const counted = (c: Contributor): Contributor => (all ? { ...c, why: c.why.replace(COUNT, `It is one of ${all} equivalent`) } : c);
   // (how many of them are listed: each part at one of its equivalent ones, so not one with a sulfonate at S⁺–O⁻)
-  const top = (c: Contributor) => c.grade === 'major' || c.grade === 'equivalent', fit = (but: number) => best.every((c, j) => j === but || top(c));
-  const listed = new Set(parts.flatMap((_p, k) => (fit(k) ? rows[k].filter(top).map(keyOf) : [])).concat(here.every(top) ? [own] : [])), shown = [own, ...rest.map(keyOf)].filter((k) => listed.has(k)).length;
+  const top = (c: Contributor) => c.grade === 'major' || c.grade === 'equivalent', fit = (but: number) => best.every((c, j) => j === but || still[j] || top(c));
+  const listed = new Set(parts.flatMap((_p, k) => (!still[k] && fit(k) ? rows[k].filter(top).map(keyOf) : [])).concat(here.every((c, k) => still[k] || top(c)) ? [own] : [])), shown = [own, ...rest.map(keyOf)].filter((k) => listed.has(k)).length;
   const say = (c: Contributor): Contributor => c.grade === 'equivalent' && mixed ? { ...c, grade: 'major', why: c.why.replace('equivalent structures', 'equivalent major structures') } : c;
-  return { drawn: { ...counted(say(poor ?? (all ? here.find((c) => COUNT.test(c.why)) : undefined) ?? here.find((c) => c.grade === 'major' || c.grade === 'equivalent') ?? here[0])), nb: f.drawn.nb, pi: f.drawn.pi, drawn: true }, rest: rest.map((c) => counted(say(c))), equal: all, shown };
+  return { drawn: { ...counted(say(poor ?? here.find((c, k) => c.grade === 'either' && !still[k]) ?? (all ? here.find((c) => COUNT.test(c.why)) : undefined) ?? here.find((c) => c.grade === 'major' || c.grade === 'equivalent') ?? here[0])), nb: f.drawn.nb, pi: f.drawn.pi, drawn: true }, rest: rest.map((c) => counted(say(c))), equal: all, shown };
 }
 
 /** One structure for each place the electrons can be, and a few of the drawn one's other ring alternations. */

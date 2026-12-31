@@ -407,7 +407,7 @@ export function siCompounds(p: SiProject): [Map<string, SiEntry>, Map<string, st
  * Which SI ID a manuscript ID stands for: the same full ID if the SI has it; else its racemate written another way ("(RS)-5" → rac-5);
  * else the same ID
  * without a stereo prefix that only says racemic or "the enantiomer" ("(±)-5", "rac-5", "ent-5"
- * → 5); else the ID without any stereo prefix, if exactly one SI ID is so. Otherwise the
+ * → 5); else the ID without any stereo prefix, if exactly one SI ID is so and its prefix doesn't say another thing. Otherwise the
  * manuscript ID itself (not in the SI).
  */
 export function resolver(keysIn: Iterable<string>): (label: string) => string {
@@ -434,7 +434,8 @@ export function resolver(keysIn: Iterable<string>): (label: string) => string {
     if (same) return same;
     if (keys.has(noRac)) return noRac;
     const found = byBase.get(P.idBase(label)) ?? new Set();
-    return found.size === 1 ? [...found][0] : key;
+    // (nor is (aS)-3a the SI's (aR)-3a: its other hand)
+    return found.size === 1 && !P.stereoDiffers(key, [...found][0]) ? [...found][0] : key;
   };
 }
 

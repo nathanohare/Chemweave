@@ -42,8 +42,8 @@ export function laterJoinValence(doc: Doc, id: number, label: string, own: numbe
   return later;
 }
 
-/** Elements whose atom, full with the label's own bonds and hydrogens, gives a metal its lone pair (N, O, P, S, Se, Te). */
-const DONORS = new Set([7, 8, 15, 16, 34, 52]);
+/** Elements whose atom, full with the label's own bonds and hydrogens, gives a metal its lone pair (N, O, P, S, Se, As, Te). */
+const DONORS = new Set([7, 8, 15, 16, 33, 34, 52]);
 
 /** The bonds an atom of a label has in it, its written hydrogens included. */
 const filled = (g: MiniGraph, k: number): number =>
@@ -110,8 +110,8 @@ function pairsIn(g: MiniGraph, taken?: ReadonlyMap<number, number>) {
   const donors = g.atoms.map((_, k) => k).filter((k) => DONORS.has(g.atoms[k].z) && !g.atoms[k].aromatic && (full(k) === lowestValence(g.atoms[k].z) || (g.atoms[k].z === 16 && full(k) === 4)));
   // (an acid's OH, an ester's OR or an amide's N shares its pair with the C=O, whose O is the donor)
   const free = donors.filter((k) => bondsOf(k).some((x) => x.order >= 2) || !bondsOf(k).some((x) => bondsOf(x.to).some((y) => y.order === 2 && y.to !== k && DONORS.has(g.atoms[y.to].z))));
-  // (Se or Te only in a label with no N, O, P or S to give a pair, and the O of a nitro group, a weak donor, only in one with nothing else)
-  const rank = (k: number) => (bondsOf(k).some((x) => g.atoms[x.to].z === 7 && g.atoms[x.to].charge === 1) ? 2 : g.atoms[k].z > 16 ? 1 : 0);
+  // (Se or Te only in a label with no N, O, P, As or S to give a pair, and the O of a nitro group, a weak donor, only in one with nothing else)
+  const rank = (k: number) => (bondsOf(k).some((x) => g.atoms[x.to].z === 7 && g.atoms[x.to].charge === 1) ? 2 : g.atoms[k].z > 16 && g.atoms[k].z !== 33 ? 1 : 0);
   return { bondsOf, around, donors, free, rank };
 }
 
@@ -235,7 +235,7 @@ export function metalEnds(doc: Doc, id: number, /** Told when several different 
       // (a plain line from a sulfone, whose O is a poor donor, may be a bond of its carbon)
       && (given || best.length === 1 || !bondsOf(best[0]).some((x) => x.order === 2 && g.atoms[x.to].z === 16));
     // (nor is it from the single-bonded O, N or S that an ester, amide or thioester is written from, MeOC(=O)Me, where its C=O is one with nothing better; an acid drawn by its OH is as drawn)
-    const x = g.atoms[drawn], isEster = !at && !free.includes(drawn) && x.z !== 15 && (x.z === 7 || !x.hCount) && !marked && (best.length === 1 || isOneKind) && best.some((b) => g.atoms[b].z === 8 && bondsOf(b).some((y) => y.order === 2 && g.atoms[y.to].z === 6 && bondsOf(drawn).some((d) => d.to === y.to)));
+    const x = g.atoms[drawn], isEster = !at && !free.includes(drawn) && x.z !== 15 && x.z !== 33 && (x.z === 7 || !x.hCount) && !marked && (best.length === 1 || isOneKind) && best.some((b) => g.atoms[b].z === 8 && bondsOf(b).some((y) => y.order === 2 && g.atoms[y.to].z === 6 && bondsOf(drawn).some((d) => d.to === y.to)));
     const k = donors.includes(drawn) && !isEster && (at || rank(drawn) === first) ? drawn : best.includes(0) ? 0 : isOneKind || first === 2 ? best[0] : undefined;
     // (the donors with no line drawn at their letter: with one left, the line drawn at none is from that)
     const left = free.filter((f) => !taken.has(f)), settled = taken.size > 0 && left.length === 1;
