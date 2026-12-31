@@ -271,7 +271,7 @@ export class WarningsBox extends DropBox {
     if (!!p !== !!this.file) this.close();
     this.file = p;
     if (!p) { this.set(this.onCanvas, this.canvasAny); return; }
-    const none = !p.structures;
+    const none = !p.drawings.length;
     if (none) this.close();
     this.button.disabled = none;
     this.button.classList.toggle('none', none);

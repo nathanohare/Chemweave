@@ -4,6 +4,8 @@
 // back, and that both are kept by every kind of file. (Textbook structures; no chemistry value is checked.)
 import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
+import { Editor } from '../src/editor/editor';
+import { factsCode } from '../src/warnings/facts';
 import { StructureChecks } from '../src/chem/warnings';
 import { fixWarning, ignoreWarnings, restoreWarnings, type Found } from '../src/warnings/drawing';
 import { structureFound } from '../src/ui/mode-problems';
@@ -69,6 +71,46 @@ describe('an ignored warning', () => {
     expect(types(doc)).toContain('structure.too-many-bonds');
     doc.undo();
     expect(types(doc)).toEqual([]);
+  });
+
+  // (every label typed on a neighbor of the atom, and on the atom itself: a file keeps the text and not the element it was typed as)
+  it.each(['OMe', 'OTBS', 'NMe2', 'NO2', 'OTf', 'SiMe3', 'PPh3', 'SO3-', 'NH3+', 'NMe3+', 'CO2-', 'O-', 'OH', 'NH2', 'HO', 'H2N', 'CH3', 'Cl', 'MgBr', 'SnBu3', 'B(OH)2', 'NHBoc', 'N3', 'CF3', 'Ph', 'Ar', 'R', 'D', 'N+'])('stays ignored on and beside %s after saving and opening', (label) => {
+    const doc = new Doc(), id = crowded(doc);
+    const beside = doc.adj.get(id)!.map((x) => { const b = doc.bonds.get(x)!; return b.a1 === id ? b.a2 : b.a1; })[0];
+    const f = { type: 'structure.too-many-bonds', text: '' } as const, last = (d: Doc) => [...d.atoms.values()].find((a) => Math.abs(a.x - d.atoms.get(at(d))!.x) > 1 && d.adj.get(a.id)!.length === 1 && isBeside(d, a))!.id;
+    const at = (d: Doc) => [...d.atoms.values()].find((a) => d.adj.get(a.id)!.length === 5)!.id;
+    const isBeside = (d: Doc, a: { x: number; y: number }) => Math.abs(a.y - d.atoms.get(at(d))!.y) < 1 && a.x > d.atoms.get(at(d))!.x;
+    doc.edit('Label', () => (Editor.prototype as unknown as { labelByRule(this: { doc: Doc }, id: number, text: string, el: boolean): void }).labelByRule.call({ doc }, beside, label, false));
+    const back = saved(doc);
+    expect(factsCode(back, 'atom', at(back), f)).toBe(factsCode(doc, 'atom', id, f));
+    expect(factsCode(back, 'atom', last(back), f)).toBe(factsCode(doc, 'atom', beside, f));
+  });
+
+  it('tells labels, charges and elements apart', () => {
+    const doc = new Doc(); let id = 0;
+    doc.edit('Draw', () => { id = doc.addAtom(0, 0).id; });
+    const f = { type: 'structure.isotope', text: '' } as const;
+    const codes = [{ label: null, z: 6 }, { label: null, z: 7 }, { label: null, z: 7, charge: 1 }, { label: 'OMe', z: 8 }, { label: 'SMe', z: 16 }, { label: 'SO3', z: 16 }, { label: 'SO3-', z: 16 }, { label: 'D', z: 1 }, { label: null, z: 1 }]
+      .map((x) => { doc.edit('Change', () => doc.updateAtom(id, { charge: 0, ...x })); return factsCode(doc, 'atom', id, f); });
+    expect(new Set(codes).size).toBe(codes.length);
+  });
+
+  it('on a double bond by an older version, kept on its first atom, stays ignored until it is restored', () => {
+    const doc = new Doc();
+    let b = 0;
+    doc.edit('Draw', () => {
+      const [p, q, r, s] = [[80, 107], [92, 100], [104, 107], [116, 100]].map(([x, y]) => doc.addAtom(x, y).id);
+      doc.addBond(p, q); b = doc.addBond(q, r, 2).id; doc.addBond(r, s);
+      doc.updateBond(b, { showStereo: true, stereoLabel: 'Z' } as never);
+    });
+    const checks = new StructureChecks(doc), f = { type: 'structure.stereo-label', text: 'x', facts: 'Z>E' } as const;
+    const seen = () => (checks as unknown as { ignoredHere(k: string, x: unknown, f: unknown): boolean }).ignoredHere('bond', doc.bonds.get(b), f);
+    expect(seen()).toBe(false);
+    const a1 = doc.bonds.get(b)!.a1;
+    doc.edit('Old', () => doc.updateAtom(a1, { ignoreWarnings: true }));
+    expect(seen()).toBe(true);
+    doc.edit('Restore', () => restoreWarnings(doc, [{ kind: 'bond', id: b, f }], () => []));
+    expect(seen()).toBe(false);
   });
 
   it('is not taken along by something elsewhere in the drawing', () => {
@@ -175,6 +217,16 @@ describe('the fixes', () => {
     expect(types(doc)).toEqual([]);
     doc.undo();
     expect(types(doc)).toEqual(['structure.too-many-bonds']);
+  });
+  // (its charge is not all that is missing in these, or another bond is meant: IUPAC Gold Book, azides, diazo compounds, nitro compounds, isocyanides)
+  it.each([
+    ['an azide', [[7, 2], [7, 2]]], ['a diazo compound', [[6, 2], [7, 2]]], ['an isocyanide', [[6, 1], [6, 3]]], ['an N-oxide', [[8, 1], [6, 1], [6, 1], [6, 1]]], ['a nitro group', [[8, 2], [8, 1], [6, 1]]],
+  ] as const)('do not offer + for %s', (_n, on) => {
+    const doc = new Doc();
+    doc.edit('Draw', () => { const n = doc.addAtom(100, 100, 7).id; on.forEach(([z, order], i) => doc.addBond(n, doc.addAtom(100 + 14.4 * Math.cos(i * 1.57), 100 + 14.4 * Math.sin(i * 1.57), z).id, order)); });
+    const many = listed(doc).filter((x) => x.f.type === 'structure.too-many-bonds');
+    expect(many.length).toBeGreaterThan(0);
+    expect(many.every((x) => !x.f.fix)).toBe(true);
   });
   it('turn a bond on its own into a line in its place', () => {
     const doc = new Doc();

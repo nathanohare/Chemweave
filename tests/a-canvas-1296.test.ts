@@ -38,7 +38,7 @@ import { molfileOrSmiles, ownMolfile } from '../src/chem/text-molfile';
 import { clipboardDrawing, extractDrawing, insertDrawing, notCopied, OWN_FORMAT, pastedElementListNote, pastedElementLists } from '../src/io/clipboard';
 import { copyForCut, CUT_KEPT_TEXT } from '../src/editor/cut-guard';
 import { SiMode } from '../src/ui/si-mode';
-import { checkDrawings, problemCount, structureFound } from '../src/ui/mode-problems';
+import { captionsShown, checkDrawings, problemCount, structureFound } from '../src/ui/mode-problems';
 import { cdxmlToCdx } from '../src/io/cdx';
 import { assignStructures } from '../src/si/si-import-structures';
 import { cdxmlMolfile, loadCdxmlReader, readCdxml as readCdxmlReport } from '../src/si/ms-read';
@@ -114,9 +114,9 @@ function chain(doc: Doc, x: number, hidden = false): number[] {
 
 /** The Canvas's warnings (main.ts), over checks and a text box's warning given here. */
 function canvasWarned(doc: Doc, o: { list(): unknown[]; ignored(): unknown[]; captionFinding(): Finding | null }): WarnedDrawing {
-  const src = mainText.slice(mainText.indexOf('let textFound:'), mainText.indexOf('/** Everything that shows warnings, after'));
+  const src = mainText.slice(mainText.indexOf('const labelFound ='), mainText.indexOf('/** Everything that shows warnings, after'));
   return runnable<() => WarnedDrawing>(`${src}\nfunction get() { return canvasWarned; }`, 'get', {
-    doc, checks: { list: o.list, ignored: o.ignored, foundOn: () => [] }, captionFinding: o.captionFinding, labelWarnings: new Map(), labelWarnVersion: 0, dSplitFinding: () => null, shownProblems, captionIgnores, structureFound, typeShown, warningsOffHere: () => undefined,
+    doc, checks: { list: o.list, ignored: o.ignored, foundOn: () => [] }, labelWarnings: new Map(), textFindings: (d: Doc) => [...d.captions.keys()].flatMap((id) => { const f = o.captionFinding(); return f ? [{ kind: 'caption' as const, id, f }] : []; }), captionsShown, structureFound, warningsOffHere: () => undefined,
   })();
 }
 

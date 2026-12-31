@@ -425,7 +425,7 @@ export function atomFindings(doc: Doc, given: Atom, /** How many lone pairs are 
     const carbonyl = metalCarbonyl(doc, a) || isocyanideOnMetal(doc, a) ? 1 : 0;
     if (max !== undefined && bonds + rad > max + toMetal + carbonyl) {
       // (an N with exactly four bonds and nothing else to explain them is an ammonium or iminium N without its charge)
-      const plus = a.z === 7 && !a.charge && !rad && !toMetal && bonds === 4 && !orders.includes(1.5);
+      const plus = a.z === 7 && !a.charge && !rad && !toMetal && bonds === 4 && !orders.includes(1.5) && ammonium(doc, a);
       add('structure.too-many-bonds', tooManyText(species(a.z, a.charge), a.z, a.charge, bonds, max, rad), plus ? { fix: 'plus' } : undefined);
     }
   }
@@ -433,6 +433,20 @@ export function atomFindings(doc: Doc, given: Atom, /** How many lone pairs are 
   const shared = pairToMetals(doc, a);
   if (shared) add('structure.shared-lone-pair', `N${a.label ? ` in “${a.label}”` : ''} gives its one lone pair to ${shared > 2 ? 'more than two metals' : shared > 1 ? 'two metals' : 'a metal and another atom'}.`);
   return out;
+}
+
+/**
+ * Is an N with four bonds certainly an ammonium or iminium N, on carbons and hydrogens with at most one double bond? A nitro
+ * group's, an azide's, a diazo compound's, an N-oxide's or an isocyanide's has its − to draw as well, or another bond.
+ */
+function ammonium(doc: Doc, a: Atom): boolean {
+  let double = 0;
+  for (const bid of doc.adj.get(a.id) ?? []) {
+    const b = doc.bonds.get(bid)!, o = doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!;
+    if (o.label || o.charge || o.radical || (o.z !== 6 && o.z !== 1) || b.order > 2) return false;
+    if (b.order === 2) { double++; if ((doc.adj.get(o.id) ?? []).some((x) => x !== bid && doc.bonds.get(x)!.order > 1)) return false; }
+  }
+  return double < 2;
 }
 
 /** Could the pair of a dative bond from a label with other bonds too be from several of its atoms (arrowStart)? */
@@ -1059,14 +1073,16 @@ export class StructureChecks {
   }
 
   /** The things a warning can be ignored on: its own, and any other bond of its ring (the bond a ring's is given on can be another after a paste). */
-  private holders(x: Ignores, f: Finding): Ignores[] {
+  private holders(kind: ProblemKind, x: Ignores & { id: number }, f: Finding): Ignores[] {
+    // (a double bond's E or Z was ignored on its first atom before each warning was ignored on its own)
+    if (kind === 'bond' && f.type === 'structure.stereo-label') { const a = this.doc.atoms.get(this.doc.bonds.get(x.id)!.a1); return a?.ignoreWarnings && !a.ignored ? [x, a] : [x]; }
     if (!f.ring) return [x];
     return [x, ...f.ring.map((id) => this.doc.bonds.get(id)).filter((b): b is Bond => !!b?.ignored)];
   }
 
   private ignoredHere(kind: ProblemKind, x: Ignores & { id: number }, f: Finding): boolean {
-    if (!x.ignoreWarnings && !x.ignored && !f.ring) return false;
-    return this.holders(x, f).some((h) => isIgnored(h, f.type, () => factsCode(this.doc, kind, x.id, f)));
+    if (!x.ignoreWarnings && !x.ignored && !f.ring && f.type !== 'structure.stereo-label') return false;
+    return this.holders(kind, x, f).some((h) => isIgnored(h, f.type, () => factsCode(this.doc, kind, x.id, f)));
   }
 
   /** What is found on something that is neither ignored nor turned off for this place. */

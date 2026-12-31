@@ -52,11 +52,12 @@ export function ignoreWarnings(doc: Doc, list: readonly Found[], all: (kind: OnK
 
 /** Show these ignored warnings again. The other warnings on the same thing stay ignored. */
 export function restoreWarnings(doc: Doc, list: readonly Found[], all: (kind: OnKind, id: number) => readonly Finding[]): void {
+  const allOf = (kind: OnKind, id: number) => all(kind, id).reduce<Ignored | undefined>((m, f) => withIgnored(m, f.type, factsCode(doc, kind, id, f)), undefined);
   for (const on of byHolder(list)) {
     const { kind, id } = on[0], x = holder(doc, kind, id);
     if (!x) continue;
     // (everything on it was ignored without saying what: what else is found on it now is what stays so)
-    let ignored = x.ignored ?? (x.ignoreWarnings ? all(kind, id).reduce<Ignored | undefined>((m, f) => withIgnored(m, f.type, factsCode(doc, kind, id, f)), undefined) : undefined);
+    let ignored = x.ignored ?? (x.ignoreWarnings ? allOf(kind, id) : undefined);
     for (const { f } of on) {
       ignored = withIgnored(ignored, f.type, null);
       // (a ring's may be kept on another of its bonds)
@@ -65,6 +66,9 @@ export function restoreWarnings(doc: Doc, list: readonly Found[], all: (kind: On
         if (other?.ignored) put(doc, 'bond', b, { ignored: withIgnored(other.ignored, f.type, null) });
       }
     }
+    // (a double bond's, ignored by an older version on its first atom: what else is found there stays so)
+    const b = kind === 'bond' && on.some(({ f }) => f.type === 'structure.stereo-label') ? doc.bonds.get(id) : undefined, a = b && doc.atoms.get(b.a1);
+    if (a?.ignoreWarnings && !a.ignored) put(doc, 'atom', a.id, { ignored: allOf('atom', a.id) });
     put(doc, kind, id, { ignored });
   }
 }

@@ -452,10 +452,9 @@ describe('F338: Check Structure steps through the problems the Warnings box list
   it('both read one list, text boxes included', () => {
     expect(body('checkStructure')).toContain("canvasWarned.list('list')");
     expect(body('updateWarnings')).toContain("canvasWarnings.items('list')");
-    const p = body('textWarnings');
-    expect(p).toContain('labelWarnings');
-    expect(p).toContain('captionFinding(');
-    expect(body('captionFinding')).toContain('captionChemFinding(');
+    expect(main).toContain('[...labelFound(place), ...captionsShown(doc, textFindings(doc,');
+    expect(main).toMatch(/const labelFound = .*labelWarnings/);
+    expect(readFileSync(join(__dirname, '..', 'src/chem/text-warnings.ts'), 'utf8')).toContain('const own = captionChemFinding(');
     expect(body('checkStructure')).toContain("w.kind === 'bond' ? editor.sel.bonds : w.kind === 'shape' ? editor.sel.shapes : editor.sel.captions");
   });
   it('a text box\'s problem is gone to when it is the only one', () => {

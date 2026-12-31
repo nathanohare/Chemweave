@@ -73,7 +73,7 @@ describe('the Warnings list', () => {
     expect($('.warn-list', body)).toHaveLength(0);
     expect(body.textContent).toContain('No problems listed.');
     button('2 ignored, 2 types off', body).click();
-    expect($('h4', body).map((h) => h.textContent)).toEqual(['Ignored in this document', 'Off for this document', 'Off everywhere']);
+    expect($('h4', body).map((h) => h.textContent)).toEqual(['Ignored in This Document', 'Off for This Document', 'Off Everywhere']);
     expect(body.textContent).toContain('2 atoms');
     button('Restore', body).click();
     button('Turn On', body).click();
@@ -118,6 +118,19 @@ describe('Review Warnings', () => {
     expect($('.review-warnings')[0].textContent).toContain('Review complete');
     await press('Close');
     expect(r.open).toBe(false);
+  });
+
+  it('moves the view only for its own buttons, not when a warning goes because of what is drawn meanwhile', async () => {
+    const { did, title, press, host, r } = review();
+    host.ignore([host.items('review')[0]]);
+    await tick();
+    expect([did, title()]).toEqual([['go 1', 'ignore k1'], '1 of 3']);
+    await press('Ignore');
+    expect(did.slice(2)).toEqual(['ignore k2', 'go 3']);
+    host.restore([{ key: 'k1' } as WarningItem]);
+    r.refresh();
+    await tick();
+    expect(did.filter((x) => x.startsWith('go'))).toHaveLength(2);
   });
 
   it('stops only on the types chosen for a review, whatever is listed', async () => {

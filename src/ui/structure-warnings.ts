@@ -4,7 +4,7 @@
 
 import type { Doc } from '../model';
 import type { Finding, WarningPlace } from '../warnings/control';
-import { withTypeOff } from '../warnings/control';
+import { withoutArea, withTypeOff } from '../warnings/control';
 import { fixLabel, fixWarning, ignoreWarnings, restoreWarnings, type Found, type OnKind } from '../warnings/drawing';
 import type { Measure } from '../editor/arrange';
 import type { WarningItem, WarningsHost } from './warnings-view';
@@ -41,7 +41,7 @@ export function structureWarnings<D extends WarnedDrawing>(file: FileWarnings<D>
   const itemOf = (d: D, i: number, on: Found): Item<D> => {
     const m = file.measure(d), label = m && fixLabel(on.f);
     return {
-      key: `${d.where ?? i}|${on.kind}${on.id}|${on.f.type}`, type: on.f.type, text: on.f.text, where: d.where, noun: NOUN[on.kind], on, d,
+      key: `${i}|${d.where ?? ''}|${on.kind}${on.id}|${on.f.type}|${on.f.text}`, type: on.f.type, text: on.f.text, where: d.where, noun: NOUN[on.kind], on, d,
       goTo: () => file.goTo(d, on),
       ...(label ? { fix: { label, run: () => {
         let made: { shape: number } | null = null;
@@ -56,8 +56,8 @@ export function structureWarnings<D extends WarnedDrawing>(file: FileWarnings<D>
     for (const x of list as Item<D>[]) { const l = by.get(x.d); if (l) l.push(x.on); else by.set(x.d, [x.on]); }
     return new Map([...by].map(([d, on]) => [d, (doc: Doc) => what(doc, on, d)]));
   };
-  const put = (label: string, list: readonly WarningItem[], what: typeof ignoreWarnings, off?: null) => {
-    if (list.length || off === null) file.change(label, each(list, (doc, on, d) => what(doc, on, (kind, id) => d.on(kind, id))), off);
+  const put = (label: string, list: readonly WarningItem[], what: typeof ignoreWarnings, off?: string[] | null) => {
+    if (list.length || off !== undefined) file.change(label, each(list, (doc, on, d) => what(doc, on, (kind, id) => d.on(kind, id))), off);
   };
   const ignored = () => file.drawings().flatMap((d, i) => d.ignored().map((on) => itemOf(d, i, on)));
   return {
@@ -68,6 +68,6 @@ export function structureWarnings<D extends WarnedDrawing>(file: FileWarnings<D>
     ignore: (list) => put(list.length > 1 ? 'Ignore Warnings' : 'Ignore Warning', list, ignoreWarnings),
     restore: (list) => put(list.length > 1 ? 'Restore Warnings' : 'Restore Warning', list, restoreWarnings),
     setOffHere: (type, off) => file.change(off ? 'Turn Off Warning' : 'Turn On Warning', new Map(), withTypeOff(app.fileOff(), type, off) ?? null),
-    restoreAll: () => put('Restore All Warnings', ignored(), restoreWarnings, app.fileOff()?.length ? null : undefined),
+    restoreAll: () => put('Restore All Warnings', ignored(), restoreWarnings, withoutArea(app.fileOff(), 'structure')),
   };
 }

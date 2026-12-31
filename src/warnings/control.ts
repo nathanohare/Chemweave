@@ -101,6 +101,12 @@ export function withTypeOff(off: readonly string[] | undefined, id: string, isNo
   return cleanTypesOff(isNowOff ? [...rest, now] : rest);
 }
 
+/** A file's list of types that are off with those of one area on again (one no version here knows counts as the area's); null: none is left, undefined: none was off. */
+export function withoutArea(off: readonly string[] | undefined, area: WarningType['area']): string[] | null | undefined {
+  const left = (off ?? []).filter((id) => { const t = warningType(currentId(id)); return t && t.area !== area; });
+  return left.length === (off?.length ?? 0) ? undefined : cleanTypesOff(left) ?? null;
+}
+
 /** The warnings ignored on one atom, bond, text box or shape: each type with the code of the facts it was ignored for. */
 export type Ignored = Record<string, string>;
 

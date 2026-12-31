@@ -120,7 +120,7 @@ import { forgetMenuCommandModes, menuCommandModes, onlyForOtherModes } from './u
 import { gridColumns, splitRoomOf } from './ui/split-room';
 import { cappedScale } from './ui/picture-scale';
 import { TEXT_OBJECT_FILE, WATCH_EVERY_MS, ZIPPED_OFFICE, bringInObjectSaves, downloadObjectFile, lastSave, objectFile, watchObjectFile, wholeObjectFile } from './ui/watch-object-file';
-import { allSpecies, captionChemFinding, captionReading, captionSpecies, chargeSign, groupedIons, placeSpecies, saltFragment, speciesSmiles, stepMembers, type PlacedSpecies, chargedWithRepeats, groupedIonFragments } from './chem/species';
+import { allSpecies, captionReading, captionSpecies, chargeSign, groupedIons, placeSpecies, saltFragment, speciesSmiles, stepMembers, type PlacedSpecies, chargedWithRepeats, groupedIonFragments } from './chem/species';
 import { bestFit, fitMove, fitMatters } from './chem/orient';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -150,12 +150,13 @@ import { itemsToEps } from './render/eps';
 import { GLOW_TRANSPARENCY } from './render/shape-fx';
 import { Workspace, Tab, masterLabelsReady, MODE_NAMES, counted, drawingCounts, type SaveHow } from './workspace';
 import { LiveLink, siTabProblem, tabNamed, frontProblem, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
-import { isHidden, shownFragments, shownProblems, withoutHidden } from './live/visible';
+import { isHidden, shownFragments, withoutHidden } from './live/visible';
 import { assistantIonsEach, structuresSmiles } from './chem/assistant-smiles';
 import { hasStereoGroups, isPolymer, joinSmiles, polymerForm, polymerNote, polymersInOneUnit, polymerSmiles, smilesOfPolymer, type PolymerForm, type PolymerSmiles } from './chem/polymer-smiles';
 import { edgeTargets, paintedObjects, rightOfEverything } from './live/painted';
 import { drawnAtomIds } from './editor/frames';
-import { counterionPartner, unbalancedIons, unbalancedText } from './chem/counterion';
+import { counterionPartner } from './chem/counterion';
+import { captionFinding as captionFindingIn, textFindings } from './chem/text-warnings';
 import { AutoSaveClock } from './keep/autosave';
 import { sameStamp, holderText, savedOverCheck } from './keep/shared';
 import { PerDrawing, replaceTargetKey, newmanMethodOf, webSavedOverCheck, readWebStamp, stillWritten, newmanBasis, newmanAfterWait, continueAfter, takenBefore, analysisCurrent, analysisRunKey, oneBySalt, OpenedWindows, PerBookWalk } from './ui/shell-guards';
@@ -248,7 +249,7 @@ import { newDSplitPlate, newPlate, type PlateData, type PlateKind } from './desi
 import { fitWidth, fromMolecule, moleculeHeight, moNameToEdit, toRich, withLevel } from './design/mo';
 import { editMoName } from './ui/mo-name-pop';
 import { askDSplit, askMo } from './ui/mo-dialog';
-import { dSplitFinding, withTitle } from './design/dsplit';
+import { withTitle } from './design/dsplit';
 import { DiagramPane } from './ui/diagram-pane';
 import { floatingToolboxes } from './ui/beside';
 import { popupHost } from './ui/popup-host';
@@ -431,7 +432,7 @@ import { addMolfile, addQueryCounts, countQueries, drawnLeftOut, drawingMolfileT
 import { askLabelClash, askStereoGroups, groupAnswer, labelsWarned, pasteQuestions } from './ui/stereo-group-ask';
 import { askNumberConflicts } from './ui/number-conflicts';
 import { cellName, colOf, rowOf } from './sheet/refs';
-import { structureFound, type CheckedDrawing, checkDrawings, type PlacedDrawing } from './ui/mode-problems';
+import { captionsShown, structureFound, type TextPlace, type CheckedDrawing, checkDrawings, type PlacedDrawing } from './ui/mode-problems';
 import { ProblemsPlace, PROBLEMS_RIBBON } from './ui/problems-place';
 import { siTypesOff } from './si/warning-types';
 import { fileRowHeights, picturesFor } from './ui/structure-pictures';
@@ -6239,19 +6240,7 @@ function chemMark(c: Caption): 'chem' | 'warn' | null {
   if (captionWarnings(c).length) return 'warn';
   return captionSpecies(doc, c, editor.measure()) ? 'chem' : null;
 }
-/** The salts whose typed ions leave a charge (unbalancedIons), found once for each change of the drawing. */
-let saltsLeft: { doc: Doc; version: number; found: Map<number, number> } | null = null;
-/** What is found in a text box read as chemistry: its own warning (captionChemFinding), or that it leaves its salt with a charge. */
-function captionFinding(c: Caption): Finding | null {
-  const m = editor.measure();
-  const own = captionChemFinding(doc, c, m);
-  if (own) return own;
-  if (saltsLeft?.doc !== doc || saltsLeft.version !== doc.version) {
-    saltsLeft = { doc, version: doc.version, found: unbalancedIons(doc, (n) => renderer.captionBox(doc.captions.get(n)!), (n) => captionSpecies(doc, doc.captions.get(n)!, m)?.charge ?? null) };
-  }
-  const q = saltsLeft.found.get(c.id);
-  return q ? { type: 'structure.salt-charge', text: unbalancedText(q), facts: `${plainText(c.runs).trim()}|${q}` } : null;
-}
+const captionFinding = (c: Caption): Finding | null => captionFindingIn(doc, c, editor.measure());
 /** The words of that warning, where it is listed (neither ignored nor turned off). */
 function captionWarnings(c: Caption): string[] {
   const f = captionFinding(c);
@@ -12054,8 +12043,8 @@ const MOST_ZIP = 1024 * 2 ** 20;
 
 /** File > Export > Batch Convert: many structure files to one format, in a zip or a folder. */
 async function batchConvert(): Promise<void> {
-  // (the drawing it was asked in, whichever is showing once it is answered)
-  const style = { ...doc.style };
+  // (the drawing it was asked in, whichever is showing once it is answered; what was answered and turned off for this file is not the others')
+  const { pasteAnswers: _answers, warningsOff: _off, ...style } = doc.style;
   const files = await openManyBytesDialog('Drawings and structure files', BATCH_INPUTS).catch(async (e) => { await showError(String(e)); return []; });
   if (!files.length) return;
   const desktopApp = isTauri() && !iPadApp;
@@ -22584,41 +22573,24 @@ warnBox.addEventListener('change', () => {
 const warnTip = $<HTMLDivElement>('#warn-tip');
 let warnKey = '';
 
-/** What is found in the text boxes: labels that clash, ions and salts typed as text, text set to Chemical that can't be read, and the counts under d-orbital splitting diagrams. Worked out once for each change of the drawing. */
-let textFound: { key: string; found: FoundWarning[] } | null = null;
-function textWarnings(): FoundWarning[] {
-  const key = `${doc.contentsKey}:${doc.version}:${labelWarnVersion}`;
-  if (textFound?.key === key) return textFound.found;
-  const found: FoundWarning[] = [];
-  for (const [id, x] of labelWarnings) if (doc.captions.has(id)) found.push({ kind: 'caption', id, f: x.f });
-  for (const c of doc.captions.values()) {
-    const f = captionFinding(c);
-    if (f) found.push({ kind: 'caption', id: c.id, f });
-  }
-  for (const s of doc.shapes.values()) {
-    if (s.plate?.kind !== 'mo' || !s.plate.mo?.dsplit) continue;
-    const id = s.frame?.captions[0], f = id !== undefined && doc.captions.has(id) ? dSplitFinding(s.plate.mo) : null;
-    if (f) found.push({ kind: 'caption', id: id!, f });
-  }
-  // (not what is hidden: the person can't see it, so it isn't counted or gone to)
-  textFound = { key, found: shownProblems(doc, found) };
-  return textFound.found;
-}
-const captionIgnored = (x: FoundWarning): boolean => captionIgnores(doc, doc.captions.get(x.id)!, x.f);
+/** Labels that clash. (They are found with the chemistry engine, for the drawing being worked in only.) */
+const labelFound = (place: TextPlace): FoundWarning[] => captionsShown(doc, [...labelWarnings].filter(([id, x]) => doc.captions.has(id) && !(x.alone && (place === 'list' || place === 'review'))).map(([id, x]) => ({ kind: 'caption', id, f: x.f })), place, warningsOffHere());
+/** All that is found in the text boxes: those, and what a text says of itself (text-warnings.ts). */
+const textWarnings = (place: TextPlace): FoundWarning[] => [...labelFound(place), ...captionsShown(doc, textFindings(doc, () => editor.measure()), place, warningsOffHere())];
 
 /** The drawing on the Canvas (or the slide showing), as the Warnings list, Review Warnings and Check Structure have it. */
 const canvasWarned: WarnedDrawing = {
   doc,
-  list: (place) => [...structureFound(doc, checks.list(place)), ...textWarnings().filter((x) => typeShown(x.f.type, place, warningsOffHere()) && !captionIgnored(x) && !(x.f.type === 'structure.label-reused' && labelWarnings.get(x.id)?.alone))],
-  ignored: () => [...structureFound(doc, checks.ignored()), ...textWarnings().filter(captionIgnored)],
-  on: (kind, id) => (kind === 'caption' ? textWarnings().filter((x) => x.id === id).map((x) => x.f) : checks.foundOn(kind, id)),
+  list: (place) => [...structureFound(doc, checks.list(place)), ...textWarnings(place)],
+  ignored: () => [...structureFound(doc, checks.ignored()), ...textWarnings('ignored')],
+  on: (kind, id) => (kind === 'caption' ? textWarnings('any').filter((x) => x.id === id).map((x) => x.f) : checks.foundOn(kind, id)),
 };
 
 /** Everything that shows warnings, after a setting or a file changed other than on the drawing. */
 function refreshWarnings(): void {
   warnKey = '';
-  updateWarnings();
   problemsPlace.check();
+  updateWarnings();
   siMode?.warningsChanged();
   reviewAgain();
 }
@@ -22652,7 +22624,14 @@ const canvasFile: FileWarnings<WarnedDrawing> = {
   measure: () => editor.measure(),
   fixed: (_d, made) => { if (made) editor.selectThese({ atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set([made.shape]) }); },
 };
-const canvasWarnings = structureWarnings(canvasFile, { ...warningsApp, review: () => reviewWarnings(canvasWarnings) });
+const canvasOwn = structureWarnings(canvasFile, { ...warningsApp, review: () => reviewWarnings() });
+/** The side panel's list is of the slide showing in a presentation or design too; what is ignored, Restore All and Review are of the whole file there. */
+const canvasWarnings: WarningsHost = {
+  ...canvasOwn,
+  ignored: () => (warningsNow() === fileWarnings ? fileWarnings : canvasOwn).ignored(),
+  restore: (list) => (warningsNow() === fileWarnings ? fileWarnings : canvasOwn).restore(list),
+  restoreAll: () => (warningsNow() === fileWarnings ? fileWarnings : canvasOwn).restoreAll(),
+};
 const canvasList = new WarningsView(canvasWarnings, { went: (k, n, text) => flash(`${k} of ${n}: ${text}`) });
 $('#warnings-filter').addEventListener('click', () => settingsWindow.open('warnings'));
 
@@ -22770,7 +22749,8 @@ function placedDrawings(tab: Tab): PlacedDrawing[] {
 /** What the checks last found in the file whose ribbon shows, outside the Canvas. */
 let fileChecked: CheckedDrawing[] = [];
 const fileOfWarnings: FileWarnings<CheckedDrawing> = {
-  drawings: () => fileChecked,
+  // (checked again first where something changed: with another slide showing, each slide's drawing is in another place)
+  drawings: () => { problemsPlace.check(); return fileChecked; },
   change: (label, changes, off) => {
     const t = ws.mainOf(focusTab());
     finishTyping();
@@ -22826,10 +22806,11 @@ warningsBox.fileList = (body, hint) => fileList.draw(body, hint);
 warningsBox.hidden = (inFile) => hiddenIn(inFile ? fileWarnings : canvasWarnings);
 
 /** Where the Problems box goes and what it counts: the side of a split screen with the keys, as the ribbon showing is that side's. */
-const problemsPlace = new ProblemsPlace<Tab>({
-  tab: () => focusTab(), canvasEnd: canvasRibbon.tabEnd, box: warningsBox, drawings: placedDrawings, off: () => warningsOffHere(),
+const problemsPlace = new ProblemsPlace<Tab>({ tab: () => focusTab(),
+  canvasEnd: canvasRibbon.tabEnd, box: warningsBox, drawings: placedDrawings, off: () => warningsOffHere(),
+  state: () => String(labelWarnVersion),
   check: (list, off) => {
-    const got = checkDrawings(list, off);
+    const got = checkDrawings(list, off, { measure: measureOf, labels: (d, place) => (d === doc ? labelFound(place) : []) });
     fileChecked = got.drawings;
     reviewAgain();
     return got;

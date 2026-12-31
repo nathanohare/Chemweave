@@ -6790,7 +6790,7 @@ export class SiMode {
     const acts = el('div', 'si-warn-acts');
     if (hidden) {
       acts.append(button('Warnings Settings', 'si-link', 'Choose which types of warnings are listed, and which a review includes', () => host.settings()));
-      if (!p.readOnly && (off.here.length || host.ignored().length)) acts.append(button('Restore All in This Project', '', 'Show every ignored warning again, and turn on every type that is off for this project', () => host.restoreAll()));
+      if (!p.readOnly && (off.here.length || host.ignored().length)) acts.append(button('Restore All in This Project', '', 'Show every ignored warning again, and turn on every type that is off for this project. Dismissed results of the Manuscript Check are restored one by one', () => host.restoreAll()));
       acts.append(button('‹ Back', '', 'Back to the warnings', () => { this.warnHidden = false; again(); }));
     } else {
       const said = hiddenText(ignored, off.here.length + off.everywhere.length), review = host.items('review').length;
@@ -6841,7 +6841,7 @@ export class SiMode {
       card.append(head3, ...msList.map((f) => this.msWarningLine(f)), go);
     }
     if (hidden) {
-      for (const [title, list, here] of [['Off for this project', off.here, true], ['Off everywhere', off.everywhere, false]] as const) {
+      for (const [title, list, here] of [['Off for This Project', off.here, true], ['Off Everywhere', off.everywhere, false]] as const) {
         if (!list.length) continue;
         any = true;
         card.append(el('h3', 'si-sub', title), ...list.map((id) => {

@@ -16,7 +16,7 @@ import type { BorderLine, BorderSide, CellMargins, Atom, Bond, Caption, Arrow, S
 import { fileOrderShown, soundKept } from '../model';
 import { cleanStyle, STYLE_LIMITS, type StyleNumKey } from '../drawing-styles';
 import { ACS_1996, MAP_LOOKS, mapBoxStyle, type DocStyle } from '../style';
-import { cleanTypesOff } from '../warnings/control';
+import { cleanIgnored, cleanTypesOff } from '../warnings/control';
 import { emptyTable } from '../table';
 import { MAX_PLACE } from './far-places';
 import { MAX_OBJECT_ID } from './xml';
@@ -164,7 +164,7 @@ const math = { tex: '', size: length, color: '', font: '' } satisfies Record<key
 const common = { piece: 0, ole: { id: 0, prog: '' }, id: 0, grp: 0, grpPath: ids, grpName: '', stack: 0 };
 
 /** The warnings ignored on something, each with its code. */
-const ignoredOnes = (v: unknown): boolean => obj(v) && Object.values(v).every((x) => typeof x === 'string');
+const ignoredOnes = (v: unknown): boolean => obj(v) && Object.keys(cleanIgnored(v) ?? {}).length === Object.keys(v).length && Object.keys(v).length > 0;
 
 const atom = {
   ...common, x: 0, y: 0, z: (v: unknown) => num(v) && (v as number) >= 0 && (v as number) < 200, label: orNull(str), charge: 0, isotope: 0,

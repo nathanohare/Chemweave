@@ -62,6 +62,9 @@ export function groupWarnings(list: readonly WarningItem[]): WarningGroup[] {
   return [...groups.values()];
 }
 
+/** What a file of the host's is called in its commands. */
+export const fileWord = (host: Pick<WarningsHost, 'area'>): string => (host.area === 'si' ? 'Project' : 'Document');
+
 const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 /** What is hidden, for the line under a list: "3 ignored, 2 types off"; empty when nothing is. */
@@ -91,7 +94,7 @@ export function warningMenu(at: HTMLElement, host: WarningsHost, x: WarningItem,
     ...(host.readOnly?.() ? [] : [
       ...(host.ignoreBecause ? [{ label: 'Ignore With a Reason…', title: 'Ignore this one and say why (saved with the file)', run: () => host.ignoreBecause!(x) }] : []),
       { label: 'Ignore All Like This', title: `Ignore every “${typeName(x.type)}” warning here now (saved with the file)`, run: () => host.ignore(alike()) },
-      { label: 'Turn Off for This Document', title: `Stop showing “${typeName(x.type)}” warnings in this file (saved with it)`, run: () => host.setOffHere(x.type, true) },
+      { label: `Turn Off for This ${fileWord(host)}`, title: `Stop showing “${typeName(x.type)}” warnings in this file (saved with it)`, run: () => host.setOffHere(x.type, true) },
     ]),
     { label: 'Turn Off Everywhere', title: `Stop showing “${typeName(x.type)}” warnings in every file. Settings ▸ Warnings turns them on again`, run: () => host.setOffEverywhere(x.type, true) }, null,
     { label: 'About This Warning', run: about },
@@ -163,11 +166,11 @@ export class WarningsView {
     const part = (title: string, rows: string) => (rows ? `<h4>${title}</h4><ul class="warn-list">${rows}</ul>` : '');
     const types = (list: string[], a: string) => list.map((id, i) => `<li><span>${esc(typeName(id))}</span><span class="w-act"><button data-a="${a}" data-i="${i}">Turn On</button></span></li>`).join('');
     body.innerHTML = '<div class="w-head"><b>Ignored and Turned Off</b><button data-a="back" title="Back to the warnings">‹ Back</button></div>'
-      + part('Ignored in this document', groups.slice(0, MOST).map((g, i) => `<li><span>${g.where ? `<span class="w-where">${esc(g.where)}</span> ` : ''}${esc(g.text)} <span class="muted">${many(g)}</span></span><span class="w-act"><button data-a="restore" data-i="${i}">Restore</button></span></li>`).join(''))
-      + part('Off for this document', types(off.here, 'here'))
-      + part('Off everywhere', types(off.everywhere, 'everywhere'))
+      + part(`Ignored in This ${fileWord(host)}`, groups.slice(0, MOST).map((g, i) => `<li><span>${g.where ? `<span class="w-where">${esc(g.where)}</span> ` : ''}${esc(g.text)} <span class="muted">${many(g)}</span></span><span class="w-act"><button data-a="restore" data-i="${i}">Restore</button></span></li>`).join(''))
+      + part(`Off for This ${fileWord(host)}`, types(off.here, 'here'))
+      + part('Off Everywhere', types(off.everywhere, 'everywhere'))
       + (groups.length + off.here.length + off.everywhere.length ? '' : '<p class="muted">Nothing is ignored or turned off.</p>')
-      + `<div class="w-foot"><button class="link" data-a="settings">Warnings Settings</button>${groups.length + off.here.length ? '<button data-a="all">Restore All in This Document</button>' : ''}</div>`;
+      + `<div class="w-foot"><button class="link" data-a="settings">Warnings Settings</button>${groups.length + off.here.length ? `<button data-a="all">Restore All in This ${fileWord(host)}</button>` : ''}</div>`;
     this.wire(body, (a, i) => {
       if (a === 'back') { this.hidden = false; this.draw(body); }
       else if (a === 'restore') host.restore(groups[i].items);

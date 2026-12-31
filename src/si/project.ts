@@ -3110,21 +3110,21 @@ export class SiProject {
   /** Show a dismissed warning again. */
   async restoreWarning(c: SiCompound | null, key: string): Promise<void> { await this.restoreWarnings([{ c, key }]); }
 
-  /** Show several again. `off`: null to turn every type on for the project with them. */
-  async restoreWarnings(list: readonly { c: SiCompound | null; key: string }[], off?: null): Promise<void> {
+  /** Show several again. `off`: with them, the types that are off for the project from now on (null: none). */
+  async restoreWarnings(list: readonly { c: SiCompound | null; key: string }[], off?: readonly string[] | null): Promise<void> {
     const there = list.filter(({ c, key }) => { const d = c ? c.data.dismissed : this.settings[IGNORED]; return isObj(d) && Object.hasOwn(d, key); });
     await this.changeDismissed(there.map((x) => x.c), (c, all) => { for (const x of there) if (x.c === c) delete all[x.key]; }, off);
   }
 
-  private async changeDismissed(of: readonly (SiCompound | null)[], change: (c: SiCompound | null, all: Json) => void, off?: null): Promise<void> {
+  private async changeDismissed(of: readonly (SiCompound | null)[], change: (c: SiCompound | null, all: Json) => void, off?: readonly string[] | null): Promise<void> {
     this.checkWritable();
-    for (const c of new Set([...of, ...(off === null ? [null] : [])])) {
+    for (const c of new Set([...of, ...(off !== undefined ? [null] : [])])) {
       const holder = c ? c.data : this.settings, name = c ? 'dismissed' : IGNORED;
       await this.savedOr([[holder, c ? [name] : [name, TYPES_OFF]]], () => {
         const all: Json = isObj(holder[name]) ? holder[name] : {};
         change(c, all);
         if (c || Object.keys(all).length) holder[name] = all; else delete holder[name];
-        if (!c && off === null) storeSiTypesOff(this.settings, undefined);
+        if (!c && off !== undefined) storeSiTypesOff(this.settings, off ?? undefined);
       }, () => (c ? this.saveCompound(c) : this.saveSettings()));
     }
   }

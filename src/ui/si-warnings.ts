@@ -6,7 +6,7 @@ import { isDismissed, type SiWarning } from '../si/checks';
 import type { ProjectWarning } from '../si/project-warnings';
 import type { SiCompound, SiProject } from '../si/project';
 import { projectIgnores, siShown, siTypesOff, siWarningType } from '../si/warning-types';
-import { withTypeOff } from '../warnings/control';
+import { withoutArea, withTypeOff } from '../warnings/control';
 import type { WarningItem, WarningsHost } from './warnings-view';
 
 /** One of a compound's warnings, or (no compound) the project's own. */
@@ -54,6 +54,6 @@ export function siWarnings(si: SiWarnedProject, app: WarningsApp): WarningsHost 
     ignoreBecause: async (x) => { const why = await si.reason(x.text); if (why !== undefined) ignore([x], why); },
     restore: (list) => si.change(list.length > 1 ? 'Restore Warnings' : 'Restore Warning', (p) => p.restoreWarnings(keysOf(list))),
     setOffHere: (type, isOff) => si.change(isOff ? 'Turn Off Warning' : 'Turn On Warning', (p) => p.setWarningsOff(withTypeOff(siTypesOff(p.settings), type, isOff))),
-    restoreAll: () => { const list = keysOf(ignored()); si.change('Restore All Warnings', (p) => p.restoreWarnings(list, off() ? null : undefined)); },
+    restoreAll: () => { const list = keysOf(ignored()); si.change('Restore All Warnings', (p) => p.restoreWarnings(list, withoutArea(off(), 'si'))); },
   };
 }

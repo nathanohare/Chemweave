@@ -25,6 +25,8 @@ export interface ProblemsPlaceHost<T extends { mode: string }> {
   drawings(tab: T): PlacedDrawing[];
   /** The types of warnings turned off in the tab's file. */
   off?(tab: T): readonly string[] | undefined;
+  /** What else the count depends on, as text that changes with it. */
+  state?(): string;
   check(list: readonly PlacedDrawing[], off?: readonly string[]): FileProblems;
 }
 
@@ -62,7 +64,7 @@ export class ProblemsPlace<T extends { mode: string }> {
     // (each drawing by its own number too: a cell's drawing made again can have the same version and atom count)
     // (and by the types of warnings turned off, which change what counts in all of them)
     const off = this.host.off?.(tab);
-    const key = `${warningPrefs.version}|${off?.join() ?? ''}|` + list.map((d) => `${d.where}:${this.numberOf(d.doc)}:${d.doc.version}:${d.doc.atoms.size}`).join('|');
+    const key = `${warningPrefs.version}|${off?.join() ?? ''}|${this.host.state?.() ?? ''}|` + list.map((d) => `${d.where}:${this.numberOf(d.doc)}:${d.doc.stamp}:${d.doc.atoms.size}`).join('|');
     if (fileChecksUnchanged(this.key, key, this.host.box.button.isConnected)) return;
     this.key = key;
     this.host.box.setFile(this.host.check(list, off), HINTS[tab.mode] ?? 'Double-click a structure to open it in the drawing tools, where each problem is marked.');

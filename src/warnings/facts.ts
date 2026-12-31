@@ -5,12 +5,25 @@
 // It is worked out only when a warning is ignored and where something is ignored already.
 
 import type { Atom, Bond, Doc } from '../model';
+import { SYMBOLS, elementNumber } from '../chem/elements';
+import { labelWithoutCharge } from '../chem/hydrogen-count';
+import { chargeBeside, labelCharge } from '../label-charge';
 import { plainText } from '../richtext';
 import { hashOf } from '../text/hash';
 import type { Finding } from './control';
 
-/** What an atom is. */
-const atom = (a: Atom | undefined): string => (a ? [a.z, a.label ?? '', a.charge || 0, a.isotope || 0, a.radical ?? '', a.group ? 1 : 0].join('|') : '');
+/**
+ * What an atom is, the same however a file writes it: by the text of its label and not the element kept with one
+ * (OMe has O when typed and C when opened), an element with only hydrogens written on it as that element (NH2, OH),
+ * and a charge the label writes as the atom's (NH3+ opens as N with +1).
+ */
+function atom(a: Atom | undefined): string {
+  if (!a) return '';
+  const heavyH = a.label === 'D' || a.label === 'T', bare = a.label ? labelWithoutCharge(a.label.trim(), 0) : '';
+  const alone = /^(?:H\d*)?([A-Z][a-z]?)(?:H\d*)?$/.exec(bare)?.[1], z = alone === undefined ? undefined : elementNumber(alone);
+  const what = heavyH ? 'H' : !a.label ? SYMBOLS[a.z] : z !== undefined ? SYMBOLS[z] : bare;
+  return [what, chargeBeside(a) + labelCharge(a.label), a.isotope || (a.label === 'D' ? 2 : a.label === 'T' ? 3 : 0), a.radical ?? '', a.group ? 1 : 0].join('|');
+}
 
 /** How a bond is drawn, where that says something of its electrons, and of its stereochemistry only where a warning is about that. */
 const KIND: Partial<Record<Bond['display'], string>> = { dative: 'd', ionic: 'i', hydrogen: 'h' };

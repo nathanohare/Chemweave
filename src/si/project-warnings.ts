@@ -210,7 +210,7 @@ async function missingObjects(p: SiProject): Promise<ProjectWarning[]> {
     // (a line meant to place one, whose marker isn't read where it stands: said, as it prints as typed)
     for (const m of misplacedObjects(body)) {
       const marker = `!${m.kind}{${short(m.id)}}`;
-      out.push(pw('object', `${o.name}: “${short(m.line)}” prints as text, not as a ${m.kind === 'table' ? 'table' : 'figure'}. Start the line with ${marker}, or with !align{left}, !align{center} or !align{right} and then ${marker}.`, place, `${o.key}:line:${m.kind}:${m.id}`, m.line));
+      out.push(pw('object', `${o.name}: “${short(m.line)}” prints as text, not as a ${m.kind === 'table' ? 'table' : 'figure'}. Start the line with ${marker}, or with !align{left}, !align{center} or !align{right} and then ${marker}.`, place, `${o.key}:line:${m.kind}:${m.id}:${fp(m.line)}`, m.line));
     }
     for (const obj of textObjects(body)) {
       if (obj.kind !== 'table') {
@@ -389,7 +389,7 @@ export async function projectWarnings(p: SiProject, labels?: SiLabels): Promise<
   for (const items of labels.duplicates.values()) {
     for (const item of items) {
       const others = items.filter((o) => o !== item).map((o) => o.where).join('; ');
-      out.push(pw('label', `“${item.label}” (${item.where}) has the same label as ${others}. Give one of them its own label, or let both be numbered automatically.`, item.place, `${item.owner}:${item.kind}:${item.id || item.index}`, items.map((o) => [o.owner, o.kind, o.id || o.index]), item.place[0] === 'compound' ? 'files' : ''));
+      out.push(pw('label', `“${item.label}” (${item.where}) has the same label as ${others}. Give one of them its own label, or let both be numbered automatically.`, item.place, `${item.owner}:${item.kind}:${item.id || item.index}`, [item.label, ...items.map((o) => [o.owner, o.kind, o.id || o.index])], item.place[0] === 'compound' ? 'files' : ''));
     }
   }
   let exists: Set<string> | null = null;
@@ -407,7 +407,7 @@ export async function projectWarnings(p: SiProject, labels?: SiLabels): Promise<
   pushAll(out, duplicateGpNames(p));
   pushAll(out, await xrayProblems(p));
   for (const r of p.references) {
-    for (const problem of referenceProblems(r)) out.push(pw('reference', `Reference “${shortLabel(r)}”: ${problem}. Edit it on the References page.`, ['references', 'references'], text(r.id), problem));
+    for (const problem of referenceProblems(r)) out.push(pw('reference', `Reference “${shortLabel(r)}”: ${problem}. Edit it on the References page.`, ['references', 'references'], `${text(r.id)}:${fp(problem)}`, problem));
   }
   // (the same thing said of two texts, tables or author lines of one page: each is ignored on its own)
   const times = new Map<string, number>();
