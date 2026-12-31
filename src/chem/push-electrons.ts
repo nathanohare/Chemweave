@@ -65,8 +65,8 @@ export interface PushReading {
   after: Map<number, { charge: number; radical: Atom['radical']; h: number | null }>;
   /** The lines that held a double bond to a metal before it gave its pair as a bond from one of its ends, by key: they go, and a bond in one's place is a new one. */
   slipped: Set<string>;
-  /** The atoms that no longer take part in a bond to the middle of several, by the middle's id: the ends of such a double bond. Or the one metal of two that lets go of it. */
-  unheld: Map<number, { gone: Set<number>; metal?: number }>;
+  /** The atoms that no longer take part in a bond to the middle of several, by the middle's id: the ends of such a double bond (`gone`), and the metals of several on it that let go. */
+  unheld: Map<number, { gone: Set<number>; metals: Set<number> }>;
   issues: PushIssue[];
 }
 
@@ -212,28 +212,38 @@ const BOTH_ENDS = 'Other arrows bring electrons to both ends of this double bond
 
 /** An arrow from a bond to an atom beyond it: which of the bond's two ends the new bond is from is still to be found. */
 interface OpenPush { ends: [number, number]; to: number; k: number }
-/** The open arrows whose ends are chosen together (each more doubles the ways to try): any more are chosen after them. */
+/** The open arrows of one place whose ends are chosen together (each more doubles the ways to try): any more are chosen after them. */
 const TOGETHER = 10;
 
 /**
- * The end each open arrow's new bond is from, all of them chosen together, so that the order the arrows were drawn in says nothing: not one whose bond to that
+ * The end each open arrow's new bond is from, those that share an atom chosen together, so that the order the arrows were drawn in says nothing: not one whose bond to that
  * atom another arrow takes; then where the electrons round each atom change least (an end that an arrow brings a pair to has no room, one that a leaving group
- * leaves has; a metal has no octet, so the group on it goes, not the metal); then not one end for two pairs; then the nearer ends. `round` is each atom's change by everything but these choices.
+ * leaves has; a metal has no octet, so the group on it goes, not the metal); then not one end for two pairs; then the group on the end of a single bond, which moves to the
+ * atom beside it (a methyl shift); then the nearer ends. `round` is each atom's change by everything but these choices.
  */
 function chooseEnds(doc: Doc, open: readonly OpenPush[], round: ReadonlyMap<number, number>, taken: readonly string[]): number[] {
   const name = (x: OpenPush): number[] => [Math.min(...x.ends), Math.max(...x.ends), x.to, x.k];
   const less = (p: readonly number[], q: readonly number[]): number => { const n = p.findIndex((v, i) => Math.abs(v - q[i]) > 1e-6); return n < 0 ? 0 : p[n] - q[n]; };
-  const order = open.map((_, i) => i).sort((i, j) => less(name(open[i]), name(open[j])));
+  // (those that share an atom, however many arrows lie between)
+  let places: { atoms: Set<number>; arrows: number[] }[] = [];
+  for (const i of open.map((_, n) => n).sort((a, b) => less(name(open[a]), name(open[b])))) {
+    const atoms = new Set([...open[i].ends, open[i].to]), meets = places.filter((p) => [...atoms].some((id) => p.atoms.has(id)));
+    if (meets.length) places = places.filter((p) => !meets.includes(p));
+    places.push({ atoms: new Set([...meets.flatMap((p) => [...p.atoms]), ...atoms]), arrows: [...meets.flatMap((p) => p.arrows), i] });
+  }
   const gets = new Map(round), out = new Array<number>(open.length);
-  for (let from = 0; from < order.length; from += TOGETHER) { // bounded: TOGETHER more each time
-    const now = order.slice(from, from + TOGETHER);
+  for (const { atoms, arrows } of places) for (let from = 0; from < arrows.length; from += TOGETHER) { // bounded: TOGETHER more each time
+    const now = arrows.slice(from, from + TOGETHER).sort((a, b) => less(name(open[a]), name(open[b]))), octets = [...atoms].filter((id) => !isMetalAtom(doc.atoms.get(id)!));
     let best: number[] | null = null, ends: number[] = [];
     for (let way = 0; way < 2 ** now.length; way++) { // bounded: 2^TOGETHER ways
-      const at = now.map((i, n) => (way >> n & 1 ? Math.max : Math.min)(...open[i].ends)), after = new Map(gets);
-      now.forEach((i, n) => bump(after, at[n], open[i].k));
-      const bonds = now.map((i, n) => key(at[n], open[i].to)), full = now.map((i, n) => (open[i].k === 2 ? bonds[n] : '')).filter(Boolean);
-      const cost = [bonds.filter((b) => taken.includes(b)).length, [...after].reduce((t, [id, d]) => (isMetalAtom(doc.atoms.get(id)!) ? t : t + d * d), 0), full.length - new Set(full).size,
-        now.reduce((t, i, n) => t + dist(doc.atoms.get(at[n])!, doc.atoms.get(open[i].to)!), 0), ...at];
+      const at = now.map((i, n) => (way >> n & 1 ? Math.max : Math.min)(...open[i].ends)), pairs = at.filter((_, n) => open[now[n]].k === 2), more = new Map<number, number>();
+      now.forEach((i, n) => bump(more, at[n], open[i].k));
+      const stays = now.filter((i, n) => {
+        const { ends: [p, q], to, k } = open[i], end = at[n], other = end === p ? q : p;
+        return k === 2 && doc.bondBetween(p, q)?.order === 1 && !!doc.bondBetween(end, to) && !doc.bondBetween(other, to);
+      });
+      const cost = [now.filter((i, n) => taken.includes(key(at[n], open[i].to))).length, octets.reduce((t, id) => t + ((gets.get(id) ?? 0) + (more.get(id) ?? 0)) ** 2, 0), pairs.length - new Set(pairs).size,
+        stays.length, now.reduce((t, i, n) => t + dist(doc.atoms.get(at[n])!, doc.atoms.get(open[i].to)!), 0), ...at];
       if (!best || less(cost, best) < 0) { best = cost; ends = at; }
     }
     now.forEach((i, n) => { out[i] = ends[n]; bump(gets, ends[n], open[i].k); });
@@ -390,8 +400,11 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
     for (const c of doc.atoms.values()) {
       if (!c.multi || c.variable || !c.multi.includes(end) || !c.multi.includes(other)) continue;
       const on = doc.neighbors(c.id).filter(isMetalAtom).map((x) => x.id);
+      if (!on.length) continue;
+      const lets = unheld.get(c.id) ?? { gone: new Set<number>(), metals: new Set<number>() };
+      unheld.set(c.id, lets);
       // (with a pair left for another metal, only the one that has the bond now lets go of the middle)
-      if (left && on.some((id) => id !== t)) { if (on.includes(t)) unheld.set(c.id, { gone: new Set(), metal: t }); } else if (on.length) unheld.set(c.id, { gone: new Set([...(unheld.get(c.id)?.gone ?? []), end, other]) });
+      if (left && on.some((id) => id !== t)) lets.metals.add(t); else { lets.gone.add(end); lets.gone.add(other); }
     }
   }
 
@@ -527,12 +540,16 @@ function pairOf(doc: Doc, e: PushEnd): [number, number] {
   return [-1, -1];
 }
 
+/** Whether an atom has a double or triple bond. */
+const inDouble = (doc: Doc, id: number): boolean => (doc.adj.get(id) ?? []).some((x) => doc.bonds.get(x)!.order >= 2);
+
 /**
  * The lines from a metal to these atoms, all that is left of a diene or a ring drawn so: partial bonds where they are no longer to three
- * atoms or more in a row, as they would take the place of hydrogens (splitHapto).
+ * atoms or more in a row, as they would take the place of hydrogens (splitHapto). None to the far end of an allene, in the double bond that is left.
  */
 function besideLeft(out: Doc, metal: number, atoms: readonly number[]): void {
   const still = new Set(lineLigands(out, [metal], out.atoms).flatMap((l) => l.atoms));
+  if (atoms.length === 1 && inDouble(out, atoms[0])) { const b = out.bondBetween(atoms[0], metal); if (b?.order === 1) out.removeBond(b.id); }
   if (atoms.length > 1) for (const x of atoms) { const b = out.bondBetween(x, metal); if (b?.order === 1 && !still.has(x)) out.updateBond(b.id, { order: PARTIAL }); }
 }
 
@@ -555,7 +572,7 @@ function leaveMiddle(out: Doc, id: number, gone: ReadonlySet<number>): void {
   out.removeAtom(id);
   const last = rest.length ? out.atoms.get(rest[0])! : null;
   // (the end of an allene is in the double bond that is left, which the metal didn't hold: it has nothing to bond it with)
-  if (!last || (out.adj.get(last.id) ?? []).some((x) => out.bonds.get(x)!.order >= 2)) return;
+  if (!last || inDouble(out, last.id)) return;
   // (between two metals, the one that has none of the other atoms has this one; any more that had it are left with a partial bond, which takes the place of no hydrogen)
   const without = metals.filter((m) => !out.neighbors(m.id).some((n) => gone.has(n.id)));
   const [metal, ...more] = (without.length ? without : metals).filter((m) => !out.bondBetween(last.id, m.id));
@@ -769,10 +786,10 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       out.addBond(p, q, order);
     }
     // (a bond to the middle of an alkene, an allyl or a diene once the one in its place is there: until then it is all that holds the two together)
-    for (const [c, { gone, metal }] of reading.unheld) {
+    for (const [c, { gone, metals }] of reading.unheld) {
       if (!out.atoms.has(c)) continue;
-      const b = metal === undefined ? undefined : out.bondBetween(c, metal);
-      if (b) out.removeBond(b.id); else leaveMiddle(out, c, gone);
+      for (const m of metals) { const b = out.bondBetween(c, m); if (b) out.removeBond(b.id); }
+      if (!out.degree(c)) out.removeAtom(c); else if (gone.size) leaveMiddle(out, c, gone);
     }
     // (and what is left of one drawn with a line to each atom)
     const metals = new Set([...reading.slipped].flatMap((kk) => unkey(kk).filter((id) => isMetalAtom(doc.atoms.get(id)!))));

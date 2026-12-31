@@ -110,6 +110,28 @@ describe('Draw Next Intermediate of several arrows at once', () => {
     }
     expect(pairs).toBeGreaterThan(120);
   });
+  it('gives one product of an enyne or a diyne on two metals, whatever order the arrows are drawn in', () => {
+    const at: Record<string, Place> = { a: [6, 0, 0], b: [6, 1, 0], c: [6, 2, 0], d: [6, 3, 0], M: [46, 1.5, 2], P: [78, 1.5, -2] };
+    for (const cd of ['cd2', 'cd3']) for (const arrows of [['a-b>M', 'c-d>M'], ['a-b>M', 'c-d>P'], ['c-d>P', 'a-b>P']]) {
+      const [one, other] = [arrows, [...arrows].reverse()].map((x) => step(at, ['ab3', 'bc', cd, 'M:abcd', 'P:abcd'], x));
+      expect(one, `${cd} ${arrows}`).toEqual(other);
+      // (no metal is on the middle of the two as well as on one of them)
+      expect(one.bonds, `${cd} ${arrows}`).not.toMatch(/\(\w+\)([MP]).* \1[a-d]\b/);
+    }
+  });
+  it('moves a group on a single bond to the atom beside it that the arrow points at', () => {
+    // (the skeleton of a 1,2-methyl shift in a carbocation, and of one as the leaving group goes)
+    for (const x of [-0.5, 0, 0.6]) {
+      const at: Record<string, Place> = { a: [6, 0, 0], b: [6, 1, 0, 1], R: [6, x, 1] };
+      expect(step(at, ['ab', 'aR'], ['a-R>b']), `${x}`).toEqual(fine('Rb ab', 'a+'));
+      expect(step({ ...at, b: [6, 1, 0], L: [17, 2, 0] }, ['ab', 'aR', 'bL'], ['a-R>b', 'b-L>L']), `${x}`).toEqual(fine('Rb ab', 'a+ L-'));
+    }
+    // (but a double bond's pair goes into the bond beside it, an allyl cation's)
+    expect(step({ a: [6, 0, 0], b: [6, 0.87, 0.5], c: [6, 1.73, 0, 1] }, ['ab2', 'bc'], ['a-b>c'])).toEqual(fine('ab bc2', 'a+'));
+  });
+  it('takes the two pairs of a middle atom from its two bonds, one to each end', () => {
+    expect(step({ a: [6, 0, 0], b: [6, 1, 0], c: [6, 2, 0], T: [6, 1, 1.2, 1], U: [6, 1, -1.2, 1] }, ['ab', 'bc'], ['a-b>T', 'b-c>U']).bonds).not.toBe('Tb Ub');
+  });
   it('breaks a bond to the metal that an arrow takes, beside a double bond that goes to the metal', () => {
     held((ab, lines, says) => { if (lines.length === 3) expect(step({ ...ab, O: [8, 0, 2.2, -1] }, lines, ['O>b', 'a-b>M', 'b-M>M']).bonds, says).toBe('Ma Ob ab'); });
   });
@@ -136,6 +158,6 @@ describe('Draw Next Intermediate of several arrows at once', () => {
     expect(warned).toEqual([]);
   });
   it('leaves the far end of an allene on a metal its hydrogens', () => {
-    expect(step({ a: [6, 0, 0], b: [6, 0.87, 0.5], c: [6, 1.73, 0], M: [46, 0.87, 2], N: [8, -1.4, 0, -1] }, ['ab2', 'bc2', 'M:abc'], ['N>a', 'a-b>M']).bonds).toBe('Mb Na ab bc2');
+    for (const lines of [['M:abc'], ['Ma', 'Mb', 'Mc']]) expect(step({ a: [6, 0, 0], b: [6, 0.87, 0.5], c: [6, 1.73, 0], M: [46, 0.87, 2], N: [8, -1.4, 0, -1] }, ['ab2', 'bc2', ...lines], ['N>a', 'a-b>M']).bonds, `${lines}`).toBe('Mb Na ab bc2');
   });
 });

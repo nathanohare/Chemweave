@@ -43,6 +43,11 @@ describe('a halogen’s cation typed as a label, or beside its counterion', () =
     const doc = new Doc(), at = doc.edit('Draw', () => doc.addAtom(100, 100, 17, { label: 'H2Cl+' }).id);
     expect(smiles(doc, [at])).toBe('[ClH2+]');
   });
+  it('has none where a ligand gives it a pair', () => {
+    // (the skeleton of a halonium between two amines)
+    const doc = new Doc(), at = doc.edit('Draw', () => { const i = doc.addAtom(100, 100, 53, { charge: 1 }).id; for (const x of [80, 120]) doc.addBond(doc.addAtom(x, 100, 7).id, i, 1, 'dative'); return i; });
+    expect(smiles(doc, [at])).toBe('[I+]');
+  });
   it('keeps the hydrogen its drawing shows with a charge of 2', () => {
     const doc = new Doc();
     doc.edit('Draw', () => { doc.addAtom(100, 100, 53, { charge: 2 }); });

@@ -1175,8 +1175,8 @@ function partialContacts(doc: Doc, metal: number, written: { has(id: number): bo
 }
 
 export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: MolfileOptions = {}): MolExport {
-  /** Whether an atom is a species of its own: no bonds but ionic and hydrogen bonds. */
-  const onItsOwn = (id: number): boolean => !doc.degree(id) || onContactsOnly(doc, id);
+  /** Whether an atom has no bonds that take its valence: none but ionic, hydrogen, dative and partial ones. */
+  const onItsOwn = (id: number): boolean => (doc.adj.get(id) ?? []).every((b) => outsideValence(doc.bonds.get(b)!));
   if (!opts.held) {
     const given = new Set(atomIds), alone = withoutAcceptors(doc, given, opts.flagOwners);
     if (alone) return toMolfile(alone.doc, alone.ids, name, { ...opts, held: alone.held, flagOwners: alone.owners, drawing: opts.drawing ?? doc });
@@ -1907,7 +1907,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     }
     // (H2Cl⁺ or Cl⁺ alone)
     const halonium = g.atoms.length === 1 && onItsOwn(id) ? haloniumValence(g.atoms[0], g.atoms[0].charge + given(0)) : undefined;
-    if (halonium !== undefined) fixed.set(0, { val: halonium, rad: 0 });
+    if (halonium !== undefined && !fixed.has(0)) fixed.set(0, { val: halonium, rad: 0 });
     // (the + of an ate complex's donor on the later atom of this label that its bond meets, N⁺ of CH2NH2 on AlCl3)
     const laterPlus = new Map<number, number>();
     for (const bid of doc.adj.get(id) ?? []) {
