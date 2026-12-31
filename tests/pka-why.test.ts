@@ -24,45 +24,45 @@ const acid = (r: C, t: C) => explainPka(subject(r), subject(t), 'acid');
 const base = (r: C, t: C) => explainPka(subject(r), subject(t), 'base');
 const says = (e: Explanation) => e.reasons.map((f) => f.text).join(' ');
 
-const phenol: C = ['phenol', 'Oc1ccccc1', 9.94]; // BMH
-const pNO2: C = ['4-nitrophenol', 'Oc1ccc([N+](=O)[O-])cc1', 7.14]; // BMH
-const mNO2: C = ['3-nitrophenol', 'Oc1cccc([N+](=O)[O-])c1', 8.35]; // BMH
-const benzoic: C = ['benzoic acid', 'OC(=O)c1ccccc1', 4.21]; // BMH
-const acetic: C = ['acetic acid', 'OC(=O)C', 4.76]; // DHR
-const ethanol: C = ['ethanol', 'OCC', 15.9]; // BL
-const aniline: C = ['aniline', 'Nc1ccccc1', 4.58]; // BMH
-const pyridine: C = ['pyridine', 'n1ccccc1', 5.14]; // BMH
-const cyclohexylamine: C = ['cyclohexylamine', 'NC1CCCCC1', 10.64]; // H
-const ethylamine: C = ['ethylamine', 'NCC', 10.63]; // H
-const acetone: C = ['acetone', 'CC(C)=O', 19.16]; // Chiang, Kresge, Tang and Wirz, J. Am. Chem. Soc. 1984, 106, 460
+const phenol: C = ['phenol', 'Oc1ccccc1', 9.94]; // Ref: BMH
+const pNO2: C = ['4-nitrophenol', 'Oc1ccc([N+](=O)[O-])cc1', 7.14]; // Ref: BMH
+const mNO2: C = ['3-nitrophenol', 'Oc1cccc([N+](=O)[O-])c1', 8.35]; // Ref: BMH
+const benzoic: C = ['benzoic acid', 'OC(=O)c1ccccc1', 4.21]; // Ref: BMH
+const acetic: C = ['acetic acid', 'OC(=O)C', 4.76]; // Ref: DHR
+const ethanol: C = ['ethanol', 'OCC', 15.9]; // Ref: BL
+const aniline: C = ['aniline', 'Nc1ccccc1', 4.58]; // Ref: BMH
+const pyridine: C = ['pyridine', 'n1ccccc1', 5.14]; // Ref: BMH
+const cyclohexylamine: C = ['cyclohexylamine', 'NC1CCCCC1', 10.64]; // Ref: H
+const ethylamine: C = ['ethylamine', 'NCC', 10.63]; // Ref: H
+const acetone: C = ['acetone', 'CC(C)=O', 19.16]; // Ref: Chiang, Kresge, Tang and Wirz, J. Am. Chem. Soc. 1984, 106, 460
 
 describe('the main reason, acids', () => {
   const cases: [C, C, FactorClass][] = [
     [phenol, pNO2, 'resonance'],
     [phenol, mNO2, 'induction'],
     [mNO2, pNO2, 'resonance'],
-    [phenol, ['4-methylphenol', 'Oc1ccc(C)cc1', 10.19], 'induction'], // BMH
-    [phenol, ['4-methoxyphenol', 'Oc1ccc(OC)cc1', 10.16], 'resonance'], // Gawron, Duggan and Grelecki, Anal. Chem. 1952, 24, 969
-    [phenol, ['3-methoxyphenol', 'Oc1cccc(OC)c1', 9.65], 'induction'], // BMH
-    [phenol, ['4-chlorophenol', 'Oc1ccc(Cl)cc1', 9.38], 'induction'], // BMH
+    [phenol, ['4-methylphenol', 'Oc1ccc(C)cc1', 10.19], 'induction'], // Ref: BMH
+    [phenol, ['4-methoxyphenol', 'Oc1ccc(OC)cc1', 10.16], 'resonance'], // Ref: Gawron, Duggan and Grelecki, Anal. Chem. 1952, 24, 969
+    [phenol, ['3-methoxyphenol', 'Oc1cccc(OC)c1', 9.65], 'induction'], // Ref: BMH
+    [phenol, ['4-chlorophenol', 'Oc1ccc(Cl)cc1', 9.38], 'induction'], // Ref: BMH
     [ethanol, phenol, 'resonance'],
     [ethanol, acetic, 'resonance'],
     [phenol, acetic, 'resonance'],
-    [ethanol, ['ethanethiol', 'SCC', 10.5], 'atom'], // Danehy and Noel, J. Am. Chem. Soc. 1960, 82, 2511
-    [ethanol, ['2,2,2-trifluoroethanol', 'OCC(F)(F)F', 12.37], 'induction'], // BL
-    [ethanol, ['propargyl alcohol', 'OCC#C', 13.55], 'induction'], // BL
-    [acetic, ['chloroacetic acid', 'OC(=O)CCl', 2.86], 'induction'], // DHR
-    [acetic, ['glycine', 'OC(=O)CN', 2.31], 'charge'], // DHR
+    [ethanol, ['ethanethiol', 'SCC', 10.5], 'atom'], // Ref: Danehy and Noel, J. Am. Chem. Soc. 1960, 82, 2511
+    [ethanol, ['2,2,2-trifluoroethanol', 'OCC(F)(F)F', 12.37], 'induction'], // Ref: BL
+    [ethanol, ['propargyl alcohol', 'OCC#C', 13.55], 'induction'], // Ref: BL
+    [acetic, ['chloroacetic acid', 'OC(=O)CCl', 2.86], 'induction'], // Ref: DHR
+    [acetic, ['glycine', 'OC(=O)CN', 2.31], 'charge'], // Ref: DHR
     [acetic, benzoic, 'induction'],
-    [benzoic, ['4-nitrobenzoic acid', 'OC(=O)c1ccc([N+](=O)[O-])cc1', 3.44], 'induction'], // BMH
-    [benzoic, ['4-methoxybenzoic acid', 'OC(=O)c1ccc(OC)cc1', 4.47], 'resonance'], // BMH
-    [benzoic, ['3-methoxybenzoic acid', 'OC(=O)c1cccc(OC)c1', 4.09], 'induction'], // BMH
-    [benzoic, ['salicylic acid', 'OC(=O)c1ccccc1O', 2.98], 'hydrogen bond'], // BMH
-    [acetone, ['acetylacetone', 'C(C(C)=O)C(C)=O', 8.95], 'resonance'], // Pearson and Dillon, J. Am. Chem. Soc. 1953, 75, 2439
-    [acetone, ['ethyl acetate', 'CC(=O)OCC', 25.6], 'resonance'], // KEY
-    // DMSO (Olmstead, Margolin and Bordwell, J. Org. Chem. 1980, 45, 3295)
+    [benzoic, ['4-nitrobenzoic acid', 'OC(=O)c1ccc([N+](=O)[O-])cc1', 3.44], 'induction'], // Ref: BMH
+    [benzoic, ['4-methoxybenzoic acid', 'OC(=O)c1ccc(OC)cc1', 4.47], 'resonance'], // Ref: BMH
+    [benzoic, ['3-methoxybenzoic acid', 'OC(=O)c1cccc(OC)c1', 4.09], 'induction'], // Ref: BMH
+    [benzoic, ['salicylic acid', 'OC(=O)c1ccccc1O', 2.98], 'hydrogen bond'], // Ref: BMH
+    [acetone, ['acetylacetone', 'C(C(C)=O)C(C)=O', 8.95], 'resonance'], // Ref: Pearson and Dillon, J. Am. Chem. Soc. 1953, 75, 2439
+    [acetone, ['ethyl acetate', 'CC(=O)OCC', 25.6], 'resonance'], // Ref: KEY
+    // Ref: DMSO (Olmstead, Margolin and Bordwell, J. Org. Chem. 1980, 45, 3295)
     [['ethanol', 'OCC', 29.8], ['tert-butanol', 'OC(C)(C)C', 32.2], 'solvation'],
-    // DMSO, KEY
+    // Ref: DMSO, KEY
     [['toluene', 'Cc1ccccc1', 43], ['diphenylmethane', 'C(c1ccccc1)c1ccccc1', 32.3], 'resonance'],
     [['toluene', 'Cc1ccccc1', 43], ['cyclopentadiene', 'C1C=CC=C1', 18], 'aromaticity'],
     [['acetamide', 'NC(C)=O', 25.5], ['methanesulfonamide', 'NS(C)(=O)=O', 17.5], 'resonance'],
@@ -83,18 +83,18 @@ describe('the main reason, acids', () => {
 describe('the main reason, bases (pKa of the conjugate acid)', () => {
   const cases: [C, C, FactorClass][] = [
     [cyclohexylamine, aniline, 'resonance'],
-    [aniline, ['4-nitroaniline', 'Nc1ccc([N+](=O)[O-])cc1', 0.98], 'resonance'], // BMH
-    [aniline, ['3-nitroaniline', 'Nc1cccc([N+](=O)[O-])c1', 2.45], 'induction'], // BMH
-    [['piperidine', 'N1CCCCC1', 11.22], pyridine, 'orbital'], // H
-    [['piperidine', 'N1CCCCC1', 11.22], ['morpholine', 'N1CCOCC1', 8.36], 'induction'], // H
-    [pyridine, ['DMAP', 'n1ccc(N(C)C)cc1', 9.6], 'resonance'], // KEY
-    [pyridine, ['4-methylpyridine', 'n1ccc(C)cc1', 6.02], 'induction'], // BMH
-    [pyridine, ['imidazole', 'n1c[nH]cc1', 6.95], 'resonance'], // Bruice and Schmir, J. Am. Chem. Soc. 1958, 80, 148
-    [cyclohexylamine, ['guanidine', 'N=C(N)N', 13.71], 'resonance'], // Albert, Goldacre and Phillips, J. Chem. Soc. 1948, 2240
-    [ethylamine, ['2,2,2-trifluoroethylamine', 'NCC(F)(F)F', 5.7], 'induction'], // Bissell and Finger, J. Org. Chem. 1959, 24, 1256
-    [ethylamine, ['benzylamine', 'NCc1ccccc1', 9.34], 'induction'], // H
-    [['dimethylamine', 'N(C)C', 10.64], ['trimethylamine', 'N(C)(C)C', 9.76], 'solvation'], // H
-    [['ammonia', 'N', 9.21], ['methylamine', 'NC', 10.62], 'induction'], // H
+    [aniline, ['4-nitroaniline', 'Nc1ccc([N+](=O)[O-])cc1', 0.98], 'resonance'], // Ref: BMH
+    [aniline, ['3-nitroaniline', 'Nc1cccc([N+](=O)[O-])c1', 2.45], 'induction'], // Ref: BMH
+    [['piperidine', 'N1CCCCC1', 11.22], pyridine, 'orbital'], // Ref: H
+    [['piperidine', 'N1CCCCC1', 11.22], ['morpholine', 'N1CCOCC1', 8.36], 'induction'], // Ref: H
+    [pyridine, ['DMAP', 'n1ccc(N(C)C)cc1', 9.6], 'resonance'], // Ref: KEY
+    [pyridine, ['4-methylpyridine', 'n1ccc(C)cc1', 6.02], 'induction'], // Ref: BMH
+    [pyridine, ['imidazole', 'n1c[nH]cc1', 6.95], 'resonance'], // Ref: Bruice and Schmir, J. Am. Chem. Soc. 1958, 80, 148
+    [cyclohexylamine, ['guanidine', 'N=C(N)N', 13.71], 'resonance'], // Ref: Albert, Goldacre and Phillips, J. Chem. Soc. 1948, 2240
+    [ethylamine, ['2,2,2-trifluoroethylamine', 'NCC(F)(F)F', 5.7], 'induction'], // Ref: Bissell and Finger, J. Org. Chem. 1959, 24, 1256
+    [ethylamine, ['benzylamine', 'NCc1ccccc1', 9.34], 'induction'], // Ref: H
+    [['dimethylamine', 'N(C)C', 10.64], ['trimethylamine', 'N(C)(C)C', 9.76], 'solvation'], // Ref: H
+    [['ammonia', 'N', 9.21], ['methylamine', 'NC', 10.62], 'induction'], // Ref: H
   ];
   it('names it', () => {
     for (const [r, t, cls] of cases) {
@@ -121,7 +121,7 @@ describe('what the words say', () => {
     expect(m).not.toContain(7);
   });
   it('keeps the charge of 4-nitrobenzoate on the carboxylate', () => {
-    const e = acid(benzoic, ['4-nitrobenzoic acid', 'OC(=O)c1ccc([N+](=O)[O-])cc1', 3.44]); // BMH
+    const e = acid(benzoic, ['4-nitrobenzoic acid', 'OC(=O)c1ccc([N+](=O)[O-])cc1', 3.44]); // Ref: BMH
     expect([...e.shared].sort((a, b) => a - b)).toEqual([0, 2]);
     expect(says(e)).toMatch(/stays on the two carboxylate oxygens/);
   });
@@ -129,25 +129,25 @@ describe('what the words say', () => {
     expect(says(base(cyclohexylamine, aniline))).toMatch(/free base is stabilized: resonance spreads the nitrogen lone pair into the aromatic ring/);
   });
   it('counts identical groups once', () => {
-    const e = acid(['chloroacetic acid', 'OC(=O)CCl', 2.86], ['trichloroacetic acid', 'OC(=O)C(Cl)(Cl)Cl', 0.65]); // DHR, KEY
+    const e = acid(['chloroacetic acid', 'OC(=O)CCl', 2.86], ['trichloroacetic acid', 'OC(=O)C(Cl)(Cl)Cl', 0.65]); // Ref: DHR, KEY
     expect(says(e)).toMatch(/^The two chlorines pull /);
   });
 });
 
 describe('when the rules do not settle it', () => {
   it('shows the effect that works the other way', () => {
-    const e = acid(phenol, ['4-methoxyphenol', 'Oc1ccc(OC)cc1', 10.16]); // Gawron 1952
+    const e = acid(phenol, ['4-methoxyphenol', 'Oc1ccc(OC)cc1', 10.16]); // Ref: Gawron 1952
     expect(e.against.map((f) => f.cls)).toEqual(['induction']);
   });
   it('never explains a value the rules contradict', () => {
-    // a made-up wrong value, to see it questioned
+    // no source needed: a made-up wrong value, to see it questioned
     const e = acid(phenol, ['4-nitrophenol', pNO2[1], 11.2]);
     expect(e.verdict).toBe('unexplained');
     expect(e.reasons).toEqual([]);
     expect(e.summary).toMatch(/check this value/);
   });
   it('gives no reason when it has none', () => {
-    const e = base(pyridine, ['quinoline', 'n1cccc2ccccc12', 4.69]); // BMH
+    const e = base(pyridine, ['quinoline', 'n1cccc2ccccc12', 4.69]); // Ref: BMH
     expect(e.verdict).toBe('unexplained');
     expect(e.summary).toMatch(/No common effect/);
   });
@@ -161,7 +161,7 @@ describe('when the rules do not settle it', () => {
 
 describe('two sites of one molecule', () => {
   it('says what sets the sites apart, not every substituent', () => {
-    // 4-hydroxymandelic acid; made-up values that only set the order: acid, phenol, alcohol
+    // no source needed: 4-hydroxymandelic acid with made-up values that only set the order: acid, phenol, alcohol
     const json = subject(['', 'OC(=O)C(O)c1ccc(O)cc1', 0]).json;
     const acidSite = { atom: 0, pka: 3, group: 'carboxylic acid' }, phenolSite = { atom: 9, pka: 10, group: 'phenol OH' }, alcoholSite = { atom: 4, pka: 13, group: 'alcohol OH' };
     const a = explainSites(json, phenolSite, acidSite, 'acid'), b = explainSites(json, alcoholSite, phenolSite, 'acid');
@@ -171,7 +171,7 @@ describe('two sites of one molecule', () => {
     expect(b.reasons[0].cls).toBe('resonance');
   });
   it('tells two sites of the same kind apart by what is near them', () => {
-    // aspartic acid (Dawson et al., Data for Biochemical Research, Clarendon Press, 1959)
+    // Ref: aspartic acid (Dawson et al., Data for Biochemical Research, Clarendon Press, 1959)
     const json = subject(['', 'OC(=O)CC(N)C(=O)O', 0]).json;
     const e = explainSites(json, { atom: 0, pka: 3.86, group: 'carboxylic acid' }, { atom: 8, pka: 2.09, group: 'carboxylic acid' }, 'acid');
     expect(e.reasons[0].cls).toBe('charge');
