@@ -2722,7 +2722,11 @@ export class Deck {
     const frames = layoutFrames(layout, this.size, master);
     const have = [...d.captions.values()].filter((c) => c.ph);
     const used = new Set<Caption>();
-    const readingOrder = (a: { x: number; y: number }, b: { x: number; y: number }) => a.x - b.x || a.y - b.y;
+    // (where each one's box starts: text running up starts at the bottom of it)
+    const oldStyles = was ? textStyles(was.master, was.layout) : styles;
+    const readingOrder = (a: { x: number; y: number }, b: { x: number; y: number }) => (Math.abs(a.x - b.x) > 0.5 ? a.x - b.x : a.y - b.y);
+    const corner = new Map(have.map((c) => { const r = turnedRect(c, oldStyles[c.ph!]); return [c, { x: r.x1, y: r.y1 }]; }));
+    const byBox = (a: Caption, b: Caption) => readingOrder(corner.get(a)!, corner.get(b)!);
     // Another layout's boxes are filled in its own order, as PowerPoint fills them. The same layout's
     // (a new slide size, a box moved on it) are matched with the slide's by where they stood: a file's
     // order needn't be the reading order (Content with Caption lists its content, on the right, first).
@@ -2734,12 +2738,12 @@ export class Deck {
     for (const k of order) {
       const ph = frames[k].ph;
       // the same kind of placeholder, in reading order (two text boxes: left, then right)
-      const c = have.filter((x) => x.ph === ph && !used.has(x)).sort(readingOrder)[0]
-        ?? (ph === 'subtitle' || ph === 'body' ? have.filter((x) => (x.ph === 'subtitle' || x.ph === 'body') && !used.has(x)).sort(readingOrder)[0] : undefined);
+      const c = have.filter((x) => x.ph === ph && !used.has(x)).sort(byBox)[0]
+        ?? (ph === 'subtitle' || ph === 'body' ? have.filter((x) => (x.ph === 'subtitle' || x.ph === 'body') && !used.has(x)).sort(byBox)[0] : undefined);
       if (c) { filled.set(k, c); used.add(c); }
     }
     // (its own margins and alignment in its box stay, where the slide gave it any)
-    const texts = was ? layoutFrames(was.layout, this.size, was.master) : [], oldStyles = was ? textStyles(was.master, was.layout) : styles;
+    const texts = was ? layoutFrames(was.layout, this.size, was.master) : [];
     for (const [k, f] of frames.entries()) {
       const c = filled.get(k);
       const own = c && was ? boxTextOf(c) : undefined;
