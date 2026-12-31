@@ -4,7 +4,8 @@
 // slide master's title, which runs another way, is moved.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Doc, type Caption } from '../src/model';
-import { Deck, decorShapes, turnedRect } from '../src/deck/deck';
+import { turnAbout } from '../src/geom';
+import { Deck, decorShapes, placeholderRect, turnedRect } from '../src/deck/deck';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 import { MASTER_PAGE } from '../src/deck/master-view';
@@ -136,5 +137,89 @@ describe('a title that runs down or up', () => {
     expect(title(host)).toMatchObject({ dir: 'vert', rot: 90 });
     d.setLayout('title');
     expect([title(host).dir, title(host).rot]).toEqual([undefined, undefined]);
+  });
+  it('given its direction on its slide, follows its layout’s box and the master’s', () => {
+    for (const where of ['title-content', MASTER_PAGE]) for (const [mine, theirs] of [['vert270', undefined], [undefined, 'vert']] as const) {
+      const { host, d } = start();
+      d.setLayout('title-content');
+      host.edit('Type', () => host.updateCaption(title(host).id, { runs: [{ text: 'Results' }] }));
+      if (theirs) { d.openMasterView('title-content'); d.go(page(d, where)); turn(host, theirs); d.closeMasterView(); }
+      turn(host, mine);
+      d.openMasterView('title-content');
+      d.go(page(d, where));
+      host.edit('Move', () => host.updateCaption(title(host).id, { x: title(host).x + 20, y: title(host).y + 40 }));
+      const now = box(host);
+      d.closeMasterView();
+      expect([title(host).dir, title(host).rot ?? 0], `${where} ${mine}`).toEqual([mine, quarter(mine)]);
+      near(box(host), now, `${where} ${mine}`);
+    }
+  });
+  it('given its direction on its slide, goes to the title box of a deck it is pasted into', () => {
+    const { host, d } = start(), { host: other, d: into } = start();
+    d.setLayout('title-content');
+    host.edit('Type', () => host.updateCaption(title(host).id, { runs: [{ text: 'Results' }] }));
+    turn(host, 'vert270');
+    into.openMasterView('title-content');
+    other.edit('Move', () => other.updateCaption(title(other).id, { x: title(other).x + 20, y: title(other).y + 40 }));
+    const now = box(other);
+    into.closeMasterView();
+    into.pasteSlides(d.copySlides());
+    expect(title(other)).toMatchObject({ dir: 'vert270', rot: -90 });
+    near(box(other), now);
+  });
+  it('two text boxes with different directions each keep theirs on another slide size', () => {
+    const { host, d } = start();
+    d.setLayout('two-content');
+    const bodies = (doc: Doc) => [...doc.captions.values()].filter((c) => c.ph === 'body').sort((a, b) => turnedRect(a, doc.textStyles?.body).x1 - turnedRect(b, doc.textStyles?.body).x1);
+    d.openMasterView('two-content');
+    turn(host, 'vert', bodies(host)[0]);
+    d.closeMasterView();
+    expect(bodies(host).map((c) => c.dir)).toEqual(['vert', undefined]);
+    for (const c of bodies(host)) host.edit('Type', () => host.updateCaption(c.id, { runs: [{ text: 'Yield' }] }));
+    turn(host, undefined, bodies(host)[0]);
+    turn(host, 'vert', bodies(host)[1]);
+    d.setSize({ w: 720, h: 540 });
+    expect(bodies(host).map((c) => c.dir)).toEqual([undefined, 'vert']);
+  });
+  it('by way of a layout without a title, takes the new layout’s direction', () => {
+    const { host, d } = start();
+    d.setLayout('title');
+    host.edit('Type', () => host.updateCaption(title(host).id, { runs: [{ text: 'Results' }] }));
+    d.openMasterView('title-content');
+    turn(host, 'vert');
+    d.closeMasterView();
+    d.setLayout('blank');
+    d.setLayout('title-content');
+    expect(title(host)).toMatchObject({ dir: 'vert', rot: 90 });
+  });
+  it('set across on its slide and moved, stays across when a band design puts it on the band', () => {
+    const { host, d } = start();
+    d.setLayout('title-content');
+    host.edit('Type', () => host.updateCaption(title(host).id, { runs: [{ text: 'Results' }] }));
+    d.openMasterView('title-content');
+    turn(host, 'vert');
+    d.closeMasterView();
+    turn(host, undefined);
+    host.edit('Move', () => host.updateCaption(title(host).id, { y: title(host).y + 100 }));
+    d.setMaster(applyTemplate(d.master, steel));
+    expect([title(host).dir, title(host).rot, title(host).fit]).toEqual([undefined, undefined, 'shrink']);
+  });
+  it('tilted by hand, runs the other way about the same middle, with its tilt', () => {
+    const { host, d } = start();
+    d.setLayout('title-content');
+    host.edit('Tilt', () => host.updateCaption(title(host).id, { rot: 5 }));
+    const c = structuredClone(title(host));
+    const middle = (q: Caption) => {
+      const r = placeholderRect(q, host.textStyles?.title);
+      return turnAbout({ x: (r.x1 + r.x2) / 2, y: (r.y1 + r.y2) / 2 }, q, q.rot ?? 0);
+    };
+    turn(host, 'vert');
+    expect(title(host)).toMatchObject({ dir: 'vert', rot: 95 });
+    expect(title(host).boxH).toBeCloseTo(c.wrap!, 0);
+    expect(middle(title(host)).x).toBeCloseTo(middle(c).x, 3);
+    expect(middle(title(host)).y).toBeCloseTo(middle(c).y, 3);
+    turn(host, undefined);
+    expect(title(host).rot).toBe(5);
+    expect(title(host).x).toBeCloseTo(c.x, 3);
   });
 });

@@ -161,7 +161,7 @@ import { sameStamp, holderText, savedOverCheck } from './keep/shared';
 import { PerDrawing, replaceTargetKey, newmanMethodOf, webSavedOverCheck, readWebStamp, stillWritten, newmanBasis, newmanAfterWait, continueAfter, takenBefore, analysisCurrent, analysisRunKey, oneBySalt, OpenedWindows, PerBookWalk } from './ui/shell-guards';
 import type { FileStamp } from './keep/recovery';
 import { NEW_ITEMS } from './ui/new-items';
-import { pageFills, Deck, shownSlides, LayoutId, WIDE, STANDARD, Image as SlideImage, sizeName, SlideSize, slideBackground, slideColours, type SlideSource, contentArea, deckLayouts, type SizeFit, isBuiltinLayout, hasItems, refsBoxRect, placeholderRect, textStyles, frameFields, isEmptyText, firstSlideNumber } from './deck/deck';
+import { pageFills, Deck, shownSlides, LayoutId, WIDE, STANDARD, Image as SlideImage, sizeName, SlideSize, slideBackground, slideColours, type SlideSource, contentArea, deckLayouts, type SizeFit, isBuiltinLayout, hasItems, refsBoxRect, turnedRect, textStyles, frameFields, isEmptyText, firstSlideNumber, quarterOf } from './deck/deck';
 import { bulletEdits, enterOnBullet, notesCharLooks, notesLookOf, type NotesLook } from './deck/notes-look';
 import { otherVersionOfDeck, otherVersionOfFile } from './deck/other-version';
 import { RichInput } from './ui/rich-input';
@@ -11606,8 +11606,12 @@ function insertRefsPlaceholder(): void {
   doc.edit('Insert References Placeholder', () => {
     // text boxes reaching down over it end above it, so the slides' text and lines don't overlap
     for (const c of [...doc.captions.values()].filter((x) => x.ph)) {
-      const r = placeholderRect(c, styles[c.ph!]);
-      if (r.y1 < top && r.y2 > top && r.x1 < (box.x + box.w) * d.size.w && r.x2 > box.x * d.size.w && top - r.y1 > 40) doc.updateCaption(c.id, { boxH: top - r.y1 });
+      const r = turnedRect(c, styles[c.ph!]), cut = r.y2 - top;
+      if (r.y1 < top && r.y2 > top && r.x1 < (box.x + box.w) * d.size.w && r.x2 > box.x * d.size.w && top - r.y1 > 40) {
+        // (text running down or up: its lines are as long as the box is high, and start at its top or bottom)
+        const turned = !!c.dir && (c.rot ?? 0) === quarterOf(c.dir);
+        doc.updateCaption(c.id, turned ? { wrap: (c.wrap ?? 0) - cut, ...(c.dir === 'vert270' ? { y: c.y - cut } : {}) } : { boxH: top - r.y1 });
+      }
     }
     id = doc.addCaption(refsCaption(box, d.master, d.size)).id;
   });
