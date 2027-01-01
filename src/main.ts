@@ -10024,7 +10024,7 @@ async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed
   if (!isTauri()) {
     return downloadObjectFile(file.name, (name, extension) => writeFile({ kind: 'none' }, name, file.bytes, { description: name, extension, mime: 'application/octet-stream' }));
   }
-  // (written under its name made safe and cut to Windows' 255 characters: "notes.txt." is written
+  // (written under its name made safe and cut to what a disk holds: "notes.txt." is written
   // as "notes.txt", so which kind of file it is comes from the name written, as Windows opens it)
   let written: { name: string; extension: string };
   try {
@@ -12869,9 +12869,11 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
         // (cropped pictures cut down to the part shown: a clip would keep the rest in the file)
         const p = recorded!;
         const missed = await cropPagesForSvg([p], imagePixels, printCutProgress).finally(endPrintCutProgress);
-        const text = itemsToSvg(p.items, p.box);
+        // (a picture no SVG viewer shows, a metafile with no copy or a TIFF, is left out: counted here too)
+        const out = { count: 0 };
+        const text = itemsToSvg(p.items, p.box, false, out);
         await writeFile(target.ref, target.name, inside ? svgWithDrawing(text, inside) : text, SVG);
-        const left = missed + unmade;
+        const left = missed + unmade + out.count;
         if (left) note += ` without ${left === 1 ? 'one picture' : `${left} pictures`} that could not be read`;
       }
       else if (type === EMF) {

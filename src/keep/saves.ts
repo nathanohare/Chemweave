@@ -1,4 +1,4 @@
-import { sameFile, type FileHandle, type FileRef } from '../io/files';
+import { type FileHandle, type FileRef } from '../io/files';
 import { samePath } from '../io/same-path';
 import { ANSWER_MS } from './store';
 
@@ -224,7 +224,15 @@ const SAME_MS = 3000;
 /** Whether two handles are one file. No answer in time: they may be if their names are the same, and are then taken as one, as a write to one file while another goes on could put older work over newer. */
 export async function maybeSame(a: FileHandle, b: FileHandle): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  try { return await Promise.race([sameFile(a, b), new Promise<boolean>((r) => { timer = setTimeout(() => r(a.name.toLowerCase() === b.name.toLowerCase()), SAME_MS); })]); } finally { clearTimeout(timer); }
+  const named = () => a.name.toLowerCase() === b.name.toLowerCase();
+  // (a browser that can't tell, by throwing or by not asking itself, is no answer either: sameFile
+  // takes that for "not the same", which is the wrong side to err on where a save is waiting)
+  const asked = async (): Promise<boolean> => {
+    if (a === b) return true;
+    if (!a.isSameEntry) return named();
+    try { return await a.isSameEntry(b); } catch { return named(); }
+  };
+  try { return await Promise.race([asked(), new Promise<boolean>((r) => { timer = setTimeout(() => r(named()), SAME_MS); })]); } finally { clearTimeout(timer); }
 }
 
 /** Whether two places are one file, as far as can be told at once. */
