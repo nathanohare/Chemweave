@@ -1,0 +1,3 @@
+Fixed: Presentation: a picture replaced in PowerPoint no longer brings back the crystal structure or equation that was saved with the picture it replaced. Both the picture PowerPoint shows and the one kept beside it have to be the ones saved.
+Fixed: Presentation: a paragraph's left margin and first-line indent, and how solid a color is, are saved within the range PowerPoint reads, so a slide made from a damaged file still opens there.
+Fixed: Presentation: a shape, line or text box too large for any length PowerPoint reads is left out of the saved file, with a note, instead of being written into a file PowerPoint refuses whole.
