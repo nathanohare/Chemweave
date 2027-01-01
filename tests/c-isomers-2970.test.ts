@@ -3,8 +3,10 @@
 
 import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
-import { differentIsomers, isomerShown, leftOutStereo } from '../src/chem/left-out-stereo';
+import * as tags from '../src/chem/left-out-stereo';
 import { drawnOutMolfile } from '../src/chem/molfile';
+
+const { differentIsomers, isomerShown, leftOutStereo, tellsIsomer } = tags;
 
 type Chain = [element: number, order: number, charge?: number][];
 /** Platinum with these ligands round it in order, each a chain of [element, order of the bond before it]; `ring`: the last atoms of the first two are bonded; `crooked`: the third ligand is off its corner. */
@@ -69,5 +71,28 @@ describe('PtCl2(en)', () => {
     const en: Chain = [[7, 1], [6, 1]], square = platinum([en, en, CHLORIDE, CHLORIDE], { ring: true }), crooked = platinum([en, en, CHLORIDE, CHLORIDE], { ring: true, crooked: true });
     expect(isomerShown(square)).toBe(isomerShown(crooked));
     expect(isomerShown(platinum([AMMINE, AMMINE, CHLORIDE, CHLORIDE]))).not.toBe('');
+  });
+
+  // (a ligand that can bind through either of two atoms makes linkage isomers: IUPAC Gold Book, "ambidentate"; DMSO binds through S or O)
+  it('with a ligand bound through another atom is another compound: S-bound and O-bound DMSO', () => {
+    const en: Chain = [[7, 1], [6, 1]], dmso = (bound: 'S' | 'O', crooked: boolean) => {
+      const doc = new Doc();
+      doc.edit('Draw', () => {
+        const metal = doc.addAtom(0, 0, 78, { charge: 1 }).id, n1 = doc.addAtom(-14, -14, 7).id, n2 = doc.addAtom(14, -14, 7).id, c1 = doc.addAtom(-7, -28, 6).id, c2 = doc.addAtom(7, -28, 6).id;
+        for (const n of [n1, n2]) doc.addBond(n, metal, 1, 'dative');
+        doc.addBond(n1, c1, 1); doc.addBond(c1, c2, 1); doc.addBond(c2, n2, 1);
+        doc.addBond(metal, doc.addAtom(-14, 14, 17).id, 1);
+        const s = doc.addAtom(bound === 'S' ? (crooked ? 4 : 14) : 28, bound === 'S' ? 14 : 28, 16).id, o = doc.addAtom(bound === 'S' ? 28 : crooked ? 4 : 14, bound === 'S' ? 28 : 14, 8).id;
+        doc.addBond(s, o, 2); doc.addBond(s, doc.addAtom(40, 20, 6).id, 1); doc.addBond(s, doc.addAtom(30, 44, 6).id, 1);
+        doc.addBond(bound === 'S' ? s : o, metal, 1, 'dative');
+      });
+      return isomerShown(leftOutStereo(drawnOutMolfile(doc, doc.atoms.keys(), { coordination: true, files: true }).molblock));
+    };
+    expect(dmso('S', false)).not.toBe(dmso('O', false));
+    expect(dmso('S', true)).toBe(dmso('S', false));
+    expect(dmso('O', true)).toBe(dmso('O', false));
+    // and PtCl2(en) itself has no other isomer to tell of
+    expect(tellsIsomer(platinum([en, en, CHLORIDE, CHLORIDE], { ring: true }))).toBe(false);
+    expect(tellsIsomer(platinum([AMMINE, AMMINE, CHLORIDE, CHLORIDE]))).toBe(true);
   });
 });

@@ -155,7 +155,8 @@ export function leftOutStereo(molblock: string): string {
   if (!marks) return '';
   const kinds = new Map<string, string[]>();
   const say = (kind: string, what: string) => { const l = kinds.get(kind); if (l) l.push(what); else kinds.set(kind, [what]); };
-  for (const i of metals) say(marks[i], (m.nbrs[i].length === 4 || m.nbrs[i].length === 6) && oneByChelates(m, i, marks) ? '?' : opposites(m, i, marks) ?? '?');
+  // (one that its chelate rings leave a single isomer says 'one', however it is drawn: its kind still tells S-bound DMSO from O-bound)
+  for (const i of metals) say(marks[i], (m.nbrs[i].length === 4 || m.nbrs[i].length === 6) && oneByChelates(m, i, marks) ? 'one' : opposites(m, i, marks) ?? '?');
   for (const [i, l] of axes.atoms) say(marks[i], l);
   const ends = (i: number, j: number) => [marks[i], marks[j]].sort().join('-');
   for (const [i, j, l] of axes.bonds) say(ends(i, j), l);
@@ -164,6 +165,9 @@ export function leftOutStereo(molblock: string): string {
   if (axes.bonds.length) m.bonds.forEach(({ a, b }) => { const k = ends(a, b); if (kinds.has(k) && !axes.bonds.some(([i, j]) => (i === a && j === b) || (i === b && j === a))) say(k, '?'); });
   return [...kinds].filter(([, l]) => l.some((x) => x !== '?')).map(([k, l]) => `${k}=${l.sort().join()}`).sort().join(';');
 }
+
+/** Whether a leftOutStereo tells of a metal or axis that has another isomer: not of one that its chelate rings leave a single one. */
+export const tellsIsomer = (tag: string): boolean => tag.split(';').some((p) => p !== '' && !p.slice(p.indexOf('=') + 1).split(',').every((l) => l === 'one' || l === '?'));
 
 /** Whether two structures with one SMILES or InChIKey are surely different isomers, by their leftOutStereo. */
 export function differentIsomers(a: string | undefined, b: string | undefined): boolean {
