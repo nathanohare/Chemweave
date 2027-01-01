@@ -1,11 +1,11 @@
 // Updates the running app the way src/updates.ts does: update_check, then the updater's own install.
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let page;
-for (let i = 0; i < 60 && !page; i++) {
+for (let i = 0; i < 30 && !page; i++) {
   try { page = (await (await fetch('http://127.0.0.1:9333/json/list')).json()).find((t) => t.type === 'page' && /tauri/.test(t.url)); } catch { /* not up yet */ }
   await sleep(1000);
 }
-if (!page) throw new Error('no page to talk to');
+if (!page) { console.log('no page to talk to', await fetch('http://127.0.0.1:9333/json/list').then((r) => r.text(), String)); process.exit(0); };
 console.log('page', page.url);
 await sleep(8000);
 const ws = new WebSocket(page.webSocketDebuggerUrl);

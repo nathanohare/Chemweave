@@ -23,7 +23,12 @@ function Settle($sec) { Start-Sleep 5; $t = (Get-Date).AddSeconds($sec)
   while ((Get-Date) -lt $t -and (Get-CimInstance Win32_Process | Where-Object { $_.Name -like '*setup*.exe' -or $_.Name -like '*installer*.exe' -or ($_.Name -eq 'msiexec.exe' -and $_.CommandLine -match '/i') })) { Start-Sleep 2 }
   Start-Sleep 12 }
 function Stop-App { Get-Process | Where-Object { $_.Path -like '*hemweave*' } | Stop-Process -Force; Start-Sleep 2 }
-function Open-App($exe) { $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9333 --remote-allow-origins=*'; $p = Start-Process $exe -PassThru; Remove-Item Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS; $p }
+# (WebView2 passes over the variable in a program run as administrator, which everything here is; the policy counts)
+$pol = 'HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+function Port-On { New-Item $pol -Force | Out-Null; New-ItemProperty $pol -Name '*' -Value '--remote-debugging-port=9333 --remote-allow-origins=*' -Force | Out-Null }
+function Shot($n) { Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height; [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $b.Size); New-Item -ItemType Directory shots -Force | Out-Null; $i.Save("$PWD/shots/$n.png") }
+function Procs { Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'setup|msiexec|uninst|chem' } | ForEach-Object { Write-Host "  [$($_.ProcessId)] $($_.Name) | $($_.CommandLine)" } }
+function Open-App($exe) { Port-On; $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9333 --remote-allow-origins=*'; $p = Start-Process $exe -PassThru; Remove-Item Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS; $p }
 # what tauri-plugin-updater 2.14.1 runs (src/updater.rs, updater_parameters), installMode passive
 function Update-Msi { Start-Process "$env:SystemRoot\System32\msiexec.exe" -ArgumentList "/i `"$msi2`" /passive /promptrestart AUTOLAUNCHAPP=True LAUNCHAPPARGS=`"`""; Settle 180 }
 function Update-Exe { Start-Process $exe2 -ArgumentList '/P /UPDATE /R /ARGS'; Settle 180 }
@@ -36,7 +41,9 @@ switch ($Case) {
   'in-app' {
     Open-App $pf | Out-Null
     node .github/msi-check/update.mjs
-    Settle 240; Show 'After updating from inside the app'
+    Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match '9333' } | Select-Object -First 1 | ForEach-Object { Write-Host "  port: $($_.Name)" }
+    for ($n = 1; $n -le 4; $n++) { Start-Sleep 12; Shot "after-$n"; Procs }
+    Show 'After updating from inside the app'
   }
   'msi-line' {
     Open-App $pf | Out-Null; Start-Sleep 15; Stop-App

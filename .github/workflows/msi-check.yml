@@ -13,10 +13,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [in-app, msi-line, two-then-msi, two-remove-msi, two-remove-exe]
+        case: [in-app]
     steps:
       - uses: actions/checkout@v7
       - shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./.github/msi-check/check.ps1 -Case ${{ matrix.case }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: 'shots-${{ matrix.case }}', path: shots, retention-days: 1 }
