@@ -11,6 +11,7 @@
 import type { Justify, TableCell, TableData, TextRun } from '../model';
 import { lastStart } from '../text/paragraphs';
 import { coveringCell, rowSpanOf } from '../table';
+import { chemDrawSafeText } from '../richtext';
 import { runMarks, textPrint, withMarks } from './cdxml-more';
 import { placesOf } from './far-places';
 import { kids } from './xml';
@@ -254,7 +255,9 @@ const seen = (runs: readonly TextRun[]) => textPrint(runs.map((r) => r.text).joi
 
 /** A table's highlights and languages, for its tag. */
 export function tableMarks(t: TableData): TableTag['marks'] {
-  const of = (key: NonNullable<TableTag['marks']>[number][0], runs: readonly TextRun[] | undefined): NonNullable<TableTag['marks']> => {
+  const of = (key: NonNullable<TableTag['marks']>[number][0], shown: readonly TextRun[] | undefined): NonNullable<TableTag['marks']> => {
+    // (of the text as it is saved, \u2103 as \u00b0C: runsForChemDraw)
+    const runs = shown?.map((r) => ({ ...r, text: chemDrawSafeText(r.text) }));
     const m = runs ? runMarks(runs) : [];
     return m.length ? [[key, seen(runs!), m]] : [];
   };

@@ -1147,8 +1147,8 @@ export class SiProject {
   }
 
   /** An order to save (compounds, or a scheme's), with the ids of items that couldn't be read put back after the one they followed. */
-  private mergeIds(items: readonly { id: string }[], old: unknown): string[] {
-    const off = this.unlisted.get(items), out = items.map((x) => x.id).filter((id) => !off?.has(id));
+  private mergeIds(items: readonly { id: string }[], old: unknown, off = this.unlisted.get(items)): string[] {
+    const out = items.map((x) => x.id).filter((id) => !off?.has(id));
     const list = Array.isArray(old) ? old : [];
     list.forEach((id, n) => {
       if (typeof id !== 'string' || out.includes(id) || !this.skipped.has(id)) return;
@@ -1447,12 +1447,12 @@ export class SiProject {
     return this.savedOr([[this.settings, keys]], change, () => this.saveSettings());
   }
 
-  /** Save the order of a section's pages, or a scheme page's compounds, with a page in it that isn't in memory yet (one just put back from the Trash: the project is read again after it). */
+  /** Save the order of a section's pages, or a scheme page's compounds, with a page in it that isn't in memory yet (one just put back from the Trash: the project is read again after it). `order`: of the items that could be read; the others keep their places. */
   async saveOrder(of: SiSection | SiScheme, order: string[]): Promise<void> {
     this.checkWritable();
     this.checkThere(of, 'items' in of ? of.name : str(of.data.name));
     const key = 'items' in of ? 'compound_order' : 'children';
-    await this.savedOr([[of.data, [key]]], () => { of.data[key] = order; }, () => this.writeJson(join(of.folder, 'items' in of ? SECTION_FILE : SCHEME_FILE), of.data));
+    await this.savedOr([[of.data, [key]]], () => { of.data[key] = this.mergeIds(order.map((id) => ({ id })), of.data[key], this.unlisted.get('items' in of ? of.items : of.children)); }, () => this.writeJson(join(of.folder, 'items' in of ? SECTION_FILE : SCHEME_FILE), of.data));
   }
 
   async saveScheme(k: SiScheme): Promise<void> {
@@ -2491,7 +2491,7 @@ export class SiProject {
     // record and file stay for the other)
     if (places.length > 1) {
       lines.splice(at, 1);
-      await this.writeSectionText(s, lines.join('\n'));
+      await this.writeSectionText(s, lines.join('\n'), [text]);
       return;
     }
     const align = /^!align\{([^}]*)\}/.exec(line)?.[1] ?? '';
@@ -2544,7 +2544,7 @@ export class SiProject {
         });
       }
       // (every placement of it: one left behind would name a figure or table that is gone)
-      if (at >= 0) { await this.writeSectionText(s, lines.filter((l) => !placesObject(l, kind, id)).join('\n')); textSaved = true; }
+      if (at >= 0) { await this.writeSectionText(s, lines.filter((l) => !placesObject(l, kind, id)).join('\n'), [text]); textSaved = true; }
       if (kind === 'figure' && Object.hasOwn(figs, id)) {
         const next = cloneJson(figs);
         delete next[id];

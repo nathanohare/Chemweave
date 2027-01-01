@@ -800,7 +800,11 @@ class CdxmlWriter {
   }
 
   private nodeId(atomId: number): string {
-    return this.source('a', atomId, ['n'])?.getAttribute('id') ?? String(atomId);
+    const e = this.source('a', atomId, ['n']);
+    if (!e) return String(atomId);
+    // (an atom the file gives no id gets one, which a bond or group naming it can be read by)
+    if (!e.getAttribute('id')) e.setAttribute('id', String(this.id()));
+    return e.getAttribute('id')!;
   }
 
   // ------------------------------------------------------------------ deletions
@@ -2159,8 +2163,11 @@ class CdxmlWriter {
    * read from a file are left as they were.
    */
   private writeRepeatGroups(): void {
-    const ours = (g: Element) => ['SRU', 'MultipleGroup'].includes(g.getAttribute('BracketUsage') ?? '');
-    const old = [...this.page.getElementsByTagName('bracketedgroup')].filter(ours);
+    // (one none of whose brackets was read as one is kept as the file has it, writeKept: readRepeats)
+    const read = new Set<string | null>();
+    for (const [key, o] of this.doc.source?.ord ?? []) if (key[0] === 's' && this.orig<Shape>('s', Number(key.slice(1)))?.kind === 'bracket') read.add(this.all[o]?.getAttribute('id') ?? null);
+    const repeats = (g: Element) => ['SRU', 'MultipleGroup'].includes(g.getAttribute('BracketUsage') ?? '');
+    const ours = (g: Element) => repeats(g) && [...g.getElementsByTagName('bracketattachment')].some((x) => { const id = x.getAttribute('GraphicID'); return id !== null && read.has(id); });
     const elId = (kind: Kind, id: number, names: string[]) => this.source(kind, id, names)?.getAttribute('id') ?? String(id);
     const groups = repeatGroups(this.doc).filter((g) => g.inner.length);
     const made = withoutStrays(this.doc, groups).map((g) => {
@@ -2182,6 +2189,9 @@ class CdxmlWriter {
       return e;
     });
     const objects = (e: Element) => (e.getAttribute('BracketedObjectIDs') ?? '').trim().split(/\s+/).sort().join(' ');
+    // (and one kept that a group drawn here takes the place of: brackets beside it that it doesn't name, or drawn round the same atoms since)
+    const drawn = new Set(made.map(objects));
+    const old = [...this.page.getElementsByTagName('bracketedgroup')].filter((g) => ours(g) || (repeats(g) && drawn.has(objects(g))));
     // the same groups as before: leave the file as it was. Compared in any order (ChemDraw often
     // lists the closing bracket first), with the bonds crossing the brackets taken together, and a
     // file's group that lists only some of the crossing bonds counted as the same
