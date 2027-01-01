@@ -11,6 +11,7 @@ import { addPi, build, drawnOrder, editorOn, pick, piParts, shapesOf, sixRing, t
 import { clearCoefs, stackOf } from '../src/chem/pi-orbitals';
 import { inFrontOf } from '../src/chem/lobe-side';
 import { restack } from '../src/editor/stacking';
+import { sheetTurn, stillMeans, type PerspectiveHost } from '../src/editor/perspective';
 import { sheetOutlines } from '../src/chem/pi-labels';
 import { shapeCentre } from '../src/chem/orbitals';
 import { Doc, type Shape } from '../src/model';
@@ -132,5 +133,35 @@ describe('which side of its structure a lobe is on', () => {
     doc.edit('Bond', () => { doc.addBond(atoms[1], atoms[2], 1); });
     // (the two structures keep the places they were given, and every lobe toward the reader is still drawn over them)
     expect(sides().filter((s) => s.startsWith('F'))).not.toContain('F-');
+  });
+});
+
+describe('whether a turn still means the same compound', () => {
+  /** An ethanol, enough for the engine to be asked about. */
+  const oneStructure = () => {
+    const doc = new Doc(), L = 14.4;
+    doc.edit('Build', () => {
+      const a = doc.addAtom(0, 0), b = doc.addAtom(L, 0), o = doc.addAtom(2 * L, 0, 8);
+      doc.updateAtom(o.id, { label: 'O' });
+      doc.addBond(a.id, b.id);
+      doc.addBond(b.id, o.id);
+    });
+    return doc;
+  };
+
+  it('can’t tell when the chemistry engine doesn’t answer for the drawing as it is now', async () => {
+    const doc = oneStructure();
+    const host: PerspectiveHost = { pose: () => Promise.reject(new Error('unused')), smiles: () => Promise.reject(new Error('the engine isn’t running')) };
+    const turn = sheetTurn(doc, [...doc.atoms.keys()]);
+    turn.before = Promise.resolve(['CCO']);
+    expect(await stillMeans(doc, turn, host)).toBe(null);
+  });
+
+  it('can’t tell when it couldn’t read the drawing before the turn either', async () => {
+    const doc = oneStructure();
+    const host: PerspectiveHost = { pose: () => Promise.reject(new Error('unused')), smiles: async () => 'CCO' };
+    const turn = sheetTurn(doc, [...doc.atoms.keys()]);
+    turn.before = Promise.resolve([null]);
+    expect(await stillMeans(doc, turn, host)).toBe(null);
   });
 });
