@@ -69,7 +69,7 @@ export function checkAttempt(r: Resonance, attempt: Doc, map: AtomMap): Verdict 
     const was = sideOf(base, b.a1, b.a2, (id) => id, (p, q) => alikeIn(r, p, q));
     return was !== 0 && sideOf(attempt, map.get(b.a1)!, map.get(b.a2)!, (id) => back.get(id) ?? -1) === 0;
   });
-  if (unsaid) return no('This drawing doesn\u2019t say which side the groups on this bond are on, and the structure you started from does (E or Z). Nothing rotates about a double bond in resonance; draw them where they were.', [map.get(unsaid.a1)!, map.get(unsaid.a2)!]);
+  if (unsaid) return no('This drawing doesn\u2019t say which side the groups on this bond are on (a wavy bond, or a group drawn in line with it, says neither), and the structure you started from does (E or Z). Nothing rotates about a double bond in resonance; draw the groups where they were, on plain bonds.', [map.get(unsaid.a1)!, map.get(unsaid.a2)!]);
 
   const read = readLewis(r, attempt, map);
   if (read === null) return no('Draw it with single, double and triple bonds.');
@@ -87,7 +87,8 @@ export function checkAttempt(r: Resonance, attempt: Doc, map: AtomMap): Verdict 
     if (on.some((b) => b.display === 'dative' || b.display === 'ionic')) return no('The electrons of a dative or ionic bond aren’t counted here. Draw it as a single bond with its charges.', here);
     // (a bond drawn as a partial one, which says no number of electrons)
     if (on.some((b) => b.order === PARTIAL)) return no('The electrons of a partial bond aren’t counted here. Draw each bond as a single, double or triple bond.', here);
-    if (a.radical === 'triplet') return no(`${cap(an(elementWord(a.z)))} with two unpaired electrons isn’t read here. A resonance structure has as many unpaired electrons as the one it starts from.`, here);
+    // (a label leaves the atom's own number at carbon, so it is named as an atom, not as an element)
+    if (a.radical === 'triplet') return no(`${a.label ? 'This atom' : cap(an(elementWord(a.z)))} with two unpaired electrons isn’t read here. A resonance structure has as many unpaired electrons as the one it starts from.`, here);
     if (!a.label) return no(`${cap(an(elementWord(a.z)))} can’t have these bonds with ${a.charge ? 'this charge' : 'no charge'}. Check its charge and its bonds.`, here);
     return no('This atom’s label can’t be read. Keep the labels as they were.', here);
   }

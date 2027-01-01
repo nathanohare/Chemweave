@@ -1,0 +1,6 @@
+Fixed: Analysis panel: Electron Count no longer reads a group kept under a ring ligand's name, such as a phosphine that carries a cyclopentadienide named Cp, as that ring: the ring has to hold the atom the bond is on.
+Fixed: Analysis panel: Electron Count leaves out what is drawn on a label that writes a whole salt whose complex is full already, such as NH₃ drawn on H₂[PtCl₆], and says so. A salt whose complex is not full, such as [Rh(cod)]BF₄, still counts the ligand drawn on it.
+Fixed: Analysis panel: Electron Count reads a nitrosyl drawn or typed N≡O as the linear one, LX, on its own and over three metals or more, as it reads NO.
+Fixed: Analysis panel: a ligand type set by hand is found again where the ligand's name has changed since: a disulfide now named S₂, an alkylidene that lost the = it was written with, and a group kept under a known ligand's name.
+Fixed: Canvas: Practice Resonance Structures refuses an answer that no longer says which side the groups on a double bond are on, a wavy bond on it or beside it or a group drawn in line with it.
+Fixed: Canvas: Practice Resonance Structures names a partial bond as it names a dative or ionic one, names an atom with two unpaired electrons whether it carries a label or not, and no longer advises leaving a dative or ionic bond out, which would break a single bond.

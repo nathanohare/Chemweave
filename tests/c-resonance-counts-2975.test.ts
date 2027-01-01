@@ -1,7 +1,8 @@
 // The chemistry sweep's resonance, lone pairs and Electron Count findings (coordinators #2975):
 // what a ligand's name stands for, what a label that writes a whole salt counts, a nitrosyl drawn
 // N≡O, ligand types set by hand that outlived the name they were set under, and what Practice
-// Resonance Structures takes and says. Each test failed before its fix.
+// Resonance Structures takes and says. Each test failed before its fix, but for the two marked as
+// guards, which hold a reading the fixes must leave alone.
 
 import { describe, expect, it } from 'vitest';
 import { countElectrons, ligandKey } from '../src/chem/electrons';
@@ -45,7 +46,8 @@ describe('a ring ligand\u2019s name over a group that hangs its ring off another
     // atom the bond is on)
     const pendant = on('P(C)(C)C[C-]1C=CC=C1');
     expect(pendant.ligands.map((r) => `${r.name}:${r.type}`)).toEqual(['Cp:L']);
-    // (the ring itself, joined by a ring carbon, is the η⁵ ligand it is named as: PubChem CID 11985171)
+    // (the ring itself, joined by a ring carbon, is the η⁵ ligand it is named as, L₂X: Crabtree,
+    // ibid., ch. 5)
     const ring = on('[CH-]1C=CC=C1');
     expect(ring.ligands.map((r) => `${r.name}:${r.type}:${r.hapto ?? 0}`)).toEqual(['Cp:L2X:5']);
   });
@@ -62,7 +64,19 @@ describe('a label that writes a whole salt', () => {
       return salt.id;
     })[0];
     expect([shown(c), c.ligands.length]).toEqual(['Pt(4)/18', 1]);
-    expect(c.notes.join(' ')).toContain('left out of the count');
+    expect(c.notes.join(' ')).toContain('is full already, so what is drawn on it is not counted');
+  });
+  it('still counts what is drawn on a salt whose complex is not full (a guard)', () => {
+    // ([Rh(cod)]BF4 is a precursor: its rhodium(I) has 12 electrons with the diene alone, and a
+    // phosphine drawn on it is a ligand of its own, as in [Rh(cod)(PPh3)]BF4. Crabtree, The
+    // Organometallic Chemistry of the Transition Metals, 6th ed., ch. 2)
+    const c = counted((doc) => {
+      const salt = doc.addAtom(0, 0, 45, { label: '[Rh(cod)]BF4' });
+      doc.addBond(doc.addAtom(30, 0, 15, { label: 'PPh3' }).id, salt.id);
+      return salt.id;
+    })[0];
+    expect([shown(c), c.ligands.map((r) => r.name).join()]).toEqual(['Rh(1)/14', 'cod,PPh3']);
+    expect(c.notes.join(' ')).not.toContain('not counted');
   });
 });
 
@@ -71,16 +85,16 @@ describe('a nitrosyl drawn with a triple bond to its oxygen', () => {
     // (a linear nitrosyl gives three electrons, LX, and a bent one gives one, X. Crabtree, The
     // Organometallic Chemistry of the Transition Metals, 6th ed., ch. 4)
     const one = (order: number) => counted((doc) => {
-      const m = doc.addAtom(0, 0, 26);
+      const m = doc.addAtom(0, 0, 27);
       const n = doc.addAtom(0, 30, 7), o = doc.addAtom(0, 50, 8);
       doc.addBond(n.id, o.id, order);
       doc.addBond(m.id, n.id);
       for (let i = 0; i < 3; i++) doc.addBond(m.id, doc.addAtom(20 * i, -30, 6, { label: 'CO' }).id);
       return m.id;
     })[0];
-    // (Fe(CO)3(NO) drawn with the nitrosyl linear: three carbonyls, 2 each, and three from the NO,
-    // on iron's 8, is 17 where the nitrosyl is bent and one electron short)
-    expect([shown(one(3)), shown(one(2))]).toEqual(['Fe(1)/17', 'Fe(1)/15']);
+    // (Co(CO)3(NO), 18 electrons: cobalt's 9, two from each of three carbonyls and three from the
+    // linear nitrosyl. Crabtree, ibid., ch. 2 and 4; a bent one gives one electron, so 16)
+    expect([shown(one(3)), shown(one(2))]).toEqual(['Co(1)/18', 'Co(1)/16']);
     expect(one(3).ligands.map((r) => r.type)).toContain('LX');
     // (a capping nitrosyl over three metals gives its three electrons, one to each: ibid., ch. 4)
     const caps = (order: number) => counted((doc) => {
@@ -95,7 +109,16 @@ describe('a nitrosyl drawn with a triple bond to its oxygen', () => {
       }
       return first;
     })[0];
-    expect(shown(caps(3))).toBe(shown(caps(2)));
+    // (each of the three cobalts has two carbonyls and a third of the nitrosyl: 9 + 4 + 1)
+    expect([shown(caps(3)), shown(caps(2))]).toEqual(['Co(1)/14', 'Co(1)/14']);
+    // (and one typed N≡O is read as the same ligand as a typed NO)
+    const typed = (label: string) => counted((doc) => {
+      const m = doc.addAtom(0, 0, 27);
+      doc.addBond(m.id, doc.addAtom(0, 30, 7, { label }).id);
+      for (let i = 0; i < 3; i++) doc.addBond(m.id, doc.addAtom(20 * i, -30, 6, { label: 'CO' }).id);
+      return m.id;
+    })[0];
+    expect(shown(typed('N≡O'))).toBe(shown(typed('NO')));
   });
 });
 
@@ -105,9 +128,9 @@ describe('a ligand type set by hand before the ligand\u2019s name changed', () =
     // read under another name since loses it. Green's classes: Green, J. Organomet. Chem. 1995,
     // 500, 127)
     const withTypes = (label: string, types: Record<string, string>) => counted((doc) => doc.addAtom(0, 0, label.startsWith('Ru') ? 44 : 42, { label, ecount: { types } }).id)[0];
-    // (a disulfide, S₂²⁻, on molybdenum, [MoO(S₂)₂]²⁻: the two sulfurs of one S₂ were an S each
-    // before they were read as one ligand. Greenwood and Earnshaw, Chemistry of the Elements, 2nd
-    // ed., ch. 15)
+    // (a disulfide ligand, S₂²⁻, which binds a metal side-on as one ligand of two X: Greenwood and
+    // Earnshaw, Chemistry of the Elements, 2nd ed., ch. 15, on the polysulfides. Its two sulfurs
+    // were an S each here before they were read as one S₂)
     for (const key of ['S|X', 'S|X2', 'S2|X2']) {
       const set = withTypes('[MoO(S2)2]2-', { [key]: 'L' });
       expect(set.ligands.map((r) => `${r.name}:${r.type}`), key).toContain('S2:L');
@@ -117,15 +140,37 @@ describe('a ligand type set by hand before the ligand\u2019s name changed', () =
     // the = it is written with before)
     const grubbs = withTypes('Ru(=CHPh)Cl2(PCy3)2', { '=CHPh|X2': 'L' });
     expect(grubbs.ligands.map((r) => `${r.name}:${r.type}`)).toContain('CHPh:L');
-    // (and a pentadienyl kept under the name Cp, which counted as a Cp, L₂X, until it was read by
-    // the group it keeps: an open pentadienyl binds through one carbon unless its five are a ring.
-    // Crabtree, ibid., ch. 5)
+    // (and an open chain kept under the name Cp, which counted as a Cp, L₂X, until it was read by
+    // the group it keeps. The group below is a penta-1,3-dien-1-yl anion, joined to the metal by
+    // its carbanion, one X: Crabtree, The Organometallic Chemistry of the Transition Metals, 6th
+    // ed., ch. 5)
     const cp = counted((doc) => {
       const m = doc.addAtom(0, 0, 26, { ecount: { types: { 'Cp|L2X': 'L2X' } } });
       doc.addBond(m.id, doc.addAtom(0, 20, 6, { label: 'Cp', group: '[CH-]=CC=CC' }).id);
       return m.id;
     })[0];
     expect(cp.ligands.map((r) => `${ligandKey(r)}:${r.type}`)).toEqual(['Cp|L2X:L2X']);
+  });
+  it('is still kept apart from another ligand of the same name (a guard, right before too)', () => {
+    // (palladium(II) acetate as a dimer: each metal has two bridging acetates and a terminal one.
+    // A bridging acetate gives one metal its X and the other its lone pair, so its L row is not the
+    // terminal ligand's X row, and a type set for the terminal one is not the bridge's. Crabtree,
+    // The Organometallic Chemistry of the Transition Metals, 6th ed., ch. 4)
+    const dimer = (types?: Record<string, string>) => {
+      const doc = new Doc();
+      let first = 0;
+      doc.bulk(() => {
+        const p1 = doc.addAtom(0, 0, 46, types ? { ecount: { types } } : {}), p2 = doc.addAtom(40, 0, 46);
+        first = p1.id;
+        for (const y of [20, -20]) { const br = doc.addAtom(20, y, 8, { label: 'OAc' }); doc.addBond(p1.id, br.id); doc.addBond(p2.id, br.id); }
+        for (const p of [p1, p2]) doc.addBond(p.id, doc.addAtom(p.x, 40, 8, { label: 'OAc' }).id);
+      });
+      const c = countElectrons(doc, first)[0];
+      return `${shown(c)} ${c.ligands.map((r) => `${r.name}:${r.type}`).join()}`;
+    };
+    expect(dimer()).toBe('Pd(2)/14 OAc:L,OAc:X');
+    // (the type set for the terminal acetate reaches that one only)
+    expect(dimer({ 'OAc|X': 'L2X' })).toBe('Pd(2)/22 OAc:L,OAc:L2X');
   });
 });
 
@@ -162,9 +207,10 @@ describe('an answer Practice can\u2019t read', () => {
     expect(labelled.text).toContain('two unpaired electrons');
   });
   it('is not told to leave a dative or ionic bond out, which would break a single bond', () => {
-    // (an amine–borane adduct, such as H3N–BF3, drawn with its charges; a drawing with the arrow
-    // instead says nothing of its electrons. Every single bond of a structure stays in a resonance
-    // structure: IUPAC Gold Book, "resonance")
+    // (an amine–borane adduct, such as H₃N–BF₃, drawn with its charges; a drawing with the arrow
+    // instead says nothing of its electrons. Contributing structures differ in where the electrons
+    // are, not in which atoms are bonded: Clayden, Greeves and Warren, Organic Chemistry, 2nd ed.,
+    // ch. 7)
     const adduct = (moved: boolean, display: Bond['display']): Doc => build(
       [[0, 0, 7, display === 'solid' ? { charge: 1 } : {}], [1, 0], [1.5, 0.87, 8, moved ? minus : {}], [1.5, -0.87, 8, moved ? {} : minus],
         [-1, 0, 5, display === 'solid' ? minus : {}], [-1.5, 0.87, 9], [-1.5, -0.87, 9], [-2, 0, 9]],
