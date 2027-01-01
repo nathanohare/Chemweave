@@ -82,6 +82,17 @@ describe('an Excel table with a calculated column', () => {
     wb.edit('insert', () => s.insertCols(0, 1));
     expect(await calc(wb)).toBe('B5*2');
   });
+  it('reads no other column once the one it read is deleted, or its sheet', async () => {
+    const wb = filled({ A1: 'Mass', B1: 'Total', C1: 'Yield', D1: 'Cost', A2: '1', B2: '=IFERROR(A2*C2,0)', C2: '5', D2: '7', A3: '2', B3: '=IFERROR(A3*C3,0)', C3: '6', D3: '8' }, ['Data', 'Limits']);
+    wb.build(() => wb.sheet.setTables([{ ...newTable(R(0, 0, 2, 3), []), columns: [{ name: 'Mass' }, { name: 'Total', calc: '<calculatedColumnFormula>IFERROR(A2*C2,0)</calculatedColumnFormula>' }, { name: 'Yield' }, { name: 'Cost' }] }]));
+    wb.edit('delete', () => wb.sheet.deleteCols(2, 1));
+    expect([input(wb.sheet, 'B2'), await calc(wb)]).toEqual(['=IFERROR(A2*#REF!,0)', 'IFERROR(A2*#REF!,0)']);
+    wb.undo();
+    expect(await calc(wb)).toBe('IFERROR(A2*C2,0)');
+    wb.build(() => wb.sheet.setTables([{ ...newTable(R(0, 0, 2, 1), []), columns: [{ name: 'Mass' }, { name: 'Total', calc: '<calculatedColumnFormula>A2*Limits!B2</calculatedColumnFormula>' }] }]));
+    wb.edit('delete', () => wb.removeSheet(wb.sheets[1]));
+    expect(await calc(wb)).toMatch(/^A2\*.*#REF!/);
+  });
   it('goes with many rows deleted at once as with each deleted by itself', async () => {
     const many = async () => {
       const wb = new Workbook(['Data']), s = wb.sheet;

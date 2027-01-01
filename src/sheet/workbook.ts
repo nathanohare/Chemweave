@@ -4662,7 +4662,7 @@ export class Workbook {
     this.setSheets(this.sheets.filter((x) => x !== s));
     this.active = Math.min(this.active, this.sheets.length - 1);
     // what pointed at the sheet is #REF! from now on, and stays so if a new sheet is given the same name
-    this.rewriteAllFormulas((f) => breakSheetInFormula(f, s.name, order, nameOn));
+    this.rewriteAllFormulas((f) => breakSheetInFormula(f, s.name, order, nameOn), { forAll: true });
     // a query that loaded into a table on the sheet is a connection only from then on, as in Excel
     const gone = new Set(s.tables.map((t) => t.name.toLowerCase()));
     for (const o of this.sheets) for (const t of o.tables) gone.delete(t.name.toLowerCase());
@@ -4681,7 +4681,7 @@ export class Workbook {
   adjustAllFormulas(ch: SheetChange): void {
     // (the changed sheet's property columns are done with its rows)
     this.rewriteAllFormulas((f, home) => adjustFormula(f, home, ch), {
-      colDefs: (s) => s.name === ch.sheet && ch.axis === 'row', tables: (s) => s.name === ch.sheet && ch.axis === 'row', rules: true,
+      colDefs: (s) => s.name === ch.sheet && ch.axis === 'row', tables: (s) => s.name === ch.sheet && ch.axis === 'row', rules: true, forAll: ch.axis === 'col',
       relativeName: (f, home) => mapRefs(f, (r) => moveNameRef(r, ch.axis, (x) => adjustRef(x, home, ch), (at, step) => (ch.count >= 0 || at < ch.at || at >= ch.at - ch.count ? at + step : step > 0 ? ch.at - ch.count : ch.at - 1))),
     });
     this.adjustOtherRules(changeOf(ch));
@@ -4752,7 +4752,7 @@ export class Workbook {
    * caller changes itself (property columns of some sheets, conditional formatting and validation rules, and the calculated columns of some sheets' tables).
    * `relativeName` takes the place of `fn` for the names that stand for other cells in each formula (isRelativeName).
    */
-  rewriteAllFormulas(fn: (formula: string, home: string) => string, skip: { colDefs?: (s: Sheet) => boolean; tables?: (s: Sheet) => boolean; rules?: boolean; relativeName?: (formula: string, home: string) => string } = {}): void {
+  rewriteAllFormulas(fn: (formula: string, home: string) => string, skip: { colDefs?: (s: Sheet) => boolean; tables?: (s: Sheet) => boolean; rules?: boolean; /** What is taken out is gone for every record of a table (a column, a sheet), not for one. */ forAll?: boolean; relativeName?: (formula: string, home: string) => string } = {}): void {
     for (const s of this.sheets) {
       for (const [k, c] of [...s.cells]) {
         if (!c.input?.startsWith('=')) continue;
@@ -4790,7 +4790,7 @@ export class Workbook {
         if (sl.some((g, i) => g !== s.sparklines[i])) s.setSparklines(sl);
       }
       // the formulas new rows of a table's calculated columns take
-      if (!skip.tables?.(s)) s.mapCalcs(() => (f) => calcThrough(f, (x) => fn(x, s.name)));
+      if (!skip.tables?.(s)) s.mapCalcs(() => (f) => (skip.forAll ? fn(f, s.name) : calcThrough(f, (x) => fn(x, s.name))));
       // data tables' input cells, and the cells PivotTables report on
       if (s.dataTables.length) {
         const f = (t: string | undefined) => (t ? fn(t, s.name) : t);
