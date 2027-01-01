@@ -1,9 +1,10 @@
 // The accurate-mass tables of SCIEX's programs (SCIEX OS, MasterView) name the measured m/z "Found At Mass"
 // and the calculated one "Precursor Mass" or "Extraction Mass".
 import { describe, expect, it } from 'vitest';
-import { parseReportText, readBytes, type ReportData } from '../src/si/ms-reports';
+import { chooseMatch, differsMessage, parseReportText, readBytes, type ReportData } from '../src/si/ms-reports';
 
-// (no source needed: caffeine's [M+H]+ 195.0877 and a made-up measured value; the test is about which column each is read from)
+// Caffeine, C8H10N4O2: monoisotopic mass 194.0804 (PubChem CID 2519), so [M+H]+ is 195.0877 with the proton's 1.0073 (CODATA 2018).
+// (no source needed: 195.0880 and 195.0878 are made-up measured values; the test is about which column each is read from)
 const masses = (d: ReportData): unknown => ({ mz: d.mz, measured: [...d.measured], calculated: d.calculated });
 const WANT = { mz: [195.088], measured: [195.088], calculated: [195.0877] };
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
@@ -20,5 +21,17 @@ describe('an m/z in a "Found At Mass" column', () => {
 
   it('leaves a retention time "Found At RT" alone', () => {
     expect(readBytes(bytes('Name,Found At Mass,Found At RT\nCaffeine,195.0880,100.512'), 'a.csv').mz).toEqual([195.088]);
+    for (const [head, row] of [['Precursor Mass Found At Mass Mass Error (ppm) Found At RT Area', '195.0877 195.0880 1.5 612.345 250000'], ['Precursor Mass Found At Mass Found At RT', '195.0877 195.0880 5.12']]) {
+      expect([...parseReportText(`Component Name ${head}\nCaffeine ${row}`).measured]).toEqual([195.088]);
+    }
+  });
+
+  it('is surely measured when it nearly equals the calculated one, as in a "Found Mass" column', () => {
+    const peaks = [{ mz: 195.0877, abundance: 100, formula: 'C8H11N4O2', mono: true }] as Parameters<typeof chooseMatch>[1];
+    for (const name of ['Found Mass', 'Found At Mass']) {
+      const match = chooseMatch([readBytes(bytes(`Component Name,Precursor Mass,${name},Area\nCaffeine,195.0877,195.0878,250000`), 'a.csv')], peaks, 10);
+      expect([match?.mz, match?.unsure ?? false]).toEqual([195.0878, false]);
+      expect(differsMessage({ found: '195.0950' }, match, 10)).toMatch(/ppm/);
+    }
   });
 });

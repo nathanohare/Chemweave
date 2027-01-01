@@ -15,10 +15,10 @@ const BESIDE = words('ion ions value values da amu u th esi apci appi ei ci fab 
 /** Words that say how a measured mass was treated ("Lock mass" by itself is another mass). */
 const CORRECTED = words('corrected lock average averaged calibrated recalibrated');
 
-/** The words of a heading, the name of a mass as "mz", without the ion they are of ("Found [M+H]+", "Calcd (M+H)+") and a unit in brackets. */
+/** The words of a heading, the name of a mass as "mz", without the ion they are of ("Found [M+H]+", "Calcd (M+H)+") and a unit in brackets. ("Found At Mass" and "Found At RT": SCIEX's) */
 export function headingWords(text: string): string[] {
   // ("m/z (th.)", beside "m/z (exp.)"; as a unit it has no point)
-  return text.slice(0, 200).toLowerCase().replace(/_/g, ' ').replace(/calc['\u2019]d/g, 'calcd').replace(/\bth\./g, 'theor').replace(/\bmass\s?\/\s?charge\b/g, 'm/z').replace(/\bmh\b\+?|\bm\s?\+\s?(?:h|na|k|nh4)\b\+?/g, ' ').replace(/[[(]\d?m\s?[+\-−⁺⁻•·][^\][()]{0,30}[\])]\s?\d?[+⁺−⁻-]?/g, ' ').replace(/m\s?\/\s?z(?![a-z])|\bm\.z\.|\bmass(?:es)?(?![a-z])/g, (m) => (m.startsWith('mass') ? ' mass ' : ' mz '))
+  return text.slice(0, 200).toLowerCase().replace(/_/g, ' ').replace(/\bfound\s{1,3}at(?=\s{1,3}(?:mass|m\s?\/\s?z))/g, 'found').replace(/\bfound\s{1,3}at\s{1,3}rt\b/g, 'rt').replace(/calc['\u2019]d/g, 'calcd').replace(/\bth\./g, 'theor').replace(/\bmass\s?\/\s?charge\b/g, 'm/z').replace(/\bmh\b\+?|\bm\s?\+\s?(?:h|na|k|nh4)\b\+?/g, ' ').replace(/[[(]\d?m\s?[+\-−⁺⁻•·][^\][()]{0,30}[\])]\s?\d?[+⁺−⁻-]?/g, ' ').replace(/m\s?\/\s?z(?![a-z])|\bm\.z\.|\bmass(?:es)?(?![a-z])/g, (m) => (m.startsWith('mass') ? ' mass ' : ' mz '))
     .split(/[^a-zµμ0-9]+/).filter(Boolean);
 }
 
