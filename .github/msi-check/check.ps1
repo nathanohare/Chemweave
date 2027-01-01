@@ -35,6 +35,7 @@ function Update-Exe { Start-Process $exe2 -ArgumentList '/P /UPDATE /R /ARGS'; S
 
 # waits for a question on the screen, says what it asks, and presses a button
 function Answer($button) {
+  Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);'
   Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
   $A = [System.Windows.Automation.AutomationElement]; $T = [System.Windows.Automation.TreeScope]
   $any = [System.Windows.Automation.Condition]::TrueCondition
@@ -45,7 +46,7 @@ function Answer($button) {
       $all = @($w.FindAll($T::Descendants, $any)); $b = $all | Where-Object { $_.Current.Name -replace '&' -eq $button } | Select-Object -First 1
       if ($b) {
         Shot 'question'; Write-Host "  QUESTION after $n s: [$($w.Current.Name)] $(($all | ForEach-Object { $_.Current.Name }) -join ' | ')"; Procs
-        $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); Write-Host "  pressed $button"; Start-Sleep 25; return
+        [W.U]::PostMessage([IntPtr]$b.Current.NativeWindowHandle, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Write-Host "  pressed $button"; Start-Sleep 25; return
       }
     }
   }
