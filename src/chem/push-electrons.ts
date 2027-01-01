@@ -156,15 +156,16 @@ function joined(label: string, order: number): { label: string; z?: number } {
  * Whether the charge typed in a label is on an atom next to the one it joins by, and goes as the two share a pair: the label without it, with the
  * `order` bonds left, has one double bond more between them. So in OPPh3+ and CO2− that leave, and not in the ylide CH2PPh3+ gives, which has both charges.
  */
-function besideTyped(label: string, ion: { typed: number; bare: string }, order: number): boolean {
+function besideTyped(label: string, ion: { typed: number; bare: string }, order: number, before: number): boolean {
   const g = labelGraph(chargeAsUsual(label.trim()), 1), after = labelGraph(ion.bare, order), at = g?.atoms.findIndex((x) => Math.sign(x.charge) === Math.sign(ion.typed)) ?? -1;
-  if (at < 1 || !after || !g!.bonds.some((b) => (b.a === 0 && b.b === at) || (b.b === 0 && b.a === at))) return false;
+  if (at < 1 || !after) return false;
+  // (a new bond by the atom that had the −, where the label without it is joined: NC−, HC≡C−, O2NC6H4O−)
+  if (ion.typed < 0 && order > before && g!.atoms.some((x) => x.charge < 0 && x.z === after.atoms[0].z) && !labelOverValent(ion.bare, order, 0).length) return true;
+  if (!g!.bonds.some((b) => (b.a === 0 && b.b === at) || (b.b === 0 && b.a === at))) return false;
   const first = g!.atoms[0].z, other = g!.atoms[at].z;
-  /** The bonds of this order from the first atom to one of this element. */
-  const count = (x: NonNullable<typeof g>, z: number, n: number) => x.bonds.filter((b) => b.order === n && (b.a === 0 || b.b === 0) && x.atoms[b.a || b.b].z === z).length;
-  // (NC− and HC≡C−, bonded now by the carbon that had the charge)
-  if (order > 0 && after.atoms[0].z === other && count(after, first, 3)) return true;
-  return after.atoms[0].z === first && count(after, other, 2) === count(g!, other, 2) + 1;
+  /** The double bonds from the first atom to one of this element. */
+  const doubles = (x: NonNullable<typeof g>, z: number) => x.bonds.filter((b) => b.order === 2 && (b.a === 0 || b.b === 0) && x.atoms[b.a || b.b].z === z).length;
+  return after.atoms[0].z === first && doubles(after, other) === doubles(g!, other) + 1;
 }
 
 /**
@@ -837,7 +838,7 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       if (ion?.bare === 'C2' && ion.typed === -2) { patch.label = 'C≡C−'; patch.charge = x.charge + (a.charge ? 1 : ion.typed + 1); patch.fileLabel = false; }
       else if (ion?.own && ion.bare !== a.label!.trim()) Object.assign(patch, joined(ion.bare, bondsAfter(id)), { charge: x.charge + (a.charge ? 0 : ion.typed), fileLabel: false });
       // (the other charge on the atom beside it, the + on phosphorus as OPPh3+ leaves with a pair, or the − of CO2− as it gives its bond's pair: none is left)
-      else if (ion && !a.charge && ion.typed + x.charge === 0 && besideTyped(a.label!, { ...ion, bare: dioxide(ion.bare) }, bondsAfter(id))) Object.assign(patch, joined(dioxide(ion.bare), bondsAfter(id)), { charge: 0, fileLabel: false });
+      else if (ion && !a.charge && ion.typed + x.charge === 0 && besideTyped(a.label!, { ...ion, bare: dioxide(ion.bare) }, bondsAfter(id), Math.round(doc.valenceSum(id)))) Object.assign(patch, joined(dioxide(ion.bare), bondsAfter(id)), { charge: 0, fileLabel: false });
       out.updateAtom(id, patch);
     }
     for (const [kk, d] of reading.de) {

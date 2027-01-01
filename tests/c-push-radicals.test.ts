@@ -85,6 +85,8 @@ it('a radical typed with its dot has one electron to give, not a pair', () => {
 it('a label that starts with CH3 is joined by the atom that had the dot or the charge, and a dot typed first says which element it is', () => {
   // (methoxide and ethoxide give ethers, and a thiolate a sulfide, by SN2: Clayden, Organic Chemistry, 2nd ed., chapters 15 and 17)
   for (const [nu, label] of [['CH3O−', 'H3CO'], ['CH3CH2O−', 'H3CCH2O'], ['CH3S−', 'H3CS']]) expect(moved(nu, 'Br', [[0, 1], ['bond', 2]]), nu).toEqual([label, 0, 'C', 0, 'Br', -1]);
+  // (no source needed: a carbanion or phenoxide with a nitrile or nitro group is joined by the atom with its minus)
+  for (const nu of ['NCCH2−', 'O2NCH2−', 'O2NC6H4O−', 'O2NC6H4S−', 'HC≡C−']) expect(moved(nu, 'Br', [[0, 1], ['bond', 2]]), nu).toEqual([nu.slice(0, -1), 0, 'C', 0, 'Br', -1]);
   // (an alkoxyl radical bonds by its oxygen: Clayden, 2nd ed., chapter 37)
   expect([added('CH3O•').label, added('CH3S•').label]).toEqual(['H3CO', 'H3CS']);
   const doc = new Doc(), [x, c] = doc.edit('build', () => [doc.addAtom(100, 100, 6, { label: '•Br' }).id, doc.addAtom(140, 100, 6, { label: 'CH3•' }).id]), m = plainMeasure(doc);
