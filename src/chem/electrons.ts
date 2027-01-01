@@ -79,7 +79,11 @@ export const ligandKey = (r: LigandCount): string => typeKey(r.setAs ?? r.name, 
 function formerName(name: string): string | null {
   if (/^OCO(?=[A-Z])/.test(name)) return 'OAc';
   if (/^(?:SO3|O3S)(?=[A-Z])|[A-Za-z\d]SO3$/.test(name) && !/^O[A-Z]/.test(name) && name !== 'CF3SO3') return 'OMs';
-  return /^O.*C6H4/.test(name) ? 'OPh' : null;
+  // (a disulfide, diselenide or ditelluride read as one ligand, S2, was two S of its own name before)
+  if (/^(?:S|Se|Te)[2-6]$/.test(name)) return name.replace(/[2-6]$/, '');
+  if (/^O.*C6H4/.test(name)) return 'OPh';
+  // (one written after an = in a label, the alkylidene of Ru(=CHPh), was named with that = before)
+  return /^[A-Z][^=]*$/.test(name) ? `=${name}` : null;
 }
 
 export interface MetalCount {
@@ -2384,8 +2388,18 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     for (const r of rows.get(m)!) if (r.setBy && ((r.setBy === 'L' && gives.has(r.name)) || (settings.types && settings.types[typeKey(r.name, r.setBy)] === undefined && settings.types[typeKey(r.name, r.auto)] !== undefined))) delete r.setBy;
     // (a sulfide, selenide or telluride beside an oxide in a label was an X before it was read as X2: a type set then still holds)
     if (settings.types) for (const r of rows.get(m)!) {
-      if (!r.mm && !r.setBy && r.auto === 'X2' && r.name !== 'O' && CHALCOGENS.has(r.name) && settings.types[ligandKey(r)] === undefined && settings.types[typeKey(r.name, 'X')] !== undefined
-        && rows.get(m)!.some((o) => o.name === 'O') && !rows.get(m)!.some((o) => o.name === r.name && o.auto === 'X')) r.setBy = 'X';
+      // (and a disulfide read as one S2 was as many S then: [MoO(S2)2]²⁻)
+      const bare = POLYCHALCOGENIDE.test(r.name) ? r.name.replace(/[2-6]$/, '') : r.name;
+      if (!r.mm && !r.setBy && r.auto === 'X2' && bare !== 'O' && CHALCOGENS.has(bare) && settings.types[ligandKey(r)] === undefined && settings.types[typeKey(bare, 'X')] !== undefined
+        && rows.get(m)!.some((o) => o.name === 'O') && !rows.get(m)!.some((o) => o.name === bare && o.auto === 'X')) { r.setBy = 'X'; if (bare !== r.name) r.setAs = bare; }
+    }
+    // (a ligand kept under a known ligand's name, Cp over a pentadienyl, was that ligand's own class
+    // before it was read by the group it keeps: a type set then still holds)
+    if (settings.types) for (const r of rows.get(m)!) {
+      if (r.mm || settings.types[ligandKey(r)] !== undefined) continue;
+      const cls = namedClass(r.name) ?? (() => { const lib = ligandByAbbr(r.name); return lib ? { l: lib.l, x: lib.x } : undefined; })();
+      const code = cls ? typeCode(cls.l, cls.x, 0) : undefined;
+      if (code && code !== r.auto && settings.types[typeKey(r.name, code)] !== undefined) r.setBy = code;
     }
     // (nor by its present name where one set by the name it had before is all there is, and no ligand has that name)
     if (settings.types) for (const r of rows.get(m)!) {
