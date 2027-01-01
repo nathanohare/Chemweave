@@ -682,7 +682,7 @@ export function checkAgainstSi(whole: DocText, view: SiView, gone?: Gone): SiFin
     for (let r = 0; r < Math.min(headRows, rows.length); r++) {
       rows[r].forEach((cell, k) => {
         const s = textOf(cell.runs, c);
-        for (const [col, re] of COLS) if (re.test(s) && !cols.has(k) && !(col === 'yield' && notIsolated(s)) && !(col !== 'yield' && NOT_THE_PRODUCTS.test(s))) cols.set(k, col);
+        for (const [col, re] of COLS) if (re.test(s) && !cols.has(k) && !(col === 'yield' && notIsolated(s)) && !NOT_THE_PRODUCTS.test(s)) cols.set(k, col);
         // (the method in a row of its own, under a "Yield (%)" over several columns)
         if (cols.get(k) === 'yield' && s.trim() && !/yield/i.test(s) && notIsolated(`Yield ${s}`)) cols.delete(k);
       });

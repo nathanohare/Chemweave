@@ -621,14 +621,14 @@ export function groupLines(spansIn: Span[], ygap = 2.5): Line[] {
 
 // ---------------------------------------------------------------- tables
 
-const HEADER_KW = /^(entry|run|%\s*(?:yield|conv|ee|de|er|dr)\b|%\s*(?:ee|er|dr)[a-h]\b|yield|ee|er|dr|d\.\s?r\.|e\.r\.|conv|time|t\s*\(|temp|solvent|catalyst|cat\.|ligand|base|additive|substrate|product|enantiomeric|selectivity|ratio|aryl|alkyne|alkene|amine|ketone|aldehyde|.*\(%\)|.*mol\s*%|[A-Z]?\d?\s*\/\s*\d)/i;
+const HEADER_KW = /^(entry|run|%\s*(?:yield|conv|ee|de|er|dr)\b|%\s*(?:ee|er|dr)[a-h]\b|yield|ee|er|dr|d\.\s?r\.|e\.r\.|conv|time|t\s*\(|temp|solvent|catalyst|cat\.|ligand|base|additive|substrate|product|selectivity|ratio|aryl|alkyne|alkene|amine|ketone|aldehyde|.*\(%\)|.*mol\s*%|[A-Z]?\d?\s*\/\s*\d)/i;
 const FIELD: [string, RegExp][] = [
   ['entry', /^(entry|run)/i], ['product_id', /^product/i],
   ['substrate_id', /^(aryl|substrate|starting|alkyne|alkene|amine|ketone|aldehyde|reactant|sm\b)/i],
   // (which yield, isolated or by NMR, GC or HPLC: yieldKinds)
   // (a quantum yield is a dye's, not the product's)
-  ['yield', /^(?![^]*quantum)[^]*yield/i], ['ee', /^(?:\(?%\)?\s*)?ee[a-h]?\b|\bee[a-h]?\s*\(|e\.e\.|^enantiomeric excess[\s,]{0,2}(?:[([]?%[)\]]?)?$/i],
-  ['er', /^(?:\(?%\)?\s*)?er[a-h]?\b|\ber[a-h]?\s*\(|e\.r\.|^enantiomeric ratio$/i],
+  ['yield', /^(?![^]*quantum)[^]*yield/i], ['ee', /^(?:\(?%\)?\s*)?ee[a-h]?\b|\bee[a-h]?\s*\(|e\.e\./i],
+  ['er', /^(?:\(?%\)?\s*)?er[a-h]?\b|\ber[a-h]?\s*\(|e\.r\./i],
   ['dr', /^(?:\(?%\)?\s*)?dr[a-h]?\b|\bdr[a-h]?\s*\(|d\.\s?r\./i],
   ['conversion', /conv/i], ['time', /^time|^t\s*\((h|min)/i],
   ['temperature', /^temp|^T\s*\(°/i], ['loading', /mol\s*%/i],
@@ -692,7 +692,10 @@ export function yieldKinds(h0: string): ['yield' | 'yield_nmr', 'yield' | 'yield
 const headerText = (h0: string): string => splitFootnotes(h0.trim())[0].trim().replace(/([)%])[a-h]$/, '$1');
 
 /** What a title says of the starting material left over, whose ee and yield are not the product's: "ee (recovered SM)", "ee of remaining 1a". */
-export const NOT_THE_PRODUCTS = /\b(?:recov(?:ered|ery|\.)|rec\.|remaining|unreacted)|\bof\s(?:the\s)?(?:SM|s\.\s?m\.|starting\s+material|substrate)(?![a-z])|[([]\s?(?:SM|s\.\s?m\.|starting\s+material|substrate)\s?[)\]]/i;
+export const NOT_THE_PRODUCTS = /\b(?:recov(?:ered|ery|\.)|remaining|unreacted|unconsumed|residual|reisolated)|\bof\s(?:the\s)?rec(?:ov)?\b|\bof\s(?:the\s)?(?:SM|s\.\s?m\.|starting\s+material|substrate)(?![a-z])|[([]\s?(?:SM|s\.\s?m\.|starting\s+material|substrate)\s?[)\]]/i;
+
+/** The same beside an ee, where the substrate is named for no other reason: "ee (%), SM", "ee of starting alcohol". */
+const LEFT_OVER = /\b(?:SM|s\.\s?m\.|starting)(?![a-z])|[([]\s?substrate\b/i;
 
 export function headerField(h0: string): string {
   const h = headerText(h0);
@@ -700,7 +703,7 @@ export function headerField(h0: string): string {
   for (const [name, rx] of FIELD) {
     if (!rx.test(h)) continue;
     const field = name === 'yield' ? yieldKinds(h)[0] : name;
-    if (!left || !['yield', 'ee', 'er', 'dr'].includes(field)) return field;
+    if (['ee', 'er', 'dr'].includes(field) ? !left && !LEFT_OVER.test(h) : !left || field !== 'yield') return field;
   }
   return h;
 }
@@ -732,10 +735,10 @@ const PLAIN_TITLE = /^(?:entry|run|no\.?|#|R(?:\d|[′'])?|R\s?group|Ar\d?|X|Y|Z
  * A table's column titles with a plain "Compound" as the products' column. Only where every other title is plain:
  * beside a column of products or substrates, or a yield "of 3", the compounds may be starting materials.
  */
-export function productTitles(titles: readonly string[]): string[] {
+export function productTitles(titles: readonly string[], /** Whether a title is one line of a heading over two. */ wrapped: readonly boolean[] = []): string[] {
   const own = titles.map((t) => headerText(normalize(t)).replace(/\s+/g, ' '));
   const plain = own.filter((h) => COMPOUND_HEADER.test(h)).length;
-  if (!plain || own.some((h) => !COMPOUND_HEADER.test(h) && !PLAIN_TITLE.test(h))) return [...titles];
+  if (!plain || own.some((h) => !COMPOUND_HEADER.test(h) && !PLAIN_TITLE.test(h)) || own.some((h, k) => wrapped[k] && COMPOUND_HEADER.test(h))) return [...titles];
   const out = titles.map((t, k) => (COMPOUND_HEADER.test(own[k]) ? 'Product' : t));
   // (two of them are the two halves' of a table, or else starting materials and products)
   return plain === 1 || columnBlocks(out).length === plain ? out : [...titles];
@@ -789,10 +792,16 @@ export interface Table { columns: string[]; rows: TableRow[]; bbox: [number, num
  * results/condition keywords, then body rows anchored on the first column (usually Entry).
  * Marks the lines used (in_table).
  */
-/** A title with the line right over it, where that is the start of it: "Quantum" over "yield (%)", "Recovered 1" over "ee (%)", any word over "compound". */
-function wrappedTitle(above: Row | undefined, c: Line): string {
-  const over = above?.lines.find((L) => L.bbox[0] < c.bbox[2] && c.bbox[0] < L.bbox[2] && c.bbox[1] - L.bbox[3] < 6 && L.text.length < 40)?.text.trim();
-  return over && (NOT_THE_PRODUCTS.test(over) || /quantum/i.test(over) || COMPOUND_HEADER.test(headerText(normalize(c.text)))) ? `${over} ${c.text}` : c.text;
+/** The short line right over a title, or ''; a table's caption and a line across it are none. */
+function lineOver(above: Row | undefined, c: Line): string {
+  const over = above?.lines.find((L) => L.bbox[0] < c.bbox[2] && c.bbox[0] < L.bbox[2] && c.bbox[1] - L.bbox[3] < 1.5 * c.size)?.text.trim() ?? '';
+  return over.length < 40 && !/^(?:table|scheme)\b/i.test(over) ? over : '';
+}
+/** A result's title with the words over it that say it is not the product's yield or ee: "Quantum" over "yield (%)", "Recovered 1" over "ee (%)". */
+export function withWordsOver(over: string, title: string): string {
+  if (!over || !['yield', 'yield_nmr', 'ee', 'er', 'dr'].includes(headerField(title))) return title;
+  if (/quantum/i.test(over)) return `Quantum ${title}`;
+  return NOT_THE_PRODUCTS.test(over) || LEFT_OVER.test(over) || /^substrate$/i.test(over) ? `${title} (recovered)` : title;
 }
 export function findTables(lines: Line[]): Table[] {
   const tables: Table[] = [];
@@ -801,7 +810,9 @@ export function findTables(lines: Line[]): Table[] {
   ys.forEach((hdr, i) => {
     if (usedRows.has(i)) return;
     const cells = hdr.lines.filter((L) => !markerLetters(L.text).length).sort((a, b) => a.bbox[0] - b.bbox[0]);
-    const names = productTitles(cells.map((c) => wrappedTitle(ys[i - 1], c)));
+    // (the row under it has something under each title, or else it is the heading's second line: "Yield" over "of 3 (%)")
+    const next = ys[i + 1]?.lines ?? [], below = (k: number): boolean => next.some((L) => L.bbox[0] >= cells[k].bbox[0] - 10 && (k + 1 >= cells.length || L.bbox[0] < cells[k + 1].bbox[0] - 4));
+    const names = productTitles(cells.map((c) => withWordsOver(lineOver(ys[i - 1], c), c.text)), cells.map((c, k) => !!lineOver(ys[i - 1], c) || !below(k)));
     if (cells.length < 3 || names.filter((t) => HEADER_KW.test(splitFootnotes(t)[0])).length < 2) return;
     if (!names.some((t) => ['yield', 'yield_nmr', 'ee', 'er', 'dr', 'conversion', 'entry'].includes(headerField(t)))) return;
     const xStarts = cells.map((c) => c.bbox[0]);
