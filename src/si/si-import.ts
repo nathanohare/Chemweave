@@ -849,10 +849,12 @@ function ionCharges(textIn: string, adduct: string): string {
 function foundBefore(text: string): string {
   const masses = [...text.matchAll(/\d[\d.,]*\d/g)].filter((m) => /^\d+\.\d{3,}$/.test(m[0])), word = /\b(?:found|obs(?:d|erved)?|meas(?:ured)?|exp(?!ected)[a-z]*)(?![A-Za-z])/i.exec(text), calc = text.search(/\bcalc/i);
   if (masses.length !== 2 || calc < 0) return '';
-  const own = word && masses.find((m) => /^\s?\(?$/.test(text.slice(m.index + m[0].length, word.index)) && m.index < word.index);
+  // (the first mass after "calcd" is the calculated one, whatever follows it: "calcd 169.1012 (obs. 169.1010)")
+  const calculated = masses.find((m) => m.index > calc);
+  const own = word && masses.find((m) => m !== calculated && m.index < word.index && /^\s?\(?$/.test(text.slice(m.index + m[0].length, word.index)));
   if (word) return own ? own[0] : '';
-  // ("169.1010 calcd, 169.1012": which is which is not said)
-  return masses[0].index < calc && calc < masses[1].index && !/^calc[a-z]*\.?\s?[);,]/i.test(text.slice(calc)) ? masses[0][0] : '';
+  // (only where "calcd" starts a part of its own: in "169.1012 calcd for C13H13, 169.1010" it is the word of the mass before it)
+  return masses[0].index < calc && calc < masses[1].index && /[(,;]\s?$/.test(text.slice(0, calc)) ? masses[0][0] : '';
 }
 
 /** [{ionization, adduct, found}, the calculated m/z as printed, the ion's formula as printed, a charge of two or more as "²+" at its end] from an HRMS sentence. */
@@ -913,7 +915,7 @@ export function parseHrms(textIn: string): [Values, string, string] {
   const a = search(ADDUCT, text);
   // (M• with no charge written is the ion the ionization says: negative EI gives the radical anion)
   if (a) value.adduct = /^(?:M|[[(]\s*M\s*[\])])\s*[•·]$/.test(a[0]) && eiIonization(value.ionization ?? '') ? (negativeIonization(value.ionization ?? '') ? '[M]−•' : '[M]+•') : adductIn(a[0]);
-  const found = search(rx('\\b(?:found|obsd\\.?|observed|measured)\\b\\s?[,:]?\\s?(?:\\[\\d?M[^\\]]*\\]\\d?[+⁺\\-−⁻]?\\s?[,:]?\\s?)?(?:m\\s?/\\s?z)?\\s?[:=]?\\s?(?:\\[\\d?M[^\\]]*\\]\\d?[+⁺\\-−⁻]?\\s?[,:=]?\\s?)?(?P<v>\\d+\\.\\d+)(?![.,]?\\d)', 'i'), text);
+  const found = search(rx('\\b(?:found|obsd\\.?|observed|measured)\\b\\s?[,:]?\\s?(?:\\[\\d?M[^\\]]*\\]\\d?[+⁺\\-−⁻]?\\s?[,:]?\\s?)?(?:m\\s?/\\s?z)?\\s?[:=]?\\s?(?:\\[\\d?M[^\\]]*\\]\\d?[+⁺\\-−⁻]?\\s?[,:=]?\\s?)?(?P<v>\\d+\\.\\d+)(?!,?\\d|\\s?ppm)', 'i'), text);
   const measured = found?.group('v') ?? foundBefore(text);
   if (measured) value.found = measured;
   let calcd = '', formula = '';
@@ -1426,22 +1428,26 @@ const ELUENT = rx('\\d+(?:\\.\\d+)?\\s*%\\s*[A-Za-z][\\w-]*(?:\\s*(?:,|/|in)\\s*
   + '|\\s*(?:\\band|&)\\s*\\d+(?:\\.\\d+)?\\s*%\\s*(?:aq\\.?\\s*)?' + SOLVENT + '(?![\\w-])'
   + '|\\s*(?:\\band|&)\\s*(?:(?:n-|iso-?)?(?:hexanes?|heptanes?|pentane|octane)|cyclohexane|CO2|CO₂|(?:pet(?:roleum)?\\.?\\s)ether|light\\s(?:petroleum|petrol)|[in]-?PrOH|EtOH|MeOH|MeCN|CH3CN|EtOAc|DCM|CH2Cl2|CHCl3|THF|water|H2O|H₂O|ethanol|methanol|isopropanol|(?:2-)?propanol|acetonitrile)(?![\\w-]))*');
 /** An eluent written as solvents and their ratio, "hexane/i-PrOH = 95/5", "hexanes:iPrOH (95:5)", "95:5 hexanes/iPrOH": a whole ratio, with a decimal comma too, and none of a gradient ("95:5 → 60:40") or an er ("97:3 er"). */
-const MIXED = `${SOLVENT}(?:\\s?[/:–-]\\s?${SOLVENT}){1,3}(?![\\w-])`, PARTS = '\\d{1,3}(?:[.,]\\d{1,2})?(?:\\s?[:/]\\s?\\d{1,3}(?:[.,]\\d{1,2})?){1,3}(?![:/.,]?\\d|\\s?(?:[→⟶>]|[–—−-]\\s?\\d{1,3}\\s?[:/]|to\\b|(?:[ed]r|[ed]\\.\\s?r\\.)(?![A-Za-z])))';
-const ELUENT_RATIO = rx(`${MIXED}(?:\\s?\\(v[/:]v\\))?(?:\\s?\\(\\s?${PARTS}\\s?\\)|\\s?[=:,]?\\s?${PARTS})(?:\\s?(?:\\+|with|containing)\\s?\\d+(?:\\.\\d+)?\\s?%\\s?[A-Za-z]\\w*)?|${PARTS}\\s${MIXED}`, '', (m, t) => !/[\d.,:/]$/.test(t.slice(0, m.index)));
+const MIXED = `${SOLVENT}(?:\\s?[/:–-]\\s?${SOLVENT}){1,3}(?![\\w-])`, PARTS = '\\d{1,3}(?:[.,]\\d{1,2})?(?:\\s?[:/]\\s?\\d{1,3}(?:[.,]\\d{1,2})?){1,3}(?![:/.,]?\\d|\\s?(?:nm\\b|[→⟶>]|[–—−-]\\s?\\d{1,3}\\s?[:/]|to\\b|(?:[ed]r|[ed]\\.\\s?r\\.)(?![A-Za-z])))';
+const ADDITIVE = '\\d+(?:\\.\\d+)?\\s?%\\s?(?:aq\\.?\\s)?[A-Za-z]\\w*(?:\\sacid)?';
+const ELUENT_RATIO = rx(`${MIXED}(?:\\s?\\(v[/:]v\\))?(?:\\s?\\(\\s?${PARTS}(?:,?\\s?v[/:]v(?:[/:]v)?)?\\s?\\)|\\s?[=:]?\\s?${PARTS})(?:\\s?(?:\\+|with|containing)\\s?${ADDITIVE}|\\s?\\(\\s?${ADDITIVE}\\s?\\))?|${PARTS}\\s${MIXED}`, '',
+  (m, t) => !/(?:[\w.,:/]|(?:^|[^A-Za-z])(?:[ed]r|[ed]\.\s?r\.)\s?[=:]?\s?)$/.test(t.slice(Math.max(0, m.index - 10), m.index)));
 /** Where a purification or a TLC starts in a text about an ee: its eluent is not the chromatogram's. */
-const PURIFYING = /\b(?:purif|flash|silica|recryst|TLC|R_?f\b)/i;
+const PURIFYING = /\b(?:purif|flash|silica|SiO|(?:re)?crystalli[sz]|column\schromatogr|elut(?:ing|ed)|eluent\sfor|TLC|R_?f\b)/i;
 
 /** A whole printed number, whatever its points and commas: a pattern that stops at the comma of "10,876" reads 10. `plainNumber` says what it is. */
 const NUMBER = '\\d+(?:[.,]\\d+)*';
+/** Whether a match is not the rest of a number before it (guards such a pattern, which would try every start of a long list too). */
+const startsNumber = (m: RegExpExecArray, t: string): boolean => !/\d[.,]?$/.test(t.slice(Math.max(0, m.index - 2), m.index));
 /** Such a number with a point, where a comma can only be a decimal one (a retention time, a flow rate): "10,876" as 10.876; '' for "1.234,5". */
 const plainNumber = (v: string): string => (/^\d+(?:[.,]\d+)?$/.test(v) ? v.replace(',', '.') : '');
 /** A retention time in minutes: one printed in seconds is worked out, "84 s" as 1.4. */
-const minutes = (v: string, unit: string | null): string => (plainNumber(v) && /^s/i.test(unit ?? '') ? String(Number((Number(plainNumber(v)) / 60).toFixed(2))) : plainNumber(v));
+const minutes = (v: string, unit: string | null): string => (plainNumber(v) && /^s/.test(unit ?? '') ? String(Number((Number(plainNumber(v)) / 60).toFixed(2))) : plainNumber(v));
 /** The retention time of the peak `which`, "maj(?:or)?" or "min(?:or)?": "tR (major) = 10.9 min", "10.9 min (major)", "tmajor = 10.9 min". */
 function retention(text: string, which: string): string {
-  const value = `(?P<v>${NUMBER})(?:\\s?(?P<u>s(?:ec)?)(?![A-Za-z]))?`;
+  const value = `(?P<v>${NUMBER})(?:\\s?(?P<u>s(?:ec)?)(?![A-Za-z-]))?`;
   const m = search(rx(`t\\s?_?\\{?R\\}?\\s*\\(?\\s*${which}\\s*\\)?\\s*[=:]?\\s*${value}`, 'i'), text)
-    ?? search(rx(`(?P<v>${NUMBER})\\s*(?P<u>min|s(?:ec)?)\\s*\\(\\s*${which.slice(0, 3)}`, 'i'), text)
+    ?? search(rx(`(?P<v>${NUMBER})(?:\\s*(?=min)|\\s(?=s))(?P<u>min|s(?:ec)?)\\s*\\(\\s*${which.slice(0, 3)}`, 'i', (x, t) => startsNumber(x, t) && !/\d\s{1,3}S\s?\(/.test(x[0])), text)
     ?? search(rx(`\\bt\\s?_?[({]?${which}[)}]?\\s*[=:]\\s*${value}`, 'i'), text);
   return m ? minutes(m.group('v')!, m.group('u')) : '';
 }
@@ -1501,7 +1507,8 @@ function eeOfAnother(text: string, at: number): boolean {
 /** ee or er with how it was measured. */
 export function parseEe(textIn: string): Values {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
-  const text = selectivityText(oneSpace(textIn)), said = methodAside(text);
+  // (two values with no space after the comma are two: "95:5,1 mL/min", "9.1,12.0 min")
+  const text = selectivityText(oneSpace(textIn)).replace(/([:/]\d{1,3}),(?=\d{1,2}(?:\.\d{1,3})?\s?mL)|(\d\.\d{1,4}),(?=\d{1,3}\.\d)/g, '$1$2, '), said = methodAside(text);
   const value: Values = {};
   let m = search(rx('(?P<v>[<≤>≥]?\\s*\\d+(?:\\.\\d+)?)\\s*%\\s*(?:ee\\b|e\\.\\s?e\\.)'), said);
   // (a label with its value before that one has it: "ee = 99% (starting material 95% ee)")
@@ -1538,7 +1545,7 @@ export function parseEe(textIn: string): Values {
   const mixed = from < Infinity ? search(ELUENT_RATIO, text.slice(from).split(PURIFYING, 1)[0]) : null;
   if (mixed && (!elu || mixed[0].includes(strip(elu[0])))) value.eluent = strip(mixed[0]).replace(/(\d),(\d)/g, '$1.$2');
   else if (elu) value.eluent = strip(elu[0]);
-  const flow = plainNumber(search(rx(`(${NUMBER})\\s*mL\\s*/\\s*min`), text)?.group(1) || '');
+  const flow = plainNumber(search(rx(`(${NUMBER})\\s*mL\\s*/\\s*min`, '', startsNumber), text)?.group(1) || '');
   if (flow) value.flow = flow;
   const nm = search(rx('(?:λ\\s*=?\\s*)?(\\d{3})\\s*nm\\b'), text);
   if (nm) value.wavelength = nm.group(1);
