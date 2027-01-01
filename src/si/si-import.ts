@@ -1772,8 +1772,12 @@ function sentencesOf(piece: string): string[] {
   }
   return out;
 }
-/** The sentences after a mass, analysis or CCDC number that give none of its values, "The sample was dried before analysis." */
-const saidAfter = (piece: string): string[] => sentencesOf(piece).slice(1).filter((t) => /[a-z]{3}/.test(t) && !/calc(?!i)|\bfound(?!\sto\b)|m\/z|requires|[[(]M\b|CCDC|\badduct|\bion\b|\banal\b/i.test(t));
+/** The words a sentence with such a value is made of, beside its ions, formulas and numbers. */
+const VALUE_WORDS = new Set("the for and was were with calc calcd calc'd calculated theor theoretical requires required expected found observed obsd measured exact accurate monoisotopic molecular mass masses value ion peak adduct formula anal analysis elemental error tof orbitrap positive negative mode ppm sodium potassium ammonium".split(' '));
+/** How a sentence that gives such a value starts: "Found 120.0572 (1.7 ppm).", "Found: C, 79.90", "Calcd for C8H8O". */
+const VALUE_START = /^(?:(?:Also|And)\s)?(?:[Ff]ound|[Oo]bs(?:erve)?d|[Mm]easured|[Cc]alc(?:ulate|['’])?d?|[Aa]nal)[.\s:,]{1,3}(?:for\s(?=\S*\d)|C[,\s:]{1,2}\d|m\/z|[[(]\d?M|[A-Z][a-z]?_?\{?\d|\d{2,4}\.\d{3})/;
+/** The sentences after a mass, analysis or CCDC number that say anything but its values: "The reaction requires 1.5 equivalents of base.", not "Found 120.0572." */
+const saidAfter = (piece: string): string[] => sentencesOf(piece).slice(1).filter((t) => /[a-z]{3}/.test(t) && !/CCDC/i.test(t) && !VALUE_START.test(t) && (!/\d|[[(]M\b/.test(t) || (t.match(/[A-Za-z'’]*[a-z]{3}[a-z]*/g) ?? []).some((w) => !VALUE_WORDS.has(w.toLowerCase().replace('’', "'")))));
 /** The first words of the next value, left at the end of this one: "The" of "The enantiomeric excess was", "Specific" of "Specific rotation". */
 const LEADS_ON = /([.;]\s?)(?:(?:(?:The|All|Its|Chiral|Specific|Optical|rotation|Analytical|TLC|NMR|HPLC|SFC|GC)\s?){1,4}|\{1H\})$/i;
 /** Whether a sentence, or a part of one up to a semicolon, gives the compound's purity, "Purity 98% by GC", not the ee by another name ("enantiomeric purity") nor retention times. */
