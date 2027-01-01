@@ -148,6 +148,19 @@ describe('Map Atoms where an oxygen changes partners', () => {
     expect(mapped(['C1CCC2OC2C1', 'CO'], ['COC1CCCCC1O'], true)).toEqual({ made: 'C3–O2', broken: 'C3–O2', unmatched: 0 });
   }));
 
+  it('still breaks the bonds to the acyl carbons of a fat as it is saponified, in whatever order it is drawn', arial(() => {
+    // Clayden, Greeves and Warren: Nucleophilic substitution at the carbonyl group: hydroxide adds to the C=O, so glycerol keeps its oxygens
+    // (the carbons of the bonds broken: an acyl carbon and an acetate's have three neighbors each, glycerol's middle one too, its ends two)
+    for (const [from, to] of [
+      [['CC(=O)OCC(OC(C)=O)COC(C)=O', '[OH-]', '[OH-]', '[OH-]'], ['CC(=O)[O-]', 'CC(=O)[O-]', 'OCC(O)CO', 'CC(=O)[O-]']],
+      [['O', 'O', 'O', 'CC(=O)OCC(OC(C)=O)COC(C)=O'], ['OCC(O)CO', 'CC(=O)O', 'CC(=O)O', 'CC(=O)O']],
+    ]) {
+      const got = mapped(from, to, true);
+      expect(got.broken).not.toContain('C2');
+      expect(got.made).not.toContain('C2');
+    }
+  }));
+
   it('moves an acyl group, or an epoxide, to the next oxygen and leaves the carbon chain whole', arial(() => {
     // acyl migration in a glyceride. Source: Fischer, Ber. Dtsch. Chem. Ges. 1920, 53, 1621
     expect(mapped(['CC(=O)OCC(O)CO'], ['CC(=O)OC(CO)CO'])).toEqual({ made: 'C–O', broken: 'C–O', unmatched: 0 });

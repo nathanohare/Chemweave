@@ -139,9 +139,9 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
     // leaving group)
     const large = A.nodes.size * B.nodes.size > MADE_LIMIT || Math.max(A.nodes.size, B.nodes.size) > MADE_SIDE;
     if (large && !cfg.pairs?.length) out.byBonds = (out.byBonds ?? 0) + 1;
-    const mapped = cfg.exact && cfg.pairs ? sameElement(doc, hint) : leastChanged(doc, A, B, hint, new Map(cfg.pairs ?? []));
-    const own = large || (cfg.exact && cfg.pairs) ? mapped : isomersApart(A, B, mapped, new Set(cfg.pairs?.map(([a]) => a)));
     const known = cfg.pairs?.length || large ? null : acylTransfer(A, B, new Map()) ?? acetal(A, B, new Map());
+    const mapped = cfg.exact && cfg.pairs ? sameElement(doc, hint) : leastChanged(doc, A, B, hint, new Map(cfg.pairs ?? []), !!known);
+    const own = large || (cfg.exact && cfg.pairs) ? mapped : isomersApart(A, B, mapped, new Set(cfg.pairs?.map(([a]) => a)));
     const nmap = known ? byHowMade(doc, A, B, own, chemMap(doc, A, B, hint, known)) : own;
     const bmap = matchBonds(A, B, nmap);
     if (opts.arrow !== undefined && !inUse) {
@@ -203,18 +203,24 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
  * structure is laid on whole, as much of it as fits in one piece, so where a C–C bond in its middle breaks (the Cope
  * rearrangement) the largest piece that fits can be the wrong one.
  *
- * Tried only where the pairing breaks a C–C bond and another bond: substitutions, couplings and acyl transfers are right
+ * Tried where the pairing breaks a C–C bond and another bond: most substitutions, couplings and acyl transfers are right
  * already. Another pairing is taken when it makes and breaks fewer bonds, or as many with fewer C–C bonds among them, and
  * never more C–C bonds (with them a fat's transesterification would make glycerol of three methanols). It has to change
  * less when the atoms with more or fewer hydrogens than before are counted too: by the bonds alone a ring-closing
  * metathesis would break one C–C single bond rather than the two C=C bonds.
+ *
+ * Also where two bonds or more break and two or more are made, none of them C–C (`swapped`): the oxygen of methanol can be taken
+ * for that of the epoxide it opens. There, and for an isomer, a pairing that changes as much counting the hydrogens is taken too if
+ * it changes fewer bonds, or for an isomer fewer C–C bonds. Not where the step makes an ester, acid, amide or acetal (`known`):
+ * an ester's C–O bonds on either side of its oxygen cost the same, and acylTransfer says which one breaks;
+ * nor by breaking a P–O or S–O bond, for the same reason.
  *
  * Two kinds of step are told by what they are, and may change more C–C bonds: one molecule made into its isomer (the oxy-Cope
  * rearrangement, where moving the OH changes no C–C bond but more hydrogens), and a metathesis, which breaks and makes whole
  * C=C bonds and leaves every atom its hydrogens (Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., the chapters on
  * sigmatropic reactions and on organometallic chemistry).
  */
-function leastChanged(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: NodeMap): NodeMap {
+function leastChanged(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: NodeMap, known: boolean): NodeMap {
   const own = chemMap(doc, A, B, hint, forced);
   const bonded = (sc: MScene) => new Map([...sc.nodes.keys()].map((k) => [k, Math.round((sc.nbr.get(k) ?? []).reduce((n, v) => n + orderOf(sc, k, v), 0))]));
   const bondedA = bonded(A), bondedB = bonded(B), held = (a: string, b: string) => bondedA.get(a) === bondedB.get(b);
@@ -241,9 +247,7 @@ function leastChanged(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: Nod
   const doubles = [...A.bonds.keys()].filter((k) => double(A, k));
   const exchanged = (c: ReturnType<typeof changes>) => c.broken.length > 1 && c.made.length > 0 && c.all === c.bonds && c.broken.every((k) => double(A, k)) && c.made.every((k) => double(B, k));
   const metathesis = !isomers && doubles.length > 1 && !exchanged(first) && first.broken.some((k) => carbons(A.bonds.get(k)!)) && first.made.some((k) => carbons(B.bonds.get(k)!));
-  // (two bonds or more broken and as many made with no C–C bond among them, a methanol's oxygen taken for the epoxide's it opens:
-  // another pairing counts only if it changes fewer bonds)
-  const swapped = !first.several && first.cc === 0 && first.broken.length > 1 && first.made.length > 1;
+  const swapped = !known && first.cc === 0 && first.broken.length > 1 && first.made.length > 1;
   if (!first.several && !rearranged && !metathesis && !swapped) return own;
   const without = (sc: MScene, ...keys: string[]) => {
     const cut = new MScene(sc.style);
@@ -266,9 +270,9 @@ function leastChanged(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: Nod
   const see = (a: MScene, b: MScene) => {
     if (left-- <= 0) return;
     const c = changes(chemMap(doc, a, b, hint, forced, held));
-    // (as much changed with the hydrogens counted, but fewer bonds and no C–C bond: the alcohol that opens an epoxide keeps its own
-    // O–C bond; or an isomer with as many bonds changed and fewer C–C among them: an acyl group or an epoxide moves to the next oxygen of an unchanged chain)
-    const less = c.all === best.all && ((c.cc === 0 && c.bonds < best.bonds) || (isomers && c.bonds === best.bonds && c.cc < best.cc));
+    if (swapped && !isomers && c.broken.some((k) => oxoBond(doc, k))) return;
+    // (the two ties: fewer bonds and no C–C bond, the alcohol that opens an epoxide keeps its own O–C bond; or an isomer with as many bonds changed and fewer C–C among them: an acyl group or an epoxide moves to the next oxygen of an unchanged chain)
+    const less = c.all === best.all && ((!known && c.cc === 0 && c.bonds < best.bonds) || (isomers && c.bonds === best.bonds && c.cc < best.cc));
     if (less || (c.all < best.all && c.bonds <= first.bonds && (isomers || (c.bonds + c.cc < first.bonds + first.cc && c.cc <= first.cc)))) best = c;
   };
   if (metathesis) {
@@ -277,7 +281,7 @@ function leastChanged(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: Nod
       const c = changes(chemMap(doc, without(A, doubles[i], doubles[j]), B, hint, forced, held));
       if (exchanged(c) && c.all <= first.all) return c.m;
     }
-    if (!first.several && !rearranged && !swapped) return own;
+    if (!first.several && !rearranged) return own;
   }
   // (the two sides in turn, so that a large step has the nearest bonds of both tried)
   for (let i = 0; i < Math.max(cutA.length, cutB.length) && left > 0; i++) {
@@ -303,12 +307,13 @@ const CUT_BUDGET = 1_500_000;
 function byHowMade(doc: Doc, A: MScene, B: MScene, own: NodeMap, made: NodeMap): NodeMap {
   const kept = matchBonds(A, B, made);
   if (kept.size < matchBonds(A, B, own).size) return own;
-  const z = (id: number) => doc.atoms.get(id)?.z ?? 0;
-  for (const k of A.bonds.keys()) {
-    const b = kept.has(k) ? undefined : doc.bonds.get(Number(k));
-    if (b && [[b.a1, b.a2], [b.a2, b.a1]].some(([p, q]) => (z(p) === 15 || z(p) === 16) && z(q) === 8)) return own;
-  }
-  return made;
+  return [...A.bonds.keys()].some((k) => !kept.has(k) && oxoBond(doc, k)) ? own : made;
+}
+
+/** Whether a bond joins P or S to an O, as in a phosphate or a sulfonate. */
+function oxoBond(doc: Doc, key: string): boolean {
+  const b = doc.bonds.get(Number(key)), z = (id: number) => doc.atoms.get(id)?.z ?? 0;
+  return !!b && [[b.a1, b.a2], [b.a2, b.a1]].some(([p, q]) => (z(p) === 15 || z(p) === 16) && z(q) === 8);
 }
 
 /** The pairs chosen by hand whose atoms are still there, each atom in one pair at most. */
