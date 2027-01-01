@@ -29,6 +29,11 @@ describe('a table changed here and by another program', () => {
     a.header_rows = 2; insertRow(b, 0); b.rows[0][0].text = 'Above'; b.header_rows = 0;
     const got = mergeTables(base, a, b);
     expect([got.table.header_rows, got.replaced]).toEqual([3, [other]]);
+    // (the second of them moved to the end there makes no header of the row it went past)
+    const moved = copy(base);
+    moved.header_rows = 0; moved.rows.push(...moved.rows.splice(1, 1)); const ids = (moved.chemweave_ids as { rows: unknown[] }).rows; ids.push(...ids.splice(1, 1));
+    const end = mergeTables(base, a, moved);
+    expect([end.table.header_rows, end.replaced]).toEqual([1, [other]]);
   });
   it('says nothing of a column pasted in both that was aligned and sized only here', () => {
     const base = table(), b = copy(base);

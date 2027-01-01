@@ -474,4 +474,27 @@ describe('text typed on a page with saves of its own, that can’t be saved as t
     caption(w, 'A caption'); await w.mode.saved(w.p); await settle();
     expect([isInFile(w, 'Theirs'), isInFile(w, 'Second one'), isInFile(w, 'A caption')]).toEqual([true, false, true]);
   });
+  it('a crystal structure’s value typed during the save of another change of its page does not go over another program’s value', async () => {
+    const w = await world(), [, page] = box('a crystal structure’s value');
+    await w.go(page(w));
+    plain('.si-xray-value', 'As first saved');
+    await w.mode.saved(w.p); await settle();
+    await w.go(page(w));
+    const release = held(w), print = [...document.querySelectorAll<HTMLLabelElement>('label')].find((x) => x.textContent === 'Print the table')!.querySelector('input')!;
+    print.checked = false; print.dispatchEvent(new Event('change', { bubbles: true }));
+    await w.go({ kind: 'references' });
+    await w.go(page(w));
+    changed(w, 'As first saved');
+    plain('.si-xray-value', TYPED); paused(w);
+    (document.activeElement as HTMLElement).dispatchEvent(new Event('change', { bubbles: true }));
+    release(); await w.mode.saved(w.p); await settle();
+    const file = () => [isInFile(w, 'Theirs'), isInFile(w, TYPED), isInFile(w, '"table": false')];
+    expect(file()).toEqual([true, false, true]);
+    // (typed once more, it replaces the other)
+    await w.go(page(w));
+    plain('.si-xray-value', TYPED);
+    (document.activeElement as HTMLElement).dispatchEvent(new Event('change', { bubbles: true }));
+    await w.mode.saved(w.p); await settle();
+    expect(file()).toEqual([false, true, true]);
+  });
 });

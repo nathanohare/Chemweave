@@ -123,6 +123,8 @@ class Refusals {
       }
     };
   }
+  /** Another program's change to these was found by the save of something else: the saves of them asked for already are refused too. */
+  found(keys: readonly string[], e: ChangedOutsideError): void { for (const k of keys) this.last.set(k, { e, at: ++clock }); }
   private boxes = new WeakSet<Element>();
   /** Whether what is in a box was refused over another program's change, and nothing was typed there since. */
   isRefused(box: Element): boolean { return this.boxes.has(box) && !TYPED_ON.has(box); }
