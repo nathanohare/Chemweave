@@ -20,6 +20,7 @@
 // layout the folder already uses (pyjson.ts). Nothing here is user interface, so it is tested
 // directly (tests/si-project.test.ts).
 
+import { tick } from './asked';
 import { textBlockName } from './front-layout';
 import { sameBytes } from './journal';
 import { cloneJson, copyFloats, dumpPyJson, markFloat, parsePyJson } from './pyjson';
@@ -921,11 +922,44 @@ export class SiProject {
   /** `took`: called when `data` got something of the file's (a change made by another program), before it is saved; also when it is not saved, because both changed one thing (`data` is then what the file has). */
   private async writeJson(rel: string, data: Json | Json[] | SiLock, took?: (was: unknown, now: unknown) => void): Promise<void> {
     if (!isWatched(rel)) { await this.folder.writeText(rel, dumpPyJson(data)); return; }
-    await this.takeOutsideChange(rel, data as Json | Json[], took);
+    const came = await this.takeOutsideChange(rel, data as Json | Json[], took);
     const written = JSON.stringify(data);
     await this.folder.writeText(rel, dumpPyJson(data));
     this.known.set(rel, written);
     this.told.delete(rel);
+    // (what is asked for before the page shows it was asked for without having seen it: outsideShown)
+    if (came) { this.cameIn.set(rel, [...(this.cameIn.get(rel) ?? []), { ...came, at: Infinity }].slice(-20)); this.outside = true; }
+  }
+
+  /** Watched files → the changes of another program that came in with a save of something else, and when the page showed them (tick; Infinity: not yet): a save asked for before that would go over one unseen. */
+  private cameIn = new Map<string, { was: string; now: string; at: number }[]>();
+  /** When the save being started was asked for, or what it saves was typed (tick), if that is known (Infinity: whoever typed it was told of what came in). */
+  private asked: number | null = null;
+  /**
+   * Start a save that was asked for then. Only for what `save` does before it first waits for something (another save can start while it waits):
+   * a method that waits before it writes reads `asked` first, and starts the write with it again.
+   */
+  askedAt<T>(at: number | null, save: () => T): T {
+    const was = this.asked;
+    this.asked = at;
+    try { return save(); } finally { this.asked = was; }
+  }
+  /**
+   * `data` was asked to be saved before another program's change to the same thing in the file came in: the file is then known as it was without
+   * that change, so the save is refused, and the next ones until the person is told, as when the change is found by this save.
+   */
+  private knownUnseen(rel: string, data: Json | Json[], known: string, at: number | null): string {
+    const came = this.cameIn.get(rel);
+    if (at === null || !came) return known;
+    const over = (from: unknown, to: string, back: string): boolean => takeOutside(JSON.parse(to), from, JSON.parse(back), { orders: ORDERS, mine: MINE, rows: ROWS }).clashes.length > 0;
+    const unseen = came.filter((c) => c.at > at && over(cloneJson(data), c.now, c.was));
+    if (!unseen.length) return known;
+    const was: unknown = JSON.parse(known);
+    // (the newest first; what was saved here since stays)
+    for (const c of [...unseen].reverse()) over(was, c.now, c.was);
+    this.cameIn.set(rel, came.filter((c) => !unseen.includes(c)));
+    this.known.set(rel, JSON.stringify(was));
+    return JSON.stringify(was);
   }
 
   /** Files watched for changes by another program (isWatched) → what they held when last read or saved here. */
@@ -941,6 +975,8 @@ export class SiProject {
   /** Whether something another program changed was put in memory since this was last asked (the page may show it otherwise). */
   private outside = false;
   tookOutside(): boolean { const was = this.outside; this.outside = false; return was; }
+  /** The page is drawn with what is in memory now: what is typed from here on was typed with that program's changes in view. */
+  outsideShown(): void { for (const l of this.cameIn.values()) for (const c of l) if (c.at === Infinity) c.at = tick(); }
 
   /**
    * A file about to be saved that another program changed since it was read here: what only that
@@ -950,13 +986,15 @@ export class SiProject {
    * was read as (`known`) stays from before: a caller that puts the old value back in memory after
    * the refusal doesn't undo theirs with it.
    */
-  private async takeOutsideChange(rel: string, data: Json | Json[], took?: (was: unknown, now: unknown) => void): Promise<void> {
-    const known = this.known.get(rel) ?? (this.absent.has(rel) ? '[]' : undefined);
+  private async takeOutsideChange(rel: string, data: Json | Json[], took?: (was: unknown, now: unknown) => void): Promise<{ was: string; now: string } | undefined> {
+    const at = this.asked;
+    let known = this.known.get(rel) ?? (this.absent.has(rel) ? '[]' : undefined);
     if (known === undefined) return;
     const text = await this.folder.readText(rel);
     if (text === null && !this.known.has(rel)) return;
     // (gone: saved whole, as it is here, and said)
     if (text === null) { this.writtenAgain(rel); return; }
+    known = this.knownUnseen(rel, data, known, at);
     const told = this.told.get(rel) ?? new Map<string, string>();
     let now: unknown;
     try { now = parsePyJson(text); } catch { /* (undefined) */ }
@@ -974,9 +1012,10 @@ export class SiProject {
     if (JSON.stringify(now) === known) return;
     if (rel === PROJECT_FILE) this.checkFormat((now as Json).format_version);
     for (const x of [was, now]) this.clean(rel, x);
+    const came = { was: JSON.stringify(was), now: JSON.stringify(now) };
     const got = takeOutside(was, data, now, { orders: ORDERS, mine: MINE, rows: ROWS, told: (name, theirs) => told.get(name) === (JSON.stringify(theirs) ?? '') });
     if (got.took || got.clashes.length) this.outside = true;
-    if (!got.clashes.length) { if (got.took) took?.(was, now); return; }
+    if (!got.clashes.length) { if (!got.took) return; took?.(was, now); return came; }
     replaceContents(data, now);
     took?.(was, now);
     this.refused.set(rel, { data, now: JSON.stringify(now), known });
@@ -1258,7 +1297,8 @@ export class SiProject {
   /** `going`: called as the settings are taken to be written; a change made after that isn't in this save. */
   async saveSettings(going?: () => void, taking?: () => (theirs: Json, file: Json) => void): Promise<void> {
     this.checkWritable();
-    await this.writeSettings(await this.treeToSave(), going, taking);
+    const at = this.asked, tree = await this.treeToSave();
+    await this.askedAt(at, () => this.writeSettings(tree, going, taking));
   }
 
   /**
@@ -2174,12 +2214,13 @@ export class SiProject {
       return next;
     };
     if (owner === 'general') {
-      const data = await this.frontDataToChange();
+      const at = this.asked, data = await this.frontDataToChange();
       data.figures = update(data.figures);
-      await this.writeJson('front/front.json', data);
+      await this.askedAt(at, () => this.writeJson('front/front.json', data));
       return;
     }
-    await this.exclusive(() => this.saveSectionFigures(owner, update(owner.data.figures)));
+    const at = this.asked;
+    await this.exclusive(() => this.askedAt(at, () => this.saveSectionFigures(owner, update(owner.data.figures))));
   }
 
   /**

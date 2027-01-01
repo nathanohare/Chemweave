@@ -605,7 +605,7 @@ Most of the commands here are in **Chemistry ▸ Reactions and Schemes**. The cl
 
 The numbers sit in small rounded boxes beside the atoms: ChemDraw's gray outlines, each number in its own light color, or a custom format, set with **Map Number Format…** (fill color or pattern, outline color and width, number color, bold, rounded corners, shadow) and used for every box. The style is saved with the drawing, so it opens the same on another computer; the last look you chose is the default for new drawings. They save as atom numbers, which ChemDraw shows without the box.
 
-You can also color each atom and its partner the same, and mark bonds made in green and broken in red (a bond one step makes and a later one breaks is red); atom numbers and highlights you put on yourself are left alone. Mapping every step numbers from 1 again, so map numbers a structure outside the scheme had (from a pasted mapped SMILES, say) are taken off. Where the chemistry allows more than one answer (which oxygen ends up in the water of an esterification), pair the atoms by hand in **Animate Reaction**'s pairing editor and map again. **Copy Reaction as SMILES** and **as RXN** carry the map numbers (`[CH3:1]`), and a mapped reaction SMILES or RXN file pasted in shows its numbers. **Clear Atom Map** takes the map off the selected structures or the whole drawing.
+You can also color each atom and its partner the same, and mark bonds made in green and broken in red (a bond one step makes and a later one breaks is red); of a part the products leave out, such as a Boc group, only the bond that held it is marked; atom numbers and highlights you put on yourself are left alone. Mapping every step numbers from 1 again, so map numbers a structure outside the scheme had (from a pasted mapped SMILES, say) are taken off. Where the chemistry allows more than one answer (which oxygen ends up in the water of an esterification), pair the atoms by hand in **Animate Reaction**'s pairing editor and map again. **Copy Reaction as SMILES** and **as RXN** carry the map numbers (`[CH3:1]`), and a mapped reaction SMILES or RXN file pasted in shows its numbers. **Clear Atom Map** takes the map off the selected structures or the whole drawing.
 
 ### Lab Calculator
 
@@ -1010,6 +1010,7 @@ Peaks on the predicted spectrum carry labels. In **Settings ▸ NMR Prediction**
 
 - how many predicted signals were found, and whether the integrals add up to the structure's hydrogens (a peak with no integral counts as 0 H, and is named);
 - peaks with no match in the structure, named when they sit on the solvent's residual or water peak, or a shift in a table you imported into the Knowledge Base (such as your copy of a published impurity table);
+- a second ¹³C peak taken for two carbons drawn alike, such as the two CH₃ of an isopropyl group near a stereocenter, of a (CH₃)₂C=CH group or on an amide's N;
 - peaks further from their prediction than the expected error allows;
 - predicted signals with no peak (OH and NH are only noted, since they exchange);
 - multiplicities or coupling constants that differ from the prediction.

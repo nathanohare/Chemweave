@@ -156,6 +156,11 @@ export function officeProblems(bytes, where, extra = new Set(), depth = 4, limit
   for (const [name, data] of Object.entries(files)) {
     const part = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
     if (PICTURE.test(name)) out.push(...insideProblems(part, kindOf(part), `${where}!${name}`, extra, depth - 1, limit));
+    // (an object another program put in, with an Office file whole inside it)
+    if (/\.(bin|ole)$/i.test(name)) {
+      const from = part.indexOf('PK\x03\x04', 0, 'latin1'), end = part.lastIndexOf('PK\x05\x06', undefined, 'latin1');
+      if (from >= 0 && end > from && depth > 0) out.push(...officeProblems(part.subarray(from, end + 22), `${where}!${name}`, extra, depth - 1, limit));
+    }
     if (OFFICE.test(name) && depth > 0) out.push(...officeProblems(data, `${where}!${name}`, extra, depth - 1, limit));
     if (!/\.(xml|rels)$/i.test(name)) continue;
     const xml = strFromU8(data);
@@ -163,7 +168,7 @@ export function officeProblems(bytes, where, extra = new Set(), depth = 4, limit
     if (/^docProps\/(core|app)\.xml$|^meta\.xml$/i.test(name)) {
       for (const m of xml.matchAll(/<((?:dc:creator|cp:lastModifiedBy|Company|Manager|meta:initial-creator))>([^<]+)</g)) {
         if (PROGRAM_CREATORS.test(m[2].trim())) continue;
-        out.push(`${where}!${name}: ${m[1]} is filled in ("${m[2].slice(0, 2)}…"); leave a committed file's author and company empty`);
+        out.push(`${where}!${name}: ${m[1]} is filled in (${shown(m[2], extra) === m[2] ? `"${m[2].slice(0, 2)}…"` : 'it has a private word in it'}); leave a committed file's author and company empty`);
       }
     }
   }

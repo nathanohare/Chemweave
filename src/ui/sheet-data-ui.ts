@@ -15,7 +15,7 @@ import { spillText, type SpillHit } from '../sheet/spill-guard';
 import { Range, fitsOnSheet, rangeName, colName, cellName, typedRange, parseCellRef, keyOf, rowOf, colOf, inRange, MAX_ROWS, MAX_COLS } from '../sheet/refs';
 import {
   foundAreas, FindOptions, findCells, findMatcher, replaceCell, searchedText, goToSpecial, SpecialKind, SpecialOptions, fillSeries, SeriesOptions,
-  unmatchedCriterion, PasteSpecialOptions, PasteWhat, PasteOp, splitText, SplitOptions, textToColumns, splitLines, textToColumnsMerge, textToColumnsRange, textToColumnsOverwrites, removeDuplicates, advancedRows, applyAdvancedFilter, copyUnderMerge, extractCovers, extractChanged, extractsReplaced, showAllRows, SORT_MERGED,
+  unmatchedCriterion, PasteSpecialOptions, PasteWhat, PasteOp, splitText, SplitOptions, textToColumns, splitLines, textToColumnsMerge, textToColumnsRange, textToColumnsOverwrites, removeDuplicates, advancedRows, applyAdvancedFilter, copyUnderMerge, extractCovers, extractChanged, extractsReplaced, showAllRows, aboveTable, SORT_ABOVE, SORT_MERGED,
 } from '../sheet/data-tools';
 import { flashFill } from '../sheet/flash-fill';
 import { SHEET_REASONS } from '../sheet/can-run';
@@ -860,7 +860,7 @@ export class SheetData {
     v.commitEdit();
     if (v.editing) return; // (refused by its cell's rule: the alert is answered first)
     const t = this.host.table();
-    if (!t) { this.host.flash(SHEET_REASONS['custom-sort']); return; }
+    if (!t) { this.host.flash(aboveTable(s, v.sel.range) ? SORT_ABOVE : SHEET_REASONS['custom-sort'], 8000); return; }
     if (t.data.r2 < t.data.r1) { this.host.flash('There are no rows of data to sort.'); return; }
     const all: Range = { ...t.data, r1: t.header ?? t.data.r1 };
     const w = windowOf('Sort', 'sd-sort', 'Sort', () => whyAway(this.host, s));
