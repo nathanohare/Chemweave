@@ -44,7 +44,7 @@ export interface Reference {
   pages: string;
   doi: string;
   url: string;
-  /** A book's publisher, or a thesis's university. */
+  /** A book's or a report's publisher, a thesis's university, or a patent's number. */
   publisher: string;
   note: string;
   /** The bibliography's text for this reference typed over the automatic one (plain text). */
@@ -893,8 +893,16 @@ function delatexAddress(text: string): string {
   return t.replace(/\\(text[a-z]+)(?:\{\})?/g, (m, k: string) => (Object.hasOwn(LATEX_NAMED, k) ? LATEX_NAMED[k] : m)).replace(/\\([%_#$&~{}])|[{}]/g, (_m, c?: string) => c ?? '').trim();
 }
 
-/** The longest text a @string may stand for: each can hold others, twice over. */
-const LONGEST_STRING = 2000;
+/** The longest text a @string may stand for, and the longest value joined of several parts: each @string can hold others, twice over. */
+const LONGEST_STRING = 2000, LONGEST_JOINED = 100_000;
+/** A value's parts as one text, no longer than LONGEST_JOINED where there are several. */
+function cut(parts: readonly string[]): string {
+  if (parts.length === 1) return parts[0];
+  const out: string[] = [];
+  let length = 0;
+  for (const p of parts) { if ((length += p.length) > LONGEST_JOINED) break; out.push(p); }
+  return out.join('');
+}
 
 /**
  * The fields of one BibTeX entry's body ("key, author = {…}, year = 2010"), names in lower case. A value may be parts joined
@@ -927,7 +935,8 @@ function bibtexFields(body: string, strings: ReadonlyMap<string, string>, keyed 
         i = j + 1;
       } else {
         let j = i;
-        while (j < n && body[j] !== ',' && body[j] !== '\n' && body[j] !== '#') j++;
+        // (a # in a bare web address is the address's)
+        while (j < n && body[j] !== ',' && body[j] !== '\n' && (body[j] !== '#' || body.slice(i, j).includes('/'))) j++;
         const own = body.slice(i, j).trim();
         parts.push(strings.get(own.toLowerCase()) ?? own);
         i = j;
@@ -937,7 +946,7 @@ function bibtexFields(body: string, strings: ReadonlyMap<string, string>, keyed 
       more = body[k] === '#';
       if (more) { k++; while (k < n && /\s/.test(body[k])) k++; i = k; }
     }
-    fields[key] = parts.join('').replace(/\s+/g, ' ').trim();
+    fields[key] = cut(parts).replace(/\s+/g, ' ').trim();
     const comma = body.indexOf(',', i);
     if (comma < 0) break;
     i = comma + 1;
@@ -979,14 +988,16 @@ function bibtexNames(field: string): string[] {
   return names;
 }
 
-/** "Gregory R. Fulmer" → "Fulmer, Gregory R." (a name with a comma, or of one word, is kept). As BibTeX parts names, a family name starts at its "van" or "de la": "Johannes van der Waals". */
+/** "Ann B. Example" → "Example, Ann B." (a name with a comma, or of one word, is kept). As BibTeX parts names, a family name starts at its "van" or "de la": "Johannes van der Waals". */
 function flipName(name: string): string {
   const n = name.trim();
   if (n.includes(',') || !n.includes(' ')) return n;
   const words = n.split(' ');
   // ("Jr." after a name without a comma is no family name: "John Smith Jr." → "Smith, John, Jr.")
   const suffix = words.length > 2 && NAME_SUFFIX.test(words[words.length - 1]) ? `, ${words.pop()}` : '';
-  const von = words.findIndex((w, i) => i > 0 && i < words.length - 1 && /^\p{Ll}[^.]*$/u.test(w) && !/^(?:of|for|and)$/.test(w));
+  const von = words.findIndex((w, i) => i > 0 && i < words.length - 1 && /^\p{Ll}[^.]*$/u.test(w) && !/^(?:of|for|and)$/.test(w)
+    // ("Maria del Carmen Example" has two given names)
+    && !(w === 'del' && i < words.length - 2));
   const k = von > 0 ? von : words.length - 1;
   return `${words.slice(k).join(' ')}, ${words.slice(0, k).join(' ')}${suffix}`;
 }
@@ -994,10 +1005,14 @@ function flipName(name: string): string {
 /** The kinds of BibTeX entry with a kind of reference of their own. */
 const BIBTEX_TYPES: Record<string, RefType> = { article: 'article', book: 'book', inbook: 'chapter', incollection: 'chapter', phdthesis: 'thesis', mastersthesis: 'thesis', thesis: 'thesis', online: 'web', misc: 'misc' };
 
-/** The DOI in a doi.org address given as the web address alone; '' for any other address. */
-const doiInUrl = (url: string): string => (/^(?:https?:\/\/)?(?:dx\.)?doi\.org\/10\./i.test(url) ? url : '');
-/** When a web page was read, as its note: "(accessed 2021-03-04)". */
-const accessed = (type: RefType, date: string): string => (date && (type === 'web' || type === 'misc') ? `(accessed ${date})` : '');
+/** The DOI in a doi.org address given as the web address alone; '' for any other address, or one with more in it than a DOI. */
+const doiInUrl = (url: string): string => (/^(?:https?:\/\/)?(?:dx\.)?doi\.org\/10\.\d{4,9}\/[^\s,?#%]+$/i.test(url) ? url : '');
+/** Whether the bibliography prints a reference's web address: a page's, and that of a program or report with neither a journal nor a DOI. */
+const addressShown = (r: Reference): boolean => !!r.url && (r.type === 'web' || (r.type === 'misc' && !r.journal && !r.doi));
+/** The reference with the day its web address was read as its note, "(accessed 2021-03-04)", where the bibliography prints the address and there is no other note. */
+function withAccessed(r: Reference, date: string): Reference {
+  return !r.note && /^\d{4}(?:-\d{1,2}){0,2}$/.test(date) && addressShown(r) ? { ...r, note: `(accessed ${date})` } : r;
+}
 
 /** References from a BibTeX file (exported from Zotero, EndNote, Mendeley or a journal). */
 export function parseBibtex(text: string): Reference[] {
@@ -1032,13 +1047,13 @@ export function parseBibtex(text: string): Reference[] {
     const authors = bibtexNames(e.author ?? '');
     // (\url{…} under howpublished is a page's address; what else stands there isn't)
     const url = delatexAddress(e.url || (/^\s*(?:\\url\s*\{|https?:\/\/)\S*$/.test(e.howpublished ?? '') ? e.howpublished : ''));
-    refs.push(cleanRef({
+    refs.push(withAccessed(cleanRef({
       type, authors, title: untagged(delatex(e.title ?? '')),
       journal: untagged(delatex(e.journal || e.journaltitle || e.booktitle || '')),
       year: delatex(e.year || (e.date ?? '').slice(0, 4)),
       volume: delatex(e.volume ?? ''), issue: kind === 'patent' ? '' : delatex(e.number ?? ''), pages: delatex(e.pages || e.eid || e['article-number'] || e.articleno || ''), doi: delatexAddress(e.doi ?? '') || doiInUrl(url), url,
-      publisher: untagged(delatex((kind === 'patent' ? e.number : '') || e.publisher || e.school || e.institution || '')), note: plainTitle(delatex(e.note ?? '')) || accessed(type, delatex(e.urldate ?? '')),
-    }));
+      publisher: untagged(delatex((kind === 'patent' ? e.number : '') || e.publisher || e.school || e.institution || '')), note: plainTitle(delatex(e.note ?? '')),
+    }), delatex(e.urldate ?? '')));
   }
   return refs;
 }
@@ -1054,14 +1069,14 @@ function risRef({ tags: e, AU }: RisEntry): Reference {
   // (an end page alone is the page: no dash with nothing before it)
   // (C7 is an article's number, where it has no pages)
   const pages = e.SP && e.EP ? `${e.SP}–${e.EP}` : e.SP || e.EP || (type === 'article' ? e.C7 : '') || '';
-  return cleanRef({
+  return withAccessed(cleanRef({
     type, authors: AU.map(untagged).map(risAuthor), title: untagged(e.TI || e.T1 || ''),
     journal: untagged(e.J2 || e.JO || e.JA || e.T2 || e.JF || ''),
     year: (e.PY || e.Y1 || e.DA || '').slice(0, 4), volume: e.VL ?? '', issue: e.IS ?? '', pages,
     doi: e.DO || doiInUrl(e.UR ?? ''), url: e.UR ?? '', publisher: untagged(e.PB ?? ''),
-    // (Y2 is the day a page was read: "2021/03/04/")
-    note: plainTitle(e.N1 ?? '') || accessed(type, (e.Y2 ?? '').split('/').filter(Boolean).slice(0, 3).join('-')),
-  });
+    // (Y2 is the day a page was read, "2021/03/04/", but a conference's own date)
+    note: plainTitle(e.N1 ?? ''),
+  }), e.TY === 'CONF' ? '' : (e.Y2 ?? '').split('/').filter(Boolean).slice(0, 3).join('-'));
 }
 
 /** References from a RIS file (EndNote, Zotero, a publisher's "Export citation"). */
@@ -1535,19 +1550,20 @@ export function formatReference(r: Reference, style?: CiteStyle | CiteFormat): P
   const who = authorList(r.authors, f);
   if (who) put(who + (dot ? (who.endsWith('.') ? ' ' : '. ') : ', '));
   const title = noStop(r.title);
+  const bookVolume = r.volume.replace(/^vol(?:ume|\.)?\s?(?=\d)/i, '');
   const pub = [r.publisher, r.year].filter(Boolean).join(', ');
   const pubText = !pub ? '' : f.yearAt === 'end' ? ` (${pub})` : dot ? `; ${pub}` : `, ${pub}`;
   switch (r.type) {
     case 'book':
       if (title) put(title, { italic: true });
       put(pubText);
-      if (r.volume) put(dot ? `; Vol. ${r.volume}` : `, vol. ${r.volume}`);
+      if (r.volume) put(dot ? `; Vol. ${bookVolume}` : `, vol. ${bookVolume}`);
       break;
     case 'chapter':
       if (f.title && title) put(titled(title, sep));
       if (r.journal) { put(dot ? 'In ' : 'in '); put(noStop(r.journal), { italic: true }); }
       put(pubText);
-      if (r.volume) put(dot ? `; Vol. ${r.volume}` : `, vol. ${r.volume}`);
+      if (r.volume) put(dot ? `; Vol. ${bookVolume}` : `, vol. ${bookVolume}`);
       if (r.pages) put(dot ? `${r.volume ? ', ' : '; '}pp ${r.pages}` : `, pp. ${r.pages}`);
       break;
     case 'thesis':
@@ -1564,7 +1580,8 @@ export function formatReference(r: Reference, style?: CiteStyle | CiteFormat): P
       else if (!f.title && title) put(title);
       // (a report, a patent or a program has no journal: who published it, or the patent's number, and the year come next)
       const source = r.type === 'misc' && !r.journal ? r.publisher : '';
-      if (!r.journal && !f.title && title && (source || r.year)) put(sep);
+      const apart = (): string => { const last = out[out.length - 1]?.text ?? ''; return !last ? '' : /[.,;?!]”?\s*$/.test(last) ? ' ' : sep; };
+      if (!r.journal && !f.title && title && (source || r.year)) put(apart());
       put(source);
       let pages = r.pages;
       const articleNo = !!pages && !pages.includes('–');
@@ -1586,16 +1603,16 @@ export function formatReference(r: Reference, style?: CiteStyle | CiteFormat): P
         volume(after);
         year(r.volume ? ' (' : after);
         if (r.year && r.volume) put(')');
-        if (pages) put(`${r.volume || r.year ? ' ' : ''}${pages}`);
+        if (pages) put(`${r.volume || r.year ? ' ' : source ? ', ' : ''}${pages}`);
       } else {
         volume(after);
         if (pages) put(`, ${pages}`);
         year(' (');
         if (r.year) put(')');
       }
-      if (r.doi && (f.doi === 'always' || (f.doi === 'no-pages' && !pages))) put(`${r.journal || r.year || r.volume ? f.doiSep : ''}${doiAs(r.doi, f)}`);
+      if (r.doi && (f.doi === 'always' || (f.doi === 'no-pages' && !pages))) put(`${r.journal || r.year || r.volume || source ? f.doiSep : apart()}${doiAs(r.doi, f)}`);
       // (and a page on the web that has neither a journal nor a DOI, its address)
-      if (r.type === 'misc' && !r.journal && !r.doi && r.url) put(`${sep}${r.url}`);
+      if (addressShown(r) && !r.note.includes(r.url)) put(`${apart()}${r.url}`);
     }
   }
   return finishNote(trimComma(out), r);
