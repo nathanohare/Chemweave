@@ -967,8 +967,14 @@ export function frameFields(f: Frame, styles: Record<Placeholder, TextBase>): Pi
 /** A text box's own margins and alignment in its box, without where its text is. */
 const boxTextOf = (c: Caption): BoxText | undefined => c.inBox && (({ dy: _d, ...rest }) => rest)(c.inBox);
 
-/** Which way a placeholder's text runs in its new box: its own where its slide gave it one (ownDir), else as its layout has it now (its box is then turned with it). */
+/** Which way a placeholder's text runs in its new box: its own where its slide gave it one (ownDir), else as its layout has it now (its box is then rotated with it). */
 const wayIn = (c: Caption, now: string | undefined): string | undefined => (c.ownDir ? c.dir : now);
+
+/**
+ * The same in Slide Master view, where the boxes are a layout's own and have no `ownDir`: a layout's
+ * box follows the master's only where it ran the way the master's box did.
+ */
+const wayInMaster = (c: Caption, was: string | undefined, now: string | undefined): string | undefined => (c.dir === dirOf(was) ? now : c.dir);
 
 /** The frame a placeholder standing in `from` goes to, with what it was given on its slide: text lined up otherwise, and its own margins and alignment in the box. */
 function frameFor(c: Caption, from: Frame, to: Frame): Frame {
@@ -978,6 +984,9 @@ function frameFor(c: Caption, from: Frame, to: Frame): Frame {
 
 /** The fields that take a placeholder out of the direction its old layout gave it, where the new one has text run across and its slide gave it none of its own. */
 const straight = (c: Caption, now: string | undefined): Partial<Caption> => (c.dir && !c.ownDir && !dirOf(now) ? { rot: undefined, dir: undefined } : {});
+
+/** The same for a layout's box following the master's, which has no `ownDir` to go by. */
+const straightMaster = (c: Caption, was: string | undefined, now: string | undefined): Partial<Caption> => (c.dir && dirOf(was) === c.dir && !dirOf(now) ? { rot: undefined, dir: undefined } : {});
 
 /** A placeholder put in a frame, as Doc.updateCaption takes it: only what isn't so already. */
 const newFields = (c: Caption, patch: Partial<Caption>): Partial<Caption> =>
@@ -2758,10 +2767,8 @@ export class Deck {
     for (const [k, f] of frames.entries()) {
       const c = filled.get(k);
       const own = c && was ? boxTextOf(c) : undefined;
-      // (its text runs as the new layout has it, or, where the slide gave it another direction than the old one's, as it did)
-      const kin = c ? texts.filter((x) => x.ph === c.ph) : [], own0 = was?.layout === layout && places === stood && stood[k].ph === c?.ph ? stood[k] : undefined;
-      const from = c && (own0 ?? kin.find((x) => inFrame(c, x, oldStyles[x.ph])) ?? kin.find((x) => dirOf(x.vert) === c.dir) ?? kin[0]);
-      const vert = c ? wayIn(c, from ? f.vert : c.ownDir ? c.dir : f.vert) : f.vert;
+      // (its text runs as the new layout has it, or, where the slide gave it a direction of its own, as it did)
+      const vert = c ? wayIn(c, f.vert) : f.vert;
       const fields = { ...(c?.dir ? { rot: undefined, dir: undefined } : {}), ...frameFields({ ...f, vert, ...(own && !texts.some((x) => x.ph === c!.ph && sameData(x.text, own)) ? { text: own } : {}) }, styles) };
       if (c) {
         if (c.ph !== f.ph && isEmptyText(c)) { d.updateCaption(c.id, { ...fields, ...startFields(master, layout, f.ph) }); continue; }
@@ -4122,7 +4129,7 @@ export class Deck {
             if (ob && nb) {
               const o = at(ob);
               if ((c.rot ?? 0) === quarterOf(c.dir) && Math.abs(r.x1 - o.x1) + Math.abs(r.y1 - o.y1) + Math.abs(r.x2 - o.x2) + Math.abs(r.y2 - o.y2) < 0.5) {
-                Object.assign(patch, straight(c, nb.vert), frameFields({ ...nf!, justify: c.justify, vert: wayIn(c, nb.vert) }, newBase));
+                Object.assign(patch, straightMaster(c, ob.vert, nb.vert), frameFields({ ...nf!, justify: c.justify, vert: wayInMaster(c, ob.vert, nb.vert) }, newBase));
                 delete patch.justify;
               }
             }

@@ -1239,7 +1239,7 @@ export interface Caption {
   /**
    * Slides: this placeholder's text direction (`dir`) was given to it on its slide, by Text Direction
    * or by the file (a `vert` of its own, ECMA-376 21.1.2.1.1 bodyPr), and is not its layout's. It
-   * keeps the direction through a change of layout or master, and a layout with no such box at all.
+   * keeps the direction through a change of layout or master, and through a layout with no such box.
    */
   ownDir?: boolean;
   /**

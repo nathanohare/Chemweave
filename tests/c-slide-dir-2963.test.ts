@@ -5,7 +5,7 @@
 // built in the tests themselves, written by this program and read back again (ECMA-376 Part 1,
 // 19.3.1.36 ph and 21.1.2.1.1 bodyPr, named beside each test). Nothing in them was made by PowerPoint.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { strFromU8, unzipSync } from 'fflate';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { Doc, type Caption } from '../src/model';
 import { Deck } from '../src/deck/deck';
 import { Editor } from '../src/editor/editor';
@@ -139,6 +139,22 @@ describe('PowerPoint files say which direction is the placeholder’s own', () =
     expect(bodyPr(across)).toContain('vert="horz"');
   });
 
+  it('leaves vert out of a plain text box', async () => {
+    const host = new Doc();
+    host.bulk(() => host.addCaption({ x: 30, y: 30, runs: [{ text: 'A note' }] }));
+    const plain = await write(host, Deck.blank(new Doc()).master, 'blank');
+    expect(bodyPr(plain)).not.toContain('vert=');
+  });
+
+  it('writes vert on a plain text box whose text runs down', async () => {
+    const { host } = start();
+    host.bulk(() => host.addCaption({ x: 30, y: 30, runs: [{ text: 'A note' }] }));
+    const c = [...host.captions.values()][0];
+    setDir(host, 'vert', c);
+    const down = await write(host, Deck.blank(new Doc()).master, 'blank');
+    expect(bodyPr(down)).toContain('vert="vert"');
+  });
+
   it('reads a direction on the slide itself as the placeholder’s own, and the layout’s as not', async () => {
     const { host, d } = slideWithTitle();
     layoutDown(host, d);
@@ -158,5 +174,50 @@ describe('PowerPoint files say which direction is the placeholder’s own', () =
     kept.restoreContents(plain.slides[0].contents);
     expect(title(kept).dir).toBe('vert');
     expect(title(kept).ownDir).toBe(undefined);
+  });
+});
+
+// A file saved by an older version of this program, which wrote `vert` whenever a placeholder's
+// direction was not its layout's but recorded nothing else about it: the direction is the slide's own.
+describe('files saved before placeholders recorded their own direction', () => {
+  const withoutOwnDir = (bytes: Uint8Array) => {
+    const files = unzipSync(bytes);
+    let found = false;
+    for (const [path, bytes] of Object.entries(files)) {
+      if (!/^ppt\/tags\/.*\.xml$/.test(path)) continue;
+      const was = strFromU8(bytes), now = was.replaceAll('&quot;ownDir&quot;:true,', '').replaceAll('"ownDir":true,', '');
+      if (now === was) continue;
+      files[path] = strToU8(now);
+      found = true;
+    }
+    expect(found, 'a saved caption named ownDir').toBe(true);
+    return zipSync(files);
+  };
+
+  it('takes a vert on the slide as the placeholder’s own', async () => {
+    const { host, d } = slideWithTitle();
+    layoutDown(host, d);
+    setDir(host, undefined);
+    const older = withoutOwnDir(await write(host, d.master, 'title-content'));
+    const got = readPptx(older);
+    const back = new Doc();
+    back.style = { ...got.master.drawing };
+    back.restoreContents(got.slides[0].contents);
+    expect(title(back).dir).toBe(undefined);
+    expect(title(back).ownDir).toBe(true);
+  });
+});
+
+describe('Slide Master view', () => {
+  it('keeps a layout’s vertical title when the master’s box moves', () => {
+    const { host, d } = slideWithTitle();
+    layoutDown(host, d);
+    expect(title(host).dir).toBe('vert');
+    d.openMasterView();
+    d.go(0);
+    const page = d.host, box = title(page);
+    page.edit('Move', () => page.updateCaption(box.id, { y: box.y + 30 }));
+    d.closeMasterView();
+    expect(title(host).dir).toBe('vert');
   });
 });

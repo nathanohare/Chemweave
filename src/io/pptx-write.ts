@@ -2700,7 +2700,7 @@ class Writer {
     const cols = c.cols && c.cols > 1 && c.wrap !== undefined ? ` numCol="${Math.round(c.cols)}"${c.colGap !== undefined ? ` spcCol="${emu(c.colGap)}"` : ''}` : '';
     // (a placeholder takes its layout's direction, and says which way its text runs only where its slide gave it one
     // of its own, ownDir: 19.3.1.36 ph. A file this program wrote then says so again when it is opened here.)
-    const vert = c.ph && !c.ownDir && c.dir === dirOf(layoutVert) ? '' : ` vert="${c.dir ?? 'horz'}"`;
+    const vert = !c.ownDir && c.dir === dirOf(layoutVert) ? '' : ` vert="${c.dir ?? 'horz'}"`;
     const kept = c.ph && frame ? noShrink(frame.bodyPr) : frame?.bodyPr;
     // (in the frame it came with, whose direction may have been that of the layout it came with)
     const bodyPr = kept === undefined ? `<a:bodyPr wrap="${wrap}"${vert} ${boxAttrs(b, cols)}>${fit}</a:bodyPr>` : withVert(kept, c.dir, vert);

@@ -1,2 +1,2 @@
-Fixed: Presentation: a placeholder whose text direction was set on the slide itself keeps that direction when the slide's layout or master changes, including a title set across on a layout whose title runs down.
-Fixed: Presentation: a PowerPoint file says which way a placeholder's text runs only where the slide gave it a direction of its own, so a file saved here opens with the same directions in PowerPoint and here.
+Fixed: Presentation: a placeholder whose text direction was set on the slide itself keeps that direction when the slide's layout or master changes, including a title set to Horizontal on a layout whose title runs down.
+Fixed: Presentation: a saved PowerPoint file keeps which placeholders follow their layout's text direction and which have one of their own, so it opens the same in PowerPoint and in Chemweave.
