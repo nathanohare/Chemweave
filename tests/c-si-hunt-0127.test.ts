@@ -45,6 +45,11 @@ describe('a Raman or UV–vis spectrum', () => {
       const c = one(`${C} ${t}`);
       expect([c.values.ir, reports(c), c.unrecognised], t).toEqual([undefined, [C], [t]]);
     }
+    for (const [label, bands] of [['Raman (neat):', 'νmax 1600, 1000 cm−1.'], ['RAMAN (neat):', 'νmax 1600, 1000 cm−1.']]) {
+      const c = read('**Toluene (1).** White solid.', C, label, bands, H).compounds[0];
+      expect([c.values.ir, reports(c), c.unrecognised], label).toEqual([undefined, [C, H], [`${label} ${bands}`]]);
+      expect(one(`${C} ${label} ${bands}`).values.ir, label).toBeUndefined();
+    }
   });
 });
 
@@ -56,7 +61,7 @@ describe('a mass spectrum on a line of its own', () => {
       expect(reports(plan.compounds[0]), t).toEqual([H, C]);
       expect(plan.compounds[0].unrecognised.join(' '), t).toContain('115 (10)');
     }
-    expect(ids(read('**Toluene (1)**', H, 'EI-MS 92 (100)', C))).toEqual([['1', 'Toluene']]);
+    for (const t of ['EI-MS 92 (100)', 'EI–MS 92 (100)', 'EI-MS 108.1 (100)']) expect(ids(read('**Toluene (1)**', H, t, C)), t).toEqual([['1', 'Toluene']]);
   });
 });
 
@@ -70,6 +75,10 @@ describe('“Synthesis of …” headings', () => {
     }
   });
   it('start one in running text too', () => {
+    for (const [t, id, name] of [['2.2 Synthesis of compound 7. White solid.', '7', ''], ['Synthesis of bicyclo[2.2.1]heptan-2-one (5). White solid.', '5', 'bicyclo[2.2.1]heptan-2-one']]) {
+      const p = read(`**Toluene (1).** White solid. ${C}`, t, H);
+      expect([ids(p), p.compounds.map(reports)], t).toEqual([[['1', 'Toluene'], [id, name]], [[C], [H]]]);
+    }
     const plan = read('Synthesis of 4-methylbiphenyl (2). Yellow oil (20 mg, 50%).', H);
     expect([ids(plan), reports(plan.compounds[0])]).toEqual([[['2', '4-methylbiphenyl']], [H]]);
   });
@@ -93,6 +102,14 @@ describe('“Synthesis of …” headings', () => {
   it('of one enantiomer are not the other’s heading', () => {
     const plan = read('**Synthesis of 1-phenylethanol ((R)-2)**', H, '**1-Phenylethanol ((S)-2)**', C);
     expect(plan.compounds.map((c) => [c.cid, reports(c)])).toEqual([['(R)-2', [H]], ['(S)-2', [C]]]);
+    const two = read('**1-Phenylethanol ((2R)-2)**', H, '**1-Phenylethanol ((2S)-2)**', C);
+    expect(two.compounds.map((c) => [c.cid, reports(c)])).toEqual([['(2R)-2', [H]], ['(2S)-2', [C]]]);
+  });
+  it('give their drawing to the compound whose name comes again', () => {
+    const drawing = { kind: 'chemdraw', name: 'scheme' } as unknown as Rd.DocObject;
+    const plan = I.analyse([{ ...para('**Synthesis of 4-methylbiphenyl (2)**'), objects: [drawing] }, para('The mixture was stirred.'), para('**4-Methylbiphenyl (2)**'), para(H)]);
+    expect(ids(plan)).toEqual([['2', '4-Methylbiphenyl']]);
+    expect(plan.own_objects).toEqual([[drawing]]);
   });
   it('of a group of compounds stay section headings', () => {
     for (const t of ['Synthesis of starting materials', 'Synthesis of the ligands (Table 2)', 'Synthesis of 2-aryl ketones from aldehydes (2)']) expect(read(`**${t}**`, body[0]).compounds, t).toEqual([]);
@@ -142,11 +159,11 @@ describe('what stands after an NMR report', () => {
 
 describe('a heading with a raised reference number', () => {
   it('starts a compound, and a warning names the reference', () => {
-    for (const t of ['**4-Methylbiphenyl (3a)**^{1}', '**4-Methylbiphenyl (3a).**^{1} White solid.', '**4-Methylbiphenyl (3a)^{1}.** White solid.']) {
+    for (const t of ['**4-Methylbiphenyl (3a)**^{1}', '**4-Methylbiphenyl (3a).**^{1} White solid.', '**4-Methylbiphenyl (3a)^{1}.** White solid.', '**4-Methylbiphenyl (3a)¹**', '4-Methylbiphenyl (3a).¹ White solid.']) {
       const plan = read(t, H);
       expect([ids(plan), reports(plan.compounds[0]), plan.compounds[0].warnings], t).toEqual([[['3a', '4-Methylbiphenyl']], [H], ['The heading cites reference 1, which is not imported.']]);
     }
-    for (const [t, nucleus] of [['**Toluene (1)** ^{1}H NMR (400 MHz, CDCl3) δ 7.40 (m, 5H).', '1H'], ['**Toluene (1):**^{13}C{^{1}H} NMR (101 MHz, CDCl3) δ 140.1.', '13C']]) expect([read(t).compounds[0].values.nmr?.[0].nucleus, read(t).compounds[0].warnings], t).toEqual([nucleus, []]);
+    for (const [t, nucleus] of [['**Toluene (1)** ¹H NMR (400 MHz, CDCl3) δ 7.40 (m, 5H).', '1H'], ['**Toluene (1)**¹H NMR (400 MHz, CDCl3) δ 7.40 (m, 5H).', '1H'], ['**Toluene (1)** ^{1}H NMR (400 MHz, CDCl3) δ 7.40 (m, 5H).', '1H'], ['**Toluene (1):**^{13}C{^{1}H} NMR (101 MHz, CDCl3) δ 140.1.', '13C']]) expect([read(t).compounds[0].values.nmr?.[0].nucleus, read(t).compounds[0].warnings], t).toEqual([nucleus, []]);
     expect(read('**4-Methylbiphenyl (3a).** White solid. The ^{1}H signals were broad.', H).compounds[0].warnings).toEqual([]);
   });
 });

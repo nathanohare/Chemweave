@@ -136,7 +136,10 @@ const WORD_ID = `(?:[A-Z]{1,4}-?|s|[A-Za-z][a-z]{1,3}-)?\\d{1,3}(?:[a-z]{0,3}[�
   + `|(?!(?:[MK]G|ML|[MN]M|M?HZ|M?MOL|PPM|MIN|EQ)(?![A-Z]))[A-Z]{1,3}[′'″‴]*(?:-${NOT_RAC}[A-Z][A-Za-z]{1,3})?)`;
 const HEAD = rx(`^(?P<name>.*?\\S)\\s*\\(\\s*(?P<stereo>${STEREO})(?P<id>${ANY_ID})${STEREO_AFTER}\\s*\\)\\s*[.:]?\\s*$`);
 const COMPOUND_WORD = rx(`^(?i:compound|product)\\s+(?P<stereo>(?i:${STEREO}))(?P<id>${WORD_ID})(?i:${STEREO_AFTER})\\s*[.:]?\\s*$`);
-const RUN_IN = rx(`^(?P<name>[^.]{3,250}?)\\s*\\(\\s*(?P<stereo>${STEREO})(?P<id>${ANY_ID})${STEREO_AFTER}\\s*\\)\\s*[.:]\\s+(?P<rest>\\S.*)$`, 's');
+// (a period only in a ring system's brackets, bicyclo[2.2.1])
+const RUN_IN = rx(`^(?P<name>(?:[^.[]|\\[(?:\\d{1,2}(?:\\.\\d{1,2}){1,8}\\])?){3,250}?)\\s*\\(\\s*(?P<stereo>${STEREO})(?P<id>${ANY_ID})${STEREO_AFTER}\\s*\\)\\s*[.:]\\s+(?P<rest>\\S.*)$`, 's');
+/** "Synthesis of compound 7. White solid.", after its first words (MAKING). */
+const COMPOUND_RUN_IN = rx(`^(?i:compound|product)\\s+(?i:${STEREO})(?P<id>${WORD_ID})(?i:${STEREO_AFTER})\\s*[.:]\\s+(?P<rest>\\S.*)$`, 's');
 // Words that make a heading a sentence rather than a compound's name.
 const NOT_NAME = rx('\\b(?:was|were|is|are|the|to|from|with|by|using|according|following|prepared|obtained|afforded|gave|yield|synthesis|general|procedure|see|table|scheme|figure)\\b', 'i');
 // ("GPC Analysis", "GPC-MALS" and "GPC – Molecular Weight Data" are gel permeation chromatography: "GPC" is Procedure C only as a label, "GPC: Amide coupling")
@@ -169,7 +172,10 @@ const withoutStereo = (id: string): string => id.slice(match(LEADING_STEREO, id)
  */
 function ownIds(heads: readonly (readonly [string, string, string])[]): string[] {
   const full = heads.map(([name, id, text]) => {
-    const clean = cleanSpace(text), at = clean.indexOf(id, name.length);
+    const clean = cleanSpace(text);
+    // (the ID itself, not the same number in a locant before it, "((2R)-2)")
+    let at = clean.indexOf(id, name.length);
+    for (let k = 0; at >= 0 && k < 20 && (/[\d]/.test(clean[at - 1] ?? '') || /[\w,]/.test(clean[at + id.length] ?? '')); k++) at = clean.indexOf(id, at + 1); // bounded: 20 places
     // (the end of what is before the ID, which its prefix is; the longest prefixes have a few centers)
     const before = at < 0 ? '' : clean.slice(Math.max(0, at - 80), at);
     for (let i = 0; i < before.length; i++) { const m = /[\w-]/.test(before[i - 1] ?? ' ') ? null : fullmatch(LEADING_STEREO, before.slice(i)); if (m) return before.slice(i).replace(/[-‐‑–]/g, '-') + id; } // bounded: 80 letters
@@ -196,7 +202,7 @@ const NO_COMPOUND = /(?:^|[^A-Za-z])(?:sieves?|zeolites?|methods?|procedures?|pr
 /** Whether a match stands at a text's start or after a full stop, a semicolon or a comma. */
 const startsPart = (m: RegExpExecArray, t: string): boolean => /(?:^|[.;,]\s{0,3})$/.test(t.slice(Math.max(0, m.index - 4), m.index));
 /** What a low-resolution mass spectrum, a UV–vis or Raman spectrum, a purity or a formula and mass pasted from a drawing begins with: no field holds them, and they end the value before them. */
-const OTHER_DATA = rx('(?:(?:LR|(?:GC|LC|ESI|EI|CI|APCI|FAB|MALDI)(?:-TOF)?[-/]?)-?)?MS(?=\\s*(?:\\(|:|=|m/z|\\[)|\\s\\d{2,4}\\s?\\()|UV(?:[-‐‑–−/ ]?[Vv]is)?(?=\\s*(?:\\(|:|λ))|Raman(?=\\s*(?:\\(|:|[νṽ]))|(?:Chemical\\sFormula|Exact\\sMass|Molecular\\sWeight)(?=\\s?:)|(?:HPLC\\s)?[Pp]urity(?=\\s*[(:=]|\\s(?:by|>|\\d))', '',
+const OTHER_DATA = rx('(?:(?:LR|(?:GC|LC|ESI|EI|CI|APCI|FAB|MALDI)(?:-TOF)?[-‐‑–−/]?)[-‐‑–−]?)?MS(?=\\s*(?:\\(|:|=|m/z|\\[)|\\s\\d{2,4}(?:\\.\\d{1,4})?\\s?\\()|UV(?:[-‐‑–−/ ]?[Vv]is)?(?=\\s*(?:\\(|:|λ))|(?:Raman|RAMAN)(?=\\s*(?:\\(|:|[νṽ]))|(?:Chemical\\sFormula|Exact\\sMass|Molecular\\sWeight)(?=\\s?:)|(?:HPLC\\s)?[Pp]urity(?=\\s*[(:=]|\\s(?:by|>|\\d))', '',
   startsPart);
 /** "Synthesis of 4-methylbiphenyl (2)", "2.1 Preparation of …": the words before the compound's name. */
 const MAKING = rx('^(?:\\d+(?:\\.\\d+)*\\.?\\s+)?(?:synthesis|preparation)\\s+of\\s+(?=\\S)', 'i');
@@ -324,7 +330,7 @@ export const KEYS: [string, RegExp][] = [
   ['ir', rx('\\b(?:FT-?)?IR\\b(?=\\s*[(:ν=]|\\s*\\(|\\s+\\d|\\s*ν)|ν\u0303?\\s?_?\\{?max\\}?(?=\\s*[(/:=]|\\s+\\d)', '',
     // ("νmax" by itself only at a sentence's start: not "Stokes shift Δνmax = 5000 cm−1" or "Raman (neat): νmax")
     // (nor after another kind of spectrum's name, "Raman (neat), νmax 1600", "UV-vis (MeCN). νmax 25000")
-    (m, t) => t[m.index] !== 'ν' || (startsPart(m, t) && !/\b(?:Raman|UV|[Aa]bs(?:orption)?|[Ee]m(?:ission)?|[Ff]luorescence)\b(?:(?!\bIR\b).){0,80}$/.test(t.slice(Math.max(0, m.index - 90), m.index))))],
+    (m, t) => t[m.index] !== 'ν' || (startsPart(m, t) && !/\b(?:Raman|UV|abs(?:orption)?|em(?:ission)?|fluorescence)\b(?:(?!\bIR\b).){0,80}$/i.test(t.slice(Math.max(0, m.index - 90), m.index))))],
   ['rf', rx('\\bR\\s?f\\b(?=\\s*[=:(]|\\s+\\d|\\s*\\()')],
   ['mp', rx('(?:m\\.\\s?p\\.|mp|Mp|M\\.p\\.|[Mm]elting\\s+point)(?=\\s*[=:(<>≤≥]|\\s+\\d|\\s*[–−-])', '', notFollowing(WORD_POINT))],
   ['rotation', rx('\\[\\s*[αa]\\s*\\]')],
@@ -2303,9 +2309,13 @@ export function parseCompound(cid: string, name: string, paras: Para[]): Importe
   c.original = paras.map(paraMarkup).join('\n');
   let dataSeen = false;
   const procedure: string[] = [];
+  let label = '';
   for (const p of paras) {
-    const text = paraText(p);
-    if (!text) continue;
+    const own = paraText(p), text = label ? `${label} ${own}` : own;
+    if (!own) continue;
+    // ("Raman (neat):" on a line of its own: the next line is that spectrum's)
+    if (!label && dataSeen && text.length < 60 && match(OTHER_DATA, text) && !/\d/.test(text.replace(/\([^()]*\)/g, ''))) { label = text; continue; }
+    label = '';
     if (!dataSeen) {
       const cut = dataStart(text);
       if (cut) {     // the procedure, then the data, in one paragraph
@@ -2318,6 +2328,7 @@ export function parseCompound(cid: string, name: string, paras: Para[]): Importe
     if (isData(text)) { dataSeen = true; parseData(text, c); } else if (!dataSeen) procedure.push(paraMarkup(p));
     else c.unrecognised.push(text);
   }
+  if (label) c.unrecognised.push(label);
   c.procedure = procedure.join('\n');
   // The state, mass and yield written in the procedure when the data don't give them.
   if (!('physical_state' in c.values) || !('yield' in c.values)) {
@@ -2348,6 +2359,16 @@ interface Block {
 const NUCLEUS = /^(?:[123]H|1[01]B|13C|1[45]N|17O|19F|31P|33S|45Sc|6[35]Cu|133Cs)$/;
 const ONLY_ID = rx(`${STEREO}(?P<id>${ANY_ID})${STEREO_AFTER}\\s*[.:]`);
 
+/** The runs with a reference number typed in raised digits right after a heading's bracket, "(3a)¹", as a raised run, "(3a)" and 1. (Not a nucleus's: "(2)¹H NMR".) */
+function raisedCites(runs: readonly Run[]): Run[] {
+  let length = 0;
+  return runs.flatMap((r) => {
+    const from = length;
+    length += r.text.length;
+    const m = from < 300 && (r.valign ?? 'normal') === 'normal' ? /^(.{0,300}?\)[.:]?)([⁰¹²³⁴-⁹]{1,3}(?:[,–-][⁰¹²³⁴-⁹]{1,3}){0,5})(?![A-Z⁰¹²³⁴-⁹])/s.exec(r.text) : null;
+    return m ? [{ ...r, text: m[1] }, { ...r, text: m[2].replace(/[⁰¹²³⁴-⁹]/g, (d) => String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(d))), valign: 'super' as const }, { ...r, text: r.text.slice(m[0].length) }].filter((x) => x.text) : [r];
+  });
+}
 /** Where a raised reference number stands right after a compound's heading, "4-Methylbiphenyl (3a)¹": that run's place in the paragraph, or -1. (A nucleus is none: "Phenol (2) ¹H NMR …".) */
 function headingCite(runs: readonly Run[], series?: ReadonlySet<string>): number {
   let before = '';
@@ -2360,7 +2381,7 @@ function headingCite(runs: readonly Run[], series?: ReadonlySet<string>): number
 
 /** A paragraph that starts a block: [kind, head, heading runs, the rest as a paragraph or null]; ["", [], [], null] if it starts none. `series`: as for compoundHeading. */
 export function splitRunIn(pIn: Para, series?: ReadonlySet<string>): [string, string[], Run[], Para | null] {
-  const cite = headingCite(pIn.runs, series), p = cite < 0 ? pIn : { ...pIn, runs: pIn.runs.filter((_r, i) => i !== cite) };
+  const raised = raisedCites(pIn.runs), cite = headingCite(raised, series), p = cite < 0 ? pIn : { ...pIn, runs: raised.filter((_r, i) => i !== cite) };
   const text = paraText(p);
   const wholeGp = text.length <= 200 && !rstrip(text, '.').includes('. ') ? gpHeading(text) : null;
   const [headRuns, restRuns] = boldPrefix(p.runs);
@@ -2378,7 +2399,9 @@ export function splitRunIn(pIn: Para, series?: ReadonlySet<string>): [string, st
     // (never a nucleus: "**1H:** 7.26 (s)" is data, also after a compound 1A)
     if (onlyId && capitalFits(onlyId.group('id')!, series) && !NUCLEUS.test(onlyId.group('id')!)) return ['compound', ['', onlyId.group('id')!], headRuns, restPara];
   }
-  let m = match(RUN_IN, withoutMaking(text));
+  const made = withoutMaking(text), numbered = made === text ? null : match(COMPOUND_RUN_IN, made);
+  if (numbered && capitalFits(numbered.group('id')!, series)) return ['compound', ['', numbered.group('id')!], [], newPara(splitRuns(p.runs, text.length - numbered.group('rest')!.length)[1], { page: p.page, size: p.size })];
+  let m = match(RUN_IN, made);
   const name = m?.group('name') ?? '';
   if (m && nameFits(name, m.group('id')!) && capitalFits(m.group('id')!, series) && name.length < 200) {
     const cut = text.indexOf(m.group('rest')!);
@@ -2472,8 +2495,16 @@ export function analyse(paras: Para[]): ImportPlan {
   // (with the stereo prefixes of their IDs: "Synthesis of 1-phenylethanol ((R)-2)" is no repeat of "1-Phenylethanol ((S)-2)")
   const headed = blocks.filter((b) => b.kind === 'compound'), idsOf = (l: Block[]): string[] => ownIds(l.map((b) => [b.head[0], b.head[1], b.headingPara ? withoutMaking(cleanSpace(paraText(b.headingPara))) : ''] as const));
   const keys = new Map(idsOf(headed).map((id, k) => [headed[k], `${headed[k].head[0]} ${id}`.toLowerCase()]));
-  const named = new Set(headed.filter((b) => !making(b) && b.paras.some((p) => isData(paraText(p)) || dataStart(paraText(p)) > 0)).map((b) => keys.get(b)));
-  for (const b of headed) if (named.has(keys.get(b)) && making(b)) { b.kind = 'other'; if (b.runIn) b.paras.shift(); }
+  const named = new Map(headed.filter((b) => !making(b) && b.paras.some((p) => isData(paraText(p)) || dataStart(paraText(p)) > 0)).reverse().map((b) => [keys.get(b), b]));
+  // (its drawing goes to that heading's compound)
+  for (const b of headed) {
+    const twin = making(b) ? named.get(keys.get(b)) : undefined;
+    if (!twin) continue;
+    b.kind = 'other';
+    if (b.runIn) b.paras.shift();
+    twin.objects = [...b.objects, ...twin.objects];
+    b.objects = [];
+  }
   const seenIds = new Map<string, number>();
   const compounds = blocks.filter((b) => b.kind === 'compound'), ids = idsOf(compounds);
   const idOf = new Map(compounds.map((b, k) => [b, ids[k]]));
@@ -2496,8 +2527,8 @@ export function analyse(paras: Para[]): ImportPlan {
       const name = blk.head[0], cid = idOf.get(blk)!;
       const c = parseCompound(cid, name, blk.paras);
       if (!blk.paras.length) c.warnings.push('No text was found for this compound.');
-      const cite = blk.headingPara ? headingCite(blk.headingPara.runs, series) : -1;
-      if (cite >= 0) c.warnings.push(`The heading cites reference ${strip(blk.headingPara!.runs[cite].text)}, which is not imported.`);
+      const raised = raisedCites(blk.headingPara?.runs ?? []), cite = headingCite(raised, series);
+      if (cite >= 0) c.warnings.push(`The heading cites reference ${strip(raised[cite].text)}, which is not imported.`);
       if (seenIds.has(cid)) {
         c.warnings.push(`The ID ${cid} is used by another compound of this SI too.`);
         c.keep = false;
