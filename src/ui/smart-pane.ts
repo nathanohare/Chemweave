@@ -592,10 +592,12 @@ export class SmartPane {
   private addPrimaryStep(id: number, read: SmartRead, round: boolean): void {
     const pick = this.currentPick(id);
     const typing = /^[sp]\d/.test(this.caretKey());
+    // (the step selected itself: another may leave the same species)
+    const onStep = pick?.slot === undefined && pick?.step !== undefined && read.links[pick.step] ? pick.step : undefined;
     if (round) {
       const slot = pick?.slot ?? (pick?.step !== undefined ? read.links[pick.step]?.from : undefined)
         ?? (typing ? this.loopAsk(read).slot : (read.net ? read.net.loops[0].slots[read.net.loops[0].slots.length - 1] : read.slots.length - 1));
-      const l = read.links.findIndex((x) => x.from === slot);
+      const l = onStep ?? read.links.findIndex((x) => x.from === slot);
       this.hooks.add(id, slot, l >= 0 ? l : undefined);
       return;
     }
@@ -605,8 +607,8 @@ export class SmartPane {
       : pick?.step !== undefined && read.links[pick.step]
         ? read.links[pick.step].from
         : typing ? this.loopAsk(read).slot : end;
-    const l = read.links.findIndex((x) => x.from === after);
-    this.hooks.add(id, after, read.tree && l >= 0 ? l : undefined);
+    const l = onStep ?? read.links.findIndex((x) => x.from === after);
+    this.hooks.add(id, after, (read.tree || onStep !== undefined) && l >= 0 ? l : undefined);
   }
 
   private render(id: number): void {

@@ -205,8 +205,11 @@ const TWO_LETTER_UNLIKELY = new Set(['Cs', 'Ca', 'Co', 'Cu', 'Cd', 'Ce', 'Hf', '
 /** Whether a symbol is an element's (any, also one with no radius in COVALENT: Pu, Np, Th…). */
 const isElement = (sym: string): boolean => sym === 'D' || (sym !== 'T' && elementNumber(sym) !== undefined);
 
-/** The element of an atom: its type symbol ("C", "O2-", "Cl1-" → "C", "O", "Cl"), else the letters its label starts with ("CL1" → "Cl", "C12A" → "C"). */
-export function elementOf(label: string, typeSymbol: string | null | undefined): string {
+/**
+ * The element of an atom: its type symbol ("C", "O2-", "Cl1-" → "C", "O", "Cl"), else the letters its label starts with ("CL1" → "Cl",
+ * "C12A" → "C"; "Cu1" → "Cu", but not where the file's `formula` has no copper). The formula's elements, when known.
+ */
+export function elementOf(label: string, typeSymbol: string | null | undefined, formula?: ReadonlySet<string>): string {
   for (const source of [typeSymbol, label]) {
     if (!source) continue;
     const m = /^([A-Za-z]{1,2})/.exec(source);
@@ -225,7 +228,10 @@ export function elementOf(label: string, typeSymbol: string | null | undefined):
     const asWritten = (el: string) => source.startsWith(el) || (source === typeSymbol && el.length === 2 && !FORMULA_PAIRS.has(el.toUpperCase()));
     // (and never one past curium, which no crystal structure here holds: CF3 stays C, HS H, OG O)
     const known = (el: string) => el in COVALENT || (isElement(el) && (elementNumber(el) ?? 0) <= 96 && exact(el) && asWritten(el) && (source === typeSymbol || (el.length === 2 && /^\d/.test(rest) && !TWO_LETTER_UNLIKELY.has(el))));
-    if (letters.length === 2 && known(two) && (source === typeSymbol || !TWO_LETTER_UNLIKELY.has(two))) return two;
+    // (in capitals CA1 and CU1 are carbons more often than calcium or copper; written Cu1, a capital, a small letter and a number, it is copper;
+    // Cu or Cu(1) where the formula has copper. Ho1, with no formula to ask, is a hydrogen on oxygen)
+    const spelled = letters === two && (formula ? formula.has(two) && !/^[A-Za-z]/.test(rest) : /^\d/.test(rest) && two[0] !== 'H');
+    if (letters.length === 2 && known(two) && (source === typeSymbol || !TWO_LETTER_UNLIKELY.has(two) || spelled)) return two;
     const one = letters[0].toUpperCase();
     if (known(one)) return one;
     if (known(two)) return two;
@@ -270,11 +276,12 @@ export function structureFromCif(block: CifBlock): Structure {
   const nd = [0, 1, 2].map((k) => Math.hypot(recip[0][k], recip[1][k], recip[2][k]));
   const N: M3 = [[nd[0], 0, 0], [0, nd[1], 0], [0, 0, nd[2]]];
   const atoms: XAtomSite[] = [];
+  const sum = block.get('_chemical_formula_sum') ?? '', formula = new Set(sum.match(/[A-Z][a-z]?/g) ?? []);
   for (const r of rows) {
     const label = r.get('_atom_site_label')!;
     const frac = ['x', 'y', 'z'].map((k) => cifNumber(r.get(`_atom_site_fract_${k}`)));
     if (frac.some((v) => v === null)) continue;
-    const element = elementOf(label, r.get('_atom_site_type_symbol'));
+    const element = elementOf(label, r.get('_atom_site_type_symbol'), formula.size ? formula : undefined);
     let uiso = cifNumber(r.get('_atom_site_u_iso_or_equiv'));
     const biso = cifNumber(r.get('_atom_site_b_iso_or_equiv'));
     if (uiso === null && biso !== null) uiso = biso / (8 * Math.PI ** 2);
@@ -457,6 +464,29 @@ export function grow(s: Structure): Grown {
   const reach = 2 * largest + BOND_TOLERANCE;
   const reach2 = reach * reach, nearly = reach + 1e-9;
   const spacing = orthInv.map((row) => 1 / Math.hypot(row[0], row[1], row[2]));
+  // (the images by the box of the cell each is in, boxes at least as thick as the reach: only those in the same or a
+  // touching box can come within it, so a placed atom isn't measured against every image of a large cell)
+  const parts = spacing.map((d) => Math.max(1, Math.min(64, Math.floor(d / (reach + 1e-6)) || 1)));
+  const partOf = (v: number, k: number) => Math.min(parts[k] - 1, Math.floor((v - Math.floor(v)) * parts[k]));
+  const partKey = (a: number, b: number, c: number) => (a * parts[1] + b) * parts[2] + c;
+  const imagesIn = new Map<number, number[]>();
+  tried.forEach(([op, j], i) => {
+    const f = images[op][j], k = partKey(partOf(f[0], 0), partOf(f[1], 1), partOf(f[2], 2)), l = imagesIn.get(k);
+    if (l) l.push(i); else imagesIn.set(k, [i]);
+  });
+  // (in the order they are tried in, which gives the placed atoms their order; one list for each box, as many placed atoms share one)
+  const nearLists = new Map<number, number[]>();
+  const imagesNear = (f: readonly number[]): number[] => {
+    const at = [0, 1, 2].map((k) => partOf(f[k], k)), key = partKey(at[0], at[1], at[2]);
+    let list = nearLists.get(key);
+    if (!list) {
+      const round = (k: number) => [...new Set([-1, 0, 1].map((d) => (at[k] + d + parts[k]) % parts[k]))];
+      list = [];
+      for (const a of round(0)) for (const b of round(1)) for (const c of round(2)) for (const i of imagesIn.get(partKey(a, b, c)) ?? []) list.push(i);
+      nearLists.set(key, list.sort((p, q) => p - q));
+    }
+    return list;
+  };
   const queue = placed.map((_, i) => i);
   const queued = new Set(queue);
   // (an atom found to be in one more copy after it was looked at is looked at again: a part's own bonds go by its copies)
@@ -466,7 +496,8 @@ export function grow(s: Structure): Grown {
     looked.set(queue[qi], copies[queue[qi]].size);
     const hf = mvec(orthInv, here.xyz);
     const [hx, hy, hz] = here.xyz;
-    for (const [op, j] of tried) {
+    for (const i of imagesNear(hf)) {
+      const [op, j] = tried[i];
       const f = images[op][j], c = imageXyz[op][j];
       const n0 = Math.round(hf[0] - f[0]), n1 = Math.round(hf[1] - f[1]), n2 = Math.round(hf[2] - f[2]);
       // a neighbouring cell along an axis is tried only when it can come within reach (an image
