@@ -3,9 +3,12 @@
 // after a nested bracket, a cell line or a virus strain in square brackets, a salt whose own counts
 // are already written as subscript characters, and the charge of a Newman projection's label.
 // Conventions, not measured values: IUPAC, Nomenclature of Organic Chemistry (Recommendations and
-// Preferred Names 2013), P-91 (stereodescriptors, lowercase r and s for pseudo-asymmetric centers,
-// italic) and the IUPAC Red Book (Nomenclature of Inorganic Chemistry, 2005), IR-4.4 (counts as
-// subscripts, the charge raised after the formula).
+// Preferred Names 2013), P-91.2.1.1 (the stereodescriptors r and s of a pseudo-asymmetric center,
+// lowercase and italic); IUPAC, Nomenclature of Fused and Bridged Fused Ring Systems
+// (Recommendations 1998), FR-5.4 (a fusion atom is numbered with the locant before it and a letter,
+// 3a, 6a, 12b); and the IUPAC Red Book (Nomenclature of Inorganic Chemistry, 2005), IR-2.8.1 (the
+// count of a formula as a right subscript), IR-4.3 (the ionic charge as a right superscript) and
+// IR-2.2.1 (the order of the enclosing marks).
 import { describe, it, expect } from 'vitest';
 import { chemRuns, findIssues, formulaDigits, isFormula, nameFormats, stereoLetters, typingFormats } from '../src/text/chemtext';
 import { parseSmiles } from '../src/chem/labels';
@@ -26,15 +29,18 @@ describe('a time in brackets is no stereo descriptor (#2970)', () => {
     expect(nameFormats('(S)-', 3, { stereo: true, numbers: false })).toEqual([{ start: 1, end: 2, italic: true }]);
   });
   it('keeps the descriptors of a fused ring, whose locant carries a letter', () => {
-    // (the letter of a fusion locant, 3a or 6a, is not a unit: P-25.3.1.3 of the 2013 recommendations)
+    // (a fusion atom's locant carries a letter, 3a or 6a: FR-5.4. A unit is written with other letters)
     expect(stereoLetters('(3aR,5r,6aS)-2-methylhexahydropentalen-5-ol')).toEqual([3, 6, 10]);
     expect(stereoLetters('(3as,7as)-x')).toEqual([3, 7]);
+    expect(stereoLetters('(12bS,13r)-x')).toEqual([4, 8]);
+    // (a unit written with another letter is still a time, femtoseconds and hours among them)
+    expect([stereoLetters('(100fs)-pulse'), stereoLetters('(2hr,4hr)-samples')]).toEqual([[], []]);
   });
 });
 
 describe('counts of a formula in brackets (#2970)', () => {
   it('lowers the count of a bracket that holds another bracket', () => {
-    // (the catalyst bis[tri(o-tolyl)phosphine]palladium(II) chloride, written as a formula)
+    // (the catalyst dichlorobis(tri-o-tolylphosphine)palladium(II), written as a formula)
     expect(formulaDigits('PdCl2(P(o-tol)3)2')).toEqual([4, 14, 16]);
     expect(findIssues('PdCl2(P(o-tol)3)2', plain).map((i) => i.fixed)).toEqual(['PdCl\u2082(P(o-tol)\u2083)\u2082']);
   });
@@ -52,11 +58,13 @@ describe('a salt whose counts are already subscripts (#2970)', () => {
     expect(findIssues(t, plain).map((i) => [i.start, i.end, i.fixed])).toEqual([[7, 10, 'H\u2082O']]);
   });
   it('leaves a pasted ion whose charge is typed on the line as it was written', () => {
-    // (the 2 of SO₄2- may be a second count or the charge, so it is left as typed, as Raise Charge
-    // Digits leaves it: IUPAC Red Book 2005, IR-4.4.2, writes the charge raised after the formula)
+    // (a digit on the line where the count is already a subscript is no part of the count: it is left
+    // as typed, as Raise Charge Digits leaves it, rather than read as a charge by Chemweave's own guess)
     expect(findIssues('SO₄2-', plain)).toEqual([]);
     expect(typingFormats('SO₄2-', 5, plain)).toEqual([]);
     expect(shown('Cr₂O₇2−')).toBe('Cr₂O₇2−');
+    // (nor anywhere else in such a word: a number that lost its place is not a count either)
+    expect([findIssues('CO₂1', plain), findIssues('H₂O2-', plain), findIssues('B₁₂H122-', plain)]).toEqual([[], [], []]);
   });
   it('reads the whole hydrate, as it does with the counts typed on the line', () => {
     expect(findIssues('CuSO4\u00b75H2O', plain).map((i) => i.fixed)).toEqual(['CuSO\u2084', 'H\u2082O']);

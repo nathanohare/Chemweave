@@ -1,5 +1,5 @@
-Fixed: Canvas ▸ Chemistry Formatting: a time in brackets keeps its letters upright. "(10ns)-pulse" and "(10ms,20ms)-pulse" were read as stereo descriptors, and their s was italicized.
-Fixed: Canvas ▸ Chemistry Formatting: a formula whose bracket holds another bracket has every count lowered, so PdCl2(P(o-tol)3)2 ends with a lowered 2.
-Fixed: Canvas ▸ Chemistry Formatting: a cell line or a virus strain written in square brackets, [H1N1] or [B16F10], is left alone, as it already was without them.
-Fixed: Canvas ▸ Chemistry Formatting: a salt whose own counts are already subscripts is still read with the water after it, so the 2 of CuSO₄·5H2O is offered.
-Fixed: Schemes and Diagrams ▸ Newman Projections: the charge of a group's label is drawn raised, so the phosphorus of ethyltriphenylphosphonium reads PPh₃⁺.
+Fixed: Canvas ▸ Chemistry Formatting: a time in brackets keeps its letters upright. "(10ns)-pulse" and "(10ms,20ms)-pulse" were read as stereodescriptors, and their s was italicized. A name's own descriptors, (1r,4r)- and (3aR,5r,6aS)-, are italicized as before.
+Fixed: Canvas ▸ Chemistry Formatting: a round bracket inside another has its count lowered too, so PdCl₂(P(o-tol)₃)₂ ends with a lowered 2.
+Fixed: Canvas ▸ Chemistry Formatting: a cell line, a virus strain or a value such as IC₅₀ is left alone in brackets and with its digits already lowered, as it already was written plainly: [H1N1], (B16F10).
+Fixed: Canvas ▸ Chemistry Formatting: a formula whose counts are already lowered, pasted from a paper, is still read, so the 2 of CuSO₄·5H2O is offered as a subscript. A digit typed on the line where the count is already lowered, as in SO₄2-, is left as it was written.
+Fixed: Schemes and Diagrams ▸ Newman Projection: the charge of a label is drawn raised, in projections and in the labels of diagrams, cycles and schemes, so ethyltriphenylphosphonium reads PPh₃⁺ and a pair reads NH₄⁺ NO₃⁻. An ion whose digits could be its charge, such as VO2+, is still drawn as it was written.

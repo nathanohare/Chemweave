@@ -156,9 +156,11 @@ export function formulaMatches(text: string, leave: ReadonlySet<string> = new Se
   const out: Found[] = [];
   // (the 5 of CuSO4·5H2O counts the water after it: no part of a word)
   const words = text.replace(/([A-Za-z\d\u2080-\u2089)\]][·⋅•])(\d{1,3}(?:\.\d{1,3})?)(?=[A-Z])/g, (_, before: string, n: string) => before + ' '.repeat(n.length))
-    // (digits typed on the line after a count already written as a subscript character are the charge
-    // of a pasted ion, SO₄2-, which is left as it was written: no part of the formula)
-    .replace(/([\u2080-\u2089])(\d{1,3})(?=[+\-−–](?![A-Za-z0-9]))/g, (_, sub: string, n: string) => sub + ' '.repeat(n.length));
+    // (a digit typed on the line where a count is already written as a subscript character is no part
+    // of the formula: it is the charge of a pasted ion, SO₄2-, or a number that lost its place, and
+    // it is left as it was written. The same for the digits that end such a word before a sign, B₁₂H122-)
+    .replace(/([\u2080-\u2089])(\d{1,3})/g, (_, sub: string, n: string) => sub + ' '.repeat(n.length))
+    .replace(/([\u2080-\u2089][A-Za-z]{1,20})(\d{1,3})(?=[+\-−–](?![A-Za-z0-9]))/g, (_, before: string, n: string) => before + ' '.repeat(n.length));
   for (const m of markFormulaLetters(words, true).matchAll(FORMULA)) {
     const word = text.slice(m.index, m.index! + m[0].length);
     const start = m.index!;
@@ -489,9 +491,9 @@ export function typingFormats(text: string, end: number, look: (i: number) => Ch
 
 /** CIP and double-bond descriptors in parentheses in front of a name: (S)-, (R,R)-, (2E,4Z)-, (1R*,2S*)-, (1RS,2SR)-, (1r,4r)-, (3aR,7aS)-, (1'R)-. */
 // (a lowercase r or s is a pseudo-asymmetric center, and its locant carries a ring-fusion letter at
-// most, (1r,4r)-, (3aR,5r,6aS)-: any other letter before it makes a unit, "10ns" or "20ms", which is
-// a time and no descriptor)
-const STEREO_PREFIX = /(?:^|[\s([{\[–—])\(((?:(?:\d{1,3}[a-z]?['′″]{0,2})?(?:RS|SR|[RSEZ]\*?)|(?:\d{1,3}[a-h]?['′″]{0,2})?[rs]\*?)(?:,\s?(?:(?:\d{1,3}[a-z]?['′″]{0,2})?(?:RS|SR|[RSEZ]\*?)|(?:\d{1,3}[a-h]?['′″]{0,2})?[rs]\*?))*)\)$/;
+// most, (1r,4r)-, (3aR,5r,6aS)-, (12bS,13r)-: a to d, the letters fused rings are numbered with, so
+// that a unit before it, "10ns", "20ms" or "100fs", stays the time it is and no descriptor)
+const STEREO_PREFIX = /(?:^|[\s([{\[–—])\(((?:(?:\d{1,3}[a-z]?['′″]{0,2})?(?:RS|SR|[RSEZ]\*?)|(?:\d{1,3}[a-d]?['′″]{0,2})?[rs]\*?)(?:,\s?(?:(?:\d{1,3}[a-z]?['′″]{0,2})?(?:RS|SR|[RSEZ]\*?)|(?:\d{1,3}[a-d]?['′″]{0,2})?[rs]\*?))*)\)$/;
 /** A compound number in parentheses: (4), (4a), (12b), (4a,b), (4a–c), (3,4). Not years (2019) or amounts (5%). */
 const NUMBER_IN_BRACKETS = /(?:^|[\s[{–—])\((\d{1,3}[a-z]?(?:\s?[,–]\s?(?:\d{1,3}[a-z]?|[a-z]))*)$/;
 /** A compound number after "compound" or "compounds": compound 4, compounds 4a. */
@@ -550,7 +552,7 @@ export function stereoLetters(text: string, from = 0, to = text.length): number[
     const start = m.index! + 1;
     const tokens = m[1].split(',');
     // (and two or more of small r and s with their locants before a name, (1r,4r)-4-methylcyclohexanol: one alone may be a time or an orbital, (2s)-)
-    const pseudo = text[m.index! + m[0].length] === '-' && tokens.length > 1 && tokens.every((t) => /^\d{1,3}[a-h]?['′″]{0,2}[RSrs]$/.test(t.trim()));
+    const pseudo = text[m.index! + m[0].length] === '-' && tokens.length > 1 && tokens.every((t) => /^\d{1,3}[a-d]?['′″]{0,2}[RSrs]$/.test(t.trim()));
     if (!pseudo && !tokens.every((t) => DESCRIPTOR.test(t.trim()))) continue;
     // (R) and (S) are descriptors wherever they stand ("the (S) isomer"); a lone E, Z, P or M only
     // when a name follows it, "(E)-" but not "panel (E)"
@@ -649,15 +651,17 @@ export function chemRuns(text: string): { text: string; sub?: boolean; sup?: boo
     for (let i = 1; i < t.length; i++) if (/\d/.test(t[i]) && (/[)\]]/.test(t[i - 1]) || digits.has(i - 1))) digits.add(i);
     // (the count before a charge: the first 2 of Hg22+)
     for (const i of up) { for (let k = i - 1; !up.has(k) && /\d/.test(t[k] ?? ''); k--) digits.add(k); }
-    // (a charge sign that ends a formula whose digits are all its counts is raised, as a structure's
-    // own label draws it: PPh3+, NH3+, CH2SO3−, O−. Only a plus or a true minus sign, which is no
-    // bond: a hyphen there may be a bond or a dash (C12F25-, INT23-), and a dash before the formula
-    // makes the sign one too (−C6H4−, a linker). An ion whose digits may be its charge instead
-    // (NO31−, VO2+) is left as it was written, as Raise Charge Digits leaves it)
-    const sign = t.length - 1, head = t.slice(0, -1);
-    if (/[+−]$/.test(t) && !/^[-−–]/.test(t) && !up.has(sign) && !leftAsTyped(t).has(sign)
-      && (/[A-Za-z)\]]$/.test(head) || digits.has(sign - 1))
-      && (ELEMENTS.includes(head) || formulaMatches(head).some((f) => f.end === head.length))) up.add(sign);
+    // (a charge sign that ends a word of chemistry is raised, as a structure's own label draws it:
+    // PPh3+, NH3+, CH2SO3−, OH−, O−, and each ion of "NH4+ NO3−". Only a plus or a true minus
+    // sign, which is no bond: a hyphen there may be a bond or a dash (C12F25-, INT23-), and a dash
+    // in front makes the sign one too (−C6H4−, a linker). An ion whose digits may be its charge
+    // instead (NO31−, VO2+) is left as it was written, as Raise Charge Digits leaves it)
+    for (const w of t.matchAll(/\S+/g)) {
+      const word = w[0], at = w.index!, sign = at + word.length - 1, head = word.slice(0, -1);
+      if (!/[+−]$/.test(word) || /^[-−–]/.test(word) || up.has(sign) || leftAsTyped(word).has(word.length - 1)) continue;
+      if (!/[A-Za-z)\]]$/.test(head) && !digits.has(sign - 1)) continue;
+      if (formulaPart(head, true)) up.add(sign);
+    }
     // (the 2 of (SO4)2-, 2(SO4)2- and (SO4)2-(aq) may be its charge: as it was typed)
     for (const m of t.matchAll(/(?:^|[^A-Za-z0-9)\]])\d{0,3}\((?:[A-Z][a-z]?\d*){2,}\)\d[+\-−](?![A-Za-z0-9[]|\([A-Z])/g)) digits.delete(m.index! + m[0].length - 2);
     const pos = (i: number) => (up.has(i) ? 'sup' : digits.has(i) ? 'sub' : undefined);
