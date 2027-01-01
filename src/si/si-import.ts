@@ -116,13 +116,13 @@ export const newPlan = (): ImportPlan => ({
 
 // ---------------------------------------------------------------------- headings
 
-// A compound ID as printed: 2a, 3b′, 10aa, S12, SI-3, 3a-DA, int-4b (with an optional "rac-"/"(S)-"… before it, not part of the ID).
-export const ID = "(?:[A-Z]{1,4}-?|[a-z]{2,4}-)?\\d{1,3}[a-z]{0,3}[′'″‴]*(?:-[A-Z][A-Za-z]{0,3})?";
+// A compound ID as printed: 2a, 3b′, 10aa, S12, SI-3, 3a-DA, int-4b, Int-4b (with an optional "rac-"/"(S)-"… before it, not part of the ID).
+export const ID = "(?:[A-Z]{1,4}-?|Int-|[a-z]{2,4}-)?\\d{1,3}[a-z]{0,3}[′'″‴]*(?:-[A-Z][A-Za-z]{0,3})?";
 // A center or double bond in such a prefix: R, (1R,2S), a racemate's (1RS,2SR) or a relative (3R*); two can follow one another, (±)-(1R,2S)-3 and (1R,2S)-rel-3.
 // (r and s after a locant are pseudoasymmetric centers, (1r,4r), and alone a solid; aR and Rp an axis and a plane; M and P helices: IUPAC 2013, P-31.1.4.3.4)
 const CENTER = "(?:\\d{1,2}[a-z]?[′″']{0,2}(?:RS|SR|E/Z|Z/E|[RSEZrs])|RS|SR|[RSEZ]|[ap][RS]|[RS][ap]|[MP]|E/Z|Z/E|R/S|S/R)\\*?";
 const DASH = '[-‐‑–—−]';
-export const STEREO = '(?:\\((?:' + CENTER + '(?:,\\s*' + CENTER + ')*|rac|DL|D,L|rel|ent|±|[+−-])\\)' + DASH + '|(?:rac|rel|ent|DL|D,L)' + DASH + '){0,2}';
+export const STEREO = '(?:\\((?:' + CENTER + '(?:,\\s*' + CENTER + ')*|rac|DL|D,L|rel|ent|±|[+−–-])\\)' + DASH + '|(?:rac|rel|ent|DL|D,L)' + DASH + '){0,2}';
 // What says the same after the ID: "3-rac", "3a (rac)", "3 (±)" (IUPAC Recommendations 2013, P-93).
 const STEREO_AFTER = '(?:[-\\s]?\\((?:rac|rel|RS|±)\\)|-(?:rac|rel))?';
 // An ID with capital letters after its number: 3A, 12AB, S4B, Int-4B, 3A-DA. Not a formula (H2O, D2O), and not a range (3A-C).
@@ -419,7 +419,7 @@ export function adductText(raw: string): string {
 }
 
 /** The charge an adduct in the text ends with: its number and space, its first sign with a radical's dot, and whatever dashes follow. */
-const CHARGE_TAIL = /^(\s*(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]\s*)?)(?:([•·])\s*)?([+⁺]+|[-−–⁻])\s*([•·]?)([-−–⁻]?)/;
+const CHARGE_TAIL = /^(\s*(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]\s*)?)(?:([•·])\s*)?([+⁺]+|[-−–⁻])\s*([•·]?)([-−–⁻]{0,3})/;
 
 /**
  * An adduct as ADDUCT found it in a sentence, without a dash that is the sentence's own: a charge
@@ -436,7 +436,8 @@ export function adductIn(raw: string): string {
   const [, count, before = '', , after, more] = m;
   let sign = m[3];
   if (/^[-−–⁻]$/.test(sign)) {
-    if (more && !after && /^.\s*M\s*.$|[-−–]\s*2\s*[A-Z]/.test(body)) sign += more;
+    // ("[M−3H]−−−": as many signs as H lost)
+    if (more && !after && (more.length === 1 ? /^.\s*M\s*.$|[-−–]\s*2\s*[A-Z]/.test(body) : new Set(body.match(/[-−–]\s*\d\s*H/g)?.map((h) => Number(/\d/.exec(h)![0]))).has(more.length + 1))) sign += more;
     if (sign !== '⁻' && !before && !after && /\s$/.test(count) && body.includes('+')) {
       let z = -1;
       try { // (a mass number stays raised, [M+⁷Li] is not seven of them)
@@ -1059,8 +1060,8 @@ export function parseIr(textIn: string): Values {
     rest = lstrip(rest).slice(end);
   }
   rest = sub(rx('^\\s*[:=]?\\s*(?:ν|v|nu)?\\s*(?:_?\\{?max\\}?)?\\s*[:=]?\\s*'), '', rest);
-  rest = sub(rx('\\s*\\(?\\s*cm\\s*[-−–]?\\s*[¹1]\\s*\\)?\\s*[.;,]?\\s*$'), '', rest);
-  rest = strip(sub(rx('\\s*cm\\s*[-−–]\\s*1'), '', rest), ' .;:');
+  rest = sub(rx('\\s*\\(?\\s*cm\\s*[-−–⁻]?\\s*[¹1]\\s*\\)?\\s*[.;,]?\\s*$'), '', rest);
+  rest = strip(sub(rx('\\s*cm\\s*[-−–⁻]\\s*[¹1]'), '', rest), ' .;:');
   if (/\d{3}/.test(rest)) value.bands = rest;
   return value;
 }
@@ -1669,7 +1670,7 @@ function sentencesOf(piece: string): string[] {
   return out;
 }
 /** The sentences after a mass, analysis or CCDC number that give none of its values, "The sample was dried before analysis." */
-const saidAfter = (piece: string): string[] => sentencesOf(piece).slice(1).filter((t) => /[a-z]{3}/.test(t) && !/calc|\bfound(?!\sto\b)|m\/z|requires|[[(]M\b|CCDC|\badduct|\bion\b|\banal\b/i.test(t));
+const saidAfter = (piece: string): string[] => sentencesOf(piece).slice(1).filter((t) => /[a-z]{3}/.test(t) && !/calc(?!i)|\bfound(?!\sto\b)|m\/z|requires|[[(]M\b|CCDC|\badduct|\bion\b|\banal\b/i.test(t));
 /** The first words of the next value, left at the end of this one: "The" of "The enantiomeric excess was", "Specific" of "Specific rotation". */
 const LEADS_ON = /([.;]\s?)(?:(?:(?:The|All|Its|Chiral|Specific|Optical|rotation|Analytical|TLC|NMR|HPLC|SFC|GC)\s?){1,4}|\{1H\})$/i;
 /** Whether a sentence, or a part of one up to a semicolon, gives the compound's purity, "Purity 98% by GC", not the ee by another name ("enantiomeric purity") nor retention times. */
@@ -1916,8 +1917,15 @@ export function parseData(textIn: string, into: ImportedCompound): void {
     const lm = search(LABEL_BEFORE, piece);
     if (lm && kind !== 'references') { nextLabel = lm.group('label')!; piece = rstrip(piece.slice(0, lm.index)); }
     piece = rstrip(piece, ' ;,');
+    // ("1710 cm⁻¹. A white solid was obtained.": a sentence after the bands is none of them)
+    let said: string[] = [];
+    if (kind === 'ir') {
+      const all = sentencesOf(piece), from = all.findIndex((t, i) => i > 0 && /[a-z]{3}/.test(t) && !/\d{3}/.test(t));
+      if (from > 0) { said = all.slice(from); piece = all.slice(0, from).join('. '); }
+    }
     if (!parseItem(kind, piece, into, labelNext)) into.unrecognised.push(piece);
     else if (alone) pushAll(into.unrecognised, saidAfter(piece));
+    pushAll(into.unrecognised, said);
     labelNext = nextLabel;
   }
   // (kept as printed: "5,5:1", not as it was read, 5.5:1)
