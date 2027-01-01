@@ -48,9 +48,20 @@ export class MappingError extends Error {}
  * places loses, whatever it changes. No end atom becomes one of another element (ofOneElement). An atom or ion with no bonds says nothing about
  * which way round a molecule goes, wherever it is drawn, so those are left out (but for pairs chosen by hand) and paired after (withLone).
  */
+/** How many bonds between two carbons a pairing takes apart: those of A whose two atoms are paired but are not bonded in B. */
+function carbonsApart(A: MScene, B: MScene, m: NodeMap): number {
+  const carbon = (sc: MScene, k: string) => /^6(?!\d)/.test(sc.nodes.get(k)?.el ?? '');
+  let n = 0;
+  for (const b of A.bonds.values()) {
+    const p = m.get(b.b), q = m.get(b.e);
+    if (p !== undefined && q !== undefined && carbon(A, b.b) && carbon(A, b.e) && B.bondBetween(p, q) === undefined) n++;
+  }
+  return n;
+}
+
 export function bestPairing(A: MScene, B: MScene, found: NodeMap[], forced: NodeMap = new Map()): NodeMap {
   let pick: NodeMap = new Map();
-  let best = -1, bestAll = Infinity, bestAt = Infinity, bestMove = Infinity, bestRms = 0;
+  let best = -1, bestAll = Infinity, bestAt = Infinity, bestMove = Infinity, bestRms = 0, bestCc = Infinity;
   // how far off an atom may be, on average, for a pairing of more atoms to count as no worse: half a bond
   const lens = [...A.bonds.values()].map((b) => { const p = A.nodes.get(b.b)?.p, q = A.nodes.get(b.e)?.p; return p && q ? Math.hypot(p.x - q.x, p.y - q.y) : 0; }).filter((l) => l > 0);
   const comparable = 0.5 * (lens.length ? lens.reduce((s, l) => s + l, 0) / lens.length : 30);
@@ -61,8 +72,11 @@ export function bestPairing(A: MScene, B: MScene, found: NodeMap[], forced: Node
     if (n < best) continue;
     const move = motion(A, B, c), rms = Math.sqrt(move / c.size), at = changedAt(A, B, c), all = at + A.nodes.size + B.nodes.size - 2 * c.size;
     const farther = c.size === pick.size ? 0 : rms > bestRms + comparable ? 1 : bestRms > rms + comparable ? -1 : 0;
-    const take = n > best || (farther || all - bestAll || at - bestAt || move - bestMove + 1e-6) < 0;
-    if (take) { best = n; pick = c; bestAll = all; bestAt = at; bestMove = move; bestRms = rms; }
+    // (of two pairings that carry as many bonds, the one that takes fewer C–C bonds apart: a
+    // methanol that opens an epoxide makes its bond to a carbon, and the ring's C–C bond stays)
+    const cc = carbonsApart(A, B, c);
+    const take = n > best || (farther || cc - bestCc || all - bestAll || at - bestAt || move - bestMove + 1e-6) < 0;
+    if (take) { best = n; pick = c; bestAll = all; bestAt = at; bestMove = move; bestRms = rms; bestCc = cc; }
   }
   return pick;
 }
