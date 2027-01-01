@@ -27,8 +27,13 @@ describe('a peptide’s sequence', () => {
     // (the free amine and acid written as their groups)
     expect(['H2N-FF-NH2', 'H₂N-FF-NH₂', 'NH2-FF-OH', 'H2N-FF', 'H2N-FF-COOH', 'FF-CO2H', 'H2N-Phe-Phe-COOH'].map(named)).toEqual([
       'H-Phe-Phe-NH2', 'H-Phe-Phe-NH2', ...Array(5).fill('H-Phe-Phe-OH')]);
-    for (const end of ['NHCH3', 'NHMe', 'NHCH₃.', 'CONH2']) for (const front of ['Ac-', '']) expect(named(`${front}DEVD-${end}`), front + end).toContain('after the hyphen is not an end');
+    expect(['Ac-DEVD-NH ₂', 'Ac-DEVD-NH₂，', `Ac-DEVD-${' '.repeat(10)}NH2`, 'Ac－DEVD－NH2。'].map(named)).toEqual(Array(4).fill('Ac-Asp-Glu-Val-Asp-NH2'));
+    for (const end of ['NMe₂', 'NHCH3', 'NHMe', 'NHCH₃.', 'CONH2']) for (const front of ['Ac-', '']) expect(named(`${front}DEVD-${end}`), front + end).toContain('after the hyphen is not an end');
     expect(['ACD-NHK', 'A1-C2-D3'].map(named)).toEqual(['H-Ala-Cys-Asp-Asn-His-Lys-OH', 'H-Ala-Cys-Asp-OH']);
+  });
+  it('may have its residues numbered, but not how many there are of one', () => {
+    expect(['Ala1Gly2Ser3', 'Ac-Ala1-Gly2-Ser3-OH', 'Ala-Gly2-Ser', 'H-Ala8-Gly9-Ser10-OH'].map(named)).toEqual(['H-Ala-Gly-Ser-OH', 'Ac-Ala-Gly-Ser-OH', 'H-Ala-Gly-Ser-OH', 'H-Ala-Gly-Ser-OH']);
+    for (const text of ['Ac-Gly₃-NH₂', 'Ac-Gly3-NH2', 'Ala-Gly3-Ser', 'Ala2Gly3Ser3']) expect(named(text), text).toMatch(/^The \d after (Gly|Ala|Ser) is not its place/);
   });
   it('in three-letter codes with one that is none says which', () => {
     for (const text of ['AlaGlySec', 'AlaAib', 'Ac-AlaGlySec-NH2']) expect(named(text), text).toMatch(/^"(Sec|Aib)" is not a three-letter/);
