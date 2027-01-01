@@ -1,8 +1,10 @@
 // A label's text as ChemDraw has it where it is told to run left: written as drawn, MeO for OMe. The writer turns it so and the reader turns it back,
 // both by the one rule here, so that a label neither is sure of is left as typed by both.
 
-import type { Atom, Doc } from '../model';
+import type { Atom, Bond, Doc } from '../model';
 import { labelBridge } from '../chem/diatomic-bridge';
+import { arrowStart } from '../chem/label-sides';
+import { labelIsotopeAtom } from '../chem/label-own-marks';
 import { labelSpec, layoutLabel, type LabelBond } from '../chem/labels';
 
 /** A label with its marks (Atom.labelMarks), one for each character. */
@@ -25,33 +27,82 @@ export function turnedRound(z: number, label: MarkedLabel, dirs: LabelBond[]): M
   return turned && turned.text !== label.text && drawnLeft(z, turned, dirs)?.text === label.text ? turned : null;
 }
 
-/** An atom and what is on it, as text: what tells the C of CO2 from its O. */
-const around = (k: number, z: readonly number[], bonds: readonly (readonly [number, number])[]): string => `${z[k]}:${bonds.flatMap(([a, b]) => (a === k ? [z[b]] : b === k ? [z[a]] : [])).sort((p, q) => p - q).join()}`;
+/**
+ * Whether an earlier version may have written a label as typed where it runs left, CH(OH)CH2, and not as drawn: it turned letters and numbers only.
+ * One turned here carries a tag that says so (TURNED_TAG).
+ */
+export const turnedLate = ({ text, marks }: MarkedLabel): boolean => !!marks || !/^[A-Za-z0-9]+$/.test(text);
+
+/** A label's atoms as read from one end of it, as text: each with its mass number, by how far along it is, and the orders of the bonds to it. `gives`: those a dative bond starts from. */
+function readFrom(atoms: readonly { z: number; iso?: number }[], bonds: readonly { a: number; b: number; order: number }[], from: number, gives: ReadonlySet<number | undefined>): string {
+  const seen = new Set([from]), out: string[] = [];
+  // bounded: each turn sees an atom for the first time
+  for (let layer: { k: number; order: number }[] = [{ k: from, order: 0 }]; layer.length;) {
+    out.push(layer.map(({ k, order }) => `${order}:${atoms[k].z}:${atoms[k].iso ?? 0}${gives.has(k) ? '>' : ''}`).sort().join());
+    layer = layer.flatMap(({ k }) => bonds.flatMap((b) => {
+      const to = b.a === k ? b.b : b.b === k ? b.a : -1;
+      if (to < 0 || seen.has(to)) return [];
+      seen.add(to);
+      return [{ k: to, order: b.order }];
+    }));
+  }
+  return out.join('|');
+}
+
+/** A label's dative bonds, each starting from one of its atoms. */
+const givenOf = (doc: Doc, a: Atom): Bond[] => (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b.display === 'dative' && b.a1 === a.id);
+
+/** What a label between two bonds has at the end each of them meets, by the bond: as it is read on the page (labelBridge). */
+function endsRead(doc: Doc, a: Atom): Map<number, string> | null {
+  const link = labelBridge(doc, a), first = link ? (doc.adj.get(a.id) ?? []).find((bid) => bid !== link.second && !['hydrogen', 'ionic', 'dative'].includes(doc.bonds.get(bid)!.display)) : undefined;
+  if (!link || first === undefined) return null;
+  const { graph, second, at } = link, iso = a.isotope && a.label ? labelIsotopeAtom(a.label, a.z, graph.atoms.map((m) => m.z), a.isotope) : -1, gives = new Set(givenOf(doc, a).map((b) => arrowStart(doc, b)));
+  const atoms = graph.atoms.map((m, k) => ({ z: m.z, iso: m.iso || (k === iso ? a.isotope : 0) }));
+  return new Map([[first, readFrom(atoms, graph.bonds, 0, gives)], [second, readFrom(atoms, graph.bonds, at, gives)]]);
+}
+
+const elements = (e: Element): Element[] => Array.from(e.childNodes).filter((k): k is Element => k.nodeType === 1);
+
+/** A label's atoms as a file has them inside it: its connection points in their order, each with the bond from it and what that meets. `given`: which points are dative bonds'. Null where a point has no one atom. */
+function pointsOf(inner: Element, given: readonly boolean[]): { point: Element; line: Element; side: 'B' | 'E'; meets: string }[] | null {
+  const kids = elements(inner), nodes = kids.filter((k) => k.nodeName === 'n'), lines = kids.filter((k) => k.nodeName === 'b');
+  const isPoint = (n: Element) => n.getAttribute('NodeType') === 'ExternalConnectionPoint', atoms = nodes.filter((n) => !isPoint(n)), index = new Map(atoms.map((n, k) => [n.getAttribute('id'), k]));
+  const parts = atoms.map((n) => ({ z: Number(n.getAttribute('Element') ?? 6), iso: Number(n.getAttribute('Isotope') ?? 0) }));
+  const bonds = lines.flatMap((b) => { const p = index.get(b.getAttribute('B')), q = index.get(b.getAttribute('E')); return p === undefined || q === undefined ? [] : [{ a: p, b: q, order: Number(b.getAttribute('Order') ?? 1) }]; });
+  const order = (inner.getAttribute('ConnectionOrder') ?? '').split(/\s+/), place = (n: Element) => { const at = order.indexOf(n.getAttribute('id') ?? ''); return at >= 0 ? at : Number(n.getAttribute('ExternalConnectionNum') ?? 0); };
+  const out = nodes.filter(isPoint).sort((p, q) => place(p) - place(q)).map((point) => {
+    const id = point.getAttribute('id'), mine = lines.filter((b) => b.getAttribute('B') === id || b.getAttribute('E') === id), side = mine[0]?.getAttribute('B') === id ? 'E' as const : 'B' as const;
+    const at = mine.length === 1 ? index.get(mine[0].getAttribute(side)) : undefined;
+    return at === undefined ? [] : [{ point, line: mine[0], side, at }];
+  });
+  if (out.some((x) => !x.length)) return null;
+  const points = out.flat(), gives = new Set(points.flatMap(({ at }, k) => (given[k] ? [at] : [])));
+  return points.map(({ at, ...x }) => ({ ...x, meets: readFrom(parts, bonds, at, gives) }));
+}
 
 /**
- * Whether a label of this program's own file, told to run left, is written as typed and not as drawn: an earlier version wrote CH(OH)CH2 so, and
- * turned round it was its reverse, another molecule. Told by the atoms the file has inside the label (`inner`), each with the bond it is given there,
- * and only where those bonds are still where they were drawn.
+ * Join the atoms a file has inside a label (`inner`) to the label's two bonds as the label is read, where they are the other way round: the label was turned
+ * round by Label Alignment, or its bonds were moved, since they were written. `bonds`: the label's bonds in the order of the connection points.
+ */
+export function joinInner(doc: Doc, a: Atom, inner: Element, bonds: readonly number[]): boolean {
+  const ends = endsRead(doc, a), given = new Set(givenOf(doc, a).map((b) => b.id)), points = ends && pointsOf(inner, bonds.map((bid) => given.has(bid)));
+  if (!ends || points?.length !== bonds.length) return false;
+  const [[first, atFirst], [later, atLater]] = [...ends], p = points[bonds.indexOf(first)], q = points[bonds.indexOf(later)];
+  if (!p || !q || atFirst === atLater || p.meets !== atLater || q.meets !== atFirst) return false;
+  const to = p.line.getAttribute(p.side)!;
+  p.line.setAttribute(p.side, q.line.getAttribute(q.side)!);
+  q.line.setAttribute(q.side, to);
+  return true;
+}
+
+/**
+ * Whether a label of this program's own file, told to run left, is written as typed and not as drawn (turnedLate): turned round it was its reverse,
+ * another molecule. Told by the atoms the file has inside the label (`inner`), and only where its bonds are still where they were drawn.
  */
 export function typedAsWritten(doc: Doc, a: Atom, inner: Element, turned: MarkedLabel): boolean {
-  const near = (doc.adj.get(a.id) ?? []).map((bid) => { const b = doc.bonds.get(bid)!; return { bid, at: doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)! }; });
-  if (near.length !== 2) return false;
-  const kids = Array.from(inner.childNodes).filter((k): k is Element => k.nodeType === 1), atoms: Element[] = [], points: Element[] = [];
-  for (const k of kids) if (k.nodeName === 'n') (k.getAttribute('NodeType') === 'ExternalConnectionPoint' ? points : atoms).push(k);
-  if (points.length !== 2) return false;
-  const ids = new Map(atoms.map((n, k) => [n.getAttribute('id'), k])), z = atoms.map((n) => Number(n.getAttribute('Element') ?? 6));
-  const ends = kids.filter((k) => k.nodeName === 'b').map((b) => [b.getAttribute('B'), b.getAttribute('E')]), bonds = ends.flatMap(([b, e]) => { const p = ids.get(b), q = ids.get(e); return p === undefined || q === undefined ? [] : [[p, q] as const]; });
-  const met = points.map((p, k) => {
-    const [x, y] = (p.getAttribute('p') ?? '').split(/\s+/).map(Number), id = p.getAttribute('id'), end = ends.find((e) => e.includes(id));
-    const at = end && ids.get(end[0] === id ? end[1] : end[0]);
-    return at === undefined || !(Math.hypot(x - near[k].at.x, y - near[k].at.y) < 0.1) ? null : around(at, z, bonds);
-  });
-  if (met.includes(null) || met[0] === met[1]) return false;
-  const reads = (label: string): boolean => {
-    const link = labelBridge(doc, { ...a, label });
-    if (!link) return false;
-    const gz = link.graph.atoms.map((m) => m.z), gb = link.graph.bonds.map((b) => [b.a, b.b] as const);
-    return near.every((n, k) => around(n.bid === link.second ? link.at : 0, gz, gb) === met[k]);
-  };
-  return reads(a.label!) && !reads(turned.text);
+  const near = (doc.adj.get(a.id) ?? []).map((bid) => { const b = doc.bonds.get(bid)!; return { bid, given: b.display === 'dative' && b.a1 === a.id, at: doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)! }; }), points = pointsOf(inner, near.map((x) => x.given));
+  if (points?.length !== near.length) return false;
+  const there = points.every(({ point }, k) => { const [x, y] = (point.getAttribute('p') ?? '').split(/\s+/).map(Number); return Math.hypot(x - near[k].at.x, y - near[k].at.y) < 0.1; });
+  const reads = (label: string): boolean => { const ends = endsRead(doc, { ...a, label }); return !!ends && near.every(({ bid }, k) => !ends.has(bid) || ends.get(bid) === points[k].meets); };
+  return there && reads(a.label!) && !reads(turned.text);
 }

@@ -129,7 +129,9 @@ export function endLetters(label: string): [first: number, last: number] {
   for (let k = 0; k < label.length; k++) { if (label[k] === '(') deep++; else if (label[k] === ')') deep--; else if (!deep && /[A-GI-Z]/.test(label[k])) at.push(k); }
   // (a label all in brackets but one atom, (CH2)2O or O(CH2)2: any letter)
   const any = [...label].flatMap((c, k) => (/[A-GI-Z]/.test(c) ? [k] : [])), use = at.length > 1 ? at : any;
-  return use.length ? [use[0], use[use.length - 1]] : [0, 0];
+  // (one group and its count, (CH2)2: the count is the other end)
+  const last = use.length === 1 && /\)\d+$/.test(label) ? label.length - 1 : use[use.length - 1];
+  return use.length ? [use[0], last] : [0, 0];
 }
 
 /** Whether a label is shown with its text turned round, CONH as HNOC, as one whose bonds lean to the right is (layoutLabel). */

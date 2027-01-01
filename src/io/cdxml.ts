@@ -35,7 +35,7 @@ import { readPageTag } from '../page-grid';
 import { cleanIgnoredText, cleanTypesOff, readIgnored } from '../warnings/control';
 import { cleanAnswers, DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
 import { elementNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetalLabel, SYMBOLS } from '../chem/elements';
-import { turnedRound, typedAsWritten } from './label-turn';
+import { turnedLate, turnedRound, typedAsWritten } from './label-turn';
 import { addFileNicknames, atomLabelGraph, fileLabelZ, labelGraph, smilesHasStereo, hydronium, labelBonds, labelDir, labelLook, labelSpec, loneHydrogenFirst } from '../chem/labels';
 import { signIsTheTexts } from '../chem/label-own-marks';
 import { signedTextValences } from '../chem/given-pairs';
@@ -862,11 +862,14 @@ function innerCharges(frag: Element): [number, number, boolean][] {
         else if (lj === 'Right' || lj === 'Left') atom.just = lj === 'Right' ? 'left' : 'right';
         else if (la === 'Right') atom.just = 'left';
         else if (la === 'Left') atom.just = 'right';
+        const tagged = /^(left|right) ([\s\S]*)$/.exec(ownTagOf(n, TURNED_TAG)?.getAttribute('Value') ?? '');
+        const way = tagged?.[2] === t.textContent ? tagged[1] as 'left' | 'right' : undefined;
+        if (way && atom.centred) { atom.just = way; atom.fixedDir = true; }
         const nh = n.getAttribute('NumHydrogens');
         const isPlain = !type || type === 'Element';
         const signed = innerEl && !lead && txt !== shown && !atom.group && !n.hasAttribute('Charge')
           ? { text: shown, look: labelLookOf(runs, shown), inner: innerCharges(innerEl) } : undefined;
-        pendingLabels.push({ atom, text: txt, ...(signed ? { signed } : {}), hShown: isPlain && nh !== null ? Number(nh) : isPlain ? null : -1, ...(groupName !== undefined ? { groupName } : {}), ...(innerEl && ownFile ? { inner: innerEl } : {}), ...(innerEl && innerHasStereo(innerEl) ? { innerStereo: true } : {}) });
+        pendingLabels.push({ atom, text: txt, ...(signed ? { signed } : {}), hShown: isPlain && nh !== null ? Number(nh) : isPlain ? null : -1, ...(groupName !== undefined ? { groupName } : {}), ...(innerEl && ownFile && !way ? { inner: innerEl } : {}), ...(innerEl && innerHasStereo(innerEl) ? { innerStereo: true } : {}) });
       } else if ((!type || type === 'Element') && n.hasAttribute('NumHydrogens')) {
         // CDX SDK, Atom_NumHydrogens: the number of implicit hydrogens on the atom; it is read on
         // every node, with or without a text (a carbene carbon is a bare node with NumHydrogens="2")
@@ -2185,7 +2188,7 @@ function innerCharges(frag: Element): [number, number, boolean][] {
         // told to run left, ChemDraw draws the text as written (MeO, the O on the atom); this program
         // keeps a label from the atom out (OMe) and turns it to draw it
         const turned = atom.fixedDir && atom.just === 'left' ? turnedRound(atom.z, { text, ...(atom.labelMarks ? { marks: atom.labelMarks } : {}) }, labelBonds(doc, atom)) : null;
-        if (turned && !(inner && typedAsWritten(doc, atom, inner, turned))) { atom.label = turned.text; if (turned.marks) atom.labelMarks = turned.marks; }
+        if (turned && !(inner && turnedLate({ text, marks: atom.labelMarks }) && typedAsWritten(doc, atom, inner, turned))) { atom.label = turned.text; if (turned.marks) atom.labelMarks = turned.marks; }
         // a contracted label brings its group with it, as a nickname for this session, under the name
         // it was typed as (OMe, not MeO as written running left, which could be another group): the
         // tag's own name, or for an older tag with none, the label as turned back above
@@ -2934,6 +2937,11 @@ export const SHAPE_WAVY_TAG = 'Chem Illustrator shape wavy';
 export const HIGHLIGHT_LOOK_TAG = 'Chem Illustrator highlight look';
 /** The tag that keeps a contracted label's group (SMILES), so its chemistry comes back with the file. */
 export const GROUP_TAG = 'Chem Illustrator group';
+/**
+ * The way a label runs and its text as written here, "left H2C(HO)HC" for CH(OH)CH2: on one with brackets or styled characters, which an earlier version
+ * wrote as typed (typedAsWritten), and on a centered one, whose justification doesn't say. No longer true of one whose text is another.
+ */
+export const TURNED_TAG = 'Chem Illustrator turned label';
 /** On the page: its page grid's fixed edges, and whether it grows (page-grid.ts). */
 export const PAGE_TAG = 'Chem Illustrator page grid';
 /** The drawing's guides (crosshairs, lines, grid, ticks), as JSON on the page: only this program reads it. */

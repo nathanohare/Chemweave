@@ -15,7 +15,7 @@ import { groupText, labelBridge } from '../src/chem/diatomic-bridge';
 import { arrowStart } from '../src/chem/label-sides';
 import { mergeAtom } from '../src/chem/join';
 import { cdxmlToCdx, cdxToCdxml } from '../src/io/cdx';
-import { insertDrawing, ownDrawing } from '../src/io/clipboard';
+import { copiedDrawing, insertDrawing, ownDrawing } from '../src/io/clipboard';
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
 import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
@@ -366,6 +366,105 @@ describe('a label between two bonds, saved and opened again', () => {
     }
     expect(wrong).toEqual([]);
   }, 300_000);
+
+  it('keeps what Label Alignment made of it as it is saved and opened, changed and saved again', async () => {
+    const wrong: string[] = [];
+    for (const label of LABELS) for (const [way, save] of WAYS.slice(0, 3)) for (const v of ['left', 'right'] as const) {
+      const { doc, id } = await made(label), file = await save(doc), at = [...file.atoms.values()].find((a) => a.label)!.id;
+      for (const [d, k] of [[doc, id], [file, at]] as const) {
+        d.edit('Label Alignment', () => d.updateAtom(k, labelAlignPatch(d, d.atoms.get(k)!, v)));
+        const want = await inchi(d), once = await save(d);
+        if (await inchi(once) !== want || await inchi(await save(once)) !== want) wrong.push(`${label} ${v} ${way}${d === file ? ', opened' : ''}`);
+        // (a version before this one tells which atom each bond meets by the text alone)
+        editorOf(once).rotateBy(180);
+        if (await inchi(await save(once)) !== want) wrong.push(`${label} ${v} ${way}, rotated`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  }, 120_000);
+
+  /** Which atom inside a label each of its bonds meets in a file, as the element and what is on it. */
+  const innerEnds = (file: string): string[] => {
+    const f = new DOMParser().parseFromString(file, 'application/xml').querySelector('n > fragment')!, kids = [...f.children], nodes = kids.filter((k) => k.nodeName === 'n'), lines = kids.filter((k) => k.nodeName === 'b');
+    const z = (id: string | null) => nodes.find((n) => n.getAttribute('id') === id)?.getAttribute('Element') ?? '6', isPoint = (id: string | null) => nodes.find((n) => n.getAttribute('id') === id)?.getAttribute('NodeType') === 'ExternalConnectionPoint';
+    const others = (id: string | null) => lines.filter((b) => [b.getAttribute('B'), b.getAttribute('E')].includes(id)).map((b) => (b.getAttribute('B') === id ? b.getAttribute('E') : b.getAttribute('B')));
+    return nodes.filter((n) => isPoint(n.getAttribute('id'))).map((n) => { const [k] = others(n.getAttribute('id')); return `${z(k)}:${others(k).filter((o) => !isPoint(o)).map(z).sort().join()}`; });
+  };
+
+  it('has the atoms inside a label in the file joined as its text says, for other programs', async () => {
+    for (const label of ['CO2', 'CONH', 'SO2NH', 'OCH2', 'CH(OH)CH2', 'CH2CO']) {
+      const { doc, id } = await made(label), drawn = innerEnds(writeCdxml(doc)), file = readCdxml(writeCdxml(doc)).doc, at = [...file.atoms.values()].find((a) => a.label)!.id;
+      editorOf(file).rotateBy(180);
+      expect(innerEnds(writeCdxml(file)), `${label} rotated`).toEqual(drawn);
+      file.edit('Label Alignment', () => file.updateAtom(at, { just: file.atoms.get(at)!.just === 'left' ? 'right' : 'left' }));
+      const turned = innerEnds(writeCdxml(file));
+      expect(turned, `${label} turned`).toEqual([...drawn].reverse());
+      // (as in the same drawing written afresh, which has nothing of the old file)
+      const fresh = new Doc();
+      fresh.restoreContents(file.contents());
+      expect(innerEnds(writeCdxml(fresh)), `${label} afresh`).toEqual(turned);
+      expect(id).toBeGreaterThan(0);
+    }
+  });
+
+  it('opens a label with like ends that an earlier version saved as typed as it was shown', async () => {
+    for (const label of ['CH2CH(OH)CH2CH2', 'CH2C(O)CH2CH2']) {
+      const { doc, id } = await made(label);
+      doc.edit('Label Alignment', () => doc.updateAtom(id, { just: 'left' }));
+      const file = writeCdxml(doc).replace(/<objecttag[^>]*turned label[^>]*?(?:\/>|>\s*<\/objecttag>)/g, ''), t = /(<fragment[^>]*>(?:(?!<\/fragment>)[\s\S])*<\/fragment>\s*<t [^>]*>)([\s\S]*?)(<\/t>)/.exec(file)!;
+      const old = file.replace(t[0], `${t[1]}<s font="3" size="10" face="96">${label}</s>${t[3]}`);
+      expect(old).not.toBe(file);
+      expect(await inchi(readCdxml(old).doc), label).toBe(await inchi(doc));
+    }
+  });
+
+  it('keeps a centered label of a file the same molecule, flipped or rotated and saved', async () => {
+    for (const label of ['CO2', 'CONH', 'SO2NH', 'OCH2', 'CH(OH)CH2']) for (const step of ['h', '180'] as const) {
+      const { doc, id } = await made(label);
+      const file = readCdxml(writeCdxml(doc).replace(/<t [^>]*LabelAlignment[^>]*>/g, (t) => t.replace(/ (?:LabelJustification|LabelAlignment|Justification)="\w+"/g, '').replace('<t ', '<t LabelJustification="Center" LabelAlignment="Center" Justification="Center" ')).replace(/ LabelDisplay="\w+"/, '')).doc;
+      const a = [...file.atoms.values()].find((x) => x.label)!;
+      expect(a.centred).toBe(true);
+      const was = await inchi(file);
+      if (step === 'h') editorOf(file).flip('h'); else editorOf(file).rotateBy(180);
+      expect(await inchi(file), `${label} ${step}`).toBe(was);
+      for (const [way, save] of WAYS.slice(0, 3)) expect(await inchi(await save(await save(file))), `${label} ${step} ${way}`).toBe(was);
+      expect(id).toBeGreaterThan(0);
+    }
+  });
+
+  it('copies an amide, and makes a template of it, without the atom its hydrogen bond is to', async () => {
+    for (const label of ['CONH', 'CO2', 'SO2NH', 'CH(OH)CH2']) for (const side of [-1, 1]) for (const up of [-1, 1]) {
+      // (the label typed with the hydrogen bond there, which it runs by)
+      const { doc, id } = await made('C'), a = doc.atoms.get(id)!, part = [...doc.atoms.keys()];
+      let other = 0;
+      doc.edit('Hydrogen bond', () => { other = doc.addAtom(a.x + side * 14, a.y + up * 8, 8).id; doc.addBond(id, other, 1, 'hydrogen'); });
+      doc.edit('Label', () => doc.updateAtom(id, { label }));
+      const alone = new Doc();
+      alone.restoreContents(doc.contents());
+      alone.edit('Delete', () => alone.removeAtom(other));
+      const want = await inchi(alone);
+      const sel = { atoms: new Set(part), bonds: new Set<number>(), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>() };
+      for (const bid of doc.bonds.keys()) if (doc.bonds.get(bid)!.display !== 'hydrogen') sel.bonds.add(bid);
+      expect(await inchi(copiedDrawing(doc, sel)), `${label} copied`).toBe(want);
+      const page = new Doc(), t = templateFromAtoms(doc, part, 'Example', 'own-9')!;
+      page.edit('Template', () => placeTemplate(page, t, { origin: { x: 100, y: 100 }, scale: 14.4, angle: 0, mirror: false }));
+      expect(await inchi(page), `${label} template`).toBe(want);
+    }
+  });
+
+  it('keeps a mass number in (CH2)2 and (CH2)3, and a metal on one N of NHNH, at the same end', async () => {
+    for (const label of ['(CH2)2', '(CH2)3', 'NHNH']) for (const step of ['h', 'v', '180'] as const) {
+      const { doc, id } = await made(label), a = doc.atoms.get(id)!;
+      doc.edit('Label', () => {
+        if (label !== 'NHNH') { doc.updateAtom(id, { isotope: 13 }); return; }
+        doc.addBond(id, doc.addAtom(a.x + 3, a.y - 14, 46).id, 1, 'dative');
+      });
+      const was = await inchi(doc), ed = editorOf(doc);
+      if (step === '180') ed.rotateBy(180); else ed.flip(step);
+      expect(await inchi(doc), `${label} ${step}`).toBe(was);
+      for (const [way, save] of WAYS.slice(0, 3)) expect(await inchi(await save(doc)), `${label} ${step} ${way}`).toBe(was);
+    }
+  });
 
   it('opens a label with brackets that an earlier version saved as typed, and not as drawn, as it was shown', async () => {
     for (const label of ['CH(OH)CH2', 'C(O)NH']) {

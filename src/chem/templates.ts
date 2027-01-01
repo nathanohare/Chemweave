@@ -7,7 +7,7 @@ import data from './templates.json';
 import conformerData from './conformers.json';
 import metalData from './metal-templates.json';
 import ligandData from './ligand-library.json';
-import { enhancedGroupsFor, isMetalAtom, outsideValence, radicalElectrons, type Atom, type Doc, type BondDisplay, type EnhancedStereo } from '../model';
+import { Doc, enhancedGroupsFor, isMetalAtom, outsideValence, radicalElectrons, type Atom, type BondDisplay, type EnhancedStereo } from '../model';
 import { mirrorRule, possibleStereocentres, turnedHDot } from './stereo';
 import { atomDrawn, atomPickable } from '../editor/frames';
 import { Vec, add, sub, mul, dot, norm, dist, angleOf, DEG } from '../geom';
@@ -73,10 +73,15 @@ export function moreOf(m: unknown): { isotope?: number; radical?: TemplateAtomMo
   };
 }
 /** The way a label between two bonds runs in a template, where that isn't the way it would by itself: also that of a centered one, as a template has no such labels. */
-function justOf(doc: Doc, a: Atom): { just?: 'left' | 'right' } {
+function justOf(doc: Doc, a: Atom, index: ReadonlyMap<number, number>): { just?: 'left' | 'right' } {
   if (a.just === 'left' || a.just === 'right') return { just: a.just };
-  const plain = { ...a, centred: undefined, stacked: undefined }, was = shownTurned(doc, a);
-  return shownTurned(doc, plain) === was ? {} : { just: was ? 'left' : 'right' };
+  // (by the bonds the template has: not a hydrogen bond to something left out)
+  const part = new Doc(), was = shownTurned(doc, a);
+  part.bulk(() => {
+    for (const x of [a, ...doc.neighbors(a.id)]) if (index.has(x.id) && !part.atoms.has(x.id)) part.addAtom(x.x, x.y, x.z, { ...structuredClone(x), ...(x === a ? { centred: undefined, stacked: undefined } : {}) });
+    for (const bid of doc.adj.get(a.id) ?? []) { const b = doc.bonds.get(bid)!; if (index.has(b.a1) && index.has(b.a2)) part.addBond(b.a1, b.a2, b.order, b.display, structuredClone(b)); }
+  });
+  return shownTurned(part, part.atoms.get(a.id)!) === was ? {} : { just: was ? 'left' : 'right' };
 }
 /** A template atom's enhanced stereo, when it is one Chemweave reads (a hand-edited settings file's other values are not). */
 export function templateEnhStereo(more: TemplateAtomMore | undefined): EnhancedStereo | undefined {
@@ -273,7 +278,7 @@ export function templateFromAtoms(doc: Doc, ids: Iterable<number>, name: string,
       ...(a.label && a.group ? { grp: a.group } : {}),
       // (and a ChemDraw file's label's hydrogen rule: a bare N there is an amine, not an N with none)
       // (and which way a label between two bonds is shown, which says which end each bond is at: O2C)
-      ...(a.label && labelBridge(doc, a) ? justOf(doc, a) : {}),
+      ...(a.label && labelBridge(doc, a) ? justOf(doc, a, index) : {}),
       ...(a.label && a.fileLabel ? { file: a.hByRule ? 'rule' as const : 'shown' as const } : {}),
     };
     const has = Object.keys(more).length > 0;

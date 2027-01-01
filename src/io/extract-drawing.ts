@@ -20,6 +20,7 @@ import { keptRepeatGroups, visibleRepeatGroups, type RepeatGroup } from '../chem
 import { flagEachPart, flagOwners } from '../chem/chiral-flag';
 import { hydrogensOfHeld, repeatBracketsOf } from '../chem/move-structure';
 import { hydrogensReadBy } from '../chem/ring-views';
+import { labelBridge } from '../chem/diatomic-bridge';
 import { configurationShown } from '../chem/shown-configuration';
 
 /**
@@ -179,6 +180,8 @@ export function extractDrawing(doc: Doc, sel: Selection | null, without?: Pick<S
       const b = doc.bonds.get(id);
       if (b && out.atoms.has(b.a1) && out.atoms.has(b.a2)) { out.addBond(b.a1, b.a2, b.order, b.display, structuredClone(b)); seen(id); }
     }
+    // (a label between two bonds runs as it is drawn, without a hydrogen bond it ran by: the other way round CONH is NHCO)
+    for (const [id, just] of turnedAsDrawn(doc, out, atoms)) if (labelBridge(out, out.atoms.get(id))) out.updateAtom(id, { just });
     for (const id of ids.captions) {
       const c = doc.captions.get(id);
       if (!c) continue;

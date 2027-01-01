@@ -17,7 +17,9 @@ function endsOf(doc: Doc, id: number): Ends | null {
   const a = doc.atoms.get(id), link = labelBridge(doc, a);
   if (!a || !link || !link.at) return null;
   // (a mass number, an atom number or a stereo group is its first atom's, which tells the ends of CH2CH2 apart too)
-  const atFirst = `${groupText(link.graph, -1, 0, 0)}${onFirst(a) ? '*' : ''}`, atLater = groupText(link.graph, -1, link.at, 0);
+  // (and so does a metal on one N of NHNH)
+  const gives = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b.display === 'dative' && b.a1 === id).map((b) => arrowStart(doc, b)), given = (k: number) => (gives.includes(k) ? '>' : '');
+  const atFirst = `${groupText(link.graph, -1, 0, 0)}${onFirst(a) ? '*' : ''}${given(0)}`, atLater = `${groupText(link.graph, -1, link.at, 0)}${given(link.at)}`;
   const first = (doc.adj.get(id) ?? []).find((bid) => bid !== link.second && !['hydrogen', 'ionic', 'dative'].includes(doc.bonds.get(bid)!.display));
   return first === undefined || atFirst === atLater ? null : { first, later: link.second, atFirst, atLater };
 }
