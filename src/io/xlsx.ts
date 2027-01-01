@@ -3544,9 +3544,9 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       if (s.fileRowHeight?.zero) {
         let last = -1;
         for (const r of listed) if (r > last) last = r;
+        let all = true;
         // budget: a row past Excel's last one isn't listed (above)
         // budget: two whole sheets of rows in a workbook (unlistedInBook)
-        let all = true;
         for (let r = 0; r <= last; r++) if (!listed.has(r)) {
           if (unlistedInBook-- <= 0) { notKept.add('hidden rows of some sheets (shown here)'); all = false; break; }
           s.setRowHidden(r, true);

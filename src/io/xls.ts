@@ -986,8 +986,8 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
       if (s.fileRowHeight?.zero) {
         let last = -1;
         for (const r of listed) if (r > last) last = r;
-        // budget: a record's row is at most 65,535, and MAX_ROWS rows are hidden so in all the sheets together
         let all = true;
+        // budget: a record's row is at most 65,535, and MAX_ROWS rows are hidden so in all the sheets together
         for (let r = 0; r <= last; r++) if (!listed.has(r)) { if (unlistedLeft <= 0) { all = false; break; } s.setRowHidden(r, true); unlistedLeft--; }
         // (the rows shown there are kept, so that one holding nothing is listed again when this is saved;
         // only where every row between was hidden, so that saving lists no more rows than were read here)
