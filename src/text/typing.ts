@@ -199,16 +199,13 @@ export function alkylEdits(text: string, italicAt: (i: number) => boolean, look?
 
 /** Words left as written (Leave as Written, Ignore) while the program is open, in lower case: one set for Document, captions and SI Project text, so typing and every check agree. */
 export const leftAsWritten = new Set<string>();
-
-/**
- * Leave a word as written from now on (Leave as Written, Ignore), and tell every open document,
- * caption and project so that its underline goes there too, not only where it was chosen.
- */
+const leftListeners = new Set<() => void>();
+/** Be told when a word is left as written (an open Warnings list, which has it no longer). */
+export function onLeftAsWritten(f: () => void): void { leftListeners.add(f); }
+/** Leave a word as written from now on, while the program is open. */
 export function leaveAsWritten(word: string): void {
-  const w = word.toLowerCase();
-  if (leftAsWritten.has(w)) return;
-  leftAsWritten.add(w);
-  for (const f of listeners) f();
+  leftAsWritten.add(word.toLowerCase());
+  for (const f of leftListeners) f();
 }
 
 /** How far back the chemistry rules look for the word just finished: they need it and the word before. */

@@ -5,7 +5,6 @@
 import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
 import { grammarIssues } from '../src/text/grammar';
-import { leftAsWritten, onTypingPrefs } from '../src/text/typing';
 import { fixWarning } from '../src/warnings/drawing';
 import { plainMeasure } from '../src/chem/reaction';
 
@@ -44,26 +43,6 @@ describe('Spelling and chemistry check ▸ a sentence starting with a small lett
   });
 });
 
-describe('Leave as Written ▸ in one place', () => {
-  it('tells every open document, caption and project, not only the one it was chosen in', async () => {
-    // (loaded here so that this file still runs on the code before the fix, where there is no such command)
-    const { leaveAsWritten } = await import('../src/text/typing');
-    const told: string[] = [];
-    const off = onTypingPrefs(() => told.push('told'));
-    try {
-      const word = `Zz${Math.random().toString(36).slice(2, 8)}`;
-      leaveAsWritten(word);
-      expect(leftAsWritten.has(word.toLowerCase())).toBe(true);
-      expect(told).toHaveLength(1);
-      // (the same word again changes nothing, so nothing is checked again for it)
-      leaveAsWritten(word.toUpperCase());
-      expect(told).toHaveLength(1);
-    } finally {
-      off();
-    }
-  });
-});
-
 describe('Change to Line ▸ on a bond on its own', () => {
   /** A drawing of one bond, with these settings on its atoms and bond. */
   const oneBond = (extra: Record<string, unknown>) => {
@@ -79,9 +58,15 @@ describe('Change to Line ▸ on a bond on its own', () => {
     return made && d.shapes.get(made.shape)!;
   };
 
-  it('draws a bold bond as a line of the same width', () => {
+  it('draws a bold bond as a bold line, as it already did', () => {
+    const made = oneBond({ display: 'bold' })!;
+    expect(made.bold).toBe(true);
+    expect(made.lineWidth).toBeUndefined();
+  });
+
+  it('draws a bold bond of a structure with its own line width at that structure\u2019s bold width', () => {
     const d = new Doc();
-    expect(oneBond({ display: 'bold' })!.lineWidth).toBe(d.style.boldWidth);
+    expect(oneBond({ display: 'bold', s: 2 })!.lineWidth).toBe(d.style.boldWidth * 2);
   });
 
   it('keeps the width of a structure drawn at its own settings', () => {

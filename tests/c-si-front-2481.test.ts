@@ -276,6 +276,15 @@ describe('a box that another program changed too', () => {
     await settle();
     expect([json(f).title, said.filter((x) => x.includes('Title') && x.includes('Theirs')).length]).toEqual(['Mine', 1]);
   });
+  it('is not saved over when typed as a save that took it in is written, as nobody was told of it', async () => {
+    const { p, f, said, settle } = await page();
+    await elsewhere(f, (o) => { o.title = 'Theirs'; });
+    const write = p.folder.writeText.bind(p.folder);
+    vi.spyOn(p.folder, 'writeText').mockImplementationOnce(async (...a) => { typing(box('Title'), 'Mine'); await write(...a); });
+    set(box("Author 1's email"), 'jdoe@example.com');
+    await settle();
+    expect([json(f).title, (json(f).authors as Json[])[0].email, said.filter((x) => x.includes('Another program changed')).length]).toEqual(['Theirs', 'jdoe@example.com', 1]);
+  });
   it('says nothing when that program changed something else', async () => {
     const { p, f, said, settle } = await page();
     // (a heading as it is by itself is stored as none)

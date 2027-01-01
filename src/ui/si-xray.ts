@@ -165,7 +165,8 @@ export class SiXrayPage {
         if (e instanceof ChangedOutsideError) for (const k of keys) this.saved.set(k, Object.hasOwn(to, k) ? to[k] : undefined);
         throw e;
       }
-      for (const k of keys) this.saved.set(k, change[k]);
+      // (with what another program changed of them, which came in with this save: a later one that can't be saved goes back to that)
+      for (const k of this.saved.keys()) this.saved.set(k, Object.hasOwn(to, k) ? to[k] : undefined);
     };
     const guarded = refusalsOf(this.host.project).guard(keys.map((k) => `${this.s.id}/${k}`), write, typedIn);
     let ok = true;
