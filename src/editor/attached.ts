@@ -1118,6 +1118,12 @@ export function withTiedText(doc: Doc, sel: Selection & { leftOut?: ReadonlySet<
   return out ?? sel;
 }
 
+/** The chiral flags stuck to no atom of the structures that go whole with these atoms: left behind, one would be read as the nearest other structure's. */
+export function flagsGoing(doc: Doc, atoms: Iterable<number>): number[] {
+  const gone = new Set(atoms);
+  return gone.size ? looseFlags(doc, (first) => gone.has(first) && [...doc.fragmentOf(first)].every((id) => gone.has(id))) : [];
+}
+
 /** The chiral flags stuck to no atom that belong (flagOwners) to a structure that `goes`, asked by one of its atoms. */
 export function looseFlags(doc: Doc, goes: (atom: number) => boolean): number[] {
   const loose = (s: Shape): boolean => isChiralFlag(s) && !s.pin;

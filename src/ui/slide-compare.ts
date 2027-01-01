@@ -4,6 +4,7 @@
 // Reject leaves this deck as it is. Accept All and Reject All do the rest; End Review closes it.
 
 import { FloatBox } from './float-box';
+import { slideLabels } from '../deck/behind';
 import { paintSlide } from '../deck/slide-view';
 import { onImageReady } from '../render/images';
 import { onStereoWorkedOut } from '../chem/off-screen-stereo';
@@ -83,7 +84,7 @@ interface Item {
 const W = 132;
 
 /** A picture in the list: the deck and place it shows (this deck's slide is followed by the slide itself, as slides go in and out around it). */
-interface Thumb { cv: HTMLCanvasElement; d: Deck; i: number; slide?: Slide; /** The slide's drawing as it was when this was drawn (an edit of the slide since draws it again). */ v?: number; /** Its R/S and E/Z labels then (the drawing's stereo.version). */ labels?: number }
+interface Thumb { cv: HTMLCanvasElement; d: Deck; i: number; slide?: Slide; /** The slide's drawing as it was when this was drawn (an edit of the slide since draws it again). */ v?: number; /** Its R/S and E/Z labels then (slideLabels). */ labels?: string | null }
 
 export class SlideComparePane {
   private box: FloatBox;
@@ -221,7 +222,7 @@ export class SlideComparePane {
     const labels = onStereoWorkedOut(() => {
       if (!this.open) return;
       // (those painted already whose labels have come since: the rest wait their turn)
-      this.enqueue(this.thumbs.filter((t) => { const doc = t.v === undefined ? null : this.docOf(t); return !!doc && (doc.stereo?.version ?? 0) !== t.labels; }));
+      this.enqueue(this.thumbs.filter((t) => t.v !== undefined && !!this.docOf(t) && this.labelsOf(t) !== t.labels));
     });
     const pictures = onImageReady(() => {
       if (!this.open) return;
@@ -469,12 +470,14 @@ export class SlideComparePane {
     return at >= 0 && at < t.d.slides.length ? t.d.docOf(at) : null;
   }
 
+  private labelsOf(t: Thumb): string | null { return slideLabels(t.d, t.slide ? t.d.slides.indexOf(t.slide) : t.i); }
+
   private drain(): void {
     const t0 = performance.now();
     while (this.queue.length) {
       const t = this.queue.shift()!;
       const at = t.slide ? t.d.slides.indexOf(t.slide) : t.i, doc = this.docOf(t);
-      t.labels = doc?.stereo?.version ?? 0;
+      t.labels = this.labelsOf(t);
       this.paint(t.cv, t.d, at);
       if (doc) t.v = doc.version;
       if (performance.now() - t0 > 8) break;

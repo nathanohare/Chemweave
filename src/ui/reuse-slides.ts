@@ -3,6 +3,7 @@
 // them after the slide being edited, in this deck's look or each keeping its own.
 
 import { foldIntoInfo } from './info-tip';
+import { slideLabels } from '../deck/behind';
 import { firstSlideNumber, type Deck } from '../deck/deck';
 import { paintSlide } from '../deck/slide-view';
 import { onImageReady } from '../render/images';
@@ -54,7 +55,7 @@ export function pickReuseSlides(name: string, from: Deck, keep: boolean, wording
       c.className = 'tg-thumb';
       c.style.width = `${W}px`;
       c.style.height = `${hgt}px`;
-      todo.push(labelledPaint(() => from.slides[i] && from.docOf(i), () => paintSlide(c, W, hgt, window.devicePixelRatio || 1, from.page(i), from.docOf(i))));
+      todo.push(labelledPaint(() => slideLabels(from, i), () => paintSlide(c, W, hgt, window.devicePixelRatio || 1, from.page(i), from.docOf(i))));
       const label = document.createElement('span');
       label.className = 'muted tg-size';
       const title = [...from.docOf(i).captions.values()].find((x) => x.ph === 'title')?.runs.map((r) => r.text).join('').trim();

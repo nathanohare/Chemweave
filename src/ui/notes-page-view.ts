@@ -3,6 +3,7 @@
 // Header & Footer > Notes and Handouts). Type in a page's notes; click a slide's picture to
 // go back to Normal view on it. Notes Master and Handout Master are small windows of settings.
 
+import { slideLabels } from '../deck/behind';
 import type { Deck, Master, NotesHF } from '../deck/deck';
 import { firstSlideNumber, defaultNotesHF, DATE_FORMATS } from '../deck/deck';
 import { HANDOUT_COUNTS, handoutSetup, notesLayout, pageTexts, type Box, type HandoutSetup, type NotesPageSetup } from '../deck/notes-pages';
@@ -90,7 +91,7 @@ export class NotesPageView {
       canvas.className = 'np-slide';
       canvas.title = `Slide ${n}: click to edit it`;
       at(canvas, L.slide);
-      todo.push(labelledPaint(() => d.slides[i] && d.docOf(i), () => paintSlide(canvas, L.slide.w * k, L.slide.h * k, window.devicePixelRatio || 1, d.page(i), d.docOf(i))));
+      todo.push(labelledPaint(() => slideLabels(d, i), () => paintSlide(canvas, L.slide.w * k, L.slide.h * k, window.devicePixelRatio || 1, d.page(i), d.docOf(i))));
       canvas.addEventListener('click', () => this.hooks.open(i));
       const ta = document.createElement('textarea');
       ta.className = 'np-notes';
