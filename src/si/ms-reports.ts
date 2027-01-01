@@ -1064,7 +1064,7 @@ const groupOf = (m: RegExpMatchArray): string => Object.entries(m.groups ?? {}).
 const ERROR_HEADER = /err|diff|dev|delta|Δ|ppm|mda\b/i;
 const INTENSITY_HEADER = /^\s*(?:I|RA)\s*$|intens|abund|\bint\b|\bint\.|counts|height|area|\by\b|relative|\brel\b|%/i;
 // INTENSITY_HEADER's words plus score and signal; keep the two in step.
-const VALUE_WORDS = /intens|abund|\bint\b|\bint\.|counts|height|area|\by\b|relative|\brel\b|%|\bscore|\bsignal/gi;
+const VALUE_WORDS = /intens|abund|\bint\b|\bint\.|counts|height|area|\by\b|relative|\brel\b|%|\bscore|\bsignal|\brt\b|\bretention\b|\btime\b/gi;
 
 /** Columns of a header set apart by single spaces that all have m/z before their word: "m/z calcd m/z exp." */
 const WORD_LAST = ofWords(String.raw`((?:m/z|mass|m\.z\.) (?:${CALC_WORDS}|${FOUND_COLUMN})),? (?:m/z|mass|m\.z\.) (?:${CALC_WORDS}|${FOUND_COLUMN})(?! ?(?:ion )?(?:m/z|mass))`, (m, s) => m.index === 0 || !/[\w/]/.test(s[m.index - 1]));
@@ -1225,6 +1225,12 @@ function rowCells(line: string, n: number): string[] | null {
   if (wide.length === n) return wide;
   const narrow = line.trim().split(/\s+/);
   return narrow.length === n ? narrow : null;
+}
+
+/** The last `n` cells of a row set apart by single spaces, when they are all its numbers: "Caffeine 195.0877 612.345 195.0880" under three columns with its name's left out. */
+function lastCells(line: string, n: number): string[] | null {
+  const all = line.trim().split(/\s+/), last = all.slice(-n), isNumber = (v: string): boolean => /^[+\-−]?\d+(?:[.,]\d+)*%?$/.test(v);
+  return all.length > n && last.every(isNumber) && !isNumber(all[all.length - n - 1]) ? last : null;
 }
 
 /** For each number of a line of running text: "calc" or "found" after the nearest such word before it, else "". */
@@ -1391,7 +1397,8 @@ export function parseReportText(text: string, kind = 'text report'): ReportData 
     const labels = labeled(line, numbers, hasFound);
     // a row with a cell for each of the header's columns: each m/z by its column, the other columns' numbers (intensities, areas…) left out
     // (a row that fits, with its m/z cells empty, gives nothing: never its intensity)
-    const cells = kinds && !labels.some(Boolean) ? rowCells(line, kinds.length) : null;
+    const isSpaced = !!kinds && header!.cells.length !== kinds.length;
+    const cells = kinds && !labels.some(Boolean) ? rowCells(line, kinds.length) ?? (isSpaced ? lastCells(line, kinds.length) : null) : null;
     /** A value of a column that may be either. */
     const add = (k: string, v: number): void => { if (k === 'doubt') { plain.push(v); unsure.add(r6(v)); } else (k === 'calc' ? calculated : measured).push(v); };
     if (kinds && cells) {
@@ -1408,6 +1415,11 @@ export function parseReportText(text: string, kind = 'text report'): ReportData 
       // (two that are each called measured, and differ: either may be the calculated one)
       const both = ofRow.some(([v, , sure]) => sure && ofRow.some(([w, , s]) => s && nearlyEqual(v, w)));
       heed(line, numbers, (k) => (at(k)?.[1] === 'calc' && ofRow.some(([v, of]) => v === numbers[k][1] && of !== 'calc') ? 'meas' : (at(k)?.[1] !== 'meas' || header!.told ? at(k)?.[1] : '') ?? 'calc'), (k) => !both && ofRow.some(([v, of, sure]) => v === numbers[k][1] && of !== 'calc' && sure), header!.line);
+      continue;
+    }
+    // (another column between two masses, "Calcd Mass RT (s) Found Mass", and a number too many: which are the masses can't be told)
+    if (isSpaced && !cells && !labels.some(Boolean) && numbers.length > columns!.length && /[^,],,+[^,]/.test(kinds!.join(','))) {
+      for (const [, v] of numbers) { plain.push(v); unsure.add(r6(v)); }
       continue;
     }
     if (columns && numbers.length >= columns.length && !labels.some(Boolean)) {

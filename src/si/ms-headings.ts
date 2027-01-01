@@ -49,7 +49,7 @@ export function headingKind(text: string): HeadingKind | null {
 /** A cell with no value in it. */
 export const NO_VALUE = /^(?:|-+|[\u2013\u2014]|n\.?\s?[\/.]?\s?[adfo]\.?|not (?:found|detected|observed))$/i;
 /** Words of a table's other columns, and those between a label and its number. */
-export const OTHER = words('df n m e norm rank possible unsaturation number cross best match abs absolute cps iso fit i equiv conf rule msigma mmu difference intensity intens int inten abund abundance rel relative ra height area counts ppm mda error err diff delta dev deviation formula composition dbe rdb score no nr id compound sample entry name z charge adduct species rt min');
+export const OTHER = words('df n m e norm rank possible unsaturation number cross best match abs absolute cps iso fit i equiv conf rule msigma mmu difference intensity intens int inten abund abundance rel relative ra height area counts ppm mda error err diff delta dev deviation formula composition dbe rdb score no nr id compound sample entry name z charge adduct species rt retention time min s sec');
 export const knownWord = (w: string): boolean => w === 'mz' || w === 'mass' || w === 'exact' || w === 'monoisotopic' || w === 'accurate' || CALC.has(w) || MEAS.has(w) || EXP.has(w) || BESIDE.has(w) || OTHER.has(w) || /^\d+$/.test(w);
 /** Whether every word of a header line of single spaces is known, but for those not beside a mass's name: only then does the order of its names say which number is which. */
 export function allKnown(line: string): boolean {

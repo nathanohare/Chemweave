@@ -11,7 +11,7 @@ const left = (text: string): string[] => I.analyse(['**Acetophenone (1)**', text
 
 describe('a sentence after an HRMS or CCDC value', () => {
   it('is kept when it only has a word such as "requires", "found" or "ion" in it', () => {
-    for (const t of ['The reaction requires dry solvent.', 'The crystals were found in hexanes.', 'The molecular ion was not observed.', 'Compound 2 was found as a side product.', 'The product requires storage at –20 °C.']) {
+    for (const t of ['The reaction requires dry solvent.', 'The crystals were found in hexanes.', 'The molecular ion was not observed.', 'Compound 2 was found as a side product.', 'The product requires storage at –20 °C.', 'The reaction requires dry 1,2-dichloroethane.', 'The dimer was found in 1,4-dioxane.', 'This step requires 0.5 mL of 1,3,5-trimethylbenzene.']) {
       expect(left(`${HRMS} ${t}`)).toEqual([t]);
       expect(left(`CCDC 1234567. ${t}`)).toEqual([t]);
     }
