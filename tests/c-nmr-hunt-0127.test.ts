@@ -36,7 +36,7 @@ describe('two carbons drawn alike that give a 13C signal each', () => {
   it('the two CH₃ of an amide’s N, and no third', () => {
     // DMF in CDCl3: 162.62, 36.50, 31.45 (Gottlieb, Kotlyar & Nudelman, J. Org. Chem. 1997, 62, 7512)
     const rows = carbonRows('CN(C)C=O', [35, 35, 162.5]);
-    expect(said('13C NMR (101 MHz, CDCl3) δ 162.62, 36.50, 31.45.', rows)).toEqual([expect.stringMatching(/^info: 31\.4|^info: 31\.5/)]);
+    expect(said('13C NMR (101 MHz, CDCl3) δ 162.62, 36.50, 31.45.', rows)).toEqual([expect.stringMatching(/^info: 31\.[45] is taken as a second signal of C1, C2: /)]);
     expect(said('13C NMR (101 MHz, CDCl3) δ 162.62, 36.50, 33.1, 31.45.', rows).filter((x) => x.startsWith('bad'))).toHaveLength(1);
   });
   it('is the peak nearest the prediction, not one too far or an impurity’s', () => {
@@ -45,6 +45,11 @@ describe('two carbons drawn alike that give a 13C signal each', () => {
     expect(said('13C NMR (101 MHz, CDCl3) δ 175, 59, 30.1, 22.7, 19.1, 17.7.', rows).map((x) => x.slice(0, 10))).toEqual(['bad: 22.7 ', 'info: 17.7']);
     expect(said('13C NMR (101 MHz, CDCl3) δ 175, 59, 30.1, 25.9, 19.1.', rows)).toContain('bad: 25.9 has no match in the structure.');
     expect(said('13C NMR (101 MHz, CDCl3) δ 175, 59, 30.1, 19.3, 18.9, 17.0.', rows, [{ name: 'Impurity', shift: 19.3 }]).filter((x) => x.startsWith('bad'))).toEqual(['bad: 19.3 has no match in the structure. Impurity?']);
+  });
+  it('also when another carbon had taken it, geraniol’s CH₃ at 17.7', () => {
+    // (made-up shifts of geraniol's kind: the gem pair near 25.7 and 17.7, the lone CH₃ near 16)
+    const rows = carbonRows('CC(C)=CCCC(C)=CCO', [25.8, 131.8, 25.8, 124, 26.5, 39.6, 139, 17.6, 123.5, 59.3]);
+    expect(said('13C NMR (101 MHz, CDCl3) δ 139.0, 131.8, 124.0, 123.5, 59.3, 39.6, 26.5, 25.7, 17.7, 16.3.', rows)).toEqual([expect.stringMatching(/^info: 17\.7 is taken as a second signal of C1, C3: /)]);
   });
   it('is joined to its prediction in the spectrum window', () => {
     const pred = carbonRows('CN(C)C=O', [35, 35, 162.5]), l = list('13C NMR (101 MHz, CDCl3) δ 162.62, 36.50, 31.45.');
@@ -103,10 +108,11 @@ describe('the SI Project’s number of 13C signals', () => {
   const range = (smiles: string) => { const m = RDKit.get_mol(smiles), f = molFacts(RDKit, m.get_molblock())!; m.delete(); return [f.uniqueCarbons, f.uniqueCarbonsMax]; };
   it('may be one more for two like groups on a double bond or an amide’s N', () => {
     expect(range('CN(C)C=O')).toEqual([2, 3]); // three signals in Gottlieb's table (above)
-    expect(range('CC(C)=CCCC(C)(O)C=C')).toEqual([9, 10]); // linalool: ten carbons, no two alike
+    expect(range('CC(C)=CCCC(C)(O)C=C')).toEqual([9, 10]); // linalool: its two CH₃ on the double bond alike but for their place
   });
   it('but not for groups that turn freely or have no sides', () => {
     expect(range('CC(C)=C')).toEqual([3, 3]);
+    expect(range('CC(=O)N1CCC(C(C)C)CC1')).toEqual([7, 9]); // N-acetyl-4-isopropylpiperidine: its isopropyl CH₃ alike
     expect(range('CN(C)c1ccccc1')).toEqual([5, 5]);
     expect(range('CC(=O)c1ccccc1')).toEqual([6, 6]);
   });

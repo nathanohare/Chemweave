@@ -636,7 +636,7 @@ export function checkData(list: MeasuredList, rows: PredictedRow[], known: Known
   const cap = peaks.map((p) => (nuc === '1H' ? (counted(p) ? Math.round(p.n!) : single(p) ? oneSet : 1e6) : Math.max(1, p.n ?? 1)));
   const sig = (r: PredictedRow) => Math.max(r.spread, tol.shift / 2);
   // peaks on the solvent's own residual or water shift: a compound peak can hide there, but
-  // only when nothing else fits (a wide range, "1.70–1.57 (m, 2H)" over water's 1.56, is no solvent's narrow peak)
+  // only when nothing else fits (a wide range, "1.70–1.55 (m, 2H)" over water's 1.56, is no solvent's narrow peak)
   const solventPeak = peaks.map((p) => !(nuc === '1H' && p.hi - p.lo > SOLVENT_WIDTH) && known.some((q) => (q.name === 'Water' || q.name.startsWith('Residual')) && dist(p, q.shift) <= (nuc === '1H' ? 0.02 : 0.2)));
   const cost = (r: PredictedRow, p: MeasuredPeak, pi: number) => {
     // (one that exchanged with the solvent's deuterium is not seen, so no peak is its; an amide's, slow to exchange, may still be, near where it usually comes)
@@ -704,24 +704,44 @@ export function checkData(list: MeasuredList, rows: PredictedRow[], known: Known
     const load = peaks.map((_p, pi) => flow.reduce((t, f) => t + f[pi], 0));
     const mains = rows.map((_r, k) => mainPeak(k));
     const fits = (pi: number, k: number, shared: boolean): boolean => {
-      const p = peaks[pi], r = rows[k], on = mains[k];
+      const on = mains[k];
       if (on === null || load[pi] > 0 || pairs.some((x) => x.peak === pi)) return false;
-      if (shared) return !impurity(p) && load[on] > cap[on] && dist(p, r.shift) < tol.unmatched * sig(r);
+      return shared ? load[on] > cap[on] && takes(pi, k) : isSecond(pi, k);
+    };
+    // (near enough that the row would take it were it the only peak)
+    const takes = (pi: number, k: number): boolean => !impurity(peaks[pi]) && dist(peaks[pi], rows[k].shift) < tol.unmatched * sig(rows[k]);
+    const isSecond = (pi: number, k: number): boolean => {
+      const p = peaks[pi], r = rows[k], on = mains[k];
+      if (on === null || on === pi) return false;
       const gap = r.onDouble ? DOUBLE_BOND_GAP : PAIR_GAP;
       return (peaks[on].n ?? 1) < r.n && dist(p, peaks[on].value) <= gap && dist(p, r.shift) <= gap && pairs.filter((x) => x.row === k).length + 1 < (r.signals ?? 1);
     };
+    const move = (k: number, pi: number): void => {
+      load[mains[k]!]--;
+      mains[k] = pi;
+      load[pi] = 1;
+      flow[k] = flow[k].map((_u, x) => (x === pi ? 1 : 0));
+    };
     // (the nearest first, and a peak an impurity may give last)
-    const options = peaks.flatMap((p, pi) => (load[pi] > 0 || (p.n ?? 1) > 1 || solventPeak[pi] ? []
-      : rows.flatMap((r, k) => [true, false].filter((shared) => fits(pi, k, shared)).map((shared) => ({ pi, k, shared, far: dist(p, r.shift) + (impurity(p) ? 1000 : 0) })))))
+    const free = peaks.map((_p, pi) => pi).filter((pi) => load[pi] === 0 && (peaks[pi].n ?? 1) <= 1 && !solventPeak[pi]);
+    const options = free.flatMap((pi) => rows.flatMap((r, k) => [true, false].filter((shared) => fits(pi, k, shared))
+      .map((shared) => ({ pi, k, shared, far: dist(peaks[pi], r.shift) + (impurity(peaks[pi]) ? 1000 : 0) }))))
       .sort((x, y) => x.far - y.far);
     for (const { pi, k, shared } of options) {
       if (!fits(pi, k, shared)) continue;
-      if (shared) {
-        load[mains[k]!]--;
-        mains[k] = pi;
-        load[pi] = 1;
-        flow[k] = flow[k].map((_u, x) => (x === pi ? 1 : 0));
-      } else pairs.push({ peak: pi, row: k, maybe: impurity(peaks[pi]) });
+      if (shared) move(k, pi);
+      else pairs.push({ peak: pi, row: k, maybe: impurity(peaks[pi]) });
+    }
+    // (or the free peak is that of a carbon now on a pair's second signal: geraniol's CH₃ at 16 has taken the 17.7 of its
+    // (CH₃)₂C=CH)
+    for (const pi of free) {
+      if (load[pi] > 0 || pairs.some((x) => x.peak === pi)) continue;
+      const pairOf = (from: number): number => rows.findIndex((_r, k) => isSecond(from, k));
+      const alone = rows.findIndex((_r, k) => mains[k] !== null && load[mains[k]!] === 1 && (peaks[mains[k]!].n ?? 1) <= 1 && takes(pi, k) && pairOf(mains[k]!) >= 0);
+      if (alone < 0) continue;
+      const from = mains[alone]!;
+      pairs.push({ peak: from, row: pairOf(from), maybe: impurity(peaks[from]) });
+      move(alone, pi);
     }
     return pairs;
   }
@@ -801,7 +821,7 @@ function findings(list: MeasuredList, rows: PredictedRow[], m: RowMatch[], extra
     else if (p.n !== undefined && e.n > 0 && e.n < p.n) out.push({ severity: 'bad', peak: e.peak, text: `${peakName(p, nuc)}: ${+e.n.toFixed(2)}${unit} of its ${+p.n.toFixed(2)}${unit} ${+e.n.toFixed(2) <= 1 ? 'has' : 'have'} no match in the structure.${e.maybe ? ` ${e.maybe}?` : ''}` });
     else out.push({ severity: 'bad', peak: e.peak, text: `${peakName(p, nuc)} has no match in the structure.${e.maybe ? ` ${e.maybe}?` : ''}` });
   }
-  for (const x of second) out.push({ severity: 'info', row: x.row, peak: x.peak, text: `${peakName(list.peaks[x.peak], nuc)} is taken as a second signal of ${rows[x.row].label}: two carbons that look alike can each give one next to a stereocenter, on a double bond or on an amide’s N.${x.maybe ? ` ${x.maybe}?` : ''}` });
+  for (const x of second) out.push({ severity: 'info', row: x.row, peak: x.peak, text: `${peakName(list.peaks[x.peak], nuc)} is taken as a second signal of ${rows[x.row].label}: two carbons that look alike can each give one in a molecule with a stereocenter, on a double bond or on an amide’s N.${x.maybe ? ` ${x.maybe}?` : ''}` });
   m.forEach((x, k) => {
     const r = rows[k];
     if (x.status === 'off') out.push({ severity: 'warn', row: k, peak: x.peak!, text: `${peakName(list.peaks[x.peak!], nuc)} is ${f2(Math.abs(x.delta), nuc)} ppm from ${r.label}'s prediction (${f2(r.shift, nuc)} ±${f2(r.spread, nuc)}). Check the assignment or the structure.` });

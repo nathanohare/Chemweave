@@ -17,6 +17,7 @@ const classCount = (cls: number[]): number => new Set(cls).size;
 /** Refine classes with the neighbours' classes and bond orders until no class splits any more. */
 function refine(nb: [number, number][][], start: string[]): number[] {
   let cls = relabel(start);
+  // bounded: each round but the last splits a class, so at most one round an atom
   for (;;) {
     const next = relabel(cls.map((c, i) => c + '|' + nb[i].map(([j, o]) => `${o}:${cls[j]}`).sort().join(';')));
     if (classCount(next) === classCount(cls)) return next;
@@ -30,7 +31,7 @@ const CARBON = 6, NITROGEN = 7, CHALCOGENS = [8, 16, 34];
 
 /**
  * One atom of each pair of like groups on one end of a double bond whose other end has two sides (the two CH₃ of
- * (CH₃)₂C=CH–R) or on an amide's N (DMF's two CH₃): they turn too slowly to be averaged, so each gives its own signal
+ * (CH₃)₂C=CH–R) or on an amide's N (DMF's two CH₃), which turns too slowly to average them, so each gives its own signal
  * (Eliel & Wilen, Stereochemistry of Organic Compounds, 1994, ch. 8). `cls`: the classes without them.
  */
 export function slowPairs(atoms: ClassAtom[], nb: [number, number][][], cls: number[]): { onDouble: number[]; onAmide: number[] } {
@@ -78,8 +79,8 @@ function neighbors(atoms: ClassAtom[], bonds: [number, number, number][]): [numb
 
 /**
  * Symmetry classes (≈ NMR-distinct atoms): (element, isotope, charge, degree, H) refined with the
- * neighbours' classes and bond orders, and then like groups that turn too slowly (slowPairs) and
- * diastereotopic atoms told apart.
+ * neighbours' classes and bond orders, and then diastereotopic atoms and the like groups of a
+ * double bond or an amide (slowPairs) told apart.
  *
  * Two alike atoms on the same tetrahedral atom X whose other two ligands differ (the CH₃ pair of
  * an isopropyl group on menthol's ring, camphor's gem-dimethyl pair, the C2/C6 pair of a
@@ -98,8 +99,14 @@ export function symmetryClasses(atoms: ClassAtom[], bonds: [number, number, numb
   let cls = refine(nb, start);
   // (stereo false: the constitutional classes only, as SI Assistant counts)
   if (!stereo) return cls;
+  cls = splitByStereo(atoms, nb, cls, cip);
+  // (after the stereocentres, which a ring's two sides told apart on an amide's N would otherwise add to)
   const slow = slowPairs(atoms, nb, cls), apart = new Set([...slow.onDouble, ...slow.onAmide]);
-  if (apart.size) cls = refine(nb, cls.map((c, i) => `${c}${apart.has(i) ? ',d' : ''}`));
+  return apart.size ? refine(nb, cls.map((c, i) => `${c}${apart.has(i) ? ',d' : ''}`)) : cls;
+}
+
+/** The classes with diastereotopic atoms told apart (symmetryClasses). */
+function splitByStereo(atoms: ClassAtom[], nb: [number, number][][], cls: number[], cip: Set<number>): number[] {
   // the structure's pieces (a stereocentre in a counter-ion doesn't make the cation's pairs differ)
   const piece = new Int32Array(atoms.length).fill(-1);
   atoms.forEach((_, s) => {

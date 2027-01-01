@@ -1,4 +1,4 @@
 Fixed: NMR: Check NMR Data no longer says a correct ¹³C peak has no match when two carbons drawn alike give a signal each: the two CH₃ of an isopropyl group near a stereocenter (menthol, valine), of a (CH₃)₂C=CH group (linalool), or on an amide's N (DMF). It says which carbons the peak was taken for.
-Fixed: NMR: Check NMR Data gives a ¹³C peak left without a match to a carbon that was sharing another peak, when it is near enough, and says so when it is further off than expected.
+Fixed: NMR: Check NMR Data gives a ¹³C peak left without a match to a carbon that was sharing another peak, when it is near that carbon's prediction.
 Fixed: NMR: Check NMR Data no longer leaves out a wide multiplet over the water or solvent peak, such as 1.70–1.55 (m, 2H) in CDCl₃, and then says that the integrals are too low.
 Fixed: SI Project: the check of the number of ¹³C signals no longer warns about a correct list when two like groups on a double bond or an amide's N give a signal each, as in DMF or linalool.
