@@ -3,7 +3,6 @@
 // picture; a failure keeps the text; without a relay it opens GitHub as before.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { FeedbackDialog } from '../src/ui/feedback-dialog';
-import { redrawnPicture } from '../src/ui/redrawn-picture';
 import type { Picture, RelayReport } from '../src/feedback';
 
 (HTMLDialogElement.prototype as unknown as { showModal: () => void }).showModal = function (this: HTMLDialogElement) { this.open = true; };
@@ -239,7 +238,7 @@ describe('a picture file attached to a report', () => {
     URL.createObjectURL = () => 'blob:x';
     URL.revokeObjectURL = () => {};
     const broken = vi.spyOn(HTMLImageElement.prototype, 'src', 'set').mockImplementation(function (this: HTMLImageElement) { queueMicrotask(() => this.onerror?.(new Event('error'))); });
-    expect(await redrawnPicture(photo())).toBeNull();
+    expect(await (await import('../src/ui/redrawn-picture')).redrawnPicture(photo())).toBeNull();
     broken.mockRestore();
     const { d, q, sent } = setup(async (r) => ({ number: 1, visibility: r.visibility }), undefined, async () => null);
     q<HTMLInputElement>('input[type=text]').value = 'x';
