@@ -5,7 +5,8 @@
 
 import { describe, expect, it } from 'vitest';
 import { Doc, type Arrow } from '../src/model';
-import { arrowFrame, inFrame, plainMeasure, rolesOf, schemeItems, type Measure } from '../src/chem/reaction';
+import { arrowFrame, inFrame, plainMeasure, rolesOf, schemeItems } from '../src/chem/reaction';
+import type { Measure } from '../src/editor/arrange';
 import * as shapes from '../src/chem/scheme-shapes';
 import { fitArrowToText, lineUpText, setSideText } from '../src/chem/arrow-text';
 import { DEFAULT_SCHEME_PREFS, withSchemePrefs } from '../src/chem/scheme-layout';
