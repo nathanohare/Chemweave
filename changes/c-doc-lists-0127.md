@@ -1,0 +1,1 @@
+Fixed: Document: cells and text pasted from Excel's HTML keep the bold, italics, colors, strikethrough and raised or lowered text that Excel writes in a style sheet of its own. They came as plain text.
