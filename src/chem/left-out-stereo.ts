@@ -17,6 +17,12 @@ const OPPOSITE = 165, RIGHT = [70, 110] as const;
 /** A larger structure is not looked at (the axes of a long polyphenylene take seconds): atoms, bonds, and atoms times rounds. */
 const MOST_ATOMS = 600, MOST_BONDS = 900, MOST_STEPS = 400_000;
 
+/** A molfile without its hydrogen bonds (10), which join no atoms: an oximate's O–H···O makes no chelate of two ligands. */
+function readBonded(molblock: string): Mol | null {
+  const m = readMol(molblock);
+  return m && { ...m, nbrs: m.nbrs.map((l) => l.filter((n) => n.order !== 10)) };
+}
+
 /** The hydrogens of a carbon, drawn or not, by its bonds to other atoms; '' for any other atom, and for one on a metal, whose bond can be drawn several ways. */
 function carbonH(m: Mol, i: number): number | '' {
   // (a coordination or hydrogen bond, 9 and 10 in a molfile, takes none)
@@ -73,7 +79,20 @@ function givesPair(m: Mol, metal: number, i: number): boolean {
   return used >= 2 && used % 2 === 0;
 }
 
-/** Is a metal with three or four ligands its square planar d8 ion, by its charge and the ligands that surely take an electron each (a halide, a hydride, an alkyl, an O or S)? */
+/**
+ * Is an N on a metal the end of an azide, an isothiocyanate or an isocyanate, M–N=N⁺=N⁻, M–N⁻–N⁺≡N or M–N=C=S, which takes an electron?
+ * (An imine, or a diazoalkane M–N=N⁺=CR2, gives a pair.)
+ */
+function pseudohalide(m: Mol, metal: number, i: number): boolean {
+  const on = m.nbrs[i].filter((n) => n.to !== metal), far = on.length === 1 ? m.nbrs[on[0].to].filter((n) => n.to !== i) : [];
+  if (far.length !== 1 || m.nbrs[far[0].to].length !== 1) return false;
+  const mid = m.atoms[on[0].to].z, end = m.atoms[far[0].to].z;
+  if (!(mid === 7 && end === 7) && !(mid === 6 && [8, 16, 34].includes(end))) return false;
+  const { charge } = m.atoms[i];
+  return (charge === 0 && on[0].order === 2 && far[0].order === 2) || (charge === -1 && on[0].order === 1 && far[0].order === 3 && mid === 7);
+}
+
+/** Is a metal with three or four ligands its square planar d8 ion, by its charge and the ligands that surely take an electron each (a halide, a hydride, an alkyl, an O or S, an azide)? */
 function squarePlanar(m: Mol, metal: number): boolean {
   const { z, charge } = m.atoms[metal], ion = SQUARE_PLANAR.get(z);
   const takes = new Set(m.nbrs[metal].filter(({ to, order }) => {
@@ -82,6 +101,7 @@ function squarePlanar(m: Mol, metal: number): boolean {
     if (x === 6 && m.nbrs[to].filter((n) => n.to !== metal && m.atoms[n.to].z === 7).length === 2) return false;
     if (order !== 1 || givesPair(m, metal, to)) return false;
     if ([1, 8, 9, 16, 17, 34, 35, 53].includes(x)) return true;
+    if (x === 7) return pseudohalide(m, metal, to);
     if (x !== 6) return false;
     // (a cyanide, whose N has nothing else on it, an alkynyl and a vinyl with no other group on its carbon take one electron too; CO and CNR give a pair)
     const pi = m.nbrs[to].find((n) => n.to !== metal && (n.order === 3 || n.order === 2)), far = pi && m.atoms[pi.to];
@@ -127,7 +147,7 @@ function opposites(m: Mol, metal: number, marks: readonly string[]): string | nu
  * Each part is a kind of metal or axis with what is known of each one of that kind, '?' where the drawing doesn't show it.
  */
 export function leftOutStereo(molblock: string): string {
-  const m = readMol(molblock);
+  const m = readBonded(molblock);
   if (!m || m.atoms.length > MOST_ATOMS || m.bonds.length > MOST_BONDS) return '';
   const metals = m.atoms.flatMap((a, i) => (isMetal(a.z) && m.nbrs[i].length > 2 ? [i] : [])), axes = axialTags(molblock, [], 'rings');
   if (!metals.length && !axes.atoms.length && !axes.bonds.length) return '';
@@ -135,7 +155,8 @@ export function leftOutStereo(molblock: string): string {
   if (!marks) return '';
   const kinds = new Map<string, string[]>();
   const say = (kind: string, what: string) => { const l = kinds.get(kind); if (l) l.push(what); else kinds.set(kind, [what]); };
-  for (const i of metals) say(marks[i], opposites(m, i, marks) ?? '?');
+  // (one that its chelate rings leave a single isomer says 'one', however it is drawn: its kind still tells S-bound DMSO from O-bound)
+  for (const i of metals) say(marks[i], (m.nbrs[i].length === 4 || m.nbrs[i].length === 6) && oneByChelates(m, i, marks) ? 'one' : opposites(m, i, marks) ?? '?');
   for (const [i, l] of axes.atoms) say(marks[i], l);
   const ends = (i: number, j: number) => [marks[i], marks[j]].sort().join('-');
   for (const [i, j, l] of axes.bonds) say(ends(i, j), l);
@@ -144,6 +165,9 @@ export function leftOutStereo(molblock: string): string {
   if (axes.bonds.length) m.bonds.forEach(({ a, b }) => { const k = ends(a, b); if (kinds.has(k) && !axes.bonds.some(([i, j]) => (i === a && j === b) || (i === b && j === a))) say(k, '?'); });
   return [...kinds].filter(([, l]) => l.some((x) => x !== '?')).map(([k, l]) => `${k}=${l.sort().join()}`).sort().join(';');
 }
+
+/** Whether a leftOutStereo tells of a metal or axis that has another isomer: not of one that its chelate rings leave a single one. */
+export const tellsIsomer = (tag: string): boolean => tag.split(';').some((p) => p !== '' && !p.slice(p.indexOf('=') + 1).split(',').every((l) => l === 'one' || l === '?'));
 
 /** Whether two structures with one SMILES or InChIKey are surely different isomers, by their leftOutStereo. */
 export function differentIsomers(a: string | undefined, b: string | undefined): boolean {
@@ -174,7 +198,7 @@ export function isomerShown(tag: string | undefined): string {
  * whose chelate rings leave it one isomer, as ethylenediamine beside ligands all alike; two of glycinate have two.
  */
 export function unshownIsomer(molblock: string): boolean {
-  const m = readMol(molblock);
+  const m = readBonded(molblock);
   if (!m || m.atoms.length > MOST_ATOMS || m.bonds.length > MOST_BONDS) return false;
   const metals = m.atoms.flatMap((a, i) => (isMetal(a.z) && (m.nbrs[i].length === 4 || m.nbrs[i].length === 6) ? [i] : []));
   const marks = metals.length ? ligandMarks(m) : null;
@@ -185,14 +209,21 @@ export function unshownIsomer(molblock: string): boolean {
     const counts = new Map<string, number>();
     for (const { to } of near) counts.set(marks[to], (counts.get(marks[to]) ?? 0) + 1);
     if (Math.max(...counts.values()) > n - 2) return false;
-    const pairs = near.flatMap(({ to }, k) => near.slice(k + 1).filter((x) => joinedOffMetal(m, i, to, x.to)).map((x) => [to, x.to]));
-    if (!pairs.length) return true;
-    const [ring] = pairs, others = near.map(({ to }) => to).filter((to) => !ring.includes(to)), alike = (atoms: number[]) => atoms.every((k) => marks[k] === marks[atoms[0]]);
-    // (three or four donors of one ligand in a square, a salen's, have one arrangement; so has one chelate with two donors alike beside ligands all alike, [Co(en)(NH3)4]³⁺)
-    if (n === 4) return new Set(pairs.flat()).size === 2 * pairs.length && !alike(ring) && !alike(others);
-    return !(pairs.length === 1 && alike(ring) && alike(others));
+    return !oneByChelates(m, i, marks);
   });
 }
+/**
+ * Do the chelate rings of a metal with four or six ligands leave it one isomer: one chelate with two donors alike beside ligands all alike,
+ * [Co(en)(NH3)4]³⁺ or PtCl2(en), or, in a square, three or four donors of one ligand, a salen's?
+ */
+function oneByChelates(m: Mol, i: number, marks: readonly string[]): boolean {
+  const near = m.nbrs[i], pairs = near.flatMap(({ to }, k) => near.slice(k + 1).filter((x) => joinedOffMetal(m, i, to, x.to)).map((x) => [to, x.to]));
+  if (!pairs.length) return false;
+  const [ring] = pairs, others = near.map(({ to }) => to).filter((to) => !ring.includes(to)), alike = (atoms: number[]) => atoms.every((k) => marks[k] === marks[atoms[0]]);
+  if (near.length === 4) return !(new Set(pairs.flat()).size === 2 * pairs.length && !alike(ring) && !alike(others));
+  return pairs.length === 1 && alike(ring) && alike(others);
+}
+
 /** Are two donors of a metal joined to each other by a chain of up to four atoms, a chelate ring of up to seven? */
 function joinedOffMetal(m: Mol, metal: number, from: number, to: number): boolean {
   const seen = new Set([metal, from]);
