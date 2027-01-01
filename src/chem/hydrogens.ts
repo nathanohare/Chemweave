@@ -8,7 +8,7 @@ import { implicitHydrogens } from './elements';
 import { bondLength, lookFrom, MERGE_FRACTION, sproutDir } from './chemgeom';
 import { det3, type V3 } from './perspective';
 import { haworthFaces } from './haworth';
-import { drawnHand, handWithHydrogen, needsHydrogen, sheetOf } from './ring-views';
+import { depthHand, drawnHand, freeDeepBonds, freeShapeBonds, handWithHydrogen, needsHydrogen, sheetOf } from './ring-views';
 import { stereoAnchor, stereoSense } from './stereo';
 import { arrowDrawn } from '../editor/frames';
 
@@ -285,6 +285,13 @@ function roomAlong(doc: Doc, a: Atom, way: Vec, L: number): { x: number; y: numb
   return best;
 }
 
+/** A hydrogen's place along a bond in 3-D, from a ring atom shown by its depths: not hidden behind the atom, and clear of others where it can be. */
+function inDepth(doc: Doc, a: Atom, [x, y, z]: V3, L: number): { x: number; y: number; depth: number } {
+  const l = Math.hypot(x, y), far = Math.max(1, 0.5 / (l || 1)), way = l < 0.01 ? sproutDir(doc, a.id) : { x: x * far, y: y * far };
+  const at = l < 0.01 ? { x: a.x + 0.5 * L * way.x, y: a.y + 0.5 * L * way.y } : roomAlong(doc, a, way, L);
+  return { x: at.x, y: at.y, depth: a.depth! + z * L };
+}
+
 /** A hydrogen just drawn on a stereocentre in the gap between its bonds that would turn it over: moved to the clearest place that keeps it. */
 function keepHand(doc: Doc, c: number, h: number, hand: number, L: number): void {
   const wedge = (doc.adj.get(c) ?? []).map((bid) => doc.bonds.get(bid)!).find((b) => stereoAnchor(doc, b) === c && ['up', 'down'].includes(stereoSense(b) ?? ''));
@@ -395,6 +402,8 @@ export function addExplicitHydrogens(doc: Doc, ids: Iterable<number>): number {
   const whole = new Set<number>();
   for (const id of all) if (doc.atoms.has(id) && !whole.has(id)) for (const x of doc.fragmentOf(id)) whole.add(x);
   const sugar = new Map(haworthFaces(doc, whole).flatMap((h) => [...h.free]));
+  // (and a chair's or boat's on the axial or equatorial bond its group leaves free)
+  const shaped = freeShapeBonds(doc, whole);
   for (const id of all) {
     const a = doc.atoms.get(id);
     if (!a || a.z === 1 || a.attach || a.multi || a.label) continue;
@@ -409,15 +418,19 @@ export function addExplicitHydrogens(doc: Doc, ids: Iterable<number>): number {
     // (two wedges of one kind: no plain bond to the hydrogen says what they said, so it has its own)
     const wedged = [...(doc.adj.get(id) ?? [])].filter((b) => stereoAnchor(doc, doc.bonds.get(b)!) === id).length;
     const kept = n === 1 && !n3 && wedged > 1 ? stereoHydrogens(doc, id)[0] : undefined;
-    const ways = sugar.get(id);
+    const free = sugar.has(id) ? undefined : shaped.get(id), ways = sugar.get(id) ?? free?.map((x) => ({ x: x.way.x / L, y: x.way.y / L }));
+    // (and in a fused or bridged ring shown by its depths, where its other bonds leave room in 3-D)
+    const open = ways || n3 || look !== 'solid' ? null : freeDeepBonds(doc, id), hand3 = open && n === 1 ? depthHand(doc, id) : 0;
     for (let i = 0; i < n; i++) {
-      const at = ways?.[i] ? roomAlong(doc, a, ways[i], L) : n3 ? inSheet(doc, id, n3, L) : kept ? { x: a.x + L * kept.way.x, y: a.y + L * kept.way.y, depth: undefined } : clearPlace(doc, id, L);
-      const hand = n === 1 && !ways && !n3 && !kept && look === 'solid' ? handWithHydrogen(doc, id) : 0;
+      const at = open?.[i] ? inDepth(doc, a, open[i], L) : ways?.[i] ? { ...roomAlong(doc, a, ways[i], L), ...(free && a.depth !== undefined ? { depth: a.depth + free[i].z } : {}) } : n3 ? inSheet(doc, id, n3, L) : kept ? { x: a.x + L * kept.way.x, y: a.y + L * kept.way.y, depth: undefined } : clearPlace(doc, id, L);
+      const hand = n === 1 && !ways && !open && !n3 && !kept && look === 'solid' ? handWithHydrogen(doc, id) : 0;
       // (an atom moved along the page for a bond to show takes its hydrogen with it)
       const by = a.nudge;
       const h = doc.addAtom(at.x, at.y, 1, { ...style.atom, ...(at.depth === undefined ? {} : { depth: at.depth, xyz: [at.x - (by?.dx ?? 0), at.y - (by?.dy ?? 0), -at.depth] as [number, number, number], ...(by ? { nudge: { ...by } } : {}) }) });
       doc.addBond(id, h.id, 1, ways?.[i] ? 'solid' : kept?.look ?? (i === 0 ? look : 'solid'), style.bond);
       if (hand) keepHand(doc, id, h.id, hand, L);
+      // (moved aside for room it would turn the atom over, or leave it unread: where its bond goes, then)
+      if (hand3 && depthHand(doc, id) !== -hand3) doc.updateAtom(h.id, { x: a.x + L * open![0][0], y: a.y + L * open![0][1] });
       added++;
     }
     if (n && a.hDot) doc.updateAtom(id, { hDot: undefined });

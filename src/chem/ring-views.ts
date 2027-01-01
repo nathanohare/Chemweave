@@ -351,6 +351,27 @@ function stubsOn(doc: Doc, at: number, firsts: number[], stubs: Shape['stubs'][n
   return [k, 1 - k];
 }
 
+/** Whether a ring atom's group is drawn into the ring, between the atom's two ring bonds. */
+function drawnInto(doc: Doc, vr: ViewRing, at: number, first: number): boolean {
+  const i = vr.ring.indexOf(at), n = vr.ring.length, o = doc.atoms.get(at)!;
+  const [p, q, g] = [vr.ring[(i + 1) % n], vr.ring[(i + n - 1) % n], first].map((id) => pageWay(o, doc.atoms.get(id)!));
+  const turn = (u: readonly number[], v: readonly number[]) => u[0] * v[1] - u[1] * v[0], way = turn(p, q);
+  return turn(p, g) * way > 0 && turn(g, q) * way > 0;
+}
+
+/**
+ * The side of the page (+1 toward the reader) the first of a ring atom's two groups is on, for the configuration the atom's
+ * four bonds show as drawn, wherever on the page the two are: 0 where the drawing can't say.
+ */
+function faceShown(doc: Doc, vr: ViewRing, at: number, firsts: readonly number[]): number {
+  const i = vr.ring.indexOf(at), n = vr.ring.length, o = doc.atoms.get(at)!;
+  const way = (id: number) => pageWay(o, doc.atoms.get(id)!), up = (id: number) => wedgeFrom(doc, doc.bondBetween(at, id)!, at);
+  const next = vr.ring[(i + 1) % n], last = vr.ring[(i + n - 1) % n], p = way(next), q = way(last);
+  const ids = [next, last, ...firsts], drawn = handOfWays(ids.map((id): V3 => [...way(id), up(id)]));
+  // (both groups outside the ring, one toward the reader)
+  return drawn * handOfWays([[...p, 0], [...q, 0], [-p[0] - q[0], -p[1] - q[1], 1], [-p[0] - q[0], -p[1] - q[1], -1]]);
+}
+
 /** Which face of the ring each substituent is on, by its first atom. */
 export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr)): Map<number, Face> {
   const out = new Map<number, Face>();
@@ -420,6 +441,12 @@ export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr))
     if (here.length && !seen.some((f) => f !== 0)) {
       const s = ringBondSense(doc, at, here[0].bond);
       if (s) { centres ??= possibleStereocentres(doc, doc.fragmentOf(at)); if (centres.has(at)) seen[0] = (s * nz) as Face; }
+    }
+    // (with four bonds and a group of the two drawn into the ring, as a hydrogen in the widest gap can be, a wedge says the
+    // other face than on a group outside it: the one that gives the configuration the four bonds show)
+    if (here.length === 2 && !tilted && seen.some((f) => f !== 0) && here.some((x) => drawnInto(doc, vr, at, x.first))) {
+      const f = faceShown(doc, vr, at, here.map((x) => x.first));
+      if (f) { seen[0] = (f * nz) as Face; seen[1] = (-f * nz) as Face; }
     }
     // (or its hydrogen's mark: an H-Dot is a hydrogen toward the reader, so its one group is away)
     // (not where another bond says something of the atom, or a sheet seen from its edge can't be read; the other way round for
@@ -1956,6 +1983,33 @@ function perspectiveRings(doc: Doc, atoms: Set<number>): number[][] {
 }
 
 /**
+ * Where the bonds to hydrogens not drawn yet go on the atoms of rings drawn as chairs or boats: each atom's free axial and
+ * equatorial bonds (the equatorial first), as far as one reaches over the page and toward the reader. Put in the widest gap
+ * instead, one could stand in the other group's place, and the ring would be read as the other configuration.
+ */
+export function freeShapeBonds(doc: Doc, atoms: Set<number>): Map<number, { way: Vec; z: number }[]> {
+  const out = new Map<number, { way: Vec; z: number }[]>();
+  for (const r of perspectiveRings(doc, atoms)) {
+    const got = viewRingOf(doc, r, { allowVariableAttachment: true });
+    if (!('ring' in got)) continue;
+    const vr = got.ring, fit = fitView(doc, vr), shape = fit.view === 'flat' ? null : shapeOf(fit.shape ?? fit.view);
+    if (!shape) continue;
+    const n = normalOf(fit.pos.map((p) => shape.xyz[p])), c = Math.cos(fit.turn), s = Math.sin(fit.turn), back = fit.toShape;
+    vr.ring.forEach((id, i) => {
+      const stubs = shape.stubs[fit.pos[i]], here = vr.subs.filter((x) => x.at === id).map((x) => x.first);
+      if (here.length > 1) return;
+      const taken = stubsOn(doc, id, here, stubs, fit);
+      out.set(id, stubs.filter((_, k) => !taken.includes(k)).sort((p, q) => Math.abs(dot3(p.xyz, n)) - Math.abs(dot3(q.xyz, n))).map(({ d, z }) => {
+        // (a ring turned in 3-D: the shape's bond turned the way the ring is)
+        const v: V3 = back ? [0, 1, 2].map((k) => back[k] * d.x + back[k + 3] * d.y + back[k + 6] * z) as V3 : [d.x * c - d.y * s, d.x * s + d.y * c, z];
+        return { way: { x: v[0] * fit.scale, y: v[1] * fit.scale }, z: v[2] * fit.scale };
+      }));
+    });
+  }
+  return out;
+}
+
+/**
  * The handedness a wedge (`up`) or hash on bond `bid` gives atom `c` as drawn: +1 or −1 (its
  * neighbours' page directions in id order, the bond's end out of or into the page), 0 when the
  * drawing can't say.
@@ -1977,11 +2031,35 @@ export function drawnHand(doc: Doc, c: number, bid: number, up: boolean): number
 }
 
 /** The handedness an atom's own depth and its neighbours' give it, by the same measure as `drawnHand`; 0 when they can't say. */
-function depthHand(doc: Doc, c: number): number {
+export function depthHand(doc: Doc, c: number): number {
   const here = doc.atoms.get(c);
   const nbrs = (doc.adj.get(c) ?? []).map((x) => doc.bonds.get(x)!).filter((x) => !outsideValence(x)).map((x) => doc.atoms.get(x.a1 === c ? x.a2 : x.a1)!).sort((u, w) => u.id - w.id);
   if (here?.depth === undefined || nbrs.length < 3 || nbrs.length > 4 || nbrs.some((q) => q.depth === undefined)) return 0;
   return handOfWays(nbrs.map((q) => sub3([q.x, q.y, q.depth!], [here.x, here.y, here.depth!])));
+}
+
+/**
+ * Where the bonds to hydrogens not drawn yet go on a ring atom shown by its depths, in a fused or bridged ring drawn in
+ * perspective: away from its two or three other bonds, in 3-D (unit ways). Without its own depth a hydrogen makes a fourth
+ * bond nothing is known of, and the atom's configuration is no longer read. Null for an atom its depths say nothing of.
+ */
+export function freeDeepBonds(doc: Doc, id: number): V3[] | null {
+  const here = doc.atoms.get(id)!, nbrs = doc.neighbors(id);
+  if (here.depth === undefined || nbrs.length < 2 || nbrs.length > 3 || nbrs.some((q) => q.depth === undefined || q.multi)) return null;
+  const adj = (doc.adj.get(id) ?? []).map((b) => doc.bonds.get(b)!);
+  // (a wedge drawn at the atom says it, or a double bond leaves it flat)
+  if (adj.some((b) => b.order !== 1 || outsideValence(b) || wedgeFrom(doc, b, id) !== 0 || unknownFrom(doc, b, id))) return null;
+  // (nor is one whose bonds all lie in the page shown by its depths)
+  const deep = [here, ...nbrs].map((a) => a.depth!);
+  if (Math.max(...deep) - Math.min(...deep) < 0.1 * (doc.style.bondLength || 14.4) || adj.filter((b) => ringsThroughBond(doc, b.id, 8, (e) => !outsideValence(e)).length).length < 2) return null;
+  const p = spaceOf(here), unit = (v: V3): V3 => { const l = Math.hypot(...v) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+  const ways = nbrs.map((q) => unit(sub3(spaceOf(q), p)));
+  const away = unit(ways.reduce((t, w): V3 => sub3(t, w), [0, 0, 0] as V3));
+  if (ways.length === 3) return depthHand(doc, id) ? [away] : null;
+  const side = unit(cross(ways[0], ways[1]));
+  // (half the angle between an atom's two hydrogens, 109.5°)
+  const mix = (k: number): V3 => [0, 1, 2].map((i) => 0.577 * away[i] + 0.816 * k * side[i]) as V3;
+  return [mix(1), mix(-1)];
 }
 
 /** The handedness of three or four bonds by the ways they point (page and depth), in the order given. */

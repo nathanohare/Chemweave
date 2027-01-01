@@ -1,0 +1,3 @@
+Fixed: Canvas: Show/Hide Explicit Hydrogens on a chair or boat that was rotated on the page no longer turns some of its stereocenters over; each hydrogen is drawn on the axial or equatorial bond its group leaves free.
+Fixed: Canvas: Redrawing a ring as a chair once its hydrogens are shown no longer gives the other stereoisomer where a wedge is on a ring bond and the hydrogen was drawn into the ring.
+Fixed: Canvas: Showing the hydrogens of a decalin, steroid, camphor or other fused or bridged ring template drawn in perspective keeps its stereochemistry, which was lost before, and draws them where the ring's shape has them.
