@@ -142,11 +142,9 @@ const RUN_IN = rx(`^(?P<name>[^.]{3,250}?)\\s*\\(\\s*(?P<stereo>${STEREO})(?P<id
 // Words that make a heading a sentence rather than a compound's name.
 const NOT_NAME = rx('\\b(?:was|were|is|are|the|to|from|with|by|using|according|following|prepared|obtained|afforded|gave|yield|synthesis|general|procedure|see|table|scheme|figure)\\b', 'i');
 // ("GPC Analysis", "GPC-MALS" and "GPC – Molecular Weight Data" are gel permeation chromatography: "GPC" is Procedure C only as a label, "GPC: Amide coupling")
-/** What a general procedure is called after "general". */
-const GP_NAME = '(?:experimental\\s+)?procedures?';
 /** A general procedure's label with a second part, A1, 2b, IIa. */
 const LONG_LABEL = '[A-Z]\\d{1,2}|\\d{1,2}[a-z]|[IVX]{1,4}[a-d]';
-const GP = rx('^(?:(?:\\d+(?:\\.\\d+)*|S\\d+|[IVX]+)\\.?\\s+)?(?P<head>(?i:(?:general|typical|representative)\\s+' + GP_NAME + ')|GP(?!(?![IVX]{1,4}\\b)[A-Za-z]{2}|C(?!\\s*[:.]|\\s+[–—-]\\s)|C[\\s:.–—-]+(?i:analys[ie]s|chromato|instrument|molecular\\s+weight|(?:data|traces?|curves?|measurements?|conditions?|mals|sec|ri|uv)\\b)))(?P<rest>.*)$', 's');
+const GP = rx('^(?:(?:\\d+(?:\\.\\d+)*|S\\d+|[IVX]+)\\.?\\s+)?(?P<head>(?i:(?:general|typical|representative)\\s+(?:experimental\\s+)?procedures?)|GP(?!(?![IVX]{1,4}\\b)[A-Za-z]{2}|C(?!\\s*[:.]|\\s+[–—-]\\s)|C[\\s:.–—-]+(?i:analys[ie]s|chromato|instrument|molecular\\s+weight|(?:data|traces?|curves?|measurements?|conditions?|mals|sec|ri|uv)\\b)))(?P<rest>.*)$', 's');
 // (one of two parts only where nothing but its title, set off, goes on: "General procedure C2 arylation"; none is an amount, "(1.0 mmol scale)")
 const GP_LABEL = rx(`^\\s*[-–—]?\\s*(?:#\\s*)?(?:\\(|\\[(?!\\d))?(?:(?P<long>${LONG_LABEL})(?=[)\\]]?(?:\\s*[:.,]|\\s[–—-]\\s|\\s(?:for|of)\\s|\\s\\(|\\s*$))|(?!GP)(?P<label>[A-Z]{1,2}|\\d{1,2}(?!(?:[.,]\\d+)?\\s?(?:[mkµμ]?g|[mµμ]?mol|scale)(?![A-Za-z]))|[IVX]{1,4}))[)\\]]?(?=[\\s:.,)\\]–—-]|$)`);
 const GP_LABEL_INSIDE = rx('\\((?:GP|General\\s+Procedure)\\s*[-–]?\\s*(?P<label>' + LONG_LABEL + '|[A-Z]{1,2}|\\d{1,2}|[IVX]{1,4})\\)', 'i');
@@ -2564,7 +2562,7 @@ export function sentences(markup: string): string[] {
 }
 
 /** A citation of a general procedure by its name. */
-const GP_CITED = rx(`\\b(?:general\\s+${GP_NAME}|GP)\\s*[-–]?\\s*(?:(?:No\\.?|#)\\s*)?[([]?(?P<label>(?:${LONG_LABEL}|[A-Z]{1,2}|\\d{1,2}|[IVX]{1,4})\\b)?`, 'i');
+const GP_CITED = rx(`\\b(?:general\\s+(?:experimental\\s+)?procedure|GP)\\s*[-–]?\\s*(?:(?:No\\.?|#)\\s*)?[([]?(?P<label>(?:${LONG_LABEL}|[A-Z]{1,2}|\\d{1,2}|[IVX]{1,4})\\b)?`, 'i');
 /** What a number before a unit is: an amount, "1.0 mmol", "1 equiv". */
 const AMOUNT_AFTER = /^(?:[.,]\d+)?\s?(?:[mkµμ]?g|[mµμ]?mol|[mµμ]?L|equiv|eq|h|min|scale|steps?|atm|bar)(?![A-Za-z])|^(?:[.,]\d+)?\s?[%°º℃Å]/;
 /** Whether a sentence cites a general procedure. */
@@ -2577,7 +2575,9 @@ export function citesGp(sentence: string, gp: ImportedGP, onlyOne: boolean): boo
     const after = plain.slice(m.end), long = label.length > 1 && /\d[a-z]?$|[a-d]$/.test(label) && !/^\d+$/.test(label);
     // (the number of a reference, "[1,2]", names no procedure here, nor does an amount, "(1.0 mmol scale)", label one)
     if (label ? plain[m.end - label.length - 1] === '[' && /^\d/.test(label) : /^\s?\[\d/.test(after)) continue;
-    if ((/^\d+$/.test(label) && AMOUNT_AFTER.test(after)) || (long && label.toUpperCase() !== gp.label.toUpperCase())) label = '';
+    if (/^\d+$/.test(label) && AMOUNT_AFTER.test(after)) label = '';
+    // ("A1" is another procedure than the "A" there is)
+    if (long && label.toUpperCase() !== gp.label.toUpperCase()) continue;
     if (gp.label && label.toUpperCase() === gp.label.toUpperCase()) return true;
     if (onlyOne && (!label || ['a', 'an', 'the'].includes(gp.label ? label : label.toLowerCase()))) return true;
   }
@@ -2709,15 +2709,15 @@ export function commonPrefix(values: string[]): string {
 }
 
 /** What a number stands after that is no compound's: "Table 1", "step 2". */
-const NUMBERED = /\b(?:tables?|schemes?|figures?|entry|steps?|refs?\.?|procedures?|GP)\s$/i;
+const NUMBERED = /\b(?:tables?|schemes?|figures?|entry|steps?|refs?\.?|procedures?|GP)\s$|(?:\bprocedure\s\S{1,4}|\bGP[\s-]?\S{1,4}|\{GP\})\s(?:and|or|&)\s$/i;
 /** Whether a number between these texts can only be a compound's: a word of its own before a bracket, a stop or a small word, "gave 2 as", "biaryl 2 (45 mg)". In "25 °C", "1 : 3", "H_{2}", "2-methyl" or "2 drops" it is left as printed. */
 const isOwnNumber = (before: string, after: string): boolean => /(?:^|[\s(])$/.test(before) && !NUMBERED.test(before)
-  && /^(?:$|[.,;)](?:[\s.,;)]|$)|\s\(|\s(?:was|were|is|has|had|as|in|after|with|from|and|by|using|according|following|via|on|upon)(?![A-Za-z]))/.test(after);
+  && /^(?:$|[.,;:)](?:[\s.,;)]|$)|\s[([]|\s[–—]\s|\s(?:was|were|is|has|had|as|in|after|with|from|and|by|using|according|following|via|on|upon|without|quantitatively)(?![A-Za-z]))/.test(after);
 
 /** A name for a blank of the template, and whether it is one the program fills. */
 function blankName(before: string, after: string, vals: string[], comps: ImportedCompound[], used: Set<string>): [string, boolean] {
   const stripped = vals.map((v) => strip(v.replace(/\*\*/g, '')));
-  if (stripped.every((s, i) => s === comps[i].cid) && (!stripped.some((s) => /^\d+$/.test(s)) || vals.every((v) => v.startsWith('**')) || isOwnNumber(before, after))) return ['product', true];
+  if (stripped.every((s, i) => s === comps[i].cid) && (!stripped.some((s) => /^\d+$/.test(s)) || vals.every((v) => v.startsWith('**')) || (before.endsWith('**') && after.startsWith('**')) || isOwnNumber(before, after))) return ['product', true];
   const yields = comps.map((c) => String(c.values.yield?.percent ?? ''));
   if ((stripped.every((s, i) => yields[i] && (s === `${yields[i]}%` || s === yields[i])) && stripped.every((s) => s.endsWith('%')))
     || (stripped.every((s, i) => yields[i] && s === yields[i]) && after.startsWith('%'))) return ['yield', true];
@@ -2851,7 +2851,7 @@ function gpPlaceholder(sentence: string, gp: ImportedGP): string {
   // (brackets go with the label only as a pair, "(A)": "(GP A)" keeps its own, and "(A, 0.5 mmol scale)" the rest of what is in it)
   const own = `(?:\\*\\*)?${escapeRe(gp.label)}(?:\\*\\*)?`, digit = /^\d/.test(gp.label);
   const label = `(?:(?:No\\.?|#)\\s*)?(?:(?:\\*\\*)?\\(${own}\\)(?:\\*\\*)?|${digit ? '' : `\\[${own}\\]|`}(?P<open>\\()${own}[,;]\\s|${own}(?!\\w${digit ? '|(?:[.,]\\d+)?\\s?(?:[mkµμ]?g|[mµμ]?mol|[mµμ]?L|equiv|min|scale|%)(?![A-Za-z])' : ''}))`;
-  const named = rx(`\\b(?:general\\s+${GP_NAME}|GP)\\s*[-–]?\\s*${label}`, 'i');
+  const named = rx(`\\b(?:general\\s+(?:experimental\\s+)?procedure|GP)\\s*[-–]?\\s*${label}`, 'i');
   let done = false;
   return sub(named, (m) => { if (done || (m[0] === 'GPC' && !gp.glued)) return m[0]; done = true; return m.group('open') ? '{GP} (' : '{GP}'; }, sentence);
 }
