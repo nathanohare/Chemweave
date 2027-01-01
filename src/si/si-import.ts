@@ -31,6 +31,7 @@ import { charBefore } from '../regex-behind';
 import { oneSpace, trimEndChars, trimEndWhere } from '../text/space-runs';
 import { pushAll } from '../io/min-max';
 import { drBeforeLabel, drPattern, methodAside, plainRatios, ratioAfterIsOwn, ratioNext, ratioPoints, unclearRatios, valuesFirst, ofMaterial, METHOD_NOTE } from './dr';
+import { amountPoints, decimalPoints } from './decimal-points';
 import { goesOnAsSentence } from './caption-sentence';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -345,10 +346,12 @@ const STATE = rx(`^(?P<state>(?:[A-Za-z][\\w-]*\\s+){0,4}?(?:${STATE_WORDS}))\\b
 const STATE_IN_TEXT = rx(`\\bas\\s+(?:an?\\s+)?(?P<state>(?:[A-Za-z][\\w-]*\\s+){0,5}?(?:${STATE_WORDS})(?:/(?:${STATE_WORDS}|crystal))?)\\b\\s*(?:\\((?P<inside>[^()]*)\\))?`, 'i');
 const YIELD_WORD = rx('^(?:Yield|Isolated\\s+yield)\\b\\s*[:=]?\\s*(?P<inside>[\\d(].*?)[.;]?\\s*$', 'i');
 // (digits counted: a run of tens of thousands of them was read again from each)
-const MASS = rx('(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>mg|g|µg|μg|kg)\\b');
+// ("1,250 mg" can be 1250 or 1.25: not read, and never as 250)
+const MASS = rx('(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>mg|g|µg|μg|kg)\\b', '', (m, t) => !/\d,\d{0,3}(?:\.\d{0,3})?$/.test(t.slice(Math.max(0, m.index - 9), m.index)));
+const UNCLEAR_MASS = /\d{1,3},\d{3}(?:\.\d{1,3})?\s?(?:mg|g|µg|μg|kg)\b/, UNCLEAR_PERCENT = /\d{1,3},\d{1,3}\s?%(?!\s?(?:ee|de|e\.\s?e\.))/;
 const PERCENT = rx('(?P<sign>[<>≤≥]\\s*)?(?P<v>\\d+(?:\\.\\d+)?)\\s*%(?!\\s*(?:ee|de|e\\.e\\.))', '',
-  // (nor one after its own "ee", "ee 97%", or the end of such a number)
-  (m, t) => !/(?:(?:^|[^A-Za-z])(?:ee|de|e\.\s?e\.|excess)\s?[=:]?\s?[<>≤≥]?\s?(?:[-−–]\s?)?|[\d.])$/.test(t.slice(Math.max(0, m.index - 12), m.index)));
+  // (nor one that may be two values or one with a decimal comma, "81,55%"; nor one after its own "ee", "ee 97%", or the end of such a number)
+  (m, t) => !/(?:(?:^|[^A-Za-z])(?:ee|de|e\.\s?e\.|excess)\s?[=:]?\s?[<>≤≥]?\s?(?:[-−–]\s?)?|[\d.]|\d,\d{0,3})$/.test(t.slice(Math.max(0, m.index - 12), m.index)));
 const LABEL_BEFORE = rx("(?:^|[.;]\\s+)(?P<label>[A-Za-z][A-Za-z ,'′-]{1,40}(?:\\([^()]{1,30}\\))?):\\s*$");
 const unitOf = (u: string): string => (u === 'μg' ? 'µg' : u);
 
@@ -1905,7 +1908,7 @@ export function parseData(textIn: string, into: ImportedCompound): void {
   // (spaces a PDF puts inside parentheses: "7.47 ( d, J = 8.5 Hz, 2H )")
   const raw = sub(rx('\\(\\s+'), '(', sub(rx('\\s+\\)'), ')', cleanSpace(plainNmrHeadings(withoutOuterSquares(textIn)))));
   // (an er or ee in brackets after a dr is a value of its own, "10:1 dr (97:3 er)", "10:1 dr (94% ee)", but not another isomer's, "10:1 dr (75:25 er) for the minor diastereomer"; as many characters)
-  const text = ratioPoints(plainRatios(valuesFirst(raw))).replace(/(\d\s?(?:dr|d\.\s?r\.)|(?:dr|d\.\s?r\.)\s?[=:]?\s?[<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?\s?:\s?\d{1,3})(\s{1,8})[([](\s{0,8}(?:[<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?\s?(?:%\s?(?:ee|e\.\s?e\.)|:\s?\d{1,3}(?:\.\d{1,3})?\s?(?:er|e\.\s?r\.))|(?:er|e\.\s?r\.)\s?[=:]?\s?\d{1,3}(?:\.\d{1,3})?\s?:\s?\d{1,3}(?:\.\d{1,3})?)\s{0,8})(?:,?\s?major(?:\s(?:isomer|diastereomer))?\s?)?[)\]](?!\s{0,3}[,(]?\s{0,3}(?:(?:for|of|in|as)\s)?(?:the\s|a\s|its\s)?(?:minor|other|second|starting|SM|recovered|before)\b)/g, (w: string, a: string, sp: string, value: string) => `${a},${sp}${value}`.padEnd(w.length)), kept = into.unrecognised.length;
+  const text = ratioPoints(plainRatios(valuesFirst(decimalPoints(raw)))).replace(/(\d\s?(?:dr|d\.\s?r\.)|(?:dr|d\.\s?r\.)\s?[=:]?\s?[<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?\s?:\s?\d{1,3})(\s{1,8})[([](\s{0,8}(?:[<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?\s?(?:%\s?(?:ee|e\.\s?e\.)|:\s?\d{1,3}(?:\.\d{1,3})?\s?(?:er|e\.\s?r\.))|(?:er|e\.\s?r\.)\s?[=:]?\s?\d{1,3}(?:\.\d{1,3})?\s?:\s?\d{1,3}(?:\.\d{1,3})?)\s{0,8})(?:,?\s?major(?:\s(?:isomer|diastereomer))?\s?)?[)\]](?!\s{0,3}[,(]?\s{0,3}(?:(?:for|of|in|as)\s)?(?:the\s|a\s|its\s)?(?:minor|other|second|starting|SM|recovered|before)\b)/g, (w: string, a: string, sp: string, value: string) => `${a},${sp}${value}`.padEnd(w.length)), kept = into.unrecognised.length;
   const spans = itemSpans(text);
   const prefix = spans.length ? text.slice(0, spans[0][1]) : text;
   let labelNext = '';
@@ -1977,6 +1980,10 @@ export function parseData(textIn: string, into: ImportedCompound): void {
 
 /** Keep, as text, what the text of a yield's brackets says of the selectivity and no box took. */
 function keepUnread(into: ImportedCompound, inside: string): void {
+  const mass = into.values.yield?.mass ? null : UNCLEAR_MASS.exec(inside);
+  if (mass) into.unrecognised.push(mass[0]);
+  const percent = into.values.yield?.percent ? null : UNCLEAR_PERCENT.exec(inside);
+  if (percent) into.unrecognised.push(percent[0]);
   if (into.values.ee && eeDiffer(withoutAnother(inside).text)) into.unrecognised.push(strip(inside));
   else pushAll(into.unrecognised, unreadSelectivity(inside, into.values, true));
 }
@@ -2049,7 +2056,8 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     // (the words of a dr's method, "10:1 dr (NMR)", are read)
     // (nor are those of an earlier er, "97:3 er before recrystallization, 99:1 er after", which is listed by itself)
     const now = more ? withoutAnother(piece).text.replace(/((?:[^A-Za-z.](?:[ed]r|ee)|[ed]\.\s?r\.)\s)(?:after|thereafter)(?=\s?[),;.])/g, '$1') : '';
-    if ((more && parseYield(blanked(now, drSpans(now, String(values.dr?.value ?? '')).method))[2]) || (ee && eeDiffer(withoutAnother(piece).text))) {
+    // (an amount that may be read two ways, "1,250 mg", "81,55%", is listed too)
+    if (UNCLEAR_MASS.test(piece) || UNCLEAR_PERCENT.test(piece) || (more && parseYield(blanked(now, drSpans(now, String(values.dr?.value ?? '')).method))[2]) || (ee && eeDiffer(withoutAnother(piece).text))) {
       // (kept, to print by hand; a part of it listed already is in it)
       for (let k = into.unrecognised.length - 1; k >= had; k--) if (piece.includes(into.unrecognised[k])) into.unrecognised.splice(k, 1);
       into.unrecognised.push(piece.endsWith('.') ? piece : piece + '.');
@@ -2331,7 +2339,7 @@ export function parseCompound(cid: string, name: string, paras: Para[]): Importe
   // The state, mass and yield written in the procedure when the data don't give them.
   if (!('physical_state' in c.values) || !('yield' in c.values)) {
     const plain = cleanSpace(procedure.filter((line) => strip(line)).map((line) => plainOf(parseMarkup(line)[0]?.runs ?? [])).join(' '));
-    const m = search(STATE_IN_TEXT, plain);
+    const m = search(STATE_IN_TEXT, decimalPoints(plain));
     if (m) {
       const before = Object.keys(c.values).length;
       setState(c, m.group('state')!, m.group('inside') ?? '');
@@ -2591,7 +2599,7 @@ export function citesGp(sentence: string, gp: ImportedGP, onlyOne: boolean): boo
 }
 
 // Words (with their digits and hyphens: "4-methylphenol", "4a", "CH2Cl2" are one each), numbers ("54.1", "88%"), markup marks, spaces, single characters.
-const TOKEN = /\*\*|\^\{|_\{|\}|[\p{L}\p{N}_′'-]*[\p{L}\p{Nl}\p{No}][\p{L}\p{N}_′'-]*|\p{Nd}+(?:\.\p{Nd}+)?%?|\s+|./gu;
+const TOKEN = /\*\*|\^\{|_\{|\}|[\p{L}\p{N}_′'-]*[\p{L}\p{Nl}\p{No}][\p{L}\p{N}_′'-]*|\p{Nd}+(?:\.\p{Nd}+|,\p{Nd}{1,3}(?=\s?(?:%|(?:[mkµμ]?g|[mµμ]?mol|[mµμ]L|equiv|h|min)(?![\p{L}\p{N}]))))?%?|\s+|./gu;
 
 export const tokens = (text: string): string[] => text.match(TOKEN) ?? [];
 
@@ -2708,7 +2716,9 @@ export function commonPrefix(values: string[]): string {
   while (values.every((v) => v.length > n && v[n] === first[n])) n++;
   if (n === Math.min(...values.map((v) => v.length))) return first.slice(0, n);   // (a whole value: it may end anywhere)
   // never inside a word ("4-methylphenol", "4-bromophenol" share no "4-")
-  while (n && (isAlnum(first[n - 1]) || "-′'".includes(first[n - 1]))) n--;
+  // (nor inside a number at its decimal point or comma: "1.5 mmol", "2.5 mmol" share " mmol", not ".5 mmol")
+  const inNumber = (at: number): boolean => /[.,]/.test(first[at - 1]) && /\d/.test(first[at - 2] ?? '') && values.every((v) => /\d/.test(v[at] ?? ''));
+  while (n && (isAlnum(first[n - 1]) || "-′'".includes(first[n - 1]) || inNumber(n))) n--;
   return first.slice(0, n);
 }
 
@@ -2719,7 +2729,7 @@ function blankName(before: string, after: string, vals: string[], comps: Importe
   const yields = comps.map((c) => String(c.values.yield?.percent ?? ''));
   if ((stripped.every((s, i) => yields[i] && (s === `${yields[i]}%` || s === yields[i])) && stripped.every((s) => s.endsWith('%')))
     || (stripped.every((s, i) => yields[i] && s === yields[i]) && after.startsWith('%'))) return ['yield', true];
-  if (stripped.every((s) => fullmatch(rx('\\d+(?:\\.\\d+)?\\s*(?:mmol|µmol|μmol|mol)'), s))) return ['scale', true];
+  if (stripped.every((s) => fullmatch(rx('\\d+(?:[.,]\\d+)?\\s*(?:mmol|µmol|μmol|mol)'), s) && amountPoints(s.split(/\s|(?=[mµμ])/)[0]))) return ['scale', true];
   let base = 'value';
   if (stripped.every((s) => fullmatch(rx(ID), s)) && (stripped.some((s) => /[a-z]/.test(s)) || search(rx('(?:\\(|\\*\\*)\\s*$'), before))) {
     base = used.has('starting material') ? 'starting material ID' : 'ID';
@@ -2784,10 +2794,10 @@ export function linkGeneralProcedures(plan: ImportPlan): void {
     // The same amount in every compound's sentence is the reaction scale: {scale}, with each compound's Reaction scale field filled.
     let commonScale: [string, string] | null = null;
     if (!names.includes('scale')) {
-      const amounts = [...finditer(rx('(\\d+(?:\\.\\d+)?)\\s*(mmol|µmol|μmol)\\b', '', notFollowing(/[\p{L}\p{N}_.{]/u)), out)];
-      if (amounts.length === 1) {
-        commonScale = [amounts[0].group(1)!, amounts[0].group(2)!];
-        out = sub(rx('\\d+(?:\\.\\d+)?\\s*(?:mmol|µmol|μmol)\\b', '', notFollowing(/[\p{L}\p{N}_.{]/u)), () => '{scale}', out, 1);
+      const amounts = [...finditer(rx('(\\d+(?:[.,]\\d+)?)\\s*(mmol|µmol|μmol)\\b', '', notFollowing(/[\p{L}\p{N}_.{]/u)), out)];
+      if (amounts.length === 1 && amountPoints(amounts[0].group(1)!)) {
+        commonScale = [amountPoints(amounts[0].group(1)!), amounts[0].group(2)!];
+        out = sub(rx('\\d+(?:[.,]\\d+)?\\s*(?:mmol|µmol|μmol)\\b', '', notFollowing(/[\p{L}\p{N}_.{]/u)), () => '{scale}', out, 1);
       }
     }
     gp.sentence = gpPlaceholder(out, gp);
@@ -2798,8 +2808,8 @@ export function linkGeneralProcedures(plan: ImportPlan): void {
         const v = values[i][j];
         if (name === 'product' || name === 'yield') return;
         if (name === 'scale') {
-          const sm = fullmatch(rx('(\\d+(?:\\.\\d+)?)\\s*(\\S+)'), strip(v));
-          if (sm && !('scale' in c.values)) c.values.scale = { value: sm.group(1), unit: sm.group(2)!.replaceAll('μ', 'µ') };
+          const sm = fullmatch(rx('(\\d+(?:[.,]\\d+)?)\\s*(\\S+)'), strip(v));
+          if (sm && !('scale' in c.values)) c.values.scale = { value: amountPoints(sm.group(1)!), unit: sm.group(2)!.replaceAll('μ', 'µ') };
           return;
         }
         own[name] = strip(v);

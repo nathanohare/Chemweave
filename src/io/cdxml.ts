@@ -1253,8 +1253,9 @@ function innerCharges(frag: Element): [number, number, boolean][] {
     const cellBorders = grid.rows.map((row) => row.map((c) => c.borders));
     table = applyTableTag(table, tag, linesFromBorders(cellBorders), cellBorders);
     // with the tag, cells line up as their columns do unless they were set on their own
+    const setApart = new Set(tag?.cellAlign?.map(([r, c]) => `${r} ${c}`));
     if (tag) table.rows = table.rows.map((row, r) => row.map((cell, c) => {
-      const own = tag.cellAlign?.some(([rr, cc]) => rr === r && cc === c);
+      const own = setApart.has(`${r} ${c}`);
       if (own || !cell.align) return cell;
       const { align: _, ...rest } = cell;
       return rest;
@@ -1800,7 +1801,8 @@ function innerCharges(frag: Element): [number, number, boolean][] {
           const sh = ref && ref[0] === 's' ? doc.shapes.get(Number(ref.slice(1))) : undefined;
           if (e && sh?.kind === 'bracket') brackets.push({ e, sh });
         }
-        if (!brackets.length) continue;
+        // (one whose brackets aren't in the file, or can't be read, has nothing to show it by here: kept as it is, for the saved file)
+        if (!brackets.length) { keepXml(g); continue; }
         // the label goes where ChemDraw shows it: on the bracket holding the label text, else the closing one
         const withText = brackets.find((b) => usageTag(b.e));
         const labelled = (withText ?? brackets.find((b) => lipDirection(b.sh).x < -0.5) ?? brackets[brackets.length - 1]).sh;

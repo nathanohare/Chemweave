@@ -35,7 +35,7 @@ export const normalize = (text: unknown): string => String(text ?? '').replace(N
  * by ratioPoints, dr.ts.)
  */
 const decimalCommas = (t: string): string => t.replace(
-  /(^|[^\w,.)\]])(\d{1,3}),(\d{1,3})(?=(\s*)(%|(?:equiv|eq|equivalents?|mmol|µmol|μmol|umol|mol|h|hrs?|hours?|min|mins|minutes?|d|days?|M)\b|°C))/gi,
+  /(^|[^\w,.)\]])(\d{1,3}),(\d{1,3})(?=(\s*)(%|(?:equiv|eq|equivalents?|mg|g|kg|mL|mmol|µmol|μmol|umol|mol|h|hrs?|hours?|min|mins|minutes?|d|days?|M)\b|°C))/gi,
   (all: string, before: string, int: string, dec: string, _gap: string, unit: string) => (dec.length === 1 || int === '0' || (unit !== '%' && dec.length === 2) ? `${before}${int}.${dec}` : all));
 
 /** NMR as a method, with the nucleus it was run on: "NMR", "1H NMR", "¹⁹F NMR", "qNMR", "31P{1H} NMR". */
@@ -1352,8 +1352,10 @@ export function sameQuantity(a: Quantity, b: Quantity): boolean {
     const r = RANGES[`${a.kind}:${String(word)}`];
     return !!r && r[0] <= number && number <= r[1];
   }
-  return String(x) === String(y);
+  // (air and pure oxygen have one name, as in SI Assistant, but are two atmospheres)
+  return String(x) === String(y) && (x !== 'O2' || isAir(a) === isAir(b));
 }
+const isAir = (q: Quantity): boolean => q.text.toLowerCase() === 'air';
 
 // Reaction solvents and common reagents, with the other ways they are written (lower case).
 export const REAGENT_SYNONYMS: Record<string, string[]> = {
@@ -1435,7 +1437,9 @@ export function reagents(text: string): Quantity[] {
   const seen = new Set<string>();
   for (const m of all(REAGENT_RE, t)) {
     const name = REAGENT_ALIASES.get(m[1].toLowerCase())!;
-    if (!seen.has(name)) { seen.add(name); out.push({ kind: 'reagent', value: name, text: m[1] }); }
+    // (air beside oxygen is named too: sameQuantity)
+    const key = m[1].toLowerCase() === 'air' ? 'air' : name;
+    if (!seen.has(key)) { seen.add(key); out.push({ kind: 'reagent', value: name, text: m[1] }); }
   }
   for (const m of all(ATMOSPHERE, t)) {
     if (!seen.has('Ar')) { seen.add('Ar'); out.push({ kind: 'reagent', value: 'Ar', text: m[1] ?? m[2] }); }
