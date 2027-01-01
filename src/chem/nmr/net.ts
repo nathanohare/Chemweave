@@ -165,10 +165,19 @@ export type NetBlend = Record<Nucleus, BlendParams> | null;
  * its error bar change; the lookup's radius and count stay for the chip.
  */
 export function blendNet(blend: NetBlend, g: EnvGraph, shifts: AtomShifts[], net: NetShift[]): void {
+  // An isocyanide's carbon and the one on its N: the networks, which saw next to none, give them a nitrile's shifts (118 and 24 ppm for benzyl
+  // isocyanide, measured 157.7 and 45.1, NMRShiftDB2 74193), so the lookup's are kept (for the carbons only: it has too few of the protons)
+  const lookedUp = new Map<number, number>();
+  for (const { u, v, o } of g.bonds) for (const [c, x] of [[u, v], [v, u]]) {
+    if (o !== 3 || g.atoms[c].el !== 'C' || g.atoms[c].q !== -1 || g.atoms[x].el !== 'N' || g.atoms[x].q !== 1) continue;
+    lookedUp.set(c, 0);
+    for (const b of g.bonds) if (b.o === 1 && (b.u === x || b.v === x)) lookedUp.set(b.u === x ? b.v : b.u, 1);
+  }
+  const keeps = (i: number, hit: ShiftHit | null): boolean => !!hit && hit.radius >= (lookedUp.get(i) ?? Infinity);
   shifts.forEach((s, i) => {
     const n = net[i];
     if (!n) return;
-    if (s.c13 !== undefined && hasC13Signal(g.atoms[i])) s.c13 = blendOne(blend, '13C', s.c13, n.c13, n.c13sd);
+    if (s.c13 !== undefined && hasC13Signal(g.atoms[i]) && !keeps(i, s.c13)) s.c13 = blendOne(blend, '13C', s.c13, n.c13, n.c13sd);
     if (g.atoms[i].h > 0) s.h1 = blendOne(blend, '1H', s.h1, n.h1, n.h1sd);
     if (g.atoms[i].el === 'C' && g.atoms[i].h === 2 && Number.isFinite(n.h1gap)) s.h1gap = n.h1gap;
   });
