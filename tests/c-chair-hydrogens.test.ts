@@ -91,4 +91,27 @@ describe('hydrogens drawn on fused and bridged rings in perspective', () => {
       expect(await inchi(doc)).toBe(before);
     });
   }
+
+  it('stay beside their carbons on a chair turned in 3-D', async () => {
+    const doc = await drawn('C1CCCCC1'), ed = editorOf(doc);
+    ed.ringStep('chair');
+    ed.selectAll();
+    await ed.turnSelectionBy(60, 0, 0, true);
+    showHydrogens(ed);
+    expect(hydrogens(doc)).toHaveLength(12);
+    for (const h of hydrogens(doc)) {
+      const c = doc.neighbors(h.id)[0];
+      expect(Math.hypot(h.x - c.x, h.y - c.y)).toBeGreaterThan(0.44 * 14.4);
+    }
+  });
+
+  it('turn in 3-D with a cis-decalin turned once before', async () => {
+    const doc = template('cis-decalin'), before = await inchi(doc), ed = editorOf(doc);
+    await ed.turnSelectionBy(30, 0, 0, true);
+    showHydrogens(ed);
+    expect(hydrogens(doc).every((h) => h.depth !== undefined)).toBe(true);
+    ed.selectAll();
+    await ed.turnSelectionBy(-30, 25, 0, true);
+    expect(await inchi(doc)).toBe(before);
+  });
 });

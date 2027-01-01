@@ -2047,8 +2047,8 @@ export function freeDeepBonds(doc: Doc, id: number): V3[] | null {
   const here = doc.atoms.get(id)!, nbrs = doc.neighbors(id);
   if (here.depth === undefined || nbrs.length < 2 || nbrs.length > 3 || nbrs.some((q) => q.depth === undefined || q.multi)) return null;
   const adj = (doc.adj.get(id) ?? []).map((b) => doc.bonds.get(b)!);
-  // (a wedge drawn at the atom says it, or a double bond leaves it flat)
-  if (adj.some((b) => b.order !== 1 || outsideValence(b) || wedgeFrom(doc, b, id) !== 0 || unknownFrom(doc, b, id))) return null;
+  // (a wedge drawn at the atom since says otherwise, or a double bond leaves it flat)
+  if (adj.some((b) => b.order !== 1 || outsideValence(b) || unknownFrom(doc, b, id) || (wedgeFrom(doc, b, id) !== 0 && wedgeAgrees(doc, id) < 0))) return null;
   // (nor is one whose bonds all lie in the page shown by its depths)
   const deep = [here, ...nbrs].map((a) => a.depth!);
   if (Math.max(...deep) - Math.min(...deep) < 0.1 * (doc.style.bondLength || 14.4) || adj.filter((b) => ringsThroughBond(doc, b.id, 8, (e) => !outsideValence(e)).length).length < 2) return null;

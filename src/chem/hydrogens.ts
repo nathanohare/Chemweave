@@ -285,11 +285,25 @@ function roomAlong(doc: Doc, a: Atom, way: Vec, L: number): { x: number; y: numb
   return best;
 }
 
-/** A hydrogen's place along a bond in 3-D, from a ring atom shown by its depths: not hidden behind the atom, and clear of others where it can be. */
-function inDepth(doc: Doc, a: Atom, [x, y, z]: V3, L: number): { x: number; y: number; depth: number } {
-  const l = Math.hypot(x, y), far = Math.max(1, 0.5 / (l || 1)), way = l < 0.01 ? sproutDir(doc, a.id) : { x: x * far, y: y * far };
-  const at = l < 0.01 ? { x: a.x + 0.5 * L * way.x, y: a.y + 0.5 * L * way.y } : roomAlong(doc, a, way, L);
-  return { x: at.x, y: at.y, depth: a.depth! + z * L };
+/** A hydrogen's place along a bond in 3-D, from an atom of a ring drawn in perspective: not hidden behind the atom, and clear of others where it can be. */
+function inDepth(doc: Doc, a: Atom, [x, y, z]: V3, L: number): { x: number; y: number; depth: number | undefined } {
+  const l = Math.hypot(x, y), far = Math.max(1, 0.5 / (l || 1)), usual = l < 0.01 ? sproutDir(doc, a.id) : null;
+  const way = usual ? { x: 0.5 * usual.x, y: 0.5 * usual.y } : { x: x * far, y: y * far }, room = roomAlong(doc, a, way, L);
+  // (a short bond is made no shorter for room)
+  const at = Math.hypot(room.x - a.x, room.y - a.y) < 0.45 * L ? { x: a.x + L * way.x, y: a.y + L * way.y } : room;
+  return { x: at.x, y: at.y, depth: a.depth === undefined ? undefined : a.depth + z * L };
+}
+
+/** Whether an atom's one wedge says the same with a hydrogen drawn along this bond in 3-D. */
+function wedgeKept(doc: Doc, a: Atom, way: V3, L: number): boolean {
+  const hand = handWithHydrogen(doc, a.id), wedge = (doc.adj.get(a.id) ?? []).map((b) => doc.bonds.get(b)!).find((b) => stereoAnchor(doc, b) === a.id);
+  if (!hand || !wedge) return false;
+  const at = inDepth(doc, a, way, L), to = [...doc.neighbors(a.id).sort((p, q) => p.id - q.id), at].map((o, i): V3 => {
+    const l = Math.hypot(o.x - a.x, o.y - a.y) || 1, held = i < 3 && (o as Atom).id === (wedge.a1 === a.id ? wedge.a2 : wedge.a1);
+    return [(o.x - a.x) / l, (o.y - a.y) / l, held ? (stereoSense(wedge) === 'up' ? 1 : -1) : 0];
+  });
+  const from = (i: number): V3 => [to[i][0] - to[0][0], to[i][1] - to[0][1], to[i][2] - to[0][2]];
+  return det3(from(1), from(2), from(3)) * hand > 0.05;
 }
 
 /** A hydrogen just drawn on a stereocentre in the gap between its bonds that would turn it over: moved to the clearest place that keeps it. */
@@ -418,19 +432,26 @@ export function addExplicitHydrogens(doc: Doc, ids: Iterable<number>): number {
     // (two wedges of one kind: no plain bond to the hydrogen says what they said, so it has its own)
     const wedged = [...(doc.adj.get(id) ?? [])].filter((b) => stereoAnchor(doc, doc.bonds.get(b)!) === id).length;
     const kept = n === 1 && !n3 && wedged > 1 ? stereoHydrogens(doc, id)[0] : undefined;
-    const free = sugar.has(id) ? undefined : shaped.get(id), ways = sugar.get(id) ?? free?.map((x) => ({ x: x.way.x / L, y: x.way.y / L }));
+    const ways = sugar.get(id), free = ways ? undefined : shaped.get(id)?.map((x): V3 => [x.way.x / L, x.way.y / L, x.z / L]);
     // (and in a fused or bridged ring shown by its depths, where its other bonds leave room in 3-D)
-    const open = ways || n3 || look !== 'solid' ? null : freeDeepBonds(doc, id), hand3 = open && n === 1 ? depthHand(doc, id) : 0;
+    const deep = ways || free || n3 || look !== 'solid' ? null : freeDeepBonds(doc, id), hand3 = deep && n === 1 ? depthHand(doc, id) : 0;
+    // (with a wedge there, drawn by a turn in 3-D, only where the wedge still says the same: else its place on the page is the one the wedge is read by)
+    const open = free ?? (deep && (!wedged || (hand3 && wedged === 1 && wedgeKept(doc, a, deep[0], L))) ? deep : null);
     for (let i = 0; i < n; i++) {
-      const at = open?.[i] ? inDepth(doc, a, open[i], L) : ways?.[i] ? { ...roomAlong(doc, a, ways[i], L), ...(free && a.depth !== undefined ? { depth: a.depth + free[i].z } : {}) } : n3 ? inSheet(doc, id, n3, L) : kept ? { x: a.x + L * kept.way.x, y: a.y + L * kept.way.y, depth: undefined } : clearPlace(doc, id, L);
+      const at = open?.[i] ? inDepth(doc, a, open[i], L) : ways?.[i] ? roomAlong(doc, a, ways[i], L) : n3 ? inSheet(doc, id, n3, L) : kept ? { x: a.x + L * kept.way.x, y: a.y + L * kept.way.y, depth: undefined } : clearPlace(doc, id, L);
       const hand = n === 1 && !ways && !open && !n3 && !kept && look === 'solid' ? handWithHydrogen(doc, id) : 0;
       // (an atom moved along the page for a bond to show takes its hydrogen with it)
       const by = a.nudge;
       const h = doc.addAtom(at.x, at.y, 1, { ...style.atom, ...(at.depth === undefined ? {} : { depth: at.depth, xyz: [at.x - (by?.dx ?? 0), at.y - (by?.dy ?? 0), -at.depth] as [number, number, number], ...(by ? { nudge: { ...by } } : {}) }) });
-      doc.addBond(id, h.id, 1, ways?.[i] ? 'solid' : kept?.look ?? (i === 0 ? look : 'solid'), style.bond);
+      doc.addBond(id, h.id, 1, ways?.[i] || free ? 'solid' : kept?.look ?? (i === 0 ? look : 'solid'), style.bond);
       if (hand) keepHand(doc, id, h.id, hand, L);
-      // (moved aside for room it would turn the atom over, or leave it unread: where its bond goes, then)
-      if (hand3 && depthHand(doc, id) !== -hand3) doc.updateAtom(h.id, { x: a.x + L * open![0][0], y: a.y + L * open![0][1] });
+      // (its depth too, for the next turn in 3-D, where that says the same; and one moved aside for room that would turn the
+      // atom over goes where its bond does)
+      if (hand3 && (!open || depthHand(doc, id) !== -hand3)) {
+        const [x, y, z] = deep![0], p = open ? { x: a.x + L * x, y: a.y + L * y } : { x: doc.atoms.get(h.id)!.x, y: doc.atoms.get(h.id)!.y }, depth = a.depth! + z * L;
+        doc.updateAtom(h.id, { ...p, depth, xyz: [p.x - (by?.dx ?? 0), p.y - (by?.dy ?? 0), -depth], ...(by ? { nudge: { ...by } } : {}) });
+        if (depthHand(doc, id) !== -hand3) doc.updateAtom(h.id, { depth: undefined, xyz: undefined, nudge: undefined });
+      }
       added++;
     }
     if (n && a.hDot) doc.updateAtom(id, { hDot: undefined });
