@@ -43,9 +43,21 @@ describe('a field in a Word file', () => {
       expect([got.text, got.cells], code).toEqual(['Before copy\n#\nAfter\nLast', [[['c1', 'c2']]]]);
       expect(got.warnings.join(' ')).toMatch(/fields were kept as the text/);
     }
+    const inControl = await read(p(t('Before ') + starts('REF tab1 \\h') + t('copy')) + `<w:sdt><w:sdtContent>${table}</w:sdtContent></w:sdt>` + p(mark('end') + t('After')));
+    expect(inControl.cells).toEqual([[['c1', 'c2']]]);
   });
   it('with no end keeps the text after it', async () => {
     for (const code of ['TOC \\o "1-3"', 'REF a', 'SEQ Table']) expect((await read(p(t('Before ') + starts(code) + t('res')) + p(t('After')) + p(t('Last')))).text, code).toBe('Before res\nAfter\nLast');
+  });
+  it('with no end in a footnote keeps the note’s text, and the next note’s', async () => {
+    const d = docOf(), n = d.runs[0];
+    const note = (id: number, text: string): [number, DocObject] => [id, { kind: 'note', runs: [{ text }] } as unknown as DocObject];
+    const two = { ...d, runs: [{ ...n, text: 'a' }, objectRun(1, {}), { ...n, text: 'b' }, objectRun(2, {})], paras: [d.paras[0]], objects: Object.fromEntries([note(1, 'first note'), note(2, 'second note')]) } as DocText;
+    const p2 = unzipSync(await writeDocx(two, deps)), was = strFromU8(p2['word/footnotes.xml']);
+    const now = was.replace(/<w:r>(?:(?!<\/w:r>).)*first note.*?<\/w:r>/s, () => starts('REF a') + t('first') + t(' note'));
+    expect(now).not.toBe(was);
+    const { doc } = await readDocx(zipSync({ ...Object.fromEntries(Object.entries(p2).map(([k, v]) => [k, new Uint8Array(v)])), 'word/footnotes.xml': new Uint8Array(strToU8(now)) }));
+    expect(Object.values(doc.objects).map((o) => ('runs' in o ? rt.plainText(o.runs as never).trim() : ''))).toEqual(['first note', 'second note']);
   });
   it('in one paragraph, or a table of contents over several, is the field it was', async () => {
     expect((await read(p(t('See ') + starts('DATE') + t('1') + mark('end') + t(' and on')) + table)).kinds.sort()).toEqual(['field', 'table']);

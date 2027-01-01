@@ -57,7 +57,7 @@ import { asLinked, linkedHf, linkedInFile, samePaper, withKeptFirst } from '../d
 import { OneSize, sizeKind, withoutNumberOnce } from '../document/hf-bodies';
 import { markedInside, parseFieldInstr, seqShowsOther, type DocProps } from '../document/fields';
 import { shownSize } from '../document/doc-layout';
-import { NOTE_SCALE, coveringCell, layoutTable, tableColumnLimit, wideTableNote, CellRoom, TableFit, WORD_MAX_COLS } from '../table';
+import { NOTE_SCALE, coveringCell, layoutTable, tableColumnLimit, wideTableNote, CellRoom, TableFit, MAX_TABLE_CELLS, WORD_MAX_COLS } from '../table';
 import { chemdrawCdx, isChemDraw, readEmbedded } from './ole-object';
 import { RepeatRoom, xmlCost } from './repeat-room';
 import { ObjectNotes } from './chemdraw-object';
@@ -3973,42 +3973,35 @@ class DocxReader {
     this.fieldEnded(f);
   }
 
-  /** How many blocks and field marks pastText may still look at in the file: a damaged one can have thousands of fields with no end. */
-  private looksLeft = 1_000_000;
-  /** Whether a field's result, from its separator on, goes over a table, or never ends though the document's text does. */
+  /** The separators of each part's fields that pastText says yes for, found in one pass over the part: a file can have thousands of fields. */
+  private past = new WeakMap<Document, Set<Element>>();
+  /** Whether a field's result, from its separator on, goes over a table, or never ends though the part's text does. */
   private pastText(sep: Element): boolean {
-    let block: Element | null = sep;
-    while (block && !(block.localName === 'p' && block.namespaceURI === this.W)) block = block.parentElement; // bounded: up the tree
-    if (!block) return false;
-    let depth = 0, on = false;
-    /** Whether the field ends in these. */
-    const ends = (el: Element): boolean => {
-      for (const c of el.getElementsByTagNameNS(this.W, 'fldChar')) {
-        if (--this.looksLeft < 0) return true;
-        if (!on) { on = c === sep; continue; }
-        const type = this.a(c, 'fldCharType');
-        if (type === 'begin') depth++;
-        else if (type === 'end' && !depth--) return true;
+    const part = sep.ownerDocument;
+    let found = this.past.get(part);
+    if (!found) {
+      this.past.set(part, found = new Set());
+      let open: { sep?: Element; tables: number; rows: number; cols: number }[] = [], tables = 0, rows = 0, cols = 0;
+      // (a table cut to the rows there is room for: the text past them is kept as the field's)
+      const whole = (f: { rows: number; cols: number }): boolean => (rows - f.rows) * Math.min(cols - f.cols, WORD_MAX_COLS) <= MAX_TABLE_CELLS;
+      const unended = (): void => { for (const f of open) if (f.sep) found!.add(f.sep); open = []; };
+      for (const el of descendants(part.documentElement)) {
+        if (el.namespaceURI !== this.W) continue;
+        if (el.localName === 'tbl') tables++;
+        else if (el.localName === 'tr') rows++;
+        else if (el.localName === 'gridCol') cols++;
+        // (each note's text is its own)
+        else if (/^(?:footnote|endnote|comment)$/.test(el.localName)) unended();
+        else if (el.localName === 'fldChar') {
+          const type = this.a(el, 'fldCharType'), top = open[open.length - 1];
+          if (type === 'begin') open.push({ tables, rows, cols });
+          else if (type === 'separate' && top) Object.assign(top, { sep: el, tables, rows, cols });
+          else if (type === 'end') { open.pop(); if (top?.sep && tables > top.tables && whole(top)) found.add(top.sep); }
+        }
       }
-      return false;
-    };
-    if (ends(block)) return false;
-    on = true;
-    for (let at: Element = block; ;) { // bounded: looksLeft
-      if (--this.looksLeft < 0) return false;
-      const next: Element | null = at.nextElementSibling;
-      if (next) {
-        if (next.localName === 'tbl') return true;
-        if (ends(next)) return false;
-        at = next;
-        continue;
-      }
-      // (out of a content control, as round a table of contents, into what it is in)
-      const up: Element | null = at.parentElement;
-      if (!up || up.localName === 'body') return !!up;
-      if (!/^(?:sdtContent|sdt|customXml|ins|moveTo)$/.test(up.localName)) return false;
-      at = up;
+      unended();
     }
+    return found.has(sep);
   }
 
   /** A field's instruction is known: caption numbers and references become ours; other fields keep the text Word showed. */
