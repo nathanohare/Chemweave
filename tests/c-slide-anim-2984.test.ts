@@ -40,6 +40,14 @@ describe('Animations ▸ a structure an edit cuts up', () => {
     expect(targetNow(deck)).toEqual({ kind: 'atom', id: ids[1] });
   });
 
+  it('follows the largest part left when the erase leaves two pieces', () => {
+    const { host, deck, ids } = chain(7);
+    host.begin('Erase');
+    host.removeAtom(ids[2]);
+    host.commit();
+    expect(targetNow(deck)).toEqual({ kind: 'atom', id: ids[3] });
+  });
+
   it('stays where it is while the structure is whole', () => {
     const { host, deck, ids } = chain(4);
     host.begin('Erase');
@@ -63,6 +71,24 @@ describe('Animations ▸ a structure erased whole from a scheme', () => {
     expect(targetNow(deck)).toEqual({ kind: 'arrow', id: arrow });
   });
 
+  it('leaves an arrow too far to be one object with it where it is', () => {
+    const { host, deck, ids } = chain(3);
+    host.bulk(() => { host.addArrow({ tail: { x: 600, y: 200 }, head: { x: 700, y: 200 } }); });
+    host.begin('Erase');
+    for (const id of ids) host.removeAtom(id);
+    host.commit();
+    expect(targetNow(deck)).toEqual({ kind: 'atom', id: ids[0] });
+  });
+
+  it('leaves a label with a link alone, which is a text box of its own', () => {
+    const { host, deck, ids } = chain(3);
+    host.bulk(() => { host.addCaption({ x: 170, y: 185, runs: [{ text: '1', link: { slide: 2 } }] } as never); });
+    host.begin('Erase');
+    for (const id of ids) host.removeAtom(id);
+    host.commit();
+    expect(targetNow(deck)).toEqual({ kind: 'atom', id: ids[0] });
+  });
+
   it('leaves a design shape round it alone, which is an object of its own', () => {
     const { host, deck, ids } = chain(3);
     host.bulk(() => { host.addShape({ kind: 'geo', geo: 'rect', x1: 40, y1: 120, x2: 900, y2: 420 } as never); });
@@ -81,7 +107,7 @@ describe('Animations ▸ a structure erased whole from a scheme', () => {
     for (const id of ids) host.removeAtom(id);
     host.commit();
     expect(targetNow(deck)).toEqual({ kind: 'atom', id: ids[0] });
-    expect(arrow).toBeGreaterThan(0);
+    expect(host.arrows.has(arrow)).toBe(true);
   });
 });
 
@@ -101,16 +127,17 @@ describe('Color Change ▸ what a later keyframe is drawn with', () => {
     expect(doc.shapes.get(id)!.fx?.recolor).toEqual({ kind: 'tint', dark: RED, light: RED });
   });
 
-  it('plays it as the slide comes in for a table, a chart and an equation, which a drawing can’t show', () => {
+  it('leaves a table, a chart and an equation as they are, which PowerPoint has no color effect for', () => {
     for (const shape of [
       { kind: 'table' as const, table: { cols: [80], head: 0, rows: [[{ runs: [{ text: 'Cell' }] }]] } as TableData },
       { kind: 'picture' as const, src: 'x', chart: { kind: 'bar', series: [] } as never },
       { kind: 'picture' as const, src: 'x', math: { tex: 'E=mc^2' } as never },
     ]) {
-      const { doc, part } = made(shape);
+      const { doc, id, part } = made(shape);
       const out = playedFirst(doc, slideParts(doc), [{ part, emph: { ...NO_EMPH, color: RED } }], []);
-      expect(out.anims.map((a) => [a.effect, a.color, a.dur])).toEqual([['colour', RED, 0]]);
-      expect(out.held[0].emph.color).toBeUndefined();
+      expect(out.anims).toEqual([]);
+      doc.bulk(() => drawHeld(doc, out.held));
+      expect(doc.shapes.get(id)!.fx?.recolor).toBeUndefined();
     }
   });
 

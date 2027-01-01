@@ -22,7 +22,7 @@ import type { Rect } from '../geom';
 /** A video or sound on a slide, for the slide's timing: its PowerPoint shape and how it plays. */
 export interface MediaTiming { spid: number; media: Media }
 import type { Selection } from '../editor/editor';
-import { reachBeside, selectionBox, splitSlide, structureBeside } from './split-slide';
+import { partBox, reachBeside, splitSlide, structureBeside } from './split-slide';
 import { plainText } from '../richtext';
 import { SAME_VIEW, viewBetween } from './turn3d';
 import { minOf, pushAll } from '../io/min-max';
@@ -724,26 +724,46 @@ export function followAtoms(anims: Anim[], now: AtomsGone, beside: (box: Rect) =
 }
 
 /**
- * The object beside the box a structure was erased from, to carry the animations it had: a structure
- * near enough to have been one object with it (structureBeside), else the nearest scheme or label it
- * was drawn with, such as a scheme's arrow or its heading. A picture, a table, a design shape, a
- * placeholder and a text box are objects of their own in PowerPoint, and are left alone.
+ * Where a structure erased whole leaves its animations, by the box its atoms were in: a structure
+ * near enough to have been one object with it (structureBeside), else the nearest scheme or plain
+ * label it was drawn with, such as a scheme's arrow or its heading, as near as splitSlide groups
+ * them. A picture, a table, a design shape, a placeholder, a text box, a link, a ChemDraw object
+ * and an Auto-Animate piece are objects of their own, and are left alone.
+ *
+ * Reads the slide's parts once: the answer for each box comes from the same list.
  */
-export function besideTarget(doc: Doc, box: Rect): AnimTarget | undefined {
-  const id = structureBeside(doc, box);
-  if (id !== undefined) return { kind: 'atom', id };
-  const far = reachBeside(doc);
-  let best: { target: AnimTarget; gap: number } | undefined;
-  for (const part of slideParts(doc)) {
-    if (part.kind !== 'drawing' && part.kind !== 'text') continue;
-    if (part.kind === 'text' && [...part.sel.captions].some((id) => { const c = doc.captions.get(id); return !c || c.ph || c.wrap !== undefined; })) continue;
-    const r = selectionBox(doc, part.sel);
-    if (!r) continue;
-    const gap = Math.max(0, box.x1 - r.x2, r.x1 - box.x2) + Math.max(0, box.y1 - r.y2, r.y1 - box.y2);
-    if (gap <= far && (!best || gap < best.gap)) best = { target: targetOf(part), gap };
-  }
-  return best?.target;
+export function besideTargets(doc: Doc): (box: Rect) => AnimTarget | undefined {
+  let near: { target: AnimTarget; box: Rect }[] | undefined;
+  return (box) => {
+    const id = structureBeside(doc, box);
+    if (id !== undefined) return { kind: 'atom', id };
+    const { gap: far, pad } = reachBeside(doc);
+    near ??= slideParts(doc).filter(ourOwn(doc)).flatMap((part) => {
+      const r = partBox(doc, part.sel);
+      return r ? [{ target: targetOf(part), box: r }] : [];
+    });
+    const was = { x1: box.x1 - pad, y1: box.y1 - pad, x2: box.x2 + pad, y2: box.y2 + pad };
+    let best: { target: AnimTarget; gap: number } | undefined;
+    for (const { target, box: r } of near) {
+      const away = Math.max(0, was.x1 - r.x2, r.x1 - was.x2) + Math.max(0, was.y1 - r.y2, r.y1 - was.y2);
+      if (away <= far && (!best || away < best.gap)) best = { target, gap: away };
+    }
+    return best?.target;
+  };
 }
+
+/** The parts a structure erased from beside them could have been drawn with: schemes and plain labels of the slide's own. */
+const ourOwn = (doc: Doc) => (part: Part): boolean => {
+  if (part.kind !== 'drawing' && part.kind !== 'text') return false;
+  const piece = (x: { piece?: number; ole?: { id: number } } | undefined) => !x || x.piece !== undefined || !!x.ole;
+  if ([...part.sel.atoms].some((id) => piece(doc.atoms.get(id)))) return false;
+  if ([...part.sel.arrows].some((id) => piece(doc.arrows.get(id)))) return false;
+  if ([...part.sel.shapes].some((id) => piece(doc.shapes.get(id)))) return false;
+  return ![...part.sel.captions].some((id) => {
+    const c = doc.captions.get(id);
+    return !c || piece(c) || !!c.ph || c.wrap !== undefined || !!c.hidden || c.runs.some((r) => r.link);
+  });
+};
 
 /** The target that names a part: a structure by its first atom, else its text, shape or arrow. */
 export function targetOf(part: Part): AnimTarget {

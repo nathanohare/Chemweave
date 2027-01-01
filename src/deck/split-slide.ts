@@ -77,11 +77,15 @@ const emptySel = (): Selection => ({ atoms: new Set(), bonds: new Set(), caption
 /** How far a structure's box reaches past its atoms, and how near two boxes are to be one object. */
 const reachOf = (doc: Doc) => ({ pad: doc.style.labelSize * 0.6, gap: 0.75 * doc.style.bondLength });
 
-/** How far a box may be from another and still be one object with it (splitSlide). */
-export const reachBeside = (doc: Doc): number => { const { pad, gap } = reachOf(doc); return 2 * pad + gap; };
+/** How near two boxes of splitSlide's are to be one object, and how far a structure's box reaches past its atoms. */
+export const reachBeside = (doc: Doc): { gap: number; pad: number } => reachOf(doc);
 
-/** The box round everything a selection holds, as splitSlide measures it, or null when it holds nothing. */
-export function selectionBox(doc: Doc, s: Selection, measure: Measure = arialMeasure): Rect | null {
+/**
+ * The box round everything a selection holds, as splitSlide measures it for the grouping (a
+ * structure's reaches `pad` past its atoms, and text is laid out as PowerPoint lays it out). Null
+ * when it holds nothing. This is not editor/arrange's selectionBox, which is what the show draws.
+ */
+export function partBox(doc: Doc, s: Selection, measure: Measure = arialMeasure): Rect | null {
   const { pad } = reachOf(doc);
   const out = { x1: Infinity, y1: Infinity, x2: -Infinity, y2: -Infinity };
   const take = (r: Rect) => { out.x1 = Math.min(out.x1, r.x1); out.y1 = Math.min(out.y1, r.y1); out.x2 = Math.max(out.x2, r.x2); out.y2 = Math.max(out.y2, r.y2); };

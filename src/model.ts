@@ -2611,8 +2611,8 @@ export class Doc {
    * together, the largest part left, by its lowest id. `lit`: the same for a highlight, which is known by one of its
    * highlighted atoms (`a` and the id) or, without any, bonds (`b` and the id), by the lowest of those left of it.
    * `alone`: the box round the atoms of each structure taken away whole, by each of its atoms (but one that is an object or a piece of its own).
-   * `cut`: an atom the step left over on its own, which the rest of its structure was erased or unbonded from, with the
-   * atom to know that rest by (an animation of the structure stays on the structure, not on the atom cut off).
+   * `cut`: an atom of a part the step cut off from a larger one, with the atom to know the largest part left by (an
+   * animation of the structure stays on the largest part, not on the piece cut off).
    */
   lastAtomsGone(): AtomsGone {
     const out = new Map<number, number>(), lit = new Map<string, { id: number; bond?: true }>(), alone = new Map<number, Rect>(), cut = new Map<number, number>();
@@ -2661,8 +2661,8 @@ export class Doc {
       for (const id of left) { const p = partAt(id); if (!best || p.size > best.size || (p.size === best.size && p.low < best.low)) best = p; }
       if (best) {
         for (const id of lost) out.set(id, best.low);
-        // (an atom left over on its own: the structure's animations stay on the rest of it)
-        for (const id of left) { const p = partAt(id); if (p.size === 1 && best.size > 1) cut.set(id, best.low); }
+        // (what was cut off into a smaller part: the structure's animations stay on the largest part left)
+        for (const id of left) if (partAt(id).low !== best.low) for (const x of this.fragmentOf(id)) cut.set(x, best.low);
         continue;
       }
       if (lost.some((id) => { const a = step.before.get(`a${id}`) as Atom; return a.piece !== undefined || (a.ole && !a.ole.plain); })) continue;
@@ -2677,8 +2677,8 @@ export class Doc {
     return { atoms: out, lit, alone, cut };
   }
   /**
-   * The atoms left over on their own when the step erased the bonds that held them to a structure whose atoms all
-   * stayed (lastAtomsGone `cut`), each with the lowest id of the largest part left of what it was drawn with.
+   * The atoms of the parts the step cut off when it erased the bonds that held a structure together and took no atom
+   * away (lastAtomsGone `cut`), each with the lowest id of the largest part left of what they were drawn with.
    */
   private cutAlone(bonds: ReadonlyMap<number, Bond>, cut: Map<number, number>): void {
     const ends = new Map<number, number[]>();
@@ -2705,8 +2705,7 @@ export class Doc {
       const parts = was.map((id) => { const f = seenPart.get(id) ?? fragment(id); return { id, low: f.low, size: f.size }; });
       let best = parts[0];
       for (const p of parts) if (p.size > best.size || (p.size === best.size && p.low < best.low)) best = p;
-      if (best.size < 2) continue;
-      for (const p of parts) if (p.size === 1) cut.set(p.id, best.low);
+      for (const p of parts) if (p.low !== best.low) for (const x of this.fragmentOf(p.id)) cut.set(x, best.low);
     }
   }
   /** What is left of each highlight the step took atoms or bonds from (lastAtomsGone): highlighted atoms and bonds of one color and look that meet are one, atoms beside each other too. */

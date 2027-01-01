@@ -47,32 +47,22 @@ export function heldAfter(parts: Part[], before: Anim[], size: { w: number; h: n
 
 const solid = (e: Emph) => Math.max(0, Math.min(1, e.alpha));
 
-/** Whether a drawing can't show a part see-through or in another color: a table, a chart, an equation, a video (PowerPoint can, played). */
+/** Whether a drawing can't show a part as see-through: a table, a chart, an equation, a video (PowerPoint can, played). */
 const onlyPlayed = (doc: Doc, part: Part): boolean => part.kind === 'table'
   || (part.kind === 'picture' && [...part.sel.shapes].some((id) => { const s = doc.shapes.get(id); return !!s && !!(s.chart || s.math || s.video || s.cdObject); }));
 
 /**
- * The see-through amounts and colors to play as the slide comes in rather than draw: of what a
- * drawing can't show see-through or in another color (a table, a chart, an equation, a video), and
- * the see-through amounts of parts this slide's own animations (`own`) change again, which count
+ * The see-through amounts to play as the slide comes in rather than draw: of what a drawing can't
+ * show see-through, and of parts this slide's own animations (`own`) change it for, which count
  * from the part as it is drawn solid. Those come off `held`.
  */
 export function playedFirst(doc: Doc, parts: Part[], held: Held[], own: Anim[]): { anims: Anim[]; held: Held[] } {
   const again = new Set(mainAnims(own).filter((a) => a.effect === 'transparency').map((a) => partOf(parts, a.target)));
   const anims: Anim[] = [];
   const rest = held.map((h): Held => {
-    const cant = onlyPlayed(doc, h.part);
-    let emph = h.emph;
-    if (solid(emph) < 1 && (again.has(h.part) || cant)) {
-      anims.push({ target: targetOf(h.part), effect: 'transparency', start: 'with', dur: 0, delay: 0, opacity: +(1 - solid(emph)).toFixed(3) });
-      emph = { ...emph, alpha: 1 };
-    }
-    // (a color is not counted from the one before it, as a see-through amount is: only what a drawing can't show is played)
-    if (emph.color && cant) {
-      anims.push({ target: targetOf(h.part), effect: 'colour', start: 'with', dur: 0, delay: 0, color: emph.color });
-      emph = { ...emph, color: undefined };
-    }
-    return emph === h.emph ? h : { ...h, emph };
+    if (solid(h.emph) >= 1 || !(again.has(h.part) || onlyPlayed(doc, h.part))) return h;
+    anims.push({ target: targetOf(h.part), effect: 'transparency', start: 'with', dur: 0, delay: 0, opacity: +(1 - solid(h.emph)).toFixed(3) });
+    return { ...h, emph: { ...h.emph, alpha: 1 } };
   });
   return { anims, held: rest };
 }
@@ -187,7 +177,7 @@ function recolor(d: Doc, sel: Selection, h: Held, highlight: boolean): void {
   function shapeLook(s: Shape): Partial<Shape> {
     if (s.kind === 'table') return {};
     if (s.kind === 'picture') {
-      // (a picture in one color all over, as the show stamps it; a chart, an equation or a video is played instead: playedFirst)
+      // (a picture in one color all over, as the show stamps it; a chart, an equation or a video is left as it is: PowerPoint has no color effect for a table, a chart or an equation)
       const tint = e.color && !(s.chart || s.math || s.video || s.cdObject) ? { recolor: { kind: 'tint' as const, dark: e.color, light: e.color } } : {};
       const alpha = solid(e) < 1 ? { alpha: see(e, s.fx?.alpha) } : {};
       return Object.keys(tint).length || Object.keys(alpha).length ? { fx: { ...s.fx, ...tint, ...alpha } } : {};
