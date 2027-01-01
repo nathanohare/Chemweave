@@ -20,7 +20,7 @@ import type { Measure, Selection } from '../editor/arrange';
 import { applyArrange, forwardHeads, planArrange, readScheme, schemeNet, schemeTree, type ArrangePlan, type Scope } from './scheme-arrange';
 import { crowdedLinks, type NetJoin } from './cycle-net';
 import { boxesRoundStep, carryStepBox, joinedByPlus, maybeBoxed, moveShapesRound, moveShapesRoundAll, stepBoxMover, moveTextBeside, shapesRound, textBeside, type StepBox } from './scheme-shapes';
-import { arrowFrame, atomsOf, moveItemShape, reactionSteps, schemeItems, type Item } from './reaction';
+import { arrowFrame, atomsOf, inFrame, moveItemShape, reactionSteps, schemeItems, type Item } from './reaction';
 import { arrowTextRefs, labelsOf, prefsOf, spacing } from './scheme-layout';
 import { cleanFormat, formatDefaults, formatPrefs, restyleSmart, SIZE_FORMAT, SPACING_FORMAT, styledRuns, type SmartFormat } from './smart-format';
 import { arrowMid, bezPathAt, shapeCorners } from '../objects';
@@ -558,7 +558,9 @@ export function arrangeSmart(doc: Doc, m: Measure, frameId: number, patch?: Part
 
 /** The reagents of a Smart Scheme's steps written on one line with a + that no step reads as its own between them, each line from left to right. */
 function plusLines(doc: Doc, m: Measure, read: SmartRead): Item[][] {
-  const sides = read.links.flatMap((l) => [l.above, l.below]).filter((side) => side.length > 1);
+  // (a step taken out since it was read, a cycle's made a line, took its reagents with it)
+  const there = (it: Item): boolean => (it.caption === undefined ? it.atoms.every((a) => doc.atoms.has(a)) : doc.captions.has(it.caption));
+  const sides = read.links.flatMap((l) => [l.above, l.below]).map((side) => side.filter(there)).filter((side) => side.length > 1);
   const loose = sides.length ? loosePlusses(doc, schemeItems(doc, m), ownRefs(read)) : [];
   return loose.length ? sides.flatMap((side) => joinedByPlus(side, loose, doc.style.bondLength)).filter((g) => g.length > 1) : [];
 }
@@ -584,6 +586,17 @@ function restyleLined(doc: Doc, m: Measure, frameId: number, read: SmartRead, fm
       if (Math.hypot(d.x, d.y) > 0.01) doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y });
     });
   });
+  // (one that reaches past the arrow's ends until the arrow is fitted to it stays the step's: its parts are kept with the arrow)
+  for (const l of read.links) {
+    const r = doc.arrows.get(l.arrow.id), f = r && arrowFrame(r), a = read.slots[l.from], b = read.slots[l.to];
+    if (!r || !f || r.step?.manual || !a || !b) continue;
+    const out = lines.some((line) => line.some((it) => {
+      if (it.plus || it.caption === undefined || !(l.above.includes(it) || l.below.includes(it))) return false;
+      const q = inFrame(f, m.captionBox(doc.captions.get(it.caption)!)), mid = (q.t1 + q.t2) / 2;
+      return mid < -0.1 * f.length || mid > 1.1 * f.length;
+    }));
+    if (out) doc.updateArrow(r.id, { step: roles(a, b, l) });
+  }
   return plusses;
 }
 

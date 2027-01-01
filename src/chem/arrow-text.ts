@@ -18,7 +18,7 @@ import { plainText } from '../richtext';
 import * as rt from '../richtext';
 import { formulaDigits, formulaMatches } from '../text/chemtext';
 import { dimerUnit } from '../text/charge-digits';
-import { atomsOf, arrowFrame, inFrame, isReactionArrow, isStepArrow, itemFinder, rolesOf, schemeItems, type Frame, type Item } from './reaction';
+import { atomsOf, arrowFrame, inFrame, isReactionArrow, isStepArrow, itemFinder, rolesOf, schemeItems, STACK_BONDS, type Frame, type Item } from './reaction';
 import { allStepBoxes, boxMover, maybeBoxed, moveShapesRound, moveTextBeside, shapesRound, textBeside } from './scheme-shapes';
 import { isNumberedList, STEP_MARK } from './step-list';
 import { moveItem, structureMover } from './move-structure';
@@ -419,14 +419,20 @@ function lineUp(doc: Doc, m: Measure, r: Arrow, room: TextBoxes['room'], texts?:
   for (const [side, sign] of [['above', 1], ['below', -1], ['results', -1]] as const) {
     let cursor = side === 'results' ? Math.max(belowEnd + sp.results, resultsFloor(doc)) : textGapOn(sp, side);
     const how = sideAlign(doc, r, side, t[side]);
+    // (the last line's far edge, and where the next one goes with no box: text further out than the stack is read is not the arrow's)
+    let top = 0, bare = cursor;
     for (const c of t[side]) {
       // (with the box round it, which is kept clear of the arrow and of the next line's as the text is)
       const b = inFrame(f, m.captionBox(c)), past = room.get(c.id), q = { ...b, s1: b.s1 - (past?.s1 ?? 0), s2: b.s2 + (past?.s2 ?? 0) };
       const dt = lineStart(q.t2 - q.t1, widest, f.length, headOf(r), bond, prefsOf(doc), side, how) + slack - q.t1;
-      const ds = sign > 0 ? cursor - q.s1 : -cursor - q.s2;
+      const inner = sign > 0 ? b.s1 - q.s1 : q.s2 - b.s2, outer = sign > 0 ? q.s2 - b.s2 : b.s1 - q.s1;
+      const at = (past || cursor > bare) && side !== 'results' ? Math.max(bare, Math.min(cursor + inner, top + (STACK_BONDS - 0.1) * bond)) : cursor + inner;
+      const ds = sign > 0 ? at - b.s1 : -at - b.s2;
       const d = add(mul(f.u, dt), mul(f.n, ds));
       if (Math.hypot(d.x, d.y) > 1e-6) doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y });
-      cursor += q.s2 - q.s1 + sp.stack;
+      top = at + b.s2 - b.s1;
+      bare = top + sp.stack;
+      cursor = bare + outer;
     }
     if (side === 'below' && t.below.length) belowEnd = cursor - sp.stack;
   }
