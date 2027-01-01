@@ -1,0 +1,22 @@
+# TEMPORARY, never merged: what happens when a copy installed from the .msi updates itself.
+name: msi update check
+on:
+  push:
+    branches: [claude/project-thread-upj7wj]
+    paths: ['.github/workflows/msi-check.yml', '.github/msi-check/**']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [in-app, msi-line, two-then-msi, two-remove-msi, two-remove-exe]
+    steps:
+      - uses: actions/checkout@v7
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./.github/msi-check/check.ps1 -Case ${{ matrix.case }}
