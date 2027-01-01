@@ -1470,6 +1470,28 @@ const ELUENT = rx('\\d+(?:\\.\\d+)?\\s*%\\s*[A-Za-z][\\w-]*(?:\\s*(?:,|/|in)\\s*
   // ("and" only before another solvent or additive, not "5% iPrOH and 95% major")
   + '|\\s*(?:\\band|&)\\s*\\d+(?:\\.\\d+)?\\s*%\\s*(?:aq\\.?\\s*)?(?:n-?|i-?|iso-?|[Ii]so|t-?|tert-?|2-|1-|cyclo)?(?:[Hh]exanes?|[Hh]ex|[Hh]eptanes?|[Hh]ept|[Pp]entanes?|PrOH|[Pp]ropanol|IPA|BuOH|[Bb]utanol|EtOH|[Ee]thanol|MeOH|[Mm]ethanol|EtOAc|MeCN|CH3CN|ACN|[Aa]cetonitrile|CO[2₂]|CH[2₂]Cl[2₂]|DCM|[Dd]ichloromethane|CHCl[3₃]|[Cc]hloroform|MTBE|TBME|MTB|THF|Et[2₂]O|[Dd]ioxane|[Aa]cetone|[Tt]oluene|PhMe|[Ww]ater|H[2₂]O|[Bb]uffer|DEA|TEA|TFA|AcOH|HCOOH|HCO2H|Et[23]N|Et[2₂]NH|[Dd]iethylamine|[Tt]riethylamine|[Pp]etroleum\\s+ether)(?![\\w-])'
   + '|\\s*(?:\\band|&)\\s*(?:(?:n-|iso-?)?(?:hexanes?|heptanes?|pentane|octane)|cyclohexane|CO2|CO₂|(?:pet(?:roleum)?\\.?\\s)ether|light\\s(?:petroleum|petrol)|[in]-?PrOH|EtOH|MeOH|MeCN|CH3CN|EtOAc|DCM|CH2Cl2|CHCl3|THF|water|H2O|H₂O|ethanol|methanol|isopropanol|(?:2-)?propanol|acetonitrile)(?![\\w-]))*');
+/** What an eluent can hold beside the part that ELUENT takes: a solvent, an additive or its amount, and the words of a gradient. */
+const ELUENT_PART = rx('(?:^|[^\\w-])(?:(?:n-?|i-?|iso-?|t-?|tert-?|2-|1-|cyclo)?(?:hexanes?|heptanes?|pentanes?|octane|PrOH|propanol|IPA|BuOH|butanol|EtOH|ethanol|MeOH|methanol|EtOAc|MeCN|CH3CN|ACN|acetonitrile|CO[2₂]|CH[2₂]Cl[2₂]|DCM|dichloromethane|CHCl[3₃]|chloroform|MTBE|TBME|THF|Et[2₂]O|dioxane|acetone|toluene|water|H[2₂]O|buffer|DEA|TEA|TFA|AcOH|HCOOH|HCO2H|HCOONH4|NH4OAc|NH4HCO3|NH3|Et[23]N|Et[2₂]NH|diethylamine|triethylamine|ammonia|ammonium|(?:formic|acetic|trifluoroacetic|phosphoric|perchloric)\\s+acid)|gradient|linear|\\d\\s?m[Mm]|(?:over|for|in)\\s\\d+(?:\\.\\d+)?\\s?min)(?![\\w-])', 'i');
+/** What can stand right before an eluent that is whole. */
+const ELUENT_FROM = /(?:^|[,;:()[\]=.]|(?:^|[\s(,;])(?:with|using|in|eluent|eluant|eluting with|phase|column|is|was|and|ee|er))\s*$/i;
+/** What can stand right after it. */
+const ELUENT_TO = /^\s*(?:$|[,;.)\]]|\(\s?(?:v\/v|v:v|isocratic)\s?\)|(?:v\/v|isocratic|at|as|flow|and|detect\w*|det\.?|λ|UV|using|on|t[\s_{]*R|\d+(?:[.,]\d+)?\s?(?:mL|nm|°)|[–—-]\s\d+(?:[.,]\d+)?\s?mL)(?![A-Za-z]))/;
+/**
+ * The eluent of an HPLC or SFC line, only where all of it is read: "10% iPrOH in hexanes, 1.0 mL/min". Of a gradient, "5% MeCN in water
+ * to 80%", or one with more beside it, "MeCN/H2O 60:40 + 0.1% formic acid", a part would pass for the whole, so it gives `left`.
+ */
+function eluentIn(line: string, from = columnIn(line)?.end ?? 0): { eluent: string; left: string } {
+  // (a percentage of ee, de or yield is no eluent's: "99% ee, er (97:3)")
+  const text = line.slice(from).replace(/\d{1,3}(?:\.\d{1,3})?\s?%\s?(?:[ed][er]|rr|yield|isolated|overall|crude|recover(?:y|ed)|major|minor|purity|pure|conversion|before|prior|after|and)(?![\w-])/gi, (p) => ' '.repeat(p.length));
+  const m = search(ELUENT, text);
+  if (!m) return { eluent: '', left: '' };
+  // (up to the next sentence, or another method's line)
+  // (a word of its own after a comma is the next part, "10% EtOH in hexane, isocratic")
+  const word = /,\s*[A-Za-z][\w-]*$/.exec(m[0]), eluent = word && !search(ELUENT_PART, word[0]) ? m[0].slice(0, word.index) : m[0];
+  const before = text.slice(0, m.index), after = text.slice(m.index + eluent.length).split(/\.\s+(?=[A-Z])|\b(?:U?HPLC|UPLC|SFC|GC)\b/)[0];
+  const isWhole = ELUENT_FROM.test(before) && ELUENT_TO.test(after) && !search(ELUENT_PART, before) && !search(ELUENT_PART, after) && !search(ELUENT, after) && !/^\s*\d+(?:\.\d+)?\s*%\s*(?:DEA|TEA|TFA|formic|acetic|trifluoroacetic|AcOH|HCOOH|HCO2H|Et[23]N|Et[2₂]NH|diethylamine|triethylamine)$/i.test(eluent);
+  return isWhole ? { eluent: strip(eluent), left: '' } : { eluent: '', left: strip(eluent) };
+}
 /** A whole printed number, whatever its points and commas: a pattern that stops at the comma of "10,876" reads 10. `plainNumber` says what it is. */
 const NUMBER = '\\d+(?:[.,]\\d+)*';
 /** Whether a match is not the rest of a number before it (guards such a pattern, which would try every start of a long list too). */
@@ -1597,9 +1619,8 @@ export function parseEe(textIn: string): Values {
   const short = col ? null : /\b(?:HPLC|UPLC|SFC|GC)(?:\sanalysis)?,\s?((?:A[DSYZ]|O[DJXZ]|I[A-N])(?:-(?:3R?|R?H|R))?)(?:\scolumn)?\s?[),]/.exec(text);
   if (col) value.column = rstrip(cleanSpace(col.name), ' ,;.');
   else if (short) value.column = short[1];
-  // (a percentage of ee, de or yield is no eluent's: "99% ee, er (97:3)")
-  const elu = search(ELUENT, (col ? text.slice(col.end) : text).replace(/\d{1,3}(?:\.\d{1,3})?\s?%\s?(?:[ed][er]|rr|yield|isolated|overall|crude|recover(?:y|ed)|major|minor|purity|pure|conversion|before|prior|after|and)(?![\w-])/gi, (p) => ' '.repeat(p.length)));
-  if (elu) value.eluent = strip(elu[0]);
+  const elu = eluentIn(text, col?.end);
+  if (elu.eluent) value.eluent = elu.eluent;
   // (a dash after a ratio is none of a range: "90/10 - 1.0 mL/min")
   const flow = plainNumber(search(rx(`(${NUMBER})\\s*mL\\s*/\\s*min`, '', startsNumber), text.replace(/((?:\d\s?[:/]\s?|[A-Z]-)\d{1,3})\s[–—−-]\s(?=\d)/g, '$1, '))?.group(1) || '');
   if (flow) value.flow = flow;
@@ -2111,6 +2132,8 @@ function eeItem(piece: string, value: Values, into: ImportedCompound): boolean {
   // (an ee or er that couldn't be read is shown with the unrecognized text, and so is one with a second ee or er, of the other diastereomer)
   const own = withoutAnother(piece);
   if (eeDiffer(own.text) || (!value.value && search(rx('\\b(?:ee|er)\\b|\\be\\.\\s?[re]\\.|enantiomeric', 'i'), piece))) into.unrecognised.push(piece);
+  // (an eluent that wasn't all read has no box: the line is shown)
+  else if (!value.eluent && eluentIn(own.text).left) into.unrecognised.push(piece);
   // (an earlier ratio with no label is listed by itself: "94% ee; 97:3 before recrystallization")
   else pushAll(into.unrecognised, [...own.text.matchAll(NO_LABEL_BEFORE)].map((m) => m[0].trim()));
   return true;

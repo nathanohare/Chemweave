@@ -1,0 +1,1 @@
+Fixed: SI Project: Import SI saves an HPLC or SFC eluent only when it reads all of it. "5% MeCN in water to 80%" and "MeCN/H₂O 60:40 + 0.1% formic acid" used to be saved as "5% MeCN in water" and "0.1% formic"; now the box stays empty and the line is listed under Not recognized.
