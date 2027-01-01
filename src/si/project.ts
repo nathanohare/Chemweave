@@ -782,11 +782,14 @@ export class SiProject {
       cleanCompound(data, `${s.name} ▸ ${nameOf(folder)}`, this.warnings);
       compounds.set(id, { kind: 'compound', id, folder, data, sectionId: s.id, schemeId: null });
     }
-    const all = new Map<string, SiCompound | SiScheme>();
+    // (one listed whose file isn't there, in a folder that is still syncing, keeps its place in the list that is saved)
+    const read1 = new Set(compounds.keys()), all = new Map<string, SiCompound | SiScheme>();
+    const absent = (id: unknown): void => { if (typeof id === 'string' && !read1.has(id) && !this.skipped.has(id)) this.skipped.set(id, ''); };
     for (const [id, [folder, data]] of await read(SCHEME_FILE)) {
       const kids: SiCompound[] = [];
       for (const cid of Array.isArray(data.children) ? data.children : []) {
         const c = typeof cid === 'string' ? compounds.get(cid) : undefined;
+        absent(cid);
         if (!c) continue;
         compounds.delete(cid as string);
         c.schemeId = id;
@@ -798,7 +801,7 @@ export class SiProject {
     const ordered: (SiCompound | SiScheme)[] = [];
     for (const id of (Array.isArray(s.data.compound_order) ? s.data.compound_order : []) as string[]) {
       const it = all.get(id);
-      if (it) { ordered.push(it); all.delete(id); }
+      if (it) { ordered.push(it); all.delete(id); read1.add(id); } else absent(id);
     }
     pushAll(ordered, all.values());
     return ordered;
@@ -1447,6 +1450,9 @@ export class SiProject {
     return this.savedOr([[this.settings, keys]], change, () => this.saveSettings());
   }
 
+  /** The order of a section's pages as a save writes it: one that can't be read keeps its place, and one that another program took off the list stays off it. */
+  orderOf(s: SiSection): string[] { return this.mergeIds(s.items, s.data.compound_order); }
+
   /** Save the order of a section's pages, or a scheme page's compounds, with a page in it that isn't in memory yet (one just put back from the Trash: the project is read again after it). `order`: of the items that could be read; the others keep their places. */
   async saveOrder(of: SiSection | SiScheme, order: string[]): Promise<void> {
     this.checkWritable();
@@ -1854,7 +1860,7 @@ export class SiProject {
     const index = s.items.indexOf(k), had = [...s.items], order = s.data.compound_order;
     const folders = k.children.map((c) => c.folder);
     const entry = await this.moveToTrash([k.folder, ...folders], 'scheme', str(k.data.name) || 'Scheme', {
-      scheme_id: k.id, section_id: s.id, section_name: s.name, original_index: index, siblings: had.map((x) => x.id), children: folders.map(nameOf),
+      scheme_id: k.id, section_id: s.id, section_name: s.name, original_index: index, siblings: this.orderOf(s), children: folders.map(nameOf),
     });
     if (index >= 0) s.items.splice(index, 1);
     this.gone.add(k);
@@ -2350,7 +2356,9 @@ export class SiProject {
    * The fields new Data sections start with; `everySection`: every Data section gets the list now
    * as well (each still keeps its own list from then on). When one can't be saved, those saved before it are put back.
    */
-  async setProjectDefaultFields(entries: FieldEntry[], everySection: boolean, spare?: FieldEntry[]): Promise<void> {
+  setProjectDefaultFields(entries: FieldEntry[], everySection: boolean, spare?: FieldEntry[]): Promise<void> { return this.exclusive(() => this.setProjectDefaultFieldsNow(entries, everySection, spare)); }
+
+  private async setProjectDefaultFieldsNow(entries: FieldEntry[], everySection: boolean, spare?: FieldEntry[]): Promise<void> {
     this.checkWritable();
     const done: { s: SiSection; was: Json[string] | undefined }[] = [], list = JSON.stringify(entries);
     try {
@@ -3775,7 +3783,7 @@ export class SiProject {
     const entry = join(TRASH_DIR, stamp + newId('t').slice(2));
     const info: Json = {
       kind: 'compound', name: compoundName(c) || 'unnamed compound', item: nameOf(c.folder), deleted_at: localIso(now), deleted_by: this.byName,
-      compound_id: c.id, section_id: s.id, section_name: s.name, scheme_id: k?.id ?? '', original_index: index, siblings: where.list.map((x) => x.id),
+      compound_id: c.id, section_id: s.id, section_name: s.name, scheme_id: k?.id ?? '', original_index: index, siblings: this.mergeIds(where.list, k ? k.data.children : s.data.compound_order),
     };
     // A scheme page's box that showed it keeps a copy of its structure and picture.
     const editorBefore = k ? cloneJson(k.data.editor) : undefined;

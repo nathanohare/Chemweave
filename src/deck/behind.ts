@@ -2,7 +2,7 @@
 // once and kept: painted by slide-view.ts, and their R/S and E/Z labels sent to the audience's window (show-link.ts).
 
 import { Doc, type Contents } from '../model';
-import { layoutDef, textStyles, type ArtLayer, type LayoutId, type Master } from './deck';
+import { layoutDef, textStyles, type ArtLayer, type Deck, type LayoutId, type Master } from './deck';
 
 /** Each artwork layer as a drawing, made once. */
 const artDocs = new WeakMap<ArtLayer, Doc>();
@@ -51,4 +51,10 @@ export function docsBehind(master: Master, layout: LayoutId): [string, Doc][] {
     ...(master.items ? [['items', itemsDoc(master.items, master, layout)] as [string, Doc]] : []),
     ...(items ? [['items of layout', itemsDoc(items, master, layout)] as [string, Doc]] : []),
   ];
+}
+
+/** Which R/S and E/Z labels a slide's picture is made with, as text: those of its own drawing, and of what the master and its layout draw behind it (null: no such slide). */
+export function slideLabels(deck: Deck, i: number): string | null {
+  const s = deck.slides[i];
+  return s ? [deck.docOf(i), ...docsBehind(deck.master, s.layout).map(([, d]) => d)].map((d) => d.stereo?.version ?? 0).join() : null;
 }

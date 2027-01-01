@@ -57,6 +57,21 @@ describe('An SI project', () => {
     await p.reload();
     expect(compoundsOf(p.section(s.id)).map((c) => c.id)).toEqual(made.map((c) => c.id));
   });
+  it('keeps the place of a compound beside the restored one that can’t be read or whose file isn’t there yet', async () => {
+    for (const how of ['damaged', 'absent']) for (const [gone, other] of [[1, 2], [3, 1]]) {
+      const f = new MemoryFolder('P'), p = await SiProject.create(f, 'P'), s = await p.addSection('data', 'Products');
+      const made = [];
+      for (const n of ['A', 'B', 'C', 'D']) made.push(await p.addCompound(s.id, undefined, n));
+      await p.deleteCompound(made[gone].id);
+      const file = `${made[other].folder}/compound.json`, whole = (await f.readText(file))!;
+      if (how === 'damaged') await f.writeText(file, '{'); else await f.move(file, 'elsewhere.json');
+      await p.reload();
+      await restoreFromTrash(p, (await listTrash(p))[0].id);
+      await f.writeText(file, whole);
+      await p.reload();
+      expect(compoundsOf(p.section(s.id)).map((c) => c.id), `${how} ${gone}`).toEqual(made.map((c) => c.id));
+    }
+  });
 
   it('does not delete a figure over a line another program added to the text meanwhile', async () => {
     const f = new MemoryFolder('P'), p = await SiProject.create(f, 'P'), s = await p.addSection('text', 'Notes');

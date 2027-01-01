@@ -111,13 +111,21 @@ class Refusals {
   guard<T>(keys: readonly string[], save: () => Promise<T>, box?: HTMLElement): () => Promise<T> {
     const asked = (box && TYPED_ON.get(box)) ?? ++clock;
     return async () => {
-      for (const k of keys) { const r = this.last.get(k); if (r && r.at > asked) throw r.e; }
-      try { return await save(); } catch (e) {
-        if (e instanceof ChangedOutsideError) for (const k of keys) this.last.set(k, { e, at: ++clock });
+      const refuse = (e: ChangedOutsideError): void => { if (box) this.boxes.add(box); throw e; };
+      for (const k of keys) { const r = this.last.get(k); if (r && r.at > asked) refuse(r.e); }
+      try {
+        const got = await save();
+        if (box) this.boxes.delete(box);
+        return got;
+      } catch (e) {
+        if (e instanceof ChangedOutsideError) { for (const k of keys) this.last.set(k, { e, at: ++clock }); refuse(e); }
         throw e;
       }
     };
   }
+  private boxes = new WeakSet<Element>();
+  /** Whether what is in a box was refused over another program's change, and nothing was typed there since. */
+  isRefused(box: Element): boolean { return this.boxes.has(box) && !TYPED_ON.has(box); }
 }
 
 const REFUSALS = new WeakMap<SiProject, Refusals>();

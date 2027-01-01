@@ -1880,19 +1880,48 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
       const liveAtoms = matched.map(({ found, byAtoms }) => byAtoms ? [...byAtoms.keys()] : found.flatMap((g) => g.atoms));
       // (each stored pair's brackets still at their places)
       const atPlace = new Map<number, EnergyPoint>(), part: { q: EnergyPoint; i: number; took: Shape[] }[] = [];
-      matched.forEach(({ q, d: off }, i) => {
-        const c = q.drawn!;
-        for (const { shapes, poly } of repeatPairsIn(c)) {
-          const took: Shape[] = [];
-          for (const o of c.shapes) {
-            if (!shapes.includes(o.id)) continue;
-            const sh = drawnBrackets.find((s) => !atPlace.has(s.id) && near(s.x1 - off.x, o.x1) && near(s.y1 - off.y, o.y1) && near(s.x2 - off.x, o.x2) && near(s.y2 - off.y, o.y2));
-            if (sh) { took.push(sh); atPlace.set(sh.id, q); }
-          }
-          const whole = took.length === shapes.length && liveAtoms[i].some((x) => { const a = doc.atoms.get(x)!; return inPolygon({ x: a.x - off.x, y: a.y - off.y }, poly); });
-          if (whole) for (const sh of took) bracketFor.set(sh.id, q); else if (took.length) part.push({ q, i, took });
+      const pairs = matched.flatMap(({ q, d: off }, i) => repeatPairsIn(q.drawn!).map(({ shapes, poly }) => ({ q, i, off, poly, stored: q.drawn!.shapes.filter((o) => shapes.includes(o.id)) })));
+      const sameAs = (s: Shape, o: Shape, off: Vec, by: Vec) => near(s.x1 - off.x - by.x, o.x1) && near(s.y1 - off.y - by.y, o.y1) && near(s.x2 - off.x - by.x, o.x2) && near(s.y2 - off.y - by.y, o.y2);
+      const NOWHERE = { x: 0, y: 0 };
+      const took = new Map<(typeof pairs)[number], { got: Shape[]; by: Vec }>();
+      // (each stored pair's brackets still at their places)
+      const claimedBy = new Map<number, (typeof pairs)[number]>();
+      for (const p of pairs) {
+        const got: Shape[] = [];
+        for (const o of p.stored) {
+          const sh = drawnBrackets.find((s) => !atPlace.has(s.id) && sameAs(s, o, p.off, NOWHERE));
+          if (sh) { got.push(sh); atPlace.set(sh.id, p.q); claimedBy.set(sh.id, p); }
         }
-      });
+        took.set(p, { got, by: NOWHERE });
+      }
+      // (then a pair nudged by hand, or left behind by an atom moved inside it: a drawn pair that is
+      //  still free, within half a bond length of where this species' is and moved as one, is its own.
+      //  The pairs still where the drawing put them are taken first, so none of those is taken for
+      //  another species', and the nearest of what is left is taken first, whichever species wants it)
+      const NUDGE = 0.5 * L;
+      const wants = pairs.filter((p) => took.get(p)!.got.length !== p.stored.length);
+      const mine = new Map(wants.map((p) => [p, new Set(took.get(p)!.got.map((s) => s.id))]));
+      const ways = wants.flatMap((p) => {
+        const free = drawnBrackets.filter((s) => !claimedBy.has(s.id) || mine.get(p)!.has(s.id)), first = p.stored[0];
+        return free.map((s) => ({ x: s.x1 - first.x1 - p.off.x, y: s.y1 - first.y1 - p.off.y })).flatMap((by) => {
+          const far = Math.hypot(by.x, by.y);
+          if (far > NUDGE) return [];
+          const got = p.stored.map((o) => free.find((s) => sameAs(s, o, p.off, by)));
+          return got.every((s): s is Shape => !!s) && new Set(got.map((s) => s!.id)).size === got.length ? [{ p, by, got: got as Shape[], far }] : [];
+        });
+      }).sort((a, b) => a.far - b.far);
+      const settled = new Set<(typeof pairs)[number]>();
+      for (const { p, by, got } of ways) {
+        if (settled.has(p) || got.some((s) => claimedBy.has(s.id) && claimedBy.get(s.id) !== p)) continue;
+        for (const sh of got) { atPlace.set(sh.id, p.q); claimedBy.set(sh.id, p); }
+        took.set(p, { got, by });
+        settled.add(p);
+      }
+      for (const p of pairs) {
+        const { got, by } = took.get(p)!;
+        const whole = got.length === p.stored.length && liveAtoms[p.i].some((x) => { const a = doc.atoms.get(x)!; return inPolygon({ x: a.x - p.off.x - by.x, y: a.y - p.off.y - by.y }, p.poly); });
+        if (whole) for (const sh of got) bracketFor.set(sh.id, p.q); else if (got.length) part.push({ q: p.q, i: p.i, took: got });
+      }
       const live = heldGroups(doc);
       for (const { q, i, took } of part) {
         // (one of the two moved or resized by hand: the pair they make now, round some of the structure, is still its own)
