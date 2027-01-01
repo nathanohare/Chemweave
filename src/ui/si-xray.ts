@@ -268,7 +268,7 @@ export class SiXrayPage {
     const typedValues = dict(this.data.table_values);
     const cifRows = crystalTable(block!, true);
     // (the CCDC number as it prints now: one typed over the CIF's in the table below, or its row left out, shows at once)
-    const autoText = (): string => xrayAutoCaption(got.spec.view, ref, xrayTableRows(this.data, block!).find(([k]) => k === 'ccdc')?.[2] ?? '');
+    const autoText = (): string => xrayAutoCaption(got.spec.view, ref, xrayTableRows(this.data, block!).find(([k]) => k === 'ccdc')?.[2] ?? '', got.spec.atoms);
     const showCaption = (): void => {
       const typed = str(this.data.caption).trim();
       auto.checked = !typed;
