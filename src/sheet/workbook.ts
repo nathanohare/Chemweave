@@ -5510,6 +5510,8 @@ export class Workbook {
       const s = c.sheet!, si = this.sheets.indexOf(s);
       if (si < 0) return false;
       const r = rowOf(c.key), col = colOf(c.key), b = g.bounds[si];
+      // (a row under a filtered list filled or blank now: the list may end further down or up, and SUBTOTAL leaves out its hidden rows)
+      if (s.filter && r > s.filter.range.r2 && col >= s.filter.range.c1 && col <= s.filter.range.c2 && !before?.input !== !after?.input && (subtotals ??= this.usesSubtotal())) return false;
       // typing where an array spills (or would) changes where it can
       if (s.spillOwner.has(c.key) || [...s.spillWanted.values()].some((R) => inRange(R, r, col))) return false;
       // a value typed into a property column takes the place of its formula

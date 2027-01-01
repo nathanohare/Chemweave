@@ -48,6 +48,21 @@ describe('a filter on cells that are no table', () => {
     wb.edit('Clear', () => s.setCondition(1, null));
     expect([...s.hiddenRows.keys()]).toEqual([]);
   });
+  it('works a SUBTOTAL out again when the blank row that ends it is typed in or cleared', () => {
+    const { wb, s, fill } = open();
+    fill(LIST);
+    fill([['note', ''], ['d', '40']], 4);
+    fill([['', '', '', '=SUBTOTAL(9,B2:B6)']]);
+    wb.edit('Filter', () => s.setFilter({ range: { r1: 0, c1: 0, r2: 3, c2: 1 }, conditions: {} }));
+    wb.edit('Condition', () => s.setCondition(1, { kind: 'compare', op: '>', value: 30 } as never));
+    wb.edit('Hide', () => s.setRowHidden(5, true));
+    for (const text of ['', 'note']) {
+      wb.edit('Typing', () => s.setInput(4, 0, text));
+      const shown = s.values.get(keyOf(0, 3));
+      wb.recalc();
+      expect(shown, text).toBe(s.values.get(keyOf(0, 3)));
+    }
+  });
   it('stops at a blank row where a column of formulas shows nothing', () => {
     const { wb, s, fill } = open();
     fill(LIST);
@@ -69,6 +84,22 @@ describe('sorting a block wider than a table', () => {
     await priv.sort(false);
     expect(column(0, 4)).toEqual(before);
     expect(String(flash.mock.calls.at(-1)?.[0])).toMatch(/starts above a table/);
+  });
+  it('leaves the header row of a table under a title where it is when a filter covers both', async () => {
+    const { wb, priv, s, fill, column } = open();
+    fill([['Runs of May'], ['Run', 'Yield', '3'], ['b', '90', '2'], ['a', '20', '1']]);
+    wb.edit('Table', () => s.setTables([{ id: 't1', name: 'Runs', range: { r1: 1, c1: 0, r2: 3, c2: 1 }, header: true } as never]));
+    wb.edit('Filter', () => s.setFilter({ range: { r1: 0, c1: 0, r2: 3, c2: 2 }, conditions: {} }));
+    priv.view.selectCell(2, 1);
+    await priv.sort(false);
+    expect([column(0, 4), column(1, 4)]).toEqual([['Runs of May', 'Run', 'a', 'b'], [null, 'Yield', 20, 90]]);
+    const flash = vi.spyOn(priv.host, 'flash');
+    for (const pick of [() => priv.view.selectCell(2, 2), () => priv.view.select({ r1: 0, c1: 0, r2: 3, c2: 2 }, { r: 0, c: 0 })]) {
+      pick();
+      await priv.sort(true);
+      expect(column(0, 4)).toEqual(['Runs of May', 'Run', 'a', 'b']);
+      expect(String(flash.mock.calls.at(-1)?.[0])).toMatch(/starts above a table/);
+    }
   });
 });
 

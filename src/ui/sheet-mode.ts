@@ -1925,6 +1925,18 @@ export class SheetMode {
       const t = s.tables.find((t) => rangesOverlap(t.range, block) && (t.range.c1 < block.c1) !== (t.range.c2 > block.c2));
       return t ? wholeTables({ ...block, c1: Math.min(block.c1, t.range.c1), c2: Math.max(block.c2, t.range.c2) }) : block;
     };
+    // the records of a formatted table in the rows asked about: under its header row, above its
+    // Total Row (which is not sorted into them), and only as far as its last record with something
+    // in it (a table formatted far past its records, even to the foot of the sheet, has only blank
+    // rows below them, which stay where they are). A table with no records yet gives no rows of
+    // data, but still its header row (for Freeze Header Row)
+    const records = (t: TableDef, rows: { r1: number; r2: number }) => {
+      const r1 = Math.max(rows.r1, t.header ? t.range.r1 + 1 : t.range.r1);
+      const r2 = Math.min(rows.r2, t.totals ? t.range.r2 - 1 : t.range.r2);
+      const data = { r1, c1: t.range.c1, r2, c2: t.range.c2 };
+      const used = r2 >= r1 ? s.clipToValues(data) : null;
+      return { data: { ...data, r2: used ? used.r2 : r1 - 1 }, header: t.header && rows.r1 <= t.range.r1 ? t.range.r1 : null };
+    };
     const inFilter = !!s.filter && !!rows && inRange({ ...s.filter.range, r2: rows.r2 }, r, c);
     // a selection that reaches past the filtered columns, or a cell beside them: the filter's records, with
     // every filtered column and the columns beside them, so each row keeps its cells
@@ -1944,23 +1956,14 @@ export class SheetMode {
       }
     }
     if (s.filter && rows && inFilter) {
+      // (a table under a title, both filtered: its header row is no record; a cell of the table means the table's own)
+      const H = { ...s.filter.range, r2: rows.r2 }, under = s.tables.some((t) => t.header && t.range.r1 > H.r1 && rangesOverlap(t.range, H));
+      if (under) return own && one ? records(own, own.range) : null;
       // (as far as its last record with something in it, as for a table below)
       const data = { r1: rows.r1, c1: s.filter.range.c1, r2: rows.r2, c2: s.filter.range.c2 };
       const used = rows.r2 >= rows.r1 ? s.clipToValues(data) : null;
       return { data: { ...data, r2: used ? used.r2 : rows.r1 - 1 }, header: s.filter.range.r1 };
     }
-    // the records of a formatted table in the rows asked about: under its header row, above its
-    // Total Row (which is not sorted into them), and only as far as its last record with something
-    // in it (a table formatted far past its records, even to the foot of the sheet, has only blank
-    // rows below them, which stay where they are). A table with no records yet gives no rows of
-    // data, but still its header row (for Freeze Header Row)
-    const records = (t: TableDef, rows: { r1: number; r2: number }) => {
-      const r1 = Math.max(rows.r1, t.header ? t.range.r1 + 1 : t.range.r1);
-      const r2 = Math.min(rows.r2, t.totals ? t.range.r2 - 1 : t.range.r2);
-      const data = { r1, c1: t.range.c1, r2, c2: t.range.c2 };
-      const used = r2 >= r1 ? s.clipToValues(data) : null;
-      return { data: { ...data, r2: used ? used.r2 : r1 - 1 }, header: t.header && rows.r1 <= t.range.r1 ? t.range.r1 : null };
-    };
     if (own && one) return records(own, own.range);
     // (a selection running past the cells in use as far as its last filled cell; nothing to sort on a blank sheet)
     let region = one ? s.currentRegion(r, c) : s.chartableIn(R);
@@ -1993,7 +1996,7 @@ export class SheetMode {
     if (!this.finishTyping()) return;
     const t = this.tableAt();
     if (t && t.data.r2 < t.data.r1) { this.host.flash('There are no rows of data to sort.'); return; }
-    if (!t && aboveTable(s, v.sel.range)) { this.host.flash(SORT_ABOVE, 8000); return; }
+    if (!t && (aboveTable(s, v.sel.range) || (s.filter && s.tables.some((x) => x.header && x.range.r1 > s.filter!.range.r1 && rangesOverlap(x.range, s.filter!.range))))) { this.host.flash(SORT_ABOVE, 8000); return; }
     if (!t || t.data.r2 <= t.data.r1) { this.host.flash('Click in a table (or select the rows) to sort it.'); return; }
     if (s.sortStopped(t.data)) { this.host.flash(SORT_MERGED, 6000); return; }
     const col = Math.min(Math.max(v.sel.active.c, t.data.c1), t.data.c2);
