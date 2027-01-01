@@ -126,6 +126,10 @@ describe('the found mass of an HRMS line', () => {
       expect([c.values.hrms.found, c.hrms_calcd, c.values.hrms.adduct, c.warnings], t).toEqual(['169.1010', '169.1012', '[M+H]+', []]);
     }
   });
+  it('is never the calculated one', () => {
+    // (no source needed: read as printed)
+    for (const t of ['HRMS (EI) calcd for C13H12 168.0934 found M+ 168.0930.', 'HRMS (ESI) calcd 169.1012 found (M+H)+ 169.1010.', 'HRMS (ESI) calcd. 169.1012 found. 169.1010.', 'HRMS (ESI) m/z 169.1012 (calculated), 169.1010 (experimental).', 'HRMS (ESI) exact mass 169.1012 calculated for C13H13.', 'HRMS (ESI): [M+H]+ 169.1012 calcd for C13H13 169.1012, found not detected.', 'HRMS (ESI): m/z 169.1012 [M+H]+ calcd; 169.1010 obs.']) expect(['169.1010', undefined], t).toContain(one(t).values.hrms?.found);
+  });
   it('stays missing where only one mass is printed, or two before “calcd”', () => {
     // (no source needed: read as printed)
     for (const t of ['HRMS (ESI) m/z [M+H]+ calcd for C13H13 169.1012.', 'HRMS (ESI) m/z 169.1010, 191.0830 (calcd for C13H13 169.1012).']) expect([one(t).values.hrms.found, one(t).warnings], t).toEqual([undefined, expect.arrayContaining(['HRMS: no found m/z was recognized.'])]);
@@ -134,10 +138,14 @@ describe('the found mass of an HRMS line', () => {
 
 describe('what stands after an NMR report', () => {
   it('a label with brackets is the next report’s', () => {
-    for (const [a, b] of [['Major diastereomer', 'Minor diastereomer (selected signals)'], ['Major rotamer (60%)', 'Minor rotamer (40%)']]) {
+    for (const [a, b] of [['Major diastereomer', 'Minor diastereomer (selected signals)'], ['Major rotamer (60%)', 'Minor rotamer (40%)'], ['Major rotamer', 'Minor rotamer (25 °C)'], ['Major isomer (E)', 'Minor isomer (selected, 2.1:1)']]) {
       const c = one(`${a}: ${H} ${b}: 1H NMR (400 MHz, CDCl3) δ 2.20 (s, 3H).`);
       expect([c.values.nmr.map((r: { label: string }) => r.label), reports(c)[0], c.unrecognised], a).toEqual([[a.replace('M', 'm'), b.replace('M', 'm')], H, []]);
     }
+  });
+  it('a TLC line keeps its eluent', () => {
+    const c = one(`${H} TLC (hexanes): Rf 0.45.`);
+    expect([c.values.rf.value, JSON.stringify(c).includes('hexanes')]).toEqual(['0.45', true]);
   });
   it('a sentence about the literature is whole, and a formula and mass pasted from a drawing are text', () => {
     for (const t of ['The spectral data match those reported.', 'These data match those reported.', 'All data are in accordance with the literature.', 'The characterization data were consistent with the literature.']) expect([one(`${H} ${t}`).values.references?.text, reports(one(`${H} ${t}`))], t).toEqual([t, [H]]);
@@ -152,6 +160,7 @@ describe('a heading with a raised reference number', () => {
       const plan = read(t, H);
       expect([ids(plan), reports(plan.compounds[0]), plan.compounds[0].warnings], t).toEqual([[['3a', '4-Methylbiphenyl']], [H], ['The heading cites reference 1, which is not imported.']]);
     }
+    for (const [t, nucleus] of [['**Toluene (1)** ^{1}H NMR (400 MHz, CDCl3) δ 7.40 (m, 5H).', '1H'], ['**Toluene (1):**^{13}C{^{1}H} NMR (101 MHz, CDCl3) δ 140.1.', '13C']]) expect([read(t).compounds[0].values.nmr?.[0].nucleus, read(t).compounds[0].warnings], t).toEqual([nucleus, []]);
     expect(read('**4-Methylbiphenyl (3a).** White solid. The ^{1}H signals were broad.', H).compounds[0].warnings).toEqual([]);
   });
 });
