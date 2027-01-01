@@ -612,7 +612,7 @@ export function placedOrders(doc: Doc, t: Template, at: readonly (number | null 
  * the list stays one per template atom). Call inside an edit.
  */
 export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceOptions = {}): number[] {
-  const pts = templatePoints(t, pl);
+  const pts = templatePoints(t, pl), firstNew = doc.idMark;
   const tol = pl.scale * MERGE_FRACTION;
   const extra = opts.scale && opts.scale !== 1 ? { s: opts.scale } : {};
   const ids: number[] = [];
@@ -684,7 +684,7 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
   // (a label between two of its bonds, CONH, keeps which it meets at each end however the template is turned to fit)
   if (t.atoms.some((m, i) => m[4] && !skip.has(i) && !shared.has(ids[i]))) {
     const own = templatePoints(t, { origin: { x: 0, y: 0 }, scale: 1, angle: 0, mirror: false });
-    keepLabelEnds(doc, new Map(own.flatMap((p, i) => (skip.has(i) ? [] : [[`a${ids[i]}`, { ...doc.atoms.get(ids[i])!, x: p.x, y: p.y }] as const]))), (id) => !shared.has(id));
+    keepLabelEnds(doc, new Map(own.flatMap((p, i) => (skip.has(i) ? [] : [[`a${ids[i]}`, { ...doc.atoms.get(ids[i])!, x: p.x, y: p.y }] as const]))), (id) => id >= firstNew);
   }
   for (const [m, members, display] of t.hapto ?? []) bondHapto(doc, ids[m], members.map((i) => ids[i]), display ?? 'solid');
   // (a point numbered in the template is made once, for all its groups)

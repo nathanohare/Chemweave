@@ -11,6 +11,9 @@ import { Editor } from '../src/editor/editor';
 import { mirrorX, snapshot, transform } from '../src/editor/arrange';
 import { Doc } from '../src/model';
 import { placeTemplate, templateFromAtoms } from '../src/chem/templates';
+import { labelBridge } from '../src/chem/diatomic-bridge';
+import { mergeAtom } from '../src/chem/join';
+import { labelAlignPatch } from '../src/chem/label-align';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { plainMeasure } from '../src/chem/reaction';
@@ -43,7 +46,7 @@ async function made(label: string, smiles = CHAIN): Promise<{ doc: Doc; id: numb
 }
 
 // (the last ones are typed from their other end, as they read the same turned round or are never shown so)
-const LABELS = ['CO2', 'CONH', 'CH(OH)CH2', 'SO2NH', 'OCH2', 'CONMe', 'COO', 'C(O)NH', 'OCO', 'CH=N', '(CH2)2O', 'C(=O)O', 'CH2CO'];
+const LABELS = ['CO2', 'CONH', 'CH(OH)CH2', 'SO2NH', 'OCH2', 'CONMe', 'COO', 'C(O)NH', 'OCO', 'CH=N', '(CH2)2O', 'C(=O)O', 'CH2CO', 'CH=CHO'];
 
 /** Clean Up pressed `n` times on a structure left untidy, which steps through its other ways round. */
 const clean = (ed: Editor, n: number) => {
@@ -101,6 +104,39 @@ describe('a label between two bonds through the commands that move atoms', () =>
     expect([doc.atoms.get(id)!.label, doc.atoms.get(id)!.just]).toEqual(['CO2', 'left']);
     ed.flip('h');
     expect(doc.atoms.get(id)!.just).toBe('auto');
+  });
+
+  it('keeps it as atoms beside the label are joined to others, or the label is given another bond', async () => {
+    for (const label of LABELS) {
+      for (const side of [0, 1]) {
+        // (the atom beside the label joined to one drawn on the label's other side, a carbon too, so the molecule is the same one)
+        const { doc, id } = await made(label), was = await inchi(doc), a = doc.atoms.get(id)!, beside = doc.neighbors(id)[side];
+        let far = 0;
+        doc.edit('Atom', () => { far = doc.addAtom(2.4 * a.x - 1.4 * beside.x, a.y + 30).id; });
+        doc.edit('Join', () => mergeAtom(doc, far, beside.id));
+        expect(await inchi(doc), `${label} joined`).toBe(was);
+      }
+    }
+    const { doc, id } = await made('CO2'), second = labelBridge(doc, doc.atoms.get(id))!.second, a = doc.atoms.get(id)!;
+    doc.edit('Bond', () => doc.addBond(id, doc.addAtom(a.x + 14, a.y - 1, 46).id, 1, 'dative'));
+    expect(labelBridge(doc, doc.atoms.get(id))!.second).toBe(second);
+  });
+
+  it('leaves a label on the page alone when a template is put down beside it', async () => {
+    for (const side of [0, 1]) for (const angle of [0, 2, Math.PI]) {
+      const { doc, id } = await made('CONH'), { doc: acid, id: on } = await made('CO2H', 'CCC');
+      const t = templateFromAtoms(acid, acid.atoms.keys(), 'Example', 'own-2')!, at = doc.neighbors(id)[side], second = labelBridge(doc, doc.atoms.get(id))!.second;
+      expect(acid.atoms.get(on)!.label).toBe('CO2H');
+      doc.edit('Template', () => placeTemplate(doc, t, { origin: at, scale: 14.4, angle, mirror: false }, { existing: new Map([[0, at.id]]) }));
+      expect([labelBridge(doc, doc.atoms.get(id))!.second, doc.atoms.get(id)!.just]).toEqual([second, 'auto']);
+    }
+  });
+
+  it('keeps it turned round when Label Alignment is set to Auto', async () => {
+    const { doc, id } = await made('CO2'), was = await inchi(doc);
+    editorOf(doc).flip('h');
+    doc.edit('Label Alignment', () => doc.updateAtom(id, labelAlignPatch(doc, doc.atoms.get(id)!, 'auto')));
+    expect(await inchi(doc)).toBe(was);
   });
 
   it('opens a label with brackets, saved running to the left, as it was typed', async () => {

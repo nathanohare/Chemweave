@@ -6,6 +6,7 @@ import type { Atom, Doc } from '../model';
 import type { Measure } from '../editor/arrange';
 import { passParam, rectContains, rectsOverlap, type Rect, inPolygon } from '../geom';
 import { ringsAmong } from './aromatic';
+import { turnsEnds } from './label-ends';
 import { tokenize } from './labels';
 import { plainMeasure } from './reaction';
 
@@ -65,7 +66,8 @@ function conflicts(doc: Doc, a: Atom, m: Measure, side: 'up' | 'down'): number {
  */
 export function labelAlignPatch(doc: Doc, a: Atom, v: LabelAlign, m: Measure = plainMeasure(doc)): Partial<Atom> {
   const plain = { centred: undefined, stacked: undefined };
-  if (v === 'auto') return { just: 'auto', ...plain };
+  // (a label between two bonds that Rotate or Flip turned round, so that it stays the same molecule, stays so)
+  if (v === 'auto') return { just: turnsEnds(doc, a, { just: 'auto', ...plain }) ? a.just : 'auto', ...plain };
   if (v === 'left') return { just: 'right', ...plain };
   if (v === 'right') return { just: 'left', ...plain };
   // stacked away from the bonds: below an atom whose bonds go up (an N at a ring's foot), above
