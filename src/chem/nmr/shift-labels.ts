@@ -525,7 +525,7 @@ function plainItems(textIn: string): string {
     // ("2-H, 6-H (7.10)" as "H-2, H-6 (7.10)")
     text = text.replace(/([,;δ:]\s{0,3})((?:\d{1,2}['′]?-H\s{0,3}(?:,|\/|and\s)\s{0,3}){1,5}\d{1,2}['′]?-H)(?=\s{0,3}\(\s{0,3}\d{1,2}\.\d)/g, (_w, pre: string, labels: string) => pre + labels.replace(/(\d{1,2}['′]?)-H/g, 'H-$1'))
       // (and with no brackets, "2-H, 6-H 7.10 (d, 2H)": the last alone)
-      .replace(/([,;δ:]\s{0,3})(?:(?:\d{1,2}['′]?-H|H-\d{1,2}['′]?)\s{0,3}(?:,|\/|and\s)\s{0,3}){1,5}(?:(\d{1,2}['′]?)-H|H-(\d{1,2}['′]?))(?=\s{0,3}:?\s{1,3}\d{1,2}\.\d)/g, (_w, pre: string, a?: string, b?: string) => `${pre}H-${a ?? b}`)
+      .replace(/([,;δ:]\s{0,3})(?:(?:\d{1,2}['′]?-H|H-\d{1,2}['′]?)\s{0,3}(?:,|\/|and\s)\s{0,3}){1,5}(?:(\d{1,2})['′]?-H|H-(\d{1,2})['′]?)(?=\s{0,3}(?::\s{0,3}|\s)\s{0,3}\d{1,2}\.\d)/g, (_w, pre: string, a?: string, b?: string) => `${pre}H-${a ?? b}`)
       // (a range with each end's hydrogens, "7.30 (2H, d)–7.26 (2H, d)", as "7.30–7.26 (4H, d)"; a hyphen with spaces may part two signals, "3.80 (3H, s) - 3.75 (3H, s)")
       .replace(/(\d{1,2}\.\d{1,3})\s{0,3}\(([^()]{1,60})\)(?:[-‒–—]|\s{1,3}[‒–—]\s{1,3})(\d{1,2}\.\d{1,3})\s{0,3}\(([^()]{1,60})\)/g, (w: string, a: string, one: string, b: string, two: string) => {
         const x = withCount(one), y = withCount(two);
@@ -533,7 +533,7 @@ function plainItems(textIn: string): string {
       });
   }
   // (labels of one carbon shift in a whole number, "C-2, C-6 (128)", or with no brackets, "C-2, C-6 128.4": the last alone, as their numbers could be shifts too)
-  text = text.replace(/([,;δ:]\s{0,3})C-\d{1,2}['′]?(?:\s{0,3}(?:,|\/|and\s)\s{0,3}C-\d{1,2}['′]?|[,/]\d{1,2}['′]?){0,4}(?:\s{0,3}(?:,|\/|and\s)\s{0,3}C-|[,/])(\d{1,2}['′]?)(?=\s{0,3}\(\s{0,3}\d{2,3}\s{0,3}[),]|\s{0,3}:?\s{1,3}\d{2,3}\.\d)/g, '$1C-$2');
+  text = text.replace(/([,;δ:]\s{0,3})C-\d{1,2}['′]?(?:\s{0,3}(?:,|\/|and\s)\s{0,3}C-\d{1,2}['′]?|[,/]\d{1,2}['′]?){0,4}(?:\s{0,3}(?:,|\/|and\s)\s{0,3}C-|[,/])(\d{1,2})['′]?(?=\s{0,3}\(\s{0,3}\d{2,3}\s{0,3}[),]|\s{0,3}(?::\s{0,3}|\s)\s{0,3}\d{2,3}\.\d)/g, '$1C-$2');
   // (a count before a carbon's shift, "2 × 128", "2 × 128.4 (CH)"; not a proton's)
   return /(?:^|[^\d])1\s?H(?=[\s-]|\{)|¹H/.test(text) && !/13\s?C|¹³C/.test(text) ? text
     : text.replace(/([,;δ:]\s{0,3})(\d{1,2})\s{0,3}[xX×*]\s{0,3}(\d{2,3}(?:\.\d{1,3})?)(?:\s{0,3}ppm)?(?:\s{0,3}(\()(?!\s{0,3}\d{1,2}\s?C\s?[),])|(?=\s{0,3}(?:[,;]|and\s|\.(?!\d)|$)))/g, (_w, pre: string, n: string, shift: string, open?: string) => `${pre}${shift} (${n}C${open ? ', ' : ')'}`)
