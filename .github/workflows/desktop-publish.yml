@@ -35,6 +35,8 @@ jobs:
       contents: write # to publish releases
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # for CHANGELOG_DEPLOY_KEY, which only main may use (Settings > Environments)
+    environment: release
     # One publish at a time, so two installers ready together can't both make the release or lose
     # each other's line in latest.json, and two versions can't both decide which is "latest". All of
     # them wait their turn (queue: max): without it GitHub keeps only the newest one waiting, and
@@ -148,7 +150,7 @@ jobs:
           DEPLOY_KEY: ${{ secrets.CHANGELOG_DEPLOY_KEY }}
         run: |
           if [ -z "$DEPLOY_KEY" ]; then
-            echo "::error::The CHANGELOG_DEPLOY_KEY secret is not set, so CHANGELOG.md can't be pushed to main (docs/developers.md, Only staging merges into main)."
+            echo "::error::The release environment has no CHANGELOG_DEPLOY_KEY secret, so CHANGELOG.md can't be pushed to main (docs/developers.md, Only staging merges into main)."
             exit 1
           fi
           key="$RUNNER_TEMP/changelog_key"
