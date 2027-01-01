@@ -20,7 +20,7 @@ export function pairByBonds(doc: Doc, A: MScene, B: MScene, hint: NodeMap, pairs
   const mapped = leastChanged(doc, A, B, hint, new Map(pairs), !!known);
   const own = large ? mapped : isomersApart(A, B, mapped, new Set(pairs.map(([a]) => a)));
   const nmap = known ? byHowMade(doc, A, B, own, chemMap(doc, A, B, hint, everyAcyl(A, B, known))) : own;
-  return { nmap: pairs.length || large ? nmap : atTheAcyl(doc, A, B, nmap), large };
+  return { nmap: large ? nmap : atTheAcyl(doc, A, B, nmap, new Set(pairs.map(([a]) => a))), large };
 }
 
 /**
@@ -182,9 +182,10 @@ const NEAR_LIMIT = 60;
  * `m` with the bond broken at the acyl carbon where another of an ester's or acid's bonds would cost the same: two like atoms change
  * places (the malonate's oxygen with a water's, a methyl with the glycol's carbon). Hydrolysis and esterification break the bond to the
  * C=O carbon (Roberts and Urey, J. Am. Chem. Soc. 1938, 60, 2391), but a tertiary alkyl group leaves as its cation, and where P or S
- * takes up an oxygen (Mitsunobu) the alcohol's bond breaks.
+ * takes up an oxygen (Mitsunobu) the alcohol's bond breaks. An atom of `named`, paired by hand, keeps its partner, and a label or an isotope
+ * is taken only for its like: an ¹⁸O drawn in the alcohol says which bond broke.
  */
-export function atTheAcyl(doc: Doc, A: MScene, B: MScene, m: NodeMap): NodeMap {
+export function atTheAcyl(doc: Doc, A: MScene, B: MScene, m: NodeMap, named: ReadonlySet<string> = new Set()): NodeMap {
   const z = (k: string) => doc.atoms.get(Number(k))?.z, near = (sc: MScene, k: string) => sc.nbr.get(k) ?? [];
   const acyl = (c: string) => acylIn(doc, A, c);
   if (![...A.nodes.keys()].some((k) => acyl(k) && near(A, k).some((o) => orderOf(A, k, o) === 1 && z(o) === 8))) return m;
@@ -203,23 +204,27 @@ export function atTheAcyl(doc: Doc, A: MScene, B: MScene, m: NodeMap): NodeMap {
   };
   let best = m, is = seen(m);
   const back = new Map([...m].map(([a, b]) => [b, a]));
-  if (!(is.cost[1] + is.cost[2]) || is.made.some((b) => ways(b).some(([k]) => z(k) === 15 || z(k) === 16))) return m;
+  const toOxide = (made: { b: string; e: string }[]) => made.some((b) => ways(b).some(([k]) => z(k) === 15 || z(k) === 16));
+  if (!(is.cost[1] + is.cost[2]) || toOxide(is.made)) return m;
   const ends = new Set([...is.broken.flatMap((b) => [b.b, b.e]), ...is.made.flatMap((b) => [b.b, b.e].flatMap((k) => back.get(k) ?? []))]);
-  const atoms = [...new Set([...ends, ...[...ends].flatMap((k) => near(A, k))])];
+  const atoms = [...new Set([...ends, ...[...ends].flatMap((k) => near(A, k))])].filter((k) => !named.has(k));
   if (atoms.length > NEAR_LIMIT) return m;
+  const kinds = new Map<string, string>();
+  const kind = (k: string): string => { let of = kinds.get(k); if (of === undefined) { const a = doc.atoms.get(Number(k)); kinds.set(k, of = a ? kindIn(doc, a).key : ''); } return of; };
+  const alike = (x: string, y: string) => z(x) === z(y) && kind(x) === kind(y);
   for (let round = 0; round < atoms.length; round++) {
     const before = best;
     for (let i = 0; i < atoms.length; i++) for (let j = i + 1; j < atoms.length; j++) {
       const a = atoms[i], b = atoms[j];
-      if (z(a) !== z(b)) continue;
+      if (!alike(a, b)) continue;
       // (alone, or each with a neighbor: a whole methoxy group and the glycol's O–CH2)
-      const beside = near(A, a).flatMap((p) => (p !== b ? near(A, b).filter((q) => q !== a && q !== p && z(q) === z(p)).map((q) => [p, q]) : []));
+      const beside = near(A, a).flatMap((p) => (p !== b && !named.has(p) ? near(A, b).filter((q) => q !== a && q !== p && !named.has(q) && alike(p, q)).map((q) => [p, q]) : []));
       for (const more of [[], ...beside]) {
         const t = new Map(best);
         // (an atom the product leaves out has no partner to give)
         for (const [p, q] of more.length ? [[a, b], more] : [[a, b]]) for (const [x, y] of [[p, q], [q, p]]) { const to = best.get(y); if (to === undefined) t.delete(x); else t.set(x, to); }
         const now = seen(t), at = is.cost.findIndex((n, q) => n !== now.cost[q]);
-        if (at >= 0 && now.cost[at] < is.cost[at]) { best = t; is = now; }
+        if (at >= 0 && now.cost[at] < is.cost[at] && !toOxide(now.made)) { best = t; is = now; }
       }
     }
     if (best === before) break;

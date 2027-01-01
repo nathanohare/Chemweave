@@ -335,6 +335,8 @@ function fits(cfg: StepConfig, A: MScene, B: MScene, nmap: NodeMap): boolean {
 
 /** Atoms on one side times the other above which Animate Reaction and Map Atoms don't work out each other's pairing for a step. */
 export const HINT_LIMIT = 50 * 50;
+/** The same above which Animate Reaction keeps its own pairing of a step without weighing it against Map Atoms' (a fat with three C16 chains is 57 atoms a side). */
+const WEIGH_LIMIT = 120 * 120;
 
 /**
  * Of two pairings of a step the one that breaks and makes fewer bonds, or as many with fewer carbons that gain or lose hydrogens (an
@@ -435,7 +437,12 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false, do
     };
     const found = known ? unlessMoved(nmap, known) : isomersApart(P, B, unlessMoved(nmap, eachToItsOwn(P, B, nmap, forced)), new Set(named));
     nmap = unlessMoved(found, notCrossed(P, B, found, forced));
-    if (doc && !named.length && P.nodes.size * B.nodes.size <= HINT_LIMIT) nmap = atTheAcyl(doc, P, B, fewerChanged(doc, P, B, nmap, notCrossed(P, B, pairByBonds(doc, P, B, nmap).nmap, forced)));
+    // (pairs set by hand stay, and one of two elements asks for something else than the fewest bonds; a shift or slide was set on the pairing as it was found)
+    const like = [...forced].every(([a, b]) => P.nodes.get(a)?.el.split('^')[0] === B.nodes.get(b)?.el.split('^')[0]);
+    if (doc && !equiv && like && !cfg.shifts?.length && !cfg.slides?.length && P.nodes.size * B.nodes.size <= WEIGH_LIMIT) {
+      const other = notCrossed(P, B, pairByBonds(doc, P, B, nmap, [...forced]).nmap, forced);
+      nmap = atTheAcyl(doc, P, B, fewerChanged(doc, P, B, nmap, other), new Set(forced.keys()));
+    }
   }
   if (!(cfg.exact && cfg.pairs)) nmap = withTurned(P, B, nmap);
   const large = !(cfg.exact && cfg.pairs) && !redrawn && tooManyToPair(P, B);

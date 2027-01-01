@@ -241,4 +241,30 @@ describe('Animate Reaction breaks and makes the bonds Map Atoms does', () => {
     same(['COC(=O)CC(=O)OC', 'O', 'O'], ['OC(=O)CC(=O)O', 'CO', 'CO']);
     same(['CCCC(=O)OCC(OC(=O)CCC)COC(=O)CCC', 'CO', 'CO', 'CO'], ['CCCC(=O)OC', 'CCCC(=O)OC', 'CCCC(=O)OC', 'OCC(O)CO']);
   }));
+  it('for a fat with long chains', arial(() => {
+    const chain = 'C'.repeat(15);
+    same([`${chain}C(=O)OCC(OC(=O)${chain})COC(=O)${chain}`, 'CO', 'CO', 'CO'], [`${chain}C(=O)OC`, `${chain}C(=O)OC`, `${chain}C(=O)OC`, 'OCC(O)CO']);
+  }));
+  it('with a pair set by hand that is the one it would find', arial(() => {
+    mapped(['COC(=O)CC(=O)OC', 'O', 'O'], ['OC(=O)CC(=O)O', 'CO', 'CO'], true);
+    const { doc } = last, plan = planOf(doc), middle = [...doc.atoms.values()].filter((a) => a.z === 6 && doc.degree(a.id) === 2).map((a) => a.id);
+    expect(middle).toHaveLength(2);
+    const step = stepSummary(buildSteps(doc, plan, new Renderer(noCanvas, noCanvas), [{ pairs: [[String(middle[0]), String(middle[1])]] }] as never)[0]);
+    expect(step.unpairedStart).toEqual([]);
+    expect(step.breaking.map((b) => b.map((k) => doc.degree(Number(k))).sort())).toEqual([[2, 3], [2, 3]]);
+  }));
+});
+
+describe('Map Atoms goes by the isotopes and labels drawn', () => {
+  it('takes an ¹⁸O for an ¹⁸O, whichever bond that breaks', arial(() => {
+    // (no source needed: drawn input, the labeled oxygen of one side is the labeled one of the other)
+    expect(mapped(['CC(=O)OCC', '[18OH2]'], ['CC(=O)O', 'CC[18OH]'], true)).toEqual({ made: 'C2–O1', broken: 'C2–O2', unmatched: 0 });
+    expect(mapped(['O=C1CCO1', '[18OH2]'], ['OC(=O)CC[18OH]'], true)).toEqual({ made: 'C2–O1', broken: 'C2–O2', unmatched: 0 });
+    expect(mapped(['CC(=O)OC', '[18OH2]'], ['CC(=O)[18OH]', 'CO'], true)).toEqual({ made: 'C3–O1', broken: 'C3–O2', unmatched: 0 });
+  }));
+  it('leaves the S–O bond of a tosylate whole as hydroxide takes its carbon', arial(() => {
+    // Clayden, Greeves and Warren: Nucleophilic substitution at saturated carbon: a tosylate leaves with its oxygen; the acetate breaks at its acyl carbon
+    expect(mapped(['CC(=O)OCCOS(=O)(=O)c1ccc(C)cc1', '[OH-]', '[OH-]'], ['CC(=O)[O-]', 'OCCO', '[O-]S(=O)(=O)c1ccc(C)cc1'], true))
+      .toEqual({ made: 'C2–O1 C3–O1', broken: 'C2–O2 C3–O2', unmatched: 0 });
+  }));
 });
