@@ -17,7 +17,7 @@ import { keptHash } from '../long-hash';
 import { turnAbout } from '../geom';
 import type { Deck } from './deck';
 import { paintSlide, drawDrawing, drawCanvasUnder, drawScreen, drawKeyTitle, pageBase, type SlidePage } from './slide-view';
-import { docsBehind } from './behind';
+import { slideLabels } from './behind';
 import { drawVeil } from './canvas-look';
 import { cameraAt, compoundId, distanceDur, isCamera, keyRect, keysBounds, shownRect, slidePlace, slideShaped, timedCamera, unionRect, viewBetween, type CameraAt, type CanvasData, type Keyframe } from './canvas';
 import { selectionBox } from '../editor/arrange';
@@ -1657,10 +1657,7 @@ export class Player {
   /** The labels of the slide showing (labelsNow) when its pictures were made. */
   private labels = '';
   /** Which labels the slide showing has now: its drawing's, and those of what the master and its layout draw behind it. */
-  private labelsNow(): string {
-    const s = this.deck.slides[this.i];
-    return [this.deck.docOf(this.i), ...(s ? docsBehind(this.deck.master, s.layout).map(([, d]) => d) : [])].map((d) => d.stereo?.version ?? 0).join();
-  }
+  private labelsNow(): string { return slideLabels(this.deck, this.i) ?? ''; }
   /** R/S and E/Z labels are known that weren't: the slide showing is made again if they are its own, what is moving going on from where it is. */
   labelsCame(): void {
     if (!this.started || !this.framesBy.size || this.labels === this.labelsNow()) return;

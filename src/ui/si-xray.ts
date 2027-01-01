@@ -47,6 +47,14 @@ const dict = (v: unknown): Json => (v && typeof v === 'object' && !Array.isArray
 /** Most of the text's width the page shows the drawing at (points), as the compiled SI does. */
 const PAGE_W = 460;
 
+/** The saves on their way of one section, whichever of its pages asked for them. */
+const SAVES = new WeakMap<SiSection, { waiting: Json[]; saved: Map<string, unknown> }>();
+function savesOf(s: SiSection): { waiting: Json[]; saved: Map<string, unknown> } {
+  let x = SAVES.get(s);
+  if (!x) SAVES.set(s, x = { waiting: [], saved: new Map() });
+  return x;
+}
+
 export class SiXrayPage {
   readonly el = el('div', 'si-xray');
   readonly boxes: SiRichBox[] = [];
@@ -175,9 +183,9 @@ export class SiXrayPage {
     if (redraw === true || (!ok && redraw !== 'kept')) this.host.redraw();
     return ok;
   }
-  /** Changes still being saved, in order, and what is saved of the keys they change (see save). */
-  private readonly waiting: Json[] = [];
-  private readonly saved = new Map<string, unknown>();
+  /** Changes still being saved, in order, and what is saved of the keys they change (see save): the section's, as its page can be drawn again meanwhile. */
+  private get waiting(): Json[] { return savesOf(this.s).waiting; }
+  private get saved(): Map<string, unknown> { return savesOf(this.s).saved; }
 
   /** Whether the project is open read-only (said to the person when it is). */
   private readOnly(): boolean {

@@ -31,17 +31,23 @@ describe('text read from a Word figure (EMF)', () => {
 });
 
 import { newTable, pasteCells, rowsOf } from '../src/si/tables';
+import { quickestMs, scalesLinearly } from './matrix';
 
 describe('pasting a tall table into an SI table', () => {
   it('adds the rows at once, not one at a time over the whole table', () => {
-    const t = newTable('t-1', 2, 3);
-    const cells = Array.from({ length: 6000 }, (_, i) => [{ text: `a${i}` }, { text: `b${i}` }, { text: `c${i}` }]);
-    const start = Date.now();
-    pasteCells(t, 1, 0, cells);
-    expect(Date.now() - start).toBeLessThan(1000);
+    const paste = (n: number) => {
+      const t = newTable('t-1', 2, 3);
+      pasteCells(t, 1, 0, Array.from({ length: n }, (_, i) => [{ text: `a${i}` }, { text: `b${i}` }, { text: `c${i}` }]));
+      return t;
+    };
+    // (eight times the rows take about eight times as long, on a slow machine too; one at a time they took 64 times)
+    expect(scalesLinearly((n) => quickestMs(() => { paste(n); }, 0), 750, 6000)).toMatchObject({ ok: true });
+    // (and no paste is slow as such: about a tenth of a second here)
+    expect(quickestMs(() => { paste(6000); }, 5000)).toBeLessThan(5000);
+    const t = paste(6000);
     expect(rowsOf(t).length).toBe(6001);
     expect((rowsOf(t)[6000][2] as { text: string }).text).toBe('c5999');
-  });
+  }, 60000);
 });
 
 import { MemoryFolder } from '../src/si/folder';

@@ -18,13 +18,16 @@ interface Mol { get_smiles(): string; get_molblock(): string; delete(): void }
 let rdkit: { get_mol(s: string): Mol | null };
 beforeAll(async () => { rdkit = await createRequire(import.meta.url)('@rdkit/rdkit')() as typeof rdkit; }, 30000);
 
-const saved = (label: string): string => {
+/** What a label is saved as, in SMILES, or that it was refused. */
+const savedOrRefused = (label: string): string => {
   const doc = new Doc();
   doc.edit('Draw', () => { doc.addAtom(0, 0, 6, { label }); });
   const m = rdkit.get_mol(molfileToSave(doc, doc.atoms.keys()).molblock), s = m?.get_smiles() ?? 'refused';
   m?.delete();
   return s;
 };
+/** What a label is saved as. Two labels that are both refused would be the same too: one that is fails here. */
+const saved = (label: string): string => { const s = savedOrRefused(label); expect(s, label).not.toBe('refused'); return s; };
 
 describe('a tert-butylphosphine beside its metal with no brackets', () => {
   it.each([['TolPtBu2PdCl', 'PdCl(TolPtBu2)'], ['ClPdTolPtBu2', 'PdCl(TolPtBu2)'], ['PtBu2MesPdCl', 'PdCl(MesPtBu2)'], ['MePtBu2PdCl2', 'PdCl2(MePtBu2)'], ['PtBu3PdCl', 'PdCl(PtBu3)'], ['PtBu3AuCl', 'AuCl(PtBu3)'], ['iPrPtBu2PdCl', 'PdCl(iPrPtBu2)'], ['(o-Tol)PtBu2PdCl', 'PdCl(PtBu2(o-Tol))']])('%s holds no platinum', (label, as) => {
@@ -37,10 +40,9 @@ describe('a tert-butylphosphine beside its metal with no brackets', () => {
 
 describe('ligands counted with no brackets', () => {
   it.each([['AuMe2S', 'Au(SMe2)'], ['PtMe2S', 'Pt(SMe2)'], ['IrEt2OAc2', 'IrEt2(OAc)2'], ['PdMe2OAc2', 'PdMe2(OAc)2'], ['TiNR24', 'Ti(NR2)4'], ['TiNMe24', 'Ti(NMe2)4'], ['TiNR23Cl', 'TiCl(NR2)3'], ['ClTiNR23', 'TiCl(NR2)3'], ['RuMe2S', 'Ru(SMe2)'], ['AuMe2SCl', 'AuCl(SMe2)'], ['Me2PdOAc2', 'PdMe2(OAc)2'], ['Ph3BiOAc2', 'BiPh3(OAc)2'], ['IrEt2OPiv2', 'IrEt2(OPiv)2'], ['PdMe2OTf2', 'PdMe2(OTf)2']])('%s is %s', (label, as) => {
-    expect(saved(as)).not.toBe('refused');
     expect(saved(label)).toBe(saved(as));
   });
-  it.each(['PdPPh2OAc2', 'PdCH2PhOAc2'])('%s puts no acetate on the phosphorus or the benzyl', (label) => expect(saved(label)).not.toMatch(/O\[[PC]\]/));
+  it.each(['PdPPh2OAc2', 'PdCH2PhOAc2'])('%s puts no acetate on the phosphorus or the benzyl', (label) => expect(savedOrRefused(label)).not.toMatch(/O\[[PC]\]/));
   it.each(['AuMe2', 'PdMe2', 'TiNR2', 'IrEt2OAc'])('%s keeps its own ligands', (label) => expect(saved(label)).not.toMatch(/S|\.|refused/));
 });
 
@@ -72,6 +74,7 @@ describe('a chain of sulfur, selenium or tellurium on a metal, its charge raised
     doc.edit('Draw', () => { const a = doc.addAtom(0, 0, 6, { label }).id; doc.addBond(a, doc.addAtom(30, 0, 26).id, 1, display); });
     const m = rdkit.get_mol(molfileToSave(doc, doc.atoms.keys()).molblock), s = m?.get_smiles() ?? 'refused';
     m?.delete();
+    expect(s, label).not.toBe('refused');
     return s;
   };
   it.each([['S4²⁻', 'S42-'], ['S₅²⁻', 'S52-'], ['[S4]2-', 'S42-'], ['[S4]²⁻', 'S42-'], ['Te2²⁻', 'Te22-'], ['Se4²⁻', 'Se42-'], ['S4²-', 'S42-'], ['S4^2-', 'S42-']])('%s is saved as %s is', (label, as) => {
