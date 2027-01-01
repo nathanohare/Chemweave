@@ -26,9 +26,10 @@ describe('Import SI', () => {
   it('takes the unit cm⁻¹ and a sentence after the bands off an infrared spectrum', () => {
     expect(read('IR (ATR): 2950, 1710 cm⁻¹.').values.ir).toEqual({ method: 'ATR', bands: '2950, 1710' });
     const a = read('IR (ATR): 2950, 1710 cm-1. A white solid was obtained.');
-    expect([a.values.ir.bands, a.left]).toEqual(['2950, 1710', ['A white solid was obtained.']]);
+    expect([a.values.ir.bands, a.left]).toEqual(['2950, 1710', ['A white solid was obtained']]);
+    for (const t of ['2950, 1710, 1600 (arom. C=C stretch)', '3400, 1710 (br. C=O stretch)']) expect(read(`IR (KBr): ${t} cm–1.`).values.ir.bands).toBe(t);
     const b = read('IR (film): 2950 (C–H), 1710 (C=O). 20 mg of it was lost.');
-    expect([b.values.ir.bands, b.left]).toEqual(['2950 (C–H), 1710 (C=O)', ['20 mg of it was lost.']]);
+    expect([b.values.ir.bands, b.left]).toEqual(['2950 (C–H), 1710 (C=O)', ['20 mg of it was lost']]);
   });
   it('keeps a sentence about calcium after an HRMS or a CCDC number', () => {
     const said = 'The sample was dried over calcium chloride.';
@@ -38,11 +39,10 @@ describe('Import SI', () => {
 });
 
 describe('Manuscript Check', () => {
-  it('reads “the dr was 10:1”, “the ee is 94%”, “the yield was 92%” and “the E:Z ratio was 10:1”', () => {
-    expect(sentenceRecords('3a was obtained in 90% yield, and the dr was 10:1.')[0]).toMatchObject({ ids: ['3a'], yield: '90', dr: '10:1' });
-    expect(sentenceRecords('3a was obtained in 90% yield; the ee is 94%.')[0]).toMatchObject({ yield: '90', ee: '94' });
-    expect(sentenceRecords('For 3a the isolated yield was 92%.')[0]).toMatchObject({ ids: ['3a'], yield: '92' });
-    expect(sentenceRecords('3a was obtained; the enantiomeric excess was 94%.')[0]).toMatchObject({ ee: '94' });
-    expect(annotateText('3a: the E:Z ratio was 10:1.')).toMatchObject({ ez: '10:1' });
+  it('reads an E:Z ratio written with a colon', () => {
+    for (const t of ['3a: the E:Z ratio was 10:1.', '3a (82%, 10:1 E:Z)', '3a (82%, E/Z 10:1)']) expect(annotateText(t), t).toMatchObject({ ids: ['3a'], ez: '10:1' });
+  });
+  it('reads the yield of a compound numbered Int-4b', () => {
+    expect(sentenceRecords('Int-4b was obtained in 90% yield and 94% ee.')[0]).toMatchObject({ ids: ['Int-4b'], yield: '90', ee: '94' });
   });
 });

@@ -116,8 +116,8 @@ export const newPlan = (): ImportPlan => ({
 
 // ---------------------------------------------------------------------- headings
 
-// A compound ID as printed: 2a, 3b′, 10aa, S12, SI-3, 3a-DA, int-4b, Int-4b (with an optional "rac-"/"(S)-"… before it, not part of the ID).
-export const ID = "(?:[A-Z]{1,4}-?|Int-|[a-z]{2,4}-)?\\d{1,3}[a-z]{0,3}[′'″‴]*(?:-[A-Z][A-Za-z]{0,3})?";
+// A compound ID as printed: 2a, 3b′, 10aa, S12, SI-3, 3a-DA, int-4b (with an optional "rac-"/"(S)-"… before it, not part of the ID).
+export const ID = "(?:[A-Z]{1,4}-?|[a-z]{2,4}-)?\\d{1,3}[a-z]{0,3}[′'″‴]*(?:-[A-Z][A-Za-z]{0,3})?";
 // A center or double bond in such a prefix: R, (1R,2S), a racemate's (1RS,2SR) or a relative (3R*); two can follow one another, (±)-(1R,2S)-3 and (1R,2S)-rel-3.
 // (r and s after a locant are pseudoasymmetric centers, (1r,4r), and alone a solid; aR and Rp an axis and a plane; M and P helices: IUPAC 2013, P-31.1.4.3.4)
 const CENTER = "(?:\\d{1,2}[a-z]?[′″']{0,2}(?:RS|SR|E/Z|Z/E|[RSEZrs])|RS|SR|[RSEZ]|[ap][RS]|[RS][ap]|[MP]|E/Z|Z/E|R/S|S/R)\\*?";
@@ -128,14 +128,16 @@ const STEREO_AFTER = '(?:[-\\s]?\\((?:rac|rel|RS|±)\\)|-(?:rac|rel))?';
 // An ID with capital letters after its number: 3A, 12AB, S4B, Int-4B, 3A-DA. Not a formula (H2O, D2O), and not a range (3A-C).
 const CAPITAL_ID = "(?:SI?-?|[A-Z]{1,4}-|[A-Za-z][a-z]{1,3}-)?\\d{1,3}[A-Z]{1,3}[′'″‴]*(?:-[A-Z][A-Za-z]{1,3})?";
 const ANY_ID = `(?:${ID}|${CAPITAL_ID})`;   // (one with capitals counts only where capitalFits says so)
+// In a heading's brackets, also Int-4b; a drawing's label of that form is an ID only where the SI has it (labelId).
+const HEAD_ID = `(?:Int-)?${ANY_ID}`;
 // The ID after the word "compound", where a number is an ID however its letters are written ("Compound s12", "COMPOUND INT-4B"),
 // but no amount ("Product 50MG"); "-rac" and "-rel" after it are left to STEREO_AFTER.
 const NOT_RAC = '(?!(?i:rac|rel)(?![A-Za-z]))';
 const WORD_ID = `(?:[A-Z]{1,4}-?|s|[A-Za-z][a-z]{1,3}-)?\\d{1,3}(?:[a-z]{0,3}[′'″‴]*(?:-${NOT_RAC}[A-Z][A-Za-z]{0,3})?`
   + `|(?!(?:[MK]G|ML|[MN]M|M?HZ|M?MOL|PPM|MIN|EQ)(?![A-Z]))[A-Z]{1,3}[′'″‴]*(?:-${NOT_RAC}[A-Z][A-Za-z]{1,3})?)`;
-const HEAD = rx(`^(?P<name>.*?\\S)\\s*\\(\\s*(?P<stereo>${STEREO})(?P<id>${ANY_ID})${STEREO_AFTER}\\s*\\)\\s*[.:]?\\s*$`);
+const HEAD = rx(`^(?P<name>.*?\\S)\\s*\\(\\s*(?P<stereo>${STEREO})(?P<id>${HEAD_ID})${STEREO_AFTER}\\s*\\)\\s*[.:]?\\s*$`);
 const COMPOUND_WORD = rx(`^(?i:compound|product)\\s+(?P<stereo>(?i:${STEREO}))(?P<id>${WORD_ID})(?i:${STEREO_AFTER})\\s*[.:]?\\s*$`);
-const RUN_IN = rx(`^(?P<name>[^.]{3,250}?)\\s*\\(\\s*(?P<stereo>${STEREO})(?P<id>${ANY_ID})${STEREO_AFTER}\\s*\\)\\s*[.:]\\s+(?P<rest>\\S.*)$`, 's');
+const RUN_IN = rx(`^(?P<name>[^.]{3,250}?)\\s*\\(\\s*(?P<stereo>${STEREO})(?P<id>${HEAD_ID})${STEREO_AFTER}\\s*\\)\\s*[.:]\\s+(?P<rest>\\S.*)$`, 's');
 // Words that make a heading a sentence rather than a compound's name.
 const NOT_NAME = rx('\\b(?:was|were|is|are|the|to|from|with|by|using|according|following|prepared|obtained|afforded|gave|yield|synthesis|general|procedure|see|table|scheme|figure)\\b', 'i');
 // ("GPC Analysis", "GPC-MALS" and "GPC – Molecular Weight Data" are gel permeation chromatography: "GPC" is Procedure C only as a label, "GPC: Amide coupling")
@@ -1917,15 +1919,8 @@ export function parseData(textIn: string, into: ImportedCompound): void {
     const lm = search(LABEL_BEFORE, piece);
     if (lm && kind !== 'references') { nextLabel = lm.group('label')!; piece = rstrip(piece.slice(0, lm.index)); }
     piece = rstrip(piece, ' ;,');
-    // ("1710 cm⁻¹. A white solid was obtained.": a sentence after the bands is none of them)
-    let said: string[] = [];
-    if (kind === 'ir') {
-      const all = sentencesOf(piece), from = all.findIndex((t, i) => i > 0 && /[a-z]{3}/.test(t) && !/\d{3}/.test(t));
-      if (from > 0) { said = all.slice(from); piece = all.slice(0, from).join('. '); }
-    }
     if (!parseItem(kind, piece, into, labelNext)) into.unrecognised.push(piece);
     else if (alone) pushAll(into.unrecognised, saidAfter(piece));
-    pushAll(into.unrecognised, said);
     labelNext = nextLabel;
   }
   // (kept as printed: "5,5:1", not as it was read, 5.5:1)
@@ -2181,8 +2176,8 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     }
     if (!Object.keys(value).length) return false;
     if (kind in values) return false;
-    // ("1700. The band moved on standing": a sentence after the bands is none)
-    const bands = kind === 'ir' ? String(value.bands ?? '') : '', ends = bands.search(/\.\s[A-Z][a-z]/);
+    // ("1700. The band moved on standing", "1700. A white solid", "1700. 20 mg of it": a sentence after the bands is none)
+    const bands = kind === 'ir' ? String(value.bands ?? '') : '', ends = bands.search(/\.\s(?:[A-Z][a-z]|A\s[a-z]|\d{1,2}\s[a-z])/);
     if (ends > 0) { value.bands = bands.slice(0, ends); into.unrecognised.push(strip(bands.slice(ends + 1))); }
     values[kind] = value;
     // (what was read of it is kept; what no box holds is shown with the unrecognized text)

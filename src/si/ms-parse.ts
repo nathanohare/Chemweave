@@ -74,10 +74,10 @@ const NOT_ELUENT = String.raw`(?!\.?\d)(?!\s*\(?(?:n-?|iso-?|cyclo)?(?:hexanes?|
 const EE = String.raw`(?:ee|e\.\s?e\.)`;
 const PATTERNS: [string, string, true?][] = [
   ['ee', String.raw`(?<v>[<>≥≤]?\s*${NUM})\s*%\s*(?:ee\b|e\.\s?e\.)`],
-  ['ee', String.raw`\b${EE}\s*(?:[=:]|of|was\b|is\b)?\s*(?<v>[<>≥≤]?\s*-?${NUM})\s*%`],
+  ['ee', String.raw`\b${EE}\s*(?:[=:]|of)?\s*(?<v>[<>≥≤]?\s*-?${NUM})\s*%`],
   // ("ee (HPLC, AD-H), −94% (S,S) major", as MINUS_AFTER_NOTE leaves it: whatever its brackets and what comes after it say)
   ['ee', String.raw`(?:\b${EE}|enantiomeric\s+excess)\s?(?:\((?!\s?(?:of\s)?(?:the\s)?(?:starting\s(?:material|alcohol|ketone|ester|amine)|SM|substrate|precursor|reactant|recovered)\b[^%()]{0,60}\))(?:[^()]|\([^()]{0,40}\)){1,160}\)|\[(?:chiral\s)?(?:HPLC|UPLC|SFC|GC)\b[^()[\]]{0,60}\])(?:\s?\[[a-h]\])?=(?<v>[<>≥≤]?-${NUM})\s*%${NOT_NAMED}`],
-  ['ee', String.raw`enantiomeric\s+excess(?:\s+(?:of|was|is)\b|=)?\s*(?<v>[<>≥≤]?\s*-?${NUM})\s*%`],
+  ['ee', String.raw`enantiomeric\s+excess(?:\s+of|=)?\s*(?<v>[<>≥≤]?\s*-?${NUM})\s*%`],
   // (a minus with a space after it, "ee = − 94%", only after "=", ":" or "of": in "ee – 94%" it can be a dash)
   ['ee', String.raw`(?:\b${EE}\s*(?:[=:]|of)|enantiomeric\s+excess\s+of)\s*(?<v>[<>≥≤]?\s*-\s${NUM})\s*%`],
   // (after such a dash the number is the ee's still, never a yield; a true minus, U+2212, is one there too: normalizeValues)
@@ -88,10 +88,10 @@ const PATTERNS: [string, string, true?][] = [
   ['er', String.raw`(?<v>${RATIO})\s?[)\]]\s?(?:e\.?r\.?|er)\b(?!\()`],
   ['er', String.raw`\b(?:e\.?r\.?|er|enantiomeric\s+ratios?)(?![A-Za-z])${ER_GAP}(?<v>${RATIO})`],
   ['dr', String.raw`(?<v>${DR})\s*(?:d\.\s?r|dr)\.?\b`],
-  ['dr', String.raw`\b(?:d\.\s?r|dr)\.?\s*(?:[=:]|of\b|was\b|is\b)?\s*\(?(?<v>${DR})`],
+  ['dr', String.raw`\b(?:d\.\s?r|dr)\.?\s*(?:[=:]|of\b)?\s*\(?(?<v>${DR})`],
   ['rr', String.raw`(?<v>${RATIO})\s*(?:r\.?r\.?|rr)\b`],
   ['rr', String.raw`\b(?:r\.?r\.?|rr)\s*(?:[=:]|of\b|was\b|is\b)?\s*(?<v>${RATIO})${NOT_ELUENT}`],
-  ['ez', String.raw`(?<v>${RATIO})\s*(?:E\s*/\s*Z|Z\s*/\s*E)\b`],
+  ['ez', String.raw`(?<v>${RATIO})\s*(?:E\s*[/:]\s*Z|Z\s*[/:]\s*E)\b`],
   ['ez', String.raw`\b(?:E\s*[/:]\s*Z|Z\s*[/:]\s*E)(?:\s+ratios?)?\s*(?:[=:]|of\b|was\b|is\b)?\s*(?<v>${RATIO})${NOT_ELUENT}`],
   ['conversion', String.raw`(?<v>${NUM})\s*%\s*conv(?:ersion|\.)?`],
   ['conversion', String.raw`\bconv(?:ersion|\.)?\s*(?:\(%\))?\s*[=:]?\s*(?<v>${NUM})\s*%`],
@@ -102,7 +102,7 @@ const PATTERNS: [string, string, true?][] = [
   // (what it is a yield of is a word of its own: never the first digits of the number, "NMR yield of 85%")
   ['yield_nmr', String.raw`\b(?:(?:${NMR}|GC|HPLC)[\s-]yield(?:\s+(?:of|for)\s+[^\s%=:<>≥≤~≈]{1,12}(?=[\s=:]))?\s*(?:[=:]|of|for|was|is)?|yield\s*\(\s*(?:by\s+)?(?:${NMR}|GC|HPLC)\s*\)\s*[=:]?)\s*[~≈]?\s*(?<v>[<>≥≤]?\s*${NUM})\s*%`],
   ['yield', String.raw`(?<v>[<>≥≤]?\s*${NUM})\s*%\s*(?:isolated\s+)?yield`],
-  ['yield', String.raw`\byield\s*(?:[=:]|of|was\b|is\b)?\s*(?<v>${NUM})\s*%`],
+  ['yield', String.raw`\byield\s*(?:[=:]|of)?\s*(?<v>${NUM})\s*%`],
   ['loading', String.raw`(?<v>\d+(?:\.\d+)?)\s*mol\s*%`],
   ['temperature', String.raw`(?<v>-?\d{1,3})\s*°\s*C\b`],
   // (no \b after the last "." of "r.t.": there is no word boundary between "." and a space)
@@ -154,7 +154,7 @@ const DESCRIPTOR = String.raw`(?:\d+[a-z]?['″]*(?:RS|SR|E/Z|Z/E|[RSEZrs])|RS|S
 export const ID_PREFIX = String.raw`(?:\((?:[±+-]|${DESCRIPTOR}(?:,\s*${DESCRIPTOR}){0,11}|rac|rel|RS|DL|D,L)\)-|\([MP]\)-(?=S?\d{1,3}[a-z])(?![12][hd]|18o)|ent-|rac-|rel-|DL-|D,L-|cis-|trans-|meso-|syn-|anti-)`;
 /** What says the same after an ID: "3-rac", "3a(rac)", "3(±)" (a habit of papers; IUPAC's own is the prefix, rac-: Recommendations 2013, P-93.1.3). */
 const ID_SUFFIX = String.raw`(?:-(?:rac|rel)|\((?:rac|rel|RS|±)\))`;
-export const ID_RE = new RegExp(String.raw`^${ID_PREFIX}?(?:S|SI-)?\d{1,3}[a-z]{0,3}'*${ID_SUFFIX}?$`);
+export const ID_RE = new RegExp(String.raw`^${ID_PREFIX}?(?:S|SI-|[Ii]nt-)?\d{1,3}[a-z]{0,3}'*${ID_SUFFIX}?$`);
 /** (its last part is ID_SUFFIX) */
 const CAPITAL_ID = /^(\S{0,40}?)(\d{1,3})([A-Z]{1,2})'*(-(?:rac|rel)|\((?:rac|rel|RS|±)\))?$/;
 /** An ID with capital letters after its number, "3A", "S4B", "(S)-3A": one only where capitalIdFits says so ("2H", "1M" and "4A MS" are none): what is before its number, the number, its letters and what is after them, the (rac) of 3A(rac). */

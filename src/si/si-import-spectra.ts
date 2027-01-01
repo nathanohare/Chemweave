@@ -418,7 +418,7 @@ function settle(spectra: ImportedSpectrum[]): void {
 // ---------------------------------------------------------------------- PDF
 
 // STEREO (si-import.ts) without its "?", ending the text before the ID, itself not inside a word
-const STEREO_BEFORE = /(?:^|[^\w-])(?:\((?:(?:\d{1,2}[a-z]?[′″']{0,2}(?:RS|SR|E\/Z|Z\/E|[RSEZrs])|RS|SR|[RSEZ]|[ap][RS]|[RS][ap]|[MP]|E\/Z|Z\/E|R\/S|S\/R)\*?(?:,\s*(?:\d{1,2}[a-z]?[′″']{0,2}(?:RS|SR|E\/Z|Z\/E|[RSEZrs])|RS|SR|[RSEZ]|[ap][RS]|[RS][ap]|[MP]|E\/Z|Z\/E|R\/S|S\/R)\*?)*|rac|DL|D,L|rel|ent|±|[+−-])\)[-‐‑–—−]|(?:rac|rel|ent|DL|D,L)[-‐‑–—−]){1,2}$/;
+const STEREO_BEFORE = /(?:^|[^\w-])(?:\((?:(?:\d{1,2}[a-z]?[′″']{0,2}(?:RS|SR|E\/Z|Z\/E|[RSEZrs])|RS|SR|[RSEZ]|[ap][RS]|[RS][ap]|[MP]|E\/Z|Z\/E|R\/S|S\/R)\*?(?:,\s*(?:\d{1,2}[a-z]?[′″']{0,2}(?:RS|SR|E\/Z|Z\/E|[RSEZrs])|RS|SR|[RSEZ]|[ap][RS]|[RS][ap]|[MP]|E\/Z|Z\/E|R\/S|S\/R)\*?)*|rac|DL|D,L|rel|ent|±|[+−–-])\)[-‐‑–—−]|(?:rac|rel|ent|DL|D,L)[-‐‑–—−]){1,2}$/;
 // what follows such a prefix's number where it is a name's own locant: "(2R)-2,3-dihydroxypropanal"
 const NAME_AFTER = /^(?:,\s?\d{1,2}[a-z]?[′']?){1,9}-[A-Za-z([]/;
 const WORDLIKE = /[\w-]/;
