@@ -18,7 +18,7 @@ import type { SiTarget } from './compile-doc';
 import { fieldKeys, printedName, valuesOf, type SiProject } from './project';
 import { partText } from './fields';
 import * as C from './ms-check';
-import { CELL_NUMBER, ISOLATED_ONLY, headerField, isQuant, isRacemic, noYield, parseValues, yieldKinds } from './ms-parse';
+import { CELL_NUMBER, ISOLATED_ONLY, NOT_THE_PRODUCTS, headerField, isQuant, isRacemic, noYield, parseValues, yieldKinds } from './ms-parse';
 import { notAfter } from '../regex-behind';
 import { oneSpace } from '../text/space-runs';
 import { letterId } from '../chem/compound-numbers';
@@ -609,7 +609,7 @@ export function sameDr(a: string, b: string): boolean {
 }
 
 type Col = 'yield' | 'ee' | 'dr';
-const COLS: [Col, RegExp][] = [['yield', /yield/i], ['ee', /\bee\b|\ber\b|e\.e\.|e\.r\./i], ['dr', /\bdr\b|d\.\s?r\./i]];
+const COLS: [Col, RegExp][] = [['yield', /^(?![^]*quantum)[^]*yield/i], ['ee', /\bee\b|\ber\b|e\.e\.|e\.r\./i], ['dr', /\bdr\b|d\.\s?r\./i]];
 
 /**
  * A column of NMR, GC or HPLC yields, not of the isolated yield the SI gives: read as Manuscript
@@ -682,10 +682,21 @@ export function checkAgainstSi(whole: DocText, view: SiView, gone?: Gone): SiFin
     for (let r = 0; r < Math.min(headRows, rows.length); r++) {
       rows[r].forEach((cell, k) => {
         const s = textOf(cell.runs, c);
-        for (const [col, re] of COLS) if (re.test(s) && !cols.has(k) && !(col === 'yield' && notIsolated(s))) cols.set(k, col);
+        for (const [col, re] of COLS) if (re.test(s) && !cols.has(k) && !(col === 'yield' && notIsolated(s)) && !NOT_THE_PRODUCTS.test(s)) cols.set(k, col);
         // (the method in a row of its own, under a "Yield (%)" over several columns)
         if (cols.get(k) === 'yield' && s.trim() && !/yield/i.test(s) && notIsolated(`Yield ${s}`)) cols.delete(k);
       });
+    }
+    // (a title over two rows, "Quantum" over "yield (%)", "ee (%)" over "(recovered SM)")
+    // (a cell merged over several columns, "Recovered SM" over yield and ee, is over each of them; one from the first column on is the table's title)
+    const overCol = (x: TableCell[], k: number): string => {
+      const at = x.findIndex((cell, j) => j > 0 && j <= k && k < j + (cell.span ?? 1) && (cell.span ?? 1) > 1);
+      const s = textOf(x[at < 0 ? k : at]?.runs ?? [], c);
+      return at >= 0 && /\b(?:scope|effects?|variation|screening|influence)\b/i.test(s) ? '' : s;
+    };
+    for (const [k, col] of [...cols]) {
+      const title = rows.slice(0, headRows).map((x) => overCol(x, k)).join(' ');
+      if (NOT_THE_PRODUCTS.test(title) || (col === 'yield' && /quantum/i.test(title))) cols.delete(k);
     }
     const name = tableName(paraLines ??= textOf(t.runs, c).split('\n'), paraOf.get(tid) ?? 0, tableNo);
     for (let r = headRows; r < rows.length; r++) {
