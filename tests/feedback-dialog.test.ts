@@ -247,7 +247,7 @@ describe('a picture file attached to a report', () => {
   it('is the last one chosen, whichever is read first, and one that can’t be read takes the one before it off', async () => {
     const reads: ((p: Picture | null) => void)[] = [];
     const { d, q, sent } = setup(async (r) => ({ number: 1, visibility: r.visibility }), undefined, () => new Promise((done) => { reads.push(done); }));
-    const pic = (data: string): Picture => ({ name: 'picture.jpg', type: 'image/jpeg', data });
+    const pic = (data: string): Picture => ({ name: 'picture.jpg', type: 'image/jpeg', data, drawn: true });
     q<HTMLInputElement>('input[type=text]').value = 'x';
     choose(q, photo());
     choose(q, photo());
@@ -261,6 +261,23 @@ describe('a picture file attached to a report', () => {
     expect(sent).toHaveLength(0);
     reads[2](null);
     await flush();
+    q<HTMLFormElement>('form').requestSubmit();
+    await flush();
+    expect(sent[0].picture).toBeUndefined();
+    d.close();
+  });
+  it('is left out when its box is unchecked while it is being read', async () => {
+    let done!: (p: Picture | null) => void;
+    const { d, q, sent } = setup(async (r) => ({ number: 1, visibility: r.visibility }), undefined, () => new Promise((f) => { done = f; }));
+    q<HTMLInputElement>('input[type=text]').value = 'x';
+    const box = q<HTMLInputElement>('#feedback-picture');
+    box.checked = true;
+    choose(q, photo());
+    box.checked = false;
+    box.dispatchEvent(new Event('change'));
+    done({ name: 'picture.png', type: 'image/png', data: 'AAAA', drawn: true });
+    await flush();
+    expect(box.checked).toBe(false);
     q<HTMLFormElement>('form').requestSubmit();
     await flush();
     expect(sent[0].picture).toBeUndefined();

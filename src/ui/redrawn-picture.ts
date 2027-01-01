@@ -25,8 +25,9 @@ export async function redrawnPicture(file: Blob): Promise<Picture | null> {
         c.height = Math.max(1, Math.floor(h * k));
         const g = c.getContext('2d');
         if (!g) return null;
-        // (a JPEG has nothing see-through: it would be black)
-        if (type === 'jpeg') { g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); }
+        // (on white, as the preview shows it: white writing on nothing would go unseen, and a JPEG would be black there)
+        g.fillStyle = '#fff';
+        g.fillRect(0, 0, c.width, c.height);
         g.drawImage(img, 0, 0, c.width, c.height);
         const out = c.toDataURL(`image/${type}`, 0.9);
         // (its memory is given back now: an iPad has little for these)

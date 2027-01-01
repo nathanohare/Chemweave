@@ -23,6 +23,8 @@ const KINDS = new Set(['idea', 'problem', 'comment']);
 const PICTURE_TYPES = new Map([['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/gif', 'gif'], ['image/webp', 'webp']]);
 /** The most a request may carry: a picture (as base64), the text, and some room for the rest. */
 const MAX_REQUEST = LIMITS.picture * 1.4 + LIMITS.body * 4 + 10_000;
+/** A picture file as it was on the sender's computer is not made public: it can hold more than it shows. */
+const AS_IT_IS = 'This version of Chemweave sends a picture file as it is, with any details hidden in it, so the file can’t go on a public report. Update Chemweave, leave the picture out, or choose Only the Chemweave team.';
 const CUT_NOTE = `\n\n[The rest of this report was cut: it was longer than ${LIMITS.body.toLocaleString('en-US')} characters.]`;
 
 const CORS_HEADERS = {
@@ -89,6 +91,8 @@ async function feedback(request, env) {
   if (typeof v === 'string') return refuse(request, env, 400, v);
   if (v.trap) return reply(request, env, 200, { number: 0, visibility: v.visibility }); // filled-in hidden field: quietly drop it
 
+  if (v.picture && !v.picture.drawn && v.visibility === 'public') return refuse(request, env, 400, AS_IT_IS);
+
   // a few reports per computer per hour
   const perHour = Number(env.PER_HOUR ?? 5);
   if (!(await takeTurn(env.FEEDBACK_KV, request.headers.get('CF-Connecting-IP') ?? 'unknown', perHour))) {
@@ -97,15 +101,12 @@ async function feedback(request, env) {
 
   const gh = github(env.GITHUB_TOKEN);
   const isPublic = v.visibility === 'public';
-  // (a public picture keeps only what it shows)
-  const shown = v.picture && isPublic ? pixelsOnly(fromBase64(v.picture.data)) : null;
-  if (v.picture && isPublic && !shown) return refuse(request, env, 400, 'The picture couldn’t be read.');
   const repo = isPublic ? env.PUBLIC_REPO : env.PRIVATE_REPO;
   const id = crypto.randomUUID();
 
   let body = v.body;
   if (v.picture) {
-    const link = isPublic ? await keepPublicPicture(env, id, v.picture.type, shown, new URL(request.url).origin)
+    const link = isPublic ? await keepPublicPicture(env, id, v.picture, new URL(request.url).origin)
       : await commitPicture(gh, env.PRIVATE_REPO, id, v.picture);
     body += `\n\n**Picture**\n\n![Picture](${link})`;
   }
@@ -216,8 +217,9 @@ export function check(r) {
     // (size first: a long string is not tested; then whole base64, groups of four with the last padded, by a check that takes time in step with the length; else atob throws after the report counted against the hour's limit)
     if (data.length * 0.75 > LIMITS.picture) return 'The picture is too large (3 MB at most).';
     if (!data || data.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(data)) return 'The picture couldn’t be read.';
-    // (the name a copy of the app sends with it is not used: it can say whose it is)
-    picture = { type, data };
+    // (drawn by the app, so it holds nothing but what it shows; copies from before the app said so drew only the page,
+    // page.png. The name is used for nothing else: it can say whose the picture is)
+    picture = { type, data, drawn: r.picture.drawn === true || r.picture.name === 'page.png' };
   }
   return { kind, visibility, title: title || 'Feedback from the app', body, email, picture, cut, trap: !!str(r.website) };
 }
@@ -262,95 +264,15 @@ async function commitPicture(gh, repo, id, p) {
   return `${out.content?.html_url ?? `https://github.com/${repo}/blob/main/${path}`}?raw=true`;
 }
 
-async function keepPublicPicture(env, id, type, bytes, origin) {
-  await env.FEEDBACK_KV.put(`img:${id}`, bytes, { metadata: { type } });
+async function keepPublicPicture(env, id, p, origin) {
+  const bytes = Uint8Array.from(atob(p.data), (c) => c.charCodeAt(0));
+  await env.FEEDBACK_KV.put(`img:${id}`, bytes, { metadata: { type: p.type } });
   return `${origin}/img/${id}`;
-}
-
-function fromBase64(data) {
-  const text = atob(data), out = new Uint8Array(text.length);
-  for (let i = 0; i < text.length; i++) out[i] = text.charCodeAt(i);
-  return out;
-}
-
-/** The chunks of a PNG that say how it looks: all others (text, dates, Exif) are left out. */
-const PNG_KEPT = new Set(['IHDR', 'PLTE', 'IDAT', 'tRNS', 'gAMA', 'cHRM', 'sRGB', 'sBIT', 'bKGD', 'pHYs', 'acTL', 'fcTL', 'fdAT']);
-const PNG_END = [0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82];
-/** The most pieces a picture may be in (a file made of tiny ones would only cost time). */
-const MAX_PIECES = 20_000;
-const named = (b, at, name) => [...name].every((c, i) => b[at + i] === c.charCodeAt(0));
-
-/** How a photo was held (1 to 8), from the Exif between two places of a JPEG; 1 (upright) when it doesn't say. */
-function heldAs(b, from, to) {
-  const tiff = from + 10;
-  if (!named(b, from + 4, 'Exif') || tiff + 8 > to) return 1;
-  const v = new DataView(b.buffer, b.byteOffset + tiff, to - tiff), little = b[tiff] === 0x49;
-  const list = v.getUint32(4, little);
-  if (list + 2 > v.byteLength) return 1;
-  for (let i = 0, at = list + 2; i < v.getUint16(list, little) && at + 12 <= v.byteLength; i++, at += 12) {
-    if (v.getUint16(at, little) === 0x0112) { const n = v.getUint16(at + 8, little); return n >= 1 && n <= 8 ? n : 1; }
-  }
-  return 1;
-}
-
-/**
- * A JPEG or PNG with only what it takes to show it, written anew: no Exif (but for how a photo was held), text,
- * comment, small copy of itself or anything after its end. Null when it is no picture. The app draws a picture again
- * before sending it; this is for copies of the app from before it did. A GIF or WebP is kept as it is.
- */
-export function pixelsOnly(b) {
-  // (never longer than it was, but for an end it lacked and the 36 bytes of how it was held)
-  const out = new Uint8Array(b.length + 64);
-  let size = 0, pieces = 0;
-  const write = (bytes) => { out.set(bytes, size); size += bytes.length; };
-  const view = new DataView(b.buffer, b.byteOffset, b.byteLength);
-  if (b.length >= 8 && view.getUint32(0) === 0x89504e47) {
-    write(b.subarray(0, 8));
-    for (let at = 8; at + 12 <= b.length;) {
-      const end = at + 12 + view.getUint32(at), name = String.fromCharCode(...b.subarray(at + 4, at + 8));
-      if (end > b.length || name === 'IEND') break;
-      if (++pieces > MAX_PIECES) return null;
-      if (PNG_KEPT.has(name)) write(b.subarray(at, end));
-      at = end;
-    }
-    write(PNG_END);
-    return out.slice(0, size);
-  }
-  if (b[0] === 0xff && b[1] === 0xd8) {
-    write([0xff, 0xd8]);
-    let held = 1;
-    for (let at = b.indexOf(0xff, 2); at >= 0 && at + 4 <= b.length;) {
-      const m = b[at + 1];
-      if (m === 0xd9) break;
-      // (padding, and marks with nothing after them)
-      if (m === 0xff || m <= 1 || (m >= 0xd0 && m <= 0xd8)) { at = b.indexOf(0xff, at + 1); continue; }
-      const after = at + 2 + view.getUint16(at + 2);
-      if (after > b.length) break;
-      if (++pieces > MAX_PIECES) return null;
-      let end = after;
-      // (the picture's data follows the start of a scan, up to the next marker)
-      if (m === 0xda) {
-        for (end = b.indexOf(0xff, after); end >= 0 && (b[end + 1] === 0 || b[end + 1] === 0xff || (b[end + 1] >= 0xd0 && b[end + 1] <= 0xd7)); end = b.indexOf(0xff, end + 1));
-        if (end < 0) end = b.length;
-      }
-      if (m === 0xe0 && named(b, at + 4, 'JFIF') && after >= at + 18) write([0xff, 0xe0, 0, 16, ...b.subarray(at + 4, at + 16), 0, 0]);
-      else if (m === 0xe1 && held === 1) {
-        held = heldAs(b, at, after);
-        if (held !== 1) write([0xff, 0xe1, 0, 34, 0x45, 0x78, 0x69, 0x66, 0, 0, 0x4d, 0x4d, 0, 42, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, held, 0, 0, 0, 0, 0, 0]);
-      } else if ((m >= 0xc0 && m <= 0xcf) || (m >= 0xda && m <= 0xdd) || (m === 0xee && named(b, at + 4, 'Adobe'))) write(b.subarray(at, end));
-      at = b.indexOf(0xff, end);
-    }
-    write([0xff, 0xd9]);
-    return out.slice(0, size);
-  }
-  return named(b, 0, 'GIF8') || named(b, 8, 'WEBP') ? b : null;
 }
 
 async function picture(id, env) {
   if (!/^[0-9a-f-]{36}$/.test(id)) return new Response('Not found', { status: 404 });
   const { value, metadata } = await env.FEEDBACK_KV.getWithMetadata(`img:${id}`, { type: 'arrayBuffer' });
-  // (cleaned here too: some were kept as they came, before the relay cleaned them)
-  const shown = value && pixelsOnly(new Uint8Array(value));
-  if (!shown) return new Response('Not found', { status: 404 });
-  return new Response(shown, { headers: { 'Content-Type': metadata?.type ?? 'image/png', 'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' } });
+  if (!value) return new Response('Not found', { status: 404 });
+  return new Response(value, { headers: { 'Content-Type': metadata?.type ?? 'image/png', 'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' } });
 }

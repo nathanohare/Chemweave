@@ -211,7 +211,12 @@ export class FeedbackDialog {
     const picNote = document.createElement('span');
     picNote.className = 'feedback-picture-note';
     picRow.append(picBox, picLab, thumb, pickButton, pick, picNote);
-    picBox.addEventListener('change', () => { this.withPicture = picBox.checked; show(); });
+    picBox.addEventListener('change', () => {
+      this.withPicture = picBox.checked;
+      // (unchecked while a file is being read: it isn't wanted any more)
+      if (reading && !picBox.checked) { picked++; reading = false; send.disabled = sending; say(''); }
+      show();
+    });
     pickButton.addEventListener('click', () => pick.click());
     pick.addEventListener('change', () => {
       const f = pick.files?.[0];
