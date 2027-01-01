@@ -26,6 +26,7 @@ describe('mass spectra, UV spectra and purities', () => {
     expect([c.values.ir, c.unrecognised]).toEqual([{ method: 'ATR', bands: '3030, 1600, 750' }, ['MS (ESI): 185.1.']]);
   });
   it('leave an HRMS line and a procedure as they were', () => {
+    // (no source needed: read as printed)
     expect(one(`${C} HRMS (ESI) m/z: [M+H]+ calcd for C7H9 93.0699; found 93.0697.`).values.hrms.found).toBe('93.0697');
     const c = read('**Toluene (1).** The mixture was stirred until GC-MS (EI) showed full conversion, MS (4 Å, 1 g) was added, and it was filtered.', C).compounds[0];
     expect([c.procedure.endsWith('filtered.'), reports(c)]).toEqual([true, [C]]);
