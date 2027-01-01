@@ -305,14 +305,18 @@ export function nameRuns(name: string): TextRun[] {
   // element-symbol locants: N-methyl, N,N-diethyl, N′-, O-acetyl, S-benzyl, N1-
   const atomLocants = notAfter(/(N|O|S|P|Se|Te|B|Si|As)(?=\d*[′″']*[,\-])/g, /[A-Za-z]/);
   while ((m = atomLocants.exec(name))) mark(m.index, m.index + m[1].length);
-  // indicated hydrogen: 1H-, 2H,4H-, 4aH-
-  const hydrogen = guardedAt(/H(?=[,\-\]])/g, (at, s) => /\d[a-z]?$/.test(s.slice(Math.max(0, at - 2), at)));
+  // indicated and added hydrogen: 1H-, 2H,4H-, 4aH-, quinolin-2(1H)-one
+  // (in round brackets only after the locant it goes with: (2H) alone is deuterium)
+  const hydrogen = guardedAt(/H(?=[,\-\])])/g, (at, s) => /\d[a-z]?$/.test(s.slice(Math.max(0, at - 2), at))
+    && (s[at + 1] !== ')' || /\d[a-z]?[′″']*\((?:\d+[a-z]?H,)*\d+[a-z]?$/.test(s.slice(Math.max(0, at - 40), at)))); // redos-ok: read in the 40 characters before the H only
   while ((m = hydrogen.exec(name))) mark(m.index, m.index + 1);
-  // fusion locants: the letters inside [b], [2,3-c], [1,2-a:4,5-a′]
+  // fusion locants: the letters inside [b], [2,3-c], [1,2-a:4,5-a′], and more than one for a longer edge, [1,2,3-cd]
   const fusion = /\[([0-9,′″'\-:a-z]+)\]/g;
-  const letters = /^(?:[\d,′″']+-)?[a-z][′″']*(?:,[a-z][′″']*)*(?::(?:[\d,′″']+-)?[a-z][′″']*(?:,[a-z][′″']*)*)*$/;
+  const letters = /^(?:[\d,′″']+-)?[a-z]{1,9}[′″']*(?:,[a-z]{1,9}[′″']*)*(?::(?:[\d,′″']+-)?[a-z]{1,9}[′″']*(?:,[a-z]{1,9}[′″']*)*)*$/;
   while ((m = fusion.exec(name))) {
-    if (!letters.test(m[1])) continue;
+    // (the sides of a ring are lettered in turn: cd, def, or the other way, ed, but no methyl)
+    const inTurn = (run: string) => [1, -1].some((by) => [...run].every((c, i) => c.charCodeAt(0) === run.charCodeAt(0) + by * i));
+    if (!letters.test(m[1]) || !(m[1].match(/[a-z]+/g) ?? []).every(inTurn)) continue;
     const start = m.index + 1;
     for (let i = 0; i < m[1].length; i++) if (/[a-z]/.test(m[1][i])) mark(start + i, start + i + 1);
   }
