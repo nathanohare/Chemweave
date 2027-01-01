@@ -29,7 +29,7 @@ import { isHidden } from '../live/visible';
 import { makePin, shapeAxis } from './pins';
 import { atomWarnings, isTooMany } from './warnings';
 import { aromaticBondInRing } from './aromatic';
-import { atomLabelGraph, labelGraph, labelOverValent } from './labels';
+import { atomLabelGraph, labelFromJoiningAtom, labelGraph, labelOverValent } from './labels';
 import { oneBondSmiles } from './expand';
 import { labelElectrons } from './resonance';
 import { labelCharge } from '../label-charge';
@@ -1050,6 +1050,18 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
     reading.issues.push({ level: 'error', text: aromaticError, arrows, atoms: [id], bonds });
   }
   if (blockedRing) return null;
+
+  // The label of a reagent that was drawn as a label of its own and has just been bonded is written from
+  // the atom that made the bond, as a label meets its bond at its first atom: methoxide typed MeO gives
+  // OMe–CH3 (drawn MeO–CH3 where the bond is at its right), never the methyl at the bond.
+  out.bulk(() => {
+    for (const id of new Set(formed.flat())) {
+      const a = out.atoms.get(id);
+      if (!a?.label || a.group || doc.degree(id) > 0) continue;
+      const spelled = labelFromJoiningAtom(a.label, a.z);
+      if (spelled) out.updateAtom(id, { label: spelled });
+    }
+  });
 
   // what the usual chemistry warnings say about the changed atoms that have labels
   for (const id of touched) {
