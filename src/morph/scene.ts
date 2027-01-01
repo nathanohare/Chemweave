@@ -688,11 +688,13 @@ export function doubleRing(sc: MScene, bid: string): string[] | null {
 const kekuleMemo = new WeakMap<MScene, Map<string, boolean>>();
 
 /**
- * Whether this bond is in a benzene ring drawn with its double bonds written out: six carbons with
- * no charge whose orders alternate all the way round. Which places those double bonds are in is a
- * choice of drawing and not of structure, so the two ways of drawing such a ring are alike where
- * structures are compared (Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., ch. 7). A ring
- * drawn with a circle or with 1½ bonds is `delocal` instead.
+ * Whether this bond is in a benzene or pyridine ring drawn with its double bonds written out: six
+ * uncharged carbons or nitrogens whose orders alternate all the way round. Which places those double
+ * bonds are in is a choice of drawing and not of structure, so the two ways of drawing such a ring
+ * are alike where structures are compared (Clayden, Greeves and Warren, Organic Chemistry, 2nd ed.,
+ * ch. 7). A ring drawn with a circle or with 1½ bonds is `delocal` instead. A ring fused to another
+ * is left out where the drawing leaves one of the two without bonds that alternate (naphthalene
+ * drawn with no double bond on the bond they share).
  */
 export function kekuleRing(sc: MScene, bid: string): boolean {
   let memo = kekuleMemo.get(sc);
@@ -700,9 +702,11 @@ export function kekuleRing(sc: MScene, bid: string): boolean {
   const known = memo.get(bid);
   if (known !== undefined) return known;
   const b = sc.bonds.get(bid);
-  const plainCarbon = (k: string) => { const n = sc.nodes.get(k); return !!n && /^6(?!\d)/.test(n.el) && !n.charge?.value; };
+  // (a neutral nitrogen in such a ring is a pyridine's: it has one double bond and no hydrogen,
+  // so its two drawings are alike as benzene's are; a charged one, or a pyrrole's, never alternates all the way round)
+  const ringAtom = (k: string) => { const n = sc.nodes.get(k); return !!n && /^[67](?!\d)/.test(n.el) && !n.charge?.value; };
   const ring = b && !b.delocal && !b.aromatic && (b.order === 1 || b.order === 2) ? doubleRing(sc, bid) : null;
-  const out = !!ring && ring.length === 6 && ring.every(plainCarbon) && alternating(sc, ring);
+  const out = !!ring && ring.length === 6 && ring.every(ringAtom) && alternating(sc, ring);
   memo.set(bid, out);
   return out;
 }
