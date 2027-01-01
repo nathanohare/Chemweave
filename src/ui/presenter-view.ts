@@ -5,6 +5,7 @@
 // The keys are the slide show's: → ↓ Space Enter Page Down N for next, ← ↑ Backspace Page Up P
 // for back, a number then Enter to jump, B and W for a black or white screen, Esc to end.
 
+import { slideLabels } from '../deck/behind';
 import { showNotesIn } from '../deck/notes-look';
 import { isTauri } from '@tauri-apps/api/core';
 import { firstSlideNumber, type Deck } from '../deck/deck';
@@ -557,7 +558,7 @@ export class PresenterView {
       ctx.fillText(this.noEnd ? 'Last slide' : 'End of slide show', 12, 24);
       return;
     }
-    this.nextPicture = labelledPaint(() => d.slides[i] && d.docOf(i), () => paintSlide(c, w, h, window.devicePixelRatio || 1, d.page(i, Math.max(0, nextKey)), d.docOf(i), '#111317'));
+    this.nextPicture = labelledPaint(() => slideLabels(d, i), () => paintSlide(c, w, h, window.devicePixelRatio || 1, d.page(i, Math.max(0, nextKey)), d.docOf(i), '#111317'));
     this.nextPicture();
   }
 
