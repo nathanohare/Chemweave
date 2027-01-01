@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 //
-// Excel files of the older list (coordinators #2993): rows shown on a sheet whose other rows are hidden, and two
-// ChemDraw objects whose short prints are the same. The files are built here record by record as [MS-XLS] lays them
-// out (DEFAULTROWHEIGHT, ROW), and the drawings are made in the test; no chemistry value is asserted.
+// Excel files of the older list (coordinators #2993): rows shown on a sheet whose other rows are hidden. The files are
+// built here record by record as [MS-XLS] lays them out (DEFAULTROWHEIGHT, ROW); no chemistry value is asserted.
 import { describe, expect, it } from 'vitest';
 import { strFromU8, unzipSync } from 'fflate';
 import { readXls } from '../src/io/xls';
@@ -39,9 +38,18 @@ describe('An .xls sheet whose rows are hidden unless the file lists them', () =>
     const xml = strFromU8(unzipSync(await writeXlsx(book, deps))['xl/worksheets/sheet1.xml']);
     expect(xml).toContain('zeroHeight="1"');
     for (const r of [1, 2, 3, 4, 5, 6]) expect(xml).toContain(`<row r="${r}"`);
-    // (and reading that file again shows them as well)
+    // (and the .xlsx reader keeps it too, so a second save still lists them)
     const again = (await readXlsx(await writeXlsx(book, deps))).book;
     expect([...again.sheet.hiddenRows.keys()]).toEqual([]);
+    const twice = strFromU8(unzipSync(await writeXlsx(again, deps))['xl/worksheets/sheet1.xml']);
+    for (const r of [1, 2, 3, 4, 5, 6]) expect(twice).toContain(`<row r="${r}"`);
+  });
+
+  it('lists them where they are after rows are put in above them', async () => {
+    const { book } = readXls(one([...DEFAULTROWHEIGHT_ZERO, ...Array.from({ length: 6 }, (_, r) => ROW(r)).flat(), ...NUMBER(0, 0, 7)]));
+    book.edit('Insert Rows', () => book.sheet.insertRows(0, 3));
+    const xml = strFromU8(unzipSync(await writeXlsx(book, deps))['xl/worksheets/sheet1.xml']);
+    expect(xml).toContain('<row r="9"');
   });
 
   it('still hides the rows the file leaves out between the ones it lists', async () => {

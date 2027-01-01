@@ -3544,14 +3544,16 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       if (s.fileRowHeight?.zero) {
         let last = -1;
         for (const r of listed) if (r > last) last = r;
-        // (the rows shown there are kept, so that one holding nothing is listed again when this is saved)
-        if (last >= 0) s.fileRowHeight = { ...s.fileRowHeight, shownTo: last };
         // budget: a row past Excel's last one isn't listed (above)
         // budget: two whole sheets of rows in a workbook (unlistedInBook)
+        let all = true;
         for (let r = 0; r <= last; r++) if (!listed.has(r)) {
-          if (unlistedInBook-- <= 0) { notKept.add('hidden rows of some sheets (shown here)'); break; }
+          if (unlistedInBook-- <= 0) { notKept.add('hidden rows of some sheets (shown here)'); all = false; break; }
           s.setRowHidden(r, true);
         }
+        // (the rows shown there are kept, so that one holding nothing is listed again when this is saved;
+        // only where every row between was hidden, so that saving lists no more rows than were read here)
+        if (last >= 0 && all) s.fileRowHeight = { ...s.fileRowHeight, shownTo: last };
       }
 
       // which groups of the outline are folded

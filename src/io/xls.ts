@@ -986,10 +986,12 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
       if (s.fileRowHeight?.zero) {
         let last = -1;
         for (const r of listed) if (r > last) last = r;
-        // (the rows shown there are kept, so that one holding nothing is listed again when this is saved)
-        if (last >= 0) s.fileRowHeight = { ...s.fileRowHeight, shownTo: last };
         // budget: a record's row is at most 65,535, and MAX_ROWS rows are hidden so in all the sheets together
-        for (let r = 0; r <= last && unlistedLeft > 0; r++) if (!listed.has(r)) { s.setRowHidden(r, true); unlistedLeft--; }
+        let all = true;
+        for (let r = 0; r <= last; r++) if (!listed.has(r)) { if (unlistedLeft <= 0) { all = false; break; } s.setRowHidden(r, true); unlistedLeft--; }
+        // (the rows shown there are kept, so that one holding nothing is listed again when this is saved;
+        // only where every row between was hidden, so that saving lists no more rows than were read here)
+        if (last >= 0 && all) s.fileRowHeight = { ...s.fileRowHeight, shownTo: last };
       }
       // (the rows the filter hid are its own, as in an .xlsx file: its range is the sheet's _FilterDatabase name, a PtgArea3d)
       if (active) for (const n of nameRecs) {
