@@ -298,12 +298,13 @@ interface NumAxis {
   label(v: number): string;
 }
 
+/** A number format that says something: not General. */
+const saysHow = (f: string | undefined): string | undefined => (f && !/^general$/i.test(f) ? f : undefined);
+
 /**
  * A value axis over the data's range. As in Excel, column, bar and area charts start at zero, and
  * other charts do too unless the numbers sit far from it. Set min, max or step win.
  */
-/** A number format that says something: not General. */
-const saysHow = (f: string | undefined): string | undefined => (f && !/^general$/i.test(f) ? f : undefined);
 export function numAxis(lo: number, hi: number, a: ChartAxis, zero: 'always' | 'auto', want = 5, /** The number format of the cells it shows, for an axis with none of its own. */ linked?: string): NumAxis {
   if (!Number.isFinite(lo) || !Number.isFinite(hi)) { lo = 0; hi = 1; }
   const log = !!a.log;

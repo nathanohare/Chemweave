@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
 import { Workbook } from '../src/sheet/workbook';
 import { chartData, chartFromRange, type Chart, type ChartKind } from '../src/sheet/chart';
+import { groupSeries } from '../src/sheet/dashboard';
 import { drawChart } from '../src/render/chart-draw';
 import { VectorContext } from '../src/render/vector';
 import { chartXml, readChartXml } from '../src/io/xlsx-chart';
@@ -50,11 +51,11 @@ describe('a value axis', () => {
 
 describe('a chart of a Word or PowerPoint file', () => {
   it('shows its axes in the formats the file keeps beside the numbers', async () => {
-    const shown = async (kind: ChartKind): Promise<string[]> => {
-      const box = newChartBox(kind), pkg = new Package(), series = [{ x: '=Sheet1!$A$2:$A$4', y: '=Sheet1!$B$2:$B$4' }];
+    const shown = async (kind: ChartKind, more = {}, percent = '0%'): Promise<string[]> => {
+      const box = newChartBox(kind), pkg = new Package(), series = [{ x: '=Sheet1!$A$2:$A$4', y: '=Sheet1!$B$2:$B$4', ...more }];
       await addChart(pkg, 'word/document.xml', 'word', 1, { ...box, cells: DAYS, chart: { ...box.chart, series } }, 400, 300);
       const files = unzipSync(pkg.build()), name = Object.keys(files).find((n) => /word\/charts\/chart1\.xml$/.test(n))!;
-      const part = strFromU8(files[name]).replace(/(<c:(?:cat|xVal)>.*?<c:formatCode>)General/g, '$1yyyy\\-mm\\-dd').replace(/(<c:(?:val|yVal)>.*?<c:formatCode>)General/g, '$10%');
+      const part = strFromU8(files[name]).replace(/(<c:(?:cat|xVal)>.*?<c:formatCode>)General/g, '$1yyyy\\-mm\\-dd').replace(/(<c:(?:val|yVal)>.*?<c:formatCode>)General/g, (_, a: string) => a + percent);
       files[name] = strToU8(part);
       const got = readChart(new PackageReader(zipSync(files)), 'word/charts/chart1.xml', 400, 300)!.box;
       return wordsOf(got.chart, boxData(got));
@@ -64,6 +65,17 @@ describe('a chart of a Word or PowerPoint file', () => {
       expect(words, kind).toContain('20%');
       expect(words.some((t) => /^2026-01-\d\d$/.test(t)), kind).toBe(true);
     }
+    // (the labels' x values are dates, the y axis is not)
+    expect(await shown('scatter', { labels: true, labelX: true }, 'General')).toContain('0.2');
+  });
+});
+
+describe('a chart whose cells have formats', () => {
+  it('goes by the cells before what a file kept, and counts rows in plain numbers', () => {
+    const { data } = charted(YIELDS, 'column', ['@', '0.00'], (c) => ({ ...c, series: c.series.map((s) => ({ ...s, sourceY: '0%' })) }));
+    expect(data[0].valueFmt).toBe('0.00');
+    expect(groupSeries(data, 'column', 'count')[0].valueFmt).toBeUndefined();
+    expect(groupSeries(data, 'column', 'average')[0].valueFmt).toBe('0.00');
   });
 });
 

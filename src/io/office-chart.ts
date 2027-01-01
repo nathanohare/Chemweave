@@ -544,9 +544,10 @@ function sourceFormats(chart: Chart, doc: Document): void {
     if (f && code && code !== 'General') codes.set(f, code);
   }
   for (const s of chart.series) {
-    const x = codes.get((s.x ?? '').replace(/^=/, '')), code = s.labels && s.labelX ? x : codes.get(s.y.replace(/^=/, ''));
-    if (code) s.sourceFmt = code;
+    const x = codes.get((s.x ?? '').replace(/^=/, '')), y = codes.get(s.y.replace(/^=/, '')), label = s.labels && !s.labelFmt ? (s.labelX ? x : y) : undefined;
+    if (label) s.sourceFmt = label;
     if (x) s.sourceX = x;
+    if (y) s.sourceY = y;
   }
 }
 
