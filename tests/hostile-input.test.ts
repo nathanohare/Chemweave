@@ -50,7 +50,7 @@ const BIBTEX = '@article{doe2020,\n  author = {Doe, Jane and Roe, Richard},\n  t
 const RIS = 'TY  - JOUR\nAU  - Doe, Jane\nAU  - Roe, Richard\nTI  - A Sample Title\nJO  - J. Sample\nPY  - 2020\nVL  - 1\nSP  - 1\nEP  - 2\nER  - \n';
 const CSV = 'name,m/z\nethanol,47.0491\n"a, quoted ""cell"" here",48.0525\n';
 const TSV = 'name\tm/z\nethanol\t47.0491\nmethanol\t33.0335\n';
-const HTML_TABLE = '<table>\n<tr><td>name</td><td>m/z</td></tr>\n<tr><td>ethanol</td><td>47.0491</td></tr>\n</table>';
+const EXCEL_TABLE = '<meta name=ProgId content=Excel.Sheet><style>.xl65 {font-weight:700;} td.xl66 {color:red;}</style><table>\n<tr><td class=xl65>name</td><td class=xl66>m/z</td></tr>\n<tr><td>ethanol</td><td>47.0491</td></tr>\n</table>';
 const PEAKS = '1H NMR (400 MHz, CDCl3) δ 3.69 (q, J = 7.0 Hz, 2H), 1.22 (t, J = 7.0 Hz, 3H). 13C NMR (101 MHz, CDCl3) δ 58.3, 18.4.';
 // an SVG declaring its namespace as an entity, as drawing programs write them (written here by hand)
 const SVG_ENTITIES = '<?xml version="1.0"?>\n<!DOCTYPE svg [\n<!ENTITY ns_svg "http://www.w3.org/2000/svg">\n<!ATTLIST svg id CDATA #IMPLIED>\n]>\n<svg xmlns="&ns_svg;" width="10" height="10">\n<rect width="4" height="2"/>\n<text>&#169; Example Lab</text>\n</svg>\n';
@@ -133,7 +133,7 @@ export const READERS: Reader[] = [
   { entry: 'src/io/table-clip.ts', fn: 'parseTextTable', sample: TSV, grow: rowsOf('\t') },
   // (jsdom's HTML parser takes about 3 s for 2 MB here, all of it before the reader runs, and more on
   // the Checks machines; a browser parses it in a few milliseconds, so the repeats are 300 KB)
-  { entry: 'src/io/table-clip.ts', fn: 'parseHtmlTable', sample: HTML_TABLE, bigBytes: 300_000, nest: (n) => '<table><tr><td>' + '<div>'.repeat(n) + 'x' + '</div>'.repeat(n) + '</td></tr></table>', depth: XML_DEPTH },
+  { entry: 'src/io/table-clip.ts', fn: 'parseHtmlTable', sample: EXCEL_TABLE, bigBytes: 300_000, nest: (n) => '<table><tr><td>' + '<div>'.repeat(n) + 'x' + '</div>'.repeat(n) + '</td></tr></table>', depth: XML_DEPTH },
   // a formula read from a workbook (Excel allows 8,192 characters, so about 4,000 brackets deep)
   { entry: 'src/sheet/formula.ts', fn: 'parseFormula', sample: FORMULA, nest: (n) => '('.repeat(n) + '1' + ')'.repeat(n), depth: 4_000 },
 ];

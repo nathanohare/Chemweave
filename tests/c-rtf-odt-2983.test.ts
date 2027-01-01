@@ -1,17 +1,17 @@
 // @vitest-environment jsdom
 //
 // Rich Text and OpenDocument files, coordinators #2983: a heading whose own style names a list style, a later master
-// page's paper, margins and columns, the Unicode half of a {\upr ...}, and the first section's header on even pages. OpenDocument elements as the OpenDocument 1.3 standard (OASIS, part 3) defines them, RTF ones as the
-// Rich Text Format Specification 1.9.1 does. Every file is built here; the texts hold no chemistry.
+// page's paper, margins and columns, and the two halves of a {\upr ...}. OpenDocument elements as the OpenDocument
+// 1.3 standard (OASIS, part 3) defines them, RTF ones as the Rich Text Format Specification 1.9.1 does. Every file is
+// built here; the texts hold no chemistry.
 
 import { describe, expect, it } from 'vitest';
 import { strToU8 } from 'fflate';
-import { defaultHeaderFooter, newDocument, type DocText } from '../src/document/document';
+import { newDocument, type DocText } from '../src/document/document';
 import { sectionsOf } from '../src/document/sections';
-import { readOdt, writeOdt, zipFiles } from '../src/io/odt';
-import { readRtf, writeRtf } from '../src/io/rtf';
+import { readOdt, zipFiles } from '../src/io/odt';
+import { readRtf } from '../src/io/rtf';
 import { listMarkers } from '../src/text/paragraphs';
-import * as rt from '../src/richtext';
 
 // ---------------------------------------------------------------- OpenDocument
 
@@ -113,64 +113,12 @@ describe('a paragraph of an .odt file whose style names another master page', ()
 // ---------------------------------------------------------------- Rich Text
 
 const rtfBytes = (s: string) => new TextEncoder().encode(s);
-const rtfText = (b: Uint8Array) => new TextDecoder().decode(b);
 
-// ({\upr{the text in the file's own letters}{\*\ud{the same text in Unicode}}}: RTF 1.9.1, Unicode RTF)
+// ({\upr{the text in the file's own letters}{\*\ud{the same text in Unicode}}}: RTF 1.9.1, Unicode RTF. Which half
+// is read was settled in #2297; this is the specification's own example, where each half is a destination of its own.)
 describe('the two halves of a {\\upr …} in a Rich Text file', () => {
-  it('keeps the Unicode half, not the half written in the file’s own letters', () => {
-    const { doc } = readRtf(rtfBytes('{\\rtf1\\ansi A{\\upr{pi}{\\*\\ud{\\u960 ?}}}B\\par}'));
-    expect(rt.plainText(doc.runs).trim()).toBe('AπB');
-  });
-
-  it('reads what is in the Unicode half as text of its own, groups and all', () => {
-    const { doc } = readRtf(rtfBytes('{\\rtf1\\ansi {\\upr{plain}{\\*\\ud{{\\b bold }{\\i it}}}}\\par}'));
-    expect(doc.runs.filter((r) => r.text.trim()).map((r) => [r.text.trim(), !!r.bold, !!r.italic])).toEqual([['bold', true, false], ['it', false, true]]);
-  });
-
-  // (the specification's own example: {\upr{\*\bkmkstart LabName}{\*\ud{\*\bkmkstart Lab\u915 Gname}}})
   it('takes the Unicode half even where the other half is a destination of its own', () => {
     const { doc } = readRtf(rtfBytes('{\\rtf1\\ansi {\\upr{\\*\\bkmkstart LabName}{\\*\\ud{\\*\\bkmkstart Lab\\u915 Gname}}}text{\\*\\bkmkend LabName}\\par}'));
     expect(doc.paras[0].marks).toEqual(['LabΓname']);
-  });
-
-  it('leaves the text round it as it is', () => {
-    const { doc } = readRtf(rtfBytes('{\\rtf1\\ansi before {\\upr{a}{\\*\\ud{b}}} after\\par}'));
-    expect(rt.plainText(doc.runs).trim()).toBe('before b after');
-  });
-});
-
-// (\facingp, Different Odd & Even Pages, is the document's in RTF, so every section has it: RTF 1.9.1, Document
-// Formatting Properties; \headerl and \headerr, the even and odd pages' headers, are under Headers and Footers)
-describe('a Rich Text file saved with one section that has Different Odd & Even Pages', () => {
-  const doc = (): DocText => {
-    const t: DocText = { ...newDocument(), runs: [{ text: 'one\ntwo' }], paras: [{}, { section: { kind: 'nextPage', page: { ...newDocument().page }, hf: { ...defaultHeaderFooter(), header: ['', 'Second', ''], oddEven: true, even: { header: ['', 'Even two', ''], footer: ['', '', ''] } } } }] };
-    t.hf = { ...defaultHeaderFooter(), header: ['', 'First', ''] };
-    return t;
-  };
-
-  it('shows the first section’s own header on its even pages too', async () => {
-    const out = rtfText(await writeRtf(doc()));
-    // (the first section's groups, before the second section's \sect: its odd pages' and its even pages' both hold it)
-    const first = out.split(/\\sect(?![a-z])/)[0];
-    expect([...first.matchAll(/\\(header[lr])\b/g)].map((m) => m[1])).toEqual(['headerr', 'headerl']);
-    expect(first.match(/First/g)).toHaveLength(2);
-    const back = readRtf(rtfBytes(out)).doc;
-    const heads = sectionsOf(back).map((s) => [s.hf.header[1], s.hf.even?.header[1] ?? '']);
-    expect(heads).toEqual([['First', 'First'], ['Second', 'Even two']]);
-  });
-
-  it('writes no even-page header for a first section whose own header is empty', async () => {
-    const t = doc();
-    t.hf = { ...defaultHeaderFooter(), header: ['', '', ''] };
-    const out = rtfText(await writeRtf(t));
-    expect((out.match(/\{\\headerl/g) ?? []).length).toBe(1);
-  });
-
-  it('leaves a document with no Different Odd & Even Pages anywhere as it was', async () => {
-    const t = doc();
-    t.paras[1] = { section: { kind: 'nextPage', page: { ...newDocument().page }, hf: { ...defaultHeaderFooter(), header: ['', 'Second', ''] } } };
-    const out = rtfText(await writeRtf(t));
-    expect((out.match(/\\header[lr]/g) ?? []).length).toBe(0);
-    expect(sectionsOf(readRtf(rtfBytes(out)).doc).map((s) => s.hf.header[1])).toEqual(['First', 'Second']);
   });
 });

@@ -6,6 +6,7 @@
 import { cssLook } from './si-look';
 import { CITE, MENTION, STRUCT, isWritableRef } from '../si/markup';
 import { NOT_TEXT, dropHidden } from '../text/html';
+import { pageOf } from '../text/html-classes';
 
 const esc = (t: string): string => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -29,7 +30,7 @@ type Piece = { k: 'text'; s: string; look: Look } | { k: 'br' } | { k: 'tab'; ce
  * by line breaks, as their text/plain has them.
  */
 function pieces(html: string, cells: boolean, keep: (ref: string) => boolean = () => true, left?: { out: boolean }): Piece[] {
-  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const doc = pageOf(html);
   dropHidden(doc);
   const out: Piece[] = [];
   let startedAt = -1;

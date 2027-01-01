@@ -267,7 +267,7 @@ describe('Slide list ▸ pictures of slides with long backgrounds', () => {
     const doc = new Doc();
     const master = {};
     const stamp = (bg: string) => {
-      const deck = { page: () => ({ size: { w: 960, h: 540 }, master, background: bg }), docOf: () => doc, size: { w: 960, h: 540 }, slides: [{ layout: 'blank' }] };
+      const deck = { page: () => ({ size: { w: 960, h: 540 }, master, background: bg }), docOf: () => doc, size: { w: 960, h: 540 }, slides: [{ layout: 'blank' }], master };
       const fake = { deck, wOf: () => 160, keyW: () => 0 };
       return (SlideList.prototype as unknown as { stampOf(i: number): string }).stampOf.call(fake, 0);
     };
@@ -281,7 +281,7 @@ describe('Slide list ▸ pictures of slides with long backgrounds', () => {
     const doc = new Doc();
     const master = {};
     const own = { kind: 'picture', src: `data:image/png;base64,${'A'.repeat(5000)}` };
-    const deck = { page: () => ({ size: { w: 960, h: 540 }, master, own }), docOf: () => doc, size: { w: 960, h: 540 }, slides: [{ layout: 'blank' }] };
+    const deck = { page: () => ({ size: { w: 960, h: 540 }, master, own }), docOf: () => doc, size: { w: 960, h: 540 }, slides: [{ layout: 'blank' }], master };
     const fake = { deck, wOf: () => 160, keyW: () => 0 };
     const stamp = () => (SlideList.prototype as unknown as { stampOf(i: number): string }).stampOf.call(fake, 0);
     const first = stamp();
