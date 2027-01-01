@@ -43,7 +43,7 @@ export function equivalentCH2(g: JGraph): (c: number) => boolean {
   /** Whether a bond is in a ring of any size (`ring` knows those of up to eight atoms). */
   const inRing = (u: number, v: number): boolean => {
     const seen = new Set([u]), todo = nb[u].filter((x) => x !== v);
-    for (const x of todo) { if (x === v) return true; if (!seen.has(x)) { seen.add(x); todo.push(...nb[x]); } }
+    for (const x of todo) { if (x === v) return true; if (!seen.has(x)) { seen.add(x); for (const y of nb[x]) todo.push(y); } }
     return false;
   };
   // (the d- and f-block alone: a tin, zinc or magnesium alkyl is like any other group)
