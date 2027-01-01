@@ -192,15 +192,21 @@ function capitalFits(id: string, series?: ReadonlySet<string>): boolean {
 
 /** What is numbered or measured with a number and a capital letter and is no compound: "Method (2A)", "Current density (5A)", "Zeolite (4A)", "aromatic carbons (2C)". */
 const NO_COMPOUND = /(?:^|[^A-Za-z])(?:sieves?|zeolites?|methods?|procedures?|protocols?|schemes?|tables?|figures?|routes?|entry|entries|peaks?|groups?|fractions?|buffers?|steps?|paths?|pathways?|conditions?|batch(?:es)?|samples?|runs?|lanes?|parts?|panels?|sections?|cycles?|phases?|current|density|electrolysis|amperes?|carbons?|protons?|hydrogens?|(?:Ar|Ph)?(?:CH[₂₃23]?|NH[₂2]?|OH))$/i;
-/** Whether what is before an ID in parentheses can be a name: before one with capitals, no NMR data ("δ 128.5 (2C)") and nothing of NO_COMPOUND. */
+/** What a low-resolution mass spectrum, a UV–vis spectrum or a purity begins with: no field holds them, and they end the value before them. */
+const OTHER_DATA = rx('(?:(?:LR|(?:GC|LC|ESI|EI|CI|APCI|FAB|MALDI)(?:-TOF)?[-/]?)-?)?MS(?=\\s*(?:\\(|:|=|m/z|\\[))|UV(?:[-–/ ]?[Vv]is)?(?=\\s*(?:\\(|:|λ))|(?:HPLC\\s)?[Pp]urity(?=\\s*[(:=]|\\s(?:by|>|\\d))', '',
+  (m, t) => /(?:^|[.;,]\s{0,3})$/.test(t.slice(Math.max(0, m.index - 4), m.index)));
+/** "Synthesis of 4-methylbiphenyl (2)", "2.1 Preparation of …": the words before the compound's name. */
+const MAKING = rx('^(?:\\d+(?:\\.\\d+)*\\.?\\s+)?(?:synthesis|preparation)\\s+of\\s+(?=\\S)', 'i');
+const withoutMaking = (text: string): string => text.slice(match(MAKING, text)?.end ?? 0);
+/** Whether what is before an ID in parentheses can be a name: no mass spectrum ("m/z 168 (100), 115 (10)"); before one with capitals, no NMR data ("δ 128.5 (2C)") and nothing of NO_COMPOUND. */
 function nameFits(name: string, id: string): boolean {
-  if (!looksLikeName(name)) return false;
+  if (!looksLikeName(name) || /m\/z/i.test(name) || match(OTHER_DATA, name)) return false;
   return !CAPITALS.test(id) || (/\p{L}{3}/u.test(name) && !/\b(?:NMR|MHz|ppm)\b|δ|(?:^|[\s,;(–−-])\d+(?:\.\d+)?$/i.test(name) && !NO_COMPOUND.test(name));
 }
 
-/** [name, ID] of a paragraph that is a compound's heading ("1-Phenylethan-1-ol (2a)." → ["1-Phenylethan-1-ol", "2a"]; "Compound 3b" → ["", "3b"]); `series`: the capitalSeries of the compounds before it. */
+/** [name, ID] of a paragraph that is a compound's heading ("1-Phenylethan-1-ol (2a)." → ["1-Phenylethan-1-ol", "2a"]; "Compound 3b" → ["", "3b"]; "Synthesis of phenol (2)" → ["phenol", "2"]); `series`: the capitalSeries of the compounds before it. */
 export function compoundHeading(textIn: string, series?: ReadonlySet<string>): [string, string] | null {
-  const text = cleanSpace(textIn);
+  const text = withoutMaking(cleanSpace(textIn));
   let m = match(COMPOUND_WORD, text);
   if (m) return ['', m.group('id')!];
   m = match(HEAD, text);
@@ -312,7 +318,7 @@ const METHOD_FIRST = '\\s?(?:\\([^()[\\]%:\\/]{0,40}(?:HPLC|UPLC|SFC|GC|NMR)[^()
 export const KEYS: [string, RegExp][] = [
   ['nmr', NMR_HEAD],
   ['hrms', rx('\\b(?:HRMS|HR-?MS|HR\\s?-?(?:ESI|EI|APCI|CI|FAB|MALDI)\\s?-?(?:TOF\\s?-?)?MS|(?:ESI|EI|APCI)-?HRMS)\\b')],
-  ['ir', rx('\\b(?:FT-?)?IR\\b(?=\\s*[(:ν=]|\\s*\\(|\\s+\\d|\\s*ν)')],
+  ['ir', rx('\\b(?:FT-?)?IR\\b(?=\\s*[(:ν=]|\\s*\\(|\\s+\\d|\\s*ν)|ν\u0303?\\s?_?\\{?max\\}?(?=\\s*[(/:=])')],
   ['rf', rx('\\bR\\s?f\\b(?=\\s*[=:(]|\\s+\\d|\\s*\\()')],
   ['mp', rx('(?:m\\.\\s?p\\.|mp|Mp|M\\.p\\.|[Mm]elting\\s+point)(?=\\s*[=:(<>≤≥]|\\s+\\d|\\s*[–−-])', '', notFollowing(WORD_POINT))],
   ['rotation', rx('\\[\\s*[αa]\\s*\\]')],
@@ -1047,9 +1053,14 @@ function saysLabeled(name: string, line: string): (isotope: string) => boolean {
   return (isotope) => named.has(isotope);
 }
 
+/** An IR line with its wavenumber sign and unit written plainly: "ν̃" and "ṽ" as ν, and no "cm−1" in the brackets or after a slash, "IR (KBr, cm−1)", "νmax/cm−1", "νmax (film)/cm−1". */
+const plainWavenumbers = (text: string): string => text.replace(/[ν𝜈v]\u0303|ṽ/gu, 'ν')
+  .replace(/^([^()]{0,30})\(\s?cm\s?[-−–⁻]\s?[¹1]\s?\)/, '$1').replace(/^([^()]{0,30}\([^()]{1,24}?)[,;]?\s?cm\s?[-−–⁻]\s?[¹1]\s?\)/, '$1)')
+  .replace(/^([^/]{0,60}?)\s?\/\s?\(?cm\s?[-−–⁻]\s?[¹1]\)?/, '$1');
+
 export function parseIr(textIn: string): Values {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
-  const text = oneSpace(textIn);
+  const text = plainWavenumbers(oneSpace(textIn));
   const head = search(KEY.get('ir')!, text);
   let rest = head ? text.slice(head.end) : text;
   const value: Values = {};
@@ -1403,10 +1414,15 @@ function columnIn(text: string): { name: string; end: number } | null {
   return null;
 }
 const COLUMN_NEXT = /^\s?(?:chiral(?:pak|cel)|lux|whelk|cyclobond)/i;
+const SOLVENT = '(?:n-?|i-?|iso-?|[Ii]so|t-?|tert-?|2-|1-|cyclo)?(?:[Hh]exanes?|[Hh]ex|[Hh]eptanes?|[Hh]ept|[Pp]entanes?|PrOH|[Pp]ropanol|IPA|BuOH|[Bb]utanol|EtOH|[Ee]thanol|MeOH|[Mm]ethanol|EtOAc|MeCN|CH3CN|ACN|[Aa]cetonitrile|CO[2₂]|CH[2₂]Cl[2₂]|DCM|[Dd]ichloromethane|CHCl[3₃]|[Cc]hloroform|MTBE|TBME|MTB|THF|Et[2₂]O|[Dd]ioxane|[Aa]cetone|[Tt]oluene|PhMe|[Ww]ater|H[2₂]O|[Bb]uffer|DEA|TEA|TFA|AcOH|HCOOH|HCO2H|Et[23]N|Et[2₂]NH|[Dd]iethylamine|[Tt]riethylamine|[Pp]etroleum\\s+ether)';
 const ELUENT = rx('\\d+(?:\\.\\d+)?\\s*%\\s*[A-Za-z][\\w-]*(?:\\s*(?:,|/|in)\\s*(?:\\d+(?:\\.\\d+)?\\s*%\\s*)?(?!flow\\b)[nA-Za-z][\\w-]*'
   // ("and" only before another solvent or additive, not "5% iPrOH and 95% major")
-  + '|\\s*(?:\\band|&)\\s*\\d+(?:\\.\\d+)?\\s*%\\s*(?:aq\\.?\\s*)?(?:n-?|i-?|iso-?|[Ii]so|t-?|tert-?|2-|1-|cyclo)?(?:[Hh]exanes?|[Hh]ex|[Hh]eptanes?|[Hh]ept|[Pp]entanes?|PrOH|[Pp]ropanol|IPA|BuOH|[Bb]utanol|EtOH|[Ee]thanol|MeOH|[Mm]ethanol|EtOAc|MeCN|CH3CN|ACN|[Aa]cetonitrile|CO[2₂]|CH[2₂]Cl[2₂]|DCM|[Dd]ichloromethane|CHCl[3₃]|[Cc]hloroform|MTBE|TBME|MTB|THF|Et[2₂]O|[Dd]ioxane|[Aa]cetone|[Tt]oluene|PhMe|[Ww]ater|H[2₂]O|[Bb]uffer|DEA|TEA|TFA|AcOH|HCOOH|HCO2H|Et[23]N|Et[2₂]NH|[Dd]iethylamine|[Tt]riethylamine|[Pp]etroleum\\s+ether)(?![\\w-])'
+  + '|\\s*(?:\\band|&)\\s*\\d+(?:\\.\\d+)?\\s*%\\s*(?:aq\\.?\\s*)?' + SOLVENT + '(?![\\w-])'
   + '|\\s*(?:\\band|&)\\s*(?:(?:n-|iso-?)?(?:hexanes?|heptanes?|pentane|octane)|cyclohexane|CO2|CO₂|(?:pet(?:roleum)?\\.?\\s)ether|light\\s(?:petroleum|petrol)|[in]-?PrOH|EtOH|MeOH|MeCN|CH3CN|EtOAc|DCM|CH2Cl2|CHCl3|THF|water|H2O|H₂O|ethanol|methanol|isopropanol|(?:2-)?propanol|acetonitrile)(?![\\w-]))*');
+
+/** An eluent written as solvents and their ratio: "hexane/i-PrOH = 95/5", "hexanes:iPrOH (95:5)", "95:5 hexanes/iPrOH". */
+const MIXED = `${SOLVENT}(?:\\s?[/:–-]\\s?${SOLVENT}){1,3}(?![\\w-])`, PARTS = '\\d{1,3}(?:\\.\\d{1,2})?(?:\\s?[:/]\\s?\\d{1,3}(?:\\.\\d{1,2})?){1,3}(?![\\d.]*\\d)';
+const ELUENT_RATIO = rx(`${MIXED}(?:\\s?\\(\\s?${PARTS}\\s?\\)|\\s?[=:,]?\\s?${PARTS})|${PARTS}\\s${MIXED}`, '', notFollowing(WORD_POINT));
 
 /** An er written after its ratio: "97:3 er", "97:3 e.r.". */
 const RATIO_ER = rx('(?P<v>(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?\\s?:\\s?\\d{1,3}(?:\\.\\d{1,3})?)\\s?(?:er\\b|e\\.\\s?r\\.)', '', ownEr, false);
@@ -1494,14 +1510,16 @@ export function parseEe(textIn: string): Values {
   // (a percentage of ee, de or yield is no eluent's: "99% ee, er (97:3)")
   const elu = search(ELUENT, (col ? text.slice(col.end) : text).replace(/\d{1,3}(?:\.\d{1,3})?\s?%\s?(?:[ed][er]|rr|yield|isolated|overall|crude|recover(?:y|ed)|major|minor|purity|pure|conversion|before|prior|after|and)(?![\w-])/gi, (p) => ' '.repeat(p.length)));
   if (elu) value.eluent = strip(elu[0]);
+  // (only beside a method or a column: a purification's eluent is not the ee's)
+  else if (method || col || short) { const mixed = search(ELUENT_RATIO, text); if (mixed) value.eluent = strip(mixed[0]); }
   const flow = search(rx('(\\d+(?:\\.\\d+)?)\\s*mL\\s*/\\s*min'), text);
   if (flow) value.flow = flow.group(1);
   const nm = search(rx('(?:λ\\s*=?\\s*)?(\\d{3})\\s*nm\\b'), text);
   if (nm) value.wavelength = nm.group(1);
   const tmaj = search(rx('t\\s?_?\\{?R\\}?\\s*\\(?\\s*maj(?:or)?\\s*\\)?\\s*[=:]?\\s*(?P<v>\\d+(?:\\.\\d+)?)', 'i'), text)
-    ?? search(rx('(?P<v>\\d+(?:\\.\\d+)?)\\s*min\\s*\\(\\s*maj', 'i'), text);
+    ?? search(rx('(?P<v>\\d+(?:\\.\\d+)?)\\s*min\\s*\\(\\s*maj', 'i'), text) ?? search(rx('\\bt\\s?_?[({]?maj(?:or)?[)}]?\\s*[=:]\\s*(?P<v>\\d+(?:\\.\\d+)?)', 'i'), text);
   const tmin = search(rx('t\\s?_?\\{?R\\}?\\s*\\(?\\s*min(?:or)?\\s*\\)?\\s*[=:]?\\s*(?P<v>\\d+(?:\\.\\d+)?)', 'i'), text)
-    ?? search(rx('(?P<v>\\d+(?:\\.\\d+)?)\\s*min\\s*\\(\\s*min', 'i'), text);
+    ?? search(rx('(?P<v>\\d+(?:\\.\\d+)?)\\s*min\\s*\\(\\s*min', 'i'), text) ?? search(rx('\\bt\\s?_?[({]?min(?:or)?[)}]?\\s*[=:]\\s*(?P<v>\\d+(?:\\.\\d+)?)', 'i'), text);
   if (tmaj) value.t_major = tmaj.group('v');
   if (tmin) value.t_minor = tmin.group('v');
   return value.value || value.t_major ? value : {};
@@ -1794,6 +1812,7 @@ export function itemSpans(textIn: string): [string, number, number][] {
   const text = selectivityText(plainNmrHeadings(textIn));
   const starts: [number, string][] = [];
   for (const [kind, pattern] of KEYS) for (const m of finditer(pattern, text)) starts.push([kind === 'ee' ? eeStart(text, m.index) : m.index, kind]);
+  for (const m of finditer(OTHER_DATA, text)) starts.push([m.index, 'other']);
   starts.sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
   // How deep in parentheses each character is: a value inside parentheses belongs to what they follow.
   let depth = 0;
@@ -1808,7 +1827,12 @@ export function itemSpans(textIn: string): [string, number, number][] {
   for (const [pos, kind] of starts) {
     if (depths[pos] > 0) continue;
     if (merged.length && pos - merged[merged.length - 1][0] < 3) continue;
-    if (merged.length && kind === 'ee' && merged[merged.length - 1][1] === 'ee') continue;
+    const before = merged[merged.length - 1];
+    if (before && kind === 'ee' && before[1] === 'ee') continue;
+    // (a mass or UV spectrum after an NMR report or IR bands is no part of them; elsewhere the value before it says what to do with it)
+    if (kind === 'other' && !(before && ['nmr', 'ir', 'other'].includes(before[1]))) continue;
+    // (the method of "Purity by HPLC: 99%", and the "νmax" of "IR (neat): νmax 3028")
+    if (before && ((kind === 'ee' && before[1] === 'other' && /^(?:HPLC\s)?purity[^.;:]*$/i.test(text.slice(before[0], pos))) || (kind === 'ir' && before[1] === 'ir' && text[pos] === 'ν'))) continue;
     merged.push([pos, kind]);
   }
   return merged.map(([pos, kind], i) => [kind, pos, i + 1 < merged.length ? merged[i + 1][0] : text.length]);
@@ -2308,6 +2332,8 @@ interface Block {
   headingPara: Para | null;
   paras: Para[];
   objects: DocObject[];
+  /** Whether the first of `paras` is the rest of the heading's own paragraph. */
+  runIn?: boolean;
 }
 
 const NUCLEUS = /^(?:[123]H|1[01]B|13C|1[45]N|17O|19F|31P|33S|45Sc|6[35]Cu|133Cs)$/;
@@ -2407,7 +2433,7 @@ export function analyse(paras: Para[]): ImportPlan {
       } else if (!sectionForCompounds) sectionForCompounds = lastHeading;
       if (kind === 'compound') { lastHeading = ''; for (const n of capitalSeries([head[1]])) series.add(n); }
       const blk: Block = { kind: kind as Block['kind'], head, headingPara: p, paras: [], objects: [...p.objects] };
-      if (rest) blk.paras.push(rest);
+      if (rest) { blk.paras.push(rest); blk.runIn = true; }
       blocks.push(blk);
       continue;
     }
@@ -2420,8 +2446,12 @@ export function analyse(paras: Para[]): ImportPlan {
     pushAll(last().objects, p.objects);
   }
   plan.section_name = sectionForCompounds;
+  // ("Synthesis of phenol (2)" is text where the SI has a heading "Phenol (2)" too, which the data are under)
+  const making = (b: Block): boolean => !!b.headingPara && !!match(MAKING, cleanSpace(paraText(b.headingPara)));
+  const named = new Set(blocks.filter((b) => b.kind === 'compound' && !making(b)).map((b) => b.head[1]));
+  for (const b of blocks) if (b.kind === 'compound' && named.has(b.head[1]) && making(b)) { b.kind = 'other'; if (b.runIn) b.paras.shift(); }
   const seenIds = new Map<string, number>();
-  const compounds = blocks.filter((b) => b.kind === 'compound'), ids = ownIds(compounds.map((b) => [b.head[0], b.head[1], b.headingPara ? paraText(b.headingPara) : ''] as const));
+  const compounds = blocks.filter((b) => b.kind === 'compound'), ids = ownIds(compounds.map((b) => [b.head[0], b.head[1], b.headingPara ? withoutMaking(cleanSpace(paraText(b.headingPara))) : ''] as const));
   const idOf = new Map(compounds.map((b, k) => [b, ids[k]]));
   let gpCount = 0;
   for (const blk of blocks) {

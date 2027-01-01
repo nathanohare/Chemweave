@@ -1,0 +1,99 @@
+// Import SI on compound paragraphs as papers print them. The values are made up for the test
+// and only read back (no source needed: read as printed).
+import { describe, expect, it } from 'vitest';
+import { parseMarkup } from '../src/si/markup';
+import { readPeaks } from '../src/si/nmr';
+import * as I from '../src/si/si-import';
+import * as Rd from '../src/si/si-import-read';
+
+const para = (markup: string): Rd.Para => ({ ...Rd.newPara(Rd.mergeRuns(parseMarkup(markup)[0]?.runs ?? [])) });
+const read = (...lines: string[]): I.ImportPlan => I.analyse(lines.map(para));
+const H = '1H NMR (400 MHz, CDCl3) δ 7.40 (m, 5H), 2.10 (s, 3H).', C = '13C NMR (101 MHz, CDCl3) δ 140.1, 128.5, 21.0.';
+const one = (data: string): I.ImportedCompound => read(`**Toluene (1).** White solid. ${data}`).compounds[0];
+const ids = (plan: I.ImportPlan): [string, string][] => plan.compounds.map((c) => [c.cid, c.name]);
+const reports = (c: I.ImportedCompound): string[] => (c.values.nmr ?? []).map((r: { text: string }) => r.text);
+
+describe('mass spectra, UV spectra and purities', () => {
+  it('end the NMR report before them and are kept as text', () => {
+    for (const t of ['MS (ESI+): m/z 185.1 [M+H]+.', 'LRMS (EI) m/z 168 (M+), 153, 115.', 'GC-MS (EI): m/z 168 (100), 153.', 'MS m/z (EI) 168 (100), 153.', 'ESI-MS: m/z 185.1 [M+H]+.', 'LC/MS (ESI): 185.1.', 'UV/Vis (CH2Cl2): λmax = 254, 310 nm.', 'UV-vis (MeCN) λmax 257 nm.', 'HPLC purity: 98.5%.', 'Purity by HPLC: 99.1% (254 nm).']) {
+      const c = one(`${C} ${t}`);
+      expect(reports(c), t).toEqual([C]);
+      expect(c.unrecognised, t).toEqual([t]);
+    }
+  });
+  it('end the bands of an IR spectrum', () => {
+    const c = one('IR (ATR): 3030, 1600, 750 cm−1. MS (ESI): 185.1.');
+    expect([c.values.ir, c.unrecognised]).toEqual([{ method: 'ATR', bands: '3030, 1600, 750' }, ['MS (ESI): 185.1.']]);
+  });
+  it('leave an HRMS line and a procedure as they were', () => {
+    expect(one(`${C} HRMS (ESI) m/z: [M+H]+ calcd for C7H9 93.0699; found 93.0697.`).values.hrms.found).toBe('93.0697');
+    const c = read('**Toluene (1).** The mixture was stirred until GC-MS (EI) showed full conversion, MS (4 Å, 1 g) was added, and it was filtered.', C).compounds[0];
+    expect([c.procedure.endsWith('filtered.'), reports(c)]).toEqual([true, [C]]);
+  });
+});
+
+describe('a mass spectrum on a line of its own', () => {
+  it('that ends in a number in brackets is no compound', () => {
+    for (const t of ['MS (EI, 70 eV): m/z (%) 168 (M+, 100), 153 (25), 115 (10).', 'LRMS (EI): 168 (100), 153 (25), 115 (10).', '**GC-MS** (EI): m/z (%) = 168 (100) [M]+, 153 (25), 115 (10).', 'EI-MS m/z 168 (100), 115 (10)']) {
+      const plan = read(`**Toluene (1).** White solid. ${H}`, t, C);
+      expect(ids(plan), t).toEqual([['1', 'Toluene']]);
+      expect(reports(plan.compounds[0]), t).toEqual([H, C]);
+      expect(plan.compounds[0].unrecognised.join(' '), t).toContain('115 (10)');
+    }
+  });
+});
+
+describe('“Synthesis of …” headings', () => {
+  const body = ['To a flask was added 1 (10 mg). The mixture was stirred.', `Yellow oil (20 mg, 50%). ${H}`];
+  it('start a compound', () => {
+    for (const [t, name] of [['Synthesis of 4-methylbiphenyl (2)', '4-methylbiphenyl'], ['Preparation of 4-Methylbiphenyl (2).', '4-Methylbiphenyl'], ['2.1. Synthesis of 4-methylbiphenyl (2)', '4-methylbiphenyl'], ['Synthesis of compound 2', '']]) {
+      const plan = read(`**Toluene (1).** White solid. ${C}`, `**${t}**`, ...body);
+      expect(ids(plan), t).toEqual([['1', 'Toluene'], ['2', name]]);
+      expect([plan.compounds[1].values.yield?.percent, reports(plan.compounds[1])], t).toEqual(['50', [H]]);
+    }
+  });
+  it('are text where the compound has its own heading, with nothing lost or twice', () => {
+    for (const lines of [['**Synthesis of 4-methylbiphenyl (2)**', body[0]], [`**Synthesis of 4-methylbiphenyl (2).** ${body[0]}`]]) {
+      const plan = read(...lines, '**4-Methylbiphenyl (2).** ' + body[1]);
+      expect(ids(plan)).toEqual([['2', '4-Methylbiphenyl']]);
+      expect([plan.compounds[0].keep, plan.other.map(Rd.paraText).join(' ')]).toEqual([true, `Synthesis of 4-methylbiphenyl (2)${lines.length > 1 ? '' : '.'} ${body[0]}`]);
+    }
+  });
+  it('of a group of compounds stay section headings', () => {
+    for (const t of ['Synthesis of starting materials', 'Synthesis of the ligands (Table 2)', 'Synthesis of 2-aryl ketones from aldehydes (2)']) expect(read(`**${t}**`, body[0]).compounds, t).toEqual([]);
+  });
+});
+
+describe('IR lines', () => {
+  it('with ν̃ or ṽ, and with cm−1 in the brackets or after a slash', () => {
+    for (const t of ['IR (film): ν̃ = 3030, 1600, 750 cm−1.', 'IR (film): ṽ 3030, 1600, 750 cm−1.', 'IR (film) ν̃max/cm−1 3030, 1600, 750.', 'IR (film, cm−1) 3030, 1600, 750.', 'IR (film, cm-1): νmax 3030, 1600, 750.', 'νmax (film)/cm−1 3030, 1600, 750.', 'νmax (film) 3030, 1600, 750 cm−1.']) {
+      const c = one(`${t} ${C}`);
+      expect([c.values.ir, c.unrecognised, reports(c)], t).toEqual([{ method: 'film', bands: '3030, 1600, 750' }, [], [C]]);
+    }
+    expect(one(`IR (cm−1) 3030, 1600, 750. ${C}`).values.ir).toEqual({ bands: '3030, 1600, 750' });
+  });
+});
+
+describe('the HPLC line of an ee', () => {
+  it('keeps an eluent written as a ratio of solvents', () => {
+    for (const e of ['hexane/i-PrOH = 95/5', 'hexane:i-PrOH = 90:10', 'n-hexane/2-propanol 90/10', 'hexanes:iPrOH (95:5)', '95:5 hexanes/iPrOH', 'hexane/EtOH/DEA = 90/10/0.1', 'hexane/isopropanol, 80/20']) expect(one(`HPLC (Chiralcel OD-H, ${e}, 1.0 mL/min, 210 nm): tR (major) = 10.5 min, tR (minor) = 8.7 min, 90% ee.`).values.ee, e)
+      .toEqual({ value: '90% ee', method: 'HPLC', column: 'Chiralcel OD-H', eluent: e, flow: '1.0', wavelength: '210', t_major: '10.5', t_minor: '8.7' });
+    expect(one('SFC (Chiralpak IA, CO2/MeOH = 95:5, 3.0 mL/min, 220 nm): 90% ee.').values.ee.eluent).toBe('CO2/MeOH = 95:5');
+  });
+  it('takes no other ratio for the eluent', () => {
+    for (const t of ['HPLC (Chiralcel OD-H, 1.0 mL/min): S/R = 97:3 er.', 'HPLC (Chiralcel OD-H): er 97:3.', 'HPLC (Chiralcel OD-H): major/minor = 97/3, 94% ee.']) expect(one(t).values.ee.eluent, t).toBeUndefined();
+  });
+  it('reads “tmajor = 10.1 min, tminor = 12.2 min”', () => {
+    for (const t of ['tmajor = 10.1 min, tminor = 12.2 min', 't_major = 10.1 min, t_minor = 12.2 min', 't(major) = 10.1 min, t(minor) = 12.2 min']) { const { ee } = one(`HPLC (Chiralpak AD-H, 5% iPrOH/hexanes, 1.0 mL/min): ${t}, 90% ee.`).values; expect([ee.t_major, ee.t_minor], t).toEqual(['10.1', '12.2']); }
+  });
+});
+
+describe('the NMR check', () => {
+  it('takes no count of a note after the list for a peak', () => {
+    const shifts = (t: string): number[] => readPeaks(t).peaks.map((p) => p.shift);
+    for (const t of ['12 of 13 carbons observed.', '2 quaternary carbons missing due to overlap.']) expect(shifts(`${C} ${t}`), t).toEqual([140.1, 128.5, 21]);
+    for (const t of ['1 exchangeable proton was not observed.', '2 OH not observed.']) expect(shifts(`${H} ${t}`), t).toEqual([7.4, 2.1]);
+    expect(shifts('13C NMR (101 MHz, CDCl3) δ 171, 128, 21 (CH3), 14.')).toEqual([171, 128, 21, 14]);
+    expect(shifts('1H NMR (400 MHz, CDCl3) δ 7 (m, 5H), 2 broad s, 1 (s, 3H).')).toEqual([7, 2, 1]);
+  });
+});
