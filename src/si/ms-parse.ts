@@ -783,7 +783,8 @@ function lineOver(above: Row | undefined, c: Line): string {
 export function withWordsOver(over: string, title: string, under = ''): string {
   if (!['yield', 'yield_nmr', 'ee', 'er', 'dr'].includes(headerField(title))) return title;
   if (/quantum/i.test(over)) return `Quantum ${title}`;
-  return [over, under].some((x) => NOT_THE_PRODUCTS.test(x) || LEFT_OVER.test(x)) || /^substrate$/i.test(over) ? `${title} (recovered)` : title;
+  // (a first cell "45 (50 SM)" is a value, and none of the heading)
+  return [over, /^\W?\d/.test(under) ? '' : under].some((x) => NOT_THE_PRODUCTS.test(x) || LEFT_OVER.test(x)) || /^substrate$/i.test(over) ? `${title} (recovered)` : title;
 }
 export function findTables(lines: Line[]): Table[] {
   const tables: Table[] = [];
@@ -959,9 +960,11 @@ export function rowFields(cells: Record<string, string>): Values {
     }
     // ("85 (97)" and "85/97" under "Yield (ee) (%)": the ee beside the yield)
     if (f === 'yield' && !second && YIELD_AND_EE.test(headerText(k))) {
-      const own = BRACKETED_EE.exec(vv.trim());
+      // (only after one yield: of "45 (96) / 40 (92)" the second is another product's)
+      const last = BRACKETED_EE.exec(vv.trim());
+      const own = last && ONE_YIELD.test(vv.trim().slice(0, last.index).trim().replace(/%[a-h]$/, '%')) ? last : null;
       const [a, b] = own ? [vv.trim().slice(0, own.index).trim(), ''] : twoYields(vv);
-      const ee = own ? own[1] + (own[2] && '−') + own[3].replace(',', '.') : /^[<>≥≤]?\s?\d{1,3}(?:\.\d{1,2})?/.exec(b)?.[0].replace(/\s+/g, '');
+      const ee = own ? own[1] + (own[2] && '−') + own[3].replace(',', '.') : /^[<>≥≤]?\s?\d{1,3}(?:\.\d{1,2})?/.exec(a ? b : '')?.[0].replace(/\s+/g, '');
       // (two such columns, "Yield (ee) (%)" of two methods: the yield kept is the last one's, so neither ee is)
       if ('yield' in parsed) delete parsed.ee;
       else if (ee && Number(ee.replace(/^\D+/, '')) <= 100 && !('ee' in parsed)) parsed.ee = ee;

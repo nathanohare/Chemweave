@@ -72,5 +72,8 @@ describe('a column of yields and ee', () => {
     expect(read(['Product', 'Yield (ee) (%)a', 'Yield (ee) (%)b'], ['3a', '85 (97)', '60 (20)'])).toEqual([{ ids: ['3a'], yield: '60' }]);
 for (const [cell, y, ee] of [['quant. (-96)', 'quant.', '−96'], ['quant. (98,5)', 'quant.', '98.5'], ['85 (97% ee)', '85', '97'], ['85 (−97)', '85', '−97'], ['85 (>99% ee)', '85', '>99']]) expect(read(['Entry', 'Product', 'Yield (ee) (%)'], ['1', '3a', cell]), cell).toEqual([{ ids: ['3a'], yield: y, ee }]);
     expect(read(['Entry', 'Product', 'Yield (%)'], ['1', '3a', '85 (97)'])).toEqual([{ ids: ['3a'], yield: '85' }]);
+    // (two results in a cell: the second is not the first product's; nor is a yield in brackets an ee)
+    for (const cell of ['45 (96) / 40 (92)', '42 (>99) 48 (95)', '85 (97); 10 (20)', '60 (95) and 25 (80)', '(85)']) expect(read(['Entry', 'Product', 'Yield (ee) (%)'], ['1', '3a', cell]).map((x) => x.ee), cell).toEqual([undefined]);
+    expect(read(['Entry', 'Product', 'Yield (%)'], ['1', '3a', '45 (50 SM)'], ['2', '3b', '72'])).toEqual([{ ids: ['3a'], yield: '45' }, { ids: ['3b'], yield: '72' }]);
   });
 });
