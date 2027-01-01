@@ -1027,7 +1027,9 @@ const mzIn = (text: string): RegExpExecArray[] => (/\d\d\.\d{3}/.test(text) ? [.
 /** The first plausible m/z of a cell, which is most often nothing but the number. */
 const mzOfCell = (cell: string): number | undefined => (/^\d{2,4}\.\d{3,7}$/.test(cell) ? [Number(cell)] : mzIn(cell).map((m) => Number(m[1]))).find(inRange);
 const CALC_WORDS = String.raw`(?:calc(?:ulated|['’]?d)?\.?|theor(?:etical|y|\.)?|theo\.?|expected|predicted(?!\s+(?:formula|composition))|pred\.?|exact\s+mass|computed|required|requires|target|tgt\.?|simulated|sim\.|reference|ref\.?)(?![A-Za-z])(?:\s+(?:accurate|exact|monoisotopic)\s+(?:mass|m/z)(?![A-Za-z]))?`;
-const FOUND_WORDS = String.raw`(?:found(?!\s{1,3}at\s{1,3}rt(?![A-Za-z]))(?:\s{1,3}at(?=\s{1,3}(?:m/z|mass)))?|meas(?:ured|\.)?|observed|obsd\.?|obs\.?|experimental|exptl?\.?|exp\.?|detected|act(?:ual|\.)|accurate\s+(?:mass|m/z))(?![A-Za-z])(?:\s+(?:exact|accurate|monoisotopic)\s+(?:mass|m/z)(?![A-Za-z]))?`;
+const FOUND_WORDS = String.raw`(?:found(?:\s{1,3}at(?=\s{1,3}(?:m/z|mass)))?|meas(?:ured|\.)?|observed|obsd\.?|obs\.?|experimental|exptl?\.?|exp\.?|detected|act(?:ual|\.)|accurate\s+(?:mass|m/z))(?![A-Za-z])(?:\s+(?:exact|accurate|monoisotopic)\s+(?:mass|m/z)(?![A-Za-z]))?`;
+/** FOUND_WORDS in a column's name: "Found At RT" is a retention time's. */
+const FOUND_COLUMN = String.raw`(?!found\s{1,3}at\s{1,3}rt(?![A-Za-z]))${FOUND_WORDS}`;
 /** A pattern made of the words above. */
 const ofWords = (pattern: string, ok: Parameters<typeof guarded>[1]): ReturnType<typeof guarded> => guarded(new RegExp(pattern, 'gi'), ok);
 /**
@@ -1048,7 +1050,7 @@ const NOT_NUMBERED = String.raw`(?!\.?\s*(?:#|(?:nos?|nr|num|number|id|date|run|
 // ("Exp" alone, or a column's space before "m/z", may be the experiment's number as well as the experimental mass: see expColumns)
 // ("Exact m/z" is the calculated one beside another mass, and alone the masses of a peak list: see expColumns)
 const HEADER_MASS = ofWords(
-  `(?<exact>(?:exact\\s+(?:m/z|m\\.z\\.)|monoisotopic\\s+(?:m/z|m\\.z\\.|mass))(?![\\w/]))|(?<exp>expt?\\.?(?![A-Za-z])${NOT_NUMBERED}(?!\\.?[^\\S\\t]?(?:ion\\s+|exact\\s+|accurate\\s+)?(?:m/z|mass)))|(?<calc>${CALC_WORDS}${NOT_NUMBERED}\\s*(?:ion\\s+)?(?:m/z|mass|m\\.z\\.)?)|(?<meas>${FOUND_WORDS}${NOT_NUMBERED}\\s*(?:ion\\s+)?(?:m/z|mass)?)|` +
+  `(?<exact>(?:exact\\s+(?:m/z|m\\.z\\.)|monoisotopic\\s+(?:m/z|m\\.z\\.|mass))(?![\\w/]))|(?<exp>expt?\\.?(?![A-Za-z])${NOT_NUMBERED}(?!\\.?[^\\S\\t]?(?:ion\\s+|exact\\s+|accurate\\s+)?(?:m/z|mass)))|(?<calc>${CALC_WORDS}${NOT_NUMBERED}\\s*(?:ion\\s+)?(?:m/z|mass|m\\.z\\.)?)|(?<meas>${FOUND_COLUMN}${NOT_NUMBERED}\\s*(?:ion\\s+)?(?:m/z|mass)?)|` +
   String.raw`(?<plain>(?:m/z|mass|m\.z\.)(?![\w/])(?!\s*(?:error|accuracy|diff|defect|range|spectr|tolerance|window|resolution|shift|delta)))`, (m, s) => (m.index === 0 || !(m.groups!.plain === undefined ? /[A-Za-z]/ : /[\w/]/).test(s[m.index - 1])) && (m.groups!.exp !== undefined || speaksOfMass(m, s))
   // (a "Nominal mass" or an "Average mass" is no m/z that was measured, nor the other of an "Exact m/z")
   && !(m.groups!.plain !== undefined && /\b(?:nominal|integer|average|avg\.?|molar)[ \t]{0,3}$/i.test(s.slice(Math.max(0, m.index - 12), m.index))));
@@ -1065,7 +1067,7 @@ const INTENSITY_HEADER = /^\s*(?:I|RA)\s*$|intens|abund|\bint\b|\bint\.|counts|h
 const VALUE_WORDS = /intens|abund|\bint\b|\bint\.|counts|height|area|\by\b|relative|\brel\b|%|\bscore|\bsignal/gi;
 
 /** Columns of a header set apart by single spaces that all have m/z before their word: "m/z calcd m/z exp." */
-const WORD_LAST = ofWords(String.raw`((?:m/z|mass|m\.z\.) (?:${CALC_WORDS}|${FOUND_WORDS})),? (?:m/z|mass|m\.z\.) (?:${CALC_WORDS}|${FOUND_WORDS})(?! ?(?:ion )?(?:m/z|mass))`, (m, s) => m.index === 0 || !/[\w/]/.test(s[m.index - 1]));
+const WORD_LAST = ofWords(String.raw`((?:m/z|mass|m\.z\.) (?:${CALC_WORDS}|${FOUND_COLUMN})),? (?:m/z|mass|m\.z\.) (?:${CALC_WORDS}|${FOUND_COLUMN})(?! ?(?:ion )?(?:m/z|mass))`, (m, s) => m.index === 0 || !/[\w/]/.test(s[m.index - 1]));
 
 /** The mass column names of one header cell: "m/z exp." is one column, as "m/z (exp.)" is, of the kind its second word says. */
 function cellNames(cell: string): [number, number, string][] {

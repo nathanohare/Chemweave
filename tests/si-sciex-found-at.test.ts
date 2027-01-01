@@ -30,6 +30,11 @@ describe('an m/z in a "Found At Mass" column', () => {
     }
   });
 
+  // (no source needed: made-up measured values, read back)
+  it('leaves "found at RT" in a sentence a word for what was measured', () => {
+    expect(masses(parseReportText('Calcd for [M+H]+ 195.0877.\nFound at RT 5.12 min: 195.0880'))).toEqual(WANT);
+  });
+
   it('is surely measured when it nearly equals the calculated one, as in a "Found Mass" column', () => {
     // (no source needed: made-up measured values, read back)
     const peaks = [{ mz: 195.0877, abundance: 100, formula: 'C8H11N4O2', mono: true }] as Parameters<typeof chooseMatch>[1];

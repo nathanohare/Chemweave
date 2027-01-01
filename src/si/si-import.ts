@@ -1692,8 +1692,8 @@ function sentencesOf(piece: string): string[] {
   }
   return out;
 }
-/** The sentences after a mass, analysis or CCDC number that give none of its values, "The sample was dried before analysis.", "The reaction requires dry solvent." (a value has decimals) */
-const saidAfter = (piece: string): string[] => sentencesOf(piece).slice(1).filter((t) => /[a-z]{3}/.test(t) && !/CCDC/i.test(t) && !(/\d[.,]\d/.test(t) && /calc(?!i)|\bfound(?!\sto\b)|m\/z|requires|[[(]M\b|\badduct|\bion\b|\banal\b/i.test(t)));
+/** The sentences after a mass, analysis or CCDC number that give none of its values, "The sample was dried before analysis.", "The reaction requires dry solvent." (a value has decimals, an ion or a formula) */
+const saidAfter = (piece: string): string[] => sentencesOf(piece).slice(1).filter((t) => /[a-z]{3}/.test(t) && !/CCDC/i.test(t) && !(/\d[.,]\d|[[(]\d?M\b|\bC\d+H\d/.test(t) && /calc(?!i)|\bfound(?!\sto\b)|m\/z|requires|[[(]M\b|\badduct|\bion\b|\banal\b/i.test(t)));
 /** The first words of the next value, left at the end of this one: "The" of "The enantiomeric excess was", "Specific" of "Specific rotation". */
 const LEADS_ON = /([.;]\s?)(?:(?:(?:The|All|Its|Chiral|Specific|Optical|rotation|Analytical|TLC|NMR|HPLC|SFC|GC)\s?){1,4}|\{1H\})$/i;
 /** Whether a sentence, or a part of one up to a semicolon, gives the compound's purity, "Purity 98% by GC", not the ee by another name ("enantiomeric purity") nor retention times. */
