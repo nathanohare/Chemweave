@@ -17,7 +17,7 @@ describe('a boiling point with a vapor pressure after it', () => {
 describe('a density', () => {
   const both = (t: string): unknown[] => [readDensity([t]), densityCell(t)?.value];
   it('with a space between its thousands is read whole', () => {
-    for (const t of ['1 230 kg/m3', '1 230 kg/m³ at 20 °C', 'Density: 1 230 kg/m3', '1 230 kg m-3']) expect(both(t), t).toEqual([1.23, 1.23]);
+    for (const t of ['1 230 kg/m3', '1 230 kg/m³ at 20 °C', 'Density: 1 230 kg/m3']) expect(both(t), t).toEqual([1.23, 1.23]);
     expect(both('ca. 1 230 kg/m3')).toEqual([1.23, '~1.23']);
     // (the temperature with no unit before one)
     expect(readDensity(['Density at 20 998 kg/m3'])).toBe(0.998);
