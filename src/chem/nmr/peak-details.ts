@@ -225,7 +225,9 @@ export function peakCount(details: string, unit: 'H' | 'C'): number | null {
   // and one after its O, N, S, = or Ar, "(2 × OCH3)", "(2 × ArC)")
   const times = unit === 'H' ? /(?:^|[^\w.])(\d+)\s*[×x]\s*H\b/.exec(count)
     : /(?:^|[^\w.])(\d+)\s*[×x]\s*(?:[ONS=]|Ar-?)?C(?:[HDF][23]?|q)?\b/.exec(count) ?? /(?:^|[,;])\s{0,3}([2-9])C(?:H[23]?|q)\s{0,3}(?=[,;]|$)/.exec(count);
-  return times ? Number(times[1]) : null;
+  // (a carbon's count with the sign alone, "128.5 (2×)", "128.5 (CH, ×2)", as a whole part of the brackets)
+  const sign = times || unit === 'H' ? null : /(?:^|[,;(])\s{0,3}(?:([2-9])\s?[×x]|[×x]\s?([2-9]))\s{0,3}(?=[,;)]|$)/.exec(count);
+  return times ? Number(times[1]) : sign ? Number(sign[1] ?? sign[2]) : null;
 }
 
 /** Where the next peak starts inside or after a bracket never closed (sticky, at the separator): after a comma or semicolon, a full
