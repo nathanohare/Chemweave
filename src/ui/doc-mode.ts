@@ -34,6 +34,7 @@ import { BRUSH, IBEAM } from '../editor/cursors';
 import { DEFAULT_TAB, offsetAt, placeAt, caretPos, selectionRects, wordAt } from '../text/layout';
 import { turnAbout, type Rect, type Vec } from '../geom';
 import { hasOwnText, htmlToRich, leftOutNote, markLeftOut, richToHtml, richToPlain, type LeftOutCounts } from '../text/html';
+import { pageOf } from '../text/html-classes';
 import { withoutCommentMarks } from '../document/comments';
 import { checkedOwn, type OwnBox, type OwnCopy } from '../document/own-clip';
 import { isStructureText, pastedTable, rowsLeftOutNote, tableHtml, tableTsv } from '../io/table-clip';
@@ -9049,7 +9050,7 @@ export function leftOutOf(objects: Record<number, DocObject>, runs: TextRun[], /
 
 /** The tables of pasted HTML (not those inside another table), each as HTML of its own. */
 export function tablesIn(html: string): string[] {
-  const body = new DOMParser().parseFromString(html, 'text/html').body;
+  const body = pageOf(html).body;
   return [...body.querySelectorAll('table')].filter((t) => !t.parentElement?.closest('table')).map((t) => {
     // (in the styles of what it is in, the nearest ones, which its text has too)
     const styles: string[] = [];

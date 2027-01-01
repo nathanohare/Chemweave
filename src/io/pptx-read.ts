@@ -3387,7 +3387,9 @@ class Reader {
     const rels = this.r.rels(from);
     // PowerPoint shows the SVG when there is one; so do we
     const svg = blip.getElementsByTagNameNS('http://schemas.microsoft.com/office/drawing/2016/SVG/main', 'svgBlip')[0];
-    const target = (svg && rels.get(rAttr(svg, 'embed') ?? '')?.target) || rels.get(rAttr(blip, 'embed') ?? '')?.target;
+    // (an SVG that isn't in the file leaves the picture beside it)
+    const drawn = svg && rels.get(rAttr(svg, 'embed') ?? '')?.target;
+    const target = (drawn && this.r.bytes(drawn) ? drawn : undefined) || rels.get(rAttr(blip, 'embed') ?? '')?.target || drawn;
     if (!target) {
       if (rAttr(blip, 'link')) this.warnings.add('Pictures linked to files outside the PowerPoint file were left out.');
       return null;

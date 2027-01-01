@@ -145,6 +145,7 @@ import { mayOpenObject } from './ui/confirm';
 import { saveCopy, setOpenFiles } from './io/save-copy';
 import { rawBytes } from './io/raw-bytes';
 import { type FileRef, type FileHandle, openFileDialog, openManyBytesDialog, openBytesDialog, CSV, openAnyBytesDialog, stampOf, sameFile, readStamped, readRef, realPath, saveFileDialog, writeFile, fileThereAlready, showError, baseName, extensionOf as fileExtension, readPath, withExtension, setEmbeddedWriter, fileMissing, KEYMAP_FILE, SETTINGS_FILE, MOL, PDF, SDF, PICTURE, SVG, TIFF, EMF, EPS, SLIDES_PICK, WORD_PICK, PICTURE_EXTENSIONS, CHEMSI, pickFilePath, pathExists, saveQuestionOpen, type FileType } from './io/files';
+import { slideLabels } from './deck/behind';
 import { writeTiff } from './render/tiff';
 import { itemsToEps } from './render/eps';
 import { GLOW_TRANSPARENCY } from './render/shape-fx';
@@ -11495,7 +11496,7 @@ onImageReady(() => {
 });
 
 // and what was painted before its R/S and E/Z labels were known
-let labelsTimer = 0, labelsSeen = false;
+let labelsTimer = 0, labelsSeen = false, slideLabelsSeen: string | null = null;
 onStereoWorkedOut(() => {
   // (at once: a document being saved or printed is laid out next, with its figures at their size)
   const seen = figures.takeLoadingSeen();
@@ -11508,6 +11509,9 @@ onStereoWorkedOut(() => {
     labelsSeen = false;
     slideList.labelsCame();
     if (sorterOn) sorterList.labelsCame();
+    // (the slide in the window: what its master and layout draw behind it is no part of the drawing live-stereo follows)
+    const deck = deckNow(), now = deck && slideLabels(deck, deck.index);
+    if (now !== slideLabelsSeen) { slideLabelsSeen = now; if (deck) { renderer.repaintAll(); editor.requestScene(); } }
     if (ws.active.mode === 'sheet') sheetMode?.view.refresh();
   }, 60);
 });

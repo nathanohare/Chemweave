@@ -12,10 +12,10 @@ export interface LabelledPaint {
   stale(): boolean;
 }
 
-/** A paint of `doc`'s picture that remembers which labels it was painted with. */
-export function labelledPaint(doc: () => Doc | undefined, paint: () => void): LabelledPaint {
-  const now = () => doc()?.stereo?.version ?? 0;
-  let at: number | null = null;
+/** A paint of a picture that remembers which labels it was painted with: its drawing's, or what tells them, as text (slideLabels for a slide, which has the slide master's too). */
+export function labelledPaint(of: () => Doc | string | null | undefined, paint: () => void): LabelledPaint {
+  const now = () => { const x = of(); return typeof x === 'string' ? x : x?.stereo?.version ?? 0; };
+  let at: number | string | null = null;
   return Object.assign(() => { at = now(); paint(); }, { stale: () => at !== null && at !== now() });
 }
 
