@@ -69,7 +69,7 @@ import { nameProblem } from '../sheet/names';
 import { cellMarks, type SparkLimitsKept } from '../sheet/print-marks';
 import { blockHasStructure, fillsOnSpill, spillText, structureOnSpill, type SpillHit } from '../sheet/spill-guard';
 import { blockExtras, pasteExtras } from '../sheet/paste-extras';
-import { blockHolds, coveredMerges, pasteSpecial, goToSpecial, SORT_MERGED, underMergeText, type PasteSpecialOptions, type SpecialKind } from '../sheet/data-tools';
+import { blockHolds, coveredMerges, pasteSpecial, goToSpecial, aboveTable, SORT_ABOVE, SORT_MERGED, underMergeText, type PasteSpecialOptions, type SpecialKind } from '../sheet/data-tools';
 import { SheetFormulas } from './sheet-formulas-ui';
 import { SheetAnalysis } from './sheet-analysis-ui';
 import { SheetPivots } from './sheet-pivot-ui';
@@ -1978,6 +1978,8 @@ export class SheetMode {
       if (region.r2 > t.range.r2 || region.r1 === t.range.r2) return null;
       region = { ...region, r2: t.range.r2 - 1 };
     }
+    // (a block wider than a table that starts above its header row: that row would be sorted into the records)
+    if (aboveTable(s, region)) return null;
     // (a block that starts at a table's top row has the table's header row, or none, as the table
     // says, not as the cells look: a header of years, or not bold, is still a header)
     const head = t && region.r1 === t.range.r1 ? !!t.header : this.hasHeader(s, region);
@@ -1991,6 +1993,7 @@ export class SheetMode {
     if (!this.finishTyping()) return;
     const t = this.tableAt();
     if (t && t.data.r2 < t.data.r1) { this.host.flash('There are no rows of data to sort.'); return; }
+    if (!t && aboveTable(s, v.sel.range)) { this.host.flash(SORT_ABOVE, 8000); return; }
     if (!t || t.data.r2 <= t.data.r1) { this.host.flash('Click in a table (or select the rows) to sort it.'); return; }
     if (s.sortStopped(t.data)) { this.host.flash(SORT_MERGED, 6000); return; }
     const col = Math.min(Math.max(v.sel.active.c, t.data.c1), t.data.c2);

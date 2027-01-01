@@ -3555,7 +3555,7 @@ export class Sheet {
     this.applyFilter();
   }
 
-  /** The rows of the filtered table below its headers (reaching down to the last row of data, but not into a table below it). */
+  /** The rows of the filtered table below its headers (reaching down over the records typed right under it, as in Excel, to the first blank row, but not into a table below it). */
   /** (`F`: the rows a filter turned on for that table would have.) */
   filterRows(F: Range | undefined = this.filter?.range): { r1: number; r2: number } | null {
     if (!F) return null;
@@ -3564,7 +3564,18 @@ export class Sheet {
     // (the Total Row under the records is not one of them: it is not sorted into them or hidden by the filter)
     if (own) return { r1: F.r1 + 1, r2: own.range.r2 - (own.totals ? 1 : 0) };
     const below = this.tables.filter((t) => t.range.r1 > F.r2 && t.range.c1 <= F.c2 && t.range.c2 >= F.c1).map((t) => t.range.r1 - 1);
-    return { r1: F.r1 + 1, r2: Math.max(F.r2, Math.min(this.lastDataRow, ...below)) };
+    const end = Math.min(this.lastDataRow, ...below);
+    let r2 = F.r2;
+    // (a column of formulas gives blank rows an empty text of its own)
+    const filled = (row: number): boolean => {
+      for (let c = F.c1; c <= F.c2; c++) {
+        const k = keyOf(row, c), v = this.values.get(k);
+        if (this.cells.get(k)?.structure || (v !== undefined && v !== '' && !this.defAt(row, c))) return true;
+      }
+      return false;
+    };
+    while (r2 < end && filled(r2 + 1)) r2++; // bounded: to the last row of data
+    return { r1: F.r1 + 1, r2 };
   }
 
   /**
@@ -3597,6 +3608,8 @@ export class Sheet {
     if (!rows) return;
     const conds = Object.entries(this.filter!.conditions).map(([c, cond]) => [Number(c), cond] as const);
     if (!conds.length) return;
+    // (the records it reached are its own from then on, as in Excel, also when one of them is cleared)
+    if (rows.r2 > this.filter!.range.r2) this.assign('filter', { ...this.filter!, range: { ...this.filter!.range, r2: rows.r2 } });
     const limits = conds.map(() => new Map<string, number | string>());
     for (let row = rows.r1; row <= rows.r2; row++) {
       const pass = conds.every(([col, cond], i) => this.passes(row, col, cond, limits[i]) !== false);

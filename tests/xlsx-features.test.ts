@@ -555,7 +555,7 @@ describe('each table\'s filter buttons, saved and opened again (F-X-007 review)'
   });
 
   it('stops a filter on cells above a table at the row above it, on the page and in the file', async () => {
-    const bytes = excelBook([['Tables', `<sheetData>${head(1)}${row(2)}${row(3)}${head(5)}${row(6)}${row(7)}</sheetData>`]], { parts: [table(2, 'A5:B7', '<autoFilter ref="A5:B7"/>')] });
+    const bytes = excelBook([['Tables', `<sheetData>${head(1)}${row(2)}${row(3)}${row(4)}${head(5)}${row(6)}${row(7)}</sheetData>`]], { parts: [table(2, 'A5:B7', '<autoFilter ref="A5:B7"/>')] });
     const book = (await readXlsx(bytes)).book;
     book.edit('on', () => book.sheet.setFilter({ range: { r1: 0, c1: 0, r2: 2, c2: 1 }, conditions: {} }));
     expect(book.sheet.filterRows()).toEqual({ r1: 1, r2: 3 });
