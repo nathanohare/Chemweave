@@ -1,0 +1,97 @@
+// @vitest-environment jsdom
+//
+// The group of findings on coordinators #2976: a π orbital's coefficient numbers keep off the
+// blended surfaces that are drawn, its own and another orbital's, and the guide says how large a
+// ring "Place charges outside rings" counts. Every drawing is built here; no chemistry value is
+// asserted, only where things are on the page.
+
+import { readFileSync } from 'node:fs';
+import { afterEach, describe, expect, it } from 'vitest';
+import { build, addPi, piParts } from './orbital-kit';
+import { clearCoefs } from '../src/chem/pi-orbitals';
+import { sheetOutlines } from '../src/chem/pi-labels';
+import { shapeCentre } from '../src/chem/orbitals';
+import { Doc, type Shape } from '../src/model';
+import { chargePrefs, labelBonds, labelSpec, layoutLabel } from '../src/chem/labels';
+import { DEG, fromAngle, inPolygon } from '../src/geom';
+import { arialWidth } from '../src/text-metrics';
+
+/** The outlines of every blended surface drawn, whichever orbital's. */
+const surfacesOn = (doc: Doc) => piParts(doc).filter((s) => s.orb!.pi?.sheet !== undefined).flatMap(sheetOutlines);
+/** The coefficient numbers drawn, and whether each is on one of those surfaces. */
+const numbersOn = (doc: Doc, polys: { x: number; y: number }[][]) =>
+  piParts(doc).filter((s) => s.orb!.pi?.mark && s.text).map((s) => polys.some((p) => inPolygon(shapeCentre(s), p)));
+
+/** Two butadienes side by side, the second one `dy` points below the first. */
+function twoChains(dy: number) {
+  const made = build(Array.from({ length: 8 }, () => ({})), [[0, 1, 2], [1, 2, 1], [2, 3, 2], [4, 5, 2], [5, 6, 1], [6, 7, 2]]);
+  const { doc, atoms } = made;
+  doc.edit('Move', () => {
+    for (const i of [4, 5, 6, 7]) { const a = doc.atoms.get(atoms[i])!; doc.updateAtom(a.id, { x: a.x - 4 * doc.style.bondLength * Math.cos(Math.PI / 6), y: a.y + dy }); }
+  });
+  return { doc, first: [0, 1, 2, 3].map((i) => atoms[i]), second: [4, 5, 6, 7].map((i) => atoms[i]) };
+}
+
+describe('a coefficient number and a blended surface', () => {
+  it('is not left on another orbital’s surface when that one is drawn over it', () => {
+    const { doc, first, second } = twoChains(-18);
+    addPi(doc, first, { coef: 'all' });
+    addPi(doc, second, { style: 'mo', size: 30 });
+    const polys = surfacesOn(doc);
+    expect(polys.length).toBeGreaterThan(0);
+    expect(numbersOn(doc, polys)).toEqual([false, false, false, false]);
+  });
+
+  it('is not left on another orbital’s surface that was there first', () => {
+    const { doc, first, second } = twoChains(-18);
+    addPi(doc, second, { style: 'mo', size: 30 });
+    addPi(doc, first, { coef: 'all' });
+    expect(numbersOn(doc, surfacesOn(doc))).toEqual([false, false, false, false]);
+  });
+
+  it('moves off its own orbital’s surface, not only off what else is there', () => {
+    const { doc, atoms } = build(Array.from({ length: 4 }, () => ({})), [[0, 1, 2], [1, 2, 1], [2, 3, 2]]);
+    const ids = addPi(doc, atoms, { style: 'mo', size: 26, coef: 'all' });
+    const polys = surfacesOn(doc);
+    const mark = piParts(doc).filter((s) => s.orb!.pi?.mark && s.text)[1];
+    // (a number that a redraw left on the surface: put there, not dragged there, so it is free to move)
+    const mid = polys[0].reduce((t, p) => ({ x: t.x + p.x / polys[0].length, y: t.y + p.y / polys[0].length }), { x: 0, y: 0 });
+    const c = shapeCentre(mark), dx = mid.x - c.x, dy = mid.y - c.y, a = doc.atoms.get(mark.pin!.ref[0])!;
+    doc.edit('Put it there', () => doc.updateShape(mark.id, {
+      x1: mark.x1 + dx, y1: mark.y1 + dy, x2: mark.x2 + dx, y2: mark.y2 + dy,
+      pin: { ...mark.pin!, at: { x: mid.x - a.x, y: mid.y - a.y } }, orb: { ...mark.orb!, pi: { ...mark.orb!.pi!, at: undefined } },
+    }));
+    const on = () => polys.some((p) => inPolygon(shapeCentre(doc.shapes.get(mark.id)!), p));
+    expect(on()).toBe(true);
+    doc.edit('Follow', () => clearCoefs(doc, ids.flatMap((id): Shape[] => doc.shapes.get(id) ?? [])));
+    expect(on()).toBe(false);
+  });
+});
+
+describe('Settings ▸ Structure Drawing ▸ Place charges outside rings, on a large ring', () => {
+  afterEach(() => { chargePrefs.outside = false; });
+
+  /** A ring of `n` carbons with an N⁺ on it that has a methyl straight out: where the charge's middle goes, and the ring. */
+  const ringCharge = (n: number) => {
+    const doc = new Doc(), L = 14.4, R = L / (2 * Math.sin(Math.PI / n));
+    const ids = doc.edit('Build', () => {
+      const at = Array.from({ length: n }, (_, i) => fromAngle((90 + (i * 360) / n) * DEG, R));
+      const ring = at.map((p, i) => doc.addAtom(p.x, p.y, i ? 6 : 7, i ? {} : { charge: 1 }).id);
+      ring.forEach((id, i) => doc.addBond(id, ring[(i + 1) % n], 1));
+      const m = fromAngle(90 * DEG, L);
+      doc.addBond(ring[0], doc.addAtom(at[0].x + m.x, at[0].y + m.y).id, 1);
+      return ring;
+    });
+    const a = doc.atoms.get(ids[0])!, bonds = labelBonds(doc, a);
+    const lay = layoutLabel(labelSpec(7, null, 1, 0, 4, bonds.length)!, bonds, 10, (t, s) => arialWidth(t, s));
+    const run = lay.runs[lay.charge!], m = { x: run.dx + arialWidth(run.text, run.size) / 2, y: run.dy - 0.35 * run.size };
+    return { at: { x: a.x + m.x, y: a.y + m.y }, ring: ids.map((id) => doc.atoms.get(id)!) };
+  };
+
+  it('counts rings of up to eight atoms, and the guide says so', () => {
+    chargePrefs.outside = true;
+    for (const n of [6, 7, 8]) { const { at, ring } = ringCharge(n); expect(inPolygon(at, ring), `ring of ${n}`).toBe(false); }
+    const guide = readFileSync('docs/guide/drawing.md', 'utf8');
+    expect(guide).toContain('It counts rings of up to eight atoms');
+  });
+});

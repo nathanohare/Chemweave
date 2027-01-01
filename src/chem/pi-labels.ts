@@ -9,6 +9,7 @@ import { arialWidth } from '../text-metrics';
 import { ringsAmong } from './aromatic';
 import { labelGap, labelRects, shapeCentre } from './orbitals';
 import { lobeRects, roomOf } from './lobe-room';
+import { flatten, isPathId, pathDef } from '../design/geo';
 
 /** The gray of the numbers. */
 export const COEF_INK = '#555555';
@@ -50,6 +51,13 @@ function textSize(doc: Doc, text: NonNullable<Shape['text']>): { w: number; h: n
   return { w, h };
 }
 
+/** A blended surface drawn on the page, as the polygons it fills: nothing for a shape that isn’t one of several closed curves. */
+export function sheetOutlines(s: Pick<Shape, 'geo' | 'x1' | 'y1' | 'x2' | 'y2'>): Vec[][] {
+  const w = s.x2 - s.x1, h = s.y2 - s.y1;
+  if (!isPathId(s.geo) || !(w > 0) || !(h > 0)) return [];
+  return flatten(pathDef(s.geo).draw(w, h).body, 6).filter((l) => l.length > 2).map((l) => l.map((p) => ({ x: s.x1 + p.x, y: s.y1 + p.y })));
+}
+
 /** One number to place: its atom, its shape about (0, 0), and where it was from its atom, if it was there; `fixed`: put there by hand. */
 export interface CoefLabel { atom: number; shape: Pick<Shape, 'text'>; was?: Vec; fixed?: boolean }
 
@@ -68,7 +76,9 @@ export function placeCoefs(doc: Doc, labels: CoefLabel[], atoms: readonly number
   const L = doc.style.bondLength, pad = 1.2 * Math.max(1, doc.style.lineWidth), taken: Rect[] = [];
   const mid = atoms.map((id) => doc.atoms.get(id)!).reduce((t, a) => ({ x: t.x + a.x / atoms.length, y: t.y + a.y / atoms.length }), { x: 0, y: 0 });
   const label = new Map<number, Rect[]>(), labelOf = (a: Atom) => { let l = label.get(a.id); if (!l) label.set(a.id, (l = [...labelRects(doc, a, roomOf(doc, a, lobes)), ...(a.charge && !a.hideCharge && a.z === 6 && !a.label ? [signBox(carbonCharge(doc, a))] : [])])); return l; };
-  const over = surfaces.map((l) => ({ l, x1: Math.min(...l.map((p) => p.x)), y1: Math.min(...l.map((p) => p.y)), x2: Math.max(...l.map((p) => p.x)), y2: Math.max(...l.map((p) => p.y)) }));
+  // (the blended surfaces of the drawing's other orbitals count as this one's do: a number on one can't be read)
+  const theirSheets = [...doc.shapes.values()].filter((s) => s.orb && s.orb.id !== own && s.kind === 'geo' && !s.hidden && s.orb.pi?.sheet !== undefined && (s.filled || s.lineWidth !== 0));
+  const over = [...surfaces, ...theirSheets.flatMap(sheetOutlines)].map((l) => ({ l, x1: Math.min(...l.map((p) => p.x)), y1: Math.min(...l.map((p) => p.y)), x2: Math.max(...l.map((p) => p.x)), y2: Math.max(...l.map((p) => p.y)) }));
   const signs = [...doc.shapes.values()].filter((s) => s.kind === 'symbol').map(shapeCentre);
   const solid = lobes.flatMap((s) => { const a = (s.on === undefined ? undefined : doc.atoms.get(s.on)) ?? shapeCentre(s); return lobeRects(s, a).map((r): Rect => ({ x1: r.x1 + a.x - 1, y1: r.y1 + a.y - 1, x2: r.x2 + a.x + 1, y2: r.y2 + a.y + 1 })).reduce<{ all: Rect; parts: Rect[] }[]>((l, r, i) => { if (!i) return [{ all: { ...r }, parts: [r] }]; const { all, parts } = l[0]; all.x1 = Math.min(all.x1, r.x1); all.y1 = Math.min(all.y1, r.y1); all.x2 = Math.max(all.x2, r.x2); all.y2 = Math.max(all.y2, r.y2); parts.push(r); return l; }, []); });
   for (const s of others) if (s.orb!.pi?.mark && markText(s)) { const c = shapeCentre(s), { w, h } = textSize(doc, s.text!); taken.push({ x1: c.x - w / 2, y1: c.y - h / 2, x2: c.x + w / 2, y2: c.y + h / 2 }); }

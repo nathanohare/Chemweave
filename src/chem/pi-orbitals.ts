@@ -23,7 +23,7 @@ import type { ParameterSet } from './huckel';
 import { lobeAlong, lobeLength, lobeStart } from './lobe-3d';
 import { angleOfDir, coversLabel, facingViewer, isUpper, labelGap, LOBE_PAINT, lobeByHand, lobeLine, lobeStyle, NEARER, newOrbitalId, offLabels, PHASE_COLOURS, phase, phaseInks, pinIn3d, shapeCentre, VEIL, sharedLook, type OrbitalLook, type OrbitalStyle } from './orbitals';
 import type { V3 } from './perspective';
-import { coefBox, coefShape, coefText, markText, movedByHand, placeCoefs, putThere, type CoefLabel } from './pi-labels';
+import { coefBox, coefShape, coefText, markText, movedByHand, placeCoefs, putThere, sheetOutlines, type CoefLabel } from './pi-labels';
 import { MOST_SHEETS, piSurface, surfaceCovers, type SurfaceAtom, SHEET_EDGES } from './pi-surface';
 import { bondKey, piSystems, solvePi, type PiSettings, type PiSolution, type PiSystem } from './pi-system';
 import { makePin, shapeAxis } from './pins';
@@ -690,7 +690,9 @@ export function clearCoefs(doc: Doc, parts: Shape[]): void {
   const marks = parts.filter((s) => isPiPart(s) && isMark(s) && markText(s) && s.pin && doc.atoms.has(s.pin.ref[0])), lobes = parts.filter((s) => isPiPart(s) && isLobe(s));
   if (!marks.length) return;
   const atoms = [...new Set(lobes.flatMap((s) => (s.pin && doc.atoms.has(s.pin.ref[0]) ? [s.pin.ref[0]] : [])))];
-  const at = placeCoefs(doc, marks.map((s) => { const a = doc.atoms.get(s.pin!.ref[0])!, c = shapeCentre(s); return { atom: a.id, shape: s, was: { x: c.x - a.x, y: c.y - a.y }, fixed: movedByHand(s) }; }), atoms, seenLobes(lobes.map((s) => ({ atom: s.pin?.ref[0], shape: s }))), [], parts[0].orb!.id);
+  // (the orbital's own blended surface counts too, as it does when the numbers are first placed)
+  const sheets = parts.filter((s) => isPiPart(s) && s.orb!.pi?.sheet !== undefined && !s.hidden && (s.filled || s.lineWidth !== 0)).flatMap(sheetOutlines);
+  const at = placeCoefs(doc, marks.map((s) => { const a = doc.atoms.get(s.pin!.ref[0])!, c = shapeCentre(s); return { atom: a.id, shape: s, was: { x: c.x - a.x, y: c.y - a.y }, fixed: movedByHand(s) }; }), atoms, seenLobes(lobes.map((s) => ({ atom: s.pin?.ref[0], shape: s }))), sheets, parts[0].orb!.id);
   marks.forEach((s, i) => {
     const c = shapeCentre(s), x = at[i].x - c.x, y = at[i].y - c.y;
     if (Math.hypot(x, y) < 1e-3) return;
