@@ -8,6 +8,9 @@
 //   node scripts/release.mjs collect <version> <platform: windows|macos|linux> <out dir>
 //     After a build: copies that platform's installers (and the updater's signatures) into
 //     <out dir> with names without spaces, and on Windows makes the portable zip.
+//   node scripts/release.mjs signed <version> <dir>
+//     Fails unless every signature in <dir> was made with the key whose public half is in
+//     src-tauri/tauri.conf.json: installed copies refuse an update signed with any other.
 //   node scripts/release.mjs manifest <version> <notes file> <dir> [<earlier latest.json> [<body file> [<systems>]]]
 //     Once a platform is built and collected into <dir>: writes latest.json there, the newest
 //     version, what changed, and where each platform's signed installer is, with those an earlier
@@ -185,6 +188,17 @@ export function newestTag(tags) {
   return best;
 }
 
+/**
+ * The ID of the key of an updater signature or public key, both as Tauri writes them: minisign's text
+ * in base64, whose second line is base64 again, two letters for the kind and then the key's 8-byte ID
+ * (jedisct1.github.io/minisign, "Signature format" and "Public key format").
+ */
+export function signingKeyId(text) {
+  const bytes = Buffer.from(Buffer.from(text.trim(), 'base64').toString('utf8').split('\n')[1] ?? '', 'base64');
+  if (bytes.length < 10) throw new Error('Not a signature or public key of the updater');
+  return bytes.subarray(2, 10).toString('hex');
+}
+
 const [cmd, version, ...rest] = process.argv.slice(2);
 const run = isMain(import.meta.url);
 if (run && !/^\d+\.\d+\.\d+$/.test(version ?? '')) throw new Error(`Not a version: ${version}`);
@@ -223,6 +237,13 @@ if (!run) {
     if (existsSync(p.portable.exe + '.sig')) copyFileSync(p.portable.exe + '.sig', join(out, p.portable.update + '.sig'));
     console.log(`${p.portable.exe} → ${p.portable.zip}, ${p.portable.update}`);
   }
+} else if (cmd === 'signed') {
+  const key = signingKeyId(JSON.parse(readFileSync(CONF, 'utf8')).plugins.updater.pubkey);
+  const names = readdirSync(rest[0]).filter((n) => n.endsWith('.sig'));
+  if (!names.length) throw new Error(`No signatures in ${rest[0]}`);
+  const wrong = names.filter((n) => signingKeyId(readFileSync(join(rest[0], n), 'utf8')) !== key);
+  if (wrong.length) throw new Error(`${wrong.join(', ')}: signed with another key than the one in ${CONF}, so installed copies would refuse the update. Check the TAURI_SIGNING_PRIVATE_KEY secret of the release environment.`);
+  console.log(`Signed with the app's key: ${names.join(', ')}`);
 } else if (cmd === 'manifest') {
   const [notesFile, dir, beforeFile, bodyFile, planned = Object.keys(SYSTEMS).join(' ')] = rest;
   const signatures = {};

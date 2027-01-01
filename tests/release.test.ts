@@ -2,7 +2,7 @@
 
 import { describe, it, expect } from 'vitest';
 // @ts-expect-error a plain JavaScript script
-import { manifest, installers, portableZip, newestTag, withEarlier, waitingFor, systemFeed, releaseBody } from '../scripts/release.mjs';
+import { manifest, installers, portableZip, newestTag, withEarlier, waitingFor, systemFeed, releaseBody, signingKeyId } from '../scripts/release.mjs';
 import { cleanNotes } from '../src/updates';
 import { unzipSync, strFromU8 } from 'fflate';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -11,6 +11,23 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 describe('releases', () => {
+  it('stops when an installer was signed with another key than the app knows', () => {
+    const pubkey: string = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8')).plugins.updater.pubkey;
+    // a signature as minisign writes it (jedisct1.github.io/minisign, "Signature format"), by a key with this ID
+    const by = (id: string) => Buffer.from(`untrusted comment: x\n${Buffer.concat([Buffer.from('ED'), Buffer.from(id, 'hex'), Buffer.alloc(64)]).toString('base64')}\n`).toString('base64');
+    const dir = mkdtempSync(join(tmpdir(), 'signed-'));
+    const run = () => spawnSync(process.execPath, ['scripts/release.mjs', 'signed', '0.1.91', dir], { encoding: 'utf8' });
+    try {
+      expect([run().status, run().stderr.includes('No signatures')]).toEqual([1, true]);
+      writeFileSync(join(dir, 'a.msi.sig'), by(signingKeyId(pubkey)));
+      expect(run().status).toBe(0);
+      writeFileSync(join(dir, 'b.exe.sig'), by('0011223344556677'));
+      expect([run().status, /b\.exe\.sig: signed with another key/.test(run().stderr)]).toEqual([1, true]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('names every platform the updater asks for, with its signed installer', () => {
     const all = installers('0.1.90');
     const sigs = {

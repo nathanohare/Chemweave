@@ -156,6 +156,36 @@ describe('main-only workflows are tried on their pull request without publishing
     }
   });
 
+  it('the updater key is read only by jobs of the release environment, and only on main', () => {
+    const KEY = 'secrets.TAURI_SIGNING_PRIVATE_KEY', ENV = "    environment: ${{ github.ref == 'refs/heads/main' && 'release' || '' }}\n";
+    expect(workflows.filter((f) => text(f).includes(KEY))).toEqual(['desktop-build.yml', 'desktop.yml']);
+    for (const [f, job] of [['desktop-build.yml', 'build'], ['desktop.yml', 'plan']]) {
+      expect(jobOf(text(f), job), f).toContain(ENV);
+      expect(jobOf(text(f), job).split(KEY).length, f).toBe(text(f).split(KEY).length);
+    }
+    expect(text('desktop-build.yml')).toContain(`TAURI_SIGNING_PRIVATE_KEY: \${{ github.ref == 'refs/heads/main' && ${KEY} || '' }}\n`);
+  });
+
+  it('a build of main without the updater key fails, and any other build goes on unpublished', () => {
+    const script = stepScript(text('desktop.yml'), 'See what to build');
+    const dir = mkdtempSync(join(tmpdir(), 'plan-'));
+    const plan = (ref: string, signed: string, repo = 'nathanohare/Chemweave') => {
+      const out = join(dir, 'out.txt');
+      writeFileSync(out, '');
+      const r = spawnSync('bash', ['-e', '-c', script], { encoding: 'utf8', env: { ...process.env, GITHUB_OUTPUT: out, GITHUB_REPOSITORY: repo, GITHUB_REF: ref, SIGNED: signed, PRIVATE: 'false', ALL: '' } });
+      return [r.status, /release=(\w+)/.exec(readFileSync(out, 'utf8'))?.[1]];
+    };
+    try {
+      expect(plan('refs/heads/main', 'true')).toEqual([0, 'true']);
+      expect(plan('refs/heads/main', 'false')).toEqual([1, 'false']);
+      expect(plan('refs/heads/main', 'false', 'someone/copy')).toEqual([0, 'false']);
+      expect(plan('refs/heads/staging', 'false')).toEqual([0, 'false']);
+      expect(plan('refs/pull/1/merge', 'true')).toEqual([0, 'false']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   // Why (2026-12-23): GitHub had no Mac to give for hours, and the finished Windows and Linux
   // installers of that version waited for it, because one job published all of them at once.
   it('each system is built and published on its own, and what is ready together is all published', () => {
