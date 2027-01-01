@@ -26,9 +26,9 @@ describe('a general procedure’s heading', () => {
   it('is found after a number or a letter with a point', () => {
     for (const [t, want] of [['2.1. General Procedure A', ['A', '']], ['3. General procedure for the synthesis of amides', ['', 'Synthesis of amides']], ['A. General procedure for the synthesis of amides', ['A', 'Synthesis of amides']]] as [string, string[]][]) expect(heads(t), t).toEqual([want]);
   });
-  it('may say method or protocol, but not General Methods', () => {
-    for (const t of ['General Method A', 'General Protocol A', 'General Synthetic Procedure A', 'Standard Procedure A', 'General Method A: Suzuki coupling']) expect(heads(t), t).toEqual([['A', t.endsWith('coupling') ? 'Suzuki coupling' : '']]);
-    for (const t of ['General Methods', '1. General Methods', 'General Information and Procedures', 'A. General Information', 'General Method', 'General Method and Materials', 'General method for NMR spectroscopy', 'Standard procedures for handling air-sensitive compounds']) expect(heads(t), t).toEqual([]);
+  it('may say synthetic, and is no other heading', () => {
+    expect(heads('General Synthetic Procedure A')).toEqual([['A', '']]);
+    for (const t of ['General Methods', 'General Method A', 'Standard Procedure A', 'Standard procedure B', '1. General Methods', 'General Information and Procedures', 'A. General Information', 'General Method', 'General Method and Materials', 'General method for NMR spectroscopy', 'Standard procedures for handling air-sensitive compounds']) expect(heads(t), t).toEqual([]);
     for (const t of ['Standard procedure A afforded the title compound.', 'A standard procedure with TFA gave the amine 1.', 'A general procedure for amides.', 'Standard procedure B (0.50 mmol scale) afforded the title compound.', 'Standard procedure B (0.50 mmol scale) resulted in a white solid.', 'General method B (0.5 mmol scale).', 'General Method B (from benzaldehyde, 53 mg).']) expect(read('**Toluene (1)**', t, DATA).gps, t).toEqual([]);
     expect(read('General procedure A was followed. The mixture was stirred.', BODY).gps).toEqual([]);
   });
@@ -50,18 +50,29 @@ describe('a citation of a procedure', () => {
       ['Prepared according to the general procedure (1.0 mmol scale) from benzaldehyde.', 'Prepared according to the general procedure (1.0 mmol scale) from benzaldehyde.']]) expect(sentence('General Procedure 1', t), t).toBe(want);
     for (const [t, want] of [['Prepared by GP A (Table 1, entry 3), eluting with hexanes/EtOAc 10:1, to give 1.', 'Prepared by {GP} (Table 1, entry 3), eluting with hexanes/EtOAc 10:1, to give {product}.'], ['Obtained from benzaldehyde (GP A) as a solid.', 'Obtained from benzaldehyde ({GP}) as a solid.'], ['Obtained by the general procedure (A, 0.5 mmol scale) from benzaldehyde.', 'Obtained by the {GP} (0.5 mmol scale) from benzaldehyde.']]) expect(sentence('General Procedure A', t), t).toBe(want);
   });
-  it('takes only the starting material’s amount for the scale', () => {
+  it('keeps a number in a name, an amount or a reference apart from the compounds’ numbers', () => {
+    const two = (a: string, b: string): string => linked('**General Procedure A**', BODY, '**2-Methylbiphenyl (2)**', `${a}`, DATA, '**3-Methylbiphenyl (3)**', `${b}`, DATA).gps[0].sentence;
+    for (const t of ['2-Methylbiphenyl was prepared according to General Procedure A.', 'Prepared according to General Procedure A with 2 equiv of base.', 'Prepared according to General Procedure A to give 2-methylbiphenyl.', 'Prepared according to General Procedure A, see Table 2.']) expect(two(t, t.replace(/2/g, '3')), t).not.toContain('{product}');
+    expect(two('Compound 2 was prepared according to General Procedure A.', 'Compound 3 was prepared according to General Procedure A.')).toBe('Compound {product} was prepared according to {GP}.');
+    const one = (t: string, gp = 'General Procedure A'): string => linked(`**${gp}**`, BODY, '**2-Methylbiphenyl (2)**', t, DATA).gps[0].sentence;
+    expect(one('Prepared according to General Procedure A to afford 2-methylbiphenyl.')).toBe('Prepared according to {GP} to afford 2-methylbiphenyl.');
+    expect(one('Compound 2 was prepared according to General Procedure A.')).toBe('Compound {product} was prepared according to {GP}.');
+    expect(one('Prepared by the general procedure (1,25 mmol scale).', 'General Procedure 1')).toBe('Prepared by the general procedure (1,25 mmol scale).');
+  });
+  it('takes only what is called the scale for it', () => {
     const two = (a: string, b: string): unknown[] => linked('**General Procedure A**', BODY, '**Toluene (1)**', `Prepared according to General Procedure A ${a}.`, DATA, '**Ethylbenzene (2)**', `Prepared according to General Procedure A ${b}.`, DATA).compounds.map((c) => c.values.scale?.value);
     expect(two('with Pd(PPh3)4 (0.01 mmol)', 'with Pd(PPh3)4 (0.01 mmol)')).toEqual([undefined, undefined]);
     expect(two('with Pd(PPh3)4 (0.01 mmol)', 'with Pd(PPh3)4 (0.02 mmol)')).toEqual([undefined, undefined]);
     for (const t of ['from benzaldehyde, Pd(PPh3)4 (0.01 mmol) and base', 'from benzaldehyde (50 mg) plus B2pin2 (0.75 mmol)', 'from benzaldehyde, then NaBH4 (0.75 mmol)']) expect(two(t, t), t).toEqual([undefined, undefined]);
-    expect(two('from 1,4-dibromobenzene (118 mg, 0.50 mmol)', 'from 1,4-dibromobenzene (118 mg, 0.50 mmol)')).toEqual(['0.50', '0.50']);
+    // (said of none: an amount after a name can be anything's)
+    expect(two('from bromobenzene over Pd/C (0.05 mmol)', 'from bromobenzene over Pd/C (0.05 mmol)')).toEqual([undefined, undefined]);
+    // (two amounts stay two)
+    expect(linked('**General Procedure A**', BODY, '**Toluene (1)**', 'Prepared according to General Procedure A on a 0.50 mmol scale with NaH (0.50 mmol).', DATA, '**Ethylbenzene (2)**', 'Prepared according to General Procedure A on a 1.0 mmol scale with NaH (1.0 mmol).', DATA).gps[0].sentence).not.toMatch(/\{scale\}.*\{scale\}/);
     expect(two('on a 0.50 mmol scale', 'on a 0.50 mmol scale')).toEqual(['0.50', '0.50']);
-    expect(two('from bromobenzene (0.50 mmol)', 'from bromobenzene (0.50 mmol)')).toEqual(['0.50', '0.50']);
   });
   it('is not the number of a reference or an amount', () => {
     const two = ['General Procedure 1', 'General Procedure 2'];
-    for (const t of ['Prepared according to the general procedure [1,2] from benzaldehyde.', 'Prepared according to the general procedure [1] from benzaldehyde.', 'Prepared by the general procedure (1.0 mmol scale).', 'Prepared by the general procedure (1 mmol scale).']) expect(cited(two, t), t).toBe('');
+    for (const t of ['Prepared according to the general procedure [1,2] from benzaldehyde.', 'Prepared according to the general procedure [1] from benzaldehyde.', 'Prepared according to the general procedure [2b] from benzaldehyde.', 'Prepared by the general procedure (1.0 mmol scale).', 'Prepared by the general procedure (1 mmol scale).']) expect(cited(two, t), t).toBe('');
     expect(cited(['General Procedure A'], 'Prepared according to the general procedure [1,2] from benzaldehyde.')).toBe('');
     expect(cited(two, 'Prepared by general procedure (2).')).toBe('2');
     expect(cited(two, 'Prepared according to a reported general procedure^{2} from benzaldehyde.')).toBe('');
@@ -74,18 +85,15 @@ describe('a citation of a procedure', () => {
     const plan = linked(...ab.flatMap((l) => [`**${l}**`, BODY]), '**Toluene (1)**', 'Prepared according to GP B from benzaldehyde. The product was deprotected according to GP A.', DATA);
     expect([plan.gps.find((g) => g.key === plan.compounds[0].gp_key)?.label, plan.warnings.filter((w) => /after other steps/.test(w))]).toEqual(['B', []]);
   });
-  it('tells a method from a procedure with the same letter', () => {
-    const name = (t: string): string | undefined => { const p = linked('**General Procedure A**', BODY, '**General Method A**', BODY, '**Toluene (1)**', t, DATA); return p.gps.find((g) => g.key === p.compounds[0].gp_key)?.original.split('\n')[0]; };
-    expect(name('Prepared according to General Method A.')).toBe('General Method A');
-    expect(name('Prepared according to General Procedure A.')).toBe('General Procedure A');
-    expect(name('Prepared according to GP A.')).toBeUndefined();
+  it('goes to none where two procedures have its label', () => {
+    expect(linked('**General Procedure A**', BODY, '**General Procedure A**', BODY, '**Toluene (1)**', 'Prepared according to General Procedure A.', DATA).compounds[0].gp_key).toBe('');
   });
 });
 
 describe('a compound’s sentence', () => {
   it('goes to the procedure with the label it cites', () => {
     const two = ['General Procedure 2a', 'General Procedure 2b'];
-    for (const t of ['Prepared according to General Procedure 2b from benzaldehyde.', 'Prepared following GP2b.', 'Prepared using general method 2b.']) expect(cited(two, t), t).toBe('2b');
+    for (const t of ['Prepared according to General Procedure 2b from benzaldehyde.', 'Prepared following GP2b.']) expect(cited(two, t), t).toBe('2b');
     expect(cited(two, 'Prepared according to General Procedure 2c from benzaldehyde.')).toBe('');
     expect(cited(['General Procedure A', 'General Procedure A1'], 'Prepared according to GP-A1.')).toBe('A1');
     expect(cited(['General Procedure A', 'General Procedure A1'], 'Prepared according to GP-A.')).toBe('A');

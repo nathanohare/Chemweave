@@ -142,12 +142,11 @@ const RUN_IN = rx(`^(?P<name>[^.]{3,250}?)\\s*\\(\\s*(?P<stereo>${STEREO})(?P<id
 // Words that make a heading a sentence rather than a compound's name.
 const NOT_NAME = rx('\\b(?:was|were|is|are|the|to|from|with|by|using|according|following|prepared|obtained|afforded|gave|yield|synthesis|general|procedure|see|table|scheme|figure)\\b', 'i');
 // ("GPC Analysis", "GPC-MALS" and "GPC – Molecular Weight Data" are gel permeation chromatography: "GPC" is Procedure C only as a label, "GPC: Amide coupling")
-/** What a general procedure is called after "general". "General Method" and the others of GP_LABELED are one only with a label: by itself that heads the instruments and the solvents. */
-const GP_NAME = '(?:(?:experimental|synthetic)\\s+)?(?:procedure|method|protocol)';
+/** What a general procedure is called after "general". */
+const GP_NAME = '(?:(?:experimental|synthetic)\\s+)?procedures?';
 /** A general procedure's label with a second part, A1, 2b, IIa. */
 const LONG_LABEL = '[A-Z]\\d{1,2}|\\d{1,2}[a-z]|[IVX]{1,4}[a-d]';
-const GP_LABELED = rx(`^(?i:(?:general|standard)\\s+${GP_NAME})\\s+[([]?(?:${LONG_LABEL}|[A-Z]|\\d{1,2}|[IVX]{1,4})[)\\]]?\\s*(?:$|[:.–—-]|(?:for|of)\\s)`);
-const GP = rx('^(?:(?:\\d+(?:\\.\\d+)*|S\\d+|[IVX]+|(?P<letter>[A-Z])(?=\\.))\\.?\\s+)?(?P<head>(?i:general|typical|representative)\\s+(?i:experimental\\s+)?(?i:procedures?)|(?i:general|standard)\\s+(?i:' + GP_NAME + ')|GP(?!(?![IVX]{1,4}\\b)[A-Za-z]{2}|C(?!\\s*[:.]|\\s+[–—-]\\s)|C[\\s:.–—-]+(?i:analys[ie]s|chromato|instrument|molecular\\s+weight|(?:data|traces?|curves?|measurements?|conditions?|mals|sec|ri|uv)\\b)))(?P<rest>.*)$', 's');
+const GP = rx('^(?:(?:\\d+(?:\\.\\d+)*|S\\d+|[IVX]+|(?P<letter>[A-Z])(?=\\.))\\.?\\s+)?(?P<head>(?i:(?:general|typical|representative)\\s+' + GP_NAME + ')|GP(?!(?![IVX]{1,4}\\b)[A-Za-z]{2}|C(?!\\s*[:.]|\\s+[–—-]\\s)|C[\\s:.–—-]+(?i:analys[ie]s|chromato|instrument|molecular\\s+weight|(?:data|traces?|curves?|measurements?|conditions?|mals|sec|ri|uv)\\b)))(?P<rest>.*)$', 's');
 // (one of two parts not after a dash, "General procedure – N1-alkylation"; none is an amount, "(1.0 mmol scale)", "(1g scale)")
 const GP_LABEL = rx(`^(?:\\s*[-–—]?\\s*(?:(?:No\\.?|#)\\s*)?[([]?(?!GP)(?P<label>[A-Z]{1,2}|\\d{1,2}|[IVX]{1,4})|(?:\\s*|[-–])[([]?(?P<long>${LONG_LABEL})(?!-[a-z]))[)\\]]?(?=[\\s:.,)\\]–—-]|$)(?!\\.\\d|\\s?(?:[mkµμ]?g|[mµμ]?mol|scale)(?![A-Za-z]))`);
 const GP_LABEL_INSIDE = rx('\\((?:GP|General\\s+Procedure)\\s*[-–]?\\s*(?P<label>' + LONG_LABEL + '|[A-Z]{1,2}|\\d{1,2}|[IVX]{1,4})\\)', 'i');
@@ -221,8 +220,7 @@ export function compoundHeading(textIn: string, series?: ReadonlySet<string>): [
 export function gpHeading(textIn: string): [string, string] | null {
   const text = cleanSpace(textIn);
   const m = match(GP, text);
-  // (a name of its own only with a label: not "Standard procedure A afforded the title compound")
-  if (!m || (rx('method|protocol|synthetic|standard', 'i').test(m.group('head')!) && !match(GP_LABELED, text.slice(text.indexOf(m.group('head')!))))) return null;
+  if (!m) return null;
   let rest = m.group('rest') ?? '';
   let label = '';
   const lm = match(GP_LABEL, rest);
@@ -2551,28 +2549,25 @@ const AMOUNT_AFTER = /^[.,]\d|^\s?(?:[mkµμ]?g|[mµμ]?mol|[mµμ]?L|equiv|eq|h
 function citedLabel(text: string, m: { index: number; end: number; group(g: string): string | null }): string {
   const label = m.group('label') ?? '', open = text.slice(m.index, m.end - label.length).slice(-1), after = text.slice(m.end);
   if (!label) return /^\s?\[\d/.test(after) ? 'literature' : '';
-  if (open === '[') return /^\d+$/.test(label) ? 'literature' : after[0] === ']' ? label : 'other';
+  if (open === '[') return /^\d/.test(label) ? 'literature' : after[0] === ']' ? label : 'other';
   if (/^\d+$/.test(label) && AMOUNT_AFTER.test(after)) return '';
   if (open === '(' && !/^[),;]/.test(after)) return 'other';
   return /^\s?(?:\/|or\s|and\s|&)\s?(?:[A-Z]|\d{1,2})\b/.test(after) && !AMOUNT_AFTER.test(after.replace(/^\D*\d+/, '')) ? 'other' : label;
 }
-/** What a procedure is called, "method" of "General Method A", or '' for "GP" alone. */
-const gpNoun = (text: string): string => /\b(?:procedure|method|protocol)/i.exec(text)?.[0].toLowerCase() ?? '';
-/** Whether a sentence cites a general procedure. `twins`: others with the same label, "General Method A" beside "General Procedure A", told apart by what they are called. */
-export function citesGp(sentence: string, gp: ImportedGP, onlyOne: boolean, twins: readonly ImportedGP[] = []): boolean {
+/** Whether a sentence cites a general procedure. */
+export function citesGp(sentence: string, gp: ImportedGP, onlyOne: boolean): boolean {
   // (a raised number is a reference's: "a reported general procedure²")
   const plain = sentence.replace(/\^\{([\d,–-]+)\}/g, ' [$1]').replace(/[*^_{}\\]/g, '');
-  const isOwn = (cited: string): boolean => !twins.length || (!!gpNoun(cited) && gpNoun(cited) === gpNoun(gp.original.split('\n')[0]));
   let named = false;
   for (const m of finditer(GP_CITED, plain)) {
     if (m[0] === 'GPC' && !gp.glued) continue;      // (gel permeation chromatography)
     const label = citedLabel(plain, m);
     if (label === 'literature') continue;
     named = true;
-    if (gp.label && label.toUpperCase() === gp.label.toUpperCase() && isOwn(m[0])) return true;
+    if (gp.label && label.toUpperCase() === gp.label.toUpperCase()) return true;
     if (onlyOne && (!label || ['a', 'an', 'the'].includes(gp.label ? label : label.toLowerCase()))) return true;
   }
-  return !named && !!gp.label && PROCEDURE_CITED.exec(plain)?.[1] === gp.label && isOwn('procedure');
+  return !named && !!gp.label && PROCEDURE_CITED.exec(plain)?.[1] === gp.label;
 }
 
 // Words (with their digits and hyphens: "4-methylphenol", "4a", "CH2Cl2" are one each), numbers ("54.1", "88%"), markup marks, spaces, single characters.
@@ -2699,23 +2694,23 @@ export function commonPrefix(values: string[]): string {
   return first.slice(0, n);
 }
 
-/** Whether an amount between these texts is the reaction's scale: "on a 0.50 mmol scale", "from 4-methylacetophenone (0.50 mmol)"; not a catalyst's or a reagent's, "with Pd(PPh3)4 (0.01 mmol)". */
-function isScale(before: string, after: string): boolean {
-  if (/^\s?scale\b/i.test(after)) return true;
-  // (in the first brackets after "from" and one thing, "from 4-methylacetophenone (60 mg, 0.50 mmol)")
-  const start = before.toLowerCase().lastIndexOf('from '), from = start < 0 ? '' : before.slice(start + 5), open = from.lastIndexOf('(');
-  const thing = from.slice(0, Math.max(0, open));
-  return open > 0 && !from.slice(open).includes(')') && !/[,;]\s|\([^()]*\s[^()]*\)|(?:^|\s)(?:with|using|and|plus|then|according|in|by|to)\s/i.test(thing);
+/** Whether an amount with this after it is said to be the reaction's scale, "on a 0.50 mmol scale": whose any other is, a catalyst's or the starting material's, isn't said. */
+const isScale = (after: string): boolean => /^\s?scale\b/i.test(after);
+/** Whether what stands between these texts is a compound's number: bold, in brackets of its own, or after a word for the product; not the 2 of "2-methylbiphenyl", "2 mmol" or "Table 2". */
+function isCompoundNumber(before: string, after: string): boolean {
+  if (/^\*\*/.test(after) && before.endsWith('**')) return true;
+  return (/(?:^|[a-z)])\s\(\s?$/.test(before) && /^\s?\)/.test(after))
+    || (/\b(?:gave|giving|give|afford(?:ed|ing)?|provid(?:ed|ing|e)|yield(?:ed|ing)?|furnish(?:ed|ing)?|deliver(?:ed|ing)?|compound|product)\s$/i.test(before) && !/^(?:[\w′'([\-‐‑–]|[.,:/]\w|\s?(?:[mkµμ]?g|[mµμ]?mol|[mµμ]?L|equiv|eq|h|min|%|°)(?![A-Za-z]))/.test(after));
 }
 
 /** A name for a blank of the template, and whether it is one the program fills. */
-function blankName(left: string, before: string, after: string, vals: string[], comps: ImportedCompound[], used: Set<string>): [string, boolean] {
+function blankName(before: string, after: string, vals: string[], comps: ImportedCompound[], used: Set<string>): [string, boolean] {
   const stripped = vals.map((v) => strip(v.replace(/\*\*/g, '')));
-  if (stripped.every((s, i) => s === comps[i].cid)) return ['product', true];
+  if (stripped.every((s, i) => s === comps[i].cid) && (!stripped.some((s) => /^\d+$/.test(s)) || vals.every((v) => v.startsWith('**')) || isCompoundNumber(before, after))) return ['product', true];
   const yields = comps.map((c) => String(c.values.yield?.percent ?? ''));
   if ((stripped.every((s, i) => yields[i] && (s === `${yields[i]}%` || s === yields[i])) && stripped.every((s) => s.endsWith('%')))
     || (stripped.every((s, i) => yields[i] && s === yields[i]) && after.startsWith('%'))) return ['yield', true];
-  if (stripped.every((s) => fullmatch(rx('\\d+(?:[.,]\\d+)?\\s*(?:mmol|µmol|μmol|mol)'), s) && amountPoints(s.split(/\s|(?=[mµμ])/)[0])) && isScale(left, after)) return ['scale', true];
+  if (stripped.every((s) => fullmatch(rx('\\d+(?:[.,]\\d+)?\\s*(?:mmol|µmol|μmol|mol)'), s) && amountPoints(s.split(/\s|(?=[mµμ])/)[0])) && isScale(after) && !used.has('scale')) return ['scale', true];
   let base = 'value';
   if (stripped.every((s) => fullmatch(rx(ID), s)) && (stripped.some((s) => /[a-z]/.test(s)) || search(rx('(?:\\(|\\*\\*)\\s*$'), before))) {
     base = used.has('starting material') ? 'starting material ID' : 'ID';
@@ -2736,10 +2731,11 @@ export function linkGeneralProcedures(plan: ImportPlan): void {
   const onlyOne = plan.gps.length === 1, citedLater = new Map<ImportedCompound, string>();
   for (const gp of plan.gps) {
     const users: [ImportedCompound, string][] = [], later: ImportedCompound[] = [];
-    const twins = plan.gps.filter((g) => g !== gp && !!g.label && g.label.toUpperCase() === gp.label.toUpperCase());
+    // (two with one label: which is cited isn't known)
+    if (gp.label && plan.gps.some((g) => g !== gp && g.label.toUpperCase() === gp.label.toUpperCase())) continue;
     for (const c of plan.compounds) {
       if (c.gp_key) continue;
-      const own = sentences(c.procedure), at = own.findIndex((s) => citesGp(s, gp, onlyOne, twins));
+      const own = sentences(c.procedure), at = own.findIndex((s) => citesGp(s, gp, onlyOne));
       if (at < 0) continue;
       if (own.slice(0, at).some((s) => strip(s))) later.push(c);
       else users.push([c, own[at]]);
@@ -2751,12 +2747,11 @@ export function linkGeneralProcedures(plan: ImportPlan): void {
     const comps = users.map(([c]) => c);
     if (users.length === 1) {
       const cid = comps[0].cid, named = gpPlaceholder(texts[0], gp);
-      // (a number alone is the compound's only as what was made, "gave 1 as a solid", or alone in brackets: not in "1.0 mmol", "1 h" or "Table 1")
-      const forms = [rx(`(?P<b>)${escapeRe(`**${cid}**`)}`), /^\d+$/.test(cid)
-        ? rx(`(?P<b>\\b(?:gave|giving|give|afford(?:ed|ing)?|provid(?:ed|ing|e)|yield(?:ed|ing)?|furnish(?:ed|ing)?|deliver(?:ed|ing)?|compound|product)\\s|(?:[a-z]|[a-z]\\))\\s\\((?=\\d+\\)))${cid}(?![\\w′'.,]*[\\w′']|\\s?(?:[mkµμ]?g|[mµμ]?mol|[mµμ]?L|equiv|h|min|%)(?![A-Za-z]))`)
-        : rx(`(?P<b>)${escapeRe(cid)}(?![\\w′'])`, '', notFollowing(WORD_POINT))];
-      const form = forms.find((f) => search(f, named));
-      gp.sentence = form ? sub(form, (m) => `${m.group('b') ?? ''}{product}`, named, 1) : named;
+      // (a number alone only where it is the compound's: isCompoundNumber)
+      const at = [...finditer(rx(`\\*\\*${escapeRe(cid)}\\*\\*|${escapeRe(cid)}(?![\\w′'])`, '', notFollowing(WORD_POINT)), named)]
+        .filter((m) => m[0].startsWith('**') || !/^\d+$/.test(cid) || isCompoundNumber(named.slice(0, m.index), named.slice(m.end)));
+      const own = at.find((m) => m[0].startsWith('**')) ?? at[0];
+      gp.sentence = own ? `${named.slice(0, own.index)}{product}${named.slice(own.end)}` : named;
       link(comps[0], gp, texts[0], {});
       continue;
     }
@@ -2774,7 +2769,7 @@ export function linkGeneralProcedures(plan: ImportPlan): void {
         const before = k ? pieces[k - 1] || '' : '';
         const after = k + 1 < pieces.length ? pieces[k + 1] || '' : '';
         const vals = values.map((v) => v[blank]);
-        const [name] = blankName(out, before, after, vals, comps, used);
+        const [name] = blankName(before, after, vals, comps, used);
         if (name === 'yield' && after.startsWith('%')) pieces[k + 1] = after.slice(1);   // ({yield} gives "88%")
         used.add(name);
         names.push(name);
@@ -2788,7 +2783,7 @@ export function linkGeneralProcedures(plan: ImportPlan): void {
     let commonScale: [string, string] | null = null;
     if (!names.includes('scale')) {
       const amounts = [...finditer(rx('(\\d+(?:[.,]\\d+)?)\\s*(mmol|µmol|μmol)\\b', '', notFollowing(/[\p{L}\p{N}_.{]/u)), out)];
-      if (amounts.length === 1 && amountPoints(amounts[0].group(1)!) && isScale(out.slice(0, amounts[0].index), out.slice(amounts[0].end))) {
+      if (amounts.length === 1 && amountPoints(amounts[0].group(1)!) && isScale(out.slice(amounts[0].end))) {
         commonScale = [amountPoints(amounts[0].group(1)!), amounts[0].group(2)!];
         out = sub(rx('\\d+(?:[.,]\\d+)?\\s*(?:mmol|µmol|μmol)\\b', '', notFollowing(/[\p{L}\p{N}_.{]/u)), () => '{scale}', out, 1);
       }
@@ -2844,7 +2839,7 @@ export function purificationFromText(c: ImportedCompound): void {
 function gpPlaceholder(sentence: string, gp: ImportedGP): string {
   if (!gp.label) return sentence;
   // (brackets go with the label only as a pair, "(A)": "(GP A)" keeps its own, and "(A, 0.5 mmol scale)" the rest of what is in it)
-  const own = `(?:\\*\\*)?${escapeRe(gp.label)}(?:\\*\\*)?`, label = `(?:(?:No\\.?|#)\\s*)?(?:\\(${own}\\)|\\[${own}\\]|(?P<open>\\()${own}[,;]\\s?|${own}(?!\\w|[.,]\\d|\\s?(?:[mkµμ]?g|[mµμ]?mol|[mµμ]?L|equiv|h|min|scale|%)(?![A-Za-z])))`;
+  const own = `(?:\\*\\*)?${escapeRe(gp.label)}(?:\\*\\*)?`, label = `(?:(?:No\\.?|#)\\s*)?(?:\\(${own}\\)|${/^\d/.test(gp.label) ? '' : `\\[${own}\\]|`}(?P<open>\\()${own}[,;]\\s|${own}(?!\\w|[.,]\\d|\\s?(?:[mkµμ]?g|[mµμ]?mol|[mµμ]?L|equiv|h|min|scale|%)(?![A-Za-z])))`;
   const named = rx(`\\b(?:general\\s+${GP_NAME}|GP)\\s*[-–]?\\s*${label}`, 'i'), pattern = search(named, sentence) ? named : rx(`\\bProcedure\\s${label}`);
   let done = false;
   return sub(pattern, (m) => { if (done || (m[0] === 'GPC' && !gp.glued)) return m[0]; done = true; return m.group('open') ? '{GP} (' : '{GP}'; }, sentence);
