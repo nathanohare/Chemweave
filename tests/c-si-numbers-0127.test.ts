@@ -85,6 +85,12 @@ describe('an eluent', () => {
     for (const x of ['flow rate 0.8−1.0 mL/min', '1.0 to 1.5 mL/min']) expect(ee(`98% ee (HPLC, Chiralpak AD-H, ${x}).`).flow, x).toBeUndefined();
     expect(times('98% ee (HPLC, Chiralpak AD-H, tR (major) = 9.1-9.3 min, tR (minor) = 12.0 min).')).toEqual([undefined, '12.0']);
   });
+  it('takes no long time on a long line', () => {
+    const t0 = performance.now();
+    for (const x of ['hexane/i-PrOH 95:5, ', '5% i-PrOH and 95% hexane, ', '0.1% DEA, ']) I.parseEe(`98% ee (HPLC, Chiralpak AD-H, ${x.repeat(2500)}`);
+    // (some milliseconds; 50 s before each run was read on its own)
+    expect(performance.now() - t0).toBeLessThan(3000);
+  });
   it('is read whole with its additive, or not at all', () => {
     for (const t of ['MeCN/H2O 60:40 + 0.1% (v/v) formic acid', '20% MeOH in CO2', 'hexane/EtOH/DEA 90:10:0.1']) expect(eluent(`${t}, 1 mL/min).`), t).toBe(t);
     for (const t of ['MeCN/H2O 60:40, 10 mM ammonium acetate', 'MeCN/H2O 60:40 (10 mM NH4OAc)', 'MeCN/H2O 60:40 + 0.1% ammonia', '30% MeOH + additive in CO2', 'hexane/i-PrOH/xylene 80:10:10']) expect(eluent(`${t}, 1 mL/min).`), t).toBeUndefined();
@@ -104,7 +110,7 @@ describe('the found mass of an HRMS line', () => {
   });
   it('is the one before “found” where the calculated one comes after it', () => {
     // (no source needed: read back as printed)
-    for (const t of ['169.1010 found, 169.1012 calcd for C13H13 [M+H]+.', '169.1010 [M+H]+ found, 169.1012 calcd.', '169.1010 found; calcd for C13H13 [M+H]+ 169.1012.', '169.1010 (found), 169.1012 (calcd).', '169.1010 found, 169.1012 calcd for C13H13 [M+H]+, Δ = 0.0002.', '169.1010 found, 169.1012 required for C13H13.', 'calcd/found 169.1012/169.1010.']) expect(found(`HRMS (ESI) m/z: ${t}`), t).toBe('169.1010');
+    for (const t of ['169.1010 found, 169.1012 calcd for C13H13 [M+H]+.', '169.1010 [M+H]+ found, 169.1012 calcd.', '169.1010 (M+H)+ found, 169.1012 calcd.', '169.1010 found; calcd for C13H13 [M+H]+ 169.1012.', '169.1010 (found), 169.1012 (calcd).', '169.1010 found, 169.1012 calcd for C13H13 [M+H]+, Δ = 0.0002.', '169.1010 found, 169.1012 required for C13H13.', 'calcd/found 169.1012/169.1010.']) expect(found(`HRMS (ESI) m/z: ${t}`), t).toBe('169.1010');
     expect(found('HRMS (ESI) m/z 169.1012 (calcd for C13H13 [M+H]+), 169.1010.')).toBeUndefined();
     expect(found('HRMS (ESI) m/z: calcd/found for C13H13 [M+H]+: 169.1012/169.1010.')).toBeUndefined();
     expect(found('HRMS (ESI) C13H13 169.1012 found 169.1010.')).toBe('169.1010');

@@ -859,7 +859,7 @@ function foundBefore(text: string): string {
   const both = /\bcalc[a-z]{0,7}\.?\s?(?:\/|and|,)\s?(?:found|obs)[^\d]{0,40}$/i.test(text.slice(Math.max(0, masses[0].index - 70), masses[0].index));
   if (both) return masses.length > 1 && /^\s?(?:[/,;]|and)\s?$/.test(text.slice(masses[0].index + masses[0][0].length, masses[1].index)) ? masses[1][0] : 'none';
   // ("123.0802 found, 123.0804 calcd": where no word comes before the first mass and "found" comes right after it, with a new part or the calculated mass after that, it is that one's)
-  const own0 = /^\s?(?:\[\d?M[^\]]{0,20}\]\d?[+⁺\-−⁻]?\s?)?\(?(?:found|obs[a-z]*|meas[a-z]*)(?![a-z])\.?/i.exec(after(0)), rest0 = own0 ? after(0).slice(own0[0].length) : '';
+  const own0 = /^\s?(?:[[(]\d?M[^\])]{0,20}[\])]\d?[+⁺\-−⁻]?\s?)?\(?(?:found|obs[a-z]*|meas[a-z]*)(?![a-z])\.?/i.exec(after(0)), rest0 = own0 ? after(0).slice(own0[0].length) : '';
   if (own0 && !/\b(?:calc|found|obs|meas|theor|req)/i.test(text.slice(0, masses[0].index)) && /^\s?(?:$|[),;]|and\b|(?:for\b|calc|theor|req|expected)|\d+\.\d{3,}\s?\(?(?:calc|theor|req|expected))/i.test(rest0)) return masses[0][0];
   if (masses.length !== 2 || calc < 0) return '';
   // (the first mass after "calcd" is the calculated one, whatever follows it: "calcd 169.1012 (obs. 169.1010)")
@@ -1598,7 +1598,8 @@ export function parseEe(textIn: string): Values {
   const from = Math.min(method?.index ?? Infinity, col?.end ?? Infinity, short?.index ?? Infinity);
   const isPrep = /prep[a-z]*\.?[-\s]{0,2}$/i.test(text.slice(0, from < Infinity ? from : 0));
   const run = (t: string): string => (isPrep ? '' : t.split(PURIFYING, 1)[0]);
-  const own = run(from < Infinity ? text.slice(from) : text);
+  // (a run's conditions are a few lines at most, and each eluent in them is held against all the others)
+  const own = run(from < Infinity ? text.slice(from, from + 800) : text.slice(0, 800));
   // (one eluent, read whole, or none)
   // (several shares are all of it, "5% iPrOH and 95% hexane", an additive's two percent or less aside)
   const isWhole = (e: string): boolean => { const all = [...e.matchAll(/(\d+(?:\.\d+)?)\s?%/g)].map((x) => Number(x[1])).filter((x) => x > 2); return all.length < 2 || Math.abs(all.reduce((a, x) => a + x, 0) - 99) <= 2; };
@@ -1615,11 +1616,11 @@ export function parseEe(textIn: string): Values {
     return [ELUENT_BEFORE.test(behind) && isWhole(e) && !others && !added ? strip(e).replace(/^([^:]*%[^:]*?)\s?\(v\s?[/:]\s?v\)$/, '$1') : ''];
   }))];
   if (!GRADIENT.test(own)) {
-    const inRun = eluents(own), all = inRun.length || col || from === Infinity ? inRun : eluents(run(text.slice(0, from)));
+    const inRun = eluents(own), all = inRun.length || col || from === Infinity ? inRun : eluents(run(text.slice(Math.max(0, from - 400), from)));
     // (less than one percent of one thing is an additive, and the eluent isn't read)
     if (all.length === 1 && all[0] && (parseFloat(all[0]) >= 1 || !/^0?\.\d/.test(all[0]) || /[/,&]|\b(?:in|and)\b/.test(all[0]))) value.eluent = all[0].replace(/(\d),(\d)/g, '$1.$2');
   }
-  const flow = isPrep ? '' : plainNumber(search(rx(`(${NUMBER})\\s*mL\\s*/\\s*min`, '', startsNumber), text)?.group(1) || '');
+  const flow = isPrep || /\bprep/i.test(text) ? plainNumber(search(rx(`(${NUMBER})\\s*mL\\s*/\\s*min`, '', startsNumber), own)?.group(1) || '') : plainNumber(search(rx(`(${NUMBER})\\s*mL\\s*/\\s*min`, '', startsNumber), text)?.group(1) || '');
   if (flow) value.flow = flow;
   const nm = search(rx('(?:λ\\s*=?\\s*)?(\\d{3})\\s*nm\\b'), text);
   if (nm) value.wavelength = nm.group(1);
