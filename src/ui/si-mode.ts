@@ -84,7 +84,7 @@ import { capitalizeName } from '../si/chem-names';
 import { putHtml } from './si-insert';
 import { lookAround } from './si-look';
 import { KEEP_TAGS, SiRichBox, htmlFor, keysNow, selectIn, selectionHasTag, selectionIn, typeInto, type FigureCopy, type PastedFigures } from './si-rich';
-import { TypedTexts, markField, type GivenBack } from './si-typed';
+import { TypedTexts, markField, refusalsOf, type GivenBack } from './si-typed';
 import { SiTableEditor } from './si-table';
 import { SiFigureEditor } from './si-figure';
 import { asPrinted, pictureMime } from '../render/images';
@@ -3728,7 +3728,7 @@ export class SiMode {
           try {
             // (characters typed before the page was drawn again are not lost)
             // (not in the box whose save just failed, with the text that failed: it shows what is saved, rather than saving the same text again and again)
-            const failedHere = this.redrawFailed?.input === was && this.redrawFailed.value === wasText?.value || (!!was && !!wasText && !!(frontWas?.wasRefused(was, wasText.value) || attachWas?.wasRefused(was, wasText.value)));
+            const failedHere = this.redrawFailed?.input === was && this.redrawFailed.value === wasText?.value || (!!was && !!wasText && !!(frontWas?.wasRefused(was, wasText.value) || attachWas?.wasRefused(was, wasText.value) || refusalsOf(p).isRefused(was)));
             // (nor in one only clicked in: it shows what is saved now, which another program or person may have changed)
             const isTyped = !!was && this.drawnAs.get(was) !== wasText?.value;
             if (wasText && isTyped && back.value !== wasText.value && !failedHere) { const field = (was as HTMLElement).dataset.siTyped; if (field) markField(back, field); back.value = wasText.value; back.dispatchEvent(new Event('input', { bubbles: true })); }

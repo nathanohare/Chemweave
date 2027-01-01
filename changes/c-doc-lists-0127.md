@@ -1,0 +1,1 @@
+Fixed: Document: cells pasted from Excel, here and in a Presentation or an SI project, keep the bold, italics, colors, strikethrough and raised or lowered text that Excel writes in a style sheet of its own. They came as plain text.

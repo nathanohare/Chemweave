@@ -13,9 +13,9 @@
 // show plays them: click one to go to it, drag one to play it at another place, Delete or
 // right-click to take it away.
 
+import { slideLabels } from '../deck/behind';
 import { clockText } from '../deck/show-link';
 import { EASE_OUT, fadeContent, motionMs, moving } from './motion';
-import type { Doc } from '../model';
 import { firstSlideNumber, type Deck } from '../deck/deck';
 import { keptHash } from '../long-hash';
 import { paintSlide } from '../deck/slide-view';
@@ -95,9 +95,6 @@ function copyPicture(from: HTMLCanvasElement, to: HTMLCanvasElement): boolean {
   return true;
 }
 
-/** Changes when more of a slide's R/S and E/Z labels are known. */
-const labelsOf = (doc: Doc): number => doc.stereo?.version ?? 0;
-
 export class SlideList {
   private deck: Deck | null = null;
   /** Picked slides (by index), for deleting, duplicating or moving several. */
@@ -119,7 +116,7 @@ export class SlideList {
   private paintQueue: number[] = [];
   private paintTimer = 0;
   /** What each slide's picture shows (by slide id), so a rebuild paints only the slides that changed (F185). */
-  private painted = new Map<number, { stamp: string; labels: number; thumb: HTMLCanvasElement; keys: Map<number, HTMLCanvasElement> }>();
+  private painted = new Map<number, { stamp: string; labels: string | null; thumb: HTMLCanvasElement; keys: Map<number, HTMLCanvasElement> }>();
   /** The slide whose section was last opened for it (a folded section opens when its slide is gone to). */
   private openedFor: { deck: Deck | null; slide: object | null } = { deck: null, slide: null };
   private grid: boolean;
@@ -558,7 +555,7 @@ export class SlideList {
     const waiting = new Set(this.paintQueue);
     deck.slides.forEach((s, i) => {
       const was = this.painted.get(s.id);
-      if (was && !waiting.has(i) && was.labels !== labelsOf(deck.docOf(i))) this.paintQueue.push(i);
+      if (was && !waiting.has(i) && was.labels !== slideLabels(deck, i)) this.paintQueue.push(i);
     });
     if (this.paintQueue.length && !this.paintTimer) this.paintTimer = this.nextFrame(() => { this.paintTimer = 0; this.runQueue(); });
   }
@@ -609,7 +606,7 @@ export class SlideList {
     const page = deck.page(i);
     const doc = deck.docOf(i);
     const { size: _size, master, ...rest } = page;
-    return [identity(doc), doc.version, labelsOf(doc), identity(master), deck.size.w, deck.size.h, this.wOf(i), this.keyW(), window.devicePixelRatio || 1, JSON.stringify(rest, shortLong), deck.slides[i].layout].join('|');
+    return [identity(doc), doc.version, slideLabels(deck, i), identity(master), deck.size.w, deck.size.h, this.wOf(i), this.keyW(), window.devicePixelRatio || 1, JSON.stringify(rest, shortLong), deck.slides[i].layout].join('|');
   }
 
   private paint(i: number, force = false): void {
@@ -620,7 +617,7 @@ export class SlideList {
     const tw = this.wOf(i), h = Math.round((tw * deck.size.h) / deck.size.w);
     const dpr = window.devicePixelRatio || 1;
     const id = deck.slides[i].id;
-    const stamp = this.stampOf(i), labels = labelsOf(deck.docOf(i));
+    const stamp = this.stampOf(i), labels = slideLabels(deck, i);
     const was = this.painted.get(id);
     const keys = this.keyLists.get(i);
     const keyCanvases = new Map<number, HTMLCanvasElement>();

@@ -5017,7 +5017,9 @@ class DocxReader {
   private wordPicture(pic: Element, name: string, alt: { alt?: string; wordPr?: WordPane }, shown: { w: number; h: number }, r: RProps, ctx: Ctx, look: FigureLook | null, float: Float | null, outer?: Turn): void {
     const blip = kid(pic, 'blipFill', 'blip');
     const svg = blip ? Array.from(blip.getElementsByTagNameNS('*', 'svgBlip'))[0] : undefined;
-    let target = this.relTarget(rAttr(svg, 'embed')) ?? this.relTarget(rAttr(blip, 'embed'));
+    // (an SVG that isn't in the file leaves the picture beside it)
+    const drawn = this.relTarget(rAttr(svg, 'embed')), beside = this.relTarget(rAttr(blip, 'embed'));
+    let target = drawn && (!beside || this.pkg.bytes(drawn)) ? drawn : beside;
     // Picture Format: Word's effects, and the original when sharpening or Remove Background is worked into the blip
     const got = readPictureFx(blip, kid(pic, 'spPr'), (c) => this.colourOf(c));
     if (got.dropped) this.warn('pictureFx');
@@ -5129,16 +5131,16 @@ class DocxReader {
     const blip = kid(pic, 'blipFill', 'blip');
     const path = this.relTarget(rAttr(blip, 'embed'));
     const bytes = path ? this.pkg.bytes(path) : null;
-    if (m.png !== undefined && bytes && this.pkg.hash(path!) === m.png) return true;
+    // (Word shows the SVG where it has both: one changed there is the picture, whatever the PNG kept for other programs)
+    const svgOf = () => { const at = this.relTarget(rAttr(Array.from(blip?.getElementsByTagNameNS('*', 'svgBlip') ?? [])[0], 'embed')); return at && this.pkg.bytes(at) ? this.pkg.hash(at) : null; };
+    if (m.png !== undefined && bytes && this.pkg.hash(path!) === m.png) { const svg = m.svg !== undefined ? svgOf() : null; return !svg || svg === m.svg; }
     // the SVG, which Word keeps as written: the picture is ours exactly while it is the same (the
     // alt text is the person's to change, and stays with a picture changed by Change Picture).
     // With no SVG (a file saved again by a program that leaves it out), the PNG's look tells, when
     // the file kept it (#757); without it, the alt text Change Picture keeps can't
     if (m.svg !== undefined && pic) {
-      const svg = Array.from(blip?.getElementsByTagNameNS('*', 'svgBlip') ?? [])[0];
-      const svgPath = this.relTarget(rAttr(svg, 'embed'));
-      const svgBytes = svgPath ? this.pkg.bytes(svgPath) : null;
-      if (svgBytes || !m.ahash) return !!svgBytes && this.pkg.hash(svgPath!) === m.svg;
+      const svg = svgOf();
+      if (svg || !m.ahash) return svg === m.svg;
     }
     // a PNG alone, with other bytes: Word compressed it, or another picture was put in its place
     // (Change Picture keeps the name and alt text). Its look tells them apart: compressed, nearly
@@ -5675,6 +5677,8 @@ class DocxReader {
           if (final.notes) final.notes = pin(final.notes, NOTE_SCALE);
         }
         final.rows = final.rows.map((row, ri) => row.map((c, ci) => {
+          // (cells merged or split in Word are here too: empty ones leave the text as it was)
+          if (printed) for (const k of ['span', 'rowSpan'] as const) { const n = table.rows[ri][ci][k]; if (n) c[k] = n; else delete c[k]; }
           if (changed && changed[ri]?.[ci] === false && !ccIn(table.rows[ri][ci])) {
             if (table.size !== wasSize) c.runs = c.runs.map((r) => (r.size === undefined ? { ...r, size: wasSize } : r));
             return c;

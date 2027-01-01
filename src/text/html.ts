@@ -4,6 +4,7 @@
 // Word (including its own way of writing lists) and from other programs and web pages.
 
 import type { Justify, ParaStyle, TextRun } from '../model';
+import { pageOf } from './html-classes';
 import * as rt from '../richtext';
 import { colorChannels, isCssColor } from '../render/css-color';
 import { cssFamily, safeColor } from '../render/css-string';
@@ -661,7 +662,7 @@ export function hasFormatting(html: string): boolean {
  * What isn't shown is left out, unless `hidden` keeps it (HTML a file holds, whose text must not be lost).
  */
 export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: boolean } = {}): ClipText | null {
-  const dom = new DOMParser().parseFromString(html, 'text/html');
+  const dom = pageOf(html);
   const own = dom.querySelector(`[${OWN_ATTR}]`);
   if (own) {
     try {

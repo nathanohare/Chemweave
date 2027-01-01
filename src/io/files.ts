@@ -9,6 +9,7 @@ import { wellFormed } from './xml';
 import { baseName } from './path-name';
 import { ANSWER_MS, inTime } from '../keep/store';
 import { DOC_OPEN_ONLY } from './doc-sniff';
+import { newFilename } from '../si/ids';
 
 /** Where a drawing lives, so Save can write back to it. */
 export type FileRef =
@@ -293,6 +294,9 @@ export function savesInBrowser(): boolean {
  * without a save dialog the answer is a download with the suggested name.
  */
 export async function saveFileDialog(suggestedName: string, type: FileType | FileType[]): Promise<{ name: string; ref: FileRef } | null> {
+  // (a name made from a long title is cut to what a disk can hold, its extension kept: the system's window refuses a longer one, or cuts the extension off)
+  const fits = newFilename(suggestedName);
+  suggestedName = fits.stem + fits.ext;
   const types = Array.isArray(type) ? type : [type];
   if (desktop) {
     const { save, ask } = await import('@tauri-apps/plugin-dialog');
