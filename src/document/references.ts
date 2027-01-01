@@ -1550,7 +1550,7 @@ export function formatReference(r: Reference, style?: CiteStyle | CiteFormat): P
   const who = authorList(r.authors, f);
   if (who) put(who + (dot ? (who.endsWith('.') ? ' ' : '. ') : ', '));
   const title = noStop(r.title);
-  const bookVolume = r.volume.replace(/^vol(?:ume|\.)?\s?(?=\d)/i, '');
+  const bookVolume = (r.volume ?? '').replace(/^vol(?:ume|\.)?\s?(?=\d)/i, '');
   const pub = [r.publisher, r.year].filter(Boolean).join(', ');
   const pubText = !pub ? '' : f.yearAt === 'end' ? ` (${pub})` : dot ? `; ${pub}` : `, ${pub}`;
   switch (r.type) {
