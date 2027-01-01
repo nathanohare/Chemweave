@@ -16,9 +16,13 @@ Download the newest installer from the **Releases** page of the project on GitHu
 2. Your browser or Windows may warn you first. Chemweave's installers are signed, but Microsoft also warns about any file that not many people have downloaded yet, and each new release starts out that way.
    - **Microsoft Edge** may say the file **"isn't commonly downloaded"**. In the Downloads list, point at the file, click **…** (More actions) and choose **Keep**; then **Show more** and **Keep anyway**.
    - Windows may say **"Windows protected your PC"** when the installer starts. Click **More info**, check that the publisher shown is the Chemweave developer's name rather than "Unknown publisher", then click **Run anyway**.
-3. Follow the installer. A newer installer can be run over an older version; you don't need to remove the old one first.
+3. Follow the installer. A newer installer can be run over an older version; you don't need to remove the old one first. (A copy installed from the `.msi` is updated with the newer `.msi`.)
 
 The installer puts the app in your own user folder, so it doesn't need administrator rights. On a computer managed by an IT department, their rules may still block programs they haven't approved; if so, ask them, since neither the installer nor the portable copy below gets around those rules.
+
+The file ending in `x64.msi` is for IT departments: it installs Chemweave for everyone who uses the computer and needs an administrator. A copy installed from it updates from the app too, but Windows asks for an administrator each time, after Chemweave has closed. Without an administrator, nothing is changed: open Chemweave again, your tabs come back, and ask IT for the update or use the portable copy below.
+
+If **Installed apps** in Windows Settings lists Chemweave twice, which updating an `.msi` copy of an older version could cause, both copies work. Keep the one you want and uninstall the other, or Windows goes on asking whether to uninstall the `.msi` copy when the other one updates. Uninstalling the `.msi` copy needs an administrator and removes it for everyone. Uninstalling the other keeps your settings as long as **Delete the application data** is left unchecked, but it also takes Chemweave off your **Open with** lists and stops drawings in Word, PowerPoint and Excel from opening in it. Neither the `.msi` copy nor installing it again brings these back by itself: open that copy and check them again with **File Types and Explorer Integration…**, at the bottom of **Edit ▸ Settings ▸ Documents, Sheets and Export**.
 
 ### Windows, without installing (portable copy)
 
