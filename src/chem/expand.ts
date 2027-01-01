@@ -11,7 +11,7 @@ import { Vec, dist, angleOf, DEG } from '../geom';
 import { SYMBOLS, bracketedComplex, elementNumber, hasImplicitH, implicitHydrogens, isMetal, metalAfterRing, lowestValence, maxValence, negativeChargeSite, negativeChargeSites, oniumSite, v2000LineMass, valenceOfBonds } from './elements';
 import { NICKNAMES, atomLabelGraph, chargedDiatomic, isGenericLabel, labelAtomAt, readingBonds, diatomicOrder, labelGraph, labelJoinAt, labelOverValent, laterAtom, nameStandsForGroup, parseSmiles, readAsWritten, unreadIon, type MiniGraph } from './labels';
 import { chiralMark, doubleBondMarks } from './smiles-stereo';
-import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement, type Template, type TemplateAtom, type TemplateBond, type TemplateShape, type TemplateHapto, type TemplateVariable } from './templates';
+import { templateById, atomPlacements, donorPlacements, crowdingOf, placeTemplate, freePlacement, type Template, type TemplateAtom, type TemplateBond, type TemplateShape, type TemplateHapto, type TemplateVariable } from './templates';
 import { ligandByAbbr } from './ligands';
 import { LIGAND_TEMPLATE, givesLonePair, ligandBonding, moreDonors, sameDonorAtoms } from './ligand-bonding';
 import { labelSaysCharge } from './electrons';
@@ -430,9 +430,15 @@ export function expandLigand(doc: Doc, labelId: number, full = false): number[] 
   const old = (doc.adj.get(a.id) ?? []).map((b) => doc.bonds.get(b)!).find((b) => b.a1 === m.id || b.a2 === m.id);
   doc.removeAtom(a.id);
   const L = doc.style.bondLength * (m.s ?? 1);
+  // drawn in full: its own clean drawing, turned whichever way has most room among the metal's
+  // other ligands (drawing out each label on the usual drawing crowds a chelate's backbone)
+  const whole = full && id ? FULL?.get(id) : undefined;
   const put = (t: Template): number[] => {
     const ignore = new Set([m.id]);
-    const pls = atomPlacements(t, m, dir, L, false)
+    // one donor (PPh3, CO, py): it goes where the label was, so the metal's bonds keep their length
+    const donors = t.bonds.filter(([i, j]) => i === t.attach || j === t.attach).map(([i, j]) => (i === t.attach ? j : i));
+    // (one drawn in full straight along the bond: turned another way, the metal would come down on its rings)
+    const pls = (t === whole && donors.length === 1 && !t.hapto?.length ? donorPlacements(t, donors[0], m, dir, L) : atomPlacements(t, m, dir, L, false))
       .map((pl) => ({ pl, c: crowdingOf(doc, t, pl, ignore) })).sort((p, q) => p.c - q.c);
     const ids = placeTemplate(doc, t, pls[0].pl, { existing: new Map([[t.attach, m.id]]), scale: m.s, noMerge: true });
     const real = ids.filter((x) => x !== m.id);
@@ -441,8 +447,6 @@ export function expandLigand(doc: Doc, labelId: number, full = false): number[] 
     const added = [...real, ...middles.map(({ centre }) => centre.id)];
     if (a.color) for (const x of added) doc.updateAtom(x, { color: a.color });
     tookPlace(doc, a, added);
-    // one donor (PPh3, CO, py): it goes where the label was, so the metal's bonds keep their length
-    const donors = t.bonds.filter(([i, j]) => i === t.attach || j === t.attach).map(([i, j]) => (i === t.attach ? j : i));
     // (the label's atom-atom map number and atom number go to its first donor atom: PPh3's P, one of
     // dppe's two P or acac's two O, or for a π-ligand (Cp, COD) the first atom of its hapto bond to the metal)
     const onMetal = t.hapto?.find(([h]) => h === t.attach)?.[1][0];
@@ -460,9 +464,6 @@ export function expandLigand(doc: Doc, labelId: number, full = false): number[] 
     }
     return [...ids, ...middles.map(({ centre }) => centre.id)];
   };
-  // drawn in full: its own clean drawing, turned whichever way has most room among the metal's
-  // other ligands (drawing out each label on the usual drawing crowds a chelate's backbone)
-  const whole = full && id ? FULL?.get(id) : undefined;
   if (whole) return put(whole);
   return put(base);
 }
