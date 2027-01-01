@@ -139,15 +139,22 @@ function typedIon(doc: Doc, id: number): { typed: number; bare: string; own: boo
   return { typed, bare, own, spaced: !!spaced };
 }
 
+/** Whether the charge typed in a label is on an atom next to the one it joins by, and goes as the two share a pair: in OPPh3+ and CO2−, not in CH2NH3+ (a nitrogen with five bonds) or OCH2CH2NMe3+. */
+function besideTyped(label: string, ion: { typed: number; bare: string }): boolean {
+  const g = labelGraph(chargeAsUsual(label.trim()), 1), at = g?.atoms.findIndex((x) => Math.sign(x.charge) === Math.sign(ion.typed)) ?? -1;
+  return at > 0 && g!.bonds.some((b) => (b.a === 0 && b.b === at) || (b.b === 0 && b.a === at)) && !labelOverValent(ion.bare, 0, 0).length;
+}
+
 /**
- * The label of a radical on its own whose dot is not the atom's, without the dot typed in it: Br• and R•, and Br, HO and CF3, formulas
- * with an odd number of electrons. Null for any other, as H2O, Cl2 and CO.
+ * The label of a radical whose dot is not the atom's, without the dot typed in it: Br•, R• and CH2•, and, on their own, Br, HO and CF3,
+ * formulas with an odd number of electrons. Null for any other, as H2O, Cl2 and CO.
  */
 function typedRadical(doc: Doc, a: Atom): string | null {
-  if (!a.label || a.charge || a.radical || doc.degree(a.id)) return null;
+  if (!a.label || a.charge || a.radical) return null;
   const t = a.label.trim(), bare = t.replace(/^[•·∙]|[•·∙]$/, '').trim();
   if (!bare || /[•·∙]/.test(bare) || labelCharge(bare)) return null;
   if (bare !== t) return bare;
+  if (doc.degree(a.id)) return null;
   const counts = isMetal(a.z) ? null : formulaCounts(t), zs = [...(counts ?? [])].map(([symbol, n]) => [SYMBOLS.indexOf(symbol), n]);
   return zs.every(([z]) => z > 0) && zs.reduce((sum, [z, n]) => sum + z * n, 0) % 2 ? t : null;
 }
@@ -486,7 +493,7 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
     if (five > 4) crowded.push({ level: 'error', arrows: about.arrows, atoms: about.atoms, bonds: [], text: `${Who} would end up with ${five} bonds${itsH ? ` (counting its ${itsH} H)` : ''}: more than an octet. Another arrow should take a pair away from it, such as from its bond to the metal.` });
     if (!e) {
       // (a label's own atom, the N of NMe3: more arrows than it has pairs. One whose pairs can't be counted is let be)
-      const own = a.label ? labelElectrons(doc, a) : null;
+      const own = a.label ? labelElectrons(doc, { ...a, label: typedRadical(doc, a) ?? a.label }) : null;
       if (own && own.nb > 0 && own.nb + dnA < 0) say('error', own.nb === 1 ? `${Who} has one unpaired electron, not a pair: a fishhook arrow moves one electron.` : `More arrows start at ${who} than its ${SYMBOLS[own.z]} has lone pairs for.`, about);
       continue;
     }
@@ -806,8 +813,8 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       // (acetylide keeps its triple bond and the minus of its other carbon)
       if (ion?.bare === 'C2' && ion.typed === -2) { patch.label = 'C≡C−'; patch.charge = x.charge + (a.charge ? 1 : ion.typed + 1); patch.fileLabel = false; }
       else if (ion?.own && ion.bare !== a.label!.trim()) { patch.label = ion.bare; patch.charge = x.charge + (a.charge ? 0 : ion.typed); patch.fileLabel = false; }
-      // (the other charge within the label, the + on phosphorus as OPPh3+ leaves with a pair, or the − of CO2− as it gives its bond's pair: none is left)
-      else if (ion && !a.charge && ion.typed + x.charge === 0) { patch.label = ion.bare; patch.charge = 0; patch.fileLabel = false; }
+      // (the other charge on the atom beside it, the + on phosphorus as OPPh3+ leaves with a pair, or the − of CO2− as it gives its bond's pair: none is left)
+      else if (ion && !a.charge && ion.typed + x.charge === 0 && besideTyped(a.label!, ion)) { patch.label = ion.bare; patch.charge = 0; patch.fileLabel = false; }
       out.updateAtom(id, patch);
     }
     for (const [kk, d] of reading.de) {

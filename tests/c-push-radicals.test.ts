@@ -35,7 +35,7 @@ it('a radical typed with its dot, or as the formula of one, has none once it is 
   }
 });
 
-it('a molecule with an even number of electrons keeps the other one: O2 gives a peroxyl radical', () => {
+it('O2, with an even number of electrons, keeps an unpaired one on its label', () => {
   // (autoxidation, R• + O2 → ROO•: Clayden, Organic Chemistry, 2nd ed., chapter 37)
   expect(added('O2')).toEqual({ label: 'O2', radical: 'doublet', far: 'doublet' });
 });
@@ -62,6 +62,15 @@ it('the charge typed in a label is gone once an arrow has used it', () => {
   for (const nu of ['RO−', 'NC−']) expect(moved(nu, 'Br', [[0, 1], ['bond', 2]]), nu).toEqual([nu.slice(0, 2), 0, 'C', 0, 'Br', -1]);
   // (triphenylphosphine oxide leaves in a Mitsunobu reaction: Clayden, 2nd ed., chapter 15)
   expect(moved('RO−', 'OPPh3+', [[0, 1], ['bond', 2]])).toEqual(['RO', 0, 'C', 0, 'OPPh3', 0]);
-  // (a carboxylate loses carbon dioxide)
+  // (a carboxylate loses carbon dioxide; no source needed: the charges add up)
   expect(moved('RO−', 'CO2−', [['bond', 1]]).slice(-4)).toEqual(['C', -1, 'CO2', 0]);
+  // (a charge elsewhere in the group stays: choline leaves as its zwitterion, and an ylide of nitrogen has both)
+  for (const on of ['OCH2CH2NMe3+', 'CH2NMe3+', 'OCH2CH2NH3+']) expect(moved('RO−', on, [[0, 1], ['bond', 2]]), on).toEqual(['RO', 0, 'C', 0, on, -1]);
+});
+
+it('a radical typed with its dot has one electron to give, not a pair', () => {
+  const doc = new Doc(), [a, b] = doc.edit('build', () => [doc.addAtom(100, 100, 6, { label: 'CH3•' }).id, doc.addAtom(140, 100, 6, { charge: 1 }).id]), m = plainMeasure(doc);
+  const p = pushArrow(doc, m, { kind: 'atom', id: a }, { kind: 'atom', id: b })!;
+  doc.edit('arrow', () => doc.addArrow({ tail: p.tail, head: p.head, sweep: p.sweep, ...(p.bez ? { bez: p.bez } : {}), pin: pushPins(doc, p), headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, headLength: 6, headWidth: 1.5 }));
+  expect(readPushes(doc, m, pushArrowsOf(doc, doc.arrows.keys())).issues.map((i) => i.text).join()).toContain('one unpaired electron, not a pair');
 });
