@@ -238,7 +238,7 @@ export function gpHeading(textIn: string): [string, string] | null {
   if (/^[\dSIVX]/.test(text) && !label && !title && /s$/i.test(m.group('head')!)) return null;
   title = sub(rx('^(?:for|of)\\s+(?:the\\s+)?', 'i'), '', title);
   if (title) title = title[0].toUpperCase() + title.slice(1);
-  if (search(rx('\\b(?:was|were|is|are|followed|used)\\b', 'i'), title) || /^(?:afforded|gave|furnished|yielded|provided\sthe)\s/.test(strip(rest, ' :.,–—-'))) return null;   // a sentence about a GP
+  if (search(rx('\\b(?:was|were|is|are|followed|used)\\b', 'i'), title) || /^(?:afforded|affords|gave|gives|furnished|yielded|provided|provides|delivered)\s/.test(strip(rest, ' :.,–—-'))) return null;   // a sentence about a GP
   return [label, title];
 }
 
@@ -2539,7 +2539,7 @@ export function sentences(markup: string): string[] {
 
 /** A citation of a general procedure by its name, and by "Procedure B" with a capital letter alone. */
 const GP_CITED = rx(`\\b(?:general\\s+${GP_NAME}|GP)\\s*[-–]?\\s*(?:(?:No\\.?|#)\\s*)?[([]?(?P<label>(?:${LONG_LABEL}|[A-Z]{1,2}|\\d{1,2}|[IVX]{1,4})\\b)?`, 'i');
-const PROCEDURE_CITED = /\b(?:to|following|followed|by|using|via|per|under|with)\s(?:the\s)?Procedure ([A-Z])\b(?!\.\w|\s?[[(]?\d|\s(?:of|in\sthe\sliterature|reported|described|published)\b)/;
+const PROCEDURE_CITED = /\b(?:to|following|followed|by|using|via|per|under|with)\s(?:the\s)?Procedure ([A-Z])\b(?!\.\w|\s?\[?\d|\s?\(\d{1,2}[),]|\s(?:of|in\s(?:the\sliterature|refs?\b)|reported|described|published)\b)/;
 /** What a number before a unit is: an amount, "1.0 mmol", "1 equiv". */
 const AMOUNT_AFTER = /^[.,]\d|^\s?(?:[mkµμ]?g|[mµμ]?mol|[mµμ]?L|equiv|eq|h|min|scale|steps?|%|Å)(?![A-Za-z])/;
 /**
@@ -2553,8 +2553,12 @@ function citedLabel(text: string, m: { index: number; end: number; group(g: stri
   if (/^\d+$/.test(label) && AMOUNT_AFTER.test(after)) return '';
   if (open === '(' && !/^[),;]/.test(after)) return 'other';
   // (a second one of the same kind, "A or B", "1 and 2": not "A and 4-bromoanisole" or "1 and 4 Å molecular sieves")
+  return secondLabel(label, after) ? 'other' : label;
+}
+/** Whether a second label of the same kind follows a cited one. */
+function secondLabel(label: string, after: string): boolean {
   const second = /^\s?(?:\/|or\s|and\s|&)\s?([A-Z]|\d{1,2})(?![\w′'‐‑–-]|[.,]\d)/.exec(after);
-  return second && /^\d/.test(second[1]) === /^\d/.test(label) && !(/^\d/.test(label) && AMOUNT_AFTER.test(after.slice(second[0].length))) ? 'other' : label;
+  return !!second && /^\d/.test(second[1]) === /^\d/.test(label) && !(/^\d/.test(label) && AMOUNT_AFTER.test(after.slice(second[0].length)));
 }
 /** Whether a sentence cites a general procedure. */
 export function citesGp(sentence: string, gp: ImportedGP, onlyOne: boolean): boolean {
@@ -2569,7 +2573,8 @@ export function citesGp(sentence: string, gp: ImportedGP, onlyOne: boolean): boo
     if (gp.label && label.toUpperCase() === gp.label.toUpperCase()) return true;
     if (onlyOne && (!label || ['a', 'an', 'the'].includes(gp.label ? label : label.toLowerCase()))) return true;
   }
-  return !named && !!gp.label && PROCEDURE_CITED.exec(plain)?.[1] === gp.label;
+  const bare = named || !gp.label ? null : PROCEDURE_CITED.exec(plain);
+  return bare?.[1] === gp.label && !secondLabel(gp.label, plain.slice(bare.index + bare[0].length));
 }
 
 // Words (with their digits and hyphens: "4-methylphenol", "4a", "CH2Cl2" are one each), numbers ("54.1", "88%"), markup marks, spaces, single characters.
@@ -2708,17 +2713,19 @@ function isScale(before: string, after: string): boolean {
     && !/\s(?:with|using|and|plus|then|according|in|by|to|over|on|at|under|via|through|after|for|catalyzed|treated)(?:\s|$)/i.test(thing);
 }
 /** What a number stands after that is no compound's: "Table 1 was", "in step 2 (…)". */
-const NUMBERED = /\b(?:tables?|schemes?|figures?|entry|entries|methods?|procedures?|steps?|refs?|references?|sections?|chapters?|pages?|runs?|days?|batch|fractions?|part|conditions?|GP|in|for|with|of|at|to|ca|about|and|or|from|by|after|than|over|under|every|another|only|were|was)\s$/i;
+const NUMBERED = /\b(?:tables?|schemes?|figures?|entry|entries|methods?|procedures?|steps?|refs?|references?|sections?|chapters?|pages?|runs?|days?|batch|fractions?|part|conditions?|GP|routes?|vials?|experiments?|crops?|isomers?|rotamers?|peaks?|examples?|equation|samples?|in|for|with|of|at|to|ca|about|and|or|from|by|after|than|over|under|every|another|only|were|was)\s$/i;
 /** Whether what stands between these texts is a compound's number: bold, in brackets of its own, what was made, or what a sentence is of; not the 2 of "2-methylbiphenyl", "2 mmol" or "Table 2". */
 function isCompoundNumber(before: string, after: string): boolean {
   if (/^\*\*/.test(after) && before.endsWith('**')) return true;
   if (/(?:^|[a-z)])\s\(\s?$/.test(before) && /^\s?\)/.test(after)) return true;
   // (the rest of the sentence goes on after it: no amount, name or decimal)
-  if (!/^(?:\s(?:was|were|as|in|\()|[,;:]?\s?$|\.(?:\s|$)|[,;]\s(?!\d))/.test(after)) return false;
-  if (/^\s?(?:,\s)?(?:was|were)\b/.test(after) && /(?:^|[.,;]\s)$/.test(before)) return true;
-  if (/\b(?:gave|giving|give|afford(?:ed|ing)?|provid(?:ed|ing|e)|yield(?:ed|ing)?|furnish(?:ed|ing)?|deliver(?:ed|ing)?|compound,?|product)\s$/i.test(before)) return true;
-  if (!/[A-Za-z]{3}\s$/.test(before) || NUMBERED.test(before)) return false;
-  return /^\s(?:was|were)\b/.test(after) || /\b(?:gave|giving|give|afford(?:ed|ing)?|provid(?:ed|ing|e)|yield(?:ed|ing)?|furnish(?:ed|ing)?|deliver(?:ed|ing)?)\s[^\d().;]{1,60}$/i.test(before);
+  if (!/^(?:\s(?:was|were|is|are|has|have|could|can|as|in|after|from|by|via|upon|\()|[,;:]?\s?$|\.(?:\s|$)|[,;]\s(?!\d))/.test(after)) return false;
+  const subject = /^(?:\s\([^()]{1,80}\))?,?\s(?:was|were|is|are|has|have|could|can|as)\b/.test(after);
+  if (subject && /(?:^|[.,;]\s)$/.test(before)) return true;
+  const made = String.raw`\b(?:gave|giving|give|afford(?:ed|ing)?|provid(?:ed|ing|e)|yield(?:ed|ing)?|furnish(?:ed|ing)?|deliver(?:ed|ing)?)\s`;
+  if (rx(`(?:${made}|\\b(?:compound|product),?\\s)$`, 'i').test(before)) return true;
+  if (!/[A-Za-z]{3},?\s$/.test(before) || NUMBERED.test(before)) return false;
+  return (subject && !before.endsWith(', ')) || rx(`${made}[^\\d().;]{1,60}$`, 'i').test(before);
 }
 
 /** A name for a blank of the template, and whether it is one the program fills. */
