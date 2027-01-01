@@ -20,6 +20,7 @@ import { IN_LINE_SINE, cisTrans3d, type V3 } from './perspective';
 import { atomStereoText, bondStereoText, stereoAnchor, stereoSense, mirrorRule, notCovalent, turnedDisplay, turnedHDot } from './stereo';
 import { axisInDepth, axisTurns, drawnAxes } from './axis-keep';
 import { bondLength, labelElement, lonePairBent } from './chemgeom';
+import { spaceOf } from './atom-place';
 import { atomsOnBonds, countCrossings, CROSSING, segmentsCross, untangleSystem } from './untangle';
 
 export interface CleanAtom {
@@ -596,6 +597,19 @@ function doubleBondReadings(doc: Doc, ids: number[], index: Map<number, number>,
     out.push({ bid, i, j, ni, nj, was: d3 || pic, deep: !!d3, open: oneSided && !d3 });
   }
   return out;
+}
+
+/**
+ * Which way round each double bond of these atoms is drawn: `read` as the engine reads it, `seen` as the page shows it (1 cis, −1 trans, 0 not told),
+ * for the lowest-numbered neighbor at each end (`ends`: the bond's two atoms, then those two).
+ */
+export function doubleBondSenses(doc: Doc, ids: number[]): Map<number, { read: number; seen: number; ends: [number, number, number, number] }> {
+  const index = new Map(ids.map((id, i) => [id, i]));
+  const at = ids.map((id) => { const [x, y] = spaceOf(doc.atoms.get(id)!); return { x, y }; });
+  return new Map(doubleBondReadings(doc, ids, index, covalentIndexes(doc, ids, index), at).map(({ bid, i, j, ni, nj, was }) => {
+    const ri = Math.min(...ni), rj = Math.min(...nj);
+    return [bid, { read: was, seen: sideSense(i, j, ri, rj, at), ends: [ids[i], ids[j], ids[ri], ids[rj]] }];
+  }));
 }
 
 /**

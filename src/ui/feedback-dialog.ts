@@ -7,12 +7,14 @@
 
 import { radioGroup } from './radio-keys';
 import { foldIntoInfo, infoIcon, setInfo } from './info-tip';
+import { redrawnPicture } from './redrawn-picture';
 import {
   feedbackIssue, feedbackText, issueUrl, mailUrl, pictureFromDataUrl, relayReport, sendReport, KIND_NAMES, PICTURE_LIMIT, RELAY_URL, REPO_URL,
   type Feedback, type FeedbackKind, type Picture, type Sent, type Visibility,
 } from '../feedback';
 
 const EMAIL_KEY = 'chemweave.feedback-email';
+const READING = 'Reading the picture…';
 const VIS_TIP: Record<Visibility, string> = {
   private: 'Only the Chemweave team can read it.',
   public: 'Shown on the public Chemweave issues page on GitHub, where anyone can read it. Your email is never shown; only the team sees it.',
@@ -31,6 +33,8 @@ export interface FeedbackHost {
   relay?: string;
   /** Sends a report; tests swap it. */
   send?: typeof sendReport;
+  /** Draws an attached picture file again; tests swap it. */
+  redraw?: typeof redrawnPicture;
 }
 
 export class FeedbackDialog {
@@ -195,6 +199,8 @@ export class FeedbackDialog {
     picLab.htmlFor = picBox.id;
     const thumb = document.createElement('img');
     thumb.alt = 'The picture to attach';
+    /** The picture file chosen last (each has a number), and whether it is still being read. */
+    let picked = 0, reading = false;
     const pick = document.createElement('input');
     pick.type = 'file';
     pick.accept = 'image/png,image/jpeg,image/gif,image/webp';
@@ -205,22 +211,38 @@ export class FeedbackDialog {
     const picNote = document.createElement('span');
     picNote.className = 'feedback-picture-note';
     picRow.append(picBox, picLab, thumb, pickButton, pick, picNote);
-    picBox.addEventListener('change', () => { this.withPicture = picBox.checked; show(); });
+    picBox.addEventListener('change', () => {
+      this.withPicture = picBox.checked;
+      // (unchecked while a file is being read: it isn't wanted any more)
+      if (reading && !picBox.checked) { picked++; reading = false; send.disabled = sending; say(''); }
+      show();
+    });
     pickButton.addEventListener('click', () => pick.click());
     pick.addEventListener('change', () => {
       const f = pick.files?.[0];
       pick.value = '';
       if (!f) return;
-      if (f.size > PICTURE_LIMIT) { say('The picture is too large (3 MB maximum).', true); return; }
-      const reader = new FileReader();
-      reader.onload = () => {
-        const p = pictureFromDataUrl(String(reader.result), f.name);
-        if (!p) { say('Pictures can be PNG, JPEG, GIF or WebP, up to 3 MB.', true); return; }
+      const pickedNow = ++picked;
+      /** Not attached, and nor is what was before it: what is sent is what the window last said. */
+      const none = (why: string): void => { this.file = null; this.withPicture = false; show(); say(why, true); };
+      if (f.size > PICTURE_LIMIT) { reading = false; send.disabled = sending; none('The picture is too large (3 MB maximum), so it isn’t attached.'); return; }
+      // (only what the picture shows is sent: never the file itself, nor its name)
+      reading = true;
+      send.disabled = true;
+      say(READING);
+      void (this.host.redraw ?? redrawnPicture)(f).catch(() => null).then((p) => {
+        // (another was chosen since)
+        if (pickedNow !== picked) return;
+        reading = false;
+        send.disabled = sending;
+        // (the draft is another window's now; closed without that, the draft keeps the picture)
+        if (swapped || late()) return;
+        if (!p) { none('This picture couldn’t be read, so it isn’t attached. Try a PNG or JPEG picture.'); return; }
         this.file = p;
         this.withPicture = true;
+        if (status.textContent === READING) say(f.type === 'image/gif' ? 'A GIF is sent as a still picture.' : '');
         show();
-      };
-      reader.readAsDataURL(f);
+      });
     });
     const picture = (): Picture | null => {
       if (!this.withPicture) return null;
@@ -311,12 +333,12 @@ export class FeedbackDialog {
       for (const b of visButtons) b.tabIndex = b.dataset.vis === this.visibility ? 0 : -1;
       setInfo(visTip, VIS_TIP[this.visibility]);
       const src = this.file ? `data:${this.file.type};base64,${this.file.data}` : page;
-      picLab.textContent = this.file ? `Attach ${this.file.name}` : 'Attach a picture of the current page';
+      picLab.textContent = this.file ? 'Attach the picture you chose' : 'Attach a picture of the current page';
       picBox.disabled = !src;
       picBox.checked = this.withPicture && !!src;
       thumb.hidden = !src;
       if (src && thumb.src !== src) thumb.src = src;
-      picNote.textContent = this.visibility === 'public' && picBox.checked ? 'The picture will be public too.' : '';
+      picNote.textContent = this.visibility === 'public' && picBox.checked ? 'The picture will be public too, with any names in it.' : '';
     };
     const say = (text: string, error = false): void => {
       status.textContent = text;
@@ -411,7 +433,7 @@ export class FeedbackDialog {
     let sending = false, extraSent = '';
     form.addEventListener('submit', (e) => {
       e.preventDefault();
-      if (sending) return;
+      if (sending || reading) return;
       const f = read();
       if (empty(f)) { say('Write a title or a few words first.', true); details.focus(); return; }
       if (!relay) { openOnGitHub(f); return; }
@@ -424,7 +446,7 @@ export class FeedbackDialog {
       const report = relayReport(f, this.visibility, email.value, picture());
       void (this.host.send ?? sendReport)(report, relay).then((r) => done(r, f), (err: unknown) => {
         sending = false;
-        send.disabled = false;
+        send.disabled = reading;
         send.textContent = 'Try Again';
         say(err instanceof Error ? err.message : String(err), true);
       });
