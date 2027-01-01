@@ -672,7 +672,7 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
     // (nor the number of a compound or table the text turns to after the list, "See compound 1.", as in Check NMR Data)
     if (isAcidity(data, m.index) || (out.length && isCitedPeak(data, m.index, mEnd))) continue;
     // (nor a count that starts a sentence or a note after the list: "39.5. 12 of 13 carbons observed.", "2.10 (s, 3H), 2 OH not observed")
-    if (out.length && !m[2] && /^\d{1,2}$/.test(m[1]) && !hasDetails && /(?:\.|[;,])\s{1,3}$/.test(data.slice(Math.max(0, m.index - 4), m.index)) && /^\s?(?:of\s|(?!broad|apparent)[a-z]{4,}|[ONS]H(?![A-Za-z\d]))/.test(data.slice(numberEnd, numberEnd + 30))) { lastEnd = numberEnd; continue; }
+    if (out.length && !m[2] && /^\d{1,2}$/.test(m[1]) && !hasDetails && /[.;,]\s{1,3}$/.test(data.slice(Math.max(0, m.index - 4), m.index)) && (/^\s?[ONS]H(?![A-Za-z\d])/.test(data.slice(numberEnd, numberEnd + 5)) || (/[.;]\s{1,3}$/.test(data.slice(Math.max(0, m.index - 4), m.index)) && /^\s?(?:of\s|(?!broad|apparent)[a-z]{4})/.test(data.slice(numberEnd, numberEnd + 10))))) { lastEnd = numberEnd; continue; }
     // (nor a ratio's number, "(δ ppm, CDCl3 1:1, 170.5)", as the δ bracket's reader reads it)
     // (nor a label's before a colon, "isomer 1: 7 (s, 1H)", "C-1: 7")
     if (!m[2] && (inRatio(data, m.index, m.index + m[1].length) || isLabelNumber(data, m.index, m.index + m[1].length))) continue;
