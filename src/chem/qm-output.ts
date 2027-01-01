@@ -250,7 +250,7 @@ function excitedWords(route: string): string[] {
 function excitedTheory(theory: string, excited: string): string {
   if (!theory) return theory;
   if (excited.startsWith('TD-')) return `TD-${theory}`;
-  return /^HF\//.test(theory) ? theory.replace(/^HF/, 'CIS') : theory;
+  return /^HF(?:\/|$)/.test(theory) ? theory.replace(/^HF/, 'CIS') : theory;
 }
 const EXCITED_KEY = 'Total Energy, E(';
 const EXCITED_RE = /Total Energy, E\([^)]*\)\s*=\s*(-?(?:\d+\.\d+|\.\d+)(?:[DdEe][+-]?\d+)?)/;
@@ -834,7 +834,8 @@ function readGaussianJob(text: string, name: string, ended = false): QmResult {
   // only the route's method is looked at, so a word elsewhere in the route (a G1, a W1, a BD) sets nothing off
   const route = routeLine.replace(ROUTE_HASH, '');
   const whole = unwrappedRoute(text);
-  const method = methodApart(whole)?.method ?? routeMethod(route);
+  const apart = methodApart(whole);
+  const method = apart?.method ?? routeMethod(route);
   const comp = compositeMethod(route);
   if (comp) {
     // the composite's own energies; its frequency job's free energy is at the lower level
@@ -851,7 +852,8 @@ function readGaussianJob(text: string, name: string, ended = false): QmResult {
       enthalpy = free = null;
     }
   } else {
-    const p = POST_SCF.find((x) => x.route.test(routeLine));
+    // (the same reading as the caption's: joined lines hide the MP2 of "mp2" + "cc-pvtz")
+    const p = POST_SCF.find((x) => x.route.test(apart?.method ?? routeLine));
     excited = p ? null : excitedState(route) ?? excitedState(spaced);
     if (excited) root = excitedRootOf(excitedState(route) ? route : spaced);
     if (p) {
@@ -904,7 +906,8 @@ function readGaussianJob(text: string, name: string, ended = false): QmResult {
   const atoms = own.length || (moves && !finished && energyAt >= 0) ? own : gaussianGeometry(text);
   // (the first such line: ONIOM prints one for each layer after the whole system's)
   const cm = /Charge\s*=\s*(-?\d+)\s+Multiplicity\s*=\s*(\d+)/.exec(text);
-  let theory = routeLine && !(comp && missing) ? gaussianTheory(routeLine, whole) : '';
+  // (nor of two words when their method's energy isn't the one taken)
+  let theory = routeLine && !((comp || apart) && missing) ? gaussianTheory(routeLine, whole) : '';
   // the level names the excited state only when its energy is the one taken (a TD double hybrid's
   // or ONIOM's energy, or a log without the excited state's, is a ground state's)
   if (excited && energyFrom?.endsWith('excited-state')) theory = excitedTheory(theory, excited);
@@ -1029,7 +1032,7 @@ function unwrappedRoute(text: string): string {
     const own = l.replace(/^\s/, '');
     out += own + (own.length < wide ? ' ' : '');
   }
-  return out.trim().replace(ROUTE_HASH, '');
+  return out.trim().replace(ROUTE_HASH, '').replace(/\s{0,9}=\s{0,9}/g, '=').replace(/\s{1,9}\(/g, '(');
 }
 
 /** "#p opt freq b3lyp/6-31g(d) empiricaldispersion=gd3bj scrf=(smd,solvent=thf)" → "B3LYP-D3(BJ)/6-31G(d), SMD(THF)". */

@@ -16,7 +16,7 @@ const freqLog = (route: string, ...more: string[]): string => [
 
 describe('the free energy of a DFT frequency job', () => {
   it('is read where the method and the basis set are two words', () => {
-    for (const pad of Array.from({ length: 24 }, (_, i) => 'x'.repeat(i))) {
+    for (const pad of Array.from({ length: 24 }, (_, i) => 'x'.repeat(i + 1))) {
       const route = `# opt=(maxcycles=200) freq=noraman title=${pad} m062x def2tzvpp empiricaldispersion=gd3 geom=connectivity`;
       const r = readQmOutput(freqLog(route), 'benzene.log')!;
       expect(r.missing, pad).toBeUndefined();
@@ -42,6 +42,21 @@ describe('a correlated method as a word of its own', () => {
     for (const m of ['ccd', 'cisd', 'bd(t)', 'eomccsd(nstates=3)', 'bd=t', 'ccd=(maxcycles=100)', 'eomccsd=(nstates=3)']) {
       const r = readQmOutput(freqLog(`# rohf ${m} cc-pvdz freq`, ' E2 =    -0.2645323017D+00 EUMP2 =    -0.23275278793D+03'), 'a.log')!;
       expect([!!r.missing, r.free, r.theory], m).toEqual([true, null, '']);
+    }
+  });
+  it('has its own energy under its own name, wherever the route is broken', () => {
+    for (let i = 1; i < 40; i++) {
+      const r = readQmOutput(freqLog(`# opt freq=noraman title=${'x'.repeat(i)} mp2 cc-pvtz geom=connectivity`, ' E2 =    -0.2645323017D+00 EUMP2 =    -0.23275278793D+03'), 'a.log')!;
+      expect([r.scf, r.energyFrom, r.theory], String(i)).toEqual([-232.75278793, 'MP2', 'MP2/cc-pVTZ']);
+    }
+  });
+  it('is no caption for the energy of its reference', () => {
+    // (a job that stopped after the Hartree-Fock step)
+    const r = readQmOutput(freqLog('# rohf ccsd(t) cc-pvtz'), 'a.log')!;
+    expect([r.missing, r.theory]).toEqual(['CCSD(T)', '']);
+    for (const m of ['ccsd = t', 'ccsd =(t)', 'ccsd (t)', 'ccsd= (t,maxcyc=100)']) {
+      const t = readQmOutput(freqLog(`# rohf ${m} cc-pvtz`, ' E(CORR)=     -0.23202341577D+03', ' CCSD(T)= -0.23212341577D+03'), 'a.log')!;
+      expect([t.theory === '' || t.theory.startsWith('CCSD(T)'), t.energyFrom, t.scf], m).toEqual([true, 'CCSD(T)', -232.12341577]);
     }
   });
 });
