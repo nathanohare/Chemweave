@@ -3,7 +3,8 @@
 // are single lines; larger coupled groups are split into clusters that fit the quality setting's
 // size limit, with the couplings between clusters kept to first order.
 
-import { MULT_OPTS, isVinylCH2, multiplet, partnerCount, predictCouplings, protonGroups, protonPartners, type JGraph, type ProtonGroup } from './coupling';
+import { gemRing3, MULT_OPTS, isVinylCH2, multiplet, partnerCount, predictCouplings, protonGroups, protonPartners, type JGraph, type ProtonGroup } from './coupling';
+import { equivalentCH2 } from './topicity';
 import { groupKeys, type EnvGraph } from './env';
 import { lorentzian, mergeLines, transitions, type LineList } from './spin';
 import type { ProtonJ } from './karplus';
@@ -51,8 +52,10 @@ function firstOrder(shiftHz: number, partners: [number, number][], n: number, wi
 
 /** Per-proton couplings on one atom that differ by more than this (Hz) make its protons separate spins. */
 const SPLIT = 0.5;
-/** Geminal coupling of an sp3 CH2 whose protons are told apart by their 3-D couplings, when coupling.ts gives none. */
+/** Geminal coupling of an sp3 CH2 whose protons are told apart by their 3-D couplings or their shifts, when coupling.ts gives none. */
 export const GEM_SP3 = -12.5;
+/** That of carbon `c`: smaller in a three-membered ring. */
+export const gemSp3 = (g: JGraph, c: number): number => gemRing3(g, c) ?? GEM_SP3;
 
 /**
  * A CH2 with a predicted gap: its two protons' couplings are shared, the mean over its two
@@ -192,7 +195,7 @@ export function predictSpectrum(g0: JGraph, h1: number[], codes: string[], sf = 
     if (apart) {
       // (an sp3 CH2 with no geminal coupling of its own takes the usual one, as Balanced and the
       // table do)
-      const gem = self ?? (g.atoms[rep].el === 'C' && !g.bonds.some((b) => (b.u === rep || b.v === rep) && b.o === 2) ? GEM_SP3 : undefined);
+      const gem = self ?? (g.atoms[rep].el === 'C' && !g.bonds.some((b) => (b.u === rep || b.v === rep) && b.o === 2) ? gemSp3(g, rep) : undefined);
       for (const k of [0, 1]) push(firstOrder(at(k), gem === undefined ? partners : [...partners, [gem, 1]], n / 2, width));
       return;
     }
@@ -215,7 +218,7 @@ export function predictSpectrum(g0: JGraph, h1: number[], codes: string[], sf = 
       else {
         ps = protonPartners(g, cs, rep, same);
         // (an sp3 CH2 with no geminal coupling of its own takes the usual one, as the table does)
-        if (!cs.some((c) => c.a === rep && c.b === rep) && g.atoms[rep].el === 'C' && !g.bonds.some((b) => (b.u === rep || b.v === rep) && b.o === 2)) ps.push([GEM_SP3, 1]);
+        if (!cs.some((c) => c.a === rep && c.b === rep) && g.atoms[rep].el === 'C' && !g.bonds.some((b) => (b.u === rep || b.v === rep) && b.o === 2)) ps.push([gemSp3(g, rep), 1]);
       }
       const m = multiplet(ps, MULT_OPTS.merge, MULT_OPTS.min);
       // (a multiplet stays one, as the table keeps it)
@@ -314,7 +317,7 @@ export function predictSpectrum(g0: JGraph, h1: number[], codes: string[], sf = 
   }
   // coupling between two protons: per proton where either atom's protons are told apart
   const pairJ = (p: { atom: number; k: number }, q: { atom: number; k: number }): number => {
-    if (p.atom === q.atom) return p.k === q.k || !split.has(p.atom) ? 0 : (jAt.get(`${p.atom},${p.atom}`) ?? GEM_SP3);
+    if (p.atom === q.atom) return p.k === q.k || !split.has(p.atom) ? 0 : (jAt.get(`${p.atom},${p.atom}`) ?? gemSp3(g, p.atom));
     if (split.has(p.atom) || split.has(q.atom)) {
       const [x, y] = p.atom < q.atom ? [p, q] : [q, p];
       const v = perH.get(`${x.atom}.${x.k},${y.atom}.${y.k}`);
@@ -482,7 +485,9 @@ export function ch2Gap(g: { atoms: { el: string; h: number }[] }, atoms: number[
 /** The predicted CH2 gaps (ppm by atom) the simulation takes, from the predicted shifts. */
 export function predictedGaps(g: JGraph, shifts: { atom: number; h1gap?: number }[], h1: number[]): Record<number, number> {
   const gap: Record<number, number> = {};
-  for (const sh of shifts) if (sh.h1gap !== undefined && sh.h1gap >= MIN_GAP && g.atoms[sh.atom].h === 2 && !Number.isNaN(h1[sh.atom])) gap[sh.atom] = sh.h1gap;
+  // (the networks give every CH2 a gap, bromoethane's too, whose two protons are equivalent)
+  let same: ((c: number) => boolean) | null = null;
+  for (const sh of shifts) if (sh.h1gap !== undefined && sh.h1gap >= MIN_GAP && g.atoms[sh.atom].h === 2 && !Number.isNaN(h1[sh.atom]) && !(same ??= equivalentCH2(g))(sh.atom)) gap[sh.atom] = sh.h1gap;
   return gap;
 }
 
