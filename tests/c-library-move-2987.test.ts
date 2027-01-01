@@ -114,6 +114,67 @@ describe('a PDF that grew in the other place (the guards of that fix)', () => {
   });
 });
 
+describe('the clock while the move runs', () => {
+  it('writes the PDFs and the library by one reading of it, however long the copying takes', async () => {
+    const real = Date.now, start = real();
+    let clock = start;
+    Date.now = () => clock;
+    try {
+      const here = place('here', libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Mine', start - HOUR, 'r-1.pdf')] } as LibraryData), { 'r-1.pdf': 'mine' });
+      const lib = new Library(here, 0);
+      await lib.load();
+      lib.change((l) => ({ ...l, references: l.references.map((r) => ({ ...r, title: 'Mine, changed', modified: Date.now() })) }));
+      await lib.saveNow();
+      await lib.flush();
+      // (the copy there is dated half a minute ahead, and copying the PDFs takes a minute)
+      const there = place('there', libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Theirs, clock ahead', start + 30_000, 'r-1.pdf')] } as LibraryData), { 'r-1.pdf': 'theirs' });
+      const write = there.writeFile.bind(there);
+      (there as { writeFile: (n: string, d: Uint8Array) => Promise<void> }).writeFile = async (n: string, d: Uint8Array) => { clock += 60_000; return write(n, d); };
+      const note = await lib.moveTo(there);
+      await lib.flush();
+      expect(shown(there)).toEqual([['Mine, changed', 'r-1-2.pdf']]);
+      // (and nothing is left in the folder with no reference showing it)
+      expect(held(there)).toEqual([['r-1-2.pdf', 'mine'], ['r-1.pdf', 'theirs']]);
+      expect(note).toContain('kept over a copy in the new folder dated later than now');
+      expect(note).toContain('Mine, changed');
+    } finally { Date.now = real; }
+  });
+
+  it('gives up a change of ours once another computer’s copy has taken its place here', async () => {
+    const now = Date.now();
+    const here = place('here', libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Mine', now - HOUR)] } as LibraryData));
+    const lib = new Library(here, 0);
+    await lib.load();
+    lib.change((l) => ({ ...l, references: l.references.map((r) => ({ ...r, title: 'Mine, changed', modified: Date.now() })) }));
+    await lib.saveNow();
+    await lib.flush();
+    // (the other computer changes it in the old place, with a clock an hour ahead, and we read that)
+    here.text = libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Theirs, first', now + HOUR)] } as LibraryData);
+    await lib.reload();
+    expect(lib.data.references.map((r) => r.title)).toEqual(['Theirs, first']);
+    // (the new place holds that computer's own later change)
+    const there = place('there', libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Theirs, later', now + HOUR + 60_000)] } as LibraryData));
+    await lib.moveTo(there);
+    expect(lib.data.references.map((r) => r.title)).toEqual(['Theirs, later']);
+  });
+
+  it('keeps a change of ours through a move to an empty folder and on to the next', async () => {
+    const now = Date.now();
+    const here = place('here', libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Mine', now - HOUR, 'r-1.pdf')] } as LibraryData), { 'r-1.pdf': 'mine' });
+    const lib = new Library(here, 0);
+    await lib.load();
+    lib.change((l) => ({ ...l, references: l.references.map((r) => ({ ...r, title: 'Mine, changed', modified: Date.now() })) }));
+    await lib.saveNow();
+    await lib.flush();
+    await lib.moveTo(place('empty', null));
+    const last = place('last', libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Theirs, clock ahead', now + HOUR, 'r-1.pdf')] } as LibraryData), { 'r-1.pdf': 'theirs' });
+    await lib.moveTo(last);
+    await lib.flush();
+    expect(lib.data.references.map((r) => r.title)).toEqual(['Mine, changed']);
+    expect(shown(last)).toEqual([['Mine, changed', 'r-1-2.pdf']]);
+  });
+});
+
 describe('two changes made here in one millisecond', () => {
   it('keeps the later one, and keeps it over a copy stamped a millisecond ahead', async () => {
     const now = Date.now(), real = Date.now;
