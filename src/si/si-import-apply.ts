@@ -15,7 +15,7 @@
 // New sections go before the Spectra section, so they print before the spectra.
 
 import { sameBytes } from './journal';
-import { ALL_FIELDS, typedPart, type FieldDef, type FieldEntry } from './fields';
+import { ALL_FIELDS, KNOWN_COMPOUND_SENTENCE, partText, typedPart, type FieldDef, type FieldEntry } from './fields';
 import { journalOf } from './journal';
 import { clean as cleanLayout } from './spectra';
 import { compoundName, compoundsOf, fieldKeys, idTableOf, offPage, removedFieldsOf, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from './project';
@@ -644,9 +644,10 @@ async function fillCompound(project: SiProject, comp: SiCompound, c: ImportedCom
  * still holding the choice the program fills in on a new page (ESI, [M+H]+, ATR, HPLC) is not
  * typed in: the imported result would be skipped for it. (One typed to be the same as that
  * choice can't be told apart, but for an HRMS adduct marked typed; the other boxes then decide,
- * and what is typed there is kept.)
+ * and what is typed there is kept.) So does a sentence for the literature that is not the usual one, with no reference linked yet.
  */
 const partlyTyped = (def: FieldDef, value: unknown): boolean => {
+  if (def.kind === 'citations' && isObj(value)) { const t = partText(value.text).trim(); return !!t && t !== KNOWN_COMPOUND_SENTENCE; }
   if (def.kind !== 'parts' || !isObj(value)) return false;
   const parts = new Map((def.parts ?? []).map((p) => [p.key, p]));
   return Object.keys(value).some((k) => typedPart(def, parts.get(k), value, k) !== '');

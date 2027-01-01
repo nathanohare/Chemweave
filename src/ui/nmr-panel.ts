@@ -742,6 +742,8 @@ export class NmrPanel {
         this.solvent = (e.target as HTMLSelectElement).value;
         for (const s of panel.querySelectorAll<HTMLSelectElement>('.nmr-solvent')) s.value = this.solvent;
         this.fillShown(panel);
+        // (nothing of the solvent before to copy while the new prediction is made)
+        this.win?.refresh();
       });
       for (const b of d.querySelectorAll<HTMLButtonElement>('.nmr-nuc button')) b.addEventListener('click', (e) => {
         e.preventDefault(); e.stopPropagation();
@@ -1029,9 +1031,9 @@ export class NmrPanel {
     // (what another list of the report left out, where that one had no peak to show it with)
     leftOut.forEach((note, k) => made.values().next().value?.res.findings.push({ severity: 'info', text: `${leftOutOf?.[k] === '1H' ? '¹H' : '¹³C'} list: ${note}` }));
     if (st.run !== run) return;
-    // (Check was pressed, and the prediction changed while the list was compared: compared with the one shown now)
+    // (Check was pressed, and the prediction or the list typed changed while it was compared: compared as they are now)
     const now = this.shown.get(i);
-    if (!again && now && now !== s && this.checkState(i, false) === st) return this.runCheck(i, d);
+    if (!again && now && (now !== s || st.text !== text) && this.checkState(i, false) === st) return this.runCheck(i, d);
     // (a newer prediction of this structure came meanwhile: its own check follows)
     // (or the paste box was opened: it stays open, with what is typed in it; and a list checked since stays)
     if (again && (this.shown.get(i) !== s || st.editing || st.checked !== was)) return;
