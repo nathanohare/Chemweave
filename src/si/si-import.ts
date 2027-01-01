@@ -1478,13 +1478,13 @@ const startsNumber = (m: RegExpExecArray, t: string): boolean => !/\d\s?(?:[–�
 const plainNumber = (v: string): string => (/^\d+(?:[.,]\d+)?$/.test(v) ? v.replace(',', '.') : '');
 /** A unit of seconds after a retention time, not the S of a stereocenter or a compound's "3s". */
 const SECONDS = '(?:s|secs?|seconds)(?![A-Za-z-])';
-/** What may stand after "(major" for it to be one peak's label: not "(major/minor)", "(major enantiomer and minor enantiomer)", which name two. */
-const ONE_PEAK = '(?:or)?(?![a-z])(?![^()\\d]{0,40}[^()A-Za-z](?:maj|min))';
+/** What may stand after "(major" for it to be one peak's label: not "(major/minor)", "(major enantiomer and minor enantiomer)", "(major 99%, minor 1%)", which name two. */
+const ONE_PEAK = '(?:or)?(?![a-z])(?![^()\\d]{0,40}[^()A-Za-z](?:maj|min))(?![^()]{0,60}[^()A-Za-z](?:maj|minor))';
 /** A peak's retention time in the text and its unit ('' for none): "tR (major) = 10.9 min", "10.9 min (major)", "tmajor = 10.9 min". */
 function peakTime(text: string, peak: 'maj' | 'min'): { v: string; unit: string } | null {
   // ("t (min) =" gives the unit, unless the text has "t (maj) =" too)
   const isShort = peak === 'maj' || /\bt\s?_?\{?R?\}?\s?[({]?\s?maj(?![a-z])/i.test(text);
-  const which = `${peak}${isShort ? '(?:or)?' : 'or'}`, value = `(?P<v>${NUMBER})(?!\\d|[.,]\\d|\\s?[–—−-]\\s?\\d)(?:\\s?(?P<u>min|${SECONDS}))?`;
+  const which = `${peak}${isShort ? '(?:or)?' : 'or'}`, value = `(?P<v>${NUMBER})(?!\\d|[.,]\\d|\\s?(?:[–—−-]|to\\s)\\s?\\d)(?:\\s?(?P<u>min|${SECONDS}))?`;
   const m = search(rx(`t\\s?_?\\{?R\\}?\\s*\\(?\\s*${which}\\s*\\)?\\s*[=:]?\\s*${value}`, 'i'), text)
     ?? search(rx(`(?P<v>${NUMBER})(?:\\s*(?=min)|\\s(?=s))(?P<u>min|${SECONDS})\\s*\\(\\s*${peak}${ONE_PEAK}`, 'i', (x, t) => startsNumber(x, t) && !/\d\s{1,3}S\s?\(/.test(x[0])), text)
     ?? search(rx(`\\bt\\s?_?[({]?${which}[)}]?\\s*[=:]\\s*${value}`, 'i'), text);
@@ -1492,9 +1492,9 @@ function peakTime(text: string, peak: 'maj' | 'min'): { v: string; unit: string 
   return v ? { v, unit: m!.group('u') ?? '' } : null;
 }
 /** Two times each with its peak after them and the unit before or after, "t (min) = 9.1 (major), 12.0 (minor)". */
-const LABELLED_TIMES = rx(`\\bt\\s?_?\\{?R?\\}?\\s?(?:[([]\\s?(?P<h>min|s|sec)\\s?[)\\]])?\\s?[=:]\\s?(?P<a>${NUMBER})(?:\\s?(?P<u>min|${SECONDS}))?\\s?\\(\\s?(?P<p>maj|min)(?:or)?\\.?\\s?\\)\\s?(?:[,;/]|and|,\\s?and)?\\s?(?P<b>${NUMBER})(?:\\s?(?P<w>min|${SECONDS}))?\\s?\\(\\s?(?P<q>maj|min)(?:or)?\\.?\\s?\\)`, 'i');
-/** Times whose unit isn't plain: a unit of seconds after both, "9.1 (major), 12.0 (minor) s", and minutes with seconds, "9 min, 30 s". */
-const LATE_SECONDS = rx(`\\(\\s?(?:maj|min)(?:or)?\\.?\\s?\\)\\s?(?:${SECONDS})|[\\d)]\\s?\\(\\s?[Ss]ec[a-z]*\\s?\\)|[\\d)]\\s?\\(\\s?s\\s?\\)|\\d\\s?min,?\\s?(?:and\\s)?\\d{1,2}(?:\\.\\d+)?\\s?(?:${SECONDS})`);
+const LABELLED_TIMES = rx(`\\bt\\s?_?\\{?R?\\}?\\s?(?:[([]\\s?(?P<h>min)\\s?[)\\]])?\\s?[=:]\\s?(?P<a>${NUMBER})(?:\\s?(?P<u>min|${SECONDS}))?\\s?\\(\\s?(?P<p>maj|min)(?:or)?\\.?\\s?\\)\\s?(?:[,;/]|and|,\\s?and)?\\s?(?P<b>${NUMBER})(?:\\s?(?P<w>min|${SECONDS}))?\\s?\\(\\s?(?P<q>maj|min)(?:or)?\\.?\\s?\\)`, 'i');
+/** Times whose unit isn't plain: a unit of seconds after both, "9.1 (major), 12.0 (minor) s", in brackets or of its own, "(sec.)", "tR/s", "in seconds", and minutes with seconds, "9 min, 30 s". */
+const LATE_SECONDS = rx(`\\(\\s?(?:maj|min)(?:or)?\\.?\\s?\\)\\s?(?:${SECONDS})|[([/]\\s?(?:s|[Ss][Ee][Cc][A-Za-z]{0,4})\\.?\\s?[)\\]=:]|\\b[Ii]n\\s(?:s|[Ss]ec[a-z]{0,4})(?![A-Za-z-])|(?:^|[^\\d\\s-])\\s?[Ss]ec(?:s|ond|onds)?(?![A-Za-z-])|\\d\\s?min\\.?,?\\s?(?:and\\s)?\\d{1,2}(?:[.,]\\d+)?\\s?(?:${SECONDS})`);
 /** One label for both peaks, "tmajor/tminor = 9.1/12.0 min", "tR (major) and tR (minor) = 9.1, 12.0": which time is whose isn't said at each. */
 const BOTH_PEAKS = rx('(?:\\bt[^\\d=:;]{0,8}maj(?:or)?\\.?\\s?[)}]?\\s?(?:[/,&]|,?\\s?and\\s)[^\\d=:;]{0,8}min(?:or)?|\\bt[^\\d=:;]{0,8}min(?:or)?\\.?\\s?[)}]?\\s?(?:[/,&]|,?\\s?and\\s)[^\\d=:;]{0,8}maj(?:or)?)\\.?\\s?[)}]?\\s?[=:]?\\s?\\d', 'i');
 /** Both peaks' retention times in minutes: those printed in seconds are worked out, "84 s" as 1.4, and a unit printed once is both's, "tmajor = 84, tminor = 100 s". */
@@ -1507,7 +1507,7 @@ function retention(textIn: string): { major: string; minor: string } {
   const isMajorFirst = /^maj/i.test(pair?.group('p') ?? ''), isPair = !!a && !!b && pair!.group('p')!.toLowerCase() !== pair!.group('q')!.toLowerCase();
   const header = pair?.group('h') ?? '', first = { v: a, unit: pair?.group('u') ?? header }, second = { v: b, unit: pair?.group('w') ?? header };
   const major = isPair ? (isMajorFirst ? first : second) : peakTime(text, 'maj'), minor = isPair ? (isMajorFirst ? second : first) : peakTime(text, 'min');
-  const minutes = (own: typeof major, other: typeof major): string => (!own ? '' : /^s(?:$|ec)/.test((own.unit || other?.unit || '').replace(/^Sec/, 'sec')) ? String(Number((Number(own.v) / 60).toFixed(2))) : own.v);
+  const minutes = (own: typeof major, other: typeof major): string => (!own ? '' : /^(?:s$|[Ss][Ee][Cc])/.test(own.unit || other?.unit || '') ? String(Number((Number(own.v) / 60).toFixed(2))) : own.v);
   return { major: minutes(major, minor), minor: minutes(minor, major) };
 }
 
@@ -1601,7 +1601,7 @@ export function parseEe(textIn: string): Values {
   const elu = search(ELUENT, (col ? text.slice(col.end) : text).replace(/\d{1,3}(?:\.\d{1,3})?\s?%\s?(?:[ed][er]|rr|yield|isolated|overall|crude|recover(?:y|ed)|major|minor|purity|pure|conversion|before|prior|after|and)(?![\w-])/gi, (p) => ' '.repeat(p.length)));
   if (elu) value.eluent = strip(elu[0]);
   // (a dash after a ratio is none of a range: "90/10 - 1.0 mL/min")
-  const flow = plainNumber(search(rx(`(${NUMBER})\\s*mL\\s*/\\s*min`, '', startsNumber), text.replace(/([:/]\s?\d{1,3})\s[–—−-]\s(?=\d)/g, '$1, '))?.group(1) || '');
+  const flow = plainNumber(search(rx(`(${NUMBER})\\s*mL\\s*/\\s*min`, '', startsNumber), text.replace(/(\d\s?[:/]\s?\d{1,3})\s[–—−-]\s(?=\d)/g, '$1, '))?.group(1) || '');
   if (flow) value.flow = flow;
   const nm = search(rx('(?:λ\\s*=?\\s*)?(\\d{3})\\s*nm\\b'), text);
   if (nm) value.wavelength = nm.group(1);

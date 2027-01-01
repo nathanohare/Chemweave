@@ -23,14 +23,14 @@ describe('a retention time or a flow rate', () => {
     expect(times('98% ee (HPLC, AD-H, tR (major) = 9.1, tR (minor) = 12.0).')).toEqual(['9.1', '12.0']);
   });
   it('in seconds is given in minutes however the unit is written, or written once', () => {
-    for (const t of ['tmajor = 84, tminor = 100 s', 'tR (major) = 84 seconds, tR (minor) = 100 secs', 'tR (major) = 84 Sec, tR (minor) = 100 Sec', 'tR (s) = 84 (major), 100 (minor)']) expect(times(`98% ee (SFC, Chiralpak AD-H, 5% MeOH, ${t}).`), t).toEqual(['1.4', '1.67']);
+    for (const t of ['tmajor = 84, tminor = 100 s', 'tR (major) = 84 seconds, tR (minor) = 100 secs', 'tR (major) = 84 Sec, tR (minor) = 100 Sec', 'tR (major) = 84 SEC, tR (minor) = 100 SEC']) expect(times(`98% ee (SFC, Chiralpak AD-H, 5% MeOH, ${t}).`), t).toEqual(['1.4', '1.67']);
   });
   it('after “t (min) =” is not the minor peak’s', () => {
     for (const t of ['t (min) = 9.1 (major), 12.0 (minor)', 'tR (min) = 9.1 (major), 12.0 (minor)', 'tR = 9.1 (major), 12.0 (minor)', 'tR(maj) = 9.1 min, tR(min) = 12.0 min', 'tmaj = 9.1 min, tmin = 12.0 min']) expect(times(`98% ee (HPLC, Chiralpak AD-H, ${t}).`), t).toEqual(['9.1', '12.0']);
     expect(times('98% ee (HPLC, Chiralpak AD-H, tR (min) = 9.1, 12.0).')).toEqual([undefined, undefined]);
   });
   it('is not an area, a ratio or the other peak’s', () => {
-    for (const t of ['tR = 9.1 min, 12.0 min; er = 97.5:2.5 (major:minor)', 'tR = 9.1 min, 12.0 min, areas: 98.5 (major), 1.5 (minor)', 'tR = 9.1/12.0 min (major/minor)', 'tR = 9.1 and 12.0 min (major and minor, respectively)', 'tR = 12.0, 9.1 min (minor, major)', 'tmajor/tminor = 9.1/12.0 min', 'tmaj, tmin = 9.1, 12.0 min', 'tR (major) and tR (minor) = 9.1 and 12.0 min', 'tR(minor)/tR(major) = 12.0/9.1 min', 'tR = 9:06 min (major), 12:30 min (minor)', 'tR: 9:06 min (major), 12:30 min (minor)', 'tR = 8.0 and 9.0 min (major enantiomer and minor enantiomer)', 'tR (major) = 84 (s), tR (minor) = 100 (s)', 'tR (major) (s) = 84, tR (minor) (s) = 100', 'tR (major) = 9:30, tR (minor) = 10:05']) expect(times(`98% ee (HPLC, Chiralpak AD-H, 1 mL/min): ${t}.`), t).toEqual([undefined, undefined]);
+    for (const t of ['tR = 9.1 min, 12.0 min; er = 97.5:2.5 (major:minor)', 'tR = 9.1 min, 12.0 min, areas: 98.5 (major), 1.5 (minor)', 'tR = 9.1/12.0 min (major/minor)', 'tR = 9.1 and 12.0 min (major and minor, respectively)', 'tR = 12.0, 9.1 min (minor, major)', 'tmajor/tminor = 9.1/12.0 min', 'tmaj, tmin = 9.1, 12.0 min', 'tR (major) and tR (minor) = 9.1 and 12.0 min', 'tR(minor)/tR(major) = 12.0/9.1 min', 'tR = 9:06 min (major), 12:30 min (minor)', 'tR: 9:06 min (major), 12:30 min (minor)', 'tR = 8.0 and 9.0 min (major enantiomer and minor enantiomer)', 'tR (s) = 84 (major), 100 (minor)', 'tR (sec.) = 84 (major), 100 (minor)', 'tR (major) = 84 (sec.), tR (minor) = 100 (sec.)', 'tR (major) = 84 (SEC), tR (minor) = 100 (SEC)', 'tR/s = 84 (major), 100 (minor)', 'tR in seconds = 84 (major), 100 (minor)', 'tR = 9.1 and 12.0 min (major 99%, minor 1%, respectively)', 'tR (major) = 1 min 24,5 s, tR (minor) = 1 min 40,2 s', 'tR (major) = 9.1 to 9.3 min, tR (minor) = 12.0 to 12.3 min', 'tR (major) = 84 (s), tR (minor) = 100 (s)', 'tR (major) (s) = 84, tR (minor) (s) = 100', 'tR (major) = 9:30, tR (minor) = 10:05']) expect(times(`98% ee (HPLC, Chiralpak AD-H, 1 mL/min): ${t}.`), t).toEqual([undefined, undefined]);
     for (const t of ['tR = 9 min 30 s (major), 10 min 6 s (minor)', 'tR (major) = 9 min 30 s, tR (minor) = 10 min 6 s']) expect(times(`98% ee (HPLC, Chiralpak AD-H): ${t}.`), t).toEqual(['9.5', '10.1']);
     for (const t of ['tR = 9.1 min (major enantiomer), 12.0 min (minor enantiomer)', 'tR = 9.1 min (major, 99%), 12.0 min (minor, 1%)']) expect(times(`98% ee (HPLC, Chiralpak AD-H): ${t}.`), t).toEqual(['9.1', '12.0']);
   });
@@ -38,7 +38,7 @@ describe('a retention time or a flow rate', () => {
     expect(ee('98% ee (HPLC, Chiralpak AD-H, hexane/i-PrOH 95/5,1 mL/min).')).toMatchObject({ flow: '1' });
     expect(ee('98% ee (HPLC, Chiralpak AD-H, hexane/i-PrOH 95:5,1 mL/min, tR (major) = 9.1,12.0 min).')).toMatchObject({ flow: '1', t_major: '9.1' });
     expect(ee('98% ee (HPLC,Chiralpak AD-H,hexane/i-PrOH (95:5),1.0 mL/min,254 nm,9.1 min (major),12.0 min (minor)).')).toMatchObject({ flow: '1.0', t_major: '9.1', t_minor: '12.0' });
-    for (const x of ['flow rate 0.8−1.0 mL/min', '1.0 to 1.5 mL/min']) expect(ee(`98% ee (HPLC, Chiralpak AD-H, ${x}).`).flow, x).toBeUndefined();
+    for (const x of ['flow rate 0.8−1.0 mL/min', '1.0 to 1.5 mL/min', 'flow rate: 1 – 2 mL/min']) expect(ee(`98% ee (HPLC, Chiralpak AD-H, ${x}).`).flow, x).toBeUndefined();
     expect(ee('98% ee (HPLC, Chiralpak AD-H, hexane/i-PrOH 90/10 - 1.0 mL/min).').flow).toBe('1.0');
     expect(times('98% ee (HPLC, Chiralpak AD-H, tR (major) = 9.1-9.3 min, tR (minor) = 12.0 min).')).toEqual([undefined, '12.0']);
     // (a comma that parts a ratio from a flow rate, or is a decimal one: unread; a number cut before its point)
