@@ -31,6 +31,7 @@ function wrappedAt(pitch: number, rows: string[][]): Partial<Rec>[] {
 describe('a table’s columns', () => {
   it('have a heading over two lines', () => {
     for (const [col, h] of [['ee (%)', '(recovered SM)'], ['ee (%)', 'of SM'], ['ee (%)', '(recovered (S)-1a)'], ['ee (%)', 'recovered 1a'], ['ee (%)', '(recovered SM)b'], ['ee (%)', '(%) (SM)']]) expect(wrapped(['Entry', 'Product', 'Yield (%)', 'ee (%)', col], ['', '', '', '', h], ['1', '3a', '45', '97', '40']).filter((r) => r.ids?.[0] === '3a'), h).toEqual([{ ids: ['3a'], yield: '45', ee: '97' }]);
+    expect(records(wordTable([['Entry', 'Product', 'Yield (%)', 'ee (%)', 'ee (%)'], ['Entry', 'Product', '', '', '(recovered SM)'], ['1', '3a', '45', '97', '40']])).filter((r) => r.ids?.[0] === '3a')).toEqual([{ ids: ['3a'], yield: '45', ee: '97' }]);
     for (const [h, col] of [['Recovered SM', 'ee (%)'], ['Recovered 1', 'er'], ['SM', 'ee (%)']]) expect(wrapped(['', '', '', h], ['Entry', 'Product', 'Yield (%)', col], ['1', '3a', '45', '40']), h).toEqual([{ ids: ['3a'], yield: '45' }]);
   });
   it('have a note centered under its own title', () => {
@@ -41,6 +42,7 @@ describe('a table’s columns', () => {
   it('are the products’ when a first cell tells of recovered material', () => {
     expect(read(['Entry', 'Product', 'Yield (%)', 'ee (%)'], ['1', '3a', 'n.r. (SM recovered)', ''], ['2', '3b', '72', '95']).filter((x) => x.ids?.[0] === '3b')).toEqual([{ ids: ['3b'], yield: '72', ee: '95' }]);
     expect(read(['Entry', 'Product', 'Yield (%)'], ['1', '3a', '(SM recovered)'], ['2', '3b', '72']).filter((x) => x.ids?.[0] === '3b')).toEqual([{ ids: ['3b'], yield: '72' }]);
+    expect(records(wordTable([['Entry', 'Product', 'Yield (%)', 'ee (%)'], ['', '3a', 'n.r. (SM recovered)', '90'], ['1', '3b', '72', '95']])).filter((x) => x.ids?.[0] === '3b')).toEqual([{ ids: ['3b'], yield: '72', ee: '95' }]);
     expect(wrapped(['Entry', 'Product', 'Yield (%)', 'ee (%)', 'Yield (%)', 'ee (%)'], ['', '', '(product 3)', '', '(recovered 1)', ''], ['1', '3a', '45', '97', '52', '40']).filter((x) => x.ids?.[0] === '3a')[0]?.yield).toBe('45');
   });
   it('keeps the two halves of a table under a short line', () => {

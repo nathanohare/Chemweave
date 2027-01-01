@@ -691,7 +691,8 @@ export function checkAgainstSi(whole: DocText, view: SiView, gone?: Gone): SiFin
     // (a cell merged over several columns, "Recovered SM" over yield and ee, is over each of them; one from the first column on is the table's title)
     const overCol = (x: TableCell[], k: number): string => {
       const at = x.findIndex((cell, j) => j > 0 && j <= k && k < j + (cell.span ?? 1) && (cell.span ?? 1) > 1);
-      return textOf(x[at < 0 ? k : at]?.runs ?? [], c);
+      const s = textOf(x[at < 0 ? k : at]?.runs ?? [], c);
+      return at >= 0 && /\b(?:scope|effects?|variation|screening|influence)\b/i.test(s) ? '' : s;
     };
     for (const [k, col] of [...cols]) {
       const title = rows.slice(0, headRows).map((x) => overCol(x, k)).join(' ');
