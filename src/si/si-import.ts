@@ -435,9 +435,11 @@ export function adductIn(raw: string): string {
   const m = /^[[(]/.test(raw) && close > 0 ? CHARGE_TAIL.exec(raw.slice(close + 1)) : null;
   if (!m) return adductText(raw);
   const body = raw.slice(0, close + 1);
-  const [, count, before = '', , after, more] = m;
+  const [, count, before = '', , after, dashes] = m;
   let sign = m[3];
   if (/^[-−–⁻]$/.test(sign)) {
+    // ("[M−2H]⁻⁻– found": the last one is the sentence's)
+    const more = sign === '⁻' ? /^⁻*/.exec(dashes)![0] : dashes;
     // ("[M−3H]−−−": as many signs as H lost)
     if (more && !after && (more.length === 1 ? /^.\s*M\s*.$|[-−–]\s*2\s*[A-Z]/.test(body) : new Set(body.match(/[-−–]\s*\d\s*H/g)?.map((h) => Number(/\d/.exec(h)![0]))).has(more.length + 1))) sign += more;
     if (sign !== '⁻' && !before && !after && /\s$/.test(count) && body.includes('+')) {
@@ -2314,7 +2316,7 @@ interface Block {
 }
 
 const NUCLEUS = /^(?:[123]H|1[01]B|13C|1[45]N|17O|19F|31P|33S|45Sc|6[35]Cu|133Cs)$/;
-const ONLY_ID = rx(`${STEREO}(?P<id>${ANY_ID})${STEREO_AFTER}\\s*[.:]`);
+const ONLY_ID = rx(`${STEREO}(?P<id>${HEAD_ID})${STEREO_AFTER}\\s*[.:]`);
 
 /** A paragraph that starts a block: [kind, head, heading runs, the rest as a paragraph or null]; ["", [], [], null] if it starts none. `series`: as for compoundHeading. */
 export function splitRunIn(p: Para, series?: ReadonlySet<string>): [string, string[], Run[], Para | null] {

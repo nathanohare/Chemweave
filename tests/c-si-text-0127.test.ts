@@ -1,7 +1,9 @@
 // Import SI and Manuscript Check: compound numbers, data and sentences as printed in Supporting Informations. The masses and bands are
 // made up for the test and only read back as printed (no source needed).
 import { describe, expect, it } from 'vitest';
-import { compoundHeading, newCompound, parseData } from '../src/si/si-import';
+import { analyse, compoundHeading, newCompound, parseData } from '../src/si/si-import';
+import { parseMarkup } from '../src/si/markup';
+import { mergeRuns, newPara } from '../src/si/si-import-read';
 import { annotateText, sentenceRecords } from '../src/si/ms-parse';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -17,10 +19,13 @@ describe('Import SI', () => {
     expect(compoundHeading('1-Phenylethan-1-ol ((2S,3R)-Int-4b).')).toEqual(['1-Phenylethan-1-ol', 'Int-4b']);
     for (const sign of ['–', '−', '-', '+']) expect(compoundHeading(`1-Phenylethan-1-ol ((${sign})-4b).`), sign).toEqual(['1-Phenylethan-1-ol', '4b']);
     expect(compoundHeading('Conditions as in the table (Entry-4).')).toBeNull();
+    const plan = analyse(['**1-Phenylethanol (Int-4a).** The ketone was reduced.', '**Int-4b:** The alcohol was oxidized.', 'Yield: 86%.'].map((t) => newPara(mergeRuns(parseMarkup(t)[0].runs))));
+    expect(plan.compounds.map((c) => [c.cid, c.values.yield?.percent])).toEqual([['Int-4a', undefined], ['Int-4b', '86']]);
   });
   it('keeps all the signs of an ion that lost three hydrogens', () => {
     const adduct = (t: string): string => read(`HRMS (ESI) m/z: ${t} calcd 480.0000, found 480.0002.`).values.hrms.adduct;
     expect(adduct('[M-3H]---')).toBe('[M−3H]−−−');
+    expect(adduct('[M−2H]⁻⁻–')).toBe('[M−2H]−−');
     expect([adduct('[M-2H]--'), adduct('[M-H]-'), adduct('[M-3H]3-')]).toEqual(['[M−2H]−−', '[M−H]−', '[M−3H]3−']);
   });
   it('takes the unit cm⁻¹ and a sentence after the bands off an infrared spectrum', () => {
