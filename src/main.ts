@@ -20992,14 +20992,14 @@ function refreshKeys(): void {
 }
 
 keymap.onChange(() => { refreshKeys(); storeSettings(); });
-// (the document too: a word added from the Warnings list leaves its line there at once)
-onTypingPrefs(() => { storeSettings(); editor.requestOverlay(); docMode.redraw(); wordsChanged(); });
+onTypingPrefs(() => { storeSettings(); editor.requestOverlay(); wordsChanged(); });
 onLeftAsWritten(wordsChanged);
 /** The dictionary, or which text checks are on, changed: the warnings again in a moment (each letter typed in the dictionary's box is a change). */
 let wordsTimer = 0;
 function wordsChanged(): void {
   clearTimeout(wordsTimer);
-  wordsTimer = window.setTimeout(() => { siMode?.wordsChanged(); wordsVersion++; refreshWarnings(); }, 200);
+  // (the document too, once its mode has loaded: a word added from the Warnings list leaves its underline there)
+  wordsTimer = window.setTimeout(() => { siMode?.wordsChanged(); docMode?.redraw(); wordsVersion++; refreshWarnings(); }, 200);
 }
 
 const typingDialog = new TypingDialog({

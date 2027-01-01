@@ -1,5 +1,5 @@
-// Whether the warning of a repeat bracket with no partner is ignored. Apart from facts.ts, which reads the whole
-// drawing, so that the formula and R-group code can ask without it.
+// Whether the warning of a repeat bracket with no partner is ignored. In a file of its own, so that the formula and
+// R-group code can ask without loading facts.ts and all it reads a drawing with.
 
 import type { Shape } from '../model';
 import { hashOf } from '../text/hash';

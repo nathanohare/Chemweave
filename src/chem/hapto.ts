@@ -396,9 +396,8 @@ export function metalCarbonyl(doc: Doc, a: Atom): Atom | null {
  * the usual way to draw one, though its N then has four bonds.
  */
 export function metalIsocyanide(doc: Doc, a: Atom): Atom | null {
-  const on = doc.adj.get(a.id) ?? [];
-  if (a.z !== 7 || a.charge || on.length < 2) return null;
-  for (const id of on) {
+  if (a.z !== 7 || a.charge) return null;
+  for (const id of doc.adj.get(a.id) ?? []) {
     const b = doc.bonds.get(id)!, c = doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1);
     if (b.order === 3 && c?.z === 6 && !c.label && !c.charge && doc.neighbors(c.id).some((m) => isMetalAtom(m))) return c;
   }

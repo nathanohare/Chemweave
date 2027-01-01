@@ -91,7 +91,7 @@ export function fixWarning(doc: Doc, { kind, id, f }: Found, m: Measure): { shap
     // (in its group, and dashed or bold as it was drawn)
     const both = <T>(x: T, y: T): T | undefined => (x === y ? x : undefined), grp = both(p.grp, q.grp);
     const line = { kind: 'line' as const, x1: p.x, y1: p.y, x2: q.x, y2: q.y, ...(b.color ? { color: b.color } : {}),
-      ...(b.display === 'dash' ? { dashed: true } : b.display === 'bold' ? { bold: true } : {}),
+      ...(b.display === 'dash' || b.display === 'hash' ? { dashed: true } : b.display === 'bold' ? { bold: true } : {}),
       ...(grp === undefined ? {} : { grp, ...(p.grpPath && JSON.stringify(p.grpPath) === JSON.stringify(q.grpPath) ? { grpPath: [...p.grpPath] } : {}), ...(both(p.grpName, q.grpName) ? { grpName: p.grpName } : {}) }) };
     doc.removeAtom(p.id);
     doc.removeAtom(q.id);

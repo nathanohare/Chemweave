@@ -685,8 +685,8 @@ export function changeCase(runs: TextRun[], start: number, end: number, mode: Ca
     while (k >= 0 && /[ \t"“'‘(\u00ad\u200b-\u200d\u2060\ufeff]/.test(text[k])) k--;
     return k < 0 || text[k] === '\n' || (/[.!?]/.test(text[k]) && k < i - 1);
   };
-  // (a Greek letter that is no part of a Greek word is a symbol, λmax or α-pinene: as a word's first letter it stays as it is)
-  const symbol = (ch: string, i: number): boolean => /\p{Script=Greek}/u.test(ch) && !/^[\p{M}\p{Cf}]*\p{Script=Greek}/u.test(text.slice(i + ch.length, i + ch.length + 8));
+  // (Greek letters that are no Greek word are symbols, λmax, α-pinene or αβ-unsaturated: as a word's first letter one stays as it is)
+  const symbol = (ch: string, i: number): boolean => /\p{Script=Greek}/u.test(ch) && /^(?:\p{Script=Greek}{0,3}[-\u2010\u2011\p{Script=Latin}\p{N}]|(?![\p{L}\p{M}\p{Cf}])(?!\s{1,3}\p{Script=Greek}))/u.test(text.slice(i + ch.length, i + ch.length + 8));
   let at = 0;
   const out: TextRun[] = [];
   for (const r of runs) {

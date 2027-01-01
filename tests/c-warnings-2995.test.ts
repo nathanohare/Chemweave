@@ -1,7 +1,7 @@
 // What was left of the one warning system (coordinators #2995).
 import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { Doc } from '../src/model';
+import { Doc, type BondDisplay } from '../src/model';
 import FULL from '../src/chem/ligand-library-full.json';
 import type { Template } from '../src/chem/templates';
 import { StructureChecks } from '../src/chem/warnings';
@@ -85,7 +85,8 @@ describe('words left as written', () => {
     expect(main).toContain('onLeftAsWritten(wordsChanged);');
   });
   it('redraw the document when the dictionary changes', () => {
-    expect(/onTypingPrefs\(\(\) => \{[^}]*docMode\.redraw\(\)/.test(main)).toBe(true);
+    // (the settings are read before the document's mode has loaded: docMode may not be there yet)
+    expect(main).toMatch(/function wordsChanged\(\)[^}]*docMode\?\.redraw\(\)/);
   });
 });
 
@@ -93,7 +94,7 @@ describe('the article check', () => {
   const fixes = (t: string) => grammarIssues(t).filter((x) => x.kind === 'article').map((x) => x.fix);
   it('finds a RNA and an p-tolyl', () => {
     expect(fixes('It binds a RNA strand.')).toEqual(['an']);
-    expect(fixes('It has an p-tolyl group and an t-butyl group.')).toEqual(['a', 'a']);
+    expect(fixes('It has an p-tolyl group, an t-butyl group and an p-TsOH salt.')).toEqual(['a', 'a', 'a']);
     expect(fixes('It has an RNA strand, a p-tolyl group, an m-tolyl group, an n-butyl group and a pH of 7.')).toEqual([]);
   });
 });
@@ -103,7 +104,9 @@ describe('Change Case', () => {
   it('keeps a Greek symbol, and capitalizes a Greek word', () => {
     expect(to('λmax is 350 nm. α-pinene', 'sentence')).toBe('λmax is 350 nm. α-pinene');
     expect(to('the α-pinene', 'title')).toBe('The α-Pinene');
+    expect(to('αβ-unsaturated', 'sentence')).toBe('αβ-unsaturated');
     expect(to('λόγος', 'sentence')).toBe('Λόγος');
+    expect(to('ο λόγος', 'sentence')).toBe('Ο λόγος');
   });
 });
 
@@ -122,5 +125,28 @@ describe('Electron Count', () => {
     // Isocyanides, CNR, are two-electron (L) ligands like CO, so Cr(CNMe)6 is ML6 with 18 electrons: Crabtree,
     // The Organometallic Chemistry of the Transition Metals, 6th ed., Wiley 2014, section 4.1.
     expect(countElectrons(doc, metal)[0]).toMatchObject({ l: 6, x: 0, electrons: 18, oxidation: 0 });
+  });
+
+  /** Fe–C≡N–X, its N with a label or joined to another atom. */
+  const iron = (x: { label?: string; z?: number; display?: BondDisplay }) => {
+    const doc = new Doc();
+    let fe = 0;
+    doc.edit('Draw', () => {
+      fe = doc.addAtom(0, 0, 26).id;
+      const c = doc.addAtom(14, 0), n = doc.addAtom(28, 0, 7, x.label ? { label: x.label } : {});
+      doc.addBond(fe, c.id); doc.addBond(c.id, n.id, 3);
+      if (x.z) doc.addBond(n.id, doc.addAtom(42, 0, x.z).id, 1, x.display);
+    });
+    const r = countElectrons(doc, fe)[0];
+    return [r.l, r.x];
+  };
+  it('takes a typed NMe the same way, and a cyanide, also a bridging one, for X', () => {
+    // no source needed: cyanide is an X ligand and an isocyanide an L ligand (Crabtree, as above)
+    expect(iron({ label: 'NMe' })).toEqual([1, 0]);
+    expect(iron({ z: 6 })).toEqual([1, 0]);
+    expect(iron({})).toEqual([0, 1]);
+    for (const z of [5, 29]) expect(iron({ z }), String(z)).toEqual([0, 1]);
+    expect(iron({ z: 8, display: 'hydrogen' })).toEqual([0, 1]);
+    expect(iron({ z: 19, display: 'ionic' })).toEqual([0, 1]);
   });
 });

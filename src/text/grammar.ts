@@ -32,7 +32,7 @@ const EITHER = /^(?:(?:MOF|HOF|MIL|HOMO|LUMO|SOMO|SUMO|NASA|NATO|HATU|HEPES|MIDA
  */
 const READ_EITHER_WAY = /^(?:[FHLMNRSX][B-DF-HJ-NP-TV-Z]*[AEIOU][A-Z]*(?![\p{Ll}])|[b-df-hj-np-tv-xz]+(?!\p{Ll})|(?![AEIO])\p{Lu}\p{Ll}+\p{Lu})/u;
 /** Locants said with a consonant first: a p-tolyl, a t-butyl (not m-, n-, N- and s-, said "an em" or "a meta"). */
-const PARA_OR_TERT = /^[pt]-\p{Ll}/u;
+const PARA_OR_TERT = /^[pt]-\p{L}/u;
 /** Vowel sounds at the start of a word (ASCII, accented Latin including Å, Angstrom sign, and Greek vowel letters). */
 const VOWEL_START = /^[aeiouàáâãäåæèéêëìíîïòóôõöøùúûüαεηιουω\u212b]/iu;
 /** Words after a full stop that don't start a sentence. */
