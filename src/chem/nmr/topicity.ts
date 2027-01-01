@@ -1,0 +1,103 @@
+// Whether the two hydrogens of a CH2 are equivalent (homotopic or enantiotopic), so that they give
+// one signal however far apart a prediction puts them.
+
+import { elementNumber, isMetal } from '../elements';
+import { ringInfo } from './env';
+import type { JGraph } from './coupling';
+
+/** Steps the search below may take before it gives up (and the predicted gap is kept). */
+const STEPS = 20_000;
+
+/** +1 for an even permutation of four or fewer neighbors, -1 for an odd one. */
+function parity(from: number[], to: number[]): 1 | -1 {
+  const p = from.map((x) => to.indexOf(x));
+  let odd = false;
+  for (let i = 0; i < p.length; i++) for (let j = i + 1; j < p.length; j++) if (p[i] > p[j]) odd = !odd;
+  return odd ? -1 : 1;
+}
+
+/**
+ * A test for the CH2 carbons of `g`: true where the structure has a symmetry, its mirror image
+ * included, that leaves the carbon where it is and changes its two hydrogens over. They are then
+ * homotopic or enantiotopic and have one shift; otherwise they are diastereotopic (Mislow & Raban,
+ * Top. Stereochem. 1967, 1, 1; Eliel & Wilen, Stereochemistry of Organic Compounds, 1994, ch. 8).
+ * Single bonds turn and rings flip, so only the arrangement round each tetrahedral atom counts.
+ * It answers false where that can't be told: a metal complex, an allene, a crowded biaryl.
+ */
+export function equivalentCH2(g: JGraph): (c: number) => boolean {
+  const at = g.atoms, nb: number[][] = at.map(() => []), key = new Map<string, string>();
+  for (const b of g.bonds) {
+    nb[b.u].push(b.v); nb[b.v].push(b.u);
+    const k = `${at[b.u].arom && at[b.v].arom ? 'a' : b.o}${b.ez ?? ''}`;
+    key.set(`${b.u},${b.v}`, k); key.set(`${b.v},${b.u}`, k);
+  }
+  const ring = ringInfo({ atoms: at.map((a) => ({ el: a.el, q: a.q ?? 0, arom: a.arom, h: a.h })), bonds: g.bonds.map(({ u, v, o }) => ({ u, v, o })) });
+  const doubles = at.map(() => 0);
+  for (const b of g.bonds) if (b.o === 2) { doubles[b.u]++; doubles[b.v]++; }
+  const ortho = (x: number, y: number) => nb[x].filter((z) => z !== y && !at[z].h).length;
+  const unsure = at.some((a) => isMetal(elementNumber(a.el) ?? 0)) || at.some((a, i) => a.el === 'C' && doubles[i] === 2 && nb[i].every((x) => at[x].el === 'C'))
+    || g.bonds.some((b, k) => b.o === 1 && at[b.u].arom && at[b.v].arom && ring.bond[k] !== 5 && ortho(b.u, b.v) + ortho(b.v, b.u) > 2);
+  if (unsure) return () => false;
+
+  // atoms that can be changed for one another: refined until no class splits
+  let cls = at.map((a, i) => `${a.el},${a.iso ?? 0},${a.q ?? 0},${a.h},${a.arom},${nb[i].length}`), kinds = 0;
+  for (let round = 0; round < at.length; round++) {
+    const next = cls.map((s, i) => `${s}(${nb[i].map((n) => key.get(`${i},${n}`)! + cls[n]).sort().join(';')})`);
+    const ids = new Map<string, string>();
+    cls = next.map((s) => { if (!ids.has(s)) ids.set(s, String(ids.size)); return ids.get(s)!; });
+    if (ids.size === kinds) break;
+    kinds = ids.size;
+  }
+
+  // Atoms that hold their neighbors in a handed arrangement: four ligands, or three and a lone pair
+  // that does not turn inside out (S, P and their like; an N held by three rings' bonds)
+  const centre = at.map((a, i) => {
+    const n = nb[i].length + a.h;
+    if (a.arom || a.h > 1) return false;
+    if (n === 4) return true;
+    return n === 3 && (/^(?:P|S|As|Se|Te)$/.test(a.el) ? doubles[i] < 2 : a.el === 'N' && !a.h && !a.q && g.bonds.every((b, k) => (b.u !== i && b.v !== i) || (b.o === 1 && ring.bond[k] > 0)));
+  });
+
+  /** Whether the structure maps onto itself (`hand` -1: onto its mirror image) with each pair of `fixed` placed so. */
+  const maps = (fixed: [number, number][], hand: 1 | -1): boolean => {
+    const to = new Map<number, number>(), used = new Set<number>();
+    const order: number[] = fixed.map(([x]) => x), from = new Map<number, number>(), seen = new Set(order);
+    for (let k = 0; k < order.length; k++) for (const n of nb[order[k]]) if (!seen.has(n)) { seen.add(n); from.set(n, order[k]); order.push(n); }
+    let steps = 0;
+    const handed = (v: number): boolean => {
+      if (!centre[v] || !to.has(v) || !nb[v].every((n) => to.has(n))) return true;
+      const w = to.get(v)!;
+      if (w === v) return parity(nb[v], nb[v].map((n) => to.get(n)!)) === hand;
+      // (a centre that goes to another one: R to R, or R to S in the mirror; without labels only where two of its groups are alike)
+      if (at[v].legacy && at[w].legacy) return (at[v].legacy === at[w].legacy) === (hand === 1);
+      return new Set(nb[v].map((n) => cls[n])).size < nb[v].length;
+    };
+    const place = (k: number): boolean => {
+      if (k === order.length) return true;
+      if (++steps > STEPS) return false;
+      const v = order[k], set = fixed[k]?.[1];
+      const places = set !== undefined ? [set] : nb[to.get(from.get(v)!)!];
+      for (const w of places.includes(v) ? [v, ...places.filter((x) => x !== v)] : places) {
+        if (used.has(w) || cls[w] !== cls[v] || !nb[v].every((n) => !to.has(n) || key.get(`${v},${n}`) === key.get(`${w},${to.get(n)!}`))) continue;
+        to.set(v, w); used.add(w);
+        if (handed(v) && nb[v].every(handed) && place(k + 1)) return true;
+        to.delete(v); used.delete(w);
+      }
+      return false;
+    };
+    return place(0);
+  };
+
+  return (c) => {
+    if (at[c].el !== 'C' || at[c].h !== 2) return false;
+    if (nb[c].length === 1) {
+      // =CH2: the two groups at the other end change places
+      const y = nb[c][0], ends = nb[y].filter((x) => x !== c);
+      if (at[y].h === 2) return true;
+      return at[y].el === 'C' && ends.length === 2 && ([1, -1] as const).some((hand) => maps([[c, c], [y, y], [ends[0], ends[1]]], hand));
+    }
+    if (nb[c].length !== 2) return false;
+    const [x, y] = nb[c];
+    return maps([[c, c], [x, x], [y, y]], -1) || maps([[c, c], [x, y], [y, x]], 1);
+  };
+}
