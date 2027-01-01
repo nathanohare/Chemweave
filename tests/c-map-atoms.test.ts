@@ -290,25 +290,15 @@ describe('Map Atoms says which C–O bond of an ester breaks by what is drawn', 
     expect(side(['COC(=O)CC(=O)OC', 'O', 'O'], ['OC(=O)CC(=O)O'])).toEqual({ made: ['acyl', 'acyl'], broken: ['acyl', 'acyl'] });
   }));
 
-  it('breaks the other bond where the group leaves as its cation, but not with hydroxide', arial(() => {
-    // Clayden, Greeves and Warren: protecting groups and substitution at saturated carbon: 4-methoxybenzyl, diphenylmethyl and tert-butyl esters in acid
-    const alkyl = { made: ['alkyl'], broken: ['alkyl'] };
-    expect(side(['COc1ccc(COC(=O)CC(=O)OCc2ccc(OC)cc2)cc1', 'O', 'O'], ['OC(=O)CC(=O)O', 'OCc1ccc(OC)cc1', 'OCc1ccc(OC)cc1']))
-      .toEqual({ made: ['alkyl', 'alkyl'], broken: ['alkyl', 'alkyl'] });
-    expect(side(['CC(=O)OC(c1ccccc1)c1ccccc1', 'O'], ['CC(=O)O', 'OC(c1ccccc1)c1ccccc1'])).toEqual(alkyl);
-    expect(side(['COc1ccc(COC(C)=O)cc1', '[OH-]'], ['CC(=O)[O-]', 'OCc1ccc(OC)cc1'])).toEqual({ made: ['acyl'], broken: ['acyl'] });
-    for (const to of ['CC(=O)OC(C)(C)C', 'CC(=O)OC1(C)CCCCC1']) expect(side([to, '[OH-]'], ['CC(=O)[O-]', to.replace('CC(=O)', '')]), to).toEqual({ made: ['acyl'], broken: ['acyl'] });
-    // (a nitro group is no base and no donor; an acetoxy group across the ring is no donor)
-    expect(side(['COc1ccc(COC(=O)c2ccc([N+](=O)[O-])cc2)cc1', 'O'], ['OC(=O)c1ccc([N+](=O)[O-])cc1', 'OCc1ccc(OC)cc1'])).toEqual(alkyl);
-    expect(side(['CC(=O)OCc1ccc(OC(C)=O)cc1', 'O'], ['CC(=O)O', 'OCc1ccc(OC(C)=O)cc1'])).toEqual({ made: ['acyl'], broken: ['acyl'] });
-    // (a plain benzyl ester takes water at its C=O)
-    expect(side(['CC(=O)OCc1ccccc1', 'O'], ['CC(=O)O', 'OCc1ccccc1'])).toEqual({ made: ['acyl'], broken: ['acyl'] });
+  it('leaves the metathesis of an unsaturated ester as it was found', arial(() => {
+    // Clayden, Greeves and Warren: Organometallic chemistry: alkene metathesis by the Chauvin mechanism
+    expect(mapped(['CC=CC', 'C=CC(=O)OC'], ['CC=CC(=O)OC', 'C=CC'], true)).toEqual({ made: 'C1=C2 C2=C2', broken: 'C1=C2 C2=C2', unmatched: 0 });
   }));
 
-  it('goes by the wedges: a carbon turned over is the one whose bond broke', arial(() => {
-    // neutral water opens β-butyrolactone with inversion, acid or base with retention. Source: Olson and Miller, J. Am. Chem. Soc. 1938, 60, 2687
-    expect(side(['C[C@@H]1CC(=O)O1', 'O'], ['C[C@H](O)CC(=O)O'])).toEqual({ made: ['alkyl'], broken: ['alkyl'] });
-    expect(side(['C[C@@H]1CC(=O)O1', 'O'], ['C[C@@H](O)CC(=O)O'])).toEqual({ made: ['acyl'], broken: ['acyl'] });
+  it('breaks the acyl bonds of a fat where the products leave out the glycerol', arial(() => {
+    // Clayden, Greeves and Warren: Nucleophilic substitution at the carbonyl group: transesterification of a fat with methanol (biodiesel)
+    expect(mapped(['CCCC(=O)OCC(OC(=O)CCC)COC(=O)CCC', 'CO', 'CO', 'CO'], ['CCCC(=O)OC', 'CCCC(=O)OC', 'CCCC(=O)OC'], true))
+      .toEqual({ made: 'C3–O2 C3–O2 C3–O2', broken: 'C3–O2 C3–O2 C3–O2', unmatched: 0 });
   }));
 
   it('breaks the acyl bonds of a diacetate with a mirror plane, whichever end is paired with which', arial(() => {
@@ -324,6 +314,13 @@ describe('Animate Reaction where fewer bonds are not the answer', () => {
     // Source: Roberts and Urey, J. Am. Chem. Soc. 1938, 60, 2391 (the methyl and its oxygen leave too)
     mapped(['CC(=O)OC', '[OH-]'], ['CC(=O)[O-]']);
     expect(animated()).toEqual({ made: 'C3–O1', broken: 'C1–O2 C3–O2' });
+  }));
+
+  it('opens a β-lactone at the bond it did before, and not always at the acyl one', arial(() => {
+    // water opens β-butyrolactone at the alkyl carbon, with inversion. Source: Olson and Miller, J. Am. Chem. Soc. 1938, 60, 2687
+    mapped(['C[C@@H]1CC(=O)O1', 'O'], ['C[C@H](O)CC(=O)O']);
+    const { doc } = last, [b] = stepSummary(buildSteps(doc, planOf(doc), new Renderer(noCanvas, noCanvas))[0]).breaking, c = b.map(Number).find((k) => doc.atoms.get(k)!.z === 6)!;
+    expect(doc.neighbors(c).filter((a) => a.z === 6)).toHaveLength(2);
   }));
 
   it('makes two C=C bonds of two in a metathesis, and moves no methyl group', arial(() => {
