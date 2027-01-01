@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { readCif } from '../src/chem/cif';
 import { crystalTable, elementOf, grow, spaceGroupMarked, structureFromCif, thresholdMarked } from '../src/chem/crystal';
+import { qmBonds } from '../src/chem/qm-bonds';
 
 const cif = (sum: string, sites: string[], more = ''): string => `data_x
 _cell_length_a 20
@@ -40,6 +41,12 @@ describe('a bond to an actinide', () => {
     // (a cyclopentadienyl's are longer, about 2.8 Å)
     const at = (d: number): number => grow(structureFromCif(readCif(cif('C Th', ['Th1 0.1 0.1 0.1', `C1 ${0.1 + d / 20} 0.1 0.1`]))[0])).bonds.length;
     expect([at(2.701), at(2.8), at(3.5)]).toEqual([1, 1, 0]);
+  });
+  it('is not to the nitrogen of a nitrate, nor to a hydrogen of a tetrahydroborate', () => {
+    // Th–N of a nitrate bound by two oxygens about 3.0 Å, Th–O about 2.5 Å; Th–H of Th(BH4)4's bridges about 2.4 Å, of a hydride about 2.1 Å
+    // (no source needed: round distances on either side of the limit)
+    const at = (el: string, d: number): number[] => [grow(structureFromCif(readCif(cif(`${el} Th`, ['Th1 0.1 0.1 0.1', `${el}1 ${0.1 + d / 20} 0.1 0.1`]))[0])).bonds.length, qmBonds([{ el: 'Th', x: 0, y: 0, z: 0 }, { el, x: d, y: 0, z: 0 }]).length];
+    expect([at('N', 3.0), at('N', 2.6), at('O', 2.5), at('H', 2.4), at('H', 2.1), at('C', 2.8)]).toEqual([[0, 0], [1, 1], [1, 1], [0, 0], [1, 1], [1, 1]]);
   });
 });
 

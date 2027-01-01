@@ -84,9 +84,23 @@ export const COVALENT: Record<string, number> = {
 };
 /** The same table's other radii, apart from COVALENT because elementOf reads any label with letters in that one as the element: PA1, CM1 and PO1 are a P, a C and a P unless the formula has Pa, Cm or Po. */
 const RARE: Record<string, number> = { Pm: 1.99, Po: 1.40, At: 1.50, Rn: 1.50, Fr: 2.60, Ra: 2.21, Ac: 2.15, Th: 2.06, Pa: 2.00, Np: 1.90, Pu: 1.87, Am: 1.80, Cm: 1.69 };
+/** (U too, which has its radius in COVALENT) */
+const ACTINIDES = new Set(['Ac', 'Th', 'Pa', 'U', 'Np', 'Pu', 'Am', 'Cm', 'Bk', 'Cf']);
 /** An element's covalent radius (Å), 1.5 for one with none. */
 export const covalent = (el: string): number => (Object.hasOwn(COVALENT, el) ? COVALENT[el] : Object.hasOwn(RARE, el) ? RARE[el] : 1.5);
 const BOND_TOLERANCE = 0.45;
+/**
+ * How far apart (Å) an actinide and an atom bonded to it are at most; undefined for any other pair, and for uranium and an atom
+ * other than H and N, which go by the usual room over their radii. An actinide's sum of radii is the length of its longest bonds,
+ * a cyclopentadienyl's carbons (Th–C 2.70 to 2.9 Å), so it has less room: the nitrogen of a nitrate bound by two oxygens is about
+ * 3 Å off, which is no bond. A hydride is at about 2.1 Å; a tetrahydroborate's hydrogens, farther off, are the boron's alone.
+ */
+export function actinideReach(a: string, b: string): number | undefined {
+  const [metal, other] = ACTINIDES.has(a) ? [a, b] : [b, a];
+  if (!ACTINIDES.has(metal)) return undefined;
+  if (other === 'H' || other === 'D') return 2.26;
+  return metal !== 'U' || other === 'N' ? covalent(metal) + covalent(other) + 0.15 : undefined;
+}
 /** Growing stops here (a polymer or a network). */
 export const MAX_ATOMS = 2000;
 
@@ -347,7 +361,7 @@ function bonded(a: XAtomSite, b: XAtomSite, distance: number): boolean {
   if (distance < 0.1) return false;
   if (a.part && b.part && a.part !== b.part && a.part !== '0' && b.part !== '0') return false;
   if ((a.element === 'H' || a.element === 'D') && (b.element === 'H' || b.element === 'D')) return false;
-  return distance <= covalent(a.element) + covalent(b.element) + BOND_TOLERANCE;
+  return distance <= (actinideReach(a.element, b.element) ?? covalent(a.element) + covalent(b.element) + BOND_TOLERANCE);
 }
 
 /** A disorder part disordered about a special position (SHELXL's PART -1): it lies on top of its own symmetry copies, and bonds none of them. */
