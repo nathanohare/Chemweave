@@ -19,7 +19,7 @@ import * as rt from '../richtext';
 import { formulaDigits, formulaMatches } from '../text/chemtext';
 import { dimerUnit } from '../text/charge-digits';
 import { atomsOf, arrowFrame, inFrame, isReactionArrow, isStepArrow, itemFinder, rolesOf, schemeItems, type Frame, type Item } from './reaction';
-import { moveShapesRound, moveTextBeside, shapesRound, textBeside } from './scheme-shapes';
+import { maybeBoxed, moveShapesRound, moveTextBeside, shapesRound, stepBoxMover, textBeside } from './scheme-shapes';
 import { isNumberedList, STEP_MARK } from './step-list';
 import { moveItem, structureMover } from './move-structure';
 
@@ -358,9 +358,24 @@ function retypedRuns(runs: TextRun[], text: string): TextRun[] {
 
 /**
  * Line the text up on both sides of an arrow as the settings say: stacked out from it, along it
- * from the lead-in (fitting) or centred on its shaft. Call inside an edit.
+ * from the lead-in (fitting) or centred on its shaft, with the boxes round it. Call inside an edit.
  */
-export function lineUpText(doc: Doc, m: Measure, r: Arrow, texts?: Record<ArrowSide, Caption[]>): void {
+export function lineUpText(doc: Doc, m: Measure, r: Arrow): void {
+  const boxes = boxesRoundText(doc, m, arrowTexts(doc, m, r));
+  lineUp(doc, m, r);
+  boxes();
+}
+
+/** The boxes drawn round an arrow's text, found before it is lined up; the function given back moves each as its text went. */
+function boxesRoundText(doc: Doc, m: Measure, t: Record<ArrowSide, Caption[]>): () => void {
+  const mid = (c: Caption): Vec => { const b = m.captionBox(c); return { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 }; };
+  const was = [...t.above, ...t.below, ...t.results].map((c) => ({ id: c.id, at: mid(c), it: { ref: 'c' + c.id, atoms: [], plus: false, caption: c.id, box: m.captionBox(c) } satisfies Item }));
+  if (!maybeBoxed(doc, was.map((x) => x.it))) return () => {};
+  const items = schemeItems(doc, m), move = stepBoxMover(doc, items, shapesRound(doc, items));
+  return () => move(new Map(was.flatMap(({ id, at }) => { const c = doc.captions.get(id), to = c && mid(c); return to ? [['c' + id, { x: to.x - at.x, y: to.y - at.y }] as const] : []; })));
+}
+
+function lineUp(doc: Doc, m: Measure, r: Arrow, texts?: Record<ArrowSide, Caption[]>): void {
   // (`texts`: the arrow's text as found before it was fitted, so text a shorter arrow no longer
   // reaches is still lined up with it rather than left where it was)
   const t0 = texts ? { above: live(doc, texts.above), below: live(doc, texts.below), results: live(doc, texts.results) } : arrowTexts(doc, m, r);
@@ -406,6 +421,7 @@ export function fitArrowToText(doc: Doc, m: Measure, r0: Arrow): void {
   const t = arrowTexts(doc, m, r);
   const all = [...t.above, ...t.below, ...t.results];
   if (!all.length) return;
+  const boxes = boxesRoundText(doc, m, t);
   const f = arrowFrame(r);
   const widest = Math.max(...all.map((c) => { const q = inFrame(f, m.captionBox(c)); return q.t2 - q.t1; }));
   const bond = doc.style.bondLength;
@@ -438,7 +454,8 @@ export function fitArrowToText(doc: Doc, m: Measure, r0: Arrow): void {
     const own = new Set([...moving].map((it) => it.ref));
     for (const it of moving) { moveShapesRound(doc, round, it, d); moveTextBeside(doc, beside, it, d, (ref) => own.has(ref)); moveItem(doc, it, d, together, move); }
   }
-  lineUpText(doc, m, doc.arrows.get(r.id)!, t);
+  lineUp(doc, m, doc.arrows.get(r.id)!, t);
+  boxes();
 }
 
 /** The captions of a list still in the drawing, as they are now. */

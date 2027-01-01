@@ -181,7 +181,7 @@ export function heldAtoms(doc: Doc, free = false): Set<number> {
 
 /**
  * H atoms that can go without losing anything: on a carbon, by a plain single bond, with no
- * charge, isotope, atom-map number or colour of their own. Hydrogens on stereo (wedged or
+ * charge, isotope, atom number shown, atom-map number or color of their own. Hydrogens on stereo (wedged or
  * hashed) bonds and on N, O and other heteroatoms stay, as they say something the drawing would
  * otherwise not.
  */
@@ -200,7 +200,7 @@ export function removableHydrogens(doc: Doc, ids: Iterable<number>): number[] {
     for (const h of hs) {
       const ha = doc.atoms.get(h)!;
       if (ha.label && ha.label !== 'H') continue;
-      if (ha.charge || ha.isotope || ha.color || ha.mapNo || inPoint.has(h) || held.has(h) || doc.degree(h) !== 1) continue;
+      if (ha.charge || ha.isotope || ha.color || ha.mapNo || ha.showNumber || inPoint.has(h) || held.has(h) || doc.degree(h) !== 1) continue;
       const bid = [...(doc.adj.get(h) ?? [])][0];
       const b = doc.bonds.get(bid)!;
       if (b.order !== 1 || b.display !== 'solid') continue;
