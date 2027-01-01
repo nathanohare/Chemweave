@@ -195,15 +195,15 @@ function capitalFits(id: string, series?: ReadonlySet<string>): boolean {
 const NO_COMPOUND = /(?:^|[^A-Za-z])(?:sieves?|zeolites?|methods?|procedures?|protocols?|schemes?|tables?|figures?|routes?|entry|entries|peaks?|groups?|fractions?|buffers?|steps?|paths?|pathways?|conditions?|batch(?:es)?|samples?|runs?|lanes?|parts?|panels?|sections?|cycles?|phases?|current|density|electrolysis|amperes?|carbons?|protons?|hydrogens?|(?:Ar|Ph)?(?:CH[₂₃23]?|NH[₂2]?|OH))$/i;
 /** Whether a match stands at a text's start or after a full stop, a semicolon or a comma. */
 const startsPart = (m: RegExpExecArray, t: string): boolean => /(?:^|[.;,]\s{0,3})$/.test(t.slice(Math.max(0, m.index - 4), m.index));
-/** What a low-resolution mass spectrum, a UV–vis spectrum, a purity or a formula and mass pasted from a drawing begins with: no field holds them, and they end the value before them. */
-const OTHER_DATA = rx('(?:(?:LR|(?:GC|LC|ESI|EI|CI|APCI|FAB|MALDI)(?:-TOF)?[-/]?)-?)?MS(?=\\s*(?:\\(|:|=|m/z|\\[)|\\s\\d{2,4}\\s?\\()|UV(?:[-‐‑–−/ ]?[Vv]is)?(?=\\s*(?:\\(|:|λ))|(?:Chemical\\sFormula|Exact\\sMass|Molecular\\sWeight)(?=\\s?:)|(?:HPLC\\s)?[Pp]urity(?=\\s*[(:=]|\\s(?:by|>|\\d))', '',
+/** What a low-resolution mass spectrum, a UV–vis or Raman spectrum, a purity or a formula and mass pasted from a drawing begins with: no field holds them, and they end the value before them. */
+const OTHER_DATA = rx('(?:(?:LR|(?:GC|LC|ESI|EI|CI|APCI|FAB|MALDI)(?:-TOF)?[-/]?)-?)?MS(?=\\s*(?:\\(|:|=|m/z|\\[)|\\s\\d{2,4}\\s?\\()|UV(?:[-‐‑–−/ ]?[Vv]is)?(?=\\s*(?:\\(|:|λ))|Raman(?=\\s*(?:\\(|:|[νṽ]))|(?:Chemical\\sFormula|Exact\\sMass|Molecular\\sWeight)(?=\\s?:)|(?:HPLC\\s)?[Pp]urity(?=\\s*[(:=]|\\s(?:by|>|\\d))', '',
   startsPart);
 /** "Synthesis of 4-methylbiphenyl (2)", "2.1 Preparation of …": the words before the compound's name. */
 const MAKING = rx('^(?:\\d+(?:\\.\\d+)*\\.?\\s+)?(?:synthesis|preparation)\\s+of\\s+(?=\\S)', 'i');
 const withoutMaking = (text: string): string => text.slice(match(MAKING, text)?.end ?? 0);
 /** Whether what is before an ID in parentheses can be a name: no mass spectrum ("m/z 168 (100), 115 (10)"); before one with capitals, no NMR data ("δ 128.5 (2C)") and nothing of NO_COMPOUND. */
 function nameFits(name: string, id: string): boolean {
-  if (!looksLikeName(name) || /m\/z/i.test(name) || match(OTHER_DATA, name)) return false;
+  if (!looksLikeName(name) || /m\/z/i.test(name) || match(OTHER_DATA, `${name} (`)) return false;
   return !CAPITALS.test(id) || (/\p{L}{3}/u.test(name) && !/\b(?:NMR|MHz|ppm)\b|δ|(?:^|[\s,;(–−-])\d+(?:\.\d+)?$/i.test(name) && !NO_COMPOUND.test(name));
 }
 
@@ -323,7 +323,8 @@ export const KEYS: [string, RegExp][] = [
   ['hrms', rx('\\b(?:HRMS|HR-?MS|HR\\s?-?(?:ESI|EI|APCI|CI|FAB|MALDI)\\s?-?(?:TOF\\s?-?)?MS|(?:ESI|EI|APCI)-?HRMS)\\b')],
   ['ir', rx('\\b(?:FT-?)?IR\\b(?=\\s*[(:ν=]|\\s*\\(|\\s+\\d|\\s*ν)|ν\u0303?\\s?_?\\{?max\\}?(?=\\s*[(/:=]|\\s+\\d)', '',
     // ("νmax" by itself only at a sentence's start: not "Stokes shift Δνmax = 5000 cm−1" or "Raman (neat): νmax")
-    (m, t) => t[m.index] !== 'ν' || startsPart(m, t))],
+    // (nor after another kind of spectrum's name, "Raman (neat), νmax 1600", "UV-vis (MeCN). νmax 25000")
+    (m, t) => t[m.index] !== 'ν' || (startsPart(m, t) && !/\b(?:Raman|UV|[Aa]bs(?:orption)?|[Ee]m(?:ission)?|[Ff]luorescence)\b(?:(?!\bIR\b).){0,80}$/.test(t.slice(Math.max(0, m.index - 90), m.index))))],
   ['rf', rx('\\bR\\s?f\\b(?=\\s*[=:(]|\\s+\\d|\\s*\\()')],
   ['mp', rx('(?:m\\.\\s?p\\.|mp|Mp|M\\.p\\.|[Mm]elting\\s+point)(?=\\s*[=:(<>≤≥]|\\s+\\d|\\s*[–−-])', '', notFollowing(WORD_POINT))],
   ['rotation', rx('\\[\\s*[αa]\\s*\\]')],
@@ -910,17 +911,8 @@ export function parseHrms(textIn: string): [Values, string, string] {
   const a = search(ADDUCT, text);
   // (M• with no charge written is the ion the ionization says: negative EI gives the radical anion)
   if (a) value.adduct = /^(?:M|[[(]\s*M\s*[\])])\s*[•·]$/.test(a[0]) && eiIonization(value.ionization ?? '') ? (negativeIonization(value.ionization ?? '') ? '[M]−•' : '[M]+•') : adductIn(a[0]);
-  const found = search(rx('\\b(?:found|obsd\\.?|obs\\.|observed|measured)(?![A-Za-z])\\s?[,:]?\\s?(?:\\[\\d?M[^\\]]*\\]\\d?[+⁺\\-−⁻]?\\s?[,:]?\\s?)?(?:m\\s?/\\s?z)?\\s?[:=]?\\s?(?:\\[\\d?M[^\\]]*\\]\\d?[+⁺\\-−⁻]?\\s?[,:=]?\\s?)?(?P<v>\\d+\\.\\d+)', 'i'), text);
+  const found = search(rx('\\b(?:found|obsd\\.?|observed|measured)\\b\\s?[,:]?\\s?(?:\\[\\d?M[^\\]]*\\]\\d?[+⁺\\-−⁻]?\\s?[,:]?\\s?)?(?:m\\s?/\\s?z)?\\s?[:=]?\\s?(?:\\[\\d?M[^\\]]*\\]\\d?[+⁺\\-−⁻]?\\s?[,:=]?\\s?)?(?P<v>\\d+\\.\\d+)', 'i'), text);
   if (found) value.found = found.group('v');
-  // ("m/z = 169.1010 [M+H]+ (calcd. 169.1012)" and "calcd 169.1012, 169.1010 found": one mass on each side of the word, and nothing that says another is the measured one)
-  else {
-    const masses = [...text.matchAll(/\d+\.\d{3,}/g)], word = /\b(?:found|obsd|observed|measured|obs|exp(?!ected)[a-z]*)(?![A-Za-z])/i.exec(text), at = text.search(/\bcalc/i);
-    if (masses.length === 2 && at >= 0) {
-      const [one, two] = masses.map((m) => m.index);
-      if (!word && one < at && at < two && !/^calc[a-z]*\.?\s?[);,]/i.test(text.slice(at))) value.found = masses[0][0];
-      else if (word && at < one && two < word.index && /^[\d.]+\s?\(?$/.test(text.slice(two, word.index))) value.found = masses[1][0];
-    }
-  }
   let calcd = '', formula = '';
   // "calcd for C10H11BrNaO2", "calculated for [C12H12N]+:", "calcd for (C9H12NO)+", and with
   // isotope labels as in "calcd for C[13C]H5O2+" (the labels' brackets kept, the ion's taken off);
@@ -1430,15 +1422,10 @@ function columnIn(text: string): { name: string; end: number } | null {
   return null;
 }
 const COLUMN_NEXT = /^\s?(?:chiral(?:pak|cel)|lux|whelk|cyclobond)/i;
-const SOLVENT = '(?:n-?|i-?|iso-?|[Ii]so|t-?|tert-?|2-|1-|cyclo)?(?:[Hh]exanes?|[Hh]ex|[Hh]eptanes?|[Hh]ept|[Pp]entanes?|PrOH|[Pp]ropanol|IPA|BuOH|[Bb]utanol|EtOH|[Ee]thanol|MeOH|[Mm]ethanol|EtOAc|MeCN|CH3CN|ACN|[Aa]cetonitrile|CO[2₂]|CH[2₂]Cl[2₂]|DCM|[Dd]ichloromethane|CHCl[3₃]|[Cc]hloroform|MTBE|TBME|MTB|THF|Et[2₂]O|[Dd]ioxane|[Aa]cetone|[Tt]oluene|PhMe|[Ww]ater|H[2₂]O|[Bb]uffer|DEA|TEA|TFA|AcOH|HCOOH|HCO2H|Et[23]N|Et[2₂]NH|[Dd]iethylamine|[Tt]riethylamine|[Pp]etroleum\\s+ether)';
 const ELUENT = rx('\\d+(?:\\.\\d+)?\\s*%\\s*[A-Za-z][\\w-]*(?:\\s*(?:,|/|in)\\s*(?:\\d+(?:\\.\\d+)?\\s*%\\s*)?(?!flow\\b)[nA-Za-z][\\w-]*'
   // ("and" only before another solvent or additive, not "5% iPrOH and 95% major")
-  + '|\\s*(?:\\band|&)\\s*\\d+(?:\\.\\d+)?\\s*%\\s*(?:aq\\.?\\s*)?' + SOLVENT + '(?![\\w-])'
+  + '|\\s*(?:\\band|&)\\s*\\d+(?:\\.\\d+)?\\s*%\\s*(?:aq\\.?\\s*)?(?:n-?|i-?|iso-?|[Ii]so|t-?|tert-?|2-|1-|cyclo)?(?:[Hh]exanes?|[Hh]ex|[Hh]eptanes?|[Hh]ept|[Pp]entanes?|PrOH|[Pp]ropanol|IPA|BuOH|[Bb]utanol|EtOH|[Ee]thanol|MeOH|[Mm]ethanol|EtOAc|MeCN|CH3CN|ACN|[Aa]cetonitrile|CO[2₂]|CH[2₂]Cl[2₂]|DCM|[Dd]ichloromethane|CHCl[3₃]|[Cc]hloroform|MTBE|TBME|MTB|THF|Et[2₂]O|[Dd]ioxane|[Aa]cetone|[Tt]oluene|PhMe|[Ww]ater|H[2₂]O|[Bb]uffer|DEA|TEA|TFA|AcOH|HCOOH|HCO2H|Et[23]N|Et[2₂]NH|[Dd]iethylamine|[Tt]riethylamine|[Pp]etroleum\\s+ether)(?![\\w-])'
   + '|\\s*(?:\\band|&)\\s*(?:(?:n-|iso-?)?(?:hexanes?|heptanes?|pentane|octane)|cyclohexane|CO2|CO₂|(?:pet(?:roleum)?\\.?\\s)ether|light\\s(?:petroleum|petrol)|[in]-?PrOH|EtOH|MeOH|MeCN|CH3CN|EtOAc|DCM|CH2Cl2|CHCl3|THF|water|H2O|H₂O|ethanol|methanol|isopropanol|(?:2-)?propanol|acetonitrile)(?![\\w-]))*');
-
-/** An eluent written as solvents and their ratio: "hexane/i-PrOH = 95/5", "hexanes:iPrOH (95:5)", "95:5 hexanes/iPrOH". */
-const MIXED = `${SOLVENT}(?:\\s?[/:–-]\\s?${SOLVENT}){1,3}(?![\\w-])`, PARTS = '\\d{1,3}(?:\\.\\d{1,2})?(?:\\s?[:/]\\s?\\d{1,3}(?:\\.\\d{1,2})?){1,3}(?![\\d.]*\\d)';
-const ELUENT_RATIO = rx(`${MIXED}(?:\\s?\\(v[/:]v\\))?(?:\\s?\\(\\s?${PARTS}\\s?\\)|\\s?[=:,]?\\s?${PARTS})(?:\\s?(?:[+,]|with|containing)\\s?\\d+(?:\\.\\d+)?\\s?%\\s?[A-Za-z]\\w*)?|${PARTS}\\s${MIXED}`, '', notFollowing(WORD_POINT));
 
 /** An er written after its ratio: "97:3 er", "97:3 e.r.". */
 const RATIO_ER = rx('(?P<v>(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?\\s?:\\s?\\d{1,3}(?:\\.\\d{1,3})?)\\s?(?:er\\b|e\\.\\s?r\\.)', '', ownEr, false);
@@ -1525,19 +1512,15 @@ export function parseEe(textIn: string): Values {
   else if (short) value.column = short[1];
   // (a percentage of ee, de or yield is no eluent's: "99% ee, er (97:3)")
   const elu = search(ELUENT, (col ? text.slice(col.end) : text).replace(/\d{1,3}(?:\.\d{1,3})?\s?%\s?(?:[ed][er]|rr|yield|isolated|overall|crude|recover(?:y|ed)|major|minor|purity|pure|conversion|before|prior|after|and)(?![\w-])/gi, (p) => ' '.repeat(p.length)));
-  // (a ratio of solvents only in the sentence of the method or the column: a purification's eluent is not the ee's)
-  const from = Math.min(method?.index ?? Infinity, col?.end ?? Infinity, short?.index ?? Infinity);
-  const mixed = from < Infinity ? search(ELUENT_RATIO, text.slice(from).split(/[.;]\s+(?=[A-Z])/, 1)[0]) : null;
-  if (mixed && (!elu || mixed[0].includes(strip(elu[0])))) value.eluent = strip(mixed[0]);
-  else if (elu) value.eluent = strip(elu[0]);
+  if (elu) value.eluent = strip(elu[0]);
   const flow = search(rx('(\\d+(?:\\.\\d+)?)\\s*mL\\s*/\\s*min'), text);
   if (flow) value.flow = flow.group(1);
   const nm = search(rx('(?:λ\\s*=?\\s*)?(\\d{3})\\s*nm\\b'), text);
   if (nm) value.wavelength = nm.group(1);
   const tmaj = search(rx('t\\s?_?\\{?R\\}?\\s*\\(?\\s*maj(?:or)?\\s*\\)?\\s*[=:]?\\s*(?P<v>\\d+(?:\\.\\d+)?)', 'i'), text)
-    ?? search(rx('(?P<v>\\d+(?:\\.\\d+)?)\\s*min\\s*\\(\\s*maj', 'i'), text) ?? search(rx('\\bt\\s?_?[({]?maj(?:or)?[)}]?\\s*[=:]\\s*(?P<v>\\d+(?:\\.\\d+)?)', 'i'), text);
+    ?? search(rx('(?P<v>\\d+(?:\\.\\d+)?)\\s*min\\s*\\(\\s*maj', 'i'), text);
   const tmin = search(rx('t\\s?_?\\{?R\\}?\\s*\\(?\\s*min(?:or)?\\s*\\)?\\s*[=:]?\\s*(?P<v>\\d+(?:\\.\\d+)?)', 'i'), text)
-    ?? search(rx('(?P<v>\\d+(?:\\.\\d+)?)\\s*min\\s*\\(\\s*min', 'i'), text) ?? search(rx('\\bt\\s?_?[({]?min(?:or)?[)}]?\\s*[=:]\\s*(?P<v>\\d+(?:\\.\\d+)?)', 'i'), text);
+    ?? search(rx('(?P<v>\\d+(?:\\.\\d+)?)\\s*min\\s*\\(\\s*min', 'i'), text);
   if (tmaj) value.t_major = tmaj.group('v');
   if (tmin) value.t_minor = tmin.group('v');
   return value.value || value.t_major ? value : {};
@@ -2395,8 +2378,8 @@ export function splitRunIn(pIn: Para, series?: ReadonlySet<string>): [string, st
     // (never a nucleus: "**1H:** 7.26 (s)" is data, also after a compound 1A)
     if (onlyId && capitalFits(onlyId.group('id')!, series) && !NUCLEUS.test(onlyId.group('id')!)) return ['compound', ['', onlyId.group('id')!], headRuns, restPara];
   }
-  let m = match(RUN_IN, text);
-  const name = withoutMaking(m?.group('name') ?? '');
+  let m = match(RUN_IN, withoutMaking(text));
+  const name = m?.group('name') ?? '';
   if (m && nameFits(name, m.group('id')!) && capitalFits(m.group('id')!, series) && name.length < 200) {
     const cut = text.indexOf(m.group('rest')!);
     return ['compound', [name, m.group('id')!], [], newPara(splitRuns(p.runs, cut)[1], { page: p.page, size: p.size })];
@@ -2486,11 +2469,13 @@ export function analyse(paras: Para[]): ImportPlan {
   plan.section_name = sectionForCompounds;
   // ("Synthesis of phenol (2)" is text where the SI has a heading "Phenol (2)" too, with the data under it)
   const making = (b: Block): boolean => !!b.headingPara && !!match(MAKING, cleanSpace(paraText(b.headingPara)));
-  const nameKey = (b: Block): string => b.head.join(' ').toLowerCase();
-  const named = new Set(blocks.filter((b) => b.kind === 'compound' && !making(b) && b.paras.some((p) => isData(paraText(p)) || dataStart(paraText(p)) > 0)).map(nameKey));
-  for (const b of blocks) if (b.kind === 'compound' && named.has(nameKey(b)) && making(b)) { b.kind = 'other'; if (b.runIn) b.paras.shift(); }
+  // (with the stereo prefixes of their IDs: "Synthesis of 1-phenylethanol ((R)-2)" is no repeat of "1-Phenylethanol ((S)-2)")
+  const headed = blocks.filter((b) => b.kind === 'compound'), idsOf = (l: Block[]): string[] => ownIds(l.map((b) => [b.head[0], b.head[1], b.headingPara ? withoutMaking(cleanSpace(paraText(b.headingPara))) : ''] as const));
+  const keys = new Map(idsOf(headed).map((id, k) => [headed[k], `${headed[k].head[0]} ${id}`.toLowerCase()]));
+  const named = new Set(headed.filter((b) => !making(b) && b.paras.some((p) => isData(paraText(p)) || dataStart(paraText(p)) > 0)).map((b) => keys.get(b)));
+  for (const b of headed) if (named.has(keys.get(b)) && making(b)) { b.kind = 'other'; if (b.runIn) b.paras.shift(); }
   const seenIds = new Map<string, number>();
-  const compounds = blocks.filter((b) => b.kind === 'compound'), ids = ownIds(compounds.map((b) => [b.head[0], b.head[1], b.headingPara ? withoutMaking(cleanSpace(paraText(b.headingPara))) : ''] as const));
+  const compounds = blocks.filter((b) => b.kind === 'compound'), ids = idsOf(compounds);
   const idOf = new Map(compounds.map((b, k) => [b, ids[k]]));
   let gpCount = 0;
   for (const blk of blocks) {

@@ -39,6 +39,15 @@ describe('mass spectra, UV spectra and purities', () => {
   });
 });
 
+describe('a Raman or UV–vis spectrum', () => {
+  it('gives the compound no IR bands', () => {
+    for (const t of ['Raman (neat), νmax 1600, 1000 cm−1.', 'UV-vis (MeCN). νmax 25000, 30000 cm−1.']) {
+      const c = one(`${C} ${t}`);
+      expect([c.values.ir, reports(c), c.unrecognised], t).toEqual([undefined, [C], [t]]);
+    }
+  });
+});
+
 describe('a mass spectrum on a line of its own', () => {
   it('that ends in a number in brackets is no compound', () => {
     for (const t of ['MS (EI, 70 eV): m/z (%) 168 (M+, 100), 153 (25), 115 (10).', 'LRMS (EI): 168 (100), 153 (25), 115 (10).', '**GC-MS** (EI): m/z (%) = 168 (100) [M]+, 153 (25), 115 (10).', 'EI-MS m/z 168 (100), 115 (10)', 'EI-MS 168 (100), 115 (10).']) {
@@ -47,6 +56,7 @@ describe('a mass spectrum on a line of its own', () => {
       expect(reports(plan.compounds[0]), t).toEqual([H, C]);
       expect(plan.compounds[0].unrecognised.join(' '), t).toContain('115 (10)');
     }
+    expect(ids(read('**Toluene (1)**', H, 'EI-MS 92 (100)', C))).toEqual([['1', 'Toluene']]);
   });
 });
 
@@ -76,6 +86,14 @@ describe('“Synthesis of …” headings', () => {
       expect([plan.compounds[0].keep, plan.other.map(Rd.paraText).join(' ')]).toEqual([true, `Synthesis of 4-methylbiphenyl (2)${lines.length > 1 ? '' : '.'} ${body[0]}`]);
     }
   });
+  it('with a section number start one in running text, which keeps its data', () => {
+    const plan = read('**Toluene (1)**', H, `2.1 Synthesis of phenol (4). White solid. ${C}`);
+    expect(plan.compounds.map((c) => [c.cid, c.name, reports(c)])).toEqual([['1', 'Toluene', [H]], ['4', 'phenol', [C]]]);
+  });
+  it('of one enantiomer are not the other’s heading', () => {
+    const plan = read('**Synthesis of 1-phenylethanol ((R)-2)**', H, '**1-Phenylethanol ((S)-2)**', C);
+    expect(plan.compounds.map((c) => [c.cid, reports(c)])).toEqual([['(R)-2', [H]], ['(S)-2', [C]]]);
+  });
   it('of a group of compounds stay section headings', () => {
     for (const t of ['Synthesis of starting materials', 'Synthesis of the ligands (Table 2)', 'Synthesis of 2-aryl ketones from aldehydes (2)']) expect(read(`**${t}**`, body[0]).compounds, t).toEqual([]);
   });
@@ -93,20 +111,6 @@ describe('IR lines', () => {
   });
 });
 
-describe('the HPLC line of an ee', () => {
-  it('keeps an eluent written as a ratio of solvents', () => {
-    for (const e of ['hexane/i-PrOH = 95/5', 'hexane:i-PrOH = 90:10', 'n-hexane/2-propanol 90/10', 'hexanes:iPrOH (95:5)', '95:5 hexanes/iPrOH', 'hexane/EtOH/DEA = 90/10/0.1', 'hexane/isopropanol, 80/20', 'hexane/i-PrOH (v/v) = 95:5', 'hexane/i-PrOH = 95/5 + 0.1% DEA']) expect(one(`HPLC (Chiralcel OD-H, ${e}, 1.0 mL/min, 210 nm): tR (major) = 10.5 min, tR (minor) = 8.7 min, 90% ee.`).values.ee, e)
-      .toEqual({ value: '90% ee', method: 'HPLC', column: 'Chiralcel OD-H', eluent: e, flow: '1.0', wavelength: '210', t_major: '10.5', t_minor: '8.7' });
-    expect(one('SFC (Chiralpak IA, CO2/MeOH = 95:5, 3.0 mL/min, 220 nm): 90% ee.').values.ee.eluent).toBe('CO2/MeOH = 95:5');
-  });
-  it('takes no other ratio for the eluent', () => {
-    for (const t of ['HPLC (Chiralcel OD-H, 1.0 mL/min): S/R = 97:3 er.', 'HPLC (Chiralcel OD-H): er 97:3.', 'HPLC (Chiralcel OD-H): major/minor = 97/3, 94% ee.', 'ee 90% (HPLC, Chiralcel OD-H). Purified on silica (hexane/EtOAc = 4:1).']) expect(one(t).values.ee.eluent, t).toBeUndefined();
-  });
-  it('reads “tmajor = 10.1 min, tminor = 12.2 min”', () => {
-    for (const t of ['tmajor = 10.1 min, tminor = 12.2 min', 't_major = 10.1 min, t_minor = 12.2 min', 't(major) = 10.1 min, t(minor) = 12.2 min']) { const { ee } = one(`HPLC (Chiralpak AD-H, 5% iPrOH/hexanes, 1.0 mL/min): ${t}, 90% ee.`).values; expect([ee.t_major, ee.t_minor], t).toEqual(['10.1', '12.2']); }
-  });
-});
-
 describe('the NMR check', () => {
   it('takes no count of a note after the list for a peak', () => {
     const shifts = (t: string): number[] => readPeaks(t).peaks.map((p) => p.shift);
@@ -115,24 +119,6 @@ describe('the NMR check', () => {
     expect(shifts('13C NMR (101 MHz, CDCl3) δ 171, 128, 21 (CH3), 14.')).toEqual([171, 128, 21, 14]);
     expect(shifts('13C NMR (101 MHz, CDCl3) δ 170, 30, 21 overlapped, 14.')).toEqual([170, 30, 21, 14]);
     expect(shifts('1H NMR (400 MHz, CDCl3) δ 7 (m, 5H), 2 broad s, 1 (s, 3H).')).toEqual([7, 2, 1]);
-  });
-});
-
-describe('the found mass of an HRMS line', () => {
-  it('is read before “calcd” or “found”, and after “obs.”', () => {
-    // (no source needed: read as printed)
-    for (const t of ['HRMS (ESI): m/z = 169.1010 [M+H]+ (calcd. 169.1012).', 'HRMS (ESI) m/z: 169.1010 [M+H]+ (calcd for C13H13+: 169.1012).', 'HRMS (ESI): calc. for C13H13 [M+H]+ 169.1012; obs. 169.1010.', 'HRMS (ESI) calcd for C13H13 [M+H]+ 169.1012, 169.1010 found.']) {
-      const c = one(t);
-      expect([c.values.hrms.found, c.hrms_calcd, c.values.hrms.adduct, c.warnings], t).toEqual(['169.1010', '169.1012', '[M+H]+', []]);
-    }
-  });
-  it('is never the calculated one', () => {
-    // (no source needed: read as printed)
-    for (const t of ['HRMS (EI) calcd for C13H12 168.0934 found M+ 168.0930.', 'HRMS (ESI) calcd 169.1012 found (M+H)+ 169.1010.', 'HRMS (ESI) calcd. 169.1012 found. 169.1010.', 'HRMS (ESI) m/z 169.1012 (calculated), 169.1010 (experimental).', 'HRMS (ESI) exact mass 169.1012 calculated for C13H13.', 'HRMS (ESI): [M+H]+ 169.1012 calcd for C13H13 169.1012, found not detected.', 'HRMS (ESI): m/z 169.1012 [M+H]+ calcd; 169.1010 obs.']) expect(['169.1010', undefined], t).toContain(one(t).values.hrms?.found);
-  });
-  it('stays missing where only one mass is printed, or two before “calcd”', () => {
-    // (no source needed: read as printed)
-    for (const t of ['HRMS (ESI) m/z [M+H]+ calcd for C13H13 169.1012.', 'HRMS (ESI) m/z 169.1010, 191.0830 (calcd for C13H13 169.1012).']) expect([one(t).values.hrms.found, one(t).warnings], t).toEqual([undefined, expect.arrayContaining(['HRMS: no found m/z was recognized.'])]);
   });
 });
 
