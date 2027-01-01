@@ -718,6 +718,34 @@ export async function fetchDoi(text: string, fetchFn: typeof fetch = fetch, time
   return fromCrossref(m as Json);
 }
 
+/** The most DOIs asked about in one request, so that its address stays short. */
+const DOIS_AT_ONCE = 40;
+
+/**
+ * The pages or article number Crossref has for each of these DOIs, by the DOI in small letters (one it has no record of, or
+ * no pages for, is left out). One request for many, one after another, as Crossref asks of programs (its REST API's filter
+ * `doi`, which takes several); what was found before one fails or `timeoutMs` in all is over is given.
+ */
+export async function fetchPages(dois: readonly string[], fetchFn: typeof fetch = fetch, timeoutMs = 15000): Promise<Map<string, string>> {
+  const out = new Map<string, string>(), ctl = new AbortController();
+  // (a comma parts the filter's values, so a DOI with one can't be asked about)
+  const ask = [...new Set(dois.map((d) => normaliseDoi(d)))].filter((d) => /^10\.\d{4,9}\/[^\s,]+$/.test(d));
+  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    // bounded: one step for each DOIS_AT_ONCE of the DOIs given
+    for (let i = 0; i < ask.length; i += DOIS_AT_ONCE) {
+      const some = ask.slice(i, i + DOIS_AT_ONCE), filter = some.map((d) => `doi:${encodeURIComponent(d)}`).join(',');
+      const res = await fetchFn(`${CROSSREF_URL.replace(/\/$/, '')}?filter=${filter}&rows=${some.length}&select=DOI,page,article-number`, { signal: ctl.signal, headers: { Accept: 'application/json' } });
+      if (!res.ok) break;
+      for (const m of arr(((await res.json()) as { message?: Json }).message?.items) as Json[]) {
+        const { doi, pages } = fromCrossref(m ?? {});
+        if (doi && pages) out.set(doi.toLowerCase(), pages);
+      }
+    }
+  } catch { /* what was found before it */ } finally { clearTimeout(timer); }
+  return out;
+}
+
 // ---------------------------------------------------------------- BibTeX and RIS
 
 const LATEX_ACCENTS: Record<string, string> = {
