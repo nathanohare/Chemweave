@@ -1857,7 +1857,7 @@ export class SiProject {
     const index = s.items.indexOf(k), had = [...s.items], order = s.data.compound_order;
     const folders = k.children.map((c) => c.folder);
     const entry = await this.moveToTrash([k.folder, ...folders], 'scheme', str(k.data.name) || 'Scheme', {
-      scheme_id: k.id, section_id: s.id, section_name: s.name, original_index: index, siblings: had.map((x) => x.id), children: folders.map(nameOf),
+      scheme_id: k.id, section_id: s.id, section_name: s.name, original_index: index, siblings: this.orderOf(s), children: folders.map(nameOf),
     });
     if (index >= 0) s.items.splice(index, 1);
     this.gone.add(k);
@@ -3780,7 +3780,7 @@ export class SiProject {
     const entry = join(TRASH_DIR, stamp + newId('t').slice(2));
     const info: Json = {
       kind: 'compound', name: compoundName(c) || 'unnamed compound', item: nameOf(c.folder), deleted_at: localIso(now), deleted_by: this.byName,
-      compound_id: c.id, section_id: s.id, section_name: s.name, scheme_id: k?.id ?? '', original_index: index, siblings: where.list.map((x) => x.id),
+      compound_id: c.id, section_id: s.id, section_name: s.name, scheme_id: k?.id ?? '', original_index: index, siblings: this.mergeIds(where.list, k ? k.data.children : s.data.compound_order),
     };
     // A scheme page's box that showed it keeps a copy of its structure and picture.
     const editorBefore = k ? cloneJson(k.data.editor) : undefined;

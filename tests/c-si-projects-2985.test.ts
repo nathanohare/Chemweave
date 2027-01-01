@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Json, SiProject } from '../src/si/project';
 import { mergeTables } from '../src/si/table-merge';
-import { insertColumn, squareUp, tableIds } from '../src/si/tables';
+import { insertColumn, insertRow, squareUp, tableIds } from '../src/si/tables';
 import { listTrash, restoreFromTrash } from '../src/si/trash';
 import { decode, openProject } from './review-batch06-helpers';
 
@@ -16,15 +16,19 @@ const table = (header_rows = 1): Table => {
 };
 
 describe('a table changed here and by another program', () => {
-  it('keeps the number of header rows entered here, when the other program took its headings out', () => {
-    for (const [was, mine, theirs] of [[1, 2, 0], [1, 0, 2], [1, 3, 0], [2, 3, 1]]) {
+  it('keeps the number of header rows entered here, whatever number the other program gave it', () => {
+    const all = [0, 1, 2, 3], other = 'another number of header rows';
+    for (const was of all) for (const mine of all) for (const theirs of all) {
       const base = table(was), a = copy(base), b = copy(base);
       a.header_rows = mine; b.header_rows = theirs;
-      const got = mergeTables(base, a, b), isSaid = got.replaced.includes('another number of header rows');
-      expect([was, mine, theirs, got.table.header_rows]).toEqual([was, mine, theirs, mine]);
-      // (a number is said to be kept only when it is)
-      if (isSaid) expect(got.table.header_rows).toBe(mine);
+      const got = mergeTables(base, a, b), isBoth = mine !== was && theirs !== was && mine !== theirs;
+      expect([was, mine, theirs, got.table.header_rows, got.replaced]).toEqual([was, mine, theirs, mine === was ? theirs : mine, isBoth ? [other] : []]);
     }
+    // (a row put in at the top there comes with the two headings below it)
+    const base = table(), a = copy(base), b = copy(base);
+    a.header_rows = 2; insertRow(b, 0); b.rows[0][0].text = 'Above'; b.header_rows = 0;
+    const got = mergeTables(base, a, b);
+    expect([got.table.header_rows, got.replaced]).toEqual([3, [other]]);
   });
   it('says nothing of a column pasted in both that was aligned and sized only here', () => {
     const base = table(), b = copy(base);
@@ -48,6 +52,24 @@ describe('a page put back from the Trash', () => {
       await p.reload();
       expect(p.compounds.some((c) => c.id === broken.id)).toBe(false);
       await restoreFromTrash(p, (await listTrash(p)).find((e) => e.kind === kind)!.id);
+      expect(order()).toEqual(had);
+    }
+  });
+});
+
+describe('a page deleted beside one that can’t be read', () => {
+  it('is put back on its own side of that page', async () => {
+    for (const kind of ['compound', 'scheme'] as const) {
+      const { p, f } = await openProject(), s = p.dataSections[0];
+      const first = await p.addCompound(s.id, 0, 'First'), broken = await p.addCompound(s.id, 1, 'Broken'), c = await p.addCompound(s.id, 2, 'Last'), k = await p.addScheme(s.id, 3);
+      const order = (): string[] => (JSON.parse(decode(f, `${s.folder}/section.json`)) as { compound_order: string[] }).compound_order;
+      if (kind === 'scheme') await p.deleteCompound(c.id);
+      f.files.set(`${broken.folder}/compound.json`, new TextEncoder().encode('{ cut off'));
+      await p.reload();
+      const had = order();
+      expect(had.slice(0, 2)).toEqual([first.id, broken.id]);
+      if (kind === 'compound') await p.deleteCompound(c.id); else await p.deleteScheme(k.id);
+      await restoreFromTrash(p, (await listTrash(p)).find((e) => e.name === (kind === 'compound' ? 'Last' : e.name) && e.kind === kind)!.id);
       expect(order()).toEqual(had);
     }
   });

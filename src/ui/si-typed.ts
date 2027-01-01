@@ -111,13 +111,14 @@ class Refusals {
   guard<T>(keys: readonly string[], save: () => Promise<T>, box?: HTMLElement): () => Promise<T> {
     const asked = (box && TYPED_ON.get(box)) ?? ++clock;
     return async () => {
+      const refuse = (e: ChangedOutsideError): void => { if (box) this.boxes.add(box); throw e; };
+      for (const k of keys) { const r = this.last.get(k); if (r && r.at > asked) refuse(r.e); }
       try {
-        for (const k of keys) { const r = this.last.get(k); if (r && r.at > asked) throw r.e; }
         const got = await save();
         if (box) this.boxes.delete(box);
         return got;
       } catch (e) {
-        if (e instanceof ChangedOutsideError) { if (box) this.boxes.add(box); for (const k of keys) if ((this.last.get(k)?.at ?? 0) <= asked) this.last.set(k, { e, at: ++clock }); }
+        if (e instanceof ChangedOutsideError) { for (const k of keys) this.last.set(k, { e, at: ++clock }); refuse(e); }
         throw e;
       }
     };

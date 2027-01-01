@@ -441,10 +441,15 @@ export function mergeTables(base: Json, mine: Json, theirs: Json, room = MAX_EDI
     const m = r.mine !== null && r.mine < hm, h = r.there !== null && r.there < ht;
     return r.there === null ? m : r.was === null ? h || m : m !== r.was < hb ? m : h;
   };
-  const headsBy = (is: (r: Line) => boolean): number => { const i = rows.findIndex((r) => !is(r)); return i < 0 ? rows.length : i; };
-  let n = headsBy(isHead);
-  // (headings are the first rows: one after a row that is none here can't be one; changed here and there, the number entered here stays)
-  if (rows.slice(n).some(isHead)) { replaced.push(HEADS); if (hm !== hb && ht !== hb) n = headsBy((r) => (r.mine !== null ? r.mine < hm : r.there !== null && r.there < ht)); }
+  let n = rows.findIndex((r) => !isHead(r));
+  if (n < 0) n = rows.length;
+  /** How many of the rows that are in all three are headings in one of them. */
+  const inAll = rows.filter((r) => r.was !== null && r.mine !== null && r.there !== null);
+  const [were, now, there] = [inAll.filter((r) => r.was! < hb), inAll.filter((r) => r.mine! < hm), inAll.filter((r) => r.there! < ht)].map((l) => l.length);
+  // (another number for the rows there were, here and there: the one entered here stays, with the rows put in above its last heading)
+  if (now !== were && there !== were && now !== there) { n = rows.reduce((at, r, i) => (r.mine !== null && r.mine < hm ? i + 1 : at), 0); replaced.push(HEADS); }
+  // (headings are the first rows: one after a row that is none here can't be one)
+  else if (rows.slice(n).some(isHead)) replaced.push(HEADS);
   if (Object.hasOwn(mine, 'header_rows')) t.header_rows = mine.header_rows; else delete t.header_rows;
   if (heads(t) !== n) t.header_rows = n;
   return { table: t, replaced, isBoth: false };
