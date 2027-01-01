@@ -5,8 +5,9 @@
 // lists) and the text block (General Information unless its heading is changed). Kept in project.json
 // and front/*.txt as SI Assistant keeps them.
 
-import { markField, type SaveTyped } from './si-typed';
+import { markField, typedAt, type SaveTyped } from './si-typed';
 import { savingField } from '../editor/field-keys';
+import { tick } from '../si/asked';
 import { ChangedOutsideError, putBackKey, type Json, type SiProject } from '../si/project';
 import { COVER_HEADINGS } from '../si/compile-doc';
 import { COVER_GAP_KEYS, COVER_GAP_LABELS, TOC_LIST_LABELS, TOC_TREE, coverGaps, textBlockName, storeCoverGaps, storeTocLists, tocLists, type TocLists } from '../si/front-layout';
@@ -55,6 +56,8 @@ interface FrontSaves {
   /** The saves, one after another (never rejected), and how many have not begun. */
   pending: Promise<void>;
   waiting: number;
+  /** When the first change not saved yet was made (tick). */
+  asked: number | null;
   /** Settings changed since the last save that worked → what was saved of each (none: it was not set), and where it was. */
   stored: Map<string, { was: Json[string][]; order: string[] }>;
   /** The same → what they were changed to. */
@@ -152,7 +155,7 @@ export class SiFrontPage {
 
   private get saves(): FrontSaves {
     let q = SAVES.get(this.p);
-    if (!q) SAVES.set(this.p, q = { pending: Promise.resolve(), waiting: 0, stored: new Map(), made: new Map(), typed: new Map(), why: new Map(), failed: new Map(), refused: [], rows: new Map(), rowsWas: new Map(), past: new Map(), removed: new Set(), next: 1, pages: [], page: null, redraw: false });
+    if (!q) SAVES.set(this.p, q = { pending: Promise.resolve(), waiting: 0, asked: null, stored: new Map(), made: new Map(), typed: new Map(), why: new Map(), failed: new Map(), refused: [], rows: new Map(), rowsWas: new Map(), past: new Map(), removed: new Set(), next: 1, pages: [], page: null, redraw: false });
     return q;
   }
   private flushers: (() => void)[] = [];
@@ -235,13 +238,17 @@ export class SiFrontPage {
   private listBusy = false;
   /** The page's boxes, before another program's change is taken in; called after that, what each says when that changed the value that something not saved yet is being typed over ('': it didn't). */
   private readonly overtyped: (() => () => string)[] = [];
+  /** The boxes told so, whose text may go over that value though the page doesn't show it; no other box's may (SiProject.askedAt). */
+  private readonly told = new Set<HTMLInputElement>();
   private overtyping(i: HTMLInputElement, label: string, value: () => string | null, last: () => string): void {
     const list = i.classList.contains('si-front-marks');
     this.overtyped.push(() => {
       const was = value();
       return () => {
         const now = value();
-        return i.value === last() || !this.el.isConnected || was === null || now === null || reads(now, was, list) || reads(now, i.value, list) ? '' : `Another program changed ${label} to “${now}” while you were typing in it, so yours is kept.`;
+        const told = !(i.value === last() || !this.el.isConnected || was === null || now === null || reads(now, was, list) || reads(now, i.value, list));
+        if (told) this.told.add(i); else this.told.delete(i);
+        return !told ? '' : `Another program changed ${label} to “${now}” while you were typing in it, so yours is kept.`;
       };
     });
   }
@@ -290,10 +297,14 @@ export class SiFrontPage {
     for (const [k, was] of before) follow(k, was);
     if (typed) { q.why.delete(typed.slot); q.typed.set(typed.slot, { ...typed, key: keys[0], was: '', made: typed.value() }); q.failed.delete(typed.slot); }
     q.waiting++;
+    const at = typed ? (this.told.has(typed.box as HTMLInputElement) ? Infinity : typedAt(typed.box)) : tick();
+    q.asked = Math.min(q.asked ?? at, at);
     if (!q.pages.includes(this)) q.pages.push(this);
     const clear = (): void => { q.stored.clear(); q.made.clear(); q.typed.clear(); q.rowsWas.clear(); q.pages = q.page ? [q.page] : []; q.redraw = false; };
     const saved = this.track(async () => {
       q.waiting--;
+      const asked = q.asked;
+      q.asked = null;
       let going: [string, Json[string][]][] = [], sent = new Set(q.typed.values()), over: string[] = [], refused: { prior: Json; mine: Json } | null = null;
       let sentRows = new Map(q.rows);
       // (what is changed since is for the next save)
@@ -305,7 +316,7 @@ export class SiFrontPage {
       };
       try {
         // (as they are taken to be written: a change made while the save was getting ready goes in with it)
-        await this.p.saveSettings(() => { going = [...q.stored.keys()].map((k) => [k, Object.hasOwn(s, k) ? [s[k]] : []]); sent = new Set(q.typed.values()); sentRows = new Map(q.rows); }, () => {
+        await this.p.askedAt(asked, () => this.p.saveSettings(() => { going = [...q.stored.keys()].map((k) => [k, Object.hasOwn(s, k) ? [s[k]] : []]); sent = new Set(q.typed.values()); sentRows = new Map(q.rows); }, () => {
           const values = (of: (k: string) => Json[string][]): Json => Object.fromEntries([...q.stored.keys()].flatMap((k) => of(k).map((v) => [k, cloneJson(v)])));
           refused = { prior: values((k) => q.stored.get(k)!.was), mine: values((k) => (Object.hasOwn(s, k) ? [s[k]] : [])) };
           const pages = q.pages.map((x) => x.taking()), had = new Map([...q.stored.keys()].map((k) => [k, now(k)]));
@@ -325,7 +336,7 @@ export class SiFrontPage {
               x.was = Object.hasOwn(file, k) ? [cloneJson(file[k])] : [];
             }
           };
-        });
+        }));
         redraw ||= q.redraw;
         if (!q.waiting) clear(); else { rest(); q.redraw = false; }
         for (const x of over) this.p.leftUndone.push(x);
@@ -333,7 +344,7 @@ export class SiFrontPage {
         const outside = e instanceof ChangedOutsideError;
         this.p.leftUndone.length = 0;
         // (what comes next saves this too)
-        if (!outside && q.waiting) { q.redraw ||= redraw; return; }
+        if (!outside && q.waiting) { q.redraw ||= redraw; q.asked = asked; return; }
         redraw ||= q.redraw;
         if (!outside) {
           for (const [k, { was, order }] of q.stored) {
