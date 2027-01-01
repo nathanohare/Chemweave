@@ -601,7 +601,7 @@ Most of the commands here are in **Chemistry ▸ Reactions and Schemes**. The cl
 
 <!-- index: Atom mapping, Atom-atom mapping -->
 
-**Map Atoms…** (**Chemistry ▸ Reactions and Schemes**, or right-click a reaction arrow ▸ **Scheme**) numbers each atom of the starting materials and gives the atom it becomes in the products the same number (atom-atom mapping), for the selected step or every step; a product that starts the next step keeps its numbers. Each starting material is laid onto the products along its bonds, element to element, so the fewest bonds are made and broken.
+**Map Atoms…** (**Chemistry ▸ Reactions and Schemes**, or right-click a reaction arrow ▸ **Scheme**) numbers each atom of the starting materials and gives the atom it becomes in the products the same number (atom-atom mapping), for the selected step or every step; a product that starts the next step keeps its numbers. Each starting material is laid onto the products along its bonds, element to element, so the fewest bonds are made and broken. Where two answers change as many, the bond to the C=O carbon of an ester, amide or anhydride is the one that breaks, and an epoxide opens at a C–O bond.
 
 The numbers sit in small rounded boxes beside the atoms: ChemDraw's gray outlines, each number in its own light color, or a custom format, set with **Map Number Format…** (fill color or pattern, outline color and width, number color, bold, rounded corners, shadow) and used for every box. The style is saved with the drawing, so it opens the same on another computer; the last look you chose is the default for new drawings. They save as atom numbers, which ChemDraw shows without the box.
 
