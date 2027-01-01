@@ -7614,7 +7614,7 @@ export class Editor {
     // (the repeat brackets of groups that go whole go with them, worked out while all is still there)
     const brackets = this.bracketsGoing(s, kept);
     // (and the chiral flag of a structure that goes whole, stuck to it or not)
-    const flags = flagsGoing(doc, [...s.atoms].filter((id) => !kept.has(id)));
+    const flags = flagsGoing(doc, this.atomsGoing(s, kept));
     doc.edit('Delete', () => {
       // (shapes first: a charge sign or radical dot finds the atom it is stuck to while it is still
       // there, rather than taking one from an atom nearby that stays)
@@ -7629,12 +7629,8 @@ export class Editor {
     this.changed();
   }
 
-  /**
-   * The repeat brackets of groups that go whole when `s` is deleted, picked or not, locked or not: left
-   * behind, they would be empty and close round whatever is drawn there next. An atom goes when it is in `s` (not in
-   * `kept`), or is a bare carbon all of whose bonds go (removeBondAndOrphans).
-   */
-  private bracketsGoing(s: Selection, kept: ReadonlySet<number>): number[] {
+  /** The atoms that go when `s` is deleted: those in it (not in `kept`), and the bare carbons all of whose bonds go (removeBondAndOrphans). */
+  private atomsGoing(s: Selection, kept: ReadonlySet<number>): Set<number> {
     const doc = this.doc;
     const gone = new Set([...s.atoms].filter((id) => !kept.has(id)));
     for (const bid of s.bonds) {
@@ -7644,6 +7640,15 @@ export class Editor {
         if (a && !a.label && a.z === 6 && (doc.adj.get(id) ?? []).every((x) => s.bonds.has(x))) gone.add(id);
       }
     }
+    return gone;
+  }
+
+  /**
+   * The repeat brackets of groups that go whole when `s` is deleted, picked or not, locked or not: left
+   * behind, they would be empty and close round whatever is drawn there next (atomsGoing).
+   */
+  private bracketsGoing(s: Selection, kept: ReadonlySet<number>): number[] {
+    const doc = this.doc, gone = this.atomsGoing(s, kept);
     // (and the signs of charges, lone pairs, radical dots and orbitals of atoms that go, not picked: the copy of a Cut has them)
     // (and a ligand's own brackets with its metal in them, which its copy has: left behind, they would say the metal is there three times)
     return [...new Set([...repeatBracketsOf(doc)(gone), ...ligandBrackets(doc, gone), ...marksOf(doc, gone)])];
@@ -7801,7 +7806,7 @@ export class Editor {
       // (with the signs, lone pairs and orbitals on it, and its structure's chiral flag when it is the last of it, as Delete takes them)
       for (const id of [...marksOf(doc, new Set([h.id])), ...flagsGoing(doc, [h.id])]) doc.removeShape(id);
       doc.removeAtom(h.id);
-    } else if (h.kind === 'bond') this.removeBondAndOrphans(h.id);
+    } else if (h.kind === 'bond') this.removeBondAndOrphans(h.id, true);
     else if (h.kind === 'caption') doc.removeCaption(h.id);
     else if (h.kind === 'arrow') doc.removeArrow(h.id);
     else {
@@ -7823,7 +7828,7 @@ export class Editor {
    * alone, as a Variable Attachment drag leaves it, takes the point and keeps the atom it was
    * dragged from, as the Delete key does (goesWithSelection; coordinators #1628).
    */
-  private removeBondAndOrphans(id: number): void {
+  private removeBondAndOrphans(id: number, alone = false): void {
     const doc = this.doc;
     const b = doc.bonds.get(id);
     if (!b) return;
@@ -7832,8 +7837,8 @@ export class Editor {
       const a = doc.atoms.get(aid);
       return a && (!point || a.multi) && !a.label && a.z === 6 && (doc.adj.get(aid) ?? []).every((x) => x === id);
     });
-    // (with the chiral flag of a structure that was this bond alone)
-    for (const s of flagsGoing(doc, going)) doc.removeShape(s);
+    // (`alone`: nothing else goes with it, so with the chiral flag of a structure that was this bond; Delete has worked out its own)
+    if (alone) for (const s of flagsGoing(doc, going)) doc.removeShape(s);
     doc.removeBond(id);
     for (const aid of going) {
       if (!doc.atoms.has(aid)) continue;
@@ -10513,7 +10518,7 @@ export class Editor {
     if (act === 'select') { this.selectOnly({ kind: 'bond', id }); return true; }
     if (act === 'properties') { this.selectOnly({ kind: 'bond', id }); this.onProperties(); return true; }
     doc.edit('Change Bond', () => {
-      if (act === 'delete') { this.removeBondAndOrphans(id); return; }
+      if (act === 'delete') { this.removeBondAndOrphans(id, true); return; }
       if (act === 'wedge' || act === 'hash-wedge') {
         const disp: BondDisplay = act === 'wedge' ? 'wedge' : 'hashWedge';
         // pressing it again turns the wedge round

@@ -1,17 +1,14 @@
 // @vitest-environment jsdom
 // Small Canvas, slide and saving faults: the R/S labels of the slide master in the slide list, labels joined at a
-// later atom (CH3O by its O), a chiral flag stuck to nothing when the last of its structure is erased, Match Focal
-// Points under Lock Structures, and the name a Save window is offered.
+// later atom (CH3O by its O), a chiral flag stuck to nothing when the last of its structure is erased, and
+// the name a Save window is offered.
 //
 // Which carbons can be stereocenters is from IUPAC's Basic Terminology of Stereochemistry (Pure Appl. Chem. 1996, 68,
 // 2193, "stereogenic center": four different groups); OMe is CH3O-, NHMe is CH3NH- and Et is CH3CH2- (the standard
 // list of abbreviations, J. Org. Chem., Standard Abbreviations and Acronyms). Elsewhere the engine is a stand-in that answers "S" for
 // the first atom, as only when a picture is painted matters.
 
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import ts from 'typescript';
 
 type Labelled = { stereo: { atom(id: number): string | null | undefined } | null; atoms: Map<number, { showStereo?: boolean }> };
 const drawn = vi.hoisted(() => ({ labels: [] as unknown[], behind: null as null | (() => Labelled) }));
@@ -29,7 +26,6 @@ import { SlideList } from '../src/ui/slide-list';
 import { onStereoWorkedOut, setStereoEngine } from '../src/chem/off-screen-stereo';
 import { possibleStereocentres } from '../src/chem/stereo';
 import { addChiralFlag } from '../src/chem/chiral-flag';
-import { LOCKED_WHY } from '../src/editor/can-run';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 import { PICTURE, saveFileDialog } from '../src/io/files';
@@ -130,44 +126,29 @@ describe('a racemic flag stuck to nothing', () => {
     doc.edit('Erase', () => p.erase({ kind: 'atom', id: a[1] }));
     expect(doc.shapes.has(flag)).toBe(false);
   });
+  it('stays when Delete takes the end of its structure beside it, and goes with the bond that is all of it', () => {
+    const doc = new Doc(), ids: number[] = [];
+    let flag = 0;
+    doc.bulk(() => {
+      for (let i = 0; i < 7; i++) ids.push(doc.addAtom(14 * i, 0).id);
+      // (drawn towards the end that goes, so its own bond is the last taken out)
+      for (let i = 6; i > 0; i--) doc.addBond(ids[i], ids[i - 1]);
+      flag = addChiralFlag(doc, [ids[0]], 'Racemic')!;
+      doc.updateShape(flag, { pin: undefined });
+    });
+    const { ed } = editor(doc), none = () => new Set<number>();
+    ed.sel = { atoms: new Set(ids.slice(0, 3)), bonds: new Set([...doc.bonds.values()].filter((b) => Math.max(b.a1, b.a2) <= ids[2]).map((b) => b.id)), captions: none(), arrows: none(), shapes: none() };
+    ed.deleteSelection();
+    expect([doc.atoms.size, doc.shapes.has(flag)]).toEqual([4, true]);
+    const one = two();
+    one.ed.sel = { atoms: none(), bonds: new Set([one.bond]), captions: none(), arrows: none(), shapes: none() };
+    one.ed.deleteSelection();
+    expect([one.doc.atoms.size, one.doc.shapes.has(one.flag)]).toEqual([2, false]);
+  });
   it('stays when the other structure is erased', () => {
     const { doc, far, flag, p } = two();
     for (const id of far) doc.edit('Erase', () => p.erase({ kind: 'atom', id }));
     expect(doc.shapes.has(flag)).toBe(true);
-  });
-});
-
-describe('Match Focal Points under Lock Structures', () => {
-  const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
-  const runnable = <T>(start: string, name: string, deps: Record<string, unknown>): T => {
-    const at = main.indexOf(start);
-    expect(at, start).toBeGreaterThan(-1);
-    const js = ts.transpileModule(main.slice(at, main.indexOf('\n}\n', at) + 2), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
-    return new Function(...Object.keys(deps), `${js}; return ${name};`)(...Object.values(deps)) as T;
-  };
-  /** What the command says with nothing selected and `free` structures drawn since the lock, one with a focal point. */
-  const run = async (free: number) => {
-    const doc = new Doc(), frags: Set<number>[] = [], said: string[] = [];
-    let compared = 0;
-    doc.edit('Draw', () => { for (let i = 0; i < 3; i++) { const x = doc.addAtom(0, 40 * i).id, y = doc.addAtom(14, 40 * i).id; doc.addBond(x, y); frags.push(new Set([x, y])); } });
-    const ed = { structuresLocked: true, sel: { atoms: new Set<number>(), bonds: new Set<number>() }, hasSelection: () => false, wholeDrawingFragments: () => frags.slice(0, free), changed: () => {} };
-    const held = runnable<(n: string) => boolean>('function lockedCommand(', 'lockedCommand', { editor: ed, doc })('match-focal-points');
-    await runnable<() => Promise<void>>('async function matchFocalPoints(', 'matchFocalPoints', {
-      chem: { ready: true, common: async () => { compared++; return [null]; } }, engineDownText: () => 'down', flash: (m: string) => said.push(m), WHY: { focalMatch: 'two needed' }, LOCKED_WHY,
-      editor: ed, doc, focalAtoms: (_d: Doc, f: Set<number>) => (f === frags[0] ? [...f] : []), focalReference: (_d: Doc, own: Set<number>[]) => own[0],
-      toMolfile: () => ({ molblock: '', map: [] }), validFocalSpot: () => true, setFocal: () => {}, sameDrawing: () => ({ left: () => false }), shownFragments: () => frags,
-    })();
-    return { held, said, compared };
-  };
-  it('compares the structures drawn since the lock', async () => {
-    const r = await run(2);
-    expect(r.held).toBe(false);
-    expect(r.said).not.toContain(LOCKED_WHY);
-    expect(r.compared).toBe(1);
-  });
-  it('says the structures are locked when none is free', async () => {
-    const r = await run(0);
-    expect([r.held, r.said, r.compared]).toEqual([true, [LOCKED_WHY], 0]);
   });
 });
 

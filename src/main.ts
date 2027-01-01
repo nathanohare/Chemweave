@@ -145,6 +145,8 @@ import { mayOpenObject } from './ui/confirm';
 import { saveCopy, setOpenFiles } from './io/save-copy';
 import { rawBytes } from './io/raw-bytes';
 import { type FileRef, type FileHandle, openFileDialog, openManyBytesDialog, openBytesDialog, CSV, openAnyBytesDialog, stampOf, sameFile, readStamped, readRef, realPath, saveFileDialog, writeFile, fileThereAlready, showError, baseName, extensionOf as fileExtension, readPath, withExtension, setEmbeddedWriter, fileMissing, KEYMAP_FILE, SETTINGS_FILE, MOL, PDF, SDF, PICTURE, SVG, TIFF, EMF, EPS, SLIDES_PICK, WORD_PICK, PICTURE_EXTENSIONS, CHEMSI, pickFilePath, pathExists, saveQuestionOpen, type FileType } from './io/files';
+import { slideLabels } from './deck/behind';
+import { fitStem } from './si/ids';
 import { writeTiff } from './render/tiff';
 import { itemsToEps } from './render/eps';
 import { GLOW_TRANSPARENCY } from './render/shape-fx';
@@ -9322,8 +9324,7 @@ async function matchFocalPoints(): Promise<void> {
   // (nothing selected: the structures that are shown, not one hidden in the Selection Pane)
   const frags = (picked.size ? doc.fragments() : editor.wholeDrawingFragments()).filter((f) => [...f].some((id) => !doc.atoms.get(id)?.multi) && (!picked.size || [...f].some((id) => picked.has(id))));
   const own = frags.filter((f) => focalAtoms(doc, f).length);
-  // (with nothing selected, those drawn since Lock Structures was turned on)
-  if (!picked.size && editor.structuresLocked && !frags.length) { flash(LOCKED_WHY); return; }
+  if (!picked.size && editor.structuresLocked) { flash(LOCKED_WHY); return; }
   if (frags.length < 2 || !own.length) { flash(WHY.focalMatch, 6000); return; }
   const ref = focalReference(doc, own)!;
   const others = frags.filter((f) => f !== ref);
@@ -11495,7 +11496,7 @@ onImageReady(() => {
 });
 
 // and what was painted before its R/S and E/Z labels were known
-let labelsTimer = 0, labelsSeen = false;
+let labelsTimer = 0, labelsSeen = false, slideLabelsSeen: string | null = null;
 onStereoWorkedOut(() => {
   // (at once: a document being saved or printed is laid out next, with its figures at their size)
   const seen = figures.takeLoadingSeen();
@@ -11508,6 +11509,9 @@ onStereoWorkedOut(() => {
     labelsSeen = false;
     slideList.labelsCame();
     if (sorterOn) sorterList.labelsCame();
+    // (the slide in the window: what its master and layout draw behind it is no part of the drawing live-stereo follows)
+    const deck = deckNow(), now = deck && slideLabels(deck, deck.index);
+    if (now !== slideLabelsSeen) { slideLabelsSeen = now; if (deck) { renderer.repaintAll(); editor.requestScene(); } }
     if (ws.active.mode === 'sheet') sheetMode?.view.refresh();
   }, 60);
 });
@@ -14604,7 +14608,7 @@ async function saveSiWithoutHistory(p: SiProjectT): Promise<void> {
   if (siWebStates.has(p)) { flash('Save a Copy Without History works in the desktop app only.', 7000); return; }
   // (one that is open by itself, a .zip of a shared one too, which has no file yet, has its history, if there is one, in its own folder)
   if (!tab || !st || (!isLive && !(await p.folder.entries('', { hidden: true })).some((e) => isHistory(e.name)))) { flash('This project file keeps no history to leave out. File ▸ Save As saves a copy.', 7000); return; }
-  const target = await saveFileDialog(`${(p.file ? baseName(p.file) : tab.name).replace(/\.(?:chemsi|zip)$/i, '')} (no history).chemsi`, CHEMSI).catch(async (e) => { await showError(String(e)); return null; });
+  const target = await saveFileDialog(`${fitStem((p.file ? baseName(p.file) : tab.name).replace(/\.(?:chemsi|zip)$/i, ''), ' (no history).chemsi')} (no history).chemsi`, CHEMSI).catch(async (e) => { await showError(String(e)); return null; });
   if (!target || target.ref.kind !== 'path') return;
   // (what is there as it is chosen: something saved there since, also while a question stands open, is not written over)
   const over = (await siThere(target.ref.path)) ?? null;
@@ -14726,7 +14730,7 @@ async function openSiProject(create: boolean, at?: string, o: { behind?: boolean
     if (create) {
       const got = await ask('New SI Project', [{ name: 'title', label: 'Title', value: '', placeholder: 'e.g. NaBH4 Reduction SI' }], { ok: 'Create', note: `The project is one file (.chemsi) you can share or move like any other. ${canSaveBack() ? 'Save (Ctrl+S) chooses where to keep it.' : 'Save (Ctrl+S) downloads it.'}` });
       if (!got?.title.trim()) return null;
-      const { fitStem, safeFilename } = await import('./si/ids');
+      const { safeFilename } = await import('./si/ids');
       return openSiWeb(null, `${fitStem(safeFilename(got.title.trim()), '.chemsi')}.chemsi`, { kind: 'none' }, got.title.trim());
     }
     // (nothing awaited before the file picker: a browser shows it only straight after the click)
@@ -14734,7 +14738,7 @@ async function openSiProject(create: boolean, at?: string, o: { behind?: boolean
     return got ? openSiWeb(got.bytes, got.name, got.ref, undefined, false, undefined, got.stamp) : null;
   }
   finishTab();
-  const [{ fitStem, safeFilename }, packed] = await Promise.all([import('./si/ids'), import('./si/packed')]);
+  const [{ safeFilename }, packed] = await Promise.all([import('./si/ids'), import('./si/packed')]);
   const files = await siFiles();
   if (create) {
     const got = await ask('New SI Project', [{ name: 'title', label: 'Title', value: '', placeholder: 'e.g. NaBH4 Reduction SI' }], { ok: 'Choose Where to Save…', note: 'The project is one file (.chemsi) you can share or move like any other. Next, choose where to save it.' });
@@ -17128,9 +17132,8 @@ function lockedCommand(name: string): boolean {
   // (with one structure drawn, these take it without its being selected: held, unless it was drawn since the lock)
   if (name === 'draw-resonance' || name === 'practice-resonance') return !editor.sel.bonds.size && !editor.wholeDrawingFragments().length;
   // (with nothing selected, those drawn since the lock are cleaned up, or gone through)
-  // (and compared with one another)
-  return name === 'orient-like'
-    || ((name === 'match-focal-points' || name === 'clean-up' || name === 'next-structure' || name === 'prev-structure') && !editor.wholeDrawingFragments().length);
+  return name === 'match-focal-points' || name === 'orient-like'
+    || ((name === 'clean-up' || name === 'next-structure' || name === 'prev-structure') && !editor.wholeDrawingFragments().length);
 }
 
 /** Run a menu command in the way that suits the tab showing. False when it doesn't apply there. */
