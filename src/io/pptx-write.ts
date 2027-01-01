@@ -358,13 +358,13 @@ function targetGroup(doc: Doc, t: AnimTarget): number | undefined {
 }
 
 /** The box round everything in each group, roughly (PowerPoint works it out again when it is moved). */
-function groupBoxes(doc: Doc, left: ReadonlySet<number>): Map<number, Rect> {
+function groupBoxes(doc: Doc, left: ReadonlySet<number>, leftText: ReadonlySet<number> = new Set()): Map<number, Rect> {
   const out = new Map<number, Rect>();
   for (const it of stackItems(doc)) {
     const id = it.ids[0];
     const g = it.kind === 'structure' ? doc.atoms.get(id)?.grp : it.kind === 'caption' ? doc.captions.get(id)?.grp : it.kind === 'arrow' ? doc.arrows.get(id)?.grp : doc.shapes.get(id)?.grp;
-    // (a picture that could not be written is no part of what the group is round)
-    if (g === undefined || it.kind === 'shape' && left.has(id)) continue;
+    // (a picture that could not be written, and a shape or text left out as too large, are no part of what the group is round)
+    if (g === undefined || it.kind === 'shape' && left.has(id) || it.kind === 'caption' && leftText.has(id)) continue;
     const b = roughBox(doc, it), box = out.get(g);
     if (b) out.set(g, unionRect(box ?? null, b));
   }
@@ -1552,6 +1552,21 @@ class Writer {
     const spids = new Map<string, number[]>();
     // pictures that could not be written (their shapes are no part of a group)
     const lostPics = new Set<number>();
+    // (shapes, lines and text so large or so far out that no length PowerPoint reads can be written
+    // for them, as only a damaged file has: left out, and no part of a group either, so the group
+    // round them is not written that large instead. Found before anything is written, because a
+    // group's box is worked out while the things in it are still being written.)
+    const tooLarge = new Set<number>(), tooLargeText = new Set<number>();
+    for (const p of [...parts.pictures, ...parts.shapes]) {
+      if (p.kind === 'picture') continue;
+      if (!fitsEmu({ x1: Math.min(p.x1, p.x2), y1: Math.min(p.y1, p.y2), x2: Math.max(p.x1, p.x2), y2: Math.max(p.y1, p.y2) })) tooLarge.add(p.id);
+    }
+    for (const c of parts.texts) {
+      const at = paintedRect(doc, { kind: 'caption', ids: [c.id] });
+      if (at && !fitsEmu(at)) tooLargeText.add(c.id);
+    }
+    for (const id of tooLarge) lostPics.add(id);
+    if (tooLarge.size || tooLargeText.size) this.pictureLost(ITEM_TOO_LARGE_NOTE);
     const mark = (sel: Partial<Selection>, ...ids: number[]) => {
       const add = (k: string) => spids.set(k, [...(spids.get(k) ?? []), ...ids]);
       for (const a of sel.atoms ?? []) add(`atom ${a}`);
@@ -1570,8 +1585,10 @@ class Writer {
     const title = parts.texts.find((c) => c.ph === 'title' && c.runs.some((r) => r.text.trim()));
     if (title && !titleOverlaps(doc, title, roughCaptionBox(title, styles.title?.size ?? 32))) {
       parts.texts.splice(parts.texts.indexOf(title), 1);
-      mark({ captions: new Set([title.id]) }, id);
-      out.push(this.text(path, title, id++, s.layout, styles, phCount, doc));
+      if (!tooLargeText.has(title.id)) {
+        mark({ captions: new Set([title.id]) }, id);
+        out.push(this.text(path, title, id++, s.layout, styles, phCount, doc));
+      }
     }
     // the other placeholders next, at the back: things put on the slide go in front of them, so in
     // PowerPoint a click on a picture over an empty one picks the picture (laptop bench
@@ -1587,6 +1604,7 @@ class Writer {
     const back = (c: Caption) => empty(c) || !titleOverlaps(doc, c, roughCaptionBox(c, (c.ph === 'title' ? styles.title?.size : c.ph === 'subtitle' ? styles.subtitle?.size : styles.body?.size) ?? 24));
     for (const c of parts.texts.filter((x) => x.ph && back(x))) {
       parts.texts.splice(parts.texts.indexOf(c), 1);
+      if (tooLargeText.has(c.id)) continue;
       mark({ captions: new Set([c.id]) }, id);
       out.push(this.text(path, c, id++, s.layout, styles, phCount, doc));
     }
@@ -1624,10 +1642,9 @@ class Writer {
       const sid0 = id;
       mark({ shapes: new Set([p.id]) }, id);
       const box = { x1: Math.min(p.x1, p.x2), y1: Math.min(p.y1, p.y2), x2: Math.max(p.x1, p.x2), y2: Math.max(p.y1, p.y2) };
-      // (a shape, line or text box as large as a damaged file can make one: PowerPoint reads no length
-      // for it, and a file holding one is refused whole, so it is left out and said, as a picture is)
-      if (p.kind !== 'picture' && !fitsEmu(box)) {
-        this.pictureLost(ITEM_TOO_LARGE_NOTE);
+      // (a shape or line as large as a damaged file can make one, said above: left out, as a picture
+      // that large is, so that the file is not one PowerPoint can't open)
+      if (tooLarge.has(p.id)) {
         id = sid0;
         const key = `shape ${p.id}`;
         const left = (spids.get(key) ?? []).filter((x) => x !== sid0);
@@ -1706,9 +1723,8 @@ class Writer {
     for (const d of drawings) job(d.rank, () => this.drawingJob(path, doc, d.sel, parts, s.anims, mark, out, () => id++, spids), () => selBox(doc, d.sel), { grp: selGroup(doc, d.sel) });
     // text on top
     parts.texts.forEach((c, k) => job(rank ? rank.of('caption', c.id) : 6e6 + k, async () => {
-      // (text as large or as far out as a damaged file can make it: left out and said, as a shape is)
-      const at = paintedRect(doc, { kind: 'caption', ids: [c.id] });
-      if (at && !fitsEmu(at)) { this.pictureLost(ITEM_TOO_LARGE_NOTE); return; }
+      // (text as large or as far out as a damaged file can make it: left out, as a shape is)
+      if (tooLargeText.has(c.id)) return;
       mark({ captions: new Set([c.id]) }, id);
       out.push(this.text(path, c, id++, s.layout, styles, phCount, doc));
     }, boxed('caption', c.id), { grp: c.ph ? undefined : c.grp }));
@@ -1767,7 +1783,7 @@ class Writer {
       const g = grpOf[k];
       let e = k + 1;
       while (g !== undefined && e < out.length - first && grpOf[e] === g) e++;
-      const box = g !== undefined && e - k > 1 && !animated.has(g) ? (boxes ??= groupBoxes(doc, lostPics)).get(g) : undefined;
+      const box = g !== undefined && e - k > 1 && !animated.has(g) ? (boxes ??= groupBoxes(doc, lostPics, tooLargeText)).get(g) : undefined;
       if (box) { (this.splitGroups.has(g!) ? partly : whole).add(g!); wrapped.push(groupXml(id++, groupName(doc, g!) ?? `Group ${id - 2}`, box, out.slice(first + k, first + e).join(''))); } else pushAll(wrapped, out.slice(first + k, first + e));
       k = e;
     }

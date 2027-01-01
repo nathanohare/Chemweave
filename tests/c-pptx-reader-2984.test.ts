@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 //
-// The PowerPoint reader and writer, January 2027 (coordinators #2984). Every file here is saved by this
-// program in the test itself and then changed as PowerPoint or a damaged file would have it; the lengths
-// and percentages are those of ECMA-376 Part 1 (20.1.10.66 ST_TextMargin, 20.1.10.63 ST_TextIndent,
-// 20.1.10.46 ST_PositiveFixedPercentage, 20.1.10.19 ST_Coordinate). Nothing in it was made by PowerPoint.
+// The PowerPoint reader and writer, January 2027. Every file here is saved by this program in the test
+// itself and then changed as PowerPoint or a damaged file would have it; the lengths and percentages are
+// those of ECMA-376 Part 1 (20.1.10.72 ST_TextMargin, 20.1.10.70 ST_TextIndent, 20.1.10.45
+// ST_PositiveFixedPercentage, 20.1.10.16 ST_Coordinate). Nothing in it was made by PowerPoint.
 import { describe, expect, it } from 'vitest';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { Doc, type Shape } from '../src/model';
@@ -14,7 +14,7 @@ import { MAX_TEXT_MARGIN } from '../src/io/ooxml';
 import { ITEM_TOO_LARGE_NOTE } from '../src/io/picture-note';
 
 // (the same values as the code's, written out here, so that the tests say what PowerPoint takes)
-const MARGIN = 51206400, COORD = 27273042316900, TOO_LARGE = 'An item too large for any length PowerPoint reads was left out.';
+const MARGIN = 51206400, COORD = 27273042316900, TOO_LARGE = 'A shape or text box too large or too far from the slide for PowerPoint was left out.';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 30]);
 const S1 = 'ppt/slides/slide1.xml';
@@ -35,43 +35,48 @@ const opened = (bytes: Uint8Array): Doc => {
   return back;
 };
 const slideXml = (bytes: Uint8Array) => strFromU8(unzipSync(bytes)[S1]);
-const numbers = (xml: string, attr: string) => [...xml.matchAll(new RegExp(`${attr}="(-?\\d+)"`, 'g'))].map((m) => Number(m[1]));
+/** Every number an attribute is given in the slide, by the attribute's name. */
+const numbers = (xml: string, attr: 'marL' | 'indent' | 'cx' | 'cy' | 'x' | 'y' | 'alpha'): number[] => {
+  const all = [...xml.matchAll(/(?:<a:alpha val|\b(?:marL|indent|cx|cy|x|y))="(-?\d+)"/g)];
+  return all.filter((m) => (attr === 'alpha' ? m[0].startsWith('<a:alpha') : m[0].startsWith(`${attr}=`))).map((m) => Number(m[1]));
+};
 
 // The SVG PowerPoint shows and the picture beside it are both saved with a drawing's print, so that
 // what was saved is used only while PowerPoint still shows those pictures (Change Picture there).
 describe('a picture replaced in PowerPoint', () => {
   const equation = (d: Doc) => { d.addShape({ kind: 'picture', x1: 40, y1: 40, x2: 100, y2: 70, src: SVG, px: { w: 60, h: 30 }, crop: { l: 0.1, t: 0, r: 0, b: 0 }, math: { tex: 'E=mc^2', size: 18 } } as never as Shape); };
-  const maths = (bytes: Uint8Array) => [...opened(bytes).shapes.values()].map((s) => !!s.math);
+  const equations = (bytes: Uint8Array) => [...opened(bytes).shapes.values()].map((s) => !!s.math);
 
   it('keeps a cropped equation while both its pictures are the ones saved with it', async () => {
-    expect(maths(await saved(equation))).toEqual([true]);
+    expect(equations(await saved(equation))).toEqual([true]);
   });
 
   it('lets it go when the SVG is replaced and the picture beside it is not', async () => {
     const files = unzipSync(await saved(equation));
     const svg = Object.keys(files).find((k) => /^ppt\/media\/.*\.svg$/.test(k))!;
     files[svg] = strToU8('<svg xmlns="http://www.w3.org/2000/svg" width="60" height="30"><text x="0" y="20">a picture of something else</text></svg>');
-    expect(maths(zipSync(files))).toEqual([false]);
+    expect(equations(zipSync(files))).toEqual([false]);
   });
 
   it('lets it go when the picture beside the SVG is replaced', async () => {
     const files = unzipSync(await saved(equation));
     const png = Object.keys(files).find((k) => /^ppt\/media\/.*\.png$/.test(k))!;
     files[png] = new Uint8Array([...PNG, 1, 2, 3]);
-    expect(maths(zipSync(files))).toEqual([false]);
+    expect(equations(zipSync(files))).toEqual([false]);
   });
 });
 
 describe('lengths and percentages PowerPoint reads', () => {
   it('writes a paragraph margin and indent no larger than PowerPoint takes', async () => {
-    // (the code's own constants are named here too, so a rename does not quietly stop these tests)
-    expect([MAX_TEXT_MARGIN, ITEM_TOO_LARGE_NOTE]).toEqual([MARGIN, TOO_LARGE]);
     const xml = slideXml(await saved((d) => {
       d.addCaption({ x: 40, y: 40, wrap: 300, runs: [{ text: 'Indented' }], paras: [{ indent: 1e9 }] } as never);
     }));
+    expect(numbers(xml, 'marL').length, 'the slide has a paragraph margin in it').toBeGreaterThan(0);
     for (const v of numbers(xml, 'marL')) expect(v).toBeLessThanOrEqual(MARGIN);
     for (const v of numbers(xml, 'marL')) expect(v).toBeGreaterThanOrEqual(0);
     for (const v of numbers(xml, 'indent')) expect(Math.abs(v)).toBeLessThanOrEqual(MARGIN);
+    // (the code's own constants are named here too, so a rename does not quietly stop these tests)
+    expect([MAX_TEXT_MARGIN, ITEM_TOO_LARGE_NOTE]).toEqual([MARGIN, TOO_LARGE]);
   });
 
   it('writes how solid a color is as a percentage in range', async () => {
@@ -79,12 +84,12 @@ describe('lengths and percentages PowerPoint reads', () => {
       d.addShape({ kind: 'geo', geo: 'rect', x1: 20, y1: 20, x2: 120, y2: 80, color: '#000000', filled: true, fillColor: '#ff0000', transparency: -3 } as never as Shape);
       d.addShape({ kind: 'geo', geo: 'rect', x1: 150, y1: 20, x2: 250, y2: 80, color: '#000000', filled: true, fillColor: '#00ff00', transparency: 7 } as never as Shape);
     }));
-    const alphas = numbers(xml, 'val').concat(numbers(xml, 'amt'));
-    for (const v of [...xml.matchAll(/<a:alpha val="(-?\d+)"/g)].map((m) => Number(m[1]))) {
+    const alphas = numbers(xml, 'alpha');
+    expect(alphas.length, 'the slide says how solid a color is').toBeGreaterThan(0);
+    for (const v of alphas) {
       expect(v).toBeGreaterThanOrEqual(0);
       expect(v).toBeLessThanOrEqual(100000);
     }
-    expect(alphas.length).toBeGreaterThan(0);
   });
 });
 
@@ -114,6 +119,31 @@ describe('an item too large for any length PowerPoint reads', () => {
     expect(notes).toContain(TOO_LARGE);
     expect(xml).toContain('On the slide');
     expect(xml).not.toContain('Far away');
+  });
+
+  it('saves a group at the size of what is left in it', async () => {
+    const notes: string[] = [];
+    const xml = slideXml(await saved((d) => {
+      const a = d.addShape({ kind: 'geo', geo: 'rect', x1: 0, y1: 0, x2: HUGE, y2: HUGE, color: '#ff0000', filled: true, fillColor: '#ff0000' } as never as Shape);
+      const b = d.addShape({ kind: 'geo', geo: 'rect', x1: 20, y1: 20, x2: 120, y2: 80, color: '#00ff00', filled: true, fillColor: '#00ff00' } as never as Shape);
+      const c = d.addShape({ kind: 'geo', geo: 'rect', x1: 140, y1: 20, x2: 240, y2: 80, color: '#0000ff', filled: true, fillColor: '#0000ff' } as never as Shape);
+      for (const sh of [a, b, c]) d.updateShape(sh.id, { grp: 1 });
+    }, notes));
+    expect(notes).toContain(TOO_LARGE);
+    for (const v of numbers(xml, 'cx').concat(numbers(xml, 'cy'), numbers(xml, 'x'), numbers(xml, 'y'))) expect(Math.abs(v)).toBeLessThanOrEqual(COORD);
+  });
+
+  it('leaves out text that large inside a group too', async () => {
+    const notes: string[] = [];
+    const xml = slideXml(await saved((d) => {
+      const c = d.addCaption({ x: HUGE, y: HUGE, wrap: 300, runs: [{ text: 'Far away' }] } as never);
+      const sh = d.addShape({ kind: 'geo', geo: 'rect', x1: 20, y1: 20, x2: 120, y2: 80, color: '#00ff00', filled: true, fillColor: '#00ff00' } as never as Shape);
+      d.updateCaption(c.id, { grp: 2 });
+      d.updateShape(sh.id, { grp: 2 });
+    }, notes));
+    expect(notes).toContain(TOO_LARGE);
+    expect(xml).not.toContain('Far away');
+    for (const v of numbers(xml, 'cx').concat(numbers(xml, 'cy'), numbers(xml, 'x'), numbers(xml, 'y'))) expect(Math.abs(v)).toBeLessThanOrEqual(COORD);
   });
 
   it('writes both where they fit', async () => {

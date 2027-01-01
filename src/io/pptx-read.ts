@@ -3730,7 +3730,8 @@ class Reader {
     const rels = this.r.rels(from);
     const svg = blip.getElementsByTagNameNS('http://schemas.microsoft.com/office/drawing/2016/SVG/main', 'svgBlip')[0];
     // every picture the file has here must be one of those saved with the drawing: PowerPoint shows the
-    // SVG and keeps the picture beside it, so one of the two replaced there is a picture of something else
+    // SVG and keeps the picture beside it, and a program that replaced either of them put a picture of
+    // something else in its place
     const parts = [svg ? rAttr(svg, 'embed') : null, rAttr(blip, 'embed')].filter((id): id is string => !!id);
     if (!parts.length) return false;
     return parts.every((id) => {

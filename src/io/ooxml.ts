@@ -21,7 +21,7 @@ export const MAX_COORD = 27273042316900;
 
 /**
  * The largest left margin or first-line indent PowerPoint reads for a paragraph: 51,206,400 EMU, 56
- * inches (ECMA-376 Part 1, 20.1.10.66 ST_TextMargin, which starts at 0, and 20.1.10.63 ST_TextIndent,
+ * inches (ECMA-376 Part 1, 20.1.10.72 ST_TextMargin, which starts at 0, and 20.1.10.70 ST_TextIndent,
  * which runs from minus that to it).
  */
 export const MAX_TEXT_MARGIN = 51206400;
@@ -31,7 +31,8 @@ export const marginEmu = (pt: number): number => Math.min(MAX_TEXT_MARGIN, Math.
 export const indentEmu = (pt: number): number => Math.min(MAX_TEXT_MARGIN, Math.max(-MAX_TEXT_MARGIN, emu(pt) || 0));
 /**
  * How solid a color is, in hundredths of a percent, as `a:alpha` takes it: 0 to 100,000
- * (ECMA-376 Part 1, 20.1.2.3.1 alpha, whose value is a ST_PositiveFixedPercentage, 20.1.10.46).
+ * (ECMA-376 Part 1, 20.1.2.3.1 alpha, whose value is a ST_PositiveFixedPercentage, 20.1.10.45).
+ * `a:alphaModFix`'s amt (20.1.8.6) is a ST_PositivePercentage, which has no top, so this is within it.
  */
 export const alphaPct = (solid: number): number => Math.min(100000, Math.max(0, Math.round(solid * 100000) || 0));
 

@@ -1,3 +1,3 @@
-Fixed: Presentation: a picture replaced in PowerPoint no longer brings back the crystal structure or equation that was saved with the picture it replaced. Both the picture PowerPoint shows and the one kept beside it have to be the ones saved.
-Fixed: Presentation: a paragraph's left margin and first-line indent, and how solid a color is, are saved within the range PowerPoint reads, so a slide made from a damaged file still opens there.
-Fixed: Presentation: a shape, line or text box too large for any length PowerPoint reads is left out of the saved file, with a note, instead of being written into a file PowerPoint refuses whole.
+Fixed: Presentation: a picture replaced in PowerPoint no longer brings back the crystal structure or equation that was saved with the picture it replaced. What was saved comes back only while the file still holds both of the pictures Chemweave wrote for it.
+Fixed: Presentation: a paragraph's indentation is saved within the range PowerPoint reads, so a slide made from a damaged file still opens there.
+Fixed: Presentation: a shape, line or text box too large, or too far from the slide, for any length PowerPoint reads is left out of the saved file, with a note, instead of making a file PowerPoint can't open. A group around it is saved at the size of what is left in it.
