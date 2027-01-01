@@ -845,6 +845,8 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
   if (view === 'flat') vr.ring.forEach((id, i) => moves.set(id, { ...ringAt[i], depth: undefined, ring: true }));
   const dots: NonNullable<RingLayout['dots']> = new Map();
   let turned: ReturnType<typeof mirrorRule> | null = null;
+  // (the slant of a whole drawing tilted in 3-D: one side of it faces the reader, seen nearly from its edge too)
+  const whole = doc.atoms.get(vr.ring[0])!.depth === undefined ? null : sheetOf(doc, [...doc.fragmentOf(vr.ring[0])]), slant = whole?.near.every(Boolean) ? whole.n : null;
   // each substituent moves as a piece: its first atom onto the new bond, the rest turned with it
   for (const x of vr.subs) {
     const ring = inSpace(doc.atoms.get(x.at)!), first = inSpace(doc.atoms.get(x.first)!);
@@ -952,11 +954,17 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
       }
     }
     const t = subTo.get(x.first)!;
-    const old = { x: first.x - ring.x, y: first.y - ring.y };
+    const open = openBranch(doc, x, slant);
+    const old = open ? open.bond : { x: first.x - ring.x, y: first.y - ring.y };
     const to = { x: ringAt[i].x + t.dir.x * t.len * L, y: ringAt[i].y + t.dir.y * t.len * L };
     const turn = Math.atan2(t.dir.y, t.dir.x) - Math.atan2(old.y, old.x);
     for (const id of x.branch) {
       const a = inSpace(doc.atoms.get(id)!);
+      if (open) {
+        const r = rot(open.at.get(id)!, turn);
+        moves.set(id, { x: to.x + r.x, y: to.y + r.y, depth: t.depth });
+        continue;
+      }
       const r = rot({ x: a.x - first.x, y: a.y - first.y }, turn);
       // the whole branch moves in depth with its first atom (in the flat view the first atom has
       // none, and the rest keep their depths relative to it: another ring drawn as a chair
@@ -998,6 +1006,35 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
     if (to && turnOf(p, q, s) * turnOf(from(ringAt[j]), from(ringAt[k]), to.dir) < 0) dots.set(id, turnedHDot(a.hDot));
   });
   return { moves, bonds, ...(dots.size ? { dots } : {}), ...(guessed ? { guessed } : {}), ...(given ? { given } : {}), ...(marked.length ? { marked } : {}) };
+}
+
+/**
+ * A branch that is a flat piece seen at a slant (of a drawing tilted in 3-D) as it looks seen from straight above, on the side it
+ * shows the reader: the ring is drawn upright, and a branch left slanted would have its double bond on the ring seen from another way than
+ * its bond to the ring, E as Z. `at`: its atoms from its first one; `bond`: that one from the ring's atom. Null for one not
+ * slanted, or not flat. `slant`: the way a whole flat drawing faces.
+ */
+function openBranch(doc: Doc, x: ViewRing['subs'][number], slant: V3 | null): { at: Map<number, Vec>; bond: Vec } | null {
+  if (x.branch.length < 2) return null;
+  const point = (id: number): V3 | null => { const a = doc.atoms.get(id)!, s = inSpace(a); return a.depth === undefined ? null : [s.x, s.y, a.depth]; };
+  const ring = point(x.at), first = point(x.first), branch = x.branch.map(point);
+  if (!ring || !first || branch.some((p) => !p)) return null;
+  const L = doc.style.bondLength || 14.4;
+  // (with its bond to the ring; where that leans out of it, as on a chair turned before, only a piece that starts with a double bond, flat as it is:
+  // any three atoms lie in a plane)
+  for (const piece of slant || branch.length > 2 ? [[ring, ...branch as V3[]], nextToDouble(doc, x.first) ? branch as V3[] : []] : []) {
+    const n = slant ?? (piece.length < 3 ? null : facingNormal(piece));
+    if (!n || offPlane(piece, n) > 0.01 * L) continue;
+    // (seen nearly from its edge, a piece doesn't say which side its wedges are for)
+    if (!slant && n[2] < 0.2 && x.branch.some((id) => doc.adj.get(id)!.some((b) => wedgeFrom(doc, doc.bonds.get(b)!, id) !== 0))) return null;
+    const r = Math.hypot(n[0], n[1]);
+    if (r < 1e-3) return null;
+    // (turned about the line in the page it leans on)
+    const u: V3 = [n[1] / r, -n[0] / r, 0], v = cross(n, u), v0 = [-u[1], u[0]];
+    const seen = (p: V3, from: V3): Vec => { const d = sub3(p, from), a = dot3(d, u), b = dot3(d, v); return { x: a * u[0] + b * v0[0], y: a * u[1] + b * v0[1] }; };
+    return { at: new Map(x.branch.map((id, i) => [id, seen(branch[i]!, first)])), bond: seen(first, ring) };
+  }
+  return null;
 }
 
 /**
