@@ -35,8 +35,8 @@ describe('a peptide’s sequence', () => {
   it('in one-letter codes may have its ends written on it', () => {
     expect(['Ac-DEVD-NH2', 'Ac-DEVD', 'DEVD-NH2', 'Boc-FF-OMe', 'H-YGGFL-OH', 'Z–VAD–OMe'].map(named)).toEqual([
       'Ac-Asp-Glu-Val-Asp-NH2', 'Ac-Asp-Glu-Val-Asp-OH', 'H-Asp-Glu-Val-Asp-NH2', 'Boc-Phe-Phe-OMe', 'H-Tyr-Gly-Gly-Phe-Leu-OH', 'Cbz-Val-Ala-Asp-OMe']);
-    // (an H alone may be histidine, capitals are residues, and so is every letter of a FASTA record)
-    expect(['H-GK', 'AC-DEVD', '>Example\nAC-NH'].map(named)).toEqual(['H-His-Gly-Lys-OH', 'H-Ala-Cys-Asp-Glu-Val-Asp-OH', 'H-Ala-Cys-Asn-His-OH']);
+    // (capitals are residues, and so is every letter of a FASTA record)
+    expect(['HGK', 'AC-DEVD', '>Example\nAC-NH'].map(named)).toEqual(['H-His-Gly-Lys-OH', 'H-Ala-Cys-Asp-Glu-Val-Asp-OH', 'H-Ala-Cys-Asn-His-OH']);
   });
   it('with an end that can’t be drawn says so', () => {
     expect(named('Ac-DEVD-AMC')).toContain('"AMC" after the hyphen');
@@ -52,7 +52,7 @@ describe('a peptide’s sequence', () => {
     // (the free amine and acid written as their groups)
     expect(['H2N-FF-NH2', 'H₂N-FF-NH₂', 'NH2-FF-OH', 'H2N-FF', 'H2N-FF-COOH', 'FF-CO2H', 'H2N-Phe-Phe-COOH', 'H₂ N-FF', 'NH ₂-FF', 'NH 2-Phe-Phe-CO ₂H'].map(named)).toEqual([
       'H-Phe-Phe-NH2', 'H-Phe-Phe-NH2', ...Array(8).fill('H-Phe-Phe-OH')]);
-    expect(['Ac-DEVD-NH ₂', 'Ac-DEVD-NH₂，', `Ac-DEVD-${' '.repeat(10)}NH2`, 'Ac－DEVD－NH2。', 'Ac-Asp。Glu、Val；Asp-NH₂', 'Ac-DEVD-NH 2'].map(named)).toEqual(Array(6).fill('Ac-Asp-Glu-Val-Asp-NH2'));
+    expect(['Ac-DEVD-NH ₂', 'Ac-DEVD-NH₂，', `Ac-DEVD-${' '.repeat(10)}NH2`, 'Ac－DEVD－NH2。', 'Ac-Asp、Glu、Val；Asp-NH₂。', 'Ac-DEVD-NH 2'].map(named)).toEqual(Array(6).fill('Ac-Asp-Glu-Val-Asp-NH2'));
     for (const end of ['NMe₂', 'NHCH3', 'NHMe', 'NHCH₃.', 'CONH2']) for (const front of ['Ac-', '']) expect(named(`${front}DEVD-${end}`), front + end).toContain('after the hyphen is not an end');
     expect(['ACD-NHK', 'A1-C2-D3'].map(named)).toEqual(['H-Ala-Cys-Asp-Asn-His-Lys-OH', 'H-Ala-Cys-Asp-OH']);
   });
@@ -64,6 +64,13 @@ describe('a peptide’s sequence', () => {
   });
   it('in one-letter codes has only the numbers of a sequence database skipped', () => {
     expect(['1 ACDEFGHIKL 10', '61 acd 63', '        10\nACDEFGHIKL', 'ACDEF 5 GHIKL 10'].map((t) => parsePeptide(t, false)).map((p) => [p.residues.length, p.problems])).toEqual([[10, []], [3, []], [10, []], [10, []]]);
+  });
+  it('with a sign, a word or a letter that may be no residue says so', () => {
+    for (const text of ['H-YGGFL', 'D-FPR', 'ᴰFPR', 'c-RGDfK', 'GGG·TFA', 'GGG.HCl', 'K.PEPTIDEK.A', 'MKTAY…QLVR', 'Gly-Gly…Gly', 'GG-amide', 'YGGFL amide', 'acetyl-DEVD', 'DEVD-fmk', 'RRApSLG', 'pEHWSYGLRPG-NH2', 'DEVDª', 'AcAlaGly', 'AlaGlypNA', 'H-Cys(Trt)-OH']) {
+      for (const d of [true, false]) expect(parsePeptide(text, d).problems.length, text).toBeGreaterThan(0);
+    }
+    expect(named('H-Cys(Trt)-OH')).not.toContain('pyrrolysine');
+    expect(['Ac GGG', 'DEVD NH₂', 'GGG-NH2*', 'DE\u00ADVD', 'Ala•Gly', 'Ala Gly Ser Leu Val\n 1               5', 'fpSkl'].map(named)).toEqual(['Ac-Gly-Gly-Gly-OH', 'H-Asp-Glu-Val-Asp-NH2', 'H-Gly-Gly-Gly-NH2', 'H-Asp-Glu-Val-Asp-OH', 'H-Ala-Gly-OH', 'H-Ala-Gly-Ser-Leu-Val-OH', 'H-D-Phe-D-Pro-Ser-D-Lys-D-Leu-OH']);
   });
   it('may have D before a code with nothing between them', () => {
     expect(['Ac-ᴰPhe-Ala-NH₂', 'Ac-DPhe-Ala-NH2', 'Ac-dPheAla-NH2', 'Ac-D-PheAla-NH2'].map(named)).toEqual(Array(4).fill('Ac-D-Phe-Ala-NH2'));
