@@ -621,13 +621,13 @@ export function groupLines(spansIn: Span[], ygap = 2.5): Line[] {
 
 // ---------------------------------------------------------------- tables
 
-const HEADER_KW = /^(entry|run|%\s*(?:yield|conv|ee|de|er|dr)\b|%\s*(?:ee|er|dr)[a-h]\b|yield|ee|er|dr|d\.\s?r\.|e\.r\.|conv|time|t\s*\(|temp|solvent|catalyst|cat\.|ligand|base|additive|substrate|product|selectivity|ratio|aryl|alkyne|alkene|amine|ketone|aldehyde|.*\(%\)|.*mol\s*%|[A-Z]?\d?\s*\/\s*\d)/i;
+const HEADER_KW = /^(entry|run|%\s*(?:yield|conv|ee|de|er|dr)\b|%\s*(?:ee|er|dr)[a-h]\b|yield|ee|er|dr|d\.\s?r\.|e\.r\.|conv|time|t\s*\(|temp|solvent|catalyst|cat\.|ligand|base|additive|substrate|product|compound|compd|cmpd|cpd|enantiomeric|selectivity|ratio|aryl|alkyne|alkene|amine|ketone|aldehyde|.*\(%\)|.*mol\s*%|[A-Z]?\d?\s*\/\s*\d)/i;
 const FIELD: [string, RegExp][] = [
-  ['entry', /^(entry|run)/i], ['product_id', /^product/i],
+  ['entry', /^(entry|run)/i], ['product_id', /^(?:product|prod\.|(?:compound|compd|cmpd|cpd)s?(?![a-z]))/i],
   ['substrate_id', /^(aryl|substrate|starting|alkyne|alkene|amine|ketone|aldehyde|reactant|sm\b)/i],
   // (which yield, isolated or by NMR, GC or HPLC: yieldKinds)
-  ['yield', /yield/i], ['ee', /^(?:\(?%\)?\s*)?ee[a-h]?\b|\bee[a-h]?\s*\(|e\.e\./i],
-  ['er', /^(?:\(?%\)?\s*)?er[a-h]?\b|\ber[a-h]?\s*\(|e\.r\./i],
+  ['yield', /yield/i], ['ee', /^(?:\(?%\)?\s*)?ee[a-h]?\b|\bee[a-h]?\s*\(|e\.e\.|^enantiomeric excess/i],
+  ['er', /^(?:\(?%\)?\s*)?er[a-h]?\b|\ber[a-h]?\s*\(|e\.r\.|^enantiomeric ratio/i],
   ['dr', /^(?:\(?%\)?\s*)?dr[a-h]?\b|\bdr[a-h]?\s*\(|d\.\s?r\./i],
   ['conversion', /conv/i], ['time', /^time|^t\s*\((h|min)/i],
   ['temperature', /^temp|^T\s*\(°/i], ['loading', /mol\s*%/i],
@@ -708,6 +708,11 @@ function twoYields(cell: string): [string, string] {
   const [a, b, more] = cell.split('/').map((x) => x.trim());
   return b && more === undefined && ONE_YIELD.test(b) && (ONE_YIELD.test(a) || /^(?:-|n\.?d\.?|trace)$/i.test(a)) ? [a, b] : [cell, ''];
 }
+
+/** A header for a yield and the ee beside it, "Yield (ee) (%)", "Yield (%)/ee (%)"; one that names a method or a third value is none. */
+const YIELD_AND_EE = /^(?:isolated\s)?yield\s?(?:[([]%[)\]]\s?)?[([/,]\s?(?:%\s?)?(?:ee|e\.\s?e\.)[a-h]?(?:,?\s?%)?\s?[)\]]?(?:[a-h](?![a-z]))?\s?(?:[([]?%[)\]]?)?$/i;
+/** A column headed with a compound's number alone, "3" or "3a–3k". */
+const NUMBER_HEADER = /^(\d{1,3})(?:[a-z]{1,2}\s?-\s?(?:\d{1,3})?[a-z]{1,2})?$/;
 
 type Row = { cy: number; lines: Line[] };
 function rowsByY(lines: Line[], tol = 3.0): Row[] {
@@ -922,6 +927,13 @@ export function rowFields(cells: Record<string, string>): Values {
       if (other && !parsed[second]) parsed[second] = other;
       vv = a;
     }
+    // ("85 (97)" and "85/97" under "Yield (ee) (%)": the ee beside the yield)
+    if (f === 'yield' && !second && YIELD_AND_EE.test(headerText(k))) {
+      const [a, b] = twoYields(vv);
+      const ee = /^[<>≥≤]?\s?\d{1,3}(?:\.\d{1,2})?/.exec(b)?.[0].replace(/\s+/g, '');
+      if (ee && Number(ee.replace(/^\D/, '')) <= 100 && !('ee' in parsed)) parsed.ee = ee;
+      if (ee) vv = a;
+    }
     const none = NO_NUMBER.exec(vv)?.[0].trim();
     if ((f === 'yield' || f === 'yield_nmr') && none && /[([]/.test(vv)) {
       // (the first number that is a yield: of "n.d. (24 h) (95%)" the 95; "n.d. (24 h)" and "quant. (95% ee)" have none, and say what stands before the brackets)
@@ -936,9 +948,16 @@ export function rowFields(cells: Record<string, string>): Values {
       if (m) vv = (minus ? (/([<>≥≤])\s*[-−–]$/.exec(vv.slice(0, m.index))?.[1] ?? '') + '−' : '') + m[0].replace(/\s+/g, '').replace(',', '.');
     }
     if (['er', 'dr'].includes(f)) vv = ratio ? ratio[0].replace(/\s+/g, '') : vv;
-    if (['product_id', 'substrate_id'].includes(f)) { const ids = rankIds(findIds(`product ${vv}`)); vv = ids.length ? ids[0] : vv; }
+    if (['product_id', 'substrate_id'].includes(f)) { const ids = rankIds(findIds(`product ${vv}`)); if (!ids.length && f in parsed) continue; vv = ids.length ? ids[0] : vv; }
     parsed[f] = vv;
     if (notes.length) pushAll((parsed.footnotes ??= []) as string[], notes);
+  }
+  // (the products' column headed "3", which holds 3a, 3b …: the last such one, after the substrates' "1")
+  if (!('product_id' in parsed)) {
+    for (const [k, v] of Object.entries(cells)) {
+      const own = NUMBER_HEADER.exec(headerText(normalize(k)))?.[1], id = own ? splitFootnotes(normalize(v))[0].trim() : '';
+      if (own && ID_RE.test(id) && idBase(id).startsWith(own) && /^[a-z]/.test(idBase(id).slice(own.length))) parsed.product_id = id;
+    }
   }
   return parsed;
 }
