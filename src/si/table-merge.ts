@@ -446,10 +446,16 @@ export function mergeTables(base: Json, mine: Json, theirs: Json, room = MAX_EDI
   /** How many of the rows that are in all three are headings in one of them. */
   const inAll = rows.filter((r) => r.was !== null && r.mine !== null && r.there !== null);
   const [were, now, there] = [inAll.filter((r) => r.was! < hb), inAll.filter((r) => r.mine! < hm), inAll.filter((r) => r.there! < ht)].map((l) => l.length);
-  // (another number for the rows there were, here and there: the one entered here stays, with the rows put in above its last heading; not one moved down among the others)
+  // (another number for the rows there were, here and there: the one entered here stays, with the rows put in above its last heading. When rows
+  // were moved among the headings, as many as keep the most rows what they are here, heading or not, and never none)
   if (now !== were && there !== were && now !== there) {
-    const end = rows.findIndex((r) => r.mine !== null && r.mine >= hm), top = end < 0 ? rows : rows.slice(0, end);
-    n = top.reduce((at, r, i) => (r.mine !== null ? i + 1 : at), 0);
+    n = 0;
+    let wrong = 0, fewest = Infinity;
+    for (const [i, r] of rows.entries()) {
+      if (r.mine === null) continue;
+      if (r.mine >= hm) wrong++;
+      else if (--wrong < fewest) { fewest = wrong; n = i + 1; }
+    }
     replaced.push(HEADS);
   }
   // (headings are the first rows: one after a row that is none here can't be one)

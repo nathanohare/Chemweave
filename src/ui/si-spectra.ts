@@ -12,7 +12,7 @@
 // in "spectra_order" (the ribbon's Move Up, Move Down and Automatic Order).
 
 import { markField, refusalsOf, sameTyping, type SaveTyped } from './si-typed';
-import { ChangedOutsideError, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from '../si/project';
+import { ChangedOutsideError, fieldKeys, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from '../si/project';
 import { copyFloats } from '../si/pyjson';
 import type { Contents } from '../model';
 import {
@@ -318,14 +318,19 @@ export class SiSpectraPage {
    * own data) and save it, in its turn after the saves on their way. One that can't be saved is taken
    * back: it would show as saved, and go in with the next change of something else.
    */
-  private save(of: Json, change: () => void): Promise<void> {
+  private save(asked: Json, change: (of: Json) => void): Promise<void> {
     const from = this.typedIn, text = from?.value ?? '', c = this.host.compound;
     // (never run: the project read again meanwhile)
     let why: unknown = 'not saved';
+    const files = (): [string, Json][] => fieldKeys(c).flatMap((k) => { const l = valuesOf(c)[k]; return (Array.isArray(l) ? l : []).filter(isObj).map((i): [string, Json] => [k, i]); });
+    const field = files().find(([, i]) => i === asked)?.[0];
     const guarded = refusalsOf(this.p).guard([c.id], async () => {
+      // (another program's change that came in meanwhile puts its own entry in this one's place)
+      const now = files(), of = !field || now.some(([, i]) => i === asked) ? asked : now.find(([k, i]) => k === field && i.file === asked.file)?.[1];
+      if (!of) throw new Error('This spectrum is no longer in the project.');
       const was = { ...of };
       copyFloats(of, was);
-      change();
+      change(of);
       try { await this.p.saveCompound(c); } catch (err) {
         // (what another program changed too has the file's values already)
         if (!(err instanceof ChangedOutsideError)) {
@@ -341,15 +346,14 @@ export class SiSpectraPage {
     return save;
   }
   /** Change a scope's own settings on the spectrum's entry (left with none, they are taken off), and save the compound. `everyPage`: a dragged place goes from every page too. */
-  private async write(change: (own: Json) => void, scope = this.scope, everyPage = false): Promise<void> {
+  private async write(change: (own: Json, item: Json) => void, scope = this.scope, everyPage = false): Promise<void> {
     const e = this.current;
     if (!e) return;
     this.chosen = true;
-    const item = e.item;
-    await this.save(item, () => {
+    await this.save(e.item, (item) => {
       if (everyPage) this.dropDragged(item);
-      const own = { ...this.ownOf(scope, e) };
-      change(own);
+      const own = { ...this.ownOf(scope, { ...e, item }) };
+      change(own, item);
       if (scope === 'file') {
         if (Object.keys(own).length) item.layout = own; else delete item.layout;
       } else {
@@ -694,8 +698,8 @@ export class SiSpectraPage {
         const isAuto = resizing && !!e && dragged && (own.x === undefined || own.y === undefined);
         const again = isAuto ? this.geometry(e, { ...own, struct_scale: scale }) : null;
         if (e && again && (again.spot !== 'on' || again.eff.struct_scale !== scale)) {
-          const item = e.item, ofFile = this.scope === 'file' && !('struct_scale' in this.pageOwn());
-          void this.write((page) => {
+          const ofFile = this.scope === 'file' && !('struct_scale' in this.pageOwn());
+          void this.write((page, item) => {
             Object.assign(page, { x: eff.x, y: eff.y });
             const own: Json = ofFile ? { ...(isObj(item.layout) ? item.layout : {}) } : page;
             this.setScale(own, ofFile ? 'file' : 'page', scale, e);
@@ -875,7 +879,7 @@ export class SiSpectraPage {
       box.dataset.key = `text:${key}`;
       this.typed(box, () => void (async () => {
         const v = box.value.trim();
-        await this.save(e.item, () => { if (v) e.item[key] = v; else delete e.item[key]; });
+        await this.save(e.item, (item) => { if (v) item[key] = v; else delete item[key]; });
         this.render();
       })());
       cell.append(el('span', 'si-plabel', label), box);

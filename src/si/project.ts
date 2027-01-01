@@ -20,6 +20,7 @@
 // layout the folder already uses (pyjson.ts). Nothing here is user interface, so it is tested
 // directly (tests/si-project.test.ts).
 
+import { tick } from './asked';
 import { textBlockName } from './front-layout';
 import { sameBytes } from './journal';
 import { cloneJson, copyFloats, dumpPyJson, markFloat, parsePyJson } from './pyjson';
@@ -918,11 +919,41 @@ export class SiProject {
   /** `took`: called when `data` got something of the file's (a change made by another program), before it is saved; also when it is not saved, because both changed one thing (`data` is then what the file has). */
   private async writeJson(rel: string, data: Json | Json[] | SiLock, took?: (was: unknown, now: unknown) => void): Promise<void> {
     if (!isWatched(rel)) { await this.folder.writeText(rel, dumpPyJson(data)); return; }
-    await this.takeOutsideChange(rel, data as Json | Json[], took);
+    const came = await this.takeOutsideChange(rel, data as Json | Json[], took);
     const written = JSON.stringify(data);
     await this.folder.writeText(rel, dumpPyJson(data));
     this.known.set(rel, written);
     this.told.delete(rel);
+    // (what was asked for before this is over was asked for without having seen it)
+    if (came) this.cameIn.set(rel, [...(this.cameIn.get(rel) ?? []), { ...came, at: tick() }].slice(-20));
+  }
+
+  /** Watched files → the changes of another program that came in with a save of something else, and when (tick): a save asked for before that would go over one unseen. */
+  private cameIn = new Map<string, { was: string; now: string; at: number }[]>();
+  /** When the save being written was asked for, or what it saves was typed (tick), if that is known. */
+  private asked: number | null = null;
+  /** Do a save that was asked for then. */
+  async askedAt<T>(at: number, save: () => Promise<T>): Promise<T> {
+    const was = this.asked;
+    this.asked = at;
+    try { return await save(); } finally { this.asked = was; }
+  }
+  /**
+   * `data` was asked to be saved before another program's change to the same thing in the file came in: the file is then known as it was without
+   * that change, so the save is refused, and the next ones until the person is told, as when the change is found by this save.
+   */
+  private knownUnseen(rel: string, data: Json | Json[], known: string): string {
+    const at = this.asked, came = this.cameIn.get(rel);
+    if (at === null || !came) return known;
+    const over = (from: unknown, to: string, back: string): boolean => takeOutside(JSON.parse(to), from, JSON.parse(back), { orders: ORDERS, mine: MINE, rows: ROWS }).clashes.length > 0;
+    const unseen = came.filter((c) => c.at > at && over(cloneJson(data), c.now, c.was));
+    if (!unseen.length) return known;
+    const was: unknown = JSON.parse(known);
+    // (the newest first; what was saved here since stays)
+    for (const c of [...unseen].reverse()) over(was, c.now, c.was);
+    this.cameIn.set(rel, came.filter((c) => !unseen.includes(c)));
+    this.known.set(rel, JSON.stringify(was));
+    return JSON.stringify(was);
   }
 
   /** Files watched for changes by another program (isWatched) → what they held when last read or saved here. */
@@ -947,13 +978,14 @@ export class SiProject {
    * was read as (`known`) stays from before: a caller that puts the old value back in memory after
    * the refusal doesn't undo theirs with it.
    */
-  private async takeOutsideChange(rel: string, data: Json | Json[], took?: (was: unknown, now: unknown) => void): Promise<void> {
-    const known = this.known.get(rel) ?? (this.absent.has(rel) ? '[]' : undefined);
+  private async takeOutsideChange(rel: string, data: Json | Json[], took?: (was: unknown, now: unknown) => void): Promise<{ was: string; now: string } | undefined> {
+    let known = this.known.get(rel) ?? (this.absent.has(rel) ? '[]' : undefined);
     if (known === undefined) return;
     const text = await this.folder.readText(rel);
     if (text === null && !this.known.has(rel)) return;
     // (gone: saved whole, as it is here, and said)
     if (text === null) { this.writtenAgain(rel); return; }
+    known = this.knownUnseen(rel, data, known);
     const told = this.told.get(rel) ?? new Map<string, string>();
     let now: unknown;
     try { now = parsePyJson(text); } catch { /* (undefined) */ }
@@ -971,9 +1003,10 @@ export class SiProject {
     if (JSON.stringify(now) === known) return;
     if (rel === PROJECT_FILE) this.checkFormat((now as Json).format_version);
     for (const x of [was, now]) this.clean(rel, x);
+    const came = { was: JSON.stringify(was), now: JSON.stringify(now) };
     const got = takeOutside(was, data, now, { orders: ORDERS, mine: MINE, rows: ROWS, told: (name, theirs) => told.get(name) === (JSON.stringify(theirs) ?? '') });
     if (got.took || got.clashes.length) this.outside = true;
-    if (!got.clashes.length) { if (got.took) took?.(was, now); return; }
+    if (!got.clashes.length) { if (!got.took) return; took?.(was, now); return came; }
     replaceContents(data, now);
     took?.(was, now);
     this.refused.set(rel, { data, now: JSON.stringify(now), known });

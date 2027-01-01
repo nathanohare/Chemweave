@@ -165,14 +165,8 @@ export class SiXrayPage {
         if (e instanceof ChangedOutsideError) for (const k of keys) this.saved.set(k, Object.hasOwn(to, k) ? to[k] : undefined);
         throw e;
       }
-      for (const k of keys) this.saved.set(k, change[k]);
-      // (another program's change to a key a later change is to save came in with this one: that later one would go over it unseen)
-      const outside = [...later].filter((k) => !keys.includes(k) && JSON.stringify(to[k]) !== JSON.stringify(this.saved.get(k)));
-      if (!outside.length) return;
-      for (const k of outside) this.saved.set(k, to[k]);
-      const p = this.host.project;
-      p.refusals++;
-      refusalsOf(p).found(outside.map((k) => `${s.id}/${k}`), new ChangedOutsideError(`${s.folder}/section.json`, 'Another program changed the same thing in the project’s folder since it was read here, so your change was not saved over it. Make the change again to replace the other version.'));
+      // (with what another program changed of them, which came in with this save: a later one that can't be saved goes back to that)
+      for (const k of this.saved.keys()) this.saved.set(k, Object.hasOwn(to, k) ? to[k] : undefined);
     };
     const guarded = refusalsOf(this.host.project).guard(keys.map((k) => `${this.s.id}/${k}`), write, typedIn);
     let ok = true;

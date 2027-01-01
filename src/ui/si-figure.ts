@@ -4,7 +4,7 @@
 // printed size and its label; the ribbon's Figure tab changes its picture (a file, the
 // clipboard, the drawing tools or a compound), its width, or removes it.
 
-import { markField, refusalsOf, whyNot, type SaveTyped } from './si-typed';
+import { markField, refusalsOf, typedAt, whyNot, type SaveTyped } from './si-typed';
 import { EDIT_KEY, isPlain, pictureEditOf, showsCopy, shownEdit } from '../si/picture-edit';
 import { ChangedOutsideError, type Json } from '../si/project';
 import { SiPictures, pictureStep, type SiPictureHost } from './si-picture';
@@ -92,7 +92,8 @@ export class SiFigureEditor {
         changed: (v) => {
           if (host.project.readOnly) { host.flash('This SI project is open read-only.'); return; }
           let ok = false;
-          const save = (): Promise<void> => this.save({ [CAPTION_KEY]: v }).then((done) => { ok = done; });
+          const at = typedAt(this.captionBox!.el);
+          const save = (): Promise<void> => this.save({ [CAPTION_KEY]: v }, at).then((done) => { ok = done; });
           const saved = (host.captionStep ? host.captionStep(save) : save()).catch((err: unknown) => {
             host.flash(`The figure could not be saved: ${err instanceof Error ? err.message : String(err)}`);
             this.captionBox?.unsaved();
@@ -199,10 +200,10 @@ export class SiFigureEditor {
 
   /** Change the figure's entry in section.json (a value of undefined takes it out). */
   // (whether it was saved: a failed save has said so in a flash already)
-  private save(change: Json): Promise<boolean> {
+  private save(change: Json, asked?: number): Promise<boolean> {
     // (a label asked for before another program's was found is refused with the one that found it)
     let write = (): Promise<void> => Promise.resolve();
-    const guarded = refusalsOf(this.host.project).guard('label' in change ? [this.field('label')] : [], () => write());
+    const guarded = refusalsOf(this.host.project).guard('label' in change ? [this.field('label')] : [], () => write(), undefined, asked);
     const done = this.pending.then(() => this.saveNow(change, '', '', (f) => { write = f; return guarded(); }));
     this.pending = done.then(() => {}, () => {});
     return done.catch(() => false);

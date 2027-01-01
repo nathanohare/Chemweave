@@ -1,6 +1,7 @@
 // What is typed on the pages of an SI project with saves of their own (the front matter, a table, a figure, an attachment, a scheme, a crystal
 // structure, spectra), from the moment its save starts until it is in the project's folder: one record for a project, by the field typed in. The newest
 // text of a field takes the place of the one before it, so only that one can be given back; a page says how its save went and nothing else.
+import { tick } from '../si/asked';
 import { plainMarkup } from '../si/markup';
 import { ChangedOutsideError, type SiProject } from '../si/project';
 import { richBoxAt } from './si-rich';
@@ -22,16 +23,16 @@ export type SaveTyped = (x: TypedText, save: Promise<unknown>) => void;
 /** `text`: as a message shows it; `html`: with its formatting, when it has any. */
 export interface GivenBack { text: string; html?: string; name: string; isTheirs: boolean }
 interface Typed extends TypedText { why?: unknown; shown?: { plain: string; html: string } }
-/** Counts what is typed, asked for and refused, so each is known to be before or after another. */
-let clock = 0;
 /** The boxes typed in since their last save started, with when: what they hold now is still to be saved. */
 const TYPED_ON = new WeakMap<Element, number>();
 
 /** A page's box marked as the one of `field`, so the record finds it when the page is drawn again. */
 export function markField(box: HTMLElement, field: string): void {
-  if (!box.dataset.siTyped) box.addEventListener('input', () => TYPED_ON.set(box, ++clock));
+  if (!box.dataset.siTyped) box.addEventListener('input', () => TYPED_ON.set(box, tick()));
   box.dataset.siTyped = field;
 }
+/** When what is in a box was typed (now, if nothing was since its last save started). */
+export const typedAt = (box: HTMLElement): number => TYPED_ON.get(box) ?? tick();
 /** `to` is `from` drawn again, with what was typed there in it. */
 export function sameTyping(from: Element, to: Element): void { const at = TYPED_ON.get(from); if (at !== undefined) TYPED_ON.set(to, at); }
 const textIn = (box: HTMLElement): string => (box instanceof HTMLInputElement ? box.value : richBoxAt(box)?.text ?? '').trim();
@@ -106,25 +107,23 @@ export class TypedTexts {
 
 /** Saves of one thing asked for before another program's change to it was found: refused with the one that found it, so none of them goes over that change. */
 class Refusals {
+  constructor(private p: SiProject) {}
   private last = new Map<string, { e: ChangedOutsideError; at: number }>();
-  /** Called as the save is asked for; what it gives is run in its turn. `box`: what it saves was typed there, before the refusal if the last key was. */
-  guard<T>(keys: readonly string[], save: () => Promise<T>, box?: HTMLElement): () => Promise<T> {
-    const asked = (box && TYPED_ON.get(box)) ?? ++clock;
+  /** Called as the save is asked for; what it gives is run in its turn. `box`: what it saves was typed there, before the refusal if the last key was. `asked`: when, if not now. */
+  guard<T>(keys: readonly string[], save: () => Promise<T>, box?: HTMLElement, asked = box ? typedAt(box) : tick()): () => Promise<T> {
     return async () => {
       const refuse = (e: ChangedOutsideError): void => { if (box) this.boxes.add(box); throw e; };
       for (const k of keys) { const r = this.last.get(k); if (r && r.at > asked) refuse(r.e); }
       try {
-        const got = await save();
+        const got = await this.p.askedAt(asked, save);
         if (box) this.boxes.delete(box);
         return got;
       } catch (e) {
-        if (e instanceof ChangedOutsideError) { for (const k of keys) this.last.set(k, { e, at: ++clock }); refuse(e); }
+        if (e instanceof ChangedOutsideError) { for (const k of keys) this.last.set(k, { e, at: tick() }); refuse(e); }
         throw e;
       }
     };
   }
-  /** Another program's change to these was found by the save of something else: the saves of them asked for already are refused too. */
-  found(keys: readonly string[], e: ChangedOutsideError): void { for (const k of keys) this.last.set(k, { e, at: ++clock }); }
   private boxes = new WeakSet<Element>();
   /** Whether what is in a box was refused over another program's change, and nothing was typed there since. */
   isRefused(box: Element): boolean { return this.boxes.has(box) && !TYPED_ON.has(box); }
@@ -134,6 +133,6 @@ const REFUSALS = new WeakMap<SiProject, Refusals>();
 /** The refusals of a project: its pages share them, as one drawn again has the saves of the one before it on their way. */
 export function refusalsOf(p: SiProject): Refusals {
   let r = REFUSALS.get(p);
-  if (!r) REFUSALS.set(p, r = new Refusals());
+  if (!r) REFUSALS.set(p, r = new Refusals(p));
   return r;
 }

@@ -29,11 +29,16 @@ describe('a table changed here and by another program', () => {
     a.header_rows = 2; insertRow(b, 0); b.rows[0][0].text = 'Above'; b.header_rows = 0;
     const got = mergeTables(base, a, b);
     expect([got.table.header_rows, got.replaced]).toEqual([3, [other]]);
-    // (the second of them moved to the end there makes no header of the row it went past)
-    const moved = copy(base);
-    moved.header_rows = 0; moved.rows.push(...moved.rows.splice(1, 1)); const ids = (moved.chemweave_ids as { rows: unknown[] }).rows; ids.push(...ids.splice(1, 1));
-    const end = mergeTables(base, a, moved);
-    expect([end.table.header_rows, end.replaced]).toEqual([1, [other]]);
+  });
+  it('keeps the headings entered here when the other program moved rows among them', () => {
+    const rowsOf = (t: Table): unknown[] => (t.chemweave_ids as { rows: unknown[] }).rows;
+    const move = (t: Table, from: number, to: number): void => { for (const l of [t.rows, rowsOf(t)] as unknown[][]) l.splice(to, 0, ...l.splice(from, 1)); };
+    // rows before, headings here and there, a row moved there from and to: the headings there are then
+    for (const [was, here, there, from, to, want] of [[1, 2, 0, 1, 2, 1], [1, 2, 0, 2, 0, 3], [1, 2, 3, 2, 0, 3], [0, 1, 2, 2, 0, 2], [1, 0, 2, 2, 0, 0]]) {
+      const base = table(was), a = copy(base), b = copy(base);
+      a.header_rows = here; b.header_rows = there; move(b, from, to);
+      expect([was, here, there, from, to, mergeTables(base, a, b).table.header_rows]).toEqual([was, here, there, from, to, want]);
+    }
   });
   it('says nothing of a column pasted in both that was aligned and sized only here', () => {
     const base = table(), b = copy(base);

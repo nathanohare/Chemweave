@@ -3,7 +3,7 @@
 // Text typed on an SI page with saves of its own (front matter, a table, a figure, an attachment, a scheme, a crystal structure, spectra) that
 // can't be saved as its tab, or only its page, is left: the message has the text (coordinators #3004). Text only: no chemistry values.
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { SiProject } from '../src/si/project';
+import type { SiProject, SiScheme } from '../src/si/project';
 import { spectrumItems } from '../src/si/spectra';
 import type { SiMode } from '../src/ui/si-mode';
 import type { SiRichBox } from '../src/ui/si-rich';
@@ -496,5 +496,86 @@ describe('text typed on a page with saves of its own, that can’t be saved as t
     (document.activeElement as HTMLElement).dispatchEvent(new Event('change', { bubbles: true }));
     await w.mode.saved(w.p); await settle();
     expect(file()).toEqual([false, true, true]);
+  });
+  // (the save of something else of the same file brings another program's change in: what was typed before that is over was typed without having seen it)
+  const other = (w: World, name: string): Promise<void> => {
+    const { p } = w, edit = { notes: 'Another' };
+    if (name.includes('spectrum')) return p.saveCompound(Object.assign(w.c, { data: Object.assign(w.c.data, edit) }));
+    if (name.includes('scheme')) { const k = p.section(w.ids.spectra).items.find((x) => x.id === w.ids.scheme) as SiScheme; Object.assign(k.data, edit); return p.saveScheme(k); }
+    const s = p.section(name.includes('crystal') ? w.ids.xray : w.ids.file);
+    return p.saveSection(Object.assign(s, { data: Object.assign(s.data, edit) }));
+  };
+  for (const name of ['an attachment’s heading', 'a scheme’s name', 'a scheme’s conditions', 'a spectrum’s header line']) it(`typed while something else of its file is saved, does not go over another program’s change that came in with it: ${name}`, async () => {
+    const w = await world(), [, page, type] = box(name);
+    await w.go(page(w));
+    type(w, 'As first saved');
+    await w.mode.saved(w.p); await settle();
+    await w.go(page(w));
+    changed(w, 'As first saved');
+    const release = held(w); await tick();
+    void (w.mode as unknown as { change(p: SiProject, l: string, f: () => Promise<void>): Promise<void> }).change(w.p, 'Edit', () => other(w, name));
+    type(w, TYPED); paused(w);
+    release(); await w.mode.saved(w.p); await settle();
+    expect([isInFile(w, 'Theirs'), isInFile(w, TYPED), flashes.some((m) => m.includes('Another program changed the same thing'))]).toEqual([true, false, true]);
+    // (typed once more, it replaces the other)
+    await w.go({ kind: 'references' }); await w.go(page(w));
+    type(w, TYPED);
+    await w.mode.saved(w.p); await settle();
+    expect([isInFile(w, 'Theirs'), isInFile(w, TYPED)]).toEqual([false, true]);
+  });
+  /** Two values of a crystal structure's table, as they were first saved; its boxes drawn again. */
+  const values = async (w: World): Promise<(n: number, text: string) => void> => {
+    const put = (n: number, text: string): void => { const b = document.querySelectorAll<HTMLInputElement>('.si-xray-value')[n]; b.focus(); keyed(b, text); b.dispatchEvent(new Event('change', { bubbles: true })); };
+    await w.go({ kind: 'section', id: w.ids.xray });
+    for (const [n, text] of ['First value', 'Second value'].entries()) { put(n, text); await w.mode.saved(w.p); await settle(); }
+    await w.go({ kind: 'references' }); await w.go({ kind: 'section', id: w.ids.xray });
+    return put;
+  };
+  it('a value typed after another one of its table, still being saved, does not go over another program’s', async () => {
+    const w = await world(), put = await values(w);
+    changed(w, 'First value');
+    const release = held(w); await tick();
+    put(1, 'Mine two'); put(0, TYPED);
+    release(); await w.mode.saved(w.p); await settle();
+    expect(['Theirs', 'Mine two', TYPED].map((x) => isInFile(w, x))).toEqual([true, true, false]);
+  });
+  it('a value typed while another program changed a different one of its table is saved beside it', async () => {
+    const w = await world(), put = await values(w);
+    changed(w, 'Second value');
+    const release = held(w); await tick();
+    void (w.mode as unknown as { change(p: SiProject, l: string, f: () => Promise<void>): Promise<void> }).change(w.p, 'Edit', () => other(w, 'a crystal structure’s value'));
+    put(0, TYPED);
+    release(); await w.mode.saved(w.p); await settle();
+    expect([isInFile(w, 'Theirs'), isInFile(w, TYPED), alerts]).toEqual([true, true, []]);
+  });
+  it('a spectrum’s caption typed while another program’s header line of it comes in is saved beside that', async () => {
+    const w = await world(), [, page, type] = box('a spectrum’s header line');
+    await w.go(page(w));
+    type(w, 'As first saved');
+    await w.mode.saved(w.p); await settle();
+    await w.go({ kind: 'references' }); await w.go(page(w));
+    changed(w, 'As first saved');
+    const release = held(w); await tick();
+    void (w.mode as unknown as { change(p: SiProject, l: string, f: () => Promise<void>): Promise<void> }).change(w.p, 'Edit', () => other(w, 'a spectrum’s header line'));
+    const caption = document.querySelectorAll<HTMLInputElement>('.si-spectra-text input')[1];
+    caption.focus(); keyed(caption, TYPED); paused(w);
+    release(); await w.mode.saved(w.p); await settle();
+    expect([isInFile(w, 'Theirs'), isInFile(w, TYPED)]).toEqual([true, true]);
+  });
+  it('a figure’s caption typed while its label is saved does not go over another program’s', async () => {
+    const w = await world(), caption = box('a figure’s caption')[2], [, page, label] = box('a figure’s label');
+    await w.go(page(w));
+    caption(w, 'As first saved');
+    await w.mode.saved(w.p); await settle();
+    await w.go(page(w));
+    changed(w, 'As first saved');
+    const real = w.p.folder.writeText.bind(w.p.folder);
+    let release = (): void => {};
+    vi.spyOn(w.p.folder, 'writeText').mockImplementationOnce(async (...a) => { await new Promise<void>((r) => { release = r; }); await real(...a); });
+    label(w, 'A label'); paused(w); await settle();
+    caption(w, TYPED); w.inside.figures[0].captionBox.el.dispatchEvent(new Event('input', { bubbles: true }));
+    paused(w); await settle();
+    release(); await settle();
+    expect([isInFile(w, 'Theirs'), isInFile(w, 'A label'), isInFile(w, TYPED)]).toEqual([true, true, false]);
   });
 });
