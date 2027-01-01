@@ -187,8 +187,8 @@ describe('1544: a coordination bond in the 3-D molfile', () => {
     }
   });
   it('3-D Model asks for the drawn dative bonds, and the chemistry engine still gets none', () => {
-    const main = readFileSync('src/main.ts', 'utf8'), at = main.indexOf('async function show3dModel()');
-    expect(main.slice(at, at + 700)).toContain('drawnOutMolfile(doc, ids, { coordination: true })');
+    const main = readFileSync('src/main.ts', 'utf8'), at = main.indexOf('async function show3dModel(');
+    expect(main.slice(at, at + 1100)).toContain('drawnOutMolfile(doc, ids, { coordination: true })');
     const doc = ammoniaBorane();
     expect(toMolfile(doc, doc.atoms.keys(), '').molblock).not.toMatch(/^ {2}[12] {2}[12] {2}9/m);
   });
@@ -229,10 +229,10 @@ describe('1544: closing the window while the model is built', () => {
   });
   it('3-D Model asks before it shows the model or a failure', () => {
     const main = readFileSync('src/main.ts', 'utf8');
-    const body = main.slice(main.indexOf('async function show3dModel()'), main.indexOf('// ----', main.indexOf('async function show3dModel()')));
+    const body = main.slice(main.indexOf('async function show3dModel('), main.indexOf('// ----', main.indexOf('async function show3dModel(')));
     expect(body.match(/!viewer3d\.waiting\(building\)\) return;/g)).toHaveLength(2);
     expect(body).toMatch(/waiting\(building\)\) return;\s*viewer3d\.show\(/);
-    expect(body).toMatch(/waiting\(building\)\) return;\s*viewer3d\.close\(/);
+    expect(body).toMatch(/waiting\(building\)\) return;\s*(if \(!following\) )?viewer3d\.close\(/);
   });
 });
 

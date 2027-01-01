@@ -1,0 +1,4 @@
+Added: Canvas: a 3-D button next to Analysis in the ribbon opens the 3-D Model window, which now follows the selection: select or change a structure and its model updates while you keep drawing. With several structures selected, arrows go through them, and a link button keeps one structure in view.
+Added: Canvas: in the 3-D Model window, atoms selected in the drawing have a ring, and clicking an atom of the model selects it in the drawing.
+Changed: Canvas: the 3-D Model window has zoom, reset and spin buttons on the model, resizes from any edge, can be pinned at the right side, and remembers its look and size. An Appearance menu sets hydrogens, labels, background and the color of carbon; the conformer list and its methods unfold under Conformers, and Copy MOL is under Export.
+Changed: Canvas: 3-D Model moved from the Mechanism group of the Insert tab to the new button.

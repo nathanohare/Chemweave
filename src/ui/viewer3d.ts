@@ -1,5 +1,6 @@
 // The 3-D model window: a structure built in 3-D (OpenChemLib conformers, relaxed with MMFF94s+),
-// drawn as balls and sticks, sticks, wire or space-filling spheres. Drag to turn it, Shift+drag
+// drawn as balls and sticks, sticks, wire or space-filling spheres. It can follow the selection in
+// the drawing (main.ts, followSelection3d) and ring the atoms selected. Drag to turn it, Shift+drag
 // (or the right button) to move it, the wheel to zoom, double-click to start again. Its other
 // conformers are a click away, lowest energy first. Place on Page turns the drawn structure to
 // match the view.
@@ -28,6 +29,9 @@ import { keyForWindowOver } from './window-drop';
 import { conformerEnergyUnit, fromKcal } from '../energy-unit';
 import { onAnalysisPrefs } from '../chem/analysis-prefs';
 import { wheelFactor } from '../editor/input-prefs';
+import { LEAST_H, LEAST_W, parseView3dPrefs, type Background3d, type Style3d, type View3dPrefs } from './view3d-prefs';
+
+export type { Style3d } from './view3d-prefs';
 
 /** A metal of groups 3 to 12, whose complexes can be cis and trans (not a sodium or tin atom's). */
 const COMPLEX_METAL = (z: number): boolean => (z >= 21 && z <= 30) || (z >= 39 && z <= 48) || (z >= 57 && z <= 80) || (z >= 89 && z <= 112);
@@ -49,8 +53,6 @@ export interface ConformerTools {
   saveFiles(files: { name: string; text: string }[], ext: string): Promise<string | null>;
 }
 
-export type Style3d = 'ball-stick' | 'sticks' | 'wire' | 'spacefill';
-
 /** The three ways to get conformers, from fastest to most reliable. */
 type Tier = 'quick' | 'search' | 'xtb';
 const TIERS: Tier[] = ['quick', 'search', 'xtb'];
@@ -61,8 +63,20 @@ export const TIER_TIPS: Record<Tier, string> = {
   xtb: 'Ranks the lowest conformers by GFN2-xTB, a fast quantum-chemical method more reliable than a force field: each is re-optimized, or, with "Optimize each conformer" cleared, only its energy is calculated. Takes minutes; desktop app with xtb installed.',
 };
 
-/** The model's background: light grey, so white hydrogens stand out. */
-const BACKGROUND = '#e1e4e9';
+/** The model's backgrounds. Light gray to start with, so white hydrogens stand out. */
+const BACKGROUNDS: Record<Background3d, string> = { gray: '#e1e4e9', white: '#ffffff', black: '#000000' };
+/** The ring round an atom selected in the drawing: Canvas teal, lighter on black. */
+const MARK: Record<Background3d, string> = { gray: '#0b7285', white: '#0b7285', black: '#4fd1e0' };
+
+const svg = (d: string) => `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const ICON = {
+  zoomIn: svg('<path d="M8 3v10M3 8h10"/>'),
+  zoomOut: svg('<path d="M3 8h10"/>'),
+  fit: svg('<path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/>'),
+  best: svg('<path d="M1.5 8S4 3.8 8 3.8 14.5 8 14.5 8 12 12.2 8 12.2 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="1.9"/>'),
+  spin: svg('<path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5V5h-2.5"/>'),
+  link: svg('<path d="M6.9 9.1a2.6 2.6 0 0 0 3.7 0l2.4-2.4A2.6 2.6 0 0 0 9.3 3l-1 1M9.1 6.9a2.6 2.6 0 0 0-3.7 0L3 9.3A2.6 2.6 0 0 0 6.7 13l1-1"/>'),
+};
 
 /** Jmol's element colours (CPK), the usual ones in molecular graphics. */
 const CPK: Record<number, string> = {
@@ -71,7 +85,6 @@ const CPK: Record<number, string> = {
   26: '#e06633', 27: '#f090a0', 28: '#50d050', 29: '#c88033', 30: '#7d80b0', 34: '#ffa100', 35: '#a62929',
   44: '#248f8f', 45: '#0a7d8c', 46: '#006985', 47: '#c0c0c0', 50: '#668080', 53: '#940094', 77: '#175487', 78: '#d0d0e0', 79: '#ffd123',
 };
-const colourOf = (z: number) => CPK[z] ?? '#b0b8c8';
 
 /** Covalent radii (Å, "Covalent radii revisited", Dalton Trans. 2008, 2832) for ball sizes, and van der Waals radii (J. Phys. Chem. 1964, 68, 441) for space filling. */
 const COV: Record<number, number> = { 1: 0.31, 5: 0.84, 6: 0.76, 7: 0.71, 8: 0.66, 9: 0.57, 14: 1.11, 15: 1.07, 16: 1.05, 17: 1.02, 35: 1.2, 53: 1.39 };
@@ -91,16 +104,13 @@ export class Viewer3d {
   private rot: M3 = ident();
   private zoom = 1;
   private pan = { x: 0, y: 0 };
-  private style: Style3d = 'ball-stick';
-  private showH = true;
-  private labels = false;
+  private get style(): Style3d { return this.prefs.style; }
   private spinning = false;
   private spinBtn!: HTMLButtonElement;
   /** Closes the Export menu while it is open. */
   private closeMenu: (() => void) | null = null;
   /** Depth shading: the back of the model fades (follows Format ▸ Rotate and Flip ▸ Depth Shading; its own box here). */
   private fog = depthShadePrefs.on;
-  private fogBox: HTMLInputElement | null = null;
   private frame = 0;
   private onPlace: ((v: PlaceView) => void) | null = null;
   /** The conformer tiers (set by the app). */
@@ -121,9 +131,37 @@ export class Viewer3d {
   /** Counts the structures shown: a search or xTB run answers only if it is still the same one. */
   private run = 0;
 
-  constructor(private flash: (msg: string) => void) {
+  /** The look and the controls that hold it, filled in again when the settings are read. */
+  private lookFields: (() => void)[] = [];
+  private followBtn: HTMLButtonElement;
+  private fold: HTMLButtonElement;
+  private lookBtn: HTMLButtonElement;
+  private pager: HTMLDivElement;
+  /** Said over the empty model: what is being built, or why there is no model. */
+  private say: HTMLDivElement;
+  private placeBtn: HTMLButtonElement;
+  /** What needs a finished model. */
+  private needModel: HTMLButtonElement[] = [];
+  /** The atoms ringed: those selected in the drawing (model numbers). */
+  private marked: ReadonlySet<number> = new Set();
+  /** Where each atom shown was last drawn, for a click. */
+  private spots: { i: number; x: number; y: number; r: number; z: number }[] = [];
+  /** The build a first shape is showing for (its number, and the turn it started with). */
+  private early: { run: number } | null = null;
+  /** Each structure's results from every method, kept to go back to, and the method shown. */
+  private kept = new Map<string, { results: Partial<Record<Tier, Model3d>>; tier: Tier }>();
+  private key = '';
+  /** What the app does when the window asks (set by main.ts). */
+  onFollow: (on: boolean) => void = () => {};
+  onPage: (step: number) => void = () => {};
+  onPickAtom: (i: number, add: boolean) => void = () => {};
+  /** A search or xTB run has ended. */
+  onIdle: () => void = () => {};
+  onClose: () => void = () => {};
+
+  constructor(private flash: (msg: string) => void, private prefs: View3dPrefs = parseView3dPrefs(null), private savePrefs: () => void = () => {}) {
     // (closing it, by × or Esc as well as close(), stops a search or xTB run and the spinning, and closes its Export menu)
-    this.box = new FloatBox('3-D Model', () => {}, () => { this.setSpin(false); this.abandon(); this.closeMenu?.(); });
+    this.box = new FloatBox('3-D Model', () => this.dock(!this.box.docked), () => { this.setSpin(false); this.abandon(); this.closeMenu?.(); this.onClose(); });
     this.box.el.classList.add('viewer3d');
     // (the energy unit changed in Settings ▸ Analysis)
     let unit = conformerEnergyUnit();
@@ -132,7 +170,21 @@ export class Viewer3d {
       unit = conformerEnergyUnit();
       if (this.model) { this.fillList(); this.pick(this.conf); }
     });
-    this.box.el.querySelector<HTMLElement>('.fb-pin')!.hidden = true;
+    this.box.el.style.width = `${prefs.w}px`;
+    this.box.el.style.height = `${prefs.h}px`;
+    this.box.resizable({ w: LEAST_W, h: LEAST_H }, (w, h) => { this.prefs.w = Math.round(w); if (h) this.prefs.h = Math.round(h); this.savePrefs(); });
+    const iconBtn = (icon: string, title: string, run: () => void) => {
+      const x = document.createElement('button');
+      x.type = 'button';
+      x.innerHTML = icon;
+      x.title = title;
+      x.setAttribute('aria-label', title.split(':')[0]);
+      x.addEventListener('click', run);
+      return x;
+    };
+    this.followBtn = iconBtn(ICON.link, 'Follow Selection: show whatever structure is selected in the drawing. Turn it off to keep this one in view', () => { this.prefs.follow = !this.prefs.follow; this.savePrefs(); this.showPrefs(); this.onFollow(this.prefs.follow); });
+    this.followBtn.className = 'v3d-follow';
+    this.box.el.querySelector('.fb-pin')!.before(this.followBtn);
     const b = this.box.body;
     this.canvas = document.createElement('canvas');
     this.canvas.className = 'v3d-canvas';
@@ -141,35 +193,57 @@ export class Viewer3d {
     this.canvas.setAttribute('aria-label', '3-D model. Drag to rotate it, Shift+drag to move it, the wheel to zoom, arrow keys to rotate it in steps.');
     const bar = document.createElement('div');
     bar.className = 'v3d-bar';
+    const changed = () => { this.savePrefs(); this.draw(); };
     const style = document.createElement('select');
+    style.className = 'v3d-style';
     style.title = 'How the model is drawn';
     style.setAttribute('aria-label', 'Model style');
     for (const [v, l] of [['ball-stick', 'Ball and stick'], ['sticks', 'Sticks'], ['wire', 'Wire'], ['spacefill', 'Space filling']] as const) style.add(new Option(l, v));
-    style.addEventListener('change', () => { this.style = style.value as Style3d; this.draw(); });
-    const check = (label: string, title: string, on: boolean, set: (v: boolean) => void) => {
-      const l = document.createElement('label');
-      l.title = title;
-      const c = document.createElement('input');
-      c.type = 'checkbox';
-      c.checked = on;
-      c.addEventListener('change', () => { set(c.checked); this.draw(); });
-      l.append(c, label);
-      return l;
-    };
-    const spin = document.createElement('button');
-    spin.type = 'button';
-    spin.textContent = 'Spin';
-    spin.title = 'Rotate the model slowly around and around';
+    style.addEventListener('change', () => { this.prefs.style = style.value as Style3d; changed(); });
+    this.lookFields.push(() => { style.value = this.prefs.style; });
+    this.lookBtn = document.createElement('button');
+    this.lookBtn.type = 'button';
+    this.lookBtn.textContent = 'Appearance ▾';
+    this.lookBtn.title = 'Hydrogens, labels, background, carbon color and depth shading';
+    this.lookBtn.setAttribute('aria-haspopup', 'dialog');
+    this.lookBtn.addEventListener('click', () => this.lookMenu());
+    const room = document.createElement('span');
+    room.style.flex = '1';
+    bar.append(style, this.lookBtn, room);
+
+    // over the model: the view's own buttons, and which of the structures selected this is
+    const view = document.createElement('div');
+    view.className = 'v3d-view';
+    const spin = iconBtn(ICON.spin, 'Spin: rotate the model slowly around and around', () => this.setSpin(!this.spinning));
     spin.setAttribute('aria-pressed', 'false');
     this.spinBtn = spin;
-    spin.addEventListener('click', () => this.setSpin(!this.spinning));
-    const fog = check('Depth', 'Depth shading: the back of the model fades, as Format ▸ Rotate and Flip ▸ Depth Shading fades structures on the page', this.fog, (v) => (this.fog = v));
-    this.fogBox = fog.querySelector('input');
-    bar.append(style, check('H', 'Show hydrogens', this.showH, (v) => (this.showH = v)), check('Labels', 'Show element symbols (not C or H)', this.labels, (v) => (this.labels = v)), fog, spin);
+    const best = iconBtn(ICON.best, 'Best View: rotate the model to the clearest view (no overlapping atoms, fewest crossing bonds)', () => {
+      if (!this.model) return;
+      this.rot = cleanestView(this.base(), this.skeleton(), this.drawn);
+      this.draw();
+    });
+    view.append(
+      iconBtn(ICON.zoomIn, 'Zoom In (+)', () => this.zoomBy(1.2)),
+      iconBtn(ICON.zoomOut, 'Zoom Out (−)', () => this.zoomBy(1 / 1.2)),
+      iconBtn(ICON.fit, 'Reset View: turned like the drawing, the whole model in view (double-click or Home)', () => { this.reset(); this.draw(); }),
+      best, spin,
+    );
+    this.pager = document.createElement('div');
+    this.pager.className = 'v3d-pager';
+    this.pager.hidden = true;
+    const count = document.createElement('span');
+    this.pager.append(iconBtn('‹', 'Previous Structure', () => this.onPage(-1)), count, iconBtn('›', 'Next Structure', () => this.onPage(1)));
+    this.say = document.createElement('div');
+    this.say.className = 'v3d-say';
+    this.say.setAttribute('role', 'status');
+    this.say.hidden = true;
+    const stage = document.createElement('div');
+    stage.className = 'v3d-stage';
+    stage.append(this.canvas, this.say, this.pager, view);
 
     // the method: Quick, Full Search or xTB Refine, each result kept to go back to
     const methodBar = document.createElement('div');
-    methodBar.className = 'v3d-bar';
+    methodBar.className = 'v3d-bar v3d-more';
     const seg = document.createElement('span');
     seg.className = 'v3d-seg';
     seg.setAttribute('role', 'group');
@@ -194,7 +268,7 @@ export class Viewer3d {
     this.exportBtn.setAttribute('aria-haspopup', 'menu');
     this.exportBtn.addEventListener('click', () => this.exportMenu());
     this.tierInfo = infoIcon('');
-    methodBar.append(seg, this.tierInfo, spacer, this.exportBtn);
+    methodBar.append(seg, this.tierInfo, spacer);
     // what the chosen method is, and what it found
     this.note = document.createElement('div');
     this.note.className = 'v3d-note';
@@ -224,36 +298,28 @@ export class Viewer3d {
     this.stopBtn.textContent = 'Stop';
     this.stopBtn.hidden = true;
     this.stopBtn.addEventListener('click', () => { this.stopped = true; this.tools?.stop(); });
-    status.append(this.info, this.stopBtn);
+    this.fold = document.createElement('button');
+    this.fold.type = 'button';
+    this.fold.className = 'v3d-fold';
+    this.fold.textContent = 'Conformers';
+    this.fold.title = 'The other shapes of this structure, their energies and populations, and how they are found';
+    this.fold.addEventListener('click', () => { this.prefs.conformers = !this.prefs.conformers; this.savePrefs(); this.showPrefs(); });
+    status.append(this.fold, this.info, this.stopBtn, this.exportBtn);
 
-    const actions = document.createElement('div');
-    actions.className = 'v3d-bar';
-    const place = document.createElement('button');
-    place.type = 'button';
-    place.textContent = 'Place on Page';
-    place.title = 'Rotate the drawn structure to match this view (undoable); wedges and crossings follow depth. Overlapping atoms are separated with the smallest extra rotation.';
-    place.addEventListener('click', () => this.place());
-    const best = document.createElement('button');
-    best.type = 'button';
-    best.textContent = 'Best View';
-    best.title = 'Rotate the model to the clearest view (no overlapping atoms, fewest crossing bonds)';
-    best.addEventListener('click', () => {
-      if (!this.model) return;
-      this.rot = cleanestView(this.base(), this.skeleton(), this.drawn);
-      this.draw();
-    });
+    this.placeBtn = document.createElement('button');
+    this.placeBtn.type = 'button';
+    this.placeBtn.textContent = 'Place on Page';
+    this.placeBtn.title = 'Rotate the drawn structure to match this view (undoable); wedges and crossings follow depth. Overlapping atoms are separated with the smallest extra rotation.';
+    this.placeBtn.addEventListener('click', () => this.place());
     const copyPic = document.createElement('button');
     copyPic.type = 'button';
     copyPic.textContent = 'Copy Picture';
     copyPic.title = 'Copy this view as a picture (PNG)';
     copyPic.addEventListener('click', () => void this.copyPicture());
-    const copyMol = document.createElement('button');
-    copyMol.type = 'button';
-    copyMol.textContent = 'Copy MOL';
-    copyMol.title = 'Copy this conformer as a 3-D molfile (with hydrogens), for Chem3D, Avogadro, PyMOL or a calculation';
-    copyMol.addEventListener('click', () => void this.copyMol());
-    actions.append(place, best, copyPic, copyMol);
-    b.append(this.canvas, bar, methodBar, this.note, this.list, status, actions);
+    bar.append(copyPic, this.placeBtn);
+    this.needModel = [this.placeBtn, copyPic, this.exportBtn];
+    b.append(stage, bar, status, methodBar, this.note, this.list);
+    this.showPrefs();
     this.wire();
     new ResizeObserver(() => this.draw()).observe(this.canvas);
   }
@@ -266,46 +332,162 @@ export class Viewer3d {
    * Show a model; `onPlace` is called with the view when Place on Page is pressed. `drawn` (the
    * drawn atoms' page positions, in molfile order) turns it to start out looking like the drawing.
    */
-  show(model: Model3d, title: string, onPlace: (v: PlaceView) => void, drawn?: ({ x: number; y: number } | null)[]): void {
+  show(model: Model3d, title: string, onPlace: (v: PlaceView) => void, drawn?: ({ x: number; y: number } | null)[], opts: { /** Names the structure, so the methods run on it before are still there. */ key?: string; /** Leave the keyboard in the drawing. */ quiet?: boolean } = {}): void {
+    // (the first shape of this same build, already turned and zoomed by hand perhaps: the view is kept)
+    const seen = this.early?.run === this.run && this.model ? this.viewCoords() : null;
+    this.early = null;
     this.abandon();
+    this.hush();
     this.model = model;
     this.onPlace = onPlace;
     this.box.title = title;
     this.conf = 0;
     this.drawn = drawn ?? null;
-    this.results = { quick: model };
-    this.tier = 'quick';
+    this.key = opts.key ?? '';
+    const had = this.key ? this.kept.get(this.key) : undefined;
+    this.results = had?.results ?? { quick: model };
+    this.tier = had?.tier ?? 'quick';
+    this.model = this.results[this.tier] ?? model;
+    this.keep();
     for (const el of this.tierBar.querySelectorAll<HTMLButtonElement>('[data-tier]')) el.disabled = false;
     this.exportBtn.disabled = false;
     this.again.disabled = false;
-    this.reset();
-    this.box.show();
+    if (seen) this.rot = this.turnedLike(seen);
+    else this.reset();
+    this.appear(opts.quiet);
+    for (const x of this.needModel) x.disabled = false;
     this.showTier();
     this.fillList();
     this.pick(0);
-    this.canvas.focus();
+    if (!opts.quiet) this.canvas.focus();
   }
 
   /**
    * Something to show while the model is being built. The number given back is this build's, for
    * `waiting`: what is built is shown only while the window still waits for it.
    */
-  showBusy(title: string): number {
+  showBusy(title: string, quiet = false): number {
     this.abandon();
     this.model = null;
+    this.early = null;
+    this.marked = new Set();
     // (the last structure's results are not this one's, and its methods and Export can't be used until it is built)
     this.results = {};
     for (const el of this.tierBar.querySelectorAll<HTMLButtonElement>('[data-tier]')) el.disabled = true;
-    this.exportBtn.disabled = true;
+    for (const x of this.needModel) x.disabled = true;
     this.again.disabled = true;
     this.box.title = title;
-    this.info.textContent = 'Building the 3-D model…';
+    this.info.textContent = '';
+    this.info.title = '';
+    this.tell('Building the 3-D model…');
     this.list.replaceChildren();
     this.note.textContent = '';
     this.note.hidden = true;
-    this.box.show();
+    this.appear(quiet);
     this.draw();
     return this.run;
+  }
+
+  /** Put the window up, or leave it as it stands; `quiet` gives the keyboard back to what had it. */
+  private appear(quiet = false): void {
+    if (this.box.open) return;
+    const was = document.activeElement as HTMLElement | null;
+    this.box.show();
+    if (this.prefs.docked !== this.box.docked) this.box.dock(this.prefs.docked);
+    if (quiet) { if (was && was !== document.body && was.isConnected) was.focus(); else (document.activeElement as HTMLElement | null)?.blur(); }
+  }
+
+  /** No model: say why over the empty space, with a button when something can be done about it. */
+  showProblem(title: string, text: string, action?: { label: string; run: () => void }): void {
+    this.showBusy(title, true);
+    this.tell(text, action);
+  }
+
+  private tell(text: string, action?: { label: string; run: () => void }): void {
+    this.say.replaceChildren(text);
+    if (action) {
+      const x = document.createElement('button');
+      x.type = 'button';
+      x.textContent = action.label;
+      x.addEventListener('click', action.run);
+      this.say.append(x);
+    }
+    this.say.hidden = false;
+  }
+
+  private hush(): void {
+    this.say.hidden = true;
+  }
+
+  /** The first shape of the build showBusy gave this number, shown while the rest are built. */
+  showFirst(build: number, model: Model3d, drawn?: ({ x: number; y: number } | null)[]): void {
+    if (!this.waiting(build)) return;
+    this.model = model;
+    this.conf = 0;
+    this.drawn = drawn ?? null;
+    this.early = { run: build };
+    this.hush();
+    this.info.textContent = 'Finding other conformers…';
+    this.reset();
+    this.draw();
+  }
+
+  /** The turn that shows this conformer as `seen` shows the one before it. */
+  private turnedLike(seen: P3[]): M3 {
+    const at = this.base(), P: P3[] = [], Q: P3[] = [];
+    at.forEach((p, i) => { if (seen[i] && this.model!.atoms[i].z !== 1) { P.push(p); Q.push(seen[i]); } });
+    if (P.length < 3) return this.rot;
+    const { axis, angle } = hornFit(P, Q);
+    return rotation(axis, angle) as M3;
+  }
+
+  /** Remember this structure's results (the last dozen structures'). */
+  private keep(): void {
+    if (!this.key) return;
+    this.kept.delete(this.key);
+    this.kept.set(this.key, { results: this.results, tier: this.tier });
+    while (this.kept.size > 12) this.kept.delete(this.kept.keys().next().value!);
+  }
+
+  /** A search or xTB run is going: what is selected meanwhile doesn't replace it. */
+  get working(): boolean {
+    return this.busy;
+  }
+
+  /** Ring these atoms of the model (those selected in the drawing). */
+  mark(atoms: ReadonlySet<number>): void {
+    if (atoms.size === this.marked.size && [...atoms].every((i) => this.marked.has(i))) return;
+    this.marked = atoms;
+    this.draw();
+  }
+
+  /** Which of the structures selected this is ("2 of 3"); hidden for one alone. */
+  page(at: number, of: number): void {
+    this.pager.hidden = of < 2;
+    this.pager.querySelector('span')!.textContent = `${at + 1} of ${of}`;
+  }
+
+  private dock(on: boolean): void {
+    this.prefs.docked = on;
+    this.box.dock(on);
+    this.savePrefs();
+    this.draw();
+  }
+
+  /** The controls as the settings have them (read, or imported). */
+  showPrefs(): void {
+    for (const f of this.lookFields) f();
+    this.followBtn.setAttribute('aria-pressed', String(this.prefs.follow));
+    this.fold.setAttribute('aria-expanded', String(this.prefs.conformers));
+    this.box.el.classList.toggle('v3d-folded', !this.prefs.conformers);
+    this.canvas.style.background = BACKGROUNDS[this.prefs.background];
+    if (this.box.open && this.prefs.docked !== this.box.docked) this.box.dock(this.prefs.docked);
+    this.draw();
+  }
+
+  private zoomBy(k: number): void {
+    this.zoom = Math.max(0.2, Math.min(8, this.zoom * k));
+    this.draw();
   }
 
   /** Whether the window still waits for the build showBusy gave this number: not once it is closed, or shows another structure. */
@@ -396,7 +578,7 @@ export class Viewer3d {
     // (the generator knows no metal's geometry: cis- and trans-PtCl2(NH3)2 come out alike)
     const rough = m?.atoms.some((a) => COMPLEX_METAL(a.z)) ? 'Geometry at the metal is approximate and doesn\'t show cis or trans.' : '';
     const hand = m?.otherHand ? OTHER_HAND : '';
-    this.note.textContent = [text, rough, hand].filter(Boolean).map((t) => t + ' ').join('');
+    this.note.textContent = [text, rough, hand, m?.unrefined].filter(Boolean).map((t) => t + ' ').join('');
     if (m && this.tier !== 'quick') this.note.append(this.again);
     this.note.hidden = !this.note.childNodes.length;
   }
@@ -465,31 +647,59 @@ export class Viewer3d {
     const c = this.canvas;
     let last: { x: number; y: number } | null = null;
     let moving = false;
+    // (two fingers: pinch to zoom, and move the model with them)
+    const down = new Map<number, { x: number; y: number }>();
+    let pinch: { d: number; x: number; y: number } | null = null, pressed: { x: number; y: number } | null = null;
+    const fingers = () => { const [p, q] = [...down.values()]; return { d: Math.hypot(p.x - q.x, p.y - q.y) || 1, x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }; };
     c.addEventListener('pointerdown', (e) => {
       c.setPointerCapture(e.pointerId);
+      down.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      pinch = down.size === 2 ? fingers() : null;
+      pressed = down.size === 1 && e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
       last = { x: e.clientX, y: e.clientY };
       moving = e.shiftKey || e.button === 2;
       this.setSpin(false);
     });
     c.addEventListener('pointermove', (e) => {
       if (!last) return;
+      if (down.has(e.pointerId)) down.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pinch) {
+        if (down.size !== 2) return;
+        const now = fingers();
+        this.pan.x += now.x - pinch.x;
+        this.pan.y += now.y - pinch.y;
+        this.zoomBy(now.d / pinch.d);
+        pinch = now;
+        return;
+      }
+      // (a click that slips a pixel or two is still a click)
+      if (pressed) { if (Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) < 4) return; pressed = null; }
       const dx = e.clientX - last.x, dy = e.clientY - last.y;
       last = { x: e.clientX, y: e.clientY };
       if (moving) { this.pan.x += dx; this.pan.y += dy; }
       else this.turn(dx, dy);
       this.draw();
     });
-    const up = () => { last = null; };
-    c.addEventListener('pointerup', up);
+    const up = (e: PointerEvent) => {
+      down.delete(e.pointerId);
+      // (one finger left of two: it waits for the other, or to be lifted, rather than turning the model with a jump)
+      if (down.size) return;
+      last = null;
+      pinch = null;
+    };
+    c.addEventListener('pointerup', (e) => {
+      if (pressed && e.detail < 2) this.clickAt(e);
+      pressed = null;
+      up(e);
+    });
     c.addEventListener('pointercancel', up);
     c.addEventListener('contextmenu', (e) => e.preventDefault());
     c.addEventListener('wheel', (e) => {
       e.preventDefault();
-      this.zoom = Math.max(0.2, Math.min(8, this.zoom * wheelFactor(e)));
-      this.draw();
+      this.zoomBy(wheelFactor(e));
     }, { passive: false });
     c.addEventListener('dblclick', () => { this.reset(); this.draw(); });
-    c.title = 'Drag to rotate, Shift+drag to move, wheel to zoom, double-click to go back to the drawing\'s view';
+    c.title = 'Drag to rotate, Shift+drag to move, wheel to zoom, click an atom to select it in the drawing, double-click to reset the view';
     c.addEventListener('keydown', (e) => {
       const step = 18;
       if (e.key === 'ArrowLeft') this.turn(-step, 0);
@@ -503,6 +713,17 @@ export class Viewer3d {
       e.preventDefault();
       this.draw();
     });
+  }
+
+  /** Select in the drawing the atom clicked (a hydrogen's own atom for a hydrogen). */
+  private clickAt(e: PointerEvent): void {
+    const m = this.model;
+    if (!m) return;
+    const b = this.canvas.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top;
+    const hit = this.spots.filter((s) => Math.hypot(s.x - x, s.y - y) <= Math.max(s.r, 7)).sort((p, q) => q.z - p.z)[0];
+    if (!hit) return;
+    const bond = m.atoms[hit.i].z === 1 ? m.bonds.find((k) => k.a === hit.i || k.b === hit.i) : undefined;
+    this.onPickAtom(bond ? (bond.a === hit.i ? bond.b : bond.a) : hit.i, e.shiftKey || e.ctrlKey || e.metaKey);
   }
 
   /** Turn by a drag of (dx, dy) screen pixels: about the axis at right angles to it. */
@@ -526,7 +747,6 @@ export class Viewer3d {
   /** Draw again with the depth shading setting as it now is (Format ▸ Rotate and Flip ▸ Depth Shading changed). */
   redraw(): void {
     this.fog = depthShadePrefs.on;
-    if (this.fogBox) this.fogBox.checked = this.fog;
     this.draw();
   }
 
@@ -542,12 +762,14 @@ export class Viewer3d {
     if (!ctx) return;
     const css = getComputedStyle(this.box.el);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = BACKGROUND;
+    const background = BACKGROUNDS[this.prefs.background], dark = this.prefs.background === 'black';
+    const colourOf = (z: number) => (z === 6 ? this.prefs.carbon : CPK[z] ?? '#b0b8c8');
+    ctx.fillStyle = background;
     ctx.fillRect(0, 0, w, h);
     const m = this.model;
     if (!m) return;
     const pts = this.viewCoords();
-    const shown = m.atoms.map((a) => this.showH || a.z !== 1);
+    const shown = this.shownAtoms(m);
     const radius = Math.max(2, ...pts.filter((_, i) => shown[i]).map(([x, y]) => Math.hypot(x, y)));
     const scale = (Math.min(w, h) / 2 / (radius + 1.6)) * this.zoom;
     // (the camera stands off by the whole model's radius, depth included: by the width seen alone, a long
@@ -643,17 +865,30 @@ export class Viewer3d {
       it.draw();
     }
     ctx.globalAlpha = 1;
-    if (this.labels || this.style === 'wire') {
+    // (the picture copied has the same rings: they say which atoms are meant)
+    if (this.prefs.mark && this.marked.size) {
+      ctx.strokeStyle = MARK[this.prefs.background];
+      ctx.lineWidth = 2 * k;
+      for (const i of this.marked) {
+        if (!shown[i]) continue;
+        ctx.beginPath();
+        ctx.arc(P[i].x, P[i].y, Math.max(6 * k, ballR(m.atoms[i].z) * P[i].f + 3 * k), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    if (!size) this.spots = m.atoms.flatMap((a, i) => (shown[i] ? [{ i, x: P[i].x, y: P[i].y, r: ballR(a.z) * P[i].f, z: pts[i][2] }] : []));
+    const labels = this.prefs.labels === 'none' && this.style === 'wire' ? 'hetero' : this.prefs.labels;
+    if (labels !== 'none') {
       ctx.font = `600 ${Math.max(10 * k, Math.min(16 * k, 0.5 * scale))}px ${css.getPropertyValue('--ui-font') || 'sans-serif'}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       m.atoms.forEach((a, i) => {
-        if (!shown[i] || a.z === 6 || a.z === 1) return;
+        if (!shown[i] || (labels === 'hetero' && (a.z === 6 || a.z === 1))) return;
         const t = (SYMBOLS[a.z] ?? '?') + (a.charge ? (Math.abs(a.charge) > 1 ? Math.abs(a.charge) : '') + (a.charge > 0 ? '+' : '−') : '');
         ctx.lineWidth = 3 * k;
-        ctx.strokeStyle = ctx.fillStyle = BACKGROUND;
+        ctx.strokeStyle = background;
         ctx.strokeText(t, P[i].x, P[i].y);
-        ctx.fillStyle = '#1d2330';
+        ctx.fillStyle = dark ? '#f2f4f8' : '#1d2330';
         ctx.fillText(t, P[i].x, P[i].y);
       });
     }
@@ -684,11 +919,11 @@ export class Viewer3d {
   private setBusy(on: boolean, text = ''): void {
     this.busy = on;
     for (const el of this.tierBar.querySelectorAll<HTMLButtonElement>('[data-tier]')) el.disabled = on;
-    this.exportBtn.disabled = on;
+    this.exportBtn.disabled = on || !this.model;
     this.again.disabled = on;
     this.stopBtn.hidden = !on;
     if (on) { this.stopped = false; this.info.textContent = text; }
-    else if (this.model) this.pick(this.conf);
+    else { if (this.model) this.pick(this.conf); this.onIdle(); }
   }
 
   private replaceModel(m: Model3d, tier: Tier): void {
@@ -696,6 +931,7 @@ export class Viewer3d {
     this.tier = tier;
     this.model = m;
     this.conf = 0;
+    this.keep();
     this.showTier();
     this.fillList();
     this.pick(0);
@@ -709,6 +945,7 @@ export class Viewer3d {
       this.tier = t;
       this.model = got;
       this.conf = 0;
+      this.keep();
       this.showTier();
       this.fillList();
       this.pick(0);
@@ -723,7 +960,74 @@ export class Viewer3d {
     else if (t === 'xtb') await this.refineXtb();
   }
 
-  /** Export ▾: Gaussian/ORCA input, or every conformer as an XYZ or SD file. */
+  /** Which atoms are drawn: the hydrogens as Appearance has them. */
+  private shownAtoms(m: Model3d): boolean[] {
+    const how = this.prefs.hydrogens;
+    if (how === 'all') return m.atoms.map(() => true);
+    // (H2 and a lone hydride have nothing but hydrogens: they are always shown)
+    const lone = m.atoms.every((a) => a.z === 1);
+    const polar = new Set<number>();
+    if (how === 'polar') for (const b of m.bonds) for (const [h, x] of [[b.a, b.b], [b.b, b.a]]) if (m.atoms[h].z === 1 && m.atoms[x].z !== 6) polar.add(h);
+    return m.atoms.map((a, i) => lone || a.z !== 1 || polar.has(i));
+  }
+
+  /** Put a list up under `button` (again: takes it down); Esc, a click elsewhere and closing the window take it down too. */
+  private drop(button: HTMLButtonElement, menu: HTMLElement): void {
+    popupHost(button).append(menu);
+    const r = button.getBoundingClientRect(), mr = menu.getBoundingClientRect();
+    menu.style.left = `${Math.max(4, Math.min(r.right - mr.width, innerWidth - mr.width - 4))}px`;
+    menu.style.top = `${r.bottom + mr.height + 4 < innerHeight ? r.bottom + 2 : Math.max(4, r.top - mr.height - 2)}px`;
+    button.setAttribute('aria-expanded', 'true');
+    const close = () => { menu.remove(); button.removeAttribute('aria-expanded'); document.removeEventListener('pointerdown', away, true); document.removeEventListener('keydown', esc, true); if (this.closeMenu === close) this.closeMenu = null; };
+    this.closeMenu = close;
+    const away = (e: Event) => { if (!menu.contains(e.target as Node) && !button.contains(e.target as Node)) close(); };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape' && !keyForWindowOver(e, menu)) { e.preventDefault(); e.stopPropagation(); close(); button.focus(); } };
+    document.addEventListener('pointerdown', away, true);
+    document.addEventListener('keydown', esc, true);
+    menu.querySelector<HTMLElement>('button:not(:disabled), select')?.focus();
+  }
+
+  /** Appearance ▾: what is drawn and in which colors. */
+  private lookMenu(): void {
+    if (this.closeMenu) { this.closeMenu(); return; }
+    const p = this.prefs, menu = document.createElement('div');
+    menu.className = 'menu popup-menu v3d-look';
+    menu.setAttribute('role', 'dialog');
+    menu.setAttribute('aria-label', 'Appearance');
+    const changed = () => { this.canvas.style.background = BACKGROUNDS[p.background]; this.savePrefs(); this.draw(); };
+    const field = (label: string, el: HTMLElement) => { const l = document.createElement('label'); const t = document.createElement('span'); t.textContent = label; l.append(t, el); menu.append(l); };
+    const choose = <T extends string>(label: string, now: T, of: [T, string][], set: (v: T) => void) => {
+      const s = document.createElement('select');
+      for (const [v, text] of of) s.add(new Option(text, v));
+      s.value = now;
+      s.addEventListener('change', () => { set(s.value as T); changed(); });
+      field(label, s);
+    };
+    const check = (label: string, title: string, on: boolean, set: (v: boolean) => void) => {
+      const l = document.createElement('label'), c = document.createElement('input');
+      l.className = 'check';
+      l.title = title;
+      c.type = 'checkbox';
+      c.checked = on;
+      c.addEventListener('change', () => { set(c.checked); changed(); });
+      l.append(c, label);
+      menu.append(l);
+    };
+    choose('Hydrogens', p.hydrogens, [['all', 'All'], ['polar', 'On Heteroatoms'], ['none', 'None']], (v) => { p.hydrogens = v; });
+    choose('Labels', p.labels, [['none', 'None'], ['hetero', 'Heteroatoms'], ['all', 'All Atoms']], (v) => { p.labels = v; });
+    choose('Background', p.background, [['gray', 'Light Gray'], ['white', 'White'], ['black', 'Black']], (v) => { p.background = v; });
+    const carbon = document.createElement('input');
+    carbon.type = 'color';
+    carbon.value = p.carbon;
+    carbon.addEventListener('input', () => { p.carbon = carbon.value; this.draw(); });
+    carbon.addEventListener('change', changed);
+    field('Carbon Color', carbon);
+    check('Depth Shading', 'The back of the model fades, as Format ▸ Rotate and Flip ▸ Depth Shading fades structures on the page', this.fog, (v) => { this.fog = v; });
+    check('Mark Selected Atoms', 'Ring the atoms selected in the drawing, when only part of the structure is selected', p.mark, (v) => { p.mark = v; });
+    this.drop(this.lookBtn, menu);
+  }
+
+  /** Export ▾: the conformer as a molfile, Gaussian/ORCA input, or every conformer as an XYZ or SD file. */
   private exportMenu(): void {
     const t = this.tools, m = this.model;
     // (Export ▾ pressed again while its menu is open closes it, as a menu button does; closed
@@ -733,29 +1037,21 @@ export class Viewer3d {
     const menu = document.createElement('div');
     menu.className = 'menu popup-menu v3d-menu';
     menu.setAttribute('role', 'menu');
-    const item = (label: string, run: () => void, on = true) => {
+    const item = (label: string, run: () => void, on = true, title = '') => {
       const x = document.createElement('button');
       x.type = 'button';
       x.setAttribute('role', 'menuitem');
       x.textContent = label;
+      x.title = title;
       x.disabled = !on;
-      x.addEventListener('click', () => { close(); run(); });
+      x.addEventListener('click', () => { this.closeMenu?.(); run(); });
       menu.append(x);
     };
     item('Gaussian/ORCA Input…', () => void this.exportQm(), !!t && !!m);
     item('XYZ File, All Conformers…', () => void this.exportAll('xyz'), !!t && !!m);
     item('SD File, All Conformers…', () => void this.exportAll('sdf'), !!t && !!m);
-    popupHost(this.exportBtn).append(menu);
-    const r = this.exportBtn.getBoundingClientRect(), mr = menu.getBoundingClientRect();
-    menu.style.left = `${Math.max(4, Math.min(r.right - mr.width, innerWidth - mr.width - 4))}px`;
-    menu.style.top = `${r.bottom + mr.height + 4 < innerHeight ? r.bottom + 2 : Math.max(4, r.top - mr.height - 2)}px`;
-    const close = () => { menu.remove(); document.removeEventListener('pointerdown', away, true); document.removeEventListener('keydown', esc, true); if (this.closeMenu === close) this.closeMenu = null; };
-    this.closeMenu = close;
-    const away = (e: Event) => { if (!menu.contains(e.target as Node) && e.target !== this.exportBtn) close(); };
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape' && !keyForWindowOver(e, menu)) { e.preventDefault(); e.stopPropagation(); close(); this.exportBtn.focus(); } };
-    document.addEventListener('pointerdown', away, true);
-    document.addEventListener('keydown', esc, true);
-    menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+    item('Copy MOL', () => void this.copyMol(), !!m, 'Copy this conformer as a 3-D molfile (with hydrogens), for Chem3D, Avogadro, PyMOL or a calculation');
+    this.drop(this.exportBtn, menu);
   }
 
   /** Every conformer listed, in one multi-structure XYZ or SD file (energies in the comment line or a data field). */

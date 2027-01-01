@@ -153,6 +153,8 @@ export interface Model3d {
   multiplicity?: number;
   /** None of the shapes found has the hand drawn at an axis that can't turn (axes). */
   otherHand?: true;
+  /** Why the 3-D engine that refines shapes wasn't used for these (shape-source.ts), when there is one and it doesn't cover the molecule. */
+  unrefined?: string;
   /** For a conformer search: how many starting points were relaxed. */
   starts?: number;
   /** Heavy atoms that are stereocentres, and sp3 CH2 carbons whose two hydrogens are diastereotopic (for the NMR CH2 split). */
@@ -565,8 +567,11 @@ function drawnMultiplicity(mol: Molecule): { multiplicity?: number } {
   return triplets === 1 && !others ? { multiplicity: 3 } : {};
 }
 
-/** Conformers of a molecule, each relaxed with MMFF94s+, duplicates (same shape) dropped. */
-export function buildModel(molblock: string, count: number, seed: number): Model3d | null {
+/**
+ * Conformers of a molecule, each relaxed with MMFF94s+, duplicates (same shape) dropped. `first` is told of the first
+ * shape with the hand drawn as soon as there is one, to show while the rest are built (it is not always the lowest).
+ */
+export function buildModel(molblock: string, count: number, seed: number, first?: (m: Model3d) => void): Model3d | null {
   const mol = drawnMolecule(molblock);
   if (!mol.getAllAtoms()) return null;
   const { core, ions } = withoutLoneIons(mol);
@@ -581,6 +586,10 @@ export function buildModel(molblock: string, count: number, seed: number): Model
     relaxed ||= conformer.energy !== null;
     shape ??= c;
     conformers.push(conformer);
+    if (first) {
+      const early = drawnHands(hands, [conformer]);
+      if (!early.otherHand) { first({ ...describe(c), conformers: early.shapes, method: relaxed ? 'MMFF94s+' : NOT_RELAXED }); first = undefined; }
+    }
   }
   if (!shape || !conformers.length) return null;
   // minimising often brings two starting points to the same shape: each is listed once
