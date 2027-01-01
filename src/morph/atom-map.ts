@@ -176,7 +176,8 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
     // (not one inside a part the other side doesn't show at all, a base drawn as a starting material or the Boc group that
     // leaves: nothing says it is broken, only the bond that held the part is)
     const paired = new Set([...nmap.keys(), ...nmap.values()]);
-    const told = (sc: MScene, key: string) => { const b = sc.bonds.get(key)!; return paired.has(b.b) || paired.has(b.e); };
+    // (H2 is not left out: a hydrogenation uses it up, and its hydrogens are seldom drawn in the product)
+    const told = (sc: MScene, key: string) => { const b = sc.bonds.get(key)!; return [b.b, b.e].some((k) => paired.has(k)) || [b.b, b.e].every((k) => doc.atoms.get(Number(k))?.z === 1); };
     for (const key of A.bonds.keys()) if (!bmap.has(key) && told(A, key)) out.broken.push(Number(key));
     for (const key of B.bonds.keys()) if (!kept.has(key) && told(B, key)) out.made.push(Number(key));
   }
@@ -193,60 +194,74 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
 
 /**
  * `chemMap`'s pairing, or one that changes less found with one bond taken as broken, or as made, from the start. A
- * structure is laid on whole, as much of it as fits in one piece, so where a bond in its middle breaks (the Cope
- * rearrangement) the largest piece that fits can be the wrong one. Tried only where two bonds or
- * more are broken and two or more made: a plain substitution is right already (or an
- * atom is left over on both). Once round the bonds, for structures of a size `HINT_LIMIT` allows.
+ * structure is laid on whole, as much of it as fits in one piece, so where a C–C bond in its middle breaks (the Cope
+ * rearrangement) the largest piece that fits can be the wrong one.
  *
- * What changes: the bonds broken and made, and the atoms with more or fewer hydrogens than before. By the bonds alone a
- * ring-closing metathesis would break one C–C single bond rather than the two C=C bonds.
+ * Tried only where the pairing breaks a C–C bond and another bond: substitutions, couplings and acyl transfers are right
+ * already. Another pairing is taken when it makes and breaks fewer bonds, or as many with fewer C–C bonds among them, and
+ * never more C–C bonds (with them a fat's transesterification would make glycerol of three methanols). It has to change
+ * less when the atoms with more or fewer hydrogens than before are counted too: by the bonds alone a ring-closing
+ * metathesis would break one C–C single bond rather than the two C=C bonds.
  */
 function leastChanged(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: NodeMap): NodeMap {
-  let best = chemMap(doc, A, B, hint, forced);
-  if (A.nodes.size * B.nodes.size > HINT_LIMIT) return best;
-  const several = () => {
-    const kept = matchBonds(A, B, best), stay = new Set(kept.values()), ends = new Set(best.values());
-    const broken = [...A.bonds].filter(([k, b]) => !kept.has(k) && (best.has(b.b) || best.has(b.e)));
-    const made = [...B.bonds].filter(([k, b]) => !stay.has(k) && (ends.has(b.b) || ends.has(b.e)));
-    return broken.length > 1 && (made.length > 1 || (best.size < A.nodes.size && best.size < B.nodes.size));
-  };
-  if (!several()) return best;
+  const own = chemMap(doc, A, B, hint, forced);
   const bonded = (sc: MScene) => new Map([...sc.nodes.keys()].map((k) => [k, Math.round((sc.nbr.get(k) ?? []).reduce((n, v) => n + orderOf(sc, k, v), 0))]));
   const bondedA = bonded(A), bondedB = bonded(B), held = (a: string, b: string) => bondedA.get(a) === bondedB.get(b);
-  const changed = (m: NodeMap) => {
-    let n = A.bonds.size + B.bonds.size - 2 * matchBonds(A, B, m).size + A.nodes.size - m.size;
-    for (const [a, b] of m) if (!held(a, b)) n++;
-    return n;
+  const carbons = (b: { b: string; e: string }) => [b.b, b.e].every((k) => doc.atoms.get(Number(k))?.z === 6);
+  /** What a pairing changes: the keys of the bonds it breaks and makes, how many bonds and atoms, how many C–C bonds, and that with the atoms whose hydrogens change. */
+  const changes = (m: NodeMap) => {
+    const kept = matchBonds(A, B, m), stay = new Set(kept.values()), ends = new Set(m.values());
+    const broken = [...A.bonds].filter(([k]) => !kept.has(k)), made = [...B.bonds].filter(([k]) => !stay.has(k));
+    const bonds = broken.length + made.length + A.nodes.size - m.size;
+    return {
+      m, bonds, broken: broken.map(([k]) => k), made: made.map(([k]) => k),
+      cc: [...broken, ...made].filter(([, b]) => carbons(b)).length,
+      all: bonds + [...m].filter(([a, b]) => !held(a, b)).length,
+      // (of a part left out as a whole nothing is known)
+      several: broken.filter(([, b]) => m.has(b.b) || m.has(b.e)).length > 1 && broken.some(([, b]) => carbons(b) && (m.has(b.b) || m.has(b.e)))
+        && (made.filter(([, b]) => ends.has(b.b) || ends.has(b.e)).length > 1 || (m.size < A.nodes.size && m.size < B.nodes.size)),
+    };
   };
+  const first = changes(own);
+  if (!first.several) return own;
   const without = (sc: MScene, key: string) => {
     const cut = new MScene(sc.style);
     cut.nodes = sc.nodes;
     cut.bonds = new Map([...sc.bonds].filter(([k]) => k !== key));
     return cut;
   };
-  let least = changed(best);
-  const see = (m: NodeMap) => { const n = changed(m); if (n < least) { best = m; least = n; } };
-  // (only the bonds within two of a change: a phenyl ring laid on its like far from any needs no second look)
-  const kept = matchBonds(A, B, best), stay = new Set(kept.values());
-  const near = (sc: MScene, same: (key: string) => boolean): string[] => {
-    const reached = new Set<string>();
-    for (const [k, b] of sc.bonds) if (!same(k)) { reached.add(b.b); reached.add(b.e); }
-    for (let step = 0; step < 2; step++) for (const k of [...reached]) for (const v of sc.nbr.get(k) ?? []) reached.add(v);
-    return [...sc.bonds].filter(([, b]) => reached.has(b.b) || reached.has(b.e)).map(([k]) => k);
+  /** The bonds within two of a change, the nearest first: a phenyl ring laid on its like far from any needs no second look. */
+  const near = (sc: MScene, changed: string[]): string[] => {
+    const reached = new Set(changed.flatMap((k) => [sc.bonds.get(k)!.b, sc.bonds.get(k)!.e])), out = new Set<string>();
+    for (let step = 0; step < 3; step++) {
+      for (const [k, b] of sc.bonds) if (reached.has(b.b) || reached.has(b.e)) out.add(k);
+      for (const k of [...reached]) for (const v of sc.nbr.get(k) ?? []) reached.add(v);
+    }
+    return [...out];
   };
-  const cutA = near(A, (k) => kept.has(k)), cutB = near(B, (k) => stay.has(k));
-  for (const key of cutA) see(chemMap(doc, without(A, key), B, hint, forced, held));
-  for (const key of cutB) see(chemMap(doc, A, without(B, key), hint, forced, held));
-  // (one bond broken and one made, a rearrangement: both at once, for a small step)
-  if (cutA.length * cutB.length <= BOTH_LIMIT && several()) {
-    const cuts = cutB.map((key) => without(B, key));
-    for (const key of cutA) { const a = without(A, key); for (const b of cuts) see(chemMap(doc, a, b, hint, forced, held)); }
+  const cutA = near(A, first.broken), cutB = near(B, first.made);
+  let best = first;
+  let left = Math.floor(CUT_BUDGET / (A.nodes.size * B.nodes.size * (A.nodes.size + B.nodes.size)));
+  const see = (a: MScene, b: MScene) => {
+    if (left-- <= 0) return;
+    const c = changes(chemMap(doc, a, b, hint, forced, held));
+    if (c.all < best.all && c.bonds + c.cc < first.bonds + first.cc && c.bonds <= first.bonds && c.cc <= first.cc) best = c;
+  };
+  // (the two sides in turn, so that a large step has the nearest bonds of both tried)
+  for (let i = 0; i < Math.max(cutA.length, cutB.length) && left > 0; i++) {
+    if (i < cutA.length) see(without(A, cutA[i]), B);
+    if (i < cutB.length) see(A, without(B, cutB[i]));
   }
-  return best;
+  // (one bond broken and one made, a rearrangement: both at once)
+  if (best.several) {
+    const cuts = cutB.map((key) => without(B, key));
+    for (const key of cutA) { if (left <= 0) break; const a = without(A, key); for (const b of cuts) see(a, b); }
+  }
+  return best.m;
 }
 
-/** Bonds on one side times the other up to which a bond broken and a bond made are tried together. */
-const BOTH_LIMIT = 20 * 20;
+/** How much `leastChanged` may try: pairings times the size of the step, for well under a second (a few at 50 atoms a side, each bond at 25). */
+const CUT_BUDGET = 1_500_000;
 
 /**
  * Of a step's pairing along the bonds (`own`) and the one by how an ester or acetal is made (`made`), the second, unless it breaks and

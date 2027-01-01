@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
-// Map Atoms on textbook reactions: which bonds it says are made and broken. What each reaction makes and breaks is from
-// Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., Oxford, 2012: the Cope rearrangement (ch. 35), the carbamate
-// and silyl protecting groups (ch. 23), ring-closing metathesis (ch. 38), the Wittig reaction (ch. 27), Stille coupling
-// (ch. 40); and for the Biginelli reaction Kappe, J. Org. Chem. 1997, 62, 7201.
+// Map Atoms on textbook reactions: which bonds it says are made and broken. Each expected answer is what the reaction makes
+// and breaks by its mechanism, from the source named beside it: CGW is Clayden, Greeves and Warren, Organic Chemistry,
+// 2nd ed., Oxford, 2012.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import { Doc } from '../src/model';
@@ -16,7 +15,7 @@ const noCanvas = { getContext: () => null } as unknown as HTMLCanvasElement;
 let RDKit: { get_mol(s: string): { set_new_coords(): void; get_molblock(): string; delete(): void } };
 beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
 
-const SYMBOL: Record<number, string> = { 5: 'B', 6: 'C', 7: 'N', 8: 'O', 15: 'P', 17: 'Cl', 35: 'Br', 50: 'Sn', 53: 'I' };
+const SYMBOL: Record<number, string> = { 1: 'H', 5: 'B', 6: 'C', 7: 'N', 8: 'O', 15: 'P', 17: 'Cl', 35: 'Br', 50: 'Sn', 53: 'I' };
 
 /** What Map Atoms says of a step: the bonds made and broken by their elements, and the product atoms with no partner. */
 function mapped(starting: string[], products: string[]): { made: string; broken: string; unmatched: number } {
@@ -46,32 +45,58 @@ const arial = (fn: () => void) => () => withMeasure((t, s) => arialWidth(t, s), 
 
 describe('Map Atoms where a structure comes apart in its middle', () => {
   it('maps the Cope rearrangement as one C–C bond broken and one made', arial(() => {
+    // CGW, Sigmatropic and electrocyclic reactions: the Cope rearrangement, a [3,3] shift
     expect(mapped(['C=CC(C)C(C)C=C'], ['CC=CCCC=CC'])).toEqual({ made: 'C–C', broken: 'C–C', unmatched: 0 });
   }));
 
   it('maps the Biginelli reaction with the bonds it makes', arial(() => {
+    // the Biginelli reaction: Kappe, J. Org. Chem. 1997, 62, 7201 (10.1021/jo971010u)
     expect(mapped(['O=Cc1ccccc1', 'CC(=O)CC(=O)OCC', 'NC(N)=O'], ['CCOC(=O)C1=C(C)NC(=O)NC1c1ccccc1']))
       .toEqual({ made: 'C–C C–N C–N', broken: 'C–O C–O', unmatched: 0 });
   }));
 
   it('maps a ring-closing metathesis as its two C=C bonds broken, not one C–C bond', arial(() => {
+    // CGW, Organometallic chemistry: alkene metathesis by the Chauvin mechanism
     expect(mapped(['C=CCN(CC=C)C(C)=O'], ['CC(=O)N1CC=CC1', 'C=C'])).toEqual({ made: 'C–C C–C', broken: 'C–C C–C', unmatched: 0 });
   }));
 
   it('leaves a Wittig reaction and a Diels–Alder reaction as they were', arial(() => {
+    // CGW, the Wittig reaction
     expect(mapped(['O=Cc1ccccc1', 'C=P(c1ccccc1)(c1ccccc1)c1ccccc1'], ['C=Cc1ccccc1', 'O=P(c1ccccc1)(c1ccccc1)c1ccccc1']))
       .toEqual({ made: 'C–C O–P', broken: 'C–O C–P', unmatched: 0 });
+    // CGW, Pericyclic reactions 1: cycloadditions, the Diels–Alder reaction
     expect(mapped(['C=CC=C', 'C=CC(=O)OC'], ['COC(=O)C1CCC=CC1'])).toEqual({ made: 'C–C C–C', broken: '', unmatched: 0 });
+  }));
+});
+
+describe('Map Atoms where only C–O bonds break', () => {
+  it('takes the acyl groups off a fat, and leaves the glycerol its carbons', arial(() => {
+    // CGW, Nucleophilic substitution at the carbonyl group: transesterification
+    expect(mapped(['CC(=O)OCC(OC(C)=O)COC(C)=O', 'CO', 'CO', 'CO'], ['COC(C)=O', 'COC(C)=O', 'COC(C)=O', 'OCC(O)CO']))
+      .toEqual({ made: 'C–O C–O C–O', broken: 'C–O C–O C–O', unmatched: 0 });
+  }));
+
+  it('opens both acetonides at the acetal carbons', arial(() => {
+    // CGW, Nucleophilic substitution at C=O with loss of carbonyl oxygen: acetal hydrolysis
+    expect(mapped(['CC1(C)OCC(C2COC(C)(C)O2)O1', 'O', 'O'], ['OCC(O)C(O)CO', 'CC(C)=O', 'CC(C)=O']))
+      .toEqual({ made: 'C–O C–O', broken: 'C–O C–O C–O C–O', unmatched: 0 });
+  }));
+
+  it('marks the H–H bond that a hydrogenation uses up', arial(() => {
+    // CGW, Reduction: catalytic hydrogenation
+    expect(mapped(['C=CCC', '[H][H]'], ['CCCC'])).toEqual({ made: '', broken: 'H–H', unmatched: 0 });
   }));
 });
 
 describe('a part that the products leave out', () => {
   it('has only the bond that held it marked as broken', arial(() => {
+    // CGW, protecting groups: Boc off an amine; and the Stille coupling
     expect(mapped(['CC(C)(C)OC(=O)NCc1ccccc1'], ['NCc1ccccc1']).broken, 'Boc').toBe('C–N');
     expect(mapped(['C=C[Sn](C)(C)C', 'Ic1ccccc1'], ['C=Cc1ccccc1']).broken, 'Stille').toBe('C–I C–Sn');
   }));
 
-  it('has no bond marked when nothing of it is in the products, as of a base', arial(() => {
+  it('has no bond marked inside a base that is not in the products', arial(() => {
+    // CGW, nucleophilic substitution: an ether from a phenoxide and a bromide
     expect(mapped(['CCCCBr', 'Oc1ccccc1', 'CCN(CC)CC'], ['CCCCOc1ccccc1'])).toEqual({ made: 'C–O', broken: 'Br–C', unmatched: 0 });
   }));
 });

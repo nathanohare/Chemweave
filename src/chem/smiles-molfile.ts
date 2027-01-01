@@ -100,7 +100,7 @@ export function smilesMolblock(rdkit: { get_mol(s: string): EngineMol | null }, 
     if (!cx || !cxFields(cx.extras).some((f) => f.startsWith('(')) || (mol.get_v3Kmolblock().match(/^M {2}V30 \d+ \S+ 0(?:\.0+)? 0(?:\.0+)? 0(?:\.0+)? /gm)?.length ?? 0) > 1) {
       let laid = false;
       if (!hasMacrocycle(smilesGraph(smiles))) {
-        // (of H–H and D–D CoordGen gives no places, and doesn't say it failed: "nan", both atoms on one spot)
+        // (CoordGen gives the atoms of H–H and D–D no places, "nan", and doesn't say that it failed)
         try { laid = mol.set_new_coords(true) !== false && !placeless(mol.get_molblock()); } catch (e) { if (e instanceof WebAssembly.RuntimeError) throw e; }
       }
       if (!laid) mol.set_new_coords(false);
