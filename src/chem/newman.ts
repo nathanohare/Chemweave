@@ -514,7 +514,8 @@ function condensed(mol: NewmanMol, a: number, from: number, nb: Neighbours, dept
     const o = oxo.rest, on = heavy(mol, o, nb, a);
     if (oxo.head === 'CO' && mol.atoms[o].z === 8 && !mol.atoms[o].charge && on.length === 1 && on[0].order === 1) { const t = go(on[0].atom, o); return t && 'CO2' + t; }
     const t = go(o, a);
-    return t && oxo.head + t;
+    // (a sulfinic acid is written SO2H)
+    return t && (oxo.head === 'SO' && t === 'OH' ? 'SO2H' : oxo.head + t);
   }
   const head = headText(mol, a, nb), kids = heavy(mol, a, nb, from);
   if (!kids.length) return head;
@@ -529,7 +530,9 @@ function condensed(mol: NewmanMol, a: number, from: number, nb: Neighbours, dept
   const count = new Map<string, number>();
   for (const t of texts as string[]) count.set(t, (count.get(t) ?? 0) + 1);
   const parts = [...count].sort(([t, n], [u, m]) => m - n || t.length - u.length || (t < u ? -1 : 1));
-  return head + parts.map(([t, n], i) => (n > 1 ? `${/^[A-Z][a-z]?$/.test(t) ? t : `(${t})`}${n}` : i === parts.length - 1 ? t : `(${t})`)).join('');
+  // (the charge of an atom with groups all alike stands after them, as PPh3+ is written)
+  const charge = parts.length === 1 ? chargeText(mol, a) : '', alike = charge && head.endsWith(charge);
+  return (alike ? head.slice(0, -charge.length) : head) + parts.map(([t, n], i) => (n > 1 ? `${/^[A-Z][a-z]?$/.test(t) ? t : `(${t})`}${n}` : i === parts.length - 1 ? t : `(${t})`)).join('') + (alike ? charge : '');
 }
 
 /** How a group is written on the projection: CH3, OH, Ph, CO2Me; a larger one by a condensed formula, R when even that is long. */
