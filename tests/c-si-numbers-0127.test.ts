@@ -76,6 +76,15 @@ describe('an eluent', () => {
     expect(eluent('eluting with 5% i-PrOH/hexanes, 1 mL/min).')).toBe('5% i-PrOH/hexanes');
     for (const t of ['MeCN/H2O (5:95) to (80:20), 1 mL/min).', '5% MeCN in water to 80%, 1 mL/min).', '5% MeCN in water at 0 min, 80% at 20 min).', 'MeCN/H2O 5:95, 80:20 at 20 min).', '1 mL/min, injected in hexane/i-PrOH 90:10).', '1 mL/min, injection solvent hexane/i-PrOH 90:10).', '5% MeCN in water, 80% MeCN in water).']) expect(eluent(t), t).toBeUndefined();
   });
+  it('ends with the method’s brackets, and is read before and after other words for it', () => {
+    for (const [x, want] of [['hexane/i-PrOH 95:5).', 'hexane/i-PrOH 95:5'], ['hexane/i-PrOH 95:5 v/v).', 'hexane/i-PrOH 95:5 v/v'], ['hexane/i-PrOH (95:5)).', 'hexane/i-PrOH (95:5)'], ['hexane/i-PrOH 95:5): tR = 9.1 min (major).', 'hexane/i-PrOH 95:5'], ['hexane/i-PrOH = 90,5:9,5, 1,0 mL/min).', 'hexane/i-PrOH = 90.5:9.5'],
+      ...[' at a flow rate of 1 mL/min).', ' (1 mL/min, 254 nm)).', ' as the eluent, 1 mL/min).', ' mobile phase, 1 mL/min).', ' at rt).', ' - 1 mL/min).', ', UV (254 nm)).'].map((e) => [`10% i-PrOH in hexanes${e}`, '10% i-PrOH in hexanes']), ...['mobile phase was ', 'eluent of ', 'isocratic mixture of ', 'UV (254 nm), ', '1 mg/mL in EtOH, '].map((e) => [`${e}10% i-PrOH in hexanes, 1 mL/min).`, '10% i-PrOH in hexanes']), ['10% MeOH in scCO2).', '10% MeOH in scCO2'], ['10% MeOH as modifier).', '10% MeOH']]) expect(eluent(x), x).toBe(want);
+  });
+  it('is none where the run has another composition, and not the solvent of something else', () => {
+    for (const x of ['MeCN/water 20:80, 5 min, 80:20, 10 min, 1 mL/min).', 'MeCN/water 20:80, 20 min; 100:0, 10 min).', 'MeCN/H2O = 20:80/80:20, 1 mL/min).', 'diluent: MeCN/water 50:50, 1 mL/min).', '1 mL/min, make-up solvent: MeOH/H2O 90:10).', 'needle wash: 50% MeOH in water).', 'hexane/i-PrOH 90:10, 1 mL/min, containing 0.1% DEA).', '20% MeCN in water. After 10 min the MeCN content was raised to 80%).', '1 mL/min). Prep-HPLC: 40% MeCN in water.']) expect(eluent(x), x).toBeUndefined();
+    for (const x of ['flow rate 0.8−1.0 mL/min', '1.0 to 1.5 mL/min']) expect(ee(`98% ee (HPLC, Chiralpak AD-H, ${x}).`).flow, x).toBeUndefined();
+    expect(times('98% ee (HPLC, Chiralpak AD-H, tR (major) = 9.1-9.3 min, tR (minor) = 12.0 min).')).toEqual([undefined, '12.0']);
+  });
   it('is read whole with its additive, or not at all', () => {
     for (const t of ['MeCN/H2O 60:40 + 0.1% (v/v) formic acid', '20% MeOH in CO2', 'hexane/EtOH/DEA 90:10:0.1']) expect(eluent(`${t}, 1 mL/min).`), t).toBe(t);
     for (const t of ['MeCN/H2O 60:40, 10 mM ammonium acetate', 'MeCN/H2O 60:40 (10 mM NH4OAc)', 'MeCN/H2O 60:40 + 0.1% ammonia', '30% MeOH + additive in CO2', 'hexane/i-PrOH/xylene 80:10:10']) expect(eluent(`${t}, 1 mL/min).`), t).toBeUndefined();
@@ -106,6 +115,7 @@ describe('the found mass of an HRMS line', () => {
       const [value, calcd] = I.parseHrms(`HRMS (ESI) m/z: ${t}`);
       expect([value.found, calcd], t).toEqual(['169.1010', '169.1012']);
     }
+    for (const t of ['169.1012 calcd for C13H13 [M+H]+; found 169.1010.', '169.1012 calcd, found 169.1010.', '169.1012 (calcd for C13H13), found 169.1010.']) expect(I.parseHrms(`HRMS (ESI) m/z: ${t}`)[1], t).toBe('169.1012');
     for (const t of ['found 169.1010 (calcd for C13H13).', '169.1012 calcd for C13H13 [M+H]+, 169.1010.']) expect(I.parseHrms(`HRMS (ESI) m/z: ${t}`)[1], t).toBe('');
   });
   it('is not guessed or cut', () => {

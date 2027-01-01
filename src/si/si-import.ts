@@ -959,10 +959,13 @@ export function parseHrms(textIn: string): [Values, string, string] {
     if (fullmatch(rx('(?:(?:\\[\\d+[A-Z][a-z]?\\]|[A-Z][a-z]?)\\d*)+[+\\-−]?'), f) && (/\d/.test(f.replace(/\[\d+/g, '[')) || (bracketed && /[A-Z]/.test(f.replace(/\[\d+[A-Z][a-z]?\]/g, ''))))) formula = many && !/^⁰*¹?$/.test(many[1]) ? `${f.slice(0, -1)}${many[1]}${f.endsWith('+') ? '+' : '−'}` : f;
     const num = search(rx('\\d+\\.\\d{3,}'), text.slice(c.end));
     if (num) calcd = num[0];
+    // (the mass after "found" is not the calculated one: "169.1012 calcd for C13H13; found 169.1010")
+    const isFounds = !!num && !before && !!found && c.end + num.index === text.indexOf(found.group('v')!, found.index + found[0].length - found.group('v')!.length);
     // (a mass right before its word is that word's: "123.0804 calcd for C7H11N2, 123.0802 found", "123.0802 found, 123.0804 calcd")
     const own = /(\d+\.\d{3,})\s?\(?\s?$/.exec(text.slice(Math.max(0, c.index - 30), c.index))?.[1] ?? '', next = num ? text.slice(c.end + num.end, c.end + num.end + 60) : '';
     if (num && /^\s?\(?(?:found|obs|meas)/i.test(next) && !/^\s?\(?[a-z]+[^\d,;]{0,25}\d+\.\d{3,}/i.test(next)) { calcd = own; if (own && /^\s?\(?(?:found|obs[a-z]*|meas[a-z]*)\.?\)?\s?(?:$|[.,;)])/i.test(next)) value.found ??= num[0]; }
     // (with no word at the second mass, "123.0804 calcd for C7H11N2, 123.0802" may be either way round: unread)
+    else if (isFounds) calcd = own;
     else if (num && own && /^[^()]{0,60}[,;]\s?$/.test(text.slice(c.end, c.end + num.index)) && !/\(\s?$/.test(text.slice(0, c.index))) calcd = '';
     else if (!num && value.found && own !== value.found && /\b(?:found|obs|meas)/i.test(text.slice(0, c.index))) calcd = own;
   }
@@ -1445,29 +1448,31 @@ function columnIn(text: string): { name: string; end: number } | null {
   return null;
 }
 const COLUMN_NEXT = /^\s?(?:chiral(?:pak|cel)|lux|whelk|cyclobond)/i;
-const SOLVENT = '(?:n-?|i-?|iso-?|[Ii]so|t-?|tert-?|2-|1-|cyclo)?(?:[Hh]exanes?|[Hh]ex|[Hh]eptanes?|[Hh]ept|[Pp]entanes?|PrOH|[Pp]ropanol|IPA|BuOH|[Bb]utanol|EtOH|[Ee]thanol|MeOH|[Mm]ethanol|EtOAc|MeCN|CH3CN|ACN|[Aa]cetonitrile|CO[2₂]|CH[2₂]Cl[2₂]|DCM|[Dd]ichloromethane|CHCl[3₃]|[Cc]hloroform|MTBE|TBME|MTB|THF|Et[2₂]O|[Dd]ioxane|[Aa]cetone|[Tt]oluene|PhMe|[Ww]ater|H[2₂]O|[Bb]uffer|DEA|TEA|TFA|AcOH|HCOOH|HCO2H|Et[23]N|Et[2₂]NH|[Dd]iethylamine|[Tt]riethylamine|[Pp]etroleum\\s+ether)';
+const SOLVENT = '(?:sc-?|n-?|i-?|iso-?|[Ii]so|t-?|tert-?|2-|1-|cyclo)?(?:[Hh]exanes?|[Hh]ex|[Hh]eptanes?|[Hh]ept|[Pp]entanes?|PrOH|[Pp]ropanol|IPA|BuOH|[Bb]utanol|EtOH|[Ee]thanol|MeOH|[Mm]ethanol|EtOAc|MeCN|CH3CN|ACN|[Aa]cetonitrile|CO[2₂]|CH[2₂]Cl[2₂]|DCM|[Dd]ichloromethane|CHCl[3₃]|[Cc]hloroform|MTBE|TBME|MTB|THF|Et[2₂]O|[Dd]ioxane|[Aa]cetone|[Tt]oluene|PhMe|[Ww]ater|H[2₂]O|[Bb]uffer|DEA|TEA|TFA|AcOH|HCOOH|HCO2H|Et[23]N|Et[2₂]NH|[Dd]iethylamine|[Tt]riethylamine|[Pp]etroleum\\s+ether)';
 /** A ratio of two to four parts, "95:5", "90/10/0.1", with a decimal comma too. */
-const PARTS = '\\d{1,3}(?:[.,]\\d{1,2})?(?:\\s?[:/]\\s?\\d{1,3}(?:[.,]\\d{1,2})?){1,3}(?![:/.,]?\\d)';
+const PART = '\\d{1,3}(?:[.,]\\d{1,2})?', PARTS = `${PART}(?:(?:\\s?:\\s?${PART}){1,3}|(?:\\s?/\\s?${PART}){1,3})(?![:/.,]?\\d)`;
 const SHARE = '\\d{1,3}(?:\\.\\d{1,2})?\\s?%\\s?', VOLUMES = '(?:,?\\s?\\(?v\\s?[/:]\\s?v(?:\\s?[/:]\\s?v)?\\)?)?';
 const ONE_SOLVENT = `(?:aq\\.?\\s)?${SOLVENT}(?![\\w-])`, IN_ALL = `(?:${SHARE})?${ONE_SOLVENT}`;
 /**
  * A whole eluent, nothing but solvents with their percentages or one ratio, and an additive with its percentage: "5% i-PrOH/hexanes",
  * "5% iPrOH and 95% hexane", "hexane/i-PrOH = 95:5", "95:5 hexanes/iPrOH, 0.1% DEA", "MeCN/H2O 60:40 + 0.1% (v/v) formic acid".
  */
-const ELUENT = rx(`(?:${PARTS}\\s)?${IN_ALL}(?:(?:\\s?[/:–-]\\s?|\\s(?:in|and|&)\\s|,\\s?(?=\\d{1,3}(?:\\.\\d{1,2})?\\s?%))${IN_ALL}){0,3}${VOLUMES}(?:\\s?[=:]?\\s?\\(?${PARTS}${VOLUMES}\\)?)?${VOLUMES}`
-  + `(?:(?:,\\s?|\\s?\\+\\s?|\\s(?:with|containing|and)\\s|\\s?\\(\\s?)${SHARE}(?:\\(v\\s?[/:]\\s?v\\)\\s)?(?:(?:formic|acetic|trifluoroacetic)\\sacid|${ONE_SOLVENT})\\)?)?`, '', (m, t) => /^$|[^\w%.:/]$/.test(t.slice(0, m.index).slice(-1)));
+const ELUENT = rx(`(?:${SHARE}${ONE_SOLVENT}(?:,\\s?${SHARE}${ONE_SOLVENT}){1,3}|(?:${PARTS}\\s)?${IN_ALL}(?:(?:\\s?[/:–-]\\s?|\\s(?:in|and|&)\\s)${IN_ALL}){0,3}${VOLUMES}(?:\\s?[=:]?\\s?\\(?${PARTS}${VOLUMES}\\)?)?${VOLUMES})`
+  + `(?:(?:,\\s?|\\s?\\+\\s?|\\s(?:with|containing|and)\\s|\\s?\\(\\s?)(?:0?\\.\\d{1,2}|[12](?:\\.\\d{1,2})?)\\s?%\\s?(?:\\(v\\s?[/:]\\s?v\\)\\s)?(?:(?:formic|acetic|trifluoroacetic)\\sacid|${ONE_SOLVENT})\\)?)?`, '', (m, t) => /^$|[^\w%.:/]$/.test(t.slice(0, m.index).slice(-1)));
 /** What an eluent comes right after: a mark, or a word that says so. Not "dissolved in". */
-const ELUENT_AFTER = /(?:^|[([,;:.=]|\b(?:eluents?|phase|with|using|isocratic|eluting))\s?$/i;
+const ELUENT_AFTER = /(?:^|[([,;:.=]|\b(?:eluents?|phase|isocratic(?:\smixture)?|elut(?:ing|ion|ed))(?:\s(?:was|were|is|of|with|by|using)|\s?[/–—-])?|\b(?:with|using))\s?$/i;
+/** A solvent of something other than the run, "diluent: …", "make-up solvent: …", "needle wash: …". */
+const OTHER_SOLVENT = /\b(?:diluent|solvent(?!\ssystem)|wash|rinse|inject|sample|make-?up)[^,;.()]{0,14}$/i;
 /** What comes after one that is read whole: the end, or another detail of the run. After anything else ("to 60:40", "+ 10 mM …", "at 0 min") the eluent isn't all there is, and is left unread. */
-const ELUENT_BEFORE = /^\s?(?:$|[)\]]*\.(?=\s|$)|(?:and|&)\s(?=detect|monitor|flow|\d+(?:\.\d+)?\s?%\s?(?:isolated|overall|crude|yield|recover|minor|major|of\s|[ed]e\b))|[)\]]+(?!\d)(?!\s?(?:to|then|for|at|over|until|in|with|and|containing|plus)\b)(?!\s?(?:[+→⟶~–—−-]|\d|,\s?\d+(?:\.\d+)?\s?(?:%(?!\s?(?:ee|yield))|mM)))|\sat\s(?=\d+(?:[.,]\d+)?\s?(?:mL|[°º˚]))|(?:[,;]\s?)?(?=(?:\d+(?:[.,]\d+)?\s?(?:mL|nm|[°º˚]|min\b|bar|psi|MPa|atm|[µμ]L|K\b|%\s?(?:ee|e\.))|flow|rate|λ|lambda|UV|detect|t\s?[_({]{0,2}\s?[Rr]|t\s?[_({]{0,2}\s?(?:maj|min)|retention|T\s?=|temp|room\b|rt\b|r\.t\.|major|minor|[ed]r\b|ee\b|chiral|daicel|lux|column|isocratic|\d{1,3}(?:\.\d+)?\s?:\s?\d{1,3}(?:\.\d+)?\s?[ed]\.?r)))/i;
+const ELUENT_BEFORE = /^\s?(?:$|[)\]]*\.(?=\s|$)|(?:and|&)\s(?=detect|monitor|flow|\d+(?:\.\d+)?\s?%\s?(?:isolated|overall|crude|yield|recover|minor|major|of\s|[ed]e\b))|[)\]]+(?!\d)(?!\s?(?:to|then|for|at|over|until|in|with|and|containing|plus)\b)(?!\s?(?:[+→⟶~–—−-]|\d|,\s?\d+(?:\.\d+)?\s?(?:%(?!\s?(?:ee|yield))|mM)))|\s(?:at|with)\s(?=(?:an?\s)?(?:flow|rt\b|r\.t\.|room|ambient|\d+(?:[.,]\d+)?\s?(?:mL|nm|[°º˚])))|\s?\((?=flow|\d+(?:[.,]\d+)?\s?(?:mL|nm))|\s?[–—-]\s(?=\d+(?:[.,]\d+)?\s?mL)|,?\s(?=(?:(?:as|for|to)\s(?:the\s|an?\s)?)?(?:eluent|elut|mobile|modifier|co-?solvent))|(?:[,;]\s?)?(?=(?:\d+(?:[.,]\d+)?\s?(?:mL|cm3|cm³|nm|[°º˚]|bar|psi|MPa|atm|[µμ]L|K\b|%\s?(?:ee|e\.))|flow|rate|λ|lambda|UV|detect|\d+(?:[.,]\d+)?\s?min\s?\(|[tτ]\s?[_({]{0,2}\s?[Rr]|[tτ]\s?[_({]{0,2}\s?(?:maj|min)|retention|T\s?=|temp|room\b|rt\b|r\.t\.|major|minor|[ed]r\b|ee\b|chiral|daicel|lux|column|isocratic|\d{1,3}(?:\.\d+)?\s?:\s?\d{1,3}(?:\.\d+)?\s?[ed]\.?r)))/i;
 /** Where a purification, a TLC or the sample's preparation starts in a text about an ee: its eluent is not the chromatogram's. */
-const PURIFYING = /\b(?:purif|flash|silica|SiO|alumina|(?:re)?crystalli[sz]|chromatograph|eluent\sfor|(?:P|prep\.?\s)?TLC|FC\b|prep(?:arative|\.)|isolated\sby|R_?f\b|UV\s?\(|sample|dissol|tritur)/i;
+const PURIFYING = /\b(?:purif|flash|silica(?!\s?,)|SiO|alumina|(?:re)?crystalli[sz]|chromatograph|eluent\sfor|(?:P|prep\.?\s)?TLC|FC\b|prep(?:arative|\.|-)|isolated\sby|R_?f\b|UV\s?\((?!\s?\d{3}\s?nm)|sample|dissol|tritur)/i;
 /** An eluent that changes during the run, "5% to 60% i-PrOH", "95:5 (0–5 min), 60:40", "95:5 for 10 min, then 80:20": no one composition. */
-const GRADIENT = /\b(?:gradient|ramp|increas|decreas|then\b|until\b|afterwards|step)|[→⟶~]\s?\d|\d\s?%(?:\s[\w-]{1,12})?\s?(?:to|[–—−-])\s?\d|\d\s?(?:to|[–—−-])\s?\d{1,3}(?:\.\d+)?\s?%(?!\s?(?:[ed][er]|yield)(?![A-Za-z]))|\b\d+\s?[–—−-]\s?\d+\s?min|\bfor\s\d+\s?min|\(\s?\d+\s?min\s?\)/i;
+const GRADIENT = /\b(?:gradient|ramp|increas|decreas|rais|chang|after\s\d+\s?min|then\b|until\b|afterwards|step)|[→⟶~]\s?\d|\d\s?%(?:\s[\w-]{1,12})?\s?(?:to|[–—−-])\s?\d|\d\s?(?:to|[–—−-])\s?\d{1,3}(?:\.\d+)?\s?%(?!\s?(?:[ed][er]|yield)(?![A-Za-z]))|\b\d+\s?[–—−-]\s?\d+\s?min|\bfor\s\d+\s?min|\(\s?\d+\s?min\s?\)/i;
 /** A whole printed number, whatever its points and commas: a pattern that stops at the comma of "10,876" reads 10. `plainNumber` says what it is. */
 const NUMBER = '\\d+(?:[.,]\\d+)*';
 /** Whether a match is not the rest of a number before it (guards such a pattern, which would try every start of a long list too). */
-const startsNumber = (m: RegExpExecArray, t: string): boolean => !/(?:\d|[.,/])$/.test(t.slice(Math.max(0, m.index - 1), m.index)) && !/\d[.,]$/.test(t.slice(Math.max(0, m.index - 2), m.index));
+const startsNumber = (m: RegExpExecArray, t: string): boolean => !/\d\s?(?:[–—−-]|to)\s?$/.test(t.slice(Math.max(0, m.index - 6), m.index)) && !/(?:\d|[.,/])$/.test(t.slice(Math.max(0, m.index - 1), m.index)) && !/\d[.,]$/.test(t.slice(Math.max(0, m.index - 2), m.index));
 /** Such a number with a point, where a comma can only be a decimal one (a retention time, a flow rate): "10,876" as 10.876; '' for "1.234,5". */
 const plainNumber = (v: string): string => (/^\d+(?:[.,]\d+)?$/.test(v) ? v.replace(',', '.') : '');
 /** A unit of seconds after a retention time, not the S of a stereocenter or a compound's "3s". */
@@ -1478,7 +1483,7 @@ const ONE_PEAK = '(?:or)?(?![a-z])(?!\\.?\\s?(?:[,/:&]|and)\\s?(?:maj|min))';
 function peakTime(text: string, peak: 'maj' | 'min'): { v: string; unit: string } | null {
   // ("t (min) =" gives the unit, unless the text has "t (maj) =" too)
   const isShort = peak === 'maj' || /\bt\s?_?\{?R?\}?\s?[({]?\s?maj(?![a-z])/i.test(text);
-  const which = `${peak}${isShort ? '(?:or)?' : 'or'}`, value = `(?P<v>${NUMBER})(?:\\s?(?P<u>min|${SECONDS}))?`;
+  const which = `${peak}${isShort ? '(?:or)?' : 'or'}`, value = `(?P<v>${NUMBER})(?!\\d|[.,]\\d|\\s?[–—−-]\\s?\\d)(?:\\s?(?P<u>min|${SECONDS}))?`;
   const m = search(rx(`t\\s?_?\\{?R\\}?\\s*\\(?\\s*${which}\\s*\\)?\\s*[=:]?\\s*${value}`, 'i'), text)
     ?? search(rx(`(?P<v>${NUMBER})(?:\\s*(?=min)|\\s(?=s))(?P<u>min|${SECONDS})\\s*\\(\\s*${peak}${ONE_PEAK}`, 'i', (x, t) => startsNumber(x, t) && !/\d\s{1,3}S\s?\(/.test(x[0])), text)
     ?? search(rx(`\\bt\\s?_?[({]?${which}[)}]?\\s*[=:]\\s*${value}`, 'i'), text);
@@ -1591,19 +1596,30 @@ export function parseEe(textIn: string): Values {
   else if (short) value.column = short[1];
   // (an eluent stands after the method or the column and before a purification; one in percents, with no column named, before the method too)
   const from = Math.min(method?.index ?? Infinity, col?.end ?? Infinity, short?.index ?? Infinity);
-  const run = (t: string): string => t.split(PURIFYING, 1)[0];
+  const isPrep = /prep[a-z]*\.?[-\s]{0,2}$/i.test(text.slice(0, from < Infinity ? from : 0));
+  const run = (t: string): string => (isPrep ? '' : t.split(PURIFYING, 1)[0]);
   const own = run(from < Infinity ? text.slice(from) : text);
   // (one eluent, read whole, or none)
   // (several shares are all of it, "5% iPrOH and 95% hexane", an additive's two percent or less aside)
   const isWhole = (e: string): boolean => { const all = [...e.matchAll(/(\d+(?:\.\d+)?)\s?%/g)].map((x) => Number(x[1])).filter((x) => x > 2); return all.length < 2 || Math.abs(all.reduce((a, x) => a + x, 0) - 99) <= 2; };
-  const eluents = (t: string): string[] => [...new Set([...finditer(ELUENT, t)].filter((m) => /\d/.test(m[0].replace(/\b(?:CO2|H2O|CH2Cl2|CHCl3|CH3CN|Et[23]N\w?|Et2O|HCO2H)\b|\b2-/g, '')) && ELUENT_AFTER.test(t.slice(Math.max(0, m.index - 20), m.index)))
-    .map((m) => (ELUENT_BEFORE.test(t.slice(m.index + m[0].length)) && isWhole(m[0]) ? strip(m[0]).replace(/^([^:]*%[^:]*?)\s?\(v\s?[/:]\s?v\)$/, '$1') : '')))];
+  const eluents = (t: string): string[] => [...new Set([...finditer(ELUENT, t)].flatMap((m) => {
+    const front = t.slice(Math.max(0, m.index - 30), m.index);
+    if (!/\d/.test(m[0].replace(/\b(?:CO2|H2O|CH2Cl2|CHCl3|CH3CN|Et[23]N\w?|Et2O|HCO2H)\b|\b2-/g, '')) || !ELUENT_AFTER.test(front) || OTHER_SOLVENT.test(front)) return [];
+    // (the bracket that closes the method's own is not the eluent's)
+    let depth = 0, e = m[0];
+    for (let i = 0; i < e.length; i++) if (e[i] === '(') depth++; else if (e[i] === ')' && --depth < 0) { e = e.slice(0, i); break; }
+    const behind = t.slice(m.index + e.length), rest = t.slice(0, m.index) + behind;
+    // (another composition, or an additive named elsewhere: this one is not all of it)
+    const others = [...finditer(rx(`(?P<r>${PARTS})(?!\\s?(?:\\(|[ed]\\.?\\s?r|maj|min))`, '', startsNumber), rest)].some((x) => Math.abs(x.group('r')!.split(/[:/]/).reduce((a, n) => a + Number(n.replace(',', '.')), 0) - 100) <= 1 && !/\b[ed]\.?\s?r\.?\s?[=:]?\s?$/i.test(rest.slice(Math.max(0, x.index - 8), x.index)));
+    const added = /\d\s?mM\b/.test(rest) || /(?:^|[^\d.])(?:0?\.\d+|[12](?:\.\d+)?)\s?%\s?(?:\(v\s?[/:]\s?v\)\s)?(?!(?:[ed][er]|yield|major|minor|isolated|of|impur)(?![a-z]))[A-Za-z]/i.test(rest);
+    return [ELUENT_BEFORE.test(behind) && isWhole(e) && !others && !added ? strip(e).replace(/^([^:]*%[^:]*?)\s?\(v\s?[/:]\s?v\)$/, '$1') : ''];
+  }))];
   if (!GRADIENT.test(own)) {
     const inRun = eluents(own), all = inRun.length || col || from === Infinity ? inRun : eluents(run(text.slice(0, from)));
     // (less than one percent of one thing is an additive, and the eluent isn't read)
-    if (all.length === 1 && all[0] && (parseFloat(all[0]) >= 1 || !/^0?\.\d/.test(all[0]) || /[/,&]|\b(?:in|and)\b/.test(all[0]))) value.eluent = all[0].replace(/([:/]\s?\d+),(\d)/g, '$1.$2');
+    if (all.length === 1 && all[0] && (parseFloat(all[0]) >= 1 || !/^0?\.\d/.test(all[0]) || /[/,&]|\b(?:in|and)\b/.test(all[0]))) value.eluent = all[0].replace(/(\d),(\d)/g, '$1.$2');
   }
-  const flow = plainNumber(search(rx(`(${NUMBER})\\s*mL\\s*/\\s*min`, '', startsNumber), text)?.group(1) || '');
+  const flow = isPrep ? '' : plainNumber(search(rx(`(${NUMBER})\\s*mL\\s*/\\s*min`, '', startsNumber), text)?.group(1) || '');
   if (flow) value.flow = flow;
   const nm = search(rx('(?:λ\\s*=?\\s*)?(\\d{3})\\s*nm\\b'), text);
   if (nm) value.wavelength = nm.group(1);
