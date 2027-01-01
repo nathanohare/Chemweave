@@ -650,7 +650,9 @@ export class Sheet {
    * saved back with it; `zero`: rows the file doesn't list are hidden (Excel's zeroHeight, for a sheet
    * with everything below its table hidden).
    */
-  fileRowHeight?: { pt: number; custom?: true; zero?: true };
+  // (`shownTo`: with `zero`, the last row the file listed, so rows shown there but holding nothing
+  // are listed again when the sheet is saved and don't come back hidden)
+  fileRowHeight?: { pt: number; custom?: true; zero?: true; shownTo?: number };
   cells = new Map<number, Cell>();
   /** Column widths and row heights set by hand, in pixels at 100% zoom. */
   colWidths = new Map<number, number>();

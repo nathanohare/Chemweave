@@ -16,7 +16,7 @@
 // xlsx-relocate.ts).
 
 import { MAX_CELL_TEXT } from './sheet-sniff';
-import { Package, PackageReader, xml, xmlAttr, hex6, REL, kids, kid, rAttr, PackageError, bytesHash, partKey, bareFormula, onOff, emuPx } from './ooxml';
+import { Package, PackageReader, xml, xmlAttr, hex6, REL, kids, kid, rAttr, PackageError, bytesHash, sameBytes, partKey, bareFormula, onOff, emuPx } from './ooxml';
 import { DAMAGED_KEPT, NO_TYPES_NOTE, DEEP_KEPT, appPropsXml, corePropsXml, readKeptParts, writeKeptParts, readTree, treeFits, writeTree, relativeTarget, type KeptTree } from './kept-parts';
 import { printOf } from './native-print';
 import { dataUrl, fromDataUrl } from '../render/images';
@@ -1457,7 +1457,9 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     // a sheet whose unlisted rows are hidden (zeroHeight): every row shown, down to the last in use, is listed
     const zero = !!own.fileRowHeight?.zero;
     if (zero) {
-      let last = s.lastRow;
+      // (down to the last row the file it came from showed, even where that row holds nothing:
+      // left out, Excel would hide it, since every row not listed is hidden on such a sheet)
+      let last = Math.max(s.lastRow, own.fileRowHeight?.shownTo ?? -1);
       for (const r of byRow.keys()) if (r > last) last = r;
       for (let r = 0; r <= Math.min(last, MAX_ROWS - 1); r++) if (!byRow.has(r)) byRow.set(r, []);
     }
@@ -2743,13 +2745,17 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   /** The ChemDraw data of an embedded object and the cell it was saved for, found once for each part however many objects show it. */
   const cdxOf = once((bin: Uint8Array) => { const cdx = chemdrawCdx(bin); return cdx && { cdx, print: bytesHash(cdx) }; }), cellTagOf = once(oleCellTag);
   /** The structure in ChemDraw data and what reading it had to say, by the data's print: read once however many cells hold it (a structure is replaced when changed, never changed in place). */
-  const chemdrawRead = new Map<string, { contents: Contents | null; said: ObjectNotes | null }>();
+  // (a print is short, so two structures can share one: each is kept with its own bytes, and a
+  // structure is read again rather than another one's answer given for it)
+  const chemdrawRead = new Map<string, { bytes: Uint8Array; contents: Contents | null; said: ObjectNotes | null }[]>();
   const structureIn = (cdx: Uint8Array, print: string) => {
-    let got = chemdrawRead.get(print);
+    const same = chemdrawRead.get(print) ?? [];
+    let got = same.find((x) => sameBytes(x.bytes, cdx));
     if (!got) {
       let said: ObjectNotes | null = null, contents: Contents | null = null;
       try { contents = _deps?.readChemdraw?.(cdx, book.drawingStyle, (n) => { said = n; }) ?? null; } catch { /* not readable here */ }
-      chemdrawRead.set(print, (got = { contents, said }));
+      same.push((got = { bytes: cdx, contents, said }));
+      chemdrawRead.set(print, same);
     }
     return got;
   };
@@ -3538,6 +3544,8 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       if (s.fileRowHeight?.zero) {
         let last = -1;
         for (const r of listed) if (r > last) last = r;
+        // (the rows shown there are kept, so that one holding nothing is listed again when this is saved)
+        if (last >= 0) s.fileRowHeight = { ...s.fileRowHeight, shownTo: last };
         // budget: a row past Excel's last one isn't listed (above)
         // budget: two whole sheets of rows in a workbook (unlistedInBook)
         for (let r = 0; r <= last; r++) if (!listed.has(r)) {
