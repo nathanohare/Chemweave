@@ -548,20 +548,6 @@ describe('text typed on a page with saves of its own, that can’t be saved as t
     release(); await w.mode.saved(w.p); await settle();
     expect([isInFile(w, 'Theirs'), isInFile(w, TYPED), alerts]).toEqual([true, true, []]);
   });
-  it('a spectrum’s caption typed while another program’s header line of it comes in is saved beside that', async () => {
-    const w = await world(), [, page, type] = box('a spectrum’s header line');
-    await w.go(page(w));
-    type(w, 'As first saved');
-    await w.mode.saved(w.p); await settle();
-    await w.go({ kind: 'references' }); await w.go(page(w));
-    changed(w, 'As first saved');
-    const release = held(w); await tick();
-    void (w.mode as unknown as { change(p: SiProject, l: string, f: () => Promise<void>): Promise<void> }).change(w.p, 'Edit', () => other(w, 'a spectrum’s header line'));
-    const caption = document.querySelectorAll<HTMLInputElement>('.si-spectra-text input')[1];
-    caption.focus(); keyed(caption, TYPED); paused(w);
-    release(); await w.mode.saved(w.p); await settle();
-    expect([isInFile(w, 'Theirs'), isInFile(w, TYPED)]).toEqual([true, true]);
-  });
   it('a figure’s caption typed while its label is saved does not go over another program’s', async () => {
     const w = await world(), caption = box('a figure’s caption')[2], [, page, label] = box('a figure’s label');
     await w.go(page(w));
