@@ -32,12 +32,14 @@ let stalled = false;
 let answers = 0;
 let batch: { key: string; job: StereoJob }[] = [];
 let batchDone: Promise<void> | null = null;
+/** The keys of each batch still being asked: `ready` reads their answers only once the whole batch is in, so they are never dropped to make room. */
+const running = new Set<Set<string>>();
 const listeners = new Set<() => void>();
 
 /** Work out the labels of every drawing outside the window with `runner` (null: none are, as without an engine). */
 export function setStereoEngine(runner: StereoRunner | null): void {
   run = runner;
-  known = new Map(); asked = new Map(); failed = new Set(); slow = new Map(); batch = []; batchDone = null; stalled = false; answers++;
+  known = new Map(); asked = new Map(); failed = new Set(); slow = new Map(); batch = []; batchDone = null; running.clear(); stalled = false; answers++;
   Doc.offScreenStereo = runner ? infoOf : null;
 }
 
@@ -74,13 +76,27 @@ export const showsStereo = (atoms: Iterable<Atom>, bonds: Iterable<Bond>, edited
   return false;
 };
 
+/**
+ * Room for `coming` more answers, the oldest given up first: never one that is still asked for or
+ * that a batch being asked will read, which would leave what waits for it with no answer at all.
+ */
+function makeRoom(into: Map<string, StereoTags>, coming: number): void {
+  if (into.size + coming <= KNOWN_MAX) return;
+  const keep = new Set(asked.keys());
+  for (const s of running) for (const k of s) keep.add(k);
+  for (const k of [...into.keys()]) {
+    if (into.size + coming <= KNOWN_MAX) return;
+    if (!keep.has(k)) into.delete(k);
+  }
+}
+
 /** The engine, its answers kept for every drawing: the window's labels are worked out through it too, so a copy of what shows there has them at once. */
 export const askStereo: StereoRunner = async (jobs) => {
   const into = known;
   try {
     if (!run) throw new Error('No chemistry engine');
     const got = await run(jobs);
-    if (into.size > KNOWN_MAX) into.clear();
+    makeRoom(into, got.length);
     // (one the engine ran out of time on is no answer: asked again, as LiveStereo does)
     jobs.forEach((j, i) => {
       if (!got[i]) return;
@@ -103,18 +119,24 @@ function ask(key: string, job: StereoJob): Promise<void> {
   batchDone ??= Promise.resolve().then(async () => {
     const mine = batch, into = known, waiting = asked, broke = failed;
     batch = []; batchDone = null;
-    // bounded: one turn for each STEREO_BATCH (a constant) of the questions
-    for (let i = 0; i < mine.length; i += STEREO_BATCH) {
-      const part = mine.slice(i, i + STEREO_BATCH);
-      let ok = false;
-      const before = restarts;
-      if (into === known) try { await askStereo(part.map((m) => m.job)); ok = true; } catch { /* said by the engine's own messages */ }
-      for (const m of part) {
-        waiting.delete(m.key);
-        // (the answers of a batch tried one by one can come after the engine that ran out of time was replaced: asked again then)
-        if (into.has(m.key) || (before !== restarts && slow.has(m.key) && slow.get(m.key)! < SLOW_TRIES)) broke.delete(m.key); else broke.add(m.key);
+    const keys = new Set(mine.map((m) => m.key));
+    running.add(keys);
+    try {
+      // bounded: one turn for each STEREO_BATCH (a constant) of the questions
+      for (let i = 0; i < mine.length; i += STEREO_BATCH) {
+        const part = mine.slice(i, i + STEREO_BATCH);
+        let ok = false;
+        const before = restarts;
+        if (into === known) try { await askStereo(part.map((m) => m.job)); ok = true; } catch { /* said by the engine's own messages */ }
+        for (const m of part) {
+          waiting.delete(m.key);
+          // (the answers of a batch tried one by one can come after the engine that ran out of time was replaced: asked again then)
+          if (into.has(m.key) || (before !== restarts && slow.has(m.key) && slow.get(m.key)! < SLOW_TRIES)) broke.delete(m.key); else broke.add(m.key);
+        }
+        if (ok && into === known) tellStereo();
       }
-      if (ok && into === known) tellStereo();
+    } finally {
+      running.delete(keys);
     }
   });
   asked.set(key, batchDone);
@@ -129,6 +151,8 @@ class OffScreenStereo implements StereoInfo {
   /** Questions with no answer yet. */
   private open: { key: string; map: number[]; frag: Set<number>; job: StereoJob }[] = [];
   private got = 0;
+  /** Fragments the engine answered but could not work out: nothing is left to ask, and yet no label can be shown. */
+  private lost = 0;
   /** `answers` when the open questions were last looked at. */
   private lookedAt = -1;
 
@@ -160,12 +184,14 @@ class OffScreenStereo implements StereoInfo {
 
   get version(): number { this.look(); return this.got; }
   get settled(): boolean { this.look(); return !this.open.length; }
+  /** The engine answered everything that is open, and said of some that it could not work the labels out. */
+  get couldNotTell(): boolean { this.look(); return this.lost > 0; }
 
   /** Resolves when nothing is left to answer, asking again what failed; false when some could not be. */
   async ready(): Promise<boolean> {
     this.look();
     await Promise.all(this.open.map((o) => ask(o.key, o.job)));
-    return this.settled;
+    return this.settled && !this.couldNotTell;
   }
 
   private look(): void {
@@ -176,6 +202,7 @@ class OffScreenStereo implements StereoInfo {
       this.atoms.clear(); this.bonds.clear();
       this.open = [];
       this.got = 0;
+      this.lost = 0;
       this.lookedAt = -1;
       const from: number[] = [];
       for (const a of doc.atoms.values()) if (this.wants('a', a)) from.push(a.id);
@@ -196,7 +223,7 @@ class OffScreenStereo implements StereoInfo {
     this.lookedAt = answers;
     this.open = this.open.filter((o) => {
       const r = known.get(o.key);
-      if (r) { this.apply(o.frag, o.map, r); this.got++; return false; }
+      if (r) { if (!r.ok) this.lost++; this.apply(o.frag, o.map, r); this.got++; return false; }
       if (!failed.has(o.key)) void ask(o.key, o.job);
       return true;
     });
@@ -235,7 +262,8 @@ export async function stereoReady(docs: Iterable<Doc>, atMost?: number): Promise
   const open: (() => Promise<boolean>)[] = [];
   for (const d of docs) {
     const i = d.stereo;
-    if (i instanceof OffScreenStereo) { if (!i.settled) open.push(() => i.ready()); }
+    // (an answer that could not work the labels out leaves nothing to ask and no label: said, not waited for)
+    if (i instanceof OffScreenStereo) { if (!i.settled || i.couldNotTell) open.push(() => i.ready()); }
     // (the window's drawing, changed a moment ago or failed on: its own labels are worked out again)
     else if (i instanceof LiveStereo && !i.settled && showsStereo(d.atoms.values(), d.bonds.values(), true)) open.push(async () => { void i.retry(); await i.update(); return i.settled; });
   }
