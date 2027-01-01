@@ -3,7 +3,8 @@
 // the repository root: node scripts/privacy-check.mjs
 //
 // What it looks for, in every tracked text file, in the XML inside Office files (.docx, .xlsx,
-// .pptx and their templates, .odt, .ods) and in the text chunks of PNG pictures:
+// .pptx and their templates, .odt, .ods), in the text of PNG pictures, and in what is kept inside a
+// picture or PDF (the drawing Chemweave packs in one it exports, a file attached to a PDF):
 //   1. words on the private list. The list is kept as salted SHA-256 hashes (PRIVATE_HASHES below),
 //      so it doesn't spell out the words it keeps out. CI can add more words from the repository
 //      secret PRIVACY_TERMS (comma-separated, plain text, never committed). To add a word here,
@@ -19,9 +20,13 @@
 
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { gunzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { unzipSync, strFromU8 } from 'fflate';
 import { isMain } from './is-main.mjs';
+import { insideOf, kindOf, pngText, textOf, unpack, unpackingLimit } from './inside-files.mjs';
+
+export { pngText };
 
 const SALT = 'chemweave-privacy:';
 
@@ -57,7 +62,7 @@ export const CREDITS = [
 /** Folders whose files are word lists from outside (spell check), where any word can appear. */
 const SKIP_DIRS = ['public/dict/'];
 /** Files that are not text and hold no metadata worth reading. */
-const BINARY = /\.(gif|jpe?g|ico|icns|webp|woff2?|ttf|otf|wasm|onnx|dat|bin|emf|wmf|cdx|pdf|zip|gz|pkl|npy|mp4|xls|pyc)$/i;
+const BINARY = /\.(gif|jpe?g|ico|icns|webp|woff2?|ttf|otf|wasm|onnx|dat|bin|em[fz]|wm[fz]|svgz|cdx|pdf|zip|gz|pkl|npy|mp4|xls|pyc)$/i;
 const OFFICE = /\.(docx|dotx|docm|xlsx|xltx|xlsm|pptx|potx|pptm|odt|ods|odp)$/i;
 
 /** Addresses that are fine: example domains (RFC 2606), GitHub's and git's no-reply addresses. */
@@ -108,12 +113,43 @@ function check(user, at, out) {
   out.push(`${at}: someone's own folder (…${user}…); use a placeholder such as "you" or "jdoe"`);
 }
 
+/** Files that can have a drawing, picture or other file kept inside them. */
+const PICTURE = /\.(png|svgz?|pdf|em[fz]|cdxml|rtf)$/i;
+/** What to look for inside a file of each kind (see insideOf). */
+const INSIDE = { '.png': 'png', '.pdf': 'page', '.emf': 'binary', '.cdxml': 'text', '.rtf': 'text' };
+
+/** The problems in a PNG's text and in what is kept inside a picture, PDF or drawing; a text file's own text is left to textProblems. */
+export function pictureProblems(bytes, where, extra = new Set(), depth = 4, limit = unpackingLimit()) {
+  const b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), is = kindOf(b);
+  if (is === '.gz') {
+    const data = unpack(b, gunzipSync, limit);
+    if (data === 'large') return [`${where}: what is packed inside is too large to be read`];
+    return data ? insideProblems(data, kindOf(data), where, extra, depth, limit) : [];
+  }
+  const out = is === '.png' ? textProblems(pngText(b), where, extra) : [];
+  if (INSIDE[is]) for (const { data, kind } of insideOf(b, INSIDE[is], limit)) {
+    if (data === 'large') out.push(`${where}: what is packed inside is too large to be read`);
+    else out.push(...insideProblems(data, kind, `${where}!inside${kind}`, extra, depth - 1, limit));
+  }
+  return out;
+}
+
+/** The problems of one file or text found inside another. */
+function insideProblems(data, kind, where, extra, depth, limit) {
+  if (depth <= 0) return [`${where}: packed inside too many other files to be read`];
+  if (kind === '.zip') return officeProblems(data, where, extra, depth, limit);
+  // (a font or picture has zero bytes; a text does not, unless it says that it is UTF-16)
+  const text = textOf(data), readable = !text.slice(0, 8000).includes('\0');
+  return [...(readable && ['', '.cdxml', '.sdf', '.rtf', '.ps'].includes(kind) ? textProblems(text, where, extra) : []), ...pictureProblems(data, where, extra, depth, limit)];
+}
+
 /** The XML text of an Office file's properties and parts: problems in any of them, and filled-in authors. */
-export function officeProblems(bytes, where, extra = new Set()) {
+export function officeProblems(bytes, where, extra = new Set(), depth = 4, limit = unpackingLimit()) {
   let files;
   try { files = unzipSync(bytes); } catch { return []; }
   const out = [];
   for (const [name, data] of Object.entries(files)) {
+    if (PICTURE.test(name)) out.push(...insideProblems(data, kindOf(Buffer.from(data.buffer, data.byteOffset, data.byteLength)), `${where}!${name}`, extra, depth - 1, limit));
     if (!/\.(xml|rels)$/i.test(name)) continue;
     const xml = strFromU8(data);
     out.push(...textProblems(xml.replace(/></g, '>\n<'), `${where}!${name}`, extra));
@@ -125,21 +161,6 @@ export function officeProblems(bytes, where, extra = new Set()) {
     }
   }
   return out;
-}
-
-/** The text chunks of a PNG (tEXt, iTXt, zTXt keys and uncompressed values). */
-export function pngText(bytes) {
-  const out = [];
-  if (bytes.length < 8 || bytes[1] !== 0x50 || bytes[2] !== 0x4e || bytes[3] !== 0x47) return out;
-  let p = 8;
-  while (p + 8 <= bytes.length) {
-    const len = (bytes[p] << 24 | bytes[p + 1] << 16 | bytes[p + 2] << 8 | bytes[p + 3]) >>> 0;
-    const type = String.fromCharCode(bytes[p + 4], bytes[p + 5], bytes[p + 6], bytes[p + 7]);
-    if (type === 'tEXt' || type === 'iTXt' || type === 'zTXt') out.push(Buffer.from(bytes.subarray(p + 8, p + 8 + len)).toString('latin1').replace(/\0+/g, ' '));
-    if (type === 'IEND') break;
-    p += 12 + len;
-  }
-  return out.join('\n');
 }
 
 /** Hashes of the words in the PRIVACY_TERMS secret (comma-separated), if CI has it. */
@@ -157,8 +178,8 @@ function main(argv) {
     let bytes;
     try { bytes = readFileSync(f); } catch { continue; }
     if (OFFICE.test(f)) problems.push(...officeProblems(bytes, f, extra));
-    else if (/\.png$/i.test(f)) problems.push(...textProblems(pngText(bytes), f, extra));
-    else if (!BINARY.test(f) && !bytes.subarray(0, 8000).includes(0)) problems.push(...textProblems(bytes.toString('utf8'), f, extra));
+    else if (PICTURE.test(f)) problems.push(...pictureProblems(bytes, f, extra));
+    if (!OFFICE.test(f) && !/\.png$/i.test(f) && !BINARY.test(f) && !bytes.subarray(0, 8000).includes(0)) problems.push(...textProblems(bytes.toString('utf8'), f, extra));
   }
   const known = new Set(KNOWN.map(([f, h]) => `${f}|${h}`));
   const used = new Set();

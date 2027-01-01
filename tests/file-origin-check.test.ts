@@ -186,6 +186,42 @@ describe('file origin check', () => {
     expect(performance.now() - from).toBeLessThan(5000);
   });
 
+  it('reads pictures written out as hex or as a data: address in a text file', () => {
+    const emf = withDrawing(itemsToEmf([], { x1: 0, y1: 0, x2: 20, y2: 20 }), cdxml(`${DRAW} 20.1`)), hex = Buffer.from(emf).toString('hex');
+    const wmf = Uint8Array.from([1, 0, 9, 0, 0, 3, ...Array(60).fill(0), ...Buffer.from(`${DRAW} 20.1`, 'latin1')]);
+    const rtf = (kind: string, of: string) => strToU8(`{\\rtf1{\\pict\\picw100\\pich200\\${kind} ${of.replace(/(.{100})/g, '$1\r\n')}}}`);
+    expect(made(rtf('emfblip', hex), 'a.rtf')).toHaveLength(1);
+    expect(made(rtf('wmetafile8', Buffer.from(wmf).toString('hex').toUpperCase()), 'a.rtf')).toHaveLength(1);
+    for (const of of [hex, deflateSync(emf).toString('hex')]) expect(made(strToU8(`<CDXML><page><embeddedobject EnhancedMetafile="${of}"/></page></CDXML>`), 'a.cdxml')).toHaveLength(1);
+    const data = Buffer.from(emf).toString('base64').replace(/(.{76})/g, '$1&#10;');
+    for (const q of ['"', "'"]) expect(made(strToU8(`<svg><image href=${q}data:image/emf;base64,${data}${q}/></svg>`), 'a.svg')).toHaveLength(1);
+    // one of ours, and digits that are no picture
+    const ours = withDrawing(itemsToEmf([], { x1: 0, y1: 0, x2: 20, y2: 20 }), cdxml('Chemweave'));
+    expect(made(rtf('emfblip', Buffer.from(ours).toString('hex')), 'a.rtf')).toEqual([]);
+    expect(made(rtf('emfblip', '0123456789abcdef'.repeat(40)), 'a.rtf')).toEqual([]);
+  });
+
+  it('knows a packed metafile, Rich Text, WMF and PostScript file attached to a PDF, and reads one that has the word endstream in it', () => {
+    const by = `${DRAW} 20.1`, pdf = (data: Uint8Array, length: string | number = data.length) => Buffer.concat([Buffer.from(`%PDF-1.7\n1 0 obj\n<</Type/EmbeddedFile/Length ${length}>>\nstream\n`), data, Buffer.from('\nendstream\nendobj')]);
+    const emf = withDrawing(itemsToEmf([], { x1: 0, y1: 0, x2: 20, y2: 20 }), cdxml(by));
+    for (const data of [gzipSync(emf), strToU8(`{\\rtf1{\\*\\generator ${WORD} 16;}}`), deflateSync(Buffer.from(`%!PS-Adobe-3.0\n%%Creator: ${by}\n`)),
+      Uint8Array.from([0xd7, 0xcd, 0xc6, 0x9a, ...Array(60).fill(0), ...Buffer.from(by, 'latin1')]), strToU8(`<a>endstream</a>${cdxml(by)}`)]) expect(made(pdf(data), 'a.pdf')).toHaveLength(1);
+    // a length kept in another object, or a wrong one
+    for (const length of ['7 0 R', 3, 999999]) expect(made(pdf(strToU8(cdxml(by)), length), 'a.pdf')).toHaveLength(1);
+    expect(made(gzipSync(strToU8(cdxml(by))), 'a.cdxml.gz')).toHaveLength(1);
+  });
+
+  it('stops at a limit in a file made to unpack without end, and reads a long run of backslashes soon', () => {
+    const from = performance.now();
+    expect(made(strToU8(`<svg><metadata id="chemweave-drawing">${'\\'.repeat(300_000)}</metadata></svg>`), 'a.svg')).toEqual([]);
+    expect(performance.now() - from).toBeLessThan(2000);
+    // each layer holds 20 copies of the one inside it
+    const stream = (data: Uint8Array) => Buffer.concat([Buffer.from('1 0 obj\n<<>>\nstream\n'), data, Buffer.from('\nendstream\n')]);
+    let layer: Uint8Array = deflateSync(Buffer.alloc(8 << 20));
+    for (let i = 0; i < 3; i++) layer = deflateSync(Buffer.concat([Buffer.from('%PDF-1.7\n'), ...Array.from({ length: 20 }, () => stream(layer))]));
+    expect(made(Buffer.concat([Buffer.from('%PDF-1.7\n'), stream(layer)]), 'a.pdf').join()).toContain('too large to be read');
+  });
+
   it('passes a page printed to PDF on a Mac', () => {
     expect(made(strToU8('%PDF-1.3\n<</Creator (Chemweave)/Producer (macOS Version 12.7 \\(Build 21G\\) Quartz PDFContext)>>'), 'a.pdf')).toEqual([]);
   });

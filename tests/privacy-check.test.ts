@@ -1,9 +1,17 @@
+// @vitest-environment jsdom
+//
 // The privacy check (standing rule R17, scripts/privacy-check.mjs): planted names, addresses,
 // home folders and Office authors are found; placeholders are not. The words planted here are
 // made up and passed in as extra hashes, as CI passes the PRIVACY_TERMS secret.
 import { describe, expect, it } from 'vitest';
+import { deflateSync, gzipSync } from 'node:zlib';
 import { strToU8, zipSync } from 'fflate';
-import { extraHashes, hashWord, officeProblems, pngText, textProblems } from '../scripts/privacy-check.mjs';
+import * as check from '../scripts/privacy-check.mjs';
+import { writePdf } from '../src/io/pdf';
+import { PDF_FILE_NAME, pngWithDrawing, svgWithDrawing } from '../src/io/picture-drawing';
+import { itemsToEmf, withDrawing } from '../src/render/emf';
+
+const { extraHashes, hashWord, officeProblems, pngText, textProblems } = check;
 
 const extra: Set<string> = extraHashes('Zorblax Quindle');
 // the planted address and folder name are put together here, so the check of this file doesn't find them
@@ -51,5 +59,30 @@ describe('privacy check', () => {
     const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...chunk('tEXt', 'Author\0Zorblax'), ...chunk('IEND', '')]);
     expect(pngText(png)).toContain('Author Zorblax');
     expect(textProblems(pngText(png), 'p.png', extra)).toHaveLength(1);
+  });
+
+  it('reads the drawing kept inside an exported PNG, SVG, PDF or EMF, and a picture in an Office file', async () => {
+    const chunk = (type: string, body: Uint8Array | number[]) => [0, 0, body.length >> 8 & 255, body.length & 255, ...Buffer.from(type), ...body, 0, 0, 0, 0];
+    const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], size = chunk('IHDR', [0, 0, 0, 1, 0, 0, 0, 1, 8, 0, 0, 0, 0]), end = chunk('IEND', []);
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"></svg>';
+    const attached = (data: Uint8Array, mime = 'application/xml') => writePdf([{ w: 20, h: 20, items: [], origin: { x: 0, y: 0 } }], { title: 'a', attachments: [{ name: PDF_FILE_NAME, mime, data }] });
+    const pictures = async (drawing: string): Promise<[string, Uint8Array][]> => [
+      ['a.png', pngWithDrawing(Uint8Array.from([...signature, ...size, ...end]), drawing)],
+      ['a.svg', strToU8(svgWithDrawing(svg, drawing))],
+      ['a.svgz', gzipSync(svgWithDrawing(svg, drawing))],
+      ['a.emf', withDrawing(itemsToEmf([], { x1: 0, y1: 0, x2: 20, y2: 20 }), drawing)],
+      ['a.pdf', await attached(strToU8(drawing))],
+      ['b.pdf', await attached(zipSync({ 'word/document.xml': strToU8(drawing) }), 'application/zip')],
+      ['b.png', Uint8Array.from([...signature, ...size, ...chunk('zTXt', [...Buffer.from('Author\0\0'), ...deflateSync(Buffer.from(drawing))]), ...end])],
+      ['a.cdxml', strToU8(`<CDXML><page><embeddedobject PNG="${Buffer.from(pngWithDrawing(Uint8Array.from([...signature, ...size, ...end]), drawing)).toString('hex')}"/></page></CDXML>`)],
+    ];
+    for (const [name, bytes] of await pictures('<CDXML Name="Zorblax scheme"><page/></CDXML>')) {
+      const got = check.pictureProblems(bytes, name, extra);
+      expect(got, name).toHaveLength(1);
+      expect(got[0], name).toContain('a word from PRIVACY_TERMS');
+      expect(got[0], name).not.toContain('Zorblax');
+      expect(officeProblems(zipSync({ [`word/media/${name}`]: bytes }), 'x.docx', extra), name).toHaveLength(1);
+    }
+    for (const [name, bytes] of await pictures('<CDXML Name="Scheme 1"><page/></CDXML>')) expect(check.pictureProblems(bytes, name, extra), name).toEqual([]);
   });
 });
