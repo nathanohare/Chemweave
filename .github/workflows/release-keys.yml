@@ -37,8 +37,8 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - run: npm ci
-      - name: Sign a file and compare the key with the app's
+      - run: node scripts/retry.mjs -- npm ci
+      - name: Try the signing key
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
@@ -47,13 +47,32 @@ jobs:
             echo "::error::The release environment has no TAURI_SIGNING_PRIVATE_KEY secret, so a release can't be signed (docs/developers.md, How releases are made)."
             exit 1
           fi
-          mkdir "$RUNNER_TEMP/signed"
-          echo "a file to sign" > "$RUNNER_TEMP/signed/try.txt"
-          npx tauri signer sign "$RUNNER_TEMP/signed/try.txt" > /dev/null
-          node scripts/release.mjs signed 0.0.0 "$RUNNER_TEMP/signed"
+          node scripts/release.mjs try-key
 
+  # A secret of the whole repository can be read from any branch, and takes the place of one that is
+  # missing from the environment. This job names no environment, so such a copy is all it can see.
+  no-copies:
+    name: no copies outside the environment
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Neither key is a secret of the whole repository
+        env:
+          SIGNING: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+          CHANGELOG: ${{ secrets.CHANGELOG_DEPLOY_KEY != '' }}
+        run: |
+          found=""
+          if [ "$SIGNING" = "true" ]; then found="TAURI_SIGNING_PRIVATE_KEY"; fi
+          if [ "$CHANGELOG" = "true" ]; then found="${found:+$found and }CHANGELOG_DEPLOY_KEY"; fi
+          if [ -n "$found" ]; then
+            echo "::error::$found can be read from any branch, as a secret of the whole repository. First see that Settings > Environments > release lists both keys, then remove the copy under Settings > Secrets and variables > Actions > Repository secrets, and run this workflow again."
+            exit 1
+          fi
+
+  # (not named "deploy key" like main's required check, which a skipped job of that name would pass)
   deploy-key:
-    name: deploy key
+    name: changelog key
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5

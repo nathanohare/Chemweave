@@ -386,6 +386,20 @@ function stepScript(src: string, name: string): string {
   return body.join('\n');
 }
 
+describe.skipIf(process.platform === 'win32')('a release key left as a secret of the whole repository (release-keys.yml)', () => {
+  it('fails and names it', () => {
+    const script = stepScript(text('release-keys.yml'), 'Neither key is a secret of the whole repository');
+    const look = (SIGNING: string, CHANGELOG: string) => {
+      const r = spawnSync('bash', ['-e', '-c', script], { encoding: 'utf8', env: { PATH: process.env.PATH, SIGNING, CHANGELOG } });
+      return [r.status, /::error::(.*) can be read/.exec(r.stdout)?.[1] ?? ''];
+    };
+    expect(look('false', 'false')).toEqual([0, '']);
+    expect(look('true', 'false')).toEqual([1, 'TAURI_SIGNING_PRIVATE_KEY']);
+    expect(look('false', 'true')).toEqual([1, 'CHANGELOG_DEPLOY_KEY']);
+    expect(look('true', 'true')).toEqual([1, 'TAURI_SIGNING_PRIVATE_KEY and CHANGELOG_DEPLOY_KEY']);
+  });
+});
+
 describe.skipIf(process.platform === 'win32')('the pull request from staging asks how the release keys last did (main-from-staging.yml)', () => {
   const src = text('main-from-staging.yml');
   const script = stepScript(src, 'The release keys passed their last check on main');
@@ -447,6 +461,7 @@ describe.skipIf(process.platform === 'win32')('the deploy key is tried on main w
   const KEY = '-----BEGIN OPENSSH PRIVATE KEY-----\r\nabc\r\n-----END OPENSSH PRIVATE KEY-----';
 
   it('each key is read only on main, by a job of the release environment, and nothing else reads the deploy key', () => {
+    expect(jobOf(src, 'no-copies')).not.toMatch(/^    environment:/m);
     for (const [name, key] of [['signing-key', 'TAURI_SIGNING_PRIVATE_KEY'], ['deploy-key', 'CHANGELOG_DEPLOY_KEY']]) {
       expect(jobOf(src, name), name).toMatch(/\n    if: github\.ref == 'refs\/heads\/main'\n/);
       expect(jobOf(src, name), name).toContain('\n    environment: release\n');
