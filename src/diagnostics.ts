@@ -16,7 +16,7 @@ import { getChecked, putText, keyPart } from './keep/store';
 import type { Feedback } from './feedback';
 import { withoutPasswords } from './web-error';
 import { commandWord, forReport } from './report-text';
-import { fixedText } from './error-text';
+import { fixedMessage } from './error-text';
 
 export type LogLevel = 'error' | 'warning' | 'note';
 
@@ -98,11 +98,11 @@ export function redact(s: string): string {
 /** The line a log keeps under a message for what a report carries in its place (src/report-text.ts). */
 export const REPORTED_LINE = '    (for a report) ';
 /** One of those lines inside a message or a trace: it is the log's to write, so it is taken out here. */
-const FORGED = /^[ \t]*\(for a report\) /gm;
+const FORGED = /^(?:[^\S\n]*\(for a report\) ?)+/gm;
 
 /** The message and stack trace of anything thrown (an Error, a string, or something else), and what a report carries. */
 export function describe(reason: unknown): { message: string; detail?: string; safe?: string } {
-  const fixed = fixedText(reason);
+  const fixed = fixedMessage(reason);
   if (reason instanceof Error) {
     const stack = reason.stack ?? '';
     // Chromium's stack starts with the message again
@@ -126,9 +126,12 @@ export function stamp(t: number): string {
 
 /** One entry as log text: time, level and message, then its stack trace indented. */
 export function formatEntry(e: LogEntry, stackLines = Infinity): string {
-  const head = `${stamp(e.time)} ${e.level.toUpperCase()}${e.count > 1 ? ` (×${e.count})` : ''} ${e.message}`
-    // (what a report carries in place of the message, on its own line under it)
-    + (e.safe !== undefined && e.safe !== e.message ? `\n${REPORTED_LINE}${e.safe}` : '');
+  const start = `${stamp(e.time)} ${e.level.toUpperCase()}${e.count > 1 ? ` (×${e.count})` : ''} `;
+  const [first, ...rest] = e.message.split('\n');
+  // (what a report carries in place of the message goes on its own line right under the message's first
+  // line, which is the line a report keeps: the rest of the message follows it)
+  const said = e.safe !== undefined && e.safe !== e.message ? [`${REPORTED_LINE}${e.safe.split('\n')[0]}`] : [];
+  const head = [start + first, ...said, ...rest].join('\n');
   if (!e.detail) return head;
   const lines = e.detail.split('\n').map((l) => l.trim()).filter(Boolean);
   const shown = lines.slice(0, stackLines);
@@ -282,6 +285,8 @@ export class Diagnostics {
     if (last && last.level === level && last.message === message && last.detail === detail) {
       last.count++;
       last.time = this.now();
+      // (the first of them may have been thrown the old way, and the next with the tag)
+      if (last.safe === undefined) last.safe = safe;
       e = last;
     } else {
       e = { time: this.now(), level, message, detail, safe, count: 1 };
@@ -611,9 +616,17 @@ export function catchErrors(win: Window & typeof globalThis, host: CatchHost): (
   const con = win.console;
   const { warn, error } = con;
   const text = (args: unknown[]) => args.map((a) => (typeof a === 'string' ? a : describe(a).message)).join(' ');
+  /**
+   * What a report carries of a console line: an error thrown with `said` brings its own form, and what
+   * was written beside it is left to the cleaning, as a message thrown the old way is. Nothing when no
+   * error of the line carries one.
+   */
+  const safeText = (args: unknown[]) => (args.some((a) => describe(a).safe !== undefined)
+    ? args.map((a) => (typeof a === 'string' ? a : describe(a).safe ?? describe(a).message)).join(' ')
+    : undefined);
   const stackOf = (args: unknown[]) => args.find((a): a is Error => a instanceof Error)?.stack;
-  con.warn = (...args: unknown[]) => { host.diagnostics.record('warning', text(args), stackOf(args)); warn.apply(con, args); };
-  con.error = (...args: unknown[]) => { host.diagnostics.record('error', text(args), stackOf(args)); error.apply(con, args); };
+  con.warn = (...args: unknown[]) => { host.diagnostics.record('warning', text(args), stackOf(args), safeText(args)); warn.apply(con, args); };
+  con.error = (...args: unknown[]) => { host.diagnostics.record('error', text(args), stackOf(args), safeText(args)); error.apply(con, args); };
   return () => {
     win.removeEventListener('error', onError);
     win.removeEventListener('unhandledrejection', onRejection);

@@ -23,7 +23,7 @@ export function own(text: string): Own {
 }
 
 /** What the tag puts on the error it makes. */
-const FIXED = Symbol.for('chemweave.fixedText');
+const FIXED = Symbol.for('chemweave.fixedMessage');
 
 interface WithFixed extends Error {
   [FIXED]?: string;
@@ -44,22 +44,18 @@ export function said(parts: TemplateStringsArray, ...values: readonly unknown[])
   for (let i = 0; i < values.length; i++) {
     const value = text(values[i]);
     message += value + (parts[i + 1] ?? '');
-    fixed += (values[i] instanceof Own || /^\d{1,10}$/.test(value) ? value : '…') + (parts[i + 1] ?? '');
+    // (a number the program itself worked out, a count or a size, says nothing about the person; a name
+    // that is only digits, a date or a sample number, is a string, and goes)
+    fixed += (values[i] instanceof Own || typeof values[i] === 'number' ? value : '…') + (parts[i + 1] ?? '');
   }
   const e: WithFixed = new Error(message);
-  // (nothing is carried when no value was put in, or when none of them said anything)
-  if (fixed !== message) e[FIXED] = fixed;
+  // (nothing is carried when no value was put in, or when none of them said anything. Not an ordinary
+  // property: it is not the error's own text, and it is not for anything that writes an error out)
+  if (fixed !== message) Object.defineProperty(e, FIXED, { value: fixed, enumerable: false, configurable: true });
   return e;
 }
 
 /** The message of a thrown thing with each value put in replaced by "…", when it was thrown with `said`. */
-export function fixedText(reason: unknown): string | undefined {
+export function fixedMessage(reason: unknown): string | undefined {
   return reason instanceof Error ? (reason as WithFixed)[FIXED] : undefined;
-}
-
-/** Carry the fixed form of one error onto another, where an error is caught and thrown on. */
-export function keepFixedText(from: unknown, to: Error): Error {
-  const fixed = fixedText(from);
-  if (fixed !== undefined && to.message === (from as Error).message) (to as WithFixed)[FIXED] = fixed;
-  return to;
 }

@@ -58,6 +58,7 @@ export const LINT_TESTS = [
   'tests/undo-every-command.test.ts',
   'tests/undo-one-step.test.ts',
   'tests/redos-lint.test.ts',
+  'tests/error-text-lint.test.ts',
   'tests/reader-budget-lint.test.ts',
   'tests/frozen-prints.test.ts',
   'tests/menu-shape.test.ts',

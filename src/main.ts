@@ -19863,7 +19863,9 @@ function renderErrorLog(): void {
   $('#errors-count').textContent = n ? String(n) : '';
   if (!diagnostics.entries.length) { body.innerHTML = `<p class="muted">No errors or warnings since ${escapeHtml(stamp(diagnostics.started).slice(11, 16))}.</p>`; return; }
   body.innerHTML = diagnostics.entries.map((e) => {
-    const head = escapeHtml(formatEntry({ ...e, detail: undefined }).slice(11));
+    // (the Error Console shows the whole message, as the log on this computer does: the line a report
+    // would carry instead is left off here)
+    const head = escapeHtml(formatEntry({ ...e, detail: undefined, safe: undefined }).slice(11));
     return e.detail
       ? `<details class="entry ${e.level}"><summary>${head}</summary><pre>${escapeHtml(e.detail)}</pre></details>`
       : `<div class="entry ${e.level}">${head}</div>`;

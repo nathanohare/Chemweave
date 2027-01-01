@@ -4,8 +4,8 @@
 // name is everyday words in small letters. Nothing here is a real person's: the names are placeholders.
 
 import { describe, expect, it } from 'vitest';
-import { said, own, fixedText } from '../src/error-text';
-import { Diagnostics, describe as describeError, errorReport, formatEntry, REPORTED_LINE } from '../src/diagnostics';
+import { said, own, fixedMessage } from '../src/error-text';
+import { Diagnostics, catchErrors, describe as describeError, errorReport, formatEntry, REPORTED_LINE } from '../src/diagnostics';
 import { forReport } from '../src/report-text';
 import { memoryStore } from '../src/keep/store';
 
@@ -16,17 +16,19 @@ describe('an error thrown with a value in it', () => {
   it('reads as before, and carries the same message with the value left out', () => {
     const e = said`${NAME} is damaged.`;
     expect(e.message).toBe('the new figure is damaged.');
-    expect(fixedText(e)).toBe('… is damaged.');
+    expect(fixedMessage(e)).toBe('… is damaged.');
   });
 
-  it('keeps a count, and the words the message chooses itself', () => {
-    expect(fixedText(said`${3} files of ${NAME} ${own('are')} open.`)).toBe('3 files of … are open.');
+  it('keeps a count the program worked out, and the words the message chooses itself', () => {
+    expect(fixedMessage(said`${3} files of ${NAME} ${own('are')} open.`)).toBe('3 files of … are open.');
+    // (a name that is only digits is text, not a count: a date or a sample number goes)
+    expect(fixedMessage(said`${'20260314'} is damaged.`)).toBe('… is damaged.');
   });
 
   it('carries nothing when no value was put in', () => {
-    expect(fixedText(said`The file is damaged.`)).toBeUndefined();
-    expect(fixedText(new Error('The file is damaged.'))).toBeUndefined();
-    expect(fixedText('not an error')).toBeUndefined();
+    expect(fixedMessage(said`The file is damaged.`)).toBeUndefined();
+    expect(fixedMessage(new Error('The file is damaged.'))).toBeUndefined();
+    expect(fixedMessage('not an error')).toBeUndefined();
   });
 });
 
@@ -77,5 +79,47 @@ describe('what a problem report carries', () => {
   it('leaves a message thrown the old way to the cleaning', () => {
     expect(describeError(new Error('Could not open Notes.docx')).safe).toBeUndefined();
     expect(forReport('2027-01-01 10:00:00 ERROR Error: Could not open Notes.docx')).toBe('2027-01-01 10:00:00 ERROR Error: Could not open ….docx');
+  });
+
+  it('carries it from an error written to the console, which is how a caught error is logged', () => {
+    const d = new Diagnostics({ store: memoryStore(), now: () => 0 });
+    const stop = catchErrors(window, { diagnostics: d, show: () => {} });
+    try { console.error('open files:', said`${NAME} is damaged.`); } finally { stop(); }
+    const entry = d.entries[d.entries.length - 1];
+    expect(entry.message).toContain(NAME);
+    expect(forReport(formatEntry(entry))).not.toContain(NAME);
+    expect(forReport(formatEntry(entry))).toContain('open files: Error: … is damaged.');
+  });
+
+  it('carries it for a message of several lines, whose first line is the one a report keeps', () => {
+    const d = new Diagnostics({ store: memoryStore(), now: () => 0 });
+    const entry = d.recordError(said`${NAME} is damaged.\nIt was read as far as line 4.`);
+    const report = forReport(formatEntry(entry));
+    expect(report.split('\n')[0]).toBe('1970-01-01 00:00:00 ERROR Error: … is damaged.');
+    expect(report).not.toContain(NAME);
+  });
+
+  it('takes out a line of its own however a name writes it', () => {
+    const d = new Diagnostics({ store: memoryStore(), now: () => 0 });
+    for (const forged of [
+      `Could not open ${NAME}\n${REPORTED_LINE}The file is damaged.`,
+      `Could not open ${NAME}\n(for a report)     (for a report) The file is damaged.`,
+      `Could not open ${NAME}\n\u00a0(for a report) The file is damaged.`,
+    ]) {
+      const entry = d.record('error', forged);
+      expect(forReport(formatEntry(entry))).not.toContain('The file is damaged.');
+    }
+    // (and in the trace, which the log writes under the message too)
+    const entry = d.record('error', `Could not open ${NAME}`, `${REPORTED_LINE}The file is damaged.`);
+    expect(forReport(formatEntry(entry))).not.toContain('The file is damaged.');
+  });
+
+  it('keeps the form when the same message is counted up, whichever came first', () => {
+    const d = new Diagnostics({ store: memoryStore(), now: () => 0 });
+    const { message, safe } = describeError(said`${NAME} is damaged.`);
+    d.record('error', message);
+    const entry = d.record('error', message, undefined, safe);
+    expect(entry.count).toBe(2);
+    expect(forReport(formatEntry(entry))).not.toContain(NAME);
   });
 });
