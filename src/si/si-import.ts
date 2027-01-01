@@ -148,7 +148,7 @@ const GP_NAME = '(?:experimental\\s+)?procedures?';
 const LONG_LABEL = '[A-Z]\\d{1,2}|\\d{1,2}[a-z]|[IVX]{1,4}[a-d]';
 const GP = rx('^(?:(?:\\d+(?:\\.\\d+)*|S\\d+|[IVX]+)\\.?\\s+)?(?P<head>(?i:(?:general|typical|representative)\\s+' + GP_NAME + ')|GP(?!(?![IVX]{1,4}\\b)[A-Za-z]{2}|C(?!\\s*[:.]|\\s+[–—-]\\s)|C[\\s:.–—-]+(?i:analys[ie]s|chromato|instrument|molecular\\s+weight|(?:data|traces?|curves?|measurements?|conditions?|mals|sec|ri|uv)\\b)))(?P<rest>.*)$', 's');
 // (one of two parts only where nothing but its title, set off, goes on: "General procedure C2 arylation"; none is an amount, "(1.0 mmol scale)")
-const GP_LABEL = rx(`^\\s*[-–—]?\\s*(?:#\\s*)?[([]?(?:(?P<long>${LONG_LABEL})(?=[)\\]]?(?:\\s*[:.,]|\\s[–—-]\\s|\\s(?:for|of)\\s|\\s\\(|\\s*$))|(?!GP)(?P<label>[A-Z]{1,2}|\\d{1,2}(?!(?:[.,]\\d+)?\\s?(?:[mkµμ]?g|[mµμ]?mol|scale)(?![A-Za-z]))|[IVX]{1,4}))[)\\]]?(?=[\\s:.,)\\]–—-]|$)`);
+const GP_LABEL = rx(`^\\s*[-–—]?\\s*(?:#\\s*)?(?:\\(|\\[(?!\\d))?(?:(?P<long>${LONG_LABEL})(?=[)\\]]?(?:\\s*[:.,]|\\s[–—-]\\s|\\s(?:for|of)\\s|\\s\\(|\\s*$))|(?!GP)(?P<label>[A-Z]{1,2}|\\d{1,2}(?!(?:[.,]\\d+)?\\s?(?:[mkµμ]?g|[mµμ]?mol|scale)(?![A-Za-z]))|[IVX]{1,4}))[)\\]]?(?=[\\s:.,)\\]–—-]|$)`);
 const GP_LABEL_INSIDE = rx('\\((?:GP|General\\s+Procedure)\\s*[-–]?\\s*(?P<label>' + LONG_LABEL + '|[A-Z]{1,2}|\\d{1,2}|[IVX]{1,4})\\)', 'i');
 const LEADERS = rx('(?:\\.\\s?){5,}|…{2,}');   // a table of contents' dot leaders
 export { goesOnAsSentence };
@@ -247,7 +247,7 @@ export function gpHeading(textIn: string): [string, string] | null {
   let title = strip(rest, ' :.,–—-');
   title = sub(rx('^(?:for|of)\\s+(?:the\\s+)?', 'i'), '', title);
   if (title) title = title[0].toUpperCase() + title.slice(1);
-  if (search(rx('\\b(?:was|were|is|are|followed|used)\\b', 'i'), title) || /^(?:afforded|affords|gave|gives|furnished|yielded|provided|provides|delivered)\s/.test(strip(rest.replace(/^\s*\([^()]*\)/, ''), ' :.,–—-'))) return null;   // a sentence about a GP
+  if (search(rx('\\b(?:was|were|is|are|followed|used)\\b', 'i'), title) || /^(?:[A-Z]{0,3}\d{0,2}[a-z]?\s)?(?:afforded|affords|gave|gives|furnished|yielded|provided|provides|delivered)\s/.test(strip(rest.replace(/^\s*\([^()]*\)/, ''), ' :.,–—-'))) return null;   // a sentence about a GP
   return [label, title];
 }
 
@@ -2566,7 +2566,7 @@ export function sentences(markup: string): string[] {
 /** A citation of a general procedure by its name. */
 const GP_CITED = rx(`\\b(?:general\\s+${GP_NAME}|GP)\\s*[-–]?\\s*(?:(?:No\\.?|#)\\s*)?[([]?(?P<label>(?:${LONG_LABEL}|[A-Z]{1,2}|\\d{1,2}|[IVX]{1,4})\\b)?`, 'i');
 /** What a number before a unit is: an amount, "1.0 mmol", "1 equiv". */
-const AMOUNT_AFTER = /^(?:[.,]\d+)?\s?(?:[mkµμ]?g|[mµμ]?mol|[mµμ]?L|equiv|eq|h|min|scale|steps?|atm|bar|%|°|Å)(?![A-Za-z])/;
+const AMOUNT_AFTER = /^(?:[.,]\d+)?\s?(?:[mkµμ]?g|[mµμ]?mol|[mµμ]?L|equiv|eq|h|min|scale|steps?|atm|bar)(?![A-Za-z])|^(?:[.,]\d+)?\s?[%°º℃Å]/;
 /** Whether a sentence cites a general procedure. */
 export function citesGp(sentence: string, gp: ImportedGP, onlyOne: boolean): boolean {
   // (a raised number is a reference's: "a reported general procedure²")
@@ -2710,13 +2710,14 @@ export function commonPrefix(values: string[]): string {
 
 /** What a number stands after that is no compound's: "Table 1", "step 2". */
 const NUMBERED = /\b(?:tables?|schemes?|figures?|entry|steps?|refs?\.?|procedures?|GP)\s$/i;
-/** Whether a number between these texts is surely not a compound's: the 2 of "2-methylbiphenyl", "2 mmol", "10:2" or "Table 2". */
-const isOtherNumber = (before: string, after: string): boolean => /^[‐‑–-]\S|^[.,:/]\d/.test(after) || AMOUNT_AFTER.test(after) || /[\d,:/‐‑–-]$/.test(before) || NUMBERED.test(before);
+/** Whether a number between these texts can only be a compound's: a word of its own before a bracket, a stop or a small word, "gave 2 as", "biaryl 2 (45 mg)". In "25 °C", "1 : 3", "H_{2}", "2-methyl" or "2 drops" it is left as printed. */
+const isOwnNumber = (before: string, after: string): boolean => /(?:^|[\s(])$/.test(before) && !NUMBERED.test(before)
+  && /^(?:$|[.,;)](?:[\s.,;)]|$)|\s\(|\s(?:was|were|is|has|had|as|in|after|with|from|and|by|using|according|following|via|on|upon)(?![A-Za-z]))/.test(after);
 
 /** A name for a blank of the template, and whether it is one the program fills. */
 function blankName(before: string, after: string, vals: string[], comps: ImportedCompound[], used: Set<string>): [string, boolean] {
   const stripped = vals.map((v) => strip(v.replace(/\*\*/g, '')));
-  if (stripped.every((s, i) => s === comps[i].cid) && (!stripped.some((s) => /^\d+$/.test(s)) || vals.every((v) => v.startsWith('**')) || !isOtherNumber(before, after))) return ['product', true];
+  if (stripped.every((s, i) => s === comps[i].cid) && (!stripped.some((s) => /^\d+$/.test(s)) || vals.every((v) => v.startsWith('**')) || isOwnNumber(before, after))) return ['product', true];
   const yields = comps.map((c) => String(c.values.yield?.percent ?? ''));
   if ((stripped.every((s, i) => yields[i] && (s === `${yields[i]}%` || s === yields[i])) && stripped.every((s) => s.endsWith('%')))
     || (stripped.every((s, i) => yields[i] && s === yields[i]) && after.startsWith('%'))) return ['yield', true];
@@ -2732,8 +2733,8 @@ function blankName(before: string, after: string, vals: string[], comps: Importe
 }
 
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
-/** Said of compounds that cite a procedure after other steps: its sentence would stand first, and turn the order of the steps round. */
-const CITED_LATER = (name: string, ids: string): string => `${ids} ${ids.includes(',') ? 'cite' : 'cites'} ${name} after other steps: the text is kept as printed and not linked to it.`;
+/** Said of compounds that cite a procedure after other sentences: its own would stand first, and turn the order of the steps round. */
+const CITED_LATER = (name: string, ids: string): string => `${ids} ${ids.includes(',') ? 'cite' : 'cites'} ${name} after other sentences: the text is kept as printed and not linked to it.`;
 const TOO_DIFFERENT = (name: string): string => `The compounds made by ${name} cite it in sentences too different to share one compound sentence: they keep their own text and are not linked to it.`;
 
 /** Find each compound's sentence citing a general procedure, work out the GP's compound sentence from them, and link the compounds whose sentence fits it. */
@@ -2745,8 +2746,8 @@ export function linkGeneralProcedures(plan: ImportPlan): void {
       if (c.gp_key) continue;
       const own = sentences(c.procedure), at = own.findIndex((s) => citesGp(s, gp, onlyOne));
       if (at < 0) continue;
-      // (a step says what was done: "The title compound is known." and "CAS: 108-88-3." are none; another procedure is one)
-      if (own.slice(0, at).some((s) => /\b(?:was|were)\b/.test(s) || plan.gps.some((g) => citesGp(s, g, false)))) later.push(c);
+      // (what stands before it can be a step in any words, "We reduced nitrobenzene with iron.")
+      if (at > 0) later.push(c);
       else users.push([c, own[at]]);
     }
     for (const c of later) citedLater.set(c, citedLater.get(c) ?? gp.name);
@@ -2756,9 +2757,9 @@ export function linkGeneralProcedures(plan: ImportPlan): void {
     const comps = users.map(([c]) => c);
     if (users.length === 1) {
       const cid = comps[0].cid, named = gpPlaceholder(texts[0], gp);
-      // (no number that is surely another's: isOtherNumber)
+      // (a number only where it can be no other's: isOwnNumber)
       const at = [...finditer(rx(`\\*\\*${escapeRe(cid)}\\*\\*|${escapeRe(cid)}(?![\\w′'])`, '', notFollowing(WORD_POINT)), named)]
-        .filter((m) => m[0].startsWith('**') || !/^\d+$/.test(cid) || !isOtherNumber(named.slice(0, m.index), named.slice(m.end)));
+        .filter((m) => m[0].startsWith('**') || !/^\d+$/.test(cid) || isOwnNumber(named.slice(0, m.index), named.slice(m.end)));
       const own = at.find((m) => m[0].startsWith('**')) ?? at[0];
       gp.sentence = own ? `${named.slice(0, own.index)}{product}${named.slice(own.end)}` : named;
       link(comps[0], gp, texts[0], {});
