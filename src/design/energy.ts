@@ -1885,32 +1885,37 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
       const NOWHERE = { x: 0, y: 0 };
       const took = new Map<(typeof pairs)[number], { got: Shape[]; by: Vec }>();
       // (each stored pair's brackets still at their places)
+      const claimedBy = new Map<number, (typeof pairs)[number]>();
       for (const p of pairs) {
         const got: Shape[] = [];
         for (const o of p.stored) {
           const sh = drawnBrackets.find((s) => !atPlace.has(s.id) && sameAs(s, o, p.off, NOWHERE));
-          if (sh) { got.push(sh); atPlace.set(sh.id, p.q); }
+          if (sh) { got.push(sh); atPlace.set(sh.id, p.q); claimedBy.set(sh.id, p); }
         }
         took.set(p, { got, by: NOWHERE });
       }
-      // (then a pair nudged by hand, or left behind by an atom moved inside it: the nearest drawn pair
-      //  that is still free, within half a bond length and moved as one, is this species' own. The pairs
-      //  still where the drawing put them are taken first, so none of them is taken for another species')
+      // (then a pair nudged by hand, or left behind by an atom moved inside it: a drawn pair that is
+      //  still free, within half a bond length of where this species' is and moved as one, is its own.
+      //  The pairs still where the drawing put them are taken first, so none of those is taken for
+      //  another species', and the nearest of what is left is taken first, whichever species wants it)
       const NUDGE = 0.5 * L;
-      for (const p of pairs) {
-        if (took.get(p)!.got.length === p.stored.length) continue;
-        for (const sh of atPlace.keys()) if (took.get(p)!.got.some((s) => s.id === sh)) atPlace.delete(sh);
-        const first = p.stored[0];
-        const ways = drawnBrackets.filter((s) => !atPlace.has(s.id)).map((s) => ({ x: s.x1 - first.x1 - p.off.x, y: s.y1 - first.y1 - p.off.y }))
-          .filter((by) => Math.hypot(by.x, by.y) <= NUDGE).sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y));
-        for (const by of ways) {
-          const got = p.stored.map((o) => drawnBrackets.find((s) => !atPlace.has(s.id) && sameAs(s, o, p.off, by)));
-          if (!got.every((s): s is Shape => !!s) || new Set(got.map((s) => s!.id)).size !== got.length) continue;
-          for (const sh of got) atPlace.set(sh!.id, p.q);
-          took.set(p, { got: got as Shape[], by });
-          break;
-        }
-        if (!took.get(p)!.got.length) for (const o of p.stored) { const sh = drawnBrackets.find((s) => !atPlace.has(s.id) && sameAs(s, o, p.off, NOWHERE)); if (sh) { took.get(p)!.got.push(sh); atPlace.set(sh.id, p.q); } }
+      const wants = pairs.filter((p) => took.get(p)!.got.length !== p.stored.length);
+      const mine = new Map(wants.map((p) => [p, new Set(took.get(p)!.got.map((s) => s.id))]));
+      const ways = wants.flatMap((p) => {
+        const free = drawnBrackets.filter((s) => !claimedBy.has(s.id) || mine.get(p)!.has(s.id)), first = p.stored[0];
+        return free.map((s) => ({ x: s.x1 - first.x1 - p.off.x, y: s.y1 - first.y1 - p.off.y })).flatMap((by) => {
+          const far = Math.hypot(by.x, by.y);
+          if (far > NUDGE) return [];
+          const got = p.stored.map((o) => free.find((s) => sameAs(s, o, p.off, by)));
+          return got.every((s): s is Shape => !!s) && new Set(got.map((s) => s!.id)).size === got.length ? [{ p, by, got: got as Shape[], far }] : [];
+        });
+      }).sort((a, b) => a.far - b.far);
+      const settled = new Set<(typeof pairs)[number]>();
+      for (const { p, by, got } of ways) {
+        if (settled.has(p) || got.some((s) => claimedBy.has(s.id) && claimedBy.get(s.id) !== p)) continue;
+        for (const sh of got) { atPlace.set(sh.id, p.q); claimedBy.set(sh.id, p); }
+        took.set(p, { got, by });
+        settled.add(p);
       }
       for (const p of pairs) {
         const { got, by } = took.get(p)!;

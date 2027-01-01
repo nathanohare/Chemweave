@@ -518,10 +518,12 @@ export async function stillMeans(doc: Doc, turn: PerspectiveTurn, host: Perspect
   // (with the atoms the turn added to each structure: a crowded centre's hydrogen, drawn wedged
   // when no bond could carry its wedge, is what says the centre's configuration now)
   const after = await Promise.all(turn.pieces.map((p) => host.smiles(toMolfile(doc, structuresOf(doc, p.ids).flat()).molblock).catch(() => null)));
-  // (a structure the engine couldn't read, before or after, says nothing either way: that is "can't tell", not "the same")
-  if (before.some((s, i) => !s || !after[i])) return null;
-  const same = await Promise.all(before.map((s, i) => sameCompound(s!, after[i]!, host.smiles)));
-  return same.every(Boolean);
+  // (a structure the engine couldn't read, before or after, says nothing either way: that is "can't tell",
+  //  not "the same". One of the others that did change still says no, so a turn that changed one is undone)
+  const read = before.flatMap((s, i) => (s && after[i] ? [[s, after[i]!] as const] : []));
+  const same = await Promise.all(read.map(([s, a]) => sameCompound(s, a, host.smiles)));
+  if (!same.every(Boolean)) return false;
+  return read.length === before.length ? true : null;
 }
 
 /** Whether two SMILES the engine wrote of drawings are of one compound, its stereochemistry included. */

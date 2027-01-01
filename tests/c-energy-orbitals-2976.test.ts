@@ -1,9 +1,13 @@
 // @vitest-environment jsdom
 //
 // The group of findings on coordinators #2976: a π orbital's coefficient numbers keep off the
-// blended surfaces that are drawn, its own and another orbital's, and the guide says how large a
-// ring "Place charges outside rings" counts. Every drawing is built here; no chemistry value is
-// asserted, only where things are on the page.
+// blended surfaces that are drawn, its own and another orbital's, which side of a structure a lobe
+// is on, what a turn still means, the repeat brackets of structures laid over each other, and how
+// large a ring "Place charges outside rings" counts. Every drawing is built here.
+//
+// CH3-[CH2]4-CH3 is hexane, C6H14 (PubChem CID 8058); with six CH2 it is octane, C8H18 (CID 356).
+// Apart from those two formulas, nothing here is a chemistry value: the tests are about where
+// things sit on the page.
 
 import { readFileSync } from 'node:fs';
 import { ENERGY_DEFAULTS, plotFromBox, putEnergy, type EnergyData } from '../src/design/energy';
@@ -18,7 +22,6 @@ import { DiagramPane } from '../src/ui/diagram-pane';
 import { plainMeasure } from '../src/chem/reaction';
 import { addPi, build, drawnOrder, editorOn, pick, piParts, shapesOf, sixRing, turn } from './orbital-kit';
 import { clearCoefs, stackOf } from '../src/chem/pi-orbitals';
-import { inFrontOf } from '../src/chem/lobe-side';
 import { restack } from '../src/editor/stacking';
 import { sheetTurn, stillMeans, type PerspectiveHost } from '../src/editor/perspective';
 import { sheetOutlines } from '../src/chem/pi-labels';
@@ -34,7 +37,7 @@ const surfacesOn = (doc: Doc) => piParts(doc).filter((s) => s.orb!.pi?.sheet !==
 const numbersOn = (doc: Doc, polys: { x: number; y: number }[][]) =>
   piParts(doc).filter((s) => s.orb!.pi?.mark && s.text).map((s) => polys.some((p) => inPolygon(shapeCentre(s), p)));
 
-/** Two butadienes side by side, the second one `dy` points below the first. */
+/** Two butadienes, the second one four bond lengths to the left of the first and `dy` points down the page from it. */
 function twoChains(dy: number) {
   const made = build(Array.from({ length: 8 }, () => ({})), [[0, 1, 2], [1, 2, 1], [2, 3, 2], [4, 5, 2], [5, 6, 1], [6, 7, 2]]);
   const { doc, atoms } = made;
@@ -83,28 +86,47 @@ describe('a coefficient number and a blended surface', () => {
 describe('Settings ▸ Structure Drawing ▸ Place charges outside rings, on a large ring', () => {
   afterEach(() => { chargePrefs.outside = false; });
 
-  /** A ring of `n` carbons with an N⁺ on it that has a methyl straight out: where the charge's middle goes, and the ring. */
+  /**
+   * A ring of one N⁺ and `n` − 1 carbons, the N at the bottom with a methyl straight down and a
+   * double bond in the ring, as an N-methylpyridinium is drawn: where the middle of its sign goes,
+   * and the ring the sign is meant to stay out of.
+   */
   const ringCharge = (n: number) => {
     const doc = new Doc(), L = 14.4, R = L / (2 * Math.sin(Math.PI / n));
     const ids = doc.edit('Build', () => {
       const at = Array.from({ length: n }, (_, i) => fromAngle((90 + (i * 360) / n) * DEG, R));
       const ring = at.map((p, i) => doc.addAtom(p.x, p.y, i ? 6 : 7, i ? {} : { charge: 1 }).id);
-      ring.forEach((id, i) => doc.addBond(id, ring[(i + 1) % n], 1));
+      ring.forEach((id, i) => doc.addBond(id, ring[(i + 1) % n], i % 2 || i === n - 1 ? 1 : 2));
       const m = fromAngle(90 * DEG, L);
       doc.addBond(ring[0], doc.addAtom(at[0].x + m.x, at[0].y + m.y).id, 1);
       return ring;
     });
     const a = doc.atoms.get(ids[0])!, bonds = labelBonds(doc, a);
-    const lay = layoutLabel(labelSpec(7, null, 1, 0, 4, bonds.length)!, bonds, 10, (t, s) => arialWidth(t, s));
+    // (its bonds come to four, so the nitrogen carries no hydrogen: the label is N⁺ alone)
+    expect(doc.valenceSum(a.id)).toBe(4);
+    const lay = layoutLabel(labelSpec(7, null, 1, 0, doc.valenceSum(a.id), bonds.length)!, bonds, 10, (t, s) => arialWidth(t, s));
     const run = lay.runs[lay.charge!], m = { x: run.dx + arialWidth(run.text, run.size) / 2, y: run.dy - 0.35 * run.size };
     return { at: { x: a.x + m.x, y: a.y + m.y }, ring: ids.map((id) => doc.atoms.get(id)!) };
   };
 
-  it('counts rings of up to eight atoms, and the guide says so', () => {
+  /** Whether the charge sits inside the ring, with the setting on and with it off. */
+  const inside = (n: number) => {
     chargePrefs.outside = true;
-    for (const n of [6, 7, 8]) { const { at, ring } = ringCharge(n); expect(inPolygon(at, ring), `ring of ${n}`).toBe(false); }
+    const on = ringCharge(n);
+    chargePrefs.outside = false;
+    const off = ringCharge(n);
+    return { on: inPolygon(on.at, on.ring), off: inPolygon(off.at, off.ring), same: on.at.x === off.at.x && on.at.y === off.at.y };
+  };
+
+  it('counts rings of up to eight atoms, and the guide says so', () => {
+    // (rings the setting works on: the charge would be inside without it and is outside with it)
+    for (const n of [7, 8]) expect(inside(n), `ring of ${n}`).toMatchObject({ on: false, off: true });
+    // (a six-ring leaves the charge outside either way, as there is room for it below the N)
+    expect(inside(6).on).toBe(false);
+    // (past eight the setting does nothing at all: the charge is where it would be without it)
+    for (const n of [9, 12]) expect(inside(n).same, `ring of ${n}`).toBe(true);
     const guide = readFileSync('docs/guide/drawing.md', 'utf8');
-    expect(guide).toContain('It counts rings of up to eight atoms');
+    expect(guide).toContain('applies to rings of up to eight atoms');
   });
 });
 
@@ -118,12 +140,19 @@ describe('which side of its structure a lobe is on', () => {
       for (const id of atoms) doc.updateAtom(id, { stack: 100 });
       shapesOf(doc, ids).forEach((s, i) => doc.updateShape(s.id, { stack: i % 2 ? 150 : 50 }));
     });
-    const order = drawnOrder(doc), structure = order.indexOf('structure');
-    const top = stackOf(doc, atoms[0]);
-    expect(top).toBe(100);
-    for (const s of shapesOf(doc, ids)) {
-      expect(order.indexOf(`s${s.id}`) > structure, `shape ${s.id}`).toBe(inFrontOf(s.stack, top, s.orb));
-    }
+    expect(stackOf(doc, atoms[0])).toBe(100);
+    /** Whether each part is drawn over the structure, by the place it was given. */
+    const drawnOver = () => {
+      const order = drawnOrder(doc), structure = order.indexOf('structure');
+      return shapesOf(doc, ids).map((s) => `${s.stack}${order.indexOf(`s${s.id}`) > structure ? '+' : '-'}`);
+    };
+    // (150 is over the structure's 100 and 50 is under it, whichever way each lobe faces)
+    expect(new Set(drawnOver())).toEqual(new Set(['150+', '50-']));
+    // (and a part with no place of its own goes by the side it faces)
+    doc.edit('Let go', () => { for (const s of shapesOf(doc, ids)) doc.updateShape(s.id, { stack: undefined }); });
+    const order = drawnOver().map((t, i) => `${shapesOf(doc, ids)[i].orb!.front ? 'F' : 'B'}${t.slice(-1)}`);
+    expect(order.filter((t) => t.startsWith('F')).every((t) => t.endsWith('+'))).toBe(true);
+    expect(order.filter((t) => t.startsWith('B')).every((t) => t.endsWith('-'))).toBe(true);
   });
 
   it('keeps the lobes of a re-ordered structure over it when it is bonded to one higher in the stack', () => {
@@ -140,18 +169,18 @@ describe('which side of its structure a lobe is on', () => {
     };
     expect(sides()).toEqual(['B-', 'B-', 'F+', 'F+']);
     doc.edit('Bond', () => { doc.addBond(atoms[1], atoms[2], 1); });
-    // (the two structures keep the places they were given, and every lobe toward the reader is still drawn over them)
-    expect(sides().filter((s) => s.startsWith('F'))).not.toContain('F-');
+    // (the two structures keep the places they were given: every lobe toward the reader is drawn over
+    //  them and every lobe away from the reader behind them, on both halves)
+    expect(sides()).toEqual(['B-', 'B-', 'B-', 'B-', 'F+', 'F+', 'F+', 'F+']);
   });
 });
 
 describe('whether a turn still means the same compound', () => {
-  /** An ethanol, enough for the engine to be asked about. */
+  /** A chain of two carbons and an oxygen, enough of a structure for the engine to be asked about. */
   const oneStructure = () => {
     const doc = new Doc(), L = 14.4;
     doc.edit('Build', () => {
       const a = doc.addAtom(0, 0), b = doc.addAtom(L, 0), o = doc.addAtom(2 * L, 0, 8);
-      doc.updateAtom(o.id, { label: 'O' });
       doc.addBond(a.id, b.id);
       doc.addBond(b.id, o.id);
     });
@@ -164,6 +193,21 @@ describe('whether a turn still means the same compound', () => {
     const turn = sheetTurn(doc, [...doc.atoms.keys()]);
     turn.before = Promise.resolve(['CCO']);
     expect(await stillMeans(doc, turn, host)).toBe(null);
+  });
+
+  it('still says no when one structure changed and another couldn’t be read', async () => {
+    const doc = oneStructure(), L = 14.4;
+    // (a second structure, well away from the first)
+    doc.edit('Build', () => { const a = doc.addAtom(10 * L, 5 * L), b = doc.addAtom(11 * L, 5 * L); doc.addBond(a.id, b.id); });
+    // (the engine reads the second one as another compound after the turn, and can't read the first at all)
+    let asked = 0;
+    // (the drawing as it is now: nothing for the first structure, another compound for the second, and
+    //  every reading after that one of its own, so the two are not one compound however they are read)
+    const host: PerspectiveHost = { pose: () => Promise.reject(new Error('unused')), smiles: async () => { asked += 1; return asked === 1 ? null : asked === 2 ? 'C=C' : `read ${asked}`; } };
+    const turn = sheetTurn(doc, [...doc.atoms.keys()]);
+    expect(turn.pieces).toHaveLength(2);
+    turn.before = Promise.resolve([null, 'CC']);
+    expect(await stillMeans(doc, turn, host)).toBe(false);
   });
 
   it('can’t tell when it couldn’t read the drawing before the turn either', async () => {
@@ -192,14 +236,14 @@ describe('repeat brackets on an energy diagram saved with one structure over the
   };
 
   /** A diagram of two pathways, each with a bracketed chain at its transition state, one laid over the other. */
-  const diagram = (tall: number, second: number) => {
-    const data: EnergyData = { ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', w: 260, h: 150, paths: ['4', '6'].map((n, i) => ({ name: `P${i}`, color: '#000000', points: [{ label: 'SM', g: 0 }, { label: 'TS', g: 12, drawn: chain(n, i ? second : tall) }, { label: 'P', g: -5 - i }] })) };
+  const diagram = (tall: number, second: number, over = L) => {
+    const data: EnergyData = { ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', w: 260, h: 150, paths: ['4', '6'].map((n, i) => ({ name: `P${i}`, color: '#000000', points: [{ label: 'SM', g: 0 }, { label: 'Int', g: 12, drawn: chain(n, i ? second : tall) }, { label: 'P', g: -5 - i }] })) };
     const doc = new Doc();
     let id = 0;
     doc.edit('Energy', () => { id = putEnergy(doc, POINTS, data, { x: 100, y: 100 }); });
     doc.edit('Move', () => {
       const [first, second2] = doc.shapes.get(id)!.frame!.speciesAtoms!, y = (ids: number[]) => doc.atoms.get(ids[0])!.y;
-      const dy = y(first) - L - y(second2);
+      const dy = y(first) - over - y(second2);
       for (const s of [...doc.shapes.values()].filter((s2) => s2.kind === 'bracket' && Math.abs((s2.y1 + s2.y2) / 2 - y(second2)) < 1)) doc.updateShape(s.id, { y1: s.y1 + dy, y2: s.y2 + dy });
       doc.moveAtoms(second2, 0, dy);
     });
@@ -215,6 +259,16 @@ describe('repeat brackets on an energy diagram saved with one structure over the
   const formulas = async (doc: Doc, id: number) => (await Promise.all(doc.shapes.get(id)!.energy!.paths.map((p) => { const d = new Doc(); d.restoreContents(structuredClone(p.points[1].drawn!)); return structures(d); }))).map((x) => x[0].formula);
   const held = (doc: Doc) => repeatGroups(doc).map((g) => `${g.label.repeat}: ${g.inner.length}`).sort();
   const shift = (doc: Doc, s: Shape, by: number) => doc.updateShape(s.id, { x1: s.x1 + by, x2: s.x2 + by });
+
+  it('gives a nudged pair to the species whose it is, not to one whose brackets were deleted', async () => {
+    const { doc, id, again } = diagram(17, 17, 3);
+    doc.edit('Delete the first one’s brackets', () => { const g = repeatGroups(doc).find((x) => x.text === '4')!; doc.removeShape(g.label.id); doc.removeShape(g.other.id); });
+    doc.edit('Nudge the other pair', () => { const g = repeatGroups(doc).find((x) => x.text === '6')!; for (const sh of [g.label, g.other]) shift(doc, sh, 2); });
+    again();
+    // (the first species has no brackets left and is the plain chain; the second keeps its own count)
+    expect(await formulas(doc, id)).toEqual(['C3H8', 'C8H18']);
+    expect(held(doc)).toEqual(['6: 1']);
+  });
 
   for (const [tall, second] of [[17, 17], [17, 6], [6, 17]] as const) for (const which of ['4', '6']) for (const how of ['the brackets', 'the whole structure', 'an atom inside them'] as const) {
     it(`keeps both counts when ${how} of ${which} is moved two points by hand (brackets ${tall} and ${second} points tall)`, async () => {

@@ -9,7 +9,7 @@ import type { Doc, Shape } from '../model';
 import { minOf } from '../io/min-max';
 import { INK_STACK, isInk } from '../design/ink';
 import { shapeOrder } from '../objects';
-import { inFrontOf, topStack } from '../chem/lobe-side';
+import { inFrontOf, placeUnder, topStack } from '../chem/lobe-side';
 import type { Selection } from './arrange';
 
 export type StackKind = 'shape' | 'structure' | 'arrow' | 'caption';
@@ -67,11 +67,11 @@ function stackUnits(doc: Doc): StackUnit[] {
   // (an orbital's lobe is behind its structure or, where it is nearer the reader, in front of it, unless it was put in another place by hand)
   // (against the place of the atom it is on, not the structure's highest: two structures with places of
   //  their own that are bonded together keep them, and a lobe stays on the side of its own half)
-  const placeUnder = (s: Shape, frag: number): number | undefined => {
+  const under = (s: Shape, frag: number): number | undefined => {
     const id = s.ring?.length ? s.ring[0] : s.pin?.ref[0];
-    return (id === undefined ? undefined : doc.atoms.get(id)?.stack) ?? placeOf(frag);
+    return placeUnder(id === undefined ? undefined : doc.atoms.get(id), placeOf(frag));
   };
-  const over = (s: Shape, frag: number): boolean => inFrontOf(s.stack, s.stack === undefined ? undefined : placeUnder(s, frag), s.orb);
+  const over = (s: Shape, frag: number): boolean => inFrontOf(s.stack, s.stack === undefined ? undefined : under(s, frag), s.orb);
   for (const s of order) {
     const at = s.ring?.length ? fragOf.get(s.ring[0]) : s.pin?.ref.length ? fragOf.get(s.pin.ref[0]) : undefined;
     if (at === undefined) continue;

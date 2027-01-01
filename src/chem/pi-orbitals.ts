@@ -21,10 +21,10 @@ import { newGroupNumber } from '../group-numbers';
 import { atomNormal, facingBond, inPerspective, outOfFrame } from './atom-frame';
 import type { ParameterSet } from './huckel';
 import { lobeAlong, lobeLength, lobeStart } from './lobe-3d';
-import { inFrontOf, topStack } from './lobe-side';
+import { inFrontOf, placeUnder, topStack } from './lobe-side';
 import { angleOfDir, coversLabel, facingViewer, isUpper, labelGap, LOBE_PAINT, lobeByHand, lobeLine, lobeStyle, NEARER, newOrbitalId, offLabels, PHASE_COLOURS, phase, phaseInks, pinIn3d, shapeCentre, VEIL, sharedLook, type OrbitalLook, type OrbitalStyle } from './orbitals';
 import type { V3 } from './perspective';
-import { coefBox, coefShape, coefText, markText, movedByHand, placeCoefs, putThere, sheetOutlines, type CoefLabel } from './pi-labels';
+import { coefBox, coefShape, coefText, markText, movedByHand, placeCoefs, putThere, sheetOutlines, showsSheet, type CoefLabel } from './pi-labels';
 import { MOST_SHEETS, piSurface, surfaceCovers, type SurfaceAtom, SHEET_EDGES } from './pi-surface';
 import { bondKey, piSystems, solvePi, type PiSettings, type PiSolution, type PiSystem } from './pi-system';
 import { makePin, shapeAxis } from './pins';
@@ -561,7 +561,7 @@ function put(doc: Doc, m: Made, was: Shape[] = [], repaint: { paint?: boolean; c
   // the place in the stack each was given (a file gives every object one) says which side of the structure it is on: the parts
   // behind it take the places behind it, each side in order of depth. Once one changes sides, all of them leave their places
   const side = (o: OrbitalTag | undefined) => `${!!o?.front}${!!o?.behind}`, mine = (p: Part) => there.get(lobe(p.shape, p.atom)), given = slots.some((s) => s.stack !== undefined);
-  const base = given ? stackOf(doc, m.atoms[0]) : undefined, over = (stack: number | undefined, p: Part) => inFrontOf(stack, base, p.shape.orb), above = (p: Part) => { const s = mine(p); return over(s && (shows(s) || !shows(p.shape)) ? s.stack : undefined, p); };
+  const base = given ? stackOf(doc, m.atoms[0]) : undefined, over = (stack: number | undefined, p: Part) => inFrontOf(stack, placeUnder(doc.atoms.get(p.atom), base), p.shape.orb), above = (p: Part) => { const s = mine(p); return over(s && (shows(s) || !shows(p.shape)) ? s.stack : undefined, p); };
   const wanted = given ? [...parts.filter((p) => !above(p)), ...parts.filter(above)] : parts;
   const restack = given && wanted.some((p, i) => shows(p.shape) && ((!!mine(p) && shows(mine(p)!) && side(mine(p)!.orb) !== side(p.shape.orb)) || (i < slots.length && over(slots[i].stack, p) !== above(p))));
   const ids: number[] = [], topmost = slots[slots.length - 1]?.stack;
@@ -691,8 +691,8 @@ export function clearCoefs(doc: Doc, parts: Shape[]): void {
   const marks = parts.filter((s) => isPiPart(s) && isMark(s) && markText(s) && s.pin && doc.atoms.has(s.pin.ref[0])), lobes = parts.filter((s) => isPiPart(s) && isLobe(s));
   if (!marks.length) return;
   const atoms = [...new Set(lobes.flatMap((s) => (s.pin && doc.atoms.has(s.pin.ref[0]) ? [s.pin.ref[0]] : [])))];
-  // (the orbital's own blended surface counts too, as it does when the numbers are first placed)
-  const sheets = parts.filter((s) => isPiPart(s) && s.orb!.pi?.sheet !== undefined && !s.hidden && (s.filled || s.lineWidth !== 0)).flatMap(sheetOutlines);
+  // (the orbital's own blended surface counts too, the same silhouette as when the numbers are first placed)
+  const sheets = parts.filter((s) => isPiPart(s) && showsSheet(s)).flatMap(sheetOutlines);
   const at = placeCoefs(doc, marks.map((s) => { const a = doc.atoms.get(s.pin!.ref[0])!, c = shapeCentre(s); return { atom: a.id, shape: s, was: { x: c.x - a.x, y: c.y - a.y }, fixed: movedByHand(s) }; }), atoms, seenLobes(lobes.map((s) => ({ atom: s.pin?.ref[0], shape: s }))), sheets, parts[0].orb!.id);
   marks.forEach((s, i) => {
     const c = shapeCentre(s), x = at[i].x - c.x, y = at[i].y - c.y;
