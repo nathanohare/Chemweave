@@ -6,7 +6,8 @@ import { copyCrossing, Doc, type TextRun } from '../model';
 import type { Measure } from '../editor/arrange';
 import { newArrowSizes } from '../style';
 import { isAxial, readChair, type ChairRing } from './chair-energy';
-import { facesOf, stepRing, viewNow, viewRingOf, type ViewRing } from './ring-views';
+import { facesOf, viewNow, viewRingOf, type ViewRing } from './ring-views';
+import { redrawRing } from './ring-step';
 
 /** Do these ring atoms run clockwise on the page? */
 const clockwise = (doc: Doc, ring: readonly number[]): boolean => ring.reduce((s, id, i) => { const p = doc.atoms.get(id)!, q = doc.atoms.get(ring[(i + 1) % 6])!; return s + p.x * q.y - q.x * p.y; }, 0) >= 0;
@@ -36,7 +37,7 @@ export function structureAsChair(doc: Doc, r: ChairRing, chair: number): Doc | n
   out.edit('Chair', () => {
     // from the flat ring, with every group's face as it was read: a chair drawn by hand, or one of two like
     // groups on a carbon, need not say it, and cis or trans may be what the reader said
-    if (viewNow(out, vr).view !== 'flat') stepRing(out, vr, 'flat');
+    if (viewNow(out, vr).view !== 'flat') redrawRing(out, vr, 'flat');
     const flat = ringIn(out, r.atoms) ?? vr, faces = facesOf(out, flat), sense = clockwise(out, r.atoms) ? 1 : -1, way = clockwise(out, flat.ring) ? 1 : -1;
     for (const g of r.groups) {
       const s = flat.subs.find((x) => x.first === g.id), face = (g.up ? 1 : -1) * sense;
@@ -46,9 +47,9 @@ export function structureAsChair(doc: Doc, r: ChairRing, chair: number): Doc | n
       if (b.a1 === g.id && /wedge/i.test(b.display)) continue;
       out.updateBond(s.bond, { a1: g.at, a2: g.id, display: face > 0 ? 'wedge' : 'hashWedge' });
     }
-    stepRing(out, flat, 'chair');
+    redrawRing(out, flat, 'chair');
     ok = isDrawnAs(out, r, chair);
-    if (!ok) { stepRing(out, ringIn(out, r.atoms) ?? flat, 'flip'); ok = isDrawnAs(out, r, chair); }
+    if (!ok) { redrawRing(out, ringIn(out, r.atoms) ?? flat, 'flip'); ok = isDrawnAs(out, r, chair); }
   });
   return ok ? out : null;
 }
