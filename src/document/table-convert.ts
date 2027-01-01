@@ -357,6 +357,7 @@ function tableParas(t: DocText, tab: TableData, sep: Separator, N: ParaStyle, /*
         continue;
       }
       // (a separator added between cells: the look of the text before it, not its marks)
+      const lead = first;
       if (!first) line.push({ ...(line.length ? rt.lookOnly(rt.styleOf(line[line.length - 1])) : {}), text: ch });
       first = false;
       ps.forEach((p, i) => {
@@ -365,8 +366,8 @@ function tableParas(t: DocText, tab: TableData, sep: Separator, N: ParaStyle, /*
         // (a cell after the first goes on in the paragraph of the one before: its first paragraph's bookmarks go there)
         const [head, ...more] = p.paras;
         const last = lineParas[lineParas.length - 1];
-        // (a line after a line break goes on in the row's paragraph, so it looks as that does: its list, alignment, indents)
-        if (i > 0 && last && head?.soft) {
+        // (a line after a line break goes on in the row's paragraph, so it looks as that does: its list, alignment, indents; one of the first cell has its own look, as that paragraph is that cell's)
+        if (i > 0 && last && head?.soft && !lead) {
           lineParas.push(cleanPara({ ...last, soft: true, cont: last.list ? true : undefined, startAt: undefined, restart: undefined, marks: head.marks }));
           pushAll(lineParas, more);
         } else if (i > 0 || !last) pushAll(lineParas, p.paras);

@@ -259,7 +259,7 @@ const RESTORE: Record<string, Restore> = {
       putBack(order, cid, (x) => x, e.info, at);
       await orBack(p, [[join(folder, item), dest]], () => p.saveOrder(k, order));
     } else {
-      const order = s.items.map((x) => x.id).filter((x) => x !== cid);
+      const order = p.orderOf(s).filter((x) => x !== cid);
       if (pageGone) order.push(cid); else putBack(order, cid, (x) => x, e.info, at);
       await orBack(p, [[join(folder, item), dest]], () => p.saveOrder(s, order));
     }
@@ -295,7 +295,7 @@ const RESTORE: Record<string, Restore> = {
     for (const n of moving) if (await p.folder.exists(join(base, n))) throw new SiProjectError(`Can't restore: ${n} is already there.`);
     const data = await readTrashedJson(p, join(back ? base : folder, item, SCHEME_FILE));
     const kid = str(data.id) || str(e.info.scheme_id) || item.split('_')[0];
-    const order = s.items.map((x) => x.id).filter((x) => back || x !== kid);
+    const order = p.orderOf(s).filter((x) => back || x !== kid);
     const at = indexOf(e.info);
     if (!back) putBack(order, kid, (x) => x, e.info, at);
     // (the compounds of a page that is back go where they were among those that stayed: their numbers go by that order)
