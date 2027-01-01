@@ -241,7 +241,10 @@ function leastChanged(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: Nod
   const doubles = [...A.bonds.keys()].filter((k) => double(A, k));
   const exchanged = (c: ReturnType<typeof changes>) => c.broken.length > 1 && c.made.length > 0 && c.all === c.bonds && c.broken.every((k) => double(A, k)) && c.made.every((k) => double(B, k));
   const metathesis = !isomers && doubles.length > 1 && !exchanged(first) && first.broken.some((k) => carbons(A.bonds.get(k)!)) && first.made.some((k) => carbons(B.bonds.get(k)!));
-  if (!first.several && !rearranged && !metathesis) return own;
+  // (two bonds or more broken and as many made with no C–C bond among them, a methanol's oxygen taken for the epoxide's it opens:
+  // another pairing counts only if it changes fewer bonds)
+  const swapped = !first.several && first.cc === 0 && first.broken.length > 1 && first.made.length > 1;
+  if (!first.several && !rearranged && !metathesis && !swapped) return own;
   const without = (sc: MScene, ...keys: string[]) => {
     const cut = new MScene(sc.style);
     cut.nodes = sc.nodes;
@@ -263,7 +266,10 @@ function leastChanged(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: Nod
   const see = (a: MScene, b: MScene) => {
     if (left-- <= 0) return;
     const c = changes(chemMap(doc, a, b, hint, forced, held));
-    if (c.all < best.all && c.bonds <= first.bonds && (isomers || (c.bonds + c.cc < first.bonds + first.cc && c.cc <= first.cc))) best = c;
+    // (as much changed with the hydrogens counted, but fewer bonds and no C–C bond: the alcohol that opens an epoxide keeps its own
+    // O–C bond; or an isomer with as many bonds changed and fewer C–C among them: an acyl group or an epoxide moves to the next oxygen of an unchanged chain)
+    const less = c.all === best.all && ((c.cc === 0 && c.bonds < best.bonds) || (isomers && c.bonds === best.bonds && c.cc < best.cc));
+    if (less || (c.all < best.all && c.bonds <= first.bonds && (isomers || (c.bonds + c.cc < first.bonds + first.cc && c.cc <= first.cc)))) best = c;
   };
   if (metathesis) {
     for (let i = 0; i < doubles.length; i++) for (let j = i + 1; j < doubles.length && left > 0; j++) {
@@ -271,7 +277,7 @@ function leastChanged(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: Nod
       const c = changes(chemMap(doc, without(A, doubles[i], doubles[j]), B, hint, forced, held));
       if (exchanged(c) && c.all <= first.all) return c.m;
     }
-    if (!first.several && !rearranged) return own;
+    if (!first.several && !rearranged && !swapped) return own;
   }
   // (the two sides in turn, so that a large step has the nearest bonds of both tried)
   for (let i = 0; i < Math.max(cutA.length, cutB.length) && left > 0; i++) {

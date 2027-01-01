@@ -137,3 +137,22 @@ describe('hydrogen gas and deuterium gas', () => {
     }
   });
 });
+
+describe('Map Atoms where an oxygen changes partners', () => {
+  it('keeps the oxygen of an alcohol with its own carbon as it opens an epoxide', arial(() => {
+    // Clayden, Greeves and Warren: Nucleophilic substitution at saturated carbon: an epoxide is opened by a nucleophile, which makes one
+    // C–O bond as one of the epoxide's breaks: at the less substituted carbon with base, at the more substituted one with acid
+    expect(mapped(['CC1CO1', 'CO'], ['COCC(C)O'], true)).toEqual({ made: 'C2–O2', broken: 'C2–O2', unmatched: 0 });
+    expect(mapped(['CC1(C)CO1', 'CO'], ['COC(C)(C)CO'], true)).toEqual({ made: 'C4–O2', broken: 'C4–O2', unmatched: 0 });
+    expect(mapped(['CC1(C)CO1', 'CCO'], ['CCOC(C)(C)CO'], true)).toEqual({ made: 'C4–O2', broken: 'C4–O2', unmatched: 0 });
+    expect(mapped(['C1CCC2OC2C1', 'CO'], ['COC1CCCCC1O'], true)).toEqual({ made: 'C3–O2', broken: 'C3–O2', unmatched: 0 });
+  }));
+
+  it('moves an acyl group, or an epoxide, to the next oxygen and leaves the carbon chain whole', arial(() => {
+    // acyl migration in a glyceride. Source: Fischer, Ber. Dtsch. Chem. Ges. 1920, 53, 1621
+    expect(mapped(['CC(=O)OCC(O)CO'], ['CC(=O)OC(CO)CO'])).toEqual({ made: 'C–O', broken: 'C–O', unmatched: 0 });
+    expect(mapped(['CC(=O)OC(CO)CO'], ['CC(=O)OCC(O)CO'])).toEqual({ made: 'C–O', broken: 'C–O', unmatched: 0 });
+    // the Payne rearrangement of a 2,3-epoxy alcohol. Source: Payne, J. Org. Chem. 1962, 27, 3819
+    expect(mapped(['OCC1OC1C'], ['CC(O)C1CO1'])).toEqual({ made: 'C–O', broken: 'C–O', unmatched: 0 });
+  }));
+});
