@@ -534,9 +534,8 @@ export function arrangeSmart(doc: Doc, m: Measure, frameId: number, patch?: Part
   const was = !read.net && s.smart.layout === 'cycle' && data.layout === 'cycle' ? circleMiddle(doc, steps) : null;
   if (data.layout === 'cycle') markCrowded(doc, frameId, read, meshes, unmark);
   // its own look first, so it is laid out at the sizes it will have
-  restyleSmart(doc, frameId, data.fmt, smartParts(read));
+  const plusses = restyleLined(doc, m, frameId, read, data.fmt);
   // (as it is laid out now, before any new layout: that says which route is its main one)
-  const plusses = joinedPlusses(doc, m, read);
   const plan = planSmart(doc, m, frameId, read, data, meshes, sides, flowOf(s.smart), plusses);
   const added = plan ? applyArrange(doc, m, plan, 'Arrange Smart Scheme') : null;
   if (!added) return false;
@@ -557,11 +556,34 @@ export function arrangeSmart(doc: Doc, m: Measure, frameId: number, patch?: Part
   return true;
 }
 
-/** The + signs typed between two reagents of a Smart Scheme's step that no step reads as its own, by id. */
-function joinedPlusses(doc: Doc, m: Measure, read: SmartRead): number[] {
+/** The reagents of a Smart Scheme's steps written on one line with a + that no step reads as its own between them, each line from left to right. */
+function plusLines(doc: Doc, m: Measure, read: SmartRead): Item[][] {
   const sides = read.links.flatMap((l) => [l.above, l.below]).filter((side) => side.length > 1);
   const loose = sides.length ? loosePlusses(doc, schemeItems(doc, m), ownRefs(read)) : [];
-  return loose.length ? sides.flatMap((side) => joinedByPlus(side, loose, doc.style.bondLength)).flat().flatMap((it) => (it.plus ? [it.caption!] : [])) : [];
+  return loose.length ? sides.flatMap((side) => joinedByPlus(side, loose, doc.style.bondLength)).filter((g) => g.length > 1) : [];
+}
+const plussesOf = (lines: readonly Item[][]): number[] => lines.flat().flatMap((it) => (it.plus ? [it.caption!] : []));
+/** The + signs of plusLines, by id. */
+const joinedPlusses = (doc: Doc, m: Measure, read: SmartRead): number[] => plussesOf(plusLines(doc, m, read));
+
+/** Give a Smart Scheme's text and arrows a look (restyleSmart). Reagents on one line with a + stay as far apart as they were, and the + takes their look. The + signs, by id. */
+function restyleLined(doc: Doc, m: Measure, frameId: number, read: SmartRead, fmt: SmartFormat | undefined, resultsSize?: number): number[] {
+  const lines = plusLines(doc, m, read), plusses = plussesOf(lines), parts = smartParts(read);
+  restyleSmart(doc, frameId, fmt, { ...parts, conditions: [...parts.conditions, ...plusses] }, resultsSize);
+  for (const line of lines) {
+    // (a structure on the line stays, and the text goes out from the first one; text alone, from its middle)
+    const now = line.map((it) => (it.caption === undefined ? it.box : m.captionBox(doc.captions.get(it.caption)!)));
+    const at: number[] = [line[0].box.x1];
+    for (let i = 1; i < line.length; i++) at.push(at[i - 1] + now[i - 1].x2 - now[i - 1].x1 + line[i].box.x1 - line[i - 1].box.x2);
+    const fixed = line.findIndex((it) => it.caption === undefined), last = line.length - 1;
+    const shift = fixed >= 0 ? line[fixed].box.x1 - at[fixed] : (line[0].box.x1 + line[last].box.x2 - at[0] - at[last] - now[last].x2 + now[last].x1) / 2;
+    line.forEach((it, i) => {
+      if (it.caption === undefined) return;
+      const c = doc.captions.get(it.caption)!, d = { x: at[i] + shift - now[i].x1, y: (it.box.y1 + it.box.y2 - now[i].y1 - now[i].y2) / 2 };
+      if (Math.hypot(d.x, d.y) > 0.01) doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y });
+    });
+  }
+  return plusses;
 }
 
 /** Where laying a Smart Scheme out as `data` says would put everything (at its own sizes and spacing). */
@@ -670,7 +692,7 @@ export function formatSmart(doc: Doc, m: Measure, frameId: number, fmt: SmartFor
   if (was?.headType !== undefined && clean?.headType === undefined) back.headType = 'solid';
   if (Object.keys(back).length) {
     const resultsSize = back.textSize === undefined ? undefined : st.resultsTextSize ?? back.textSize;
-    restyleSmart(doc, frameId, back, smartParts(read), resultsSize);
+    restyleLined(doc, m, frameId, read, back, resultsSize);
   }
   // (an arrow with no width of its own is drawn at the style's line width, whatever its arrow width: its head goes by that)
   const styleHead = (r: Arrow) => newArrowSizes(r.lineWidth === undefined ? { ...st, arrowWidth: undefined } : st);
@@ -693,7 +715,7 @@ export function formatSmart(doc: Doc, m: Measure, frameId: number, fmt: SmartFor
       doc.updateArrow(id, { headLength, headWidth });
     }
   }
-  if (smartIsFree(data, read)) { restyleSmart(doc, frameId, data.fmt, smartParts(read)); return true; }
+  if (smartIsFree(data, read)) { restyleLined(doc, m, frameId, read, data.fmt); return true; }
   return arrangeSmart(doc, m, frameId) || true;
 }
 
@@ -2010,7 +2032,9 @@ function stepBoxes(doc: Doc, items: Item[], round: ReadonlyMap<string, readonly 
 /** Move the boxes of a step's arrow (stepBoxes) as what they hold went. */
 function moveStepBoxes(doc: Doc, rounds: Rounds, arrow: number, went: (ref: string) => Vec | undefined, together: Set<number>, before?: ReadonlyMap<string, Entity | null>): void {
   const { boxes, items } = rounds();
-  for (const b of boxes.get(arrow) ?? []) carryStepBox(doc, b, items, went, together, before);
+  // (a note in two boxes, one round the other, goes once)
+  const done = new Set<string>(), moved = { has: (key: string) => done.has(key) || !!before?.has(key) };
+  for (const b of boxes.get(arrow) ?? []) { carryStepBox(doc, b, items, went, together, moved); for (const t of b.texts) done.add('c' + t); }
 }
 
 /** The refs of all a Smart Scheme's species and steps hold, which go where those do. */

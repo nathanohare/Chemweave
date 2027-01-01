@@ -95,6 +95,35 @@ describe('privacy check', () => {
     expect(officeProblems(zipSync({ 'word/embeddings/a.xlsx': zipSync({ 'docProps/core.xml': strToU8('<a><dc:creator>Zq</dc:creator></a>') }) }), 'x.docx', extra)).toHaveLength(1);
   });
 
+  it('reads a PDF\'s attached file that does not say that it is one, or has its length in another object', () => {
+    const text = (w: string) => `endstream of notes by ${w}`;
+    for (const [dictionary, more] of [['/Length 30', ''], ['/Length 7 0 R', '7 0 obj\n30\nendobj\n']]) {
+      const pdf = (w: string, entry: string) => Buffer.from(`%PDF-1.7\n${more}5 0 obj\n<</Type/Filespec/F(a.txt)${entry}>>\nendobj\n6 0 obj\n<<${dictionary}>>\nstream\n${text(w).padEnd(30)}\nendstream\nendobj`);
+      expect(check.pictureProblems(pdf('Zorblax', '/EF<</F 6 0 R>>'), 'a.pdf', extra), dictionary).toHaveLength(1);
+      expect(check.pictureProblems(pdf('Anyone', '/EF<</F 6 0 R>>'), 'a.pdf', extra), dictionary).toEqual([]);
+      // (a stream no file entry names is a page or a font)
+      expect(check.pictureProblems(pdf('Zorblax', '/EF<</F 16 0 R>>'), 'a.pdf', extra), dictionary).toEqual([]);
+    }
+  });
+
+  it('reads an Office file kept whole in an object, and an SVG written with its signs as numbers', () => {
+    const book = (w: string) => zipSync({ 'xl/sharedStrings.xml': strToU8(`<t>${w}</t>`) });
+    const object = (w: string) => zipSync({ 'word/embeddings/oleObject1.bin': Uint8Array.from([0xd0, 0xcf, 0x11, 0xe0, ...Array(60).fill(0), ...book(w), ...Array(20).fill(0)]) });
+    expect(officeProblems(object('Zorblax'), 'x.docx', extra)).toHaveLength(1);
+    expect(officeProblems(object('Anyone'), 'x.docx', extra)).toEqual([]);
+    for (const url of ['data:image/svg+xml,', 'data:image/svg+xml;charset=utf-8,']) {
+      const svg = (w: string) => Buffer.from(`<svg><image href="${url}%3Csvg xmlns='a'%3E%3Ctitle%3E${w}%3C/title%3E%3C/svg%3E"/></svg>`);
+      expect(check.pictureProblems(svg('Zorblax'), 'a.svg', extra), url).toHaveLength(1);
+      expect(check.pictureProblems(svg('Anyone'), 'a.svg', extra), url).toEqual([]);
+    }
+  });
+
+  it('prints no letters of an author who is on the secret list', () => {
+    const got: string[] = officeProblems(zipSync({ 'docProps/core.xml': strToU8('<a><dc:creator>Zorblax</dc:creator></a>') }), 'x.docx', extra).filter((p: string) => p.includes('filled in'));
+    expect(got).toHaveLength(1);
+    expect(got[0]).not.toMatch(/zo/i);
+  });
+
   it('reads a large picture, and passes the pixels of a PDF soon', () => {
     const from = performance.now();
     const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 14]), Buffer.from('tEXtAuthor\0Zorblax\0\0\0\0'), Buffer.alloc(6 << 20)]);

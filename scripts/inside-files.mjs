@@ -46,22 +46,46 @@ function* packedInPng(b) {
   }
 }
 
-/**
- * What the dictionary of the PDF stream at `at` says: whether it is an attached file, and its length where
- * that is a number there (an attached file that stands as it is can have the word endstream in it).
- */
-function streamSays(b, at) {
-  const before = b.toString('latin1', Math.max(0, at - 1000), at), dictionary = before.slice(before.lastIndexOf('obj') + 1);
-  const all = [...dictionary.matchAll(/\/Length\s{1,5}(\d{1,10})(?!\d|\s{1,5}\d{1,5}\s{1,5}R)/g)];
-  return { attached: dictionary.includes('/EmbeddedFile'), said: all.length ? Number(all[all.length - 1][1]) : null };
+/** The objects a PDF's file entries (/EF) name as attached files, by number: an attached file need not say itself that it is one. */
+function attachedObjects(b) {
+  const out = new Set();
+  for (let at = b.indexOf('/EF', 0, 'latin1'); at >= 0; at = b.indexOf('/EF', at + 3, 'latin1')) {
+    const entry = /^\/EF\s{0,5}<<([^>]{0,300})>>/.exec(b.toString('latin1', at, at + 320));
+    if (entry) for (const m of entry[1].matchAll(/\/(?:F|UF|DOS|Mac|Unix)\s{1,5}(\d{1,10})\s{1,5}\d{1,5}\s{1,5}R/g)) out.add(Number(m[1]));
+  }
+  return out;
 }
 
-/** The streams of a PDF, as they stand, each with whether it says that it is an attached file (one need not). */
+/** The number that object `n` of a PDF is, or null. */
+function numberIn(b, n) {
+  const head = `${n} `;
+  for (let at = b.indexOf(head, 0, 'latin1'); at >= 0; at = b.indexOf(head, at + 1, 'latin1')) {
+    const m = /^\d{1,10}\s{1,5}\d{1,5}\s{1,5}obj\s{1,5}(\d{1,10})\s/.exec(b.toString('latin1', at, at + 60));
+    if (m && !(b[at - 1] >= 48 && b[at - 1] <= 57)) return Number(m[1]);
+  }
+  return null;
+}
+
+/**
+ * What the dictionary of the PDF stream at `at` says: whether it is an attached file, and that one's length,
+ * given there or in another object (an attached file that stands as it is can have the word endstream in it).
+ */
+function streamSays(b, at, named) {
+  const before = b.toString('latin1', Math.max(0, at - 1000), at), obj = before.lastIndexOf('obj'), dictionary = before.slice(obj + 1);
+  const number = /(\d{1,10})\s{1,5}\d{1,5}\s{1,5}$/.exec(before.slice(Math.max(0, obj - 30), Math.max(0, obj)));
+  const attached = dictionary.includes('/EmbeddedFile') || (!!number && named.has(Number(number[1])));
+  const all = [...dictionary.matchAll(/\/Length\s{1,5}(\d{1,10})(?!\d)(\s{1,5}\d{1,5}\s{1,5}R)?/g)], last = all[all.length - 1];
+  // (looked up for an attached file only: a large PDF has thousands of streams)
+  return { attached, said: !last ? null : !last[2] ? Number(last[1]) : attached ? numberIn(b, last[1]) : null };
+}
+
+/** The streams of a PDF, as they stand, each with whether it is an attached file. */
 function* pdfStreams(b) {
+  const named = attachedObjects(b);
   for (let at = b.indexOf('stream', 0, 'latin1'); at >= 0; at = b.indexOf('stream', at + 6, 'latin1')) {
     // (the keyword, after its dictionary and before a line end; not a word in a name or a text)
     if (!/>>\s{0,20}$/.test(b.toString('latin1', Math.max(0, at - 24), at)) || (b[at + 6] !== 10 && b[at + 6] !== 13)) continue;
-    const start = at + (b[at + 6] === 13 && b[at + 7] === 10 ? 8 : 7), { attached, said } = streamSays(b, at);
+    const start = at + (b[at + 6] === 13 && b[at + 7] === 10 ? 8 : 7), { attached, said } = streamSays(b, at, named);
     const end = said !== null && /^\s{0,2}endstream/.test(b.toString('latin1', start + said, start + said + 12)) ? start + said : b.indexOf('endstream', start, 'latin1');
     yield [b.subarray(start, end < 0 ? b.length : end), attached];
     if (end < 0) return;
@@ -113,6 +137,8 @@ function* writtenOut(b) {
   // (a count with no end, {127,}, runs out of room on a picture of a few MB)
   const text = textOf(b);
   for (const m of text.matchAll(/\\[a-z]{1,32}-?\d{0,10}|([\da-f][\da-f\s]{127}[\da-f\s]*)/gi)) if (m[1]) yield Buffer.from(m[1].replace(/\s/g, ''), 'hex');
+  // (an SVG in one may be written as it is, its signs as %3C)
+  for (const m of text.matchAll(/\bdata:image\/svg\+xml(?:;(?!base64)[\w=-]{1,40}){0,3},(%3c[^"<>\\\r\n]{1,})/gi)) yield Buffer.from(m[1].replace(/(?:%[\da-f]{2})+/gi, (h) => Buffer.from(h.replace(/%/g, ''), 'hex').toString('utf8')));
   for (const m of text.matchAll(/\bdata:[\w/+.;=-]{1,100};base64,([^"'<>)\\]{40}[^"'<>)\\]*)/g)) yield Buffer.from(m[1].replace(/&#(?:10|13|xa|xd);/gi, ''), 'base64');
 }
 
