@@ -68,7 +68,7 @@ jobs:
         env:
           PRIVATE: ${{ github.event.repository.private }}
           ALL: ${{ inputs.all }}
-          SIGNED: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+          SIGNED: ${{ github.ref == 'refs/heads/main' && secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
         run: |
           if [ "$PRIVATE" = "true" ] && [ "$ALL" != "true" ]; then echo "systems=windows" >> "$GITHUB_OUTPUT"; else echo "systems=windows macos linux" >> "$GITHUB_OUTPUT"; fi
           if [ "$GITHUB_REF" = "refs/heads/main" ] && [ "$SIGNED" = "true" ]; then echo "release=true" >> "$GITHUB_OUTPUT"; else echo "release=false" >> "$GITHUB_OUTPUT"; fi

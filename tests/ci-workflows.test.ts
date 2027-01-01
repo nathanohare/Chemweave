@@ -163,6 +163,7 @@ describe('main-only workflows are tried on their pull request without publishing
       expect(jobOf(text(f), job), f).toContain(ENV);
       expect(jobOf(text(f), job).split(KEY).length, f).toBe(text(f).split(KEY).length);
     }
+    expect(text('desktop.yml')).toContain(`SIGNED: \${{ github.ref == 'refs/heads/main' && ${KEY} != '' }}\n`);
     expect(text('desktop-build.yml')).toContain(`TAURI_SIGNING_PRIVATE_KEY: \${{ github.ref == 'refs/heads/main' && ${KEY} || '' }}\n`);
   });
 
