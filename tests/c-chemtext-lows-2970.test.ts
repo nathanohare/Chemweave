@@ -13,6 +13,7 @@ import { implicitHydrogens } from '../src/chem/elements';
 import { groupLabel, type NewmanMol } from '../src/chem/newman';
 
 const plain = () => ({ pos: 'base' as const, italic: false });
+const shown = (t: string) => chemRuns(t).map((r) => (r.sup ? `^${r.text}` : r.sub ? `_${r.text}` : r.text)).join('');
 
 describe('a time in brackets is no stereo descriptor (#2970)', () => {
   it('leaves the s of a pulse length upright, typed and with the italics of a name', () => {
@@ -23,6 +24,11 @@ describe('a time in brackets is no stereo descriptor (#2970)', () => {
     expect(stereoLetters('(1r,4r)-4-methylcyclohexan-1-ol')).toEqual([2, 5]);
     expect(stereoLetters('(2R,3S)-butane-2,3-diol')).toEqual([2, 5]);
     expect(nameFormats('(S)-', 3, { stereo: true, numbers: false })).toEqual([{ start: 1, end: 2, italic: true }]);
+  });
+  it('keeps the descriptors of a fused ring, whose locant carries a letter', () => {
+    // (the letter of a fusion locant, 3a or 6a, is not a unit: P-25.3.1.3 of the 2013 recommendations)
+    expect(stereoLetters('(3aR,5r,6aS)-2-methylhexahydropentalen-5-ol')).toEqual([3, 6, 10]);
+    expect(stereoLetters('(3as,7as)-x')).toEqual([3, 7]);
   });
 });
 
@@ -45,13 +51,21 @@ describe('a salt whose counts are already subscripts (#2970)', () => {
     expect(typingFormats(t, t.length, plain)).toEqual([{ start: 8, end: 9, pos: 'sub' }]);
     expect(findIssues(t, plain).map((i) => [i.start, i.end, i.fixed])).toEqual([[7, 10, 'H\u2082O']]);
   });
+  it('leaves a pasted ion whose charge is typed on the line as it was written', () => {
+    // (the 2 of SO₄2- may be a second count or the charge, so it is left as typed, as Raise Charge
+    // Digits leaves it: IUPAC Red Book 2005, IR-4.4.2, writes the charge raised after the formula)
+    expect(findIssues('SO₄2-', plain)).toEqual([]);
+    expect(typingFormats('SO₄2-', 5, plain)).toEqual([]);
+    expect(shown('Cr₂O₇2−')).toBe('Cr₂O₇2−');
+  });
   it('reads the whole hydrate, as it does with the counts typed on the line', () => {
     expect(findIssues('CuSO4\u00b75H2O', plain).map((i) => i.fixed)).toEqual(['CuSO\u2084', 'H\u2082O']);
     expect(findIssues('Na\u2082CO\u2083\u00b710H2O', plain).map((i) => i.fixed)).toEqual(['H\u2082O']);
   });
 });
 
-/** The group on a carbon (atom 0) of a C–C bond, with every hydrogen an atom: its joining atom is atom 2. */
+/** The group on a carbon (atom 0) of a C–C bond, with every hydrogen an atom: its joining atom is atom 2.
+ * (the same builder as tests/newman-isotopes.test.ts, so that each file stands on its own) */
 function molecule(smi: string): NewmanMol {
   const g = parseSmiles(smi);
   const atoms: NewmanMol['atoms'] = [{ z: 6, charge: 0 }, { z: 6, charge: 0 }], bonds: NewmanMol['bonds'] = [{ a: 0, b: 1, order: 1 }, { a: 0, b: 2, order: 1 }];
@@ -73,7 +87,6 @@ function molecule(smi: string): NewmanMol {
   for (const c of [0, 1]) while (bonds.filter((b) => b.a === c || b.b === c).length < 4) add(1, c);
   return { atoms, bonds };
 }
-const shown = (t: string) => chemRuns(t).map((r) => (r.sup ? `^${r.text}` : r.sub ? `_${r.text}` : r.text)).join('');
 
 describe('the charge of a projection’s label (#2970)', () => {
   it('raises the plus of ethyltriphenylphosphonium', () => {
@@ -83,7 +96,12 @@ describe('the charge of a projection’s label (#2970)', () => {
   });
   it('raises a minus sign and a plus on other labels, and leaves a hyphen as it was written', () => {
     expect([shown('NH3+'), shown('CO2\u2212'), shown('NMe3+')]).toEqual(['NH_3^+', 'CO_2^\u2212', 'NMe_3^+']);
-    // (a hyphen after a count may be a bond or a dash, as the maintainer's table of ions has it)
-    expect([shown('C12F25-'), shown('INT23-')]).toEqual(['C_12F_25-', 'INT23-']);
+    // (a hyphen after a count may be a bond or a dash, as the maintainer's table of ions has it in
+    // tests/b-ink-1676.test.ts, and an ion whose digits may be its charge is left as it was written)
+    expect([shown('C12F25-'), shown('INT23-'), shown('NO31−'), shown('VO2+')]).toEqual(['C_12F_25-', 'INT23-', 'NO_31−', 'VO_2+']);
+    // (a dash in front makes the sign at the end one too: a linker drawn in a scheme)
+    expect(shown('−C6H4−')).toBe('−C_6H_4−');
+    // (an atom of its own keeps its charge raised: the O− of an alkoxide on a projection)
+    expect([shown('O−'), shown('Na+')]).toEqual(['O^−', 'Na^+']);
   });
 });
