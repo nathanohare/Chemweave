@@ -616,12 +616,12 @@ export function catchErrors(win: Window & typeof globalThis, host: CatchHost): (
   const { warn, error } = con;
   const text = (args: unknown[]) => args.map((a) => (typeof a === 'string' ? a : describe(a).message)).join(' ');
   /**
-   * What a report carries of a console line: an error thrown with `said` brings its own form, and what
-   * was written beside it is left to the cleaning, as a message thrown the old way is. Nothing when no
-   * error of the line carries one.
+   * What a report carries of a console line: an error thrown with `said` brings its own form, and of what was
+   * written beside it only the first text goes, which is always fixed in the program (a test checks each
+   * call); the rest can be a person's. Nothing when no error of the line carries one.
    */
   const safeText = (args: unknown[]) => (args.some((a) => describe(a).safe !== undefined)
-    ? args.map((a) => (typeof a === 'string' ? a : describe(a).safe ?? describe(a).message)).join(' ')
+    ? args.map((a, i) => (typeof a === 'string' ? (i ? '…' : a) : describe(a).safe ?? '…')).join(' ')
     : undefined);
   const stackOf = (args: unknown[]) => args.find((a): a is Error => a instanceof Error)?.stack;
   con.warn = (...args: unknown[]) => { host.diagnostics.record('warning', text(args), stackOf(args), safeText(args)); warn.apply(con, args); };
