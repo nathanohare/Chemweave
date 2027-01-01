@@ -7,6 +7,7 @@
 // Files no part of the page takes are left to the window (opened by where they are, or placed).
 
 import { dropFailureReason, filesTaken } from './window-drop';
+import { said } from '../error-text';
 
 /** A point on the page (CSS pixels from the window's top left). */
 export interface DropPoint { x: number; y: number }
@@ -64,7 +65,7 @@ export function lazyFile(name: string, size: number, read: () => Promise<Uint8Ar
     const b = await got();
     return b.byteOffset === 0 && b.byteLength === b.buffer.byteLength ? b.buffer as ArrayBuffer : b.slice().buffer as ArrayBuffer;
   };
-  const unread = () => { throw new Error(`${name} is read only whole (arrayBuffer)`); };
+  const unread = () => { throw said`${name} is read only whole (arrayBuffer)`; };
   Object.defineProperties(f, {
     size: { get: () => size },
     arrayBuffer: { value: buffer },

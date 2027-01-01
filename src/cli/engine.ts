@@ -14,6 +14,7 @@ import { tooDeep } from '../chem/engine-guard';
 import { STEREO_LEFT_OUT, setStereoEngine, stereoReady } from '../chem/off-screen-stereo';
 import type { Doc } from '../model';
 import type { ChemRequest, ChemResponse } from '../worker/chem-worker';
+import { said } from '../error-text';
 
 const require = createRequire(import.meta.url);
 
@@ -113,7 +114,7 @@ export function publicFile(name: string): string {
   for (const p of [join(here, name), join(here, 'public', name), join(here, '..', 'public', name), join(here, '..', '..', 'public', name)]) {
     if (existsSync(p)) return p;
   }
-  throw new Error(`${name} was not found next to the command line`);
+  throw said`${name} was not found next to the command line`;
 }
 
 let opsinReady = false;
