@@ -1782,7 +1782,7 @@ export class SheetMode {
   private hide(kind: 'row' | 'col', hide: boolean): void {
     const v = this.view;
     this.edit(hide ? (kind === 'row' ? 'Hide Rows' : 'Hide Columns') : (kind === 'row' ? 'Show Hidden Rows' : 'Show Hidden Columns'), (sh) => {
-      for (const R of v.areas()) if (kind === 'row') {
+      for (const R of lineAreas(v.areas(), kind)) if (kind === 'row') {
         if (hide) for (let r = R.r1, end = this.reachOf(R, 'row'); r <= end; r++) sh.setRowHidden(r, true);
         else {
           for (const r of [...sh.hiddenRows.keys()]) if (r >= R.r1 && r <= R.r2) sh.setRowHidden(r, false);
@@ -3838,9 +3838,9 @@ export class SheetMode {
 
   private async askSize(kind: 'row' | 'col'): Promise<void> {
     const v = this.view, s = v.sheet!;
-    const on = v.place(), R = v.sel.range, areas = v.areas();
+    const on = v.place(), areas = lineAreas(v.areas(), kind);
     const size = (i: number) => (kind === 'row' ? v.rowHeight(i) : v.colWidth(i));
-    const cur = size(kind === 'row' ? R.r1 : R.c1);
+    const cur = size(kind === 'row' ? areas[0].r1 : areas[0].c1);
     // (empty where they differ, as Excel shows it: OK with nothing typed changes none)
     const differ = areas.some((a) => {
       const end = lastLine(a, kind, kind === 'row' ? s.lastRow : s.lastCol);
