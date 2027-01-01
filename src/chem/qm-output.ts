@@ -5,7 +5,7 @@
 
 import { maxOf } from '../io/min-max';
 import { SYMBOLS } from './elements';
-import { COVALENT } from './crystal';
+import { covalent } from './crystal';
 import { baseName } from '../io/path-name';
 
 export interface QmAtom { el: string; x: number; y: number; z: number }
@@ -501,7 +501,7 @@ const EITHER = 0.15;
  * Atoms are binned in cells as wide as the longest pair, so a big molecule's pairs aren't all compared.
  */
 function closePairs(atoms: QmAtom[]): [number, number, number][] {
-  const r = (el: string) => (Object.hasOwn(COVALENT, el) ? COVALENT[el] : 1.5);
+  const r = covalent;
   let cell = 0;
   for (const a of atoms) cell = Math.max(cell, 2 * r(a.el) + BOND_SLACK + EITHER);
   const bins = new Map<string, number[]>();

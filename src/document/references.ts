@@ -44,7 +44,7 @@ export interface Reference {
   pages: string;
   doi: string;
   url: string;
-  /** A book's publisher, or a thesis's university. */
+  /** A book's or a report's publisher, a thesis's university, or a patent's number. */
   publisher: string;
   note: string;
   /** The bibliography's text for this reference typed over the automatic one (plain text). */
@@ -893,10 +893,25 @@ function delatexAddress(text: string): string {
   return t.replace(/\\(text[a-z]+)(?:\{\})?/g, (m, k: string) => (Object.hasOwn(LATEX_NAMED, k) ? LATEX_NAMED[k] : m)).replace(/\\([%_#$&~{}])|[{}]/g, (_m, c?: string) => c ?? '').trim();
 }
 
-/** The fields of one BibTeX entry's body ("key, author = {…}, year = 2010"), names in lower case. */
-function bibtexFields(body: string): Record<string, string> {
+/** The longest text a @string may stand for, and the longest value joined of several parts: each @string can hold others, twice over. */
+const LONGEST_STRING = 2000, LONGEST_JOINED = 100_000;
+/** A value's parts as one text, no longer than LONGEST_JOINED where there are several. */
+function cut(parts: readonly string[]): string {
+  if (parts.length === 1) return parts[0];
+  const out: string[] = [];
+  let length = 0;
+  for (const p of parts) { if ((length += p.length) > LONGEST_JOINED) break; out.push(p); }
+  return out.join('');
+}
+
+/**
+ * The fields of one BibTeX entry's body ("key, author = {…}, year = 2010"), names in lower case. A value may be parts joined
+ * with #, and a part the name of a text the file defines in `strings` (@string{jacs = {J. Am. Chem. Soc.}}); any other name
+ * stays as it is.
+ */
+function bibtexFields(body: string, strings: ReadonlyMap<string, string>, keyed = true): Record<string, string> {
   const fields: Record<string, string> = {};
-  let i = body.indexOf(',');
+  let i = keyed ? body.indexOf(',') : -1;
   i = i < 0 ? 0 : i + 1;
   const n = body.length;
   const name = /\s*([A-Za-z][\w-]*)\s*=\s*/y;
@@ -906,24 +921,34 @@ function bibtexFields(body: string): Record<string, string> {
     if (!m) break;
     const key = m[1].toLowerCase();
     i = name.lastIndex;
-    let value: string;
-    if (body[i] === '{') {
-      let depth = 1, j = i + 1;
-      while (j < n && depth) { if (body[j] === '{') depth++; else if (body[j] === '}') depth--; j++; }
-      value = body.slice(i + 1, j - 1);
-      i = j;
-    } else if (body[i] === '"') {
-      let j = i + 1;
-      while (j < n && !(body[j] === '"' && body[j - 1] !== '\\')) j++;
-      value = body.slice(i + 1, j);
-      i = j + 1;
-    } else {
-      let j = i;
-      while (j < n && body[j] !== ',' && body[j] !== '\n') j++;
-      value = body.slice(i, j).trim();
-      i = j;
+    const parts: string[] = [];
+    for (let more = true; more; ) { // bounded: each part ends further on in the entry
+      if (body[i] === '{') {
+        let depth = 1, j = i + 1;
+        while (j < n && depth) { if (body[j] === '{') depth++; else if (body[j] === '}') depth--; j++; }
+        parts.push(body.slice(i + 1, j - 1));
+        i = j;
+      } else if (body[i] === '"') {
+        let j = i + 1;
+        while (j < n && !(body[j] === '"' && body[j - 1] !== '\\')) j++;
+        parts.push(body.slice(i + 1, j));
+        i = j + 1;
+      } else {
+        let j = i;
+        // (a # in a bare web address is the address's)
+        while (j < n && body[j] !== ',' && body[j] !== '\n' && (body[j] !== '#' || body.slice(i, j).includes('/'))) j++;
+        const own = body.slice(i, j).trim();
+        parts.push(strings.get(own.toLowerCase()) ?? own);
+        i = j;
+      }
+      let k = i;
+      while (k < n && /\s/.test(body[k])) k++;
+      more = body[k] === '#';
+      if (more) { k++; while (k < n && /\s/.test(body[k])) k++; i = k; }
     }
-    fields[key] = value.replace(/\s+/g, ' ').trim();
+    const value = cut(parts).replace(/\s+/g, ' ');
+    // (a text that is joined to others keeps the spaces it ends with: @string{sep = " and "})
+    fields[key] = keyed ? value.trim() : value;
     const comma = body.indexOf(',', i);
     if (comma < 0) break;
     i = comma + 1;
@@ -965,21 +990,37 @@ function bibtexNames(field: string): string[] {
   return names;
 }
 
-/** "Gregory R. Fulmer" → "Fulmer, Gregory R." (a name with a comma, or of one word, is kept). */
+/** "Ann B. Example" → "Example, Ann B." (a name with a comma, or of one word, is kept). As BibTeX parts names, a family name starts at its "van" or "de la": "Johannes van der Waals". */
 function flipName(name: string): string {
   const n = name.trim();
   if (n.includes(',') || !n.includes(' ')) return n;
-  const k = n.lastIndexOf(' ');
-  return `${n.slice(k + 1)}, ${n.slice(0, k)}`;
+  const words = n.split(' ');
+  // ("Jr." after a name without a comma is no family name: "John Smith Jr." → "Smith, John, Jr.")
+  const suffix = words.length > 2 && NAME_SUFFIX.test(words[words.length - 1]) ? `, ${words.pop()}` : '';
+  const von = words.findIndex((w, i) => i > 0 && i < words.length - 1 && /^\p{Ll}[^.]*$/u.test(w) && !/^(?:of|for|and)$/.test(w)
+    // ("Maria del Carmen Example" has two given names)
+    && !(w === 'del' && i < words.length - 2));
+  const k = von > 0 ? von : words.length - 1;
+  return `${words.slice(k).join(' ')}, ${words.slice(0, k).join(' ')}${suffix}`;
 }
 
 /** The kinds of BibTeX entry with a kind of reference of their own. */
 const BIBTEX_TYPES: Record<string, RefType> = { article: 'article', book: 'book', inbook: 'chapter', incollection: 'chapter', phdthesis: 'thesis', mastersthesis: 'thesis', thesis: 'thesis', online: 'web', misc: 'misc' };
 
+/** The DOI in a doi.org address given as the web address alone; '' for any other address, or one with more in it than a DOI. */
+const doiInUrl = (url: string): string => (/^(?:https?:\/\/)?(?:dx\.)?doi\.org\/10\.\d{4,9}\/[^\s,?#%]+$/i.test(url) ? url : '');
+/** Whether the bibliography prints a reference's web address: a page's, and that of a program or report with neither a journal nor a DOI. */
+const addressShown = (r: Reference): boolean => !!r.url && (r.type === 'web' || (r.type === 'misc' && !r.journal && !r.doi));
+/** The reference with the day its web address was read as its note, "(accessed 2021-03-04)", where the bibliography prints the address and there is no other note. */
+function withAccessed(r: Reference, date: string): Reference {
+  return !r.note && /^\d{4}(?:-\d{1,2}){0,2}$/.test(date) && addressShown(r) ? { ...r, note: `(accessed ${date})` } : r;
+}
+
 /** References from a BibTeX file (exported from Zotero, EndNote, Mendeley or a journal). */
 export function parseBibtex(text: string): Reference[] {
   const refs: Reference[] = [];
   const start = /@(\w+)\s*([{(])/g;
+  const strings = new Map<string, string>();
   let m: RegExpExecArray | null;
   let unclosed = 0;
   while ((m = start.exec(text))) {
@@ -995,19 +1036,26 @@ export function parseBibtex(text: string): Reference[] {
     else for (let inner = 0; i < text.length && depth; i++) { if (text[i] === '\\') i++; else if (text[i] === '{') inner++; else if (text[i] === '}') inner--; else if (text[i] === ')' && inner <= 0) depth = 0; }
     // (what a comment, a string or a preamble holds is no reference: passed over whole. One never closed is passed over by its
     // name alone; after many of those, each looked through to the end, so are the rest)
-    if (passed) { if (depth) unclosed++; else start.lastIndex = i; continue; }
+    if (passed) {
+      if (depth) { unclosed++; continue; }
+      start.lastIndex = i;
+      if (kind === 'string') for (const [name, value] of Object.entries(bibtexFields(text.slice(from, i - 1), strings, false))) strings.set(name, value.slice(0, LONGEST_STRING));
+      continue;
+    }
     const body = text.slice(from, depth ? i : i - 1);
     start.lastIndex = i;
-    const e = bibtexFields(body);
+    const e = bibtexFields(body, strings);
     const type = BIBTEX_TYPES[kind] ?? 'misc';
     const authors = bibtexNames(e.author ?? '');
-    refs.push(cleanRef({
+    // (\url{…} under howpublished is a page's address; what else stands there isn't)
+    const url = delatexAddress(e.url || (/^\s*(?:\\url\s*\{|https?:\/\/)\S*$/.test(e.howpublished ?? '') ? e.howpublished : ''));
+    refs.push(withAccessed(cleanRef({
       type, authors, title: untagged(delatex(e.title ?? '')),
       journal: untagged(delatex(e.journal || e.journaltitle || e.booktitle || '')),
       year: delatex(e.year || (e.date ?? '').slice(0, 4)),
-      volume: delatex(e.volume ?? ''), issue: delatex(e.number ?? ''), pages: delatex(e.pages || e.eid || e['article-number'] || e.articleno || ''), doi: delatexAddress(e.doi ?? ''), url: delatexAddress(e.url ?? ''),
+      volume: delatex(e.volume ?? ''), issue: delatex(e.number ?? ''), pages: delatex(e.pages || e.eid || e['article-number'] || e.articleno || ''), doi: delatexAddress(e.doi ?? '') || doiInUrl(url), url,
       publisher: untagged(delatex(e.publisher || e.school || e.institution || '')), note: plainTitle(delatex(e.note ?? '')),
-    }));
+    }), delatex(e.urldate ?? '')));
   }
   return refs;
 }
@@ -1023,12 +1071,14 @@ function risRef({ tags: e, AU }: RisEntry): Reference {
   // (an end page alone is the page: no dash with nothing before it)
   // (C7 is an article's number, where it has no pages)
   const pages = e.SP && e.EP ? `${e.SP}–${e.EP}` : e.SP || e.EP || (type === 'article' ? e.C7 : '') || '';
-  return cleanRef({
+  return withAccessed(cleanRef({
     type, authors: AU.map(untagged).map(risAuthor), title: untagged(e.TI || e.T1 || ''),
     journal: untagged(e.J2 || e.JO || e.JA || e.T2 || e.JF || ''),
-    year: (e.PY || e.Y1 || e.DA || '').slice(0, 4), volume: e.VL ?? '', issue: e.IS ?? '', pages,
-    doi: e.DO ?? '', url: e.UR ?? '', publisher: untagged(e.PB ?? ''), note: plainTitle(e.N1 ?? ''),
-  });
+    year: (e.PY || e.Y1 || e.DA || '').slice(0, 4), volume: e.VL ?? '', issue: e.IS || (e.TY === 'PAT' ? e.M1 : '') || '', pages,
+    doi: e.DO || doiInUrl(e.UR ?? ''), url: e.UR ?? '', publisher: untagged(e.PB ?? ''),
+    // (Y2 is the day a page was read, "2021/03/04/", but a conference's own date)
+    note: plainTitle(e.N1 ?? ''),
+  }), e.TY === 'CONF' ? '' : (e.Y2 ?? '').split('/').filter(Boolean).slice(0, 3).join('-'));
 }
 
 /** References from a RIS file (EndNote, Zotero, a publisher's "Export citation"). */
@@ -1496,23 +1546,27 @@ export function formatReference(r: Reference, style?: CiteStyle | CiteFormat): P
     if (!text) return;
     const last = out[out.length - 1];
     if (last && /[,;]\s*$/.test(last.text) && /^[,;]\s/.test(text)) text = text.slice(2);
+    if (last && /\s$/.test(last.text)) text = text.trimStart();
     if (text) out.push({ text, ...look });
   };
   const who = authorList(r.authors, f);
   if (who) put(who + (dot ? (who.endsWith('.') ? ' ' : '. ') : ', '));
   const title = noStop(r.title);
+  const bookVolume = (r.volume ?? '').replace(/^vol(?:ume|\.)?\s?(?=\d)/i, '');
   const pub = [r.publisher, r.year].filter(Boolean).join(', ');
   const pubText = !pub ? '' : f.yearAt === 'end' ? ` (${pub})` : dot ? `; ${pub}` : `, ${pub}`;
   switch (r.type) {
     case 'book':
       if (title) put(title, { italic: true });
       put(pubText);
+      if (r.volume) put(dot ? `; Vol. ${bookVolume}` : `, vol. ${bookVolume}`);
       break;
     case 'chapter':
       if (f.title && title) put(titled(title, sep));
       if (r.journal) { put(dot ? 'In ' : 'in '); put(noStop(r.journal), { italic: true }); }
       put(pubText);
-      if (r.pages) put(dot ? `; pp ${r.pages}` : `, pp. ${r.pages}`);
+      if (r.volume) put(dot ? `; Vol. ${bookVolume}` : `, vol. ${bookVolume}`);
+      if (r.pages) put(dot ? `${r.volume ? ', ' : '; '}pp ${r.pages}` : `, pp. ${r.pages}`);
       break;
     case 'thesis':
       if (f.title && title) put(titled(title, sep));
@@ -1526,7 +1580,11 @@ export function formatReference(r: Reference, style?: CiteStyle | CiteFormat): P
       if (f.title && title) put(f.titleQuotes ? `“${titled(title, f.afterTitle.trim())}” ` : titled(title, f.afterTitle));
       if (r.journal) put(r.journal.trim(), f.journalItalic ? { italic: true } : {});
       else if (!f.title && title) put(title);
-      const head = !!(r.journal || title);
+      // (a report, a patent or a program has no journal: who published it, its number and the year come next)
+      const source = r.type === 'misc' && !r.journal ? [r.publisher, r.volume ? '' : r.issue].filter(Boolean).join(', ') : '';
+      const apart = (): string => { const last = out[out.length - 1]?.text ?? ''; return !last ? '' : /[.,;?!]”?\s*$/.test(last) ? ' ' : sep; };
+      if (!r.journal && !f.title && title && (source || r.year)) put(apart());
+      put(source);
       let pages = r.pages;
       const articleNo = !!pages && !pages.includes('–');
       if (articleNo && !f.articleNumber) pages = '';
@@ -1538,7 +1596,7 @@ export function formatReference(r: Reference, style?: CiteStyle | CiteFormat): P
         put(r.volume, f.volume === 'italic' ? { italic: true } : f.volume === 'bold' ? { bold: true } : {});
         if (f.issue && r.issue) put(` (${r.issue})`);
       };
-      const after = (head ? (f.journalComma ? ', ' : ' ') : '');
+      const after = r.journal ? (f.journalComma ? ', ' : ' ') : source ? ', ' : '';
       if (f.yearAt === 'journal') {
         year(after);
         volume(', ');
@@ -1547,14 +1605,16 @@ export function formatReference(r: Reference, style?: CiteStyle | CiteFormat): P
         volume(after);
         year(r.volume ? ' (' : after);
         if (r.year && r.volume) put(')');
-        if (pages) put(`${r.volume || r.year ? ' ' : ''}${pages}`);
+        if (pages) put(`${r.volume || r.year ? ' ' : source ? ', ' : ''}${pages}`);
       } else {
         volume(after);
         if (pages) put(`, ${pages}`);
         year(' (');
         if (r.year) put(')');
       }
-      if (r.doi && (f.doi === 'always' || (f.doi === 'no-pages' && !pages))) put(`${r.journal || r.year || r.volume ? f.doiSep : ''}${doiAs(r.doi, f)}`);
+      if (r.doi && (f.doi === 'always' || (f.doi === 'no-pages' && !pages))) put(`${r.journal || r.year || r.volume || source ? f.doiSep : apart()}${doiAs(r.doi, f)}`);
+      // (and a page on the web that has neither a journal nor a DOI, its address)
+      if (addressShown(r) && !r.note.includes(r.url)) put(`${apart()}${r.url}`);
     }
   }
   return finishNote(trimComma(out), r);
