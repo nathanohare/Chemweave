@@ -783,7 +783,6 @@ function lineOver(above: Row | undefined, c: Line): string {
 export function withWordsOver(over: string, title: string, under = ''): string {
   if (!['yield', 'yield_nmr', 'ee', 'er', 'dr'].includes(headerField(title))) return title;
   if (/quantum/i.test(over)) return `Quantum ${title}`;
-  // (a first cell "45 (50 SM)" is a value, and none of the heading)
   return [over, /^\W?\d/.test(under) ? '' : under].some((x) => NOT_THE_PRODUCTS.test(x) || LEFT_OVER.test(x)) || /^substrate$/i.test(over) ? `${title} (recovered)` : title;
 }
 export function findTables(lines: Line[]): Table[] {
@@ -795,7 +794,10 @@ export function findTables(lines: Line[]): Table[] {
     const cells = hdr.lines.filter((L) => !markerLetters(L.text).length).sort((a, b) => a.bbox[0] - b.bbox[0]);
     const plain = cells.map((c) => c.text);
     // (the words over a title, and those under it: "(recovered SM)" below "ee (%)")
-    const under = cells.map((_, k) => ys[i + 1]?.lines.find((L) => L.bbox[0] >= cells[k].bbox[0] - 10 && (k + 1 >= cells.length || L.bbox[0] < cells[k + 1].bbox[0] - 4))?.text ?? '');
+const shared = (L: Line, c: Line): number => Math.min(L.bbox[2], c.bbox[2]) - Math.max(L.bbox[0], c.bbox[0]);
+// (in a row with nothing in the first column: in one with an entry, "n.r. (SM recovered)" is a value)
+    const left = cells[0], noteRow = ys[i + 1]?.lines.some((L) => shared(L, left) > 0 || L.bbox[0] < left.bbox[2]) ? undefined : ys[i + 1];
+    const under = cells.map((cell) => noteRow?.lines.find((L) => shared(L, cell) > 0 && cells.every((x) => x === cell || shared(L, x) < shared(L, cell)))?.text ?? '');
     // (not in a table of two halves, which are told by their titles)
     const names = columnBlocks(plain).length > 1 ? plain : plain.map((t, k) => withWordsOver(lineOver(ys[i - 1], cells[k]), t, under[k]));
     if (cells.length < 3 || names.filter((t) => HEADER_KW.test(splitFootnotes(t)[0])).length < 2) return;
@@ -804,6 +806,9 @@ export function findTables(lines: Line[]): Table[] {
     const xEnd = Math.max(...cells.map((c) => c.bbox[2])) + 40;
     const colOf = (L: Line): number => { const ks = xStarts.map((x, k) => (x <= L.bbox[0] + 4 ? k : -1)).filter((k) => k >= 0); return ks.length ? Math.max(...ks) : 0; };
     const body: [number, Row][] = [];
+    // (a row of notes under the results' titles, "(product 3)" and "(recovered 1)", is none of the values)
+    const result = (L: Line): boolean => ['yield', 'yield_nmr', 'ee', 'er', 'dr', 'conversion'].includes(headerField(plain[colOf(L)]));
+    const notes = noteRow && noteRow.lines.length > 0 && noteRow.lines.every((L) => /^\([^\d%]/.test(L.text.trim()) && result(L)) ? i + 1 : -1;
     let lastY = hdr.cy;
     for (let j = i + 1; j < ys.length; j++) {
       const row = ys[j];
@@ -811,7 +816,7 @@ export function findTables(lines: Line[]): Table[] {
       const wide = row.lines.filter((L) => L.bbox[2] - L.bbox[0] > 0.6 * (xEnd - xStarts[0]));
       if (wide.length || row.lines.some((L) => /^(table|scheme|figure)\b/i.test(L.text))) break;
       if (row.lines.filter((c) => HEADER_KW.test(c.text)).length >= 3) break; // the next table's header
-      body.push([j, row]);
+      if (j !== notes) body.push([j, row]);
       lastY = row.cy;
     }
     const entryCol = headerField(names[0]) === 'entry';

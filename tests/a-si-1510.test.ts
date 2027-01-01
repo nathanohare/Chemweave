@@ -99,6 +99,15 @@ describe('Check Against SI', () => {
     // (a quantum yield, its heading over one row or two, is not the reaction's)
     expect(yields(table([['Quantum yield (%)']], ['95']))).toEqual([]);
     expect(yields(table([['Quantum'], ['yield (%)']], ['95']))).toEqual([]);
+    // (one heading merged over two columns is over both)
+    const merged = table([['Recovered SM', ''], ['ee (%)', 'yield (%)']], ['40', '95']);
+    const o1 = Object.values(merged.objects).find((x) => x.kind === 'table') as Extract<DocText['objects'][number], { kind: 'table' }>;
+    o1.table.rows[0].find((x) => rt.plainText(x.runs) === 'Recovered SM')!.span = 2;
+    expect(yields(merged)).toEqual([]);
+    const titled = table([['', ''], ['ee (%)', 'yield (%)']], ['40', '95']);
+    const o2 = Object.values(titled.objects).find((x) => x.kind === 'table') as Extract<DocText['objects'][number], { kind: 'table' }>;
+    o2.table.rows[0][0] = { runs: [{ text: 'Resolution with recovered 1a' }], span: o2.table.rows[0].length };
+    expect(yields(titled)).toHaveLength(1);
     // (the isolated one is still compared, and still replaced)
     const t = table([['NMR yield (%)', 'Isolated yield (%)']], ['95', '85']);
     const found = yields(t);

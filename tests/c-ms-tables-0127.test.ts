@@ -30,8 +30,18 @@ function wrappedAt(pitch: number, rows: string[][]): Partial<Rec>[] {
 
 describe('a table’s columns', () => {
   it('have a heading over two lines', () => {
-    for (const [col, h] of [['ee (%)', '(recovered SM)'], ['ee (%)', 'of SM']]) expect(wrapped(['Entry', 'Product', 'Yield (%)', 'ee (%)', col], ['', '', '', '', h], ['1', '3a', '45', '97', '40']).filter((r) => r.ids?.[0] === '3a'), h).toEqual([{ ids: ['3a'], yield: '45', ee: '97' }]);
+    for (const [col, h] of [['ee (%)', '(recovered SM)'], ['ee (%)', 'of SM'], ['ee (%)', '(recovered (S)-1a)'], ['ee (%)', 'recovered 1a'], ['ee (%)', '(recovered SM)b'], ['ee (%)', '(%) (SM)']]) expect(wrapped(['Entry', 'Product', 'Yield (%)', 'ee (%)', col], ['', '', '', '', h], ['1', '3a', '45', '97', '40']).filter((r) => r.ids?.[0] === '3a'), h).toEqual([{ ids: ['3a'], yield: '45', ee: '97' }]);
     for (const [h, col] of [['Recovered SM', 'ee (%)'], ['Recovered 1', 'er'], ['SM', 'ee (%)']]) expect(wrapped(['', '', '', h], ['Entry', 'Product', 'Yield (%)', col], ['1', '3a', '45', '40']), h).toEqual([{ ids: ['3a'], yield: '45' }]);
+  });
+  it('have a note centered under its own title', () => {
+    const at = (text: string, x: number, y: number): Line => ({ text, bbox: [x, y, x + 5 * text.length, y + 10], size: 10, bold_parts: [], starts_with_marker: false });
+    const body = [at('1', 20, 130), at('3a', 80, 130), at('45', 140, 130), at('97', 210, 130), at('40', 270, 130)];
+    for (const x of [235, 245, 255, 270]) expect(records(findTables([at('Entry', 20, 100), at('Product', 80, 100), at('Yield (%)', 140, 100), at('ee (%)', 210, 100), at('ee (%)', 270, 100), at('(recovered SM)', x, 112), ...body])[0]), String(x)).toEqual([{ ids: ['3a'], yield: '45', ee: '97' }]);
+  });
+  it('are the products’ when a first cell tells of recovered material', () => {
+    expect(read(['Entry', 'Product', 'Yield (%)', 'ee (%)'], ['1', '3a', 'n.r. (SM recovered)', ''], ['2', '3b', '72', '95']).filter((x) => x.ids?.[0] === '3b')).toEqual([{ ids: ['3b'], yield: '72', ee: '95' }]);
+    expect(read(['Entry', 'Product', 'Yield (%)'], ['1', '3a', '(SM recovered)'], ['2', '3b', '72']).filter((x) => x.ids?.[0] === '3b')).toEqual([{ ids: ['3b'], yield: '72' }]);
+    expect(wrapped(['Entry', 'Product', 'Yield (%)', 'ee (%)', 'Yield (%)', 'ee (%)'], ['', '', '(product 3)', '', '(recovered 1)', ''], ['1', '3a', '45', '97', '52', '40']).filter((x) => x.ids?.[0] === '3a')[0]?.yield).toBe('45');
   });
   it('keeps the two halves of a table under a short line', () => {
     const at = (text: string, c: number, y: number): Line => ({ text, bbox: [20 + 150 * c, y, 30 + 150 * c + 4 * text.length, y + 10], size: 10, bold_parts: [], starts_with_marker: false });

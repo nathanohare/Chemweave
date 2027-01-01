@@ -688,8 +688,13 @@ export function checkAgainstSi(whole: DocText, view: SiView, gone?: Gone): SiFin
       });
     }
     // (a title over two rows, "Quantum" over "yield (%)", "ee (%)" over "(recovered SM)")
+    // (a cell merged over several columns, "Recovered SM" over yield and ee, is over each of them; one from the first column on is the table's title)
+    const overCol = (x: TableCell[], k: number): string => {
+      const at = x.findIndex((cell, j) => j > 0 && j <= k && k < j + (cell.span ?? 1) && (cell.span ?? 1) > 1);
+      return textOf(x[at < 0 ? k : at]?.runs ?? [], c);
+    };
     for (const [k, col] of [...cols]) {
-      const title = rows.slice(0, headRows).map((x) => textOf(x[k]?.runs ?? [], c)).join(' ');
+      const title = rows.slice(0, headRows).map((x) => overCol(x, k)).join(' ');
       if (NOT_THE_PRODUCTS.test(title) || (col === 'yield' && /quantum/i.test(title))) cols.delete(k);
     }
     const name = tableName(paraLines ??= textOf(t.runs, c).split('\n'), paraOf.get(tid) ?? 0, tableNo);
