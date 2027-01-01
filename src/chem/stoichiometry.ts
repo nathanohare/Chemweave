@@ -31,6 +31,8 @@ export interface StoichRow {
   equivNote?: string;
   /** A solution's concentration written with it, as "n-BuLi (2.5 M in hexanes)" (mol/L). */
   conc?: number;
+  /** Its purity written with it, as "NaH (60% in mineral oil)" (% by mass; else pure). */
+  purity?: number;
   /** Drawn with an R group or an element list: several compounds, so no formula or weight of its own. */
   generic?: boolean;
 }
@@ -48,7 +50,41 @@ export function yieldRows(n: number, conditions = false): { conditions: number; 
 }
 
 /** One thing named in a reagent text box: its name, with any amount written beside it. */
-export interface ReagentPiece { name: string; equiv?: number; conc?: number }
+export interface ReagentPiece { name: string; equiv?: number; conc?: number; purity?: number }
+
+/** Reagents sold as a part of what is weighed, whose "60%" or "30% aq." is by mass. Beside any other, a percentage alone may be a yield. */
+const SOLD_IMPURE = /^(?:NaH|KH|(?:m-?|3-?)CPBA|H2O2|HCl|HBr|HI|HF|H2SO4|HNO3|H3PO4|HClO4|TBHP|(?:t-?|tert-)BuOOH)$/i;
+/** The purity a note in brackets gives: "60% in mineral oil", "60% dispersion in oil", "95% purity", or "77%" and "48% aq." of one sold so; else undefined. */
+function purityOf(note: string, name: string): number | undefined {
+  const m = /^\s?(\d{1,2}(?:\.\d+)?)\s?(?:wt\.?\s?)?%\s?([^%]{0,40})$/.exec(oneSpace(note)), after = m?.[2].trim() ?? '';
+  if (!m || Number(m[1]) <= 1) return undefined;
+  const isSaid = /^(?:(?:dispersion |suspension )?in (?:(?:mineral|paraffin) )?oil|(?:oil )?dispersion|purity|pure)$/i.test(after);
+  return isSaid || (/^(?:|aq\.?|aqueous|in (?:water|H2O)|w\/w|by (?:weight|mass))$/i.test(after) && SOLD_IMPURE.test(name)) ? Number(m[1]) : undefined;
+}
+
+const AMOUNT_FIRST = /^(\d+(?:\.\d+|,\d{1,2})?|\.\d+) ?(equiv(?:alent)?s?\.?|eq\.?|mol ?%) (?:of )?(?!in )([A-Za-z([].*)$/i, AMOUNT_LAST = /^(.*[A-Za-z0-9)\]]) (\d+(?:\.\d+|,\d{1,2})?|\.\d+) ?(equiv(?:alent)?s?\.?|eq\.?|mol ?%)$/i;
+const MOLAR_FIRST = /^(\d+(?:\.\d+|,\d{1,2})?|\.\d+) ?M (?:aq\.? |aqueous )?(?!in |solution)([A-Za-z([][^ ]*)(?: \(?aq\.?\)?| in [^ ]+)?$/, MOLAR_LAST = /^([^ ]+) (\d+(?:\.\d+|,\d{1,2})?|\.\d+) ?M(?: aq\.?| in [^ ]+)?$/;
+
+/**
+ * A reagent with its amount or purity written beside the name instead of in brackets after it: "K2CO3 2 equiv", "5 mol% Pd(OAc)2",
+ * "4 M HCl in dioxane", "n-BuLi 2.5 M in hexanes", "NaH (60%)". One with none of these is given back as it is.
+ */
+export function looseAmount(piece: ReagentPiece): ReagentPiece {
+  const { name } = piece, num = (v: string): number => Number(v.replace(',', '.'));
+  if (name.length > 200) return piece;
+  if (piece.equiv === undefined) {
+    const first = AMOUNT_FIRST.exec(name), last = first ? null : AMOUNT_LAST.exec(name);
+    const [v, unit, rest] = first ? [first[1], first[2], first[3]] : last ? [last[2], last[3], last[1]] : ['', '', ''];
+    if (v) return looseAmount({ ...piece, name: rest, equiv: /%$/.test(unit) ? num(v) / 100 : num(v) });
+  }
+  if (piece.conc !== undefined || piece.purity !== undefined) return piece;
+  // (M is mol/L; "4 M HCl in dioxane" is HCl)
+  const first = MOLAR_FIRST.exec(name), last = first ? null : MOLAR_LAST.exec(name);
+  if (first) return { ...piece, name: first[2], conc: num(first[1]) };
+  if (last) return { ...piece, name: last[1], conc: num(last[2]) };
+  const pure = / ?\(([^()]{1,60})\)$/.exec(name), purity = pure ? purityOf(pure[1], name.slice(0, pure.index)) : undefined;
+  return purity === undefined ? piece : { ...piece, name: name.slice(0, pure!.index), purity };
+}
 
 /**
  * Whether the comma at `i` joins locants inside one name: between digits (1,2-, 2,6-lutidine) or
@@ -148,8 +184,9 @@ export function reagentPieces(textIn: string): ReagentPiece[] {
         if (eq) { piece.equiv = Number(eq[1]); read = true; }
         else if (pc) { piece.equiv = Number(pc[1]) / 100; read = true; }
         else if (molar) { piece.conc = Number(molar[1]); read = true; }
+        else { const purity = purityOf(bit, t.slice(0, amounts.index).trim()); if (purity !== undefined) piece.purity = purity; }
       }
-      if (read) t = t.slice(0, amounts.index).trim();
+      if (read) t = t.slice(0, amounts.index).trim(); else delete piece.purity;
     }
     piece.name = t;
     if (t) out.push(piece);
@@ -245,6 +282,7 @@ export function stoichiometryBook(given: readonly StoichRow[], mmol = 1): Workbo
       sh.setInput(y, 1, r.role);
       if (r.formula) sh.setInput(y, 2, valueInput(r.formula));
       if (r.conc) sh.setInput(y, 9, String(r.conc));
+      if (r.purity) sh.setInput(y, 7, String(r.purity));
       if (r.equivNote) sh.setNote(y, 4, { kind: 'note', author: '', date: '', text: r.equivNote, noAuthorLine: true });
       const mass = `IF(OR(H${n}="",NOT(ISNUMBER(H${n}))),F${n}*D${n},IF(H${n}<=0,F${n}*D${n},IF(H${n}<=1,F${n}*D${n}/H${n},F${n}*D${n}*100/H${n})))`;
       const solution = `IF(ISNUMBER(J${n}),J${n}>0,FALSE)`;

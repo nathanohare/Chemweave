@@ -11,7 +11,7 @@
 import type { Atom, Doc } from '../model';
 import { drawnOutMolfile, toMolfile } from './molfile';
 import { chargedWithRepeats, chargeWithRepeats, chemText, ionCharge, ionWithCount, NO_REAGENT, readReagent, typedIonCharge, withoutPhase, type StepMember } from './species';
-import { isCondition, isStepResult, reagentPieces, strength, type StoichRow } from './stoichiometry';
+import { isCondition, isStepResult, looseAmount, reagentPieces, strength, type StoichRow } from './stoichiometry';
 import { genericNamesOf } from './markush';
 import { isPolymer } from './polymer-smiles';
 import { REPEAT_COUNT_MAX, visibleRepeatGroups, withoutIons } from './polymer';
@@ -54,17 +54,18 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
       if (w.cap?.results) { const text = name.split(/[\r\n]+/).map((l) => l.trim()).filter(Boolean).join(', '); if (text) conditions.push(text); continue; }
       // (a strength after the reagent it is of, "H2O2, 30% (aq.)", is no second one)
       let named = false;
-      for (const piece of reagentPieces(name)) {
+      for (const written of reagentPieces(name)) {
+        const piece = looseAmount(written);
         // (what follows a phase is about that species: "H2 (g) at 1 atm" is hydrogen, not a pressure)
         const bare = withoutPhase(piece.name);
         // ("2 Cl−" is two equivalents of chloride, and "2 K+" two of potassium, no temperature)
         const counted = w.cap?.chem === false ? null : ionWithCount(bare);
-        if ((!counted && isCondition(bare)) || isStepResult(piece.name) || (named && !counted && strength(piece.name) === 'bare')) { conditions.push(piece.name); continue; }
+        if ((!counted && isCondition(bare)) || isStepResult(piece.name) || (named && !counted && strength(piece.name) === 'bare')) { conditions.push(written.name); continue; }
         const sp = w.cap?.chem === false ? null : readReagent(piece.name) ?? counted?.ion;
         // (nor is "MW", "sealed tube" or "quant." a reagent; N2, which may be one, is)
-        if (!sp && piece.equiv === undefined && piece.conc === undefined && NO_REAGENT.test(piece.name.replace(/ ?\([^()]*\)$/, ''))) { conditions.push(piece.name); continue; }
+        if (!sp && piece.equiv === undefined && piece.conc === undefined && NO_REAGENT.test(piece.name.replace(/ ?\([^()]*\)$/, ''))) { conditions.push(written.name); continue; }
         named = true;
-        const row: StoichRow = { role: 'Reagent', name: piece.name, ...(piece.equiv !== undefined ? { equiv: piece.equiv } : {}), ...(piece.conc ? { conc: piece.conc } : {}) };
+        const row: StoichRow = { role: 'Reagent', name: piece.name, ...(piece.equiv !== undefined ? { equiv: piece.equiv } : {}), ...(piece.conc ? { conc: piece.conc } : {}), ...(piece.purity ? { purity: piece.purity } : {}) };
         if (!sp) { rows.push(row); continue; }
         if (counted && row.equiv === undefined) row.equiv = counted.n;
         if (sp.equivNote) row.equivNote = sp.equivNote;

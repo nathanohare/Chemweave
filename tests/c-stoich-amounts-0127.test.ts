@@ -1,0 +1,46 @@
+// The Stoichiometry Table made from a drawn step reads a reagent's purity, and an amount written beside its name as well as in brackets after it.
+import { describe, expect, it } from 'vitest';
+import { Doc, type Caption } from '../src/model';
+import { stoichRows } from '../src/chem/stoich-rows';
+import { stoichiometryBook, type StoichRow } from '../src/chem/stoichiometry';
+import type { StepMember } from '../src/chem/species';
+
+/** The rows of a text over an arrow, as name, equivalents, mol/L and purity. (A made-up weight stands for the engine's.) */
+async function rows(text: string): Promise<StoichRow[]> {
+  const cap = { runs: [{ text }], chem: true } as unknown as Caption;
+  return stoichRows(new Doc(), [{ role: 'Conditions', cap, atoms: [], species: [] } as unknown as StepMember], async (m) => ({ results: m.map(() => ({ formula: 'X', mw: 100 })) }));
+}
+const read = async (text: string): Promise<unknown[]> => (await rows(text)).map((r) => [r.name, r.equiv, r.conc, r.purity, r.mw !== undefined]);
+
+describe('a reagent’s purity', () => {
+  it('goes to the Purity column, so that more of it is weighed out', async () => {
+    for (const t of ['NaH (60% in mineral oil, 1.2 equiv)', 'NaH (1.2 equiv, 60% dispersion in mineral oil)', 'NaH (60%, 1.2 equiv)']) expect(await read(t), t).toEqual([['NaH', 1.2, undefined, 60, true]]);
+    expect(await read('m-CPBA (77%, 1.2 equiv)')).toEqual([['m-CPBA', 1.2, undefined, 77, true]]);
+    expect(await read('H2O2 (30% aq., 5 equiv)')).toEqual([['H2O2', 5, undefined, 30, true]]);
+    // 1 mmol of the starting material, 1.2 equiv of a made-up 100 g/mol at 60%: 120 mg ÷ 0.60 = 200 mg
+    const sh = stoichiometryBook([{ role: 'Starting material', name: 'A', mw: 100 }, ...await rows('NaH (60% in mineral oil, 1.2 equiv)')], 1).sheets[0];
+    expect(Number(sh.value(2, 6))).toBeCloseTo(200, 6);
+  });
+  it('is read with no equivalents beside it', async () => {
+    for (const t of ['NaH (60%)', 'NaH (60% in oil)']) expect(await read(t), t).toEqual([['NaH', undefined, undefined, 60, true]]);
+  });
+  it('is not a percentage that may be a yield, or a loading', async () => {
+    expect(await read('MeI (1.5 equiv, 85%)')).toEqual([['MeI', 1.5, undefined, undefined, true]]);
+    for (const t of ['PhCHO (85%)', 'Pd/C (10 wt%)', 'm-CPBA (≤77%)']) expect((await read(t)).map((r) => (r as unknown[])[3]), t).toEqual([undefined]);
+  });
+});
+
+describe('an amount with no brackets', () => {
+  it('is read before or after the name', async () => {
+    for (const t of ['K2CO3 2 equiv', '2 equiv K2CO3', '2.0 eq. of K2CO3', 'K2CO3 2,0 equiv']) expect(await read(t), t).toEqual([['K2CO3', 2, undefined, undefined, true]]);
+    expect(await read('5 mol% Pd(OAc)2, K3PO4')).toEqual([['Pd(OAc)2', 0.05, undefined, undefined, true], ['K3PO4', undefined, undefined, undefined, true]]);
+  });
+  it('is a solution’s concentration', async () => {
+    for (const t of ['4 M HCl in dioxane', 'HCl 4 M in dioxane', '4 M aq. HCl']) expect(await read(t), t).toEqual([['HCl', undefined, 4, undefined, true]]);
+    expect(await read('4 M HCl in dioxane (10 equiv)')).toEqual([['HCl', 10, 4, undefined, true]]);
+  });
+  it('stays as written where it can be read two ways, or is no reagent’s', async () => {
+    for (const t of ['LDA 1.1–1.5 equiv', 'NaH 1,500 equiv', '10 mol% in THF', '2 equiv', '0.1 M in THF', '1 M solution of TBAF']) expect((await read(t)).map((r) => (r as unknown[]).slice(0, 4)), t).toEqual([[t, undefined, undefined, undefined]]);
+    expect((await rows('K2CO3, 5 mol% Pd/C 2 h')).at(-1)).toMatchObject({ role: 'Conditions', name: '5 mol% Pd/C 2 h' });
+  });
+});
