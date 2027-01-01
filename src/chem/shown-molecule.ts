@@ -85,9 +85,12 @@ function configurations(doc: Doc, atoms: readonly number[]): Map<string, Shown> 
     if (!(centers.has(map[i]) || other(i)) || l.length < 3 || l.length > 4 || !l.some((n) => n.up)) return;
     const to = l.map((n) => from(i, n.to)), v = to.map((d, k): V3 => [d.x, d.y, l[k].up]);
     // (four are not surely read with one seen nearly end on, or two nearly on each other)
-    const less = (p: V3): V3 => [p[0] - v[0][0], p[1] - v[0][1], p[2] - v[0][2]];
     const plain = v.length === 3 || !to.some((d, k) => d.length < SHORT_OF_FOUR || to.some((e, m) => m < k && d.x * e.x + d.y * e.y > APART));
-    const volume = v.length === 3 ? det3(v[0], v[1], v[2]) : det3(less(v[1]), less(v[2]), less(v[3])), size = Math.abs(volume);
+    const spans = (w: V3[]) => { const off = (p: V3): V3 => [p[0] - w[0][0], p[1] - w[0][1], p[2] - w[0][2]]; return w.length === 3 ? det3(w[0], w[1], w[2]) : det3(off(w[1]), off(w[2]), off(w[3])); };
+    const volume = spans(v), size = Math.abs(volume);
+    // (two wedges that each say another thing alone say nothing: which of them the engine goes by isn't known)
+    const lifted = l.flatMap((n, k) => (n.up ? [k] : []));
+    if (l.length === 4 && lifted.length > 1 && lifted.some((k) => spans(v.map((p, m): V3 => [p[0], p[1], m === k ? p[2] : 0])) * volume <= 0)) return;
     // (four bonds span twice the volume of three)
     if (size >= CLEAR) out.set(`${map[i]}`, { way: Math.sign(volume), sure: plain && size >= SURE * (v.length - 2) && !to.some((d) => d.short), picture: to.map((d, k) => `${d.at},${l[k].up}`).join(' ') });
   });

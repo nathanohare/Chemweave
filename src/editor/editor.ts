@@ -3706,7 +3706,7 @@ export class Editor {
     doc.edit(walking ? 'Walk Ring' : step === 'flip' ? 'Ring Flip' : 'Ring Shape', () => {
       view = redrawRing(doc, vr, step);
     });
-    if (!view) return 'Drawn that way, a stereocenter or a double bond would read differently, so the ring was left as it was. Rotate the structure to another angle and try again.';
+    if (!view) return 'Drawn that way, a stereocenter or a double bond would read differently, so the ring was left as it was. Draw another ring beside it flat, or rotate the structure, and try again.';
     this.changed();
     const subs = vr.subs.length > 0;
     // (a ring still picked with Tab: Tab and Shift+Tab go on to the next structure, so they are not offered for the ring)

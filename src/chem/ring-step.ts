@@ -1,6 +1,7 @@
 // Redrawing a ring as a chair or boat, flat, flipped or walked round so that the molecule stays the same. The new ring holds its groups at other
 // angles, and a group turned in 3-D, or one with another chair in it, can then show a double bond or a stereocenter the other way round. So each way to
-// lay the groups out is tried on a copy and read as the chemistry engine reads it, and the first that keeps every one is drawn.
+// lay the groups out is tried on a copy and read as the chemistry engine reads it, and of those that keep every one the clearest is drawn, the
+// gentlest of them first.
 
 import type { Doc } from '../model';
 import { spaceOf } from './atom-place';
@@ -13,7 +14,7 @@ import { configurationsKept } from './shown-molecule';
 /** One way to redraw the ring: how its groups are laid out, and whether double bonds that then read the other way round are tilted (tiltDoubles). */
 interface Way { groups: GroupLayout; tilt: boolean }
 
-// (the gentlest first: as few of the groups as can be are seen from another side)
+// (the gentlest first, as the first of two as clear is drawn: as few of the groups as can be are seen from another side)
 const WAYS: readonly Way[] = (['flat', 'as-drawn', ...[0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6].map((k) => ({ about: k * Math.PI / 6 }))] as GroupLayout[])
   .flatMap((groups) => [{ groups, tilt: false }, { groups, tilt: true }]);
 
@@ -71,11 +72,11 @@ export function redrawRing(doc: Doc, vr: ViewRing, step: RingStep): RingView | n
     layerByDepth(d, [...vr.ring, ...vr.subs.map((x) => x.first)]);
     return view;
   };
-  // (two rings on one bond can be read differently by which comes first: a drawing that two orders of its atoms read differently says nothing surely)
+  // how well a copy shows the molecule, listed as the engine is given it (0: not): and worse where its atoms listed otherwise read differently, as two
+  // rings on one bond can be by which comes first
   const shows = (copy: Doc): number => {
-    let least = 2;
-    for (const listed of [ids, [...own], [...copy.atoms.keys()], [...ids].reverse()]) if (least) least = Math.min(least, kept(copy, listed));
-    return least;
+    const first = Math.min(kept(copy), kept(copy, [...copy.fragmentOf(start)]));
+    return first && [[...own], [...copy.atoms.keys()], [...ids].reverse()].every((listed) => kept(copy, listed)) ? first : first / 2;
   };
   let best: { way: Way; rank: number } | null = null;
   for (const way of WAYS) {
@@ -83,7 +84,7 @@ export function redrawRing(doc: Doc, vr: ViewRing, step: RingStep): RingView | n
     copy.edit('Ring', () => { go(copy, way); });
     const clear = shows(copy);
     if (!clear) continue;
-    const rank = unclear(copy, ids, L) + (clear === 2 ? 0 : 0.5);
+    const rank = unclear(copy, ids, L) + (2 - clear) / 4;
     if (!best || rank < best.rank) best = { way, rank };
     if (!rank) break;
   }

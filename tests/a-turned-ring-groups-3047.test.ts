@@ -87,7 +87,7 @@ describe('two rings joined by a double bond', () => {
 });
 
 describe('a second ring with configurations of its own', () => {
-  // (chairs joined by a chain: from a review, each lost a center or a double bond at one step)
+  // (no source needed: each is compared with itself before the step; chairs joined by a chain: from a review, each lost a center or a double bond at one step)
   it.each([
     ['O[C@@H]1CCCC[C@H]1/C=C/C=C/C1CCCCC1', [130, -40], ['0 chair', '1 chair']],
     ['C1CCCCC1/C=C/C=C/C1CCCCC1', [80, 0], ['0 chair', '1 chair']],
@@ -111,6 +111,27 @@ describe('a second ring with configurations of its own', () => {
   }, 30000);
 });
 
+describe('two rings on one bond', () => {
+  // (no source needed: each is compared with itself before the step)
+  it('keep their centers with every hydrogen drawn', async () => {
+    const doc = await drawn('C[C@@H]1CC[C@H](CC1)[C@@H]1CC[C@H](C)CC1'), ed = editorOf(doc), rings = sixRings(doc), was = await inchi(doc);
+    ed.selectAll();
+    ed.toggleHydrogens();
+    for (const r of rings) { redraw(ed, r, 'chair'); expect(await inchi(doc)).toBe(was); }
+  }, 30000);
+  // (no source needed: each is compared with itself before the step)
+  it('are redrawn where only the order of their atoms is unclear', async () => {
+    for (const step of ['chair', 'flip'] as const) for (const k of [0, 1]) {
+      const doc = await drawn('O=C(O)[C@H]1CC[C@H](CC1)C=C1CCCCC1'), ed = editorOf(doc), rings = sixRings(doc), was = await inchi(doc);
+      redraw(ed, rings[k], 'chair');
+      ed.sel.atoms.clear();
+      for (const id of rings[1 - k]) ed.sel.atoms.add(id);
+      expect(ed.ringStep(step), `${k} ${step}`).not.toContain('left as it was');
+      expect(await inchi(doc)).toBe(was);
+    }
+  }, 30000);
+});
+
 describe('a group laid flat again', () => {
   it('faces the page: the double bond of a propenylcyclohexane turned nearly edge-on is drawn in full view on the new chair, and undone in one step', async () => {
     const doc = await drawn('C/C=C/C1CCCCC1'), ed = editorOf(doc), [ring] = sixRings(doc);
@@ -123,5 +144,14 @@ describe('a group laid flat again', () => {
     expect(long()).toBeCloseTo(1, 1);
     ed.undo();
     expect(depths()).toBe(before);
+  });
+
+  it.each(['C=CC1CCCCC1', 'O=CC1CCCCC1'])('keeps its angles however often the ring is redrawn: %s', async (smiles) => {
+    const doc = await drawn(smiles), ed = editorOf(doc), [ring] = sixRings(doc);
+    const first = [...doc.bonds.values()].find((b) => b.order === 1 && ring.includes(b.a1) !== ring.includes(b.a2))!, on = ring.includes(first.a1) ? first.a1 : first.a2, at = first.a1 === on ? first.a2 : first.a1;
+    for (let i = 0; i < 12; i++) redraw(ed, ring, i % 2 ? 'flip' : 'chair');
+    const c = doc.atoms.get(at)!, [p, q] = [on, doc.neighbors(at).find((n) => n.id !== on)!.id].map((id) => doc.atoms.get(id)!);
+    const angle = Math.abs(Math.atan2((p.x - c.x) * (q.y - c.y) - (p.y - c.y) * (q.x - c.x), (p.x - c.x) * (q.x - c.x) + (p.y - c.y) * (q.y - c.y))) * 180 / Math.PI;
+    expect(angle).toBeCloseTo(120, 0);
   });
 });

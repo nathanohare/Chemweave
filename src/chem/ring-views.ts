@@ -685,6 +685,9 @@ function groupOpened(doc: Doc, x: ViewRing['subs'][number], L: number): Map<numb
   if (!x.branch.some((id) => doc.atoms.get(id)!.depth !== undefined)) return null;
   // (an atom without a depth is level with the page, as another ring of it drawn flat is)
   const at = ids.map((id): V3 => spaceOf(doc.atoms.get(id)!)), [ring, ...group] = at, n = facingNormal(group);
+  // (one level with the page is not tilted, whatever its bond to a chair does)
+  const deep = group.map((p) => p[2]);
+  if (Math.max(...deep) - Math.min(...deep) < 0.02 * L) return null;
   // (a group of two atoms, or all in one line, lies in the plane it makes with the ring's atom)
   const m = n ?? facingNormal([ring, ...group]);
   if (!m || offPlane(group, m) > 0.1 * L || m[2] > 0.999 || (said && m[2] < faceTold(sheetWidth(group)))) return null;
@@ -1190,6 +1193,8 @@ function moveOwnWedge(doc: Doc, c: number, bond: number, ring: number, face: Bon
   };
   const want = hand((x) => (x.id === bond ? wedgeFrom(doc, b, c) : wedgeFrom(doc, x, c)));
   if (!want) return false;
+  // (its drawn hydrogen's wedge, or another, shows it without this bond's: one more could contradict it)
+  if (hand((y) => (y.id === bond ? 0 : wedgeFrom(doc, y, c))) === want) { bonds.set(bond, { display: face, a1: ring, a2: c }); return true; }
   for (const x of nbrs) {
     if (x.id === bond || x.order !== 1 || x.display !== 'solid' || other(x) === ring) continue;
     for (const sign of [1, -1]) {
