@@ -73,11 +73,18 @@ function givesPair(m: Mol, metal: number, i: number): boolean {
   return used >= 2 && used % 2 === 0;
 }
 
-/** Is a neutral N on a metal the end of a straight chain of double bonds, M–N=C=S or M–N=N=N: an isothiocyanate or an azide, which takes an electron? (An imine's one double bond leads to an atom with no other.) */
-const cumulated = (m: Mol, metal: number, i: number): boolean => {
-  const on = m.nbrs[i].filter((n) => n.to !== metal);
-  return m.atoms[i].charge === 0 && on.length === 1 && on[0].order === 2 && m.nbrs[on[0].to].length === 2 && m.nbrs[on[0].to].every((n) => n.order === 2);
-};
+/**
+ * Is an N on a metal the end of an azide, an isothiocyanate or an isocyanate, M–N=N⁺=N⁻, M–N⁻–N⁺≡N or M–N=C=S, which takes an electron?
+ * (An imine, or a diazoalkane M–N=N⁺=CR2, gives a pair.)
+ */
+function pseudohalide(m: Mol, metal: number, i: number): boolean {
+  const on = m.nbrs[i].filter((n) => n.to !== metal), far = on.length === 1 ? m.nbrs[on[0].to].filter((n) => n.to !== i) : [];
+  if (far.length !== 1 || m.nbrs[far[0].to].length !== 1) return false;
+  const mid = m.atoms[on[0].to].z, end = m.atoms[far[0].to].z;
+  if (!(mid === 7 && end === 7) && !(mid === 6 && [8, 16, 34].includes(end))) return false;
+  const { charge } = m.atoms[i];
+  return (charge === 0 && on[0].order === 2 && far[0].order === 2) || (charge === -1 && on[0].order === 1 && far[0].order === 3 && mid === 7);
+}
 
 /** Is a metal with three or four ligands its square planar d8 ion, by its charge and the ligands that surely take an electron each (a halide, a hydride, an alkyl, an O or S, an azide)? */
 function squarePlanar(m: Mol, metal: number): boolean {
@@ -88,7 +95,7 @@ function squarePlanar(m: Mol, metal: number): boolean {
     if (x === 6 && m.nbrs[to].filter((n) => n.to !== metal && m.atoms[n.to].z === 7).length === 2) return false;
     if (order !== 1 || givesPair(m, metal, to)) return false;
     if ([1, 8, 9, 16, 17, 34, 35, 53].includes(x)) return true;
-    if (x === 7) return cumulated(m, metal, to);
+    if (x === 7) return pseudohalide(m, metal, to);
     if (x !== 6) return false;
     // (a cyanide, whose N has nothing else on it, an alkynyl and a vinyl with no other group on its carbon take one electron too; CO and CNR give a pair)
     const pi = m.nbrs[to].find((n) => n.to !== metal && (n.order === 3 || n.order === 2)), far = pi && m.atoms[pi.to];
@@ -212,7 +219,8 @@ function joinedOffMetal(m: Mol, metal: number, from: number, to: number): boolea
   const seen = new Set([metal, from]);
   let at = [from];
   for (let step = 0; step < 5 && at.length; step++) {
-    at = at.flatMap((k) => m.nbrs[k].flatMap((n) => (seen.has(n.to) ? [] : [(seen.add(n.to), n.to)])));
+    // (a hydrogen bond, 10 in a molfile, between two ligands makes no chelate of them: an oximate's O–H···O)
+    at = at.flatMap((k) => m.nbrs[k].flatMap((n) => (n.order === 10 || seen.has(n.to) ? [] : [(seen.add(n.to), n.to)])));
     if (at.includes(to)) return true;
   }
   return false;

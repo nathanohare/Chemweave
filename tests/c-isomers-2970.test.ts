@@ -6,14 +6,14 @@ import { Doc } from '../src/model';
 import { differentIsomers, isomerShown, leftOutStereo } from '../src/chem/left-out-stereo';
 import { drawnOutMolfile } from '../src/chem/molfile';
 
-type Chain = [element: number, order: number][];
+type Chain = [element: number, order: number, charge?: number][];
 /** Platinum with these ligands round it in order, each a chain of [element, order of the bond before it]; `ring`: the last atoms of the first two are bonded; `crooked`: the third ligand is off its corner. */
 function platinum(ligands: Chain[], { ring = false, crooked = false } = {}): string {
   const doc = new Doc();
   doc.edit('Draw', () => {
     const metal = doc.addAtom(0, 0, 78).id, ends = [[-1, -1], [1, -1], crooked ? [0.4, 1.2] : [1, 1], [-1, 1]].map(([x, y], i) => {
       let last = metal;
-      ligands[i].forEach(([el, order], k) => { const a = doc.addAtom((ring && k ? x * 0.5 : x * (k + 1)) * 14, y * 14 * (k + 1), el).id; doc.addBond(last, a, order); last = a; });
+      ligands[i].forEach(([el, order, charge = 0], k) => { const a = doc.addAtom((ring && k ? x * 0.5 : x * (k + 1)) * 14, y * 14 * (k + 1), el, { charge }).id; doc.addBond(last, a, order); last = a; });
       return last;
     });
     if (ring) doc.addBond(ends[0], ends[1], 1);
@@ -26,7 +26,7 @@ describe('cis and trans square planar complexes with azide or thiocyanate', () =
   // (both are pseudohalides, ions of one minus as a halide is: IUPAC Gold Book, "pseudohalogens". So two of them and two
   // ammines make platinum(II), d8 and square planar: Miessler, Fischer and Tarr, Inorganic Chemistry, 5th ed., §10.6)
   it('are told apart', () => {
-    for (const x of [[[7, 1], [6, 2], [16, 2]], [[7, 1], [7, 2], [7, 2]]] as Chain[]) {
+    for (const x of [[[7, 1], [6, 2], [16, 2]], [[7, 1], [7, 2, 1], [7, 2, -1]], [[7, 1, -1], [7, 1, 1], [7, 3]]] as Chain[]) {
       const cis = platinum([x, x, AMMINE, AMMINE]), trans = platinum([x, AMMINE, x, AMMINE]);
       expect(cis).not.toBe('');
       expect(differentIsomers(cis, trans)).toBe(true);
@@ -36,6 +36,30 @@ describe('cis and trans square planar complexes with azide or thiocyanate', () =
     // no source needed: an imine HN=CH2 is neutral and gives a pair, and its hydrogen needn't be drawn
     const imine: Chain = [[7, 1], [6, 2]];
     expect(platinum([imine, imine, AMMINE, AMMINE])).toBe('');
+    expect(platinum([imine, imine, CHLORIDE, CHLORIDE])).not.toBe('');
+  });
+  it('nor is a diazoalkane, which gives a pair', () => {
+    // no source needed: H2C=N⁺=N is neutral, so two of them and two chlorides leave platinum(II)
+    const diazo: Chain = [[7, 1], [7, 2, 1], [6, 2, -1]];
+    expect(platinum([diazo, diazo, AMMINE, AMMINE])).toBe('');
+  });
+});
+
+describe('a bis-chelate with hydrogen bonds between its ligands', () => {
+  it('still has cis and trans', () => {
+    // no source needed: two N–C–O chelates with unlike ends, joined to each other by hydrogen bonds alone
+    const tag = (order: number[]) => {
+      const doc = new Doc();
+      doc.edit('Draw', () => {
+        const metal = doc.addAtom(0, 0, 78).id, at = [[-14, -14], [14, -14], [14, 14], [-14, 14]].map(([x, y], i) => doc.addAtom(x, y, order[i]).id);
+        at.forEach((id) => doc.addBond(metal, id, 1));
+        const side = (i: number, j: number, y: number) => { const c = doc.addAtom(0, y, 6).id; doc.addBond(at[i], c, 1); doc.addBond(c, at[j], 1); };
+        side(0, 1, -24); side(2, 3, 24);
+        doc.addBond(at[1], at[2], 1, 'hydrogen'); doc.addBond(at[3], at[0], 1, 'hydrogen');
+      });
+      return leftOutStereo(drawnOutMolfile(doc, doc.atoms.keys(), { coordination: true, files: true }).molblock);
+    };
+    expect(differentIsomers(tag([7, 8, 7, 8]), tag([7, 8, 8, 7]))).toBe(true);
   });
 });
 
