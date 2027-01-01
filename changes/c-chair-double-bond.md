@@ -1,1 +1,1 @@
-Fixed: Canvas: a structure tilted in 3-D keeps its E and Z double bonds when a ring beside one is then made a chair or boat, or flat again. At some angles an E double bond became Z, in names, SMILES and saved files too. The rest of a flat drawing is now drawn upright beside the chair instead of slanted.
+Fixed: Canvas: a structure tilted in 3-D keeps its E and Z double bonds when a ring beside one is then made a chair, a boat or flat. At some angles an E double bond became Z, in its InChI and SMILES too.

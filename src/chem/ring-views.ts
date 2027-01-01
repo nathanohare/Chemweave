@@ -24,7 +24,7 @@ import { haworthDepths, haworthEdges, haworthFaces, type HaworthFaces } from './
 import { hasImplicitH, implicitHydrogens } from './elements';
 import { atomLabelGraph } from './labels';
 import { centreRank, mayHaveStereo, mirrorRule, stereoAnchor, stereoSense, MOST_GROUP_ATOMS, possibleStereocentres, turnedHDot } from './stereo';
-import { apply, centroid, cross3 as cross, faceTold, facingNormal, fitTurn, mostlyPlane, offPlane, sheetWidth, type M3 } from './perspective';
+import { apply, centroid, cisTrans3d, cross3 as cross, faceTold, facingNormal, fitTurn, mostlyPlane, offPlane, sheetWidth, type M3 } from './perspective';
 import { spaceOf } from './atom-place';
 
 export type RingView = 'flat' | 'chair' | 'chair-flip' | 'boat';
@@ -676,7 +676,7 @@ const inSpace = (a: Atom): Atom => { if (!a.nudge) return a; const [x, y] = spac
  * Where everything goes to draw the ring as `view`, with ring atom i at shape place pos[i],
  * keeping each substituent on its face. The ring keeps its middle; substituents move as a piece.
  */
-export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[], faces: Map<number, Face>, L: number, centre: Vec, shapeKey?: ShapeKey): RingLayout | null {
+export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[], faces: Map<number, Face>, L: number, centre: Vec, shapeKey?: ShapeKey, reading = false): RingLayout | null {
   const moves: RingLayout['moves'] = new Map();
   const bonds: RingLayout['bonds'] = new Map();
   let guessed: Set<number> | undefined;
@@ -954,7 +954,7 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
       }
     }
     const t = subTo.get(x.first)!;
-    const open = openBranch(doc, x, slant);
+    const open = reading ? null : openBranch(doc, x, slant);
     const old = open ? open.bond : { x: first.x - ring.x, y: first.y - ring.y };
     const to = { x: ringAt[i].x + t.dir.x * t.len * L, y: ringAt[i].y + t.dir.y * t.len * L };
     const turn = Math.atan2(t.dir.y, t.dir.x) - Math.atan2(old.y, old.x);
@@ -1015,26 +1015,30 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
  * slanted, or not flat. `slant`: the way a whole flat drawing faces.
  */
 function openBranch(doc: Doc, x: ViewRing['subs'][number], slant: V3 | null): { at: Map<number, Vec>; bond: Vec } | null {
-  if (x.branch.length < 2) return null;
+  // (any three atoms lie in a plane)
+  if (x.branch.length < (slant ? 2 : 3)) return null;
   const point = (id: number): V3 | null => { const a = doc.atoms.get(id)!, s = inSpace(a); return a.depth === undefined ? null : [s.x, s.y, a.depth]; };
-  const ring = point(x.at), first = point(x.first), branch = x.branch.map(point);
-  if (!ring || !first || branch.some((p) => !p)) return null;
-  const L = doc.style.bondLength || 14.4;
-  // (with its bond to the ring; where that leans out of it, as on a chair turned before, only a piece that starts with a double bond, flat as it is:
-  // any three atoms lie in a plane)
-  for (const piece of slant || branch.length > 2 ? [[ring, ...branch as V3[]], nextToDouble(doc, x.first) ? branch as V3[] : []] : []) {
-    const n = slant ?? (piece.length < 3 ? null : facingNormal(piece));
-    if (!n || offPlane(piece, n) > 0.01 * L) continue;
-    // (seen nearly from its edge, a piece doesn't say which side its wedges are for)
-    if (!slant && n[2] < 0.2 && x.branch.some((id) => doc.adj.get(id)!.some((b) => wedgeFrom(doc, doc.bonds.get(b)!, id) !== 0))) return null;
-    const r = Math.hypot(n[0], n[1]);
-    if (r < 1e-3) return null;
-    // (turned about the line in the page it leans on)
-    const u: V3 = [n[1] / r, -n[0] / r, 0], v = cross(n, u), v0 = [-u[1], u[0]];
-    const seen = (p: V3, from: V3): Vec => { const d = sub3(p, from), a = dot3(d, u), b = dot3(d, v); return { x: a * u[0] + b * v0[0], y: a * u[1] + b * v0[1] }; };
-    return { at: new Map(x.branch.map((id, i) => [id, seen(branch[i]!, first)])), bond: seen(first, ring) };
-  }
-  return null;
+  const ring = point(x.at), first = point(x.first), branch = x.branch.map(point).filter((p) => p !== null);
+  if (!ring || !first || branch.length < x.branch.length) return null;
+  const flat = (ps: V3[]): V3 | null => { const n = slant ?? facingNormal(ps); return n && offPlane(ps, n) <= 0.01 * (doc.style.bondLength || 14.4) ? n : null; };
+  const whole = flat([ring, ...branch]), double = doc.neighbors(x.first).find((a) => a.id !== x.at && doc.bondBetween(a.id, x.first)?.order === 2);
+  // (where its bond to the ring leans out of it, as on a chair turned before: a piece that starts with a double bond)
+  const n = whole ?? (double ? flat(branch) : null);
+  if (!n) return null;
+  // (seen nearly from its edge, a piece doesn't say which side its wedges are for)
+  if (!slant && n[2] < 0.2 && x.branch.some((id) => doc.adj.get(id)!.some((b) => wedgeFrom(doc, doc.bonds.get(b)!, id) !== 0))) return null;
+  const r = Math.hypot(n[0], n[1]);
+  if (r < 1e-3) return null;
+  // (turned about the line in the page it leans on)
+  const u: V3 = [n[1] / r, -n[0] / r, 0], v = cross(n, u), v0 = [-u[1], u[0]];
+  const above = (p: V3, from: V3): Vec => { const d = sub3(p, from), a = dot3(d, u), b = dot3(d, v); return { x: a * u[0] + b * v0[0], y: a * u[1] + b * v0[1] }; };
+  const asDrawn = (p: V3, from: V3): Vec => ({ x: p[0] - from[0], y: p[1] - from[1] });
+  const piece = (seen: typeof above) => ({ at: new Map(x.branch.map((id, i) => [id, seen(branch[i], first)])), bond: seen(first, ring) });
+  const open = piece(above), drawn = piece(asDrawn);
+  if (whole || !double) return open;
+  // (twisted about its double bond too far to say a side in 3-D, it is read as drawn, and stays so)
+  const far = doc.neighbors(double.id).map((a) => x.branch.indexOf(a.id)).find((k) => k >= 0 && x.branch[k] !== x.first);
+  return far !== undefined && !cisTrans3d(first, branch[x.branch.indexOf(double.id)], ring, branch[far]) ? drawn : open;
 }
 
 /**
@@ -1813,7 +1817,7 @@ function standInPass(doc: Doc, atoms: Set<number>, asDrawn: Map<string, Map<numb
         if (![...faces.values()].some((f) => f !== 0)) continue;
         const ats = vr.ring.map((x) => doc.atoms.get(x)!);
         const centre = { x: ats.reduce((t, p) => t + p.x, 0) / 6, y: ats.reduce((t, p) => t + p.y, 0) / 6 };
-        const lay = layoutRing(doc, vr, 'flat', nearestPlaces(doc, vr, 'flat'), faces, doc.style.bondLength * (ats[0].s ?? 1), centre);
+        const lay = layoutRing(doc, vr, 'flat', nearestPlaces(doc, vr, 'flat'), faces, doc.style.bondLength * (ats[0].s ?? 1), centre, undefined, true);
         if (!lay) continue;
         out ??= { moves: new Map(), bonds: new Map() };
         for (const x of vr.ring) flat.add(x);
