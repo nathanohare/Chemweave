@@ -13,6 +13,7 @@ import { CHANGE_FILE_EXT } from './change-file';
 import type { BackupFolder } from './backups';
 import { newWho, Session, type Copy, type Got, type Me, type Problem, type Reviewed, type ReviewStep, type Saved, type Store } from './session';
 import { isOurs, WorkingCopy, type Beside } from './working';
+import { said } from '../../error-text';
 
 /** How long changes may be in the change file only before the project file is written too. */
 export const WHOLE_EVERY = 10 * 60_000;
@@ -129,7 +130,7 @@ export class LiveProject {
       for (const [path, b] of withoutHistory(got.files)) {
         // (two people each added a file of one name in other capitals: a disk that takes them for one would lose the first)
         const other = names.get(path.toLowerCase());
-        if (other !== undefined && await at.folder.exists(path)) throw new Error(`it has two files whose names differ only in capital letters, ${other} and ${path}, which this computer can’t keep side by side: rename one of them on another computer`);
+        if (other !== undefined && await at.folder.exists(path)) throw said`it has two files whose names differ only in capital letters, ${other} and ${path}, which this computer can’t keep side by side: rename one of them on another computer`;
         names.set(path.toLowerCase(), path);
         await at.folder.writeBytes(path, b);
       }
