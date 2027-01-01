@@ -287,6 +287,7 @@ const REAGENTS: SpeciesEntry[] = [
   { names: ['TBSOTf', 'TBDMSOTf'], smiles: 'CC(C)(C)[Si](C)(C)OS(=O)(=O)C(F)(F)F', name: 'tert-butyldimethylsilyl triflate', kind: 'reagent' },
   { names: ['TIPSOTf'], smiles: 'CC(C)[Si](OS(=O)(=O)C(F)(F)F)(C(C)C)C(C)C', name: 'triisopropylsilyl triflate', kind: 'reagent' },
   { names: ['TMSCN'], smiles: 'C[Si](C)(C)C#N', name: 'trimethylsilyl cyanide', kind: 'reagent' },
+  { names: ['BSTFA'], smiles: 'C[Si](C)(C)OC(=N[Si](C)(C)C)C(F)(F)F', name: 'N,O-bis(trimethylsilyl)trifluoroacetamide', kind: 'reagent' },
   { names: ['TMSN3'], smiles: 'C[Si](C)(C)N=[N+]=[N-]', name: 'trimethylsilyl azide', kind: 'reagent' },
   { names: ['TMSCHN2'], smiles: 'C[Si](C)(C)C=[N+]=[N-]', name: '(trimethylsilyl)diazomethane', kind: 'reagent' },
   { names: ['MsCl'], smiles: 'CS(=O)(=O)Cl', name: 'methanesulfonyl chloride', kind: 'reagent' },
@@ -302,6 +303,9 @@ const REAGENTS: SpeciesEntry[] = [
   { names: ['DIC'], smiles: 'CC(C)N=C=NC(C)C', name: 'N,N′-diisopropylcarbodiimide', kind: 'reagent' },
   { names: ['EDC', 'EDCI'], smiles: 'CCN=C=NCCCN(C)C', name: 'EDC (1-ethyl-3-(3-dimethylaminopropyl)carbodiimide)', kind: 'reagent' },
   { names: ['HOBt'], smiles: 'On1nnc2ccccc21', name: '1-hydroxybenzotriazole', kind: 'reagent' },
+  // (read letter by letter, HOAt is an acid of astatine and NHS a sulfur imide)
+  { names: ['HOAt'], smiles: 'On1nnc2cccnc21', name: '1-hydroxy-7-azabenzotriazole', kind: 'reagent' },
+  { names: ['NHS', 'HOSu'], smiles: 'O=C1CCC(=O)N1O', name: 'N-hydroxysuccinimide', kind: 'reagent' },
   { names: ['HATU'], smiles: 'CN(C)C(=[N+](C)C)On1nnc2cccnc21.F[P-](F)(F)(F)(F)F', name: 'HATU', kind: 'reagent' },
   { names: ['CDI'], smiles: 'O=C(n1ccnc1)n1ccnc1', name: 'N,N′-carbonyldiimidazole', kind: 'reagent' },
   { names: ['DEAD'], smiles: 'CCOC(=O)N=NC(=O)OCC', name: 'diethyl azodicarboxylate', kind: 'reagent' },

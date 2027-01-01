@@ -626,7 +626,8 @@ const FIELD: [string, RegExp][] = [
   ['entry', /^(entry|run)/i], ['product_id', /^product/i],
   ['substrate_id', /^(aryl|substrate|starting|alkyne|alkene|amine|ketone|aldehyde|reactant|sm\b)/i],
   // (which yield, isolated or by NMR, GC or HPLC: yieldKinds)
-  ['yield', /yield/i], ['ee', /^(?:\(?%\)?\s*)?ee[a-h]?\b|\bee[a-h]?\s*\(|e\.e\./i],
+  // (a quantum yield is a dye's, not the product's)
+  ['yield', /^(?![^]*quantum)[^]*yield/i], ['ee', /^(?:\(?%\)?\s*)?ee[a-h]?\b|\bee[a-h]?\s*\(|e\.e\./i],
   ['er', /^(?:\(?%\)?\s*)?er[a-h]?\b|\ber[a-h]?\s*\(|e\.r\./i],
   ['dr', /^(?:\(?%\)?\s*)?dr[a-h]?\b|\bdr[a-h]?\s*\(|d\.\s?r\./i],
   ['conversion', /conv/i], ['time', /^time|^t\s*\((h|min)/i],
@@ -690,9 +691,20 @@ export function yieldKinds(h0: string): ['yield' | 'yield_nmr', 'yield' | 'yield
 /** A column header without its footnote letters. */
 const headerText = (h0: string): string => splitFootnotes(h0.trim())[0].trim().replace(/([)%])[a-h]$/, '$1');
 
+/** What a title says of the starting material left over, whose ee and yield are not the product's: "ee (recovered SM)", "ee of remaining 1a". */
+export const NOT_THE_PRODUCTS = /\b(?:recov(?:ered|ery|\.)|remaining|unreacted|unconsumed|residual|reisolated)|\bof\s(?:the\s)?rec(?:ov)?\b|\bof\s(?:the\s)?(?:SM|s\.\s?m\.|starting\s+material|substrate)(?![a-z])|[([]\s?(?:SM|s\.\s?m\.|starting\s+material|substrate)\s?[)\]]/i;
+
+/** The same beside an ee, where the substrate is named for no other reason: "ee (%), SM", "ee of starting alcohol". */
+const LEFT_OVER = /\b(?:SM|s\.\s?m\.|starting)(?![a-z])|[([]\s?substrate\b/i;
+
 export function headerField(h0: string): string {
   const h = headerText(h0);
-  for (const [name, rx] of FIELD) if (rx.test(h)) return name === 'yield' ? yieldKinds(h)[0] : name;
+  const left = NOT_THE_PRODUCTS.test(h);
+  for (const [name, rx] of FIELD) {
+    if (!rx.test(h)) continue;
+    const field = name === 'yield' ? yieldKinds(h)[0] : name;
+    if (['ee', 'er', 'dr'].includes(field) ? !left && !LEFT_OVER.test(h) : !left || field !== 'yield') return field;
+  }
   return h;
 }
 
@@ -708,6 +720,11 @@ function twoYields(cell: string): [string, string] {
   const [a, b, more] = cell.split('/').map((x) => x.trim());
   return b && more === undefined && ONE_YIELD.test(b) && (ONE_YIELD.test(a) || /^(?:-|n\.?d\.?|trace)$/i.test(a)) ? [a, b] : [cell, ''];
 }
+
+/** A header for a yield and the ee beside it, "Yield (ee) (%)", "Yield (%)/ee (%)"; one that names a method or a third value is none. */
+const YIELD_AND_EE = /^(?:isolated\s)?yield\s?(?:[([]%[)\]]\s?)?[([/,]\s?(?:%\s?)?(?:ee|e\.\s?e\.)[a-h]?(?:,?\s?%)?\s?[)\]]?(?:[a-h](?![a-z]))?\s?(?:[([]?%[)\]]?)?$/i;
+/** The ee in brackets at the end of such a column's cell: the 97 of "85 (97)" and "85 (97% ee)", "quant. (−96)", "85 (98,5)". */
+const BRACKETED_EE = /[([]\s?([<>≥≤]?)\s?([-−–]?)(\d{1,3}(?:[.,]\d{1,2})?)\s?%?\s?(?:ee|e\.\s?e\.)?\s?[)\]]$/i;
 
 type Row = { cy: number; lines: Line[] };
 function rowsByY(lines: Line[], tol = 3.0): Row[] {
@@ -757,6 +774,17 @@ export interface Table { columns: string[]; rows: TableRow[]; bbox: [number, num
  * results/condition keywords, then body rows anchored on the first column (usually Entry).
  * Marks the lines used (in_table).
  */
+/** The short line right over a title, or ''; a table's caption and a line across it are none. */
+function lineOver(above: Row | undefined, c: Line): string {
+  const over = above?.lines.find((L) => L.bbox[0] < c.bbox[2] && c.bbox[0] < L.bbox[2] && c.bbox[1] - L.bbox[3] < 1.5 * c.size)?.text.trim() ?? '';
+  return over.length < 40 && !/^(?:table|scheme)\b/i.test(over) ? over : '';
+}
+/** A result's title with the words over it, or right under it, that say it is not the product's yield or ee: "Quantum" over "yield (%)", "Recovered 1" over "ee (%)". */
+export function withWordsOver(over: string, title: string, under = ''): string {
+  if (!['yield', 'yield_nmr', 'ee', 'er', 'dr'].includes(headerField(title))) return title;
+  if (/quantum/i.test(over)) return `Quantum ${title}`;
+  return [over, /^(?:\W?\d|n\.?\s?[rd]\b|trace|quant|[-–—])/i.test(under.trim()) ? '' : under].some((x) => NOT_THE_PRODUCTS.test(x) || LEFT_OVER.test(x)) || /^substrate$/i.test(over) ? `${title} (recovered)` : title;
+}
 export function findTables(lines: Line[]): Table[] {
   const tables: Table[] = [];
   const ys = rowsByY(lines);
@@ -764,13 +792,23 @@ export function findTables(lines: Line[]): Table[] {
   ys.forEach((hdr, i) => {
     if (usedRows.has(i)) return;
     const cells = hdr.lines.filter((L) => !markerLetters(L.text).length).sort((a, b) => a.bbox[0] - b.bbox[0]);
-    if (cells.length < 3 || cells.filter((c) => HEADER_KW.test(splitFootnotes(c.text)[0])).length < 2) return;
-    if (!cells.some((c) => ['yield', 'yield_nmr', 'ee', 'er', 'dr', 'conversion', 'entry'].includes(headerField(c.text)))) return;
+    const plain = cells.map((c) => c.text);
+    // (the words over a title, and those under it: "(recovered SM)" below "ee (%)")
+const shared = (L: Line, c: Line): number => Math.min(L.bbox[2], c.bbox[2]) - Math.max(L.bbox[0], c.bbox[0]);
+// (in a row with nothing in the first column: in one with an entry, "n.r. (SM recovered)" is a value)
+    const left = cells[0], noteRow = ys[i + 1]?.lines.some((L) => shared(L, left) > 0 || L.bbox[0] < left.bbox[2]) ? undefined : ys[i + 1];
+    const under = cells.map((cell) => noteRow?.lines.find((L) => shared(L, cell) > 0 && cells.every((x) => x === cell || shared(L, x) < shared(L, cell)))?.text ?? '');
+    // (not in a table of two halves, which are told by their titles)
+    const names = columnBlocks(plain).length > 1 ? plain : plain.map((t, k) => withWordsOver(lineOver(ys[i - 1], cells[k]), t, under[k]));
+    if (cells.length < 3 || names.filter((t) => HEADER_KW.test(splitFootnotes(t)[0])).length < 2) return;
+    if (!names.some((t) => ['yield', 'yield_nmr', 'ee', 'er', 'dr', 'conversion', 'entry'].includes(headerField(t)))) return;
     const xStarts = cells.map((c) => c.bbox[0]);
     const xEnd = Math.max(...cells.map((c) => c.bbox[2])) + 40;
-    const names = cells.map((c) => c.text);
     const colOf = (L: Line): number => { const ks = xStarts.map((x, k) => (x <= L.bbox[0] + 4 ? k : -1)).filter((k) => k >= 0); return ks.length ? Math.max(...ks) : 0; };
     const body: [number, Row][] = [];
+    // (a row of notes under the results' titles, "(product 3)" and "(recovered 1)", is none of the values)
+    const result = (L: Line): boolean => ['yield', 'yield_nmr', 'ee', 'er', 'dr', 'conversion'].includes(headerField(plain[colOf(L)]));
+    const notes = noteRow && noteRow.lines.length > 0 && noteRow.lines.every((L) => /^\([^\d%]/.test(L.text.trim()) && result(L)) ? i + 1 : -1;
     let lastY = hdr.cy;
     for (let j = i + 1; j < ys.length; j++) {
       const row = ys[j];
@@ -778,7 +816,7 @@ export function findTables(lines: Line[]): Table[] {
       const wide = row.lines.filter((L) => L.bbox[2] - L.bbox[0] > 0.6 * (xEnd - xStarts[0]));
       if (wide.length || row.lines.some((L) => /^(table|scheme|figure)\b/i.test(L.text))) break;
       if (row.lines.filter((c) => HEADER_KW.test(c.text)).length >= 3) break; // the next table's header
-      body.push([j, row]);
+      if (j !== notes) body.push([j, row]);
       lastY = row.cy;
     }
     const entryCol = headerField(names[0]) === 'entry';
@@ -882,6 +920,9 @@ export function noYield(text: string, start: number, end: number): boolean {
   return OTHER_AFTER.test(after) || OTHER_BEFORE.test(before) || (!pct && (AMOUNT_UNIT.test(after) || /^\s+h(?![\p{L}\p{N}])/u.test(after)));
 }
 
+/** The locants of a name, which are no compound numbers: the "1,4-" of 1,4-dimethoxybenzene, the "2-" of 2-(4-tolyl)pyridine; not "3-(S)". */
+const LOCANTS = /(^|[^\p{L}\d])\d{1,2}[′'″]?(?:,\d{1,2}[′'″]?){0,9}-(?=[a-z]{2}|[A-Z]|\((?![RSEZ]\)))/gu;
+
 /** A table row's cells by meaning: {entry, product_id, yield, ee, …, footnotes}. */
 export function rowFields(cells: Record<string, string>): Values {
   const parsed: Values = {};
@@ -922,6 +963,18 @@ export function rowFields(cells: Record<string, string>): Values {
       if (other && !parsed[second]) parsed[second] = other;
       vv = a;
     }
+    // ("85 (97)" and "85/97" under "Yield (ee) (%)": the ee beside the yield)
+    if (f === 'yield' && !second && YIELD_AND_EE.test(headerText(k))) {
+      // (only after one yield: of "45 (96) / 40 (92)" the second is another product's)
+      const last = BRACKETED_EE.exec(vv.trim());
+      const own = last && ONE_YIELD.test(vv.trim().slice(0, last.index).trim().replace(/%[a-h]$/, '%')) ? last : null;
+      const [a, b] = own ? [vv.trim().slice(0, own.index).trim(), ''] : twoYields(vv);
+      const ee = own ? own[1] + (own[2] && '−') + own[3].replace(',', '.') : /^[<>≥≤]?\s?\d{1,3}(?:\.\d{1,2})?/.exec(a ? b : '')?.[0].replace(/\s+/g, '');
+      // (two such columns, "Yield (ee) (%)" of two methods: the yield kept is the last one's, so neither ee is)
+      if ('yield' in parsed) delete parsed.ee;
+      else if (ee && Number(ee.replace(/^\D+/, '')) <= 100 && !('ee' in parsed)) parsed.ee = ee;
+      if (ee) vv = a;
+    }
     const none = NO_NUMBER.exec(vv)?.[0].trim();
     if ((f === 'yield' || f === 'yield_nmr') && none && /[([]/.test(vv)) {
       // (the first number that is a yield: of "n.d. (24 h) (95%)" the 95; "n.d. (24 h)" and "quant. (95% ee)" have none, and say what stands before the brackets)
@@ -936,7 +989,7 @@ export function rowFields(cells: Record<string, string>): Values {
       if (m) vv = (minus ? (/([<>≥≤])\s*[-−–]$/.exec(vv.slice(0, m.index))?.[1] ?? '') + '−' : '') + m[0].replace(/\s+/g, '').replace(',', '.');
     }
     if (['er', 'dr'].includes(f)) vv = ratio ? ratio[0].replace(/\s+/g, '') : vv;
-    if (['product_id', 'substrate_id'].includes(f)) { const ids = rankIds(findIds(`product ${vv}`)); vv = ids.length ? ids[0] : vv; }
+    if (['product_id', 'substrate_id'].includes(f)) { const ids = rankIds(findIds(`product ${vv.replace(LOCANTS, '$1')}`)); vv = ids.length ? ids[0] : vv; }
     parsed[f] = vv;
     if (notes.length) pushAll((parsed.footnotes ??= []) as string[], notes);
   }
