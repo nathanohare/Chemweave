@@ -21,6 +21,15 @@ describe('a peptide’s sequence', () => {
     expect(named('Ac-DEVD-AMC')).toContain('"AMC" after the hyphen');
     expect(named('Ac-DEVD-NH₂')).toBe('Ac-Asp-Glu-Val-Asp-NH2');
   });
+  it('has its ends read however the 2 of NH2, the spaces and a period after it are written', () => {
+    expect(named('Ac-Phe-Phe-NH₂')).toBe('Ac-Phe-Phe-NH2');
+    expect(['Ac-DEVD-NH2.', 'Ac-DEVD  -  NH2', 'Ac  -  DEVD-NH₂ ;'].map(named)).toEqual(Array(3).fill('Ac-Asp-Glu-Val-Asp-NH2'));
+    for (const end of ['NHCH3', 'NHMe', 'NHCH₃.', 'CONH2']) for (const front of ['Ac-', '']) expect(named(`${front}DEVD-${end}`), front + end).toContain('after the hyphen is not an end');
+    expect(['ACD-NHK', 'A1-C2-D3'].map(named)).toEqual(['H-Ala-Cys-Asp-Asn-His-Lys-OH', 'H-Ala-Cys-Asp-OH']);
+  });
+  it('in three-letter codes with one that is none says which', () => {
+    for (const text of ['AlaGlySec', 'AlaAib', 'Ac-AlaGlySec-NH2']) expect(named(text), text).toMatch(/^"(Sec|Aib)" is not a three-letter/);
+  });
   it('in three-letter codes may have nothing between them', () => {
     expect(['AlaGlySer', 'Ac-AlaGlySer-NH2', 'SerAla'].map(named)).toEqual(['H-Ala-Gly-Ser-OH', 'Ac-Ala-Gly-Ser-NH2', 'H-Ser-Ala-OH']);
     // (small letters that spell no code are D-amino acids as before)

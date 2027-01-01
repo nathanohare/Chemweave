@@ -69,7 +69,8 @@ export function parsePeptide(text: string, lowercaseD = true): ParsedPeptide {
   }
   const filled = records.filter((r) => r.some((x) => x.trim()));
   if (filled.length > 1) return { residues: [], problems: [`The text holds ${filled.length} FASTA records. Paste one sequence at a time.`] };
-  const body = (filled[0] ?? []).join(' ').trim();
+  // (the 2 of NH₂ may be a small one)
+  const body = (filled[0] ?? []).join(' ').replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080)).trim();
   if (!body) return { residues: [], problems: ['Type a sequence, such as GLYP or Boc-Ala-Phe-OMe.'] };
   // (a FASTA record's lines are one-letter codes: a short line that spells a three-letter code, ALA, is
   // three residues. One typed with small letters, spaces or hyphens under its > line may still be three-letter.)
@@ -99,16 +100,19 @@ export function parsePeptide(text: string, lowercaseD = true): ParsedPeptide {
     problems.push(what ? `${ch} (${what}) at ${where} can't be drawn: no structure for it.` : `"${ch}" at ${where} is not a one-letter amino acid code.`);
   }
   if (residues.length > MAX_RESIDUES) problems.push(`That is ${residues.length} residues; up to ${MAX_RESIDUES} can be drawn at once.`);
-  // (after an end written at the front, what follows one more hyphen is most likely the other end, Ac-DEVD-AMC, not residues)
-  const tail = ends.nTerm && !ends.cTerm ? /[-\u2010-\u2015\u2212\uFF0D]\s?([A-Za-z]{1,12})$/.exec(rest)?.[1] : undefined;
+  // (after an end written at the front, what follows one more hyphen is most likely the other end, Ac-DEVD-AMC, not residues; and
+  // what starts as an amide, acid or ester does, NHMe, NHCH3, is one without that)
+  const last = ends.cTerm ? undefined : /[-\u2010-\u2015\u2212\uFF0D]\s{0,9}([A-Za-z][A-Za-z0-9]{0,11})[\s.,;]*$/.exec(rest)?.[1];
+  const tail = last && (ends.nTerm || /^(?:NH|CO|O)[A-Z]*[a-z\d]/.test(last)) ? last : undefined;
   if (tail) problems.push(`"${tail}" after the hyphen is not an end that can be drawn (${C_TERMINI.join(', ')}). If it is part of the sequence, leave out the hyphen.`);
   return { residues, problems, ...ends };
 }
 
-/** Three-letter codes written with nothing between them, each with its capital (AlaGlySer), parted by hyphens; any other word as it is. */
+/** Three-letter codes written with nothing between them, each with its capital (AlaGlySer), parted by hyphens, up to half of them no code there is
+ * (the Sec of AlaGlySec, then said to be none); any other word as it is. */
 const codesApart = (w: string): string => {
   const codes = w.match(/[A-Z][a-z]{2}/g) ?? [];
-  return codes.join('') === w && codes.every((c) => THREE.has(c.toLowerCase())) ? codes.join('-') : w;
+  return codes.join('') === w && 2 * codes.filter((c) => THREE.has(c.toLowerCase())).length >= codes.length ? codes.join('-') : w;
 };
 
 /**
@@ -117,9 +121,9 @@ const codesApart = (w: string): string => {
  * written as well: H-GK may be a histidine before a gap.
  */
 function oneLetterEnds(body: string): { rest: string; nTerm?: NTerminus; cTerm?: CTerminus } {
-  const c = /^(.*[A-Za-z])\s?[-\u2010-\u2015\u2212\uFF0D]\s?(OH|NH[2₂]|OMe|OEt|OtBu|OBn|OBzl)$/s.exec(body), left = c ? c[1] : body;
-  const n = (c ? /^(Ac|Boc|Fmoc|Cbz|Bz|H|Z)\s?[-\u2010-\u2015\u2212\uFF0D]\s?(?=[A-Za-z])/ : /^(Ac|Boc|Fmoc|Cbz|Bz)\s?[-\u2010-\u2015\u2212\uFF0D]\s?(?=[A-Za-z])/).exec(left);
-  return { rest: n ? left.slice(n[0].length) : left, ...(n ? { nTerm: N_WORDS[n[1].toLowerCase()] } : {}), ...(c ? { cTerm: C_WORDS[c[2].toLowerCase().replace('₂', '2')] } : {}) };
+  const c = /^(.*[A-Za-z])\s{0,9}[-\u2010-\u2015\u2212\uFF0D]\s{0,9}(OH|NH2|OMe|OEt|OtBu|OBn|OBzl)[\s.,;]*$/s.exec(body), left = c ? c[1] : body;
+  const n = (c ? /^(Ac|Boc|Fmoc|Cbz|Bz|H|Z)\s{0,9}[-\u2010-\u2015\u2212\uFF0D]\s{0,9}(?=[A-Za-z])/ : /^(Ac|Boc|Fmoc|Cbz|Bz)\s{0,9}[-\u2010-\u2015\u2212\uFF0D]\s{0,9}(?=[A-Za-z])/).exec(left);
+  return { rest: n ? left.slice(n[0].length) : left, ...(n ? { nTerm: N_WORDS[n[1].toLowerCase()] } : {}), ...(c ? { cTerm: C_WORDS[c[2].toLowerCase()] } : {}) };
 }
 
 const N_WORDS: Record<string, NTerminus> = { h: 'H', ac: 'Ac', boc: 'Boc', fmoc: 'Fmoc', cbz: 'Cbz', z: 'Cbz', bz: 'Bz' };
