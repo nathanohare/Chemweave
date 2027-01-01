@@ -512,6 +512,24 @@ describe('a label between two bonds, saved and opened again', () => {
     }
   });
 
+  it('opens a label between neighbors one above the other as it was saved, whichever way its places are rounded', async () => {
+    for (const label of ['CONH', 'CHMeO', 'CO2']) for (const dx of [0.02, 0.022, 0.024, 0.025, 0.026, 0.028, 0.03].flatMap((x) => [x, -x])) {
+      const { doc, id } = await made(label), a = doc.atoms.get(id)!, [p, q] = doc.neighbors(id);
+      doc.edit('Move', () => { doc.updateAtom(p.id, { x: a.x - 7 + dx, y: a.y + 12.5 }); doc.updateAtom(q.id, { x: a.x - 7, y: a.y - 12.5 }); });
+      const was = await inchi(doc);
+      for (const [way, save] of WAYS.slice(0, 3)) expect(await inchi(await save(await save(doc))), `${label} ${dx} ${way}`).toBe(was);
+    }
+  });
+
+  it('keeps a mass number on a stacked C2H4 with a metal as it is rotated and saved', async () => {
+    const { doc, id } = await made('C2H4'), a = doc.atoms.get(id)!;
+    doc.edit('Isotope', () => doc.updateAtom(id, { isotope: 13, ...labelAlignPatch(doc, a, 'center') }));
+    doc.edit('Bond', () => doc.addBond(id, doc.addAtom(a.x + 3, a.y + 14, 46).id, 1, 'dative'));
+    const was = await inchi(doc);
+    editorOf(doc).rotateBy(180);
+    for (const [way, save] of WAYS.slice(0, 3)) expect(await inchi(await save(doc)), way).toBe(was);
+  });
+
   it('opens a label with like ends that an earlier version saved as typed as it was shown', async () => {
     for (const label of ['CH2CH(OH)CH2CH2', 'CH2C(O)CH2CH2']) {
       const { doc, id } = await made(label);

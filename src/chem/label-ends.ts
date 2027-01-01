@@ -49,6 +49,12 @@ function alike(doc: Doc, a: Atom, e: { left: number; right: number; link: LabelB
   return !onFirst(a) && doc.degree(a.id) === 2 && groupText(e.link.graph, -1, 0, 0) === groupText(e.link.graph, -1, e.link.at, 0);
 }
 
+/** Say that a label's two bonds are at each other's ends from how it is read now. */
+export function sayOtherEnds(doc: Doc, id: number): void {
+  const e = endsOf(doc, id);
+  if (e) say(doc, doc.atoms.get(id)!, e.right, e.left);
+}
+
 /** Say on a label's two bonds which end each is at (Bond.beginEnd). */
 function say(doc: Doc, a: Atom, left: number, right: number): void {
   for (const [bid, side] of [[left, 'L'], [right, 'R']] as const) {
@@ -178,7 +184,10 @@ function turnRound(doc: Doc, a: Atom, left: number, right: number): void {
   // (any other: each bond is drawn to the end it is at)
   const [first, last] = endLetters(label);
   drawTo(left, first); drawTo(right, last);
-  if (!shown()) for (const { bid, ch } of were) drawTo(bid, ch);
+  if (shown()) return;
+  for (const { bid, ch } of were) drawTo(bid, ch);
+  // (one stacked or centered that no other way shows, C2H4 with its mass number, is beside its atom again)
+  if (a.stacked || a.centred) for (const to of ['auto', 'left', 'right'] as const) { doc.updateAtom(id, { just: to, stacked: undefined, stackedLoose: undefined, centred: undefined }); if (shown()) return; }
 }
 
 /** A label with its bonds and the atoms at their other ends, as they were before the step (`gone`: the bonds it lost). */

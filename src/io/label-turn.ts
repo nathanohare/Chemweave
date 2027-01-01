@@ -3,6 +3,7 @@
 
 import type { Atom, Bond, Doc } from '../model';
 import { labelBridge } from '../chem/diatomic-bridge';
+import { sayOtherEnds } from '../chem/label-ends';
 import { arrowStart } from '../chem/label-sides';
 import { labelIsotopeAtom } from '../chem/label-own-marks';
 import { atomLabelGraph, labelSpec, layoutLabel, type LabelBond } from '../chem/labels';
@@ -117,4 +118,18 @@ export function insideSays(doc: Doc, a: Atom, inner: Element, turned: MarkedLabe
   const fits = (ends: Map<number, string> | null) => !!ends && order.every((bid, k) => !ends.has(bid) || ends.get(bid) === points[k].meets);
   const differ = !written || !other || [...written].some(([bid, meets]) => other.get(bid) !== meets), [p, q] = [fits(written), fits(other)];
   return { differ, neither: !p && !q, ...(p !== q ? { way: p ? 'written' as const : 'turned' as const } : {}) };
+}
+
+/**
+ * Which ends of a label its two bonds are at, by the atoms the file has inside it, where its neighbors are so nearly one above the other that the page tells
+ * only by the last figure of their places, which a file rounds off. Said on the bonds (Bond.beginEnd).
+ */
+export function sayFromInside(doc: Doc, a: Atom, inner: Element, order: readonly number[]): void {
+  const own = order.map((bid) => doc.bonds.get(bid)!).filter((b) => !['hydrogen', 'ionic', 'dative'].includes(b.display));
+  if (own.length !== 2 || own.some((b) => (b.a1 === a.id ? b.beginAttach : b.endAttach))) return;
+  const [p, q] = own.map((b) => doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!), ends = Math.abs(p.x - q.x) < 0.05 + 1e-3 * Math.hypot(p.x - q.x, p.y - q.y) ? endsRead(doc, a) : null;
+  const given = new Set(givenOf(doc, a).map((b) => b.id)), points = ends && pointsOf(inner, order.map((bid) => given.has(bid)));
+  if (!ends || points?.length !== order.length) return;
+  const at = (b: Bond) => points[order.indexOf(b.id)].meets, [u, v] = own.map((b) => ends.get(b.id));
+  if (u !== v && at(own[0]) === v && at(own[1]) === u) sayOtherEnds(doc, a.id);
 }
