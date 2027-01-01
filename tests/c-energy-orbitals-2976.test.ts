@@ -22,7 +22,7 @@ import { inFrontOf } from '../src/chem/lobe-side';
 import { restack } from '../src/editor/stacking';
 import { sheetTurn, stillMeans, type PerspectiveHost } from '../src/editor/perspective';
 import { sheetOutlines } from '../src/chem/pi-labels';
-import { shapeCentre } from '../src/chem/orbitals';
+import { orbitalsAmong, shapeCentre } from '../src/chem/orbitals';
 import { Contents, Doc, type Shape } from '../src/model';
 import { chargePrefs, labelBonds, labelSpec, layoutLabel } from '../src/chem/labels';
 import { DEG, fromAngle, inPolygon } from '../src/geom';
@@ -278,5 +278,25 @@ describe('a species renamed in the Diagram Quick Controls', () => {
     expect(doc.shapes.get(id)!.energy!.paths[0].points[0]).toMatchObject({ label: 'X^{a}', rich: [{ text: 'X', bold: true }, { text: 'a', sup: true, bold: true }] });
     expect(drawn()).toContain('Xb|a^b');
     expect(drawn()).not.toContain('Xb|a_b');
+  });
+});
+
+describe('the orbitals among a selection', () => {
+  it('does not index the drawing’s orbitals for a shape that is no part of one', () => {
+    const { doc, atoms } = build([{}, {}, {}, {}], [[0, 1, 2], [1, 2, 1], [2, 3, 2]]);
+    addPi(doc, atoms, { coef: 'all' });
+    let box = 0;
+    doc.edit('Box', () => { box = doc.addShape({ kind: 'geo', geo: 'rect', x1: 0, y1: 0, x2: 10, y2: 10, filled: false, lineWidth: 1 } as never).id; });
+    const values = Map.prototype.values;
+    let walks = 0;
+    Map.prototype.values = function (this: Map<unknown, unknown>) { if (this === (doc.shapes as unknown)) walks++; return values.call(this); } as never;
+    try {
+      expect(orbitalsAmong(doc, [box])).toEqual([]);
+      expect(walks).toBe(0);
+      walks = 0;
+      // (a part of one is still answered from the index, which is built once)
+      expect(orbitalsAmong(doc, [piParts(doc)[0].id])).toHaveLength(1);
+      expect(walks).toBeGreaterThan(0);
+    } finally { Map.prototype.values = values; }
   });
 });
