@@ -2,7 +2,7 @@
 // the private or public repo, keeps the email off public issues, and turns away spam.
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 // @ts-expect-error plain JavaScript (it runs on Cloudflare, not in the app)
-import worker, { check } from '../feedback-relay/worker.js';
+import worker, { check, pixelsOnly } from '../feedback-relay/worker.js';
 
 class Kv {
   m = new Map<string, { v: unknown; meta?: unknown }>();
@@ -31,7 +31,7 @@ beforeEach(() => {
 const post = (report: unknown, headers: Record<string, string> = { 'X-Chemweave': '1' }) =>
   worker.fetch(new Request('https://relay.example/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '1.2.3.4', ...headers }, body: JSON.stringify(report) }), env);
 
-const png = { name: 'page.png', type: 'image/png', data: 'iVBORw0KGgo=' };
+const png = { name: 'page.png', type: 'image/png', data: 'iVBORw0KGgoAAAAASUVORAAAAAA=' };
 
 describe('the relay', () => {
   it('rejects a browser origin outside the Chemweave sites', async () => {
@@ -66,7 +66,7 @@ describe('the relay', () => {
     expect(out).toMatchObject({ number: 101, visibility: 'public', url: 'https://github.com/o/public/issues/101' });
     const pub = calls.find((c) => c.url.includes('/repos/o/public/issues'))!;
     expect(pub.body.body).not.toContain('me@lab.edu');
-    expect(pub.body.body).toMatch(/!\[page\.png\]\(https:\/\/relay\.example\/img\/[0-9a-f-]{36}\)/);
+    expect(pub.body.body).toMatch(/!\[Picture\]\(https:\/\/relay\.example\/img\/[0-9a-f-]{36}\)/);
     const note = calls.find((c) => c.url.includes('/repos/o/private/issues'))!;
     expect(note.body.body).toContain('me@lab.edu');
     expect(note.body.title).toBe('Contact for o/public#101');
@@ -148,5 +148,33 @@ describe('relay set-up problems', () => {
     expect(JSON.stringify(body)).not.toMatch(/Bad credentials|o\/private/);
     expect(String(logged.mock.calls[0]?.[0]?.message ?? logged.mock.calls[0]?.[0])).toBe('GitHub 401 filing an issue in o/private: Bad credentials');
     logged.mockRestore();
+  });
+});
+
+describe('a public picture', () => {
+  const text = (s: string) => [...s].map((c) => c.charCodeAt(0));
+  const part = (m: number, data: number[]) => [0xff, m, 0, data.length + 2, ...data];
+  const chunk = (name: string, data: number[]) => [0, 0, 0, data.length, ...text(name), ...data, 0, 0, 0, 0];
+  const scan = [...part(0xda, [1, 2]), 5, 0xff, 0, 6, 0xff, 0xd0, 7];
+  const jpeg = (extra: number[], after: number[] = []) => new Uint8Array([0xff, 0xd8, ...part(0xe0, text('JFIF')), ...extra, ...part(0xdb, [9]), ...scan, ...part(0xc4, [3]), ...scan, 0xff, 0xd9, ...after]);
+  const signature = [0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10];
+  const picture = (extra: number[], after: number[] = []) => new Uint8Array([...signature, ...chunk('IHDR', [1]), ...extra, ...chunk('IDAT', [2, 3]), ...chunk('IEND', []), ...after]);
+
+  it('keeps only what it shows: no Exif, text, comment or anything after its end', () => {
+    expect(pixelsOnly(jpeg([...part(0xe1, text('Exif Example Lab')), ...part(0xfe, text('J Doe'))], jpeg(part(0xe1, text('Exif'))) as unknown as number[]))).toEqual(jpeg([]));
+    expect(pixelsOnly(picture([...chunk('tEXt', text('Author J Doe')), ...chunk('eXIf', [1]), ...chunk('iTXt', [1])], text('J Doe')))).toEqual(picture([]));
+    expect(pixelsOnly(jpeg([]).subarray(0, 30))).toBeNull();
+    expect(pixelsOnly(new Uint8Array(text('<html>')))).toBeNull();
+  });
+  it('is stored and served that way, one kept before too, and its name is never posted', async () => {
+    const bytes = jpeg(part(0xe1, text('Exif Example Lab')));
+    const res = await post({ title: 'x', visibility: 'public', picture: { name: 'J Doe.jpg', type: 'image/jpeg', data: btoa(String.fromCharCode(...bytes)) } });
+    expect(res.status).toBe(200);
+    expect(JSON.stringify(calls)).not.toContain('Doe');
+    const kv = env.FEEDBACK_KV as Kv, [key, kept] = [...kv.m].find(([k]) => k.startsWith('img:'))!;
+    expect(kept.v).toEqual(jpeg([]));
+    await kv.put(key, bytes.buffer, { metadata: { type: 'image/jpeg' } });
+    const img = await worker.fetch(new Request(`https://relay.example/img/${key.slice(4)}`), env);
+    expect(new Uint8Array(await img.arrayBuffer())).toEqual(jpeg([]));
   });
 });

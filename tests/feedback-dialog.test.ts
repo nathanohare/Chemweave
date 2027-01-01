@@ -1,15 +1,16 @@
 // @vitest-environment jsdom
 // The Send Feedback window: Send goes through the relay with who can read it, the email and a
 // picture; a failure keeps the text; without a relay it opens GitHub as before.
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { FeedbackDialog } from '../src/ui/feedback-dialog';
-import type { RelayReport } from '../src/feedback';
+import { redrawnPicture } from '../src/ui/redrawn-picture';
+import type { Picture, RelayReport } from '../src/feedback';
 
 (HTMLDialogElement.prototype as unknown as { showModal: () => void }).showModal = function (this: HTMLDialogElement) { this.open = true; };
 (HTMLDialogElement.prototype as unknown as { close: () => void }).close = function (this: HTMLDialogElement) { this.open = false; this.dispatchEvent(new Event('close')); };
 
 const PNG = 'data:image/png;base64,iVBORw0KGgo=';
-function setup(send: (r: RelayReport) => Promise<{ number: number; visibility: 'private' | 'public'; url?: string }>, relay = 'https://relay.example') {
+function setup(send: (r: RelayReport) => Promise<{ number: number; visibility: 'private' | 'public'; url?: string }>, relay = 'https://relay.example', redraw?: (f: Blob) => Promise<Picture | null>) {
   const opened: string[] = [];
   const sent: RelayReport[] = [];
   const dlg = new FeedbackDialog({
@@ -18,6 +19,7 @@ function setup(send: (r: RelayReport) => Promise<{ number: number; visibility: '
     about: () => ({ Version: 'Version 1', Computer: 'Linux', Mode: 'drawing' }),
     pagePicture: () => PNG,
     relay,
+    redraw,
     send: async (r) => { sent.push(r); return send(r); },
   });
   dlg.open('problem');
@@ -34,7 +36,7 @@ describe('Send Feedback', () => {
     expect(q('.feedback-visibility [aria-checked="true"]').textContent).toBe('Only the Chemweave team');
     q<HTMLButtonElement>('.feedback-visibility [data-vis="public"]').click();
     q<HTMLInputElement>('#feedback-picture').click();
-    expect(q('.feedback-picture-note').textContent).toBe('The picture will be public too.');
+    expect(q('.feedback-picture-note').textContent).toBe('The picture will be public too, with any names in it.');
     q<HTMLInputElement>('input[type=email]').value = 'me@lab.edu';
     q<HTMLFormElement>('form').requestSubmit();
     await flush();
@@ -208,5 +210,45 @@ describe('Send Feedback', () => {
       expect(dialog().querySelector<HTMLTextAreaElement>('textarea')!.value).toBe('It happened while I was drawing.');
       expect(dialog().querySelector<HTMLElement>('.feedback-extra')!.hidden).toBe(false);
     });
+  });
+});
+
+describe('a picture file attached to a report', () => {
+  beforeEach(() => { document.body.innerHTML = ''; });
+  const choose = (q: <T extends Element>(s: string) => T, f: File) => {
+    const pick = q<HTMLInputElement>('.feedback-picture input[type=file]');
+    Object.defineProperty(pick, 'files', { value: [f], configurable: true });
+    pick.dispatchEvent(new Event('change'));
+  };
+  const photo = () => new File(['the file as it was'], 'J Doe bench.jpg', { type: 'image/jpeg' });
+  it('goes as it was drawn again, without the file or its name', async () => {
+    const drawn: Picture = { name: 'picture.jpg', type: 'image/jpeg', data: 'AAAA' };
+    const { d, q, sent } = setup(async (r) => ({ number: 1, visibility: r.visibility }), undefined, async () => drawn);
+    q<HTMLInputElement>('input[type=text]').value = 'x';
+    choose(q, photo());
+    await flush();
+    expect(q<HTMLImageElement>('.feedback-picture img').src).toBe('data:image/jpeg;base64,AAAA');
+    q<HTMLFormElement>('form').requestSubmit();
+    await flush();
+    expect(sent[0].picture).toEqual(drawn);
+    expect(JSON.stringify(sent[0])).not.toMatch(/Doe|bench/);
+    d.close();
+  });
+  it('isn’t attached, and the window says so, when it can’t be drawn', async () => {
+    // (the page made for tests draws nothing, so the program's own way of drawing it gives nothing)
+    URL.createObjectURL = () => 'blob:x';
+    URL.revokeObjectURL = () => {};
+    const broken = vi.spyOn(HTMLImageElement.prototype, 'src', 'set').mockImplementation(function (this: HTMLImageElement) { queueMicrotask(() => this.onerror?.(new Event('error'))); });
+    expect(await redrawnPicture(photo())).toBeNull();
+    broken.mockRestore();
+    const { d, q, sent } = setup(async (r) => ({ number: 1, visibility: r.visibility }), undefined, async () => null);
+    q<HTMLInputElement>('input[type=text]').value = 'x';
+    choose(q, photo());
+    await flush();
+    expect(q('.name-status').textContent).toContain('isn’t attached');
+    q<HTMLFormElement>('form').requestSubmit();
+    await flush();
+    expect(sent[0].picture).toBeUndefined();
+    d.close();
   });
 });

@@ -89,6 +89,10 @@ async function feedback(request, env) {
   if (typeof v === 'string') return refuse(request, env, 400, v);
   if (v.trap) return reply(request, env, 200, { number: 0, visibility: v.visibility }); // filled-in hidden field: quietly drop it
 
+  // (a public picture keeps only what it shows; one that can't be read is refused before it counts)
+  const shown = v.picture && v.visibility === 'public' ? pixelsOnly(Uint8Array.from(atob(v.picture.data), (c) => c.charCodeAt(0))) : null;
+  if (v.picture && v.visibility === 'public' && !shown) return refuse(request, env, 400, 'The picture couldn’t be read.');
+
   // a few reports per computer per hour
   const perHour = Number(env.PER_HOUR ?? 5);
   if (!(await takeTurn(env.FEEDBACK_KV, request.headers.get('CF-Connecting-IP') ?? 'unknown', perHour))) {
@@ -102,9 +106,9 @@ async function feedback(request, env) {
 
   let body = v.body;
   if (v.picture) {
-    const link = isPublic ? await keepPublicPicture(env, id, v.picture, new URL(request.url).origin)
+    const link = isPublic ? await keepPublicPicture(env, id, v.picture.type, shown, new URL(request.url).origin)
       : await commitPicture(gh, env.PRIVATE_REPO, id, v.picture);
-    body += `\n\n**Picture**\n\n![${v.picture.name.replace(/[[\]]/g, '')}](${link})`;
+    body += `\n\n**Picture**\n\n![Picture](${link})`;
   }
   if (!isPublic && v.email) body += `\n\n**Reply to:** ${v.email}`;
 
@@ -213,7 +217,8 @@ export function check(r) {
     // (size first: a long string is not tested; then whole base64, groups of four with the last padded, by a check that takes time in step with the length; else atob throws after the report counted against the hour's limit)
     if (data.length * 0.75 > LIMITS.picture) return 'The picture is too large (3 MB at most).';
     if (!data || data.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(data)) return 'The picture couldn’t be read.';
-    picture = { type, data, name: str(r.picture.name).slice(0, 80) || 'picture' };
+    // (the name a copy of the app sends with it is not used: it can say whose it is)
+    picture = { type, data };
   }
   return { kind, visibility, title: title || 'Feedback from the app', body, email, picture, cut, trap: !!str(r.website) };
 }
@@ -258,15 +263,72 @@ async function commitPicture(gh, repo, id, p) {
   return `${out.content?.html_url ?? `https://github.com/${repo}/blob/main/${path}`}?raw=true`;
 }
 
-async function keepPublicPicture(env, id, p, origin) {
-  const bytes = Uint8Array.from(atob(p.data), (c) => c.charCodeAt(0));
-  await env.FEEDBACK_KV.put(`img:${id}`, bytes, { metadata: { type: p.type } });
+async function keepPublicPicture(env, id, type, bytes, origin) {
+  await env.FEEDBACK_KV.put(`img:${id}`, bytes, { metadata: { type } });
   return `${origin}/img/${id}`;
+}
+
+/** The chunks of a PNG that say how it looks: all others (text, dates, Exif) are left out. */
+const PNG_KEPT = new Set(['IHDR', 'PLTE', 'IDAT', 'IEND', 'tRNS', 'gAMA', 'cHRM', 'sRGB', 'sBIT', 'bKGD', 'pHYs', 'acTL', 'fcTL', 'fdAT']);
+
+/**
+ * A JPEG or PNG without what it holds besides the picture (Exif, comments, anything after its end), or null
+ * when it can't be followed to its end. The app draws a picture again before sending it; this is for copies
+ * of the app from before it did. (A photo of theirs may show on its side: how it was held is in the Exif
+ * too.) A GIF or WebP is kept as it is.
+ */
+export function pixelsOnly(b) {
+  const parts = [];
+  let size = 0;
+  const keep = (from, to) => { parts.push(b.subarray(from, to)); size += to - from; };
+  const joined = () => {
+    const out = new Uint8Array(size);
+    let at = 0;
+    for (const p of parts) { out.set(p, at); at += p.length; }
+    return out;
+  };
+  const view = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  if (b.length > 8 && view.getUint32(0) === 0x89504e47) {
+    keep(0, 8);
+    for (let at = 8; at + 12 <= b.length;) {
+      const end = at + 12 + view.getUint32(at), name = String.fromCharCode(...b.subarray(at + 4, at + 8));
+      if (end > b.length) return null;
+      if (PNG_KEPT.has(name)) keep(at, end);
+      if (name === 'IEND') return joined();
+      at = end;
+    }
+    return null;
+  }
+  if (b[0] === 0xff && b[1] === 0xd8) {
+    keep(0, 2);
+    for (let at = 2; at + 2 <= b.length;) {
+      if (b[at] !== 0xff) return null;
+      const m = b[at + 1];
+      if (m === 0xff) { at++; continue; } // (padding)
+      if (m === 0xd9) { keep(at, at + 2); return joined(); }
+      if (at + 4 > b.length) return null;
+      let end = at + 2 + view.getUint16(at + 2);
+      // (the picture's data follows the start of a scan, up to the next marker)
+      if (m === 0xda) {
+        do end = b.indexOf(0xff, end) + 1; while (end && (b[end] === 0 || (b[end] >= 0xd0 && b[end] <= 0xd7)));
+        if (!end) return null;
+        end--;
+      }
+      if (end > b.length) return null;
+      // (APP0 and APP14 say how its colors are written; the other APPn and the comment don't belong to the picture)
+      if (!((m >= 0xe1 && m <= 0xef && m !== 0xee) || m === 0xfe)) keep(at, end);
+      at = end;
+    }
+    return null;
+  }
+  return String.fromCharCode(...b.subarray(0, 4)) === 'GIF8' || String.fromCharCode(...b.subarray(8, 12)) === 'WEBP' ? b : null;
 }
 
 async function picture(id, env) {
   if (!/^[0-9a-f-]{36}$/.test(id)) return new Response('Not found', { status: 404 });
   const { value, metadata } = await env.FEEDBACK_KV.getWithMetadata(`img:${id}`, { type: 'arrayBuffer' });
-  if (!value) return new Response('Not found', { status: 404 });
-  return new Response(value, { headers: { 'Content-Type': metadata?.type ?? 'image/png', 'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' } });
+  // (cleaned here too: some were kept as they came, before the relay cleaned them)
+  const shown = value && pixelsOnly(new Uint8Array(value));
+  if (!shown) return new Response('Not found', { status: 404 });
+  return new Response(shown, { headers: { 'Content-Type': metadata?.type ?? 'image/png', 'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' } });
 }

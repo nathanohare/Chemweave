@@ -4,7 +4,7 @@
 
 - **Only the Chemweave team** (the default) files it in the private repo `nathanohare/Chemweave-feedback`.
 - **Everyone (public on GitHub)** files it in the public repo. An email left for a reply never goes on a public issue: it goes in a private note (an issue titled "Contact for …#N" in the private repo).
-- Pictures: for private reports they are committed to the private repo under `pictures/`; for public reports they are kept by the relay and served from `/img/<id>`, so the public repo doesn't grow.
+- Pictures: for private reports they are committed to the private repo under `pictures/`; for public reports they are kept by the relay and served from `/img/<id>`, so the public repo doesn't grow. The name a picture is sent with is not used, and a public JPEG or PNG is kept and served without what it holds besides the picture.
 - Every issue gets the `from-app` label, plus `bug`, `enhancement` or `question`.
 
 It costs nothing at this size: Cloudflare's free plan allows many thousands of requests a day, and the KV store it uses for pictures and rate counts has a free storage allowance. KV's free plan also limits how many writes and lists a day can use (check Cloudflare's current KV limits before raising `PER_HOUR` or expecting many senders). Each accepted report uses two KV writes (its claim and the count) and one list, and a public report's picture one more write; a sender who is over the limit uses a read, or a write, a list and a delete.
