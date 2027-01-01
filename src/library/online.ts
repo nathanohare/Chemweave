@@ -198,8 +198,23 @@ export function fromPubmed(uid: string, d: Json): LibReference {
   return r;
 }
 
-/** Look PubMed ids up (several at once). Throws with a message to show. */
-export async function fetchPubmed(pmids: string[], get: WebGet): Promise<LibReference[]> {
+/**
+ * The references with the pages or article number that PubMed doesn't give, from Crossref's records of their DOIs
+ * (`lookup`): PubMed has only the DOI of an article in Molecules or Int. J. Mol. Sci. An article not in an issue yet has
+ * none to find, and one that isn't found stays as it is.
+ */
+async function withNumbers(refs: LibReference[], lookup: PagesLookup): Promise<LibReference[]> {
+  const lacks = (r: LibReference) => !!r.doi && !!r.volume && !r.pages;
+  const dois = refs.filter(lacks).map((r) => r.doi!);
+  const found = dois.length ? await lookup(dois).catch(() => null) : null;
+  return !found ? refs : refs.map((r) => { const pages = lacks(r) ? found.get(r.doi!.toLowerCase()) : ''; return pages ? { ...r, pages } : r; });
+}
+
+/** The pages or article number of each of these DOIs, by the DOI in small letters (fetchPages). */
+type PagesLookup = (dois: string[]) => Promise<ReadonlyMap<string, string>>;
+
+/** Look PubMed ids up (several at once). `lookup`: DOIs on Crossref (fetchPages), for the article numbers PubMed doesn't have. Throws with a message to show. */
+export async function fetchPubmed(pmids: string[], get: WebGet, lookup?: PagesLookup): Promise<LibReference[]> {
   if (!pmids.length) throw new Error('Type a PubMed ID (PMID), such as 31234567.');
   let data: Json;
   try {
@@ -216,7 +231,7 @@ export async function fetchPubmed(pmids: string[], get: WebGet): Promise<LibRefe
     if (d && !d.error) out.push(fromPubmed(uid, d));
   }
   if (!out.length) throw new Error(`PubMed has no article with ${pmids.length === 1 ? 'that ID' : 'those IDs'} (${pmids.join(', ')}).`);
-  return out;
+  return lookup ? withNumbers(out, lookup) : out;
 }
 
 // ---------------------------------------------------------------- Zotero
