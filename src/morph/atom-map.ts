@@ -11,12 +11,11 @@ import type { Renderer } from '../render/renderer';
 import type { Measure } from '../editor/arrange';
 import { reactionSteps, schemeItems, plainMeasure } from '../chem/reaction';
 import { planOf, configOf, savedMorph, type Plan } from './clip';
-import { orderOf, sameOrder, sceneOf } from './scene';
+import { MScene, orderOf, sameOrder, sceneOf } from './scene';
 import { atomNumbers } from './numbers';
 import { acetal, acylTransfer, isomersApart } from './condense';
 import { resolve } from './mapping';
 import { matchBonds, matchEquivalent, type NodeMap } from './match';
-import type { MScene } from './scene';
 import { mapColour } from '../render/atom-marks';
 import { inRing } from '../chem/engine-guard';
 
@@ -140,7 +139,7 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
     // leaving group)
     const large = A.nodes.size * B.nodes.size > MADE_LIMIT || Math.max(A.nodes.size, B.nodes.size) > MADE_SIDE;
     if (large && !cfg.pairs?.length) out.byBonds = (out.byBonds ?? 0) + 1;
-    const mapped = cfg.exact && cfg.pairs ? sameElement(doc, hint) : chemMap(doc, A, B, hint, new Map(cfg.pairs ?? []));
+    const mapped = cfg.exact && cfg.pairs ? sameElement(doc, hint) : leastChanged(doc, A, B, hint, new Map(cfg.pairs ?? []));
     const own = large || (cfg.exact && cfg.pairs) ? mapped : isomersApart(A, B, mapped, new Set(cfg.pairs?.map(([a]) => a)));
     const known = cfg.pairs?.length || large ? null : acylTransfer(A, B, new Map()) ?? acetal(A, B, new Map());
     const nmap = known ? byHowMade(doc, A, B, own, chemMap(doc, A, B, hint, known)) : own;
@@ -174,8 +173,19 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
       }
     }
     const kept = new Set(bmap.values());
-    for (const key of A.bonds.keys()) if (!bmap.has(key)) out.broken.push(Number(key));
-    for (const key of B.bonds.keys()) if (!kept.has(key)) out.made.push(Number(key));
+    // (not one inside a part the other side doesn't show at all, a base drawn as a starting material or the Boc group that
+    // leaves: nothing says it is broken, only the bond that held the part is)
+    const paired = new Set([...nmap.keys(), ...nmap.values()]);
+    // (H2 is not left out: a hydrogenation uses it up, and its hydrogens are seldom drawn in the product)
+    // (nor where the other side has an atom of that element left over: the two could not be paired, ozone's and oxygen's, but both are shown)
+    const spare = (sc: MScene) => new Set([...sc.nodes.keys()].filter((k) => !paired.has(k)).map((k) => doc.atoms.get(Number(k))?.z));
+    const spareOf = new Map([[A, spare(B)], [B, spare(A)]]);
+    const told = (sc: MScene, key: string) => {
+      const ends = [sc.bonds.get(key)!.b, sc.bonds.get(key)!.e], z = ends.map((k) => doc.atoms.get(Number(k))?.z);
+      return ends.some((k) => paired.has(k)) || z.every((v) => v === 1) || z.some((v) => spareOf.get(sc)!.has(v));
+    };
+    for (const key of A.bonds.keys()) if (!bmap.has(key) && told(A, key)) out.broken.push(Number(key));
+    for (const key of B.bonds.keys()) if (!kept.has(key) && told(B, key)) out.made.push(Number(key));
   }
   // a product atom the step's map leaves without a partner keeps the number it had (the step after
   // pairs it by that number), unless the map gives that number to another atom now
@@ -187,6 +197,97 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
   }
   return out;
 }
+
+/**
+ * `chemMap`'s pairing, or one that changes less found with one bond taken as broken, or as made, from the start. A
+ * structure is laid on whole, as much of it as fits in one piece, so where a C–C bond in its middle breaks (the Cope
+ * rearrangement) the largest piece that fits can be the wrong one.
+ *
+ * Tried only where the pairing breaks a C–C bond and another bond: substitutions, couplings and acyl transfers are right
+ * already. Another pairing is taken when it makes and breaks fewer bonds, or as many with fewer C–C bonds among them, and
+ * never more C–C bonds (with them a fat's transesterification would make glycerol of three methanols). It has to change
+ * less when the atoms with more or fewer hydrogens than before are counted too: by the bonds alone a ring-closing
+ * metathesis would break one C–C single bond rather than the two C=C bonds.
+ *
+ * Two kinds of step are told by what they are, and may change more C–C bonds: one molecule made into its isomer (the oxy-Cope
+ * rearrangement, where moving the OH changes no C–C bond but more hydrogens), and a metathesis, which breaks and makes whole
+ * C=C bonds and leaves every atom its hydrogens (Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., the chapters on
+ * sigmatropic reactions and on organometallic chemistry).
+ */
+function leastChanged(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: NodeMap): NodeMap {
+  const own = chemMap(doc, A, B, hint, forced);
+  const bonded = (sc: MScene) => new Map([...sc.nodes.keys()].map((k) => [k, Math.round((sc.nbr.get(k) ?? []).reduce((n, v) => n + orderOf(sc, k, v), 0))]));
+  const bondedA = bonded(A), bondedB = bonded(B), held = (a: string, b: string) => bondedA.get(a) === bondedB.get(b);
+  const carbons = (b: { b: string; e: string }) => [b.b, b.e].every((k) => doc.atoms.get(Number(k))?.z === 6);
+  /** What a pairing changes: the keys of the bonds it breaks and makes, how many bonds and atoms, how many C–C bonds, and that with the atoms whose hydrogens change. */
+  const changes = (m: NodeMap) => {
+    const kept = matchBonds(A, B, m), stay = new Set(kept.values()), ends = new Set(m.values());
+    const broken = [...A.bonds].filter(([k]) => !kept.has(k)), made = [...B.bonds].filter(([k]) => !stay.has(k));
+    const bonds = broken.length + made.length + A.nodes.size - m.size;
+    return {
+      m, bonds, broken: broken.map(([k]) => k), made: made.map(([k]) => k),
+      cc: [...broken, ...made].filter(([, b]) => carbons(b)).length,
+      all: bonds + [...m].filter(([a, b]) => !held(a, b)).length,
+      // (of a part left out as a whole nothing is known)
+      several: broken.filter(([, b]) => m.has(b.b) || m.has(b.e)).length > 1 && broken.some(([, b]) => carbons(b) && (m.has(b.b) || m.has(b.e)))
+        && (made.filter(([, b]) => ends.has(b.b) || ends.has(b.e)).length > 1 || (m.size < A.nodes.size && m.size < B.nodes.size)),
+    };
+  };
+  const first = changes(own);
+  const isomers = A.nodes.size === B.nodes.size && components(A).length === 1 && components(B).length === 1;
+  const rearranged = isomers && first.broken.length > 0 && first.made.length > 0 && first.all > first.bonds;
+  // (the C=C bonds of a side, and whether all a pairing changes are some of them)
+  const double = (sc: MScene, k: string) => { const b = sc.bonds.get(k)!; return carbons(b) && b.order === 2 && b.kekule === undefined; };
+  const doubles = [...A.bonds.keys()].filter((k) => double(A, k));
+  const exchanged = (c: ReturnType<typeof changes>) => c.broken.length > 1 && c.made.length > 0 && c.all === c.bonds && c.broken.every((k) => double(A, k)) && c.made.every((k) => double(B, k));
+  const metathesis = !isomers && doubles.length > 1 && !exchanged(first) && first.broken.some((k) => carbons(A.bonds.get(k)!)) && first.made.some((k) => carbons(B.bonds.get(k)!));
+  if (!first.several && !rearranged && !metathesis) return own;
+  const without = (sc: MScene, ...keys: string[]) => {
+    const cut = new MScene(sc.style);
+    cut.nodes = sc.nodes;
+    cut.bonds = new Map([...sc.bonds].filter(([k]) => !keys.includes(k)));
+    return cut;
+  };
+  /** The bonds within two of a change, the nearest first: a phenyl ring laid on its like far from any needs no second look. */
+  const near = (sc: MScene, changed: string[]): string[] => {
+    const reached = new Set(changed.flatMap((k) => [sc.bonds.get(k)!.b, sc.bonds.get(k)!.e])), out = new Set<string>();
+    for (let step = 0; step < 3; step++) {
+      for (const [k, b] of sc.bonds) if (reached.has(b.b) || reached.has(b.e)) out.add(k);
+      for (const k of [...reached]) for (const v of sc.nbr.get(k) ?? []) reached.add(v);
+    }
+    return [...out];
+  };
+  const cutA = near(A, first.broken), cutB = near(B, first.made);
+  let best = first;
+  let left = Math.floor(CUT_BUDGET / (A.nodes.size * B.nodes.size * (A.nodes.size + B.nodes.size)));
+  const see = (a: MScene, b: MScene) => {
+    if (left-- <= 0) return;
+    const c = changes(chemMap(doc, a, b, hint, forced, held));
+    if (c.all < best.all && c.bonds <= first.bonds && (isomers || (c.bonds + c.cc < first.bonds + first.cc && c.cc <= first.cc))) best = c;
+  };
+  if (metathesis) {
+    for (let i = 0; i < doubles.length; i++) for (let j = i + 1; j < doubles.length && left > 0; j++) {
+      left--;
+      const c = changes(chemMap(doc, without(A, doubles[i], doubles[j]), B, hint, forced, held));
+      if (exchanged(c) && c.all <= first.all) return c.m;
+    }
+    if (!first.several && !rearranged) return own;
+  }
+  // (the two sides in turn, so that a large step has the nearest bonds of both tried)
+  for (let i = 0; i < Math.max(cutA.length, cutB.length) && left > 0; i++) {
+    if (i < cutA.length) see(without(A, cutA[i]), B);
+    if (i < cutB.length) see(A, without(B, cutB[i]));
+  }
+  // (one bond broken and one made, a rearrangement: both at once)
+  if (best.several) {
+    const cuts = cutB.map((key) => without(B, key));
+    for (const key of cutA) { if (left <= 0) break; const a = without(A, key); for (const b of cuts) see(a, b); }
+  }
+  return best.m;
+}
+
+/** How much `leastChanged` may try: pairings times the size of the step, for well under a second (a few at 50 atoms a side, each bond at 25). */
+const CUT_BUDGET = 1_500_000;
 
 /**
  * Of a step's pairing along the bonds (`own`) and the one by how an ester or acetal is made (`made`), the second, unless it breaks and
@@ -248,9 +349,10 @@ function sameElement(doc: Doc, m: NodeMap): NodeMap {
 
 /**
  * Starting-material atoms (A) to product atoms (B), element to element, keeping as many bonds as
- * possible. Pairs in `forced` (chosen by hand) come first; `hint` (the animation's pairing) breaks ties.
+ * possible. Pairs in `forced` (chosen by hand) come first; `hint` (the animation's pairing) breaks ties, after `held` (the
+ * atoms that keep their hydrogens, where a bond is taken as broken: see leastChanged).
  */
-export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: NodeMap = new Map()): NodeMap {
+export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: NodeMap = new Map(), held?: (a: string, b: string) => boolean): NodeMap {
   const info = kindsOf(doc);
   /** The key atoms are grouped by (a plain atom with the labels written with it). */
   const z = (k: string): Kind => { const i = info(k); return i?.main ?? i?.key; };
@@ -377,7 +479,7 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
           if (m.has(x) || !same(x, y)) continue;
           const tw = twin(x, y);
           if (tw && exactLeft) continue;
-          const score = (sameOrder(A, a, x, B, b, y) ? 4 : 0) + alike(x, y) + (hint.get(x) === y ? 1 : 0) + exact(x, y) + near(x, y) + tw;
+          const score = ((held ? held(x, y) : sameOrder(A, a, x, B, b, y)) ? 4 : 0) + alike(x, y) + (hint.get(x) === y ? 1 : 0) + exact(x, y) + near(x, y) + tw;
           if (score > bestScore) { best = x; bestScore = score; }
         }
         if (best === null) continue;
@@ -388,14 +490,14 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
       }
     }
   };
-  /** Bonds of these starting-material atoms that the pairing keeps (×10), and those kept with the same order. */
+  /** Bonds of these starting-material atoms that the pairing keeps (×10), and those kept with the same order (not with `held`: the double bonds move in a rearrangement). */
   const keeps = (m: NodeMap, atoms: string[]) => {
     let n = 0;
     for (const u of atoms) {
       for (const v of A.nbr.get(u) ?? []) {
         if (u >= v || !m.has(u) || !m.has(v)) continue;
         const x = m.get(u)!, y = m.get(v)!;
-        if (B.bondBetween(x, y) !== undefined) n += 10 + (sameOrder(A, u, v, B, x, y) ? 1 : 0);
+        if (B.bondBetween(x, y) !== undefined) n += 10 + (!held && sameOrder(A, u, v, B, x, y) ? 1 : 0);
       }
     }
     return n;
@@ -407,7 +509,7 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
   /** The most bonds a starting material's pairing can keep: every one, with its order. */
   const allKept = (atoms: string[]) => {
     let n = 0;
-    for (const u of atoms) for (const v of A.nbr.get(u) ?? []) if (u < v) n += 11;
+    for (const u of atoms) for (const v of A.nbr.get(u) ?? []) if (u < v) n += held ? 10 : 11;
     return n;
   };
   // Each starting material in turn, biggest first, from the seed pair that keeps most of its
@@ -480,6 +582,7 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
         for (const k of frag) {
           if (!tm.has(k)) continue;
           if (hint.get(k) === tm.get(k)) agree++;
+          if (held?.(k, tm.get(k)!)) like += 10;
           like += alike(k, tm.get(k)!) + exact(k, tm.get(k)!) + near(k, tm.get(k)!) + twin(k, tm.get(k)!);
         }
         // most bonds kept, then atoms most like their partners (a methyl to a methyl, not to a ring carbon)

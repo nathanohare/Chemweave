@@ -4,7 +4,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { formulaFromJson } from '../chem/formula';
-import { smilesMolblock } from '../chem/smiles-molfile';
+import { placeless, smilesMolblock } from '../chem/smiles-molfile';
 import { cxForEngine, groupsAsInMolblock } from '../chem/reaction-io';
 import { readCtab, stereoTags } from '../chem/stereo';
 import { withAxes } from '../chem/axis-3d';
@@ -162,7 +162,8 @@ export function respond(RDKit: any, m: Exclude<ChemRequest, { type: 'init' }>, b
           // (a layout the engine says failed left the file's own coordinates: not a layout)
           if (mol.set_new_coords(coordGen) === false) continue;
           // (V2000 or, past 999 atoms, the V3000 the engine writes then)
-          const table = readCtab(mol.get_molblock());
+          const written = mol.get_molblock() as string;
+          const table = placeless(written) ? null : readCtab(written);
           if (table) coords.push(table.atoms.map((a) => [a.x, -a.y] as [number, number]));
         } catch (e) { if (e instanceof WebAssembly.RuntimeError) throw e; /* that layout failed: use the other */ }
       }
@@ -262,6 +263,7 @@ export function flatMolblock(RDKit: any, molblock: string, keepHs = false): stri
       try { laid = mol.set_new_coords(coordGen) !== false; } catch (e) { if (e instanceof WebAssembly.RuntimeError) throw e; }
       if (!laid) continue;
       const out = mol.get_molblock() as string;
+      if (placeless(out)) continue;
       const back = keepHs ? RDKit.get_mol(out, keep) : RDKit.get_mol(out);
       let same = false;
       try { same = !!back && back.is_valid() && back.get_smiles() === want; } finally { back?.delete(); }
