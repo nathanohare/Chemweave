@@ -2445,7 +2445,7 @@ export interface Frame {
 }
 
 /** What a step took away of structures and highlights (Doc.lastAtomsGone). */
-export interface AtomsGone { atoms: Map<number, number>; lit: Map<string, { id: number; bond?: true }>; alone: Map<number, Rect> }
+export interface AtomsGone { atoms: Map<number, number>; lit: Map<string, { id: number; bond?: true }>; alone: Map<number, Rect>; cut: Map<number, number> }
 
 interface UndoEntry {
   label: string;
@@ -2610,9 +2610,11 @@ export class Doc {
    * together, the largest part left, by its lowest id. `lit`: the same for a highlight, which is known by one of its
    * highlighted atoms (`a` and the id) or, without any, bonds (`b` and the id), by the lowest of those left of it.
    * `alone`: the box round the atoms of each structure taken away whole, by each of its atoms (but one that is an object or a piece of its own).
+   * `cut`: an atom the step left over on its own, which the rest of its structure was erased or unbonded from, with the
+   * atom to know that rest by (an animation of the structure stays on the structure, not on the atom cut off).
    */
   lastAtomsGone(): AtomsGone {
-    const out = new Map<number, number>(), lit = new Map<string, { id: number; bond?: true }>(), alone = new Map<number, Rect>();
+    const out = new Map<number, number>(), lit = new Map<string, { id: number; bond?: true }>(), alone = new Map<number, Rect>(), cut = new Map<number, number>();
     const step = this.undoStack[this.undoStack.length - 1];
     const gone = new Map<number, number[]>(), bonds = new Map<number, Bond>();
     for (const [key, was] of step?.before ?? []) {
@@ -2620,7 +2622,11 @@ export class Doc {
       if (key[0] === 'a' && was && !this.atoms.has(id)) gone.set(id, []);
       if (key[0] === 'b' && was && !this.bonds.has(id)) bonds.set(id, was as Bond);
     }
-    if (!gone.size) { this.litGone(step, gone, bonds, lit); return { atoms: out, lit, alone }; }
+    if (!gone.size) {
+      this.litGone(step, gone, bonds, lit);
+      this.cutAlone(bonds, cut);
+      return { atoms: out, lit, alone, cut };
+    }
     for (const id of gone.keys()) {
       // (a point in the middle of a ring holds the ring's atoms as a bond would)
       for (const n of (step.before.get(`a${id}`) as Atom).multi ?? []) { gone.get(id)!.push(n); gone.get(n)?.push(id); }
@@ -2652,7 +2658,12 @@ export class Doc {
       }
       let best: { low: number; size: number } | null = null;
       for (const id of left) { const p = partAt(id); if (!best || p.size > best.size || (p.size === best.size && p.low < best.low)) best = p; }
-      if (best) { for (const id of lost) out.set(id, best.low); continue; }
+      if (best) {
+        for (const id of lost) out.set(id, best.low);
+        // (an atom left over on its own: the structure's animations stay on the rest of it)
+        for (const id of left) { const p = partAt(id); if (p.size === 1 && best.size > 1) cut.set(id, best.low); }
+        continue;
+      }
       if (lost.some((id) => { const a = step.before.get(`a${id}`) as Atom; return a.piece !== undefined || (a.ole && !a.ole.plain); })) continue;
       const box = { x1: Infinity, y1: Infinity, x2: -Infinity, y2: -Infinity };
       for (const id of lost) {
@@ -2661,7 +2672,33 @@ export class Doc {
         alone.set(id, box);
       }
     }
-    return { atoms: out, lit, alone };
+    this.cutAlone(bonds, cut);
+    return { atoms: out, lit, alone, cut };
+  }
+  /**
+   * The atoms left over on their own when the step erased the bonds that held them to a structure whose atoms all
+   * stayed (lastAtomsGone `cut`), each with the lowest id of the largest part left of what it was drawn with.
+   */
+  private cutAlone(bonds: ReadonlyMap<number, Bond>, cut: Map<number, number>): void {
+    const ends = new Map<number, number[]>();
+    for (const b of bonds.values()) {
+      if (!this.atoms.has(b.a1) || !this.atoms.has(b.a2)) continue;
+      (ends.get(b.a1) ?? ends.set(b.a1, []).get(b.a1)!).push(b.a2);
+      (ends.get(b.a2) ?? ends.set(b.a2, []).get(b.a2)!).push(b.a1);
+    }
+    const seen = new Set<number>();
+    for (const start of ends.keys()) {
+      if (seen.has(start)) continue;
+      seen.add(start);
+      const was = [start];
+      // bounded: each end is put in the list once
+      for (let k = 0; k < was.length; k++) for (const n of ends.get(was[k]) ?? []) if (!seen.has(n)) { seen.add(n); was.push(n); }
+      const parts = was.map((id) => { const f = this.fragmentOf(id); return { id, low: Math.min(...f), size: f.size }; });
+      let best = parts[0];
+      for (const p of parts) if (p.size > best.size || (p.size === best.size && p.low < best.low)) best = p;
+      if (best.size < 2) continue;
+      for (const p of parts) if (p.size === 1) cut.set(p.id, best.low);
+    }
   }
   /** What is left of each highlight the step took atoms or bonds from (lastAtomsGone): highlighted atoms and bonds of one color and look that meet are one, atoms beside each other too. */
   private litGone(step: UndoEntry | undefined, gone: ReadonlyMap<number, readonly number[]>, bonds: ReadonlyMap<number, Bond>, lit: Map<string, { id: number; bond?: true }>): void {

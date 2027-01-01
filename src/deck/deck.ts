@@ -31,8 +31,7 @@ import { remapFrames, remapField, REF_FIELDS, type IdOf, type RefKind } from '..
 import type { Rect, Vec } from '../geom';
 import { ASCENT } from '../text/layout';
 import { slideIdLinks, slideOfLink, mapLinks } from '../links';
-import { structureBeside } from './split-slide';
-import { followAtoms, followParas, stretchPath, type Transition, type Anim } from './animation';
+import { besideTarget, followAtoms, followParas, stretchPath, type Transition, type Anim } from './animation';
 import { normalizeRuns, plainText } from '../richtext';
 import { clampZoom, copyCanvas, keyRect, newCanvas, syncCamera, type CanvasData, type Keyframe } from './canvas';
 import { backgroundColour, copyBackground, isPlain, sameBackground, solid, type Background } from './background';
@@ -1368,25 +1367,44 @@ function copyItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void 
     if (down > 0) for (const x of behind) d.updateShape(x.id, { z: (x.z ?? 0) - down });
     copyContents(d, lists, lowestZ(own.values()));
     // (with places in the stack: the master's copies stay at the very back, the layout's in front of them)
-    if (usesStacking(d)) sendToBack(d, atBack ?? { shapes: new Set(behind.map((x) => x.id)) });
+    if (usesStacking(d)) backToBack(d, atBack, { shapes: new Set(behind.map((x) => x.id)) });
     return;
   }
   copyContents(d, lists, lowestZ(d.shapes.values()));
-  if (atBack && usesStacking(d)) sendToBack(d, atBack);
+  if (atBack && usesStacking(d)) backToBack(d, atBack);
 }
 
-/** The copies of the master's items on a slide's drawing that are behind everything else there, null when none is. */
-function backCopies(d: Doc, items: Contents): Partial<Selection> | null {
-  const copies = itemCopies(d, items), out: Selection = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
+/**
+ * The master's copies sent back behind the layout's new ones, and anything of the slide's own that
+ * was behind them sent back behind those again, so it stays where the slide put it.
+ */
+function backToBack(d: Doc, atBack: ReturnType<typeof backCopies>, fallback?: Partial<Selection>): void {
+  if (!atBack) { if (fallback) sendToBack(d, fallback); return; }
+  sendToBack(d, atBack.copies);
+  if (anyOf(atBack.under)) sendToBack(d, atBack.under);
+}
+
+/**
+ * The copies of the master's items on a slide's drawing that are at the back, with `under`: the
+ * things of the slide's own that are behind even them (Send to Back on the slide itself), which go
+ * back there afterwards. Null when no copy is at the back.
+ */
+function backCopies(d: Doc, items: Contents): { copies: Partial<Selection>; under: Partial<Selection> } | null {
+  const copies = itemCopies(d, items);
+  const empty = (): Selection => ({ atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
+  const out = empty(), under = empty();
   let any = false;
   for (const { kind, ids } of stackItems(d)) {
     const which = kind === 'structure' ? 'atoms' : `${kind}s` as const;
-    if (!ids.every((id) => copies[which].has(id))) break;
-    for (const id of ids) out[which].add(id);
-    any = true;
+    if (ids.every((id) => copies[which].has(id))) { for (const id of ids) out[which].add(id); any = true; }
+    else if (!any) for (const id of ids) under[which].add(id); // (the slide's own, sent behind the copies)
+    else break;
   }
-  return any ? out : null;
+  return any ? { copies: out, under } : null;
 }
+
+/** Whether a selection holds anything at all. */
+const anyOf = (what: Partial<Selection>): boolean => Object.values(what).some((ids) => (ids as Set<number>).size > 0);
 
 /** These things of a drawing sent behind the rest, in the order they are in (as Send to Back). */
 const sendToBack = (d: Doc, what: Partial<Selection>): void => { restack(d, { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set(), ...what }, 'back'); };
@@ -2070,7 +2088,7 @@ export class Deck {
     if (e?.kind !== 'slide' || e.slide !== this.current) return;
     const was = e.anims?.was ?? e.slide.anims;
     if (!was?.length) return;
-    let now = followAtoms(was, this.host.lastAtomsGone(), (box) => structureBeside(this.host, box));
+    let now = followAtoms(was, this.host.lastAtomsGone(), (box) => besideTarget(this.host, box));
     if (was.some((a) => a.target.para !== undefined)) {
       const texts = this.host.lastTexts();
       now = followParas(now, (id) => textChange(texts.get(id)?.was, texts.get(id)?.now));
