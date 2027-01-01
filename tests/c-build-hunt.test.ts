@@ -20,8 +20,11 @@ describe('a peptide’s sequence', () => {
     for (let k = 0; k < 600; k++) {
       const residues = Array.from({ length: 2 + r(7) }, () => { const code = pick([...'ACDEFGHIKLMNPQRSTVWY']); return { code, d: code !== 'G' && r(5) === 0 }; });
       const [nTerm, front] = pick([['H', ''], ['H', 'H2N-'], ['Ac', 'Ac-'], ['Boc', 'Boc-'], ['Fmoc', 'Fmoc-'], ['Cbz', 'Cbz-']] as const), [cTerm, back] = pick([['OH', ''], ['OH', '-CO2H'], ['NH2', '-NH2'], ['OMe', '-OMe']] as const);
+      // (with an end written, a small letter is not read: three-letter codes say D)
+      const three = r(2) === 1;
+      if (!three && (front || back)) for (const x of residues) x.d = false;
       const want = peptideName(residues, { nTerm, cTerm });
-      const three = r(2) === 1, join = three ? pick(['-', '–', ' - ', residues.some((x) => x.d) ? '-' : '']) : pick(['', '', '-', ' ']);
+      const join = three ? pick(['-', '–', ' - ', residues.some((x) => x.d) ? '-' : '']) : pick(['', '', '-', ' ']);
       const words = residues.map((x) => { const t = threeLetter(x.code); return three ? (x.d ? pick(['D-', 'D', 'd']) + t : t) : x.d ? x.code.toLowerCase() : x.code; });
       const write = (w: string[], f = front, b = back): string => sub(f) + w.join(join) + sub(b);
       const plain = write(words), at = r(words.length), put = (t: string) => write(words.map((w, i) => (i === at ? w + t : w)));
@@ -73,7 +76,7 @@ describe('a peptide’s sequence', () => {
     expect(['Ac GGG', 'DEVD NH₂', 'GGG-NH2*', 'DE\u00ADVD', 'Ala•Gly', 'Ala Gly Ser Leu Val\n 1               5', 'fpSkl'].map(named)).toEqual(['Ac-Gly-Gly-Gly-OH', 'H-Asp-Glu-Val-Asp-NH2', 'H-Gly-Gly-Gly-NH2', 'H-Asp-Glu-Val-Asp-OH', 'H-Ala-Gly-OH', 'H-Ala-Gly-Ser-Leu-Val-OH', 'H-D-Phe-D-Pro-Ser-D-Lys-D-Leu-OH']);
   });
   it('with a raised or lowered letter, dots, or ends with no hyphen is not guessed at', () => {
-    for (const text of ['YᴰAGFL', 'Ac-Kₙ-NH₂', 'H₂N-GLY-COOH', 'Ac-ALA-NH2', 'Ac-pTEpY-NH₂', 'Ac-AlaGly-…-PheLeu-NH₂', 'AcDEVD-NH₂', 'DEVDNHMe']) expect(parsePeptide(text).problems.length, text).toBeGreaterThan(0);
+    for (const text of ['YᴰAGFL', 'Ac-Kₙ-NH₂', 'H₂N-GLY-COOH', 'Ac-ALA-NH2', 'Ac-pTEpY-NH₂', 'Ac-AlaGly-…-PheLeu-NH₂', 'AcDEVD-NH₂', 'DEVDNHMe', 'Ac-pSer-NH2', 'Ac-NMeAla-NH2', 'Ac-DEVD NHMe', 'Ac-AlaNHMe', 'DEVD NHMe', 'Ac-D-FPR-NH2', 'Ac-RGDfK-NH2']) expect(parsePeptide(text).problems.length, text).toBeGreaterThan(0);
   });
   it('may have D before a code with nothing between them', () => {
     expect(['Ac-ᴰPhe-Ala-NH₂', 'Ac-DPhe-Ala-NH2', 'Ac-dPheAla-NH2', 'Ac-D-PheAla-NH2'].map(named)).toEqual(Array(4).fill('Ac-D-Phe-Ala-NH2'));
@@ -117,6 +120,7 @@ describe('the text over an arrow', () => {
     // (with an amount it stands for a reagent, and a strength of a compound is one)
     expect(await rows('excess (2 equiv), 95–98% (H2SO4)')).toEqual(['Reagent: excess', 'Reagent: 95–98% (H2SO4)']);
     expect(await rows('95–96% (EtOH) (2 equiv)')).toEqual(['Reagent: 95–96% (EtOH)']);
+    expect(await rows('30-35% (H2O2 in water) (2 equiv)')).toEqual(['Reagent: 30-35% (H2O2 in water)']);
     // (what may be a reagent is one)
     expect(await rows('N2, 1-4 M HCl')).toEqual(['Reagent: N2', 'Reagent: 1-4 M HCl']);
   });

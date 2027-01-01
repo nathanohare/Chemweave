@@ -91,7 +91,7 @@ export function parsePeptide(text: string, lowercaseD = true): ParsedPeptide {
   }
   const { rest: inner, ...ends } = fasta ? { rest: body } : oneLetterEnds(body);
   // (a record's capitals with hyphens are residues and gaps)
-  const rest = withoutPlaces(inner), odd = /^\s*>/m.test(text) && /^[A-Z\s*-]*$/.test(body) ? '' : notAnEnd(rest, ends), place = notAPlace(rest);
+  const rest = withoutPlaces(inner), odd = /^\s*>/m.test(text) && /^[A-Z\s*-]*$/.test(body) ? '' : notAnEnd(rest, ends) || smallBesideEnd(rest, ends), place = notAPlace(rest);
   if (odd) return { residues: [], problems: [odd], ...ends };
   const residues: Residue[] = [];
   const problems: string[] = place ? [place] : [];
@@ -139,7 +139,7 @@ function notAnEnd(rest: string, ends: { nTerm?: NTerminus; cTerm?: CTerminus }):
   if (dot) return `The "${dot[1]}" between two letters can't be read: what it parts may be a salt or a neighboring residue. Type the residues only.`;
   const p = /p[STY]|^p[EQ]/.exec(rest);
   if (p && /^p+$/.test(rest.replace(/[^a-z]/g, ''))) return `The p of ${p[0]} may be D-proline, or ${/[EQ]/.test(p[0]) ? 'mean pyroglutamic acid' : 'mark a phosphate'}, which can't be drawn. For D-proline, write D-Pro with three-letter codes.`;
-  const joined = /^ ?(Ac)[A-Z]/.exec(rest)?.[1] ?? /[A-Z](NHMe|NHEt)[\s.,;]{0,9}$/.exec(rest)?.[1];
+  const joined = /^ ?(Ac)[A-Z]/.exec(rest)?.[1] ?? /[A-Z] ?(NHMe|NHEt)[\s.,;]{0,9}$/.exec(rest)?.[1];
   if (joined) return `"${joined}" may be an end of the sequence or residues. ${joined === 'Ac' ? 'Write Ac- with its hyphen for acetyl, or Ala-D-Cys' : 'Write residues'} with three-letter codes.`;
   const parts = rest.split('-').map((x) => x.replace(/[\s.,;*·]/g, '')).filter(Boolean), words = rest.split(/[\s,;-]+/).filter(Boolean), capitals = /[A-Z]/.test(rest);
   const small = capitals && words.length > 1 ? [words[0], words[words.length - 1]].find((w) => /^[a-z]{2,}$/.test(w)) : undefined;
@@ -149,9 +149,18 @@ function notAnEnd(rest: string, ends: { nTerm?: NTerminus; cTerm?: CTerminus }):
   const first = parts[0], last = parts[parts.length - 1], group = (x: string) => /[A-Za-z]\d/.test(x) || (/[A-Z]/.test(x) && /[a-z]/.test(x));
   const say = (x: string, where: string, list: readonly string[]) => `"${x}" ${where} the hyphen is not an end that can be drawn (${list.join(', ')}). If it is part of the sequence, leave out the hyphen.`;
   if (last === 'NH' || group(last) || (ends.nTerm && !ends.cTerm)) return say(last, 'after', C_TERMINI);
-  if (ends.nTerm) return '';
+  if (ends.nTerm) return first.length === 1 ? `The ${first} before the hyphen may be a residue or the start of a D-amino acid. Leave out the hyphen, or write the sequence with three-letter codes (Ac-D-Phe-Pro-Arg-NH2).` : '';
   if (first === 'H') return `The H before the hyphen may be the free amine or histidine. Write ${parts.slice(1).join('')} or H-${parts.slice(1).join('')}-OH for the free amine, and H${parts.slice(1).join('')} for histidine.`;
   return ends.cTerm || group(first) || first.length === 1 ? say(first, 'before', N_TERMINI) : '';
+}
+
+/**
+ * Small letters in a one-letter sequence of capitals with an end written on it, said in words, or nothing: beside an end they are as likely part of a
+ * name, Ac-pSer-NH2, Ac-NMeAla-NH2, Ac-AlaNHMe, as D-amino acids, which three-letter codes say plainly.
+ */
+function smallBesideEnd(rest: string, ends: { nTerm?: NTerminus; cTerm?: CTerminus }): string {
+  const word = (ends.nTerm || ends.cTerm) && /[A-Z]/.test(rest) && !/[^A-Za-z\d\s.,;*·-]/.test(rest) ? rest.split(/[^A-Za-z]/).find((w) => /[a-z]/.test(w)) : undefined;
+  return word ? `The small letters of ${word.length > 12 ? `${word.slice(0, 12)}…` : word} may be D-amino acids or part of a name. With an end written, write D-amino acids with three-letter codes (Ac-Gly-D-Phe-NH2).` : '';
 }
 
 /**
