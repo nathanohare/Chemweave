@@ -28,6 +28,17 @@ describe('a table’s column of compounds', () => {
     expect(read(['Entry', 'Compound', '3 (%)', 'ee (%)'], ['1', '1a', '85', '97'])).toEqual([]);
     expect(read(['Entry', 'Product', 'Compound 3 (%)', 'ee (%)'], ['1', '3a', '85', '97'])).toEqual([{ ids: ['3a'], ee: '97' }]);
   });
+  it('is not one of two in a row, nor beside one of products named otherwise', () => {
+    expect(read(['Entry', 'Compound', 'R', 'Compound', 'Yield (%)'], ['1', '1a', 'Ph', '3a', '85'])).toEqual([]);
+    for (const h of ['Major product', 'Cycloadduct', 'Compound 3 (%)']) expect(read(['Entry', 'Compound', h, 'Yield (%)', 'ee (%)'], ['1', '1a', '3a', '85', '97']), h).toEqual([]);
+    expect(read(['Entry', 'Compound', 'ee of 3 (%)'], ['1', '1a', '97'])).toEqual([]);
+  });
+  it('has no numbers in the locants of a name', () => {
+    for (const h of ['Product', 'Compound']) {
+      for (const name of ['1,4-dimethoxybenzene', '2,6-lutidine', '4,4′-dimethylbiphenyl', '2-(4-tolyl)pyridine']) expect(read(['Entry', h, 'Yield (%)'], ['1', name, '85']), name).toEqual([]);
+      expect(read(['Entry', h, 'Yield (%)'], ['1', '1,4-dimethoxybenzene (3a)', '85'], ['2', '(S)-3b', '72'])).toEqual([{ ids: ['3a'], yield: '85' }, { ids: ['(S)-3b'], yield: '72' }]);
+    }
+  });
   it('has no yield in a quantum yield', () => {
     expect(headerField('Fluorescence quantum yield (%)')).not.toBe('yield');
     expect(read(['Entry', 'Product', 'Quantum yield (%)', 'ee (%)'], ['1', '3a', '12', '97'])).toEqual([{ ids: ['3a'], ee: '97' }]);
@@ -39,11 +50,13 @@ describe('a column of yields and ee', () => {
   it('gives both of a cell’s numbers', () => {
     for (const [h, cell] of [['Yield (ee) (%)', '85 (97)'], ['Yield (%)/ee (%)', '85/97'], ['Yield/ee (%)', '85/97'], ['Yield (ee)b (%)', '85 (97)'], ['Yield (%) (ee, %)', '85% (97%)']]) expect(read(['Entry', 'Product', h], ['1', '3a', cell]), h).toEqual([{ ids: ['3a'], yield: '85', ee: '97' }]);
     expect(read(['Entry', 'Product', 'Yield (ee) (%)'], ['1', '3a', '85 (>99)'], ['2', '3b', '72'], ['3', '3c', '60 (1.2 g)'], ['4', '3d', 'n.r.'])).toEqual([{ ids: ['3a'], yield: '85', ee: '>99' }, { ids: ['3b'], yield: '72' }, { ids: ['3c'], yield: '60' }, { ids: ['3d'] }]);
+    expect(read(['Product', 'Yield (ee) (%)a', 'Yield (ee) (%)b'], ['3a', '85 (97)', '60 (20)'])).toEqual([{ ids: ['3a'], yield: '60' }]);
     expect(read(['Entry', 'Product', 'Yield (%)'], ['1', '3a', '85 (97)'])).toEqual([{ ids: ['3a'], yield: '85' }]);
   });
   it('and the column may say enantiomeric excess', () => {
     expect(read(['Product', 'Yield (%)', 'Enantiomeric excess (%)'], ['3a', '85', '97'])).toEqual([{ ids: ['3a'], yield: '85', ee: '97' }]);
     expect(read(['Product', 'Yield (%)', 'Enantiomeric ratio'], ['3a', '85', '98:2'])).toMatchObject([{ er: '98:2' }]);
-    expect(read(['Product', 'ee (%)', 'Enantiomeric excess of recovered 1 (%)'], ['3a', '97', '40'])).toEqual([{ ids: ['3a'], ee: '97' }]);
+    for (const h of ['Enantiomeric excess of recovered 1 (%)', 'Enantiomeric excess, substrate (%)']) expect(read(['Product', 'ee (%)', h], ['3a', '97', '40']), h).toEqual([{ ids: ['3a'], ee: '97' }]);
+    expect(read(['Compound', 'Yield (%)', 'Enantiomeric ratio'], ['3a', '85', '98:2'])).toMatchObject([{ ids: ['3a'], er: '98:2' }]);
   });
 });
