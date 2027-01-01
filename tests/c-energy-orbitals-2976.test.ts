@@ -6,6 +6,11 @@
 // asserted, only where things are on the page.
 
 import { readFileSync } from 'node:fs';
+import { ENERGY_DEFAULTS, plotFromBox, putEnergy, type EnergyData } from '../src/design/energy';
+import { POINTS } from '../src/editor/arrange';
+import { repeatGroups } from '../src/chem/polymer';
+import { bracketsAround, shapeBox } from '../src/objects';
+import { structures } from '../src/cli/ops';
 import { afterEach, describe, expect, it } from 'vitest';
 import { addPi, build, drawnOrder, editorOn, pick, piParts, shapesOf, sixRing, turn } from './orbital-kit';
 import { clearCoefs, stackOf } from '../src/chem/pi-orbitals';
@@ -14,7 +19,7 @@ import { restack } from '../src/editor/stacking';
 import { sheetTurn, stillMeans, type PerspectiveHost } from '../src/editor/perspective';
 import { sheetOutlines } from '../src/chem/pi-labels';
 import { shapeCentre } from '../src/chem/orbitals';
-import { Doc, type Shape } from '../src/model';
+import { Contents, Doc, type Shape } from '../src/model';
 import { chargePrefs, labelBonds, labelSpec, layoutLabel } from '../src/chem/labels';
 import { DEG, fromAngle, inPolygon } from '../src/geom';
 import { arialWidth } from '../src/text-metrics';
@@ -164,4 +169,64 @@ describe('whether a turn still means the same compound', () => {
     turn.before = Promise.resolve([null]);
     expect(await stillMeans(doc, turn, host)).toBe(null);
   });
+});
+
+describe('repeat brackets on an energy diagram saved with one structure over the other', () => {
+  // CH3-[CH2]4-CH3 is hexane, C6H14 (PubChem CID 8058); with six CH2 it is octane, C8H18 (PubChem CID 356).
+  const L = 14.4;
+
+  /** CH3-[CH2]n-CH3 drawn flat, with square brackets `tall` points past the CH2 above and below. */
+  const chain = (label: string, tall: number): Contents => {
+    const d = new Doc();
+    d.edit('Draw', () => {
+      const a = [0, 1, 2].map((i) => d.addAtom(i * L, 0, 6).id);
+      for (let i = 1; i < 3; i++) d.addBond(a[i - 1], a[i], 1);
+      const [l, r] = bracketsAround({ x1: L - 5, y1: -tall, x2: L + 5, y2: tall }, 'square');
+      d.addShape(l); d.addShape({ ...r, repeat: label });
+    });
+    return d.contents();
+  };
+
+  /** A diagram of two pathways, each with a bracketed chain at its transition state, one laid over the other. */
+  const diagram = (tall: number, second: number) => {
+    const data: EnergyData = { ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', w: 260, h: 150, paths: ['4', '6'].map((n, i) => ({ name: `P${i}`, color: '#000000', points: [{ label: 'SM', g: 0 }, { label: 'TS', g: 12, drawn: chain(n, i ? second : tall) }, { label: 'P', g: -5 - i }] })) };
+    const doc = new Doc();
+    let id = 0;
+    doc.edit('Energy', () => { id = putEnergy(doc, POINTS, data, { x: 100, y: 100 }); });
+    doc.edit('Move', () => {
+      const [first, second2] = doc.shapes.get(id)!.frame!.speciesAtoms!, y = (ids: number[]) => doc.atoms.get(ids[0])!.y;
+      const dy = y(first) - L - y(second2);
+      for (const s of [...doc.shapes.values()].filter((s2) => s2.kind === 'bracket' && Math.abs((s2.y1 + s2.y2) / 2 - y(second2)) < 1)) doc.updateShape(s.id, { y1: s.y1 + dy, y2: s.y2 + dy });
+      doc.moveAtoms(second2, 0, dy);
+    });
+    /** Another level changed, so the whole diagram is drawn again. */
+    const again = () => doc.edit('Energy', () => {
+      const s = doc.shapes.get(id)!, e = structuredClone(s.energy!);
+      e.paths[0].points[2].g = -9;
+      putEnergy(doc, POINTS, e, plotFromBox(shapeBox(s), s.energy!, doc.style.bondLength).at, id);
+    });
+    return { doc, id, again };
+  };
+
+  const formulas = async (doc: Doc, id: number) => (await Promise.all(doc.shapes.get(id)!.energy!.paths.map((p) => { const d = new Doc(); d.restoreContents(structuredClone(p.points[1].drawn!)); return structures(d); }))).map((x) => x[0].formula);
+  const held = (doc: Doc) => repeatGroups(doc).map((g) => `${g.label.repeat}: ${g.inner.length}`).sort();
+  const shift = (doc: Doc, s: Shape, by: number) => doc.updateShape(s.id, { x1: s.x1 + by, x2: s.x2 + by });
+
+  for (const [tall, second] of [[17, 17], [17, 6], [6, 17]] as const) for (const which of ['4', '6']) for (const how of ['the brackets', 'the whole structure', 'an atom inside them'] as const) {
+    it(`keeps both counts when ${how} of ${which} is moved two points by hand (brackets ${tall} and ${second} points tall)`, async () => {
+      const { doc, id, again } = diagram(tall, second);
+      // (laid over each other, a pair can be round atoms of both; what matters is what each species keeps)
+      const g = repeatGroups(doc).find((x) => x.text === which)!;
+      doc.edit('Change', () => {
+        if (how === 'the whole structure') doc.moveAtoms(doc.shapes.get(id)!.frame!.speciesAtoms!.find((l) => l.includes(g.inner[0]))!, 2, 0);
+        if (how === 'an atom inside them') doc.moveAtoms(g.inner, 2, 0);
+        shift(doc, g.label, 2); shift(doc, g.other, 2);
+      });
+      for (let i = 0; i < 3; i++) {
+        again();
+        expect(await formulas(doc, id), `drawn again ${i + 1}`).toEqual(['C6H14', 'C8H18']);
+        expect(held(doc), `drawn again ${i + 1}`).toEqual(['4: 1', '6: 1']);
+      }
+    }, 30_000);
+  }
 });

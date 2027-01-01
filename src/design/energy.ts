@@ -1880,19 +1880,43 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
       const liveAtoms = matched.map(({ found, byAtoms }) => byAtoms ? [...byAtoms.keys()] : found.flatMap((g) => g.atoms));
       // (each stored pair's brackets still at their places)
       const atPlace = new Map<number, EnergyPoint>(), part: { q: EnergyPoint; i: number; took: Shape[] }[] = [];
-      matched.forEach(({ q, d: off }, i) => {
-        const c = q.drawn!;
-        for (const { shapes, poly } of repeatPairsIn(c)) {
-          const took: Shape[] = [];
-          for (const o of c.shapes) {
-            if (!shapes.includes(o.id)) continue;
-            const sh = drawnBrackets.find((s) => !atPlace.has(s.id) && near(s.x1 - off.x, o.x1) && near(s.y1 - off.y, o.y1) && near(s.x2 - off.x, o.x2) && near(s.y2 - off.y, o.y2));
-            if (sh) { took.push(sh); atPlace.set(sh.id, q); }
-          }
-          const whole = took.length === shapes.length && liveAtoms[i].some((x) => { const a = doc.atoms.get(x)!; return inPolygon({ x: a.x - off.x, y: a.y - off.y }, poly); });
-          if (whole) for (const sh of took) bracketFor.set(sh.id, q); else if (took.length) part.push({ q, i, took });
+      const pairs = matched.flatMap(({ q, d: off }, i) => repeatPairsIn(q.drawn!).map(({ shapes, poly }) => ({ q, i, off, poly, stored: q.drawn!.shapes.filter((o) => shapes.includes(o.id)) })));
+      const sameAs = (s: Shape, o: Shape, off: Vec, by: Vec) => near(s.x1 - off.x - by.x, o.x1) && near(s.y1 - off.y - by.y, o.y1) && near(s.x2 - off.x - by.x, o.x2) && near(s.y2 - off.y - by.y, o.y2);
+      const NOWHERE = { x: 0, y: 0 };
+      const took = new Map<(typeof pairs)[number], { got: Shape[]; by: Vec }>();
+      // (each stored pair's brackets still at their places)
+      for (const p of pairs) {
+        const got: Shape[] = [];
+        for (const o of p.stored) {
+          const sh = drawnBrackets.find((s) => !atPlace.has(s.id) && sameAs(s, o, p.off, NOWHERE));
+          if (sh) { got.push(sh); atPlace.set(sh.id, p.q); }
         }
-      });
+        took.set(p, { got, by: NOWHERE });
+      }
+      // (then a pair nudged by hand, or left behind by an atom moved inside it: the nearest drawn pair
+      //  that is still free, within half a bond length and moved as one, is this species' own. The pairs
+      //  still where the drawing put them are taken first, so none of them is taken for another species')
+      const NUDGE = 0.5 * L;
+      for (const p of pairs) {
+        if (took.get(p)!.got.length === p.stored.length) continue;
+        for (const sh of atPlace.keys()) if (took.get(p)!.got.some((s) => s.id === sh)) atPlace.delete(sh);
+        const first = p.stored[0];
+        const ways = drawnBrackets.filter((s) => !atPlace.has(s.id)).map((s) => ({ x: s.x1 - first.x1 - p.off.x, y: s.y1 - first.y1 - p.off.y }))
+          .filter((by) => Math.hypot(by.x, by.y) <= NUDGE).sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y));
+        for (const by of ways) {
+          const got = p.stored.map((o) => drawnBrackets.find((s) => !atPlace.has(s.id) && sameAs(s, o, p.off, by)));
+          if (!got.every((s): s is Shape => !!s) || new Set(got.map((s) => s!.id)).size !== got.length) continue;
+          for (const sh of got) atPlace.set(sh!.id, p.q);
+          took.set(p, { got: got as Shape[], by });
+          break;
+        }
+        if (!took.get(p)!.got.length) for (const o of p.stored) { const sh = drawnBrackets.find((s) => !atPlace.has(s.id) && sameAs(s, o, p.off, NOWHERE)); if (sh) { took.get(p)!.got.push(sh); atPlace.set(sh.id, p.q); } }
+      }
+      for (const p of pairs) {
+        const { got, by } = took.get(p)!;
+        const whole = got.length === p.stored.length && liveAtoms[p.i].some((x) => { const a = doc.atoms.get(x)!; return inPolygon({ x: a.x - p.off.x - by.x, y: a.y - p.off.y - by.y }, p.poly); });
+        if (whole) for (const sh of got) bracketFor.set(sh.id, p.q); else if (got.length) part.push({ q: p.q, i: p.i, took: got });
+      }
       const live = heldGroups(doc);
       for (const { q, i, took } of part) {
         // (one of the two moved or resized by hand: the pair they make now, round some of the structure, is still its own)
