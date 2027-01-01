@@ -35,7 +35,7 @@ import { readPageTag } from '../page-grid';
 import { cleanIgnoredText, cleanTypesOff, readIgnored } from '../warnings/control';
 import { cleanAnswers, DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
 import { elementNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetalLabel, SYMBOLS } from '../chem/elements';
-import { turnedLate, turnedRound, typedAsWritten } from './label-turn';
+import { insideSays, turnedLate, turnedRound } from './label-turn';
 import { addFileNicknames, atomLabelGraph, fileLabelZ, labelGraph, smilesHasStereo, hydronium, labelBonds, labelDir, labelLook, labelSpec, loneHydrogenFirst } from '../chem/labels';
 import { signIsTheTexts } from '../chem/label-own-marks';
 import { signedTextValences } from '../chem/given-pairs';
@@ -544,7 +544,7 @@ function innerCharges(frag: Element): [number, number, boolean][] {
   return all.filter((k) => k.nodeName === 'n').map((k) => [num(k, 'Element', 6), num(k, 'Charge', 0), joins.has(k.getAttribute('id'))]);
 }
 
-  interface PendingLabel { atom: Atom; text: string; hShown: number | null; groupName?: string; innerStereo?: boolean; inner?: Element; /** The text with its charge, and the charges of the inner atoms, where the file gives the charge only there. */ signed?: { text: string; look: { supDigits?: boolean; marks?: string }; inner: [number, number, boolean][] } }
+  interface PendingLabel { atom: Atom; text: string; hShown: number | null; groupName?: string; innerStereo?: boolean; inner?: { el: Element; own: boolean; order: string[] }; /** The text with its charge, and the charges of the inner atoms, where the file gives the charge only there. */ signed?: { text: string; look: { supDigits?: boolean; marks?: string }; inner: [number, number, boolean][] } }
   const pendingLabels: PendingLabel[] = [];
   // bare atoms (no text) whose node states its hydrogens: shown with a label where the valence rule gives another count
   const pendingStatedH: { atom: Atom; nh: number }[] = [];
@@ -869,7 +869,7 @@ function innerCharges(frag: Element): [number, number, boolean][] {
         const isPlain = !type || type === 'Element';
         const signed = innerEl && !lead && txt !== shown && !atom.group && !n.hasAttribute('Charge')
           ? { text: shown, look: labelLookOf(runs, shown), inner: innerCharges(innerEl) } : undefined;
-        pendingLabels.push({ atom, text: txt, ...(signed ? { signed } : {}), hShown: isPlain && nh !== null ? Number(nh) : isPlain ? null : -1, ...(groupName !== undefined ? { groupName } : {}), ...(innerEl && ownFile && !way ? { inner: innerEl } : {}), ...(innerEl && innerHasStereo(innerEl) ? { innerStereo: true } : {}) });
+        pendingLabels.push({ atom, text: txt, ...(signed ? { signed } : {}), hShown: isPlain && nh !== null ? Number(nh) : isPlain ? null : -1, ...(groupName !== undefined ? { groupName } : {}), ...(innerEl && !way ? { inner: { el: innerEl, own: ownFile, order: (n.getAttribute('BondOrdering') ?? '').split(/\s+/) } } : {}), ...(innerEl && innerHasStereo(innerEl) ? { innerStereo: true } : {}) });
       } else if ((!type || type === 'Element') && n.hasAttribute('NumHydrogens')) {
         // CDX SDK, Atom_NumHydrogens: the number of implicit hydrogens on the atom; it is read on
         // every node, with or without a text (a carbene carbon is a bare node with NumHydrogens="2")
@@ -2144,6 +2144,8 @@ function innerCharges(frag: Element): [number, number, boolean][] {
     const keptNicknames = new Set<string>();
     const stereoNicknames = new Set<string>();
     const lostStereoNicknames = new Set<string>();
+    // (labels an earlier version opened with their ends the other way round, and those the file has other atoms inside)
+    const turnedNow = new Set<string>(), unsureLabels = new Set<string>();
     const anionEnds = plainAnionEnds(doc);
     const stated = new Map(anionEnds.size ? pendingLabels.map((p) => [p.atom.id, p.hShown]) : []);
     // (those with a sign in their text last, a metal's PtCl3− before a ligand's: how one is read depends on the metal it is bonded to)
@@ -2188,7 +2190,18 @@ function innerCharges(frag: Element): [number, number, boolean][] {
         // told to run left, ChemDraw draws the text as written (MeO, the O on the atom); this program
         // keeps a label from the atom out (OMe) and turns it to draw it
         const turned = atom.fixedDir && atom.just === 'left' ? turnedRound(atom.z, { text, ...(atom.labelMarks ? { marks: atom.labelMarks } : {}) }, labelBonds(doc, atom)) : null;
-        if (turned && !(inner && turnedLate({ text, marks: atom.labelMarks }) && typedAsWritten(doc, atom, inner, turned))) { atom.label = turned.text; if (turned.marks) atom.labelMarks = turned.marks; }
+        if (turned) {
+          // (an earlier version turned every label without styled characters, and no other)
+          const before = atom.labelMarks ? 'written' : 'turned', late = !!inner && turnedLate({ text, marks: atom.labelMarks });
+          const place = new Map((doc.adj.get(atom.id) ?? []).map((bid) => [bid, 0])), at = new Map((inner?.order ?? []).map((x, k) => [byFileId.get(x)?.id ?? -1, k]));
+          for (const bid of place.keys()) place.set(bid, at.get(bid) ?? -1);
+          const said = late ? insideSays(doc, atom, inner!.el, turned, [...place.values()].every((k) => k >= 0) ? [...place.keys()].sort((p, q) => place.get(p)! - place.get(q)!) : [...place.keys()]) : undefined;
+          // (this program's own file says by the atoms inside the label; another program's has the label as drawn)
+          const way = !inner?.own || !late ? 'turned' : said!.way ?? before;
+          if (said?.differ && way !== before) turnedNow.add(way === 'turned' ? turned.text : text);
+          if (said?.differ && said.neither && inner?.own) unsureLabels.add(way === 'turned' ? turned.text : text);
+          if (way === 'turned') { atom.label = turned.text; if (turned.marks) atom.labelMarks = turned.marks; }
+        }
         // a contracted label brings its group with it, as a nickname for this session, under the name
         // it was typed as (OMe, not MeO as written running left, which could be another group): the
         // tag's own name, or for an older tag with none, the label as turned back above
@@ -2244,7 +2257,7 @@ function innerCharges(frag: Element): [number, number, boolean][] {
     }
     const told: ReadFacts = {
       movedVariable, farPlaces: farPlacesRead() - farBefore, overPictures: pictureBudget.over, highOrders, elementLists, unlabelledLists, otherJoins,
-      stereoNicknames: [...stereoNicknames], lostStereoNicknames: [...lostStereoNicknames], keptNicknames: [...keptNicknames],
+      stereoNicknames: [...stereoNicknames], lostStereoNicknames: [...lostStereoNicknames], keptNicknames: [...keptNicknames], turnedNow: [...turnedNow], unsureLabels: [...unsureLabels],
     };
     const factTexts = factNotes(told);
     if (factTexts.length) { stats.told = told; pushAll(stats.notes ??= [], factTexts); }
@@ -2939,7 +2952,7 @@ export const HIGHLIGHT_LOOK_TAG = 'Chem Illustrator highlight look';
 export const GROUP_TAG = 'Chem Illustrator group';
 /**
  * The way a label runs and its text as written here, "left H2C(HO)HC" for CH(OH)CH2: on one with brackets or styled characters, which an earlier version
- * wrote as typed (typedAsWritten), and on a centered one, whose justification doesn't say. No longer true of one whose text is another.
+ * wrote as typed (insideSays), and on a centered one, whose justification doesn't say. No longer true of one whose text is another.
  */
 export const TURNED_TAG = 'Chem Illustrator label direction';
 /** On the page: its page grid's fixed edges, and whether it grows (page-grid.ts). */

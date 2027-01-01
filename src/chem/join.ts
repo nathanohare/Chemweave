@@ -6,6 +6,7 @@ import { joinValence, outsideValence, radicalElectrons, type Bond, type Doc, typ
 import { takesBonds } from './aromatic';
 import { lowestValence, valenceOfBonds } from './elements';
 import { Vec, add, sub, mul, dot, perp, angleOf, len } from '../geom';
+import { sayLabelEnds } from './label-ends';
 import { keepChairs } from './ring-views';
 import { CHARGE_SIGNS, RADICAL_IONS, makePin, pinPoint, shapeAxis } from './pins';
 
@@ -18,12 +19,15 @@ export function mergeAtom(doc: Doc, keep: number, drop: number): void {
   for (const bid of [...(doc.adj.get(drop) ?? [])]) {
     const b = doc.bonds.get(bid)!;
     const other = b.a1 === drop ? b.a2 : b.a1;
+    // (a label there keeps which end of it the bond is at)
+    sayLabelEnds(doc, other);
+    const ends = doc.bonds.get(bid)!;
     doc.removeBond(bid);
     if (other === keep || doc.bondBetween(keep, other)) continue;
     // keep the bond's direction, so a wedge still starts where it did
-    const { id: _id, a1: _a1, a2: _a2, ...rest } = structuredClone(b);
+    const { id: _id, a1: _a1, a2: _a2, ...rest } = structuredClone(ends);
     // (the character of `drop`'s label the bond met is gone with that label; the far end's stays)
-    if (b.a1 === drop) delete rest.beginAttach; else delete rest.endAttach;
+    if (b.a1 === drop) { delete rest.beginAttach; delete rest.beginEnd; } else { delete rest.endAttach; delete rest.endEnd; }
     if (b.a1 === drop) doc.addBond(keep, other, b.order, b.display, rest);
     else doc.addBond(other, keep, b.order, b.display, rest);
   }

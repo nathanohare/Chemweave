@@ -765,6 +765,14 @@ export interface Bond {
   beginAttach?: number;
   /** Which character of a2's label the bond meets, counted from 0 (ChemDraw's EndAttach; unset is the default). */
   endAttach?: number;
+  /**
+   * Which end of a1's label the bond is at, as the label is typed, for a label between two bonds: "L:CONH" its left end, the C=O, "R:CONH" its right, the N.
+   * Said once, as the label is given its bonds (keepLabelEnds), so that moving, joining or copying can't put the bond at the other end: read from the page,
+   * the bond on the left is at the left end. It holds for the label it names only, and isn't saved: the label is shown so that the page says the same.
+   */
+  beginEnd?: string;
+  /** The same for a2's label. */
+  endEnd?: string;
   /** The person chose to ignore this bond's chemistry warnings. */
   ignoreWarnings?: boolean;
   /** Which of its warnings are ignored (as an atom's `ignored`). */
@@ -3155,8 +3163,8 @@ export class Doc {
     } else if (kind === 'b') {
       this.dirtyBonds.add(id);
       const old = this.bonds.get(id), to = e as Bond | null | undefined;
-      // (one that keeps its two atoms keeps its place in their lists: a loop over an atom's bonds that changes them would pass over every other one)
-      const stays = !!old && !!to && old.a1 === to.a1 && old.a2 === to.a2;
+      // (one that keeps its two atoms, either way round, keeps its place in their lists: a loop over an atom's bonds that changes them would pass over every other one)
+      const stays = !!old && !!to && ((old.a1 === to.a1 && old.a2 === to.a2) || (old.a1 === to.a2 && old.a2 === to.a1));
       if (old) {
         if (old.sigma) this.sigmaBondCount--;
         this.bondLenShrunk = true;
@@ -3409,11 +3417,12 @@ export class Doc {
       // the label characters its bonds met (ChemDraw's BeginAttach/EndAttach) no longer name the same ones
       for (const bid of this.adj.get(id) ?? []) {
         const b = this.bonds.get(bid);
-        const key = b?.a1 === id ? 'beginAttach' : 'endAttach';
-        if (!b || b[key] === undefined) continue;
+        const [key, end] = b?.a1 === id ? ['beginAttach', 'beginEnd'] as const : ['endAttach', 'endEnd'] as const;
+        if (!b || (b[key] === undefined && b[end] === undefined)) continue;
         this.touch('b', bid);
         const next: Bond = { ...b };
         delete next[key];
+        delete next[end];
         this.rawSet('b', bid, next);
       }
     }
@@ -3600,6 +3609,15 @@ export class Doc {
       if (s) next.beginAttach = s;
       if (e) next.endAttach = e;
     }
+    if ((next.a1 !== b.a1 || next.a2 !== b.a2) && (b.beginEnd || b.endEnd) && !('beginEnd' in patch) && !('endEnd' in patch)) {
+      // (and so do the ends of their labels)
+      const at = (a: number) => (a === b.a1 ? b.beginEnd : a === b.a2 ? b.endEnd : undefined);
+      next.beginEnd = at(next.a1); next.endEnd = at(next.a2);
+    }
+    if (!next.beginEnd) delete next.beginEnd;
+    if (!next.endEnd) delete next.endEnd;
+    // (a bond as read from its file is still so once the ends of its labels are said)
+    if (this.source?.loaded?.has(b) && Object.keys(patch).every((k) => k === 'beginEnd' || k === 'endEnd')) this.source.loaded.add(next);
     this.rawSet('b', id, next);
   }
 

@@ -206,6 +206,63 @@ describe('a label between two bonds through the commands that move atoms', () =>
     expect(wrong).toEqual([]);
   });
 
+  /** The molecules drawn, without the metals, which are written apart from what gives them a lone pair. */
+  const bare = async (doc: Doc): Promise<string> => (await structures(doc)).flatMap((x) => x.smiles!.split('.')).filter((x) => x !== '[Pd]').join('.');
+  /** How many bonds each metal's donor atom is from the end of the label on the fluorine's side. */
+  const donors = (doc: Doc, id: number): number[] => {
+    const link = labelBridge(doc, doc.atoms.get(id))!, side = (bid: number) => { const b = doc.bonds.get(bid)!, far = b.a1 === id ? b.a2 : b.a1; return reaches(doc, far, id); };
+    const own = doc.adj.get(id)!.filter((bid) => doc.bonds.get(bid)!.display !== 'dative'), ofF = own.find(side)!, dist = new Map([[ofF === link.second ? link.at : 0, 0]]);
+    for (const [k, d] of dist) for (const b of link.graph.bonds) { const to = b.a === k ? b.b : b.b === k ? b.a : -1; if (to >= 0 && !dist.has(to)) dist.set(to, d + 1); }
+    return doc.adj.get(id)!.filter((bid) => doc.bonds.get(bid)!.display === 'dative').map((bid) => dist.get(arrowStart(doc, doc.bonds.get(bid)!))!);
+  };
+  /** Whether the fluorine is on this side of the label. */
+  const reaches = (doc: Doc, from: number, without: number): boolean => {
+    const seen = new Set([without, from]);
+    for (const x of seen) if (x !== without) { if (doc.atoms.get(x)!.z === 9) return true; for (const n of doc.neighbors(x)) seen.add(n.id); }
+    return false;
+  };
+  const metal = (doc: Doc, id: number, dx: number, dy: number, ch?: number) => doc.edit('Bond', () => { const a = doc.atoms.get(id)!; doc.addBond(id, doc.addAtom(a.x + dx, a.y + dy, 46).id, 1, 'dative', ch === undefined ? {} : { beginAttach: ch }); });
+
+  it('stays as it is when a metal is drawn to it, on either side', async () => {
+    for (const label of ['NHCH2', 'OCH2', 'CH2NH', 'NHCO', 'CONH', 'NHNH', 'CH2NHCH2']) for (const smiles of [CHAIN, 'CCCCCF']) for (const [dx, dy] of [[0, 14], [3, 14], [-3, -14], [14, 3]]) {
+      const { doc, id } = await made(label, smiles), was = await bare(doc);
+      metal(doc, id, dx, dy);
+      expect(await bare(doc), `${label} in ${smiles}, metal at ${dx}, ${dy}`).toBe(was);
+    }
+  });
+
+  it('keeps a metal on an inner N, and two metals on NHNH, where they are', async () => {
+    for (const [label, chars] of [['CH2NHCH2CH2NHCH2', [3]], ['CH2NHCH2CH2NHCH2', [11]], ['NHNH', [0, 2]], ['NHCH2CH2NH', [0]]] as [string, number[]][]) for (const step of ['h', 'v', '180'] as const) {
+      const { doc, id } = await made(label), plain = await bare(doc);
+      chars.forEach((ch, k) => metal(doc, id, k ? 5 : -5, 14, ch));
+      const was = donors(doc, id), ed = editorOf(doc);
+      if (step === '180') ed.rotateBy(180); else ed.flip(step);
+      expect(donors(doc, id), `${label} ${chars} ${step}`).toEqual(was);
+      expect(await bare(doc), `${label} ${chars} ${step}`).toBe(plain);
+    }
+  });
+
+  it('keeps it as both of its neighbors are joined to other atoms', async () => {
+    for (const label of ['CO2', 'CONH', 'OCH2', 'CH(OH)CH2']) for (const flip of [false, true]) {
+      const { doc, id } = await made(label, 'CCC'), [left, mid, right] = [...doc.atoms.values()];
+      expect(mid.id === id || right.id === id).toBe(true);
+      doc.edit('Label', () => { doc.updateAtom(id, { label: null }); doc.updateAtom(mid.id, { label }); });
+      // (a fluorine and a chlorine on the other side of where each neighbor is, joined to it)
+      doc.edit('Mark', () => { doc.updateAtom(left.id, { z: 9 }); doc.updateAtom(right.id, { z: 17 }); });
+      const was = await inchi(doc), d = flip ? -1 : 1;
+      const [p, q] = doc.edit('Atoms', () => [doc.addAtom(mid.x + d * 14, mid.y + 5, 9).id, doc.addAtom(mid.x - d * 14, mid.y + 5, 17).id]);
+      doc.edit('Join', () => { mergeAtom(doc, p, left.id); mergeAtom(doc, q, right.id); });
+      expect(await inchi(doc), `${label} ${flip}`).toBe(was);
+    }
+  });
+
+  it('keeps a mass number on a centered C2H4 as it is rotated', async () => {
+    const { doc, id } = await made('C2H4');
+    doc.edit('Isotope', () => doc.updateAtom(id, { isotope: 13, ...labelAlignPatch(doc, doc.atoms.get(id)!, 'center') }));
+    const was = await inchi(doc);
+    for (const deg of [180, 90, 90]) { editorOf(doc).rotateBy(deg); expect(await inchi(doc), `${deg}`).toBe(was); }
+  });
+
   it('leaves each bond at the character it is drawn to, by hand and as it goes from a single to a triple bond and back', async () => {
     for (const side of [0, 1]) {
       const { doc, id } = await made('CONH'), bonds = [...doc.adj.get(id)!], second = labelBridge(doc, doc.atoms.get(id))!.second, drawn = await inchi(doc);
@@ -404,6 +461,54 @@ describe('a label between two bonds, saved and opened again', () => {
       fresh.restoreContents(file.contents());
       expect(innerEnds(writeCdxml(fresh)), `${label} afresh`).toEqual(turned);
       expect(id).toBeGreaterThan(0);
+    }
+  });
+
+  it('has them so when a wedge beside the label is reversed', async () => {
+    for (const label of ['CO2', 'CONH', 'CH(OH)CH2']) for (const side of [0, 1]) {
+      const { doc } = await made(label), points = (d: Doc) => [...innerEnds(writeCdxml(d))].join(' ');
+      for (const d of [doc, readCdxml(writeCdxml(doc)).doc]) {
+        const was = points(d), id = [...d.atoms.values()].find((a) => a.label)!.id, b = d.bonds.get([...d.adj.get(id)!][side])!;
+        d.edit('Wedge', () => d.updateBond(b.id, { display: 'wedge' }));
+        expect(points(d), `${label} ${side}`).toBe(was);
+        d.edit('Wedge', () => d.updateBond(b.id, { a1: b.a2, a2: b.a1 }));
+        expect(points(d), `${label} ${side} reversed`).toBe(was);
+      }
+    }
+  });
+
+  /** A file as an earlier version wrote it: the label as typed though it runs left, and no tag saying so. */
+  const earlier = (doc: Doc, label: string, face = 96): string => {
+    const file = writeCdxml(doc).replace(/<objecttag[^>]*label direction[^>]*?(?:\/>|>\s*<\/objecttag>)/g, ''), t = /(<fragment[^>]*>(?:(?!<\/fragment>)[\s\S])*<\/fragment>\s*<t [^>]*>)([\s\S]*?)(<\/t>)/.exec(file)!;
+    return file.replace(t[0], `${t[1]}<s font="3" size="10" face="${face}">${label}</s>${t[3]}`);
+  };
+
+  it('opens a label with brackets that an earlier version saved as typed, its neighbor moved since, and says so', async () => {
+    for (const label of ['CH(OH)CH2', 'C(O)NH']) {
+      const { doc, id } = await made(label);
+      doc.edit('Label Alignment', () => doc.updateAtom(id, { just: 'left' }));
+      const was = await inchi(doc), b = doc.bonds.get(doc.adj.get(id)![0])!, n = doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!;
+      // (the atoms inside the label say where the neighbor was)
+      const moved = earlier(doc, label).replace(new RegExp(`(<n id="${n.id}" p=")[^"]*`), `$1${n.x + 1} ${n.y + 4}`), read = readCdxml(moved);
+      expect(await inchi(read.doc), label).toBe(was);
+      expect(read.stats.notes?.join(' '), label).toContain(`“${label}”`);
+      // (saved here, it says by itself how it reads)
+      const changed = read.doc;
+      changed.edit('Move', () => { const a = [...changed.atoms.values()].find((x) => x.label)!; changed.updateAtom(a.id, { x: a.x + 1 }); });
+      const again = readCdxml(writeCdxml(changed));
+      expect(await inchi(again.doc), label).toBe(was);
+      expect(again.stats.notes ?? [], label).toEqual([]);
+    }
+  });
+
+  it('opens a styled label at the end of a chain that an earlier version saved as typed, as it was shown', async () => {
+    for (const label of ['OC(O)Me', 'CO2Me', 'C(O)OMe', 'NHC(O)Me']) {
+      const { doc } = await drawingOfMany([{ text: 'CCC', kind: 'smiles' }]), id = [...doc.atoms.values()].sort((p, q) => q.x - p.x)[0].id;
+      // (told to run back over the chain it is at the end of)
+      doc.edit('Label', () => doc.updateAtom(id, { label, just: 'left', labelMarks: '/'.repeat(label.length) }));
+      const was = await inchi(doc);
+      expect(await inchi(readCdxml(earlier(doc, label, 2)).doc), label).toBe(was);
+      expect(await inchi(readCdxml(writeCdxml(doc)).doc), label).toBe(was);
     }
   });
 

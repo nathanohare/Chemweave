@@ -1165,12 +1165,12 @@ class CdxmlWriter {
       if (wrote) this.changed = true;
       return wrote;
     }
-    if (!sameExcept(b, o, [])) {
+    if (!sameExcept(b, o, ['beginEnd', 'endEnd'])) {
       this.patchBond(e, b, o);
       this.shapeWedgeOff(e, b);
       wrote = true;
     } else if (this.shapeWedgeOff(e, b)) wrote = true;
-    if (sameExcept(b, o, [])) {
+    if (sameExcept(b, o, ['beginEnd', 'endEnd'])) {
       const p = this.doc.atoms.get(b.a1)!, q = this.doc.atoms.get(b.a2)!;
       if ((this.connectivityChanged(p) || this.connectivityChanged(q)) && e.hasAttribute('BondCircularOrdering')) {
         e.removeAttribute('BondCircularOrdering');
@@ -1941,9 +1941,18 @@ class CdxmlWriter {
     return true;
   }
 
+  /** Each bond's place among those written: a file read keeps its own, and the others come after in the drawing's order. */
+  private bondPlaces: Map<number, number> | null = null;
+
+  /** An atom's bonds in the order the file has them, which a label's connection points follow. */
+  private inFileOrder(a: Atom): number[] {
+    const at = (this.bondPlaces ??= new Map([...this.doc.bonds.keys()].map((id, k) => [id, this.source('b', id, ['b']) ? (this.doc.source!.ord.get('b' + id) ?? 0) : this.all.length + k])));
+    return [...(this.doc.adj.get(a.id) ?? [])].sort((p, q) => (at.get(p) ?? 0) - (at.get(q) ?? 0));
+  }
+
   /** The atoms inside a label joined to its bonds as it is read now (joinInner): kept as they were written, they said the molecule it was before Label Alignment turned it. */
   private joinLabel(n: Element, a: Atom): boolean {
-    const inner = a.label ? this.child(n, 'fragment') : null, own = this.doc.adj.get(a.id) ?? [];
+    const inner = a.label ? this.child(n, 'fragment') : null, own = this.inFileOrder(a);
     if (!inner || own.length < 2) return false;
     // (the order the node's own list gives its bonds in, else the drawing's)
     const said = (n.getAttribute('BondOrdering') ?? '').split(/\s+/), place = new Map(own.map((bid) => [bid, said.indexOf(this.source('b', bid, ['b'])?.getAttribute('id') ?? '?')]));
@@ -1982,7 +1991,7 @@ class CdxmlWriter {
     // H2NCH2CH2NH2 chelate)
     const donors = new Set([...g.bonds.filter((b) => b.order === 9).map((b) => b.a), ...[...joins.values()].filter((j) => j.dative).map((j) => j.k)]);
     const f = this.el('fragment', { id: this.id() });
-    const neighbors = doc.neighbors(a.id);
+    const own = this.inFileOrder(a).map((bid) => doc.bonds.get(bid)!).filter((b) => doc.atoms.has(b.a1 === a.id ? b.a2 : b.a1)), neighbors = own.map((b) => doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!);
     let away = { x: 0, y: 0 };
     for (const nb of neighbors) { const d = norm(sub(a, nb)); away = { x: away.x + d.x, y: away.y + d.y }; }
     away = Math.hypot(away.x, away.y) < 1e-6 ? { x: 1, y: 0 } : norm(away);
@@ -2020,7 +2029,6 @@ class CdxmlWriter {
     for (const b of kekulize(g)) f.appendChild(this.el('b', { id: this.id(), B: ids[b.a], E: ids[b.b], Order: b.order === 9 ? 'dative' : orderAttr(b.order) }));
     // (each point's own bond, in the order the points follow: two lines to one metal, a chelate's,
     // are two bonds)
-    const own = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)).filter((b) => b && doc.atoms.has(b.a1 === a.id ? b.a2 : b.a1));
     ext.forEach((x, i) => {
       const bond = own[i];
       const j = bond ? joins.get(bond.id) : undefined;

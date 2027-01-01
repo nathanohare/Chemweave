@@ -5,7 +5,7 @@ import type { Atom, Bond, Doc } from '../model';
 import { labelBridge } from '../chem/diatomic-bridge';
 import { arrowStart } from '../chem/label-sides';
 import { labelIsotopeAtom } from '../chem/label-own-marks';
-import { labelSpec, layoutLabel, type LabelBond } from '../chem/labels';
+import { atomLabelGraph, labelSpec, layoutLabel, type LabelBond } from '../chem/labels';
 
 /** A label with its marks (Atom.labelMarks), one for each character. */
 export interface MarkedLabel { text: string; marks?: string }
@@ -61,6 +61,12 @@ function endsRead(doc: Doc, a: Atom): Map<number, string> | null {
   return new Map([[first, readFrom(atoms, graph.bonds, 0, gives)], [second, readFrom(atoms, graph.bonds, at, gives)]]);
 }
 
+/** What a label with one bond has at it. Null for one not read from its first atom. */
+function endRead(doc: Doc, a: Atom): Map<number, string> | null {
+  const [bid, more] = doc.adj.get(a.id) ?? [], b = doc.bonds.get(bid), g = b && more === undefined && !(b.a1 === a.id ? b.beginAttach : b.endAttach) ? atomLabelGraph(a) : null;
+  return g ? new Map([[bid, readFrom(g.atoms, g.bonds, 0, new Set(givenOf(doc, a).map((x) => arrowStart(doc, x))))]]) : null;
+}
+
 const elements = (e: Element): Element[] => Array.from(e.childNodes).filter((k): k is Element => k.nodeType === 1);
 
 /** A label's atoms as a file has them inside it: its connection points in their order, each with the bond from it and what that meets. `given`: which points are dative bonds'. Null where a point has no one atom. */
@@ -95,14 +101,20 @@ export function joinInner(doc: Doc, a: Atom, inner: Element, bonds: readonly num
   return true;
 }
 
+/** What a file has inside a label against what it is read as: `way` the text the atoms inside say, as it is in the file or turned round; none where they don't tell. */
+export interface Inside { way?: 'written' | 'turned'; /** The two readings are other molecules. */ differ: boolean; /** The atoms inside are neither's. */ neither: boolean }
+
 /**
- * Whether a label of this program's own file, told to run left, is written as typed and not as drawn (turnedLate): turned round it was its reverse,
- * another molecule. Told by the atoms the file has inside the label (`inner`), and only where its bonds are still where they were drawn.
+ * Which way round the text of a label told to run left is meant, by the atoms the file has inside the label (`inner`): an earlier version wrote one with
+ * brackets or styled characters as typed, and not as drawn (turnedLate), which turned round is its reverse, another molecule. `order`: the label's bonds
+ * in the order of the connection points. Where its neighbors are on the page is no matter: they may have been moved since the atoms inside were written.
  */
-export function typedAsWritten(doc: Doc, a: Atom, inner: Element, turned: MarkedLabel): boolean {
-  const near = (doc.adj.get(a.id) ?? []).map((bid) => { const b = doc.bonds.get(bid)!; return { bid, given: b.display === 'dative' && b.a1 === a.id, at: doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)! }; }), points = pointsOf(inner, near.map((x) => x.given));
-  if (points?.length !== near.length) return false;
-  const there = points.every(({ point }, k) => { const [x, y] = (point.getAttribute('p') ?? '').split(/\s+/).map(Number); return Math.hypot(x - near[k].at.x, y - near[k].at.y) < 0.1; });
-  const reads = (label: string): boolean => { const ends = endsRead(doc, { ...a, label }); return !!ends && near.every(({ bid }, k) => !ends.has(bid) || ends.get(bid) === points[k].meets); };
-  return there && reads(a.label!) && !reads(turned.text);
+export function insideSays(doc: Doc, a: Atom, inner: Element, turned: MarkedLabel, order: readonly number[]): Inside {
+  const given = new Set(givenOf(doc, a).map((b) => b.id)), points = pointsOf(inner, order.map((bid) => given.has(bid)));
+  const read = (label: string) => { const x = { ...a, label }; return endsRead(doc, x) ?? endRead(doc, x); }, written = read(a.label!), other = read(turned.text);
+  if ((!written && !other) || points?.length !== order.length) return { differ: false, neither: false };
+  // (a text that is no group, HN(O)C, fits nothing)
+  const fits = (ends: Map<number, string> | null) => !!ends && order.every((bid, k) => !ends.has(bid) || ends.get(bid) === points[k].meets);
+  const differ = !written || !other || [...written].some(([bid, meets]) => other.get(bid) !== meets), [p, q] = [fits(written), fits(other)];
+  return { differ, neither: !p && !q, ...(p !== q ? { way: p ? 'written' as const : 'turned' as const } : {}) };
 }
