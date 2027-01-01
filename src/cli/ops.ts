@@ -41,6 +41,7 @@ import { figuresIn, figureKind, figureAtoms, structureSets } from './figure-kind
 import { structureDoc } from '../sheet/structure-doc';
 import { flippedContents, shownFigure } from '../document/shown-figure';
 import { shownFragments, withoutHidden } from '../live/visible';
+import { said } from '../error-text';
 
 /** One drawing read from an input, with the name it goes by (a file's stem, an SD record's name). */
 export interface Drawing {
@@ -429,7 +430,7 @@ export async function readDrawings(file: string, input: Uint8Array | PagedInput,
   } else if (inPage(0)) {
     const t = text();
     const fmt = chemFormatOf(file, t);
-    if (!fmt) throw new Error(`${file}: this kind of file is not read here (read: ${IN_EXTENSIONS.join(', ')}).`);
+    if (!fmt) throw said`${file}: this kind of file is not read here (read: ${IN_EXTENSIONS.join(', ')}).`;
     // (a CML or Marvin file nested deeper than the limit is refused saying why, as an Office file is;
     // the readers refuse it too, but only as a structure they could not read. The command puts the
     // file's name before the message: it is not named again in it)
@@ -824,7 +825,7 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
     if (w.data === '') throw new Error(w.notes.join('; ') || `${d.name}: no structure to write.`);
     return w;
   };
-  const needAtoms = () => { if (!doc.atoms.size) throw new Error(`${d.name}: the drawing has no structure for a ${format} file.`); };
+  const needAtoms = () => { if (!doc.atoms.size) throw said`${d.name}: the drawing has no structure for a ${format} file.`; };
   switch (format) {
     case 'cdxml': case 'cdx': {
       const { raster } = await pngsForChemDraw(doc);

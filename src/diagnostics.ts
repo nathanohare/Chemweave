@@ -16,6 +16,7 @@ import { getChecked, putText, keyPart } from './keep/store';
 import type { Feedback } from './feedback';
 import { withoutPasswords } from './web-error';
 import { commandWord, forReport } from './report-text';
+import { fixedText } from './error-text';
 
 export type LogLevel = 'error' | 'warning' | 'note';
 
@@ -26,6 +27,8 @@ export interface LogEntry {
   message: string;
   /** Where it happened (a stack trace), when known. */
   detail?: string;
+  /** The message with a "…" in place of each value put into it, when the error was thrown with `said`. */
+  safe?: string;
   /** How many times in a row it happened. */
   count: number;
 }
@@ -92,13 +95,19 @@ export function redact(s: string): string {
     .replace(/\/(?:Users|home)\/(?:[^/"<>:\s]+(?: [^/"<>:\s]+){0,3}(?=\/)|[^/\s"'<>:]+(?: (?:[A-Z][^\s/"'<>:.,;!?)]*|(?:van|der|den|de|la|le|von|da|di|del|bin|al|el|ter|du|dos)(?![^\s/"'<>:.,;!?)])))*)/g, '~');
 }
 
-/** The message and stack trace of anything thrown (an Error, a string, or something else). */
-export function describe(reason: unknown): { message: string; detail?: string } {
+/** The line a log keeps under a message for what a report carries in its place (src/report-text.ts). */
+export const REPORTED_LINE = '    (for a report) ';
+/** One of those lines inside a message or a trace: it is the log's to write, so it is taken out here. */
+const FORGED = /^[ \t]*\(for a report\) /gm;
+
+/** The message and stack trace of anything thrown (an Error, a string, or something else), and what a report carries. */
+export function describe(reason: unknown): { message: string; detail?: string; safe?: string } {
+  const fixed = fixedText(reason);
   if (reason instanceof Error) {
     const stack = reason.stack ?? '';
     // Chromium's stack starts with the message again
     const detail = stack.startsWith(`${reason.name}: ${reason.message}`) ? stack.split('\n').slice(1).join('\n') : stack;
-    return { message: `${reason.name}: ${reason.message}`, detail: detail.trim() || undefined };
+    return { message: `${reason.name}: ${reason.message}`, detail: detail.trim() || undefined, safe: fixed === undefined ? undefined : `${reason.name}: ${fixed}` };
   }
   if (typeof reason === 'string') return { message: reason };
   try { return { message: JSON.stringify(reason) ?? String(reason) }; } catch { return { message: String(reason) }; }
@@ -117,7 +126,9 @@ export function stamp(t: number): string {
 
 /** One entry as log text: time, level and message, then its stack trace indented. */
 export function formatEntry(e: LogEntry, stackLines = Infinity): string {
-  const head = `${stamp(e.time)} ${e.level.toUpperCase()}${e.count > 1 ? ` (×${e.count})` : ''} ${e.message}`;
+  const head = `${stamp(e.time)} ${e.level.toUpperCase()}${e.count > 1 ? ` (×${e.count})` : ''} ${e.message}`
+    // (what a report carries in place of the message, on its own line under it)
+    + (e.safe !== undefined && e.safe !== e.message ? `\n${REPORTED_LINE}${e.safe}` : '');
   if (!e.detail) return head;
   const lines = e.detail.split('\n').map((l) => l.trim()).filter(Boolean);
   const shown = lines.slice(0, stackLines);
@@ -262,9 +273,10 @@ export class Diagnostics {
   }
 
   /** Write something to the log. The same message again straight after only counts up. */
-  record(level: LogLevel, message: string, detail?: string): LogEntry {
-    message = cutAt(redact(message), 2000);
-    detail = detail ? cutAt(redact(detail), 4000) : undefined;
+  record(level: LogLevel, message: string, detail?: string, safe?: string): LogEntry {
+    message = cutAt(redact(message).replace(FORGED, ''), 2000);
+    detail = detail ? cutAt(redact(detail).replace(FORGED, ''), 4000) : undefined;
+    safe = safe === undefined ? undefined : cutAt(redact(safe).replace(FORGED, '').replace(/\n[\s\S]*$/, ''), 2000);
     const last = this.entries[this.entries.length - 1];
     let e: LogEntry;
     if (last && last.level === level && last.message === message && last.detail === detail) {
@@ -272,7 +284,7 @@ export class Diagnostics {
       last.time = this.now();
       e = last;
     } else {
-      e = { time: this.now(), level, message, detail, count: 1 };
+      e = { time: this.now(), level, message, detail, safe, count: 1 };
       this.entries.push(e);
       if (this.entries.length > MAX_ENTRIES) this.entries.splice(0, this.entries.length - MAX_ENTRIES);
     }
@@ -302,8 +314,8 @@ export class Diagnostics {
 
   /** Something thrown, as an error entry. */
   recordError(reason: unknown, where?: string): LogEntry {
-    const { message, detail } = describe(reason);
-    return this.record('error', where ? `${where}: ${message}` : message, detail);
+    const { message, detail, safe } = describe(reason);
+    return this.record('error', where ? `${where}: ${message}` : message, detail, safe === undefined ? undefined : where ? `${where}: ${safe}` : safe);
   }
 
   clear(): void {
@@ -557,7 +569,8 @@ export function errorReport(d: Diagnostics, about: { entry?: LogEntry; closed?: 
     return { title: pageCrashed(c) ? 'Chemweave’s window crashed' : 'Chemweave closed unexpectedly', extra: lines.join('\n') };
   }
   const e = about.entry;
-  const msg = forReport(e?.message ?? '').split('\n')[0].replace(/^(?:Uncaught )?Error:\s*/, '') || 'Error';
+  // (the title too: the fixed form when the error was thrown with `said`, the cleaned message otherwise)
+  const msg = (e?.safe ?? forReport(e?.message ?? '')).split('\n')[0].replace(/^(?:Uncaught )?Error:\s*/, '') || 'Error';
   return { title: `Error: ${msg.length > 80 ? `${cutAt(msg, 79)}…` : msg}`, extra: tail(forReport(d.reportText(Infinity, e)), 2500) };
 }
 

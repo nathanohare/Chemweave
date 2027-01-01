@@ -11,6 +11,7 @@ import { callApp } from './live';
 import { setStereoLook } from '../chem/stereo-look';
 import { STEREO_PROPS, view, wholeArg, withBooleans, pngArgs, pagedInput, needFile, recordAt, str, outFormat, type Content } from './tool-args';
 import { FIGURE_TOOLS, FIGURE_INSTRUCTIONS } from './figure-tools';
+import { said } from '../error-text';
 
 /** The protocol versions this server speaks, newest first. */
 const VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -157,7 +158,7 @@ const TOOLS: Tool[] = [
       try {
         await writeNew(output, written.data, { overwrite: args.overwrite === true, inputs: [] });
       } catch (e) {
-        throw e instanceof FileExists ? new Error(`${output} already exists. Pass "overwrite": true to replace it.`) : e;
+        throw e instanceof FileExists ? said`${output} already exists. Pass "overwrite": true to replace it.` : e;
       }
       const text = [`Wrote ${output} (${format}) with ${list.length} structure${list.length === 1 ? '' : 's'}.`, ...d.notes, ...[...written.notes, ...extensionNote(output, format)].map((n) => `Note: ${n}`)].join('\n');
       const picture = args.preview === false ? [] : await view(d);
@@ -197,7 +198,7 @@ const TOOLS: Tool[] = [
     async run(args) {
       const { d, i, total, notes } = await recordAt(resolve(str(args, 'path')), args);
       const picture = await view(d, true);
-      if (!picture.length) throw new Error(`${d.name}: the drawing is empty.`);
+      if (!picture.length) throw said`${d.name}: the drawing is empty.`;
       return [{ type: 'text', text: [`${d.name}${total > 1 ? ` (${i + 1} of ${total})` : ''}`, ...notes.map((n) => `Note: ${n}`)].join('\n') }, ...picture];
     },
   },

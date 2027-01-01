@@ -1,0 +1,2 @@
+Fixed: A problem report no longer carries the name of a file or tab that an error mentions, when the name is made of everyday words. The report says "… is damaged" where the log on your own computer says which file it was.
+Under the hood: Errors thrown with a value in them carry their own message with the value left out, for problem reports (`src/error-text.ts`), and a check keeps new ones in step.
