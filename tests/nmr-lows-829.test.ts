@@ -21,7 +21,9 @@ const later = (name: string) => import(/* @vite-ignore */ '../src/' + name);
 let RDKit: any;
 beforeAll(async () => {
   RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')();
-}, 30000);
+  // (loading the panel for the first time can take longer than one test may)
+  await import('../src/ui/analysis-panel');
+}, 60000);
 const jsonOf = (smiles: string): string => { const m = RDKit.get_mol(smiles); try { return m.get_json(); } finally { m.delete(); } };
 
 describe('Knowledge Base ▸ Acids and Bases', () => {

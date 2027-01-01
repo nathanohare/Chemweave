@@ -1111,9 +1111,11 @@ class DocReader {
         // (nothing says how long it is: as much of the text there as the note starts with too, where Word types it again; else what looks the same there)
         const said = rt.plainText(r).trimStart(), end = Math.min(ccpText, chars.length, i + 1 < n ? this.u32(t, ref.fc + 4 * (i + 1)) : ccpText, at + MAX_TYPED_MARK);
         const lookAt = (k: number) => lookup(chp, chars[k].fc), one = lookAt(at);
+        // (raised, or in another size, color or font than the text after it: the mark ends there, though the note goes on with the same words)
+        const kind = (k: number) => { const { sup, sub, size, color, font } = this.look(this.chpAt(lookAt(k) ?? NO_CHP, lookup(pap, chars[k].fc))); return JSON.stringify([!!sup, !!sub, size, color, font]); }, first = kind(at);
         let there = '', alike = 0;
         // budget: at most MAX_TYPED_MARK characters
-        for (let k = at; k < end && chars[k].ch > ' '; k++) {
+        for (let k = at; k < end && chars[k].ch > ' ' && (lookAt(k) === one || kind(k) === first); k++) {
           there += this.shownChar(this.chpAt(lookAt(k) ?? NO_CHP, lookup(pap, chars[k].fc)), chars[k].ch).text || ' ';
           if (lookAt(k) === one && alike === k - at) alike++;
         }

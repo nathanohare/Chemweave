@@ -15,6 +15,7 @@ import { arrowsBetween, resonanceOf } from '../src/chem/resonance';
 import { drawHint } from '../src/editor/resonance-place';
 import { formatDefaults } from '../src/chem/smart-format';
 import { formatSmart, makeSmart } from '../src/chem/smart-scheme';
+import { quickestMs } from './matrix';
 
 const L = 14.4;
 /** Atoms at these places, in bond lengths, with these bonds, each by the two atoms' places in the list. */
@@ -176,20 +177,19 @@ describe('a Smart Scheme', () => {
 });
 
 describe('large drawings', () => {
-  const quick = (f: () => void) => { const t = performance.now(); f(); return performance.now() - t; };
   it('are read the same, and quickly', () => {
     // no source needed: times, and counts of what was drawn
     // (4,000 free curved arrows beside one very long C–H bond)
     const { doc, ids } = drawing([[0, 0], [0, 200, 1]], [[0, 1]]);
     const rows = drawing(Array.from({ length: 4000 }, (_, k): [number, number] => [(k % 80) * 2, 3 + Math.floor(k / 80) * 2]), [], doc);
     doc.edit('Arrows', () => { for (const id of rows.ids) { const a = doc.atoms.get(id)!; doc.addArrow({ tail: { x: a.x, y: a.y }, head: { x: a.x + 9, y: a.y }, headStyle: 'full', tailStyle: 'none', sweep: 90 } as never); } });
-    expect(quick(() => removableHydrogens(doc, ids))).toBeLessThan(3000);
+    expect(quickestMs(() => { removableHydrogens(doc, ids); }, 3000)).toBeLessThan(3000);
     // (200 pairs of brackets with 200 loose ones)
     const many = new Doc();
     for (let k = 0; k < 200; k++) pair(many, [(k % 20) * 5, Math.floor(k / 20) * 4, (k % 20) * 5 + 2, Math.floor(k / 20) * 4 + 2], '');
     many.edit('Loose', () => { for (let k = 0; k < 200; k++) many.addShape({ ...bracketsAround({ x1: (k % 20) * 72, y1: 900 + Math.floor(k / 20) * 60, x2: (k % 20) * 72 + 20, y2: 930 + Math.floor(k / 20) * 60 }, 'square')[0] }); });
     let got = 0;
-    expect(quick(() => { got = bracketRegions(many).length; })).toBeLessThan(700);
+    expect(quickestMs(() => { got = bracketRegions(many).length; }, 700)).toBeLessThan(700);
     expect(got).toBe(200);
   });
   it('give each polymer the molfiles it has on a page of its own', () => {

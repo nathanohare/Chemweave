@@ -93,7 +93,7 @@ describe('Reuse Slides', () => {
     try {
       document.body.replaceChildren();
       paints.slides = 0;
-      const from = { slides: [{}, {}], size: { w: 960, h: 540 }, page: () => ({ size: { w: 960, h: 540 } }), docOf: () => new Doc() } as unknown as Deck;
+      const from = { slides: [{}, {}], size: { w: 960, h: 540 }, master: {}, page: () => ({ size: { w: 960, h: 540 } }), docOf: () => new Doc() } as unknown as Deck;
       void pickReuseSlides('pictures.pptx', from, false);
       vi.runAllTimers();
       expect(paints.slides).toBe(2);
