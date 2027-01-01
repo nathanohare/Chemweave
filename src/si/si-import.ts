@@ -959,6 +959,12 @@ export function parseHrms(textIn: string): [Values, string, string] {
     if (fullmatch(rx('(?:(?:\\[\\d+[A-Z][a-z]?\\]|[A-Z][a-z]?)\\d*)+[+\\-−]?'), f) && (/\d/.test(f.replace(/\[\d+/g, '[')) || (bracketed && /[A-Z]/.test(f.replace(/\[\d+[A-Z][a-z]?\]/g, ''))))) formula = many && !/^⁰*¹?$/.test(many[1]) ? `${f.slice(0, -1)}${many[1]}${f.endsWith('+') ? '+' : '−'}` : f;
     const num = search(rx('\\d+\\.\\d{3,}'), text.slice(c.end));
     if (num) calcd = num[0];
+    // (a mass right before its word is that word's: "123.0804 calcd for C7H11N2, 123.0802 found", "123.0802 found, 123.0804 calcd")
+    const own = /(\d+\.\d{3,})\s?\(?\s?$/.exec(text.slice(Math.max(0, c.index - 30), c.index))?.[1] ?? '', next = num ? text.slice(c.end + num.end, c.end + num.end + 60) : '';
+    if (num && /^\s?\(?(?:found|obs|meas)/i.test(next) && !/^\s?\(?[a-z]+[^\d,;]{0,25}\d+\.\d{3,}/i.test(next)) { calcd = own; value.found ??= num[0]; }
+    // (with no word at the second mass, "123.0804 calcd for C7H11N2, 123.0802" may be either way round: unread)
+    else if (num && own && /^[^()]{0,60}[,;]\s?$/.test(text.slice(c.end, c.end + num.index)) && !/\(\s?$/.test(text.slice(0, c.index))) calcd = '';
+    else if (!num && value.found && own !== value.found && /\b(?:found|obs|meas)/i.test(text.slice(0, c.index))) calcd = own;
   }
   return [value, calcd, formula];
 }

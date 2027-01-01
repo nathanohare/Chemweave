@@ -92,6 +92,14 @@ describe('the found mass of an HRMS line', () => {
     expect(found('HRMS (ESI) m/z: calcd/found for C13H13 [M+H]+: 169.1012/169.1010.')).toBeUndefined();
     expect(found('HRMS (ESI) C13H13 169.1012 found 169.1010.')).toBe('169.1010');
   });
+  it('leaves the calculated mass its own', () => {
+    // (no source needed: read back as printed)
+    for (const t of ['169.1010 found, 169.1012 calcd for C13H13 [M+H]+.', '169.1012 calcd for C13H13 [M+H]+, 169.1010 found.', '[M+H]+ 169.1012 calcd, 169.1010 obsd, 1.2 ppm.', '169.1012 (calcd for C13H13), 169.1010 (found).', 'calcd for C13H13 [M+H]+ 169.1012, 169.1010 found.', 'calcd 169.1012, obsd [M+H]+ 169.1010.', 'calcd for C13H13 169.1012 (found: 169.1010).']) {
+      const [value, calcd] = I.parseHrms(`HRMS (ESI) m/z: ${t}`);
+      expect([value.found, calcd], t).toEqual(['169.1010', '169.1012']);
+    }
+    for (const t of ['found 169.1010 (calcd for C13H13).', '169.1012 calcd for C13H13 [M+H]+, 169.1010.']) expect(I.parseHrms(`HRMS (ESI) m/z: ${t}`)[1], t).toBe('');
+  });
   it('is not guessed or cut', () => {
     // (no source needed: read back as printed)
     for (const t of ['calcd for C13H13 [M+H]+ 169.1012 (obs. 169.1010).', 'calcd for C13H13 169.1012 found (M+H)+ 169.1010.', 'calcd 169.1012 observed mass 169.1010.', 'm/z: 169.1012 calcd for C13H13 [M+H]+, 169.1010.', 'm/z: 169.1012 calcd. 169.1010.', 'm/z: [M+H]+ 169.1012 (calcd 169.1010; found 2.3 ppm).']) expect(found(`HRMS (ESI) ${t}`) ?? '169.1010', t).toBe('169.1010');
