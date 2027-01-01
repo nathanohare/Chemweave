@@ -75,7 +75,6 @@ export const KNOWN: Record<string, number> = {
   'src/library/library-store.ts': 1,
   'src/library/library.ts': 1,
   'src/main.ts': 1,
-  'src/morph/atom-map.ts': 1,
   'src/old-webkit.ts': 1,
   'src/palettes.ts': 1,
   'src/print-layout.ts': 1,

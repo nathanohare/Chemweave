@@ -17,7 +17,7 @@ export function stepPairs(doc: Doc, arrow: number, r: Renderer): Map<number, num
     if (i < 0) return out;
     const nums = atomNumbers(doc), A = sceneOf(doc, plan.groups[i], r, nums), B = sceneOf(doc, plan.groups[i + 1], r, nums);
     const { pairs, exact } = configOf(doc.arrows.get(arrow)?.morph, A, B);
-    for (const [a, b] of resolve({ ...(pairs ? { pairs } : {}), ...(exact ? { exact } : {}) }, A, B).nmap) out.set(Number(a), Number(b));
+    for (const [a, b] of resolve({ ...(pairs ? { pairs } : {}), ...(exact ? { exact } : {}) }, A, B, false, doc).nmap) out.set(Number(a), Number(b));
   } catch { /* (a step that can't be paired has no pairs) */ }
   return out;
 }

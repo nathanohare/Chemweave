@@ -9,6 +9,7 @@ import { addMolfile } from '../src/io/chem-formats';
 import { Renderer, withMeasure } from '../src/render/renderer';
 import { arialWidth } from '../src/text-metrics';
 import { mapAtoms } from '../src/morph/atom-map';
+import { buildSteps, planOf, stepSummary } from '../src/morph/clip';
 import { respond } from '../src/worker/chem-respond';
 
 const noCanvas = { getContext: () => null } as unknown as HTMLCanvasElement;
@@ -183,5 +184,61 @@ describe('Map Atoms where an oxygen changes partners', () => {
     expect(mapped(['CC(=O)OC(CO)CO'], ['CC(=O)OCC(O)CO'])).toEqual({ made: 'C–O', broken: 'C–O', unmatched: 0 });
     // the Payne rearrangement of a 2,3-epoxy alcohol. Source: Payne, J. Org. Chem. 1962, 27, 3819
     expect(mapped(['OCC1OC1C'], ['CC(O)C1CO1'])).toEqual({ made: 'C–O', broken: 'C–O', unmatched: 0 });
+  }));
+});
+
+/** The bonds Animate Reaction breaks and makes in the step mapped last, as `mapped` names them with their neighbors. */
+function animated(): { made: string; broken: string } {
+  const { doc } = last, step = stepSummary(buildSteps(doc, planOf(doc), new Renderer(noCanvas, noCanvas))[0]);
+  const named = (l: [string, string][]) => l.map((b) => b.map((k) => SYMBOL[doc.atoms.get(Number(k))!.z] + doc.degree(Number(k))).sort().join('–')).sort().join(' ');
+  return { made: named(step.forming), broken: named(step.breaking) };
+}
+
+describe('Map Atoms where an ester comes apart or is made at more than one place', () => {
+  it('breaks the bonds to the acyl carbons of a diester, and keeps the oxygens of the alcohols', arial(() => {
+    // the acyl–oxygen bond breaks. Source: Roberts and Urey, J. Am. Chem. Soc. 1938, 60, 2391 (an acyl carbon has three neighbors, a methyl one)
+    const acyl = { made: 'C3–O1 C3–O1', broken: 'C3–O2 C3–O2', unmatched: 0 };
+    expect(mapped(['COC(=O)CC(=O)OC', 'O', 'O'], ['OC(=O)CC(=O)O', 'CO', 'CO'], true)).toEqual(acyl);
+    expect(mapped(['COC(=O)CC(=O)OC', '[OH-]', '[OH-]'], ['[O-]C(=O)CC(=O)[O-]', 'CO', 'CO'], true)).toEqual(acyl);
+    expect(mapped(['COC(=O)c1ccc(cc1)C(=O)OC', 'O', 'O'], ['OC(=O)c1ccc(cc1)C(=O)O', 'CO', 'CO'], true)).toEqual(acyl);
+    // (but a tert-butyl group leaves as its cation: Clayden, Greeves and Warren, the chapter on protecting groups)
+    expect(mapped(['CC(C)(C)OC(=O)CC(=O)OC(C)(C)C', 'O', 'O'], ['OC(=O)CC(=O)O', 'CC(C)(C)O', 'CC(C)(C)O'], true)).toEqual({ made: 'C4–O1 C4–O1', broken: 'C4–O2 C4–O2', unmatched: 0 });
+  }));
+
+  it('makes three methyl esters of a fat, each with a whole chain of its own', arial(() => {
+    // Clayden, Greeves and Warren: Nucleophilic substitution at the carbonyl group: transesterification of a fat with methanol (biodiesel)
+    const three = { made: 'C3–O2 C3–O2 C3–O2', broken: 'C3–O2 C3–O2 C3–O2', unmatched: 0 };
+    for (const chain of ['CCC', 'CCCCC']) {
+      expect(mapped([`${chain}C(=O)OCC(OC(=O)${chain})COC(=O)${chain}`, 'CO', 'CO', 'CO'], [`${chain}C(=O)OC`, `${chain}C(=O)OC`, `${chain}C(=O)OC`, 'OCC(O)CO'], true), chain).toEqual(three);
+    }
+  }));
+
+  it('keeps ethylene glycol whole as it makes a diester of dimethyl terephthalate', arial(() => {
+    // the first step of making poly(ethylene terephthalate), a transesterification: Clayden, Greeves and Warren, the chapter on polymers
+    expect(mapped(['COC(=O)c1ccc(cc1)C(=O)OC', 'OCCO', 'OCCO'], ['OCCOC(=O)c1ccc(cc1)C(=O)OCCO', 'CO', 'CO'], true)).toEqual({ made: 'C3–O2 C3–O2', broken: 'C3–O2 C3–O2', unmatched: 0 });
+  }));
+
+  it('keeps the C=O oxygen of an ester that is reduced to an alcohol', arial(() => {
+    // Clayden, Greeves and Warren: Chemoselectivity: LiAlH4 takes an ester to the alcohol, whose oxygen is that of the C=O as the alkoxide leaves
+    expect(mapped(['COC(=O)c1ccccc1'], ['OCc1ccccc1'], true)).toEqual({ made: '', broken: 'C3–O2', unmatched: 0 });
+  }));
+});
+
+describe('Animate Reaction breaks and makes the bonds Map Atoms does', () => {
+  // (the sources beside the same reactions above)
+  const same = (from: string[], to: string[]) => { const { made, broken } = mapped(from, to, true); expect(animated(), `${from} > ${to}`).toEqual({ made: made.replace(/=/g, '–'), broken: broken.replace(/=/g, '–') }); };
+  it('for an epoxide opened by an alcohol', arial(() => {
+    same(['CC1(C)CO1', 'CO'], ['COC(C)(C)CO']);
+    same(['CC1(C)CO1', 'CCO'], ['CCOC(C)(C)CO']);
+  }));
+  it('for rearrangements, a metathesis and the Biginelli reaction', arial(() => {
+    same(['C=CC(C)C(C)C=C'], ['CC=CCCC=CC']);
+    same(['C=CC(O)CC=C'], ['O=CCCCC=C']);
+    same(['CC=CCCCC=CC'], ['C1=CCCC1', 'CC=CC']);
+    same(['O=Cc1ccccc1', 'CC(=O)CC(=O)OCC', 'NC(N)=O'], ['CCOC(=O)C1=C(C)NC(=O)NC1c1ccccc1']);
+  }));
+  it('for a diester with water and a fat with methanol', arial(() => {
+    same(['COC(=O)CC(=O)OC', 'O', 'O'], ['OC(=O)CC(=O)O', 'CO', 'CO']);
+    same(['CCCC(=O)OCC(OC(=O)CCC)COC(=O)CCC', 'CO', 'CO', 'CO'], ['CCCC(=O)OC', 'CCCC(=O)OC', 'CCCC(=O)OC', 'OCC(O)CO']);
   }));
 });

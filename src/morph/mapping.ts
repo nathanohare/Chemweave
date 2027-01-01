@@ -10,6 +10,8 @@ import { linearSumAssignment } from './assign';
 import { massOf, otherElement, sameAtom, matchBranch, matchNodes, matchConnectivity, matchFragments, matchEquivalent, matchBonds, matchFrom, keepWhole, changedAt, motion, tooManyToPair, tooManyToPlace, type NodeMap } from './match';
 import { turnPairs, mirroredRings } from './turn';
 import { orderOf, type MNode, type MScene } from './scene';
+import { atTheAcyl, offTheAcyl, pairByBonds } from './bond-pairs';
+import type { Doc } from '../model';
 import type { Vec } from '../geom';
 
 /** One step's settings, in atom keys of the drawing (start atom, then product atom). */
@@ -331,11 +333,32 @@ function fits(cfg: StepConfig, A: MScene, B: MScene, nmap: NodeMap): boolean {
   catch (e) { if (e instanceof MappingError) return false; throw e; }
 }
 
+/** Atoms on one side times the other above which Animate Reaction and Map Atoms don't work out each other's pairing for a step. */
+export const HINT_LIMIT = 50 * 50;
+
+/**
+ * Of two pairings of a step the one that breaks and makes fewer bonds, or as many with fewer carbons that gain or lose hydrogens (an
+ * acid's or alcohol's hydrogen moves far more easily), or then with fewer C–C bonds among them, or with fewer bonds from an O to a carbon beside an ester's (offTheAcyl), or `own` where they change as much:
+ * methanol opens an epoxide at a C–O bond, though as many atoms stay in place where a C–C bond breaks.
+ */
+function fewerChanged(doc: Doc, A: MScene, B: MScene, own: NodeMap, other: NodeMap): NodeMap {
+  const bonded = (sc: MScene, k: string) => Math.round((sc.nbr.get(k) ?? []).reduce((n, v) => n + orderOf(sc, k, v), 0));
+  const carbon = (sc: MScene, k: string) => /^6(?:\^|$)/.test(sc.nodes.get(k)!.el);
+  const cost = (m: NodeMap): [number, number, number, number] => {
+    const kept = matchBonds(A, B, m), stay = new Set(kept.values());
+    const changed = [...[...A.bonds].filter(([k]) => !kept.has(k)).map(([, b]) => [A, b] as const), ...[...B.bonds].filter(([k]) => !stay.has(k)).map(([, b]) => [B, b] as const)];
+    return [changed.length, [...m].filter(([a, b]) => carbon(A, a) && bonded(A, a) !== bonded(B, b)).length, changed.filter(([sc, b]) => carbon(sc, b.b) && carbon(sc, b.e)).length, offTheAcyl(doc, A, changed.filter(([sc]) => sc === A).map(([, b]) => b))];
+  };
+  const was = cost(own), now = cost(other), at = was.findIndex((n, i) => n !== now[i]);
+  return at >= 0 && now[at] < was[at] ? other : own;
+}
+
 /**
  * The full pairing for one step. `equiv` says the two drawings are one molecule redrawn (an
- * equivalency sign), so they pair by connectivity first.
+ * equivalency sign), so they pair by connectivity first. With `doc`, the drawing, a step with nothing set by hand takes Map Atoms'
+ * pairing where that changes less (fewerChanged).
  */
-export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): Mapping {
+export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false, doc?: Doc): Mapping {
   const name = (sc: MScene, k: string) => sc.nameOf(k);
   const forced: NodeMap = new Map();
   const claimed = new Map<string, string>();
@@ -412,6 +435,7 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): M
     };
     const found = known ? unlessMoved(nmap, known) : isomersApart(P, B, unlessMoved(nmap, eachToItsOwn(P, B, nmap, forced)), new Set(named));
     nmap = unlessMoved(found, notCrossed(P, B, found, forced));
+    if (doc && !named.length && P.nodes.size * B.nodes.size <= HINT_LIMIT) nmap = atTheAcyl(doc, P, B, fewerChanged(doc, P, B, nmap, notCrossed(P, B, pairByBonds(doc, P, B, nmap).nmap, forced)));
   }
   if (!(cfg.exact && cfg.pairs)) nmap = withTurned(P, B, nmap);
   const large = !(cfg.exact && cfg.pairs) && !redrawn && tooManyToPair(P, B);
