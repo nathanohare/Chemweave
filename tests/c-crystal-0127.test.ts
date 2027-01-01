@@ -48,7 +48,7 @@ describe('a space group in the table', () => {
     for (const [t, want] of [['P2(1)/c', '*P*2_{1}/*c*'], ['P2(1)2(1)2(1)', '*P*2_{1}2_{1}2_{1}'], ['P2(1)', '*P*2_{1}'], ['Pna2(1)', '*Pna*2_{1}'], ['Cmc2(1)', '*Cmc*2_{1}'], ['I4(1)/a', '*I*4_{1}/*a*'], ['P4(3)2(1)2', '*P*4_{3}2_{1}2'], ['P3(1)21', '*P*3_{1}21'], ['P6(3)/mmc', '*P*6_{3}/*mmc*'], ['P12(1)/c1', '*P*2_{1}/*c*']]) expect(spaceGroupMarked(t), t).toBe(want);
   });
   it('is the short symbol of a full one written with no spaces', () => {
-    for (const [t, want] of [['P121/c1', '*P*2_{1}/*c*'], ['P1211', '*P*2_{1}'], ['C12/c1', '*C*2/*c*'], ['C1c1', '*Cc*'], ['P121', '*P*2'], ['P1', '*P*1'], ['P112', '*P*112']]) expect(spaceGroupMarked(t), t).toBe(want);
+    for (const [t, want] of [['P121/c1', '*P*2_{1}/*c*'], ['P1211', '*P*2_{1}'], ['C12/c1', '*C*2/*c*'], ['C1c1', '*Cc*'], ['P121', '*P*2'], ['C2(5)', '*C*2(5)'], ['P1', '*P*1'], ['P112', '*P*112']]) expect(spaceGroupMarked(t), t).toBe(want);
     expect([spaceGroupMarked('R -3 c H'), spaceGroupMarked('R -3 c :H'), spaceGroupMarked('R 3 2')]).toEqual(['*R*3̅*c*:*H*', '*R*3̅*c*:*H*', '*R*32']);
   });
 });

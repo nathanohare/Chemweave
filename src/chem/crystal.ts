@@ -82,7 +82,7 @@ export const COVALENT: Record<string, number> = {
   Nd: 2.01, Sm: 1.98, Eu: 1.98, Gd: 1.96, Tb: 1.94, Dy: 1.92, Ho: 1.92, Er: 1.89, Tm: 1.90, Yb: 1.87, Lu: 1.87, Hf: 1.75, Ta: 1.70, W: 1.62,
   Re: 1.51, Os: 1.44, Ir: 1.41, Pt: 1.36, Au: 1.36, Hg: 1.32, Tl: 1.45, Pb: 1.46, Bi: 1.48, U: 1.96, D: 0.31,
 };
-/** The same table's radii of elements that an atom's label names only where the formula has them too (elementOf reads COVALENT: PA1, CM1 and PO1 are a P, a C and a P). */
+/** The same table's other radii, apart from COVALENT because elementOf reads any label with letters in that one as the element: PA1, CM1 and PO1 are a P, a C and a P unless the formula has Pa, Cm or Po. */
 const RARE: Record<string, number> = { Pm: 1.99, Po: 1.40, At: 1.50, Rn: 1.50, Fr: 2.60, Ra: 2.21, Ac: 2.15, Th: 2.06, Pa: 2.00, Np: 1.90, Pu: 1.87, Am: 1.80, Cm: 1.69 };
 /** An element's covalent radius (Å), 1.5 for one with none. */
 export const covalent = (el: string): number => (Object.hasOwn(COVALENT, el) ? COVALENT[el] : Object.hasOwn(RARE, el) ? RARE[el] : 1.5);
@@ -206,7 +206,7 @@ function isP1(name: string): boolean {
 }
 
 const TWO_LETTER_UNLIKELY = new Set(['Cs', 'Ca', 'Co', 'Cu', 'Cd', 'Ce', 'Hf', 'Os', 'Np', 'Nb', 'Sc', 'Sn', 'In', 'Ho', 'Pb']);
-/** Whether a symbol is an element's (any, also one with no radius in COVALENT: Pu, Np, Th…). */
+/** Whether a symbol is an element's (any, also one not in COVALENT: Pu, Np, Th…). */
 const isElement = (sym: string): boolean => sym === 'D' || (sym !== 'T' && elementNumber(sym) !== undefined);
 
 /**
@@ -231,7 +231,7 @@ export function elementOf(label: string, typeSymbol: string | null | undefined, 
     // (a label in capitals, CM1, keeps its old reading: only a type symbol is compared without case)
     const asWritten = (el: string) => source.startsWith(el) || (source === typeSymbol && el.length === 2 && !FORMULA_PAIRS.has(el.toUpperCase()));
     // (and never one past curium, which no crystal structure here holds: CF3 stays C, HS H, OG O)
-    // (nor in a label unless the file's formula has it: Ac1, Th or Cf1 of "Cf4 C24 O24")
+    // (and in a label where the file's formula has it: Np1, Pu, or Cf1 of "Cf4 C24 O24")
     const inFormula = (el: string) => el.length === 2 && !!formula?.has(el) && source.startsWith(el) && !/^[A-Za-z]/.test(rest);
     const known = (el: string) => el in COVALENT || (isElement(el) && inFormula(el)) || (isElement(el) && (elementNumber(el) ?? 0) <= 96 && exact(el) && asWritten(el) && (source === typeSymbol || (el.length === 2 && /^\d/.test(rest) && !TWO_LETTER_UNLIKELY.has(el))));
     // (in capitals CA1 and CU1 are carbons more often than calcium or copper; written Cu1, a capital, a small letter and a number, it is copper;
@@ -342,7 +342,6 @@ function oneAtomPerSite(atoms: XAtomSite[]): { kept: XAtomSite[]; shared: Shared
   }
   return { kept: drop.size ? atoms.filter((a) => !drop.has(a)) : atoms, shared };
 }
-
 
 function bonded(a: XAtomSite, b: XAtomSite, distance: number): boolean {
   if (distance < 0.1) return false;
@@ -585,7 +584,7 @@ export function spaceGroupMarked(text: string): string {
   // "P_4_2_2" or "P_43_21_2")
   // (SHELXL writes a screw axis in brackets, "P2(1)/c", "Pna2(1)")
   // (a full symbol with no spaces, "P121/c1", "C12/c1", in its short form too; the setting of an R lattice after a colon, "R -3 c H")
-  const plain = cifPlain(text).trim().replace(/([2346])\(([1-5])\)/g, '$1_$2').replace(/^([A-Z])1((?:2(?:_?1)?)?(?:\/?[a-z])?)1$/, (all, l: string, axis: string) => (axis ? `${l} ${axis}` : all))
+  const plain = cifPlain(text).trim().replace(/([2346])\(([1-5])\)/g, (all, n: string, m: string) => (Number(m) < Number(n) ? `${n}_${m}` : all)).replace(/^([A-Z])1((?:2(?:_?1)?)?(?:\/?[a-z])?)1$/, (all, l: string, axis: string) => (axis ? `${l} ${axis}` : all))
     .replace(/^(R.*\S)\s+:?([HR])$/i, (_all, symbol: string, setting: string) => `${symbol}:${setting.toUpperCase()}`);
   const screws = /^[A-Za-z]_/.test(plain) ? plain : plain.replace(/(\d)_(\d)(?=(\d)?)/g, (all, n: string, m: string, more?: string) => (Number(m) < Number(n) ? `${n}\u2060${m}` + (more ? ' ' : '') : all));
   let parts = screws.replace(/_/g, ' ').split(/\s+/).filter(Boolean);
