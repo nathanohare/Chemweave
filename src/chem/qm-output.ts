@@ -995,8 +995,8 @@ function methodOptions(m: string): string {
   });
 }
 
-/** A basis set as a route's own word, "6-31g(d,p)", "def2tzvpp", and no setting with "=". */
-const BASIS_WORD = /^(?:\d-\d+\+{0,2}g|sto-\dg|(?:aug-|spaug-|d?ju[nl]-)?cc-p|(?:ma-)?def2|lanl2|sdd|d95|cep-|(?:gen(?:ecp)?|[sdtq]zvp+|[st]z?v|midix|dgdzvp2?|dgtzvp|cbsb7|ugbs|mtsmall)$)[^=]*$/i;
+/** A basis set as a route's own word, "6-31g(d,p)", "def2tzvpp". */
+const BASIS_WORD = /^(?:\d-\d{2,3}\+{0,2}g|sto-\dg|(?:aug-|spaug-|d?ju[nl]-)?cc-p|(?:ma-)?def2|lanl2|sdd|d95|cep-|(?:gen(?:ecp)?|[sdtq]zvpp?|[st]z?v|midix|dgdzvp2?|dgtzvp|cbsb7|ugbs|mtsmall)$)/i;
 /** A correlated method or double hybrid as a route's own word: its options may hold settings, ccsd(t,maxcyc=100). */
 const POST_WORD = /^(?:r|u|ro)?(?:mp[2-5]|ccsd|qcisd|b2plyp|mpw2plyp|b2gpplyp|dsdpbep86)/i;
 /**
@@ -1008,11 +1008,11 @@ const POST_WORD = /^(?:r|u|ro)?(?:mp[2-5]|ccsd|qcisd|b2plyp|mpw2plyp|b2gpplyp|ds
 function methodApart(route: string): { method: string; basis: string } | null {
   const words = routeWords(route, true);
   if (words.some((x) => x.includes('/') && !/^iop\b/i.test(x) && !/^[^(/]*=/.test(x))) return null;
-  const found = words.filter((x) => !NOT_METHOD.test(x) && (SCF_METHOD.test(x) || POST_WORD.test(x) || (!/^[^(]*=/.test(x) && OTHER_CORR.test(x))));
+  const found = words.filter((x) => !NOT_METHOD.test(x) && (SCF_METHOD.test(x) || POST_WORD.test(x) || OTHER_CORR.test(x.split(/[=(]/)[0])));
   const post = found.filter((x) => !/^(?:r|u|ro)?hf$/i.test(x));
   const [method, ...more] = post.length ? post : found;
   if (!method || more.length || /^[^(]*=/.test(method) || OTHER_CORR.test(method)) return null;
-  return { method, basis: words.find((x) => BASIS_WORD.test(x)) ?? '' };
+  return { method, basis: words.find((x) => BASIS_WORD.test(x) && !x.includes('=')) ?? '' };
 }
 
 /**

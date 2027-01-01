@@ -39,7 +39,7 @@ describe('a correlated method as a word of its own', () => {
   it('is not its reference, and one that is not read is still said to be missing', () => {
     const cc = readQmOutput(freqLog('# rohf ccsd(t,maxcyc=100) cc-pvtz freq', ' CCSD(T)= -0.23212341577D+03'), 'a.log')!;
     expect([cc.scf, cc.theory]).toEqual([-232.12341577, 'CCSD(T)/cc-pVTZ']);
-    for (const m of ['ccd', 'cisd', 'bd(t)', 'eomccsd(nstates=3)']) {
+    for (const m of ['ccd', 'cisd', 'bd(t)', 'eomccsd(nstates=3)', 'bd=t', 'ccd=(maxcycles=100)', 'eomccsd=(nstates=3)']) {
       const r = readQmOutput(freqLog(`# rohf ${m} cc-pvdz freq`, ' E2 =    -0.2645323017D+00 EUMP2 =    -0.23275278793D+03'), 'a.log')!;
       expect([!!r.missing, r.free, r.theory], m).toEqual([true, null, '']);
     }
