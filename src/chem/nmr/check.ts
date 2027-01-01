@@ -696,25 +696,28 @@ export function checkData(list: MeasuredList, rows: PredictedRow[], known: Known
   const impurity = (p: MeasuredPeak) => known.map((q) => ({ q, d: Math.abs(q.shift - p.value) })).filter((x) => x.d <= (nuc === '1H' ? 0.03 : 0.3)).sort((a, b) => a.d - b.d)[0]?.q.name;
   const second = nuc === '13C' ? freeCarbonPeaks() : [];
   /**
-   * 13C peaks no carbon took, each of one carbon: that of a carbon now sharing another's peak, when so near that it would
-   * have taken this one had it been the only one; or the second signal of two carbons one row holds (signals).
+   * 13C peaks no carbon took: that of a carbon now sharing another's peak, when so near that it would
+   * have taken this one had it been the only one; or the second signal of carbons one row holds
+   * (signals), of as many as the row still has, "26.0 (2C), 18.0 (2C)" for four CH₃.
    */
   function freeCarbonPeaks(): SecondSignal[] {
     const pairs: SecondSignal[] = [];
     const load = peaks.map((_p, pi) => flow.reduce((t, f) => t + f[pi], 0));
     const mains = rows.map((_r, k) => mainPeak(k));
+    const carbons = (pi: number): number => peaks[pi].n ?? 1;
     const fits = (pi: number, k: number, shared: boolean): boolean => {
       const on = mains[k];
       if (on === null || load[pi] > 0 || pairs.some((x) => x.peak === pi)) return false;
       return shared ? load[on] > cap[on] && takes(pi, k) : isSecond(pi, k);
     };
     // (near enough that the row would take it were it the only peak)
-    const takes = (pi: number, k: number): boolean => !impurity(peaks[pi]) && dist(peaks[pi], rows[k].shift) < tol.unmatched * sig(rows[k]);
+    const takes = (pi: number, k: number): boolean => carbons(pi) <= 1 && !impurity(peaks[pi]) && dist(peaks[pi], rows[k].shift) < tol.unmatched * sig(rows[k]);
     const isSecond = (pi: number, k: number): boolean => {
       const p = peaks[pi], r = rows[k], on = mains[k];
       if (on === null || on === pi) return false;
       const gap = r.onDouble ? DOUBLE_BOND_GAP : PAIR_GAP;
-      return (peaks[on].n ?? 1) < r.n && dist(p, peaks[on].value) <= gap && dist(p, r.shift) <= gap && pairs.filter((x) => x.row === k).length + 1 < (r.signals ?? 1);
+      const seen = pairs.filter((x) => x.row === k);
+      return seen.reduce((t, x) => t + carbons(x.peak), carbons(on) + carbons(pi)) <= r.n && dist(p, peaks[on].value) <= gap && dist(p, r.shift) <= gap && seen.length + 1 < (r.signals ?? 1);
     };
     const move = (k: number, pi: number): void => {
       load[mains[k]!]--;
@@ -723,7 +726,7 @@ export function checkData(list: MeasuredList, rows: PredictedRow[], known: Known
       flow[k] = flow[k].map((_u, x) => (x === pi ? 1 : 0));
     };
     // (the nearest first, and a peak an impurity may give last)
-    const free = peaks.map((_p, pi) => pi).filter((pi) => load[pi] === 0 && (peaks[pi].n ?? 1) <= 1 && !solventPeak[pi]);
+    const free = peaks.map((_p, pi) => pi).filter((pi) => load[pi] === 0 && !solventPeak[pi]);
     const options = free.flatMap((pi) => rows.flatMap((r, k) => [true, false].filter((shared) => fits(pi, k, shared))
       .map((shared) => ({ pi, k, shared, far: dist(peaks[pi], r.shift) + (impurity(peaks[pi]) ? 1000 : 0) }))))
       .sort((x, y) => x.far - y.far);

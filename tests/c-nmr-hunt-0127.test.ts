@@ -51,6 +51,14 @@ describe('two carbons drawn alike that give a 13C signal each', () => {
     const rows = carbonRows('CC(C)=CCCC(C)=CCO', [25.8, 131.8, 25.8, 124, 26.5, 39.6, 139, 17.6, 123.5, 59.3]);
     expect(said('13C NMR (101 MHz, CDCl3) δ 139.0, 131.8, 124.0, 123.5, 59.3, 39.6, 26.5, 25.7, 17.7, 16.3.', rows)).toEqual([expect.stringMatching(/^info: 17\.7 is taken as a second signal of C1, C3: /)]);
   });
+  it('also written as two carbons each, the four CH₃ of 2,5-dimethylhexa-2,4-diene', () => {
+    // (made-up shifts of its kind)
+    const rows = carbonRows('CC(C)=CC=C(C)C', [26, 131, 26, 121, 121, 131, 26, 26]), lines = '13C NMR (101 MHz, CDCl3) δ 131.0 (2C), 121.0 (2C), ';
+    expect(said(`${lines}26.0 (2C), 18.0 (2C).`, rows)).toEqual([expect.stringMatching(/^info: (?:26|18)\.0 (?:\(2C\) )?is taken as a second signal/)]);
+    // (more carbons than there are, and a third signal)
+    expect(said(`${lines}26.0 (2C), 18.0 (3C).`, rows).some((x) => x.startsWith('bad'))).toBe(true);
+    expect(said(`${lines}26.0 (2C), 20.0, 18.0.`, rows).some((x) => x.startsWith('bad'))).toBe(true);
+  });
   it('is joined to its prediction in the spectrum window', () => {
     const pred = carbonRows('CN(C)C=O', [35, 35, 162.5]), l = list('13C NMR (101 MHz, CDCl3) δ 162.62, 36.50, 31.45.');
     const o = measuredOverlay({ list: l, res: checkData(l, pred), pred, rowIdx: [0, 1], basis: [] } as never, '13C', 101);
