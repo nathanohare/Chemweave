@@ -967,17 +967,17 @@ export function frameFields(f: Frame, styles: Record<Placeholder, TextBase>): Pi
 /** A text box's own margins and alignment in its box, without where its text is. */
 const boxTextOf = (c: Caption): BoxText | undefined => c.inBox && (({ dy: _d, ...rest }) => rest)(c.inBox);
 
-/** Which way a placeholder's text runs in its new box: as its layout has it now, or, where it was given another direction than its layout's, its own (its box is then turned with it). */
-const wayIn = (c: Caption, was: string | undefined, now: string | undefined): string | undefined => (c.dir === dirOf(was) ? now : c.dir);
+/** Which way a placeholder's text runs in its new box: its own where its slide gave it one (ownDir), else as its layout has it now (its box is then turned with it). */
+const wayIn = (c: Caption, now: string | undefined): string | undefined => (c.ownDir ? c.dir : now);
 
 /** The frame a placeholder standing in `from` goes to, with what it was given on its slide: text lined up otherwise, and its own margins and alignment in the box. */
 function frameFor(c: Caption, from: Frame, to: Frame): Frame {
   const own = boxTextOf(c);
-  return { ...to, justify: c.justify === from.justify ? to.justify : c.justify, text: own && !sameData(own, from.text) ? own : to.text, vert: wayIn(c, from.vert, to.vert) };
+  return { ...to, justify: c.justify === from.justify ? to.justify : c.justify, text: own && !sameData(own, from.text) ? own : to.text, vert: wayIn(c, to.vert) };
 }
 
-/** The fields that take a placeholder out of the direction its old layout gave it, where the new one has text run across. */
-const straight = (c: Caption, was: string | undefined, now: string | undefined): Partial<Caption> => (c.dir && dirOf(was) === c.dir && !dirOf(now) ? { rot: undefined, dir: undefined } : {});
+/** The fields that take a placeholder out of the direction its old layout gave it, where the new one has text run across and its slide gave it none of its own. */
+const straight = (c: Caption, now: string | undefined): Partial<Caption> => (c.dir && !c.ownDir && !dirOf(now) ? { rot: undefined, dir: undefined } : {});
 
 /** A placeholder put in a frame, as Doc.updateCaption takes it: only what isn't so already. */
 const newFields = (c: Caption, patch: Partial<Caption>): Partial<Caption> =>
@@ -1740,7 +1740,7 @@ function followLayout(d: Doc, size: SlideSize, was: { master: Master; layout: La
       const same = !!g && close(g.x, f.x, 0.01) && close(g.y, f.y, 0.01) && close(g.w, f.w, 0.01) && close(g.h, f.h, 0.01);
       // (the same box and text: exactly where it was)
       const alike = same && g.justify === f.justify && g.vert === f.vert && sameData(g.text, f.text) && wasStyles[ph].size === nowStyles[ph].size;
-      if (g && !alike && (exact || !same)) Object.assign(patch, straight(c, f.vert, g.vert), frameFields(frameFor(c, f, g), nowStyles));
+      if (g && !alike && (exact || !same)) Object.assign(patch, straight(c, g.vert), frameFields(frameFor(c, f, g), nowStyles));
     }
     const news = newFields(c, patch);
     if (Object.keys(news).length) d.updateCaption(c.id, news);
@@ -2761,7 +2761,7 @@ export class Deck {
       // (its text runs as the new layout has it, or, where the slide gave it another direction than the old one's, as it did)
       const kin = c ? texts.filter((x) => x.ph === c.ph) : [], own0 = was?.layout === layout && places === stood && stood[k].ph === c?.ph ? stood[k] : undefined;
       const from = c && (own0 ?? kin.find((x) => inFrame(c, x, oldStyles[x.ph])) ?? kin.find((x) => dirOf(x.vert) === c.dir) ?? kin[0]);
-      const vert = c && from ? wayIn(c, from.vert, f.vert) : c?.dir ?? f.vert;
+      const vert = c ? wayIn(c, from ? f.vert : c.ownDir ? c.dir : f.vert) : f.vert;
       const fields = { ...(c?.dir ? { rot: undefined, dir: undefined } : {}), ...frameFields({ ...f, vert, ...(own && !texts.some((x) => x.ph === c!.ph && sameData(x.text, own)) ? { text: own } : {}) }, styles) };
       if (c) {
         if (c.ph !== f.ph && isEmptyText(c)) { d.updateCaption(c.id, { ...fields, ...startFields(master, layout, f.ph) }); continue; }
@@ -2793,7 +2793,7 @@ export class Deck {
       if (k >= 0) {
         used.add(k);
         const f = to[k];
-        Object.assign(patch, straight(c, from[k].vert, f.vert), frameFields(frameFor(c, from[k], f), now));
+        Object.assign(patch, straight(c, f.vert), frameFields(frameFor(c, from[k], f), now));
         // (a box that hasn't moved: the text exactly where it was)
         if (sameData({ ...f, justify: '' }, { ...from[k], justify: '' }) && old[c.ph].size === now[c.ph].size) { delete patch.x; delete patch.y; delete patch.wrap; delete patch.boxH; delete patch.inBox; }
       } else if (!c.inBox) Object.assign(patch, lowered(c, ASCENT * ((now[c.ph].size ?? 18) - (old[c.ph].size ?? 18))));
@@ -4122,7 +4122,7 @@ export class Deck {
             if (ob && nb) {
               const o = at(ob);
               if ((c.rot ?? 0) === quarterOf(c.dir) && Math.abs(r.x1 - o.x1) + Math.abs(r.y1 - o.y1) + Math.abs(r.x2 - o.x2) + Math.abs(r.y2 - o.y2) < 0.5) {
-                Object.assign(patch, straight(c, ob.vert, nb.vert), frameFields({ ...nf!, justify: c.justify, vert: wayIn(c, ob.vert, nb.vert) }, newBase));
+                Object.assign(patch, straight(c, nb.vert), frameFields({ ...nf!, justify: c.justify, vert: wayIn(c, nb.vert) }, newBase));
                 delete patch.justify;
               }
             }

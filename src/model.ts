@@ -1237,6 +1237,12 @@ export interface Caption {
   /** Text direction: the text runs down (rotated 90°) or up (270°). Its turn is in `rot`; this says it is the text's direction, for PowerPoint. */
   dir?: 'vert' | 'vert270';
   /**
+   * Slides: this placeholder's text direction (`dir`) was given to it on its slide, by Text Direction
+   * or by the file (a `vert` of its own, ECMA-376 21.1.2.1.1 bodyPr), and is not its layout's. It
+   * keeps the direction through a change of layout or master, and a layout with no such box at all.
+   */
+  ownDir?: boolean;
+  /**
    * Slides: a PowerPoint text box's frame as the file had it (JSON, io/pptx-keep.ts): its size and
    * place, where its text sits in it (anchor, margins) and how it fits, written back (moved with the
    * text) while the box's width, height, fit, direction and turn are unchanged here.
