@@ -33,10 +33,15 @@ const alternatives = (words: string[]) => [...words].sort((a, b) => b.length - a
 // (iPr2NEt, nBu4NI, tBu3P, N(iPr)2, Ti(OiPr)4)
 // (the i, n, s or t that counts is marked first: see formula-marks.ts)
 const UNIT = `(?:[${ALKYL_MARKS}]-?(?:Pr|Bu)|${UNITS_READ})`;
+// A count in a formula, typed as a digit or already written as a subscript character (text pasted
+// from a paper or a web page: CuSO₄·5H2O). Only the typed digits are offered for lowering.
+const COUNT = '[0-9\u2080-\u2089]';
 const INNER = `(?:${alternatives(LIGANDS).replace(/\bpin\b/, `[p${PIN_MARK}]in`)}|${UNIT})`;
-const PAREN = `\\((?:${INNER}\\d*)+\\)\\d*`;
-const BRACKET = `\\[(?:${INNER}\\d*|${PAREN})+\\]\\d*`;
-const ITEM = `(?:${UNIT}\\d*|(?:${alternatives(BARE_LIGANDS).replace('p', PIN_MARK)})\\d*|${PAREN}|${BRACKET})`;
+const PAREN = `\\((?:${INNER}${COUNT}*)+\\)${COUNT}*`;
+// (a bracket around brackets, counted or not: PdCl2(P(o-tol)3)2, Pd(dppf)Cl2·CH2Cl2)
+const NESTED = `\\((?:${INNER}${COUNT}*|${PAREN})+\\)${COUNT}*`;
+const BRACKET = `\\[(?:${INNER}${COUNT}*|${NESTED})+\\]${COUNT}*`;
+const ITEM = `(?:${UNIT}${COUNT}*|(?:${alternatives(BARE_LIGANDS).replace('p', PIN_MARK)})${COUNT}*|${NESTED}|${BRACKET})`;
 
 // Words that look like formulas but are not: SN1/SN2 mechanisms, transition states, IC50
 // values, photosystems, optical density, supplementary labels, protein and cell-line names.
@@ -45,11 +50,13 @@ const EXCEPTION_WORDS = /S[NE][12]|TS\d+|IC\d+|CC\d+|[IL]D\d+|PS[12]|OD\d+|SI\d+
 // lamps and UV wavelengths (UV254), and HO2C (the carboxyl group) written with a lower-case o; H1N1, H5N1, H3N2
 // and H7N9, strains of influenza (others, H2N2, can be formulas); the B16F10 cell line;
 // names such as HAdV5 and TrCP1, readable as Ad and Tr with elements, are told apart by formulaUnits)
-const FORMULA_EXCEPTIONS = EXCEPTION_WORDS.source;
+// (a count in one of them may be a subscript character too: IC₅₀ pasted from a paper)
+const FORMULA_EXCEPTIONS = EXCEPTION_WORDS.source.replace(/\\d/g, COUNT);
+const EXCEPTION_WORD = new RegExp(FORMULA_EXCEPTIONS);
 
 /** Is this whole word one of those (SN2, IC50, HCT116), so not a formula whatever its letters? */
 export function isFormulaException(word: string): boolean {
-  const m = EXCEPTION_WORDS.exec(word);
+  const m = EXCEPTION_WORD.exec(word);
   return !!m && m.index === 0 && m[0].length === word.length;
 }
 // Molecules of one element. Their names are also atom labels ("1H, H2", "N2-alkylation"), so
@@ -71,12 +78,14 @@ const MOLECULE_HYPHEN = new Set(['filled', 'free', 'saturated', 'purged', 'flush
 const FORMULA = notAfter(new RegExp(
   '(?=\\S{1,100}(?!\\S))'
   + `(?!(?:${FORMULA_EXCEPTIONS})(?![A-Za-z0-9${MARKS}]))`
-  + `(?:(?=[A-Za-z${MARKS}()\\[\\]-]*\\d)(?:${ITEM}{2,}`
-  + `|\\[(?:${INNER}\\d*|${PAREN}){2,}\\]\\d*${ITEM}*)`
+  // the same word in brackets is the same word: [H1N1], (B16F10)
+  + `(?![([](?:${FORMULA_EXCEPTIONS})[)\\]](?![A-Za-z0-9${MARKS}]))`
+  + `(?:(?=[A-Za-z${MARKS}()\\[\\]-]*${COUNT})(?:${ITEM}{2,}`
+  + `|\\[(?:${INNER}${COUNT}*|${PAREN}){2,}\\]${COUNT}*${ITEM}*)`
   // oxalyl chloride, the one reagent that is a group counted in brackets and no more: any other, (VOCs)4, may be a word with the number of a reference
   + '|\\(COCl\\)2'
   + `|(?:${SINGLE_ELEMENT.join('|')}))`
-  + `(?![A-Za-z0-9${MARKS}])`, 'g'), /[A-Za-z0-9\uFDD0-\uFDD4]/);
+  + `(?![A-Za-z0-9\u2080-\u2089${MARKS}])`, 'g'), /[A-Za-z0-9\uFDD0-\uFDD4]/);
 
 /** A word in any capitals, as a regex (JavaScript has no inline (?i:) everywhere yet). */
 const anyCase = (w: string) => w.replace(/[A-Za-z]/g, (c) => `[${c.toLowerCase()}${c.toUpperCase()}]`);
@@ -148,7 +157,7 @@ export interface Found { start: number; end: number; text: string }
 export function formulaMatches(text: string, leave: ReadonlySet<string> = new Set()): Found[] {
   const out: Found[] = [];
   // (the 5 of CuSO4·5H2O counts the water after it: no part of a word)
-  const words = text.replace(/([A-Za-z\d)\]][·⋅•])(\d{1,3}(?:\.\d{1,3})?)(?=[A-Z])/g, (_, before: string, n: string) => before + ' '.repeat(n.length));
+  const words = text.replace(/([A-Za-z\d\u2080-\u2089)\]][·⋅•])(\d{1,3}(?:\.\d{1,3})?)(?=[A-Z])/g, (_, before: string, n: string) => before + ' '.repeat(n.length));
   for (const m of markFormulaLetters(words, true).matchAll(FORMULA)) {
     const word = text.slice(m.index, m.index! + m[0].length);
     const start = m.index!;
@@ -474,7 +483,10 @@ export function typingFormats(text: string, end: number, look: (i: number) => Ch
 // ------------------------------------------------------------------ compound numbers and stereodescriptors
 
 /** CIP and double-bond descriptors in parentheses in front of a name: (S)-, (R,R)-, (2E,4Z)-, (1R*,2S*)-, (1RS,2SR)-, (1r,4r)-, (3aR,7aS)-, (1'R)-. */
-const STEREO_PREFIX = /(?:^|[\s([{\[–—])\(((?:(?:\d{1,3}[a-z]?['′″]{0,2})?(?:RS|SR|[RSEZrs]\*?))(?:,\s?(?:\d{1,3}[a-z]?['′″]{0,2})?(?:RS|SR|[RSEZrs]\*?))*)\)$/;
+// (a lowercase r or s is a pseudo-asymmetric center and follows its locant straight, (1r,4r)-: with a
+// letter between, "10ns" and "20ms" are a time, not a descriptor)
+const ONE_DESCRIPTOR = "(?:(?:\\d{1,3}[a-z]?['′″]{0,2})?(?:RS|SR|[RSEZ]\\*?)|(?:\\d{1,3}['′″]{0,2})?[rs]\\*?)";
+const STEREO_PREFIX = new RegExp(`(?:^|[\\s([{\\[–—])\\((${ONE_DESCRIPTOR}(?:,\\s?${ONE_DESCRIPTOR})*)\\)$`);
 /** A compound number in parentheses: (4), (4a), (12b), (4a,b), (4a–c), (3,4). Not years (2019) or amounts (5%). */
 const NUMBER_IN_BRACKETS = /(?:^|[\s[{–—])\((\d{1,3}[a-z]?(?:\s?[,–]\s?(?:\d{1,3}[a-z]?|[a-z]))*)$/;
 /** A compound number after "compound" or "compounds": compound 4, compounds 4a. */
@@ -533,7 +545,7 @@ export function stereoLetters(text: string, from = 0, to = text.length): number[
     const start = m.index! + 1;
     const tokens = m[1].split(',');
     // (and two or more of small r and s with their locants before a name, (1r,4r)-4-methylcyclohexanol: one alone may be a time or an orbital, (2s)-)
-    const pseudo = text[m.index! + m[0].length] === '-' && tokens.length > 1 && tokens.every((t) => /^\d{1,3}[a-z]?['′″]{0,2}[RSrs]$/.test(t.trim()));
+    const pseudo = text[m.index! + m[0].length] === '-' && tokens.length > 1 && tokens.every((t) => /^\d{1,3}['′″]{0,2}[RSrs]$/.test(t.trim()));
     if (!pseudo && !tokens.every((t) => DESCRIPTOR.test(t.trim()))) continue;
     // (R) and (S) are descriptors wherever they stand ("the (S) isomer"); a lone E, Z, P or M only
     // when a name follows it, "(E)-" but not "panel (E)"
@@ -632,6 +644,16 @@ export function chemRuns(text: string): { text: string; sub?: boolean; sup?: boo
     for (let i = 1; i < t.length; i++) if (/\d/.test(t[i]) && (/[)\]]/.test(t[i - 1]) || digits.has(i - 1))) digits.add(i);
     // (the count before a charge: the first 2 of Hg22+)
     for (const i of up) { for (let k = i - 1; !up.has(k) && /\d/.test(t[k] ?? ''); k--) digits.add(k); }
+    // a lone sign at the end of a formula, with its count and no charge digit before it (PPh3+,
+    // NH3+, CO2−): the charge of a drawn label, which a structure's own label draws raised
+    // A charge sign that ends a formula whose digits are all its counts (PPh3+, NH3+, CH2SO3−): raised,
+    // as a structure's own label draws it. Only a plus or a true minus sign, which is no bond: a hyphen
+    // there may be a bond or a dash (C12F25-, INT23-, "2I- and"), and is left as it was written.
+    const sign = t.length - 1;
+    if (/[+−]$/.test(t) && !up.has(sign) && (/[A-Za-z)\]]$/.test(t.slice(0, -1)) || digits.has(sign - 1))) {
+      const head = t.slice(0, -1);
+      if (formulaMatches(head).some((f) => f.end === head.length)) up.add(sign);
+    }
     // (the 2 of (SO4)2-, 2(SO4)2- and (SO4)2-(aq) may be its charge: as it was typed)
     for (const m of t.matchAll(/(?:^|[^A-Za-z0-9)\]])\d{0,3}\((?:[A-Z][a-z]?\d*){2,}\)\d[+\-−](?![A-Za-z0-9[]|\([A-Z])/g)) digits.delete(m.index! + m[0].length - 2);
     const pos = (i: number) => (up.has(i) ? 'sup' : digits.has(i) ? 'sub' : undefined);
