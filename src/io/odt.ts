@@ -550,7 +550,13 @@ class OdtReader {
     // (of settings.xml only this is read: a file made from a Word document can have its tab stops from the margin)
     const settings = this.part('settings.xml');
     if (settings && /config:name="TabsRelativeToIndent"[^>]*>\s*false/.test(strFromU8(settings))) this.tabsFromIndent = false;
-    if (stylesDoc) this.readPage(stylesDoc, this.startMaster(stylesDoc, content, body));
+    if (stylesDoc) {
+      const master = this.startMaster(stylesDoc, content, body);
+      this.readPage(stylesDoc, master);
+      // (what a later style's master page lays out is read from here: pageOfMaster)
+      this.stylesDoc = stylesDoc;
+      this.masterNow = attr(master, 'style', 'name') ?? '';
+    }
     const defaultTab = stylesDoc ? this.defaultTab(stylesDoc) : null;
     this.pageFormat = pageFormatOf([content, stylesDoc]);
     this.blocks(kids(body), { list: null });
@@ -888,45 +894,85 @@ class OdtReader {
     }));
   }
 
+  /** The styles of styles.xml, kept to lay out the page of a master page a later style names (pageOfMaster). */
+  private stylesDoc: Document | null = null;
+  /** The master page the text is on: a style that names another starts a page laid out as that one says. */
+  private masterNow = '';
+
+  /**
+   * The page a master page lays out, whole (style:master-page-name on a paragraph or table style, ODF 1.3 Part 3,
+   * 19.505): null where the styles have no master page of that name. Each master page lays its own page out, so this
+   * starts from the usual page here and not from the page the text is on.
+   */
+  private pageOfMaster(name: string): DocText['page'] | null {
+    const d = this.stylesDoc;
+    if (!d) return null;
+    const master = Array.from(d.getElementsByTagNameNS(NS.style, 'master-page')).find((m) => attr(m, 'style', 'name') === name);
+    if (!master) return null;
+    const page: Partial<DocText['page']> = {};
+    if (!this.pageInto(d, master, page)) return null;
+    this.pageAreas(d, master, page);
+    return roomyPage({ ...this.b.doc.page, ...page });
+  }
+
   private readPage(d: Document, master: Element | null): void {
+    this.pageInto(d, master, this.page);
+    this.pageAreas(d, master, this.page);
+  }
+
+  /**
+   * The page a master page lays out (style:master-page, ODF 1.3 Part 3, 16.9), read into `page`: its paper, margins and
+   * columns. The room its header and footer take is added to the margins apart (pageAreas), because the margins this
+   * leaves are where another master's page starts from.
+   */
+  private pageInto(d: Document, master: Element | null, page: Partial<DocText['page']>): boolean {
     // (the page layout the text's master page names, style:page-layout-name, ODF 1.3 Part 3, 16.9; the first layout when none is named or found)
     const layoutName = attr(master, 'style', 'page-layout-name');
     const layout = layoutName ? Array.from(d.getElementsByTagNameNS(NS.style, 'page-layout')).find((l) => attr(l, 'style', 'name') === layoutName) : undefined;
     const pl = (layout ? layout.getElementsByTagNameNS(NS.style, 'page-layout-properties')[0] : undefined) ?? d.getElementsByTagNameNS(NS.style, 'page-layout-properties')[0];
-    if (!pl) return;
+    if (!pl) return false;
     const fo = (n: string) => points(attr(pl, 'fo', n));
     const w = fo('page-width'), h = fo('page-height');
     // (a page smaller than the least paper can't be laid out, as docx-read.ts has it; a damaged file can give any size)
     // (nor is its other side taken then: the usual paper as a whole)
     if ((w === null || w >= MIN_PAPER) && (h === null || h >= MIN_PAPER)) {
-      if (w !== null) this.page.w = Math.min(MOST_PAPER, w);
-      if (h !== null) this.page.h = Math.min(MOST_PAPER, h);
+      if (w !== null) page.w = Math.min(MOST_PAPER, w);
+      if (h !== null) page.h = Math.min(MOST_PAPER, h);
     }
     const side = (n: string) => { const v = fo(n); return v === null ? null : Math.max(0, Math.min(MOST_PAPER, v)); };
     const ml = side('margin-left'), mr = side('margin-right'), mt = side('margin-top'), mb = side('margin-bottom');
-    if (ml !== null) this.page.left = ml;
-    if (mr !== null) this.page.right = mr;
-    if (mt !== null) this.page.top = mt;
-    if (mb !== null) this.page.bottom = mb;
+    if (ml !== null) page.left = ml;
+    if (mr !== null) page.right = mr;
+    if (mt !== null) page.top = mt;
+    if (mb !== null) page.bottom = mb;
     // its columns of text (ODF 1.3 Part 3, 17.12 style:columns): up to the four a page has here, with the space between them, which
     // may be given as each column's own room at its sides instead (17.13 style:column)
     const columns = columnsIn(pl);
     if (columns) {
-      this.columns = columns.count;
-      this.page.cols = columns.cols;
-      this.page.colGap = columns.colGap;
+      if (page === this.page) this.columns = columns.count;
+      page.cols = columns.cols;
+      page.colGap = columns.colGap;
     }
-    // the page's margins run to the header and the footer, where it has them: the text starts below the header's area and
-    // ends above the footer's (style:header-style and style:footer-style, ODF 1.3 Part 3, 16.6 and 16.7); here the top
-    // margin is where the text starts, and the header's own distance is kept beside it
-    // (their paragraphs name styles of styles.xml, as masterHf reads them)
+    return true;
+  }
+
+  /**
+   * The room a master page's header and footer take, added to the margins of `page` (style:header-style and
+   * style:footer-style, ODF 1.3 Part 3, 16.6 and 16.7): here the top margin is where the text starts, and the header's
+   * own distance is kept beside it. (Their paragraphs name styles of styles.xml, as masterHf reads them.)
+   */
+  private pageAreas(d: Document, master: Element | null, page: Partial<DocText['page']>): void {
+    const layoutName = attr(master, 'style', 'page-layout-name');
+    const layout = layoutName ? Array.from(d.getElementsByTagNameNS(NS.style, 'page-layout')).find((l) => attr(l, 'style', 'name') === layoutName) : undefined;
+    const pl = (layout ? layout.getElementsByTagNameNS(NS.style, 'page-layout-properties')[0] : undefined) ?? d.getElementsByTagNameNS(NS.style, 'page-layout-properties')[0];
+    if (!pl) return;
     const areas = this.withStylesOf(d, () => (['header', 'footer'] as const).map((kind) => [kind, this.hfArea(master, kid(pl.parentElement, `${kind}-style`), kind)] as const));
     for (const [kind, area] of areas) {
       if (area === null) continue;
       const side = kind === 'header' ? 'top' : 'bottom';
-      const margin = this.page[side] ?? this.b.doc.page[side];
-      this.page[kind] = margin;
-      this.page[side] = Math.round((margin + area) * 100) / 100;
+      const margin = page[side] ?? this.b.doc.page[side];
+      page[kind] = margin;
+      page[side] = Math.round((margin + area) * 100) / 100;
     }
   }
 
@@ -1287,7 +1333,10 @@ class OdtReader {
     const level = Math.round(Number(attr(el, 'text', 'outline-level') ?? '1')) - 1;
     if (!(level >= 0 && level <= 8) || attr(el, 'text', 'is-list-header') === 'true') return null;
     // (nor where its style takes it out of every list, style:list-style-name="", 19.509)
-    if (this.resolved(attr(el, 'text', 'style-name'), 'paragraph').list === '') return null;
+    const named = this.resolved(attr(el, 'text', 'style-name'), 'paragraph').list;
+    if (named === '') return null;
+    // (a style that names a list style of its own numbers the heading by that one, not by the headings' own: 19.509)
+    if (named !== undefined && named !== OUTLINE && (this.levelKinds.has(named) || this.listKinds.has(named))) return this.byListStyle(named, level);
     const { n } = this.outline;
     // (one with no number still starts the levels below it again)
     if (!this.levels.get(OUTLINE)?.get(level + 1)?.number) { n.length = Math.min(n.length, level); return null; }
@@ -1297,6 +1346,24 @@ class OdtReader {
     n[level] = want;
     return { kind: 'number', level, run: this.outline, style: OUTLINE, want };
   }
+  /**
+   * A heading numbered by the list style its paragraph style names (style:list-style-name, ODF 1.3 Part 3, 19.509)
+   * rather than by the headings' own numbering: its own count, one for each such list style, as a list outside a
+   * text:list has.
+   */
+  private byListStyle(style: string, level: number): ListCtx {
+    let run = this.lastList.get(style);
+    if (!run) this.lastList.set(style, (run = { n: [] }));
+    const kind = this.kindAt(style, level) ?? 'bullet';
+    if (kind === 'bullet') return { kind, level, run, style };
+    // (the levels under this one start again, as they do under a numbered item)
+    run.n.length = Math.min(run.n.length, level + 1);
+    const first = this.listStarts.get(style)?.get(level + 1) ?? 1;
+    const want = run.n[level] === undefined ? first : Math.min(MAX_START, run.n[level]! + 1);
+    run.n[level] = want;
+    return { kind, level, run, style, want };
+  }
+
   /** The headings' count (outlineOf). */
   private outline: ListRun = { n: [] };
   /** Numbered paragraphs' lists in the body, by text:list-id. */
@@ -1445,7 +1512,12 @@ class OdtReader {
       ...(list ? { list: list.kind, ...(list.level ? { level: list.level } : {}), ...(list.cont ? { cont: true } : {}), ...(scheme ? { scheme } : {}), ...(bullet ? { bullet } : {}), indent: further > 0 ? further : undefined, firstLine: undefined } : {}),
     };
     // a style that names a master page starts a new page of it (style:master-page-name, ODF 1.3 Part 3, 19.505), but where the text starts
-    if (!into && look.master && (this.b.paraCount || this.b.hasText)) ps.pageBreak = true;
+    if (!into && look.master && (this.b.paraCount || this.b.hasText)) {
+      // (and where it is another master page, that page's paper, margins and columns are the new section's)
+      const page = look.master !== this.masterNow ? this.pageOfMaster(look.master) : null;
+      if (page) { ps.section = { kind: 'nextPage', page }; this.masterNow = look.master; }
+      else ps.pageBreak = true;
+    }
     if (!into && p.restart !== undefined) {
       delete ps.pageBreak;
       Object.assign(ps, this.pageBegun(p));

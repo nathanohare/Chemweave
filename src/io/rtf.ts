@@ -108,6 +108,8 @@ interface CharState {
   flatNote?: boolean;
   /** In a group of shapes (\\shpgrp). */
   grouped?: boolean;
+  /** Inside a {\\upr ...} (RTF 1.9.1, Unicode RTF): its first group is the same text in the file's own letters, which is passed over, and its second, \\*\\ud, the text in Unicode, which is read. */
+  upr?: boolean;
   /** What the group's text goes to. */
   dest: 'text' | 'skip' | 'bkmk' | 'bkmkend' | 'formfield' | 'ffname' | 'ffl' | 'listtxt' | 'fonttbl' | 'colortbl' | 'stylesheet' | 'pict' | 'footnote' | 'fldinst' | 'fldrslt' | 'listtbl' | 'leveltxt' | 'shpbody' | 'revtbl' | 'sp' | 'sn' | 'sv' | 'pib' | 'object' | 'nestprops' | 'xe' | 'txe';
 }
@@ -949,10 +951,14 @@ class RtfReader {
     // (line breaks in the file are no text, RTF 1.9.1, Conventions of an RTF Reader: one can stand before the \* and after it)
     const pastBreaks = (at: number): number => { while (this.src[at] === '\n' || this.src[at] === '\r') at++; return at; };
     this.i = pastBreaks(this.i);
+    // the half of a {\upr ...} in the file's own letters: the Unicode half below says the same
+    if (this.st.upr && !this.src.startsWith('\\*', this.i)) { this.st.dest = 'skip'; return; }
     // \*\dest: an optional destination we don't read
     if (this.src.startsWith('\\*', this.i)) {
       const at = pastBreaks(this.i + 2), m = /^\\([a-zA-Z]+)/.exec(this.src.slice(at, at + 40));
       const word = m?.[1] ?? '';
+      // the Unicode half of a {\upr ...}: it is read, and what is in it is not another half to pass over
+      if (word === 'ud' && this.st.upr) { this.st.upr = false; return; }
       if (word === 'fldinst' || (word === 'result' && this.st.dest === 'object')) return;
       // a nested table's row (RTF 1.9.1, Nested Tables): only its end is read
       if (word === 'nesttableprops' && this.st.dest === 'text') { this.st.dest = 'nestprops'; return; }
@@ -1912,6 +1918,8 @@ class RtfReader {
         st.dest = 'text';
         return;
       }
+      // the same text twice, in the file's own letters and in Unicode (RTF 1.9.1, Unicode RTF): the Unicode one is read (groupOpened)
+      case 'upr': st.upr = true; return;
       case 'titlepg': this.sec.titlePg = n !== 0; return;
       case 'facingp': this.facing = n !== 0; return;
       case 'pgnstarts': this.sec.pgnStart = n ?? 1; return;
@@ -4414,8 +4422,9 @@ class RtfWriter {
     // (a first page's empty header still goes in: it is a first page without one)
     const put = async (word: string, b: HfBody | null, always = false) => { if (b || always) groups.push(`{\\${word} ${await this.hfBody(b ?? { runs: [{ text: '' }] })}}`); };
     // (a section without Different Odd & Even Pages in a document where another has it: its own on even pages too, or the
-    // even ones of the section before would show there, as docx-write has it)
-    const sameEven = own && !firstOnly && !hf.oddEven && this.facing;
+    // even ones of the section before would show there, as docx-write has it; the first section's too, which would
+    // otherwise come back with an empty even page header)
+    const sameEven = !firstOnly && !hf.oddEven && this.facing;
     if (!firstOnly) for (const kind of ['header', 'footer'] as const) await put(hf.oddEven || sameEven ? `${kind}r` : kind, bodyOf(kind), own);
     let titlepg = false;
     if (hf.firstPage) {
