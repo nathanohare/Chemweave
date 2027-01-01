@@ -5,6 +5,7 @@
 // ranked again, as the order often changes.
 
 import type { Conformer, Model3d } from './model3d-build';
+import { elementNumber } from './elements';
 import { formsMoved, withPopulations } from './conformer-rank';
 import { chargeAndMultiplicity, lowestMultiplicity, xyzFile } from './qm-input';
 
@@ -53,6 +54,9 @@ export function xtbMultiplicity(m: Model3d, typed: string): { multiplicity: numb
 /** What runs xtb on one conformer (the desktop app's xtb_run). */
 export type XtbRunner = (job: { exe: string; xyz: string; charge: number; uhf: number; solvent: string | null; opt: boolean }) => Promise<{ xyz: string; energy: number }>;
 
+/** Whether an XYZ line's first word, a symbol in any case or an atomic number, is this element. */
+const sameElement = (word: string, z: number): boolean => (/^\d+$/.test(word) ? Number(word) === z : elementNumber(word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()) === z);
+
 /** Positions (OpenChemLib's frame: y and z turned) from an XYZ file xtb wrote, or null if its atoms don't match. */
 export function readXyz(text: string, m: Model3d): number[] | null {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
@@ -61,7 +65,7 @@ export function readXyz(text: string, m: Model3d): number[] | null {
   const out: number[] = [];
   for (let i = 0; i < n; i++) {
     const w = (lines[2 + i] ?? '').trim().split(/\s+/);
-    if (w.length < 4) return null;
+    if (w.length < 4 || !sameElement(w[0], m.atoms[i].z)) return null;
     const [x, y, z] = [parseFloat(w[1]), parseFloat(w[2]), parseFloat(w[3])];
     if (![x, y, z].every(Number.isFinite)) return null;
     out.push(x, -y, -z);

@@ -7,7 +7,7 @@
 import { trimEndChars } from '../text/space-runs';
 import { readCif, type CifBlock } from '../chem/cif';
 import { CrystalError, crystalTable, grow, MAX_ATOMS, structureFromCif, type M3 } from '../chem/crystal';
-import { bestRotation, crystalShapes, defaultView, shapesBounds, specAtoms, type CrystalSpec, type LabelPlace, type XView } from '../design/xray';
+import { bestRotation, crystalShapes, defaultView, shapesBounds, specAtoms, type CrystalSpec, type LabelPlace, type XAtom, type XView } from '../design/xray';
 import type { Json } from './project';
 
 /** A new drawing's width when the section has no view stored yet: about 12 cm (SI Assistant's). */
@@ -151,12 +151,38 @@ export function xrayCompound(data: Json, exists: (id: string) => boolean): strin
 /** How a caption names each way of drawing the molecule other than thermal ellipsoids. */
 const STYLE_WORDS: Partial<Record<XView['style'], string>> = { ball: 'ball-and-stick model', stick: 'stick model', fill: 'space-filling model', wire: 'wireframe model' };
 
+/** The heavy atoms of the solvents that crystals usually hold (a file often leaves out their hydrogens): water, methanol, dichloromethane, toluene… */
+const SOLVENT_ATOMS: ReadonlySet<string> = new Set(['O', 'CO', 'C2O', 'C3O', 'C4O', 'C5O', 'C4O2', 'C2F3O', 'C3F6O', 'CCl2', 'CCl3', 'CCl4', 'C2Cl2', 'C6Cl', 'C6Cl2', 'C6F', 'C7F3',
+  'C2N', 'C3N', 'C5N', 'C3NO', 'C4NO', 'C5NO', 'CNO2', 'C2OS', 'CS2', 'C5', 'C6', 'C7', 'C8', 'C9']);
+
+/** Whether a molecule has a solvent's atoms (true where its atoms aren't given). */
+function isSolvent(atoms: readonly XAtom[]): boolean {
+  if (!atoms.length) return true;
+  const n = new Map<string, number>();
+  // (a molecule in two places has the atoms of one of them)
+  const parts = [...new Set(atoms.flatMap((a) => (a.part ? [a.part] : [])))].sort();
+  for (const a of atoms) if (a.el !== 'H' && a.el !== 'D' && (!a.part || a.part === parts[0])) n.set(a.el, (n.get(a.el) ?? 0) + 1);
+  const key = [...n].sort(([p], [q]) => (p === 'C' ? -1 : q === 'C' ? 1 : p < q ? -1 : 1)).map(([el, k]) => el + (k > 1 ? k : '')).join('');
+  return SOLVENT_ATOMS.has(key);
+}
+
+/** The hidden disorder parts as a caption says them: minor only where their sites are the less occupied ones. */
+function hiddenDisorder(view: XView, atoms: readonly XAtom[]): string {
+  const several = view.hiddenParts.length > 1;
+  const mean = (p: string): number => { const of = atoms.filter((a) => a.part === p && a.occ !== undefined && !view.hiddenMolecules.includes(a.mol)); return of.reduce((t, a) => t + a.occ!, 0) / of.length; };
+  // (NaN where no occupancy is known: not minor)
+  const shown = [...new Set(atoms.flatMap((a) => (a.part && !view.hiddenParts.includes(a.part) ? [a.part] : [])))].map(mean).filter((x) => x > 0);
+  const minor = !atoms.length || view.hiddenParts.every((p) => mean(p) < 0.5 && (!shown.length || shown.some((x) => x > mean(p))));
+  if (minor) return several ? 'the minor disorder components' : 'the minor disorder component';
+  return several ? 'some disorder components' : 'one disorder component';
+}
+
 /** "Molecular structure of @{c-…} (thermal ellipsoids at 50% probability; …). CCDC 2345678." in stored text, from how it is drawn. */
-export function xrayAutoCaption(view: XView, ref: string, ccdc: string): string {
+export function xrayAutoCaption(view: XView, ref: string, ccdc: string, atoms: readonly XAtom[] = []): string {
   const notes = [view.style === 'ortep' ? `thermal ellipsoids at ${view.probability}% probability` : STYLE_WORDS[view.style] ?? 'ball-and-stick model'];
   if (!view.hydrogens) notes.push('hydrogen atoms omitted for clarity');
-  if (view.hiddenMolecules.length) notes.push('solvent molecules omitted for clarity');
-  if (view.hiddenParts.length) notes.push('the minor disorder component omitted for clarity');
+  if (view.hiddenMolecules.length) notes.push(`${view.hiddenMolecules.every((m) => isSolvent(atoms.filter((a) => a.mol === m))) ? 'solvent molecules' : 'other molecules or ions'} omitted for clarity`);
+  if (view.hiddenParts.length) notes.push(`${hiddenDisorder(view, atoms)} omitted for clarity`);
   let text = `${ref ? `Molecular structure of ${ref}` : 'Molecular structure'} (${notes.join('; ')}).`;
   if (ccdc) text += ` CCDC ${ccdc}.`;
   return text;

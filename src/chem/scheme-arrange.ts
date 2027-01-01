@@ -896,7 +896,7 @@ class Layout {
    */
   private arcStep(l: Link, cen: Vec, R: number, s: number, e: number, reagentArrows: boolean, own?: { tail: Vec; head: Vec }, crowded = false): void {
     const bond = this.bond;
-    const radial = (it: Item, a: number) => { const d = fromAngle(a, 1); return Math.abs(d.x) * width(it.box) / 2 + Math.abs(d.y) * height(it.box) / 2; };
+    const radial = (it: { box: Rect }, a: number) => { const d = fromAngle(a, 1); return Math.abs(d.x) * width(it.box) / 2 + Math.abs(d.y) * height(it.box) / 2; };
     const tail = own?.tail ?? add(cen, fromAngle(s, R)), head = own?.head ?? add(cen, fromAngle(e, R));
     const mid = add(cen, fromAngle((s + e) / 2, R));
     const sweep = sweepThrough(tail, head, mid);
@@ -908,13 +908,13 @@ class Layout {
     const out = (its: Item[], a: number, inward: boolean, from = spacing(bond).conditions * 2) => {
       const rad = fromAngle(a, 1);
       let dist0 = inward ? -from : from;
-      for (const it of its) {
+      for (const it of this.lines(its)) {
         const ext = radial(it, a);
         let c = add(cen, mul(rad, R + dist0 + (inward ? -ext : ext)));
         // (a wide name beside a slanting stretch of the circle: further in, until its corners are clear of the arc too)
         const far = () => Math.hypot(Math.abs(c.x - cen.x) + width(it.box) / 2, Math.abs(c.y - cen.y) + height(it.box) / 2);
         if (inward) for (let t = 0; t < 40 && far() > R - from && dot(sub(c, cen), rad) > 0; t++) { c = sub(c, mul(rad, 0.1 * bond)); dist0 -= 0.1 * bond; }
-        this.putText(it, sub(c, centre(it.box)));
+        for (const x of it.its) this.putText(x, sub(c, centre(it.box)));
         dist0 += (inward ? -1 : 1) * (2 * ext + spacing(bond).stack);
       }
       return Math.abs(dist0);
@@ -923,7 +923,7 @@ class Layout {
     if (crowded && l.above.length + l.below.length > 0) {
       // no room outside: what comes in and goes out is written inside under the step's name, the
       // lines one below the other as one block just in from the arc
-      const its = [...l.inside, ...l.above, ...l.below], gapY = spacing(bond).stack;
+      const its = this.lines([...l.inside, ...l.above, ...l.below]), gapY = spacing(bond).stack;
       const bw = Math.max(...its.map((it) => width(it.box))), bh = its.reduce((h, it) => h + height(it.box), 0) + gapY * (its.length - 1);
       const rad = fromAngle(amid, 1);
       let c = add(cen, mul(rad, R - spacing(bond).conditions * 2 - (Math.abs(rad.x) * bw + Math.abs(rad.y) * bh) / 2));
@@ -933,7 +933,7 @@ class Layout {
       for (let tries = 0; tries < 16 && hits(c); tries++) c = sub(c, mul(rad, 0.25 * bond));
       let y = c.y - bh / 2;
       for (const it of its) {
-        this.putText(it, sub({ x: c.x, y: y + height(it.box) / 2 }, centre(it.box)));
+        for (const x of it.its) this.putText(x, sub({ x: c.x, y: y + height(it.box) / 2 }, centre(it.box)));
         y += height(it.box) + gapY;
       }
       return;

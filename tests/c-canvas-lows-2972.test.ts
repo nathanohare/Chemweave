@@ -91,6 +91,8 @@ describe('a label whose bond joins a later atom of it', () => {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function editor(doc: Doc): { ed: Editor; p: any } {
+  // (no painting: a frame asked for here would come after the test, when its canvas is gone)
+  window.requestAnimationFrame = () => 0;
   const scene = document.createElement('canvas'), overlay = document.createElement('canvas'), host = document.createElement('div');
   host.append(scene, overlay);
   document.body.append(host);

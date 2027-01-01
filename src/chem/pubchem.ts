@@ -202,7 +202,9 @@ export function readHazards(view: unknown): Hazards {
       if (w === 'Danger' || (w === 'Warning' && out.signal !== 'Danger')) out.signal = w;
     } else if (i.Name === 'GHS Hazard Statements') {
       for (const s of strings) {
-        const m = /^(H\d{3}[A-Za-z]*(?:\+H\d{3}[A-Za-z]*)*)\s*(?:\([^)]*\))?\s*:?\s*(.*)$/.exec(s.String?.trim() ?? '');
+        // (statements for two or three routes together, however the source spaces them: H300+H310, H300 + H310)
+        const said = (s.String?.trim() ?? '').replace(/^H\d{3}[A-Za-z]{0,3}(?: {0,9}\+ {0,9}H\d{3}[A-Za-z]{0,3}){1,4}/, (c) => c.replaceAll(' ', ''));
+        const m = /^(H\d{3}[A-Za-z]*(?:\+H\d{3}[A-Za-z]*)*)\s*(?:\([^)]*\))?\s*:?\s*(.*)$/.exec(said);
         if (!m || out.statements.some((x) => x.code === m[1])) continue;
         // drop PubChem's notes on the end: "[Warning Acute toxicity, oral]"
         out.statements.push({ code: m[1], text: m[2].replace(/\s*\[[^\]]*\]\s*$/, '').trim() });
