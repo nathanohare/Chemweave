@@ -29,7 +29,8 @@ export function decimalPoints(text: string): string {
   if (!/\d,\d/.test(text)) return text;
   const point = (_: string, before: string, int: string, dec: string): string => `${before}${int}.${dec}`;
   const units = (t: string, percents: boolean): string => t.replace(BEFORE_UNIT, (all: string, before: string, int: string, dec: string, percent: string | undefined, at: number) =>
-    (NOT_OWN.test(t.slice(Math.max(0, at - 110), at + before.length)) || (dec.length === 3 ? int !== '0' : dec.length === 2 && percent && !percents) ? all : point(all, before, int, dec)));
+    // (after a ratio, "95 : 5,1 mL/min", the comma may part two values)
+    (/\d\s?[:/]\s$/.test(t.slice(Math.max(0, at - 6), at + before.length)) || NOT_OWN.test(t.slice(Math.max(0, at - 110), at + before.length)) || (dec.length === 3 ? int !== '0' : dec.length === 2 && percent && !percents) ? all : point(all, before, int, dec)));
   const start = text.search(ANALYSIS), plain = start < 0 ? text : text.slice(0, start) + text.slice(start).replace(ELEMENT, point);
   const once = units(exactMasses(plain).replace(RETENTION_FACTOR, point).replace(MELTING, (m) => m.replace(/,/g, '.')), false);
   return once === text ? text : units(once, true);
