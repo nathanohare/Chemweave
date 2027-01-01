@@ -24,6 +24,9 @@ describe('a peptide’s sequence', () => {
   it('has its ends read however the 2 of NH2, the spaces and a period after it are written', () => {
     expect(named('Ac-Phe-Phe-NH₂')).toBe('Ac-Phe-Phe-NH2');
     expect(['Ac-DEVD-NH2.', 'Ac-DEVD  -  NH2', 'Ac  -  DEVD-NH₂ ;'].map(named)).toEqual(Array(3).fill('Ac-Asp-Glu-Val-Asp-NH2'));
+    // (the free amine and acid written as their groups)
+    expect(['H2N-FF-NH2', 'H₂N-FF-NH₂', 'NH2-FF-OH', 'H2N-FF', 'H2N-FF-COOH', 'FF-CO2H', 'H2N-Phe-Phe-COOH'].map(named)).toEqual([
+      'H-Phe-Phe-NH2', 'H-Phe-Phe-NH2', ...Array(5).fill('H-Phe-Phe-OH')]);
     for (const end of ['NHCH3', 'NHMe', 'NHCH₃.', 'CONH2']) for (const front of ['Ac-', '']) expect(named(`${front}DEVD-${end}`), front + end).toContain('after the hyphen is not an end');
     expect(['ACD-NHK', 'A1-C2-D3'].map(named)).toEqual(['H-Ala-Cys-Asp-Asn-His-Lys-OH', 'H-Ala-Cys-Asp-OH']);
   });

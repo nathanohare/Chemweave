@@ -59,7 +59,7 @@ const NOT_DRAWN: Record<string, string> = {
  * copied from a FASTA file, whose > header line is skipped; a second record is refused). With `lowercaseD`, a small letter
  * is the D-amino acid (AaA is L-Ala, D-Ala, L-Ala). Its ends may be written too (Ac-DEVD-NH2). Three-letter codes are joined by hyphens,
  * spaces or commas, each one may start with D- or L-, and the ends may name a protecting group or end
- * group (H-, Ac-, Boc-, Fmoc-, Cbz- or Z-, Bz-; -OH, -NH2, -OMe, -OEt, -OtBu, -OBn).
+ * group (H- or H2N-, Ac-, Boc-, Fmoc-, Cbz- or Z-, Bz-; -OH or -COOH, -NH2, -OMe, -OEt, -OtBu, -OBn).
  */
 export function parsePeptide(text: string, lowercaseD = true): ParsedPeptide {
   // (each > header line starts another FASTA record: two records are two chains, not one)
@@ -118,16 +118,16 @@ const codesApart = (w: string): string => {
 /**
  * The ends written on a one-letter sequence, Ac-DEVD-NH2, taken off it. An end is written as in a three-letter one, capitals
  * too, with a hyphen: the O of -OH and the 2 of -NH2 stand for no residue. H- and Z- are one only when the other end is
- * written as well: H-GK may be a histidine before a gap.
+ * written as well: H-GK may be a histidine before a gap. The free ends may be written as their groups, H2N-DEVD-COOH.
  */
 function oneLetterEnds(body: string): { rest: string; nTerm?: NTerminus; cTerm?: CTerminus } {
-  const c = /^(.*[A-Za-z])\s{0,9}[-\u2010-\u2015\u2212\uFF0D]\s{0,9}(OH|NH2|OMe|OEt|OtBu|OBn|OBzl)[\s.,;]*$/s.exec(body), left = c ? c[1] : body;
-  const n = (c ? /^(Ac|Boc|Fmoc|Cbz|Bz|H|Z)\s{0,9}[-\u2010-\u2015\u2212\uFF0D]\s{0,9}(?=[A-Za-z])/ : /^(Ac|Boc|Fmoc|Cbz|Bz)\s{0,9}[-\u2010-\u2015\u2212\uFF0D]\s{0,9}(?=[A-Za-z])/).exec(left);
+  const c = /^(.*[A-Za-z])\s{0,9}[-\u2010-\u2015\u2212\uFF0D]\s{0,9}(OH|CO2H|COOH|NH2|OMe|OEt|OtBu|OBn|OBzl)[\s.,;]*$/s.exec(body), left = c ? c[1] : body;
+  const n = (c ? /^(Ac|Boc|Fmoc|Cbz|Bz|H2N|NH2|H|Z)\s{0,9}[-\u2010-\u2015\u2212\uFF0D]\s{0,9}(?=[A-Za-z])/ : /^(Ac|Boc|Fmoc|Cbz|Bz|H2N|NH2)\s{0,9}[-\u2010-\u2015\u2212\uFF0D]\s{0,9}(?=[A-Za-z])/).exec(left);
   return { rest: n ? left.slice(n[0].length) : left, ...(n ? { nTerm: N_WORDS[n[1].toLowerCase()] } : {}), ...(c ? { cTerm: C_WORDS[c[2].toLowerCase()] } : {}) };
 }
 
-const N_WORDS: Record<string, NTerminus> = { h: 'H', ac: 'Ac', boc: 'Boc', fmoc: 'Fmoc', cbz: 'Cbz', z: 'Cbz', bz: 'Bz' };
-const C_WORDS: Record<string, CTerminus> = { oh: 'OH', nh2: 'NH2', ome: 'OMe', oet: 'OEt', otbu: 'OtBu', obn: 'OBn', obzl: 'OBn' };
+const N_WORDS: Record<string, NTerminus> = { h: 'H', h2n: 'H', nh2: 'H', ac: 'Ac', boc: 'Boc', fmoc: 'Fmoc', cbz: 'Cbz', z: 'Cbz', bz: 'Bz' };
+const C_WORDS: Record<string, CTerminus> = { oh: 'OH', cooh: 'OH', co2h: 'OH', nh2: 'NH2', ome: 'OMe', oet: 'OEt', otbu: 'OtBu', obn: 'OBn', obzl: 'OBn' };
 
 /**
  * The words of a three-letter sequence (D-Ala kept as one word, D~Ala), or null when the text
