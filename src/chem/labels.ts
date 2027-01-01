@@ -1322,16 +1322,21 @@ function graphPrint(g: MiniGraph | null): string | null {
 
 /**
  * A typed label respelled so that the atom joining it to the structure is written first: OMe for MeO,
- * CN for NC, OCH3 for CH3O (or H3CO), OAc for AcO, CO2Me for MeO2C. A label is laid out from its first
- * token, which is the one its bond meets, so a label written to end at its joining atom meets the bond
- * at its far end instead. Null where the label already starts at that atom, where its tokens can't be
- * reordered with certainty (text that is not a formula, brackets, hyphens, a charge or a mass number
- * written in it, hydrogens with no atom of their own before the joining one, as in BocHN), or where
- * the new spelling would not read as the same group.
+ * CN for NC, OCH3 for H3CO, NHBoc for BocHN, CO2Me for MeO2C, OH for HO. A label is laid out from its
+ * first token, which is the one its bond meets, so a label written to end at its joining atom meets
+ * the bond at its far end instead. The joining atom is the one the label reader joins by, not the
+ * atom's own element, which a typed label takes from its first token. Null where the label is read
+ * from its first token already, where its tokens can't be reordered with certainty (text that is not
+ * a formula, brackets, hyphens, a charge or a mass number written in it, a joining atom written
+ * anywhere but last), where the new spelling would start with the symbol of another element (NiPr2
+ * for iPr2N reads as nickel), or where it would not read as the same group.
  */
-export function labelFromJoiningAtom(label: string, z: number): string | null {
+export function labelFromJoiningAtom(label: string): string | null {
   const t = label.trim();
   if (!t || t.length > 40 || !/^[A-Za-z][A-Za-z\d]*$/.test(t)) return null;
+  const was = labelGraph(t, 1);
+  const z = was?.atoms[0]?.z;
+  if (!z) return null;
   const tokens = shownTokens(t);
   const j = tokens.length > 1 ? isotopeToken(t, tokens, z) : 0;
   // (only a label written to end at its joining atom: any other is laid out from that atom already)
@@ -1340,26 +1345,30 @@ export function labelFromJoiningAtom(label: string, z: number): string | null {
   const join = tokens[j];
   if (join.kind !== 'el' || join.count > 1) return null;
   const isH = (x: Token) => x.kind === 'el' && x.text === 'H';
+  // (hydrogens are written on one atom of an element that can have them: the H3 of CH3O or H3CO is the
+  // carbon's, while those beside an abbreviation or a pair of halogens, the H of BocHN or Cl2HC, are the
+  // joining atom's)
+  const takesH = (x: Token) => x.kind === 'el' && hasImplicitH(elementNumber(x.text) ?? 0);
   const units: { el: Token; hs: Token[] }[] = [];
   let waiting: Token[] = [];
+  const last = () => units[units.length - 1];
   for (const x of tokens.slice(0, j)) {
-    // (hydrogens written after an element are that element's, the H3 of CH3O; after an abbreviation, which
-    // takes none, they are the joining atom's own, the H of BocHN)
-    if (isH(x)) { if (units.length && units[units.length - 1].el.kind === 'el' && !waiting.length) units[units.length - 1].hs.push(x); else waiting.push(x); continue; }
-    // (and hydrogens written before an element are that element's too, the H3 of H3CO)
-    units.push({ el: x, hs: waiting });
-    waiting = [];
+    if (isH(x)) { if (units.length && takesH(last().el) && last().el.count === 1 && !waiting.length) last().hs.push(x); else waiting.push(x); continue; }
+    if (waiting.length && takesH(x)) { units.push({ el: x, hs: waiting }); waiting = []; continue; }
+    units.push({ el: x, hs: [] });
   }
-  if (!units.length && !waiting.length) return null;
   const count = (x: Token) => (x.count > 1 ? String(x.count) : '');
   const hs = (list: Token[]) => list.map((h) => `H${count(h)}`).join('');
   const written = units.reverse().map((u) => u.el.text + count(u.el) + hs(u.hs)).join('');
-  // (the joining atom's own hydrogens go straight after it, NHBoc and OH)
+  // (the joining atom's own hydrogens go straight after it, NHBoc, CHCl2 and OH)
   const out = join.text + hs(waiting) + written;
   if (out === t) return null;
+  // (a spelling whose first two letters are another element's symbol is not written: NiPr2, CoMe)
+  const two = elementNumber(out.slice(0, 2));
+  if (two !== null && two !== undefined && two !== z && join.text.length === 1) return null;
   // (and only where it is read as the group it was, the same atoms joined the same way)
-  const was = graphPrint(labelGraph(t, 1));
-  return was && was === graphPrint(labelGraph(out, 1)) ? out : null;
+  const print = graphPrint(was);
+  return print && print === graphPrint(labelGraph(out, 1)) ? out : null;
 }
 
 /**

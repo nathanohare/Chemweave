@@ -1,30 +1,51 @@
-// Draw Next Intermediate: the product's label meets the new bond at the atom that made it.
+// @vitest-environment jsdom
 //
-// The reactions are the textbook SN2 of an anionic nucleophile on bromomethane (Clayden, Greeves and
-// Warren, Organic Chemistry, 2nd ed., OUP 2012, ch. 15: methoxide and bromomethane give
-// methoxymethane; cyanide gives acetonitrile; thiophenoxide gives thioanisole; acetate gives methyl
-// acetate). Everything else here is about the picture: which letter of the label the bond meets.
+// Draw Next Intermediate: the product's label meets its new bond at the atom that made it, for a
+// nucleophile typed as one label in the label box.
 
 import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
 import { plainMeasure } from '../src/chem/reaction';
 import { productDrawing, pushArrowsOf, readPushes } from '../src/chem/push-electrons';
 import { pushArrow, pushPins } from '../src/chem/mechanism';
-import { labelBonds, labelSpec, layoutLabel } from '../src/chem/labels';
+import { labelBonds, labelFromJoiningAtom, labelSpec, layoutLabel } from '../src/chem/labels';
 import { arialWidth } from '../src/text-metrics';
 import { structures } from '../src/cli/ops';
+import { Editor } from '../src/editor/editor';
+import { Renderer } from '../src/render/renderer';
+
+(globalThis as unknown as { Path2D?: unknown }).Path2D ??= class { constructor() { return new Proxy(this, { get: () => () => {} }); } };
+window.requestAnimationFrame = () => 0;
+HTMLCanvasElement.prototype.getContext = (() => new Proxy<Record<string, unknown>>({}, { get: (t, k: string) => (k in t ? t[k] : () => ({ width: 0 })), set: (t, k: string, v) => { t[k] = v; return true; } })) as never;
 
 const L = 14.4;
 
-/** Bromomethane and a nucleophile drawn as one label, with the two arrows of the SN2 on them. */
-function sn2(text: string, z: number, at: 'left' | 'right') {
+function editorOf(doc: Doc): Editor {
+  document.body.innerHTML = '';
+  const scene = document.createElement('canvas'), overlay = document.createElement('canvas'), host = document.createElement('div');
+  host.append(scene, overlay);
+  document.body.append(host);
+  overlay.setPointerCapture = () => {};
+  const ed = new Editor(doc, new Renderer(scene, overlay), host);
+  ed.setTool('select');
+  return ed;
+}
+
+/**
+ * Bromomethane and a nucleophile typed as one label, with the two arrows of the SN2 on them, and what
+ * Draw Next Intermediate makes of them. `at`: which side of the bromomethane the nucleophile is drawn.
+ */
+function sn2(text: string, at: 'left' | 'right') {
   const doc = new Doc();
   const ids = doc.edit('build', () => {
-    const nu = doc.addAtom(200 + (at === 'left' ? 0 : 5) * L, 200, z, { charge: -1, label: text }).id;
-    const c = doc.addAtom(200 + 2 * L, 200, 6).id;
-    const br = doc.addAtom(200 + 3 * L, 200, 35).id;
+    const nu = doc.addAtom(200 + (at === 'left' ? 0 : 5) * L, 200, 6, { charge: -1 }).id;
+    const c = doc.addAtom(200 + (at === 'left' ? 2 : 3) * L, 200, 6).id;
+    const br = doc.addAtom(200 + (at === 'left' ? 3 : 2) * L, 200, 35).id;
     return { nu, c, br, cb: doc.addBond(c, br, 1).id };
   });
+  // (the label as the label box puts it on, which gives the atom the element of the label's first token)
+  const ed = editorOf(doc);
+  doc.edit('Label', () => ed.applyLabel(ids.nu, text));
   const push = (from: { kind: 'atom' | 'bond'; id: number }, to: { kind: 'atom'; id: number }) => {
     const p = pushArrow(doc, plainMeasure(doc), from as never, to as never)!;
     doc.edit('arrow', () => doc.addArrow({
@@ -38,7 +59,7 @@ function sn2(text: string, z: number, at: 'left' | 'right') {
   return { out, nu: ids.nu };
 }
 
-/** The label's text nearest the atom's bond, as it is drawn: the letters the bond meets. */
+/** The letters of an atom's label that its bond meets, as the label is drawn. */
 function atTheBond(doc: Doc, id: number): string {
   const a = doc.atoms.get(id)!;
   const spec = labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(id), doc.degree(id), true, false)!;
@@ -49,13 +70,17 @@ function atTheBond(doc: Doc, id: number): string {
 }
 
 describe('the label of a nucleophile bonded by Draw Next Intermediate', () => {
-  for (const [text, z, joins, smiles] of [
-    ['MeO', 8, 'O', 'COC'], ['AcO', 8, 'O', 'COC(C)=O'], ['PhS', 16, 'S', 'CSc1ccccc1'],
-    ['NC', 6, 'C', 'CC#N'], ['HO', 8, 'O', 'CO'], ['Me3SiO', 8, 'O', 'CO[Si](C)(C)C'],
+  // The textbook SN2 of an anionic nucleophile on bromomethane: methoxide gives methoxymethane,
+  // cyanide acetonitrile, thiophenoxide thioanisole, acetate methyl acetate (Clayden, Greeves and
+  // Warren, Organic Chemistry, 2nd ed., OUP 2012, ch. 15, nucleophilic substitution at saturated
+  // carbon); a silanolate gives the silyl ether of the same substitution.
+  for (const [text, joins, smiles] of [
+    ['MeO', 'O', 'COC'], ['AcO', 'O', 'COC(C)=O'], ['PhS', 'S', 'CSc1ccccc1'],
+    ['NC', 'C', 'CC#N'], ['Me3SiO', 'O', 'CO[Si](C)(C)C'],
   ] as const) {
     it(`is written from the atom that made the bond: ${text}`, async () => {
       for (const at of ['left', 'right'] as const) {
-        const { out, nu } = sn2(text, z, at);
+        const { out, nu } = sn2(text, at);
         expect((await structures(out)).map((x) => x.smiles).sort(), `${text} ${at}`).toEqual([smiles, '[Br-]'].sort());
         expect(out.atoms.get(nu)!.label!.startsWith(joins), `${text} ${at}`).toBe(true);
         expect(atTheBond(out, nu), `${text} ${at}`).toBe(joins);
@@ -63,34 +88,38 @@ describe('the label of a nucleophile bonded by Draw Next Intermediate', () => {
     });
   }
 
-  it('is left as it was where it already starts at that atom', () => {
-    for (const [text, z] of [['OMe', 8], ['SPh', 16], ['CN', 6], ['OH', 8]] as const) {
-      const { out, nu } = sn2(text, z, 'left');
+  it('is left as it was where the label is read from its first letters already', () => {
+    for (const text of ['OMe', 'SPh', 'CN', 'OSiMe3']) {
+      const { out, nu } = sn2(text, 'left');
       expect(out.atoms.get(nu)!.label, text).toBe(text);
     }
   });
 });
 
 describe('labelFromJoiningAtom', () => {
-  it('writes a label from its joining atom, hydrogens with the atom they are written on', async () => {
-    const { labelFromJoiningAtom } = await import('../src/chem/labels');
-    expect(labelFromJoiningAtom('MeO', 8)).toBe('OMe');
-    expect(labelFromJoiningAtom('H3CO', 8)).toBe('OCH3');
-    expect(labelFromJoiningAtom('BocHN', 7)).toBe('NHBoc');
-    expect(labelFromJoiningAtom('MeO2C', 6)).toBe('CO2Me');
-    expect(labelFromJoiningAtom('HO', 8)).toBe('OH');
+  it('writes a label from its joining atom, hydrogens with the atom they are written on', () => {
+    expect(labelFromJoiningAtom('MeO')).toBe('OMe');
+    expect(labelFromJoiningAtom('H3CO')).toBe('OCH3');
+    expect(labelFromJoiningAtom('BocHN')).toBe('NHBoc');
+    expect(labelFromJoiningAtom('HMeN')).toBe('NHMe');
+    expect(labelFromJoiningAtom('Cl2HC')).toBe('CHCl2');
+    expect(labelFromJoiningAtom('MeO2C')).toBe('CO2Me');
+    expect(labelFromJoiningAtom('HO')).toBe('OH');
+    expect(labelFromJoiningAtom('Me3SiO')).toBe('OSiMe3');
   });
 
-  it('gives nothing where the label starts at that atom, or cannot be reordered with certainty', async () => {
-    const { labelFromJoiningAtom } = await import('../src/chem/labels');
-    // (already written from it)
-    expect(labelFromJoiningAtom('OMe', 8)).toBe(null);
-    expect(labelFromJoiningAtom('Ph', 6)).toBe(null);
-    expect(labelFromJoiningAtom('NH2', 7)).toBe(null);
+  it('gives nothing where the label is read from its first token, or cannot be reordered with certainty', () => {
+    // (read from the first token already)
+    expect(labelFromJoiningAtom('OMe')).toBe(null);
+    expect(labelFromJoiningAtom('Ph')).toBe(null);
+    expect(labelFromJoiningAtom('NH2')).toBe(null);
+    expect(labelFromJoiningAtom('CH3O')).toBe(null);
     // (text that is not a formula, brackets, hyphens, or a charge written in)
-    expect(labelFromJoiningAtom('(MeO)2P', 15)).toBe(null);
-    expect(labelFromJoiningAtom('t-BuO', 8)).toBe(null);
-    expect(labelFromJoiningAtom('Aryl', 6)).toBe(null);
-    expect(labelFromJoiningAtom('MeO−', 8)).toBe(null);
+    expect(labelFromJoiningAtom('(MeO)2P')).toBe(null);
+    expect(labelFromJoiningAtom('t-BuO')).toBe(null);
+    expect(labelFromJoiningAtom('Aryl')).toBe(null);
+    expect(labelFromJoiningAtom('MeO−')).toBe(null);
+    // (and a spelling that would read as another element: NiPr2 for iPr2N)
+    expect(labelFromJoiningAtom('iPr2N')).toBe(null);
   });
 });

@@ -1051,18 +1051,6 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
   }
   if (blockedRing) return null;
 
-  // The label of a reagent that was drawn as a label of its own and has just been bonded is written from
-  // the atom that made the bond, as a label meets its bond at its first atom: methoxide typed MeO gives
-  // OMe–CH3 (drawn MeO–CH3 where the bond is at its right), never the methyl at the bond.
-  out.bulk(() => {
-    for (const id of new Set(formed.flat())) {
-      const a = out.atoms.get(id);
-      if (!a?.label || a.group || doc.degree(id) > 0) continue;
-      const spelled = labelFromJoiningAtom(a.label, a.z);
-      if (spelled) out.updateAtom(id, { label: spelled });
-    }
-  });
-
   // what the usual chemistry warnings say about the changed atoms that have labels
   for (const id of touched) {
     const a = out.atoms.get(id);
@@ -1072,6 +1060,20 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
     const w = atomWarnings(out, a).find(isTooMany);
     if (w && !reading.issues.some((i) => i.atoms.includes(id))) reading.issues.push({ level: 'error', text: w, arrows: reading.steps.filter((s) => endAtoms(doc, s.from).includes(id) || endAtoms(doc, s.to).includes(id)).map((s) => s.arrow), atoms: [id], bonds: [] });
   }
+
+  // The label of a reagent drawn as a label of its own that has just been bonded is written from the atom
+  // that made the bond, as a label meets its bond at its first atom: a methoxide typed MeO gives OMe, drawn
+  // MeO– with its oxygen at the bond, never the methyl there. (After the warnings above, which are about
+  // the label the person typed; not for a label whose letters carry marks of their own, which are kept by
+  // their place in the text.)
+  out.bulk(() => {
+    for (const id of new Set(formed.flat())) {
+      const a = out.atoms.get(id);
+      if (!a?.label || a.group || a.labelMarks || doc.degree(id) > 0) continue;
+      const spelled = labelFromJoiningAtom(a.label);
+      if (spelled) out.updateAtom(id, { label: spelled });
+    }
+  });
   return out;
 }
 
