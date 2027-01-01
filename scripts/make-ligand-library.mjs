@@ -1530,8 +1530,20 @@ console.log(`Wrote ${ligands.length} ligands (${templates.length} drawings) to $
       atoms: f.atoms.map(([x, y]) => ({ x, y })), metal: f.attach,
       bonds: f.bonds.map(([a, b, order, display]) => ({ a, b, order, stereo: display ? 1 : 0 })),
     };
-    const n = overlaps(t);
-    if (!n) continue;
+    // (one donor goes where the label was, one bond length from the metal: expandLigand)
+    const donors = f.hapto ? [] : neighbours(t, f.attach);
+    if (donors.length === 1) {
+      const M = t.atoms[f.attach], D = t.atoms[donors[0]], l = Math.hypot(M.x - D.x, M.y - D.y);
+      M.x = D.x + (M.x - D.x) / l; M.y = D.y + (M.y - D.y) / l;
+      [f.atoms[f.attach][0], f.atoms[f.attach][1]] = [r3(M.x), r3(M.y)];
+      // (with a place for the ligand across the metal, its bond held still as a wedge is)
+      t.atoms.push({ x: 2 * M.x - D.x, y: 2 * M.y - D.y });
+      t.bonds.push({ a: f.attach, b: t.atoms.length - 1, order: 1, stereo: 1 });
+    }
+    const n = overlaps(t), from = (i) => Math.atan2(t.atoms[i].y - t.atoms[donors[0]].y, t.atoms[i].x - t.atoms[donors[0]].x);
+    // (nor the metal close beside another bond of its one donor: RuPhos's lay along a cyclohexyl's)
+    const beside = donors.length === 1 && neighbours(t, donors[0]).some((i) => i !== f.attach && Math.cos(from(i) - from(f.attach)) > Math.cos((45 * Math.PI) / 180));
+    if (!n && !beside) continue;
     const key = stereoKey(f), was = f.atoms.map((a) => [a[0], a[1]]);
     openOut(t);
     f.atoms.forEach((a, i) => { a[0] = r3(t.atoms[i].x); a[1] = r3(t.atoms[i].y); });

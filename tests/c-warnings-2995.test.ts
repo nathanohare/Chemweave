@@ -1,3 +1,5 @@
+// @vitest-environment jsdom
+//
 // What was left of the one warning system (coordinators #2995).
 import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -6,6 +8,9 @@ import FULL from '../src/chem/ligand-library-full.json';
 import type { Template } from '../src/chem/templates';
 import { StructureChecks } from '../src/chem/warnings';
 import { fixWarning, ignoreWarnings } from '../src/warnings/drawing';
+import { expandLigand, loadFullLigands } from '../src/chem/expand';
+import { readCdxml } from '../src/io/cdxml';
+import { writeCdxml } from '../src/io/cdxml-write';
 import { countElectrons } from '../src/chem/electrons';
 import { grammarIssues } from '../src/text/grammar';
 import { changeCase } from '../src/richtext';
@@ -33,6 +38,35 @@ describe('ligands drawn out in full', () => {
       if (checks.list('list').some(({ found }) => found.some((f) => f.type === 'structure.atom-on-atom' || f.type === 'structure.atom-on-bond'))) bad.push(t.id);
     }
     expect(bad).toEqual([]);
+  });
+});
+
+describe('a ligand drawn out on a metal', () => {
+  const placed = async (label: string, angle: number) => {
+    await loadFullLigands();
+    const doc = new Doc(), x = Math.cos(angle) * 14.4, y = Math.sin(angle) * 14.4;
+    let id = 0, pd = 0;
+    doc.edit('Draw', () => {
+      pd = doc.addAtom(0, 0, 46).id;
+      id = doc.addAtom(x, y, 6, { label }).id;
+      doc.addBond(pd, id);
+      doc.addBond(pd, doc.addAtom(-x, -y, 17).id);
+    });
+    doc.edit('Expand', () => { expect(expandLigand(doc, id, true)).not.toBeNull(); });
+    const checks = new StructureChecks(doc);
+    checks.update();
+    const p = doc.neighbors(pd).find((a) => a.z === 15)!;
+    return { found: checks.list('list').flatMap(({ found }) => found.filter((f) => f.type === 'structure.atom-on-atom' || f.type === 'structure.atom-on-bond').map((f) => f.text)), at: [p.x - x, p.y - y],
+      // (a bond of the P less than 40° from the one to the metal)
+      pinched: doc.neighbors(p.id).some((a) => a.id !== pd && ((a.x - p.x) * -x + (a.y - p.y) * -y) / (Math.hypot(a.x - p.x, a.y - p.y) * 14.4) > Math.cos(40 * Math.PI / 180)) };
+  };
+  it('with one donor stays clear of the metal and of the ligand across it, its P where the label was', async () => {
+    for (const label of ['JohnPhos', 'tBuDavePhos', 'DavePhos', 'RuPhos', 'XPhos', 'SPhos', 'BrettPhos', 'CPhos']) for (const angle of [0, 0.65, Math.PI / 2, 3]) {
+      const { found, at, pinched } = await placed(label, angle);
+      expect(found, `${label} at ${angle}`).toEqual([]);
+      expect(Math.hypot(at[0], at[1]), label).toBeLessThan(0.51);
+      expect(pinched, `${label} at ${angle}`).toBe(false);
+    }
   });
 });
 
@@ -128,15 +162,16 @@ describe('Electron Count', () => {
   });
 
   /** Fe–C≡N–X, its N with a label or joined to another atom. */
-  const iron = (x: { label?: string; z?: number; display?: BondDisplay }) => {
-    const doc = new Doc();
+  const iron = (x: { label?: string; z?: number; display?: BondDisplay; end?: string }, reopen = false) => {
+    let doc = new Doc();
     let fe = 0;
     doc.edit('Draw', () => {
       fe = doc.addAtom(0, 0, 26).id;
       const c = doc.addAtom(14, 0), n = doc.addAtom(28, 0, 7, x.label ? { label: x.label } : {});
       doc.addBond(fe, c.id); doc.addBond(c.id, n.id, 3);
-      if (x.z) doc.addBond(n.id, doc.addAtom(42, 0, x.z).id, 1, x.display);
+      if (x.z) doc.addBond(n.id, doc.addAtom(42, 0, x.z, x.end ? { label: x.end } : {}).id, 1, x.display);
     });
+    if (reopen) { doc = readCdxml(writeCdxml(doc)).doc; fe = [...doc.atoms.values()].find((a) => a.z === 26)!.id; }
     const r = countElectrons(doc, fe)[0];
     return [r.l, r.x];
   };
@@ -148,5 +183,15 @@ describe('Electron Count', () => {
     for (const z of [5, 29]) expect(iron({ z }), String(z)).toEqual([0, 1]);
     expect(iron({ z: 8, display: 'hydrogen' })).toEqual([0, 1]);
     expect(iron({ z: 19, display: 'ionic' })).toEqual([0, 1]);
+  });
+  it('counts them the same after the file is saved and opened again', () => {
+    // no source needed: the same drawing, before and after
+    for (const reopen of [false, true]) {
+      expect(iron({ label: 'NMe' }, reopen), `NMe ${reopen}`).toEqual([1, 0]);
+      expect(iron({ z: 6, end: 'R' }, reopen), `R ${reopen}`).toEqual([1, 0]);
+      expect(iron({ z: 6, end: 'tBu' }, reopen), `tBu ${reopen}`).toEqual([1, 0]);
+      expect(iron({ z: 29, end: 'CuCl' }, reopen), `CuCl ${reopen}`).toEqual([0, 1]);
+      expect(iron({ z: 5, end: 'BPh3' }, reopen), `BPh3 ${reopen}`).toEqual([0, 1]);
+    }
   });
 });

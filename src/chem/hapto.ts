@@ -10,6 +10,7 @@ import { ringsThroughBond } from './aromatic';
 import { ETA_LIGAND_VALENCE, implicitHydrogens } from './elements';
 import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { labelCharge } from '../label-charge';
+import { atomLabelGraph } from './labels';
 
 /**
  * Whether these atoms, bonded to a metal through their middle, are an allene drawn as such, C=C=C, or
@@ -396,10 +397,13 @@ export function metalCarbonyl(doc: Doc, a: Atom): Atom | null {
  * the usual way to draw one, though its N then has four bonds.
  */
 export function metalIsocyanide(doc: Doc, a: Atom): Atom | null {
-  if (a.z !== 7 || a.charge) return null;
+  if (a.charge || (!a.label && a.z !== 7)) return null;
   for (const id of doc.adj.get(a.id) ?? []) {
     const b = doc.bonds.get(id)!, c = doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1);
-    if (b.order === 3 && c?.z === 6 && !c.label && !c.charge && doc.neighbors(c.id).some((m) => isMetalAtom(m))) return c;
+    if (b.order === 3 && c?.z === 6 && !c.label && !c.charge && doc.neighbors(c.id).some((m) => isMetalAtom(m))) return firstElement(a, 3) === 7 ? c : null;
   }
   return null;
 }
+
+/** The element an atom joins its bonds (`ext` of them) by, its label's first atom where it has one: an atom read from a file is a carbon by its number whatever its label is. */
+export const firstElement = (a: Atom, ext: number): number | undefined => (a.label ? atomLabelGraph(a, ext)?.atoms[0]?.z : a.z);
