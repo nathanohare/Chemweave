@@ -126,7 +126,7 @@ export function editReference(start: Reference, title: string, style: CiteStyle 
     const fill = button('Fill in from Crossref', 'Look this DOI up online and fill in the other boxes', () => void lookupNow());
     const doi = text('doi', 'DOI', '10.1021/…', undefined, fill);
     text('url', 'Web address');
-    text('publisher', 'Publisher', 'for books; a thesis\'s university');
+    text('publisher', 'Publisher', 'for books and reports; a thesis\'s university; a patent\'s number');
     text('note', 'Note', 'anything else to print after it');
     const linkNote = el('p', { className: 'ref-status muted small' });
     form.append(status, linkNote);
