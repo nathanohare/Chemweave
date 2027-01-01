@@ -201,13 +201,14 @@ const NO_COMPOUND = /(?:^|[^A-Za-z])(?:sieves?|zeolites?|methods?|procedures?|pr
 /** Whether a match stands at a text's start or after a full stop, a semicolon or a comma. */
 const startsPart = (m: RegExpExecArray, t: string): boolean => /(?:^|[.;,]\s{0,3})$/.test(t.slice(Math.max(0, m.index - 4), m.index));
 /** What a low-resolution mass spectrum, a UV–vis or Raman spectrum, a purity or a formula and mass pasted from a drawing begins with: no field holds them, and they end the value before them. (νmax with no "IR" before it may be a Raman or UV–vis spectrum's.) */
-const OTHER_DATA = rx('(?:(?:LR|GC|(?:UP|HP)?LC|TOF|ESI|EI|CI|APCI|APPI|FAB|FD|DART|ASAP|MALDI)(?:\\([+\\-−–]\\)|\\+)?[-‐‑–−/\\s]?){0,4}MS(?:[-‐‑–−/](?:ESI|EI|CI|APCI|FAB|MALDI))?(?=\\s*(?:\\(|:|=|,?\\s?m/z|\\[|ES[I+\\-−])|\\s\\d{2,4}(?:\\.\\d{1,4})?\\s?\\()|(?:[Ll]ow[- ]resolution\\s)?[Mm]ass\\sspectrum(?=\\s*[(:])|λ\\s?_?\\{?max\\}?(?=\\s*[(/:=]|\\s+\\d)|UV(?:[-‐‑–−/ ]?[Vv]is(?:ible)?)?(?=\\s*(?:\\(|:|λ))|(?:FT-?)?(?:Raman|RAMAN)(?=\\s*(?:\\(|:|[νṽ]))|(?:Chemical\\sFormula|Exact\\sMass|Molecular\\sWeight)(?=\\s?:)|ν̃?\\s?_?\\{?max\\}?(?=\\s*[(/:=]|\\s+\\d)|(?:(?:(?:UP|HP)?LC|GC|[Cc]hemical)\\s)?[Pp]urity(?=\\s*[(:=]|\\s(?:by|>|\\d))', '',
+const OTHER_DATA = rx('(?:(?:LR|GC|(?:UP|HP)?LC|TOF|ESI|EI|CI|APCI|APPI|FAB|FD|DART|ASAP|MALDI)(?:\\([+\\-−–]\\)|\\+)?[-‐‑–−/\\s]?){0,4}MS(?:[-‐‑–−/](?:ESI|EI|CI|APCI|FAB|MALDI))?(?=\\s*(?:\\(|:|=|,?\\s?m/z|\\[|ES[I+\\-−])|\\s\\d{2,4}(?:\\.\\d{1,4})?(?:\\s?[(\\[]|,\\s?\\d))|(?:[Ll]ow[- ]resolution\\s)?[Mm]ass\\sspectrum(?=\\s*[(:])|λ\\s?_?\\{?max\\}?(?=\\s*[(/:=]|\\s+\\d)|UV(?:[-‐‑–−/ ]?[Vv]is(?:ible)?)?(?=\\s*(?:\\(|:|[λνṽ]))|(?:FT-?)?(?:Raman|RAMAN)(?=\\s*(?:\\(|:|[νṽ]))|(?:Chemical\\sFormula|Exact\\sMass|Molecular\\sWeight)(?=\\s?:)|ν̃?\\s?_?\\{?max\\}?(?=\\s*[(/:=]|\\s+(?:\\d|Raman|UV))|(?:(?:(?:UP|HP)?LC|GC|[Cc]hemical)\\s)?[Pp]urity(?=\\s*[(:=]|\\s(?:by|>|\\d))', '',
   startsPart);
 /** What no compound's name is: a list that ends in a number, "153 (25), 115", or a spectrum's line, "EI-MS 94.0 [M]+". */
-const SPECTRUM = /[)\]][+⁺]?[,;]\s?\d{2,4}(?:\.\d{1,4})?$|m\/z|λ\s?max|ν\u0303?\s?max|\[\d?M(?:\][+⁺]|[+\-−–])|^(?:(?:LR|HR|GC|(?:UP|HP)?LC|TOF|ESI|EI|CI|APCI|APPI|FAB|FD|DART|ASAP|MALDI)(?:\([+\-−–]\)|\+)?[-‐‑–−/\s]?){1,4}MS(?![A-Za-z])|^MS[-‐‑–−/](?:ESI|EI|CI|APCI|FAB|MALDI)|^mass\s(?:spec|\()/i;
+const SPECTRUM = /\d\s?(?:\(\d{1,3}(?:\.\d+)?%?\)|\[[^\]]{1,12}\][•·]?[+⁺]?)[,;]\s?\d{2,4}(?:\.\d{1,4})?$|\bm\/z\b|λ\s?max|ν\u0303?\s?max|\[\d?M(?:\]|\s?[+\-−–•])|^(?:(?:LR|HR|GC|(?:UP|HP)?LC|TOF|ESI|EI|CI|APCI|APPI|FAB|FD|DART|ASAP|MALDI)(?:\([+\-−–]\)|\+)?[-‐‑–−/\s]?){1,4}MS(?![A-Za-z])|^MS[-‐‑–−/](?:ESI|EI|CI|APCI|FAB|MALDI)|^MS\s\d{2,4}(?:\.\d{1,4})?,|^mass\s(?:spec|\()/i;
 /** Whether what is before an ID in parentheses can be a name: no mass spectrum ("m/z 168 (100), 115 (10)"); before one with capitals, no NMR data ("δ 128.5 (2C)") and nothing of NO_COMPOUND. */
 function nameFits(name: string, id: string): boolean {
-  if (!looksLikeName(name) || SPECTRUM.test(name) || match(OTHER_DATA, `${name} (`)) return false;
+  // ("MS 275 (2)" is a drug's number; "MS 94 (100)" a base peak)
+  if (!looksLikeName(name) || SPECTRUM.test(name) || (/^MS\s\d{2,4}$/.test(name) ? id === '100' : match(OTHER_DATA, `${name} (`))) return false;
   return !CAPITALS.test(id) || (/\p{L}{3}/u.test(name) && !/\b(?:NMR|MHz|ppm)\b|δ|(?:^|[\s,;(–−-])\d+(?:\.\d+)?$/i.test(name) && !NO_COMPOUND.test(name));
 }
 
@@ -1839,7 +1840,9 @@ export function itemSpans(textIn: string): [string, number, number][] {
     // (a mass or UV spectrum after an NMR report or IR bands is no part of them; elsewhere the value before it says what to do with it)
     if (kind === 'other' && !(before && ['nmr', 'ir', 'other'].includes(before[1]))) continue;
     // (the method of "Purity by HPLC: 99%", and the "νmax" of "IR (neat): νmax 3028")
-    if (before && ((kind === 'ee' && before[1] === 'other' && /^[HUS]/.test(text[pos]) && /^(?:HPLC\s)?purity[^.;:,\d%]*$/i.test(text.slice(before[0], pos))) || (kind === 'other' && before[1] !== 'nmr' && /[νṽ]/.test(text[pos]) && (before[1] === 'ir' || !/\d{3}/.test(text.slice(before[0], pos)))))) continue;
+    if (before && ((kind === 'ee' && before[1] === 'other' && /^[HUS]/.test(text[pos]) && /^(?:HPLC\s)?purity[^.;:,\d%]*$/i.test(text.slice(before[0], pos))
+      // (one with an ee, "Purity by HPLC: 99% (98% ee)", is the ee's)
+      && !/^[^.;]{0,60}(?:\d\s?%\s?(?:ee\b|e\.\s?e\.)|\b(?:ee|er)\b)/.test(text.slice(pos, pos + 100))) || (kind === 'other' && before[1] !== 'nmr' && /[νṽ]/.test(text[pos]) && ((before[1] === 'ir' && !/^[^:;=\d]{0,20}(?:Raman|UV)/i.test(text.slice(pos, pos + 30))) || !/\d{3}/.test(text.slice(before[0], pos)))))) continue;
     merged.push([pos, kind]);
   }
   return merged.map(([pos, kind], i) => [kind, pos, i + 1 < merged.length ? merged[i + 1][0] : text.length]);

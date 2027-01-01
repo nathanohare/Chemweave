@@ -15,14 +15,14 @@ const reports = (c: I.ImportedCompound): string[] => (c.values.nmr ?? []).map((r
 
 describe('mass spectra, UV spectra and purities', () => {
   it('end the NMR report before them and are kept as text', () => {
-    for (const t of ['MS (ESI+): m/z 185.1 [M+H]+.', 'LRMS (EI) m/z 168 (M+), 153, 115.', 'GC-MS (EI): m/z 168 (100), 153.', 'MS m/z (EI) 168 (100), 153.', 'ESI-MS: m/z 185.1 [M+H]+.', 'LC/MS (ESI): 185.1.', 'UV/Vis (CH2Cl2): λmax = 254, 310 nm.', 'UV-vis (MeCN) λmax 257 nm.', 'HPLC purity: 98.5%.', 'Purity by HPLC: 99.1% (254 nm).', 'EI MS: m/z 168.', 'LREIMS m/z 168 (M+).', 'MALDI-TOF MS: 1234.5.', 'UPLC-MS (ESI): 185.1.', 'MS, m/z (%): 168 (100).', 'Mass spectrum (EI): 168 (100).', 'UV–visible (MeOH): 257 nm.', 'λmax (CH2Cl2) = 254 nm.', 'GC purity: 99%.']) {
+    for (const t of ['MS (ESI+): m/z 185.1 [M+H]+.', 'LRMS (EI) m/z 168 (M+), 153, 115.', 'GC-MS (EI): m/z 168 (100), 153.', 'MS m/z (EI) 168 (100), 153.', 'ESI-MS: m/z 185.1 [M+H]+.', 'LC/MS (ESI): 185.1.', 'UV/Vis (CH2Cl2): λmax = 254, 310 nm.', 'UV-vis (MeCN) λmax 257 nm.', 'HPLC purity: 98.5%.', 'Purity by HPLC: 99.1% (254 nm).', 'EI MS: m/z 168.', 'LREIMS m/z 168 (M+).', 'MALDI-TOF MS: 1234.5.', 'UPLC-MS (ESI): 185.1.', 'MS, m/z (%): 168 (100).', 'Mass spectrum (EI): 168 (100).', 'UV–visible (MeOH): 257 nm.', 'λmax (CH2Cl2) = 254 nm.', 'GC purity: 99%.', 'EI-MS 58.0 [M]+, 43.0 (100).', 'MS 94, 66.']) {
       const c = one(`${C} ${t}`);
       expect(reports(c), t).toEqual([C]);
       expect(c.unrecognised, t).toEqual([t]);
     }
   });
   it('leave an ee or er after them its own value', () => {
-    for (const [t, ee] of [['Purity >99%, 98% ee.', '98% ee'], ['HPLC purity >99%, er 97:3.', '97:3 er'], ['Purity >99% (HPLC), 98% ee (HPLC, Chiralcel OD-H).', '98% ee'], ['Purity by HPLC: 99%, 98% ee.', '98% ee']]) {
+    for (const [t, ee] of [['Purity >99%, 98% ee.', '98% ee'], ['HPLC purity >99%, er 97:3.', '97:3 er'], ['Purity >99% (HPLC), 98% ee (HPLC, Chiralcel OD-H).', '98% ee'], ['Purity by HPLC: 99%, 98% ee.', '98% ee'], ['Purity by HPLC: 99% (98% ee).', '98% ee']]) {
       const c = one(`${C} ${t}`);
       expect([c.values.ee?.value, reports(c), c.unrecognised.length], t).toEqual([ee, [C], 1]);
     }
@@ -30,6 +30,10 @@ describe('mass spectra, UV spectra and purities', () => {
   it('end the bands of an IR spectrum', () => {
     const c = one('IR (ATR): 3030, 1600, 750 cm−1. MS (ESI): 185.1.');
     expect([c.values.ir, c.unrecognised]).toEqual([{ method: 'ATR', bands: '3030, 1600, 750' }, ['MS (ESI): 185.1.']]);
+    for (const t of ['νmax (Raman): 1584, 992 cm−1.', 'νmax Raman 1584, 992.', 'UV νmax 25000 cm−1.', 'EI-MS 58.0 [M]+, 43.0 (100).']) {
+      const x = one(`IR (ATR): 3030, 1600 cm−1. ${t}`);
+      expect([x.values.ir, x.unrecognised], t).toEqual([{ method: 'ATR', bands: '3030, 1600' }, [t]]);
+    }
   });
   it('leave an HRMS line and a procedure as they were', () => {
     // (no source needed: read as printed)
@@ -62,13 +66,13 @@ describe('a mass spectrum on a line of its own', () => {
       expect(reports(plan.compounds[0]), t).toEqual([H, C]);
       expect(plan.compounds[0].unrecognised.join(' '), t).toContain('115 (10)');
     }
-    for (const t of ['EI-MS 92 (100)', 'EI–MS 92 (100)', 'EI-MS 108.1 (100)', 'EI-MS 94.0 [M]+, 66.0 (24)', 'Mass spectrum (EI): 94 (100), 66 (24)', 'LRMS 94.0, 66.0 (24)', 'DART-MS 185 (100)', 'MALDI-TOF MS 1234 (100)', 'ESI(+)-MS 185 (100)', 'MS-ESI 185 (100)', 'Mass (EI) 92 (100)']) expect(ids(read('**Toluene (1)**', H, t, C)), t).toEqual([['1', 'Toluene']]);
+    for (const t of ['EI-MS 92 (100)', 'EI–MS 92 (100)', 'EI-MS 108.1 (100)', 'EI-MS 94.0 [M]+, 66.0 (24)', 'Mass spectrum (EI): 94 (100), 66 (24)', 'LRMS 94.0, 66.0 (24)', 'DART-MS 185 (100)', 'MALDI-TOF MS 1234 (100)', 'ESI(+)-MS 185 (100)', 'MS-ESI 185 (100)', 'Mass (EI) 92 (100)', 'MS 94 [M]•+, 66 (24)', 'MS 93 [M − H]− (100)', 'MS 94 (100)', 'MS 94, 66 (24)']) expect(ids(read('**Toluene (1)**', H, t, C)), t).toEqual([['1', 'Toluene']]);
   });
 });
 
 describe('names that look a little like a spectrum', () => {
   it('still start a compound', () => {
-    for (const name of ['1-Acetoxy-1λ3-benzo[d][1,2]iodaoxol-3(1H)-one', 'Phenyl-λ3-iodanediyl diacetate', 'Disperse Red, 60', 'Polysorbate, 80', 'MS-275', '5,15-Diphenylporphyrin']) expect(ids(read('**Toluene (1)**', H, `**${name} (2)**`, C)), name).toEqual([['1', 'Toluene'], ['2', name]]);
+    for (const name of ['1-Acetoxy-1λ3-benzo[d][1,2]iodaoxol-3(1H)-one', 'Phenyl-λ3-iodanediyl diacetate', 'Disperse Red, 60', 'Polysorbate, 80', 'MS-275', 'MS 275', 'Platinum/zirconia', 'Poly(ethylene glycol), 400', 'Triton X-100', '5,15-Diphenylporphyrin']) expect(ids(read('**Toluene (1)**', H, `**${name} (2)**`, C)), name).toEqual([['1', 'Toluene'], ['2', name]]);
   });
 });
 
