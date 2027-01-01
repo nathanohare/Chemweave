@@ -10,6 +10,7 @@ import { addMolfile } from '../src/io/chem-formats';
 import { Renderer, withMeasure } from '../src/render/renderer';
 import { arialWidth } from '../src/text-metrics';
 import { mapAtoms } from '../src/morph/atom-map';
+import { respond } from '../src/worker/chem-respond';
 
 const noCanvas = { getContext: () => null } as unknown as HTMLCanvasElement;
 let RDKit: { get_mol(s: string): { set_new_coords(): void; get_molblock(): string; delete(): void } };
@@ -73,4 +74,22 @@ describe('a part that the products leave out', () => {
   it('has no bond marked when nothing of it is in the products, as of a base', arial(() => {
     expect(mapped(['CCCCBr', 'Oc1ccccc1', 'CCN(CC)CC'], ['CCCCOc1ccccc1'])).toEqual({ made: 'C–O', broken: 'Br–C', unmatched: 0 });
   }));
+});
+
+describe('hydrogen gas and deuterium gas', () => {
+  it('pasted as SMILES are drawn with their bond, not with both atoms on one spot', () => {
+    for (const smiles of ['[H][H]', '[2H][2H]', '[2H][H]']) {
+      const r = respond(RDKit, { type: 'smilesToMol', id: 1, smiles }) as { molblock: string };
+      const doc = new Doc();
+      doc.bulk(() => addMolfile(doc, r.molblock, 0, 0));
+      const [a, b] = [...doc.atoms.values()];
+      expect(doc.bonds.size, smiles).toBe(1);
+      expect(Math.hypot(a.x - b.x, a.y - b.y), smiles).toBeGreaterThan(0.5 * doc.style.bondLength);
+      const flat = respond(RDKit, { type: 'flatten3D', id: 2, molblock: r.molblock }) as { molblock: string | null };
+      expect(flat.molblock ?? '', smiles).not.toContain('nan');
+      const laid = respond(RDKit, { type: 'layouts', id: 3, molblock: r.molblock }) as { coords: [number, number][][] };
+      expect(laid.coords.length, smiles).toBeGreaterThan(0);
+      for (const way of laid.coords) expect(Math.hypot(way[0][0] - way[1][0], way[0][1] - way[1][1]), smiles).toBeGreaterThan(0.5);
+    }
+  });
 });

@@ -80,6 +80,9 @@ function openBondsMarked(rdkit: { get_mol(s: string): EngineMol | null }, mol: E
   }
 }
 
+/** Whether a molfile the engine wrote has atoms with no place: "nan" for its coordinates. */
+export const placeless = (molblock: string): boolean => molblock.includes('       nan       nan');
+
 /**
  * A molfile for a SMILES, laid out by the engine (CoordGen, except for a macrocycle); null when it can't be read. A CXSMILES (RDKit
  * reads its extras) is written as V3000, which keeps its enhanced stereo (and, or, abs groups),
@@ -97,7 +100,8 @@ export function smilesMolblock(rdkit: { get_mol(s: string): EngineMol | null }, 
     if (!cx || !cxFields(cx.extras).some((f) => f.startsWith('(')) || (mol.get_v3Kmolblock().match(/^M {2}V30 \d+ \S+ 0(?:\.0+)? 0(?:\.0+)? 0(?:\.0+)? /gm)?.length ?? 0) > 1) {
       let laid = false;
       if (!hasMacrocycle(smilesGraph(smiles))) {
-        try { laid = mol.set_new_coords(true) !== false; } catch (e) { if (e instanceof WebAssembly.RuntimeError) throw e; }
+        // (of H–H and D–D CoordGen gives no places, and doesn't say it failed: "nan", both atoms on one spot)
+        try { laid = mol.set_new_coords(true) !== false && !placeless(mol.get_molblock()); } catch (e) { if (e instanceof WebAssembly.RuntimeError) throw e; }
       }
       if (!laid) mol.set_new_coords(false);
     }
