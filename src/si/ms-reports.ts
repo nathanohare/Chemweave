@@ -1417,7 +1417,9 @@ export function parseReportText(text: string, kind = 'text report'): ReportData 
       continue;
     }
     // (a retention time's column before a mass's, "Calcd Mass RT (s) Found Mass", and a number too many: which are the masses can't be told)
-    if (columns && header!.isTimed && !labels.some(Boolean) && numbers.length > columns.length) {
+    // ("5.12" before the last mass is that time: the masses are then the first ones)
+    const isTimeSeen = (upTo: number): boolean => [...line.slice(0, upTo).matchAll(/(?:^|\s)(\d+\.\d+)(?=\s)/g)].some((m) => !numbers.some(([at]) => at === m.index + m[0].length - m[1].length));
+    if (columns && header!.isTimed && !labels.some(Boolean) && numbers.length > columns.length && !isTimeSeen(numbers[columns.length - 1][0])) {
       for (const [, v] of numbers) { plain.push(v); unsure.add(r6(v)); }
       continue;
     }

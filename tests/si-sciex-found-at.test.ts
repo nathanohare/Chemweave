@@ -33,6 +33,8 @@ describe('an m/z in a "Found At Mass" column', () => {
       const got = parseReportText(`Component Name ${head}\nCaffeine ${row}`);
       expect([[...got.measured], got.calculated]).toEqual([[], []]);
     }
+    // (the time is plain here, and the last number an area)
+    expect([...parseReportText('Name RT (min) Precursor Mass Found At Mass Area\nCaffeine 5.12 195.0877 195.0880 1234.567').measured]).toEqual([195.088]);
     expect([...parseReportText('Component Name Precursor Mass RT (min) Found At Mass\nCaffeine 195.0877 5.12 195.0880').measured]).toEqual([195.088]);
   });
 
