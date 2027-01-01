@@ -168,6 +168,11 @@ function everyAcyl(A: MScene, B: MScene, known: NodeMap): NodeMap {
 const acylIn = (doc: Doc, sc: MScene, c: string): boolean => doc.atoms.get(Number(c))?.z === 6
   && (sc.nbr.get(c) ?? []).some((o) => doc.atoms.get(Number(o))?.z === 8 && orderOf(sc, c, o) === 2 && (sc.nbr.get(o) ?? []).length === 1);
 
+/** Whether `other` takes an atom from every starting structure that `own` takes one from: a reagent whose by-product isn't drawn costs fewer bonds when it is left out whole. */
+export function usesAll(A: MScene, own: NodeMap, other: NodeMap): boolean {
+  return components(A).every((f) => f.some((k) => other.has(k)) || !f.some((k) => own.has(k)));
+}
+
 /** How many of the bonds `broken` join an O to a carbon that is neither acyl nor tertiary, in a step that starts from an ester, acid or anhydride (0 in any other).
  * Nor a β-lactone's, which opens at either bond by the conditions (Olson and Miller, J. Am. Chem. Soc. 1938, 60, 2687). */
 export function offTheAcyl(doc: Doc, A: MScene, broken: readonly { b: string; e: string }[]): number {
@@ -238,6 +243,8 @@ export function atTheAcyl(doc: Doc, A: MScene, B: MScene, m: NodeMap, named: Rea
       // (alone, or each with a neighbor: a whole methoxy group and the glycol's O–CH2)
       const beside = near(A, a).flatMap((p) => (p !== b && !named.has(p) ? near(A, b).filter((q) => q !== a && q !== p && !named.has(q) && alike(p, q)).map((q) => [p, q]) : []));
       for (const more of [[], ...beside]) {
+        // (an atom left out takes a partner only where it is an O: a Grignard's carbon is not left out for one of the ester's)
+        if ([[a, b], ...(more.length ? [more] : [])].some(([p, q]) => best.has(p) !== best.has(q) && z(p) !== 8)) continue;
         const t = new Map(best);
         // (an atom the product leaves out has no partner to give)
         for (const [p, q] of more.length ? [[a, b], more] : [[a, b]]) for (const [x, y] of [[p, q], [q, p]]) { const to = best.get(y); if (to === undefined) t.delete(x); else t.set(x, to); }
@@ -247,7 +254,7 @@ export function atTheAcyl(doc: Doc, A: MScene, B: MScene, m: NodeMap, named: Rea
     }
     if (best === before) break;
   }
-  return is.acyl && is.other.every((c) => first.has(c)) ? best : m;
+  return is.acyl && is.other.every((c) => first.has(c)) && usesAll(A, m, best) ? best : m;
 }
 
 /** Whether a bond joins P or S to an O, as in a phosphate or a sulfonate. */

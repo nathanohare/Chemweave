@@ -316,6 +316,18 @@ describe('Animate Reaction where fewer bonds are not the answer', () => {
     expect(animated()).toEqual({ made: 'C3–O1', broken: 'C1–O2 C3–O2' });
   }));
 
+  it('uses each starting material though its by-product is not drawn', arial(() => {
+    // Clayden, Greeves and Warren: Nucleophilic substitution at the carbonyl group: an anhydride, or an activated ester, with an alcohol or amine
+    for (const [from, to, made] of [[['CC(=O)OC(C)=O', 'CCO'], 'CCOC(C)=O', 'C3–O2'], [['CC(=O)Oc1ccccc1', 'CCO'], 'CCOC(C)=O', 'C3–O2'], [['CC(=O)ON1C(=O)CCC1=O', 'NCC'], 'CCNC(C)=O', 'C3–N2']] as const) {
+      mapped([...from], [to]);
+      expect(animated().made, from.join(' + ')).toBe(made);
+    }
+    // (and the ester's methyl group leaves with its oxygen: the two new ones are the organolithium's, Clayden: Grignard and organolithium reagents with esters)
+    mapped(['COC(=O)c1ccccc1', 'C[Li]', 'C[Li]'], ['CC(C)(O)c1ccccc1'], true);
+    const broken = mapAtoms(last.doc, new Renderer(noCanvas, noCanvas)).broken.map((id) => last.doc.bonds.get(id)!).map((b) => [b.a1, b.a2].map((a) => last.doc.atoms.get(a)!.z).sort((a, c) => a - c).join('–')).sort();
+    expect(broken).toEqual(['3–6', '3–6', '6–8']);
+  }));
+
   it('opens a β-lactone at the bond it did before, and not always at the acyl one', arial(() => {
     // water opens β-butyrolactone at the alkyl carbon, with inversion. Source: Olson and Miller, J. Am. Chem. Soc. 1938, 60, 2687
     mapped(['C[C@@H]1CC(=O)O1', 'O'], ['C[C@H](O)CC(=O)O']);
