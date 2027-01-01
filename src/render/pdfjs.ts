@@ -6,6 +6,7 @@
 
 import pdfjsPackage from 'pdfjs-dist/package.json';
 import type { PDFPageProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { said } from '../error-text';
 
 /** Where the files are: beside the page, in the web version and the desktop app alike. */
 const folder = (): string => new URL(`pdfjs-${pdfjsPackage.version}/`, document.baseURI).href;
@@ -31,7 +32,7 @@ export async function pdfTask(bytes: Uint8Array, more: Options = {}) {
       if (kind === 'standardFontDataUrl') throw new Error('No stand-in fonts are carried.');
       try {
         const r = await fetch(folder() + filename);
-        if (!r.ok) throw new Error(`${filename} could not be loaded.`);
+        if (!r.ok) throw said`${filename} could not be loaded.`;
         return new Uint8Array(await r.arrayBuffer());
       } catch (e) {
         files.missed = true;
