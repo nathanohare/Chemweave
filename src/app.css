@@ -4510,7 +4510,7 @@ body.mode-window header .tab-close, body.mode-window header .tab-ctl { color: rg
 /* the 3-D Model window (src/ui/viewer3d.ts) */
 .float-box.viewer3d { width: 400px; overflow: hidden; }
 .viewer3d .v3d-follow { margin-left: auto; }
-.viewer3d .v3d-follow[aria-pressed='true'] { background: var(--accent-soft); color: var(--accent); }
+.viewer3d :is(.v3d-follow, .v3d-compact-btn)[aria-pressed='true'] { background: var(--accent-soft); color: var(--accent); }
 .viewer3d :is(.v3d-bar > button, .v3d-style) { padding-inline: 5px; }
 .viewer3d button:disabled { opacity: 0.5; }
 .viewer3d .v3d-bar { gap: 4px; }
@@ -4528,6 +4528,10 @@ body.mode-window header .tab-close, body.mode-window header .tab-ctl { color: rg
 .v3d-bar .v3d-fold::before { content: '▸'; display: inline-block; width: 1em; }
 .v3d-bar .v3d-fold[aria-expanded='true']::before { content: '▾'; }
 .v3d-folded :is(.v3d-more, .v3d-list) { display: none; }
+/* the compact view: the model alone, with Stop and its progress while a search runs, and a mark for a caution */
+.v3d-compact :is(.v3d-controls, .v3d-more, .v3d-note, .v3d-list, .v3d-fold, .v3d-export), .v3d-compact:not(.v3d-busy) .v3d-status { display: none; }
+.viewer3d .v3d-warn { position: absolute; left: 6px; bottom: 6px; display: inline-flex; padding: 3px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); }
+.viewer3d:not(.v3d-compact) .v3d-warn, .viewer3d .v3d-warn[hidden] { display: none; }
 .v3d-look { padding: 8px; display: grid; gap: 6px; }
 .v3d-look label { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .v3d-look label.check { justify-content: flex-start; gap: 6px; }

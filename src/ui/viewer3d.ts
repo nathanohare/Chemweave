@@ -11,7 +11,7 @@
 
 import { trimChars } from '../text/space-runs';
 import { writePicture } from '../io/clipboard';
-import { FloatBox } from './float-box';
+import { FloatBox, windowFoot } from './float-box';
 import { popupHost } from './popup-host';
 import { SYMBOLS } from '../chem/elements';
 import { molProgramLine } from '../chem/molfile-header';
@@ -29,7 +29,8 @@ import { keyForWindowOver } from './window-drop';
 import { conformerEnergyUnit, fromKcal } from '../energy-unit';
 import { onAnalysisPrefs } from '../chem/analysis-prefs';
 import { wheelFactor } from '../editor/input-prefs';
-import { LEAST_H, LEAST_W, parseView3dPrefs, type Background3d, type Style3d, type View3dPrefs } from './view3d-prefs';
+import { WARN_ICON } from './canvas-ribbon-boxes';
+import { LEAST_COMPACT_H, LEAST_H, LEAST_W, parseView3dPrefs, type Background3d, type Style3d, type View3dPrefs } from './view3d-prefs';
 
 export type { Style3d } from './view3d-prefs';
 
@@ -70,6 +71,7 @@ const MARK: Record<Background3d, string> = { gray: '#0b7285', white: '#0b7285', 
 
 const svg = (d: string) => `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const ICON = {
+  compact: svg('<path d="M2.5 2.5h11v11h-11zM2.5 10.5h11M6 8l2-2 2 2"/>'),
   zoomIn: svg('<path d="M8 3v10M3 8h10"/>'),
   zoomOut: svg('<path d="M3 8h10"/>'),
   fit: svg('<path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/>'),
@@ -134,6 +136,11 @@ export class Viewer3d {
   /** The look and the controls that hold it, filled in again when the settings are read. */
   private lookFields: (() => void)[] = [];
   private followBtn: HTMLButtonElement;
+  private compactBtn: HTMLButtonElement;
+  /** On the model in the compact view, when the note put away with the controls is a caution about the shape. */
+  private warn: HTMLButtonElement;
+  /** The smallest it can be resized to. */
+  private least = { w: LEAST_W, h: LEAST_H };
   private fold: HTMLButtonElement;
   private lookBtn: HTMLButtonElement;
   private pager: HTMLDivElement;
@@ -172,7 +179,7 @@ export class Viewer3d {
     });
     this.box.el.style.width = `${prefs.w}px`;
     this.box.el.style.height = `${prefs.h}px`;
-    this.box.resizable({ w: LEAST_W, h: LEAST_H }, (w, h) => { this.prefs.w = Math.round(w); if (h) this.prefs.h = Math.round(h); this.savePrefs(); });
+    this.box.resizable(this.least, (w, h) => { this.prefs.w = Math.round(w); if (h) this.prefs.h = Math.round(h); this.savePrefs(); });
     const iconBtn = (icon: string, title: string, run: () => void) => {
       const x = document.createElement('button');
       x.type = 'button';
@@ -184,7 +191,12 @@ export class Viewer3d {
     };
     this.followBtn = iconBtn(ICON.link, 'Follow Selection: show whatever structure is selected in the drawing. Turn it off to keep this one in view', () => { this.prefs.follow = !this.prefs.follow; this.savePrefs(); this.showPrefs(); this.onFollow(this.prefs.follow); });
     this.followBtn.className = 'v3d-follow';
-    this.box.el.querySelector('.fb-pin')!.before(this.followBtn);
+    this.compactBtn = iconBtn(ICON.compact, 'Compact View: only the model and its view buttons, without the controls under it', () => this.setCompact(!this.prefs.compact));
+    this.compactBtn.className = 'v3d-compact-btn';
+    this.warn = iconBtn(WARN_ICON, '', () => this.setCompact(false));
+    this.warn.className = 'v3d-warn';
+    this.warn.hidden = true;
+    this.box.el.querySelector('.fb-pin')!.before(this.followBtn, this.compactBtn);
     const b = this.box.body;
     this.canvas = document.createElement('canvas');
     this.canvas.className = 'v3d-canvas';
@@ -239,7 +251,7 @@ export class Viewer3d {
     this.say.hidden = true;
     const stage = document.createElement('div');
     stage.className = 'v3d-stage';
-    stage.append(this.canvas, this.say, this.pager, view);
+    stage.append(this.canvas, this.say, this.pager, view, this.warn);
 
     // the method: Quick, Full Search or xTB Refine, each result kept to go back to
     const methodBar = document.createElement('div');
@@ -263,6 +275,7 @@ export class Viewer3d {
     spacer.style.flex = '1';
     this.exportBtn = document.createElement('button');
     this.exportBtn.type = 'button';
+    this.exportBtn.className = 'v3d-export';
     this.exportBtn.textContent = 'Export ▾';
     this.exportBtn.title = 'Input files for Gaussian or ORCA, or every conformer as an XYZ or SD file';
     this.exportBtn.setAttribute('aria-haspopup', 'menu');
@@ -290,7 +303,7 @@ export class Viewer3d {
       this.pick(this.conf + d);
     });
     const status = document.createElement('div');
-    status.className = 'v3d-bar';
+    status.className = 'v3d-bar v3d-status';
     this.info = document.createElement('span');
     this.info.className = 'v3d-info';
     this.stopBtn = document.createElement('button');
@@ -318,6 +331,7 @@ export class Viewer3d {
     copyPic.addEventListener('click', () => void this.copyPicture());
     bar.append(copyPic, this.placeBtn);
     this.needModel = [this.placeBtn, copyPic, this.exportBtn];
+    bar.classList.add('v3d-controls');
     b.append(stage, bar, status, methodBar, this.note, this.list);
     this.showPrefs();
     this.wire();
@@ -383,6 +397,7 @@ export class Viewer3d {
     this.list.replaceChildren();
     this.note.textContent = '';
     this.note.hidden = true;
+    this.warn.hidden = true;
     this.appear(quiet);
     this.draw();
     return this.run;
@@ -485,11 +500,31 @@ export class Viewer3d {
     this.followBtn.setAttribute('aria-pressed', String(this.prefs.follow));
     this.fold.setAttribute('aria-expanded', String(this.prefs.conformers));
     this.box.el.classList.toggle('v3d-folded', !this.prefs.conformers);
+    this.box.el.classList.toggle('v3d-compact', this.prefs.compact);
+    this.compactBtn.setAttribute('aria-pressed', String(this.prefs.compact));
+    this.least.h = this.prefs.compact ? LEAST_COMPACT_H : LEAST_H;
     this.paper();
     this.box.el.style.width = `${this.prefs.w}px`;
     this.box.el.style.height = `${this.prefs.h}px`;
     if (this.box.open && this.prefs.docked !== this.box.docked) this.box.dock(this.prefs.docked);
     this.draw();
+  }
+
+  /** Put the controls under the model away, or bring them back: the window grows or shrinks by their height, so the model stays as it is. */
+  private setCompact(on: boolean): void {
+    this.closeMenu?.();
+    const el = this.box.el, tall = el.offsetHeight, model = this.canvas.offsetHeight;
+    this.prefs.compact = on;
+    this.showPrefs();
+    if (tall && !this.box.docked) {
+      this.prefs.h = Math.max(this.least.h, Math.round(el.offsetHeight + model - this.canvas.offsetHeight));
+      el.style.height = `${this.prefs.h}px`;
+      // (near the foot of the window it moves up, so the controls that come back can be reached)
+      const r = el.getBoundingClientRect();
+      this.box.moveTo(r.left, Math.min(r.top, windowFoot() - this.prefs.h - 8));
+      this.draw();
+    }
+    this.savePrefs();
   }
 
   /** The background, and words on it that can be read. */
@@ -594,6 +629,10 @@ export class Viewer3d {
     this.note.textContent = [text, rough, hand, m?.unrefined].filter(Boolean).map((t) => t + ' ').join('');
     if (m && this.tier !== 'quick') this.note.append(this.again);
     this.note.hidden = !this.note.childNodes.length;
+    const caution = [rough, hand, m?.unrefined].filter(Boolean).join(' ');
+    this.warn.hidden = !caution;
+    this.warn.title = caution;
+    this.warn.setAttribute('aria-label', caution);
   }
 
   /** The turn that makes the model look most like the drawing (or no turn, without one). */
@@ -933,6 +972,7 @@ export class Viewer3d {
   /** While a method runs: the switch and Export off, Stop on, the progress shown. */
   private setBusy(on: boolean, text = ''): void {
     this.busy = on;
+    this.box.el.classList.toggle('v3d-busy', on);
     for (const el of this.tierBar.querySelectorAll<HTMLButtonElement>('[data-tier]')) el.disabled = on;
     this.exportBtn.disabled = on || !this.model;
     this.again.disabled = on;

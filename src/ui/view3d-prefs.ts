@@ -18,6 +18,8 @@ export interface View3dPrefs {
   follow: boolean;
   /** The conformers and how they are found are unfolded. */
   conformers: boolean;
+  /** Only the model and the buttons on it: the rows of controls under it are put away. */
+  compact: boolean;
   /** Pinned to the right side of the window. */
   docked: boolean;
   /** The size it was left at (px). */
@@ -26,11 +28,13 @@ export interface View3dPrefs {
 }
 
 export const DEFAULT_VIEW3D_PREFS: View3dPrefs = {
-  style: 'ball-stick', hydrogens: 'all', labels: 'auto', background: 'gray', carbon: '#909090', mark: true, follow: true, conformers: false, docked: false, w: 400, h: 400,
+  style: 'ball-stick', hydrogens: 'all', labels: 'auto', background: 'gray', carbon: '#909090', mark: true, follow: true, conformers: false, compact: false, docked: false, w: 400, h: 400,
 };
 
 /** The smallest the window can be made. */
 export const LEAST_W = 260, LEAST_H = 240;
+/** The least height of the compact view: room for the buttons on the model. */
+export const LEAST_COMPACT_H = 180;
 
 /** The settings as saved, keeping only what makes sense. */
 export function parseView3dPrefs(raw: unknown): View3dPrefs {
@@ -43,9 +47,9 @@ export function parseView3dPrefs(raw: unknown): View3dPrefs {
   pick('labels', ['auto', 'none', 'hetero', 'all']);
   pick('background', ['gray', 'white', 'black']);
   if (typeof r.carbon === 'string' && /^#[0-9a-f]{6}$/i.test(r.carbon)) out.carbon = r.carbon;
-  for (const k of ['mark', 'follow', 'conformers', 'docked'] as const) if (typeof r[k] === 'boolean') out[k] = r[k] as boolean;
+  for (const k of ['mark', 'follow', 'conformers', 'compact', 'docked'] as const) if (typeof r[k] === 'boolean') out[k] = r[k] as boolean;
   const size = (v: unknown, least: number, was: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(Math.max(least, Math.min(4000, v))) : was);
   out.w = size(r.w, LEAST_W, out.w);
-  out.h = size(r.h, LEAST_H, out.h);
+  out.h = size(r.h, out.compact ? LEAST_COMPACT_H : LEAST_H, out.h);
   return out;
 }

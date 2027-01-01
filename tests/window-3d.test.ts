@@ -240,6 +240,23 @@ describe('the window', () => {
     v.show(water(), 'Water', () => {}, undefined, { key: 'a', quiet: true });
     expect(q('.v3d-list tbody').children).toHaveLength(2);
   });
+  it('Compact View puts the controls away, keeps the model its size, and marks a caution', () => {
+    const { v, prefs, save, inside } = viewer(), el = q('.viewer3d');
+    v.show({ ...water(), otherHand: true }, 'Water', () => {});
+    // (the controls take 90 px under a model 250 px tall)
+    const compact = () => el.classList.contains('v3d-compact');
+    Object.defineProperty(el, 'offsetHeight', { get: () => parseFloat(el.style.height) });
+    Object.defineProperty(inside.canvas, 'offsetHeight', { get: () => parseFloat(el.style.height) - (compact() ? 60 : 150) });
+    button('Compact View').click();
+    expect([compact(), prefs.compact, prefs.h]).toEqual([true, true, 310]);
+    expect(save).toHaveBeenCalled();
+    expect(q('.v3d-warn').hidden).toBe(false);
+    expect(q('.v3d-warn').title).toBe(q('.v3d-note').textContent!.trim());
+    q('.v3d-warn').click();
+    expect([compact(), prefs.h]).toEqual([false, 400]);
+    v.show(water(), 'Water', () => {});
+    expect(q('.v3d-warn').hidden).toBe(true);
+  });
   it('says why the better engine was not used', () => {
     const { v } = viewer();
     v.show({ ...water(), unrefined: 'The engine doesn\'t cover this structure: it is a radical.' }, 'Water', () => {});
