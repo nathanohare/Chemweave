@@ -1312,7 +1312,7 @@ export function parseReportText(text: string, kind = 'text report'): ReportData 
   const measured: number[] = [], calculated: number[] = [], plain: number[] = [];
   let columns: string[] | null = null;
   let kinds: (string | null)[] | null = null;
-  let header = null as { line: string; columns: string[]; kinds: (string | null)[] | null; /** It names two masses, or an "Exp. m/z" that may be the expected one: intensities beside them don't say that they were measured. */ told: boolean; /** Which of its cells and of its mass columns surely hold a measured mass (provenColumns). */ cells: boolean[]; order: boolean[] } | null;
+  let header = null as { line: string; columns: string[]; isTimed: boolean; kinds: (string | null)[] | null; /** It names two masses, or an "Exp. m/z" that may be the expected one: intensities beside them don't say that they were measured. */ told: boolean; /** Which of its cells and of its mass columns surely hold a measured mass (provenColumns). */ cells: boolean[]; order: boolean[] } | null;
   let idle = 0;
   let under: { kind: 'calc' | 'meas'; /** It surely says which. */ sure: boolean; got: boolean } | null = null;
   const unnamed = new Map<number, Unnamed>(), unsure = new Set<number>(), named = new Set<number>(), simulated = SIMULATED.test(text), lines = text.split(/\r\n?|\n/);
