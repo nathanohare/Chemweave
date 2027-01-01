@@ -1,0 +1,2 @@
+Fixed: Expand Generic Structure: a list of choices for an R group keeps the comma between a name's locants when it is typed with a space after it, so "Me, Et, 3, 5-Me2C6H3" is three choices and not four, and the locants are written without the space.
+Fixed: Structure from Sequence: a reporter group written after a sequence with no end group before it, such as the AMC of DEVD-AMC or the pNA of DEVD-pNA, is said to be no end that can be drawn instead of being read as three more residues.

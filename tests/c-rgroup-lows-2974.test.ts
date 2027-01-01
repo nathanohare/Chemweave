@@ -1,0 +1,49 @@
+// Two lows left from Chemweave #2333: a list of R groups with a space after the comma between a
+// name's locants, and a reporter group written after a sequence with no end group before it.
+//
+// AMC, pNA and the rest are the fluorogenic and chromogenic leaving groups of protease substrates
+// (Knight, Willenbrock and Murphy, FEBS Lett. 1992, 296, 263-266); DEVD is Asp-Glu-Val-Asp in the
+// one-letter codes (IUPAC-IUB, Pure Appl. Chem. 1984, 56, 595-624).
+
+import { describe, expect, it } from 'vitest';
+import { splitChoices } from '../src/chem/markush';
+import { parsePeptide } from '../src/chem/biopolymer';
+
+describe('a list of choices for an R group', () => {
+  it('keeps a comma between locants that is typed with a space after it, and writes them without it', () => {
+    expect(splitChoices('Me, Et, 3, 5-Me2C6H3')).toEqual(['Me', 'Et', '3,5-Me2C6H3']);
+    expect(splitChoices('2, 4, 6-Me3C6H2, Ph')).toEqual(['2,4,6-Me3C6H2', 'Ph']);
+    expect(splitChoices("1, 1'-biphenyl-4-yl, Ph")).toEqual(["1,1'-biphenyl-4-yl", 'Ph']);
+  });
+
+  it('still reads the lists it read before', () => {
+    expect(splitChoices('Me, Et, 3,5-Me2C6H3')).toEqual(['Me', 'Et', '3,5-Me2C6H3']);
+    // (the 3 of C6H3 ends a name: it is no locant, even with a number after the comma)
+    expect(splitChoices('3,5-Me2C6H3, 4-MeOC6H4')).toEqual(['3,5-Me2C6H3', '4-MeOC6H4']);
+    expect(splitChoices('N,N-Me2, OMe')).toEqual(['N,N-Me2', 'OMe']);
+    expect(splitChoices('O, S, N-Me')).toEqual(['O', 'S', 'N-Me']);
+    expect(splitChoices('Cl, Br, I')).toEqual(['Cl', 'Br', 'I']);
+    expect(splitChoices('Me,Et')).toEqual(['Me', 'Et']);
+    expect(splitChoices('')).toEqual([]);
+  });
+});
+
+describe('a sequence with a reporter group written after it', () => {
+  it('says the group is no end that can be drawn, instead of reading its letters as residues', () => {
+    for (const text of ['DEVD-AMC', 'DEVD-pNA', 'LLVY-AFC', 'QAR-MCA']) {
+      const p = parsePeptide(text);
+      expect(p.residues, text).toEqual([]);
+      expect(p.problems.join(' '), text).toContain('is not an end that can be drawn');
+    }
+  });
+
+  it('leaves the sequences it read before as they were', () => {
+    expect(parsePeptide('Boc-GLYP-OMe').residues.map((r) => r.code).join('')).toBe('GLYP');
+    expect(parsePeptide('Ac-G-NH2').residues.map((r) => r.code).join('')).toBe('G');
+    expect(parsePeptide('GLYP').residues.map((r) => r.code).join('')).toBe('GLYP');
+    expect(parsePeptide('AMC').residues.map((r) => r.code).join('')).toBe('AMC');
+    // (a word that is no end group at all is still read letter by letter)
+    expect(parsePeptide('DEVD-KQ').residues.map((r) => r.code).join('')).toBe('DEVDKQ');
+    expect(parsePeptide('AC-DEFGH').residues.map((r) => r.code).join('')).toBe('ACDEFGH');
+  });
+});

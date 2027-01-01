@@ -210,7 +210,7 @@ export function placeGroups(sites: readonly GenericSite[]): GenericPick | null {
   return go() ? pick : null;
 }
 
-/** A comma-separated list of choices as typed (Me, Et, Ph): trimmed, empty ones left out. A comma in brackets, or between two locants (3,5-Me2C6H3, N,N-Me2NC6H4), parts none. */
+/** A comma-separated list of choices as typed (Me, Et, Ph): trimmed, empty ones left out. A comma in brackets, or between two locants (3,5-Me2C6H3, "3, 5-Me2C6H3", N,N-Me2NC6H4), parts none. */
 export function splitChoices(text: string): string[] {
   const out: string[] = [];
   let from = 0, depth = 0;
@@ -221,11 +221,14 @@ export function splitChoices(text: string): string[] {
     else if (ch === ',' && !locants(text.slice(Math.max(from, i - 8), i), text.slice(i + 1, i + 40)) && !(depth && /[)\]]/.test(text.slice(i)))) { out.push(text.slice(from, i)); from = i + 1; depth = 0; }
   }
   out.push(text.slice(from));
-  return out.map((s) => s.trim()).filter((s) => s);
+  // (a name's locants are written without the spaces, 3,5-, however they were typed: the only commas
+  // left inside a choice are its own)
+  return out.map((s) => s.trim().replace(/(\d{1,2}[′']?|[NOS][′']?),\s+(?=\d|[NOS])/g, '$1,')).filter((s) => s);
 }
 /** Whether a comma with this before and after it is between two locants of one name: numbers with a hyphen after the last of them, or one letter twice. */
 function locants(before: string, after: string): boolean {
-  if (/(?:^|[\s,-])\d{1,2}[′']?$/.test(before) && /^\d{1,2}[′']?(?:,\d{1,2}[′']?){0,9}-/.test(after)) return true;
+  // (the numbers may be typed with a space after each comma, "3, 5-Me2C6H3", as people write a list)
+  if (/(?:^|[\s,-])\d{1,2}[′']?$/.test(before) && /^\s*\d{1,2}[′']?(?:\s*,\s*\d{1,2}[′']?){0,9}\s*-/.test(after)) return true;
   const letter = /(?:^|[\s,-])([NOS])[′']?$/.exec(before)?.[1];
   return letter !== undefined && after[0] === letter && /^.[′']?-/.test(after);
 }

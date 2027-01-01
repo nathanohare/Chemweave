@@ -132,6 +132,13 @@ function withoutPlaces(rest: string): string {
  * likely the other end, Ac-DEVD-AMC; and so is one in capital and small letters (Suc-, -NHMe), in small letters beside capitals (-fmk, amide), with a
  * number, or a letter alone in front (D-FPR, c-RGDfK). A period or dot between letters parts a salt or a neighbor (GGG·TFA, K.AAAR.G).
  */
+/**
+ * The groups written after a peptide's C-terminus that Chemweave has no structure for: the
+ * fluorogenic and chromogenic leaving groups of protease substrates, as in Ac-DEVD-AMC (Knight,
+ * Willenbrock and Murphy, FEBS Lett. 1992, 296, 263-266, on quenched fluorescent substrates).
+ */
+const C_REPORTERS = ['amc', 'afc', 'acc', 'mca', 'pna', 'edans'];
+
 function notAnEnd(rest: string, ends: { nTerm?: NTerminus; cTerm?: CTerminus }): string {
   // (a sign that is none of a sequence's is said by itself)
   if (/[^A-Za-z\d\s.,;*·-]/.test(rest)) return '';
@@ -149,6 +156,9 @@ function notAnEnd(rest: string, ends: { nTerm?: NTerminus; cTerm?: CTerminus }):
   const first = parts[0], last = parts[parts.length - 1], group = (x: string) => /[A-Za-z]\d/.test(x) || (/[A-Z]/.test(x) && /[a-z]/.test(x));
   const say = (x: string, where: string, list: readonly string[]) => `"${x}" ${where} the hyphen is not an end that can be drawn (${list.join(', ')}). If it is part of the sequence, leave out the hyphen.`;
   if (last === 'NH' || group(last) || (ends.nTerm && !ends.cTerm)) return say(last, 'after', C_TERMINI);
+  // (a reporter group written after the sequence with no end before it, the AMC of DEVD-AMC: its
+  // letters are codes too, so it would otherwise be read as three residues)
+  if (C_REPORTERS.includes(last.toLowerCase())) return say(last, 'after', C_TERMINI);
   if (ends.nTerm) return first.length === 1 ? `The ${first} before the hyphen may be a residue or the start of a D-amino acid. Leave out the hyphen, or write the sequence with three-letter codes, D-Phe.` : '';
   if (first === 'H') return `The H before the hyphen may be the free amine or histidine. Write ${parts.slice(1).join('')} or H-${parts.slice(1).join('')}-OH for the free amine, and H${parts.slice(1).join('')} for histidine.`;
   return ends.cTerm || group(first) || first.length === 1 ? say(first, 'before', N_TERMINI) : '';
