@@ -91,8 +91,8 @@ const PATTERNS: [string, string, true?][] = [
   ['dr', String.raw`\b(?:d\.\s?r|dr)\.?\s*(?:[=:]|of\b)?\s*\(?(?<v>${DR})`],
   ['rr', String.raw`(?<v>${RATIO})\s*(?:r\.?r\.?|rr)\b`],
   ['rr', String.raw`\b(?:r\.?r\.?|rr)\s*(?:[=:]|of\b|was\b|is\b)?\s*(?<v>${RATIO})${NOT_ELUENT}`],
-  ['ez', String.raw`(?<v>${RATIO})\s*(?:E\s*/\s*Z|Z\s*/\s*E)\b`],
-  ['ez', String.raw`\b(?:E\s*/\s*Z|Z\s*/\s*E)(?:\s+ratios?)?\s*(?:[=:]|of\b|was\b|is\b)?\s*(?<v>${RATIO})${NOT_ELUENT}`],
+  ['ez', String.raw`(?<v>${RATIO})\s*(?:E\s*[/:]\s*Z|Z\s*[/:]\s*E)\b`],
+  ['ez', String.raw`\b(?:E\s*[/:]\s*Z|Z\s*[/:]\s*E)(?:\s+ratios?)?\s*(?:[=:]|of\b|was\b|is\b)?\s*(?<v>${RATIO})${NOT_ELUENT}`],
   ['conversion', String.raw`(?<v>${NUM})\s*%\s*conv(?:ersion|\.)?`],
   ['conversion', String.raw`\bconv(?:ersion|\.)?\s*(?:\(%\))?\s*[=:]?\s*(?<v>${NUM})\s*%`],
   // ("85% yield by NMR", "85% yield (19F NMR)": the yield of the reaction mixture, not the isolated one. "By HPLC" alone
@@ -154,7 +154,7 @@ const DESCRIPTOR = String.raw`(?:\d+[a-z]?['″]*(?:RS|SR|E/Z|Z/E|[RSEZrs])|RS|S
 export const ID_PREFIX = String.raw`(?:\((?:[±+-]|${DESCRIPTOR}(?:,\s*${DESCRIPTOR}){0,11}|rac|rel|RS|DL|D,L)\)-|\([MP]\)-(?=S?\d{1,3}[a-z])(?![12][hd]|18o)|ent-|rac-|rel-|DL-|D,L-|cis-|trans-|meso-|syn-|anti-)`;
 /** What says the same after an ID: "3-rac", "3a(rac)", "3(±)" (a habit of papers; IUPAC's own is the prefix, rac-: Recommendations 2013, P-93.1.3). */
 const ID_SUFFIX = String.raw`(?:-(?:rac|rel)|\((?:rac|rel|RS|±)\))`;
-export const ID_RE = new RegExp(String.raw`^${ID_PREFIX}?(?:S|SI-)?\d{1,3}[a-z]{0,3}'*${ID_SUFFIX}?$`);
+export const ID_RE = new RegExp(String.raw`^${ID_PREFIX}?(?:S|SI-|[Ii]nt-)?\d{1,3}[a-z]{0,3}'*${ID_SUFFIX}?$`);
 /** (its last part is ID_SUFFIX) */
 const CAPITAL_ID = /^(\S{0,40}?)(\d{1,3})([A-Z]{1,2})'*(-(?:rac|rel)|\((?:rac|rel|RS|±)\))?$/;
 /** An ID with capital letters after its number, "3A", "S4B", "(S)-3A": one only where capitalIdFits says so ("2H", "1M" and "4A MS" are none): what is before its number, the number, its letters and what is after them, the (rac) of 3A(rac). */
