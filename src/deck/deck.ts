@@ -1014,12 +1014,32 @@ function uprightRect(c: Caption, base: TextBase | undefined): { rect: Rect; mid:
   return { rect: turnedRect({ ...c, ...turnAbout(c, mid, -tilt), rot: quarterOf(c.dir) }, base), mid, tilt };
 }
 
-/** Left to right, then top to bottom (within half a point is one column). */
-const readingOrder = (a: { x: number; y: number }, b: { x: number; y: number }): number => (Math.abs(a.x - b.x) > 0.5 ? a.x - b.x : a.y - b.y);
+/** How far apart two boxes' left edges may be and still be one column. */
+const COLUMN = 0.5;
+
+/**
+ * Left to right, then top to bottom. Boxes whose left edges are within half a point of one another
+ * are one column, read top to bottom; the columns are read left to right. The columns are worked out
+ * for the whole set at once, because comparing two boxes at a time is not an order: with boxes a
+ * quarter of a point apart, a and b and b and c can each be one column while a and c are two, and
+ * then which of them came first decided where they all ended up.
+ */
+function inReadingOrder<T>(items: T[], at: (x: T) => { x: number; y: number }): T[] {
+  const byLeft = [...items].sort((a, b) => at(a).x - at(b).x);
+  const column = new Map<T, number>();
+  let n = -1, last = -Infinity;
+  for (const it of byLeft) {
+    // (one column goes on while each box is within half a point of the one to its left)
+    if (at(it).x - last > COLUMN) n++;
+    last = at(it).x;
+    column.set(it, n);
+  }
+  return [...items].sort((a, b) => column.get(a)! - column.get(b)! || at(a).y - at(b).y || at(a).x - at(b).x);
+}
 
 /** Placeholders in reading order by the corners of their boxes: turned text doesn't start at the top left of its box. */
 export function byBox(cs: Caption[], styles: Doc['textStyles']): Caption[] {
-  return cs.map((c) => { const r = uprightRect(c, styles?.[c.ph!]).rect; return { c, x: r.x1, y: r.y1 }; }).sort(readingOrder).map(({ c }) => c);
+  return inReadingOrder(cs.map((c) => { const r = uprightRect(c, styles?.[c.ph!]).rect; return { c, x: r.x1, y: r.y1 }; }), (i) => i).map(({ c }) => c);
 }
 
 /** Where a placeholder's text starts when it goes `dy` farther down in its box, which may be turned. */
@@ -1719,7 +1739,8 @@ function artAt(c: Contents, kx: number, ky: number): Contents {
  * look where they had the old one's. Ones moved by hand stay.
  */
 function followLayout(d: Doc, size: SlideSize, was: { master: Master; layout: LayoutId }, now: { master: Master; layout: LayoutId }): void {
-  const from = layoutFrames(was.layout, size, was.master).sort(readingOrder), to = layoutFrames(now.layout, size, now.master).sort(readingOrder);
+  const at = (f: Frame) => ({ x: f.x, y: f.y });
+  const from = inReadingOrder(layoutFrames(was.layout, size, was.master), at), to = inReadingOrder(layoutFrames(now.layout, size, now.master), at);
   const wasStyles = textStyles(was.master, was.layout), nowStyles = textStyles(now.master, now.layout);
   const close = (a: number, b: number, tol: number) => Math.abs(a - b) <= tol;
   const used = new Set<Frame>();
@@ -2743,8 +2764,8 @@ export class Deck {
     // order needn't be the reading order (Content with Caption lists its content, on the right, first).
     const stood = was?.layout === layout ? layoutFrames(layout, this.size, was.master) : frames;
     const places = stood.length === frames.length && stood.every((f, k) => f.ph === frames[k].ph) ? stood : frames;
-    const order = frames.map((_, k) => k);
-    if (!was || was.layout === layout) order.sort((a, b) => readingOrder(places[a], places[b]));
+    let order = frames.map((_, k) => k);
+    if (!was || was.layout === layout) order = inReadingOrder(order, (k) => places[k]);
     const filled = new Map<number, Caption>();
     for (const k of order) {
       const ph = frames[k].ph;

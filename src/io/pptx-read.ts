@@ -214,6 +214,9 @@ const flips = (box: { flipH: boolean; flipV: boolean }): Pick<Shape, 'flipH' | '
 /** Shapes that look the same flipped either way (a flip of one changes nothing to warn of). */
 const FLIP_SAME = new Set(['rect', 'roundRect', 'ellipse', 'flowChartProcess', 'flowChartAlternateProcess', 'octagon', 'plus', 'diamond', 'flowChartDecision', 'frame', 'donut', 'flowChartConnector']);
 const FLIP_WARNING = 'Some flipped shapes and pictures came in unflipped.';
+const STACKED_WARNING = 'Text stacked letter under letter (PowerPoint\'s Stacked direction, and the Mongolian ones) is shown here running across. The direction itself is kept, and is in the file again when it is saved.';
+/** The text directions PowerPoint stacks letter under letter, which are shown here running across (ECMA-376 Part 1, 20.1.10.82 ST_TextVerticalType). */
+const STACKED_VERTS = new Set(['wordArtVert', 'wordArtVertRtl', 'mongolianVert']);
 const BOX_WARNING = 'Some slide items had a position or size that could not be read, so a default was used.';
 
 /**
@@ -2943,7 +2946,8 @@ class Reader {
       this.inlineMath = null;
       // (in a turned box the text is turned about the box's middle, so its places are too: ECMA-376 Part 1, 20.1.7.6 xfrm)
       // (and text running down or up is a quarter turn more: the box it is read in is turned that much, as the caption's is)
-      const vert = kid(sp, 'txBody', 'bodyPr')?.getAttribute('vert');
+      // (a placeholder with no direction of its own runs as its layout or master has it, as its text does: 19.3.1.36 ph)
+      const vert = [sp, ...(ph ? this.inherited(layout, ph) : [])].map((e) => kid(e, 'txBody', 'bodyPr')?.getAttribute('vert')).find((v) => v);
       const quarter = across ? 0 : vert === 'vert' || vert === 'eaVert' ? 90 : vert === 'vert270' ? -90 : 0;
       const boxRot = normDegrees((turn(frame).rot ?? 0) + quarter);
       if (quarter) tilt = boxRot;
@@ -4076,6 +4080,8 @@ class Reader {
     // (a placeholder's own, or its layout's: 19.3.1.36 ph)
     const vert = [sp, ...(ph ? from : [])].map((e) => kid(e, 'txBody', 'bodyPr')?.getAttribute('vert')).find((v) => v);
     const quarter = vert === 'vert' || vert === 'eaVert' ? 90 : vert === 'vert270' ? -90 : 0;
+    // (a direction this program cannot show: said once, rather than the text quietly running across)
+    if (vert && STACKED_VERTS.has(vert)) this.warnings.add(STACKED_WARNING);
     const tbox = quarter ? { ...box, ...swapBox(box), rot: box.rot + quarter } : box;
     const ours = this.ourText(tags[TAG.text], sp, tbox, ph, from);
     // (as this program saved it: not one PowerPoint changed, whose text is read as PowerPoint has it)

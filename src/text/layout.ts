@@ -101,8 +101,9 @@ export interface TextFrame {
   inBox?: { t: number; b: number };
   /** AutoFit: 'shrink' makes the text smaller until it fits in boxH; otherwise it doesn't change size. */
   fit?: 'shrink' | 'fixed';
-  /** A slide's placeholder, and which way its text runs. One that runs down or up has lines as long as its box is high, which can be too short for a word: it is cut there, as PowerPoint cuts it, and doesn't run off the slide. */
+  /** A slide's placeholder. */
   ph?: string;
+  /** Which way a slide's text runs. Text that runs down or up has lines as long as its box is high, which can be too short for a word: it is cut there, as PowerPoint cuts it, and doesn't run off the slide. */
   dir?: string;
   /** Automatic hyphenation (documents): words that don't fit are broken where the hyphenation patterns allow. */
   hyphenate?: Hyphenation;
@@ -852,7 +853,9 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
     // a document's justified line may take one more word by narrowing its spaces, as Word (2013 on)
     // does, down to SQUEEZE of their width; and spaces at the end of a document's line hang past
     // the margin, as in Word, so they don't push the last word onto the next line
-    const cuts = !!f.boxes || !!(f.ph && f.dir);
+    // (a word longer than the line: cut in a document, and in any text on a slide that runs down or
+    // up, placeholder or not, whose lines are only as long as its box is high)
+    const cuts = !!f.boxes || !!f.dir;
     const squeeze = f.boxes && (ps.align ?? f.justify) === 'justify' ? 1 - SQUEEZE : 0;
     const trailing = (w: Word) => (f.boxes ? 0 : w.spaces);
     // (a line begun at word `k`, or the rest of it, `w`)
