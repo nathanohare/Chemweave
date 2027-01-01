@@ -29,7 +29,7 @@ import { fischerCarbon, heteroCarbene, nhcCarbon } from './carbene';
 import { labelBridge } from './diatomic-bridge';
 import { ylideneBehind, groupBeyondText, countedInBrackets, oxygenIsNext, DIOXO, countedChainAt, startsWithChain, isCarbonylLabel, isYlidene, metalYlidenes, NICKNAMES, atomLabelGraph, labelAsRead, joinsByLaterAtom, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize, type MiniGraph } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
-import { hapticAllene, metalCarbonyl } from './hapto';
+import { firstElement, hapticAllene, metalCarbonyl, metalIsocyanide } from './hapto';
 import { lineLigands, neutralHeteroring } from './hapto-kekule';
 import { ionCharge, typedIonCharge } from './species';
 import { givesRingPair, ringRoom } from './ring-pair';
@@ -1540,6 +1540,14 @@ function ringAnion(g: MiniGraph): boolean {
   return g.atoms.some((x, i) => x.z === 6 && x.charge === -1 && round(i, [i]));
 }
 
+/** Whether the N of M–C≡N has a group of its own, drawn or in its label (NMe): an isocyanide, not a cyanide, also one that bridges to another metal or a borane or takes a hydrogen bond. */
+function holdsGroup(doc: Doc, n: Atom): boolean {
+  // (or an R, which has no element, as a metal's label [Cu] or MLn can have none)
+  const group = (z: number | undefined) => !z || z === 1 || z === 6 || z === 14;
+  if (n.label) { const g = atomLabelGraph(n, 3); return !!g && g.atoms[0].z === 7 && g.bonds.some((b) => (b.a === 0 && group(g.atoms[b.b].z)) || (b.b === 0 && group(g.atoms[b.a].z))); }
+  return (doc.adj.get(n.id) ?? []).some((id) => { const b = doc.bonds.get(id)!; const o = doc.atoms.get(b.a1 === n.id ? b.a2 : b.a1)!; return b.order === 1 && !outsideValence(b) && !(o.label && isMetalLabel(o.label)) && group(firstElement(o, 1)); });
+}
+
 /** The class a ligand's label stands for (acac LX), when its name is that ligand's: undefined for a name over some other group (countElectrons). */
 function knownClass(a: Atom): { l: number; x: number; hapto?: number } | undefined {
   if (!a.label) return undefined;
@@ -2048,8 +2056,10 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     }
     // a carbonyl carbon or an N-heterocyclic carbene gives a lone pair
     const carbonyl = a.z === 6 && all.some((b) => b.order === 3 && metalCarbonyl(doc, doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!) !== null);
-    if (carbonyl || nhcCarbon(doc, a, plain) || fischerCarbon(doc, a, plain)) {
-      for (const b of plain) add(metalOf(b), { name: carbonyl ? 'CO' : nhcCarbon(doc, a, plain) ? 'NHC' : 'carbene', l: 1, x: 0, z: 0 });
+    // (and an isocyanide's, drawn as usual without its charges, M–C≡N–R)
+    const isocyanide = !carbonyl && a.z === 6 && doc.neighbors(id).some((n) => metalIsocyanide(doc, n) === a && holdsGroup(doc, n));
+    if (carbonyl || isocyanide || nhcCarbon(doc, a, plain) || fischerCarbon(doc, a, plain)) {
+      for (const b of plain) add(metalOf(b), { name: carbonyl ? 'CO' : isocyanide ? 'CNR' : nhcCarbon(doc, a, plain) ? 'NHC' : 'carbene', l: 1, x: 0, z: 0 });
       continue;
     }
     const off = all.filter((b) => !toMetal.includes(b)), end = off.length === 1 ? doc.atoms.get(off[0].a1 === id ? off[0].a2 : off[0].a1)! : null;

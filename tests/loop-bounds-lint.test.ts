@@ -101,7 +101,7 @@ export const KNOWN: Record<string, number> = {
   'src/sheet/query.ts': 2,
   'src/sheet/refs.ts': 1,
   'src/sheet/workbook.ts': 1,
-  'src/si/chem.ts': 2,
+  'src/si/chem.ts': 1,
   'src/si/journal.ts': 1,
   'src/si/ms-reports.ts': 1,
   'src/si/nmr.ts': 1,

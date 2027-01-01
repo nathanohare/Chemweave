@@ -2,7 +2,7 @@
 // is in each compound. Each row's compound is made by putting its groups in place of the R
 // labels, so its formula and mass can be worked out.
 
-import { ignoresType } from '../warnings/control';
+import { ignoresBracket } from '../warnings/repeat-bracket';
 import { Doc, type Atom } from '../model';
 import { maxOf } from '../io/min-max';
 import { isGenericLabel, rCountedAfter, tokenize } from './labels';
@@ -354,7 +354,7 @@ function unknownRepeat(doc: Doc, ids: ReadonlySet<number>): boolean {
   const inside = (id: number, poly: readonly { x: number; y: number }[]) => inPolygon(doc.atoms.get(id)!, [...poly]);
   const cut = (poly: readonly { x: number; y: number }[]) => [...doc.bonds.values()].some((b) => ids.has(b.a1) && inside(b.a1, poly) !== inside(b.a2, poly));
   return bracketRegions(doc).some((r) => !r.shapes.some((s) => s.repeat?.trim()) && !r.shapes.every(isHidden) && cut(r.poly))
-    || unpairedRepeats(doc).some((s) => !isHidden(s) && !ionLabel(s.repeat!) && (ignoresType(s, 'structure.repeat-bracket') ? cutBondAtoms(doc, s) : unpairedRepeatAtoms(doc, s)).some((at) => ids.has(at)));
+    || unpairedRepeats(doc).some((s) => !isHidden(s) && !ionLabel(s.repeat!) && (ignoresBracket(s) ? cutBondAtoms(doc, s) : unpairedRepeatAtoms(doc, s)).some((at) => ids.has(at)));
 }
 
 /**
