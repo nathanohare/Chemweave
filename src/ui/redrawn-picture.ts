@@ -30,10 +30,11 @@ export async function redrawnPicture(file: Blob): Promise<Picture | null> {
         g.fillRect(0, 0, c.width, c.height);
         g.drawImage(img, 0, 0, c.width, c.height);
         const out = c.toDataURL(`image/${type}`, 0.9);
+        // (one too large for this browser comes out empty: "data:,")
+        const fits = out.startsWith('data:image/') && out.length * 0.75 <= PICTURE_LIMIT;
         // (its memory is given back now: an iPad has little for these)
         c.width = c.height = 0;
-        // (one too large for this browser comes out empty: "data:,")
-        if (!out.startsWith('data:image/') || out.length * 0.75 > PICTURE_LIMIT) continue;
+        if (!fits) continue;
         return pictureFromDataUrl(out, out.startsWith('data:image/png') ? 'picture.png' : 'picture.jpg');
       }
     }
