@@ -981,6 +981,9 @@ export function copyUnderMerge(s: Sheet, f: AdvancedFilter & { copyTo: { row: nu
 }
 
 /** Said when merged cells keep a block from being sorted. */
+/** Whether a block wider than a table starts above its header row, which a sort would put among the records. */
+export const aboveTable = (s: Sheet, R: Range): boolean => s.tables.some((t) => t.header && rangesOverlap(t.range, R) && R.r1 < t.range.r1 && R.r2 >= t.range.r1 && (R.c1 < t.range.c1 || R.c2 > t.range.c2));
+export const SORT_ABOVE = 'The selection starts above a table and is wider than it, so the table’s headers would be sorted into its data. Start the selection at the header row, or select only the table’s columns.';
 export const SORT_MERGED = 'These cells can’t be sorted because some of them are merged. Unmerge them first (Home ▸ Merge).';
 /** What a paste that leaves a merged cell as it is says. */
 export const underMergeText = (m: Range): string => `${rangeName(m)} is merged, so values pasted there would be hidden. Unmerge it first (Home ▸ Merge), or use Paste.`;
