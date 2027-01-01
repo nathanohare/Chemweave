@@ -1216,6 +1216,7 @@ function headerKinds(line: string, mass: string[]): (string | null)[] | null {
 
 /** Whether a header set apart by single spaces has a retention time's column before one of its masses'. */
 function timeBefore(line: string): boolean {
+  if (line.length > 300) return false;
   const names = headerNames(line), last = names[names.length - 1]?.[0] ?? 0;
   return wideCells(line).length < 2 && [...line.matchAll(/\brt\b|\bretention\b|\btime\b/gi)].some((m) => m.index < last && !names.some(([a, b]) => m.index >= a && m.index < b));
 }
