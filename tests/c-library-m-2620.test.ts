@@ -47,7 +47,7 @@ describe('Check Library ▸ a repeat group in the file of a compound marked race
     return d;
   };
   const PATH = 'C:\\Work\\scheme.cdxml';
-  const check = async (marked: boolean, diol = false, silent = 0) => {
+  const check = async (marked: boolean, diol = false, silent = 0, unread = false) => {
     const d = hexanol(marked, diol ? 'both' : undefined), file = hexanol(diol, diol ? 'one' : undefined), c = d.contents();
     c.shapes = [];
     // (saved by an older version: no brackets, and its SMILES without the mark)
@@ -58,7 +58,7 @@ describe('Check Library ▸ a repeat group in the file of a compound marked race
       // (`silent`: which time the engine is asked gets no answer: the first is for the library's own drawing, the third for the file's structures)
       smiles: async (mbs) => (++asked === silent ? mbs.map(() => undefined) : read(mbs).map((x) => (x.error ? null : x.smiles))),
       structure: async (doc, part) => { const f = foundIn(doc, { kind: 'drawing' }).find((x) => x.atoms[0] === part.atoms[0]), x = f && read([f.molblock])[0]; return f && x ? { molfile: f.molblock, smiles: x.smiles, formula: x.formula, mw: x.mw, drawing: doc.contents() } : null; },
-      file: async (path) => foundInFile(new TextEncoder().encode(writeCdxml(file)), path, {} as never),
+      file: async (path) => { if (unread) throw new Error('it is not there'); return foundInFile(new TextEncoder().encode(writeCdxml(file)), path, {} as never); },
     };
     const found = (await checkCompounds([entry], deps))!;
     if (silent) expect(found.unanswered).toEqual(['c1']);
@@ -72,6 +72,9 @@ describe('Check Library ▸ a repeat group in the file of a compound marked race
     expect(await check(true, false, 1)).toEqual([['repeat', 'C6H14O', expect.stringContaining('gave no answer for its drawing')]]);
     // (or of its file's structures, one of which has the repeat group: only the mark on its atom is known)
     for (const call of [3, 4]) expect(await check(true, false, call)).toEqual([['stereo', 'C4H10O', expect.stringContaining('gave no answer for its file')]]);
+  });
+  it('is listed with a doubt where its file can\'t be read, as the repeat group shows only there', async () => {
+    expect(await check(true, false, 0, true)).toEqual([['stereo', 'C4H10O', 'not all of its files could be read']]);
   });
   it('is listed with a doubt where its mark is on two stereocenters and the file\'s on one of them', async () => {
     expect(await check(true, true)).toEqual([['repeat', 'C7H16O2', 'its stereochemistry is marked in the library and not in the file']]);

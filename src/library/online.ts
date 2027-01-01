@@ -4,7 +4,7 @@
 // brings in what is new or changed there since the last sync, into collections named as
 // Zotero's.
 
-import { cleanRef, groupAuthor, newRefId, personAuthor, untagged, type RefType } from '../document/references';
+import { cleanRef, groupAuthor, newRefId, personAuthor, untagged, type RefType, type Reference } from '../document/references';
 import { UNKNOWN_LIBRARY, cleanLibRef, zoteroLongId, type LibCollection, type LibraryData, type LibReference } from './library';
 import { trimEndChars } from '../text/space-runs';
 
@@ -198,8 +198,29 @@ export function fromPubmed(uid: string, d: Json): LibReference {
   return r;
 }
 
-/** Look PubMed ids up (several at once). Throws with a message to show. */
-export async function fetchPubmed(pmids: string[], get: WebGet): Promise<LibReference[]> {
+/** The most references of one lookup whose article number is asked for, and how many at once. */
+const NUMBERS_MOST = 40, NUMBERS_AT_ONCE = 4;
+
+/**
+ * The pages or article number of each of these that PubMed gives none for, from Crossref's record of its DOI (`lookup`):
+ * PubMed has only the DOI of an article in Molecules or Int. J. Mol. Sci. An article not in an issue yet has none to find,
+ * and one that can't be looked up stays as it is.
+ */
+async function withNumbers(refs: LibReference[], lookup: (doi: string) => Promise<Pick<Reference, 'pages'>>): Promise<LibReference[]> {
+  const out = [...refs], want = refs.flatMap((r, i) => (r.doi && r.volume && !r.pages ? [i] : [])).slice(0, NUMBERS_MOST);
+  // bounded: one step for each NUMBERS_AT_ONCE of at most NUMBERS_MOST references
+  for (let i = 0; i < want.length; i += NUMBERS_AT_ONCE) {
+    const at = want.slice(i, i + NUMBERS_AT_ONCE);
+    const got = await Promise.all(at.map((k) => lookup(refs[k].doi!).catch(() => null)));
+    // (none of these got an answer: the rest isn't waited for)
+    if (got.every((g) => !g)) break;
+    at.forEach((k, j) => { const pages = got[j]?.pages; if (pages) out[k] = { ...out[k], pages }; });
+  }
+  return out;
+}
+
+/** Look PubMed ids up (several at once). `lookup`: a DOI on Crossref (fetchDoi), for what PubMed leaves out. Throws with a message to show. */
+export async function fetchPubmed(pmids: string[], get: WebGet, lookup?: (doi: string) => Promise<Pick<Reference, 'pages'>>): Promise<LibReference[]> {
   if (!pmids.length) throw new Error('Type a PubMed ID (PMID), such as 31234567.');
   let data: Json;
   try {
@@ -216,7 +237,7 @@ export async function fetchPubmed(pmids: string[], get: WebGet): Promise<LibRefe
     if (d && !d.error) out.push(fromPubmed(uid, d));
   }
   if (!out.length) throw new Error(`PubMed has no article with ${pmids.length === 1 ? 'that ID' : 'those IDs'} (${pmids.join(', ')}).`);
-  return out;
+  return lookup ? withNumbers(out, lookup) : out;
 }
 
 // ---------------------------------------------------------------- Zotero

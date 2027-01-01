@@ -997,7 +997,7 @@ export class ReferencesDialog {
     const h = this.holder();
     if (!h || !this.host.pubmed) { this.host.flash('Open or make a document or a presentation to keep references in.'); return; }
     const got = await ask('Add by PubMed ID', [{ name: 'ids', label: 'PubMed IDs', value: '', type: 'textarea', growRows: true, enterSubmits: true }], {
-      ok: 'Look Up', note: `One or more PubMed IDs (31234567), or pubmed.ncbi.nlm.nih.gov links, separated by spaces, commas or lines. Details are fetched from PubMed (NCBI) (requires internet) and added to ${h.name}.`,
+      ok: 'Look Up', note: `One or more PubMed IDs (31234567), or pubmed.ncbi.nlm.nih.gov links, separated by spaces, commas or lines. Details are fetched from PubMed (NCBI), and an article number it leaves out from Crossref (requires internet), and added to ${h.name}.`,
     });
     const ids = parsePmids(got?.ids ?? '');
     if (!ids.length) {

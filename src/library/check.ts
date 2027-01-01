@@ -209,6 +209,8 @@ export async function checkCompounds(compounds: readonly LibCompound[], deps: Ch
   }
   // (one offered by the marks on its atoms, whose file's structures the engine said nothing of: a repeat group there would make it another compound)
   for (const p of problems) if (silentFile.has(p.id)) { p.doubt ??= NO_FILE_ANSWER; silentFor.add(p.id); }
+  // (the same for one with a file that couldn't be read at all)
+  for (const p of problems) if (partly.has(p.id)) p.doubt ??= 'not all of its files could be read';
   for (const p of problems) if (!silentFor.has(p.id)) unanswered.delete(p.id);
   return { problems, unread, unsure, damaged, ...(unanswered.size ? { unanswered: [...unanswered] } : {}) };
 }

@@ -10883,7 +10883,7 @@ const referencesWindow = new ReferencesDialog({
   currentKind: () => (ws.active.mode === 'sheet' ? 'A spreadsheet' : 'A canvas'),
   flash,
   pickFile: () => pickReferenceFile(),
-  pubmed: (ids) => fetchPubmed(ids, webText),
+  pubmed: (ids) => fetchPubmed(ids, webText, (doi) => fetchDoi(doi, undefined, 6000)),
   preferredChanged: () => storeSettings(),
 });
 

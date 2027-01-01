@@ -1,0 +1,2 @@
+Fixed: Libraries and References: **Add by PubMed ID** fills in the article number of an article in Molecules, Int. J. Mol. Sci. and other journals without page numbers, which PubMed leaves out. It comes from Crossref, by the article's DOI.
+Fixed: Libraries and References: **Check Library** no longer checks a repair in advance when a file the compound was seen in can't be read, as the file may show a repeat group that makes it another compound. It is listed with that reason.
