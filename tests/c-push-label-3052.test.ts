@@ -8,7 +8,7 @@ import { Doc } from '../src/model';
 import { plainMeasure } from '../src/chem/reaction';
 import { productDrawing, pushArrowsOf, readPushes } from '../src/chem/push-electrons';
 import { pushArrow, pushPins } from '../src/chem/mechanism';
-import { labelBonds, labelFromJoiningAtom, labelSpec, layoutLabel } from '../src/chem/labels';
+import { labelBonds, labelFromJoiningAtom, labelGraph, labelSpec, layoutLabel } from '../src/chem/labels';
 import { arialWidth } from '../src/text-metrics';
 import { structures } from '../src/cli/ops';
 import { Editor } from '../src/editor/editor';
@@ -121,5 +121,20 @@ describe('labelFromJoiningAtom', () => {
     expect(labelFromJoiningAtom('MeO−')).toBe(null);
     // (and a spelling that would read as another element: NiPr2 for iPr2N)
     expect(labelFromJoiningAtom('iPr2N')).toBe(null);
+    // (an abbreviation of a whole reagent is one token, so its letters are never moved)
+    expect(labelFromJoiningAtom('TEMPO')).toBe(null);
+    expect(labelFromJoiningAtom('DPPH')).toBe(null);
+  });
+
+  it('keeps an ester the way round it was written', () => {
+    // (the same atoms joined differently: the reading of the new spelling is compared atom by atom
+    // with the whole of what is round it, so an ester is not turned into the other ester)
+    for (const text of ['CH3CH2CO2CH2CH2O', 'PhOCOC6H4O', 'H2NCO2CH2']) {
+      const back = labelFromJoiningAtom(text);
+      if (back === null) continue;
+      const was = labelGraph(text, 1)!, now = labelGraph(back, 1)!;
+      expect(was.atoms.map((x) => x.z), text).toEqual(now.atoms.map((x) => x.z));
+      expect(was.bonds.map((b) => `${b.a}-${b.b}:${b.order}`), text).toEqual(now.bonds.map((b) => `${b.a}-${b.b}:${b.order}`));
+    }
   });
 });

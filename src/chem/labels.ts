@@ -1312,12 +1312,27 @@ function isotopeToken(label: string, tokens: Token[], z: number): number {
   return at[at.length - 1];
 }
 
-/** A label's atoms and bonds as one string, for telling two spellings of the same group apart. */
+/**
+ * A label's atoms and bonds as one string, for telling two spellings of the same group apart: each atom
+ * is named by its element, hydrogens and charge, then by the names of its neighbors and the bonds to
+ * them, again and again until a name stands for the whole of what is round the atom (Weisfeiler and
+ * Lehman, 1968, as chemical codes use it). Two labels print alike only if their atoms are joined alike,
+ * with the atom that joins the structure printed first. Null for a label that can't be read.
+ */
 function graphPrint(g: MiniGraph | null): string | null {
-  if (!g || !g.atoms.length) return null;
-  const at = (i: number) => `${g.atoms[i].z}:${g.atoms[i].hCount ?? ''}${g.atoms[i].dummy ? 'd' : ''}`;
-  const bonds = g.bonds.map((b) => [at(b.a), at(b.b)].sort().join('-') + `:${b.order}`).sort().join(',');
-  return `${at(0)}|${g.atoms.map((_x, i) => at(i)).sort().join(',')}|${bonds}`;
+  if (!g || !g.atoms.length || g.atoms.length > MAX_LABEL_ATOMS) return null;
+  const near: { at: number; order: number }[][] = g.atoms.map(() => []);
+  for (const b of g.bonds) {
+    if (!near[b.a] || !near[b.b]) return null;
+    near[b.a].push({ at: b.b, order: b.order });
+    near[b.b].push({ at: b.a, order: b.order });
+  }
+  let names = g.atoms.map((a) => `${a.z}h${a.hCount ?? ''}c${a.charge ?? 0}${a.dummy ? 'd' : ''}`);
+  // (as many rounds as there are atoms: by then a name holds the whole graph round its atom)
+  for (let round = 0; round < g.atoms.length; round++) {
+    names = names.map((name, i) => `${name}(${near[i].map((n) => `${n.order}${names[n.at]}`).sort().join('')})`.slice(0, 2000));
+  }
+  return `${names[0]}|${[...names].sort().join(',')}|${g.bonds.length}`;
 }
 
 /**
