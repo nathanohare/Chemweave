@@ -8,7 +8,7 @@ import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
 import { Workbook } from '../src/sheet/workbook';
 import { chartData, chartFromRange, type Chart, type ChartKind } from '../src/sheet/chart';
 import { groupSeries } from '../src/sheet/dashboard';
-import { drawChart } from '../src/render/chart-draw';
+import { drawChart, numAxis } from '../src/render/chart-draw';
 import { VectorContext } from '../src/render/vector';
 import { chartXml, readChartXml } from '../src/io/xlsx-chart';
 import { addChart, readChart } from '../src/io/office-chart';
@@ -34,6 +34,19 @@ describe('a value axis', () => {
     expect(days.filter((t) => /^\d{4}-\d\d-\d\d$/.test(t)).length).toBeGreaterThan(2);
     expect(days.some((t) => /^460\d\d$/.test(t))).toBe(false);
     expect(days).toContain('20%');
+  });
+  it('in a format of the cells only where it rounds none of the axis’s even steps', () => {
+    const labels = (lo: number, hi: number, step: number, format: string) => { const x = numAxis(lo, hi, { step }, 'auto', 5, format); return x.ticks.map(x.label); };
+    // steps of 2.5, which whole numbers would show as 0, 3, 5, 8, 10
+    expect(labels(0, 10, 2.5, '0')).toEqual(['0', '2.5', '5', '7.5', '10']);
+    expect(labels(0, 0.1, 0.025, '0%')).toEqual(['0.000', '0.025', '0.050', '0.075', '0.100']);
+    expect(labels(-5, 5, 2.5, '#,##0;(#,##0)')).toEqual(['-5', '-2.5', '0', '2.5', '5']);
+    expect(labels(0, 10, 2.5, '0.0')).toEqual(['0.0', '2.5', '5.0', '7.5', '10.0']);
+    expect(labels(-2000, 2000, 1000, '#,##0;(#,##0)')).toEqual(['(2,000)', '(1,000)', '0', '1,000', '2,000']);
+    expect(labels(0, 4000, 1000, '$#,##0')).toEqual(['$0', '$1,000', '$2,000', '$3,000', '$4,000']);
+    expect(labels(0, 2, 0.5, '# ?/?').slice(1, 2)[0]).toContain('1/2');
+    // (a date's labels have no even steps: months of 28 to 31 days)
+    expect(labels(46023, 46143, 30, 'd mmm')[0]).toMatch(/Jan/);
   });
   it('keeps a format of its own, General too, and plain numbers where the cells’ format would say two ticks alike', () => {
     const own = (numFmt: string) => charted(YIELDS, 'column', [undefined, '0%'], (c) => ({ ...c, y: { ...c.y, numFmt } }));

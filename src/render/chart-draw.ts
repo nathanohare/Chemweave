@@ -301,6 +301,21 @@ interface NumAxis {
 /** A number format that says something: not General. */
 const saysHow = (f: string | undefined): string | undefined => (f && !/^general$/i.test(f) ? f : undefined);
 
+/** Whether a number format's labels tell an axis's ticks apart, and show their even steps as even (dates and logarithmic axes have steps of their own). */
+function labelsFit(ticks: readonly number[], format: string, log: boolean): boolean {
+  const labels = ticks.map((v) => formatValue(v, format).text);
+  if (new Set(labels).size !== labels.length) return false;
+  if (log || /[dmyhs]/i.test(format.replace(/"[^"]*"|\[[^\]]*\]|\\./g, ''))) return true;
+  const shown = labels.map((t) => {
+    const number = /^[^\d]*?([-−(]?)[^\d(−-]*(\d[\d,]*(?:\.\d+)?(?:E[+-]?\d+)?)[^\d]*$/i.exec(t);
+    return number ? Number(number[2].replace(/,/g, '')) * (number[1] ? -1 : 1) : NaN;
+  });
+  // (a label that is no plain number, a fraction's "2 1/2", says what it says)
+  if (shown.some((v) => Number.isNaN(v))) return true;
+  const step = (shown[shown.length - 1] - shown[0]) / (shown.length - 1);
+  return shown.every((v, i) => Math.abs(v - shown[0] - i * step) <= Math.abs(step) * 1e-3);
+}
+
 /**
  * A value axis over the data's range. As in Excel, column, bar and area charts start at zero, and
  * other charts do too unless the numbers sit far from it. Set min, max or step win.
@@ -338,9 +353,9 @@ export function numAxis(lo: number, hi: number, a: ChartAxis, zero: 'always' | '
     return reverse ? 1 - f : f;
   };
   const decimals = step > 0 && step < 1 ? Math.ceil(-Math.log10(step) - 1e-9) : 0;
-  // (the cells' format, where its labels tell the ticks apart: not 0, 1, 1, 2 for steps of a half)
-  const ofCells = a.numFmt ? undefined : saysHow(linked), apart = !!ofCells && new Set(ticks.map((v) => formatValue(v, ofCells).text)).size === ticks.length;
-  const fmt = saysHow(a.numFmt) ?? (apart ? ofCells : undefined);
+  // (the cells' format, where its labels tell the ticks apart and rounds none: not 0, 1, 1, 2 for steps of a half, or 0, 3, 5, 8, 10 for steps of 2.5)
+  const ofCells = a.numFmt ? undefined : saysHow(linked);
+  const fmt = saysHow(a.numFmt) ?? (ofCells && labelsFit(ticks, ofCells, log) ? ofCells : undefined);
   const label = (v: number) => {
     if (fmt) return formatValue(v, fmt).text;
     if (log || step >= 1 || step === 0) return generalNumber(v);
