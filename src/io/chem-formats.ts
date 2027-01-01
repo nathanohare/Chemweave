@@ -1026,10 +1026,12 @@ function withSup(mol: FMol, groups: SupGroup[]): FMol {
   const valid = (g: SupGroup) => g.atoms.length > 0 && g.atoms.every((k) => Number.isInteger(k) && k >= 0 && k < mol.atoms.length);
   // (a one-atom group on a "*" atom is V3000's alias: the atom is that label)
   const alias = (g: SupGroup) => g.label && valid(g) && g.atoms.length === 1 && mol.atoms[g.atoms[0]]?.sym === '*';
-  for (const g of groups) if (alias(g)) { const a = { ...mol.atoms[g.atoms[0]] }; aliasAtom(a, g.label); mol.atoms[g.atoms[0]] = a; }
+  // (found before any is given its label, which is no longer "*")
+  const aliases = new Set(groups.filter(alias));
+  for (const g of aliases) { const a = { ...mol.atoms[g.atoms[0]] }; aliasAtom(a, g.label); mol.atoms[g.atoms[0]] = a; }
   // (each group's bonds found through its atoms', not by going through every bond per group)
   const byAtom = bondsByAtom(mol.bonds);
-  const sup = groups.filter((g) => g.label && valid(g) && !alias(g)).map((g) => {
+  const sup = groups.filter((g) => g.label && valid(g) && !aliases.has(g)).map((g) => {
     const inG = new Set(g.atoms);
     const head = bondsAt(mol.bonds, byAtom, inG).find((b) => inG.has(b.a) !== inG.has(b.b));
     const h = head ? (inG.has(head.a) ? head.a : head.b) : g.atoms[0];

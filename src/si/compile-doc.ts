@@ -57,6 +57,7 @@ import { applyStyleLooks, readStyleLooks, SI_COMPOUND_LOOK, SI_TOC_HEADING_LOOK,
 import { figureFrame, figureKey, floatOf as placedFloat, placementOf, structureKey, type Placement } from './placement';
 import { checkedSvgText } from '../io/xml';
 import { maxOf, pushAll } from '../io/min-max';
+import { said } from '../error-text';
 
 /** What compiling needs from the app: drawings made from molfiles, their sizes, and the structures' facts. */
 export interface CompileHost {
@@ -270,7 +271,7 @@ interface UndrawnPlace { owner: string; field: string; file: string }
 /** A text or structure of the SI: where its drive never answers the compile ends saying so, as an SI without it would be missing it unseen. */
 async function needed<T>(folder: SiFolder, what: string, ask: () => Promise<T>): Promise<T> {
   try { return await askInTime(folder, ask); } catch (e) {
-    throw e instanceof NoAnswer ? new Error(`${what} did not open: ${e.message}. Try again when the drive can be reached.`) : e;
+    throw e instanceof NoAnswer ? said`${what} did not open: ${e.message}. Try again when the drive can be reached.` : e;
   }
 }
 
@@ -1191,7 +1192,7 @@ class Compiler {
     const ref = xrayCompound(s.data, (id) => this.compoundExists(id));
     const rows = xrayTableRows(s.data, block);
     const ccdc = rows.find(([k]) => k === 'ccdc')?.[2] ?? '';
-    const caption = str(s.data.caption).trim() || xrayAutoCaption(got.spec.view, ref, ccdc);
+    const caption = str(s.data.caption).trim() || xrayAutoCaption(got.spec.view, ref, ccdc, got.spec.atoms);
     this.caption(this.labels.at(s.id, 0) || 'Figure', parseMarkup(caption).flatMap((p) => p.runs), where, { spaceAfter: 10 }, { key: s.id, kind: 'figure' });
     if (s.data.table === false) return;
     if (!rows.length) { this.notes.push(`${where}: its crystal data table has no values; omitted.`); return; }

@@ -24,6 +24,7 @@ import { installDom, molToSmiles } from './engine';
 import { picturePng, svgPng } from './png';
 import type { Drawing, Written } from './ops';
 import type { ChartBox } from '../sheet/chart-box';
+import { said } from '../error-text';
 
 /** Office files a drawing is written to and read from here. */
 export const OFFICE_FORMATS = ['pptx', 'docx'] as const;
@@ -132,7 +133,7 @@ async function docxOf(d: Drawing, o: OfficeOptions): Promise<Written> {
 /** One drawing as a PowerPoint or Word file. */
 export async function writeOffice(d: Drawing, format: OfficeFormat, o: OfficeOptions = {}): Promise<Written> {
   installDom();
-  if (!d.doc.atoms.size && !d.doc.captions.size && !d.doc.arrows.size && !d.doc.shapes.size) throw new Error(`${d.name}: the drawing is empty.`);
+  if (!d.doc.atoms.size && !d.doc.captions.size && !d.doc.arrows.size && !d.doc.shapes.size) throw said`${d.name}: the drawing is empty.`;
   return format === 'pptx' ? pptxOf(d, o) : docxOf(d, o);
 }
 

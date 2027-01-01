@@ -144,11 +144,11 @@ export interface StepBox { id: number; holds: string[]; texts: number[]; lines: 
 /**
  * The boxes drawn round what a step's arrow has over or under it (`going`, of the drawing's `items`): round a typed reagent, one
  * of several pieces, or several with a short arrow of theirs (`arrows`), with nothing else inside, and not much larger than what
- * they hold: each with the refs of what it holds, and the texts grouped with it (a name) or a + in it that are no part of the scheme (`own`, by ref),
+ * they hold: each with the refs of what it holds, and the texts grouped with it (a name), or a + or a note in it, that are no part of the scheme (`own`, by ref),
  * which go with it, as a line drawn inside it does. Not a locked or hidden one, nor one grouped with something that stays.
  */
 export function boxesRoundStep(doc: Doc, items: readonly Item[], going: readonly Item[], arrows: ReadonlySet<number>, own: ReadonlySet<string>): StepBox[] {
-  const around = aroundAny(doc, going).filter(({ s }) => !inkLine(s) && !s.locked && !isHidden(s));
+  const around = aroundAny(doc, going).filter(({ s }) => !s.locked && !isHidden(s));
   if (!around.length) return [];
   const refs = new Set(going.map((it) => it.ref)), atoms = new Set(going.flatMap((it) => it.atoms)), holders = new Set(items.map((it) => it.shape)), drawn = new Set<number>();
   for (const s of doc.shapes.values()) if (s.frame && !s.smart && DATA_FRAME_KINDS.some((k) => s[k] !== undefined)) for (const id of s.frame.shapes) drawn.add(id);
@@ -157,18 +157,22 @@ export function boxesRoundStep(doc: Doc, items: readonly Item[], going: readonly
   const named = (id: number | undefined, grp: number | undefined): boolean => { const c = id === undefined ? undefined : doc.captions.get(id); return !!c && grp !== undefined && c.grp === grp && !c.attach && !own.has('c' + c.id); };
   // (a + between two reagents, which no step reads as its own)
   const joins = (it: Item, grp: number | undefined): boolean => { const c = it.plus && !own.has(it.ref) ? doc.captions.get(it.caption!) : undefined; return !!c && !c.attach && (c.grp === undefined || c.grp === grp); };
+  // (a note typed in the box, no chemical and nothing any step reads)
+  const note = (it: Item): boolean => { const c = it.plus || own.has(it.ref) ? undefined : doc.captions.get(it.caption!); return !!c && !c.attach && c.grp === undefined && !captionSpecies(doc, c); };
   const mids = items.map((it) => middleOf(it.box)), turns = turnsIn(doc.shapes);
   const out = new Map<number, string[]>(), within = new Map<number, number>(), plusIn = new Map<number, number[]>();
   for (const { s, poly, box } of around) {
     if (holders.has(s.id) || drawn.has(s.id)) continue;
-    const has = (p: Vec): boolean => rectContains(box, p) && inPolygon(p, poly);
+    // (a pen's circle holds what its line goes round; an underline or a check mark is round nothing)
+    const ink = inkLine(s), pts = ink && thinned(ink.pts).map((q) => turnAbout(q, shapeMid(s), shapeTurn(s)));
+    const has = (p: Vec): boolean => rectContains(box, p) && (pts ? goesRound(pts, p) : inPolygon(p, poly));
     const inside = items.filter((_, i) => has(mids[i]));
-    if (!inside.some((it) => refs.has(it.ref)) || inside.some((it) => !refs.has(it.ref) && !(it.caption !== undefined && (tied(doc.captions.get(it.caption)) || named(it.caption, s.grp) || joins(it, s.grp))))) continue;
+    if (!inside.some((it) => refs.has(it.ref)) || inside.some((it) => !refs.has(it.ref) && !(it.caption !== undefined && (tied(doc.captions.get(it.caption)) || named(it.caption, s.grp) || joins(it, s.grp) || note(it))))) continue;
     const b = boxOf(inside.flatMap((it) => [{ x: it.box.x1, y: it.box.y1 }, { x: it.box.x2, y: it.box.y2 }])), reach = REACH_BONDS * doc.style.bondLength + REACH_PART * Math.max(b.x2 - b.x1, b.y2 - b.y1);
     if (box.x1 < b.x1 - reach || box.y1 < b.y1 - reach || box.x2 > b.x2 + reach || box.y2 > b.y2 + reach) continue;
     if ([...doc.atoms.values()].some((a) => !atoms.has(a.id) && has(a)) || [...doc.arrows.values()].some((r) => !arrows.has(r.id) && !r.pin?.tail && !r.pin?.head && has(arrowMid(r, turns)))) continue;
     out.set(s.id, inside.flatMap((it) => (refs.has(it.ref) ? [it.ref] : [])));
-    plusIn.set(s.id, inside.flatMap((it) => (!refs.has(it.ref) && joins(it, s.grp) ? [it.caption!] : [])));
+    plusIn.set(s.id, inside.flatMap((it) => (!refs.has(it.ref) && it.caption !== undefined && (joins(it, s.grp) || note(it)) ? [it.caption!] : [])));
     // (an underline or a mark drawn in it, not a divider that runs on past it)
     const over = doc.style.bondLength / 2, spans = (x: Shape): boolean => { const l = boxOf([{ x: x.x1, y: x.y1 }, { x: x.x2, y: x.y2 }]); return l.x1 >= box.x1 - over && l.y1 >= box.y1 - over && l.x2 <= box.x2 + over && l.y2 <= box.y2 + over; };
     for (const x of doc.shapes.values()) if (x.kind === 'line' && !within.has(x.id) && !x.frame && !x.pin && !x.locked && !isHidden(x) && spans(x) && (x.grp === undefined || x.grp === s.grp) && !drawn.has(x.id) && !holders.has(x.id) && has(shapeMid(x))) within.set(x.id, s.id);
