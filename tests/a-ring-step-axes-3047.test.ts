@@ -86,6 +86,7 @@ describe('a structure rotated in perspective', () => {
     const wrong: string[] = [];
     let undone = 0;
     for (const real of [true, false]) for (const [x, y] of [[65, -29], [-87, -28], [-26, 71], [41, 53], [38, -22], [120, 0], [0, 130]]) for (const first of ['flip', 'boat'] as Step[]) {
+      // (no source needed: compared with itself before the turn)
       const doc = await made('CC(CC)=C=CC1CCCCC1', [1, 0]), ed = editorOf(doc), [ring] = sixRings(doc);
       ed.perspectiveHost = { smiles: async () => 'C', pose: async () => ({ problem: 'timeout', message: '' }) as never };
       ed.onNotice = (t) => { if (t.includes('rotation was undone')) undone++; };
@@ -96,7 +97,7 @@ describe('a structure rotated in perspective', () => {
       if (!real) await turn(ed, y, x);
       await new Promise((r) => { setTimeout(r, 20); });
       const now = (await read(doc)).split(' ').pop();
-      if (now && now !== was) wrong.push(`${first} ${x},${y}: ${was} to ${now}`);
+      if (now !== was) wrong.push(`${first} ${x},${y}: ${was} to ${now}`);
     }
     expect(wrong).toEqual([]);
     expect(undone).toBe(0);
@@ -104,6 +105,7 @@ describe('a structure rotated in perspective', () => {
 });
 
 describe('a redrawn ring', () => {
+  // (no source needed: each is compared with itself before the step)
   it.each([
     ['an allene on it', 'CC=C=CC1CCCCC1', [1, 0]],
     ['a branched allene on it', 'CC=C=C(C)C1CCCCC1', [1, 0]],
@@ -114,6 +116,7 @@ describe('a redrawn ring', () => {
     expect(await walked(() => made(smiles, wedge))).toEqual({ changed: [], refused: 0 });
   }, 60000);
 
+  // (no source needed: each is compared with itself before the step)
   it.each([
     ['CHMe', 'O[C@H]1CCCCC1', 2],
     ['CHOH', 'C[C@H]1CCCCC1', 3],
@@ -121,6 +124,27 @@ describe('a redrawn ring', () => {
     expect(await walked(() => made(smiles, [k, k + 1], [[k, label]]))).toEqual({ changed: [], refused: 0 });
   }, 60000);
 
+  // (no source needed: each is compared with itself before the step)
+  it('keeps the wedge of an oxime\'s axis, and gives a chair drawn with none no configuration', async () => {
+    const wedges = (d: Doc) => toMolfile(d, [...d.atoms.keys()]).molblock.split('\n').filter((l) => /^(?: {2}\d| \d\d){2} {2}1 {2}[16]$/.test(l)).length;
+    for (const [smiles, wedge, want] of [['O/N=C1CCC(C)CC1', [5, 6], 1], ['CC=C1CCC(C)CC1', undefined, 0], ['O/N=C1CCC(C)CC1', undefined, 0]] as [string, [number, number] | undefined, number][]) {
+      const doc = await made(smiles, wedge), ed = editorOf(doc), [ring] = sixRings(doc);
+      for (const id of (ed.sel.atoms.clear(), ring)) ed.sel.atoms.add(id);
+      for (const step of ['chair', 'flat', 'boat', 'flip'] as Step[]) {
+        ed.ringStep(step);
+        // (as a chair from an older file has no note that its faces were not given)
+        for (const b of doc.bonds.values()) if (b.faceGuessed) doc.edit('Note', () => { doc.updateBond(b.id, { faceGuessed: undefined }); });
+        expect(wedges(doc), `${smiles} ${step}`).toBe(want);
+      }
+    }
+  });
+
+  // (no source needed: compared with itself before the step)
+  it('is redrawn where the two ends of a label in it are alike', async () => {
+    expect(await walked(() => made('C[C@H]1CCCCC1', undefined, [[3, 'CH2CH2']]))).toEqual({ changed: [], refused: 0 });
+  }, 60000);
+
+  // (no source needed: compared with itself before the step)
   it('is left as it was where a label would be joined the other way round', async () => {
     const got = await walked(() => made('C[C@H]1CCCCC1', [3, 2], [[3, 'CH(OH)CH2']]));
     expect(got.changed).toEqual([]);

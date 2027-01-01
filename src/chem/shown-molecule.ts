@@ -83,7 +83,17 @@ function configurations(doc: Doc, atoms: readonly number[]): Map<string, Shown> 
   // (an atom of a label by the drawn atom the label is on and its place in the label)
   const count = new Map<number, number>();
   const name = owners.map((o) => { const k = count.get(o) ?? 0; count.set(o, k + 1); return k ? `${o}.${k}` : `${o}`; });
-  for (const [id, [a, b]] of bondAt) for (const [at, far] of [[a, b], [b, a]]) if (count.get(owners[at])! > 1) out.set(`${id}:${name[at]}-${owners[far]}`, { way: 1, sure: true, picture: '' });
+  // (two atoms of it with the same atoms about them, those of CH2CH2, are one)
+  const inLabel = (at: number): string => {
+    const out: string[] = [], seen = new Set([at]);
+    for (let shell = [at]; shell.length;) {
+      out.push(shell.map((i) => `${mol.atoms[i].sym}${mol.atoms[i].charge ?? 0}${mol.atoms[i].iso ?? ''}`).sort().join());
+      // bounded: each atom is in one shell
+      shell = shell.flatMap((i) => near[i].filter((n) => owners[n.to] === owners[at] && !seen.has(n.to) && seen.add(n.to)).map((n) => n.to));
+    }
+    return out.join(';');
+  };
+  for (const [id, [a, b]] of bondAt) for (const at of [a, b]) if (count.get(owners[at])! > 1) out.set(`${id}:${owners[at]}:${inLabel(at)}`, { way: 1, sure: true, picture: '' });
   const from = (i: number, j: number) => { const p = mol.atoms[i], q = mol.atoms[j], x = q.x - p.x, y = q.y - p.y, l = Math.hypot(x, y); return { x: x / (l || 1), y: y / (l || 1), length: l / (longest || 1), short: l < SHORT * longest, at: `${x.toFixed(3)},${y.toFixed(3)}` }; };
   let like: number[] | null = null;
   // (possibleStereocentres has no boron, tin or metal, which the engine reads a configuration for when all their groups differ)
@@ -169,8 +179,8 @@ function axesIn(doc: Doc, { molblock, map, bondAt }: Pick<MolExport, 'molblock' 
 /** The chiral axes these atoms show (an allene's, a biaryl's), as the molfile of the drawing now has them: the engine's SMILES leave them out. */
 export const axesShown = (doc: Doc, atoms: readonly number[]): Map<string, Shown> => axesIn(doc, toMolfile(doc, atoms));
 
-/** Whether an axis shown before (`was`) reads the other way round now. */
-export const axisTurned = (was: ReadonlyMap<string, Shown>, now: ReadonlyMap<string, Shown>): boolean => [...was].some(([key, a]) => (now.get(key)?.way ?? a.way) !== a.way);
+/** Whether an axis shown before (`was`) reads the other way round now, or not at all. */
+export const axisTurned = (was: ReadonlyMap<string, Shown>, now: ReadonlyMap<string, Shown>): boolean => [...was].some(([key, a]) => now.get(key)?.way !== a.way);
 
 /** Turn over the wedge of each axis that reads the other way round than it did (`was`), where that puts it right. Call inside an edit. */
 export function keepAxes(doc: Doc, atoms: readonly number[], was: ReadonlyMap<string, Shown>): void {

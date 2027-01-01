@@ -1,2 +1,2 @@
-Fixed: Canvas: Chair, Boat, Flat and Ring Flip keep the R or S of a center written in a ring's label (CHMe, CHOH), and the chiral axis of a double bond on the ring, as in ethylidene-4-methylcyclohexane. Where a label such as CH(OH)CH₂ would be joined the other way round, the ring is left as it was with a message.
-Fixed: Canvas: Rotating a chair with an allene on it in perspective keeps the allene's Ra or Sa.
+Fixed: Canvas: Chair, Boat, Flat and Ring Flip keep the R or S of a center written in a ring's label (CHMe, CHOH), and the chiral axis of a double bond on the ring, as in ethylidene-4-methylcyclohexane or an oxime, whose wedge now stays on the chair. Where a label such as CH(OH)CH₂ would be joined the other way round, the ring is left as it was with a message.
+Fixed: Canvas: Rotating a chair with an allene on it in perspective keeps the allene's Ra or Sa. A rotation that would lose a chiral axis is undone with a message, as for a stereocenter.

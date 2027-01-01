@@ -7061,7 +7061,7 @@ export class Editor {
       if (this.doc !== doc || doc.version !== version) return;
       doc.undo();
       this.afterUndo();
-      this.onNotice('A stereocenter can\'t be drawn clearly from that angle, so the rotation was undone. Try a slightly smaller or larger angle.', 7000);
+      this.onNotice('A stereocenter or a chiral axis can\'t be drawn clearly from that angle, so the rotation was undone. Try a slightly smaller or larger angle.', 7000);
     });
   }
 

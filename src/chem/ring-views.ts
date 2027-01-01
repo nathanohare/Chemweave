@@ -614,21 +614,14 @@ export function shownAs(doc: Doc, vr: ViewRing): RingView | null {
 // ------------------------------------------------------------------ redrawing
 
 /**
- * The ring atoms across from a double bond on the ring, which with it make a chiral axis, as C4 of ethylidene-4-methylcyclohexane does: no stereocenter,
- * but the face of the group there is what is seen of the axis (IUPAC 2013 recommendations, P-93.5.1). Not where either end has two like groups.
+ * The ring atoms across from a double bond on the ring whose group is on a wedge: with it they make a chiral axis, as C4 of ethylidene-4-methylcyclohexane or of
+ * 4-methylcyclohexanone oxime does, which is no stereocenter (IUPAC 2013 recommendations, P-93.5.1). The wedge stays on a chair or boat too, as the
+ * shape alone isn't read as such a configuration: a chair drawn with none gives none.
  */
-function axisEndsOn(doc: Doc, vr: ViewRing): number[] {
-  return vr.subs.flatMap((x) => {
-    const across = vr.ring[(vr.ring.indexOf(x.at) + 3) % 6];
-    if (doc.bonds.get(x.bond)!.order !== 2 || doc.atoms.get(x.first)!.z !== 6 || !ringStereocentre(doc, vr, across)) return [];
-    const groups = (doc.adj.get(x.first) ?? []).filter((bid) => bid !== x.bond && !outsideValence(doc.bonds.get(bid)!)).map((bond): ViewRing['subs'][number] => {
-      const b = doc.bonds.get(bond)!, first = b.a1 === x.first ? b.a2 : b.a1, branch = [first], seen = new Set([x.first, first]);
-      for (const id of branch) for (const n of doc.neighbors(id)) if (!seen.has(n.id)) { seen.add(n.id); branch.push(n.id); }
-      return { at: x.first, first, bond, branch };
-    });
-    return groups.length === 1 ? (plainH(doc, groups[0].first) ? [] : [across]) : groups.length === 2 && !sameGroup(doc, groups[0], groups[1]) ? [across] : [];
-  });
-}
+const axisEndsOn = (doc: Doc, vr: ViewRing): number[] => vr.subs.flatMap((x) => {
+  const across = vr.ring[(vr.ring.indexOf(x.at) + 3) % 6];
+  return doc.bonds.get(x.bond)!.order === 2 && vr.subs.some((o) => o.at === across && wedgeFrom(doc, doc.bonds.get(o.bond)!, across)) ? [across] : [];
+});
 
 /** How much of its face a branch with a stereocenter shows the reader at least (the cosine of its tilt). */
 const SEEN = 0.6;
@@ -750,7 +743,7 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
   // the atoms the engine reads a configuration for: only these are given a face by a wedge (a
   // methylcyclohexane's C1 is not)
   const real = possibleStereocentres(doc, doc.fragmentOf(vr.ring[0]));
-  const axisEnds = axisEndsOn(doc, vr).filter((id) => !real.has(id));
+  const axisEnds = new Set(axisEndsOn(doc, vr).filter((id) => !real.has(id)));
   for (const id of axisEnds) real.add(id);
   // a stereo bond along the ring that showed a ring atom's configuration (read into its group's
   // face by facesOf): plain now, its group's bond or the shape shows it. Only where a group's
@@ -883,13 +876,14 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
         // now shows that face and is read so)
         if (b.faceGuessed && want[k] !== 0) (given ??= new Set()).add(x.bond);
         // the shape shows the face now: a wedge from the ring atom becomes a plain bond
-        if (wedgeFrom(doc, b, id)) bonds.set(x.bond, { display: 'solid', a1: b.a1, a2: b.a2 });
+        if (axisEnds.has(id) && want[k] !== 0 && b.order === 1) bonds.set(x.bond, { display: want[k] > 0 ? 'wedge' : 'hashWedge', a1: id, a2: x.first });
+        else if (wedgeFrom(doc, b, id)) bonds.set(x.bond, { display: 'solid', a1: b.a1, a2: b.a2 });
         // a group whose face was not given, on a ring stereocenter with another one in the ring
         // (where its face would make cis or trans), or on one the engine reads a configuration
         // for on its own (2-methylcyclohexanone's C2, a chiral ring with one centre), is drawn
         // wavy, as either face: the chair's shape would otherwise give it one
         else if (want[k] === 0 && ((centres.size > 1 && centres.has(id)) || real.has(id)) && b.order === 1 && (b.display === 'solid' || wedgeFrom(doc, b, x.first) || unknownFrom(doc, b, x.first))) {
-          if (!nextToDouble(doc, x.first) && b.display === 'solid' && !axisEnds.includes(id)) { bonds.set(x.bond, { display: 'wavy', a1: id, a2: x.first, wavyFromShape: true }); if (b.faceGuessed) (given ??= new Set()).add(x.bond); }
+          if (!nextToDouble(doc, x.first) && b.display === 'solid') { bonds.set(x.bond, { display: 'wavy', a1: id, a2: x.first, wavyFromShape: true }); if (b.faceGuessed) (given ??= new Set()).add(x.bond); }
           // a group starting with a double bond (a vinyl, acyl or carboxyl group) can't be wavy (it
           // would also say its E or Z is not known): its place is noted as no face given instead,
           // so the chair, and the ring drawn flat again, show no configuration the drawing never gave
