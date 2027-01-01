@@ -7,6 +7,7 @@ import { captionSpecies, chargeSign } from '../chem/species';
 import type { Measure } from '../editor/arrange';
 import { isIgnored, withIgnored, type Finding, type Ignored, type Ignores } from './control';
 import { factsCode } from './facts';
+import { bondWidths } from '../style';
 
 /** What a warning can be on. */
 export type OnKind = 'atom' | 'bond' | 'caption' | 'shape';
@@ -88,10 +89,13 @@ export function fixWarning(doc: Doc, { kind, id, f }: Found, m: Measure): { shap
   else if (f.fix === 'line') {
     const b = doc.bonds.get(id), p = b && doc.atoms.get(b.a1), q = b && doc.atoms.get(b.a2);
     if (!p || !q) return null;
-    // (in its group, and dashed or bold as it was drawn)
+    // (in its group, dashed or bold as it was drawn, and at the structure's own line width where it has one)
     const both = <T>(x: T, y: T): T | undefined => (x === y ? x : undefined), grp = both(p.grp, q.grp);
+    const w = bondWidths(doc.style, b);
+    const own = w.lineWidth === doc.style.lineWidth ? undefined : b.display === 'bold' ? w.boldWidth : w.lineWidth;
     const line = { kind: 'line' as const, x1: p.x, y1: p.y, x2: q.x, y2: q.y, ...(b.color ? { color: b.color } : {}),
       ...(b.display === 'dash' || b.display === 'hash' ? { dashed: true } : b.display === 'bold' ? { bold: true } : {}),
+      ...(own === undefined ? {} : { lineWidth: own }),
       ...(grp === undefined ? {} : { grp, ...(p.grpPath && JSON.stringify(p.grpPath) === JSON.stringify(q.grpPath) ? { grpPath: [...p.grpPath] } : {}), ...(both(p.grpName, q.grpName) ? { grpName: p.grpName } : {}) }) };
     doc.removeAtom(p.id);
     doc.removeAtom(q.id);
