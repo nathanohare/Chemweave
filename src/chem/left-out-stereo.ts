@@ -232,14 +232,14 @@ function oneByChelates(m: Mol, i: number, marks: readonly string[]): boolean {
 
 /**
  * Are two donors of a metal joined to each other by a chain of up to four atoms, a chelate ring of up to
- * seven? Not through another metal: two ammines both bonded to a potassium are no chelate, and what holds
- * the isomer of this metal is its own ligands.
+ * seven? A chain through another metal counts: a bridging one holds its two donors side by side as a
+ * chelate ring does, and a ligand's own backbone may hold a metal, as a ferrocene diphosphine's does.
  */
 function joinedOffMetal(m: Mol, metal: number, from: number, to: number): boolean {
   const seen = new Set([metal, from]);
   let at = [from];
   for (let step = 0; step < 5 && at.length; step++) {
-    at = at.flatMap((k) => m.nbrs[k].flatMap((n) => (seen.has(n.to) || (n.to !== to && isMetal(m.atoms[n.to].z)) ? [] : [(seen.add(n.to), n.to)])));
+    at = at.flatMap((k) => m.nbrs[k].flatMap((n) => (seen.has(n.to) ? [] : [(seen.add(n.to), n.to)])));
     if (at.includes(to)) return true;
   }
   return false;

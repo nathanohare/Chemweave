@@ -29,7 +29,7 @@ import { fischerCarbon, heteroCarbene, nhcCarbon } from './carbene';
 import { labelBridge } from './diatomic-bridge';
 import { ylideneBehind, groupBeyondText, countedInBrackets, oxygenIsNext, DIOXO, countedChainAt, startsWithChain, isCarbonylLabel, isYlidene, metalYlidenes, NICKNAMES, atomLabelGraph, labelAsRead, joinsByLaterAtom, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize, type MiniGraph } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
-import { hapticAllene, metalCarbonyl } from './hapto';
+import { hapticAllene, metalCarbonyl, metalIsocyanide } from './hapto';
 import { lineLigands, neutralHeteroring } from './hapto-kekule';
 import { ionCharge, typedIonCharge } from './species';
 import { givesRingPair, ringRoom } from './ring-pair';
@@ -2048,8 +2048,10 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     }
     // a carbonyl carbon or an N-heterocyclic carbene gives a lone pair
     const carbonyl = a.z === 6 && all.some((b) => b.order === 3 && metalCarbonyl(doc, doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!) !== null);
-    if (carbonyl || nhcCarbon(doc, a, plain) || fischerCarbon(doc, a, plain)) {
-      for (const b of plain) add(metalOf(b), { name: carbonyl ? 'CO' : nhcCarbon(doc, a, plain) ? 'NHC' : 'carbene', l: 1, x: 0, z: 0 });
+    // (an isocyanide gives its pair through its carbon as a carbonyl does, and is read as one: hapto.ts)
+    const isocyanide = !carbonyl && a.z === 6 && all.some((b) => b.order === 3 && metalIsocyanide(doc, doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!) !== null);
+    if (carbonyl || isocyanide || nhcCarbon(doc, a, plain) || fischerCarbon(doc, a, plain)) {
+      for (const b of plain) add(metalOf(b), { name: carbonyl ? 'CO' : isocyanide ? 'CNR' : nhcCarbon(doc, a, plain) ? 'NHC' : 'carbene', l: 1, x: 0, z: 0 });
       continue;
     }
     const off = all.filter((b) => !toMetal.includes(b)), end = off.length === 1 ? doc.atoms.get(off[0].a1 === id ? off[0].a2 : off[0].a1)! : null;

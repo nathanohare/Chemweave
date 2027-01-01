@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
 import { structures } from '../src/cli/ops';
+import { countElectrons } from '../src/chem/electrons';
 import { differentIsomers, leftOutStereo, tellsIsomer } from '../src/chem/left-out-stereo';
 import { drawnOutMolfile } from '../src/chem/molfile';
 
@@ -32,9 +33,10 @@ const AMMINE: Chain = [[7, 1]];
 const NCS: Chain = [[7, 1], [6, 2], [16, 2]], BRIDGING_NCS: Chain = [[7, 1], [6, 2], [16, 2], [47, 1]];
 
 describe('an isocyanide drawn with plain atoms', () => {
-  // (an isocyanide is read as M←C⁻≡N⁺–R, as a carbonyl is read as M←C⁻≡O⁺: a neutral nitrogen with three
-  // bonds where the carbon beside it also carries a metal has a valence no atom has. Miessler, Fischer and
-  // Tarr, Inorganic Chemistry, 5th ed., §13.2: CNR binds as CO does, through its carbon.)
+  // (an isocyanide is read as M←C⁻≡N⁺–R, as a carbonyl is read as M←C⁻≡O⁺: the nitrogen as drawn has four
+  // bonds, which no neutral nitrogen has. Miessler, Fischer and Tarr, Inorganic Chemistry, 5th ed.,
+  // §13.4.2, "Ligands Similar to CO": CNR binds through its carbon as CO does, and a free isocyanide is
+  // written [C-]#[N+]R, as PubChem writes methyl isocyanide, CID 11646.)
   const drawn = (end: number, methyl: boolean): Doc => {
     const doc = new Doc();
     doc.edit('Draw', () => {
@@ -60,8 +62,9 @@ describe('an isocyanide drawn with plain atoms', () => {
 
 describe('a thiocyanate whose sulfur is on a second metal', () => {
   // (a thiocyanate is a pseudohalide, an ion of one minus: IUPAC Gold Book, "pseudohalogens". Bridging it
-  // to a second metal takes nothing away from the first, which still holds the N end of a −1 ligand, so
-  // PtII is square planar and its two forms are cis and trans: Miessler, Fischer and Tarr, §10.6.)
+  // end to end to a second metal takes nothing away from the first, which still holds the N end of a −1
+  // ligand, so platinum is platinum(II), square planar: Miessler, Fischer and Tarr, Inorganic Chemistry,
+  // 5th ed., §10.6. Its two forms are then cis and trans, §9.3.2.)
   it('still counts as a ligand that takes an electron, so cis and trans are told apart', () => {
     const cis = tagOf(complex(78, [BRIDGING_NCS, BRIDGING_NCS, AMMINE, AMMINE]));
     const trans = tagOf(complex(78, [BRIDGING_NCS, AMMINE, BRIDGING_NCS, AMMINE]));
@@ -71,35 +74,20 @@ describe('a thiocyanate whose sulfur is on a second metal', () => {
     expect(differentIsomers(tagOf(complex(78, [NCS, NCS, AMMINE, AMMINE])), tagOf(complex(78, [NCS, AMMINE, NCS, AMMINE])))).toBe(true);
   });
 
-  it('but a thiocyanate carrying a carbon, a thiocyanate ester, is no such ligand', () => {
-    const ester: Chain = [[7, 1], [6, 2], [16, 2], [6, 1]];
-    expect(tagOf(complex(78, [ester, ester, AMMINE, AMMINE]))).toBe('');
-  });
-});
-
-describe('ligands joined through another metal', () => {
-  // (a chelate ring is a ring through the ligands themselves: IUPAC Gold Book, "chelation". Two ammines
-  // both bonded to a potassium are not joined to each other for this metal's sake.)
-  it('are no chelate ring, so they say nothing of this metal\u2019s isomer', () => {
-    const doc = new Doc();
-    doc.edit('Draw', () => {
-      const m = doc.addAtom(0, 0, 78).id;
-      const at = [[-16, -16], [16, -16], [16, 16], [-16, 16]].map(([x, y], i) => doc.addAtom(x, y, i < 2 ? 7 : 17).id);
-      for (const id of at) doc.addBond(m, id, 1);
-      const k = doc.addAtom(0, -34, 19).id;
-      doc.addBond(at[0], k, 1);
-      doc.addBond(k, at[1], 1);
-    });
-    const through = tagOf(doc);
-    expect(through).not.toBe('');
-    expect(tellsIsomer(through)).toBe(true);
+  it('but one carrying a carbon on its sulfur is no such ligand', () => {
+    const onSulfur: Chain = [[7, 1], [6, 2], [16, 2], [6, 1]];
+    expect(tagOf(complex(78, [onSulfur, onSulfur, AMMINE, AMMINE]))).toBe('');
   });
 });
 
 describe('a metal with six ligands, one chelate ring and four ligands alike', () => {
-  // (the ring lies across two neighboring places and every other place holds the same ligand, so there is
-  // one form whether the ring's two donors are alike or not: [Co(en)(NH3)4]³⁺ and [Co(gly)(NH3)4]²⁺.
-  // Miessler, Fischer and Tarr, §9.3, on the isomers of [M(AA)(B)4].)
+  // (the ring lies across two neighboring places, since a ring of seven atoms at most cannot reach across
+  // the metal, and every other place holds the same ligand: Miessler, Fischer and Tarr, §9.3, on the
+  // isomers of six-coordinate complexes, gives one form for [M(AA)B4]. The same follows for a ring whose
+  // two donors are unlike, [M(AB)C4]: the octahedron's rotations carry any pair of neighboring places to
+  // any other, in either order, so A and B can be placed one way only, and the plane through the metal, A
+  // and B is a mirror, so there is no second hand either.)
+  /** Cobalt with four ammines and a two-carbon chelate ring, its donors the elements given. */
   const cobalt = (donors: [number, number], hexagon: boolean): string => {
     const doc = new Doc();
     doc.edit('Draw', () => {
@@ -121,5 +109,25 @@ describe('a metal with six ligands, one chelate ring and four ligands alike', ()
       expect(tellsIsomer(cobalt(donors, true))).toBe(false);
       expect(cobalt(donors, false)).toBe(cobalt(donors, true));
     }
+  });
+});
+
+describe('Electron Count and the reader agree about an isocyanide', () => {
+  // (CNR gives two electrons through its carbon, as CO does: Miessler, Fischer and Tarr, §13.4.2. So
+  // Cr(CNMe)6, like Cr(CO)6, is an 18-electron complex.)
+  it('counts it as a ligand that gives a pair, as a carbonyl is counted', () => {
+    const doc = new Doc();
+    doc.edit('Draw', () => {
+      const cr = doc.addAtom(0, 0, 24).id;
+      const corners = [[1, 0], [0.5, 0.85], [-0.5, 0.85], [-1, 0], [-0.5, -0.85], [0.5, -0.85]];
+      for (const [x, y] of corners) {
+        const c = doc.addAtom(x * 16, y * 16, 6).id, n = doc.addAtom(x * 32, y * 32, 7).id;
+        doc.addBond(cr, c, 1);
+        doc.addBond(c, n, 3);
+        doc.addBond(n, doc.addAtom(x * 48, y * 48, 6).id, 1);
+      }
+    });
+    const [cr] = doc.atoms.keys();
+    expect(countElectrons(doc, cr).map((c) => `${c.symbol}${c.oxidation}/${c.electrons}`)).toEqual(['Cr0/18']);
   });
 });
