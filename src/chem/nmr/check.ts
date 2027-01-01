@@ -71,6 +71,8 @@ export interface PredictedRow {
   j?: number[];
   /** Each of its carbons has two hydrogens, which may be apart (diastereotopic). */
   pairs?: boolean;
+  /** 13C: the most signals its carbons may give, 2 for a pair that may differ (menthol's two isopropyl CH₃, signal-classes.ts); 1 without it. */
+  signals?: number;
   /** Hydrogens on O, N or S: they exchange, so their shift moves and they may not be seen. */
   exchangeable?: boolean;
   /** One that exchanged with the solvent's deuterium (D2O, CD3OD): not seen, so no peak is its. */
@@ -594,6 +596,14 @@ function pattern(m?: string): string | null {
   return !w || w === 'm' || w === 'br' ? null : w;
 }
 
+/** The widest range, ppm, a solvent's residual or water peak is listed as in a 1H list. */
+const SOLVENT_WIDTH = 0.05;
+/** How far apart, ppm, two 13C signals of one row's carbons may be: menthol's isopropyl CH₃ are 5.0 (21.80 and 16.80: Härtner & Reinscheid, J. Mol. Struct. 2008, 872, 145), the two CH₃ of a terpene's Me₂C=CH about 8. */
+const PAIR_GAP = 9;
+
+/** A 13C peak taken as the other signal of a row's two carbons, and the impurity it may be instead. */
+interface SecondSignal { peak: number; row: number; maybe?: string }
+
 /** A cost no assignment takes: a row barred from a peak (checkData). */
 const BARRED = 1e6;
 
@@ -620,8 +630,8 @@ export function checkData(list: MeasuredList, rows: PredictedRow[], known: Known
   const cap = peaks.map((p) => (nuc === '1H' ? (counted(p) ? Math.round(p.n!) : single(p) ? oneSet : 1e6) : Math.max(1, p.n ?? 1)));
   const sig = (r: PredictedRow) => Math.max(r.spread, tol.shift / 2);
   // peaks on the solvent's own residual or water shift: a compound peak can hide there, but
-  // only when nothing else fits
-  const solventPeak = peaks.map((p) => known.some((q) => (q.name === 'Water' || q.name.startsWith('Residual')) && dist(p, q.shift) <= (nuc === '1H' ? 0.02 : 0.2)));
+  // only when nothing else fits (a wide range, "1.70–1.57 (m, 2H)" over water's 1.56, is no solvent's narrow peak)
+  const solventPeak = peaks.map((p) => !(nuc === '1H' && p.hi - p.lo > SOLVENT_WIDTH) && known.some((q) => (q.name === 'Water' || q.name.startsWith('Residual')) && dist(p, q.shift) <= (nuc === '1H' ? 0.02 : 0.2)));
   const cost = (r: PredictedRow, p: MeasuredPeak, pi: number) => {
     // (one that exchanged with the solvent's deuterium is not seen, so no peak is its; an amide's, slow to exchange, may still be, near where it usually comes)
     if (r.gone && !(r.range && p.hi >= r.range[0] && p.lo <= r.range[1] + 1)) return BARRED;
@@ -677,6 +687,34 @@ export function checkData(list: MeasuredList, rows: PredictedRow[], known: Known
     }
     flow = minCostAssign(units, cap, costs, (k) => (rows[k].exchangeable ? 1.5 : tol.unmatched), overflow);
   }
+  const impurity = (p: MeasuredPeak) => known.map((q) => ({ q, d: Math.abs(q.shift - p.value) })).filter((x) => x.d <= (nuc === '1H' ? 0.03 : 0.3)).sort((a, b) => a.d - b.d)[0]?.q.name;
+  const second = nuc === '13C' ? freeCarbonPeaks() : [];
+  /**
+   * 13C peaks no carbon took, each of one carbon: that of a carbon now sharing another's peak, when so near that it would
+   * have taken this one had it been the only one; or the second signal of two carbons one row holds (signals).
+   */
+  function freeCarbonPeaks(): SecondSignal[] {
+    const pairs: SecondSignal[] = [];
+    const load = peaks.map((_p, pi) => flow.reduce((t, f) => t + f[pi], 0));
+    const nearest = (p: MeasuredPeak, ok: (k: number, on: number) => boolean): number => rows.reduce((b, r, k) => {
+      const on = mainPeak(k);
+      return on !== null && ok(k, on) && (b < 0 || dist(p, r.shift) < dist(p, rows[b].shift)) ? k : b;
+    }, -1);
+    peaks.forEach((p, pi) => {
+      if (load[pi] > 0 || (p.n ?? 1) > 1 || solventPeak[pi]) return;
+      const alone = impurity(p) ? -1 : nearest(p, (k, on) => load[on] > cap[on] && dist(p, rows[k].shift) < tol.unmatched * sig(rows[k]));
+      if (alone >= 0) {
+        load[mainPeak(alone)!]--;
+        load[pi] = 1;
+        flow[alone] = flow[alone].map((_u, x) => (x === pi ? 1 : 0));
+        return;
+      }
+      const row = nearest(p, (k, on) => (peaks[on].n ?? 1) < rows[k].n && dist(p, peaks[on].value) <= PAIR_GAP
+        && pairs.filter((x) => x.row === k).length + 1 < (rows[k].signals ?? 1));
+      if (row >= 0) pairs.push({ peak: pi, row, maybe: impurity(p) });
+    });
+    return pairs;
+  }
   const out: RowMatch[] = rows.map((r, k) => {
     // the peak holding most of the row's units
     const best = mainPeak(k);
@@ -698,15 +736,15 @@ export function checkData(list: MeasuredList, rows: PredictedRow[], known: Known
   // (what is still too far away after the last round is no match: the peak is an extra one)
   rows.forEach((_r, k) => { for (const pi of tooFar(k)) flow[k][pi] = 0; });
   // measured peaks with units left over
-  const used = peaks.map((_, pi) => rows.reduce((t, _r, k) => t + flow[k][pi], 0));
+  const used = peaks.map((_, pi) => rows.reduce((t, _r, k) => t + flow[k][pi], 0) + (second.some((x) => x.peak === pi) ? 1 : 0));
   const extras: ExtraPeak[] = [];
   peaks.forEach((p, pi) => {
     // (a 13C peak of several carbons, "(2C)", keeps those its matched rows' carbons leave over)
     const left = nuc === '1H' ? (counted(p) ? p.n! - used[pi] : used[pi] ? 0 : 1) : (p.n ?? 1) - rows.reduce((t, r, k) => t + flow[k][pi] * r.n, 0);
     if (left < (nuc === '1H' ? 0.3 : 1) && !(nuc === '1H' && counted(p) && used[pi] === 0 && p.n! >= 0.1)) return;
     if (used[pi] > 0 && nuc === '1H' && left < 0.6) return;
-    const near = known.map((q) => ({ q, d: Math.abs(q.shift - p.value) })).filter((x) => x.d <= (nuc === '1H' ? 0.03 : 0.3)).sort((a, b) => a.d - b.d)[0];
-    extras.push({ peak: pi, n: Math.round(left * 100) / 100, maybe: near?.q.name });
+    if (second.some((x) => x.peak === pi)) return;
+    extras.push({ peak: pi, n: Math.round(left * 100) / 100, maybe: impurity(p) });
   });
   // totals
   const structureTotal = rows.reduce((t, r) => t + r.n, 0);
@@ -717,7 +755,7 @@ export function checkData(list: MeasuredList, rows: PredictedRow[], known: Known
     : peaks.reduce((t, p) => t + (p.n ?? 1), 0) - extraUnits;
   const visible = rows.map((_, k) => k).filter((k) => !rows[k].exchangeable);
   const found = visible.filter((k) => out[k].peak !== null).length;
-  return { nuc, rows: out, extras, findings: findings(list, rows, out, extras, found, visible.length, listTotal, structureTotal), found, expected: visible.length, measuredTotal: listTotal, structureTotal, matched: used };
+  return { nuc, rows: out, extras, findings: findings(list, rows, out, extras, second, found, visible.length, listTotal, structureTotal), found, expected: visible.length, measuredTotal: listTotal, structureTotal, matched: used };
 }
 
 // (with the minus sign, ui-style S27, and none on a value that rounds to zero: 0.00, not −0.00;
@@ -737,7 +775,7 @@ export function noIntegralText(names: readonly string[]): string {
   return names.length === 1 ? `The peak at ${shown} has no integral, so it counts as 0 H in the total.` : `The peaks at ${shown} have no integral, so they count as 0 H in the total.`;
 }
 
-function findings(list: MeasuredList, rows: PredictedRow[], m: RowMatch[], extras: ExtraPeak[], found: number, expected: number, listTotal: number | null, structureTotal: number): Finding[] {
+function findings(list: MeasuredList, rows: PredictedRow[], m: RowMatch[], extras: ExtraPeak[], second: SecondSignal[], found: number, expected: number, listTotal: number | null, structureTotal: number): Finding[] {
   const nuc = list.nuc, unit = nuc === '1H' ? 'H' : 'C';
   const out: Finding[] = [];
   const sig = nuc === '1H' ? 'signals' : 'carbons';
@@ -753,6 +791,7 @@ function findings(list: MeasuredList, rows: PredictedRow[], m: RowMatch[], extra
     else if (p.n !== undefined && e.n > 0 && e.n < p.n) out.push({ severity: 'bad', peak: e.peak, text: `${peakName(p, nuc)}: ${+e.n.toFixed(2)}${unit} of its ${+p.n.toFixed(2)}${unit} ${+e.n.toFixed(2) <= 1 ? 'has' : 'have'} no match in the structure.${e.maybe ? ` ${e.maybe}?` : ''}` });
     else out.push({ severity: 'bad', peak: e.peak, text: `${peakName(p, nuc)} has no match in the structure.${e.maybe ? ` ${e.maybe}?` : ''}` });
   }
+  for (const x of second) out.push({ severity: 'info', row: x.row, peak: x.peak, text: `${peakName(list.peaks[x.peak], nuc)} is taken as a second signal of ${rows[x.row].label}: two carbons that look alike can each give one next to a stereocenter, on a double bond or on an amide’s N.${x.maybe ? ` ${x.maybe}?` : ''}` });
   m.forEach((x, k) => {
     const r = rows[k];
     if (x.status === 'off') out.push({ severity: 'warn', row: k, peak: x.peak!, text: `${peakName(list.peaks[x.peak!], nuc)} is ${f2(Math.abs(x.delta), nuc)} ppm from ${r.label}'s prediction (${f2(r.shift, nuc)} ±${f2(r.spread, nuc)}). Check the assignment or the structure.` });
