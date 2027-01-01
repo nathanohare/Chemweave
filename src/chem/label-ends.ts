@@ -4,7 +4,7 @@
 // step comes through here as it ends (Doc.commit): the text is shown turned round where the page would say otherwise, O2C, for the reader and for files.
 
 import { Doc, isWedge, type Atom, type Bond } from '../model';
-import { endBonds, endLetters, groupText, labelBridge, leftAsSaid, leftOnPage, type LabelBridge } from './diatomic-bridge';
+import { endBonds, endLetters, groupText, labelBridge, leftAsSaid, leftOnPage, saidAndShown, type LabelBridge } from './diatomic-bridge';
 import type { MiniGraph } from './labels';
 import { arrowStart } from './label-sides';
 
@@ -63,10 +63,25 @@ function say(doc: Doc, a: Atom, left: number, right: number): void {
   }
 }
 
-/** The same as the label is read now, before one of its bonds is taken off and drawn again to another atom (mergeAtom): the new one takes it over. */
+/**
+ * The same as the label is read, before one of its bonds is taken off and drawn again to another atom (mergeAtom): the new one takes it over.
+ * Said of none yet, as in a drawing just opened, it is as read before the step, which may have moved the atoms first.
+ */
 export function sayLabelEnds(doc: Doc, id: number): void {
-  const e = doc.atoms.get(id)?.label ? endsOf(doc, id) : null;
-  if (e) say(doc, doc.atoms.get(id)!, e.left, e.right);
+  const a = doc.atoms.get(id), e = a?.label ? endsOf(doc, id) : null;
+  if (!a || !e) return;
+  const left = saysEnds(doc, a) ? e.left : leftBefore(doc, a, doc.stepBefore, [], e) ?? e.left;
+  say(doc, a, left, left === e.left ? e.right : e.left);
+}
+
+/** Whether a bond of a label says which end of it it is at. */
+const saysEnds = (doc: Doc, a: Atom): boolean => bondsOf(doc, a.id).some((b) => (b.a1 === a.id ? b.beginEnd : b.endEnd));
+
+/** The bond at the left end of a label as it was read before the step, by a bond it still has, of the order it had. Undefined for a label of this step. */
+function leftBefore(doc: Doc, a: Atom, before: ReadonlyMap<string, unknown>, gone: readonly Bond[], e: { left: number; right: number }): number | undefined {
+  const was = before.has(`a${a.id}`) ? before.get(`a${a.id}`) as Atom | null : a, then = was?.label === a.label ? endsOf(asItWas(doc, a.id, before, gone), a.id) : null;
+  const has = (bid: number) => (bid === e.left || bid === e.right) && ((before.get(`b${bid}`) as Bond | null | undefined) ?? doc.bonds.get(bid)!).order === doc.bonds.get(bid)!.order;
+  return !then ? undefined : has(then.left) ? then.left : has(then.right) ? (then.right === e.left ? e.right : e.left) : undefined;
 }
 
 /** A label typed another way, with its marks (Atom.labelMarks), one for each character. `from`: where each character was. */
@@ -109,7 +124,7 @@ const same = (p: object, q: object): boolean => { const a = p as Record<string, 
  */
 export function keepLabelEnds(doc: Doc, before: ReadonlyMap<string, unknown>, of = (_id: number): boolean => true): void {
   const look = new Set<number>(), gone = new Map<number, Bond[]>();
-  const see = (id: number) => { if (doc.atoms.get(id)?.label && of(id)) look.add(id); };
+  const see = (id: number) => { if ((doc.atoms.get(id)?.label || (before.get(`a${id}`) as Atom | null | undefined)?.label) && doc.atoms.has(id) && of(id)) look.add(id); };
   for (const [key, was] of before) {
     if (key[0] === 'b') {
       // (a bond gone, made or changed at the label: its atom joined to another, which puts that one's place at the end)
@@ -121,16 +136,25 @@ export function keepLabelEnds(doc: Doc, before: ReadonlyMap<string, unknown>, of
     if (key[0] !== 'a') continue;
     const id = Number(key.slice(1)), a = was as Atom | null, now = doc.atoms.get(id);
     if (!now) continue;
-    // (centered or stacked, or no longer, or set to run another way, it is shown the other way round too)
-    if (!a || now.label !== a.label || now.just !== a.just || !now.centred !== !a.centred || now.stacked !== a.stacked) see(id);
-    if (a && now.x === a.x && now.y === a.y) continue;
-    for (const x of [id, ...doc.neighbors(id).map((n) => n.id)]) see(x);
+    // (whatever changed on it may show it the other way round, centered or set to run another way, or have it read by its ends again, a charge taken off)
+    if (a && same(a, now)) continue;
+    see(id);
+    if (!a || now.x !== a.x || now.y !== a.y || now.z !== a.z || now.label !== a.label) for (const n of doc.neighbors(id)) see(n.id);
   }
   for (const id of look) {
-    const now = doc.atoms.get(id)!, was = before.has(`a${id}`) ? before.get(`a${id}`) as Atom | null : now;
+    const was = before.has(`a${id}`) ? before.get(`a${id}`) as Atom | null : doc.atoms.get(id)!;
+    runsByBonds(doc, id, was, before, gone.get(id) ?? []);
+    const now = doc.atoms.get(id)!;
+    if (!now.label) continue;
     if (!endsOf(doc, id)) {
-      // (read from one atom now, with one bond left or three: what it is given next is read from the page. Not one with two whose orders don't suit it for now)
-      if (endBonds(doc, now).length !== 2) for (const b of bondsOf(doc, id)) { const key = b.a1 === id ? 'beginEnd' : 'endEnd'; if (b[key]) doc.updateBond(b.id, { [key]: undefined }); }
+      // (nothing said yet, as in a drawing just opened: as it was read before the step)
+      const own = bondsOf(doc, id), then = own.length > 1 && was?.label === now.label && !saysEnds(doc, now) ? endsOf(asItWas(doc, id, before, gone.get(id) ?? []), id) : null;
+      if (then && [then.left, then.right].every((bid) => own.some((b) => b.id === bid))) say(doc, now, then.left, then.right);
+      // (one with two bonds that isn't read by its ends for now, for a charge, a bond's order or a dative bond, keeps what was said, for when it is again, and is shown so)
+      const two = saidAndShown(doc, now);
+      if (two && two.said !== two.shown) { if (!WAYS.some((just) => { doc.updateAtom(id, { just }); return saidAndShown(doc, doc.atoms.get(id)!)?.shown === two.said; })) doc.updateAtom(id, { just: now.just }); }
+      // (read from one atom now, with one bond left or three: what it is given next is read from the page)
+      if (!two && endBonds(doc, now).length !== 2) for (const b of bondsOf(doc, id)) { const key = b.a1 === id ? 'beginEnd' : 'endEnd'; if (b[key]) doc.updateBond(b.id, { [key]: undefined }); }
       continue;
     }
     const kept = was?.label === now.label, old = (bid: number) => before.get(`b${bid}`) as Bond | null | undefined;
@@ -138,12 +162,10 @@ export function keepLabelEnds(doc: Doc, before: ReadonlyMap<string, unknown>, of
     const byHand = kept && bondsOf(doc, id).some((b) => { const o = old(b.id), ch = charOf(b, id); return !!o && ch !== undefined && ch !== charOf(o, id); });
     const page = leftOnPage(doc, now), other = (bid: number) => { const e = endsOf(doc, id)!; return bid === e.left ? e.right : e.left; };
     if (byHand && page !== undefined) say(doc, now, page, other(page));
-    else if (kept && !bondsOf(doc, id).some((b) => (b.a1 === id ? b.beginEnd : b.endEnd))) {
-      // (nothing said yet, as in a drawing just opened: as it was read before the step, by a bond it still has, of the order it had)
-      const then = endsOf(asItWas(doc, id, before, gone.get(id) ?? []), id), e = endsOf(doc, id)!;
-      const has = (bid: number) => (bid === e.left || bid === e.right) && (old(bid) ?? doc.bonds.get(bid)!).order === doc.bonds.get(bid)!.order;
-      if (then && has(then.left)) say(doc, now, then.left, other(then.left));
-      else if (then && has(then.right)) say(doc, now, other(then.right), then.right);
+    else if (kept && !saysEnds(doc, now)) {
+      // (nothing said yet, as in a drawing just opened)
+      const left = leftBefore(doc, now, before, gone.get(id) ?? [], endsOf(doc, id)!);
+      if (left !== undefined) say(doc, now, left, other(left));
     }
     const ends = endsOf(doc, id)!, left = alike(doc, now, ends) && page !== undefined ? page : ends.left;
     // (one read the other way round only for a double bond its end has no room for keeps what was said, for when that bond is single again)
@@ -153,12 +175,33 @@ export function keepLabelEnds(doc: Doc, before: ReadonlyMap<string, unknown>, of
   }
 }
 
+/** Read a label's ends as the page shows it running by its bonds, for one typed again, CONH over a CONH shown as HNOC. Call inside the step. */
+export function readAsTyped(doc: Doc, id: number): void {
+  doc.updateAtom(id, { just: 'auto' });
+  const a = doc.atoms.get(id)!, e = endsOf(doc, id), left = leftOnPage(doc, a);
+  if (e && left !== undefined) say(doc, a, left, left === e.left ? e.right : e.left);
+}
+
+/** The ways a label can run, the way its bonds have it first. */
+const WAYS = ['auto', 'left', 'right'] as const;
+
+/**
+ * A label between two bonds may have been set to run left to keep its bonds at their ends. Typed over, cleared, or left with one bond, it runs by its
+ * bonds again, so that what is typed there is shown, and read, as typed.
+ */
+function runsByBonds(doc: Doc, id: number, was: Atom | null, before: ReadonlyMap<string, unknown>, gone: readonly Bond[]): void {
+  const now = doc.atoms.get(id)!;
+  if (!was?.label || now.just === 'auto' || now.just !== was.just || now.centred || now.stacked) return;
+  const typed = now.label !== was.label && !saysEnds(doc, now);
+  if ((typed || endBonds(doc, now).length < 2) && endsOf(asItWas(doc, id, before, gone), id)) doc.updateAtom(id, { just: 'auto' });
+}
+
 /** Show a label turned round, so that the page says its bonds are at the ends they have been said to be at: the plainest way that does. */
 function turnRound(doc: Doc, a: Atom, left: number, right: number): void {
   const { id, just } = a, label = a.label!;
   const at = (bid: number) => charOf(doc.bonds.get(bid)!, id), shown = () => leftOnPage(doc, doc.atoms.get(id)!) === left;
   const drawTo = (bid: number, ch: number | undefined) => { if (at(bid) !== ch) doc.updateBond(bid, doc.bonds.get(bid)!.a1 === id ? { beginAttach: ch } : { endAttach: ch }); };
-  for (const to of ['auto', 'left', 'right'] as const) { doc.updateAtom(id, { just: to }); if (shown()) return; }
+  for (const to of WAYS) { doc.updateAtom(id, { just: to }); if (shown()) return; }
   doc.updateAtom(id, { just });
   // (a label typed anew forgets the characters its bonds were drawn to, so they are kept here; and what its bonds meet, a metal's too)
   const were = bondsOf(doc, id).map((b) => ({ bid: b.id, ch: charOf(b, id) })), others = were.filter((w) => w.bid !== left && w.bid !== right), want = meets(doc, id);
@@ -186,7 +229,7 @@ function turnRound(doc: Doc, a: Atom, left: number, right: number): void {
   if (shown()) return;
   for (const { bid, ch } of were) drawTo(bid, ch);
   // (one stacked or centered that no other way shows, C2H4 with its mass number, is beside its atom again)
-  if (a.stacked || a.centred) for (const to of ['auto', 'left', 'right'] as const) { doc.updateAtom(id, { just: to, stacked: undefined, stackedLoose: undefined, centred: undefined }); if (shown()) return; }
+  if (a.stacked || a.centred) for (const to of WAYS) { doc.updateAtom(id, { just: to, stacked: undefined, stackedLoose: undefined, centred: undefined }); if (shown()) return; }
 }
 
 /** A label with its bonds and the atoms at their other ends, as they were before the step (`gone`: the bonds it lost). */

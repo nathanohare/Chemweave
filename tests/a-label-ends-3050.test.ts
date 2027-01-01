@@ -514,7 +514,7 @@ describe('a label between two bonds, saved and opened again', () => {
       runLeft(doc, id);
       const was = await inchi(doc), b = doc.bonds.get(doc.adj.get(id)![0])!, n = doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!;
       // (the atoms inside the label say where the neighbor was)
-      const moved = earlier(doc, label).replace(new RegExp(`(<n id="${n.id}" p=")[^"]*`), `$1${n.x + 1} ${n.y + 4}`), read = readCdxml(moved);
+      const moved = earlier(doc, label).replace(/<n id="(\d+)" p="[^"]*/g, (all, k) => (Number(k) === n.id ? `<n id="${k}" p="${n.x + 1} ${n.y + 4}` : all)), read = readCdxml(moved);
       expect(await inchi(read.doc), label).toBe(was);
       expect(read.stats.notes?.join(' '), label).toContain(`“${label}”`);
       // (saved here, it says by itself how it reads)
@@ -673,5 +673,116 @@ describe('a label between two bonds, saved and opened again', () => {
       page.edit('Template', () => placeTemplate(page, t, { origin: { x: 100, y: 100 }, scale: 14.4, angle, mirror: false }));
       expect(meets(page), `variable attachment at ${angle}`).toBe(meets(doc));
     }
+  });
+});
+
+describe('a label between two bonds, changed before and after it is turned round', () => {
+  const reopened = (doc: Doc) => { const d = readCdxml(writeCdxml(doc)).doc; return { doc: d, id: [...d.atoms.values()].find((a) => a.label)!.id }; };
+  const typeIn = (ed: Editor, id: number, text: string) => {
+    ed.editLabel(id);
+    const box = document.querySelector('.label-input')!, had = box.textContent;
+    box.textContent = text;
+    box.dispatchEvent(new Event('input'));
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    return had;
+  };
+
+  it('keeps it in a drawing just opened as the atom beside it is dragged onto one on its other side', async () => {
+    for (const label of LABELS) for (const side of [0, 1]) {
+      const { doc, id } = reopened((await made(label)).doc), a = doc.atoms.get(id)!, beside = doc.neighbors(id)[side];
+      let far = 0;
+      doc.bulk(() => { far = doc.addAtom(2.4 * a.x - 1.4 * beside.x, a.y + 30).id; });
+      doc.begin('Move');
+      const t = doc.atoms.get(far)!;
+      doc.updateAtom(beside.id, { x: t.x, y: t.y });
+      mergeAtom(doc, far, beside.id);
+      doc.commit();
+      expect(await inchi(doc), `${label} ${side}`).toBe(await inchi((await made(label)).doc));
+    }
+  });
+
+  it('reads a label typed over one turned round as it is typed, and runs it by its bonds', async () => {
+    for (const [label, next] of [['CO2', 'CONH'], ['CONH', 'CO2'], ['OCH2', 'CONH']]) for (const first of ['', next]) {
+      const { doc, id } = await made(label), ed = editorOf(doc);
+      ed.flip('h');
+      const right = doc.neighbors(id).sort((p, q) => q.x - p.x)[0].id;
+      // (cleared first, or not)
+      if (!first) typeIn(ed, id, '');
+      typeIn(ed, id, next);
+      const a = doc.atoms.get(id)!, left = doc.bonds.get(leftOnPage(doc, a)!)!;
+      expect([a.label, a.just], `${next} over ${label}`).toEqual([next, 'auto']);
+      expect([left.a1, left.a2]).not.toContain(right);
+      expect(labelBridge(doc, a)!.left).toBe(left.id);
+    }
+  });
+
+  it('gives the label box what the page shows, so that typing it the other way round reverses it', async () => {
+    const { doc, id } = await made('CONH'), ed = editorOf(doc), was = await inchi(doc);
+    ed.flip('h');
+    expect(typeIn(ed, id, 'HNOC')).toBe('HNOC');
+    expect([doc.atoms.get(id)!.label, await inchi(doc)]).toEqual(['CONH', was]);
+    typeIn(ed, id, 'CONH');
+    expect(await inchi(doc)).not.toBe(was);
+    // (one drawn so from the start is the same molecule)
+    const other = await made('CONH');
+    other.doc.edit('Label', () => other.doc.updateAtom(other.id, { label: 'NHCO' }));
+    expect(await inchi(doc)).toBe(await inchi(other.doc));
+  });
+
+  it('runs by the bond it has left once the other is erased', async () => {
+    for (const label of ['CO2', 'CONH', 'OCH2']) for (const side of [0, 1]) {
+      const { doc, id } = await made(label), ed = editorOf(doc);
+      ed.flip('h');
+      expect(doc.atoms.get(id)!.just).toBe('left');
+      doc.edit('Erase', () => doc.removeBond([...doc.adj.get(id)!][side]));
+      expect(doc.atoms.get(id)!.just, `${label} ${side}`).toBe('auto');
+    }
+  });
+
+  it('keeps it when a charge, a radical or a dative bond is there only while it is rotated', async () => {
+    for (const label of ['CONH', 'CO2', 'OCH2', 'CH(OH)CH2']) for (const from of ['drawn', 'opened']) {
+      const steps: [string, (d: Doc, id: number) => void, (d: Doc, id: number) => void][] = [
+        ['charge', (d, id) => d.updateAtom(id, { charge: 1 }), (d, id) => d.updateAtom(id, { charge: 0 })],
+        ['radical', (d, id) => d.updateAtom(id, { radical: 'doublet' }), (d, id) => d.updateAtom(id, { radical: undefined })],
+        ['dative', (d, id) => d.updateBond([...d.adj.get(id)!][0], { display: 'dative' }), (d, id) => d.updateBond([...d.adj.get(id)!][0], { display: 'plain' })],
+      ];
+      for (const [name, on, off] of steps) {
+        const first = await made(label), { doc, id } = from === 'drawn' ? first : reopened(first.doc), was = await inchi(doc);
+        doc.edit('On', () => on(doc, id));
+        editorOf(doc).rotateBy(180);
+        // (saved and opened while it is so, too)
+        const saved = reopened(doc);
+        for (const d of name === 'dative' ? [{ doc, id }] : [{ doc, id }, saved]) {
+          d.doc.edit('Off', () => off(d.doc, d.id));
+          expect(await inchi(d.doc), `${label} ${name} ${from}`).toBe(was);
+          expect(await inchi(reopened(d.doc).doc), `${label} ${name} ${from}, saved`).toBe(was);
+        }
+      }
+    }
+  });
+
+  it('opens a file of an earlier version, its label between neighbors one above the other, as that version did, and says where its atoms inside differ', async () => {
+    for (const label of ['CO2', 'CONH', 'OCH2']) for (const dx of [0.02, -0.02]) {
+      const { doc, id } = await made(label), a = doc.atoms.get(id)!, [p, q] = doc.neighbors(id);
+      doc.bulk(() => { doc.updateAtom(p.id, { x: a.x - 7 + dx, y: a.y + 12.5 }); doc.updateAtom(q.id, { x: a.x - 7, y: a.y - 12.5 }); for (const bid of doc.adj.get(id)!) doc.updateBond(bid, { beginEnd: undefined, endEnd: undefined }); });
+      const was = await inchi(doc), file = writeCdxml(doc).replace(/<objecttag[^>]*label direction[^>]*?(?:\/>|>\s*<\/objecttag>)/g, '');
+      const points = [...file.matchAll(/<n id="(\d+)" p="([^"]*)" NodeType="ExternalConnectionPoint" ExternalConnectionNum="(\d)"\/?>/g)];
+      expect(points.length).toBe(2);
+      const swap = (s: string, x: string, y: string) => s.replaceAll(x, '@').replaceAll(y, x).replaceAll('@', y);
+      // (its points numbered in another order than its bonds are in, each where its neighbor is)
+      const renumbered = swap(file, 'ExternalConnectionNum="1"', 'ExternalConnectionNum="2"'), one = readCdxml(renumbered);
+      expect([await inchi(one.doc), one.stats.notes ?? []], `${label} ${dx} numbered otherwise`).toEqual([was, []]);
+      // (its atoms inside from before the structure was flipped there)
+      const stale = readCdxml(swap(file, `p="${points[0][2]}" NodeType="E`, `p="${points[1][2]}" NodeType="E`));
+      expect(await inchi(stale.doc), `${label} ${dx} out of date`).toBe(was);
+      expect(stale.stats.notes?.join(' '), label).toContain(`“${label}”`);
+    }
+  });
+
+  it('says so when Auto would reverse it too, with its counts lowered', async () => {
+    const { doc, id } = await made('CO2');
+    editorOf(doc).flip('h');
+    for (const v of ['auto', 'left'] as const) expect(doc.edit('Label Alignment', () => alignLabels(doc, [doc.atoms.get(id)!], v))).toMatch(/^CO₂ keeps its alignment/);
+    expect(doc.edit('Label Alignment', () => alignLabels(doc, [doc.atoms.get(id)!], 'right'))).toBeNull();
   });
 });

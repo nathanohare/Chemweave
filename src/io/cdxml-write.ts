@@ -15,7 +15,7 @@ import { arrowRoles, interpretArrow, isStepArrow, isStepArrowAmong, isStep, item
 import { hasImplicitH, implicitHydrogens, SYMBOLS, valenceOfBonds } from '../chem/elements';
 import { labelBridge } from '../chem/diatomic-bridge';
 import { givenPairs, headDonations, ionOnMetal, oxyanionOnMetal, signedTextValences } from '../chem/given-pairs';
-import { joinInner, turnedLate, turnedRound, type MarkedLabel } from './label-turn';
+import { endsInside, joinInner, pointNodes, turnedLate, turnedRound, type MarkedLabel } from './label-turn';
 import { labelBonds, atomLabelGraph, groupBeyondText, chargedDiatomic, unreadIon, isOwnName, readingBonds, labelSpec, layoutLabel, labelDir, hydronium, labelGraph, readAsWritten, sameMolecule, labelJoinAt, laterAtom, tokenize, isGenericLabel, fileLabelZ, Measure, MiniAtom, MiniGraph, kekulize, labelLook, labelPieces, isCarbonylLabel, CARBONYL_LIGAND } from '../chem/labels';
 import { Vec, DEG, arcCenter, norm, sub, Rect, turnedCorners, turnAbout } from '../geom';
 import { arrowEllipse, bezPoints, boxOf, elbowRoute, isElbow, shapeTurn, shapeMid, turnsIn, type TurnOf } from '../objects';
@@ -1094,7 +1094,8 @@ class CdxmlWriter {
       this.patchNode(e, a, o);
       wrote = true;
     }
-    if (this.joinLabel(e, a)) wrote = true;
+    // (a label with nothing moved or changed at it stays as the file has it)
+    if (!this.untouched(a)) { if (this.joinLabel(e, a)) wrote = true; if (this.endsTag(e, a)) wrote = true; }
     if (this.restyleLabel(e, a)) wrote = true;
     if (wrote) this.changed = true;
     return wrote;
@@ -1324,9 +1325,7 @@ class CdxmlWriter {
       const shown = kids(n).find((k) => k.nodeName === 't')?.textContent ?? this.autoText(a).text;
       n.appendChild(this.el('objecttag', { TagType: 'String', Name: GROUP_TAG, Value: JSON.stringify(shown === a.label ? { label: a.label, smiles: a.group } : { label: a.label, shown, smiles: a.group }), Visible: 'no' }));
     }
-    const way = a.label === null ? null : this.forcedDir(a), t = this.child(n, 't');
-    // (a centered label's justification says Center, so which way it runs is here)
-    if (way && t && (a.centred || (this.turnedText(a) && turnedLate({ text: a.label!, marks: a.labelMarks }))) && this.saysSame(t, this.autoText(a).text, a)) n.appendChild(this.el('objecttag', { TagType: 'String', Name: TURNED_TAG, Value: `${way} ${t.textContent}`, Visible: 'no' }));
+    this.endsTag(n, a);
     this.ignoredTag(n, a);
     if (a.alt) n.appendChild(this.el('objecttag', { TagType: 'String', Name: ALT_TAG, Value: a.alt, Visible: 'no' }));
     if (a.mapNo) n.appendChild(this.el('objecttag', { TagType: 'String', Name: MAP_TAG, Value: String(a.mapNo), Visible: 'no' }));
@@ -1956,7 +1955,12 @@ class CdxmlWriter {
     if (!inner || own.length < 2) return false;
     // (the order the node's own list gives its bonds in, else the drawing's)
     const said = (n.getAttribute('BondOrdering') ?? '').split(/\s+/), place = new Map(own.map((bid) => [bid, said.indexOf(this.source('b', bid, ['b'])?.getAttribute('id') ?? '?')]));
-    return joinInner(this.doc, a, inner, own.every((bid) => place.get(bid)! >= 0) ? [...own].sort((p, q) => place.get(p)! - place.get(q)!) : own);
+    const order = own.every((bid) => place.get(bid)! >= 0) ? [...own].sort((p, q) => place.get(p)! - place.get(q)!) : own, joined = joinInner(this.doc, a, inner, order);
+    // (kept as they were written, the points of a label rotated since can be where each other's neighbors are now, and the reader goes by that)
+    const at = order.map((bid) => { const b = this.doc.bonds.get(bid)!; return pt(this.doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!); }), points = pointNodes(inner);
+    const crossed = points.length === at.length && points.some((p, k) => p.getAttribute('p') !== at[k] && at.includes(p.getAttribute('p') ?? ''));
+    if (crossed) points.forEach((p, k) => p.setAttribute('p', at[k]));
+    return joined || crossed;
   }
 
   /**
@@ -1981,6 +1985,18 @@ class CdxmlWriter {
       const has = at.getAttribute(name) ?? '';
       if (was !== now && (has === was || !has || has === 'None')) this.set(at, name, now || null);
     }
+  }
+
+  /** Which way a label runs, and that the atoms inside it tell its ends, where neither shows in what the file has otherwise. Returns whether that changed. */
+  private endsTag(n: Element, a: Atom): boolean {
+    const way = a.label === null ? null : this.forcedDir(a), t = this.child(n, 't'), had = kids(n).find((c) => c.nodeName === 'objecttag' && c.getAttribute('Name') === TURNED_TAG);
+    // (a centered label's justification says Center, so which way it runs is here)
+    const runs = way && t && (a.centred || (this.turnedText(a) && turnedLate({ text: a.label!, marks: a.labelMarks }))) && this.saysSame(t, this.autoText(a).text, a);
+    const ends = !!t && !!this.child(n, 'fragment') && endsInside(this.doc, a), value = runs || ends ? `${runs ? way : 'auto'}${ends ? ' ends' : ''} ${t!.textContent}` : null;
+    if ((had?.getAttribute('Value') ?? null) === value) return false;
+    if (had) n.removeChild(had);
+    if (value) n.appendChild(this.el('objecttag', { TagType: 'String', Name: TURNED_TAG, Value: value, Visible: 'no' }));
+    return true;
   }
 
   /** The atoms an abbreviation stands for, joined to the outside through connection points. */

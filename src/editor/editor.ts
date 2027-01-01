@@ -31,6 +31,7 @@ import { angleOfDir, labelGap, lobeLine, openDirection, orbitalParts, orbitalSha
 import { bondsBrought, OLD_TEMPLATE_IDS, TEMPLATES, Template, Placement, templateById, templatePoints, placePoint, fusePlacements, atomPlacements, freePlacement, crowdingOf, placeTemplate, snap15, templateBondEndsLeftOut, templateOrders } from '../chem/templates';
 import { fusions3d } from '../chem/fuse3d';
 import { alignLabels, type LabelAlign } from '../chem/label-align';
+import { readAsTyped } from '../chem/label-ends';
 import { bondHapto, haptoEnd, joinHapto, haptoLook, haptoTarget, haptoText, ringAround, splitHapto } from '../chem/hapto';
 import { drawOut, drawsOut } from '../chem/draw-out';
 import { styleFromFace, plainText } from '../richtext';
@@ -189,6 +190,7 @@ import { flatten, flattenSafely, prepareTurn, stillMeans, structuresOf, type Per
 import { anglesTurn, dragTurn, DEG_PER_PX, IDENT as IDENT_TURN, type M3 } from '../chem/perspective';
 import type { TextEditing } from '../text/editing';
 import { WHY, LOCKED_WHY } from './can-run';
+import { typedAsShown } from '../io/label-turn';
 import { minOf, maxOf } from '../io/min-max';
 import { nudgeOver, spaceOf } from '../chem/atom-place';
 
@@ -10784,9 +10786,11 @@ export class Editor {
     const font = doc.style.labelFont || 'Arial';
     box.style.fontFamily = `"${font}", Arial, 'Liberation Sans', Helvetica, sans-serif`;
     box.style.fontSize = `${size}px`;
-    let text = a.label ?? (a.z !== 6 ? SYMBOLS[a.z] ?? '' : '');
+    // (one between two bonds that is shown turned round, HNOC for CONH, as it is shown)
+    const shown = typedAsShown(doc, a), typed = shown ? { label: shown.text, labelMarks: shown.marks } : a;
+    let text = typed.label ?? (a.z !== 6 ? SYMBOLS[a.z] ?? '' : '');
     const was = text;
-    let marks = a.label && a.labelMarks ? a.labelMarks.padEnd(text.length, '.').slice(0, text.length) : '.'.repeat(text.length);
+    let marks = typed.label && typed.labelMarks ? typed.labelMarks.padEnd(text.length, '.').slice(0, text.length) : '.'.repeat(text.length);
     const wasMarks = marks;
     const look = () => labelLook({ label: text, supDigits: a.supDigits, labelMarks: marks });
     /** The look picked for what is typed next at a caret (Italic pressed with nothing selected). */
@@ -10920,7 +10924,7 @@ export class Editor {
       const kept = marks.slice(lead, lead + text.trim().length);
       if (ok && doc.atoms.has(id) && (text !== was || marks !== wasMarks)) {
         // tBu, iPr… in the alkyl look chosen in Settings ▸ Preferences (t-Bu, an italic t)
-        doc.edit('Label', () => this.applyTypedLabel(id, text.trim(), kept));
+        doc.edit('Label', () => { this.applyTypedLabel(id, text.trim(), kept); if (shown && doc.atoms.get(id)!.label === a.label) readAsTyped(doc, id); });
         // remembered for Repeat Label on the right-click menu (clearing a label is not a label)
         // (as typed, with the marks typed: Repeat Label styles it again, as the label box did)
         if (text.trim()) this.lastLabel = { text: text.trim(), ...(anyMarks(kept) ? { marks: kept } : {}) };

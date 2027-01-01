@@ -35,7 +35,7 @@ import { readPageTag } from '../page-grid';
 import { cleanIgnoredText, cleanTypesOff, readIgnored } from '../warnings/control';
 import { cleanAnswers, DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
 import { elementNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetalLabel, SYMBOLS } from '../chem/elements';
-import { insideSays, sayFromInside, turnedLate, turnedRound } from './label-turn';
+import { insideOther, insideSays, pointNodes, turnedLate, turnedRound } from './label-turn';
 import { addFileNicknames, atomLabelGraph, fileLabelZ, labelGraph, smilesHasStereo, hydronium, labelBonds, labelDir, labelLook, labelSpec, loneHydrogenFirst } from '../chem/labels';
 import { signIsTheTexts } from '../chem/label-own-marks';
 import { signedTextValences } from '../chem/given-pairs';
@@ -544,7 +544,7 @@ function innerCharges(frag: Element): [number, number, boolean][] {
   return all.filter((k) => k.nodeName === 'n').map((k) => [num(k, 'Element', 6), num(k, 'Charge', 0), joins.has(k.getAttribute('id'))]);
 }
 
-  interface PendingLabel { atom: Atom; text: string; hShown: number | null; groupName?: string; innerStereo?: boolean; inner?: { el: Element; own: boolean; tagged: boolean; order: string[] }; /** The text with its charge, and the charges of the inner atoms, where the file gives the charge only there. */ signed?: { text: string; look: { supDigits?: boolean; marks?: string }; inner: [number, number, boolean][] } }
+  interface PendingLabel { atom: Atom; text: string; hShown: number | null; groupName?: string; innerStereo?: boolean; inner?: { el: Element; own: boolean; tagged: boolean; ends: boolean; order: string[] }; /** The text with its charge, and the charges of the inner atoms, where the file gives the charge only there. */ signed?: { text: string; look: { supDigits?: boolean; marks?: string }; inner: [number, number, boolean][] } }
   const pendingLabels: PendingLabel[] = [];
   // bare atoms (no text) whose node states its hydrogens: shown with a label where the valence rule gives another count
   const pendingStatedH: { atom: Atom; nh: number }[] = [];
@@ -862,14 +862,14 @@ function innerCharges(frag: Element): [number, number, boolean][] {
         else if (lj === 'Right' || lj === 'Left') atom.just = lj === 'Right' ? 'left' : 'right';
         else if (la === 'Right') atom.just = 'left';
         else if (la === 'Left') atom.just = 'right';
-        const tagged = /^(left|right) ([\s\S]*)$/.exec(ownTagOf(n, TURNED_TAG)?.getAttribute('Value') ?? '');
-        const way = tagged?.[2] === t.textContent ? tagged[1] as 'left' | 'right' : undefined;
+        const tagged = /^(left|right|auto)( ends)? ([\s\S]*)$/.exec(ownTagOf(n, TURNED_TAG)?.getAttribute('Value') ?? ''), sure = tagged?.[3] === t.textContent;
+        const way = sure && tagged![1] !== 'auto' ? tagged![1] as 'left' | 'right' : undefined;
         if (way && atom.centred) { atom.just = way; atom.fixedDir = true; }
         const nh = n.getAttribute('NumHydrogens');
         const isPlain = !type || type === 'Element';
         const signed = innerEl && !lead && txt !== shown && !atom.group && !n.hasAttribute('Charge')
           ? { text: shown, look: labelLookOf(runs, shown), inner: innerCharges(innerEl) } : undefined;
-        pendingLabels.push({ atom, text: txt, ...(signed ? { signed } : {}), hShown: isPlain && nh !== null ? Number(nh) : isPlain ? null : -1, ...(groupName !== undefined ? { groupName } : {}), ...(innerEl ? { inner: { el: innerEl, own: ownFile, tagged: !!way, order: (n.getAttribute('BondOrdering') ?? '').split(/\s+/) } } : {}), ...(innerEl && innerHasStereo(innerEl) ? { innerStereo: true } : {}) });
+        pendingLabels.push({ atom, text: txt, ...(signed ? { signed } : {}), hShown: isPlain && nh !== null ? Number(nh) : isPlain ? null : -1, ...(groupName !== undefined ? { groupName } : {}), ...(innerEl ? { inner: { el: innerEl, own: ownFile, tagged: !!way, ends: sure && !!tagged![2], order: (n.getAttribute('BondOrdering') ?? '').split(/\s+/) } } : {}), ...(innerEl && innerHasStereo(innerEl) ? { innerStereo: true } : {}) });
       } else if ((!type || type === 'Element') && n.hasAttribute('NumHydrogens')) {
         // CDX SDK, Atom_NumHydrogens: the number of implicit hydrogens on the atom; it is read on
         // every node, with or without a text (a carbene carbon is a bare node with NumHydrogens="2")
@@ -2150,9 +2150,18 @@ function innerCharges(frag: Element): [number, number, boolean][] {
     const stated = new Map(anionEnds.size ? pendingLabels.map((p) => [p.atom.id, p.hShown]) : []);
     // (those with a sign in their text last, a metal's PtCl3− before a ligand's: how one is read depends on the metal it is bonded to)
     const turn = (p: PendingLabel) => (!p.signed ? 0 : holdsMetal(p.signed.text) || isMetalLabel(p.signed.text) ? 1 : 2);
+    // (the file's nodes by what they became, gathered the first time they are asked for)
+    let places: Map<number, string> | undefined;
+    const placeOf = (id: number): string => (places ??= new Map(all.flatMap((e) => { const x = e.nodeName === 'n' ? byFileId.get(e.getAttribute('id') ?? '') : undefined; return x?.kind === 'a' ? [[x.id, e.getAttribute('p') ?? ''] as const] : []; }))).get(id) ?? '';
     /** A label's bonds in the order of its connection points: as the node's own list has them, else as the file does. */
-    const pointOrder = (atom: Atom, order: readonly string[]): number[] => {
-      const own = doc.adj.get(atom.id) ?? [], at = new Map(order.map((x, k) => [byFileId.get(x)?.kind === 'b' ? byFileId.get(x)!.id : -1, k]));
+    const pointOrder = (atom: Atom, { el, own: ownFile, order }: NonNullable<PendingLabel['inner']>): number[] => {
+      const own = doc.adj.get(atom.id) ?? [];
+      // (this program writes each point where its neighbor is, which earlier versions didn't always have in the order of the bonds: a wedge reversed there)
+      if (ownFile && own.length === 2) {
+        const points = pointNodes(el).map((n) => n.getAttribute('p') ?? ''), at = own.map((bid) => { const b = doc.bonds.get(bid)!; return placeOf(b.a1 === atom.id ? b.a2 : b.a1); });
+        if (points.length === 2 && points[0] !== points[1] && points.every((p) => at.includes(p))) return points.map((p) => own[at.indexOf(p)]);
+      }
+      const at = new Map(order.map((x, k) => [byFileId.get(x)?.kind === 'b' ? byFileId.get(x)!.id : -1, k]));
       return own.every((bid) => at.has(bid)) ? [...own].sort((p, q) => at.get(p)! - at.get(q)!) : own;
     };
     for (const { atom, text: bare, hShown, groupName, innerStereo, inner, signed } of [0, 1, 2].flatMap((k) => pendingLabels.filter((p) => turn(p) === k))) {
@@ -2198,7 +2207,7 @@ function innerCharges(frag: Element): [number, number, boolean][] {
         if (turned) {
           // (an earlier version turned every label without styled characters, and no other)
           const before = atom.labelMarks ? 'written' : 'turned', late = !!inner && !inner.tagged && turnedLate({ text, marks: atom.labelMarks });
-          const said = late ? insideSays(doc, atom, inner!.el, turned, pointOrder(atom, inner!.order)) : undefined;
+          const said = late ? insideSays(doc, atom, inner!.el, turned, pointOrder(atom, inner!)) : undefined;
           // (this program's own file says by the atoms inside the label; another program's has the label as drawn)
           const way = !inner?.own || !late ? 'turned' : said!.way ?? before;
           if (said?.differ && way !== before) turnedNow.add(way === 'turned' ? turned.text : text);
@@ -2246,7 +2255,7 @@ function innerCharges(frag: Element): [number, number, boolean][] {
         }
       }
     }
-    for (const { atom, inner } of pendingLabels) if (inner && atom.label && doc.atoms.has(atom.id)) sayFromInside(doc, atom, inner.el, pointOrder(atom, inner.order));
+    for (const { atom, inner } of pendingLabels) if (inner && atom.label && doc.atoms.has(atom.id) && insideOther(doc, atom, inner.el, pointOrder(atom, inner), inner.ends)) unsureLabels.add(atom.label);
     // (an object from a CDX file of a kind not known here, wherever it is: once, with what it holds of its own kind)
     // (one walk over the file with what each element is in, not a climb from each of them: a crafted file nests thousands)
     if (root.getElementsByTagName(CDX_OBJECT).length) {

@@ -158,6 +158,24 @@ function onlyWedge(doc: Doc, a: Atom, b: Bond, other: Bond): boolean {
   return said(b) && !said(other);
 }
 
+/** Whether the page shows the later of a label's two bonds at the left end of its text as typed: by the characters they are drawn to, else by where they go. */
+function laterOnLeft(doc: Doc, a: Atom, bonds: readonly Bond[]): boolean {
+  const at = bonds.map((b) => doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!), [first] = endLetters(a.label!);
+  // (which end each says it is at: 1 the left, 2 the right, 0 none)
+  const [p, q] = bonds.map((b) => charAt(b, a)).map((c) => (!c ? 0 : c <= first ? 1 : 2)), dx = at[1].x - at[0].x, dy = at[1].y - at[0].y;
+  return p !== q ? p === 2 || q === 1 : (Math.abs(dx) > 1e-3 * Math.hypot(dx, dy) ? dx < 0 : dy < 0) !== shownTurned(doc, a);
+}
+
+/**
+ * For a label whose ends have been said but that isn't read as between two bonds for now, with a charge or one of them dative: the bond said to be at the
+ * left end of its text, and the one the page shows there. Null where the two bonds don't say.
+ */
+export function saidAndShown(doc: Doc, a: Atom): { said: number; shown: number } | null {
+  const two = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => endSaid(b, a));
+  if (two.length !== 2 || endSaid(two[0], a) === endSaid(two[1], a) || endBonds(doc, a).some((b) => !two.includes(b))) return null;
+  return { said: two[endSaid(two[0], a) === 1 ? 0 : 1].id, shown: two[laterOnLeft(doc, a, two) ? 1 : 0].id };
+}
+
 /**
  * A label with two bonds that stands for a group with a free valence at each end (linkRead): (CH2)2, CH2CH2, CONH,
  * OCH2. Each bond meets the end it has been said to be at (Bond.beginEnd), as long as the label has its bonds. Said of neither, and for `page`, which
@@ -176,11 +194,8 @@ function linkBridge(doc: Doc, a: Atom, wedges: boolean, page = false): LabelBrid
   if (!ends && bonds.some((b) => { const ch = charAt(b, a); return !!ch && !!labelJoinAt(a.label!, own, ch, joinValence(b), otherIsMetal(doc, b, a.id)).k; })) return null;
   // (nothing to work out for the labels that are no such group)
   if (!linkRead(a.label, bonds[0].order, bonds[1].order) && !linkRead(a.label, bonds[1].order, bonds[0].order)) return null;
-  const at = bonds.map((b) => doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!);
-  // (which end each says it is at: 1 the left, 2 the right, 0 none)
-  const [p, q] = chars.map((c) => (!c ? 0 : c <= first ? 1 : 2)), dx = at[1].x - at[0].x, dy = at[1].y - at[0].y;
   const [u, v] = page ? [0, 0] : bonds.map((b) => endSaid(b, a));
-  const swap = u !== v ? u === 2 || v === 1 : p !== q ? p === 2 || q === 1 : (Math.abs(dx) > 1e-3 * Math.hypot(dx, dy) ? dx < 0 : dy < 0) !== shownTurned(doc, a);
+  const swap = u !== v ? u === 2 || v === 1 : laterOnLeft(doc, a, bonds);
   const [l, r] = swap ? [bonds[1], bonds[0]] : bonds;
   // (one double and one single bond: the other way round where only that is a group, =CH–CH2– for CHCH2)
   const read = linkRead(a.label, l.order, r.order), other = read || l.order === r.order ? null : linkRead(a.label, r.order, l.order);

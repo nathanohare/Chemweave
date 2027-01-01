@@ -2,11 +2,11 @@
 // both by the one rule here, so that a label neither is sure of is left as typed by both.
 
 import type { Atom, Bond, Doc } from '../model';
-import { labelBridge } from '../chem/diatomic-bridge';
+import { labelBridge, leftOnPage, shownTurned } from '../chem/diatomic-bridge';
 import { sayOtherEnds } from '../chem/label-ends';
 import { arrowStart } from '../chem/label-sides';
 import { labelIsotopeAtom } from '../chem/label-own-marks';
-import { atomLabelGraph, labelSpec, layoutLabel, type LabelBond } from '../chem/labels';
+import { atomLabelGraph, labelBonds, labelSpec, layoutLabel, type LabelBond } from '../chem/labels';
 
 /** A label with its marks (Atom.labelMarks), one for each character. */
 export interface MarkedLabel { text: string; marks?: string }
@@ -33,6 +33,16 @@ export function turnedRound(z: number, label: MarkedLabel, dirs: LabelBond[]): M
  * One turned here carries a tag that says so (TURNED_TAG).
  */
 export const turnedLate = ({ text, marks }: MarkedLabel): boolean => !!marks || !/^[A-Za-z0-9]+$/.test(text);
+
+/**
+ * A label between two bonds as the label box gives it to type over: as it is shown, HNOC for a CONH turned round, so that CONH typed there is another label.
+ * Null for one shown as typed, and for one whose text as shown is no group, HN(O)C.
+ */
+export function typedAsShown(doc: Doc, a: Atom): MarkedLabel | null {
+  if (!a.label || a.stacked || leftOnPage(doc, a) === undefined || !shownTurned(doc, a)) return null;
+  const shown = drawnLeft(a.z, { text: a.label, ...(a.labelMarks ? { marks: a.labelMarks } : {}) }, labelBonds(doc, a));
+  return shown && shown.text !== a.label && leftOnPage(doc, { ...a, just: 'auto', label: shown.text }) !== undefined ? shown : null;
+}
 
 /** A label's atoms as read from one end of it, as text: each with its mass number, by how far along it is, and the orders of the bonds to it. `gives`: those a dative bond starts from. */
 function readFrom(atoms: readonly { z: number; iso?: number }[], bonds: readonly { a: number; b: number; order: number }[], from: number, gives: ReadonlySet<number | undefined>): string {
@@ -70,14 +80,21 @@ function endRead(doc: Doc, a: Atom): Map<number, string> | null {
 
 const elements = (e: Element): Element[] => Array.from(e.childNodes).filter((k): k is Element => k.nodeType === 1);
 
+const isPoint = (n: Element): boolean => n.nodeName === 'n' && n.getAttribute('NodeType') === 'ExternalConnectionPoint';
+
+/** The connection points of the atoms inside a label, in their order. */
+export function pointNodes(inner: Element): Element[] {
+  const order = (inner.getAttribute('ConnectionOrder') ?? '').split(/\s+/), place = (n: Element) => { const at = order.indexOf(n.getAttribute('id') ?? ''); return at >= 0 ? at : Number(n.getAttribute('ExternalConnectionNum') ?? 0); };
+  return elements(inner).filter(isPoint).sort((p, q) => place(p) - place(q));
+}
+
 /** A label's atoms as a file has them inside it: its connection points in their order, each with the bond from it and what that meets. `given`: which points are dative bonds'. Null where a point has no one atom. */
 function pointsOf(inner: Element, given: readonly boolean[]): { point: Element; line: Element; side: 'B' | 'E'; meets: string }[] | null {
   const kids = elements(inner), nodes = kids.filter((k) => k.nodeName === 'n'), lines = kids.filter((k) => k.nodeName === 'b');
-  const isPoint = (n: Element) => n.getAttribute('NodeType') === 'ExternalConnectionPoint', atoms = nodes.filter((n) => !isPoint(n)), index = new Map(atoms.map((n, k) => [n.getAttribute('id'), k]));
+  const atoms = nodes.filter((n) => !isPoint(n)), index = new Map(atoms.map((n, k) => [n.getAttribute('id'), k]));
   const parts = atoms.map((n) => ({ z: Number(n.getAttribute('Element') ?? 6), iso: Number(n.getAttribute('Isotope') ?? 0) }));
   const bonds = lines.flatMap((b) => { const p = index.get(b.getAttribute('B')), q = index.get(b.getAttribute('E')); return p === undefined || q === undefined ? [] : [{ a: p, b: q, order: Number(b.getAttribute('Order') ?? 1) }]; });
-  const order = (inner.getAttribute('ConnectionOrder') ?? '').split(/\s+/), place = (n: Element) => { const at = order.indexOf(n.getAttribute('id') ?? ''); return at >= 0 ? at : Number(n.getAttribute('ExternalConnectionNum') ?? 0); };
-  const out = nodes.filter(isPoint).sort((p, q) => place(p) - place(q)).map((point) => {
+  const out = pointNodes(inner).map((point) => {
     const id = point.getAttribute('id'), mine = lines.filter((b) => b.getAttribute('B') === id || b.getAttribute('E') === id), side = mine[0]?.getAttribute('B') === id ? 'E' as const : 'B' as const;
     const at = mine.length === 1 ? index.get(mine[0].getAttribute(side)) : undefined;
     return at === undefined ? [] : [{ point, line: mine[0], side, at }];
@@ -120,16 +137,29 @@ export function insideSays(doc: Doc, a: Atom, inner: Element, turned: MarkedLabe
   return { differ, neither: !p && !q, ...(p !== q ? { way: p ? 'written' as const : 'turned' as const } : {}) };
 }
 
+/** A label's two bonds with an atom at each other end, where its neighbors are so nearly one above the other that the page tells its ends only by the last figure of their places, which a file rounds off. */
+function upright(doc: Doc, a: Atom): boolean {
+  const own = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !['hydrogen', 'ionic', 'dative'].includes(b.display));
+  if (own.length !== 2 || own.some((b) => (b.a1 === a.id ? b.beginAttach : b.endAttach))) return false;
+  const [p, q] = own.map((b) => doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!);
+  return Math.abs(p.x - q.x) < 0.05 + 1e-3 * Math.hypot(p.x - q.x, p.y - q.y);
+}
+
+/** Whether a file is to say that a label's ends are told by the atoms inside it (TURNED_TAG), which older files, whose atoms inside may be out of date, don't. */
+export const endsInside = (doc: Doc, a: Atom): boolean => !!a.label && upright(doc, a) && !!endsRead(doc, a);
+
 /**
- * Which ends of a label its two bonds are at, by the atoms the file has inside it, where its neighbors are so nearly one above the other that the page tells
- * only by the last figure of their places, which a file rounds off. Said on the bonds (Bond.beginEnd).
+ * Whether the atoms a file has inside a label are joined to its two bonds the other way round from how it is read. `tagged`: the file says that they tell which
+ * ends its bonds are at (endsInside): then the bonds say so (Bond.beginEnd), and the two agree.
  */
-export function sayFromInside(doc: Doc, a: Atom, inner: Element, order: readonly number[]): void {
-  const own = order.map((bid) => doc.bonds.get(bid)!).filter((b) => !['hydrogen', 'ionic', 'dative'].includes(b.display));
-  if (own.length !== 2 || own.some((b) => (b.a1 === a.id ? b.beginAttach : b.endAttach))) return;
-  const [p, q] = own.map((b) => doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!), ends = Math.abs(p.x - q.x) < 0.05 + 1e-3 * Math.hypot(p.x - q.x, p.y - q.y) ? endsRead(doc, a) : null;
-  const given = new Set(givenOf(doc, a).map((b) => b.id)), points = ends && pointsOf(inner, order.map((bid) => given.has(bid)));
-  if (!ends || points?.length !== order.length) return;
-  const at = (b: Bond) => points[order.indexOf(b.id)].meets, [u, v] = own.map((b) => ends.get(b.id));
-  if (u !== v && at(own[0]) === v && at(own[1]) === u) sayOtherEnds(doc, a.id);
+export function insideOther(doc: Doc, a: Atom, inner: Element, order: readonly number[], tagged: boolean): boolean {
+  const ends = endsRead(doc, a), given = new Set(givenOf(doc, a).map((b) => b.id)), points = ends && pointsOf(inner, order.map((bid) => given.has(bid)));
+  if (!ends || points?.length !== order.length) return false;
+  const [[first, u], [later, v]] = [...ends], at = (bid: number) => points[order.indexOf(bid)]?.meets;
+  // (one that reads the same both ways but for a metal on it, NHNH, is the same label either way)
+  const plain = (x: string) => x.replaceAll('>', '');
+  if (plain(u) === plain(v) || at(first) !== v || at(later) !== u) return false;
+  if (!tagged || !upright(doc, a)) return true;
+  sayOtherEnds(doc, a.id);
+  return false;
 }

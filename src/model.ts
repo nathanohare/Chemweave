@@ -2756,6 +2756,8 @@ export class Doc {
 
   /** Whether an atom ('a') or a shape ('s') was added in the edit under way (a paste being put down), or in the step it joins (amend), not there before it. */
   addedNow(kind: 'a' | 's', id: number): boolean { return !!this.tx && (this.tx.before.get(kind + id) === null || this.joins?.before.get(kind + id) === null); }
+  /** The things the step under way has changed, as they were before it, by key (null for one it added). */
+  get stepBefore(): ReadonlyMap<string, unknown> { return this.tx?.before ?? new Map(); }
   /** The step an amend under way joins. */
   private joins: UndoEntry | undefined;
 

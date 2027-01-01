@@ -7,6 +7,7 @@ import type { Measure } from '../editor/arrange';
 import { passParam, rectContains, rectsOverlap, type Rect, inPolygon } from '../geom';
 import { ringsAmong } from './aromatic';
 import { turnsEnds } from './label-ends';
+import { subscriptFormula } from './lab-calc';
 import { tokenize } from './labels';
 import { plainMeasure } from './reaction';
 
@@ -62,9 +63,9 @@ function conflicts(doc: Doc, a: Atom, m: Measure, side: 'up' | 'down'): number {
 
 /** Line labels up, inside the step. Returns what to tell the person, if any can't be without the bonds at its ends changing places. */
 export function alignLabels(doc: Doc, atoms: readonly Atom[], v: LabelAlign): string | null {
-  const stay = atoms.filter((a) => { const to = labelAlignPatch(doc, a, v); doc.updateAtom(a.id, to); return !Object.keys(to).length; });
+  const stay = atoms.filter((a) => { const to = labelAlignPatch(doc, a, v); doc.updateAtom(a.id, to); return !Object.keys(to).length || (v === 'auto' && to.just !== 'auto'); });
   if (!stay.length) return null;
-  return stay.length === 1 ? `${stay[0].label} keeps its alignment: the other way round, its two bonds would trade ends and make another molecule.`
+  return stay.length === 1 ? `${subscriptFormula(stay[0].label!)} keeps its alignment: the other way round, its two bonds would trade ends and make another molecule.`
     : `${stay.length} labels keep their alignment: the other way round, their two bonds would trade ends and make another molecule.`;
 }
 

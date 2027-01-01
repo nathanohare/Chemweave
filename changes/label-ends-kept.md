@@ -6,3 +6,4 @@ Fixed: Canvas: R groups drawn in the R-Group Table, variable attachment points a
 Fixed: Canvas: Label Alignment no longer reverses a label between two bonds, such as CONH, which made it another molecule. Where an alignment would do so, the label stays as it is and a message says why. To reverse one, type it the other way round.
 Fixed: Canvas: Copying an amide or another label between two bonds, or making a template of it, without the atom its hydrogen bond goes to no longer reverses the label.
 Fixed: Canvas: Drawing a dative bond from a label between two bonds, such as NHCH2, to a metal no longer reverses the label, and a metal on one of its N atoms stays on that N as the drawing is rotated or flipped.
+Added: Files: Opening a drawing says so where the text of a label between two bonds, such as CO2, doesn't match the atoms saved with it, as earlier versions could leave one after a flip, so that you can check which way round it is.
