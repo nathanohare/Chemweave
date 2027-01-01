@@ -78,6 +78,42 @@ describe('moving the library to a folder that holds one', () => {
   });
 });
 
+describe('a PDF that grew in the other place (the guards of that fix)', () => {
+  it('shows the longer PDF when the library is moved back to where it was', async () => {
+    const now = Date.now();
+    const a = place('a', libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Mine', now - HOUR, 'r-1.pdf')] } as LibraryData), { 'r-1.pdf': 'a paper' });
+    const lib = new Library(a, 0);
+    await lib.load();
+    lib.change((l) => ({ ...l, references: l.references.map((r) => ({ ...r, title: 'Mine, changed', modified: Date.now() })) }));
+    await lib.saveNow();
+    await lib.flush();
+    const b = place('b', null);
+    await lib.moveTo(b);
+    // (notes added to the PDF there, in another program)
+    b.files.set('r-1.pdf', new TextEncoder().encode('a paper, with notes'));
+    await lib.moveTo(a);
+    await lib.flush();
+    const pdf = lib.data.references[0].pdf!;
+    expect([lib.data.references[0].title, new TextDecoder().decode(a.files.get(pdf)!)]).toEqual(['Mine, changed', 'a paper, with notes']);
+  });
+
+  it('keeps the copy in the new place, and its own PDF, where it was really changed later', async () => {
+    const now = Date.now();
+    const here = place('here', libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Mine', now - HOUR, 'r-1.pdf')] } as LibraryData), { 'r-1.pdf': 'mine' });
+    const lib = new Library(here, 0);
+    await lib.load();
+    lib.change((l) => ({ ...l, references: l.references.map((r) => ({ ...r, title: 'Mine, changed', modified: Date.now() - HOUR / 2 })) }));
+    await lib.saveNow();
+    await lib.flush();
+    const there = place('there', libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Theirs, really later', now, 'r-1.pdf')] } as LibraryData), { 'r-1.pdf': 'theirs' });
+    await lib.moveTo(there);
+    await lib.flush();
+    expect(shown(there)).toEqual([['Theirs, really later', 'r-1.pdf']]);
+    // (and no copy of this one's PDF is left there with nothing pointing at it)
+    expect(held(there)).toEqual([['r-1.pdf', 'theirs']]);
+  });
+});
+
 describe('two changes made here in one millisecond', () => {
   it('keeps the later one, and keeps it over a copy stamped a millisecond ahead', async () => {
     const now = Date.now(), real = Date.now;

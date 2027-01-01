@@ -332,14 +332,13 @@ export class Library {
   private loading: Promise<void> | null = null;
   /** The items changed or deleted here since the last save. */
   private changed = new Set<string>();
-  /** While the library is being moved, the ids changed here since the move began, also those a save to the old place has written meanwhile. */
-  private changedInMove: Set<string> | null = null;
   /**
-   * Every id changed here since the library was opened, saved or not. A move merges with a library
-   * this copy has never merged with, whose stamps come from another computer's clock and so say
-   * nothing about what happened here first: what was changed here wins there, not only what was
-   * changed while the move ran. (A save, which merges with the same file this copy was read from,
-   * keeps to `changed`: there the stamps do share a history.)
+   * Every id changed here since the library was opened or last moved, saved or not. A move merges
+   * with a library this copy has not merged with, whose stamps come from another computer's clock:
+   * a change made here then wins over a stamp from there that is still to come, not only a change
+   * made while the move ran. A copy there stamped in the past was really changed later, and keeps
+   * its details and its PDF. (A save, which merges with the same file this copy was read from,
+   * keeps to `changed`: there the stamps share a history.)
    */
   private changedHere = new Set<string>();
   private failedAt = -Infinity;
@@ -548,8 +547,13 @@ export class Library {
 
   /** The move itself. Gives why the library's file at the old place couldn't be read any more, or '', and the PDFs that were gone from there. */
   private async moveNow(place: LibraryPlace): Promise<{ unread: string; missing: string[] }> {
-    const changed = (this.changedInMove = new Set(this.changedHere));
-    try { return await this.moveIn(place, changed); } finally { this.changedInMove = null; }
+    // (the live set: what is changed here while the move runs goes with it)
+    const changed = this.changedHere;
+    const out = await this.moveIn(place, changed);
+    // (moved: this copy and the new place now share a history, so only what is still unsaved keeps
+    // winning over a stamp from there that is still to come)
+    this.changedHere = new Set(this.changed);
+    return out;
   }
 
   private async moveIn(place: LibraryPlace, inMove: ReadonlySet<string>): Promise<{ unread: string; missing: string[] }> {
@@ -585,11 +589,15 @@ export class Library {
     }
     const theirRefs = new Map((their?.references ?? []).map((r) => [r.id, r] as const)), theirs = new Map((their?.references ?? []).map((r) => [r.id, r.modified] as const));
     for (const r of their?.references ?? []) if (isAttachmentName(r.pdf)) taken.add(r.pdf.toLowerCase());
+    // (a change made here beats the copy there only where that copy's stamp is still to come: a clock
+    // that is ahead, which is what stampedPast writes past. One stamped in the past was really changed
+    // later there, and keeps its details and its PDF, whatever was changed here since)
+    const clockAhead = (id: string, t: number | undefined): boolean => inMove.has(id) && t !== undefined && t > Date.now();
     for (const r of this.data.references) {
       // (one deleted there counts as older than a change made here since: the merge brings it back, so it shows this PDF;
       // one the place has no record of, whether its mark expired, the place holds PDFs of its own or its list can't be read, is kept the same way: the maintainer)
       const t = theirs.get(r.id) ?? their?.deleted[r.id];
-      if (isAttachmentName(r.pdf) && (t === undefined || r.modified > t || inMove.has(r.id))) newerHere.add(r.pdf);
+      if (isAttachmentName(r.pdf) && (t === undefined || r.modified > t || clockAhead(r.id, t))) newerHere.add(r.pdf);
       else if (isAttachmentName(r.pdf) && theirs.has(r.id) && (r.modified === t || theirRefs.get(r.id)!.pdf?.toLowerCase() === r.pdf.toLowerCase())) sameAge.add(r.pdf);
     }
     // (a PDF written beside one that differs, by the name it was first kept under: the moved reference shows it)
@@ -653,7 +661,7 @@ export class Library {
     // (a PDF kept under a new name there: only the library as moved says so)
     // (where the reference there has the newer details, it keeps them)
     const shows = (r: LibReference, pdf: string, last: boolean): LibReference => {
-      const other = theirRefs.get(r.id), base = last && other && other.modified > r.modified && !inMove.has(r.id) ? other : r;
+      const other = theirRefs.get(r.id), base = last && other && other.modified > r.modified && !clockAhead(r.id, other.modified) ? other : r;
       return { ...base, pdf, ...(last ? { modified: base.modified + 1 } : {}) };
     };
     const asMoved = (l: LibraryData): LibraryData => (renamed.size ? { ...l, references: l.references.map((r) => (r.pdf !== undefined && renamed.has(r.pdf) && (newerHere.has(r.pdf) || later.has(r.pdf)) ? shows(r, renamed.get(r.pdf)!, later.has(r.pdf)) : r)) } : l);
@@ -701,7 +709,7 @@ export class Library {
     this.wasTouched = true;
     const was = this.data;
     this.data = stampedAfter(was, next);
-    for (const id of changedIds(was, this.data)) { this.changed.add(id); this.changedHere.add(id); this.changedInMove?.add(id); }
+    for (const id of changedIds(was, this.data)) { this.changed.add(id); this.changedHere.add(id); }
     this.tell();
     this.later();
   }
