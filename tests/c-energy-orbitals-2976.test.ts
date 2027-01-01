@@ -11,7 +11,11 @@ import { POINTS } from '../src/editor/arrange';
 import { repeatGroups } from '../src/chem/polymer';
 import { bracketsAround, shapeBox } from '../src/objects';
 import { structures } from '../src/cli/ops';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
+import { Editor } from '../src/editor/editor';
+import { Renderer } from '../src/render/renderer';
+import { DiagramPane } from '../src/ui/diagram-pane';
+import { plainMeasure } from '../src/chem/reaction';
 import { addPi, build, drawnOrder, editorOn, pick, piParts, shapesOf, sixRing, turn } from './orbital-kit';
 import { clearCoefs, stackOf } from '../src/chem/pi-orbitals';
 import { inFrontOf } from '../src/chem/lobe-side';
@@ -229,4 +233,50 @@ describe('repeat brackets on an energy diagram saved with one structure over the
       }
     }, 30_000);
   }
+});
+
+describe('a species renamed in the Diagram Quick Controls', () => {
+  /** An editor on a drawing, with a canvas the test runner can measure. */
+  const editorOnNew = () => {
+    const noop = () => undefined;
+    const ctx: unknown = new Proxy({}, { get: (_t, k) => (k === 'measureText' ? (t: string) => ({ width: t.length * 5, actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2 }) : k === 'getTransform' ? () => new DOMMatrix() : k === 'createLinearGradient' || k === 'createPattern' || k === 'createRadialGradient' ? () => ({ addColorStop: noop }) : noop), set: () => true });
+    const proto = HTMLCanvasElement.prototype as unknown as { getContext: () => unknown };
+    const was = proto.getContext;
+    proto.getContext = () => ctx;
+    window.requestAnimationFrame = () => 0;
+    const doc = new Doc();
+    const scene = document.createElement('canvas'), overlay = document.createElement('canvas'), host = document.createElement('div');
+    host.append(scene, overlay);
+    document.body.append(host);
+    onTestFinished(() => { proto.getContext = was; host.remove(); });
+    return { doc, editor: new Editor(doc, new Renderer(scene, overlay), host) };
+  };
+
+  it('has its lowered letter raised on the diagram itself, not only in the card', () => {
+    const { doc } = editorOnNew();
+    const points = [{ label: 'X_{a}', rich: [{ text: 'X', bold: true }, { text: 'a', sub: true, bold: true }], g: 0 }, { label: 'P', g: -5 }];
+    const data = { ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', axis: false, w: 1000, h: 180, paths: [{ name: '', color: '#000000', points }] } as unknown as EnergyData;
+    let id = 0;
+    doc.edit('Energy', () => { id = putEnergy(doc, plainMeasure(doc), data, { x: 0, y: 0 }); });
+    const none = () => undefined;
+    const pane = new DiagramPane({
+      doc: () => doc, shown: () => true, selected: () => id, screenRect: (r: unknown) => r, area: () => ({ x1: 0, y1: 0, x2: 900, y2: 700 }),
+      edit: none, editDiagramStructure: none, restyleNewman: none, restyleDiagram: none, restylePlate: none,
+      restyleEnergy: (t: number, patch: Partial<EnergyData>) => doc.edit('Restyle', () => { putEnergy(doc, plainMeasure(doc), { ...doc.shapes.get(t)!.energy!, ...patch }, { x: 0, y: 0 }, t); }),
+    } as unknown as ConstructorParameters<typeof DiagramPane>[0]);
+    pane.refresh();
+    /** Each text on the drawing, its runs marked ^ raised, _ lowered and b bold. */
+    const drawn = () => [...doc.captions.values()].map((c) => c.runs.map((r) => `${r.text}${r.sup ? '^' : ''}${r.sub ? '_' : ''}${r.bold ? 'b' : ''}`).join('|'));
+    expect(drawn()).toContain('Xb|a_b');
+    const el = pane.el.querySelector<HTMLInputElement>('[data-dp-field="en-label-0"]')!;
+    el.focus();
+    el.value = 'X^{a}';
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    el.blur();
+    pane.refresh();
+    expect(doc.shapes.get(id)!.energy!.paths[0].points[0]).toMatchObject({ label: 'X^{a}', rich: [{ text: 'X', bold: true }, { text: 'a', sup: true, bold: true }] });
+    expect(drawn()).toContain('Xb|a^b');
+    expect(drawn()).not.toContain('Xb|a_b');
+  });
 });
