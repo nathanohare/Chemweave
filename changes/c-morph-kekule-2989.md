@@ -1,0 +1,1 @@
+Fixed: Map Atoms: a ring drawn with its double bonds in the other places is read as the same ring, so none of its bonds is marked broken or made, its atoms keep the numbers they have in the other drawing, and a reaction drawn that way is numbered about three times as fast.
