@@ -1470,27 +1470,37 @@ const ELUENT = rx('\\d+(?:\\.\\d+)?\\s*%\\s*[A-Za-z][\\w-]*(?:\\s*(?:,|/|in)\\s*
   // ("and" only before another solvent or additive, not "5% iPrOH and 95% major")
   + '|\\s*(?:\\band|&)\\s*\\d+(?:\\.\\d+)?\\s*%\\s*(?:aq\\.?\\s*)?(?:n-?|i-?|iso-?|[Ii]so|t-?|tert-?|2-|1-|cyclo)?(?:[Hh]exanes?|[Hh]ex|[Hh]eptanes?|[Hh]ept|[Pp]entanes?|PrOH|[Pp]ropanol|IPA|BuOH|[Bb]utanol|EtOH|[Ee]thanol|MeOH|[Mm]ethanol|EtOAc|MeCN|CH3CN|ACN|[Aa]cetonitrile|CO[2₂]|CH[2₂]Cl[2₂]|DCM|[Dd]ichloromethane|CHCl[3₃]|[Cc]hloroform|MTBE|TBME|MTB|THF|Et[2₂]O|[Dd]ioxane|[Aa]cetone|[Tt]oluene|PhMe|[Ww]ater|H[2₂]O|[Bb]uffer|DEA|TEA|TFA|AcOH|HCOOH|HCO2H|Et[23]N|Et[2₂]NH|[Dd]iethylamine|[Tt]riethylamine|[Pp]etroleum\\s+ether)(?![\\w-])'
   + '|\\s*(?:\\band|&)\\s*(?:(?:n-|iso-?)?(?:hexanes?|heptanes?|pentane|octane)|cyclohexane|CO2|CO₂|(?:pet(?:roleum)?\\.?\\s)ether|light\\s(?:petroleum|petrol)|[in]-?PrOH|EtOH|MeOH|MeCN|CH3CN|EtOAc|DCM|CH2Cl2|CHCl3|THF|water|H2O|H₂O|ethanol|methanol|isopropanol|(?:2-)?propanol|acetonitrile)(?![\\w-]))*');
-/** What an eluent can hold beside the part that ELUENT takes: a solvent, an additive or its amount, and the words of a gradient. */
-const ELUENT_PART = rx('(?:^|[^\\w-])(?:(?:n-?|i-?|iso-?|t-?|tert-?|2-|1-|cyclo)?(?:hexanes?|heptanes?|pentanes?|octane|PrOH|propanol|IPA|BuOH|butanol|EtOH|ethanol|MeOH|methanol|EtOAc|MeCN|CH3CN|ACN|acetonitrile|CO[2₂]|CH[2₂]Cl[2₂]|DCM|dichloromethane|CHCl[3₃]|chloroform|MTBE|TBME|THF|Et[2₂]O|dioxane|acetone|toluene|water|H[2₂]O|buffer|DEA|TEA|TFA|AcOH|HCOOH|HCO2H|HCOONH4|NH4OAc|NH4HCO3|NH3|Et[23]N|Et[2₂]NH|diethylamine|triethylamine|ammonia|ammonium|(?:formic|acetic|trifluoroacetic|phosphoric|perchloric)\\s+acid)|gradient|linear|\\d\\s?m[Mm]|(?:over|for|in)\\s\\d+(?:\\.\\d+)?\\s?min)(?![\\w-])', 'i');
-/** What can stand right before an eluent that is whole. */
-const ELUENT_FROM = /(?:^|[,;:()[\]=.]|(?:^|[\s(,;])(?:with|using|in|eluent|eluant|eluting with|phase|column|is|was|and|ee|er))\s*$/i;
-/** What can stand right after it. */
-const ELUENT_TO = /^\s*(?:$|[,;.)\]]|\(\s?(?:v\/v|v:v|isocratic)\s?\)|(?:v\/v|isocratic|at|as|flow|and|detect\w*|det\.?|λ|UV|using|on|t[\s_{]*R|\d+(?:[.,]\d+)?\s?(?:mL|nm|°)|[–—-]\s\d+(?:[.,]\d+)?\s?mL)(?![A-Za-z]))/;
+/** A solvent or an additive of an eluent, with its amount in mM: one beside the part that ELUENT takes belongs to the eluent too. */
+const ELUENT_PART = rx('(?:^|[^\\w-])(?:(?:n-?|i-?|iso-?|t-?|tert-?|2-|1-|cyclo)?(?:hexanes?|heptanes?|pentanes?|octane|PrOH|propanol|IPA|BuOH|butanol|EtOH|ethanol|MeOH|methanol|EtOAc|MeCN|CH3CN|ACN|acetonitrile|CO[2₂]|CH[2₂]Cl[2₂]|DCM|dichloromethane|CHCl[3₃]|chloroform|MTBE|TBME|THF|Et[2₂]O|dioxane|acetone|toluene|water|H[2₂]O|buffer|DEA|TEA|TFA|AcOH|HCOOH|HCO2H|HCOONH4|NH4OAc|NH4HCO3|NH3|Et[23]N|Et[2₂]NH|diethylamine|triethylamine|ammonia|ammonium|(?:formic|acetic|trifluoroacetic|phosphoric|perchloric)\\s+acid)|\\d\\s?m[Mm])(?![\\w-])', 'i');
+/** What says that an eluent changes: "then 40%", "ramp", "over 30 min", "to 80%", an arrow. */
+const ELUENT_CHANGES = /(?:^|[^A-Za-z])(?:gradient|linear|then|ramp(?:ed|ing)?|increas(?:ed|ing)|followed\sby|hold|(?:over|for)\s\d+(?:\.\d+)?\s?min|to\s\d+(?:\.\d+)?\s?%)(?![A-Za-z])|→|⟶|->/i;
+/** What goes on right after a part of a name or an amount, "0.1% formic" before "acid". */
+const ELUENT_GOES_ON = /^(?:\s+(?:acid|ether|acetate|alcohol|chloride)(?![A-Za-z])|\s*[:/+–—-]\s*[A-Za-z]|\s*\+|\s*[–—-]\s*\d+(?:\.\d+)?\s?%|\s*\(?\d+(?:\.\d+)?\s?:\s?\d)/i;
 /**
- * The eluent of an HPLC or SFC line, only where all of it is read: "10% iPrOH in hexanes, 1.0 mL/min". Of a gradient, "5% MeCN in water
- * to 80%", or one with more beside it, "MeCN/H2O 60:40 + 0.1% formic acid", a part would pass for the whole, so it gives `left`.
+ * The eluent of an HPLC or SFC line, only where nothing beside it says that there is more: "10% iPrOH in hexanes, 1.0 mL/min". Of a gradient,
+ * "5% MeCN in water to 80%", or "MeCN/H2O 60:40 + 0.1% formic acid", a part would pass for the whole: that part is then `left`.
  */
 function eluentIn(line: string, from = columnIn(line)?.end ?? 0): { eluent: string; left: string } {
-  // (a percentage of ee, de or yield is no eluent's: "99% ee, er (97:3)")
-  const text = line.slice(from).replace(/\d{1,3}(?:\.\d{1,3})?\s?%\s?(?:[ed][er]|rr|yield|isolated|overall|crude|recover(?:y|ed)|major|minor|purity|pure|conversion|before|prior|after|and)(?![\w-])/gi, (p) => ' '.repeat(p.length));
+  // (a percentage of ee, de or yield is no eluent's: "99% ee, er (97:3)", "98% by GC"; the point of "aq." ends no sentence)
+  const text = line.slice(from).replace(/\d{1,3}(?:\.\d{1,3})?\s?%\s?(?:[ed][er]|rr|yield|isolated|overall|crude|recover(?:y|ed)|major|minor|purity|pure|conversion|before|prior|after|and|by|of)(?![\w-])/gi, (p) => ' '.repeat(p.length)).replace(/\baq\./g, 'aq ');
   const m = search(ELUENT, text);
   if (!m) return { eluent: '', left: '' };
-  // (up to the next sentence, or another method's line)
   // (a word of its own after a comma is the next part, "10% EtOH in hexane, isocratic")
   const word = /,\s*[A-Za-z][\w-]*$/.exec(m[0]), eluent = word && !search(ELUENT_PART, word[0]) ? m[0].slice(0, word.index) : m[0];
-  const before = text.slice(0, m.index), after = text.slice(m.index + eluent.length).split(/\.\s+(?=[A-Z])|\b(?:U?HPLC|UPLC|SFC|GC)\b/)[0];
-  const isWhole = ELUENT_FROM.test(before) && ELUENT_TO.test(after) && !search(ELUENT_PART, before) && !search(ELUENT_PART, after) && !search(ELUENT, after) && !/^\s*\d+(?:\.\d+)?\s*%\s*(?:DEA|TEA|TFA|formic|acetic|trifluoroacetic|AcOH|HCOOH|HCO2H|Et[23]N|Et[2₂]NH|diethylamine|triethylamine)$/i.test(eluent);
-  return isWhole ? { eluent: strip(eluent), left: '' } : { eluent: '', left: strip(eluent) };
+  // (what is beside it: in its own sentence and brackets, and of its own method)
+  const before = text.slice(0, m.index).split(/\.\s+(?=[A-Z])|\b(?:U?HPLC|UPLC|SFC|GC)\b/).pop()!, rest = text.slice(m.index + eluent.length), to = closes(rest), after = rest.slice(0, to).split(/\.\s+(?=[A-Z])|\b(?:U?HPLC|UPLC|SFC|GC)\b/)[0];
+  const isPart = /gradient/i.test(text) || ELUENT_CHANGES.test(before) || ELUENT_CHANGES.test(after) || /\d\s?%?\s?(?:to|[–—-])\s?$/.test(before) || ELUENT_GOES_ON.test(rest) || !!search(ELUENT_PART, before) || !!search(ELUENT_PART, after)
+    || /\b(?:aq|mM)$/.test(eluent.trim()) || /^\s*\d+(?:\.\d+)?\s*%\s*(?:DEA|TEA|TFA|AcOH|HCOOH|HCO2H|Et[23]N|Et[2₂]NH|diethylamine|triethylamine)$/i.test(eluent);
+  return isPart ? { eluent: '', left: strip(eluent) } : { eluent: strip(eluent), left: '' };
+}
+/** Where the bracket that a text stands in closes, or the text's end. */
+function closes(text: string): number {
+  let depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '(') depth++;
+    else if (text[i] === ')' && --depth < 0) return i;
+  }
+  return text.length;
 }
 /** A whole printed number, whatever its points and commas: a pattern that stops at the comma of "10,876" reads 10. `plainNumber` says what it is. */
 const NUMBER = '\\d+(?:[.,]\\d+)*';
