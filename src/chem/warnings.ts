@@ -6,7 +6,7 @@
 // aromatic ring systems.
 
 import { isMetalAtom, isOxideBond, joinValence, LONG_BOND, otherIsMetal, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type AtomWatch, type Bond, type Doc, type Shape } from '../model';
-import { metalCarbonyl, ringAround } from './hapto';
+import { metalCarbonyl, metalIsocyanide, ringAround } from './hapto';
 import { aromaticAsSingle, aromaticBondInRing, drawnAsSingle, ringDoubles } from './aromatic';
 import { lineLigands } from './hapto-kekule';
 import { onContactsOnly, stereoDisagrees, stereoKey } from './stereo';
@@ -25,7 +25,7 @@ import { ionCharge, isLoneCompound, loneIon, readSpecies } from './species';
 import { carboxylateOnMetal, isOxyanion, givenPairs, labelOnMetal } from './given-pairs';
 import { metalEnds } from './later-joins';
 import { unpairedRepeats, unpairedRepeatText } from './polymer';
-import { ignoresType, isIgnored, typeShown, type Finding, type Ignores, type WarningPlace } from '../warnings/control';
+import { isIgnored, typeShown, type Finding, type Ignores, type WarningPlace } from '../warnings/control';
 import { factsCode } from '../warnings/facts';
 import type { WarningId } from '../warnings/types';
 import { atomDrawn, figureHeld } from '../editor/frames';
@@ -262,15 +262,6 @@ const stereoFinding = (what: string, d: { file: string; rules: string }): Findin
   type: 'structure.stereo-label', text: `${what} says ${d.file}, but the structure is ${d.rules}. A group label may be read differently.`, facts: `${stereoKey(d.file)}>${stereoKey(d.rules)}`, fix: 'stereo',
 });
 
-/** Whether an N is the one of an isocyanide drawn without its charges on a metal, M–C≡N–R: the usual way to draw one, though its N then has four bonds. */
-function isocyanideOnMetal(doc: Doc, a: Atom): boolean {
-  if (a.z !== 7 || a.charge) return false;
-  return (doc.adj.get(a.id) ?? []).some((bid) => {
-    const b = doc.bonds.get(bid)!, c = doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1);
-    return b.order === 3 && c?.z === 6 && !c.label && !c.charge && doc.neighbors(c.id).some((m) => isMetalAtom(m));
-  });
-}
-
 /** What atomFindings finds, as its texts. */
 export const atomWarnings = (doc: Doc, a: Atom, pairs = 0): string[] => atomFindings(doc, a, pairs).map((f) => f.text);
 
@@ -422,7 +413,7 @@ export function atomFindings(doc: Doc, given: Atom, /** How many lone pairs are 
     // when it is drawn between two atoms. Aromatic bonds, a thiophene's, are left to the ring)
     if (max !== undefined && !a.charge && !rad && [16, 34, 52].includes(a.z) && !orders.includes(1.5) && bonds >= 3 && bonds % 2 === 1 && bonds < max) max = bonds - 1;
     // a carbonyl ligand's O (M–C≡O)
-    const carbonyl = metalCarbonyl(doc, a) || isocyanideOnMetal(doc, a) ? 1 : 0;
+    const carbonyl = metalCarbonyl(doc, a) || metalIsocyanide(doc, a) ? 1 : 0;
     if (max !== undefined && bonds + rad > max + toMetal + carbonyl) {
       // (an N with exactly four bonds and nothing else to explain them is an ammonium or iminium N without its charge)
       const plus = a.z === 7 && !a.charge && !rad && !toMetal && bonds === 4 && !orders.includes(1.5) && ammonium(doc, a);
@@ -1168,9 +1159,6 @@ export type ProblemKind = 'atom' | 'bond' | 'shape';
 export interface Problem { kind: ProblemKind; id: number; text: string[]; found: Finding[]; x: number; y: number }
 
 const RING_TYPES: ReadonlySet<WarningId> = new Set(['structure.partly-aromatic', 'structure.not-aromatic']);
-
-/** Whether a repeat bracket's warning that it has no partner is ignored. */
-export const ignoresBracket = (s: Shape): boolean => ignoresType(s, 'structure.repeat-bracket');
 
 function sameList(x: readonly Finding[] | undefined, y: readonly Finding[] | undefined): boolean {
   if (!x || !y) return x === y;
