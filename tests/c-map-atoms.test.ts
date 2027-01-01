@@ -17,8 +17,8 @@ beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdk
 
 const SYMBOL: Record<number, string> = { 1: 'H', 5: 'B', 6: 'C', 7: 'N', 8: 'O', 15: 'P', 17: 'Cl', 35: 'Br', 50: 'Sn', 53: 'I' };
 
-/** What Map Atoms says of a step: the bonds made and broken by their elements, and the product atoms with no partner. */
-function mapped(starting: string[], products: string[]): { made: string; broken: string; unmatched: number } {
+/** What Map Atoms says of a step: the bonds made and broken by their elements (with `neighbors`, each atom's number of them too, and = for a double bond), and the product atoms with no partner. */
+function mapped(starting: string[], products: string[], neighbors = false): { made: string; broken: string; unmatched: number } {
   const doc = new Doc(), bl = doc.style.bondLength;
   doc.edit('Draw', () => {
     let x = 0;
@@ -38,7 +38,7 @@ function mapped(starting: string[], products: string[]): { made: string; broken:
     products.forEach(put);
   });
   const m = mapAtoms(doc, new Renderer(noCanvas, noCanvas));
-  const named = (ids: number[]) => ids.map((id) => { const b = doc.bonds.get(id)!; return [b.a1, b.a2].map((a) => SYMBOL[doc.atoms.get(a)!.z]).sort().join('–'); }).sort().join(' ');
+  const named = (ids: number[]) => ids.map((id) => { const b = doc.bonds.get(id)!; return [b.a1, b.a2].map((a) => SYMBOL[doc.atoms.get(a)!.z] + (neighbors ? doc.degree(a) : '')).sort().join(neighbors && b.order === 2 ? '=' : '–'); }).sort().join(' ');
   return { made: named(m.made), broken: named(m.broken), unmatched: m.unmatched };
 }
 const arial = (fn: () => void) => () => withMeasure((t, s) => arialWidth(t, s), fn);
@@ -49,10 +49,29 @@ describe('Map Atoms where a structure comes apart in its middle', () => {
     expect(mapped(['C=CC(C)C(C)C=C'], ['CC=CCCC=CC'])).toEqual({ made: 'C–C', broken: 'C–C', unmatched: 0 });
   }));
 
+  it('maps a Cope rearrangement with one group on it, and the oxy-Cope, without moving the group', arial(() => {
+    // Clayden, Greeves and Warren: Sigmatropic and electrocyclic reactions: the Cope and oxy-Cope rearrangements
+    // (the methyl or OH stays on its carbon: the bond made joins two CH2 or CH carbons of the chain, two neighbors each)
+    expect(mapped(['C=CC(C)CC=C'], ['CC=CCCC=C'], true)).toEqual({ made: 'C2–C2', broken: 'C2–C3', unmatched: 0 });
+    expect(mapped(['C=CC(O)CC=C'], ['O=CCCCC=C'], true)).toEqual({ made: 'C2–C2', broken: 'C2–C3', unmatched: 0 });
+  }));
+
   it('maps the Biginelli reaction with the bonds it makes', arial(() => {
     // the Biginelli reaction. Source: Kappe, J. Org. Chem. 1997, 62, 7201
     expect(mapped(['O=Cc1ccccc1', 'CC(=O)CC(=O)OCC', 'NC(N)=O'], ['CCOC(=O)C1=C(C)NC(=O)NC1c1ccccc1']))
       .toEqual({ made: 'C–C C–N C–N', broken: 'C–O C–O', unmatched: 0 });
+  }));
+
+  it('maps a metathesis as whole C=C bonds broken and made, whatever the ends of the chain', arial(() => {
+    // Clayden, Greeves and Warren: Organometallic chemistry: alkene metathesis by the Chauvin mechanism
+    expect(mapped(['CC=CCCCC=CC'], ['C1=CCCC1', 'CC=CC'], true)).toEqual({ made: 'C2=C2 C2=C2', broken: 'C2=C2 C2=C2', unmatched: 0 });
+    expect(mapped(['C=CCCCCC=C'], ['C1=CCCCC1', 'C=C'], true)).toEqual({ made: 'C1=C1 C2=C2', broken: 'C1=C2 C1=C2', unmatched: 0 });
+    expect(mapped(['C=CCCC', 'C=CC(=O)OC'], ['CCCC=CC(=O)OC', 'C=C'], true)).toEqual({ made: 'C1=C1 C2=C2', broken: 'C1=C2 C1=C2', unmatched: 0 });
+  }));
+
+  it('says a bond is made where atoms of both sides are left over', arial(() => {
+    // no source needed: 2 O3 → 3 O2, counted
+    expect(mapped(['[O-][O+]=O', '[O-][O+]=O'], ['O=O', 'O=O', 'O=O']).made).toBe('O–O');
   }));
 
   it('maps a ring-closing metathesis as its two C=C bonds broken, not one C–C bond', arial(() => {
