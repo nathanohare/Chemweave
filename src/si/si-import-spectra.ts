@@ -463,6 +463,9 @@ const PAIR_BEFORE = /(?:^|[^\w])(\d{1,3}[A-Z][a-z]?)(?:\{[^}]*\})?(\s*(?:[-‐�
 const DASH = /[-‐‑–—−×]/;
 const SPACED_DASH = /\s[-‐‑–—−]\s/;
 
+/** The minus of a stereo prefix, "(–)-4a" or "(−)‑4a", as the hyphen an ID is kept with. */
+const plainSign = (text: string): string => text.replace(/\(\s?[-‐‑−–]\s?\)\s?[-‐‑−–]\s?(?=[\w])/g, '(-)-');
+
 /**
  * Where compound ID `cid` is written in `text` on its own (found by a plain text search, not a
  * pattern made from the ID): not inside a word, or after its stereo prefix ("(±)-3", "(S)-2a",
@@ -486,7 +489,8 @@ const FREQUENCY_REST = /^(?:\.\d{1,4})?(?:\s?\/\s?\d{1,4}(?:\.\d{1,4})?){0,4}\s{
 const K_SALT = /^\s{0,2}K[+⁺]?\s{1,2}(?:salts?|complex(?:es)?|adducts?|enolates?|alkoxides?|phenoxides?|carboxylates?)\b/i, BEFORE_TEMPERATURE = /(?:\bat|=|M\s?Hz\W{0,3})\s*$|\d[.,]$/i;
 
 /** The first compound ID in a header ("2a — 1H NMR…", "1H NMR of 2", "9a13C NMR"). */
-export function findId(text: string, ids: string[]): string {
+export function findId(textIn: string, ids: string[]): string {
+  const text = plainSign(textIn);
   let best: [number, string] | null = null;
   for (const cid of ids) {
     if (!cid) continue;
@@ -508,7 +512,7 @@ const isAxisLine = (text: string): boolean => numberLine(text).length > 1 || AXI
 
 /** The compound a short line of a spectrum's page names ("2a", "(S)-3", "3 in CDCl3"), '' for none: a plain number only on its own, and never in an axis. */
 function idOfLine(L: Line, ids: string[]): string {
-  const text = linePlain(L);
+  const text = plainSign(linePlain(L));
   if (!/^[\w′'\-\s()±+−,]{1,40}$/.test(text) || isAxisLine(text)) return '';
   const cid = findId(text, ids);
   // (a number with anything but a stereo prefix or a solvent beside it is an integral, a coupling constant or an atom's number)
@@ -632,7 +636,7 @@ export async function pdfSpectra(pdf: PdfPages, plan: ImportPlan, pages: number[
     const heads = headers.length ? headers : [null];
     for (let h = 0; h < heads.length; h++) {
       const head = heads[h];
-      const title = head ? linePlain(head).replace(/\s*([—–])\s*/g, ' $1 ') : '';   // ("2a — ¹H NMR": a superscript's space is easily lost)
+      const title = head ? linePlain(head).replace(/(\([—–]\)[—–]?)|\s*([—–])\s*/g, (_all, sign: string | undefined, dash: string) => sign ?? ` ${dash} `) : '';   // ("2a — ¹H NMR": a superscript's space is easily lost; not the sign of "(–)-4a")
       const top = head ? head.base + 0.3 * head.size : 20;
       const next = heads[h + 1];
       const end = next ? next.base - next.size - 2 : pageBottom - 2;

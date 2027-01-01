@@ -1,7 +1,9 @@
 // Import SI and Manuscript Check: compound numbers, data and sentences as printed in Supporting Informations. The masses and bands are
 // made up for the test and only read back as printed (no source needed).
 import { describe, expect, it } from 'vitest';
-import { analyse, compoundHeading, newCompound, parseData } from '../src/si/si-import';
+import { analyse, compoundHeading, newCompound, newPlan, parseData } from '../src/si/si-import';
+import { pdfSpectra } from '../src/si/si-import-spectra';
+import type { PdfPages } from '../src/si/si-import-pdf';
 import { parseMarkup } from '../src/si/markup';
 import { mergeRuns, newPara } from '../src/si/si-import-read';
 import { annotateText, sentenceRecords } from '../src/si/ms-parse';
@@ -21,6 +23,19 @@ describe('Import SI', () => {
     expect(compoundHeading('Conditions as in the table (Entry-4).')).toBeNull();
     const plan = analyse(['**1-Phenylethanol (Int-4a).** The ketone was reduced.', '**Int-4b:** The alcohol was oxidized.', 'Yield: 86%.'].map((t) => newPara(mergeRuns(parseMarkup(t)[0].runs))));
     expect(plan.compounds.map((c) => [c.cid, c.values.yield?.percent])).toEqual([['Int-4a', undefined], ['Int-4b', '86']]);
+    const colon = analyse(['**Int-4a**: The ketone was reduced.', '**Int-4b**: The alcohol was oxidized.', 'Yield: 86%.'].map((t) => newPara(mergeRuns(parseMarkup(t)[0].runs))));
+    expect(colon.compounds.map((c) => [c.cid, c.values.yield?.percent])).toEqual([['Int-4a', undefined], ['Int-4b', '86']]);
+    // (but not the nucleus of a report)
+    expect(analyse(['**Toluene (1)**', '**1H**: 7.26 (s, 1H).'].map((t) => newPara(mergeRuns(parseMarkup(t)[0].runs)))).compounds.map((c) => c.cid)).toEqual(['1']);
+  });
+  it('gives the spectra of (+)-4a and (–)-4a in a PDF to their own compound', async () => {
+    const cids = async (title: string, label: string) => {
+      const spans = [[title, 60, 40], [label, 300, 250]].map(([text, x0, y]) => ({ text, x0, x1: Number(x0) + 5 * String(text).length, y0: Number(y) - 8, y1: Number(y) + 2, size: 10, bold: false, italic: false, font: 'Helvetica' }));
+      const pdf = { spans: async () => spans, size: async () => [600, 800], cut: async () => ({ data: new Uint8Array([1]), ext: '.png' }) } as unknown as PdfPages;
+      return (await pdfSpectra(pdf, { ...newPlan(), compounds: ['(+)-4a', '(-)-4a'].map((id) => newCompound(id, '')) }, [1])).map((x) => x.cid);
+    };
+    for (const sign of ['–', '−', '-']) for (const [title, label] of [[`1H NMR of (${sign})-4a`, 'CDCl3'], ['1H NMR (400 MHz, CDCl3)', `(${sign})-4a`]]) expect(await cids(title, label), title + label).toEqual(['(-)-4a']);
+    expect(await cids('1H NMR of (+)-4a', 'CDCl3')).toEqual(['(+)-4a']);
   });
   it('keeps all the signs of an ion that lost three hydrogens', () => {
     const adduct = (t: string): string => read(`HRMS (ESI) m/z: ${t} calcd 480.0000, found 480.0002.`).values.hrms.adduct;

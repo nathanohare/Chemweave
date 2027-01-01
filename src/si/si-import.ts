@@ -2332,8 +2332,8 @@ export function splitRunIn(p: Para, series?: ReadonlySet<string>): [string, stri
   if (headRuns.length && restPara) {
     h = compoundHeading(headText, series);
     if (h) return ['compound', h, headRuns, restPara];
-    // only the ID, in bold, starting the text: "**SI-01.** Acetone (56 mL, …"
-    const onlyId = fullmatch(ONLY_ID, headText);
+    // only the ID, in bold, starting the text: "**SI-01.** Acetone (56 mL, …", and "**Int-4b**: …", its colon not bold
+    const onlyId = fullmatch(ONLY_ID, /^\s?:/.test(plainOf(restRuns)) ? `${headText}:` : headText);
     // (never a nucleus: "**1H:** 7.26 (s)" is data, also after a compound 1A)
     if (onlyId && capitalFits(onlyId.group('id')!, series) && !NUCLEUS.test(onlyId.group('id')!)) return ['compound', ['', onlyId.group('id')!], headRuns, restPara];
   }
