@@ -31,6 +31,7 @@ import { atomWarnings, isTooMany } from './warnings';
 import { aromaticBondInRing } from './aromatic';
 import { formulaCounts } from './analysis';
 import { atomLabelGraph, labelGraph, labelOverValent, tokenize } from './labels';
+import { labelIsotopeAtom } from './label-own-marks';
 import { oneBondSmiles } from './expand';
 import { labelElectrons } from './resonance';
 import { labelCharge } from '../label-charge';
@@ -161,6 +162,19 @@ function fromItsEnd(label: string): string | null {
   const m = CHAIN.exec(label), b = m ? null : BRANCHED.exec(label), way = (x: string) => OTHER_WAY[x] ?? x;
   const back = m ? way(m[3]) + (m[2].match(/CH2|C6H4|O/g) ?? []).reverse().join('') + way(m[1]) : b ? b[3] + b[2] + b[1] : null;
   return back && labelGraph(back, 1) && !labelOverValent(back, 1, 0).length ? back : null;
+}
+
+/**
+ * Whether the atom a label joins by can't be told once an arrow used its dot or charge, so that no product can be drawn: a name read letter by
+ * letter (TEMPO), a second bond that only an atom further on has room for (the O of a bonded CH2O•), or a mass number that the
+ * label written the other way would put on another atom (¹³C on CH3CH2O−).
+ */
+function joinUnclear(a: Atom, was: string, now: string, order: number, before: number): boolean {
+  if (order < 1 || a.group) return false;
+  if (/^[A-Z]{3,}$/.test(was) && tokenize(was).some((t) => t.kind === 'other' || t.text === 'D' || t.text === 'T')) return true;
+  const g = labelGraph(now, Math.max(1, order));
+  if (before && order > before && (g?.atoms.length ?? 0) > 1 && labelOverValent(now, order, 0).some((x) => x.atom === 0)) return true;
+  return !!a.isotope && !before && !!g && g.atoms.filter((x) => x.z > 1).length > 1 && (now !== was || a.z !== g.atoms[0].z) && labelIsotopeAtom(now, a.z, g.atoms.map((x) => x.z), a.isotope) < 0;
 }
 
 /**
@@ -541,7 +555,8 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
     if (!e) {
       // (a label's own atom, the N of NMe3: more arrows than it has pairs. One whose pairs can't be counted is let be)
       const own = a.label ? labelElectrons(doc, { ...a, label: typedRadical(doc, a) ?? a.label }) : null;
-      if (own && own.nb > 0 && own.nb + dnA < 0) say('error', own.nb === 1 ? `${Who} has one unpaired electron, not a pair: a fishhook arrow moves one electron.` : `More arrows start at ${who} than its ${SYMBOLS[own.z]} has lone pairs for.`, about);
+      // (nor one whose electron makes a pair with that of a − typed in the label: C2H5O−, CHCl2−)
+      if (own && own.nb > 0 && own.nb + dnA < 0 && !(own.nb === 1 && dnA === -2 && typedIon(doc, id)?.typed === -1)) say('error', own.nb === 1 ? `${Who} has one unpaired electron, not a pair: a fishhook arrow moves one electron.` : `More arrows start at ${who} than its ${SYMBOLS[own.z]} has lone pairs for.`, about);
       continue;
     }
     if (!Number.isInteger(charge)) continue;
@@ -821,6 +836,7 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
   out.reserveIds(maxId);
   // how each atom's structure was turned (or turned and flipped), to take its symbols with it
   const turned = new Map<number, Lin>();
+  const unclearLabels: number[] = [];
   const formed: [number, number][] = [];
   const broken: [number, number][] = [];
   // (the repeat brackets come too, ids kept: without them a polymer's product would be one short molecule)
@@ -843,6 +859,11 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       if (copy.hybrid) { delete copy.hybrid; copy.dpos = 'auto'; }
       out.addBond(b.a1, b.a2, b.order, b.display, copy);
     }
+    const used = (id: number, a: Atom, bare: string): { label: string; z?: number } => {
+      const order = bondsAfter(id), before = Math.round(doc.valenceSum(id)), now = joined(a, bare, order, before);
+      if (joinUnclear(a, bare, now.label, order, before)) unclearLabels.push(id);
+      return now;
+    };
     const bondsAfter = (id: number): number => Math.max(0, Math.round(doc.valenceSum(id) + [...reading.de].reduce((n, [kk, d]) => n + (unkey(kk).includes(id) ? d / 2 : 0), 0)));
     const rebonded = new Set([...reading.de].flatMap(([kk, d]) => (d ? unkey(kk) : [])));
     for (const [id, x] of reading.after) {
@@ -850,7 +871,7 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       const patch: Partial<Atom> = { charge: x.charge, radical: x.radical };
       // (the dot typed in a radical's label goes with its electron)
       const was = (reading.dn.get(id) ?? 0) % 2 ? typedRadical(doc, doc.atoms.get(id)!) : null;
-      if (was !== null) { const now = joined(a, was, bondsAfter(id), Math.round(doc.valenceSum(id))); if (now.label !== a.label!.trim()) Object.assign(patch, now, { fileLabel: false }); }
+      if (was !== null) { const now = used(id, a, was); if (now.label !== a.label!.trim()) Object.assign(patch, now, { fileLabel: false }); }
       // a circled charge stays circled only while there is still a charge of one to circle; one shown by
       // a plain sign or a radical ion's goes back into the label
       if (a.hideCharge && (Math.abs(x.charge) !== 1 || !symbols.get(id)?.some((s) => CIRCLED.has(s.symbol ?? '')))) patch.hideCharge = undefined;
@@ -860,9 +881,9 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       const ion = x.charge === a.charge ? null : typedIon(doc, id);
       // (acetylide keeps its triple bond and the minus of its other carbon)
       if (ion?.bare === 'C2' && ion.typed === -2) { patch.label = 'C≡C−'; patch.charge = x.charge + (a.charge ? 1 : ion.typed + 1); patch.fileLabel = false; }
-      else if (ion?.own && ion.bare !== a.label!.trim()) Object.assign(patch, joined(a, ion.bare, bondsAfter(id), Math.round(doc.valenceSum(id))), { charge: x.charge + (a.charge ? 0 : ion.typed), fileLabel: false });
+      else if (ion?.own && ion.bare !== a.label!.trim()) Object.assign(patch, used(id, a, ion.bare), { charge: x.charge + (a.charge ? 0 : ion.typed), fileLabel: false });
       // (the other charge on the atom beside it, the + on phosphorus as OPPh3+ leaves with a pair, or the − of CO2− as it gives its bond's pair: none is left)
-      else if (ion && !a.charge && ion.typed + x.charge === 0 && besideTyped(a.label!, { ...ion, bare: dioxide(ion.bare) }, bondsAfter(id), Math.round(doc.valenceSum(id)))) Object.assign(patch, joined(a, dioxide(ion.bare), bondsAfter(id), Math.round(doc.valenceSum(id))), { charge: 0, fileLabel: false });
+      else if (ion && !a.charge && ion.typed + x.charge === 0 && besideTyped(a.label!, { ...ion, bare: dioxide(ion.bare) }, bondsAfter(id), Math.round(doc.valenceSum(id)))) Object.assign(patch, used(id, a, dioxide(ion.bare)), { charge: 0, fileLabel: false });
       out.updateAtom(id, patch);
     }
     for (const [kk, d] of reading.de) {
@@ -1127,6 +1148,12 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
     reading.issues.push({ level: 'error', text: aromaticError, arrows, atoms: [id], bonds });
   }
   if (blockedRing) return null;
+  // (a label whose joining atom can't be told is left to be drawn out)
+  for (const id of unclearLabels) {
+    const arrows = reading.steps.filter((s) => endAtoms(doc, s.from).includes(id) || endAtoms(doc, s.to).includes(id)).map((s) => s.arrow);
+    reading.issues.push({ level: 'error', text: `It can't be told which atom of “${doc.atoms.get(id)!.label!.trim()}” has the new bond. Draw that group out with its atoms and bonds.`, arrows, atoms: [id], bonds: [] });
+  }
+  if (unclearLabels.length) return null;
 
   // what the usual chemistry warnings say about the changed atoms that have labels
   for (const id of touched) {

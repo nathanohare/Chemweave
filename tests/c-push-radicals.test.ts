@@ -132,13 +132,33 @@ it('a labeled methoxide keeps its mass number on the atom that had it', () => {
 it('a label that can’t be turned safely is joined by its charged atom and written as it was typed', () => {
   // (no source needed: the group stays the same one, no peroxide and no reversed ester)
   for (const [nu, label] of [['CH3O(CH2)2O−', 'H3CO(CH2)2O'], ['CH3CH2CO2CH2CH2O−', 'H3CCH2CO2CH2CH2O'], ['PhOCOC6H4O−', 'PhOCOC6H4O'], ['CH3OCH2CH2O−', 'OCH2CH2OCH3']]) expect(moved(nu, 'Br', [[0, 1], ['bond', 2]]), nu).toEqual([label, 0, 'C', 0, 'Br', -1]);
-  expect(added('TEMPO•').label).toMatch(/^TEMPO/);
 });
 
-it('a radical label with a bond already keeps it where it is', () => {
-  // (an ethoxyl radical and a bromine atom: no source needed, each gives one electron)
-  const doc = new Doc(), [me, x, br] = doc.edit('build', () => { const at = [doc.addAtom(60, 100, 6).id, doc.addAtom(100, 100, 6, { label: 'CH2O•' }).id, doc.addAtom(160, 100, 35, { label: 'Br•' }).id]; doc.addBond(at[0], at[1], 1); return at; }), m = plainMeasure(doc);
-  for (const id of [x, br]) fishhook(doc, { kind: 'atom', id }, { kind: 'gap', a1: x, a2: br });
-  const out = productDrawing(doc, readPushes(doc, m, pushArrowsOf(doc, doc.arrows.keys())))!;
-  expect([out.atoms.get(x)!.label, out.atoms.get(x)!.z, !!out.bondBetween(me, x), !!out.bondBetween(x, br)]).toEqual(['CH2O', 6, true, true]);
+/** The product of `label` and a second atom typed `other` by one fishhook from each, or what is said where none is drawn. */
+function joinedTo(label: string, other: string, bonded = false, isotope?: number): string {
+  const doc = new Doc(), [x, y] = doc.edit('build', () => {
+    const at = [doc.addAtom(100, 100, 6, { label, ...(isotope ? { isotope } : {}) }).id, doc.addAtom(160, 100, 6, { label: other }).id];
+    if (bonded) doc.addBond(doc.addAtom(60, 100, 6).id, at[0], 1);
+    return at;
+  }), m = plainMeasure(doc);
+  for (const id of [x, y]) fishhook(doc, { kind: 'atom', id }, { kind: 'gap', a1: x, a2: y });
+  const reading = readPushes(doc, m, pushArrowsOf(doc, doc.arrows.keys())), out = productDrawing(doc, reading);
+  return out ? out.atoms.get(x)!.label! : reading.issues.filter((i) => i.level === 'error').map((i) => i.text).join();
+}
+
+it('no product is drawn where the atom a label joins by can’t be told', () => {
+  // (no source needed: a name read letter by letter, a second bond the CH2 has no room for, and a mass number on one of two carbons)
+  expect([joinedTo('TEMPO•', 'CH3•'), joinedTo('DPPH•', 'CH3•'), joinedTo('CH2O•', 'CH3•', true), joinedTo('CH3CH2O•', 'CH3•', false, 13)].map((t) => /^It can't be told which atom of “[^”]+” has the new bond/.test(t))).toEqual([true, true, true, true]);
+  expect([joinedTo('CH2•', 'CH3•', true), joinedTo('CH3CH2O•', 'CH3•')]).toEqual(['CH2', 'OCH2CH3']);
+});
+
+it('an ion typed C2H5O− or CHCl2− has a pair to give', () => {
+  // (ethoxide and ethanethiolate are nucleophiles in SN2: Clayden, Organic Chemistry, 2nd ed., chapter 15)
+  for (const label of ['C2H5O−', 'C2H5S−', 'C3H7O−', 'CHCl2−', 'CH3CH2−']) {
+    const doc = new Doc(), [x, c] = doc.edit('build', () => [doc.addAtom(100, 100, 6, { label }).id, doc.addAtom(140, 100, 6, { charge: 1 }).id]), m = plainMeasure(doc);
+    fishhook(doc, { kind: 'atom', id: x }, { kind: 'atom', id: c }, 'full');
+    const reading = readPushes(doc, m, pushArrowsOf(doc, doc.arrows.keys()));
+    productDrawing(doc, reading);
+    expect(reading.issues.filter((i) => i.level === 'error'), label).toEqual([]);
+  }
 });
