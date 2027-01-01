@@ -307,8 +307,9 @@ function labelsFit(ticks: readonly number[], format: string, log: boolean): bool
   if (new Set(labels).size !== labels.length) return false;
   if (log || /[dmyhs]/i.test(format.replace(/"[^"]*"|\[[^\]]*\]|\\./g, ''))) return true;
   const shown = labels.map((t) => {
-    const number = /^[^\d]*?([-−(]?)[^\d(−-]*(\d[\d,]*(?:\.\d+)?(?:E[+-]?\d+)?)[^\d]*$/i.exec(t);
-    return number ? Number(number[2].replace(/,/g, '')) * (number[1] ? -1 : 1) : NaN;
+    const number = /\d[\d,]*(?:\.\d+)?(?:E[+-]?\d+)?/i.exec(t);
+    if (!number || /\d/.test(t.slice(number.index + number[0].length))) return NaN;
+    return Number(number[0].replace(/,/g, '')) * (/[-−(]/.test(t.slice(0, number.index)) ? -1 : 1);
   });
   // (a label that is no plain number, a fraction's "2 1/2", says what it says)
   if (shown.some((v) => Number.isNaN(v))) return true;

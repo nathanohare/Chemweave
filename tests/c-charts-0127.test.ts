@@ -46,7 +46,7 @@ describe('a value axis', () => {
     expect(labels(0, 4000, 1000, '$#,##0')).toEqual(['$0', '$1,000', '$2,000', '$3,000', '$4,000']);
     expect(labels(0, 2, 0.5, '# ?/?').slice(1, 2)[0]).toContain('1/2');
     // (a date's labels have no even steps: months of 28 to 31 days)
-    expect(labels(46023, 46143, 30, 'd mmm')[0]).toMatch(/Jan/);
+    for (const x of labels(46023, 46143, 30, 'd mmm')) expect(x).toMatch(/^\d{1,2} [A-Z][a-z]{2}$/);
   });
   it('keeps a format of its own, General too, and plain numbers where the cells’ format would say two ticks alike', () => {
     const own = (numFmt: string) => charted(YIELDS, 'column', [undefined, '0%'], (c) => ({ ...c, y: { ...c.y, numFmt } }));
