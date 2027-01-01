@@ -22,7 +22,15 @@ describe('a retention time or a flow rate', () => {
     for (const t of ['tR (major) = 84 s, tR (minor) = 100 sec', 'tR = 84 s (major), 100 s (minor)', 'tmajor = 84 s, tminor = 100 s']) expect(times(`98% ee (SFC, Chiralpak AD-H, 5% MeOH, ${t}).`), t).toEqual(['1.4', '1.67']);
     expect(times('98% ee (HPLC, AD-H, tR (major) = 9.1, tR (minor) = 12.0).')).toEqual(['9.1', '12.0']);
   });
+  it('in seconds is given in minutes however the unit is written, or written once', () => {
+    for (const t of ['tmajor = 84, tminor = 100 s', 'tR (major) = 84 seconds, tR (minor) = 100 secs', 'tR (s) = 84 (major), 100 (minor)']) expect(times(`98% ee (SFC, Chiralpak AD-H, 5% MeOH, ${t}).`), t).toEqual(['1.4', '1.67']);
+  });
+  it('after “t (min) =” is not the minor peak’s', () => {
+    for (const t of ['t (min) = 9.1 (major), 12.0 (minor)', 'tR (min) = 9.1 (major), 12.0 (minor)', 'tR = 9.1 (major), 12.0 (minor)', 'tR(maj) = 9.1 min, tR(min) = 12.0 min', 'tmaj = 9.1 min, tmin = 12.0 min']) expect(times(`98% ee (HPLC, Chiralpak AD-H, ${t}).`), t).toEqual(['9.1', '12.0']);
+    expect(times('98% ee (HPLC, Chiralpak AD-H, tR (min) = 9.1, 12.0).')).toEqual([undefined, undefined]);
+  });
   it('stands apart from the value before or after it', () => {
+    expect(ee('98% ee (HPLC, Chiralpak AD-H, hexane/i-PrOH 95/5,1 mL/min).')).toMatchObject({ eluent: 'hexane/i-PrOH 95/5', flow: '1' });
     expect(ee('98% ee (HPLC, Chiralpak AD-H, hexane/i-PrOH 95:5,1 mL/min, tR (major) = 9.1,12.0 min).')).toMatchObject({ eluent: 'hexane/i-PrOH 95:5', flow: '1', t_major: '9.1' });
     // (S is a stereocenter, and 3s a compound)
     expect(times('98% ee (HPLC, AD-H, tR (major) = 10.9 S, tR (minor) = 12.1 R).')).toEqual(['10.9', '12.1']);
@@ -52,10 +60,29 @@ describe('an eluent written as solvents and their ratio', () => {
   });
 });
 
+describe('an eluent', () => {
+  const eluent = (t: string): unknown => ee(`98% ee (HPLC, Chiralpak AD-H, ${t}`).eluent;
+  it('is none for a gradient, a purification or the sample’s solvent', () => {
+    for (const t of ['gradient 5% to 60% i-PrOH/hexane, 1 mL/min).', '5–60% i-PrOH in hexane, 1 mL/min).', 'hexane/i-PrOH 95:5 (0–5 min), 60:40).', '1 mL/min); purified by flash chromatography (5% EtOAc/hexanes).', '1 mL/min); the sample was dissolved in hexane/i-PrOH 90:10.']) expect(eluent(t), t).toBeUndefined();
+    expect(eluent('eluting with 5% i-PrOH/hexanes, 1 mL/min).')).toBe('5% i-PrOH/hexanes');
+  });
+  it('has its additive, and nothing of what comes after', () => {
+    expect(eluent('hexane/i-PrOH 90:10 + 0.1% DEA, tR (major) = 9.1 min).')).toBe('hexane/i-PrOH 90:10 + 0.1% DEA');
+    expect(eluent('90:10 + 0.1% DEA, tR (major) = 9.1 min).')).toBeUndefined();
+    expect(eluent('10% i-PrOH, tR (major) = 9.1 min).')).toBe('10% i-PrOH');
+  });
+});
+
 describe('the found mass of an HRMS line', () => {
   // (no source needed: the masses are only read back as printed)
   it('is read before its word, and before the calculated mass', () => {
     for (const t of ['HRMS (ESI) m/z: 169.1010 obs., 169.1012 calcd for C13H13 [M+H]+.', 'HRMS (ESI) m/z = 169.1010 [M+H]+ (calcd. for C13H13 169.1012).', 'HRMS (ESI) calcd for C13H13 [M+H]+ 169.1012, 169.1010 found.', 'HRMS (ESI) calcd for C13H13 [M+H]+ 169.1012, 169.1010 measured.', 'HRMS (ESI) calcd for C13H13 [M+H]+ 169.1012, found 169.1010.']) expect(found(t), t).toBe('169.1010');
+  });
+  it('is the one before “found” where the calculated one comes after it', () => {
+    // (no source needed: read back as printed)
+    for (const t of ['169.1010 found, 169.1012 calcd for C13H13 [M+H]+.', '169.1010 [M+H]+ found, 169.1012 calcd.', '169.1010 found; calcd for C13H13 [M+H]+ 169.1012.', '169.1010 (found), 169.1012 (calcd).']) expect(found(`HRMS (ESI) m/z: ${t}`), t).toBe('169.1010');
+    expect(found('HRMS (ESI) m/z 169.1012 (calcd for C13H13 [M+H]+), 169.1010.')).toBeUndefined();
+    expect(found('HRMS (ESI) C13H13 169.1012 found 169.1010.')).toBe('169.1010');
   });
   it('is not guessed or cut', () => {
     // (no source needed: read back as printed)
