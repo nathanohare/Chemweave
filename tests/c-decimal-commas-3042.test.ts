@@ -60,6 +60,7 @@ describe('Import SI reads decimal commas', () => {
     expect(read('[α]D20 = +12,5 (c 1,95% EtOH), mp 20,5 °C.').values.rotation).toMatchObject({ c: '1', solvent: '95% EtOH' });
     expect(read('Colorless oil (45 mg, 94%). Made from 1,2-dichlorobenzene at 20,5 °C.').left.join(' ')).toContain('1,2-dichlorobenzene at 20,5 °C');
     for (const t of ['IR (ATR): νmax 1735,1602 cm−1.', 'HRMS (ESI) m/z calcd for C8H11O [M+H]+ 123,0804, found 123,0801. IR (film): 1735,1602.']) expect(read(t).values.ir.bands, t).toBe('1735,1602');
+    // (123.0801: no source needed: a made-up found mass, read as printed)
     expect(read('IR (film): 1735,1602. HRMS (ESI) m/z calcd for C8H11O [M+H]+ 123,0804, found 123,0801.').values.hrms.found).toBe('123.0801');
     expect(read('Colorless oil (45 mg,94%).').values.yield).toMatchObject({ mass: '45', percent: '94' });
   });
