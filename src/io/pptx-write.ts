@@ -285,6 +285,13 @@ export function tagLooksCut(value: string): boolean {
  * A box PowerPoint can be given a length for: each side and each length is a number, and still a number once it
  * is in EMU (a width of 1e305 pt is a number, but 12,700 times it is not), no longer than the largest one it reads (MAX_COORD).
  */
+/**
+ * A box whose sides are all numbers: one of something that paints nothing, such as a hidden thing or one
+ * with no size, has none (its sides are ±Infinity), and nothing asks PowerPoint for a length for it.
+ */
+const knownBox = (box: { x1: number; y1: number; x2: number; y2: number }): boolean =>
+  [box.x1, box.y1, box.x2, box.y2].every(Number.isFinite);
+
 const fitsEmu = (box: { x1: number; y1: number; x2: number; y2: number }): boolean =>
   [box.x1, box.y1, box.x2 - box.x1, box.y2 - box.y1].every((v) => Number.isFinite(v) && Math.abs(emu(v)) <= MAX_COORD);
 
@@ -1559,11 +1566,12 @@ class Writer {
     const tooLarge = new Set<number>(), tooLargeText = new Set<number>();
     for (const p of [...parts.pictures, ...parts.shapes]) {
       if (p.kind === 'picture') continue;
-      if (!fitsEmu({ x1: Math.min(p.x1, p.x2), y1: Math.min(p.y1, p.y2), x2: Math.max(p.x1, p.x2), y2: Math.max(p.y1, p.y2) })) tooLarge.add(p.id);
+      const b = { x1: Math.min(p.x1, p.x2), y1: Math.min(p.y1, p.y2), x2: Math.max(p.x1, p.x2), y2: Math.max(p.y1, p.y2) };
+      if (knownBox(b) && !fitsEmu(b)) tooLarge.add(p.id);
     }
     for (const c of parts.texts) {
       const at = paintedRect(doc, { kind: 'caption', ids: [c.id] });
-      if (at && !fitsEmu(at)) tooLargeText.add(c.id);
+      if (at && knownBox(at) && !fitsEmu(at)) tooLargeText.add(c.id);
     }
     for (const id of tooLarge) lostPics.add(id);
     if (tooLarge.size || tooLargeText.size) this.pictureLost(ITEM_TOO_LARGE_NOTE);

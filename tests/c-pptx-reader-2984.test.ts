@@ -146,6 +146,19 @@ describe('an item too large for any length PowerPoint reads', () => {
     for (const v of numbers(xml, 'cx').concat(numbers(xml, 'cy'), numbers(xml, 'x'), numbers(xml, 'y'))) expect(Math.abs(v)).toBeLessThanOrEqual(COORD);
   });
 
+  it('leaves a hidden shape and its text where they are: they paint nothing, so no length is asked for', async () => {
+    const notes: string[] = [];
+    const xml = slideXml(await saved((d) => {
+      const sh = d.addShape({ kind: 'geo', geo: 'rect', x1: 20, y1: 20, x2: 120, y2: 80, color: '#00ff00', filled: true, fillColor: '#00ff00' } as never as Shape);
+      const c = d.addCaption({ x: 40, y: 40, wrap: 200, runs: [{ text: 'Hidden words' }] } as never);
+      d.updateShape(sh.id, { hidden: true });
+      d.updateCaption(c.id, { hidden: true });
+    }, notes));
+    expect(notes).not.toContain(TOO_LARGE);
+    expect(xml).toContain('Hidden words');
+    expect(xml).toContain('hidden="1"');
+  });
+
   it('writes both where they fit', async () => {
     const notes: string[] = [];
     const xml = slideXml(await saved((d) => {
