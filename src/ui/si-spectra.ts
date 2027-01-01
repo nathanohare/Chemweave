@@ -316,14 +316,15 @@ export class SiSpectraPage {
   /**
    * Change something the compound keeps (`of`: the object it is in, a spectrum's entry or the compound's
    * own data) and save it, in its turn after the saves on their way. One that can't be saved is taken
-   * back: it would show as saved, and go in with the next change of something else.
+   * back: it would show as saved, and go in with the next change of something else. `key`: the field a spectrum's entry is in.
    */
-  private save(asked: Json, change: (of: Json) => void): Promise<void> {
+  private save(asked: Json, change: (of: Json) => void, key?: string): Promise<void> {
     const from = this.typedIn, text = from?.value ?? '', c = this.host.compound;
     // (never run: the project read again meanwhile)
     let why: unknown = 'not saved';
     const files = (): [string, Json][] => fieldKeys(c).flatMap((k) => { const l = valuesOf(c)[k]; return (Array.isArray(l) ? l : []).filter(isObj).map((i): [string, Json] => [k, i]); });
-    const field = files().find(([, i]) => i === asked)?.[0];
+    // (the entry itself can have been replaced by another program's before this was asked for)
+    const field = key ?? files().find(([, i]) => i === asked)?.[0];
     const guarded = refusalsOf(this.p).guard([c.id], async () => {
       // (another program's change that came in meanwhile puts its own entry in this one's place)
       const now = files(), of = !field || now.some(([, i]) => i === asked) ? asked : now.find(([k, i]) => k === field && i.file === asked.file)?.[1];
@@ -361,7 +362,7 @@ export class SiSpectraPage {
         if (Object.keys(own).length) pages[String(e.page)] = own; else delete pages[String(e.page)];
         if (Object.keys(pages).length) item.pages = pages; else delete item.pages;
       }
-    });
+    }, e.key);
     this.render();
   }
 
@@ -879,7 +880,7 @@ export class SiSpectraPage {
       box.dataset.key = `text:${key}`;
       this.typed(box, () => void (async () => {
         const v = box.value.trim();
-        await this.save(e.item, (item) => { if (v) item[key] = v; else delete item[key]; });
+        await this.save(e.item, (item) => { if (v) item[key] = v; else delete item[key]; }, e.key);
         this.render();
       })());
       cell.append(el('span', 'si-plabel', label), box);

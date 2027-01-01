@@ -930,7 +930,7 @@ export class SiProject {
 
   /** Watched files → the changes of another program that came in with a save of something else, and when the page showed them (tick; Infinity: not yet): a save asked for before that would go over one unseen. */
   private cameIn = new Map<string, { was: string; now: string; at: number }[]>();
-  /** When the save being started was asked for, or what it saves was typed (tick), if that is known. */
+  /** When the save being started was asked for, or what it saves was typed (tick), if that is known (Infinity: whoever typed it was told of what came in). */
   private asked: number | null = null;
   /**
    * Start a save that was asked for then. Only for what `save` does before it first waits for something (another save can start while it waits):
@@ -972,8 +972,6 @@ export class SiProject {
   /** Whether something another program changed was put in memory since this was last asked (the page may show it otherwise). */
   private outside = false;
   tookOutside(): boolean { const was = this.outside; this.outside = false; return was; }
-  /** Whoever was typing over what came in with the last save of the settings is told of it, and that theirs is kept (the Cover Page). */
-  outsideSaid(): void { this.cameIn.get(PROJECT_FILE)?.pop(); }
   /** The page is drawn with what is in memory now: what is typed from here on was typed with that program's changes in view. */
   outsideShown(): void { for (const l of this.cameIn.values()) for (const c of l) if (c.at === Infinity) c.at = tick(); }
 

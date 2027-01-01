@@ -532,6 +532,23 @@ describe('text typed on a page with saves of its own, that can’t be saved as t
     await w.go({ kind: 'references' }); await w.go({ kind: 'section', id: w.ids.xray });
     return put;
   };
+  it('a spectrum’s header line typed after another program’s change of its compound came in, on the page as it was, is given back, and saved when typed again', async () => {
+    const w = await world(), [, page, type] = box('a spectrum’s header line');
+    await w.go(page(w));
+    type(w, 'As first saved');
+    await w.mode.saved(w.p); await settle();
+    // (that program changes something else of the same spectrum: its entry in memory is then a new one)
+    const key = [...w.one.f.files.keys()].find((k) => k.endsWith('.json') && decode(w.one.f, k).includes('As first saved'))!, now = JSON.parse(decode(w.one.f, key)) as Record<string, unknown>;
+    JSON.stringify(now, (_, v: unknown) => { const x = v as Record<string, unknown> | null; if (x && typeof x === 'object' && x.title === 'As first saved') x.struct_caption = 'Theirs'; return v; });
+    w.one.f.files.set(key, new TextEncoder().encode(JSON.stringify(now)));
+    await other(w, 'a spectrum’s header line');
+    type(w, TYPED);
+    await w.mode.saved(w.p); await settle();
+    expect([isInFile(w, 'Theirs'), isInFile(w, TYPED), alerts.filter((m) => m.includes(TYPED)).length]).toEqual([true, false, 1]);
+    type(w, 'Typed again');
+    await w.mode.saved(w.p); await settle();
+    expect([isInFile(w, 'Theirs'), isInFile(w, 'Typed again')]).toEqual([true, true]);
+  });
   it('a value typed after another one of its table, still being saved, does not go over another program’s', async () => {
     const w = await world(), put = await values(w);
     changed(w, 'First value');

@@ -238,13 +238,17 @@ export class SiFrontPage {
   private listBusy = false;
   /** The page's boxes, before another program's change is taken in; called after that, what each says when that changed the value that something not saved yet is being typed over ('': it didn't). */
   private readonly overtyped: (() => () => string)[] = [];
+  /** The boxes told so, whose text may go over that value though the page doesn't show it; no other box's may (SiProject.askedAt). */
+  private readonly told = new Set<HTMLInputElement>();
   private overtyping(i: HTMLInputElement, label: string, value: () => string | null, last: () => string): void {
     const list = i.classList.contains('si-front-marks');
     this.overtyped.push(() => {
       const was = value();
       return () => {
         const now = value();
-        return i.value === last() || !this.el.isConnected || was === null || now === null || reads(now, was, list) || reads(now, i.value, list) ? '' : `Another program changed ${label} to “${now}” while you were typing in it, so yours is kept.`;
+        const told = !(i.value === last() || !this.el.isConnected || was === null || now === null || reads(now, was, list) || reads(now, i.value, list));
+        if (told) this.told.add(i); else this.told.delete(i);
+        return !told ? '' : `Another program changed ${label} to “${now}” while you were typing in it, so yours is kept.`;
       };
     });
   }
@@ -293,7 +297,7 @@ export class SiFrontPage {
     for (const [k, was] of before) follow(k, was);
     if (typed) { q.why.delete(typed.slot); q.typed.set(typed.slot, { ...typed, key: keys[0], was: '', made: typed.value() }); q.failed.delete(typed.slot); }
     q.waiting++;
-    const at = typed ? typedAt(typed.box) : tick();
+    const at = typed ? (this.told.has(typed.box as HTMLInputElement) ? Infinity : typedAt(typed.box)) : tick();
     q.asked = Math.min(q.asked ?? at, at);
     if (!q.pages.includes(this)) q.pages.push(this);
     const clear = (): void => { q.stored.clear(); q.made.clear(); q.typed.clear(); q.rowsWas.clear(); q.pages = q.page ? [q.page] : []; q.redraw = false; };
@@ -301,7 +305,7 @@ export class SiFrontPage {
       q.waiting--;
       const asked = q.asked;
       q.asked = null;
-      let going: [string, Json[string][]][] = [], sent = new Set(q.typed.values()), over: string[] = [], refused: { prior: Json; mine: Json } | null = null, isIn = false;
+      let going: [string, Json[string][]][] = [], sent = new Set(q.typed.values()), over: string[] = [], refused: { prior: Json; mine: Json } | null = null;
       let sentRows = new Map(q.rows);
       // (what is changed since is for the next save)
       const rest = (): void => {
@@ -317,7 +321,6 @@ export class SiFrontPage {
           refused = { prior: values((k) => q.stored.get(k)!.was), mine: values((k) => (Object.hasOwn(s, k) ? [s[k]] : [])) };
           const pages = q.pages.map((x) => x.taking()), had = new Map([...q.stored.keys()].map((k) => [k, now(k)]));
           return (theirs, file) => {
-            isIn = true;
             for (const k of LISTS) {
               const now = this.seen(k);
               sentRows.set(k, numbered(q, k, rows(theirs[k]), sentRows.get(k), now));
@@ -334,7 +337,6 @@ export class SiFrontPage {
             }
           };
         }));
-        if (isIn) this.p.outsideSaid();
         redraw ||= q.redraw;
         if (!q.waiting) clear(); else { rest(); q.redraw = false; }
         for (const x of over) this.p.leftUndone.push(x);
