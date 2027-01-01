@@ -149,7 +149,7 @@ function notAnEnd(rest: string, ends: { nTerm?: NTerminus; cTerm?: CTerminus }):
   const first = parts[0], last = parts[parts.length - 1], group = (x: string) => /[A-Za-z]\d/.test(x) || (/[A-Z]/.test(x) && /[a-z]/.test(x));
   const say = (x: string, where: string, list: readonly string[]) => `"${x}" ${where} the hyphen is not an end that can be drawn (${list.join(', ')}). If it is part of the sequence, leave out the hyphen.`;
   if (last === 'NH' || group(last) || (ends.nTerm && !ends.cTerm)) return say(last, 'after', C_TERMINI);
-  if (ends.nTerm) return first.length === 1 ? `The ${first} before the hyphen may be a residue or the start of a D-amino acid. Leave out the hyphen, or write the sequence with three-letter codes (Ac-D-Phe-Pro-Arg-NH2).` : '';
+  if (ends.nTerm) return first.length === 1 ? `The ${first} before the hyphen may be a residue or the start of a D-amino acid. Leave out the hyphen, or write the sequence with three-letter codes, D-Phe.` : '';
   if (first === 'H') return `The H before the hyphen may be the free amine or histidine. Write ${parts.slice(1).join('')} or H-${parts.slice(1).join('')}-OH for the free amine, and H${parts.slice(1).join('')} for histidine.`;
   return ends.cTerm || group(first) || first.length === 1 ? say(first, 'before', N_TERMINI) : '';
 }
@@ -160,7 +160,7 @@ function notAnEnd(rest: string, ends: { nTerm?: NTerminus; cTerm?: CTerminus }):
  */
 function smallBesideEnd(rest: string, ends: { nTerm?: NTerminus; cTerm?: CTerminus }): string {
   const word = (ends.nTerm || ends.cTerm) && /[A-Z]/.test(rest) && !/[^A-Za-z\d\s.,;*·-]/.test(rest) ? rest.split(/[^A-Za-z]/).find((w) => /[a-z]/.test(w)) : undefined;
-  return word ? `The small letters of ${word.length > 12 ? `${word.slice(0, 12)}…` : word} may be D-amino acids or part of a name. With an end written, write D-amino acids with three-letter codes (Ac-Gly-D-Phe-NH2).` : '';
+  return word ? `The small letters of ${word.length > 12 ? `${word.slice(0, 12)}…` : word} may be D-amino acids or part of a name. With an end written, write D-amino acids with three-letter codes, D-Phe.` : '';
 }
 
 /**
