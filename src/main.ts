@@ -559,7 +559,7 @@ import { dragPress } from './ui/drag-press';
 import { paneEdge } from './ui/pane-edge';
 import { withoutBom } from './text/bom';
 import { trimEndChars } from './text/space-runs';
-import { own, said } from './error-text';
+import { ours, said } from './error-text';
 
 /** The kind of tab last brought to the front (null: none yet): a new mode fades in (enterTab). */
 let enteredMode: Tab['mode'] | null = null;
@@ -19696,7 +19696,7 @@ const updates = new UpdateUI({
       // (each step has a limit: nothing can be done in the window meanwhile, and one held up by a drive
       // that doesn't answer calls the update off, which says so)
       const unwritten: string[] = [], late = await siSavedAll(unwritten);
-      if (late.length) throw said`${late.join(', ')} ${own(late.length === 1 ? 'is' : 'are')} still being saved, and the place ${own(late.length === 1 ? 'it is' : 'they are')} kept in does not answer`;
+      if (late.length) throw said`${late.join(', ')} ${ours(late.length === 1 ? 'is' : 'are')} still being saved, and the place ${ours(late.length === 1 ? 'it is' : 'they are')} kept in does not answer`;
       if (isAsking()) throw asked();
       if (unwritten.length) throw said`the latest change to ${unwritten.join(', ')} could not be written, and would be lost`;
       // (saved a moment ago in the program an embedded object is open in: into its document, as closing does)
@@ -19718,7 +19718,7 @@ const updates = new UpdateUI({
         void keeping.finally(() => { if (restartMade !== made) void import('./keep/restart').then(({ forgetRestart }) => forgetRestart(keepStore(), made)).catch(() => {}); }).catch(() => {});
         throw e;
       })).filter((n) => !agreed.has(n));
-      if (lost.length) throw said`the unsaved changes to ${lost.join(', ')} couldn’t be kept for the restart. Save ${own(lost.length === 1 ? 'it' : 'them')}, then install again`;
+      if (lost.length) throw said`the unsaved changes to ${lost.join(', ')} couldn’t be kept for the restart. Save ${ours(lost.length === 1 ? 'it' : 'them')}, then install again`;
       closingForUpdate = true;
       await keptWritten([() => keeper.end(), () => diagnostics.end(), () => library.flush()]);
       await within(releaseSiProjects(), KEPT_CLOSE_MS);

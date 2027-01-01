@@ -6,7 +6,13 @@
 // message with a "…" in place of each value. The log on the person's own computer keeps the whole message;
 // the report carries the form with the "…" (src/diagnostics.ts).
 //
-//   throw said`${name} is damaged.`;  // message: "my notes is damaged."  for a report: "… is damaged."
+//   throw said`${path} is not there.`;  // message: "B.cdxml is not there."  a report: "… is not there."
+//
+// Use `ours(...)` round a value the message itself chooses, such as a name the program holds, a format's
+// name, or `ours(one ? 'file' : 'files')`: those words are kept, so the report still says what happened.
+// `said` makes a plain Error; an error of another kind keeps its value out by putting quotes round it,
+// which is where the cleaning stops. The form is not carried on when an error is caught and a new one is
+// thrown with its message in it, and nothing else reads it: `.message` is the message as before.
 
 /** The program's own words, put into a message: they are kept in the form a report carries. */
 class Own {
@@ -16,9 +22,9 @@ class Own {
 
 /**
  * Mark a value as the program's own words, so that a report keeps it: for a word the message itself
- * chooses, such as `own(one ? 'file' : 'files')`. Never for anything a person typed, opened or named.
+ * chooses, such as `ours(one ? 'file' : 'files')`. Never for anything a person typed, opened or named.
  */
-export function own(text: string): Own {
+export function ours(text: string): Own {
   return new Own(text);
 }
 
@@ -36,8 +42,9 @@ function text(value: unknown): string {
 
 /**
  * An Error whose message reads as before, and which carries that message with each value put in replaced
- * by "…", for a problem report. A value that is only digits is kept (a count, a line, a size: it says
- * nothing about the person), as is one the template itself does not insert.
+ * by "…", for a problem report. A number is kept (a count, a line, a size the program worked out), and so
+ * is a value marked with `ours`; every other value becomes "…", a string of digits too, since a name can
+ * be a date or a sample number.
  */
 export function said(parts: TemplateStringsArray, ...values: readonly unknown[]): Error {
   let message = parts[0] ?? '', fixed = parts[0] ?? '';

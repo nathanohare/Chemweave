@@ -7,7 +7,7 @@
 // parser and counts, per file, the errors made with text that is built (a template with a value in it, or
 // text joined with +) where neither keeps the value out: a file may not gain one, and a file that loses
 // one must lower its number below, so the list only shrinks. If you only moved or renamed a file, move its
-// number. (The numbers are what was there when the check began.) See docs/developers.md, Rules for changes.
+// number. (The numbers are what was there when the check began.) See docs/developers.md, Rules for changes ("What an error's message carries").
 import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';

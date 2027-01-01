@@ -22,7 +22,7 @@ import { figureAtoms, figureKind, structureSets } from './figure-kind';
 import { asWordShows, factIndexOfSets, structures, type Drawing, type StructureInfo } from './ops';
 import { installDom } from './engine';
 import { pushAll } from '../io/min-max';
-import { said } from '../error-text';
+import { ours, said } from '../error-text';
 
 type Box = { x1: number; y1: number; x2: number; y2: number };
 
@@ -791,7 +791,7 @@ export function compareObjects(a: DrawnObject[], b: DrawnObject[], tolerance = 3
 /** Compare two drawings (as read from their files), object by object. */
 export async function compareDrawings(original: Drawing, copy: Drawing, tolerance = 3): Promise<CompareResult> {
   // (nothing of a hidden figure is listed, so two of them would compare as the same whatever they hold)
-  for (const [d, which] of [[original, 'the original'], [copy, 'the copy']] as const) if (d.unseen) throw said`The figure in ${which} is hidden in Word's Selection Pane (itself or the text box it is in), so it cannot be compared.`;
+  for (const [d, which] of [[original, 'the original'], [copy, 'the copy']] as const) if (d.unseen) throw said`The figure in ${ours(which)} is hidden in Word's Selection Pane (itself or the text box it is in), so it cannot be compared.`;
   const na: string[] = [], nb: string[] = [];
   const a = await drawingObjects(original, na), b = await drawingObjects(copy, nb);
   return compareObjects(a, b, tolerance, [...na.map((n) => `the original: ${n}`), ...nb.map((n) => `the copy: ${n}`)]);

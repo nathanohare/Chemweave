@@ -11,7 +11,7 @@ import { cliMeasure } from './png-fonts';
 import { recordPicture, type Picture } from '../render/picture';
 import { colorChannels } from '../render/css-color';
 import { labelsReady } from './engine';
-import { said } from '../error-text';
+import { ours, said } from '../error-text';
 
 export type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string };
 
@@ -58,7 +58,7 @@ export async function view(d: Drawing, strict = false): Promise<Content[]> {
   // (a Word figure hidden in the Selection Pane: nothing of it is shown)
   if (d.unseen) {
     const why = "the figure is hidden in Word's Selection Pane (itself or the text box it is in)";
-    if (strict) throw said`${d.name}: ${why}.`;
+    if (strict) throw said`${d.name}: ${ours(why)}.`;
     return [{ type: 'text', text: `No picture: ${why}.` }];
   }
   try {

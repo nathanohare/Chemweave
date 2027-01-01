@@ -88,13 +88,14 @@ const LEAD = new Set(("a the an this file files folder path image could couldn't
   + 'unexpected invalid unknown missing no such token string number property directory').split(' '));
 
 /**
- * The line a log keeps under an error thrown with `said` (src/error-text.ts): the same message with a "…"
- * in place of each value put into it. A report carries that line's text in place of the message above it,
+ * The line a log keeps under an error thrown with `said` (src/error-text.ts), and what it starts with: the
+ * same message with a "…" in place of each value put into it. A report carries that line's text in place of the message above it,
  * which is the one place a message is known to hold nothing of the person's. The log writes this line
  * itself, and a message that holds one of its own has it taken out first (src/diagnostics.ts), so a name
  * can't bring one with it.
  */
-const REPORTED = /^ {4}\(for a report\) (.*)$/;
+export const REPORTED_LINE = '    (a report says) ';
+const REPORTED = /^ {4}\(a report says\) (.*)$/;
 
 /** The start of a log's line: the time and the level, or a session's heading. */
 const HEAD = /^(?:=== Started [\d: -]{19}(?:, (?:Version|Web version)(?: [\d.]{1,20})?(?: \(?(?:alpha|beta|stable|release)\)?)?(?: \(portable\))?)? ===$|=== [\d: -]{19}: (?:ended by Windows closing|last heard from before it stopped without closing) ===$|[\d: -]{19} (?:ERROR|WARNING|INFO|NOTE)(?: \(×\d+\))?(?: \(desktop app\))? )/;

@@ -4,7 +4,7 @@
 // name is everyday words in small letters. Nothing here is a real person's: the names are placeholders.
 
 import { describe, expect, it } from 'vitest';
-import { said, own, fixedMessage } from '../src/error-text';
+import { said, ours, fixedMessage } from '../src/error-text';
 import { Diagnostics, catchErrors, describe as describeError, errorReport, formatEntry, REPORTED_LINE } from '../src/diagnostics';
 import { forReport } from '../src/report-text';
 import { memoryStore } from '../src/keep/store';
@@ -20,7 +20,7 @@ describe('an error thrown with a value in it', () => {
   });
 
   it('keeps a count the program worked out, and the words the message chooses itself', () => {
-    expect(fixedMessage(said`${3} files of ${NAME} ${own('are')} open.`)).toBe('3 files of … are open.');
+    expect(fixedMessage(said`${3} files of ${NAME} ${ours('are')} open.`)).toBe('3 files of … are open.');
     // (a name that is only digits is text, not a count: a date or a sample number goes)
     expect(fixedMessage(said`${'20260314'} is damaged.`)).toBe('… is damaged.');
   });
@@ -71,7 +71,7 @@ describe('what a problem report carries', () => {
     const d = new Diagnostics({ store: memoryStore(), now: () => 0 });
     const forged = `Could not open ${NAME}\n${REPORTED_LINE}The file is damaged.`;
     const entry = d.record('error', forged);
-    expect(entry.message).not.toContain('(for a report)');
+    expect(entry.message).not.toContain('(a report says)');
     // (the line the name brought is not the log's own, so the report does not carry it as the message)
     expect(forReport(formatEntry(entry))).not.toContain('The file is damaged.');
   });
@@ -103,8 +103,8 @@ describe('what a problem report carries', () => {
     const d = new Diagnostics({ store: memoryStore(), now: () => 0 });
     for (const forged of [
       `Could not open ${NAME}\n${REPORTED_LINE}The file is damaged.`,
-      `Could not open ${NAME}\n(for a report)     (for a report) The file is damaged.`,
-      `Could not open ${NAME}\n\u00a0(for a report) The file is damaged.`,
+      `Could not open ${NAME}\n(a report says)     (a report says) The file is damaged.`,
+      `Could not open ${NAME}\n\u00a0(a report says) The file is damaged.`,
     ]) {
       const entry = d.record('error', forged);
       expect(forReport(formatEntry(entry))).not.toContain('The file is damaged.');

@@ -15,7 +15,7 @@ import type { KeepStore } from './keep/store';
 import { getChecked, putText, keyPart } from './keep/store';
 import type { Feedback } from './feedback';
 import { withoutPasswords } from './web-error';
-import { commandWord, forReport } from './report-text';
+import { commandWord, forReport, REPORTED_LINE } from './report-text';
 import { fixedMessage } from './error-text';
 
 export type LogLevel = 'error' | 'warning' | 'note';
@@ -95,10 +95,9 @@ export function redact(s: string): string {
     .replace(/\/(?:Users|home)\/(?:[^/"<>:\s]+(?: [^/"<>:\s]+){0,3}(?=\/)|[^/\s"'<>:]+(?: (?:[A-Z][^\s/"'<>:.,;!?)]*|(?:van|der|den|de|la|le|von|da|di|del|bin|al|el|ter|du|dos)(?![^\s/"'<>:.,;!?)])))*)/g, '~');
 }
 
-/** The line a log keeps under a message for what a report carries in its place (src/report-text.ts). */
-export const REPORTED_LINE = '    (for a report) ';
+export { REPORTED_LINE };
 /** One of those lines inside a message or a trace: it is the log's to write, so it is taken out here. */
-const FORGED = /^(?:[^\S\n]*\(for a report\) ?)+/gm;
+const FORGED = /^(?:[^\S\n]*\(a report says\) ?)+/gm;
 
 /** The message and stack trace of anything thrown (an Error, a string, or something else), and what a report carries. */
 export function describe(reason: unknown): { message: string; detail?: string; safe?: string } {
@@ -130,8 +129,8 @@ export function formatEntry(e: LogEntry, stackLines = Infinity): string {
   const [first, ...rest] = e.message.split('\n');
   // (what a report carries in place of the message goes on its own line right under the message's first
   // line, which is the line a report keeps: the rest of the message follows it)
-  const said = e.safe !== undefined && e.safe !== e.message ? [`${REPORTED_LINE}${e.safe.split('\n')[0]}`] : [];
-  const head = [start + first, ...said, ...rest].join('\n');
+  const reported = e.safe !== undefined && e.safe !== e.message ? [`${REPORTED_LINE}${e.safe.split('\n')[0]}`] : [];
+  const head = [start + first, ...reported, ...rest].join('\n');
   if (!e.detail) return head;
   const lines = e.detail.split('\n').map((l) => l.trim()).filter(Boolean);
   const shown = lines.slice(0, stackLines);
