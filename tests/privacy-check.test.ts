@@ -28,7 +28,7 @@ describe('privacy check', () => {
   it('never prints the private word itself', () => {
     expect(textProblems('zorblax', 'a.ts', extra)[0]).not.toContain('zorblax');
     expect(textProblems('zorblax', 'a.ts', extra)[0]).toContain(hashWord('zorblax'));
-    for (const line of ['open /home/zorblax/work/a.js', 'C:\\Users\\zorblax\\a.js', `mail zorblax${AT}realmail.edu`]) {
+    for (const line of [`open /home/${'zorblax'}/work/a.js`, `C:\\Users\\${'zorblax'}\\a.js`, `mail zorblax${AT}realmail.edu`]) {
       const got = textProblems(line, 'a.ts', extra);
       expect(got, line).toHaveLength(2);
       expect(got.join(), line).not.toContain('zorblax');
