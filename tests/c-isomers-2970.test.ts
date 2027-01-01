@@ -1,0 +1,49 @@
+// Square planar complexes whose SMILES says nothing of cis and trans: those with an azide or an N-bound thiocyanate, and those
+// with one chelate ring, which have one isomer however they are drawn.
+
+import { describe, expect, it } from 'vitest';
+import { Doc } from '../src/model';
+import { differentIsomers, isomerShown, leftOutStereo } from '../src/chem/left-out-stereo';
+import { drawnOutMolfile } from '../src/chem/molfile';
+
+type Chain = [element: number, order: number][];
+/** Platinum with these ligands round it in order, each a chain of [element, order of the bond before it]; `ring`: the last atoms of the first two are bonded; `crooked`: the third ligand is off its corner. */
+function platinum(ligands: Chain[], { ring = false, crooked = false } = {}): string {
+  const doc = new Doc();
+  doc.edit('Draw', () => {
+    const metal = doc.addAtom(0, 0, 78).id, ends = [[-1, -1], [1, -1], crooked ? [0.4, 1.2] : [1, 1], [-1, 1]].map(([x, y], i) => {
+      let last = metal;
+      ligands[i].forEach(([el, order], k) => { const a = doc.addAtom((ring && k ? x * 0.5 : x * (k + 1)) * 14, y * 14 * (k + 1), el).id; doc.addBond(last, a, order); last = a; });
+      return last;
+    });
+    if (ring) doc.addBond(ends[0], ends[1], 1);
+  });
+  return leftOutStereo(drawnOutMolfile(doc, doc.atoms.keys(), { coordination: true }).molblock);
+}
+const AMMINE: Chain = [[7, 1]], CHLORIDE: Chain = [[17, 1]];
+
+describe('cis and trans square planar complexes with azide or thiocyanate', () => {
+  // (both are pseudohalides, ions of one minus as a halide is: IUPAC Gold Book, "pseudohalogens". So two of them and two
+  // ammines make platinum(II), d8 and square planar: Miessler, Fischer and Tarr, Inorganic Chemistry, 5th ed., §10.6)
+  it('are told apart', () => {
+    for (const x of [[[7, 1], [6, 2], [16, 2]], [[7, 1], [7, 2], [7, 2]]] as Chain[]) {
+      const cis = platinum([x, x, AMMINE, AMMINE]), trans = platinum([x, AMMINE, x, AMMINE]);
+      expect(cis).not.toBe('');
+      expect(differentIsomers(cis, trans)).toBe(true);
+    }
+  });
+  it('but an imine is no such ligand: Pt(N=CH2)2(NH3)2 as drawn is not taken for Pt(II)', () => {
+    // no source needed: an imine HN=CH2 is neutral and gives a pair, and its hydrogen needn't be drawn
+    const imine: Chain = [[7, 1], [6, 2]];
+    expect(platinum([imine, imine, AMMINE, AMMINE])).toBe('');
+  });
+});
+
+describe('PtCl2(en)', () => {
+  // (ethylenediamine's two nitrogens reach only neighboring corners, so there is one isomer: Miessler, Fischer and Tarr, §9.3)
+  it('is one compound however it is drawn, and cisplatin still says which isomer it is', () => {
+    const en: Chain = [[7, 1], [6, 1]], square = platinum([en, en, CHLORIDE, CHLORIDE], { ring: true }), crooked = platinum([en, en, CHLORIDE, CHLORIDE], { ring: true, crooked: true });
+    expect(isomerShown(square)).toBe(isomerShown(crooked));
+    expect(isomerShown(platinum([AMMINE, AMMINE, CHLORIDE, CHLORIDE]))).not.toBe('');
+  });
+});
