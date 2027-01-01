@@ -10,6 +10,7 @@ import { constants, type Stats } from 'node:fs';
 import { uniqueName } from '../io/batch-convert';
 import { emptyNote, readDrawings, unreadNote, writeAll, writeDrawing, formatOfName, safeStem, type OutFormat, type Drawing } from './ops';
 import type { PngOptions } from './png';
+import { said } from '../error-text';
 
 /** A file that is there already, not replaced because replacing wasn't asked for. */
 export class FileExists extends Error {}
@@ -86,7 +87,7 @@ async function writeInPlace(target: string, data: Uint8Array | string, old: Stat
   try {
     const now = await fh.stat();
     // (Windows can give a file's drive differently by its name and by its handle)
-    if (!now.isFile() || now.ino !== old.ino || (process.platform !== 'win32' && now.dev !== old.dev)) throw new Error(`${target} was replaced by another file while it was being written, so it was left as it is.`);
+    if (!now.isFile() || now.ino !== old.ino || (process.platform !== 'win32' && now.dev !== old.dev)) throw said`${target} was replaced by another file while it was being written, so it was left as it is.`;
     await fh.writeFile(data);
     await fh.truncate(typeof data === 'string' ? Buffer.byteLength(data) : data.length);
   } finally {
@@ -163,10 +164,10 @@ export async function writeNew(path: string, data: Uint8Array | string, o: { ove
   const asked = inputs.ids.size > 0 || inputs.paths.size > 0 || !!o.wrote;
   // (looked up once for both questions: a run of many files looked every file up twice over)
   const id = asked ? await fileId(path) : null;
-  if ((inputs.ids.size || inputs.paths.size) && (await isInput(path, inputs, id))) throw new Error(`${path} is the file being read; write to another file.`);
+  if ((inputs.ids.size || inputs.paths.size) && (await isInput(path, inputs, id))) throw said`${path} is the file being read; write to another file.`;
   if (o.wrote) {
     const was = await writtenAs(o.wrote, path, id);
-    if (was) throw new Error(`${path} is the same file as ${was}, which this run wrote already (two names for one file, a hard link or a link): it was left as it is.`);
+    if (was) throw said`${path} is the same file as ${was}, which this run wrote already (two names for one file, a hard link or a link): it was left as it is.`;
   }
   await mkdir(dirname(resolve(path)), { recursive: true });
   try {

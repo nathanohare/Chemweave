@@ -15,6 +15,7 @@ import {
   type FieldJson, type ZoteroCommand, type ZoteroStore,
 } from '../document/zotero-live';
 import { deckFormat, deckNumbers, refsSlideBlock, type DeckRefs, type SlideRefs } from './slide-refs';
+import { said } from '../error-text';
 
 /** A slide as citing sees it: its id, what it says of references, and whether it is hidden. */
 export interface ZoteroSlide extends SlideRefs { id: number; hidden?: boolean }
@@ -55,7 +56,7 @@ export class DeckStore implements ZoteroStore {
     const kind = fieldId.startsWith(BIB) ? 'bib' : 'cite';
     const id = Number(fieldId.slice(1));
     const s = this.st.slides.find((x) => x.id === id);
-    if (!s || (kind === 'bib') !== !!s.refList) throw new Error(`The slide for ${fieldId} is no longer in the presentation.`);
+    if (!s || (kind === 'bib') !== !!s.refList) throw said`The slide for ${fieldId} is no longer in the presentation.`;
     return { kind, s };
   }
 

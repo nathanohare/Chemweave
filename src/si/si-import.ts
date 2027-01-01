@@ -123,20 +123,22 @@ export const ID = "(?:[A-Z]{1,4}-?|[a-z]{2,4}-)?\\d{1,3}[a-z]{0,3}[′'″‴]*(
 // (r and s after a locant are pseudoasymmetric centers, (1r,4r), and alone a solid; aR and Rp an axis and a plane; M and P helices: IUPAC 2013, P-31.1.4.3.4)
 const CENTER = "(?:\\d{1,2}[a-z]?[′″']{0,2}(?:RS|SR|E/Z|Z/E|[RSEZrs])|RS|SR|[RSEZ]|[ap][RS]|[RS][ap]|[MP]|E/Z|Z/E|R/S|S/R)\\*?";
 const DASH = '[-‐‑–—−]';
-export const STEREO = '(?:\\((?:' + CENTER + '(?:,\\s*' + CENTER + ')*|rac|DL|D,L|rel|ent|±|[+−-])\\)' + DASH + '|(?:rac|rel|ent|DL|D,L)' + DASH + '){0,2}';
+export const STEREO = '(?:\\((?:' + CENTER + '(?:,\\s*' + CENTER + ')*|rac|DL|D,L|rel|ent|±|[+−–-])\\)' + DASH + '|(?:rac|rel|ent|DL|D,L)' + DASH + '){0,2}';
 // What says the same after the ID: "3-rac", "3a (rac)", "3 (±)" (IUPAC Recommendations 2013, P-93).
 const STEREO_AFTER = '(?:[-\\s]?\\((?:rac|rel|RS|±)\\)|-(?:rac|rel))?';
 // An ID with capital letters after its number: 3A, 12AB, S4B, Int-4B, 3A-DA. Not a formula (H2O, D2O), and not a range (3A-C).
 const CAPITAL_ID = "(?:SI?-?|[A-Z]{1,4}-|[A-Za-z][a-z]{1,3}-)?\\d{1,3}[A-Z]{1,3}[′'″‴]*(?:-[A-Z][A-Za-z]{1,3})?";
 const ANY_ID = `(?:${ID}|${CAPITAL_ID})`;   // (one with capitals counts only where capitalFits says so)
+// In a heading's brackets, also Int-4b; a drawing's label of that form is an ID only where the SI has it (labelId).
+const HEAD_ID = `(?:Int-)?${ANY_ID}`;
 // The ID after the word "compound", where a number is an ID however its letters are written ("Compound s12", "COMPOUND INT-4B"),
 // but no amount ("Product 50MG"); "-rac" and "-rel" after it are left to STEREO_AFTER.
 const NOT_RAC = '(?!(?i:rac|rel)(?![A-Za-z]))';
 const WORD_ID = `(?:[A-Z]{1,4}-?|s|[A-Za-z][a-z]{1,3}-)?\\d{1,3}(?:[a-z]{0,3}[′'″‴]*(?:-${NOT_RAC}[A-Z][A-Za-z]{0,3})?`
   + `|(?!(?:[MK]G|ML|[MN]M|M?HZ|M?MOL|PPM|MIN|EQ)(?![A-Z]))[A-Z]{1,3}[′'″‴]*(?:-${NOT_RAC}[A-Z][A-Za-z]{1,3})?)`;
-const HEAD = rx(`^(?P<name>.*?\\S)\\s*\\(\\s*(?P<stereo>${STEREO})(?P<id>${ANY_ID})${STEREO_AFTER}\\s*\\)\\s*[.:]?\\s*$`);
+const HEAD = rx(`^(?P<name>.*?\\S)\\s*\\(\\s*(?P<stereo>${STEREO})(?P<id>${HEAD_ID})${STEREO_AFTER}\\s*\\)\\s*[.:]?\\s*$`);
 const COMPOUND_WORD = rx(`^(?i:compound|product)\\s+(?P<stereo>(?i:${STEREO}))(?P<id>${WORD_ID})(?i:${STEREO_AFTER})\\s*[.:]?\\s*$`);
-const RUN_IN = rx(`^(?P<name>[^.]{3,250}?)\\s*\\(\\s*(?P<stereo>${STEREO})(?P<id>${ANY_ID})${STEREO_AFTER}\\s*\\)\\s*[.:]\\s+(?P<rest>\\S.*)$`, 's');
+const RUN_IN = rx(`^(?P<name>[^.]{3,250}?)\\s*\\(\\s*(?P<stereo>${STEREO})(?P<id>${HEAD_ID})${STEREO_AFTER}\\s*\\)\\s*[.:]\\s+(?P<rest>\\S.*)$`, 's');
 // Words that make a heading a sentence rather than a compound's name.
 const NOT_NAME = rx('\\b(?:was|were|is|are|the|to|from|with|by|using|according|following|prepared|obtained|afforded|gave|yield|synthesis|general|procedure|see|table|scheme|figure)\\b', 'i');
 // ("GPC Analysis", "GPC-MALS" and "GPC – Molecular Weight Data" are gel permeation chromatography: "GPC" is Procedure C only as a label, "GPC: Amide coupling")
@@ -422,7 +424,7 @@ export function adductText(raw: string): string {
 }
 
 /** The charge an adduct in the text ends with: its number and space, its first sign with a radical's dot, and whatever dashes follow. */
-const CHARGE_TAIL = /^(\s*(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]\s*)?)(?:([•·])\s*)?([+⁺]+|[-−–⁻])\s*([•·]?)([-−–⁻]?)/;
+const CHARGE_TAIL = /^(\s*(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]\s*)?)(?:([•·])\s*)?([+⁺]+|[-−–⁻])\s*([•·]?)([-−–⁻]{0,3})/;
 
 /**
  * An adduct as ADDUCT found it in a sentence, without a dash that is the sentence's own: a charge
@@ -436,10 +438,13 @@ export function adductIn(raw: string): string {
   const m = /^[[(]/.test(raw) && close > 0 ? CHARGE_TAIL.exec(raw.slice(close + 1)) : null;
   if (!m) return adductText(raw);
   const body = raw.slice(0, close + 1);
-  const [, count, before = '', , after, more] = m;
+  const [, count, before = '', , after, dashes] = m;
   let sign = m[3];
   if (/^[-−–⁻]$/.test(sign)) {
-    if (more && !after && /^.\s*M\s*.$|[-−–]\s*2\s*[A-Z]/.test(body)) sign += more;
+    // ("[M−2H]⁻⁻– found": the last one is the sentence's)
+    const more = sign === '⁻' ? /^⁻*/.exec(dashes)![0] : dashes;
+    // ("[M−3H]−−−": as many signs as H lost)
+    if (more && !after && (more.length === 1 ? /^.\s*M\s*.$|[-−–]\s*2\s*[A-Z]/.test(body) : new Set(body.match(/[-−–]\s*\d\s*H/g)?.map((h) => Number(/\d/.exec(h)![0]))).has(more.length + 1))) sign += more;
     if (sign !== '⁻' && !before && !after && /\s$/.test(count) && body.includes('+')) {
       let z = -1;
       try { // (a mass number stays raised, [M+⁷Li] is not seven of them)
@@ -1062,8 +1067,8 @@ export function parseIr(textIn: string): Values {
     rest = lstrip(rest).slice(end);
   }
   rest = sub(rx('^\\s*[:=]?\\s*(?:ν|v|nu)?\\s*(?:_?\\{?max\\}?)?\\s*[:=]?\\s*'), '', rest);
-  rest = sub(rx('\\s*\\(?\\s*cm\\s*[-−–]?\\s*[¹1]\\s*\\)?\\s*[.;,]?\\s*$'), '', rest);
-  rest = strip(sub(rx('\\s*cm\\s*[-−–]\\s*1'), '', rest), ' .;:');
+  rest = sub(rx('\\s*\\(?\\s*cm\\s*[-−–⁻]?\\s*[¹1]\\s*\\)?\\s*[.;,]?\\s*$'), '', rest);
+  rest = strip(sub(rx('\\s*cm\\s*[-−–⁻]\\s*[¹1]'), '', rest), ' .;:');
   if (/\d{3}/.test(rest)) value.bands = rest;
   return value;
 }
@@ -1672,7 +1677,7 @@ function sentencesOf(piece: string): string[] {
   return out;
 }
 /** The sentences after a mass, analysis or CCDC number that give none of its values, "The sample was dried before analysis." */
-const saidAfter = (piece: string): string[] => sentencesOf(piece).slice(1).filter((t) => /[a-z]{3}/.test(t) && !/calc|\bfound(?!\sto\b)|m\/z|requires|[[(]M\b|CCDC|\badduct|\bion\b|\banal\b/i.test(t));
+const saidAfter = (piece: string): string[] => sentencesOf(piece).slice(1).filter((t) => /[a-z]{3}/.test(t) && !/calc(?!i)|\bfound(?!\sto\b)|m\/z|requires|[[(]M\b|CCDC|\badduct|\bion\b|\banal\b/i.test(t));
 /** The first words of the next value, left at the end of this one: "The" of "The enantiomeric excess was", "Specific" of "Specific rotation". */
 const LEADS_ON = /([.;]\s?)(?:(?:(?:The|All|Its|Chiral|Specific|Optical|rotation|Analytical|TLC|NMR|HPLC|SFC|GC)\s?){1,4}|\{1H\})$/i;
 /** Whether a sentence, or a part of one up to a semicolon, gives the compound's purity, "Purity 98% by GC", not the ee by another name ("enantiomeric purity") nor retention times. */
@@ -2181,8 +2186,8 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     }
     if (!Object.keys(value).length) return false;
     if (kind in values) return false;
-    // ("1700. The band moved on standing": a sentence after the bands is none)
-    const bands = kind === 'ir' ? String(value.bands ?? '') : '', ends = bands.search(/\.\s[A-Z][a-z]/);
+    // ("1700. The band moved on standing", "1700. A white solid", "1700. 20 mg of it": a sentence after the bands is none)
+    const bands = kind === 'ir' ? String(value.bands ?? '') : '', ends = bands.search(/\.\s(?:[A-Z][a-z]|A\s[a-z]|\d{1,2}\s[a-z])/);
     if (ends > 0) { value.bands = bands.slice(0, ends); into.unrecognised.push(strip(bands.slice(ends + 1))); }
     values[kind] = value;
     // (what was read of it is kept; what no box holds is shown with the unrecognized text)
@@ -2319,7 +2324,7 @@ interface Block {
 }
 
 const NUCLEUS = /^(?:[123]H|1[01]B|13C|1[45]N|17O|19F|31P|33S|45Sc|6[35]Cu|133Cs)$/;
-const ONLY_ID = rx(`${STEREO}(?P<id>${ANY_ID})${STEREO_AFTER}\\s*[.:]`);
+const ONLY_ID = rx(`${STEREO}(?P<id>${HEAD_ID})${STEREO_AFTER}\\s*[.:]`);
 
 /** A paragraph that starts a block: [kind, head, heading runs, the rest as a paragraph or null]; ["", [], [], null] if it starts none. `series`: as for compoundHeading. */
 export function splitRunIn(p: Para, series?: ReadonlySet<string>): [string, string[], Run[], Para | null] {
@@ -2335,8 +2340,8 @@ export function splitRunIn(p: Para, series?: ReadonlySet<string>): [string, stri
   if (headRuns.length && restPara) {
     h = compoundHeading(headText, series);
     if (h) return ['compound', h, headRuns, restPara];
-    // only the ID, in bold, starting the text: "**SI-01.** Acetone (56 mL, …"
-    const onlyId = fullmatch(ONLY_ID, headText);
+    // only the ID, in bold, starting the text: "**SI-01.** Acetone (56 mL, …", and "**Int-4b**: …", its colon not bold
+    const onlyId = fullmatch(ONLY_ID, /^\s?:/.test(plainOf(restRuns)) ? `${headText}:` : headText);
     // (never a nucleus: "**1H:** 7.26 (s)" is data, also after a compound 1A)
     if (onlyId && capitalFits(onlyId.group('id')!, series) && !NUCLEUS.test(onlyId.group('id')!)) return ['compound', ['', onlyId.group('id')!], headRuns, restPara];
   }

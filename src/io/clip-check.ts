@@ -219,7 +219,7 @@ const themeColour: Check = (v) => typeof v === 'string' && /^<a:schemeClr val="\
 const fit = { kind: str, showEq: true, showR2: true, intercept: amount, celsius: true, forward: amount, backward: amount, color: '', legend: true, energy: '', labelAt: { x: amount, y: amount }, scheme: themeColour, themeColor: '' } satisfies Record<keyof SeriesFit, Spec>;
 const errors = { kind: str, value: amount, plus: '', minus: '', dir: '' } satisfies Record<keyof ErrorBars, Spec>;
 const series = { name: '', nameText: true, x: '', xLevels: '', y: '', color: '', marker: oneOf('circle', 'square', 'diamond', 'triangle', 'cross', 'none'), markerSize: 0, line: true, smooth: true, dash: oneOf('solid', 'dash', 'dot'), lineWidth: 0, fit, errors, labels: true, labelX: true,
-  labelFmt: '', sourceFmt: '', pieLabels: '', sticks: true, as: '', secondary: true, size: '', scheme: themeColour, themeColor: '' } satisfies Record<keyof Series, Spec>;
+  labelFmt: '', sourceFmt: '', sourceY: '', sourceX: '', pieLabels: '', sticks: true, as: '', secondary: true, size: '', scheme: themeColour, themeColor: '' } satisfies Record<keyof Series, Spec>;
 const chart = {
   id: 0, kind: oneOf('scatter', 'line', 'column', 'bar', 'area', 'pie', 'combo', 'histogram', 'box', 'bubble', 'radar', 'sankey', 'treemap', 'decomp'), title: '', titleRuns, titleSize: length, autoTitle: '', alt: '', series: [series],
   x: axis, y: axis, y2: axis, legend: '', stacked: true, percent: true, palette: '', themePalette: [''], font: '', fontSize: length, background: '', backgroundScheme: themeColour, themeGround: { scheme: themeColour, color: '' }, border: true, showHidden: true, oneLevel: true,

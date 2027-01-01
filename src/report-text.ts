@@ -87,6 +87,16 @@ const LEAD = new Set(("a the an this file files folder path image could couldn't
   + 'open opened opening read reading save saved saving write writing written load loaded loading import importing export exporting convert converting parse parsing find found delete deleting copy copying move moving fetch from of for '
   + 'unexpected invalid unknown missing no such token string number property directory').split(' '));
 
+/**
+ * The line a log keeps under an error thrown with `said` (src/error-text.ts), and what it starts with: the
+ * same message with a "…" in place of each value put into it. A report carries that line's text in place of the message above it,
+ * which is the one place a message is known to hold nothing of the person's. The log writes this line
+ * itself, and a message that holds one of its own has it taken out first (src/diagnostics.ts), so a name
+ * can't bring one with it.
+ */
+export const REPORTED_LINE = '    (a report says) ';
+const REPORTED = /^ {4}\(a report says\) (.*)$/;
+
 /** The start of a log's line: the time and the level, or a session's heading. */
 const HEAD = /^(?:=== Started [\d: -]{19}(?:, (?:Version|Web version)(?: [\d.]{1,20})?(?: \(?(?:alpha|beta|stable|release)\)?)?(?: \(portable\))?)? ===$|=== [\d: -]{19}: (?:ended by Windows closing|last heard from before it stopped without closing) ===$|[\d: -]{19} (?:ERROR|WARNING|INFO|NOTE)(?: \(×\d+\))?(?: \(desktop app\))? )/;
 /** A step of a stack trace, as Chromium and WebKit write them: the function, the program's file and the place in it. */
@@ -183,16 +193,27 @@ export function forReport(s: string): string {
   const out: string[] = [];
   // (a log cut at its start: what comes before its first whole entry is the rest of one)
   let starts = !log, panicked = false;
+  // (where the entry's own head line is in `out`, and how long its time and level are: the line under it
+  // may say what the report carries in place of its message)
+  let headAt = -1, headLen = 0;
   for (const line of lines) {
     const head = HEAD.exec(line)?.[0] ?? '', step = head ? null : STEP.exec(line);
-    if (step) { out.push(`    at ${step[1] || step[2] || '(function)'} (${step[3]}:${step[4]}:${step[5]})`); starts = false; continue; }
+    const reported = head || headAt < 0 ? null : REPORTED.exec(line);
+    if (reported) {
+      out[headAt] = out[headAt].slice(0, headLen) + reported[1];
+      headAt = -1;
+      continue;
+    }
+    if (step) { out.push(`    at ${step[1] || step[2] || '(function)'} (${step[3]}:${step[4]}:${step[5]})`); starts = false; headAt = -1; continue; }
     if (head || starts) {
-      const said = message(line.slice(head.length), !panicked);
-      out.push(head + said);
+      const kept = message(line.slice(head.length), !panicked);
+      headAt = head ? out.length : -1;
+      headLen = head.length;
+      out.push(head + kept);
       // (a panic's message is on the line after its place)
-      starts = panicked = /^panicked at \S+:$/.test(said);
-    } else if (line.trim() && !/^\s*…$/.test(out[out.length - 1] ?? '')) out.push('    …');
-    else if (!line.trim()) out.push('');
+      starts = panicked = /^panicked at \S+:$/.test(kept);
+    } else if (line.trim() && !/^\s*…$/.test(out[out.length - 1] ?? '')) { out.push('    …'); headAt = -1; }
+    else if (!line.trim()) { out.push(''); headAt = -1; }
   }
   return out.join('\n');
 }
