@@ -1,0 +1,1 @@
+Under the hood: The privacy and file origin checks also read what is kept inside pictures, PDFs, Rich Text and CDXML files, stop at a limit in a PDF made to unpack without end, and never print a private word.
