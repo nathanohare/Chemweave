@@ -1514,7 +1514,7 @@ export function parseEe(textIn: string): Values {
   // (a percentage of ee, de or yield is no eluent's: "99% ee, er (97:3)")
   const elu = search(ELUENT, (col ? text.slice(col.end) : text).replace(/\d{1,3}(?:\.\d{1,3})?\s?%\s?(?:[ed][er]|rr|yield|isolated|overall|crude|recover(?:y|ed)|major|minor|purity|pure|conversion|before|prior|after|and)(?![\w-])/gi, (p) => ' '.repeat(p.length)));
   // (a ratio of solvents only in the sentence of the method or the column: a purification's eluent is not the ee's)
-  const from = Math.min(method?.index ?? Infinity, col?.index ?? Infinity, short?.index ?? Infinity);
+  const from = Math.min(method?.index ?? Infinity, col?.end ?? Infinity, short?.index ?? Infinity);
   const mixed = from < Infinity ? search(ELUENT_RATIO, text.slice(from).split(/[.;]\s+(?=[A-Z])/, 1)[0]) : null;
   if (mixed && (!elu || mixed[0].includes(strip(elu[0])))) value.eluent = strip(mixed[0]);
   else if (elu) value.eluent = strip(elu[0]);
