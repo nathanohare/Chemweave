@@ -390,3 +390,22 @@ export function metalCarbonyl(doc: Doc, a: Atom): Atom | null {
   if (!c || c.z !== 6 || c.label || c.charge) return null;
   return (doc.adj.get(c.id) ?? []).some((id) => { const b = doc.bonds.get(id)!; return isMetalAtom(doc.atoms.get(b.a1 === c.id ? b.a2 : b.a1)); }) ? c : null;
 }
+
+/**
+ * The carbon of an isocyanide ligand drawn with plain atoms, M–C≡N–R, given its nitrogen: as a carbonyl
+ * is, it goes to the engine as M←C⁻≡N⁺–R, which is how every reader takes it (a neutral three-bonded
+ * nitrogen with a bond to a carbon that also has a metal has a valence no atom has). Null for anything
+ * else, a cyanide M–C≡N with nothing on its nitrogen included, which is read as it is drawn.
+ */
+export function metalIsocyanide(doc: Doc, a: Atom): Atom | null {
+  if (a.z !== 7 || a.label || a.charge) return null;
+  const bonds = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!);
+  if (bonds.length !== 2) return null;
+  const triple = bonds.filter((b) => b.order === 3), single = bonds.filter((b) => b.order === 1);
+  if (triple.length !== 1 || single.length !== 1) return null;
+  const other = doc.atoms.get(single[0].a1 === a.id ? single[0].a2 : single[0].a1);
+  if (!other || other.z !== 6 || isMetalAtom(other)) return null;
+  const c = doc.atoms.get(triple[0].a1 === a.id ? triple[0].a2 : triple[0].a1);
+  if (!c || c.z !== 6 || c.label || c.charge) return null;
+  return (doc.adj.get(c.id) ?? []).some((id) => { const b = doc.bonds.get(id)!; return isMetalAtom(doc.atoms.get(b.a1 === c.id ? b.a2 : b.a1)); }) ? c : null;
+}
