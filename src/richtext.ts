@@ -685,6 +685,8 @@ export function changeCase(runs: TextRun[], start: number, end: number, mode: Ca
     while (k >= 0 && /[ \t"“'‘(\u00ad\u200b-\u200d\u2060\ufeff]/.test(text[k])) k--;
     return k < 0 || text[k] === '\n' || (/[.!?]/.test(text[k]) && k < i - 1);
   };
+  // (a Greek letter that is no part of a Greek word is a symbol, λmax or α-pinene: as a word's first letter it stays as it is)
+  const symbol = (ch: string, i: number): boolean => /\p{Script=Greek}/u.test(ch) && !/^[\p{M}\p{Cf}]*\p{Script=Greek}/u.test(text.slice(i + ch.length, i + ch.length + 8));
   let at = 0;
   const out: TextRun[] = [];
   for (const r of runs) {
@@ -701,11 +703,11 @@ export function changeCase(runs: TextRun[], start: number, end: number, mode: Ca
         case 'lower': t += caseChar(ch, false); break;
         case 'upper': t += caseChar(ch, true); break;
         case 'toggle': t += caseChar(ch, ch === ch.toLowerCase()); break;
-        case 'title': t += caseChar(ch, !inWord(here)); break;
+        case 'title': t += !inWord(here) && symbol(ch, here) ? ch : caseChar(ch, !inWord(here)); break;
         case 'sentence': {
           // the first letter of a sentence is a capital; the rest are as they were but lower case
           const first = isLetter(ch) && !inWord(here) && sentenceStart(here);
-          t += caseChar(ch, first);
+          t += first && symbol(ch, here) ? ch : caseChar(ch, first);
           break;
         }
       }

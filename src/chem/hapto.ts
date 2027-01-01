@@ -390,3 +390,17 @@ export function metalCarbonyl(doc: Doc, a: Atom): Atom | null {
   if (!c || c.z !== 6 || c.label || c.charge) return null;
   return (doc.adj.get(c.id) ?? []).some((id) => { const b = doc.bonds.get(id)!; return isMetalAtom(doc.atoms.get(b.a1 === c.id ? b.a2 : b.a1)); }) ? c : null;
 }
+
+/**
+ * The carbon of an isocyanide ligand drawn without its charges on a metal (M–C≡N–R) whose nitrogen this is, or null:
+ * the usual way to draw one, though its N then has four bonds.
+ */
+export function metalIsocyanide(doc: Doc, a: Atom): Atom | null {
+  const on = doc.adj.get(a.id) ?? [];
+  if (a.z !== 7 || a.charge || on.length < 2) return null;
+  for (const id of on) {
+    const b = doc.bonds.get(id)!, c = doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1);
+    if (b.order === 3 && c?.z === 6 && !c.label && !c.charge && doc.neighbors(c.id).some((m) => isMetalAtom(m))) return c;
+  }
+  return null;
+}

@@ -37,7 +37,7 @@ import { hasOwnText, htmlToRich, leftOutNote, markLeftOut, richToHtml, richToPla
 import { withoutCommentMarks } from '../document/comments';
 import { checkedOwn, type OwnBox, type OwnCopy } from '../document/own-clip';
 import { isStructureText, pastedTable, rowsLeftOutNote, tableHtml, tableTsv } from '../io/table-clip';
-import { afterTyping, finishTyped, FORMAT_TYPE, leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
+import { afterTyping, finishTyped, FORMAT_TYPE, leaveAsWritten, leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
 import { findIssues, ISSUE_KINDS, type ChemCheckRules, type FixEdit, type Issue } from '../text/chemtext';
 import { documentSlips, formatRules, slipIgnored, slipTypeShown, SPELLING, type Slip } from '../warnings/text';
 import type { WarningPlace } from '../warnings/control';
@@ -872,7 +872,7 @@ export class DocumentMode {
       checks: () => this.checksAll(),
       pickedText: () => (this.file ? this.wideText(this.file) : null),
       addWord: (w) => setTypingPrefs({ dictionary: [...typingPrefs.dictionary, w] }),
-      ignoreWord: (w) => { ignored.add(w.toLowerCase()); this.speller?.ignore(w); this.checkCache.clear(); this.checked = null; this.redraw(); },
+      ignoreWord: (w) => { leaveAsWritten(w); this.speller?.ignore(w); this.checkCache.clear(); this.checked = null; this.redraw(); },
       show: (a, b) => {
         const f = this.file;
         if (!f || !this.pickPlace(flatText(f.t).placeOf(a, b))) return;
@@ -2445,7 +2445,7 @@ export class DocumentMode {
     if (issue) {
       // (a fix found in the text as it reads, over text tracked as deleted: the deletion stays)
       item(`${issue.message}: Change to ${issue.fixed}`, () => ed.fix(keepDeleted(ed.t.runs, issue.edits), 'fix'));
-      item('Leave as Written', () => { ignored.add(readsAs(ed.t.runs, issue.start, issue.end, ed.isAnchor).toLowerCase()); this.checkCache.clear(); this.checked = null; this.redraw(); });
+      item('Leave as Written', () => { leaveAsWritten(readsAs(ed.t.runs, issue.start, issue.end, ed.isAnchor)); this.checkCache.clear(); this.checked = null; this.redraw(); });
     }
     if (word) {
       if (issue) line();
@@ -2457,7 +2457,7 @@ export class DocumentMode {
       if (!sugg.length) item('No Suggestions', null);
       line();
       item('Add to Dictionary', () => setTypingPrefs({ dictionary: [...typingPrefs.dictionary, text] }), 'Accept this word from now on (Edit ▸ Typing and Spelling lists your words)');
-      item('Ignore', () => { ignored.add(text.toLowerCase()); this.speller?.ignore(text); this.checkCache.clear(); this.checked = null; this.redraw(); }, 'Accept this word until Chemweave is closed');
+      item('Ignore', () => { leaveAsWritten(text); this.speller?.ignore(text); this.checkCache.clear(); this.checked = null; this.redraw(); }, 'Accept this word until Chemweave is closed');
     }
     // a link here
     // (the one the character clicked is of: on the right half of a link's last character the nearest place in the text is the start of the link after it)
