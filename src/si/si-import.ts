@@ -856,11 +856,11 @@ function foundBefore(text: string): string {
   if (!masses.length) return '';
   const after = (k: number): string => text.slice(masses[k].index + masses[k][0].length);
   // ("calcd/found 169.1012/169.1010": in the order of the words)
-  const both = /\bcalc[a-z]*\.?\s?(?:\/|and|,)\s?(?:found|obs[a-z]*)(?![a-z])\D{0,40}$/i.test(text.slice(0, masses[0].index));
+  const both = /\bcalc[a-z]{0,7}\.?\s?(?:\/|and|,)\s?(?:found|obs)[^\d]{0,40}$/i.test(text.slice(Math.max(0, masses[0].index - 70), masses[0].index));
   if (both) return masses.length > 1 && /^\s?(?:[/,;]|and)\s?$/.test(text.slice(masses[0].index + masses[0][0].length, masses[1].index)) ? masses[1][0] : 'none';
   // ("123.0802 found, 123.0804 calcd": where no word comes before the first mass and "found" comes right after it, with a new part or the calculated mass after that, it is that one's)
-  const own0 = /^\s?(?:\[\d?M[^\]]{0,20}\]\d?[+⁺\-−⁻]?\s?)?\(?(?:found|obs[a-z]*|meas[a-z]*)(?![a-z])\.?(.*)$/is.exec(after(0));
-  if (own0 && !/\b(?:calc|found|obs|meas|theor|req)/i.test(text.slice(0, masses[0].index)) && /^\s?(?:$|[),;]|and\b|(?:for\b|calc|theor|req|expected)|\d+\.\d{3,}\s?\(?(?:calc|theor|req|expected))/i.test(own0[1])) return masses[0][0];
+  const own0 = /^\s?(?:\[\d?M[^\]]{0,20}\]\d?[+⁺\-−⁻]?\s?)?\(?(?:found|obs[a-z]*|meas[a-z]*)(?![a-z])\.?/i.exec(after(0)), rest0 = own0 ? after(0).slice(own0[0].length) : '';
+  if (own0 && !/\b(?:calc|found|obs|meas|theor|req)/i.test(text.slice(0, masses[0].index)) && /^\s?(?:$|[),;]|and\b|(?:for\b|calc|theor|req|expected)|\d+\.\d{3,}\s?\(?(?:calc|theor|req|expected))/i.test(rest0)) return masses[0][0];
   if (masses.length !== 2 || calc < 0) return '';
   // (the first mass after "calcd" is the calculated one, whatever follows it: "calcd 169.1012 (obs. 169.1010)")
   const calculated = masses.find((m) => m.index > calc);
