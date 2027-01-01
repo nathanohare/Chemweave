@@ -17,6 +17,9 @@ beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdk
 
 const SYMBOL: Record<number, string> = { 1: 'H', 5: 'B', 6: 'C', 7: 'N', 8: 'O', 15: 'P', 17: 'Cl', 35: 'Br', 50: 'Sn', 53: 'I' };
 
+/** The drawing and numbers of the step mapped last. */
+let last: { doc: Doc; numbers: Map<number, number> };
+
 /** What Map Atoms says of a step: the bonds made and broken by their elements (with `neighbors`, each atom's number of them too, and = for a double bond), and the product atoms with no partner. */
 function mapped(starting: string[], products: string[], neighbors = false): { made: string; broken: string; unmatched: number } {
   const doc = new Doc(), bl = doc.style.bondLength;
@@ -38,6 +41,7 @@ function mapped(starting: string[], products: string[], neighbors = false): { ma
     products.forEach(put);
   });
   const m = mapAtoms(doc, new Renderer(noCanvas, noCanvas));
+  last = { doc, numbers: m.numbers };
   const named = (ids: number[]) => ids.map((id) => { const b = doc.bonds.get(id)!; return [b.a1, b.a2].map((a) => SYMBOL[doc.atoms.get(a)!.z] + (neighbors ? doc.degree(a) : '')).sort().join(neighbors && b.order === 2 ? '=' : '–'); }).sort().join(' ');
   return { made: named(m.made), broken: named(m.broken), unmatched: m.unmatched };
 }
@@ -136,4 +140,48 @@ describe('hydrogen gas and deuterium gas', () => {
       for (const way of laid.coords) expect(Math.hypot(way[0][0] - way[1][0], way[0][1] - way[1][1]), smiles).toBeGreaterThan(0.5);
     }
   });
+});
+
+describe('Map Atoms where an oxygen changes partners', () => {
+  it('keeps the oxygen of an alcohol with its own carbon as it opens an epoxide', arial(() => {
+    // Clayden, Greeves and Warren: Nucleophilic substitution at saturated carbon: an epoxide is opened by a nucleophile, which makes one
+    // C–O bond as one of the epoxide's breaks: at the less substituted carbon with base, at the more substituted one with acid
+    expect(mapped(['CC1CO1', 'CO'], ['COCC(C)O'], true)).toEqual({ made: 'C2–O2', broken: 'C2–O2', unmatched: 0 });
+    expect(mapped(['CC1(C)CO1', 'CO'], ['COC(C)(C)CO'], true)).toEqual({ made: 'C4–O2', broken: 'C4–O2', unmatched: 0 });
+    expect(mapped(['CC1(C)CO1', 'CCO'], ['CCOC(C)(C)CO'], true)).toEqual({ made: 'C4–O2', broken: 'C4–O2', unmatched: 0 });
+    expect(mapped(['C1CCC2OC2C1', 'CO'], ['COC1CCCCC1O'], true)).toEqual({ made: 'C3–O2', broken: 'C3–O2', unmatched: 0 });
+  }));
+
+  it('keeps the hydrogens of each carbon where as many bonds would change', arial(() => {
+    // Clayden, Greeves and Warren: Nucleophilic substitution at saturated carbon: isopropanol keeps its C–O bond, so its oxygen is the ether's
+    for (const from of [['CC(C)O', 'CC1CO1'], ['CC1CO1', 'CC(C)O']]) {
+      mapped(from, ['CC(O)COC(C)C']);
+      const { doc, numbers } = last, oxygens = [...doc.atoms.values()].filter((a) => a.z === 8), alcohol = oxygens.find((a) => doc.degree(a.id) === 1)!;
+      expect(numbers.get(oxygens[oxygens.length - 1].id)).toBe(numbers.get(alcohol.id));
+    }
+    // (an acetyl group and an epoxide move to the next oxygen; the one at the end of the chain stays. Sources: Fischer and Payne, as below)
+    expect(mapped(['OCC(OC(C)=O)C(C)O'], ['OCC(O)C(C)OC(C)=O'], true)).toEqual({ made: 'C3–O2', broken: 'C3–O2', unmatched: 0 });
+    expect(mapped(['OCC(O)C1OC1C'], ['OCC1OC1C(C)O'], true)).toEqual({ made: 'C3–O2', broken: 'C3–O2', unmatched: 0 });
+  }));
+
+  it('still breaks the bonds to the acyl carbons of a fat as it is saponified, in whatever order it is drawn', arial(() => {
+    // Clayden, Greeves and Warren: Nucleophilic substitution at the carbonyl group: hydroxide adds to the C=O, so glycerol keeps its oxygens
+    // (the carbons of the bonds broken: an acyl carbon and an acetate's have three neighbors each, glycerol's middle one too, its ends two)
+    for (const [from, to] of [
+      [['CC(=O)OCC(OC(C)=O)COC(C)=O', '[OH-]', '[OH-]', '[OH-]'], ['CC(=O)[O-]', 'CC(=O)[O-]', 'OCC(O)CO', 'CC(=O)[O-]']],
+      [['O', 'O', 'O', 'CC(=O)OCC(OC(C)=O)COC(C)=O'], ['OCC(O)CO', 'CC(=O)O', 'CC(=O)O', 'CC(=O)O']],
+    ]) {
+      const got = mapped(from, to, true);
+      expect(got.broken).not.toContain('C2');
+      expect(got.made).not.toContain('C2');
+    }
+  }));
+
+  it('moves an acyl group, or an epoxide, to the next oxygen and leaves the carbon chain whole', arial(() => {
+    // acyl migration in a glyceride. Source: Fischer, Ber. Dtsch. Chem. Ges. 1920, 53, 1621
+    expect(mapped(['CC(=O)OCC(O)CO'], ['CC(=O)OC(CO)CO'])).toEqual({ made: 'C–O', broken: 'C–O', unmatched: 0 });
+    expect(mapped(['CC(=O)OC(CO)CO'], ['CC(=O)OCC(O)CO'])).toEqual({ made: 'C–O', broken: 'C–O', unmatched: 0 });
+    // the Payne rearrangement of a 2,3-epoxy alcohol. Source: Payne, J. Org. Chem. 1962, 27, 3819
+    expect(mapped(['OCC1OC1C'], ['CC(O)C1CO1'])).toEqual({ made: 'C–O', broken: 'C–O', unmatched: 0 });
+  }));
 });

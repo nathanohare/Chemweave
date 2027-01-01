@@ -14,7 +14,7 @@
 import type { Doc, Shape } from '../model';
 import type { Measure } from '../editor/arrange';
 import type { Vec } from '../geom';
-import { COVALENT, eigSym3, ident3, MAX_ATOMS, mmul, mT, mvec, sub3, type M3, type V3 } from '../chem/crystal';
+import { covalent, eigSym3, ident3, MAX_ATOMS, mmul, mT, mvec, sub3, type M3, type V3 } from '../chem/crystal';
 import { xmlChars } from '../io/xml';
 import { inkId } from './geo';
 import { VectorContext, type Item } from '../render/vector';
@@ -333,7 +333,7 @@ export function crystalShapes(c: CrystalSpec, v: XView): XShape[] {
       continue;
     }
     if (v.style !== 'ortep' || hyd) {
-      let rad = hyd && v.style !== 'ball' ? H_RADIUS : Math.max(0.15, 0.38 * (own(COVALENT, a.el) ?? 1) + 0.05);
+      let rad = hyd && v.style !== 'ball' ? H_RADIUS : Math.max(0.15, 0.38 * covalent(a.el) + 0.05);
       if (hyd && v.style === 'ball') rad = 0.17;
       // sticks: each atom a cap as wide as its sticks; space-filling: its van der Waals sphere
       // (an atom with no sticks, as at either end of a bond being made, a small ball)
