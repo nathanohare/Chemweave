@@ -534,20 +534,19 @@ function readPart(pkg: PackageReader, path: string): PartRead | null {
 }
 
 /**
- * Labels linked to their source, in the format the file keeps beside the cached numbers (c:formatCode,
+ * Labels and axes linked to their source, in the format the file keeps beside the cached numbers (c:formatCode,
  * ECMA-376 Part 1, 21.2.2): the cells the numbers are put back in here have no format of their own.
  */
 function sourceFormats(chart: Chart, doc: Document): void {
-  const linked = chart.series.filter((s) => s.labels && !s.labelFmt);
-  if (!linked.length) return;
   const codes = new Map<string, string>();
   for (const el of named(doc, C_NS, ['numRef']).numRef) {
     const f = kids(el, 'f')[0]?.textContent?.trim().replace(/^=/, ''), code = kids(kids(el, 'numCache')[0] ?? null, 'formatCode')[0]?.textContent;
     if (f && code && code !== 'General') codes.set(f, code);
   }
-  for (const s of linked) {
-    const code = codes.get((s.labelX ? s.x ?? '' : s.y).replace(/^=/, ''));
+  for (const s of chart.series) {
+    const x = codes.get((s.x ?? '').replace(/^=/, '')), code = s.labels && s.labelX ? x : codes.get(s.y.replace(/^=/, ''));
     if (code) s.sourceFmt = code;
+    if (x) s.sourceX = x;
   }
 }
 

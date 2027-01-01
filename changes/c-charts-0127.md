@@ -1,0 +1,3 @@
+Fixed: Spreadsheet: a chart's value axis with no number format of its own shows its numbers as their cells do, as in Excel: percentages as 50%, dates as dates. It showed 0.5 and 46000.
+Fixed: Files: a chart in a Word or PowerPoint file shows dates and percentages on its axes in the number format the file keeps with them, not as plain numbers.
+Fixed: Spreadsheet: opening an Excel file says that a chart's data labels have category or series names, which aren't shown here. They were left out without a word.

@@ -302,7 +302,9 @@ interface NumAxis {
  * A value axis over the data's range. As in Excel, column, bar and area charts start at zero, and
  * other charts do too unless the numbers sit far from it. Set min, max or step win.
  */
-export function numAxis(lo: number, hi: number, a: ChartAxis, zero: 'always' | 'auto', want = 5): NumAxis {
+/** A number format that says something: not General. */
+const saysHow = (f: string | undefined): string | undefined => (f && !/^general$/i.test(f) ? f : undefined);
+export function numAxis(lo: number, hi: number, a: ChartAxis, zero: 'always' | 'auto', want = 5, /** The number format of the cells it shows, for an axis with none of its own. */ linked?: string): NumAxis {
   if (!Number.isFinite(lo) || !Number.isFinite(hi)) { lo = 0; hi = 1; }
   const log = !!a.log;
   let min: number, max: number, ticks: number[], step = 0;
@@ -335,8 +337,11 @@ export function numAxis(lo: number, hi: number, a: ChartAxis, zero: 'always' | '
     return reverse ? 1 - f : f;
   };
   const decimals = step > 0 && step < 1 ? Math.ceil(-Math.log10(step) - 1e-9) : 0;
+  // (the cells' format, where its labels tell the ticks apart: not 0, 1, 1, 2 for steps of a half)
+  const ofCells = a.numFmt ? undefined : saysHow(linked), apart = !!ofCells && new Set(ticks.map((v) => formatValue(v, ofCells).text)).size === ticks.length;
+  const fmt = saysHow(a.numFmt) ?? (apart ? ofCells : undefined);
   const label = (v: number) => {
-    if (a.numFmt) return formatValue(v, a.numFmt).text;
+    if (fmt) return formatValue(v, fmt).text;
     if (log || step >= 1 || step === 0) return generalNumber(v);
     const d = Math.max(decimals, decimalsIn(step));
     if (d <= 10) return v.toFixed(d);
@@ -615,7 +620,7 @@ export function histogramData(chart: Chart, data: SeriesData[]): SeriesData[] {
   if (!d) return [];
   const h = histogram(d.ys, chart.bins);
   // (the bins are its categories now: the rows' outer category levels are not theirs)
-  return [{ ...d, cats: h.labels, texts: undefined, catFmt: undefined, ys: h.counts, xs: h.counts.map((_, j) => j + 1), plus: undefined, minus: undefined, levels: undefined, fmts: undefined }];
+  return [{ ...d, cats: h.labels, texts: undefined, catFmt: undefined, valueFmt: undefined, ys: h.counts, xs: h.counts.map((_, j) => j + 1), plus: undefined, minus: undefined, levels: undefined, fmts: undefined }];
 }
 
 /** An XY series' x values that have a y to go with them (where a fitted line starts and ends; a bubble with no size is not drawn, so it isn't reached for). */
@@ -1002,7 +1007,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const tickFs = fs * 0.92;
   /** What a point's data label says. */
   const labelText = (i: number, j: number): string => {
-    const own = onRight(i) ? chart.y2?.numFmt : valueAxisDef.numFmt, fmt = labelFormat(chart.series[i], data[i], j);
+    const own = saysHow(onRight(i) ? chart.y2?.numFmt : valueAxisDef.numFmt), fmt = labelFormat(chart.series[i], data[i], j);
     if (kind === 'scatter' && chart.series[i].labelX) return formatValue(data[i].xs[j], fmt ?? chart.x.numFmt).text;
     // (100% stacked and stacked lines: the value itself, not its share or the running total it is drawn at)
     if (pct) return formatValue(raw[i].ys[j], fmt).text;
@@ -1027,9 +1032,11 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     });
     if (far) grow(far + Math.sign(far) * span * Math.min(0.25, horizontal ? (wide + 8) / (w * 0.5) : (tickFs + 8) / (h * 0.5)), side);
   });
-  const vAxis = numAxis(lim.l[0], lim.l[1], valueAxisDef, zero, Math.max(3, Math.round((horizontal ? w / 80 : h / 40))));
-  const v2Axis = anyRight ? numAxis(lim.r[0], lim.r[1], chart.y2 ?? {}, barsOn(true) ? 'always' : 'auto', Math.max(3, Math.round(h / 40))) : null;
-  const xAxis = xy ? numAxis(xlo, xhi, chart.x, 'auto', Math.max(3, Math.round(w / 80))) : null;
+  // (an axis with no number format has that of the first value it shows, as in Excel)
+  const cellsFmt = (right: boolean) => data.find((_, i) => onRight(i) === right)?.valueFmt;
+  const vAxis = numAxis(lim.l[0], lim.l[1], valueAxisDef, zero, Math.max(3, Math.round((horizontal ? w / 80 : h / 40))), cellsFmt(false));
+  const v2Axis = anyRight ? numAxis(lim.r[0], lim.r[1], chart.y2 ?? {}, barsOn(true) ? 'always' : 'auto', Math.max(3, Math.round(h / 40)), cellsFmt(true)) : null;
+  const xAxis = xy ? numAxis(xlo, xhi, chart.x, 'auto', Math.max(3, Math.round(w / 80)), data[0]?.catFmt) : null;
   const axisOf = (i: number) => (onRight(i) ? v2Axis! : vAxis);
 
   // room for titles and tick labels
@@ -1605,7 +1612,7 @@ function drawRadar(ctx: Ctx, chart: Chart, data: SeriesData[], area: Box, opt: (
   let lo = Infinity, hi = -Infinity;
   for (const d of data) for (const v of d.ys) if (Number.isFinite(v)) { if (v < lo) lo = v; if (v > hi) hi = v; }
   if (lo === Infinity) { lo = 0; hi = 1; }
-  const a = numAxis(lo, hi, { ...chart.y, log: false }, 'auto', 5);
+  const a = numAxis(lo, hi, { ...chart.y, log: false }, 'auto', 5, data[0]?.valueFmt);
   const cats = (data[0] ? catTexts(data[0]) : []).slice(0, n);
   const labelW = widestOf(ctx, cats, opt(tickFs, { plain: true }));
   const cx = area.x + area.w / 2, cy = area.y + area.h / 2;
