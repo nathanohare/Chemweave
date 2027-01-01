@@ -1,2 +1,2 @@
-Fixed: SI Projects: Text typed while something else on the page is still being saved no longer replaces another program's change to the same text without telling you. This covers crystal data, attachments, figure captions, schemes and spectra.
-Fixed: SI Projects: When you and another program both changed a table's number of header rows, and rows were moved among the headings, the table keeps about the number you set instead of turning many rows into headings.
+Fixed: SI Projects: Text typed while something else on the page is still being saved no longer replaces another program's change to the same text without telling you. This covers the Cover Page, crystal data, attachments, figures, schemes and spectra.
+Fixed: SI Projects: When you and another program both changed a table's number of header rows, and rows were moved among the headings, many rows no longer turn into headings.

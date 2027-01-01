@@ -930,20 +930,23 @@ export class SiProject {
 
   /** Watched files → the changes of another program that came in with a save of something else, and when (tick): a save asked for before that would go over one unseen. */
   private cameIn = new Map<string, { was: string; now: string; at: number }[]>();
-  /** When the save being written was asked for, or what it saves was typed (tick), if that is known. */
+  /** When the save being started was asked for, or what it saves was typed (tick), if that is known. */
   private asked: number | null = null;
-  /** Do a save that was asked for then. */
-  async askedAt<T>(at: number, save: () => Promise<T>): Promise<T> {
+  /**
+   * Start a save that was asked for then. Only for what `save` does before it first waits for something (another save can start while it waits):
+   * a method that waits before it writes reads `asked` first, and starts the write with it again.
+   */
+  askedAt<T>(at: number | null, save: () => T): T {
     const was = this.asked;
     this.asked = at;
-    try { return await save(); } finally { this.asked = was; }
+    try { return save(); } finally { this.asked = was; }
   }
   /**
    * `data` was asked to be saved before another program's change to the same thing in the file came in: the file is then known as it was without
    * that change, so the save is refused, and the next ones until the person is told, as when the change is found by this save.
    */
-  private knownUnseen(rel: string, data: Json | Json[], known: string): string {
-    const at = this.asked, came = this.cameIn.get(rel);
+  private knownUnseen(rel: string, data: Json | Json[], known: string, at: number | null): string {
+    const came = this.cameIn.get(rel);
     if (at === null || !came) return known;
     const over = (from: unknown, to: string, back: string): boolean => takeOutside(JSON.parse(to), from, JSON.parse(back), { orders: ORDERS, mine: MINE, rows: ROWS }).clashes.length > 0;
     const unseen = came.filter((c) => c.at > at && over(cloneJson(data), c.now, c.was));
@@ -979,13 +982,14 @@ export class SiProject {
    * the refusal doesn't undo theirs with it.
    */
   private async takeOutsideChange(rel: string, data: Json | Json[], took?: (was: unknown, now: unknown) => void): Promise<{ was: string; now: string } | undefined> {
+    const at = this.asked;
     let known = this.known.get(rel) ?? (this.absent.has(rel) ? '[]' : undefined);
     if (known === undefined) return;
     const text = await this.folder.readText(rel);
     if (text === null && !this.known.has(rel)) return;
     // (gone: saved whole, as it is here, and said)
     if (text === null) { this.writtenAgain(rel); return; }
-    known = this.knownUnseen(rel, data, known);
+    known = this.knownUnseen(rel, data, known, at);
     const told = this.told.get(rel) ?? new Map<string, string>();
     let now: unknown;
     try { now = parsePyJson(text); } catch { /* (undefined) */ }
@@ -1288,7 +1292,8 @@ export class SiProject {
   /** `going`: called as the settings are taken to be written; a change made after that isn't in this save. */
   async saveSettings(going?: () => void, taking?: () => (theirs: Json, file: Json) => void): Promise<void> {
     this.checkWritable();
-    await this.writeSettings(await this.treeToSave(), going, taking);
+    const at = this.asked, tree = await this.treeToSave();
+    await this.askedAt(at, () => this.writeSettings(tree, going, taking));
   }
 
   /**
@@ -2204,12 +2209,13 @@ export class SiProject {
       return next;
     };
     if (owner === 'general') {
-      const data = await this.frontDataToChange();
+      const at = this.asked, data = await this.frontDataToChange();
       data.figures = update(data.figures);
-      await this.writeJson('front/front.json', data);
+      await this.askedAt(at, () => this.writeJson('front/front.json', data));
       return;
     }
-    await this.exclusive(() => this.saveSectionFigures(owner, update(owner.data.figures)));
+    const at = this.asked;
+    await this.exclusive(() => this.askedAt(at, () => this.saveSectionFigures(owner, update(owner.data.figures))));
   }
 
   /**

@@ -159,7 +159,7 @@ export class SiFigureEditor {
   }
   private async saveLabel(): Promise<boolean> {
     const label = this.labelHeld = this.labelBox.value.trim();
-    const save = this.save({ label });
+    const save = this.save({ label }, typedAt(this.labelBox));
     this.typed('label', this.labelBox, label, save, () => this.entry.label, 'Label');
     const ok = await save;
     if (!ok && this.labelHeld === label && !this.labelRefused) this.labelHeld = null;

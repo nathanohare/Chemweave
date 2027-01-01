@@ -7,6 +7,7 @@ import type { SiProject, SiScheme } from '../src/si/project';
 import { spectrumItems } from '../src/si/spectra';
 import type { SiMode } from '../src/ui/si-mode';
 import type { SiRichBox } from '../src/ui/si-rich';
+import { refusalsOf } from '../src/ui/si-typed';
 import { decode, flashes, makeMode, modalWindows, openProject, show, tabOf, tick } from './review-batch06-helpers';
 import './doc-mode-harness';
 
@@ -563,5 +564,61 @@ describe('text typed on a page with saves of its own, that can’t be saved as t
     paused(w); await settle();
     release(); await settle();
     expect([isInFile(w, 'Theirs'), isInFile(w, 'A label'), isInFile(w, TYPED)]).toEqual([true, true, false]);
+  });
+  it('a figure’s label begun before another program’s comes in, and left after that, does not go over it', async () => {
+    const w = await world(), [, page, label] = box('a figure’s label'), { p } = w, s = p.section(w.ids.text);
+    await w.go(page(w));
+    label(w, 'As first saved');
+    await w.mode.saved(p); await settle();
+    changed(w, 'As first saved');
+    label(w, TYPED);
+    await p.saveSection(Object.assign(s, { data: Object.assign(s.data, { notes: 'Another' }) }));
+    paused(w); await settle();
+    expect([isInFile(w, 'Theirs'), isInFile(w, TYPED), flashes.some((m) => m.includes('Another program changed the same thing'))]).toEqual([true, false, true]);
+  });
+  it('a caption typed on in after another program’s comes in, which its box does not show, does not go over it', async () => {
+    const w = await world(), [, page, type] = box('a crystal structure’s caption');
+    await w.go(page(w));
+    type(w, 'As first saved');
+    await w.mode.saved(w.p); await settle();
+    changed(w, 'As first saved');
+    const input = (): void => { w.inside.xrayPage.boxes[0].el.dispatchEvent(new Event('input', { bubbles: true })); };
+    type(w, 'Typed'); input();
+    const s = w.p.section(w.ids.xray);
+    await w.p.saveSection(Object.assign(s, { data: Object.assign(s.data, { notes: 'Another' }) }));
+    type(w, TYPED); input();
+    await w.mode.saved(w.p); await settle();
+    expect([isInFile(w, 'Theirs'), isInFile(w, TYPED)]).toEqual([true, false]);
+  });
+  it('the project’s title typed while another of its settings is saved does not go over another program’s', async () => {
+    const w = await world(), [, page, type] = box('the project title'), { p } = w;
+    await w.go(page(w));
+    type(w, 'As first saved');
+    await w.mode.saved(p); await settle();
+    await w.go({ kind: 'references' }); await w.go(page(w));
+    changed(w, 'As first saved');
+    const real = p.folder.writeText.bind(p.folder);
+    let release = (): void => {};
+    vi.spyOn(p.folder, 'writeText').mockImplementationOnce(async (...a) => { await new Promise<void>((r) => { release = r; }); await real(...a); });
+    p.settings.paste_dpi = 300;
+    const change = (w.mode as unknown as { change(p: SiProject, l: string, f: () => Promise<void>): Promise<void> }).change(p, 'Edit', () => p.saveSettings());
+    await settle();
+    type(w, TYPED); paused(w); await settle();
+    release(); await change; await w.mode.saved(p); await settle();
+    expect([isInFile(w, 'Theirs'), isInFile(w, TYPED)]).toEqual([true, false]);
+  });
+  it('two saves at once each know when they were asked for', async () => {
+    const w = await world(), { p } = w, s = p.section(w.ids.text), guard = refusalsOf(p);
+    const put = (id: string, label: string) => (): Promise<void> => p.setFigureEntry(s, id, (now) => ({ ...now, label }));
+    await put('f-1', 'One')(); await put('f-2', 'As first saved')();
+    changed(w, 'As first saved');
+    const read = p.folder.readText.bind(p.folder);
+    vi.spyOn(p.folder, 'readText').mockImplementation(async (...a) => { await tick(); return read(...a); });
+    const saves = [guard.guard([], put('f-1', 'Mine')), guard.guard([], put('f-2', TYPED))].map((f) => f());
+    expect((await Promise.allSettled(saves)).map((x) => x.status)).toEqual(['fulfilled', 'rejected']);
+    expect([isInFile(w, 'Theirs'), isInFile(w, 'Mine'), isInFile(w, TYPED)]).toEqual([true, true, false]);
+    // (asked for once more, by someone who has been told)
+    await guard.guard([], put('f-2', TYPED))();
+    expect([isInFile(w, 'Theirs'), isInFile(w, TYPED)]).toEqual([false, true]);
   });
 });

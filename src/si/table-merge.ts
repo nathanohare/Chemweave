@@ -447,7 +447,7 @@ export function mergeTables(base: Json, mine: Json, theirs: Json, room = MAX_EDI
   const inAll = rows.filter((r) => r.was !== null && r.mine !== null && r.there !== null);
   const [were, now, there] = [inAll.filter((r) => r.was! < hb), inAll.filter((r) => r.mine! < hm), inAll.filter((r) => r.there! < ht)].map((l) => l.length);
   // (another number for the rows there were, here and there: the one entered here stays, with the rows put in above its last heading. When rows
-  // were moved among the headings, as many as keep the most rows what they are here, heading or not, and never none)
+  // were moved among the headings, as many as keep the most rows what they are here, heading or not: none only if that keeps more)
   if (now !== were && there !== were && now !== there) {
     n = 0;
     let wrong = 0, fewest = Infinity;
@@ -456,6 +456,7 @@ export function mergeTables(base: Json, mine: Json, theirs: Json, room = MAX_EDI
       if (r.mine >= hm) wrong++;
       else if (--wrong < fewest) { fewest = wrong; n = i + 1; }
     }
+    if (fewest > 0) n = 0;
     replaced.push(HEADS);
   }
   // (headings are the first rows: one after a row that is none here can't be one)

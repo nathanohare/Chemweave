@@ -23,16 +23,16 @@ export type SaveTyped = (x: TypedText, save: Promise<unknown>) => void;
 /** `text`: as a message shows it; `html`: with its formatting, when it has any. */
 export interface GivenBack { text: string; html?: string; name: string; isTheirs: boolean }
 interface Typed extends TypedText { why?: unknown; shown?: { plain: string; html: string } }
-/** The boxes typed in since their last save started, with when: what they hold now is still to be saved. */
-const TYPED_ON = new WeakMap<Element, number>();
+/** The boxes typed in since their last save started, with when that began and when it was last: what they hold now is still to be saved. */
+const TYPED_ON = new WeakMap<Element, { from: number; last: number }>();
 
 /** A page's box marked as the one of `field`, so the record finds it when the page is drawn again. */
 export function markField(box: HTMLElement, field: string): void {
-  if (!box.dataset.siTyped) box.addEventListener('input', () => TYPED_ON.set(box, tick()));
+  if (!box.dataset.siTyped) box.addEventListener('input', () => { const last = tick(); TYPED_ON.set(box, { from: TYPED_ON.get(box)?.from ?? last, last }); });
   box.dataset.siTyped = field;
 }
-/** When what is in a box was typed (now, if nothing was since its last save started). */
-export const typedAt = (box: HTMLElement): number => TYPED_ON.get(box) ?? tick();
+/** When typing in a box began (now, if nothing was typed since its last save started). */
+export const typedAt = (box: HTMLElement): number => TYPED_ON.get(box)?.from ?? tick();
 /** `to` is `from` drawn again, with what was typed there in it. */
 export function sameTyping(from: Element, to: Element): void { const at = TYPED_ON.get(from); if (at !== undefined) TYPED_ON.set(to, at); }
 const textIn = (box: HTMLElement): string => (box instanceof HTMLInputElement ? box.value : richBoxAt(box)?.text ?? '').trim();
@@ -109,13 +109,15 @@ export class TypedTexts {
 class Refusals {
   constructor(private p: SiProject) {}
   private last = new Map<string, { e: ChangedOutsideError; at: number }>();
-  /** Called as the save is asked for; what it gives is run in its turn. `box`: what it saves was typed there, before the refusal if the last key was. `asked`: when, if not now. */
-  guard<T>(keys: readonly string[], save: () => Promise<T>, box?: HTMLElement, asked = box ? typedAt(box) : tick()): () => Promise<T> {
+  /** Called as the save is asked for; what it gives is run in its turn. `box`: what it saves was typed there, before the refusal if the last key was. `from`: when that was begun, if not now. */
+  guard<T>(keys: readonly string[], save: () => Promise<T>, box?: HTMLElement, from = box ? typedAt(box) : tick()): () => Promise<T> {
+    // (typed on after the refusal was said: it goes in. A change no one was told of is another matter: typed over from before it came in, it is refused)
+    const asked = (box && TYPED_ON.get(box)?.last) ?? from;
     return async () => {
       const refuse = (e: ChangedOutsideError): void => { if (box) this.boxes.add(box); throw e; };
       for (const k of keys) { const r = this.last.get(k); if (r && r.at > asked) refuse(r.e); }
       try {
-        const got = await this.p.askedAt(asked, save);
+        const got = await this.p.askedAt(from, save);
         if (box) this.boxes.delete(box);
         return got;
       } catch (e) {

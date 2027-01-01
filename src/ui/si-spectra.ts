@@ -699,7 +699,7 @@ export class SiSpectraPage {
         const again = isAuto ? this.geometry(e, { ...own, struct_scale: scale }) : null;
         if (e && again && (again.spot !== 'on' || again.eff.struct_scale !== scale)) {
           const ofFile = this.scope === 'file' && !('struct_scale' in this.pageOwn());
-          void this.write((page, item) => {
+          void this.write((page, item = e.item) => {
             Object.assign(page, { x: eff.x, y: eff.y });
             const own: Json = ofFile ? { ...(isObj(item.layout) ? item.layout : {}) } : page;
             this.setScale(own, ofFile ? 'file' : 'page', scale, e);
