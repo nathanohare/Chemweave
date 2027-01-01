@@ -397,6 +397,16 @@ export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr))
       const said = here.some((x) => { const b = doc.bonds.get(x.bond)!; return unsaid(doc, b, vr.ring[i]) || wavyFromShape(b); })
         ? saidSince(doc, vr.ring[i], here, () => shapeHand(doc, vr, i, here, shape, fit, on)) : 0;
       if (said) { if (said < 0) for (const x of here) out.set(x.first, -(out.get(x.first) ?? 0) as Face); continue; }
+      // (a wedge on the other of two groups, a marked hydrogen drawn since, gives the face a vinyl's place doesn't)
+      if (here.length === 2 && here.some((x) => unsaid(doc, doc.bonds.get(x.bond)!, vr.ring[i])) && here.some((x) => !nextToDouble(doc, x.first) && wedgeFrom(doc, doc.bonds.get(x.bond)!, vr.ring[i]))) {
+        // (by the way the ring turns at this atom: on the page a chair's outline turns inward at some)
+        const o = doc.atoms.get(vr.ring[i])!, [p, q] = [vr.ring[(i + 1) % 6], vr.ring[(i + 5) % 6]].map((id) => pageWay(o, doc.atoms.get(id)!));
+        const f = faceShown(doc, vr, vr.ring[i], here.map((x) => x.first)) * Math.sign(p[0] * q[1] - p[1] * q[0]);
+        if (f) { out.set(here[0].first, f as Face); out.set(here[1].first, -f as Face); continue; }
+      }
+      // (one of two groups with no face given: nor is the other's, a hydrogen drawn there since)
+      if (here.length === 2 && here.some((x) => { const b = doc.bonds.get(x.bond)!; return unknownFrom(doc, b, vr.ring[i]) || unsaid(doc, b, vr.ring[i]); })
+        && !here.some((x) => wedgeFrom(doc, doc.bonds.get(x.bond)!, vr.ring[i]))) { for (const x of here) out.set(x.first, 0); continue; }
       // a wavy bond from the ring atom: either face (the configuration is not given)
       for (const x of here) {
         const b = doc.bonds.get(x.bond)!;
@@ -428,10 +438,11 @@ export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr))
   for (const at of vr.ring) {
     const here = vr.subs.filter((x) => x.at === at);
     const agrees = tilted ? wedgeAgrees(doc, at) : 0;
+    let placed = false;
     const seen = here.map((x): Face => {
       const b = doc.bonds.get(x.bond)!;
       const lies = tilted && agrees && !unknownFrom(doc, b, at) && !unsaid(doc, b, at) ? (agrees * sideOfPlane(doc, tilted, at, x.first)) as Face : 0;
-      if (lies) return lies;
+      if (lies) { placed = true; return lies; }
       const sense = wedgeFrom(doc, b, at);
       return sense === 0 ? 0 : ((sense * nz) as Face);
     });
@@ -443,8 +454,9 @@ export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr))
       if (s) { centres ??= possibleStereocentres(doc, doc.fragmentOf(at)); if (centres.has(at)) seen[0] = (s * nz) as Face; }
     }
     // (with four bonds and a group of the two drawn into the ring, as a hydrogen in the widest gap can be, a wedge says the
-    // other face than on a group outside it: the one that gives the configuration the four bonds show)
-    if (here.length === 2 && !tilted && seen.some((f) => f !== 0) && here.some((x) => drawnInto(doc, vr, at, x.first))) {
+    // other face than on a group outside it: the one that gives the configuration the four bonds show. Nor do the
+    // groups of a tilted sheet that lie in it say more than that)
+    if (here.length === 2 && !placed && seen.some((f) => f !== 0) && here.some((x) => drawnInto(doc, vr, at, x.first))) {
       const f = faceShown(doc, vr, at, here.map((x) => x.first));
       if (f) { seen[0] = (f * nz) as Face; seen[1] = (-f * nz) as Face; }
     }

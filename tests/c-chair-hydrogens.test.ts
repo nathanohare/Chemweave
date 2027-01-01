@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { drawingOfMany, structures } from '../src/cli/ops';
 import { Editor } from '../src/editor/editor';
 import { Doc } from '../src/model';
+import { canMarkH } from '../src/chem/hydrogens';
 import { Renderer } from '../src/render/renderer';
 import { freePlacement, placeTemplate, templateById } from '../src/chem/templates';
 
@@ -114,4 +115,46 @@ describe('hydrogens drawn on fused and bridged rings in perspective', () => {
     await ed.turnSelectionBy(-30, 25, 0, true);
     expect(await inchi(doc)).toBe(before);
   });
+});
+
+describe('a chair that says nothing of a center', () => {
+  for (const [name, smiles] of [['1,4-dimethylcyclohexane', 'CC1CCC(C)CC1'], ['1-methyl-4-vinylcyclohexane', 'C=CC1CCC(C)CC1'], ['menthol with one center open', 'CC(C)[C@@H]1CCC(C)C[C@H]1O']] as const) {
+    it(`says nothing of it once the hydrogens of ${name} are drawn`, async () => {
+      for (const view of ['chair', 'boat'] as const) {
+        const doc = await drawn(smiles), before = await inchi(doc), ed = editorOf(doc);
+        ed.ringStep(view);
+        showHydrogens(ed);
+        expect(hydrogens(doc).length, view).toBeGreaterThan(10);
+        expect(await inchi(doc), view).toBe(before);
+      }
+    });
+  }
+
+  it('keeps what an H-Dot or H-Dash there says, its hydrogen drawn and hidden again', async () => {
+    for (const marks of [['dot', 'dot'], ['dot', 'dash'], ['dash', 'dot']] as const) {
+      const doc = await drawn('C=CC1CCCCC1C(C)=O'), ed = editorOf(doc);
+      ed.ringStep('chair');
+      const at = [...doc.atoms.values()].filter((a) => canMarkH(doc, a.id));
+      expect(at).toHaveLength(2);
+      doc.edit('Marks', () => at.forEach((a, i) => doc.updateAtom(a.id, { hDot: marks[i] })));
+      const said = await inchi(doc);
+      expect(said, marks.join()).toMatch(/\/t/);
+      showHydrogens(ed);
+      expect(await inchi(doc), `${marks} drawn`).toBe(said);
+      showHydrogens(ed);
+      expect(await inchi(doc), `${marks} hidden`).toBe(said);
+    }
+  });
+});
+
+it('a ring with its hydrogens drawn, tilted in 3-D and then made a chair, keeps its centers', async () => {
+  for (const turn of [[20, 0], [-30, 20], [0, 200]]) {
+    const doc = await drawn('C[C@@H](O)[C@H]1CC[C@@H](/C=C/C)CC1'), before = await inchi(doc), ed = editorOf(doc);
+    showHydrogens(ed);
+    ed.selectAll();
+    await ed.turnSelectionBy(turn[0], turn[1], 0, false);
+    ed.selectAll();
+    ed.ringStep('chair');
+    expect(await inchi(doc), String(turn)).toBe(before);
+  }
 });

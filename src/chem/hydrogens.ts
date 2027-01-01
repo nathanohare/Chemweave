@@ -432,7 +432,9 @@ export function addExplicitHydrogens(doc: Doc, ids: Iterable<number>): number {
     // (two wedges of one kind: no plain bond to the hydrogen says what they said, so it has its own)
     const wedged = [...(doc.adj.get(id) ?? [])].filter((b) => stereoAnchor(doc, doc.bonds.get(b)!) === id).length;
     const kept = n === 1 && !n3 && wedged > 1 ? stereoHydrogens(doc, id)[0] : undefined;
-    const ways = sugar.get(id), free = ways ? undefined : shaped.get(id)?.map((x): V3 => [x.way.x / L, x.way.y / L, x.z / L]);
+    // (on a chair that gives its group there no face, a vinyl's, the mark is what says the configuration: its wedge stays)
+    const said = look !== 'solid' && (doc.adj.get(id) ?? []).some((b) => doc.bonds.get(b)!.faceGuessed);
+    const ways = sugar.get(id), free = ways || said ? undefined : shaped.get(id)?.map((x): V3 => [x.way.x / L, x.way.y / L, x.z / L]);
     // (and in a fused or bridged ring shown by its depths, where its other bonds leave room in 3-D)
     const deep = ways || free || n3 || look !== 'solid' ? null : freeDeepBonds(doc, id), hand3 = deep && n === 1 ? depthHand(doc, id) : 0;
     // (with a wedge there, drawn by a turn in 3-D, only where the wedge still says the same: else its place on the page is the one the wedge is read by)
