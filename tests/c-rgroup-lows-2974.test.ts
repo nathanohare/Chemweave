@@ -1,9 +1,10 @@
 // Two lows left from Chemweave #2333: a list of R groups with a space after the comma between a
 // name's locants, and a reporter group written after a sequence with no end group before it.
 //
-// AMC, pNA and the rest are the fluorogenic and chromogenic leaving groups of protease substrates
-// (Knight, Willenbrock and Murphy, FEBS Lett. 1992, 296, 263-266); DEVD is Asp-Glu-Val-Asp in the
-// one-letter codes (IUPAC-IUB, Pure Appl. Chem. 1984, 56, 595-624).
+// AMC, pNA and the rest are the fluorogenic and chromogenic reporter groups of protease substrates:
+// Ac-DEVD-AMC is a caspase-3 substrate (Movsesyan et al., Biochem. Biophys. Res. Commun. 2002, 299,
+// 201-207, PMID 12437970). DEVD is Asp-Glu-Val-Asp in the one-letter codes (IUPAC-IUB, Pure Appl.
+// Chem. 1984, 56, 595-624).
 
 import { describe, expect, it } from 'vitest';
 import { splitChoices } from '../src/chem/markush';
@@ -24,13 +25,17 @@ describe('a list of choices for an R group', () => {
     expect(splitChoices('O, S, N-Me')).toEqual(['O', 'S', 'N-Me']);
     expect(splitChoices('Cl, Br, I')).toEqual(['Cl', 'Br', 'I']);
     expect(splitChoices('Me,Et')).toEqual(['Me', 'Et']);
+    // (a range of numbers is no locant: the hyphen has a name after it)
+    expect(splitChoices('0, 1, 2-4')).toEqual(['0', '1', '2-4']);
+    // (a comma inside brackets keeps the space it was typed with)
+    expect(splitChoices('P(NMe2, OMe), Ph')).toEqual(['P(NMe2, OMe)', 'Ph']);
     expect(splitChoices('')).toEqual([]);
   });
 });
 
 describe('a sequence with a reporter group written after it', () => {
   it('says the group is no end that can be drawn, instead of reading its letters as residues', () => {
-    for (const text of ['DEVD-AMC', 'DEVD-pNA', 'LLVY-AFC', 'QAR-MCA']) {
+    for (const text of ['DEVD-AMC', 'DEVD-pNA', 'DEVD-AFC', 'QAR-MCA', 'DEVD-MNA']) {
       const p = parsePeptide(text);
       expect(p.residues, text).toEqual([]);
       expect(p.problems.join(' '), text).toContain('is not an end that can be drawn');

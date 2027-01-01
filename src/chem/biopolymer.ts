@@ -128,17 +128,19 @@ function withoutPlaces(rest: string): string {
 }
 
 /**
+ * The groups written after a peptide's C-terminus that Chemweave has no structure for: the
+ * fluorogenic and chromogenic reporter groups of protease substrates, as in the Ac-DEVD-AMC of
+ * Movsesyan et al., Biochem. Biophys. Res. Commun. 2002, 299, 201-207 (PMID 12437970). -MCA
+ * (4-methylcoumaryl-7-amide) is this same group under the other common name, and is not the
+ * N-terminal Mca- of a quenched substrate, which is already caught as a word of big and small letters.
+ */
+const C_REPORTERS = ['amc', 'afc', 'acc', 'mca', 'mna', 'pna', 'edans'];
+
+/**
  * What in a one-letter sequence is most likely no residue, said in words, or nothing. With one end written, what a hyphen parts from the other side is most
  * likely the other end, Ac-DEVD-AMC; and so is one in capital and small letters (Suc-, -NHMe), in small letters beside capitals (-fmk, amide), with a
  * number, or a letter alone in front (D-FPR, c-RGDfK). A period or dot between letters parts a salt or a neighbor (GGG·TFA, K.AAAR.G).
  */
-/**
- * The groups written after a peptide's C-terminus that Chemweave has no structure for: the
- * fluorogenic and chromogenic leaving groups of protease substrates, as in Ac-DEVD-AMC (Knight,
- * Willenbrock and Murphy, FEBS Lett. 1992, 296, 263-266, on quenched fluorescent substrates).
- */
-const C_REPORTERS = ['amc', 'afc', 'acc', 'mca', 'pna', 'edans'];
-
 function notAnEnd(rest: string, ends: { nTerm?: NTerminus; cTerm?: CTerminus }): string {
   // (a sign that is none of a sequence's is said by itself)
   if (/[^A-Za-z\d\s.,;*·-]/.test(rest)) return '';
