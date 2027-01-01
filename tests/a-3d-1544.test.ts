@@ -232,7 +232,8 @@ describe('1544: closing the window while the model is built', () => {
     const body = main.slice(main.indexOf('async function show3dModel('), main.indexOf('// ----', main.indexOf('async function show3dModel(')));
     expect(body.match(/!viewer3d\.waiting\(building\)\) return;/g)).toHaveLength(2);
     expect(body).toMatch(/waiting\(building\)\) return;\s*viewer3d\.show\(/);
-    expect(body).toMatch(/waiting\(building\)\) return;\s*(if \(!following\) )?viewer3d\.close\(/);
+    const failed = body.slice(body.indexOf('} catch (e) {'));
+    expect(failed.indexOf('waiting(building)) return;')).toBeLessThan(failed.indexOf('viewer3d.close('));
   });
 });
 

@@ -9,7 +9,10 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import ts from 'typescript';
 import type { Model3d } from '../src/chem/model3d-build';
 import { KeptShapes, refinedBy, unplaced, type ShapeSource } from '../src/chem/shape-source';
-import { toMolfile } from '../src/chem/molfile';
+import { drawnOutMolfile, toMolfile } from '../src/chem/molfile';
+import { hasNumbered, REPEAT_LEFT_SHAPE } from '../src/chem/polymer';
+import { partAromatic } from '../src/chem/warnings';
+import { readMolfile } from '../src/io/chem-formats';
 import { Doc } from '../src/model';
 import { FloatBox } from '../src/ui/float-box';
 import { Viewer3d } from '../src/ui/viewer3d';
@@ -81,6 +84,16 @@ describe('where the shapes come from', () => {
     both.stop();
     expect(from.stop).toHaveBeenCalled();
     expect(engine.stop).toHaveBeenCalled();
+  });
+});
+
+describe('a structure written as V3000, only moved on the page', () => {
+  it('is the same structure to build', () => {
+    // ammonia borane, its bond drawn from the nitrogen's lone pair
+    const at = (x: number, y: number) => { const d = new Doc(); d.edit('d', () => { const n = d.addAtom(x, y, 7).id, b = d.addAtom(x + 14.4, y, 5).id; d.addBond(n, b, 1, 'dative'); }); return toMolfile(d, [...d.atoms.keys()], '', { coordination: true, v3000: true }).molblock; };
+    expect(at(0, 0)).toMatch(/V3000/);
+    expect(at(50, -30)).not.toBe(at(0, 0));
+    expect(unplaced(at(50, -30))).toBe(unplaced(at(0, 0)));
   });
 });
 
@@ -309,5 +322,103 @@ describe('following the selection', () => {
     expect(on.s.shows).toEqual([]);
     on.follow3d(true);
     expect(on.s.shows).toEqual([a[0]]);
+  });
+
+  /** The window's whole part of main.ts, run with a window and a source of shapes that note what they are asked. */
+  function app(d: Doc) {
+    const src = main.slice(main.indexOf('let model3dRequest = 0;'), main.indexOf('\n}\n', main.indexOf('async function show3dModel(')) + 3)
+      .replace("await import('./ui/viewer3d')", 'viewerModule');
+    const js = ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+    const builds: { mb: string; done: (m: Model3d) => void; fail: (e: Error) => void }[] = [], marks: number[][] = [], said: string[] = [], shown: unknown[] = [];
+    class View {
+      open = false; working = false; run = 0; onPickAtom: (i: number, add: boolean) => void = () => {};
+      page = vi.fn(); drawnAs = vi.fn(); showFirst = vi.fn(); close = vi.fn();
+      showBusy() { this.open = true; return ++this.run; }
+      waiting(n: number) { return n === this.run; }
+      show(m: unknown) { this.run++; shown.push(m); }
+      showProblem(_t: string, text: string) { this.run++; said.push(text); }
+      mark(on: Set<number>) { marks.push([...on]); }
+    }
+    const s = {
+      doc: d, editor: { sel: { atoms: new Set<number>(), bonds: new Set<number>() }, lastEdited: null as number | null, selectThese(sel: { atoms: Set<number> }) { this.sel.atoms = sel.atoms; } },
+      viewerModule: { Viewer3d: View }, viewer3d: null as View | null, view3dPrefs: { follow: true }, view3dBtn: { setAttribute: () => {} }, WHY: { model3d: 'Select a structure.' },
+      shapes3d: { build: (mb: string) => new Promise<Model3d>((done, fail) => builds.push({ mb, done, fail })), stop: vi.fn() },
+      drawnOutMolfile, partAromatic, hasNumbered, REPEAT_LEFT_SHAPE, readMolfile, unplaced, compoundKey: (ids: Iterable<number>) => [...ids].join(), sameDrawing: () => ({ left: () => false }), conformerTools: () => ({}), flash: vi.fn(), storeSettings: () => {},
+    };
+    const run = new Function('s', `with (s) { ${js}; return { follow3d, window3d, mark3d }; }`)(s) as { follow3d: (asked?: boolean) => void; window3d: () => Promise<View>; mark3d: () => void };
+    return { s, builds, marks, said, shown, ...run };
+  }
+  const later = () => new Promise((r) => setTimeout(r));
+
+  it('another atom of the same structure rings that atom, and builds nothing again', async () => {
+    const { d, ids } = chain(0, 0, 4), { s, builds, marks, shown, follow3d, window3d } = app(d);
+    await window3d();
+    s.editor.sel.atoms = new Set([ids[0]]);
+    follow3d(true);
+    await later();
+    builds[0].done(water());
+    await later();
+    expect(shown).toHaveLength(1);
+    for (const id of [ids[3], ids[2], ids[1]]) { s.editor.sel.atoms = new Set([id]); follow3d(); await later(); expect(marks.at(-1)).toEqual([ids.indexOf(id)]); }
+    expect(builds).toHaveLength(1);
+    // (and an atom clicked in the model is that one in the drawing)
+    s.viewer3d!.onPickAtom(3, false);
+    expect([...s.editor.sel.atoms]).toEqual([ids[3]]);
+  });
+  it('a structure selected while another is built is the one shown', async () => {
+    const d = new Doc(), a = chain(0, 0, 3, d).ids, b = chain(0, 90, 4, d).ids, { s, builds, shown, follow3d, window3d } = app(d);
+    await window3d();
+    s.editor.sel.atoms = new Set([a[0]]);
+    follow3d(true);
+    await later();
+    s.editor.sel.atoms = new Set([b[0]]);
+    follow3d(true);
+    await later();
+    const first = water(), second = water(1);
+    builds[1].done(second);
+    await later();
+    builds[0].done(first);
+    await later();
+    expect(shown).toEqual([second]);
+  });
+  it('a structure that can\'t be built is tried once, not at every change of the selection', async () => {
+    const { d, ids } = chain(0, 0, 3), { s, builds, said, follow3d, window3d } = app(d);
+    await window3d();
+    s.editor.sel.atoms = new Set([ids[0]]);
+    follow3d(true);
+    await later();
+    builds[0].fail(new Error('No shape fits.'));
+    await later();
+    expect(said).toEqual(['No shape fits.']);
+    s.editor.sel.atoms = new Set([ids[1]]);
+    follow3d();
+    await later();
+    expect(builds).toHaveLength(1);
+  });
+  it('a group drawn as a label is ringed and picked as a whole', async () => {
+    // (Ph: six carbons drawn as one label, on a methyl)
+    const { d, ids } = chain(0, 0, 2), { s, builds, marks, follow3d, window3d } = app(d);
+    d.edit('l', () => d.updateAtom(ids[1], { label: 'Ph' }));
+    await window3d();
+    s.editor.sel.atoms = new Set([ids[1]]);
+    follow3d(true);
+    await later();
+    builds[0].done(water());
+    await later();
+    expect(marks.at(-1)).toHaveLength(6);
+    s.editor.sel.atoms = new Set();
+    s.viewer3d!.onPickAtom(marks.at(-1)!.at(-1)!, false);
+    expect([...s.editor.sel.atoms]).toEqual([ids[1]]);
+  });
+  it('asks before it builds a big structure, counting what its labels hold', async () => {
+    const d = new Doc(), { ids } = chain(0, 0, 15, d), { s, builds, said, follow3d, window3d } = app(d);
+    // (fourteen phenyls on a chain of fifteen: 99 carbons, 29 drawn)
+    d.edit('l', () => { for (const id of ids.slice(1)) { const a = d.atoms.get(id)!; d.addBond(id, d.addAtom(a.x, a.y + 14.4, 6, { label: 'Ph' }).id); } });
+    await window3d();
+    s.editor.sel.atoms = new Set([ids[0]]);
+    follow3d(true);
+    await later();
+    expect(builds).toHaveLength(0);
+    expect(said[0]).toMatch(/large structure/);
   });
 });

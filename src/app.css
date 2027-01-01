@@ -4522,6 +4522,7 @@ body.mode-window header .tab-close, body.mode-window header .tab-ctl { color: rg
 .v3d-pager { position: absolute; top: 6px; left: 6px; display: flex; align-items: center; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); font-size: var(--fs-sm); overflow: hidden; }
 .v3d-pager span { padding: 0 2px; font-variant-numeric: tabular-nums; }
 .v3d-say { position: absolute; inset: 0 40px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; color: #434956; font-size: var(--fs-sm); pointer-events: none; }
+.v3d-dark .v3d-say { color: #d5d9e0; }
 .v3d-say button { pointer-events: auto; }
 .v3d-pager[hidden], .v3d-say[hidden] { display: none; }
 .v3d-bar .v3d-fold::before { content: '▸'; display: inline-block; width: 1em; }

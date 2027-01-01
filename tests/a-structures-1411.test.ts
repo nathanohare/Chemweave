@@ -326,7 +326,7 @@ describe('the drawn atoms of a numbered repeat group are one unit, not the molec
     const view = { showBusy: () => {}, page: () => {}, waiting: () => true, show: (_m: unknown, _t: string, p: typeof place) => { place = p; }, close: () => {} };
     const go = runnable<() => Promise<void>>(between('async function show3dModel(', '\n}\n'), 'show3dModel', {
       ...kit, doc: d, flash, editor: { sel: { atoms: new Set([first]) }, changed: () => {} }, WHY: { model3d: '' }, sameDrawing: () => ({ left: () => false }), compoundKey: () => 'k',
-      unplaced: (s: string) => s, BIG_3D: 80, big3d: '', shown3d: null, mark3d: () => {}, view3dBtn: { setAttribute: () => {} },
+      unplaced: (s: string) => s, BIG_3D: 80, heavy3d: () => 3, labelAtoms3d: (_m: string, map: number[]) => map, big3d: '', shown3d: null, mark3d: () => {}, view3dBtn: { setAttribute: () => {} },
       model3dRequest: 0, window3d: async () => view, viewer3d: null, conformerTools: () => ({}), shapes3d: { build },
       settlePendingEdits: () => {}, placeView: () => ({ unshown: 0 }), deckNow: () => null, chem: { molToSmiles: async () => 'C' }, undo: () => {}, unclearStereoMessage: () => '', partAromatic,
     });

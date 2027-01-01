@@ -3429,7 +3429,7 @@ function selectNewAtoms(ids: number[], brackets: number[] = []): void {
 
 const model3d = new Model3dBuilder(new URL('ocl-resources.json', document.baseURI).href);
 let viewer3d: Viewer3d | null = null;
-/** The 3-D Model window's shapes, apart from the builder above, so following the selection never stops a Newman search. A better engine goes here (shape-source.ts). */
+/** The 3-D Model window's shapes, apart from the builder above, so following the selection never stops a Newman search. A better engine goes here (shape-source.ts); the builder above is NMR's, Newman projections' and 3-D Perspective's. */
 const shapes3d: ShapeSource = new KeptShapes(new Model3dBuilder(new URL('ocl-resources.json', document.baseURI).href));
 const view3dPrefs: View3dPrefs = parseView3dPrefs(null);
 
@@ -3598,12 +3598,23 @@ function compoundKey(ids: Iterable<number>): string {
 
 /** Which 3-D Model request is the newest (the window is shared by all of them). */
 let model3dRequest = 0;
-/** What the 3-D Model window shows (or is building): which drawing's, its atoms, each model atom's drawn one, and the structure as it was then. */
-let shown3d: { in: object; root: number; ids: number[]; map: number[]; was: string } | null = null;
+/** What the 3-D Model window shows (or is building): which drawing's, its atoms, each model atom's drawn one, and the structure as it was then (and as Place on Page left it). */
+let shown3d: { in: object; ids: number[]; map: number[]; was: Set<string> } | null = null;
 /** A structure this big (heavy atoms) is only built when asked: it can take a minute or more. */
 const BIG_3D = 80;
+/** How many atoms but hydrogens a molfile has: what a structure's labels and repeat groups hold too. */
+const heavy3d = (molblock: string): number => readMolfile(molblock)?.atoms.filter((a) => a.sym !== 'H').length ?? 0;
 /** The big structure asked for. */
 let big3d = '';
+
+/** Each model atom's drawn atom, those of a group drawn as a label (Ph, OTBS) being the label's: -1 for a repeat group's units that aren't drawn. */
+function labelAtoms3d(molblock: string, map: readonly number[]): number[] {
+  const own = [...map], next = new Map<number, number[]>();
+  for (const b of readMolfile(molblock)?.bonds ?? []) { next.set(b.a, [...next.get(b.a) ?? [], b.b]); next.set(b.b, [...next.get(b.b) ?? [], b.a]); }
+  const from = own.flatMap((id, i) => (id >= 0 && doc.atoms.get(id)?.label ? [i] : []));
+  for (let i = from.pop(); i !== undefined; i = from.pop()) for (const j of next.get(i) ?? []) if ((own[j] ?? 0) < 0) { own[j] = own[i]; from.push(j); }
+  return own;
+}
 
 /** The window, made the first time it is asked for. */
 async function window3d(): Promise<Viewer3d> {
@@ -3661,7 +3672,7 @@ function follow3d(asked = false): void {
     else if (viewer3d.open && shown3d && shown3d.in !== doc.contentsKey) return;
   }
   edited3d = last;
-  const of = roots.map((id) => Math.min(...doc.fragmentOf(id))).join();
+  const of = roots.map((id) => [...doc.fragmentOf(id)].reduce((p, q) => Math.min(p, q))).join();
   if (of !== page3d.of) { page3d.of = of; page3d.at = 0; }
   page3d.at = roots.length ? (page3d.at + roots.length) % roots.length : 0;
   viewer3d.page(page3d.at, roots.length);
@@ -3682,9 +3693,10 @@ function mark3d(): void {
 async function show3dModel(following = false, at: number | null = null): Promise<void> {
   const root = at ?? (editor.sel.atoms.size ? [...editor.sel.atoms][0] : editor.lastEdited);
   // (what stops it: said in the window while it follows, where it isn't in the way of the drawing)
-  const no = (text: string, ms?: number) => { if (following) { shown3d = null; viewer3d?.showProblem('3-D Model', text); } else flash(text, ms); };
+  const no = (text: string, ms?: number) => { if (following) { shown3d = null; shapes3d.stop(); viewer3d?.showProblem('3-D Model', text); } else flash(text, ms); };
   if (root === null || !doc.atoms.has(root)) { no(WHY.model3d); return; }
-  const ids = [...doc.fragmentOf(root)];
+  // (in the drawing's order, whichever atom was picked, so the same structure is the same model)
+  const ids = [...doc.fragmentOf(root)].sort((p, q) => p - q);
   // (a numbered repeat group drawn out: CH3-[CH2]4-CH3 is hexane, never the propane its drawn atoms are)
   const ex = drawnOutMolfile(doc, ids, { coordination: true });
   if (ex.generic.length) { no('A structure with R groups or labels that can\'t be read has no 3-D shape. Replace them with atoms first.'); return; }
@@ -3693,17 +3705,17 @@ async function show3dModel(following = false, at: number | null = null): Promise
   const [notAromatic] = partAromatic(doc, new Set(ids.flatMap((id) => (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!)))).values();
   if (notAromatic) { no(notAromatic, 8000); return; }
   const oneUnit = hasNumbered(doc, ids);
-  const was3d = ids.join() + '|' + unplaced(ex.molblock);
-  if (following && shown3d?.was === was3d && shown3d.in === doc.contentsKey) { mark3d(); return; }
-  if (following && big3d !== was3d && ids.filter((id) => doc.atoms.get(id)!.z !== 1).length > BIG_3D) {
+  const key = compoundKey(ids), was3d = `${key}|${unplaced(ex.molblock)}`;
+  if (following && shown3d?.was.has(was3d) && shown3d.in === doc.contentsKey) { mark3d(); return; }
+  if (following && big3d !== was3d && heavy3d(ex.molblock) > BIG_3D) {
     shown3d = null;
+    shapes3d.stop();
     viewer3d?.showProblem('3-D Model', 'This is a large structure, and its model can take a minute or more to build.', { label: 'Build Model', run: () => { big3d = was3d; follow3d(true); } });
     return;
   }
   // the window stays open while other drawings show: Place on Page works only on the drawing and
   // the structure the model was built from (review F306)
   const here = sameDrawing('The 3-D view', 'placed', true);
-  const key = compoundKey(ids);
   // the window is shared: when another 3-D Model is asked for while this one is built, only the newer one is shown
   const request = ++model3dRequest;
   viewer3d = await window3d();
@@ -3711,8 +3723,9 @@ async function show3dModel(following = false, at: number | null = null): Promise
   const building = viewer3d.showBusy('3-D Model', following);
   view3dBtn.setAttribute('aria-pressed', 'true');
   if (!following) viewer3d.page(0, 1);
-  shown3d = { in: doc.contentsKey, root, ids, map: ex.map, was: was3d };
-  const drawn = ex.map.map((id) => { const a = id >= 0 ? doc.atoms.get(id) : undefined; return a ? { x: a.x, y: a.y } : null; });
+  shown3d = { in: doc.contentsKey, ids, map: labelAtoms3d(ex.molblock, ex.map), was: new Set([was3d]) };
+  const places = () => ex.map.map((id) => { const a = id >= 0 ? doc.atoms.get(id) : undefined; return a ? { x: a.x, y: a.y } : null; });
+  const drawn = places();
   try {
     viewer3d.tools = conformerTools(ex.molblock, shapes3d);
     const m = await shapes3d.build(ex.molblock, 12, 1, (first) => { if (request === model3dRequest) { viewer3d!.showFirst(building, first, drawn); mark3d(); } });
@@ -3734,8 +3747,9 @@ async function show3dModel(following = false, at: number | null = null): Promise
       let unshown = 0, otherAxis: boolean | undefined;
       doc.edit('3-D Rotation', () => ({ unshown, otherAxis } = placeView(doc, ex.map, v.view)));
       editor.changed();
-      // (the drawing now stands as the model does: the same structure, which isn't built again)
-      if (shown3d?.ids === ids) shown3d.was = ids.join() + '|' + unplaced(drawnOutMolfile(doc, ids, { coordination: true }).molblock);
+      // (the drawing now stands as the model does: the same structure, which isn't built again, nor is it
+      // once the rotation is undone, so the model stays turned as it was to place it again)
+      if (shown3d?.ids === ids) { shown3d.was.add(`${key}|${unplaced(drawnOutMolfile(doc, ids, { coordination: true }).molblock)}`); viewer3d!.drawnAs(places()); }
       // (the rotation's own undo step: changes that join it later, a linked projection worked out again, don't count)
       const placed = doc.topStep, history = deckNow()?.historyLength;
       // the drawing must still mean the same compound: a view where a wedge can't read right is taken back
@@ -3751,6 +3765,7 @@ async function show3dModel(following = false, at: number | null = null): Promise
         if (!here.left() && placed !== stepBefore && doc.topStep === placed && deckNow()?.historyLength === history) settlePendingEdits();
         if (!here.left() && placed !== stepBefore && doc.topStep === placed && deckNow()?.historyLength === history) {
           undo();
+          if (shown3d?.ids === ids) viewer3d!.drawnAs(places());
           flash(unclearStereoMessage(true, true, otherAxis), 7000);
         } else flash(unclearStereoMessage(false, placed !== stepBefore, otherAxis), 7000);
       }
@@ -3758,8 +3773,11 @@ async function show3dModel(following = false, at: number | null = null): Promise
     mark3d();
   } catch (e) {
     if (request !== model3dRequest || !viewer3d.waiting(building)) return;
-    if (!following) viewer3d.close();
-    no((e as Error).message || 'Could not build a 3-D model of this structure.');
+    const why = (e as Error).message || 'Could not build a 3-D model of this structure.';
+    // (said in the window, which remembers the structure, so it isn't tried again at every change of the selection)
+    if (following) { viewer3d.showProblem('3-D Model', why); return; }
+    viewer3d.close();
+    flash(why);
   }
 }
 

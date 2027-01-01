@@ -122,7 +122,7 @@ These came first and every later rule builds on them.
 | S36 | Clean Up on an already tidy structure does nothing and says so. | It must never make a good drawing worse. |
 | S37 | The one-atom right-click menu has no Align, Rotate or Flip. | They do nothing to one atom. |
 | S38 | Map numbers default to ChemDraw's gray outline, with a per-number tint and a custom format as options; the look is saved with the drawing, and the last look becomes the default for new drawings. | ChemDraw's look by default. |
-| S39 | The 3-D Model view stays light gray in every theme; the light gray page area stays in Dark theme. | Models and pages are judged as printed. |
+| S39 | The 3-D Model view is light gray in every theme, unless White or Black is chosen under Appearance; the light gray page area stays in Dark theme. | Models and pages are judged as printed. |
 | S40 | Differences from ChemDraw under 1 pt are acceptable when they are pure shifts, not wrong pixels. | Not visible in print. |
 | S41 | Every visual change gets mockups for the maintainer to pick before building. Exception: fixes that only make a drawing match ChemDraw skip the mockup; show the maintainer screenshots and merge without waiting. | the maintainer picks looks; ChemDraw is already the agreed target. |
 | S74 | The dark page is view-only: files, print, copy and exports are unchanged; an eye button switches it. | Output must not depend on a screen setting. |

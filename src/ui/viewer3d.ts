@@ -441,6 +441,11 @@ export class Viewer3d {
     return rotation(axis, angle) as M3;
   }
 
+  /** The drawing was turned to match a view: Reset View goes to how it stands now. */
+  drawnAs(drawn: ({ x: number; y: number } | null)[]): void {
+    this.drawn = drawn;
+  }
+
   /** Remember this structure's results (the last dozen structures'). */
   private keep(): void {
     if (!this.key) return;
@@ -480,9 +485,17 @@ export class Viewer3d {
     this.followBtn.setAttribute('aria-pressed', String(this.prefs.follow));
     this.fold.setAttribute('aria-expanded', String(this.prefs.conformers));
     this.box.el.classList.toggle('v3d-folded', !this.prefs.conformers);
-    this.canvas.style.background = BACKGROUNDS[this.prefs.background];
+    this.paper();
+    this.box.el.style.width = `${this.prefs.w}px`;
+    this.box.el.style.height = `${this.prefs.h}px`;
     if (this.box.open && this.prefs.docked !== this.box.docked) this.box.dock(this.prefs.docked);
     this.draw();
+  }
+
+  /** The background, and words on it that can be read. */
+  private paper(): void {
+    this.canvas.style.background = BACKGROUNDS[this.prefs.background];
+    this.box.el.classList.toggle('v3d-dark', this.prefs.background === 'black');
   }
 
   private zoomBy(k: number): void {
@@ -693,6 +706,8 @@ export class Viewer3d {
       up(e);
     });
     c.addEventListener('pointercancel', up);
+    // (the window closed in the middle of a drag: no finger is left down)
+    c.addEventListener('lostpointercapture', up);
     c.addEventListener('contextmenu', (e) => e.preventDefault());
     c.addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -715,14 +730,14 @@ export class Viewer3d {
     });
   }
 
-  /** Select in the drawing the atom clicked (a hydrogen's own atom for a hydrogen). */
+  /** Select in the drawing the atom clicked (for a hydrogen that isn't drawn, the atom it is on). */
   private clickAt(e: PointerEvent): void {
     const m = this.model;
     if (!m) return;
     const b = this.canvas.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top;
     const hit = this.spots.filter((s) => Math.hypot(s.x - x, s.y - y) <= Math.max(s.r, 7)).sort((p, q) => q.z - p.z)[0];
     if (!hit) return;
-    const bond = m.atoms[hit.i].z === 1 ? m.bonds.find((k) => k.a === hit.i || k.b === hit.i) : undefined;
+    const bond = m.atoms[hit.i].z === 1 && !this.drawn?.[hit.i] ? m.bonds.find((k) => k.a === hit.i || k.b === hit.i) : undefined;
     this.onPickAtom(bond ? (bond.a === hit.i ? bond.b : bond.a) : hit.i, e.shiftKey || e.ctrlKey || e.metaKey);
   }
 
@@ -877,7 +892,7 @@ export class Viewer3d {
       }
     }
     if (!size) this.spots = m.atoms.flatMap((a, i) => (shown[i] ? [{ i, x: P[i].x, y: P[i].y, r: ballR(a.z) * P[i].f, z: pts[i][2] }] : []));
-    const labels = this.prefs.labels === 'none' && this.style === 'wire' ? 'hetero' : this.prefs.labels;
+    const labels = this.prefs.labels !== 'auto' ? this.prefs.labels : this.style === 'wire' ? 'hetero' : 'none';
     if (labels !== 'none') {
       ctx.font = `600 ${Math.max(10 * k, Math.min(16 * k, 0.5 * scale))}px ${css.getPropertyValue('--ui-font') || 'sans-serif'}`;
       ctx.textAlign = 'center';
@@ -994,7 +1009,7 @@ export class Viewer3d {
     menu.className = 'menu popup-menu v3d-look';
     menu.setAttribute('role', 'dialog');
     menu.setAttribute('aria-label', 'Appearance');
-    const changed = () => { this.canvas.style.background = BACKGROUNDS[p.background]; this.savePrefs(); this.draw(); };
+    const changed = () => { this.paper(); this.savePrefs(); this.draw(); };
     const field = (label: string, el: HTMLElement) => { const l = document.createElement('label'); const t = document.createElement('span'); t.textContent = label; l.append(t, el); menu.append(l); };
     const choose = <T extends string>(label: string, now: T, of: [T, string][], set: (v: T) => void) => {
       const s = document.createElement('select');
@@ -1014,7 +1029,7 @@ export class Viewer3d {
       menu.append(l);
     };
     choose('Hydrogens', p.hydrogens, [['all', 'All'], ['polar', 'On Heteroatoms'], ['none', 'None']], (v) => { p.hydrogens = v; });
-    choose('Labels', p.labels, [['none', 'None'], ['hetero', 'Heteroatoms'], ['all', 'All Atoms']], (v) => { p.labels = v; });
+    choose('Labels', p.labels, [['auto', 'Automatic'], ['none', 'None'], ['hetero', 'Heteroatoms'], ['all', 'All Atoms']], (v) => { p.labels = v; });
     choose('Background', p.background, [['gray', 'Light Gray'], ['white', 'White'], ['black', 'Black']], (v) => { p.background = v; });
     const carbon = document.createElement('input');
     carbon.type = 'color';

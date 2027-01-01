@@ -1,5 +1,6 @@
 // Where the 3-D Model window gets its shapes. The window asks one source for everything, so a better
-// engine takes the place of the one built in here (main.ts, shapes3d) and nowhere else. A source that
+// engine takes the place of the one built in here (main.ts, shapes3d). NMR prediction, Newman projections
+// and 3-D Perspective have the built-in builder itself (main.ts, model3d). A source that
 // only improves shapes and can't make them (a neural network's forces) goes over one that can, with
 // `refinedBy`: what it doesn't cover keeps the shapes it was given, and the model says why.
 
@@ -40,6 +41,20 @@ export function refinedBy(start: ShapeSource, engine: ShapeRefiner): ShapeSource
 /** A molfile's text without where on the page it is, so a structure only moved is the same: its atoms' places counted from the first atom's. */
 export function unplaced(molblock: string): string {
   const lines = molblock.split('\n');
+  if (/V3000\s*$/.test(lines[3] ?? '')) {
+    // (its atoms: M  V30 number symbol x y z …)
+    let x0: number | null = null, y0 = 0, atoms = false;
+    return lines.slice(3).map((l) => {
+      if (/^M {2}V30 (BEGIN|END) ATOM/.test(l)) { atoms = l.includes('BEGIN'); return l; }
+      if (!atoms) return l;
+      const w = l.trim().split(/\s+/), x = parseFloat(w[4]), y = parseFloat(w[5]);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return l;
+      if (x0 === null) { x0 = x; y0 = y; }
+      w[4] = String(Math.round((x - x0) * 100) || 0);
+      w[5] = String(Math.round((y - y0) * 100) || 0);
+      return w.join(' ');
+    }).join('\n');
+  }
   const n = /V2000\s*$/.test(lines[3] ?? '') ? parseInt(lines[3].slice(0, 3), 10) : NaN;
   if (!(n > 0)) return molblock;
   const at = (l: string) => [parseFloat(l.slice(0, 10)), parseFloat(l.slice(10, 20))];
