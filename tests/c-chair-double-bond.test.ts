@@ -71,7 +71,7 @@ it('keeps them when a chair is tilted and then drawn as another shape, one ring 
 it('keeps the one a drawing shows that was made a boat before, its branch left slanted', async () => {
   for (const step of [null, 'flat', 'chair', 'boat', 'flip'] as const) {
     const doc = new Doc();
-    // (cyclohexylpropene, its branch tilted by 30° and drawn trans; no source needed: the same molecule typed)
+    // (cyclohexylpropene, its branch tilted by 30° and drawn trans)
     doc.edit('Draw', () => {
       const at = ([[57.99, 32.89, -28.41], [69.75, 40.37, -32.03], [70.83, 54.28, -28.45], [75.85, 57.48], [95.81, 57.48], [103.57, 44.63], [95.81, 47.35], [75.85, 47.35], [68.09, 44.63]] as [number, number, number?][])
         .map(([x, y, depth]) => doc.addAtom(x, y, 6, depth === undefined ? {} : { depth }).id);
@@ -80,6 +80,7 @@ it('keeps the one a drawing shows that was made a boat before, its branch left s
     });
     const ed = editorOf(doc);
     if (step) ed.ringStep(step);
+    // (no source needed: the same molecule typed)
     expect(await inchi(doc), `${step}`).toBe(await inchi(await drawn('C/C=C/C1CCCCC1')));
   }
 });
