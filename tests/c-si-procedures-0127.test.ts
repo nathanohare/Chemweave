@@ -23,8 +23,8 @@ describe('a general procedure’s heading', () => {
       ['General Procedure B – Reductive amination', ['B', 'Reductive amination']], ['General Procedure V', ['V', '']], ['Representative procedure (1.0 mmol scale)', ['', '(1.0 mmol scale)']], ['Representative procedure (1,0 mmol scale)', ['', '(1,0 mmol scale)']], ['Representative procedure (5 mmol scale)', ['', '(5 mmol scale)']], ['Representative procedure (1g scale)', ['', '(1g scale)']],
       ['General Procedure (GP IIa)', ['IIa', '']], ['General procedure - N1-alkylation', ['', 'N1-alkylation']], ['General Procedure – O2-mediated oxidation', ['', 'O2-mediated oxidation']]] as [string, string[]][]) expect(heads(t), t).toEqual([want]);
   });
-  it('is found after a number with a point', () => {
-    for (const [t, want] of [['2.1. General Procedure A', ['A', '']], ['3. General procedure for the synthesis of amides', ['', 'Synthesis of amides']], ['General procedure for LED-mediated decarboxylation', ['', 'LED-mediated decarboxylation']], ['General Procedure A: Blue LED irradiation', ['A', 'Blue LED irradiation']], ['General procedure for the synthesis of ureas from isocyanates produced in situ', ['', 'Synthesis of ureas from isocyanates produced in situ']], ['General procedure C3–H borylation', ['', 'C3–H borylation']]] as [string, string[]][]) expect(heads(t), t).toEqual([want]);
+  it('keeps a title that starts with a label’s letters, as of old', () => {
+    for (const [t, want] of [['General procedure for LED-mediated decarboxylation', ['', 'LED-mediated decarboxylation']], ['General Procedure A: Blue LED irradiation', ['A', 'Blue LED irradiation']], ['General procedure C3–H borylation', ['', 'C3–H borylation']], ['General procedure C2 arylation of indoles', ['', 'C2 arylation of indoles']]] as [string, string[]][]) expect(heads(t), t).toEqual([want]);
   });
   it('is no other heading', () => {
     for (const t of ['General Methods', 'General Method A', 'Standard Procedure A', 'Standard procedure B', '1. General Methods', 'General Information and Procedures', 'A. General Information', 'B. General Procedures', '3. General Procedures', 'General procedure A afforded the title compound', 'General Method', 'General Method and Materials', 'General method for NMR spectroscopy', 'Standard procedures for handling air-sensitive compounds']) expect(heads(t), t).toEqual([]);
@@ -71,16 +71,16 @@ describe('a citation of a procedure', () => {
     for (const t of ['(B, 0.5 mmol scale)', '(B; 80 °C)', '(GP B)', '(B.1)']) expect(cited(['General Procedure A'], `Prepared according to the general procedure ${t} from benzaldehyde.`), t).toBe('');
     const ab = ['General Procedure A', 'General Procedure B'];
     expect(cited(ab, 'Prepared according to the general procedure (B, 0.5 mmol scale).')).toBe('B');
-    for (const t of ['GP A/B', 'General Procedure A or B']) expect(cited(ab, `Prepared according to ${t}.`), t).toBe('');
-    expect(cited(ab, 'Prepared according to General Procedure A or B (1.0 mmol scale).')).toBe('');
-    for (const t of ['General Procedure A and 4-methoxybenzaldehyde (136 mg, 1.00 mmol)', 'General Procedure A and 4 Å molecular sieves']) expect(cited(ab, `Prepared using ${t}.`), t).toBe('A');
+    for (const t of ['General Procedure A and 4-methoxybenzaldehyde (136 mg, 1.00 mmol)', 'General Procedure A and 4 Å molecular sieves', 'General Procedure A and *N*,*N*-dimethylaniline']) expect(cited(ab, `Prepared using ${t}.`), t).toBe('A');
     // (only what is called general, or GP, is one)
     for (const t of ['Prepared according to Procedure A.', 'Prepared according to Procedure A from ref. 12.', 'Prepared according to Procedure A reported in the literature.', 'Purified according to Purification Procedure A.', 'Prepared by Method B, Procedure A of ref 3.', 'Prepared according to Procedure A and B.', 'Prepared according to Procedure A/B.', 'Prepared according to Procedure A in ref. 4.']) expect(cited(ab, t), t).toBe('');
     const plan = linked(...ab.flatMap((l) => [`**${l}**`, BODY]), '**Toluene (1)**', 'Prepared according to GP B from benzaldehyde. The product was deprotected according to GP A.', DATA);
     expect([plan.gps.find((g) => g.key === plan.compounds[0].gp_key)?.label, plan.warnings.filter((w) => /after other steps/.test(w))]).toEqual(['B', []]);
   });
-  it('goes to none where two procedures have its label', () => {
-    expect(linked('**General Procedure A**', BODY, '**General Procedure A**', BODY, '**Toluene (1)**', 'Prepared according to General Procedure A.', DATA).compounds[0].gp_key).toBe('');
+  it('is linked after words that are no step, and by a label with a point as of old', () => {
+    for (const t of ['The title compound is a known compound.', 'CAS: 108-88-3.']) expect(cited(['General Procedure A'], `${t} Prepared according to General Procedure A.`), t).toBe('A');
+    const plan = linked('**General Procedure A.1: Suzuki coupling**', BODY, '**General Procedure B.1: Amide coupling**', BODY, '**Toluene (1)**', 'Prepared according to General Procedure B.1 from benzoic acid.', DATA);
+    expect(plan.gps.find((g) => g.key === plan.compounds[0].gp_key)?.title).toMatch(/Amide coupling/);
   });
 });
 
