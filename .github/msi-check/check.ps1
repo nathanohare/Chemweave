@@ -33,6 +33,24 @@ function Open-App($exe) { Port-On; $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = 
 function Update-Msi { Start-Process "$env:SystemRoot\System32\msiexec.exe" -ArgumentList "/i `"$msi2`" /passive /promptrestart AUTOLAUNCHAPP=True LAUNCHAPPARGS=`"`""; Settle 180 }
 function Update-Exe { Start-Process $exe2 -ArgumentList '/P /UPDATE /R /ARGS'; Settle 180 }
 
+# waits for a question on the screen, says what it asks, and presses a button
+function Answer($button) {
+  Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+  $A = [System.Windows.Automation.AutomationElement]; $T = [System.Windows.Automation.TreeScope]
+  $any = [System.Windows.Automation.Condition]::TrueCondition
+  for ($n = 0; $n -lt 40; $n++) {
+    Start-Sleep 1
+    foreach ($w in $A::RootElement.FindAll($T::Children, $any)) {
+      if ($w.Current.ClassName -ne '#32770') { continue }
+      $all = @($w.FindAll($T::Descendants, $any)); $b = $all | Where-Object { $_.Current.Name -replace '&' -eq $button } | Select-Object -First 1
+      if ($b) {
+        Shot 'question'; Write-Host "  QUESTION after $n s: [$($w.Current.Name)] $(($all | ForEach-Object { $_.Current.Name }) -join ' | ')"; Procs
+        $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); Write-Host "  pressed $button"; Start-Sleep 25; return
+      }
+    }
+  }
+  Write-Host '  no question found'; Procs; Shot 'question'
+}
 $p = Start-Process msiexec.exe -ArgumentList "/i `"$msi1`" /qn" -Wait -PassThru; Write-Host "msi 0.1.398 install exit $($p.ExitCode)"
 Show 'After installing the 0.1.398 .msi'
 $pf = (Get-ChildItem "$env:ProgramFiles\Chemweave" -Filter *.exe | Select-Object -First 1).FullName
@@ -50,17 +68,19 @@ switch ($Case) {
     Update-Msi; Show 'After the 0.1.402 .msi, run the way the updater runs it'
   }
   default {
-    Open-App $pf | Out-Null; Start-Sleep 15; Stop-App
-    Update-Exe; Show 'Two copies: 0.1.402 setup .exe, run the way the updater runs it'; Stop-App
-    if ($Case -eq 'two-then-msi') { Update-Msi; Show 'Then the .msi copy updates from the .msi' }
-    if ($Case -eq 'two-remove-msi') {
-      Start-Process msiexec.exe -ArgumentList "/x `"$msi1`" /qn" -Wait; Show 'Then the .msi copy is removed'
-      Start-Process "$env:LOCALAPPDATA\Chemweave\$(Split-Path $pf -Leaf)"; Start-Sleep 12; Show 'The other copy, opened'
+    Open-App $pf | Out-Null; Start-Sleep 12; Stop-App
+    Start-Process $exe2 -ArgumentList '/P /UPDATE /R /ARGS'
+    Answer $(if ($Case -eq 'yes') { 'Yes' } else { 'No' })
+    Show "The setup .exe run the way the updater runs it, its question answered: $Case"; Procs; Shot 'after'; Stop-App
+    if ($Case -eq 'no-then-msi') { Update-Msi; Show 'Then the .msi copy updates from the .msi' }
+    if ($Case -eq 'no-remove-msi') {
+      Start-Process msiexec.exe -ArgumentList "/x `"$msi1`" /qn"; Start-Sleep 20; Show 'Then the .msi copy is removed'
+      Start-Process "$env:LOCALAPPDATA\Chemweave\$(Split-Path $pf -Leaf)"; Start-Sleep 10; Show 'The other copy, opened'
     }
-    if ($Case -eq 'two-remove-exe') {
-      Start-Process "$env:LOCALAPPDATA\Chemweave\uninstall.exe" -ArgumentList '/S' -Wait; Start-Sleep 10; Show 'Then the setup copy is removed'
-      Start-Process $pf; Start-Sleep 12; Show 'The .msi copy, opened'
+    if ($Case -eq 'no-remove-exe') {
+      Start-Process "$env:LOCALAPPDATA\Chemweave\uninstall.exe" -ArgumentList '/S'; Start-Sleep 15; Show 'Then the setup copy is removed'
+      Start-Process $pf; Start-Sleep 10; Show 'The .msi copy, opened'
     }
   }
 }
-$ok = $true; exit 0
+exit 0
