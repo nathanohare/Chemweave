@@ -13,7 +13,7 @@ import { drawLayout } from '../text/draw';
 import { layoutText, wavyLines, type Measure } from '../text/layout';
 import { htmlToRich, leftOutNote, richToHtml, richToPlain } from '../text/html';
 import { fitParas, numberedAsShown, paraCount, parasToPaste } from '../text/paragraphs';
-import { afterTyping, finishTyped, FORMAT_TYPE, leftAsWritten, setTypingPrefs, typingPrefs } from '../text/typing';
+import { afterTyping, finishTyped, FORMAT_TYPE, leaveAsWritten, leftAsWritten, setTypingPrefs, typingPrefs } from '../text/typing';
 import { formatRules, slipIgnored, slipTypeShown, SPELLING } from '../warnings/text';
 import type { FileChoices } from '../warnings/control';
 import { findIssues, type Issue } from '../text/chemtext';
@@ -535,7 +535,7 @@ export class CaptionEditor {
     menu.addEventListener('mousedown', (e) => e.preventDefault());
     if (issue) {
       item(`${issue.message}: change to ${issue.fixed}`, () => this.ed.fix(issue.edits, 'fix'));
-      item('Leave as Written', () => { ignored.add(this.ed.text.slice(issue.start, issue.end).toLowerCase()); this.checked = null; this.h.redraw(); });
+      item('Leave as Written', () => { leaveAsWritten(this.ed.text.slice(issue.start, issue.end)); this.checked = null; this.h.redraw(); });
     }
     if (word) {
       if (issue) menu.appendChild(d.createElement('hr'));
@@ -546,7 +546,7 @@ export class CaptionEditor {
       if (!sugg.length) item('No suggestions', null);
       menu.appendChild(d.createElement('hr'));
       item('Add to Dictionary', () => setTypingPrefs({ dictionary: [...typingPrefs.dictionary, text] }), 'Accept this word from now on (Edit ▸ Typing and Spelling lists your words)');
-      item('Ignore', () => { ignored.add(text.toLowerCase()); this.speller?.ignore(text); this.checked = null; this.h.redraw(); }, 'Accept this word until Chemweave is closed');
+      item('Ignore', () => { leaveAsWritten(text); this.speller?.ignore(text); this.checked = null; this.h.redraw(); }, 'Accept this word until Chemweave is closed');
     }
     if (link) {
       if (word || issue) menu.appendChild(d.createElement('hr'));

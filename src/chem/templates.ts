@@ -404,6 +404,16 @@ export function atomPlacements(t: Template, a: Vec, dir: Vec, L: number, byBond:
   return out;
 }
 
+/** The ways to put a ligand's template on a metal at `a` with its one donor atom straight along `dir`: as drawn and mirrored. */
+export function donorPlacements(t: Template, donor: number, a: Vec, dir: Vec, L: number): Placement[] {
+  const [px, py] = t.atoms[t.attach], [qx, qy] = t.atoms[donor], own = { origin: { x: 0, y: 0 }, scale: 1, angle: 0 };
+  return [false, true].map((mirror) => {
+    const P = placePoint({ ...own, mirror }, px, py), angle = angleOf(dir) - angleOf(sub(placePoint({ ...own, mirror }, qx, qy), P));
+    const rp = { x: P.x * Math.cos(angle) - P.y * Math.sin(angle), y: P.x * Math.sin(angle) + P.y * Math.cos(angle) };
+    return { origin: sub(a, mul(rp, L)), scale: L, angle, mirror };
+  });
+}
+
 /** How crowded a placement would be: atoms of the drawing close to the new atoms. */
 export function crowdingOf(doc: Doc, t: Template, pl: Placement, ignore: Set<number>, ok?: (atomId: number) => boolean): number {
   const L = pl.scale;

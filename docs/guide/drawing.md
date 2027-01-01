@@ -1010,6 +1010,7 @@ Peaks on the predicted spectrum carry labels. In **Settings ▸ NMR Prediction**
 
 - how many predicted signals were found, and whether the integrals add up to the structure's hydrogens (a peak with no integral counts as 0 H, and is named);
 - peaks with no match in the structure, named when they sit on the solvent's residual or water peak, or a shift in a table you imported into the Knowledge Base (such as your copy of a published impurity table);
+- a second ¹³C peak taken for two carbons drawn alike, such as the two CH₃ of an isopropyl group near a stereocenter, of a (CH₃)₂C=CH group or on an amide's N;
 - peaks further from their prediction than the expected error allows;
 - predicted signals with no peak (OH and NH are only noted, since they exchange);
 - multiplicities or coupling constants that differ from the prediction.
